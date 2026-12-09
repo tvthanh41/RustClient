@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 107 | 86 | 0 | 21 |
+| 107 | 87 | 0 | 20 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -94,7 +94,7 @@
 | [TASK-22-40A](Task-22-40A.md) | `CRITICAL` | Implement legacy `AutoAlignAxis` on roots and children and separate `Image=` tiers from exact-size `_NN` overrides | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-36B](Task-22-36B.md) |
 | [TASK-22-40B](Task-22-40B.md) | `HIGH` | Normalize `KUiInteractiveBar`/chat+`KUiPlayerBar` anchoring and add the multi-resolution HUD regression suite | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-40A](Task-22-40A.md), [TASK-22-34B](Task-22-34B.md) |
 | [TASK-22-41](Task-22-41.md) | `HIGH` | Center `KUiConnectInfo` (`0x83a1ad7d`) `[Main]` from `[RuningImgBg]` and align solo `CancelBtn` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-40B](Task-22-40B.md) |
-| [TASK-22-42A](Task-22-42A.md) | `HIGH` | Switch `RolePreviewRenderer` to legacy-aligned orthographic projection (`build_preview_ortho_view_proj`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-40B](Task-22-40B.md) |
+| [TASK-22-42A](Task-22-42A.md) | `HIGH` | Switch `RolePreviewRenderer` to legacy-aligned orthographic projection (`build_preview_ortho_view_proj`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-40B](Task-22-40B.md) |
 | [TASK-22-42B](Task-22-42B.md) | `HIGH` | Anchor `compute_role_preview_viewport` to bottom-anchored `feet_y` and `ModelPos` `Scale` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-41](Task-22-41.md), [TASK-22-42A](Task-22-42A.md) |
 | [TASK-22-43](Task-22-43.md) | `CRITICAL` | Handle `S2C 0x34` tag `0x1e`, unify riding state, and enforce horse-slot guard on `M` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-40B](Task-22-40B.md) |
 | [TASK-22-43B](Task-22-43B.md) | `MEDIUM` | Wire `NpcDoing::Ride` (`0x19`) mount channel timer and `KUiGatherProgress` (`0xcef6b2cb`) progress bar | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-42B](Task-22-42B.md), [TASK-22-43](Task-22-43.md) |

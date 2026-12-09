@@ -11,7 +11,7 @@ use std::sync::Arc;
 use jx2_render::material::{apply_opacity_mask_if_opaque, candidate_texture_virtual_paths};
 use jx2_render::tga::DecodedImage;
 use jx2_render::{
-    build_preview_view_proj, build_preview_world_transform, decode_gbk_text, decode_tga,
+    build_preview_ortho_view_proj, build_preview_world_transform, decode_gbk_text, decode_tga,
     hash_gbk_path, read_vfs_gbk, AnimationSetFile, EntityRenderPipeline, EntityTextureCache,
     MaterialFile, MaterialSubset, MeshFile, Model3D, NpcResRegistry, PlayerPartKind,
     SkinnedSceneUniforms,
@@ -26,9 +26,21 @@ pub const ROLE_RESOURCE_INI_HASH: u32 = 0x9080_eb56;
 pub const DEFAULT_PREVIEW_YAW_RAD: f32 = 0.0;
 /// Default single-step turn angle used by legacy `btnTurnLeft` / `btnTurnRight`.
 pub const DEFAULT_PREVIEW_TURN_STEP_RAD: f32 = 0.05;
+/// Legacy `role_resource.ini` `[Camera] LookAt` Y coordinate.
+pub const LEGACY_CAMERA_LOOK_AT_Y: f32 = 130.0;
+/// World-space Y center of the orthographic preview frame (`~half ManStrong height`).
+pub const PREVIEW_FRAME_CENTER_Y: f32 = 100.0;
+/// World-space vertical span of the orthographic preview frustum.
+pub const PREVIEW_ORTHO_WORLD_HEIGHT: f32 = 250.0;
+/// Reference world-space horizontal span of the orthographic preview frustum.
+pub const PREVIEW_ORTHO_WORLD_WIDTH: f32 = 180.0;
+/// Normalized vertical screen fraction from top where character feet (`y = 0`) project
+/// (`(1.0 - (-PREVIEW_FRAME_CENTER_Y * (400.0 / hypot(400.0, 70.0)) / (PREVIEW_ORTHO_WORLD_HEIGHT * 0.5))) * 0.5`).
+pub const PREVIEW_FEET_FRAC_FROM_TOP: f32 = (1.0
+    - (-PREVIEW_FRAME_CENTER_Y * (400.0 / 406.0788_f32) / (PREVIEW_ORTHO_WORLD_HEIGHT * 0.5)))
+    * 0.5;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
-const PREVIEW_FOV_Y_DEG: f32 = 45.0;
 const PREVIEW_NEAR: f32 = 10.0;
 const PREVIEW_FAR: f32 = 5000.0;
 
@@ -442,17 +454,23 @@ impl RolePreviewRenderer {
             self.cached_models.insert(target.clone(), loaded);
         }
 
+        let delta = [
+            self.config.camera_position[0] - self.config.camera_look_at[0],
+            self.config.camera_position[1] - self.config.camera_look_at[1],
+            self.config.camera_position[2] - self.config.camera_look_at[2],
+        ];
+        let target_pt = [0.0, PREVIEW_FRAME_CENTER_Y, 0.0];
+        let eye_pt = [delta[0], PREVIEW_FRAME_CENTER_Y + delta[1], delta[2]];
         let aspect = (viewport[2] / viewport[3]).max(1e-3);
-        let view_proj = build_preview_view_proj(
-            self.config.camera_position,
-            self.config.camera_look_at,
-            aspect,
-            PREVIEW_FOV_Y_DEG.to_radians(),
+        let view_proj = build_preview_ortho_view_proj(
+            eye_pt,
+            target_pt,
+            PREVIEW_ORTHO_WORLD_HEIGHT * aspect,
+            PREVIEW_ORTHO_WORLD_HEIGHT,
             PREVIEW_NEAR,
             PREVIEW_FAR,
         );
-        let scale = self.model_scale_for_target(target);
-        let world_transform = build_preview_world_transform(state.yaw_rad, scale, 0.0);
+        let world_transform = build_preview_world_transform(state.yaw_rad, 1.0, 0.0);
         let elapsed_ms = if state.anim_time_s.is_finite() {
             let ms = state.anim_time_s.max(0.0) * 1000.0;
             if ms.is_finite() {
@@ -500,18 +518,6 @@ impl RolePreviewRenderer {
             Some(scissor),
             clear_color,
         );
-    }
-
-    fn model_scale_for_target(&self, target: &RolePreviewTarget) -> f32 {
-        let raw = match target {
-            RolePreviewTarget::RoleSelect { .. } => self.config.model_pos_scale,
-            RolePreviewTarget::CreateRole { .. } => self.config.role_detail_scale,
-        };
-        if raw.is_finite() && raw > 0.0 {
-            raw
-        } else {
-            1.0
-        }
     }
 
     fn load_target_models(

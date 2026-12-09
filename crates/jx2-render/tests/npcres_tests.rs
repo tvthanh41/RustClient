@@ -3,9 +3,10 @@
 use std::path::Path;
 
 use jx2_render::{
-    build_preview_view_proj, build_preview_world_transform, CharacterBodyType, CharacterTypeEntry,
-    LogicalAction, NormalNpcEntry, NormalNpcMountEntry, NpcResRegistry, PartMeshRef,
-    PlayerEquipmentIds, PlayerEquipmentQuery, PlayerPartKind, WeaponEntry,
+    build_preview_ortho_view_proj, build_preview_view_proj, build_preview_world_transform,
+    CharacterBodyType, CharacterTypeEntry, LogicalAction, NormalNpcEntry, NormalNpcMountEntry,
+    NpcResRegistry, PartMeshRef, PlayerEquipmentIds, PlayerEquipmentQuery, PlayerPartKind,
+    WeaponEntry,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 
@@ -675,6 +676,63 @@ fn test_preview_camera_and_world_transform_wgsl_column_major() {
     assert!((transformed[1] - (19.0 + 12.5)).abs() < 1e-4);
     assert!((transformed[2] - (-3.8)).abs() < 1e-4);
     assert!((transformed[3] - 1.0).abs() < 1e-5);
+}
+
+#[test]
+fn test_preview_ortho_view_proj_man_strong_bounds() {
+    fn mul_mat4_vec4_col_major(m: &[[f32; 4]; 4], v: [f32; 4]) -> [f32; 4] {
+        [
+            m[0][0] * v[0] + m[1][0] * v[1] + m[2][0] * v[2] + m[3][0] * v[3],
+            m[0][1] * v[0] + m[1][1] * v[1] + m[2][1] * v[2] + m[3][1] * v[3],
+            m[0][2] * v[0] + m[1][2] * v[1] + m[2][2] * v[2] + m[3][2] * v[3],
+            m[0][3] * v[0] + m[1][3] * v[1] + m[2][3] * v[2] + m[3][3] * v[3],
+        ]
+    }
+
+    let ortho_height = 250.0;
+    let aspect = 158.0 / 280.0;
+    let vp = build_preview_ortho_view_proj(
+        [0.0, 170.0, -400.0],
+        [0.0, 100.0, 0.0],
+        ortho_height * aspect,
+        ortho_height,
+        10.0,
+        5000.0,
+    );
+
+    let target_clip = mul_mat4_vec4_col_major(&vp, [0.0, 100.0, 0.0, 1.0]);
+    assert!((target_clip[3] - 1.0).abs() < 1e-6);
+    assert!(target_clip[0].abs() < 1e-5);
+    assert!(target_clip[1].abs() < 1e-5);
+    assert!((0.0..1.0).contains(&target_clip[2]));
+
+    let foot_clip = mul_mat4_vec4_col_major(&vp, [0.0, 0.0, 0.0, 1.0]);
+    let foot_ndc_y = foot_clip[1] / foot_clip[3];
+    assert!(
+        (-1.0..0.0).contains(&foot_ndc_y),
+        "foot ndc_y must be in (-1, 0), got {foot_ndc_y}"
+    );
+    let expected_foot_ndc_y = (-100.0 * (400.0 / 400.0_f32.hypot(70.0))) / (ortho_height * 0.5);
+    assert!(
+        (foot_ndc_y - expected_foot_ndc_y).abs() < 1e-4,
+        "expected foot_ndc_y ~= {expected_foot_ndc_y}, got {foot_ndc_y}"
+    );
+
+    let head_clip = mul_mat4_vec4_col_major(&vp, [0.0, 200.6, 0.0, 1.0]);
+    let head_ndc_y = head_clip[1] / head_clip[3];
+    assert!(
+        (0.0..1.0).contains(&head_ndc_y),
+        "ManStrong head ndc_y must be in (0, 1), got {head_ndc_y}"
+    );
+
+    for shoulder_x in [-70.2, 70.2] {
+        let shoulder_clip = mul_mat4_vec4_col_major(&vp, [shoulder_x, 140.0, 0.0, 1.0]);
+        let shoulder_ndc_x = shoulder_clip[0] / shoulder_clip[3];
+        assert!(
+            (-1.0..1.0).contains(&shoulder_ndc_x),
+            "ManStrong shoulder x={shoulder_x} ndc_x must be in (-1, 1), got {shoulder_ndc_x}"
+        );
+    }
 }
 
 #[test]

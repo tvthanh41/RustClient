@@ -478,7 +478,7 @@ fn preview_merges_separate_opacity_tga() {
     );
 
     let pixels = readback_rgba8(&ctx, &target_tex, 128, 128);
-    let lower_non_clear = count_pixels_in_rows(&pixels, 128, 64..128, |[r, g, b, _]| {
+    let lower_non_clear = count_pixels_in_rows(&pixels, 128, 80..128, |[r, g, b, _]| {
         r > 2 || g > 2 || b > 2
     });
     let warm_pixels = count_pixels_in_rows(&pixels, 128, 0..128, |[r, _, b, _]| {
