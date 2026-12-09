@@ -84,6 +84,7 @@ pub struct ItemTemplate {
     pearl_type_60: Option<i32>,
     restores_life: bool,
     restores_mana: bool,
+    has_script: bool,
 }
 
 impl ItemTemplate {
@@ -205,6 +206,13 @@ impl ItemTemplate {
     #[must_use]
     pub fn restores_mana(&self) -> bool {
         self.restores_mana
+    }
+
+    /// True when table column 23 (0-based) names a script (`[item+0xba4] != 0`, `0x004cff10`).
+    /// See `docs/evidence/item-right-click-and-msgsel-dialog.md` §1.
+    #[must_use]
+    pub fn has_script(&self) -> bool {
+        self.has_script
     }
 }
 
@@ -411,6 +419,8 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
                 })
             });
 
+        let has_script = cols.get(23).is_some_and(|c| !c.trim_ascii().is_empty());
+
         templates.insert(
             key,
             ItemTemplate {
@@ -436,6 +446,7 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
                 pearl_type_60,
                 restores_life,
                 restores_mana,
+                has_script,
             },
         );
     }

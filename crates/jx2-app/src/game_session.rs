@@ -3995,7 +3995,7 @@ impl GameSession {
         true
     }
 
-    /// Queues a `C2S 0x26/0x02` bag item use request without mutating inventory (`0x004ff550`).
+    /// Queues a `C2S 0x26/0x02` bag item use request when legacy `KItemList::UseItem` would send it (`0x004ff550`).
     pub fn request_use_bag_item(&mut self, item_id: u32) -> bool {
         if self.is_bag_sort_active() {
             return reject_local("use", item_id, "bag sort active");
@@ -4028,7 +4028,17 @@ impl GameSession {
             return reject_local("use", item_id, "item disabled");
         }
         let key = placed.item.key;
-        let usable = (key.genre == 1 && key.detail <= 7 && key.detail != 5) || key.genre == 2;
+        // Legacy admission 0x004ff550; genre-1 detail-5 stays local-only (U-22-38-1), see docs/evidence/item-right-click-and-msgsel-dialog.md §1.
+        let usable = match key.genre {
+            2 => true,
+            1 if key.detail <= 7 => key.detail != 5,
+            _ => {
+                session.catalog.get(key).is_some_and(|tpl| tpl.has_script())
+                    || jx2_item::default_slot(key).is_some_and(|slot| {
+                        self.evaluate_equip_requirements(item_id, slot) != EquipRequirements::Unmet
+                    })
+            }
+        };
         if !usable {
             return reject_local("use", item_id, "genre not usable");
         }

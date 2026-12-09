@@ -766,3 +766,72 @@ fn equipment_template_exposes_description() {
         None
     );
 }
+
+#[test]
+fn script_column_23_sets_has_script() {
+    let catalog = load_original_client_catalog();
+    for particular in [40, 39] {
+        let row = catalog
+            .get(ItemKey {
+                genre: 0,
+                detail: 200,
+                particular,
+            })
+            .expect("real cloth row");
+        assert!(row.has_script());
+    }
+
+    let mut synth = ItemCatalog::default();
+    let mut buf = Vec::new();
+    buf.extend_from_slice(b"Name\tGenre\tDetail\tParticular\r\n");
+
+    let mut scripted_cols: Vec<&[u8]> = vec![b""; 24];
+    scripted_cols[0] = b"ScriptedItem";
+    scripted_cols[1] = b"0";
+    scripted_cols[2] = b"7";
+    scripted_cols[3] = b"1";
+    scripted_cols[23] = br"\script\x.lua";
+    buf.extend_from_slice(&make_row(&scripted_cols));
+
+    let mut blank_cols: Vec<&[u8]> = vec![b""; 24];
+    blank_cols[0] = b"BlankScriptItem";
+    blank_cols[1] = b"0";
+    blank_cols[2] = b"7";
+    blank_cols[3] = b"2";
+    blank_cols[23] = b"   ";
+    buf.extend_from_slice(&make_row(&blank_cols));
+
+    let mut short_cols: Vec<&[u8]> = vec![b""; 10];
+    short_cols[0] = b"ShortRowItem";
+    short_cols[1] = b"0";
+    short_cols[2] = b"7";
+    short_cols[3] = b"3";
+    buf.extend_from_slice(&make_row(&short_cols));
+
+    synth.parse_table_bytes(&buf);
+
+    assert!(synth
+        .get(ItemKey {
+            genre: 0,
+            detail: 7,
+            particular: 1,
+        })
+        .unwrap()
+        .has_script());
+    assert!(!synth
+        .get(ItemKey {
+            genre: 0,
+            detail: 7,
+            particular: 2,
+        })
+        .unwrap()
+        .has_script());
+    assert!(!synth
+        .get(ItemKey {
+            genre: 0,
+            detail: 7,
+            particular: 3,
+        })
+        .unwrap()
+        .has_script());
+}

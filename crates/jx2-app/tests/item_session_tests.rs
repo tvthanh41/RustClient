@@ -10,9 +10,9 @@ use jx2_item::{
 };
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerAttrSync, S2cPlayerNormalSync};
 use jx2_protocol::{
-    C2sPlayerMoveItem, C2sSeparateItem, ClientPacket, ItemGridCoord, ProtocolDispatcher,
-    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved, S2cItemRemove,
-    S2cItemSessionReset, S2cItemSync, S2cQuickBarSync, S2cSyncWorld, ServerPacket,
+    C2sPlayerMoveItem, C2sSeparateItem, C2sUseItem, ClientPacket, ItemGridCoord,
+    ProtocolDispatcher, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved,
+    S2cItemRemove, S2cItemSessionReset, S2cItemSync, S2cQuickBarSync, S2cSyncWorld, ServerPacket,
 };
 use jx2_render::RegionCoord;
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -1028,4 +1028,94 @@ fn item_session_preserves_world_dispatch_accounting_and_resets() {
     // Because 0x32/0x20 cleared owner_dw_id, a subsequent 0x23 for 0x2002 clears pre-login items.
     feed_s2c(&mut session, &local_player_sync_packet(0x2002));
     assert!(session.inventory().unwrap().item(403).is_none());
+}
+
+#[test]
+fn right_click_use_admits_scripted_and_equippable_items_only() {
+    let vfs = item_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let mut session = GameSession::new(sim);
+    session
+        .configure_items(&vfs, &default_profile_rooms(), &all_equipment_slots())
+        .expect("configure_items should succeed");
+
+    let cases = [
+        (
+            301,
+            ItemKey {
+                genre: 0,
+                detail: 200,
+                particular: 40,
+            },
+            2,
+            1,
+        ),
+        (
+            302,
+            ItemKey {
+                genre: 0,
+                detail: 100,
+                particular: 1,
+            },
+            3,
+            1,
+        ),
+        (
+            303,
+            ItemKey {
+                genre: 0,
+                detail: 99,
+                particular: 9999,
+            },
+            4,
+            1,
+        ),
+        (
+            304,
+            ItemKey {
+                genre: 1,
+                detail: 5,
+                particular: 1,
+            },
+            0,
+            2,
+        ),
+    ];
+    for (id, key, x, y) in cases {
+        feed_s2c(
+            &mut session,
+            &item_sync_packet(
+                id,
+                key,
+                ItemGridCoord::new(ROOM_BAG, x, y),
+                40,
+                40,
+                Vec::new(),
+            ),
+        );
+    }
+
+    assert!(session.request_use_bag_item(301));
+    let outbound = session.drain_outbound_packets();
+    assert_eq!(
+        outbound,
+        vec![ClientPacket::UseItem(
+            C2sUseItem::new(ROOM_BAG, 2, 1).unwrap()
+        )]
+    );
+    let wire = ProtocolDispatcher::new().encode_c2s(&outbound[0]).unwrap();
+    assert_eq!(
+        [wire[0], wire[1], wire[2], wire[3], wire[4], wire[5]],
+        [0x26, 0x02, ROOM_BAG, 2, 1, 0x7f]
+    );
+    assert_eq!(wire.len(), 6);
+
+    assert!(session.request_use_bag_item(302));
+    assert_eq!(session.drain_outbound_packets().len(), 1);
+
+    assert!(!session.request_use_bag_item(303));
+    assert!(session.drain_outbound_packets().is_empty());
+
+    assert!(!session.request_use_bag_item(304));
+    assert!(session.drain_outbound_packets().is_empty());
 }
