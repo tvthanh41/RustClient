@@ -311,10 +311,19 @@ pub struct ResolvedTextureSource {
     pub opacity_path: Option<String>,
 }
 
+/// One normal-NPC weapon model bound to a body socket (`0x005f0670`).
+#[derive(Debug, Clone)]
+pub struct NormalNpcWeaponModel {
+    pub socket_name: String,
+    pub model: Model3D,
+}
+
 /// One validated CPU model with its resolved metadata and fixture manifest.
 #[derive(Debug, Clone)]
 pub struct ValidatedNpcModel {
     pub model: Model3D,
+    pub weapons: Vec<NormalNpcWeaponModel>,
+    pub mount: Option<Model3D>,
     pub resolved: NormalNpcResolvedRes,
     pub manifest: NpcFixtureManifest,
     pub resolved_textures: Vec<(u32, ResolvedTextureSource)>,
@@ -494,7 +503,9 @@ impl NpcVisualCache {
                 self.animations.remove(&resolved.ani_path);
             }
         }
-        result
+        let mut validated = result?;
+        attach_optional_parts(vfs, display_type, &mut validated, self);
+        Ok(validated)
     }
 
     fn mesh(
@@ -683,15 +694,16 @@ fn assemble_validated_model(
         resolve_subset_texture_entries(vfs, &resolved.mtl_path, &material);
     let texture_hash = subset_texture_hashes.iter().copied().flatten().next();
     let available = anim_set.clip_count();
-    let effective_clip = resolve_available_clip(&anim_set, &resolved.clip_name, false)
-        .ok_or_else(|| {
-            WorldError::NpcVisual(NpcVisualError::UnknownClip {
-                display_type: display_type.to_string(),
-                clip: resolved.clip_name.clone(),
-                available,
-            })
-        })?
-        .to_string();
+    let effective_clip =
+        resolve_available_clip(&anim_set, &resolved.clip_name, resolved.mount.is_some())
+            .ok_or_else(|| {
+                WorldError::NpcVisual(NpcVisualError::UnknownClip {
+                    display_type: display_type.to_string(),
+                    clip: resolved.clip_name.clone(),
+                    available,
+                })
+            })?
+            .to_string();
     let mut model = Model3D::new(mesh, Some(material), Some(anim_set))
         .with_texture_hash(texture_hash)
         .with_subset_texture_hashes(subset_texture_hashes);
@@ -750,10 +762,221 @@ fn assemble_validated_model(
     let manifest = build_fixture_manifest(display_type, &resolved_effective, &model, &provenance);
     Ok(ValidatedNpcModel {
         model,
+        weapons: Vec::new(),
+        mount: None,
         resolved: resolved_effective,
         manifest,
         resolved_textures,
     })
+}
+
+trait NpcAssetLoader {
+    fn load_mesh(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        display_type: &str,
+        path: &str,
+    ) -> Result<Arc<MeshFile>, WorldError>;
+    fn load_material(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        display_type: &str,
+        path: &str,
+    ) -> Result<Arc<MaterialFile>, WorldError>;
+    fn load_anim(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        display_type: &str,
+        path: &str,
+    ) -> Result<Arc<AnimationSetFile>, WorldError>;
+}
+
+impl NpcAssetLoader for NpcVisualCache {
+    fn load_mesh(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        display_type: &str,
+        path: &str,
+    ) -> Result<Arc<MeshFile>, WorldError> {
+        self.mesh(vfs, display_type, path)
+    }
+
+    fn load_material(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        display_type: &str,
+        path: &str,
+    ) -> Result<Arc<MaterialFile>, WorldError> {
+        self.material(vfs, display_type, path)
+    }
+
+    fn load_anim(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        display_type: &str,
+        path: &str,
+    ) -> Result<Arc<AnimationSetFile>, WorldError> {
+        self.animation(vfs, display_type, path)
+    }
+}
+
+struct DirectVfsLoader;
+
+impl NpcAssetLoader for DirectVfsLoader {
+    fn load_mesh(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        display_type: &str,
+        path: &str,
+    ) -> Result<Arc<MeshFile>, WorldError> {
+        read_mesh_direct(vfs, display_type, path)
+    }
+
+    fn load_material(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        display_type: &str,
+        path: &str,
+    ) -> Result<Arc<MaterialFile>, WorldError> {
+        read_material_direct(vfs, display_type, path)
+    }
+
+    fn load_anim(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        display_type: &str,
+        path: &str,
+    ) -> Result<Arc<AnimationSetFile>, WorldError> {
+        read_anim_direct(vfs, display_type, path)
+    }
+}
+
+fn is_valid_optional_mesh(part: &str, path: &str, mesh: &MeshFile) -> bool {
+    let vertices = mesh.vertex_count();
+    let faces = mesh.face_count();
+    if vertices == 0 || faces == 0 {
+        tracing::debug!(
+            part,
+            path,
+            vertices,
+            faces,
+            "skipping normal-NPC optional mesh with empty geometry"
+        );
+        return false;
+    }
+    if let Some(reason) = crate::visual_validation::mesh_nonfinite_reason(mesh) {
+        tracing::debug!(
+            part,
+            path,
+            %reason,
+            "skipping normal-NPC optional mesh with non-finite geometry"
+        );
+        return false;
+    }
+    true
+}
+
+fn attach_optional_parts(
+    vfs: &VirtualFileSystem,
+    display_type: &str,
+    validated: &mut ValidatedNpcModel,
+    loader: &mut impl NpcAssetLoader,
+) {
+    let mounted = validated.resolved.mount.is_some();
+    for weapon_ref in &validated.resolved.weapons {
+        let mesh = match loader.load_mesh(vfs, display_type, &weapon_ref.mesh_path) {
+            Ok(m) => m,
+            Err(err) => {
+                tracing::debug!(path = %weapon_ref.mesh_path, %err, "skipping normal-NPC weapon mesh");
+                continue;
+            }
+        };
+        if !is_valid_optional_mesh("weapon", &weapon_ref.mesh_path, &mesh) {
+            continue;
+        }
+        let material = match loader.load_material(vfs, display_type, &weapon_ref.mtl_path) {
+            Ok(m) => m,
+            Err(err) => {
+                tracing::debug!(path = %weapon_ref.mtl_path, %err, "skipping normal-NPC weapon mtl");
+                continue;
+            }
+        };
+        let anim_set = weapon_ref.ani_path.as_deref().and_then(|ani_path| {
+            loader
+                .load_anim(vfs, display_type, ani_path)
+                .map_err(|err| {
+                    tracing::debug!(path = %ani_path, %err, "normal-NPC weapon ani unavailable");
+                })
+                .ok()
+        });
+        let (subset_hashes, entries) =
+            resolve_subset_texture_entries(vfs, &weapon_ref.mtl_path, &material);
+        let texture_hash = subset_hashes.iter().copied().flatten().next();
+        validated.resolved_textures.extend(entries);
+        let clip_name = anim_set.as_ref().and_then(|anim| {
+            resolve_available_clip(anim, &validated.resolved.clip_name, mounted).map(str::to_string)
+        });
+        let mut weapon_model = Model3D::new(mesh, Some(material), anim_set)
+            .with_texture_hash(texture_hash)
+            .with_subset_texture_hashes(subset_hashes);
+        if let Some(clip) = clip_name {
+            weapon_model.set_clip(&clip);
+        }
+        validated.weapons.push(NormalNpcWeaponModel {
+            socket_name: weapon_ref.socket_name.clone(),
+            model: weapon_model,
+        });
+    }
+
+    if let Some(mount_ref) = &validated.resolved.mount {
+        let mesh = match loader.load_mesh(vfs, display_type, &mount_ref.mesh_path) {
+            Ok(m) => m,
+            Err(err) => {
+                tracing::debug!(path = %mount_ref.mesh_path, %err, "skipping normal-NPC mount mesh");
+                return;
+            }
+        };
+        if !is_valid_optional_mesh("mount", &mount_ref.mesh_path, &mesh) {
+            return;
+        }
+        let material = match loader.load_material(vfs, display_type, &mount_ref.mtl_path) {
+            Ok(m) => m,
+            Err(err) => {
+                tracing::debug!(path = %mount_ref.mtl_path, %err, "skipping normal-NPC mount mtl");
+                return;
+            }
+        };
+        let anim_set = match loader.load_anim(vfs, display_type, &mount_ref.ani_path) {
+            Ok(anim) => Some(anim),
+            Err(_) => {
+                let fallback = format!(
+                    r"{}\骑马空手站立.Ani",
+                    mount_ref.ani_dir.trim_end_matches(['\\', '/'])
+                );
+                loader
+                    .load_anim(vfs, display_type, &fallback)
+                    .map_err(|err| {
+                        tracing::debug!(path = %fallback, %err, "normal-NPC mount fallback ani unavailable");
+                    })
+                    .ok()
+            }
+        };
+        let (subset_hashes, entries) =
+            resolve_subset_texture_entries(vfs, &mount_ref.mtl_path, &material);
+        let texture_hash = subset_hashes.iter().copied().flatten().next();
+        validated.resolved_textures.extend(entries);
+        let clip_name = anim_set.as_ref().and_then(|anim| {
+            resolve_available_clip(anim, &mount_ref.clip_name, true).map(str::to_string)
+        });
+        let mut mount_model = Model3D::new(mesh, Some(material), anim_set)
+            .with_texture_hash(texture_hash)
+            .with_subset_texture_hashes(subset_hashes);
+        mount_model.speed_percent = validated.resolved.speed_percent as f32;
+        if let Some(clip) = clip_name {
+            mount_model.set_clip(&clip);
+        }
+        validated.mount = Some(mount_model);
+    }
 }
 
 /// Returns `requested` when present, else the first available of the mounted/unmounted fallback chain,
@@ -785,6 +1008,42 @@ pub fn resolve_available_clip<'a>(
     anim_set.clips.first().map(|c| c.name.as_str())
 }
 
+fn read_mesh_direct(
+    vfs: &VirtualFileSystem,
+    display_type: &str,
+    path: &str,
+) -> Result<Arc<MeshFile>, WorldError> {
+    let bytes = read_vfs_gbk(vfs, path)
+        .map_err(|e| missing(display_type, NpcResourceKind::Mesh, path, e))?;
+    Ok(Arc::new(MeshFile::parse(&bytes).map_err(|e| {
+        corrupt(display_type, NpcResourceKind::Mesh, path, e)
+    })?))
+}
+
+fn read_material_direct(
+    vfs: &VirtualFileSystem,
+    display_type: &str,
+    path: &str,
+) -> Result<Arc<MaterialFile>, WorldError> {
+    let bytes = read_vfs_gbk(vfs, path)
+        .map_err(|e| missing(display_type, NpcResourceKind::Material, path, e))?;
+    Ok(Arc::new(MaterialFile::parse(&bytes).map_err(|e| {
+        corrupt(display_type, NpcResourceKind::Material, path, e)
+    })?))
+}
+
+fn read_anim_direct(
+    vfs: &VirtualFileSystem,
+    display_type: &str,
+    path: &str,
+) -> Result<Arc<AnimationSetFile>, WorldError> {
+    let bytes = read_vfs_gbk(vfs, path)
+        .map_err(|e| missing(display_type, NpcResourceKind::Animation, path, e))?;
+    Ok(Arc::new(AnimationSetFile::parse(&bytes).map_err(|e| {
+        corrupt(display_type, NpcResourceKind::Animation, path, e)
+    })?))
+}
+
 /// Resolves and validates one normal-NPC CPU model.
 ///
 /// Steps: registry resolve, VFS `mesh`/`mtl`/`ani` reads, binary parses,
@@ -801,49 +1060,15 @@ pub fn load_normal_npc_model(
     action: LogicalAction,
 ) -> Result<ValidatedNpcModel, WorldError> {
     let resolved = resolve_for_action(registry, display_type, action)?;
+    let mesh = read_mesh_direct(vfs, display_type, &resolved.mesh_path)?;
+    let material = read_material_direct(vfs, display_type, &resolved.mtl_path)?;
+    let anim_set = read_anim_direct(vfs, display_type, &resolved.ani_path)?;
 
-    let mesh_bytes = read_vfs_gbk(vfs, &resolved.mesh_path)
-        .map_err(|e| missing(display_type, NpcResourceKind::Mesh, &resolved.mesh_path, e))?;
-    let mesh = Arc::new(
-        MeshFile::parse(&mesh_bytes)
-            .map_err(|e| corrupt(display_type, NpcResourceKind::Mesh, &resolved.mesh_path, e))?,
-    );
-
-    let mtl_bytes = read_vfs_gbk(vfs, &resolved.mtl_path).map_err(|e| {
-        missing(
-            display_type,
-            NpcResourceKind::Material,
-            &resolved.mtl_path,
-            e,
-        )
-    })?;
-    let material = Arc::new(MaterialFile::parse(&mtl_bytes).map_err(|e| {
-        corrupt(
-            display_type,
-            NpcResourceKind::Material,
-            &resolved.mtl_path,
-            e,
-        )
-    })?);
-
-    let ani_bytes = read_vfs_gbk(vfs, &resolved.ani_path).map_err(|e| {
-        missing(
-            display_type,
-            NpcResourceKind::Animation,
-            &resolved.ani_path,
-            e,
-        )
-    })?;
-    let anim_set = Arc::new(AnimationSetFile::parse(&ani_bytes).map_err(|e| {
-        corrupt(
-            display_type,
-            NpcResourceKind::Animation,
-            &resolved.ani_path,
-            e,
-        )
-    })?);
-
-    assemble_validated_model(vfs, display_type, &resolved, mesh, material, anim_set)
+    let mut validated =
+        assemble_validated_model(vfs, display_type, &resolved, mesh, material, anim_set)?;
+    let mut loader = DirectVfsLoader;
+    attach_optional_parts(vfs, display_type, &mut validated, &mut loader);
+    Ok(validated)
 }
 
 /// Explicit support classification for one `\settings\npcs.txt` template entry.
@@ -1016,4 +1241,69 @@ pub fn classify_npc_resource_corpus(
     }
 
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_valid_optional_mesh;
+    use jx2_render::{MeshFile, MeshVertex};
+
+    #[test]
+    fn optional_mesh_gate_rejects_empty_and_non_finite_geometry() {
+        let valid_vertex = MeshVertex::default();
+        let valid_mesh = MeshFile {
+            vertices: vec![valid_vertex, valid_vertex, valid_vertex],
+            indices: vec![0, 1, 2],
+            subsets: Vec::new(),
+            bones: Vec::new(),
+            sockets: Vec::new(),
+            max_blend_weights_per_vertex: 0,
+        };
+        assert!(is_valid_optional_mesh("weapon", "valid.mesh", &valid_mesh));
+
+        let empty_vertices = MeshFile {
+            vertices: Vec::new(),
+            indices: vec![0, 1, 2],
+            subsets: Vec::new(),
+            bones: Vec::new(),
+            sockets: Vec::new(),
+            max_blend_weights_per_vertex: 0,
+        };
+        assert!(!is_valid_optional_mesh(
+            "weapon",
+            "empty_verts.mesh",
+            &empty_vertices
+        ));
+
+        let empty_faces = MeshFile {
+            vertices: vec![valid_vertex, valid_vertex, valid_vertex],
+            indices: Vec::new(),
+            subsets: Vec::new(),
+            bones: Vec::new(),
+            sockets: Vec::new(),
+            max_blend_weights_per_vertex: 0,
+        };
+        assert!(!is_valid_optional_mesh(
+            "mount",
+            "empty_faces.mesh",
+            &empty_faces
+        ));
+
+        let non_finite = MeshFile {
+            vertices: vec![
+                MeshVertex {
+                    position: [f32::NAN, 0.0, 0.0],
+                    ..valid_vertex
+                },
+                valid_vertex,
+                valid_vertex,
+            ],
+            indices: vec![0, 1, 2],
+            subsets: Vec::new(),
+            bones: Vec::new(),
+            sockets: Vec::new(),
+            max_blend_weights_per_vertex: 0,
+        };
+        assert!(!is_valid_optional_mesh("mount", "nan.mesh", &non_finite));
+    }
 }

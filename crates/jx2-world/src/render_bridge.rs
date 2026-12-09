@@ -34,10 +34,12 @@ use crate::visual_action::{
     set_model_clip_if_changed,
 };
 use crate::visual_resources::{
-    load_npc_registry, resolve_available_clip, NpcVisualCache, ResolvedTextureSource,
+    load_npc_registry, resolve_available_clip, NormalNpcWeaponModel, NpcVisualCache,
+    ResolvedTextureSource,
 };
 use crate::visual_transform::{
-    apply_paperdoll_world_transform, entity_world_mps, entity_world_transform_with_offset,
+    apply_normal_npc_world_transform, apply_paperdoll_world_transform, entity_world_mps,
+    entity_world_transform_with_offset,
 };
 use crate::visual_validation::pose_nonfinite_reason;
 use crate::world::WorldState;
@@ -101,9 +103,12 @@ pub enum EntityVisualModel {
     },
     NormalNpc {
         model: Model3D,
+        weapons: Vec<NormalNpcWeaponModel>,
+        mount: Option<Model3D>,
         mesh_path: String,
         mtl_path: String,
         ani_path: String,
+        mount_ani_path: Option<String>,
     },
 }
 
@@ -303,55 +308,89 @@ impl WorldRenderBridge {
                     continue;
                 }
 
-                // NormalNpc same-file clip-switch fast path.
+                // NormalNpc same-file clip-switch fast path (requires matching display_type so weapons/mount stay valid).
                 if let (
+                    VisualRequestKey::NormalNpc {
+                        display_type: cached_display_type,
+                        ..
+                    },
                     EntityVisualModel::NormalNpc {
                         model,
+                        weapons: _,
+                        mount,
                         mesh_path,
                         mtl_path,
                         ani_path,
+                        mount_ani_path,
                     },
                     VisualRequestKey::NormalNpc {
                         display_type,
                         action,
                     },
-                ) = (&mut instance.model, &request_key)
+                ) = (&instance.request_key, &mut instance.model, &request_key)
                 {
-                    if let Ok(resolved) = self.registry.resolve_normal_npc(display_type, *action) {
-                        let same_files = resolved.mesh_path == *mesh_path
-                            && resolved.mtl_path == *mtl_path
-                            && resolved.ani_path == *ani_path;
-                        let effective_clip = model.anim_set.as_ref().and_then(|anim| {
-                            resolve_available_clip(anim, &resolved.clip_name, false)
-                                .map(str::to_string)
-                        });
-                        let clip_valid = effective_clip.as_deref().is_some_and(|name| {
-                            model
-                                .anim_set
-                                .as_ref()
-                                .and_then(|anim| anim.find_clip(name))
-                                .is_some_and(|clip| {
-                                    let duration = clip.total_duration_ms();
-                                    duration.is_finite() && duration > 0.0
-                                })
-                        });
-                        if same_files && clip_valid {
-                            let mut candidate = model.clone();
-                            candidate.speed_percent = resolved.speed_percent as f32;
-                            set_model_clip_if_changed(
-                                &mut candidate,
-                                effective_clip.as_deref().unwrap_or(&resolved.clip_name),
-                            );
-                            let pose = candidate.evaluate_pose();
-                            let pose_valid = pose.bone_palette.len() == candidate.mesh.bone_count()
-                                && pose_nonfinite_reason(&pose).is_none();
-                            if pose_valid {
-                                *model = candidate;
-                                instance.scale_pct =
-                                    sanitize_scale_pct(resolved.scale, DEFAULT_NPC_SCALE_PCT);
-                                instance.request_key = request_key;
-                                self.failures.remove(&key);
-                                continue;
+                    if cached_display_type == display_type {
+                        if let Ok(resolved) =
+                            self.registry.resolve_normal_npc(display_type, *action)
+                        {
+                            let same_files = resolved.mesh_path == *mesh_path
+                                && resolved.mtl_path == *mtl_path
+                                && resolved.ani_path == *ani_path
+                                && resolved.mount.as_ref().map(|m| m.ani_path.as_str())
+                                    == mount_ani_path.as_deref();
+                            let mounted = mount.is_some();
+                            let effective_clip = model.anim_set.as_ref().and_then(|anim| {
+                                resolve_available_clip(anim, &resolved.clip_name, mounted)
+                                    .map(str::to_string)
+                            });
+                            let clip_valid = effective_clip.as_deref().is_some_and(|name| {
+                                model
+                                    .anim_set
+                                    .as_ref()
+                                    .and_then(|anim| anim.find_clip(name))
+                                    .is_some_and(|clip| {
+                                        let duration = clip.total_duration_ms();
+                                        duration.is_finite() && duration > 0.0
+                                    })
+                            });
+                            if same_files && clip_valid {
+                                let mut candidate = model.clone();
+                                candidate.speed_percent = resolved.speed_percent as f32;
+                                set_model_clip_if_changed(
+                                    &mut candidate,
+                                    effective_clip.as_deref().unwrap_or(&resolved.clip_name),
+                                );
+                                let pose = candidate.evaluate_pose();
+                                let pose_valid = pose.bone_palette.len()
+                                    == candidate.mesh.bone_count()
+                                    && pose_nonfinite_reason(&pose).is_none();
+                                if pose_valid {
+                                    *model = candidate;
+                                    if let (Some(mount_model), Some(mount_ref)) =
+                                        (mount.as_mut(), &resolved.mount)
+                                    {
+                                        mount_model.speed_percent = resolved.speed_percent as f32;
+                                        if let Some(mount_clip) = mount_model
+                                            .anim_set
+                                            .as_ref()
+                                            .and_then(|anim| {
+                                                resolve_available_clip(
+                                                    anim,
+                                                    &mount_ref.clip_name,
+                                                    true,
+                                                )
+                                            })
+                                            .map(str::to_string)
+                                        {
+                                            set_model_clip_if_changed(mount_model, &mount_clip);
+                                        }
+                                    }
+                                    instance.scale_pct =
+                                        sanitize_scale_pct(resolved.scale, DEFAULT_NPC_SCALE_PCT);
+                                    instance.request_key = request_key;
+                                    self.failures.remove(&key);
+                                    continue;
+                                }
                             }
                         }
                     }
@@ -407,9 +446,16 @@ impl WorldRenderBridge {
                                 request_key: request_key.clone(),
                                 model: EntityVisualModel::NormalNpc {
                                     model: validated.model,
+                                    weapons: validated.weapons,
+                                    mount: validated.mount,
                                     mesh_path: validated.resolved.mesh_path,
                                     mtl_path: validated.resolved.mtl_path,
                                     ani_path: validated.resolved.ani_path,
+                                    mount_ani_path: validated
+                                        .resolved
+                                        .mount
+                                        .as_ref()
+                                        .map(|m| m.ani_path.clone()),
                                 },
                                 scale_pct,
                             },
@@ -465,8 +511,21 @@ impl WorldRenderBridge {
                     EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => {
                         advance_paperdoll(paperdoll, dt_ms);
                     }
-                    EntityVisualModel::NormalNpc { model, .. } => {
+                    EntityVisualModel::NormalNpc {
+                        model,
+                        weapons,
+                        mount,
+                        ..
+                    } => {
                         advance_model(model, dt_ms);
+                        for weapon in weapons {
+                            if weapon.model.anim_set.is_some() {
+                                advance_model(&mut weapon.model, dt_ms);
+                            }
+                        }
+                        if let Some(mount_model) = mount {
+                            advance_model(mount_model, dt_ms);
+                        }
                     }
                 }
             }
@@ -556,8 +615,28 @@ impl WorldRenderBridge {
                                 tint,
                             );
                         }
-                        EntityVisualModel::NormalNpc { model, .. } => {
-                            model.world_transform = world_transform;
+                        EntityVisualModel::NormalNpc {
+                            model,
+                            weapons,
+                            mount,
+                            ..
+                        } => {
+                            apply_normal_npc_world_transform(
+                                model,
+                                weapons,
+                                mount.as_mut(),
+                                world_transform,
+                            );
+                            if let Some(mount_model) = mount {
+                                scene.push_model(
+                                    SceneLayer::WorldEntity,
+                                    sort_key,
+                                    entity_id,
+                                    mount_model,
+                                    BlendMode::Opaque,
+                                    tint,
+                                );
+                            }
                             scene.push_model(
                                 SceneLayer::WorldEntity,
                                 sort_key,
@@ -566,6 +645,16 @@ impl WorldRenderBridge {
                                 BlendMode::Opaque,
                                 tint,
                             );
+                            for weapon in weapons {
+                                scene.push_model(
+                                    SceneLayer::WorldEntity,
+                                    sort_key,
+                                    entity_id,
+                                    &weapon.model,
+                                    BlendMode::Opaque,
+                                    tint,
+                                );
+                            }
                         }
                     }
                 }

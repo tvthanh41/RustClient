@@ -22,7 +22,7 @@ const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const ACTIVE_CENTER: RegionCoord = RegionCoord::new(3, 3);
 const ACTIVE_MPS: (i32, i32) = (3 * 512 + 128, 3 * 1024 + 128);
 
-fn real_vfs() -> Arc<VirtualFileSystem> {
+fn real_vfs_with_paks(pak_names: &[&str]) -> Arc<VirtualFileSystem> {
     let client_path = Path::new(REAL_CLIENT_DIR);
     assert!(
         client_path.exists(),
@@ -30,7 +30,7 @@ fn real_vfs() -> Arc<VirtualFileSystem> {
     );
     let data_dir = client_path.join("data");
     let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
-    for pak_name in ["settings_c.pak", "settings.pak", "image.pak"] {
+    for pak_name in pak_names {
         let pak_path = data_dir.join(pak_name);
         assert!(
             pak_path.exists(),
@@ -42,6 +42,21 @@ fn real_vfs() -> Arc<VirtualFileSystem> {
         vfs.add_package(archive);
     }
     Arc::new(vfs)
+}
+
+fn real_vfs() -> Arc<VirtualFileSystem> {
+    real_vfs_with_paks(&["settings_c.pak", "settings.pak", "image.pak"])
+}
+
+fn real_vfs_with_shiina() -> Arc<VirtualFileSystem> {
+    real_vfs_with_paks(&[
+        "shiina.pak",
+        "update.pak",
+        "update_c.pak",
+        "settings.pak",
+        "resource.pak",
+        "image.pak",
+    ])
 }
 
 fn real_registry(vfs: &VirtualFileSystem) -> NpcResRegistry {
@@ -685,4 +700,336 @@ fn resolve_available_clip_chain_order() {
         resolve_available_clip(&mounted, "不存在", false),
         Some("行走02")
     );
+}
+
+fn setup_normal_npc_world(
+    vfs: &VirtualFileSystem,
+    dw_id: u32,
+    npc_res_type: &str,
+) -> (WorldState, EntityKey) {
+    let (mut world, _player_key) = setup_world_with_local_player(vfs, 0x1001, ACTIVE_MPS);
+    let key = world
+        .spawn_from_setting_idx(dw_id, (4u32 << 16) | 1, Some(ACTIVE_MPS))
+        .expect("spawn normal npc");
+    let npc = world.get_mut(key).expect("npc exists");
+    npc.npc_res_type = npc_res_type.to_string();
+    npc.stature_offset = 0;
+    (world, key)
+}
+
+fn expect_mesh_item(entry: &jx2_render::SceneSortItem) -> &jx2_render::SceneMeshItem {
+    match &entry.item {
+        SceneItem::Mesh(mesh) => mesh,
+        other => panic!("expected SceneItem::Mesh, got {other:?}"),
+    }
+}
+
+fn assert_strictly_ascending_insert_order(items: &[&jx2_render::SceneSortItem]) {
+    for pair in items.windows(2) {
+        assert!(
+            pair[0].insert_order < pair[1].insert_order,
+            "expected ascending insert_order: {} vs {}",
+            pair[0].insert_order,
+            pair[1].insert_order
+        );
+    }
+}
+
+#[test]
+fn armed_npc_collects_weapon_model_at_body_socket() {
+    let vfs = real_vfs_with_shiina();
+    let registry = real_registry(&vfs);
+    let mut bridge = WorldRenderBridge::with_registry(Arc::clone(&vfs), registry);
+    let dw_id = 0x3001;
+    let (world, npc_key) = setup_normal_npc_world(&vfs, dw_id, "刀匪");
+
+    let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
+    let palette = NameColorPalette::from_vfs(&vfs).expect("load character_name_color.ini");
+    let options = OverheadDisplayOptions::default();
+
+    let frame = bridge.collect_scene(&world, &camera, &palette, &options);
+    let npc_items: Vec<_> = frame
+        .scene
+        .items()
+        .iter()
+        .filter(|item| item.entity_id == u64::from(dw_id))
+        .collect();
+    assert_eq!(
+        npc_items.len(),
+        3,
+        "armed NPC should submit body + 2 weapons"
+    );
+    assert_strictly_ascending_insert_order(&npc_items);
+
+    let EntityVisualModel::NormalNpc { model, weapons, .. } =
+        &bridge.get_visual(npc_key).expect("NPC visual").model
+    else {
+        panic!("expected NormalNpc");
+    };
+    assert_eq!(weapons.len(), 2, "刀匪 should load 2 positional weapons");
+
+    // Push order: body -> weapons[0] -> weapons[1].
+    let body_mesh = expect_mesh_item(npc_items[0]);
+    assert!(Arc::ptr_eq(&body_mesh.mesh, &model.mesh));
+    assert_eq!(body_mesh.world_transform, model.world_transform);
+    assert_eq!(body_mesh.texture_hash, model.texture_hash);
+
+    for (idx, weapon) in weapons.iter().enumerate() {
+        let expected_matrix = model
+            .get_socket_world_matrix(&weapon.socket_name)
+            .unwrap_or_else(|| {
+                panic!(
+                    "armed NPC body must expose weapon socket '{}'",
+                    weapon.socket_name
+                )
+            });
+        assert_eq!(weapon.model.world_transform, expected_matrix);
+        let tex_hash = weapon
+            .model
+            .texture_hash
+            .expect("weapon should have a texture hash");
+        assert!(
+            bridge.resolved_texture_path(tex_hash).is_some(),
+            "weapon texture hash 0x{tex_hash:08x} should resolve"
+        );
+        let submitted_weapon = expect_mesh_item(npc_items[idx + 1]);
+        assert!(Arc::ptr_eq(&submitted_weapon.mesh, &weapon.model.mesh));
+        assert_eq!(submitted_weapon.world_transform, expected_matrix);
+        assert_eq!(submitted_weapon.texture_hash, Some(tex_hash));
+    }
+}
+
+#[test]
+fn mounted_npc_collects_peer_mount_at_shared_root() {
+    let vfs = real_vfs_with_shiina();
+    let registry = real_registry(&vfs);
+    let mut bridge = WorldRenderBridge::with_registry(Arc::clone(&vfs), registry);
+    let dw_id = 0x3002;
+    let (world, npc_key) = setup_normal_npc_world(&vfs, dw_id, "杨铠");
+
+    let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
+    let palette = NameColorPalette::from_vfs(&vfs).expect("load character_name_color.ini");
+    let options = OverheadDisplayOptions::default();
+
+    let frame = bridge.collect_scene(&world, &camera, &palette, &options);
+    let npc_items: Vec<_> = frame
+        .scene
+        .items()
+        .iter()
+        .filter(|item| item.entity_id == u64::from(dw_id))
+        .collect();
+    assert_eq!(
+        npc_items.len(),
+        3,
+        "mounted NPC should submit mount + body + weapon; failure={:?}",
+        bridge.failure_for(npc_key)
+    );
+    assert_strictly_ascending_insert_order(&npc_items);
+
+    let (mount_tex_hash, weapon_tex_hash) = {
+        let EntityVisualModel::NormalNpc {
+            model,
+            weapons,
+            mount,
+            ..
+        } = &bridge.get_visual(npc_key).expect("NPC visual").model
+        else {
+            panic!("expected NormalNpc");
+        };
+        let mount_model = mount.as_ref().expect("杨铠 should have a peer mount");
+        assert_eq!(model.active_clip.as_deref(), Some("骑马空手站立"));
+        assert_eq!(mount_model.active_clip.as_deref(), Some("骑马空手站立"));
+        assert_eq!(mount_model.world_transform, model.world_transform);
+        assert_eq!(weapons.len(), 1, "杨铠 should load 1 weapon");
+        let weapon = &weapons[0];
+        let expected_weapon_tf = model
+            .get_socket_world_matrix(&weapon.socket_name)
+            .unwrap_or_else(|| {
+                panic!(
+                    "mounted NPC body must expose weapon socket '{}'",
+                    weapon.socket_name
+                )
+            });
+        assert_eq!(weapon.model.world_transform, expected_weapon_tf);
+
+        let mount_tex_hash = mount_model
+            .texture_hash
+            .expect("mount should have a texture hash");
+        let weapon_tex_hash = weapon
+            .model
+            .texture_hash
+            .expect("mounted NPC weapon should have a texture hash");
+
+        // Push order: mount -> body -> weapon.
+        let mount_item = expect_mesh_item(npc_items[0]);
+        assert!(Arc::ptr_eq(&mount_item.mesh, &mount_model.mesh));
+        assert_eq!(mount_item.world_transform, model.world_transform);
+        assert_eq!(mount_item.texture_hash, Some(mount_tex_hash));
+
+        let body_item = expect_mesh_item(npc_items[1]);
+        assert!(Arc::ptr_eq(&body_item.mesh, &model.mesh));
+        assert_eq!(body_item.world_transform, model.world_transform);
+        assert_eq!(body_item.texture_hash, model.texture_hash);
+
+        let weapon_item = expect_mesh_item(npc_items[2]);
+        assert!(Arc::ptr_eq(&weapon_item.mesh, &weapon.model.mesh));
+        assert_eq!(weapon_item.world_transform, expected_weapon_tf);
+        assert_eq!(weapon_item.texture_hash, Some(weapon_tex_hash));
+
+        (mount_tex_hash, weapon_tex_hash)
+    };
+    assert!(
+        bridge.resolved_texture_path(mount_tex_hash).is_some(),
+        "mount texture hash 0x{mount_tex_hash:08x} should resolve"
+    );
+    assert!(
+        bridge.resolved_texture_path(weapon_tex_hash).is_some(),
+        "weapon texture hash 0x{weapon_tex_hash:08x} should resolve"
+    );
+
+    bridge.advance_visuals(&world, 100.0);
+    let EntityVisualModel::NormalNpc { model, mount, .. } =
+        &bridge.get_visual(npc_key).expect("NPC visual").model
+    else {
+        panic!("expected NormalNpc");
+    };
+    let mount_model = mount.as_ref().expect("mount still present");
+    assert!(model.elapsed_ms > 0.0, "body elapsed_ms should advance");
+    assert!(
+        mount_model.elapsed_ms > 0.0,
+        "mount elapsed_ms should advance"
+    );
+}
+
+#[test]
+fn in_place_display_type_change_with_shared_body_paths_reloads_weapons_and_mount() {
+    let vfs = real_vfs_with_shiina();
+    let registry = real_registry(&vfs);
+
+    // Find two valid normal NPCs that share body paths and mount_ani_path
+    // but differ in weapon count/meshes or mount mesh/mtl.
+    let mut keys: Vec<_> = registry.normal_npcs.keys().cloned().collect();
+    keys.sort();
+
+    type BodyFileSignature = (String, String, String, Option<String>);
+    let mut groups: std::collections::HashMap<
+        BodyFileSignature,
+        Vec<(String, jx2_render::NormalNpcResolvedRes)>,
+    > = std::collections::HashMap::new();
+    let stand_action = NpcDoing::Stand.to_logical_action();
+    for display_type in keys {
+        if let Ok(resolved) = registry.resolve_normal_npc(&display_type, stand_action) {
+            if resolved.weapons.is_empty() && resolved.mount.is_none() {
+                continue;
+            }
+            let sig = (
+                resolved.mesh_path.clone(),
+                resolved.mtl_path.clone(),
+                resolved.ani_path.clone(),
+                resolved.mount.as_ref().map(|m| m.ani_path.clone()),
+            );
+            groups
+                .entry(sig)
+                .or_default()
+                .push((display_type, resolved));
+        }
+    }
+
+    let mut cache = jx2_world::NpcVisualCache::new();
+    let mut selected_pair = None;
+    for mut candidates in groups.into_values() {
+        if candidates.len() < 2 {
+            continue;
+        }
+        candidates.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut valid_loaded = Vec::new();
+        for (dt, resolved) in candidates {
+            if let Ok(loaded) = cache.load_model(&vfs, &registry, &dt, stand_action) {
+                valid_loaded.push((dt, resolved, loaded));
+            }
+        }
+        for i in 0..valid_loaded.len() {
+            for j in (i + 1)..valid_loaded.len() {
+                let (dt_a, res_a, load_a) = &valid_loaded[i];
+                let (dt_b, res_b, load_b) = &valid_loaded[j];
+                let weapons_differ = res_a.weapons != res_b.weapons
+                    && (load_a.weapons.len() != load_b.weapons.len()
+                        || load_a
+                            .weapons
+                            .iter()
+                            .zip(load_b.weapons.iter())
+                            .any(|(wa, wb)| !Arc::ptr_eq(&wa.model.mesh, &wb.model.mesh)));
+                let mount_differs = res_a.mount != res_b.mount
+                    && (load_a.mount.is_some() != load_b.mount.is_some()
+                        || matches!(
+                            (&load_a.mount, &load_b.mount),
+                            (Some(ma), Some(mb)) if ma.texture_hash != mb.texture_hash || !Arc::ptr_eq(&ma.mesh, &mb.mesh)
+                        ));
+                if weapons_differ || mount_differs {
+                    selected_pair = Some((
+                        dt_a.clone(),
+                        load_a.weapons.len(),
+                        load_a.mount.is_some(),
+                        dt_b.clone(),
+                        load_b.weapons.len(),
+                        load_b.mount.as_ref().and_then(|m| m.texture_hash),
+                    ));
+                    break;
+                }
+            }
+            if selected_pair.is_some() {
+                break;
+            }
+        }
+        if selected_pair.is_some() {
+            break;
+        }
+    }
+
+    let (first_dt, _first_w, _first_m, second_dt, expected_w_len, expected_mount_tex) =
+        selected_pair.expect(
+            "real registry must contain two NPCs sharing body paths with distinct weapons/mount",
+        );
+
+    let mut bridge = WorldRenderBridge::with_registry(Arc::clone(&vfs), registry);
+    let dw_id = 0x3003;
+    let (mut world, npc_key) = setup_normal_npc_world(&vfs, dw_id, &first_dt);
+    let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
+    let palette = NameColorPalette::from_vfs(&vfs).expect("load character_name_color.ini");
+    let options = OverheadDisplayOptions::default();
+
+    let _ = bridge.collect_scene(&world, &camera, &palette, &options);
+    let attempts_after_first = bridge.load_attempts_total();
+
+    world.get_mut(npc_key).expect("npc exists").npc_res_type = second_dt.clone();
+    let frame2 = bridge.collect_scene(&world, &camera, &palette, &options);
+
+    assert!(
+        bridge.load_attempts_total() > attempts_after_first,
+        "changing display_type from '{first_dt}' to '{second_dt}' must bypass fast path and reload"
+    );
+    let instance = bridge.get_visual(npc_key).expect("reloaded visual");
+    assert_eq!(
+        instance.request_key,
+        jx2_world::VisualRequestKey::NormalNpc {
+            display_type: second_dt,
+            action: stand_action,
+        }
+    );
+    let EntityVisualModel::NormalNpc { weapons, mount, .. } = &instance.model else {
+        panic!("expected NormalNpc");
+    };
+    assert_eq!(weapons.len(), expected_w_len);
+    assert_eq!(
+        mount.as_ref().and_then(|m| m.texture_hash),
+        expected_mount_tex
+    );
+    let expected_mesh_count = 1 + usize::from(mount.is_some()) + expected_w_len;
+    let npc_items: Vec<_> = frame2
+        .scene
+        .items()
+        .iter()
+        .filter(|item| item.entity_id == u64::from(dw_id))
+        .collect();
+    assert_eq!(npc_items.len(), expected_mesh_count);
 }

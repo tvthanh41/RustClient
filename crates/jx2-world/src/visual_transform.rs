@@ -4,9 +4,10 @@
 
 use std::f32::consts::PI;
 
-use jx2_render::{build_entity_world_transform, PaperdollCharacter, WorldMpsCoord};
+use jx2_render::{build_entity_world_transform, Model3D, PaperdollCharacter, WorldMpsCoord};
 
 use crate::entity::WorldEntity;
+use crate::visual_resources::NormalNpcWeaponModel;
 
 /// Converts a 64-direction heading (`0 = South`, `16 = West`, `32 = North`, `48 = East`)
 /// to yaw radians for [`build_entity_world_transform`] (`0.0 = South`, matching `DIR64_COS_Q10`/`DIR64_SIN_Q10`
@@ -94,5 +95,24 @@ pub fn apply_paperdoll_world_transform(
                 .or_else(|| body.get_socket_world_matrix("s_hand_l"))
                 .unwrap_or(rider_world);
         }
+    }
+}
+
+/// Shares the root transform between a normal NPC body and its peer mount (`0x005f3430`, `0x005f2e80`)
+/// and binds each weapon to its declared body socket (`0x005f0670`).
+pub fn apply_normal_npc_world_transform(
+    body: &mut Model3D,
+    weapons: &mut [NormalNpcWeaponModel],
+    mount: Option<&mut Model3D>,
+    transform: [[f32; 4]; 4],
+) {
+    body.world_transform = transform;
+    if let Some(mount_model) = mount {
+        mount_model.world_transform = transform;
+    }
+    for weapon in weapons {
+        weapon.model.world_transform = body
+            .get_socket_world_matrix(&weapon.socket_name)
+            .unwrap_or(transform);
     }
 }

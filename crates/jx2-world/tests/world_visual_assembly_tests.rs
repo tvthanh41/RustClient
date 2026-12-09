@@ -402,6 +402,7 @@ fn framed_packet_replay_produces_expected_scene_and_overhead() {
             mesh_path,
             mtl_path,
             ani_path,
+            ..
         } => {
             assert_eq!(mesh_path, &expected_attack.mesh_path);
             assert_eq!(mtl_path, &expected_attack.mtl_path);
@@ -423,6 +424,7 @@ fn framed_packet_replay_produces_expected_scene_and_overhead() {
             mesh_path,
             mtl_path,
             ani_path,
+            ..
         } => {
             assert_eq!(mesh_path, dummy_expected.mesh_path);
             assert_eq!(mtl_path, dummy_expected.mtl_path);
