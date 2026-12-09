@@ -2033,7 +2033,7 @@ fn legacy_scr03_04_05_bindings_interactions_and_screenshot_gate() {
             "legacy F3 must display TxtCurLevelExp with player experience 12345"
         );
         assert!(
-            draw.texts().any(|t| t.text.contains('-')),
+            draw.texts().any(|t| t.text.contains("Tăng cấp")),
             "legacy F3 must display TxtNextLevelExp"
         );
         let keys = host.collect_active_sprite_keys(&draw);

@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 66 | 63 | 0 | 3 |
+| 66 | 64 | 0 | 2 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -73,4 +73,4 @@
 | [TASK-22-30-02](Task-22-30-02.md) | `HIGH` | Add the `gblvar_cfg.ini` Dodge/Accuracy formula and the `uplevel.txt` EXP table module in `jx2-world` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-30-01](Task-22-30-01.md) |
 | [TASK-22-30-03](Task-22-30-03.md) | `HIGH` | Expose local combat attributes and next-level EXP through `WorldState` and `GameSession` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-30-02](Task-22-30-02.md), [TASK-22-23-02](Task-22-23-02.md), [TASK-22-25B](Task-22-25B.md) |
 | [TASK-22-30B](Task-22-30B.md) | `CRITICAL` | Remove the F3 stat permutation and align the wire order to `[Str, Dex, Eng, Vit, Ins]` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-30-01](Task-22-30-01.md), [TASK-22-26-01](Task-22-26-01.md), [TASK-22-30-03](Task-22-30-03.md) |
-| [TASK-22-30C](Task-22-30C.md) | `HIGH` | Bind all 25 F3 `[TextAttrs]` rows, 5-element widgets, and `TxtNextLevelExp`; fix `_txt1` clipping | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-30-03](Task-22-30-03.md), [TASK-22-30B](Task-22-30B.md), [TASK-22-29-04](Task-22-29-04.md) |
+| [TASK-22-30C](Task-22-30C.md) | `HIGH` | Bind all 25 F3 `[TextAttrs]` rows, 5-element widgets, and `TxtNextLevelExp`; fix `_txt1` clipping | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-30-03](Task-22-30-03.md), [TASK-22-30B](Task-22-30B.md), [TASK-22-29-04](Task-22-29-04.md) |

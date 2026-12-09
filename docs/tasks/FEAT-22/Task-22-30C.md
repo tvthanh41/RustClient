@@ -1,6 +1,6 @@
 # TASK-22-30C: Bind all 25 F3 `[TextAttrs]` rows, 5-element widgets, and `TxtNextLevelExp`; fix `_txt1` clipping
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Client Playtest Remediation — F3 attributes, UI layer)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1.5h — stop and re-plan before exceeding 2.5h

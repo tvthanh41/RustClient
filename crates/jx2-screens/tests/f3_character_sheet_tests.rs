@@ -224,6 +224,16 @@ fn legacy_f3_renders_identity_exp_five_elements_and_zero_em_dash() {
     let mut host = real_vfs_and_legacy_f3_host();
     open_legacy_f3(&mut host, &metrics);
 
+    let pre_sync_rows = legacy_f3_text_attrs_rows(&host, &metrics);
+    for (offset, row) in pre_sync_rows[4..=18].iter().enumerate() {
+        assert_eq!(
+            row[1].text.as_ref(),
+            "-",
+            "pre-sync row {} must render '-' placeholder",
+            offset + 4
+        );
+    }
+
     // Unbound player: fallback "-" for WndSubTitle, WndLabel, TxtCurLevelExp, TxtNextLevelExp; "0" for 5-elements; zero \u{2014}.
     assert_eq!(f3_widget_texts(&host, "WndSubTitle", &metrics), vec!["-"]);
     assert_eq!(f3_widget_texts(&host, "WndLabel", &metrics), vec!["-"]);
@@ -368,6 +378,16 @@ fn legacy_f3_renders_25_vietnamese_text_attrs_rows_with_exact_geometry_and_color
     let mut host = real_vfs_and_legacy_f3_host();
     open_legacy_f3(&mut host, &metrics);
 
+    let pre_sync_rows = legacy_f3_text_attrs_rows(&host, &metrics);
+    for (offset, row) in pre_sync_rows[4..=18].iter().enumerate() {
+        assert_eq!(
+            row[1].text.as_ref(),
+            "-",
+            "pre-sync row {} must render '-' placeholder",
+            offset + 4
+        );
+    }
+
     // Distinct wire stats [Str=11, Dex=22, Eng=33, Vit=44, Ins=55] and distinct HP/MP/damage.
     let mut sync = match player_sync_packet("ThanhLong", u8::from(RoleSex::Male), 60, 12_345) {
         ServerPacket::PlayerNormalSync(p) => p,
@@ -391,7 +411,25 @@ fn legacy_f3_renders_25_vietnamese_text_attrs_rows_with_exact_geometry_and_color
         &mut host,
         &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
             npc_id: LOCAL_PLAYER_ID,
-            pairs: vec![(0x1a, 7)],
+            pairs: vec![
+                (0x1a, 7),
+                (0x3b, 7),
+                (0x87, 101),
+                (0x3d, 0x0c08),
+                (0x3e, 34),
+                (0x3f, 45),
+                (0x86, 102),
+                (0x3c, 0x0900),
+                (0x82, 13),
+                (0x84, 14),
+                (0x83, 15),
+                (0x85, 16),
+                (0x89, 17),
+                (0x8a, 18),
+                (0x42, 19),
+                (0x1f, 20),
+                (0x2c, 0x0e05),
+            ],
         }),
     );
 
@@ -466,26 +504,48 @@ fn legacy_f3_renders_25_vietnamese_text_attrs_rows_with_exact_geometry_and_color
     assert_eq!(rows[3][1].text.as_ref(), "220-340");
     assert_eq!(rows[3][1].color, [205, 205, 205]);
 
-    // Rows 4..=17 (_txt5.._txt18): ASCII "-" placeholder.
-    for (offset, row) in rows[4..=17].iter().enumerate() {
-        assert_eq!(
-            row[1].text.as_ref(),
-            "-",
-            "row {} must render '-' placeholder",
-            offset + 4
-        );
-        assert_eq!(row[1].color, [205, 205, 205]);
-    }
-
-    // Row 18 (_txt19): Tốc độ di chuyển = move_speed.
-    assert!(rows[18][0].text.contains("Tốc độ di chuyển"));
-    let expected_speed = host
+    // Rows 4..=18 (_txt5.._txt19): live combat attributes after S2C 0x23 + S2C 0x34 tags.
+    let combat = host
         .world_session()
         .expect("session")
-        .local_player_identity()
-        .expect("identity")
-        .move_speed;
-    assert_eq!(rows[18][1].text.as_ref(), expected_speed.to_string());
+        .local_combat_attributes()
+        .expect("local_combat_attributes");
+    assert_ne!(combat.accuracy, combat.dodge);
+    assert!(combat.accuracy > 101);
+    assert!(combat.dodge > 102);
+    let expected_combat_rows = [
+        (4, "7".to_string()),
+        (5, combat.accuracy.to_string()),
+        (6, "12%+34".to_string()),
+        (7, "8%+45".to_string()),
+        (8, combat.dodge.to_string()),
+        (9, "9".to_string()),
+        (10, "13".to_string()),
+        (11, "14".to_string()),
+        (12, "15".to_string()),
+        (13, "16".to_string()),
+        (14, "17".to_string()),
+        (15, "18".to_string()),
+        (16, "19".to_string()),
+        (17, "20".to_string()),
+        (18, "5/14".to_string()),
+    ];
+    for (row_idx, expected) in &expected_combat_rows {
+        assert_eq!(
+            rows[*row_idx][1].text.as_ref(),
+            expected.as_str(),
+            "row {row_idx} rendered value mismatch"
+        );
+    }
+    assert!(rows[18][0].text.contains("Tốc độ di chuyển"));
+    for (offset, row) in rows[4..=18].iter().enumerate() {
+        assert_eq!(
+            row[1].color,
+            [205, 205, 205],
+            "row {} must use AttributeTextClr",
+            offset + 4
+        );
+    }
 
     // Rows 19..=23 (_txt20.._txt24): direct wire order [0=Str, 1=Dex, 2=Eng, 3=Vit, 4=Ins].
     assert!(rows[19][0].text.contains("Sức mạnh"));
@@ -728,4 +788,123 @@ fn legacy_f3_header_widgets_do_not_overlap_tabs() {
             );
         }
     }
+}
+
+#[test]
+fn legacy_f3_binds_elements_and_next_level_exp() {
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = real_vfs_and_legacy_f3_host();
+    open_legacy_f3(&mut host, &metrics);
+
+    feed_s2c(
+        &mut host,
+        &player_sync_packet("ThanhLong", u8::from(RoleSex::Male), 60, 12_345),
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![
+                (0x72, 11),
+                (0x73, 22),
+                (0x74, 33),
+                (0x75, 44),
+                (0x76, 55),
+                (0x77, 66),
+                (0x78, 77),
+                (0x79, 88),
+                (0x7a, 99),
+                (0x7b, 100),
+            ],
+        }),
+    );
+
+    let expected_elements = [
+        ("11", "22"),
+        ("33", "44"),
+        ("55", "66"),
+        ("77", "88"),
+        ("99", "100"),
+    ];
+    for (idx, (atk, def)) in expected_elements.iter().enumerate() {
+        assert_eq!(
+            f3_widget_texts(&host, &format!("txtElementAttack_{idx}"), &metrics),
+            vec![*atk]
+        );
+        assert_eq!(
+            f3_widget_texts(&host, &format!("txtElementDefend_{idx}"), &metrics),
+            vec![*def]
+        );
+    }
+
+    let next_exp = host
+        .world_session()
+        .expect("session")
+        .local_next_level_exp()
+        .expect("local_next_level_exp");
+    let prefix = {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .expect("legacy F3 open");
+        let wid = f3.tree.find("TxtNextLevelExp").expect("TxtNextLevelExp");
+        f3.tree
+            .widget(wid)
+            .unwrap()
+            .props
+            .get_text("$PrefixText")
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| p.into_owned())
+            .unwrap_or_else(|| "Next:".to_string())
+    };
+    let next_texts = f3_widget_texts(&host, "TxtNextLevelExp", &metrics);
+    assert_eq!(next_texts.len(), 1);
+    assert!(
+        !next_texts[0].ends_with(" -"),
+        "TxtNextLevelExp must not show '-' once synced, got {:?}",
+        next_texts
+    );
+    assert_eq!(next_texts[0], format!("{prefix} {next_exp}"));
+}
+
+#[test]
+fn six_digit_hp_is_not_clipped_by_attribute_pad() {
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = real_vfs_and_legacy_f3_host();
+    open_legacy_f3(&mut host, &metrics);
+
+    feed_s2c(
+        &mut host,
+        &player_sync_packet("ThanhLong", u8::from(RoleSex::Male), 60, 12_345),
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x10, 5), (0x11, 0x5280), (0x12, 4), (0x13, 0xEBC3)],
+        }),
+    );
+
+    let rows = legacy_f3_text_attrs_rows(&host, &metrics);
+    let prefix = &rows[0][0];
+    let value = &rows[0][1];
+    assert!(
+        prefix.text.contains("Sinh lực"),
+        "expected row 0 prefix 'Sinh lực', got {:?}",
+        prefix.text
+    );
+    assert_eq!(value.text.as_ref(), "322499/348800");
+    assert!(
+        prefix.scissor.width >= 180,
+        "prefix scissor width must be >= 180, got {}",
+        prefix.scissor.width
+    );
+    assert!(
+        value.scissor.right() >= prefix.rect.x + 180,
+        "value scissor right ({}) must reach prefix.rect.x + 180 ({})",
+        value.scissor.right(),
+        prefix.rect.x + 180
+    );
 }
