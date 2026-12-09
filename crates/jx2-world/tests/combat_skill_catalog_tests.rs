@@ -121,6 +121,7 @@ fn world_loads_skill_catalog_and_uses_it_for_npc_med_sync() {
             missiles_form: 1,
             lvl_set_script_raw: gbk_script_path.to_vec(),
             default_attribs: vec![("skill_interrupt_rate".to_string(), 10)],
+            ..SkillCombatRow::default()
         })
     );
     assert_eq!(
@@ -143,6 +144,7 @@ fn world_loads_skill_catalog_and_uses_it_for_npc_med_sync() {
             missiles_form: 4,
             lvl_set_script_raw: b"\\script\\skill\\second.lua".to_vec(),
             default_attribs: vec![("skill_cast_interval".to_string(), 54)],
+            ..SkillCombatRow::default()
         })
     );
 
@@ -270,5 +272,40 @@ fn world_loads_skill_catalog_and_uses_it_for_npc_med_sync() {
             row1.default_attribs
         );
         assert_eq!(jx2_vfs::hash_bytes(&row1.lvl_set_script_raw), 0x06e2458a);
+        assert_eq!(row1.weapon_limit, 32768);
+        assert_eq!(row1.horse_limit, 1);
+        assert!(!row1.cast_in_city);
+        assert!(row1.cast_in_left_key);
+        assert!(!real_table.cast_in_city(1));
+        assert_eq!(real_table.default_normal_skill_for_weapon(None), 1);
+
+        let row2 = real_table
+            .combat_row(2)
+            .expect("skill ID 2 must exist in real settings.pak");
+        assert_eq!(row2.weapon_limit, 1);
+        assert_eq!(row2.horse_limit, 1);
+        assert!(!row2.cast_in_city);
+        assert!(row2.cast_in_left_key);
+        assert_eq!(real_table.default_normal_skill_for_weapon(Some(0)), 2);
+
+        let row107 = real_table
+            .combat_row(107)
+            .expect("skill ID 107 must exist in real settings.pak");
+        assert!(real_table.is_left_selectable(107));
+        assert!(real_table.is_right_selectable(107));
+        assert_eq!(row107.horse_limit, 1);
+        assert_eq!(row107.weapon_limit, 1);
+        assert!(!row107.cast_in_city);
+        assert!(!real_table.cast_in_city(107));
+
+        assert!(real_table.cast_in_city(105));
+        assert!(!real_table.is_left_selectable(105));
+        assert!(real_table.is_right_selectable(105));
+
+        assert!(!real_table.is_left_selectable(113));
+        assert!(real_table.is_right_selectable(113));
+
+        assert!(!real_table.is_left_selectable(103));
+        assert!(!real_table.is_right_selectable(103));
     }
 }

@@ -500,3 +500,62 @@ SKILL = {
     let ok = resolve_level_from_script(90, 1, &def, &row, Some(commented)).unwrap();
     assert_eq!(ok.magic_damage.len(), 1);
 }
+
+#[test]
+fn skill_table_parses_limits_lr_selectability_and_default_normal_skills() {
+    let tsv = b"ID\tName\tType\tWeaponLimit\tHorseLimit\tCastInCity\tCastInLeftKey\n\
+1\tUnarmed\t-1\t32768\t1\t0\t1\n\
+2\tGloves\t-1\t1\t1\t0\t1\n\
+103\tPassive\t3\t1\t0\t1\t0\n\
+105\tRightOnlyCity\t1\t1\t1\t1\t0\n\
+107\tCaiBangFist\t1\t1\t1\t0\t1\n\
+113\tRightOnlyNoCity\t1\t1\t1\t0\t0\n";
+
+    let table = jx2_combat::SkillTable::parse(tsv);
+
+    let row1 = table.combat_row(1).expect("ID 1");
+    assert_eq!(row1.weapon_limit, 32768);
+    assert_eq!(row1.horse_limit, 1);
+    assert!(!row1.cast_in_city);
+    assert!(row1.cast_in_left_key);
+    assert!(!table.cast_in_city(1));
+    assert_eq!(table.default_normal_skill_for_weapon(None), 1);
+    assert!(!table.is_left_selectable(1));
+    assert!(!table.is_right_selectable(1));
+
+    let row2 = table.combat_row(2).expect("ID 2");
+    assert_eq!(row2.weapon_limit, 1);
+    assert_eq!(row2.horse_limit, 1);
+    assert!(!row2.cast_in_city);
+    assert!(row2.cast_in_left_key);
+    assert_eq!(table.default_normal_skill_for_weapon(Some(0)), 2);
+    assert_eq!(table.default_normal_skill_for_weapon(Some(5)), 1);
+    assert_eq!(table.default_normal_skill_for_weapon(Some(99)), 1);
+
+    let row107 = table.combat_row(107).expect("ID 107");
+    assert!(table.is_left_selectable(107));
+    assert!(table.is_right_selectable(107));
+    assert_eq!(row107.horse_limit, 1);
+    assert_eq!(row107.weapon_limit, 1);
+    assert!(!row107.cast_in_city);
+    assert!(!table.cast_in_city(107));
+
+    assert!(table.cast_in_city(105));
+    assert!(!table.is_left_selectable(105));
+    assert!(table.is_right_selectable(105));
+
+    assert!(!table.is_left_selectable(113));
+    assert!(table.is_right_selectable(113));
+
+    assert!(!table.is_left_selectable(103));
+    assert!(!table.is_right_selectable(103));
+}
+
+#[test]
+fn skill_combat_row_default_allows_all_weapons_foot_and_city_casts() {
+    let row = SkillCombatRow::default();
+    assert_eq!(row.weapon_limit, -1);
+    assert_eq!(row.horse_limit, 0);
+    assert!(row.cast_in_city);
+    assert!(!row.cast_in_left_key);
+}

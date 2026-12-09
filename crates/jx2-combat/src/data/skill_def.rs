@@ -60,7 +60,7 @@ pub struct SkillDef {
 }
 
 /// Extended combat columns parsed from `\settings\skill\skills.txt`.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillCombatRow {
     pub use_range: i32,
     pub burst_time: i32,
@@ -68,8 +68,31 @@ pub struct SkillCombatRow {
     pub missile_wait_time: i32,
     pub missile_num: i32,
     pub missiles_form: i32,
+    pub weapon_limit: i32,
+    pub horse_limit: u8,
+    pub cast_in_city: bool,
+    pub cast_in_left_key: bool,
     pub lvl_set_script_raw: Vec<u8>,
     pub default_attribs: Vec<(String, i32)>,
+}
+
+impl Default for SkillCombatRow {
+    fn default() -> Self {
+        Self {
+            use_range: 0,
+            burst_time: 0,
+            missile_id: 0,
+            missile_wait_time: 0,
+            missile_num: 0,
+            missiles_form: 0,
+            weapon_limit: -1,
+            horse_limit: 0,
+            cast_in_city: true,
+            cast_in_left_key: false,
+            lvl_set_script_raw: Vec::new(),
+            default_attribs: Vec::new(),
+        }
+    }
 }
 
 /// Active skill table parsed from `\settings\skill\skills.txt`.
@@ -82,6 +105,7 @@ pub struct SkillTable {
     icon_paths: HashMap<u16, Vec<u8>>,
     branch_skills: HashMap<u32, Vec<u16>>,
     common_movement_skill: Option<u16>,
+    default_normal_skills: [Option<u16>; 16],
 }
 
 struct HeaderColumns {
@@ -96,6 +120,10 @@ struct HeaderColumns {
     missile_wait_time: Option<usize>,
     missile_num: Option<usize>,
     missiles_form: Option<usize>,
+    weapon_limit: Option<usize>,
+    horse_limit: Option<usize>,
+    cast_in_city: Option<usize>,
+    cast_in_left_key: Option<usize>,
     lvl_set_script: Option<usize>,
     default_attribs: [Option<usize>; MAX_DEFAULT_ATTRIBS],
     default_values: [Option<usize>; MAX_DEFAULT_ATTRIBS],
@@ -114,6 +142,10 @@ impl HeaderColumns {
         let mut missile_wait_time = None;
         let mut missile_num = None;
         let mut missiles_form = None;
+        let mut weapon_limit = None;
+        let mut horse_limit = None;
+        let mut cast_in_city = None;
+        let mut cast_in_left_key = None;
         let mut lvl_set_script = None;
         let mut default_attribs = [None; MAX_DEFAULT_ATTRIBS];
         let mut default_values = [None; MAX_DEFAULT_ATTRIBS];
@@ -133,6 +165,10 @@ impl HeaderColumns {
                 "MissleWaitTime" => missile_wait_time = Some(idx),
                 "MissleNum" => missile_num = Some(idx),
                 "MisslesForm" => missiles_form = Some(idx),
+                "WeaponLimit" => weapon_limit = Some(idx),
+                "HorseLimit" => horse_limit = Some(idx),
+                "CastInCity" => cast_in_city = Some(idx),
+                "CastInLeftKey" => cast_in_left_key = Some(idx),
                 "LvlSetScript" => lvl_set_script = Some(idx),
                 _ => {
                     if let Some(rest) = trimmed.strip_prefix("DefaultAttrib") {
@@ -164,6 +200,10 @@ impl HeaderColumns {
             missile_wait_time,
             missile_num,
             missiles_form,
+            weapon_limit,
+            horse_limit,
+            cast_in_city,
+            cast_in_left_key,
             lvl_set_script,
             default_attribs,
             default_values,
@@ -182,6 +222,7 @@ impl SkillTable {
             icon_paths: HashMap::new(),
             branch_skills: HashMap::new(),
             common_movement_skill: None,
+            default_normal_skills: [None; 16],
         }
     }
 
@@ -266,6 +307,7 @@ impl SkillTable {
         let mut skills = HashMap::new();
         let mut combat_rows = HashMap::new();
         let mut display_names = HashMap::new();
+        let mut default_normal_skills = [None; 16];
 
         for raw in lines {
             let line = trim_cr(raw);
@@ -334,6 +376,27 @@ impl SkillTable {
                 default_attribs.push((attr_name, value));
             }
 
+            let weapon_limit = cols
+                .weapon_limit
+                .map_or(-1, |idx| parse_cell_i32(&cells, idx, -1));
+            let horse_limit = cols.horse_limit.map_or(0, |idx| {
+                u8::try_from(parse_cell_i32(&cells, idx, 0)).unwrap_or(0)
+            });
+            let cast_in_city = cols
+                .cast_in_city
+                .is_none_or(|idx| parse_cell_i32(&cells, idx, 1) != 0);
+            let cast_in_left_key = cols
+                .cast_in_left_key
+                .is_some_and(|idx| parse_cell_i32(&cells, idx, 0) != 0);
+
+            if skill_type == -1 {
+                for dt in 0..16u32 {
+                    if weapon_limit == (1i32 << dt) {
+                        default_normal_skills[dt as usize].get_or_insert(id_u16);
+                    }
+                }
+            }
+
             skills.insert(
                 id_u16,
                 SkillDef {
@@ -362,6 +425,10 @@ impl SkillTable {
                     missiles_form: cols
                         .missiles_form
                         .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
+                    weapon_limit,
+                    horse_limit,
+                    cast_in_city,
+                    cast_in_left_key,
                     lvl_set_script_raw,
                     default_attribs,
                 },
@@ -376,6 +443,7 @@ impl SkillTable {
             icon_paths: HashMap::new(),
             branch_skills: HashMap::new(),
             common_movement_skill: None,
+            default_normal_skills,
         }
     }
 
@@ -438,6 +506,47 @@ impl SkillTable {
     #[must_use]
     pub fn common_movement_skill_id(&self) -> Option<u16> {
         self.common_movement_skill
+    }
+
+    /// Returns whether `skill_id` can be bound to the Left skill slot (`0x0051a510`).
+    #[must_use]
+    pub fn is_left_selectable(&self, skill_id: u16) -> bool {
+        let Some(def) = self.skills.get(&skill_id) else {
+            return false;
+        };
+        if def.skill_type == -1 || matches!(def.skill_type % 100, 0 | 3 | 6 | 25) {
+            return false;
+        }
+        self.combat_rows
+            .get(&skill_id)
+            .is_some_and(|row| row.cast_in_left_key)
+    }
+
+    /// Returns whether `skill_id` can be bound to the Right skill slot (`0x0051a270`).
+    #[must_use]
+    pub fn is_right_selectable(&self, skill_id: u16) -> bool {
+        self.skills
+            .get(&skill_id)
+            .is_some_and(|def| !matches!(def.skill_type % 100, -1 | 0 | 3 | 6 | 25))
+    }
+
+    /// Returns whether `skill_id` may be cast inside city/peace zones (`skills.txt` `CastInCity`).
+    #[must_use]
+    pub fn cast_in_city(&self, skill_id: u16) -> bool {
+        self.combat_rows
+            .get(&skill_id)
+            .is_none_or(|row| row.cast_in_city)
+    }
+
+    /// Returns the default `Type == -1` normal-attack skill ID for `weapon_detail_type` (`0x005058b0`).
+    #[must_use]
+    pub fn default_normal_skill_for_weapon(&self, weapon_detail_type: Option<u16>) -> u16 {
+        let slot = match weapon_detail_type {
+            None => 15,
+            Some(dt) if usize::from(dt) < 16 => usize::from(dt),
+            Some(_) => return 1,
+        };
+        self.default_normal_skills[slot].unwrap_or(1)
     }
 
     #[must_use]
