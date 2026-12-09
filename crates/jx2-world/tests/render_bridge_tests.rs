@@ -6,14 +6,16 @@ use std::path::Path;
 use std::sync::Arc;
 
 use jx2_render::{
-    calculate_isometric_sort_key_mps, IsometricCamera, NpcResRegistry, RegionCoord, SceneItem,
+    calculate_isometric_sort_key_mps, read_vfs_gbk, AnimationClip, AnimationSetFile,
+    AnimationTrackData, IsometricCamera, LogicalAction, NpcResRegistry, RegionCoord, SceneItem,
     SceneLayer, ScreenCoord, MAT4_IDENTITY,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
-    entity_world_mps, entity_world_transform, load_npc_registry, mps_to_map, EntityKey,
-    EntityVisualModel, NameColorPalette, NpcKind, NpcTemplateTable, OverheadDisplayOptions,
-    RenderFrame, WorldMpsCoord, WorldRenderBridge, WorldState, MAX_VISUAL_LOAD_ATTEMPTS,
+    entity_world_mps, entity_world_transform, load_npc_registry, mps_to_map,
+    resolve_available_clip, EntityKey, EntityVisualModel, NameColorPalette, NpcDoing, NpcKind,
+    NpcTemplateTable, OverheadDisplayOptions, RenderFrame, WorldMpsCoord, WorldRenderBridge,
+    WorldState, MAX_VISUAL_LOAD_ATTEMPTS,
 };
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
@@ -538,4 +540,149 @@ fn visibility_split_and_local_sleep_effect_reach_render_frame() {
     world.apply_local_sleep_bit(local_dw_id, false);
     let frame_awake = bridge.collect_scene(&world, &camera, &palette, &options);
     assert!(!frame_awake.local_sleep_effect_active);
+}
+
+#[test]
+fn missing_clip_falls_back_instead_of_removing_visual() {
+    let vfs = real_vfs();
+    let registry = real_registry(&vfs);
+    let run_res = registry
+        .resolve_normal_npc("木人桩", LogicalAction::Run)
+        .expect("resolve wooden dummy run");
+    let ani_bytes = read_vfs_gbk(&vfs, &run_res.ani_path).expect("001a.Ani bytes");
+    let ani_set = AnimationSetFile::parse(&ani_bytes).expect("001a.Ani parses");
+    assert!(
+        ani_set.find_clip(&run_res.clip_name).is_none(),
+        "requested Run clip '{}' must be absent from {}",
+        run_res.clip_name,
+        run_res.ani_path
+    );
+
+    let mut bridge = WorldRenderBridge::new(Arc::clone(&vfs)).expect("bridge init");
+    let (mut world, _player_key) = setup_world_with_local_player(&vfs, 0x1001, ACTIVE_MPS);
+
+    let stand_npc_dw_id = 0x5001;
+    let stand_npc_key = spawn_wooden_dummy(
+        &mut world,
+        stand_npc_dw_id,
+        (ACTIVE_MPS.0 + 32, ACTIVE_MPS.1 + 32),
+        0,
+        0,
+    );
+
+    let cold_run_dw_id = 0x5002;
+    let cold_run_key = spawn_wooden_dummy(
+        &mut world,
+        cold_run_dw_id,
+        (ACTIVE_MPS.0 + 64, ACTIVE_MPS.1 + 64),
+        0,
+        0,
+    );
+    world.get_mut(cold_run_key).expect("cold run npc").doing = NpcDoing::Run;
+
+    let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
+    let palette = NameColorPalette::default();
+    let options = OverheadDisplayOptions::default();
+
+    let active_clip = |bridge: &WorldRenderBridge, key: EntityKey| match &bridge
+        .get_visual(key)
+        .expect("visual present")
+        .model
+    {
+        EntityVisualModel::NormalNpc { model, .. } => model.active_clip.clone(),
+        other => panic!("expected NormalNpc, got {other:?}"),
+    };
+
+    let frame1 = bridge.collect_scene(&world, &camera, &palette, &options);
+    assert!(scene_mesh_ids(&frame1).contains(&u64::from(stand_npc_dw_id)));
+    assert!(scene_mesh_ids(&frame1).contains(&u64::from(cold_run_dw_id)));
+    assert!(bridge.failure_for(stand_npc_key).is_none());
+    assert!(bridge.failure_for(cold_run_key).is_none());
+    assert_eq!(
+        active_clip(&bridge, stand_npc_key).as_deref(),
+        Some("站立01")
+    );
+    assert_eq!(
+        active_clip(&bridge, cold_run_key).as_deref(),
+        Some("站立01")
+    );
+
+    let attempts_after_frame1 = bridge.load_attempts_total();
+
+    // Transition stand_npc to Run (missing in 001a.Ani): same-file fast path must keep it visible without reloading.
+    world.get_mut(stand_npc_key).expect("stand npc").doing = NpcDoing::Run;
+    let frame2 = bridge.collect_scene(&world, &camera, &palette, &options);
+    assert_eq!(
+        bridge.load_attempts_total(),
+        attempts_after_frame1,
+        "Stand->Run must reuse the same-file fast path without a full reload"
+    );
+    assert!(scene_mesh_ids(&frame2).contains(&u64::from(stand_npc_dw_id)));
+    assert!(bridge.failure_for(stand_npc_key).is_none());
+    assert_eq!(
+        active_clip(&bridge, stand_npc_key).as_deref(),
+        Some("站立01")
+    );
+}
+
+fn make_test_anim_set(names: &[&str]) -> AnimationSetFile {
+    let clips = names
+        .iter()
+        .map(|name| AnimationClip {
+            name: (*name).to_string(),
+            anim_type: 0,
+            track: AnimationTrackData::Unknown {
+                anim_type: 0,
+                raw_data: Vec::new(),
+            },
+        })
+        .collect();
+    AnimationSetFile { mask: 0, clips }
+}
+
+#[test]
+fn resolve_available_clip_chain_order() {
+    let empty = make_test_anim_set(&[]);
+    assert_eq!(resolve_available_clip(&empty, "站立01", false), None);
+
+    let full = make_test_anim_set(&["其他", "待机", "站立01", "行走01", "行走02"]);
+    assert_eq!(resolve_available_clip(&full, "其他", false), Some("其他"));
+    assert_eq!(
+        resolve_available_clip(&full, "不存在", false),
+        Some("行走02")
+    );
+
+    let no_walk2 = make_test_anim_set(&["其他", "待机", "站立01", "行走01"]);
+    assert_eq!(
+        resolve_available_clip(&no_walk2, "不存在", false),
+        Some("行走01")
+    );
+
+    let no_walk = make_test_anim_set(&["其他", "待机", "站立01"]);
+    assert_eq!(
+        resolve_available_clip(&no_walk, "不存在", false),
+        Some("站立01")
+    );
+
+    let idle_only = make_test_anim_set(&["其他", "待机"]);
+    assert_eq!(
+        resolve_available_clip(&idle_only, "不存在", false),
+        Some("待机")
+    );
+
+    let arbitrary_only = make_test_anim_set(&["自定义动作", "备用"]);
+    assert_eq!(
+        resolve_available_clip(&arbitrary_only, "不存在", false),
+        Some("自定义动作")
+    );
+
+    let mounted = make_test_anim_set(&["行走02", "骑马空手站立", "骑马空手行走"]);
+    assert_eq!(
+        resolve_available_clip(&mounted, "不存在", true),
+        Some("骑马空手行走")
+    );
+    assert_eq!(
+        resolve_available_clip(&mounted, "不存在", false),
+        Some("行走02")
+    );
 }

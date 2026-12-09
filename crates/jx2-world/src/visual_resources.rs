@@ -682,16 +682,25 @@ fn assemble_validated_model(
     let (subset_texture_hashes, resolved_textures) =
         resolve_subset_texture_entries(vfs, &resolved.mtl_path, &material);
     let texture_hash = subset_texture_hashes.iter().copied().flatten().next();
+    let available = anim_set.clip_count();
+    let effective_clip = resolve_available_clip(&anim_set, &resolved.clip_name, false)
+        .ok_or_else(|| {
+            WorldError::NpcVisual(NpcVisualError::UnknownClip {
+                display_type: display_type.to_string(),
+                clip: resolved.clip_name.clone(),
+                available,
+            })
+        })?
+        .to_string();
     let mut model = Model3D::new(mesh, Some(material), Some(anim_set))
         .with_texture_hash(texture_hash)
         .with_subset_texture_hashes(subset_texture_hashes);
     model.speed_percent = resolved.speed_percent as f32;
-    model.set_clip(&resolved.clip_name);
-    let available = model.anim_set.as_ref().map(|a| a.clip_count()).unwrap_or(0);
+    model.set_clip(&effective_clip);
     let clip = model.get_active_clip().ok_or_else(|| {
         WorldError::NpcVisual(NpcVisualError::UnknownClip {
             display_type: display_type.to_string(),
-            clip: resolved.clip_name.clone(),
+            clip: effective_clip.clone(),
             available,
         })
     })?;
@@ -735,14 +744,45 @@ fn assemble_validated_model(
         }));
     }
 
+    let mut resolved_effective = resolved.clone();
+    resolved_effective.clip_name = effective_clip;
     let provenance = describe_vfs_provenance(vfs);
-    let manifest = build_fixture_manifest(display_type, resolved, &model, &provenance);
+    let manifest = build_fixture_manifest(display_type, &resolved_effective, &model, &provenance);
     Ok(ValidatedNpcModel {
         model,
-        resolved: resolved.clone(),
+        resolved: resolved_effective,
         manifest,
         resolved_textures,
     })
+}
+
+/// Returns `requested` when present, else the first available of the mounted/unmounted fallback chain,
+/// else the first clip; `None` only for an empty set. See docs/evidence/npc-actions-weapons-mounts-audit.md §2.2.
+#[must_use]
+pub fn resolve_available_clip<'a>(
+    anim_set: &'a AnimationSetFile,
+    requested: &str,
+    mounted: bool,
+) -> Option<&'a str> {
+    const MOUNTED_CHAIN: &[&str] = &["骑马空手奔跑", "骑马空手行走", "骑马空手站立"];
+    const UNMOUNTED_CHAIN: &[&str] = &[
+        "行走02",
+        "行走01",
+        "站立01",
+        "站立02",
+        "待机",
+        "Animation01",
+    ];
+    if let Some(clip) = anim_set.find_clip(requested) {
+        return Some(clip.name.as_str());
+    }
+    let mounted_chain: &[&str] = if mounted { MOUNTED_CHAIN } else { &[] };
+    for cand in mounted_chain.iter().chain(UNMOUNTED_CHAIN) {
+        if let Some(clip) = anim_set.find_clip(cand) {
+            return Some(clip.name.as_str());
+        }
+    }
+    anim_set.clips.first().map(|c| c.name.as_str())
 }
 
 /// Resolves and validates one normal-NPC CPU model.
@@ -831,7 +871,7 @@ pub enum NpcCorpusStatus {
     MissingAsset { kind: NpcResourceKind, path: String },
     /// One required `.mesh`/`.mtl`/`.ani` file failed binary parsing.
     CorruptAsset { kind: NpcResourceKind, path: String },
-    /// Resolved `.ani` lacks the requested clip name.
+    /// Resolved `.ani` has zero clips (any non-empty `.ani` falls back via [`resolve_available_clip`]).
     UnknownClip { clip: String, available: usize },
     /// Mesh geometry or evaluated frame-0 pose failed validation.
     InvalidGeometryOrPose { reason: String },

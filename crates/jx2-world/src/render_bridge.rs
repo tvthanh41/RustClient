@@ -33,7 +33,9 @@ use crate::visual_action::{
     advance_model, advance_paperdoll, clip_metadata_from_clip, full_action_inventory,
     set_model_clip_if_changed,
 };
-use crate::visual_resources::{load_npc_registry, NpcVisualCache, ResolvedTextureSource};
+use crate::visual_resources::{
+    load_npc_registry, resolve_available_clip, NpcVisualCache, ResolvedTextureSource,
+};
 use crate::visual_transform::{
     apply_paperdoll_world_transform, entity_world_mps, entity_world_transform_with_offset,
 };
@@ -319,18 +321,27 @@ impl WorldRenderBridge {
                         let same_files = resolved.mesh_path == *mesh_path
                             && resolved.mtl_path == *mtl_path
                             && resolved.ani_path == *ani_path;
-                        let clip_valid = model
-                            .anim_set
-                            .as_ref()
-                            .and_then(|anim| anim.find_clip(&resolved.clip_name))
-                            .is_some_and(|clip| {
-                                let duration = clip.total_duration_ms();
-                                duration.is_finite() && duration > 0.0
-                            });
+                        let effective_clip = model.anim_set.as_ref().and_then(|anim| {
+                            resolve_available_clip(anim, &resolved.clip_name, false)
+                                .map(str::to_string)
+                        });
+                        let clip_valid = effective_clip.as_deref().is_some_and(|name| {
+                            model
+                                .anim_set
+                                .as_ref()
+                                .and_then(|anim| anim.find_clip(name))
+                                .is_some_and(|clip| {
+                                    let duration = clip.total_duration_ms();
+                                    duration.is_finite() && duration > 0.0
+                                })
+                        });
                         if same_files && clip_valid {
                             let mut candidate = model.clone();
                             candidate.speed_percent = resolved.speed_percent as f32;
-                            set_model_clip_if_changed(&mut candidate, &resolved.clip_name);
+                            set_model_clip_if_changed(
+                                &mut candidate,
+                                effective_clip.as_deref().unwrap_or(&resolved.clip_name),
+                            );
                             let pose = candidate.evaluate_pose();
                             let pose_valid = pose.bone_palette.len() == candidate.mesh.bone_count()
                                 && pose_nonfinite_reason(&pose).is_none();

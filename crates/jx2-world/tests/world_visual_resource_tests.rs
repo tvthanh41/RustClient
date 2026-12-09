@@ -19,6 +19,7 @@ use jx2_world::{
 };
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+const EMPTY_ANI_BYTES: [u8; 12] = [0x4d, 0x49, 0x4e, 0x41, 0, 0, 0, 0, 0, 0, 0, 0];
 
 static OVERLAY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -85,12 +86,17 @@ fn overlay_disk_path(guard: &OverlayGuard, virtual_path: &str) -> PathBuf {
         .fold(guard.path().to_path_buf(), |p, s| p.join(s))
 }
 
-/// Writes `bytes` under `root` mirroring `virtual_path`, then returns a
-/// `DiskFirst` VFS over `root` plus the three real packages.
-fn overlay_vfs_with(guard: &OverlayGuard, virtual_path: &str, bytes: &[u8]) -> VirtualFileSystem {
+/// Writes `bytes` under `guard` mirroring `virtual_path`.
+fn write_overlay_file(guard: &OverlayGuard, virtual_path: &str, bytes: &[u8]) {
     let disk_path = overlay_disk_path(guard, virtual_path);
     std::fs::create_dir_all(disk_path.parent().expect("overlay parent")).expect("overlay dirs");
     std::fs::write(&disk_path, bytes).expect("overlay file");
+}
+
+/// Writes `bytes` under `root` mirroring `virtual_path`, then returns a
+/// `DiskFirst` VFS over `root` plus the three real packages.
+fn overlay_vfs_with(guard: &OverlayGuard, virtual_path: &str, bytes: &[u8]) -> VirtualFileSystem {
+    write_overlay_file(guard, virtual_path, bytes);
     let mut vfs = VirtualFileSystem::new(guard.path(), FindFileMode::DiskFirst);
     for pak_name in ["settings_c.pak", "settings.pak", "image.pak"] {
         let pak = PakArchive::open(Path::new(REAL_CLIENT_DIR).join("data").join(pak_name))
@@ -531,28 +537,69 @@ fn rejected_resources_evict_retry_succeeds() {
         )
         .expect("repaired animation must validate");
 
-    // 4. UnknownClip is a registry problem, not a resource problem: healthy
-    // parses stay shared and are reused after the failure.
+    // 4. UnknownClip (only possible on an empty .ani) is not a resource
+    // problem: healthy mesh/material/animation parses stay shared in the same cache.
+    let empty_ani_guard = OverlayGuard::new("empty_ani_14");
+    let empty_ani_overlay = overlay_vfs_with(
+        &empty_ani_guard,
+        r"\image\enemy\001\empty_001a.Ani",
+        &EMPTY_ANI_BYTES,
+    );
     let mut clip_cache = NpcVisualCache::new();
     let first = clip_cache
-        .load_model(&vfs, &registry, "木人桩", LogicalAction::NormalStand)
+        .load_model(
+            &empty_ani_overlay,
+            &registry,
+            "木人桩",
+            LogicalAction::NormalStand,
+        )
         .expect("first cached load");
     let mut unknown_clip = registry.clone();
     unknown_clip
         .basic_actions
         .insert("普通站立".to_string(), "不存在的clip_11_06_14".to_string());
-    match clip_cache.load_model(&vfs, &unknown_clip, "木人桩", LogicalAction::NormalStand) {
-        Err(WorldError::NpcVisual(NpcVisualError::UnknownClip { clip, .. })) => {
+    unknown_clip
+        .normal_npcs
+        .get_mut("木人桩")
+        .expect("木人桩 entry")
+        .ani = "empty_001a.Ani".to_string();
+    match clip_cache.load_model(
+        &empty_ani_overlay,
+        &unknown_clip,
+        "木人桩",
+        LogicalAction::NormalStand,
+    ) {
+        Err(WorldError::NpcVisual(NpcVisualError::UnknownClip {
+            clip, available, ..
+        })) => {
             assert_eq!(clip, "不存在的clip_11_06_14");
+            assert_eq!(available, 0);
         }
         other => panic!("expected UnknownClip, got {other:?}"),
     }
+    assert_eq!(
+        clip_cache.mesh_count(),
+        1,
+        "empty ani must not discard healthy shared mesh"
+    );
     let sibling = clip_cache
-        .load_model(&vfs, &registry, "木人桩", LogicalAction::NormalStand)
+        .load_model(
+            &empty_ani_overlay,
+            &registry,
+            "木人桩",
+            LogicalAction::NormalStand,
+        )
         .expect("sibling reuses healthy parses");
     assert!(
         std::sync::Arc::ptr_eq(&first.model.mesh, &sibling.model.mesh),
         "unknown clip must not discard healthy shared resources"
+    );
+    assert!(
+        std::sync::Arc::ptr_eq(
+            first.model.anim_set.as_ref().expect("anim"),
+            sibling.model.anim_set.as_ref().expect("anim")
+        ),
+        "unknown clip must not discard healthy shared animation"
     );
 
     // A valid sibling from the real VFS stays usable throughout.
@@ -576,13 +623,19 @@ fn warm_empty_mesh_evicts_on_proof_and_repairs() {
     empty_mesh[0x90..0x94].copy_from_slice(&0u32.to_le_bytes());
     empty_mesh[0x94..0x98].copy_from_slice(&0u32.to_le_bytes());
     let overlay = overlay_vfs_with(&guard, mesh_path, &empty_mesh);
+    write_overlay_file(&guard, r"\image\enemy\001\empty_001a.Ani", &EMPTY_ANI_BYTES);
     let overlay_registry = load_npc_registry(&overlay).expect("overlay registry must load");
 
-    // Cold unknown-clip request retains the (empty) parses.
+    // Cold unknown-clip request on a distinct zero-clip .ani retains the (empty) mesh parse.
     let mut unknown_clip = overlay_registry.clone();
     unknown_clip
         .basic_actions
         .insert("普通站立".to_string(), "不存在的clip_11_06_16".to_string());
+    unknown_clip
+        .normal_npcs
+        .get_mut("木人桩")
+        .expect("木人桩 entry")
+        .ani = "empty_001a.Ani".to_string();
     let mut cache = NpcVisualCache::new();
     match cache.load_model(
         &overlay,
@@ -590,8 +643,11 @@ fn warm_empty_mesh_evicts_on_proof_and_repairs() {
         "木人桩",
         LogicalAction::NormalStand,
     ) {
-        Err(WorldError::NpcVisual(NpcVisualError::UnknownClip { clip, .. })) => {
+        Err(WorldError::NpcVisual(NpcVisualError::UnknownClip {
+            clip, available, ..
+        })) => {
             assert_eq!(clip, "不存在的clip_11_06_16");
+            assert_eq!(available, 0);
         }
         other => panic!("expected UnknownClip, got {other:?}"),
     }
@@ -672,25 +728,34 @@ fn warm_invalid_animation_evicts_on_proof_and_repairs() {
     );
 
     let overlay = overlay_vfs_with(&guard, ani_path, &flat_ani);
+    let mut empty_mesh =
+        jx2_render::read_vfs_gbk(&vfs, r"\image\enemy\001\001.mesh").expect("mesh");
+    empty_mesh[0x90..0x94].copy_from_slice(&0u32.to_le_bytes());
+    empty_mesh[0x94..0x98].copy_from_slice(&0u32.to_le_bytes());
+    write_overlay_file(&guard, r"\image\enemy\001\empty_001.mesh", &empty_mesh);
+    write_overlay_file(&guard, r"\image\enemy\001\empty_001a.Ani", &EMPTY_ANI_BYTES);
     let overlay_registry = load_npc_registry(&overlay).expect("overlay registry must load");
 
-    // Cold unknown-clip request retains all three parses, including the
-    // damaged animation.
-    let mut unknown_clip = overlay_registry.clone();
-    unknown_clip
-        .basic_actions
-        .insert("普通站立".to_string(), "不存在的clip_11_06_16".to_string());
+    // Warm flat_ani and material in cache via EmptyGeometry (which evicts only the empty mesh).
+    let mut warm_ani_registry = overlay_registry.clone();
+    warm_ani_registry
+        .normal_npcs
+        .get_mut("木人桩")
+        .expect("木人桩 entry")
+        .mesh = "empty_001.mesh".to_string();
     let mut cache = NpcVisualCache::new();
     match cache.load_model(
         &overlay,
-        &unknown_clip,
+        &warm_ani_registry,
         "木人桩",
         LogicalAction::NormalStand,
     ) {
-        Err(WorldError::NpcVisual(NpcVisualError::UnknownClip { .. })) => {}
-        other => panic!("expected UnknownClip, got {other:?}"),
+        Err(WorldError::NpcVisual(NpcVisualError::EmptyGeometry { .. })) => {}
+        other => panic!("expected EmptyGeometry, got {other:?}"),
     }
-    assert_eq!(cache.animation_count(), 1);
+    assert_eq!(cache.mesh_count(), 0, "empty warmup mesh must be evicted");
+    assert_eq!(cache.material_count(), 1, "healthy material retained warm");
+    assert_eq!(cache.animation_count(), 1, "flat_ani retained warm");
 
     // The corrected registry proves the retained animation invalid: only
     // the animation is evicted, the healthy mesh and material stay shared.
@@ -739,15 +804,25 @@ fn warm_invalid_animation_evicts_on_proof_and_repairs() {
         }
     }
 
-    // A genuine unknown-clip request still shares the healthy parses.
+    // A genuine zero-clip .ani on the same cache fails with UnknownClip { available: 0 }
+    // while keeping the repaired mesh and animation shared.
+    let mut unknown_clip = overlay_registry.clone();
+    unknown_clip
+        .basic_actions
+        .insert("普通站立".to_string(), "不存在的clip_11_06_16".to_string());
+    unknown_clip
+        .normal_npcs
+        .get_mut("木人桩")
+        .expect("木人桩 entry")
+        .ani = "empty_001a.Ani".to_string();
     match cache.load_model(
         &overlay,
         &unknown_clip,
         "木人桩",
         LogicalAction::NormalStand,
     ) {
-        Err(WorldError::NpcVisual(NpcVisualError::UnknownClip { .. })) => {}
-        other => panic!("expected UnknownClip, got {other:?}"),
+        Err(WorldError::NpcVisual(NpcVisualError::UnknownClip { available: 0, .. })) => {}
+        other => panic!("expected UnknownClip {{ available: 0 }}, got {other:?}"),
     }
     let sibling = cache
         .load_model(
@@ -970,7 +1045,7 @@ fn missing_or_corrupt_npc_resource_isolated() {
             .expect("sibling survives missing-file failure");
     }
 
-    // 3. Unknown clip -> UnknownClip (set_clip alone is not proof).
+    // 3. Zero-clip .ani -> UnknownClip { available: 0 } (set_clip alone is not proof).
     let mut unknown_clip = registry.clone();
     unknown_clip
         .basic_actions
@@ -989,9 +1064,23 @@ fn missing_or_corrupt_npc_resource_isolated() {
         check_model.get_active_clip().is_none(),
         "no clip set yet resolves nothing"
     );
-    match load_normal_npc_model(&vfs, &unknown_clip, "木人桩", LogicalAction::NormalStand) {
-        Err(WorldError::NpcVisual(NpcVisualError::UnknownClip { clip, .. })) => {
+    let empty_ani_guard = OverlayGuard::new("empty_ani_01");
+    let empty_ani_overlay = overlay_vfs_with(
+        &empty_ani_guard,
+        r"\image\enemy\001\001a.Ani",
+        &EMPTY_ANI_BYTES,
+    );
+    match load_normal_npc_model(
+        &empty_ani_overlay,
+        &unknown_clip,
+        "木人桩",
+        LogicalAction::NormalStand,
+    ) {
+        Err(WorldError::NpcVisual(NpcVisualError::UnknownClip {
+            clip, available, ..
+        })) => {
             assert_eq!(clip, "不存在的clip_11_06_01");
+            assert_eq!(available, 0);
         }
         other => panic!("expected UnknownClip, got {other:?}"),
     }
