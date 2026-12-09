@@ -243,17 +243,53 @@ fn resolution_override_falls_back_to_smallest_above() {
 }
 
 #[test]
-fn auto_align_positions_child_inside_absolute_parent() {
-    let mut tree = tree_from(
-        "[Main]\nWidth=200\nHeight=100\n\
-         [Center]\n._Parent=Main\nWidth=50\nHeight=20\nAutoAglin=1\nXAglinType=1\nYAglinType=1\n\
-         [BottomRight]\n._Parent=Main\nWidth=20\nHeight=10\nAutoAglin=1\nXAglinType=2\nYAglinType=2\n\
-         [Stretch]\n._Parent=Main\nWidth=10\nHeight=10\nAutoAglin=1\nXAglinType=3\nYAglinType=3\n",
-    );
+fn auto_align_applies_legacy_axis_math_against_the_viewport() {
+    let mut ini = String::from("[Main]\nWidth=200\nHeight=100\n");
+    for (name, left, top, kind) in [
+        ("Fixed", 10, 20, 0),
+        ("Right", 10, 20, 1),
+        ("Scaled", 100, 50, 2),
+        ("Centered", 10, 20, 3),
+    ] {
+        ini += &format!(
+            "[{name}]\n._Parent=Main\nLeft={left}\nTop={top}\nWidth=50\nHeight=20\nAutoAglin=1\nXAglinType={kind}\nYAglinType={kind}\n"
+        );
+    }
+    let mut tree = tree_from(&ini);
     tree.apply_layout(VP);
-    assert_eq!(rect_of(&tree, "Center"), RectI::new(75, 40, 50, 20));
-    assert_eq!(rect_of(&tree, "BottomRight"), RectI::new(180, 90, 20, 10));
-    assert_eq!(rect_of(&tree, "Stretch"), RectI::new(0, 0, 200, 100));
+    for (name, x, y) in [
+        ("Fixed", 10, 20),
+        ("Right", 490, 140),
+        ("Scaled", 175, 62),
+        ("Centered", 250, 80),
+    ] {
+        assert_eq!(rect_of(&tree, name), RectI::new(x, y, 50, 20), "{name}");
+    }
+}
+
+#[test]
+fn auto_align_reanchors_roots_from_authored_position_on_every_resize() {
+    let mut bar = tree_from(
+        "[Main]\nLeft=649\nTop=554\nWidth=150\nHeight=44\nAutoAglin=1\nXAglinType=1\nYAglinType=1\n",
+    );
+    let mut scaled = tree_from("[Main]\nLeft=100\nTop=50\nWidth=50\nHeight=20\nAutoAglin=1\n");
+    for (w, h, scaled_at) in [
+        (800, 600, (100, 50)),
+        (1024, 768, (135, 66)),
+        (1280, 960, (175, 86)),
+        (1920, 1080, (275, 98)),
+        (2560, 1440, (375, 134)),
+        (800, 600, (100, 50)),
+    ] {
+        bar.apply_layout(LayoutViewport::new(w, h));
+        scaled.apply_layout(LayoutViewport::new(w, h));
+        let (b, s) = (rect_of(&bar, "Main"), rect_of(&scaled, "Main"));
+        assert_eq!(
+            ((b.x, b.y), (s.x, s.y)),
+            ((649 + w - 800, 554 + h - 600), scaled_at),
+            "{w}x{h}"
+        );
+    }
 }
 
 #[test]

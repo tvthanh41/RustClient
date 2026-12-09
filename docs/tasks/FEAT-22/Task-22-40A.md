@@ -1,6 +1,6 @@
 # TASK-22-40A: Replace the `AutoAglin` guess with legacy-exact `AutoAlignAxis` for roots and children, and split `_01..03` offsets from `Image=` tiers
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Playtest Remediation — user issue #5: minimap and 12-icon toolbar keep 800x600 positions after a resolution change)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3.5h — stop and re-plan before exceeding 5h
@@ -135,10 +135,11 @@ Run: `cargo test -p jx2-ui --test shell_resize_tests` — Expect: 4 passed.
 - `crates/jx2-screens/src/**` (TASK-22-40B); `docs/evidence/**`; `INDEX.md`; `LayoutConfig::from_props`; `resolution_sections`.
 
 ## Done when
-- [ ] Type-1 bar returns to `(649,554)` and type-2 widget to `(100,50)` after 800x600→…→2560x1440→800x600; `_01..03` apply only at 1024x768, 1280x800, 1920x1080 (`1280x960` → `y=914`, `1280x720` → `y=674`).
-- [ ] `resize_applies_exact_size_overrides_only_on_authored_resolutions` and `auto_align_reanchors_roots_from_authored_position_on_every_resize` pass (caller: `DawnUiShell::resize -> UiTree::apply_layout -> engine::apply_layout -> auto_align_widget`).
-- [ ] Scoped tests pass: `cargo test -p jx2-ui --lib --test layout_engine_tests --test shell_resize_tests --test shell_tests --test layout_real_data_tests --test dock_measure_tests --test parity_invariants_tests`; `cargo test -p jx2-screens --test pak_skin_atlas_tests --test world_huds_tests --test skill_bar_hud_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-ui --lib --test layout_engine_tests --test shell_resize_tests -- -D warnings`; `cargo fmt -p jx2-ui -p jx2-screens -- --check`.
-- [ ] Sweep: `git grep -n "apply_auto_align_children" -- crates` returns 2 hits in `engine.rs` + stale comment in `chat.rs` (TASK-22-40B); `position_variant` written in `select_resolution_variants` and read in `apply_resolution_overrides`/`auto_align_widget`.
+- [x] Type-1 bar returns to `(649,554)` and type-2 widget to `(100,50)` after 800x600→…→2560x1440→800x600; `_01..03` apply only at 1024x768, 1280x800, 1920x1080 (`1280x960` → `y=914`, `1280x720` → `y=674`).
+- [x] `resize_applies_exact_size_overrides_only_on_authored_resolutions` and `auto_align_reanchors_roots_from_authored_position_on_every_resize` pass (caller: `DawnUiShell::resize -> UiTree::apply_layout -> engine::apply_layout -> auto_align_widget`).
+- [x] Scoped tests pass: `cargo test -p jx2-ui --lib --test layout_engine_tests --test shell_resize_tests --test shell_tests --test layout_real_data_tests --test dock_measure_tests --test parity_invariants_tests`; `cargo test -p jx2-screens --test pak_skin_atlas_tests --test world_huds_tests --test skill_bar_hud_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-ui --lib --test layout_engine_tests --test shell_resize_tests -- -D warnings`; `cargo fmt -p jx2-ui -p jx2-screens -- --check`.
+- [x] Sweep: `git grep -n "apply_auto_align_children" -- crates` returns 2 hits in `engine.rs` + stale comment in `chat.rs` (TASK-22-40B); `position_variant` written in `select_resolution_variants` and read in `apply_resolution_overrides`/`auto_align_widget`.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-09: Implemented legacy `AutoAlignAxis` (types 0–3, continuous `current/base`, authored `props`) for roots & children, split exact-size `position_variant` (`_01..03`), updated `layout_engine_tests`/`shell_resize_tests`/`shell_tests`/`pak_skin_atlas_tests`; `review-18-1` approved.

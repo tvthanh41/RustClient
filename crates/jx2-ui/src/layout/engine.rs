@@ -339,6 +339,7 @@ pub fn apply_layout(tree: &mut UiTree, viewport: LayoutViewport) -> LayoutReport
         ..LayoutReport::default()
     };
     for root in roots {
+        auto_align_widget(tree, root, viewport);
         layout_node(tree, root, &mut report);
     }
 
@@ -546,7 +547,7 @@ fn layout_node(tree: &mut UiTree, id: WidgetId, report: &mut LayoutReport) {
         .unwrap_or(size);
 
     match config.mode {
-        LayoutMode::Absolute => apply_auto_align_children(tree, id, size),
+        LayoutMode::Absolute => apply_auto_align_children(tree, id, report.viewport),
         _ => {
             layout_children(tree, id, &config, size);
             report.containers += 1;
@@ -837,46 +838,68 @@ fn canvas_children(
     }
 }
 
-fn apply_auto_align_children(tree: &mut UiTree, parent: WidgetId, parent_size: (i32, i32)) {
-    let children: Vec<WidgetId> = tree.children(parent).map(|child| child.id).collect();
-    for child in children {
-        let Some(widget) = tree.widget(child) else {
-            continue;
+const DEFAULT_AUTO_ALIGN_TYPE: u8 = 2;
+
+/// Legacy `KWndWindow::AutoAlignAxis` (`0x00639f90`); scale is continuous `current / base`.
+fn auto_align_axis(coord: i32, size: i32, kind: u8, base: i32, current: i32) -> i32 {
+    match kind {
+        1 => coord + (current - base),
+        2 => {
+            ((f64::from(coord) + f64::from(size) / 2.0) * f64::from(current) / f64::from(base)
+                - f64::from(size) / 2.0) as i32
+        }
+        3 => coord + (current - base) / 2,
+        _ => coord,
+    }
+}
+
+/// Recomputes `local.x/y` from authored props so repeated resizes never accumulate (evidence §1.3).
+fn auto_align_widget(tree: &mut UiTree, id: WidgetId, viewport: LayoutViewport) {
+    let Some(widget) = tree.widget(id) else {
+        return;
+    };
+    let config = LayoutConfig::from_props(&widget.props);
+    if !config.auto_align {
+        return;
+    }
+    let exact = tree.exact_width_overrides;
+    let axis = |name: &str, kind: Option<u8>, size: i32, base: i32, current: i32| {
+        let sized = if exact {
+            exact_width_value(&widget.props, name, viewport.width)
+        } else {
+            pick_resolution_value(&widget.props, name, viewport.width)
         };
-        let config = LayoutConfig::from_props(&widget.props);
-        if !config.auto_align {
-            continue;
-        }
-        let mut rect = widget.local;
-        if let Some(kind) = config.x_aglin {
-            match kind {
-                1 => rect.x = (parent_size.0 - rect.width) / 2,
-                2 => rect.x = parent_size.0 - rect.width,
-                3 => {
-                    rect.x = 0;
-                    rect.width = parent_size.0;
-                }
-                _ => {}
-            }
-        }
-        if let Some(kind) = config.y_aglin {
-            match kind {
-                1 => rect.y = (parent_size.1 - rect.height) / 2,
-                2 => rect.y = parent_size.1 - rect.height,
-                3 => {
-                    rect.y = 0;
-                    rect.height = parent_size.1;
-                }
-                _ => {}
-            }
-        }
-        if let Some(variant) = widget.resolution_variant() {
-            rect.x = variant.get_i32("Left").unwrap_or(rect.x);
-            rect.y = variant.get_i32("Top").unwrap_or(rect.y);
-        }
-        if let Some(widget) = tree.widget_mut(child) {
-            widget.local = rect;
-        }
+        let authored = sized
+            .or_else(|| widget.props.get_i32(name))
+            .unwrap_or_default();
+        auto_align_axis(
+            authored,
+            size,
+            kind.unwrap_or(DEFAULT_AUTO_ALIGN_TYPE),
+            base,
+            current,
+        )
+    };
+    let local = widget.local;
+    let mut x = axis("Left", config.x_aglin, local.width, 800, viewport.width);
+    let mut y = axis("Top", config.y_aglin, local.height, 600, viewport.height);
+    if let Some(variant) = tree
+        .position_variant
+        .and_then(|s| widget.resolution_variants[s].as_ref())
+    {
+        x = variant.get_i32("Left").unwrap_or(x);
+        y = variant.get_i32("Top").unwrap_or(y);
+    }
+    if let Some(widget) = tree.widget_mut(id) {
+        widget.local.x = x;
+        widget.local.y = y;
+    }
+}
+
+fn apply_auto_align_children(tree: &mut UiTree, parent: WidgetId, viewport: LayoutViewport) {
+    let children: Vec<WidgetId> = tree.children(parent).map(|c| c.id).collect();
+    for child in children {
+        auto_align_widget(tree, child, viewport);
     }
 }
 
@@ -884,7 +907,9 @@ fn apply_auto_align_children(tree: &mut UiTree, parent: WidgetId, parent_size: (
 pub fn apply_resolution_overrides(tree: &mut UiTree, viewport_width: i32) -> usize {
     let mut updates: Vec<(WidgetId, Option<i32>, Option<i32>)> = Vec::new();
     for widget in tree.arena().iter() {
-        let variant = widget.resolution_variant();
+        let variant = tree
+            .position_variant
+            .and_then(|slot| widget.resolution_variants[slot].as_ref());
         let position = |axis| {
             variant
                 .and_then(|variant| variant.get_i32(axis))

@@ -139,14 +139,15 @@ fn multi_screen_draw_covers_every_open_screen() {
 #[test]
 fn real_button_with_open_screen_script_opens_help() {
     let Some(loader) = loader() else { return };
-    let Some(rich) = loader.by_hash(RICH) else {
+    if loader.by_hash(RICH).is_none() {
         return;
-    };
-    let tree = UiTree::from_layout(rich);
+    }
+    let mut shell = shell(loader);
+    assert!(shell.open(RICH));
 
     // Tìm nút có script Open(...) trong dữ liệu thật.
     let mut found = None;
-    for widget in tree.arena().iter() {
+    for widget in shell.screens()[0].tree.arena().iter() {
         if let Some(spec) = button_spec(widget) {
             if let Some(raw) = spec.script_raw.as_deref() {
                 let lower = raw.to_ascii_lowercase();
@@ -163,8 +164,6 @@ fn real_button_with_open_screen_script_opens_help() {
     };
     println!("nút {id:?} script {raw:?} tại {rect:?}");
 
-    let mut shell = shell(loader);
-    assert!(shell.open(RICH));
     let center = PointI::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
 
     shell.handle(&left_down(center), 0);

@@ -30,27 +30,30 @@ fn resize_clamps_non_autoalign_root_into_viewport() {
 }
 
 #[test]
-fn resize_keeps_autoalign_root_origin() {
-    let mut shell = synthetic(vec![doc(
-        0xA2,
-        "[Main]\nLeft=1500\nTop=900\nWidth=300\nHeight=200\nAutoAglin=1\n",
-    )]);
-    assert!(shell.open(0xA2));
-    let before = shell.screens()[0]
-        .tree
-        .widget(shell.screens()[0].root)
-        .unwrap();
-    assert_eq!((before.local.x, before.local.y), (1500, 900));
-    assert_eq!((before.absolute.x, before.absolute.y), (1500, 900));
-
-    shell.resize((800, 600));
-
-    let after = shell.screens()[0]
-        .tree
-        .widget(shell.screens()[0].root)
-        .unwrap();
-    assert_eq!((after.local.x, after.local.y), (1500, 900));
-    assert_eq!((after.absolute.x, after.absolute.y), (1500, 900));
+fn resize_applies_exact_size_overrides_only_on_authored_resolutions() {
+    let ini =
+        "[Main]\nLeft=0\nTop=554\nWidth=380\nHeight=44\nAutoAglin=1\nXAglinType=0\nYAglinType=1\n\
+[Main_01]\nLeft=-2\nTop=721\n[Main_02]\nLeft=-2\nTop=753\n[Main_03]\nLeft=-2\nTop=1033\n";
+    let mut loader = LayoutLoader::from_docs(vec![doc(0xA5, ini)]);
+    loader.set_exact_width_overrides(true);
+    let mut shell = DawnUiShell::new(loader, (2560, 1440), Box::new(MemoryClipboard::default()));
+    assert!(shell.open(0xA5));
+    for (vp, at) in [
+        ((1024, 768), (-2, 721)),
+        ((1280, 800), (-2, 753)),
+        ((1280, 960), (0, 914)),
+        ((1920, 1080), (-2, 1033)),
+        ((1280, 720), (0, 674)),
+        ((800, 600), (0, 554)),
+    ] {
+        shell.resize(vp);
+        let local = shell.screens()[0]
+            .tree
+            .widget(shell.screens()[0].root)
+            .unwrap()
+            .local;
+        assert_eq!((local.x, local.y), at, "{vp:?}");
+    }
 }
 
 #[test]

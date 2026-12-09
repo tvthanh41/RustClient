@@ -164,7 +164,7 @@ fn viewport_selects_the_same_image_for_bounds_draw_commands_and_atlas() {
         ((1024, 768), wide, RectI::new(408, 124, 568, 379)),
         ((1280, 800), wide, RectI::new(424, 124, 568, 379)),
         ((1920, 1080), wide, RectI::new(440, 124, 568, 379)),
-        ((1024, 700), base, RectI::new(400, 115, 414, 276)),
+        ((1024, 700), base, RectI::new(569, 157, 414, 276)),
         ((800, 600), base, RectI::new(342, 124, 414, 276)),
     ] {
         host.handle_window_event(

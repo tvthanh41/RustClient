@@ -426,6 +426,7 @@ impl DawnUiShell {
                     let auto_align = widget.props.get_bool("AutoAglin").unwrap_or(false);
                     let width = natural_width.unwrap_or(rect.width).min(viewport.0).max(1);
                     let height = natural_height.unwrap_or(rect.height).min(viewport.1).max(1);
+                    // Auto-aligned roots are re-anchored from authored props in apply_layout (evidence §1.3).
                     let (x, y) = if auto_align {
                         (rect.x, rect.y)
                     } else {

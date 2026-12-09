@@ -60,6 +60,7 @@ pub struct UiTree {
     /// Viewport của lượt layout gần nhất.
     pub(crate) last_viewport: Option<crate::layout::engine::LayoutViewport>,
     pub(crate) exact_width_overrides: bool,
+    pub(crate) position_variant: Option<usize>,
 }
 
 impl UiTree {
@@ -133,6 +134,7 @@ impl UiTree {
             last_sizes: HashMap::new(),
             last_viewport: None,
             exact_width_overrides,
+            position_variant: None,
         };
         tree.reflow();
         tree.normalize_scroll_parents();
@@ -635,21 +637,20 @@ impl UiTree {
             (_, 1080 | 999) => Some(2),
             _ => None,
         };
+        // `_01..03` Left/Top are hardcoded for these exact sizes only (evidence §1.2, §2).
+        self.position_variant = match (viewport.width, viewport.height) {
+            (1024, 768) => Some(0),
+            (1280, 800) => Some(1),
+            (1920, 1080) => Some(2),
+            _ => None,
+        };
         for widget in self.arena.iter_mut() {
             let next = selected.filter(|&slot| widget.resolution_variants[slot].is_some());
             if widget.active_resolution_variant == next {
                 continue;
             }
             let previous_image = widget.image_path().map(<[u8]>::to_vec);
-            let previous_x = widget.resolution_variant().and_then(|v| v.get_i32("Left"));
-            let previous_y = widget.resolution_variant().and_then(|v| v.get_i32("Top"));
             widget.active_resolution_variant = next;
-            if previous_x.is_some() {
-                widget.local.x = widget.props.get_i32("Left").unwrap_or_default();
-            }
-            if previous_y.is_some() {
-                widget.local.y = widget.props.get_i32("Top").unwrap_or_default();
-            }
             if previous_image.as_deref() != widget.image_path() {
                 if widget.props.get_i32("Width").unwrap_or_default() <= 0 {
                     widget.local.width = 0;
