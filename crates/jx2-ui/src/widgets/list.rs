@@ -69,7 +69,11 @@ pub fn list_spec(widget: &crate::tree::Widget) -> Option<ListSpec> {
     ) {
         return None;
     }
-    let color = widget.props.get_color("Color").unwrap_or([255, 255, 255]);
+    let color = widget
+        .props
+        .get_color("Color")
+        .or_else(|| widget.props.get_color("MsgColor"))
+        .unwrap_or([255, 255, 255]);
     let mut column_widths = Vec::new();
     for key in [
         "MaxRoleNameSpaceLength",
@@ -95,7 +99,11 @@ pub fn list_spec(widget: &crate::tree::Widget) -> Option<ListSpec> {
         sel_item_bg: widget.props.get_color("SelItemBgColor"),
         highlight_color: widget.props.get_color("HighLightColor"),
         offline_color: widget.props.get_color("OffLineColor"),
-        row_space: widget.props.get_i32("RowSpace").unwrap_or(0),
+        row_space: widget
+            .props
+            .get_i32("RowSpace")
+            .or_else(|| widget.props.get_i32("RowSpacing"))
+            .unwrap_or(0),
         multiline: widget.props.get_bool("MultiLine").unwrap_or(false),
         column_widths,
     })
@@ -411,5 +419,13 @@ mod tests {
         assert_eq!(source.len(), 3);
         assert_eq!(source.row_text(1).as_deref(), Some("dòng 1"));
         assert!(!source.is_offline(0));
+    }
+
+    #[test]
+    fn spec_honors_msg_color_and_row_spacing() {
+        let widget = list_widget(&[("MsgColor", "255,200,0"), ("RowSpacing", "3")]);
+        let spec = list_spec(&widget).unwrap();
+        assert_eq!(spec.color, [255, 200, 0]);
+        assert_eq!(spec.row_height(), 15);
     }
 }

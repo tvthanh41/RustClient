@@ -6735,11 +6735,12 @@ impl ScreenHost {
                     }
                     if !self.shell.has_modal() {
                         match world.session.npc_dialog_view() {
-                            Some(ActiveNpcDialogView::Say { options, .. }) => {
+                            Some(view @ ActiveNpcDialogView::Say { .. }) => {
                                 if let Some(idx) = npc_dialog_panel::hit_msg_sel_row(
                                     &self.shell,
                                     pointer,
-                                    options.len(),
+                                    &view,
+                                    metrics,
                                 ) {
                                     let _ = world.session.npc_dialog_confirm_option(idx);
                                     let _ = close_screen_by_hash(
@@ -9975,7 +9976,9 @@ impl ScreenHost {
                         }
                     } else if npc_dialog_panel::is_npc_msg_sel_hash(screen.hash) {
                         if let Some(view) = npc_dialog_view.as_ref() {
-                            npc_dialog_panel::draw_msg_sel_overlay(screen, part, viewport, view);
+                            npc_dialog_panel::draw_msg_sel_overlay(
+                                screen, part, viewport, view, metrics,
+                            );
                         }
                     } else if npc_dialog_panel::is_npc_talk_info_hash(screen.hash) {
                         npc_dialog_panel::draw_talk_info_overlay(screen, part, viewport);

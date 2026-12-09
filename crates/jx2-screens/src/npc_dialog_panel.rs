@@ -3,6 +3,7 @@ use std::sync::Arc;
 use jx2_app::{ActiveNpcDialogView, CommonInputView};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::widgets::list::{list_spec, ListSpec};
+use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI,
     SpriteKey, UiTextCmd, WidgetFlags, WidgetId, WndClass,
@@ -459,7 +460,7 @@ fn select_row_height(screen: &OpenScreen, select_id: WidgetId) -> (ListSpec, i32
         .widget(select_id)
         .and_then(list_spec)
         .unwrap_or_default();
-    let row_h = spec.row_height().max(18);
+    let row_h = spec.row_height().max(1);
     (spec, row_h)
 }
 
@@ -477,20 +478,143 @@ fn topmost_screen_at(shell: &DawnUiShell, cursor: PointI) -> Option<&OpenScreen>
         })
 }
 
-pub fn hit_msg_sel_row(shell: &DawnUiShell, cursor: PointI, option_count: usize) -> Option<usize> {
-    if option_count == 0 {
+const MSG_SEL_LIST_TOP_PAD: i32 = 24; // legacy 0x0070c07d: n*pitch + 14 (Select) + 10 (Select_List.Top)
+const MSG_SEL_LIST_BOTTOM_PAD: i32 = 27;
+
+#[derive(Debug, Clone, Copy)]
+pub struct MsgSelRow {
+    pub index: usize,
+    pub rect: RectI,
+}
+
+#[derive(Debug, Clone)]
+pub struct MsgSelLayout {
+    pub list_id: WidgetId,
+    pub prompt_lines: i32,
+    pub list_rect: RectI,
+    pub first_row: usize,
+    pub rows: Vec<MsgSelRow>, // fully visible rows only
+    pub row_heights: Vec<i32>,
+}
+
+/// Option text as drawn: server options carry a literal leading `\n` (item_test_card.lua).
+pub fn msg_sel_option_text(option: &str) -> &str {
+    option.trim_matches('\n')
+}
+
+fn msg_sel_option_lines(option: &str) -> i32 {
+    msg_sel_option_text(option).matches('\n').count() as i32 + 1
+}
+
+fn wrapped_line_count(text: &str, font: u16, width: i32, metrics: &dyn TextMetrics) -> i32 {
+    let body = text.strip_suffix('\n').unwrap_or(text); // jx2_text::layout adds no line for a trailing '\n'
+    let mut lines = 0;
+    for segment in body.split('\n') {
+        lines += 1;
+        let mut line = String::new();
+        for word in segment.split_inclusive(' ') {
+            let candidate = format!("{line}{word}");
+            if !line.is_empty() && metrics.advance(candidate.trim_end(), font) > width {
+                lines += 1;
+                line = word.to_owned();
+            } else {
+                line = candidate;
+            }
+        }
+    }
+    lines
+}
+
+pub fn max_scroll_row(heights: &[i32], viewport_h: i32) -> usize {
+    let (mut start, mut sum) = (heights.len(), 0);
+    while start > 0 && sum + heights[start - 1] <= viewport_h {
+        start -= 1;
+        sum += heights[start];
+    }
+    start.min(heights.len().saturating_sub(1))
+}
+
+pub fn msg_sel_layout(
+    screen: &OpenScreen,
+    view: &ActiveNpcDialogView,
+    metrics: &dyn TextMetrics,
+) -> Option<MsgSelLayout> {
+    let ActiveNpcDialogView::Say {
+        question,
+        options,
+        scroll_row,
+        ..
+    } = view
+    else {
+        return None;
+    };
+    let list_id = msg_sel_list_id(screen)?;
+    let list = screen.tree.widget(list_id)?;
+    if list.flags.contains(WidgetFlags::HIDDEN) {
         return None;
     }
+    let (_, pitch) = select_row_height(screen, list_id);
+    let main = screen.tree.widget(screen.root)?.absolute;
+    let info = screen
+        .tree
+        .find("InfoText_Big")
+        .and_then(|id| screen.tree.widget(id))
+        .filter(|_| screen.tree.find("Select_List") == Some(list_id)); // synthetic fallback keeps its own rect
+    let (prompt_lines, list_rect) = match info {
+        Some(info) => {
+            let font = info.props.get_i32("Font").unwrap_or(12).clamp(1, 200) as u16;
+            let space = info.props.get_i32("RowSpacing").unwrap_or(0).max(0);
+            let lines = wrapped_line_count(question, font, info.absolute.width, metrics);
+            let block = lines * (i32::from(font) + space);
+            let rect = RectI::new(
+                list.absolute.x,
+                main.y + block + MSG_SEL_LIST_TOP_PAD,
+                list.absolute.width,
+                (main.height - block - MSG_SEL_LIST_BOTTOM_PAD).max(0),
+            );
+            (lines, rect)
+        }
+        None => (0, list.absolute),
+    };
+    let row_heights: Vec<i32> = options
+        .iter()
+        .map(|o| msg_sel_option_lines(o) * pitch)
+        .collect();
+    let first_row = (*scroll_row).min(max_scroll_row(&row_heights, list_rect.height));
+    let (mut rows, mut y) = (Vec::new(), 0);
+    for (index, h) in row_heights.iter().enumerate().skip(first_row) {
+        if y + h > list_rect.height {
+            break;
+        }
+        rows.push(MsgSelRow {
+            index,
+            rect: RectI::new(list_rect.x, list_rect.y + y, list_rect.width, *h),
+        });
+        y += h;
+    }
+    Some(MsgSelLayout {
+        list_id,
+        prompt_lines,
+        list_rect,
+        first_row,
+        rows,
+        row_heights,
+    })
+}
+
+pub fn hit_msg_sel_row(
+    shell: &DawnUiShell,
+    cursor: PointI,
+    view: &ActiveNpcDialogView,
+    metrics: &dyn TextMetrics,
+) -> Option<usize> {
     let screen = topmost_screen_at(shell, cursor).filter(|s| is_npc_msg_sel_hash(s.hash))?;
-    let select_id = msg_sel_list_id(screen)?;
-    let select_widget = screen.tree.widget(select_id)?;
-    if select_widget.flags.contains(WidgetFlags::HIDDEN) || !select_widget.absolute.contains(cursor)
-    {
-        return None;
-    }
-    let (_, row_h) = select_row_height(screen, select_id);
-    let idx = usize::try_from((cursor.y - select_widget.absolute.y) / row_h).ok()?;
-    (idx < option_count).then_some(idx)
+    let layout = msg_sel_layout(screen, view, metrics)?;
+    layout
+        .rows
+        .iter()
+        .find(|row| row.rect.contains(cursor))
+        .map(|row| row.index)
 }
 
 pub fn hit_talk_info_panel(shell: &DawnUiShell, cursor: PointI) -> bool {
@@ -522,6 +646,7 @@ pub fn draw_msg_sel_overlay(
     part: &mut DrawList,
     viewport: (i32, i32),
     view: &ActiveNpcDialogView,
+    metrics: &dyn TextMetrics,
 ) {
     prepend_panel_background(
         screen,
@@ -538,53 +663,39 @@ pub fn draw_msg_sel_overlay(
     else {
         return;
     };
-    let Some(select_id) = msg_sel_list_id(screen) else {
+    let Some(layout) = msg_sel_layout(screen, view, metrics) else {
         return;
     };
-    let Some(select_widget) = screen.tree.widget(select_id) else {
-        return;
-    };
-    if select_widget.flags.contains(WidgetFlags::HIDDEN) {
-        return;
-    }
-    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
-    let select_rect = select_widget
-        .absolute
-        .intersect(&select_widget.clip)
-        .intersect(&viewport_rect);
-    if select_rect.is_empty() {
+    let (spec, _) = select_row_height(screen, layout.list_id);
+    let clip = layout
+        .list_rect
+        .intersect(&RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1)));
+    if clip.is_empty() {
         return;
     }
 
-    let (spec, row_h) = select_row_height(screen, select_id);
-    for (idx, option) in options.iter().enumerate() {
-        let row_rect = RectI::new(
-            select_rect.x,
-            select_rect.y + (idx as i32) * row_h,
-            select_rect.width,
-            row_h,
-        );
-        let scissor = row_rect.intersect(&select_rect);
+    for row in &layout.rows {
+        let scissor = row.rect.intersect(&clip);
         if scissor.is_empty() {
-            break;
+            continue;
         }
-        let is_selected = idx == *selected_index;
+        let is_selected = row.index == *selected_index;
         if is_selected {
             append_solid_box(
                 part,
-                select_id,
-                row_rect,
+                layout.list_id,
+                row.rect,
                 [64, 96, 144, 180],
                 [110, 150, 210, 255],
                 scissor,
             );
         }
         part.items.push(DrawItem::Text(UiTextCmd {
-            widget: select_id,
-            text: Arc::from(option.as_str()),
+            widget: layout.list_id,
+            text: Arc::from(msg_sel_option_text(&options[row.index])),
             font: spec.font,
             color: if is_selected {
-                spec.sel_color
+                spec.highlight_color.unwrap_or(spec.sel_color)
             } else {
                 spec.color
             },
@@ -593,10 +704,10 @@ pub fn draw_msg_sel_overlay(
             } else {
                 spec.border
             },
-            rect: row_rect,
+            rect: row.rect,
             h_align: 0,
-            v_align: 1,
-            multiline: false,
+            v_align: 0,
+            multiline: true,
             row_space: spec.row_space,
             scissor,
         }));

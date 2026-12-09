@@ -407,6 +407,7 @@ fn scenario_3_s2c_0x28_say_confirm_option_emits_c2s_0x55_sub_0x01() {
             question: "Welcome traveler!".to_owned(),
             options: vec!["Open Shop".to_owned(), "Leave".to_owned()],
             selected_index: 0,
+            scroll_row: 0,
         })
     );
 

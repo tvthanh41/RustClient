@@ -41,6 +41,7 @@ pub enum ActiveNpcDialogView {
         question: String,
         options: Vec<String>,
         selected_index: usize,
+        scroll_row: usize,
     },
     Talk {
         pages: Vec<String>,
@@ -117,6 +118,7 @@ enum ActiveNpcDialog {
         question: String,
         options: Vec<String>,
         selected_index: usize,
+        scroll_row: usize,
         reply_mode: SayReplyMode,
     },
     Talk {
@@ -158,6 +160,7 @@ impl NpcDialogState {
             question,
             options,
             selected_index: 0,
+            scroll_row: 0,
             reply_mode: SayReplyMode::Standard { dialog_param },
         });
     }
@@ -180,6 +183,7 @@ impl NpcDialogState {
             question,
             options,
             selected_index: 0,
+            scroll_row: 0,
             reply_mode: SayReplyMode::Extended {
                 param1,
                 param2,
@@ -224,6 +228,7 @@ impl NpcDialogState {
                 question,
                 options,
                 selected_index,
+                scroll_row,
                 ..
             } => Some(ActiveNpcDialogView::Say {
                 speaker_npc_id: *speaker_npc_id,
@@ -231,6 +236,7 @@ impl NpcDialogState {
                 question: question.clone(),
                 options: options.clone(),
                 selected_index: *selected_index,
+                scroll_row: *scroll_row,
             }),
             ActiveNpcDialog::Talk { pages, page_index } => Some(ActiveNpcDialogView::Talk {
                 pages: pages.clone(),
