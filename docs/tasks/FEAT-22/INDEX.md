@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 66 | 66 | 0 | 0 |
+| 85 | 66 | 0 | 19 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -74,3 +74,22 @@
 | [TASK-22-30-03](Task-22-30-03.md) | `HIGH` | Expose local combat attributes and next-level EXP through `WorldState` and `GameSession` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-30-02](Task-22-30-02.md), [TASK-22-23-02](Task-22-23-02.md), [TASK-22-25B](Task-22-25B.md) |
 | [TASK-22-30B](Task-22-30B.md) | `CRITICAL` | Remove the F3 stat permutation and align the wire order to `[Str, Dex, Eng, Vit, Ins]` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-30-01](Task-22-30-01.md), [TASK-22-26-01](Task-22-26-01.md), [TASK-22-30-03](Task-22-30-03.md) |
 | [TASK-22-30C](Task-22-30C.md) | `HIGH` | Bind all 25 F3 `[TextAttrs]` rows, 5-element widgets, and `TxtNextLevelExp`; fix `_txt1` clipping | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-30-03](Task-22-30-03.md), [TASK-22-30B](Task-22-30B.md), [TASK-22-29-04](Task-22-29-04.md) |
+| [TASK-22-31A](Task-22-31A.md) | `HIGH` | Enable persistent `jx2-client.log` (debug + release), `Targets` filter, `--log-file`/`--log-level`/`JX2_LOG`, rotation, and startup banner | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-30C](Task-22-30C.md) |
+| [TASK-22-31B](Task-22-31B.md) | `HIGH` | Add protocol, gameplay, resolution, and asset-fallback trace points for live diagnosis | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-31A](Task-22-31A.md) |
+| [TASK-22-32A](Task-22-32A.md) | `CRITICAL` | Use derived local bind pose for unmapped bones and strip parent scale from weapon sockets in `jx2-render` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-31A](Task-22-31A.md) |
+| [TASK-22-32B](Task-22-32B.md) | `CRITICAL` | Stop treating `.mtl` flag `0x0004` as alpha blend; share `primary_texture_path` and index subsets by `material_id` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-32A](Task-22-32A.md) |
+| [TASK-22-33A](Task-22-33A.md) | `CRITICAL` | Add row-indexed weapon/mount lookup, `hand_mode`, and coat polarity to `NpcResRegistry` player paperdoll | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-32B](Task-22-32B.md) |
+| [TASK-22-33B](Task-22-33B.md) | `CRITICAL` | Sync `S2C 0x34`/`0x24` player appearance into `WorldState` and build equipped player visuals | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-33A](Task-22-33A.md) |
+| [TASK-22-34A](Task-22-34A.md) | `CRITICAL` | Unify `run_mode`, emit `C2S 0x24` run/walk, and fix local-player snap/`S2C 0x27` stance reconciliation | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-31B](Task-22-31B.md), [TASK-22-33B](Task-22-33B.md) |
+| [TASK-22-34B](Task-22-34B.md) | `CRITICAL` | Gate outbound packets on `SyncEnd` and send the post-login `C2S 0x71` channel subscription handshake | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-34A](Task-22-34A.md) |
+| [TASK-22-34C](Task-22-34C.md) | `CRITICAL` | Wire QuickBar `1..=8` activation and Sit/Mount (`C2S 0x24`) hotkeys | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-34B](Task-22-34B.md) |
+| [TASK-22-35A](Task-22-35A.md) | `HIGH` | Decode `S2C 0x60` `SyncFrame`, handle `S2C 0x28` type 8, and retire misnamed S2C placeholders | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-34C](Task-22-34C.md) |
+| [TASK-22-36A](Task-22-36A.md) | `CRITICAL` | Separate `WorldEntity::route` (`KNpc+0xaa`) from `camp` so F5 loads the real route skill tree | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-34A](Task-22-34A.md) |
+| [TASK-22-36B](Task-22-36B.md) | `HIGH` | Clip/fit `WndLabeledBtn` labels and bind F5 route header and no-route text | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-36A](Task-22-36A.md) |
+| [TASK-22-37A](Task-22-37A.md) | `CRITICAL` | Add `S2C 0x5d`/`0x66`/`0x64` system-message codecs and retire `NpcHurtSync`/`NpcAttackSync` placeholders | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-35A](Task-22-35A.md) |
+| [TASK-22-37B](Task-22-37B.md) | `CRITICAL` | Route `S2C 0x5d`/`0x66`/`0x51`/`0x98`/`0x64` and `0x3d` `0xffffffff` broadcasts into the system chat | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-37A](Task-22-37A.md) |
+| [TASK-22-38](Task-22-38.md) | `CRITICAL` | Admit scripted and equippable items for right-click use (`C2S 0x26/0x02`) via item-table script column 23 | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-37B](Task-22-37B.md) |
+| [TASK-22-39](Task-22-39.md) | `CRITICAL` | Lay out `KUiMsgSel` below the prompt with shared row geometry, `\n` handling, hover, and scrolling | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-38](Task-22-38.md) |
+| [TASK-22-39-01](Task-22-39-01.md) | `CRITICAL` | Wire `KUiMsgSel` hover, wheel, and arrow scrolling in `host.rs` and add real-layout seam tests | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-39](Task-22-39.md) |
+| [TASK-22-40A](Task-22-40A.md) | `CRITICAL` | Implement legacy `AutoAlignAxis` on roots and children and separate `Image=` tiers from exact-size `_NN` overrides | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-36B](Task-22-36B.md) |
+| [TASK-22-40B](Task-22-40B.md) | `HIGH` | Normalize `KUiInteractiveBar`/chat+`KUiPlayerBar` anchoring and add the multi-resolution HUD regression suite | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-40A](Task-22-40A.md), [TASK-22-34B](Task-22-34B.md) |
