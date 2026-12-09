@@ -1,4 +1,5 @@
 pub mod action_duration;
+mod attr_tables;
 pub mod entity;
 pub mod error;
 pub mod fsm;
@@ -29,6 +30,7 @@ pub use action_duration::{
     resolve_action_duration, ticks_from_clip_metadata, ActionDurationSource, ActionDurationTable,
     DurationPreparation, ResolvedActionDuration, NPC_DOING_STATE_COUNT, SIMULATION_TICK_MS,
 };
+pub use attr_tables::{GlobalCombatFormulaConfig, LevelExpTable};
 pub use entity::{
     ActiveCastState, CharacterStatSync, CombatAttrSync, EffectiveDamageSync, EntityChatBubble,
     EntityEquipment, EntityKey, FiveElementSeries, LinkedEntityRef, LocalVitalSync, NpcKind,

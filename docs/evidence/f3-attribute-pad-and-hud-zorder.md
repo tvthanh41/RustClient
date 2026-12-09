@@ -167,3 +167,20 @@ Scheme prefix: `\ui\第三版\`.
    - **U-22-26-1:** the `BtnClose`/`BtnHelp` rects of `0x7a35dec6` have not been recorded. Owner: `TASK-22-26-01` (STOP if either intersects `x=8..336, y=8..24`).
 4. **Fixtures:** only `crates/jx2-protocol/tests/fixtures/enter_world_frame{1,2,3}.bin` are checked in. `0x3f=1` (`enter_world.pcap` F17) is not, so tests must build it synthetically.
 5. **U-3 (`reborn`):** `WorldEntity` carries no `reborn`; `character-equip-and-stat-actions.md` U-3 owns it. Until resolved, `reborn = 0` with `// TODO(FEAT-15-21-U3)`.
+
+
+---
+
+## Addendum 4 (2026-12-09) — Correction to Addendum 2 §4: 0-Based `uplevel.txt` Column Indices (`0x5fe400..0x5fe58f`)
+
+- **Used by:** [TASK-22-30-02](../tasks/FEAT-22/Task-22-30-02.md), [TASK-22-30-03](../tasks/FEAT-22/Task-22-30-03.md), [TASK-22-30C](../tasks/FEAT-22/Task-22-30C.md)
+- **Confidence:** `observed` (`objdump -d -M intel` on `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`, SHA-256 `83ba1862…`; `settings_c.pak` `0x2803c186` 25-column layout)
+- **Reproduce:** `objdump -d -M intel --start-address=0x005fe4a9 --stop-address=0x005fe590 "C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe"`
+
+1. **Why Addendum 2 §4 was off by one column:** At `0x5fe4f2..0x5fe511`, `z_unpacked.exe` calls `ITabFile::GetInteger` (`Shiina.dll`) with 1-based `nRow = level + 2` (`0x5fe502`) and 1-based `nColumn = j + reborn * 4 + 2` (`0x5fe4fa`, `j = 0..3`). `Shiina.dll` decrements **both** `nRow` and `nColumn` by `1` to convert to 0-based indices. Addendum 2 §4 converted `nRow` to 0-based `level + 1` but kept the 1-based `nColumn` offsets `2 + reborn*4` and `3 + reborn*4`.
+2. **Corrected 0-based column layout in `\settings\uplevel.txt` (`25` columns `0..=24`, `reborn in 0..=5`):**
+   - `col[1 + reborn * 4]`: EXP low (`[ebp-0x20]`, `i32` widened via `cdq`)
+   - `col[2 + reborn * 4]`: `ExpAdd{reborn}` high (`[ebp-0x1c]`, `i32` widened via `cdq`)
+   - `col[3 + reborn * 4]`: potential points (`[ebp-0x18]`)
+   - `col[4 + reborn * 4]`: title/string column (`0x5fe530`, 1-based `reborn * 4 + 5`)
+3. **Corrected formula (`0x5fe54c..0x5fe569`):** `next_exp = i64::from(col[2 + reborn * 4]) * 2_000_000_000 + i64::from(col[1 + reborn * 4])`, for `level in 1..=99` and `reborn <= 5`.
