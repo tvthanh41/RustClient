@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 66 | 52 | 0 | 14 |
+| 66 | 53 | 0 | 13 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -60,7 +60,7 @@
 | [TASK-22-26-01](Task-22-26-01.md) | `LOW` | Move F3 `WndSubTitle`/`WndLabel` into the header band above the `BtnInfoPad_0..4` tab row | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-25B](Task-22-25B.md) |
 | [TASK-22-26-02](Task-22-26-02.md) | `LOW` | Keep `KUiSelPlayer` `Level0..2` text to two lines above `LoginOrDeleteTime` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-22-01](Task-22-22-01.md) |
 | [TASK-22-27](Task-22-27.md) | `CRITICAL` | Resolve `S2C 0x24` NPCs by 32-bit `g_FileName2Id` hash of the `npcs.txt` name in `NpcTemplateTable` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-22-01](Task-22-22-01.md), [TASK-22-24-05](Task-22-24-05.md) |
-| [TASK-22-28-01](Task-22-28-01.md) | `CRITICAL` | Parse the real `基本动作表.txt` headers into `NpcResRegistry` basic and mounted actions | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-22-01](Task-22-22-01.md) |
+| [TASK-22-28-01](Task-22-28-01.md) | `CRITICAL` | Parse the real `基本动作表.txt` headers into `NpcResRegistry` basic and mounted actions | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-22-01](Task-22-22-01.md) |
 | [TASK-22-28-02](Task-22-28-02.md) | `CRITICAL` | Fall back to an available `.ani` clip so `UnknownClip` never deletes an NPC | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-24-05](Task-22-24-05.md), [TASK-22-27](Task-22-27.md), [TASK-22-28-01](Task-22-28-01.md) |
 | [TASK-22-28-03](Task-22-28-03.md) | `HIGH` | Resolve normal-NPC weapons and mounts in `jx2-render` (blocked: `U-22-3`, `U-22-4`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-28-01](Task-22-28-01.md) |
 | [TASK-22-28-04](Task-22-28-04.md) | `HIGH` | Attach and render normal-NPC weapons and mounts in the live world (blocked: `U-22-3`, `U-22-4`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-28-02](Task-22-28-02.md), [TASK-22-28-03](Task-22-28-03.md) |

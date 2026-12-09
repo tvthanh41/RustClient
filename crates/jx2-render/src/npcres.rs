@@ -289,8 +289,10 @@ pub struct NpcResRegistry {
     pub normal_npcs: HashMap<String, NormalNpcEntry>,
     /// `普通npc资源信息.txt`: key = `(Npc显示类型, action_name)`.
     pub normal_npc_speeds: HashMap<(String, String), u32>,
-    /// `基本动作表.txt`: key = `Doing`, value = `动画名`.
+    /// `基本动作表.txt`: key = `基础动作` (or legacy `Doing`), value = `马下动作名` (or legacy `动画名`).
     pub basic_actions: HashMap<String, String>,
+    // TODO(FEAT-22-28-03): read by mounted normal-NPC clip resolution.
+    pub mounted_basic_actions: HashMap<String, String>,
     /// Equipment part tables: key = `(table_filename, equip_name)`, value = `(mesh, mtl)`.
     pub equipment_parts: HashMap<(String, String), (String, String)>,
     /// Row-ordered equipment part tables: key = `table_filename`, index = 0-based `TabDocument` row (`KTabFile` row `part_id + 2`), value = `(mesh, mtl)`.
@@ -1077,20 +1079,33 @@ impl NpcResRegistry {
         }
     }
 
-    /// Parses `基本动作表.txt` into `basic_actions`.
+    /// Parses `基本动作表.txt` into `basic_actions` and `mounted_basic_actions`.
     pub fn parse_basic_actions(&mut self, tab: &TabDocument) {
-        let col_doing = tab.find_column("Doing");
-        let col_ani = tab.find_column("动画名");
+        let col_doing = tab
+            .find_column("基础动作")
+            .or_else(|| tab.find_column("Doing"));
+        let col_ani = tab
+            .find_column("马下动作名")
+            .or_else(|| tab.find_column("动画名"));
+        let col_mounted = tab.find_column("马上动作名");
 
         for row in 0..tab.row_count() {
-            if let (Some(doing), Some(ani)) = (
-                col_doing.and_then(|c| tab.get_str(row, c)),
-                col_ani.and_then(|c| tab.get_str(row, c)),
-            ) {
-                let doing = doing.trim().to_string();
-                let ani = ani.trim().to_string();
-                if !doing.is_empty() && !ani.is_empty() {
-                    self.basic_actions.insert(doing, ani);
+            let Some(doing) = col_doing.and_then(|c| tab.get_str(row, c)).map(str::trim) else {
+                continue;
+            };
+            if doing.is_empty() {
+                continue;
+            }
+            if let Some(ani) = col_ani.and_then(|c| tab.get_str(row, c)).map(str::trim) {
+                if !ani.is_empty() {
+                    self.basic_actions
+                        .insert(doing.to_string(), ani.to_string());
+                }
+            }
+            if let Some(mounted) = col_mounted.and_then(|c| tab.get_str(row, c)).map(str::trim) {
+                if !mounted.is_empty() {
+                    self.mounted_basic_actions
+                        .insert(doing.to_string(), mounted.to_string());
                 }
             }
         }

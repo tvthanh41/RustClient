@@ -673,3 +673,54 @@ fn test_preview_camera_and_world_transform_wgsl_column_major() {
     assert!((transformed[2] - (-3.8)).abs() < 1e-4);
     assert!((transformed[3] - 1.0).abs() < 1e-5);
 }
+
+#[test]
+fn basic_actions_parse_shipped_headers() {
+    let tab = jx2_data::TabDocument::parse(
+        "基础动作\t马下动作名\t马上动作名\n普通站立\t站立01\t骑马空手站立\n",
+    )
+    .expect("parse shipped basic_actions tab");
+    let mut registry = NpcResRegistry::new_empty();
+    registry.parse_basic_actions(&tab);
+
+    assert_eq!(registry.basic_actions["普通站立"], "站立01");
+    assert_eq!(registry.mounted_basic_actions["普通站立"], "骑马空手站立");
+}
+
+#[test]
+fn basic_actions_still_parse_legacy_headers() {
+    let tab = jx2_data::TabDocument::parse("Doing\t动画名\n普通站立\t站立01\n")
+        .expect("parse legacy basic_actions tab");
+    let mut registry = NpcResRegistry::new_empty();
+    registry.parse_basic_actions(&tab);
+
+    assert_eq!(registry.basic_actions["普通站立"], "站立01");
+    assert!(registry.mounted_basic_actions.is_empty());
+}
+
+#[test]
+fn real_shiina_basic_action_table_is_not_empty() {
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    if !client_path.exists() {
+        eprintln!("Skipping real client test: client folder not found");
+        return;
+    }
+
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in ["shiina.pak", "settings_c.pak", "settings.pak", "image.pak"] {
+        let p = data_dir.join(pak_name);
+        if p.exists() {
+            let archive = PakArchive::open(&p).expect("Open PAK archive");
+            vfs.add_package(archive);
+        }
+    }
+
+    let registry = NpcResRegistry::load_from_vfs(&vfs).expect("Load NpcResRegistry from VFS");
+    assert!(
+        registry.basic_actions.len() >= 15 - 1,
+        "expected >= 14 basic_actions, got {}",
+        registry.basic_actions.len()
+    );
+    assert_eq!(registry.basic_actions["奔跑"], "行走02");
+}
