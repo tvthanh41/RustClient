@@ -2,8 +2,8 @@
 
 use jx2_render::{
     candidate_texture_virtual_paths, extract_filename, resolve_texture_virtual_path,
-    AnimationSetFile, MaterialFile, MaterialSubsetFlags, MaterialTextureStage, RenderError,
-    ANI_EOF_SENTINEL, ANI_MAGIC, MTL_MAGIC,
+    AnimationSetFile, D3dMaterial, MaterialFile, MaterialSubset, MaterialSubsetFlags,
+    MaterialTextureStage, RenderError, ANI_EOF_SENTINEL, ANI_MAGIC, MTL_MAGIC,
 };
 use jx2_vfs::PakArchive;
 use std::path::Path;
@@ -42,8 +42,8 @@ fn test_synthetic_material_parse_success() {
     // power: 32.0
     subset_bytes.extend_from_slice(&32.0f32.to_le_bytes());
 
-    // flags: TWO_SIDED | ALPHA_BLEND
-    let flags_val = MaterialSubsetFlags::TWO_SIDED | MaterialSubsetFlags::ALPHA_BLEND;
+    // flags: TWO_SIDED | 0x0004 (legacy bit 0x0004 ignored by blend mode)
+    let flags_val = MaterialSubsetFlags::TWO_SIDED | 0x0004;
     subset_bytes.extend_from_slice(&flags_val.to_le_bytes());
 
     // num_subset_ops = 0
@@ -79,7 +79,7 @@ fn test_synthetic_material_parse_success() {
 
     let subset = &mtl.subsets[0];
     assert!(subset.is_two_sided());
-    assert!(subset.is_alpha_blend());
+    assert_eq!(subset.flags.0, flags_val);
     assert!(!subset.is_lighting_enabled());
     assert!(!subset.is_additive_blend());
     assert_eq!(subset.material.diffuse, [1.0, 0.5, 0.25, 1.0]);
@@ -472,4 +472,48 @@ fn test_real_pak_ani_parsing_and_bone_hierarchy() {
     assert_eq!(skel_std.bone_names.len(), 53);
     assert_eq!(skel_std.num_frames, 19);
     assert_eq!(skel_std.frame_interval, 160.0);
+}
+
+#[test]
+fn primary_texture_stage_prefers_diffuse_then_opacity_then_first() {
+    let stage = |map_type: &str, filename: &str| MaterialTextureStage {
+        blend_weight: 1.0,
+        map_type: map_type.to_string(),
+        raw_texture_path: String::new(),
+        texture_filename: filename.to_string(),
+    };
+    let subset_with = |stages| MaterialSubset {
+        material: D3dMaterial::default(),
+        flags: MaterialSubsetFlags(0),
+        stages,
+    };
+
+    let both = subset_with(vec![
+        stage("*MAP_OPACITY", "a.tga"),
+        stage("*MAP_DIFFUSE", "b.tga"),
+    ]);
+    assert_eq!(
+        both.primary_texture_stage()
+            .map(|s| s.texture_filename.as_str()),
+        Some("b.tga")
+    );
+
+    let opacity_only = subset_with(vec![stage("*MAP_OPACITY", "a.tga")]);
+    assert_eq!(
+        opacity_only
+            .primary_texture_stage()
+            .map(|s| s.texture_filename.as_str()),
+        Some("a.tga")
+    );
+
+    let bump_only = subset_with(vec![stage("*MAP_BUMP", "c.tga")]);
+    assert_eq!(
+        bump_only
+            .primary_texture_stage()
+            .map(|s| s.texture_filename.as_str()),
+        Some("c.tga")
+    );
+
+    let empty = subset_with(Vec::new());
+    assert!(empty.primary_texture_stage().is_none());
 }

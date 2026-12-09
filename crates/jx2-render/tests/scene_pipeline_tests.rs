@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use jx2_render::{
     apply_opacity_mask_if_opaque, calculate_isometric_sort_key, clear_color_target,
-    resolve_subset_blend_mode, BlendMode, BonePaletteUniform, D3dMaterial, EntityRenderPipeline,
-    EntityTextureCache, GpuSkinnedVertex, GpuSpriteVertex, GraphicsContext, MaterialFile,
-    MaterialSubset, MaterialSubsetFlags, MaterialTextureStage, MeshFile, MeshSubset, MeshVertex,
-    Model3D, PaperdollCharacter, RenderConfig, SceneItem, SceneLayer, SceneQueue,
+    resolve_material_slot, resolve_subset_blend_mode, BlendMode, BonePaletteUniform, D3dMaterial,
+    EntityRenderPipeline, EntityTextureCache, GpuSkinnedVertex, GpuSpriteVertex, GraphicsContext,
+    MaterialFile, MaterialSubset, MaterialSubsetFlags, MaterialTextureStage, MeshFile, MeshSubset,
+    MeshVertex, Model3D, PaperdollCharacter, RenderConfig, SceneItem, SceneLayer, SceneQueue,
     SkinnedSceneUniforms, SpriteQuad, MAT4_IDENTITY, MAX_BONES_PER_PALETTE,
     SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,
 };
@@ -1061,21 +1061,19 @@ fn opacity_mask_zero_alpha_cuts_out_pixels() {
         BlendMode::AlphaTest
     );
 
-    let alpha_blend_sub = MaterialSubset {
+    let legacy_flags_sub = MaterialSubset {
         material: D3dMaterial::default(),
-        flags: MaterialSubsetFlags(MaterialSubsetFlags::ALPHA_BLEND),
+        flags: MaterialSubsetFlags(0x6944),
         stages: Vec::new(),
     };
     assert_eq!(
-        resolve_subset_blend_mode(&alpha_blend_sub),
-        BlendMode::AlphaBlend
+        resolve_subset_blend_mode(&legacy_flags_sub),
+        BlendMode::Opaque
     );
 
     let additive_sub = MaterialSubset {
         material: D3dMaterial::default(),
-        flags: MaterialSubsetFlags(
-            MaterialSubsetFlags::ADDITIVE_BLEND | MaterialSubsetFlags::ALPHA_BLEND,
-        ),
+        flags: MaterialSubsetFlags(MaterialSubsetFlags::ADDITIVE_BLEND),
         stages: Vec::new(),
     };
     assert_eq!(
@@ -1182,7 +1180,7 @@ fn opacity_stage_subset_cuts_out_and_opaque_draws_before_transparent() {
         subsets: vec![
             MaterialSubset {
                 material: D3dMaterial::default(),
-                flags: MaterialSubsetFlags(MaterialSubsetFlags::ALPHA_BLEND),
+                flags: MaterialSubsetFlags(MaterialSubsetFlags::ADDITIVE_BLEND),
                 stages: Vec::new(),
             },
             MaterialSubset {
@@ -1247,4 +1245,11 @@ fn opacity_stage_subset_cuts_out_and_opaque_draws_before_transparent() {
             && cutout_px[2].abs_diff(80) <= 2,
         "*MAP_OPACITY subset with alpha=0 must be discarded by AlphaTest, got {cutout_px:?}"
     );
+}
+
+#[test]
+fn material_slot_prefers_material_id_with_enumeration_fallback() {
+    assert_eq!(resolve_material_slot(1, 0, 2), 1);
+    assert_eq!(resolve_material_slot(5, 0, 2), 0);
+    assert_eq!(resolve_material_slot(0, 1, 2), 0);
 }

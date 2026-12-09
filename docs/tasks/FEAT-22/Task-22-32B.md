@@ -1,6 +1,6 @@
 # TASK-22-32B: Stop reading `.mtl` flag `0x0004` as alpha blend; pick subset texture and material by legacy rules
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Playtest Remediation — issue #1 semi-transparent legs, grey neck, flat grey subsets)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -110,11 +110,12 @@ Expect: all pass, 0 failed.
 - `ADDITIVE_BLEND` / `ALPHA_TEST` semantics (U-1); sprite pipelines; effect/blade trails.
 
 ## Done when
-- [ ] Flags `0x6944` resolve `Opaque` (depth write ON); an opacity-only subset resolves its texture path and draws `AlphaTest`; a mesh subset with `material_id = 1` selects material/texture slot 1.
-- [ ] Tests `primary_texture_stage_prefers_diffuse_then_opacity_then_first`, `material_slot_prefers_material_id_with_enumeration_fallback`, `preview_opacity_only_subset_uses_opacity_tga_as_color` pass (production caller: `RolePreviewRenderer::upload_subset_texture`; `NpcVisualCache`/`build_player_visual -> resolve_subset_texture_entries -> resolve_subset_textures_from_mtl`; `EntityRenderPipeline::build_subset_draws`).
-- [ ] Scoped tests pass: `cargo test -p jx2-render --lib` and `cargo test -p jx2-render --test material_anim_tests --test scene_pipeline_tests`; `cargo test -p jx2-screens --test role_preview_subset_tests --test world_gpu_composite_tests`; `cargo test -p jx2-world --test visual_texture_hash_tests --test world_player_visual_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test material_anim_tests --test scene_pipeline_tests -- -D warnings`; `cargo clippy -p jx2-screens -p jx2-world --lib -- -D warnings`; `cargo fmt -p jx2-render -p jx2-screens -p jx2-world -- --check`
-- [ ] Sweep: `git grep -n -E "is_alpha_blend|ALPHA_BLEND\b" -- crates` returns 0 hits (`wgpu::BlendState::ALPHA_BLENDING` is a different token); `git grep -n "MAP_DIFFUSE" -- "crates/*/src/*"` returns only `material.rs`; `select_subset_texture_path` in `crates/` returns 0 hits.
-- [ ] No field/state is written but never read.
+- [x] Flags `0x6944` resolve `Opaque` (depth write ON); an opacity-only subset resolves its texture path and draws `AlphaTest`; a mesh subset with `material_id = 1` selects material/texture slot 1.
+- [x] Tests `primary_texture_stage_prefers_diffuse_then_opacity_then_first`, `material_slot_prefers_material_id_with_enumeration_fallback`, `preview_opacity_only_subset_uses_opacity_tga_as_color` pass (production caller: `RolePreviewRenderer::upload_subset_texture`; `NpcVisualCache`/`build_player_visual -> resolve_subset_texture_entries -> resolve_subset_textures_from_mtl`; `EntityRenderPipeline::build_subset_draws`).
+- [x] Scoped tests pass: `cargo test -p jx2-render --lib` and `cargo test -p jx2-render --test material_anim_tests --test scene_pipeline_tests`; `cargo test -p jx2-screens --test role_preview_subset_tests --test world_gpu_composite_tests`; `cargo test -p jx2-world --test visual_texture_hash_tests --test world_player_visual_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test material_anim_tests --test scene_pipeline_tests -- -D warnings`; `cargo clippy -p jx2-screens -p jx2-world --lib -- -D warnings`; `cargo fmt -p jx2-render -p jx2-screens -p jx2-world -- --check`
+- [x] Sweep: `git grep -n -E "is_alpha_blend|ALPHA_BLEND\b" -- crates` returns 0 hits (`wgpu::BlendState::ALPHA_BLENDING` is a different token); `git grep -n "MAP_DIFFUSE" -- "crates/*/src/*"` returns only `material.rs`; `select_subset_texture_path` in `crates/` returns 0 hits.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-09: Removed `0x0004` `ALPHA_BLEND` flag interpretation, added `MaterialSubset::primary_texture_stage` and `resolve_material_slot`, wired `RolePreviewRenderer` and `visual_resources`, and updated/added subset tests; `review-4-1` approved.

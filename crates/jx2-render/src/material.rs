@@ -20,8 +20,6 @@ impl MaterialSubsetFlags {
     pub const TWO_SIDED: u32 = 0x0001;
     /// Enable vertex/face lighting calculations.
     pub const LIGHTING: u32 = 0x0002;
-    /// Alpha blending enabled (SRC_ALPHA, INV_SRC_ALPHA).
-    pub const ALPHA_BLEND: u32 = 0x0004;
     /// Alpha testing enabled (cutout threshold).
     pub const ALPHA_TEST: u32 = 0x0008;
     /// Additive blending enabled (SRC_ALPHA, ONE).
@@ -37,12 +35,6 @@ impl MaterialSubsetFlags {
     #[inline]
     pub fn is_lighting_enabled(self) -> bool {
         (self.0 & Self::LIGHTING) != 0
-    }
-
-    /// Returns `true` if standard alpha blending is enabled.
-    #[inline]
-    pub fn is_alpha_blend(self) -> bool {
-        (self.0 & Self::ALPHA_BLEND) != 0
     }
 
     /// Returns `true` if alpha testing (cutout) is enabled.
@@ -122,12 +114,6 @@ impl MaterialSubset {
         self.flags.is_lighting_enabled()
     }
 
-    /// Returns `true` if standard alpha blending is enabled.
-    #[inline]
-    pub fn is_alpha_blend(&self) -> bool {
-        self.flags.is_alpha_blend()
-    }
-
     /// Returns `true` if alpha testing (cutout) is enabled.
     #[inline]
     pub fn is_alpha_test(&self) -> bool {
@@ -146,6 +132,24 @@ impl MaterialSubset {
         self.stages
             .iter()
             .any(|s| s.map_type.to_ascii_uppercase().ends_with("MAP_OPACITY"))
+    }
+
+    /// Stage bound as the subset's color map: empty/`*MAP_DIFFUSE`, else `*MAP_OPACITY`, else the first named stage.
+    ///
+    /// Legacy loads stage 0 regardless of `map_type` (represent3.dll `0x1000fa7c..0x1000fb5b`).
+    #[must_use]
+    pub fn primary_texture_stage(&self) -> Option<&MaterialTextureStage> {
+        let named = || {
+            self.stages
+                .iter()
+                .filter(|s| !s.texture_filename.is_empty())
+        };
+        named()
+            .find(|s| {
+                s.map_type.is_empty() || s.map_type.to_ascii_uppercase().ends_with("MAP_DIFFUSE")
+            })
+            .or_else(|| named().find(|s| s.map_type.to_ascii_uppercase().ends_with("MAP_OPACITY")))
+            .or_else(|| named().next())
     }
 }
 

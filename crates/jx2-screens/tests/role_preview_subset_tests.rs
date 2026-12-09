@@ -512,3 +512,65 @@ fn preview_merges_separate_opacity_tga() {
     assert_eq!(model.subset_texture_hashes[1], Some(expected_same));
     assert_eq!(model.texture_hash, Some(expected_merged));
 }
+
+#[test]
+fn preview_opacity_only_subset_uses_opacity_tga_as_color() {
+    let tmp = TempDirGuard::new("opacity_only_subset");
+    tmp.write("image/player/op_only.mesh", &build_synthetic_2subset_mesh());
+    tmp.write(
+        "image/player/op_only.mtl",
+        &build_synthetic_mtl_subsets(&[
+            &[("*MAP_OPACITY", "only_op.tga")],
+            &[("*MAP_DIFFUSE", "sub1.tga")],
+        ]),
+    );
+    tmp.write(
+        "image/player/texture/only_op.tga",
+        &build_synthetic_tga_rgba(4, 4, [220, 40, 40, 255]),
+    );
+    tmp.write(
+        "image/player/texture/sub1.tga",
+        &build_synthetic_tga_rgba(4, 4, [40, 40, 220, 255]),
+    );
+
+    let vfs = VirtualFileSystem::new(&tmp.path, FindFileMode::DiskFirst);
+    let mut config = RoleResourceConfig::default();
+    config.body_types[0].mesh_body = r"\image\player\op_only.mesh".to_string();
+    config.body_types[0].mtl_body = r"\image\player\op_only.mtl".to_string();
+
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext init failed");
+    let (_target_tex, target_view) = create_offscreen_target(&ctx, 128, 128);
+    let mut renderer = RolePreviewRenderer::with_resources(
+        ctx.device(),
+        ctx.queue(),
+        ctx.texture_format,
+        (128, 128),
+        config,
+        NpcResRegistry::new_empty(),
+    );
+
+    let target = RolePreviewTarget::CreateRole { body_type: 0 };
+    let mut state = RolePreviewState::new();
+    state.target = Some(target.clone());
+    renderer.render_to_view(
+        ctx.device(),
+        ctx.queue(),
+        &target_view,
+        (128, 128),
+        [0.0, 0.0, 128.0, 128.0],
+        Some(wgpu::Color::BLACK),
+        &vfs,
+        &state,
+    );
+
+    let models = renderer
+        .cached_models(&target)
+        .expect("CreateRole target must be cached after render");
+    assert_eq!(models.len(), 1);
+    let model = &models[0];
+    assert_eq!(
+        model.subset_texture_hashes[0],
+        Some(hash_gbk_path(r"\image\player\texture\only_op.tga"))
+    );
+}

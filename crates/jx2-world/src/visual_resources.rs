@@ -343,7 +343,7 @@ fn resolve_first_existing_texture_path(
     None
 }
 
-/// One entry per `.mtl` subset in order; `None` when the subset has no diffuse stage.
+/// One entry per `.mtl` subset in order; `None` when the subset has no named texture stage.
 pub fn resolve_subset_textures_from_mtl(
     vfs: &VirtualFileSystem,
     mtl_path: &str,
@@ -353,17 +353,8 @@ pub fn resolve_subset_textures_from_mtl(
         .subsets
         .iter()
         .map(|subset| {
-            let (diffuse_stage, diffuse_path) = subset.stages.iter().find_map(|stage| {
-                if stage.texture_filename.is_empty() {
-                    return None;
-                }
-                if !stage.map_type.is_empty()
-                    && !stage.map_type.to_ascii_uppercase().ends_with("MAP_DIFFUSE")
-                {
-                    return None;
-                }
-                resolve_first_existing_texture_path(vfs, mtl_path, stage).map(|path| (stage, path))
-            })?;
+            let diffuse_stage = subset.primary_texture_stage()?;
+            let diffuse_path = resolve_first_existing_texture_path(vfs, mtl_path, diffuse_stage)?;
 
             // Separate opacity TGAs are merged only when they name a different file than diffuse.
             let opacity_path = subset.stages.iter().find_map(|stage| {

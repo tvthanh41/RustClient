@@ -39,9 +39,9 @@ pub use coords::{
     Z_ELEVATION_SHIFT,
 };
 pub use entity_pipeline::{
-    build_preview_view_proj, build_preview_world_transform, resolve_subset_blend_mode,
-    BonePaletteUniform, EntityRenderPipeline, EntityTextureCache, GpuSkinnedVertex,
-    GpuSpriteVertex, ModelUniforms, SkinnedSceneUniforms, MAX_BONES_PER_PALETTE,
+    build_preview_view_proj, build_preview_world_transform, resolve_material_slot,
+    resolve_subset_blend_mode, BonePaletteUniform, EntityRenderPipeline, EntityTextureCache,
+    GpuSkinnedVertex, GpuSpriteVertex, ModelUniforms, SkinnedSceneUniforms, MAX_BONES_PER_PALETTE,
     SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,
 };
 pub use error::RenderError;

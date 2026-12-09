@@ -28,17 +28,30 @@ pub const SKINNED_MESH_SHADER_WGSL: &str = include_str!("shaders/skinned_mesh.wg
 /// Bone palette capacity: `192 * 64 = 12_288` bytes, under the 16 KiB minimum uniform binding.
 pub const MAX_BONES_PER_PALETTE: usize = 192;
 
-/// Picks the draw blend mode for one subset from its material stages.
+/// Picks the draw blend mode for one subset; legacy default is `ZWRITE=1`, `ALPHABLEND=0` (represent3.dll `0x1000451f..0x10004606`).
 #[must_use]
 pub fn resolve_subset_blend_mode(subset: &MaterialSubset) -> BlendMode {
     if subset.flags.0 & MaterialSubsetFlags::ADDITIVE_BLEND != 0 {
         BlendMode::Additive
-    } else if subset.flags.0 & MaterialSubsetFlags::ALPHA_BLEND != 0 {
-        BlendMode::AlphaBlend
     } else if subset.flags.0 & MaterialSubsetFlags::ALPHA_TEST != 0 || subset.has_opacity_stage() {
         BlendMode::AlphaTest
     } else {
         BlendMode::Opaque
+    }
+}
+
+/// Material slot for one mesh subset: `material_id`, or the enumeration index when `material_id` is out of range.
+#[must_use]
+pub fn resolve_material_slot(
+    material_id: u32,
+    enumeration_index: usize,
+    slot_count: usize,
+) -> usize {
+    let id = material_id as usize;
+    if id < slot_count {
+        id
+    } else {
+        enumeration_index
     }
 }
 
@@ -1180,6 +1193,10 @@ impl EntityRenderPipeline {
         inputs: SubsetDrawInputs<'_>,
     ) -> Vec<SubsetDraw> {
         let total_indices = inputs.mesh.indices.len() as u32;
+        let slot_count = inputs
+            .subset_texture_hashes
+            .len()
+            .max(inputs.material.map_or(0, |m| m.subsets.len()));
         let ranges: Vec<(u32, u32, usize)> = if inputs.mesh.subsets.is_empty() {
             vec![(0, total_indices, 0)]
         } else {
@@ -1197,7 +1214,11 @@ impl EntityRenderPipeline {
                         .saturating_add(subset.index_count)
                         .min(total_indices);
                     let count = end - subset.index_start;
-                    (count > 0).then_some((subset.index_start, count, mat_idx))
+                    (count > 0).then_some((
+                        subset.index_start,
+                        count,
+                        resolve_material_slot(subset.material_id, mat_idx, slot_count),
+                    ))
                 })
                 .collect()
         };

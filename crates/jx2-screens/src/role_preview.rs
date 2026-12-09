@@ -715,11 +715,7 @@ impl RolePreviewRenderer {
         mtl_path: &str,
         subset: &MaterialSubset,
     ) -> Option<u32> {
-        let diffuse_stage = subset.stages.iter().find(|s| {
-            !s.texture_filename.is_empty()
-                && (s.map_type.is_empty()
-                    || s.map_type.to_ascii_uppercase().ends_with("MAP_DIFFUSE"))
-        })?;
+        let diffuse_stage = subset.primary_texture_stage()?;
         let opacity_stage = subset.stages.iter().find(|s| {
             !s.texture_filename.is_empty()
                 && s.map_type.to_ascii_uppercase().ends_with("MAP_OPACITY")

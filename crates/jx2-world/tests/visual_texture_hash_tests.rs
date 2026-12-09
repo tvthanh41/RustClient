@@ -520,7 +520,7 @@ fn npc_029a_resolves_one_hash_per_subset() {
     let vfs = Arc::new(vfs);
 
     // Direct unit boundary check on resolve_subset_textures_from_mtl:
-    // separate opacity vs opacity-only (None) vs same-file opacity (opacity_path = None).
+    // separate opacity vs opacity-only (resolves as primary texture, opacity_path = None) vs same-file opacity (opacity_path = None).
     let boundary_mtl = MaterialFile::parse(&build_synthetic_multi_subset_mtl(&[
         &[
             (
@@ -557,7 +557,10 @@ fn npc_029a_resolves_one_hash_per_subset() {
                 diffuse_path: r"\image\passby\029\texture\npc_tex029a.tga".to_string(),
                 opacity_path: Some(r"\image\passby\029\texture\npc_tex029a_alpha.tga".to_string()),
             }),
-            None,
+            Some(ResolvedTextureSource {
+                diffuse_path: r"\image\passby\029\texture\npc_tex029a_alpha.tga".to_string(),
+                opacity_path: None,
+            }),
             Some(ResolvedTextureSource {
                 diffuse_path: r"\image\passby\029\texture\npc_tex029aw.tga".to_string(),
                 opacity_path: None,
