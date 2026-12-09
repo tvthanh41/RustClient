@@ -1,6 +1,6 @@
 # TASK-22-33A: Resolve player paperdoll parts, weapon hand slots and mount by `NpcRes` row ids with coat polarity
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Playtest Remediation — issue #2 in-game paperdoll shows default outfit, two giant sabers)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -140,11 +140,12 @@ Expect: all pass, 0 failed.
 - `jx2-world` wire/entity/sync/render-bridge logic (TASK-22-33B); texture/material (TASK-22-32B); pose math (TASK-22-32A).
 
 ## Done when
-- [ ] `resolve_weapon_by_row(19, 0)` yields only `right`, `(19, 1)` only `left`, `(0, 2)` unarmed; `show_coat` + `coat_body = -1` yields `body == None`.
-- [ ] Tests `weapon_hand_mode_selects_sockets`, `coat_override_and_suppression`, `default_paperdoll_without_weapon_is_unarmed` pass (production caller: `build_player_visual -> resolve_player_paperdoll_by_ids`, wired by 33B; interim `-> resolve_default_player_paperdoll`).
-- [ ] Scoped tests pass: `cargo test -p jx2-render --lib` and `cargo test -p jx2-render --test npcres_tests`; `cargo test -p jx2-world --test world_player_visual_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test npcres_tests -- -D warnings`; `cargo check -p jx2-world --tests`; `cargo fmt -p jx2-render -p jx2-world -- --check`
-- [ ] Sweep: `git grep -n "\"单刀1c\"" -- "crates/jx2-render/src/*"` returns only doc-comment hits; `git grep -n "TODO(FEAT-22-33B)" -- crates` returns exactly 1 hit (removed by 33B).
-- [ ] No field/state is written but never read (`weapon_rows` read by `resolve_weapon_by_row`; `PlayerEquipmentIds` consumed in Step 5, produced by 33B).
+- [x] `resolve_weapon_by_row(19, 0)` yields only `right`, `(19, 1)` only `left`, `(0, 2)` unarmed; `show_coat` + `coat_body = -1` yields `body == None`.
+- [x] Tests `weapon_hand_mode_selects_sockets`, `coat_override_and_suppression`, `default_paperdoll_without_weapon_is_unarmed` pass (production caller: `build_player_visual -> resolve_player_paperdoll_by_ids`, wired by 33B; interim `-> resolve_default_player_paperdoll`).
+- [x] Scoped tests pass: `cargo test -p jx2-render --lib` and `cargo test -p jx2-render --test npcres_tests`; `cargo test -p jx2-world --test world_player_visual_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test npcres_tests -- -D warnings`; `cargo check -p jx2-world --tests`; `cargo fmt -p jx2-render -p jx2-world -- --check`
+- [x] Sweep: `git grep -n "\"单刀1c\"" -- "crates/jx2-render/src/*"` returns only doc-comment hits; `git grep -n "TODO(FEAT-22-33B)" -- crates` returns exactly 1 hit (removed by 33B).
+- [x] No field/state is written but never read (`weapon_rows` read by `resolve_weapon_by_row`; `PlayerEquipmentIds` consumed in Step 5, produced by 33B).
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-09: Added `PlayerEquipmentIds`, `PlayerWeaponRes`, `weapon_rows`, `resolve_weapon_by_row`, `resolve_mount_by_row`, `resolve_player_paperdoll_by_ids` with coat polarity, unarmed default paperdoll, and 6 new `npcres_tests`; `review-5-1` approved.

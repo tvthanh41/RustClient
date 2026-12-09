@@ -271,7 +271,7 @@ pub fn build_player_visual(
         vfs,
         body_type,
         request.mounted,
-        None,
+        Some("单刀1c"), // TODO(FEAT-22-33B): superseded by resolve_player_paperdoll_by_ids
         request.action,
     )?;
 

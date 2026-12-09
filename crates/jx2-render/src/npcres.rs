@@ -224,6 +224,29 @@ pub struct PlayerEquipmentQuery<'a> {
     pub weapon: Option<&'a str>,
 }
 
+/// Per-slot `NpcRes` row ids for one player (`KNpcRes::SetBasePart/SetCoatPart/SetWeapon/SetHorse` inputs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct PlayerEquipmentIds {
+    pub head: i16,
+    pub body: i16,
+    pub leg: i16,
+    pub coat_head: i16,
+    pub coat_body: i16,
+    pub coat_leg: i16,
+    pub weapon: i16,
+    pub weapon_hand_mode: u8, // 0 right (S_HR), 1 left (S_HL), 2 both
+    pub horse: i16,           // 0 = unmounted
+    pub show_coat: bool,
+}
+
+/// Weapon meshes chosen for one weapon row and hand mode.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PlayerWeaponRes {
+    pub weapon_name: Option<String>,
+    pub left: Option<PartMeshRef>,
+    pub right: Option<PartMeshRef>,
+}
+
 /// Resolved Paperdoll resource bundle for a player character.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayerPaperdollResolvedRes {
@@ -339,10 +362,28 @@ pub struct NpcResRegistry {
     pub equipment_part_rows: HashMap<String, Vec<(String, String)>>,
     /// `武器图形类型表.txt`: key = `Weapon`.
     pub weapons: HashMap<String, WeaponEntry>,
+    /// Row-ordered `武器图形类型表.txt` entries: index = 0-based data row (`KNpcRes::SetWeapon` `0x005f0970`).
+    pub weapon_rows: Vec<WeaponEntry>,
     /// `无坐骑行为关联表.txt`: key = `(weapon_type, action_name)`, value = `action_ani_name`.
     pub unmounted_actions: HashMap<(String, String), String>,
     /// `有坐骑行为关联表.txt`: key = `(weapon_type, action_name)`, value = `action_ani_name`.
     pub mounted_actions: HashMap<(String, String), String>,
+}
+
+enum SlotRow {
+    Row(u16),
+    Suppressed,
+    Unset,
+}
+
+/// `show_coat` with `coat > 0` replaces the base row, `coat < 0` hides the slot (`KNpcRes::SetCoatPart` `0x005f16ef..0x005f1732`).
+fn select_slot_row(base: i16, coat: i16, show_coat: bool) -> SlotRow {
+    match (show_coat, coat, base) {
+        (true, c, _) if c < 0 => SlotRow::Suppressed,
+        (true, c, _) if c > 0 => SlotRow::Row(c as u16),
+        (_, _, b) if b >= 0 => SlotRow::Row(b as u16),
+        _ => SlotRow::Unset,
+    }
 }
 
 impl NpcResRegistry {
@@ -591,6 +632,62 @@ impl NpcResRegistry {
         })
     }
 
+    /// `KNpcRes::SetWeapon` (`0x005f0970`): mode 0 = `S_HR` only, 1 = `S_HL` only, 2 = both; row `<= 0` is unarmed.
+    pub fn resolve_weapon_by_row(&self, row_id: i16, hand_mode: u8) -> PlayerWeaponRes {
+        let Some(entry) = usize::try_from(row_id)
+            .ok()
+            .filter(|r| *r > 0)
+            .and_then(|r| self.weapon_rows.get(r))
+        else {
+            return PlayerWeaponRes::default();
+        };
+        let part = |m: &Option<String>, t: &Option<String>| {
+            m.clone()
+                .zip(t.clone())
+                .map(|(mesh_path, mtl_path)| PartMeshRef {
+                    mesh_path,
+                    mtl_path,
+                })
+        };
+        let (left, right) = match hand_mode {
+            0 => (false, true),
+            1 => (true, false),
+            2 => (true, true),
+            _ => (false, false),
+        };
+        PlayerWeaponRes {
+            weapon_name: (!entry.weapon_name.is_empty()).then(|| entry.weapon_name.clone()),
+            left: if left {
+                part(&entry.left_mesh, &entry.left_mtl)
+            } else {
+                None
+            },
+            right: if right {
+                part(&entry.right_mesh, &entry.right_mtl)
+            } else {
+                None
+            },
+        }
+    }
+
+    /// `KNpcRes::SetHorse` (`0x005f2f90..0x005f3130`): row `<= 0` is unmounted; rows index the body type's mount table.
+    pub fn resolve_mount_by_row(
+        &self,
+        body_type: CharacterBodyType,
+        row_id: i16,
+    ) -> Option<PartMeshRef> {
+        let entry = self.character_types.get(body_type.as_str())?;
+        let (mesh, mtl) = self
+            .equipment_part_rows
+            .get(&entry.mount_table)?
+            .get(usize::try_from(row_id).ok().filter(|r| *r > 0)?)?;
+        let base_dir = entry.base_dir.trim_end_matches(['\\', '/']);
+        (!mesh.is_empty()).then(|| PartMeshRef {
+            mesh_path: format!(r"{}\{}", base_dir, mesh.trim_start_matches('\\')),
+            mtl_path: format!(r"{}\{}", base_dir, mtl.trim_start_matches('\\')),
+        })
+    }
+
     /// Resolves Paperdoll parts and animations for a player character.
     pub fn resolve_player_paperdoll(
         &self,
@@ -690,6 +787,30 @@ impl NpcResRegistry {
             _ => None,
         });
 
+        let (body_ani_path, mount_ani_path) =
+            self.resolve_player_action_paths(char_entry, weapon_name, is_mounted, action);
+
+        Ok(PlayerPaperdollResolvedRes {
+            head,
+            body,
+            leg,
+            mount,
+            left_weapon,
+            right_weapon,
+            body_ani_path,
+            mount_ani_path,
+            speed_percent: 100,
+        })
+    }
+
+    fn resolve_player_action_paths(
+        &self,
+        char_entry: &CharacterTypeEntry,
+        weapon_name: &str,
+        is_mounted: bool,
+        action: LogicalAction,
+    ) -> (String, Option<String>) {
+        let base_dir = char_entry.base_dir.trim_end_matches(['\\', '/']);
         // 6. Action animation name
         let action_col = action.as_str();
         let explicit_action = if is_mounted {
@@ -869,13 +990,74 @@ impl NpcResRegistry {
             None
         };
 
+        (body_ani_path, mount_ani_path)
+    }
+
+    /// Resolves a player paperdoll from wire row ids; an unresolved slot falls back to the default part, a suppressed slot stays empty.
+    pub fn resolve_player_paperdoll_by_ids(
+        &self,
+        vfs: &VirtualFileSystem,
+        body_type: CharacterBodyType,
+        equipment: &PlayerEquipmentIds,
+        action: LogicalAction,
+    ) -> Result<PlayerPaperdollResolvedRes, RenderError> {
+        let mounted = equipment.horse > 0;
+        let defaults =
+            self.resolve_default_player_paperdoll(vfs, body_type, mounted, None, action)?;
+        let char_entry = self
+            .character_types
+            .get(body_type.as_str())
+            .ok_or_else(|| {
+                RenderError::NpcResError(format!(
+                    "CharacterBodyType not found: {}",
+                    body_type.as_str()
+                ))
+            })?;
+        let index = body_type as u8;
+        let slot = |kind: PlayerPartKind, base: i16, coat: i16, fallback: &Option<PartMeshRef>| {
+            match select_slot_row(base, coat, equipment.show_coat) {
+                SlotRow::Suppressed => None,
+                SlotRow::Row(row) => self
+                    .resolve_player_part_by_row(index, kind, row)
+                    .or_else(|| fallback.clone()),
+                SlotRow::Unset => fallback.clone(),
+            }
+        };
+        let head = slot(
+            PlayerPartKind::Head,
+            equipment.head,
+            equipment.coat_head,
+            &defaults.head,
+        );
+        let body = slot(
+            PlayerPartKind::Body,
+            equipment.body,
+            equipment.coat_body,
+            &defaults.body,
+        );
+        let leg = slot(
+            PlayerPartKind::Leg,
+            equipment.leg,
+            equipment.coat_leg,
+            &defaults.leg,
+        );
+        let mount = if mounted {
+            self.resolve_mount_by_row(body_type, equipment.horse)
+                .or(defaults.mount)
+        } else {
+            None
+        };
+        let weapon = self.resolve_weapon_by_row(equipment.weapon, equipment.weapon_hand_mode);
+        let weapon_name = weapon.weapon_name.as_deref().unwrap_or("空手");
+        let (body_ani_path, mount_ani_path) =
+            self.resolve_player_action_paths(char_entry, weapon_name, mount.is_some(), action);
         Ok(PlayerPaperdollResolvedRes {
             head,
             body,
             leg,
             mount,
-            left_weapon,
-            right_weapon,
+            left_weapon: weapon.left,
+            right_weapon: weapon.right,
             body_ani_path,
             mount_ani_path,
             speed_percent: 100,
@@ -943,17 +1125,7 @@ impl NpcResRegistry {
             None
         };
 
-        // Pick requested weapon or fall back to default single blade
-        let weapon_resolved = match weapon {
-            Some(w) if self.weapons.contains_key(w) => Some(w),
-            _ => {
-                if self.weapons.contains_key("单刀1c") {
-                    Some("单刀1c")
-                } else {
-                    None
-                }
-            }
-        };
+        let weapon_resolved = weapon.filter(|w| self.weapons.contains_key(*w));
 
         let query = PlayerEquipmentQuery {
             head: head_eq.as_deref(),
@@ -1286,6 +1458,7 @@ impl NpcResRegistry {
             return;
         }
 
+        self.weapon_rows.clear();
         for row in 0..tab.row_count() {
             let opt_cell = |col: usize| -> Option<String> {
                 if col >= col_count {
@@ -1298,20 +1471,21 @@ impl NpcResRegistry {
             };
 
             let Some(weapon_name) = opt_cell(0) else {
+                self.weapon_rows.push(WeaponEntry::default());
                 continue;
             };
 
-            self.weapons
-                .entry(weapon_name.clone())
-                .or_insert(WeaponEntry {
-                    weapon_name,
-                    left_mesh: opt_cell(1),
-                    left_mtl: opt_cell(2),
-                    left_ani: opt_cell(3),
-                    right_mesh: opt_cell(4),
-                    right_mtl: opt_cell(5),
-                    right_ani: opt_cell(6),
-                });
+            let entry = WeaponEntry {
+                weapon_name: weapon_name.clone(),
+                left_mesh: opt_cell(1),
+                left_mtl: opt_cell(2),
+                left_ani: opt_cell(3),
+                right_mesh: opt_cell(4),
+                right_mtl: opt_cell(5),
+                right_ani: opt_cell(6),
+            };
+            self.weapon_rows.push(entry.clone());
+            self.weapons.entry(weapon_name).or_insert(entry);
         }
     }
 

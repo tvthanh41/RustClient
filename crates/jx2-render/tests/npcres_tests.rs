@@ -5,7 +5,7 @@ use std::path::Path;
 use jx2_render::{
     build_preview_view_proj, build_preview_world_transform, CharacterBodyType, CharacterTypeEntry,
     LogicalAction, NormalNpcEntry, NormalNpcMountEntry, NpcResRegistry, PartMeshRef,
-    PlayerEquipmentQuery, PlayerPartKind, WeaponEntry,
+    PlayerEquipmentIds, PlayerEquipmentQuery, PlayerPartKind, WeaponEntry,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 
@@ -340,7 +340,7 @@ fn test_real_client_npcres_registry_load_and_lookup() {
 
     let def_body = default_player.body.as_ref().expect("Default body");
     assert!(def_body.mesh_path.contains("m2_bd_mod"));
-    assert!(default_player.right_weapon.is_some());
+    assert!(default_player.right_weapon.is_none());
 
     let equip_blade = PlayerEquipmentQuery {
         head: Some("标准男头部001"),
@@ -893,4 +893,274 @@ fn mounted_npc_resolves_mount_and_mounted_clip() {
         .expect("resolve unmounted npc");
     assert_eq!(unmounted.mount, None);
     assert_eq!(unmounted.clip_name, "站立01");
+}
+
+#[test]
+fn weapon_rows_follow_table_row_order() {
+    let tsv = concat!(
+        "Weapon\t左手模型文件\t左手贴图文件\t左手动作\t右手模型文件\t左手贴图文件\t右手动作\n",
+        "空手\t\t\t\t\t\t\n",
+        "\t\t\t\t\t\t\n",
+        "单刀1c\tl.mesh\tl.mtl\t\tr.mesh\tr.mtl\t\n",
+        "双刀2a\tl2.mesh\tl2.mtl\t\tr2.mesh\tr2.mtl\t\n",
+    );
+    let tab = jx2_data::TabDocument::parse(tsv).expect("parse weapons");
+    let mut registry = NpcResRegistry::new_empty();
+    registry.parse_weapons(&tab);
+
+    assert_eq!(registry.weapon_rows.len(), 4);
+    assert_eq!(registry.weapon_rows[0].weapon_name, "空手");
+    assert_eq!(registry.weapon_rows[1].weapon_name, "");
+    assert_eq!(registry.weapon_rows[2].weapon_name, "单刀1c");
+    assert_eq!(registry.weapon_rows[3].weapon_name, "双刀2a");
+}
+
+#[test]
+fn weapon_hand_mode_selects_sockets() {
+    let tsv = concat!(
+        "Weapon\t左手模型文件\t左手贴图文件\t左手动作\t右手模型文件\t左手贴图文件\t右手动作\n",
+        "空手\t\t\t\t\t\t\n",
+        "单刀1c\tl.mesh\tl.mtl\t\tr.mesh\tr.mtl\t\n",
+    );
+    let tab = jx2_data::TabDocument::parse(tsv).expect("parse weapons");
+    let mut registry = NpcResRegistry::new_empty();
+    registry.parse_weapons(&tab);
+
+    let m0 = registry.resolve_weapon_by_row(1, 0);
+    assert_eq!(m0.weapon_name.as_deref(), Some("单刀1c"));
+    assert_eq!(m0.left, None);
+    assert!(m0.right.is_some());
+
+    let m1 = registry.resolve_weapon_by_row(1, 1);
+    assert!(m1.left.is_some());
+    assert_eq!(m1.right, None);
+
+    let m2 = registry.resolve_weapon_by_row(1, 2);
+    assert!(m2.left.is_some());
+    assert!(m2.right.is_some());
+
+    let m3 = registry.resolve_weapon_by_row(1, 3);
+    assert_eq!(m3.weapon_name.as_deref(), Some("单刀1c"));
+    assert_eq!(m3.left, None);
+    assert_eq!(m3.right, None);
+
+    for bad_row in [0, -1, 99] {
+        let res = registry.resolve_weapon_by_row(bad_row, 2);
+        assert_eq!(res.weapon_name, None);
+        assert_eq!(res.left, None);
+        assert_eq!(res.right, None);
+    }
+}
+
+#[test]
+fn mount_row_zero_is_unmounted_and_row_resolves() {
+    let mut registry = NpcResRegistry::new_empty();
+    registry.character_types.insert(
+        "标准男主角".to_string(),
+        CharacterTypeEntry {
+            display_type: "标准男主角".to_string(),
+            is_player: true,
+            base_dir: r"\image\player".to_string(),
+            shadow_size: 2,
+            height: 170.0,
+            scale: 100.0,
+            head_table: "标准男主角头部.txt".to_string(),
+            body_table: "标准男主角躯体.txt".to_string(),
+            leg_table: "标准男主角下身.txt".to_string(),
+            mount_table: "标准男主角骑马.txt".to_string(),
+            body_action_dir: r"\m1\动作".to_string(),
+            mount_action_dir: r"\m1\骑马动作".to_string(),
+        },
+    );
+    let mount_tab = jx2_data::TabDocument::parse(concat!(
+        "装备显示类型\t模型\t贴图\n",
+        "马00\t\t\n",
+        "汗血宝马\thorse01.mesh\thorse01.mtl\n",
+    ))
+    .expect("parse mount table");
+    registry.parse_part_table("标准男主角骑马.txt", &mount_tab);
+
+    assert_eq!(
+        registry.resolve_mount_by_row(CharacterBodyType::StandardMale, 0),
+        None
+    );
+    assert_eq!(
+        registry.resolve_mount_by_row(CharacterBodyType::StandardMale, -1),
+        None
+    );
+    let mounted = registry
+        .resolve_mount_by_row(CharacterBodyType::StandardMale, 1)
+        .expect("row 1 mount must resolve");
+    assert_eq!(mounted.mesh_path, r"\image\player\horse01.mesh");
+    assert_eq!(mounted.mtl_path, r"\image\player\horse01.mtl");
+}
+
+#[test]
+fn coat_override_and_suppression() {
+    let mut registry = NpcResRegistry::new_empty();
+    registry.character_types.insert(
+        "标准男主角".to_string(),
+        CharacterTypeEntry {
+            display_type: "标准男主角".to_string(),
+            is_player: true,
+            base_dir: r"\image\player".to_string(),
+            shadow_size: 2,
+            height: 170.0,
+            scale: 100.0,
+            head_table: "标准男主角头部.txt".to_string(),
+            body_table: "标准男主角躯体.txt".to_string(),
+            leg_table: "标准男主角下身.txt".to_string(),
+            mount_table: "标准男主角骑马.txt".to_string(),
+            body_action_dir: r"\m1\动作".to_string(),
+            mount_action_dir: r"\m1\骑马动作".to_string(),
+        },
+    );
+    let head_tab =
+        jx2_data::TabDocument::parse("装备显示类型\t模型\t贴图\n头0\th0.mesh\th0.mtl\n").unwrap();
+    let body_tab = jx2_data::TabDocument::parse(
+        "装备显示类型\t模型\t贴图\n躯0\tb0.mesh\tb0.mtl\n外装1\tb1.mesh\tb1.mtl\n",
+    )
+    .unwrap();
+    let leg_tab =
+        jx2_data::TabDocument::parse("装备显示类型\t模型\t贴图\n腿0\tl0.mesh\tl0.mtl\n").unwrap();
+    registry.parse_part_table("标准男主角头部.txt", &head_tab);
+    registry.parse_part_table("标准男主角躯体.txt", &body_tab);
+    registry.parse_part_table("标准男主角下身.txt", &leg_tab);
+
+    let vfs = VirtualFileSystem::new(Path::new("."), FindFileMode::PakFirst);
+
+    let equip_coat = PlayerEquipmentIds {
+        head: 0,
+        body: 0,
+        leg: 0,
+        coat_body: 1,
+        show_coat: true,
+        ..Default::default()
+    };
+    let res_coat = registry
+        .resolve_player_paperdoll_by_ids(
+            &vfs,
+            CharacterBodyType::StandardMale,
+            &equip_coat,
+            LogicalAction::NormalStand,
+        )
+        .expect("coat override");
+    assert_eq!(
+        res_coat.body.as_ref().map(|p| p.mesh_path.as_str()),
+        Some(r"\image\player\b1.mesh")
+    );
+
+    let equip_suppressed = PlayerEquipmentIds {
+        head: 0,
+        body: 0,
+        leg: 0,
+        coat_body: -1,
+        show_coat: true,
+        ..Default::default()
+    };
+    let res_suppressed = registry
+        .resolve_player_paperdoll_by_ids(
+            &vfs,
+            CharacterBodyType::StandardMale,
+            &equip_suppressed,
+            LogicalAction::NormalStand,
+        )
+        .expect("coat suppression");
+    assert_eq!(res_suppressed.body, None);
+
+    let equip_hidden_coat = PlayerEquipmentIds {
+        head: 0,
+        body: 0,
+        leg: 0,
+        coat_body: 1,
+        show_coat: false,
+        ..Default::default()
+    };
+    let res_base = registry
+        .resolve_player_paperdoll_by_ids(
+            &vfs,
+            CharacterBodyType::StandardMale,
+            &equip_hidden_coat,
+            LogicalAction::NormalStand,
+        )
+        .expect("show_coat false uses base");
+    assert_eq!(
+        res_base.body.as_ref().map(|p| p.mesh_path.as_str()),
+        Some(r"\image\player\b0.mesh")
+    );
+}
+
+#[test]
+fn default_paperdoll_without_weapon_is_unarmed() {
+    let mut registry = NpcResRegistry::new_empty();
+    registry.character_types.insert(
+        "标准男主角".to_string(),
+        CharacterTypeEntry {
+            display_type: "标准男主角".to_string(),
+            is_player: true,
+            base_dir: r"\image\player".to_string(),
+            shadow_size: 2,
+            height: 170.0,
+            scale: 100.0,
+            head_table: "标准男主角头部.txt".to_string(),
+            body_table: "标准男主角躯体.txt".to_string(),
+            leg_table: "标准男主角下身.txt".to_string(),
+            mount_table: "标准男主角骑马.txt".to_string(),
+            body_action_dir: r"\m1\动作".to_string(),
+            mount_action_dir: r"\m1\骑马动作".to_string(),
+        },
+    );
+    let weapons_tab = jx2_data::TabDocument::parse(concat!(
+        "Weapon\t左手模型文件\t左手贴图文件\t左手动作\t右手模型文件\t左手贴图文件\t右手动作\n",
+        "单刀1c\tl.mesh\tl.mtl\t\tr.mesh\tr.mtl\t\n",
+    ))
+    .unwrap();
+    registry.parse_weapons(&weapons_tab);
+
+    let vfs = VirtualFileSystem::new(Path::new("."), FindFileMode::PakFirst);
+    let res = registry
+        .resolve_default_player_paperdoll(
+            &vfs,
+            CharacterBodyType::StandardMale,
+            false,
+            None,
+            LogicalAction::NormalStand,
+        )
+        .expect("default unarmed");
+    assert_eq!(res.left_weapon, None);
+    assert_eq!(res.right_weapon, None);
+}
+
+#[test]
+fn real_weapon_row_19_resolves_one_side_by_hand_mode() {
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    if !client_path.exists() {
+        eprintln!("Skipping real client test: client folder not found");
+        return;
+    }
+
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in ["settings_c.pak", "settings.pak", "image.pak"] {
+        let p = data_dir.join(pak_name);
+        if p.exists() {
+            let archive = PakArchive::open(&p).expect("Open PAK archive");
+            vfs.add_package(archive);
+        }
+    }
+
+    let registry = NpcResRegistry::load_from_vfs(&vfs).expect("Load NpcResRegistry from VFS");
+    let mode0 = registry.resolve_weapon_by_row(19, 0);
+    assert_eq!(mode0.left, None);
+    assert!(
+        mode0.right.is_some(),
+        "real weapon row 19 must have right-hand mesh in hand_mode 0"
+    );
+
+    let mode1 = registry.resolve_weapon_by_row(19, 1);
+    assert!(
+        mode1.left.is_some(),
+        "real weapon row 19 must have left-hand mesh in hand_mode 1"
+    );
+    assert_eq!(mode1.right, None);
 }

@@ -586,7 +586,7 @@ fn unmapped_equipment_is_explicit_default() {
             &vfs,
             raw_visual.selection.body_type,
             false,
-            None,
+            Some("单刀1c"),
             LogicalAction::NormalStand,
         )
         .expect("declared default loadout");
