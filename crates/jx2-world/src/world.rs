@@ -294,7 +294,9 @@ impl WorldState {
 
     /// Spawns an entity from a Kingsoft `m_NpcSettingIdx` integer (`+0x3414`).
     ///
-    /// Upper 16 bits = `template_id`. Lower 16 bits = `level`.
+    /// Resolves `setting_idx` by full 32-bit `g_FileName2Id` template name hash first
+    /// (`level = 1`), falling back to `(setting_idx >> 16)` as `template_id` and
+    /// `(setting_idx & 0xFFFF)` as `level` when no hash matches.
     ///
     /// `at = None` intentionally falls back to region `(0, 0)`, cell `(0, 0)`
     /// (the local player is created there; the `0x23` login position and the first
@@ -315,13 +317,17 @@ impl WorldState {
         at: Option<(i32, i32)>,
         kind_override: Option<NpcKind>,
     ) -> Result<EntityKey, WorldError> {
-        let template_id = (setting_idx >> 16) as u16;
-        let level = (setting_idx & 0xFFFF) as u16;
-
-        let template = self
+        let (template, matched_by_hash) = self
             .templates
-            .get(template_id)
-            .ok_or(WorldError::TemplateNotFound(template_id))?;
+            .resolve_by_setting_idx(setting_idx)
+            .ok_or(WorldError::TemplateNotFound((setting_idx >> 16) as u16))?;
+        let template_id = template.template_id;
+        // `S2cNpcNormalSync` carries no level byte; a hash match has no level in `setting_idx`.
+        let level = if matched_by_hash {
+            1
+        } else {
+            (setting_idx & 0xFFFF) as u16
+        };
 
         let kind = kind_override.unwrap_or(template.kind);
         // TODO(FEAT-11-01C): Run/jump speeds, stature, and combat frame counts are not present in the shipped npcs.txt.

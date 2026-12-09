@@ -4,7 +4,8 @@ use slotmap::Key;
 
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
-    FiveElementSeries, NpcKind, NpcTemplate, NpcTemplateTable, WorldError, WorldState,
+    hash_npc_template_name, FiveElementSeries, NpcKind, NpcTableParser, NpcTemplate,
+    NpcTemplateTable, WorldError, WorldState,
 };
 
 fn get_client_dir() -> Option<PathBuf> {
@@ -386,4 +387,104 @@ fn template_not_found_is_reported() {
         "Expected TemplateNotFound(0x9999), got {:?}",
         err
     );
+}
+
+#[test]
+fn live_name_hashes_match_evidence() {
+    assert_eq!(
+        hash_npc_template_name(&jx2_data::utf8_to_tcvn3("Cái Bang chưởng môn")),
+        0x58e3_7c65
+    );
+    assert_eq!(
+        hash_npc_template_name(&jx2_data::utf8_to_tcvn3("Cái Bang phó chưởng môn")),
+        0xf399_f100
+    );
+    assert_eq!(
+        hash_npc_template_name(&jx2_data::utf8_to_tcvn3("Chưởng dược Tây Nam")),
+        0x618c_dd24
+    );
+}
+
+#[test]
+fn resolve_by_setting_idx_prefers_hash_over_row() {
+    let mut table = make_synthetic_table();
+    table.insert(NpcTemplate {
+        template_id: 20,
+        name: "Cái Bang chưởng môn".to_string(),
+        kind: NpcKind::Dialoger,
+        series_def: FiveElementSeries::Fire,
+        series_atk: FiveElementSeries::Fire,
+        life_max: 1000,
+        walk_speed: 6,
+        npc_res_type: "caibang_zhangmen".to_string(),
+        replace_res: String::new(),
+    });
+    table.insert(NpcTemplate {
+        template_id: 0x58e3,
+        name: "Row Decoy".to_string(),
+        kind: NpcKind::MonsterLow,
+        series_def: FiveElementSeries::Wood,
+        series_atk: FiveElementSeries::Wood,
+        life_max: 100,
+        walk_speed: 5,
+        npc_res_type: "decoy".to_string(),
+        replace_res: String::new(),
+    });
+
+    let (tpl, matched_by_hash) = table
+        .resolve_by_setting_idx(0x58e3_7c65)
+        .expect("hash lookup must succeed");
+    assert!(matched_by_hash);
+    assert_eq!(tpl.template_id, 20);
+    assert_eq!(tpl.npc_res_type, "caibang_zhangmen");
+
+    let (fallback_tpl, fallback_matched_by_hash) = table
+        .resolve_by_setting_idx(0x0004_0005)
+        .expect("legacy row fallback must succeed");
+    assert!(!fallback_matched_by_hash);
+    assert_eq!(fallback_tpl.template_id, 4);
+}
+
+#[test]
+fn npc_table_parser_indexes_tcvn3_names_by_hash_first_wins() {
+    let mut tsv = Vec::new();
+    tsv.extend_from_slice(
+        b"Name\tKind\tSeriesDef\tSeriesAtk\tLifeMax\tWalkSpeed\tC6\tC7\tC8\tC9\tNpcResType\r\n",
+    );
+    // KTabFile row 1 is skipped by NpcTableParser::parse.
+    tsv.extend_from_slice(b"STR_G_MAN_STD\t1\t\t\t\t\t\t\t\t\tstd_man\r\n");
+
+    let rows: &[(&str, u32, u16, &str)] = &[
+        ("Cái Bang chưởng môn", 0x58e3_7c65, 1, "caibang_zhangmen"),
+        (
+            "Cái Bang phó chưởng môn",
+            0xf399_f100,
+            2,
+            "caibang_fuzhangmen",
+        ),
+        ("Chưởng dược Tây Nam", 0x618c_dd24, 3, "xinan_yaodian"),
+    ];
+    for &(name, _, _, res_type) in rows {
+        tsv.extend_from_slice(&jx2_data::utf8_to_tcvn3(name));
+        tsv.extend_from_slice(format!("\t6\t\t\t\t\t\t\t\t\t{res_type}\r\n").as_bytes());
+    }
+    // Duplicate name at template_id 4 must lose to template_id 1 (first-wins).
+    tsv.extend_from_slice(&jx2_data::utf8_to_tcvn3("Cái Bang chưởng môn"));
+    tsv.extend_from_slice(b"\t6\t\t\t\t\t\t\t\t\tduplicate_caibang\r\n");
+
+    let table = NpcTableParser::parse(&tsv).expect("TCVN3 TSV must parse");
+    assert_eq!(
+        table.get(4).expect("duplicate row must exist").npc_res_type,
+        "duplicate_caibang"
+    );
+
+    for &(_, hash, expected_id, expected_res) in rows {
+        let (tpl, matched_by_hash) = table
+            .resolve_by_setting_idx(hash)
+            .expect("live hash must resolve via parsed table");
+        assert!(matched_by_hash);
+        assert_eq!(tpl.template_id, expected_id);
+        assert!(!tpl.npc_res_type.is_empty());
+        assert_eq!(tpl.npc_res_type, expected_res);
+    }
 }

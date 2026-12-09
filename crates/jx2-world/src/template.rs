@@ -7,6 +7,27 @@ use jx2_vfs::VirtualFileSystem;
 use crate::entity::{FiveElementSeries, NpcKind, NpcTemplate};
 use crate::error::WorldError;
 
+/// Kingsoft `g_FileName2Id` (`z_unpacked.exe 0x00405e40`) over raw name bytes: lowercase ASCII,
+/// signed-`i8` sign extension, stop at NUL, no slash rewrite. See docs/evidence/npc-template-hash-lookup.md §1.
+#[must_use]
+pub fn hash_npc_template_name(raw_name_bytes: &[u8]) -> u32 {
+    if raw_name_bytes.first().copied().unwrap_or(0) == 0 {
+        return 0;
+    }
+    let mut id: u32 = 0;
+    for (idx, &raw_byte) in raw_name_bytes.iter().enumerate() {
+        if raw_byte == 0 {
+            break;
+        }
+        let b = raw_byte.to_ascii_lowercase();
+        let i = (idx as u32).wrapping_add(1);
+        let signed = i32::from(b as i8) as u32;
+        let rem = id.wrapping_add(i.wrapping_mul(signed)) % 0x8000_000b;
+        id = rem.wrapping_mul(0xffff_ffef);
+    }
+    id ^ 0x1234_5678
+}
+
 /// Parser for Kingsoft's `KTabFile` format used in `\settings\npcs.txt`.
 pub struct NpcTableParser;
 
@@ -94,6 +115,7 @@ impl NpcTableParser {
         }
 
         let mut templates = HashMap::new();
+        let mut templates_by_hash: HashMap<u32, u16> = HashMap::new();
         let mut in_data = false;
         let mut ktab_row = 0usize;
         let mut malformed_count = 0usize;
@@ -281,6 +303,11 @@ impl NpcTableParser {
                 replace_res,
             };
 
+            let name_hash =
+                hash_npc_template_name(cells.get(col_name).copied().unwrap_or_default());
+            if name_hash != 0 {
+                templates_by_hash.entry(name_hash).or_insert(template_id);
+            }
             templates.insert(template_id, template);
         }
 
@@ -292,6 +319,7 @@ impl NpcTableParser {
 
         Ok(NpcTemplateTable {
             templates,
+            templates_by_hash,
             player_walk_speed: 8, // Default Kingsoft engine fallback when player_setting.ini is not loaded
             player_run_speed: 8, // Default Kingsoft engine fallback when player_setting.ini is not loaded
         })
@@ -302,6 +330,7 @@ impl NpcTableParser {
 #[derive(Debug, Clone)]
 pub struct NpcTemplateTable {
     templates: HashMap<u16, NpcTemplate>,
+    templates_by_hash: HashMap<u32, u16>,
     pub player_walk_speed: u16,
     pub player_run_speed: u16,
 }
@@ -311,6 +340,7 @@ impl NpcTemplateTable {
     pub fn empty() -> Self {
         Self {
             templates: HashMap::new(),
+            templates_by_hash: HashMap::new(),
             player_walk_speed: 8,
             player_run_speed: 8,
         }
@@ -365,7 +395,26 @@ impl NpcTemplateTable {
 
     /// Directly inserts a template (useful for tests and synthetic setups).
     pub fn insert(&mut self, template: NpcTemplate) {
-        self.templates.insert(template.template_id, template);
+        let h = hash_npc_template_name(&jx2_data::utf8_to_tcvn3(&template.name));
+        let template_id = template.template_id;
+        self.templates.insert(template_id, template);
+        if h != 0 {
+            self.templates_by_hash.entry(h).or_insert(template_id);
+        }
+    }
+
+    /// Resolves `S2C 0x24` `npc_setting_idx` by full 32-bit name hash first (`0x004e3069`); returns
+    /// `(template, matched_by_hash)`. Falls back to the legacy `(setting_idx >> 16)` row index for synthetic tests.
+    #[must_use]
+    pub fn resolve_by_setting_idx(&self, setting_idx: u32) -> Option<(&NpcTemplate, bool)> {
+        if let Some(tpl) = self
+            .templates_by_hash
+            .get(&setting_idx)
+            .and_then(|tid| self.templates.get(tid))
+        {
+            return Some((tpl, true));
+        }
+        self.get((setting_idx >> 16) as u16).map(|tpl| (tpl, false))
     }
 
     /// Iterates all loaded templates in ascending `template_id` order.
