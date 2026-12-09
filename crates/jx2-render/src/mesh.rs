@@ -91,8 +91,24 @@ pub struct MeshBone {
     pub kind: BoneKind,
     /// Inverse bind pose offset matrix (transforms mesh vertex to bone space).
     pub offset_matrix: [[f32; 4]; 4],
-    /// Base local transform matrix.
-    pub base_transform: [[f32; 4]; 4],
+    /// Parent-relative bind pose: `inverse(offset_matrix) * parent.offset_matrix` (root: `inverse(offset_matrix)`).
+    pub local_bind_matrix: [[f32; 4]; 4],
+}
+
+/// Fills `local_bind_matrix` for every bone; call after `parent_index` is resolved.
+/// `.mesh` `m2` is never read by the legacy engine (represent3.dll `0x1000e2ca..0x1000e2f3`, bind `0x1000e64f..0x1000e770`).
+pub fn derive_local_bind_matrices(bones: &mut [MeshBone]) {
+    let offsets: Vec<[[f32; 4]; 4]> = bones.iter().map(|b| b.offset_matrix).collect();
+    for bone in bones.iter_mut() {
+        let Some(model_bind) = crate::model::mat4_invert(&bone.offset_matrix) else {
+            bone.local_bind_matrix = crate::model::MAT4_IDENTITY;
+            continue;
+        };
+        bone.local_bind_matrix = match bone.parent_index {
+            Some(p) if p < offsets.len() => crate::model::mat4_mul(&model_bind, &offsets[p]),
+            _ => model_bind,
+        };
+    }
 }
 
 /// Attachment Socket (`_mesh_socket_t`) for mounting weapons, effects, and accessories.
@@ -425,15 +441,15 @@ impl MeshFile {
                     .checked_add(children_bytes)
                     .ok_or_else(|| RenderError::CorruptedMesh("Offset overflow".into()))?;
 
-                // Read matrices: 128 bytes (offset_matrix + base_transform)
+                // Read matrices: 128 bytes (offset_matrix + skipped m2)
                 if pos + 128 > bytes.len() {
                     return Err(RenderError::CorruptedMesh(format!(
                         "Bone {} matrices truncated at pos {}",
                         b, pos
                     )));
                 }
+                // `m2` (second 64-byte matrix) is skipped on purpose; docs/evidence/3d-skinning-material-and-player-equip-sync.md §1.
                 let offset_matrix = read_matrix4x4(bytes, pos);
-                let base_transform = read_matrix4x4(bytes, pos + 64);
                 pos += 128;
 
                 // Read skin weights
@@ -493,7 +509,7 @@ impl MeshFile {
                     parent_index: None, // Resolved after loop
                     kind,
                     offset_matrix,
-                    base_transform,
+                    local_bind_matrix: crate::model::MAT4_IDENTITY,
                 });
             }
 
@@ -504,6 +520,7 @@ impl MeshFile {
                     bones[i].parent_index = bones.iter().position(|b| b.name == p_name);
                 }
             }
+            derive_local_bind_matrices(&mut bones);
 
             // 8. Extract Sockets (immediately after bones)
             if pos + 4 <= bytes.len() {

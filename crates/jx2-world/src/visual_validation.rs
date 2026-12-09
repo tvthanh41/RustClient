@@ -52,11 +52,11 @@ pub(crate) fn mesh_nonfinite_reason(mesh: &MeshFile) -> Option<String> {
                 }
             }
         }
-        for (r, row) in bone.base_transform.iter().enumerate() {
+        for (r, row) in bone.local_bind_matrix.iter().enumerate() {
             for (c, value) in row.iter().enumerate() {
                 if !value.is_finite() {
                     return Some(format!(
-                        "non-finite base transform at bone {i} [{r}][{c}]: {value}"
+                        "non-finite local bind matrix at bone {i} [{r}][{c}]: {value}"
                     ));
                 }
             }

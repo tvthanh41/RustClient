@@ -61,11 +61,12 @@ pub use material::{
     MaterialTextureStage, MIN_MTL_HEADER_SIZE, MTL_MAGIC,
 };
 pub use mesh::{
-    BoneKind, MeshBone, MeshFile, MeshSocket, MeshSubset, MeshVertex, MESH_MAGIC,
-    MIN_MESH_HEADER_SIZE,
+    derive_local_bind_matrices, BoneKind, MeshBone, MeshFile, MeshSocket, MeshSubset, MeshVertex,
+    MESH_MAGIC, MIN_MESH_HEADER_SIZE,
 };
 pub use model::{
-    mat4_lerp, mat4_mul, Model3D, PaperdollCharacter, SkeletalPose, SocketAttachment, MAT4_IDENTITY,
+    mat4_invert, mat4_lerp, mat4_mul, Model3D, PaperdollCharacter, SkeletalPose, SocketAttachment,
+    MAT4_IDENTITY,
 };
 pub use npcres::{
     decode_gbk_text, hash_gbk_path, read_vfs_gbk, CharacterBodyType, CharacterTypeEntry,

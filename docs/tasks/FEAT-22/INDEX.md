@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 85 | 68 | 0 | 17 |
+| 85 | 69 | 0 | 16 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -76,7 +76,7 @@
 | [TASK-22-30C](Task-22-30C.md) | `HIGH` | Bind all 25 F3 `[TextAttrs]` rows, 5-element widgets, and `TxtNextLevelExp`; fix `_txt1` clipping | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-30-03](Task-22-30-03.md), [TASK-22-30B](Task-22-30B.md), [TASK-22-29-04](Task-22-29-04.md) |
 | [TASK-22-31A](Task-22-31A.md) | `HIGH` | Enable persistent `jx2-client.log` (debug + release), `Targets` filter, `--log-file`/`--log-level`/`JX2_LOG`, rotation, and startup banner | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-30C](Task-22-30C.md) |
 | [TASK-22-31B](Task-22-31B.md) | `HIGH` | Add protocol, gameplay, resolution, and asset-fallback trace points for live diagnosis | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-31A](Task-22-31A.md) |
-| [TASK-22-32A](Task-22-32A.md) | `CRITICAL` | Use derived local bind pose for unmapped bones and strip parent scale from weapon sockets in `jx2-render` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-31A](Task-22-31A.md) |
+| [TASK-22-32A](Task-22-32A.md) | `CRITICAL` | Use derived local bind pose for unmapped bones and strip parent scale from weapon sockets in `jx2-render` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-31A](Task-22-31A.md) |
 | [TASK-22-32B](Task-22-32B.md) | `CRITICAL` | Stop treating `.mtl` flag `0x0004` as alpha blend; share `primary_texture_path` and index subsets by `material_id` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-32A](Task-22-32A.md) |
 | [TASK-22-33A](Task-22-33A.md) | `CRITICAL` | Add row-indexed weapon/mount lookup, `hand_mode`, and coat polarity to `NpcResRegistry` player paperdoll | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-32B](Task-22-32B.md) |
 | [TASK-22-33B](Task-22-33B.md) | `CRITICAL` | Sync `S2C 0x34`/`0x24` player appearance into `WorldState` and build equipped player visuals | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-33A](Task-22-33A.md) |

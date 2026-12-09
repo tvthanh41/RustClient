@@ -5,9 +5,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use jx2_render::{
-    mat4_mul, AnimationClip, AnimationSetFile, AnimationTrackData, MeshBone, MeshFile, MeshSocket,
-    MeshSubset, MeshVertex, Model3D, PaperdollCharacter, SkeletalTrack, VertexMorphTrack,
-    MAT4_IDENTITY,
+    derive_local_bind_matrices, hash_gbk_path, mat4_invert, mat4_mul, AnimationClip,
+    AnimationSetFile, AnimationTrackData, MeshBone, MeshFile, MeshSocket, MeshSubset, MeshVertex,
+    Model3D, PaperdollCharacter, SkeletalTrack, VertexMorphTrack, MAT4_IDENTITY,
 };
 use jx2_vfs::PakArchive;
 
@@ -34,7 +34,7 @@ fn make_synthetic_mesh(num_bones: usize, has_sockets: bool) -> MeshFile {
             },
             parent_index: if i > 0 { Some(i - 1) } else { None },
             kind: jx2_render::BoneKind::Standard,
-            base_transform: base,
+            local_bind_matrix: base,
             offset_matrix: offset,
         });
     }
@@ -213,7 +213,7 @@ fn unmapped_child_follows_mapped_parent() {
     let child = &mesh.bones[1];
     let expected_child = mat4_mul(
         &child.offset_matrix,
-        &mat4_mul(&child.base_transform, &parent_anim),
+        &mat4_mul(&child.local_bind_matrix, &parent_anim),
     );
 
     assert_ne!(pose.bone_palette[1], MAT4_IDENTITY);
@@ -237,8 +237,8 @@ fn unmapped_grandchild_chain_follows_nearest_animated_ancestor() {
     let pose = model.evaluate_pose();
     let child = &mesh.bones[1];
     let grandchild = &mesh.bones[2];
-    let child_anim = mat4_mul(&child.base_transform, &root_anim);
-    let grandchild_anim = mat4_mul(&grandchild.base_transform, &child_anim);
+    let child_anim = mat4_mul(&child.local_bind_matrix, &root_anim);
+    let grandchild_anim = mat4_mul(&grandchild.local_bind_matrix, &child_anim);
     let expected_child = mat4_mul(&child.offset_matrix, &child_anim);
     let expected_grandchild = mat4_mul(&grandchild.offset_matrix, &grandchild_anim);
 
@@ -250,10 +250,10 @@ fn unmapped_grandchild_chain_follows_nearest_animated_ancestor() {
 #[test]
 fn unmapped_root_chain_stays_identity() {
     let mut mesh = make_synthetic_mesh(2, false);
-    // Use realistic local base_transform vs. model-space offset_matrix so offset * base != identity.
-    mesh.bones[0].base_transform[3][0] = 5.0;
+    // Use realistic local local_bind_matrix vs. model-space offset_matrix so offset * base != identity.
+    mesh.bones[0].local_bind_matrix[3][0] = 5.0;
     mesh.bones[0].offset_matrix[3][0] = -5.0;
-    mesh.bones[1].base_transform[3][0] = 10.0;
+    mesh.bones[1].local_bind_matrix[3][0] = 10.0;
     mesh.bones[1].offset_matrix[3][0] = -15.0;
 
     let mut anim_set = make_synthetic_anim_set(1, 1, 100.0);
@@ -441,4 +441,128 @@ fn test_real_client_player_paperdoll_and_weapon_socket_assembly() {
     // Check render parts list: Head, Body, Leg, Weapon = 4 models
     let render_models = character.get_render_models();
     assert_eq!(render_models.len(), 4);
+}
+
+#[test]
+fn unmapped_bone_pose_ignores_m2_and_follows_parent() {
+    let mut mesh = make_synthetic_mesh(2, false);
+    mesh.bones[0].offset_matrix[3][0] = 0.0;
+    mesh.bones[1].offset_matrix[3][0] = -10.0;
+    derive_local_bind_matrices(&mut mesh.bones);
+
+    let mut anim_set = make_synthetic_anim_set(1, 1, 100.0);
+    if let AnimationTrackData::Skeletal(ref mut skel) = anim_set.clips[0].track {
+        skel.matrices[0] = MAT4_IDENTITY;
+        skel.matrices[0][3][0] = 7.0;
+    }
+
+    let mut model = Model3D::new(Arc::new(mesh), None, Some(Arc::new(anim_set)));
+    assert!(model.set_clip("stand"));
+    let pose = model.evaluate_pose();
+
+    for r in 0..4 {
+        for c in 0..4 {
+            assert!(
+                (pose.bone_palette[1][r][c] - pose.bone_palette[0][r][c]).abs() < 1e-4,
+                "bone_palette[1][{r}][{c}] ({}) != bone_palette[0][{r}][{c}] ({})",
+                pose.bone_palette[1][r][c],
+                pose.bone_palette[0][r][c]
+            );
+        }
+    }
+}
+
+#[test]
+fn socket_matrix_drops_parent_scale() {
+    let mesh = Arc::new(make_synthetic_mesh(1, true));
+    let mut anim_set = make_synthetic_anim_set(1, 1, 100.0);
+    if let AnimationTrackData::Skeletal(ref mut skel) = anim_set.clips[0].track {
+        let mut m = MAT4_IDENTITY;
+        m[0][0] = 2.54;
+        m[1][1] = 2.54;
+        m[2][2] = 2.54;
+        m[3] = [10.0, 20.0, 30.0, 1.0];
+        skel.matrices[0] = m;
+    }
+
+    let mut model = Model3D::new(mesh, None, Some(Arc::new(anim_set)));
+    assert!(model.set_clip("stand"));
+    let pose = model.evaluate_pose();
+    let sock = pose.socket_matrices[0];
+
+    for (r, row) in sock.iter().take(3).enumerate() {
+        let len = (row[0] * row[0] + row[1] * row[1] + row[2] * row[2]).sqrt();
+        assert!(
+            (len - 1.0).abs() < 1e-4,
+            "socket row {r} length {len} should be ~1.0"
+        );
+    }
+    let expected_t = [10.0, 25.0, 30.0, 1.0];
+    for c in 0..4 {
+        assert!(
+            (sock[3][c] - expected_t[c]).abs() < 1e-4,
+            "socket_matrices[0][3][{c}] = {}, expected {}",
+            sock[3][c],
+            expected_t[c]
+        );
+    }
+}
+
+#[test]
+fn real_pak_fl_bone01_displacement_is_small() {
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    if !client_path.exists() {
+        eprintln!("Skipping real_pak_fl_bone01_displacement_is_small: client folder not found");
+        return;
+    }
+    let image_pak_path = client_path.join("data").join("image.pak");
+    let pak = PakArchive::open(&image_pak_path).expect("Open image.pak");
+
+    let mesh_entry = pak
+        .find_entry(hash_gbk_path(r"\image\player\f1_hd_mod001.mesh"))
+        .expect("f1_hd_mod001.mesh must exist in image.pak");
+    let mesh_data = pak.read_entry(mesh_entry).expect("read f1_hd_mod001.mesh");
+    let mesh = Arc::new(MeshFile::parse(&mesh_data).expect("parse f1_hd_mod001.mesh"));
+
+    let ani_entry = pak
+        .find_entry(0x266de36d)
+        .expect("ani entry 0x266de36d must exist");
+    let ani_data = pak.read_entry(ani_entry).expect("read ani");
+    let ani = Arc::new(AnimationSetFile::parse(&ani_data).expect("parse ani"));
+
+    let fl_idx = mesh
+        .bones
+        .iter()
+        .position(|b| b.name == "FL_Bone01")
+        .expect("FL_Bone01 must exist in f1_hd_mod001.mesh");
+    let bind_m = mat4_invert(&mesh.bones[fl_idx].offset_matrix)
+        .expect("FL_Bone01 offset_matrix must be invertible");
+    let p = [bind_m[3][0], bind_m[3][1], bind_m[3][2]];
+
+    let mut model = Model3D::new(mesh, None, Some(ani));
+    assert!(
+        model.set_clip("空手普通站立"),
+        "clip 空手普通站立 must exist"
+    );
+
+    let mut max_disp = 0.0f32;
+    for f in 0..19 {
+        model.elapsed_ms = f as f32 * 160.0;
+        let pose = model.evaluate_pose();
+        let m = pose.bone_palette[fl_idx];
+        let moved = [
+            p[0] * m[0][0] + p[1] * m[1][0] + p[2] * m[2][0] + m[3][0],
+            p[0] * m[0][1] + p[1] * m[1][1] + p[2] * m[2][1] + m[3][1],
+            p[0] * m[0][2] + p[1] * m[1][2] + p[2] * m[2][2] + m[3][2],
+        ];
+        let disp =
+            ((moved[0] - p[0]).powi(2) + (moved[1] - p[1]).powi(2) + (moved[2] - p[2]).powi(2))
+                .sqrt();
+        max_disp = max_disp.max(disp);
+    }
+
+    assert!(
+        max_disp < 100.0,
+        "FL_Bone01 max displacement {max_disp} >= 100.0"
+    );
 }

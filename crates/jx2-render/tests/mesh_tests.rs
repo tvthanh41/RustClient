@@ -1,6 +1,9 @@
 //! Integration tests for 3D Mesh (`.mesh`) binary decoding, Skeleton, Skinning & Sockets.
 
-use jx2_render::{MeshFile, RenderError, MIN_MESH_HEADER_SIZE};
+use jx2_render::{
+    derive_local_bind_matrices, BoneKind, MeshBone, MeshFile, RenderError, MAT4_IDENTITY,
+    MIN_MESH_HEADER_SIZE,
+};
 use jx2_vfs::PakArchive;
 use std::path::Path;
 
@@ -195,4 +198,45 @@ fn test_ac4_corrupted_mesh_error_handling() {
         MeshFile::parse(&bad_idx),
         Err(RenderError::CorruptedMesh(_))
     ));
+}
+
+#[test]
+fn local_bind_is_inverse_offset_times_parent_offset() {
+    let mut root_offset = MAT4_IDENTITY;
+    root_offset[3][0] = -100.0;
+    let mut child_offset = MAT4_IDENTITY;
+    child_offset[3][0] = -130.0;
+
+    let mut bones = vec![
+        MeshBone {
+            name: "Root".to_string(),
+            parent_name: String::new(),
+            parent_index: None,
+            kind: BoneKind::Standard,
+            offset_matrix: root_offset,
+            local_bind_matrix: MAT4_IDENTITY,
+        },
+        MeshBone {
+            name: "Child".to_string(),
+            parent_name: "Root".to_string(),
+            parent_index: Some(0),
+            kind: BoneKind::Standard,
+            offset_matrix: child_offset,
+            local_bind_matrix: MAT4_IDENTITY,
+        },
+        MeshBone {
+            name: "Singular".to_string(),
+            parent_name: String::new(),
+            parent_index: None,
+            kind: BoneKind::Standard,
+            offset_matrix: [[0.0; 4]; 4],
+            local_bind_matrix: MAT4_IDENTITY,
+        },
+    ];
+
+    derive_local_bind_matrices(&mut bones);
+
+    assert!((bones[0].local_bind_matrix[3][0] - 100.0).abs() < 1e-4);
+    assert!((bones[1].local_bind_matrix[3][0] - 30.0).abs() < 1e-4);
+    assert_eq!(bones[2].local_bind_matrix, MAT4_IDENTITY);
 }

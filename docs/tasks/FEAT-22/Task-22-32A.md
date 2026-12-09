@@ -1,6 +1,6 @@
 # TASK-22-32A: Derive per-bone local bind poses from `offset_matrix` and unscale socket parent matrices
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Playtest Remediation — issues #1 character-select render glitches, #2 in-game paperdoll)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1.5h — stop and re-plan before exceeding 2.5h
@@ -139,11 +139,12 @@ Expect: all pass, 0 failed.
 - `AnimationSetFile` parsing, `bone_map` binding, `default_bind_pose`; weapon/equipment resolution (TASK-22-33A/B).
 
 ## Done when
-- [ ] `FL_Bone01` (`f1_hd_mod001.mesh` + `空手普通站立.ani`) moves `< 100` units over all 19 frames (was `1117`); `MeshBone` has no `base_transform`.
-- [ ] Tests `local_bind_is_inverse_offset_times_parent_offset`, `unmapped_bone_pose_ignores_m2_and_follows_parent`, `socket_matrix_drops_parent_scale`, `real_pak_fl_bone01_displacement_is_small` pass (production caller: `PaperdollCharacter::update -> Model3D::evaluate_pose`, consumed by `EntityRenderPipeline` bone palette).
-- [ ] Scoped tests pass: `cargo test -p jx2-render --lib` and `cargo test -p jx2-render --test mesh_tests --test model_tests --test material_anim_tests --test scene_pipeline_tests`; `cargo test -p jx2-world --lib`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test mesh_tests --test model_tests -- -D warnings`; `cargo check -p jx2-world --tests`; `cargo fmt -p jx2-render -p jx2-world -- --check`
-- [ ] Sweep: `git grep -n "base_transform" -- crates` returns 0 hits.
-- [ ] No field/state is written but never read (`local_bind_matrix` is read by `evaluate_pose` and `mesh_nonfinite_reason`).
+- [x] `FL_Bone01` (`f1_hd_mod001.mesh` + `空手普通站立.ani`) moves `< 100` units over all 19 frames (was `1117`); `MeshBone` has no `base_transform`.
+- [x] Tests `local_bind_is_inverse_offset_times_parent_offset`, `unmapped_bone_pose_ignores_m2_and_follows_parent`, `socket_matrix_drops_parent_scale`, `real_pak_fl_bone01_displacement_is_small` pass (production caller: `PaperdollCharacter::update -> Model3D::evaluate_pose`, consumed by `EntityRenderPipeline` bone palette).
+- [x] Scoped tests pass: `cargo test -p jx2-render --lib` and `cargo test -p jx2-render --test mesh_tests --test model_tests --test material_anim_tests --test scene_pipeline_tests`; `cargo test -p jx2-world --lib`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test mesh_tests --test model_tests -- -D warnings`; `cargo check -p jx2-world --tests`; `cargo fmt -p jx2-render -p jx2-world -- --check`
+- [x] Sweep: `git grep -n "base_transform" -- crates` returns 0 hits.
+- [x] No field/state is written but never read (`local_bind_matrix` is read by `evaluate_pose` and `mesh_nonfinite_reason`).
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-09: Implemented `mat4_invert`, `derive_local_bind_matrices`, `local_bind_matrix` in `MeshBone`/`Model3D::evaluate_pose`, socket parent unscaling, and 4 new mesh/model tests; `review-3-1` approved.

@@ -32,6 +32,36 @@ pub fn mat4_mul(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4]) -> [[f32; 4]; 4] {
     out
 }
 
+/// Inverts a 4x4 matrix; `None` when singular or non-finite (legacy `D3DXMatrixInverse`, represent3.dll `0x1000e6a8`).
+#[allow(clippy::needless_range_loop)]
+pub fn mat4_invert(m: &[[f32; 4]; 4]) -> Option<[[f32; 4]; 4]> {
+    let mut a = *m;
+    let mut inv = MAT4_IDENTITY;
+    for col in 0..4 {
+        let pivot = (col..4).max_by(|&x, &y| a[x][col].abs().total_cmp(&a[y][col].abs()))?;
+        if !a[pivot][col].is_finite() || a[pivot][col].abs() < 1e-9 {
+            return None;
+        }
+        a.swap(col, pivot);
+        inv.swap(col, pivot);
+        let scale = 1.0 / a[col][col];
+        for c in 0..4 {
+            a[col][c] *= scale;
+            inv[col][c] *= scale;
+        }
+        for r in 0..4 {
+            if r != col {
+                let f = a[r][col];
+                for c in 0..4 {
+                    a[r][c] -= f * a[col][c];
+                    inv[r][c] -= f * inv[col][c];
+                }
+            }
+        }
+    }
+    inv.iter().flatten().all(|v| v.is_finite()).then_some(inv)
+}
+
 /// Linearly interpolates between two 4x4 matrices: `(1 - t) * A + t * B`.
 pub fn mat4_lerp(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4], t: f32) -> [[f32; 4]; 4] {
     let mut out = [[0.0f32; 4]; 4];
@@ -51,7 +81,7 @@ pub struct SkeletalPose {
     /// `M_final[i] = M_offset[i] * M_anim[i]`.
     pub bone_palette: Vec<[[f32; 4]; 4]>,
     /// Model-space matrices for each socket on the mesh:
-    /// `M_socket[s] = M_local_socket[s] * M_anim[parent_bone]`.
+    /// `M_socket[s] = M_local_socket[s] * unscaled(M_anim[parent_bone])`.
     pub socket_matrices: Vec<[[f32; 4]; 4]>,
 }
 
@@ -269,15 +299,15 @@ impl Model3D {
                 let (frame_a, frame_b, t) = frame;
                 let m_a = skel
                     .get_bone_matrix(*track_idx, frame_a)
-                    .unwrap_or(bone.base_transform);
+                    .unwrap_or(bone.local_bind_matrix);
                 let m_b = skel
                     .get_bone_matrix(*track_idx, frame_b)
-                    .unwrap_or(bone.base_transform);
+                    .unwrap_or(bone.local_bind_matrix);
                 Some(mat4_lerp(&m_a, &m_b, t))
             } else if let Some(parent_idx) = bone.parent_index {
                 if parent_idx < model.mesh.bones.len() {
                     resolve_bone(model, skel, frame, states, parent_idx)
-                        .map(|parent_anim_m| mat4_mul(&bone.base_transform, &parent_anim_m))
+                        .map(|parent_anim_m| mat4_mul(&bone.local_bind_matrix, &parent_anim_m))
                 } else {
                     None
                 }
@@ -314,9 +344,17 @@ impl Model3D {
                 .and_then(|idx| resolved.get(idx).copied().flatten())
                 .unwrap_or(MAT4_IDENTITY);
 
-            // M_socket = M_local_socket * M_parent_anim
-            let socket_m = mat4_mul(&socket.local_matrix, &parent_anim_m);
-            socket_matrices.push(socket_m);
+            // Legacy divides out the parent's row lengths (represent3.dll 0x1001ce94..0x1001cfc7); row 3 untouched.
+            let mut parent_unscaled = parent_anim_m;
+            for row in parent_unscaled.iter_mut().take(3) {
+                let len = (row[0] * row[0] + row[1] * row[1] + row[2] * row[2]).sqrt();
+                if len > 1e-6 {
+                    row[0] /= len;
+                    row[1] /= len;
+                    row[2] /= len;
+                }
+            }
+            socket_matrices.push(mat4_mul(&socket.local_matrix, &parent_unscaled));
         }
 
         SkeletalPose {
