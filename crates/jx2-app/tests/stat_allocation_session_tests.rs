@@ -8,7 +8,10 @@ use jx2_protocol::{
     ClientPacket, EncodePacket, PacketWriter, ProtocolDispatcher, S2cSyncWorld, ServerPacket,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
-use jx2_world::{NpcDoing, RegionCoord, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+use jx2_world::{
+    GlobalCombatFormulaConfig, NpcDoing, RegionCoord, WorldSimulation,
+    NPC_FIXTURE_ARCHIVE_PRECEDENCE,
+};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const LOCAL_PLAYER_ID: u32 = 1001;
@@ -285,4 +288,113 @@ fn sr6_partial_slot_acceptance_reconciles_cleanly() {
     assert_eq!(after.confirmed_remain_points, Some(1));
     assert_eq!(after.confirmed_base_stats, [22, 15, 10, 12, 8]);
     assert_eq!(after.effective_stats, [22, 15, 10, 12, 8]);
+}
+
+#[test]
+fn session_exposes_combat_attributes_after_player_sync() {
+    let sim = WorldSimulation::new(real_vfs()).expect("world simulation init");
+    let before_sync = GameSession::new(sim);
+    assert!(before_sync.local_combat_attributes().is_none());
+    assert!(before_sync.local_next_level_exp().is_none());
+
+    let base_stats = [20u16, 15, 10, 12, 8];
+    let mut session = setup_session_with_local_player(base_stats, 5);
+    let formula = session.sim.world.combat_formula;
+    assert_ne!(
+        formula,
+        GlobalCombatFormulaConfig::default(),
+        "real_vfs must apply shipped gblvar_cfg.ini formula coefficients"
+    );
+
+    let before_tags = session
+        .local_combat_attributes()
+        .expect("combat attributes should exist after S2C 0x23");
+    assert_eq!(
+        before_tags.walk_speed,
+        session.sim.world.templates.player_walk_speed
+    );
+    assert_eq!(
+        before_tags.run_speed,
+        session.sim.world.templates.player_run_speed
+    );
+    let base_i32 = base_stats.map(i32::from);
+    assert_eq!(before_tags.dodge, formula.dodge(0, 50, base_i32, 0));
+    assert_eq!(before_tags.accuracy, formula.accuracy(0, 50, base_i32, 0));
+
+    let effective = [50i32, 45, 40, 35, 30];
+    let dodge_bonus = 25i32;
+    let accuracy_bonus = 19i32;
+    let walk_override = 11u8;
+    let run_override = 17u8;
+    assert_ne!(u16::from(walk_override), before_tags.walk_speed);
+    assert_ne!(u16::from(run_override), before_tags.run_speed);
+
+    feed_s2c(
+        &mut session,
+        ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![
+                (0x34, effective[0] as u16),
+                (0x35, effective[1] as u16),
+                (0x36, effective[2] as u16),
+                (0x37, effective[3] as u16),
+                (0x38, effective[4] as u16),
+                (
+                    0x2c,
+                    (u16::from(run_override) << 8) | u16::from(walk_override),
+                ),
+                (0x3b, 7),
+                (0x3d, (12u16 << 8) | 34u16),
+                (0x3e, 120),
+                (0x3f, 85),
+                (0x72, 15),
+                (0x73, 22),
+                (0x82, 18),
+                (0x83, 35),
+                (0x84, 14),
+                (0x85, 21),
+                (0x86, dodge_bonus as u16),
+                (0x87, accuracy_bonus as u16),
+            ],
+        }),
+    );
+
+    let stat_state = session.local_stat_allocation_state().unwrap();
+    assert_eq!(stat_state.confirmed_base_stats, base_i32);
+    assert_eq!(stat_state.effective_stats, effective);
+
+    let attrs = session
+        .local_combat_attributes()
+        .expect("combat attributes should exist after S2C 0x23");
+    let expected_dodge = formula.dodge(0, 50, effective, dodge_bonus);
+    let expected_accuracy = formula.accuracy(0, 50, effective, accuracy_bonus);
+    assert_eq!(attrs.dodge, expected_dodge);
+    assert_eq!(attrs.accuracy, expected_accuracy);
+    assert_ne!(attrs.dodge, formula.dodge(0, 50, base_i32, dodge_bonus));
+    assert_ne!(
+        attrs.accuracy,
+        formula.accuracy(0, 50, base_i32, accuracy_bonus)
+    );
+    assert_ne!(attrs.dodge, formula.dodge(0, 50, effective, 0));
+    assert_ne!(attrs.accuracy, formula.accuracy(0, 50, effective, 0));
+
+    assert_eq!(attrs.fixed_damage, 7);
+    assert_eq!(attrs.outer_def_pct, 12);
+    assert_eq!(attrs.inner_def_pct, 34);
+    assert_eq!(attrs.outer_def_flat, 120);
+    assert_eq!(attrs.inner_def_flat, 85);
+    assert_eq!(attrs.element_attack, [15, 0, 0, 0, 0]);
+    assert_eq!(attrs.element_defend, [22, 0, 0, 0, 0]);
+    assert_eq!(attrs.crit_rate, 18);
+    assert_eq!(attrs.crit_dmg_bonus, 35);
+    assert_eq!(attrs.crit_def, 14);
+    assert_eq!(attrs.crit_dmg_red, 21);
+    assert_eq!(attrs.walk_speed, u16::from(walk_override));
+    assert_eq!(attrs.run_speed, u16::from(run_override));
+
+    assert_eq!(
+        session.local_next_level_exp(),
+        session.sim.world.level_exp.next_level_exp(50, 0)
+    );
+    assert!(session.local_next_level_exp().is_some());
 }

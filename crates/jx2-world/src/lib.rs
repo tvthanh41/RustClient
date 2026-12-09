@@ -131,4 +131,7 @@ pub use visual_transform::{
     apply_paperdoll_world_transform, dir64_to_yaw_radians, entity_world_mps,
     entity_world_transform, entity_world_transform_with_offset,
 };
-pub use world::{CastReleaseEvent, LocalEquipContext, LocalStatAllocationState, WorldState};
+pub use world::{
+    CastReleaseEvent, LocalCombatAttributes, LocalEquipContext, LocalStatAllocationState,
+    WorldState,
+};

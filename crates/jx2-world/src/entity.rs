@@ -307,7 +307,6 @@ pub struct CharacterStatSync {
     pub equip_level_reduction: i16, // S2C 0x34 tag 0x4f (KNpc.attr[0xe4], 0x00509ace)
     pub external_injury: i32, // GetData(1)+0x30 (0x00733900)
     pub internal_injury: i32, // GetData(1)+0x34 (0x00733900)
-    // TODO(FEAT-22-30-03): read by `WorldState::local_combat_attributes`.
     pub combat_attrs: CombatAttrSync,
 }
 

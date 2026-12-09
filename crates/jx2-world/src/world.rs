@@ -128,6 +128,31 @@ impl jx2_combat::MissileOccupancyQuery for WorldMissileOccupancy<'_> {
     }
 }
 
+/// Local-player F3 values: decoded `S2C 0x34` tags plus computed Dodge/Accuracy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalCombatAttributes {
+    pub fixed_damage: i32,
+    pub accuracy: i32,
+    pub outer_def_pct: i32,
+    pub outer_def_flat: i32,
+    pub inner_def_pct: i32,
+    pub inner_def_flat: i32,
+    pub dodge: i32,
+    pub fatal_strike: i32,
+    pub crit_rate: i32,
+    pub crit_def: i32,
+    pub crit_dmg_bonus: i32,
+    pub crit_dmg_red: i32,
+    pub armor_pierce: i32,
+    pub dmg_negation: i32,
+    pub cast_speed: i32,
+    pub attack_speed: i32,
+    pub walk_speed: u16,
+    pub run_speed: u16,
+    pub element_attack: [i32; 5],
+    pub element_defend: [i32; 5],
+}
+
 /// Authoritative client-side world simulation state holding all active world entities.
 pub struct WorldState {
     entities: SlotMap<EntityKey, WorldEntity>,
@@ -161,6 +186,8 @@ pub struct WorldState {
     pub current_tick: u64,
     cast_release_events: Vec<CastReleaseEvent>,
     pending_missile_spawns: Vec<CastReleaseEvent>,
+    pub combat_formula: crate::attr_tables::GlobalCombatFormulaConfig,
+    pub level_exp: crate::attr_tables::LevelExpTable,
 }
 
 impl WorldState {
@@ -193,6 +220,8 @@ impl WorldState {
             current_tick: 0,
             cast_release_events: Vec::new(),
             pending_missile_spawns: Vec::new(),
+            combat_formula: Default::default(),
+            level_exp: Default::default(),
         }
     }
 
@@ -232,6 +261,8 @@ impl WorldState {
         world
             .ground_objects
             .set_kind_table(ObjDataKindTable::load_from_vfs(vfs));
+        world.combat_formula = crate::attr_tables::GlobalCombatFormulaConfig::from_vfs(vfs);
+        world.level_exp = crate::attr_tables::LevelExpTable::from_vfs(vfs);
         Ok(world)
     }
 
@@ -942,6 +973,48 @@ impl WorldState {
             reborn_stat_cap: None,
             doing: entity.doing,
         })
+    }
+
+    /// Local F3 combat values; `None` until the local player is bound.
+    #[must_use]
+    pub fn local_combat_attributes(&self) -> Option<LocalCombatAttributes> {
+        let entity = self.local_player.and_then(|key| self.get(key))?;
+        let c = entity.stat_sync.combat_attrs;
+        let stats = entity.stat_sync.effective;
+        let reborn = 0; // TODO(FEAT-15-21-U3): the reborn count has no known source yet.
+        Some(LocalCombatAttributes {
+            fixed_damage: c.fixed_damage,
+            accuracy: self
+                .combat_formula
+                .accuracy(reborn, entity.level, stats, c.accuracy_bonus),
+            outer_def_pct: c.outer_def_pct,
+            outer_def_flat: c.outer_def_flat,
+            inner_def_pct: c.inner_def_pct,
+            inner_def_flat: c.inner_def_flat,
+            dodge: self
+                .combat_formula
+                .dodge(reborn, entity.level, stats, c.dodge_bonus),
+            fatal_strike: c.fatal_strike,
+            crit_rate: c.crit_rate,
+            crit_def: c.crit_def,
+            crit_dmg_bonus: c.crit_dmg_bonus,
+            crit_dmg_red: c.crit_dmg_red,
+            armor_pierce: c.armor_pierce,
+            dmg_negation: c.dmg_negation,
+            cast_speed: c.cast_speed,
+            attack_speed: c.attack_speed,
+            walk_speed: c.walk_speed_attr.map_or(entity.walk_speed, u16::from),
+            run_speed: c.run_speed_attr.map_or(entity.run_speed, u16::from),
+            element_attack: c.element_attack,
+            element_defend: c.element_defend,
+        })
+    }
+
+    /// EXP needed for the local player's next level (`uplevel.txt`).
+    #[must_use]
+    pub fn local_next_level_exp(&self) -> Option<i64> {
+        let entity = self.local_player.and_then(|key| self.get(key))?;
+        self.level_exp.next_level_exp(entity.level, 0) // TODO(FEAT-15-21-U3)
     }
 
     /// Updates local `WorldEntity` guild identity from `S2C 0x62 sub 0x28` (`0x005a5840..0x005a58a9`).

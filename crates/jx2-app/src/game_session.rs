@@ -2693,6 +2693,20 @@ impl GameSession {
         Some((entity.level, entity.player_normal_sync_mirror.experience))
     }
 
+    /// Local F3 combat values (`WorldState::local_combat_attributes`).
+    // TODO(FEAT-22-30C): read by the F3 text rows.
+    #[must_use]
+    pub fn local_combat_attributes(&self) -> Option<jx2_world::LocalCombatAttributes> {
+        self.sim.world.local_combat_attributes()
+    }
+
+    /// EXP needed for the next level (`WorldState::local_next_level_exp`).
+    // TODO(FEAT-22-30C): read by `TxtNextLevelExp`.
+    #[must_use]
+    pub fn local_next_level_exp(&self) -> Option<i64> {
+        self.sim.world.local_next_level_exp()
+    }
+
     /// Returns identity fields for the bound local player from `WorldEntity`.
     #[must_use]
     pub fn local_player_identity(&self) -> Option<LocalPlayerIdentity> {

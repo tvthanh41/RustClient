@@ -35,7 +35,6 @@ fn parse_ini_int(doc: &jx2_data::IniDocument, section: &str, key: &str) -> Optio
 }
 
 /// Coefficients `[TransLife, Level, Str, Dex, Eng, Vit, Ins]` for Dodge and Accuracy.
-// TODO(FEAT-22-30-03): stored on `WorldState` and read by `local_combat_attributes`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GlobalCombatFormulaConfig {
     pub dodge: [i32; 7],
@@ -110,7 +109,6 @@ impl GlobalCombatFormulaConfig {
 }
 
 /// `uplevel.txt`: EXP needed per level, `high * 2_000_000_000 + low`.
-// TODO(FEAT-22-30-03): stored on `WorldState` and read by `local_next_level_exp`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LevelExpTable {
     rows: Vec<Vec<i32>>,
