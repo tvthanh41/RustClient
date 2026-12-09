@@ -423,12 +423,20 @@ impl DawnUiShell {
                         .get_i32("Height")
                         .or_else(|| widget.props.get_i32("Heigh"))
                         .filter(|&size| size > 0);
+                    let auto_align = widget.props.get_bool("AutoAglin").unwrap_or(false);
                     let width = natural_width.unwrap_or(rect.width).min(viewport.0).max(1);
                     let height = natural_height.unwrap_or(rect.height).min(viewport.1).max(1);
-                    screen.tree.set_local_rect(
-                        root,
-                        crate::geometry::RectI::new(rect.x, rect.y, width, height),
-                    );
+                    let (x, y) = if auto_align {
+                        (rect.x, rect.y)
+                    } else {
+                        (
+                            rect.x.clamp(0, (viewport.0 - width).max(0)),
+                            rect.y.clamp(0, (viewport.1 - height).max(0)),
+                        )
+                    };
+                    screen
+                        .tree
+                        .set_local_rect(root, crate::geometry::RectI::new(x, y, width, height));
                 }
                 screen.tree.apply_layout(layout_viewport);
             }

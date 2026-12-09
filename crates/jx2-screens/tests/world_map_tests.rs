@@ -385,7 +385,7 @@ fn minimap_map_control_shares_tab_state_and_respects_shell_input() {
     assert!(!host.shell().has_focused_edit());
     press_key(&mut host, KeyCode::Tab, 17, &metrics);
     host.handle_window_event(
-        &WindowEvent::Resized(PhysicalSize::new(320, 240)),
+        &WindowEvent::Resized(PhysicalSize::new(320, 320)),
         18,
         &metrics,
     );
