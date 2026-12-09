@@ -2,11 +2,15 @@ use std::path::Path;
 use std::sync::Arc;
 
 use jx2_app::news_and_sysmsg::{NEWS_SCROLL_INTERVAL_MS, NEWS_SHOW_DURATION_MS};
-use jx2_app::{ActiveNpcDialogView, GameSession, NewsMarqueeView, StringResourceTable};
+use jx2_app::{
+    format_sysmsg, ActiveNpcDialogView, GameSession, NewsMarqueeView, StringResourceTable,
+};
 use jx2_item::{default_profile_rooms, EquipmentSlot, EQUIP_SLOT_COUNT};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    ProtocolDispatcher, S2cPlayerShowChat, S2cSyncWorld, S2cSystemMessageId, ServerPacket,
+    ProtocolDispatcher, S2cChatChannel, S2cPlayerShowChat, S2cSyncWorld, S2cSystemMessageFormat2,
+    S2cSystemMessageId, S2cSystemMessageParam, S2cSystemMessageText, S2cTaskProgressPacked,
+    S2cTaskProgressText, ServerPacket,
 };
 use jx2_render::RegionCoord;
 use jx2_social::ChatMessageSource;
@@ -353,4 +357,62 @@ fn s2c_0x42_routes_static_ids_skips_format_templates_and_ignores_missing() {
     assert_eq!(msgs[0].text, "Giao dịch thành công!");
     assert_eq!(msgs[1].source, ChatMessageSource::System);
     assert_eq!(msgs[1].text, "Hành trang của bạn không đủ chỗ trống!");
+}
+
+#[test]
+fn s2c_system_notices_reach_system_chat() {
+    assert_eq!(format_sysmsg("x %d %s", &["1", "y"]), "x 1 y");
+    let mut session = GameSession::new(WorldSimulation::new(real_vfs()).expect("sim"));
+    let tsv = "1\t0\tA: %s | %s\r\n33\t0\tTiến độ: Đã diệt %s\r\n1500\t0\t%s\r\n";
+    session.set_string_resources(StringResourceTable::from_tsv_bytes(
+        &jx2_data::utf8_to_tcvn3(tsv),
+    ));
+    bind_local_player(&mut session, 1001, "Hero");
+    assert!(session.feed_network_frame(&[0x51, 7, 0, 0, 0, 0xdc, 0x05, 0])); // pcap Frame #3: msg_id 1500 empty -> dropped
+    assert!(session.chat_view().messages.is_empty());
+    for packet in [
+        ServerPacket::SystemMessageText(S2cSystemMessageText {
+            text: "<color=Red>Xin chao</color>".into(),
+        }),
+        ServerPacket::SystemMessageParam(S2cSystemMessageParam {
+            param: 2,
+            text: "Hai".into(),
+        }),
+        ServerPacket::TaskProgressText(S2cTaskProgressText::new(1500, "<color=Gold>Kiếm</color>")),
+        ServerPacket::TaskProgressPacked(S2cTaskProgressPacked::new(33, 3, 9, "Sói")),
+        ServerPacket::SystemMessageFormat2(S2cSystemMessageFormat2 {
+            msg_id: 1,
+            arg1: "x".into(),
+            arg2: "y".into(),
+        }),
+        ServerPacket::TaskProgressText(S2cTaskProgressText::new(999, "Raw")),
+    ] {
+        assert!(session.feed_network_frame(&encode_s2c(&packet)));
+    }
+    let broadcast = ServerPacket::ChatChannel(S2cChatChannel::ChannelMessage {
+        sender: "Chú ý".into(),
+        channel_id: 0xffff_ffff,
+        message: "Số liệu xếp hạng [3V3]Server Nguồn đã đổi mới".into(),
+    });
+    assert_eq!(
+        session
+            .feed_tcp_frame(&encode_s2c(&broadcast))
+            .packets_handled,
+        1
+    ); // pcap Frame #5
+    let msgs = session.chat_view().messages;
+    let texts: Vec<&str> = msgs.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "Xin chao",
+            "Hai",
+            "Kiếm",
+            "Tiến độ: Đã diệt Sói 3/9",
+            "A: x | y",
+            "Raw",
+            "Chú ý: Số liệu xếp hạng [3V3]Server Nguồn đã đổi mới"
+        ]
+    );
+    assert!(msgs.iter().all(|m| m.source == ChatMessageSource::System));
 }

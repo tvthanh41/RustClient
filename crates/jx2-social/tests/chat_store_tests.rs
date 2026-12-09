@@ -4,8 +4,9 @@ use jx2_protocol::{
 };
 use jx2_social::{
     ChatChannelInfo, ChatChannelKind, ChatMessageSource, ChatSendError, ChatSendRequest, ChatStore,
-    DEFAULT_MAX_HISTORY, DEFAULT_SEND_INTERVAL_MS, DYN_CHANNEL_COST, DYN_CHANNEL_MAX_BYTES,
-    GM_CHANNEL_ID, STANDARD_MAX_BYTES, TONG_CHANNEL_ID, TONG_MAX_BYTES, WHISPER_CHANNEL_SENTINEL,
+    ChatTabFilter, DEFAULT_MAX_HISTORY, DEFAULT_SEND_INTERVAL_MS, DYN_CHANNEL_COST,
+    DYN_CHANNEL_MAX_BYTES, GM_CHANNEL_ID, STANDARD_MAX_BYTES, TONG_CHANNEL_ID, TONG_MAX_BYTES,
+    WHISPER_CHANNEL_SENTINEL,
 };
 
 fn notify_channel(name: &str, channel_id: u32, cost: u8, flag: u8) -> S2cChatChannel {
@@ -692,4 +693,33 @@ fn multibyte_utf8_maps_to_one_byte_tcvn3_for_tong_length_limit() {
             max_bytes: TONG_MAX_BYTES
         })
     );
+}
+
+#[test]
+fn sentinel_channel_broadcast_maps_to_gm_channel_or_system_source() {
+    let msg = S2cChatChannel::ChannelMessage {
+        sender: "Chú ý".into(),
+        channel_id: WHISPER_CHANNEL_SENTINEL,
+        message: "Số liệu xếp hạng".into(),
+    };
+    let mut store = ChatStore::new();
+    store.apply_chat_channel(&msg);
+    let view = store.view();
+    assert_eq!(
+        (&view.messages[0].source, view.messages[0].text.as_str()),
+        (&ChatMessageSource::System, "Chú ý: Số liệu xếp hạng")
+    );
+    assert!(ChatTabFilter::System.matches(&view.messages[0], &view.channels));
+    store.apply_chat_channel(&notify_channel("GM", GM_CHANNEL_ID, 0, 0));
+    store.apply_chat_channel(&msg);
+    let view = store.view();
+    assert_eq!(
+        view.messages[1].source,
+        ChatMessageSource::Channel {
+            channel_id: GM_CHANNEL_ID,
+            sender: "Chú ý".into(),
+            succeeded: true,
+        }
+    );
+    assert!(ChatTabFilter::System.matches(&view.messages[1], &view.channels));
 }

@@ -30,7 +30,7 @@ pub use game_session::{
 pub use jx2_protocol::{route_name, ROUTE_NAMES_VI};
 pub use jx2_world::LocalCombatAttributes;
 pub use news_and_sysmsg::{
-    strip_color_tags, NewsMarqueeState, NewsMarqueeView, StringResourceTable,
+    format_sysmsg, strip_color_tags, NewsMarqueeState, NewsMarqueeView, StringResourceTable,
 };
 pub use npc_dialog::{
     is_within_npc_talk_range, ActiveNpcDialogView, CommonInputView, CountDownDialogView,

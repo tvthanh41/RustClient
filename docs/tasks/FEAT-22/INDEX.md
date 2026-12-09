@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 85 | 79 | 0 | 6 |
+| 85 | 80 | 0 | 5 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -87,7 +87,7 @@
 | [TASK-22-36A](Task-22-36A.md) | `CRITICAL` | Separate `WorldEntity::route` (`KNpc+0xaa`) from `camp` so F5 loads the real route skill tree | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-34A](Task-22-34A.md) |
 | [TASK-22-36B](Task-22-36B.md) | `HIGH` | Clip/fit `WndLabeledBtn` labels and bind F5 route header and no-route text | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-36A](Task-22-36A.md) |
 | [TASK-22-37A](Task-22-37A.md) | `CRITICAL` | Add `S2C 0x5d`/`0x66`/`0x64` system-message codecs and retire `NpcHurtSync`/`NpcAttackSync` placeholders | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-35A](Task-22-35A.md) |
-| [TASK-22-37B](Task-22-37B.md) | `CRITICAL` | Route `S2C 0x5d`/`0x66`/`0x51`/`0x98`/`0x64` and `0x3d` `0xffffffff` broadcasts into the system chat | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-37A](Task-22-37A.md) |
+| [TASK-22-37B](Task-22-37B.md) | `CRITICAL` | Route `S2C 0x5d`/`0x66`/`0x51`/`0x98`/`0x64` and `0x3d` `0xffffffff` broadcasts into the system chat | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-37A](Task-22-37A.md) |
 | [TASK-22-38](Task-22-38.md) | `CRITICAL` | Admit scripted and equippable items for right-click use (`C2S 0x26/0x02`) via item-table script column 23 | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-37B](Task-22-37B.md) |
 | [TASK-22-39](Task-22-39.md) | `CRITICAL` | Lay out `KUiMsgSel` below the prompt with shared row geometry, `\n` handling, hover, and scrolling | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-38](Task-22-38.md) |
 | [TASK-22-39-01](Task-22-39-01.md) | `CRITICAL` | Wire `KUiMsgSel` hover, wheel, and arrow scrolling in `host.rs` and add real-layout seam tests | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-39](Task-22-39.md) |

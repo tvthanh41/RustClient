@@ -1,6 +1,6 @@
 # TASK-22-37B: Show server system notices in the chat `System` tab
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Playtest Remediation — user issue #8, no system notifications in chat)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2.5h — stop and re-plan before exceeding 3.5h
@@ -124,10 +124,11 @@ Run: `cargo test -p jx2-app --test chat_sysmsg_and_news_tests` — Expect: all p
 - `S2C 0x42`, `S2C 0x28`, `ChatTabFilter`, `host/chat.rs`, `U-1` notices (`0x3e`, `0x2a`, `0x32/0x33`), and `msg_id == 0x21` quest updates.
 
 ## Done when
-- [ ] Step 5 packets produce the seven `System` texts; unknown id `999` logs `WARN` + raw text; `0x21` quest progress still updates.
-- [ ] `sentinel_channel_broadcast_maps_to_gm_channel_or_system_source` and `s2c_system_notices_reach_system_chat` pass (caller: `ScreenHost -> feed_tcp_frame -> feed_network_frame_inner -> push_resolved_system_message / ChatStore::apply_chat_channel -> host/chat.rs`).
-- [ ] Scoped tests pass: `cargo test -p jx2-app --lib --test chat_sysmsg_and_news_tests --test chat_session_sync_tests --test quest_state_projection_tests`; `cargo test -p jx2-social --test chat_store_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-app --lib --test chat_sysmsg_and_news_tests -- -D warnings`; `cargo clippy -p jx2-social --lib --test chat_store_tests -- -D warnings`; `cargo fmt -p jx2-app -p jx2-social -- --check`.
-- [ ] Sweep: `git grep -n "channel_id == WHISPER_CHANNEL_SENTINEL" -- crates/jx2-social/src` returns 3 hits; `S2cSystemMessageParam.param` read only by `debug!` (meaning unobserved).
+- [x] Step 5 packets produce the seven `System` texts; unknown id `999` logs `WARN` + raw text; `0x21` quest progress still updates.
+- [x] `sentinel_channel_broadcast_maps_to_gm_channel_or_system_source` and `s2c_system_notices_reach_system_chat` pass (caller: `ScreenHost -> feed_tcp_frame -> feed_network_frame_inner -> push_resolved_system_message / ChatStore::apply_chat_channel -> host/chat.rs`).
+- [x] Scoped tests pass: `cargo test -p jx2-app --lib --test chat_sysmsg_and_news_tests --test chat_session_sync_tests --test quest_state_projection_tests`; `cargo test -p jx2-social --test chat_store_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-app --lib --test chat_sysmsg_and_news_tests -- -D warnings`; `cargo clippy -p jx2-social --lib --test chat_store_tests -- -D warnings`; `cargo fmt -p jx2-app -p jx2-social -- --check`.
+- [x] Sweep: `git grep -n "channel_id == WHISPER_CHANNEL_SENTINEL" -- crates/jx2-social/src` returns 3 hits; `S2cSystemMessageParam.param` read only by `debug!` (meaning unobserved).
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-09: Added `format_sysmsg` & `push_resolved_system_message`, routed `0x5d`/`0x66`/`0x51`/`0x98`/`0x64` & `0xffffffff` broadcasts to system chat, and added `chat_store_tests` & `chat_sysmsg_and_news_tests`; `review-14-1` approved.

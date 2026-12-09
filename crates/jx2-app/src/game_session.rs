@@ -50,7 +50,7 @@ use jx2_world::{
 use crate::automation::{AutomationConfig, AutomationOutcome, MIN_POTION_COOLDOWN_MS};
 use crate::game_loop::{GameLoop, StepInfo};
 use crate::news_and_sysmsg::{
-    strip_color_tags, NewsMarqueeState, NewsMarqueeView, StringResourceTable,
+    format_sysmsg, strip_color_tags, NewsMarqueeState, NewsMarqueeView, StringResourceTable,
 };
 use crate::npc_dialog::{
     is_within_npc_talk_range, ActiveNpcDialogView, CommonInputView, CountDownDialogView,
@@ -3430,6 +3430,7 @@ impl GameSession {
                 if p.msg_id == S2cTaskProgressText::QUEST_PROGRESS_MSG_ID {
                     self.quest.update_progress_text(&p.text);
                 }
+                self.push_resolved_system_message(p.msg_id, &[&p.text]);
                 true
             }
             ServerPacket::TaskProgressPacked(p) => {
@@ -3437,6 +3438,10 @@ impl GameSession {
                     self.quest
                         .update_target_progress(&p.target_name, p.cur_val, p.max_val);
                 }
+                self.push_resolved_system_message(
+                    p.msg_id,
+                    &[&format!("{} {}/{}", p.target_name, p.cur_val, p.max_val)],
+                );
                 true
             }
             ServerPacket::ChatChannel(p) => {
@@ -3660,6 +3665,19 @@ impl GameSession {
                         self.chat.push_system_message(strip_color_tags(raw));
                     }
                 }
+                true
+            }
+            ServerPacket::SystemMessageText(p) => {
+                self.chat.push_system_message(strip_color_tags(&p.text));
+                true
+            }
+            ServerPacket::SystemMessageParam(p) => {
+                tracing::debug!(param = p.param, "S2C 0x66 system message");
+                self.chat.push_system_message(strip_color_tags(&p.text));
+                true
+            }
+            ServerPacket::SystemMessageFormat2(p) => {
+                self.push_resolved_system_message(p.msg_id, &[&p.arg1, &p.arg2]);
                 true
             }
             // L3 + U-3 (`0x004e868c..0x004e89bd`): S2C 0x32/0x2b updates protection flags and retries.
@@ -4538,6 +4556,17 @@ impl GameSession {
         if removed_room == ROOM_STALL_SELL {
             self.seller_stall.prune_room7_item(item_id);
         }
+    }
+
+    fn push_resolved_system_message(&mut self, msg_id: u16, args: &[&str]) {
+        let text = match self.string_resources.get(msg_id) {
+            Some(template) => format_sysmsg(template, args),
+            None => {
+                tracing::warn!(msg_id, "sysmsg id missing from string_resource.txt");
+                args.join(" ")
+            }
+        };
+        self.chat.push_system_message(strip_color_tags(&text));
     }
 
     fn clear_trade_rooms(&mut self) {

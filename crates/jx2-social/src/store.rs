@@ -128,6 +128,23 @@ impl ChatStore {
                 channel_id,
                 message,
             } => {
+                // `ChannelMessageArrival` (0x00630803) remaps 0xffffffff to GM or system; docs/evidence/f5-route-sync-and-chat-sysmsg.md §3 (U-2).
+                if *channel_id == WHISPER_CHANNEL_SENTINEL && !sender.is_empty() {
+                    let (source, text) = if self.channels.contains_key(&GM_CHANNEL_ID) {
+                        (
+                            ChatMessageSource::Channel {
+                                channel_id: GM_CHANNEL_ID,
+                                sender: sender.clone(),
+                                succeeded: true,
+                            },
+                            message.clone(),
+                        )
+                    } else {
+                        (ChatMessageSource::System, format!("{sender}: {message}"))
+                    };
+                    self.push_message(source, text);
+                    return;
+                }
                 let source = if sender.is_empty() && *channel_id != TONG_CHANNEL_ID {
                     ChatMessageSource::System
                 } else {

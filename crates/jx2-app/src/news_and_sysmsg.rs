@@ -48,6 +48,19 @@ pub fn strip_color_tags(text: &str) -> String {
     out
 }
 
+/// Substitutes `%s`/`%d` in order (missing args become empty); stand-in for `sprintf` at `0x004bfa00`/`0x004bfb50`.
+#[must_use]
+pub fn format_sysmsg(template: &str, args: &[&str]) -> String {
+    let (mut args, mut out) = (args.iter(), String::new());
+    for (i, part) in template.replace("%d", "%s").split("%s").enumerate() {
+        if i > 0 {
+            out.push_str(args.next().copied().unwrap_or(""));
+        }
+        out.push_str(part);
+    }
+    out
+}
+
 /// Client system-message string table loaded from `\settings\string_resource.txt`.
 #[derive(Debug, Clone, Default)]
 pub struct StringResourceTable {
