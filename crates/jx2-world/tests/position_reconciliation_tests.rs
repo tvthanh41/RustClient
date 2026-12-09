@@ -8,11 +8,12 @@ use jx2_nav::{ReconcileEvent, VisualPositionReconciler};
 use jx2_protocol::npc::{
     PackedNpcPosition, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync, S2cSyncWorld,
 };
+use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::ServerPacket;
 use jx2_render::{calculate_isometric_sort_key, IsometricCamera, RegionCoord, SceneItem};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
-    FiveElementSeries, NpcDoing, NpcKind, NpcTemplate, NpcTemplateTable, WorldMpsCoord,
+    FiveElementSeries, NpcCommand, NpcDoing, NpcKind, NpcTemplate, NpcTemplateTable, WorldMpsCoord,
     WorldSimulation, WorldState, WorldSyncHandler,
 };
 
@@ -432,4 +433,197 @@ fn render_snapshot_with_offsets_shifts_mesh_sort_key_and_overhead_without_mutati
             entity.map_z.saturating_add(entity.stature_offset),
         )
     );
+}
+
+fn player_sync_with_flags(id: u32, state_flags: u16) -> ServerPacket {
+    ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+        player_id: id,
+        sex: u8::from(RoleSex::Male),
+        figure: 1,
+        level: 42,
+        camp: 2,
+        raw_0b: 0,
+        aux_0c: 0,
+        exp_low: 0,
+        exp_high: 0,
+        stat_15: 0,
+        stat_17: 0,
+        stat_19: 0,
+        stat_1b: 0,
+        stat_1d: 0,
+        field_1f: 0,
+        life: 100,
+        field_27: 0,
+        mana: 0,
+        field_2f: 0,
+        attr_11_raw: 0,
+        field_33: 0,
+        map_x: 512,
+        map_y: 1024,
+        state_flags,
+        bag_silver: 0,
+        storage_silver: 0,
+        tong_name: "Tông".to_string(),
+        tong_title: "Đệ tử".to_string(),
+        tong_field: 0,
+        tong_flag: 0,
+        stall_name: "Sạp".to_string(),
+        name: "Runner".to_string(),
+        secondary_name: String::new(),
+        feature_flags: 0,
+        player_word_ee: 0,
+        anti_addiction: AntiAddictionState::default(),
+        stat_f9: 0,
+        stat_fd: 0,
+        stat_101: 0,
+        stat_105: 0,
+        stat_109: 0,
+        tong_name_id: 0,
+    }))
+}
+
+#[test]
+fn player_sync_state_flags_0006_sets_run_mode() {
+    let mut world = test_world();
+    let mut sync = WorldSyncHandler::new();
+
+    sync.handle_packet(&mut world, &player_sync_with_flags(1001, 0x0006), 1);
+    let local_key = world.local_player.expect("local player");
+    let local = world.get(local_key).expect("local entity");
+    assert!(local.run_mode);
+    assert_ne!(local.entity_flags & 0x100, 0);
+
+    sync.handle_packet(
+        &mut world,
+        &ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
+            id: 1001,
+            cmd_state: 4,
+            param1: 0,
+            param2: 0,
+            param3: 0,
+            flag: 1,
+        }),
+        2,
+    );
+    let local = world.get(local_key).expect("local entity");
+    assert!(!local.run_mode);
+    assert_eq!(local.entity_flags & 0x100, 0);
+
+    sync.handle_packet(
+        &mut world,
+        &ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
+            id: 1001,
+            cmd_state: 3,
+            param1: 0,
+            param2: 0,
+            param3: 0,
+            flag: 1,
+        }),
+        3,
+    );
+    let local = world.get(local_key).expect("local entity");
+    assert!(local.run_mode);
+    assert_ne!(local.entity_flags & 0x100, 0);
+
+    sync.handle_packet(
+        &mut world,
+        &ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
+            id: 1001,
+            cmd_state: 5,
+            param1: 0,
+            param2: 0,
+            param3: 0,
+            flag: 1,
+        }),
+        4,
+    );
+    assert_ne!(
+        world.get(local_key).expect("local entity").entity_flags & 0x2,
+        0
+    );
+
+    sync.handle_packet(
+        &mut world,
+        &ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
+            id: 1001,
+            cmd_state: 6,
+            param1: 0,
+            param2: 0,
+            param3: 0,
+            flag: 1,
+        }),
+        5,
+    );
+    assert_eq!(
+        world.get(local_key).expect("local entity").entity_flags & 0x2,
+        0
+    );
+}
+
+#[test]
+fn local_hard_snap_halts_walk_and_clears_target() {
+    let mut world = test_world();
+    let mut sync = WorldSyncHandler::new();
+
+    let local_id = 1001;
+    let start_mps = (512, 1024);
+    let local_key = world
+        .spawn_from_setting_idx(local_id, (4u32 << 16) | 1, Some(start_mps))
+        .expect("spawn local");
+    world.get_mut(local_key).expect("local").kind = NpcKind::Player;
+    assert!(world.bind_local_player_counterpart(local_key, local_id));
+
+    assert!(world
+        .send_command(
+            local_key,
+            NpcCommand::Walk {
+                target_mps_x: start_mps.0 + 300,
+                target_mps_y: start_mps.1,
+            }
+        )
+        .expect("walk command"));
+
+    sync.handle_packet(
+        &mut world,
+        &pos_min_packet(local_id, start_mps.0 + 450, start_mps.1, false),
+        1,
+    );
+
+    let local = world.get(local_key).expect("local");
+    assert_eq!(local.doing, NpcDoing::Stand);
+    assert_eq!(local.target_mps, None);
+}
+
+#[test]
+fn local_smooth_drift_keeps_walk_target() {
+    let mut world = test_world();
+    let mut sync = WorldSyncHandler::new();
+
+    let local_id = 1001;
+    let start_mps = (512, 1024);
+    let local_key = world
+        .spawn_from_setting_idx(local_id, (4u32 << 16) | 1, Some(start_mps))
+        .expect("spawn local");
+    world.get_mut(local_key).expect("local").kind = NpcKind::Player;
+    assert!(world.bind_local_player_counterpart(local_key, local_id));
+
+    assert!(world
+        .send_command(
+            local_key,
+            NpcCommand::Walk {
+                target_mps_x: start_mps.0 + 300,
+                target_mps_y: start_mps.1,
+            }
+        )
+        .expect("walk command"));
+
+    sync.handle_packet(
+        &mut world,
+        &pos_min_packet(local_id, start_mps.0 + 120, start_mps.1, false),
+        1,
+    );
+
+    let local = world.get(local_key).expect("local");
+    assert_eq!(local.doing, NpcDoing::Walk);
+    assert!(local.target_mps.is_some());
 }

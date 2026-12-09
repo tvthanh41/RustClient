@@ -216,6 +216,7 @@ fn walk_run_toggle_updates_active_doing_and_next_packet() {
         NpcDoing::Run,
         "toggling while walking must flip active doing to Run"
     );
+    assert_eq!(session.drain_outbound_packets().len(), 1);
 
     // Advance >= 2 ticks to clear debounce before issuing second click.
     session.update_simulated(TICK_STEP * 2, base + TICK_STEP * 2, &camera);

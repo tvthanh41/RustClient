@@ -488,7 +488,7 @@ pub struct WorldEntity {
     pub tong_name_id: Option<u32>,
     /// Per-entity local wall-following avoidance state (`KNpc+0xd4`, `VA 0x005b05f0`).
     pub local_path_finder: jx2_nav::LocalPathFinder,
-    /// Player walk/run toggle (`0x0200_0000`, `VA 0x004a617d`).
+    /// Player walk/run state; written only by `WorldEntity::set_run_mode`.
     pub run_mode: bool,
     /// Immobilize root gate (`attr 0xa8 & 2`, `VA 0x004a60f9`; distinct from `attr_c1` concealment).
     pub immobilize_root: bool,
@@ -511,6 +511,26 @@ pub struct WorldEntity {
 }
 
 impl WorldEntity {
+    /// Server `KNpc` flag `0x100` = `bRunMode` (`C2S 0x24` cmd 3/4, `S2C 0x23 +0x3d` bit `0x0004`).
+    pub const ENTITY_FLAG_RUN_MODE: u32 = 0x100;
+
+    /// Single writer for run mode: keeps `run_mode`, the raw flag mirror, and active `Walk`/`Run` doing in step.
+    pub fn set_run_mode(&mut self, running: bool) {
+        self.run_mode = running;
+        if running {
+            self.entity_flags |= Self::ENTITY_FLAG_RUN_MODE;
+        } else {
+            self.entity_flags &= !Self::ENTITY_FLAG_RUN_MODE;
+        }
+        if matches!(self.doing, NpcDoing::Walk | NpcDoing::Run) {
+            self.doing = if running {
+                NpcDoing::Run
+            } else {
+                NpcDoing::Walk
+            };
+        }
+    }
+
     /// Returns the continuous Map Pixel Space (MPS) coordinate derived from `self.spatial`.
     #[inline]
     pub fn mps_pos(&self) -> WorldMpsCoord {

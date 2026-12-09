@@ -1,6 +1,6 @@
 # TASK-22-34A: Make run mode single-sourced, send C2S 0x24 Run/Walk, and halt prediction on hard snap
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Playtest Remediation — issue #3 cannot move / rubber-banding)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3h — stop and re-plan before exceeding 4.5h
@@ -127,11 +127,12 @@ Run: `cargo test -p jx2-app --test movement_e2e_tests --test click_to_move_tests
 - Speed constants, `player_setting.ini`, `walk_speed`/`run_speed` (U-22-34-2); `S2C 0x27` `cmd_state` 1, 2, 7+.
 
 ## Done when
-- [ ] `S2C 0x23` (`state_flags 0x0006`) sets `run_mode == true`; `toggle_run_mode` queues `24 <dw_id> 03 00..` then `24 <dw_id> 04 00..` (18 B each).
-- [ ] `toggle_run_mode_queues_exact_c2s_0x24_run_then_walk` passes (caller: `host.rs SwitchToggle -> toggle_run_mode -> queue_run_mode_command`); `local_hard_snap_halts_walk_and_clears_target` and `local_smooth_drift_keeps_walk_target` pass (caller: `WorldSyncHandler::handle_packet -> on_npc_pos_min_sync -> halt_walk_run`).
-- [ ] Scoped tests pass: `cargo test -p jx2-world --lib --test position_reconciliation_tests --test network_sync_tests`; `cargo test -p jx2-app --lib --test movement_e2e_tests --test click_to_move_tests --test cross_map_nav_session_tests --test npc_dialog_session_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test position_reconciliation_tests -- -D warnings`; `cargo clippy -p jx2-app --lib --test movement_e2e_tests --test click_to_move_tests -- -D warnings`; `cargo fmt -p jx2-world -p jx2-app -- --check`
-- [ ] Sweep: `git grep -n "\.run_mode = " -- "crates/*/src"` hits only `entity.rs`; `git grep -n "sync_doing_with_run_mode" -- crates` has 0 hits.
-- [ ] Addendum appended; no write-only field (`entity_flags & 0x100` tested by `player_normal_sync_applies_state_flags`).
+- [x] `S2C 0x23` (`state_flags 0x0006`) sets `run_mode == true`; `toggle_run_mode` queues `24 <dw_id> 03 00..` then `24 <dw_id> 04 00..` (18 B each).
+- [x] `toggle_run_mode_queues_exact_c2s_0x24_run_then_walk` passes (caller: `host.rs SwitchToggle -> toggle_run_mode -> queue_run_mode_command`); `local_hard_snap_halts_walk_and_clears_target` and `local_smooth_drift_keeps_walk_target` pass (caller: `WorldSyncHandler::handle_packet -> on_npc_pos_min_sync -> halt_walk_run`).
+- [x] Scoped tests pass: `cargo test -p jx2-world --lib --test position_reconciliation_tests --test network_sync_tests`; `cargo test -p jx2-app --lib --test movement_e2e_tests --test click_to_move_tests --test cross_map_nav_session_tests --test npc_dialog_session_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test position_reconciliation_tests -- -D warnings`; `cargo clippy -p jx2-app --lib --test movement_e2e_tests --test click_to_move_tests -- -D warnings`; `cargo fmt -p jx2-world -p jx2-app -- --check`
+- [x] Sweep: `git grep -n "\.run_mode = " -- "crates/*/src"` hits only `entity.rs`; `git grep -n "sync_doing_with_run_mode" -- crates` has 0 hits.
+- [x] Addendum appended; no write-only field (`entity_flags & 0x100` tested by `player_normal_sync_applies_state_flags`).
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-09: Appended U-22-34-2 addendum, unified `WorldEntity::set_run_mode`, wired `S2C 0x27` `cmd_state` 3|4 & 5|6, halted walk/run on local hard snap, queued `C2S 0x24` Run/Walk on `toggle_run_mode`, and added 6 tests; `review-7-2` approved.

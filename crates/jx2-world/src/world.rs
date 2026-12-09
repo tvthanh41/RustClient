@@ -1438,6 +1438,16 @@ impl WorldState {
         }
     }
 
+    /// Stops an active `Walk`/`Run` and clears its target; other `doing` states are untouched.
+    pub fn halt_walk_run(&mut self, key: EntityKey) {
+        if matches!(
+            self.entities.get(key).map(|e| e.doing),
+            Some(NpcDoing::Walk | NpcDoing::Run)
+        ) {
+            self.reset_entity_to_stand(key);
+        }
+    }
+
     fn finish_movement_step(
         &mut self,
         key: EntityKey,

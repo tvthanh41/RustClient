@@ -29,15 +29,15 @@ use jx2_nav::{
 use jx2_protocol::{
     encode_item_lock_password_slot, C2sBoxOperation, C2sCommonInputNumber, C2sCommonInputString,
     C2sExchangeMoney, C2sItemLockOp, C2sNewTongHandler, C2sNotify, C2sNotifyBig, C2sNotifyEnvelope,
-    C2sNpcCommandSync, C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem,
-    C2sRandomTaskCallBack, C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sStallBuy,
-    C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTeamCmd,
-    C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem,
-    C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem, ClientPacket, ItemGridCoord,
-    PlayerShowChatDialogView, S2cChatChannel, S2cItemCountSync, S2cItemDurabilitySync,
-    S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler, S2cOpenUiSync, S2cPlayerShowChat,
-    S2cQuickBarSync, S2cTaskProgressPacked, S2cTaskProgressText, S2cTeamSyncEvent, ServerPacket,
-    WireAttackTarget,
+    C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sPlayerAddProperty, C2sPlayerBuyCmd,
+    C2sPlayerMoveItem, C2sRandomTaskCallBack, C2sRepairItem, C2sSellItem, C2sSeparateItem,
+    C2sStallBuy, C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall,
+    C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync,
+    C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem, ClientPacket,
+    ItemGridCoord, NpcCommandKind, PlayerShowChatDialogView, S2cChatChannel, S2cItemCountSync,
+    S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync, S2cNewTongHandler,
+    S2cOpenUiSync, S2cPlayerShowChat, S2cQuickBarSync, S2cTaskProgressPacked, S2cTaskProgressText,
+    S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 pub use jx2_world::LocalStatAllocationState;
@@ -71,6 +71,9 @@ use crate::trade::{TradeError, TradePanelView, TradeSessionState, TradeStage};
 
 const NPC_FLAG_REJECT_PARTY_INVITES: u32 = 0x20;
 const NPC_FLAG_TEAM_FLAG_0X40: u32 = 0x40;
+/// `C2S 0x24` sub-commands (server `0x005ab1b0` dispatch); these are not `NpcCommandKind` movement ids.
+const IMMED_CMD_RUN: u8 = 3;
+const IMMED_CMD_WALK: u8 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TeamSyncSnapshot {
@@ -2747,30 +2750,46 @@ impl GameSession {
         }
     }
 
-    /// Toggles the local player's walk/run movement mode and updates active `Walk`/`Run` doing.
-    ///
-    /// Returns `Some(new_run_mode)`, or `None` when no local player is bound.
+    /// Toggles walk/run, updates active `Walk`/`Run` doing, and queues `C2S 0x24` Run/Walk.
     pub fn toggle_run_mode(&mut self) -> Option<bool> {
         let key = self.sim.world.local_player?;
-        let player = self.sim.world.get_mut(key)?;
-        player.run_mode = !player.run_mode;
-        Self::sync_doing_with_run_mode(player);
-        Some(player.run_mode)
+        let running = !self.sim.world.get(key)?.run_mode;
+        self.sim.world.get_mut(key)?.set_run_mode(running);
+        self.queue_run_mode_command(running);
+        Some(running)
     }
 
-    /// Sets the local player's walk/run movement mode and updates active `Walk`/`Run` doing.
-    ///
-    /// Returns `false` when no local player is bound.
+    /// Sets walk/run locally without a wire command; returns `false` when no local player is bound.
     pub fn set_run_mode(&mut self, running: bool) -> bool {
-        let Some(key) = self.sim.world.local_player else {
+        let Some(player) = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get_mut(key))
+        else {
             return false;
         };
-        let Some(player) = self.sim.world.get_mut(key) else {
-            return false;
-        };
-        player.run_mode = running;
-        Self::sync_doing_with_run_mode(player);
+        player.set_run_mode(running);
         true
+    }
+
+    fn queue_run_mode_command(&mut self, running: bool) {
+        let Some(npc_id) = self.local_player_dw_id() else {
+            return;
+        };
+        let cmd = if running {
+            IMMED_CMD_RUN
+        } else {
+            IMMED_CMD_WALK
+        };
+        self.outbound_packets
+            .push(ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+                npc_id,
+                cmd_kind: NpcCommandKind::from(cmd),
+                param_x: 0,
+                param_y: 0,
+                param_z: 0,
+            }));
     }
 
     /// Cancels active auto-movement (same-map and cross-map) and clears pending tracking state.
@@ -4773,16 +4792,6 @@ impl GameSession {
         self.reconciler.advance(frame_dt_ms);
         self.sim
             .render_snapshot_with_offsets(camera, frame_dt_ms, &self.reconciler)
-    }
-
-    fn sync_doing_with_run_mode(player: &mut WorldEntity) {
-        if matches!(player.doing, NpcDoing::Walk | NpcDoing::Run) {
-            player.doing = if player.run_mode {
-                NpcDoing::Run
-            } else {
-                NpcDoing::Walk
-            };
-        }
     }
 
     fn local_player_move_snapshot(

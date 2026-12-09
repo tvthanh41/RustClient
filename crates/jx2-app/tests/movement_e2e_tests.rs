@@ -20,7 +20,7 @@ use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, S2cSyncWorld, ServerPacket};
 use jx2_render::{IsometricCamera, ObstacleKind, RegionCoord, SceneItem, WorldMpsCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
-use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+use jx2_world::{NpcDoing, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const ACTIVE_CENTER: RegionCoord = RegionCoord::new(3, 3);
@@ -69,7 +69,11 @@ fn sync_world_packet(subworld_id: u32, center: RegionCoord) -> ServerPacket {
     })
 }
 
-fn local_player_sync_packet(player_id: u32, mps: (i32, i32)) -> ServerPacket {
+fn local_player_sync_packet_with_flags(
+    player_id: u32,
+    mps: (i32, i32),
+    state_flags: u16,
+) -> ServerPacket {
     ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
         player_id,
         sex: 1,
@@ -94,7 +98,7 @@ fn local_player_sync_packet(player_id: u32, mps: (i32, i32)) -> ServerPacket {
         field_33: 0,
         map_x: mps.0,
         map_y: mps.1,
-        state_flags: 0x0001,
+        state_flags,
         bag_silver: 0,
         storage_silver: 0,
         tong_name: String::new(),
@@ -114,6 +118,10 @@ fn local_player_sync_packet(player_id: u32, mps: (i32, i32)) -> ServerPacket {
         stat_109: 0,
         tong_name_id: 0,
     }))
+}
+
+fn local_player_sync_packet(player_id: u32, mps: (i32, i32)) -> ServerPacket {
+    local_player_sync_packet_with_flags(player_id, mps, 0x0001)
 }
 
 fn monster_sync_packet(id: u32, mps: (i32, i32)) -> ServerPacket {
@@ -503,4 +511,76 @@ fn s2c_pos_min_hard_snap_and_sync_world_clear_all() {
 
     assert!(session.feed_network_frame(&encode_s2c(&sync_world_packet(101, ACTIVE_CENTER))));
     assert_eq!(session.reconciler.active_offset_count(), 0);
+}
+
+#[test]
+fn spawn_with_state_flags_0006_is_running() {
+    let sim = WorldSimulation::new(real_vfs()).expect("WorldSimulation::new must succeed");
+    let mut session = GameSession::new(sim);
+    assert!(session.feed_network_frame(&encode_s2c(&sync_world_packet(100, ACTIVE_CENTER))));
+    assert!(
+        session.feed_network_frame(&encode_s2c(&local_player_sync_packet_with_flags(
+            LOCAL_PLAYER_ID,
+            ACTIVE_MPS,
+            0x0006
+        )))
+    );
+    let local_key = session.sim.world.local_player.expect("local player");
+    assert!(session.sim.world.get(local_key).expect("local").run_mode);
+}
+
+#[test]
+fn toggle_run_mode_queues_exact_c2s_0x24_run_then_walk() {
+    let (mut session, _camera) = setup_session();
+    let mut encoder = ProtocolDispatcher::new();
+
+    assert_eq!(session.toggle_run_mode(), Some(true));
+    let first = session.drain_outbound_packets();
+    assert_eq!(first.len(), 1);
+    let wire_run = encoder
+        .encode_c2s(&first[0])
+        .expect("C2S 0x24 Run must encode");
+    assert_eq!(wire_run.len(), 18);
+    assert_eq!(wire_run[0], 0x24);
+    assert_eq!(&wire_run[1..5], &LOCAL_PLAYER_ID.to_le_bytes());
+    assert_eq!(wire_run[5], 3);
+    assert!(wire_run[6..18].iter().all(|&b| b == 0));
+
+    assert_eq!(session.toggle_run_mode(), Some(false));
+    let second = session.drain_outbound_packets();
+    assert_eq!(second.len(), 1);
+    let wire_walk = encoder
+        .encode_c2s(&second[0])
+        .expect("C2S 0x24 Walk must encode");
+    assert_eq!(wire_walk.len(), 18);
+    assert_eq!(wire_walk[0], 0x24);
+    assert_eq!(&wire_walk[1..5], &LOCAL_PLAYER_ID.to_le_bytes());
+    assert_eq!(wire_walk[5], 4);
+    assert!(wire_walk[6..18].iter().all(|&b| b == 0));
+}
+
+#[test]
+fn local_hard_snap_stops_click_walk() {
+    let (mut session, camera) = setup_session();
+    session.sim.world.obstacle_grid = Some(open_active_grid());
+
+    let target_screen =
+        camera.world_to_screen(WorldMpsCoord::new_2d(ACTIVE_MPS.0 + 96, ACTIVE_MPS.1));
+    assert!(session.request_click_move(&camera, target_screen));
+    let local_key = session.sim.world.local_player.expect("local player");
+    assert_eq!(
+        session.sim.world.get(local_key).expect("local").doing,
+        NpcDoing::Walk
+    );
+
+    assert!(session.feed_network_frame(&encode_s2c(&pos_min_packet(
+        LOCAL_PLAYER_ID,
+        ACTIVE_MPS.0 + 450,
+        ACTIVE_MPS.1,
+        false
+    ))));
+
+    let local = session.sim.world.get(local_key).expect("local");
+    assert_eq!(local.doing, NpcDoing::Stand);
+    assert_eq!(local.target_mps, None);
 }

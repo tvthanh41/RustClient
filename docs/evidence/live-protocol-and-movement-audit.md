@@ -50,3 +50,9 @@
 - **U-22-35-1** Payload layouts of live S2C `0x69, 0x70, 0x8d, 0x92` are not decoded; reverse them before coding codecs (owner TASK-22-35A: record result as addendum; do not guess).
 - **U-22-34-1** Exact meaning of `C2S 0x72`/`0x57`/`0x5b` init payloads is not needed for chat; replay the pcap bytes only if a later task proves the server needs them.
 - **U-22-34-2** Whether `player_setting.ini` Walk/Run speeds (10/28) match `GameSession` prediction constants is not yet measured; owned by TASK-22-34A step 1.
+
+## Addendum (2026-12-09) — U-22-34-2 speed audit (TASK-22-34A Step 1)
+
+- **Confidence:** observed (`template_and_entity_tests::player_setting_ini_loads_walk_and_run_speeds`, `stat_equip_sync_tests::enter_world_frame_populates_combat_tags`, live probe M-2).
+- **Measured values:** Real-PAK `\settings\player_setting.ini` yields **Walk = 5** and **Run = 14** (overriding `NpcTableParser` standalone defaults `8`/`8`), matching `S2C 0x34` tag `0x2c` in `enter_world_frame*.bin` (`walk_speed_attr = Some(5)`, `run_speed_attr = Some(14)`). Live-measured server per-tick displacement (M-2) is **10 MPS/tick** Walk and **28 MPS/tick** Run (ratio **2.0×**).
+- **Resolution:** `S2C 0x34` tag `0x2c` is never sent to `cbtest` at login; local speeds are not changed in `TASK-22-34A` (delta scaling remains a separate follow-up).

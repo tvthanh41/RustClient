@@ -1045,6 +1045,10 @@ impl WorldSyncHandler {
             if let Err(error) = world.set_entity_mps_pos(key, target) {
                 tracing::warn!(id = p.id, %error, "0x25 position snap rejected");
             }
+            // Authoritative snap: drop the predicted path (docs/evidence/live-protocol-and-movement-audit.md M-4).
+            if is_local {
+                world.halt_walk_run(key);
+            }
             // The primed gate is consumed by the snap path.
             if let Some(entity) = world.get_mut(key) {
                 entity.entity_flags &= !0x10;
@@ -1275,8 +1279,8 @@ impl WorldSyncHandler {
         self.stats.updated += 1;
     }
 
-    /// `0x27` `S2C_NpcSecondarySync`: secondary commands (facing target, forced position move).
-    /// `TODO(FEAT-11-05H)`: cmd_state semantics beyond 9 and 0x0e.
+    /// `0x27` `S2C_NpcSecondarySync`: secondary commands (`3 | 4` run/walk, `5 | 6` mount/dismount, `9` face target, `0x0e` forced position move).
+    /// `TODO(FEAT-11-05H)`: `cmd_state` 1, 2, 7, 8, `0x0a..=0x14` remain unmapped.
     fn on_npc_secondary_sync(&mut self, world: &mut WorldState, p: &S2cNpcSecondarySync) {
         let Some(key) = world.get_by_dw_id(p.id) else {
             return;
@@ -1326,8 +1330,21 @@ impl WorldSyncHandler {
                     }
                 }
             }
+            // z_unpacked.exe 0x0049d6bb/0x0049d725 set/clear flag 0x100; 0x0049d78f/0x0049d7a4 mount/dismount.
+            3 | 4 => {
+                if let Some(entity) = world.get_mut(key) {
+                    entity.set_run_mode(p.cmd_state == 3);
+                }
+                self.stats.updated += 1;
+            }
+            5 | 6 => {
+                if let Some(entity) = world.get_mut(key) {
+                    set_flag(&mut entity.entity_flags, 0x2, p.cmd_state == 5);
+                }
+                self.stats.updated += 1;
+            }
             _ => {
-                // `TODO(FEAT-11-05H)`: cmd_state 1..=0x14 semantics beyond 9 and 0x0e.
+                // TODO(FEAT-11-05H): cmd_state 1, 2, 7, 8, 0x0a..=0x14 stay unmapped (docs/evidence/live-protocol-and-movement-audit.md U-22-34-3).
                 self.stats.unhandled_subcommands += 1;
             }
         }
@@ -1727,7 +1744,7 @@ fn apply_attack_cast_state(world: &mut WorldState, key: EntityKey, decoded: &Dec
 /// alternate part-slot selector (`0x005f1cc0`, `U-8-3`, `TODO(FEAT-14-EQUIP)`), not a visibility cull bit.
 fn apply_player_state_flags(entity: &mut WorldEntity, flags: u16) {
     set_flag(&mut entity.entity_flags, 0x4, flags & 0x0002 != 0);
-    set_flag(&mut entity.entity_flags, 0x100, flags & 0x0004 != 0);
+    entity.set_run_mode(flags & 0x0004 != 0);
     // Flag 0x2; reconciled pull-based by WorldRenderBridge::reconcile_active_entities.
     set_flag(&mut entity.entity_flags, 0x2, flags & 0x0008 != 0);
     // Flag 0x2000; reconciled pull-based by WorldRenderBridge::reconcile_active_entities.
