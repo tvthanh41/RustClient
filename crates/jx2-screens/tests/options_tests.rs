@@ -11,8 +11,11 @@ use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
 use jx2_audio::{AudioEngine, Bus};
 use jx2_screens::host::{startup_shell, world_item_layouts, ScreenHost, STARTUP_HASH};
-use jx2_screens::options::{LiveSettingsSink, SettingsSink, OPTIONS_SCREEN_HASH};
-use jx2_ui::layout::RawValue;
+use jx2_screens::options::{
+    LiveSettingsSink, SettingsSink, LEGACY_OPTIONS_HASH, LEGACY_SYSTEM_MENU_HASH,
+    OPTIONS_SCREEN_HASH,
+};
+use jx2_ui::layout::{parse_layout, RawValue};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{DawnUiShell, LayoutLoader, ShellResult};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -522,4 +525,251 @@ fn world_mode_system_menu_opens_options_and_exits() {
         &metrics,
     );
     assert!(host.exit_requested());
+}
+
+#[test]
+fn res_next_button_cycles_draft_resolution() {
+    let tmp = TempDir::new("res_next");
+    let config_path = tmp.path().join("config.ini");
+    fs::write(
+        &config_path,
+        "[Client]\nFullScreen=0\nWidth=1024\nHeight=768\n",
+    )
+    .expect("write config.ini");
+
+    let vfs = mock_vfs(tmp.path());
+    let audio = AudioEngine::mock(Arc::clone(&vfs))
+        .expect("mock audio")
+        .with_config_root(tmp.path())
+        .expect("audio config root");
+    let config = AppConfig::from_file(&config_path).expect("load config.ini");
+    let recorded = Rc::new(RefCell::new(Vec::new()));
+    let recorded_cb = Rc::clone(&recorded);
+    let sink = LiveSettingsSink::new(
+        config,
+        config_path.clone(),
+        Rc::new(RefCell::new(audio)),
+        move |mode, res| {
+            recorded_cb.borrow_mut().push((mode, res));
+        },
+    );
+
+    let mut host = ScreenHost::new(VIEWPORT, startup_shell(VIEWPORT));
+    host.set_settings_sink(Box::new(sink));
+
+    let metrics = FixedMetrics { per_char: 8 };
+    let mut now = 10u32;
+    let mut next_ts = || {
+        now += 10;
+        now
+    };
+
+    let _ = host.handle_input(&esc_down(), next_ts(), &metrics);
+    let _ = host.handle_input(&esc_down(), next_ts(), &metrics);
+    let _ = click_widget(
+        &mut host,
+        SYSTEM_MENU_HASH,
+        "OptionsBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    assert_eq!(
+        widget_text(&host, OPTIONS_SCREEN_HASH, "ResLabel"),
+        "RES: 1024x768"
+    );
+
+    let _ = click_widget(
+        &mut host,
+        OPTIONS_SCREEN_HASH,
+        "ResNextBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    assert_eq!(
+        widget_text(&host, OPTIONS_SCREEN_HASH, "ResLabel"),
+        "RES: 1280x960"
+    );
+
+    let _ = click_widget(
+        &mut host,
+        OPTIONS_SCREEN_HASH,
+        "ApplyBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    assert_eq!(
+        *recorded.borrow(),
+        vec![(WindowMode::Windowed, (1280, 960))]
+    );
+    let reloaded = AppConfig::from_file(&config_path).expect("reload config.ini");
+    assert_eq!((reloaded.width, reloaded.height), (1280, 960));
+}
+
+#[test]
+fn legacy_btn_default_mode_resets_draft() {
+    let tmp = TempDir::new("legacy_default");
+    let config_path = tmp.path().join("config.ini");
+    fs::write(
+        &config_path,
+        "[Client]\nFullScreen=0\nWidth=800\nHeight=600\n",
+    )
+    .expect("write config.ini");
+
+    let vfs = mock_vfs(tmp.path());
+    let mut audio = AudioEngine::mock(Arc::clone(&vfs))
+        .expect("mock audio")
+        .with_config_root(tmp.path())
+        .expect("audio config root");
+    audio.set_volume(Bus::Master, 60);
+    audio.save_config().expect("save audio.ini");
+
+    let config = AppConfig::from_file(&config_path).expect("load config.ini");
+    let sink = LiveSettingsSink::new(config, config_path, Rc::new(RefCell::new(audio)), |_, _| {});
+
+    let sys_menu_ini = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=100\n\
+Top=100\n\
+Width=200\n\
+Height=200\n\
+\n\
+[Options]\n\
+._WndType=WndLabeledBtn\n\
+._Parent=Main\n\
+Left=10\n\
+Top=10\n\
+Width=100\n\
+Height=28\n\
+$Label=Options\n\
+";
+    let legacy_opt_ini = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=100\n\
+Top=80\n\
+Width=320\n\
+Height=240\n\
+\n\
+[ModeLabel]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=10\n\
+Top=10\n\
+Width=200\n\
+Height=20\n\
+\n\
+[VolLabel]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=10\n\
+Top=35\n\
+Width=200\n\
+Height=20\n\
+\n\
+[BtnFullScreenMode]\n\
+._WndType=WndButton\n\
+._Parent=Main\n\
+Left=10\n\
+Top=60\n\
+Width=100\n\
+Height=24\n\
+\n\
+[BtnMusicDown]\n\
+._WndType=WndButton\n\
+._Parent=Main\n\
+Left=120\n\
+Top=60\n\
+Width=40\n\
+Height=24\n\
+\n\
+[BtnResolution]\n\
+._WndType=WndPureTextBtn\n\
+._Parent=Main\n\
+Left=10\n\
+Top=95\n\
+Width=180\n\
+Height=24\n\
+\n\
+[BtnDefaultMode]\n\
+._WndType=WndLabeledBtn\n\
+._Parent=Main\n\
+Left=10\n\
+Top=130\n\
+Width=120\n\
+Height=28\n\
+$Label=Default\n\
+";
+
+    let shell = DawnUiShell::new(
+        LayoutLoader::from_docs(vec![
+            parse_layout(sys_menu_ini, LEGACY_SYSTEM_MENU_HASH),
+            parse_layout(legacy_opt_ini, LEGACY_OPTIONS_HASH),
+        ]),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.set_settings_sink(Box::new(sink));
+
+    let metrics = FixedMetrics { per_char: 8 };
+    let mut now = 10u32;
+    let mut next_ts = || {
+        now += 10;
+        now
+    };
+
+    let res = host.handle_input(&esc_down(), next_ts(), &metrics);
+    assert_eq!(res.opened, Some(LEGACY_SYSTEM_MENU_HASH));
+    let res = click_widget(
+        &mut host,
+        LEGACY_SYSTEM_MENU_HASH,
+        "Options",
+        &mut next_ts,
+        &metrics,
+    );
+    assert_eq!(res.opened, Some(LEGACY_OPTIONS_HASH));
+
+    let _ = click_widget(
+        &mut host,
+        LEGACY_OPTIONS_HASH,
+        "BtnFullScreenMode",
+        &mut next_ts,
+        &metrics,
+    );
+    let _ = click_widget(
+        &mut host,
+        LEGACY_OPTIONS_HASH,
+        "BtnMusicDown",
+        &mut next_ts,
+        &metrics,
+    );
+    assert_eq!(
+        widget_text(&host, LEGACY_OPTIONS_HASH, "ModeLabel"),
+        "MODE: BORDERLESS"
+    );
+    assert_eq!(
+        widget_text(&host, LEGACY_OPTIONS_HASH, "VolLabel"),
+        "VOLUME: 50"
+    );
+
+    let _ = click_widget(
+        &mut host,
+        LEGACY_OPTIONS_HASH,
+        "BtnDefaultMode",
+        &mut next_ts,
+        &metrics,
+    );
+    assert_eq!(
+        widget_text(&host, LEGACY_OPTIONS_HASH, "ModeLabel"),
+        "MODE: WINDOWED"
+    );
+    assert_eq!(
+        widget_text(&host, LEGACY_OPTIONS_HASH, "VolLabel"),
+        "VOLUME: 100"
+    );
+    assert!(
+        widget_text(&host, LEGACY_OPTIONS_HASH, "BtnResolution").contains("1024x768"),
+        "BtnResolution must contain 1024x768 after reset"
+    );
 }

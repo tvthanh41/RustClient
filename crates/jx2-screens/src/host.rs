@@ -43,8 +43,8 @@ use crate::options::{
     bind_legacy_options_widgets, bind_legacy_system_menu_widgets, is_options_hash,
     is_system_menu_hash, options_layout, OptionsScreen, SettingsSink, SharedAudioEngine,
     LEGACY_OPTIONS_HASH, LEGACY_SYSTEM_MENU_HASH, OPTIONS_SCREEN_HASH, SCRIPT_OPT_APPLY,
-    SCRIPT_OPT_CANCEL, SCRIPT_OPT_MODE_BORDERLESS, SCRIPT_OPT_MODE_WINDOWED, SCRIPT_OPT_VOL_DEC,
-    SCRIPT_OPT_VOL_INC,
+    SCRIPT_OPT_CANCEL, SCRIPT_OPT_DEFAULT, SCRIPT_OPT_MODE_BORDERLESS, SCRIPT_OPT_MODE_WINDOWED,
+    SCRIPT_OPT_RES_NEXT, SCRIPT_OPT_VOL_DEC, SCRIPT_OPT_VOL_INC,
 };
 use crate::role_preview::{
     RolePreviewState, RolePreviewTarget, DEFAULT_PREVIEW_TURN_STEP_RAD, DEFAULT_PREVIEW_YAW_RAD,
@@ -7248,6 +7248,7 @@ impl ScreenHost {
                 .find(|s| s.hash == options_hash)
             {
                 bind_legacy_screen_widgets(screen);
+                self.options.load_resolutions_from_screen(screen);
             }
             result.opened = Some(options_hash);
             result.consumed = true;
@@ -8689,6 +8690,8 @@ impl ScreenHost {
                         | SCRIPT_OPT_MODE_BORDERLESS
                         | SCRIPT_OPT_VOL_DEC
                         | SCRIPT_OPT_VOL_INC
+                        | SCRIPT_OPT_RES_NEXT
+                        | SCRIPT_OPT_DEFAULT
                         | SCRIPT_OPT_APPLY
                         | SCRIPT_OPT_CANCEL
                         | SCRIPT_EXIT_GAME
@@ -8712,6 +8715,8 @@ impl ScreenHost {
                     | SCRIPT_OPT_MODE_BORDERLESS
                     | SCRIPT_OPT_VOL_DEC
                     | SCRIPT_OPT_VOL_INC
+                    | SCRIPT_OPT_RES_NEXT
+                    | SCRIPT_OPT_DEFAULT
                     | SCRIPT_OPT_APPLY
                     | SCRIPT_OPT_CANCEL
                     | SCRIPT_EXIT_GAME
@@ -8766,6 +8771,14 @@ impl ScreenHost {
                     if let Some(closed) = self.close_options_screen() {
                         result.closed = Some(closed);
                     }
+                }
+                SCRIPT_OPT_RES_NEXT => {
+                    self.options.cycle_resolution();
+                    self.sync_options_widgets();
+                }
+                SCRIPT_OPT_DEFAULT => {
+                    self.options.reset_defaults();
+                    self.sync_options_widgets();
                 }
                 SCRIPT_EXIT_GAME => {
                     self.disconnect_active_sessions();

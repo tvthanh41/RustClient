@@ -27,9 +27,7 @@ pub const SCRIPT_OPT_VOL_DEC: &str = "OptVolDec()";
 pub const SCRIPT_OPT_VOL_INC: &str = "OptVolInc()";
 pub const SCRIPT_OPT_APPLY: &str = "OptApply()";
 pub const SCRIPT_OPT_CANCEL: &str = "OptCancel()";
-// TODO(FEAT-22-29-04): bind BtnResolution and dispatch OptResNext() in host.rs.
 pub const SCRIPT_OPT_RES_NEXT: &str = "OptResNext()";
-// TODO(FEAT-22-29-04): bind BtnDefaultMode and dispatch OptDefault() in host.rs.
 pub const SCRIPT_OPT_DEFAULT: &str = "OptDefault()";
 
 const OPTIONS_INI: &[u8] = b"\
@@ -38,7 +36,7 @@ const OPTIONS_INI: &[u8] = b"\
 Left=220\n\
 Top=140\n\
 Width=360\n\
-Height=260\n\
+Height=300\n\
 \n\
 [Title]\n\
 ._WndType=WndText\n\
@@ -125,11 +123,35 @@ OverColor=255,216,128\n\
 $Label=+10\n\
 Script=OptVolInc()\n\
 \n\
+[ResLabel]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=16\n\
+Top=146\n\
+Width=200\n\
+Height=20\n\
+Font=12\n\
+Color=255,255,255\n\
+$Text=RES: 1024x768\n\
+\n\
+[ResNextBtn]\n\
+._WndType=WndLabeledBtn\n\
+._Parent=Main\n\
+Left=224\n\
+Top=142\n\
+Width=96\n\
+Height=28\n\
+Font=12\n\
+Color=255,255,255\n\
+OverColor=255,216,128\n\
+$Label=NEXT RES\n\
+Script=OptResNext()\n\
+\n\
 [ApplyBtn]\n\
 ._WndType=WndLabeledBtn\n\
 ._Parent=Main\n\
 Left=16\n\
-Top=162\n\
+Top=194\n\
 Width=140\n\
 Height=32\n\
 Font=12\n\
@@ -142,7 +164,7 @@ Script=OptApply()\n\
 ._WndType=WndLabeledBtn\n\
 ._Parent=Main\n\
 Left=172\n\
-Top=162\n\
+Top=194\n\
 Width=140\n\
 Height=32\n\
 Font=12\n\
@@ -155,7 +177,7 @@ Script=OptCancel()\n\
 ._WndType=WndText\n\
 ._Parent=Main\n\
 Left=16\n\
-Top=208\n\
+Top=240\n\
 Width=328\n\
 Height=24\n\
 Font=12\n\
@@ -319,7 +341,6 @@ impl OptionsScreen {
         self.draft_mode = mode;
     }
 
-    // TODO(FEAT-22-29-04): call from legacy Options open path in host.rs.
     /// Reads `[Resolutions]` `Count` / `Name_n` (`0xa6e77a63`); keeps the built-in list when absent or empty.
     pub fn load_resolutions_from_screen(&mut self, screen: &OpenScreen) {
         let Some(id) = screen.tree.find("Resolutions") else {
@@ -338,7 +359,6 @@ impl OptionsScreen {
         }
     }
 
-    // TODO(FEAT-22-29-04): call from OptResNext() dispatch in host.rs.
     /// Selects the next entry of `resolutions`, wrapping; an unknown draft jumps to the first entry.
     pub fn cycle_resolution(&mut self) {
         let next = self
@@ -349,7 +369,6 @@ impl OptionsScreen {
         self.draft_resolution = self.resolutions[next];
     }
 
-    // TODO(FEAT-22-29-04): call from OptDefault() dispatch in host.rs.
     /// `BtnDefaultMode`: windowed, `1024x768`, volume `100`.
     pub fn reset_defaults(&mut self) {
         self.draft_mode = WindowMode::Windowed;
@@ -421,6 +440,14 @@ impl OptionsScreen {
             "BtnResolution",
             &format!(
                 "Độ phân giải {}x{}",
+                self.draft_resolution.0, self.draft_resolution.1
+            ),
+        );
+        set_text(
+            screen,
+            "ResLabel",
+            &format!(
+                "RES: {}x{}",
                 self.draft_resolution.0, self.draft_resolution.1
             ),
         );
@@ -569,6 +596,24 @@ pub(crate) fn bind_legacy_options_widgets(screen: &mut OpenScreen) {
             Some(SCRIPT_OPT_CANCEL),
         );
     }
+    bind_legacy_widget(
+        screen,
+        "BtnResolution",
+        WndClass::WndPureTextBtn,
+        Some(SCRIPT_OPT_RES_NEXT),
+    );
+    bind_legacy_widget(
+        screen,
+        "BtnPopMenu",
+        WndClass::WndButton,
+        Some(SCRIPT_OPT_RES_NEXT),
+    );
+    bind_legacy_widget(
+        screen,
+        "BtnDefaultMode",
+        WndClass::WndLabeledBtn,
+        Some(SCRIPT_OPT_DEFAULT),
+    );
     // U-10: unbacked gameplay/graphics/help controls remain disabled until OptionsScreen models them.
     for name in [
         "BtnHideNearPlayer",
@@ -576,10 +621,7 @@ pub(crate) fn bind_legacy_options_widgets(screen: &mut OpenScreen) {
         "BtnLightSwitch",
         "BtnShowOutfits",
         "BtnShowEnhance",
-        "BtnResolution",
-        "BtnDefaultMode",
         "BtnGameHelp",
-        "BtnPopMenu",
         "BtnHelp",
     ] {
         if let Some(id) = screen.tree.find(name) {

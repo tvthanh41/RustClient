@@ -1376,10 +1376,7 @@ fn legacy_scr01_02_10_bindings_interactions_and_screenshot_gate() {
             "BtnLightSwitch",
             "BtnShowOutfits",
             "BtnShowEnhance",
-            "BtnResolution",
-            "BtnDefaultMode",
             "BtnGameHelp",
-            "BtnPopMenu",
             "BtnHelp",
         ] {
             let id = opt_screen.tree.find(disabled_name).expect(disabled_name);
@@ -1391,6 +1388,23 @@ fn legacy_scr01_02_10_bindings_interactions_and_screenshot_gate() {
                     .flags
                     .contains(WidgetFlags::DISABLED),
                 "U-10 toggle {disabled_name} must be disabled"
+            );
+        }
+        for (name, expected_script) in [
+            ("BtnResolution", "OptResNext()"),
+            ("BtnPopMenu", "OptResNext()"),
+            ("BtnDefaultMode", "OptDefault()"),
+        ] {
+            let id = opt_screen.tree.find(name).expect(name);
+            let widget = opt_screen.tree.widget(id).unwrap();
+            assert!(
+                !widget.flags.contains(WidgetFlags::DISABLED),
+                "{name} must be enabled"
+            );
+            assert_eq!(
+                widget.props.get_text("Script").as_deref(),
+                Some(expected_script),
+                "{name} must carry {expected_script}"
             );
         }
     }
