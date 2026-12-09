@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use jx2_app::{ActiveNpcDialogView, CommonInputView};
+use jx2_app::{ActiveNpcDialogView, CommonInputView, GameSession};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::widgets::list::{list_spec, ListSpec};
 use jx2_ui::widgets::TextMetrics;
@@ -615,6 +615,107 @@ pub fn hit_msg_sel_row(
         .iter()
         .find(|row| row.rect.contains(cursor))
         .map(|row| row.index)
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum MsgSelScroll {
+    By(isize),
+    Reveal(usize),
+}
+
+fn first_row_showing(heights: &[i32], index: usize, viewport_h: i32) -> usize {
+    let (mut first, mut sum) = (index + 1, 0);
+    while first > 0 && sum + heights[first - 1] <= viewport_h {
+        first -= 1;
+        sum += heights[first];
+    }
+    first.min(index)
+}
+
+fn msg_sel_scroll_target(
+    shell: &DawnUiShell,
+    view: &ActiveNpcDialogView,
+    metrics: &dyn TextMetrics,
+    request: MsgSelScroll,
+) -> Option<usize> {
+    let screen = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| is_npc_msg_sel_hash(s.hash))?;
+    let layout = msg_sel_layout(screen, view, metrics)?;
+    let last = layout.row_heights.len().checked_sub(1)?;
+    let viewport = layout.list_rect.height;
+    let target = match request {
+        MsgSelScroll::By(delta) => layout.first_row.saturating_add_signed(delta),
+        MsgSelScroll::Reveal(index) => {
+            let index = index.min(last);
+            if index < layout.first_row {
+                index
+            } else if layout.rows.iter().any(|r| r.index == index) {
+                layout.first_row
+            } else {
+                first_row_showing(&layout.row_heights, index, viewport)
+            }
+        }
+    };
+    Some(target.min(max_scroll_row(&layout.row_heights, viewport)))
+}
+
+pub fn apply_msg_sel_scroll(
+    shell: &DawnUiShell,
+    session: &mut GameSession,
+    metrics: &dyn TextMetrics,
+    request: MsgSelScroll,
+) -> bool {
+    let Some(view) = session.npc_dialog_view() else {
+        return false;
+    };
+    let Some(row) = msg_sel_scroll_target(shell, &view, metrics, request) else {
+        return false;
+    };
+    session.npc_dialog_set_scroll_row(row).is_some()
+}
+
+pub fn reveal_msg_sel_selection(
+    shell: &DawnUiShell,
+    session: &mut GameSession,
+    metrics: &dyn TextMetrics,
+) {
+    if let Some(ActiveNpcDialogView::Say { selected_index, .. }) = session.npc_dialog_view() {
+        let _ = apply_msg_sel_scroll(
+            shell,
+            session,
+            metrics,
+            MsgSelScroll::Reveal(selected_index),
+        );
+    }
+}
+
+pub fn msg_sel_contains(shell: &DawnUiShell, cursor: PointI) -> bool {
+    topmost_screen_at(shell, cursor).is_some_and(|s| is_npc_msg_sel_hash(s.hash))
+}
+
+pub fn hover_msg_sel_row(
+    shell: &DawnUiShell,
+    session: &mut GameSession,
+    cursor: PointI,
+    metrics: &dyn TextMetrics,
+) -> bool {
+    let Some(view) = session.npc_dialog_view() else {
+        return false;
+    };
+    let ActiveNpcDialogView::Say { selected_index, .. } = &view else {
+        return false;
+    };
+    let selected = *selected_index;
+    let Some(idx) = hit_msg_sel_row(shell, cursor, &view, metrics) else {
+        return false;
+    };
+    idx != selected
+        && session
+            .npc_dialog_move_selection(idx as isize - selected as isize)
+            .is_some()
 }
 
 pub fn hit_talk_info_panel(shell: &DawnUiShell, cursor: PointI) -> bool {

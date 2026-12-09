@@ -3706,6 +3706,11 @@ impl ScreenHost {
                             ..
                         } => {
                             let _ = world.session.npc_dialog_move_selection(-1);
+                            npc_dialog_panel::reveal_msg_sel_selection(
+                                &self.shell,
+                                &mut world.session,
+                                metrics,
+                            );
                             return ShellResult {
                                 consumed: true,
                                 redraw: true,
@@ -3717,6 +3722,11 @@ impl ScreenHost {
                             ..
                         } => {
                             let _ = world.session.npc_dialog_move_selection(1);
+                            npc_dialog_panel::reveal_msg_sel_selection(
+                                &self.shell,
+                                &mut world.session,
+                                metrics,
+                            );
                             return ShellResult {
                                 consumed: true,
                                 redraw: true,
@@ -4979,13 +4989,21 @@ impl ScreenHost {
                 world.equip_shop_ui.prev_shop_id = None;
             }
             if let InputEvent::MouseWheel { delta_y, .. } = event {
-                if skill_screen::handle_f5_scroll(
-                    &self.shell,
-                    &world.session,
-                    self.last_cursor,
-                    *delta_y,
-                    &mut world.skill_ui.scroll_offset,
-                ) {
+                if (npc_dialog_panel::msg_sel_contains(&self.shell, self.last_cursor)
+                    && npc_dialog_panel::apply_msg_sel_scroll(
+                        &self.shell,
+                        &mut world.session,
+                        metrics,
+                        npc_dialog_panel::MsgSelScroll::By(if *delta_y > 0.0 { -1 } else { 1 }),
+                    ))
+                    || skill_screen::handle_f5_scroll(
+                        &self.shell,
+                        &world.session,
+                        self.last_cursor,
+                        *delta_y,
+                        &mut world.skill_ui.scroll_offset,
+                    )
+                {
                     result.consumed = true;
                     result.redraw = true;
                 } else {
@@ -7070,6 +7088,16 @@ impl ScreenHost {
                     }
                 }
                 InputEvent::MouseMove { logical, .. } => {
+                    if !self.shell.has_modal()
+                        && npc_dialog_panel::hover_msg_sel_row(
+                            &self.shell,
+                            &mut world.session,
+                            PointI::from(*logical),
+                            metrics,
+                        )
+                    {
+                        result.redraw = true;
+                    }
                     if !self.shell.has_modal() {
                         let party_hud_members = world.session.party_hud_members();
                         let local_dw_id = skill_screen::local_player_dw_id(&world.session);

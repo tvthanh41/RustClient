@@ -732,3 +732,36 @@ fn show_chat_type_8_is_consumed_without_opening_a_dialog() {
     assert_eq!(session.npc_dialog_view(), None);
     assert_eq!(session.chat_view().messages.len(), chat_before);
 }
+
+#[test]
+fn say_scroll_row_clamps_and_resets_on_new_dialog() {
+    let (mut session, _camera) = setup_session();
+    session.open_extended_say_dialog(
+        None,
+        None,
+        1,
+        2,
+        3,
+        "Q",
+        vec!["a".into(), "b".into(), "c".into()],
+    );
+    assert_eq!(session.npc_dialog_set_scroll_row(9), Some(2));
+    assert!(matches!(
+        session.npc_dialog_view(),
+        Some(ActiveNpcDialogView::Say { scroll_row: 2, .. })
+    ));
+
+    session.open_extended_say_dialog(
+        None,
+        None,
+        1,
+        2,
+        3,
+        "Q",
+        vec!["a".into(), "b".into(), "c".into()],
+    );
+    assert!(matches!(
+        session.npc_dialog_view(),
+        Some(ActiveNpcDialogView::Say { scroll_row: 0, .. })
+    ));
+}

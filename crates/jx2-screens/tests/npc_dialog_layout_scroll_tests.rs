@@ -1,5 +1,8 @@
 mod npc_dialog_layout_scroll_common;
 
+use jx2_app::input::InputEvent;
+use jx2_app::keycodes::KeyCode;
+use jx2_app::ActiveNpcDialogView;
 use jx2_protocol::{
     C2sNotifyBig, C2sNotifyEnvelope, ClientPacket, S2cPlayerShowChat, ServerPacket,
 };
@@ -125,6 +128,116 @@ fn click_emits_select_for_visible_row() {
         outbound,
         vec![ClientPacket::Notify(C2sNotifyEnvelope::Big(
             C2sNotifyBig::say_select(2, 0x0042_0007)
+        ))]
+    );
+}
+
+fn rect_center(rect: jx2_ui::RectI) -> (f32, f32) {
+    (
+        rect.x as f32 + rect.width as f32 / 2.0,
+        rect.y as f32 + rect.height as f32 / 2.0,
+    )
+}
+
+fn mouse_move(pos: (f32, f32)) -> InputEvent {
+    InputEvent::MouseMove {
+        physical: (0.0, 0.0),
+        logical: pos,
+    }
+}
+
+#[test]
+fn hover_moves_highlight() {
+    let vfs = real_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = legacy_pak_host(&vfs);
+    open_card_dialog(&mut host);
+
+    let layout = layout(&mut host);
+    let center = rect_center(layout.rows[3].rect);
+    let res = host.handle_input(&mouse_move(center), 20, &metrics);
+    assert!(res.redraw);
+    assert!(matches!(
+        host.world_session_mut().unwrap().npc_dialog_view(),
+        Some(ActiveNpcDialogView::Say {
+            selected_index: 3,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn wheel_and_arrows_reach_row_11() {
+    let vfs = real_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = legacy_pak_host(&vfs);
+    open_card_dialog(&mut host);
+
+    let initial = layout(&mut host);
+    let _ = host.handle_input(&mouse_move(rect_center(initial.list_rect)), 20, &metrics);
+    for step in 0..5 {
+        let wheel = InputEvent::MouseWheel {
+            delta_x: 0.0,
+            delta_y: -1.0,
+        };
+        let res = host.handle_input(&wheel, 30 + step * 10, &metrics);
+        assert!(res.consumed);
+        assert!(res.redraw);
+    }
+
+    let after_wheel = layout(&mut host);
+    assert_eq!(after_wheel.rows.last().unwrap().index, 11);
+    let draw_wheel = host.draw_list(90, &metrics);
+    assert!(draw_wheel
+        .texts()
+        .any(|cmd| cmd.text.as_ref() == "Kết thúc đối thoại"));
+
+    open_card_dialog(&mut host);
+    for step in 0..11 {
+        let down = InputEvent::KeyDown {
+            code: KeyCode::ArrowDown,
+            is_repeat: false,
+        };
+        let res = host.handle_input(&down, 100 + step * 10, &metrics);
+        assert!(res.consumed);
+        assert!(res.redraw);
+    }
+
+    let after_arrows = layout(&mut host);
+    assert_eq!(after_arrows.rows.last().unwrap().index, 11);
+    let draw_arrows = host.draw_list(220, &metrics);
+    assert!(draw_arrows
+        .texts()
+        .any(|cmd| cmd.text.as_ref() == "Kết thúc đối thoại"));
+}
+
+#[test]
+fn click_emits_select_for_scrolled_row() {
+    let vfs = real_vfs();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = legacy_pak_host(&vfs);
+    open_card_dialog(&mut host);
+
+    let initial = layout(&mut host);
+    let _ = host.handle_input(&mouse_move(rect_center(initial.list_rect)), 20, &metrics);
+    for step in 0..5 {
+        let wheel = InputEvent::MouseWheel {
+            delta_x: 0.0,
+            delta_y: -1.0,
+        };
+        let _ = host.handle_input(&wheel, 30 + step * 10, &metrics);
+    }
+
+    let scrolled = layout(&mut host);
+    let row_11 = scrolled.rows.iter().find(|r| r.index == 11).unwrap();
+    let click = host.handle_input(&mouse_down(rect_center(row_11.rect)), 90, &metrics);
+    assert!(click.consumed);
+
+    let outbound = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert_eq!(
+        outbound,
+        vec![ClientPacket::Notify(C2sNotifyEnvelope::Big(
+            C2sNotifyBig::say_select(11, 0x0042_0007)
         ))]
     );
 }

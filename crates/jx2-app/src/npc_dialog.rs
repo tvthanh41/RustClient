@@ -263,6 +263,21 @@ impl NpcDialogState {
         Some(*selected_index)
     }
 
+    /// Stores the first visible option row of an active `Say` dialogue, clamped to the last option.
+    pub fn set_scroll_row(&mut self, row: usize) -> Option<usize> {
+        let Some(ActiveNpcDialog::Say {
+            options,
+            scroll_row,
+            ..
+        }) = self.active.as_mut()
+        else {
+            return None;
+        };
+        let last = options.len().checked_sub(1)?;
+        *scroll_row = row.min(last);
+        Some(*scroll_row)
+    }
+
     /// Confirms option `index` on an active `Say` dialogue, closing it and returning the reply packet.
     pub fn confirm_option(&mut self, index: usize) -> Option<ClientPacket> {
         let ActiveNpcDialog::Say {

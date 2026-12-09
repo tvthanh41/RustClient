@@ -1863,6 +1863,11 @@ impl GameSession {
         self.npc_dialog.move_selection(delta)
     }
 
+    /// Sets the first visible option row of the active `Say` dialogue (`KUiMsgSel` scroll).
+    pub fn npc_dialog_set_scroll_row(&mut self, row: usize) -> Option<usize> {
+        self.npc_dialog.set_scroll_row(row)
+    }
+
     /// Confirms option `index` in an active `Say` dialogue, queuing and returning `C2S 0x55/0x01` or `C2S 0x65`.
     pub fn npc_dialog_confirm_option(&mut self, index: usize) -> Option<ClientPacket> {
         let pkt = self.npc_dialog.confirm_option(index)?;
