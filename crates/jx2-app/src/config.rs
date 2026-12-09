@@ -24,7 +24,29 @@ pub enum WindowMode {
 pub const RESOLUTION_800X600: (u32, u32) = (800, 600);
 pub const RESOLUTION_1024X768: (u32, u32) = (1024, 768);
 pub const RESOLUTION_1280X720: (u32, u32) = (1280, 720);
+/// Legacy `[Resolutions]` entry `Name_2=1280x960` (`0xa6e77a63`).
+pub const RESOLUTION_1280X960: (u32, u32) = (1280, 960);
 pub const RESOLUTION_1920X1080: (u32, u32) = (1920, 1080);
+
+/// Resolutions offered by the legacy options screen, in `[Resolutions]` order.
+pub const LEGACY_RESOLUTIONS: [(u32, u32); 4] = [
+    RESOLUTION_800X600,
+    RESOLUTION_1024X768,
+    RESOLUTION_1280X960,
+    RESOLUTION_1920X1080,
+];
+
+/// Parses `"WxH"` (case-insensitive `x`) and rejects values outside `MIN_*..=MAX_*`.
+#[must_use]
+pub fn parse_resolution(raw: &str) -> Option<(u32, u32)> {
+    let (w, h) = raw.trim().split_once(['x', 'X'])?;
+    let width = w.trim().parse::<u32>().ok()?;
+    let height = h.trim().parse::<u32>().ok()?;
+    if !(MIN_WIDTH..=MAX_WIDTH).contains(&width) || !(MIN_HEIGHT..=MAX_HEIGHT).contains(&height) {
+        return None;
+    }
+    Some((width, height))
+}
 
 pub const MIN_WIDTH: u32 = 640;
 pub const MIN_HEIGHT: u32 = 480;

@@ -1,4 +1,4 @@
-use jx2_app::config::{AppConfig, WindowMode, MIN_WIDTH};
+use jx2_app::config::{parse_resolution, AppConfig, WindowMode, LEGACY_RESOLUTIONS, MIN_WIDTH};
 use std::path::Path;
 
 #[test]
@@ -131,4 +131,21 @@ fn test_roundtrip_serialization() {
     assert!(!parsed.prerender_ground);
     assert!(parsed.dynamic_light);
     assert_eq!(parsed.cap_path, "snaps");
+}
+
+#[test]
+fn parse_resolution_accepts_wxh_and_rejects_out_of_range() {
+    assert_eq!(parse_resolution("1024x768"), Some((1024, 768)));
+    assert_eq!(parse_resolution(" 800 X 600 "), Some((800, 600)));
+    assert_eq!(parse_resolution("0x0"), None);
+    assert_eq!(parse_resolution("abc"), None);
+    assert_eq!(parse_resolution("99999x99999"), None);
+}
+
+#[test]
+fn legacy_resolutions_match_options_ini() {
+    assert_eq!(
+        LEGACY_RESOLUTIONS,
+        [(800, 600), (1024, 768), (1280, 960), (1920, 1080)]
+    );
 }

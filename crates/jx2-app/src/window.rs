@@ -8,7 +8,7 @@ use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Fullscreen, Window, WindowAttributes, WindowId};
 
-use crate::config::{AppConfig, WindowMode, MIN_HEIGHT, MIN_WIDTH};
+use crate::config::{AppConfig, WindowMode, MAX_HEIGHT, MAX_WIDTH, MIN_HEIGHT, MIN_WIDTH};
 use crate::error::AppError;
 
 /// Strong handle to an application window, suitable for sharing across graphics and input modules.
@@ -16,13 +16,14 @@ use crate::error::AppError;
 pub struct AppWindow {
     inner: Arc<Window>,
     config: AppConfig,
+    pending_windowed_size: Option<(u32, u32)>,
 }
 
 impl AppWindow {
     /// Builds `WindowAttributes` from an `AppConfig`.
     pub fn build_attributes(config: &AppConfig) -> WindowAttributes {
-        let size = LogicalSize::new(config.width as f64, config.height as f64);
-        let min_size = LogicalSize::new(MIN_WIDTH as f64, MIN_HEIGHT as f64);
+        let size = PhysicalSize::new(config.width, config.height);
+        let min_size = PhysicalSize::new(MIN_WIDTH, MIN_HEIGHT);
 
         let mut attrs = WindowAttributes::default()
             .with_title(&config.title)
@@ -38,8 +39,7 @@ impl AppWindow {
                 attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
             }
             WindowMode::ExclusiveFullscreen => {
-                // In modern windowing, borderless full screen is preferred to avoid mode-switch crashes,
-                // but we also support setting borderless monitor.
+                // Start borderless: no monitor handle exists before `create_window`; `create` promotes via `apply_display_settings`.
                 attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
             }
         }
@@ -64,7 +64,17 @@ impl AppWindow {
             inner.scale_factor()
         );
 
-        Ok(Self { inner, config })
+        let mut app_win = Self {
+            inner,
+            config,
+            pending_windowed_size: None,
+        };
+        if app_win.config.mode == WindowMode::ExclusiveFullscreen {
+            let (w, h) = (app_win.config.width, app_win.config.height);
+            app_win.apply_display_settings(WindowMode::ExclusiveFullscreen, w, h);
+        }
+
+        Ok(app_win)
     }
 
     /// Gets the unique ID of the window.
@@ -120,5 +130,93 @@ impl AppWindow {
     /// Access the configuration associated with this window.
     pub fn config(&self) -> &AppConfig {
         &self.config
+    }
+
+    /// Switches display mode and physical client size (docs/evidence/display-mode-and-resolution-settings.md §2).
+    // TODO(FEAT-22-29-02): called by `Alt+Enter`, the CLI flags, and the options sink.
+    pub fn apply_display_settings(&mut self, mode: WindowMode, width: u32, height: u32) {
+        let width = width.clamp(MIN_WIDTH, MAX_WIDTH);
+        let height = height.clamp(MIN_HEIGHT, MAX_HEIGHT);
+        self.config.mode = mode;
+        self.config.width = width;
+        self.config.height = height;
+        match mode {
+            WindowMode::Windowed => {
+                if self.inner.fullscreen().is_some() {
+                    self.inner.set_fullscreen(None);
+                    self.pending_windowed_size = Some((width, height));
+                } else {
+                    self.pending_windowed_size = None;
+                }
+                let _ = self
+                    .inner
+                    .request_inner_size(PhysicalSize::new(width, height));
+            }
+            WindowMode::Borderless => {
+                self.pending_windowed_size = None;
+                self.inner
+                    .set_fullscreen(Some(Fullscreen::Borderless(None)));
+            }
+            WindowMode::ExclusiveFullscreen => {
+                self.pending_windowed_size = None;
+                let target = PhysicalSize::new(width, height);
+                let exclusive = self.inner.current_monitor().and_then(|m| {
+                    m.video_modes()
+                        .filter(|vm| vm.size() == target)
+                        .max_by_key(|vm| vm.refresh_rate_millihertz())
+                });
+                match exclusive {
+                    Some(vm) => self.inner.set_fullscreen(Some(Fullscreen::Exclusive(vm))),
+                    None => {
+                        tracing::warn!(width, height, "no exclusive video mode; using borderless");
+                        self.inner
+                            .set_fullscreen(Some(Fullscreen::Borderless(None)));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Re-applies the deferred windowed size once the OS has left fullscreen.
+    pub fn flush_pending_resize(&mut self) {
+        if self.inner.fullscreen().is_none() {
+            if let Some((w, h)) = self.pending_windowed_size.take() {
+                let _ = self.inner.request_inner_size(PhysicalSize::new(w, h));
+            }
+        }
+    }
+
+    /// `Alt+Enter`: toggles `Windowed <-> Borderless` using the stored size; does not persist to `config.ini`.
+    pub fn toggle_fullscreen(&mut self) {
+        let next = match self.config.mode {
+            WindowMode::Windowed => WindowMode::Borderless,
+            WindowMode::Borderless | WindowMode::ExclusiveFullscreen => WindowMode::Windowed,
+        };
+        let (w, h) = (self.config.width, self.config.height);
+        self.apply_display_settings(next, w, h);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winit::dpi::Size;
+
+    #[test]
+    fn build_attributes_uses_physical_sizes() {
+        let config = AppConfig {
+            width: 1280,
+            height: 720,
+            ..AppConfig::default()
+        };
+        let attrs = AppWindow::build_attributes(&config);
+        assert_eq!(
+            attrs.inner_size,
+            Some(Size::Physical(PhysicalSize::new(1280, 720)))
+        );
+        assert_eq!(
+            attrs.min_inner_size,
+            Some(Size::Physical(PhysicalSize::new(MIN_WIDTH, MIN_HEIGHT)))
+        );
     }
 }
