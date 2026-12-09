@@ -117,9 +117,15 @@ fn eight_remediated_s2c_opcodes_match_z_unpacked_evidence() {
     );
     assert_eq!(S2cOpcode::Unverified0x61.length_spec(), var_default);
     assert_eq!(S2cOpcode::Unverified0x63.length_spec(), var_default);
-    assert_eq!(S2cOpcode::NpcAttackSync.length_spec(), var_default);
     assert_eq!(
-        S2cOpcode::NpcHurtSync.length_spec(),
+        S2cOpcode::SystemMessageFormat2.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 9,
+            max_size: 4096,
+        }
+    );
+    assert_eq!(
+        S2cOpcode::SystemMessageParam.length_spec(),
         PacketLengthSpec::Fixed(135)
     );
     assert_eq!(

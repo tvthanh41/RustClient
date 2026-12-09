@@ -1074,6 +1074,157 @@ impl DecodePacket for C2sNotifyEnvelope {
     }
 }
 
+const SYSTEM_MESSAGE_FRAME_SIZE: usize = 135;
+const SYSTEM_MESSAGE_TEXT_LEN: usize = 128;
+
+fn read_system_message_fixed_header(
+    reader: &mut PacketReader<'_>,
+    opcode: u8,
+) -> Result<(), ProtocolError> {
+    let actual = reader.remaining();
+    let op = reader.read_u8()?;
+    if op != opcode {
+        return Err(ProtocolError::UnknownS2cOpcode(op));
+    }
+    if actual != SYSTEM_MESSAGE_FRAME_SIZE {
+        return Err(ProtocolError::LengthMismatch {
+            opcode,
+            expected: SYSTEM_MESSAGE_FRAME_SIZE,
+            actual,
+        });
+    }
+    Ok(())
+}
+
+/// `S2C 0x5d` (`Msg2Player`, 135 B): `+1..+7` padding, `+7` `char[128]` NUL TCVN3; see docs/evidence/f5-route-sync-and-chat-sysmsg.md §3.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cSystemMessageText {
+    pub text: String,
+}
+
+impl S2cSystemMessageText {
+    pub const OPCODE: u8 = S2cOpcode::SystemMessageText as u8;
+}
+
+impl GamePacket for S2cSystemMessageText {
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cSystemMessageText {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_bytes(&[0u8; 6]);
+        writer.write_fixed_tcvn3_str(&self.text, SYSTEM_MESSAGE_TEXT_LEN);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cSystemMessageText {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_system_message_fixed_header(reader, Self::OPCODE)?;
+        reader.read_bytes(6)?;
+        Ok(Self {
+            text: reader.read_fixed_tcvn3_str(SYSTEM_MESSAGE_TEXT_LEN)?,
+        })
+    }
+}
+
+/// `S2C 0x66` (135 B): `+1` u32 always 0, `+5` i16 param, `+7` `char[128]` NUL TCVN3; see docs/evidence/f5-route-sync-and-chat-sysmsg.md §3.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cSystemMessageParam {
+    pub param: i16,
+    pub text: String,
+}
+
+impl S2cSystemMessageParam {
+    pub const OPCODE: u8 = S2cOpcode::SystemMessageParam as u8;
+}
+
+impl GamePacket for S2cSystemMessageParam {
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cSystemMessageParam {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(0);
+        writer.write_i16_le(self.param);
+        writer.write_fixed_tcvn3_str(&self.text, SYSTEM_MESSAGE_TEXT_LEN);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cSystemMessageParam {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_system_message_fixed_header(reader, Self::OPCODE)?;
+        reader.read_u32_le()?;
+        let param = reader.read_i16_le()?;
+        let text = reader.read_fixed_tcvn3_str(SYSTEM_MESSAGE_TEXT_LEN)?;
+        Ok(Self { param, text })
+    }
+}
+
+/// `S2C 0x64` (variable): `[opcode, u32 wLength, u16 msg_id, NUL s1, NUL s2]`; see docs/evidence/f5-route-sync-and-chat-sysmsg.md §3.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cSystemMessageFormat2 {
+    pub msg_id: u16,
+    pub arg1: String,
+    pub arg2: String,
+}
+
+impl S2cSystemMessageFormat2 {
+    pub const OPCODE: u8 = S2cOpcode::SystemMessageFormat2 as u8;
+    pub const HEADER_SIZE: usize = 7;
+    pub const MAX_PACKET_SIZE: usize = 4096;
+}
+
+impl GamePacket for S2cSystemMessageFormat2 {
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cSystemMessageFormat2 {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        let (mut a, mut b) = (
+            jx2_data::utf8_to_tcvn3(&self.arg1),
+            jx2_data::utf8_to_tcvn3(&self.arg2),
+        );
+        a.push(0);
+        b.push(0);
+        writer.write_s2c_variable_u32_header(
+            Self::OPCODE,
+            Self::HEADER_SIZE + a.len() + b.len(),
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        writer.write_u16_le(self.msg_id);
+        writer.write_bytes(&a);
+        writer.write_bytes(&b);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cSystemMessageFormat2 {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let total = read_s2c_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::HEADER_SIZE + 2,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        let msg_id = reader.read_u16_le()?;
+        let body = reader.read_bytes(total - Self::HEADER_SIZE)?;
+        let mut parts = body.splitn(3, |b| *b == 0);
+        let arg1 = jx2_data::tcvn3_to_utf8(parts.next().unwrap_or_default());
+        let arg2 = jx2_data::tcvn3_to_utf8(parts.next().unwrap_or_default());
+        Ok(Self { msg_id, arg1, arg2 })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -43,7 +43,8 @@ use crate::quest::{
     S2cTaskProgressText,
 };
 use crate::social::{
-    C2sNotifyEnvelope, C2sPlayerSelectResult, C2sTeamCmd, S2cPlayerShowChat, S2cTeamSync,
+    C2sNotifyEnvelope, C2sPlayerSelectResult, C2sTeamCmd, S2cPlayerShowChat,
+    S2cSystemMessageFormat2, S2cSystemMessageParam, S2cSystemMessageText, S2cTeamSync,
 };
 
 /// Thống kê lưu lượng điều phối gói tin mạng
@@ -142,6 +143,9 @@ pub enum ServerPacket {
     CommonInputPrompt(Box<S2cCommonInputPrompt>),
     DoScript(S2cDoScript),
     CountDownDialog(S2cCountDownDialog),
+    SystemMessageText(S2cSystemMessageText),
+    SystemMessageParam(S2cSystemMessageParam),
+    SystemMessageFormat2(S2cSystemMessageFormat2),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -218,6 +222,9 @@ impl ServerPacket {
             Self::CommonInputPrompt(p) => p.opcode(),
             Self::DoScript(p) => p.opcode(),
             Self::CountDownDialog(p) => p.opcode(),
+            Self::SystemMessageText(p) => p.opcode(),
+            Self::SystemMessageParam(p) => p.opcode(),
+            Self::SystemMessageFormat2(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -318,6 +325,9 @@ impl EncodePacket for ServerPacket {
             Self::CommonInputPrompt(p) => p.encode(writer),
             Self::DoScript(p) => p.encode(writer),
             Self::CountDownDialog(p) => p.encode(writer),
+            Self::SystemMessageText(p) => p.encode(writer),
+            Self::SystemMessageParam(p) => p.encode(writer),
+            Self::SystemMessageFormat2(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -705,6 +715,15 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::DoScript) => S2cDoScript::decode(&mut reader).map(ServerPacket::DoScript),
             Ok(S2cOpcode::CountDownDialog) => {
                 S2cCountDownDialog::decode(&mut reader).map(ServerPacket::CountDownDialog)
+            }
+            Ok(S2cOpcode::SystemMessageText) => {
+                S2cSystemMessageText::decode(&mut reader).map(ServerPacket::SystemMessageText)
+            }
+            Ok(S2cOpcode::SystemMessageParam) => {
+                S2cSystemMessageParam::decode(&mut reader).map(ServerPacket::SystemMessageParam)
+            }
+            Ok(S2cOpcode::SystemMessageFormat2) => {
+                S2cSystemMessageFormat2::decode(&mut reader).map(ServerPacket::SystemMessageFormat2)
             }
             Ok(_) => {
                 // Opcode đã đăng ký trong bảng S2cOpcode nhưng chưa có parser cụ thể

@@ -95,6 +95,6 @@ pub use quest::{
 };
 pub use social::{
     C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sPlayerSelectResult, C2sTeamCmd,
-    S2cPlayerShowChat, S2cTeamMemberPos, S2cTeamSnapshotMember, S2cTeamSync, S2cTeamSyncEvent,
-    TeamSubCmd,
+    S2cPlayerShowChat, S2cSystemMessageFormat2, S2cSystemMessageParam, S2cSystemMessageText,
+    S2cTeamMemberPos, S2cTeamSnapshotMember, S2cTeamSync, S2cTeamSyncEvent, TeamSubCmd,
 };

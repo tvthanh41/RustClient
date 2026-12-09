@@ -1,6 +1,6 @@
 # TASK-22-37A: Decode `S2C 0x5d`, `0x66`, and `0x64` system-message packets
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Playtest Remediation — user issue #8, no system notifications in chat)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -131,11 +131,12 @@ Expect: all pass, 0 failed.
 - Any `GameSession` / chat routing (TASK-22-37B).
 
 ## Done when
-- [ ] `0x5d`/`0x66`/`0x64` frames decode to the three new `ServerPacket` variants and re-encode byte-identically.
-- [ ] Test `sysmsg_protocol_tests` passes (production caller: `GameSession::feed_network_frame -> ProtocolDispatcher::decode_s2c`, consumed by TASK-22-37B).
-- [ ] Scoped tests pass: `cargo test -p jx2-protocol --lib` and `--test sysmsg_protocol_tests --test s2c_opcode_table_tests --test opcode_tests --test dispatcher_integration_tests --test quest_protocol_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-protocol --lib --test sysmsg_protocol_tests -- -D warnings`; `cargo check -p jx2-world -p jx2-app -p jx2-screens`; `cargo fmt -p jx2-protocol -- --check`.
-- [ ] Sweep: `git grep -n -E "NpcHurtSync|NpcAttackSync" -- crates` returns 0 hits.
-- [ ] No field/state is written but never read (`param`, `arg1`, `arg2`, `text` are consumed by TASK-22-37B; the wire `u32 0` at `0x66 +1` is a documented constant).
+- [x] `0x5d`/`0x66`/`0x64` frames decode to the three new `ServerPacket` variants and re-encode byte-identically.
+- [x] Test `sysmsg_protocol_tests` passes (production caller: `GameSession::feed_network_frame -> ProtocolDispatcher::decode_s2c`, consumed by TASK-22-37B).
+- [x] Scoped tests pass: `cargo test -p jx2-protocol --lib` and `--test sysmsg_protocol_tests --test s2c_opcode_table_tests --test opcode_tests --test dispatcher_integration_tests --test quest_protocol_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-protocol --lib --test sysmsg_protocol_tests -- -D warnings`; `cargo check -p jx2-world -p jx2-app -p jx2-screens`; `cargo fmt -p jx2-protocol -- --check`.
+- [x] Sweep: `git grep -n -E "NpcHurtSync|NpcAttackSync" -- crates` returns 0 hits.
+- [x] No field/state is written but never read (`param`, `arg1`, `arg2`, `text` are consumed by TASK-22-37B; the wire `u32 0` at `0x66 +1` is a documented constant).
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-09: Added `S2cSystemMessageText` (`0x5d`), `S2cSystemMessageParam` (`0x66`), `S2cSystemMessageFormat2` (`0x64`) codecs, retired `NpcHurtSync`/`NpcAttackSync`, and added `sysmsg_protocol_tests.rs`; `review-13-1` approved.
