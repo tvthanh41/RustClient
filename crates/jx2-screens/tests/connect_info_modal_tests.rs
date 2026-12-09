@@ -1205,3 +1205,140 @@ fn creating_role_cancel_disconnects_bishop_and_returns_to_login() {
 
     host.disconnect_active_sessions();
 }
+
+#[test]
+fn real_pak_connect_info_centers_box_text_and_solo_cancel_across_resolutions() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("skipping: legacy client data dir not found at {REAL_CLIENT_DIR}");
+        return;
+    };
+    let source = open_legacy_sprite_source(&data_dir)
+        .expect("open_legacy_sprite_source")
+        .expect("legacy PAKs present");
+    let fonts = startup_fonts().expect("startup_fonts");
+    let metrics = FontMetrics::new(&fonts);
+
+    let rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let (bishop_addr, _req_rx, _eof_rx) =
+        spawn_reject_then_stall_bishop(&rt, BISHOP_LOGIN_ERR_ACCOUNT_STATE);
+    let realms = vec![RealmEntry {
+        id: "r1".to_string(),
+        name: "TestRealm 1".to_string(),
+        addr: bishop_addr,
+    }];
+
+    let mut host = ScreenHost::with_login_and_paks((1024, 768), realms, None, source)
+        .expect("with_login_and_paks");
+    let mut now_ms = 100u32;
+
+    click_widget(
+        &mut host,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Account",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "tester", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Password",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "secret123", &mut now_ms, &metrics);
+    let login_res = click_widget(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
+    assert_eq!(login_res.opened, Some(LEGACY_CONNECT_INFO_HASH));
+    assert!(has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+
+    let assert_centered = |host: &ScreenHost, now_ms: u32, viewport: (i32, i32)| {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_CONNECT_INFO_HASH)
+            .expect("KUiConnectInfo open");
+        let expected_x = (viewport.0 - 800) / 2;
+        let expected_y = (viewport.1 - 600) / 2;
+        let main_abs = screen.tree.widget(screen.root).unwrap().absolute;
+        let runing_abs = screen
+            .tree
+            .widget(screen.tree.find("RuningImgBg").expect("RuningImgBg"))
+            .unwrap()
+            .absolute;
+        assert_eq!(main_abs.x, expected_x);
+        assert_eq!(main_abs.y, expected_y);
+        assert_eq!(main_abs.width, 800);
+        assert_eq!(main_abs.height, 600);
+        assert_eq!(runing_abs, main_abs);
+
+        assert!(is_widget_hidden(
+            host,
+            LEGACY_CONNECT_INFO_HASH,
+            "ConfirmBtn"
+        ));
+        assert!(!is_widget_hidden(
+            host,
+            LEGACY_CONNECT_INFO_HASH,
+            "CancelBtn"
+        ));
+        let cancel_id = screen.tree.find("CancelBtn").expect("CancelBtn");
+        let cancel_abs = screen.tree.widget(cancel_id).unwrap().absolute;
+        assert_eq!(cancel_abs.x, main_abs.x + 340);
+        assert_eq!(cancel_abs.y, main_abs.y + 344);
+        assert!(
+            cancel_abs.x >= main_abs.x + 223
+                && cancel_abs.x + cancel_abs.width <= main_abs.x + 577
+                && cancel_abs.y >= main_abs.y + 215
+                && cancel_abs.y + cancel_abs.height <= main_abs.y + 384,
+            "solo CancelBtn rect {:?} outside box {:?}",
+            cancel_abs,
+            main_abs
+        );
+
+        let draw = host.draw_list(now_ms, &metrics);
+        let status_cmd = draw
+            .texts()
+            .find(|cmd| cmd.text.as_ref() == "Đang liên kết server!...")
+            .expect("status text in draw_list");
+        assert!(
+            status_cmd.rect.x >= main_abs.x + 223
+                && status_cmd.rect.x + status_cmd.rect.width <= main_abs.x + 577
+                && status_cmd.rect.y >= main_abs.y + 215
+                && status_cmd.rect.y + status_cmd.rect.height <= main_abs.y + 384,
+            "status text rect {:?} outside box {:?}",
+            status_cmd.rect,
+            main_abs
+        );
+        assert!(
+            draw.items.iter().any(|item| match item {
+                jx2_ui::DrawItem::Quad(q) => q.widget == cancel_id,
+                jx2_ui::DrawItem::Text(t) => t.widget == cancel_id,
+                _ => false,
+            }),
+            "solo CancelBtn must emit a draw item in draw_list"
+        );
+    };
+
+    assert_centered(&host, now_ms, (1024, 768));
+
+    let resize_event = WindowEvent::Resized(winit::dpi::PhysicalSize::new(1920, 1080));
+    now_ms = now_ms.saturating_add(16);
+    host.handle_window_event(&resize_event, now_ms, &metrics);
+    now_ms = now_ms.saturating_add(16);
+    host.handle_window_event(&resize_event, now_ms, &metrics);
+    assert_centered(&host, now_ms, (1920, 1080));
+
+    host.disconnect_active_sessions();
+}

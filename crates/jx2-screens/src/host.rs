@@ -24,9 +24,10 @@ use crate::bishop_session::{
     auth_error_info_string_id, BishopEvent, BishopSession, RealmCatalog, RealmEntry,
 };
 use crate::connect_info::{
-    bind_legacy_connect_info_widgets, ConnectInfoModal, ConnectInfoStage, ConnectReturnTarget,
-    InfoStringTable, LEGACY_CONNECT_INFO_HASH, SCRIPT_CONNECT_INFO_CANCEL,
-    SCRIPT_CONNECT_INFO_CANCEL_DEL_ROLE, SCRIPT_CONNECT_INFO_CONFIRM, SCRIPT_CONNECT_INFO_DEL_ROLE,
+    bind_legacy_connect_info_widgets, prepare_legacy_connect_info_layout, ConnectInfoModal,
+    ConnectInfoStage, ConnectReturnTarget, InfoStringTable, LEGACY_CONNECT_INFO_HASH,
+    SCRIPT_CONNECT_INFO_CANCEL, SCRIPT_CONNECT_INFO_CANCEL_DEL_ROLE, SCRIPT_CONNECT_INFO_CONFIRM,
+    SCRIPT_CONNECT_INFO_DEL_ROLE,
 };
 use crate::equip_shop_panel;
 use crate::game_transport::{GameServerTransport, GameTransportEvent};
@@ -2038,7 +2039,10 @@ fn build_login_shell(
             &LEGACY_LOGIN_SHELL_HASHES,
             source.borrow().archives(),
         ) {
-            Ok(loader) => {
+            Ok(mut loader) => {
+                if let Some(doc) = loader.by_hash(LEGACY_CONNECT_INFO_HASH).cloned() {
+                    loader.upsert(prepare_legacy_connect_info_layout(&doc));
+                }
                 let mut shell =
                     DawnUiShell::new(loader, viewport, Box::new(MemoryClipboard::default()));
                 shell.set_sprite_dimensions(Box::new(source.clone()));

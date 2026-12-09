@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use jx2_text::tcvn3_to_utf8;
-use jx2_ui::layout::{RawValue, WndClass};
+use jx2_ui::layout::{LayoutDoc, PropertyBag, RawValue, WndClass};
 use jx2_ui::tree::WidgetFlags;
 use jx2_ui::{DrawItem, DrawList, OpenScreen, RectI, UiTextCmd};
 use jx2_vfs::PakArchive;
@@ -330,6 +330,69 @@ impl ConnectInfoModal {
     }
 }
 
+/// Legacy `KUiConnectInfo::LoadScheme` (`0x0065a7f3`) initializes `this` from `[RuningImgBg]`; see docs/evidence/login-server-select-and-connect-info.md.
+pub fn prepare_legacy_connect_info_layout(doc: &LayoutDoc) -> LayoutDoc {
+    let mut normalized = doc.clone();
+    let Some(runing_idx) = normalized.index_of("RuningImgBg") else {
+        return normalized;
+    };
+    let Some(main_idx) = normalized.index_of("Main") else {
+        return normalized;
+    };
+    if normalized.sections[runing_idx].get_bool("AutoAglin") != Some(true) {
+        return normalized;
+    }
+
+    let auto_aglin = normalized.sections[runing_idx]
+        .props()
+        .get("AutoAglin")
+        .cloned()
+        .unwrap_or_else(|| RawValue::raw(*b"1"));
+    let x_aglin = normalized.sections[runing_idx]
+        .props()
+        .get("XAglinType")
+        .cloned()
+        .unwrap_or_else(|| RawValue::raw(*b"3"));
+    let y_aglin = normalized.sections[runing_idx]
+        .props()
+        .get("YAglinType")
+        .cloned()
+        .unwrap_or_else(|| RawValue::raw(*b"3"));
+
+    for (key, value) in [
+        ("AutoAglin", auto_aglin),
+        ("XAglinType", x_aglin),
+        ("YAglinType", y_aglin),
+    ] {
+        normalized.sections[main_idx]
+            .explicit
+            .insert(key, value.clone());
+        if let Some(resolved) = normalized.sections[main_idx].resolved.as_mut() {
+            resolved.insert(key, value);
+        }
+    }
+
+    normalized.sections[runing_idx].explicit =
+        strip_auto_align_props(&normalized.sections[runing_idx].explicit);
+    if let Some(resolved) = normalized.sections[runing_idx].resolved.as_mut() {
+        *resolved = strip_auto_align_props(resolved);
+    }
+
+    normalized
+}
+
+fn strip_auto_align_props(bag: &PropertyBag) -> PropertyBag {
+    let mut out = PropertyBag::new();
+    for entry in bag.iter() {
+        let lower = entry.key.to_ascii_lowercase();
+        if matches!(lower.as_str(), "autoaglin" | "xaglintype" | "yaglintype") {
+            continue;
+        }
+        out.insert(entry.key.clone(), entry.value.clone());
+    }
+    out
+}
+
 pub fn bind_legacy_connect_info_widgets(screen: &mut OpenScreen, stage: &ConnectInfoStage) {
     if screen.hash != LEGACY_CONNECT_INFO_HASH {
         return;
@@ -403,6 +466,41 @@ pub fn bind_legacy_connect_info_widgets(screen: &mut OpenScreen, stage: &Connect
     };
     set_legacy_widget_visible(screen, "ConfirmBtn", show_confirm, true);
     set_legacy_widget_visible(screen, "CancelBtn", show_cancel, true);
+
+    if let Some(cancel_id) = screen.tree.find("CancelBtn") {
+        let solo_cancel = show_cancel && !show_confirm;
+        let target_pos = if solo_cancel {
+            screen
+                .tree
+                .find("ConfirmBtn")
+                .and_then(|id| screen.tree.widget(id))
+                .map(|w| {
+                    (
+                        w.props.get_i32("Left").unwrap_or(340),
+                        w.props.get_i32("Top").unwrap_or(344),
+                    )
+                })
+                .or(Some((340, 344)))
+        } else {
+            screen.tree.widget(cancel_id).map(|w| {
+                (
+                    w.props.get_i32("Left").unwrap_or(w.local.x),
+                    w.props.get_i32("Top").unwrap_or(w.local.y),
+                )
+            })
+        };
+        if let (Some((target_x, target_y)), Some(cancel)) =
+            (target_pos, screen.tree.widget(cancel_id))
+        {
+            let rect = cancel.local;
+            if rect.x != target_x || rect.y != target_y {
+                screen.tree.set_local_rect(
+                    cancel_id,
+                    RectI::new(target_x, target_y, rect.width, rect.height),
+                );
+            }
+        }
+    }
 }
 
 fn set_legacy_widget_visible(
@@ -800,5 +898,165 @@ Height=20\n";
         modal.hide();
         assert!(!modal.is_visible());
         assert_eq!(modal.stage(), &ConnectInfoStage::Hidden);
+    }
+
+    fn build_shaped_connect_info_ini(main_auto_align: bool) -> Vec<u8> {
+        let main_align = if main_auto_align {
+            "AutoAglin=1\nXAglinType=3\nYAglinType=3\n"
+        } else {
+            ""
+        };
+        format!(
+            "[Main]\n\
+Left=0\n\
+Top=0\n\
+Width=800\n\
+Height=600\n\
+{main_align}\n\
+[RuningImgBg]\n\
+._Parent=Main\n\
+._WndType=WndImage\n\
+Left=0\n\
+Top=0\n\
+Width=800\n\
+Height=600\n\
+AutoAglin=1\n\
+XAglinType=3\n\
+YAglinType=3\n\
+\n\
+[Message]\n\
+._Parent=Main\n\
+Pos=234,293\n\
+Size=338,18\n\
+Font=14\n\
+HAlign=1\n\
+VAlign=1\n\
+\n\
+[ConfirmBtn]\n\
+._Parent=Main\n\
+._WndType=WndButton\n\
+Left=340\n\
+Top=344\n\
+Width=119\n\
+Height=21\n\
+\n\
+[CancelBtn]\n\
+._Parent=Main\n\
+._WndType=WndButton\n\
+Left=420\n\
+Top=344\n\
+Width=119\n\
+Height=26\n"
+        )
+        .into_bytes()
+    }
+
+    fn assert_connect_info_geometry(
+        shell: &DawnUiShell,
+        modal: &ConnectInfoModal,
+        viewport: (i32, i32),
+    ) {
+        let screen = shell.screens().first().expect("connect info screen");
+        let expected_x = (viewport.0 - 800) / 2;
+        let expected_y = (viewport.1 - 600) / 2;
+        let expected_root = RectI::new(expected_x, expected_y, 800, 600);
+
+        let main_abs = screen.tree.widget(screen.root).unwrap().absolute;
+        let runing_id = screen.tree.find("RuningImgBg").expect("RuningImgBg");
+        let runing_abs = screen.tree.widget(runing_id).unwrap().absolute;
+        assert_eq!(main_abs, expected_root, "Main at {viewport:?}");
+        assert_eq!(runing_abs, expected_root, "RuningImgBg at {viewport:?}");
+
+        let cancel_id = screen.tree.find("CancelBtn").expect("CancelBtn");
+        let cancel_abs = screen.tree.widget(cancel_id).unwrap().absolute;
+        assert_eq!(
+            cancel_abs.x,
+            main_abs.x + 340,
+            "solo CancelBtn x at {viewport:?}"
+        );
+        assert_eq!(
+            cancel_abs.y,
+            main_abs.y + 344,
+            "solo CancelBtn y at {viewport:?}"
+        );
+
+        let mut draw = DrawList::default();
+        modal.draw_overlay(screen, &mut draw);
+        let texts: Vec<_> = draw.texts().collect();
+        assert_eq!(texts.len(), 1);
+        let text_rect = texts[0].rect;
+        assert!(
+            text_rect.x >= main_abs.x + 223
+                && text_rect.x + text_rect.width <= main_abs.x + 577
+                && text_rect.y >= main_abs.y + 215
+                && text_rect.y + text_rect.height <= main_abs.y + 384,
+            "text rect {text_rect:?} outside dialog box for Main {main_abs:?} at {viewport:?}"
+        );
+    }
+
+    #[test]
+    fn prepare_layout_centers_shiina_and_update_c_shapes_across_viewports_and_resize() {
+        let viewports = [(800, 600), (1024, 768), (1280, 720), (1920, 1080)];
+        let mut modal = ConnectInfoModal::default();
+        modal.show_progress(ConnectInfoStage::ConnectingAccount);
+
+        for main_auto_align in [false, true] {
+            let raw_ini = build_shaped_connect_info_ini(main_auto_align);
+            let parsed = parse_layout(&raw_ini, LEGACY_CONNECT_INFO_HASH);
+            let prepared = prepare_legacy_connect_info_layout(&parsed);
+
+            let runing = prepared.section("RuningImgBg").expect("RuningImgBg");
+            assert!(!runing.explicit.contains("AutoAglin"));
+            assert!(!runing.explicit.contains("XAglinType"));
+            assert!(!runing.explicit.contains("YAglinType"));
+
+            let main = prepared.section("Main").expect("Main");
+            assert_eq!(main.get_bool("AutoAglin"), Some(true));
+            assert_eq!(main.get_i32("XAglinType"), Some(3));
+            assert_eq!(main.get_i32("YAglinType"), Some(3));
+
+            for &viewport in &viewports {
+                let mut shell = DawnUiShell::new(
+                    LayoutLoader::from_docs(vec![prepared.clone()]),
+                    viewport,
+                    Box::new(MemoryClipboard::default()),
+                );
+                assert!(shell.open(LEGACY_CONNECT_INFO_HASH));
+                {
+                    let screen = shell.screens_mut().first_mut().expect("screen");
+                    bind_legacy_connect_info_widgets(screen, &ConnectInfoStage::ConnectingAccount);
+                }
+                assert_connect_info_geometry(&shell, &modal, viewport);
+            }
+
+            let mut shell = DawnUiShell::new(
+                LayoutLoader::from_docs(vec![prepared]),
+                (800, 600),
+                Box::new(MemoryClipboard::default()),
+            );
+            assert!(shell.open(LEGACY_CONNECT_INFO_HASH));
+            {
+                let screen = shell.screens_mut().first_mut().expect("screen");
+                bind_legacy_connect_info_widgets(screen, &ConnectInfoStage::ConnectingAccount);
+            }
+            for &viewport in &viewports {
+                shell.resize(viewport);
+                shell.resize(viewport);
+                assert_connect_info_geometry(&shell, &modal, viewport);
+            }
+
+            {
+                let screen = shell.screens_mut().first_mut().expect("screen");
+                bind_legacy_connect_info_widgets(
+                    screen,
+                    &ConnectInfoStage::Error {
+                        message: "Lỗi".into(),
+                        return_to: ConnectReturnTarget::Login,
+                    },
+                );
+                let cancel_id = screen.tree.find("CancelBtn").expect("CancelBtn");
+                assert_eq!(screen.tree.widget(cancel_id).unwrap().local.x, 420);
+            }
+        }
     }
 }

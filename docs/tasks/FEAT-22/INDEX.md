@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 85 | 85 | 0 | 0 |
+| 107 | 86 | 0 | 21 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -93,3 +93,25 @@
 | [TASK-22-39-01](Task-22-39-01.md) | `CRITICAL` | Wire `KUiMsgSel` hover, wheel, and arrow scrolling in `host.rs` and add real-layout seam tests | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-39](Task-22-39.md) |
 | [TASK-22-40A](Task-22-40A.md) | `CRITICAL` | Implement legacy `AutoAlignAxis` on roots and children and separate `Image=` tiers from exact-size `_NN` overrides | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-36B](Task-22-36B.md) |
 | [TASK-22-40B](Task-22-40B.md) | `HIGH` | Normalize `KUiInteractiveBar`/chat+`KUiPlayerBar` anchoring and add the multi-resolution HUD regression suite | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-40A](Task-22-40A.md), [TASK-22-34B](Task-22-34B.md) |
+| [TASK-22-41](Task-22-41.md) | `HIGH` | Center `KUiConnectInfo` (`0x83a1ad7d`) `[Main]` from `[RuningImgBg]` and align solo `CancelBtn` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-40B](Task-22-40B.md) |
+| [TASK-22-42A](Task-22-42A.md) | `HIGH` | Switch `RolePreviewRenderer` to legacy-aligned orthographic projection (`build_preview_ortho_view_proj`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-40B](Task-22-40B.md) |
+| [TASK-22-42B](Task-22-42B.md) | `HIGH` | Anchor `compute_role_preview_viewport` to bottom-anchored `feet_y` and `ModelPos` `Scale` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-41](Task-22-41.md), [TASK-22-42A](Task-22-42A.md) |
+| [TASK-22-43](Task-22-43.md) | `CRITICAL` | Handle `S2C 0x34` tag `0x1e`, unify riding state, and enforce horse-slot guard on `M` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-40B](Task-22-40B.md) |
+| [TASK-22-43B](Task-22-43B.md) | `MEDIUM` | Wire `NpcDoing::Ride` (`0x19`) mount channel timer and `KUiGatherProgress` (`0xcef6b2cb`) progress bar | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-42B](Task-22-42B.md), [TASK-22-43](Task-22-43.md) |
+| [TASK-22-44A](Task-22-44A.md) | `CRITICAL` | Parse `WeaponLimit`, `HorseLimit`, `CastInCity`, `CastInLeftKey`, and weapon-default normal skills in `SkillTable` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-40B](Task-22-40B.md) |
+| [TASK-22-44B](Task-22-44B.md) | `CRITICAL` | Enforce pre-cast `HorseLimit`, `WeaponLimit`, `CastInCity`, and cost gates and surface rejection notices | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-43B](Task-22-43B.md), [TASK-22-44A](Task-22-44A.md) |
+| [TASK-22-45A](Task-22-45A.md) | `HIGH` | Split `GameSession` `left_skill` / `right_skill`, add L/R skill filters, and wire `OpenTarget::{LeftSkill, RightSkill}` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-44B](Task-22-44B.md) |
+| [TASK-22-45B](Task-22-45B.md) | `HIGH` | Wire `KUiSkillBar` L/R slot clicks and implement `KUiSkillTree` (`0x49ed0636`) selector popup | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-45A](Task-22-45A.md) |
+| [TASK-22-46A](Task-22-46A.md) | `HIGH` | Gate F5 `+` learn buttons on `S2C 0x32/0x07` `learn_mode` and render skill levels at `[UseLevelLabelBtn]` | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-45B](Task-22-45B.md) |
+| [TASK-22-46B](Task-22-46B.md) | `MEDIUM` | Parse `skill_res.txt` tooltip metadata and implement `format_skill_tooltip` (`0x004638d0` / `0x004642f0`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-44A](Task-22-44A.md) |
+| [TASK-22-46C](Task-22-46C.md) | `MEDIUM` | Wire skill hover tooltips into F5, `KUiSkillBar`, `KUiSkillTree`, and QuickBar | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-46A](Task-22-46A.md), [TASK-22-46B](Task-22-46B.md) |
+| [TASK-22-47](Task-22-47.md) | `HIGH` | Implement F5 level-picker popup (`0xbf2403f6`) and level/page-aware QuickBar drag, hotkey bind, and cast | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-46C](Task-22-46C.md) |
+| [TASK-22-48](Task-22-48.md) | `MEDIUM` | Enable all 4 F5 tabs (`Võ công`, `Sống`, `Mật tịch`, `Phó Mật tịch`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-47](Task-22-47.md) |
+| [TASK-22-48B](Task-22-48B.md) | `MEDIUM` | Add F5 Life Skill (`S2C 0x4f`/`0x69`/`0x6a`/`0x32`, `C2S 0x51`) & Book practice (`S2C 0x32/0x11`, `C2S 0x26/0x14`) sync | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-48](Task-22-48.md) |
+| [TASK-22-49A](Task-22-49A.md) | `HIGH` | Fix F3 `BtnInfoPad_4` overlap, sync `WndTitle` + tab gating, and bind Tab 1 (`Tin tức`, `0xc75537f6`) live player fields | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-48B](Task-22-48B.md) |
+| [TASK-22-49B](Task-22-49B.md) | `MEDIUM` | Sanitize F3 Tabs 2..4 (`Thú nuôi`, `Sư đồ`, `Kết hôn`) and upgrade `f3_secondary_tabs_tests` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-49A](Task-22-49A.md) |
+| [TASK-22-50A](Task-22-50A.md) | `HIGH` | Add F3 Tab 1 protocol codecs (`S2C 0x5e`/`0x87`/`0xa4`/`0x32`/`0x33`, `C2S 0x46` framing fix, `0x26/0x0d`), `title.txt` loader, and `U-3` Reborn sync | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-49B](Task-22-49B.md) |
+| [TASK-22-50B](Task-22-50B.md) | `MEDIUM` | Bind all 13 live F3 Tab 1 fields, `TitleList` selection (`C2S 0x26/0x0d`), and `EditNickName` commit (`C2S 0x46`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-50A](Task-22-50A.md) |
+| [TASK-22-51A](Task-22-51A.md) | `HIGH` | Add F3 Tabs 2..4 protocol codecs (`S2C 0x3e`, `S2C 0x7f`, `C2S 0x57` framing fix, `C2S 0x63`, `C2S 0x26` pet subs) | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-50A](Task-22-50A.md) |
+| [TASK-22-51B](Task-22-51B.md) | `MEDIUM` | Wire F3 Tab 2 Pet (`KPlayerTask` + `pets.txt`) and Tab 4 Marriage (`S2C 0x3e` + `KPlayerTask`) read-only sync & gating | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-50B](Task-22-50B.md), [TASK-22-51A](Task-22-51A.md) |
+| [TASK-22-51C](Task-22-51C.md) | `MEDIUM` | Wire F3 Tab 3 Master/Prentice (`S2C 0x7f` lineage sync, `C2S 0x57 sub=0x0e` request, `flags & 4` gating) | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-51B](Task-22-51B.md) |
