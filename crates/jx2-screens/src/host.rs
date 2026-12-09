@@ -144,8 +144,9 @@ pub use shop::{
     LEGACY_SHOP_SELL_MODAL_HASH,
 };
 pub use skill_screen::{
-    bind_legacy_skill_bar_widgets, draw_legacy_skill_bar_overlay, prepare_legacy_skill_bar_layout,
-    LEGACY_F5_FRAME_HASH, LEGACY_QUICKBAR_HASH, LEGACY_SKILL_BAR_HASH,
+    bind_legacy_skill_bar_widgets, compose_legacy_f5_layout, draw_legacy_skill_bar_overlay,
+    prepare_legacy_skill_bar_layout, LEGACY_F5_FRAME_HASH, LEGACY_QUICKBAR_HASH,
+    LEGACY_SKILL_BAR_HASH,
 };
 pub use stall::{
     LEGACY_STALL_BUY_CONFIRM_HASH, LEGACY_STALL_BUY_PANEL_HASH, LEGACY_STALL_MANAGE_PANEL_HASH,

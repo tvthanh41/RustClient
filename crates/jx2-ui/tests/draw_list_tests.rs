@@ -372,3 +372,23 @@ fn items_keep_interleaved_order_of_sprites_and_text() {
     assert!(matches!(list.items[0], DrawItem::Quad(_)));
     assert!(matches!(list.items[2], DrawItem::Quad(_)));
 }
+
+#[test]
+fn labeled_button_label_is_ellipsized_and_scissored_to_the_button() {
+    let btn = "._WndType=WndLabeledBtn\n._Parent=Main\nTop=30\nWidth=57\nHeight=20\nFont=12\n";
+    let tree = tree_from(&format!(
+        "[Main]\nWidth=300\nHeight=100\n[Tab]\n{btn}Left=170\n$Label=Phó Mật tịch\n[Fit]\n{btn}Left=5\n$Label=Mật tịch\n"
+    ));
+    let list = build_draw_list(&tree);
+    let text_of = |n: &str| {
+        let id = tree.find(n).unwrap();
+        list.texts().find(|t| t.widget == id).cloned().unwrap()
+    };
+    let (tab, abs) = (
+        text_of("Tab"),
+        tree.widget(tree.find("Tab").unwrap()).unwrap().absolute,
+    );
+    assert_eq!(tab.text.as_ref(), "Phó Mật..");
+    assert_eq!((tab.scissor.x, tab.scissor.width), (abs.x, abs.width));
+    assert_eq!(text_of("Fit").text.as_ref(), "Mật tịch");
+}

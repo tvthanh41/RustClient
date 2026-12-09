@@ -23,9 +23,11 @@
 
 use std::sync::Arc;
 
+use jx2_text::ELLIPSIS_TEXT;
 use jx2_vfs::hash_bytes;
 
 use crate::geometry::RectI;
+use crate::layout::WndClass;
 use crate::tree::{UiTree, WidgetFlags, WidgetId};
 use crate::widgets::button::button_spec;
 use crate::widgets::edit::EditOverlay;
@@ -623,6 +625,25 @@ fn visit(tree: &UiTree, id: WidgetId, list: &mut DrawList, depth: usize, elapsed
     }
 }
 
+// Kingsoft half-width cells with `..` suffix of `TGetLimitLenEncodedString`; see docs/evidence/f5-route-sync-and-chat-sysmsg.md §2.
+fn fit_label_text(text: Arc<str>, limit: usize) -> Arc<str> {
+    let units = |c: char| if u32::from(c) < 0x2E80 { 1 } else { 2 };
+    if text.contains('<') || text.chars().map(units).sum::<usize>() <= limit {
+        return text;
+    }
+    let budget = limit.saturating_sub(ELLIPSIS_TEXT.len());
+    let (mut used, mut fitted) = (0, String::new());
+    for c in text.chars() {
+        used += units(c);
+        if used > budget {
+            break;
+        }
+        fitted.push(c);
+    }
+    fitted.push_str(ELLIPSIS_TEXT);
+    fitted.into()
+}
+
 fn emit_widget(
     tree: &UiTree,
     id: WidgetId,
@@ -692,9 +713,28 @@ fn emit_widget(
                     None => (widget.absolute, label.v_align),
                 };
                 if !rect.is_empty() {
+                    let (text, label_scissor) = if matches!(
+                        widget.class,
+                        WndClass::WndLabeledBtn | WndClass::WndLabeledButton
+                    ) {
+                        let cell = usize::from(label.font / 2).max(1);
+                        let limit = usize::try_from(widget.absolute.width).unwrap_or(0) / cell;
+                        let bounds = RectI::new(
+                            widget.absolute.x,
+                            scissor.y,
+                            widget.absolute.width,
+                            scissor.height,
+                        );
+                        (
+                            fit_label_text(label.text, limit),
+                            bounds.intersect(&scissor),
+                        )
+                    } else {
+                        (label.text, scissor)
+                    };
                     items.push(DrawItem::Text(UiTextCmd {
                         widget: id,
-                        text: label.text,
+                        text,
                         font: label.font,
                         color: label.color,
                         border: label.border,
@@ -703,7 +743,7 @@ fn emit_widget(
                         v_align,
                         multiline: false,
                         row_space: 0,
-                        scissor,
+                        scissor: label_scissor,
                     }));
                     stats.texts += 1;
                 }

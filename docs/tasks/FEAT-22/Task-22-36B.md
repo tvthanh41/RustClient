@@ -1,6 +1,6 @@
 # TASK-22-36B: Fit F5 tab labels inside their buttons and fill the route header and no-route text
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, Live Playtest Remediation — user issue #4, F5 layout)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -114,11 +114,12 @@ Run: `cargo test -p jx2-screens --test f5_route_layout_tests` — Expect: 1 pass
 - `WorldEntity.route` / route sync (TASK-22-36A); `sync_legacy_f5_route_layout` body; `renderer.rs` / `jx2-text`; non-`WndLabeledBtn`/`Button` classes; F3 header (TASK-22-26-01).
 
 ## Done when
-- [ ] `Phó Mật tịch` on a `Width=57`, `Font=12` `WndLabeledBtn` draws `Phó Mật..` clipped to button rect; `Mật tịch` unchanged.
-- [ ] Composed F5 `[WndSubTitle]`/`[WndLabel]` `$Text` match active pad `[Main]` (empty if absent); no-route `[TxtSubTitle]`/`[Info]` are `WndText`.
-- [ ] Tests `labeled_button_label_is_ellipsized_and_scissored_to_the_button` and `pad_header_text_replaces_placeholder_and_no_route_text_is_typed` pass (callers: `ScreenHost::draw_list -> build_draw_list -> emit_widget`; `sync_legacy_f5_route_layout -> compose_legacy_f5_layout`).
-- [ ] Scoped tests pass: `cargo test -p jx2-ui --lib --test draw_list_tests --test item_screen_geometry_tests`; `cargo test -p jx2-screens --test f5_route_layout_tests --test skill_screen_tests --test f3_character_sheet_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-ui --lib --test draw_list_tests -- -D warnings`; `cargo clippy -p jx2-screens --lib --test f5_route_layout_tests -- -D warnings`; `cargo fmt -p jx2-ui -p jx2-screens -- --check`.
-- [ ] Sweep: `git grep -n "Võ Đang Bút" -- crates/jx2-screens/src crates/jx2-ui/src` returns 0 hits; no write-only fields (`$Text` read by `text_spec`).
+- [x] `Phó Mật tịch` on a `Width=57`, `Font=12` `WndLabeledBtn` draws `Phó Mật..` clipped to button rect; `Mật tịch` unchanged.
+- [x] Composed F5 `[WndSubTitle]`/`[WndLabel]` `$Text` match active pad `[Main]` (empty if absent); no-route `[TxtSubTitle]`/`[Info]` are `WndText`.
+- [x] Tests `labeled_button_label_is_ellipsized_and_scissored_to_the_button` and `pad_header_text_replaces_placeholder_and_no_route_text_is_typed` pass (callers: `ScreenHost::draw_list -> build_draw_list -> emit_widget`; `sync_legacy_f5_route_layout -> compose_legacy_f5_layout`).
+- [x] Scoped tests pass: `cargo test -p jx2-ui --lib --test draw_list_tests --test item_screen_geometry_tests`; `cargo test -p jx2-screens --test f5_route_layout_tests --test skill_screen_tests --test f3_character_sheet_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-ui --lib --test draw_list_tests -- -D warnings`; `cargo clippy -p jx2-screens --lib --test f5_route_layout_tests -- -D warnings`; `cargo fmt -p jx2-ui -p jx2-screens -- --check`.
+- [x] Sweep: `git grep -n "Võ Đang Bút" -- crates/jx2-screens/src crates/jx2-ui/src` returns 0 hits; no write-only fields (`$Text` read by `text_spec`).
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-09: Added `fit_label_text` & button scissoring in `draw_list.rs`, exported `compose_legacy_f5_layout` with `TxtSubTitle`/`Info` `WndText` typing and `apply_pad_header_text`, and added `draw_list_tests` & `f5_route_layout_tests.rs`; `review-12-1` approved.

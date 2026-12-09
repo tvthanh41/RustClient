@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 85 | 77 | 0 | 8 |
+| 85 | 78 | 0 | 7 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -85,7 +85,7 @@
 | [TASK-22-34C](Task-22-34C.md) | `CRITICAL` | Wire QuickBar `1..=8` activation and Sit/Mount (`C2S 0x24`) hotkeys | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-34B](Task-22-34B.md) |
 | [TASK-22-35A](Task-22-35A.md) | `HIGH` | Decode `S2C 0x60` `SyncFrame`, handle `S2C 0x28` type 8, and retire misnamed S2C placeholders | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-34C](Task-22-34C.md) |
 | [TASK-22-36A](Task-22-36A.md) | `CRITICAL` | Separate `WorldEntity::route` (`KNpc+0xaa`) from `camp` so F5 loads the real route skill tree | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-34A](Task-22-34A.md) |
-| [TASK-22-36B](Task-22-36B.md) | `HIGH` | Clip/fit `WndLabeledBtn` labels and bind F5 route header and no-route text | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-36A](Task-22-36A.md) |
+| [TASK-22-36B](Task-22-36B.md) | `HIGH` | Clip/fit `WndLabeledBtn` labels and bind F5 route header and no-route text | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-36A](Task-22-36A.md) |
 | [TASK-22-37A](Task-22-37A.md) | `CRITICAL` | Add `S2C 0x5d`/`0x66`/`0x64` system-message codecs and retire `NpcHurtSync`/`NpcAttackSync` placeholders | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-35A](Task-22-35A.md) |
 | [TASK-22-37B](Task-22-37B.md) | `CRITICAL` | Route `S2C 0x5d`/`0x66`/`0x51`/`0x98`/`0x64` and `0x3d` `0xffffffff` broadcasts into the system chat | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-37A](Task-22-37A.md) |
 | [TASK-22-38](Task-22-38.md) | `CRITICAL` | Admit scripted and equippable items for right-click use (`C2S 0x26/0x02`) via item-table script column 23 | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-37B](Task-22-37B.md) |

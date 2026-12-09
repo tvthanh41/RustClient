@@ -88,7 +88,7 @@ fn reparent_unlinked_in_doc(doc: &mut LayoutDoc, target: usize) {
 }
 
 /// Composes the legacy F5 frame (`0xc6f24499`) with the active route skill tree and jump skill (`0xedd10ced`).
-pub(crate) fn compose_legacy_f5_layout(
+pub fn compose_legacy_f5_layout(
     frame: &LayoutDoc,
     pad: &LayoutDoc,
     jump: Option<&LayoutDoc>,
@@ -110,6 +110,14 @@ pub(crate) fn compose_legacy_f5_layout(
 
     for (i, sec) in pad.sections.iter().enumerate() {
         let mut cloned = sec.clone();
+        if ["TxtSubTitle", "Info"]
+            .iter()
+            .any(|n| cloned.name.eq_ignore_ascii_case(n))
+            && !cloned.type_declared
+        {
+            cloned.class = WndClass::WndText;
+            cloned.type_declared = true;
+        }
         if Some(i) == pad_main_local {
             cloned.parent_index = Some(frame_head);
             cloned.implicit_parent = false;
@@ -154,8 +162,27 @@ pub(crate) fn compose_legacy_f5_layout(
         }
     }
 
+    apply_pad_header_text(&mut doc, pad, pad_main_local);
     doc.root = Some(frame_head);
     doc
+}
+
+// Header text comes from active pad `[Main]` `$WndSubTitle`/`$WndLabel`; see docs/evidence/f5-route-sync-and-chat-sysmsg.md §2.
+fn apply_pad_header_text(doc: &mut LayoutDoc, pad: &LayoutDoc, pad_main: Option<usize>) {
+    for name in ["WndSubTitle", "WndLabel"] {
+        let Some(idx) = find_section_ci(doc, name) else {
+            continue;
+        };
+        let value = pad_main
+            .and_then(|m| pad.sections[m].explicit.get(&format!("${name}")))
+            .cloned()
+            .unwrap_or_else(|| RawValue::text(""));
+        let section = &mut doc.sections[idx];
+        if let Some(resolved) = section.resolved.as_mut() {
+            resolved.insert("$Text", value.clone());
+        }
+        section.explicit.insert("$Text", value);
+    }
 }
 
 /// Normalizes a legacy QuickBar (`0xf6ac8088`) layout document.
