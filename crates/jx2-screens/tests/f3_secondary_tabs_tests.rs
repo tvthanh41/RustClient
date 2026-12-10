@@ -199,7 +199,7 @@ fn f3_defaults_to_tab_0_with_all_four_secondary_tabs_composed_without_main_colli
         "AttributePad must be visible by default"
     );
 
-    for i in 0..=3 {
+    for i in 0..=2 {
         let name = format!("BtnInfoPad_{i}");
         let id = f3
             .tree
@@ -220,15 +220,20 @@ fn f3_defaults_to_tab_0_with_all_four_secondary_tabs_composed_without_main_colli
             "{name} CHECKED mismatch on default Tab 0"
         );
     }
-    let btn4_id = f3.tree.find("BtnInfoPad_4").expect("missing BtnInfoPad_4");
-    assert!(
-        f3.tree
-            .widget(btn4_id)
-            .unwrap()
-            .flags
-            .contains(WidgetFlags::HIDDEN),
-        "BtnInfoPad_4 must be gated hidden by default when unmarried"
-    );
+    for gated in ["BtnInfoPad_3", "BtnInfoPad_4"] {
+        let gated_id = f3
+            .tree
+            .find(gated)
+            .unwrap_or_else(|| panic!("missing {gated}"));
+        assert!(
+            f3.tree
+                .widget(gated_id)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "{gated} must be gated hidden by default when unsynced/unmarried"
+        );
+    }
 
     for tab in 1..=4 {
         let page_name = format!("TabPage_{tab}");
@@ -282,6 +287,32 @@ fn clicking_btn_info_pad_switches_tabs_and_restores_tab_0() {
     );
 
     for target_tab in 1..=3u8 {
+        if target_tab == 3 {
+            // Feed S2C 0x7f sub=0x15 with flags = 4 to enable BtnInfoPad_3 (0x00706afc).
+            let root = jx2_protocol::MasterPrenticeNode::new(
+                jx2_protocol::MasterPrenticeNode::FLAG_ENABLED,
+                true,
+            );
+            let mp_pkt = ServerPacket::MasterPrenticeSync(Box::new(
+                jx2_protocol::S2cMasterPrenticeSync::FullTree {
+                    words: String::new(),
+                    root_name: String::new(),
+                    root: Box::new(root),
+                },
+            ));
+            let mut dispatcher = ProtocolDispatcher::new();
+            let bytes = dispatcher.encode_s2c(&mp_pkt).expect("encode 0x7f");
+            assert!(host.world_session_mut().unwrap().feed_network_frame(&bytes));
+            now_ms += 10;
+            host.handle_input(
+                &InputEvent::MouseMove {
+                    physical: (0.0, 0.0),
+                    logical: (0.0, 0.0),
+                },
+                now_ms,
+                &metrics,
+            );
+        }
         click_f3_widget(&mut host, &format!("BtnInfoPad_{target_tab}"), &mut now_ms);
 
         let f3 = host
@@ -540,7 +571,7 @@ fn f3_tab_overlap_wndtitle_and_tab1_live_player_base_info() {
         &metrics,
     );
 
-    // 1. Default unmarried gating hides BtnInfoPad_4, disambiguates labels/$Tip, and updates WndTitle.
+    // 1. Default unsynced/unmarried gating hides BtnInfoPad_3/4, disambiguates labels/$Tip, and updates WndTitle.
     let head_abs = {
         let f3 = host
             .shell()
@@ -556,6 +587,7 @@ fn f3_tab_overlap_wndtitle_and_tab1_live_player_base_info() {
             .tree
             .widget(f3.tree.find("BtnInfoPad_4").unwrap())
             .unwrap();
+        assert!(btn3.flags.contains(WidgetFlags::HIDDEN));
         assert!(btn4.flags.contains(WidgetFlags::HIDDEN));
         assert_eq!(btn3.props.get_text("$Label").as_deref(), Some("Sư đồ"));
         assert_eq!(btn4.props.get_text("$Label").as_deref(), Some("Kết hôn"));
@@ -574,11 +606,12 @@ fn f3_tab_overlap_wndtitle_and_tab1_live_player_base_info() {
     };
     let draw_tab0 = host.draw_list(now_ms, &metrics);
     assert!(
-        draw_tab0.texts().any(|t| t.text.as_ref() == "Nhân vật"),
+        tab0_draw_check(&draw_tab0),
         "Tab 0 WndTitle must render 'Nhân vật'"
     );
 
-    // 2. Enable marriage and click BtnInfoPad_4 right-edge overlap (MainHead + (380, 40)).
+    // 2. Enable Master/Prentice + marriage and click BtnInfoPad_4 right-edge overlap (MainHead + (380, 40)).
+    host.set_f3_master_prentice_enabled(true);
     host.set_f3_marriage_enabled(true);
     let overlap_x = (head_abs.x + 380) as f32;
     let overlap_y = (head_abs.y + 40) as f32;
@@ -980,7 +1013,32 @@ fn f3_tabs_0_to_4_sanitized_with_real_pak_and_synced_player() {
         );
     }
 
-    // Tab 3: clean defaults, overlapping buttons hidden, corrupted BtnHelp script stripped.
+    // Tab 3: feed S2C 0x7f sub=0x15 with flags = 4 to enable BtnInfoPad_3, then verify clean defaults.
+    let mp_root =
+        jx2_protocol::MasterPrenticeNode::new(jx2_protocol::MasterPrenticeNode::FLAG_ENABLED, true);
+    let mp_bytes = dispatcher
+        .encode_s2c(&ServerPacket::MasterPrenticeSync(Box::new(
+            jx2_protocol::S2cMasterPrenticeSync::FullTree {
+                words: String::new(),
+                root_name: String::new(),
+                root: Box::new(mp_root),
+            },
+        )))
+        .expect("encode 0x7f")
+        .to_vec();
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&mp_bytes));
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (0.0, 0.0),
+            logical: (0.0, 0.0),
+        },
+        now_ms,
+        &metrics,
+    );
     click_f3_widget(&mut host, "BtnInfoPad_3", &mut now_ms);
     let draw_tab3 = host.draw_list(now_ms, &metrics);
     assert_no_dummy_or_fmt(3, &draw_tab3);
@@ -2043,5 +2101,572 @@ fn f3_tab2_pet_and_tab4_marriage_live_sync_and_btn_infopad_4_gating() {
             .flags
             .contains(WidgetFlags::HIDDEN),
         "TabPage_4 must auto-leave to Tab 0 after relations.clear()"
+    );
+}
+
+fn tab0_draw_check(draw: &jx2_ui::render::DrawList) -> bool {
+    draw.texts().any(|t| t.text.as_ref() == "Nhân vật")
+}
+
+#[test]
+fn f3_tab3_master_prentice_sync_gating_and_readonly_render() {
+    use jx2_protocol::{
+        C2sMasterPrentice, ClientPacket, MasterPrenticeChild, MasterPrenticeNode,
+        MasterPrenticePendingEntry, S2cMasterPrenticeSync,
+    };
+
+    let mut host = legacy_f3_tabs_host();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100;
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    // Sync local player so GameSession can identify local node in lineage tree.
+    let normal_sync = ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+        player_id: 4001,
+        sex: 1,
+        figure: 1,
+        level: 85,
+        camp: 11,
+        raw_0b: 0,
+        aux_0c: 0,
+        exp_low: 0,
+        exp_high: 0,
+        stat_15: 20,
+        stat_17: 20,
+        stat_19: 20,
+        stat_1b: 20,
+        stat_1d: 20,
+        field_1f: 0,
+        life: 3000,
+        field_27: 3000,
+        mana: 1000,
+        field_2f: 1000,
+        attr_11_raw: 0,
+        field_33: 0,
+        map_x: 0,
+        map_y: 0,
+        state_flags: 0x0001,
+        bag_silver: 0,
+        storage_silver: 0,
+        tong_name: String::new(),
+        tong_title: String::new(),
+        tong_field: 0,
+        tong_flag: 0,
+        stall_name: String::new(),
+        name: "TieuDoDe".to_string(),
+        secondary_name: String::new(),
+        feature_flags: 0,
+        player_word_ee: 0,
+        anti_addiction: AntiAddictionState::default(),
+        stat_f9: 0,
+        stat_fd: 0,
+        stat_101: 0,
+        stat_105: 0,
+        stat_109: 0,
+        tong_name_id: 0,
+    }));
+    let bytes = dispatcher
+        .encode_s2c(&normal_sync)
+        .expect("encode")
+        .to_vec();
+    assert!(host.world_session_mut().unwrap().feed_network_frame(&bytes));
+    let _ = host.world_session_mut().unwrap().drain_outbound_packets();
+
+    // 1. Opening F3 while unsynced emits C2S 0x57 sub=0x0e (6 B) once and hides BtnInfoPad_3.
+    let res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::F3,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(res.opened, Some(LEGACY_F3_FRAME_HASH));
+    let outbound = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert_eq!(
+        outbound,
+        vec![ClientPacket::MasterPrentice(C2sMasterPrentice::query_tree())],
+        "opening unsynced F3 must emit C2S 0x57 sub=0x0e once"
+    );
+    {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        assert!(
+            f3.tree
+                .widget(f3.tree.find("BtnInfoPad_3").unwrap())
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "BtnInfoPad_3 must be hidden while unsynced"
+        );
+    }
+
+    // Reopening F3 while still unsynced must not spam C2S 0x57 sub=0x0e.
+    click_f3_widget(&mut host, "BtnClose", &mut now_ms);
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::F3,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(
+        host.world_session_mut()
+            .unwrap()
+            .drain_outbound_packets()
+            .is_empty(),
+        "reopening F3 must not re-emit C2S 0x57 sub=0x0e"
+    );
+
+    // 2. Receive S2C 0x7f sub=0x15 with flags=4 + sub=0x16 pending list -> enables BtnInfoPad_3 & renders Tab 3.
+    let mut root = MasterPrenticeNode::new(MasterPrenticeNode::FLAG_ENABLED, true);
+    root.set_role_name("DaiSuPhu");
+    root.raw_head[0x28..0x2a].copy_from_slice(&99u16.to_le_bytes());
+
+    let mut local_node = MasterPrenticeNode::new(MasterPrenticeNode::FLAG_ENABLED, true);
+    local_node.set_role_name("TieuDoDe");
+    local_node.raw_head[0x28..0x2a].copy_from_slice(&85u16.to_le_bytes());
+    local_node.raw_head[0x0c..0x0e].copy_from_slice(&240i16.to_le_bytes());
+    local_node.raw_head[0x16..0x1a].copy_from_slice(&500i32.to_le_bytes());
+    local_node.raw_head[0x08..0x0a].copy_from_slice(&17i16.to_le_bytes());
+    local_node.raw_head[0x0e..0x10].copy_from_slice(&6i16.to_le_bytes());
+
+    root.children.push(MasterPrenticeChild {
+        name: "TieuDoDe".to_string(),
+        node: local_node,
+    });
+
+    for pkt in [
+        ServerPacket::MasterPrenticeSync(Box::new(S2cMasterPrenticeSync::FullTree {
+            words: "Nhat tu vi su".to_string(),
+            root_name: "DaiSuPhu".to_string(),
+            root: Box::new(root),
+        })),
+        ServerPacket::MasterPrenticeSync(Box::new(S2cMasterPrenticeSync::PendingList {
+            entries: vec![MasterPrenticePendingEntry {
+                name: "TanThu".to_string(),
+                rel_time: 60,
+                value: 30,
+            }],
+        })),
+    ] {
+        let bytes = dispatcher.encode_s2c(&pkt).expect("encode 0x7f").to_vec();
+        assert!(host.world_session_mut().unwrap().feed_network_frame(&bytes));
+    }
+
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (0.0, 0.0),
+            logical: (0.0, 0.0),
+        },
+        now_ms,
+        &metrics,
+    );
+    {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        assert!(
+            !f3.tree
+                .widget(f3.tree.find("BtnInfoPad_3").unwrap())
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "BtnInfoPad_3 must become visible when S2C 0x7f sets flags & 4"
+        );
+    }
+
+    click_f3_widget(&mut host, "BtnInfoPad_3", &mut now_ms);
+    let draw_tab3 = host.draw_list(now_ms, &metrics);
+    let tab3_texts: Vec<&str> = draw_tab3.texts().map(|t| t.text.as_ref()).collect();
+    for expected in [
+        "Nhat tu vi su",
+        "DaiSuPhu",
+        "TieuDoDe",
+        "TanThu",
+        "Sư phụ",
+        "Đồ đệ",
+        "240",
+        "500",
+        "Nhiệm vụ #17",
+    ] {
+        assert!(
+            tab3_texts.contains(&expected),
+            "Tab 3 must render '{expected}', got {tab3_texts:?}"
+        );
+    }
+
+    // 3. Incremental sub 0x17 0x08 updates EditMasterWords live;
+    //    0x09 is a no-op, 0x03 marks offline, 0x01 updates stats without changing online.
+    let update_words = dispatcher
+        .encode_s2c(&ServerPacket::MasterPrenticeSync(Box::new(
+            S2cMasterPrenticeSync::IncrementalUpdate {
+                update_kind: 0x08,
+                payload: b"Tam tam tuong an\0".to_vec(),
+            },
+        )))
+        .expect("encode 0x17 0x08")
+        .to_vec();
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&update_words));
+    let draw_updated = host.draw_list(now_ms, &metrics);
+    assert!(
+        draw_updated
+            .texts()
+            .any(|t| t.text.as_ref() == "Tam tam tuong an"),
+        "Tab 3 must render updated words after S2C 0x7f sub=0x17 0x08"
+    );
+
+    let noop_09 = dispatcher
+        .encode_s2c(&ServerPacket::MasterPrenticeSync(Box::new(
+            S2cMasterPrenticeSync::IncrementalUpdate {
+                update_kind: 0x09,
+                payload: b"DaiSuPhu\0".to_vec(),
+            },
+        )))
+        .expect("encode 0x17 0x09")
+        .to_vec();
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&noop_09));
+    assert!(
+        host.world_session_mut()
+            .unwrap()
+            .master_prentice_view()
+            .unwrap()
+            .members[0]
+            .online,
+        "sub 0x17 0x09 must be a no-op"
+    );
+
+    let offline_03 = dispatcher
+        .encode_s2c(&ServerPacket::MasterPrenticeSync(Box::new(
+            S2cMasterPrenticeSync::IncrementalUpdate {
+                update_kind: 0x03,
+                payload: b"DaiSuPhu\0".to_vec(),
+            },
+        )))
+        .expect("encode 0x17 0x03")
+        .to_vec();
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&offline_03));
+    assert!(
+        !host
+            .world_session_mut()
+            .unwrap()
+            .master_prentice_view()
+            .unwrap()
+            .members[0]
+            .online,
+        "sub 0x17 0x03 must mark target offline"
+    );
+
+    let mut stats_01_payload = vec![0u8; 0x48];
+    stats_01_payload[..8].copy_from_slice(b"DaiSuPhu");
+    stats_01_payload[0x20..0x29].copy_from_slice(b"DaiSuPhu2");
+    stats_01_payload[0x40..0x42].copy_from_slice(&102u16.to_le_bytes());
+    let stats_01 = dispatcher
+        .encode_s2c(&ServerPacket::MasterPrenticeSync(Box::new(
+            S2cMasterPrenticeSync::IncrementalUpdate {
+                update_kind: 0x01,
+                payload: stats_01_payload,
+            },
+        )))
+        .expect("encode 0x17 0x01")
+        .to_vec();
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&stats_01));
+    let draw_stats_01 = host.draw_list(now_ms, &metrics);
+    let stats_01_texts: Vec<&str> = draw_stats_01.texts().map(|t| t.text.as_ref()).collect();
+    assert!(
+        stats_01_texts.contains(&"DaiSuPhu2") && stats_01_texts.contains(&"Lv.102"),
+        "sub 0x17 0x01 must update role_name and level without marking online, got {stats_01_texts:?}"
+    );
+    assert!(
+        !host
+            .world_session_mut()
+            .unwrap()
+            .master_prentice_view()
+            .unwrap()
+            .members[0]
+            .online,
+        "sub 0x17 0x01 must keep offline state untouched"
+    );
+
+    // 4. Incremental sub 0x17 0x0b graduates/removes local prentice -> clears tree, hides BtnInfoPad_3, exits Tab 3.
+    let mut grad_local = vec![0u8; 0x40];
+    grad_local[..8].copy_from_slice(b"DaiSuPhu");
+    grad_local[0x20..0x28].copy_from_slice(b"TieuDoDe");
+    let grad_pkt = dispatcher
+        .encode_s2c(&ServerPacket::MasterPrenticeSync(Box::new(
+            S2cMasterPrenticeSync::IncrementalUpdate {
+                update_kind: 0x0b,
+                payload: grad_local,
+            },
+        )))
+        .expect("encode 0x17 0x0b")
+        .to_vec();
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&grad_pkt));
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (0.0, 0.0),
+            logical: (0.0, 0.0),
+        },
+        now_ms,
+        &metrics,
+    );
+    {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        assert!(
+            f3.tree
+                .widget(f3.tree.find("BtnInfoPad_3").unwrap())
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "BtnInfoPad_3 must hide after S2C 0x7f sub=0x17 0x0b removes local player"
+        );
+        assert!(
+            f3.tree
+                .widget(f3.tree.find("TabPage_3").unwrap())
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "TabPage_3 must auto-leave to Tab 0 after 0x0b clears tree"
+        );
+    }
+
+    // 5. Re-sync tree, enter Tab 3, then test disconnect reset & character-switch reset.
+    let mut root2 = MasterPrenticeNode::new(MasterPrenticeNode::FLAG_ENABLED, true);
+    root2.set_role_name("DaiSuPhu");
+    let resync_tree = dispatcher
+        .encode_s2c(&ServerPacket::MasterPrenticeSync(Box::new(
+            S2cMasterPrenticeSync::FullTree {
+                words: "Ton su trong dao".to_string(),
+                root_name: "DaiSuPhu".to_string(),
+                root: Box::new(root2),
+            },
+        )))
+        .expect("encode resync")
+        .to_vec();
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&resync_tree));
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (0.0, 0.0),
+            logical: (0.0, 0.0),
+        },
+        now_ms,
+        &metrics,
+    );
+    click_f3_widget(&mut host, "BtnInfoPad_3", &mut now_ms);
+
+    // Disconnect clears Master/Prentice state, hides BtnInfoPad_3, auto-leaves Tab 3, and resets sync_requested.
+    host.disconnect_active_sessions();
+    {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        assert!(
+            f3.tree
+                .widget(f3.tree.find("BtnInfoPad_3").unwrap())
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "BtnInfoPad_3 must hide after disconnect"
+        );
+        assert!(
+            f3.tree
+                .widget(f3.tree.find("TabPage_3").unwrap())
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "TabPage_3 must auto-leave to Tab 0 after disconnect"
+        );
+    }
+    let _ = host.world_session_mut().unwrap().drain_outbound_packets();
+    click_f3_widget(&mut host, "BtnClose", &mut now_ms);
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::F3,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(
+        host.world_session_mut().unwrap().drain_outbound_packets(),
+        vec![ClientPacket::MasterPrentice(C2sMasterPrentice::query_tree())],
+        "reopening F3 after disconnect must re-emit C2S 0x57 sub=0x0e"
+    );
+
+    // Re-sync tree, enter Tab 3, then switch character (different player_id): must clear & re-arm sync request.
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&resync_tree));
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (0.0, 0.0),
+            logical: (0.0, 0.0),
+        },
+        now_ms,
+        &metrics,
+    );
+    click_f3_widget(&mut host, "BtnInfoPad_3", &mut now_ms);
+    let mut alt_sync = match normal_sync {
+        ServerPacket::PlayerNormalSync(p) => *p,
+        _ => unreachable!(),
+    };
+    alt_sync.player_id = 4002;
+    let alt_bytes = dispatcher
+        .encode_s2c(&ServerPacket::PlayerNormalSync(Box::new(alt_sync)))
+        .expect("encode alt sync")
+        .to_vec();
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&alt_bytes));
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (0.0, 0.0),
+            logical: (0.0, 0.0),
+        },
+        now_ms,
+        &metrics,
+    );
+    {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        assert!(
+            f3.tree
+                .widget(f3.tree.find("BtnInfoPad_3").unwrap())
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "BtnInfoPad_3 must hide after character switch"
+        );
+        assert!(
+            f3.tree
+                .widget(f3.tree.find("TabPage_3").unwrap())
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "TabPage_3 must auto-leave to Tab 0 after character switch"
+        );
+    }
+    let _ = host.world_session_mut().unwrap().drain_outbound_packets();
+    click_f3_widget(&mut host, "BtnClose", &mut now_ms);
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::F3,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(
+        host.world_session_mut().unwrap().drain_outbound_packets(),
+        vec![ClientPacket::MasterPrentice(C2sMasterPrentice::query_tree())],
+        "reopening F3 after character switch must re-emit C2S 0x57 sub=0x0e"
+    );
+
+    // 6. Re-sync tree and verify sub 0x17 0x0a clears flags & 4 and exits Tab 3.
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&resync_tree));
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (0.0, 0.0),
+            logical: (0.0, 0.0),
+        },
+        now_ms,
+        &metrics,
+    );
+    click_f3_widget(&mut host, "BtnInfoPad_3", &mut now_ms);
+    let disable_mp = dispatcher
+        .encode_s2c(&ServerPacket::MasterPrenticeSync(Box::new(
+            S2cMasterPrenticeSync::IncrementalUpdate {
+                update_kind: 0x0a,
+                payload: b"DaiSuPhu\0".to_vec(),
+            },
+        )))
+        .expect("encode 0x17 0x0a")
+        .to_vec();
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .feed_network_frame(&disable_mp));
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (0.0, 0.0),
+            logical: (0.0, 0.0),
+        },
+        now_ms,
+        &metrics,
+    );
+    let f3 = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+        .unwrap();
+    assert!(
+        f3.tree
+            .widget(f3.tree.find("BtnInfoPad_3").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN),
+        "BtnInfoPad_3 must hide after S2C 0x7f sub=0x17 0x0a clears flags & 4"
+    );
+    assert!(
+        f3.tree
+            .widget(f3.tree.find("TabPage_3").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN),
+        "TabPage_3 must auto-leave to Tab 0 after flags & 4 clears"
     );
 }

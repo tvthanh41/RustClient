@@ -26,8 +26,9 @@ pub use game_session::{
     CombatInputOutcome, GameSession, ItemProtectionError, ItemProtectionOp, ItemProtectionOutcome,
     ItemProtectionRequest, ItemSessionSetupError, LifeSkillEntry, LifeSkillStore,
     LocalCharacterDamage, LocalPlayerBaseInfo, LocalPlayerIdentity, LocalStatAllocationState,
-    MarriageInfoView, PendingSkillUiCommand, PetAssistSkillView, PetEntryView, PetRosterView,
-    TcpFrameSummary, MAX_VISUAL_FRAME_DELTA_MS,
+    MarriageInfoView, MasterPrenticeMemberView, MasterPrenticeState, MasterPrenticeView,
+    PendingSkillUiCommand, PetAssistSkillView, PetEntryView, PetRosterView, TcpFrameSummary,
+    MAX_VISUAL_FRAME_DELTA_MS,
 };
 pub use jx2_protocol::{route_name, ROUTE_NAMES_VI};
 pub use jx2_world::LocalCombatAttributes;

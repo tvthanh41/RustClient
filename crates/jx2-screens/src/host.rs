@@ -405,6 +405,7 @@ struct WorldItems {
     f3_preview: RolePreviewState,
     show_coat: bool,
     last_friend_relation_epoch: u64,
+    last_master_prentice_epoch: u64,
 }
 
 fn is_over_skill_bar_slot(shell: &DawnUiShell, point: PointI) -> bool {
@@ -3030,6 +3031,7 @@ impl ScreenHost {
             f3_preview: RolePreviewState::new(),
             show_coat: true,
             last_friend_relation_epoch: 0,
+            last_master_prentice_epoch: 0,
         });
         Ok(())
     }
@@ -3448,7 +3450,7 @@ impl ScreenHost {
             .screens_mut()
             .iter_mut()
             .find(|s| s.hash == LEGACY_F3_FRAME_HASH);
-        sync_f3_marriage_gating(world, screen);
+        sync_f3_secondary_tab_gating(world, screen);
         let show_coat = world.show_coat;
         let active_tab = world.controller.active_f3_tab();
         let f3_visible_tab0 = if active_tab == 0 {
@@ -4417,8 +4419,7 @@ impl ScreenHost {
                 {
                     bind_legacy_world_screen(screen, self.pak_source.as_ref());
                     if opened_hash == LEGACY_F3_FRAME_HASH {
-                        sync_f3_marriage_gating(world, Some(screen));
-                        world.controller.set_f3_tab(screen, 0);
+                        on_legacy_f3_opened(world, screen);
                     }
                 }
             }
@@ -8259,8 +8260,7 @@ impl ScreenHost {
                                 bind_legacy_world_screen(screen, self.pak_source.as_ref());
                                 if f3_hash == LEGACY_F3_FRAME_HASH {
                                     if let Some(world) = self.world.as_mut() {
-                                        sync_f3_marriage_gating(world, Some(screen));
-                                        world.controller.set_f3_tab(screen, 0);
+                                        on_legacy_f3_opened(world, screen);
                                     }
                                 }
                             }
@@ -9097,8 +9097,7 @@ impl ScreenHost {
                         {
                             bind_legacy_world_screen(screen, self.pak_source.as_ref());
                             if f3_hash == LEGACY_F3_FRAME_HASH {
-                                sync_f3_marriage_gating(world, Some(screen));
-                                world.controller.set_f3_tab(screen, 0);
+                                on_legacy_f3_opened(world, screen);
                             }
                         }
                     }
@@ -9503,8 +9502,7 @@ impl ScreenHost {
                         {
                             bind_legacy_world_screen(screen, self.pak_source.as_ref());
                             if f3_hash == LEGACY_F3_FRAME_HASH {
-                                sync_f3_marriage_gating(world, Some(screen));
-                                world.controller.set_f3_tab(screen, 0);
+                                on_legacy_f3_opened(world, screen);
                             }
                         }
                     }
@@ -11128,6 +11126,20 @@ impl ScreenHost {
         Some((&login.role_preview, vfs, viewport_rect))
     }
 
+    pub fn set_f3_master_prentice_enabled(&mut self, enabled: bool) {
+        let Some(world) = self.world.as_mut() else {
+            return;
+        };
+        let screen = self
+            .shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH);
+        world
+            .controller
+            .set_f3_master_prentice_enabled(screen, enabled);
+    }
+
     pub fn set_f3_marriage_enabled(&mut self, enabled: bool) {
         let Some(world) = self.world.as_mut() else {
             return;
@@ -12486,21 +12498,44 @@ fn trim_ascii_bytes(mut bytes: &[u8]) -> &[u8] {
     bytes
 }
 
-fn sync_f3_marriage_gating(world: &mut WorldItems, screen: Option<&mut OpenScreen>) {
-    let epoch = world.session.friend_relation_epoch();
-    if world.session.has_friend_relation_sync() || world.last_friend_relation_epoch != epoch {
-        let enabled = world.session.marriage_info().is_some();
-        world.controller.set_f3_marriage_enabled(screen, enabled);
-        world.last_friend_relation_epoch = epoch;
+fn on_legacy_f3_opened(world: &mut WorldItems, screen: &mut OpenScreen) {
+    sync_f3_secondary_tab_gating(world, Some(screen));
+    if !world.session.is_master_prentice_enabled() {
+        world.session.request_master_prentice_sync();
+    }
+    world.controller.set_f3_tab(screen, 0);
+}
+
+fn sync_f3_secondary_tab_gating(world: &mut WorldItems, mut screen: Option<&mut OpenScreen>) {
+    let mp_epoch = world.session.master_prentice_epoch();
+    if world.session.has_master_prentice_sync() || world.last_master_prentice_epoch != mp_epoch {
+        let mp_enabled = world.session.is_master_prentice_enabled();
+        world
+            .controller
+            .set_f3_master_prentice_enabled(screen.as_deref_mut(), mp_enabled);
+        world.last_master_prentice_epoch = mp_epoch;
+    }
+    let rel_epoch = world.session.friend_relation_epoch();
+    if world.session.has_friend_relation_sync() || world.last_friend_relation_epoch != rel_epoch {
+        let marriage_enabled = world.session.marriage_info().is_some();
+        world
+            .controller
+            .set_f3_marriage_enabled(screen, marriage_enabled);
+        world.last_friend_relation_epoch = rel_epoch;
     }
 }
 
-fn reset_world_on_disconnect(world: &mut WorldItems, f3_screen: Option<&mut OpenScreen>) {
+fn reset_world_on_disconnect(world: &mut WorldItems, mut f3_screen: Option<&mut OpenScreen>) {
     world.guild_ui.initial_sync_sent = false;
     world.last_ping_sent_ms = None;
     world.session.reset_movement_state();
     world.session.clear_friend_relations();
+    world.session.clear_master_prentice();
     world.last_friend_relation_epoch = world.session.friend_relation_epoch();
+    world.last_master_prentice_epoch = world.session.master_prentice_epoch();
+    world
+        .controller
+        .set_f3_master_prentice_enabled(f3_screen.as_deref_mut(), false);
     world.controller.set_f3_marriage_enabled(f3_screen, false);
 }
 

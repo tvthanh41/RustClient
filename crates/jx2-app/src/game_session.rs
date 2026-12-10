@@ -29,15 +29,16 @@ use jx2_nav::{
 use jx2_protocol::{
     encode_item_lock_password_slot, route_to_faction, C2sBoxOperation, C2sCatchLifeSkill,
     C2sCommonInputNumber, C2sCommonInputString, C2sExchangeMoney, C2sExtendChat, C2sItemLockOp,
-    C2sNewTongHandler, C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sNpcCommandSync,
-    C2sNpcImmedCommandSync, C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem,
-    C2sRandomTaskCallBack, C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sStallBuy,
-    C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTeamCmd,
-    C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem,
-    C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem, ClientPacket, ItemGridCoord,
-    NpcCommandKind, PlayerShowChatDialogView, S2cChatChannel, S2cFriendRelationSync,
-    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync,
-    S2cLifeSkillSync, S2cNewTongHandler, S2cOpenUiSync, S2cPlayerShowChat, S2cQuickBarSync,
+    C2sMasterPrentice, C2sNewTongHandler, C2sNotify, C2sNotifyBig, C2sNotifyEnvelope,
+    C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sPlayerAddProperty, C2sPlayerBuyCmd,
+    C2sPlayerMoveItem, C2sRandomTaskCallBack, C2sRepairItem, C2sSellItem, C2sSeparateItem,
+    C2sStallBuy, C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall,
+    C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync,
+    C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem, ClientPacket,
+    ItemGridCoord, MasterPrenticeNode, MasterPrenticePendingEntry, NpcCommandKind,
+    PlayerShowChatDialogView, S2cChatChannel, S2cFriendRelationSync, S2cItemCountSync,
+    S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync, S2cLifeSkillSync,
+    S2cMasterPrenticeSync, S2cNewTongHandler, S2cOpenUiSync, S2cPlayerShowChat, S2cQuickBarSync,
     S2cTaskProgressPacked, S2cTaskProgressText, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
@@ -547,6 +548,9 @@ pub struct GameSession {
     string_resources: StringResourceTable,
     news_marquee: NewsMarqueeState,
     relations: FriendRelationStore,
+    master_prentice: Option<MasterPrenticeState>,
+    master_prentice_sync_requested: bool,
+    master_prentice_epoch: u64,
     pet_templates: PetTemplateTable,
     party: jx2_social::PartySocialState,
     guild: jx2_social::GuildStore,
@@ -623,6 +627,9 @@ impl GameSession {
             string_resources: StringResourceTable::default(),
             news_marquee: NewsMarqueeState::default(),
             relations: FriendRelationStore::default(),
+            master_prentice: None,
+            master_prentice_sync_requested: false,
+            master_prentice_epoch: 0,
             pet_templates: PetTemplateTable::default(),
             party: jx2_social::PartySocialState::default(),
             guild: jx2_social::GuildStore::default(),
@@ -3157,6 +3164,58 @@ impl GameSession {
         self.relations.clear();
     }
 
+    /// Returns whether `S2C 0x7f` Master/Prentice lineage is active (`flags & 4 != 0`, `0x004174bf`).
+    #[must_use]
+    pub fn is_master_prentice_enabled(&self) -> bool {
+        self.master_prentice
+            .as_ref()
+            .is_some_and(MasterPrenticeState::is_enabled)
+    }
+
+    /// Returns whether any `S2C 0x7f` Master/Prentice packet has been applied.
+    #[must_use]
+    pub fn has_master_prentice_sync(&self) -> bool {
+        self.master_prentice.is_some()
+    }
+
+    /// Monotonic counter incremented whenever `S2C 0x7f` Master/Prentice state changes or clears.
+    #[must_use]
+    pub fn master_prentice_epoch(&self) -> u64 {
+        self.master_prentice_epoch
+    }
+
+    /// Clears cached `S2C 0x7f` Master/Prentice state (e.g. on disconnect or character switch).
+    pub fn clear_master_prentice(&mut self) {
+        self.master_prentice = None;
+        self.master_prentice_sync_requested = false;
+        self.master_prentice_epoch = self.master_prentice_epoch.wrapping_add(1);
+    }
+
+    /// Emits `C2S 0x57 sub=0x0e` (6 B) once while the Master/Prentice tree is unsynced (`0x004174bf`).
+    pub fn request_master_prentice_sync(&mut self) {
+        let has_tree = self
+            .master_prentice
+            .as_ref()
+            .is_some_and(|mp| mp.root.is_some());
+        if has_tree || self.master_prentice_sync_requested {
+            return;
+        }
+        self.master_prentice_sync_requested = true;
+        self.outbound_packets
+            .push(ClientPacket::MasterPrentice(C2sMasterPrentice::query_tree()));
+    }
+
+    /// Read-only F3 Tab 3 (`KUiMasterPrentice`) snapshot when `flags & 4 != 0`.
+    #[must_use]
+    pub fn master_prentice_view(&self) -> Option<MasterPrenticeView> {
+        let mp = self.master_prentice.as_ref()?;
+        if !mp.is_enabled() {
+            return None;
+        }
+        let root = mp.root.as_ref()?;
+        Some(mp.to_view(root, self.local_player_name()))
+    }
+
     /// Read-only F3 Tab 4 (`KUiMarriageInfo`) snapshot when a `"Phối ngẫu"` spouse exists.
     #[must_use]
     pub fn marriage_info(&self) -> Option<MarriageInfoView> {
@@ -4233,6 +4292,15 @@ impl GameSession {
                 self.relations.apply_packet(p);
                 true
             }
+            ServerPacket::MasterPrenticeSync(p) => {
+                let local_name = self.local_player_name().map(str::to_owned);
+                let state = self
+                    .master_prentice
+                    .get_or_insert_with(MasterPrenticeState::default);
+                state.apply_packet(p, local_name.as_deref());
+                self.master_prentice_epoch = self.master_prentice_epoch.wrapping_add(1);
+                true
+            }
             ServerPacket::GTaskStateSync(p) => {
                 self.quest
                     .set_gtask_state(p.category, p.slot_id, p.state_flag);
@@ -4644,6 +4712,7 @@ impl GameSession {
                 self.chat.clear();
                 self.news_marquee.reset();
                 self.relations.clear();
+                self.clear_master_prentice();
                 self.party.reset();
                 self.guild.reset();
                 self.silver.reset();
@@ -7284,6 +7353,299 @@ pub struct MarriageInfoView {
     pub skill_levels: [u16; 5],
 }
 
+/// Lineage state synchronized from `S2C 0x7f` (`S2cMasterPrenticeSync`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MasterPrenticeState {
+    pub words: String,
+    pub root_name: String,
+    pub root: Option<MasterPrenticeNode>,
+    pub pending: Vec<MasterPrenticePendingEntry>,
+}
+
+/// Flattened lineage member entry for F3 Tab 3 (`KUiMasterPrentice`) rendering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MasterPrenticeMemberView {
+    pub name: String,
+    pub is_master: bool,
+    pub level: u16,
+    pub online: bool,
+}
+
+/// Read-only F3 Tab 3 (`KUiMasterPrentice`) snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MasterPrenticeView {
+    pub words: String,
+    pub root_name: String,
+    pub master_points: i32,
+    pub moral_points: i32,
+    pub task_id: i16,
+    pub task_progress: i16,
+    pub members: Vec<MasterPrenticeMemberView>,
+    pub pending: Vec<MasterPrenticePendingEntry>,
+}
+
+impl MasterPrenticeState {
+    #[must_use]
+    pub fn is_enabled(&self) -> bool {
+        self.root
+            .as_ref()
+            .is_some_and(MasterPrenticeNode::is_enabled)
+    }
+
+    fn apply_packet(&mut self, pkt: &S2cMasterPrenticeSync, local_name: Option<&str>) {
+        match pkt {
+            S2cMasterPrenticeSync::FullTree {
+                words,
+                root_name,
+                root,
+            } => {
+                self.words = words.clone();
+                self.root_name = root_name.clone();
+                self.root = Some((**root).clone());
+            }
+            S2cMasterPrenticeSync::PendingList { entries } => {
+                self.pending = entries.clone();
+            }
+            S2cMasterPrenticeSync::IncrementalUpdate {
+                update_kind,
+                payload,
+            } => {
+                self.apply_incremental(*update_kind, payload, local_name);
+            }
+            S2cMasterPrenticeSync::Control { .. } | S2cMasterPrenticeSync::UnknownSub { .. } => {}
+        }
+    }
+
+    fn apply_incremental(&mut self, update_kind: u8, payload: &[u8], local_name: Option<&str>) {
+        match update_kind {
+            0x00 | 0x01 => {
+                let name = decode_nul_tcvn3(payload, C2sMasterPrentice::NAME_LEN);
+                if let Some(root) = self.root.as_mut() {
+                    if let Some(node) = find_mp_node_mut(root, &self.root_name, &name) {
+                        if update_kind == 0x00 {
+                            node.set_online(true);
+                            node.set_flags(node.flags() | 0x01);
+                            node.set_expire_offset(i32::MAX);
+                        }
+                        if payload.len() >= 0x40 {
+                            copy_nul_tcvn3_into(
+                                &mut node.raw_head[0x3c..0x5c],
+                                &payload[0x20..0x40],
+                            );
+                        }
+                        if payload.len() >= 0x48 {
+                            node.raw_head[0x26] = payload[0x43];
+                            node.raw_head[0x27] = payload[0x42];
+                            node.raw_head[0x28..0x2a].copy_from_slice(&payload[0x40..0x42]);
+                            node.raw_head[0x2a..0x2c].copy_from_slice(&payload[0x44..0x46]);
+                        }
+                    }
+                }
+            }
+            0x02 | 0x03 => {
+                let name = decode_nul_tcvn3(payload, C2sMasterPrentice::NAME_LEN);
+                if let Some(root) = self.root.as_mut() {
+                    if let Some(node) = find_mp_node_mut(root, &self.root_name, &name) {
+                        node.set_online(false);
+                        node.set_flags(node.flags() & !0x01);
+                    }
+                }
+            }
+            0x06 | 0x07 | 0x0b => {
+                if payload.len() > 0x20 {
+                    let target_name =
+                        decode_nul_tcvn3(&payload[0x20..], C2sMasterPrentice::NAME_LEN);
+                    if !target_name.is_empty() {
+                        if let Some(root) = self.root.as_mut() {
+                            remove_mp_child(root, &target_name);
+                        }
+                        if local_name.is_some_and(|ln| ln == target_name) {
+                            self.root = None;
+                        }
+                    }
+                }
+            }
+            0x08 => {
+                self.words = decode_nul_tcvn3(payload, C2sMasterPrentice::WORDS_LEN);
+            }
+            0x09 => {}
+            0x0a => {
+                let name = decode_nul_tcvn3(payload, C2sMasterPrentice::NAME_LEN);
+                if let Some(root) = self.root.as_mut() {
+                    if let Some(node) = find_mp_node_mut(root, &self.root_name, &name) {
+                        node.set_flags(node.flags() & !MasterPrenticeNode::FLAG_ENABLED);
+                    }
+                    if local_name.is_some_and(|ln| ln == name) {
+                        root.set_flags(root.flags() & !MasterPrenticeNode::FLAG_ENABLED);
+                    }
+                }
+            }
+            0x15 | 0x16 => {
+                let name = decode_nul_tcvn3(payload, C2sMasterPrentice::NAME_LEN);
+                if payload.len() >= 0x22 {
+                    let delta = u16::from_le_bytes([payload[0x20], payload[0x21]]) as i16;
+                    if let Some(root) = self.root.as_mut() {
+                        if let Some(node) = find_mp_node_mut(root, &self.root_name, &name) {
+                            let cur_mp = mp_node_i16(node, 0x0c);
+                            node.raw_head[0x0c..0x0e]
+                                .copy_from_slice(&(cur_mp.saturating_sub(delta)).to_le_bytes());
+                            if update_kind == 0x15 {
+                                let cur_prog = mp_node_i16(node, 0x0e);
+                                node.raw_head[0x0e..0x10].copy_from_slice(
+                                    &(cur_prog.saturating_add(delta)).to_le_bytes(),
+                                );
+                            } else if payload.len() >= 0x24
+                                && u16::from_le_bytes([payload[0x22], payload[0x23]]) == 0
+                            {
+                                let cur_moral = mp_node_i32(node, 0x16);
+                                node.raw_head[0x16..0x1a].copy_from_slice(
+                                    &(cur_moral.saturating_add(i32::from(delta))).to_le_bytes(),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            0x19 => {
+                let name = decode_nul_tcvn3(payload, C2sMasterPrentice::NAME_LEN);
+                self.pending.retain(|e| e.name != name);
+            }
+            _ => {}
+        }
+    }
+
+    fn to_view(&self, root: &MasterPrenticeNode, local_name: Option<&str>) -> MasterPrenticeView {
+        let mut members = Vec::new();
+        collect_mp_members(root, &self.root_name, true, &mut members);
+        let focus = local_name
+            .and_then(|name| find_mp_node(root, &self.root_name, name))
+            .unwrap_or(root);
+        MasterPrenticeView {
+            words: self.words.clone(),
+            root_name: self.root_name.clone(),
+            master_points: i32::from(mp_node_i16(focus, 0x0c)),
+            moral_points: mp_node_i32(focus, 0x16),
+            task_id: mp_node_i16(focus, 0x08),
+            task_progress: mp_node_i16(focus, 0x0e),
+            members,
+            pending: self.pending.clone(),
+        }
+    }
+}
+
+fn decode_nul_tcvn3(bytes: &[u8], max_len: usize) -> String {
+    let end = bytes
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(bytes.len())
+        .min(max_len);
+    jx2_data::tcvn3_to_utf8(&bytes[..end])
+}
+
+fn copy_nul_tcvn3_into(dst: &mut [u8], src: &[u8]) {
+    dst.fill(0);
+    if dst.is_empty() {
+        return;
+    }
+    let max_copy = dst.len() - 1;
+    let copy_len = src
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(src.len())
+        .min(max_copy);
+    dst[..copy_len].copy_from_slice(&src[..copy_len]);
+}
+
+fn mp_node_i16(node: &MasterPrenticeNode, offset: usize) -> i16 {
+    i16::from_le_bytes([node.raw_head[offset], node.raw_head[offset + 1]])
+}
+
+fn mp_node_u16(node: &MasterPrenticeNode, offset: usize) -> u16 {
+    u16::from_le_bytes([node.raw_head[offset], node.raw_head[offset + 1]])
+}
+
+fn mp_node_i32(node: &MasterPrenticeNode, offset: usize) -> i32 {
+    i32::from_le_bytes([
+        node.raw_head[offset],
+        node.raw_head[offset + 1],
+        node.raw_head[offset + 2],
+        node.raw_head[offset + 3],
+    ])
+}
+
+fn mp_node_display_name(node: &MasterPrenticeNode, fallback: &str) -> String {
+    let role = node.role_name();
+    if role.is_empty() {
+        fallback.to_string()
+    } else {
+        role
+    }
+}
+
+fn find_mp_node<'a>(
+    node: &'a MasterPrenticeNode,
+    edge_name: &str,
+    target: &str,
+) -> Option<&'a MasterPrenticeNode> {
+    if edge_name == target || node.role_name() == target {
+        return Some(node);
+    }
+    for child in &node.children {
+        if let Some(found) = find_mp_node(&child.node, &child.name, target) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_mp_node_mut<'a>(
+    node: &'a mut MasterPrenticeNode,
+    edge_name: &str,
+    target: &str,
+) -> Option<&'a mut MasterPrenticeNode> {
+    if edge_name == target || node.role_name() == target {
+        return Some(node);
+    }
+    for child in &mut node.children {
+        if let Some(found) = find_mp_node_mut(&mut child.node, &child.name, target) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn remove_mp_child(node: &mut MasterPrenticeNode, target: &str) -> bool {
+    let before = node.children.len();
+    node.children
+        .retain(|child| child.name != target && child.node.role_name() != target);
+    if node.children.len() != before {
+        return true;
+    }
+    for child in &mut node.children {
+        if remove_mp_child(&mut child.node, target) {
+            return true;
+        }
+    }
+    false
+}
+
+fn collect_mp_members(
+    node: &MasterPrenticeNode,
+    edge_name: &str,
+    is_master: bool,
+    out: &mut Vec<MasterPrenticeMemberView>,
+) {
+    out.push(MasterPrenticeMemberView {
+        name: mp_node_display_name(node, edge_name),
+        is_master,
+        level: mp_node_u16(node, 0x28),
+        online: node.online(),
+    });
+    for child in &node.children {
+        collect_mp_members(&child.node, &child.name, false, out);
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct PetTemplateTable {
     names: BTreeMap<u16, String>,
@@ -7704,5 +8066,227 @@ mod life_skill_and_book_tests {
                 active_title_id: 0,
             })
         );
+    }
+
+    #[test]
+    fn master_prentice_sync_gating_and_incremental_updates() {
+        use jx2_protocol::MasterPrenticeChild;
+
+        let mut session = setup_session();
+        assert!(!session.is_master_prentice_enabled());
+        assert!(session.master_prentice_view().is_none());
+
+        // Requesting while unsynced emits C2S 0x57 sub=0x0e once.
+        session.request_master_prentice_sync();
+        session.request_master_prentice_sync();
+        let out = session.drain_outbound_packets();
+        assert_eq!(
+            out,
+            vec![ClientPacket::MasterPrentice(C2sMasterPrentice::query_tree())]
+        );
+
+        let mut root = MasterPrenticeNode::new(MasterPrenticeNode::FLAG_ENABLED, true);
+        root.set_role_name("SuPhu");
+        root.raw_head[0x28..0x2a].copy_from_slice(&95u16.to_le_bytes());
+        root.raw_head[0x0c..0x0e].copy_from_slice(&120i16.to_le_bytes());
+        root.raw_head[0x16..0x1a].copy_from_slice(&350i32.to_le_bytes());
+        root.raw_head[0x08..0x0a].copy_from_slice(&42i16.to_le_bytes());
+        root.raw_head[0x0e..0x10].copy_from_slice(&3i16.to_le_bytes());
+
+        let mut child_node = MasterPrenticeNode::new(MasterPrenticeNode::FLAG_ENABLED, false);
+        child_node.set_role_name("DoDe");
+        child_node.raw_head[0x28..0x2a].copy_from_slice(&68u16.to_le_bytes());
+        root.children.push(MasterPrenticeChild {
+            name: "DoDe".to_string(),
+            node: child_node,
+        });
+
+        let full_tree = S2cMasterPrenticeSync::FullTree {
+            words: "Ton su trong dao".to_string(),
+            root_name: "SuPhu".to_string(),
+            root: Box::new(root),
+        };
+        feed_pkt(&mut session, &full_tree);
+
+        assert!(session.is_master_prentice_enabled());
+        let view = session.master_prentice_view().expect("view enabled");
+        assert_eq!(view.words, "Ton su trong dao");
+        assert_eq!(view.root_name, "SuPhu");
+        assert_eq!(view.master_points, 120);
+        assert_eq!(view.moral_points, 350);
+        assert_eq!(view.task_id, 42);
+        assert_eq!(view.task_progress, 3);
+        assert_eq!(view.members.len(), 2);
+        assert_eq!(view.members[0].name, "SuPhu");
+        assert!(view.members[0].is_master);
+        assert_eq!(view.members[1].name, "DoDe");
+        assert!(!view.members[1].is_master);
+
+        // Incremental sub 0x17 0x08 updates words; 0x09 is a no-op.
+        feed_pkt(
+            &mut session,
+            &S2cMasterPrenticeSync::IncrementalUpdate {
+                update_kind: 0x08,
+                payload: b"Kho luyen thanh tai\0".to_vec(),
+            },
+        );
+        assert_eq!(
+            session.master_prentice_view().unwrap().words,
+            "Kho luyen thanh tai"
+        );
+        feed_pkt(
+            &mut session,
+            &S2cMasterPrenticeSync::IncrementalUpdate {
+                update_kind: 0x09,
+                payload: b"DoDe\0".to_vec(),
+            },
+        );
+        assert!(!session.master_prentice_view().unwrap().members[1].online);
+
+        // Incremental sub 0x17 0x00 marks member online and updates stats + role_name;
+        // sub 0x17 0x01 updates stats + role_name without touching online;
+        // sub 0x17 0x03 marks offline.
+        let mut stats_00 = vec![0u8; 0x48];
+        stats_00[..4].copy_from_slice(b"DoDe");
+        stats_00[0x20..0x29].copy_from_slice(b"DoDeMoi00");
+        stats_00[0x40..0x42].copy_from_slice(&72u16.to_le_bytes());
+        feed_pkt(
+            &mut session,
+            &S2cMasterPrenticeSync::IncrementalUpdate {
+                update_kind: 0x00,
+                payload: stats_00,
+            },
+        );
+        let view = session.master_prentice_view().unwrap();
+        assert!(view.members[1].online);
+        assert_eq!(view.members[1].level, 72);
+        assert_eq!(view.members[1].name, "DoDeMoi00");
+
+        let mut stats_03 = vec![0u8; 0x20];
+        stats_03[..4].copy_from_slice(b"DoDe");
+        feed_pkt(
+            &mut session,
+            &S2cMasterPrenticeSync::IncrementalUpdate {
+                update_kind: 0x03,
+                payload: stats_03,
+            },
+        );
+        assert!(!session.master_prentice_view().unwrap().members[1].online);
+
+        let mut stats_01 = vec![0u8; 0x48];
+        stats_01[..4].copy_from_slice(b"DoDe");
+        stats_01[0x20..0x29].copy_from_slice(b"DoDeMoi01");
+        stats_01[0x40..0x42].copy_from_slice(&75u16.to_le_bytes());
+        feed_pkt(
+            &mut session,
+            &S2cMasterPrenticeSync::IncrementalUpdate {
+                update_kind: 0x01,
+                payload: stats_01,
+            },
+        );
+        let view = session.master_prentice_view().unwrap();
+        assert!(!view.members[1].online);
+        assert_eq!(view.members[1].level, 75);
+        assert_eq!(view.members[1].name, "DoDeMoi01");
+
+        // Incremental sub 0x17 0x0b removes prentice child when target != local_player.
+        let mut grad_child = vec![0u8; 0x40];
+        grad_child[..5].copy_from_slice(b"SuPhu");
+        grad_child[0x20..0x24].copy_from_slice(b"DoDe");
+        feed_pkt(
+            &mut session,
+            &S2cMasterPrenticeSync::IncrementalUpdate {
+                update_kind: 0x0b,
+                payload: grad_child,
+            },
+        );
+        assert_eq!(session.master_prentice_view().unwrap().members.len(), 1);
+
+        // clear_master_prentice resets state and allows re-requesting C2S 0x57 sub=0x0e.
+        let epoch_before_clear = session.master_prentice_epoch();
+        session.clear_master_prentice();
+        assert!(!session.has_master_prentice_sync());
+        assert!(!session.is_master_prentice_enabled());
+        assert!(session.master_prentice_view().is_none());
+        assert!(session.master_prentice_epoch() > epoch_before_clear);
+        session.request_master_prentice_sync();
+        assert_eq!(
+            session.drain_outbound_packets(),
+            vec![ClientPacket::MasterPrentice(C2sMasterPrentice::query_tree())]
+        );
+
+        // Re-sync tree and test sub 0x17 0x0a clears FLAG_ENABLED.
+        feed_pkt(&mut session, &full_tree);
+        assert!(session.is_master_prentice_enabled());
+        feed_pkt(
+            &mut session,
+            &S2cMasterPrenticeSync::IncrementalUpdate {
+                update_kind: 0x0a,
+                payload: b"SuPhu\0".to_vec(),
+            },
+        );
+        assert!(!session.is_master_prentice_enabled());
+        assert!(session.master_prentice_view().is_none());
+
+        // Incremental sub 0x17 0x0b clears the entire tree if target == local player.
+        feed_pkt(&mut session, &full_tree);
+        assert!(session.is_master_prentice_enabled());
+        let local_sync = jx2_protocol::S2cPlayerNormalSync {
+            player_id: 5001,
+            sex: 1,
+            figure: 1,
+            level: 68,
+            camp: 11,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 20,
+            stat_17: 20,
+            stat_19: 20,
+            stat_1b: 20,
+            stat_1d: 20,
+            field_1f: 0,
+            life: 1000,
+            field_27: 1000,
+            mana: 500,
+            field_2f: 500,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 0,
+            map_y: 0,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "DoDe".to_string(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: jx2_protocol::AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        };
+        feed_pkt(&mut session, &local_sync);
+        let mut grad_self = vec![0u8; 0x40];
+        grad_self[..5].copy_from_slice(b"SuPhu");
+        grad_self[0x20..0x24].copy_from_slice(b"DoDe");
+        feed_pkt(
+            &mut session,
+            &S2cMasterPrenticeSync::IncrementalUpdate {
+                update_kind: 0x0b,
+                payload: grad_self,
+            },
+        );
+        assert!(!session.is_master_prentice_enabled());
+        assert!(session.master_prentice_view().is_none());
     }
 }

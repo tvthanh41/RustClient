@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 107 | 106 | 0 | 1 |
+| 107 | 107 | 0 | 0 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -114,4 +114,4 @@
 | [TASK-22-50B](Task-22-50B.md) | `MEDIUM` | Bind all 13 live F3 Tab 1 fields, `TitleList` selection (`C2S 0x26/0x0d`), and `EditNickName` commit (`C2S 0x46`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-50A](Task-22-50A.md) |
 | [TASK-22-51A](Task-22-51A.md) | `HIGH` | Add F3 Tabs 2..4 protocol codecs (`S2C 0x3e`, `S2C 0x7f`, `C2S 0x57` framing fix, `C2S 0x63`, `C2S 0x26` pet subs) | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-50A](Task-22-50A.md) |
 | [TASK-22-51B](Task-22-51B.md) | `MEDIUM` | Wire F3 Tab 2 Pet (`KPlayerTask` + `pets.txt`) and Tab 4 Marriage (`S2C 0x3e` + `KPlayerTask`) read-only sync & gating | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-50B](Task-22-50B.md), [TASK-22-51A](Task-22-51A.md) |
-| [TASK-22-51C](Task-22-51C.md) | `MEDIUM` | Wire F3 Tab 3 Master/Prentice (`S2C 0x7f` lineage sync, `C2S 0x57 sub=0x0e` request, `flags & 4` gating) | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-51B](Task-22-51B.md) |
+| [TASK-22-51C](Task-22-51C.md) | `MEDIUM` | Wire F3 Tab 3 Master/Prentice (`S2C 0x7f` lineage sync, `C2S 0x57 sub=0x0e` request, `flags & 4` gating) | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-51B](Task-22-51B.md) |
