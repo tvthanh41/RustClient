@@ -2,7 +2,7 @@ use std::num::NonZeroU16;
 use std::sync::Arc;
 
 use jx2_app::GameSession;
-use jx2_combat::format_skill_tooltip;
+use jx2_combat::format_skill_tooltip_with_context;
 use jx2_item::ItemTemplate;
 use jx2_text::layout::{layout, LayoutOptions, TextMeasurer, WrapMode};
 use jx2_text::{RichText, TextContext};
@@ -3299,6 +3299,11 @@ impl TextMeasurer for MetricsTextMeasurer<'_> {
     }
 }
 
+const MIN_SKILL_TOOLTIP_WIDTH: i32 = 156;
+const MAX_SKILL_TOOLTIP_WIDTH: i32 = 300;
+const SKILL_TOOLTIP_PAD_X: i32 = 6;
+const SKILL_TOOLTIP_ROW_SPACE: i32 = 1;
+
 fn measure_wrapped_tooltip_size(
     text: &str,
     font: u16,
@@ -3306,11 +3311,11 @@ fn measure_wrapped_tooltip_size(
     metrics: &dyn TextMetrics,
 ) -> (i32, i32) {
     let raw_size = measure_tooltip_size(text, font, metrics);
-    let clamped_w = raw_size.0.min(max_box_width.max(1)).max(1);
-    if raw_size.0 <= clamped_w {
-        return (clamped_w, raw_size.1);
-    }
-    let max_text_w = (clamped_w - TOOLTIP_PADDING_X * 2).max(1) as f32;
+    let max_w = max_box_width.max(1);
+    let min_w = MIN_SKILL_TOOLTIP_WIDTH.min(max_w);
+    let padded_raw_w = raw_size.0 + (SKILL_TOOLTIP_PAD_X - TOOLTIP_PADDING_X) * 2;
+    let clamped_w = padded_raw_w.min(max_w).max(min_w).max(1);
+    let max_text_w = (clamped_w - SKILL_TOOLTIP_PAD_X * 2).max(1) as f32;
     let rich = RichText::parse(text, &TextContext::default());
     let measurer = MetricsTextMeasurer { metrics, font };
     let laid_out = layout(
@@ -3320,11 +3325,12 @@ fn measure_wrapped_tooltip_size(
             max_width: Some(max_text_w),
             word_wrap: true,
             wrap_mode: WrapMode::Pixels,
+            row_space: SKILL_TOOLTIP_ROW_SPACE as f32,
             ..LayoutOptions::default()
         },
     );
     let lines = laid_out.lines.len().max(1) as i32;
-    let line_height = i32::from(font.max(1));
+    let line_height = i32::from(font.max(1)) + SKILL_TOOLTIP_ROW_SPACE;
     (clamped_w, lines * line_height + TOOLTIP_PADDING_Y * 2)
 }
 
@@ -3341,13 +3347,14 @@ pub(crate) fn draw_skill_tooltip_overlay(
     const TOOLTIP_FONT: u16 = 12;
     let skills = &session.sim.world.skills;
     let max_level = skills.get(hovered.skill_id).map_or(0, |d| d.max_level);
-    let Some(tooltip_text) = format_skill_tooltip(
+    let Some(tooltip_text) = format_skill_tooltip_with_context(
         skills,
         vfs,
         hovered.skill_id,
         hovered.level,
         max_level,
         hovered.show_next_level,
+        &session.local_skill_tooltip_context(),
     ) else {
         return;
     };
@@ -3356,8 +3363,12 @@ pub(crate) fn draw_skill_tooltip_overlay(
     }
 
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
-    let wrapped_size =
-        measure_wrapped_tooltip_size(&tooltip_text, TOOLTIP_FONT, viewport_rect.width, metrics);
+    let wrapped_size = measure_wrapped_tooltip_size(
+        &tooltip_text,
+        TOOLTIP_FONT,
+        MAX_SKILL_TOOLTIP_WIDTH.min(viewport_rect.width),
+        metrics,
+    );
     let clamped_size = (
         wrapped_size.0.min(viewport_rect.width).max(1),
         wrapped_size.1.min(viewport_rect.height).max(1),
@@ -3378,9 +3389,9 @@ pub(crate) fn draw_skill_tooltip_overlay(
     );
 
     let text_rect = rect.deflate(
-        TOOLTIP_PADDING_X,
+        SKILL_TOOLTIP_PAD_X,
         TOOLTIP_PADDING_Y,
-        TOOLTIP_PADDING_X,
+        SKILL_TOOLTIP_PAD_X,
         TOOLTIP_PADDING_Y,
     );
     let text_clip = text_rect.intersect(&scissor);
@@ -3398,7 +3409,7 @@ pub(crate) fn draw_skill_tooltip_overlay(
         h_align: 0,
         v_align: 0,
         multiline: true,
-        row_space: 0,
+        row_space: SKILL_TOOLTIP_ROW_SPACE,
         scissor: text_clip,
     }));
     part.stats.texts += 1;

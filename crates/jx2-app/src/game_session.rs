@@ -3454,6 +3454,30 @@ impl GameSession {
         }
     }
 
+    /// Collects live player combat values required by `KSkillResManager::GetSkillDesc` (`0x004a0950`).
+    #[must_use]
+    pub fn local_skill_tooltip_context(&self) -> jx2_combat::SkillTooltipPlayerContext {
+        let effective_stats = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .map_or([0; 5], |e| e.stat_sync.effective);
+        let dmg = self.local_character_damage();
+        let weapon_tpl = self.equipment_view().and_then(|view| {
+            let placed = view.equipped(EquipmentSlot::new(2))?;
+            self.items.as_ref()?.catalog.get(placed.item.key)
+        });
+        jx2_combat::SkillTooltipPlayerContext {
+            effective_stats,
+            outer_attack: dmg.outer.unwrap_or((0, 0)),
+            inner_attack: dmg.inner.unwrap_or((0, 0)),
+            weapon_outer_attack: weapon_tpl.and_then(|t| t.outer_damage()).unwrap_or((0, 0)),
+            weapon_inner_attack: weapon_tpl.and_then(|t| t.inner_damage()).unwrap_or((0, 0)),
+            fatal_strike: self.local_combat_attributes().map_or(0, |a| a.fatal_strike),
+        }
+    }
+
     /// Toggles walk/run, updates active `Walk`/`Run` doing, and queues `C2S 0x24` Run/Walk.
     pub fn toggle_run_mode(&mut self) -> Option<bool> {
         let key = self.sim.world.local_player?;
