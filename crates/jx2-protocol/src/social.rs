@@ -1,6 +1,6 @@
 use crate::codec::{
-    read_s2c_variable_u32_header, DecodePacket, EncodePacket, GamePacket, PacketReader,
-    PacketWriter,
+    read_c2s_variable_u32_header, read_s2c_variable_u32_header, DecodePacket, EncodePacket,
+    GamePacket, PacketReader, PacketWriter,
 };
 use crate::error::ProtocolError;
 use crate::opcode::{C2sOpcode, S2cOpcode};
@@ -840,7 +840,14 @@ impl C2sNotify {
     pub const SUB_SELECT_TITLE: u8 = 0x0d;
     pub const SUB_BOOK_ADD_POINT: u8 = 0x14;
     pub const SUB_CANCEL_GTASK: u8 = 0x33;
+    pub const SUB_MASTER_PRENTICE_TASK: u8 = 0x33;
+    pub const MP_CREATE_TASK_PARAM: u32 = 1;
     pub const CANCEL_GTASK_FUNC_ID: u32 = 0x002a;
+    pub const SUB_PET_DISMISS: u8 = 0x3f;
+    pub const SUB_PET_SUMMON_OR_REST: u8 = 0x40;
+    pub const SUB_PET_AUXILIARY: u8 = 0x41;
+    pub const SUB_PET_CALL: u8 = 0x42;
+    pub const SUB_PET_LOCK: u8 = 0x67;
 
     #[inline]
     pub const fn new(sub_opcode: u8, param: u32) -> Self {
@@ -890,6 +897,48 @@ impl C2sNotify {
             Self::SUB_CANCEL_GTASK,
             ((task_id as u32) << 16) | Self::CANCEL_GTASK_FUNC_ID,
         )
+    }
+
+    /// Creates a Master/Prentice task (`C2S 0x26` sub `0x33`, param `1`; `docs/evidence/f3-pet-master-marriage-protocols.md` §2.3).
+    #[must_use]
+    #[inline]
+    pub const fn master_prentice_create_task() -> Self {
+        Self::new(Self::SUB_MASTER_PRENTICE_TASK, Self::MP_CREATE_TASK_PARAM)
+    }
+
+    /// Dismisses a pet in `slot` (`C2S 0x26` sub `0x3f`, `z_unpacked.exe 0x0051c880`).
+    #[must_use]
+    #[inline]
+    pub const fn pet_dismiss(slot: u32) -> Self {
+        Self::new(Self::SUB_PET_DISMISS, slot)
+    }
+
+    /// Summons a pet in `slot` or rests (`-1`) (`C2S 0x26` sub `0x40`, `z_unpacked.exe 0x0051cb80`).
+    #[must_use]
+    #[inline]
+    pub const fn pet_summon_or_rest(slot_or_neg1: i32) -> Self {
+        Self::new(Self::SUB_PET_SUMMON_OR_REST, slot_or_neg1 as u32)
+    }
+
+    /// Sends a pet auxiliary action (`C2S 0x26` sub `0x41`, `z_unpacked.exe 0x0051cca0`).
+    #[must_use]
+    #[inline]
+    pub const fn pet_auxiliary(param: u32) -> Self {
+        Self::new(Self::SUB_PET_AUXILIARY, param)
+    }
+
+    /// Calls / recalls a pet in `slot` (`C2S 0x26` sub `0x42`, `z_unpacked.exe 0x0051ccc0`).
+    #[must_use]
+    #[inline]
+    pub const fn pet_call(slot: u32) -> Self {
+        Self::new(Self::SUB_PET_CALL, slot)
+    }
+
+    /// Toggles pet lock state for `slot` (`C2S 0x26` sub `0x67`, `z_unpacked.exe 0x0051d4f0`).
+    #[must_use]
+    #[inline]
+    pub const fn pet_lock(slot: u32) -> Self {
+        Self::new(Self::SUB_PET_LOCK, slot)
     }
 }
 
@@ -1252,6 +1301,1048 @@ impl DecodePacket for S2cSystemMessageFormat2 {
         let arg1 = jx2_data::tcvn3_to_utf8(parts.next().unwrap_or_default());
         let arg2 = jx2_data::tcvn3_to_utf8(parts.next().unwrap_or_default());
         Ok(Self { msg_id, arg1, arg2 })
+    }
+}
+
+fn read_nul_tcvn3_str(reader: &mut PacketReader<'_>) -> Result<String, ProtocolError> {
+    let rem = reader.remaining_slice();
+    let Some(nul_idx) = rem.iter().position(|&b| b == 0) else {
+        return Err(ProtocolError::UnexpectedEof {
+            expected: rem.len() + 1,
+            actual: rem.len(),
+        });
+    };
+    let bytes = reader.read_bytes(nul_idx + 1)?;
+    Ok(jx2_data::tcvn3_to_utf8(&bytes[..nul_idx]))
+}
+
+fn read_nul_tcvn3_list(reader: &mut PacketReader<'_>) -> Result<Vec<String>, ProtocolError> {
+    let mut names = Vec::new();
+    loop {
+        let s = read_nul_tcvn3_str(reader)?;
+        if s.is_empty() {
+            break;
+        }
+        names.push(s);
+    }
+    Ok(names)
+}
+
+fn write_nul_tcvn3_list(
+    writer: &mut PacketWriter,
+    names: &[String],
+    context: &'static str,
+) -> Result<(), ProtocolError> {
+    for name in names {
+        if name.is_empty() {
+            return Err(ProtocolError::InvalidField(context));
+        }
+        writer.write_null_terminated_tcvn3_str(name);
+    }
+    writer.write_u8(0);
+    Ok(())
+}
+
+/// Fixed 38-byte notify-with-string packet (`C2S_OnNotifyString`, Opcode `0x63`).
+///
+/// Layout (`z_unpacked.exe VA 0x0051bff0..0x0051c09e`, `#pragma pack(1)`):
+/// - `+0x00`: `u8 opcode = 0x63`
+/// - `+0x01`: `u8 sub_opcode` (`0x00` = pet rename)
+/// - `+0x02..+0x06`: `u32 param` (pet slot)
+/// - `+0x06..+0x26`: `char[32]` NUL-terminated TCVN3 string
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct C2sOnNotifyString {
+    pub sub_opcode: u8,
+    pub param: u32,
+    pub text: String,
+}
+
+impl C2sOnNotifyString {
+    pub const OPCODE: u8 = C2sOpcode::OnNotifyString as u8;
+    pub const PACKET_SIZE: usize = 38;
+    pub const TEXT_LEN: usize = 32;
+    pub const SUB_PET_RENAME: u8 = 0x00;
+
+    #[inline]
+    pub fn new(sub_opcode: u8, param: u32, text: impl Into<String>) -> Self {
+        Self {
+            sub_opcode,
+            param,
+            text: text.into(),
+        }
+    }
+
+    /// Renames a pet in `slot` (`C2S 0x63` sub `0x00`, `z_unpacked.exe 0x0051bff0`).
+    #[must_use]
+    #[inline]
+    pub fn pet_rename(slot: u32, name: impl Into<String>) -> Self {
+        Self::new(Self::SUB_PET_RENAME, slot, name)
+    }
+}
+
+impl GamePacket for C2sOnNotifyString {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sOnNotifyString {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.sub_opcode);
+        writer.write_u32_le(self.param);
+        writer.write_fixed_tcvn3_str(&self.text, Self::TEXT_LEN);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sOnNotifyString {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual = reader.remaining();
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownC2sOpcode(op));
+        }
+        if actual != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual,
+            });
+        }
+        let sub_opcode = reader.read_u8()?;
+        let param = reader.read_u32_le()?;
+        let text = reader.read_fixed_tcvn3_str(Self::TEXT_LEN)?;
+        Ok(Self {
+            sub_opcode,
+            param,
+            text,
+        })
+    }
+}
+
+/// Master/Prentice client request (`C2S_MasterPrentice`, Opcode `0x57`).
+///
+/// Verified in `z_unpacked.exe` (`0x0050c0a0..0x0050c254`, jump table `0x0050c2c0`):
+/// `VariableU32AtOffset1` (`6..=134` B): `[0x57, wLength:u32, sub_cmd:u8, ...]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum C2sMasterPrentice {
+    /// `sub 0x03`, `0x05`, `0x0e` — 6 B (`[0x57, 5:u32, sub_cmd]`).
+    Command { sub_cmd: u8 },
+    /// `sub 0x00`, `0x04`, `0x0b` — 10 B (`+0x06: u32`).
+    WithU32 { sub_cmd: u8, param: u32 },
+    /// `sub 0x01` — 11 B (`+0x06: u32, +0x0a: u8`).
+    WithU32AndU8 { param: u32, flag: u8 },
+    /// `sub 0x02`, `0x07`, `0x08`, `0x09` — 38 B (`+0x06: [u8; 32]`).
+    WithName { sub_cmd: u8, name: String },
+    /// `sub 0x0a`, `0x0c`, `0x0d` — 42 B (`+0x06: [u8; 32], +0x26: u32`).
+    WithNameAndU32 {
+        sub_cmd: u8,
+        name: String,
+        param: u32,
+    },
+    /// `sub 0x06` — 134 B (`+0x06: [u8; 128]` master words).
+    ChangeWords { words: String },
+}
+
+impl C2sMasterPrentice {
+    pub const OPCODE: u8 = C2sOpcode::MasterPrentice as u8;
+    pub const MIN_SIZE: usize = 6;
+    pub const MAX_SIZE: usize = 134;
+    pub const NAME_LEN: usize = 32;
+    pub const WORDS_LEN: usize = 128;
+    pub const SUB_CHANGE_WORDS: u8 = 0x06;
+    pub const SUB_QUERY_TREE: u8 = 0x0e;
+
+    /// Requests Master/Prentice lineage sync (`C2S 0x57` sub `0x0e`, 6 B; `0x004174bf`).
+    #[must_use]
+    #[inline]
+    pub const fn query_tree() -> Self {
+        Self::Command {
+            sub_cmd: Self::SUB_QUERY_TREE,
+        }
+    }
+
+    /// Updates master words (`C2S 0x57` sub `0x06`, 134 B).
+    #[must_use]
+    #[inline]
+    pub fn change_words(words: impl Into<String>) -> Self {
+        Self::ChangeWords {
+            words: words.into(),
+        }
+    }
+
+    #[inline]
+    pub const fn sub_cmd(&self) -> u8 {
+        match self {
+            Self::Command { sub_cmd }
+            | Self::WithU32 { sub_cmd, .. }
+            | Self::WithName { sub_cmd, .. }
+            | Self::WithNameAndU32 { sub_cmd, .. } => *sub_cmd,
+            Self::WithU32AndU8 { .. } => 0x01,
+            Self::ChangeWords { .. } => Self::SUB_CHANGE_WORDS,
+        }
+    }
+}
+
+impl GamePacket for C2sMasterPrentice {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sMasterPrentice {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        let sub_cmd = self.sub_cmd();
+        let total_len = match self {
+            Self::Command {
+                sub_cmd: 0x03 | 0x05 | 0x0e,
+            } => 6,
+            Self::WithU32 {
+                sub_cmd: 0x00 | 0x04 | 0x0b,
+                ..
+            } => 10,
+            Self::WithU32AndU8 { .. } => 11,
+            Self::WithName {
+                sub_cmd: 0x02 | 0x07 | 0x08 | 0x09,
+                ..
+            } => 38,
+            Self::WithNameAndU32 {
+                sub_cmd: 0x0a | 0x0c | 0x0d,
+                ..
+            } => 42,
+            Self::ChangeWords { .. } => 134,
+            _ => {
+                return Err(ProtocolError::InvalidSubOpcode {
+                    opcode: Self::OPCODE,
+                    sub_opcode: sub_cmd,
+                });
+            }
+        };
+
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le((total_len - 1) as u32);
+        writer.write_u8(sub_cmd);
+
+        match self {
+            Self::Command { .. } => {}
+            Self::WithU32 { param, .. } => writer.write_u32_le(*param),
+            Self::WithU32AndU8 { param, flag } => {
+                writer.write_u32_le(*param);
+                writer.write_u8(*flag);
+            }
+            Self::WithName { name, .. } => writer.write_fixed_tcvn3_str(name, Self::NAME_LEN),
+            Self::WithNameAndU32 { name, param, .. } => {
+                writer.write_fixed_tcvn3_str(name, Self::NAME_LEN);
+                writer.write_u32_le(*param);
+            }
+            Self::ChangeWords { words } => writer.write_fixed_tcvn3_str(words, Self::WORDS_LEN),
+        }
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sMasterPrentice {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let total_len =
+            read_c2s_variable_u32_header(reader, Self::OPCODE, Self::MIN_SIZE, Self::MAX_SIZE)?;
+        let sub_cmd = reader.read_u8()?;
+        match sub_cmd {
+            0x03 | 0x05 | 0x0e => {
+                expect_exact_payload_len(Self::OPCODE, total_len, 6)?;
+                Ok(Self::Command { sub_cmd })
+            }
+            0x00 | 0x04 | 0x0b => {
+                expect_exact_payload_len(Self::OPCODE, total_len, 10)?;
+                let param = reader.read_u32_le()?;
+                Ok(Self::WithU32 { sub_cmd, param })
+            }
+            0x01 => {
+                expect_exact_payload_len(Self::OPCODE, total_len, 11)?;
+                let param = reader.read_u32_le()?;
+                let flag = reader.read_u8()?;
+                Ok(Self::WithU32AndU8 { param, flag })
+            }
+            0x02 | 0x07 | 0x08 | 0x09 => {
+                expect_exact_payload_len(Self::OPCODE, total_len, 38)?;
+                let name = reader.read_fixed_tcvn3_str(Self::NAME_LEN)?;
+                Ok(Self::WithName { sub_cmd, name })
+            }
+            0x0a | 0x0c | 0x0d => {
+                expect_exact_payload_len(Self::OPCODE, total_len, 42)?;
+                let name = reader.read_fixed_tcvn3_str(Self::NAME_LEN)?;
+                let param = reader.read_u32_le()?;
+                Ok(Self::WithNameAndU32 {
+                    sub_cmd,
+                    name,
+                    param,
+                })
+            }
+            0x06 => {
+                expect_exact_payload_len(Self::OPCODE, total_len, 134)?;
+                let words = reader.read_fixed_tcvn3_str(Self::WORDS_LEN)?;
+                Ok(Self::ChangeWords { words })
+            }
+            other => Err(ProtocolError::InvalidSubOpcode {
+                opcode: Self::OPCODE,
+                sub_opcode: other,
+            }),
+        }
+    }
+}
+
+/// Single member entry in a `S2C 0x3e sub 0x04` relation group (`0x005e5c10`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cFriendRelationMember {
+    pub online: bool,
+    pub name: String,
+    pub friendliness: u32,
+}
+
+/// Group block in a `S2C 0x3e sub 0x04` relation snapshot stream (`0x005e5c10`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cFriendRelationGroup {
+    pub group: String,
+    pub members: Vec<S2cFriendRelationMember>,
+}
+
+impl S2cFriendRelationGroup {
+    fn split_unit_group(&self) -> (&str, &str) {
+        // Matches z_unpacked.exe 0x005e5f00: split on '\n', defaulting unit to "" when absent.
+        match self.group.split_once('\n') {
+            Some((unit, subgroup)) => (unit, subgroup),
+            None => ("", self.group.as_str()),
+        }
+    }
+
+    /// Returns the unit name prefix before `'\n'`, or `""` if no `'\n'` delimiter is present.
+    #[inline]
+    pub fn unit(&self) -> &str {
+        self.split_unit_group().0
+    }
+
+    /// Returns the subgroup name after `'\n'`, or the raw `group` string if `'\n'` is absent.
+    #[inline]
+    pub fn subgroup(&self) -> &str {
+        self.split_unit_group().1
+    }
+
+    fn matches_name(&self, name: &str) -> bool {
+        self.group == name || (!name.is_empty() && (self.unit() == name || self.subgroup() == name))
+    }
+}
+
+/// Relay friend / relation sync packet (`S2C 0x3e`, `VariableU32AtOffset1`).
+///
+/// Verified in `z_unpacked.exe` (`0x005e5fd0`, `0x005e5c10`):
+/// see `docs/evidence/f3-pet-master-marriage-protocols.md` §3.1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum S2cFriendRelationSync {
+    /// `sub 0x00`: friend went offline (`+0x06 u8`, `+0x07 u32`, `+0x0b NUL name`).
+    Offline {
+        header_byte: u8,
+        reserved: u32,
+        name: String,
+    },
+    /// `sub 0x01`: friend online/state update (`+0x06 u8 state`, `+0x07 u32`, `+0x0b NUL name`).
+    Online {
+        state: u8,
+        reserved: u32,
+        name: String,
+    },
+    /// `sub 0x04`: tagged group/member snapshot (`0x01 group`, `0x02 member`, `0x00` end).
+    Snapshot {
+        header_byte: u8,
+        groups: Vec<S2cFriendRelationGroup>,
+    },
+    /// `sub 0x09`: single relation update (`+0x06 rel_type`, `+0x07 i32 state`, `+0x0b u8`, `+0x0c NUL name`).
+    SingleRelation {
+        rel_type: u8,
+        state: i32,
+        reserved_0b: u8,
+        name: String,
+    },
+    /// `sub 0x0a`: batch online notification (`+0x06 u8 state`, `+0x07..` NUL names terminated by `0x00`).
+    BatchOnline { state: u8, names: Vec<String> },
+    /// `sub 0x0c`: remove members from group (`+0x06 NUL group_name`, then NUL names terminated by `0x00`).
+    Delete {
+        group_name: String,
+        names: Vec<String>,
+    },
+    /// Fallback for unhandled `0x3e` sub-commands.
+    UnknownSub { sub_cmd: u8, payload: Vec<u8> },
+}
+
+impl S2cFriendRelationSync {
+    pub const OPCODE: u8 = S2cOpcode::FriendRelationSync as u8;
+    pub const MIN_SIZE: usize = 6;
+    pub const MAX_SIZE: usize = 65536;
+    pub const SUB_OFFLINE: u8 = 0x00;
+    pub const SUB_ONLINE: u8 = 0x01;
+    pub const SUB_SNAPSHOT: u8 = 0x04;
+    pub const SUB_SINGLE_RELATION: u8 = 0x09;
+    pub const SUB_BATCH_ONLINE: u8 = 0x0a;
+    pub const SUB_DELETE: u8 = 0x0c;
+
+    pub const REL_FRIEND: u8 = 1;
+    pub const REL_FAMILY: u8 = 2;
+    pub const REL_SPOUSE: u8 = 3;
+    pub const REL_ENEMY: u8 = 4;
+
+    #[inline]
+    pub const fn sub_cmd(&self) -> u8 {
+        match self {
+            Self::Offline { .. } => Self::SUB_OFFLINE,
+            Self::Online { .. } => Self::SUB_ONLINE,
+            Self::Snapshot { .. } => Self::SUB_SNAPSHOT,
+            Self::SingleRelation { .. } => Self::SUB_SINGLE_RELATION,
+            Self::BatchOnline { .. } => Self::SUB_BATCH_ONLINE,
+            Self::Delete { .. } => Self::SUB_DELETE,
+            Self::UnknownSub { sub_cmd, .. } => *sub_cmd,
+        }
+    }
+
+    /// Returns all members matching `group_name` (raw `"unit\ngroup"`, unit, or subgroup) if this packet is a `Snapshot`.
+    pub fn group_members(&self, group_name: &str) -> Option<Vec<&S2cFriendRelationMember>> {
+        match self {
+            Self::Snapshot { groups, .. } => {
+                let mut matched = false;
+                let mut members = Vec::new();
+                for group in groups {
+                    if group.matches_name(group_name) {
+                        matched = true;
+                        members.extend(group.members.iter());
+                    }
+                }
+                matched.then_some(members)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl GamePacket for S2cFriendRelationSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cFriendRelationSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        let mut body = PacketWriter::new();
+        body.write_u8(self.sub_cmd());
+        match self {
+            Self::Offline {
+                header_byte,
+                reserved,
+                name,
+            } => {
+                body.write_u8(*header_byte);
+                body.write_u32_le(*reserved);
+                body.write_null_terminated_tcvn3_str(name);
+            }
+            Self::Online {
+                state,
+                reserved,
+                name,
+            } => {
+                body.write_u8(*state);
+                body.write_u32_le(*reserved);
+                body.write_null_terminated_tcvn3_str(name);
+            }
+            Self::Snapshot {
+                header_byte,
+                groups,
+            } => {
+                body.write_u8(*header_byte);
+                for group in groups {
+                    body.write_u8(0x01);
+                    body.write_null_terminated_tcvn3_str(&group.group);
+                    for member in &group.members {
+                        body.write_u8(0x02);
+                        body.write_u8(u8::from(member.online));
+                        body.write_null_terminated_tcvn3_str(&member.name);
+                        body.write_u32_le(member.friendliness);
+                    }
+                }
+                body.write_u8(0x00);
+            }
+            Self::SingleRelation {
+                rel_type,
+                state,
+                reserved_0b,
+                name,
+            } => {
+                body.write_u8(*rel_type);
+                body.write_i32_le(*state);
+                body.write_u8(*reserved_0b);
+                body.write_null_terminated_tcvn3_str(name);
+            }
+            Self::BatchOnline { state, names } => {
+                body.write_u8(*state);
+                write_nul_tcvn3_list(
+                    &mut body,
+                    names,
+                    "S2cFriendRelationSync sub 0x0a empty name",
+                )?;
+            }
+            Self::Delete { group_name, names } => {
+                body.write_null_terminated_tcvn3_str(group_name);
+                write_nul_tcvn3_list(
+                    &mut body,
+                    names,
+                    "S2cFriendRelationSync sub 0x0c empty name",
+                )?;
+            }
+            Self::UnknownSub { payload, .. } => {
+                body.write_bytes(payload);
+            }
+        }
+        let body_bytes = body.freeze();
+        writer.write_s2c_variable_u32_header(
+            Self::OPCODE,
+            5 + body_bytes.len(),
+            Some(Self::MAX_SIZE),
+        )?;
+        writer.write_bytes(&body_bytes);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cFriendRelationSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let total_len = read_s2c_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::MIN_SIZE,
+            Some(Self::MAX_SIZE),
+        )?;
+        let sub_cmd = reader.read_u8()?;
+        let pkt = match sub_cmd {
+            Self::SUB_OFFLINE => {
+                let header_byte = reader.read_u8()?;
+                let reserved = reader.read_u32_le()?;
+                let name = read_nul_tcvn3_str(reader)?;
+                Self::Offline {
+                    header_byte,
+                    reserved,
+                    name,
+                }
+            }
+            Self::SUB_ONLINE => {
+                let state = reader.read_u8()?;
+                let reserved = reader.read_u32_le()?;
+                let name = read_nul_tcvn3_str(reader)?;
+                Self::Online {
+                    state,
+                    reserved,
+                    name,
+                }
+            }
+            Self::SUB_SNAPSHOT => {
+                let header_byte = reader.read_u8()?;
+                let mut groups: Vec<S2cFriendRelationGroup> = Vec::new();
+                loop {
+                    let tag = reader.read_u8()?;
+                    match tag {
+                        0x00 => break,
+                        0x01 => {
+                            let group = read_nul_tcvn3_str(reader)?;
+                            groups.push(S2cFriendRelationGroup {
+                                group,
+                                members: Vec::new(),
+                            });
+                        }
+                        0x02 => {
+                            let online = reader.read_u8()? != 0;
+                            let name = read_nul_tcvn3_str(reader)?;
+                            let friendliness = reader.read_u32_le()?;
+                            if groups.is_empty() {
+                                groups.push(S2cFriendRelationGroup {
+                                    group: String::new(),
+                                    members: Vec::new(),
+                                });
+                            }
+                            groups
+                                .last_mut()
+                                .expect("group created above")
+                                .members
+                                .push(S2cFriendRelationMember {
+                                    online,
+                                    name,
+                                    friendliness,
+                                });
+                        }
+                        _ => {
+                            return Err(ProtocolError::InvalidField(
+                                "S2cFriendRelationSync sub 0x04 unknown stream tag",
+                            ));
+                        }
+                    }
+                }
+                Self::Snapshot {
+                    header_byte,
+                    groups,
+                }
+            }
+            Self::SUB_SINGLE_RELATION => {
+                let rel_type = reader.read_u8()?;
+                let state = reader.read_i32_le()?;
+                let reserved_0b = reader.read_u8()?;
+                let name = read_nul_tcvn3_str(reader)?;
+                Self::SingleRelation {
+                    rel_type,
+                    state,
+                    reserved_0b,
+                    name,
+                }
+            }
+            Self::SUB_BATCH_ONLINE => {
+                let state = reader.read_u8()?;
+                let names = read_nul_tcvn3_list(reader)?;
+                Self::BatchOnline { state, names }
+            }
+            Self::SUB_DELETE => {
+                let group_name = read_nul_tcvn3_str(reader)?;
+                let names = read_nul_tcvn3_list(reader)?;
+                Self::Delete { group_name, names }
+            }
+            _ => {
+                let payload = reader.read_bytes(total_len - 6)?.to_vec();
+                return Ok(Self::UnknownSub { sub_cmd, payload });
+            }
+        };
+
+        if !reader.is_empty() {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: total_len - reader.remaining(),
+                actual: total_len,
+            });
+        }
+        Ok(pkt)
+    }
+}
+
+/// Key + 17-byte map record inside a `KMasterPrenticeNode` (`z_unpacked.exe 0x005403f0`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MasterPrenticeMapEntry {
+    pub key: String,
+    pub data: [u8; 17],
+}
+
+/// Child edge inside a `S2C 0x7f sub 0x15` recursive lineage tree (`0x0053ec50`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MasterPrenticeChild {
+    pub name: String,
+    pub node: MasterPrenticeNode,
+}
+
+/// Recursive `KMasterPrenticeNode` payload in `S2C 0x7f sub 0x15` (`z_unpacked.exe 0x00540150`).
+///
+/// The 105-byte wire header stores `map_count` at `+0x5c..+0x5e` and `str_count` at `+0x5e..+0x60`;
+/// those counts are derived directly from `entries.len()` and `strings.len()` (single source of truth).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MasterPrenticeNode {
+    pub raw_head: [u8; 0x5c],
+    pub raw_tail: [u8; 9],
+    pub strings: Vec<String>,
+    pub entries: Vec<MasterPrenticeMapEntry>,
+    pub children: Vec<MasterPrenticeChild>,
+}
+
+impl MasterPrenticeNode {
+    pub const HEADER_SIZE: usize = 105;
+    pub const HEAD_LEN: usize = 0x5c;
+    pub const TAIL_LEN: usize = 9;
+    pub const MAP_ENTRY_DATA_SIZE: usize = 17;
+    pub const MAX_TREE_DEPTH: usize = 32;
+    pub const FLAG_ENABLED: u32 = 0x04;
+
+    /// Creates a node with the given `flags` (`+0x00`) and `online` (`+0x68`) state.
+    pub fn new(flags: u32, online: bool) -> Self {
+        let mut node = Self {
+            raw_head: [0u8; Self::HEAD_LEN],
+            raw_tail: [0u8; Self::TAIL_LEN],
+            strings: Vec::new(),
+            entries: Vec::new(),
+            children: Vec::new(),
+        };
+        node.set_flags(flags);
+        node.set_online(online);
+        node
+    }
+
+    /// Reconstructs the 105-byte wire header with `map_count` and `str_count` from `entries` / `strings`.
+    pub fn to_wire_header(&self) -> Result<[u8; Self::HEADER_SIZE], ProtocolError> {
+        let map_count = u16::try_from(self.entries.len()).map_err(|_| {
+            ProtocolError::InvalidField("MasterPrenticeNode map_count exceeds u16::MAX")
+        })?;
+        let str_count = u16::try_from(self.strings.len()).map_err(|_| {
+            ProtocolError::InvalidField("MasterPrenticeNode str_count exceeds u16::MAX")
+        })?;
+        let mut out = [0u8; Self::HEADER_SIZE];
+        out[..Self::HEAD_LEN].copy_from_slice(&self.raw_head);
+        out[0x5c..0x5e].copy_from_slice(&map_count.to_le_bytes());
+        out[0x5e..0x60].copy_from_slice(&str_count.to_le_bytes());
+        out[0x60..].copy_from_slice(&self.raw_tail);
+        Ok(out)
+    }
+
+    #[inline]
+    pub fn flags(&self) -> u32 {
+        u32::from_le_bytes([
+            self.raw_head[0],
+            self.raw_head[1],
+            self.raw_head[2],
+            self.raw_head[3],
+        ])
+    }
+
+    #[inline]
+    pub fn set_flags(&mut self, flags: u32) {
+        self.raw_head[0..4].copy_from_slice(&flags.to_le_bytes());
+    }
+
+    /// Returns `true` when bit 2 (`0x04`) of `flags` is set (Tab 3 enable gate, `0x004174bf`).
+    #[inline]
+    pub fn is_enabled(&self) -> bool {
+        (self.flags() & Self::FLAG_ENABLED) != 0
+    }
+
+    #[inline]
+    pub fn rel_time(&self) -> i32 {
+        i32::from_le_bytes([
+            self.raw_head[4],
+            self.raw_head[5],
+            self.raw_head[6],
+            self.raw_head[7],
+        ])
+    }
+
+    #[inline]
+    pub fn set_rel_time(&mut self, rel_time: i32) {
+        self.raw_head[4..8].copy_from_slice(&rel_time.to_le_bytes());
+    }
+
+    #[inline]
+    pub fn role_name(&self) -> String {
+        let raw = &self.raw_head[0x3c..0x5c];
+        let trimmed = match raw.iter().position(|&b| b == 0) {
+            Some(idx) => &raw[..idx],
+            None => raw,
+        };
+        jx2_data::tcvn3_to_utf8(trimmed)
+    }
+
+    pub fn set_role_name(&mut self, name: &str) {
+        self.raw_head[0x3c..0x5c].fill(0);
+        let encoded = jx2_data::utf8_to_tcvn3(name);
+        let copy_len = encoded.len().min(31);
+        self.raw_head[0x3c..0x3c + copy_len].copy_from_slice(&encoded[..copy_len]);
+    }
+
+    #[inline]
+    pub fn map_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[inline]
+    pub fn str_count(&self) -> usize {
+        self.strings.len()
+    }
+
+    #[inline]
+    pub fn expire_offset(&self) -> i32 {
+        i32::from_le_bytes([
+            self.raw_tail[4],
+            self.raw_tail[5],
+            self.raw_tail[6],
+            self.raw_tail[7],
+        ])
+    }
+
+    #[inline]
+    pub fn set_expire_offset(&mut self, expire_offset: i32) {
+        self.raw_tail[4..8].copy_from_slice(&expire_offset.to_le_bytes());
+    }
+
+    #[inline]
+    pub fn online(&self) -> bool {
+        self.raw_tail[8] != 0
+    }
+
+    #[inline]
+    pub fn set_online(&mut self, online: bool) {
+        self.raw_tail[8] = u8::from(online);
+    }
+
+    fn encode_tree(&self, writer: &mut PacketWriter, depth: usize) -> Result<(), ProtocolError> {
+        if depth > Self::MAX_TREE_DEPTH {
+            return Err(ProtocolError::InvalidField(
+                "MasterPrenticeNode tree exceeds max depth",
+            ));
+        }
+        let child_count = i16::try_from(self.children.len()).map_err(|_| {
+            ProtocolError::InvalidField("MasterPrenticeNode child_count exceeds i16::MAX")
+        })?;
+        let header = self.to_wire_header()?;
+        writer.write_fixed_array(header);
+
+        for s in &self.strings {
+            writer.write_null_terminated_tcvn3_str(s);
+        }
+        for entry in &self.entries {
+            writer.write_null_terminated_tcvn3_str(&entry.key);
+            writer.write_fixed_array(entry.data);
+        }
+        writer.write_i16_le(child_count);
+        for child in &self.children {
+            writer.write_null_terminated_tcvn3_str(&child.name);
+            child.node.encode_tree(writer, depth + 1)?;
+        }
+        Ok(())
+    }
+
+    fn decode_tree(reader: &mut PacketReader<'_>, depth: usize) -> Result<Self, ProtocolError> {
+        if depth > Self::MAX_TREE_DEPTH {
+            return Err(ProtocolError::InvalidField(
+                "MasterPrenticeNode tree exceeds max depth",
+            ));
+        }
+        let header = reader.read_fixed_array::<{ Self::HEADER_SIZE }>()?;
+        let map_count = u16::from_le_bytes([header[0x5c], header[0x5d]]) as usize;
+        let str_count = u16::from_le_bytes([header[0x5e], header[0x5f]]) as usize;
+        let mut raw_head = [0u8; Self::HEAD_LEN];
+        raw_head.copy_from_slice(&header[..Self::HEAD_LEN]);
+        let mut raw_tail = [0u8; Self::TAIL_LEN];
+        raw_tail.copy_from_slice(&header[0x60..]);
+
+        let mut strings = Vec::with_capacity(str_count.min(reader.remaining()));
+        for _ in 0..str_count {
+            strings.push(read_nul_tcvn3_str(reader)?);
+        }
+
+        let mut entries =
+            Vec::with_capacity(map_count.min(reader.remaining() / (1 + Self::MAP_ENTRY_DATA_SIZE)));
+        for _ in 0..map_count {
+            let key = read_nul_tcvn3_str(reader)?;
+            let data = reader.read_fixed_array::<{ Self::MAP_ENTRY_DATA_SIZE }>()?;
+            entries.push(MasterPrenticeMapEntry { key, data });
+        }
+
+        let child_count = reader.read_i16_le()?;
+        if child_count < 0 {
+            return Err(ProtocolError::InvalidField(
+                "MasterPrenticeNode child_count must be non-negative",
+            ));
+        }
+        let mut children = Vec::with_capacity(
+            (child_count as usize).min(reader.remaining() / (1 + Self::HEADER_SIZE + 2)),
+        );
+        for _ in 0..child_count {
+            let name = read_nul_tcvn3_str(reader)?;
+            let node = Self::decode_tree(reader, depth + 1)?;
+            children.push(MasterPrenticeChild { name, node });
+        }
+
+        Ok(Self {
+            raw_head,
+            raw_tail,
+            strings,
+            entries,
+            children,
+        })
+    }
+}
+
+/// Entry in a `S2C 0x7f sub 0x16` pending list (`z_unpacked.exe 0x0053e9e0`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MasterPrenticePendingEntry {
+    pub name: String,
+    pub rel_time: u32,
+    pub value: u16,
+}
+
+/// Master/Prentice server synchronization packet (`S2C 0x7f`, `VariableU32AtOffset1`).
+///
+/// Verified in `z_unpacked.exe` (`0x005e65d0 -> 0x0053e410..0x0053ee30`):
+/// see `docs/evidence/f3-pet-master-marriage-protocols.md` §2.2.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum S2cMasterPrenticeSync {
+    /// `sub 0x15`: full lineage tree (`words`, `root_name`, recursive `MasterPrenticeNode`).
+    FullTree {
+        words: String,
+        root_name: String,
+        root: Box<MasterPrenticeNode>,
+    },
+    /// `sub 0x16`: pending applicant/invite list (`i16 count`, entries `(NUL name, u32 rel_time, u16 value)`).
+    PendingList {
+        entries: Vec<MasterPrenticePendingEntry>,
+    },
+    /// `sub 0x17`: incremental lineage update (`+0x06 u8 update_kind`, `+0x07..` payload).
+    IncrementalUpdate { update_kind: u8, payload: Vec<u8> },
+    /// `sub 0x18`: control/event notification (`+0x06 u8 control_kind`, `+0x07..` payload).
+    Control { control_kind: u8, payload: Vec<u8> },
+    /// Fallback for unhandled `0x7f` sub-commands.
+    UnknownSub { sub_cmd: u8, payload: Vec<u8> },
+}
+
+impl S2cMasterPrenticeSync {
+    pub const OPCODE: u8 = S2cOpcode::MasterPrenticeSync as u8;
+    pub const MIN_SIZE: usize = 6;
+    pub const MAX_SIZE: usize = 65536;
+    pub const SUB_FULL_TREE: u8 = 0x15;
+    pub const SUB_PENDING_LIST: u8 = 0x16;
+    pub const SUB_INCREMENTAL_UPDATE: u8 = 0x17;
+    pub const SUB_CONTROL: u8 = 0x18;
+
+    #[inline]
+    pub const fn sub_cmd(&self) -> u8 {
+        match self {
+            Self::FullTree { .. } => Self::SUB_FULL_TREE,
+            Self::PendingList { .. } => Self::SUB_PENDING_LIST,
+            Self::IncrementalUpdate { .. } => Self::SUB_INCREMENTAL_UPDATE,
+            Self::Control { .. } => Self::SUB_CONTROL,
+            Self::UnknownSub { sub_cmd, .. } => *sub_cmd,
+        }
+    }
+}
+
+impl GamePacket for S2cMasterPrenticeSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cMasterPrenticeSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        let mut body = PacketWriter::new();
+        body.write_u8(self.sub_cmd());
+        match self {
+            Self::FullTree {
+                words,
+                root_name,
+                root,
+            } => {
+                body.write_null_terminated_tcvn3_str(words);
+                body.write_null_terminated_tcvn3_str(root_name);
+                root.encode_tree(&mut body, 0)?;
+            }
+            Self::PendingList { entries } => {
+                let count = i16::try_from(entries.len()).map_err(|_| {
+                    ProtocolError::InvalidField("S2cMasterPrenticeSync sub 0x16 count exceeds i16")
+                })?;
+                body.write_i16_le(count);
+                for entry in entries {
+                    body.write_null_terminated_tcvn3_str(&entry.name);
+                    body.write_u32_le(entry.rel_time);
+                    body.write_u16_le(entry.value);
+                }
+            }
+            Self::IncrementalUpdate {
+                update_kind,
+                payload,
+            } => {
+                body.write_u8(*update_kind);
+                body.write_bytes(payload);
+            }
+            Self::Control {
+                control_kind,
+                payload,
+            } => {
+                body.write_u8(*control_kind);
+                body.write_bytes(payload);
+            }
+            Self::UnknownSub { payload, .. } => {
+                body.write_bytes(payload);
+            }
+        }
+        let body_bytes = body.freeze();
+        writer.write_s2c_variable_u32_header(
+            Self::OPCODE,
+            5 + body_bytes.len(),
+            Some(Self::MAX_SIZE),
+        )?;
+        writer.write_bytes(&body_bytes);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cMasterPrenticeSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let total_len = read_s2c_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::MIN_SIZE,
+            Some(Self::MAX_SIZE),
+        )?;
+        let sub_cmd = reader.read_u8()?;
+        let pkt = match sub_cmd {
+            Self::SUB_FULL_TREE => {
+                let words = read_nul_tcvn3_str(reader)?;
+                let root_name = read_nul_tcvn3_str(reader)?;
+                let root = Box::new(MasterPrenticeNode::decode_tree(reader, 0)?);
+                Self::FullTree {
+                    words,
+                    root_name,
+                    root,
+                }
+            }
+            Self::SUB_PENDING_LIST => {
+                let count = reader.read_i16_le()?;
+                if count < 0 {
+                    return Err(ProtocolError::InvalidField(
+                        "S2cMasterPrenticeSync sub 0x16 count must be non-negative",
+                    ));
+                }
+                let mut entries = Vec::with_capacity((count as usize).min(reader.remaining() / 7));
+                for _ in 0..count {
+                    let name = read_nul_tcvn3_str(reader)?;
+                    let rel_time = reader.read_u32_le()?;
+                    let value = reader.read_u16_le()?;
+                    entries.push(MasterPrenticePendingEntry {
+                        name,
+                        rel_time,
+                        value,
+                    });
+                }
+                Self::PendingList { entries }
+            }
+            Self::SUB_INCREMENTAL_UPDATE => {
+                let update_kind = reader.read_u8()?;
+                let payload = reader.read_bytes(total_len - 7)?.to_vec();
+                Self::IncrementalUpdate {
+                    update_kind,
+                    payload,
+                }
+            }
+            Self::SUB_CONTROL => {
+                let control_kind = reader.read_u8()?;
+                let payload = reader.read_bytes(total_len - 7)?.to_vec();
+                Self::Control {
+                    control_kind,
+                    payload,
+                }
+            }
+            _ => {
+                let payload = reader.read_bytes(total_len - 6)?.to_vec();
+                return Ok(Self::UnknownSub { sub_cmd, payload });
+            }
+        };
+
+        if !reader.is_empty() {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: total_len - reader.remaining(),
+                actual: total_len,
+            });
+        }
+        Ok(pkt)
     }
 }
 

@@ -310,9 +310,10 @@ impl C2sOpcode {
             Self::CountDownChoice => PacketLengthSpec::Fixed(6),
             Self::ItemLockOp => PacketLengthSpec::Fixed(130),
             Self::NotifyBig => PacketLengthSpec::Fixed(10),
-            Self::MasterPrentice => PacketLengthSpec::VariableU16AtOffset1 {
-                min_size: 3,
-                max_size: 65535,
+            // z_unpacked.exe 0x0050c0a0..0x0050c254: u32 wLength at +0x01; sub 0x00..=0x0e span 6..=134 B.
+            Self::MasterPrentice => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 6,
+                max_size: 134,
             },
             Self::BaGuaSuit => PacketLengthSpec::Fixed(66),
             Self::SwordCollectorUpgrade => PacketLengthSpec::Fixed(1),
@@ -613,6 +614,7 @@ pub enum S2cOpcode {
     PlayerPkSync = 0x3a,
     ItemCountSync = 0x3b,
     ChatChannel = 0x3d,
+    FriendRelationSync = 0x3e,
     NpcSyncWithoutPos = 0x40,
     PlayerFactionSync = 0x41,
     SystemMessageId = 0x42,
@@ -659,6 +661,7 @@ pub enum S2cOpcode {
     DoScript = 0x7a,
     CountDownDialog = 0x7c,
     NpcMedSync = 0x7e,
+    MasterPrenticeSync = 0x7f,
     CombatStatusWithParam = 0x81,
     CombatStatusWithTail = 0x82,
     PlayerRebornSync = 0x87,
@@ -734,6 +737,11 @@ impl S2cOpcode {
             Self::ChatChannel => PacketLengthSpec::VariableU32AtOffset1 {
                 min_size: 9,
                 max_size: 4096,
+            },
+            // g_nProtocolSize[0x3e] = -1 (0x008f7684); handler 0x005e5fd0.
+            Self::FriendRelationSync => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 6,
+                max_size: 65536,
             },
             Self::NpcSyncWithoutPos => PacketLengthSpec::Fixed(25),
             Self::PlayerFactionSync => PacketLengthSpec::Fixed(2),
@@ -837,6 +845,11 @@ impl S2cOpcode {
                 max_size: 4096,
             },
             Self::NpcMedSync => PacketLengthSpec::Fixed(21),
+            // g_nProtocolSize[0x7f] = -1 (0x008f7788); handler 0x005e65d0.
+            Self::MasterPrenticeSync => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 6,
+                max_size: 65536,
+            },
             Self::CombatStatusWithParam => PacketLengthSpec::Fixed(11),
             Self::CombatStatusWithTail => PacketLengthSpec::Fixed(41),
             Self::PlayerRebornSync => PacketLengthSpec::Fixed(65),
@@ -877,6 +890,7 @@ impl S2cOpcode {
             Self::PlayerPkSync => "S2C_PlayerPkSync",
             Self::ItemCountSync => "S2C_ItemCountSync",
             Self::ChatChannel => "S2C_ChatChannel",
+            Self::FriendRelationSync => "S2C_FriendRelationSync",
             Self::NpcSyncWithoutPos => "S2C_NpcSyncWithoutPos",
             Self::PlayerFactionSync => "S2C_PlayerFactionSync",
             Self::SystemMessageId => "S2C_SystemMessageId",
@@ -920,6 +934,7 @@ impl S2cOpcode {
             Self::DoScript => "S2C_DoScript",
             Self::CountDownDialog => "S2C_CountDownDialog",
             Self::NpcMedSync => "S2C_NpcMedSync",
+            Self::MasterPrenticeSync => "S2C_MasterPrenticeSync",
             Self::CombatStatusWithParam => "S2C_CombatStatusWithParam",
             Self::CombatStatusWithTail => "S2C_CombatStatusWithTail",
             Self::PlayerRebornSync => "S2C_PlayerRebornSync",
@@ -964,6 +979,7 @@ impl TryFrom<u8> for S2cOpcode {
             0x3a => Ok(Self::PlayerPkSync),
             0x3b => Ok(Self::ItemCountSync),
             0x3d => Ok(Self::ChatChannel),
+            0x3e => Ok(Self::FriendRelationSync),
             0x40 => Ok(Self::NpcSyncWithoutPos),
             0x41 => Ok(Self::PlayerFactionSync),
             0x42 => Ok(Self::SystemMessageId),
@@ -1007,6 +1023,7 @@ impl TryFrom<u8> for S2cOpcode {
             0x7a => Ok(Self::DoScript),
             0x7c => Ok(Self::CountDownDialog),
             0x7e => Ok(Self::NpcMedSync),
+            0x7f => Ok(Self::MasterPrenticeSync),
             0x81 => Ok(Self::CombatStatusWithParam),
             0x82 => Ok(Self::CombatStatusWithTail),
             0x87 => Ok(Self::PlayerRebornSync),

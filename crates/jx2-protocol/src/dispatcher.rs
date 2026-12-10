@@ -46,8 +46,9 @@ use crate::quest::{
     S2cTaskProgressText,
 };
 use crate::social::{
-    C2sNotifyEnvelope, C2sPlayerSelectResult, C2sTeamCmd, S2cPlayerShowChat,
-    S2cSystemMessageFormat2, S2cSystemMessageParam, S2cSystemMessageText, S2cTeamSync,
+    C2sMasterPrentice, C2sNotifyEnvelope, C2sOnNotifyString, C2sPlayerSelectResult, C2sTeamCmd,
+    S2cFriendRelationSync, S2cMasterPrenticeSync, S2cPlayerShowChat, S2cSystemMessageFormat2,
+    S2cSystemMessageParam, S2cSystemMessageText, S2cTeamSync,
 };
 
 /// Thống kê lưu lượng điều phối gói tin mạng
@@ -135,6 +136,8 @@ pub enum ServerPacket {
     DynChannelSync(S2cDynChannelSync),
     NewTongHandler(S2cNewTongHandler),
     TeamSync(S2cTeamSync),
+    FriendRelationSync(Box<S2cFriendRelationSync>),
+    MasterPrenticeSync(Box<S2cMasterPrenticeSync>),
     PlayerPkSync(S2cPlayerPkSync),
     NpcTagValueSync(S2cNpcTagValueSync),
     NpcTongSync(S2cNpcTongSync),
@@ -224,6 +227,8 @@ impl ServerPacket {
             Self::DynChannelSync(p) => p.opcode(),
             Self::NewTongHandler(p) => p.opcode(),
             Self::TeamSync(p) => p.opcode(),
+            Self::FriendRelationSync(p) => p.opcode(),
+            Self::MasterPrenticeSync(p) => p.opcode(),
             Self::PlayerPkSync(p) => p.opcode(),
             Self::NpcTagValueSync(p) => p.opcode(),
             Self::NpcTongSync(p) => p.opcode(),
@@ -337,6 +342,8 @@ impl EncodePacket for ServerPacket {
             Self::DynChannelSync(p) => p.encode(writer),
             Self::NewTongHandler(p) => p.encode(writer),
             Self::TeamSync(p) => p.encode(writer),
+            Self::FriendRelationSync(p) => p.encode(writer),
+            Self::MasterPrenticeSync(p) => p.encode(writer),
             Self::PlayerPkSync(p) => p.encode(writer),
             Self::NpcTagValueSync(p) => p.encode(writer),
             Self::NpcTongSync(p) => p.encode(writer),
@@ -409,6 +416,8 @@ pub enum ClientPacket {
     RandomTaskCallBack(C2sRandomTaskCallBack),
     CatchLifeSkill(C2sCatchLifeSkill),
     SetMoodPhrase(C2sSetMoodPhrase),
+    MasterPrentice(C2sMasterPrentice),
+    OnNotifyString(C2sOnNotifyString),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -454,6 +463,8 @@ impl ClientPacket {
             Self::RandomTaskCallBack(p) => p.opcode(),
             Self::CatchLifeSkill(p) => p.opcode(),
             Self::SetMoodPhrase(p) => p.opcode(),
+            Self::MasterPrentice(p) => p.opcode(),
+            Self::OnNotifyString(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -503,6 +514,8 @@ impl EncodePacket for ClientPacket {
             Self::RandomTaskCallBack(p) => p.encode(writer),
             Self::CatchLifeSkill(p) => p.encode(writer),
             Self::SetMoodPhrase(p) => p.encode(writer),
+            Self::MasterPrentice(p) => p.encode(writer),
+            Self::OnNotifyString(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -751,6 +764,10 @@ impl ProtocolDispatcher {
                 S2cNewTongHandler::decode(&mut reader).map(ServerPacket::NewTongHandler)
             }
             Ok(S2cOpcode::TeamSync) => S2cTeamSync::decode(&mut reader).map(ServerPacket::TeamSync),
+            Ok(S2cOpcode::FriendRelationSync) => S2cFriendRelationSync::decode(&mut reader)
+                .map(|p| ServerPacket::FriendRelationSync(Box::new(p))),
+            Ok(S2cOpcode::MasterPrenticeSync) => S2cMasterPrenticeSync::decode(&mut reader)
+                .map(|p| ServerPacket::MasterPrenticeSync(Box::new(p))),
             Ok(S2cOpcode::PlayerPkSync) => {
                 S2cPlayerPkSync::decode(&mut reader).map(ServerPacket::PlayerPkSync)
             }
@@ -974,6 +991,12 @@ impl ProtocolDispatcher {
             }
             Ok(C2sOpcode::SetMoodPhrase) => {
                 C2sSetMoodPhrase::decode(&mut reader).map(ClientPacket::SetMoodPhrase)
+            }
+            Ok(C2sOpcode::MasterPrentice) => {
+                C2sMasterPrentice::decode(&mut reader).map(ClientPacket::MasterPrentice)
+            }
+            Ok(C2sOpcode::OnNotifyString) => {
+                C2sOnNotifyString::decode(&mut reader).map(ClientPacket::OnNotifyString)
             }
             Ok(_) => {
                 self.stats.unknown_c2s_opcodes += 1;

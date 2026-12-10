@@ -652,11 +652,33 @@ fn test_runtime_g_nprotocolsize_fixed_values() {
         PacketLengthSpec::Fixed(9)
     );
 
+    // z_unpacked.exe 0x0050c0a0..0x0050c254: u32 wLength at +0x01, sub 0x00..=0x0e span 6..=134 B.
+    assert_eq!(
+        C2sOpcode::MasterPrentice.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 6,
+            max_size: 134,
+        }
+    );
+    assert_eq!(
+        S2cOpcode::FriendRelationSync.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 6,
+            max_size: 65536,
+        }
+    );
+    assert_eq!(
+        S2cOpcode::MasterPrenticeSync.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 6,
+            max_size: 65536,
+        }
+    );
+
     let any_var = PacketLengthSpec::VariableU16AtOffset1 {
         min_size: 3,
         max_size: 65535,
     };
-    assert_eq!(C2sOpcode::MasterPrentice.length_spec(), any_var);
     assert_eq!(C2sOpcode::SyncRequire.length_spec(), any_var);
     assert_eq!(C2sOpcode::AgentRequire.length_spec(), any_var);
     assert_eq!(C2sOpcode::FightTeamNotify.length_spec(), any_var);
