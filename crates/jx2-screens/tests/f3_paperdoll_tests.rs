@@ -379,6 +379,7 @@ fn f3_tab0_emits_external_quad_at_role_img_and_secondary_tabs_omit_it() {
         );
     }
 
+    host.set_f3_marriage_enabled(true);
     for tab in 1..=4u8 {
         click_f3_widget(&mut host, &format!("BtnInfoPad_{tab}"), &mut now_ms);
         assert!(

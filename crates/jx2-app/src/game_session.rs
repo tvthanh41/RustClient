@@ -27,18 +27,18 @@ use jx2_nav::{
     ReconcileKind, VisualPositionReconciler, WorldPathEdgeKind, WorldPathGraph,
 };
 use jx2_protocol::{
-    encode_item_lock_password_slot, C2sBoxOperation, C2sCatchLifeSkill, C2sCommonInputNumber,
-    C2sCommonInputString, C2sExchangeMoney, C2sExtendChat, C2sItemLockOp, C2sNewTongHandler,
-    C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sNpcCommandSync, C2sNpcImmedCommandSync,
-    C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sRandomTaskCallBack, C2sRepairItem,
-    C2sSellItem, C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice, C2sStallSetSellAdv,
-    C2sStallSetSellState, C2sStallViewStall, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd,
-    C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange,
-    C2sUseItem, ClientPacket, ItemGridCoord, NpcCommandKind, PlayerShowChatDialogView,
-    S2cChatChannel, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove,
-    S2cItemSync, S2cLifeSkillSync, S2cNewTongHandler, S2cOpenUiSync, S2cPlayerShowChat,
-    S2cQuickBarSync, S2cTaskProgressPacked, S2cTaskProgressText, S2cTeamSyncEvent, ServerPacket,
-    WireAttackTarget,
+    encode_item_lock_password_slot, route_to_faction, C2sBoxOperation, C2sCatchLifeSkill,
+    C2sCommonInputNumber, C2sCommonInputString, C2sExchangeMoney, C2sExtendChat, C2sItemLockOp,
+    C2sNewTongHandler, C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sNpcCommandSync,
+    C2sNpcImmedCommandSync, C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem,
+    C2sRandomTaskCallBack, C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sStallBuy,
+    C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTeamCmd,
+    C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem,
+    C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem, ClientPacket, ItemGridCoord,
+    NpcCommandKind, PlayerShowChatDialogView, S2cChatChannel, S2cItemCountSync,
+    S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync, S2cLifeSkillSync,
+    S2cNewTongHandler, S2cOpenUiSync, S2cPlayerShowChat, S2cQuickBarSync, S2cTaskProgressPacked,
+    S2cTaskProgressText, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 pub use jx2_world::LocalStatAllocationState;
@@ -154,6 +154,35 @@ pub struct LocalPlayerIdentity {
     pub sex: u8, // 1 = male ("Nam"), 2 = female ("Nữ")
     pub level: u16,
     pub move_speed: u8,
+}
+
+/// F3 Tab 1 (`KUiPlayerBaseInfoPad`) player info snapshot (`S2C 0x23` + `0x3a`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalPlayerBaseInfo {
+    pub name: String,
+    pub reborn: u8,
+    pub level: u16,
+    pub faction: String,
+    pub tong_name: String,
+    pub tong_title: String,
+    pub pk_value: i32,
+    pub reputation: i32,
+}
+
+fn faction_name(faction_id: u8) -> &'static str {
+    match faction_id {
+        1 => "Thiếu Lâm",
+        2 => "Võ Đang",
+        3 => "Nga My",
+        4 => "Cái Bang",
+        5 => "Đường Môn",
+        6 => "Dương Môn",
+        7 => "Ngũ Độc",
+        8 => "Côn Lôn",
+        9 => "Minh giáo",
+        10 => "Thúy Yên",
+        _ => "Vô môn phái",
+    }
 }
 
 /// Outcome produced by [`GameSession::handle_combat_action`].
@@ -2983,6 +3012,49 @@ impl GameSession {
             sex: entity.sex,
             level: entity.level,
             move_speed: u8::try_from(speed).unwrap_or(u8::MAX),
+        })
+    }
+
+    /// Base info snapshot for F3 Tab 1 (`KUiPlayerBaseInfoPad`, `0xc75537f6`).
+    ///
+    /// Unsynced `U-F3T-1` fields (`reborn`, `Id`, `Cultural`, `Reputation` stars, `FactionContri`,
+    /// `WinCount`, `PKValue` true qi, `FactionPrestige`, `txtCharm`, `TitleList`, `EditNickName`)
+    /// are tracked in `docs/evidence/f3-attribute-pad-and-hud-zorder.md` Addendum 4/5 and wired
+    /// in TASK-22-50A/50B.
+    #[must_use]
+    pub fn local_player_base_info(&self) -> Option<LocalPlayerBaseInfo> {
+        let entity = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))?;
+        let tong_name = if entity.tong_name.trim().is_empty() {
+            "Chưa".to_string()
+        } else {
+            entity.tong_name.clone()
+        };
+        let tong_title = if entity.tong_title.trim().is_empty() {
+            "Chưa".to_string()
+        } else {
+            entity.tong_title.clone()
+        };
+        let pk_value = i32::from(self.sim.world.local_pk_state().pk_value().unwrap_or(0));
+        let reputation = self
+            .sim
+            .world
+            .local_equip_context()
+            .and_then(|ctx| ctx.faction_reputation)
+            .unwrap_or(0);
+        Some(LocalPlayerBaseInfo {
+            name: entity.name.clone(),
+            // TODO(FEAT-22-50A): read reborn from S2C 0x87 / task 0x602 (Addendum 4/5 U-3).
+            reborn: 0,
+            level: entity.level,
+            faction: faction_name(route_to_faction(entity.route)).to_string(),
+            tong_name,
+            tong_title,
+            pk_value,
+            reputation,
         })
     }
 
@@ -6830,5 +6902,91 @@ mod life_skill_and_book_tests {
             vec![ClientPacket::Notify(C2sNotifyEnvelope::Standard(pkt))]
         );
         assert!(session.request_book_add_point(0x09, 0, 1).is_err());
+    }
+
+    #[test]
+    fn local_player_base_info_reads_world_and_pk_with_chua_fallback() {
+        use jx2_protocol::{AntiAddictionState, S2cPlayerNormalSync};
+
+        let mut session = setup_session();
+        assert_eq!(session.local_player_base_info(), None);
+
+        let mut sync = S2cPlayerNormalSync {
+            player_id: 2001,
+            sex: 1,
+            figure: 1,
+            level: 96,
+            camp: 11, // Cái Bang Quyền -> route_to_faction(11) == 4 ("Cái Bang")
+            raw_0b: 0,
+            aux_0c: 5, // PK value 5
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 20,
+            stat_17: 20,
+            stat_19: 20,
+            stat_1b: 20,
+            stat_1d: 20,
+            field_1f: 0,
+            life: 1000,
+            field_27: 1000,
+            mana: 500,
+            field_2f: 500,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 0,
+            map_y: 0,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "cbtest".to_string(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        };
+        feed_pkt(&mut session, &sync);
+        assert_eq!(
+            session.local_player_base_info(),
+            Some(LocalPlayerBaseInfo {
+                name: "cbtest".to_string(),
+                reborn: 0,
+                level: 96,
+                faction: "Cái Bang".to_string(),
+                tong_name: "Chưa".to_string(),
+                tong_title: "Chưa".to_string(),
+                pk_value: 5,
+                reputation: 0,
+            })
+        );
+
+        sync.camp = 14; // Võ Đang Kiếm -> faction "Võ Đang"
+        sync.aux_0c = 2;
+        sync.tong_name = "Thiên Hạ".to_string();
+        sync.tong_title = "Bang Chủ".to_string();
+        feed_pkt(&mut session, &sync);
+        assert_eq!(
+            session.local_player_base_info(),
+            Some(LocalPlayerBaseInfo {
+                name: "cbtest".to_string(),
+                reborn: 0,
+                level: 96,
+                faction: "Võ Đang".to_string(),
+                tong_name: "Thiên Hạ".to_string(),
+                tong_title: "Bang Chủ".to_string(),
+                pk_value: 2,
+                reputation: 0,
+            })
+        );
     }
 }

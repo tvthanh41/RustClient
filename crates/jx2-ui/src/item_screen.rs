@@ -16,7 +16,7 @@ use jx2_render::coords::IsometricCamera;
 use crate::drag_drop::DRAG_THRESHOLD;
 use crate::event::{Modifiers, UiEvent};
 use crate::geometry::{PointI, RectI};
-use crate::layout::{ini::parse_layout, LayoutDoc, RawValue, WndClass};
+use crate::layout::{ini::parse_layout, LayoutDoc, RawValue, WidgetDef, WndClass};
 use crate::render::draw_list::{
     append_solid_box, DrawItem, DrawList, SpriteKey, UiQuad, UiTextCmd, F3_PAPERDOLL_TEXTURE_ID,
 };
@@ -361,6 +361,44 @@ pub fn compose_legacy_f3_layout(
     }
 
     doc.root = Some(frame_head);
+    // Keep frame header buttons (BtnClose, BtnHelp, BtnInfoPad_*) after AttributePad and tab pages
+    // so they render and hit-test above AttributePad's 6px overlap at x=378..384 (Addendum 4 §1).
+    let is_top_frame_btn = |name: &str| {
+        name.eq_ignore_ascii_case("BtnClose")
+            || name.eq_ignore_ascii_case("BtnHelp")
+            || name
+                .get(..11)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("BtnInfoPad_"))
+    };
+    let mut new_order = Vec::with_capacity(doc.sections.len());
+    let mut tail = Vec::new();
+    for idx in 0..doc.sections.len() {
+        if is_top_frame_btn(&doc.sections[idx].name) {
+            tail.push(idx);
+        } else {
+            new_order.push(idx);
+        }
+    }
+    if !tail.is_empty() {
+        new_order.extend(tail);
+        let mut old_to_new = vec![0usize; doc.sections.len()];
+        for (new_idx, &old_idx) in new_order.iter().enumerate() {
+            old_to_new[old_idx] = new_idx;
+        }
+        let mut old_slots: Vec<Option<WidgetDef>> = std::mem::take(&mut doc.sections)
+            .into_iter()
+            .map(Some)
+            .collect();
+        doc.sections = new_order
+            .into_iter()
+            .map(|old_idx| {
+                let mut sec = old_slots[old_idx].take().unwrap();
+                sec.parent_index = sec.parent_index.map(|p| old_to_new[p]);
+                sec
+            })
+            .collect();
+        doc.root = doc.root.map(|r| old_to_new[r]);
+    }
     doc
 }
 
@@ -431,6 +469,77 @@ fn disable_widget_by_name(screen: &mut OpenScreen, name: &str) {
     }
 }
 
+const F3_TAB1_PREFIX_FIELDS: [&str; 18] = [
+    "TabPage_1_Name",
+    "TabPage_1_Id",
+    "TabPage_1_Level",
+    "TabPage_1_Faction",
+    "TabPage_1_Title",
+    "TabPage_1_Cultural",
+    "TabPage_1_Reputation",
+    "TabPage_1_FactionContri",
+    "TabPage_1_WinCount",
+    "TabPage_1_LoseCount",
+    "TabPage_1_State",
+    "TabPage_1_Tong",
+    "TabPage_1_TongTitle",
+    "TabPage_1_PKValue",
+    "TabPage_1_Attrib",
+    "TabPage_1_FactionPrestige",
+    "TabPage_1_txtCharm",
+    "TabPage_1_txtFightTeam",
+];
+
+/// Applies legacy `KUiPlayerInfoFrame` tab gating (`0x00706b3c..0x00706c1e`) and shifts visible tabs contiguously.
+fn apply_f3_tab_gating(screen: &mut OpenScreen, marriage_enabled: bool) {
+    let mut base_slots: [Option<(i32, i32)>; 5] = [None; 5];
+    for (i, slot) in base_slots.iter_mut().enumerate() {
+        let name = format!("BtnInfoPad_{i}");
+        let Some(id) = screen.tree.find(&name) else {
+            continue;
+        };
+        let Some(w) = screen.tree.widget_mut(id) else {
+            continue;
+        };
+        let base_left = w.props.get_i32("_BaseLeft").unwrap_or(w.local.x);
+        let base_top = w.props.get_i32("_BaseTop").unwrap_or(w.local.y);
+        if !w.props.contains("_BaseLeft") {
+            w.props
+                .insert("_BaseLeft", RawValue::text(base_left.to_string()));
+            w.props
+                .insert("_BaseTop", RawValue::text(base_top.to_string()));
+        }
+        *slot = Some((base_left, base_top));
+    }
+
+    let mut next_slot = 0usize;
+    for i in 0..5 {
+        let name = format!("BtnInfoPad_{i}");
+        let Some(id) = screen.tree.find(&name) else {
+            continue;
+        };
+        let enabled = i < 4 || marriage_enabled;
+        if enabled {
+            let slot_pos = base_slots.get(next_slot).copied().flatten();
+            next_slot += 1;
+            let current_rect = screen.tree.widget(id).map(|w| w.local);
+            if let (Some((slot_x, slot_y)), Some(rect)) = (slot_pos, current_rect) {
+                if rect.x != slot_x || rect.y != slot_y {
+                    screen
+                        .tree
+                        .set_local_rect(id, RectI::new(slot_x, slot_y, rect.width, rect.height));
+                }
+            }
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.remove(WidgetFlags::HIDDEN | WidgetFlags::DISABLED);
+                w.flags.insert(WidgetFlags::INTERACTIVE);
+            }
+        } else {
+            hide_widget_by_name(screen, &name);
+        }
+    }
+}
+
 /// Binds native `KWnd*` widget classes, scripts, and missing-`.spr` guards on a legacy F3 screen.
 pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl FnMut(u32) -> bool) {
     if screen.hash != LEGACY_F3_FRAME_HASH {
@@ -459,6 +568,7 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
         }
     }
 
+    set_widget_class_and_script(screen, "WndTitle", WndClass::WndText, None);
     set_widget_class_and_script(
         screen,
         "BtnClose",
@@ -478,8 +588,57 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
             screen.set_button_checked(id, i == 0);
         }
     }
+    for (name, short_label) in [("BtnInfoPad_3", "Sư đồ"), ("BtnInfoPad_4", "Kết hôn")] {
+        if let Some(id) = screen.tree.find(name) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                if w.props.get_text("$Tip").is_none_or(|t| t.trim().is_empty()) {
+                    if let Some(old_label) = w.props.get_text("$Label").map(|s| s.into_owned()) {
+                        w.props.insert("$Tip", RawValue::text(old_label));
+                    }
+                }
+                w.props.insert("$Label", RawValue::text(short_label));
+            }
+        }
+    }
+    apply_f3_tab_gating(screen, false);
     set_widget_class_and_script(screen, "BtnInfoPad_5", WndClass::WndLabeledBtn, None);
     hide_widget_by_name(screen, "BtnInfoPad_5");
+
+    for name in F3_TAB1_PREFIX_FIELDS {
+        set_widget_class_and_script(screen, name, WndClass::WndPrefixText, None);
+    }
+    for clear_placeholder in [
+        "TabPage_1_Name",
+        "TabPage_1_Level",
+        "TabPage_1_Faction",
+        "TabPage_1_State",
+        "TabPage_1_EditNickName",
+    ] {
+        if let Some(id) = screen.tree.find(clear_placeholder) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.props.insert("$Text", RawValue::text(""));
+            }
+        }
+    }
+    for hidden_tab1 in [
+        "TabPage_1_Brother",
+        "TabPage_1_____txtFightTeam",
+        "TabPage_1_____btnFightTeam",
+        "TabPage_1_MatePic",
+        "TabPage_1_TxtMate",
+        "TabPage_1_ImgMate_0",
+        "TabPage_1_ImgMate_1",
+        "TabPage_1_ImgMate_2",
+        "TabPage_1_ImgMate_3",
+        "TabPage_1_ImgMate_4",
+        "TabPage_1_BtnScrollUp",
+        "TabPage_1_BtnScrollDown",
+        "TabPage_1_TitleList_List",
+        "TabPage_1_TitleList_Scroll",
+        "TabPage_1_TitleList_Scroll_Btn",
+    ] {
+        hide_widget_by_name(screen, hidden_tab1);
+    }
 
     for name in ["LevelUpBtn", "LevelUpFairBtn", "btnLeftPearl"] {
         set_widget_class_and_script(screen, name, WndClass::WndLabeledBtn, None);
@@ -955,6 +1114,7 @@ const FALLBACK_ITEM_MARKER_TINT: [u8; 4] = [208, 176, 96, 255];
 pub struct ItemScreenController {
     primary_room: u8,
     active_f3_tab: u8,
+    f3_marriage_enabled: bool,
     tooltips: TooltipManager<(ScreenId, InventoryLocation, u32)>,
     active_press: Option<PendingPress>,
     last_cursor: Option<PointI>,
@@ -969,6 +1129,7 @@ impl ItemScreenController {
         Self {
             primary_room,
             active_f3_tab: 0,
+            f3_marriage_enabled: false,
             tooltips: TooltipManager::default(),
             active_press: None,
             last_cursor: None,
@@ -983,10 +1144,31 @@ impl ItemScreenController {
         self.active_f3_tab
     }
 
-    /// Switches the active legacy F3 tab (`0..=4`), toggling `BtnInfoPad_0..4` check states
-    /// and Tab 0 vs `TabPage_1..4` visibility.
+    /// Returns whether F3 Tab 4 (`Kết hôn`) is enabled.
+    pub fn f3_marriage_enabled(&self) -> bool {
+        self.f3_marriage_enabled
+    }
+
+    /// Sets whether F3 Tab 4 (`Kết hôn`) is enabled, updating `BtnInfoPad_4` gating on `screen`.
+    pub fn set_f3_marriage_enabled(&mut self, screen: Option<&mut OpenScreen>, enabled: bool) {
+        self.f3_marriage_enabled = enabled;
+        if let Some(screen) = screen {
+            if screen.hash == LEGACY_F3_FRAME_HASH {
+                apply_f3_tab_gating(screen, enabled);
+                if !enabled && self.active_f3_tab == 4 {
+                    self.set_f3_tab(screen, 0);
+                }
+            }
+        }
+    }
+
+    /// Switches the active legacy F3 tab (`0..=4`), toggling `BtnInfoPad_0..4` check states,
+    /// `WndTitle` text from the active pad's `$WndTitle`, and Tab 0 vs `TabPage_1..4` visibility.
     pub fn set_f3_tab(&mut self, screen: &mut OpenScreen, tab: u8) {
-        let tab = tab.min(4);
+        let mut tab = tab.min(4);
+        if tab == 4 && !self.f3_marriage_enabled {
+            tab = 0;
+        }
         self.active_f3_tab = tab;
         if tab != 0 {
             self.stat_draft.shift_bulk_stat = None;
@@ -1005,6 +1187,7 @@ impl ItemScreenController {
                 screen.set_button_checked(id, i as u8 == tab);
             }
         }
+        apply_f3_tab_gating(screen, self.f3_marriage_enabled);
         let show_tab0 = tab == 0;
         for name in ["Main", "AttributePad"] {
             if let Some(id) = screen.tree.find(name) {
@@ -1026,6 +1209,27 @@ impl ItemScreenController {
             if let Some(id) = screen.tree.find(&name) {
                 if let Some(w) = screen.tree.widget_mut(id) {
                     w.flags.set(WidgetFlags::HIDDEN, idx != tab);
+                }
+            }
+        }
+        let tab_root_name = match tab {
+            0 => "Main",
+            1 => "TabPage_1",
+            2 => "TabPage_2",
+            3 => "TabPage_3",
+            _ => "TabPage_4",
+        };
+        let active_title = screen
+            .tree
+            .find(tab_root_name)
+            .and_then(|id| screen.tree.widget(id))
+            .and_then(|w| w.props.get_text("$WndTitle"))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if let Some(title) = active_title {
+            if let Some(id) = screen.tree.find("WndTitle") {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.props.insert("$Text", RawValue::text(title));
                 }
             }
         }
@@ -1516,6 +1720,10 @@ impl ItemScreenController {
         prepend_item_panel_background(screen, part);
         if has_legacy_image(screen) {
             append_f3_identity(screen, part, session);
+            if self.active_f3_tab == 1 {
+                append_f3_tab1_base_info(screen, part, session, metrics);
+                return;
+            }
             if self.active_f3_tab != 0 {
                 return;
             }
@@ -3146,6 +3354,191 @@ fn append_f3_identity(screen: &OpenScreen, part: &mut DrawList, session: &GameSe
     push_f3_widget_text(screen, part, "WndLabel", sex_label, [255, 255, 255]);
 }
 
+fn append_f3_tab1_base_info(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    session: &GameSession,
+    metrics: &dyn TextMetrics,
+) {
+    const DEFAULT_PREFIX_COLOR: [u8; 3] = [130, 202, 156];
+    const DEFAULT_VALUE_COLOR: [u8; 3] = [255, 255, 255];
+
+    let Some(page_id) = screen.tree.find("TabPage_1") else {
+        return;
+    };
+    if screen
+        .tree
+        .widget(page_id)
+        .is_none_or(|w| w.flags.contains(WidgetFlags::HIDDEN))
+    {
+        return;
+    }
+
+    let info = session.local_player_base_info();
+    let name_val = info
+        .as_ref()
+        .map(|i| i.name.as_str())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or("-")
+        .to_string();
+    let level_val = info.as_ref().map_or_else(
+        || "-".to_string(),
+        |i| format!("{} chuyển {} cấp", i.reborn, i.level),
+    );
+    let faction_val = info
+        .as_ref()
+        .map_or_else(|| "-".to_string(), |i| i.faction.clone());
+    let tong_val = info
+        .as_ref()
+        .map_or_else(|| "Chưa".to_string(), |i| i.tong_name.clone());
+    let tong_title_val = info
+        .as_ref()
+        .map_or_else(|| "Chưa".to_string(), |i| i.tong_title.clone());
+    let pk_val = info
+        .as_ref()
+        .map_or_else(|| "0".to_string(), |i| i.pk_value.to_string());
+    let rep_val = info
+        .as_ref()
+        .map_or_else(|| "0".to_string(), |i| i.reputation.to_string());
+
+    // Unsynced U-F3T-1 fields default cleanly to "0"/"-" until TASK-22-50A/50B.
+    let entries: [(&str, String); 18] = [
+        ("TabPage_1_Name", name_val),
+        ("TabPage_1_Id", "0".to_string()),
+        ("TabPage_1_Level", level_val),
+        ("TabPage_1_Faction", faction_val),
+        ("TabPage_1_Title", "-".to_string()),
+        ("TabPage_1_Cultural", "-".to_string()),
+        ("TabPage_1_Reputation", "0".to_string()),
+        ("TabPage_1_FactionContri", "-".to_string()),
+        ("TabPage_1_WinCount", "0".to_string()),
+        ("TabPage_1_LoseCount", pk_val),
+        ("TabPage_1_State", rep_val),
+        ("TabPage_1_Tong", tong_val),
+        ("TabPage_1_TongTitle", tong_title_val),
+        ("TabPage_1_PKValue", "0".to_string()),
+        ("TabPage_1_Attrib", "-".to_string()),
+        ("TabPage_1_FactionPrestige", "0".to_string()),
+        ("TabPage_1_txtCharm", "0".to_string()),
+        ("TabPage_1_txtFightTeam", "-".to_string()),
+    ];
+
+    let bound_ids: Vec<(WidgetId, String)> = entries
+        .into_iter()
+        .filter_map(|(name, value)| Some((screen.tree.find(name)?, value)))
+        .collect();
+    if bound_ids.is_empty() {
+        return;
+    }
+
+    let mut removed_texts = 0usize;
+    part.items.retain(|item| {
+        let remove = matches!(item, DrawItem::Text(cmd) if bound_ids.iter().any(|(id, _)| *id == cmd.widget));
+        if remove {
+            removed_texts += 1;
+        }
+        !remove
+    });
+    part.stats.texts = part.stats.texts.saturating_sub(removed_texts);
+
+    for (wid, value) in bound_ids {
+        let Some(w) = screen.tree.widget(wid) else {
+            continue;
+        };
+        if w.flags.contains(WidgetFlags::HIDDEN) {
+            continue;
+        }
+        let scissor = w.absolute.intersect(&w.clip);
+        if scissor.is_empty() {
+            continue;
+        }
+        let font = w
+            .props
+            .get_i32("Font")
+            .map(|f| f.clamp(1, 200) as u16)
+            .unwrap_or(12);
+        let color = w.props.get_color("Color").unwrap_or(DEFAULT_VALUE_COLOR);
+        let border = w.props.get_color("BorderColor");
+        let h_align = w
+            .props
+            .get_i32("HAlign")
+            .map(|v| v.clamp(0, 2) as u8)
+            .unwrap_or(0);
+        let v_align = w
+            .props
+            .get_i32("VAlign")
+            .map(|v| v.clamp(0, 2) as u8)
+            .unwrap_or(0);
+        let prefix = w
+            .props
+            .get_text("$PrefixText")
+            .map(|s| s.trim_end().to_string())
+            .unwrap_or_default();
+
+        if !prefix.is_empty() {
+            let prefix_color = w
+                .props
+                .get_color("PrefixColor")
+                .unwrap_or(DEFAULT_PREFIX_COLOR);
+            let prefix_border = w.props.get_color("PrefixBorderColor").or(border);
+            let prefix_advance = metrics.advance(&format!("{prefix} "), font).max(0);
+            part.items.push(DrawItem::Text(UiTextCmd {
+                widget: wid,
+                text: Arc::from(prefix),
+                font,
+                color: prefix_color,
+                border: prefix_border,
+                rect: w.absolute,
+                h_align: 0,
+                v_align,
+                multiline: false,
+                row_space: 0,
+                scissor,
+            }));
+            part.stats.texts += 1;
+
+            let val_rect = RectI::new(
+                w.absolute.x + prefix_advance,
+                w.absolute.y,
+                (w.absolute.width - prefix_advance).max(0),
+                w.absolute.height,
+            );
+            let val_scissor = val_rect.intersect(&w.clip);
+            if !val_scissor.is_empty() && !value.is_empty() {
+                part.items.push(DrawItem::Text(UiTextCmd {
+                    widget: wid,
+                    text: Arc::from(value),
+                    font,
+                    color,
+                    border,
+                    rect: val_rect,
+                    h_align: 0,
+                    v_align,
+                    multiline: false,
+                    row_space: 0,
+                    scissor: val_scissor,
+                }));
+                part.stats.texts += 1;
+            }
+        } else if !value.is_empty() {
+            part.items.push(DrawItem::Text(UiTextCmd {
+                widget: wid,
+                text: Arc::from(value),
+                font,
+                color,
+                border,
+                rect: w.absolute,
+                h_align,
+                v_align,
+                multiline: false,
+                row_space: 0,
+                scissor,
+            }));
+            part.stats.texts += 1;
+        }
+    }
+}
+
 fn append_f3_elements(screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
     let combat = session.local_combat_attributes();
     for idx in 0..5 {
@@ -3616,5 +4009,163 @@ mod tests {
         assert!(unid_lines
             .iter()
             .any(|l| l.text == "Độ bền: 0/200" && l.color == [235, 90, 90]));
+    }
+
+    #[test]
+    fn f3_tab_overlap_gating_wndtitle_and_tab1_prefix_promotion() {
+        let frame = parse_layout(
+            b"[MainHead]\n._WndType=WndImage\nLeft=1\nTop=55\nWidth=380\nHeight=500\n\
+              [WndTitle]\n._Parent=MainHead\nLeft=0\nTop=8\nWidth=340\nHeight=16\n$Text=OldTitle\n\
+              [BtnInfoPad_0]\n._WndType=WndLabeledBtn\nLeft=5\nTop=31\nWidth=75\nHeight=20\n$Label=Trang b\xE1\xBB\x8B\n\
+              [BtnInfoPad_1]\n._WndType=WndLabeledBtn\nLeft=81\nTop=31\nWidth=75\nHeight=20\n$Label=Tin t\xE1\xBB\xA9c\n\
+              [BtnInfoPad_2]\n._WndType=WndLabeledBtn\nLeft=158\nTop=31\nWidth=75\nHeight=20\n$Label=Th\xC3\xBA nu\xC3\xB4i\n\
+              [BtnInfoPad_3]\n._WndType=WndLabeledBtn\nLeft=232\nTop=31\nWidth=75\nHeight=20\n$Tip=Th\xC3\xB4ng tin s\xC6\xB0 \xC4\x91\xE1\xBB\x93\n$Label=Th\xC3\xB4ng tin s\xC6\xB0 \xC4\x91\xE1\xBB\x93\n\
+              [BtnInfoPad_4]\n._WndType=WndLabeledBtn\nLeft=309\nTop=31\nWidth=75\nHeight=20\n$Tip=Th\xC3\xB4ng tin k\xE1\xBA\xBFt h\xC3\xB4n\n$Label=Th\xC3\xB4ng tin k\xE1\xBA\xBFt h\xC3\xB4n\n",
+            LEGACY_F3_FRAME_HASH,
+        );
+        let equip = parse_layout(
+            b"[Main]\n._WndType=WndImage\nLeft=10\nTop=57\nWidth=360\nHeight=400\nDummyWnd=1\n$WndTitle=Nh\xC3\xA2n v\xE1\xBA\xADt\n\
+              [AttributePad]\nLeft=368\nTop=-58\nWidth=178\nHeight=506\nDummyWnd=1\n",
+            LEGACY_F3_EQUIP_HASH,
+        );
+        let tab1 = parse_layout(
+            b"[Main]\n._WndType=WndImage\nLeft=0\nTop=53\nWidth=0\nHeight=0\n$WndTitle=Nh\xC3\xA2n v\xE1\xBA\xADt\n\
+              [Name]\n._WndType=WndText\nLeft=118\nTop=166\nWidth=100\nHeight=12\n$Text=T\xC3\xAAn\n\
+              [Level]\n._WndType=WndText\nLeft=22\nTop=260\nWidth=170\nHeight=14\n$PrefixText=C\xE1\xBA\xA5p:\n$Text=C\xE1\xBA\xA5p:\n\
+              [Tong]\n._WndType=WndText\nLeft=22\nTop=365\nWidth=170\nHeight=15\n$PrefixText=Bang ph\xC3\xA1i:\n$Text=Ch\xC6\xB0a\n\
+              [Brother]\n._WndType=WndText\nLeft=39\nTop=308\nWidth=170\nHeight=15\n$PrefixText=K\xE1\xBA\xBFt ngh\xC4\xA9a:\n\
+              [TitleList_List]\n._WndType=WndList\nLeft=0\nTop=0\nWidth=50\nHeight=90\n",
+            LEGACY_F3_TAB1_BASE_INFO_HASH,
+        );
+        let tab2 = parse_layout(
+            b"[Main]\n._WndType=WndImage\nLeft=0\nTop=57\nWidth=390\nHeight=388\n$WndTitle=Th\xC3\xB4ng tin b\xE1\xBA\xA1n \xC4\x91\xE1\xBB\x93ng h\xC3\xA0nh\n",
+            LEGACY_F3_TAB2_PET_HASH,
+        );
+        let composed =
+            compose_legacy_f3_layout(&frame, &equip, [Some(&tab1), Some(&tab2), None, None]);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![composed]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_F3_FRAME_HASH));
+
+        let mut controller = ItemScreenController::new(ROOM_BAG);
+        {
+            let screen = &mut shell.screens_mut()[0];
+            bind_legacy_f3_widgets(screen, |_| true);
+            controller.set_f3_tab(screen, 0);
+
+            // Unmarried: BtnInfoPad_4 is hidden; WndTitle updated from Tab 0 $WndTitle.
+            let btn4 = screen.tree.find("BtnInfoPad_4").unwrap();
+            assert!(screen
+                .tree
+                .widget(btn4)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN));
+            let title_id = screen.tree.find("WndTitle").unwrap();
+            assert_eq!(
+                screen.tree.widget(title_id).unwrap().class,
+                WndClass::WndText
+            );
+            assert_eq!(
+                screen
+                    .tree
+                    .widget(title_id)
+                    .unwrap()
+                    .props
+                    .get_text("$Text")
+                    .as_deref(),
+                Some("Nhân vật")
+            );
+
+            // BtnInfoPad_3/4 disambiguated labels + preserved $Tip.
+            let btn3 = screen.tree.find("BtnInfoPad_3").unwrap();
+            assert_eq!(
+                screen
+                    .tree
+                    .widget(btn3)
+                    .unwrap()
+                    .props
+                    .get_text("$Label")
+                    .as_deref(),
+                Some("Sư đồ")
+            );
+            assert_eq!(
+                screen
+                    .tree
+                    .widget(btn4)
+                    .unwrap()
+                    .props
+                    .get_text("$Label")
+                    .as_deref(),
+                Some("Kết hôn")
+            );
+            assert_eq!(
+                screen
+                    .tree
+                    .widget(btn3)
+                    .unwrap()
+                    .props
+                    .get_text("$Tip")
+                    .as_deref(),
+                Some("Thông tin sư đồ")
+            );
+            assert_eq!(
+                screen
+                    .tree
+                    .widget(btn4)
+                    .unwrap()
+                    .props
+                    .get_text("$Tip")
+                    .as_deref(),
+                Some("Thông tin kết hôn")
+            );
+
+            // Tab 1 promotion & colliding/internal hiding.
+            for promoted in ["TabPage_1_Name", "TabPage_1_Level", "TabPage_1_Tong"] {
+                let id = screen.tree.find(promoted).unwrap();
+                assert_eq!(
+                    screen.tree.widget(id).unwrap().class,
+                    WndClass::WndPrefixText
+                );
+            }
+            for hidden in ["TabPage_1_Brother", "TabPage_1_TitleList_List"] {
+                let id = screen.tree.find(hidden).unwrap();
+                assert!(screen
+                    .tree
+                    .widget(id)
+                    .unwrap()
+                    .flags
+                    .contains(WidgetFlags::HIDDEN));
+            }
+
+            // Enable marriage and test right-edge overlap hit at MainHead + (380, 40) -> (381, 95).
+            controller.set_f3_marriage_enabled(Some(screen), true);
+            assert!(!screen
+                .tree
+                .widget(btn4)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN));
+            assert_eq!(
+                screen.tree.hit_test_interactive(PointI::new(381, 95)),
+                Some(btn4)
+            );
+
+            // Switching to Tab 2 updates WndTitle.
+            controller.set_f3_tab(screen, 2);
+            assert_eq!(
+                screen
+                    .tree
+                    .widget(title_id)
+                    .unwrap()
+                    .props
+                    .get_text("$Text")
+                    .as_deref(),
+                Some("Thông tin bạn đồng hành")
+            );
+        }
     }
 }

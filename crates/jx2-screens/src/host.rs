@@ -10997,6 +10997,18 @@ impl ScreenHost {
         Some((&login.role_preview, vfs, viewport_rect))
     }
 
+    pub fn set_f3_marriage_enabled(&mut self, enabled: bool) {
+        let Some(world) = self.world.as_mut() else {
+            return;
+        };
+        let screen = self
+            .shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH);
+        world.controller.set_f3_marriage_enabled(screen, enabled);
+    }
+
     #[must_use]
     pub fn f3_paperdoll_inputs(
         &self,
