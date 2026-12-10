@@ -981,6 +981,7 @@ fn sync_legacy_f5_route_layout(
     world.skill_ui.active_f5_route = Some(route);
     if shell.reload_open_screen(skill_screen::LEGACY_F5_FRAME_HASH) {
         world.skill_ui.pending_drag = None;
+        world.skill_ui.hovered_skill = None;
         if let Some(screen) = shell
             .screens_mut()
             .iter_mut()
@@ -3501,6 +3502,7 @@ impl ScreenHost {
                     .is_none()
                 {
                     world.skill_ui.selector.active = None;
+                    world.skill_ui.hovered_skill = None;
                     return None;
                 }
                 Some(mode)
@@ -3531,6 +3533,7 @@ impl ScreenHost {
                                     }
                                 }
                                 world.skill_ui.selector.active = None;
+                                world.skill_ui.hovered_skill = None;
                                 world.hovered_world_target = None;
                                 return ShellResult {
                                     consumed: true,
@@ -3540,6 +3543,7 @@ impl ScreenHost {
                             }
                             if !over_slot {
                                 world.skill_ui.selector.active = None;
+                                world.skill_ui.hovered_skill = None;
                                 world.hovered_world_target = None;
                                 return ShellResult {
                                     consumed: true,
@@ -3568,6 +3572,7 @@ impl ScreenHost {
                     } => {
                         if let Some(world) = self.world.as_mut() {
                             world.skill_ui.selector.active = None;
+                            world.skill_ui.hovered_skill = None;
                             world.hovered_world_target = None;
                         }
                         return ShellResult {
@@ -5018,11 +5023,15 @@ impl ScreenHost {
         }
 
         if let Some(world) = self.world.as_mut() {
+            if self.shell.has_modal() {
+                world.skill_ui.hovered_skill = None;
+            }
             if result.closed.is_some_and(skill_screen::is_f5_skills_hash)
                 || result.opened.is_some_and(skill_screen::is_f5_skills_hash)
             {
                 world.skill_ui.scroll_offset = 0;
                 world.skill_ui.learn_mode = false;
+                world.skill_ui.hovered_skill = None;
             }
             if result.closed.is_some_and(quest_log::is_quest_log_hash)
                 || result.opened.is_some_and(quest_log::is_quest_log_hash)
@@ -5270,6 +5279,7 @@ impl ScreenHost {
                 world.chat_ui.active_item_link_tooltip = None;
                 world.left_world_move_held = false;
                 world.hovered_world_target = None;
+                world.skill_ui.hovered_skill = None;
             }
             if matches!(event, InputEvent::WindowFocusChanged(false))
                 || result.closed.is_some_and(skill_screen::is_f5_skills_hash)
@@ -5362,6 +5372,7 @@ impl ScreenHost {
                             }
                             if self.shell.open_full(skill_screen::F5_INFO_HASH, true, true) {
                                 world.hovered_world_target = None;
+                                world.skill_ui.hovered_skill = None;
                                 world.skill_ui.info_target = Some((local_dw_id, skill_id));
                                 result.opened = Some(skill_screen::F5_INFO_HASH);
                                 result.consumed = true;
@@ -5443,6 +5454,7 @@ impl ScreenHost {
                                             );
                                         }
                                         world.quest_ui.pending_cancel_task_id = Some(task_id);
+                                        world.skill_ui.hovered_skill = None;
                                         result.opened = Some(quest_log::LEGACY_TASK_CANCEL_HASH);
                                         result.consumed = true;
                                         result.redraw = true;
@@ -6526,6 +6538,7 @@ impl ScreenHost {
                                     result.redraw = true;
                                 } else if hit_f4_sort_button(&self.shell, self.last_cursor) {
                                     if self.shell.open_modal(F4_SORT_CONFIRM_MODAL_HASH) {
+                                        world.skill_ui.hovered_skill = None;
                                         result.opened = Some(F4_SORT_CONFIRM_MODAL_HASH);
                                     }
                                     result.consumed = true;
@@ -6539,6 +6552,7 @@ impl ScreenHost {
                                         owner,
                                         now_ms,
                                     ) {
+                                        world.skill_ui.hovered_skill = None;
                                         result.opened =
                                             Some(item_protection::F4_PROTECTION_MODAL_HASH);
                                     }
@@ -7288,11 +7302,24 @@ impl ScreenHost {
                     }
                 }
                 InputEvent::MouseMove { logical, .. } => {
+                    let pointer = PointI::from(*logical);
+                    let next_skill_hover = skill_screen::resolve_hovered_skill(
+                        &self.shell,
+                        &world.session,
+                        &world.skill_ui,
+                        pointer,
+                    );
+                    if world.skill_ui.hovered_skill != next_skill_hover
+                        || next_skill_hover.is_some()
+                    {
+                        world.skill_ui.hovered_skill = next_skill_hover;
+                        result.redraw = true;
+                    }
                     if !self.shell.has_modal()
                         && npc_dialog_panel::hover_msg_sel_row(
                             &self.shell,
                             &mut world.session,
-                            PointI::from(*logical),
+                            pointer,
                             metrics,
                         )
                     {
@@ -7481,6 +7508,9 @@ impl ScreenHost {
                 bind_legacy_screen_widgets(screen);
                 self.options.load_resolutions_from_screen(screen);
             }
+            if let Some(world) = self.world.as_mut() {
+                world.skill_ui.hovered_skill = None;
+            }
             result.opened = Some(options_hash);
             result.consumed = true;
             result.redraw = true;
@@ -7503,6 +7533,7 @@ impl ScreenHost {
                 .layout_cells(&world.session, self.shell.viewport())
                 .is_some();
             world.skill_ui.selector.active = None;
+            world.skill_ui.hovered_skill = None;
             if visible {
                 return true;
             }
@@ -7576,6 +7607,7 @@ impl ScreenHost {
                 world.skill_ui.learn_mode = false;
                 world.skill_ui.info_target = None;
                 world.skill_ui.scroll_offset = 0;
+                world.skill_ui.hovered_skill = None;
             }
         } else if closed_hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH {
             if let Some(world) = self.world.as_mut() {
@@ -7677,6 +7709,9 @@ impl ScreenHost {
             {
                 bind_legacy_screen_widgets(screen);
             }
+            if let Some(world) = self.world.as_mut() {
+                world.skill_ui.hovered_skill = None;
+            }
             result.opened = Some(system_menu_hash);
             result.consumed = true;
             result.redraw = true;
@@ -7757,6 +7792,7 @@ impl ScreenHost {
                                 }
                                 world.skill_ui.scroll_offset = 0;
                                 world.skill_ui.learn_mode = false;
+                                world.skill_ui.hovered_skill = None;
                             } else if result.closed == Some(f5_hash) {
                                 world.skill_ui.scroll_offset = 0;
                                 world.skill_ui.learn_mode = false;
@@ -7765,6 +7801,7 @@ impl ScreenHost {
                                     skill_screen::F5_INFO_HASH,
                                 );
                                 world.skill_ui.info_target = None;
+                                world.skill_ui.hovered_skill = None;
                             }
                         }
                     }
@@ -7792,6 +7829,7 @@ impl ScreenHost {
                                     Some(target_mode)
                                 };
                             world.skill_ui.selector = next_selector;
+                            world.skill_ui.hovered_skill = None;
                             result.consumed = true;
                             result.redraw = true;
                         }
@@ -8511,6 +8549,7 @@ impl ScreenHost {
                                 }
                             }
                             result.opened = Some(modal_hash);
+                            world.skill_ui.hovered_skill = None;
                         }
                     }
                 }
@@ -8549,6 +8588,7 @@ impl ScreenHost {
                                     bind_legacy_f4_lock_op_widgets(screen, protection_enabled);
                                 }
                                 result.opened = Some(LEGACY_F4_LOCK_OP_HASH);
+                                world.skill_ui.hovered_skill = None;
                             }
                         } else {
                             let owner = skill_screen::local_player_dw_id(&world.session);
@@ -8560,6 +8600,7 @@ impl ScreenHost {
                                 now_ms,
                             ) {
                                 result.opened = Some(item_protection::F4_PROTECTION_MODAL_HASH);
+                                world.skill_ui.hovered_skill = None;
                             }
                         }
                     }
@@ -8580,6 +8621,7 @@ impl ScreenHost {
                         now_ms,
                     ) {
                         result.opened = Some(item_protection::F4_PROTECTION_MODAL_HASH);
+                        world.skill_ui.hovered_skill = None;
                     }
                 }
                 SCRIPT_F4_PASSWORD => {
@@ -8593,6 +8635,7 @@ impl ScreenHost {
                             now_ms,
                         ) {
                             result.opened = Some(item_protection::F4_PROTECTION_MODAL_HASH);
+                            world.skill_ui.hovered_skill = None;
                         }
                     }
                 }
@@ -8607,6 +8650,7 @@ impl ScreenHost {
                         world.skill_ui.scroll_offset = 0;
                         let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
                         world.skill_ui.info_target = None;
+                        world.skill_ui.hovered_skill = None;
                     }
                 }
                 skill_screen::SCRIPT_QB_PREV_PAGE | skill_screen::SCRIPT_QB_NEXT_PAGE => {
@@ -8620,6 +8664,7 @@ impl ScreenHost {
                     } else {
                         (cur + pages - 1) % pages
                     };
+                    world.skill_ui.hovered_skill = None;
                 }
                 crate::minimap::SCRIPT_MINIMAP_LARGE => {
                     open_legacy_regional_map(
@@ -8881,11 +8926,13 @@ impl ScreenHost {
                         }
                         world.skill_ui.scroll_offset = 0;
                         world.skill_ui.learn_mode = false;
+                        world.skill_ui.hovered_skill = None;
                     } else if result.closed == Some(f5_hash) {
                         world.skill_ui.scroll_offset = 0;
                         world.skill_ui.learn_mode = false;
                         let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
                         world.skill_ui.info_target = None;
+                        world.skill_ui.hovered_skill = None;
                     }
                 }
                 chat::SCRIPT_CHAT_TOGGLE_F11 => {
@@ -8932,6 +8979,7 @@ impl ScreenHost {
                             bind_legacy_screen_widgets(screen);
                         }
                         result.opened = Some(system_menu_hash);
+                        world.skill_ui.hovered_skill = None;
                     }
                 }
                 npc_dialog_panel::SCRIPT_GET_STRING_OK => {
@@ -9735,6 +9783,9 @@ impl ScreenHost {
             if self.shell.has_modal() || world.world_map.is_open() {
                 world.left_world_move_held = false;
                 world.hovered_world_target = None;
+                if self.shell.has_modal() {
+                    world.skill_ui.hovered_skill = None;
+                }
             } else if let Some(hover) = world.hovered_world_target {
                 let stale = match hover {
                     WorldHoverTarget::Entity(dw_id) => world
@@ -10353,6 +10404,29 @@ impl ScreenHost {
             if let Some((anchor, title, lines)) = world.chat_ui.active_item_link_tooltip.as_ref() {
                 chat::draw_item_link_tooltip(&mut list, viewport, *anchor, title, lines, metrics);
             }
+            if !self.shell.has_modal()
+                && world.chat_ui.active_item_link_tooltip.is_none()
+                && world.controller.visible_tooltip(now_ms).is_none()
+                && world.skill_ui.hovered_skill.is_some()
+            {
+                if let Some(hovered) = skill_screen::resolve_hovered_skill(
+                    &self.shell,
+                    &world.session,
+                    &world.skill_ui,
+                    self.last_cursor,
+                ) {
+                    let vfs = self.active_world_vfs().map(|v| v.as_ref());
+                    skill_screen::draw_skill_tooltip_overlay(
+                        &world.session,
+                        vfs,
+                        hovered,
+                        self.last_cursor,
+                        viewport,
+                        &mut list,
+                        metrics,
+                    );
+                }
+            }
             if !self.shell.has_modal() {
                 if let Some(menu) = world.player_menu.as_ref() {
                     player_interact::draw_player_social_menu(&mut list, viewport, menu);
@@ -10896,6 +10970,7 @@ fn sync_skill_ui_panels_inner(
             world.skill_ui.scroll_offset = 0;
             world.skill_ui.info_target = None;
             world.skill_ui.pending_drag = None;
+            world.skill_ui.hovered_skill = None;
         }
         jx2_app::PendingSkillUiCommand::Open { learn_mode } => {
             let was_open = shell.screens().iter().any(|s| s.hash == f5_hash);

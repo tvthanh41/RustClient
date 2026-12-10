@@ -15,7 +15,7 @@ use jx2_screens::host::{
 };
 use jx2_screens::npc_dialog_panel::{NPC_MSG_SEL_HASH, NPC_TALK_INFO_HASH};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
-use jx2_ui::{DawnUiShell, DrawItem, LayoutLoader, RectI, SpriteKey};
+use jx2_ui::{parse_layout, DawnUiShell, DrawItem, LayoutLoader, RectI, SpriteKey};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
     RegionCoord, SkillDef, SkillTable, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
@@ -1542,5 +1542,503 @@ fn legacy_f5_gates_learn_buttons_on_s2c_and_draws_levels_at_use_level_label_btn(
             DrawItem::Quad(q) if q.key.hash == learn_spr_hash || q.key.hash == level_up_spr_hash
         )),
         "reopening via F5 hotkey after close must keep learn_mode == false"
+    );
+}
+
+#[test]
+fn f5_hover_renders_learned_and_unlearned_skill_tooltips_and_clears_on_leave() {
+    let vfs = pak_vfs(&[
+        "shiina.pak",
+        "update_c.pak",
+        "settings_c.pak",
+        "settings.pak",
+        "ui.pak",
+        "image.pak",
+        "uimage.pak",
+    ]);
+    let data_dir = Path::new(REAL_CLIENT_DIR).join("data");
+    let archives = vec![
+        PakArchive::open(data_dir.join("shiina.pak")).unwrap(),
+        PakArchive::open(data_dir.join("update_c.pak")).unwrap(),
+        PakArchive::open(data_dir.join("ui.pak")).unwrap(),
+    ];
+    let frame_doc = LayoutLoader::from_archive_hashes(&[LEGACY_F5_FRAME_HASH], &archives)
+        .unwrap()
+        .by_hash(LEGACY_F5_FRAME_HASH)
+        .unwrap()
+        .clone();
+    let pad_doc = LayoutLoader::from_archive_hashes(&[0xf2ac_33c8], &archives)
+        .unwrap()
+        .by_hash(0xf2ac_33c8)
+        .unwrap()
+        .clone();
+    let jump_doc = LayoutLoader::from_archive_hashes(&[0xedd1_0ced], &archives)
+        .unwrap()
+        .by_hash(0xedd1_0ced)
+        .unwrap()
+        .clone();
+    let composed_f5 = compose_legacy_f5_layout(&frame_doc, &pad_doc, Some(&jump_doc));
+    let mut docs = world_item_layouts();
+    docs.push(composed_f5);
+    let shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = world_host(&vfs, shell);
+    bind_local_player_with_route(&mut host, 11);
+    feed_learned_skill_raw(&mut host, 103, 4);
+    let _ = drain_packets(&mut host);
+
+    let open_res = host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics);
+    assert_eq!(open_res.opened, Some(LEGACY_F5_FRAME_HASH));
+
+    let (box0_rect, box3_rect) = {
+        let f5 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .expect("legacy F5 open");
+        let rect_of = |name: &str| {
+            let id = f5
+                .tree
+                .find(name)
+                .unwrap_or_else(|| panic!("missing {name}"));
+            f5.tree.widget(id).unwrap().absolute
+        };
+        (rect_of("SkillBox_0"), rect_of("SkillBox_3"))
+    };
+
+    let (learned_name, unlearned_name) = {
+        let skills = &host.world_session().unwrap().sim.world.skills;
+        (
+            skills.resource_entry(103).expect("skill 103").name.clone(),
+            skills.resource_entry(109).expect("skill 109").name.clone(),
+        )
+    };
+
+    // Hover learned SkillBox_0 (103, level 4) -> name + "Luyện đến: cấp 4" + "Cấp kế tiếp".
+    let move_learned = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: (box0_rect.center().x as f32, box0_rect.center().y as f32),
+            physical: (box0_rect.center().x as f64, box0_rect.center().y as f64),
+        },
+        20,
+        &metrics,
+    );
+    assert!(move_learned.redraw);
+    let learned_draw = host.draw_list(20, &metrics);
+    let learned_tip = learned_draw
+        .texts()
+        .find(|t| t.text.as_ref().contains(&learned_name))
+        .expect("learned skill tooltip must render skill name");
+    assert!(
+        learned_tip.text.as_ref().contains("Luyện đến: cấp 4"),
+        "expected 'Luyện đến: cấp 4' in {:?}",
+        learned_tip.text
+    );
+    assert!(
+        learned_tip.text.as_ref().contains("Cấp kế tiếp"),
+        "expected 'Cấp kế tiếp' in {:?}",
+        learned_tip.text
+    );
+
+    // Hover unlearned SkillBox_3 (109, level 0) -> name + "Chưa lĩnh hội được".
+    let move_unlearned = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: (box3_rect.center().x as f32, box3_rect.center().y as f32),
+            physical: (box3_rect.center().x as f64, box3_rect.center().y as f64),
+        },
+        30,
+        &metrics,
+    );
+    assert!(move_unlearned.redraw);
+    let unlearned_draw = host.draw_list(30, &metrics);
+    let unlearned_tip = unlearned_draw
+        .texts()
+        .find(|t| t.text.as_ref().contains(&unlearned_name))
+        .expect("unlearned skill tooltip must render skill name");
+    assert!(
+        unlearned_tip.text.as_ref().contains("Chưa lĩnh hội được"),
+        "expected 'Chưa lĩnh hội được' in {:?}",
+        unlearned_tip.text
+    );
+
+    // Move cursor away from all skill slots -> tooltip clears.
+    let move_away = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: (5.0, 5.0),
+            physical: (5.0, 5.0),
+        },
+        40,
+        &metrics,
+    );
+    assert!(move_away.redraw);
+    let cleared_draw = host.draw_list(40, &metrics);
+    assert!(
+        !cleared_draw.texts().any(|t| {
+            t.text.as_ref().contains("Luyện đến: cấp")
+                || t.text.as_ref().contains("Chưa lĩnh hội được")
+        }),
+        "moving cursor off must clear skill hover tooltip"
+    );
+}
+
+fn synthetic_f5_hover_skill_table(long_desc: &str) -> SkillTable {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock")
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "jx2_f5_hover_test_{}_{}",
+        std::process::id(),
+        unique
+    ));
+    let skill_dir = root.join("settings").join("skill");
+    std::fs::create_dir_all(&skill_dir).expect("create temp skill dir");
+    let skills_tsv = "\
+ID\tName\tType\tMaxLevel\tWeaponLimit\tCastInLeftKey\n\
+103\tSkillHidden\t1\t20\t-1\t1\n\
+109\tSkillOccluded\t1\t20\t-1\t1\n\
+110\tSkillLong\t1\t20\t-1\t1\n";
+    let res_tsv = format!(
+        "ID\tName\tType\tDesc\tNameColor\n\
+103\tHiddenParentSkill\tVo cong\tMo ta an\tGold\n\
+109\tOccludedSkill\tVo cong\tMo ta bi che\tGold\n\
+110\tLongDescSkill\tVo cong\t{long_desc}\tGold\n"
+    );
+    std::fs::write(skill_dir.join("skills.txt"), skills_tsv).expect("write skills.txt");
+    std::fs::write(skill_dir.join("skill_res.txt"), res_tsv).expect("write skill_res.txt");
+
+    let vfs = VirtualFileSystem::new(&root, FindFileMode::DiskFirst);
+    let table = SkillTable::from_vfs(&vfs).expect("load synthetic SkillTable");
+    let _ = std::fs::remove_dir_all(&root);
+    table
+}
+
+#[test]
+fn f5_hover_clears_on_local_close_paths_and_modal_open() {
+    let vfs = pak_vfs(&[
+        "shiina.pak",
+        "update_c.pak",
+        "settings_c.pak",
+        "settings.pak",
+        "ui.pak",
+        "image.pak",
+        "uimage.pak",
+    ]);
+    let data_dir = Path::new(REAL_CLIENT_DIR).join("data");
+    let archives = vec![
+        PakArchive::open(data_dir.join("shiina.pak")).unwrap(),
+        PakArchive::open(data_dir.join("update_c.pak")).unwrap(),
+        PakArchive::open(data_dir.join("ui.pak")).unwrap(),
+    ];
+    let frame_doc = LayoutLoader::from_archive_hashes(&[LEGACY_F5_FRAME_HASH], &archives)
+        .unwrap()
+        .by_hash(LEGACY_F5_FRAME_HASH)
+        .unwrap()
+        .clone();
+    let pad_doc = LayoutLoader::from_archive_hashes(&[0xf2ac_33c8], &archives)
+        .unwrap()
+        .by_hash(0xf2ac_33c8)
+        .unwrap()
+        .clone();
+    let jump_doc = LayoutLoader::from_archive_hashes(&[0xedd1_0ced], &archives)
+        .unwrap()
+        .by_hash(0xedd1_0ced)
+        .unwrap()
+        .clone();
+    let composed_f5 = compose_legacy_f5_layout(&frame_doc, &pad_doc, Some(&jump_doc));
+    let mut docs = world_item_layouts();
+    docs.push(composed_f5);
+    let shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = world_host(&vfs, shell);
+    bind_local_player_with_route(&mut host, 11);
+    feed_learned_skill_raw(&mut host, 103, 4);
+    let _ = drain_packets(&mut host);
+
+    let learned_name = host
+        .world_session()
+        .unwrap()
+        .sim
+        .world
+        .skills
+        .resource_entry(103)
+        .expect("skill 103")
+        .name
+        .clone();
+
+    let open_res = host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics);
+    assert_eq!(open_res.opened, Some(LEGACY_F5_FRAME_HASH));
+
+    let (box0_rect, close_rect) = {
+        let f5 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .expect("legacy F5 open");
+        let rect_of = |name: &str| {
+            let id = f5
+                .tree
+                .find(name)
+                .unwrap_or_else(|| panic!("missing {name}"));
+            f5.tree.widget(id).unwrap().absolute
+        };
+        (rect_of("SkillBox_0"), rect_of("BtnClose"))
+    };
+
+    let hover_box0 = |host: &mut ScreenHost, now_ms: u32| {
+        let _ = host.handle_input(
+            &InputEvent::MouseMove {
+                logical: (box0_rect.center().x as f32, box0_rect.center().y as f32),
+                physical: (box0_rect.center().x as f64, box0_rect.center().y as f64),
+            },
+            now_ms,
+            &metrics,
+        );
+        assert!(
+            host.draw_list(now_ms, &metrics)
+                .texts()
+                .any(|t| t.text.as_ref().contains(&learned_name)),
+            "expected skill tooltip while hovering SkillBox_0"
+        );
+    };
+    let assert_no_tooltip = |host: &ScreenHost, now_ms: u32, ctx: &str| {
+        assert!(
+            !host
+                .draw_list(now_ms, &metrics)
+                .texts()
+                .any(|t| t.text.as_ref().contains(&learned_name)),
+            "skill tooltip must clear immediately on {ctx}"
+        );
+    };
+
+    // 1. Toggle close via F5 hotkey (OpenTarget::SkillsF5).
+    hover_box0(&mut host, 20);
+    let close_f5 = host.handle_input(&key_down(KeyCode::F5, false), 30, &metrics);
+    assert_eq!(close_f5.closed, Some(LEGACY_F5_FRAME_HASH));
+    assert_no_tooltip(&host, 30, "F5 hotkey toggle close");
+
+    // 2. Close via BtnClose (SCRIPT_F5_CLOSE).
+    assert_eq!(
+        host.handle_input(&key_down(KeyCode::F5, false), 40, &metrics)
+            .opened,
+        Some(LEGACY_F5_FRAME_HASH)
+    );
+    hover_box0(&mut host, 50);
+    let _ = host.handle_input(
+        &mouse_down((close_rect.center().x as f32, close_rect.center().y as f32)),
+        60,
+        &metrics,
+    );
+    let close_btn = host.handle_input(
+        &mouse_up((close_rect.center().x as f32, close_rect.center().y as f32)),
+        65,
+        &metrics,
+    );
+    assert_eq!(close_btn.closed, Some(LEGACY_F5_FRAME_HASH));
+    assert_no_tooltip(&host, 65, "BtnClose SCRIPT_F5_CLOSE");
+
+    // 3. Close via Escape (reconcile_closed_world_screen).
+    assert_eq!(
+        host.handle_input(&key_down(KeyCode::F5, false), 70, &metrics)
+            .opened,
+        Some(LEGACY_F5_FRAME_HASH)
+    );
+    hover_box0(&mut host, 80);
+    let close_esc = host.handle_input(&key_down(KeyCode::Escape, false), 90, &metrics);
+    assert_eq!(close_esc.closed, Some(LEGACY_F5_FRAME_HASH));
+    assert_no_tooltip(&host, 90, "Escape close");
+
+    // 4. Opening a modal clears hovered_skill so closing the modal does not resurrect a stale tooltip.
+    assert_eq!(
+        host.handle_input(&key_down(KeyCode::F5, false), 100, &metrics)
+            .opened,
+        Some(LEGACY_F5_FRAME_HASH)
+    );
+    hover_box0(&mut host, 110);
+    // Open F4 sort confirm modal while cursor is over SkillBox_0 (without moving mouse away).
+    assert_eq!(
+        host.handle_input(&key_down(KeyCode::F4, false), 120, &metrics)
+            .opened,
+        Some(jx2_ui::F4_INVENTORY_HASH)
+    );
+    // Re-open F5 on top so SkillBox_0 is hovered, then open SystemMenu via Escape after closing F5 & F4.
+    let _ = host.handle_input(&key_down(KeyCode::Escape, false), 130, &metrics);
+    let _ = host.handle_input(&key_down(KeyCode::Escape, false), 140, &metrics);
+    assert_eq!(
+        host.handle_input(&key_down(KeyCode::F5, false), 150, &metrics)
+            .opened,
+        Some(LEGACY_F5_FRAME_HASH)
+    );
+    hover_box0(&mut host, 160);
+    // Close F5 with Escape, then open SystemMenu modal with Escape; verify tooltip stays cleared.
+    let _ = host.handle_input(&key_down(KeyCode::Escape, false), 170, &metrics);
+    let sys_open = host.handle_input(&key_down(KeyCode::Escape, false), 180, &metrics);
+    assert_eq!(sys_open.opened, Some(SYSTEM_MENU_HASH));
+    assert!(host.shell().has_modal());
+    assert_no_tooltip(&host, 180, "SystemMenu modal open");
+}
+
+#[test]
+fn f5_hover_ignores_hidden_parent_and_occluding_sibling_and_wraps_long_tooltip() {
+    let vfs = item_vfs();
+    let long_desc = "Day la mo ta ky nang rat dai de kiem tra viec xuong dong tu dong khi chieu rong tooltip bi kep trong khung 800x600 ma khong bi cat mat noi dung phia duoi.";
+    let f5_ini = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=100\n\
+Top=80\n\
+Width=400\n\
+Height=300\n\
+\n\
+[HiddenGroup]\n\
+._WndType=WndWindow\n\
+._Parent=Main\n\
+Left=10\n\
+Top=10\n\
+Width=60\n\
+Height=60\n\
+Hide=1\n\
+\n\
+[SkillBox_0]\n\
+._WndType=WndObjectBox\n\
+._Parent=HiddenGroup\n\
+Left=5\n\
+Top=5\n\
+Width=40\n\
+Height=40\n\
+SkillId=103\n\
+\n\
+[SkillBox_1]\n\
+._WndType=WndObjectBox\n\
+._Parent=Main\n\
+Left=100\n\
+Top=15\n\
+Width=40\n\
+Height=40\n\
+SkillId=109\n\
+\n\
+[Occluder]\n\
+._WndType=WndImage\n\
+._Parent=Main\n\
+Left=95\n\
+Top=10\n\
+Width=50\n\
+Height=50\n\
+\n\
+[SkillBox_2]\n\
+._WndType=WndObjectBox\n\
+._Parent=Main\n\
+Left=200\n\
+Top=15\n\
+Width=40\n\
+Height=40\n\
+SkillId=110\n";
+
+    let mut docs = world_item_layouts();
+    docs.push(parse_layout(f5_ini, LEGACY_F5_FRAME_HASH));
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open(LEGACY_F5_FRAME_HASH));
+
+    let mut sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+    sim.world.skills = synthetic_f5_hover_skill_table(long_desc);
+    let mut session = GameSession::new(sim);
+    session.sim.world.local_skills.apply_learned_level(103, 2);
+    session.sim.world.local_skills.apply_learned_level(109, 2);
+    session.sim.world.local_skills.apply_learned_level(110, 3);
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach_world_items");
+
+    let metrics = FixedMetrics { per_char: 7 };
+
+    // 1. SkillBox_0 under HiddenGroup (Hide=1 on parent, SkillBox_0 itself not HIDDEN) -> no tooltip.
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: (125.0, 105.0),
+            physical: (125.0, 105.0),
+        },
+        10,
+        &metrics,
+    );
+    let hidden_draw = host.draw_list(10, &metrics);
+    assert!(
+        !hidden_draw
+            .texts()
+            .any(|t| t.text.as_ref().contains("HiddenParentSkill")),
+        "SkillBox under hidden parent must not emit tooltip"
+    );
+
+    // 2. SkillBox_1 occluded by [Occluder] sibling -> no tooltip.
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: (220.0, 115.0),
+            physical: (220.0, 115.0),
+        },
+        20,
+        &metrics,
+    );
+    let occluded_draw = host.draw_list(20, &metrics);
+    assert!(
+        !occluded_draw
+            .texts()
+            .any(|t| t.text.as_ref().contains("OccludedSkill")),
+        "SkillBox occluded by opaque sibling widget must not emit tooltip"
+    );
+
+    // 3. Visible unoccluded SkillBox_2 with long description -> width clamped <= 800 and height wraps.
+    let first_move = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: (315.0, 115.0),
+            physical: (315.0, 115.0),
+        },
+        30,
+        &metrics,
+    );
+    assert!(first_move.redraw);
+    let long_draw = host.draw_list(30, &metrics);
+    let tip_cmd = long_draw
+        .texts()
+        .find(|t| t.text.as_ref().contains("LongDescSkill"))
+        .expect("visible unoccluded SkillBox_2 must emit tooltip");
+    assert!(
+        tip_cmd.rect.width <= 800,
+        "clamped tooltip text rect width {} must fit 800px viewport",
+        tip_cmd.rect.width
+    );
+    // Unwrapped line count is 4 (Name, Type, Desc, Learned); wrapped Desc at 7px/char (>1000px) adds >=1 line.
+    let unwrapped_lines = tip_cmd.text.lines().count() as i32;
+    assert!(
+        tip_cmd.rect.height >= (unwrapped_lines + 1) * 12,
+        "wrapped tooltip height {} must grow beyond unwrapped height {} so description does not clip",
+        tip_cmd.rect.height,
+        unwrapped_lines * 12
+    );
+
+    // 4. Moving cursor within the same SkillBox_2 triggers redraw to reposition tooltip.
+    let intra_move = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: (322.0, 118.0),
+            physical: (322.0, 118.0),
+        },
+        40,
+        &metrics,
+    );
+    assert!(
+        intra_move.redraw,
+        "MouseMove within a hovered skill slot must set redraw=true"
     );
 }

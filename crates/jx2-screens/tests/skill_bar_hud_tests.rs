@@ -12,7 +12,7 @@ use jx2_protocol::{
 use jx2_screens::host::{
     bind_legacy_skill_bar_widgets, draw_legacy_skill_bar_overlay, draw_skill_tree_popup_overlay,
     prepare_legacy_skill_bar_layout, skill_tree_popup_skill_at, world_item_layouts, ScreenHost,
-    SkillBarSelectorMode, SkillBarSelectorState, LEGACY_SKILL_BAR_HASH,
+    SkillBarSelectorMode, SkillBarSelectorState, LEGACY_QUICKBAR_HASH, LEGACY_SKILL_BAR_HASH,
     LEGACY_SKILL_TREE_POPUP_HASH,
 };
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
@@ -1230,5 +1230,637 @@ fn empty_right_selector_does_not_get_stuck_or_swallow_next_input() {
             .quads()
             .any(|q| q.key == SpriteKey::from_path_bytes(br"\uimage\skill\unarmed_1.spr", 0)),
         "Left selector must open immediately after clicking empty Right selector"
+    );
+}
+
+#[test]
+fn skill_bar_lr_hover_renders_matching_slot_skill_tooltips() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock")
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "jx2_skill_bar_tooltip_test_{}_{}",
+        std::process::id(),
+        unique
+    ));
+    let skill_dir = root.join("settings").join("skill");
+    std::fs::create_dir_all(&skill_dir).expect("create temp skill dir");
+    let skills_tsv = "\
+ID\tName\tType\tMaxLevel\tWeaponLimit\tCastInLeftKey\n\
+107\tLeftStrike\t1\t20\t-1\t1\n\
+105\tRightPalm\t1\t20\t-1\t0\n";
+    let res_tsv = "\
+ID\tName\tType\tDesc\tNameColor\n\
+107\tThieu Lam Quyen\tVo cong\tChieu thuc co ban\tGold\n\
+105\tThien Thu Chuong\tVo cong\tChieu thuc chuong phap\tGold\n";
+    std::fs::write(skill_dir.join("skills.txt"), skills_tsv).expect("write skills.txt");
+    std::fs::write(skill_dir.join("skill_res.txt"), res_tsv).expect("write skill_res.txt");
+
+    let vfs = VirtualFileSystem::new(&root, FindFileMode::DiskFirst);
+    let table = SkillTable::from_vfs(&vfs).expect("load synthetic SkillTable");
+    let _ = std::fs::remove_dir_all(&root);
+
+    let mut skill_bar_doc = parse_layout(SYNTHETIC_SKILL_BAR_INI, LEGACY_SKILL_BAR_HASH);
+    prepare_legacy_skill_bar_layout(&mut skill_bar_doc);
+    let mut docs = world_item_layouts();
+    docs.push(skill_bar_doc);
+    let mut loader = LayoutLoader::from_docs(docs);
+    loader.set_exact_width_overrides(true);
+    let mut shell = DawnUiShell::new(loader, (800, 600), Box::new(MemoryClipboard::default()));
+    assert!(shell.open_full(LEGACY_SKILL_BAR_HASH, false, false));
+    if let Some(screen) = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == LEGACY_SKILL_BAR_HASH)
+    {
+        bind_legacy_skill_bar_widgets(screen);
+    }
+
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let mut host = ScreenHost::new((800, 600), shell);
+    let world_vfs = world_vfs_from_data_dir(&data_dir);
+    let mut sim = WorldSimulation::new(Arc::clone(&world_vfs)).expect("WorldSimulation");
+    sim.world.skills = table;
+    let mut session = GameSession::new(sim);
+    session.sim.world.local_skills.apply_learned_level(107, 5);
+    session.sim.world.local_skills.apply_learned_level(105, 3);
+    session.left_skill = Some((107, 5));
+    session.right_skill = Some((105, 3));
+    host.attach_world_items(session, &world_vfs, None)
+        .expect("attach_world_items");
+
+    let metrics = FixedMetrics { per_char: 7 };
+    let left_pt = slot_center(&host, "ImediaLeftSkill");
+    let right_pt = slot_center(&host, "ImediaRightSkill");
+
+    let move_left = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: (left_pt.x as f32, left_pt.y as f32),
+            physical: (left_pt.x as f64, left_pt.y as f64),
+        },
+        20,
+        &metrics,
+    );
+    assert!(move_left.redraw);
+    let left_draw = host.draw_list(20, &metrics);
+    let left_tip = left_draw
+        .texts()
+        .find(|t| t.text.as_ref().contains("Thieu Lam Quyen"))
+        .expect("hovering ImediaLeftSkill must render left skill tooltip");
+    assert!(left_tip.text.as_ref().contains("Luyện đến: cấp 5"));
+    assert!(!left_tip.text.as_ref().contains("Cấp kế tiếp"));
+
+    let move_right = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: (right_pt.x as f32, right_pt.y as f32),
+            physical: (right_pt.x as f64, right_pt.y as f64),
+        },
+        30,
+        &metrics,
+    );
+    assert!(move_right.redraw);
+    let right_draw = host.draw_list(30, &metrics);
+    let right_tip = right_draw
+        .texts()
+        .find(|t| t.text.as_ref().contains("Thien Thu Chuong"))
+        .expect("hovering ImediaRightSkill must render right skill tooltip");
+    assert!(right_tip.text.as_ref().contains("Luyện đến: cấp 3"));
+    assert!(!right_tip.text.as_ref().contains("Cấp kế tiếp"));
+
+    let move_away = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: (10.0, 10.0),
+            physical: (10.0, 10.0),
+        },
+        40,
+        &metrics,
+    );
+    assert!(move_away.redraw);
+    let cleared_draw = host.draw_list(40, &metrics);
+    assert!(
+        !cleared_draw
+            .texts()
+            .any(|t| t.text.as_ref().contains("Luyện đến: cấp")),
+        "moving cursor off KUiSkillBar must clear tooltip"
+    );
+}
+
+fn synthetic_rich_combat_skill_table() -> SkillTable {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock")
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "jx2_skill_tooltip_rich_test_{}_{}",
+        std::process::id(),
+        unique
+    ));
+    let skill_dir = root.join("settings").join("skill");
+    std::fs::create_dir_all(&skill_dir).expect("create temp skill dir");
+    let skills_tsv = "\
+ID\tName\tType\tMaxLevel\tWeaponLimit\tCastInLeftKey\n\
+1\tUnarmedAttack\t-1\t1\t32768\t1\n\
+105\tRightOnlyPalm\t1\t20\t-1\t0\n\
+107\tLeftRightStrike\t1\t20\t-1\t1\n";
+    let res_tsv = "\
+ID\tName\tType\tDesc\tNameColor\tIcon\n\
+1\tVo Cong Co Ban\tVo cong\tDanh thuong\tWhite\t\\uimage\\skill\\unarmed_1.spr\n\
+105\tThien Thu Chuong\tVo cong\tChieu thuc chuong phap\tGold\t\\uimage\\skill\\right_105.spr\n\
+107\tThieu Lam Quyen\tVo cong\tChieu thuc quyen phap\tGold\t\\uimage\\skill\\both_107.spr\n";
+    std::fs::write(skill_dir.join("skills.txt"), skills_tsv).expect("write skills.txt");
+    std::fs::write(skill_dir.join("skill_res.txt"), res_tsv).expect("write skill_res.txt");
+
+    let vfs = VirtualFileSystem::new(&root, FindFileMode::DiskFirst);
+    let table = SkillTable::from_vfs(&vfs).expect("load synthetic SkillTable");
+    let _ = std::fs::remove_dir_all(&root);
+    table
+}
+
+#[test]
+fn skill_tree_popup_hover_renders_tooltip_and_clears_on_close_paths() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let vfs = world_vfs_from_data_dir(&data_dir);
+    let mut sim = WorldSimulation::new(vfs).expect("WorldSimulation");
+    sim.world.skills = synthetic_rich_combat_skill_table();
+    let mut session = GameSession::new(sim);
+    session.sim.world.local_skills.apply_learned_level(107, 6);
+    session.left_skill = Some((1, 1));
+
+    let mut host = setup_skill_bar_host(&data_dir, session);
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100u32;
+
+    let popup_doc = load_pak_doc(&data_dir, LEGACY_SKILL_TREE_POPUP_HASH).unwrap_or_else(|| {
+        parse_layout(SYNTHETIC_SKILL_TREE_POPUP_INI, LEGACY_SKILL_TREE_POPUP_HASH)
+    });
+    let mut probe = SkillBarSelectorState::from_layout(&popup_doc);
+    probe.active = Some(SkillBarSelectorMode::Left);
+    let cell_107_pt = {
+        let s = host.world_session().unwrap();
+        let (_, cells) = probe.layout_cells(s, (800, 600)).expect("popup cells");
+        cells
+            .into_iter()
+            .find(|c| c.skill_id == 107)
+            .expect("cell 107")
+            .rect
+            .center()
+    };
+
+    let left_pt = slot_center(&host, "ImediaLeftSkill");
+
+    let open_and_hover = |host: &mut ScreenHost, now_ms: &mut u32| {
+        click_host_point(
+            host,
+            left_pt.x,
+            left_pt.y,
+            MouseButton::Left,
+            now_ms,
+            &metrics,
+        );
+        *now_ms += 16;
+        let mv = host.handle_input(
+            &InputEvent::MouseMove {
+                logical: (cell_107_pt.x as f32, cell_107_pt.y as f32),
+                physical: (f64::from(cell_107_pt.x), f64::from(cell_107_pt.y)),
+            },
+            *now_ms,
+            &metrics,
+        );
+        assert!(mv.redraw);
+        let dl = host.draw_list(*now_ms, &metrics);
+        let tip = dl
+            .texts()
+            .find(|t| t.text.as_ref().contains("Thieu Lam Quyen"))
+            .expect("hovering KUiSkillTree cell 107 must render skill tooltip");
+        assert!(tip.text.as_ref().contains("Luyện đến: cấp 6"));
+        assert!(!tip.text.as_ref().contains("Cấp kế tiếp"));
+    };
+
+    // 1. Escape dismissal clears hovered_skill immediately without a follow-up MouseMove.
+    open_and_hover(&mut host, &mut now_ms);
+    now_ms += 16;
+    let esc = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::Escape,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(esc.consumed);
+    assert!(
+        !host
+            .draw_list(now_ms, &metrics)
+            .texts()
+            .any(|t| t.text.as_ref().contains("Thieu Lam Quyen")),
+        "Escape closing KUiSkillTree must clear tooltip immediately"
+    );
+
+    // 2. Right-click dismissal clears hovered_skill immediately.
+    open_and_hover(&mut host, &mut now_ms);
+    now_ms += 16;
+    let _ = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Right,
+            logical: (cell_107_pt.x as f32, cell_107_pt.y as f32),
+        },
+        now_ms,
+        &metrics,
+    );
+    now_ms += 16;
+    let _ = host.handle_input(
+        &InputEvent::MouseUp {
+            button: MouseButton::Right,
+            logical: (cell_107_pt.x as f32, cell_107_pt.y as f32),
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(
+        !host
+            .draw_list(now_ms, &metrics)
+            .texts()
+            .any(|t| t.text.as_ref().contains("Thieu Lam Quyen")),
+        "right-click closing KUiSkillTree must clear tooltip immediately"
+    );
+
+    // 3. Left-click cell selection clears hovered_skill immediately.
+    open_and_hover(&mut host, &mut now_ms);
+    now_ms += 16;
+    let _ = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical: (cell_107_pt.x as f32, cell_107_pt.y as f32),
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(
+        !host
+            .draw_list(now_ms, &metrics)
+            .texts()
+            .any(|t| t.text.as_ref().contains("Thieu Lam Quyen")),
+        "left-clicking KUiSkillTree cell must clear tooltip immediately"
+    );
+}
+
+#[test]
+fn quickbar_hover_uses_sub_param_or_base_level_ignores_items_and_resets_on_page_switch() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let quickbar_doc = parse_layout(
+        b"[Main]\n._WndType=WndWindow\nLeft=200\nTop=540\nWidth=400\nHeight=44\nBoxIntervalX=42\n\
+          [MainBox_0]\n._WndType=WndObjectBox\n._Parent=Main\nLeft=50\nTop=4\nWidth=36\nHeight=36\n\
+          [BtnMainNextPage]\n._WndType=WndButton\n._Parent=Main\nLeft=10\nTop=4\nWidth=30\nHeight=20\nScript=QuickBarNextPage()\n",
+        LEGACY_QUICKBAR_HASH,
+    );
+    let mut docs = world_item_layouts();
+    docs.push(quickbar_doc);
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (800, 600),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open(LEGACY_QUICKBAR_HASH));
+
+    let vfs = world_vfs_from_data_dir(&data_dir);
+    let mut sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+    sim.world.skills = synthetic_rich_combat_skill_table();
+    let mut session = GameSession::new(sim);
+    session.sim.world.local_skills.apply_learned_level(107, 6);
+    session.sim.world.local_skills.apply_learned_level(105, 4);
+    // Page 0: slot 0 has sub_param=2 (overrides base 6), slot 1 has sub_param=0 (falls back to base 4), slot 2 is item (entry_type=5).
+    assert!(session.assign_quickbar(0, 0, 4, 2, 107).is_some());
+    assert!(session.assign_quickbar(0, 1, 4, 0, 105).is_some());
+    assert!(session.assign_quickbar(0, 2, 5, 0, 7001).is_some());
+    // Page 1: slot 0 has skill 105 sub_param=3.
+    assert!(session.assign_quickbar(1, 0, 4, 3, 105).is_some());
+
+    let mut host = ScreenHost::new((800, 600), shell);
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach_world_items");
+
+    let metrics = FixedMetrics { per_char: 7 };
+    let slot_center_at = |col: i32| ((250 + col * 42 + 18) as f32, (544 + 18) as f32);
+
+    // Slot 0 (entry_type=4, sub_param=2) -> shows cấp 2, no Cấp kế tiếp.
+    let s0 = slot_center_at(0);
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: s0,
+            physical: (f64::from(s0.0), f64::from(s0.1)),
+        },
+        10,
+        &metrics,
+    );
+    let dl0 = host.draw_list(10, &metrics);
+    let tip0 = dl0
+        .texts()
+        .find(|t| t.text.as_ref().contains("Thieu Lam Quyen"))
+        .expect("QuickBar skill slot 0 must render tooltip");
+    assert!(tip0.text.as_ref().contains("Luyện đến: cấp 2"));
+    assert!(!tip0.text.as_ref().contains("Cấp kế tiếp"));
+
+    // Slot 1 (entry_type=4, sub_param=0) -> falls back to learned base level 4.
+    let s1 = slot_center_at(1);
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: s1,
+            physical: (f64::from(s1.0), f64::from(s1.1)),
+        },
+        20,
+        &metrics,
+    );
+    let dl1 = host.draw_list(20, &metrics);
+    let tip1 = dl1
+        .texts()
+        .find(|t| t.text.as_ref().contains("Thien Thu Chuong"))
+        .expect("QuickBar skill slot 1 must render tooltip");
+    assert!(tip1.text.as_ref().contains("Luyện đến: cấp 4"));
+    assert!(!tip1.text.as_ref().contains("Cấp kế tiếp"));
+
+    // Slot 2 (entry_type=5 item) -> ignored for skill tooltip.
+    let s2 = slot_center_at(2);
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: s2,
+            physical: (f64::from(s2.0), f64::from(s2.1)),
+        },
+        30,
+        &metrics,
+    );
+    let dl2 = host.draw_list(30, &metrics);
+    assert!(
+        !dl2.texts()
+            .any(|t| t.text.as_ref().contains("Luyện đến: cấp")),
+        "QuickBar entry_type == 5 item slot must not render skill tooltip"
+    );
+
+    // Switch to page 1 via BtnMainNextPage -> slot 0 now resolves page 1 skill (105, cấp 3).
+    let mut now_ms = 40u32;
+    click_host_point(
+        &mut host,
+        225,
+        554,
+        MouseButton::Left,
+        &mut now_ms,
+        &metrics,
+    );
+    now_ms += 16;
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: s0,
+            physical: (f64::from(s0.0), f64::from(s0.1)),
+        },
+        now_ms,
+        &metrics,
+    );
+    let dl_p1 = host.draw_list(now_ms, &metrics);
+    let tip_p1 = dl_p1
+        .texts()
+        .find(|t| t.text.as_ref().contains("Thien Thu Chuong"))
+        .expect("QuickBar page 1 slot 0 must render skill 105 tooltip");
+    assert!(tip_p1.text.as_ref().contains("Luyện đến: cấp 3"));
+    assert!(
+        !dl_p1
+            .texts()
+            .any(|t| t.text.as_ref().contains("Thieu Lam Quyen")),
+        "page 0 skill tooltip must not linger on page 1"
+    );
+}
+
+#[test]
+fn skill_tooltip_suppressed_when_f4_item_tooltip_is_active() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let vfs = world_vfs_from_data_dir(&data_dir);
+    let mut sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+    sim.world.skills = synthetic_rich_combat_skill_table();
+    let mut session = GameSession::new(sim);
+    session.sim.world.local_skills.apply_learned_level(107, 6);
+
+    let mut skill_bar_doc = load_pak_doc(&data_dir, LEGACY_SKILL_BAR_HASH)
+        .unwrap_or_else(|| parse_layout(SYNTHETIC_SKILL_BAR_INI, LEGACY_SKILL_BAR_HASH));
+    prepare_legacy_skill_bar_layout(&mut skill_bar_doc);
+
+    // Open F4 first to find bag cell (0, 0) center, and anchor KUiSkillTree popup directly over it.
+    let mut probe_shell = DawnUiShell::new(
+        LayoutLoader::from_docs(world_item_layouts()),
+        (800, 600),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(probe_shell.open(F4_INVENTORY_HASH));
+    let cell_0_0 = {
+        let f4 = &probe_shell.screens()[0];
+        let grid_id = f4.tree.find("ItemGrid").expect("F4 ItemGrid");
+        let rect = f4.tree.widget(grid_id).expect("ItemGrid widget").absolute;
+        PointI::new(rect.x + rect.width / 10, rect.y + rect.height / 24)
+    };
+
+    let popup_ini = format!(
+        "[Main]\r\nLeftBtnPos={},{}\r\nRightBtnPos={},{}\r\nBtnSize=40,40\r\n",
+        cell_0_0.x - 20,
+        cell_0_0.y - 20,
+        cell_0_0.x - 20,
+        cell_0_0.y - 20
+    );
+    let popup_doc = parse_layout(popup_ini.as_bytes(), LEGACY_SKILL_TREE_POPUP_HASH);
+    let mut docs = world_item_layouts();
+    docs.push(skill_bar_doc);
+    docs.push(popup_doc);
+    let mut loader = LayoutLoader::from_docs(docs);
+    loader.set_exact_width_overrides(true);
+    let mut shell = DawnUiShell::new(loader, (800, 600), Box::new(MemoryClipboard::default()));
+    assert!(shell
+        .open_in_layer(LEGACY_SKILL_BAR_HASH, ScreenLayer::Hud, false)
+        .is_ok());
+    if let Some(screen) = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == LEGACY_SKILL_BAR_HASH)
+    {
+        bind_legacy_skill_bar_widgets(screen);
+    }
+
+    let mut host = ScreenHost::new((800, 600), shell);
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach_world_items");
+
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 50u32;
+
+    // Open F4 and place an item in bag cell (0, 0).
+    let f4_res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::F4,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(f4_res.opened, Some(F4_INVENTORY_HASH));
+    let pkt = ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+        7001,
+        1,
+        0,
+        1,
+        1,
+        0,
+        ItemGridCoord::new(ROOM_BAG, 0, 0),
+    )));
+    let raw = ProtocolDispatcher::new()
+        .encode_s2c(&pkt)
+        .expect("encode S2cItemSync")
+        .to_vec();
+    assert!(host.world_session_mut().unwrap().feed_network_frame(&raw));
+
+    // Open Left KUiSkillTree selector so cell 0 overlaps F4 bag cell (0, 0).
+    let left_pt = slot_center(&host, "ImediaLeftSkill");
+    click_host_point(
+        &mut host,
+        left_pt.x,
+        left_pt.y,
+        MouseButton::Left,
+        &mut now_ms,
+        &metrics,
+    );
+
+    // Move cursor onto bag cell (0, 0) / popup cell 0 at t=150 (item tooltip delay not elapsed yet).
+    let hover_ms = 150u32;
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: (cell_0_0.x as f32, cell_0_0.y as f32),
+            physical: (f64::from(cell_0_0.x), f64::from(cell_0_0.y)),
+        },
+        hover_ms,
+        &metrics,
+    );
+    let before_delay = host.draw_list(hover_ms, &metrics);
+    assert!(
+        before_delay
+            .texts()
+            .any(|t| t.text.as_ref().contains("Luyện đến: cấp")),
+        "before item tooltip delay elapses, skill tooltip should render"
+    );
+
+    // After 500ms item tooltip delay (t=700), F4 item tooltip is visible and must suppress skill tooltip.
+    let after_delay = host.draw_list(700, &metrics);
+    assert!(
+        !after_delay
+            .texts()
+            .any(|t| t.text.as_ref().contains("Luyện đến: cấp")),
+        "active F4 item tooltip must suppress overlapping skill hover tooltip"
+    );
+}
+
+#[test]
+fn skill_bar_hover_ignores_hidden_parent_and_occluding_sibling() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let bar_ini = b"\
+[wndMain]\r\n\
+._WndType=WndWindow\r\n\
+Left=395\r\n\
+Top=548\r\n\
+Width=86\r\n\
+Height=48\r\n\
+\r\n\
+[HiddenGroup]\r\n\
+._WndType=WndWindow\r\n\
+._Parent=wndMain\r\n\
+Left=0\r\n\
+Top=0\r\n\
+Width=42\r\n\
+Height=48\r\n\
+Hide=1\r\n\
+\r\n\
+[ImediaLeftSkill]\r\n\
+._WndType=WndImage\r\n\
+._Parent=HiddenGroup\r\n\
+Left=4\r\n\
+Top=4\r\n\
+Width=36\r\n\
+Height=36\r\n\
+\r\n\
+[ImediaRightSkill]\r\n\
+._WndType=WndImage\r\n\
+._Parent=wndMain\r\n\
+Left=46\r\n\
+Top=4\r\n\
+Width=36\r\n\
+Height=36\r\n\
+\r\n\
+[Occluder]\r\n\
+._WndType=WndImage\r\n\
+._Parent=wndMain\r\n\
+Left=46\r\n\
+Top=4\r\n\
+Width=36\r\n\
+Height=36\r\n";
+
+    let doc = parse_layout(bar_ini, LEGACY_SKILL_BAR_HASH);
+    let mut docs = world_item_layouts();
+    docs.push(doc);
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (800, 600),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open(LEGACY_SKILL_BAR_HASH));
+    bind_legacy_skill_bar_widgets(&mut shell.screens_mut()[0]);
+
+    let vfs = world_vfs_from_data_dir(&data_dir);
+    let mut sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+    sim.world.skills = synthetic_rich_combat_skill_table();
+    let mut session = GameSession::new(sim);
+    session.left_skill = Some((107, 5));
+    session.right_skill = Some((105, 3));
+
+    let mut host = ScreenHost::new((800, 600), shell);
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach_world_items");
+
+    let metrics = FixedMetrics { per_char: 7 };
+    let left_pt = slot_center(&host, "ImediaLeftSkill");
+    let right_pt = slot_center(&host, "ImediaRightSkill");
+
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: (left_pt.x as f32, left_pt.y as f32),
+            physical: (f64::from(left_pt.x), f64::from(left_pt.y)),
+        },
+        10,
+        &metrics,
+    );
+    assert!(
+        !host
+            .draw_list(10, &metrics)
+            .texts()
+            .any(|t| t.text.as_ref().contains("Thieu Lam Quyen")),
+        "KUiSkillBar slot under hidden parent must not render tooltip"
+    );
+
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: (right_pt.x as f32, right_pt.y as f32),
+            physical: (f64::from(right_pt.x), f64::from(right_pt.y)),
+        },
+        20,
+        &metrics,
+    );
+    assert!(
+        !host
+            .draw_list(20, &metrics)
+            .texts()
+            .any(|t| t.text.as_ref().contains("Thien Thu Chuong")),
+        "occluded KUiSkillBar slot must not render tooltip"
     );
 }

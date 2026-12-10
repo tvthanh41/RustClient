@@ -2,12 +2,21 @@ use std::num::NonZeroU16;
 use std::sync::Arc;
 
 use jx2_app::GameSession;
+use jx2_combat::format_skill_tooltip;
 use jx2_item::ItemTemplate;
+use jx2_text::layout::{layout, LayoutOptions, TextMeasurer, WrapMode};
+use jx2_text::{RichText, TextContext};
 use jx2_ui::render::append_solid_box;
+use jx2_ui::widgets::tooltip::{
+    measure_tooltip_size, place_tooltip, TOOLTIP_PADDING_X, TOOLTIP_PADDING_Y,
+};
+use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, QuickBarHudModel,
-    RawValue, RectI, ScreenId, SpriteKey, UiQuad, UiTextCmd, WidgetFlags, WidgetId, WndClass,
+    RawValue, RectI, ScreenId, SpriteKey, UiQuad, UiTextCmd, UiTree, WidgetFlags, WidgetId,
+    WndClass,
 };
+use jx2_vfs::VirtualFileSystem;
 
 pub(crate) const F5_SKILLS_HASH: u32 = 0x4A58_3505;
 pub(crate) const F5_INFO_HASH: u32 = 0x4A58_3524;
@@ -599,6 +608,14 @@ impl SkillBarSelectorState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SkillHoverTarget {
+    pub skill_id: u16,
+    pub level: u8,
+    pub show_next_level: bool,
+    pub anchor_rect: RectI,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct SkillUiState {
     pub scroll_offset: usize,
@@ -608,6 +625,7 @@ pub(crate) struct SkillUiState {
     pub active_f5_route: Option<u8>,
     pub selector: SkillBarSelectorState,
     pub learn_mode: bool,
+    pub hovered_skill: Option<SkillHoverTarget>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -849,13 +867,48 @@ fn legacy_f5_use_level_label_spec(screen: &OpenScreen) -> (i32, i32, u16, [u8; 3
     (width, height, font, [255, 255, 0])
 }
 
+fn is_widget_tree_visible(tree: &UiTree, id: WidgetId) -> bool {
+    let mut cur = Some(id);
+    let mut guard = 0usize;
+    while let Some(wid) = cur {
+        let Some(w) = tree.widget(wid) else {
+            return false;
+        };
+        if w.flags.intersects(WidgetFlags::HIDDEN | WidgetFlags::DUMMY) {
+            return false;
+        }
+        cur = w.parent;
+        guard += 1;
+        if guard > 4096 {
+            return false;
+        }
+    }
+    true
+}
+
+fn widget_matches_top_hit(tree: &UiTree, wid: WidgetId, pt: PointI) -> bool {
+    if !is_widget_tree_visible(tree, wid) {
+        return false;
+    }
+    if tree.hit_test(pt) != Some(wid) {
+        return false;
+    }
+    if tree
+        .widget(wid)
+        .is_some_and(|w| w.flags.contains(WidgetFlags::INTERACTIVE))
+    {
+        return tree.hit_test_interactive(pt) == Some(wid);
+    }
+    tree.hit_test_interactive(pt).is_none_or(|hit| hit == wid)
+}
+
 fn legacy_f5_skill_boxes(screen: &OpenScreen, viewport_rect: RectI) -> Vec<LegacyF5SkillBox> {
     screen
         .tree
         .arena()
         .iter()
         .filter_map(|w| {
-            if !w.name.starts_with("SkillBox_") || w.flags.contains(WidgetFlags::HIDDEN) {
+            if !w.name.starts_with("SkillBox_") || !is_widget_tree_visible(&screen.tree, w.id) {
                 return None;
             }
             let skill_id = w
@@ -2050,6 +2103,284 @@ pub(crate) fn handle_f5_scroll(
     }
     let total = listed_skills(session).len();
     apply_scroll_delta(scroll_offset, total, delta_y)
+}
+
+pub(crate) fn resolve_hovered_skill(
+    shell: &DawnUiShell,
+    session: &GameSession,
+    skill_ui: &SkillUiState,
+    logical_pt: PointI,
+) -> Option<SkillHoverTarget> {
+    if shell.has_modal() {
+        return None;
+    }
+    let viewport = shell.viewport();
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    if !viewport_rect.contains(logical_pt) {
+        return None;
+    }
+
+    // 1. KUiSkillTree selector popup (top-most when open).
+    if let Some((window_rect, cells)) = skill_ui.selector.layout_cells(session, viewport) {
+        if let Some(cell) = cells
+            .into_iter()
+            .find(|c| c.rect.intersect(&viewport_rect).contains(logical_pt))
+        {
+            return Some(SkillHoverTarget {
+                skill_id: cell.skill_id,
+                level: cell.level,
+                show_next_level: false,
+                anchor_rect: cell.rect,
+            });
+        }
+        if window_rect.intersect(&viewport_rect).contains(logical_pt) {
+            return None;
+        }
+    }
+
+    let top_screen = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| !shell.accepts_input(s.id) || s.tree.hit_test(logical_pt).is_some())?;
+    if !shell.accepts_input(top_screen.id) {
+        return None;
+    }
+
+    // 2. F5 (LEGACY_F5_FRAME_HASH) visible SkillBox_* / SkillBox_Jump.
+    if top_screen.hash == LEGACY_F5_FRAME_HASH {
+        let sbox = legacy_f5_skill_boxes(top_screen, viewport_rect)
+            .into_iter()
+            .find(|b| {
+                b.scissor.contains(logical_pt)
+                    && widget_matches_top_hit(&top_screen.tree, b.widget, logical_pt)
+            })?;
+        let level = session
+            .sim
+            .world
+            .local_skills
+            .base_level(sbox.skill_id)
+            .unwrap_or(0)
+            .min(u16::from(u8::MAX)) as u8;
+        return Some(SkillHoverTarget {
+            skill_id: sbox.skill_id,
+            level,
+            show_next_level: true,
+            anchor_rect: sbox.rect,
+        });
+    }
+
+    // 3. QuickBar (LEGACY_QUICKBAR_HASH) slots where entry_type == 4.
+    if top_screen.hash == LEGACY_QUICKBAR_HASH {
+        if !is_widget_tree_visible(&top_screen.tree, top_screen.root) {
+            return None;
+        }
+        let rects = legacy_quickbar_slot_rects(top_screen, viewport)?;
+        let col = rects.iter().position(|rect| {
+            let clipped = rect.intersect(&viewport_rect);
+            !clipped.is_empty() && clipped.contains(logical_pt)
+        })?;
+        let views = session.quickbar_page_views(skill_ui.quickbar_page);
+        let entry = views
+            .into_iter()
+            .find(|v| usize::from(v.col) == col)
+            .and_then(|v| v.entry)
+            .filter(|e| e.entry_type == 4)?;
+        let skill_id = u16::try_from(entry.entry_id).ok().filter(|&id| id > 0)?;
+        let base_level = session
+            .sim
+            .world
+            .local_skills
+            .base_level(skill_id)
+            .unwrap_or(0)
+            .min(u16::from(u8::MAX)) as u8;
+        let level = if entry.sub_param > 0 {
+            entry.sub_param
+        } else {
+            base_level
+        };
+        return Some(SkillHoverTarget {
+            skill_id,
+            level,
+            show_next_level: false,
+            anchor_rect: rects[col],
+        });
+    }
+
+    // 4. KUiSkillBar (LEGACY_SKILL_BAR_HASH) ImediaLeftSkill / ImediaRightSkill.
+    if top_screen.hash == LEGACY_SKILL_BAR_HASH {
+        for (slot_name, selected) in [
+            ("ImediaLeftSkill", session.left_skill),
+            ("ImediaRightSkill", session.right_skill),
+        ] {
+            let Some((skill_id, chosen_level)) = selected else {
+                continue;
+            };
+            let Some(wid) = top_screen.tree.find(slot_name) else {
+                continue;
+            };
+            if !widget_matches_top_hit(&top_screen.tree, wid, logical_pt) {
+                continue;
+            }
+            let Some(widget) = top_screen.tree.widget(wid) else {
+                continue;
+            };
+            let scissor = widget
+                .absolute
+                .intersect(&widget.clip)
+                .intersect(&viewport_rect);
+            if !scissor.is_empty() && scissor.contains(logical_pt) {
+                let base_level = session
+                    .sim
+                    .world
+                    .local_skills
+                    .base_level(skill_id)
+                    .unwrap_or(0)
+                    .min(u16::from(u8::MAX)) as u8;
+                let level = if chosen_level > 0 {
+                    chosen_level
+                } else {
+                    base_level
+                };
+                return Some(SkillHoverTarget {
+                    skill_id,
+                    level,
+                    show_next_level: false,
+                    anchor_rect: widget.absolute,
+                });
+            }
+        }
+    }
+
+    None
+}
+
+struct MetricsTextMeasurer<'a> {
+    metrics: &'a dyn TextMetrics,
+    font: u16,
+}
+
+impl TextMeasurer for MetricsTextMeasurer<'_> {
+    fn advance(&self, code: u32) -> f32 {
+        let Some(ch) = char::from_u32(code) else {
+            return 0.0;
+        };
+        let mut buf = [0u8; 4];
+        self.metrics.advance(ch.encode_utf8(&mut buf), self.font) as f32
+    }
+
+    fn line_height(&self) -> f32 {
+        f32::from(self.font.max(1))
+    }
+
+    fn glyph_present(&self, _code: u32) -> bool {
+        true
+    }
+}
+
+fn measure_wrapped_tooltip_size(
+    text: &str,
+    font: u16,
+    max_box_width: i32,
+    metrics: &dyn TextMetrics,
+) -> (i32, i32) {
+    let raw_size = measure_tooltip_size(text, font, metrics);
+    let clamped_w = raw_size.0.min(max_box_width.max(1)).max(1);
+    if raw_size.0 <= clamped_w {
+        return (clamped_w, raw_size.1);
+    }
+    let max_text_w = (clamped_w - TOOLTIP_PADDING_X * 2).max(1) as f32;
+    let rich = RichText::parse(text, &TextContext::default());
+    let measurer = MetricsTextMeasurer { metrics, font };
+    let laid_out = layout(
+        &rich,
+        &measurer,
+        &LayoutOptions {
+            max_width: Some(max_text_w),
+            word_wrap: true,
+            wrap_mode: WrapMode::Pixels,
+            ..LayoutOptions::default()
+        },
+    );
+    let lines = laid_out.lines.len().max(1) as i32;
+    let line_height = i32::from(font.max(1));
+    (clamped_w, lines * line_height + TOOLTIP_PADDING_Y * 2)
+}
+
+/// Renders the rich-text skill hover tooltip above HUDs when a skill slot is hovered.
+pub(crate) fn draw_skill_tooltip_overlay(
+    session: &GameSession,
+    vfs: Option<&VirtualFileSystem>,
+    hovered: SkillHoverTarget,
+    cursor: PointI,
+    viewport: (i32, i32),
+    part: &mut DrawList,
+    metrics: &dyn TextMetrics,
+) {
+    const TOOLTIP_FONT: u16 = 12;
+    let skills = &session.sim.world.skills;
+    let max_level = skills.get(hovered.skill_id).map_or(0, |d| d.max_level);
+    let Some(tooltip_text) = format_skill_tooltip(
+        skills,
+        vfs,
+        hovered.skill_id,
+        hovered.level,
+        max_level,
+        hovered.show_next_level,
+    ) else {
+        return;
+    };
+    if tooltip_text.trim().is_empty() {
+        return;
+    }
+
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let wrapped_size =
+        measure_wrapped_tooltip_size(&tooltip_text, TOOLTIP_FONT, viewport_rect.width, metrics);
+    let clamped_size = (
+        wrapped_size.0.min(viewport_rect.width).max(1),
+        wrapped_size.1.min(viewport_rect.height).max(1),
+    );
+    let rect = place_tooltip(cursor, clamped_size, viewport_rect);
+    let scissor = rect.intersect(&viewport_rect);
+    if scissor.is_empty() {
+        return;
+    }
+
+    append_solid_box(
+        part,
+        HUD_DRAW_TAG,
+        rect,
+        [18, 20, 28, 235],
+        [130, 140, 160, 255],
+        scissor,
+    );
+
+    let text_rect = rect.deflate(
+        TOOLTIP_PADDING_X,
+        TOOLTIP_PADDING_Y,
+        TOOLTIP_PADDING_X,
+        TOOLTIP_PADDING_Y,
+    );
+    let text_clip = text_rect.intersect(&scissor);
+    if text_clip.is_empty() {
+        return;
+    }
+
+    part.items.push(DrawItem::Text(UiTextCmd {
+        widget: HUD_DRAW_TAG,
+        text: Arc::from(tooltip_text),
+        font: TOOLTIP_FONT,
+        color: [235, 235, 235],
+        border: None,
+        rect: text_rect,
+        h_align: 0,
+        v_align: 0,
+        multiline: true,
+        row_space: 0,
+        scissor: text_clip,
+    }));
+    part.stats.texts += 1;
 }
 
 #[cfg(test)]
