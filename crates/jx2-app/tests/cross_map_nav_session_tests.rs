@@ -598,8 +598,8 @@ fn scenario_5_manual_click_and_combat_cast_cancel_cross_map_plan_and_say_chain()
                 let Some(def) = session.sim.world.skills.get(id) else {
                     return false;
                 };
-                let type_mod = def.skill_type % 100;
-                matches!(type_mod, -1..=2) && session.sim.world.skills.is_valid_skill_level(id, 1)
+                !matches!(def.skill_type % 100, 0 | 3 | 6 | 25 | 50)
+                    && session.sim.world.skills.is_valid_skill_level(id, 1)
             })
             .expect("real SkillTable must contain at least one active skill");
         session

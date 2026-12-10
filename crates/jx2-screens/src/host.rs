@@ -450,6 +450,7 @@ fn push_cast_rejection_notice(
         return false;
     };
     let Some(msg) = reason.legacy_message() else {
+        tracing::debug!(?reason, "cast rejected without legacy notice");
         return false;
     };
     if let Some((last_msg, last_ms)) = world.last_cast_rejection_notice {

@@ -368,9 +368,162 @@ fn rejects_out_of_range_for_entity_and_ground() {
     };
     assert_eq!(
         ctx.validate(&ground_far),
+        CastDecision::Admitted(AdmittedCast {
+            skill_id: 26,
+            skill_level: 5,
+            target: CastTarget::GroundMps { x: 1301, y: 2399 },
+            distance_mps: 500,
+        })
+    );
+
+    let ground_axis_far = CastSnapshot {
+        target: CastTarget::GroundMps { x: 1800, y: 2000 },
+        target_mps: None,
+        target_alive: false,
+        relation_allows_attack: false,
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&ground_axis_far),
+        CastDecision::Admitted(AdmittedCast {
+            skill_id: 26,
+            skill_level: 5,
+            target: CastTarget::GroundMps { x: 1500, y: 2000 },
+            distance_mps: 500,
+        })
+    );
+
+    let ground_zero_range = CastSnapshot {
+        max_range_mps: 0,
+        ..ground_axis_far
+    };
+    assert_eq!(
+        ctx.validate(&ground_zero_range),
         CastDecision::Rejected(CastRejection::OutOfRange {
-            distance_mps: 501,
-            max_range_mps: 500,
+            distance_mps: 800,
+            max_range_mps: 0,
+        })
+    );
+}
+
+#[test]
+fn normalizes_target_types_and_self_fallbacks() {
+    let ctx = TestContext::new();
+
+    // TargetType = 0 without ValidObject & 0x2 rejects GroundMps with RequiresEntityTarget.
+    let entity_only_ground = CastSnapshot {
+        target_type: 0,
+        valid_object: 0x1c8,
+        target: CastTarget::GroundMps { x: 1100, y: 2000 },
+        target_mps: None,
+        target_alive: false,
+        relation_allows_attack: false,
+        actor_dw_id: Some(77),
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&entity_only_ground),
+        CastDecision::Rejected(CastRejection::RequiresEntityTarget)
+    );
+    assert_eq!(
+        CastRejection::RequiresEntityTarget.legacy_message(),
+        Some("Chỉ có thể sử dụng võ công này với người!")
+    );
+
+    // TargetType = 0 with ValidObject & 0x2 rewrites GroundMps to Entity(self_id).
+    let self_ground = CastSnapshot {
+        valid_object: 0x2,
+        ..entity_only_ground
+    };
+    assert_eq!(
+        ctx.validate(&self_ground),
+        CastDecision::Admitted(AdmittedCast {
+            skill_id: 26,
+            skill_level: 5,
+            target: CastTarget::Entity(77),
+            distance_mps: 0,
+        })
+    );
+
+    // TargetType = 0 with ValidObject & 0x2 rewrites dead/non-hostile Entity to Entity(self_id).
+    let self_dead_entity = CastSnapshot {
+        target_type: 0,
+        valid_object: 0x2,
+        actor_dw_id: Some(77),
+        target: CastTarget::Entity(99),
+        target_mps: Some((9999, 9999)),
+        target_alive: false,
+        relation_allows_attack: false,
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&self_dead_entity),
+        CastDecision::Admitted(AdmittedCast {
+            skill_id: 26,
+            skill_level: 5,
+            target: CastTarget::Entity(77),
+            distance_mps: 0,
+        })
+    );
+
+    // TargetType = 1 rewrites live Entity to GroundMps, bypassing relation check and clamping range.
+    let ground_only_friendly = CastSnapshot {
+        target_type: 1,
+        target: CastTarget::Entity(42),
+        target_mps: Some((1300, 2400)),
+        target_alive: true,
+        relation_allows_attack: false,
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&ground_only_friendly),
+        CastDecision::Admitted(AdmittedCast {
+            skill_id: 26,
+            skill_level: 5,
+            target: CastTarget::GroundMps { x: 1300, y: 2400 },
+            distance_mps: 500,
+        })
+    );
+    let ground_only_far_entity = CastSnapshot {
+        target_mps: Some((1800, 2000)),
+        ..ground_only_friendly
+    };
+    assert_eq!(
+        ctx.validate(&ground_only_far_entity),
+        CastDecision::Admitted(AdmittedCast {
+            skill_id: 26,
+            skill_level: 5,
+            target: CastTarget::GroundMps { x: 1500, y: 2000 },
+            distance_mps: 500,
+        })
+    );
+    let ground_only_dead_entity = CastSnapshot {
+        target_alive: false,
+        ..ground_only_friendly
+    };
+    assert_eq!(
+        ctx.validate(&ground_only_dead_entity),
+        CastDecision::Rejected(CastRejection::TargetNotFound)
+    );
+
+    // TargetType = 2 with ValidObject & 0x2 rewrites disallowed-relation Entity to Entity(self_id).
+    let both_self_fallback = CastSnapshot {
+        target_type: 2,
+        valid_object: 0x2,
+        actor_dw_id: Some(77),
+        target: CastTarget::Entity(42),
+        target_mps: Some((1200, 2000)),
+        target_alive: true,
+        relation_allows_attack: false,
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&both_self_fallback),
+        CastDecision::Admitted(AdmittedCast {
+            skill_id: 26,
+            skill_level: 5,
+            target: CastTarget::Entity(77),
+            distance_mps: 0,
         })
     );
 }

@@ -6749,16 +6749,15 @@ impl GameSession {
         });
 
         let skill_def = self.sim.world.skills.get(skill_id);
-        // Normalize skill_type % 100 (`0x0046c30b..0x0046c3a1`) and allowlist only verified active
-        // combat styles (`-1 | 0 | 1 | 2`); passive (`3`), sit (`6`), item (`50`), and others fail.
-        let skill_supported = skill_def.is_some_and(|def| {
-            let type_mod = def.skill_type % 100;
-            matches!(type_mod, -1..=2)
-        });
+        // Active right-selectable skill types; excludes passive (3), sit (6), item (50), etc.
+        let skill_supported =
+            skill_def.is_some_and(|def| !matches!(def.skill_type % 100, 0 | 3 | 6 | 25 | 50));
 
         let combat_row = self.sim.world.skills.combat_row(skill_id);
         let fallback_range = combat_row.map_or(0, |row| row.use_range);
         let fallback_cast_in_city = combat_row.is_none_or(|row| row.cast_in_city);
+        let target_type = combat_row.map_or(2, |row| row.target_type);
+        let fallback_valid_object = combat_row.map_or(0, |row| row.valid_object);
         let horse_limit = combat_row.map_or(0, |row| row.horse_limit);
         let weapon_limit = combat_row.map_or(-1, |row| row.weapon_limit);
         let level_valid = self
@@ -6768,39 +6767,59 @@ impl GameSession {
             .is_valid_skill_level(skill_id, skill_level);
         let vitals = actor.vital_sync;
         // Skip VFS script I/O when validate_cast will reject before range/cost evaluation.
-        let (max_range_mps, cast_in_city, mana_cost, life_cost, stamina_cost) = if actor_alive
-            && skill_def.is_some()
-            && level_valid
-            && (learned_level.is_some() || (is_default_normal_attack && skill_level == 1))
-            && skill_supported
-        {
-            match self.sim.resolve_skill_level(skill_id, skill_level) {
-                Some(Ok(data)) => {
-                    let mana = resolve_percent_cost(
-                        data.cost_mana(),
-                        data.attr_value("cost_mana_percent").unwrap_or(0),
-                        vitals.max_mana,
-                    );
-                    let life = resolve_percent_cost(
-                        data.attr_value("cost_life_point").unwrap_or(0),
-                        data.attr_value("cost_life_percent").unwrap_or(0),
-                        vitals.max_life,
-                    );
-                    let stamina = data.attr_value("cost_stamina_point").unwrap_or(0).max(0);
-                    (
-                        data.attr_value("skill_use_range").unwrap_or(fallback_range),
-                        data.attr_value("skill_cast_in_city")
-                            .map_or(fallback_cast_in_city, |v| v != 0),
-                        mana,
-                        life,
-                        stamina,
-                    )
+        let (max_range_mps, cast_in_city, valid_object, mana_cost, life_cost, stamina_cost) =
+            if actor_alive
+                && skill_def.is_some()
+                && level_valid
+                && (learned_level.is_some() || (is_default_normal_attack && skill_level == 1))
+                && skill_supported
+            {
+                match self.sim.resolve_skill_level(skill_id, skill_level) {
+                    Some(Ok(data)) => {
+                        let mana = resolve_percent_cost(
+                            data.cost_mana(),
+                            data.attr_value("cost_mana_percent").unwrap_or(0),
+                            vitals.max_mana,
+                        );
+                        let life = resolve_percent_cost(
+                            data.attr_value("cost_life_point").unwrap_or(0),
+                            data.attr_value("cost_life_percent").unwrap_or(0),
+                            vitals.max_life,
+                        );
+                        let stamina = data.attr_value("cost_stamina_point").unwrap_or(0).max(0);
+                        let valid_object = data
+                            .attr_value("skill_valid_object")
+                            .and_then(|v| u32::try_from(v).ok())
+                            .unwrap_or(fallback_valid_object);
+                        (
+                            data.attr_value("skill_use_range").unwrap_or(fallback_range),
+                            data.attr_value("skill_cast_in_city")
+                                .map_or(fallback_cast_in_city, |v| v != 0),
+                            valid_object,
+                            mana,
+                            life,
+                            stamina,
+                        )
+                    }
+                    _ => (
+                        fallback_range,
+                        fallback_cast_in_city,
+                        fallback_valid_object,
+                        0,
+                        0,
+                        0,
+                    ),
                 }
-                _ => (fallback_range, fallback_cast_in_city, 0, 0, 0),
-            }
-        } else {
-            (fallback_range, fallback_cast_in_city, 0, 0, 0)
-        };
+            } else {
+                (
+                    fallback_range,
+                    fallback_cast_in_city,
+                    fallback_valid_object,
+                    0,
+                    0,
+                    0,
+                )
+            };
 
         let actor_is_riding = actor.equipment.is_riding || (actor.entity_flags & 0x2 != 0);
         // `0x004abdb0` (`KNpc::IsRidingWarHorse`): slot 0xa horse kind == 6 (Yang Family) or 20.
@@ -6860,7 +6879,10 @@ impl GameSession {
             skill_id,
             skill_level,
             skill_supported,
+            target_type,
+            valid_object,
             target,
+            actor_dw_id: Some(actor.dw_id),
             actor_mps: (actor_pos.x, actor_pos.y),
             actor_alive,
             actor_is_riding,

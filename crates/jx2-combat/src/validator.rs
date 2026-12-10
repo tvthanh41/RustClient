@@ -18,6 +18,7 @@ pub enum CastRejection {
     },
     ActorUnavailable,
     TargetNotFound,
+    RequiresEntityTarget,
     DisallowedRelation,
     OutOfRange {
         distance_mps: i32,
@@ -62,6 +63,7 @@ impl CastRejection {
             Self::InsufficientMana { .. } => Some("Nội lực không đủ!"),
             Self::InsufficientLife { .. } => Some("Sinh lực còn lại không đủ!"),
             Self::InsufficientStamina { .. } => Some("Thể lực hiện tại không đủ!"),
+            Self::RequiresEntityTarget => Some("Chỉ có thể sử dụng võ công này với người!"),
             Self::UnknownSkill
             | Self::InvalidLevel
             | Self::SkillNotLearned
@@ -97,7 +99,10 @@ pub struct CastSnapshot {
     pub skill_id: u16,
     pub skill_level: u8,
     pub skill_supported: bool,
+    pub target_type: i32,
+    pub valid_object: u32,
     pub target: CastTarget,
+    pub actor_dw_id: Option<u32>,
     pub actor_mps: (i32, i32),
     pub actor_alive: bool,
     pub actor_is_riding: bool,
@@ -127,7 +132,10 @@ impl Default for CastSnapshot {
             skill_id: 0,
             skill_level: 0,
             skill_supported: false,
+            target_type: 2,
+            valid_object: 0,
             target: CastTarget::GroundMps { x: 0, y: 0 },
+            actor_dw_id: None,
             actor_mps: (0, 0),
             actor_alive: false,
             actor_is_riding: false,
@@ -264,34 +272,115 @@ pub fn validate_cast(
         }
     }
 
-    let dest = match snap.target {
+    let mut normalized_target = snap.target;
+    let mut target_mps = snap.target_mps;
+    let mut target_alive = snap.target_alive;
+    let mut relation_allows_attack = snap.relation_allows_attack;
+
+    // Normalize target mode before relation/range checks (`0x0059819c..0x0059860a`).
+    match snap.target_type {
+        0 => match normalized_target {
+            CastTarget::GroundMps { .. } => {
+                if (snap.valid_object & 0x2) != 0 {
+                    if let Some(self_id) = snap.actor_dw_id {
+                        normalized_target = CastTarget::Entity(self_id);
+                        target_mps = Some(snap.actor_mps);
+                        target_alive = snap.actor_alive;
+                        relation_allows_attack = true;
+                    } else {
+                        return CastDecision::Rejected(CastRejection::RequiresEntityTarget);
+                    }
+                } else {
+                    return CastDecision::Rejected(CastRejection::RequiresEntityTarget);
+                }
+            }
+            CastTarget::Entity(_) => {
+                if (target_mps.is_none() || !target_alive || !relation_allows_attack)
+                    && (snap.valid_object & 0x2) != 0
+                {
+                    if let Some(self_id) = snap.actor_dw_id {
+                        normalized_target = CastTarget::Entity(self_id);
+                        target_mps = Some(snap.actor_mps);
+                        target_alive = snap.actor_alive;
+                        relation_allows_attack = true;
+                    }
+                }
+            }
+        },
+        1 => {
+            if let CastTarget::Entity(_) = normalized_target {
+                if target_alive {
+                    if let Some((tx, ty)) = target_mps {
+                        normalized_target = CastTarget::GroundMps { x: tx, y: ty };
+                    }
+                }
+            }
+        }
+        2 => {
+            if let CastTarget::Entity(_) = normalized_target {
+                if target_mps.is_some()
+                    && target_alive
+                    && !relation_allows_attack
+                    && (snap.valid_object & 0x2) != 0
+                {
+                    if let Some(self_id) = snap.actor_dw_id {
+                        normalized_target = CastTarget::Entity(self_id);
+                        target_mps = Some(snap.actor_mps);
+                        relation_allows_attack = true;
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+
+    let dest = match normalized_target {
         CastTarget::Entity(_) => {
-            let Some(target_mps) = snap.target_mps else {
+            let Some(pos) = target_mps else {
                 return CastDecision::Rejected(CastRejection::TargetNotFound);
             };
-            if !snap.target_alive {
+            if !target_alive {
                 return CastDecision::Rejected(CastRejection::TargetNotFound);
             }
-            if !snap.relation_allows_attack {
+            if !relation_allows_attack {
                 return CastDecision::Rejected(CastRejection::DisallowedRelation);
             }
-            target_mps
+            pos
         }
         CastTarget::GroundMps { x, y } => (x, y),
     };
 
-    let distance_mps = mps_distance(snap.actor_mps, dest);
-    if distance_mps > snap.max_range_mps {
-        return CastDecision::Rejected(CastRejection::OutOfRange {
-            distance_mps,
-            max_range_mps: snap.max_range_mps,
-        });
+    let mut distance_mps = mps_distance(snap.actor_mps, dest);
+    match normalized_target {
+        CastTarget::GroundMps { x, y }
+            if distance_mps > snap.max_range_mps && snap.max_range_mps > 0 =>
+        {
+            let dx = (x - snap.actor_mps.0) as f32;
+            let dy = (y - snap.actor_mps.1) as f32;
+            let scale = (snap.max_range_mps as f32) / (distance_mps as f32);
+            let clamped_x = snap.actor_mps.0 + (dx * scale).trunc() as i32;
+            let clamped_y = snap.actor_mps.1 + (dy * scale).trunc() as i32;
+            normalized_target = CastTarget::GroundMps {
+                x: clamped_x,
+                y: clamped_y,
+            };
+            distance_mps = snap.max_range_mps;
+        }
+        CastTarget::Entity(_) | CastTarget::GroundMps { .. }
+            if distance_mps > snap.max_range_mps =>
+        {
+            return CastDecision::Rejected(CastRejection::OutOfRange {
+                distance_mps,
+                max_range_mps: snap.max_range_mps,
+            });
+        }
+        _ => {}
     }
 
     CastDecision::Admitted(AdmittedCast {
         skill_id: snap.skill_id,
         skill_level: snap.skill_level,
-        target: snap.target,
+        target: normalized_target,
         distance_mps,
     })
 }

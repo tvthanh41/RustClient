@@ -75,8 +75,12 @@ pub struct SkillCombatRow {
     pub cast_in_left_key: bool,
     /// Col 12 (`DamageType`): 0=Outer, 1=Inner, 2=Fixed (`0x004a9f10`).
     pub damage_type: i32,
+    /// Col 13 (`TargetType`): 0=Entity, 1=Ground, 2=EntityOrGround, 3=Trap (`0x0059819c`).
+    pub target_type: i32,
     /// Col 40 (`ValidObject`): target bitmask (`0x00465bfe`).
     pub valid_object: u32,
+    /// Col 45 (`AnkyloseTime`): post-release recovery frames (`0x004a3e96`).
+    pub ankylose_time: i32,
     pub lvl_set_script_raw: Vec<u8>,
     pub default_attribs: Vec<(String, i32)>,
 }
@@ -95,7 +99,9 @@ impl Default for SkillCombatRow {
             cast_in_city: true,
             cast_in_left_key: false,
             damage_type: 0,
+            target_type: 2,
             valid_object: 0,
+            ankylose_time: 0,
             lvl_set_script_raw: Vec::new(),
             default_attribs: Vec::new(),
         }
@@ -209,7 +215,9 @@ struct HeaderColumns {
     cast_in_city: Option<usize>,
     cast_in_left_key: Option<usize>,
     damage_type: Option<usize>,
+    target_type: Option<usize>,
     valid_object: Option<usize>,
+    ankylose_time: Option<usize>,
     lvl_set_script: Option<usize>,
     default_attribs: [Option<usize>; MAX_DEFAULT_ATTRIBS],
     default_values: [Option<usize>; MAX_DEFAULT_ATTRIBS],
@@ -234,7 +242,9 @@ impl HeaderColumns {
         let mut cast_in_city = None;
         let mut cast_in_left_key = None;
         let mut damage_type = None;
+        let mut target_type = None;
         let mut valid_object = None;
+        let mut ankylose_time = None;
         let mut lvl_set_script = None;
         let mut default_attribs = [None; MAX_DEFAULT_ATTRIBS];
         let mut default_values = [None; MAX_DEFAULT_ATTRIBS];
@@ -260,7 +270,9 @@ impl HeaderColumns {
                 "CastInCity" => cast_in_city = Some(idx),
                 "CastInLeftKey" => cast_in_left_key = Some(idx),
                 "DamageType" => damage_type = Some(idx),
+                "TargetType" => target_type = Some(idx),
                 "ValidObject" => valid_object = Some(idx),
+                "AnkyloseTime" => ankylose_time = Some(idx),
                 "LvlSetScript" => lvl_set_script = Some(idx),
                 _ => {
                     if let Some(rest) = trimmed.strip_prefix("DefaultAttrib") {
@@ -298,7 +310,9 @@ impl HeaderColumns {
             cast_in_city,
             cast_in_left_key,
             damage_type,
+            target_type,
             valid_object,
+            ankylose_time,
             lvl_set_script,
             default_attribs,
             default_values,
@@ -530,9 +544,15 @@ impl SkillTable {
                     damage_type: cols
                         .damage_type
                         .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
+                    target_type: cols
+                        .target_type
+                        .map_or(2, |idx| parse_cell_i32(&cells, idx, 2)),
                     valid_object: cols
                         .valid_object
                         .map_or(0, |idx| parse_cell_u32(&cells, idx, 0)),
+                    ankylose_time: cols
+                        .ankylose_time
+                        .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
                     lvl_set_script_raw,
                     default_attribs,
                 },

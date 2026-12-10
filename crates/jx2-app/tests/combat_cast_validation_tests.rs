@@ -12,7 +12,8 @@ use jx2_protocol::npc::{
 };
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
 use jx2_protocol::{
-    ItemGridCoord, ProtocolDispatcher, S2cItemRemove, S2cItemSync, S2cSyncWorld, ServerPacket,
+    ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemRemove, S2cItemSync, S2cSyncWorld,
+    ServerPacket, WireAttackTarget,
 };
 use jx2_render::RegionCoord;
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -250,7 +251,7 @@ fn cast_admission_reads_live_target_relation_range_and_cooldown() {
         CastDecision::Rejected(CastRejection::DisallowedRelation)
     );
 
-    // 3. OutOfRange for far hostile NPC and far ground point.
+    // 3. OutOfRange for far hostile NPC; far ground point clamps along the ray.
     assert_eq!(
         session.check_cast(1, CastTarget::Entity(HOSTILE_FAR_ID)),
         CastDecision::Rejected(CastRejection::OutOfRange {
@@ -266,9 +267,14 @@ fn cast_admission_reads_live_target_relation_range_and_cooldown() {
                 y: far_pos.1,
             }
         ),
-        CastDecision::Rejected(CastRejection::OutOfRange {
-            distance_mps: max_range_mps + 100,
-            max_range_mps,
+        CastDecision::Admitted(AdmittedCast {
+            skill_id: 1,
+            skill_level: 1,
+            target: CastTarget::GroundMps {
+                x: ACTIVE_MPS.0 + max_range_mps,
+                y: ACTIVE_MPS.1,
+            },
+            distance_mps: max_range_mps,
         })
     );
 
@@ -407,6 +413,7 @@ fn world_from_vfs_loads_skill_mutex_and_rejects_linked_cooldown() {
                 || !session.sim.world.skills.is_valid_skill_level(id, 1)
                 || row.horse_limit == 2
                 || (row.weapon_limit != -1 && (row.weapon_limit & 0x8000) == 0)
+                || (row.target_type == 0 && (row.valid_object & 0x2) == 0)
             {
                 return None;
             }
@@ -426,12 +433,18 @@ fn world_from_vfs_loads_skill_mutex_and_rejects_linked_cooldown() {
         x: ACTIVE_MPS.0,
         y: ACTIVE_MPS.1,
     };
+    let primary_row = session.sim.world.skills.combat_row(primary_id).unwrap();
+    let expected_target = if primary_row.target_type == 0 && (primary_row.valid_object & 0x2) != 0 {
+        CastTarget::Entity(LOCAL_PLAYER_ID)
+    } else {
+        ground_self
+    };
     assert_eq!(
         session.check_cast(primary_id, ground_self),
         CastDecision::Admitted(AdmittedCast {
             skill_id: primary_id,
             skill_level: 1,
-            target: ground_self,
+            target: expected_target,
             distance_mps: 0,
         })
     );
@@ -992,7 +1005,7 @@ fn city_weapon_durability_and_vital_cost_gates_enforce_and_admit_after_fix() {
         CastDecision::Admitted(_)
     ));
 
-    let (life_pct_id, life_pct_wl, req_life) = (1..=u16::MAX)
+    let (life_pct_id, life_pct_wl, req_life, life_target_type, life_valid_obj) = (1..=u16::MAX)
         .find_map(|id| {
             let def = session.sim.world.skills.get(id)?;
             let row = session.sim.world.skills.combat_row(id)?;
@@ -1005,16 +1018,31 @@ fn city_weapon_durability_and_vital_cost_gates_enforce_and_admit_after_fix() {
             let data = session.sim.resolve_skill_level(id, 1)?.ok()?;
             let pct = data.attr_value("cost_life_percent").unwrap_or(0);
             let range = data.attr_value("skill_use_range").unwrap_or(row.use_range);
-            if pct <= 0 || range < 0 {
+            if pct <= 0 || range < 16 {
                 return None;
             }
             let mana_req = data.cost_mana()
                 + (10_000 * data.attr_value("cost_mana_percent").unwrap_or(0) / 100);
             let total =
                 (data.attr_value("cost_life_point").unwrap_or(0) + (10_000 * pct / 100)).max(1);
-            (mana_req <= 10_000 && total <= 10_000).then_some((id, row.weapon_limit, total))
+            let valid_obj = data
+                .attr_value("skill_valid_object")
+                .and_then(|v| u32::try_from(v).ok())
+                .unwrap_or(row.valid_object);
+            (mana_req <= 10_000 && total <= 10_000).then_some((
+                id,
+                row.weapon_limit,
+                total,
+                row.target_type,
+                valid_obj,
+            ))
         })
         .expect("real skills.txt must have an active cost_life_percent skill");
+    let life_target = if life_target_type == 0 && (life_valid_obj & 0x2) == 0 {
+        CastTarget::Entity(HOSTILE_NEAR_ID)
+    } else {
+        ground_self
+    };
     equip_weapon_for_limit(&mut session, life_pct_wl, 8201);
     session
         .sim
@@ -1029,7 +1057,7 @@ fn city_weapon_durability_and_vital_cost_gates_enforce_and_admit_after_fix() {
         }),
     );
     assert_eq!(
-        session.check_cast(life_pct_id, ground_self),
+        session.check_cast(life_pct_id, life_target),
         CastDecision::Rejected(CastRejection::InsufficientLife {
             required: req_life,
             available: req_life - 1,
@@ -1043,7 +1071,7 @@ fn city_weapon_durability_and_vital_cost_gates_enforce_and_admit_after_fix() {
         }),
     );
     assert!(matches!(
-        session.check_cast(life_pct_id, ground_self),
+        session.check_cast(life_pct_id, life_target),
         CastDecision::Admitted(_)
     ));
 }
@@ -1111,4 +1139,202 @@ fn synthetic_skill_table_enforces_cost_life_point_and_cost_stamina_point_in_chec
         session.check_cast(502, ground_self),
         CastDecision::Admitted(_)
     ));
+}
+
+#[test]
+fn normalizes_target_types_clamps_ground_cast_and_admits_type_10_skill() {
+    let mut session = setup_session_with_items(1);
+    feed_session_packet(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![
+                (0x10, 0),
+                (0x11, 10_000),
+                (0x12, 0),
+                (0x13, 10_000),
+                (0x14, 0),
+                (0x15, 10_000),
+                (0x16, 0),
+                (0x17, 10_000),
+                (0x18, 1_000),
+                (0x19, 1_000),
+            ],
+        }),
+    );
+
+    let friendly_pos = (ACTIVE_MPS.0 + 120, ACTIVE_MPS.1 + 40);
+    feed_session_packet(
+        &mut session,
+        &npc_sync_packet(FRIENDLY_NPC_ID, friendly_pos, 6, 0),
+    );
+    let _ = session.drain_outbound_packets();
+
+    // Equip gloves (detail 0) for route 11 skills 105, 107, 108, 112.
+    equip_item_with_durability(&mut session, 8300, 0, 1, 2, 100);
+    for skill_id in [105, 107, 108, 112] {
+        session
+            .sim
+            .world
+            .local_skills
+            .apply_learned_level(skill_id, 1);
+    }
+
+    // Verify parsed TargetType values from real skills.txt.
+    assert_eq!(
+        session
+            .sim
+            .world
+            .skills
+            .combat_row(105)
+            .unwrap()
+            .target_type,
+        0
+    );
+    assert_eq!(
+        session
+            .sim
+            .world
+            .skills
+            .combat_row(107)
+            .unwrap()
+            .target_type,
+        2
+    );
+    assert_eq!(
+        session
+            .sim
+            .world
+            .skills
+            .combat_row(112)
+            .unwrap()
+            .target_type,
+        1
+    );
+
+    // 1. ID = 107 (UseRange = 96, TargetType = 2): ground click at (+500, 0) clamps to (+96, 0) in C2S 0x23.
+    let decision_107 = session.request_cast(
+        107,
+        CastTarget::GroundMps {
+            x: ACTIVE_MPS.0 + 500,
+            y: ACTIVE_MPS.1,
+        },
+    );
+    assert_eq!(
+        decision_107,
+        CastDecision::Admitted(AdmittedCast {
+            skill_id: 107,
+            skill_level: 1,
+            target: CastTarget::GroundMps {
+                x: ACTIVE_MPS.0 + 96,
+                y: ACTIVE_MPS.1,
+            },
+            distance_mps: 96,
+        })
+    );
+    let outbound = session.drain_outbound_packets();
+    assert_eq!(outbound.len(), 1);
+    let attack = match &outbound[0] {
+        ClientPacket::NpcCommandSync(cmd) => cmd.decode_attack().expect("attack command"),
+        other => panic!("expected NpcCommandSync, got {other:?}"),
+    };
+    assert_eq!(attack.skill_id, 107);
+    assert_eq!(
+        attack.target,
+        WireAttackTarget::GroundMps {
+            x: ACTIVE_MPS.0 + 96,
+            y: ACTIVE_MPS.1,
+        }
+    );
+
+    let local_key = session.sim.world.local_player.expect("local player");
+    session.sim.world.get_mut(local_key).unwrap().doing = NpcDoing::Stand;
+    session.sim.loop_rate += 100;
+
+    // 2. ID = 105 (TargetType = 0, ValidObject = 2): ground click & friendly entity rewrite to self.
+    assert_eq!(
+        session.check_cast(
+            105,
+            CastTarget::GroundMps {
+                x: ACTIVE_MPS.0 + 200,
+                y: ACTIVE_MPS.1,
+            }
+        ),
+        CastDecision::Admitted(AdmittedCast {
+            skill_id: 105,
+            skill_level: 1,
+            target: CastTarget::Entity(LOCAL_PLAYER_ID),
+            distance_mps: 0,
+        })
+    );
+    assert_eq!(
+        session.check_cast(105, CastTarget::Entity(FRIENDLY_NPC_ID)),
+        CastDecision::Admitted(AdmittedCast {
+            skill_id: 105,
+            skill_level: 1,
+            target: CastTarget::Entity(LOCAL_PLAYER_ID),
+            distance_mps: 0,
+        })
+    );
+
+    // ID = 108 (TargetType = 0, ValidObject = 456): ground click rejects RequiresEntityTarget.
+    assert_eq!(
+        session.check_cast(
+            108,
+            CastTarget::GroundMps {
+                x: ACTIVE_MPS.0 + 100,
+                y: ACTIVE_MPS.1,
+            }
+        ),
+        CastDecision::Rejected(CastRejection::RequiresEntityTarget)
+    );
+
+    // 3. ID = 112 (TargetType = 1, UseRange = 640): entity target rewrites to GroundMps at entity's pos.
+    assert_eq!(
+        session.check_cast(112, CastTarget::Entity(FRIENDLY_NPC_ID)),
+        CastDecision::Admitted(AdmittedCast {
+            skill_id: 112,
+            skill_level: 1,
+            target: CastTarget::GroundMps {
+                x: friendly_pos.0,
+                y: friendly_pos.1,
+            },
+            distance_mps: jx2_combat::mps_distance(ACTIVE_MPS, friendly_pos),
+        })
+    );
+
+    // 4. Active Type = 10 skill from real skills.txt is admitted (not Rejected(UnsupportedSkillStyle)).
+    let (type10_id, type10_wl) = (1..=u16::MAX)
+        .find_map(|id| {
+            let def = session.sim.world.skills.get(id)?;
+            let row = session.sim.world.skills.combat_row(id)?;
+            if def.skill_type % 100 != 10
+                || !session.sim.world.skills.is_valid_skill_level(id, 1)
+                || row.horse_limit == 2
+                || row.use_range < 0
+            {
+                return None;
+            }
+            Some((id, row.weapon_limit))
+        })
+        .expect("real skills.txt must contain an active Type = 10 skill");
+    equip_weapon_for_limit(&mut session, type10_wl, 8301);
+    session
+        .sim
+        .world
+        .local_skills
+        .apply_learned_level(type10_id, 1);
+    assert!(
+        matches!(
+            session.check_cast(
+                type10_id,
+                CastTarget::GroundMps {
+                    x: ACTIVE_MPS.0,
+                    y: ACTIVE_MPS.1,
+                }
+            ),
+            CastDecision::Admitted(_)
+        ),
+        "Type = 10 skill {type10_id} must be admitted"
+    );
 }
