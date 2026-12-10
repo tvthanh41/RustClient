@@ -10,7 +10,8 @@ use jx2_protocol::npc::{PackedNpcPosition, S2cNpcPosMinSync, S2cNpcTagValueSync,
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sSetQuickBar, C2sUseItem, ClientPacket,
-    ItemGridCoord, ProtocolDispatcher, S2cItemSync, S2cOpenUiSync, S2cPlayerShowChat, ServerPacket,
+    ItemGridCoord, ProtocolDispatcher, S2cBookPracticeSync, S2cItemSync, S2cLifeSkillLearnSync,
+    S2cLifeSkillSync, S2cLifeSkillUpdateSync, S2cOpenUiSync, S2cPlayerShowChat, ServerPacket,
 };
 use jx2_screens::host::{
     bind_legacy_quickbar_widgets, compose_legacy_f5_layout, compose_legacy_f5_layout_with_tabs,
@@ -3775,5 +3776,317 @@ fn legacy_f5_secondary_tabs_gate_tab0_interactions_and_learn_mode_survives_route
             C2sNotify::learn_skill(105)
         ))],
         "learn_mode must survive Tab 0 route sync and keep '+' learn buttons clickable"
+    );
+}
+
+#[test]
+fn legacy_f5_tab1_renders_live_life_skills_and_pages_and_tab2_updates_book_practice() {
+    let (_vfs, mut host) = setup_legacy_f5_and_quickbar_host(true, true);
+    host.attach_legacy_f5_assets(&legacy_f5_archives());
+    let metrics = FixedMetrics { per_char: 7 };
+
+    assert_eq!(
+        host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics)
+            .opened,
+        Some(LEGACY_F5_FRAME_HASH)
+    );
+
+    // Sync 8 life skills (0-1..=0-8) + 1 learned life skill (1-9) so Tab 1 has pages 0, 1, and 2.
+    for id in 1u8..=8 {
+        feed_s2c(
+            &mut host,
+            &ServerPacket::LifeSkillSync(S2cLifeSkillSync::new(
+                0,
+                id,
+                id * 2,
+                60,
+                u32::from(id) * 15,
+                1,
+            )),
+        );
+    }
+    feed_s2c(
+        &mut host,
+        &ServerPacket::LifeSkillLearnSync(S2cLifeSkillLearnSync::new(1, 9)),
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::LifeSkillUpdateSync(S2cLifeSkillUpdateSync::new(9, 1, 25)),
+    );
+
+    let (
+        btn1_c,
+        btn2_c,
+        btn3_c,
+        forward_c,
+        back_c,
+        tab1_page_rect,
+        name1_id,
+        lvl1_id,
+        exp1_id,
+        prog1_id,
+        tab2_practice_id,
+        tab2_prog_id,
+        tab2_add_c,
+        tab3_practice_id,
+        tab3_add_c,
+    ) = {
+        let f5 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .expect("F5 open");
+        let center_of = |name: &str| {
+            f5.tree
+                .widget(
+                    f5.tree
+                        .find(name)
+                        .unwrap_or_else(|| panic!("{name} missing")),
+                )
+                .unwrap()
+                .absolute
+                .center()
+        };
+        (
+            center_of("BtnInfoPad_1"),
+            center_of("BtnInfoPad_2"),
+            center_of("BtnInfoPad_3"),
+            center_of("TabPage_1_btnForward"),
+            center_of("TabPage_1_btnBack"),
+            f5.tree
+                .widget(f5.tree.find("TabPage_1").unwrap())
+                .unwrap()
+                .absolute,
+            f5.tree.find("TabPage_1_txtName1").unwrap(),
+            f5.tree.find("TabPage_1_txtLevel1").unwrap(),
+            f5.tree.find("TabPage_1_txtExp1").unwrap(),
+            f5.tree.find("TabPage_1_ExpProgress1").unwrap(),
+            f5.tree.find("TabPage_2_TxtPractice").unwrap(),
+            f5.tree.find("TabPage_2_Progress").unwrap(),
+            center_of("TabPage_2_BtnAddPoint"),
+            f5.tree.find("TabPage_3_TxtPractice").unwrap(),
+            center_of("TabPage_3_BtnAddPoint"),
+        )
+    };
+
+    // Switch to Tab 1 and verify page 0 slot 1 renders life skill #1.
+    let _ = host.handle_input(
+        &mouse_down((btn1_c.x as f32, btn1_c.y as f32)),
+        12,
+        &metrics,
+    );
+    let _ = host.handle_input(&mouse_up((btn1_c.x as f32, btn1_c.y as f32)), 14, &metrics);
+
+    let draw_p0 = host.draw_list(15, &metrics);
+    assert!(draw_p0
+        .texts()
+        .any(|t| t.widget == name1_id && t.text.contains("0-1")));
+    assert!(draw_p0
+        .texts()
+        .any(|t| t.widget == lvl1_id && t.text.as_ref() == "2/60"));
+    assert!(draw_p0
+        .texts()
+        .any(|t| t.widget == exp1_id && t.text.as_ref() == "15"));
+    assert!(draw_p0.items.iter().any(|item| match item {
+        DrawItem::Quad(q) =>
+            q.widget == prog1_id && q.scissor.intersect(&tab1_page_rect) == q.scissor,
+        _ => false,
+    }));
+
+    // Click btnBack -> page 1 shows life skill #5; click again -> page 2 shows 1-9.
+    let _ = host.handle_input(
+        &mouse_down((back_c.x as f32, back_c.y as f32)),
+        16,
+        &metrics,
+    );
+    let _ = host.handle_input(&mouse_up((back_c.x as f32, back_c.y as f32)), 18, &metrics);
+    let draw_p1 = host.draw_list(19, &metrics);
+    assert!(draw_p1
+        .texts()
+        .any(|t| t.widget == name1_id && t.text.contains("0-5")));
+    assert!(draw_p1
+        .texts()
+        .any(|t| t.widget == lvl1_id && t.text.as_ref() == "10/60"));
+    assert!(draw_p1
+        .texts()
+        .any(|t| t.widget == exp1_id && t.text.as_ref() == "75"));
+
+    let _ = host.handle_input(
+        &mouse_down((back_c.x as f32, back_c.y as f32)),
+        19,
+        &metrics,
+    );
+    let _ = host.handle_input(&mouse_up((back_c.x as f32, back_c.y as f32)), 19, &metrics);
+    assert!(host
+        .draw_list(19, &metrics)
+        .texts()
+        .any(|t| t.widget == name1_id && t.text.contains("1-9")));
+
+    // Remove skills 5..=9 while on page 2 (max_page becomes 0), then click btnForward:
+    // live_skill_page must clamp to max_page (0) before decrementing, not remain stale at 1.
+    for id in 5u8..=8 {
+        feed_s2c(
+            &mut host,
+            &ServerPacket::LifeSkillSync(S2cLifeSkillSync::new(0, id, 0, 0, 0, 0)),
+        );
+    }
+    feed_s2c(
+        &mut host,
+        &ServerPacket::LifeSkillSync(S2cLifeSkillSync::new(1, 9, 0, 0, 0, 0)),
+    );
+    let _ = host.handle_input(
+        &mouse_down((forward_c.x as f32, forward_c.y as f32)),
+        20,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_up((forward_c.x as f32, forward_c.y as f32)),
+        22,
+        &metrics,
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::LifeSkillSync(S2cLifeSkillSync::new(0, 5, 10, 60, 75, 1)),
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::LifeSkillLearnSync(S2cLifeSkillLearnSync::new(1, 9)),
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::LifeSkillUpdateSync(S2cLifeSkillUpdateSync::new(9, 1, 25)),
+    );
+    let draw_fwd = host.draw_list(23, &metrics);
+    assert!(draw_fwd
+        .texts()
+        .any(|t| t.widget == name1_id && t.text.contains("0-1")));
+
+    // Closing F5 via hotkey while on page 1 resets live_skill_page to 0 on reopen.
+    let _ = host.handle_input(
+        &mouse_down((back_c.x as f32, back_c.y as f32)),
+        23,
+        &metrics,
+    );
+    let _ = host.handle_input(&mouse_up((back_c.x as f32, back_c.y as f32)), 23, &metrics);
+    assert!(host
+        .draw_list(23, &metrics)
+        .texts()
+        .any(|t| t.widget == name1_id && t.text.contains("0-5")));
+    assert_eq!(
+        host.handle_input(&key_down(KeyCode::F5, false), 23, &metrics)
+            .closed,
+        Some(LEGACY_F5_FRAME_HASH)
+    );
+    assert_eq!(
+        host.handle_input(&key_down(KeyCode::F5, false), 23, &metrics)
+            .opened,
+        Some(LEGACY_F5_FRAME_HASH)
+    );
+    let _ = host.handle_input(
+        &mouse_down((btn1_c.x as f32, btn1_c.y as f32)),
+        23,
+        &metrics,
+    );
+    let _ = host.handle_input(&mouse_up((btn1_c.x as f32, btn1_c.y as f32)), 23, &metrics);
+    assert!(host
+        .draw_list(23, &metrics)
+        .texts()
+        .any(|t| t.widget == name1_id && t.text.contains("0-1")));
+
+    // Switch to Tab 2, equip Main Book (slot 11, detail 0x6b), increment practice via S2C 0x32/0x11,
+    // verify Progress quad + incremented TxtPractice, and click BtnAddPoint -> C2S 0x26 sub=0x14.
+    let _ = host.handle_input(
+        &mouse_down((btn2_c.x as f32, btn2_c.y as f32)),
+        24,
+        &metrics,
+    );
+    let _ = host.handle_input(&mouse_up((btn2_c.x as f32, btn2_c.y as f32)), 26, &metrics);
+
+    let main_book = S2cItemSync::new(
+        9501,
+        0,
+        0x6b,
+        1,
+        120,
+        12,
+        ItemGridCoord::new(ROOM_EQUIP, 0, 11),
+    );
+    feed_s2c(&mut host, &ServerPacket::ItemSync(Box::new(main_book)));
+    feed_s2c(
+        &mut host,
+        &ServerPacket::BookPracticeSync(S2cBookPracticeSync::new(9501)),
+    );
+
+    let draw_tab2 = host.draw_list(28, &metrics);
+    assert!(draw_tab2
+        .texts()
+        .any(|t| t.widget == tab2_practice_id && t.text.contains("121")));
+    assert!(draw_tab2.items.iter().any(|item| match item {
+        DrawItem::Quad(q) => q.widget == tab2_prog_id,
+        _ => false,
+    }));
+
+    let _ = drain_packets(&mut host);
+    let _ = host.handle_input(
+        &mouse_down((tab2_add_c.x as f32, tab2_add_c.y as f32)),
+        30,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_up((tab2_add_c.x as f32, tab2_add_c.y as f32)),
+        32,
+        &metrics,
+    );
+    assert_eq!(
+        drain_packets(&mut host),
+        vec![ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+            C2sNotify::book_add_point(0x0b, 0, 1)
+        ))]
+    );
+
+    // Switch to Tab 3, equip Sub-Book (slot 9, detail 0x70), increment via 0x32/0x11, click BtnAddPoint.
+    let _ = host.handle_input(
+        &mouse_down((btn3_c.x as f32, btn3_c.y as f32)),
+        34,
+        &metrics,
+    );
+    let _ = host.handle_input(&mouse_up((btn3_c.x as f32, btn3_c.y as f32)), 36, &metrics);
+
+    let sub_book = S2cItemSync::new(
+        9502,
+        0,
+        0x70,
+        1,
+        40,
+        4,
+        ItemGridCoord::new(ROOM_EQUIP, 0, 9),
+    );
+    feed_s2c(&mut host, &ServerPacket::ItemSync(Box::new(sub_book)));
+    feed_s2c(
+        &mut host,
+        &ServerPacket::BookPracticeSync(S2cBookPracticeSync::new(9502)),
+    );
+    let draw_tab3 = host.draw_list(38, &metrics);
+    assert!(draw_tab3
+        .texts()
+        .any(|t| t.widget == tab3_practice_id && t.text.contains("41")));
+
+    let _ = drain_packets(&mut host);
+    let _ = host.handle_input(
+        &mouse_down((tab3_add_c.x as f32, tab3_add_c.y as f32)),
+        40,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_up((tab3_add_c.x as f32, tab3_add_c.y as f32)),
+        42,
+        &metrics,
+    );
+    assert_eq!(
+        drain_packets(&mut host),
+        vec![ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+            C2sNotify::book_add_point(0x09, 0, 1)
+        ))]
     );
 }

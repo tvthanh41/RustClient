@@ -40,6 +40,10 @@ const SKILL_BAR_CHILD_SECTIONS: [&str; 5] = [
 
 pub(crate) const SCRIPT_F5_CLOSE: &str = "SkillF5Close()";
 pub const SCRIPT_F5_TABS: [&str; 4] = ["SkillF5Tab0", "SkillF5Tab1", "SkillF5Tab2", "SkillF5Tab3"];
+pub const SCRIPT_F5_LIVE_FORWARD: &str = "SkillF5LiveForward()";
+pub const SCRIPT_F5_LIVE_BACK: &str = "SkillF5LiveBack()";
+pub const SCRIPT_F5_BOOK_ADD_POINT: &str = "SkillF5BookAddPoint()";
+pub const SCRIPT_F5_SUB_BOOK_ADD_POINT: &str = "SkillF5SubBookAddPoint()";
 const F5_TAB_TITLES: [&str; 4] = ["Võ công", "Kỹ năng sống", "Mật tịch", "Phó Mật tịch"];
 pub(crate) const SCRIPT_LEVEL_PICKER_CLOSE: &str = "SkillLevelPickerClose()";
 pub(crate) const SCRIPT_QB_PREV_PAGE: &str = "QuickBarPrevPage()";
@@ -491,6 +495,34 @@ pub(crate) fn bind_legacy_f5_widgets(
     }
 
     strip_missing_sprites(screen, sprite_exists);
+    for (btn_name, script) in [
+        ("TabPage_1_btnForward", SCRIPT_F5_LIVE_FORWARD),
+        ("TabPage_1_btnBack", SCRIPT_F5_LIVE_BACK),
+        ("TabPage_2_BtnAddPoint", SCRIPT_F5_BOOK_ADD_POINT),
+        ("TabPage_3_BtnAddPoint", SCRIPT_F5_SUB_BOOK_ADD_POINT),
+    ] {
+        set_widget_class_and_script(screen, btn_name, WndClass::WndButton, Some(script));
+        if let Some(id) = screen.tree.find(btn_name) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.remove(WidgetFlags::HIDDEN);
+                w.flags.remove(WidgetFlags::DISABLED);
+            }
+        }
+    }
+    for bar_name in [
+        "TabPage_1_ExpProgress1",
+        "TabPage_1_ExpProgress2",
+        "TabPage_1_ExpProgress3",
+        "TabPage_1_ExpProgress4",
+        "TabPage_2_Progress",
+        "TabPage_3_Progress",
+    ] {
+        if let Some(id) = screen.tree.find(bar_name) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.remove(WidgetFlags::HIDDEN);
+            }
+        }
+    }
     clean_legacy_f5_secondary_tab_placeholders(screen);
 }
 
@@ -518,7 +550,12 @@ fn is_legacy_f5_dummy_text_widget(name: &str) -> bool {
     {
         return matches!(
             rest,
-            "TxtSecretName" | "TxtDescrib_0" | "TxtDescrib_1" | "TxtDescrib_2"
+            "TxtSecretName"
+                | "TxtProgress"
+                | "TxtPractice"
+                | "TxtDescrib_0"
+                | "TxtDescrib_1"
+                | "TxtDescrib_2"
         );
     }
     false
@@ -863,6 +900,7 @@ pub(crate) struct SkillUiState {
     pub quickbar_page: u8,
     pub active_f5_route: Option<u8>,
     pub active_tab: u8,
+    pub live_skill_page: usize,
     pub selector: SkillBarSelectorState,
     pub learn_mode: bool,
     pub hovered_skill: Option<SkillHoverTarget>,
@@ -1658,9 +1696,7 @@ pub(crate) fn draw_f5_overlay(
     part: &mut DrawList,
     viewport: (i32, i32),
     session: &GameSession,
-    scroll_offset: usize,
-    learn_mode: bool,
-    active_tab: u8,
+    skill_ui: &SkillUiState,
 ) {
     let Some(root) = screen.tree.widget(screen.root) else {
         return;
@@ -1671,11 +1707,21 @@ pub(crate) fn draw_f5_overlay(
 
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
     if screen.hash == LEGACY_F5_FRAME_HASH {
-        if active_tab == 2 || active_tab == 3 {
-            draw_legacy_f5_book_tab(screen, part, viewport_rect, session, active_tab);
+        if skill_ui.active_tab == 1 {
+            draw_legacy_f5_live_skill_tab(
+                screen,
+                part,
+                viewport_rect,
+                session,
+                skill_ui.live_skill_page,
+            );
             return;
         }
-        if active_tab != 0 {
+        if skill_ui.active_tab == 2 || skill_ui.active_tab == 3 {
+            draw_legacy_f5_book_tab(screen, part, viewport_rect, session, skill_ui.active_tab);
+            return;
+        }
+        if skill_ui.active_tab != 0 {
             return;
         }
         let (label_w, label_h, label_font, label_color) = legacy_f5_use_level_label_spec(screen);
@@ -1741,7 +1787,7 @@ pub(crate) fn draw_f5_overlay(
                 }
             }
         }
-        for lbox in legacy_f5_learn_boxes(screen, viewport_rect, session, learn_mode) {
+        for lbox in legacy_f5_learn_boxes(screen, viewport_rect, session, skill_ui.learn_mode) {
             if let Some(key) = lbox.sprite {
                 part.items.push(DrawItem::Quad(UiQuad {
                     widget: lbox.widget,
@@ -1798,7 +1844,13 @@ pub(crate) fn draw_f5_overlay(
         part.stats.quads += bg.stats.quads;
     }
 
-    for row in visible_rows(root.absolute, viewport, session, scroll_offset, learn_mode) {
+    for row in visible_rows(
+        root.absolute,
+        viewport,
+        session,
+        skill_ui.scroll_offset,
+        skill_ui.learn_mode,
+    ) {
         append_solid_box(
             part,
             screen.root,
@@ -1878,6 +1930,198 @@ pub(crate) fn draw_f5_overlay(
     }
 }
 
+#[derive(Clone, Copy)]
+struct TabDrawCtx<'a> {
+    screen: &'a OpenScreen,
+    viewport_rect: RectI,
+    page_rect_and_clip: Option<(RectI, RectI)>,
+}
+
+fn emit_tab_widget_text(
+    ctx: TabDrawCtx<'_>,
+    part: &mut DrawList,
+    widget_name: &str,
+    text: String,
+    h_align: u8,
+    compute_rect: &dyn Fn(RectI) -> RectI,
+) {
+    let Some(wid) = ctx.screen.tree.find(widget_name) else {
+        return;
+    };
+    if !is_widget_tree_visible(&ctx.screen.tree, wid) {
+        return;
+    }
+    let Some(w) = ctx.screen.tree.widget(wid) else {
+        return;
+    };
+    let rect = compute_rect(w.absolute);
+    let bounds = ctx
+        .page_rect_and_clip
+        .map(|(_, clip)| clip)
+        .unwrap_or_else(|| w.clip.intersect(&ctx.viewport_rect));
+    let scissor = rect.intersect(&bounds);
+    if scissor.is_empty() {
+        return;
+    }
+    let font = w
+        .props
+        .get_i32("Font")
+        .and_then(|v| u16::try_from(v).ok())
+        .filter(|&f| f > 0)
+        .unwrap_or(12);
+    let color = w.props.get_color("Color").unwrap_or([240, 240, 240]);
+    part.items.push(DrawItem::Text(UiTextCmd {
+        widget: wid,
+        text: Arc::from(text),
+        font,
+        color,
+        border: Some([0, 0, 0]),
+        rect,
+        h_align,
+        v_align: 1,
+        multiline: false,
+        row_space: 0,
+        scissor,
+    }));
+    part.stats.texts += 1;
+}
+
+fn draw_tab_progress_bar(ctx: TabDrawCtx<'_>, part: &mut DrawList, widget_name: &str, ratio: f32) {
+    let Some(wid) = ctx.screen.tree.find(widget_name) else {
+        return;
+    };
+    if !is_widget_tree_visible(&ctx.screen.tree, wid) {
+        return;
+    }
+    let Some(w) = ctx.screen.tree.widget(wid) else {
+        return;
+    };
+    if w.absolute.is_empty() {
+        return;
+    }
+    let bounds = ctx
+        .page_rect_and_clip
+        .map(|(_, clip)| clip)
+        .unwrap_or_else(|| w.clip.intersect(&ctx.viewport_rect));
+    let scissor = w.absolute.intersect(&bounds);
+    if scissor.is_empty() {
+        return;
+    }
+    append_solid_box(
+        part,
+        wid,
+        w.absolute,
+        [24, 28, 38, 220],
+        [84, 96, 118, 255],
+        scissor,
+    );
+    let clamped = if ratio.is_finite() {
+        ratio.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let fill_w = ((w.absolute.width as f32) * clamped).round() as i32;
+    let fill_w = fill_w.clamp(0, w.absolute.width);
+    if fill_w > 0 {
+        let fill_rect = RectI::new(w.absolute.x, w.absolute.y, fill_w, w.absolute.height);
+        let fill_scissor = fill_rect.intersect(&scissor);
+        if !fill_scissor.is_empty() {
+            part.items.push(DrawItem::Quad(UiQuad {
+                widget: wid,
+                key: SpriteKey::SOLID,
+                dst: fill_rect,
+                tint: [86, 178, 108, 235],
+                scissor: fill_scissor,
+                stretch: true,
+                src: None,
+            }));
+            part.stats.quads += 1;
+        }
+    }
+}
+
+fn tab_page_rect_and_clip(
+    screen: &OpenScreen,
+    viewport_rect: RectI,
+    tab: u8,
+) -> Option<(RectI, RectI)> {
+    let page_name = format!("TabPage_{tab}");
+    screen
+        .tree
+        .find(&page_name)
+        .filter(|&id| is_widget_tree_visible(&screen.tree, id))
+        .and_then(|id| screen.tree.widget(id))
+        .map(|w| {
+            (
+                w.absolute,
+                w.absolute.intersect(&w.clip).intersect(&viewport_rect),
+            )
+        })
+}
+
+fn draw_legacy_f5_live_skill_tab(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport_rect: RectI,
+    session: &GameSession,
+    live_skill_page: usize,
+) {
+    const PAGE_SIZE: usize = 4;
+    let ctx = TabDrawCtx {
+        screen,
+        viewport_rect,
+        page_rect_and_clip: tab_page_rect_and_clip(screen, viewport_rect, 1),
+    };
+    let entries = session.life_skills();
+    let total_pages = entries.len().div_ceil(PAGE_SIZE).max(1);
+    let page = live_skill_page.min(total_pages.saturating_sub(1));
+    let start = page * PAGE_SIZE;
+
+    for slot_idx in 0..PAGE_SIZE {
+        let Some(entry) = entries.get(start + slot_idx) else {
+            continue;
+        };
+        let slot_num = slot_idx + 1;
+        emit_tab_widget_text(
+            ctx,
+            part,
+            &format!("TabPage_1_txtName{slot_num}"),
+            format!("Kỹ năng #{}-{}", entry.skill_type, entry.skill_id),
+            0,
+            &|abs| RectI::new(abs.x, abs.y, abs.width.max(96), abs.height.max(14)),
+        );
+        emit_tab_widget_text(
+            ctx,
+            part,
+            &format!("TabPage_1_txtLevel{slot_num}"),
+            format!("{}/{}", entry.level, entry.max_level),
+            1,
+            &|abs| RectI::new(abs.x, abs.y, abs.width.max(40), abs.height.max(14)),
+        );
+        emit_tab_widget_text(
+            ctx,
+            part,
+            &format!("TabPage_1_txtExp{slot_num}"),
+            entry.exp.to_string(),
+            1,
+            &|abs| RectI::new(abs.x, abs.y, abs.width.max(48), abs.height.max(14)),
+        );
+        let ratio = if entry.exp > 0 {
+            (entry.exp as f32 / 100.0).clamp(0.05, 1.0)
+        } else if entry.max_level > 0 {
+            (f32::from(entry.level) / f32::from(entry.max_level)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        draw_tab_progress_bar(
+            ctx,
+            part,
+            &format!("TabPage_1_ExpProgress{slot_num}"),
+            ratio,
+        );
+    }
+}
+
 fn draw_legacy_f5_book_tab(
     screen: &OpenScreen,
     part: &mut DrawList,
@@ -1936,62 +2180,11 @@ fn draw_legacy_f5_book_tab(
         }
     }
 
-    let page_name = format!("TabPage_{active_tab}");
-    let page_rect_and_clip = screen
-        .tree
-        .find(&page_name)
-        .filter(|&id| is_widget_tree_visible(&screen.tree, id))
-        .and_then(|id| screen.tree.widget(id))
-        .map(|w| {
-            (
-                w.absolute,
-                w.absolute.intersect(&w.clip).intersect(&viewport_rect),
-            )
-        });
-
-    let emit_book_text = |part: &mut DrawList,
-                          widget_name: &str,
-                          text: String,
-                          h_align: u8,
-                          compute_rect: &dyn Fn(RectI) -> RectI| {
-        let Some(wid) = screen.tree.find(widget_name) else {
-            return;
-        };
-        if !is_widget_tree_visible(&screen.tree, wid) {
-            return;
-        }
-        let Some(w) = screen.tree.widget(wid) else {
-            return;
-        };
-        let rect = compute_rect(w.absolute);
-        let bounds = page_rect_and_clip
-            .map(|(_, clip)| clip)
-            .unwrap_or_else(|| w.clip.intersect(&viewport_rect));
-        let scissor = rect.intersect(&bounds);
-        if scissor.is_empty() {
-            return;
-        }
-        let font = w
-            .props
-            .get_i32("Font")
-            .and_then(|v| u16::try_from(v).ok())
-            .filter(|&f| f > 0)
-            .unwrap_or(12);
-        let color = w.props.get_color("Color").unwrap_or([240, 240, 240]);
-        part.items.push(DrawItem::Text(UiTextCmd {
-            widget: wid,
-            text: Arc::from(text),
-            font,
-            color,
-            border: Some([0, 0, 0]),
-            rect,
-            h_align,
-            v_align: 1,
-            multiline: false,
-            row_space: 0,
-            scissor,
-        }));
-        part.stats.texts += 1;
+    let page_rect_and_clip = tab_page_rect_and_clip(screen, viewport_rect, active_tab);
+    let ctx = TabDrawCtx {
+        screen,
+        viewport_rect,
+        page_rect_and_clip,
     };
 
     let (title_text, book_stats) = if let Some(placed) = equipped {
@@ -2012,7 +2205,7 @@ fn draw_legacy_f5_book_tab(
     };
 
     let txt_name = format!("TabPage_{active_tab}_TxtSecretName");
-    emit_book_text(&mut *part, &txt_name, title_text, 1, &|abs| {
+    emit_tab_widget_text(ctx, part, &txt_name, title_text, 1, &|abs| {
         if let Some((page_abs, _)) = page_rect_and_clip {
             let inset_w = (page_abs.width - 8).max(abs.width);
             RectI::new(page_abs.x + 4, abs.y, inset_w, abs.height.max(14))
@@ -2023,8 +2216,9 @@ fn draw_legacy_f5_book_tab(
 
     if let Some((book_level, book_practice)) = book_stats {
         let txt_progress = format!("TabPage_{active_tab}_TxtProgress");
-        emit_book_text(
-            &mut *part,
+        emit_tab_widget_text(
+            ctx,
+            part,
             &txt_progress,
             format!("Mức luyện: Cấp {book_level}"),
             0,
@@ -2042,8 +2236,9 @@ fn draw_legacy_f5_book_tab(
         );
 
         let txt_practice = format!("TabPage_{active_tab}_TxtPractice");
-        emit_book_text(
-            &mut *part,
+        emit_tab_widget_text(
+            ctx,
+            part,
             &txt_practice,
             format!("Tu luyện: {book_practice}"),
             0,
@@ -2059,6 +2254,15 @@ fn draw_legacy_f5_book_tab(
                 RectI::new(abs.x, abs.y, width, abs.height.max(14))
             },
         );
+
+        let ratio = if book_level > 0 {
+            (f32::from(book_level.min(100)) / 100.0).clamp(0.02, 1.0)
+        } else if book_practice > 0 {
+            (book_practice.min(100) as f32 / 100.0).clamp(0.02, 1.0)
+        } else {
+            0.0
+        };
+        draw_tab_progress_bar(ctx, part, &format!("TabPage_{active_tab}_Progress"), ratio);
     }
 }
 

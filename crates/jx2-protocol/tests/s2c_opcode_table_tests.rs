@@ -133,7 +133,7 @@ fn eight_remediated_s2c_opcodes_match_z_unpacked_evidence() {
         PacketLengthSpec::Fixed(2)
     );
     assert_eq!(
-        S2cOpcode::Unverified0x69.length_spec(),
+        S2cOpcode::LifeSkillRecipeAdd.length_spec(),
         PacketLengthSpec::Fixed(5)
     );
 
@@ -172,7 +172,7 @@ fn table_only_s2c_opcodes_validate_and_dispatch_as_raw_unknown() {
         (0x30u8, 7usize),
         (0x3c, 23),
         (0x4c, 6),
-        (0x4f, 15),
+        (0x4e, 6),
         (0x78, 1),
         (0x87, 65),
         (0x92, 1028),
@@ -224,7 +224,18 @@ fn sync_frame_0x60_round_trips_as_typed_packet() {
 }
 
 #[test]
-fn unverified_placeholders_keep_evidence_sizes() {
-    assert_eq!(S2cOpcode::try_from(0x69), Ok(S2cOpcode::Unverified0x69));
-    assert_eq!(S2cOpcode::Unverified0x69.name(), "S2C_Unverified0x69");
+fn life_skill_recipe_opcodes_match_evidence_sizes() {
+    assert_eq!(S2cOpcode::try_from(0x69), Ok(S2cOpcode::LifeSkillRecipeAdd));
+    assert_eq!(
+        S2cOpcode::LifeSkillRecipeAdd.name(),
+        "S2C_LifeSkillRecipeAdd"
+    );
+    assert_eq!(
+        S2cOpcode::try_from(0x6a),
+        Ok(S2cOpcode::LifeSkillRecipeRemove)
+    );
+    assert_eq!(
+        S2cOpcode::LifeSkillRecipeRemove.name(),
+        "S2C_LifeSkillRecipeRemove"
+    );
 }

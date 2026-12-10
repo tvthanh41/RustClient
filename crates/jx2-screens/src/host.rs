@@ -5383,6 +5383,7 @@ impl ScreenHost {
             {
                 world.skill_ui.scroll_offset = 0;
                 world.skill_ui.learn_mode = false;
+                world.skill_ui.live_skill_page = 0;
                 let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
             }
             if result.closed.is_some_and(quest_log::is_quest_log_hash)
@@ -8007,6 +8008,7 @@ impl ScreenHost {
                 world.skill_ui.learn_mode = false;
                 world.skill_ui.info_target = None;
                 world.skill_ui.scroll_offset = 0;
+                world.skill_ui.live_skill_page = 0;
                 let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
             }
         } else if closed_hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH {
@@ -8193,11 +8195,13 @@ impl ScreenHost {
                                 }
                                 world.skill_ui.scroll_offset = 0;
                                 world.skill_ui.learn_mode = false;
+                                world.skill_ui.live_skill_page = 0;
                                 let _ =
                                     close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
                             } else if result.closed == Some(f5_hash) {
                                 world.skill_ui.scroll_offset = 0;
                                 world.skill_ui.learn_mode = false;
+                                world.skill_ui.live_skill_page = 0;
                                 let _ = close_screen_by_hash(
                                     &mut self.shell,
                                     skill_screen::F5_INFO_HASH,
@@ -8787,6 +8791,10 @@ impl ScreenHost {
                     | SCRIPT_F4_LOCK_OP_UNLOCK
                     | SCRIPT_F4_PASSWORD
                     | skill_screen::SCRIPT_F5_CLOSE
+                    | skill_screen::SCRIPT_F5_LIVE_FORWARD
+                    | skill_screen::SCRIPT_F5_LIVE_BACK
+                    | skill_screen::SCRIPT_F5_BOOK_ADD_POINT
+                    | skill_screen::SCRIPT_F5_SUB_BOOK_ADD_POINT
                     | skill_screen::SCRIPT_LEVEL_PICKER_CLOSE
                     | skill_screen::SCRIPT_QB_PREV_PAGE
                     | skill_screen::SCRIPT_QB_NEXT_PAGE
@@ -9105,10 +9113,43 @@ impl ScreenHost {
                     if result.closed.is_some() {
                         world.skill_ui.learn_mode = false;
                         world.skill_ui.scroll_offset = 0;
+                        world.skill_ui.live_skill_page = 0;
                         let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
                         world.skill_ui.info_target = None;
                         let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
                     }
+                }
+                skill_screen::SCRIPT_F5_LIVE_FORWARD => {
+                    let max_page = world
+                        .session
+                        .life_skills()
+                        .len()
+                        .div_ceil(4)
+                        .saturating_sub(1);
+                    world.skill_ui.live_skill_page = world
+                        .skill_ui
+                        .live_skill_page
+                        .min(max_page)
+                        .saturating_sub(1);
+                }
+                skill_screen::SCRIPT_F5_LIVE_BACK => {
+                    let max_page = world
+                        .session
+                        .life_skills()
+                        .len()
+                        .div_ceil(4)
+                        .saturating_sub(1);
+                    world.skill_ui.live_skill_page = world
+                        .skill_ui
+                        .live_skill_page
+                        .saturating_add(1)
+                        .min(max_page);
+                }
+                skill_screen::SCRIPT_F5_BOOK_ADD_POINT => {
+                    let _ = world.session.request_book_add_point(0x0b, 0, 1);
+                }
+                skill_screen::SCRIPT_F5_SUB_BOOK_ADD_POINT => {
+                    let _ = world.session.request_book_add_point(0x09, 0, 1);
                 }
                 skill_screen::SCRIPT_LEVEL_PICKER_CLOSE => {
                     if close_skill_level_picker(&mut self.shell, &mut world.skill_ui) {
@@ -9390,10 +9431,12 @@ impl ScreenHost {
                         }
                         world.skill_ui.scroll_offset = 0;
                         world.skill_ui.learn_mode = false;
+                        world.skill_ui.live_skill_page = 0;
                         let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
                     } else if result.closed == Some(f5_hash) {
                         world.skill_ui.scroll_offset = 0;
                         world.skill_ui.learn_mode = false;
+                        world.skill_ui.live_skill_page = 0;
                         let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
                         world.skill_ui.info_target = None;
                         let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
@@ -10592,9 +10635,7 @@ impl ScreenHost {
                             part,
                             viewport,
                             &world.session,
-                            world.skill_ui.scroll_offset,
-                            world.skill_ui.learn_mode,
-                            world.skill_ui.active_tab,
+                            &world.skill_ui,
                         );
                     } else if screen.hash == skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH {
                         if let Some(picker) = world.skill_ui.level_picker {
@@ -11452,6 +11493,7 @@ fn sync_skill_ui_panels_inner(
             let _ = close_screen_by_hash(shell, skill_screen::F5_INFO_HASH);
             world.skill_ui.learn_mode = false;
             world.skill_ui.scroll_offset = 0;
+            world.skill_ui.live_skill_page = 0;
             world.skill_ui.info_target = None;
             let _ = clear_pending_skill_drag(shell, &mut world.skill_ui);
             let _ = close_skill_level_picker(shell, &mut world.skill_ui);
@@ -11466,6 +11508,7 @@ fn sync_skill_ui_panels_inner(
                         skill_screen::set_f5_tab(&mut world.skill_ui, screen, 0);
                     }
                     world.skill_ui.scroll_offset = 0;
+                    world.skill_ui.live_skill_page = 0;
                 } else if let Some(screen) =
                     shell.screens_mut().iter_mut().find(|s| s.hash == f5_hash)
                 {

@@ -837,6 +837,7 @@ impl C2sNotify {
     pub const PACKET_SIZE: usize = 6;
     pub const SUB_PICK_OBJ: u8 = 0x03;
     pub const SUB_LEARN_SKILL: u8 = 0x07;
+    pub const SUB_BOOK_ADD_POINT: u8 = 0x14;
     pub const SUB_CANCEL_GTASK: u8 = 0x33;
     pub const CANCEL_GTASK_FUNC_ID: u32 = 0x002a;
 
@@ -857,6 +858,17 @@ impl C2sNotify {
     #[inline]
     pub const fn learn_skill(skill_id: u16) -> Self {
         Self::new(Self::SUB_LEARN_SKILL, skill_id as u32)
+    }
+
+    /// Allocates practice point(s) into an equipped Book (`0x0b`) or Sub-Book (`0x09`)
+    /// (`C2S 0x26` sub `0x14`, `0x00508640`).
+    #[must_use]
+    #[inline]
+    pub const fn book_add_point(equip_slot: u8, target_slot: u8, amount: u16) -> Self {
+        Self::new(
+            Self::SUB_BOOK_ADD_POINT,
+            ((equip_slot as u32) << 24) | ((target_slot as u32) << 16) | (amount as u32),
+        )
     }
 
     /// Abandons an active GTask (`KUiTaskCancel`, `0x0073ca30 -> 0x0050bd80`, `SO2GameSvrD 0x0066716c`).

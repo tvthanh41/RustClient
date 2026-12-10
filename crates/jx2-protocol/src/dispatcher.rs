@@ -15,15 +15,17 @@ use crate::dialog::{
 };
 use crate::error::ProtocolError;
 use crate::item::{
-    C2sBoxOperation, C2sExchangeMoney, C2sItemLockOp, C2sPlayerBuyCmd, C2sPlayerMoveItem,
-    C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice,
+    C2sBoxOperation, C2sCatchLifeSkill, C2sExchangeMoney, C2sItemLockOp, C2sPlayerBuyCmd,
+    C2sPlayerMoveItem, C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice,
     C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTradeApplyStart, C2sTradeCmd,
     C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange,
-    C2sUseItem, S2cBagSilverSync, S2cBoxOperationSync, S2cExchangeMoney, S2cIdentifyItemSync,
-    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved, S2cItemRemove,
-    S2cItemSessionReset, S2cItemSync, S2cOpenSaleSync, S2cOpenStoreBoxSync, S2cOpenUiSync,
-    S2cQuickBarSync, S2cStallAdvSync, S2cStallRestoreSync, S2cStorageSilverSync,
-    S2cSystemMessageId, S2cTradeApplySync, S2cTradeMoneySync, S2cTradeStartSync, S2cTradeStateSync,
+    C2sUseItem, S2cBagSilverSync, S2cBookPracticeSync, S2cBoxOperationSync, S2cExchangeMoney,
+    S2cIdentifyItemSync, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoveRejected,
+    S2cItemMoved, S2cItemRemove, S2cItemSessionReset, S2cItemSync, S2cLifeSkillLearnSync,
+    S2cLifeSkillNotifySync, S2cLifeSkillRecipeAdd, S2cLifeSkillRecipeRemove, S2cLifeSkillSync,
+    S2cLifeSkillUpdateSync, S2cOpenSaleSync, S2cOpenStoreBoxSync, S2cOpenUiSync, S2cQuickBarSync,
+    S2cStallAdvSync, S2cStallRestoreSync, S2cStorageSilverSync, S2cSystemMessageId,
+    S2cTradeApplySync, S2cTradeMoneySync, S2cTradeStartSync, S2cTradeStateSync,
 };
 use crate::npc::{
     C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, S2cCustomCampPairSync,
@@ -117,6 +119,13 @@ pub enum ServerPacket {
     BagSilverSync(S2cBagSilverSync),
     StorageSilverSync(S2cStorageSilverSync),
     OpenUiSync(S2cOpenUiSync),
+    LifeSkillSync(S2cLifeSkillSync),
+    LifeSkillRecipeAdd(S2cLifeSkillRecipeAdd),
+    LifeSkillRecipeRemove(S2cLifeSkillRecipeRemove),
+    LifeSkillLearnSync(S2cLifeSkillLearnSync),
+    LifeSkillUpdateSync(S2cLifeSkillUpdateSync),
+    LifeSkillNotifySync(S2cLifeSkillNotifySync),
+    BookPracticeSync(S2cBookPracticeSync),
     ExchangeMoney(S2cExchangeMoney),
     StallAdvSync(S2cStallAdvSync),
     StallRestoreSync(S2cStallRestoreSync),
@@ -196,6 +205,13 @@ impl ServerPacket {
             Self::BagSilverSync(p) => p.opcode(),
             Self::StorageSilverSync(p) => p.opcode(),
             Self::OpenUiSync(p) => p.opcode(),
+            Self::LifeSkillSync(p) => p.opcode(),
+            Self::LifeSkillRecipeAdd(p) => p.opcode(),
+            Self::LifeSkillRecipeRemove(p) => p.opcode(),
+            Self::LifeSkillLearnSync(p) => p.opcode(),
+            Self::LifeSkillUpdateSync(p) => p.opcode(),
+            Self::LifeSkillNotifySync(p) => p.opcode(),
+            Self::BookPracticeSync(p) => p.opcode(),
             Self::ExchangeMoney(p) => p.opcode(),
             Self::StallAdvSync(p) => p.opcode(),
             Self::StallRestoreSync(p) => p.opcode(),
@@ -299,6 +315,13 @@ impl EncodePacket for ServerPacket {
             Self::BagSilverSync(p) => p.encode(writer),
             Self::StorageSilverSync(p) => p.encode(writer),
             Self::OpenUiSync(p) => p.encode(writer),
+            Self::LifeSkillSync(p) => p.encode(writer),
+            Self::LifeSkillRecipeAdd(p) => p.encode(writer),
+            Self::LifeSkillRecipeRemove(p) => p.encode(writer),
+            Self::LifeSkillLearnSync(p) => p.encode(writer),
+            Self::LifeSkillUpdateSync(p) => p.encode(writer),
+            Self::LifeSkillNotifySync(p) => p.encode(writer),
+            Self::BookPracticeSync(p) => p.encode(writer),
             Self::ExchangeMoney(p) => p.encode(writer),
             Self::StallAdvSync(p) => p.encode(writer),
             Self::StallRestoreSync(p) => p.encode(writer),
@@ -374,6 +397,7 @@ pub enum ClientPacket {
     CommonInputString(C2sCommonInputString),
     CommonInputNumber(C2sCommonInputNumber),
     RandomTaskCallBack(C2sRandomTaskCallBack),
+    CatchLifeSkill(C2sCatchLifeSkill),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -417,6 +441,7 @@ impl ClientPacket {
             Self::CommonInputString(p) => p.opcode(),
             Self::CommonInputNumber(p) => p.opcode(),
             Self::RandomTaskCallBack(p) => p.opcode(),
+            Self::CatchLifeSkill(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -464,6 +489,7 @@ impl EncodePacket for ClientPacket {
             Self::CommonInputString(p) => p.encode(writer),
             Self::CommonInputNumber(p) => p.encode(writer),
             Self::RandomTaskCallBack(p) => p.encode(writer),
+            Self::CatchLifeSkill(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -551,8 +577,20 @@ impl ProtocolDispatcher {
                     }),
                     0x02 => ServerPacket::BagSilverSync(S2cBagSilverSync::new(p.value)),
                     0x07 => ServerPacket::OpenUiSync(S2cOpenUiSync::from_raw_value(p.value)),
+                    0x0a => ServerPacket::LifeSkillLearnSync(
+                        S2cLifeSkillLearnSync::from_raw_value(p.value),
+                    ),
+                    0x0b => ServerPacket::LifeSkillUpdateSync(
+                        S2cLifeSkillUpdateSync::from_raw_value(p.value),
+                    ),
+                    0x0c => ServerPacket::LifeSkillNotifySync(
+                        S2cLifeSkillNotifySync::from_raw_value(p.value),
+                    ),
                     0x0e => {
                         ServerPacket::OpenStoreBoxSync(S2cOpenStoreBoxSync::from_raw_value(p.value))
+                    }
+                    0x11 => {
+                        ServerPacket::BookPracticeSync(S2cBookPracticeSync::from_raw_value(p.value))
                     }
                     0x16 => ServerPacket::ItemMoveRejected(S2cItemMoveRejected {
                         raw_value: p.value as u32,
@@ -658,6 +696,14 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::SystemMessageId) => {
                 S2cSystemMessageId::decode(&mut reader).map(ServerPacket::SystemMessageId)
             }
+            Ok(S2cOpcode::LifeSkillSync) => {
+                S2cLifeSkillSync::decode(&mut reader).map(ServerPacket::LifeSkillSync)
+            }
+            Ok(S2cOpcode::LifeSkillRecipeAdd) => {
+                S2cLifeSkillRecipeAdd::decode(&mut reader).map(ServerPacket::LifeSkillRecipeAdd)
+            }
+            Ok(S2cOpcode::LifeSkillRecipeRemove) => S2cLifeSkillRecipeRemove::decode(&mut reader)
+                .map(ServerPacket::LifeSkillRecipeRemove),
             Ok(S2cOpcode::TradeStartSync) => {
                 S2cTradeStartSync::decode(&mut reader).map(ServerPacket::TradeStartSync)
             }
@@ -898,6 +944,9 @@ impl ProtocolDispatcher {
             }
             Ok(C2sOpcode::CommonInputNumber) => {
                 C2sCommonInputNumber::decode(&mut reader).map(ClientPacket::CommonInputNumber)
+            }
+            Ok(C2sOpcode::CatchLifeSkill) => {
+                C2sCatchLifeSkill::decode(&mut reader).map(ClientPacket::CatchLifeSkill)
             }
             Ok(C2sOpcode::RandomTaskCallBack) => {
                 C2sRandomTaskCallBack::decode(&mut reader).map(ClientPacket::RandomTaskCallBack)

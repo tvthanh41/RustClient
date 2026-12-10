@@ -27,17 +27,18 @@ use jx2_nav::{
     ReconcileKind, VisualPositionReconciler, WorldPathEdgeKind, WorldPathGraph,
 };
 use jx2_protocol::{
-    encode_item_lock_password_slot, C2sBoxOperation, C2sCommonInputNumber, C2sCommonInputString,
-    C2sExchangeMoney, C2sExtendChat, C2sItemLockOp, C2sNewTongHandler, C2sNotify, C2sNotifyBig,
-    C2sNotifyEnvelope, C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sPlayerAddProperty,
-    C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sRandomTaskCallBack, C2sRepairItem, C2sSellItem,
-    C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState,
-    C2sStallViewStall, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem,
-    C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem,
-    ClientPacket, ItemGridCoord, NpcCommandKind, PlayerShowChatDialogView, S2cChatChannel,
-    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync,
-    S2cNewTongHandler, S2cOpenUiSync, S2cPlayerShowChat, S2cQuickBarSync, S2cTaskProgressPacked,
-    S2cTaskProgressText, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
+    encode_item_lock_password_slot, C2sBoxOperation, C2sCatchLifeSkill, C2sCommonInputNumber,
+    C2sCommonInputString, C2sExchangeMoney, C2sExtendChat, C2sItemLockOp, C2sNewTongHandler,
+    C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sNpcCommandSync, C2sNpcImmedCommandSync,
+    C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sRandomTaskCallBack, C2sRepairItem,
+    C2sSellItem, C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice, C2sStallSetSellAdv,
+    C2sStallSetSellState, C2sStallViewStall, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd,
+    C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange,
+    C2sUseItem, ClientPacket, ItemGridCoord, NpcCommandKind, PlayerShowChatDialogView,
+    S2cChatChannel, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove,
+    S2cItemSync, S2cLifeSkillSync, S2cNewTongHandler, S2cOpenUiSync, S2cPlayerShowChat,
+    S2cQuickBarSync, S2cTaskProgressPacked, S2cTaskProgressText, S2cTeamSyncEvent, ServerPacket,
+    WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 pub use jx2_world::LocalStatAllocationState;
@@ -319,6 +320,118 @@ pub enum PendingSkillUiCommand {
     Open { learn_mode: bool },
 }
 
+/// Synchronized life-skill entry (`S2C 0x4f` / `0x32` subs `0x0a..=0x0b`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LifeSkillEntry {
+    pub skill_type: u8,
+    pub skill_id: u8,
+    pub level: u8,
+    pub max_level: u8,
+    pub exp: u32,
+    pub flag: u8,
+}
+
+/// Client-side store for learned life skills and crafting recipes (`KPlayer+0x5e28`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LifeSkillStore {
+    entries: Vec<LifeSkillEntry>,
+    recipes: Vec<u32>,
+    last_notify: Option<(u8, u16)>,
+}
+
+impl LifeSkillStore {
+    #[must_use]
+    pub fn entries(&self) -> &[LifeSkillEntry] {
+        &self.entries
+    }
+
+    #[must_use]
+    pub fn recipes(&self) -> &[u32] {
+        &self.recipes
+    }
+
+    #[must_use]
+    pub fn last_notify(&self) -> Option<(u8, u16)> {
+        self.last_notify
+    }
+
+    #[must_use]
+    pub fn get(&self, skill_type: u8, skill_id: u8) -> Option<&LifeSkillEntry> {
+        self.entries
+            .iter()
+            .find(|e| e.skill_type == skill_type && e.skill_id == skill_id)
+    }
+
+    pub fn apply_sync(&mut self, pkt: S2cLifeSkillSync) {
+        if pkt.max_level > 0 {
+            let entry = LifeSkillEntry {
+                skill_type: pkt.skill_type,
+                skill_id: pkt.skill_id,
+                level: pkt.level,
+                max_level: pkt.max_level,
+                exp: pkt.exp,
+                flag: pkt.flag,
+            };
+            if let Some(existing) = self
+                .entries
+                .iter_mut()
+                .find(|e| e.skill_type == pkt.skill_type && e.skill_id == pkt.skill_id)
+            {
+                *existing = entry;
+            } else {
+                self.entries.push(entry);
+            }
+        } else {
+            self.entries
+                .retain(|e| !(e.skill_type == pkt.skill_type && e.skill_id == pkt.skill_id));
+        }
+    }
+
+    pub fn apply_learn(&mut self, skill_type: u8, skill_id: u8) {
+        if let Some(existing) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.skill_type == skill_type && e.skill_id == skill_id)
+        {
+            existing.level = existing.level.saturating_add(1);
+            existing.exp = 0;
+        } else {
+            self.entries.push(LifeSkillEntry {
+                skill_type,
+                skill_id,
+                level: 1,
+                max_level: 0,
+                exp: 0,
+                flag: 0,
+            });
+        }
+    }
+
+    pub fn apply_exp_update(&mut self, skill_type: u8, skill_id: u8, exp_delta: u16) {
+        if let Some(existing) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.skill_type == skill_type && e.skill_id == skill_id)
+        {
+            existing.exp = existing.exp.saturating_add(u32::from(exp_delta));
+        }
+    }
+
+    pub fn apply_notify(&mut self, p1: u8, p2: u16) {
+        self.last_notify = Some((p1, p2));
+    }
+
+    pub fn add_recipe(&mut self, recipe_id: u32) {
+        if !self.recipes.contains(&recipe_id) {
+            self.recipes.push(recipe_id);
+        }
+    }
+
+    pub fn remove_recipe(&mut self, recipe_id: u32) {
+        self.recipes.retain(|&id| id != recipe_id);
+    }
+}
+
 struct ItemSession {
     catalog: ItemCatalog,
     inventory: InventoryState,
@@ -386,6 +499,7 @@ pub struct GameSession {
     pending_pickup_obj_id: Option<u32>,
     pending_chase_attack: Option<PendingChaseAttack>,
     pending_skill_ui_sync: Option<PendingSkillUiCommand>,
+    life_skills: LifeSkillStore,
     npc_dialog: NpcDialogState,
     common_input: Option<CommonInputView>,
     session_clock_ms: u64,
@@ -459,6 +573,7 @@ impl GameSession {
             pending_pickup_obj_id: None,
             pending_chase_attack: None,
             pending_skill_ui_sync: None,
+            life_skills: LifeSkillStore::default(),
             npc_dialog: NpcDialogState::default(),
             common_input: None,
             session_clock_ms: 0,
@@ -2075,6 +2190,71 @@ impl GameSession {
             ));
         }
         let pkt = C2sNotify::learn_skill(skill_id);
+        self.outbound_packets
+            .push(ClientPacket::Notify(C2sNotifyEnvelope::Standard(pkt)));
+        Ok(pkt)
+    }
+
+    /// Returns all currently synced life-skill entries for F5 Tab 1 (`KUiLiveSkill`).
+    #[must_use]
+    pub fn life_skills(&self) -> &[LifeSkillEntry] {
+        self.life_skills.entries()
+    }
+
+    /// Returns learned life-skill crafting recipe IDs (`S2C 0x69` / `0x6a`).
+    #[must_use]
+    pub fn life_skill_recipes(&self) -> &[u32] {
+        self.life_skills.recipes()
+    }
+
+    /// Returns the full life-skill store.
+    #[must_use]
+    pub fn life_skill_store(&self) -> &LifeSkillStore {
+        &self.life_skills
+    }
+
+    /// Queues `C2S 0x51` (`C2sCatchLifeSkill`, `op = 1`, `0x005085e0`) for `skill_id`.
+    pub fn request_catch_life_skill(&mut self, skill_id: u32) -> Result<C2sCatchLifeSkill, String> {
+        if skill_id == 0 {
+            return Err("invalid life skill_id 0".to_owned());
+        }
+        let pkt = C2sCatchLifeSkill::catch(skill_id);
+        self.outbound_packets
+            .push(ClientPacket::CatchLifeSkill(pkt));
+        Ok(pkt)
+    }
+
+    /// Queues `C2S 0x26` sub `0x14` (`0x00508640`) to add practice points to an equipped Book (`0x0b`) or SubBook (`0x09`).
+    pub fn request_book_add_point(
+        &mut self,
+        equip_slot: u8,
+        target_slot: u8,
+        amount: u16,
+    ) -> Result<C2sNotify, String> {
+        let expected_detail = match equip_slot {
+            0x0b => 0x6bu8,
+            0x09 => 0x70u8,
+            other => return Err(format!("invalid book equip slot {other:#x}")),
+        };
+        if amount == 0 {
+            return Err("book add point amount must be > 0".to_owned());
+        }
+        let equipped = self
+            .equipment_view()
+            .and_then(|eq| eq.equipped(EquipmentSlot::new(equip_slot)))
+            .filter(|placed| {
+                placed.item.key.genre == 0 && placed.item.key.detail == expected_detail
+            })
+            .ok_or_else(|| format!("no book equipped in slot {equip_slot:#x}"))?;
+        let book_level = equipped
+            .item
+            .details
+            .as_ref()
+            .map_or(0, |d| d.fields[4] & 0x7f);
+        if book_level >= 100 {
+            return Err("equipped book is already at max level".to_owned());
+        }
+        let pkt = C2sNotify::book_add_point(equip_slot, target_slot, amount);
         self.outbound_packets
             .push(ClientPacket::Notify(C2sNotifyEnvelope::Standard(pkt)));
         Ok(pkt)
@@ -3846,6 +4026,35 @@ impl GameSession {
                 }
                 true
             }
+            ServerPacket::LifeSkillSync(p) => {
+                self.life_skills.apply_sync(*p);
+                true
+            }
+            ServerPacket::LifeSkillRecipeAdd(p) => {
+                self.life_skills.add_recipe(p.recipe_id);
+                true
+            }
+            ServerPacket::LifeSkillRecipeRemove(p) => {
+                self.life_skills.remove_recipe(p.recipe_id);
+                true
+            }
+            ServerPacket::LifeSkillLearnSync(p) => {
+                self.life_skills.apply_learn(p.skill_type, p.skill_id);
+                true
+            }
+            ServerPacket::LifeSkillUpdateSync(p) => {
+                self.life_skills
+                    .apply_exp_update(p.skill_type, p.skill_id, p.exp_or_val);
+                true
+            }
+            ServerPacket::LifeSkillNotifySync(p) => {
+                self.life_skills.apply_notify(p.p1, p.p2);
+                true
+            }
+            ServerPacket::BookPracticeSync(p) => {
+                self.handle_book_practice_sync(p.item_id);
+                true
+            }
             ServerPacket::OpenSaleSync(p) => {
                 let valid_shop = self
                     .shop_catalog
@@ -4693,6 +4902,45 @@ impl GameSession {
                 sort.in_flight = None;
             }
             self.dispatch_next_bag_sort_step();
+        }
+    }
+
+    fn handle_book_practice_sync(&mut self, item_id: u32) {
+        let Some(session) = self.items.as_mut() else {
+            return;
+        };
+        let Some(placed) = session.inventory.item(item_id) else {
+            return;
+        };
+        if placed.item.key.genre != 0 || !matches!(placed.item.key.detail, 0x6b | 0x70) {
+            return;
+        }
+        let Some(mut details) = placed.item.details.clone() else {
+            return;
+        };
+        let cur_practice = u32::from_le_bytes([
+            details.fields[0],
+            details.fields[1],
+            details.fields[2],
+            details.fields[3],
+        ]);
+        details.fields[0..4].copy_from_slice(&cur_practice.saturating_add(1).to_le_bytes());
+        let key = placed.item.key;
+        let location = placed.location;
+        let stall_price = placed.item.stall_price;
+        let quantity = placed.item.quantity();
+        let stack_cap = session
+            .catalog
+            .get(key)
+            .and_then(|tpl| tpl.stack_cap())
+            .and_then(NonZeroU16::new);
+        if let Ok(updated) = ItemInstance::new(item_id, key, quantity, stack_cap, Some(details)) {
+            let _ = session
+                .inventory
+                .apply_confirmed_change(&[ConfirmedInventoryChange::Upsert {
+                    item: updated.with_stall_price(stall_price),
+                    target: PlacementTarget::Exact(location),
+                }]);
         }
     }
 
@@ -6428,4 +6676,159 @@ fn resolve_percent_cost(point: i32, percent: i32, max_vital: Option<i32>) -> i32
         total = 1;
     }
     total.max(0)
+}
+
+#[cfg(test)]
+mod life_skill_and_book_tests {
+    use super::*;
+    use jx2_item::{default_profile_rooms, EQUIP_SLOT_COUNT};
+    use jx2_protocol::{
+        EncodePacket, PacketWriter, S2cBookPracticeSync, S2cLifeSkillLearnSync,
+        S2cLifeSkillNotifySync, S2cLifeSkillRecipeAdd, S2cLifeSkillRecipeRemove,
+        S2cLifeSkillUpdateSync,
+    };
+    use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+    use jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    fn feed_pkt(session: &mut GameSession, pkt: &impl EncodePacket) {
+        let mut w = PacketWriter::new();
+        pkt.encode(&mut w).expect("encode");
+        assert!(session.feed_network_frame(&w.into_bytes_mut()));
+    }
+
+    fn setup_session() -> GameSession {
+        let client_path = Path::new(r"D:\Games\Volam\Client-2021-Offline-Original");
+        let data_dir = client_path.join("data");
+        let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+        for pak_name in ["update_c.pak"]
+            .into_iter()
+            .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            let archive = PakArchive::open(data_dir.join(pak_name)).expect("open pak");
+            vfs.add_package(archive);
+        }
+        let vfs = Arc::new(vfs);
+        let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new");
+        let mut session = GameSession::new(sim);
+        let slots: Vec<EquipmentSlot> = (0..EQUIP_SLOT_COUNT as u8)
+            .map(EquipmentSlot::new)
+            .collect();
+        session
+            .configure_items(&vfs, &default_profile_rooms(), &slots)
+            .expect("configure_items");
+        session
+    }
+
+    #[test]
+    fn life_skill_sync_learn_exp_remove_and_recipes() {
+        let mut session = setup_session();
+
+        feed_pkt(&mut session, &S2cLifeSkillLearnSync::new(0, 3));
+        assert_eq!(
+            session.life_skills(),
+            &[LifeSkillEntry {
+                skill_type: 0,
+                skill_id: 3,
+                level: 1,
+                max_level: 0,
+                exp: 0,
+                flag: 0,
+            }]
+        );
+
+        feed_pkt(&mut session, &S2cLifeSkillUpdateSync::new(3, 0, 45));
+        assert_eq!(session.life_skills()[0].exp, 45);
+
+        feed_pkt(&mut session, &S2cLifeSkillSync::new(0, 3, 4, 80, 120, 1));
+        assert_eq!(
+            session.life_skills(),
+            &[LifeSkillEntry {
+                skill_type: 0,
+                skill_id: 3,
+                level: 4,
+                max_level: 80,
+                exp: 120,
+                flag: 1,
+            }]
+        );
+
+        feed_pkt(&mut session, &S2cLifeSkillLearnSync::new(0, 3));
+        assert_eq!(
+            session.life_skills(),
+            &[LifeSkillEntry {
+                skill_type: 0,
+                skill_id: 3,
+                level: 5,
+                max_level: 80,
+                exp: 0,
+                flag: 1,
+            }]
+        );
+
+        feed_pkt(&mut session, &S2cLifeSkillNotifySync::new(2, 99));
+        assert_eq!(session.life_skill_store().last_notify(), Some((2, 99)));
+
+        feed_pkt(&mut session, &S2cLifeSkillRecipeAdd::new(101));
+        feed_pkt(&mut session, &S2cLifeSkillRecipeAdd::new(101));
+        feed_pkt(&mut session, &S2cLifeSkillRecipeAdd::new(202));
+        assert_eq!(session.life_skill_recipes(), &[101, 202]);
+
+        feed_pkt(&mut session, &S2cLifeSkillRecipeRemove::new(101));
+        assert_eq!(session.life_skill_recipes(), &[202]);
+
+        // max_level == 0 removes the life skill entry
+        feed_pkt(&mut session, &S2cLifeSkillSync::new(0, 3, 0, 0, 0, 0));
+        assert!(session.life_skills().is_empty());
+
+        assert!(session.request_catch_life_skill(0).is_err());
+        let sent = session.request_catch_life_skill(7).expect("catch 7");
+        assert_eq!(sent, C2sCatchLifeSkill::catch(7));
+        assert_eq!(
+            session.drain_outbound_packets(),
+            vec![ClientPacket::CatchLifeSkill(C2sCatchLifeSkill::catch(7))]
+        );
+    }
+
+    #[test]
+    fn book_practice_increment_and_add_point_request() {
+        let mut session = setup_session();
+
+        let book = S2cItemSync::new(
+            7701,
+            0,
+            0x6b,
+            1,
+            50,
+            4,
+            ItemGridCoord::new(ROOM_EQUIP, 0, 11),
+        );
+        feed_pkt(&mut session, &book);
+        feed_pkt(&mut session, &S2cBookPracticeSync::new(7701));
+
+        let eq = session.equipment_view().expect("eq view");
+        let placed = eq.equipped(EquipmentSlot::new(11)).expect("book equipped");
+        let details = placed.item.details.as_ref().expect("book details");
+        assert_eq!(
+            u32::from_le_bytes([
+                details.fields[0],
+                details.fields[1],
+                details.fields[2],
+                details.fields[3]
+            ]),
+            51
+        );
+        assert_eq!(details.fields[4] & 0x7f, 4);
+
+        let pkt = session
+            .request_book_add_point(0x0b, 0, 1)
+            .expect("book add point");
+        assert_eq!(pkt, C2sNotify::book_add_point(0x0b, 0, 1));
+        assert_eq!(
+            session.drain_outbound_packets(),
+            vec![ClientPacket::Notify(C2sNotifyEnvelope::Standard(pkt))]
+        );
+        assert!(session.request_book_add_point(0x09, 0, 1).is_err());
+    }
 }

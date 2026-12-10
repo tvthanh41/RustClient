@@ -1,7 +1,10 @@
 use jx2_protocol::opcode::{s2c_spec_for_opcode, G_N_PROTOCOL_SIZE};
 use jx2_protocol::{
     inspect_c2s_frame_len, inspect_s2c_frame_len, validate_c2s_frame, validate_s2c_frame,
-    C2sOpcode, PacketLengthSpec, ProtocolDispatcher, ProtocolError, S2cOpcode, ServerPacket,
+    C2sCatchLifeSkill, C2sNotify, C2sNotifyEnvelope, C2sOpcode, ClientPacket, PacketLengthSpec,
+    ProtocolDispatcher, ProtocolError, S2cBookPracticeSync, S2cLifeSkillLearnSync,
+    S2cLifeSkillNotifySync, S2cLifeSkillRecipeAdd, S2cLifeSkillRecipeRemove, S2cLifeSkillSync,
+    S2cLifeSkillUpdateSync, S2cOpcode, ServerPacket,
 };
 
 #[test]
@@ -989,5 +992,110 @@ fn test_s2c_player_pk_sync_0x3a_spec() {
             expected: 6,
             actual: 5,
         })
+    );
+}
+
+#[test]
+fn test_life_skill_and_book_practice_round_trip() {
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    assert_eq!(S2cOpcode::try_from(0x4f), Ok(S2cOpcode::LifeSkillSync));
+    assert_eq!(S2cOpcode::LifeSkillSync.name(), "S2C_LifeSkillSync");
+    assert_eq!(
+        S2cOpcode::LifeSkillSync.length_spec(),
+        PacketLengthSpec::Fixed(15)
+    );
+    assert_eq!(S2cOpcode::try_from(0x69), Ok(S2cOpcode::LifeSkillRecipeAdd));
+    assert_eq!(
+        S2cOpcode::LifeSkillRecipeAdd.length_spec(),
+        PacketLengthSpec::Fixed(5)
+    );
+    assert_eq!(
+        S2cOpcode::try_from(0x6a),
+        Ok(S2cOpcode::LifeSkillRecipeRemove)
+    );
+    assert_eq!(
+        S2cOpcode::LifeSkillRecipeRemove.length_spec(),
+        PacketLengthSpec::Fixed(5)
+    );
+
+    let s4f = ServerPacket::LifeSkillSync(S2cLifeSkillSync::new(1, 7, 12, 60, 450, 1));
+    let raw_4f = dispatcher.encode_s2c(&s4f).expect("encode 0x4f").to_vec();
+    assert_eq!(
+        raw_4f,
+        vec![0x4f, 1, 7, 12, 60, 0xc2, 0x01, 0x00, 0x00, 1, 0, 0, 0, 0, 0]
+    );
+    assert_eq!(dispatcher.decode_s2c(&raw_4f).expect("decode 0x4f"), s4f);
+
+    let s69 = ServerPacket::LifeSkillRecipeAdd(S2cLifeSkillRecipeAdd::new(0x1234_5678));
+    let raw_69 = dispatcher.encode_s2c(&s69).expect("encode 0x69").to_vec();
+    assert_eq!(raw_69, vec![0x69, 0x78, 0x56, 0x34, 0x12]);
+    assert_eq!(dispatcher.decode_s2c(&raw_69).expect("decode 0x69"), s69);
+
+    let s6a = ServerPacket::LifeSkillRecipeRemove(S2cLifeSkillRecipeRemove::new(0x0000_0401));
+    let raw_6a = dispatcher.encode_s2c(&s6a).expect("encode 0x6a").to_vec();
+    assert_eq!(raw_6a, vec![0x6a, 0x01, 0x04, 0x00, 0x00]);
+    assert_eq!(dispatcher.decode_s2c(&raw_6a).expect("decode 0x6a"), s6a);
+
+    let s32_0a = ServerPacket::LifeSkillLearnSync(S2cLifeSkillLearnSync::new(1, 9));
+    let raw_32_0a = dispatcher
+        .encode_s2c(&s32_0a)
+        .expect("encode 0x32/0x0a")
+        .to_vec();
+    assert_eq!(raw_32_0a, vec![0x32, 0x0a, 1, 9, 0, 0]);
+    assert_eq!(
+        dispatcher.decode_s2c(&raw_32_0a).expect("decode 0x32/0x0a"),
+        s32_0a
+    );
+
+    let s32_0b = ServerPacket::LifeSkillUpdateSync(S2cLifeSkillUpdateSync::new(9, 1, 35));
+    let raw_32_0b = dispatcher
+        .encode_s2c(&s32_0b)
+        .expect("encode 0x32/0x0b")
+        .to_vec();
+    assert_eq!(raw_32_0b, vec![0x32, 0x0b, 9, 1, 35, 0]);
+    assert_eq!(
+        dispatcher.decode_s2c(&raw_32_0b).expect("decode 0x32/0x0b"),
+        s32_0b
+    );
+
+    let s32_0c = ServerPacket::LifeSkillNotifySync(S2cLifeSkillNotifySync::new(2, 513));
+    let raw_32_0c = dispatcher
+        .encode_s2c(&s32_0c)
+        .expect("encode 0x32/0x0c")
+        .to_vec();
+    assert_eq!(raw_32_0c, vec![0x32, 0x0c, 0, 2, 1, 2]);
+    assert_eq!(
+        dispatcher.decode_s2c(&raw_32_0c).expect("decode 0x32/0x0c"),
+        s32_0c
+    );
+
+    let s32_11 = ServerPacket::BookPracticeSync(S2cBookPracticeSync::new(9001));
+    let raw_32_11 = dispatcher
+        .encode_s2c(&s32_11)
+        .expect("encode 0x32/0x11")
+        .to_vec();
+    assert_eq!(raw_32_11, vec![0x32, 0x11, 0x29, 0x23, 0x00, 0x00]);
+    assert_eq!(
+        dispatcher.decode_s2c(&raw_32_11).expect("decode 0x32/0x11"),
+        s32_11
+    );
+
+    let c51 = ClientPacket::CatchLifeSkill(C2sCatchLifeSkill::catch(12));
+    let raw_51 = dispatcher.encode_c2s(&c51).expect("encode 0x51").to_vec();
+    assert_eq!(raw_51, vec![0x51, 1, 0, 0, 0, 12, 0, 0, 0]);
+    assert_eq!(dispatcher.decode_c2s(&raw_51).expect("decode 0x51"), c51);
+
+    let c26_14 = ClientPacket::Notify(C2sNotifyEnvelope::Standard(C2sNotify::book_add_point(
+        0x0b, 2, 1,
+    )));
+    let raw_26_14 = dispatcher
+        .encode_c2s(&c26_14)
+        .expect("encode 0x26/0x14")
+        .to_vec();
+    assert_eq!(raw_26_14, vec![0x26, 0x14, 1, 0, 2, 0x0b]);
+    assert_eq!(
+        dispatcher.decode_c2s(&raw_26_14).expect("decode 0x26/0x14"),
+        c26_14
     );
 }
