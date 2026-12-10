@@ -4,9 +4,10 @@ mod common;
 
 use common::tree_from;
 use jx2_ui::render::{
-    build_draw_list, build_draw_list_at, collect_sprite_keys, DrawItem, SpriteKey,
+    build_draw_list, build_draw_list_at, collect_sprite_keys, cooldown_sweep_fan_points, DrawItem,
+    DrawList, SpriteKey, UiCooldownSweep, UiRenderer, UiSpriteAtlas,
 };
-use jx2_ui::{RectI, UiTree, WidgetFlags, WidgetState};
+use jx2_ui::{RectI, UiTree, WidgetFlags, WidgetId, WidgetState};
 
 fn quad_keys(tree: &UiTree) -> Vec<SpriteKey> {
     build_draw_list(tree).quads().map(|quad| quad.key).collect()
@@ -391,4 +392,171 @@ fn labeled_button_label_is_ellipsized_and_scissored_to_the_button() {
     assert_eq!(tab.text.as_ref(), "Phó Mật..");
     assert_eq!((tab.scissor.x, tab.scissor.width), (abs.x, abs.width));
     assert_eq!(text_of("Fit").text.as_ref(), "Mật tịch");
+}
+
+#[test]
+fn cooldown_sweep_fan_points_counts_and_quadrants() {
+    let dst = RectI::new(10, 20, 40, 40);
+    let approx =
+        |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3;
+
+    let p0 = cooldown_sweep_fan_points(dst, 0.0);
+    assert_eq!(p0.len(), 7);
+    assert!(approx(p0[0], [30.0, 40.0]));
+    assert!(approx(*p0.last().unwrap(), [30.0, 20.0]));
+
+    let p0125 = cooldown_sweep_fan_points(dst, 0.125);
+    assert_eq!(p0125.len(), 6);
+    assert!(approx(*p0125.last().unwrap(), [50.0, 20.0]));
+
+    let p025 = cooldown_sweep_fan_points(dst, 0.25);
+    assert_eq!(p025.len(), 6);
+    assert!(approx(*p025.last().unwrap(), [50.0, 40.0]));
+
+    let p05 = cooldown_sweep_fan_points(dst, 0.5);
+    assert_eq!(p05.len(), 5);
+    assert!(approx(*p05.last().unwrap(), [30.0, 60.0]));
+
+    let p075 = cooldown_sweep_fan_points(dst, 0.75);
+    assert_eq!(p075.len(), 4);
+    assert!(approx(*p075.last().unwrap(), [10.0, 40.0]));
+
+    let p09 = cooldown_sweep_fan_points(dst, 0.9);
+    assert_eq!(p09.len(), 3);
+    let last09 = *p09.last().unwrap();
+    assert!(last09[0] > 10.0 && last09[0] < 30.0);
+    assert!((last09[1] - 20.0).abs() < 1e-3);
+
+    assert!(cooldown_sweep_fan_points(dst, 1.0).is_empty());
+    assert!(cooldown_sweep_fan_points(dst, 1.5).is_empty());
+    assert!(cooldown_sweep_fan_points(dst, f32::NAN).is_empty());
+    assert!(cooldown_sweep_fan_points(RectI::new(0, 0, 0, 10), 0.5).is_empty());
+
+    let mut list = DrawList::default();
+    let sweep = UiCooldownSweep {
+        widget: WidgetId::new(7, 0),
+        dst,
+        progress: 0.5,
+        tint: [0, 0, 0, 128],
+        scissor: dst,
+    };
+    list.items.push(DrawItem::CooldownSweep(sweep.clone()));
+    assert_eq!(list.items[0].widget(), WidgetId::new(7, 0));
+    assert_eq!(list.cooldown_sweeps().collect::<Vec<_>>(), vec![&sweep]);
+}
+
+#[test]
+fn cooldown_sweep_headless_renderer_pixel_coverage() {
+    let Ok(context) = jx2_render::GraphicsContext::new_headless(64, 64, Default::default()) else {
+        return;
+    };
+    let atlas = UiSpriteAtlas::new(64);
+    let fonts = jx2_text::FontSet::default();
+    let mut renderer = UiRenderer::new(
+        context.device(),
+        context.queue(),
+        context.texture_format,
+        &atlas,
+        &fonts,
+        (64, 64),
+    )
+    .unwrap();
+    let view = context.offscreen_view.as_ref().unwrap();
+
+    let render_sweep = |renderer: &mut UiRenderer, progress: f32| -> Vec<u8> {
+        let mut list = DrawList::default();
+        let full = RectI::new(0, 0, 64, 64);
+        let dst = RectI::new(12, 12, 40, 40);
+        list.items.push(DrawItem::Quad(jx2_ui::UiQuad {
+            widget: WidgetId::new(1, 0),
+            key: SpriteKey::SOLID,
+            dst: full,
+            tint: [255, 255, 255, 255],
+            scissor: full,
+            stretch: true,
+            src: None,
+        }));
+        list.items.push(DrawItem::CooldownSweep(UiCooldownSweep {
+            widget: WidgetId::new(2, 0),
+            dst,
+            progress,
+            tint: [0, 0, 0, 128],
+            scissor: full,
+        }));
+        renderer.draw(
+            context.device(),
+            context.queue(),
+            view,
+            &list,
+            &atlas,
+            Some(wgpu::Color::WHITE),
+        );
+
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded = (64 * 4u32).div_ceil(align) * align;
+        let buffer = context.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sweep_readback"),
+            size: u64::from(padded) * 64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder =
+            context
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("sweep_copy"),
+                });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: context.offscreen_target.as_ref().unwrap(),
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(64),
+                },
+            },
+            wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+        );
+        context.queue().submit(Some(encoder.finish()));
+        let slice = buffer.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        context.instance.poll_all(true);
+        rx.recv().unwrap().unwrap();
+        let data = slice.get_mapped_range().unwrap();
+        let mut pixels = Vec::with_capacity(64 * 64 * 4);
+        for row in 0..64usize {
+            let start = row * padded as usize;
+            pixels.extend_from_slice(&data[start..start + 64 * 4]);
+        }
+        drop(data);
+        buffer.unmap();
+        pixels
+    };
+
+    let pixel_r = |pixels: &[u8], x: usize, y: usize| pixels[(y * 64 + x) * 4];
+
+    // At p = 0.5: left half darkened, right half clear white.
+    let half_pixels = render_sweep(&mut renderer, 0.5);
+    assert!(pixel_r(&half_pixels, 22, 32) < 160);
+    assert!(pixel_r(&half_pixels, 42, 32) > 240);
+
+    // At p = 0.25: top-right quadrant clear white, other 3 quadrants darkened.
+    let quarter_pixels = render_sweep(&mut renderer, 0.25);
+    assert!(pixel_r(&quarter_pixels, 42, 22) > 240);
+    assert!(pixel_r(&quarter_pixels, 42, 42) < 160);
+    assert!(pixel_r(&quarter_pixels, 22, 42) < 160);
+    assert!(pixel_r(&quarter_pixels, 22, 22) < 160);
 }

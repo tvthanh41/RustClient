@@ -1,5 +1,5 @@
 use crate::geometry::RectI;
-use crate::render::draw_list::{SpriteKey, UiQuad};
+use crate::render::draw_list::{SpriteKey, UiCooldownSweep, UiQuad};
 use crate::tree::WidgetId;
 use jx2_combat::{QuickBarSlotView, QUICKBAR_COLS};
 
@@ -38,5 +38,38 @@ impl QuickBarHudModel {
             });
         }
         quads
+    }
+
+    /// Emits clockwise 12-o'clock `UiCooldownSweep` overlays (`0x80000000`) for active cooldowns.
+    pub fn build_cooldown_sweeps(
+        &self,
+        views: &[QuickBarSlotView],
+        scissors: &[RectI],
+    ) -> Vec<UiCooldownSweep> {
+        let mut sweeps = Vec::new();
+        for view in views {
+            if !view.cooldown_fraction.is_finite() || view.cooldown_fraction <= 0.0 {
+                continue;
+            }
+            let col = usize::from(view.col);
+            let Some(&rect) = self.slot_rects.get(col) else {
+                continue;
+            };
+            let Some(&scissor) = scissors.get(col) else {
+                continue;
+            };
+            if rect.is_empty() || scissor.is_empty() {
+                continue;
+            }
+            let progress = (1.0 - view.cooldown_fraction).clamp(0.0, 1.0);
+            sweeps.push(UiCooldownSweep {
+                widget: self.widget,
+                dst: rect,
+                progress,
+                tint: [0, 0, 0, 128],
+                scissor,
+            });
+        }
+        sweeps
     }
 }

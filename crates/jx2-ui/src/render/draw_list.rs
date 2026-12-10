@@ -122,6 +122,64 @@ pub struct UiTextCmd {
     pub scissor: RectI,
 }
 
+/// A clockwise 12-o'clock radial cooldown clock-sweep primitive (`KRUShadowClock`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct UiCooldownSweep {
+    /// Owning widget.
+    pub widget: WidgetId,
+    /// Destination rectangle in screen pixels.
+    pub dst: RectI,
+    /// Elapsed cooldown progress in `[0.0, 1.0)` (0 = full dark, 1 = clear).
+    pub progress: f32,
+    /// Multiplicative RGBA tint (legacy `0x80000000` = `[0, 0, 0, 128]`).
+    pub tint: [u8; 4],
+    /// Effective scissor rectangle.
+    pub scissor: RectI,
+}
+
+/// Computes the `D3DPT_TRIANGLEFAN` vertices for a clockwise 12-o'clock radial
+/// cooldown sweep matching `represent3.dll 0x10024040..0x100246ee`.
+pub fn cooldown_sweep_fan_points(dst: RectI, progress: f32) -> Vec<[f32; 2]> {
+    if !progress.is_finite() || progress >= 1.0 || dst.is_empty() {
+        return Vec::new();
+    }
+    let p = progress.max(0.0);
+    let x1 = dst.x as f32;
+    let y1 = dst.y as f32;
+    let x2 = (dst.x + dst.width) as f32;
+    let y2 = (dst.y + dst.height) as f32;
+    let cx = (x1 + x2) * 0.5;
+    let cy = (y1 + y2) * 0.5;
+
+    let pts = [[cx, cy], [cx, y1], [x1, y1], [x1, y2], [x2, y2], [x2, y1]];
+    let mid = [[cx, y1], [x2, cy], [cx, y2], [x1, cy]];
+
+    let n_base = ((5.5_f32 - 4.0 * p).ceil() as usize).clamp(2, 6);
+    let edge_idx = ((4.0 * p + 0.5) as i32) % 4;
+    let theta = p * std::f32::consts::TAU;
+    let half_w = (x2 - x1) * 0.5;
+    let half_h = (y2 - y1) * 0.5;
+
+    let raw_sweep = match edge_idx {
+        0 => [mid[0][0] + theta.tan() * half_h, mid[0][1]],
+        1 => [
+            mid[1][0],
+            mid[1][1] - (std::f32::consts::FRAC_PI_2 - theta).tan() * half_w,
+        ],
+        2 => [mid[2][0] - theta.tan() * half_h, mid[2][1]],
+        _ => [
+            mid[3][0],
+            mid[3][1] + (std::f32::consts::FRAC_PI_2 - theta).tan() * half_w,
+        ],
+    };
+    let sweep_pt = [raw_sweep[0].clamp(x1, x2), raw_sweep[1].clamp(y1, y2)];
+
+    let mut fan = Vec::with_capacity(n_base + 1);
+    fan.extend_from_slice(&pts[..n_base]);
+    fan.push(sweep_pt);
+    fan
+}
+
 /// Identifier for an externally rendered texture bound into [`super::renderer::UiRenderer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ExternalTextureId(pub u32);
@@ -145,6 +203,8 @@ pub enum DrawItem {
         tint: [u8; 4],
         scissor: RectI,
     },
+    /// Clockwise 12-o'clock radial cooldown sweep.
+    CooldownSweep(UiCooldownSweep),
 }
 
 impl DrawItem {
@@ -155,6 +215,7 @@ impl DrawItem {
             DrawItem::Quad(quad) => quad.widget,
             DrawItem::Text(text) => text.widget,
             DrawItem::ExternalQuad { widget, .. } => *widget,
+            DrawItem::CooldownSweep(sweep) => sweep.widget,
         }
     }
 }
@@ -200,7 +261,7 @@ impl DrawList {
     pub fn quads(&self) -> impl Iterator<Item = &UiQuad> {
         self.items.iter().filter_map(|item| match item {
             DrawItem::Quad(quad) => Some(quad),
-            DrawItem::Text(_) | DrawItem::ExternalQuad { .. } => None,
+            DrawItem::Text(_) | DrawItem::ExternalQuad { .. } | DrawItem::CooldownSweep(_) => None,
         })
     }
 
@@ -208,7 +269,15 @@ impl DrawList {
     pub fn texts(&self) -> impl Iterator<Item = &UiTextCmd> {
         self.items.iter().filter_map(|item| match item {
             DrawItem::Text(text) => Some(text),
-            DrawItem::Quad(_) | DrawItem::ExternalQuad { .. } => None,
+            DrawItem::Quad(_) | DrawItem::ExternalQuad { .. } | DrawItem::CooldownSweep(_) => None,
+        })
+    }
+
+    /// Iterates over cooldown sweep items.
+    pub fn cooldown_sweeps(&self) -> impl Iterator<Item = &UiCooldownSweep> {
+        self.items.iter().filter_map(|item| match item {
+            DrawItem::CooldownSweep(sweep) => Some(sweep),
+            DrawItem::Quad(_) | DrawItem::Text(_) | DrawItem::ExternalQuad { .. } => None,
         })
     }
 

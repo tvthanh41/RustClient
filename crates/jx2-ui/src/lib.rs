@@ -154,10 +154,10 @@ pub use layout::{
     Orientation, PropEntry, PropertyBag, RawValue, VAlign, WidgetDef, WndClass,
 };
 pub use render::{
-    build_draw_list, build_draw_list_at, collect_sprite_keys, Batch, BatchSource, DrawItem,
-    DrawList, DrawStats, ExternalTextureId, PakSpriteSource, PreparedDraw, RenderStats,
-    SpriteError, SpriteKey, SpriteSource, UiQuad, UiRenderer, UiSpriteAtlas, UiTextCmd, UiVertex,
-    F3_PAPERDOLL_TEXTURE_ID,
+    build_draw_list, build_draw_list_at, collect_sprite_keys, cooldown_sweep_fan_points, Batch,
+    BatchSource, DrawItem, DrawList, DrawStats, ExternalTextureId, PakSpriteSource, PreparedDraw,
+    RenderStats, SpriteError, SpriteKey, SpriteSource, UiCooldownSweep, UiQuad, UiRenderer,
+    UiSpriteAtlas, UiTextCmd, UiVertex, F3_PAPERDOLL_TEXTURE_ID,
 };
 pub use script_action::{parse_script, ScriptAction};
 pub use shell::{

@@ -30,7 +30,9 @@ use jx2_text::{
 
 use crate::geometry::RectI;
 use crate::render::atlas::{AtlasEntry, UiSpriteAtlas};
-use crate::render::draw_list::{DrawItem, DrawList, ExternalTextureId, UiTextCmd};
+use crate::render::draw_list::{
+    cooldown_sweep_fan_points, DrawItem, DrawList, ExternalTextureId, SpriteKey, UiTextCmd,
+};
 
 /// Một vertex của UI (sprite hoặc glyph).
 #[repr(C)]
@@ -572,6 +574,43 @@ impl UiRenderer {
                         end,
                     );
                     prepared.stats.quads_drawn += 1;
+                }
+                DrawItem::CooldownSweep(sweep) => {
+                    let fan = cooldown_sweep_fan_points(sweep.dst, sweep.progress);
+                    if fan.len() < 3 {
+                        continue;
+                    }
+                    let scissor = clamp_scissor(sweep.scissor, self.resolution);
+                    if scissor.is_empty() {
+                        continue;
+                    }
+                    let Some(entry) = atlas.entry(SpriteKey::SOLID) else {
+                        continue;
+                    };
+                    let uv = [
+                        (entry.uv[0] + entry.uv[2]) * 0.5,
+                        (entry.uv[1] + entry.uv[3]) * 0.5,
+                    ];
+                    let color = [
+                        sweep.tint[0] as f32 / 255.0,
+                        sweep.tint[1] as f32 / 255.0,
+                        sweep.tint[2] as f32 / 255.0,
+                        sweep.tint[3] as f32 / 255.0,
+                    ];
+                    let start = prepared.vertices.len() as u32;
+                    for i in 1..(fan.len() - 1) {
+                        for pos in [fan[0], fan[i], fan[i + 1]] {
+                            prepared.vertices.push(UiVertex { pos, uv, color });
+                        }
+                    }
+                    let end = prepared.vertices.len() as u32;
+                    extend_batch(
+                        &mut prepared.batches,
+                        BatchSource::SpriteAtlas,
+                        scissor,
+                        start,
+                        end,
+                    );
                 }
             }
         }

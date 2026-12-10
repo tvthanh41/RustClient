@@ -573,3 +573,73 @@ fn quickbar_hud_model_builds_cooldown_quads() {
     assert!(clamped_quad.stretch);
     assert_eq!(clamped_quad.src, None);
 }
+
+#[test]
+fn quickbar_model_build_cooldown_sweeps_emits_legacy_tint_and_progress() {
+    let slot_rect_0 = RectI::new(100, 500, 36, 36);
+    let slot_rect_1 = RectI::new(140, 500, 36, 36);
+    let slot_rect_2 = RectI::new(180, 500, 36, 36);
+    let mut slot_rects = [RectI::new(0, 0, 0, 0); QUICKBAR_COLS];
+    slot_rects[0] = slot_rect_0;
+    slot_rects[1] = slot_rect_1;
+    slot_rects[2] = slot_rect_2;
+    let mut scissors = [RectI::new(0, 0, 0, 0); QUICKBAR_COLS];
+    scissors[0] = RectI::new(100, 500, 36, 36);
+    scissors[1] = RectI::new(140, 500, 36, 36);
+    scissors[2] = RectI::new(180, 500, 36, 36);
+
+    let model = QuickBarHudModel {
+        slot_rects,
+        widget: WidgetId::new(12, 0),
+    };
+
+    let views = [
+        QuickBarSlotView {
+            page: 0,
+            col: 0,
+            entry: None,
+            cooldown_fraction: 0.0,
+        },
+        QuickBarSlotView {
+            page: 0,
+            col: 1,
+            entry: Some(QuickBarSlotEntry {
+                entry_type: 4,
+                sub_param: 0,
+                entry_id: 10,
+            }),
+            cooldown_fraction: 0.25,
+        },
+        QuickBarSlotView {
+            page: 0,
+            col: 2,
+            entry: Some(QuickBarSlotEntry {
+                entry_type: 4,
+                sub_param: 0,
+                entry_id: 11,
+            }),
+            cooldown_fraction: 1.0,
+        },
+        QuickBarSlotView {
+            page: 0,
+            col: QUICKBAR_COLS as u8,
+            entry: None,
+            cooldown_fraction: 0.5,
+        },
+    ];
+
+    let sweeps = model.build_cooldown_sweeps(&views, &scissors);
+    assert_eq!(sweeps.len(), 2);
+
+    assert_eq!(sweeps[0].widget, WidgetId::new(12, 0));
+    assert_eq!(sweeps[0].dst, slot_rect_1);
+    assert_eq!(sweeps[0].scissor, scissors[1]);
+    assert_eq!(sweeps[0].tint, [0, 0, 0, 128]);
+    assert!((sweeps[0].progress - 0.75).abs() < 1e-6);
+
+    assert_eq!(sweeps[1].widget, WidgetId::new(12, 0));
+    assert_eq!(sweeps[1].dst, slot_rect_2);
+    assert_eq!(sweeps[1].scissor, scissors[2]);
+    assert_eq!(sweeps[1].tint, [0, 0, 0, 128]);
+    assert!((sweeps[1].progress - 0.0).abs() < 1e-6);
+}

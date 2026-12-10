@@ -1,6 +1,6 @@
 # TASK-22-55B: Add legacy clockwise 12-o'clock `UiCooldownSweep` triangle-fan primitive to `DrawList` and `UiRenderer`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, radial clock-sweep cooldown primitive)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -38,11 +38,11 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-screens/src/host/skill_screen.rs` (owned by `TASK-22-55C`).
 
 ## Done when
-- [ ] `DrawItem::CooldownSweep` and `cooldown_sweep_fan_points` match `represent3.dll 0x10024040..0x100246ee` and render in `UiRenderer` with `ALPHA_BLENDING`.
-- [ ] Exhaustive sweep of `DrawItem::` across `crates/` compiles cleanly.
-- [ ] Scoped tests pass: `cargo test -p jx2-ui --lib --test draw_list_tests --test combat_quickbar_ui_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-ui --lib --test draw_list_tests --test combat_quickbar_ui_tests -- -D warnings` (plus `cargo check -p jx2-screens`) and `cargo fmt -p jx2-ui -- --check`.
-- [ ] No unread field/state added.
+- [x] `DrawItem::CooldownSweep` and `cooldown_sweep_fan_points` match `represent3.dll 0x10024040..0x100246ee` and render in `UiRenderer` with `ALPHA_BLENDING`.
+- [x] Exhaustive sweep of `DrawItem::` across `crates/` compiles cleanly.
+- [x] Scoped tests pass: `cargo test -p jx2-ui --lib --test draw_list_tests --test combat_quickbar_ui_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-ui --lib --test draw_list_tests --test combat_quickbar_ui_tests -- -D warnings` (plus `cargo check -p jx2-screens`) and `cargo fmt -p jx2-ui -- --check`.
+- [x] No unread field/state added.
 
 ## Log (one line per work session, maximum 5)
-- (pending execution)
+- 2026-12-10: Implemented `UiCooldownSweep`, `DrawItem::CooldownSweep`, `cooldown_sweep_fan_points`, `UiRenderer` triangle-fan batching, and `QuickBarHudModel::build_cooldown_sweeps`; scoped `jx2-ui` tests/clippy/fmt + `jx2-screens`/`jx2-app` checks clean and Neon review approved.
