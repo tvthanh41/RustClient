@@ -1,6 +1,10 @@
+#[allow(dead_code)]
+mod economy_legacy_common;
+
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
+use economy_legacy_common::{enter_legacy_economy_world, feed_world_s2c, legacy_data_dir};
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
@@ -10,11 +14,15 @@ use jx2_protocol::npc::{
 };
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync, S2cSyncWorld, ServerPacket,
+    ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cChatChannel, S2cItemSync, S2cSyncWorld,
+    ServerPacket,
 };
 use jx2_render::{IsometricCamera, ScreenCoord, WorldMpsCoord, MAX_ZOOM, MIN_ZOOM};
-use jx2_screens::host::{world_item_layouts, ScreenHost, PLAYER_SOCIAL_MENU_DRAW_TAG};
+use jx2_screens::host::{
+    world_item_layouts, ScreenHost, LEGACY_CHAT_PANEL_HASH, PLAYER_SOCIAL_MENU_DRAW_TAG,
+};
 use jx2_screens::world_picking::{pick_world_entity, pick_world_entity_for_right_skill};
+use jx2_ui::render::FontMetrics;
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{parse_layout, DawnUiShell, LayoutLoader, PointI};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -820,4 +828,152 @@ fn right_click_overlapping_friendly_npc_in_front_of_hostile_mob_with_target_type
         });
     assert_eq!(attack.skill_id, 107);
     assert_eq!(attack.target, WireAttackTarget::EntityId(3209));
+}
+
+#[test]
+fn right_click_inside_legacy_chat_room_list_casts_right_skill_while_scroll_and_input_work() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping legacy chat penetrability test: data dir not found");
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    // Equip gloves and bind ID = 107 (Ba Vuong Quyen) to right_skill.
+    let gloves = {
+        let session = h.host.world_session().expect("world session");
+        let catalog = session.item_catalog().expect("item_catalog configured");
+        (1..=100u16)
+            .map(|particular| ItemKey {
+                genre: 0,
+                detail: 0,
+                particular,
+            })
+            .find(|&key| catalog.get(key).is_some())
+            .expect("real VFS catalog must contain gloves (detail 0)")
+    };
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            9201,
+            gloves.genre,
+            gloves.detail,
+            gloves.particular,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_EQUIP, 0, 2),
+        ))),
+    );
+    {
+        let session = h.host.world_session_mut().expect("world session");
+        if let Some(local_key) = session.sim.world.local_player {
+            if let Some(player) = session.sim.world.get_mut(local_key) {
+                player.vital_sync.max_mana = Some(100);
+                player.vital_sync.mana = Some(100);
+            }
+        }
+        session.sim.world.local_skills.apply_learned_level(107, 1);
+        assert!(session.select_right_skill(107, Some(1)));
+        let _ = session.drain_outbound_packets();
+    }
+
+    // Deliver enough chat lines so ChatRoom_List has scrollback (> MAX_VISIBLE_LINES).
+    for i in 0..16 {
+        feed_world_s2c(
+            &mut h.host,
+            &ServerPacket::ChatChannel(S2cChatChannel::ChannelMessage {
+                channel_id: 1,
+                sender: format!("Tester{i}"),
+                message: format!("Line {i}"),
+            }),
+        );
+    }
+
+    let (list_center, input_center) = {
+        let chat = h
+            .host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_CHAT_PANEL_HASH)
+            .expect("0x181bce67 chat panel must be open");
+        let list_w = chat
+            .tree
+            .widget(chat.tree.find("ChatRoom_List").expect("ChatRoom_List"))
+            .expect("ChatRoom_List widget");
+        let input_w = chat
+            .tree
+            .widget(chat.tree.find("InputEdit").expect("InputEdit"))
+            .expect("InputEdit widget");
+        (list_w.absolute.center(), input_w.absolute.center())
+    };
+
+    // 1. MouseDown::Right inside ChatRoom_List passes through to MouseForce1 and queues C2S 0x23 (cmd = 3).
+    let right_pos = (list_center.x as f32, list_center.y as f32);
+    let right_res = h
+        .host
+        .handle_input(&right_down(right_pos), h.now_ms, &metrics);
+    assert!(right_res.consumed);
+    assert!(right_res.redraw);
+
+    let outbound = h
+        .host
+        .world_session_mut()
+        .expect("world session")
+        .drain_outbound_packets();
+    let attack = outbound
+        .iter()
+        .find_map(|p| match p {
+            ClientPacket::NpcCommandSync(cmd) => cmd.decode_attack(),
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            panic!("right-click inside ChatRoom_List must queue C2S 0x23 (cmd=3), got {outbound:?}")
+        });
+    assert_eq!(attack.skill_id, 107);
+
+    // 2. Mouse wheel over ChatRoom_List scrolls chat without zooming the camera.
+    let zoom_before = h.host.world_camera().expect("world camera").zoom;
+    let dl_before = h.host.draw_list(h.now_ms, &metrics);
+    assert!(
+        dl_before.texts().any(|t| t.text.contains("Line 15")),
+        "latest chat line must be visible before scrolling up"
+    );
+    assert!(
+        !dl_before.texts().any(|t| t.text.contains("Line 9")),
+        "earlier chat line must be scrolled off before wheel input"
+    );
+
+    let _ = h
+        .host
+        .handle_input(&mouse_move(right_pos), h.now_ms, &metrics);
+    let scroll_res = h.host.handle_input(&wheel(1.0), h.now_ms, &metrics);
+    assert!(
+        scroll_res.consumed && scroll_res.redraw,
+        "mouse wheel over ChatRoom_List must still scroll chat"
+    );
+    assert_eq!(
+        h.host.world_camera().expect("world camera").zoom,
+        zoom_before,
+        "mouse wheel over ChatRoom_List must not zoom world camera"
+    );
+    let dl_after = h.host.draw_list(h.now_ms, &metrics);
+    assert!(
+        !dl_after.texts().any(|t| t.text.contains("Line 15")),
+        "latest chat line must scroll out after wheel(1.0)"
+    );
+    assert!(
+        dl_after.texts().any(|t| t.text.contains("Line 9")),
+        "earlier chat line must appear after wheel(1.0)"
+    );
+
+    // 3. Clicking InputEdit still focuses chat input.
+    let input_pos = (input_center.x as f32, input_center.y as f32);
+    let _ = h
+        .host
+        .handle_input(&left_down(input_pos), h.now_ms, &metrics);
+    assert!(
+        h.host.shell().has_focused_edit(),
+        "clicking InputEdit must still focus chat input"
+    );
 }

@@ -190,6 +190,11 @@ pub(crate) fn bind_legacy_chat_widgets(
             w.flags.insert(WidgetFlags::PENETRABLE);
         }
     }
+    if let Some(id) = screen.tree.find("ChatRoom_List") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.insert(WidgetFlags::PENETRABLE);
+        }
+    }
     if let Some(id) = screen.tree.find(LEGACY_CHAT_INPUT_NAME) {
         if let Some(w) = screen.tree.widget_mut(id) {
             w.class = WndClass::WndEdit;
