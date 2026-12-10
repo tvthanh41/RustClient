@@ -447,6 +447,8 @@ fn build_player_visual_uses_equipment_ids() {
             mounted: false,
             equipment: &armed,
             action: LogicalAction::NormalStand,
+            skill_clip: None,
+            speed_percent_override: None,
         },
     )
     .expect("weapon 19 visual must build");
@@ -465,6 +467,8 @@ fn build_player_visual_uses_equipment_ids() {
             mounted: false,
             equipment: &suppressed_head,
             action: LogicalAction::NormalStand,
+            skill_clip: None,
+            speed_percent_override: None,
         },
     )
     .expect("suppressed coat_head visual must build");

@@ -1252,3 +1252,58 @@ fn test_logical_action_is_looping_partition() {
         assert!(!action.is_looping(), "{action:?} must not loop");
     }
 }
+
+#[test]
+fn real_clip_override_resolves_skill_ani_and_falls_back_when_missing() {
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    if !client_path.exists() {
+        eprintln!("Skipping real client test: client folder not found");
+        return;
+    }
+
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in ["settings_c.pak", "settings.pak", "image.pak"] {
+        let p = data_dir.join(pak_name);
+        if p.exists() {
+            let archive = PakArchive::open(&p).expect("Open PAK archive");
+            vfs.add_package(archive);
+        }
+    }
+
+    let registry = NpcResRegistry::load_from_vfs(&vfs).expect("Load NpcResRegistry from VFS");
+    let equip = PlayerEquipmentIds::default();
+
+    let override_hit = registry
+        .resolve_player_paperdoll_with_clip_override(
+            &vfs,
+            CharacterBodyType::StandardMale,
+            &equip,
+            LogicalAction::Attack1,
+            Some("轻功-跃起"),
+        )
+        .expect("skill clip override");
+    assert_eq!(
+        override_hit.body_ani_path,
+        r"\image\player\MA_STD\轻功-跃起.ani"
+    );
+
+    let default_atk = registry
+        .resolve_player_paperdoll_by_ids(
+            &vfs,
+            CharacterBodyType::StandardMale,
+            &equip,
+            LogicalAction::Attack1,
+        )
+        .expect("default Attack1");
+    let fallback = registry
+        .resolve_player_paperdoll_with_clip_override(
+            &vfs,
+            CharacterBodyType::StandardMale,
+            &equip,
+            LogicalAction::Attack1,
+            Some("不存在的技能动作999"),
+        )
+        .expect("missing skill clip falls back cleanly");
+    assert_eq!(fallback.body_ani_path, default_atk.body_ani_path);
+}

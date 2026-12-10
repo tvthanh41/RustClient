@@ -116,6 +116,7 @@ fn synthetic_entity(dw_id: u32, spatial: MapCellCoord) -> WorldEntity {
         immobilize_root: false,
         allow_high_speed: false,
         active_cast: None,
+        cast_seq_counter: 0,
         overhead_feedback: Default::default(),
         effective_damage: Default::default(),
         stat_sync: Default::default(),
@@ -273,6 +274,8 @@ fn apply_paperdoll_world_transform_syncs_mount_and_weapons_without_advancing_tim
             mounted: true,
             equipment: &equipment,
             action: LogicalAction::NormalStand,
+            skill_clip: None,
+            speed_percent_override: None,
         },
     )
     .expect("mounted player visual must build from real PAKs");

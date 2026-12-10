@@ -92,6 +92,7 @@ fn create_test_entity(
         immobilize_root: false,
         allow_high_speed: false,
         active_cast: None,
+        cast_seq_counter: 0,
         overhead_feedback: Default::default(),
         effective_damage: Default::default(),
         stat_sync: Default::default(),

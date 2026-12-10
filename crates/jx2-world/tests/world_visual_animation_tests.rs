@@ -430,6 +430,8 @@ fn same_action_advances_pose_without_restart() {
         mounted: false,
         equipment: &equipment,
         action: LogicalAction::NormalStand,
+        skill_clip: None,
+        speed_percent_override: None,
     };
     let unmounted = build_player_visual(&vfs, &registry, &unmounted_request)
         .expect("unmounted paperdoll must build");
@@ -507,6 +509,8 @@ fn same_action_advances_pose_without_restart() {
         mounted: true,
         equipment: &equipment_mounted,
         action: LogicalAction::NormalStand,
+        skill_clip: None,
+        speed_percent_override: None,
     };
     let mut built = build_player_visual(&vfs, &registry, &request).expect("mounted paperdoll");
     let mount_before = built
@@ -566,6 +570,8 @@ fn same_action_advances_pose_without_restart() {
             mounted: true,
             equipment: &equipment_mounted,
             action: LogicalAction::Walk,
+            skill_clip: None,
+            speed_percent_override: None,
         },
     )
     .expect("mounted Walk paperdoll must build");
@@ -889,6 +895,8 @@ fn equal_elapsed_time_produces_equal_pose() {
         mounted: false,
         equipment: &equipment,
         action: LogicalAction::NormalStand,
+        skill_clip: None,
+        speed_percent_override: None,
     };
     let base = build_player_visual(&vfs, &registry, &request)
         .expect("paperdoll must build")
@@ -1085,6 +1093,8 @@ fn clip_metadata_matches_real_asset_manifest() {
             mounted: true,
             equipment: &equipment,
             action: LogicalAction::NormalStand,
+            skill_clip: None,
+            speed_percent_override: None,
         },
     )
     .expect("mounted paperdoll must build");
@@ -1148,6 +1158,8 @@ fn clip_metadata_matches_real_asset_manifest() {
             mounted: false,
             equipment: &equipment,
             action: LogicalAction::NormalStand,
+            skill_clip: None,
+            speed_percent_override: None,
         },
     )
     .expect("unmounted paperdoll must build");
@@ -1203,6 +1215,8 @@ fn clip_metadata_matches_real_asset_manifest() {
             mounted: true,
             equipment: &equipment,
             action: LogicalAction::NormalStand,
+            skill_clip: None,
+            speed_percent_override: None,
         },
     )
     .expect("overlay mounted paperdoll must build");

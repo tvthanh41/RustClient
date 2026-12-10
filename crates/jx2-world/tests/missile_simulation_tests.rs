@@ -408,6 +408,7 @@ fn cast_release_spawns_homing_missile_preserving_drain_and_sync_world_clears_mis
             total_frames: 4,
             released: false,
             cooldown_delay_ticks: 5,
+            cast_seq: 1,
         });
     }
 
@@ -687,6 +688,7 @@ fn world_simulation_step_ticks_drives_type1_sweep_local_cast_and_retirement() {
             total_frames: 4,
             released: false,
             cooldown_delay_ticks: 5,
+            cast_seq: 1,
         });
     }
     sim.step_ticks(2);

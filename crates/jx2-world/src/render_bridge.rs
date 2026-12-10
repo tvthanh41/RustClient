@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use jx2_combat::{MissileKey, MissilePhase};
+use jx2_combat::{resolve_skill_ani_name, MissileKey, MissilePhase, SkillTable};
 use jx2_nav::VisualPositionReconciler;
 use jx2_render::coords::map_to_mps;
 use jx2_render::{
@@ -19,6 +19,7 @@ use jx2_vfs::VirtualFileSystem;
 use crate::action_duration::DurationPreparation;
 use crate::entity::{EntityKey, NpcKind, WorldEntity};
 use crate::error::WorldError;
+use crate::fsm::NpcDoing;
 use crate::nameplate::{
     build_overhead_with_offset, OverheadDisplayOptions, OverheadOverlayDescriptor,
 };
@@ -59,6 +60,9 @@ pub enum VisualRequestKey {
         mounted: bool,
         equipment: PlayerEquipmentIds,
         action: LogicalAction,
+        skill_id: u16,
+        cast_stage: u8,
+        cast_seq: u32,
     },
     NormalNpc {
         /// Effective display type (`title` template override per `0x004f6900`, else `entity.npc_res_type`).
@@ -74,11 +78,21 @@ impl VisualRequestKey {
         let action = entity.doing.to_logical_action();
         if entity.kind == NpcKind::Player {
             let selection = select_player_body(entity.figure, entity.sex);
+            let (skill_id, cast_stage, cast_seq) = match (entity.doing, entity.active_cast) {
+                (NpcDoing::Attack | NpcDoing::SpecialSkill, Some(cast)) => {
+                    (cast.skill_id, 0, cast.cast_seq)
+                }
+                (NpcDoing::Cast, Some(cast)) => (cast.skill_id, 1, cast.cast_seq),
+                _ => (0, 0, 0),
+            };
             Self::Player {
                 body_type: selection.body_type,
                 mounted: entity.equipment.is_riding,
                 equipment: entity.equipment.ids,
                 action,
+                skill_id,
+                cast_stage,
+                cast_seq,
             }
         } else {
             let display_type = templates
@@ -297,7 +311,30 @@ impl WorldRenderBridge {
                 continue;
             }
 
-            let request_key = VisualRequestKey::from_entity(entity, &world.templates);
+            let (request_key, skill_clip, speed_percent_override) =
+                if entity.kind == NpcKind::Player {
+                    let (skill_id, cast_stage, cast_seq, skill_clip, speed_override) =
+                        resolve_entity_skill_visual(entity, &self.registry, &world.skills);
+                    let mut key = VisualRequestKey::from_entity(entity, &world.templates);
+                    if let VisualRequestKey::Player {
+                        skill_id: key_skill,
+                        cast_stage: key_stage,
+                        cast_seq: key_seq,
+                        ..
+                    } = &mut key
+                    {
+                        *key_skill = skill_id;
+                        *key_stage = cast_stage;
+                        *key_seq = cast_seq;
+                    }
+                    (key, skill_clip, speed_override)
+                } else {
+                    (
+                        VisualRequestKey::from_entity(entity, &world.templates),
+                        None,
+                        None,
+                    )
+                };
 
             if let Some(instance) = self.visuals.get_mut(&key) {
                 if instance.request_key == request_key {
@@ -436,32 +473,32 @@ impl WorldRenderBridge {
 
             self.load_attempts_total += 1;
             let load_result = match &request_key {
-                VisualRequestKey::Player { .. } => build_player_visual(
-                    &self.vfs,
-                    &self.registry,
-                    &PlayerVisualRequest::from_entity(entity),
-                )
-                .map(|built| {
-                    let scale_pct = self
-                        .registry
-                        .character_types
-                        .get(built.selection.body_type.as_str())
-                        .map(|entry| entry.scale)
-                        .map(|scale| sanitize_scale_pct(scale, DEFAULT_PLAYER_SCALE_PCT))
-                        .unwrap_or(DEFAULT_PLAYER_SCALE_PCT);
-                    (
-                        EntityVisualInstance {
-                            request_key: request_key.clone(),
-                            model: EntityVisualModel::PlayerPaperdoll {
-                                paperdoll: built.paperdoll,
-                                mount: built.mount,
-                                equipment_note: built.equipment_note,
+                VisualRequestKey::Player { .. } => {
+                    let mut req = PlayerVisualRequest::from_entity(entity);
+                    req.skill_clip = skill_clip;
+                    req.speed_percent_override = speed_percent_override;
+                    build_player_visual(&self.vfs, &self.registry, &req).map(|built| {
+                        let scale_pct = self
+                            .registry
+                            .character_types
+                            .get(built.selection.body_type.as_str())
+                            .map(|entry| entry.scale)
+                            .map(|scale| sanitize_scale_pct(scale, DEFAULT_PLAYER_SCALE_PCT))
+                            .unwrap_or(DEFAULT_PLAYER_SCALE_PCT);
+                        (
+                            EntityVisualInstance {
+                                request_key: request_key.clone(),
+                                model: EntityVisualModel::PlayerPaperdoll {
+                                    paperdoll: built.paperdoll,
+                                    mount: built.mount,
+                                    equipment_note: built.equipment_note,
+                                },
+                                scale_pct,
                             },
-                            scale_pct,
-                        },
-                        built.resolved_textures,
-                    )
-                }),
+                            built.resolved_textures,
+                        )
+                    })
+                }
                 VisualRequestKey::NormalNpc {
                     display_type,
                     action,
@@ -830,6 +867,8 @@ impl WorldRenderBridge {
                             mounted: entity.equipment.is_riding,
                             equipment: &entity.equipment,
                             action,
+                            skill_clip: None,
+                            speed_percent_override: None,
                         };
                         if let Ok(built) = build_player_visual(&self.vfs, &self.registry, &req) {
                             for (hash, source) in built.resolved_textures {
@@ -881,6 +920,111 @@ impl WorldRenderBridge {
 
         world.prepare_action_durations(key, &clips)
     }
+}
+
+fn resolve_entity_skill_visual(
+    entity: &WorldEntity,
+    registry: &NpcResRegistry,
+    skills: &SkillTable,
+) -> (u16, u8, u32, Option<String>, Option<u32>) {
+    if entity.kind != NpcKind::Player
+        || !matches!(
+            entity.doing,
+            NpcDoing::Attack | NpcDoing::Cast | NpcDoing::SpecialSkill
+        )
+    {
+        return (0, 0, 0, None, None);
+    }
+    let Some(cast) = entity.active_cast else {
+        return (0, 0, 0, None, None);
+    };
+    let Some(entry) = skills.resource_entry(cast.skill_id) else {
+        return (
+            cast.skill_id,
+            u8::from(entity.doing == NpcDoing::Cast),
+            cast.cast_seq,
+            None,
+            None,
+        );
+    };
+    let style = skills.get(cast.skill_id).map_or(1, |def| {
+        if def.skill_type == -1 {
+            0
+        } else {
+            def.skill_type % 100
+        }
+    });
+    let weapon_res = registry.resolve_weapon_by_row(
+        entity.equipment.ids.weapon,
+        entity.equipment.ids.weapon_hand_mode,
+    );
+    let weapon_variant = usize::from(
+        weapon_res
+            .weapon_name
+            .as_deref()
+            .is_some_and(|name| name.contains('棍')),
+    );
+    let mounted = entity.equipment.is_riding;
+    let is_self_target = matches!(
+        cast.target,
+        jx2_protocol::WireAttackTarget::EntityId(dw_id) if dw_id == entity.dw_id
+    );
+    let variant_seed = cast.cast_seq as usize;
+
+    let burst_clip = resolve_skill_ani_name(
+        entry,
+        mounted,
+        false,
+        weapon_variant,
+        false,
+        is_self_target,
+        style,
+        0,
+        variant_seed,
+    );
+    let (cast_stage, skill_clip) = if entity.doing == NpcDoing::Cast {
+        let end_clip = resolve_skill_ani_name(
+            entry,
+            mounted,
+            true,
+            weapon_variant,
+            false,
+            is_self_target,
+            style,
+            0,
+            variant_seed,
+        );
+        if end_clip.is_some() {
+            (1, end_clip)
+        } else {
+            let combo_next = resolve_skill_ani_name(
+                entry,
+                mounted,
+                false,
+                weapon_variant,
+                false,
+                is_self_target,
+                style,
+                1,
+                variant_seed,
+            );
+            if combo_next.is_some() && combo_next != burst_clip {
+                (1, combo_next)
+            } else {
+                (0, burst_clip)
+            }
+        }
+    } else {
+        (0, burst_clip)
+    };
+    let speed_override = (entry.ani_play_speed > 0).then_some(entry.ani_play_speed as u32);
+    (
+        cast.skill_id,
+        cast_stage,
+        cast.cast_seq,
+        skill_clip,
+        speed_override,
+    )
 }
 
 #[inline]

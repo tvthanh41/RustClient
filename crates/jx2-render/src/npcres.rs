@@ -1011,6 +1011,18 @@ impl NpcResRegistry {
         equipment: &PlayerEquipmentIds,
         action: LogicalAction,
     ) -> Result<PlayerPaperdollResolvedRes, RenderError> {
+        self.resolve_player_paperdoll_with_clip_override(vfs, body_type, equipment, action, None)
+    }
+
+    /// Resolves a player paperdoll from wire row ids with an optional skill `.ani` clip override (`0x005f4290`, `0x004fb645`).
+    pub fn resolve_player_paperdoll_with_clip_override(
+        &self,
+        vfs: &VirtualFileSystem,
+        body_type: CharacterBodyType,
+        equipment: &PlayerEquipmentIds,
+        action: LogicalAction,
+        clip_override: Option<&str>,
+    ) -> Result<PlayerPaperdollResolvedRes, RenderError> {
         let mounted = equipment.horse > 0;
         let defaults =
             self.resolve_default_player_paperdoll(vfs, body_type, mounted, None, action)?;
@@ -1059,8 +1071,71 @@ impl NpcResRegistry {
         };
         let weapon = self.resolve_weapon_by_row(equipment.weapon, equipment.weapon_hand_mode);
         let weapon_name = weapon.weapon_name.as_deref().unwrap_or("空手");
-        let (body_ani_path, mount_ani_path) =
+        let (default_body_ani, default_mount_ani) =
             self.resolve_player_action_paths(char_entry, weapon_name, mount.is_some(), action);
+
+        let (body_ani_path, mount_ani_path) =
+            if let Some(clip) = clip_override.map(str::trim).filter(|s| !s.is_empty()) {
+                let base_dir = char_entry.base_dir.trim_end_matches(['\\', '/']);
+                let candidate_body =
+                    format!(r"{}{}\{}.ani", base_dir, char_entry.body_action_dir, clip);
+                let body_ani = if vfs_gbk_exists(vfs, &candidate_body) {
+                    candidate_body
+                } else {
+                    let mut fallbacks = vec![default_body_ani.clone()];
+                    if mount.is_some() {
+                        fallbacks.push(format!(
+                            r"{}{}\骑马空手攻击00.ani",
+                            base_dir, char_entry.body_action_dir
+                        ));
+                        fallbacks.push(format!(
+                            r"{}{}\骑马空手站立.ani",
+                            base_dir, char_entry.body_action_dir
+                        ));
+                    } else {
+                        fallbacks.push(format!(
+                            r"{}{}\空手攻击00.ani",
+                            base_dir, char_entry.body_action_dir
+                        ));
+                        fallbacks.push(format!(
+                            r"{}{}\空手普通站立.ani",
+                            base_dir, char_entry.body_action_dir
+                        ));
+                        fallbacks.push(format!(
+                            r"{}{}\普通站立.ani",
+                            base_dir, char_entry.body_action_dir
+                        ));
+                    }
+                    fallbacks
+                        .into_iter()
+                        .find(|path| vfs_gbk_exists(vfs, path))
+                        .unwrap_or(default_body_ani)
+                };
+
+                let mount_ani = default_mount_ani.map(|default_mount| {
+                    let candidate_mount =
+                        format!(r"{}{}\{}.ani", base_dir, char_entry.mount_action_dir, clip);
+                    if vfs_gbk_exists(vfs, &candidate_mount) {
+                        candidate_mount
+                    } else if vfs_gbk_exists(vfs, &default_mount) {
+                        default_mount
+                    } else {
+                        let stand = format!(
+                            r"{}{}\骑马空手站立.ani",
+                            base_dir, char_entry.mount_action_dir
+                        );
+                        if vfs_gbk_exists(vfs, &stand) {
+                            stand
+                        } else {
+                            default_mount
+                        }
+                    }
+                });
+                (body_ani, mount_ani)
+            } else {
+                (default_body_ani, default_mount_ani)
+            };
+
         Ok(PlayerPaperdollResolvedRes {
             head,
             body,
@@ -1542,6 +1617,12 @@ pub fn hash_gbk_path(path: &str) -> u32 {
     let normalized = normalize_virtual_path(path);
     let (bytes, _, _) = encoding_rs::GBK.encode(&normalized);
     hash_bytes(&bytes)
+}
+
+/// Checks whether a virtual path exists on disk or via GBK hash in PAK packages.
+fn vfs_gbk_exists(vfs: &VirtualFileSystem, virtual_path: &str) -> bool {
+    let normalized = normalize_virtual_path(virtual_path);
+    vfs.contains_hash(hash_gbk_path(&normalized)) || vfs.exists(&normalized)
 }
 
 /// Reads a virtual file from VFS using GBK hash resolution if needed.

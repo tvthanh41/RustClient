@@ -6908,6 +6908,7 @@ impl GameSession {
                     Ok(true)
                 ) {
                     if let Some(entity) = self.sim.world.get_mut(local_key) {
+                        let cast_seq = entity.allocate_cast_seq();
                         entity.last_skill_id = admitted.skill_id;
                         entity.last_skill_level = admitted.skill_level;
                         entity.last_attack_target = Some(wire_target);
@@ -6919,6 +6920,7 @@ impl GameSession {
                             total_frames,
                             released: false,
                             cooldown_delay_ticks,
+                            cast_seq,
                         });
                     }
                 }

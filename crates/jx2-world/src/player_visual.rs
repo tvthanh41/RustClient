@@ -145,7 +145,7 @@ impl PlayerEquipmentNote {
 ///
 /// Use [`PlayerVisualRequest::from_entity`] so the live entity's identity,
 /// mount state, equipment and action stay the single source of truth.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct PlayerVisualRequest<'a> {
     /// Raw `0x23` `+0x08` body-figure byte.
     pub figure: u8,
@@ -157,6 +157,10 @@ pub struct PlayerVisualRequest<'a> {
     pub equipment: &'a EntityEquipment,
     /// Action whose clip and animation set are selected.
     pub action: LogicalAction,
+    /// Optional skill `.ani` clip name override (`skill_res.txt`).
+    pub skill_clip: Option<String>,
+    /// Optional animation speed percentage override (`AniPlaySpeed`).
+    pub speed_percent_override: Option<u32>,
 }
 
 impl<'a> PlayerVisualRequest<'a> {
@@ -168,6 +172,8 @@ impl<'a> PlayerVisualRequest<'a> {
             mounted: entity.equipment.is_riding,
             equipment: &entity.equipment,
             action: entity.doing.to_logical_action(),
+            skill_clip: None,
+            speed_percent_override: None,
         }
     }
 
@@ -252,6 +258,37 @@ pub fn build_player_visual(
     registry: &NpcResRegistry,
     request: &PlayerVisualRequest<'_>,
 ) -> Result<PlayerVisualModel, WorldError> {
+    match build_player_visual_inner(vfs, registry, request) {
+        Ok(model) => Ok(model),
+        Err(
+            err @ WorldError::PlayerVisual(
+                PlayerVisualError::Missing { .. }
+                | PlayerVisualError::Corrupt { .. }
+                | PlayerVisualError::UnknownClip { .. }
+                | PlayerVisualError::InvalidAnimationTiming { .. },
+            ),
+        ) if request.skill_clip.is_some() => {
+            tracing::warn!(
+                skill_clip = ?request.skill_clip,
+                error = %err,
+                "skill clip override failed to load; falling back to default action clip"
+            );
+            let fallback = PlayerVisualRequest {
+                skill_clip: None,
+                speed_percent_override: None,
+                ..request.clone()
+            };
+            build_player_visual_inner(vfs, registry, &fallback)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn build_player_visual_inner(
+    vfs: &VirtualFileSystem,
+    registry: &NpcResRegistry,
+    request: &PlayerVisualRequest<'_>,
+) -> Result<PlayerVisualModel, WorldError> {
     let selection = select_player_body(request.figure, request.sex);
     if selection.unknown_figure || selection.sex_conflict {
         tracing::debug!(
@@ -269,8 +306,13 @@ pub fn build_player_visual(
     let body_type = selection.body_type;
     let body_name = body_type.as_str();
     let ids = request.equipment_ids();
-    let resolved =
-        registry.resolve_player_paperdoll_by_ids(vfs, body_type, &ids, request.action)?;
+    let resolved = registry.resolve_player_paperdoll_with_clip_override(
+        vfs,
+        body_type,
+        &ids,
+        request.action,
+        request.skill_clip.as_deref(),
+    )?;
 
     // Head/body/leg parts are required unless the slot is suppressed by a coat override
     // (`coat_* < 0`); mount is required when mounted. Weapon sides stay legitimately optional.
@@ -288,13 +330,17 @@ pub fn build_player_visual(
         require_part(resolved.mount.as_ref(), body_name, PlayerPartKind::Mount)?;
     }
 
-    let body_clip = clip_name_from_ani_path(&resolved.body_ani_path).to_string();
     let body_ani = load_animation(
         vfs,
         body_name,
         PlayerPartKind::Body,
         &resolved.body_ani_path,
     )?;
+    let body_clip = resolve_clip_name(
+        &body_ani,
+        &resolved.body_ani_path,
+        request.skill_clip.is_some(),
+    );
     // A finite bind pose does not prove a usable clip: `Model3D` falls back to
     // the bind pose when the selected clip has no frames or a non-positive
     // interval; non-finite timing is also unusable and must be checked directly.
@@ -305,7 +351,10 @@ pub fn build_player_visual(
     let mut paperdoll = PaperdollCharacter::new();
     let mut mount_composition = PlayerMountComposition::unmounted();
     let mut resolved_textures = Vec::new();
-    paperdoll.speed_percent = resolved.speed_percent as f32;
+    paperdoll.speed_percent = match request.speed_percent_override {
+        Some(pct) if pct > 0 => (resolved.speed_percent as f32) * (pct as f32 / 100.0),
+        _ => resolved.speed_percent as f32,
+    };
 
     if let Some(part) = &resolved.head {
         let (model, part_textures) = load_player_part(
@@ -350,8 +399,8 @@ pub fn build_player_visual(
                 part: PlayerPartKind::Mount,
             }
         })?;
-        let mount_clip = clip_name_from_ani_path(mount_path).to_string();
         let mount_ani = load_animation(vfs, body_name, PlayerPartKind::Mount, mount_path)?;
+        let mount_clip = resolve_clip_name(&mount_ani, mount_path, request.skill_clip.is_some());
         require_usable_clip(body_name, PlayerPartKind::Mount, &mount_ani, &mount_clip)?;
         let mount_ani = Some(mount_ani);
         let (mount_model, part_textures) = load_player_part(
@@ -514,6 +563,23 @@ fn clip_name_from_ani_path(path: &str) -> &str {
     file.strip_suffix(".ani")
         .or_else(|| file.strip_suffix(".Ani"))
         .unwrap_or(file)
+}
+
+/// Resolves the clip name for an `.ani` file, falling back to its first clip on skill overrides.
+fn resolve_clip_name(
+    anim_set: &AnimationSetFile,
+    ani_path: &str,
+    allow_first_clip_fallback: bool,
+) -> String {
+    let stem = clip_name_from_ani_path(ani_path);
+    if anim_set.find_clip(stem).is_some() || !allow_first_clip_fallback {
+        return stem.to_string();
+    }
+    anim_set
+        .clips
+        .first()
+        .map(|clip| clip.name.clone())
+        .unwrap_or_else(|| stem.to_string())
 }
 
 /// Rejects a selected clip whose frame timing the renderer cannot consume.

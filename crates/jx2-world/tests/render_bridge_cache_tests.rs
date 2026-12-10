@@ -132,6 +132,9 @@ fn visual_cache_tracks_resource_identity_and_generation() {
             mounted: false,
             equipment: PlayerEquipmentIds::default(),
             action: LogicalAction::NormalStand,
+            skill_id: 0,
+            cast_stage: 0,
+            cast_seq: 0,
         }
     );
 
@@ -150,6 +153,9 @@ fn visual_cache_tracks_resource_identity_and_generation() {
             mounted: true,
             equipment: PlayerEquipmentIds::default(),
             action: LogicalAction::NormalStand,
+            skill_id: 0,
+            cast_stage: 0,
+            cast_seq: 0,
         }
     );
     match &inst.model {
@@ -173,6 +179,9 @@ fn visual_cache_tracks_resource_identity_and_generation() {
             mounted: true,
             equipment: PlayerEquipmentIds::default(),
             action: LogicalAction::Run,
+            skill_id: 0,
+            cast_stage: 0,
+            cast_seq: 0,
         }
     );
 
@@ -220,6 +229,9 @@ fn visual_cache_tracks_resource_identity_and_generation() {
             mounted: false,
             equipment: PlayerEquipmentIds::default(),
             action: LogicalAction::NormalStand,
+            skill_id: 0,
+            cast_stage: 0,
+            cast_seq: 0,
         }
     );
     assert!(matches!(

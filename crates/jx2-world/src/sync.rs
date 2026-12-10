@@ -783,6 +783,7 @@ impl WorldSyncHandler {
             immobilize_root: false,
             allow_high_speed: false,
             active_cast: None,
+            cast_seq_counter: 0,
             overhead_feedback: Default::default(),
             effective_damage: EffectiveDamageSync::default(),
             stat_sync: CharacterStatSync {
@@ -1772,6 +1773,7 @@ impl WorldSyncHandler {
             immobilize_root: false,
             allow_high_speed: false,
             active_cast: None,
+            cast_seq_counter: 0,
             overhead_feedback: Default::default(),
             effective_damage: EffectiveDamageSync::default(),
             stat_sync: CharacterStatSync::default(),
@@ -1814,6 +1816,7 @@ fn apply_attack_cast_state(world: &mut WorldState, key: EntityKey, decoded: &Dec
         burst_time as u32
     };
     if let Some(entity) = world.get_mut(key) {
+        let cast_seq = entity.allocate_cast_seq();
         entity.active_cast = Some(ActiveCastState {
             skill_id: decoded.skill_id,
             skill_level: decoded.skill_level,
@@ -1822,6 +1825,7 @@ fn apply_attack_cast_state(world: &mut WorldState, key: EntityKey, decoded: &Dec
             total_frames: release_frame.saturating_add(4),
             released: false,
             cooldown_delay_ticks: 0,
+            cast_seq,
         });
     }
 }

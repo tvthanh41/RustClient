@@ -6,8 +6,8 @@ pub mod skill_tooltip;
 
 pub use missile_def::{MissileDef, MissileResDef, MissileTable};
 pub use skill_def::{
-    SkillCombatRow, SkillDef, SkillResourceEntry, SkillTable, COMMON_MOVEMENT_SKILL_HASH,
-    SKILL_BRANCH_HASHES,
+    resolve_skill_ani_name, SkillCombatRow, SkillDef, SkillResourceEntry, SkillSfxSlot, SkillTable,
+    COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
 };
 pub use skill_level::{
     eval_link, resolve_level_from_script, CurveKind, CurvePoint, MagicFactorEntry, SkillLevelData,

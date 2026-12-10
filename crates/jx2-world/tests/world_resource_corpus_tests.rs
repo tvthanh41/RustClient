@@ -117,6 +117,8 @@ fn resource_corpus_has_explicit_support_classification() {
                     mounted: false,
                     equipment: &default_equipment,
                     action: LogicalAction::NormalStand,
+                    skill_clip: None,
+                    speed_percent_override: None,
                 };
                 let model = build_player_visual(&vfs, &registry, &req).unwrap_or_else(|e| {
                     panic!(

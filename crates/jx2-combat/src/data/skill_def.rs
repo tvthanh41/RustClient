@@ -95,8 +95,19 @@ impl Default for SkillCombatRow {
     }
 }
 
-/// Decoded UTF-8 tooltip metadata parsed from `\settings\skill\skill_res.txt`.
+/// Legacy skill `.3e` SFX slot parsed from `skill_res.txt` (`0x00462e80..0x004631bc`, `0x004673c0`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SkillSfxSlot {
+    #[allow(dead_code)] // TODO(TASK-22-54C)
+    pub raw_path: Vec<u8>,
+    #[allow(dead_code)] // TODO(TASK-22-54C)
+    pub pos: u8,
+    #[allow(dead_code)] // TODO(TASK-22-54C)
+    pub waittime_ticks: u16,
+}
+
+/// Decoded UTF-8 tooltip, animation, SFX, and blade metadata parsed from `\settings\skill\skill_res.txt`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillResourceEntry {
     pub name: String,
     pub skill_type_text: String,
@@ -107,6 +118,59 @@ pub struct SkillResourceEntry {
     pub sub_skill1_desc: String,
     pub sub_skill2_name: String,
     pub sub_skill2_desc: String,
+    pub ani_play_speed: i32,
+    pub ani_burst_on_horse: String,
+    pub ani_end_on_horse: String,
+    pub ani_burst_not_on_horse: String,
+    pub ani_end_not_on_horse: String,
+    #[allow(dead_code)] // TODO(TASK-22-54C)
+    pub launcher_burst_sfx: [SkillSfxSlot; 2],
+    #[allow(dead_code)] // TODO(TASK-22-54C)
+    pub launcher_end_sfx: SkillSfxSlot,
+    #[allow(dead_code)] // TODO(TASK-22-54C)
+    pub target_sfx: SkillSfxSlot,
+    #[allow(dead_code)] // TODO(TASK-22-54C)
+    pub persist_sfx: [SkillSfxSlot; 2],
+    #[allow(dead_code)] // TODO(TASK-22-54C)
+    pub blade: String,
+    #[allow(dead_code)] // TODO(TASK-22-54C)
+    pub blade_ani: String,
+    #[allow(dead_code)] // TODO(TASK-22-54C)
+    pub blade_mtl: String,
+    #[allow(dead_code)] // TODO(TASK-22-54C)
+    pub blur_num: i32,
+    #[allow(dead_code)] // TODO(TASK-22-54C)
+    pub blur_interval: i32,
+}
+
+impl Default for SkillResourceEntry {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            skill_type_text: String::new(),
+            effect_desc: String::new(),
+            desc: String::new(),
+            name_color: String::new(),
+            sub_skill1_name: String::new(),
+            sub_skill1_desc: String::new(),
+            sub_skill2_name: String::new(),
+            sub_skill2_desc: String::new(),
+            ani_play_speed: 100,
+            ani_burst_on_horse: String::new(),
+            ani_end_on_horse: String::new(),
+            ani_burst_not_on_horse: String::new(),
+            ani_end_not_on_horse: String::new(),
+            launcher_burst_sfx: Default::default(),
+            launcher_end_sfx: Default::default(),
+            target_sfx: Default::default(),
+            persist_sfx: Default::default(),
+            blade: String::new(),
+            blade_ani: String::new(),
+            blade_mtl: String::new(),
+            blur_num: 0,
+            blur_interval: 0,
+        }
+    }
 }
 
 /// Active skill table parsed from `\settings\skill\skills.txt`.
@@ -503,13 +567,13 @@ impl SkillTable {
         self.icon_paths.get(&skill_id).map(Vec::as_slice)
     }
 
-    /// Returns the decoded `skill_res.txt` tooltip metadata for `skill_id`.
+    /// Returns the decoded `skill_res.txt` tooltip, animation, SFX, and blade metadata for `skill_id`.
     #[must_use]
     pub fn resource_entry(&self, skill_id: u16) -> Option<&SkillResourceEntry> {
         self.resource_entries.get(&skill_id)
     }
 
-    /// Parses `\settings\skill\skill_res.txt` bytes and populates icon paths and tooltip entries.
+    /// Parses `\settings\skill\skill_res.txt` bytes and populates icon paths and tooltip, animation, SFX, and blade entries.
     pub fn load_skill_res_bytes(&mut self, bytes: &[u8]) {
         let (icons, entries) = parse_skill_res(bytes);
         self.icon_paths = icons;
@@ -654,6 +718,93 @@ pub fn read_script_bytes(vfs: &VirtualFileSystem, raw_path: &[u8]) -> Result<Vec
     result.map_err(CombatError::Vfs)
 }
 
+/// Resolves the legacy caster `.ani` clip name (`KSkillRes::GetAniName` at `0x00463760` + `KNpc::UpdateAction` at `0x004a1aaa..0x004a1f77`).
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn resolve_skill_ani_name(
+    entry: &SkillResourceEntry,
+    mounted: bool,
+    is_end_stage: bool,
+    weapon_variant: usize,
+    is_crit: bool,
+    is_self_target: bool,
+    style: i32,
+    combo_index: usize,
+    variant_seed: usize,
+) -> Option<String> {
+    let raw = match (mounted, is_end_stage) {
+        (true, false) => entry.ani_burst_on_horse.as_str(),
+        (true, true) => entry.ani_end_on_horse.as_str(),
+        (false, false) => entry.ani_burst_not_on_horse.as_str(),
+        (false, true) => entry.ani_end_not_on_horse.as_str(),
+    }
+    .trim();
+    if raw.is_empty() {
+        return None;
+    }
+
+    let expanded = if let Some(verbatim) = raw.strip_prefix('*') {
+        if verbatim.is_empty() {
+            return None;
+        }
+        verbatim.to_owned()
+    } else if let Some(zero_pos) = raw.find('0') {
+        let after_zero = &raw[zero_pos + 1..];
+        let digit_len = after_zero
+            .bytes()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        if digit_len > 0 {
+            let n = after_zero[..digit_len].parse::<usize>().unwrap_or(0);
+            if n > 0 {
+                let chosen = variant_seed % n;
+                format!("{}{chosen}", &raw[..zero_pos + 1])
+            } else {
+                raw.to_owned()
+            }
+        } else {
+            raw.to_owned()
+        }
+    } else {
+        raw.to_owned()
+    };
+
+    let weapon_selected = if expanded.contains('|') {
+        expanded
+            .split('|')
+            .filter(|part| !part.is_empty())
+            .nth(weapon_variant)?
+            .trim()
+    } else {
+        expanded.as_str()
+    };
+    if weapon_selected.is_empty() {
+        return None;
+    }
+
+    let final_clip = if weapon_selected.contains(',') {
+        let (comma_source, token_idx) = if style == 0 {
+            (weapon_selected, usize::from(!is_crit))
+        } else if let Some(stripped) = weapon_selected.strip_prefix(':') {
+            (stripped, combo_index)
+        } else if style == 0x0b {
+            (weapon_selected, usize::from(!is_self_target))
+        } else {
+            (weapon_selected, 0)
+        };
+        comma_source
+            .split(',')
+            .filter(|part| !part.is_empty())
+            .nth(token_idx)?
+            .trim()
+            .to_owned()
+    } else {
+        weapon_selected.to_owned()
+    };
+
+    (!final_clip.is_empty()).then_some(final_clip)
+}
+
 fn decode_res_cell(cells: &[&[u8]], col: Option<usize>) -> String {
     let Some(raw) = col.and_then(|idx| cells.get(idx).copied()) else {
         return String::new();
@@ -663,6 +814,50 @@ fn decode_res_cell(cells: &[&[u8]], col: Option<usize>) -> String {
         return String::new();
     }
     jx2_data::encoding::decode_text(trimmed).trim().to_owned()
+}
+
+fn decode_res_gbk_cell(cells: &[&[u8]], col: Option<usize>) -> String {
+    let Some(raw) = col.and_then(|idx| cells.get(idx).copied()) else {
+        return String::new();
+    };
+    let trimmed = trim_ascii_whitespace(raw);
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    match std::str::from_utf8(trimmed) {
+        Ok(utf8) => utf8.trim().to_owned(),
+        Err(_) => jx2_data::decode_text_with(trimmed, jx2_data::TextEncoding::Gbk)
+            .trim()
+            .to_owned(),
+    }
+}
+
+fn raw_res_bytes(cells: &[&[u8]], col: Option<usize>) -> Vec<u8> {
+    col.and_then(|idx| cells.get(idx).copied())
+        .map(trim_ascii_whitespace)
+        .filter(|raw| !raw.is_empty())
+        .map(|raw| raw.to_vec())
+        .unwrap_or_default()
+}
+
+fn parse_sfx_slot(
+    cells: &[&[u8]],
+    path_col: Option<usize>,
+    pos_col: Option<usize>,
+    wait_col: Option<usize>,
+) -> SkillSfxSlot {
+    let raw_path = raw_res_bytes(cells, path_col);
+    let pos = pos_col.map_or(0, |idx| {
+        u8::try_from(parse_cell_i32(cells, idx, -1).max(0)).unwrap_or(0)
+    });
+    let waittime_ticks = wait_col.map_or(0, |idx| {
+        u16::try_from(parse_cell_i32(cells, idx, 0).unsigned_abs()).unwrap_or(u16::MAX)
+    });
+    SkillSfxSlot {
+        raw_path,
+        pos,
+        waittime_ticks,
+    }
 }
 
 fn parse_skill_res(bytes: &[u8]) -> (HashMap<u16, Vec<u8>>, HashMap<u16, SkillResourceEntry>) {
@@ -678,6 +873,31 @@ fn parse_skill_res(bytes: &[u8]) -> (HashMap<u16, Vec<u8>>, HashMap<u16, SkillRe
     let mut name_col = None;
     let mut type_col = None;
     let mut effect_desc_col = None;
+    let mut ani_play_speed_col = None;
+    let mut ani_burst_on_horse_col = None;
+    let mut ani_end_on_horse_col = None;
+    let mut ani_burst_not_on_horse_col = None;
+    let mut ani_end_not_on_horse_col = None;
+    let mut launcher_burst_sfx1_col = None;
+    let mut launcher_burst_sfx1_pos_col = None;
+    let mut launcher_burst_sfx1_wait_col = None;
+    let mut launcher_burst_sfx2_col = None;
+    let mut launcher_burst_sfx2_pos_col = None;
+    let mut launcher_burst_sfx2_wait_col = None;
+    let mut launcher_end_sfx_col = None;
+    let mut launcher_end_sfx_pos_col = None;
+    let mut launcher_end_sfx_wait_col = None;
+    let mut target_sfx_col = None;
+    let mut target_sfx_pos_col = None;
+    let mut persist_sfx1_col = None;
+    let mut persist_sfx1_pos_col = None;
+    let mut persist_sfx2_col = None;
+    let mut persist_sfx2_pos_col = None;
+    let mut blade_col = None;
+    let mut blade_ani_col = None;
+    let mut blade_mtl_col = None;
+    let mut blur_num_col = None;
+    let mut blur_interval_col = None;
     let mut icon_col = None;
     let mut desc_col = None;
     let mut name_color_col = None;
@@ -692,6 +912,31 @@ fn parse_skill_res(bytes: &[u8]) -> (HashMap<u16, Vec<u8>>, HashMap<u16, SkillRe
             "Name" => name_col = Some(idx),
             "Type" => type_col = Some(idx),
             "EffectDesc" => effect_desc_col = Some(idx),
+            "AniPlaySpeed" => ani_play_speed_col = Some(idx),
+            "AniBurstSkillOnHorse" => ani_burst_on_horse_col = Some(idx),
+            "AniEndSkillOnHorse" => ani_end_on_horse_col = Some(idx),
+            "AniBurstSkillNotOnHorse" => ani_burst_not_on_horse_col = Some(idx),
+            "AniEndSkillNotOnHorse" => ani_end_not_on_horse_col = Some(idx),
+            "LauncherBurstSFX_1" => launcher_burst_sfx1_col = Some(idx),
+            "LauncherBurstSFXPos_1" => launcher_burst_sfx1_pos_col = Some(idx),
+            "LauncherBurstSFXWaittime_1" => launcher_burst_sfx1_wait_col = Some(idx),
+            "LauncherBurstSFX_2" => launcher_burst_sfx2_col = Some(idx),
+            "LauncherBurstSFXPos_2" => launcher_burst_sfx2_pos_col = Some(idx),
+            "LauncherBurstSFXWaittime_2" => launcher_burst_sfx2_wait_col = Some(idx),
+            "LauncherEndSFX" => launcher_end_sfx_col = Some(idx),
+            "LauncherEndSFXPos" => launcher_end_sfx_pos_col = Some(idx),
+            "LauncherEndSFXWaittime" => launcher_end_sfx_wait_col = Some(idx),
+            "TargetSFX" => target_sfx_col = Some(idx),
+            "TargetSFXPos" => target_sfx_pos_col = Some(idx),
+            "PersistSFX_1" => persist_sfx1_col = Some(idx),
+            "PersistSFXPos_1" => persist_sfx1_pos_col = Some(idx),
+            "PersistSFX_2" => persist_sfx2_col = Some(idx),
+            "PersistSFXPos_2" => persist_sfx2_pos_col = Some(idx),
+            "Blade" => blade_col = Some(idx),
+            "BladeAni" => blade_ani_col = Some(idx),
+            "BladeMtl" => blade_mtl_col = Some(idx),
+            "BlurNum" => blur_num_col = Some(idx),
+            "BlurInterval" => blur_interval_col = Some(idx),
             "Icon" => icon_col = Some(idx),
             "Desc" => desc_col = Some(idx),
             "NameColor" => name_color_col = Some(idx),
@@ -744,6 +989,41 @@ fn parse_skill_res(bytes: &[u8]) -> (HashMap<u16, Vec<u8>>, HashMap<u16, SkillRe
             sub_skill1_desc: decode_res_cell(&cells, sub1_desc_col),
             sub_skill2_name: decode_res_cell(&cells, sub2_name_col),
             sub_skill2_desc: decode_res_cell(&cells, sub2_desc_col),
+            ani_play_speed: ani_play_speed_col.map_or(100, |idx| parse_cell_i32(&cells, idx, 100)),
+            ani_burst_on_horse: decode_res_gbk_cell(&cells, ani_burst_on_horse_col),
+            ani_end_on_horse: decode_res_gbk_cell(&cells, ani_end_on_horse_col),
+            ani_burst_not_on_horse: decode_res_gbk_cell(&cells, ani_burst_not_on_horse_col),
+            ani_end_not_on_horse: decode_res_gbk_cell(&cells, ani_end_not_on_horse_col),
+            launcher_burst_sfx: [
+                parse_sfx_slot(
+                    &cells,
+                    launcher_burst_sfx1_col,
+                    launcher_burst_sfx1_pos_col,
+                    launcher_burst_sfx1_wait_col,
+                ),
+                parse_sfx_slot(
+                    &cells,
+                    launcher_burst_sfx2_col,
+                    launcher_burst_sfx2_pos_col,
+                    launcher_burst_sfx2_wait_col,
+                ),
+            ],
+            launcher_end_sfx: parse_sfx_slot(
+                &cells,
+                launcher_end_sfx_col,
+                launcher_end_sfx_pos_col,
+                launcher_end_sfx_wait_col,
+            ),
+            target_sfx: parse_sfx_slot(&cells, target_sfx_col, target_sfx_pos_col, None),
+            persist_sfx: [
+                parse_sfx_slot(&cells, persist_sfx1_col, persist_sfx1_pos_col, None),
+                parse_sfx_slot(&cells, persist_sfx2_col, persist_sfx2_pos_col, None),
+            ],
+            blade: decode_res_gbk_cell(&cells, blade_col),
+            blade_ani: decode_res_gbk_cell(&cells, blade_ani_col),
+            blade_mtl: decode_res_gbk_cell(&cells, blade_mtl_col),
+            blur_num: blur_num_col.map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
+            blur_interval: blur_interval_col.map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
         });
     }
     (icons, entries)

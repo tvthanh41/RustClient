@@ -264,6 +264,7 @@ fn player_entity() -> WorldEntity {
         immobilize_root: false,
         allow_high_speed: false,
         active_cast: None,
+        cast_seq_counter: 0,
         overhead_feedback: Default::default(),
         effective_damage: Default::default(),
         stat_sync: Default::default(),
@@ -387,6 +388,8 @@ fn mounted_player_uses_rider_and_weapon_sockets() {
             mounted: false,
             equipment: &equipment,
             action: LogicalAction::NormalStand,
+            skill_clip: None,
+            speed_percent_override: None,
         },
     )
     .expect("unmounted player paperdoll");
@@ -400,6 +403,8 @@ fn mounted_player_uses_rider_and_weapon_sockets() {
             mounted: true,
             equipment: &equipment,
             action: LogicalAction::NormalStand,
+            skill_clip: None,
+            speed_percent_override: None,
         },
     )
     .expect("mounted player paperdoll");
@@ -576,6 +581,8 @@ fn unmapped_equipment_is_explicit_default() {
                 mounted: false,
                 equipment,
                 action: LogicalAction::NormalStand,
+                skill_clip: None,
+                speed_percent_override: None,
             },
         )
         .expect("declared default player paperdoll")
@@ -657,6 +664,8 @@ fn paperdoll_set_clip_ignores_mount_by_design() {
             mounted: true,
             equipment: &EntityEquipment::default(),
             action: LogicalAction::NormalStand,
+            skill_clip: None,
+            speed_percent_override: None,
         },
     )
     .expect("mounted paperdoll");
@@ -689,6 +698,8 @@ fn player_missing_required_parts_are_errors() {
         mounted,
         equipment: &equipment,
         action: LogicalAction::NormalStand,
+        skill_clip: None,
+        speed_percent_override: None,
     };
 
     // Healthy control: unmodified real assets build for all four verified
@@ -705,6 +716,8 @@ fn player_missing_required_parts_are_errors() {
                     mounted,
                     equipment: &equipment,
                     action: LogicalAction::NormalStand,
+                    skill_clip: None,
+                    speed_percent_override: None,
                 },
             )
             .unwrap_or_else(|e| panic!("healthy build figure {figure} mounted {mounted}: {e}"));
@@ -758,6 +771,8 @@ fn player_missing_required_parts_are_errors() {
             mounted: false,
             equipment: &armed_entity.equipment,
             action: LogicalAction::NormalStand,
+            skill_clip: None,
+            speed_percent_override: None,
         },
     )
     .expect("absent weapon sides must not fail the build");
@@ -780,6 +795,8 @@ fn player_nonfinite_geometry_is_rejected() {
         mounted,
         equipment: &equipment,
         action: LogicalAction::NormalStand,
+        skill_clip: None,
+        speed_percent_override: None,
     };
 
     // Real-resource identity comes from a healthy build, not from constructed paths.
@@ -915,6 +932,8 @@ fn player_invalid_animation_timing_is_rejected() {
         mounted,
         equipment: &equipment,
         action: LogicalAction::NormalStand,
+        skill_clip: None,
+        speed_percent_override: None,
     };
 
     // Healthy control: the untouched real clip has positive, finite timing and
@@ -1118,4 +1137,208 @@ fn player_invalid_animation_timing_is_rejected() {
     // Static weapon parts stay legitimate: they have no animation set.
     build_player_visual(&vfs, &registry, &request(false))
         .expect("static weapons must not require animation timing");
+}
+
+#[test]
+fn real_pak_player_skill_casts_resolve_distinct_clips_and_fallback_safely() {
+    use jx2_combat::SkillTable;
+    use jx2_render::IsometricCamera;
+    use jx2_world::{
+        ActiveCastState, EntityVisualModel, NameColorPalette, NpcCommand, NpcTemplateTable,
+        OverheadDisplayOptions, RegionCoord, WorldRenderBridge, WorldState,
+    };
+    use std::sync::Arc;
+
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    assert!(
+        client_path.exists(),
+        "real client folder missing: {REAL_CLIENT_DIR}"
+    );
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in [
+        "shiina.pak",
+        "update.pak",
+        "update_c.pak",
+        "settings_c.pak",
+        "settings.pak",
+        "image.pak",
+    ] {
+        let pak_path = data_dir.join(pak_name);
+        if pak_path.exists() {
+            let archive = PakArchive::open(&pak_path)
+                .unwrap_or_else(|e| panic!("cannot open {pak_name}: {e}"));
+            vfs.add_package(archive);
+        }
+    }
+    let vfs = Arc::new(vfs);
+
+    let templates = NpcTemplateTable::from_vfs(&vfs).expect("load NpcTemplateTable");
+    let skills = SkillTable::from_vfs(&vfs).expect("load SkillTable");
+    let mut world = WorldState::new(templates).with_skills(skills);
+    let active_center = RegionCoord::new(3, 3);
+    world.recenter_region_window(active_center);
+    let active_mps = (3 * 512 + 128, 3 * 1024 + 128);
+
+    let mut entity = player_entity();
+    entity.figure = 0;
+    entity.sex = 1;
+    let spatial =
+        jx2_world::mps_to_map(jx2_world::WorldMpsCoord::new(active_mps.0, active_mps.1, 0));
+    entity.spatial = spatial;
+    let player_key = world.spawn_entity(entity).expect("spawn player");
+    world
+        .set_entity_subcell_pos(player_key, spatial)
+        .expect("place player in active region");
+    assert!(world.bind_local_player_counterpart(player_key, 10_001));
+
+    let mut bridge = WorldRenderBridge::new(Arc::clone(&vfs)).expect("init WorldRenderBridge");
+    let camera = IsometricCamera::with_focus(active_mps.0, active_mps.1, 1280, 720);
+    let palette = NameColorPalette::from_vfs(&vfs).expect("load NameColorPalette");
+    let options = OverheadDisplayOptions::default();
+
+    let active_body_clip = |bridge: &WorldRenderBridge| -> String {
+        let inst = bridge.get_visual(player_key).unwrap_or_else(|| {
+            panic!(
+                "player visual must stay cached and never blacklisted; failure={:?}",
+                bridge.failure_for(player_key)
+            )
+        });
+        assert!(bridge.failure_for(player_key).is_none());
+        match &inst.model {
+            EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => paperdoll
+                .body
+                .as_ref()
+                .and_then(|b| b.active_clip.clone())
+                .expect("body must have active clip"),
+            other => panic!("expected PlayerPaperdoll, got {other:?}"),
+        }
+    };
+
+    let start_cast = |world: &mut WorldState, skill_id: u16, doing: NpcDoing| {
+        let e = world.get_mut(player_key).expect("player exists");
+        let seq = e.allocate_cast_seq();
+        assert!(e.apply_command(NpcCommand::Attack {
+            target_x: active_mps.0 + 64,
+            target_y: active_mps.1,
+            frames: Some(18),
+        }));
+        e.doing = doing;
+        e.active_cast = Some(ActiveCastState {
+            skill_id,
+            skill_level: 1,
+            target: jx2_protocol::WireAttackTarget::GroundMps {
+                x: active_mps.0 + 64,
+                y: active_mps.1,
+            },
+            release_frame: 6,
+            total_frames: 18,
+            released: doing == NpcDoing::Cast,
+            cooldown_delay_ticks: 0,
+            cast_seq: seq,
+        });
+    };
+
+    // 1. Skill 20 (轻功): Burst `轻功-跃起` -> Cast `轻功-落地`.
+    start_cast(&mut world, 20, NpcDoing::Attack);
+    let _ = bridge.collect_scene(&world, &camera, &palette, &options);
+    let clip_20_burst = active_body_clip(&bridge);
+    assert_eq!(clip_20_burst, "轻功-跃起");
+
+    {
+        let e = world.get_mut(player_key).unwrap();
+        e.doing = NpcDoing::Cast;
+        if let Some(cast) = e.active_cast.as_mut() {
+            cast.released = true;
+        }
+    }
+    let _ = bridge.collect_scene(&world, &camera, &palette, &options);
+    let clip_20_end = active_body_clip(&bridge);
+    assert_eq!(clip_20_end, "轻功-落地");
+
+    // 2. Skill 26 (金钟罩): `金钟罩(刀)` and consecutive cast elapsed_ms reset.
+    start_cast(&mut world, 26, NpcDoing::Attack);
+    bridge.advance_visuals(&world, 120.0);
+    let clip_26 = active_body_clip(&bridge);
+    assert_eq!(clip_26, "金钟罩(刀)");
+    let elapsed_mid = match &bridge.get_visual(player_key).unwrap().model {
+        EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => paperdoll.elapsed_ms,
+        _ => unreachable!(),
+    };
+    assert!(elapsed_mid > 0.0, "elapsed_ms must advance mid-cast");
+
+    start_cast(&mut world, 26, NpcDoing::Attack);
+    let _ = bridge.collect_scene(&world, &camera, &palette, &options);
+    let elapsed_recast = match &bridge.get_visual(player_key).unwrap().model {
+        EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => paperdoll.elapsed_ms,
+        _ => unreachable!(),
+    };
+    assert_eq!(
+        elapsed_recast, 0.0,
+        "consecutive cast of same skill must reset elapsed_ms to 0.0"
+    );
+
+    // 3. Skill 44 (如来神掌): Burst `如来神掌_动作组合1起跳` -> Cast `如来神掌_动作组合1发掌`.
+    start_cast(&mut world, 44, NpcDoing::Attack);
+    let _ = bridge.collect_scene(&world, &camera, &palette, &options);
+    let clip_44_burst = active_body_clip(&bridge);
+    assert_eq!(clip_44_burst, "如来神掌_动作组合1起跳");
+
+    {
+        let e = world.get_mut(player_key).unwrap();
+        e.doing = NpcDoing::Cast;
+        if let Some(cast) = e.active_cast.as_mut() {
+            cast.released = true;
+        }
+    }
+    let _ = bridge.collect_scene(&world, &camera, &palette, &options);
+    let clip_44_end = active_body_clip(&bridge);
+    assert_eq!(clip_44_end, "如来神掌_动作组合1发掌");
+
+    // 4. Skill 1 (空手): resolves `空手攻击00`/`01`/`02`, distinct from skills 20/26/44.
+    start_cast(&mut world, 1, NpcDoing::Attack);
+    let _ = bridge.collect_scene(&world, &camera, &palette, &options);
+    let clip_1 = active_body_clip(&bridge);
+    assert!(
+        clip_1.starts_with("空手攻击0"),
+        "skill 1 normal attack must resolve 空手攻击0N, got '{clip_1}'"
+    );
+    assert_ne!(clip_1, clip_20_burst);
+    assert_ne!(clip_1, clip_26);
+    assert_ne!(clip_1, clip_44_burst);
+
+    // 5. Missing skill clip / alternate body types never delete or blacklist the caster.
+    let registry = real_registry(&vfs);
+    for (figure, sex) in [(0u8, 1u8), (1, 1), (2, 2), (3, 2)] {
+        {
+            let e = world.get_mut(player_key).unwrap();
+            e.figure = figure;
+            e.sex = sex;
+        }
+        start_cast(&mut world, 26, NpcDoing::Attack);
+        let _ = bridge.collect_scene(&world, &camera, &palette, &options);
+        assert!(
+            bridge.get_visual(player_key).is_some(),
+            "figure {figure} casting skill 26 must remain visible (with fallback if needed)"
+        );
+        assert!(bridge.failure_for(player_key).is_none());
+
+        let eq = world.get(player_key).unwrap().equipment.clone();
+        let built_missing = build_player_visual(
+            &vfs,
+            &registry,
+            &PlayerVisualRequest {
+                figure,
+                sex,
+                mounted: false,
+                equipment: &eq,
+                action: LogicalAction::Attack1,
+                skill_clip: Some("不存在的技能动作999".to_string()),
+                speed_percent_override: Some(150),
+            },
+        )
+        .expect("missing skill clip must fall back without error");
+        assert!(built_missing.paperdoll.body.is_some());
+        assert_eq!(built_missing.paperdoll.speed_percent, 150.0);
+    }
 }

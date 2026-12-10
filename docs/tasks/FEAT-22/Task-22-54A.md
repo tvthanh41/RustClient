@@ -1,6 +1,6 @@
 # TASK-22-54A: Parse `skill_res.txt` animation/SFX/blade columns and wire caster skill `.ani` clip playback
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, skill animation placeholder remediation)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3h — stop and re-plan before exceeding 4.5h
@@ -42,11 +42,11 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-render/src/fx.rs` and `crates/jx2-screens/src/world_renderer.rs` (owned by `TASK-22-54B` / `TASK-22-54C`).
 
 ## Done when
-- [ ] `SkillResourceEntry` parses all animation, SFX, and blade columns from `skill_res.txt`.
-- [ ] Casting a skill resolves and plays the skill's `AniBurst*`/`AniEnd*` `.ani` clip and `AniPlaySpeed`, resetting on consecutive casts and safely falling back if absent.
-- [ ] Scoped tests pass: `cargo test -p jx2-combat --lib --test skill_res_visual_tests --test skill_tooltip_tests`, `cargo test -p jx2-render --lib --test npcres_tests`, and `cargo test -p jx2-world --lib --test world_player_visual_tests --test combat_cast_fsm_tests --test render_bridge_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-combat -p jx2-render -p jx2-world --lib --test skill_res_visual_tests --test npcres_tests --test world_player_visual_tests --test render_bridge_tests -- -D warnings` and `cargo fmt -p jx2-combat -p jx2-render -p jx2-world -- --check`.
-- [ ] No unread field/state added (all SFX slots consumed in `TASK-22-54C`, or marked `TODO(TASK-22-54C)` if temporary).
+- [x] `SkillResourceEntry` parses all animation, SFX, and blade columns from `skill_res.txt`.
+- [x] Casting a skill resolves and plays the skill's `AniBurst*`/`AniEnd*` `.ani` clip and `AniPlaySpeed`, resetting on consecutive casts and safely falling back if absent.
+- [x] Scoped tests pass: `cargo test -p jx2-combat --lib --test skill_res_visual_tests --test skill_tooltip_tests`, `cargo test -p jx2-render --lib --test npcres_tests`, and `cargo test -p jx2-world --lib --test world_player_visual_tests --test combat_cast_fsm_tests --test render_bridge_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-combat -p jx2-render -p jx2-world --lib --test skill_res_visual_tests --test npcres_tests --test world_player_visual_tests --test render_bridge_tests -- -D warnings` and `cargo fmt -p jx2-combat -p jx2-render -p jx2-world -- --check`.
+- [x] No unread field/state added (all SFX slots consumed in `TASK-22-54C`, or marked `TODO(TASK-22-54C)` if temporary).
 
 ## Log (one line per work session, maximum 5)
-- (pending execution)
+- 2026-12-10: Extended `SkillResourceEntry`/`parse_skill_res`, added `resolve_skill_ani_name` + `resolve_player_paperdoll_with_clip_override`, wired `cast_seq` & active skill `.ani` playback into `PlayerVisualRequest`/`render_bridge.rs`; scoped tests/clippy/fmt clean and Neon review approved.

@@ -222,6 +222,7 @@ pub struct ActiveCastState {
     pub total_frames: u32,
     pub released: bool,
     pub cooldown_delay_ticks: i32,
+    pub cast_seq: u32,
 }
 
 /// Generation-safe link to an owning or linked world entity.
@@ -499,6 +500,8 @@ pub struct WorldEntity {
     pub allow_high_speed: bool,
     /// Active skill cast state driving `Attack` -> `Cast` -> `Stand` transitions.
     pub active_cast: Option<ActiveCastState>,
+    /// Monotonic per-entity counter incremented on each cast start.
+    pub cast_seq_counter: u32,
     /// Circular 20-slot overhead numeric feedback queue (`0x35..0x37`, legacy anchor `0x004f7cb0`).
     pub overhead_feedback: jx2_combat::OverheadFeedbackQueue,
     /// Server-effective outer/inner damage bounds mirrored from `S2C 0x34` tags `0x24..=0x2b`.
@@ -530,6 +533,12 @@ impl WorldEntity {
     pub const ENTITY_FLAG_RUN_MODE: u32 = 0x100;
     /// Server `KNpc` flag `0x2` = `bRideHorse` (`S2C 0x34` tag `0x1e`, `S2C 0x23 +0x3d` bit `0x0008`, `S2C 0x27` cmd `5 | 6`).
     pub const ENTITY_FLAG_RIDE_HORSE: u32 = 0x2;
+
+    /// Allocates the next monotonic non-zero cast sequence number for this entity.
+    pub fn allocate_cast_seq(&mut self) -> u32 {
+        self.cast_seq_counter = self.cast_seq_counter.wrapping_add(1).max(1);
+        self.cast_seq_counter
+    }
 
     /// Legacy `0x0050ab70` (`S2C 0x34` tag `0x1e`) keeps `KNpc+0x2f0` (`Flag 0x2`) and visual mount state unified; see docs/evidence/mount-sync-skillbar-and-cast-gates.md §1.
     pub fn set_riding(&mut self, riding: bool) {

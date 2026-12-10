@@ -82,6 +82,7 @@ fn create_cast_world() -> (WorldState, EntityKey) {
         immobilize_root: false,
         allow_high_speed: false,
         active_cast: None,
+        cast_seq_counter: 0,
         overhead_feedback: Default::default(),
         effective_damage: Default::default(),
         stat_sync: Default::default(),
@@ -112,6 +113,7 @@ fn active_cast_transitions_attack_to_cast_at_release_and_stand_on_completion() {
         total_frames: 6,
         released: false,
         cooldown_delay_ticks: 10,
+        cast_seq: 1,
     };
 
     let entity = world.get_mut(key).expect("caster exists");
@@ -197,6 +199,7 @@ fn active_cast_release_at_final_frame_releases_and_completes_to_stand() {
         total_frames: 3,
         released: false,
         cooldown_delay_ticks: 5,
+        cast_seq: 1,
     });
 
     world.step_single_tick(1);
@@ -233,6 +236,7 @@ fn hurt_interrupts_active_cast_and_suppresses_release_event() {
         total_frames: 6,
         released: false,
         cooldown_delay_ticks: 10,
+        cast_seq: 1,
     });
 
     world.step_single_tick(1);
@@ -277,6 +281,7 @@ fn sync_world_clears_pending_cast_release_events_across_map_transition() {
         total_frames: 6,
         released: false,
         cooldown_delay_ticks: 10,
+        cast_seq: 1,
     });
 
     world.step_single_tick(1);
@@ -306,6 +311,7 @@ fn npc_normal_sync_update_clears_active_cast_and_suppresses_spurious_release() {
         total_frames: 6,
         released: false,
         cooldown_delay_ticks: 10,
+        cast_seq: 1,
     });
 
     world.step_single_tick(1);
@@ -367,6 +373,7 @@ fn detached_death_sync_resets_to_on_stand_and_clears_active_cast() {
             total_frames: 6,
             released: false,
             cooldown_delay_ticks: 10,
+            cast_seq: 1,
         });
         entity.region_slot = None;
     }
@@ -401,6 +408,7 @@ fn detached_death_sync_resets_to_on_stand_and_clears_active_cast() {
             total_frames: 6,
             released: false,
             cooldown_delay_ticks: 5,
+            cast_seq: 1,
         });
         remote.region_slot = None;
     }
@@ -444,6 +452,7 @@ fn reset_entity_to_stand_clears_active_cast() {
         total_frames: 3,
         released: false,
         cooldown_delay_ticks: 5,
+        cast_seq: 1,
     });
 
     world.step_single_tick(1);
@@ -516,6 +525,7 @@ fn inbound_s2c_attack_populates_active_cast_and_scales_action_rate() {
             total_frames: 24,
             released: false,
             cooldown_delay_ticks: 0,
+            cast_seq: 1,
         })
     );
 
