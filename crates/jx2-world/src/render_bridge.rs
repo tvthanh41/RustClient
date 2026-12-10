@@ -301,6 +301,9 @@ impl WorldRenderBridge {
 
             if let Some(instance) = self.visuals.get_mut(&key) {
                 if instance.request_key == request_key {
+                    if entity.doing.starts_at_action_end() {
+                        snap_visual_to_end(&mut instance.model);
+                    }
                     if let EntityVisualModel::PlayerPaperdoll { equipment_note, .. } =
                         &mut instance.model
                     {
@@ -318,7 +321,7 @@ impl WorldRenderBridge {
                     },
                     EntityVisualModel::NormalNpc {
                         model,
-                        weapons: _,
+                        weapons,
                         mount,
                         mesh_path,
                         mtl_path,
@@ -358,9 +361,15 @@ impl WorldRenderBridge {
                             if same_files && clip_valid {
                                 let mut candidate = model.clone();
                                 candidate.speed_percent = resolved.speed_percent as f32;
-                                set_model_clip_if_changed(
+                                let looping = action.is_looping();
+                                let snap_to_end = entity.doing.starts_at_action_end();
+                                let clip_name =
+                                    effective_clip.as_deref().unwrap_or(&resolved.clip_name);
+                                apply_npc_part_action_state(
                                     &mut candidate,
-                                    effective_clip.as_deref().unwrap_or(&resolved.clip_name),
+                                    Some(clip_name),
+                                    looping,
+                                    snap_to_end,
                                 );
                                 let pose = candidate.evaluate_pose();
                                 let pose_valid = pose.bone_palette.len()
@@ -372,7 +381,7 @@ impl WorldRenderBridge {
                                         (mount.as_mut(), &resolved.mount)
                                     {
                                         mount_model.speed_percent = resolved.speed_percent as f32;
-                                        if let Some(mount_clip) = mount_model
+                                        let mount_clip = mount_model
                                             .anim_set
                                             .as_ref()
                                             .and_then(|anim| {
@@ -382,9 +391,28 @@ impl WorldRenderBridge {
                                                     true,
                                                 )
                                             })
-                                            .map(str::to_string)
-                                        {
-                                            set_model_clip_if_changed(mount_model, &mount_clip);
+                                            .map(str::to_string);
+                                        apply_npc_part_action_state(
+                                            mount_model,
+                                            mount_clip.as_deref(),
+                                            looping,
+                                            snap_to_end,
+                                        );
+                                    }
+                                    for weapon in weapons.iter_mut() {
+                                        if let Some(anim) = weapon.model.anim_set.as_ref() {
+                                            let weapon_clip = resolve_available_clip(
+                                                anim,
+                                                &resolved.clip_name,
+                                                mounted,
+                                            )
+                                            .map(str::to_string);
+                                            apply_npc_part_action_state(
+                                                &mut weapon.model,
+                                                weapon_clip.as_deref(),
+                                                looping,
+                                                snap_to_end,
+                                            );
                                         }
                                     }
                                     instance.scale_pct =
@@ -467,7 +495,10 @@ impl WorldRenderBridge {
             };
 
             match load_result {
-                Ok((instance, textures)) => {
+                Ok((mut instance, textures)) => {
+                    if entity.doing.starts_at_action_end() {
+                        snap_visual_to_end(&mut instance.model);
+                    }
                     for (hash, source) in textures {
                         self.resolved_texture_paths.entry(hash).or_insert(source);
                     }
@@ -858,5 +889,48 @@ fn sanitize_scale_pct(scale: f32, default_pct: f32) -> f32 {
         scale
     } else {
         default_pct
+    }
+}
+
+fn apply_npc_part_action_state(
+    model: &mut Model3D,
+    clip_name: Option<&str>,
+    looping: bool,
+    snap_to_end: bool,
+) {
+    model.set_looping(looping);
+    if let Some(clip) = clip_name {
+        if !looping {
+            model.set_clip(clip);
+        } else {
+            set_model_clip_if_changed(model, clip);
+        }
+    }
+    if snap_to_end {
+        model.snap_to_end();
+    }
+}
+
+fn snap_visual_to_end(model: &mut EntityVisualModel) {
+    match model {
+        EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => {
+            paperdoll.snap_to_end();
+        }
+        EntityVisualModel::NormalNpc {
+            model,
+            weapons,
+            mount,
+            ..
+        } => {
+            model.snap_to_end();
+            for weapon in weapons {
+                if weapon.model.anim_set.is_some() {
+                    weapon.model.snap_to_end();
+                }
+            }
+            if let Some(mount_model) = mount {
+                mount_model.snap_to_end();
+            }
+        }
     }
 }

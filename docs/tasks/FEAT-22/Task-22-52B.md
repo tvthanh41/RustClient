@@ -1,6 +1,6 @@
 # TASK-22-52B: Wire non-looping action playback and `Corpse` start-at-end snap across NormalNpc and Player visuals
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, monster/player death animation looping remediation)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -50,12 +50,12 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-combat/**` or `crates/jx2-screens/**`.
 
 ## Done when
-- [ ] Monster and player `Death` animations play once and remain at the final frame (`is_finished == true`).
-- [ ] `NpcDoing::Corpse` snaps to the final frame on both cold spawn and `Death -> Corpse` transition.
-- [ ] Fallback one-shot -> `Stand` transitions resume looping without freezing; animated `NormalNpc` weapons follow `set_looping`.
-- [ ] Scoped tests pass: `cargo test -p jx2-world --lib --test npc_animation_loop_tests --test render_bridge_cache_tests --test render_bridge_tests --test world_visual_animation_tests --test world_visual_assembly_tests --test world_visual_resource_tests --test world_player_visual_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test npc_animation_loop_tests --test render_bridge_cache_tests --test render_bridge_tests -- -D warnings` and `cargo fmt -p jx2-world -- --check`.
-- [ ] Sweep: `Model3D::new(` in `crates/jx2-world/src/` has no un-configured `is_looping` site.
+- [x] Monster and player `Death` animations play once and remain at the final frame (`is_finished == true`).
+- [x] `NpcDoing::Corpse` snaps to the final frame on both cold spawn and `Death -> Corpse` transition.
+- [x] Fallback one-shot -> `Stand` transitions resume looping without freezing; animated `NormalNpc` weapons follow `set_looping`.
+- [x] Scoped tests pass: `cargo test -p jx2-world --lib --test npc_animation_loop_tests --test render_bridge_cache_tests --test render_bridge_tests --test world_visual_animation_tests --test world_visual_assembly_tests --test world_visual_resource_tests --test world_player_visual_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test npc_animation_loop_tests --test render_bridge_cache_tests --test render_bridge_tests -- -D warnings` and `cargo fmt -p jx2-world -- --check`.
+- [x] Sweep: `Model3D::new(` in `crates/jx2-world/src/` has no un-configured `is_looping` site.
 
 ## Log (one line per work session, maximum 5)
-- (pending execution)
+- 2026-12-10: Wired `is_looping()` and `starts_at_action_end()` across `fsm.rs`, `visual_resources.rs`, `player_visual.rs`, and `render_bridge.rs`; scoped `jx2-world` tests/clippy/fmt clean and Neon review approved.

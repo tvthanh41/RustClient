@@ -150,6 +150,13 @@ impl NpcDoing {
         }
     }
 
+    /// Returns `true` when this state enters at the end of its clip (`start_progress = 1.0`).
+    /// See `docs/evidence/npc-animation-loop-and-playback.md` (`m_Doing == 6` `0x004a153d..0x004a155c`).
+    #[must_use]
+    pub const fn starts_at_action_end(self) -> bool {
+        matches!(self, Self::Corpse)
+    }
+
     /// Returns `true` when this state blocks voluntary client `MoveTo` commands
     /// (`KNpc::SendClientCommand`, `VA 0x0049d1db` & `0x0049d35b`).
     ///

@@ -402,6 +402,7 @@ pub fn build_player_visual(
     }
 
     // Establishes rider/hand socket transforms without advancing playback.
+    paperdoll.set_looping(request.action.is_looping());
     paperdoll.update(0.0);
     validate_composed_pose(&paperdoll, body_name)?;
 

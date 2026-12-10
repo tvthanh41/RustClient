@@ -476,8 +476,15 @@ impl NpcVisualCache {
         let mesh = self.mesh(vfs, display_type, &resolved.mesh_path)?;
         let material = self.material(vfs, display_type, &resolved.mtl_path)?;
         let anim_set = self.animation(vfs, display_type, &resolved.ani_path)?;
-        let result =
-            assemble_validated_model(vfs, display_type, &resolved, mesh, material, anim_set);
+        let result = assemble_validated_model(
+            vfs,
+            display_type,
+            action,
+            &resolved,
+            mesh,
+            material,
+            anim_set,
+        );
         if let Err(e) = &result {
             let evict_mesh = matches!(
                 e,
@@ -495,7 +502,7 @@ impl NpcVisualCache {
             }
         }
         let mut validated = result?;
-        attach_optional_parts(vfs, display_type, &mut validated, self);
+        attach_optional_parts(vfs, display_type, action, &mut validated, self);
         Ok(validated)
     }
 
@@ -674,6 +681,7 @@ fn validate_geometry_finite(display_type: &str, mesh: &MeshFile) -> Result<(), W
 fn assemble_validated_model(
     vfs: &VirtualFileSystem,
     display_type: &str,
+    action: LogicalAction,
     resolved: &NormalNpcResolvedRes,
     mesh: Arc<MeshFile>,
     material: Arc<MaterialFile>,
@@ -700,6 +708,7 @@ fn assemble_validated_model(
         .with_subset_texture_hashes(subset_texture_hashes);
     model.speed_percent = resolved.speed_percent as f32;
     model.set_clip(&effective_clip);
+    model.set_looping(action.is_looping());
     let clip = model.get_active_clip().ok_or_else(|| {
         WorldError::NpcVisual(NpcVisualError::UnknownClip {
             display_type: display_type.to_string(),
@@ -870,6 +879,7 @@ fn is_valid_optional_mesh(part: &str, path: &str, mesh: &MeshFile) -> bool {
 fn attach_optional_parts(
     vfs: &VirtualFileSystem,
     display_type: &str,
+    action: LogicalAction,
     validated: &mut ValidatedNpcModel,
     loader: &mut impl NpcAssetLoader,
 ) {
@@ -913,6 +923,7 @@ fn attach_optional_parts(
         if let Some(clip) = clip_name {
             weapon_model.set_clip(&clip);
         }
+        weapon_model.set_looping(action.is_looping());
         validated.weapons.push(NormalNpcWeaponModel {
             socket_name: weapon_ref.socket_name.clone(),
             model: weapon_model,
@@ -966,6 +977,7 @@ fn attach_optional_parts(
         if let Some(clip) = clip_name {
             mount_model.set_clip(&clip);
         }
+        mount_model.set_looping(action.is_looping());
         validated.mount = Some(mount_model);
     }
 }
@@ -1055,10 +1067,17 @@ pub fn load_normal_npc_model(
     let material = read_material_direct(vfs, display_type, &resolved.mtl_path)?;
     let anim_set = read_anim_direct(vfs, display_type, &resolved.ani_path)?;
 
-    let mut validated =
-        assemble_validated_model(vfs, display_type, &resolved, mesh, material, anim_set)?;
+    let mut validated = assemble_validated_model(
+        vfs,
+        display_type,
+        action,
+        &resolved,
+        mesh,
+        material,
+        anim_set,
+    )?;
     let mut loader = DirectVfsLoader;
-    attach_optional_parts(vfs, display_type, &mut validated, &mut loader);
+    attach_optional_parts(vfs, display_type, action, &mut validated, &mut loader);
     Ok(validated)
 }
 
