@@ -95,6 +95,20 @@ impl Default for SkillCombatRow {
     }
 }
 
+/// Decoded UTF-8 tooltip metadata parsed from `\settings\skill\skill_res.txt`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SkillResourceEntry {
+    pub name: String,
+    pub skill_type_text: String,
+    pub effect_desc: String,
+    pub desc: String,
+    pub name_color: String,
+    pub sub_skill1_name: String,
+    pub sub_skill1_desc: String,
+    pub sub_skill2_name: String,
+    pub sub_skill2_desc: String,
+}
+
 /// Active skill table parsed from `\settings\skill\skills.txt`.
 #[derive(Debug, Clone, Default)]
 pub struct SkillTable {
@@ -103,6 +117,7 @@ pub struct SkillTable {
     display_names: HashMap<u16, String>,
     learning_details: HashMap<u16, String>,
     icon_paths: HashMap<u16, Vec<u8>>,
+    resource_entries: HashMap<u16, SkillResourceEntry>,
     branch_skills: HashMap<u32, Vec<u16>>,
     common_movement_skill: Option<u16>,
     default_normal_skills: [Option<u16>; 16],
@@ -220,6 +235,7 @@ impl SkillTable {
             display_names: HashMap::new(),
             learning_details: HashMap::new(),
             icon_paths: HashMap::new(),
+            resource_entries: HashMap::new(),
             branch_skills: HashMap::new(),
             common_movement_skill: None,
             default_normal_skills: [None; 16],
@@ -239,7 +255,7 @@ impl SkillTable {
         }
         match super::load_tab_bytes_with_fallback(vfs, SKILL_RES_WIN, SKILL_RES_UNIX) {
             Ok(res_bytes) => {
-                table.icon_paths = parse_skill_res_icons(&res_bytes);
+                table.load_skill_res_bytes(&res_bytes);
             }
             Err(CombatError::Data(jx2_data::DataError::FileNotFound(_))) => {}
             Err(err) => return Err(err),
@@ -441,6 +457,7 @@ impl SkillTable {
             display_names,
             learning_details: HashMap::new(),
             icon_paths: HashMap::new(),
+            resource_entries: HashMap::new(),
             branch_skills: HashMap::new(),
             common_movement_skill: None,
             default_normal_skills,
@@ -484,6 +501,19 @@ impl SkillTable {
     #[must_use]
     pub fn icon_path_bytes(&self, skill_id: u16) -> Option<&[u8]> {
         self.icon_paths.get(&skill_id).map(Vec::as_slice)
+    }
+
+    /// Returns the decoded `skill_res.txt` tooltip metadata for `skill_id`.
+    #[must_use]
+    pub fn resource_entry(&self, skill_id: u16) -> Option<&SkillResourceEntry> {
+        self.resource_entries.get(&skill_id)
+    }
+
+    /// Parses `\settings\skill\skill_res.txt` bytes and populates icon paths and tooltip entries.
+    pub fn load_skill_res_bytes(&mut self, bytes: &[u8]) {
+        let (icons, entries) = parse_skill_res(bytes);
+        self.icon_paths = icons;
+        self.resource_entries = entries;
     }
 
     /// Returns the F5 layout hash for `route`, defaulting to the no-route layout (`0xdb793830`).
@@ -624,30 +654,58 @@ pub fn read_script_bytes(vfs: &VirtualFileSystem, raw_path: &[u8]) -> Result<Vec
     result.map_err(CombatError::Vfs)
 }
 
-fn parse_skill_res_icons(bytes: &[u8]) -> HashMap<u16, Vec<u8>> {
+fn decode_res_cell(cells: &[&[u8]], col: Option<usize>) -> String {
+    let Some(raw) = col.and_then(|idx| cells.get(idx).copied()) else {
+        return String::new();
+    };
+    let trimmed = trim_ascii_whitespace(raw);
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    jx2_data::encoding::decode_text(trimmed).trim().to_owned()
+}
+
+fn parse_skill_res(bytes: &[u8]) -> (HashMap<u16, Vec<u8>>, HashMap<u16, SkillResourceEntry>) {
     let mut lines = bytes.split(|&b| b == b'\n');
     let Some(header_line) = lines.find_map(|raw| {
         let trimmed = trim_cr(raw);
         (!trimmed.is_empty()).then_some(trimmed)
     }) else {
-        return HashMap::new();
+        return (HashMap::new(), HashMap::new());
     };
 
     let mut id_col = None;
+    let mut name_col = None;
+    let mut type_col = None;
+    let mut effect_desc_col = None;
     let mut icon_col = None;
+    let mut desc_col = None;
+    let mut name_color_col = None;
+    let mut sub1_name_col = None;
+    let mut sub1_desc_col = None;
+    let mut sub2_name_col = None;
+    let mut sub2_desc_col = None;
+
     for (idx, cell) in header_line.split(|&b| b == b'\t').enumerate() {
         match String::from_utf8_lossy(cell).trim() {
             "ID" => id_col = Some(idx),
+            "Name" => name_col = Some(idx),
+            "Type" => type_col = Some(idx),
+            "EffectDesc" => effect_desc_col = Some(idx),
             "Icon" => icon_col = Some(idx),
+            "Desc" => desc_col = Some(idx),
+            "NameColor" => name_color_col = Some(idx),
+            "SubSkill1Name" => sub1_name_col = Some(idx),
+            "SubSkill1Desc" => sub1_desc_col = Some(idx),
+            "SubSkill2Name" => sub2_name_col = Some(idx),
+            "SubSkill2Desc" => sub2_desc_col = Some(idx),
             _ => {}
         }
     }
     let id_col = id_col.unwrap_or(0);
-    let Some(icon_col) = icon_col else {
-        return HashMap::new();
-    };
 
     let mut icons = HashMap::new();
+    let mut entries = HashMap::new();
     for raw in lines {
         let line = trim_cr(raw);
         if line.is_empty() {
@@ -658,23 +716,37 @@ fn parse_skill_res_icons(bytes: &[u8]) -> HashMap<u16, Vec<u8>> {
         if id <= 0 || id >= 0x10000 {
             continue;
         }
-        let Some(raw_icon) = cells.get(icon_col).copied().map(trim_ascii_whitespace) else {
-            continue;
-        };
-        if raw_icon.is_empty() {
-            continue;
+        let id_u16 = id as u16;
+
+        if let Some(raw_icon) = icon_col
+            .and_then(|idx| cells.get(idx).copied())
+            .map(trim_ascii_whitespace)
+            .filter(|raw| !raw.is_empty())
+        {
+            let full_path = if raw_icon.starts_with(b"\\") || raw_icon.starts_with(b"/") {
+                raw_icon.to_vec()
+            } else {
+                let mut buf = Vec::with_capacity(SKILL_ICON_PREFIX_GBK.len() + raw_icon.len());
+                buf.extend_from_slice(SKILL_ICON_PREFIX_GBK);
+                buf.extend_from_slice(raw_icon);
+                buf
+            };
+            icons.entry(id_u16).or_insert(full_path);
         }
-        let full_path = if raw_icon.starts_with(b"\\") || raw_icon.starts_with(b"/") {
-            raw_icon.to_vec()
-        } else {
-            let mut buf = Vec::with_capacity(SKILL_ICON_PREFIX_GBK.len() + raw_icon.len());
-            buf.extend_from_slice(SKILL_ICON_PREFIX_GBK);
-            buf.extend_from_slice(raw_icon);
-            buf
-        };
-        icons.entry(id as u16).or_insert(full_path);
+
+        entries.entry(id_u16).or_insert_with(|| SkillResourceEntry {
+            name: decode_res_cell(&cells, name_col),
+            skill_type_text: decode_res_cell(&cells, type_col),
+            effect_desc: decode_res_cell(&cells, effect_desc_col),
+            desc: decode_res_cell(&cells, desc_col),
+            name_color: decode_res_cell(&cells, name_color_col),
+            sub_skill1_name: decode_res_cell(&cells, sub1_name_col),
+            sub_skill1_desc: decode_res_cell(&cells, sub1_desc_col),
+            sub_skill2_name: decode_res_cell(&cells, sub2_name_col),
+            sub_skill2_desc: decode_res_cell(&cells, sub2_desc_col),
+        });
     }
-    icons
+    (icons, entries)
 }
 
 fn parse_learning_details(bytes: &[u8]) -> HashMap<u16, String> {

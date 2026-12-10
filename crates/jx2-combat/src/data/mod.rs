@@ -2,15 +2,18 @@ pub mod missile_def;
 pub mod skill_def;
 pub mod skill_level;
 pub mod skill_state_title;
+pub mod skill_tooltip;
 
 pub use missile_def::{MissileDef, MissileResDef, MissileTable};
 pub use skill_def::{
-    SkillCombatRow, SkillDef, SkillTable, COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
+    SkillCombatRow, SkillDef, SkillResourceEntry, SkillTable, COMMON_MOVEMENT_SKILL_HASH,
+    SKILL_BRANCH_HASHES,
 };
 pub use skill_level::{
     eval_link, resolve_level_from_script, CurveKind, CurvePoint, MagicFactorEntry, SkillLevelData,
 };
 pub use skill_state_title::SkillStateTitleTable;
+pub use skill_tooltip::format_skill_tooltip;
 
 pub(crate) fn load_tab_bytes_with_fallback(
     vfs: &jx2_vfs::VirtualFileSystem,
