@@ -156,3 +156,29 @@ Source functions: `KLogin::ProcessRoleList` (`0x00629970..0x00629a5f`, header `0
 - **Confidence:** `observed` (`crates/jx2-render/src/model.rs`)
 
 1. Addendum (2026-12-08) §4 names `Model3D::evaluate_skeletal_pose`. The real method is `Model3D::evaluate_pose(&self) -> SkeletalPose` (`model.rs`, `~line 196`). No symbol named `evaluate_skeletal_pose` exists in `crates/`.
+
+---
+
+## Addendum 3 (2026-12-09) — Legacy Orthographic 3D Preview Projection & Bottom-Anchored `ModelPos.Top` (`represent3.dll` `0x100278b1`)
+
+- **Binaries / Artifacts:** `z_unpacked.exe` (`19,681,280` B, SHA-256 `83ba1862…`), `D:\Games\Volam\Client-2021-Offline-Original\represent3.dll` (`1,379,840` B), `D:\Games\Volam\Client-2021-Offline-Original\data\{shiina,update_c,ui,image}.pak`
+- **Confidence:** `observed` (`objdump -d -M intel` on `z_unpacked.exe` & `represent3.dll`, real PAK `.ini`/`.mesh` inspection)
+- **Reproduce:** `objdump -d -M intel --start-address=0x0065d280 --stop-address=0x0065d37e z_unpacked.exe`; `--start-address=0x0065e885 --stop-address=0x0065ed20 z_unpacked.exe`; `--start-address=0x100278b1 --stop-address=0x10027f8c represent3.dll`
+- **Used by:** [TASK-22-42A](../tasks/FEAT-22/Task-22-42A.md), [TASK-22-42B](../tasks/FEAT-22/Task-22-42B.md)
+
+1. **Legacy INI parameters (`shiina.pak` / `update_c.pak`):**
+   - `\ui\common\role_resource.ini` (`0x9080eb56`): `[Camera]` `Position=0,200,-400`, `LookAt=0,130,0`; `[RoleDetail]` `Height=300, Scale=1.9, ShadowHeight=225`.
+   - `KUiSelPlayer` (`0xfb1b47c4`): `[ModelPos]` `(Left=365, Top=240, EffTop=360, Scale=1.8)`, `_01` (`1024×768`: `500, 270, 500, 2.5`), `_02` (`1280×800`: `650, 270, 540, 2.5`), `_03` (`1920×1080`: `1000, 350, 730, 3`).
+   - `KUiNewPlayer` (`0xa88348cf`): `[ModelPos]` `(365, 240, 360, 1.8)`, `_01` (`480, 270, 500, 2.5`), `_02` (`650, 270, 500, 2.5`), `_03` (`1000, 300, 800, 3.5`).
+2. **Measured `.mesh` vertex bounds in `image.pak` (origin at feet `Y = 0`):**
+   - `标准男.mesh`: `X=[-37.5, 41.6], Y=[0.1, 177.0]`; `魁梧男.mesh`: `X=[-39.7, 31.4], Y=[-0.3, 192.5]`; `性感女.mesh`: `Y=[0.4, 172.7]`; `娇小女.mesh`: `Y=[-0.1, 156.2]`.
+   - 3-part bodies: `m2_*_mod001` (`ManNormal`) `X=[-62.9, 62.9], Y=[0.0, 184.6]`; `m1_*_mod001` (`ManStrong`) `X=[-70.2, 70.2], Y=[-0.1, 200.6]`.
+3. **Exact `represent3.dll` `DrawPrimitives` `case 0x0c` (`0x100278b1..0x10027f8c`) projection & anchor math:**
+   - View (`0x10027929..0x100279e0`): `D3DXMatrixLookAtLH` (`cos(pitch) = 400 / hypot(400, 70) = 0.98504`).
+   - Projection (`0x10027a6a..0x10027b29`, `flags & 4 == 0`): **`D3DXMatrixOrthoLH(&matProj, viewport.Width, viewport.Height, 0.1f, 10000.0f)`** (`1` world unit = `1` pixel; `ModelPos.Scale` = pixels per mesh unit).
+   - Foot screen-Y (`0x10027bb1..0x10027c09`): `feet_y = windowHeight - (ModelPos.Top - LookAt.y)` (`LookAt.y = 130.0`). Resulting legacy screen bounds (`head_y = feet_y - Y_max * Scale * cos(pitch)`):
+     - `800×600` (`Scale=1.8`): `head 162/134 .. feet 490`; `1024×768` (`Scale=2.5`): `head 172/133 .. feet 628`; `1280×800` (`Scale=2.5`): `head 204/165 .. feet 660`; `1920×1080` (`Scale=3.0`): `head 313/266 .. feet 860`.
+4. **Two compounding Rust bugs:**
+   - **2A (`crates/jx2-screens/src/role_preview.rs` `RolePreviewRenderer::render_to_view`):** Uses 45° perspective (`build_preview_view_proj([0,200,-400], [0,130,0])`) with scaled mesh (`×1.8`/`×1.9`), whose visible Y span is `[-38..+298]` while scaled mesh heights reach `333..382`. Thus `ndc_y(head) = +1.30..+1.49 > 1.0`, clipping the head on `KUiSelPlayer`, `KUiNewPlayer`, AND F3 `158×280` paperdoll.
+   - **2B (`crates/jx2-screens/src/host.rs` `compute_role_preview_viewport`):** Treats `ModelPos.Top` as the top-down center of a `256×384*(H/600)` box instead of bottom-anchored `feet_y = H - (ModelPos.Top - 130.0)` and ignores `ModelPos.Scale`. At `1024×768`, `viewport_y = 24.2`, placing `ManNormal`/`ManStrong` at `head_y = -49.7..-96.8 .. feet_y = 447.3` (`181 px` too high, head cut off).
+5. **Target orthographic constants:** unscaled mesh (`scale = 1.0`), `PREVIEW_FRAME_CENTER_Y = 100.0` (`look_at = [0, 100, 0]`, `eye = [0, 170, -400]`), `PREVIEW_ORTHO_WORLD_HEIGHT = 250.0`, `PREVIEW_ORTHO_WORLD_WIDTH = 180.0`, `LEGACY_CAMERA_LOOK_AT_Y = 130.0`, `PREVIEW_FEET_FRAC_FROM_TOP = (1.0 - (-100.0 * (400.0 / hypot(400.0, 70.0)) / 125.0)) * 0.5 ≈ 0.8940`. At `250.0` world height, `ndc_y(feet) = -0.7880` and `ndc_y(ManStrong head 201) = +0.7959`, fitting both `KUiSelPlayer`/`KUiNewPlayer` and F3 `158×280` (`ortho_w = 141.1 > 140.4`) with zero clipping.

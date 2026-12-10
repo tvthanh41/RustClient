@@ -50,3 +50,4 @@ Rust root causes (observed): (1) `apply_auto_align_children` (`crates/jx2-ui/src
 ## 4. Unknowns
 
 - **U-22-40-1** Windowed-mode `Top` adjustments (`0x3b`/`0x51`, §1.4) apply to the client's window decoration model; Rust renders to the full inner size, so they are not ported (owner TASK-22-40A: confirm against the live window before closing).
+- **U-22-40-2** *(Resolved 2026-12-09 -> [TASK-22-41](../tasks/FEAT-22/Task-22-41.md))*: 491-INI `AutoAglin` PAK census confirmed `KWndWindow::Init` (`0x0063a840`) applies `AutoAlignAxis` to both roots and children, and `KUiConnectInfo` (`0x83a1ad7d`) is the sole active-screen root-vs-child mismatch (`[RuningImgBg]` is the real legacy root while `[Main]` is unused). See [login-server-select-and-connect-info.md](login-server-select-and-connect-info.md) Addendum (2026-12-09).

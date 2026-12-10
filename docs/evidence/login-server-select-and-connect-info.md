@@ -170,3 +170,27 @@ Verified across `KLoginLogic::ProcessAccountLoginResponse` (`VA 0x00628f50..0x00
   - Only `m_Status == 6` jumps to `KUiSelPlayer::OpenWindow` (`0x0065fd70`); any other status — including `m_Status == 7` (`CreatingRole`) — jumps to `KUiLogin::OpenWindow` (`0x00662840`). Returning to `KUiSelPlayer` after `disconnect()` leaves the player stranded on a dead Bishop link.
 - **`KUiSelPlayer::OnCancel` (`z_unpacked.exe VA 0x0065d5e0..0x0065d5f5`, observed via `objdump -d -M intel`):**
   - Calls `CloseWindow` (`[eax+0x34]`), calls `g_LoginLogic::ReturnToIdle` (`0x00628ed0` at `0x65d5ec`), and jumps directly to `KUiSelServer::OpenWindow` (`0x00661240` at `0x65d5f1`), never to `KUiLogin`.
+
+---
+
+## Addendum (2026-12-09) — `KUiConnectInfo` (`0x83a1ad7d`) `[RuningImgBg]` Root `AutoAglin`, Solo `CancelBtn`, and 491-INI `AutoAglin` Census
+
+- **Binary / Artifacts:** `z_unpacked.exe` (`19,681,280` B, SHA-256 `83ba1862…`); `D:\Games\Volam\Client-2021-Offline-Original\data\{shiina,update_c,ui,uimage}.pak`
+- **Confidence:** `observed` (`objdump -d -M intel` + PAK extraction across all 491 `ui.pak` hashes in `LEGACY_CLIENT_PAKS` order)
+- **Reproduce:** `objdump -d -M intel --start-address=0x0065a076 --stop-address=0x0065ab14 z_unpacked.exe`; `--start-address=0x00659a40 --stop-address=0x00659d34`; `--start-address=0x00639f90 --stop-address=0x0063a048`; `--start-address=0x0063a840 --stop-address=0x0063ab42`
+- **Used by:** [TASK-22-41](../tasks/FEAT-22/Task-22-41.md)
+
+1. **`KUiConnectInfo::LoadScheme` (`0x0065a7f3..0x0065ab14`) initializes `this` from `[RuningImgBg]`, never `[Main]`:**
+   - `0x0065a7f8`: `push 0x88ce64 ("RuningImgBg"); push esi; mov ecx, edi; call [edx+0xc]` (`this->Init(pIni, "RuningImgBg")`). `[Main]` is never read.
+   - `KUiConnectInfo::SetInfoMsg` (`0x00659b79..0x00659d14`) attaches child controls via `KWndWindow::AddChild` (`0x0063add0`) under `this` (`RuningImgBg`).
+   - `KUiConnectInfo::PaintWindow` (`0x0065a11f..0x0065a156`) draws `[Message]` at `(this->m_nAbsoluteLeft + m_nMsgX, this->m_nAbsoluteTop + m_nMsgY)`.
+2. **Solo `m_CancelBtn` (`this+0xbd8`) initializes from `[ConfirmBtn]`, not `[CancelBtn]` (`0x0065a8a3..0x0065a8e6`):**
+   - `this+0x328` (`m_ConfirmBtn`) and `this+0xbd8` (`m_CancelBtn`, shown solo during `ConnectingAccount`/`FetchingRoles`/`CreatingRole` at `0x00659d03`) BOTH init from `"ConfirmBtn"` (`0x88ce58` at `0x0065a8b2`: `Left=340, Top=344, Width=119`, centered in box `[223..577]`).
+   - `this+0x1030` (`Left=420, Top=344`) inits from `"CancelBtn"` (`0x88cdf4` at `0x0065a8e0`) and is paired with `ContinueBtn` (`Left=261, Top=344`) in 2-button dialogs (`0x00659cb9..0x00659cd5`).
+3. **Real PAK INI divergence in `0x83a1ad7d` (`\ui\第三版\登陆过程提示.ini`) & `1024×768` failure math:**
+   - `shiina.pak` (`LEGACY_CLIENT_PAKS[0]`, 2,220 B) omits `AutoAglin` on `[Main]` (`Left=0, Top=0, 800x600`) and declares `AutoAglin=1, XAglinType=3, YAglinType=3` on `[RuningImgBg]` (`登陆信息提示窗.spr` `0xae6b9ddd`, `800×600`, visible dialog artwork `[223..577, 215..384]`).
+   - `update_c.pak` (2,234 B) declares `AutoAglin=1, XAglinType=3, YAglinType=3` on BOTH `[Main]` and `[RuningImgBg]`.
+   - In Rust (`parse_layout` picks `[Main]` as root and reparents `[RuningImgBg]` underneath): at `1024×768` in `shiina.pak`, `[Main]` stays at `(0, 0)`, `[RuningImgBg]` shifts `(+112, +84)` so the visible box moves to `[335..689, 299..468]`, while `ConnectInfoModal::draw_overlay` draws `[Message]` at `(234, 293, 338, 18)` — shifted `(-112, -84)` outside the top-left of the dialog box. (`update_c.pak` double-shifts `[RuningImgBg]` to `(+224, +168)` for the exact same `(-112, -84)` split.)
+4. **491-INI `AutoAglin` PAK census (`shiina > update > update_c > ui`):**
+   - `KWndWindow::Init` (`0x0063a840..0x0063ab42`) genuinely runs `AutoAlignAxis` in parent-relative coords on both roots and children (confirming `TASK-22-40A` engine behavior; e.g. `KUiNewPlayer` `[imgbackname_03]` sets `Left=-200` to offset parent `[NewPlayer]` `XAglinType=1`).
+   - Across all active Rust screens, **`0x83a1ad7d` (`KUiConnectInfo`) is the unique root-vs-child `AutoAglin` mismatch** (resolving `U-22-40-2`). Note `0xd89bd846` (`shiina.pak`, not mounted) has alternate root `[Main2]` alongside `[Main]` that would need stripping if ever mounted.

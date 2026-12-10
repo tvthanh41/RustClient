@@ -184,3 +184,62 @@ Scheme prefix: `\ui\第三版\`.
    - `col[3 + reborn * 4]`: potential points (`[ebp-0x18]`)
    - `col[4 + reborn * 4]`: title/string column (`0x5fe530`, 1-based `reborn * 4 + 5`)
 3. **Corrected formula (`0x5fe54c..0x5fe569`):** `next_exp = i64::from(col[2 + reborn * 4]) * 2_000_000_000 + i64::from(col[1 + reborn * 4])`, for `level in 1..=99` and `reborn <= 5`.
+
+---
+
+## Addendum 4 (2026-12-09) — F3 Secondary Tabs (`KUiPlayerInfoFrame` `0x00705c90..0x007072a5` & Tabs `1..4`)
+
+- **Binaries / Artifacts:** `z_unpacked.exe` (`19,681,280` B, SHA-256 `83ba1862…`), `D:\Games\Volam\Client-2021-Offline-Original\data\{shiina,uimage}.pak`
+- **Confidence:** `observed` (`objdump -d -M intel` + PAK INI/SPR extraction across all 9 `LEGACY_CLIENT_PAKS`)
+- **Reproduce:** `objdump -d -M intel --start-address=0x00705c90 --stop-address=0x007072a5 z_unpacked.exe`; `--start-address=0x007062f0 --stop-address=0x007064a0`; `--start-address=0x00786de0 --stop-address=0x00787885`
+- **Used by:** [TASK-22-49A](../tasks/FEAT-22/Task-22-49A.md), [TASK-22-49B](../tasks/FEAT-22/Task-22-49B.md)
+
+1. **Frame & Tab Gating (`KUiPlayerInfoFrame` `0x007069d0..0x0070704a`):**
+   - 5 child pads: Tab 0 `KUiEquipPad` (`0x3c652479`), Tab 1 `KUiPlayerBaseInfoPad` (`0xc75537f6`), Tab 2 `KUiPlayerPetPad` (`0x8c1b9a5e`), Tab 3 `KUiMasterPrentice` (`0xe88e6ea9`), Tab 4 `KUiMarriageInfo` (`0x7da8d02b`).
+   - `Initialize` (`0x007069d0..0x00706c41`) gates `MasterPrentice` (`GetGameData(0x21)`) and `MarriageInfo` (hides `BtnInfoPad_4` via `m_bPadEnabled = 0` when marriage record count `0x6886f0 == 0`), and shifts visible `BtnInfoPad_i` left contiguously (`0x00706ba1..0x00706c1e`).
+   - `ActivePage(nPage)` (`0x00705c90..0x00705dd8`) copies active pad's `$WndTitle` into `WndTitle` (`+0x37d98`), calls `pad->UpdateData()`, checks `BtnInfoPad_{nPage}`, and disables the active tab button.
+   - Frame overlap: `AttributePad` (`378, -1, 178×506` relative to `MainHead`) overlaps the rightmost `6 px` (`x=378..384`) of `BtnInfoPad_4` (`Left=309, Top=31, 75×20`). `BtnInfoPad_3`/`BtnInfoPad_4` (`Width=75`) both truncate to `"Thông tin .."`.
+2. **Tab 1 — `KUiPlayerBaseInfoPad` (`0xc75537f6`, `shiina.pak`, 8,393 B):**
+   - Constructor (`0x00706376..0x00706455`) builds `m_InfoTexts[16]` (`0x00900140..0x0090017f`) + `txtCharm` + `txtFightTeam` as **`KWndPrefixText` (`0x68b400`)**, overriding INI `._WndType=WndText`. Because `crates/jx2-ui/src/widgets/text.rs` only renders `$PrefixText` for `WndPrefixText`, keeping `WndText` hides 10/15 fields completely!
+   - 16-slot `m_InfoTexts` mapping in `UpdateBaseData` (`0x00786de0..0x00787240`, `GetGameData(0)`): `[0] Name`, `[1] Id` (`Điểm sư môn`), `[2] Level` (`"%d chuyển %d cấp"`), `[3] Faction` (`Môn phái`), `[4] Title` (absent in INI), `[5] Cultural` (`Môn Hội`), `[6] Reputation` (`"%d Sao"` `Cảnh giới`), `[7] FactionContri` (`Quân hàm`), `[8] WinCount` (`Công trạng`), `[9] LoseCount` (`Trị PK`), `[10] State` (`Danh vọng`), `[11] Tong` (`Bang phái`, fallback `"Chưa"`), `[12] TongTitle` (`Chức vụ`, fallback `"Chưa"`), `[13] PKValue` (`Chân khí`), `[14] Attrib` (absent), `[15] FactionPrestige` (`Danh Vọng Sư Môn`); plus `txtCharm` (`Sức quyến rũ`), `EditNickName` (`KWndEdit`), `TitleList` (`<Hiển thị biệt hiệu>` + up to 200 titles).
+   - Unloaded/colliding in legacy `LoadScheme` (`0x00787580`): `Brother`, `____txtFightTeam`, `____btnFightTeam`. Hidden: `MatePic`, `TxtMate`, `ImgMate_0..4`. Dropdown internals: `BtnScrollUp`, `BtnScrollDown`, `TitleList_List`, `TitleList_Scroll`, `TitleList_Scroll_Btn`.
+3. **Tab 2 — `KUiPlayerPetPad` (`0x8c1b9a5e`, `shiina.pak`, 5,497 B):**
+   - `LoadScheme` (`0x00725a20`) treats `AttrTxts`, `AttrTxtValues`, `txtPetTitle`, `btnButtons`, `imgSkillBacks`, `objSkills`, `ImgPetLocks` as template sections cloned in C++; `[PetViewBg]` `_Image01.._Image06` are static element-keyed backdrops, NOT an animated slideshow (`moving_image_spec` cycles them erroneously).
+4. **Tabs 3 & 4 — `KUiMasterPrentice` (`0xe88e6ea9`, 9,080 B) & `KUiMarriageInfo` (`0x7da8d02b`, 2,540 B):**
+   - INI ships developer placeholder text (`"Thời tiết hôm nay khá tốt!"`, `"%d giờ %d phút %dgiây"`, `"1000"`, `"10000"`, `"Tên nam"`, `"Tên nữ"`, `"năm %d tháng %d ngày %d"`, `"99999"`), mutually-exclusive stacked button pairs (`BtnGetTask`/`BtnCreateTask` at `127,305`; `BtnChangeWords`/`BtnConfirmChangeWords` at `228,305`), corrupted `[BtnHelp] Script=Ope? (...)`, and `388×388` Tab 4 backdrop exceeding `MainHead` (`380`).
+5. **Rust root causes (`crates/jx2-ui/src/item_screen.rs`):**
+   - `draw_f3_overlay` exits immediately when `active_f3_tab != 0`; `bind_legacy_f3_widgets` ignores all `TabPage_1..4` children; `set_f3_tab` never updates `WndTitle` or gates Tab 4; `f3_secondary_tabs_tests.rs` only asserted `HIDDEN`/`CHECKED` flags with `None` sprite source.
+6. **Unknowns:**
+   - `U-F3T-1`: S2C packet / `S2C 0x34` tag sources for unsynced Tab 1 fields (`Id`, `PKValue` Chân khí, `WinCount`, `FactionContri`, `Cultural`, `txtCharm`, `FactionPrestige`, `Reputation` Cảnh giới, `TitleList` & `EditNickName`).
+   - `U-F3T-2`: Server S2C/C2S pet protocol (`KUiPlayerPetPad`).
+   - `U-F3T-3`: Server S2C/C2S master/prentice protocol & `GetGameData(0x21)`.
+   - `U-F3T-4`: Server S2C/C2S marriage record protocol (`KUiMarriageInfo`).
+
+---
+
+## Addendum 5 (2026-12-09) — Resolution of `U-F3T-1` (Tab 1 Sources, Opcodes, `U-3` Reborn) & Cross-Link to `U-F3T-2..4`
+
+- **Binaries:** `z_unpacked.exe` (`19,681,280` B, SHA-256 `83ba1862…`), `SO2GameSvrD_unpacked.bin` (`25,399,296` B)
+- **Confidence:** `observed` (`objdump -d -M intel` on `GetGameData(0)`, `OperationRequest(0x67/0x6b/0x6c)`, `KProtocolProcess`, and server handlers)
+- **Reproduce:** `objdump -d -M intel --start-address=0x00414a25 --stop-address=0x00414f96 z_unpacked.exe`; `--start-address=0x00419c1f --stop-address=0x00419dba`; `--start-address=0x0050b5e0 --stop-address=0x0050b735`; `--start-address=0x00508d6c --stop-address=0x00508dd3`; `--start-address=0x004e80a3 --stop-address=0x004e8160`; `--start-address=0x004e97ea --stop-address=0x004e99a9`; `--start-address=0x004ecfa0 --stop-address=0x004ed029`; `--start-address=0x004ed440 --stop-address=0x004ed490`; `--start-address=0x004ee390 --stop-address=0x004ee3d5`; `objdump -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x00400000 --start-address=0x0066a186 --stop-address=0x0066a1e9 SO2GameSvrD_unpacked.bin`
+- **Used by:** [TASK-22-50A](../tasks/FEAT-22/Task-22-50A.md), [TASK-22-50B](../tasks/FEAT-22/Task-22-50B.md)
+
+### 1. `U-F3T-1` Field-by-Field Mapping (`KUiPlayerBaseInfo` `0x6898` B, `0x00414a25..0x00414f96`)
+- **Already stored via `S2C 0x50` (`SyncTaskValue`, Fixed 9 B) in `QuestStore` (`crates/jx2-quest`):**
+  - `[1] Id` (`Điểm sư môn`, `+0x6838`): `task(0x150)` (`336`).
+  - `[2] Level` `reborn` (`0..5`, `+0x6884`) & `[5] Cultural` (`Môn Hội`, `+0x6888`): when `KPlayer+0x1c8 == 0`, `reborn = task(0x602) & 0xff`, `cultural = (task(0x602) >> 8) & 0xff` (`task 0x602 = 1538`). Lookup `*0x8f70fc = 0x009a13a8` (stride `0x100`): `0="Không", 1="Long Tử", 2="Hổ Tử", 3="Ưng Tử", 4="Phụng Tử"`.
+  - `[6] Reputation` (`Cảnh giới`, `"%d Sao"`, `+0x6894`): `task(0xdb6)` (`3510`).
+  - `[7] FactionContri` (`Quân hàm`, `+0x6864`): `abs((task(0x2c0) as i8) as i32)` (`704`) -> lookup `*0x8f7104 = 0x009a8da8` (stride `0x100`): `0="Chưa", 1="Binh sĩ", 2="Hiệu úy", 3="Đô thống", 4="Tiên phong", 5="Tướng quân", 6="Nguyên Soái", 7="Nguyên soái vĩnh viễn"`.
+  - `[8] WinCount` (`Công trạng`, `+0x6840`): `task(0x2bd).abs()` (`701`).
+  - `[13] PKValue` (`Chân khí`, `+0x683c`): `task(0xb76) + task(0xb83) + task(0xb84) + task(0xb85) + task(0xb86)` (`2934 + 2947..=2950`, table `0x00876170`).
+  - `[15] FactionPrestige` (`Danh Vọng Sư Môn`, `+0x6890`): `task(0xe13)` (`3603`).
+- **Already stored via `S2C 0x23`/`0x3a`:** `[9] LoseCount` (`Trị PK`, `+0xa6`): `S2C 0x23 aux_0c` & `S2C 0x3a sub=5` -> `LocalPkState::pk_value()` (`0..=10`).
+- **Missing S2C / C2S Codecs & State:**
+  - **`S2C 0x87` (Fixed 65 B, `0x004ed440`):** `memcpy(KPlayer+0x1c8, pkt+1, 2)`. When `pkt[1] != 0`, `reborn = u32(pkt[1]) + 5` (`6..=10`) and `cultural = u32(pkt[2])` — **also resolves `U-3` (`reborn`)** for Dodge/Accuracy & `uplevel.txt`!
+  - **`S2C 0x34` tags `0x1c` (lo16) & `0x1d` (hi16) (`0x00508d6c`/`0x00508d9e`):** `[10] State` (`Danh vọng`, `+0x80`, `i32`).
+  - **`S2C 0xa4` (Fixed 29 B, `0x004ee390 -> 0x0053d2d0`):** `[0x15..0x19]` = `charm: i32` (`txtCharm` `Sức quyến rũ`, `+0x688c`).
+  - **`TitleList` (`+0x114`, `+0x434`, `+0x6834`):** Add/Remove via `S2C 0x32` `sub=0x0f` (`0x004e80a3`) / `0x10` (`0x004e8104`) (`[0x32, sub, genre:u8, pad:u8, detail:u16_le]`); Active title via `S2C 0x33` `sub=0x00` (`0x004e97ea`: `[0x33, 0x00, npc_dwID:u32_le, genre:u8, pad:u8, detail:u16_le]`, `(0xff, 0xffff)` = show nickname). Titles resolved from `\settings\player\title.txt` (`GENRE`, `DETAIL_TYPE`, `CONTENT`, `ICONPATH`, `TYPE`); final entry is `"<Hiển thị biệt hiệu>"` (`0x00ff_ffff`). Select via `OperationRequest(0x67)` -> **`C2S 0x26 sub=0x0d`** (`[0x26, 0x0d, u16_le(genre), detail:u16_le]`, 6 B, `0x0050b5e0`).
+  - **`EditNickName` (`OperationRequest(0x6c)` `0x00419d18`):** Initial via `S2C 0x23 +0x8c` (currently misnamed `stall_name` in `player.rs:181` & `entity.rs:376`); live update via **`S2C 0x5e`** (`VariableU32AtOffset1`, `0x004ecfa0`: `[0x5e, wLen:u32 (n+8), npc_dwID:u32, nick_nul[n]]`, `10..=41 B`). Commit via `OperationRequest(0x6b)` -> **`C2S 0x46`** (`SetMoodPhrase`, **`VariableU32AtOffset1`**: `[0x46, wLen:u32 (n+4), nick_nul[n]]`, `6..=37 B`, `0x0050b650` / server `0x0066a186` — **fixes `opcode.rs:280` `VariableU16AtOffset1` bug**).
+
+### 2. Resolution of `U-F3T-2..4`
+- **`U-F3T-2` (Pet), `U-F3T-3` (Master/Prentice), and `U-F3T-4` (Marriage)** are resolved in [f3-pet-master-marriage-protocols.md](f3-pet-master-marriage-protocols.md).

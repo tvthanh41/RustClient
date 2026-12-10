@@ -99,3 +99,12 @@
 3. **U-22-23-1:** how the legacy client leaves Sit (`C2S 0x24 cmd=1` stand-up first, versus staying blocked) is not yet observed. Owner: a future task; `NpcDoing::blocks_client_move` must not change until resolved. `TASK-22-23-01` does not touch `fsm.rs`.
 4. **U-22-23-2:** no `z_unpacked.exe` VA has been observed for the initial `selected_skill`. `TASK-22-23-02` applies an explicit playability policy: prefer learned skill `1`, else the first learned skill with `skill_type % 100` in `-1..=2`.
 5. **Corrections of fact for task authors:** `C2sNpcCommandSync` already encodes 18 bytes for `MoveTo` (`npc.rs` `w_length()` method; there is no `w_length` field); the map ID source is `GameSession::sim.world.subworld.subworld_id`; skill sync arrives as `ServerPacket::PlayerAttrSync` (`S2C 0x32`) through `WorldSyncHandler::handle_packet` → `local_skills.apply_learned_level`.
+
+---
+
+## Addendum 3 (2026-12-10) — Correction to §3: Do Not Emit `SmoothDrift` Without Mutating `WorldEntity.spatial`
+
+- **Used by:** [TASK-22-53](../tasks/FEAT-22/Task-22-53.md)
+- **Evidence:** [stationary-camera-shake-reconciliation.md](stationary-camera-shake-reconciliation.md)
+
+The remark in §3 stating *"jx2-nav adds non-destructive visual LERP decay on top without mutating `MapCellCoord`"* was inaccurate. `VisualPositionReconciler::apply_event(SmoothDrift)` (`crates/jx2-nav/src/reconciler.rs`) adds `old_mps - new_mps` under the post-snap invariant that `authoritative_mps` already moved to `new_mps`. Emitting `SmoothDrift` in `crates/jx2-world/src/sync.rs` without mutating `WorldEntity.spatial` (for local `delta <= 400`, or remote `51..=200` `NpcCommand::Walk`) kicks `visual_mps` in the opposite direction (`old + (old - target)`) and triggers an infinite 3 Hz stationary camera shake on every 6-tick `S2C 0x25` sync. Legacy `z_unpacked.exe` (`0x004e4dfe: je 0x4e4e9d`) performs no visual offset when `<= 400` MPS and no snap gate is active.
