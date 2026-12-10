@@ -8,7 +8,7 @@ use crate::action_duration::{
     resolve_action_duration, ActionDurationTable, DurationPreparation, ResolvedActionDuration,
     NPC_DOING_STATE_COUNT,
 };
-use crate::fsm::{can_change_doing, NpcCommand, NpcDoing};
+use crate::fsm::{can_change_doing_for_entity, NpcCommand, NpcDoing};
 use crate::movement::dir64_from_delta;
 use crate::visual_action::VisualClipMetadata;
 
@@ -604,16 +604,17 @@ impl WorldEntity {
         resolved
     }
 
-    /// Applies an [`NpcCommand`] to this entity, checking [`can_change_doing`] priority guards.
+    /// Applies an [`NpcCommand`] to this entity, checking [`can_change_doing_for_entity`] priority guards.
     ///
     /// Returns `true` if the command was accepted, or `false` if rejected by state priority guards.
-    pub fn apply_command(&mut self, cmd: NpcCommand) -> bool {
+    pub fn apply_command_with_scope(&mut self, cmd: NpcCommand, is_local: bool) -> bool {
         let target_active = self.target_mps.is_some();
-        if !can_change_doing(
+        if !can_change_doing_for_entity(
             self.doing,
             self.cur_frame,
             self.total_frames,
             target_active,
+            is_local,
             &cmd,
         ) {
             return false;
@@ -796,5 +797,10 @@ impl WorldEntity {
             }
         }
         true
+    }
+
+    /// Local-entity shorthand for [`Self::apply_command_with_scope`] (`is_local = true`).
+    pub fn apply_command(&mut self, cmd: NpcCommand) -> bool {
+        self.apply_command_with_scope(cmd, true)
     }
 }

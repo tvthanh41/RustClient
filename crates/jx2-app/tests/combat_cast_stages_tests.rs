@@ -9,11 +9,14 @@ use std::time::{Duration, Instant};
 use jx2_app::game_loop::TICK_DURATION;
 use jx2_app::GameSession;
 use jx2_combat::{CastDecision, CastRejection, CastTarget};
+use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_EQUIP};
 use jx2_protocol::npc::{
     NpcCommandKind, NpcNormalEquipRaw, PackedNpcPosition, S2cNpcCommandSync, S2cNpcNormalSync,
 };
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
-use jx2_protocol::{ProtocolDispatcher, S2cSyncWorld, ServerPacket, WireAttackTarget};
+use jx2_protocol::{
+    ItemGridCoord, ProtocolDispatcher, S2cItemSync, S2cSyncWorld, ServerPacket, WireAttackTarget,
+};
 use jx2_render::{IsometricCamera, RegionCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{CastReleaseEvent, NpcDoing, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
@@ -53,6 +56,15 @@ fn feed_packet(sim: &mut WorldSimulation, packet: &ServerPacket) -> bool {
         .expect("S2C packet must encode cleanly")
         .to_vec();
     sim.feed_network_frame(&bytes)
+}
+
+fn feed_session_packet(session: &mut GameSession, packet: &ServerPacket) -> bool {
+    let mut encoder = ProtocolDispatcher::new();
+    let bytes = encoder
+        .encode_s2c(packet)
+        .expect("S2C packet must encode cleanly")
+        .to_vec();
+    session.feed_network_frame(&bytes)
 }
 
 fn sync_world_packet(subworld_id: u32, center: RegionCoord) -> ServerPacket {
@@ -249,7 +261,17 @@ fn accepted_cast_releases_once_and_completes_on_world_ticks() {
         cast.release_frame > 1,
         "test requires release_frame > 1 to test pre-release ticks and Hurt interruption"
     );
-    assert_eq!(cast.total_frames, cast.release_frame + 4);
+    let expected_ankylose_frames = session
+        .sim
+        .world
+        .skills
+        .combat_row(1)
+        .map_or(0, |r| r.ankylose_time)
+        .max(0) as u32;
+    assert_eq!(
+        cast.total_frames,
+        cast.release_frame + expected_ankylose_frames
+    );
     assert!(!cast.released);
     assert_eq!(cast.cooldown_delay_ticks, expected_cooldown_delay_ticks);
     let release_frame = cast.release_frame;
@@ -329,8 +351,15 @@ fn accepted_cast_releases_once_and_completes_on_world_ticks() {
         }]
     );
     let local = session.sim.world.get(local_key).expect("local entity");
-    assert_eq!(local.doing, NpcDoing::Cast);
-    assert_eq!(local.cur_frame, release_frame);
+    if total_frames > release_frame {
+        assert_eq!(local.doing, NpcDoing::Cast);
+        assert_eq!(local.cur_frame, release_frame);
+        assert!(local.active_cast.expect("still casting").released);
+    } else {
+        assert_eq!(local.doing, NpcDoing::Stand);
+        assert_eq!(local.cur_frame, 0);
+        assert_eq!(local.active_cast, None);
+    }
     assert_eq!(local.life_percent, initial_life);
     assert_eq!(
         session
@@ -341,14 +370,19 @@ fn accepted_cast_releases_once_and_completes_on_world_ticks() {
             .life_percent,
         initial_target_life
     );
-    assert!(local.active_cast.expect("still casting").released);
 
-    // Extra zero-tick render steps at Cast do not duplicate release or advance cur_frame.
+    // Extra zero-tick render steps at release boundary do not duplicate release or advance cur_frame.
     let _ = session.update_simulated(Duration::ZERO, now, &camera);
     let _ = session.sim.render_snapshot(&camera, 16.0);
     let local = session.sim.world.get(local_key).expect("local entity");
-    assert_eq!(local.doing, NpcDoing::Cast);
-    assert_eq!(local.cur_frame, release_frame);
+    if total_frames > release_frame {
+        assert_eq!(local.doing, NpcDoing::Cast);
+        assert_eq!(local.cur_frame, release_frame);
+    } else {
+        assert_eq!(local.doing, NpcDoing::Stand);
+        assert_eq!(local.cur_frame, 0);
+        assert_eq!(local.active_cast, None);
+    }
     assert!(session.sim.world.drain_cast_release_events().is_empty());
 
     // Advance remaining ticks to total_frames: returns to Stand with active_cast cleared.
@@ -467,7 +501,8 @@ fn request_cast_resolves_cooldown_delay_ticks_and_enforces_on_cooldown() {
         .get_by_dw_id(HOSTILE_NEAR_ID)
         .expect("target npc must exist");
 
-    let (skill_id, expected_cooldown_ticks, expected_release_frame) = (1..=u16::MAX)
+    let (skill_id, expected_cooldown_ticks, expected_release_frame, expected_ankylose_frames) = (1
+        ..=u16::MAX)
         .find_map(|id| {
             let def = session.sim.world.skills.get(id)?;
             if !matches!(def.skill_type % 100, -1..=2)
@@ -497,7 +532,12 @@ fn request_cast_resolves_cooldown_delay_ticks_and_enforces_on_cooldown() {
                 _ => (row.use_range, fallback_cd),
             };
             if max_range >= 0 && (5..=200).contains(&cooldown_ticks) {
-                Some((id, cooldown_ticks, row.burst_time.max(1) as u32))
+                Some((
+                    id,
+                    cooldown_ticks,
+                    row.burst_time.max(1) as u32,
+                    row.ankylose_time.max(0) as u32,
+                ))
             } else {
                 None
             }
@@ -530,7 +570,10 @@ fn request_cast_resolves_cooldown_delay_ticks_and_enforces_on_cooldown() {
         .expect("active_cast attached");
     assert_eq!(cast.cooldown_delay_ticks, expected_cooldown_ticks);
     assert_eq!(cast.release_frame, expected_release_frame);
-    assert_eq!(cast.total_frames, expected_release_frame + 4);
+    assert_eq!(
+        cast.total_frames,
+        expected_release_frame + expected_ankylose_frames
+    );
 
     let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
     let mut now = Instant::now();
@@ -541,12 +584,17 @@ fn request_cast_resolves_cooldown_delay_ticks_and_enforces_on_cooldown() {
         let _ = session.update_simulated(TICK_DURATION, now, &camera);
     }
     assert_eq!(session.sim.world.drain_cast_release_events().len(), 1);
-    assert_eq!(
-        session.sim.world.get(local_key).expect("local").doing,
-        NpcDoing::Cast
-    );
+    let local = session.sim.world.get(local_key).expect("local");
+    if cast.total_frames > expected_release_frame {
+        assert_eq!(local.doing, NpcDoing::Cast);
+        assert!(local.active_cast.expect("still casting").released);
+    } else {
+        assert_eq!(local.doing, NpcDoing::Stand);
+        assert_eq!(local.cur_frame, 0);
+        assert_eq!(local.active_cast, None);
+    }
 
-    // Finish Cast -> Stand; cooldown remains active because expected_cooldown_ticks >= 5 > 4.
+    // Finish Cast -> Stand; cooldown remains active while cooldown_delay_ticks > ankylose_frames.
     for _ in expected_release_frame..cast.total_frames {
         now += TICK_DURATION;
         let _ = session.update_simulated(TICK_DURATION, now, &camera);
@@ -692,4 +740,254 @@ fn remote_s2c_attack_drives_stages_with_action_rate_and_guards() {
             .life_percent,
         100
     );
+}
+
+#[test]
+fn request_cast_rejects_overlap_during_attack_or_hurt_without_queuing_packet() {
+    let mut session = setup_session();
+    session.sim.world.local_skills.apply_learned_level(1, 1);
+    session.sim.world.local_skills.apply_learned_level(20, 1);
+
+    let near_pos = (ACTIVE_MPS.0 + 32, ACTIVE_MPS.1);
+    assert!(feed_packet(
+        &mut session.sim,
+        &npc_sync_packet(HOSTILE_NEAR_ID, near_pos, 0, 2)
+    ));
+
+    let decision = session.request_cast(1, CastTarget::Entity(HOSTILE_NEAR_ID));
+    assert!(matches!(decision, CastDecision::Admitted(_)));
+    assert_eq!(session.drain_outbound_packets().len(), 1);
+
+    let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
+    let mut now = Instant::now();
+    now += TICK_DURATION;
+    let _ = session.update_simulated(TICK_DURATION, now, &camera);
+
+    let local_key = session.sim.world.local_player.expect("local");
+    assert_eq!(
+        session.sim.world.get(local_key).expect("local").doing,
+        NpcDoing::Attack
+    );
+
+    let overlap_attack = session.request_cast(
+        20,
+        CastTarget::GroundMps {
+            x: ACTIVE_MPS.0,
+            y: ACTIVE_MPS.1,
+        },
+    );
+    assert_eq!(
+        overlap_attack,
+        CastDecision::Rejected(CastRejection::ActorUnavailable)
+    );
+    assert!(session.drain_outbound_packets().is_empty());
+
+    assert!(feed_packet(
+        &mut session.sim,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: LOCAL_PLAYER_ID,
+            cmd_kind: NpcCommandKind::Hurt,
+            param_x: 0,
+            param_y: 6,
+            param_z: 0,
+            extra: 0,
+            skill_params: None,
+        })
+    ));
+    assert_eq!(
+        session.sim.world.get(local_key).expect("local").doing,
+        NpcDoing::Hurt
+    );
+
+    let overlap_hurt = session.request_cast(
+        20,
+        CastTarget::GroundMps {
+            x: ACTIVE_MPS.0,
+            y: ACTIVE_MPS.1,
+        },
+    );
+    assert_eq!(
+        overlap_hurt,
+        CastDecision::Rejected(CastRejection::ActorUnavailable)
+    );
+    assert!(session.drain_outbound_packets().is_empty());
+}
+
+#[test]
+fn request_cast_records_immediate_cooldown_and_id_107_uses_burst_plus_zero_ankylose() {
+    let vfs = real_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new must succeed");
+    let mut session = GameSession::new(sim);
+    let rooms = default_profile_rooms();
+    let slots = vec![EquipmentSlot::new(2)];
+    session
+        .configure_items(&vfs, &rooms, &slots)
+        .expect("configure_items must succeed");
+    assert!(feed_packet(
+        &mut session.sim,
+        &sync_world_packet(100, ACTIVE_CENTER)
+    ));
+    assert!(feed_packet(
+        &mut session.sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS)
+    ));
+
+    let catalog = session.item_catalog().expect("item_catalog configured");
+    let gloves = (1..=100u16)
+        .map(|particular| ItemKey {
+            genre: 0,
+            detail: 0,
+            particular,
+        })
+        .find(|&key| catalog.get(key).is_some())
+        .expect("real VFS catalog must contain gloves (detail 0)");
+    assert!(feed_session_packet(
+        &mut session,
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            9101,
+            gloves.genre,
+            gloves.detail,
+            gloves.particular,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_EQUIP, 0, 2),
+        )))
+    ));
+
+    let near_pos = (ACTIVE_MPS.0 + 32, ACTIVE_MPS.1);
+    assert!(feed_packet(
+        &mut session.sim,
+        &npc_sync_packet(HOSTILE_NEAR_ID, near_pos, 0, 2)
+    ));
+    session.sim.world.local_skills.apply_learned_level(107, 1);
+
+    let row_107 = session
+        .sim
+        .world
+        .skills
+        .combat_row(107)
+        .expect("skill 107 must exist");
+    assert_eq!(row_107.burst_time, 18);
+    assert_eq!(row_107.ankylose_time, 0);
+
+    let decision = session.request_cast(107, CastTarget::Entity(HOSTILE_NEAR_ID));
+    assert!(
+        matches!(decision, CastDecision::Admitted(_)),
+        "expected Admitted for ID=107, got {decision:?}"
+    );
+    assert_eq!(session.drain_outbound_packets().len(), 1);
+
+    let local_key = session.sim.world.local_player.expect("local");
+    let cast = session
+        .sim
+        .world
+        .get(local_key)
+        .expect("local")
+        .active_cast
+        .expect("active_cast attached");
+    assert_eq!(cast.release_frame, 18);
+    assert_eq!(cast.total_frames, 18);
+
+    // Cooldown must reflect action_offset = total_frames immediately on DoAttack entry.
+    assert_eq!(
+        session.sim.world.cooldowns.action_deadline(107),
+        Some(session.sim.loop_rate + u64::from(cast.total_frames))
+    );
+    assert_eq!(
+        session.sim.world.cooldowns.remaining_ticks(
+            107,
+            session.sim.loop_rate,
+            &session.sim.world.skill_mutex,
+        ),
+        u64::from(cast.total_frames)
+            + u64::try_from(cast.cooldown_delay_ticks.max(0)).expect("non-negative delay")
+    );
+}
+
+#[test]
+fn nonzero_ankylose_skill_enters_cast_recovery_blocks_overlap_and_returns_to_stand() {
+    let mut session = setup_session();
+    session.sim.world.local_skills.apply_learned_level(20, 1);
+    session.sim.world.local_skills.apply_learned_level(1, 1);
+
+    let near_pos = (ACTIVE_MPS.0 + 32, ACTIVE_MPS.1);
+    assert!(feed_packet(
+        &mut session.sim,
+        &npc_sync_packet(HOSTILE_NEAR_ID, near_pos, 0, 2)
+    ));
+
+    let row_20 = session
+        .sim
+        .world
+        .skills
+        .combat_row(20)
+        .expect("skill 20 must exist");
+    assert_eq!(row_20.ankylose_time, 8);
+    let expected_release = row_20.burst_time.max(1) as u32;
+    let ankylose_frames = row_20.ankylose_time.max(0) as u32;
+
+    let decision = session.request_cast(
+        20,
+        CastTarget::GroundMps {
+            x: ACTIVE_MPS.0,
+            y: ACTIVE_MPS.1,
+        },
+    );
+    assert!(
+        matches!(decision, CastDecision::Admitted(_)),
+        "expected Admitted for ID=20, got {decision:?}"
+    );
+    assert_eq!(session.drain_outbound_packets().len(), 1);
+    let local_key = session.sim.world.local_player.expect("local");
+    let cast = session
+        .sim
+        .world
+        .get(local_key)
+        .expect("local")
+        .active_cast
+        .expect("active_cast attached");
+    assert_eq!(cast.release_frame, expected_release);
+    assert_eq!(cast.total_frames, expected_release + ankylose_frames);
+
+    assert_eq!(
+        session.sim.world.cooldowns.action_deadline(20),
+        Some(session.sim.loop_rate + u64::from(cast.total_frames))
+    );
+    assert_eq!(
+        session.sim.world.cooldowns.remaining_ticks(
+            20,
+            session.sim.loop_rate,
+            &session.sim.world.skill_mutex,
+        ),
+        u64::from(cast.total_frames)
+            + u64::try_from(cast.cooldown_delay_ticks.max(0)).expect("non-negative delay")
+    );
+
+    let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
+    let mut now = Instant::now();
+    for _ in 0..expected_release {
+        now += TICK_DURATION;
+        let _ = session.update_simulated(TICK_DURATION, now, &camera);
+    }
+    assert_eq!(session.sim.world.drain_cast_release_events().len(), 1);
+    let local = session.sim.world.get(local_key).expect("local");
+    assert_eq!(local.doing, NpcDoing::Cast);
+    assert!(local.active_cast.expect("still in Cast recovery").released);
+
+    // Overlapping cast during Cast recovery is rejected by FSM gate without queuing 0x23.
+    let overlap_cast = session.request_cast(1, CastTarget::Entity(HOSTILE_NEAR_ID));
+    assert_eq!(
+        overlap_cast,
+        CastDecision::Rejected(CastRejection::ActorUnavailable)
+    );
+    assert!(session.drain_outbound_packets().is_empty());
+
+    for _ in 0..ankylose_frames {
+        now += TICK_DURATION;
+        let _ = session.update_simulated(TICK_DURATION, now, &camera);
+    }
+    let local = session.sim.world.get(local_key).expect("local");
+    assert_eq!(local.doing, NpcDoing::Stand);
+    assert_eq!(local.cur_frame, 0);
+    assert_eq!(local.active_cast, None);
 }

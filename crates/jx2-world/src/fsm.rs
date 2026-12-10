@@ -267,15 +267,18 @@ pub enum NpcCommand {
 /// - `Corpse` unconditionally returns `false` (exits only via internal revive).
 /// - `Death` (`cmd 8`) and `Corpse` (`cmd 9`) unconditionally return `true` from any other state.
 /// - `Hurt` (`cmd 10`) and `Knockdown` (`cmd 11`) interrupt active non-terminal states.
+/// - Active `Cast` (`cur_frame < total_frames.max(1)`) rejects `NpcCommand::Attack` for all entities;
+///   active `Attack` rejects overlapping `NpcCommand::Attack` for local entities (`is_local = true`).
 /// - Stagger/recovery states (`Hurt`, `Knockdown`, `GetUp`, `Hurt2`): while active
 ///   (`cur_frame < total_frames.max(1)`), voluntary movement/attack commands are blocked.
 /// - Forced movement (`KnockBack`, `Drag`, `Jump`): while displacement is active
 ///   (`target_mps_active`), voluntary movement commands are blocked.
-pub fn can_change_doing(
+pub fn can_change_doing_for_entity(
     current_doing: NpcDoing,
     cur_frame: u32,
     total_frames: u32,
     target_mps_active: bool,
+    is_local: bool,
     cmd: &NpcCommand,
 ) -> bool {
     let is_death_cmd = matches!(
@@ -323,6 +326,15 @@ pub fn can_change_doing(
         return true;
     }
 
+    // Cast blocks Attack for all entities (`0x004a0090..0x004a0106`);
+    // Attack blocks overlapping Attack for the local player only (`0x004a037c..0x004a03c0`).
+    if cur_frame < total_frames.max(1)
+        && matches!(cmd, NpcCommand::Attack { .. })
+        && (current_doing == NpcDoing::Cast || (is_local && current_doing == NpcDoing::Attack))
+    {
+        return false;
+    }
+
     // While actively staggered, knocked down, or getting up, voluntary movement/attack
     // commands are blocked until recovery finishes.
     if matches!(
@@ -349,4 +361,22 @@ pub fn can_change_doing(
     }
 
     true
+}
+
+/// Local-entity shorthand for [`can_change_doing_for_entity`] (`is_local = true`).
+pub fn can_change_doing(
+    current_doing: NpcDoing,
+    cur_frame: u32,
+    total_frames: u32,
+    target_mps_active: bool,
+    cmd: &NpcCommand,
+) -> bool {
+    can_change_doing_for_entity(
+        current_doing,
+        cur_frame,
+        total_frames,
+        target_mps_active,
+        true,
+        cmd,
+    )
 }

@@ -1218,6 +1218,7 @@ fn real_pak_player_skill_casts_resolve_distinct_clips_and_fallback_safely() {
     let start_cast = |world: &mut WorldState, skill_id: u16, doing: NpcDoing| {
         let e = world.get_mut(player_key).expect("player exists");
         let seq = e.allocate_cast_seq();
+        let _ = e.apply_command(NpcCommand::Stand);
         assert!(e.apply_command(NpcCommand::Attack {
             target_x: active_mps.0 + 64,
             target_y: active_mps.1,

@@ -332,8 +332,13 @@ fn session_replay_links_cast_projectile_and_authoritative_feedback() {
         }]
     );
     let local = session.sim.world.get(local_key).expect("local");
-    assert_eq!(local.doing, NpcDoing::Cast);
-    assert!(local.active_cast.expect("still casting").released);
+    if total_frames > release_frame {
+        assert_eq!(local.doing, NpcDoing::Cast);
+        assert!(local.active_cast.expect("still casting").released);
+    } else {
+        assert_eq!(local.doing, NpcDoing::Stand);
+        assert!(local.active_cast.is_none());
+    }
     assert!(
         !session.sim.world.missiles.is_empty(),
         "expected missile spawned in WorldState on cast release"
@@ -351,6 +356,14 @@ fn session_replay_links_cast_projectile_and_authoritative_feedback() {
 
     let mut saw_rendered_missile = !release_frame_render.missiles.is_empty();
     for _ in release_frame..total_frames {
+        now += TICK_DURATION;
+        let frame = session.update_simulated(TICK_DURATION, now, &camera);
+        saw_rendered_missile |= !frame.missiles.is_empty();
+    }
+    for _ in 0..16 {
+        if saw_rendered_missile {
+            break;
+        }
         now += TICK_DURATION;
         let frame = session.update_simulated(TICK_DURATION, now, &camera);
         saw_rendered_missile |= !frame.missiles.is_empty();

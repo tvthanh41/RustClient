@@ -1631,11 +1631,12 @@ impl WorldState {
     /// - `Ok(false)` if the command was rejected by state priority guards (e.g. voluntary move while dead/hurt).
     /// - `Err(WorldError::InvalidEntityId)` if the entity does not exist.
     pub fn send_command(&mut self, key: EntityKey, cmd: NpcCommand) -> Result<bool, WorldError> {
+        let is_local = self.local_player == Some(key);
         let entity = self
             .entities
             .get_mut(key)
             .ok_or(WorldError::InvalidEntityId)?;
-        Ok(entity.apply_command(cmd))
+        Ok(entity.apply_command_with_scope(cmd, is_local))
     }
 
     fn reset_entity_to_stand(&mut self, key: EntityKey) {

@@ -4,7 +4,9 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Instant;
 
+use jx2_app::game_loop::TICK_DURATION;
 use jx2_app::GameSession;
 use jx2_combat::{CastDecision, CastRejection, CastTarget};
 use jx2_protocol::npc::{
@@ -14,7 +16,7 @@ use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sOpcode, ClientPacket, ProtocolDispatcher, S2cSyncWorld, ServerPacket, WireAttackTarget,
 };
-use jx2_render::RegionCoord;
+use jx2_render::{IsometricCamera, RegionCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{dir64_from_delta, NpcDoing, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 
@@ -201,6 +203,31 @@ fn cast_request_uses_attack_command_and_inbound_uses_same_target_kind() {
         }
         other => panic!("expected ClientPacket::NpcCommandSync, got {other:?}"),
     }
+
+    let local_key = session.sim.world.local_player.expect("local player");
+    let total_frames = session
+        .sim
+        .world
+        .get(local_key)
+        .expect("local entity")
+        .active_cast
+        .expect("active_cast attached")
+        .total_frames;
+    let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
+    let mut now = Instant::now();
+    for _ in 0..total_frames {
+        now += TICK_DURATION;
+        let _ = session.update_simulated(TICK_DURATION, now, &camera);
+    }
+    assert_eq!(
+        session
+            .sim
+            .world
+            .get(local_key)
+            .expect("local entity")
+            .doing,
+        NpcDoing::Stand
+    );
 
     // 2. Valid GroundMps request_cast queues one 26-byte C2S 0x23 cmd 3 with GroundMps.
     let ground_decision = session.request_cast(

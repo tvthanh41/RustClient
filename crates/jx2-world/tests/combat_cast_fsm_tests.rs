@@ -1064,3 +1064,174 @@ fn s2c_0x26_apply_attack_cast_state_resolves_lua_interval_for_local_and_zero_for
 
     let _ = fs::remove_dir_all(&temp_root);
 }
+
+#[test]
+fn attack_command_is_rejected_during_active_attack_or_cast_preserving_cur_frame() {
+    let (mut world, key) = create_cast_world();
+    let target = WireAttackTarget::GroundMps { x: 1024, y: 2048 };
+    assert!(matches!(
+        world.send_command(
+            key,
+            NpcCommand::Attack {
+                target_x: 1024,
+                target_y: 2048,
+                frames: Some(6),
+            },
+        ),
+        Ok(true)
+    ));
+    world.get_mut(key).expect("caster").active_cast = Some(ActiveCastState {
+        skill_id: 101,
+        skill_level: 1,
+        target,
+        release_frame: 3,
+        total_frames: 6,
+        released: false,
+        cooldown_delay_ticks: 10,
+        cast_seq: 1,
+    });
+
+    world.step_single_tick(1);
+    let e = world.get(key).expect("caster");
+    assert_eq!(e.doing, NpcDoing::Attack);
+    assert_eq!(e.cur_frame, 1);
+
+    assert!(matches!(
+        world.send_command(
+            key,
+            NpcCommand::Attack {
+                target_x: 512,
+                target_y: 512,
+                frames: Some(6),
+            },
+        ),
+        Ok(false)
+    ));
+    let e = world.get(key).expect("caster");
+    assert_eq!(e.doing, NpcDoing::Attack);
+    assert_eq!(e.cur_frame, 1);
+
+    world.step_single_tick(2);
+    world.step_single_tick(3);
+    let e = world.get(key).expect("caster");
+    assert_eq!(e.doing, NpcDoing::Cast);
+    assert_eq!(e.cur_frame, 3);
+    assert!(e.active_cast.is_some_and(|c| c.released));
+
+    assert!(matches!(
+        world.send_command(
+            key,
+            NpcCommand::Attack {
+                target_x: 512,
+                target_y: 512,
+                frames: Some(6),
+            },
+        ),
+        Ok(false)
+    ));
+    let e = world.get(key).expect("caster");
+    assert_eq!(e.doing, NpcDoing::Cast);
+    assert_eq!(e.cur_frame, 3);
+
+    for tick in 4..=6 {
+        world.step_single_tick(tick);
+    }
+    let e = world.get(key).expect("caster");
+    assert_eq!(e.doing, NpcDoing::Stand);
+    assert_eq!(e.cur_frame, 0);
+    assert!(matches!(
+        world.send_command(
+            key,
+            NpcCommand::Attack {
+                target_x: 512,
+                target_y: 512,
+                frames: Some(6),
+            },
+        ),
+        Ok(true)
+    ));
+}
+
+#[test]
+fn remote_attack_command_replaces_active_attack_but_is_rejected_during_cast() {
+    let (mut world, local_key) = create_cast_world();
+    let mut handler = WorldSyncHandler::new();
+    let remote_key = spawn_remote_npc_via_sync(&mut world, &mut handler, 2002);
+    assert_ne!(world.local_player, Some(remote_key));
+    assert_eq!(world.local_player, Some(local_key));
+
+    assert!(matches!(
+        world.send_command(
+            remote_key,
+            NpcCommand::Attack {
+                target_x: 1024,
+                target_y: 2048,
+                frames: Some(6),
+            },
+        ),
+        Ok(true)
+    ));
+    world.get_mut(remote_key).expect("remote").active_cast = Some(ActiveCastState {
+        skill_id: 101,
+        skill_level: 1,
+        target: WireAttackTarget::GroundMps { x: 1024, y: 2048 },
+        release_frame: 3,
+        total_frames: 6,
+        released: false,
+        cooldown_delay_ticks: 0,
+        cast_seq: 1,
+    });
+
+    world.step_single_tick(1);
+    let remote = world.get(remote_key).expect("remote");
+    assert_eq!(remote.doing, NpcDoing::Attack);
+    assert_eq!(remote.cur_frame, 1);
+
+    // Remote NPCs allow authoritative Attack to replace an active Attack windup.
+    assert!(matches!(
+        world.send_command(
+            remote_key,
+            NpcCommand::Attack {
+                target_x: 512,
+                target_y: 512,
+                frames: Some(6),
+            },
+        ),
+        Ok(true)
+    ));
+    let remote = world.get(remote_key).expect("remote");
+    assert_eq!(remote.doing, NpcDoing::Attack);
+    assert_eq!(remote.cur_frame, 0);
+
+    // Once in Cast (`m_Doing == 8`), Attack is rejected for remote NPCs too.
+    world.get_mut(remote_key).expect("remote").active_cast = Some(ActiveCastState {
+        skill_id: 101,
+        skill_level: 1,
+        target: WireAttackTarget::GroundMps { x: 512, y: 512 },
+        release_frame: 2,
+        total_frames: 6,
+        released: false,
+        cooldown_delay_ticks: 0,
+        cast_seq: 2,
+    });
+    world.step_single_tick(2);
+    world.step_single_tick(3);
+    let remote = world.get(remote_key).expect("remote");
+    assert_eq!(remote.doing, NpcDoing::Cast);
+    assert_eq!(remote.cur_frame, 2);
+
+    assert!(matches!(
+        world.send_command(
+            remote_key,
+            NpcCommand::Attack {
+                target_x: 256,
+                target_y: 256,
+                frames: Some(6),
+            },
+        ),
+        Ok(false)
+    ));
+    let remote = world.get(remote_key).expect("remote");
+    assert_eq!(remote.doing, NpcDoing::Cast);
+    assert_eq!(remote.cur_frame, 2);
+}

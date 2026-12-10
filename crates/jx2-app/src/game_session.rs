@@ -6919,15 +6919,88 @@ impl GameSession {
     pub fn request_cast(&mut self, skill_id: u16, target: CastTarget) -> CastDecision {
         let decision = self.check_cast(skill_id, target);
         if let CastDecision::Admitted(admitted) = decision {
+            let wire_target = match admitted.target {
+                CastTarget::Entity(id) => WireAttackTarget::EntityId(id),
+                CastTarget::GroundMps { x, y } => WireAttackTarget::GroundMps { x, y },
+            };
+            let combat_row = self.sim.world.skills.combat_row(admitted.skill_id);
+            let release_frame = combat_row.map_or(17, |r| r.burst_time).max(1) as u32;
+            let ankylose_frames = combat_row.map_or(0, |r| r.ankylose_time).max(0) as u32;
+            let total_frames = release_frame.saturating_add(ankylose_frames);
+            let cooldown_delay_ticks =
+                self.resolve_skill_cast_interval(admitted.skill_id, admitted.skill_level);
+
+            let Some(local_key) = self.sim.world.local_player else {
+                return CastDecision::Rejected(CastRejection::ActorUnavailable);
+            };
+            let caster_mps = self
+                .sim
+                .world
+                .get(local_key)
+                .map_or_else(|| WorldMpsCoord::new_2d(0, 0), WorldEntity::mps_pos);
+            let (target_x, target_y) = match wire_target {
+                WireAttackTarget::EntityId(id) => self
+                    .sim
+                    .world
+                    .get_by_dw_id(id)
+                    .and_then(|target_key| self.sim.world.get(target_key))
+                    .map_or((caster_mps.x, caster_mps.y), |target_entity| {
+                        let mps = target_entity.mps_pos();
+                        (mps.x, mps.y)
+                    }),
+                WireAttackTarget::GroundMps { x, y } => (x, y),
+                WireAttackTarget::CursorToken(_) => (caster_mps.x, caster_mps.y),
+            };
+            let frames = Some(u16::try_from(total_frames).unwrap_or(u16::MAX));
+            // Gate packet emission on FSM acceptance (`0x004a086a`).
+            if !matches!(
+                self.sim.world.send_command(
+                    local_key,
+                    NpcCommand::Attack {
+                        target_x,
+                        target_y,
+                        frames,
+                    },
+                ),
+                Ok(true)
+            ) {
+                return CastDecision::Rejected(CastRejection::ActorUnavailable);
+            }
+
             self.mount_channel = None;
             self.pending_chase_attack = None;
             if self.auto_move.is_active() || self.has_active_cross_map_plan() {
                 self.cancel_automove();
             }
-            let wire_target = match admitted.target {
-                CastTarget::Entity(id) => WireAttackTarget::EntityId(id),
-                CastTarget::GroundMps { x, y } => WireAttackTarget::GroundMps { x, y },
-            };
+
+            if let Some(entity) = self.sim.world.get_mut(local_key) {
+                let cast_seq = entity.allocate_cast_seq();
+                entity.last_skill_id = admitted.skill_id;
+                entity.last_skill_level = admitted.skill_level;
+                entity.last_attack_target = Some(wire_target);
+                entity.active_cast = Some(ActiveCastState {
+                    skill_id: admitted.skill_id,
+                    skill_level: admitted.skill_level,
+                    target: wire_target,
+                    release_frame,
+                    total_frames,
+                    released: false,
+                    cooldown_delay_ticks,
+                    cast_seq,
+                });
+            }
+
+            // Record cooldown on DoAttack entry with action_offset = total_frames (`0x004a3b73`).
+            let timing_adjust = self.sim.world.local_skills.timing_adjust(admitted.skill_id) as i32;
+            self.sim.world.cooldowns.record_cooldown(
+                admitted.skill_id,
+                self.sim.loop_rate,
+                total_frames,
+                cooldown_delay_ticks,
+                0,
+                timing_adjust,
+            );
+
             let pkt = jx2_protocol::npc::C2sNpcCommandSync::attack(
                 admitted.skill_id,
                 admitted.skill_level,
@@ -6937,62 +7010,6 @@ impl GameSession {
             );
             self.outbound_packets
                 .push(ClientPacket::NpcCommandSync(pkt));
-
-            let combat_row = self.sim.world.skills.combat_row(admitted.skill_id);
-            let release_frame = combat_row.map_or(17, |r| r.burst_time).max(1) as u32;
-            let total_frames = release_frame + 4;
-            let cooldown_delay_ticks =
-                self.resolve_skill_cast_interval(admitted.skill_id, admitted.skill_level);
-
-            if let Some(local_key) = self.sim.world.local_player {
-                let caster_mps = self
-                    .sim
-                    .world
-                    .get(local_key)
-                    .map_or_else(|| WorldMpsCoord::new_2d(0, 0), WorldEntity::mps_pos);
-                let (target_x, target_y) = match wire_target {
-                    WireAttackTarget::EntityId(id) => self
-                        .sim
-                        .world
-                        .get_by_dw_id(id)
-                        .and_then(|target_key| self.sim.world.get(target_key))
-                        .map_or((caster_mps.x, caster_mps.y), |target_entity| {
-                            let mps = target_entity.mps_pos();
-                            (mps.x, mps.y)
-                        }),
-                    WireAttackTarget::GroundMps { x, y } => (x, y),
-                    WireAttackTarget::CursorToken(_) => (caster_mps.x, caster_mps.y),
-                };
-                let frames = Some(u16::try_from(total_frames).unwrap_or(u16::MAX));
-                if matches!(
-                    self.sim.world.send_command(
-                        local_key,
-                        NpcCommand::Attack {
-                            target_x,
-                            target_y,
-                            frames,
-                        },
-                    ),
-                    Ok(true)
-                ) {
-                    if let Some(entity) = self.sim.world.get_mut(local_key) {
-                        let cast_seq = entity.allocate_cast_seq();
-                        entity.last_skill_id = admitted.skill_id;
-                        entity.last_skill_level = admitted.skill_level;
-                        entity.last_attack_target = Some(wire_target);
-                        entity.active_cast = Some(ActiveCastState {
-                            skill_id: admitted.skill_id,
-                            skill_level: admitted.skill_level,
-                            target: wire_target,
-                            release_frame,
-                            total_frames,
-                            released: false,
-                            cooldown_delay_ticks,
-                            cast_seq,
-                        });
-                    }
-                }
-            }
         }
         decision
     }

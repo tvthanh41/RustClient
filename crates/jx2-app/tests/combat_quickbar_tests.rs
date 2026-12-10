@@ -662,20 +662,34 @@ fn skill_cooldown_progress_normal_attack_zero_cd_and_type25_quickbar_cooldown() 
         },
     );
     assert!(matches!(decision, CastDecision::Admitted(_)));
+    let cast = session
+        .sim
+        .world
+        .get(local_key)
+        .expect("player")
+        .active_cast
+        .expect("active_cast");
+    let release_frame = cast.release_frame;
+    let total_frames = cast.total_frames;
     let camera = IsometricCamera::new(1280, 720);
     let mut now = std::time::Instant::now();
     let step_dt = std::time::Duration::from_millis(56);
-    for _ in 0..25 {
+    for step in 1..=25 {
         now += step_dt;
         let _ = session.update_simulated(step_dt, now, &camera);
         assert_eq!(session.skill_cooldown_progress(1), 1.0);
+        let expected_remaining = if step < release_frame {
+            u64::from(total_frames.saturating_sub(step))
+        } else {
+            0
+        };
         assert_eq!(
             session.sim.world.cooldowns.remaining_ticks(
                 1,
                 session.sim.world.current_tick,
                 &session.sim.world.skill_mutex
             ),
-            0
+            expected_remaining
         );
     }
 
