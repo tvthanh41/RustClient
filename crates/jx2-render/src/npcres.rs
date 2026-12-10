@@ -84,6 +84,16 @@ pub enum LogicalAction {
 }
 
 impl LogicalAction {
+    /// Returns `true` for looping stances/locomotion (`0..=4`) and `false` for one-shot actions (`5..=14`).
+    /// See `docs/evidence/npc-animation-loop-and-playback.md` (`KNpc::Paint` `0x004a0e6b..0x004a23a3`).
+    #[must_use]
+    pub const fn is_looping(self) -> bool {
+        matches!(
+            self,
+            Self::FightStand | Self::GuardStand | Self::NormalStand | Self::Walk | Self::Run
+        )
+    }
+
     /// Returns the Chinese column name in `\settings\npcres\` action tables.
     pub fn as_str(self) -> &'static str {
         match self {

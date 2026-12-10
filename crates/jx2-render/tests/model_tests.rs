@@ -566,3 +566,120 @@ fn real_pak_fl_bone01_displacement_is_small() {
         "FL_Bone01 max displacement {max_disp} >= 100.0"
     );
 }
+
+#[test]
+fn test_model3d_non_looping_clamps_and_resumes_on_set_looping() {
+    let mesh = Arc::new(make_synthetic_mesh(2, false));
+    // 3 frames @ 100.0ms interval => total_duration_ms = 3 * 100.0 = 300.0ms
+    let anim_set = Arc::new(make_synthetic_anim_set(2, 3, 100.0));
+    let mut model = Model3D::new(mesh, None, Some(anim_set));
+    assert!(model.set_clip("stand"));
+
+    model.set_looping(false);
+    assert!(!model.is_looping);
+    assert!(!model.is_finished);
+
+    // Advance past total duration
+    model.update(350.0);
+    assert!(model.is_finished);
+    assert_eq!(model.elapsed_ms, 300.0);
+    let final_pose = model.evaluate_pose();
+    // Frame 2 (num_frames - 1): anim.x = 2.0, offset.x = 0.0 => 2.0
+    assert_eq!(final_pose.bone_palette[0][3][0], 2.0);
+
+    // Further updates stay pinned at the final frame
+    model.update(150.0);
+    assert!(model.is_finished);
+    assert_eq!(model.elapsed_ms, 300.0);
+    assert_eq!(model.evaluate_pose().bone_palette[0][3][0], 2.0);
+
+    // Transitioning back to looping clears is_finished and resumes advancing
+    model.set_looping(true);
+    assert!(model.is_looping);
+    assert!(!model.is_finished);
+    model.update(50.0);
+    assert_eq!(model.elapsed_ms, 50.0);
+    assert!((model.evaluate_pose().bone_palette[0][3][0] - 0.5).abs() < 1e-5);
+}
+
+#[test]
+fn test_model3d_snap_to_end_holds_final_frame() {
+    let mesh = Arc::new(make_synthetic_mesh(2, false));
+    let anim_set = Arc::new(make_synthetic_anim_set(2, 3, 100.0));
+    let mut model = Model3D::new(mesh, None, Some(anim_set));
+    assert!(model.set_clip("stand"));
+
+    model.snap_to_end();
+    assert!(!model.is_looping);
+    assert!(model.is_finished);
+    assert_eq!(model.elapsed_ms, 300.0);
+    assert_eq!(model.evaluate_pose().bone_palette[0][3][0], 2.0);
+
+    model.update(100.0);
+    assert_eq!(model.elapsed_ms, 300.0);
+    assert_eq!(model.evaluate_pose().bone_palette[0][3][0], 2.0);
+}
+
+#[test]
+fn test_paperdoll_non_looping_clamp_snap_and_resume() {
+    let mesh = Arc::new(make_synthetic_mesh(2, false));
+    let anim_set = Arc::new(make_synthetic_anim_set(2, 3, 100.0));
+
+    let mut head = Model3D::new(Arc::clone(&mesh), None, Some(Arc::clone(&anim_set)));
+    let mut body = Model3D::new(Arc::clone(&mesh), None, Some(Arc::clone(&anim_set)));
+    let mut leg = Model3D::new(Arc::clone(&mesh), None, Some(Arc::clone(&anim_set)));
+    let mut mount = Model3D::new(mesh, None, Some(anim_set));
+    mount.set_clip("stand");
+
+    head.set_clip("stand");
+    body.set_clip("stand");
+    leg.set_clip("stand");
+
+    let mut pd = PaperdollCharacter::new();
+    pd.head = Some(head);
+    pd.body = Some(body);
+    pd.leg = Some(leg);
+    pd.mount = Some(mount);
+    pd.set_clip("stand");
+
+    // Non-looping playback clamps elapsed_ms and finishes all parts
+    pd.set_looping(false);
+    pd.update(350.0);
+    assert_eq!(pd.elapsed_ms, 300.0);
+    for part in [&pd.head, &pd.body, &pd.leg, &pd.mount]
+        .into_iter()
+        .flatten()
+    {
+        assert!(!part.is_looping);
+        assert!(part.is_finished);
+        assert_eq!(part.elapsed_ms, 300.0);
+        assert_eq!(part.evaluate_pose().bone_palette[0][3][0], 2.0);
+    }
+
+    // Re-enabling looping clears part.is_finished and resumes advancing
+    pd.set_looping(true);
+    pd.update(50.0);
+    assert!((pd.elapsed_ms - 350.0).abs() < 1e-5);
+    for part in [&pd.head, &pd.body, &pd.leg, &pd.mount]
+        .into_iter()
+        .flatten()
+    {
+        assert!(part.is_looping);
+        assert!(!part.is_finished);
+        assert!((part.elapsed_ms - 50.0).abs() < 1e-5);
+    }
+
+    // snap_to_end() holds final frame immediately across all parts
+    pd.snap_to_end();
+    assert!(!pd.is_looping);
+    assert_eq!(pd.elapsed_ms, 300.0);
+    for part in [&pd.head, &pd.body, &pd.leg, &pd.mount]
+        .into_iter()
+        .flatten()
+    {
+        assert!(!part.is_looping);
+        assert!(part.is_finished);
+        assert_eq!(part.elapsed_ms, 300.0);
+        assert_eq!(part.evaluate_pose().bone_palette[0][3][0], 2.0);
+    }
+}

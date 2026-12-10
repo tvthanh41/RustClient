@@ -1222,3 +1222,33 @@ fn real_weapon_row_19_resolves_one_side_by_hand_mode() {
     );
     assert_eq!(mode1.right, None);
 }
+
+#[test]
+fn test_logical_action_is_looping_partition() {
+    let looping_actions = [
+        LogicalAction::FightStand,
+        LogicalAction::GuardStand,
+        LogicalAction::NormalStand,
+        LogicalAction::Walk,
+        LogicalAction::Run,
+    ];
+    for action in looping_actions {
+        assert!(action.is_looping(), "{action:?} must loop");
+    }
+
+    let one_shot_actions = [
+        LogicalAction::Hurt,
+        LogicalAction::Block,
+        LogicalAction::Dodge,
+        LogicalAction::Knockback,
+        LogicalAction::Knockdown,
+        LogicalAction::Death,
+        LogicalAction::GetUp,
+        LogicalAction::Attack1,
+        LogicalAction::Attack2,
+        LogicalAction::CritAttack,
+    ];
+    for action in one_shot_actions {
+        assert!(!action.is_looping(), "{action:?} must not loop");
+    }
+}

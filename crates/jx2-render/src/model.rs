@@ -179,6 +179,25 @@ impl Model3D {
         self.active_clip.is_some()
     }
 
+    /// Sets whether the active clip loops, clearing `is_finished` when re-enabling looping.
+    pub fn set_looping(&mut self, looping: bool) {
+        self.is_looping = looping;
+        if looping {
+            self.is_finished = false;
+        }
+    }
+
+    /// Snaps a one-shot clip directly to its final frame and marks playback finished (`Corpse`).
+    pub fn snap_to_end(&mut self) {
+        self.is_looping = false;
+        if let Some(total_dur) = self.get_active_clip().map(|c| c.total_duration_ms()) {
+            if total_dur.is_finite() && total_dur > 0.0 {
+                self.elapsed_ms = total_dur;
+            }
+        }
+        self.is_finished = true;
+    }
+
     /// Rebinds the bone mapping between `self.mesh` and the currently active animation clip.
     pub fn rebind_bone_map(&mut self) {
         let bone_count = self.mesh.bones.len();
@@ -525,15 +544,59 @@ impl PaperdollCharacter {
             .map(|c| c.total_duration_ms())
     }
 
+    /// Sets looping playback across the paperdoll and its active parts (`head`, `body`, `leg`, `mount`).
+    pub fn set_looping(&mut self, looping: bool) {
+        self.is_looping = looping;
+        for part in [
+            &mut self.head,
+            &mut self.body,
+            &mut self.leg,
+            &mut self.mount,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            part.set_looping(looping);
+        }
+    }
+
+    /// Snaps the paperdoll and its active parts to the final frame (`Corpse`).
+    pub fn snap_to_end(&mut self) {
+        self.is_looping = false;
+        if let Some(total_dur) = self.current_clip_duration_ms() {
+            if total_dur.is_finite() && total_dur > 0.0 {
+                self.elapsed_ms = total_dur;
+            }
+        }
+        for part in [
+            &mut self.head,
+            &mut self.body,
+            &mut self.leg,
+            &mut self.mount,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            part.snap_to_end();
+        }
+    }
+
     /// Advances animation playback time and synchronizes all part transforms and sockets.
     pub fn update(&mut self, dt_ms: f32) {
         let effective_speed = (self.speed_percent / 100.0).max(0.01);
         self.elapsed_ms += dt_ms * effective_speed;
+        if !self.is_looping {
+            if let Some(total_dur) = self.current_clip_duration_ms() {
+                if total_dur.is_finite() && total_dur > 0.0 && self.elapsed_ms >= total_dur {
+                    self.elapsed_ms = total_dur;
+                }
+            }
+        }
 
         // 1. If mounted, update mount and compute rider anchor matrix
         let rider_world = if let Some(m) = &mut self.mount {
             m.speed_percent = self.speed_percent;
-            m.is_looping = self.is_looping;
+            m.set_looping(self.is_looping);
             m.world_transform = self.world_transform;
             m.update(dt_ms);
 
@@ -552,7 +615,7 @@ impl PaperdollCharacter {
         {
             part.elapsed_ms = self.elapsed_ms;
             part.speed_percent = self.speed_percent;
-            part.is_looping = self.is_looping;
+            part.set_looping(self.is_looping);
             part.world_transform = rider_world;
             part.update(0.0); // sync state without double-advancing elapsed_ms
         }

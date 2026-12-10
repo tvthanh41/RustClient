@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 116 | 107 | 0 | 9 |
+| 116 | 108 | 0 | 8 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -115,7 +115,7 @@
 | [TASK-22-51A](Task-22-51A.md) | `HIGH` | Add F3 Tabs 2..4 protocol codecs (`S2C 0x3e`, `S2C 0x7f`, `C2S 0x57` framing fix, `C2S 0x63`, `C2S 0x26` pet subs) | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-50A](Task-22-50A.md) |
 | [TASK-22-51B](Task-22-51B.md) | `MEDIUM` | Wire F3 Tab 2 Pet (`KPlayerTask` + `pets.txt`) and Tab 4 Marriage (`S2C 0x3e` + `KPlayerTask`) read-only sync & gating | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-50B](Task-22-50B.md), [TASK-22-51A](Task-22-51A.md) |
 | [TASK-22-51C](Task-22-51C.md) | `MEDIUM` | Wire F3 Tab 3 Master/Prentice (`S2C 0x7f` lineage sync, `C2S 0x57 sub=0x0e` request, `flags & 4` gating) | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-51B](Task-22-51B.md) |
-| [TASK-22-52A](Task-22-52A.md) | `HIGH` | Add `LogicalAction::is_looping` and non-looping/`snap_to_end` playback controls to `Model3D` and `PaperdollCharacter` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-51C](Task-22-51C.md) |
+| [TASK-22-52A](Task-22-52A.md) | `HIGH` | Add `LogicalAction::is_looping` and non-looping/`snap_to_end` playback controls to `Model3D` and `PaperdollCharacter` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-51C](Task-22-51C.md) |
 | [TASK-22-52B](Task-22-52B.md) | `HIGH` | Wire non-looping action playback and `Corpse` start-at-end snap across NormalNpc and Player visuals | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-52A](Task-22-52A.md) |
 | [TASK-22-53](Task-22-53.md) | `CRITICAL` | Stop emitting `SmoothDrift` without mutating spatial in `S2C 0x25` to fix stationary camera shake | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-51C](Task-22-51C.md) |
 | [TASK-22-54A](Task-22-54A.md) | `CRITICAL` | Parse `skill_res.txt` animation/SFX/blade columns and wire caster skill `.ani` clip playback | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-52B](Task-22-52B.md) |

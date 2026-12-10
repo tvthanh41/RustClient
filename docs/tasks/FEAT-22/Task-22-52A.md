@@ -1,6 +1,6 @@
 # TASK-22-52A: Add `LogicalAction::is_looping` and non-looping/`snap_to_end` playback controls to `Model3D` and `PaperdollCharacter`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, monster/player death animation looping remediation)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1.5h — stop and re-plan before exceeding 2.5h
@@ -58,11 +58,11 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-world/**` (wired in `TASK-22-52B`).
 
 ## Done when
-- [ ] `LogicalAction::is_looping` partitions all 15 variants (`0..=4` `true`, `5..=14` `false`).
-- [ ] `Model3D` and `PaperdollCharacter` expose `set_looping` and `snap_to_end`, and non-looping playback clamps without sticky `is_finished` freezes.
-- [ ] Scoped tests pass: `cargo test -p jx2-render --lib --test model_tests --test npcres_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test model_tests --test npcres_tests -- -D warnings` and `cargo fmt -p jx2-render -- --check`.
-- [ ] No unread field/state added.
+- [x] `LogicalAction::is_looping` partitions all 15 variants (`0..=4` `true`, `5..=14` `false`).
+- [x] `Model3D` and `PaperdollCharacter` expose `set_looping` and `snap_to_end`, and non-looping playback clamps without sticky `is_finished` freezes.
+- [x] Scoped tests pass: `cargo test -p jx2-render --lib --test model_tests --test npcres_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test model_tests --test npcres_tests -- -D warnings` and `cargo fmt -p jx2-render -- --check`.
+- [x] No unread field/state added.
 
 ## Log (one line per work session, maximum 5)
-- (pending execution)
+- 2026-12-10: Implemented `LogicalAction::is_looping`, `Model3D`/`PaperdollCharacter` `set_looping`/`snap_to_end`, and non-looping clamp; scoped `jx2-render` tests/clippy/fmt clean and Neon review approved.
