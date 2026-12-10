@@ -1856,7 +1856,7 @@ impl WorldState {
                                 self.cooldowns.record_cooldown(
                                     cast.skill_id,
                                     self.current_tick,
-                                    cast.release_frame,
+                                    0,
                                     cast.cooldown_delay_ticks,
                                     0,
                                     self.local_skills.timing_adjust(cast.skill_id) as i32,

@@ -5,7 +5,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use jx2_app::{CombatAction, CombatInputOutcome, GameSession};
-use jx2_combat::{CastDecision, CastTarget, QuickBarSlotEntry};
+use jx2_combat::{
+    CastDecision, CastTarget, QuickBarSlotEntry, SkillCombatRow, SkillDef, SkillMutexTable,
+};
 use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_BAG, ROOM_EQUIP};
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
 use jx2_protocol::{
@@ -630,4 +632,184 @@ fn quickbar_chosen_level_drives_selection_check_cast_and_type25_self_cast() {
             param_z: 0,
         })]
     );
+}
+
+#[test]
+fn skill_cooldown_progress_normal_attack_zero_cd_and_type25_quickbar_cooldown() {
+    let sim = WorldSimulation::new(real_vfs()).expect("WorldSimulation::new must succeed");
+    let mut session = GameSession::new(sim);
+    let center = RegionCoord::new(3, 3);
+    assert!(session.feed_network_frame(&encode_s2c_frame(&sync_world_packet(1, center))));
+    assert!(session.feed_network_frame(&encode_s2c_frame(&player_sync_packet(0x1001, "CdTest"))));
+
+    // Unlearned skill always returns 1.0.
+    assert_eq!(session.skill_cooldown_progress(105), 1.0);
+
+    // Learn normal attack (ID 1, 0-cooldown) and a skill with cooldown (465 or 477).
+    session.sim.world.local_skills.apply_learned_level(1, 1);
+    session.sim.world.local_skills.apply_learned_level(105, 5);
+    session.sim.world.local_skills.apply_learned_level(477, 4);
+    assert_eq!(session.skill_cooldown_progress(1), 1.0);
+
+    // Cast normal attack (ID 1) through Attack -> Cast release: 0-cooldown stays progress == 1.0.
+    let local_key = session.sim.world.local_player.expect("local player");
+    let player_mps = session.sim.world.get(local_key).expect("player").mps_pos();
+    let decision = session.request_cast(
+        1,
+        CastTarget::GroundMps {
+            x: player_mps.x + 16,
+            y: player_mps.y,
+        },
+    );
+    assert!(matches!(decision, CastDecision::Admitted(_)));
+    let camera = IsometricCamera::new(1280, 720);
+    let mut now = std::time::Instant::now();
+    let step_dt = std::time::Duration::from_millis(56);
+    for _ in 0..25 {
+        now += step_dt;
+        let _ = session.update_simulated(step_dt, now, &camera);
+        assert_eq!(session.skill_cooldown_progress(1), 1.0);
+        assert_eq!(
+            session.sim.world.cooldowns.remaining_ticks(
+                1,
+                session.sim.world.current_tick,
+                &session.sim.world.skill_mutex
+            ),
+            0
+        );
+    }
+
+    // Record a cooldown on learned skill 105 and verify skill_cooldown_progress sweeps 0.0..1.0 -> 1.0.
+    let start_tick = session.sim.world.current_tick;
+    session
+        .sim
+        .world
+        .cooldowns
+        .record_cooldown(105, start_tick, 0, 10, 0, 0);
+    assert_eq!(session.skill_cooldown_progress(105), 0.0);
+    for step in 1..10 {
+        session.sim.world.current_tick = start_tick + step;
+        let p = session.skill_cooldown_progress(105);
+        assert!(
+            (0.0..1.0).contains(&p),
+            "expected progress in 0.0..1.0 at step {step}, got {p}"
+        );
+    }
+    session.sim.world.current_tick = start_tick + 10;
+    assert_eq!(session.skill_cooldown_progress(105), 1.0);
+
+    // Synthetic Type-25 skill with non-zero skill_cast_interval (18 ticks):
+    // verifies delay > 0, cooldown guard blocks re-trigger while active without resetting deadline,
+    // and re-triggering succeeds once cooldown expires.
+    const TYPE25_ID: u16 = 9477;
+    session.sim.world.skills.insert(SkillDef {
+        id: TYPE25_ID,
+        skill_type: 25,
+        style1: 0,
+        max_level: 10,
+        max_expand_level: 10,
+    });
+    session.sim.world.skills.insert_combat_row(
+        TYPE25_ID,
+        SkillCombatRow {
+            default_attribs: vec![("skill_cast_interval".to_string(), 18)],
+            ..SkillCombatRow::default()
+        },
+    );
+    session
+        .sim
+        .world
+        .local_skills
+        .apply_learned_level(TYPE25_ID, 2);
+    assert!(session
+        .assign_quickbar(0, 4, 4, 2, i32::from(TYPE25_ID))
+        .is_some());
+    let _ = session.drain_outbound_packets();
+
+    let before_tick = session.sim.world.current_tick;
+    let outcome = session.handle_combat_action(
+        CombatAction::ShortcutUseItemByPage { slot: 4, page: 1 },
+        &camera,
+        None,
+        None,
+    );
+    assert_eq!(outcome, CombatInputOutcome::QuickBarTriggered(4));
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+            npc_id: 0x1001,
+            cmd_kind: NpcCommandKind::from(0x11),
+            param_x: i32::from(TYPE25_ID),
+            param_y: 2,
+            param_z: 0,
+        })]
+    );
+    assert_eq!(
+        session.sim.world.cooldowns.action_deadline(TYPE25_ID),
+        Some(before_tick)
+    );
+    let initial_remaining = session.sim.world.cooldowns.remaining_ticks(
+        TYPE25_ID,
+        before_tick,
+        &session.sim.world.skill_mutex,
+    );
+    assert_eq!(initial_remaining, 18);
+
+    // Re-trigger while on cooldown: must neither emit a packet nor reset the deadline.
+    session.sim.world.current_tick = before_tick + 5;
+    let blocked = session.handle_combat_action(
+        CombatAction::ShortcutUseItemByPage { slot: 4, page: 1 },
+        &camera,
+        None,
+        None,
+    );
+    assert_eq!(blocked, CombatInputOutcome::QuickBarTriggered(4));
+    assert!(session.drain_outbound_packets().is_empty());
+    assert_eq!(
+        session.sim.world.cooldowns.action_deadline(TYPE25_ID),
+        Some(before_tick)
+    );
+    assert_eq!(
+        session.sim.world.cooldowns.remaining_ticks(
+            TYPE25_ID,
+            before_tick + 5,
+            &session.sim.world.skill_mutex,
+        ),
+        13
+    );
+
+    // Once expired, triggering again emits the immediate skill packet.
+    session.sim.world.current_tick = before_tick + 18;
+    let _ = session.handle_combat_action(
+        CombatAction::ShortcutUseItemByPage { slot: 4, page: 1 },
+        &camera,
+        None,
+        None,
+    );
+    assert_eq!(session.drain_outbound_packets().len(), 1);
+
+    // [SkillCDShare] mutex propagation through GameSession::skill_cooldown_progress:
+    // unlearned partner returns 1.0 even while mutex partner is on cooldown; once learned, it adopts
+    // the active max-deadline cooldown sweep.
+    const MUTEX_PARTNER_ID: u16 = 9106;
+    session.sim.world.skill_mutex = SkillMutexTable::parse_ini(
+        format!("[SkillCDShare]\nSkillSet0=105,{MUTEX_PARTNER_ID}\n").as_bytes(),
+    );
+    let mutex_start = session.sim.world.current_tick;
+    session
+        .sim
+        .world
+        .cooldowns
+        .record_cooldown(105, mutex_start, 0, 10, 0, 0);
+    assert_eq!(session.skill_cooldown_progress(MUTEX_PARTNER_ID), 1.0);
+    session
+        .sim
+        .world
+        .local_skills
+        .apply_learned_level(MUTEX_PARTNER_ID, 1);
+    session.sim.world.current_tick = mutex_start + 5;
+    assert_eq!(session.skill_cooldown_progress(105), 0.5);
+    assert_eq!(session.skill_cooldown_progress(MUTEX_PARTNER_ID), 0.5);
+    session.sim.world.current_tick = mutex_start + 10;
+    assert_eq!(session.skill_cooldown_progress(MUTEX_PARTNER_ID), 1.0);
 }

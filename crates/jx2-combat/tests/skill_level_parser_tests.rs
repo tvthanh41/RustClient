@@ -84,6 +84,7 @@ fn skill_26_fixture_resolves_exact_levels() {
     let def = SkillDef {
         id: 26,
         skill_type: 2,
+        style1: 0,
         max_level: 10,
         max_expand_level: 10,
     };
@@ -148,6 +149,7 @@ fn skill_1_fixture_preserves_default_attrib_and_empty_cost() {
     let def = SkillDef {
         id: 1,
         skill_type: -1,
+        style1: 0,
         max_level: 1,
         max_expand_level: 1,
     };
@@ -182,6 +184,7 @@ fn script_overrides_matching_default_attrib_key() {
     let def = SkillDef {
         id: 77,
         skill_type: 1,
+        style1: 0,
         max_level: 10,
         max_expand_level: 10,
     };
@@ -282,6 +285,7 @@ fn gbk_comments_and_strings_parse_without_utf8_failure() {
     let def = SkillDef {
         id: 500,
         skill_type: 1,
+        style1: 0,
         max_level: 10,
         max_expand_level: 10,
     };
@@ -315,6 +319,7 @@ fn rejects_procedural_script_missing_skill_table_and_invalid_levels() {
     let def = SkillDef {
         id: 26,
         skill_type: 2,
+        style1: 0,
         max_level: 10,
         max_expand_level: 10,
     };
@@ -370,6 +375,7 @@ fn none_script_bytes_respects_lvl_set_script_raw() {
     let def = SkillDef {
         id: 88,
         skill_type: 1,
+        style1: 0,
         max_level: 10,
         max_expand_level: 10,
     };
@@ -410,6 +416,7 @@ fn rejects_unknown_magic_factor_keys() {
     let def = SkillDef {
         id: 89,
         skill_type: 1,
+        style1: 0,
         max_level: 10,
         max_expand_level: 10,
     };
@@ -459,6 +466,7 @@ fn procedural_get_skill_level_data_with_lua_operators_reports_procedural_reason(
     let def = SkillDef {
         id: 90,
         skill_type: 1,
+        style1: 0,
         max_level: 10,
         max_expand_level: 10,
     };

@@ -83,3 +83,16 @@ For rect `(x1, y1)..(x2, y2)`, `color = 0x80000000`, elapsed `progress`:
 3. **`WorldState::step_entity_fsm` (`crates/jx2-world/src/world.rs:1718-1725`)** passes `action_offset = cast.release_frame` at `Attack -> Cast` release instead of `0`, double-counting windup and giving `0`-cooldown normal attacks (`ID=1,2`) a false 17-tick cooldown.
 4. **`CombatCooldowns` (`crates/jx2-combat/src/cooldown.rs:135-186`)** selects the first positive linked skill rather than max `cooldown_deadline`, and computes `remaining / duration` rather than `(now - start) / (end - start)`. Type-25 immediate skills (`trigger_quickbar_slot`), `S2C 0x26 cmd=0x19` (`apply_attack_cast_state`), and `S2C 0x34` tag `0x63` omit cooldown updates.
 5. **`U-CD-1`:** Equipment-driven %/flat cooldown reductions (`attr 0x14d..0x152`, `attr 0x16f`, tracked in `crates/jx2-combat/src/cooldown.rs:96`) and 2D `.3e` ready-flash playback (`\image\effect\sfx\其他\技能完毕.3e`) are orthogonal follow-ups.
+
+---
+
+## Addendum (2026-12-10): `S2C 0x34` Tag `0x63` Filters on `Style1`, Not `Type`
+
+- **Correction to §5:** `ClearCooldownRange` (`z_unpacked.exe 0x0051adc0`, called from `S2C 0x34` tag `0x63` at `0x00509ea9..0x00509f56`) queries `KSkill::vtable+0x4(6)` (`0x0051ae3c..0x0051ae49`), which filters on `[this + 0x1c]` (`"Style1"`, parsed via `GetInteger(..., "Style1", 0, &[this + 0x1c])` at `0x0059ad7a..0x0059ad99`), **not** `[this + 0x14]` (`"Type"`).
+- **Reproduce:**
+  ```powershell
+  $exe = "C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe"
+  objdump -d -M intel --start-address=0x0051adc0 --stop-address=0x0051aed2 $exe
+  objdump -d -M intel --start-address=0x0059ad60 --stop-address=0x0059ad9b $exe
+  ```
+- **Bitmask ranges (on `Style1`):** `bit 0` -> `0..=7`, `bit 1` -> `8..=13`, `bit 2` -> `16, 17, 19`, `bit 3` -> `18`. Missing/empty `Style1` defaults to `0`.

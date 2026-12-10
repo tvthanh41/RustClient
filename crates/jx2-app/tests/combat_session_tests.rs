@@ -298,7 +298,7 @@ fn session_replay_links_cast_projectile_and_authoritative_feedback() {
     assert_eq!(cast_wire.len(), 26);
     assert_eq!(cast_wire[0], 0x23);
 
-    // 2. update_simulated advances Attack -> Cast (1 CastReleaseEvent, missile spawned, cooldown active) -> Stand.
+    // 2. update_simulated advances Attack -> Cast (1 CastReleaseEvent, missile spawned, 0-cd ready) -> Stand.
     let active_cast = session
         .sim
         .world
@@ -338,15 +338,16 @@ fn session_replay_links_cast_projectile_and_authoritative_feedback() {
         !session.sim.world.missiles.is_empty(),
         "expected missile spawned in WorldState on cast release"
     );
-    assert!(
+    assert_eq!(
         session.sim.world.cooldowns.remaining_ticks(
             SKILL_ID,
             session.sim.loop_rate,
             &session.sim.world.skill_mutex,
-        ) > 0,
-        "expected skill cooldown active after release"
+        ),
+        0,
+        "0-cooldown normal attack (ID=1) must stay ready after release"
     );
-    assert!(session.quickbar_page_views(0)[0].cooldown_fraction > 0.0);
+    assert_eq!(session.quickbar_page_views(0)[0].cooldown_fraction, 0.0);
 
     let mut saw_rendered_missile = !release_frame_render.missiles.is_empty();
     for _ in release_frame..total_frames {

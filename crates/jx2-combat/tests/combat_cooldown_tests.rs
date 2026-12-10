@@ -120,3 +120,34 @@ fn skill_mutex_multi_set_dedup_and_from_vfs() {
     assert_eq!(loaded.linked_cd_skills(20), &[10, 30]);
     assert_eq!(loaded.linked_cd_skills(30), &[20]);
 }
+
+#[test]
+fn cooldown_progress_uses_max_deadline_linked_skill_and_clear_skill_ids() {
+    let mutex = SkillMutexTable::parse_ini(b"[SkillCDShare]\nSkillSet0=465,967,968\n");
+    let mut cooldowns = CombatCooldowns::default();
+
+    // Ready skills report progress 1.0.
+    assert_eq!(cooldowns.cooldown_progress(465, 100, &mutex), 1.0);
+
+    // Record shorter cooldown on self (465: 100..110) and longer cooldown on linked skill (968: 100..120).
+    // Max deadline (968: 100..120) must govern both remaining_ticks and cooldown_progress for 465 and 967.
+    cooldowns.record_cooldown(465, 100, 0, 10, 0, 0);
+    cooldowns.record_cooldown(967, 100, 0, 5, 0, 0);
+    cooldowns.record_cooldown(968, 100, 0, 20, 0, 0);
+
+    assert_eq!(cooldowns.remaining_ticks(465, 105, &mutex), 15);
+    assert!((cooldowns.cooldown_progress(465, 105, &mutex) - 0.25).abs() < 1e-6);
+    assert!((cooldowns.cooldown_progress(967, 110, &mutex) - 0.5).abs() < 1e-6);
+    assert_eq!(cooldowns.cooldown_progress(465, 120, &mutex), 1.0);
+
+    // When now_tick < start_tick (action_offset > 0), progress returns 1.0.
+    cooldowns.record_cooldown(50, 200, 4, 10, 0, 0);
+    assert_eq!(cooldowns.cooldown_progress(50, 202, &mutex), 1.0);
+    assert!((cooldowns.cooldown_progress(50, 209, &mutex) - 0.5).abs() < 1e-6);
+
+    // clear_skill_ids removes only the targeted IDs.
+    cooldowns.clear_skill_ids([968, 465]);
+    assert_eq!(cooldowns.remaining_ticks(465, 105, &mutex), 0);
+    assert_eq!(cooldowns.cooldown_progress(465, 105, &mutex), 1.0);
+    assert_eq!(cooldowns.remaining_ticks(50, 205, &mutex), 9);
+}

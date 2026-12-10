@@ -55,6 +55,7 @@ const SKILL_RES_UNIX: &str = "settings/skill/skill_res.txt";
 pub struct SkillDef {
     pub id: u16,
     pub skill_type: i32,
+    pub style1: i32,
     pub max_level: i32,
     pub max_expand_level: i32,
 }
@@ -185,6 +186,7 @@ struct HeaderColumns {
     id: usize,
     name: Option<usize>,
     skill_type: Option<usize>,
+    style1: Option<usize>,
     max_level: Option<usize>,
     max_expand_level: Option<usize>,
     use_range: Option<usize>,
@@ -207,6 +209,7 @@ impl HeaderColumns {
         let mut col_id = None;
         let mut name_col = None;
         let mut skill_type = None;
+        let mut style1 = None;
         let mut max_level = None;
         let mut max_expand_level = None;
         let mut use_range = None;
@@ -230,6 +233,7 @@ impl HeaderColumns {
                 "ID" => col_id = Some(idx),
                 "Name" => name_col = Some(idx),
                 "Type" => skill_type = Some(idx),
+                "Style1" => style1 = Some(idx),
                 "MaxLevel" => max_level = Some(idx),
                 "MaxExpandLevel" => max_expand_level = Some(idx),
                 "UseRange" => use_range = Some(idx),
@@ -265,6 +269,7 @@ impl HeaderColumns {
             id: col_id?,
             name: name_col,
             skill_type,
+            style1,
             max_level,
             max_expand_level,
             use_range,
@@ -409,6 +414,7 @@ impl SkillTable {
             let skill_type = cols
                 .skill_type
                 .map_or(-2, |idx| parse_cell_i32(&cells, idx, -2));
+            let style1 = cols.style1.map_or(0, |idx| parse_cell_i32(&cells, idx, 0));
             let type_mod = skill_type % 100;
             if type_mod <= -2 || type_mod >= 51 {
                 continue;
@@ -476,6 +482,7 @@ impl SkillTable {
                 SkillDef {
                     id: id_u16,
                     skill_type,
+                    style1,
                     max_level,
                     max_expand_level,
                 },
@@ -531,6 +538,10 @@ impl SkillTable {
 
     pub fn insert(&mut self, skill: SkillDef) {
         self.skills.insert(skill.id, skill);
+    }
+
+    pub fn insert_combat_row(&mut self, id: u16, row: SkillCombatRow) {
+        self.combat_rows.insert(id, row);
     }
 
     #[must_use]

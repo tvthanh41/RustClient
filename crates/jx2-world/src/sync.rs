@@ -475,8 +475,8 @@ impl WorldSyncHandler {
     /// `KNpc+0x108` (`kind`), `KNpc+0x211`/`+0x212`, `KNpc+0x36c..+0x378` (`effective_damage`),
     /// paperdoll appearance tags `0x00..=0x09` (`0x0b` ignored, U-22-33B-2), local EXP
     /// `0x0a`/`0x0e..=0x0f`, local vitals `0x10..=0x19`, stat/equip tags `0x1a`, `0x2f..=0x38`,
-    /// `0x48`, `0x4f`, and combat/speed/element tags `0x1f`, `0x2c`, `0x3b..=0x3f`, `0x42`,
-    /// `0x72..=0x7b`, `0x82..=0x87`, `0x89..=0x8a`.
+    /// `0x48`, `0x4f`, local cooldown-reset bitmask `0x63`, and combat/speed/element tags
+    /// `0x1f`, `0x2c`, `0x3b..=0x3f`, `0x42`, `0x72..=0x7b`, `0x82..=0x87`, `0x89..=0x8a`.
     fn on_npc_tag_value_sync(&mut self, world: &mut WorldState, p: &S2cNpcTagValueSync) {
         let Some(key) = world.get_by_dw_id(p.npc_id) else {
             return;
@@ -486,6 +486,7 @@ impl WorldSyncHandler {
             return;
         };
         let mut life_changed = false;
+        let mut clear_cd_mask: i16 = 0;
         for &(tag, value) in &p.pairs {
             match tag {
                 0x10 if is_local => {
@@ -592,6 +593,7 @@ impl WorldSyncHandler {
                 0x3e => entity.stat_sync.combat_attrs.outer_def_flat = i32::from(value as i16),
                 0x3f => entity.stat_sync.combat_attrs.inner_def_flat = i32::from(value as i16),
                 0x42 => entity.stat_sync.combat_attrs.cast_speed = i32::from(value as i16),
+                0x63 if is_local => clear_cd_mask |= value as i16,
                 0x72..=0x7b => {
                     let idx = usize::from((tag - 0x72) / 2);
                     if tag % 2 == 0 {
@@ -650,6 +652,22 @@ impl WorldSyncHandler {
                     .min(100) as u8;
                 }
             }
+        }
+        if clear_cd_mask != 0 {
+            let ids: Vec<u16> = world
+                .cooldowns
+                .tracked_skill_ids()
+                .filter(|&skill_id| {
+                    world.skills.get(skill_id).is_some_and(|def| {
+                        let style = def.style1;
+                        ((clear_cd_mask & 0x01) != 0 && (0..=7).contains(&style))
+                            || ((clear_cd_mask & 0x02) != 0 && (8..=13).contains(&style))
+                            || ((clear_cd_mask & 0x04) != 0 && matches!(style, 16 | 17 | 19))
+                            || ((clear_cd_mask & 0x08) != 0 && style == 18)
+                    })
+                })
+                .collect();
+            world.cooldowns.clear_skill_ids(ids);
         }
     }
 
@@ -1814,11 +1832,35 @@ fn apply_attack_cast_state(world: &mut WorldState, key: EntityKey, decoded: &Dec
         return;
     }
     let action_rate = ((decoded.param4 >> 16) & 0xff) * 10;
-    let burst_time = world
-        .skills
-        .combat_row(decoded.skill_id)
-        .map_or(17, |r| r.burst_time)
-        .max(1);
+    let combat_row = world.skills.combat_row(decoded.skill_id);
+    let burst_time = combat_row.map_or(17, |r| r.burst_time).max(1);
+    let existing_delay = if world.local_player == Some(key) {
+        world
+            .get(key)
+            .and_then(|e| e.active_cast)
+            .filter(|c| {
+                !c.released
+                    && c.skill_id == decoded.skill_id
+                    && c.skill_level == decoded.skill_level
+            })
+            .map(|c| c.cooldown_delay_ticks)
+    } else {
+        None
+    };
+    let cooldown_delay_ticks = if world.local_player == Some(key) {
+        combat_row
+            .and_then(|row| {
+                row.default_attribs
+                    .iter()
+                    .rev()
+                    .find(|(k, _)| k == "skill_cast_interval")
+                    .map(|(_, v)| *v)
+            })
+            .or(existing_delay)
+            .unwrap_or(0)
+    } else {
+        0
+    };
     let release_frame = if action_rate > 0 {
         u32::try_from((i64::from(burst_time) * 100 / i64::from(action_rate)).max(1))
             .unwrap_or(u32::MAX)
@@ -1834,7 +1876,7 @@ fn apply_attack_cast_state(world: &mut WorldState, key: EntityKey, decoded: &Dec
             release_frame,
             total_frames: release_frame.saturating_add(4),
             released: false,
-            cooldown_delay_ticks: 0,
+            cooldown_delay_ticks,
             cast_seq,
         });
         Some(cast_seq)

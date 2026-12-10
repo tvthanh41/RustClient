@@ -123,15 +123,40 @@ impl CombatCooldowns {
 
     /// Returns remaining cooldown ticks for `skill_id` at `now_tick` (`0` when `deadline <= now_tick`).
     ///
-    /// Checks `skill_id` directly first; if ready (`0`), checks `mutex.linked_cd_skills(skill_id)`
-    /// and returns the first positive remaining ticks.
+    /// Picks the entry with the maximum `cooldown_deadline` across `skill_id` and all
+    /// `mutex.linked_cd_skills(skill_id)` (`0x0051a360`).
     pub fn remaining_ticks(&self, skill_id: u16, now_tick: u64, mutex: &SkillMutexTable) -> u64 {
         self.active_blocking_cooldown(skill_id, now_tick, mutex)
             .map_or(0, |(_, remaining)| remaining)
     }
 
+    /// Returns elapsed cooldown progress in `0.0..1.0` while on cooldown, or `1.0` when ready.
+    ///
+    /// Legacy anchor: `KSkillList::GetSkillCooldownProgress` (`0x0051a360`).
+    pub fn cooldown_progress(&self, skill_id: u16, now_tick: u64, mutex: &SkillMutexTable) -> f32 {
+        let Some((blocking_skill, _)) = self.active_blocking_cooldown(skill_id, now_tick, mutex)
+        else {
+            return 1.0;
+        };
+        let start_tick = self
+            .action_deadlines
+            .get(&blocking_skill)
+            .copied()
+            .unwrap_or(0);
+        let end_tick = self
+            .cooldown_deadlines
+            .get(&blocking_skill)
+            .copied()
+            .unwrap_or(0);
+        if end_tick > now_tick && now_tick >= start_tick {
+            (now_tick - start_tick) as f32 / (end_tick - start_tick) as f32
+        } else {
+            1.0
+        }
+    }
+
     /// Returns the remaining cooldown fraction in `0.0..=1.0` for the active blocking skill
-    /// (direct or first positive linked skill), returning `0.0` when ready or when duration is `0`.
+    /// (direct or max-deadline linked skill), returning `0.0` when ready or when duration is `0`.
     pub fn cooldown_fraction(&self, skill_id: u16, now_tick: u64, mutex: &SkillMutexTable) -> f32 {
         let Some((blocking_skill, remaining)) =
             self.active_blocking_cooldown(skill_id, now_tick, mutex)
@@ -151,17 +176,25 @@ impl CombatCooldowns {
         (remaining as f32 / total as f32).clamp(0.0, 1.0)
     }
 
+    /// Clears recorded deadlines and durations for the given skill IDs (`0x0051adc0`).
+    pub fn clear_skill_ids<I: IntoIterator<Item = u16>>(&mut self, ids: I) {
+        for id in ids {
+            self.action_deadlines.remove(&id);
+            self.cooldown_deadlines.remove(&id);
+            self.cooldown_durations.remove(&id);
+        }
+    }
+
+    /// Iterates skill IDs with recorded cooldown state.
+    pub fn tracked_skill_ids(&self) -> impl Iterator<Item = u16> + '_ {
+        self.cooldown_deadlines.keys().copied()
+    }
+
     /// Clears all recorded action deadlines, cooldown deadlines, and durations.
     pub fn clear(&mut self) {
         self.action_deadlines.clear();
         self.cooldown_deadlines.clear();
         self.cooldown_durations.clear();
-    }
-
-    fn direct_remaining(&self, skill_id: u16, now_tick: u64) -> u64 {
-        self.cooldown_deadlines
-            .get(&skill_id)
-            .map_or(0, |&deadline| deadline.saturating_sub(now_tick))
     }
 
     fn active_blocking_cooldown(
@@ -170,18 +203,21 @@ impl CombatCooldowns {
         now_tick: u64,
         mutex: &SkillMutexTable,
     ) -> Option<(u16, u64)> {
-        let direct = self.direct_remaining(skill_id, now_tick);
-        if direct > 0 {
-            return Some((skill_id, direct));
-        }
+        let mut best_id = skill_id;
+        let mut best_deadline = self.cooldown_deadlines.get(&skill_id).copied().unwrap_or(0);
 
         for &linked_id in mutex.linked_cd_skills(skill_id) {
-            let linked_remaining = self.direct_remaining(linked_id, now_tick);
-            if linked_remaining > 0 {
-                return Some((linked_id, linked_remaining));
+            let linked_deadline = self
+                .cooldown_deadlines
+                .get(&linked_id)
+                .copied()
+                .unwrap_or(0);
+            if linked_deadline > best_deadline {
+                best_deadline = linked_deadline;
+                best_id = linked_id;
             }
         }
 
-        None
+        (best_deadline > now_tick).then(|| (best_id, best_deadline - now_tick))
     }
 }

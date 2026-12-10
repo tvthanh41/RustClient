@@ -106,6 +106,7 @@ fn world_loads_skill_catalog_and_uses_it_for_npc_med_sync() {
         Some(SkillDef {
             id: 1,
             skill_type: -1,
+            style1: 0,
             max_level: 2,
             max_expand_level: 2,
         })
@@ -129,6 +130,7 @@ fn world_loads_skill_catalog_and_uses_it_for_npc_med_sync() {
         Some(SkillDef {
             id: 24,
             skill_type: 1,
+            style1: 0,
             max_level: 5,
             max_expand_level: 7,
         })

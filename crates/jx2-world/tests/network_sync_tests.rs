@@ -1765,6 +1765,7 @@ fn min_sync_is_state_only_and_med_sync_is_positional() {
     world.skills.insert(SkillDef {
         id: 1,
         skill_type: -1,
+        style1: 0,
         max_level: 1,
         max_expand_level: 1,
     });

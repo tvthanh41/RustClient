@@ -3923,17 +3923,37 @@ impl GameSession {
                         .is_some_and(|def| def.skill_type % 100 == 25);
                     if is_type_25 {
                         if let Some(level) = self.resolve_learned_skill_level(skill_id, chosen) {
-                            if let Some(npc_id) = self.local_player_dw_id() {
-                                self.outbound_packets
-                                    .push(ClientPacket::NpcImmedCommandSync(
-                                        C2sNpcImmedCommandSync {
-                                            npc_id,
-                                            cmd_kind: NpcCommandKind::from(0x11),
-                                            param_x: i32::from(skill_id),
-                                            param_y: i32::from(level),
-                                            param_z: 0,
-                                        },
-                                    ));
+                            let now_tick = self.sim.world.current_tick;
+                            if self.sim.world.cooldowns.remaining_ticks(
+                                skill_id,
+                                now_tick,
+                                &self.sim.world.skill_mutex,
+                            ) == 0
+                            {
+                                if let Some(npc_id) = self.local_player_dw_id() {
+                                    self.outbound_packets
+                                        .push(ClientPacket::NpcImmedCommandSync(
+                                            C2sNpcImmedCommandSync {
+                                                npc_id,
+                                                cmd_kind: NpcCommandKind::from(0x11),
+                                                param_x: i32::from(skill_id),
+                                                param_y: i32::from(level),
+                                                param_z: 0,
+                                            },
+                                        ));
+                                    let delay_ticks =
+                                        self.resolve_skill_cast_interval(skill_id, level);
+                                    let timing_adjust =
+                                        self.sim.world.local_skills.timing_adjust(skill_id) as i32;
+                                    self.sim.world.cooldowns.record_cooldown(
+                                        skill_id,
+                                        now_tick,
+                                        0,
+                                        delay_ticks,
+                                        0,
+                                        timing_adjust,
+                                    );
+                                }
                             }
                         }
                     } else {
@@ -3964,6 +3984,24 @@ impl GameSession {
             &self.sim.world.skill_mutex,
             self.sim.loop_rate,
         )
+    }
+
+    /// Returns elapsed cooldown progress in `0.0..1.0` for `skill_id`, or `1.0` when ready or unlearned.
+    ///
+    /// Legacy anchor: `KSkillResManager::DrawSkillIcon` (`0x00466a11`) + `GetSkillCooldownProgress` (`0x0051a360`).
+    pub fn skill_cooldown_progress(&self, skill_id: u16) -> f32 {
+        if self.sim.world.local_skills.base_level(skill_id).is_none() {
+            return 1.0;
+        }
+        self.sim.world.cooldowns.cooldown_progress(
+            skill_id,
+            self.sim.world.current_tick,
+            &self.sim.world.skill_mutex,
+        )
+    }
+
+    fn resolve_skill_cast_interval(&self, skill_id: u16, skill_level: u8) -> i32 {
+        self.sim.resolve_skill_cast_interval(skill_id, skill_level)
     }
 
     /// Splits a stripped `Standard4` GameServer S2C TCP burst frame into subpackets and feeds
@@ -6857,24 +6895,8 @@ impl GameSession {
             let combat_row = self.sim.world.skills.combat_row(admitted.skill_id);
             let release_frame = combat_row.map_or(17, |r| r.burst_time).max(1) as u32;
             let total_frames = release_frame + 4;
-            let fallback_cooldown = combat_row
-                .and_then(|row| {
-                    row.default_attribs
-                        .iter()
-                        .rev()
-                        .find(|(k, _)| k == "skill_cast_interval")
-                        .map(|(_, v)| *v)
-                })
-                .unwrap_or(0);
-            let cooldown_delay_ticks = match self
-                .sim
-                .resolve_skill_level(admitted.skill_id, admitted.skill_level)
-            {
-                Some(Ok(data)) => data
-                    .attr_value("skill_cast_interval")
-                    .unwrap_or(fallback_cooldown),
-                _ => fallback_cooldown,
-            };
+            let cooldown_delay_ticks =
+                self.resolve_skill_cast_interval(admitted.skill_id, admitted.skill_level);
 
             if let Some(local_key) = self.sim.world.local_player {
                 let caster_mps = self

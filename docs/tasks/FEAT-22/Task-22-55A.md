@@ -1,6 +1,6 @@
 # TASK-22-55A: Fix `DoCast` cooldown `action_offset`, linked-skill max-deadline progress, `S2C 0x34` tag `0x63` clear, and `GameSession::skill_cooldown_progress`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, skill cooldown timing & session query remediation)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -41,11 +41,11 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-ui/**` and `crates/jx2-screens/src/host/skill_screen.rs` (owned by `TASK-22-55B` / `TASK-22-55C`).
 
 ## Done when
-- [ ] `DoCast` release passes `action_offset = 0`; 0-cooldown normal attacks (`ID=1,2`) never enter cooldown.
-- [ ] `GameSession::skill_cooldown_progress` returns `0.0..1.0` across self and `[SkillCDShare]` max-deadline mutex skills and `1.0` when ready or unlearned.
-- [ ] Scoped tests pass: `cargo test -p jx2-combat --lib --test combat_cooldown_tests --test combat_validator_tests`, `cargo test -p jx2-world --lib --test combat_cast_fsm_tests`, and `cargo test -p jx2-app --lib --test combat_quickbar_tests --test combat_cast_stages_tests --test combat_session_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-combat -p jx2-world -p jx2-app --lib --test combat_cooldown_tests --test combat_cast_fsm_tests --test combat_quickbar_tests --test combat_cast_stages_tests -- -D warnings` and `cargo fmt -p jx2-combat -p jx2-world -p jx2-app -- --check`.
-- [ ] No unread field/state added.
+- [x] `DoCast` release passes `action_offset = 0`; 0-cooldown normal attacks (`ID=1,2`) never enter cooldown.
+- [x] `GameSession::skill_cooldown_progress` returns `0.0..1.0` across self and `[SkillCDShare]` max-deadline mutex skills and `1.0` when ready or unlearned.
+- [x] Scoped tests pass: `cargo test -p jx2-combat --lib --test combat_cooldown_tests --test combat_validator_tests`, `cargo test -p jx2-world --lib --test combat_cast_fsm_tests`, and `cargo test -p jx2-app --lib --test combat_quickbar_tests --test combat_cast_stages_tests --test combat_session_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-combat -p jx2-world -p jx2-app --lib --test combat_cooldown_tests --test combat_cast_fsm_tests --test combat_quickbar_tests --test combat_cast_stages_tests -- -D warnings` and `cargo fmt -p jx2-combat -p jx2-world -p jx2-app -- --check`.
+- [x] No unread field/state added.
 
 ## Log (one line per work session, maximum 5)
-- (pending execution)
+- 2026-12-10: Fixed `DoCast` `action_offset = 0`, max-deadline `cooldown_progress`, `Style1`-filtered `S2C 0x34` tag `0x63` clear, `GameSession::skill_cooldown_progress`, and Type-25 quickbar cooldown guard; scoped tests/clippy/fmt clean and Neon review approved.

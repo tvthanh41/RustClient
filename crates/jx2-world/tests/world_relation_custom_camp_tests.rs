@@ -706,6 +706,7 @@ fn custom_camp_lifecycle_follows_binary() {
     world.skills.insert(SkillDef {
         id: 1,
         skill_type: -1,
+        style1: 0,
         max_level: 1,
         max_expand_level: 1,
     });

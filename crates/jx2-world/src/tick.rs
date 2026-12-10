@@ -106,6 +106,27 @@ impl WorldSimulation {
         Some(self.world.resolve_skill_level(vfs, skill_id, level))
     }
 
+    /// Resolves `skill_cast_interval` ticks from Lua level data, falling back to `skills.txt` defaults.
+    #[must_use]
+    pub fn resolve_skill_cast_interval(&self, skill_id: u16, skill_level: u8) -> i32 {
+        let fallback = self
+            .world
+            .skills
+            .combat_row(skill_id)
+            .and_then(|row| {
+                row.default_attribs
+                    .iter()
+                    .rev()
+                    .find(|(k, _)| k == "skill_cast_interval")
+                    .map(|(_, v)| *v)
+            })
+            .unwrap_or(0);
+        match self.resolve_skill_level(skill_id, skill_level) {
+            Some(Ok(data)) => data.attr_value("skill_cast_interval").unwrap_or(fallback),
+            _ => fallback,
+        }
+    }
+
     /// Decodes one complete S2C frame via `ProtocolDispatcher::decode_s2c`, applies it via
     /// `WorldSyncHandler::handle_packet`, and calls `WorldRenderBridge::prepare_entity_durations`
     /// whenever an entity is newly spawned or its duration-relevant visual identity changes.
@@ -138,8 +159,45 @@ impl WorldSimulation {
                 })
             });
 
+        let before_cast_seq = if matches!(packet, ServerPacket::NpcCommandSync(_)) {
+            self.world
+                .local_player
+                .and_then(|k| self.world.get(k))
+                .map(|e| e.cast_seq_counter)
+        } else {
+            None
+        };
+
         self.sync
             .handle_packet(&mut self.world, packet, self.loop_rate);
+
+        if let ServerPacket::NpcCommandSync(p) = packet {
+            if let Some(decoded) = p.decode_attack().filter(|d| d.skill_id != 0) {
+                if let Some(local_key) = self.world.local_player {
+                    let applied_local_cast = self.world.get(local_key).is_some_and(|e| {
+                        e.dw_id == p.npc_id
+                            && Some(e.cast_seq_counter) != before_cast_seq
+                            && e.active_cast
+                                .is_some_and(|c| !c.released && c.skill_id == decoded.skill_id)
+                    });
+                    if applied_local_cast {
+                        if let Some(Ok(data)) =
+                            self.resolve_skill_level(decoded.skill_id, decoded.skill_level)
+                        {
+                            if let Some(interval) = data.attr_value("skill_cast_interval") {
+                                if let Some(cast) = self
+                                    .world
+                                    .get_mut(local_key)
+                                    .and_then(|e| e.active_cast.as_mut())
+                                {
+                                    cast.cooldown_delay_ticks = interval;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         if let Some(after_key) = target_dw_id.and_then(|id| self.world.get_by_dw_id(id)) {
             let after_id = self

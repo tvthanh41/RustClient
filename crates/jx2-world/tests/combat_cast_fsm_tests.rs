@@ -1,5 +1,6 @@
 use jx2_protocol::npc::{
     NpcCommandKind, PackedNpcPosition, S2cNpcCommandSync, S2cNpcDeathSync, S2cNpcNormalSync,
+    S2cNpcTagValueSync,
 };
 use jx2_protocol::{ServerPacket, WireAttackTarget};
 use jx2_world::{
@@ -149,10 +150,10 @@ fn active_cast_transitions_attack_to_cast_at_release_and_stand_on_completion() {
             tick: 3,
         }]
     );
-    assert_eq!(world.cooldowns.action_deadline(101), Some(6));
+    assert_eq!(world.cooldowns.action_deadline(101), Some(3));
     assert_eq!(
         world.cooldowns.remaining_ticks(101, 3, &world.skill_mutex),
-        13
+        10
     );
     let e = world.get(key).unwrap();
     assert_eq!(e.doing, NpcDoing::Cast);
@@ -799,4 +800,267 @@ fn inbound_s2c_attack_skips_active_cast_when_skill_id_zero_or_rejected() {
         world.step_single_tick(tick);
         assert!(world.drain_cast_release_events().is_empty());
     }
+}
+
+#[test]
+fn s2c_0x34_tag_0x63_clears_matching_style1_cooldowns() {
+    let (mut world, local_key) = create_cast_world();
+    // Parse Style1 directly from skills.txt (and check missing/empty Style1 defaults to 0).
+    // Intentionally set Type (`skill_type`) to values in different bitmask buckets than Style1
+    // so filtering on `skill_type` instead of `style1` would fail.
+    let parsed = SkillTable::parse(
+        b"ID\tName\tType\tStyle1\tMaxLevel\tMaxExpandLevel\n\
+          101\tBit0\t18\t2\t10\t10\n\
+          102\tBit1\t2\t10\t10\t10\n\
+          103\tBit2\t10\t17\t10\t10\n\
+          104\tBit3\t17\t18\t10\t10\n\
+          105\tBlankStyle\t18\t\t10\t10\n",
+    );
+    assert_eq!(parsed.get(101).unwrap().style1, 2);
+    assert_eq!(parsed.get(105).unwrap().style1, 0);
+    world.skills = parsed;
+
+    for skill_id in [101, 102, 103, 104, 105] {
+        world.cooldowns.record_cooldown(skill_id, 10, 0, 20, 0, 0);
+    }
+
+    let mut handler = WorldSyncHandler::default();
+    // Clear bit 0 (Style1 0..=7) and bit 2 (Style1 16, 17, 19) -> clears 101, 103, 105; keeps 102, 104.
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 1001,
+            pairs: vec![(0x63, 0x05)],
+        }),
+        11,
+    );
+    assert_eq!(
+        world.cooldowns.remaining_ticks(101, 11, &world.skill_mutex),
+        0
+    );
+    assert_eq!(
+        world.cooldowns.remaining_ticks(103, 11, &world.skill_mutex),
+        0
+    );
+    assert_eq!(
+        world.cooldowns.remaining_ticks(105, 11, &world.skill_mutex),
+        0
+    );
+    assert_eq!(
+        world.cooldowns.remaining_ticks(102, 11, &world.skill_mutex),
+        19
+    );
+    assert_eq!(
+        world.cooldowns.remaining_ticks(104, 11, &world.skill_mutex),
+        19
+    );
+
+    // Clear bit 1 (Style1 8..=13) and bit 3 (Style1 18) -> clears 102 and 104.
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 1001,
+            pairs: vec![(0x63, 0x0a)],
+        }),
+        12,
+    );
+    assert_eq!(
+        world.cooldowns.remaining_ticks(102, 12, &world.skill_mutex),
+        0
+    );
+    assert_eq!(
+        world.cooldowns.remaining_ticks(104, 12, &world.skill_mutex),
+        0
+    );
+    assert!(world.get(local_key).is_some());
+}
+
+#[test]
+fn s2c_0x26_apply_attack_cast_state_resolves_lua_interval_for_local_and_zero_for_remote() {
+    use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
+    use jx2_protocol::S2cSyncWorld;
+    use jx2_vfs::{FindFileMode, VirtualFileSystem};
+    use jx2_world::WorldSimulation;
+    use std::fs;
+    use std::sync::Arc;
+
+    let temp_root =
+        std::env::temp_dir().join(format!("jx2_cast_fsm_s2c_0x26_{}", std::process::id()));
+    if temp_root.exists() {
+        let _ = fs::remove_dir_all(&temp_root);
+    }
+    let write_file = |rel: &str, bytes: &[u8]| {
+        let path = temp_root.join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("create parent dirs");
+        }
+        fs::write(&path, bytes).expect("write temp file");
+    };
+    write_file("settings/npcs.txt", b"Name\tKind\n");
+    write_file(
+        "settings/player/player_setting.ini",
+        b"[Main]\nWalk=6\nRun=12\n",
+    );
+    write_file(
+        "settings/npcres/character_name_color.ini",
+        b"[NPC]\nLEVEL_DIFF_1=-999,0xff00ff00\n",
+    );
+    for npcres_file in [
+        "settings/npcres/人物类型.txt",
+        "settings/npcres/普通npc资源.txt",
+        "settings/npcres/普通npc资源信息.txt",
+        "settings/npcres/基本动作表.txt",
+        "settings/npcres/武器图形类型表.txt",
+        "settings/npcres/无坐骑行为关联表.txt",
+        "settings/npcres/有坐骑行为关联表.txt",
+    ] {
+        write_file(npcres_file, b"ID\n");
+    }
+    write_file(
+        "settings/skill/skills.txt",
+        b"ID\tName\tType\tStyle1\tMaxLevel\tMaxExpandLevel\tBurstTime\tLvlSetScript\n\
+          301\tLuaIntervalSkill\t1\t1\t10\t10\t2\t\\script\\skill\\test_301.lua\n",
+    );
+    write_file(
+        "script/skill/test_301.lua",
+        b"SKILL = {\n\
+          \tSKILL_LEVEL_BASE_ATTRIB = {\n\
+          \t\t{\"skill_cast_interval\", {{1, 15}, {10, 24}}},\n\
+          \t},\n\
+          }\n",
+    );
+
+    let vfs = Arc::new(VirtualFileSystem::new(&temp_root, FindFileMode::DiskFirst));
+    let mut sim = WorldSimulation::new(vfs).expect("WorldSimulation::new must succeed");
+
+    assert!(
+        sim.apply_decoded_server_packet(&ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 1,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }))
+    );
+    assert!(
+        sim.apply_decoded_server_packet(&ServerPacket::PlayerNormalSync(Box::new(
+            S2cPlayerNormalSync {
+                player_id: 1001,
+                sex: 1,
+                figure: 0,
+                level: 30,
+                camp: 1,
+                raw_0b: 0,
+                aux_0c: 0,
+                exp_low: 0,
+                exp_high: 0,
+                stat_15: 0,
+                stat_17: 0,
+                stat_19: 0,
+                stat_1b: 0,
+                stat_1d: 0,
+                field_1f: 0,
+                life: 100,
+                field_27: 0,
+                mana: 100,
+                field_2f: 0,
+                attr_11_raw: 0,
+                field_33: 0,
+                map_x: 128,
+                map_y: 128,
+                state_flags: 0x0001,
+                bag_silver: 0,
+                storage_silver: 0,
+                tong_name: String::new(),
+                tong_title: String::new(),
+                tong_field: 0,
+                tong_flag: 0,
+                stall_name: String::new(),
+                name: "LocalCaster".to_string(),
+                secondary_name: String::new(),
+                feature_flags: 0,
+                player_word_ee: 0,
+                anti_addiction: AntiAddictionState::default(),
+                stat_f9: 0,
+                stat_fd: 0,
+                stat_101: 0,
+                stat_105: 0,
+                stat_109: 0,
+                tong_name_id: 0,
+            },
+        )))
+    );
+    let local_key = sim.world.local_player.expect("local player spawned");
+    let remote_key = spawn_remote_npc_via_sync(&mut sim.world, &mut sim.sync, 2002);
+
+    // 1. Pre-seed local active_cast as GameSession::request_cast does, then echo S2C 0x26 cmd=0x19:
+    // Lua-resolved skill_cast_interval (15 at level 1) must be preserved/resolved, NOT clobbered to 0.
+    {
+        let local = sim.world.get_mut(local_key).unwrap();
+        assert!(local.apply_command(NpcCommand::Attack {
+            target_x: 200,
+            target_y: 200,
+            frames: Some(6),
+        }));
+        local.active_cast = Some(ActiveCastState {
+            skill_id: 301,
+            skill_level: 1,
+            target: WireAttackTarget::GroundMps { x: 200, y: 200 },
+            release_frame: 2,
+            total_frames: 6,
+            released: false,
+            cooldown_delay_ticks: 15,
+            cast_seq: 1,
+        });
+    }
+    assert!(
+        sim.apply_decoded_server_packet(&ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 1001,
+            cmd_kind: NpcCommandKind::Attack,
+            param_x: 200,
+            param_y: 200,
+            param_z: (1 << 16) | 301,
+            extra: 0,
+            skill_params: Some((10 << 16, 0)),
+        }))
+    );
+    let local_cast = sim
+        .world
+        .get(local_key)
+        .unwrap()
+        .active_cast
+        .expect("local active_cast after S2C 0x26");
+    assert_eq!(local_cast.skill_id, 301);
+    assert_eq!(local_cast.skill_level, 1);
+    assert_eq!(local_cast.cooldown_delay_ticks, 15);
+
+    // 2. Remote entity receiving S2C 0x26 cmd=0x19 for the same Lua skill gets cooldown_delay_ticks == 0.
+    assert!(
+        sim.apply_decoded_server_packet(&ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 2002,
+            cmd_kind: NpcCommandKind::Attack,
+            param_x: 200,
+            param_y: 200,
+            param_z: (10 << 16) | 301,
+            extra: 0,
+            skill_params: Some((10 << 16, 0)),
+        }))
+    );
+    let remote_cast = sim
+        .world
+        .get(remote_key)
+        .unwrap()
+        .active_cast
+        .expect("remote active_cast after S2C 0x26");
+    assert_eq!(remote_cast.cooldown_delay_ticks, 0);
+
+    // Stepping past release_frame (2) records local cooldown (15) and leaves remote cooldown unaffected.
+    sim.step_ticks(2);
+    assert_eq!(
+        sim.world
+            .cooldowns
+            .remaining_ticks(301, sim.world.current_tick, &sim.world.skill_mutex),
+        15
+    );
+
+    let _ = fs::remove_dir_all(&temp_root);
 }
