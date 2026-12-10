@@ -14,11 +14,15 @@ use jx2_protocol::npc::{
     NpcCommandKind, NpcNormalEquipRaw, PackedNpcPosition, S2cNpcCommandSync, S2cNpcDeathSync,
     S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcTagValueSync,
 };
-use jx2_protocol::player::{AntiAddictionState, S2cPlayerAttrSync, S2cPlayerNormalSync};
+use jx2_protocol::player::{
+    AntiAddictionState, S2cNpcNicknameSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
+    S2cPlayerCharmSync, S2cPlayerNormalSync, S2cPlayerRebornSync,
+};
 use jx2_protocol::{
     C2sNpcImmedCommandSync, C2sSetQuickBar, ClientPacket, CombatStatusPayload, ItemGridCoord,
     MissileSyncPhase, ProtocolDispatcher, S2cCombatFeedback, S2cCombatStatus, S2cItemSync,
-    S2cMissileRemove, S2cMissileSync, S2cOpenUiSync, S2cSyncWorld, ServerPacket, WireAttackTarget,
+    S2cMissileRemove, S2cMissileSync, S2cOpenUiSync, S2cSyncTaskValue, S2cSyncWorld, ServerPacket,
+    WireAttackTarget,
 };
 use jx2_render::{IsometricCamera, RegionCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -1229,4 +1233,126 @@ fn open_ui_sync_skill_queues_pending_command_for_params_0_1_2() {
         &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_STALL, 1)),
     );
     assert_eq!(session.take_pending_skill_ui_sync(), None);
+}
+
+#[test]
+fn game_session_syncs_reborn_0_to_10_reputation_charm_titles_and_uplevel_exp() {
+    let sim = WorldSimulation::new(real_vfs()).expect("world init");
+    let mut session = GameSession::new(sim);
+    let formula = session.sim.world.combat_formula;
+
+    feed_s2c(&mut session, &sync_world_packet(3, ACTIVE_CENTER));
+    feed_s2c(
+        &mut session,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS),
+    );
+    assert_eq!(session.local_reborn(), 0);
+    assert_eq!(
+        session.local_next_level_exp(),
+        session.sim.world.level_exp.next_level_exp(30, 0)
+    );
+
+    // 1. Reborn 3 via S2C 0x50 task 0x602 -> uplevel.txt & Dodge/Accuracy & BaseInfo
+    feed_s2c(
+        &mut session,
+        &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+            task_id: 0x602,
+            value: 0x0203,
+        }),
+    );
+    assert_eq!(session.local_reborn(), 3);
+    assert_eq!(session.local_cultural(), 2);
+    assert_eq!(session.local_player_base_info().unwrap().reborn, 3);
+    assert_eq!(
+        session.local_next_level_exp(),
+        session.sim.world.level_exp.next_level_exp(30, 0)
+    );
+    assert!(session.local_next_level_exp().is_some());
+    let attrs3 = session.local_combat_attributes().unwrap();
+    assert_eq!(attrs3.dodge, formula.dodge(3, 30, [0; 5], 0));
+    assert_eq!(attrs3.accuracy, formula.accuracy(3, 30, [0; 5], 0));
+
+    // 2. Reborn 10 (reborn_hi = 5) via S2C 0x87 -> overrides task 0x602
+    feed_s2c(
+        &mut session,
+        &ServerPacket::PlayerRebornSync(Box::new(S2cPlayerRebornSync::new(5, 4))),
+    );
+    assert_eq!(session.local_reborn(), 10);
+    assert_eq!(session.local_cultural(), 4);
+    assert_eq!(session.local_player_base_info().unwrap().reborn, 10);
+    assert_eq!(
+        session.local_next_level_exp(),
+        session.sim.world.level_exp.next_level_exp(30, 5)
+    );
+    assert!(session.local_next_level_exp().is_some());
+    let attrs10 = session.local_combat_attributes().unwrap();
+    assert_eq!(attrs10.dodge, formula.dodge(10, 30, [0; 5], 0));
+    assert_eq!(attrs10.accuracy, formula.accuracy(10, 30, [0; 5], 0));
+
+    assert!(
+        !session.sim.world.title_table.is_empty(),
+        "real PAK \\settings\\player\\title.txt must load non-empty"
+    );
+    let ((real_genre, real_detail), real_title) = session
+        .sim
+        .world
+        .title_table
+        .iter()
+        .next()
+        .expect("real title.txt must have at least one entry");
+    let real_title = real_title.to_string();
+    assert!(!real_title.is_empty());
+    assert_eq!(
+        session.resolve_title(real_genre, real_detail),
+        Some(real_title.as_str())
+    );
+
+    // 3. Reputation (0x34 tags 0x1c/0x1d), Charm (0xa4), Nickname (0x5e), Titles (0x32/0x33)
+    feed_s2c(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x1c, 0x0100), (0x1d, 0x0002)],
+        }),
+    );
+    assert_eq!(session.local_reputation(), 0x0002_0100);
+    assert_eq!(
+        session.local_player_base_info().unwrap().reputation,
+        0x0002_0100
+    );
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::PlayerCharmSync(S2cPlayerCharmSync::new(987)),
+    );
+    assert_eq!(session.local_charm(), 987);
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::NpcNicknameSync(S2cNpcNicknameSync::new(LOCAL_PLAYER_ID, "Hiệp Khách")),
+    );
+    assert_eq!(session.local_nickname(), Some("Hiệp Khách"));
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::PlayerAttrSync(S2cPlayerAttrSync::add_title(1, 5)),
+    );
+    feed_s2c(
+        &mut session,
+        &ServerPacket::PlayerAttr2Sync(S2cPlayerAttr2Sync::active_title(LOCAL_PLAYER_ID, 1, 5)),
+    );
+    assert_eq!(session.local_owned_titles(), &[(1, 5)]);
+    assert_eq!(session.local_active_title(), Some((1, 5)));
+
+    // 4. Outbound title selection (C2S 0x26/0x0d) & nickname commit (C2S 0x46)
+    let _ = session.drain_outbound_packets();
+    session.queue_select_title(1, 5);
+    assert!(session.queue_set_nickname("Tân Biệt Hiệu"));
+    let outbound = session.drain_outbound_packets();
+    assert_eq!(outbound.len(), 2);
+    assert_eq!(
+        encode_c2s(&outbound[0]),
+        vec![0x26, 0x0d, 0x01, 0x00, 0x05, 0x00]
+    );
+    assert_eq!(encode_c2s(&outbound[1])[0], 0x46);
 }

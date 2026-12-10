@@ -1,7 +1,9 @@
 use jx2_protocol::{
-    validate_s2c_frame, AntiAddictionState, C2sPlayerAddProperty, DecodePacket, EncodePacket,
-    GamePacket, PacketReader, PacketWriter, ProtocolDispatcher, ProtocolError, RoleSex,
-    S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync, S2cSyncWorld, ServerPacket,
+    validate_c2s_frame, validate_s2c_frame, AntiAddictionState, C2sNotify, C2sPlayerAddProperty,
+    C2sSetMoodPhrase, ClientPacket, DecodePacket, EncodePacket, GamePacket, PacketReader,
+    PacketWriter, ProtocolDispatcher, ProtocolError, RoleSex, S2cNpcNicknameSync,
+    S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerCharmSync, S2cPlayerNormalSync,
+    S2cPlayerRebornSync, S2cSyncWorld, ServerPacket,
 };
 
 /// AC-4: the wire sex convention is `1 = male`, `2 = female` (name builder
@@ -1009,5 +1011,127 @@ fn player_normal_sync_accepts_zero_w_len_and_checks_fixed_273_bytes() {
             expected: 273,
             actual: 274,
         })
+    );
+}
+
+#[test]
+fn c2s_0x46_set_mood_phrase_and_0x26_0x0d_select_title_round_trip() {
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    let mood = C2sSetMoodPhrase::new("Thiên Hạ");
+    let pkt = ClientPacket::SetMoodPhrase(mood.clone());
+    let wire = dispatcher.encode_c2s(&pkt).unwrap().to_vec();
+    assert_eq!(wire[0], 0x46);
+    assert_eq!(
+        u32::from_le_bytes([wire[1], wire[2], wire[3], wire[4]]) as usize + 1,
+        wire.len()
+    );
+    assert_eq!(validate_c2s_frame(&wire), Ok(wire.len()));
+    assert_eq!(dispatcher.decode_c2s(&wire).unwrap(), pkt);
+    assert_eq!(mood.nickname, "Thiên Hạ");
+
+    // Empty nickname encodes minimum 6-byte VariableU32AtOffset1 frame (wLength = 5).
+    let empty_wire = dispatcher
+        .encode_c2s(&ClientPacket::SetMoodPhrase(C2sSetMoodPhrase::new("")))
+        .unwrap()
+        .to_vec();
+    assert_eq!(empty_wire, vec![0x46, 0x05, 0x00, 0x00, 0x00, 0x00]);
+    assert_eq!(validate_c2s_frame(&empty_wire), Ok(6));
+
+    // Over-long (> 31 TCVN3 bytes) nickname is rejected.
+    let too_long = C2sSetMoodPhrase::new("a".repeat(32));
+    let mut w = PacketWriter::new();
+    assert!(matches!(
+        too_long.encode(&mut w),
+        Err(ProtocolError::PacketTooLarge { max: 37, .. })
+    ));
+
+    // C2S 0x26 sub=0x0d: [0x26, 0x0d, genre:u16_le, detail:u16_le]
+    let sel = C2sNotify::select_title(3, 0x1234);
+    let mut sw = PacketWriter::new();
+    sel.encode(&mut sw).unwrap();
+    let sbytes = sw.freeze();
+    assert_eq!(sbytes.as_ref(), &[0x26, 0x0d, 0x03, 0x00, 0x34, 0x12]);
+    let mut sr = PacketReader::new(&sbytes);
+    assert_eq!(C2sNotify::decode(&mut sr).unwrap(), sel);
+}
+
+#[test]
+fn s2c_0x5e_0x87_0xa4_and_title_0x32_0x33_round_trip() {
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    // S2C 0x5e: [0x5e, wLen:u32 (n+8), npc_dw_id:u32, nick_nul[n]]
+    let nick_pkt = ServerPacket::NpcNicknameSync(S2cNpcNicknameSync::new(0x1020_3040, "Vô Song"));
+    let nick_wire = dispatcher.encode_s2c(&nick_pkt).unwrap().to_vec();
+    assert_eq!(nick_wire[0], 0x5e);
+    assert_eq!(
+        u32::from_le_bytes([nick_wire[1], nick_wire[2], nick_wire[3], nick_wire[4]]) as usize + 1,
+        nick_wire.len()
+    );
+    assert_eq!(
+        &nick_wire[5..9],
+        &0x1020_3040u32.to_le_bytes(),
+        "npc_dw_id at +0x05..+0x09"
+    );
+    assert_eq!(validate_s2c_frame(&nick_wire), Ok(nick_wire.len()));
+    assert_eq!(dispatcher.decode_s2c(&nick_wire).unwrap(), nick_pkt);
+
+    // S2C 0x87: Fixed 65 B, reborn_hi at +1, cultural_hi at +2
+    let reborn_pkt = ServerPacket::PlayerRebornSync(Box::new(S2cPlayerRebornSync::new(2, 4)));
+    let reborn_wire = dispatcher.encode_s2c(&reborn_pkt).unwrap().to_vec();
+    assert_eq!(reborn_wire.len(), 65);
+    assert_eq!(reborn_wire[0], 0x87);
+    assert_eq!(reborn_wire[1], 2);
+    assert_eq!(reborn_wire[2], 4);
+    assert_eq!(validate_s2c_frame(&reborn_wire), Ok(65));
+    assert_eq!(dispatcher.decode_s2c(&reborn_wire).unwrap(), reborn_pkt);
+
+    // S2C 0xa4: Fixed 29 B, charm at +0x15..+0x19
+    let charm_pkt = ServerPacket::PlayerCharmSync(S2cPlayerCharmSync::new(4321));
+    let charm_wire = dispatcher.encode_s2c(&charm_pkt).unwrap().to_vec();
+    assert_eq!(charm_wire.len(), 29);
+    assert_eq!(charm_wire[0], 0xa4);
+    assert_eq!(
+        i32::from_le_bytes([
+            charm_wire[0x15],
+            charm_wire[0x16],
+            charm_wire[0x17],
+            charm_wire[0x18]
+        ]),
+        4321
+    );
+    assert_eq!(validate_s2c_frame(&charm_wire), Ok(29));
+    assert_eq!(dispatcher.decode_s2c(&charm_wire).unwrap(), charm_pkt);
+
+    // S2C 0x32 sub=0x0f/0x10 & S2C 0x33 sub=0x00
+    let add_title = S2cPlayerAttrSync::add_title(2, 0x0506);
+    assert_eq!(add_title.title_delta(), Some((true, 2, 0x0506)));
+    let add_wire = dispatcher
+        .encode_s2c(&ServerPacket::PlayerAttrSync(add_title.clone()))
+        .unwrap();
+    assert_eq!(add_wire.as_ref(), &[0x32, 0x0f, 0x02, 0x00, 0x06, 0x05]);
+    assert_eq!(
+        dispatcher.decode_s2c(&add_wire).unwrap(),
+        ServerPacket::PlayerAttrSync(add_title)
+    );
+
+    let rem_title = S2cPlayerAttrSync::remove_title(2, 0x0506);
+    assert_eq!(rem_title.title_delta(), Some((false, 2, 0x0506)));
+
+    let active_title = S2cPlayerAttr2Sync::active_title(0x1122_3344, 0xff, 0xffff);
+    assert_eq!(
+        active_title.active_title_sync(),
+        Some((0x1122_3344, 0xff, 0xffff))
+    );
+    let active_wire = dispatcher
+        .encode_s2c(&ServerPacket::PlayerAttr2Sync(active_title.clone()))
+        .unwrap();
+    assert_eq!(
+        active_wire.as_ref(),
+        &[0x33, 0x00, 0x44, 0x33, 0x22, 0x11, 0xff, 0x00, 0xff, 0xff]
+    );
+    assert_eq!(
+        dispatcher.decode_s2c(&active_wire).unwrap(),
+        ServerPacket::PlayerAttr2Sync(active_title)
     );
 }

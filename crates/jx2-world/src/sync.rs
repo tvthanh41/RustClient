@@ -16,7 +16,10 @@ use jx2_protocol::npc::{
     S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cNpcTagValueSync,
     S2cNpcTongSync, S2cSyncWorld,
 };
-use jx2_protocol::player::{RoleSex, S2cPlayerNormalSync};
+use jx2_protocol::player::{
+    RoleSex, S2cNpcNicknameSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerCharmSync,
+    S2cPlayerNormalSync, S2cPlayerRebornSync,
+};
 use jx2_protocol::social::S2cTeamSync;
 use jx2_protocol::{S2cCombatFeedback, S2cMissileSync, WireAttackTarget};
 use jx2_render::coords::{mps_to_map, WorldMpsCoord};
@@ -271,13 +274,8 @@ impl WorldSyncHandler {
             ServerPacket::NpcCustomCampSync(p) => self.on_npc_custom_camp_sync(world, p),
             ServerPacket::TeamSync(p) => self.on_team_sync(world, p),
             ServerPacket::PlayerPkSync(p) => world.apply_player_pk_sync(p.sub_cmd, &p.payload),
-            ServerPacket::PlayerAttrSync(p) => {
-                if world.local_player.is_some() {
-                    if let Some((id, lvl)) = p.learned_skill_delta() {
-                        world.local_skills.apply_learned_level(id, lvl);
-                    }
-                }
-            }
+            ServerPacket::PlayerAttrSync(p) => self.on_player_attr_sync(world, p),
+            ServerPacket::PlayerAttr2Sync(p) => self.on_player_attr2_sync(world, p),
             ServerPacket::SkillModifierSync(rec) => {
                 if world.local_player.is_some() {
                     world.local_skills.apply_modifier(*rec);
@@ -285,6 +283,12 @@ impl WorldSyncHandler {
             }
             ServerPacket::NpcTagValueSync(p) => self.on_npc_tag_value_sync(world, p),
             ServerPacket::NpcTongSync(p) => self.on_npc_tong_sync(world, p),
+            ServerPacket::NpcNicknameSync(p) => self.on_npc_nickname_sync(world, p),
+            ServerPacket::PlayerRebornSync(p) => self.on_player_reborn_sync(world, p),
+            ServerPacket::PlayerCharmSync(p) => self.on_player_charm_sync(world, p),
+            ServerPacket::SyncTaskValue(p) if p.task_id == 0x602 => {
+                world.set_local_task_0x602(p.value);
+            }
             ServerPacket::MissileSync(p) => self.on_missile_sync(world, p, current_tick),
             ServerPacket::MissileRemove(p) => {
                 world.missiles.apply_s2c_remove(p.missile_id);
@@ -381,6 +385,76 @@ impl WorldSyncHandler {
         let _ = world.set_custom_camp_by_dw_id(p.id, p.custom_camp);
     }
 
+    fn on_player_attr_sync(&mut self, world: &mut WorldState, p: &S2cPlayerAttrSync) {
+        let Some(local_key) = world.local_player else {
+            return;
+        };
+        if let Some((id, lvl)) = p.learned_skill_delta() {
+            world.local_skills.apply_learned_level(id, lvl);
+        }
+        if let Some((is_add, genre, detail)) = p.title_delta() {
+            if let Some(entity) = world.get_mut(local_key) {
+                if is_add {
+                    if !entity.owned_titles.contains(&(genre, detail)) {
+                        entity.owned_titles.push((genre, detail));
+                    }
+                } else {
+                    entity.owned_titles.retain(|&t| t != (genre, detail));
+                }
+            }
+        }
+    }
+
+    fn on_player_attr2_sync(&mut self, world: &mut WorldState, p: &S2cPlayerAttr2Sync) {
+        let Some((npc_dw_id, genre, detail)) = p.active_title_sync() else {
+            return;
+        };
+        let Some(key) = world.get_by_dw_id(npc_dw_id) else {
+            return;
+        };
+        let Some(entity) = world.get_mut(key) else {
+            return;
+        };
+        if entity.kind != NpcKind::Player {
+            return;
+        }
+        if (genre, detail) == (0xff, 0xffff) {
+            entity.custom_text_title_enabled = true;
+            entity.active_title = Some((0xff, 0xffff));
+        } else if (genre, detail) == (0, 0) {
+            entity.custom_text_title_enabled = false;
+            entity.active_title = None;
+        } else {
+            entity.custom_text_title_enabled = false;
+            entity.active_title = Some((genre, detail));
+        }
+    }
+
+    fn on_npc_nickname_sync(&mut self, world: &mut WorldState, p: &S2cNpcNicknameSync) {
+        let Some(key) = world.get_by_dw_id(p.npc_dw_id) else {
+            return;
+        };
+        let Some(entity) = world.get_mut(key) else {
+            return;
+        };
+        if entity.kind == NpcKind::Player {
+            entity.stall_name.clone_from(&p.nickname);
+        }
+    }
+
+    fn on_player_reborn_sync(&mut self, world: &mut WorldState, p: &S2cPlayerRebornSync) {
+        world.set_local_reborn_hi(p.reborn_hi, p.cultural_hi);
+    }
+
+    fn on_player_charm_sync(&mut self, world: &mut WorldState, p: &S2cPlayerCharmSync) {
+        let Some(local_key) = world.local_player else {
+            return;
+        };
+        if let Some(entity) = world.get_mut(local_key) {
+            entity.charm = p.charm;
+        }
+    }
+
     /// `0x39` `S2C_TeamSync` (VA `0x004eae30`, jump table `0x004eb098`): applies verified
     /// local slot-1 team roster transitions.
     fn on_team_sync(&mut self, world: &mut WorldState, p: &S2cTeamSync) {
@@ -432,6 +506,15 @@ impl WorldSyncHandler {
                 }
                 0x1a if is_local => {
                     entity.stat_sync.unspent_stat_points = Some(i32::from(value as i16));
+                }
+                0x1c if is_local => {
+                    entity.reputation =
+                        ((entity.reputation as u32 & 0xffff_0000) | u32::from(value)) as i32;
+                }
+                0x1d if is_local => {
+                    entity.reputation = ((u32::from(value) << 16)
+                        | (entity.reputation as u32 & 0x0000_ffff))
+                        as i32;
                 }
                 0x24 => merge_hi16(&mut entity.effective_damage.outer_max, value),
                 0x25 => merge_lo16(&mut entity.effective_damage.outer_max, value),
@@ -711,6 +794,12 @@ impl WorldSyncHandler {
             vital_sync: vital_sync_from_player_sync(p),
             quest_marker: None,
             chat_bubble: None,
+            reputation: 0,
+            charm: 0,
+            reborn_hi: 0,
+            cultural_hi: 0,
+            owned_titles: Vec::new(),
+            active_title: None,
         };
         // Apply state flags word (bit 0x1 overrides sex byte).
         apply_player_state_flags(&mut entity, p.state_flags);
@@ -1700,6 +1789,12 @@ impl WorldSyncHandler {
             vital_sync: LocalVitalSync::default(),
             quest_marker: None,
             chat_bubble: None,
+            reputation: 0,
+            charm: 0,
+            reborn_hi: 0,
+            cultural_hi: 0,
+            owned_titles: Vec::new(),
+            active_title: None,
         };
 
         match world.spawn_entity(entity) {

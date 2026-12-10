@@ -30,7 +30,10 @@ pub use action_duration::{
     resolve_action_duration, ticks_from_clip_metadata, ActionDurationSource, ActionDurationTable,
     DurationPreparation, ResolvedActionDuration, NPC_DOING_STATE_COUNT, SIMULATION_TICK_MS,
 };
-pub use attr_tables::{GlobalCombatFormulaConfig, LevelExpTable};
+pub use attr_tables::{
+    GlobalCombatFormulaConfig, LevelExpTable, PlayerTitleTable, SHOW_NICKNAME_TITLE_KEY,
+    SHOW_NICKNAME_TITLE_LABEL,
+};
 pub use entity::{
     ActiveCastState, CharacterStatSync, CombatAttrSync, EffectiveDamageSync, EntityChatBubble,
     EntityEquipment, EntityKey, FiveElementSeries, LinkedEntityRef, LocalVitalSync, NpcKind,

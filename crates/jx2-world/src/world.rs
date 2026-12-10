@@ -188,6 +188,9 @@ pub struct WorldState {
     pending_missile_spawns: Vec<CastReleaseEvent>,
     pub combat_formula: crate::attr_tables::GlobalCombatFormulaConfig,
     pub level_exp: crate::attr_tables::LevelExpTable,
+    pub title_table: crate::attr_tables::PlayerTitleTable,
+    local_task_0x602: Option<i32>,
+    local_reborn_hi: Option<(u8, u8)>,
 }
 
 impl WorldState {
@@ -222,6 +225,9 @@ impl WorldState {
             pending_missile_spawns: Vec::new(),
             combat_formula: Default::default(),
             level_exp: Default::default(),
+            title_table: Default::default(),
+            local_task_0x602: None,
+            local_reborn_hi: None,
         }
     }
 
@@ -263,6 +269,7 @@ impl WorldState {
             .set_kind_table(ObjDataKindTable::load_from_vfs(vfs));
         world.combat_formula = crate::attr_tables::GlobalCombatFormulaConfig::from_vfs(vfs);
         world.level_exp = crate::attr_tables::LevelExpTable::from_vfs(vfs);
+        world.title_table = crate::attr_tables::PlayerTitleTable::from_vfs(vfs);
         Ok(world)
     }
 
@@ -469,6 +476,12 @@ impl WorldState {
             vital_sync: Default::default(),
             quest_marker: None,
             chat_bubble: None,
+            reputation: 0,
+            charm: 0,
+            reborn_hi: 0,
+            cultural_hi: 0,
+            owned_titles: Vec::new(),
+            active_title: None,
         };
 
         self.spawn_entity(entity)
@@ -857,13 +870,31 @@ impl WorldState {
         if self.local_effect_state.owner_dw_id() != Some(expected_dw_id) {
             self.local_effect_state = LocalPlayerEffectState::new_clear(expected_dw_id);
         }
+        if self
+            .local_skills_owner
+            .is_some_and(|prev| prev != expected_dw_id)
+        {
+            self.local_task_0x602 = None;
+            self.local_reborn_hi = None;
+        }
         self.reconcile_local_skills_owner(Some(expected_dw_id));
+        let (reborn_hi, cultural_hi) = self.local_reborn_hi.unwrap_or((0, 0));
+        if let Some(entity) = self.entities.get_mut(key) {
+            entity.reborn_hi = reborn_hi;
+            entity.cultural_hi = cultural_hi;
+        }
         true
     }
 
     /// Clears the live local counterpart binding (and optionally drops team/PK/effect/`local_skills`/
     /// `local_statuses`/`cooldowns` ownership on identity replacement or teardown).
     pub fn unbind_local_player_counterpart(&mut self, clear_team: bool) {
+        if clear_team {
+            if let Some(entity) = self.local_player.and_then(|key| self.entities.get_mut(key)) {
+                entity.reborn_hi = 0;
+                entity.cultural_hi = 0;
+            }
+        }
         self.local_player = None;
         self.selected_entity = None;
         self.local_counterpart = None;
@@ -871,6 +902,8 @@ impl WorldState {
             self.local_team = LocalTeamState::Unowned;
             self.local_pk = LocalPkState::Unowned;
             self.local_effect_state = LocalPlayerEffectState::Unowned;
+            self.local_task_0x602 = None;
+            self.local_reborn_hi = None;
             self.reconcile_local_skills_owner(None);
         }
     }
@@ -937,14 +970,72 @@ impl WorldState {
         }
     }
 
+    /// Records `S2C 0x50` task `0x602` (`1538`) for `reborn` / `cultural` resolution.
+    pub fn set_local_task_0x602(&mut self, value: i32) {
+        self.local_task_0x602 = Some(value);
+    }
+
+    /// Records `S2C 0x87` `(reborn_hi, cultural_hi)` on `WorldState` and mirrors it to `local_player` if bound.
+    pub fn set_local_reborn_hi(&mut self, reborn_hi: u8, cultural_hi: u8) {
+        self.local_reborn_hi = Some((reborn_hi, cultural_hi));
+        if let Some(entity) = self.local_player.and_then(|key| self.entities.get_mut(key)) {
+            entity.reborn_hi = reborn_hi;
+            entity.cultural_hi = cultural_hi;
+        }
+    }
+
+    #[must_use]
+    pub fn local_task_0x602(&self) -> Option<i32> {
+        self.local_task_0x602
+    }
+
+    /// Resolves effective `reborn` (`0..=10`) per `z_unpacked.exe 0x00582830`:
+    /// `if reborn_hi != 0 { reborn_hi + 5 } else { task(0x602) & 0xff }`.
+    /// Returns `None` before either `S2C 0x87` or `S2C 0x50` (`task 0x602`) is synced.
+    #[must_use]
+    pub fn local_effective_reborn(&self) -> Option<u8> {
+        let entity = self.local_player.and_then(|key| self.get(key))?;
+        if entity.reborn_hi != 0 {
+            Some(entity.reborn_hi.saturating_add(5))
+        } else if let Some(task_val) = self.local_task_0x602 {
+            Some((task_val & 0xff) as u8)
+        } else if self.local_reborn_hi.is_some() {
+            Some(0)
+        } else {
+            None
+        }
+    }
+
+    /// Resolves effective `cultural` (`Môn Hội`) per `z_unpacked.exe 0x00414ce1..0x00414d3f`:
+    /// `if reborn_hi != 0 { cultural_hi } else { (task(0x602) >> 8) & 0xff }` (`0` if `task 0x602` unsynced).
+    /// Returns `None` before either `S2C 0x87` or `S2C 0x50` (`task 0x602`) is synced.
+    #[must_use]
+    pub fn local_effective_cultural(&self) -> Option<u8> {
+        let entity = self.local_player.and_then(|key| self.get(key))?;
+        if entity.reborn_hi != 0 {
+            Some(entity.cultural_hi)
+        } else if let Some(task_val) = self.local_task_0x602 {
+            Some(((task_val >> 8) & 0xff) as u8)
+        } else if self.local_reborn_hi.is_some() {
+            Some(0)
+        } else {
+            None
+        }
+    }
+
+    /// Resolves `(genre, detail)` via `\settings\player\title.txt`.
+    #[must_use]
+    pub fn resolve_title(&self, genre: u8, detail: u16) -> Option<&str> {
+        self.title_table.get(genre, detail)
+    }
+
     /// Projects the local player's equipment eligibility context, or `None` before `S2C 0x23`.
     pub fn local_equip_context(&self) -> Option<LocalEquipContext> {
         let key = self.local_player?;
         let entity = self.entities.get(key)?;
         Some(LocalEquipContext {
             level: entity.level,
-            // U-3: KPlayer+0x1c8 / Task 0x602 sync not yet wired.
-            reborn_count: None,
+            reborn_count: self.local_effective_reborn().map(u16::from),
             equip_level_reduction: entity.stat_sync.equip_level_reduction,
             sex: entity.sex,
             figure: entity.figure,
@@ -982,7 +1073,7 @@ impl WorldState {
         let entity = self.local_player.and_then(|key| self.get(key))?;
         let c = entity.stat_sync.combat_attrs;
         let stats = entity.stat_sync.effective;
-        let reborn = 0; // TODO(FEAT-15-21-U3): the reborn count has no known source yet.
+        let reborn = self.local_effective_reborn().unwrap_or(0);
         Some(LocalCombatAttributes {
             fixed_damage: c.fixed_damage,
             accuracy: self
@@ -1011,11 +1102,12 @@ impl WorldState {
         })
     }
 
-    /// EXP needed for the local player's next level (`uplevel.txt`).
+    /// EXP needed for the local player's next level (`uplevel.txt`, keyed by `reborn_hi` `0..=5`).
     #[must_use]
     pub fn local_next_level_exp(&self) -> Option<i64> {
         let entity = self.local_player.and_then(|key| self.get(key))?;
-        self.level_exp.next_level_exp(entity.level, 0) // TODO(FEAT-15-21-U3)
+        self.level_exp
+            .next_level_exp(entity.level, entity.reborn_hi)
     }
 
     /// Updates local `WorldEntity` guild identity from `S2C 0x62 sub 0x28` (`0x005a5840..0x005a58a9`).
@@ -1998,6 +2090,12 @@ mod tests {
             vital_sync: Default::default(),
             quest_marker: None,
             chat_bubble: None,
+            reputation: 0,
+            charm: 0,
+            reborn_hi: 0,
+            cultural_hi: 0,
+            owned_titles: Vec::new(),
+            active_title: None,
         }
     }
 

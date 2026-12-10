@@ -174,10 +174,8 @@ fn table_only_s2c_opcodes_validate_and_dispatch_as_raw_unknown() {
         (0x4c, 6),
         (0x4e, 6),
         (0x78, 1),
-        (0x87, 65),
         (0x92, 1028),
         (0x9d, 41),
-        (0xa4, 29),
         (0xac, 101),
     ] {
         assert_eq!(s2c_spec_for_opcode(op), Some(PacketLengthSpec::Fixed(len)));
@@ -210,7 +208,7 @@ fn table_only_s2c_opcodes_validate_and_dispatch_as_raw_unknown() {
         }
     }
 
-    assert_eq!(dispatcher.stats().unknown_s2c_opcodes, 12);
+    assert_eq!(dispatcher.stats().unknown_s2c_opcodes, 10);
     assert_eq!(dispatcher.stats().error_count, 0);
 }
 

@@ -88,8 +88,9 @@ pub use opcode::{
     G_N_S2C_PROTOCOL_SIZE,
 };
 pub use player::{
-    AntiAddictionState, C2sPlayerAddProperty, RoleSex, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
-    S2cPlayerNormalSync,
+    AntiAddictionState, C2sPlayerAddProperty, C2sSetMoodPhrase, RoleSex, S2cNpcNicknameSync,
+    S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerCharmSync, S2cPlayerNormalSync,
+    S2cPlayerRebornSync,
 };
 pub use quest::{
     C2sRandomTaskCallBack, S2cGTaskStateSync, S2cSyncTaskValue, S2cTaskProgressPacked,

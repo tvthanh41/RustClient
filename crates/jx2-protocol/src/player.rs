@@ -1,5 +1,9 @@
-use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
+use crate::codec::{
+    read_c2s_variable_u32_header, read_s2c_variable_u32_header, DecodePacket, EncodePacket,
+    GamePacket, PacketReader, PacketWriter,
+};
 use crate::error::ProtocolError;
+use crate::opcode::{C2sOpcode, S2cOpcode};
 
 /// Sex of a `0x23` `S2C_PlayerNormalSync` identity byte (`KNpc+0xa9`).
 ///
@@ -451,6 +455,42 @@ pub struct S2cPlayerAttrSync {
 }
 
 impl S2cPlayerAttrSync {
+    pub const SUB_ADD_TITLE: u8 = 0x0f;
+    pub const SUB_REMOVE_TITLE: u8 = 0x10;
+
+    /// Builds `S2C 0x32` sub `0x0f` (add owned title `(genre, detail)`).
+    #[must_use]
+    pub const fn add_title(genre: u8, detail: u16) -> Self {
+        let d = detail.to_le_bytes();
+        Self {
+            attr_id: Self::SUB_ADD_TITLE,
+            value: i32::from_le_bytes([genre, 0, d[0], d[1]]),
+        }
+    }
+
+    /// Builds `S2C 0x32` sub `0x10` (remove owned title `(genre, detail)`).
+    #[must_use]
+    pub const fn remove_title(genre: u8, detail: u16) -> Self {
+        let d = detail.to_le_bytes();
+        Self {
+            attr_id: Self::SUB_REMOVE_TITLE,
+            value: i32::from_le_bytes([genre, 0, d[0], d[1]]),
+        }
+    }
+
+    /// Decodes `S2C 0x32` sub `0x0f` (`is_add = true`) or `0x10` (`is_add = false`).
+    /// See docs/evidence/f3-attribute-pad-and-hud-zorder.md (Addendum 5 §1).
+    #[must_use]
+    pub const fn title_delta(&self) -> Option<(bool, u8, u16)> {
+        let is_add = match self.attr_id {
+            Self::SUB_ADD_TITLE => true,
+            Self::SUB_REMOVE_TITLE => false,
+            _ => return None,
+        };
+        let b = self.value.to_le_bytes();
+        Some((is_add, b[0], u16::from_le_bytes([b[2], b[3]])))
+    }
+
     /// Exposes the learned-skill subtype of the short player attribute sync. Legacy anchor: 0x004e7c16.
     #[must_use]
     pub fn learned_skill_delta(&self) -> Option<(u16, u16)> {
@@ -505,6 +545,32 @@ pub struct S2cPlayerAttr2Sync {
     pub sub_type: u8,
     pub val1: i32,
     pub val2: i32,
+}
+
+impl S2cPlayerAttr2Sync {
+    pub const SUB_ACTIVE_TITLE: u8 = 0x00;
+
+    /// Builds `S2C 0x33` sub `0x00` (active title sync for `npc_dw_id`).
+    #[must_use]
+    pub const fn active_title(npc_dw_id: u32, genre: u8, detail: u16) -> Self {
+        let d = detail.to_le_bytes();
+        Self {
+            sub_type: Self::SUB_ACTIVE_TITLE,
+            val1: npc_dw_id as i32,
+            val2: i32::from_le_bytes([genre, 0, d[0], d[1]]),
+        }
+    }
+
+    /// Decodes `S2C 0x33` sub `0x00` into `(npc_dw_id, genre, detail)`.
+    /// See docs/evidence/f3-attribute-pad-and-hud-zorder.md (Addendum 5 §1).
+    #[must_use]
+    pub const fn active_title_sync(&self) -> Option<(u32, u8, u16)> {
+        if self.sub_type != Self::SUB_ACTIVE_TITLE {
+            return None;
+        }
+        let b = self.val2.to_le_bytes();
+        Some((self.val1 as u32, b[0], u16::from_le_bytes([b[2], b[3]])))
+    }
 }
 
 impl GamePacket for S2cPlayerAttr2Sync {
@@ -631,5 +697,246 @@ impl DecodePacket for C2sPlayerAddProperty {
             add_vitality,
             add_insight,
         })
+    }
+}
+
+/// `C2S_SetMoodPhrase` (`0x46`, variable 6..=37 bytes, `u32 wLength = n + 4` at `+0x01`).
+/// See docs/evidence/f3-attribute-pad-and-hud-zorder.md (Addendum 5 §1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct C2sSetMoodPhrase {
+    pub nickname: String,
+}
+
+impl C2sSetMoodPhrase {
+    pub const OPCODE: u8 = C2sOpcode::SetMoodPhrase as u8;
+    pub const HEADER_SIZE: usize = 5;
+    pub const MIN_PACKET_SIZE: usize = 6;
+    pub const MAX_PACKET_SIZE: usize = 37;
+    pub const MAX_NICK_BYTES: usize = 31;
+
+    #[must_use]
+    pub fn new(nickname: impl Into<String>) -> Self {
+        Self {
+            nickname: nickname.into(),
+        }
+    }
+}
+
+impl GamePacket for C2sSetMoodPhrase {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sSetMoodPhrase {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        let mut bytes = jx2_data::utf8_to_tcvn3(&self.nickname);
+        if bytes.len() > Self::MAX_NICK_BYTES {
+            return Err(ProtocolError::PacketTooLarge {
+                actual: Self::HEADER_SIZE + bytes.len() + 1,
+                max: Self::MAX_PACKET_SIZE,
+            });
+        }
+        bytes.push(0);
+        let total_len = Self::HEADER_SIZE + bytes.len();
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le((total_len - 1) as u32);
+        writer.write_bytes(&bytes);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sSetMoodPhrase {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let total_len = read_c2s_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::MIN_PACKET_SIZE,
+            Self::MAX_PACKET_SIZE,
+        )?;
+        let str_len = total_len - Self::HEADER_SIZE;
+        let nickname = reader.read_fixed_tcvn3_str(str_len)?;
+        Ok(Self { nickname })
+    }
+}
+
+/// `S2C_NpcNicknameSync` (`0x5e`, variable 10..=41 bytes, `u32 wLength = n + 8` at `+0x01`).
+/// See docs/evidence/f3-attribute-pad-and-hud-zorder.md (Addendum 5 §1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cNpcNicknameSync {
+    pub npc_dw_id: u32,
+    pub nickname: String,
+}
+
+impl S2cNpcNicknameSync {
+    pub const OPCODE: u8 = S2cOpcode::NpcNicknameSync as u8;
+    pub const HEADER_SIZE: usize = 9;
+    pub const MIN_PACKET_SIZE: usize = 10;
+    pub const MAX_PACKET_SIZE: usize = 41;
+    pub const MAX_NICK_BYTES: usize = 31;
+
+    #[must_use]
+    pub fn new(npc_dw_id: u32, nickname: impl Into<String>) -> Self {
+        Self {
+            npc_dw_id,
+            nickname: nickname.into(),
+        }
+    }
+}
+
+impl GamePacket for S2cNpcNicknameSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cNpcNicknameSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        let mut bytes = jx2_data::utf8_to_tcvn3(&self.nickname);
+        if bytes.len() > Self::MAX_NICK_BYTES {
+            return Err(ProtocolError::PacketTooLarge {
+                actual: Self::HEADER_SIZE + bytes.len() + 1,
+                max: Self::MAX_PACKET_SIZE,
+            });
+        }
+        bytes.push(0);
+        let total_len = Self::HEADER_SIZE + bytes.len();
+        writer.write_s2c_variable_u32_header(
+            Self::OPCODE,
+            total_len,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        writer.write_u32_le(self.npc_dw_id);
+        writer.write_bytes(&bytes);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cNpcNicknameSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let total_len = read_s2c_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::MIN_PACKET_SIZE,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        let npc_dw_id = reader.read_u32_le()?;
+        let nickname = reader.read_fixed_tcvn3_str(total_len - Self::HEADER_SIZE)?;
+        Ok(Self {
+            npc_dw_id,
+            nickname,
+        })
+    }
+}
+
+/// `S2C_PlayerRebornSync` (`0x87`, fixed 65 bytes): `reborn_hi = pkt[1]`, `cultural_hi = pkt[2]`.
+/// See docs/evidence/f3-attribute-pad-and-hud-zorder.md (Addendum 5 §1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cPlayerRebornSync {
+    pub reborn_hi: u8,
+    pub cultural_hi: u8,
+    pub tail: [u8; 62],
+}
+
+impl S2cPlayerRebornSync {
+    pub const OPCODE: u8 = S2cOpcode::PlayerRebornSync as u8;
+    pub const PACKET_SIZE: usize = 65;
+
+    #[must_use]
+    pub const fn new(reborn_hi: u8, cultural_hi: u8) -> Self {
+        Self {
+            reborn_hi,
+            cultural_hi,
+            tail: [0u8; 62],
+        }
+    }
+}
+
+impl GamePacket for S2cPlayerRebornSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cPlayerRebornSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.reborn_hi);
+        writer.write_u8(self.cultural_hi);
+        writer.write_fixed_array(self.tail);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cPlayerRebornSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let opcode = reader.read_u8()?;
+        if opcode != Self::OPCODE {
+            return Err(ProtocolError::UnknownS2cOpcode(opcode));
+        }
+        let reborn_hi = reader.read_u8()?;
+        let cultural_hi = reader.read_u8()?;
+        let tail = reader.read_fixed_array::<62>()?;
+        Ok(Self {
+            reborn_hi,
+            cultural_hi,
+            tail,
+        })
+    }
+}
+
+/// `S2C_PlayerCharmSync` (`0xa4`, fixed 29 bytes): `charm: i32` at `+0x15..+0x19`.
+/// See docs/evidence/f3-attribute-pad-and-hud-zorder.md (Addendum 5 §1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cPlayerCharmSync {
+    pub head: [u8; 20],
+    pub charm: i32,
+    pub tail: [u8; 4],
+}
+
+impl S2cPlayerCharmSync {
+    pub const OPCODE: u8 = S2cOpcode::PlayerCharmSync as u8;
+    pub const PACKET_SIZE: usize = 29;
+
+    #[must_use]
+    pub const fn new(charm: i32) -> Self {
+        Self {
+            head: [0u8; 20],
+            charm,
+            tail: [0u8; 4],
+        }
+    }
+}
+
+impl GamePacket for S2cPlayerCharmSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cPlayerCharmSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_fixed_array(self.head);
+        writer.write_i32_le(self.charm);
+        writer.write_fixed_array(self.tail);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cPlayerCharmSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let opcode = reader.read_u8()?;
+        if opcode != Self::OPCODE {
+            return Err(ProtocolError::UnknownS2cOpcode(opcode));
+        }
+        let head = reader.read_fixed_array::<20>()?;
+        let charm = reader.read_i32_le()?;
+        let tail = reader.read_fixed_array::<4>()?;
+        Ok(Self { head, charm, tail })
     }
 }

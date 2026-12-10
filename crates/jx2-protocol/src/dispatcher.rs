@@ -38,7 +38,8 @@ use crate::opcode::{
     s2c_protocol_size, validate_c2s_frame, validate_s2c_frame, C2sOpcode, S2cOpcode,
 };
 use crate::player::{
-    C2sPlayerAddProperty, S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync,
+    C2sPlayerAddProperty, C2sSetMoodPhrase, S2cNpcNicknameSync, S2cPlayerAttr2Sync,
+    S2cPlayerAttrSync, S2cPlayerCharmSync, S2cPlayerNormalSync, S2cPlayerRebornSync,
 };
 use crate::quest::{
     C2sRandomTaskCallBack, S2cGTaskStateSync, S2cSyncTaskValue, S2cTaskProgressPacked,
@@ -155,6 +156,9 @@ pub enum ServerPacket {
     SystemMessageText(S2cSystemMessageText),
     SystemMessageParam(S2cSystemMessageParam),
     SystemMessageFormat2(S2cSystemMessageFormat2),
+    NpcNicknameSync(S2cNpcNicknameSync),
+    PlayerRebornSync(Box<S2cPlayerRebornSync>),
+    PlayerCharmSync(S2cPlayerCharmSync),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -241,6 +245,9 @@ impl ServerPacket {
             Self::SystemMessageText(p) => p.opcode(),
             Self::SystemMessageParam(p) => p.opcode(),
             Self::SystemMessageFormat2(p) => p.opcode(),
+            Self::NpcNicknameSync(p) => p.opcode(),
+            Self::PlayerRebornSync(p) => p.opcode(),
+            Self::PlayerCharmSync(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -351,6 +358,9 @@ impl EncodePacket for ServerPacket {
             Self::SystemMessageText(p) => p.encode(writer),
             Self::SystemMessageParam(p) => p.encode(writer),
             Self::SystemMessageFormat2(p) => p.encode(writer),
+            Self::NpcNicknameSync(p) => p.encode(writer),
+            Self::PlayerRebornSync(p) => p.encode(writer),
+            Self::PlayerCharmSync(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -398,6 +408,7 @@ pub enum ClientPacket {
     CommonInputNumber(C2sCommonInputNumber),
     RandomTaskCallBack(C2sRandomTaskCallBack),
     CatchLifeSkill(C2sCatchLifeSkill),
+    SetMoodPhrase(C2sSetMoodPhrase),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -442,6 +453,7 @@ impl ClientPacket {
             Self::CommonInputNumber(p) => p.opcode(),
             Self::RandomTaskCallBack(p) => p.opcode(),
             Self::CatchLifeSkill(p) => p.opcode(),
+            Self::SetMoodPhrase(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -490,6 +502,7 @@ impl EncodePacket for ClientPacket {
             Self::CommonInputNumber(p) => p.encode(writer),
             Self::RandomTaskCallBack(p) => p.encode(writer),
             Self::CatchLifeSkill(p) => p.encode(writer),
+            Self::SetMoodPhrase(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -771,6 +784,14 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::SystemMessageFormat2) => {
                 S2cSystemMessageFormat2::decode(&mut reader).map(ServerPacket::SystemMessageFormat2)
             }
+            Ok(S2cOpcode::NpcNicknameSync) => {
+                S2cNpcNicknameSync::decode(&mut reader).map(ServerPacket::NpcNicknameSync)
+            }
+            Ok(S2cOpcode::PlayerRebornSync) => S2cPlayerRebornSync::decode(&mut reader)
+                .map(|p| ServerPacket::PlayerRebornSync(Box::new(p))),
+            Ok(S2cOpcode::PlayerCharmSync) => {
+                S2cPlayerCharmSync::decode(&mut reader).map(ServerPacket::PlayerCharmSync)
+            }
             Ok(_) => {
                 // Opcode đã đăng ký trong bảng S2cOpcode nhưng chưa có parser cụ thể
                 self.stats.unknown_s2c_opcodes += 1;
@@ -950,6 +971,9 @@ impl ProtocolDispatcher {
             }
             Ok(C2sOpcode::RandomTaskCallBack) => {
                 C2sRandomTaskCallBack::decode(&mut reader).map(ClientPacket::RandomTaskCallBack)
+            }
+            Ok(C2sOpcode::SetMoodPhrase) => {
+                C2sSetMoodPhrase::decode(&mut reader).map(ClientPacket::SetMoodPhrase)
             }
             Ok(_) => {
                 self.stats.unknown_c2s_opcodes += 1;

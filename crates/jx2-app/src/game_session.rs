@@ -3017,10 +3017,11 @@ impl GameSession {
 
     /// Base info snapshot for F3 Tab 1 (`KUiPlayerBaseInfoPad`, `0xc75537f6`).
     ///
-    /// Unsynced `U-F3T-1` fields (`reborn`, `Id`, `Cultural`, `Reputation` stars, `FactionContri`,
-    /// `WinCount`, `PKValue` true qi, `FactionPrestige`, `txtCharm`, `TitleList`, `EditNickName`)
-    /// are tracked in `docs/evidence/f3-attribute-pad-and-hud-zorder.md` Addendum 4/5 and wired
-    /// in TASK-22-50A/50B.
+    /// `reborn` (`local_reborn()`) and `reputation` (`Danh vọng`, `S2C 0x34` `0x1c`/`0x1d`) are
+    /// populated here; remaining `U-F3T-1` fields (`Id`, `Cultural`, `Cảnh giới` stars,
+    /// `FactionContri`, `WinCount`, `PKValue` true qi, `FactionPrestige`, `txtCharm`, `TitleList`,
+    /// `EditNickName`) are wired onto Tab 1 in TASK-22-50B (`f3-attribute-pad-and-hud-zorder.md`
+    /// Addendum 5).
     #[must_use]
     pub fn local_player_base_info(&self) -> Option<LocalPlayerBaseInfo> {
         let entity = self
@@ -3039,23 +3040,97 @@ impl GameSession {
             entity.tong_title.clone()
         };
         let pk_value = i32::from(self.sim.world.local_pk_state().pk_value().unwrap_or(0));
-        let reputation = self
-            .sim
-            .world
-            .local_equip_context()
-            .and_then(|ctx| ctx.faction_reputation)
-            .unwrap_or(0);
         Some(LocalPlayerBaseInfo {
             name: entity.name.clone(),
-            // TODO(FEAT-22-50A): read reborn from S2C 0x87 / task 0x602 (Addendum 4/5 U-3).
-            reborn: 0,
+            reborn: self.local_reborn(),
             level: entity.level,
             faction: faction_name(route_to_faction(entity.route)).to_string(),
             tong_name,
             tong_title,
             pk_value,
-            reputation,
+            reputation: entity.reputation,
         })
+    }
+
+    /// Effective `reborn` (`0..=10`) from `S2C 0x87` (`reborn_hi + 5`) or `task(0x602) & 0xff`.
+    #[must_use]
+    pub fn local_reborn(&self) -> u8 {
+        self.sim.world.local_effective_reborn().unwrap_or(0)
+    }
+
+    /// Effective `cultural` (`Môn Hội`) from `S2C 0x87` or `(task(0x602) >> 8) & 0xff`.
+    #[must_use]
+    pub fn local_cultural(&self) -> u8 {
+        self.sim.world.local_effective_cultural().unwrap_or(0)
+    }
+
+    #[must_use]
+    pub fn local_reputation(&self) -> i32 {
+        self.sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .map_or(0, |e| e.reputation)
+    }
+
+    #[must_use]
+    pub fn local_charm(&self) -> i32 {
+        self.sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .map_or(0, |e| e.charm)
+    }
+
+    #[must_use]
+    pub fn local_nickname(&self) -> Option<&str> {
+        self.sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .map(|e| e.stall_name.as_str())
+    }
+
+    #[must_use]
+    pub fn local_owned_titles(&self) -> &[(u8, u16)] {
+        self.sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .map_or(&[], |e| e.owned_titles.as_slice())
+    }
+
+    #[must_use]
+    pub fn local_active_title(&self) -> Option<(u8, u16)> {
+        self.sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .and_then(|e| e.active_title)
+    }
+
+    #[must_use]
+    pub fn resolve_title(&self, genre: u8, detail: u16) -> Option<&str> {
+        self.sim.world.resolve_title(genre, detail)
+    }
+
+    /// Queues `C2S 0x26 sub=0x0d` to select a title (or `(0xff, 0xffff)` for nickname).
+    pub fn queue_select_title(&mut self, genre: u8, detail: u16) {
+        self.outbound_packets.push(ClientPacket::Notify(
+            jx2_protocol::C2sNotifyEnvelope::select_title(genre, detail),
+        ));
+    }
+
+    /// Queues `C2S 0x46` (`SetMoodPhrase`) to update the player's nickname.
+    pub fn queue_set_nickname(&mut self, nickname: impl Into<String>) -> bool {
+        let pkt = jx2_protocol::C2sSetMoodPhrase::new(nickname);
+        if jx2_data::utf8_to_tcvn3(&pkt.nickname).len()
+            > jx2_protocol::C2sSetMoodPhrase::MAX_NICK_BYTES
+        {
+            return false;
+        }
+        self.outbound_packets.push(ClientPacket::SetMoodPhrase(pkt));
+        true
     }
 
     /// Reads server-effective damage from the bound local player (0x00415559, 0x005096b1).
@@ -3905,6 +3980,9 @@ impl GameSession {
             }
             ServerPacket::SyncTaskValue(p) => {
                 self.quest.set_task_value(p.task_id, p.value);
+                if p.task_id == 0x602 {
+                    self.sim.world.set_local_task_0x602(p.value);
+                }
                 true
             }
             ServerPacket::GTaskStateSync(p) => {

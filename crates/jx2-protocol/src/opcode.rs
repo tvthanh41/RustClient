@@ -277,9 +277,10 @@ impl C2sOpcode {
             Self::StallSetSellState => PacketLengthSpec::Fixed(5),
             Self::StallViewStall => PacketLengthSpec::Fixed(5),
             Self::StallBuy => PacketLengthSpec::Fixed(13),
-            Self::SetMoodPhrase => PacketLengthSpec::VariableU16AtOffset1 {
-                min_size: 3,
-                max_size: 128,
+            // z_unpacked.exe 0x0050b650 & SO2GameSvrD 0x0066a186: u32 wLength = 4 + len_with_nul (1..=32) -> 6..=37 B.
+            Self::SetMoodPhrase => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 6,
+                max_size: 37,
             },
             Self::SyncCompList => PacketLengthSpec::Fixed(6),
             // u32 wLength at +0x01 with upper 16 bits 0 (SO2GameSvrD 0x0067b892 / 0x0087ee82 / 0x00832bee).
@@ -631,6 +632,7 @@ pub enum S2cOpcode {
     StallAdvSync = 0x59,
     StallRestoreSync = 0x5b,
     SystemMessageText = 0x5d,
+    NpcNicknameSync = 0x5e,
     SyncFrame = 0x60,
     // 0x61/0x63/0x68: sizes verified (docs/evidence/gameserver-s2c-demux-and-handshake.md line 60); legacy names never were (U-22-35-1).
     Unverified0x61 = 0x61,
@@ -659,9 +661,11 @@ pub enum S2cOpcode {
     NpcMedSync = 0x7e,
     CombatStatusWithParam = 0x81,
     CombatStatusWithTail = 0x82,
+    PlayerRebornSync = 0x87,
     CustomCampPairSync = 0x88,
     NpcCustomCampSync = 0x89,
     TaskProgressPacked = 0x98,
+    PlayerCharmSync = 0xa4,
 }
 
 impl S2cOpcode {
@@ -765,6 +769,10 @@ impl S2cOpcode {
                 max_size: 321,
             },
             Self::SystemMessageText => PacketLengthSpec::Fixed(135),
+            Self::NpcNicknameSync => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 10,
+                max_size: 41,
+            },
             Self::SyncFrame => PacketLengthSpec::Fixed(5),
             Self::Unverified0x61 => PacketLengthSpec::VariableU32AtOffset1 {
                 min_size: 5,
@@ -831,8 +839,10 @@ impl S2cOpcode {
             Self::NpcMedSync => PacketLengthSpec::Fixed(21),
             Self::CombatStatusWithParam => PacketLengthSpec::Fixed(11),
             Self::CombatStatusWithTail => PacketLengthSpec::Fixed(41),
+            Self::PlayerRebornSync => PacketLengthSpec::Fixed(65),
             Self::CustomCampPairSync => PacketLengthSpec::Fixed(13),
             Self::NpcCustomCampSync => PacketLengthSpec::Fixed(9),
+            Self::PlayerCharmSync => PacketLengthSpec::Fixed(29),
         }
     }
 
@@ -886,6 +896,7 @@ impl S2cOpcode {
             Self::StallAdvSync => "S2C_StallAdvSync",
             Self::StallRestoreSync => "S2C_StallRestoreSync",
             Self::SystemMessageText => "S2C_SystemMessageText",
+            Self::NpcNicknameSync => "S2C_NpcNicknameSync",
             Self::SyncFrame => "S2C_SyncFrame",
             Self::Unverified0x61 => "S2C_Unverified0x61",
             Self::NewTongHandler => "S2C_NewTongHandler",
@@ -911,9 +922,11 @@ impl S2cOpcode {
             Self::NpcMedSync => "S2C_NpcMedSync",
             Self::CombatStatusWithParam => "S2C_CombatStatusWithParam",
             Self::CombatStatusWithTail => "S2C_CombatStatusWithTail",
+            Self::PlayerRebornSync => "S2C_PlayerRebornSync",
             Self::CustomCampPairSync => "S2C_CustomCampPairSync",
             Self::NpcCustomCampSync => "S2C_NpcCustomCampSync",
             Self::TaskProgressPacked => "S2C_TaskProgressPacked",
+            Self::PlayerCharmSync => "S2C_PlayerCharmSync",
         }
     }
 }
@@ -970,6 +983,7 @@ impl TryFrom<u8> for S2cOpcode {
             0x59 => Ok(Self::StallAdvSync),
             0x5b => Ok(Self::StallRestoreSync),
             0x5d => Ok(Self::SystemMessageText),
+            0x5e => Ok(Self::NpcNicknameSync),
             0x60 => Ok(Self::SyncFrame),
             0x61 => Ok(Self::Unverified0x61),
             0x62 => Ok(Self::NewTongHandler),
@@ -995,9 +1009,11 @@ impl TryFrom<u8> for S2cOpcode {
             0x7e => Ok(Self::NpcMedSync),
             0x81 => Ok(Self::CombatStatusWithParam),
             0x82 => Ok(Self::CombatStatusWithTail),
+            0x87 => Ok(Self::PlayerRebornSync),
             0x88 => Ok(Self::CustomCampPairSync),
             0x89 => Ok(Self::NpcCustomCampSync),
             0x98 => Ok(Self::TaskProgressPacked),
+            0xa4 => Ok(Self::PlayerCharmSync),
             other => Err(ProtocolError::UnknownS2cOpcode(other)),
         }
     }

@@ -511,6 +511,18 @@ pub struct WorldEntity {
     pub quest_marker: Option<NpcQuestMarker>,
     /// Transient overhead chat bubble from `Nearby` chat arrival (`0x004f91c0`).
     pub chat_bubble: Option<EntityChatBubble>,
+    /// Reputation (`Danh vọng`, `S2C 0x34` tags `0x1c`/`0x1d`, `0x00508d6c`).
+    pub reputation: i32,
+    /// Charm (`Sức quyến rũ`, `S2C 0xa4` `+0x15..+0x19`, `0x004ee390`).
+    pub charm: i32,
+    /// High-tier reborn byte (`KPlayer+0x1c8`, `S2C 0x87` `pkt[1]`, `0x004ed440`).
+    pub reborn_hi: u8,
+    /// High-tier cultural byte (`KPlayer+0x1c9`, `S2C 0x87` `pkt[2]`, `0x004ed440`).
+    pub cultural_hi: u8,
+    /// Owned player titles (`(genre, detail)`) synced by `S2C 0x32` sub `0x0f`/`0x10`.
+    pub owned_titles: Vec<(u8, u16)>,
+    /// Active title `(genre, detail)` synced by `S2C 0x33` sub `0x00`.
+    pub active_title: Option<(u8, u16)>,
 }
 
 impl WorldEntity {

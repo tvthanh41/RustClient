@@ -2,11 +2,14 @@ use jx2_protocol::combat::S2cPlayerPkSync;
 use jx2_protocol::npc::{
     NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cNpcTagValueSync,
 };
-use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
-use jx2_protocol::{ProtocolDispatcher, ServerPacket};
+use jx2_protocol::player::{
+    AntiAddictionState, RoleSex, S2cNpcNicknameSync, S2cPlayerAttr2Sync, S2cPlayerAttrSync,
+    S2cPlayerCharmSync, S2cPlayerNormalSync, S2cPlayerRebornSync,
+};
+use jx2_protocol::{ProtocolDispatcher, S2cSyncTaskValue, ServerPacket};
 use jx2_world::{
-    LocalPkRelationView, LocalVitalSync, NpcTemplateTable, RegionCoord, WorldState,
-    WorldSyncHandler,
+    LocalPkRelationView, LocalVitalSync, NpcTemplateTable, PlayerTitleTable, RegionCoord,
+    WorldState, WorldSyncHandler, SHOW_NICKNAME_TITLE_KEY,
 };
 
 fn setup_world() -> (WorldState, WorldSyncHandler) {
@@ -343,4 +346,208 @@ fn pk_sync_0x3a_and_0x23_aux_0c_update_modes_clamped_value_and_equip_context() {
             max_stamina: None,
         }
     );
+}
+
+#[test]
+fn f3_tab1_sync_updates_reputation_charm_nickname_titles_and_reborn() {
+    let (mut world, mut sync) = setup_world();
+
+    deliver_wire(
+        &mut world,
+        &mut sync,
+        player_normal_packet(1001, 0, 1000, 1000, 500, 500, 100),
+        1,
+    );
+    deliver_wire(&mut world, &mut sync, remote_player_0x24(2002), 2);
+    let local_key = world.local_player.expect("local player");
+    let remote_key = world.get_by_dw_id(2002).expect("remote player");
+
+    // 1. S2C 0x34 tags 0x1c (lo16) / 0x1d (hi16) -> reputation (including signed hi16)
+    deliver_wire(
+        &mut world,
+        &mut sync,
+        ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 1001,
+            pairs: vec![(0x1c, 0x5678), (0x1d, 0x1234)],
+        }),
+        3,
+    );
+    assert_eq!(world.get(local_key).unwrap().reputation, 0x1234_5678);
+
+    // 2. S2C 0x5e -> updates stall_name on Player entities only
+    deliver_wire(
+        &mut world,
+        &mut sync,
+        ServerPacket::NpcNicknameSync(S2cNpcNicknameSync::new(2002, "Biệt Hiệu Mới")),
+        4,
+    );
+    assert_eq!(world.get(remote_key).unwrap().stall_name, "Biệt Hiệu Mới");
+
+    // 3. S2C 0xa4 -> updates charm on local player
+    deliver_wire(
+        &mut world,
+        &mut sync,
+        ServerPacket::PlayerCharmSync(S2cPlayerCharmSync::new(2500)),
+        5,
+    );
+    assert_eq!(world.get(local_key).unwrap().charm, 2500);
+
+    // 4. S2C 0x32 sub=0x0f/0x10 -> add (dedup) & remove owned_titles
+    deliver_wire(
+        &mut world,
+        &mut sync,
+        ServerPacket::PlayerAttrSync(S2cPlayerAttrSync::add_title(1, 10)),
+        6,
+    );
+    deliver_wire(
+        &mut world,
+        &mut sync,
+        ServerPacket::PlayerAttrSync(S2cPlayerAttrSync::add_title(1, 10)),
+        7,
+    );
+    deliver_wire(
+        &mut world,
+        &mut sync,
+        ServerPacket::PlayerAttrSync(S2cPlayerAttrSync::add_title(2, 20)),
+        8,
+    );
+    assert_eq!(
+        world.get(local_key).unwrap().owned_titles,
+        vec![(1, 10), (2, 20)]
+    );
+    deliver_wire(
+        &mut world,
+        &mut sync,
+        ServerPacket::PlayerAttrSync(S2cPlayerAttrSync::remove_title(1, 10)),
+        9,
+    );
+    assert_eq!(world.get(local_key).unwrap().owned_titles, vec![(2, 20)]);
+
+    // 5. S2C 0x33 sub=0x00 -> active_title & (0xff, 0xffff) custom_text_title_enabled
+    deliver_wire(
+        &mut world,
+        &mut sync,
+        ServerPacket::PlayerAttr2Sync(S2cPlayerAttr2Sync::active_title(
+            1001,
+            SHOW_NICKNAME_TITLE_KEY.0,
+            SHOW_NICKNAME_TITLE_KEY.1,
+        )),
+        10,
+    );
+    assert_eq!(
+        world.get(local_key).unwrap().active_title,
+        Some(SHOW_NICKNAME_TITLE_KEY)
+    );
+    assert!(world.get(local_key).unwrap().custom_text_title_enabled);
+
+    deliver_wire(
+        &mut world,
+        &mut sync,
+        ServerPacket::PlayerAttr2Sync(S2cPlayerAttr2Sync::active_title(1001, 2, 20)),
+        11,
+    );
+    assert_eq!(world.get(local_key).unwrap().active_title, Some((2, 20)));
+    assert!(!world.get(local_key).unwrap().custom_text_title_enabled);
+
+    // 6. Reborn 0..=5 via task 0x602, then 6..=10 via S2C 0x87 -> wired into Dodge/Accuracy & equip ctx
+    let before_reborn = world.local_combat_attributes().unwrap();
+    deliver_wire(
+        &mut world,
+        &mut sync,
+        ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+            task_id: 0x602,
+            value: (3 << 8) | 4,
+        }),
+        12,
+    );
+    assert_eq!(world.local_effective_reborn(), Some(4));
+    assert_eq!(world.local_effective_cultural(), Some(3));
+    assert_eq!(world.local_equip_context().unwrap().reborn_count, Some(4));
+    let after_task_reborn = world.local_combat_attributes().unwrap();
+    assert!(after_task_reborn.dodge > before_reborn.dodge);
+    assert!(after_task_reborn.accuracy > before_reborn.accuracy);
+
+    deliver_wire(
+        &mut world,
+        &mut sync,
+        ServerPacket::PlayerRebornSync(Box::new(S2cPlayerRebornSync::new(3, 2))),
+        13,
+    );
+    assert_eq!(world.local_effective_reborn(), Some(8));
+    assert_eq!(world.local_effective_cultural(), Some(2));
+    assert_eq!(world.local_equip_context().unwrap().reborn_count, Some(8));
+    let after_hi_reborn = world.local_combat_attributes().unwrap();
+    assert!(after_hi_reborn.dodge > after_task_reborn.dodge);
+    assert!(after_hi_reborn.accuracy > after_task_reborn.accuracy);
+
+    // 7. PlayerTitleTable resolves (GENRE, DETAIL_TYPE) -> CONTENT (and None for 0xff/0xffff)
+    let mut tsv = Vec::new();
+    tsv.extend_from_slice(b"GENRE\tDETAIL_TYPE\tCONTENT\tTYPE\r\n");
+    tsv.extend_from_slice(b"2\t20\t");
+    tsv.extend_from_slice(&jx2_data::utf8_to_tcvn3("Võ Lâm Minh Chủ"));
+    tsv.extend_from_slice(b"\t1\r\n");
+    let table = PlayerTitleTable::parse_raw_bytes(&tsv);
+    assert_eq!(table.get(2, 20), Some("Võ Lâm Minh Chủ"));
+    assert_eq!(
+        table.get(SHOW_NICKNAME_TITLE_KEY.0, SHOW_NICKNAME_TITLE_KEY.1),
+        None
+    );
+}
+
+#[test]
+fn reborn_hi_ownership_pre_bind_sync_world_and_cultural_zero_fallback() {
+    let (mut world, mut sync) = setup_world();
+
+    // S2C 0x87 before S2C 0x23 must be retained and mirrored on bind;
+    // when reborn_hi == 0 and task 0x602 is unsynced, cultural falls back to Some(0), never cultural_hi.
+    deliver_wire(
+        &mut world,
+        &mut sync,
+        ServerPacket::PlayerRebornSync(Box::new(S2cPlayerRebornSync::new(0, 7))),
+        1,
+    );
+    deliver_wire(
+        &mut world,
+        &mut sync,
+        player_normal_packet(1001, 0, 1000, 1000, 500, 500, 100),
+        2,
+    );
+    let local_key = world.local_player.expect("local player");
+    assert_eq!(world.get(local_key).unwrap().reborn_hi, 0);
+    assert_eq!(world.get(local_key).unwrap().cultural_hi, 7);
+    assert_eq!(world.local_effective_reborn(), Some(0));
+    assert_eq!(world.local_effective_cultural(), Some(0));
+
+    // S2C 0x87 (4, 3) survives sync_world() (map transition) and re-mirrors on same-ID S2C 0x23.
+    deliver_wire(
+        &mut world,
+        &mut sync,
+        ServerPacket::PlayerRebornSync(Box::new(S2cPlayerRebornSync::new(4, 3))),
+        3,
+    );
+    world.sync_world(2, 0, 0);
+    deliver_wire(
+        &mut world,
+        &mut sync,
+        player_normal_packet(1001, 0, 1000, 1000, 500, 500, 100),
+        4,
+    );
+    let rebound_key = world.local_player.expect("rebound local player");
+    assert_eq!(world.get(rebound_key).unwrap().reborn_hi, 4);
+    assert_eq!(world.get(rebound_key).unwrap().cultural_hi, 3);
+    assert_eq!(world.local_effective_reborn(), Some(9));
+    assert_eq!(world.local_effective_cultural(), Some(3));
+
+    // Full unbind clears local_reborn_hi and local_task_0x602.
+    world.unbind_local_player_counterpart(true);
+    deliver_wire(
+        &mut world,
+        &mut sync,
+        player_normal_packet(1001, 0, 1000, 1000, 500, 500, 100),
+        5,
+    );
+    let fresh_key = world.local_player.expect("fresh local player");
+    assert_eq!(world.get(fresh_key).unwrap().reborn_hi, 0);
+    assert_eq!(world.local_effective_reborn(), None);
+    assert_eq!(world.local_effective_cultural(), None);
 }

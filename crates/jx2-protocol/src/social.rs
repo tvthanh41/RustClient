@@ -837,6 +837,7 @@ impl C2sNotify {
     pub const PACKET_SIZE: usize = 6;
     pub const SUB_PICK_OBJ: u8 = 0x03;
     pub const SUB_LEARN_SKILL: u8 = 0x07;
+    pub const SUB_SELECT_TITLE: u8 = 0x0d;
     pub const SUB_BOOK_ADD_POINT: u8 = 0x14;
     pub const SUB_CANCEL_GTASK: u8 = 0x33;
     pub const CANCEL_GTASK_FUNC_ID: u32 = 0x002a;
@@ -851,6 +852,16 @@ impl C2sNotify {
     #[inline]
     pub const fn pick_obj(obj_id: u32) -> Self {
         Self::new(Self::SUB_PICK_OBJ, obj_id)
+    }
+
+    /// Selects an active player title (`C2S 0x26` sub `0x0d`, `0x0050b5e0`).
+    #[must_use]
+    #[inline]
+    pub const fn select_title(genre: u8, detail: u16) -> Self {
+        Self::new(
+            Self::SUB_SELECT_TITLE,
+            ((detail as u32) << 16) | (genre as u32),
+        )
     }
 
     /// Requests learning or leveling up `skill_id` from the F5 skill tree (`0x0050aab0`, `SO2GameSvrD 0x006650ca`).
@@ -1040,6 +1051,13 @@ impl C2sNotifyEnvelope {
     #[inline]
     pub const fn pick_obj(obj_id: u32) -> Self {
         Self::standard(C2sNotify::SUB_PICK_OBJ, obj_id)
+    }
+
+    /// Builds a title-selection notification (`C2S 0x26` sub `0x0d`).
+    #[must_use]
+    #[inline]
+    pub const fn select_title(genre: u8, detail: u16) -> Self {
+        Self::Standard(C2sNotify::select_title(genre, detail))
     }
 
     #[inline]

@@ -122,6 +122,12 @@ fn synthetic_entity(dw_id: u32, spatial: MapCellCoord) -> WorldEntity {
         vital_sync: Default::default(),
         quest_marker: None,
         chat_bubble: None,
+        reputation: 0,
+        charm: 0,
+        reborn_hi: 0,
+        cultural_hi: 0,
+        owned_titles: Vec::new(),
+        active_title: None,
     }
 }
 

@@ -134,16 +134,146 @@ impl LevelExpTable {
         Self { rows }
     }
 
-    /// 0-based line `level + 1` (1-based line `level + 2`), `level` in `1..=99`, `reborn` in `0..=5`.
+    /// 0-based line `level + 1` (1-based line `level + 2`), `level` in `1..=99`,
+    /// `reborn_hi` in `0..=5` (`0` for Reborn 0..=5, `1..=5` for Reborn 6..=10; `0x00495ed0 -> 0x0053d730`).
     #[must_use]
-    pub fn next_level_exp(&self, level: u16, reborn: u8) -> Option<i64> {
-        if !(1..=99).contains(&level) || reborn > 5 {
+    pub fn next_level_exp(&self, level: u16, reborn_hi: u8) -> Option<i64> {
+        if !(1..=99).contains(&level) || reborn_hi > 5 {
             return None;
         }
         let row = self.rows.get(usize::from(level) + 1)?;
-        let low_col = 1 + usize::from(reborn) * 4;
+        let low_col = 1 + usize::from(reborn_hi) * 4;
         let low = i64::from(*row.get(low_col)?);
         let high = i64::from(*row.get(low_col + 1)?);
         high.checked_mul(2_000_000_000)?.checked_add(low)
     }
+}
+
+/// Sentinel `(genre, detail)` selecting custom nickname display instead of a `title.txt` row (`0x004e9916`).
+pub const SHOW_NICKNAME_TITLE_KEY: (u8, u16) = (0xff, 0xffff);
+/// Display label appended at the end of F3 Tab 1 `TitleList` (`0x00414e50`).
+pub const SHOW_NICKNAME_TITLE_LABEL: &str = "<Hiển thị biệt hiệu>";
+
+/// `\settings\player\title.txt` lookup table (`(GENRE, DETAIL_TYPE) -> CONTENT`, `0x005b1c50`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlayerTitleTable {
+    titles: std::collections::HashMap<(u8, u16), String>,
+}
+
+impl PlayerTitleTable {
+    /// Missing file yields an empty table.
+    pub fn from_vfs(vfs: &VirtualFileSystem) -> Self {
+        let Some(bytes) = read_either(
+            vfs,
+            "\\settings\\player\\title.txt",
+            "settings/player/title.txt",
+        ) else {
+            return Self::default();
+        };
+        Self::parse_raw_bytes(&bytes)
+    }
+
+    #[must_use]
+    pub fn parse_raw_bytes(bytes: &[u8]) -> Self {
+        let mut lines = bytes.split(|&b| b == b'\n');
+        let Some(header_line) = lines.find_map(|raw| {
+            let line = raw.strip_suffix(b"\r").unwrap_or(raw);
+            let trimmed = line.strip_prefix(b"\xef\xbb\xbf").unwrap_or(line);
+            (!trimmed.is_empty()).then_some(trimmed)
+        }) else {
+            return Self::default();
+        };
+
+        let mut genre_col = None;
+        let mut detail_col = None;
+        let mut content_col = None;
+        for (idx, cell) in header_line.split(|&b| b == b'\t').enumerate() {
+            match String::from_utf8_lossy(cell).trim() {
+                "GENRE" => genre_col = Some(idx),
+                "DETAIL_TYPE" => detail_col = Some(idx),
+                "CONTENT" => content_col = Some(idx),
+                _ => {}
+            }
+        }
+        let (Some(genre_col), Some(detail_col), Some(content_col)) =
+            (genre_col, detail_col, content_col)
+        else {
+            return Self::default();
+        };
+
+        let mut titles = std::collections::HashMap::new();
+        for raw in lines {
+            let line = raw.strip_suffix(b"\r").unwrap_or(raw);
+            if line.is_empty() {
+                continue;
+            }
+            let cells: Vec<&[u8]> = line.split(|&b| b == b'\t').collect();
+            let Some(genre) = cells
+                .get(genre_col)
+                .and_then(|c| std::str::from_utf8(c).ok())
+                .and_then(|s| s.trim().parse::<u8>().ok())
+            else {
+                continue;
+            };
+            let Some(detail) = cells
+                .get(detail_col)
+                .and_then(|c| std::str::from_utf8(c).ok())
+                .and_then(|s| s.trim().parse::<u16>().ok())
+            else {
+                continue;
+            };
+            let Some(raw_content) = cells.get(content_col).copied() else {
+                continue;
+            };
+            let trimmed = trim_ascii_whitespace(raw_content);
+            if trimmed.is_empty() {
+                continue;
+            }
+            let content = jx2_data::encoding::decode_text(trimmed);
+            if !content.is_empty() {
+                titles.insert((genre, detail), content);
+            }
+        }
+        Self { titles }
+    }
+
+    #[must_use]
+    pub fn get(&self, genre: u8, detail: u16) -> Option<&str> {
+        if (genre, detail) == SHOW_NICKNAME_TITLE_KEY {
+            return None;
+        }
+        self.titles.get(&(genre, detail)).map(String::as_str)
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.titles.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.titles.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = ((u8, u16), &str)> + '_ {
+        self.titles.iter().map(|(&k, v)| (k, v.as_str()))
+    }
+}
+
+fn trim_ascii_whitespace(mut bytes: &[u8]) -> &[u8] {
+    while let Some((&first, rest)) = bytes.split_first() {
+        if first.is_ascii_whitespace() {
+            bytes = rest;
+        } else {
+            break;
+        }
+    }
+    while let Some((&last, rest)) = bytes.split_last() {
+        if last.is_ascii_whitespace() {
+            bytes = rest;
+        } else {
+            break;
+        }
+    }
+    bytes
 }
