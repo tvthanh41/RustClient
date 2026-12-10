@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use bytes::BytesMut;
 use jx2_app::GameSession;
 use jx2_audio::AudioEngine;
-use jx2_nav::BarrierResult;
+use jx2_nav::{BarrierResult, ReconcileEvent};
 use jx2_net::build_account_begin;
 use jx2_net::codec::framer::{encode_frame, PacketFramer};
 use jx2_net::transport::{FramedReader, FramedWriter};
@@ -21,7 +21,7 @@ use jx2_protocol::bishop::{
     BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE,
 };
 use jx2_protocol::game_login::{GAME_LOGIN_BODY_SIZE, GAME_LOGIN_OPCODE};
-use jx2_protocol::npc::{PackedNpcPosition, S2cNpcPosMinSync, S2cSyncWorld};
+use jx2_protocol::npc::S2cSyncWorld;
 use jx2_protocol::obj::{S2cObjAddSync, S2cObjSyncPayload};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::social::{C2sNotify, C2sNotifyEnvelope, S2cPlayerShowChat};
@@ -478,22 +478,15 @@ fn tick_steps_18_tps_single_clock_advance_camera_visual_mps_frame_cache_and_map_
     assert!(!host.audio_director().unwrap().is_in_title_mode());
     assert_eq!(audio.borrow().current_music_hash(), Some(map100_hash));
 
-    // Inject a small S2C 0x25 position drift on local player -> creates SmoothDrift visual offset.
-    feed_s2c(
-        &mut host,
-        &ServerPacket::NpcPosMinSync(S2cNpcPosMinSync {
-            id: LOCAL_PLAYER_ID,
-            position: PackedNpcPosition {
-                mps_x: 552,
-                mps_y: 488,
-                life_percent: 100,
-                dir: 0,
-                flag_bit30: false,
-            },
-            flags1: 0,
-            flags2: 0,
-        }),
-    );
+    // Seed SmoothDrift directly on local player to verify visual_entity_mps camera/audio tracking.
+    host.world_session_mut()
+        .expect("session")
+        .reconciler
+        .apply_event(ReconcileEvent::smooth_drift(
+            LOCAL_PLAYER_ID,
+            (512, 512),
+            (552, 488),
+        ));
 
     // Step 1 frame of 16ms: verify camera follows visual_entity_mps (not raw authoritative mps_pos).
     host.tick(1016);
@@ -507,7 +500,7 @@ fn tick_steps_18_tps_single_clock_advance_camera_visual_mps_frame_cache_and_map_
         assert_ne!(
             visual_mps.0.round() as i32,
             raw_mps.x,
-            "S2C 0x25 smooth drift must produce a nonzero visual offset"
+            "seeded ReconcileEvent::smooth_drift must produce a nonzero visual offset"
         );
         let cam = host.world_camera().expect("world camera");
         assert_eq!(cam.focus_x, visual_mps.0.round() as i32);
@@ -1063,22 +1056,15 @@ fn moving_frame_reprojects_cached_overlays_against_post_tick_camera() {
     host.tick(1000);
     let pre_drift_cam = host.world_camera().expect("world camera").clone();
 
-    // Inject S2C 0x25 drift so reconciler.advance moves visual_entity_mps during update_simulated.
-    feed_s2c(
-        &mut host,
-        &ServerPacket::NpcPosMinSync(S2cNpcPosMinSync {
-            id: LOCAL_PLAYER_ID,
-            position: PackedNpcPosition {
-                mps_x: 552,
-                mps_y: 488,
-                life_percent: 100,
-                dir: 0,
-                flag_bit30: false,
-            },
-            flags1: 0,
-            flags2: 0,
-        }),
-    );
+    // Seed SmoothDrift directly so reconciler.advance moves visual_entity_mps during update_simulated.
+    host.world_session_mut()
+        .expect("session")
+        .reconciler
+        .apply_event(ReconcileEvent::smooth_drift(
+            LOCAL_PLAYER_ID,
+            (512, 512),
+            (552, 488),
+        ));
 
     host.tick(1016);
     {

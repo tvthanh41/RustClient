@@ -107,7 +107,7 @@ fn local_pos_min_emits_smooth_drift_or_hard_snap_by_legacy_threshold() {
         WorldMpsCoord::new_2d(start_mps.0, start_mps.1)
     );
 
-    // delta == 1..=400 -> SmoothDrift without mutating WorldEntity.spatial
+    // delta == 1..=400 -> no-op (0 reconcile events, WorldEntity.spatial untouched)
     sync.handle_packet(
         &mut world,
         &pos_min_packet(local_id, start_mps.0 + 1, start_mps.1, false),
@@ -118,17 +118,7 @@ fn local_pos_min_emits_smooth_drift_or_hard_snap_by_legacy_threshold() {
         &pos_min_packet(local_id, start_mps.0 + 400, start_mps.1 - 120, false),
         3,
     );
-    assert_eq!(
-        sync.take_reconcile_events(),
-        vec![
-            ReconcileEvent::smooth_drift(local_id, start_mps, (start_mps.0 + 1, start_mps.1)),
-            ReconcileEvent::smooth_drift(
-                local_id,
-                start_mps,
-                (start_mps.0 + 400, start_mps.1 - 120)
-            ),
-        ]
-    );
+    assert!(sync.take_reconcile_events().is_empty());
     assert_eq!(
         world.get(local_key).expect("local").mps_pos(),
         WorldMpsCoord::new_2d(start_mps.0, start_mps.1)
@@ -188,21 +178,14 @@ fn remote_pos_min_emits_smooth_drift_and_hard_snap_gates() {
     assert!(sync.take_reconcile_events().is_empty());
     assert_eq!(world.get(remote_key).expect("remote").doing, NpcDoing::None);
 
-    // 51..=200 in NpcDoing::None -> SmoothDrift + starts Walk
+    // 51..=200 in NpcDoing::None -> starts Walk with 0 reconcile events
     let walk_target = (start_mps.0 + 120, start_mps.1 + 51);
     sync.handle_packet(
         &mut world,
         &pos_min_packet(remote_id, walk_target.0, walk_target.1, false),
         2,
     );
-    assert_eq!(
-        sync.take_reconcile_events(),
-        vec![ReconcileEvent::smooth_drift(
-            remote_id,
-            start_mps,
-            walk_target
-        )]
-    );
+    assert!(sync.take_reconcile_events().is_empty());
     assert_eq!(world.get(remote_key).expect("remote").doing, NpcDoing::Walk);
 
     // Reset to Stand for snap gate checks
@@ -316,8 +299,8 @@ fn sync_world_remove_and_secondary_forced_move_emit_reconcile_events() {
         vec![ReconcileEvent::remove(remote_id)]
     );
 
-    // Queue a stale event, then send 0x22 S2cSyncWorld: clears stale events and emits ClearAll
-    sync.handle_packet(&mut world, &pos_min_packet(local_id, 520, 1030, false), 4);
+    // Queue a stale event via flag_bit30 HardSnap, then send 0x22 S2cSyncWorld: clears stale events and emits ClearAll
+    sync.handle_packet(&mut world, &pos_min_packet(local_id, 520, 1030, true), 4);
     sync.handle_packet(
         &mut world,
         &ServerPacket::SyncWorld(S2cSyncWorld {
@@ -626,4 +609,31 @@ fn local_smooth_drift_keeps_walk_target() {
     let local = world.get(local_key).expect("local");
     assert_eq!(local.doing, NpcDoing::Walk);
     assert!(local.target_mps.is_some());
+}
+
+#[test]
+fn repeated_six_tick_local_pos_min_delta_3_emits_zero_reconcile_events() {
+    let mut world = test_world();
+    let mut sync = WorldSyncHandler::new();
+
+    let local_id = 1002;
+    let start_mps = (512, 1024);
+    let local_key = world
+        .spawn_from_setting_idx(local_id, (4u32 << 16) | 1, Some(start_mps))
+        .expect("spawn local");
+    world.get_mut(local_key).expect("local").kind = NpcKind::Player;
+    assert!(world.bind_local_player_counterpart(local_key, local_id));
+
+    for cycle in 0..5u64 {
+        sync.handle_packet(
+            &mut world,
+            &pos_min_packet(local_id, start_mps.0 + 3, start_mps.1 - 3, false),
+            (cycle + 1) * 6,
+        );
+        assert!(sync.take_reconcile_events().is_empty());
+        assert_eq!(
+            world.get(local_key).expect("local").mps_pos(),
+            WorldMpsCoord::new_2d(start_mps.0, start_mps.1)
+        );
+    }
 }

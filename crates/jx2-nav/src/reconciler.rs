@@ -57,6 +57,10 @@ impl ReconcileEvent {
         }
     }
 
+    /// Creates a `SmoothDrift` event.
+    ///
+    /// Invariant: may only be emitted when authoritative `WorldEntity.spatial` was already
+    /// updated from `old_mps` to `new_mps` in the same operation.
     #[must_use]
     pub const fn smooth_drift(dw_id: u32, old_mps: (i32, i32), new_mps: (i32, i32)) -> Self {
         Self {
@@ -162,6 +166,10 @@ impl VisualPositionReconciler {
     }
 
     /// Applies a single [`ReconcileEvent`] to the tracked offset state.
+    ///
+    /// Invariant for [`ReconcileKind::SmoothDrift`]: `SmoothDrift` may only be emitted when
+    /// authoritative `WorldEntity.spatial` was already updated from `old_mps` to `new_mps` in
+    /// the same operation.
     pub fn apply_event(&mut self, event: ReconcileEvent) {
         match event.kind {
             ReconcileKind::HardSnap | ReconcileKind::Remove => {

@@ -1153,27 +1153,16 @@ impl WorldSyncHandler {
             ));
         } else if !is_local && delta > 50 && doing == NpcDoing::None {
             // `TODO(FEAT-11-05F)`: direct Run sync.
-            if self.send(
+            self.send(
                 world,
                 key,
                 NpcCommand::Walk {
                     target_mps_x: target.x,
                     target_mps_y: target.y,
                 },
-            ) {
-                self.reconcile_events.push(ReconcileEvent::smooth_drift(
-                    p.id,
-                    (current_mps.x, current_mps.y),
-                    (target.x, target.y),
-                ));
-            }
-        } else if is_local && delta > 0 {
-            self.reconcile_events.push(ReconcileEvent::smooth_drift(
-                p.id,
-                (current_mps.x, current_mps.y),
-                (target.x, target.y),
-            ));
+            );
         }
+        // Local <= 400 MPS without snap gates is a no-op (docs/evidence/stationary-camera-shake-reconciliation.md, 0x004e4dfe).
 
         // Alive-state discrepancy check.
         // `TODO(FEAT-11-05D)`: subcommand resync.

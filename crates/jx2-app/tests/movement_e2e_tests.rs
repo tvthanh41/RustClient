@@ -4,7 +4,7 @@
 //! 1. Screen click -> triangle `ObstacleGrid` -> A* + DDA LOS -> `AutoMoveController` ->
 //!    18-byte `C2S 0x23` + 2-tick debounce.
 //! 2. 18 TPS `LocalPathFinder` dynamic monster avoidance.
-//! 3. Inbound `S2C 0x25` `SmoothDrift` (`<= 400` MPS) exponential visual decay in `RenderFrame`.
+//! 3. Inbound `S2C 0x25` (`<= 400` MPS) is a no-op; `SmoothDrift` exponential visual decay in `RenderFrame` seeded directly on `session.reconciler`.
 //! 4. Inbound `S2C 0x25` `HardSnap` (`> 400` MPS and `flag_bit30 == true`) and `S2C 0x22` `ClearAll`.
 
 use std::path::Path;
@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use jx2_app::GameSession;
-use jx2_nav::{AutoMoveState, BarrierResult, MapRegionRect, ObstacleGrid};
+use jx2_nav::{AutoMoveState, BarrierResult, MapRegionRect, ObstacleGrid, ReconcileEvent};
 use jx2_protocol::npc::{
     NpcCommandKind, NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cNpcPosMinSync,
 };
@@ -391,19 +391,32 @@ fn s2c_pos_min_smooth_drift_exponential_decay_in_render_frame() {
     let baseline = session.update_simulated(Duration::ZERO, base, &camera);
     let base_mesh_x = mesh_translation_x(&baseline, LOCAL_PLAYER_ID);
 
-    // Shift local player by +100 MPS on X (<= 400 MPS -> SmoothDrift).
+    // Repeated S2C 0x25 with delta <= 400 must produce zero offset and keep spatial untouched.
     assert!(session.feed_network_frame(&encode_s2c(&pos_min_packet(
         LOCAL_PLAYER_ID,
         ACTIVE_MPS.0 + 100,
         ACTIVE_MPS.1,
         false
     ))));
-
+    assert!(session.feed_network_frame(&encode_s2c(&pos_min_packet(
+        LOCAL_PLAYER_ID,
+        ACTIVE_MPS.0 + 3,
+        ACTIVE_MPS.1 - 3,
+        false
+    ))));
+    assert_eq!(entity_mps(&session, LOCAL_PLAYER_ID), ACTIVE_MPS);
+    assert_eq!(session.reconciler.offset(LOCAL_PLAYER_ID), (0.0, 0.0));
     assert_eq!(
-        entity_mps(&session, LOCAL_PLAYER_ID),
-        ACTIVE_MPS,
-        "SmoothDrift must not mutate authoritative WorldEntity.spatial"
+        session.visual_entity_mps(LOCAL_PLAYER_ID),
+        Some((ACTIVE_MPS.0 as f32, ACTIVE_MPS.1 as f32))
     );
+
+    // Seed SmoothDrift directly to verify exponential decay in RenderFrame.
+    session.reconciler.apply_event(ReconcileEvent::smooth_drift(
+        LOCAL_PLAYER_ID,
+        (ACTIVE_MPS.0 - 100, ACTIVE_MPS.1),
+        ACTIVE_MPS,
+    ));
     assert_eq!(session.reconciler.offset(LOCAL_PLAYER_ID), (-100.0, 0.0));
     assert_eq!(
         session.visual_entity_mps(LOCAL_PLAYER_ID),
@@ -452,13 +465,12 @@ fn s2c_pos_min_hard_snap_and_sync_world_clear_all() {
     let baseline = session.update_simulated(Duration::ZERO, base, &camera);
     let base_mesh_x = mesh_translation_x(&baseline, LOCAL_PLAYER_ID);
 
-    // 1. Seed SmoothDrift (+80 MPS), then deliver HardSnap (+450 MPS > 400).
-    assert!(session.feed_network_frame(&encode_s2c(&pos_min_packet(
+    // 1. Seed SmoothDrift (-80 MPS), then deliver HardSnap (+450 MPS > 400).
+    session.reconciler.apply_event(ReconcileEvent::smooth_drift(
         LOCAL_PLAYER_ID,
-        ACTIVE_MPS.0 + 80,
-        ACTIVE_MPS.1,
-        false
-    ))));
+        (ACTIVE_MPS.0 - 80, ACTIVE_MPS.1),
+        ACTIVE_MPS,
+    ));
     assert_ne!(session.reconciler.offset(LOCAL_PLAYER_ID), (0.0, 0.0));
 
     let snap_pos_1 = (ACTIVE_MPS.0 + 450, ACTIVE_MPS.1);
@@ -481,13 +493,12 @@ fn s2c_pos_min_hard_snap_and_sync_world_clear_all() {
         "HardSnap must update RenderFrame mesh X immediately"
     );
 
-    // 2. Seed SmoothDrift (+80 MPS), then deliver flag_bit30 == true (+16 MPS) -> HardSnap.
-    assert!(session.feed_network_frame(&encode_s2c(&pos_min_packet(
+    // 2. Seed SmoothDrift (-80 MPS), then deliver flag_bit30 == true (+16 MPS) -> HardSnap.
+    session.reconciler.apply_event(ReconcileEvent::smooth_drift(
         LOCAL_PLAYER_ID,
-        snap_pos_1.0 + 80,
-        snap_pos_1.1,
-        false
-    ))));
+        (snap_pos_1.0 - 80, snap_pos_1.1),
+        snap_pos_1,
+    ));
     assert_ne!(session.reconciler.offset(LOCAL_PLAYER_ID), (0.0, 0.0));
 
     let snap_pos_2 = (snap_pos_1.0 + 16, snap_pos_1.1);
@@ -500,13 +511,12 @@ fn s2c_pos_min_hard_snap_and_sync_world_clear_all() {
     assert_eq!(entity_mps(&session, LOCAL_PLAYER_ID), snap_pos_2);
     assert_eq!(session.reconciler.offset(LOCAL_PLAYER_ID), (0.0, 0.0));
 
-    // 3. Seed SmoothDrift (+80 MPS), then deliver S2C 0x22 (SyncWorld) -> ClearAll.
-    assert!(session.feed_network_frame(&encode_s2c(&pos_min_packet(
+    // 3. Seed SmoothDrift (-80 MPS), then deliver S2C 0x22 (SyncWorld) -> ClearAll.
+    session.reconciler.apply_event(ReconcileEvent::smooth_drift(
         LOCAL_PLAYER_ID,
-        snap_pos_2.0 + 80,
-        snap_pos_2.1,
-        false
-    ))));
+        (snap_pos_2.0 - 80, snap_pos_2.1),
+        snap_pos_2,
+    ));
     assert!(session.reconciler.active_offset_count() > 0);
 
     assert!(session.feed_network_frame(&encode_s2c(&sync_world_packet(101, ACTIVE_CENTER))));
