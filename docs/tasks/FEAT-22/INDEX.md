@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 116 | 116 | 0 | 0 |
+| 122 | 117 | 0 | 5 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -124,3 +124,9 @@
 | [TASK-22-55A](Task-22-55A.md) | `HIGH` | Fix `DoCast` cooldown `action_offset`, linked-skill max-deadline progress, `S2C 0x34` tag `0x63` clear, and `GameSession::skill_cooldown_progress` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-53](Task-22-53.md), [TASK-22-54C](Task-22-54C.md) |
 | [TASK-22-55B](Task-22-55B.md) | `HIGH` | Add legacy clockwise 12-o'clock `UiCooldownSweep` triangle-fan primitive to `DrawList` and `UiRenderer` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-51C](Task-22-51C.md) |
 | [TASK-22-55C](Task-22-55C.md) | `HIGH` | Wire `UiCooldownSweep` across all 5 skill UI surfaces (`KUiSkillBar`, `KUiQuickBar`, F5, `KUiSkillTree`, `KUiSelectSkillLevel`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-55A](Task-22-55A.md), [TASK-22-55B](Task-22-55B.md) |
+| [TASK-22-56A](Task-22-56A.md) | `HIGH` | Evaluate `CalcMagicAttrib` damage/probability factors and format `SubSkillOwnerID` proc rate in `jx2-combat` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-55C](Task-22-55C.md) |
+| [TASK-22-56B](Task-22-56B.md) | `HIGH` | Wire live `SkillTooltipPlayerContext` into tooltip overlay and cap `KMouseOver` wrapping width | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-56A](Task-22-56A.md) |
+| [TASK-22-57A](Task-22-57A.md) | `CRITICAL` | Implement `TargetType`/`ValidObject` normalization, ground-range clamping, and active `skill_supported` alignment | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-56A](Task-22-56A.md), [TASK-22-56B](Task-22-56B.md) |
+| [TASK-22-57B](Task-22-57B.md) | `CRITICAL` | Enforce cast FSM gate, immediate `DoAttack` cooldown, `C2S 0x23` ordering, and `AnkyloseTime` | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-57A](Task-22-57A.md) |
+| [TASK-22-57C](Task-22-57C.md) | `HIGH` | Fix `PendingChaseAttack` retry/approach margin and right-click entity picking fallback | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-57B](Task-22-57B.md) |
+| [TASK-22-57D](Task-22-57D.md) | `MEDIUM` | Mark `ChatRoom_List` penetrable so bottom-left world right-clicks reach `MouseForce1` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-57C](Task-22-57C.md) |

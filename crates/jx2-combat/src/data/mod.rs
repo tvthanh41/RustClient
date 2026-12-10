@@ -13,7 +13,9 @@ pub use skill_level::{
     eval_link, resolve_level_from_script, CurveKind, CurvePoint, MagicFactorEntry, SkillLevelData,
 };
 pub use skill_state_title::SkillStateTitleTable;
-pub use skill_tooltip::format_skill_tooltip;
+pub use skill_tooltip::{
+    format_skill_tooltip, format_skill_tooltip_with_context, SkillTooltipPlayerContext,
+};
 
 pub(crate) fn load_tab_bytes_with_fallback(
     vfs: &jx2_vfs::VirtualFileSystem,

@@ -1,20 +1,12 @@
 use std::path::Path;
 
-use jx2_combat::{format_skill_tooltip, SkillTable};
+use jx2_combat::{
+    format_skill_tooltip, format_skill_tooltip_with_context, SkillTable, SkillTooltipPlayerContext,
+};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const REAL_DISK_DIR: &str = r"D:\Games\Volam\Client-2021-Offline";
-
-fn make_synthetic_skills_tsv(rows: &[&str]) -> Vec<u8> {
-    let mut out =
-        String::from("ID\tName\tType\tMaxLevel\tMaxExpandLevel\tDefaultAttrib1\tDefaultValue1\n");
-    for r in rows {
-        out.push_str(r);
-        out.push('\n');
-    }
-    out.into_bytes()
-}
 
 fn make_synthetic_skill_res_tsv(rows: &[&str]) -> Vec<u8> {
     let mut out = String::from(
@@ -29,13 +21,13 @@ fn make_synthetic_skill_res_tsv(rows: &[&str]) -> Vec<u8> {
 
 #[test]
 fn synthetic_tooltip_unlearned_learned_and_max_level_headers() {
-    let skills_tsv =
-        make_synthetic_skills_tsv(&["26\tKim Chung Trao\t2\t10\t10\tskill_cast_interval\t36"]);
+    let skills_tsv = b"ID\tName\tType\tMaxLevel\tMaxExpandLevel\tDefaultAttrib1\tDefaultValue1\tDefaultAttrib2\tDefaultValue2\n\
+        26\tKim Chung Trao\t2\t10\t10\tskill_cast_interval\t36\tskill_sub_skill1_probability\t25\n";
     let res_tsv = make_synthetic_skill_res_tsv(&[
         "26\tKim Chung Trao\tHo tro\t<color=White>Gian cach [=skill_cast_interval/18] giay\t\tTam phap phong ngu\tGold\tChiêu 1\tTang giap\t\t",
     ]);
 
-    let mut table = SkillTable::parse(&skills_tsv);
+    let mut table = SkillTable::parse(skills_tsv);
     table.load_skill_res_bytes(&res_tsv);
 
     let unlearned = format_skill_tooltip(&table, None, 26, 0, 10, true).expect("tooltip");
@@ -45,7 +37,7 @@ fn synthetic_tooltip_unlearned_learned_and_max_level_headers() {
     assert!(unlearned.contains("Gian cach 2 giay"));
     assert!(!unlearned.contains("Cấp kế tiếp"));
     assert!(!unlearned.contains("(Cao nhất)"));
-    assert!(unlearned.contains("Chiêu 1:"));
+    assert!(unlearned.contains("* <color=Gold>Chiêu 1"), "{unlearned}");
 
     let learned = format_skill_tooltip(&table, None, 26, 1, 10, true).expect("tooltip");
     assert!(learned.contains("\n\nLuyện đến: cấp 1"));
@@ -116,7 +108,7 @@ fn synthetic_tooltip_evaluates_imme_and_trailing_p_from_lua_script() {
     SKILL_MAGIC_DAMAGE_ATTRIB = {},
     SKILL_MAGIC_STATE_ATTRIB = {},
     SKILL_MAGIC_IMME_ATTRIB = {
-        {magic="imme_life_percent_add", damage_factor_z={{1,35},{2,50}}, probability_factor_d={{1,80},{2,90}}},
+        {magic="imme_life_percent_add", damage_factor_z={{1,35},{2,50}}, probability_factor_x={{1,80},{2,90}}},
     },
 }"#,
     )
@@ -418,5 +410,233 @@ fn real_pak_skill_res_tooltips_interpolate_cleanly_for_key_skills() {
     assert!(
         tip742.contains("Mọi tấn công có <color=Blue1>75% lực đánh,   hiệu quả thuộc tính đối âm"),
         "{tip742}"
+    );
+}
+
+#[test]
+fn synthetic_tooltip_evaluates_calc_magic_attrib_damage_types_stats_and_prob_factors() {
+    let dir = std::env::temp_dir().join("jx2_combat_tooltip_calc_magic");
+    let script_dir = dir.join("script").join("skill");
+    std::fs::create_dir_all(&script_dir).unwrap();
+    std::fs::write(
+        script_dir.join("test_calc.lua"),
+        br#"SKILL = {
+    SKILL_LEVEL_BASE_ATTRIB = {},
+    SKILL_LEVEL_COST_ATTRIB = {},
+    SKILL_LEVEL_MISSLE_ATTRIB = {},
+    SKILL_MAGIC_DAMAGE_ATTRIB = {
+        {
+            magic="damage_life",
+            damage_factor_a={{1,10},{5,10}},
+            damage_factor_b={{1,20},{5,20}},
+            damage_factor_c={{1,30},{5,30}},
+            damage_factor_d={{1,40},{5,40}},
+            damage_factor_e={{1,50},{5,50}},
+            damage_factor_f={{1,50},{5,50}},
+            damage_factor_x={{1,150},{5,150}},
+            damage_factor_y={{1,10},{5,10}},
+            damage_factor_z={{1,25},{5,25}},
+            probability_factor_a={{1,20},{5,20}},
+            probability_factor_c={{1,500},{5,500}},
+            probability_factor_d={{1,50},{5,50}},
+            probability_factor_x={{1,10},{5,10}},
+        },
+        {
+            magic="damage_life",
+            damage_factor_x={{1,100},{5,100}},
+            damage_factor_z={{1,500},{5,500}},
+            damage_factor_m={{1,200},{5,200}},
+        },
+    },
+    SKILL_MAGIC_STATE_ATTRIB = {},
+    SKILL_MAGIC_IMME_ATTRIB = {},
+}"#,
+    )
+    .unwrap();
+
+    let skills_tsv =
+        b"ID\tName\tType\tMaxLevel\tMaxExpandLevel\tDamageType\tValidObject\tLvlSetScript\n\
+        401\tOuterSkill\t1\t5\t5\t0\t12\t\\script\\skill\\test_calc.lua\n\
+        402\tInnerSkill\t1\t5\t5\t1\t0\t\\script\\skill\\test_calc.lua\n\
+        403\tFixedSkill\t1\t5\t5\t2\t0\t\\script\\skill\\test_calc.lua\n";
+    let res_tsv = make_synthetic_skill_res_tsv(&[
+        "401\tOuterSkill\tActive\t<color=White>D0:[=damage_0] D1:[=damage_1] P0:[=damage_0p] VO:[=skill_valid_object]\t\t\tGold\t\t\t\t",
+        "402\tInnerSkill\tActive\t<color=White>D0:[=damage_0] P0:[=damage_0p]\t\t\tGold\t\t\t\t",
+        "403\tFixedSkill\tActive\t<color=White>D0:[=damage_0] P0:[=damage_0p]\t\t\tGold\t\t\t\t",
+    ]);
+    let mut table = SkillTable::parse(skills_tsv);
+    table.load_skill_res_bytes(&res_tsv);
+
+    // effective_stats: [Str=100, Dex=100, Eng=100, Vit=100, Ins=100]
+    // stat_sum = (100*10)/100 + (100*20)/100 + (100*30)/100 + (100*40)/100 + (100*50)/100 = 150
+    // At lv2: (1 + 2*10/100) * 150 = 1.2 * 150 = 180
+    // Outer: base_atk=110, weapon_atk=40 -> (110*150)/100 + 180 + (40*50)/100 + 25 = 165 + 180 + 20 + 25 = 390
+    // Outer prob: term = (110*20)/100 + (2*500)/100 = 22 + 10 = 32; (32*50)/100 + 10 = 26
+    // D1 capped by m=200: (110*100)/100 + 500 = 610 -> min(200) = 200
+    let player = SkillTooltipPlayerContext {
+        effective_stats: [100, 100, 100, 100, 100],
+        outer_attack: (100, 120),
+        inner_attack: (200, 220),
+        weapon_outer_attack: (30, 50),
+        weapon_inner_attack: (60, 80),
+        fatal_strike: 0,
+    };
+    let vfs = VirtualFileSystem::new(&dir, FindFileMode::DiskFirst);
+
+    let tip401 = format_skill_tooltip_with_context(&table, Some(&vfs), 401, 2, 5, false, &player)
+        .expect("401");
+    assert!(tip401.contains("D0:390 D1:200 P0:26 VO:12"), "{tip401}");
+
+    // Inner: base_atk=210, weapon_atk=70 -> (210*150)/100 + 180 + (70*50)/100 + 25 = 315 + 180 + 35 + 25 = 555
+    // Inner prob: term = (210*20)/100 + 10 = 52; (52*50)/100 + 10 = 36
+    let tip402 = format_skill_tooltip_with_context(&table, Some(&vfs), 402, 2, 5, false, &player)
+        .expect("402");
+    assert!(tip402.contains("D0:555 P0:36"), "{tip402}");
+
+    // Fixed: base_atk=0, weapon_atk=0 -> 0 + 180 + 0 + 25 = 205
+    // Fixed prob: term = 0 + 10 = 10; (10*50)/100 + 10 = 15
+    let tip403 = format_skill_tooltip_with_context(&table, Some(&vfs), 403, 2, 5, false, &player)
+        .expect("403");
+    assert!(tip403.contains("D0:205 P0:15"), "{tip403}");
+
+    // Verify 0x004a0978 permutation individually: b=Vit[3], c=Dex[1], d=Eng[2], e=Ins[4]
+    let perm_player = SkillTooltipPlayerContext {
+        effective_stats: [100, 200, 300, 400, 500],
+        ..Default::default()
+    };
+    // lv1: 1.1 * (10 + 400*20/100 + 200*30/100 + 300*40/100 + 500*50/100)
+    // = 1.1 * (10 + 80 + 60 + 120 + 250) = 1.1 * 520 = 572; + 25 = 597
+    let tip_perm =
+        format_skill_tooltip_with_context(&table, Some(&vfs), 403, 1, 5, false, &perm_player)
+            .expect("403 perm");
+    assert!(tip_perm.contains("D0:597 "), "{tip_perm}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn synthetic_tooltip_sub_skill_owner_fatal_strike_and_zero_suppression() {
+    let skills_tsv = b"ID\tName\tType\tMaxLevel\tMaxExpandLevel\t\
+        DefaultAttrib1\tDefaultValue1\tDefaultAttrib2\tDefaultValue2\t\
+        DefaultAttrib3\tDefaultValue3\tDefaultAttrib4\tDefaultValue4\n\
+        501\tDualSub\t1\t5\t5\t\
+        skill_sub_skill1_probability\t10\tskill_sub_skill1_factor\t20\t\
+        skill_sub_skill2_probability\t0\tskill_sub_skill2_factor\t0\n\
+        502\tOwnerSub\t1\t5\t5\t\
+        skill_sub_skill1_probability\t30\tskill_sub_skill1_factor\t34\t\t\t\t\n\
+        503\tChildSub\t1\t5\t5\t\t\t\t\t\t\t\t\n";
+    let res_tsv = b"ID\tName\tType\tEffectDesc\tIcon\tDesc\tNameColor\t\
+        SubSkill1Name\tSubSkill1Desc\tSubSkill2Name\tSubSkill2Desc\tSubSkillOwnerID\n\
+        501\tDualSub\tActive\t\t\t\tGold\tSubOne\tDescOne\tSubTwo\tDescTwo\t0\n\
+        503\tChildSub\tActive\t\t\t\tGold\tOnlySub\tOnlyDesc\t\t\t502\n";
+    let mut table = SkillTable::parse(skills_tsv);
+    table.load_skill_res_bytes(res_tsv);
+
+    let player = SkillTooltipPlayerContext {
+        fatal_strike: 50,
+        ..Default::default()
+    };
+
+    // 501: Sub2 has prob 0 -> suppressed; Sub1 has Sub2Name non-empty -> "Chiêu 1: ", 10 + 0.5*20 = 20%
+    let tip501 =
+        format_skill_tooltip_with_context(&table, None, 501, 1, 5, false, &player).expect("501");
+    assert!(
+        tip501.contains("<color=Gold>Chiêu 1: <color=Gold>SubOne<color=Blue0>"),
+        "{tip501}"
+    );
+    assert!(
+        tip501.contains("Tỷ lệ xuất hiện <color=Blue0>20%"),
+        "{tip501}"
+    );
+    assert!(!tip501.contains("SubTwo"), "{tip501}");
+
+    // 503: Sub2Name empty -> "* ", SubSkillOwnerID=502 -> 30 + 0.5*34 = 47%
+    let tip503 =
+        format_skill_tooltip_with_context(&table, None, 503, 1, 5, false, &player).expect("503");
+    assert!(
+        tip503.contains("<color=Gold>* <color=Gold>OnlySub<color=Blue0>"),
+        "{tip503}"
+    );
+    assert!(
+        tip503.contains("Tỷ lệ xuất hiện <color=Blue0>47%"),
+        "{tip503}"
+    );
+}
+
+#[test]
+fn real_pak_skill_tooltips_evaluate_calc_magic_and_sub_skill_proc_rates() {
+    let client_dir = Path::new(REAL_CLIENT_DIR);
+    let data_dir = client_dir.join("data");
+    if !data_dir.is_dir() {
+        return;
+    }
+
+    let mut vfs = VirtualFileSystem::new(REAL_DISK_DIR, FindFileMode::PakFirst);
+    for pak_name in ["settings.pak", "script.pak", "update_c.pak", "shiina.pak"] {
+        let pak_path = data_dir.join(pak_name);
+        if pak_path.is_file() {
+            let archive = PakArchive::open(&pak_path).expect("open pak");
+            vfs.add_package(archive);
+        }
+    }
+
+    let skills = SkillTable::from_vfs(&vfs).expect("load skills.txt");
+
+    // ID 105: Thông Tý Quyền lv5 -> SubSkillOwnerID 334, outer_attack (100,120), fatal_strike 50
+    let player_105 = SkillTooltipPlayerContext {
+        outer_attack: (100, 120),
+        fatal_strike: 50,
+        ..Default::default()
+    };
+    let tip105 =
+        format_skill_tooltip_with_context(&skills, Some(&vfs), 105, 5, 5, false, &player_105)
+            .expect("skill 105");
+    assert!(
+        tip105.contains("Lực tấn công cơ bản <color=Blue1>165"),
+        "{tip105}"
+    );
+    assert!(tip105.contains("* <color=Gold>Tí Tảo Tứ Hải"), "{tip105}");
+    assert!(
+        tip105.contains("Tỷ lệ xuất hiện <color=Blue0>47%"),
+        "{tip105}"
+    );
+
+    // ID 112: Túy Quyền lv1 -> damage_1p (damage_knockback) probability_factor_x = {{1,40},{7,100}}
+    let tip112 =
+        format_skill_tooltip_with_context(&skills, Some(&vfs), 112, 1, 10, false, &player_105)
+            .expect("skill 112");
+    assert!(!tip112.contains("[="), "{tip112}");
+    assert!(tip112.contains("<color=Blue0>40%<color=White>"), "{tip112}");
+    assert!(
+        !tip112.contains("<color=Blue0>100%<color=White>"),
+        "{tip112}"
+    );
+
+    // ID 742: Huyễn Thần quyết sub-skill gating and proc scaling across lv1, lv3, lv6
+    let tip742_lv1 = format_skill_tooltip(&skills, Some(&vfs), 742, 1, 6, false).expect("742 lv1");
+    assert!(!tip742_lv1.contains("Tỷ lệ xuất hiện"), "{tip742_lv1}");
+
+    let tip742_lv3 = format_skill_tooltip(&skills, Some(&vfs), 742, 3, 6, false).expect("742 lv3");
+    assert!(tip742_lv3.contains("Chiêu 1: "), "{tip742_lv3}");
+    assert!(
+        tip742_lv3.contains("Tỷ lệ xuất hiện <color=Blue0>8%"),
+        "{tip742_lv3}"
+    );
+    assert!(tip742_lv3.contains("Chiêu 2: "), "{tip742_lv3}");
+    assert!(
+        tip742_lv3.contains("Tỷ lệ xuất hiện <color=Blue0>2%"),
+        "{tip742_lv3}"
+    );
+
+    let tip742_lv6 = format_skill_tooltip(&skills, Some(&vfs), 742, 6, 6, false).expect("742 lv6");
+    assert!(tip742_lv6.contains("Chiêu 1: "), "{tip742_lv6}");
+    assert!(
+        tip742_lv6.contains("Tỷ lệ xuất hiện <color=Blue0>15%"),
+        "{tip742_lv6}"
+    );
+    assert!(tip742_lv6.contains("Chiêu 2: "), "{tip742_lv6}");
+    assert!(
+        tip742_lv6.contains("Tỷ lệ xuất hiện <color=Blue0>5%"),
+        "{tip742_lv6}"
     );
 }

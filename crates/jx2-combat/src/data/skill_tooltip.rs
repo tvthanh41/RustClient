@@ -25,8 +25,21 @@ struct EvalResult {
     is_zero_or_missing: bool,
 }
 
+/// Player combat stats used to evaluate `CalcMagicAttrib` (`0x004a0950`) and sub-skill proc rates (`0x00463d96`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SkillTooltipPlayerContext {
+    /// `[Str, Dex, Eng, Vit, Ins]` (`attr[0x12..0x16]`).
+    pub effective_stats: [i32; 5],
+    pub outer_attack: (i32, i32),
+    pub inner_attack: (i32, i32),
+    pub weapon_outer_attack: (i32, i32),
+    pub weapon_inner_attack: (i32, i32),
+    /// `attr[0x9f]` (`fatal_strike`).
+    pub fatal_strike: i32,
+}
+
 /// Formats a rich-text skill hover tooltip matching `KSkillResManager::GetSkillDesc` (`0x004638d0`)
-/// and its `[=...]` / `{...}` evaluator (`0x004642f0`).
+/// and its `[=...]` / `{...}` evaluator (`0x004642f0`) using default player stats.
 #[must_use]
 pub fn format_skill_tooltip(
     skills: &SkillTable,
@@ -35,6 +48,29 @@ pub fn format_skill_tooltip(
     level: u8,
     max_level: i32,
     show_next_level: bool,
+) -> Option<String> {
+    format_skill_tooltip_with_context(
+        skills,
+        vfs,
+        skill_id,
+        level,
+        max_level,
+        show_next_level,
+        &SkillTooltipPlayerContext::default(),
+    )
+}
+
+/// Formats a rich-text skill hover tooltip matching `KSkillResManager::GetSkillDesc` (`0x004638d0`)
+/// and its `[=...]` / `{...}` evaluator (`0x004642f0`) with player combat context.
+#[must_use]
+pub fn format_skill_tooltip_with_context(
+    skills: &SkillTable,
+    vfs: Option<&VirtualFileSystem>,
+    skill_id: u16,
+    level: u8,
+    max_level: i32,
+    show_next_level: bool,
+    player: &SkillTooltipPlayerContext,
 ) -> Option<String> {
     let entry = skills.resource_entry(skill_id)?;
 
@@ -77,33 +113,54 @@ pub fn format_skill_tooltip(
             eval_level,
             primary_data.as_ref(),
             primary_row,
+            player,
             &mut cache,
         );
         out.push_str(&interpolated);
     }
 
+    let owner_id = if entry.sub_skill_owner_id > 0 {
+        entry.sub_skill_owner_id
+    } else {
+        skill_id
+    };
+    let sub1_prefix = if entry.sub_skill2_name.is_empty() {
+        "* "
+    } else {
+        "Chiêu 1: "
+    };
     append_sub_skill(
         &mut out,
-        "Chiêu 1:",
+        sub1_prefix,
+        name_color,
         &entry.sub_skill1_name,
         &entry.sub_skill1_desc,
+        owner_id,
+        "skill_sub_skill1_probability",
+        "skill_sub_skill1_factor",
         skills,
         vfs,
         eval_level,
         primary_data.as_ref(),
         primary_row,
+        player,
         &mut cache,
     );
     append_sub_skill(
         &mut out,
-        "Chiêu 2:",
+        "Chiêu 2: ",
+        name_color,
         &entry.sub_skill2_name,
         &entry.sub_skill2_desc,
+        owner_id,
+        "skill_sub_skill2_probability",
+        "skill_sub_skill2_factor",
         skills,
         vfs,
         eval_level,
         primary_data.as_ref(),
         primary_row,
+        player,
         &mut cache,
     );
 
@@ -120,6 +177,7 @@ pub fn format_skill_tooltip(
             next_level,
             next_data.as_ref(),
             primary_row,
+            player,
             &mut next_cache,
         );
         out.push_str("<color=Gray>\n\nCấp kế tiếp\n\n");
@@ -132,25 +190,42 @@ pub fn format_skill_tooltip(
 #[allow(clippy::too_many_arguments)]
 fn append_sub_skill(
     out: &mut String,
-    label: &str,
+    prefix: &str,
+    name_color: &str,
     sub_name: &str,
     sub_desc: &str,
+    owner_id: u16,
+    prob_attr: &str,
+    factor_attr: &str,
     skills: &SkillTable,
     vfs: Option<&VirtualFileSystem>,
     eval_level: u8,
     primary_data: Option<&SkillLevelData>,
     primary_row: Option<&SkillCombatRow>,
+    player: &SkillTooltipPlayerContext,
     cache: &mut HashMap<u16, Option<SkillLevelData>>,
 ) {
     if sub_name.is_empty() && sub_desc.is_empty() {
         return;
     }
-    out.push_str("\n\n<color=Gold>");
-    out.push_str(label);
-    if !sub_name.is_empty() {
-        out.push(' ');
-        out.push_str(sub_name);
+    let owner_data = resolve_skill_level_cached(skills, vfs, owner_id, eval_level, cache);
+    let prob = owner_data
+        .as_ref()
+        .and_then(|d| d.attr_value(prob_attr))
+        .unwrap_or(0);
+    let factor = owner_data
+        .as_ref()
+        .and_then(|d| d.attr_value(factor_attr))
+        .unwrap_or(0);
+    let sub_prob =
+        (prob as f64 + (f64::from(player.fatal_strike) / 100.0) * f64::from(factor)) as i32;
+    if sub_prob <= 0 {
+        return;
     }
+
+    out.push_str(&format!(
+        "\n\n<color=Gold>{prefix}<color={name_color}>{sub_name}<color=Blue0>"
+    ));
     if !sub_desc.is_empty() {
         out.push('\n');
         let interpolated = interpolate_effect_desc(
@@ -160,10 +235,14 @@ fn append_sub_skill(
             eval_level,
             primary_data,
             primary_row,
+            player,
             cache,
         );
         out.push_str(&interpolated);
     }
+    out.push_str(&format!(
+        "\n<color=White>Tỷ lệ xuất hiện <color=Blue0>{sub_prob}%"
+    ));
 }
 
 fn replace_white_with_gray(input: &str) -> String {
@@ -226,6 +305,7 @@ fn resolve_skill_level(
     resolve_level_from_script(skill_id, level, def, &fallback_row, None).ok()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn interpolate_effect_desc(
     template: &str,
     skills: &SkillTable,
@@ -233,6 +313,7 @@ fn interpolate_effect_desc(
     eval_level: u8,
     primary_data: Option<&SkillLevelData>,
     primary_row: Option<&SkillCombatRow>,
+    player: &SkillTooltipPlayerContext,
     cache: &mut HashMap<u16, Option<SkillLevelData>>,
 ) -> String {
     let mut out = String::with_capacity(template.len());
@@ -247,6 +328,7 @@ fn interpolate_effect_desc(
             eval_level,
             primary_data,
             primary_row,
+            player,
             cache,
         );
         out.push_str(&rendered_before);
@@ -260,6 +342,7 @@ fn interpolate_effect_desc(
                 eval_level,
                 primary_data,
                 primary_row,
+                player,
                 cache,
             );
             if !any_zero_or_missing {
@@ -274,6 +357,7 @@ fn interpolate_effect_desc(
                 eval_level,
                 primary_data,
                 primary_row,
+                player,
                 cache,
             );
             out.push_str(&rendered_tail);
@@ -290,6 +374,7 @@ fn interpolate_effect_desc(
             eval_level,
             primary_data,
             primary_row,
+            player,
             cache,
         );
         out.push_str(&rendered_tail);
@@ -298,6 +383,7 @@ fn interpolate_effect_desc(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn interpolate_segment(
     segment: &str,
     skills: &SkillTable,
@@ -305,6 +391,7 @@ fn interpolate_segment(
     eval_level: u8,
     primary_data: Option<&SkillLevelData>,
     primary_row: Option<&SkillCombatRow>,
+    player: &SkillTooltipPlayerContext,
     cache: &mut HashMap<u16, Option<SkillLevelData>>,
 ) -> (String, bool) {
     let mut out = String::with_capacity(segment.len());
@@ -327,6 +414,7 @@ fn interpolate_segment(
             eval_level,
             primary_data,
             primary_row,
+            player,
             cache,
         );
         if eval.is_zero_or_missing {
@@ -340,6 +428,7 @@ fn interpolate_segment(
     (out, any_zero_or_missing)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn eval_expr(
     raw_expr: &str,
     skills: &SkillTable,
@@ -347,6 +436,7 @@ fn eval_expr(
     eval_level: u8,
     primary_data: Option<&SkillLevelData>,
     primary_row: Option<&SkillCombatRow>,
+    player: &SkillTooltipPlayerContext,
     cache: &mut HashMap<u16, Option<SkillLevelData>>,
 ) -> EvalResult {
     let (core_raw, lookup_map) = match raw_expr.split_once('?') {
@@ -391,7 +481,13 @@ fn eval_expr(
         };
     }
 
-    let Some(raw_val) = resolve_var(var_clean.trim(), target_data, target_row) else {
+    let Some(raw_val) = resolve_var(
+        var_clean.trim(),
+        eval_level,
+        target_data,
+        target_row,
+        player,
+    ) else {
         let text = if lookup_map.is_some() {
             String::new()
         } else {
@@ -480,60 +576,105 @@ fn strip_unpack_op(var_part: &str) -> (String, UnpackKind) {
 
 fn resolve_var(
     var: &str,
+    eval_level: u8,
     data: Option<&SkillLevelData>,
     row: Option<&SkillCombatRow>,
+    player: &SkillTooltipPlayerContext,
 ) -> Option<i32> {
     if let Some(data) = data {
         if let Some(rest) = var.strip_prefix("damage_") {
-            return resolve_magic_slot(rest, &data.magic_damage);
+            return resolve_magic_slot(rest, &data.magic_damage, eval_level, row, player);
         }
         if let Some(rest) = var.strip_prefix("state_") {
-            return resolve_magic_slot(rest, &data.magic_state);
+            return resolve_magic_slot(rest, &data.magic_state, eval_level, row, player);
         }
         if let Some(rest) = var.strip_prefix("imme_") {
-            return resolve_magic_slot(rest, &data.magic_imme);
+            return resolve_magic_slot(rest, &data.magic_imme, eval_level, row, player);
         }
         if let Some(val) = data.attr_value(var) {
             return Some(val);
         }
     }
 
-    let row = row?;
+    resolve_row_fallback_attr(var, row?)
+}
+
+fn resolve_row_fallback_attr(var: &str, row: &SkillCombatRow) -> Option<i32> {
     let fallback = match var {
         "skill_use_range" => row.use_range,
         "skill_burst_time" => row.burst_time,
         "skill_missle_num" => row.missile_num,
         "skill_missle_waittime" => row.missile_wait_time,
+        "skill_valid_object" => i32::try_from(row.valid_object).unwrap_or(i32::MAX),
         _ => return None,
     };
     (fallback != 0).then_some(fallback)
 }
 
-fn resolve_magic_slot(suffix: &str, entries: &[MagicFactorEntry]) -> Option<i32> {
+fn resolve_magic_slot(
+    suffix: &str,
+    entries: &[MagicFactorEntry],
+    eval_level: u8,
+    target_row: Option<&SkillCombatRow>,
+    player: &SkillTooltipPlayerContext,
+) -> Option<i32> {
     let (idx_str, is_prob) = match suffix.strip_suffix('p') {
         Some(idx) => (idx, true),
         None => (suffix, false),
     };
     let idx: usize = idx_str.parse().ok()?;
     let entry = entries.get(idx)?;
+
+    let factor = |factors: &[(String, i32)], key: &str, default: i32| -> i32 {
+        factors
+            .iter()
+            .find(|(k, _)| k == key)
+            .map_or(default, |(_, v)| *v)
+    };
+
+    let (base_atk, weapon_atk) = match target_row.map_or(0, |r| r.damage_type) {
+        0 => (
+            (player.outer_attack.0 + player.outer_attack.1) / 2,
+            (player.weapon_outer_attack.0 + player.weapon_outer_attack.1) / 2,
+        ),
+        1 => (
+            (player.inner_attack.0 + player.inner_attack.1) / 2,
+            (player.weapon_inner_attack.0 + player.weapon_inner_attack.1) / 2,
+        ),
+        _ => (0, 0),
+    };
+
     if is_prob {
-        let prob = entry
-            .probability_factors
-            .iter()
-            .find(|(k, _)| k == "probability_factor_d")
-            .map_or(100, |(_, v)| *v);
-        Some(prob)
-    } else {
-        let z = entry
-            .damage_factors
-            .iter()
-            .find(|(k, _)| k == "damage_factor_z")
-            .map_or(0, |(_, v)| *v);
-        let m = entry
-            .damage_factors
-            .iter()
-            .find(|(k, _)| k == "damage_factor_m")
-            .map_or(0, |(_, v)| *v);
-        Some(if m > 0 { z.min(m) } else { z })
+        let pa = factor(&entry.probability_factors, "probability_factor_a", 0);
+        let pc = factor(&entry.probability_factors, "probability_factor_c", 0);
+        let pd = factor(&entry.probability_factors, "probability_factor_d", 100);
+        let px = factor(&entry.probability_factors, "probability_factor_x", 100);
+        let term = (base_atk * pa) / 100 + (i32::from(eval_level) * pc) / 100;
+        return Some(((term * pd) / 100 + px).max(0));
     }
+
+    let a = factor(&entry.damage_factors, "damage_factor_a", 0);
+    let b = factor(&entry.damage_factors, "damage_factor_b", 0);
+    let c = factor(&entry.damage_factors, "damage_factor_c", 0);
+    let d = factor(&entry.damage_factors, "damage_factor_d", 0);
+    let e = factor(&entry.damage_factors, "damage_factor_e", 0);
+    let f = factor(&entry.damage_factors, "damage_factor_f", 0);
+    let x = factor(&entry.damage_factors, "damage_factor_x", 0);
+    let y = factor(&entry.damage_factors, "damage_factor_y", 0);
+    let z = factor(&entry.damage_factors, "damage_factor_z", 0);
+    let m = factor(&entry.damage_factors, "damage_factor_m", 0);
+
+    let s = &player.effective_stats;
+    // Exact `0x004a0978` permutation: a=Str[0], b=Vit[3], c=Dex[1], d=Eng[2], e=Ins[4].
+    let stat_sum = (s[0] * a) / 100
+        + (s[3] * b) / 100
+        + (s[1] * c) / 100
+        + (s[2] * d) / 100
+        + (s[4] * e) / 100;
+    let total = ((base_atk * x) / 100) as f64
+        + (1.0 + (f64::from(eval_level) * f64::from(y)) / 100.0) * (stat_sum as f64)
+        + ((weapon_atk * f) / 100) as f64
+        + (z as f64);
+    let val = total as i32;
+    Some(if m > 0 { val.min(m) } else { val })
 }
