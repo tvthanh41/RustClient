@@ -256,6 +256,8 @@ fn classify_open_and_switch_targets_cover_all_variants_case_insensitively() {
     assert_eq!(classify_open_target("STATUS"), OpenTarget::StatusF3);
     assert_eq!(classify_open_target("Items"), OpenTarget::ItemsF4);
     assert_eq!(classify_open_target("skills"), OpenTarget::SkillsF5);
+    assert_eq!(classify_open_target("leftskill"), OpenTarget::LeftSkill);
+    assert_eq!(classify_open_target("RightSkill"), OpenTarget::RightSkill);
     assert_eq!(classify_open_target("TaskNote"), OpenTarget::TaskNoteF11);
     assert_eq!(classify_open_target("TEAM"), OpenTarget::TeamParty);
     assert_eq!(

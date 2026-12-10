@@ -398,7 +398,7 @@ fn quickbar_skill_slot_selects_skill() {
     let outcome =
         session.handle_combat_action(CombatAction::ShortcutUseItem(2), &camera, None, None);
     assert_eq!(outcome, CombatInputOutcome::QuickBarTriggered(2));
-    assert_eq!(session.selected_skill, Some((26, 3)));
+    assert_eq!(session.right_skill, Some((26, 3)));
 }
 
 #[test]

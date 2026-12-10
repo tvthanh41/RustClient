@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use jx2_app::game_loop::TICK_DURATION;
 use jx2_app::{CombatAction, CombatInputOutcome, GameSession};
-use jx2_combat::{CastDecision, CastTarget};
+use jx2_combat::{CastDecision, CastRejection, CastTarget};
 use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_EQUIP};
 use jx2_protocol::npc::{
     NpcCommandKind, NpcNormalEquipRaw, PackedNpcPosition, S2cNpcCommandSync, S2cNpcDeathSync,
@@ -592,17 +592,18 @@ fn skill_sync_auto_selects_default_active_skill() {
         &mut session,
         &local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS),
     );
-    assert!(session.selected_skill.is_none());
+    assert!(session.left_skill.is_none());
+    assert!(session.right_skill.is_none());
 
-    // Non-active (passive) skills must not be auto-selected.
+    // Non-active (passive) skills must not be auto-selected for right_skill.
     let passive_id = (1..=u16::MAX)
         .find(|&id| {
-            session
-                .sim
-                .world
-                .skills
-                .get(id)
-                .is_some_and(|def| !matches!(def.skill_type % 100, -1..=2))
+            session.sim.world.skills.get(id).is_some()
+                && !session.sim.world.skills.is_right_selectable(id)
+                && !matches!(
+                    session.sim.world.skills.get(id).map(|d| d.skill_type % 100),
+                    Some(-1)
+                )
                 && session.sim.world.skills.is_valid_skill_level(id, 1)
         })
         .expect("real VFS must contain at least one non-active skill");
@@ -614,9 +615,16 @@ fn skill_sync_auto_selects_default_active_skill() {
             value: passive_val,
         }),
     );
-    assert!(session.selected_skill.is_none());
+    assert_eq!(session.left_skill, Some((1, 1)));
+    assert!(session.right_skill.is_none());
 
-    let skill_val = (u32::from(SKILL_ID) | (u32::from(SKILL_LEVEL) << 16)) as i32;
+    let right_skill_id = (1..=u16::MAX)
+        .find(|&id| {
+            session.sim.world.skills.is_right_selectable(id)
+                && session.sim.world.skills.is_valid_skill_level(id, 1)
+        })
+        .expect("real VFS must contain at least one right-selectable skill");
+    let skill_val = (u32::from(right_skill_id) | (1u32 << 16)) as i32;
     feed_s2c(
         &mut session,
         &ServerPacket::PlayerAttrSync(S2cPlayerAttrSync {
@@ -624,7 +632,8 @@ fn skill_sync_auto_selects_default_active_skill() {
             value: skill_val,
         }),
     );
-    assert_eq!(session.selected_skill, Some((SKILL_ID, SKILL_LEVEL)));
+    assert_eq!(session.left_skill, Some((1, 1)));
+    assert_eq!(session.right_skill, Some((right_skill_id, 1)));
 }
 
 #[test]
@@ -636,30 +645,31 @@ fn skill_sync_keeps_existing_selection() {
         &mut session,
         &local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS),
     );
-    assert!(session.selected_skill.is_none());
+    assert!(session.left_skill.is_none());
+    assert!(session.right_skill.is_none());
 
-    let other_skill_id = (1..=u16::MAX)
+    let first_right = (1..=u16::MAX)
         .find(|&id| {
-            id != SKILL_ID
-                && session
-                    .sim
-                    .world
-                    .skills
-                    .get(id)
-                    .is_some_and(|def| matches!(def.skill_type % 100, -1..=2))
+            session.sim.world.skills.is_right_selectable(id)
                 && session.sim.world.skills.is_valid_skill_level(id, 1)
         })
-        .expect("real VFS must contain another active combat skill");
+        .expect("real VFS must contain a right-selectable skill");
+    let other_right = (first_right + 1..=u16::MAX)
+        .find(|&id| {
+            session.sim.world.skills.is_right_selectable(id)
+                && session.sim.world.skills.is_valid_skill_level(id, 1)
+        })
+        .expect("real VFS must contain another right-selectable skill");
 
     session
         .sim
         .world
         .local_skills
-        .apply_learned_level(other_skill_id, 1);
-    assert!(session.select_skill(other_skill_id));
-    assert_eq!(session.selected_skill, Some((other_skill_id, 1)));
+        .apply_learned_level(other_right, 1);
+    assert!(session.select_right_skill(other_right, None));
+    assert_eq!(session.right_skill, Some((other_right, 1)));
 
-    let skill_val = (u32::from(SKILL_ID) | (u32::from(SKILL_LEVEL) << 16)) as i32;
+    let skill_val = (u32::from(first_right) | (1u32 << 16)) as i32;
     feed_s2c(
         &mut session,
         &ServerPacket::PlayerAttrSync(S2cPlayerAttrSync {
@@ -667,7 +677,156 @@ fn skill_sync_keeps_existing_selection() {
             value: skill_val,
         }),
     );
-    assert_eq!(session.selected_skill, Some((other_skill_id, 1)));
+    assert_eq!(session.right_skill, Some((other_right, 1)));
+}
+
+#[test]
+fn left_and_right_skill_candidates_and_weapon_swap_sync() {
+    let vfs = real_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new must succeed");
+    let mut session = GameSession::new(sim);
+    let rooms = default_profile_rooms();
+    let slots = vec![EquipmentSlot::new(2)];
+    session
+        .configure_items(&vfs, &rooms, &slots)
+        .expect("configure_items must succeed");
+    feed_s2c(&mut session, &sync_world_packet(100, ACTIVE_CENTER));
+    feed_s2c(
+        &mut session,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS),
+    );
+
+    // Learn cbtest-like skills: 107 (CastInLeftKey=1), 105 (CastInLeftKey=0), 103 (Passive).
+    session.sim.world.local_skills.apply_learned_level(107, 1);
+    session.sim.world.local_skills.apply_learned_level(105, 1);
+    session.sim.world.local_skills.apply_learned_level(103, 1);
+
+    assert_eq!(session.default_normal_attack_skill(), 1);
+    assert_eq!(session.left_skill_candidates(), vec![(1, 1), (107, 1)]);
+    assert_eq!(session.right_skill_candidates(), vec![(105, 1), (107, 1)]);
+
+    // Initialize default left_skill = (1, 1) via PlayerAttrSync, then equip gloves (detail 0 -> ID 2).
+    let attr_val = (105u32 | (1u32 << 16)) as i32;
+    feed_s2c(
+        &mut session,
+        &ServerPacket::PlayerAttrSync(S2cPlayerAttrSync {
+            attr_id: 3,
+            value: attr_val,
+        }),
+    );
+    assert_eq!(session.left_skill, Some((1, 1)));
+
+    let catalog = session.item_catalog().expect("item_catalog configured");
+    let gloves = (1..=100u16)
+        .map(|particular| ItemKey {
+            genre: 0,
+            detail: 0,
+            particular,
+        })
+        .find(|&key| catalog.get(key).is_some())
+        .expect("real VFS catalog must contain gloves (detail 0)");
+    feed_s2c(
+        &mut session,
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            9101,
+            gloves.genre,
+            gloves.detail,
+            gloves.particular,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_EQUIP, 0, 2),
+        ))),
+    );
+    assert_eq!(session.default_normal_attack_skill(), 2);
+    assert_eq!(session.left_skill, Some((2, 1)));
+    assert_eq!(session.left_skill_candidates(), vec![(2, 1), (107, 1)]);
+
+    // Unequipping gloves reverts default normal attack and left_skill back to ID 1.
+    feed_s2c(
+        &mut session,
+        &ServerPacket::ItemRemove(jx2_protocol::S2cItemRemove { item_id: 9101 }),
+    );
+    assert_eq!(session.default_normal_attack_skill(), 1);
+    assert_eq!(session.left_skill, Some((1, 1)));
+
+    // Re-equip gloves (WeaponLimit=1 for 107/105) and verify:
+    // 1) MouseAction admits unlearned weapon-swapped default normal attack ID 2 (while unlearned ID 1 rejects),
+    // 2) MouseAction -> left_skill (107) and MouseForce1 -> right_skill (105).
+    feed_s2c(
+        &mut session,
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            9102,
+            gloves.genre,
+            gloves.detail,
+            gloves.particular,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_EQUIP, 0, 2),
+        ))),
+    );
+    assert_eq!(session.left_skill, Some((2, 1)));
+    assert!(session.sim.world.local_skills.base_level(2).is_none());
+    assert!(session.sim.world.local_skills.base_level(1).is_none());
+
+    let camera = IsometricCamera::new(1280, 720);
+    let near_pos = (ACTIVE_MPS.0 + 32, ACTIVE_MPS.1);
+    feed_s2c(
+        &mut session,
+        &enemy_npc_sync_packet(ENEMY_NPC_ID, near_pos, 100),
+    );
+    assert_eq!(
+        session.check_cast(1, CastTarget::Entity(ENEMY_NPC_ID)),
+        CastDecision::Rejected(CastRejection::SkillNotLearned),
+        "unlearned non-active default normal attack (ID 1 while gloves equipped) must still reject"
+    );
+    let default_left_outcome = session.handle_combat_action(
+        CombatAction::MouseAction {
+            logical: (640.0, 360.0),
+        },
+        &camera,
+        Some(ENEMY_NPC_ID),
+        None,
+    );
+    match default_left_outcome {
+        CombatInputOutcome::Cast(CastDecision::Admitted(admitted)) => {
+            assert_eq!(admitted.skill_id, 2);
+            assert_eq!(admitted.skill_level, 1);
+        }
+        other => panic!("expected left-click cast of unlearned weapon-swapped ID 2, got {other:?}"),
+    }
+    session.sim.step_ticks(40);
+
+    assert!(session.select_left_skill(107, Some(1)));
+    assert!(session.select_right_skill(105, Some(1)));
+    let left_outcome = session.handle_combat_action(
+        CombatAction::MouseAction {
+            logical: (640.0, 360.0),
+        },
+        &camera,
+        Some(ENEMY_NPC_ID),
+        None,
+    );
+    match left_outcome {
+        CombatInputOutcome::Cast(CastDecision::Admitted(admitted)) => {
+            assert_eq!(admitted.skill_id, 107);
+        }
+        other => panic!("expected left-click cast of 107, got {other:?}"),
+    }
+    session.sim.step_ticks(40);
+    let right_outcome = session.handle_combat_action(
+        CombatAction::MouseForce1 {
+            logical: (640.0, 360.0),
+        },
+        &camera,
+        Some(ENEMY_NPC_ID),
+        None,
+    );
+    match right_outcome {
+        CombatInputOutcome::Cast(CastDecision::Admitted(admitted)) => {
+            assert_eq!(admitted.skill_id, 105);
+        }
+        other => panic!("expected right-click cast of 105, got {other:?}"),
+    }
 }
 
 #[test]

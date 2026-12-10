@@ -7610,6 +7610,24 @@ impl ScreenHost {
                             }
                         }
                     }
+                    open_target @ (OpenTarget::LeftSkill | OpenTarget::RightSkill) => {
+                        let target_slot = if matches!(open_target, OpenTarget::LeftSkill) {
+                            skill_screen::SkillTreeSlot::Left
+                        } else {
+                            skill_screen::SkillTreeSlot::Right
+                        };
+                        if let Some(world) = self.world.as_mut() {
+                            // TODO(FEAT-22-45B): replace stub toggle with KUiSkillTree popup open/load.
+                            world.skill_ui.skill_tree_open =
+                                if world.skill_ui.skill_tree_open == Some(target_slot) {
+                                    None
+                                } else {
+                                    Some(target_slot)
+                                };
+                            result.consumed = true;
+                            result.redraw = true;
+                        }
+                    }
                     OpenTarget::TaskNoteF11 => {
                         let quest_hash = self.active_hash(
                             quest_log::LEGACY_F11_QUEST_FRAME_HASH,

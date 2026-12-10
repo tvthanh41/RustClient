@@ -184,7 +184,10 @@ pub fn validate_cast(
     if !skills.is_valid_skill_level(snap.skill_id, snap.skill_level) {
         return CastDecision::Rejected(CastRejection::InvalidLevel);
     }
-    if roster.base_level(snap.skill_id).is_none() {
+    let is_active_default_normal = snap.skill_level == 1
+        && snap.skill_id
+            == skills.default_normal_skill_for_weapon(snap.equipped_weapon_detail_type);
+    if roster.base_level(snap.skill_id).is_none() && !is_active_default_normal {
         return CastDecision::Rejected(CastRejection::SkillNotLearned);
     }
     if !snap.skill_supported {

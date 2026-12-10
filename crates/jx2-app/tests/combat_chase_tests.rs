@@ -167,6 +167,7 @@ fn setup_session() -> (GameSession, IsometricCamera) {
         .world
         .local_skills
         .apply_learned_level(SKILL_NORMAL_ATTACK, 1);
+    assert!(session.select_left_skill(SKILL_NORMAL_ATTACK, None));
     assert!(session.select_skill(SKILL_NORMAL_ATTACK));
     let _ = session.drain_outbound_packets();
     let camera = IsometricCamera::with_focus(LOCAL_MPS.0, LOCAL_MPS.1, 1280, 720);
@@ -497,6 +498,7 @@ fn sync_world_cancels_pending_chase_without_delayed_attack() {
         .world
         .local_skills
         .apply_learned_level(SKILL_NORMAL_ATTACK, 1);
+    assert!(session.select_left_skill(SKILL_NORMAL_ATTACK, None));
     assert!(session.select_skill(SKILL_NORMAL_ATTACK));
     feed_s2c(
         &mut session,

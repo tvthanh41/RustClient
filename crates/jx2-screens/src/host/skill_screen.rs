@@ -434,6 +434,12 @@ pub(crate) struct PendingSkillDrag {
     pub start: PointI,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SkillTreeSlot {
+    Left,
+    Right,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct SkillUiState {
     pub scroll_offset: usize,
@@ -441,6 +447,7 @@ pub(crate) struct SkillUiState {
     pub info_target: Option<(u32, u16)>,
     pub quickbar_page: u8,
     pub active_f5_route: Option<u8>,
+    pub skill_tree_open: Option<SkillTreeSlot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1376,7 +1383,33 @@ pub fn draw_legacy_skill_bar_overlay(
     if root.flags.contains(WidgetFlags::HIDDEN) {
         return;
     }
-    let Some((skill_id, level)) = session.selected_skill else {
+    draw_skill_bar_slot(
+        screen,
+        session,
+        part,
+        "ImediaLeftSkill",
+        "LeftUseLevelNum",
+        session.left_skill,
+    );
+    draw_skill_bar_slot(
+        screen,
+        session,
+        part,
+        "ImediaRightSkill",
+        "RightUseLevelNum",
+        session.right_skill,
+    );
+}
+
+fn draw_skill_bar_slot(
+    screen: &OpenScreen,
+    session: &GameSession,
+    part: &mut DrawList,
+    slot_name: &str,
+    level_name: &str,
+    selected: Option<(u16, u8)>,
+) {
+    let Some((skill_id, level)) = selected else {
         return;
     };
 
@@ -1389,75 +1422,65 @@ pub fn draw_legacy_skill_bar_overlay(
         .map(|path| SpriteKey::from_path_bytes(path, 0))
         .unwrap_or(SpriteKey::SOLID);
 
-    for slot_name in ["ImediaRightSkill", "ImediaLeftSkill"] {
-        let Some(wid) = screen.tree.find(slot_name) else {
-            continue;
-        };
-        let Some(widget) = screen.tree.widget(wid) else {
-            continue;
-        };
-        if widget.flags.contains(WidgetFlags::HIDDEN)
-            || widget.absolute.is_empty()
-            || widget.clip.is_empty()
-        {
-            continue;
-        }
-        if icon_key == SpriteKey::SOLID {
-            append_solid_box(
-                part,
-                wid,
-                widget.absolute,
-                [48, 58, 76, 210],
-                [120, 130, 150, 255],
-                widget.clip,
-            );
-        } else {
-            part.items.push(DrawItem::Quad(UiQuad {
-                widget: wid,
-                key: icon_key,
-                dst: widget.absolute,
-                tint: [255, 255, 255, 255],
-                scissor: widget.clip,
-                stretch: true,
-                src: None,
-            }));
-            part.stats.quads += 1;
+    if let Some(wid) = screen.tree.find(slot_name) {
+        if let Some(widget) = screen.tree.widget(wid) {
+            if !widget.flags.contains(WidgetFlags::HIDDEN)
+                && !widget.absolute.is_empty()
+                && !widget.clip.is_empty()
+            {
+                if icon_key == SpriteKey::SOLID {
+                    append_solid_box(
+                        part,
+                        wid,
+                        widget.absolute,
+                        [48, 58, 76, 210],
+                        [120, 130, 150, 255],
+                        widget.clip,
+                    );
+                } else {
+                    part.items.push(DrawItem::Quad(UiQuad {
+                        widget: wid,
+                        key: icon_key,
+                        dst: widget.absolute,
+                        tint: [255, 255, 255, 255],
+                        scissor: widget.clip,
+                        stretch: true,
+                        src: None,
+                    }));
+                    part.stats.quads += 1;
+                }
+            }
         }
     }
 
     let level_text: Arc<str> = Arc::from(format!("{level}"));
-    for level_name in ["RightUseLevelNum", "LeftUseLevelNum"] {
-        let Some(wid) = screen.tree.find(level_name) else {
-            continue;
-        };
-        let Some(widget) = screen.tree.widget(wid) else {
-            continue;
-        };
-        if widget.flags.contains(WidgetFlags::HIDDEN)
-            || widget.absolute.is_empty()
-            || widget.clip.is_empty()
-        {
-            continue;
+    if let Some(wid) = screen.tree.find(level_name) {
+        if let Some(widget) = screen.tree.widget(wid) {
+            if !widget.flags.contains(WidgetFlags::HIDDEN)
+                && !widget.absolute.is_empty()
+                && !widget.clip.is_empty()
+            {
+                let font = widget.props.get_i32("Font").unwrap_or(12).clamp(1, 64) as u16;
+                let color = widget.props.get_color("Color").unwrap_or([255, 255, 255]);
+                let border = widget.props.get_color("BorderColor").or(Some([0, 0, 0]));
+                let h_align = widget.props.get_i32("HAlign").unwrap_or(1).clamp(0, 2) as u8;
+                let v_align = widget.props.get_i32("VAlign").unwrap_or(1).clamp(0, 2) as u8;
+                part.items.push(DrawItem::Text(UiTextCmd {
+                    widget: wid,
+                    text: Arc::clone(&level_text),
+                    font,
+                    color,
+                    border,
+                    rect: widget.absolute,
+                    h_align,
+                    v_align,
+                    multiline: false,
+                    row_space: 0,
+                    scissor: widget.clip,
+                }));
+                part.stats.texts += 1;
+            }
         }
-        let font = widget.props.get_i32("Font").unwrap_or(12).clamp(1, 64) as u16;
-        let color = widget.props.get_color("Color").unwrap_or([255, 255, 255]);
-        let border = widget.props.get_color("BorderColor").or(Some([0, 0, 0]));
-        let h_align = widget.props.get_i32("HAlign").unwrap_or(1).clamp(0, 2) as u8;
-        let v_align = widget.props.get_i32("VAlign").unwrap_or(1).clamp(0, 2) as u8;
-        part.items.push(DrawItem::Text(UiTextCmd {
-            widget: wid,
-            text: Arc::clone(&level_text),
-            font,
-            color,
-            border,
-            rect: widget.absolute,
-            h_align,
-            v_align,
-            multiline: false,
-            row_space: 0,
-            scissor: widget.clip,
-        }));
-        part.stats.texts += 1;
     }
 }
 

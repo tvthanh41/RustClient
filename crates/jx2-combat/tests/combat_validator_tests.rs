@@ -183,6 +183,60 @@ fn rejects_unlearned_and_unsupported_skill_style() {
 }
 
 #[test]
+fn admits_unlearned_active_default_normal_attack_at_level_one_only() {
+    let mut ctx = TestContext::new();
+    ctx.skills.insert(SkillDef {
+        id: 1,
+        skill_type: -1,
+        max_level: 10,
+        max_expand_level: 10,
+    });
+    ctx.skills.insert(SkillDef {
+        id: 77,
+        skill_type: 2,
+        max_level: 10,
+        max_expand_level: 10,
+    });
+
+    assert!(ctx.roster.base_level(1).is_none());
+
+    let default_lvl1 = CastSnapshot {
+        skill_id: 1,
+        skill_level: 1,
+        equipped_weapon_detail_type: None,
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&default_lvl1),
+        CastDecision::Admitted(AdmittedCast {
+            skill_id: 1,
+            skill_level: 1,
+            target: CastTarget::Entity(42),
+            distance_mps: 500,
+        })
+    );
+
+    let default_lvl2 = CastSnapshot {
+        skill_level: 2,
+        ..default_lvl1
+    };
+    assert_eq!(
+        ctx.validate(&default_lvl2),
+        CastDecision::Rejected(CastRejection::SkillNotLearned)
+    );
+
+    let non_default_unlearned = CastSnapshot {
+        skill_id: 77,
+        skill_level: 1,
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&non_default_unlearned),
+        CastDecision::Rejected(CastRejection::SkillNotLearned)
+    );
+}
+
+#[test]
 fn rejects_direct_and_linked_cooldown_and_admits_at_deadline() {
     let mut ctx = TestContext::new();
     // Skill 465 shares cooldown with 26 via SkillMutexTable.

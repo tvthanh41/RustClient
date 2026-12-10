@@ -348,7 +348,8 @@ pub struct GameSession {
     pub reconciler: VisualPositionReconciler,
     pub quickbar: jx2_combat::QuickBarState,
     pub skill_shortcuts: crate::SkillShortcutBindings,
-    pub selected_skill: Option<(u16, u8)>,
+    pub left_skill: Option<(u16, u8)>,
+    pub right_skill: Option<(u16, u8)>,
     items: Option<ItemSession>,
     item_session_epoch: u64,
     quest: jx2_quest::QuestStore,
@@ -419,7 +420,8 @@ impl GameSession {
             reconciler: VisualPositionReconciler::new(),
             quickbar: jx2_combat::QuickBarState::default(),
             skill_shortcuts: crate::SkillShortcutBindings::default(),
-            selected_skill: None,
+            left_skill: None,
+            right_skill: None,
             items: None,
             item_session_epoch: 0,
             quest: jx2_quest::QuestStore::default(),
@@ -2991,28 +2993,135 @@ impl GameSession {
     pub fn reset_session_combat_state(&mut self) {
         self.quickbar.clear_all();
         self.skill_shortcuts.clear_all();
-        self.selected_skill = None;
+        self.left_skill = None;
+        self.right_skill = None;
         self.pending_pickup_obj_id = None;
         self.pending_chase_attack = None;
         self.sit_requested = false;
         self.mount_channel = None;
     }
 
-    /// Selects a learned skill by ID if its learned level is valid (`0x0048abf0`).
-    ///
-    /// Leaves `selected_skill` unchanged and returns `false` if unlearned or invalid.
-    pub fn select_skill(&mut self, skill_id: u16) -> bool {
-        let Some(lvl) = self.sim.world.local_skills.base_level(skill_id) else {
-            return false;
+    /// Returns the currently selected Right skill, if any.
+    pub fn selected_right_skill(&self) -> Option<(u16, u8)> {
+        self.right_skill
+    }
+
+    /// Returns the weapon-matched default `Type == -1` normal-attack skill ID (`0x00503e22` / `0x005041df`).
+    pub fn default_normal_attack_skill(&self) -> u16 {
+        let weapon_detail_type = self
+            .equipment_view()
+            .and_then(|view| view.equipped(EquipmentSlot::new(2)))
+            .map(|placed| u16::from(placed.item.key.detail));
+        self.sim
+            .world
+            .skills
+            .default_normal_skill_for_weapon(weapon_detail_type)
+    }
+
+    /// Returns `(skill_id, level)` candidates for the Left skill popup (`0x0051a510`).
+    /// Slot 0 is always `(default_normal_attack_skill(), 1)`.
+    pub fn left_skill_candidates(&self) -> Vec<(u16, u8)> {
+        let default_id = self.default_normal_attack_skill();
+        let mut out = vec![(default_id, 1)];
+        for (skill_id, base_level) in self.sim.world.local_skills.learned_levels() {
+            if skill_id == default_id || !self.sim.world.skills.is_left_selectable(skill_id) {
+                continue;
+            }
+            let Ok(level) = u8::try_from(base_level) else {
+                continue;
+            };
+            if self.sim.world.skills.is_valid_skill_level(skill_id, level) {
+                out.push((skill_id, level));
+            }
+        }
+        out
+    }
+
+    /// Returns `(skill_id, level)` candidates for the Right skill popup (`0x0051a270`).
+    pub fn right_skill_candidates(&self) -> Vec<(u16, u8)> {
+        let mut out = Vec::new();
+        for (skill_id, base_level) in self.sim.world.local_skills.learned_levels() {
+            if !self.sim.world.skills.is_right_selectable(skill_id) {
+                continue;
+            }
+            let Ok(level) = u8::try_from(base_level) else {
+                continue;
+            };
+            if self.sim.world.skills.is_valid_skill_level(skill_id, level) {
+                out.push((skill_id, level));
+            }
+        }
+        out
+    }
+
+    fn resolve_learned_skill_level(&self, skill_id: u16, level: Option<u8>) -> Option<u8> {
+        let base_lvl = self.sim.world.local_skills.base_level(skill_id)?;
+        let resolved = match level {
+            Some(explicit) => {
+                if u16::from(explicit) > base_lvl {
+                    return None;
+                }
+                explicit
+            }
+            None => u8::try_from(base_lvl).ok()?,
         };
-        let Ok(level) = u8::try_from(lvl) else {
-            return false;
-        };
-        if !self.sim.world.skills.is_valid_skill_level(skill_id, level) {
+        self.sim
+            .world
+            .skills
+            .is_valid_skill_level(skill_id, resolved)
+            .then_some(resolved)
+    }
+
+    /// Selects a skill for the Left slot (`0x0048aca0`), accepting `default_normal_attack_skill()`
+    /// even if not in `local_skills`, or any learned `is_left_selectable` skill.
+    pub fn select_left_skill(&mut self, skill_id: u16, level: Option<u8>) -> bool {
+        if skill_id == self.default_normal_attack_skill() {
+            let resolved = level.unwrap_or(1);
+            if resolved == 0 {
+                return false;
+            }
+            if self.sim.world.skills.get(skill_id).is_some()
+                && !self
+                    .sim
+                    .world
+                    .skills
+                    .is_valid_skill_level(skill_id, resolved)
+            {
+                return false;
+            }
+            self.left_skill = Some((skill_id, resolved));
+            return true;
+        }
+        if !self.sim.world.skills.is_left_selectable(skill_id) {
             return false;
         }
-        self.selected_skill = Some((skill_id, level));
+        let Some(resolved) = self.resolve_learned_skill_level(skill_id, level) else {
+            return false;
+        };
+        self.left_skill = Some((skill_id, resolved));
         true
+    }
+
+    /// Selects a skill for the Right slot (`0x0048abf0`), accepting learned `is_right_selectable`
+    /// or active combat skills.
+    pub fn select_right_skill(&mut self, skill_id: u16, level: Option<u8>) -> bool {
+        if !self.sim.world.skills.is_right_selectable(skill_id)
+            && !self.is_active_combat_skill(skill_id)
+        {
+            return false;
+        }
+        let Some(resolved) = self.resolve_learned_skill_level(skill_id, level) else {
+            return false;
+        };
+        self.right_skill = Some((skill_id, resolved));
+        true
+    }
+
+    /// Selects a learned skill for the Right slot by ID (`0x0048abf0`, `0x006792b0`).
+    ///
+    /// Leaves `right_skill` unchanged and returns `false` if unlearned or invalid.
+    pub fn select_skill(&mut self, skill_id: u16) -> bool {
+        self.select_right_skill(skill_id, None)
     }
 
     /// Active combat styles only: `skill_type % 100` in `-1..=2` (`0x0046c30b..0x0046c3a1`).
@@ -3024,29 +3133,34 @@ impl GameSession {
             .is_some_and(|def| matches!(def.skill_type % 100, -1..=2))
     }
 
-    /// Client playability policy (`U-22-23-2`): prefer skill `1`, else the lowest learned active skill.
+    /// Auto-selects weapon-matched default normal attack for `left_skill` and the first
+    /// learned `is_right_selectable` skill for `right_skill` when unset.
     fn try_auto_select_default_skill(&mut self) {
-        if self.selected_skill.is_some() {
-            return;
+        if self.left_skill.is_none() {
+            self.left_skill = Some((self.default_normal_attack_skill(), 1));
         }
-        if self.is_active_combat_skill(1) && self.select_skill(1) {
-            return;
-        }
-        let candidates: Vec<u16> = self
-            .sim
-            .world
-            .local_skills
-            .learned_levels()
-            .map(|(skill_id, _)| skill_id)
-            .collect();
-        for skill_id in candidates {
-            if self.is_active_combat_skill(skill_id) && self.select_skill(skill_id) {
-                return;
+        if self.right_skill.is_none() {
+            if let Some((skill_id, level)) = self.right_skill_candidates().into_iter().next() {
+                let _ = self.select_right_skill(skill_id, Some(level));
             }
         }
     }
 
-    /// Uses the selected skill for an admitted target or ground command. Legacy anchor: 0x0040c925.
+    fn sync_left_skill_after_weapon_change(&mut self, prev_default_normal: u16) {
+        let new_default_normal = self.default_normal_attack_skill();
+        if prev_default_normal == new_default_normal {
+            return;
+        }
+        let should_update = self.left_skill.is_none()
+            || self
+                .left_skill
+                .is_some_and(|(id, _)| id == prev_default_normal);
+        if should_update {
+            self.left_skill = Some((new_default_normal, 1));
+        }
+    }
+
+    /// Uses `left_skill` for `MouseAction` and `right_skill` for `MouseForce1`. Legacy anchor: 0x0040c925.
     pub fn handle_combat_action(
         &mut self,
         action: crate::CombatAction,
@@ -3059,8 +3173,8 @@ impl GameSession {
                 let Some(skill_id) = self.skill_shortcuts.get(slot) else {
                     return CombatInputOutcome::None;
                 };
-                if self.select_skill(skill_id) {
-                    if let Some((id, lvl)) = self.selected_skill {
+                if self.select_right_skill(skill_id, None) {
+                    if let Some((id, lvl)) = self.right_skill {
                         CombatInputOutcome::SelectedSkill(id, lvl)
                     } else {
                         CombatInputOutcome::None
@@ -3080,7 +3194,7 @@ impl GameSession {
                 }
             }
             crate::CombatAction::MouseForce1 { logical } => {
-                let Some((skill_id, _)) = self.selected_skill else {
+                let Some((skill_id, _)) = self.right_skill else {
                     return CombatInputOutcome::None;
                 };
                 if let Some(target_dw_id) = cursor_target_dw_id {
@@ -3107,7 +3221,7 @@ impl GameSession {
             }
             crate::CombatAction::MouseAction { logical } => {
                 if let Some(target_dw_id) = cursor_target_dw_id {
-                    let Some((skill_id, _)) = self.selected_skill else {
+                    let Some((skill_id, _)) = self.left_skill else {
                         return CombatInputOutcome::None;
                     };
                     self.cast_targeted_or_chase(skill_id, target_dw_id)
@@ -3286,6 +3400,7 @@ impl GameSession {
             }
         };
         self.trace_s2c_packet(&packet, frame.len());
+        let prev_default_normal = self.default_normal_attack_skill();
 
         let applied = match &packet {
             ServerPacket::SyncEnd => {
@@ -3842,6 +3957,7 @@ impl GameSession {
         if matches!(packet, ServerPacket::PlayerAttrSync(_)) {
             self.try_auto_select_default_skill();
         }
+        self.sync_left_skill_after_weapon_change(prev_default_normal);
         if let Some(after_riding) = self.local_player_riding() {
             if prev_riding != Some(after_riding) {
                 self.mount_channel = None;
@@ -5767,7 +5883,20 @@ impl GameSession {
         let actor_alive = !matches!(actor.doing, NpcDoing::Death | NpcDoing::Corpse);
         let actor_pos = actor.mps_pos();
 
-        // Pass level 1 when unlearned so validate_cast reports SkillNotLearned instead of InvalidLevel.
+        let equipped_weapon = self
+            .equipment_view()
+            .and_then(|view| view.equipped(EquipmentSlot::new(2)));
+        let equipped_weapon_detail_type =
+            equipped_weapon.map(|placed| u16::from(placed.item.key.detail));
+        let is_default_normal_attack = skill_id
+            == self
+                .sim
+                .world
+                .skills
+                .default_normal_skill_for_weapon(equipped_weapon_detail_type);
+
+        // Pass level 1 when unlearned so validate_cast reports SkillNotLearned (except the active
+        // weapon's default normal attack, which is castable at level 1 without being in local_skills).
         // Map base_level > u8::MAX to 0 so is_valid_skill_level rejects instead of clamping to 255.
         let learned_level = self.sim.world.local_skills.base_level(skill_id);
         let skill_level = learned_level.map_or(1, |lvl| u8::try_from(lvl).unwrap_or(0));
@@ -5795,7 +5924,7 @@ impl GameSession {
         let (max_range_mps, cast_in_city, mana_cost, life_cost, stamina_cost) = if actor_alive
             && skill_def.is_some()
             && level_valid
-            && learned_level.is_some()
+            && (learned_level.is_some() || (is_default_normal_attack && skill_level == 1))
             && skill_supported
         {
             match self.sim.resolve_skill_level(skill_id, skill_level) {
@@ -5838,11 +5967,6 @@ impl GameSession {
                     })
                 })
             });
-        let equipped_weapon = self
-            .equipment_view()
-            .and_then(|view| view.equipped(EquipmentSlot::new(2)));
-        let equipped_weapon_detail_type =
-            equipped_weapon.map(|placed| u16::from(placed.item.key.detail));
         let equipped_weapon_durability = equipped_weapon.and_then(|placed| {
             placed
                 .item

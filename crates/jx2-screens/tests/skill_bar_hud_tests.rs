@@ -98,7 +98,7 @@ fn world_vfs_from_data_dir(data_dir: &std::path::Path) -> Arc<VirtualFileSystem>
     Arc::new(vfs)
 }
 
-fn synthetic_skill_table(skill_id: u16, icon_path: &str) -> SkillTable {
+fn synthetic_skill_table(entries: &[(u16, &str)]) -> SkillTable {
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("system clock")
@@ -110,16 +110,14 @@ fn synthetic_skill_table(skill_id: u16, icon_path: &str) -> SkillTable {
     ));
     let skill_dir = root.join("settings").join("skill");
     std::fs::create_dir_all(&skill_dir).expect("create temp skill dir");
-    std::fs::write(
-        skill_dir.join("skills.txt"),
-        format!("SkillId\tSkillName\n{skill_id}\tTestSkill\n"),
-    )
-    .expect("write skills.txt");
-    std::fs::write(
-        skill_dir.join("skill_res.txt"),
-        format!("ID\tIcon\n{skill_id}\t{icon_path}\n"),
-    )
-    .expect("write skill_res.txt");
+    let mut skills_tsv = String::from("SkillId\tSkillName\n");
+    let mut res_tsv = String::from("ID\tIcon\n");
+    for &(skill_id, icon_path) in entries {
+        skills_tsv.push_str(&format!("{skill_id}\tTestSkill_{skill_id}\n"));
+        res_tsv.push_str(&format!("{skill_id}\t{icon_path}\n"));
+    }
+    std::fs::write(skill_dir.join("skills.txt"), skills_tsv).expect("write skills.txt");
+    std::fs::write(skill_dir.join("skill_res.txt"), res_tsv).expect("write skill_res.txt");
 
     let vfs = VirtualFileSystem::new(&root, FindFileMode::DiskFirst);
     let table = SkillTable::from_vfs(&vfs).expect("load synthetic SkillTable");
@@ -259,23 +257,30 @@ fn skill_bar_selected_skill_renders_icon_quad_and_level_text_and_solid_fallback(
 
     let vfs = world_vfs_from_data_dir(&data_dir);
     let mut sim = WorldSimulation::new(vfs).expect("WorldSimulation");
-    let skill_id = 42;
-    let icon_path = r"\uimage\skill\test_42.spr";
-    sim.world.skills = synthetic_skill_table(skill_id, icon_path);
+    let left_id = 42;
+    let right_id = 43;
+    let left_icon = r"\uimage\skill\test_42.spr";
+    let right_icon = r"\uimage\skill\test_43.spr";
+    sim.world.skills = synthetic_skill_table(&[(left_id, left_icon), (right_id, right_icon)]);
     let mut session = GameSession::new(sim);
 
-    // No selected_skill => no overlay quads or texts.
+    // No left_skill/right_skill => no overlay quads or texts.
     let mut empty_list = DrawList::default();
     draw_legacy_skill_bar_overlay(screen, &session, &mut empty_list);
     assert!(empty_list.items.is_empty());
 
-    // selected_skill = Some((42, 7)) => emits icon .spr quad + "7".
-    session.selected_skill = Some((skill_id, 7));
+    // Distinct left_skill = Some((42, 5)), right_skill = Some((43, 9)) => distinct L/R icons and levels.
+    session.left_skill = Some((left_id, 5));
+    session.right_skill = Some((right_id, 9));
     let mut active_list = DrawList::default();
     draw_legacy_skill_bar_overlay(screen, &session, &mut active_list);
 
-    let expected_key = SpriteKey::from_path_bytes(icon_path.as_bytes(), 0);
-    for slot_name in ["ImediaRightSkill", "ImediaLeftSkill"] {
+    let left_key = SpriteKey::from_path_bytes(left_icon.as_bytes(), 0);
+    let right_key = SpriteKey::from_path_bytes(right_icon.as_bytes(), 0);
+    for (slot_name, expected_key, wrong_key) in [
+        ("ImediaLeftSkill", left_key, right_key),
+        ("ImediaRightSkill", right_key, left_key),
+    ] {
         let wid = screen.tree.find(slot_name).expect("slot widget");
         let rect = screen.tree.widget(wid).expect("slot widget").absolute;
         let quad = active_list
@@ -283,9 +288,15 @@ fn skill_bar_selected_skill_renders_icon_quad_and_level_text_and_solid_fallback(
             .find(|q| q.widget == wid && q.key == expected_key)
             .unwrap_or_else(|| panic!("expected skill .spr quad inside {slot_name}"));
         assert_eq!(quad.dst, rect);
+        assert!(
+            !active_list
+                .quads()
+                .any(|q| q.widget == wid && q.key == wrong_key),
+            "{slot_name} must not render the opposite slot's icon"
+        );
     }
 
-    for level_name in ["RightUseLevelNum", "LeftUseLevelNum"] {
+    for (level_name, expected_lvl) in [("LeftUseLevelNum", "5"), ("RightUseLevelNum", "9")] {
         let wid = screen.tree.find(level_name).expect("level widget");
         let rect = screen.tree.widget(wid).expect("level widget").absolute;
         let text = active_list
@@ -296,27 +307,58 @@ fn skill_bar_selected_skill_renders_icon_quad_and_level_text_and_solid_fallback(
                 _ => None,
             })
             .unwrap_or_else(|| panic!("expected level text inside {level_name}"));
-        assert_eq!(text.text.as_ref(), "7");
+        assert_eq!(text.text.as_ref(), expected_lvl);
         assert_eq!(text.rect, rect);
     }
 
-    // Unknown skill icon => falls back to SpriteKey::SOLID + level text.
-    session.selected_skill = Some((999, 3));
+    // Asymmetric Some / None: left_skill = Some((42, 5)), right_skill = None => only Left emits.
+    session.left_skill = Some((left_id, 5));
+    session.right_skill = None;
+    let mut left_only_list = DrawList::default();
+    draw_legacy_skill_bar_overlay(screen, &session, &mut left_only_list);
+    let left_wid = screen.tree.find("ImediaLeftSkill").expect("left slot");
+    let right_wid = screen.tree.find("ImediaRightSkill").expect("right slot");
+    let left_lvl_wid = screen.tree.find("LeftUseLevelNum").expect("left level");
+    let right_lvl_wid = screen.tree.find("RightUseLevelNum").expect("right level");
+    assert!(left_only_list
+        .quads()
+        .any(|q| q.widget == left_wid && q.key == left_key));
+    assert!(left_only_list
+        .items
+        .iter()
+        .any(|item| matches!(item, DrawItem::Text(t) if t.widget == left_lvl_wid && t.text.as_ref() == "5")));
+    assert!(!left_only_list.quads().any(|q| q.widget == right_wid));
+    assert!(!left_only_list
+        .items
+        .iter()
+        .any(|item| matches!(item, DrawItem::Text(t) if t.widget == right_lvl_wid)));
+
+    // Unknown skill icon => falls back to SpriteKey::SOLID + distinct L/R level texts.
+    session.left_skill = Some((998, 2));
+    session.right_skill = Some((999, 3));
     let mut fallback_list = DrawList::default();
     draw_legacy_skill_bar_overlay(screen, &session, &mut fallback_list);
 
-    let right_id = screen.tree.find("ImediaRightSkill").expect("right slot");
     assert!(
         fallback_list
             .quads()
-            .any(|q| q.widget == right_id && q.key == SpriteKey::SOLID),
-        "missing icon path must fall back to SpriteKey::SOLID"
+            .any(|q| q.widget == left_wid && q.key == SpriteKey::SOLID),
+        "missing left icon path must fall back to SpriteKey::SOLID"
     );
-    let right_lvl_id = screen.tree.find("RightUseLevelNum").expect("right level");
+    assert!(
+        fallback_list
+            .quads()
+            .any(|q| q.widget == right_wid && q.key == SpriteKey::SOLID),
+        "missing right icon path must fall back to SpriteKey::SOLID"
+    );
     assert!(fallback_list
         .items
         .iter()
-        .any(|item| matches!(item, DrawItem::Text(t) if t.widget == right_lvl_id && t.text.as_ref() == "3")));
+        .any(|item| matches!(item, DrawItem::Text(t) if t.widget == left_lvl_wid && t.text.as_ref() == "2")));
+    assert!(fallback_list
+        .items
+        .iter()
+        .any(|item| matches!(item, DrawItem::Text(t) if t.widget == right_lvl_wid && t.text.as_ref() == "3")));
 }
 
 #[test]
@@ -359,15 +401,18 @@ fn skill_bar_renders_through_screen_host_draw_list() {
 
     let mut host = ScreenHost::new((1920, 1080), shell);
     let mut sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
-    let skill_id = 42;
-    let icon_path = r"\uimage\skill\host_42.spr";
-    sim.world.skills = synthetic_skill_table(skill_id, icon_path);
+    let left_id = 42;
+    let right_id = 43;
+    let left_icon = r"\uimage\skill\host_42.spr";
+    let right_icon = r"\uimage\skill\host_43.spr";
+    sim.world.skills = synthetic_skill_table(&[(left_id, left_icon), (right_id, right_icon)]);
     let mut session = GameSession::new(sim);
-    session.selected_skill = Some((skill_id, 7));
+    session.left_skill = Some((left_id, 5));
+    session.right_skill = Some((right_id, 9));
     host.attach_world_items(session, &vfs, None)
         .expect("attach_world_items");
 
-    let (root_top, right_slot_id, right_lvl_id, books_id) = {
+    let (root_top, left_slot_id, left_lvl_id, right_slot_id, right_lvl_id, books_id) = {
         let screen = host
             .shell()
             .screens()
@@ -375,6 +420,14 @@ fn skill_bar_renders_through_screen_host_draw_list() {
             .find(|s| s.hash == LEGACY_SKILL_BAR_HASH)
             .expect("KUiSkillBar open");
         let root_top = screen.tree.widget(screen.root).expect("wndMain").absolute.y;
+        let left_slot_id = screen
+            .tree
+            .find("ImediaLeftSkill")
+            .expect("ImediaLeftSkill");
+        let left_lvl_id = screen
+            .tree
+            .find("LeftUseLevelNum")
+            .expect("LeftUseLevelNum");
         let right_slot_id = screen
             .tree
             .find("ImediaRightSkill")
@@ -390,7 +443,14 @@ fn skill_bar_renders_through_screen_host_draw_list() {
             .expect("txtCurBooks")
             .flags
             .contains(WidgetFlags::HIDDEN));
-        (root_top, right_slot_id, right_lvl_id, books_id)
+        (
+            root_top,
+            left_slot_id,
+            left_lvl_id,
+            right_slot_id,
+            right_lvl_id,
+            books_id,
+        )
     };
     assert_eq!(
         root_top, 1026,
@@ -399,17 +459,29 @@ fn skill_bar_renders_through_screen_host_draw_list() {
 
     let metrics = FixedMetrics { per_char: 7 };
     let draw = host.draw_list(100, &metrics);
-    let expected_key = SpriteKey::from_path_bytes(icon_path.as_bytes(), 0);
+    let left_key = SpriteKey::from_path_bytes(left_icon.as_bytes(), 0);
+    let right_key = SpriteKey::from_path_bytes(right_icon.as_bytes(), 0);
     assert!(
         draw.quads()
-            .any(|q| q.widget == right_slot_id && q.key == expected_key),
-        "ScreenHost::draw_list must emit active skill .spr quad inside ImediaRightSkill"
+            .any(|q| q.widget == left_slot_id && q.key == left_key),
+        "ScreenHost::draw_list must emit left skill .spr quad inside ImediaLeftSkill"
     );
     assert!(
         draw.items
             .iter()
-            .any(|item| matches!(item, DrawItem::Text(t) if t.widget == right_lvl_id && t.text.as_ref() == "7")),
-        "ScreenHost::draw_list must emit level '7' inside RightUseLevelNum"
+            .any(|item| matches!(item, DrawItem::Text(t) if t.widget == left_lvl_id && t.text.as_ref() == "5")),
+        "ScreenHost::draw_list must emit level '5' inside LeftUseLevelNum"
+    );
+    assert!(
+        draw.quads()
+            .any(|q| q.widget == right_slot_id && q.key == right_key),
+        "ScreenHost::draw_list must emit right skill .spr quad inside ImediaRightSkill"
+    );
+    assert!(
+        draw.items
+            .iter()
+            .any(|item| matches!(item, DrawItem::Text(t) if t.widget == right_lvl_id && t.text.as_ref() == "9")),
+        "ScreenHost::draw_list must emit level '9' inside RightUseLevelNum"
     );
     assert!(
         !draw

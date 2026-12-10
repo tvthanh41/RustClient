@@ -259,7 +259,7 @@ fn ordinary_shortcut_selects_and_right_click_uses_selected_skill() {
         session.handle_combat_action(action, &camera, None, None),
         CombatInputOutcome::SelectedSkill(1, 1)
     );
-    assert_eq!(session.selected_skill, Some((1, 1)));
+    assert_eq!(session.right_skill, Some((1, 1)));
     assert!(
         session.drain_outbound_packets().is_empty(),
         "ShortcutSkill must only select, never cast"

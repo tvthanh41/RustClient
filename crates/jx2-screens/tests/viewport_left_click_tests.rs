@@ -159,7 +159,7 @@ fn world_host_with_viewport(viewport: (u32, u32), extra_window: Option<&[u8]>) -
             .world
             .local_skills
             .apply_learned_level(SKILL_NORMAL_ATTACK, 1);
-        assert!(session.select_skill(SKILL_NORMAL_ATTACK));
+        assert!(session.select_left_skill(SKILL_NORMAL_ATTACK, None));
         let _ = session.drain_outbound_packets();
     }
     host.tick(10);
