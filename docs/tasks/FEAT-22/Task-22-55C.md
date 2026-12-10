@@ -1,6 +1,6 @@
 # TASK-22-55C: Wire `UiCooldownSweep` across all 5 skill UI surfaces (`KUiSkillBar`, `KUiQuickBar`, F5, `KUiSkillTree`, `KUiSelectSkillLevel`)
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, missing skill cooldown UI overlay remediation)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -61,11 +61,11 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-combat/**`, `crates/jx2-world/**`, or 2D `.3e` ready-flash (`U-CD-1`).
 
 ## Done when
-- [ ] All 5 skill UI surfaces emit `DrawItem::CooldownSweep` via `push_skill_cooldown_sweep` between icon quad and text/border overlays.
-- [ ] `KUiQuickBar` uses per-slot clipped scissors instead of `viewport_rect` and no longer emits `[0, 0, 0, 160]` rectangular cooldown quads.
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib --test skill_cooldown_sweep_tests --test skill_bar_hud_tests --test skill_screen_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test skill_cooldown_sweep_tests --test skill_bar_hud_tests --test skill_screen_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`.
-- [ ] Sweep: `rg "build_cooldown_quads" crates/` returns 0 active callers in `crates/jx2-screens/src/`.
+- [x] All 5 skill UI surfaces emit `DrawItem::CooldownSweep` via `push_skill_cooldown_sweep` between icon quad and text/border overlays.
+- [x] `KUiQuickBar` uses per-slot clipped scissors instead of `viewport_rect` and no longer emits `[0, 0, 0, 160]` rectangular cooldown quads.
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib --test skill_cooldown_sweep_tests --test skill_bar_hud_tests --test skill_screen_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test skill_cooldown_sweep_tests --test skill_bar_hud_tests --test skill_screen_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`.
+- [x] Sweep: `rg "build_cooldown_quads" crates/` returns 0 active callers in `crates/jx2-screens/src/`.
 
 ## Log (one line per work session, maximum 5)
-- (pending execution)
+- 2026-12-10: Wired `push_skill_cooldown_sweep` (`DrawItem::CooldownSweep`) across all 5 skill UI surfaces (`KUiSkillBar`, `KUiQuickBar`, F5, `KUiSkillTree`, `KUiSelectSkillLevel`) and added `skill_cooldown_sweep_tests.rs`; scoped tests/clippy/fmt clean and Neon review approved.

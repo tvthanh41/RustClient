@@ -13,8 +13,8 @@ use jx2_ui::widgets::tooltip::{
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, QuickBarHudModel,
-    RawValue, RectI, ScreenId, SpriteKey, UiQuad, UiTextCmd, UiTree, WidgetFlags, WidgetId,
-    WndClass,
+    RawValue, RectI, ScreenId, SpriteKey, UiCooldownSweep, UiQuad, UiTextCmd, UiTree, WidgetFlags,
+    WidgetId, WndClass,
 };
 use jx2_vfs::VirtualFileSystem;
 
@@ -1761,6 +1761,14 @@ pub(crate) fn draw_f5_overlay(
                 }));
                 part.stats.quads += 1;
             }
+            push_skill_cooldown_sweep(
+                part,
+                sbox.widget,
+                sbox.rect,
+                sbox.scissor,
+                session,
+                sbox.skill_id,
+            );
             if let Some(level) = learned_level.filter(|&lvl| lvl > 0) {
                 let label_rect = RectI::new(
                     sbox.rect.x - label_w / 2 + 6,
@@ -2325,6 +2333,7 @@ pub(crate) fn draw_f5_level_picker_overlay(
             }));
             part.stats.quads += 1;
         }
+        push_skill_cooldown_sweep(part, wid, w.absolute, scissor, session, picker.skill_id);
         let label_rect = RectI::new(
             w.absolute.x,
             w.absolute.y + w.absolute.height - 15,
@@ -2484,7 +2493,6 @@ pub(crate) fn draw_f5_info_overlay(
 
 pub(crate) fn draw_quickbar_hud(viewport: (i32, i32), session: &GameSession) -> DrawList {
     let mut list = DrawList::default();
-    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
     let rects = slot_rects(viewport.1);
     let clipped = clipped_slot_rects(viewport);
 
@@ -2506,9 +2514,8 @@ pub(crate) fn draw_quickbar_hud(viewport: (i32, i32), session: &GameSession) -> 
         slot_rects: rects,
         widget: HUD_DRAW_TAG,
     };
-    for quad in model.build_cooldown_quads(&views, viewport_rect) {
-        list.items.push(DrawItem::Quad(quad));
-        list.stats.quads += 1;
+    for sweep in model.build_cooldown_sweeps(&views, &clipped) {
+        list.items.push(DrawItem::CooldownSweep(sweep));
     }
 
     for view in &views {
@@ -2681,15 +2688,11 @@ pub(crate) fn draw_legacy_quickbar_overlay(
             }));
             part.stats.quads += 1;
         }
-    }
-
-    let model = QuickBarHudModel {
-        slot_rects: rects,
-        widget: screen.root,
-    };
-    for quad in model.build_cooldown_quads(&views, viewport_rect) {
-        part.items.push(DrawItem::Quad(quad));
-        part.stats.quads += 1;
+        if entry.entry_type == 4 {
+            if let Ok(skill_id) = u16::try_from(entry.entry_id) {
+                push_skill_cooldown_sweep(part, screen.root, rect, scissor, session, skill_id);
+            }
+        }
     }
 
     for (col, (&rect, &scissor)) in rects.iter().zip(clipped.iter()).enumerate() {
@@ -2812,6 +2815,26 @@ pub fn draw_legacy_skill_bar_overlay(
     );
 }
 
+fn push_skill_cooldown_sweep(
+    part: &mut DrawList,
+    widget: WidgetId,
+    dst: RectI,
+    scissor: RectI,
+    session: &GameSession,
+    skill_id: u16,
+) {
+    let progress = session.skill_cooldown_progress(skill_id);
+    if progress.is_finite() && progress < 1.0 && !dst.is_empty() && !scissor.is_empty() {
+        part.items.push(DrawItem::CooldownSweep(UiCooldownSweep {
+            widget,
+            dst,
+            progress: progress.max(0.0),
+            tint: [0, 0, 0, 128],
+            scissor,
+        }));
+    }
+}
+
 fn draw_skill_bar_slot(
     screen: &OpenScreen,
     session: &GameSession,
@@ -2860,6 +2883,14 @@ fn draw_skill_bar_slot(
                     }));
                     part.stats.quads += 1;
                 }
+                push_skill_cooldown_sweep(
+                    part,
+                    wid,
+                    widget.absolute,
+                    widget.clip,
+                    session,
+                    skill_id,
+                );
             }
         }
     }
@@ -2973,6 +3004,14 @@ pub fn draw_skill_tree_popup_overlay(
             }));
             part.stats.quads += 1;
         }
+        push_skill_cooldown_sweep(
+            part,
+            HUD_DRAW_TAG,
+            cell.rect,
+            scissor,
+            session,
+            cell.skill_id,
+        );
         if selected_id == Some(cell.skill_id) {
             let border = [255, 224, 112, 255];
             for edge in [
