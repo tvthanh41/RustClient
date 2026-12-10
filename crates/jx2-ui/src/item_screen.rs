@@ -703,6 +703,78 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
         hide_widget_by_name(screen, hidden);
     }
 
+    for hidden_tab2 in [
+        "TabPage_2_PetViewBg",
+        "TabPage_2_ImgPetLocks",
+        "TabPage_2_imgSkillBacks",
+        "TabPage_2_btnButtons",
+        "TabPage_2_AttrTxts",
+        "TabPage_2_AttrTxtValues",
+        "TabPage_2_txtPetTitle",
+    ] {
+        hide_widget_by_name(screen, hidden_tab2);
+    }
+
+    for (tab3_widget, clean_text) in [
+        ("TabPage_3_EditMasterWords", ""),
+        ("TabPage_3_txtTaskInfo", ""),
+        ("TabPage_3_txtTaskContent", "Chưa thông báo Nhiệm vụ Sư đồ"),
+        ("TabPage_3_txtTaskAward", ""),
+        ("TabPage_3_txtTaskAwardEx", ""),
+        ("TabPage_3_txtMasterPoint", "0"),
+        ("TabPage_3_txtMoral", "0"),
+    ] {
+        if let Some(id) = screen.tree.find(tab3_widget) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.props.insert("$Text", RawValue::text(clean_text));
+            }
+        }
+    }
+    for hidden_tab3 in ["TabPage_3_BtnCreateTask", "TabPage_3_BtnConfirmChangeWords"] {
+        hide_widget_by_name(screen, hidden_tab3);
+    }
+    set_widget_class_and_script(screen, "TabPage_3_BtnHelp", WndClass::WndLabeledBtn, None);
+    if let Some(id) = screen.tree.find("TabPage_3_BtnHelp") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.props.insert("Script", RawValue::text(""));
+        }
+    }
+    disable_widget_by_name(screen, "TabPage_3_BtnHelp");
+
+    for (tab4_widget, clean_text) in [
+        ("TabPage_4_FemaleName", ""),
+        ("TabPage_4_MaleName", ""),
+        ("TabPage_4_TxtDate", ""),
+        ("TabPage_4_TxtValue", "0"),
+    ] {
+        if let Some(id) = screen.tree.find(tab4_widget) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.props.insert("$Text", RawValue::text(clean_text));
+            }
+        }
+    }
+    let main_head_width = screen
+        .tree
+        .find("MainHead")
+        .and_then(|id| screen.tree.widget(id))
+        .map(|w| w.local.width.max(0))
+        .unwrap_or(380);
+    if let Some(id) = screen.tree.find("TabPage_4") {
+        let mut needs_reflow = false;
+        if let Some(w) = screen.tree.widget_mut(id) {
+            // Stretch within clamped bounds so 388px `j结婚_底图.spr` never overflows `MainHead` (380px).
+            w.props.insert("Strentch", RawValue::text("1"));
+            let max_width = (main_head_width - w.local.x.max(0)).max(0);
+            if w.local.width <= 0 || w.local.width > max_width {
+                w.local.width = max_width;
+                needs_reflow = true;
+            }
+        }
+        if needs_reflow {
+            screen.tree.reflow();
+        }
+    }
+
     // Clear missing `.spr` references (`btnPopSys` 0xdb5910d3, etc.) so atlas checks report 0 missing quads.
     let missing_img_ids: Vec<WidgetId> = screen
         .tree
@@ -1722,6 +1794,10 @@ impl ItemScreenController {
             append_f3_identity(screen, part, session);
             if self.active_f3_tab == 1 {
                 append_f3_tab1_base_info(screen, part, session, metrics);
+                return;
+            }
+            if self.active_f3_tab == 2 {
+                append_f3_tab2_pet_info(screen, part);
                 return;
             }
             if self.active_f3_tab != 0 {
@@ -3535,6 +3611,271 @@ fn append_f3_tab1_base_info(
                 scissor,
             }));
             part.stats.texts += 1;
+        }
+    }
+}
+
+struct Tab2TextStyle {
+    font: u16,
+    color: [u8; 3],
+    border: Option<[u8; 3]>,
+    h_align: u8,
+    v_align: u8,
+}
+
+fn push_tab2_text(
+    part: &mut DrawList,
+    widget: WidgetId,
+    text: String,
+    rect: RectI,
+    clip: RectI,
+    style: Tab2TextStyle,
+) {
+    let scissor = rect.intersect(&clip);
+    if scissor.is_empty() || text.is_empty() {
+        return;
+    }
+    part.items.push(DrawItem::Text(UiTextCmd {
+        widget,
+        text: Arc::from(text),
+        font: style.font,
+        color: style.color,
+        border: style.border,
+        rect,
+        h_align: style.h_align,
+        v_align: style.v_align,
+        multiline: false,
+        row_space: 0,
+        scissor,
+    }));
+    part.stats.texts += 1;
+}
+
+fn append_f3_tab2_pet_info(screen: &OpenScreen, part: &mut DrawList) {
+    const DEFAULT_LABEL_COLOR: [u8; 3] = [130, 202, 156];
+    const DEFAULT_VALUE_COLOR: [u8; 3] = [255, 255, 255];
+    const DISABLED_BTN_COLOR: [u8; 3] = [160, 160, 160];
+
+    let Some(page_id) = screen.tree.find("TabPage_2") else {
+        return;
+    };
+    let Some(page) = screen.tree.widget(page_id) else {
+        return;
+    };
+    if page.flags.contains(WidgetFlags::HIDDEN) {
+        return;
+    }
+    let page_clip = page.absolute.intersect(&page.clip);
+    if page_clip.is_empty() {
+        return;
+    }
+
+    if let Some(attr_txts) = screen
+        .tree
+        .find("TabPage_2_AttrTxts")
+        .and_then(|id| screen.tree.widget(id))
+    {
+        let label_font = attr_txts
+            .props
+            .get_i32("Font")
+            .map(|f| f.clamp(1, 200) as u16)
+            .unwrap_or(14);
+        let label_color = attr_txts
+            .props
+            .get_color("Color")
+            .unwrap_or(DEFAULT_LABEL_COLOR);
+        let row_h = attr_txts.absolute.height.max(i32::from(label_font));
+        let row_stride = row_h + attr_txts.props.get_i32("_TxtLineDist").unwrap_or(3);
+        let h_txt_offset_len = attr_txts.props.get_i32("_HTxtOffsetLen").unwrap_or(0);
+
+        let attr_vals = screen
+            .tree
+            .find("TabPage_2_AttrTxtValues")
+            .and_then(|id| screen.tree.widget(id));
+        let val_font = attr_vals
+            .and_then(|w| w.props.get_i32("Font"))
+            .map(|f| f.clamp(1, 200) as u16)
+            .unwrap_or(label_font);
+        let val_color = attr_vals
+            .and_then(|w| w.props.get_color("Color"))
+            .unwrap_or(DEFAULT_VALUE_COLOR);
+        let val_x = attr_vals
+            .and_then(|w| w.props.get_i32("_ValueLeft"))
+            .map(|left| page.absolute.x + left)
+            .or_else(|| attr_vals.map(|w| w.absolute.x))
+            .unwrap_or(page.absolute.x + 300);
+        let val_w = (page_clip.x + page_clip.width - val_x).max(0);
+
+        for i in 0..10 {
+            let Some(label) = attr_txts.props.get_text(&format!("_Text{i:02}")) else {
+                continue;
+            };
+            let label = label.trim();
+            if label.is_empty() {
+                continue;
+            }
+            let y = attr_txts.absolute.y + i * row_stride;
+            let indent = if i != 0 && i != 9 {
+                h_txt_offset_len * i32::from(label_font) / 2
+            } else {
+                0
+            };
+            let label_x = attr_txts.absolute.x + indent;
+            let label_w = (val_x - label_x).max(attr_txts.absolute.width).max(0);
+            let label_rect = RectI::new(label_x, y, label_w, row_h);
+            push_tab2_text(
+                part,
+                page_id,
+                label.to_string(),
+                label_rect,
+                page_clip,
+                Tab2TextStyle {
+                    font: label_font,
+                    color: label_color,
+                    border: None,
+                    h_align: 0,
+                    v_align: 1,
+                },
+            );
+            if i != 0 {
+                let val_rect = RectI::new(val_x, y, val_w, row_h);
+                push_tab2_text(
+                    part,
+                    page_id,
+                    "-".to_string(),
+                    val_rect,
+                    page_clip,
+                    Tab2TextStyle {
+                        font: val_font,
+                        color: val_color,
+                        border: None,
+                        h_align: 0,
+                        v_align: 1,
+                    },
+                );
+            }
+        }
+    }
+
+    if let Some(title) = screen
+        .tree
+        .find("TabPage_2_txtPetTitle")
+        .and_then(|id| screen.tree.widget(id))
+    {
+        let font = title
+            .props
+            .get_i32("Font")
+            .map(|f| f.clamp(1, 200) as u16)
+            .unwrap_or(14);
+        let color = title
+            .props
+            .get_color("Color")
+            .unwrap_or(DEFAULT_VALUE_COLOR);
+        let h = title.absolute.height.max(i32::from(font));
+        let columns = [("_Text0", 0, 135), ("_Text1", 135, 65), ("_Text2", 200, 70)];
+        for (key, dx, w) in columns {
+            if let Some(text) = title.props.get_text(key) {
+                let rect = RectI::new(title.absolute.x + dx, title.absolute.y, w, h);
+                push_tab2_text(
+                    part,
+                    page_id,
+                    text.trim().to_string(),
+                    rect,
+                    page_clip,
+                    Tab2TextStyle {
+                        font,
+                        color,
+                        border: None,
+                        h_align: 0,
+                        v_align: 1,
+                    },
+                );
+            }
+        }
+    }
+
+    if let Some(list_pet) = screen
+        .tree
+        .find("TabPage_2_listPet")
+        .and_then(|id| screen.tree.widget(id))
+    {
+        if !list_pet.flags.contains(WidgetFlags::HIDDEN) {
+            let font = list_pet
+                .props
+                .get_i32("Font")
+                .map(|f| f.clamp(1, 200) as u16)
+                .unwrap_or(14);
+            let color = list_pet
+                .props
+                .get_color("MsgColor")
+                .unwrap_or(DEFAULT_LABEL_COLOR);
+            let border = list_pet.props.get_color("MsgBorderColor");
+            let rect = RectI::new(
+                list_pet.absolute.x,
+                list_pet.absolute.y,
+                list_pet.absolute.width,
+                i32::from(font) + 4,
+            );
+            push_tab2_text(
+                part,
+                page_id,
+                "Chưa có bạn đồng hành".to_string(),
+                rect,
+                list_pet.absolute.intersect(&page_clip),
+                Tab2TextStyle {
+                    font,
+                    color,
+                    border,
+                    h_align: 0,
+                    v_align: 0,
+                },
+            );
+        }
+    }
+
+    if let Some(btns) = screen
+        .tree
+        .find("TabPage_2_btnButtons")
+        .and_then(|id| screen.tree.widget(id))
+    {
+        let font = btns
+            .props
+            .get_i32("Font")
+            .map(|f| f.clamp(1, 200) as u16)
+            .unwrap_or(12);
+        let border = btns.props.get_color("BorderColor");
+        let btn_w = btns.local.width.max(67);
+        let btn_h = btns.local.height.max(21);
+        let h_dist = btns.props.get_i32("_HDist").unwrap_or(10);
+        let v_dist = btns.props.get_i32("_VDist").unwrap_or(8);
+
+        let base_x = btns.absolute.x;
+        let base_y = btns.absolute.y;
+
+        for i in 0..7 {
+            let Some(label) = btns.props.get_text(&format!("_Label{i:02}")) else {
+                continue;
+            };
+            let (x, y) = if i < 4 {
+                (base_x, base_y - i * (btn_h + v_dist))
+            } else {
+                (base_x - (i - 3) * (btn_w + h_dist), base_y)
+            };
+            let rect = RectI::new(x, y, btn_w, btn_h);
+            push_tab2_text(
+                part,
+                page_id,
+                label.trim().to_string(),
+                rect,
+                page_clip,
+                Tab2TextStyle {
+                    font,
+                    color: DISABLED_BTN_COLOR,
+                    border,
+                    h_align: 1,
+                    v_align: 1,
+                },
+            );
         }
     }
 }

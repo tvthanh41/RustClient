@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 107 | 101 | 0 | 6 |
+| 107 | 102 | 0 | 5 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -109,7 +109,7 @@
 | [TASK-22-48](Task-22-48.md) | `MEDIUM` | Enable all 4 F5 tabs (`Võ công`, `Sống`, `Mật tịch`, `Phó Mật tịch`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-47](Task-22-47.md) |
 | [TASK-22-48B](Task-22-48B.md) | `MEDIUM` | Add F5 Life Skill (`S2C 0x4f`/`0x69`/`0x6a`/`0x32`, `C2S 0x51`) & Book practice (`S2C 0x32/0x11`, `C2S 0x26/0x14`) sync | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-48](Task-22-48.md) |
 | [TASK-22-49A](Task-22-49A.md) | `HIGH` | Fix F3 `BtnInfoPad_4` overlap, sync `WndTitle` + tab gating, and bind Tab 1 (`Tin tức`, `0xc75537f6`) live player fields | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-48B](Task-22-48B.md) |
-| [TASK-22-49B](Task-22-49B.md) | `MEDIUM` | Sanitize F3 Tabs 2..4 (`Thú nuôi`, `Sư đồ`, `Kết hôn`) and upgrade `f3_secondary_tabs_tests` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-49A](Task-22-49A.md) |
+| [TASK-22-49B](Task-22-49B.md) | `MEDIUM` | Sanitize F3 Tabs 2..4 (`Thú nuôi`, `Sư đồ`, `Kết hôn`) and upgrade `f3_secondary_tabs_tests` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-49A](Task-22-49A.md) |
 | [TASK-22-50A](Task-22-50A.md) | `HIGH` | Add F3 Tab 1 protocol codecs (`S2C 0x5e`/`0x87`/`0xa4`/`0x32`/`0x33`, `C2S 0x46` framing fix, `0x26/0x0d`), `title.txt` loader, and `U-3` Reborn sync | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-49B](Task-22-49B.md) |
 | [TASK-22-50B](Task-22-50B.md) | `MEDIUM` | Bind all 13 live F3 Tab 1 fields, `TitleList` selection (`C2S 0x26/0x0d`), and `EditNickName` commit (`C2S 0x46`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-50A](Task-22-50A.md) |
 | [TASK-22-51A](Task-22-51A.md) | `HIGH` | Add F3 Tabs 2..4 protocol codecs (`S2C 0x3e`, `S2C 0x7f`, `C2S 0x57` framing fix, `C2S 0x63`, `C2S 0x26` pet subs) | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-50A](Task-22-50A.md) |
