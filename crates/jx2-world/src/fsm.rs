@@ -57,6 +57,9 @@ pub enum NpcDoing {
 }
 
 impl NpcDoing {
+    /// Legacy `m_Doing == 0x19` (`KNpc::DoRide`, `0x004a4cf5`).
+    pub const RIDE: Self = Self::Special4;
+
     /// Converts a raw wire integer to `NpcDoing`.
     ///
     /// Unknown values (`> 28`) safely map to `NpcDoing::Stand`.

@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 107 | 91 | 0 | 16 |
+| 107 | 92 | 0 | 15 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -97,7 +97,7 @@
 | [TASK-22-42A](Task-22-42A.md) | `HIGH` | Switch `RolePreviewRenderer` to legacy-aligned orthographic projection (`build_preview_ortho_view_proj`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-40B](Task-22-40B.md) |
 | [TASK-22-42B](Task-22-42B.md) | `HIGH` | Anchor `compute_role_preview_viewport` to bottom-anchored `feet_y` and `ModelPos` `Scale` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-41](Task-22-41.md), [TASK-22-42A](Task-22-42A.md) |
 | [TASK-22-43](Task-22-43.md) | `CRITICAL` | Handle `S2C 0x34` tag `0x1e`, unify riding state, and enforce horse-slot guard on `M` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-40B](Task-22-40B.md) |
-| [TASK-22-43B](Task-22-43B.md) | `MEDIUM` | Wire `NpcDoing::Ride` (`0x19`) mount channel timer and `KUiGatherProgress` (`0xcef6b2cb`) progress bar | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-42B](Task-22-42B.md), [TASK-22-43](Task-22-43.md) |
+| [TASK-22-43B](Task-22-43B.md) | `MEDIUM` | Wire `NpcDoing::Ride` (`0x19`) mount channel timer and `KUiGatherProgress` (`0xcef6b2cb`) progress bar | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-42B](Task-22-42B.md), [TASK-22-43](Task-22-43.md) |
 | [TASK-22-44A](Task-22-44A.md) | `CRITICAL` | Parse `WeaponLimit`, `HorseLimit`, `CastInCity`, `CastInLeftKey`, and weapon-default normal skills in `SkillTable` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-40B](Task-22-40B.md) |
 | [TASK-22-44B](Task-22-44B.md) | `CRITICAL` | Enforce pre-cast `HorseLimit`, `WeaponLimit`, `CastInCity`, and cost gates and surface rejection notices | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-43B](Task-22-43B.md), [TASK-22-44A](Task-22-44A.md) |
 | [TASK-22-45A](Task-22-45A.md) | `HIGH` | Split `GameSession` `left_skill` / `right_skill`, add L/R skill filters, and wire `OpenTarget::{LeftSkill, RightSkill}` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-44B](Task-22-44B.md) |

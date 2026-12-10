@@ -2350,10 +2350,20 @@ impl ScreenHost {
         }
         self.game_transport.disconnect();
         if let Some(world) = self.world.as_mut() {
-            world.guild_ui.initial_sync_sent = false;
+            reset_world_on_disconnect(world);
         }
         if let Some(login) = self.login.as_mut() {
             login.bishop.disconnect();
+        }
+    }
+
+    fn on_game_transport_disconnected(&mut self, reason: &str) {
+        tracing::warn!(%reason, "GameServer disconnected");
+        if let Some(world) = self.world.as_mut() {
+            reset_world_on_disconnect(world);
+            world
+                .session
+                .push_system_message(format!("Disconnected: {reason}"));
         }
     }
 
@@ -9269,14 +9279,7 @@ impl ScreenHost {
                     }
                 }
                 GameTransportEvent::Disconnected { reason, .. } => {
-                    tracing::warn!(%reason, "GameServer disconnected");
-                    if let Some(world) = self.world.as_mut() {
-                        world.guild_ui.initial_sync_sent = false;
-                        world.last_ping_sent_ms = None;
-                        world
-                            .session
-                            .push_system_message(format!("Disconnected: {reason}"));
-                    }
+                    self.on_game_transport_disconnected(&reason);
                 }
             }
         }
@@ -9524,6 +9527,7 @@ impl ScreenHost {
                 .as_ref()
                 .and_then(|login| login.screen.selected_realm())
                 .map(|realm| realm.name.as_str());
+            let gather_progress = world.session.gather_progress();
             for screen in self.shell.screens_mut() {
                 if screen.hash == crate::minimap::LEGACY_MINIMAP_HASH {
                     crate::minimap::sync_minimap_widgets(
@@ -9541,6 +9545,11 @@ impl ScreenHost {
                     role_status_hud::sync_role_status_hud(screen, &world.session);
                 } else if screen.hash == world_huds::LEGACY_SYSTEM_STATUS_HASH {
                     world_huds::sync_system_status_hud(screen, realm_name);
+                } else if screen.hash == world_huds::LEGACY_GATHER_PROGRESS_HASH {
+                    if let Some(root) = screen.tree.widget_mut(screen.root) {
+                        root.flags
+                            .set(WidgetFlags::HIDDEN, gather_progress.is_none());
+                    }
                 }
             }
             if world.f3_preview.target.is_some() {
@@ -9802,6 +9811,10 @@ impl ScreenHost {
                         );
                     } else if screen.hash == skill_screen::LEGACY_SKILL_BAR_HASH {
                         skill_screen::draw_legacy_skill_bar_overlay(screen, &world.session, part);
+                    } else if screen.hash == world_huds::LEGACY_GATHER_PROGRESS_HASH {
+                        if let Some((pct, label)) = world.session.gather_progress() {
+                            world_huds::draw_gather_progress_overlay(screen, pct, &label, part);
+                        }
                     } else if screen.hash == skill_screen::F5_INFO_HASH {
                         if let Some((owner_dw_id, skill_id)) = world.skill_ui.info_target {
                             if skill_screen::local_player_dw_id(&world.session) == Some(owner_dw_id)
@@ -11389,6 +11402,12 @@ fn trim_ascii_bytes(mut bytes: &[u8]) -> &[u8] {
     bytes
 }
 
+fn reset_world_on_disconnect(world: &mut WorldItems) {
+    world.guild_ui.initial_sync_sent = false;
+    world.last_ping_sent_ms = None;
+    world.session.reset_movement_state();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -11835,5 +11854,185 @@ mod tests {
                 .expect("world_render_inputs")
                 .local_attacking
         );
+    }
+
+    #[test]
+    fn game_transport_disconnected_clears_mount_channel_and_hides_gather_progress() {
+        use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_EQUIP};
+        use jx2_protocol::item::{ItemGridCoord, S2cItemSync};
+        use jx2_protocol::npc::S2cSyncWorld;
+        use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
+        use jx2_protocol::{ProtocolDispatcher, ServerPacket};
+        use jx2_render::RegionCoord;
+        use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+        use jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE;
+
+        let client_path = std::env::var_os("JX2_CLIENT_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original"));
+        if !client_path.is_dir() {
+            return;
+        }
+        let data_dir = jx2_vfs::resolve_or_default_child(&client_path, "data");
+        let mut vfs = VirtualFileSystem::new(&client_path, FindFileMode::PakFirst);
+        for pak_name in NPC_FIXTURE_ARCHIVE_PRECEDENCE {
+            let pak_path = jx2_vfs::resolve_or_default_child(&data_dir, pak_name);
+            let archive = PakArchive::open(pak_path).expect("open pak");
+            vfs.add_package(archive);
+        }
+        let vfs = Arc::new(vfs);
+
+        let gather_ini = br"
+[Main]
+._WndType=WndWindow
+Left=280
+Top=420
+Width=240
+Height=40
+[ProgressBar]
+._Parent=Main
+._WndType=WndImage
+Left=10
+Top=8
+Width=200
+Height=12
+[TxtDiscrib]
+._Parent=Main
+._WndType=WndWindow
+Left=10
+Top=22
+Width=200
+Height=16
+";
+        let mut docs = world_item_layouts();
+        let mut gather_doc = parse_layout(gather_ini, world_huds::LEGACY_GATHER_PROGRESS_HASH);
+        world_huds::prepare_legacy_gather_progress_layout(&mut gather_doc);
+        docs.push(gather_doc);
+
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open_full(world_huds::LEGACY_GATHER_PROGRESS_HASH, false, false));
+        let gather_screen = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == world_huds::LEGACY_GATHER_PROGRESS_HASH)
+            .expect("gather screen");
+        world_huds::bind_legacy_gather_progress_widgets(gather_screen);
+
+        let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+        let mut session = GameSession::new(sim);
+        session
+            .configure_items(&vfs, &default_profile_rooms(), &[EquipmentSlot::new(0xa)])
+            .expect("configure_items");
+        let mut host = ScreenHost::new((800, 600), shell);
+        host.attach_world_items(session, &vfs, None)
+            .expect("attach_world_items");
+
+        let mut dispatcher = ProtocolDispatcher::new();
+        for pkt in [
+            ServerPacket::SyncWorld(S2cSyncWorld {
+                subworld_id: 100,
+                region_id: RegionCoord::new(3, 3).region_id(),
+                weather: 0,
+                reserved: [0; 4],
+            }),
+            ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+                player_id: 0x1001,
+                sex: u8::from(RoleSex::Male),
+                figure: 0,
+                level: 10,
+                camp: 1,
+                raw_0b: 0,
+                aux_0c: 0,
+                exp_low: 0,
+                exp_high: 0,
+                stat_15: 10,
+                stat_17: 10,
+                stat_19: 10,
+                stat_1b: 10,
+                stat_1d: 10,
+                field_1f: 100,
+                life: 100,
+                field_27: 100,
+                mana: 100,
+                field_2f: 0,
+                attr_11_raw: 0,
+                field_33: 0,
+                map_x: 3 * 512 + 128,
+                map_y: 3 * 1024 + 128,
+                state_flags: 0x0001,
+                bag_silver: 0,
+                storage_silver: 0,
+                tong_name: String::new(),
+                tong_title: String::new(),
+                tong_field: 0,
+                tong_flag: 0,
+                stall_name: String::new(),
+                name: "Tester".to_string(),
+                secondary_name: String::new(),
+                feature_flags: 0,
+                player_word_ee: 0,
+                anti_addiction: AntiAddictionState::default(),
+                stat_f9: 0,
+                stat_fd: 0,
+                stat_101: 0,
+                stat_105: 0,
+                stat_109: 0,
+                tong_name_id: 0,
+            })),
+        ] {
+            let bytes = dispatcher.encode_s2c(&pkt).expect("encode");
+            assert!(host.world_session_mut().unwrap().feed_network_frame(&bytes));
+        }
+
+        let horse = {
+            let catalog = host.world_session().unwrap().item_catalog().unwrap();
+            (1..=100u16)
+                .map(|particular| ItemKey {
+                    genre: 0,
+                    detail: 105,
+                    particular,
+                })
+                .find(|&key| catalog.get(key).is_some())
+                .expect("horse item")
+        };
+        let item_bytes = dispatcher
+            .encode_s2c(&ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+                9001,
+                horse.genre,
+                horse.detail,
+                horse.particular,
+                1,
+                0,
+                ItemGridCoord::new(ROOM_EQUIP, 0, 0xa),
+            ))))
+            .expect("encode item");
+        assert!(host
+            .world_session_mut()
+            .unwrap()
+            .feed_network_frame(&item_bytes));
+
+        assert_eq!(host.world_session_mut().unwrap().toggle_mount(), Some(true));
+        host.tick(100);
+        assert!(host.world_session().unwrap().gather_progress().is_some());
+
+        host.on_game_transport_disconnected("EOF");
+        assert_eq!(host.world_session().unwrap().gather_progress(), None);
+        host.tick(116);
+        let gather_screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == world_huds::LEGACY_GATHER_PROGRESS_HASH)
+            .expect("gather screen");
+        assert!(gather_screen
+            .tree
+            .widget(gather_screen.root)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
     }
 }

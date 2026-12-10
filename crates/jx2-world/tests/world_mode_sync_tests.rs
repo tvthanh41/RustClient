@@ -447,3 +447,68 @@ fn s2c_0x34_tag_0x1e_and_mount_sync_keep_riding_flags_unified() {
     assert!(remote.equipment.is_riding);
     assert_ne!(remote.entity_flags & 0x2, 0);
 }
+
+#[test]
+fn npc_doing_ride_aliases_special4_and_s2c_0x34_tag_0x1e_syncs_city_and_riding_flags() {
+    use jx2_world::NpcDoing;
+
+    assert_eq!(NpcDoing::RIDE, NpcDoing::Special4);
+    assert_eq!(NpcDoing::RIDE.to_u8(), 0x19);
+    assert_eq!(NpcDoing::from_u8(0x19), NpcDoing::RIDE);
+
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    let mut sync = WorldSyncHandler::new();
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    deliver_wire(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        &S2cSyncWorld {
+            subworld_id: 200,
+            region_id: 0,
+            weather: 0,
+            reserved: [0; 4],
+        },
+        1,
+    );
+    deliver_wire(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        &player_normal(101, 0, 0),
+        2,
+    );
+    let local_key = world.local_player.expect("local player");
+
+    // Bit 0x0100 -> city/peace flag (entity_flags & 0x8); bit 0x0008 -> riding (0x2).
+    deliver_wire(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        &S2cNpcTagValueSync {
+            npc_id: 101,
+            pairs: vec![(0x1e, 0x0109)],
+        },
+        3,
+    );
+    let local = world.get(local_key).unwrap();
+    assert_ne!(local.entity_flags & 0x8, 0);
+    assert_ne!(local.entity_flags & 0x2, 0);
+    assert!(local.equipment.is_riding);
+
+    deliver_wire(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        &S2cNpcTagValueSync {
+            npc_id: 101,
+            pairs: vec![(0x1e, 0x0001)],
+        },
+        4,
+    );
+    let local = world.get(local_key).unwrap();
+    assert_eq!(local.entity_flags & 0x8, 0);
+    assert_eq!(local.entity_flags & 0x2, 0);
+    assert!(!local.equipment.is_riding);
+}

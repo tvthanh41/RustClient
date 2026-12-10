@@ -196,7 +196,6 @@ pub fn bind_legacy_gather_progress_widgets(screen: &mut OpenScreen) {
             w.flags.remove(WidgetFlags::DUMMY);
         }
     }
-    // TODO(FEAT-22-17A): show when GameSession exposes gather/cast progress timer
     if let Some(root) = screen.tree.widget_mut(screen.root) {
         root.flags.insert(WidgetFlags::HIDDEN);
     }

@@ -639,3 +639,310 @@ Color=255,255,255
         "all overhead commands (last idx {max_overhead}) must precede 2D HUD commands (first idx {min_hud})"
     );
 }
+
+#[test]
+fn screen_host_toggles_and_draws_gather_progress_during_mount_channel() {
+    use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_EQUIP};
+    use jx2_protocol::item::{ItemGridCoord, S2cItemSync};
+    use jx2_protocol::npc::S2cNpcTagValueSync;
+    use jx2_screens::host::{
+        bind_legacy_gather_progress_widgets, prepare_legacy_gather_progress_layout,
+        LEGACY_GATHER_PROGRESS_HASH,
+    };
+    use jx2_ui::{SpriteKey, WidgetFlags};
+
+    let gather_ini = br"
+[Main]
+._WndType=WndWindow
+Left=280
+Top=420
+Width=240
+Height=40
+
+[ProgressBar]
+._Parent=Main
+._WndType=WndImage
+Left=10
+Top=8
+Width=200
+Height=12
+ShadowColor=0,0,0
+ShadowColorAlpha=128
+
+[TxtDiscrib]
+._Parent=Main
+._WndType=WndWindow
+Left=10
+Top=22
+Width=200
+Height=16
+Font=12
+Color=255,255,255
+";
+
+    let vfs = real_vfs();
+    let mut docs = world_item_layouts();
+    let mut gather_doc = parse_layout(gather_ini, LEGACY_GATHER_PROGRESS_HASH);
+    prepare_legacy_gather_progress_layout(&mut gather_doc);
+    docs.push(gather_doc);
+
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open_full(LEGACY_GATHER_PROGRESS_HASH, false, false));
+    {
+        let screen = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_GATHER_PROGRESS_HASH)
+            .expect("gather progress screen");
+        bind_legacy_gather_progress_widgets(screen);
+    }
+
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+    let mut session = GameSession::new(sim);
+    let rooms = default_profile_rooms();
+    session
+        .configure_items(&vfs, &rooms, &[EquipmentSlot::new(0xa)])
+        .expect("configure_items");
+
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach_world_items");
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 100,
+            region_id: RegionCoord::new(3, 3).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: LOCAL_PLAYER_ID,
+            sex: u8::from(RoleSex::Male),
+            figure: 0,
+            level: 10,
+            camp: 1,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 10,
+            stat_17: 10,
+            stat_19: 10,
+            stat_1b: 10,
+            stat_1d: 10,
+            field_1f: 100,
+            life: 100,
+            field_27: 100,
+            mana: 100,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: LOCAL_MPS.0,
+            map_y: LOCAL_MPS.1,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "Hero".to_string(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+    );
+
+    let horse = {
+        let catalog = host
+            .world_session()
+            .unwrap()
+            .item_catalog()
+            .expect("item_catalog");
+        (1..=100u16)
+            .map(|particular| ItemKey {
+                genre: 0,
+                detail: 105,
+                particular,
+            })
+            .find(|&key| catalog.get(key).is_some())
+            .expect("horse item")
+    };
+    feed_s2c(
+        &mut host,
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            9001,
+            horse.genre,
+            horse.detail,
+            horse.particular,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_EQUIP, 0, 0xa),
+        ))),
+    );
+
+    // Initially hidden.
+    host.tick(100);
+    let metrics = FixedMetrics { per_char: 7 };
+    let hidden_list = host.draw_list(100, &metrics);
+    assert!(
+        !hidden_list
+            .texts()
+            .any(|t| t.text.as_ref().starts_with("Thú cưỡi(")),
+        "KUiGatherProgress must stay hidden when mount channel is inactive"
+    );
+
+    // Start 90-tick field mount channel -> tick -> visible with "Thú cưỡi(0%)" + ProgressBar mask.
+    assert_eq!(host.world_session_mut().unwrap().toggle_mount(), Some(true));
+    host.tick(116);
+    let gather_screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_GATHER_PROGRESS_HASH)
+        .expect("gather progress screen");
+    assert!(
+        !gather_screen
+            .tree
+            .widget(gather_screen.root)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN),
+        "KUiGatherProgress must unhide during active mount channel"
+    );
+    let bar_id = gather_screen.tree.find("ProgressBar").expect("ProgressBar");
+    let txt_id = gather_screen.tree.find("TxtDiscrib").expect("TxtDiscrib");
+
+    let active_list = host.draw_list(116, &metrics);
+    assert!(
+        active_list
+            .texts()
+            .any(|t| t.widget == txt_id && t.text.as_ref() == "Thú cưỡi(0%)"),
+        "expected 'Thú cưỡi(0%)' text in draw_list"
+    );
+    let initial_mask = active_list
+        .quads()
+        .find(|q| q.widget == bar_id && q.key == SpriteKey::SOLID)
+        .expect("expected initial ProgressBar mask quad in draw_list");
+    assert_eq!(initial_mask.dst.width, 200);
+
+    // Advance 45 simulated 18 TPS ticks through ScreenHost::tick -> update_simulated -> draw_list.
+    let mut now_ms = 116u32;
+    for _ in 0..45 {
+        now_ms += 56;
+        host.tick(now_ms);
+    }
+    let mid_list = host.draw_list(now_ms, &metrics);
+    assert!(
+        mid_list
+            .texts()
+            .any(|t| t.widget == txt_id && t.text.as_ref() == "Thú cưỡi(50%)"),
+        "expected 'Thú cưỡi(50%)' text after 45 ticks"
+    );
+    let mid_mask = mid_list
+        .quads()
+        .find(|q| q.widget == bar_id && q.key == SpriteKey::SOLID)
+        .expect("expected midpoint ProgressBar mask quad in draw_list");
+    assert_eq!(mid_mask.dst.width, 100);
+
+    // Advance remaining 45 ticks to complete the 90-tick mount channel and hide KUiGatherProgress.
+    for _ in 0..45 {
+        now_ms += 56;
+        host.tick(now_ms);
+    }
+    assert_eq!(host.world_session().unwrap().gather_progress(), None);
+    let gather_screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_GATHER_PROGRESS_HASH)
+        .expect("gather progress screen");
+    assert!(gather_screen
+        .tree
+        .widget(gather_screen.root)
+        .unwrap()
+        .flags
+        .contains(WidgetFlags::HIDDEN));
+    let completed_list = host.draw_list(now_ms, &metrics);
+    assert!(
+        !completed_list
+            .texts()
+            .any(|t| t.text.as_ref().starts_with("Thú cưỡi(")),
+        "expected KUiGatherProgress text gone after 90-tick completion"
+    );
+
+    // S2C 0x34 tag 0x1e clears mount channel and hides KUiGatherProgress again.
+    assert_eq!(host.world_session_mut().unwrap().toggle_mount(), Some(true));
+    now_ms += 16;
+    host.tick(now_ms);
+    assert!(host.world_session().unwrap().gather_progress().is_some());
+    feed_s2c(
+        &mut host,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x1e, 0x0009)],
+        }),
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+    let gather_screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_GATHER_PROGRESS_HASH)
+        .expect("gather progress screen");
+    assert!(gather_screen
+        .tree
+        .widget(gather_screen.root)
+        .unwrap()
+        .flags
+        .contains(WidgetFlags::HIDDEN));
+
+    // Disconnect clears active mount channel and hides KUiGatherProgress.
+    assert_eq!(
+        host.world_session_mut().unwrap().toggle_mount(),
+        Some(false)
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+    assert!(host.world_session().unwrap().gather_progress().is_some());
+    host.disconnect_active_sessions();
+    assert_eq!(host.world_session().unwrap().gather_progress(), None);
+    now_ms += 16;
+    host.tick(now_ms);
+    let gather_screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_GATHER_PROGRESS_HASH)
+        .expect("gather progress screen");
+    assert!(gather_screen
+        .tree
+        .widget(gather_screen.root)
+        .unwrap()
+        .flags
+        .contains(WidgetFlags::HIDDEN));
+    let disconnected_list = host.draw_list(now_ms, &metrics);
+    assert!(
+        !disconnected_list
+            .texts()
+            .any(|t| t.text.as_ref().starts_with("Thú cưỡi(")),
+        "expected KUiGatherProgress hidden after disconnect"
+    );
+}

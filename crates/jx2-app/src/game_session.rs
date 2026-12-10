@@ -391,7 +391,15 @@ pub struct GameSession {
     sync_end_received: bool,
     last_sync_time_tick: Option<u32>,
     sit_requested: bool,
+    mount_channel: Option<MountChannel>,
     warned_unknown_s2c: HashSet<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MountChannel {
+    cur_ticks: u32,
+    max_ticks: u32,
+    target_riding: bool,
 }
 
 impl GameSession {
@@ -454,6 +462,7 @@ impl GameSession {
             sync_end_received: false,
             last_sync_time_tick: None,
             sit_requested: false,
+            mount_channel: None,
             warned_unknown_s2c: HashSet::new(),
         }
     }
@@ -2833,6 +2842,7 @@ impl GameSession {
             return false;
         }
         self.sit_requested = !self.sit_requested;
+        self.mount_channel = None;
         self.queue_immed_command(if self.sit_requested {
             IMMED_CMD_SIT
         } else {
@@ -2842,26 +2852,81 @@ impl GameSession {
     }
 
     /// `Switch([[horse]])`: verifies non-blocking state and equipped horse in slot `0xa` (`0x00516d22`),
-    /// then queues `C2S 0x24` Mount (`5`) / Dismount (`6`) from unified riding state.
+    /// then queues `C2S 0x24` Mount (`5`) / Dismount (`6`) and starts the `NpcDoing::RIDE` channel timer.
     pub fn toggle_mount(&mut self) -> Option<bool> {
         let key = self.sim.world.local_player?;
         let actor = self.sim.world.get(key)?;
         if self.sit_requested
             || matches!(
                 actor.doing,
-                NpcDoing::Death | NpcDoing::Corpse | NpcDoing::Special4 | NpcDoing::SpecialSkill
+                NpcDoing::Death | NpcDoing::Corpse | NpcDoing::RIDE | NpcDoing::SpecialSkill
             )
         {
             return None;
         }
         self.equipment_view()?.equipped(EquipmentSlot::new(0xa))?;
         let riding = actor.equipment.is_riding || (actor.entity_flags & 0x2 != 0);
+        let target_riding = !riding;
+        if self
+            .mount_channel
+            .is_some_and(|ch| ch.target_riding == target_riding)
+        {
+            return None;
+        }
+        let in_city_or_peace = (actor.entity_flags & 0x8) != 0;
+        let max_ticks = if riding || in_city_or_peace { 1 } else { 90 };
         self.queue_immed_command(if riding {
             IMMED_CMD_DISMOUNT
         } else {
             IMMED_CMD_MOUNT
         });
-        Some(!riding)
+        self.mount_channel = Some(MountChannel {
+            cur_ticks: 0,
+            max_ticks,
+            target_riding,
+        });
+        Some(target_riding)
+    }
+
+    /// Returns `(progress_0_to_1, label)` for `KUiGatherProgress` (`0x004ab9fd..0x004aba5b`).
+    pub fn gather_progress(&self) -> Option<(f32, String)> {
+        let ch = self.mount_channel?;
+        if ch.max_ticks == 0 {
+            return None;
+        }
+        let pct = ch.cur_ticks.saturating_mul(100) / ch.max_ticks;
+        Some((
+            ch.cur_ticks as f32 / ch.max_ticks as f32,
+            format!("Thú cưỡi({pct}%)"),
+        ))
+    }
+
+    /// Advances simulation and session timers by one 18 TPS tick.
+    pub fn step_tick(&mut self) {
+        self.sim.step_ticks(1);
+        self.advance_mount_channel_tick();
+    }
+
+    /// Advances simulation and session timers by `count` 18 TPS ticks.
+    pub fn step_ticks(&mut self, count: u32) {
+        for _ in 0..count {
+            self.step_tick();
+        }
+    }
+
+    fn advance_mount_channel_tick(&mut self) {
+        if let Some(ch) = self.mount_channel.as_mut() {
+            ch.cur_ticks = ch.cur_ticks.saturating_add(1);
+            if ch.cur_ticks >= ch.max_ticks {
+                self.mount_channel = None;
+            }
+        }
+    }
+
+    fn local_player_riding(&self) -> Option<bool> {
+        let key = self.sim.world.local_player?;
+        let actor = self.sim.world.get(key)?;
+        Some(actor.equipment.is_riding || (actor.entity_flags & 0x2 != 0))
     }
 
     fn queue_run_mode_command(&mut self, running: bool) {
@@ -2913,6 +2978,7 @@ impl GameSession {
     /// Resets both auto-movement state, [`MovementCommandEmitter`] debounce/target history,
     /// and tracked [`VisualPositionReconciler`] offsets.
     pub fn reset_movement_state(&mut self) {
+        self.mount_channel = None;
         self.pending_talk_npc_id = None;
         self.pending_pickup_obj_id = None;
         self.pending_chase_attack = None;
@@ -2929,6 +2995,7 @@ impl GameSession {
         self.pending_pickup_obj_id = None;
         self.pending_chase_attack = None;
         self.sit_requested = false;
+        self.mount_channel = None;
     }
 
     /// Selects a learned skill by ID if its learned level is valid (`0x0048abf0`).
@@ -3205,6 +3272,7 @@ impl GameSession {
         frame: &[u8],
     ) -> Result<bool, jx2_protocol::ProtocolError> {
         let prev_local_dw_id = self.local_player_dw_id();
+        let prev_riding = self.local_player_riding();
         let prev_local_dead = self.is_local_player_dead();
         let prev_local_stall_state = self.local_player_stall_state();
         let watched_seller_id = self.buyer_stall.watched_seller_dw_id();
@@ -3307,6 +3375,9 @@ impl GameSession {
                 self.sim.apply_decoded_server_packet(&packet)
             }
             ServerPacket::NpcDeathSync(p) => {
+                if self.local_player_dw_id() == Some(p.id) {
+                    self.mount_channel = None;
+                }
                 if self
                     .pending_chase_attack
                     .is_some_and(|chase| chase.target_dw_id == p.id)
@@ -3317,6 +3388,7 @@ impl GameSession {
             }
             ServerPacket::SyncWorld(p) => {
                 let new_map_id = u16::try_from(p.subworld_id).ok();
+                self.mount_channel = None;
                 self.pending_talk_npc_id = None;
                 self.pending_pickup_obj_id = None;
                 self.pending_chase_attack = None;
@@ -3770,6 +3842,11 @@ impl GameSession {
         if matches!(packet, ServerPacket::PlayerAttrSync(_)) {
             self.try_auto_select_default_skill();
         }
+        if let Some(after_riding) = self.local_player_riding() {
+            if prev_riding != Some(after_riding) {
+                self.mount_channel = None;
+            }
+        }
 
         let after_local_dw_id = self.local_player_dw_id();
         if matches!(packet, ServerPacket::PlayerNormalSync(_)) {
@@ -3899,6 +3976,7 @@ impl GameSession {
             }
         }
         if !prev_local_dead && self.is_local_player_dead() {
+            self.mount_channel = None;
             self.pending_pickup_obj_id = None;
             self.pending_chase_attack = None;
             self.cancel_automove();
@@ -4966,7 +5044,7 @@ impl GameSession {
 
         self.sync_reconciler_events();
         for _ in 0..step.ticks {
-            self.sim.step_ticks(1);
+            self.step_tick();
             if !self.check_pending_wayout_npc_arrival()
                 && !self.check_pending_talk_arrival()
                 && !self.check_pending_obj_pickup()
@@ -5009,6 +5087,7 @@ impl GameSession {
         run_mode: bool,
         target_mps: (i32, i32),
     ) {
+        self.mount_channel = None;
         let cmd = if run_mode {
             NpcCommand::Run {
                 target_mps_x: target_mps.0,
@@ -5793,6 +5872,7 @@ impl GameSession {
     pub fn request_cast(&mut self, skill_id: u16, target: CastTarget) -> CastDecision {
         let decision = self.check_cast(skill_id, target);
         if let CastDecision::Admitted(admitted) = decision {
+            self.mount_channel = None;
             self.pending_chase_attack = None;
             if self.auto_move.is_active() || self.has_active_cross_map_plan() {
                 self.cancel_automove();

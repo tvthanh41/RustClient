@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use jx2_app::game_loop::TICK_DURATION;
 use jx2_app::{CombatAction, CombatInputOutcome, GameSession};
-use jx2_combat::CastDecision;
+use jx2_combat::{CastDecision, CastTarget};
 use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_EQUIP};
 use jx2_protocol::npc::{
     NpcCommandKind, NpcNormalEquipRaw, PackedNpcPosition, S2cNpcCommandSync, S2cNpcDeathSync,
@@ -804,4 +804,222 @@ fn toggle_mount_requires_horse_slot_and_tracks_s2c_0x34_riding_state() {
             param_z: 0,
         })]
     );
+}
+
+#[test]
+fn toggle_mount_channel_timer_progresses_and_cancels_on_interrupts() {
+    let vfs = real_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new must succeed");
+    let mut session = GameSession::new(sim);
+    let rooms = default_profile_rooms();
+    let slots = vec![EquipmentSlot::new(0xa)];
+    session
+        .configure_items(&vfs, &rooms, &slots)
+        .expect("configure_items must succeed");
+    feed_s2c(&mut session, &sync_world_packet(100, ACTIVE_CENTER));
+    feed_s2c(
+        &mut session,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS),
+    );
+    let catalog = session.item_catalog().expect("item_catalog configured");
+    let horse = (1..=100u16)
+        .map(|particular| ItemKey {
+            genre: 0,
+            detail: 105,
+            particular,
+        })
+        .find(|&key| catalog.get(key).is_some())
+        .expect("horse item");
+    feed_s2c(
+        &mut session,
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            9001,
+            horse.genre,
+            horse.detail,
+            horse.particular,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_EQUIP, 0, 0xa),
+        ))),
+    );
+    let _ = session.drain_outbound_packets();
+
+    // 1. Field mount starts a 90-tick channel ("Thú cưỡi(0%)" -> completes at 90 ticks).
+    assert_eq!(session.gather_progress(), None);
+    assert_eq!(session.toggle_mount(), Some(true));
+    assert_eq!(
+        session.gather_progress(),
+        Some((0.0, "Thú cưỡi(0%)".to_string()))
+    );
+    session.step_ticks(45);
+    assert_eq!(
+        session.gather_progress(),
+        Some((0.5, "Thú cưỡi(50%)".to_string()))
+    );
+    // Re-invoking toggle_mount mid-channel for the same target riding state is ignored.
+    let _ = session.drain_outbound_packets();
+    assert_eq!(session.toggle_mount(), None);
+    assert!(session.drain_outbound_packets().is_empty());
+    assert_eq!(
+        session.gather_progress(),
+        Some((0.5, "Thú cưỡi(50%)".to_string()))
+    );
+    session.step_ticks(44);
+    let (pct, label) = session.gather_progress().expect("still active at tick 89");
+    assert!((pct - (89.0 / 90.0)).abs() < 1e-5);
+    assert_eq!(label, "Thú cưỡi(98%)");
+    session.step_ticks(1);
+    assert_eq!(session.gather_progress(), None);
+
+    // 2. City/peace flag (entity_flags & 0x8) uses a 1-tick channel.
+    let key = session.sim.world.local_player.expect("local player");
+    session.sim.world.get_mut(key).unwrap().entity_flags |= 0x8;
+    assert_eq!(session.toggle_mount(), Some(true));
+    assert_eq!(
+        session.gather_progress(),
+        Some((0.0, "Thú cưỡi(0%)".to_string()))
+    );
+    session.step_ticks(1);
+    assert_eq!(session.gather_progress(), None);
+    session.sim.world.get_mut(key).unwrap().entity_flags &= !0x8;
+
+    // 3. S2C 0x34 tag 0x1e flipping riding state clears active channel.
+    assert_eq!(session.toggle_mount(), Some(true));
+    assert!(session.gather_progress().is_some());
+    feed_s2c(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x1e, 0x0009)],
+        }),
+    );
+    assert_eq!(session.gather_progress(), None);
+
+    // 4. Dismount uses a 1-tick channel.
+    assert_eq!(session.toggle_mount(), Some(false));
+    assert!(session.gather_progress().is_some());
+    session.step_ticks(1);
+    assert_eq!(session.gather_progress(), None);
+
+    // 5. Movement clears active mount channel.
+    feed_s2c(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x1e, 0x0001)],
+        }),
+    );
+    assert_eq!(session.toggle_mount(), Some(true));
+    assert!(session.gather_progress().is_some());
+    let camera = jx2_render::IsometricCamera::new(800, 600);
+    let screen = camera.world_to_screen(jx2_render::WorldMpsCoord::new_2d(
+        ACTIVE_MPS.0 + 64,
+        ACTIVE_MPS.1,
+    ));
+    assert!(session.request_click_move(&camera, screen));
+    assert_eq!(session.gather_progress(), None);
+}
+
+#[test]
+fn toggle_mount_channel_cancelled_by_sit_attack_and_death() {
+    let vfs = real_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new must succeed");
+    let mut session = GameSession::new(sim);
+    let rooms = default_profile_rooms();
+    let slots = vec![EquipmentSlot::new(0xa)];
+    session
+        .configure_items(&vfs, &rooms, &slots)
+        .expect("configure_items must succeed");
+    feed_s2c(&mut session, &sync_world_packet(100, ACTIVE_CENTER));
+    feed_s2c(
+        &mut session,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS),
+    );
+    let catalog = session.item_catalog().expect("item_catalog configured");
+    let horse = (1..=100u16)
+        .map(|particular| ItemKey {
+            genre: 0,
+            detail: 105,
+            particular,
+        })
+        .find(|&key| catalog.get(key).is_some())
+        .expect("horse item");
+    feed_s2c(
+        &mut session,
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            9001,
+            horse.genre,
+            horse.detail,
+            horse.particular,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_EQUIP, 0, 0xa),
+        ))),
+    );
+    session
+        .sim
+        .world
+        .local_skills
+        .apply_learned_level(SKILL_ID, u16::from(SKILL_LEVEL));
+    let _ = session.drain_outbound_packets();
+
+    // 1. Sit interrupts active mount channel; stand keeps it cleared.
+    assert_eq!(session.toggle_mount(), Some(true));
+    assert!(session.gather_progress().is_some());
+    assert!(session.toggle_sit());
+    assert_eq!(session.gather_progress(), None);
+    assert!(!session.toggle_sit());
+    assert_eq!(session.gather_progress(), None);
+
+    // 2. Admitted attack (request_cast) interrupts active mount channel.
+    assert_eq!(session.toggle_mount(), Some(true));
+    assert!(session.gather_progress().is_some());
+    let decision = session.request_cast(
+        SKILL_ID,
+        CastTarget::GroundMps {
+            x: ACTIVE_MPS.0 + 32,
+            y: ACTIVE_MPS.1,
+        },
+    );
+    assert!(
+        matches!(decision, CastDecision::Admitted(_)),
+        "expected admitted cast, got {decision:?}"
+    );
+    assert_eq!(session.gather_progress(), None);
+
+    // Return to Stand after cast finishes.
+    session.step_ticks(30);
+    let key = session.sim.world.local_player.expect("local player");
+    assert_eq!(session.sim.world.get(key).unwrap().doing, NpcDoing::Stand);
+
+    // 3. Death via NpcDeathSync interrupts active mount channel.
+    assert_eq!(session.toggle_mount(), Some(true));
+    assert!(session.gather_progress().is_some());
+    feed_s2c(
+        &mut session,
+        &ServerPacket::NpcDeathSync(S2cNpcDeathSync {
+            id: LOCAL_PLAYER_ID,
+            param: 0,
+        }),
+    );
+    assert_eq!(session.sim.world.get(key).unwrap().doing, NpcDoing::Death);
+    assert_eq!(session.gather_progress(), None);
+
+    // 4. Death via NpcNormalSync (0x24 state_byte = 5 -> Death) interrupts active mount channel.
+    let mut local_normal = match enemy_npc_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS, 100) {
+        ServerPacket::NpcNormalSync(p) => p,
+        _ => unreachable!(),
+    };
+    local_normal.state_byte = 1; // INITIAL_DOING_TABLE[1] = 2 -> NpcDoing::Stand
+    feed_s2c(
+        &mut session,
+        &ServerPacket::NpcNormalSync(local_normal.clone()),
+    );
+    assert_eq!(session.sim.world.get(key).unwrap().doing, NpcDoing::Stand);
+    assert_eq!(session.toggle_mount(), Some(true));
+    assert!(session.gather_progress().is_some());
+    local_normal.state_byte = 5; // INITIAL_DOING_TABLE[5] = 8 -> NpcDoing::Death
+    feed_s2c(&mut session, &ServerPacket::NpcNormalSync(local_normal));
+    assert_eq!(session.sim.world.get(key).unwrap().doing, NpcDoing::Death);
+    assert_eq!(session.gather_progress(), None);
 }
