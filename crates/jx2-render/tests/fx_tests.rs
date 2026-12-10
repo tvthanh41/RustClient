@@ -195,3 +195,165 @@ fn test_error_resilience_and_edge_cases() {
     bad_blade[0..4].copy_from_slice(&0x12345678u32.to_le_bytes());
     assert!(BladeBinaryFile::parse(&bad_blade).is_err());
 }
+
+#[test]
+fn test_3e_emitter_types_1_to_6_spr_path_and_common_fields() {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(jx2_render::EFFECT_3E_MAGIC_3DE);
+    bytes.extend_from_slice(&0u32.to_le_bytes()); // version
+    bytes.extend_from_slice(&6u32.to_le_bytes()); // num_emitters
+    bytes.extend_from_slice(&1200u32.to_le_bytes()); // duration_ms
+    bytes.extend_from_slice(&18.0f32.to_le_bytes()); // frame_rate
+    bytes.extend_from_slice(&[0u8; 12]); // header padding to 32 bytes
+
+    for emitter_type in 1u8..=6u8 {
+        let def_size = if emitter_type == 6 { 440 } else { 144 };
+        let mut def = vec![0u8; def_size];
+        def[0] = emitter_type;
+        let name = format!("emit_{emitter_type}");
+        def[4..4 + name.len()].copy_from_slice(name.as_bytes());
+        let base_offset = [
+            f32::from(emitter_type) * 1.0,
+            f32::from(emitter_type) * 2.0,
+            f32::from(emitter_type) * 3.0,
+        ];
+        def[0x24..0x28].copy_from_slice(&base_offset[0].to_le_bytes());
+        def[0x28..0x2c].copy_from_slice(&base_offset[1].to_le_bytes());
+        def[0x2c..0x30].copy_from_slice(&base_offset[2].to_le_bytes());
+        let base_size = [
+            10.0 + f32::from(emitter_type),
+            20.0 + f32::from(emitter_type),
+        ];
+        def[0x30..0x34].copy_from_slice(&base_size[0].to_le_bytes());
+        def[0x34..0x38].copy_from_slice(&base_size[1].to_le_bytes());
+        let spr = format!("\\image\\effect\\sfx\\type{emitter_type}.spr");
+        def[0x44..0x44 + spr.len()].copy_from_slice(spr.as_bytes());
+        let flags = 0x100u32 + u32::from(emitter_type);
+        def[0x84..0x88].copy_from_slice(&flags.to_le_bytes());
+
+        if emitter_type == 6 {
+            let mesh = b"\\effect\\mesh\\sword.mesh";
+            def[0x90..0x90 + mesh.len()].copy_from_slice(mesh);
+            let ani = b"\\effect\\ani\\sword.ani";
+            def[0x130..0x130 + ani.len()].copy_from_slice(ani);
+        }
+        bytes.extend_from_slice(&def);
+    }
+
+    // 6 empty keyframe track headers (24 bytes each)
+    bytes.extend_from_slice(&[0u8; 6 * 24]);
+
+    let parsed = Effect3eFile::parse(&bytes).expect("parse 6-emitter .3e");
+    assert_eq!(parsed.emitters.len(), 6);
+    for (idx, emitter) in parsed.emitters.iter().enumerate() {
+        let t = (idx + 1) as u8;
+        assert_eq!(emitter.emitter_type, t);
+        assert_eq!(emitter.name, format!("emit_{t}"));
+        assert_eq!(
+            emitter.base_offset,
+            [f32::from(t), f32::from(t) * 2.0, f32::from(t) * 3.0]
+        );
+        assert_eq!(
+            emitter.base_size,
+            [10.0 + f32::from(t), 20.0 + f32::from(t)]
+        );
+        assert_eq!(
+            emitter.spr_path.as_deref(),
+            Some(format!("\\image\\effect\\sfx\\type{t}.spr").as_str())
+        );
+        assert_eq!(emitter.flags, 0x100 + u32::from(t));
+        if t == 6 {
+            assert_eq!(
+                emitter.mesh_path.as_deref(),
+                Some("\\effect\\mesh\\sword.mesh")
+            );
+            assert_eq!(
+                emitter.ani_path.as_deref(),
+                Some("\\effect\\ani\\sword.ani")
+            );
+        } else {
+            assert_eq!(emitter.mesh_path, None);
+            assert_eq!(emitter.ani_path, None);
+        }
+    }
+}
+
+#[test]
+fn test_real_client_non_type6_3e_emitters_extract_spr_path() {
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    let image_pak = client_path.join("data").join("image.pak");
+    if !image_pak.exists() {
+        eprintln!(
+            "Skipping real client test: {} not found",
+            image_pak.display()
+        );
+        return;
+    }
+    let pak = PakArchive::open(&image_pak).expect("Must open image.pak");
+
+    // Verify real `.3e` files containing non-type-6 emitters extract `+0x44` spr_path.
+    let mut non_type6_with_spr = 0usize;
+    for hash in [0xfd8cfd9a, 0x2c1fbc11, 0x40b358da, 0xd4a5cbfc] {
+        let data = pak.read_file_by_hash(hash).expect("Read real .3e");
+        let fx = Effect3eFile::parse(&data).expect("Parse real .3e");
+        for emitter in &fx.emitters {
+            if emitter.emitter_type != 6 && emitter.spr_path.is_some() {
+                non_type6_with_spr += 1;
+            }
+        }
+    }
+    assert!(
+        non_type6_with_spr > 0,
+        "expected at least one non-type-6 emitter with +0x44 spr_path in real PAK .3e files"
+    );
+}
+
+#[test]
+fn test_3e_unterminated_spr_path_bounded_at_0x84() {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(jx2_render::EFFECT_3E_MAGIC_3DE);
+    bytes.extend_from_slice(&0u32.to_le_bytes()); // version
+    bytes.extend_from_slice(&2u32.to_le_bytes()); // num_emitters
+    bytes.extend_from_slice(&500u32.to_le_bytes()); // duration_ms
+    bytes.extend_from_slice(&18.0f32.to_le_bytes()); // frame_rate
+    bytes.extend_from_slice(&[0u8; 12]); // header padding to 32 bytes
+
+    // Emitter 1 (non-type-6, 144 bytes): fill entire 64-byte spr_path slot [0x44..0x84] with non-NUL bytes
+    // and populate flags [0x84..0x88] with non-NUL ASCII bytes to verify parsing stops at 0x84.
+    let mut def1 = vec![0u8; 144];
+    def1[0] = 1;
+    def1[4..9].copy_from_slice(b"emit1");
+    def1[0x44..0x84].fill(b'a');
+    def1[0x84..0x88].copy_from_slice(b"FLG1");
+    bytes.extend_from_slice(&def1);
+
+    // Emitter 2 (type-6, 440 bytes): fill [0x44..0x84] with non-NUL bytes and populate flags/mesh/ani.
+    let mut def6 = vec![0u8; 440];
+    def6[0] = 6;
+    def6[4..9].copy_from_slice(b"emit6");
+    def6[0x44..0x84].fill(b'b');
+    def6[0x84..0x88].copy_from_slice(b"FLG6");
+    def6[0x90..0x9a].copy_from_slice(b"blade.mesh");
+    def6[0x130..0x139].copy_from_slice(b"blade.ani");
+    bytes.extend_from_slice(&def6);
+
+    // 2 * 6 empty keyframe track counts
+    bytes.extend_from_slice(&[0u8; 2 * 24]);
+
+    let parsed = Effect3eFile::parse(&bytes).expect("parse unterminated spr_path .3e");
+    assert_eq!(parsed.emitters.len(), 2);
+
+    assert_eq!(
+        parsed.emitters[0].spr_path.as_deref(),
+        Some("a".repeat(64).as_str())
+    );
+    assert_eq!(parsed.emitters[0].flags, u32::from_le_bytes(*b"FLG1"));
+
+    assert_eq!(
+        parsed.emitters[1].spr_path.as_deref(),
+        Some("b".repeat(64).as_str())
+    );
+    assert_eq!(parsed.emitters[1].flags, u32::from_le_bytes(*b"FLG6"));
+    assert_eq!(parsed.emitters[1].mesh_path.as_deref(), Some("blade.mesh"));
+    assert_eq!(parsed.emitters[1].ani_path.as_deref(), Some("blade.ani"));
+}

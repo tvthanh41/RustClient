@@ -1,7 +1,7 @@
 //! Live 2.5D/3D GPU world renderer bridging `ScreenHost::world_render_inputs` to `jx2-render`.
 //!
 //! Owns GPU-side terrain atlas/renderer, `EntityRenderPipeline`, `EntityTextureCache`,
-//! `Depth24Plus` depth buffer, and `BladeTrail` without duplicating `ActiveRegionGrid` or
+//! and `Depth24Plus` depth buffer without duplicating `ActiveRegionGrid` or
 //! `IsometricCamera` (see `docs/evidence/live-world-render-and-tick-seam.md`).
 
 use std::collections::{HashMap, HashSet};
@@ -10,10 +10,9 @@ use jx2_combat::MissilePhase;
 use jx2_render::{
     apply_opacity_mask_if_opaque, calculate_isometric_sort_key, clear_color_target,
     decode_gbk_text, decode_tga, hash_gbk_path, read_vfs_gbk, sync_region_textures_to_atlas,
-    BladeTrail, BladeTrailConfig, BlendMode, CameraUniform, Effect3eFile, EntityRenderPipeline,
-    EntityTextureCache, GraphicsContext, SceneItem, SceneLayer, SceneQueue, SkinnedSceneUniforms,
-    SprFile, SpriteQuad, TerrainBatchBuilder, TerrainRenderer, TerrainTextureAtlas,
-    TimeAmbientTable, WorldMpsCoord,
+    BlendMode, CameraUniform, Effect3eFile, EntityRenderPipeline, EntityTextureCache,
+    GraphicsContext, SceneItem, SceneLayer, SceneQueue, SkinnedSceneUniforms, SprFile, SpriteQuad,
+    TerrainBatchBuilder, TerrainRenderer, TerrainTextureAtlas, TimeAmbientTable, WorldMpsCoord,
 };
 use jx2_vfs::VirtualFileSystem;
 use jx2_world::MissileRenderDescriptor;
@@ -50,7 +49,7 @@ fn create_depth_target(
     (texture, view)
 }
 
-/// GPU-side world renderer executing Clear -> Terrain -> Skinned Entities & BladeTrail.
+/// GPU-side world renderer executing Clear -> Terrain -> Skinned Entities.
 pub struct WorldGpuRenderer {
     atlas: TerrainTextureAtlas,
     batch_builder: TerrainBatchBuilder,
@@ -60,7 +59,6 @@ pub struct WorldGpuRenderer {
     depth_texture: wgpu::Texture,
     depth_view: wgpu::TextureView,
     viewport: (u32, u32),
-    blade_trail: BladeTrail,
     uploaded_map_id: Option<u32>,
     uploaded_map_generation: u64,
     missing_textures: HashSet<u32>,
@@ -95,11 +93,6 @@ impl WorldGpuRenderer {
             EntityRenderPipeline::new(ctx.device(), ctx.texture_format, Some(DEPTH_FORMAT));
         let tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
         let (depth_texture, depth_view) = create_depth_target(ctx.device(), width, height);
-        let blade_trail = BladeTrail::new(BladeTrailConfig {
-            lifetime_ms: 300.0,
-            texture_path: String::new(),
-            color: [0.4, 0.85, 1.0, 0.9],
-        });
 
         Self {
             atlas,
@@ -110,7 +103,6 @@ impl WorldGpuRenderer {
             depth_texture,
             depth_view,
             viewport: (width, height),
-            blade_trail,
             uploaded_map_id: None,
             uploaded_map_generation: 0,
             missing_textures: HashSet::new(),
@@ -151,7 +143,6 @@ impl WorldGpuRenderer {
         self.uploaded_map_id = None;
         self.uploaded_map_generation = 0;
         self.missing_textures.clear();
-        self.blade_trail.clear();
     }
 
     pub fn render_world(
@@ -160,7 +151,7 @@ impl WorldGpuRenderer {
         target_view: &wgpu::TextureView,
         clear_color: wgpu::Color,
         inputs: &WorldRenderInputs<'_>,
-        now_ms: u32,
+        _now_ms: u32,
     ) {
         clear_color_target(ctx.device(), ctx.queue(), target_view, clear_color);
 
@@ -270,21 +261,6 @@ impl WorldGpuRenderer {
                 }
             }
 
-            let now_f32 = now_ms as f32;
-            if inputs.local_attacking {
-                if let Some((px, py)) = inputs.local_pos_mps {
-                    let angle = now_f32 * 0.014;
-                    let (sa, ca) = angle.sin_cos();
-                    self.blade_trail.push_sample(
-                        [px + ca * 55.0, py + sa * 55.0, 45.0],
-                        [px + ca * 15.0, py + sa * 15.0, 35.0],
-                        now_f32,
-                    );
-                }
-            }
-            self.blade_trail.update(now_f32);
-            let trail_verts = self.blade_trail.generate_ribbon_mesh(now_f32);
-
             let ambient_color = ambient.map_or([0.75, 0.75, 0.75, 1.0], |a| {
                 [
                     (a[0] * 0.65 + 0.25).min(1.0),
@@ -322,7 +298,7 @@ impl WorldGpuRenderer {
                 &scene_uniforms,
                 &self.tex_cache,
                 scene_to_render,
-                &trail_verts,
+                &[],
             );
         }
     }
@@ -389,12 +365,11 @@ impl WorldGpuRenderer {
         vfs: &VirtualFileSystem,
         sfx_raw: &[u8],
     ) -> Option<(u32, (f32, f32))> {
-        if sfx_raw.is_empty() {
-            return None;
-        }
+        let resolved_path = resolve_sfx_virtual_path(sfx_raw, false)?;
+        let path = resolved_path.as_slice();
 
-        if raw_ends_with_ascii_ci(sfx_raw, b".spr") {
-            let tex_hash = jx2_vfs::hash_bytes(sfx_raw);
+        if raw_ends_with_ascii_ci(path, b".spr") {
+            let tex_hash = jx2_vfs::hash_bytes(path);
             if tex_hash == 0 {
                 return None;
             }
@@ -409,7 +384,7 @@ impl WorldGpuRenderer {
             if self.missing_textures.contains(&tex_hash) {
                 return None;
             }
-            let uploaded = read_raw_vfs_bytes(vfs, sfx_raw, tex_hash)
+            let uploaded = read_raw_vfs_bytes(vfs, path, tex_hash)
                 .and_then(|bytes| self.upload_spr_frame0(ctx, tex_hash, &bytes));
             if let Some(dims) = uploaded {
                 return Some((tex_hash, dims));
@@ -418,8 +393,8 @@ impl WorldGpuRenderer {
             return None;
         }
 
-        if raw_ends_with_ascii_ci(sfx_raw, b".3e") {
-            let raw_hash = jx2_vfs::hash_bytes(sfx_raw);
+        if raw_ends_with_ascii_ci(path, b".3e") {
+            let raw_hash = jx2_vfs::hash_bytes(path);
             if let Some(&tex_hash) = self.missile_3e_spr_hashes.get(&raw_hash) {
                 if tex_hash != 0 && self.tex_cache.get_view(tex_hash).is_some() {
                     let dims = self
@@ -434,7 +409,7 @@ impl WorldGpuRenderer {
                 return None;
             }
 
-            let spr_path = read_raw_vfs_bytes(vfs, sfx_raw, raw_hash)
+            let spr_path = read_raw_vfs_bytes(vfs, path, raw_hash)
                 .and_then(|bytes| Effect3eFile::parse(&bytes).ok())
                 .and_then(|effect| {
                     effect
@@ -479,7 +454,7 @@ impl WorldGpuRenderer {
         }
 
         self.note_missing_texture(
-            jx2_vfs::hash_bytes(sfx_raw),
+            jx2_vfs::hash_bytes(path),
             "unsupported missile sfx extension",
         );
         None
@@ -508,6 +483,53 @@ impl WorldGpuRenderer {
         self.missile_tex_dims.insert(tex_hash, dims);
         Some(dims)
     }
+}
+
+/// Resolves a raw `missle_res.txt` / `skill_res.txt` SFX path (`z_unpacked.exe 0x0045d021..0x0045d3b5`).
+///
+/// Trims ASCII whitespace, splits on `,` (selecting token `1` if `crit_variant` and non-empty,
+/// else token `0`), and prepends `\image\effect\sfx\` unless already rooted with `\` or `/`.
+#[must_use]
+pub fn resolve_sfx_virtual_path(raw: &[u8], crit_variant: bool) -> Option<Vec<u8>> {
+    const SFX_PREFIX: &[u8] = b"\\image\\effect\\sfx\\";
+    let trimmed = trim_ascii_ws(raw);
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let mut tokens = trimmed.split(|&b| b == b',');
+    let tok0 = trim_ascii_ws(tokens.next().unwrap_or(&[]));
+    let tok1 = tokens.next().map(trim_ascii_ws).unwrap_or(&[]);
+    let selected = if crit_variant && !tok1.is_empty() {
+        tok1
+    } else {
+        tok0
+    };
+    if selected.is_empty() {
+        return None;
+    }
+
+    if selected.starts_with(b"\\") || selected.starts_with(b"/") {
+        Some(selected.to_vec())
+    } else {
+        let mut out = Vec::with_capacity(SFX_PREFIX.len() + selected.len());
+        out.extend_from_slice(SFX_PREFIX);
+        out.extend_from_slice(selected);
+        Some(out)
+    }
+}
+
+#[inline]
+fn trim_ascii_ws(bytes: &[u8]) -> &[u8] {
+    let start = bytes
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(bytes.len());
+    let end = bytes
+        .iter()
+        .rposition(|b| !b.is_ascii_whitespace())
+        .map_or(start, |idx| idx + 1);
+    &bytes[start..end]
 }
 
 #[inline]

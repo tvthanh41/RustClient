@@ -39,12 +39,12 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-world/src/world.rs` and multi-emitter `.3e` animation playback (owned by `TASK-22-54C`).
 
 ## Done when
-- [ ] `Effect3eFile::parse` extracts `spr_path` at `+0x44` across all emitter types `1..=6` and type-6 `.Mesh`/`.Ani`.
-- [ ] Relative and comma-delimited `missle_res.txt` `.3e` entries resolve under `\image\effect\sfx\` to real `.SPR` textures instead of fallback colored squares.
-- [ ] Synthetic cyan `BladeTrail` placeholder is removed from `WorldGpuRenderer::render_world`.
-- [ ] Scoped tests pass: `cargo test -p jx2-render --lib --test fx_tests` and `cargo test -p jx2-screens --lib --test skill_vfx_gpu_tests --test world_gpu_composite_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-render -p jx2-screens --lib --test fx_tests --test skill_vfx_gpu_tests --test world_gpu_composite_tests -- -D warnings` and `cargo fmt -p jx2-render -p jx2-screens -- --check`.
-- [ ] Sweep: `rg "blade_trail\.push_sample" crates/` returns 0 synthetic spinning-circle calls.
+- [x] `Effect3eFile::parse` extracts `spr_path` at `+0x44` across all emitter types `1..=6` and type-6 `.Mesh`/`.Ani`.
+- [x] Relative and comma-delimited `missle_res.txt` `.3e` entries resolve under `\image\effect\sfx\` to real `.SPR` textures instead of fallback colored squares.
+- [x] Synthetic cyan `BladeTrail` placeholder is removed from `WorldGpuRenderer::render_world`.
+- [x] Scoped tests pass: `cargo test -p jx2-render --lib --test fx_tests` and `cargo test -p jx2-screens --lib --test skill_vfx_gpu_tests --test world_gpu_composite_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-render -p jx2-screens --lib --test fx_tests --test skill_vfx_gpu_tests --test world_gpu_composite_tests -- -D warnings` and `cargo fmt -p jx2-render -p jx2-screens -- --check`.
+- [x] Sweep: `rg "blade_trail\.push_sample" crates/` returns 0 synthetic spinning-circle calls.
 
 ## Log (one line per work session, maximum 5)
-- (pending execution)
+- 2026-12-10: Completed `Effect3eFile` `+0x44`/common/type-6 fields, `resolve_sfx_virtual_path` & `WorldGpuRenderer` `BladeTrail` removal, and `fx_tests` + `skill_vfx_gpu_tests`; `jx2-render` 69+6 ok, `jx2-screens` 39+4+8 ok, clippy/fmt clean.

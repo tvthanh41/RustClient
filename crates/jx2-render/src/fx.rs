@@ -57,14 +57,34 @@ pub struct EffectKeyTracks {
 /// Definition of an individual emitter within a `.3e` effect file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EffectEmitterDef {
-    /// Emitter type (e.g. 6 = Billboard/Sprite emitter; 1, 4, 5 = Mesh/Primitive emitters).
+    /// Emitter type (`1..=5` = primitive/billboard emitters; `6` = 3D mesh/sprite emitter).
     pub emitter_type: u8,
     /// Emitter name decoded from GBK string at `+0x04`.
     pub name: String,
-    /// Optional virtual path to 2D Sprite `.spr` (present if `emitter_type == 6` at `+0x44`).
+    /// Base position offset `[x, y, z]` at `+0x24`.
+    pub base_offset: [f32; 3],
+    /// Base `[width, height]` scale factors at `+0x30`.
+    pub base_size: [f32; 2],
+    /// Optional virtual path to 2D Sprite `.spr` at `+0x44` (present for all types `1..=6`).
     pub spr_path: Option<String>,
+    /// Emitter flags / blend mode at `+0x84`.
+    pub flags: u32,
+    /// Optional 3D `.Mesh` virtual path at `+0x90` (present when `emitter_type == 6`).
+    pub mesh_path: Option<String>,
+    /// Optional `.Ani` virtual path at `+0x130` (present when `emitter_type == 6`).
+    pub ani_path: Option<String>,
     /// Animated keyframe tracks for this emitter.
     pub tracks: EffectKeyTracks,
+}
+
+fn read_nul_gbk_string(slice: &[u8]) -> Option<String> {
+    let len = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
+    let decoded = decode_gbk_text(&slice[..len]);
+    if decoded.is_empty() {
+        None
+    } else {
+        Some(decoded)
+    }
 }
 
 /// Parsed `.3e` Visual Effect asset (`effect_media_t`).
@@ -127,41 +147,7 @@ impl Effect3eFile {
             }
 
             let emitter_type = bytes[offset];
-            let name_end_limit = (offset + 64).min(bytes.len());
-            let name_raw = if offset + 4 < name_end_limit {
-                &bytes[offset + 4..name_end_limit]
-            } else {
-                &[]
-            };
-            let name_len = name_raw
-                .iter()
-                .position(|&b| b == 0)
-                .unwrap_or(name_raw.len());
-            let name = decode_gbk_text(&name_raw[..name_len]);
-
-            let (spr_path, def_size) = if emitter_type == 6 {
-                let spr_offset = offset + 0x44;
-                let spr_end_limit = (offset + 440).min(bytes.len());
-                let spr = if spr_offset < spr_end_limit {
-                    let spr_raw = &bytes[spr_offset..spr_end_limit];
-                    let spr_len = spr_raw
-                        .iter()
-                        .position(|&b| b == 0)
-                        .unwrap_or(spr_raw.len());
-                    let path = decode_gbk_text(&spr_raw[..spr_len]);
-                    if !path.is_empty() {
-                        Some(path)
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-                (spr, 440)
-            } else {
-                (None, 144)
-            };
-
+            let def_size = if emitter_type == 6 { 440 } else { 144 };
             if offset + def_size > bytes.len() {
                 return Err(RenderError::CorruptedEffect(format!(
                     "Emitter definition {} exceeds buffer bounds (offset {} + sz {} > {})",
@@ -172,13 +158,45 @@ impl Effect3eFile {
                 )));
             }
 
-            emitter_headers.push((emitter_type, name, spr_path));
+            let def = &bytes[offset..offset + def_size];
+            let read_f32 =
+                |rel: usize| -> f32 { f32::from_le_bytes(def[rel..rel + 4].try_into().unwrap()) };
+
+            let name = read_nul_gbk_string(&def[0x04..0x24]).unwrap_or_default();
+            let base_offset = [read_f32(0x24), read_f32(0x28), read_f32(0x2c)];
+            let base_size = [read_f32(0x30), read_f32(0x34)];
+            // `represent3.dll 0x10012aef..0x10012aff` loads `+0x44` `.SPR` for all emitter types 1..=6.
+            let spr_path = read_nul_gbk_string(&def[0x44..0x84]);
+            let flags = u32::from_le_bytes(def[0x84..0x88].try_into().unwrap());
+            let (mesh_path, ani_path) = if emitter_type == 6 {
+                (
+                    read_nul_gbk_string(&def[0x90..0x130]),
+                    read_nul_gbk_string(&def[0x130..0x1b8]),
+                )
+            } else {
+                (None, None)
+            };
+
+            emitter_headers.push((
+                emitter_type,
+                name,
+                base_offset,
+                base_size,
+                spr_path,
+                flags,
+                mesh_path,
+                ani_path,
+            ));
             offset += def_size;
         }
 
         // 2. Read Keyframe Tracks for Each Emitter
         let mut emitters = Vec::with_capacity(num_emitters);
-        for (i, (emitter_type, name, spr_path)) in emitter_headers.into_iter().enumerate() {
+        for (
+            i,
+            (emitter_type, name, base_offset, base_size, spr_path, flags, mesh_path, ani_path),
+        ) in emitter_headers.into_iter().enumerate()
+        {
             if offset + 24 > bytes.len() {
                 return Err(RenderError::CorruptedEffect(format!(
                     "Unexpected EOF while reading track header for emitter {} at offset {}",
@@ -378,7 +396,12 @@ impl Effect3eFile {
             emitters.push(EffectEmitterDef {
                 emitter_type,
                 name,
+                base_offset,
+                base_size,
                 spr_path,
+                flags,
+                mesh_path,
+                ani_path,
                 tracks,
             });
         }
