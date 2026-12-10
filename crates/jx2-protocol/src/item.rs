@@ -1567,6 +1567,7 @@ impl S2cOpenUiSync {
     pub const OPCODE: u8 = S2cOpcode::PlayerAttrSyncShort as u8;
     pub const SUB_TYPE: u8 = 0x07;
     pub const PACKET_SIZE: usize = 6;
+    pub const UI_ID_SKILL: u16 = 0x0001;
     pub const UI_ID_STALL: u16 = 0x000e;
 
     #[inline]

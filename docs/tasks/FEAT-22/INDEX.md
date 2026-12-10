@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 107 | 95 | 0 | 12 |
+| 107 | 96 | 0 | 11 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -102,7 +102,7 @@
 | [TASK-22-44B](Task-22-44B.md) | `CRITICAL` | Enforce pre-cast `HorseLimit`, `WeaponLimit`, `CastInCity`, and cost gates and surface rejection notices | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-43B](Task-22-43B.md), [TASK-22-44A](Task-22-44A.md) |
 | [TASK-22-45A](Task-22-45A.md) | `HIGH` | Split `GameSession` `left_skill` / `right_skill`, add L/R skill filters, and wire `OpenTarget::{LeftSkill, RightSkill}` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-44B](Task-22-44B.md) |
 | [TASK-22-45B](Task-22-45B.md) | `HIGH` | Wire `KUiSkillBar` L/R slot clicks and implement `KUiSkillTree` (`0x49ed0636`) selector popup | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-45A](Task-22-45A.md) |
-| [TASK-22-46A](Task-22-46A.md) | `HIGH` | Gate F5 `+` learn buttons on `S2C 0x32/0x07` `learn_mode` and render skill levels at `[UseLevelLabelBtn]` | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-45B](Task-22-45B.md) |
+| [TASK-22-46A](Task-22-46A.md) | `HIGH` | Gate F5 `+` learn buttons on `S2C 0x32/0x07` `learn_mode` and render skill levels at `[UseLevelLabelBtn]` | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-45B](Task-22-45B.md) |
 | [TASK-22-46B](Task-22-46B.md) | `MEDIUM` | Parse `skill_res.txt` tooltip metadata and implement `format_skill_tooltip` (`0x004638d0` / `0x004642f0`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-44A](Task-22-44A.md) |
 | [TASK-22-46C](Task-22-46C.md) | `MEDIUM` | Wire skill hover tooltips into F5, `KUiSkillBar`, `KUiSkillTree`, and QuickBar | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-46A](Task-22-46A.md), [TASK-22-46B](Task-22-46B.md) |
 | [TASK-22-47](Task-22-47.md) | `HIGH` | Implement F5 level-picker popup (`0xbf2403f6`) and level/page-aware QuickBar drag, hotkey bind, and cast | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-46C](Task-22-46C.md) |

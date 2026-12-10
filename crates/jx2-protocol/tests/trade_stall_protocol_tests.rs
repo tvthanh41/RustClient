@@ -189,6 +189,20 @@ fn silver_and_open_ui_subcodes_and_exchange_money_roundtrip() {
     let mut reader = PacketReader::new(&open_bytes);
     assert_eq!(S2cOpenUiSync::decode(&mut reader).unwrap(), open_ui);
 
+    // S2C 0x32/0x07 OpenUiSync(UI_ID_SKILL = 0x0001, param = 0/1/2)
+    for param in [0u16, 1, 2] {
+        let skill_ui = S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_SKILL, param);
+        let skill_pkt = ServerPacket::OpenUiSync(skill_ui);
+        let skill_bytes = dispatcher.encode_s2c(&skill_pkt).unwrap();
+        assert_eq!(
+            &skill_bytes[..],
+            &[0x32, 0x07, 0x01, 0x00, param as u8, (param >> 8) as u8]
+        );
+        assert_eq!(dispatcher.decode_s2c(&skill_bytes).unwrap(), skill_pkt);
+        let mut reader = PacketReader::new(&skill_bytes);
+        assert_eq!(S2cOpenUiSync::decode(&mut reader).unwrap(), skill_ui);
+    }
+
     // C2S 0x3b ExchangeMoney & S2C 0x4a ExchangeMoneySync
     let c2s_ex = ClientPacket::ExchangeMoney(C2sExchangeMoney::new(2, 3, 250_000));
     let c2s_ex_bytes = dispatcher.encode_c2s(&c2s_ex).unwrap();

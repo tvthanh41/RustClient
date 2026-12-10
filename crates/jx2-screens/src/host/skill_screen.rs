@@ -304,7 +304,7 @@ fn strip_missing_sprites(screen: &mut OpenScreen, mut sprite_exists: impl FnMut(
 /// Binds native widget classes, scripts, and missing-`.spr` guards on the legacy F5 skill screen.
 pub(crate) fn bind_legacy_f5_widgets(
     screen: &mut OpenScreen,
-    sprite_exists: impl FnMut(u32) -> bool,
+    mut sprite_exists: impl FnMut(u32) -> bool,
 ) {
     if screen.hash != LEGACY_F5_FRAME_HASH {
         return;
@@ -334,6 +334,7 @@ pub(crate) fn bind_legacy_f5_widgets(
             }
         }
     }
+    set_widget_class_and_script(screen, "BGBtn_10", WndClass::WndButton, None);
     set_widget_class_and_script(screen, "BGBtn_11", WndClass::WndButton, None);
 
     let skill_box_ids: Vec<WidgetId> = screen
@@ -358,6 +359,29 @@ pub(crate) fn bind_legacy_f5_widgets(
         "Book",
     ] {
         hide_widget_by_name(screen, template);
+    }
+
+    if let Some(id) = screen.tree.find("LearnSkillBtn") {
+        let strip_learn = screen
+            .tree
+            .widget(id)
+            .and_then(|w| w.props.get_bytes("LearnSkill_Image"))
+            .filter(|p| !p.is_empty())
+            .is_some_and(|p| !sprite_exists(jx2_vfs::hash_bytes(p)));
+        let strip_level_up = screen
+            .tree
+            .widget(id)
+            .and_then(|w| w.props.get_bytes("LevelUpSkill_Image"))
+            .filter(|p| !p.is_empty())
+            .is_some_and(|p| !sprite_exists(jx2_vfs::hash_bytes(p)));
+        if let Some(w) = screen.tree.widget_mut(id) {
+            if strip_learn {
+                w.props.insert("LearnSkill_Image", RawValue::text(""));
+            }
+            if strip_level_up {
+                w.props.insert("LevelUpSkill_Image", RawValue::text(""));
+            }
+        }
     }
 
     strip_missing_sprites(screen, sprite_exists);
@@ -583,6 +607,7 @@ pub(crate) struct SkillUiState {
     pub quickbar_page: u8,
     pub active_f5_route: Option<u8>,
     pub selector: SkillBarSelectorState,
+    pub learn_mode: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -639,6 +664,7 @@ pub(crate) fn visible_rows(
     viewport: (i32, i32),
     session: &GameSession,
     scroll_offset: usize,
+    learn_mode: bool,
 ) -> Vec<SkillRow> {
     let skills = listed_skills(session);
     let max_scroll = skills.len().saturating_sub(MAX_VISIBLE_ROWS);
@@ -676,7 +702,7 @@ pub(crate) fn visible_rows(
                 .skills
                 .learning_details(skill_id)
                 .is_some();
-            let learn_rect = is_skill_in_active_route(session, skill_id)
+            let learn_rect = (learn_mode && is_skill_in_active_route(session, skill_id))
                 .then(|| RectI::new(rect.x + rect.width - 72, rect.y, 24, rect.height));
             let info_rect =
                 has_details.then(|| RectI::new(rect.x + rect.width - 44, rect.y, 44, rect.height));
@@ -777,10 +803,53 @@ pub(crate) fn local_player_dw_id(session: &GameSession) -> Option<u32> {
     session.sim.world.get(key).map(|entity| entity.dw_id)
 }
 
-fn legacy_f5_skill_boxes(
-    screen: &OpenScreen,
-    viewport_rect: RectI,
-) -> Vec<(WidgetId, u16, RectI, RectI)> {
+struct LegacyF5SkillBox {
+    widget: WidgetId,
+    skill_id: u16,
+    rect: RectI,
+    clip: RectI,
+    scissor: RectI,
+}
+
+struct LegacyF5LearnBox {
+    widget: WidgetId,
+    skill_id: u16,
+    rect: RectI,
+    scissor: RectI,
+    level: u16,
+    sprite: Option<SpriteKey>,
+}
+
+struct LegacyLeadLine {
+    lead_type: i32,
+    to_skill: usize,
+    active: bool,
+}
+
+fn legacy_f5_use_level_label_spec(screen: &OpenScreen) -> (i32, i32, u16, [u8; 3]) {
+    let Some(w) = screen
+        .tree
+        .find("UseLevelLabelBtn")
+        .and_then(|id| screen.tree.widget(id))
+    else {
+        return (37, 15, 12, [255, 255, 0]);
+    };
+    let width = if w.local.width > 0 { w.local.width } else { 37 };
+    let height = if w.local.height > 0 {
+        w.local.height
+    } else {
+        15
+    };
+    let font = w
+        .props
+        .get_i32("FontSize")
+        .or_else(|| w.props.get_i32("Font"))
+        .unwrap_or(12)
+        .clamp(1, 64) as u16;
+    (width, height, font, [255, 255, 0])
+}
+
+fn legacy_f5_skill_boxes(screen: &OpenScreen, viewport_rect: RectI) -> Vec<LegacyF5SkillBox> {
     screen
         .tree
         .arena()
@@ -795,37 +864,177 @@ fn legacy_f5_skill_boxes(
                 .and_then(|v| u16::try_from(v).ok())
                 .filter(|&id| id > 0)?;
             let scissor = w.absolute.intersect(&w.clip).intersect(&viewport_rect);
-            (!scissor.is_empty()).then_some((w.id, skill_id, w.absolute, scissor))
+            (!scissor.is_empty()).then_some(LegacyF5SkillBox {
+                widget: w.id,
+                skill_id,
+                rect: w.absolute,
+                clip: w.clip,
+                scissor,
+            })
         })
         .collect()
 }
 
+// See docs/evidence/f5-skill-tree-tooltip-and-level-picker.md §2 (0x006d64b0..0x006d67ab).
 fn legacy_f5_learn_boxes(
     screen: &OpenScreen,
     viewport_rect: RectI,
     session: &GameSession,
-) -> Vec<(WidgetId, u16, RectI, RectI, u16)> {
-    let tmpl = screen
+    learn_mode: bool,
+) -> Vec<LegacyF5LearnBox> {
+    if !learn_mode {
+        return Vec::new();
+    }
+    let learn_btn = screen
         .tree
         .find("LearnSkillBtn")
+        .and_then(|id| screen.tree.widget(id));
+    let tmpl = learn_btn.map(|w| w.local);
+    let learn_sprite = learn_btn
+        .and_then(|w| w.props.get_bytes("LearnSkill_Image"))
+        .filter(|p| !p.is_empty())
+        .map(|p| SpriteKey::from_path_bytes(p, 0));
+    let level_up_sprite = learn_btn
+        .and_then(|w| w.props.get_bytes("LevelUpSkill_Image"))
+        .filter(|p| !p.is_empty())
+        .map(|p| SpriteKey::from_path_bytes(p, 0));
+
+    let declared_skill_num = screen
+        .tree
+        .find("Main")
         .and_then(|id| screen.tree.widget(id))
-        .map(|w| w.local);
-    screen
+        .and_then(|w| w.props.get_i32("SkillNum"))
+        .and_then(|n| usize::try_from(n).ok());
+
+    let mut indexed_boxes = Vec::new();
+    let mut max_idx = 0usize;
+    for w in screen.tree.arena().iter() {
+        let Some(idx) = w
+            .name
+            .strip_prefix("SkillBox_")
+            .and_then(|s| s.parse::<usize>().ok())
+        else {
+            continue;
+        };
+        if declared_skill_num.is_some_and(|n| idx >= n) {
+            continue;
+        }
+        max_idx = max_idx.max(idx + 1);
+        let skill_id = w
+            .props
+            .get_i32("SkillId")
+            .and_then(|v| u16::try_from(v).ok())
+            .filter(|&id| id > 0);
+        indexed_boxes.push((idx, w, skill_id));
+    }
+    let skill_num = declared_skill_num.unwrap_or(max_idx);
+    let mut levels_by_idx = vec![0u16; skill_num];
+    for &(idx, _, skill_id) in &indexed_boxes {
+        if let (Some(sid), Some(slot)) = (skill_id, levels_by_idx.get_mut(idx)) {
+            *slot = session.sim.world.local_skills.base_level(sid).unwrap_or(0);
+        }
+    }
+
+    let mut lead_lines: Vec<LegacyLeadLine> = screen
         .tree
         .arena()
         .iter()
-        .filter_map(|w| {
-            if !w.name.starts_with("SkillBox_") || w.flags.contains(WidgetFlags::HIDDEN) {
+        .filter(|w| w.name.starts_with("LeadLine_"))
+        .map(|w| {
+            let raw_type = w.props.get_i32("LeadType").unwrap_or(1);
+            let lead_type = if (0..=2).contains(&raw_type) {
+                raw_type
+            } else {
+                1
+            };
+            let from_skill = w
+                .props
+                .get_i32("FromSkill")
+                .and_then(|v| usize::try_from(v).ok())
+                .filter(|&i| i < skill_num)
+                .unwrap_or(0);
+            let to_skill = w
+                .props
+                .get_i32("ToSkill")
+                .and_then(|v| usize::try_from(v).ok())
+                .filter(|&i| i < skill_num)
+                .unwrap_or(0);
+            let level_require = w.props.get_i32("LevelRequire").unwrap_or(1);
+            let from_level = levels_by_idx.get(from_skill).copied().unwrap_or(0);
+            let active = lead_type == 2 || i32::from(from_level) >= level_require;
+            LegacyLeadLine {
+                lead_type,
+                to_skill,
+                active,
+            }
+        })
+        .collect();
+    for i in 0..lead_lines.len() {
+        if lead_lines[i].lead_type == 2 {
+            let target = lead_lines[i].to_skill;
+            if lead_lines
+                .iter()
+                .any(|other| other.lead_type == 1 && other.to_skill == target && !other.active)
+            {
+                lead_lines[i].active = false;
+            }
+        }
+    }
+
+    let player_level = i32::from(
+        session
+            .sim
+            .world
+            .local_equip_context()
+            .map(|ctx| ctx.level)
+            .unwrap_or(0),
+    );
+
+    indexed_boxes
+        .into_iter()
+        .filter_map(|(idx, w, skill_id)| {
+            if w.flags.contains(WidgetFlags::HIDDEN) {
                 return None;
             }
-            let skill_id = w
-                .props
-                .get_i32("SkillId")
-                .and_then(|v| u16::try_from(v).ok())
-                .filter(|&id| id > 0)?;
+            let skill_id = skill_id?;
             if !is_skill_in_active_route(session, skill_id) {
                 return None;
             }
+            let level = session
+                .sim
+                .world
+                .local_skills
+                .base_level(skill_id)
+                .unwrap_or(0);
+            let unlocked = level > 0
+                || lead_lines
+                    .iter()
+                    .any(|l| l.to_skill == idx && l.lead_type != 1 && l.active);
+            if !unlocked {
+                return None;
+            }
+
+            let def = session.sim.world.skills.get(skill_id);
+            let max_level = def.map(|d| d.max_level).unwrap_or(i32::MAX);
+            let skill_type = def.map(|d| d.skill_type).unwrap_or(0);
+            let top_learnable_level = w.props.get_i32("TopLearnableLevel").unwrap_or(max_level);
+            let req_player_level = w.props.get_i32("PlayerLevel").unwrap_or(-1);
+            let level_interval = w.props.get_i32("LevelInterval").unwrap_or(0);
+            let level_eligible = if level == 0 {
+                player_level >= req_player_level
+            } else {
+                let required_level = if skill_type == 15 && level == 1 {
+                    req_player_level + 1
+                } else {
+                    req_player_level + i32::from(level) * level_interval
+                };
+                i32::from(level) < top_learnable_level
+                    && (player_level >= required_level || top_learnable_level > max_level)
+            };
+            if !level_eligible {
+                return None;
+            }
+
             let btn_rect = match tmpl {
                 Some(t) if t.width > 0 && t.height > 0 => {
                     RectI::new(w.absolute.x + t.x, w.absolute.y + t.y, t.width, t.height)
@@ -836,13 +1045,19 @@ fn legacy_f5_learn_boxes(
             if scissor.is_empty() {
                 return None;
             }
-            let level = session
-                .sim
-                .world
-                .local_skills
-                .base_level(skill_id)
-                .unwrap_or(0);
-            Some((w.id, skill_id, btn_rect, scissor, level))
+            let sprite = if level > 0 {
+                level_up_sprite
+            } else {
+                learn_sprite
+            };
+            Some(LegacyF5LearnBox {
+                widget: w.id,
+                skill_id,
+                rect: btn_rect,
+                scissor,
+                level,
+                sprite,
+            })
         })
         .collect()
 }
@@ -852,6 +1067,7 @@ fn hit_f5_row(
     session: &GameSession,
     cursor: PointI,
     scroll_offset: usize,
+    learn_mode: bool,
 ) -> Option<(ScreenId, SkillRow)> {
     let screen = shell
         .screens()
@@ -865,10 +1081,16 @@ fn hit_f5_row(
     if root.flags.contains(WidgetFlags::HIDDEN) {
         return None;
     }
-    visible_rows(root.absolute, shell.viewport(), session, scroll_offset)
-        .into_iter()
-        .find(|row| row.scissor.contains(cursor))
-        .map(|row| (screen.id, row))
+    visible_rows(
+        root.absolute,
+        shell.viewport(),
+        session,
+        scroll_offset,
+        learn_mode,
+    )
+    .into_iter()
+    .find(|row| row.scissor.contains(cursor))
+    .map(|row| (screen.id, row))
 }
 
 pub(crate) fn hit_f5_skill_row(
@@ -876,7 +1098,11 @@ pub(crate) fn hit_f5_skill_row(
     session: &GameSession,
     cursor: PointI,
     scroll_offset: usize,
+    learn_mode: bool,
 ) -> Option<(ScreenId, u16)> {
+    if learn_mode {
+        return None;
+    }
     let top_screen = shell
         .screens()
         .iter()
@@ -887,19 +1113,19 @@ pub(crate) fn hit_f5_skill_row(
         let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
         return legacy_f5_skill_boxes(top_screen, viewport_rect)
             .into_iter()
-            .find(|(_, skill_id, _, scissor)| {
-                scissor.contains(cursor)
+            .find(|sbox| {
+                sbox.scissor.contains(cursor)
                     && session
                         .sim
                         .world
                         .local_skills
-                        .base_level(*skill_id)
+                        .base_level(sbox.skill_id)
                         .is_some()
             })
-            .map(|(_, skill_id, _, _)| (top_screen.id, skill_id));
+            .map(|sbox| (top_screen.id, sbox.skill_id));
     }
 
-    let (id, row) = hit_f5_row(shell, session, cursor, scroll_offset)?;
+    let (id, row) = hit_f5_row(shell, session, cursor, scroll_offset, learn_mode)?;
     session
         .sim
         .world
@@ -914,7 +1140,11 @@ pub(crate) fn hit_f5_learn(
     session: &GameSession,
     cursor: PointI,
     scroll_offset: usize,
+    learn_mode: bool,
 ) -> Option<(ScreenId, u16)> {
+    if !learn_mode {
+        return None;
+    }
     let top_screen = shell
         .screens()
         .iter()
@@ -926,10 +1156,10 @@ pub(crate) fn hit_f5_learn(
     if top_screen.hash == LEGACY_F5_FRAME_HASH {
         let viewport = shell.viewport();
         let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
-        return legacy_f5_learn_boxes(top_screen, viewport_rect, session)
+        return legacy_f5_learn_boxes(top_screen, viewport_rect, session, learn_mode)
             .into_iter()
-            .find(|(_, _, _, scissor, _)| scissor.contains(cursor))
-            .map(|(_, skill_id, _, _, _)| (top_screen.id, skill_id));
+            .find(|lbox| lbox.scissor.contains(cursor))
+            .map(|lbox| (top_screen.id, lbox.skill_id));
     }
     if top_screen.hash != F5_SKILLS_HASH {
         return None;
@@ -938,13 +1168,19 @@ pub(crate) fn hit_f5_learn(
     if root.flags.contains(WidgetFlags::HIDDEN) {
         return None;
     }
-    visible_rows(root.absolute, shell.viewport(), session, scroll_offset)
-        .into_iter()
-        .find(|row| {
-            row.learn_rect
-                .is_some_and(|r| r.intersect(&row.scissor).contains(cursor))
-        })
-        .map(|row| (top_screen.id, row.skill_id))
+    visible_rows(
+        root.absolute,
+        shell.viewport(),
+        session,
+        scroll_offset,
+        learn_mode,
+    )
+    .into_iter()
+    .find(|row| {
+        row.learn_rect
+            .is_some_and(|r| r.intersect(&row.scissor).contains(cursor))
+    })
+    .map(|row| (top_screen.id, row.skill_id))
 }
 
 pub(crate) fn hit_f5_info(
@@ -963,25 +1199,25 @@ pub(crate) fn hit_f5_info(
         let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
         return legacy_f5_skill_boxes(top_screen, viewport_rect)
             .into_iter()
-            .find(|(_, skill_id, _, scissor)| {
-                scissor.contains(cursor)
+            .find(|sbox| {
+                sbox.scissor.contains(cursor)
                     && session
                         .sim
                         .world
                         .local_skills
-                        .base_level(*skill_id)
+                        .base_level(sbox.skill_id)
                         .is_none()
                     && session
                         .sim
                         .world
                         .skills
-                        .learning_details(*skill_id)
+                        .learning_details(sbox.skill_id)
                         .is_some()
             })
-            .map(|(_, skill_id, _, _)| (top_screen.id, skill_id));
+            .map(|sbox| (top_screen.id, sbox.skill_id));
     }
 
-    let (screen_id, row) = hit_f5_row(shell, session, cursor, scroll_offset)?;
+    let (screen_id, row) = hit_f5_row(shell, session, cursor, scroll_offset, false)?;
     row.info_rect
         .is_some_and(|r| r.intersect(&row.scissor).contains(cursor))
         .then_some((screen_id, row.skill_id))
@@ -993,6 +1229,7 @@ pub(crate) fn draw_f5_overlay(
     viewport: (i32, i32),
     session: &GameSession,
     scroll_offset: usize,
+    learn_mode: bool,
 ) {
     let Some(root) = screen.tree.widget(screen.root) else {
         return;
@@ -1003,24 +1240,25 @@ pub(crate) fn draw_f5_overlay(
 
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
     if screen.hash == LEGACY_F5_FRAME_HASH {
-        for (wid, skill_id, rect, scissor) in legacy_f5_skill_boxes(screen, viewport_rect) {
-            let learned_level = session.sim.world.local_skills.base_level(skill_id);
+        let (label_w, label_h, label_font, label_color) = legacy_f5_use_level_label_spec(screen);
+        for sbox in legacy_f5_skill_boxes(screen, viewport_rect) {
+            let learned_level = session.sim.world.local_skills.base_level(sbox.skill_id);
             let icon_key = session
                 .sim
                 .world
                 .skills
-                .icon_path_bytes(skill_id)
+                .icon_path_bytes(sbox.skill_id)
                 .filter(|path| !path.is_empty())
                 .map(|path| SpriteKey::from_path_bytes(path, 0))
                 .unwrap_or(SpriteKey::SOLID);
             if icon_key == SpriteKey::SOLID {
                 append_solid_box(
                     part,
-                    wid,
-                    rect,
+                    sbox.widget,
+                    sbox.rect,
                     [36, 42, 56, 200],
                     [92, 102, 120, 255],
-                    scissor,
+                    sbox.scissor,
                 );
             } else {
                 let tint = if learned_level.is_some() {
@@ -1029,55 +1267,76 @@ pub(crate) fn draw_f5_overlay(
                     [110, 110, 120, 210]
                 };
                 part.items.push(DrawItem::Quad(UiQuad {
-                    widget: wid,
+                    widget: sbox.widget,
                     key: icon_key,
-                    dst: rect,
+                    dst: sbox.rect,
                     tint,
-                    scissor,
+                    scissor: sbox.scissor,
                     stretch: true,
                     src: None,
                 }));
                 part.stats.quads += 1;
             }
-            if let Some(level) = learned_level {
+            if let Some(level) = learned_level.filter(|&lvl| lvl > 0) {
+                let label_rect = RectI::new(
+                    sbox.rect.x - label_w / 2 + 6,
+                    sbox.rect.y + sbox.rect.height - label_h - 4,
+                    label_w,
+                    label_h,
+                );
+                let label_scissor = label_rect.intersect(&sbox.clip).intersect(&viewport_rect);
+                if !label_scissor.is_empty() {
+                    part.items.push(DrawItem::Text(UiTextCmd {
+                        widget: sbox.widget,
+                        text: Arc::from(level.to_string()),
+                        font: label_font,
+                        color: label_color,
+                        border: Some([0, 0, 0]),
+                        rect: label_rect,
+                        h_align: 1,
+                        v_align: 1,
+                        multiline: false,
+                        row_space: 0,
+                        scissor: label_scissor,
+                    }));
+                    part.stats.texts += 1;
+                }
+            }
+        }
+        for lbox in legacy_f5_learn_boxes(screen, viewport_rect, session, learn_mode) {
+            if let Some(key) = lbox.sprite {
+                part.items.push(DrawItem::Quad(UiQuad {
+                    widget: lbox.widget,
+                    key,
+                    dst: lbox.rect,
+                    tint: [255, 255, 255, 255],
+                    scissor: lbox.scissor,
+                    stretch: true,
+                    src: None,
+                }));
+                part.stats.quads += 1;
+            } else {
+                let (fill, border) = if lbox.level > 0 {
+                    ([48, 86, 62, 235], [120, 196, 145, 255])
+                } else {
+                    ([44, 54, 74, 235], [120, 140, 175, 255])
+                };
+                append_solid_box(part, lbox.widget, lbox.rect, fill, border, lbox.scissor);
                 part.items.push(DrawItem::Text(UiTextCmd {
-                    widget: wid,
-                    text: Arc::from(level.to_string()),
+                    widget: lbox.widget,
+                    text: Arc::from("+"),
                     font: 11,
-                    color: [255, 232, 128],
+                    color: [240, 244, 250],
                     border: Some([0, 0, 0]),
-                    rect,
-                    h_align: 2,
-                    v_align: 2,
+                    rect: lbox.rect,
+                    h_align: 1,
+                    v_align: 1,
                     multiline: false,
                     row_space: 0,
-                    scissor,
+                    scissor: lbox.scissor,
                 }));
                 part.stats.texts += 1;
             }
-        }
-        for (wid, _, rect, scissor, level) in legacy_f5_learn_boxes(screen, viewport_rect, session)
-        {
-            let (fill, border) = if level > 0 {
-                ([48, 86, 62, 235], [120, 196, 145, 255])
-            } else {
-                ([44, 54, 74, 235], [120, 140, 175, 255])
-            };
-            append_solid_box(part, wid, rect, fill, border, scissor);
-            part.items.push(DrawItem::Text(UiTextCmd {
-                widget: wid,
-                text: Arc::from("+"),
-                font: 11,
-                color: [240, 244, 250],
-                border: Some([0, 0, 0]),
-                rect,
-                h_align: 1,
-                v_align: 1,
-                multiline: false,
-                row_space: 0,
-                scissor,
-            }));
-            part.stats.texts += 1;
         }
         return;
     }
@@ -1101,7 +1360,7 @@ pub(crate) fn draw_f5_overlay(
         part.stats.quads += bg.stats.quads;
     }
 
-    for row in visible_rows(root.absolute, viewport, session, scroll_offset) {
+    for row in visible_rows(root.absolute, viewport, session, scroll_offset, learn_mode) {
         append_solid_box(
             part,
             screen.root,

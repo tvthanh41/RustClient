@@ -8,9 +8,11 @@ use jx2_protocol::npc::{PackedNpcPosition, S2cNpcPosMinSync, S2cSyncWorld};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sSetQuickBar, ClientPacket, ProtocolDispatcher,
-    S2cPlayerShowChat, ServerPacket,
+    S2cOpenUiSync, S2cPlayerShowChat, ServerPacket,
 };
-use jx2_screens::host::{world_item_layouts, ScreenHost};
+use jx2_screens::host::{
+    compose_legacy_f5_layout, world_item_layouts, ScreenHost, LEGACY_F5_FRAME_HASH,
+};
 use jx2_screens::npc_dialog_panel::{NPC_MSG_SEL_HASH, NPC_TALK_INFO_HASH};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{DawnUiShell, DrawItem, LayoutLoader, RectI, SpriteKey};
@@ -846,8 +848,18 @@ fn f5_learn_skill_confirm_roundtrip_updates_only_after_s2c_sync() {
         assert!(session.drain_outbound_packets().is_empty());
     }
 
-    let open_res = host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics);
-    assert_eq!(open_res.opened, Some(F5_SKILLS_HASH));
+    feed_s2c(
+        &mut host,
+        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_SKILL, 2)),
+    );
+    host.tick(10);
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == F5_SKILLS_HASH),
+        "S2C 0x32/0x07 ui_id=1 param=2 must open F5 in learn mode"
+    );
 
     // Row 0 in route 2 is skill 21 (Hỗn Nguyên Nhất Khí Công, unlearned LV 0).
     // Learn '+' button rect: x = 342 + 232 - 72 = 502..526, y = 132..156.
@@ -998,6 +1010,12 @@ fn f5_learn_skill_confirm_roundtrip_updates_only_after_s2c_sync() {
     assert!(legacy_shell.open(jx2_screens::host::LEGACY_F5_FRAME_HASH));
     let mut legacy_host = world_host(&vfs, legacy_shell);
     bind_local_player_with_route(&mut legacy_host, 2);
+    feed_learned_skill_raw(&mut legacy_host, 21, 1);
+    feed_s2c(
+        &mut legacy_host,
+        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_SKILL, 2)),
+    );
+    legacy_host.tick(5);
     let _ = drain_packets(&mut legacy_host);
 
     // Fallback learn button on SkillBox_0 (abs 30,60,36,36) sits at top-right corner (52..66, 60..74).
@@ -1063,8 +1081,18 @@ fn f5_learn_skill_decline_and_talk_rejection_leave_state_unchanged() {
     feed_learned_skill_raw(&mut host, 26, 2);
     let _ = drain_packets(&mut host);
 
-    let open_res = host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics);
-    assert_eq!(open_res.opened, Some(F5_SKILLS_HASH));
+    feed_s2c(
+        &mut host,
+        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_SKILL, 2)),
+    );
+    host.tick(10);
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == F5_SKILLS_HASH),
+        "S2C 0x32/0x07 ui_id=1 param=2 must open F5 in learn mode"
+    );
 
     // Route 2 row 3 is skill 26 (Kim Chung Tráo LV 2): y = 132 + 3 * 24 + 12 = 216.0.
     let _ = host.handle_input(&mouse_down((514.0, 216.0)), 20, &metrics);
@@ -1276,5 +1304,243 @@ fn f5_route_11_keeps_branch_after_0x25_and_shows_learned_levels() {
     assert!(
         draw.texts().any(|t| t.text.starts_with(&expected)),
         "row 0 must read {expected:?}"
+    );
+}
+
+#[test]
+fn legacy_f5_gates_learn_buttons_on_s2c_and_draws_levels_at_use_level_label_btn() {
+    let vfs = pak_vfs(&[
+        "shiina.pak",
+        "update_c.pak",
+        "settings_c.pak",
+        "settings.pak",
+        "ui.pak",
+        "image.pak",
+        "uimage.pak",
+    ]);
+    let data_dir = Path::new(REAL_CLIENT_DIR).join("data");
+    let archives = vec![
+        PakArchive::open(data_dir.join("shiina.pak")).unwrap(),
+        PakArchive::open(data_dir.join("update_c.pak")).unwrap(),
+        PakArchive::open(data_dir.join("ui.pak")).unwrap(),
+    ];
+    let frame_doc = LayoutLoader::from_archive_hashes(&[LEGACY_F5_FRAME_HASH], &archives)
+        .unwrap()
+        .by_hash(LEGACY_F5_FRAME_HASH)
+        .unwrap()
+        .clone();
+    let pad_doc = LayoutLoader::from_archive_hashes(&[0xf2ac_33c8], &archives)
+        .unwrap()
+        .by_hash(0xf2ac_33c8)
+        .unwrap()
+        .clone();
+    let jump_doc = LayoutLoader::from_archive_hashes(&[0xedd1_0ced], &archives)
+        .unwrap()
+        .by_hash(0xedd1_0ced)
+        .unwrap()
+        .clone();
+    let composed_f5 = compose_legacy_f5_layout(&frame_doc, &pad_doc, Some(&jump_doc));
+    let mut docs = world_item_layouts();
+    docs.push(composed_f5);
+    let shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = world_host(&vfs, shell);
+    bind_local_player_with_route(&mut host, 11);
+    feed_learned_skill_raw(&mut host, 103, 4);
+    feed_learned_skill_raw(&mut host, 2328, 1);
+    feed_learned_skill_raw(&mut host, 20, 2);
+    let _ = drain_packets(&mut host);
+
+    // 1. Opening via F5 hotkey keeps learn_mode == false: 0 '+' boxes, all learned SkillBox_* levels shown.
+    let open_res = host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics);
+    assert_eq!(open_res.opened, Some(LEGACY_F5_FRAME_HASH));
+
+    let (box0_rect, box3_rect, box8_rect, box11_rect, box_jump_rect, label_size) = {
+        let f5 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .expect("legacy F5 open");
+        assert!(f5.tree.find("BGBtn_10").is_some(), "BGBtn_10 present");
+        let rect_of = |name: &str| {
+            let id = f5
+                .tree
+                .find(name)
+                .unwrap_or_else(|| panic!("missing {name}"));
+            f5.tree.widget(id).unwrap().absolute
+        };
+        let label_w = f5
+            .tree
+            .find("UseLevelLabelBtn")
+            .and_then(|id| f5.tree.widget(id))
+            .map(|w| (w.local.width, w.local.height))
+            .unwrap();
+        assert_eq!(label_w, (37, 15));
+        (
+            rect_of("SkillBox_0"),
+            rect_of("SkillBox_3"),
+            rect_of("SkillBox_8"),
+            rect_of("SkillBox_11"),
+            rect_of("SkillBox_Jump"),
+            label_w,
+        )
+    };
+
+    let learn_spr_hash = jx2_vfs::hash_bytes(
+        b"\\UImage\\\xb5\xda\xc8\xfd\xb0\xe6\\JOJO1\\\xd6\xf7\xbd\xe7\xc3\xe6\xca\xfd\xbe\xdd\xa3\xad\xb7\xd6\xd2\xb3\xbd\xe7\xc3\xe6\\\xbc\xbc\xc4\xdc\\SkillLearn.spr",
+    );
+    let level_up_spr_hash = jx2_vfs::hash_bytes(
+        b"\\UImage\\\xb5\xda\xc8\xfd\xb0\xe6\\JOJO1\\\xd6\xf7\xbd\xe7\xc3\xe6\xca\xfd\xbe\xdd\xa3\xad\xb7\xd6\xd2\xb3\xbd\xe7\xc3\xe6\\\xbc\xbc\xc4\xdc\\SkillLevelUp.spr",
+    );
+
+    let normal_draw = host.draw_list(10, &metrics);
+    assert!(
+        !normal_draw.items.iter().any(|item| matches!(
+            item,
+            DrawItem::Quad(q) if q.key.hash == learn_spr_hash || q.key.hash == level_up_spr_hash
+        )) && !normal_draw.texts().any(|t| t.text.as_ref() == "+"),
+        "normal F5 open must show 0 '+' learn buttons"
+    );
+
+    let expected_label_rect = |box_rect: RectI| {
+        RectI::new(
+            box_rect.x - label_size.0 / 2 + 6,
+            box_rect.y + box_rect.height - label_size.1 - 4,
+            label_size.0,
+            label_size.1,
+        )
+    };
+    for (box_rect, lvl_str, name) in [
+        (box0_rect, "4", "SkillBox_0 (103)"),
+        (box11_rect, "1", "SkillBox_11 (2328)"),
+        (box_jump_rect, "2", "SkillBox_Jump (20)"),
+    ] {
+        let want_rect = expected_label_rect(box_rect);
+        assert!(
+            normal_draw.texts().any(|t| {
+                t.text.as_ref() == lvl_str && t.rect == want_rect && t.color == [255, 255, 0]
+            }),
+            "{name} must draw level {lvl_str:?} at UseLevelLabelBtn rect {want_rect:?}"
+        );
+    }
+
+    // Clicking '+' corner in normal mode does NOT emit learn_skill; dragging learned skill works.
+    let _ = host.handle_input(
+        &mouse_down((box0_rect.x as f32 + 20.0, box0_rect.y as f32 + 20.0)),
+        15,
+        &metrics,
+    );
+    let _ = host.handle_input(&mouse_up((124.0, 568.0)), 18, &metrics);
+    assert!(
+        drain_packets(&mut host)
+            .into_iter()
+            .any(|p| matches!(p, ClientPacket::SetQuickBar(_))),
+        "normal mode allows dragging learned SkillBox to QuickBar"
+    );
+
+    // 2. S2C 0x32/0x07 ui_id=1, param=2 activates learn_mode == true with INI eligibility gates.
+    feed_s2c(
+        &mut host,
+        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_SKILL, 2)),
+    );
+    host.tick(20);
+    let learn_draw = host.draw_list(20, &metrics);
+
+    let btn_rect_of = |box_rect: RectI| RectI::new(box_rect.x + 16, box_rect.y + 16, 24, 24);
+    assert!(
+        learn_draw.items.iter().any(|item| matches!(
+            item,
+            DrawItem::Quad(q) if q.key.hash == level_up_spr_hash && q.dst == btn_rect_of(box0_rect)
+        )),
+        "SkillBox_0 (level 4, player 42 >= 18) must draw SkillLevelUp.spr"
+    );
+    assert!(
+        learn_draw.items.iter().any(|item| matches!(
+            item,
+            DrawItem::Quad(q) if q.key.hash == learn_spr_hash && q.dst == btn_rect_of(box3_rect)
+        )),
+        "SkillBox_3 (level 0, LeadLine_6 prereq 103>=2 met, player 42 >= 17) must draw SkillLearn.spr"
+    );
+    assert!(
+        learn_draw.items.iter().any(|item| matches!(
+            item,
+            DrawItem::Quad(q) if q.key.hash == level_up_spr_hash && q.dst == btn_rect_of(box11_rect)
+        )),
+        "SkillBox_11 (level 1 < TopLearnableLevel=5 > max_level=1) must draw SkillLevelUp.spr"
+    );
+    assert!(
+        !learn_draw.items.iter().any(|item| matches!(
+            item,
+            DrawItem::Quad(q)
+                if (q.key.hash == learn_spr_hash || q.key.hash == level_up_spr_hash)
+                    && q.dst == btn_rect_of(box8_rect)
+        )),
+        "SkillBox_8 (player 42 < 55 and prereqs unmet) must NOT draw learn button"
+    );
+
+    // Dragging learned SkillBox_Jump is disabled when learn_mode == true.
+    let _ = drain_packets(&mut host);
+    drag_left(
+        &mut host,
+        (
+            box_jump_rect.center().x as f32,
+            box_jump_rect.center().y as f32,
+        ),
+        (124.0, 568.0),
+        25,
+        &metrics,
+    );
+    assert!(
+        drain_packets(&mut host).is_empty(),
+        "learn_mode == true must disable clicking SkillBox_* for drag"
+    );
+
+    // Clicking '+' on eligible SkillBox_3 (109) emits C2sNotify::learn_skill(109).
+    let btn3 = btn_rect_of(box3_rect);
+    let _ = host.handle_input(
+        &mouse_down((btn3.center().x as f32, btn3.center().y as f32)),
+        30,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_up((btn3.center().x as f32, btn3.center().y as f32)),
+        32,
+        &metrics,
+    );
+    assert_eq!(
+        drain_packets(&mut host),
+        vec![ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+            C2sNotify::learn_skill(109)
+        ))]
+    );
+
+    // 3. Closing via S2C 0x32/0x07 param=0 clears learn_mode on next F5 hotkey reopen.
+    feed_s2c(
+        &mut host,
+        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_SKILL, 0)),
+    );
+    host.tick(40);
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_F5_FRAME_HASH),
+        "param=0 must close F5"
+    );
+    let reopen = host.handle_input(&key_down(KeyCode::F5, false), 50, &metrics);
+    assert_eq!(reopen.opened, Some(LEGACY_F5_FRAME_HASH));
+    let reopened_draw = host.draw_list(50, &metrics);
+    assert!(
+        !reopened_draw.items.iter().any(|item| matches!(
+            item,
+            DrawItem::Quad(q) if q.key.hash == learn_spr_hash || q.key.hash == level_up_spr_hash
+        )),
+        "reopening via F5 hotkey after close must keep learn_mode == false"
     );
 }

@@ -312,6 +312,13 @@ struct PendingChaseAttack {
     range_mps: i32,
 }
 
+/// Pending F5 skill UI action requested by `S2C 0x32` sub `0x07` (`ui_id == 1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingSkillUiCommand {
+    Close,
+    Open { learn_mode: bool },
+}
+
 struct ItemSession {
     catalog: ItemCatalog,
     inventory: InventoryState,
@@ -378,6 +385,7 @@ pub struct GameSession {
     pending_talk_npc_id: Option<u32>,
     pending_pickup_obj_id: Option<u32>,
     pending_chase_attack: Option<PendingChaseAttack>,
+    pending_skill_ui_sync: Option<PendingSkillUiCommand>,
     npc_dialog: NpcDialogState,
     common_input: Option<CommonInputView>,
     session_clock_ms: u64,
@@ -450,6 +458,7 @@ impl GameSession {
             pending_talk_npc_id: None,
             pending_pickup_obj_id: None,
             pending_chase_attack: None,
+            pending_skill_ui_sync: None,
             npc_dialog: NpcDialogState::default(),
             common_input: None,
             session_clock_ms: 0,
@@ -3794,6 +3803,21 @@ impl GameSession {
                         .unwrap_or_default()
                         .to_owned();
                     self.buyer_stall.on_open_ui_stall(banner);
+                } else if p.ui_id == S2cOpenUiSync::UI_ID_SKILL {
+                    match p.param {
+                        0 => {
+                            self.pending_skill_ui_sync = Some(PendingSkillUiCommand::Close);
+                        }
+                        1 => {
+                            self.pending_skill_ui_sync =
+                                Some(PendingSkillUiCommand::Open { learn_mode: false });
+                        }
+                        2 => {
+                            self.pending_skill_ui_sync =
+                                Some(PendingSkillUiCommand::Open { learn_mode: true });
+                        }
+                        _ => {}
+                    }
                 }
                 true
             }
@@ -4995,6 +5019,11 @@ impl GameSession {
             .collect();
         out.append(&mut self.outbound_packets);
         out
+    }
+
+    /// Drains the latest pending F5 skill UI command queued by `S2C 0x32` sub `0x07`.
+    pub fn take_pending_skill_ui_sync(&mut self) -> Option<PendingSkillUiCommand> {
+        self.pending_skill_ui_sync.take()
     }
 
     /// Drains what the server accepts now: nothing before `S2C 0x21`, then `C2S 0x22` first.

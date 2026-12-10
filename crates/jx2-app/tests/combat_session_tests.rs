@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use jx2_app::game_loop::TICK_DURATION;
-use jx2_app::{CombatAction, CombatInputOutcome, GameSession};
+use jx2_app::{CombatAction, CombatInputOutcome, GameSession, PendingSkillUiCommand};
 use jx2_combat::{CastDecision, CastRejection, CastTarget};
 use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_EQUIP};
 use jx2_protocol::npc::{
@@ -18,7 +18,7 @@ use jx2_protocol::player::{AntiAddictionState, S2cPlayerAttrSync, S2cPlayerNorma
 use jx2_protocol::{
     C2sNpcImmedCommandSync, C2sSetQuickBar, ClientPacket, CombatStatusPayload, ItemGridCoord,
     MissileSyncPhase, ProtocolDispatcher, S2cCombatFeedback, S2cCombatStatus, S2cItemSync,
-    S2cMissileRemove, S2cMissileSync, S2cSyncWorld, ServerPacket, WireAttackTarget,
+    S2cMissileRemove, S2cMissileSync, S2cOpenUiSync, S2cSyncWorld, ServerPacket, WireAttackTarget,
 };
 use jx2_render::{IsometricCamera, RegionCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -1181,4 +1181,52 @@ fn toggle_mount_channel_cancelled_by_sit_attack_and_death() {
     feed_s2c(&mut session, &ServerPacket::NpcNormalSync(local_normal));
     assert_eq!(session.sim.world.get(key).unwrap().doing, NpcDoing::Death);
     assert_eq!(session.gather_progress(), None);
+}
+
+#[test]
+fn open_ui_sync_skill_queues_pending_command_for_params_0_1_2() {
+    let vfs = real_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new must succeed");
+    let mut session = GameSession::new(sim);
+    assert_eq!(session.take_pending_skill_ui_sync(), None);
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_SKILL, 2)),
+    );
+    assert_eq!(
+        session.take_pending_skill_ui_sync(),
+        Some(PendingSkillUiCommand::Open { learn_mode: true })
+    );
+    assert_eq!(session.take_pending_skill_ui_sync(), None);
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_SKILL, 1)),
+    );
+    assert_eq!(
+        session.take_pending_skill_ui_sync(),
+        Some(PendingSkillUiCommand::Open { learn_mode: false })
+    );
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_SKILL, 0)),
+    );
+    assert_eq!(
+        session.take_pending_skill_ui_sync(),
+        Some(PendingSkillUiCommand::Close)
+    );
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_SKILL, 99)),
+    );
+    assert_eq!(session.take_pending_skill_ui_sync(), None);
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_STALL, 1)),
+    );
+    assert_eq!(session.take_pending_skill_ui_sync(), None);
 }

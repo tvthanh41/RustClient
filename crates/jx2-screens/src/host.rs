@@ -5022,6 +5022,7 @@ impl ScreenHost {
                 || result.opened.is_some_and(skill_screen::is_f5_skills_hash)
             {
                 world.skill_ui.scroll_offset = 0;
+                world.skill_ui.learn_mode = false;
             }
             if result.closed.is_some_and(quest_log::is_quest_log_hash)
                 || result.opened.is_some_and(quest_log::is_quest_log_hash)
@@ -5329,6 +5330,7 @@ impl ScreenHost {
                             &world.session,
                             self.last_cursor,
                             world.skill_ui.scroll_offset,
+                            world.skill_ui.learn_mode,
                         ) {
                             if let Some(screen) = self
                                 .shell
@@ -5372,6 +5374,7 @@ impl ScreenHost {
                             &world.session,
                             self.last_cursor,
                             world.skill_ui.scroll_offset,
+                            world.skill_ui.learn_mode,
                         ) {
                             world.skill_ui.pending_drag = Some(skill_screen::PendingSkillDrag {
                                 screen_id,
@@ -7570,6 +7573,7 @@ impl ScreenHost {
         } else if skill_screen::is_f5_skills_hash(closed_hash) {
             let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
             if let Some(world) = self.world.as_mut() {
+                world.skill_ui.learn_mode = false;
                 world.skill_ui.info_target = None;
                 world.skill_ui.scroll_offset = 0;
             }
@@ -7752,8 +7756,10 @@ impl ScreenHost {
                                     bind_legacy_world_screen(screen, self.pak_source.as_ref());
                                 }
                                 world.skill_ui.scroll_offset = 0;
+                                world.skill_ui.learn_mode = false;
                             } else if result.closed == Some(f5_hash) {
                                 world.skill_ui.scroll_offset = 0;
+                                world.skill_ui.learn_mode = false;
                                 let _ = close_screen_by_hash(
                                     &mut self.shell,
                                     skill_screen::F5_INFO_HASH,
@@ -8596,6 +8602,12 @@ impl ScreenHost {
                     } else if close_screen_by_hash(&mut self.shell, skill_screen::F5_SKILLS_HASH) {
                         result.closed = Some(skill_screen::F5_SKILLS_HASH);
                     }
+                    if result.closed.is_some() {
+                        world.skill_ui.learn_mode = false;
+                        world.skill_ui.scroll_offset = 0;
+                        let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
+                        world.skill_ui.info_target = None;
+                    }
                 }
                 skill_screen::SCRIPT_QB_PREV_PAGE | skill_screen::SCRIPT_QB_NEXT_PAGE => {
                     let pages = (0u8..8)
@@ -8867,6 +8879,13 @@ impl ScreenHost {
                         {
                             bind_legacy_world_screen(screen, self.pak_source.as_ref());
                         }
+                        world.skill_ui.scroll_offset = 0;
+                        world.skill_ui.learn_mode = false;
+                    } else if result.closed == Some(f5_hash) {
+                        world.skill_ui.scroll_offset = 0;
+                        world.skill_ui.learn_mode = false;
+                        let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
+                        world.skill_ui.info_target = None;
                     }
                 }
                 chat::SCRIPT_CHAT_TOGGLE_F11 => {
@@ -9662,6 +9681,7 @@ impl ScreenHost {
                 self.legacy_f5_assets.as_ref(),
                 self.pak_source.as_ref(),
             );
+            sync_skill_ui_panels_inner(&mut self.shell, self.pak_source.as_ref(), world);
             if world.skill_ui.info_target.is_some_and(|(owner_dw_id, _)| {
                 skill_screen::local_player_dw_id(&world.session) != Some(owner_dw_id)
             }) {
@@ -10058,6 +10078,7 @@ impl ScreenHost {
                             viewport,
                             &world.session,
                             world.skill_ui.scroll_offset,
+                            world.skill_ui.learn_mode,
                         );
                     } else if screen.hash == skill_screen::LEGACY_QUICKBAR_HASH {
                         skill_screen::draw_legacy_quickbar_overlay(
@@ -10847,6 +10868,52 @@ fn close_screen_by_hash(shell: &mut DawnUiShell, hash: u32) -> bool {
         closed |= shell.close(id).is_some();
     }
     closed
+}
+
+fn sync_skill_ui_panels_inner(
+    shell: &mut DawnUiShell,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    world: &mut WorldItems,
+) {
+    let Some(cmd) = world.session.take_pending_skill_ui_sync() else {
+        return;
+    };
+    let f5_hash = if shell
+        .loader()
+        .by_hash(skill_screen::LEGACY_F5_FRAME_HASH)
+        .is_some()
+    {
+        skill_screen::LEGACY_F5_FRAME_HASH
+    } else {
+        skill_screen::F5_SKILLS_HASH
+    };
+    match cmd {
+        jx2_app::PendingSkillUiCommand::Close => {
+            let _ = close_screen_by_hash(shell, skill_screen::LEGACY_F5_FRAME_HASH);
+            let _ = close_screen_by_hash(shell, skill_screen::F5_SKILLS_HASH);
+            let _ = close_screen_by_hash(shell, skill_screen::F5_INFO_HASH);
+            world.skill_ui.learn_mode = false;
+            world.skill_ui.scroll_offset = 0;
+            world.skill_ui.info_target = None;
+            world.skill_ui.pending_drag = None;
+        }
+        jx2_app::PendingSkillUiCommand::Open { learn_mode } => {
+            let was_open = shell.screens().iter().any(|s| s.hash == f5_hash);
+            if shell.open(f5_hash) {
+                if !was_open {
+                    if let Some(screen) = shell.screens_mut().iter_mut().find(|s| s.hash == f5_hash)
+                    {
+                        bind_legacy_world_screen(screen, pak_source);
+                    }
+                    world.skill_ui.scroll_offset = 0;
+                }
+                world.skill_ui.learn_mode = learn_mode;
+                if learn_mode {
+                    world.skill_ui.pending_drag = None;
+                }
+            }
+        }
+    }
 }
 
 fn sync_trade_panels_inner(
