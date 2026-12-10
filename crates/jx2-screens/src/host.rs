@@ -147,10 +147,12 @@ pub use shop::{
     LEGACY_SHOP_SELL_MODAL_HASH,
 };
 pub use skill_screen::{
-    bind_legacy_skill_bar_widgets, compose_legacy_f5_layout, draw_legacy_skill_bar_overlay,
-    draw_skill_tree_popup_overlay, prepare_legacy_skill_bar_layout, skill_tree_popup_skill_at,
-    SkillBarSelectorMode, SkillBarSelectorState, LEGACY_F5_FRAME_HASH, LEGACY_QUICKBAR_HASH,
-    LEGACY_SKILL_BAR_HASH, LEGACY_SKILL_TREE_POPUP_HASH,
+    bind_legacy_quickbar_widgets, bind_legacy_skill_bar_widgets, compose_legacy_f5_layout,
+    draw_legacy_skill_bar_overlay, draw_skill_tree_popup_overlay, prepare_legacy_quickbar_layout,
+    prepare_legacy_select_skill_level_layout, prepare_legacy_skill_bar_layout,
+    skill_tree_popup_skill_at, SkillBarSelectorMode, SkillBarSelectorState, LEGACY_F5_FRAME_HASH,
+    LEGACY_QUICKBAR_HASH, LEGACY_SELECT_SKILL_LEVEL_HASH, LEGACY_SKILL_BAR_HASH,
+    LEGACY_SKILL_TREE_POPUP_HASH,
 };
 pub use stall::{
     LEGACY_STALL_BUY_CONFIRM_HASH, LEGACY_STALL_BUY_PANEL_HASH, LEGACY_STALL_MANAGE_PANEL_HASH,
@@ -501,6 +503,7 @@ struct LegacyF5Assets {
     jump: Option<LayoutDoc>,
     branches: HashMap<u32, LayoutDoc>,
     skill_tree_popup: Option<LayoutDoc>,
+    select_skill_level: Option<LayoutDoc>,
 }
 
 fn load_optional_layout(archives: &[PakArchive], hash: u32) -> Option<LayoutDoc> {
@@ -701,6 +704,12 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
     if let Some(doc) = skill_tree_popup.as_ref() {
         docs.push(doc.clone());
     }
+    let select_skill_level =
+        load_optional_layout(archives, skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH)
+            .map(|doc| skill_screen::prepare_legacy_select_skill_level_layout(&doc));
+    if let Some(doc) = select_skill_level.as_ref() {
+        docs.push(doc.clone());
+    }
 
     let f5_assets =
         load_optional_layout(archives, skill_screen::LEGACY_F5_FRAME_HASH).and_then(|frame| {
@@ -726,6 +735,7 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
                 jump,
                 branches,
                 skill_tree_popup,
+                select_skill_level,
             })
         });
 
@@ -949,6 +959,89 @@ fn open_legacy_world_map(
     }
 }
 
+fn clear_pending_skill_drag(
+    shell: &mut DawnUiShell,
+    skill_ui: &mut skill_screen::SkillUiState,
+) -> bool {
+    skill_ui.pending_drag_right_cancel = false;
+    let Some(pending) = skill_ui.pending_drag.take() else {
+        return false;
+    };
+    if let Some(screen) = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|screen| screen.id == pending.screen_id)
+    {
+        screen.tree.cancel_drag_and_capture();
+    }
+    true
+}
+
+fn close_skill_level_picker(
+    shell: &mut DawnUiShell,
+    skill_ui: &mut skill_screen::SkillUiState,
+) -> bool {
+    skill_ui.level_picker = None;
+    skill_ui.hovered_skill = None;
+    close_screen_by_hash(shell, skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH)
+}
+
+fn quickbar_drop_col(shell: &DawnUiShell, cursor: PointI) -> Option<u8> {
+    if shell
+        .screens()
+        .iter()
+        .any(|s| s.hash == skill_screen::LEGACY_QUICKBAR_HASH)
+    {
+        let top_is_quickbar_or_none = shell
+            .screens()
+            .iter()
+            .rev()
+            .find(|s| !shell.accepts_input(s.id) || s.tree.hit_test(cursor).is_some())
+            .is_none_or(|s| s.hash == skill_screen::LEGACY_QUICKBAR_HASH);
+        if top_is_quickbar_or_none {
+            skill_screen::legacy_quickbar_slot_at(shell, cursor)
+        } else {
+            None
+        }
+    } else if !shell.is_input_consumed_at(cursor) {
+        skill_screen::quickbar_slot_at(shell.viewport(), cursor)
+    } else {
+        None
+    }
+}
+
+fn try_drop_pending_skill_drag(
+    shell: &DawnUiShell,
+    world: &mut WorldItems,
+    pending: skill_screen::PendingSkillDrag,
+    cursor: PointI,
+) -> bool {
+    if !shell.accepts_input(pending.screen_id)
+        || shell.has_modal()
+        || skill_screen::local_player_dw_id(&world.session) != Some(pending.local_dw_id)
+        || world
+            .session
+            .sim
+            .world
+            .local_skills
+            .base_level(pending.skill_id)
+            .is_none()
+    {
+        return false;
+    }
+    let Some(col) = quickbar_drop_col(shell, cursor) else {
+        return false;
+    };
+    let _ = world.session.assign_quickbar(
+        world.skill_ui.quickbar_page,
+        col,
+        4,
+        pending.chosen_level,
+        i32::from(pending.skill_id),
+    );
+    true
+}
+
 fn sync_legacy_f5_route_layout(
     shell: &mut DawnUiShell,
     world: &mut WorldItems,
@@ -980,8 +1073,8 @@ fn sync_legacy_f5_route_layout(
     shell.loader_mut().upsert(doc);
     world.skill_ui.active_f5_route = Some(route);
     if shell.reload_open_screen(skill_screen::LEGACY_F5_FRAME_HASH) {
-        world.skill_ui.pending_drag = None;
-        world.skill_ui.hovered_skill = None;
+        let _ = clear_pending_skill_drag(shell, &mut world.skill_ui);
+        let _ = close_skill_level_picker(shell, &mut world.skill_ui);
         if let Some(screen) = shell
             .screens_mut()
             .iter_mut()
@@ -3584,6 +3677,220 @@ impl ScreenHost {
                     _ => {}
                 }
             }
+            if self
+                .world
+                .as_ref()
+                .is_some_and(|world| world.skill_ui.level_picker.is_some())
+            {
+                match event {
+                    InputEvent::MouseDown {
+                        button: MouseButton::Left,
+                        ..
+                    } => {
+                        let hit = self.world.as_ref().and_then(|world| {
+                            skill_screen::hit_level_picker_slot(
+                                &self.shell,
+                                &world.skill_ui,
+                                self.last_cursor,
+                            )
+                            .map(|(slot_idx, _)| slot_idx)
+                        });
+                        if let Some(slot_idx) = hit {
+                            if let Some(world) = self.world.as_mut() {
+                                if let Some(screen) =
+                                    self.shell.screens_mut().iter_mut().find(|s| {
+                                        s.hash == skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH
+                                    })
+                                {
+                                    screen.tree.cancel_drag_and_capture();
+                                }
+                                let f5_screen_id = self
+                                    .shell
+                                    .screens()
+                                    .iter()
+                                    .find(|s| skill_screen::is_f5_skills_hash(s.hash))
+                                    .map(|s| s.id);
+                                if let (Some(picker), Some(screen_id), Some(local_dw_id)) = (
+                                    world.skill_ui.level_picker.take(),
+                                    f5_screen_id,
+                                    skill_screen::local_player_dw_id(&world.session),
+                                ) {
+                                    let _ = close_skill_level_picker(
+                                        &mut self.shell,
+                                        &mut world.skill_ui,
+                                    );
+                                    world.skill_ui.pending_drag =
+                                        Some(skill_screen::PendingSkillDrag {
+                                            screen_id,
+                                            local_dw_id,
+                                            skill_id: picker.skill_id,
+                                            chosen_level: slot_idx + 1,
+                                            start: self.last_cursor,
+                                            sticky: true,
+                                        });
+                                } else {
+                                    let _ = close_skill_level_picker(
+                                        &mut self.shell,
+                                        &mut world.skill_ui,
+                                    );
+                                }
+                            }
+                            return ShellResult {
+                                consumed: true,
+                                redraw: true,
+                                ..ShellResult::default()
+                            };
+                        }
+                    }
+                    InputEvent::MouseDown {
+                        button: MouseButton::Right,
+                        ..
+                    } => {
+                        if let Some(world) = self.world.as_mut() {
+                            world.hovered_world_target = None;
+                        }
+                        return ShellResult {
+                            consumed: true,
+                            ..ShellResult::default()
+                        };
+                    }
+                    InputEvent::MouseUp {
+                        button: MouseButton::Right,
+                        ..
+                    } => {
+                        if let Some(world) = self.world.as_mut() {
+                            if let Some(picker) = world.skill_ui.level_picker {
+                                if let Some((slot_idx, _)) = skill_screen::hit_level_picker_slot(
+                                    &self.shell,
+                                    &world.skill_ui,
+                                    self.last_cursor,
+                                ) {
+                                    let _ = world
+                                        .session
+                                        .select_right_skill(picker.skill_id, Some(slot_idx + 1));
+                                }
+                            }
+                            let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
+                            world.hovered_world_target = None;
+                        }
+                        return ShellResult {
+                            consumed: true,
+                            redraw: true,
+                            ..ShellResult::default()
+                        };
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(world) = self.world.as_mut() {
+                if world.skill_ui.pending_drag.is_some() || world.skill_ui.pending_drag_right_cancel
+                {
+                    match event {
+                        InputEvent::MouseDown {
+                            button: MouseButton::Left,
+                            ..
+                        } if world
+                            .skill_ui
+                            .pending_drag
+                            .is_some_and(|pending| pending.sticky) =>
+                        {
+                            world.skill_ui.pending_drag_right_cancel = false;
+                            if let Some(pending) = world.skill_ui.pending_drag.take() {
+                                let _ = try_drop_pending_skill_drag(
+                                    &self.shell,
+                                    world,
+                                    pending,
+                                    self.last_cursor,
+                                );
+                                if let Some(screen) = self
+                                    .shell
+                                    .screens_mut()
+                                    .iter_mut()
+                                    .find(|s| s.id == pending.screen_id)
+                                {
+                                    screen.tree.cancel_drag_and_capture();
+                                }
+                            }
+                            world.hovered_world_target = None;
+                            return ShellResult {
+                                consumed: true,
+                                redraw: true,
+                                ..ShellResult::default()
+                            };
+                        }
+                        InputEvent::MouseUp {
+                            button: MouseButton::Left,
+                            ..
+                        } if world.skill_ui.pending_drag.is_some() => {
+                            if let Some(pending) = world.skill_ui.pending_drag.take() {
+                                let dragged = (self.last_cursor.x - pending.start.x).abs()
+                                    >= DRAG_THRESHOLD
+                                    || (self.last_cursor.y - pending.start.y).abs()
+                                        >= DRAG_THRESHOLD;
+                                if dragged {
+                                    let _ = try_drop_pending_skill_drag(
+                                        &self.shell,
+                                        world,
+                                        pending,
+                                        self.last_cursor,
+                                    );
+                                    if let Some(screen) = self
+                                        .shell
+                                        .screens_mut()
+                                        .iter_mut()
+                                        .find(|s| s.id == pending.screen_id)
+                                    {
+                                        screen.tree.cancel_drag_and_capture();
+                                    }
+                                } else if pending.sticky {
+                                    world.skill_ui.pending_drag = Some(pending);
+                                } else if let Some(screen) = self
+                                    .shell
+                                    .screens_mut()
+                                    .iter_mut()
+                                    .find(|s| s.id == pending.screen_id)
+                                {
+                                    screen.tree.cancel_drag_and_capture();
+                                }
+                            }
+                            return ShellResult {
+                                consumed: true,
+                                redraw: true,
+                                ..ShellResult::default()
+                            };
+                        }
+                        InputEvent::MouseDown {
+                            button: MouseButton::Right,
+                            ..
+                        } if world.skill_ui.pending_drag.is_some() => {
+                            let _ = clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui);
+                            world.skill_ui.pending_drag_right_cancel = true;
+                            world.hovered_world_target = None;
+                            world.left_world_move_held = false;
+                            return ShellResult {
+                                consumed: true,
+                                redraw: true,
+                                ..ShellResult::default()
+                            };
+                        }
+                        InputEvent::MouseUp {
+                            button: MouseButton::Right,
+                            ..
+                        } if world.skill_ui.pending_drag_right_cancel
+                            || world.skill_ui.pending_drag.is_some() =>
+                        {
+                            let _ = clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui);
+                            world.hovered_world_target = None;
+                            return ShellResult {
+                                consumed: true,
+                                redraw: true,
+                                ..ShellResult::default()
+                            };
+                        }
+                        _ => {}
+                    }
+                }
+            }
         }
         if matches!(
             event,
@@ -5024,6 +5331,11 @@ impl ScreenHost {
 
         if let Some(world) = self.world.as_mut() {
             if self.shell.has_modal() {
+                let _ = clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui);
+                let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
+            }
+            if result.closed == Some(skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH) {
+                world.skill_ui.level_picker = None;
                 world.skill_ui.hovered_skill = None;
             }
             if result.closed.is_some_and(skill_screen::is_f5_skills_hash)
@@ -5031,7 +5343,7 @@ impl ScreenHost {
             {
                 world.skill_ui.scroll_offset = 0;
                 world.skill_ui.learn_mode = false;
-                world.skill_ui.hovered_skill = None;
+                let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
             }
             if result.closed.is_some_and(quest_log::is_quest_log_hash)
                 || result.opened.is_some_and(quest_log::is_quest_log_hash)
@@ -5110,6 +5422,7 @@ impl ScreenHost {
             if result.closed.is_some_and(skill_screen::is_f5_skills_hash) {
                 let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
                 world.skill_ui.info_target = None;
+                let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
             }
             if result.closed.is_some_and(stall::is_stall_buy_confirm_hash) {
                 world.stall_ui.buy_confirm_item_id = None;
@@ -5289,7 +5602,8 @@ impl ScreenHost {
                     .iter()
                     .any(|screen| skill_screen::is_f5_skills_hash(screen.hash))
             {
-                world.skill_ui.pending_drag = None;
+                let _ = clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui);
+                let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
             }
             if matches!(
                 event,
@@ -5310,8 +5624,10 @@ impl ScreenHost {
                     logical,
                 } => {
                     world.left_world_move_held = false;
-                    world.skill_ui.pending_drag = None;
                     world.storage_ui.pending_drag = None;
+                    if clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui) {
+                        result.redraw = true;
+                    }
                     if world.chat_ui.active_item_link_tooltip.take().is_some() {
                         result.redraw = true;
                     }
@@ -5380,7 +5696,87 @@ impl ScreenHost {
                                 return result;
                             }
                         }
-                        if let Some((screen_id, skill_id)) = skill_screen::hit_f5_skill_row(
+                        if let Some(hit) = skill_screen::hit_legacy_f5_active_skill(
+                            &self.shell,
+                            &world.session,
+                            self.last_cursor,
+                            world.skill_ui.learn_mode,
+                        ) {
+                            if let Some(screen) = self
+                                .shell
+                                .screens_mut()
+                                .iter_mut()
+                                .find(|screen| screen.id == hit.screen_id)
+                            {
+                                screen.tree.cancel_drag_and_capture();
+                            }
+                            if hit.skill_id == 20 {
+                                let _ =
+                                    close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
+                                world.skill_ui.pending_drag =
+                                    Some(skill_screen::PendingSkillDrag {
+                                        screen_id: hit.screen_id,
+                                        local_dw_id,
+                                        skill_id: 20,
+                                        chosen_level: hit.learned_level,
+                                        start: self.last_cursor,
+                                        sticky: true,
+                                    });
+                            } else {
+                                let max_level = hit.learned_level.min(20);
+                                let _ =
+                                    close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
+                                world.skill_ui.selector.active = None;
+                                if self
+                                    .shell
+                                    .loader()
+                                    .by_hash(skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH)
+                                    .is_none()
+                                {
+                                    if let Some(doc) = self
+                                        .legacy_f5_assets
+                                        .as_ref()
+                                        .and_then(|a| a.select_skill_level.as_ref())
+                                    {
+                                        self.shell.loader_mut().upsert(doc.clone());
+                                    }
+                                }
+                                if self
+                                    .shell
+                                    .open(skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH)
+                                {
+                                    world.skill_ui.level_picker =
+                                        Some(skill_screen::SkillLevelPickerState {
+                                            skill_id: hit.skill_id,
+                                            max_level,
+                                        });
+                                    if let Some(picker_screen) =
+                                        self.shell.screens_mut().iter_mut().find(|s| {
+                                            s.hash == skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH
+                                        })
+                                    {
+                                        let pak_source = self.pak_source.as_ref();
+                                        skill_screen::bind_legacy_select_skill_level_widgets(
+                                            picker_screen,
+                                            max_level,
+                                            |hash| sprite_exists_in_pak(pak_source, hash),
+                                        );
+                                    }
+                                } else {
+                                    world.skill_ui.pending_drag =
+                                        Some(skill_screen::PendingSkillDrag {
+                                            screen_id: hit.screen_id,
+                                            local_dw_id,
+                                            skill_id: hit.skill_id,
+                                            chosen_level: hit.learned_level,
+                                            start: self.last_cursor,
+                                            sticky: true,
+                                        });
+                                }
+                            }
+                            result.consumed = true;
+                            result.redraw = true;
+                        } else if let Some((screen_id, skill_id)) = skill_screen::hit_f5_skill_row(
                             &self.shell,
                             &world.session,
                             self.last_cursor,
@@ -5391,12 +5787,20 @@ impl ScreenHost {
                                 screen_id,
                                 local_dw_id,
                                 skill_id,
+                                chosen_level: 0,
                                 start: self.last_cursor,
+                                sticky: false,
                             });
                             result.consumed = true;
+                        } else if world.skill_ui.level_picker.is_some() {
+                            let _ = self
+                                .shell
+                                .open(skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH);
                         }
                     }
-                    if world.skill_ui.pending_drag.is_none() {
+                    if world.skill_ui.pending_drag.is_none()
+                        && world.skill_ui.level_picker.is_none()
+                    {
                         let quest_view = world.session.quest_log_view();
                         if let Some(selected) = quest_log::hit_quest_row(
                             &self.shell,
@@ -7122,6 +7526,10 @@ impl ScreenHost {
                     logical,
                 } => {
                     world.left_world_move_held = false;
+                    if clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui) {
+                        result.consumed = true;
+                        result.redraw = true;
+                    }
                     let pointer = PointI::from(*logical);
                     if !result.consumed
                         && !had_modal
@@ -7238,70 +7646,11 @@ impl ScreenHost {
                             }
                         }
                     }
-                    if let Some(pending) = world.skill_ui.pending_drag.take() {
-                        result.consumed = true;
-                        let dragged = (self.last_cursor.x - pending.start.x).abs()
-                            >= DRAG_THRESHOLD
-                            || (self.last_cursor.y - pending.start.y).abs() >= DRAG_THRESHOLD;
-                        if dragged
-                            && self.shell.accepts_input(pending.screen_id)
-                            && !self.shell.has_modal()
-                            && skill_screen::local_player_dw_id(&world.session)
-                                == Some(pending.local_dw_id)
-                            && world
-                                .session
-                                .sim
-                                .world
-                                .local_skills
-                                .base_level(pending.skill_id)
-                                .is_some()
-                        {
-                            let drop_col = if self
-                                .shell
-                                .screens()
-                                .iter()
-                                .any(|s| s.hash == skill_screen::LEGACY_QUICKBAR_HASH)
-                            {
-                                let top_is_quickbar_or_none = self
-                                    .shell
-                                    .screens()
-                                    .iter()
-                                    .rev()
-                                    .find(|s| {
-                                        !self.shell.accepts_input(s.id)
-                                            || s.tree.hit_test(self.last_cursor).is_some()
-                                    })
-                                    .is_none_or(|s| s.hash == skill_screen::LEGACY_QUICKBAR_HASH);
-                                if top_is_quickbar_or_none {
-                                    skill_screen::legacy_quickbar_slot_at(
-                                        &self.shell,
-                                        self.last_cursor,
-                                    )
-                                } else {
-                                    None
-                                }
-                            } else if !self.shell.is_input_consumed_at(self.last_cursor) {
-                                skill_screen::quickbar_slot_at(
-                                    self.shell.viewport(),
-                                    self.last_cursor,
-                                )
-                            } else {
-                                None
-                            };
-                            if let Some(col) = drop_col {
-                                let _ = world.session.assign_quickbar(
-                                    world.skill_ui.quickbar_page,
-                                    col,
-                                    4,
-                                    0,
-                                    i32::from(pending.skill_id),
-                                );
-                                result.redraw = true;
-                            }
-                        }
-                    }
                 }
                 InputEvent::MouseMove { logical, .. } => {
+                    if world.skill_ui.pending_drag.is_some() {
+                        result.redraw = true;
+                    }
                     let pointer = PointI::from(*logical);
                     let next_skill_hover = skill_screen::resolve_hovered_skill(
                         &self.shell,
@@ -7387,7 +7736,7 @@ impl ScreenHost {
             }
 
             if self.shell.has_modal() {
-                world.skill_ui.pending_drag = None;
+                let _ = clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui);
                 world.storage_ui.pending_drag = None;
             }
             if self.shell.has_modal() || world.world_map.is_open() {
@@ -7524,6 +7873,7 @@ impl ScreenHost {
         };
         if self.shell.has_modal() {
             world.skill_ui.pending_drag = None;
+            world.skill_ui.pending_drag_right_cancel = false;
             return false;
         }
         if world.skill_ui.selector.active.is_some() {
@@ -7541,15 +7891,17 @@ impl ScreenHost {
         if world.player_menu.take().is_some() {
             return true;
         }
-        if let Some(pending) = world.skill_ui.pending_drag.take() {
-            if let Some(screen) = self
+        if clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui) {
+            return true;
+        }
+        if world.skill_ui.level_picker.is_some()
+            && !self
                 .shell
-                .screens_mut()
-                .iter_mut()
-                .find(|screen| screen.id == pending.screen_id)
-            {
-                screen.tree.cancel_drag_and_capture();
-            }
+                .screens()
+                .iter()
+                .any(|s| s.hash == skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH)
+        {
+            let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
             return true;
         }
         if world.session.merchant_shop_view().is_open && world.shop_ui.mode != shop::ShopMode::Buy {
@@ -7601,13 +7953,18 @@ impl ScreenHost {
             let _ = self.dismiss_npc_dialog_escape_state();
         } else if closed_hash == LEGACY_F4_INVENTORY_HASH {
             let _ = close_screen_by_hash(&mut self.shell, LEGACY_F4_EXT_BAG_HASH);
+        } else if closed_hash == skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH {
+            if let Some(world) = self.world.as_mut() {
+                world.skill_ui.level_picker = None;
+                world.skill_ui.hovered_skill = None;
+            }
         } else if skill_screen::is_f5_skills_hash(closed_hash) {
             let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
             if let Some(world) = self.world.as_mut() {
                 world.skill_ui.learn_mode = false;
                 world.skill_ui.info_target = None;
                 world.skill_ui.scroll_offset = 0;
-                world.skill_ui.hovered_skill = None;
+                let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
             }
         } else if closed_hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH {
             if let Some(world) = self.world.as_mut() {
@@ -7792,7 +8149,8 @@ impl ScreenHost {
                                 }
                                 world.skill_ui.scroll_offset = 0;
                                 world.skill_ui.learn_mode = false;
-                                world.skill_ui.hovered_skill = None;
+                                let _ =
+                                    close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
                             } else if result.closed == Some(f5_hash) {
                                 world.skill_ui.scroll_offset = 0;
                                 world.skill_ui.learn_mode = false;
@@ -7801,7 +8159,8 @@ impl ScreenHost {
                                     skill_screen::F5_INFO_HASH,
                                 );
                                 world.skill_ui.info_target = None;
-                                world.skill_ui.hovered_skill = None;
+                                let _ =
+                                    close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
                             }
                         }
                     }
@@ -8016,19 +8375,56 @@ impl ScreenHost {
                 }
                 ScriptHostCommand::ShortcutUseItem(slot) => {
                     if let Some(world) = self.world.as_mut() {
-                        let outcome = world.session.handle_combat_action(
-                            CombatAction::ShortcutUseItem(slot),
-                            &world.camera,
-                            None,
-                            None,
-                        );
-                        if should_play_quickbar_sfx(outcome) {
-                            if let Some(audio) = self.audio.as_ref() {
-                                audio.play_game_sfx(13);
+                        if let Some(pending) = world.skill_ui.pending_drag.take() {
+                            if !self.shell.has_modal()
+                                && self.shell.accepts_input(pending.screen_id)
+                                && skill_screen::local_player_dw_id(&world.session)
+                                    == Some(pending.local_dw_id)
+                                && world
+                                    .session
+                                    .sim
+                                    .world
+                                    .local_skills
+                                    .base_level(pending.skill_id)
+                                    .is_some()
+                                && slot < 8
+                            {
+                                let _ = world.session.assign_quickbar(
+                                    world.skill_ui.quickbar_page,
+                                    slot,
+                                    4,
+                                    pending.chosen_level,
+                                    i32::from(pending.skill_id),
+                                );
+                                if let Some(screen) = self
+                                    .shell
+                                    .screens_mut()
+                                    .iter_mut()
+                                    .find(|s| s.id == pending.screen_id)
+                                {
+                                    screen.tree.cancel_drag_and_capture();
+                                }
                             }
-                        }
-                        if push_cast_rejection_notice(world, outcome, now_ms) {
                             result.redraw = true;
+                        } else {
+                            let active_page = world.skill_ui.quickbar_page.saturating_add(1);
+                            let outcome = world.session.handle_combat_action(
+                                CombatAction::ShortcutUseItemByPage {
+                                    slot,
+                                    page: active_page,
+                                },
+                                &world.camera,
+                                None,
+                                None,
+                            );
+                            if should_play_quickbar_sfx(outcome) {
+                                if let Some(audio) = self.audio.as_ref() {
+                                    audio.play_game_sfx(13);
+                                }
+                            }
+                            if push_cast_rejection_notice(world, outcome, now_ms) {
+                                result.redraw = true;
+                            }
                         }
                     }
                 }
@@ -8347,6 +8743,7 @@ impl ScreenHost {
                     | SCRIPT_F4_LOCK_OP_UNLOCK
                     | SCRIPT_F4_PASSWORD
                     | skill_screen::SCRIPT_F5_CLOSE
+                    | skill_screen::SCRIPT_LEVEL_PICKER_CLOSE
                     | skill_screen::SCRIPT_QB_PREV_PAGE
                     | skill_screen::SCRIPT_QB_NEXT_PAGE
                     | crate::minimap::SCRIPT_MINIMAP_LARGE
@@ -8650,7 +9047,13 @@ impl ScreenHost {
                         world.skill_ui.scroll_offset = 0;
                         let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
                         world.skill_ui.info_target = None;
-                        world.skill_ui.hovered_skill = None;
+                        let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
+                    }
+                }
+                skill_screen::SCRIPT_LEVEL_PICKER_CLOSE => {
+                    if close_skill_level_picker(&mut self.shell, &mut world.skill_ui) {
+                        result.closed = Some(skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH);
+                        result.redraw = true;
                     }
                 }
                 skill_screen::SCRIPT_QB_PREV_PAGE | skill_screen::SCRIPT_QB_NEXT_PAGE => {
@@ -8926,13 +9329,13 @@ impl ScreenHost {
                         }
                         world.skill_ui.scroll_offset = 0;
                         world.skill_ui.learn_mode = false;
-                        world.skill_ui.hovered_skill = None;
+                        let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
                     } else if result.closed == Some(f5_hash) {
                         world.skill_ui.scroll_offset = 0;
                         world.skill_ui.learn_mode = false;
                         let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
                         world.skill_ui.info_target = None;
-                        world.skill_ui.hovered_skill = None;
+                        let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
                     }
                 }
                 chat::SCRIPT_CHAT_TOGGLE_F11 => {
@@ -10131,6 +10534,16 @@ impl ScreenHost {
                             world.skill_ui.scroll_offset,
                             world.skill_ui.learn_mode,
                         );
+                    } else if screen.hash == skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH {
+                        if let Some(picker) = world.skill_ui.level_picker {
+                            skill_screen::draw_f5_level_picker_overlay(
+                                screen,
+                                part,
+                                viewport,
+                                &world.session,
+                                picker,
+                            );
+                        }
                     } else if screen.hash == skill_screen::LEGACY_QUICKBAR_HASH {
                         skill_screen::draw_legacy_quickbar_overlay(
                             screen,
@@ -10430,6 +10843,15 @@ impl ScreenHost {
             if !self.shell.has_modal() {
                 if let Some(menu) = world.player_menu.as_ref() {
                     player_interact::draw_player_social_menu(&mut list, viewport, menu);
+                }
+                if let Some(pending) = world.skill_ui.pending_drag {
+                    skill_screen::draw_pending_skill_drag_cursor(
+                        &mut list,
+                        viewport,
+                        &world.session,
+                        pending,
+                        self.last_cursor,
+                    );
                 }
             }
             list
@@ -10969,8 +11391,8 @@ fn sync_skill_ui_panels_inner(
             world.skill_ui.learn_mode = false;
             world.skill_ui.scroll_offset = 0;
             world.skill_ui.info_target = None;
-            world.skill_ui.pending_drag = None;
-            world.skill_ui.hovered_skill = None;
+            let _ = clear_pending_skill_drag(shell, &mut world.skill_ui);
+            let _ = close_skill_level_picker(shell, &mut world.skill_ui);
         }
         jx2_app::PendingSkillUiCommand::Open { learn_mode } => {
             let was_open = shell.screens().iter().any(|s| s.hash == f5_hash);
@@ -10984,7 +11406,8 @@ fn sync_skill_ui_panels_inner(
                 }
                 world.skill_ui.learn_mode = learn_mode;
                 if learn_mode {
-                    world.skill_ui.pending_drag = None;
+                    let _ = clear_pending_skill_drag(shell, &mut world.skill_ui);
+                    let _ = close_skill_level_picker(shell, &mut world.skill_ui);
                 }
             }
         }

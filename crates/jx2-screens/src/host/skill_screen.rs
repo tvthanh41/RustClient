@@ -26,6 +26,7 @@ pub(crate) const LEGACY_F5_NO_ROUTE_HASH: u32 = 0xdb79_3830;
 pub const LEGACY_QUICKBAR_HASH: u32 = 0xf6ac_8088;
 pub const LEGACY_SKILL_BAR_HASH: u32 = 0xbf32_c1af;
 pub const LEGACY_SKILL_TREE_POPUP_HASH: u32 = 0x49ed_0636;
+pub const LEGACY_SELECT_SKILL_LEVEL_HASH: u32 = 0xbf24_03f6;
 
 const SKILL_BAR_CHILD_SECTIONS: [&str; 5] = [
     "ImediaRightSkill",
@@ -36,6 +37,7 @@ const SKILL_BAR_CHILD_SECTIONS: [&str; 5] = [
 ];
 
 pub(crate) const SCRIPT_F5_CLOSE: &str = "SkillF5Close()";
+pub(crate) const SCRIPT_LEVEL_PICKER_CLOSE: &str = "SkillLevelPickerClose()";
 pub(crate) const SCRIPT_QB_PREV_PAGE: &str = "QuickBarPrevPage()";
 pub(crate) const SCRIPT_QB_NEXT_PAGE: &str = "QuickBarNextPage()";
 pub(crate) const SCRIPT_SKILLBAR_LEFT: &str = "Open([[leftskill]])";
@@ -203,10 +205,24 @@ fn apply_pad_header_text(doc: &mut LayoutDoc, pad: &LayoutDoc, pad_main: Option<
 }
 
 /// Normalizes a legacy QuickBar (`0xf6ac8088`) layout document.
-pub(crate) fn prepare_legacy_quickbar_layout(layout: &LayoutDoc) -> LayoutDoc {
+pub fn prepare_legacy_quickbar_layout(layout: &LayoutDoc) -> LayoutDoc {
     let mut doc = layout.clone();
     doc.hash = LEGACY_QUICKBAR_HASH;
     if let Some(main_idx) = find_section_ci(&doc, "Main").or(doc.root) {
+        reparent_unlinked_in_doc(&mut doc, main_idx);
+        doc.root = Some(main_idx);
+    }
+    doc
+}
+
+/// Normalizes a legacy F5 skill level-picker (`0xbf2403f6`) layout document.
+pub fn prepare_legacy_select_skill_level_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_SELECT_SKILL_LEVEL_HASH;
+    if let Some(main_idx) = find_section_ci(&doc, "ImgMain").or(doc.root) {
+        let root_sec = &mut doc.sections[main_idx];
+        root_sec.class = WndClass::WndImage;
+        root_sec.type_declared = true;
         reparent_unlinked_in_doc(&mut doc, main_idx);
         doc.root = Some(main_idx);
     }
@@ -397,7 +413,7 @@ pub(crate) fn bind_legacy_f5_widgets(
 }
 
 /// Binds native widget classes, scripts, and collapsed sub-bar visibility on the legacy QuickBar (`0xf6ac8088`).
-pub(crate) fn bind_legacy_quickbar_widgets(
+pub fn bind_legacy_quickbar_widgets(
     screen: &mut OpenScreen,
     sprite_exists: impl FnMut(u32) -> bool,
 ) {
@@ -484,12 +500,94 @@ pub fn bind_legacy_skill_bar_widgets(screen: &mut OpenScreen) {
     }
 }
 
+/// Binds `ImgMain` (`Image` vs `BigImage` at `0x006d426a`), `SkillBox_0..19`, and buttons on `0xbf2403f6`.
+pub(crate) fn bind_legacy_select_skill_level_widgets(
+    screen: &mut OpenScreen,
+    max_level: u8,
+    mut sprite_exists: impl FnMut(u32) -> bool,
+) {
+    if screen.hash != LEGACY_SELECT_SKILL_LEVEL_HASH {
+        return;
+    }
+    let max_slots = usize::from(max_level.min(20));
+    if let Some(root_local) = screen.tree.widget(screen.root).map(|w| w.local) {
+        if max_slots > 10 {
+            let big_img = screen
+                .tree
+                .widget(screen.root)
+                .and_then(|w| w.props.get_bytes("BigImage"))
+                .filter(|b| !b.is_empty())
+                .map(Vec::from);
+            if let Some(big) = big_img {
+                if let Some(w) = screen.tree.widget_mut(screen.root) {
+                    w.props.insert("Image", RawValue::raw(big));
+                }
+            }
+            if root_local.width < 229 || root_local.height < 217 {
+                screen.tree.set_local_rect(
+                    screen.root,
+                    RectI::new(
+                        root_local.x,
+                        root_local.y,
+                        root_local.width.max(229),
+                        root_local.height.max(217),
+                    ),
+                );
+            }
+        } else {
+            screen.tree.set_local_rect(
+                screen.root,
+                RectI::new(root_local.x, root_local.y, root_local.width.max(228), 128),
+            );
+        }
+    }
+
+    set_widget_class_and_script(
+        screen,
+        "CloseBtn",
+        WndClass::WndButton,
+        Some(SCRIPT_LEVEL_PICKER_CLOSE),
+    );
+    set_widget_class_and_script(screen, "BtnHelp", WndClass::WndButton, None);
+    if let Some(id) = screen.tree.find("BtnHelp") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.insert(WidgetFlags::DISABLED);
+        }
+    }
+
+    for i in 0..20usize {
+        let box_name = format!("SkillBox_{i}");
+        if i < max_slots {
+            if let Some(id) = screen.tree.find(&box_name) {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.class = WndClass::WndObjectBox;
+                    w.flags.remove(WidgetFlags::HIDDEN | WidgetFlags::DUMMY);
+                    w.flags.insert(WidgetFlags::INTERACTIVE);
+                }
+            }
+        } else {
+            hide_widget_by_name(screen, &box_name);
+        }
+        hide_widget_by_name(screen, &format!("TxtLevel_{i}"));
+    }
+
+    strip_missing_sprites(screen, &mut sprite_exists);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PendingSkillDrag {
     pub screen_id: ScreenId,
     pub local_dw_id: u32,
     pub skill_id: u16,
+    pub chosen_level: u8,
     pub start: PointI,
+    pub sticky: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SkillLevelPickerState {
+    pub skill_id: u16,
+    pub max_level: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -620,6 +718,8 @@ pub(crate) struct SkillHoverTarget {
 pub(crate) struct SkillUiState {
     pub scroll_offset: usize,
     pub pending_drag: Option<PendingSkillDrag>,
+    pub pending_drag_right_cancel: bool,
+    pub level_picker: Option<SkillLevelPickerState>,
     pub info_target: Option<(u32, u16)>,
     pub quickbar_page: u8,
     pub active_f5_route: Option<u8>,
@@ -1146,6 +1246,109 @@ fn hit_f5_row(
     .map(|row| (screen.id, row))
 }
 
+pub(crate) struct LegacyF5SkillHit {
+    pub screen_id: ScreenId,
+    pub skill_id: u16,
+    pub learned_level: u8,
+}
+
+pub(crate) fn hit_legacy_f5_active_skill(
+    shell: &DawnUiShell,
+    session: &GameSession,
+    cursor: PointI,
+    learn_mode: bool,
+) -> Option<LegacyF5SkillHit> {
+    if learn_mode {
+        return None;
+    }
+    let top_screen = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|screen| screen.tree.hit_test(cursor).is_some())?;
+    if top_screen.hash != LEGACY_F5_FRAME_HASH || !shell.accepts_input(top_screen.id) {
+        return None;
+    }
+    let viewport = shell.viewport();
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    legacy_f5_skill_boxes(top_screen, viewport_rect)
+        .into_iter()
+        .find_map(|sbox| {
+            if !sbox.scissor.contains(cursor)
+                || !widget_matches_top_hit(&top_screen.tree, sbox.widget, cursor)
+            {
+                return None;
+            }
+            let learned_level = session
+                .sim
+                .world
+                .local_skills
+                .base_level(sbox.skill_id)
+                .filter(|&lvl| lvl > 0)?;
+            let is_active = sbox.skill_id == 20
+                || session
+                    .sim
+                    .world
+                    .skills
+                    .get(sbox.skill_id)
+                    .is_none_or(|def| def.skill_type % 100 != 3);
+            is_active.then_some(LegacyF5SkillHit {
+                screen_id: top_screen.id,
+                skill_id: sbox.skill_id,
+                learned_level: learned_level.min(u16::from(u8::MAX)) as u8,
+            })
+        })
+}
+
+pub(crate) fn hit_level_picker_slot(
+    shell: &DawnUiShell,
+    skill_ui: &SkillUiState,
+    cursor: PointI,
+) -> Option<(u8, RectI)> {
+    let picker = skill_ui.level_picker?;
+    let max_slots = picker.max_level.min(20);
+    if max_slots == 0 || shell.has_modal() {
+        return None;
+    }
+    let viewport = shell.viewport();
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    if !viewport_rect.contains(cursor) {
+        return None;
+    }
+    let screen = shell
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_SELECT_SKILL_LEVEL_HASH)?;
+    if !shell.accepts_input(screen.id) {
+        return None;
+    }
+    let top_at_cursor = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| !shell.accepts_input(s.id) || s.tree.hit_test(cursor).is_some())?;
+    if top_at_cursor.id != screen.id {
+        return None;
+    }
+    for i in 0..max_slots {
+        let name = format!("SkillBox_{i}");
+        let Some(wid) = screen.tree.find(&name) else {
+            continue;
+        };
+        if !is_widget_tree_visible(&screen.tree, wid) {
+            continue;
+        }
+        let Some(w) = screen.tree.widget(wid) else {
+            continue;
+        };
+        let scissor = w.absolute.intersect(&w.clip).intersect(&viewport_rect);
+        if scissor.contains(cursor) && widget_matches_top_hit(&screen.tree, wid, cursor) {
+            return Some((i, w.absolute));
+        }
+    }
+    None
+}
+
 pub(crate) fn hit_f5_skill_row(
     shell: &DawnUiShell,
     session: &GameSession,
@@ -1156,28 +1359,6 @@ pub(crate) fn hit_f5_skill_row(
     if learn_mode {
         return None;
     }
-    let top_screen = shell
-        .screens()
-        .iter()
-        .rev()
-        .find(|screen| screen.tree.hit_test(cursor).is_some())?;
-    if top_screen.hash == LEGACY_F5_FRAME_HASH && shell.accepts_input(top_screen.id) {
-        let viewport = shell.viewport();
-        let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
-        return legacy_f5_skill_boxes(top_screen, viewport_rect)
-            .into_iter()
-            .find(|sbox| {
-                sbox.scissor.contains(cursor)
-                    && session
-                        .sim
-                        .world
-                        .local_skills
-                        .base_level(sbox.skill_id)
-                        .is_some()
-            })
-            .map(|sbox| (top_screen.id, sbox.skill_id));
-    }
-
     let (id, row) = hit_f5_row(shell, session, cursor, scroll_offset, learn_mode)?;
     session
         .sim
@@ -1493,6 +1674,135 @@ pub(crate) fn draw_f5_overlay(
     }
 }
 
+pub(crate) fn draw_f5_level_picker_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    session: &GameSession,
+    picker: SkillLevelPickerState,
+) {
+    let Some(root) = screen.tree.widget(screen.root) else {
+        return;
+    };
+    if root.flags.contains(WidgetFlags::HIDDEN) {
+        return;
+    }
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let icon_key = session
+        .sim
+        .world
+        .skills
+        .icon_path_bytes(picker.skill_id)
+        .filter(|path| !path.is_empty())
+        .map(|path| SpriteKey::from_path_bytes(path, 0))
+        .unwrap_or(SpriteKey::SOLID);
+    let max_slots = picker.max_level.min(20);
+    for i in 0..max_slots {
+        let box_name = format!("SkillBox_{i}");
+        let Some(wid) = screen.tree.find(&box_name) else {
+            continue;
+        };
+        if !is_widget_tree_visible(&screen.tree, wid) {
+            continue;
+        }
+        let Some(w) = screen.tree.widget(wid) else {
+            continue;
+        };
+        let scissor = w.absolute.intersect(&w.clip).intersect(&viewport_rect);
+        if scissor.is_empty() {
+            continue;
+        }
+        if icon_key == SpriteKey::SOLID {
+            append_solid_box(
+                part,
+                wid,
+                w.absolute,
+                [36, 42, 56, 220],
+                [110, 124, 148, 255],
+                scissor,
+            );
+        } else {
+            part.items.push(DrawItem::Quad(UiQuad {
+                widget: wid,
+                key: icon_key,
+                dst: w.absolute,
+                tint: [255, 255, 255, 255],
+                scissor,
+                stretch: true,
+                src: None,
+            }));
+            part.stats.quads += 1;
+        }
+        let label_rect = RectI::new(
+            w.absolute.x,
+            w.absolute.y + w.absolute.height - 15,
+            (w.absolute.width - 2).max(1),
+            14,
+        );
+        let label_scissor = label_rect.intersect(&w.clip).intersect(&viewport_rect);
+        if !label_scissor.is_empty() {
+            part.items.push(DrawItem::Text(UiTextCmd {
+                widget: wid,
+                text: Arc::from((i + 1).to_string()),
+                font: 12,
+                color: [166, 255, 202],
+                border: Some([0, 0, 0]),
+                rect: label_rect,
+                h_align: 2,
+                v_align: 2,
+                multiline: false,
+                row_space: 0,
+                scissor: label_scissor,
+            }));
+            part.stats.texts += 1;
+        }
+    }
+}
+
+pub(crate) fn draw_pending_skill_drag_cursor(
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    session: &GameSession,
+    pending: PendingSkillDrag,
+    cursor: PointI,
+) {
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let dst = RectI::new(cursor.x - 18, cursor.y - 18, 36, 36);
+    let scissor = dst.intersect(&viewport_rect);
+    if scissor.is_empty() {
+        return;
+    }
+    let icon_key = session
+        .sim
+        .world
+        .skills
+        .icon_path_bytes(pending.skill_id)
+        .filter(|path| !path.is_empty())
+        .map(|path| SpriteKey::from_path_bytes(path, 0))
+        .unwrap_or(SpriteKey::SOLID);
+    if icon_key == SpriteKey::SOLID {
+        append_solid_box(
+            part,
+            HUD_DRAW_TAG,
+            dst,
+            [42, 54, 74, 220],
+            [166, 255, 202, 255],
+            scissor,
+        );
+    } else {
+        part.items.push(DrawItem::Quad(UiQuad {
+            widget: HUD_DRAW_TAG,
+            key: icon_key,
+            dst,
+            tint: [255, 255, 255, 220],
+            scissor,
+            stretch: true,
+            src: None,
+        }));
+        part.stats.quads += 1;
+    }
+}
+
 pub(crate) fn draw_f5_info_overlay(
     screen: &OpenScreen,
     part: &mut DrawList,
@@ -1655,10 +1965,48 @@ pub(crate) fn draw_legacy_quickbar_overlay(
         return;
     };
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let main_clip = screen
+        .tree
+        .widget(screen.root)
+        .map(|w| w.absolute.intersect(&viewport_rect))
+        .unwrap_or(viewport_rect);
+    let special_spec = {
+        let base_box = screen
+            .tree
+            .find("MainBox_0")
+            .and_then(|id| screen.tree.widget(id));
+        let sn = screen
+            .tree
+            .find("SpecialNum_0")
+            .and_then(|id| screen.tree.widget(id));
+        match (base_box, sn) {
+            (Some(b), Some(s)) => {
+                let w = if s.local.width > 0 { s.local.width } else { 13 };
+                let h = s
+                    .props
+                    .get_i32("Height")
+                    .or_else(|| s.props.get_i32("Heigh"))
+                    .filter(|&h| h > 0)
+                    .unwrap_or(12);
+                let color = s.props.get_color("Color").unwrap_or([130, 202, 156]);
+                let h_align = s.props.get_i32("HAlign").unwrap_or(2).clamp(0, 2) as u8;
+                (
+                    s.local.x - b.local.x,
+                    s.local.y - b.local.y,
+                    w,
+                    h,
+                    color,
+                    h_align,
+                )
+            }
+            _ => (5, 27, 13, 12, [130, 202, 156], 2),
+        }
+    };
     let clipped = rects.map(|rect| rect.intersect(&viewport_rect));
     let views = session.quickbar_page_views(page);
 
     let mut stack_counts = [None; 8];
+    let mut skill_levels = [None; 8];
     for view in &views {
         let Some(entry) = view.entry else {
             continue;
@@ -1677,6 +2025,9 @@ pub(crate) fn draw_legacy_quickbar_overlay(
             continue;
         }
         let icon_key = if entry.entry_type == 4 {
+            if entry.sub_param > 0 {
+                skill_levels[col] = Some(entry.sub_param);
+            }
             u16::try_from(entry.entry_id)
                 .ok()
                 .and_then(|skill_id| session.sim.world.skills.icon_path_bytes(skill_id))
@@ -1782,6 +2133,27 @@ pub(crate) fn draw_legacy_quickbar_overlay(
                 scissor,
             }));
             part.stats.texts += 1;
+        }
+        if let Some(chosen_level) = skill_levels[col] {
+            let (dx, dy, w, h, color, h_align) = special_spec;
+            let special_rect = RectI::new(rect.x + dx, rect.y + dy, w, h);
+            let special_scissor = special_rect.intersect(&main_clip);
+            if !special_scissor.is_empty() {
+                part.items.push(DrawItem::Text(UiTextCmd {
+                    widget: screen.root,
+                    text: Arc::from(chosen_level.to_string()),
+                    font: 11,
+                    color,
+                    border: Some([0, 0, 0]),
+                    rect: special_rect,
+                    h_align,
+                    v_align: 1,
+                    multiline: false,
+                    row_space: 0,
+                    scissor: special_scissor,
+                }));
+                part.stats.texts += 1;
+            }
         }
     }
 
@@ -2145,6 +2517,21 @@ pub(crate) fn resolve_hovered_skill(
         .find(|s| !shell.accepts_input(s.id) || s.tree.hit_test(logical_pt).is_some())?;
     if !shell.accepts_input(top_screen.id) {
         return None;
+    }
+
+    // 1b. KUiSelectSkillLevel popup (`0xbf2403f6`) SkillBox_0..19.
+    if let Some(picker) = skill_ui.level_picker {
+        if top_screen.hash == LEGACY_SELECT_SKILL_LEVEL_HASH {
+            if let Some((slot_idx, box_rect)) = hit_level_picker_slot(shell, skill_ui, logical_pt) {
+                return Some(SkillHoverTarget {
+                    skill_id: picker.skill_id,
+                    level: slot_idx + 1,
+                    show_next_level: false,
+                    anchor_rect: box_rect,
+                });
+            }
+            return None;
+        }
     }
 
     // 2. F5 (LEGACY_F5_FRAME_HASH) visible SkillBox_* / SkillBox_Jump.

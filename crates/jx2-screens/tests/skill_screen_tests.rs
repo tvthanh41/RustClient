@@ -4,18 +4,24 @@ use std::sync::Arc;
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
-use jx2_protocol::npc::{PackedNpcPosition, S2cNpcPosMinSync, S2cSyncWorld};
+use jx2_combat::CastDecision;
+use jx2_item::{ItemKey, ROOM_BAG, ROOM_EQUIP};
+use jx2_protocol::npc::{PackedNpcPosition, S2cNpcPosMinSync, S2cNpcTagValueSync, S2cSyncWorld};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sSetQuickBar, ClientPacket, ProtocolDispatcher,
-    S2cOpenUiSync, S2cPlayerShowChat, ServerPacket,
+    C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sSetQuickBar, C2sUseItem, ClientPacket,
+    ItemGridCoord, ProtocolDispatcher, S2cItemSync, S2cOpenUiSync, S2cPlayerShowChat, ServerPacket,
 };
 use jx2_screens::host::{
-    compose_legacy_f5_layout, world_item_layouts, ScreenHost, LEGACY_F5_FRAME_HASH,
+    bind_legacy_quickbar_widgets, compose_legacy_f5_layout, prepare_legacy_quickbar_layout,
+    prepare_legacy_select_skill_level_layout, world_item_layouts, ScreenHost, LEGACY_F5_FRAME_HASH,
+    LEGACY_QUICKBAR_HASH, LEGACY_SELECT_SKILL_LEVEL_HASH,
 };
 use jx2_screens::npc_dialog_panel::{NPC_MSG_SEL_HASH, NPC_TALK_INFO_HASH};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
-use jx2_ui::{parse_layout, DawnUiShell, DrawItem, LayoutLoader, RectI, SpriteKey};
+use jx2_ui::{
+    parse_layout, DawnUiShell, DrawItem, LayoutLoader, PointI, RectI, SpriteKey, F4_INVENTORY_HASH,
+};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
     RegionCoord, SkillDef, SkillTable, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
@@ -1350,6 +1356,13 @@ fn legacy_f5_gates_learn_buttons_on_s2c_and_draws_levels_at_use_level_label_btn(
     let metrics = FixedMetrics { per_char: 7 };
     let mut host = world_host(&vfs, shell);
     bind_local_player_with_route(&mut host, 11);
+    feed_s2c(
+        &mut host,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 1001,
+            pairs: vec![(0x14, 0), (0x15, 100), (0x16, 0), (0x17, 100)],
+        }),
+    );
     feed_learned_skill_raw(&mut host, 103, 4);
     feed_learned_skill_raw(&mut host, 2328, 1);
     feed_learned_skill_raw(&mut host, 20, 2);
@@ -1429,10 +1442,29 @@ fn legacy_f5_gates_learn_buttons_on_s2c_and_draws_levels_at_use_level_label_btn(
         );
     }
 
-    // Clicking '+' corner in normal mode does NOT emit learn_skill; dragging learned skill works.
+    // Clicking '+' corner in normal mode does NOT emit learn_skill; dragging SkillBox_Jump (ID 20) works.
     let _ = host.handle_input(
         &mouse_down((box0_rect.x as f32 + 20.0, box0_rect.y as f32 + 20.0)),
         15,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_up((box0_rect.x as f32 + 20.0, box0_rect.y as f32 + 20.0)),
+        16,
+        &metrics,
+    );
+    assert!(
+        !drain_packets(&mut host)
+            .into_iter()
+            .any(|p| matches!(p, ClientPacket::Notify(_))),
+        "normal mode clicking '+' corner must NOT emit learn_skill"
+    );
+    let _ = host.handle_input(
+        &mouse_down((
+            box_jump_rect.center().x as f32,
+            box_jump_rect.center().y as f32,
+        )),
+        17,
         &metrics,
     );
     let _ = host.handle_input(&mouse_up((124.0, 568.0)), 18, &metrics);
@@ -1440,7 +1472,7 @@ fn legacy_f5_gates_learn_buttons_on_s2c_and_draws_levels_at_use_level_label_btn(
         drain_packets(&mut host)
             .into_iter()
             .any(|p| matches!(p, ClientPacket::SetQuickBar(_))),
-        "normal mode allows dragging learned SkillBox to QuickBar"
+        "normal mode allows dragging learned SkillBox_Jump to QuickBar"
     );
 
     // 2. S2C 0x32/0x07 ui_id=1, param=2 activates learn_mode == true with INI eligibility gates.
@@ -1588,6 +1620,13 @@ fn f5_hover_renders_learned_and_unlearned_skill_tooltips_and_clears_on_leave() {
     let metrics = FixedMetrics { per_char: 7 };
     let mut host = world_host(&vfs, shell);
     bind_local_player_with_route(&mut host, 11);
+    feed_s2c(
+        &mut host,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 1001,
+            pairs: vec![(0x14, 0), (0x15, 100), (0x16, 0), (0x17, 100)],
+        }),
+    );
     feed_learned_skill_raw(&mut host, 103, 4);
     let _ = drain_packets(&mut host);
 
@@ -1761,6 +1800,13 @@ fn f5_hover_clears_on_local_close_paths_and_modal_open() {
     let metrics = FixedMetrics { per_char: 7 };
     let mut host = world_host(&vfs, shell);
     bind_local_player_with_route(&mut host, 11);
+    feed_s2c(
+        &mut host,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 1001,
+            pairs: vec![(0x14, 0), (0x15, 100), (0x16, 0), (0x17, 100)],
+        }),
+    );
     feed_learned_skill_raw(&mut host, 103, 4);
     let _ = drain_packets(&mut host);
 
@@ -2040,5 +2086,1085 @@ SkillId=110\n";
     assert!(
         intra_move.redraw,
         "MouseMove within a hovered skill slot must set redraw=true"
+    );
+}
+
+#[test]
+fn legacy_f5_level_picker_quickbar_page_bind_special_num_and_cast() {
+    let vfs = pak_vfs(&[
+        "shiina.pak",
+        "update_c.pak",
+        "settings_c.pak",
+        "settings.pak",
+        "ui.pak",
+        "image.pak",
+        "uimage.pak",
+    ]);
+    let data_dir = Path::new(REAL_CLIENT_DIR).join("data");
+    let archives = vec![
+        PakArchive::open(data_dir.join("shiina.pak")).unwrap(),
+        PakArchive::open(data_dir.join("update_c.pak")).unwrap(),
+        PakArchive::open(data_dir.join("ui.pak")).unwrap(),
+    ];
+    let frame_doc = LayoutLoader::from_archive_hashes(&[LEGACY_F5_FRAME_HASH], &archives)
+        .unwrap()
+        .by_hash(LEGACY_F5_FRAME_HASH)
+        .unwrap()
+        .clone();
+    let pad_doc = LayoutLoader::from_archive_hashes(&[0xf2ac_33c8], &archives)
+        .unwrap()
+        .by_hash(0xf2ac_33c8)
+        .unwrap()
+        .clone();
+    let jump_doc = LayoutLoader::from_archive_hashes(&[0xedd1_0ced], &archives)
+        .unwrap()
+        .by_hash(0xedd1_0ced)
+        .unwrap()
+        .clone();
+    let picker_doc =
+        LayoutLoader::from_archive_hashes(&[LEGACY_SELECT_SKILL_LEVEL_HASH], &archives)
+            .unwrap()
+            .by_hash(LEGACY_SELECT_SKILL_LEVEL_HASH)
+            .unwrap()
+            .clone();
+    let qb_doc = LayoutLoader::from_archive_hashes(&[LEGACY_QUICKBAR_HASH], &archives)
+        .unwrap()
+        .by_hash(LEGACY_QUICKBAR_HASH)
+        .unwrap()
+        .clone();
+
+    let mut docs = world_item_layouts();
+    docs.push(compose_legacy_f5_layout(
+        &frame_doc,
+        &pad_doc,
+        Some(&jump_doc),
+    ));
+    docs.push(prepare_legacy_select_skill_level_layout(&picker_doc));
+    docs.push(prepare_legacy_quickbar_layout(&qb_doc));
+
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open(LEGACY_QUICKBAR_HASH));
+    if let Some(qb_screen) = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == LEGACY_QUICKBAR_HASH)
+    {
+        bind_legacy_quickbar_widgets(qb_screen, |_| true);
+    }
+
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut host = world_host(&vfs, shell);
+    bind_local_player_with_route(&mut host, 11);
+    feed_s2c(
+        &mut host,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 1001,
+            pairs: vec![(0x14, 0), (0x15, 100), (0x16, 0), (0x17, 100)],
+        }),
+    );
+    // Equip gloves (detail 0) so active skill 105 (WeaponLimit=1) is valid for check_cast.
+    let gloves = {
+        let session = host.world_session().unwrap();
+        let catalog = session.item_catalog().expect("item_catalog");
+        (1..=100u16)
+            .map(|particular| ItemKey {
+                genre: 0,
+                detail: 0,
+                particular,
+            })
+            .find(|&key| catalog.get(key).is_some())
+            .expect("gloves in catalog")
+    };
+    feed_s2c(
+        &mut host,
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            9101,
+            gloves.genre,
+            gloves.detail,
+            gloves.particular,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_EQUIP, 0, 2),
+        ))),
+    );
+    // Skill 103 (passive Type=3 in route 11) at level 4;
+    // Skill 105 (active Type=2, SkillBox_2) at level 4 (<=10 -> Image);
+    // Skill 113 (active Type=1, SkillBox_10) at level 12 (>10 -> BigImage);
+    // Khinh cong 20 at level 2.
+    feed_learned_skill_raw(&mut host, 103, 4);
+    feed_learned_skill_raw(&mut host, 105, 4);
+    feed_learned_skill_raw(&mut host, 113, 12);
+    feed_learned_skill_raw(&mut host, 20, 2);
+    // Sync a bag potion (item 7001) and bind it on page 1 slot 0 to verify item SpecialNum stays blank.
+    feed_s2c(
+        &mut host,
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            7001,
+            1,
+            0,
+            1,
+            5,
+            0,
+            ItemGridCoord::new(ROOM_BAG, 0, 0),
+        ))),
+    );
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .assign_quickbar(1, 0, 5, 0, 7001)
+        .is_some());
+    let _ = drain_packets(&mut host);
+
+    // Open F5.
+    let open_res = host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics);
+    assert_eq!(open_res.opened, Some(LEGACY_F5_FRAME_HASH));
+
+    let (box0_rect, box2_rect, box10_rect, box_jump_rect, qb_next_rect, qb_slot2_rect) = {
+        let f5 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .expect("F5 open");
+        let qb = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_QUICKBAR_HASH)
+            .expect("QuickBar open");
+        let rect_of = |screen: &jx2_ui::OpenScreen, name: &str| {
+            let id = screen
+                .tree
+                .find(name)
+                .unwrap_or_else(|| panic!("missing {name}"));
+            screen.tree.widget(id).unwrap().absolute
+        };
+        let base_box = rect_of(qb, "MainBox_0");
+        let interval_x = qb
+            .tree
+            .widget(qb.root)
+            .and_then(|w| w.props.get_i32("BoxIntervalX"))
+            .unwrap_or(42);
+        let slot2 = RectI::new(
+            base_box.x + 2 * interval_x,
+            base_box.y,
+            base_box.width.max(36),
+            base_box.height.max(36),
+        );
+        (
+            rect_of(f5, "SkillBox_0"),
+            rect_of(f5, "SkillBox_2"),
+            rect_of(f5, "SkillBox_10"),
+            rect_of(f5, "SkillBox_Jump"),
+            rect_of(qb, "BtnMainNextPage"),
+            slot2,
+        )
+    };
+
+    // 1. Clicking passive skill (SkillBox_0, ID 103, Type=3) does NOT open level_picker.
+    let _ = host.handle_input(
+        &mouse_down((box0_rect.center().x as f32, box0_rect.center().y as f32)),
+        12,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_up((box0_rect.center().x as f32, box0_rect.center().y as f32)),
+        14,
+        &metrics,
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_SELECT_SKILL_LEVEL_HASH),
+        "passive skill click must not open level_picker"
+    );
+
+    // 2. Clicking active skill 113 (SkillBox_10, level 12 > 10) opens level_picker with BigImage & 12 visible slots.
+    let _ = host.handle_input(
+        &mouse_down((box10_rect.center().x as f32, box10_rect.center().y as f32)),
+        16,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_up((box10_rect.center().x as f32, box10_rect.center().y as f32)),
+        18,
+        &metrics,
+    );
+    {
+        let picker = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_SELECT_SKILL_LEVEL_HASH)
+            .expect("level_picker must open for skill 113");
+        let root_w = picker.tree.widget(picker.root).unwrap();
+        assert_eq!(
+            root_w.props.get_bytes("Image"),
+            root_w.props.get_bytes("BigImage"),
+            "learned_level > 10 must select BigImage"
+        );
+        assert!(
+            !picker
+                .tree
+                .widget(picker.tree.find("SkillBox_11").unwrap())
+                .unwrap()
+                .flags
+                .contains(jx2_ui::WidgetFlags::HIDDEN),
+            "SkillBox_11 (level 12) must be visible"
+        );
+        assert!(
+            picker
+                .tree
+                .widget(picker.tree.find("SkillBox_12").unwrap())
+                .unwrap()
+                .flags
+                .contains(jx2_ui::WidgetFlags::HIDDEN),
+            "SkillBox_12 (beyond learned level 12) must be hidden"
+        );
+    }
+
+    // Escape closes level_picker without closing F5.
+    let esc_picker = host.handle_input(&key_down(KeyCode::Escape, false), 20, &metrics);
+    assert_eq!(esc_picker.closed, Some(LEGACY_SELECT_SKILL_LEVEL_HASH));
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_F5_FRAME_HASH),
+        "F5 must stay open when Escape closes level_picker"
+    );
+
+    // 3. Clicking active skill 105 (SkillBox_2, level 4 <= 10) opens level_picker with Image (128px) & 4 visible slots.
+    let _ = host.handle_input(
+        &mouse_down((box2_rect.center().x as f32, box2_rect.center().y as f32)),
+        22,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_up((box2_rect.center().x as f32, box2_rect.center().y as f32)),
+        24,
+        &metrics,
+    );
+    let (slot1_rect, slot2_rect, close_rect) = {
+        let picker = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_SELECT_SKILL_LEVEL_HASH)
+            .expect("level_picker must open for skill 105");
+        let root_w = picker.tree.widget(picker.root).unwrap();
+        assert_eq!(
+            root_w.absolute.height, 128,
+            "learned_level <= 10 must use 128px Image height"
+        );
+        assert!(
+            !picker
+                .tree
+                .widget(picker.tree.find("SkillBox_3").unwrap())
+                .unwrap()
+                .flags
+                .contains(jx2_ui::WidgetFlags::HIDDEN),
+            "SkillBox_3 (level 4) must be visible"
+        );
+        assert!(
+            picker
+                .tree
+                .widget(picker.tree.find("SkillBox_4").unwrap())
+                .unwrap()
+                .flags
+                .contains(jx2_ui::WidgetFlags::HIDDEN),
+            "SkillBox_4 (beyond learned level 4) must be hidden"
+        );
+        let rect_of = |name: &str| {
+            picker
+                .tree
+                .widget(picker.tree.find(name).unwrap())
+                .unwrap()
+                .absolute
+        };
+        (
+            rect_of("SkillBox_1"),
+            rect_of("SkillBox_2"),
+            rect_of("CloseBtn"),
+        )
+    };
+
+    // Hovering SkillBox_2 (level 3) shows level 3 tooltip without "Cấp kế tiếp".
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: (slot2_rect.center().x as f32, slot2_rect.center().y as f32),
+            physical: (slot2_rect.center().x as f64, slot2_rect.center().y as f64),
+        },
+        26,
+        &metrics,
+    );
+    let hover_dl = host.draw_list(26, &metrics);
+    let skill_105_name = host
+        .world_session()
+        .unwrap()
+        .sim
+        .world
+        .skills
+        .resource_entry(105)
+        .unwrap()
+        .name
+        .clone();
+    let picker_tip = hover_dl
+        .texts()
+        .find(|t| t.text.as_ref().contains(&skill_105_name))
+        .expect("hovering level_picker slot 2 must emit skill tooltip");
+    assert!(
+        picker_tip.text.as_ref().contains("Luyện đến: cấp 3"),
+        "picker hover must show chosen level 3: {}",
+        picker_tip.text
+    );
+    assert!(
+        !picker_tip.text.as_ref().contains("Cấp kế tiếp"),
+        "picker hover must set show_next_level=false"
+    );
+
+    // Right-click SkillBox_1 (level 2) selects right skill (105, 2) and closes level_picker.
+    let _ = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Right,
+            logical: (slot1_rect.center().x as f32, slot1_rect.center().y as f32),
+        },
+        28,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &InputEvent::MouseUp {
+            button: MouseButton::Right,
+            logical: (slot1_rect.center().x as f32, slot1_rect.center().y as f32),
+        },
+        30,
+        &metrics,
+    );
+    assert_eq!(
+        host.world_session().unwrap().selected_right_skill(),
+        Some((105, 2)),
+        "right-click slot 1 in level_picker must select skill 105 at level 2"
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_SELECT_SKILL_LEVEL_HASH),
+        "right-click in level_picker must close popup"
+    );
+
+    // Re-open picker and test CloseBtn closes it.
+    let _ = host.handle_input(
+        &mouse_down((box2_rect.center().x as f32, box2_rect.center().y as f32)),
+        32,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_up((box2_rect.center().x as f32, box2_rect.center().y as f32)),
+        34,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_down((close_rect.center().x as f32, close_rect.center().y as f32)),
+        36,
+        &metrics,
+    );
+    let close_res = host.handle_input(
+        &mouse_up((close_rect.center().x as f32, close_rect.center().y as f32)),
+        38,
+        &metrics,
+    );
+    assert_eq!(close_res.closed, Some(LEGACY_SELECT_SKILL_LEVEL_HASH));
+
+    // Switch QuickBar to page 1 via BtnMainNextPage.
+    let _ = host.handle_input(
+        &mouse_down((
+            qb_next_rect.center().x as f32,
+            qb_next_rect.center().y as f32,
+        )),
+        40,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_up((
+            qb_next_rect.center().x as f32,
+            qb_next_rect.center().y as f32,
+        )),
+        42,
+        &metrics,
+    );
+
+    // 4. Open level_picker for skill 105, click level 3 (SkillBox_2), and drop onto QuickBar slot 2 on page 1.
+    let _ = host.handle_input(
+        &mouse_down((box2_rect.center().x as f32, box2_rect.center().y as f32)),
+        44,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_up((box2_rect.center().x as f32, box2_rect.center().y as f32)),
+        46,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_down((slot2_rect.center().x as f32, slot2_rect.center().y as f32)),
+        48,
+        &metrics,
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_SELECT_SKILL_LEVEL_HASH),
+        "left-clicking slot in level_picker must close popup and start drag"
+    );
+    // While pending_drag is active, draw_list renders the cursor drag icon at cursor.
+    let drag_dl = host.draw_list(50, &metrics);
+    assert!(
+        drag_dl
+            .quads()
+            .any(|q| q.dst.width == 36 && q.dst.height == 36),
+        "pending_drag must render 36x36 cursor drag icon"
+    );
+    let _ = host.handle_input(
+        &mouse_up((
+            qb_slot2_rect.center().x as f32,
+            qb_slot2_rect.center().y as f32,
+        )),
+        52,
+        &metrics,
+    );
+    let bind_packets = drain_packets(&mut host);
+    assert_eq!(
+        bind_packets,
+        vec![ClientPacket::SetQuickBar(C2sSetQuickBar::new(
+            2, 1, 4, 3, 105
+        ))],
+        "dropping level 3 onto QuickBar slot 2 on page 1 must emit C2sSetQuickBar"
+    );
+
+    // 5. Verify SpecialNum_2 renders "3" in #82CA9C ([130, 202, 156]) while item slot 0 leaves SpecialNum blank.
+    let qb_draw = host.draw_list(54, &metrics);
+    assert!(
+        qb_draw
+            .texts()
+            .any(|t| { t.text.as_ref() == "3" && t.color == [130, 202, 156] && t.h_align == 2 }),
+        "QuickBar slot 2 must render SpecialNum_2 = \"3\" in #82CA9C"
+    );
+    assert!(
+        !qb_draw
+            .texts()
+            .any(|t| t.color == [130, 202, 156] && t.rect.x < qb_slot2_rect.x),
+        "item slot 0 (entry_type == 5) must leave SpecialNum blank"
+    );
+
+    // 6. Pressing '3' on page 1 selects (105, 3) and check_cast evaluates at level 3.
+    let _ = host.handle_input(&key_down(KeyCode::Num3, false), 56, &metrics);
+    assert_eq!(
+        host.world_session().unwrap().selected_right_skill(),
+        Some((105, 3)),
+        "pressing '3' on QuickBar page 1 must select (105, 3)"
+    );
+    let cast_decision = host
+        .world_session()
+        .unwrap()
+        .check_cast(105, jx2_combat::CastTarget::GroundMps { x: 16, y: 0 });
+    match cast_decision {
+        CastDecision::Admitted(admitted) => {
+            assert_eq!(admitted.skill_id, 105);
+            assert_eq!(admitted.skill_level, 3);
+        }
+        other => panic!("expected check_cast to admit skill 105 at level 3, got {other:?}"),
+    }
+
+    // 7. Clicking SkillBox_Jump (20) starts sticky PendingSkillDrag directly; pressing '4' binds it to page 1 col 3.
+    let _ = host.handle_input(
+        &mouse_down((
+            box_jump_rect.center().x as f32,
+            box_jump_rect.center().y as f32,
+        )),
+        60,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_up((
+            box_jump_rect.center().x as f32,
+            box_jump_rect.center().y as f32,
+        )),
+        62,
+        &metrics,
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_SELECT_SKILL_LEVEL_HASH),
+        "Khinh cong (ID 20) must drag directly without opening level_picker"
+    );
+    let _ = host.handle_input(&key_down(KeyCode::Num4, false), 64, &metrics);
+    assert_eq!(
+        drain_packets(&mut host),
+        vec![ClientPacket::SetQuickBar(C2sSetQuickBar::new(
+            3, 1, 4, 2, 20
+        ))],
+        "pressing '4' while dragging Khinh cong (level 2) must bind QuickBar page 1 col 3"
+    );
+
+    // 8. Opening learn_mode == true clears an open level_picker.
+    let _ = host.handle_input(
+        &mouse_down((box2_rect.center().x as f32, box2_rect.center().y as f32)),
+        66,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_up((box2_rect.center().x as f32, box2_rect.center().y as f32)),
+        68,
+        &metrics,
+    );
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_SELECT_SKILL_LEVEL_HASH));
+    feed_s2c(
+        &mut host,
+        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_SKILL, 2)),
+    );
+    host.tick(70);
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_SELECT_SKILL_LEVEL_HASH),
+        "learn_mode == true must clear open level_picker"
+    );
+}
+
+fn setup_legacy_f5_and_quickbar_host(
+    include_picker_layout: bool,
+    small_picker_root: bool,
+) -> (Arc<VirtualFileSystem>, ScreenHost) {
+    let vfs = pak_vfs(&[
+        "shiina.pak",
+        "update_c.pak",
+        "settings_c.pak",
+        "settings.pak",
+        "ui.pak",
+        "image.pak",
+        "uimage.pak",
+    ]);
+    let data_dir = Path::new(REAL_CLIENT_DIR).join("data");
+    let archives = vec![
+        PakArchive::open(data_dir.join("shiina.pak")).unwrap(),
+        PakArchive::open(data_dir.join("update_c.pak")).unwrap(),
+        PakArchive::open(data_dir.join("ui.pak")).unwrap(),
+    ];
+    let frame_doc = LayoutLoader::from_archive_hashes(&[LEGACY_F5_FRAME_HASH], &archives)
+        .unwrap()
+        .by_hash(LEGACY_F5_FRAME_HASH)
+        .unwrap()
+        .clone();
+    let pad_doc = LayoutLoader::from_archive_hashes(&[0xf2ac_33c8], &archives)
+        .unwrap()
+        .by_hash(0xf2ac_33c8)
+        .unwrap()
+        .clone();
+    let jump_doc = LayoutLoader::from_archive_hashes(&[0xedd1_0ced], &archives)
+        .unwrap()
+        .by_hash(0xedd1_0ced)
+        .unwrap()
+        .clone();
+    let qb_doc = LayoutLoader::from_archive_hashes(&[LEGACY_QUICKBAR_HASH], &archives)
+        .unwrap()
+        .by_hash(LEGACY_QUICKBAR_HASH)
+        .unwrap()
+        .clone();
+
+    let mut docs = world_item_layouts();
+    docs.push(compose_legacy_f5_layout(
+        &frame_doc,
+        &pad_doc,
+        Some(&jump_doc),
+    ));
+    if include_picker_layout {
+        let picker_doc =
+            LayoutLoader::from_archive_hashes(&[LEGACY_SELECT_SKILL_LEVEL_HASH], &archives)
+                .unwrap()
+                .by_hash(LEGACY_SELECT_SKILL_LEVEL_HASH)
+                .unwrap()
+                .clone();
+        let mut prepared = prepare_legacy_select_skill_level_layout(&picker_doc);
+        if small_picker_root {
+            if let Some(root_idx) = prepared.root {
+                let sec = &mut prepared.sections[root_idx];
+                sec.explicit.insert("Width", jx2_ui::RawValue::raw(*b"228"));
+                sec.explicit
+                    .insert("Height", jx2_ui::RawValue::raw(*b"128"));
+            }
+        }
+        docs.push(prepared);
+    }
+    docs.push(prepare_legacy_quickbar_layout(&qb_doc));
+
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open(LEGACY_QUICKBAR_HASH));
+    if let Some(qb_screen) = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == LEGACY_QUICKBAR_HASH)
+    {
+        bind_legacy_quickbar_widgets(qb_screen, |_| true);
+    }
+
+    let mut host = world_host(&vfs, shell);
+    bind_local_player_with_route(&mut host, 11);
+    feed_learned_skill_raw(&mut host, 105, 4);
+    feed_learned_skill_raw(&mut host, 113, 12);
+    feed_learned_skill_raw(&mut host, 20, 2);
+    let _ = drain_packets(&mut host);
+    (vfs, host)
+}
+
+#[test]
+fn pending_skill_drag_off_quickbar_world_cancel_consumes_and_redraws_without_leaking_click() {
+    let (_vfs, mut host) = setup_legacy_f5_and_quickbar_host(true, false);
+    let metrics = FixedMetrics { per_char: 7 };
+
+    let open_res = host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics);
+    assert_eq!(open_res.opened, Some(LEGACY_F5_FRAME_HASH));
+
+    let (box2_rect, box_jump_rect, f5_rect) = {
+        let f5 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .expect("F5 open");
+        let rect_of = |name: &str| {
+            f5.tree
+                .widget(f5.tree.find(name).unwrap())
+                .unwrap()
+                .absolute
+        };
+        (
+            rect_of("SkillBox_2"),
+            rect_of("SkillBox_Jump"),
+            f5.tree.widget(f5.root).unwrap().absolute,
+        )
+    };
+    let world_pt = (
+        (f5_rect.x - 40).max(20) as f32,
+        (f5_rect.y - 20).max(20) as f32,
+    );
+    assert!(
+        host.shell().screens().iter().all(|s| s
+            .tree
+            .hit_test(PointI::new(world_pt.0 as i32, world_pt.1 as i32))
+            .is_none()),
+        "world_pt {world_pt:?} must not hit any UI screen"
+    );
+
+    let drag_icon_at = |dl: jx2_ui::DrawList, pt: (f32, f32)| {
+        let expected = RectI::new(pt.0 as i32 - 18, pt.1 as i32 - 18, 36, 36);
+        dl.quads().any(|q| q.dst == expected && q.tint[3] == 220)
+    };
+
+    // 1. Sticky pending_drag cancelled by clicking off-QuickBar world point:
+    //    must consume, request redraw, clear 36x36 drag icon, and emit 0 walk/combat packets.
+    let jump_pt = (
+        box_jump_rect.center().x as f32,
+        box_jump_rect.center().y as f32,
+    );
+    let _ = host.handle_input(&mouse_down(jump_pt), 12, &metrics);
+    let _ = host.handle_input(&mouse_up(jump_pt), 14, &metrics);
+    assert!(
+        drag_icon_at(host.draw_list(16, &metrics), jump_pt),
+        "sticky pending_drag must render 36x36 cursor drag icon"
+    );
+    let _ = drain_packets(&mut host);
+
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: world_pt,
+            physical: (f64::from(world_pt.0), f64::from(world_pt.1)),
+        },
+        18,
+        &metrics,
+    );
+    assert!(
+        drag_icon_at(host.draw_list(19, &metrics), world_pt),
+        "cursor drag icon must follow mouse to world_pt"
+    );
+    let cancel_down = host.handle_input(&mouse_down(world_pt), 20, &metrics);
+    assert!(
+        cancel_down.consumed,
+        "sticky off-QuickBar cancel must consume MouseDown"
+    );
+    assert!(
+        cancel_down.redraw,
+        "sticky off-QuickBar cancel must set redraw=true"
+    );
+    assert!(
+        drain_packets(&mut host).is_empty(),
+        "sticky off-QuickBar cancel must not leak into world click-to-move/attack"
+    );
+    assert!(
+        !drag_icon_at(host.draw_list(22, &metrics), world_pt),
+        "cancelled pending_drag must remove 36x36 cursor drag icon"
+    );
+    let _ = host.handle_input(&mouse_up(world_pt), 24, &metrics);
+
+    // Subsequent world click after cancel works normally.
+    let world_click = host.handle_input(&mouse_down(world_pt), 26, &metrics);
+    assert!(world_click.redraw);
+    assert!(
+        !drain_packets(&mut host).is_empty(),
+        "world click after cancel must emit move action"
+    );
+    let _ = host.handle_input(&mouse_up(world_pt), 28, &metrics);
+
+    // 2. Hold-drag MouseUp(Left) off-QuickBar clears pending_drag AND sets consumed=true, redraw=true.
+    let _ = host.handle_input(
+        &mouse_down((box2_rect.center().x as f32, box2_rect.center().y as f32)),
+        30,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_up((box2_rect.center().x as f32, box2_rect.center().y as f32)),
+        32,
+        &metrics,
+    );
+    let slot0_rect = {
+        let picker = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_SELECT_SKILL_LEVEL_HASH)
+            .expect("level_picker open");
+        picker
+            .tree
+            .widget(picker.tree.find("SkillBox_0").unwrap())
+            .unwrap()
+            .absolute
+    };
+    let _ = host.handle_input(
+        &mouse_down((slot0_rect.center().x as f32, slot0_rect.center().y as f32)),
+        34,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: world_pt,
+            physical: (f64::from(world_pt.0), f64::from(world_pt.1)),
+        },
+        36,
+        &metrics,
+    );
+    assert!(
+        drag_icon_at(host.draw_list(37, &metrics), world_pt),
+        "hold-drag must render 36x36 cursor drag icon before release"
+    );
+    let hold_up = host.handle_input(&mouse_up(world_pt), 38, &metrics);
+    assert!(
+        hold_up.consumed,
+        "hold-drag off-QuickBar release must consume MouseUp"
+    );
+    assert!(
+        hold_up.redraw,
+        "hold-drag off-QuickBar release must set redraw=true"
+    );
+    assert!(
+        drain_packets(&mut host).is_empty(),
+        "hold-drag off-QuickBar release must emit 0 packets"
+    );
+    assert!(
+        !drag_icon_at(host.draw_list(40, &metrics), world_pt),
+        "hold-drag off-QuickBar release must clear 36x36 cursor drag icon"
+    );
+}
+
+#[test]
+fn pending_skill_drag_f4_right_click_cancel_does_not_leak_into_bag_item_use() {
+    let (_vfs, mut host) = setup_legacy_f5_and_quickbar_host(true, false);
+    let metrics = FixedMetrics { per_char: 7 };
+
+    // Open F5, start sticky pending_drag via SkillBox_Jump, then open F4 on top with a bag item at (0, 0).
+    let f5_open = host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics);
+    assert_eq!(f5_open.opened, Some(LEGACY_F5_FRAME_HASH));
+    let box_jump_rect = {
+        let f5 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .expect("F5 open");
+        f5.tree
+            .widget(f5.tree.find("SkillBox_Jump").unwrap())
+            .unwrap()
+            .absolute
+    };
+    let _ = host.handle_input(
+        &mouse_down((
+            box_jump_rect.center().x as f32,
+            box_jump_rect.center().y as f32,
+        )),
+        12,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_up((
+            box_jump_rect.center().x as f32,
+            box_jump_rect.center().y as f32,
+        )),
+        14,
+        &metrics,
+    );
+
+    let f4_open = host.handle_input(&key_down(KeyCode::F4, false), 15, &metrics);
+    assert_eq!(f4_open.opened, Some(F4_INVENTORY_HASH));
+    feed_s2c(
+        &mut host,
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            7001,
+            1,
+            0,
+            1,
+            2,
+            0,
+            ItemGridCoord::new(ROOM_BAG, 0, 0),
+        ))),
+    );
+    let _ = drain_packets(&mut host);
+
+    let (cell_0_0, cell_1_0) = {
+        let f4 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == F4_INVENTORY_HASH)
+            .expect("F4 open");
+        let rect = f4
+            .tree
+            .widget(f4.tree.find("ItemGrid").unwrap())
+            .unwrap()
+            .absolute;
+        (
+            (
+                (rect.x + rect.width / 10) as f32,
+                (rect.y + rect.height / 24) as f32,
+            ),
+            (
+                (rect.x + (3 * rect.width) / 10) as f32,
+                (rect.y + rect.height / 24) as f32,
+            ),
+        )
+    };
+
+    // Right-click over F4 bag cell (0, 0): cancels pending_drag and consumes BOTH MouseDown and MouseUp Right.
+    let drag_icon_at = |dl: jx2_ui::DrawList, pt: (f32, f32)| {
+        let expected = RectI::new(pt.0 as i32 - 18, pt.1 as i32 - 18, 36, 36);
+        dl.quads().any(|q| q.dst == expected && q.tint[3] == 220)
+    };
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: cell_0_0,
+            physical: (f64::from(cell_0_0.0), f64::from(cell_0_0.1)),
+        },
+        18,
+        &metrics,
+    );
+    assert!(
+        drag_icon_at(host.draw_list(19, &metrics), cell_0_0),
+        "pending_drag icon must be drawn at F4 cell before right-click cancel"
+    );
+    let rdown = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Right,
+            logical: cell_0_0,
+        },
+        20,
+        &metrics,
+    );
+    assert!(rdown.consumed && rdown.redraw);
+    assert!(
+        !drag_icon_at(host.draw_list(22, &metrics), cell_0_0),
+        "right-click MouseDown must cancel pending_drag icon immediately"
+    );
+    let rup = host.handle_input(
+        &InputEvent::MouseUp {
+            button: MouseButton::Right,
+            logical: cell_0_0,
+        },
+        24,
+        &metrics,
+    );
+    assert!(rup.consumed && rup.redraw);
+    assert!(
+        drain_packets(&mut host).is_empty(),
+        "right-click cancel over F4 must not leak MouseUp Right into C2sUseItem"
+    );
+
+    // Re-start sticky pending_drag (close F4 briefly so SkillBox_Jump is topmost, then reopen F4)
+    // and left-click over F4 cell (0, 0) -> cancels drag without starting F4 item move.
+    let _ = host.handle_input(&key_down(KeyCode::F4, false), 25, &metrics);
+    let _ = host.handle_input(
+        &mouse_down((
+            box_jump_rect.center().x as f32,
+            box_jump_rect.center().y as f32,
+        )),
+        26,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_up((
+            box_jump_rect.center().x as f32,
+            box_jump_rect.center().y as f32,
+        )),
+        28,
+        &metrics,
+    );
+    let _ = host.handle_input(&key_down(KeyCode::F4, false), 29, &metrics);
+    assert_eq!(
+        host.shell().screens().last().map(|s| s.hash),
+        Some(F4_INVENTORY_HASH)
+    );
+    let ldown_f4 = host.handle_input(&mouse_down(cell_0_0), 30, &metrics);
+    assert!(ldown_f4.consumed && ldown_f4.redraw);
+    let _ = host.handle_input(&mouse_up(cell_1_0), 32, &metrics);
+    assert!(
+        drain_packets(&mut host).is_empty(),
+        "sticky left-click cancel over F4 must not trigger ItemScreenController drag/move"
+    );
+
+    // Subsequent right-click on F4 bag cell (0, 0) with no pending_drag uses the bag item normally.
+    let _ = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Right,
+            logical: cell_0_0,
+        },
+        34,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &InputEvent::MouseUp {
+            button: MouseButton::Right,
+            logical: cell_0_0,
+        },
+        36,
+        &metrics,
+    );
+    assert_eq!(
+        drain_packets(&mut host),
+        vec![ClientPacket::UseItem(
+            C2sUseItem::new(ROOM_BAG, 0, 0).unwrap()
+        )]
+    );
+}
+
+#[test]
+fn absent_level_picker_layout_falls_back_to_direct_drag_and_small_root_resizes_for_big_image() {
+    let metrics = FixedMetrics { per_char: 7 };
+
+    // 1. Without 0xbf2403f6 in LayoutLoader, clicking active skill 105 falls back to direct sticky drag
+    //    without leaving an invisible phantom level_picker blocking world clicks.
+    let (_vfs, mut host_no_picker) = setup_legacy_f5_and_quickbar_host(false, false);
+    assert_eq!(
+        host_no_picker
+            .handle_input(&key_down(KeyCode::F5, false), 10, &metrics)
+            .opened,
+        Some(LEGACY_F5_FRAME_HASH)
+    );
+    let box2_rect = {
+        let f5 = host_no_picker
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .expect("F5 open");
+        f5.tree
+            .widget(f5.tree.find("SkillBox_2").unwrap())
+            .unwrap()
+            .absolute
+    };
+    let _ = host_no_picker.handle_input(
+        &mouse_down((box2_rect.center().x as f32, box2_rect.center().y as f32)),
+        12,
+        &metrics,
+    );
+    let _ = host_no_picker.handle_input(
+        &mouse_up((box2_rect.center().x as f32, box2_rect.center().y as f32)),
+        14,
+        &metrics,
+    );
+    assert!(
+        !host_no_picker
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_SELECT_SKILL_LEVEL_HASH),
+        "0xbf2403f6 must not open when absent"
+    );
+    let _ = host_no_picker.handle_input(&key_down(KeyCode::Num2, false), 16, &metrics);
+    assert_eq!(
+        drain_packets(&mut host_no_picker),
+        vec![ClientPacket::SetQuickBar(C2sSetQuickBar::new(
+            1, 0, 4, 4, 105
+        ))],
+        "fallback direct drag must bind skill 105 at learned level 4"
+    );
+
+    // 2. When 0xbf2403f6 overrides root to 228x128, max_level > 10 enforces >= 229x217 so SkillBox_10..19 aren't clipped.
+    let (_vfs2, mut host_small_root) = setup_legacy_f5_and_quickbar_host(true, true);
+    assert_eq!(
+        host_small_root
+            .handle_input(&key_down(KeyCode::F5, false), 10, &metrics)
+            .opened,
+        Some(LEGACY_F5_FRAME_HASH)
+    );
+    let box10_rect = {
+        let f5 = host_small_root
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .expect("F5 open");
+        f5.tree
+            .widget(f5.tree.find("SkillBox_10").unwrap())
+            .unwrap()
+            .absolute
+    };
+    let _ = host_small_root.handle_input(
+        &mouse_down((box10_rect.center().x as f32, box10_rect.center().y as f32)),
+        12,
+        &metrics,
+    );
+    let _ = host_small_root.handle_input(
+        &mouse_up((box10_rect.center().x as f32, box10_rect.center().y as f32)),
+        14,
+        &metrics,
+    );
+    let picker = host_small_root
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_SELECT_SKILL_LEVEL_HASH)
+        .expect("level_picker open");
+    let root_abs = picker.tree.widget(picker.root).unwrap().absolute;
+    assert!(
+        root_abs.width >= 229 && root_abs.height >= 217,
+        "max_level > 10 must expand small 228x128 root to at least 229x217, got {root_abs:?}"
     );
 }

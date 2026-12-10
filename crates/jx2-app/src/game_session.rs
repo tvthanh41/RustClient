@@ -3283,7 +3283,32 @@ impl GameSession {
                     }
                 }
                 4 => {
-                    let _ = self.select_skill(entry.entry_id as u16);
+                    let skill_id = entry.entry_id as u16;
+                    let chosen = (entry.sub_param > 0).then_some(entry.sub_param);
+                    let is_type_25 = self
+                        .sim
+                        .world
+                        .skills
+                        .get(skill_id)
+                        .is_some_and(|def| def.skill_type % 100 == 25);
+                    if is_type_25 {
+                        if let Some(level) = self.resolve_learned_skill_level(skill_id, chosen) {
+                            if let Some(npc_id) = self.local_player_dw_id() {
+                                self.outbound_packets
+                                    .push(ClientPacket::NpcImmedCommandSync(
+                                        C2sNpcImmedCommandSync {
+                                            npc_id,
+                                            cmd_kind: NpcCommandKind::from(0x11),
+                                            param_x: i32::from(skill_id),
+                                            param_y: i32::from(level),
+                                            param_z: 0,
+                                        },
+                                    ));
+                            }
+                        }
+                    } else {
+                        let _ = self.select_right_skill(skill_id, chosen);
+                    }
                 }
                 _ => {}
             }
@@ -5928,7 +5953,22 @@ impl GameSession {
         // weapon's default normal attack, which is castable at level 1 without being in local_skills).
         // Map base_level > u8::MAX to 0 so is_valid_skill_level rejects instead of clamping to 255.
         let learned_level = self.sim.world.local_skills.base_level(skill_id);
-        let skill_level = learned_level.map_or(1, |lvl| u8::try_from(lvl).unwrap_or(0));
+        let chosen_level = [self.right_skill, self.left_skill]
+            .into_iter()
+            .flatten()
+            .find(|&(id, _)| id == skill_id)
+            .map(|(_, lvl)| lvl)
+            .filter(|&lvl| lvl > 0);
+        let skill_level = learned_level.map_or(1, |lvl| {
+            let learned_u8 = u8::try_from(lvl).unwrap_or(0);
+            if learned_u8 == 0 {
+                0
+            } else if let Some(chosen) = chosen_level {
+                chosen.min(learned_u8)
+            } else {
+                learned_u8
+            }
+        });
 
         let skill_def = self.sim.world.skills.get(skill_id);
         // Normalize skill_type % 100 (`0x0046c30b..0x0046c3a1`) and allowlist only verified active

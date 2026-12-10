@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use jx2_app::{CombatAction, CombatInputOutcome, GameSession};
-use jx2_combat::QuickBarSlotEntry;
+use jx2_combat::{CastDecision, CastTarget, QuickBarSlotEntry};
 use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_BAG, ROOM_EQUIP};
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
 use jx2_protocol::{
@@ -274,7 +274,11 @@ fn setup_quickbar_session() -> (GameSession, IsometricCamera) {
     let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new must succeed");
     let mut session = GameSession::new(sim);
     let rooms = default_profile_rooms();
-    let slots = vec![EquipmentSlot::new(0), EquipmentSlot::new(0xa)];
+    let slots = vec![
+        EquipmentSlot::new(0),
+        EquipmentSlot::new(2),
+        EquipmentSlot::new(0xa),
+    ];
     session
         .configure_items(&vfs, &rooms, &slots)
         .expect("configure_items must succeed");
@@ -543,6 +547,86 @@ fn sit_clears_on_move_and_reset_and_ignores_pre_spawn() {
             cmd_kind: NpcCommandKind::from(2),
             param_x: 0,
             param_y: 0,
+            param_z: 0,
+        })]
+    );
+}
+
+#[test]
+fn quickbar_chosen_level_drives_selection_check_cast_and_type25_self_cast() {
+    let (mut session, camera) = setup_quickbar_session();
+    let player_mps = (3 * 512 + 128, 3 * 1024 + 128);
+    let gloves = {
+        let catalog = session.item_catalog().expect("item_catalog configured");
+        (1..=100u16)
+            .map(|particular| ItemKey {
+                genre: 0,
+                detail: 0,
+                particular,
+            })
+            .find(|&key| catalog.get(key).is_some())
+            .expect("gloves (detail 0) in catalog")
+    };
+    assert!(
+        session.feed_network_frame(&encode_s2c_frame(&item_sync_packet(
+            9101,
+            gloves,
+            ItemGridCoord::new(ROOM_EQUIP, 0, 2),
+        )))
+    );
+
+    // Learn active combat skill 105 (WeaponLimit=1, Type=2) at level 5 and Lang Ba Vi Bo (ID 477, Type=25) at level 4.
+    session.sim.world.local_skills.apply_learned_level(105, 5);
+    session.sim.world.local_skills.apply_learned_level(477, 4);
+
+    // Bind skill 105 at chosen level 3 onto page 1 col 2, and type-25 skill 477 at level 4 onto page 1 col 3.
+    assert!(session.assign_quickbar(1, 2, 4, 3, 105).is_some());
+    assert!(session.assign_quickbar(1, 3, 4, 4, 477).is_some());
+    let _ = session.drain_outbound_packets();
+
+    // Trigger page 1 col 2 (1-based page=2) -> selects (105, 3) instead of learned level 5.
+    let outcome = session.handle_combat_action(
+        CombatAction::ShortcutUseItemByPage { slot: 2, page: 2 },
+        &camera,
+        None,
+        None,
+    );
+    assert_eq!(outcome, CombatInputOutcome::QuickBarTriggered(2));
+    assert_eq!(session.selected_right_skill(), Some((105, 3)));
+    assert!(session.drain_outbound_packets().is_empty());
+
+    // check_cast honors the selected chosen level (3), not learned level (5).
+    let decision = session.check_cast(
+        105,
+        CastTarget::GroundMps {
+            x: player_mps.0 + 32,
+            y: player_mps.1,
+        },
+    );
+    match decision {
+        CastDecision::Admitted(admitted) => {
+            assert_eq!(admitted.skill_id, 105);
+            assert_eq!(admitted.skill_level, 3);
+        }
+        other => panic!("expected admitted cast at chosen level 3, got {other:?}"),
+    }
+
+    // Triggering type-25 skill (ID 477) dispatches immediate command 0x11 without overwriting right_skill.
+    let type25_outcome = session.handle_combat_action(
+        CombatAction::ShortcutUseItemByPage { slot: 3, page: 2 },
+        &camera,
+        None,
+        None,
+    );
+    assert_eq!(type25_outcome, CombatInputOutcome::QuickBarTriggered(3));
+    assert_eq!(session.selected_right_skill(), Some((105, 3)));
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync {
+            npc_id: 0x1001,
+            cmd_kind: NpcCommandKind::from(0x11),
+            param_x: 477,
+            param_y: 4,
             param_z: 0,
         })]
     );
