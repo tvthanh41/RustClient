@@ -1058,3 +1058,539 @@ fn f3_tabs_0_to_4_sanitized_with_real_pak_and_synced_player() {
         head_abs
     );
 }
+
+#[test]
+fn f3_tab1_all_13_live_fields_edit_nickname_and_title_list_emit_packets() {
+    use jx2_protocol::player::{S2cPlayerAttrSync, S2cPlayerCharmSync, S2cPlayerRebornSync};
+    use jx2_protocol::{ClientPacket, S2cSyncTaskValue};
+
+    let mut host = legacy_f3_tabs_host();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100;
+
+    let mut sync = S2cPlayerNormalSync {
+        player_id: 2001,
+        sex: 0,
+        figure: 1,
+        level: 95,
+        camp: 11, // Cái Bang
+        raw_0b: 0,
+        aux_0c: 3, // PK 3
+        exp_low: 0,
+        exp_high: 0,
+        stat_15: 20,
+        stat_17: 20,
+        stat_19: 20,
+        stat_1b: 20,
+        stat_1d: 20,
+        field_1f: 0,
+        life: 1000,
+        field_27: 1000,
+        mana: 500,
+        field_2f: 500,
+        attr_11_raw: 0,
+        field_33: 0,
+        map_x: 0,
+        map_y: 0,
+        state_flags: 0x0001,
+        bag_silver: 0,
+        storage_silver: 0,
+        tong_name: "Thiên Hạ".to_string(),
+        tong_title: "Bang Chủ".to_string(),
+        tong_field: 0,
+        tong_flag: 0,
+        stall_name: "Lãng Khách".to_string(),
+        name: "TieuLong".to_string(),
+        secondary_name: String::new(),
+        feature_flags: 0,
+        player_word_ee: 0,
+        anti_addiction: AntiAddictionState::default(),
+        stat_f9: 0,
+        stat_fd: 0,
+        stat_101: 0,
+        stat_105: 0,
+        stat_109: 0,
+        tong_name_id: 0,
+    };
+    let mut dispatcher = ProtocolDispatcher::new();
+    let mut feed_s2c = |pkt: ServerPacket| {
+        let bytes = dispatcher.encode_s2c(&pkt).expect("encode s2c").to_vec();
+        assert!(
+            host.world_session_mut()
+                .expect("world attached")
+                .feed_network_frame(&bytes),
+            "feed_network_frame failed for {pkt:?}"
+        );
+    };
+    feed_s2c(ServerPacket::PlayerNormalSync(Box::new(sync.clone())));
+
+    // S2C 0x50 tasks: 0x150, 0x602, 0xdb6, 0x2c0, 0x2bd, 0xb76, 0xb83..=0xb86, 0xe13.
+    for (task_id, value) in [
+        (0x150, 1234),         // school_points
+        (0x602, (2 << 8) | 3), // reborn=3, cultural=2 ("Hổ Tử") before S2C 0x87
+        (0xdb6, 7),            // realm_stars -> "7 Sao"
+        (0x2c0, -5),           // abs(-5 as i8) = 5 -> "Tướng quân"
+        (0x2bd, -450),         // merit -> 450
+        (0xb76, 100),          // true_qi sum = 100 + 10 + 20 + 30 + 40 = 200
+        (0xb83, 10),
+        (0xb84, 20),
+        (0xb85, 30),
+        (0xb86, 40),
+        (0xe13, 5678), // school_prestige
+    ] {
+        feed_s2c(ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+            task_id,
+            value,
+        }));
+    }
+
+    // S2C 0x87 overrides reborn (2 + 5 = 7) and cultural (4 -> "Phụng Tử").
+    feed_s2c(ServerPacket::PlayerRebornSync(Box::new(
+        S2cPlayerRebornSync::new(2, 4),
+    )));
+    // S2C 0xa4 charm.
+    feed_s2c(ServerPacket::PlayerCharmSync(S2cPlayerCharmSync::new(888)));
+    // S2C 0x34 tags 0x1c (lo16) & 0x1d (hi16) -> reputation = (1 << 16) | 0x0100 = 65792.
+    feed_s2c(ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+        npc_id: sync.player_id,
+        pairs: vec![(0x1c, 0x0100), (0x1d, 0x0001)],
+    }));
+    // S2C 0x32 sub=0x0f adds a title.
+    feed_s2c(ServerPacket::PlayerAttrSync(S2cPlayerAttrSync::add_title(
+        1, 1,
+    )));
+
+    // Open F3 and switch to Tab 1.
+    let res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::F3,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(res.opened, Some(LEGACY_F3_FRAME_HASH));
+    click_f3_widget(&mut host, "BtnInfoPad_1", &mut now_ms);
+
+    let draw_tab1 = host.draw_list(now_ms, &metrics);
+
+    for expected in [
+        "TieuLong",
+        "1234",
+        "7 chuyển 95 cấp",
+        "Cái Bang",
+        "Phụng Tử",
+        "7 Sao",
+        "Tướng quân",
+        "450",
+        "3",
+        "65792",
+        "Thiên Hạ",
+        "Bang Chủ",
+        "200",
+        "5678",
+        "888",
+    ] {
+        assert!(
+            draw_tab1.texts().any(|t| t.text.as_ref() == expected),
+            "Tab 1 must render '{expected}'"
+        );
+    }
+
+    // Verify EditNickName was refreshed on Tab 1 open and commits C2S 0x46 on Enter.
+    {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        let edit_id = f3.tree.find("TabPage_1_EditNickName").unwrap();
+        assert_eq!(
+            f3.tree
+                .widget(edit_id)
+                .unwrap()
+                .props
+                .get_text("$Text")
+                .as_deref(),
+            Some("Lãng Khách")
+        );
+    }
+    click_f3_widget(&mut host, "TabPage_1_EditNickName", &mut now_ms);
+    {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        let edit_id = f3.tree.find("TabPage_1_EditNickName").unwrap();
+        let center = f3.tree.widget(edit_id).unwrap().absolute.center();
+        assert_eq!(
+            f3.tree.hit_test_interactive(center),
+            Some(edit_id),
+            "hit_test_interactive at EditNickName center {:?} (rect {:?}) hit {:?}",
+            center,
+            f3.tree.widget(edit_id).unwrap().absolute,
+            f3.tree
+                .hit_test_interactive(center)
+                .and_then(|id| f3.tree.widget(id).map(|w| (&w.name, w.absolute)))
+        );
+        assert_eq!(
+            f3.edits().focused(),
+            Some(edit_id),
+            "EditNickName must be focused"
+        );
+    }
+    let _ = host.world_session_mut().unwrap().drain_outbound_packets();
+    // Clear and type a new nickname, then press Enter.
+    for _ in 0..12 {
+        now_ms += 10;
+        host.handle_input(
+            &InputEvent::KeyDown {
+                code: KeyCode::Backspace,
+                is_repeat: false,
+            },
+            now_ms,
+            &metrics,
+        );
+    }
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::ImeCommit("HiepKhach".to_string()),
+        now_ms,
+        &metrics,
+    );
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::Enter,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    let outbound = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert!(
+        outbound.iter().any(|p| matches!(
+            p,
+            ClientPacket::SetMoodPhrase(pkt) if pkt.nickname == "HiepKhach"
+        )),
+        "Enter in TabPage_1_EditNickName must emit C2S 0x46 SetMoodPhrase, got {outbound:?}"
+    );
+    {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        assert_eq!(
+            f3.edits().focused(),
+            None,
+            "Enter in TabPage_1_EditNickName must blur focus"
+        );
+    }
+
+    // Pressing Escape after editing cancels without C2S 0x46 and restores session local_nickname.
+    click_f3_widget(&mut host, "TabPage_1_EditNickName", &mut now_ms);
+    now_ms += 10;
+    host.handle_input(&InputEvent::CharReceived('X'), now_ms, &metrics);
+    now_ms += 10;
+    let esc_res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::Escape,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(esc_res.redraw, "Escape in EditNickName must request redraw");
+    assert_eq!(
+        esc_res.closed, None,
+        "Escape in EditNickName must not close F3"
+    );
+    let outbound_esc = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert!(
+        !outbound_esc
+            .iter()
+            .any(|p| matches!(p, ClientPacket::SetMoodPhrase(_))),
+        "Escape in EditNickName must not emit C2S 0x46, got {outbound_esc:?}"
+    );
+    {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        let edit_id = f3.tree.find("TabPage_1_EditNickName").unwrap();
+        assert_eq!(f3.edits().focused(), None);
+        assert_eq!(
+            f3.tree
+                .widget(edit_id)
+                .unwrap()
+                .props
+                .get_text("$Text")
+                .as_deref(),
+            Some("Lãng Khách")
+        );
+    }
+
+    // Re-click EditNickName, edit nickname, and leave Tab 1 (clicking BtnInfoPad_0) to commit C2S 0x46.
+    click_f3_widget(&mut host, "TabPage_1_EditNickName", &mut now_ms);
+    now_ms += 10;
+    host.handle_input(&InputEvent::CharReceived('2'), now_ms, &metrics);
+    click_f3_widget(&mut host, "BtnInfoPad_0", &mut now_ms);
+    let outbound_leave = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert!(
+        outbound_leave.iter().any(|p| matches!(
+            p,
+            ClientPacket::SetMoodPhrase(pkt) if pkt.nickname == "Lãng Khách2"
+        )),
+        "Leaving Tab 1 while EditNickName changed must commit C2S 0x46, got {outbound_leave:?}"
+    );
+
+    // Switch back to Tab 1 and test TitleList dropdown -> C2S 0x26 sub=0x0d.
+    click_f3_widget(&mut host, "BtnInfoPad_1", &mut now_ms);
+    click_f3_widget(&mut host, "TabPage_1_TitleList", &mut now_ms);
+    let draw_dd = host.draw_list(now_ms, &metrics);
+    assert!(
+        draw_dd
+            .texts()
+            .any(|t| t.text.as_ref() == "<Hiển thị biệt hiệu>"),
+        "TitleList dropdown must render '<Hiển thị biệt hiệu>'"
+    );
+
+    let (first_row_pt, second_row_pt) = {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        let list_id = f3.tree.find("TabPage_1_TitleList_List").unwrap();
+        let list_w = f3.tree.widget(list_id).unwrap();
+        assert!(!list_w.flags.contains(WidgetFlags::HIDDEN));
+        let abs = list_w.absolute;
+        ((abs.x + 8, abs.y + 7), (abs.x + 8, abs.y + 21))
+    };
+    for (pt, expected_genre, expected_detail) in [
+        (first_row_pt, 1u8, 1u16),
+        (second_row_pt, 0xffu8, 0xffffu16),
+    ] {
+        let is_hidden = {
+            let f3 = host
+                .shell()
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+                .unwrap();
+            let list_id = f3.tree.find("TabPage_1_TitleList_List").unwrap();
+            f3.tree
+                .widget(list_id)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN)
+        };
+        if is_hidden {
+            click_f3_widget(&mut host, "TabPage_1_TitleList", &mut now_ms);
+        }
+        let logical = (pt.0 as f32, pt.1 as f32);
+        now_ms += 10;
+        host.handle_input(
+            &InputEvent::MouseDown {
+                button: MouseButton::Left,
+                logical,
+            },
+            now_ms,
+            &metrics,
+        );
+        now_ms += 10;
+        host.handle_input(
+            &InputEvent::MouseUp {
+                button: MouseButton::Left,
+                logical,
+            },
+            now_ms,
+            &metrics,
+        );
+        let pkts = host.world_session_mut().unwrap().drain_outbound_packets();
+        let expected_param = (u32::from(expected_detail) << 16) | u32::from(expected_genre);
+        assert!(
+            pkts.iter().any(|p| matches!(
+                p,
+                ClientPacket::Notify(jx2_protocol::C2sNotifyEnvelope::Standard(n))
+                    if n.sub_opcode == jx2_protocol::C2sNotify::SUB_SELECT_TITLE
+                        && n.param == expected_param
+            )),
+            "TitleList row click must emit C2S 0x26 sub=0x0d ({expected_genre}, {expected_detail}), got {pkts:?}"
+        );
+    }
+
+    // Clicking outside F3 (game world) closes TitleList dropdown and sets redraw = true.
+    click_f3_widget(&mut host, "TabPage_1_TitleList", &mut now_ms);
+    let outside_pt = (795.0f32, 595.0f32);
+    now_ms += 10;
+    let outside_res = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical: outside_pt,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(
+        outside_res.redraw,
+        "Outside click closing TitleList dropdown must set redraw"
+    );
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseUp {
+            button: MouseButton::Left,
+            logical: outside_pt,
+        },
+        now_ms,
+        &metrics,
+    );
+    {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        let list_id = f3.tree.find("TabPage_1_TitleList_List").unwrap();
+        assert!(
+            f3.tree
+                .widget(list_id)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "Outside click must close TitleList_List"
+        );
+    }
+
+    // Occluded row click (another screen above F3 at row_pt) closes dropdown without selecting.
+    let (drag_from, drag_delta) = {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        let head = f3.tree.widget(f3.root).unwrap().absolute;
+        let list_id = f3.tree.find("TabPage_1_TitleList_List").unwrap();
+        let list_abs = f3.tree.widget(list_id).unwrap().absolute;
+        let cur_row = (list_abs.x + 8, list_abs.y + 7);
+        // Move F3 so TitleList_List row lands inside F4_INVENTORY_HASH (20..170, 40..382).
+        (
+            (head.x + 12, head.y + 12),
+            (95 - cur_row.0, 180 - cur_row.1),
+        )
+    };
+    for ev in [
+        InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical: (drag_from.0 as f32, drag_from.1 as f32),
+        },
+        InputEvent::MouseMove {
+            physical: (
+                f64::from(drag_from.0 + drag_delta.0),
+                f64::from(drag_from.1 + drag_delta.1),
+            ),
+            logical: (
+                (drag_from.0 + drag_delta.0) as f32,
+                (drag_from.1 + drag_delta.1) as f32,
+            ),
+        },
+        InputEvent::MouseUp {
+            button: MouseButton::Left,
+            logical: (
+                (drag_from.0 + drag_delta.0) as f32,
+                (drag_from.1 + drag_delta.1) as f32,
+            ),
+        },
+    ] {
+        now_ms += 10;
+        host.handle_input(&ev, now_ms, &metrics);
+    }
+    let occluded_row_pt = {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        let list_id = f3.tree.find("TabPage_1_TitleList_List").unwrap();
+        let list_abs = f3.tree.widget(list_id).unwrap().absolute;
+        (list_abs.x + 8, list_abs.y + 7)
+    };
+    click_f3_widget(&mut host, "TabPage_1_TitleList", &mut now_ms);
+    now_ms += 10;
+    let f4_res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::F4,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    let f4_hash = f4_res.opened.expect("F4 must open on top of F3");
+    {
+        let f4 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == f4_hash)
+            .unwrap();
+        assert!(
+            f4.tree
+                .hit_test(jx2_ui::PointI::new(occluded_row_pt.0, occluded_row_pt.1))
+                .is_some(),
+            "F4 must cover occluded_row_pt {occluded_row_pt:?}"
+        );
+    }
+    let _ = host.world_session_mut().unwrap().drain_outbound_packets();
+    let occluded_logical = (occluded_row_pt.0 as f32, occluded_row_pt.1 as f32);
+    now_ms += 10;
+    let occ_res = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical: occluded_logical,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(
+        occ_res.redraw,
+        "Occluded click closing TitleList dropdown must set redraw"
+    );
+    let occ_pkts = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert!(
+        !occ_pkts.iter().any(|p| matches!(
+            p,
+            ClientPacket::Notify(jx2_protocol::C2sNotifyEnvelope::Standard(n))
+                if n.sub_opcode == jx2_protocol::C2sNotify::SUB_SELECT_TITLE
+        )),
+        "Occluded TitleList row click must not emit C2S 0x26 sub=0x0d, got {occ_pkts:?}"
+    );
+    {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        let list_id = f3.tree.find("TabPage_1_TitleList_List").unwrap();
+        assert!(
+            f3.tree
+                .widget(list_id)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "Occluded click must close TitleList_List"
+        );
+    }
+    let _ = &mut sync;
+}

@@ -63,6 +63,7 @@ pub const SCRIPT_F3_TAB_4: &str = "__jx2_f3_tab_4";
 pub const SCRIPT_F3_TURN_LEFT: &str = "__jx2_f3_turn_left";
 pub const SCRIPT_F3_TURN_RIGHT: &str = "__jx2_f3_turn_right";
 pub const SCRIPT_F3_TOGGLE_COAT: &str = "__jx2_f3_toggle_coat";
+pub const SCRIPT_F3_TITLE_DROPDOWN: &str = "__jx2_f3_title_dropdown";
 const SCRIPT_F3_TABS: [&str; 5] = [
     SCRIPT_F3_TAB_0,
     SCRIPT_F3_TAB_1,
@@ -604,6 +605,40 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
     set_widget_class_and_script(screen, "BtnInfoPad_5", WndClass::WndLabeledBtn, None);
     hide_widget_by_name(screen, "BtnInfoPad_5");
 
+    set_widget_class_and_script(screen, "TabPage_1_EditNickName", WndClass::WndEdit, None);
+    if let Some(id) = screen.tree.find("TabPage_1_EditNickName") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.remove(
+                WidgetFlags::DUMMY
+                    | WidgetFlags::HIDDEN
+                    | WidgetFlags::DISABLED
+                    | WidgetFlags::PENETRABLE
+                    | WidgetFlags::VIRTUAL,
+            );
+            w.flags.insert(WidgetFlags::INTERACTIVE);
+            if !w.props.contains("MaxLen") {
+                w.props.insert("MaxLen", RawValue::text("31"));
+            }
+        }
+    }
+    set_widget_class_and_script(
+        screen,
+        "TabPage_1_TitleList",
+        WndClass::WndLabeledBtn,
+        Some(SCRIPT_F3_TITLE_DROPDOWN),
+    );
+    if let Some(id) = screen.tree.find("TabPage_1_TitleList") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.remove(
+                WidgetFlags::DUMMY
+                    | WidgetFlags::HIDDEN
+                    | WidgetFlags::DISABLED
+                    | WidgetFlags::PENETRABLE
+                    | WidgetFlags::VIRTUAL,
+            );
+            w.flags.insert(WidgetFlags::INTERACTIVE);
+        }
+    }
     for name in F3_TAB1_PREFIX_FIELDS {
         set_widget_class_and_script(screen, name, WndClass::WndPrefixText, None);
     }
@@ -618,6 +653,23 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
             if let Some(w) = screen.tree.widget_mut(id) {
                 w.props.insert("$Text", RawValue::text(""));
             }
+        }
+    }
+    if let Some(id) = screen.tree.find("TabPage_1_TitleList_List") {
+        let fallback_rect = screen.tree.widget(id).and_then(|w| {
+            if w.local.width <= 0 || w.local.height <= 0 {
+                Some(RectI::new(
+                    w.local.x,
+                    w.local.y,
+                    w.local.width.max(160),
+                    w.local.height.max(90),
+                ))
+            } else {
+                None
+            }
+        });
+        if let Some(rect) = fallback_rect {
+            screen.tree.set_local_rect(id, rect);
         }
     }
     for hidden_tab1 in [
@@ -1193,6 +1245,7 @@ pub struct ItemScreenController {
     stat_draft: StatAllocationDraft,
     pending_stat_action: StatAllocationAction,
     shift_bulk_input: String,
+    title_dropdown_open: bool,
 }
 
 impl ItemScreenController {
@@ -1208,6 +1261,7 @@ impl ItemScreenController {
             stat_draft: StatAllocationDraft::default(),
             pending_stat_action: StatAllocationAction::None,
             shift_bulk_input: String::new(),
+            title_dropdown_open: false,
         }
     }
 
@@ -1245,6 +1299,9 @@ impl ItemScreenController {
         if tab != 0 {
             self.stat_draft.shift_bulk_stat = None;
             self.shift_bulk_input.clear();
+        }
+        if tab != 1 {
+            self.set_title_dropdown_open(screen, false);
         }
         if screen.hash != LEGACY_F3_FRAME_HASH {
             return;
@@ -1305,6 +1362,86 @@ impl ItemScreenController {
                 }
             }
         }
+    }
+
+    /// Returns whether the F3 Tab 1 `TitleList` dropdown is currently open.
+    pub fn title_dropdown_open(&self) -> bool {
+        self.title_dropdown_open
+    }
+
+    /// Opens or closes the F3 Tab 1 `TitleList_List` dropdown widget.
+    pub fn set_title_dropdown_open(&mut self, screen: &mut OpenScreen, open: bool) {
+        self.title_dropdown_open = open;
+        if let Some(list_id) = screen.tree.find("TabPage_1_TitleList_List") {
+            if let Some(w) = screen.tree.widget_mut(list_id) {
+                w.class = WndClass::WndList;
+                w.flags.remove(
+                    WidgetFlags::DUMMY
+                        | WidgetFlags::DISABLED
+                        | WidgetFlags::PENETRABLE
+                        | WidgetFlags::VIRTUAL,
+                );
+                w.flags.set(WidgetFlags::HIDDEN, !open);
+                w.flags.set(WidgetFlags::INTERACTIVE, open);
+            }
+        }
+    }
+
+    /// Toggles the F3 Tab 1 `TitleList` dropdown open/closed.
+    pub fn toggle_title_dropdown(&mut self, screen: &mut OpenScreen) {
+        self.set_title_dropdown_open(screen, !self.title_dropdown_open);
+    }
+
+    /// Refreshes `TabPage_1_EditNickName` text from `session.local_nickname()`.
+    pub fn sync_f3_tab1_edit_nickname(&mut self, screen: &mut OpenScreen, session: &GameSession) {
+        if let Some(edit_id) = screen.tree.find("TabPage_1_EditNickName") {
+            let nick = session.local_nickname().unwrap_or("");
+            screen.edits.set_text(&mut screen.tree, edit_id, nick);
+        }
+    }
+
+    /// Handles a left click while F3 Tab 1's `TitleList` dropdown is open.
+    /// Returns `true` if the click selected a title row inside `TabPage_1_TitleList_List`.
+    pub fn handle_f3_tab1_title_list_click(
+        &mut self,
+        screen: &mut OpenScreen,
+        pos: PointI,
+        session: &mut GameSession,
+    ) -> bool {
+        if self.active_f3_tab != 1 || !self.title_dropdown_open {
+            return false;
+        }
+        let Some(list_id) = screen.tree.find("TabPage_1_TitleList_List") else {
+            self.set_title_dropdown_open(screen, false);
+            return false;
+        };
+        let Some(list_widget) = screen.tree.widget(list_id) else {
+            self.set_title_dropdown_open(screen, false);
+            return false;
+        };
+        let list_abs = list_widget.absolute;
+        if list_abs.contains(pos) {
+            let row_h = title_list_row_height(list_widget);
+            let idx = ((pos.y - list_abs.y) / row_h).max(0) as usize;
+            if let Some(info) = session.local_player_base_info() {
+                if let Some((packed_id, _)) = info.titles.get(idx) {
+                    session.select_player_title(*packed_id);
+                    self.set_title_dropdown_open(screen, false);
+                    return true;
+                }
+            }
+            self.set_title_dropdown_open(screen, false);
+            return true;
+        }
+        let clicked_toggle = screen
+            .tree
+            .find("TabPage_1_TitleList")
+            .and_then(|id| screen.tree.widget(id))
+            .is_some_and(|w| w.absolute.contains(pos));
+        if !clicked_toggle {
+            self.set_title_dropdown_open(screen, false);
+        }
+        false
     }
 
     /// Drains the queued F3 stat-allocation action for host packet dispatch.
@@ -1793,7 +1930,7 @@ impl ItemScreenController {
         if has_legacy_image(screen) {
             append_f3_identity(screen, part, session);
             if self.active_f3_tab == 1 {
-                append_f3_tab1_base_info(screen, part, session, metrics);
+                append_f3_tab1_base_info(screen, part, session, metrics, self.title_dropdown_open);
                 return;
             }
             if self.active_f3_tab == 2 {
@@ -3430,11 +3567,26 @@ fn append_f3_identity(screen: &OpenScreen, part: &mut DrawList, session: &GameSe
     push_f3_widget_text(screen, part, "WndLabel", sex_label, [255, 255, 255]);
 }
 
+fn title_list_row_height(widget: &crate::tree::Widget) -> i32 {
+    let font = widget
+        .props
+        .get_i32("Font")
+        .map(|f| f.clamp(1, 200))
+        .unwrap_or(12);
+    let row_space = widget
+        .props
+        .get_i32("RowSpace")
+        .or_else(|| widget.props.get_i32("RowSpacing"))
+        .unwrap_or(2);
+    (font + 2 + row_space).max(14)
+}
+
 fn append_f3_tab1_base_info(
     screen: &OpenScreen,
     part: &mut DrawList,
     session: &GameSession,
     metrics: &dyn TextMetrics,
+    title_dropdown_open: bool,
 ) {
     const DEFAULT_PREFIX_COLOR: [u8; 3] = [130, 202, 156];
     const DEFAULT_VALUE_COLOR: [u8; 3] = [255, 255, 255];
@@ -3457,6 +3609,9 @@ fn append_f3_tab1_base_info(
         .filter(|n| !n.trim().is_empty())
         .unwrap_or("-")
         .to_string();
+    let id_val = info
+        .as_ref()
+        .map_or_else(|| "0".to_string(), |i| i.school_points.to_string());
     let level_val = info.as_ref().map_or_else(
         || "-".to_string(),
         |i| format!("{} chuyển {} cấp", i.reborn, i.level),
@@ -3464,38 +3619,58 @@ fn append_f3_tab1_base_info(
     let faction_val = info
         .as_ref()
         .map_or_else(|| "-".to_string(), |i| i.faction.clone());
-    let tong_val = info
+    let cultural_val = info
         .as_ref()
-        .map_or_else(|| "Chưa".to_string(), |i| i.tong_name.clone());
-    let tong_title_val = info
+        .map_or_else(|| "Không".to_string(), |i| i.cultural.clone());
+    let realm_stars_val = info
         .as_ref()
-        .map_or_else(|| "Chưa".to_string(), |i| i.tong_title.clone());
+        .map_or_else(|| "0 Sao".to_string(), |i| format!("{} Sao", i.realm_stars));
+    let military_rank_val = info
+        .as_ref()
+        .map_or_else(|| "Chưa".to_string(), |i| i.military_rank.clone());
+    let merit_val = info
+        .as_ref()
+        .map_or_else(|| "0".to_string(), |i| i.merit.to_string());
     let pk_val = info
         .as_ref()
         .map_or_else(|| "0".to_string(), |i| i.pk_value.to_string());
     let rep_val = info
         .as_ref()
         .map_or_else(|| "0".to_string(), |i| i.reputation.to_string());
+    let tong_val = info
+        .as_ref()
+        .map_or_else(|| "Chưa".to_string(), |i| i.tong_name.clone());
+    let tong_title_val = info
+        .as_ref()
+        .map_or_else(|| "Chưa".to_string(), |i| i.tong_title.clone());
+    let true_qi_val = info
+        .as_ref()
+        .map_or_else(|| "0".to_string(), |i| i.true_qi.to_string());
+    let prestige_val = info
+        .as_ref()
+        .map_or_else(|| "0".to_string(), |i| i.school_prestige.to_string());
+    let charm_val = info
+        .as_ref()
+        .map_or_else(|| "0".to_string(), |i| i.charm.to_string());
 
-    // Unsynced U-F3T-1 fields default cleanly to "0"/"-" until TASK-22-50A/50B.
     let entries: [(&str, String); 18] = [
         ("TabPage_1_Name", name_val),
-        ("TabPage_1_Id", "0".to_string()),
+        ("TabPage_1_Id", id_val),
         ("TabPage_1_Level", level_val),
         ("TabPage_1_Faction", faction_val),
         ("TabPage_1_Title", "-".to_string()),
-        ("TabPage_1_Cultural", "-".to_string()),
-        ("TabPage_1_Reputation", "0".to_string()),
-        ("TabPage_1_FactionContri", "-".to_string()),
-        ("TabPage_1_WinCount", "0".to_string()),
+        ("TabPage_1_Cultural", cultural_val),
+        ("TabPage_1_Reputation", realm_stars_val),
+        ("TabPage_1_FactionContri", military_rank_val),
+        ("TabPage_1_WinCount", merit_val),
         ("TabPage_1_LoseCount", pk_val),
         ("TabPage_1_State", rep_val),
         ("TabPage_1_Tong", tong_val),
         ("TabPage_1_TongTitle", tong_title_val),
-        ("TabPage_1_PKValue", "0".to_string()),
+        ("TabPage_1_PKValue", true_qi_val),
         ("TabPage_1_Attrib", "-".to_string()),
-        ("TabPage_1_FactionPrestige", "0".to_string()),
-        ("TabPage_1_txtCharm", "0".to_string()),
+        ("TabPage_1_FactionPrestige", prestige_val),
+        ("TabPage_1_txtCharm", charm_val),
         ("TabPage_1_txtFightTeam", "-".to_string()),
     ];
 
@@ -3573,10 +3748,12 @@ fn append_f3_tab1_base_info(
             }));
             part.stats.texts += 1;
 
+            let val_width =
+                (w.absolute.width - prefix_advance).max(metrics.advance(&value, font).max(40));
             let val_rect = RectI::new(
                 w.absolute.x + prefix_advance,
                 w.absolute.y,
-                (w.absolute.width - prefix_advance).max(0),
+                val_width,
                 w.absolute.height,
             );
             let val_scissor = val_rect.intersect(&w.clip);
@@ -3611,6 +3788,66 @@ fn append_f3_tab1_base_info(
                 scissor,
             }));
             part.stats.texts += 1;
+        }
+    }
+
+    if title_dropdown_open {
+        if let (Some(list_id), Some(info)) = (screen.tree.find("TabPage_1_TitleList_List"), info) {
+            if let Some(w) = screen.tree.widget(list_id) {
+                if !w.flags.contains(WidgetFlags::HIDDEN) {
+                    let scissor = w.absolute.intersect(&w.clip);
+                    if !scissor.is_empty() {
+                        part.items.push(DrawItem::Quad(UiQuad {
+                            widget: list_id,
+                            key: SpriteKey::SOLID,
+                            dst: w.absolute,
+                            src: None,
+                            tint: [18, 18, 22, 235],
+                            scissor,
+                            stretch: true,
+                        }));
+                        part.stats.quads += 1;
+
+                        let font = w
+                            .props
+                            .get_i32("Font")
+                            .map(|f| f.clamp(1, 200) as u16)
+                            .unwrap_or(12);
+                        let row_h = title_list_row_height(w);
+                        let color = w.props.get_color("Color").unwrap_or(DEFAULT_VALUE_COLOR);
+                        let sel_color = w.props.get_color("SelColor").unwrap_or([255, 255, 0]);
+                        let border = w.props.get_color("BorderColor");
+
+                        for (idx, (packed_id, label)) in info.titles.iter().enumerate() {
+                            let row_y = w.absolute.y + (idx as i32) * row_h;
+                            let row_rect = RectI::new(w.absolute.x, row_y, w.absolute.width, row_h);
+                            let row_scissor = row_rect.intersect(&scissor);
+                            if row_scissor.is_empty() {
+                                continue;
+                            }
+                            let row_color = if *packed_id == info.active_title_id {
+                                sel_color
+                            } else {
+                                color
+                            };
+                            part.items.push(DrawItem::Text(UiTextCmd {
+                                widget: list_id,
+                                text: Arc::from(label.as_str()),
+                                font,
+                                color: row_color,
+                                border,
+                                rect: row_rect,
+                                h_align: 0,
+                                v_align: 1,
+                                multiline: false,
+                                row_space: 0,
+                                scissor: row_scissor,
+                            }));
+                            part.stats.texts += 1;
+                        }
+                    }
+                }
+            }
         }
     }
 }

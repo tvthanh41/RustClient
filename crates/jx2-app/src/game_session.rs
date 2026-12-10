@@ -156,17 +156,51 @@ pub struct LocalPlayerIdentity {
     pub move_speed: u8,
 }
 
-/// F3 Tab 1 (`KUiPlayerBaseInfoPad`) player info snapshot (`S2C 0x23` + `0x3a`).
+/// F3 Tab 1 (`KUiPlayerBaseInfoPad`) player info snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalPlayerBaseInfo {
     pub name: String,
+    pub school_points: i32,
+    pub cultural: String,
     pub reborn: u8,
     pub level: u16,
+    pub realm_stars: i32,
+    pub military_rank: String,
+    pub merit: i32,
+    pub true_qi: i32,
+    pub school_prestige: i32,
+    pub charm: i32,
     pub faction: String,
     pub tong_name: String,
     pub tong_title: String,
     pub pk_value: i32,
     pub reputation: i32,
+    pub nickname: String,
+    pub titles: Vec<(u32, String)>,
+    pub active_title_id: u32,
+}
+
+fn cultural_name(id: u8) -> &'static str {
+    match id {
+        1 => "Long Tử",
+        2 => "Hổ Tử",
+        3 => "Ưng Tử",
+        4 => "Phụng Tử",
+        _ => "Không",
+    }
+}
+
+fn military_rank_name(rank: i32) -> &'static str {
+    match rank {
+        1 => "Binh sĩ",
+        2 => "Hiệu úy",
+        3 => "Đô thống",
+        4 => "Tiên phong",
+        5 => "Tướng quân",
+        6 => "Nguyên Soái",
+        7 => "Nguyên soái vĩnh viễn",
+        _ => "Chưa",
+    }
 }
 
 fn faction_name(faction_id: u8) -> &'static str {
@@ -3017,13 +3051,11 @@ impl GameSession {
 
     /// Base info snapshot for F3 Tab 1 (`KUiPlayerBaseInfoPad`, `0xc75537f6`).
     ///
-    /// `reborn` (`local_reborn()`) and `reputation` (`Danh vọng`, `S2C 0x34` `0x1c`/`0x1d`) are
-    /// populated here; remaining `U-F3T-1` fields (`Id`, `Cultural`, `Cảnh giới` stars,
-    /// `FactionContri`, `WinCount`, `PKValue` true qi, `FactionPrestige`, `txtCharm`, `TitleList`,
-    /// `EditNickName`) are wired onto Tab 1 in TASK-22-50B (`f3-attribute-pad-and-hud-zorder.md`
-    /// Addendum 5).
+    /// Reads all synced F3 Tab 1 (`KUiPlayerBaseInfoPad`) fields for the local player.
     #[must_use]
     pub fn local_player_base_info(&self) -> Option<LocalPlayerBaseInfo> {
+        const SHOW_NICKNAME_TITLE_ID: u32 = 0x00ff_ffff;
+
         let entity = self
             .sim
             .world
@@ -3040,15 +3072,61 @@ impl GameSession {
             entity.tong_title.clone()
         };
         let pk_value = i32::from(self.sim.world.local_pk_state().pk_value().unwrap_or(0));
+        let school_points = self.quest.task_value(0x150);
+        let cultural = cultural_name(self.local_cultural()).to_string();
+        let realm_stars = self.quest.task_value(0xdb6);
+        let military_rank_idx = i32::from(self.quest.task_value(0x2c0) as i8).abs();
+        let military_rank = military_rank_name(military_rank_idx).to_string();
+        let merit = self.quest.task_value(0x2bd).saturating_abs();
+        let true_qi = self
+            .quest
+            .task_value(0xb76)
+            .saturating_add(self.quest.task_value(0xb83))
+            .saturating_add(self.quest.task_value(0xb84))
+            .saturating_add(self.quest.task_value(0xb85))
+            .saturating_add(self.quest.task_value(0xb86));
+        let school_prestige = self.quest.task_value(0xe13);
+        let mut titles: Vec<(u32, String)> = entity
+            .owned_titles
+            .iter()
+            .take(200)
+            .map(|&(genre, detail)| {
+                let packed = (u32::from(genre) << 16) | u32::from(detail);
+                let label = self
+                    .resolve_title(genre, detail)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("{genre}:{detail}"));
+                (packed, label)
+            })
+            .collect();
+        titles.push((
+            SHOW_NICKNAME_TITLE_ID,
+            jx2_world::SHOW_NICKNAME_TITLE_LABEL.to_string(),
+        ));
+        let active_title_id = entity.active_title.map_or(0, |(genre, detail)| {
+            (u32::from(genre) << 16) | u32::from(detail)
+        });
+
         Some(LocalPlayerBaseInfo {
             name: entity.name.clone(),
+            school_points,
+            cultural,
             reborn: self.local_reborn(),
             level: entity.level,
+            realm_stars,
+            military_rank,
+            merit,
+            true_qi,
+            school_prestige,
+            charm: entity.charm,
             faction: faction_name(route_to_faction(entity.route)).to_string(),
             tong_name,
             tong_title,
             pk_value,
             reputation: entity.reputation,
+            nickname: entity.stall_name.clone(),
+            titles,
+            active_title_id,
         })
     }
 
@@ -3112,6 +3190,24 @@ impl GameSession {
     #[must_use]
     pub fn resolve_title(&self, genre: u8, detail: u16) -> Option<&str> {
         self.sim.world.resolve_title(genre, detail)
+    }
+
+    /// Queues `C2S 0x26 sub=0x0d` to select a title by packed ID (`0x00ff_ffff` for nickname).
+    pub fn select_player_title(&mut self, packed_id: u32) {
+        let (genre, detail) = if packed_id == 0x00ff_ffff {
+            (0xff, 0xffff)
+        } else {
+            (
+                ((packed_id >> 16) & 0xff) as u8,
+                (packed_id & 0xffff) as u16,
+            )
+        };
+        self.queue_select_title(genre, detail);
+    }
+
+    /// Queues `C2S 0x46` (`SetMoodPhrase`) to update the player's nickname.
+    pub fn set_player_nickname(&mut self, text: &str) -> bool {
+        self.queue_set_nickname(text)
     }
 
     /// Queues `C2S 0x26 sub=0x0d` to select a title (or `(0xff, 0xffff)` for nickname).
@@ -7038,13 +7134,24 @@ mod life_skill_and_book_tests {
             session.local_player_base_info(),
             Some(LocalPlayerBaseInfo {
                 name: "cbtest".to_string(),
+                school_points: 0,
+                cultural: "Không".to_string(),
                 reborn: 0,
                 level: 96,
+                realm_stars: 0,
+                military_rank: "Chưa".to_string(),
+                merit: 0,
+                true_qi: 0,
+                school_prestige: 0,
+                charm: 0,
                 faction: "Cái Bang".to_string(),
                 tong_name: "Chưa".to_string(),
                 tong_title: "Chưa".to_string(),
                 pk_value: 5,
                 reputation: 0,
+                nickname: String::new(),
+                titles: vec![(0x00ff_ffff, "<Hiển thị biệt hiệu>".to_string())],
+                active_title_id: 0,
             })
         );
 
@@ -7057,13 +7164,24 @@ mod life_skill_and_book_tests {
             session.local_player_base_info(),
             Some(LocalPlayerBaseInfo {
                 name: "cbtest".to_string(),
+                school_points: 0,
+                cultural: "Không".to_string(),
                 reborn: 0,
                 level: 96,
+                realm_stars: 0,
+                military_rank: "Chưa".to_string(),
+                merit: 0,
+                true_qi: 0,
+                school_prestige: 0,
+                charm: 0,
                 faction: "Võ Đang".to_string(),
                 tong_name: "Thiên Hạ".to_string(),
                 tong_title: "Bang Chủ".to_string(),
                 pk_value: 2,
                 reputation: 0,
+                nickname: String::new(),
+                titles: vec![(0x00ff_ffff, "<Hiển thị biệt hiệu>".to_string())],
+                active_title_id: 0,
             })
         );
     }

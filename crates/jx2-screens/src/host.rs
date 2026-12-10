@@ -111,8 +111,8 @@ use jx2_ui::{
     LEGACY_F3_TAB2_PET_HASH, LEGACY_F3_TAB3_MASTER_PRENTICE_HASH, LEGACY_F3_TAB4_MARRIAGE_HASH,
     LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH,
     SCRIPT_F3_CLOSE, SCRIPT_F3_TAB_0, SCRIPT_F3_TAB_1, SCRIPT_F3_TAB_2, SCRIPT_F3_TAB_3,
-    SCRIPT_F3_TAB_4, SCRIPT_F3_TOGGLE_COAT, SCRIPT_F3_TURN_LEFT, SCRIPT_F3_TURN_RIGHT,
-    SCRIPT_F4_CLOSE, SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EX_BAG, SCRIPT_F4_LOCK,
+    SCRIPT_F3_TAB_4, SCRIPT_F3_TITLE_DROPDOWN, SCRIPT_F3_TOGGLE_COAT, SCRIPT_F3_TURN_LEFT,
+    SCRIPT_F3_TURN_RIGHT, SCRIPT_F4_CLOSE, SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EX_BAG, SCRIPT_F4_LOCK,
     SCRIPT_F4_LOCK_OP_CLOSE, SCRIPT_F4_LOCK_OP_UNLOCK, SCRIPT_F4_OPEN_F3, SCRIPT_F4_PASSWORD,
     SCRIPT_F4_SORT, SCRIPT_F4_SORT_CANCEL, SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
 };
@@ -5163,6 +5163,10 @@ impl ScreenHost {
         let mut pending_stall_inspect: Option<u32> = None;
         let mut pending_toggle_stall_manage = false;
         let mut pending_chat_script_cmds: Vec<ScriptHostCommand> = Vec::new();
+        let dropdown_was_open = self
+            .world
+            .as_ref()
+            .is_some_and(|w| w.controller.title_dropdown_open());
         self.handle_world_ui_scripts(
             &mut result,
             now_ms,
@@ -5170,6 +5174,94 @@ impl ScreenHost {
             &mut pending_trade_invite,
             &mut pending_stall_inspect,
         );
+        if let Some(world) = self.world.as_mut() {
+            if !had_modal && dropdown_was_open {
+                if let InputEvent::MouseDown {
+                    button: MouseButton::Left,
+                    logical,
+                    ..
+                } = event
+                {
+                    if world.controller.title_dropdown_open() {
+                        let pos = PointI::new(logical.0.round() as i32, logical.1.round() as i32);
+                        let f3_is_topmost_at_pos = self
+                            .shell
+                            .screens()
+                            .iter()
+                            .rev()
+                            .find(|s| {
+                                self.shell.accepts_input(s.id) && s.tree.hit_test(pos).is_some()
+                            })
+                            .is_some_and(|s| s.hash == LEGACY_F3_FRAME_HASH);
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+                        {
+                            if !f3_is_topmost_at_pos {
+                                world.controller.set_title_dropdown_open(screen, false);
+                            } else if world.controller.handle_f3_tab1_title_list_click(
+                                screen,
+                                pos,
+                                &mut world.session,
+                            ) {
+                                result.consumed = true;
+                            }
+                        }
+                    }
+                }
+                if !world.controller.title_dropdown_open() {
+                    result.redraw = true;
+                }
+            }
+            if let Some(nick_edit_id) = self
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+                .and_then(|s| s.tree.find("TabPage_1_EditNickName"))
+            {
+                let committed_nick = result.actions.iter().find_map(|action| match action {
+                    UiAction::TextCommitted { widget, text } if *widget == nick_edit_id => {
+                        Some(text.clone())
+                    }
+                    _ => None,
+                });
+                if let Some(text) = committed_nick {
+                    result.actions.retain(|action| {
+                        !matches!(action, UiAction::TextCommitted { widget, .. } if *widget == nick_edit_id)
+                    });
+                    if fresh_escape {
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+                        {
+                            world
+                                .controller
+                                .sync_f3_tab1_edit_nickname(screen, &world.session);
+                        }
+                        result.redraw = true;
+                    } else if is_fresh_enter || text != world.session.local_nickname().unwrap_or("")
+                    {
+                        let _ = world.session.set_player_nickname(&text);
+                        if is_fresh_enter {
+                            if let Some(screen) = self
+                                .shell
+                                .screens_mut()
+                                .iter_mut()
+                                .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+                            {
+                                let _ = screen.blur_edit();
+                            }
+                        }
+                        result.redraw = true;
+                    }
+                }
+            }
+        }
         if self.world.is_some() {
             if fresh_escape
                 && !protect_modal_was_open_with_preedit
@@ -8775,6 +8867,7 @@ impl ScreenHost {
                     | SCRIPT_F3_TAB_2
                     | SCRIPT_F3_TAB_3
                     | SCRIPT_F3_TAB_4
+                    | SCRIPT_F3_TITLE_DROPDOWN
                     | SCRIPT_F3_TURN_LEFT
                     | SCRIPT_F3_TURN_RIGHT
                     | SCRIPT_F3_TOGGLE_COAT
@@ -8912,6 +9005,22 @@ impl ScreenHost {
                         .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
                     {
                         world.controller.set_f3_tab(screen, tab);
+                        if tab == 1 {
+                            world
+                                .controller
+                                .sync_f3_tab1_edit_nickname(screen, &world.session);
+                        }
+                    }
+                }
+                SCRIPT_F3_TITLE_DROPDOWN => {
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+                    {
+                        world.controller.toggle_title_dropdown(screen);
+                        result.redraw = true;
                     }
                 }
                 t if skill_screen::SCRIPT_F5_TABS.contains(&t) => {
