@@ -5,10 +5,15 @@ use std::path::Path;
 use std::sync::Arc;
 
 use jx2_app::GameSession;
-use jx2_combat::{AdmittedCast, CastDecision, CastRejection, CastTarget};
-use jx2_protocol::npc::{NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync};
+use jx2_combat::{AdmittedCast, CastDecision, CastRejection, CastTarget, SkillTable};
+use jx2_item::{default_profile_rooms, EquipmentSlot, ROOM_EQUIP};
+use jx2_protocol::npc::{
+    NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cNpcTagValueSync,
+};
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
-use jx2_protocol::{ProtocolDispatcher, S2cSyncWorld, ServerPacket};
+use jx2_protocol::{
+    ItemGridCoord, ProtocolDispatcher, S2cItemRemove, S2cItemSync, S2cSyncWorld, ServerPacket,
+};
 use jx2_render::RegionCoord;
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{NpcDoing, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
@@ -30,7 +35,11 @@ fn real_vfs() -> Arc<VirtualFileSystem> {
     );
     let data_dir = client_path.join("data");
     let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
-    for pak_name in NPC_FIXTURE_ARCHIVE_PRECEDENCE {
+    for pak_name in ["update_c.pak"]
+        .into_iter()
+        .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        .chain(["script.pak"])
+    {
         let pak_path = data_dir.join(pak_name);
         assert!(
             pak_path.exists(),
@@ -393,8 +402,11 @@ fn world_from_vfs_loads_skill_mutex_and_rejects_linked_cooldown() {
     let (primary_id, linked_id) = (1..=u16::MAX)
         .find_map(|id| {
             let def = session.sim.world.skills.get(id)?;
+            let row = session.sim.world.skills.combat_row(id)?;
             if !matches!(def.skill_type % 100, -1..=2)
                 || !session.sim.world.skills.is_valid_skill_level(id, 1)
+                || row.horse_limit == 2
+                || (row.weapon_limit != -1 && (row.weapon_limit & 0x8000) == 0)
             {
                 return None;
             }
@@ -554,4 +566,549 @@ fn world_cooldowns_clear_on_local_player_reset_boundaries() {
             .remaining_ticks(1, 0, &session.sim.world.skill_mutex),
         0
     );
+}
+
+fn feed_session_packet(session: &mut GameSession, packet: &ServerPacket) {
+    let mut encoder = ProtocolDispatcher::new();
+    let bytes = encoder
+        .encode_s2c(packet)
+        .expect("S2C packet must encode cleanly")
+        .to_vec();
+    assert!(session.feed_network_frame(&bytes));
+}
+
+fn setup_session_with_items(camp: u8) -> GameSession {
+    let vfs = real_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new must succeed");
+    let mut session = GameSession::new(sim);
+    session
+        .configure_items(
+            &vfs,
+            &default_profile_rooms(),
+            &[EquipmentSlot::new(2), EquipmentSlot::new(0xa)],
+        )
+        .expect("configure_items must succeed");
+    feed_session_packet(&mut session, &sync_world_packet(100, ACTIVE_CENTER));
+    let mut player_pkt = match local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS) {
+        ServerPacket::PlayerNormalSync(p) => *p,
+        _ => unreachable!(),
+    };
+    player_pkt.camp = camp;
+    feed_session_packet(
+        &mut session,
+        &ServerPacket::PlayerNormalSync(Box::new(player_pkt)),
+    );
+    let _ = session.drain_outbound_packets();
+    session
+}
+
+fn equip_item_with_durability(
+    session: &mut GameSession,
+    item_id: u32,
+    detail: u8,
+    particular: u16,
+    slot: u8,
+    cur_durability: u16,
+) {
+    let mut pkt = S2cItemSync::new(
+        item_id,
+        0,
+        detail,
+        particular,
+        1,
+        0,
+        ItemGridCoord::new(ROOM_EQUIP, 0, slot),
+    );
+    pkt.max_durability = 100;
+    pkt.cur_durability = cur_durability;
+    feed_session_packet(session, &ServerPacket::ItemSync(Box::new(pkt)));
+}
+
+fn clear_equip_slot(session: &mut GameSession, slot: u8) {
+    let equipped_id = session
+        .equipment_view()
+        .and_then(|view| view.equipped(EquipmentSlot::new(slot)))
+        .map(|placed| placed.item.id);
+    if let Some(item_id) = equipped_id {
+        feed_session_packet(
+            session,
+            &ServerPacket::ItemRemove(S2cItemRemove { item_id }),
+        );
+    }
+}
+
+fn equip_weapon_for_limit(session: &mut GameSession, weapon_limit: i32, item_id: u32) {
+    clear_equip_slot(session, 2);
+    if weapon_limit != -1 && (weapon_limit & 0x8000) == 0 {
+        let dt = (0u8..31)
+            .filter(|&d| d != 15)
+            .find(|&d| (weapon_limit & (1i32 << d)) != 0)
+            .expect("weapon_limit must have a valid matching weapon detail type");
+        equip_item_with_durability(session, item_id, dt, 1, 2, 100);
+    }
+}
+
+#[test]
+fn mounted_horse_limit_and_warhorse_gates_block_swing_and_c2s_0x23() {
+    // Camp 16 -> Yang Family (faction 6) so col17=6 warhorse qualifies alongside col17=20.
+    let mut session = setup_session_with_items(16);
+    session.sim.world.local_skills.apply_learned_level(1, 1);
+    feed_session_packet(
+        &mut session,
+        &npc_sync_packet(HOSTILE_NEAR_ID, (ACTIVE_MPS.0 + 16, ACTIVE_MPS.1), 0, 2),
+    );
+    let _ = session.drain_outbound_packets();
+
+    let local_key = session.sim.world.local_player.expect("local player");
+
+    // Mount via S2C 0x34 tag 0x1e (0x0008 = riding) with a regular horse (particular 1 -> kind 0).
+    equip_item_with_durability(&mut session, 8001, 105, 1, 0xa, 100);
+    feed_session_packet(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x1e, 0x0008)],
+        }),
+    );
+    assert!(
+        session
+            .sim
+            .world
+            .get(local_key)
+            .unwrap()
+            .equipment
+            .is_riding
+    );
+
+    // Skill 1 has HorseLimit=1 -> ForbiddenOnHorse, no NpcDoing::Attack, no C2S 0x23.
+    assert_eq!(
+        session.request_cast(1, CastTarget::Entity(HOSTILE_NEAR_ID)),
+        CastDecision::Rejected(CastRejection::ForbiddenOnHorse)
+    );
+    assert_eq!(
+        session.sim.world.get(local_key).unwrap().doing,
+        NpcDoing::Stand
+    );
+    assert!(session.drain_outbound_packets().is_empty());
+
+    // Find a real HorseLimit=0 skill and a real HorseLimit=2 skill (both unarmed-capable or with matching weapon).
+    let limit0_id = (1..=u16::MAX)
+        .find_map(|id| {
+            let def = session.sim.world.skills.get(id)?;
+            let row = session.sim.world.skills.combat_row(id)?;
+            if !matches!(def.skill_type % 100, -1..=2)
+                || !session.sim.world.skills.is_valid_skill_level(id, 1)
+                || row.horse_limit != 0
+                || (row.weapon_limit != -1 && (row.weapon_limit & 0x8000) == 0)
+            {
+                return None;
+            }
+            let data = session.sim.resolve_skill_level(id, 1)?.ok()?;
+            (data.cost_mana() == 0
+                && data.attr_value("cost_mana_percent").unwrap_or(0) == 0
+                && data.attr_value("cost_life_point").unwrap_or(0) == 0
+                && data.attr_value("cost_life_percent").unwrap_or(0) == 0
+                && data.attr_value("cost_stamina_point").unwrap_or(0) == 0)
+                .then_some(id)
+        })
+        .expect("real skills.txt must have an active HorseLimit=0 skill");
+    session
+        .sim
+        .world
+        .local_skills
+        .apply_learned_level(limit0_id, 1);
+    let ground_self = CastTarget::GroundMps {
+        x: ACTIVE_MPS.0,
+        y: ACTIVE_MPS.1,
+    };
+
+    // Regular horse mounted -> HorseLimit=0 rejects with RequiresWarhorse.
+    assert_eq!(
+        session.check_cast(limit0_id, ground_self),
+        CastDecision::Rejected(CastRejection::RequiresWarhorse)
+    );
+
+    // Find a real HorseLimit=2 skill.
+    let (limit2_id, limit2_wl) = (1..=u16::MAX)
+        .find_map(|id| {
+            let def = session.sim.world.skills.get(id)?;
+            let row = session.sim.world.skills.combat_row(id)?;
+            if !matches!(def.skill_type % 100, -1..=2)
+                || !session.sim.world.skills.is_valid_skill_level(id, 1)
+                || row.horse_limit != 2
+            {
+                return None;
+            }
+            let data = session.sim.resolve_skill_level(id, 1)?.ok()?;
+            (data.cost_mana() == 0
+                && data.attr_value("cost_mana_percent").unwrap_or(0) == 0
+                && data.attr_value("cost_life_point").unwrap_or(0) == 0
+                && data.attr_value("cost_life_percent").unwrap_or(0) == 0
+                && data.attr_value("cost_stamina_point").unwrap_or(0) == 0)
+                .then_some((id, row.weapon_limit))
+        })
+        .expect("real skills.txt must have an active HorseLimit=2 skill");
+    session
+        .sim
+        .world
+        .local_skills
+        .apply_learned_level(limit2_id, 1);
+    if limit2_wl != -1 && (limit2_wl & 0x8000) == 0 {
+        let dt = (0u8..15)
+            .find(|&d| (limit2_wl & (1i32 << d)) != 0)
+            .expect("matching weapon");
+        equip_item_with_durability(&mut session, 8002, dt, 1, 2, 100);
+    }
+
+    // Regular horse mounted -> HorseLimit=2 rejects with RequiresWarhorse.
+    assert_eq!(
+        session.check_cast(limit2_id, ground_self),
+        CastDecision::Rejected(CastRejection::RequiresWarhorse)
+    );
+
+    // Swap to Yang Family warhorse (particular 10 -> col17 = 6) -> both HorseLimit=0 and HorseLimit=2 admit.
+    equip_item_with_durability(&mut session, 8001, 105, 10, 0xa, 100);
+    assert!(matches!(
+        session.check_cast(limit0_id, ground_self),
+        CastDecision::Admitted(_)
+    ));
+    assert!(matches!(
+        session.check_cast(limit2_id, ground_self),
+        CastDecision::Admitted(_)
+    ));
+
+    // Swap to special mount (particular 25 -> col17 = 20) -> still warhorse; non-Yang-Family also qualifies.
+    equip_item_with_durability(&mut session, 8001, 105, 25, 0xa, 100);
+    session.sim.world.get_mut(local_key).unwrap().current_camp = 1;
+    assert!(matches!(
+        session.check_cast(limit2_id, ground_self),
+        CastDecision::Admitted(_)
+    ));
+
+    // Dismount -> HorseLimit=2 rejects RequiresWarhorse, HorseLimit=0 admits, Skill 1 (unarmed) admits when weapon removed.
+    feed_session_packet(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x1e, 0x0000)],
+        }),
+    );
+    assert_eq!(
+        session.check_cast(limit2_id, ground_self),
+        CastDecision::Rejected(CastRejection::RequiresWarhorse)
+    );
+    assert!(matches!(
+        session.check_cast(limit0_id, ground_self),
+        CastDecision::Admitted(_)
+    ));
+    clear_equip_slot(&mut session, 2);
+    assert!(matches!(
+        session.check_cast(1, CastTarget::Entity(HOSTILE_NEAR_ID)),
+        CastDecision::Admitted(_)
+    ));
+}
+
+#[test]
+fn city_weapon_durability_and_vital_cost_gates_enforce_and_admit_after_fix() {
+    let mut session = setup_session_with_items(1);
+    session.sim.world.local_skills.apply_learned_level(1, 1);
+    session.sim.world.local_skills.apply_learned_level(2, 1);
+    feed_session_packet(
+        &mut session,
+        &npc_sync_packet(HOSTILE_NEAR_ID, (ACTIVE_MPS.0 + 16, ACTIVE_MPS.1), 0, 2),
+    );
+    let _ = session.drain_outbound_packets();
+    let local_key = session.sim.world.local_player.expect("local player");
+    let ground_self = CastTarget::GroundMps {
+        x: ACTIVE_MPS.0,
+        y: ACTIVE_MPS.1,
+    };
+
+    // 1. CastInCity=false (skill 1) rejected in city (entity_flags & 0x8 != 0); CastInCity=true skill admits in city.
+    let city_ok_id = (1..=u16::MAX)
+        .find_map(|id| {
+            let def = session.sim.world.skills.get(id)?;
+            let row = session.sim.world.skills.combat_row(id)?;
+            if !matches!(def.skill_type % 100, -1..=2)
+                || !session.sim.world.skills.is_valid_skill_level(id, 1)
+                || row.horse_limit == 2
+                || (row.weapon_limit != -1 && (row.weapon_limit & 0x8000) == 0)
+                || !row.cast_in_city
+            {
+                return None;
+            }
+            let data = session.sim.resolve_skill_level(id, 1)?.ok()?;
+            let cast_in_city = data
+                .attr_value("skill_cast_in_city")
+                .map_or(row.cast_in_city, |v| v != 0);
+            let range = data.attr_value("skill_use_range").unwrap_or(row.use_range);
+            (cast_in_city
+                && range >= 0
+                && data.cost_mana() == 0
+                && data.attr_value("cost_mana_percent").unwrap_or(0) == 0
+                && data.attr_value("cost_life_point").unwrap_or(0) == 0
+                && data.attr_value("cost_life_percent").unwrap_or(0) == 0
+                && data.attr_value("cost_stamina_point").unwrap_or(0) == 0)
+                .then_some(id)
+        })
+        .expect("real skills.txt must have an active CastInCity=true skill");
+    session
+        .sim
+        .world
+        .local_skills
+        .apply_learned_level(city_ok_id, 1);
+
+    session.sim.world.get_mut(local_key).unwrap().entity_flags |= 0x8;
+    assert_eq!(
+        session.request_cast(1, CastTarget::Entity(HOSTILE_NEAR_ID)),
+        CastDecision::Rejected(CastRejection::ForbiddenInCity)
+    );
+    assert!(session.drain_outbound_packets().is_empty());
+    assert!(matches!(
+        session.check_cast(city_ok_id, ground_self),
+        CastDecision::Admitted(_)
+    ));
+    session.sim.world.get_mut(local_key).unwrap().entity_flags &= !0x8;
+
+    // 2. WeaponLimit=0x8000 (skill 1) vs WeaponLimit=1 (skill 2, gloves) vs broken weapon (durability == 0).
+    assert_eq!(
+        session.check_cast(2, CastTarget::Entity(HOSTILE_NEAR_ID)),
+        CastDecision::Rejected(CastRejection::UnarmedForbidden)
+    );
+
+    // Equip broken gloves (detail=0, durability=0) -> skill 1 rejects WeaponMismatch, skill 2 rejects WeaponBroken.
+    equip_item_with_durability(&mut session, 8100, 0, 1, 2, 0);
+    assert_eq!(
+        session.check_cast(1, CastTarget::Entity(HOSTILE_NEAR_ID)),
+        CastDecision::Rejected(CastRejection::WeaponMismatch)
+    );
+    assert_eq!(
+        session.check_cast(2, CastTarget::Entity(HOSTILE_NEAR_ID)),
+        CastDecision::Rejected(CastRejection::WeaponBroken)
+    );
+
+    // Repair gloves (durability=40) while mounted -> skill 2 rejects ForbiddenOnHorse.
+    equip_item_with_durability(&mut session, 8100, 0, 1, 2, 40);
+    equip_item_with_durability(&mut session, 8101, 105, 1, 0xa, 100);
+    feed_session_packet(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x1e, 0x0008)],
+        }),
+    );
+    assert_eq!(
+        session.request_cast(2, CastTarget::Entity(HOSTILE_NEAR_ID)),
+        CastDecision::Rejected(CastRejection::ForbiddenOnHorse)
+    );
+    assert!(session.drain_outbound_packets().is_empty());
+
+    // Dismount with matching intact gloves -> request_cast(2) admits and emits C2S 0x23.
+    feed_session_packet(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x1e, 0x0000)],
+        }),
+    );
+    assert!(matches!(
+        session.request_cast(2, CastTarget::Entity(HOSTILE_NEAR_ID)),
+        CastDecision::Admitted(_)
+    ));
+    assert_eq!(session.drain_outbound_packets().len(), 1);
+    session.sim.world.get_mut(local_key).unwrap().doing = NpcDoing::Stand;
+    session.sim.loop_rate += 100;
+
+    // 3. Real cost_mana_percent and cost_life_percent gates from real skills.txt.
+    // Sync high baseline vitals first.
+    feed_session_packet(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![
+                (0x10, 0),
+                (0x11, 10_000), // max_life
+                (0x12, 0),
+                (0x13, 10_000), // life
+                (0x14, 0),
+                (0x15, 10_000), // max_mana
+                (0x16, 0),
+                (0x17, 10_000), // mana
+                (0x18, 1_000),  // max_stamina
+                (0x19, 1_000),  // stamina
+            ],
+        }),
+    );
+
+    let (mana_pct_id, mana_pct_wl, req_mana) = (1..=u16::MAX)
+        .find_map(|id| {
+            let def = session.sim.world.skills.get(id)?;
+            let row = session.sim.world.skills.combat_row(id)?;
+            if !matches!(def.skill_type % 100, -1..=2)
+                || !session.sim.world.skills.is_valid_skill_level(id, 1)
+                || row.horse_limit == 2
+            {
+                return None;
+            }
+            let data = session.sim.resolve_skill_level(id, 1)?.ok()?;
+            let pct = data.attr_value("cost_mana_percent").unwrap_or(0);
+            let range = data.attr_value("skill_use_range").unwrap_or(row.use_range);
+            if pct <= 0 || range < 0 {
+                return None;
+            }
+            let total = (data.cost_mana() + (10_000 * pct / 100)).max(1);
+            (total <= 10_000).then_some((id, row.weapon_limit, total))
+        })
+        .expect("real skills.txt must have an active cost_mana_percent skill");
+    equip_weapon_for_limit(&mut session, mana_pct_wl, 8200);
+    session
+        .sim
+        .world
+        .local_skills
+        .apply_learned_level(mana_pct_id, 1);
+    feed_session_packet(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x16, 0), (0x17, (req_mana - 1).max(0) as u16)],
+        }),
+    );
+    assert_eq!(
+        session.check_cast(mana_pct_id, ground_self),
+        CastDecision::Rejected(CastRejection::InsufficientMana {
+            required: req_mana,
+            available: req_mana - 1,
+        })
+    );
+    feed_session_packet(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x16, 0), (0x17, 10_000)],
+        }),
+    );
+    assert!(matches!(
+        session.check_cast(mana_pct_id, ground_self),
+        CastDecision::Admitted(_)
+    ));
+
+    let (life_pct_id, life_pct_wl, req_life) = (1..=u16::MAX)
+        .find_map(|id| {
+            let def = session.sim.world.skills.get(id)?;
+            let row = session.sim.world.skills.combat_row(id)?;
+            if !matches!(def.skill_type % 100, -1..=2)
+                || !session.sim.world.skills.is_valid_skill_level(id, 1)
+                || row.horse_limit == 2
+            {
+                return None;
+            }
+            let data = session.sim.resolve_skill_level(id, 1)?.ok()?;
+            let pct = data.attr_value("cost_life_percent").unwrap_or(0);
+            let range = data.attr_value("skill_use_range").unwrap_or(row.use_range);
+            if pct <= 0 || range < 0 {
+                return None;
+            }
+            let mana_req = data.cost_mana()
+                + (10_000 * data.attr_value("cost_mana_percent").unwrap_or(0) / 100);
+            let total =
+                (data.attr_value("cost_life_point").unwrap_or(0) + (10_000 * pct / 100)).max(1);
+            (mana_req <= 10_000 && total <= 10_000).then_some((id, row.weapon_limit, total))
+        })
+        .expect("real skills.txt must have an active cost_life_percent skill");
+    equip_weapon_for_limit(&mut session, life_pct_wl, 8201);
+    session
+        .sim
+        .world
+        .local_skills
+        .apply_learned_level(life_pct_id, 1);
+    feed_session_packet(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x12, 0), (0x13, (req_life - 1).max(0) as u16)],
+        }),
+    );
+    assert_eq!(
+        session.check_cast(life_pct_id, ground_self),
+        CastDecision::Rejected(CastRejection::InsufficientLife {
+            required: req_life,
+            available: req_life - 1,
+        })
+    );
+    feed_session_packet(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x12, 0), (0x13, 10_000)],
+        }),
+    );
+    assert!(matches!(
+        session.check_cast(life_pct_id, ground_self),
+        CastDecision::Admitted(_)
+    ));
+}
+
+#[test]
+fn synthetic_skill_table_enforces_cost_life_point_and_cost_stamina_point_in_check_cast() {
+    let mut session = setup_session();
+    let tsv = concat!(
+        "ID\tName\tType\tMaxLevel\tMaxExpandLevel\tUseRange\tWeaponLimit\tHorseLimit\tCastInCity\tLvlSetScript\tDefaultAttrib1\tDefaultValue1\n",
+        "501\tLifePointSkill\t1\t1\t1\t200\t-1\t0\t1\t\tcost_life_point\t150\n",
+        "502\tStaminaPointSkill\t1\t1\t1\t200\t-1\t0\t1\t\tcost_stamina_point\t80\n",
+    );
+    session.sim.world.skills = SkillTable::parse(tsv.as_bytes());
+    session.sim.world.local_skills.apply_learned_level(501, 1);
+    session.sim.world.local_skills.apply_learned_level(502, 1);
+
+    let ground_self = CastTarget::GroundMps {
+        x: ACTIVE_MPS.0,
+        y: ACTIVE_MPS.1,
+    };
+
+    feed_session_packet(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![
+                (0x10, 0),
+                (0x11, 1_000),
+                (0x12, 0),
+                (0x13, 149),
+                (0x18, 1_000),
+                (0x19, 79),
+            ],
+        }),
+    );
+
+    assert_eq!(
+        session.check_cast(501, ground_self),
+        CastDecision::Rejected(CastRejection::InsufficientLife {
+            required: 150,
+            available: 149,
+        })
+    );
+    assert_eq!(
+        session.check_cast(502, ground_self),
+        CastDecision::Rejected(CastRejection::InsufficientStamina {
+            required: 80,
+            available: 79,
+        })
+    );
+
+    feed_session_packet(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x12, 0), (0x13, 150), (0x19, 80)],
+        }),
+    );
+
+    assert!(matches!(
+        session.check_cast(501, ground_self),
+        CastDecision::Admitted(_)
+    ));
+    assert!(matches!(
+        session.check_cast(502, ground_self),
+        CastDecision::Admitted(_)
+    ));
 }

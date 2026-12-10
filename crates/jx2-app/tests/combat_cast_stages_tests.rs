@@ -476,6 +476,10 @@ fn request_cast_resolves_cooldown_delay_ticks_and_enforces_on_cooldown() {
                 return None;
             }
             let row = session.sim.world.skills.combat_row(id)?;
+            if row.horse_limit == 2 || (row.weapon_limit != -1 && (row.weapon_limit & 0x8000) == 0)
+            {
+                return None;
+            }
             let fallback_cd = row
                 .default_attribs
                 .iter()

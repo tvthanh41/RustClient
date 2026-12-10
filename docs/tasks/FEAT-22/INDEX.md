@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 107 | 92 | 0 | 15 |
+| 107 | 93 | 0 | 14 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -99,7 +99,7 @@
 | [TASK-22-43](Task-22-43.md) | `CRITICAL` | Handle `S2C 0x34` tag `0x1e`, unify riding state, and enforce horse-slot guard on `M` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-40B](Task-22-40B.md) |
 | [TASK-22-43B](Task-22-43B.md) | `MEDIUM` | Wire `NpcDoing::Ride` (`0x19`) mount channel timer and `KUiGatherProgress` (`0xcef6b2cb`) progress bar | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-42B](Task-22-42B.md), [TASK-22-43](Task-22-43.md) |
 | [TASK-22-44A](Task-22-44A.md) | `CRITICAL` | Parse `WeaponLimit`, `HorseLimit`, `CastInCity`, `CastInLeftKey`, and weapon-default normal skills in `SkillTable` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-40B](Task-22-40B.md) |
-| [TASK-22-44B](Task-22-44B.md) | `CRITICAL` | Enforce pre-cast `HorseLimit`, `WeaponLimit`, `CastInCity`, and cost gates and surface rejection notices | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-43B](Task-22-43B.md), [TASK-22-44A](Task-22-44A.md) |
+| [TASK-22-44B](Task-22-44B.md) | `CRITICAL` | Enforce pre-cast `HorseLimit`, `WeaponLimit`, `CastInCity`, and cost gates and surface rejection notices | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-43B](Task-22-43B.md), [TASK-22-44A](Task-22-44A.md) |
 | [TASK-22-45A](Task-22-45A.md) | `HIGH` | Split `GameSession` `left_skill` / `right_skill`, add L/R skill filters, and wire `OpenTarget::{LeftSkill, RightSkill}` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-44B](Task-22-44B.md) |
 | [TASK-22-45B](Task-22-45B.md) | `HIGH` | Wire `KUiSkillBar` L/R slot clicks and implement `KUiSkillTree` (`0x49ed0636`) selector popup | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-45A](Task-22-45A.md) |
 | [TASK-22-46A](Task-22-46A.md) | `HIGH` | Gate F5 `+` learn buttons on `S2C 0x32/0x07` `learn_mode` and render skill levels at `[UseLevelLabelBtn]` | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-45B](Task-22-45B.md) |

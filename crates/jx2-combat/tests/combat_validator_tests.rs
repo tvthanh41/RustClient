@@ -66,6 +66,7 @@ fn base_entity_snapshot() -> CastSnapshot {
         max_range_mps: 500,
         mana_cost: 25,
         current_tick: 100,
+        ..CastSnapshot::default()
     }
 }
 
@@ -323,4 +324,245 @@ fn mps_distance_handles_large_coordinates_without_overflow() {
         2_828_427
     );
     assert_eq!(mps_distance((i32::MIN, 0), (i32::MAX, 0)), i32::MAX);
+}
+
+#[test]
+fn enforces_cast_in_city_gate() {
+    let ctx = TestContext::new();
+
+    let blocked = CastSnapshot {
+        actor_in_city: true,
+        cast_in_city: false,
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&blocked),
+        CastDecision::Rejected(CastRejection::ForbiddenInCity)
+    );
+
+    let allowed = CastSnapshot {
+        actor_in_city: true,
+        cast_in_city: true,
+        ..base_entity_snapshot()
+    };
+    assert!(matches!(ctx.validate(&allowed), CastDecision::Admitted(_)));
+}
+
+#[test]
+fn enforces_horse_limit_modes_and_warhorse_requirement() {
+    let ctx = TestContext::new();
+
+    // horse_limit == 1: forbidden on any horse.
+    let limit1_mounted = CastSnapshot {
+        horse_limit: 1,
+        actor_is_riding: true,
+        actor_has_warhorse: true,
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&limit1_mounted),
+        CastDecision::Rejected(CastRejection::ForbiddenOnHorse)
+    );
+
+    // horse_limit == 0: allowed on foot or warhorse, rejected on regular horse.
+    let limit0_regular_horse = CastSnapshot {
+        horse_limit: 0,
+        actor_is_riding: true,
+        actor_has_warhorse: false,
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&limit0_regular_horse),
+        CastDecision::Rejected(CastRejection::RequiresWarhorse)
+    );
+    let limit0_warhorse = CastSnapshot {
+        horse_limit: 0,
+        actor_is_riding: true,
+        actor_has_warhorse: true,
+        ..base_entity_snapshot()
+    };
+    assert!(matches!(
+        ctx.validate(&limit0_warhorse),
+        CastDecision::Admitted(_)
+    ));
+
+    // horse_limit == 2: requires riding + warhorse.
+    let limit2_on_foot = CastSnapshot {
+        horse_limit: 2,
+        actor_is_riding: false,
+        actor_has_warhorse: false,
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&limit2_on_foot),
+        CastDecision::Rejected(CastRejection::RequiresWarhorse)
+    );
+    let limit2_regular_horse = CastSnapshot {
+        horse_limit: 2,
+        actor_is_riding: true,
+        actor_has_warhorse: false,
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&limit2_regular_horse),
+        CastDecision::Rejected(CastRejection::RequiresWarhorse)
+    );
+    let limit2_warhorse = CastSnapshot {
+        horse_limit: 2,
+        actor_is_riding: true,
+        actor_has_warhorse: true,
+        ..base_entity_snapshot()
+    };
+    assert!(matches!(
+        ctx.validate(&limit2_warhorse),
+        CastDecision::Admitted(_)
+    ));
+}
+
+#[test]
+fn enforces_weapon_limit_and_durability() {
+    let ctx = TestContext::new();
+
+    // weapon_limit == 0x8000 (unarmed-only): admits unarmed, rejects equipped gloves.
+    let unarmed_ok = CastSnapshot {
+        weapon_limit: 0x8000,
+        equipped_weapon_detail_type: None,
+        ..base_entity_snapshot()
+    };
+    assert!(matches!(
+        ctx.validate(&unarmed_ok),
+        CastDecision::Admitted(_)
+    ));
+    let unarmed_only_with_gloves = CastSnapshot {
+        weapon_limit: 0x8000,
+        equipped_weapon_detail_type: Some(0),
+        equipped_weapon_durability: Some(50),
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&unarmed_only_with_gloves),
+        CastDecision::Rejected(CastRejection::WeaponMismatch)
+    );
+
+    // weapon_limit == 1 (gloves detail_type == 0): rejects unarmed, sword, broken gloves.
+    let gloves_unarmed = CastSnapshot {
+        weapon_limit: 1,
+        equipped_weapon_detail_type: None,
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&gloves_unarmed),
+        CastDecision::Rejected(CastRejection::UnarmedForbidden)
+    );
+    let gloves_sword = CastSnapshot {
+        weapon_limit: 1,
+        equipped_weapon_detail_type: Some(2),
+        equipped_weapon_durability: Some(50),
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&gloves_sword),
+        CastDecision::Rejected(CastRejection::WeaponMismatch)
+    );
+    let gloves_broken = CastSnapshot {
+        weapon_limit: 1,
+        equipped_weapon_detail_type: Some(0),
+        equipped_weapon_durability: Some(0),
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&gloves_broken),
+        CastDecision::Rejected(CastRejection::WeaponBroken)
+    );
+    let gloves_ok = CastSnapshot {
+        weapon_limit: 1,
+        equipped_weapon_detail_type: Some(0),
+        equipped_weapon_durability: Some(1),
+        ..base_entity_snapshot()
+    };
+    assert!(matches!(
+        ctx.validate(&gloves_ok),
+        CastDecision::Admitted(_)
+    ));
+}
+
+#[test]
+fn enforces_life_and_stamina_costs_and_legacy_messages() {
+    let ctx = TestContext::new();
+
+    let low_life = CastSnapshot {
+        actor_life: Some(19),
+        life_cost: 20,
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&low_life),
+        CastDecision::Rejected(CastRejection::InsufficientLife {
+            required: 20,
+            available: 19,
+        })
+    );
+
+    let low_stamina = CastSnapshot {
+        actor_stamina: Some(9),
+        stamina_cost: 10,
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&low_stamina),
+        CastDecision::Rejected(CastRejection::InsufficientStamina {
+            required: 10,
+            available: 9,
+        })
+    );
+
+    assert_eq!(
+        CastRejection::ForbiddenOnHorse.legacy_message(),
+        Some("Không thể cưỡi ngựa khi sử dụng võ công này!")
+    );
+    assert_eq!(
+        CastRejection::RequiresWarhorse.legacy_message(),
+        Some("Bạn cần phải cưỡi chiến mã đặc thù để sử dụng võ công này!")
+    );
+    assert_eq!(
+        CastRejection::UnarmedForbidden.legacy_message(),
+        Some("Bạn không thể tay không sử dụng võ công này!")
+    );
+    assert_eq!(
+        CastRejection::WeaponMismatch.legacy_message(),
+        Some("Vũ khí của bạn không phù hợp với võ công sử dụng!")
+    );
+    assert_eq!(
+        CastRejection::WeaponBroken.legacy_message(),
+        Some("Trang bị đã hỏng, không thể sử dụng võ công này!")
+    );
+    assert_eq!(
+        CastRejection::ForbiddenInCity.legacy_message(),
+        Some("Võ công này không thể sử dụng tại đây!")
+    );
+    assert_eq!(
+        CastRejection::InsufficientMana {
+            required: 10,
+            available: 5,
+        }
+        .legacy_message(),
+        Some("Nội lực không đủ!")
+    );
+    assert_eq!(
+        CastRejection::InsufficientLife {
+            required: 10,
+            available: 5,
+        }
+        .legacy_message(),
+        Some("Sinh lực còn lại không đủ!")
+    );
+    assert_eq!(
+        CastRejection::InsufficientStamina {
+            required: 10,
+            available: 5,
+        }
+        .legacy_message(),
+        Some("Thể lực hiện tại không đủ!")
+    );
+    assert_eq!(CastRejection::TargetNotFound.legacy_message(), None);
 }

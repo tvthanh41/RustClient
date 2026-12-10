@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use jx2_app::{GameSession, MIN_POTION_COOLDOWN_MS};
 use jx2_combat::{CastDecision, CastRejection, CastTarget};
-use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_BAG};
+use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_BAG, ROOM_EQUIP};
 use jx2_protocol::npc::{
     NpcNormalEquipRaw, PackedNpcPosition, S2cNpcDeathSync, S2cNpcNormalSync, S2cNpcTagValueSync,
 };
@@ -116,7 +116,7 @@ fn setup_session(mana: u32, max_mana: u32) -> GameSession {
     let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
     let mut session = GameSession::new(sim);
     let rooms = default_profile_rooms();
-    let slots = vec![EquipmentSlot::new(0)];
+    let slots = vec![EquipmentSlot::new(0), EquipmentSlot::new(2)];
     session
         .configure_items(&vfs, &rooms, &slots)
         .expect("configure_items should succeed");
@@ -437,19 +437,43 @@ fn s2c_0x23_and_0x34_mana_tags_drive_local_vitals_and_check_cast() {
     assert_eq!(session.local_mana_values(), Some((200, 300)));
 
     // Find a real supported active skill with a positive mana cost at level 1.
-    let (skill_id, mana_cost) = (1u16..=400)
+    let (skill_id, mana_cost, weapon_limit) = (1u16..=400)
         .find_map(|id| {
             let def = session.sim.world.skills.get(id)?;
+            let row = session.sim.world.skills.combat_row(id)?;
             if !matches!(def.skill_type % 100, -1..=2)
                 || !session.sim.world.skills.is_valid_skill_level(id, 1)
+                || row.horse_limit == 2
             {
                 return None;
             }
             let data = session.sim.resolve_skill_level(id, 1)?.ok()?;
             let cost = data.cost_mana();
-            (cost > 0).then_some((id, cost))
+            (cost > 0
+                && data.attr_value("cost_mana_percent").unwrap_or(0) == 0
+                && data.attr_value("cost_life_point").unwrap_or(0) == 0
+                && data.attr_value("cost_life_percent").unwrap_or(0) == 0
+                && data.attr_value("cost_stamina_point").unwrap_or(0) == 0)
+                .then_some((id, cost, row.weapon_limit))
         })
         .expect("real skills.txt must contain at least one supported skill with cost_mana > 0");
+    if weapon_limit != -1 && (weapon_limit & 0x8000) == 0 {
+        let detail = (0u8..15)
+            .find(|&dt| (weapon_limit & (1i32 << dt)) != 0)
+            .expect("weapon_limit must allow at least one weapon detail type");
+        feed_s2c(
+            &mut session,
+            &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+                9002,
+                0,
+                detail,
+                1,
+                1,
+                0,
+                ItemGridCoord::new(ROOM_EQUIP, 0, 2),
+            ))),
+        );
+    }
     session
         .sim
         .world

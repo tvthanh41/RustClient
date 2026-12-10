@@ -5780,34 +5780,76 @@ impl GameSession {
             matches!(type_mod, -1..=2)
         });
 
-        let fallback_range = self
-            .sim
-            .world
-            .skills
-            .combat_row(skill_id)
-            .map_or(0, |row| row.use_range);
+        let combat_row = self.sim.world.skills.combat_row(skill_id);
+        let fallback_range = combat_row.map_or(0, |row| row.use_range);
+        let fallback_cast_in_city = combat_row.is_none_or(|row| row.cast_in_city);
+        let horse_limit = combat_row.map_or(0, |row| row.horse_limit);
+        let weapon_limit = combat_row.map_or(-1, |row| row.weapon_limit);
         let level_valid = self
             .sim
             .world
             .skills
             .is_valid_skill_level(skill_id, skill_level);
-        // Skip VFS script I/O when validate_cast will reject before range/mana evaluation.
-        let (max_range_mps, mana_cost) = if actor_alive
+        let vitals = actor.vital_sync;
+        // Skip VFS script I/O when validate_cast will reject before range/cost evaluation.
+        let (max_range_mps, cast_in_city, mana_cost, life_cost, stamina_cost) = if actor_alive
             && skill_def.is_some()
             && level_valid
             && learned_level.is_some()
             && skill_supported
         {
             match self.sim.resolve_skill_level(skill_id, skill_level) {
-                Some(Ok(data)) => (
-                    data.attr_value("skill_use_range").unwrap_or(fallback_range),
-                    data.cost_mana(),
-                ),
-                _ => (fallback_range, 0),
+                Some(Ok(data)) => {
+                    let mana = resolve_percent_cost(
+                        data.cost_mana(),
+                        data.attr_value("cost_mana_percent").unwrap_or(0),
+                        vitals.max_mana,
+                    );
+                    let life = resolve_percent_cost(
+                        data.attr_value("cost_life_point").unwrap_or(0),
+                        data.attr_value("cost_life_percent").unwrap_or(0),
+                        vitals.max_life,
+                    );
+                    let stamina = data.attr_value("cost_stamina_point").unwrap_or(0).max(0);
+                    (
+                        data.attr_value("skill_use_range").unwrap_or(fallback_range),
+                        data.attr_value("skill_cast_in_city")
+                            .map_or(fallback_cast_in_city, |v| v != 0),
+                        mana,
+                        life,
+                        stamina,
+                    )
+                }
+                _ => (fallback_range, fallback_cast_in_city, 0, 0, 0),
             }
         } else {
-            (fallback_range, 0)
+            (fallback_range, fallback_cast_in_city, 0, 0, 0)
         };
+
+        let actor_is_riding = actor.equipment.is_riding || (actor.entity_flags & 0x2 != 0);
+        // `0x004abdb0` (`KNpc::IsRidingWarHorse`): slot 0xa horse kind == 6 (Yang Family) or 20.
+        let actor_has_warhorse = actor_is_riding
+            && self.items.as_ref().is_some_and(|items| {
+                let view = EquipmentView::new(&items.inventory, &items.equipment_slots);
+                view.equipped(EquipmentSlot::new(0xa)).is_some_and(|horse| {
+                    items.catalog.get(horse.item.key).is_some_and(|tpl| {
+                        let horse_kind = tpl.require_non_novice_or_horse_kind();
+                        (horse_kind == 6 && actor.current_camp == 6) || horse_kind == 20
+                    })
+                })
+            });
+        let equipped_weapon = self
+            .equipment_view()
+            .and_then(|view| view.equipped(EquipmentSlot::new(2)));
+        let equipped_weapon_detail_type =
+            equipped_weapon.map(|placed| u16::from(placed.item.key.detail));
+        let equipped_weapon_durability = equipped_weapon.and_then(|placed| {
+            placed
+                .item
+                .details
+                .as_ref()
+                .map(|d| i32::from(i16::from_le_bytes([d.fields[0x1c], d.fields[0x1d]])))
+        });
 
         let (target_mps, target_alive, relation_allows_attack) = match target {
             CastTarget::Entity(dw_id) => {
@@ -5850,7 +5892,19 @@ impl GameSession {
             target,
             actor_mps: (actor_pos.x, actor_pos.y),
             actor_alive,
+            actor_is_riding,
+            actor_has_warhorse,
+            actor_in_city: (actor.entity_flags & 0x8) != 0,
+            cast_in_city,
+            horse_limit,
+            weapon_limit,
+            equipped_weapon_detail_type,
+            equipped_weapon_durability,
             actor_mana: self.local_mana_values().map(|(m, _)| m),
+            actor_life: vitals.life,
+            life_cost,
+            actor_stamina: vitals.stamina.map(i32::from),
+            stamina_cost,
             target_mps,
             target_alive,
             relation_allows_attack,
@@ -6169,4 +6223,16 @@ fn resolve_show_chat_text(table: &StringResourceTable, p: &S2cPlayerShowChat) ->
 fn reject_local(action: &'static str, item_id: u32, reason: &'static str) -> bool {
     tracing::info!(action, item_id, reason, "item request rejected locally");
     false
+}
+
+/// Resolves flat + percentage vital cost (`0x00595a92..0x00595b3b`), clamping `>= 1` when `percent > 0`.
+fn resolve_percent_cost(point: i32, percent: i32, max_vital: Option<i32>) -> i32 {
+    let pct_part = max_vital.map_or(0, |max| {
+        i32::try_from(i64::from(max).saturating_mul(i64::from(percent)) / 100).unwrap_or(i32::MAX)
+    });
+    let mut total = point.saturating_add(pct_part);
+    if percent > 0 && total == 0 {
+        total = 1;
+    }
+    total.max(0)
 }

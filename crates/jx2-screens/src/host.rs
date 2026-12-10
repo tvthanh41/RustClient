@@ -394,6 +394,7 @@ struct WorldItems {
     last_automation_outcome: Option<AutomationOutcome>,
     left_world_move_held: bool,
     last_hold_move_ms: u32,
+    last_cast_rejection_notice: Option<(&'static str, u32)>,
     hovered_world_target: Option<WorldHoverTarget>,
     interactive_bar_expanded: bool,
     f3_preview: RolePreviewState,
@@ -410,7 +411,29 @@ fn selected_other_player(world: &WorldItems) -> Option<&jx2_world::WorldEntity> 
 }
 
 const LEFT_HOLD_MOVE_DEBOUNCE_MS: u32 = 100;
+const CAST_REJECTION_NOTICE_COOLDOWN_MS: u32 = 1_000;
 const KEEPALIVE_INTERVAL_MS: u32 = 3_000;
+
+fn push_cast_rejection_notice(
+    world: &mut WorldItems,
+    outcome: CombatInputOutcome,
+    now_ms: u32,
+) -> bool {
+    let CombatInputOutcome::Cast(jx2_combat::CastDecision::Rejected(reason)) = outcome else {
+        return false;
+    };
+    let Some(msg) = reason.legacy_message() else {
+        return false;
+    };
+    if let Some((last_msg, last_ms)) = world.last_cast_rejection_notice {
+        if last_msg == msg && now_ms.saturating_sub(last_ms) < CAST_REJECTION_NOTICE_COOLDOWN_MS {
+            return false;
+        }
+    }
+    world.last_cast_rejection_notice = Some((msg, now_ms));
+    world.session.push_system_message(msg);
+    true
+}
 
 fn try_reissue_left_hold_move(
     shell: &DawnUiShell,
@@ -2810,6 +2833,7 @@ impl ScreenHost {
             last_automation_outcome: None,
             left_world_move_held: false,
             last_hold_move_ms: 0,
+            last_cast_rejection_notice: None,
             hovered_world_target: None,
             interactive_bar_expanded: true,
             f3_preview: RolePreviewState::new(),
@@ -6890,12 +6914,13 @@ impl ScreenHost {
                                 if let Some(audio) = self.audio.as_ref() {
                                     audio.play_ui_sfx(8);
                                 }
-                                let _ = world.session.handle_combat_action(
+                                let outcome = world.session.handle_combat_action(
                                     CombatAction::MouseAction { logical: *logical },
                                     &world.camera,
                                     Some(dw_id),
                                     None,
                                 );
+                                push_cast_rejection_notice(world, outcome, now_ms);
                                 result.consumed = true;
                                 result.redraw = true;
                             } else if is_friendly_npc
@@ -6923,12 +6948,13 @@ impl ScreenHost {
                                 world.left_world_move_held = true;
                                 world.last_hold_move_ms = now_ms;
                             }
-                            let _ = world.session.handle_combat_action(
+                            let outcome = world.session.handle_combat_action(
                                 CombatAction::MouseAction { logical: *logical },
                                 &world.camera,
                                 None,
                                 None,
                             );
+                            push_cast_rejection_notice(world, outcome, now_ms);
                             result.redraw = true;
                         }
                     }
@@ -6982,12 +7008,13 @@ impl ScreenHost {
                             if let Some(dw_id) = picked {
                                 let _ = world.session.sim.world.select_entity_by_dw_id(dw_id);
                             }
-                            let _ = world.session.handle_combat_action(
+                            let outcome = world.session.handle_combat_action(
                                 CombatAction::MouseForce1 { logical: *logical },
                                 &world.camera,
                                 picked,
                                 None,
                             );
+                            push_cast_rejection_notice(world, outcome, now_ms);
                             result.consumed = true;
                             result.redraw = true;
                         }
@@ -7739,22 +7766,28 @@ impl ScreenHost {
                 }
                 ScriptHostCommand::ShortcutSkill(slot) => {
                     if let Some(world) = self.world.as_mut() {
-                        let _ = world.session.handle_combat_action(
+                        let outcome = world.session.handle_combat_action(
                             CombatAction::ShortcutSkill(slot),
                             &world.camera,
                             None,
                             None,
                         );
+                        if push_cast_rejection_notice(world, outcome, now_ms) {
+                            result.redraw = true;
+                        }
                     }
                 }
                 ScriptHostCommand::DirectShortcutSkill(slot) => {
                     if let Some(world) = self.world.as_mut() {
-                        let _ = world.session.handle_combat_action(
+                        let outcome = world.session.handle_combat_action(
                             CombatAction::DirectShortcutSkill(slot),
                             &world.camera,
                             None,
                             None,
                         );
+                        if push_cast_rejection_notice(world, outcome, now_ms) {
+                            result.redraw = true;
+                        }
                     }
                 }
                 ScriptHostCommand::ShortcutUseItem(slot) => {
@@ -7770,6 +7803,9 @@ impl ScreenHost {
                                 audio.play_game_sfx(13);
                             }
                         }
+                        if push_cast_rejection_notice(world, outcome, now_ms) {
+                            result.redraw = true;
+                        }
                     }
                 }
                 ScriptHostCommand::ShortcutUseItemByPage { slot, page } => {
@@ -7784,6 +7820,9 @@ impl ScreenHost {
                             if let Some(audio) = self.audio.as_ref() {
                                 audio.play_game_sfx(13);
                             }
+                        }
+                        if push_cast_rejection_notice(world, outcome, now_ms) {
+                            result.redraw = true;
                         }
                     }
                 }
@@ -12034,5 +12073,133 @@ Height=16
             .unwrap()
             .flags
             .contains(WidgetFlags::HIDDEN));
+    }
+
+    #[test]
+    fn cast_rejection_surfaces_legacy_system_notice_with_cooldown() {
+        use jx2_protocol::npc::{S2cNpcTagValueSync, S2cSyncWorld};
+        use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
+        use jx2_protocol::{ProtocolDispatcher, ServerPacket};
+        use jx2_render::RegionCoord;
+        use jx2_ui::widgets::FixedMetrics;
+        use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+        use jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE;
+
+        let client_path = std::env::var_os("JX2_CLIENT_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original"));
+        if !client_path.is_dir() {
+            return;
+        }
+        let data_dir = jx2_vfs::resolve_or_default_child(&client_path, "data");
+        let mut vfs = VirtualFileSystem::new(&client_path, FindFileMode::PakFirst);
+        for pak_name in NPC_FIXTURE_ARCHIVE_PRECEDENCE {
+            let pak_path = jx2_vfs::resolve_or_default_child(&data_dir, pak_name);
+            let archive = PakArchive::open(pak_path).expect("open pak");
+            vfs.add_package(archive);
+        }
+        let vfs = Arc::new(vfs);
+
+        let shell = DawnUiShell::new(
+            LayoutLoader::from_docs(Vec::new()),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+        let session = GameSession::new(sim);
+        let mut host = ScreenHost::new((800, 600), shell);
+        host.attach_world_items(session, &vfs, None)
+            .expect("attach_world_items");
+
+        let mut dispatcher = ProtocolDispatcher::new();
+        for pkt in [
+            ServerPacket::SyncWorld(S2cSyncWorld {
+                subworld_id: 100,
+                region_id: RegionCoord::new(3, 3).region_id(),
+                weather: 0,
+                reserved: [0; 4],
+            }),
+            ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+                player_id: 0x1001,
+                sex: u8::from(RoleSex::Male),
+                figure: 0,
+                level: 10,
+                camp: 1,
+                raw_0b: 0,
+                aux_0c: 0,
+                exp_low: 0,
+                exp_high: 0,
+                stat_15: 10,
+                stat_17: 10,
+                stat_19: 10,
+                stat_1b: 10,
+                stat_1d: 10,
+                field_1f: 100,
+                life: 100,
+                field_27: 100,
+                mana: 100,
+                field_2f: 0,
+                attr_11_raw: 0,
+                field_33: 0,
+                map_x: 3 * 512 + 128,
+                map_y: 3 * 1024 + 128,
+                state_flags: 0x0001,
+                bag_silver: 0,
+                storage_silver: 0,
+                tong_name: String::new(),
+                tong_title: String::new(),
+                tong_field: 0,
+                tong_flag: 0,
+                stall_name: String::new(),
+                name: "Tester".to_string(),
+                secondary_name: String::new(),
+                feature_flags: 0,
+                player_word_ee: 0,
+                anti_addiction: AntiAddictionState::default(),
+                stat_f9: 0,
+                stat_fd: 0,
+                stat_101: 0,
+                stat_105: 0,
+                stat_109: 0,
+                tong_name_id: 0,
+            })),
+            ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+                npc_id: 0x1001,
+                pairs: vec![(0x1e, 0x0008)],
+            }),
+        ] {
+            let bytes = dispatcher.encode_s2c(&pkt).expect("encode");
+            assert!(host.world_session_mut().unwrap().feed_network_frame(&bytes));
+        }
+
+        let session = host.world_session_mut().unwrap();
+        session.sim.world.local_skills.apply_learned_level(1, 1);
+        assert!(session.select_skill(1));
+
+        let metrics = FixedMetrics { per_char: 7 };
+        let right_click = InputEvent::MouseDown {
+            button: MouseButton::Right,
+            logical: (400.0, 300.0),
+        };
+        let _ = host.handle_input(&right_click, 100, &metrics);
+        let msgs = host.world_session().unwrap().chat_view().messages;
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].text, "Không thể cưỡi ngựa khi sử dụng võ công này!");
+
+        // Same rejection within cooldown window is deduplicated.
+        let _ = host.handle_input(&right_click, 200, &metrics);
+        assert_eq!(host.world_session().unwrap().chat_view().messages.len(), 1);
+
+        // Different rejection emits immediately; same rejection emits again after cooldown.
+        let session = host.world_session_mut().unwrap();
+        let local_key = session.sim.world.local_player.unwrap();
+        session.sim.world.get_mut(local_key).unwrap().entity_flags |= 0x8;
+        let _ = host.handle_input(&right_click, 250, &metrics);
+        let msgs = host.world_session().unwrap().chat_view().messages;
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[1].text, "Võ công này không thể sử dụng tại đây!");
+
+        let _ = host.handle_input(&right_click, 1250, &metrics);
+        assert_eq!(host.world_session().unwrap().chat_view().messages.len(), 3);
     }
 }
