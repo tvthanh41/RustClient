@@ -3,12 +3,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use jx2_combat::MissilePhase;
+use jx2_protocol::npc::S2cSyncWorld;
+use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
+use jx2_protocol::{ProtocolDispatcher, ServerPacket, WireAttackTarget};
+use jx2_render::coords::RegionCoord;
 use jx2_render::{GraphicsContext, IsometricCamera, RenderConfig, EFFECT_3E_MAGIC_3DE, SPR_MAGIC};
 use jx2_screens::world_renderer::resolve_sfx_virtual_path;
 use jx2_screens::{WorldGpuRenderer, WorldRenderInputs};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
-    MissileRenderDescriptor, RenderFrame, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
+    ActiveCastState, MissileRenderDescriptor, NpcCommand, RenderFrame, SkillEffectRenderDescriptor,
+    WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
 };
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
@@ -273,6 +278,8 @@ fn headless_relative_comma_type1_3e_renders_textured_non_fallback_pixels() {
         height: 0,
         dir: 0,
         sfx_raw: b"bolt_norm.3e,bolt_crit.3e".to_vec(),
+        elapsed_ms: 0.0,
+        crit: false,
     });
 
     let inputs = WorldRenderInputs {
@@ -388,6 +395,8 @@ fn headless_real_missle_res_3e_renders_textured_non_fallback_pixels() {
         height: 0,
         dir: 0,
         sfx_raw: Vec::new(),
+        elapsed_ms: 0.0,
+        crit: false,
     });
     let fallback_inputs = WorldRenderInputs {
         map_generation: 1,
@@ -410,6 +419,8 @@ fn headless_real_missle_res_3e_renders_textured_non_fallback_pixels() {
         height: 0,
         dir: 0,
         sfx_raw,
+        elapsed_ms: 0.0,
+        crit: false,
     });
     let inputs = WorldRenderInputs {
         map_generation: 1,
@@ -499,6 +510,542 @@ fn headless_local_attacking_emits_no_synthetic_cyan_blade_trail() {
             );
         }
     }
+
+    world_renderer.clear_map_cache();
+}
+
+fn build_two_frame_4x4_spr(rgb0: [u8; 3], rgb1: [u8; 3], interval_ticks: u16) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&SPR_MAGIC);
+    out.extend_from_slice(&4u16.to_le_bytes()); // width
+    out.extend_from_slice(&4u16.to_le_bytes()); // height
+    out.extend_from_slice(&0u16.to_le_bytes()); // center_x
+    out.extend_from_slice(&0u16.to_le_bytes()); // center_y
+    out.extend_from_slice(&2u16.to_le_bytes()); // frame_count
+    out.extend_from_slice(&256u16.to_le_bytes()); // color_count
+    out.extend_from_slice(&1u16.to_le_bytes()); // directions
+    out.extend_from_slice(&interval_ticks.to_le_bytes()); // interval
+    out.extend_from_slice(&[0u8; 12]);
+
+    let mut palette = vec![0u8; 256 * 3];
+    palette[3] = rgb0[0];
+    palette[4] = rgb0[1];
+    palette[5] = rgb0[2];
+    palette[6] = rgb1[0];
+    palette[7] = rgb1[1];
+    palette[8] = rgb1[2];
+    out.extend_from_slice(&palette);
+
+    let build_frame = |pal_idx: u8| -> Vec<u8> {
+        let mut frame = Vec::new();
+        frame.extend_from_slice(&4u16.to_le_bytes());
+        frame.extend_from_slice(&4u16.to_le_bytes());
+        frame.extend_from_slice(&0i16.to_le_bytes());
+        frame.extend_from_slice(&0i16.to_le_bytes());
+        for _ in 0..4 {
+            frame.extend_from_slice(&[4, 255, pal_idx, pal_idx, pal_idx, pal_idx]);
+        }
+        frame
+    };
+    let f0 = build_frame(1);
+    let f1 = build_frame(2);
+
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&(f0.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(f0.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(f1.len() as u32).to_le_bytes());
+    out.extend_from_slice(&f0);
+    out.extend_from_slice(&f1);
+    out
+}
+
+fn write_empty_track_counts(out: &mut Vec<u8>) {
+    out.extend_from_slice(&[0u8; 24]);
+}
+
+#[test]
+fn headless_multi_emitter_3e_renders_layers_and_animates_spr_and_tracks() {
+    let Some(client_vfs) = base_client_vfs() else {
+        eprintln!("Skipping test: {} not found", REAL_CLIENT_DIR);
+        return;
+    };
+    static NEXT_DIR_ID: AtomicU64 = AtomicU64::new(100);
+    let temp_dir = std::env::temp_dir().join(format!(
+        "jx2_skill_vfx_multi_{}_{}",
+        std::process::id(),
+        NEXT_DIR_ID.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(temp_dir.join("image/effect/sfx")).expect("create sfx dir");
+    std::fs::create_dir_all(temp_dir.join("spr/missile")).expect("create spr dir");
+
+    // Emitter 0 SPR: 2 frames (frame 0 = red, frame 1 = blue), interval = 1 tick (~55.56ms).
+    std::fs::write(
+        temp_dir.join("spr/missile/anim_rb.spr"),
+        build_two_frame_4x4_spr([220, 20, 20], [20, 20, 220], 1),
+    )
+    .expect("write anim_rb.spr");
+    // Emitter 1 SPR: 1 frame solid white (tinted by color/alpha tracks).
+    std::fs::write(
+        temp_dir.join("spr/missile/solid_w.spr"),
+        build_solid_4x4_spr([240, 240, 240]),
+    )
+    .expect("write solid_w.spr");
+
+    // Build 2-emitter .3e (duration = 200ms):
+    // Emitter 0: base_offset = [-24, 0, 0], base_size = [12, 12], spr = \spr\missile\anim_rb.spr
+    // Emitter 1: base_offset = [0, 0, 0], base_size = [12, 12], spr = \spr\missile\solid_w.spr,
+    //            Track 0 (pos): [24, 0, 0] @ 0ms -> [48, 0, 0] @ 200ms,
+    //            Track 1 (Y-axis rotation): 0.0 @ 0ms -> -1.5 @ 200ms (must not cull),
+    //            Track 2 (color): green [0,255,0,255] @ 0ms -> yellow [0,255,255,255] @ 200ms,
+    //            Track 3 (scale): [1.0, 1.0, 1.0] @ 0ms -> [1.5, 1.5, 1.5] @ 200ms,
+    //            Track 4 (step visibility): 1 @ 0ms -> 1 @ 200ms.
+    let mut fx_bytes = Vec::new();
+    fx_bytes.extend_from_slice(EFFECT_3E_MAGIC_3DE);
+    fx_bytes.extend_from_slice(&0u32.to_le_bytes()); // version
+    fx_bytes.extend_from_slice(&2u32.to_le_bytes()); // num_emitters
+    fx_bytes.extend_from_slice(&200u32.to_le_bytes()); // duration_ms
+    fx_bytes.extend_from_slice(&18.0f32.to_le_bytes()); // frame_rate
+    fx_bytes.extend_from_slice(&[0u8; 12]);
+
+    let mut emit0 = vec![0u8; 144];
+    emit0[0] = 1;
+    emit0[0x24..0x28].copy_from_slice(&(-24.0f32).to_le_bytes());
+    emit0[0x30..0x34].copy_from_slice(&12.0f32.to_le_bytes());
+    emit0[0x34..0x38].copy_from_slice(&12.0f32.to_le_bytes());
+    let spr0 = br"\spr\missile\anim_rb.spr";
+    emit0[0x44..0x44 + spr0.len()].copy_from_slice(spr0);
+    fx_bytes.extend_from_slice(&emit0);
+
+    let mut emit1 = vec![0u8; 144];
+    emit1[0] = 2;
+    emit1[0x30..0x34].copy_from_slice(&12.0f32.to_le_bytes());
+    emit1[0x34..0x38].copy_from_slice(&12.0f32.to_le_bytes());
+    let spr1 = br"\spr\missile\solid_w.spr";
+    emit1[0x44..0x44 + spr1.len()].copy_from_slice(spr1);
+    fx_bytes.extend_from_slice(&emit1);
+
+    // Emitter 0 tracks: empty.
+    write_empty_track_counts(&mut fx_bytes);
+    // Emitter 1 tracks: k0=2 (pos), k1=2 (Y rotation), k2=2 (color), k3=2 (scale), k4=2 (visibility), k5=0.
+    for count in [2u32, 2, 2, 2, 2, 0] {
+        fx_bytes.extend_from_slice(&count.to_le_bytes());
+    }
+    // Track 0 (pos)
+    for p in [[24.0f32, 0.0, 0.0], [48.0f32, 0.0, 0.0]] {
+        for c in p {
+            fx_bytes.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    fx_bytes.extend_from_slice(&0u32.to_le_bytes());
+    fx_bytes.extend_from_slice(&200u32.to_le_bytes());
+    // Track 1 (Y-axis rotation: 0.0 -> -1.5, must not cull emitter)
+    fx_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+    fx_bytes.extend_from_slice(&(-1.5f32).to_le_bytes());
+    fx_bytes.extend_from_slice(&0u32.to_le_bytes());
+    fx_bytes.extend_from_slice(&200u32.to_le_bytes());
+    // Track 2 (color: [b, g, r, a])
+    fx_bytes.extend_from_slice(&[0u8, 255, 0, 255]);
+    fx_bytes.extend_from_slice(&[0u8, 255, 255, 255]);
+    fx_bytes.extend_from_slice(&0u32.to_le_bytes());
+    fx_bytes.extend_from_slice(&200u32.to_le_bytes());
+    // Track 3 (3D scale [sx, sy, sz])
+    for s in [[1.0f32, 1.0, 1.0], [1.5f32, 1.5, 1.5]] {
+        for c in s {
+            fx_bytes.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    fx_bytes.extend_from_slice(&0u32.to_le_bytes());
+    fx_bytes.extend_from_slice(&200u32.to_le_bytes());
+    // Track 4 (step visibility flag u32 != 0)
+    fx_bytes.extend_from_slice(&1u32.to_le_bytes());
+    fx_bytes.extend_from_slice(&1u32.to_le_bytes());
+    fx_bytes.extend_from_slice(&0u32.to_le_bytes());
+    fx_bytes.extend_from_slice(&200u32.to_le_bytes());
+
+    std::fs::write(temp_dir.join("image/effect/sfx/multi.3e"), &fx_bytes).expect("write multi.3e");
+
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let (target_tex, target_view) = create_offscreen_target(&ctx, 128, 128);
+    let mut world_renderer = WorldGpuRenderer::new(&ctx, (128, 128));
+    let vfs = Arc::new(VirtualFileSystem::new(&temp_dir, FindFileMode::DiskFirst));
+    let sim = WorldSimulation::new(client_vfs).expect("WorldSimulation must initialize");
+
+    let mut camera = IsometricCamera::new(128, 128);
+    camera.look_at(500, 500, Some(5500));
+
+    // At elapsed_ms = 0: Emitter 0 is at x = 40 (red, frame 0); Emitter 1 at x = 88 (green).
+    let mut frame_t0 = RenderFrame::default();
+    frame_t0.skill_effects.push(SkillEffectRenderDescriptor {
+        raw_sfx_path: b"multi.3e".to_vec(),
+        world_mps: (500, 420),
+        height: 0,
+        elapsed_ms: 0.0,
+        looping: false,
+        crit: false,
+    });
+    let inputs_t0 = WorldRenderInputs {
+        map_generation: 1,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&frame_t0),
+        vfs: Some(&vfs),
+        sim: &sim,
+        local_pos_mps: None,
+        local_attacking: false,
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs_t0, 100);
+    let px_t0 = readback_rgba8(&ctx, &target_tex, 128, 128);
+
+    let clear_px = [
+        (CLEAR_COLOR.r * 255.0).round() as u8,
+        (CLEAR_COLOR.g * 255.0).round() as u8,
+        (CLEAR_COLOR.b * 255.0).round() as u8,
+        255u8,
+    ];
+    let left_t0 = pixel_at(&px_t0, 128, 40, 64);
+    let right_start_t0 = pixel_at(&px_t0, 128, 88, 64);
+    assert_eq!(
+        pixel_at(&px_t0, 128, 95, 64),
+        clear_px,
+        "at t=0ms Track 3 scale 1.0 gives half-width 6px around x=88, so x=95 must remain clear"
+    );
+    assert!(
+        left_t0[0] >= 180 && left_t0[2] <= 60,
+        "at t=0ms emitter 0 must render SPR frame 0 (red) at x=40, got {left_t0:?}"
+    );
+    assert!(
+        right_start_t0[1] >= 180 && right_start_t0[0] <= 60,
+        "at t=0ms emitter 1 must render green at x=88 even with Track 1 rotation 0.0, got {right_start_t0:?}"
+    );
+
+    // At elapsed_ms = 200ms (one-shot):
+    // - Emitter 0 SPR wraps: floor(200 / 55.556) = 3, 3 % 2 = 1 -> frame 1 (blue).
+    // - Emitter 1 pos track reaches [48, 0, 0] -> x = 112 (yellow from color track),
+    //   and Track 3 scale [1.5, 1.5, 1.5] expands quad from 12px to 18px (half-width 9px -> x=119 covered),
+    //   while Track 1 negative rotation (-1.5) does not cull the emitter.
+    let mut frame_t200 = RenderFrame::default();
+    frame_t200.skill_effects.push(SkillEffectRenderDescriptor {
+        raw_sfx_path: b"multi.3e".to_vec(),
+        world_mps: (500, 420),
+        height: 0,
+        elapsed_ms: 200.0,
+        looping: false,
+        crit: false,
+    });
+    let inputs_t200 = WorldRenderInputs {
+        render_frame: Some(&frame_t200),
+        ..inputs_t0
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs_t200, 300);
+    let px_t200 = readback_rgba8(&ctx, &target_tex, 128, 128);
+
+    let left_t200 = pixel_at(&px_t200, 128, 40, 64);
+    let right_end_t200 = pixel_at(&px_t200, 128, 112, 64);
+    let right_scaled_edge_t200 = pixel_at(&px_t200, 128, 119, 64);
+    let right_old_t200 = pixel_at(&px_t200, 128, 88, 64);
+    assert!(
+        left_t200[2] >= 180 && left_t200[0] <= 60,
+        "at t=200ms emitter 0 must advance to SPR frame 1 (blue) at x=40, got {left_t200:?}"
+    );
+    assert!(
+        right_end_t200[0] >= 150 && right_end_t200[1] >= 180 && right_end_t200[2] <= 60,
+        "at t=200ms emitter 1 tracks must move yellow quad to x=112, got {right_end_t200:?}"
+    );
+    assert!(
+        right_scaled_edge_t200[0] >= 150
+            && right_scaled_edge_t200[1] >= 180
+            && right_scaled_edge_t200[2] <= 60,
+        "at t=200ms Track 3 scale 1.5 must expand emitter 1 to x=119, got {right_scaled_edge_t200:?}"
+    );
+    assert_ne!(
+        right_old_t200, right_start_t0,
+        "emitter 1 must vacate x=88 after pos track advances to x=112"
+    );
+
+    // Verify looping wraps track time back to 0 when elapsed_ms == duration_ms (200 % 200 == 0).
+    let mut frame_loop = RenderFrame::default();
+    frame_loop.skill_effects.push(SkillEffectRenderDescriptor {
+        raw_sfx_path: b"multi.3e".to_vec(),
+        world_mps: (500, 420),
+        height: 0,
+        elapsed_ms: 200.0,
+        looping: true,
+        crit: false,
+    });
+    let inputs_loop = WorldRenderInputs {
+        render_frame: Some(&frame_loop),
+        ..inputs_t0
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs_loop, 350);
+    let px_loop = readback_rgba8(&ctx, &target_tex, 128, 128);
+    let right_loop = pixel_at(&px_loop, 128, 88, 64);
+    assert!(
+        right_loop[1] >= 180 && right_loop[0] <= 60,
+        "looping at elapsed_ms=200ms (mod 200 == 0) must wrap emitter 1 back to green at x=88, got {right_loop:?}"
+    );
+
+    world_renderer.clear_map_cache();
+    drop(world_renderer);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn headless_track4_step_visibility_hides_before_keyframe_and_track1_rotation_does_not_cull() {
+    let Some(client_vfs) = base_client_vfs() else {
+        eprintln!("Skipping test: {} not found", REAL_CLIENT_DIR);
+        return;
+    };
+    static NEXT_DIR_ID: AtomicU64 = AtomicU64::new(200);
+    let temp_dir = std::env::temp_dir().join(format!(
+        "jx2_skill_vfx_track4_step_{}_{}",
+        std::process::id(),
+        NEXT_DIR_ID.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(temp_dir.join("image/effect/sfx")).expect("create sfx dir");
+    std::fs::create_dir_all(temp_dir.join("spr/missile")).expect("create spr dir");
+
+    std::fs::write(
+        temp_dir.join("spr/missile/delayed.spr"),
+        build_solid_4x4_spr([0, 220, 80]),
+    )
+    .expect("write delayed.spr");
+
+    let mut fx_bytes = Vec::new();
+    fx_bytes.extend_from_slice(EFFECT_3E_MAGIC_3DE);
+    fx_bytes.extend_from_slice(&0u32.to_le_bytes()); // version
+    fx_bytes.extend_from_slice(&1u32.to_le_bytes()); // num_emitters
+    fx_bytes.extend_from_slice(&1000u32.to_le_bytes()); // duration_ms
+    fx_bytes.extend_from_slice(&18.0f32.to_le_bytes()); // frame_rate
+    fx_bytes.extend_from_slice(&[0u8; 12]);
+
+    let mut emit0 = vec![0u8; 144];
+    emit0[0] = 1;
+    emit0[0x30..0x34].copy_from_slice(&16.0f32.to_le_bytes());
+    emit0[0x34..0x38].copy_from_slice(&16.0f32.to_le_bytes());
+    let spr0 = br"\spr\missile\delayed.spr";
+    emit0[0x44..0x44 + spr0.len()].copy_from_slice(spr0);
+    fx_bytes.extend_from_slice(&emit0);
+
+    // Track counts: k0=0, k1=2 (rotation -0.5 -> 0.0), k2=0, k3=0 (default scale [1,1,1]), k4=2 (0 -> 1 @ 500ms), k5=0.
+    for count in [0u32, 2, 0, 0, 2, 0] {
+        fx_bytes.extend_from_slice(&count.to_le_bytes());
+    }
+    // Track 1 (Y-axis rotation)
+    fx_bytes.extend_from_slice(&(-0.5f32).to_le_bytes());
+    fx_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+    fx_bytes.extend_from_slice(&0u32.to_le_bytes());
+    fx_bytes.extend_from_slice(&1000u32.to_le_bytes());
+    // Track 4 (step visibility: 0 @ 0ms, 1 @ 500ms)
+    fx_bytes.extend_from_slice(&0u32.to_le_bytes());
+    fx_bytes.extend_from_slice(&1u32.to_le_bytes());
+    fx_bytes.extend_from_slice(&0u32.to_le_bytes());
+    fx_bytes.extend_from_slice(&500u32.to_le_bytes());
+
+    std::fs::write(temp_dir.join("image/effect/sfx/delayed.3e"), &fx_bytes)
+        .expect("write delayed.3e");
+
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let (target_tex, target_view) = create_offscreen_target(&ctx, 128, 128);
+    let mut world_renderer = WorldGpuRenderer::new(&ctx, (128, 128));
+    let vfs = Arc::new(VirtualFileSystem::new(&temp_dir, FindFileMode::DiskFirst));
+    let sim = WorldSimulation::new(client_vfs).expect("WorldSimulation must initialize");
+
+    let mut camera = IsometricCamera::new(128, 128);
+    camera.look_at(500, 500, Some(5500));
+
+    let clear_px = [
+        (CLEAR_COLOR.r * 255.0).round() as u8,
+        (CLEAR_COLOR.g * 255.0).round() as u8,
+        (CLEAR_COLOR.b * 255.0).round() as u8,
+        255u8,
+    ];
+
+    let mut frame_250 = RenderFrame::default();
+    frame_250.skill_effects.push(SkillEffectRenderDescriptor {
+        raw_sfx_path: b"delayed.3e".to_vec(),
+        world_mps: (500, 420),
+        height: 0,
+        elapsed_ms: 250.0,
+        looping: false,
+        crit: false,
+    });
+    let inputs_250 = WorldRenderInputs {
+        map_generation: 1,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&frame_250),
+        vfs: Some(&vfs),
+        sim: &sim,
+        local_pos_mps: None,
+        local_attacking: false,
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs_250, 100);
+    let px_250 = readback_rgba8(&ctx, &target_tex, 128, 128);
+    assert_eq!(
+        pixel_at(&px_250, 128, 64, 64),
+        clear_px,
+        "at t=250ms before Track 4 keyframe 500ms, step visibility must keep emitter hidden (no linear fade-in)"
+    );
+
+    let mut frame_500 = RenderFrame::default();
+    frame_500.skill_effects.push(SkillEffectRenderDescriptor {
+        raw_sfx_path: b"delayed.3e".to_vec(),
+        world_mps: (500, 420),
+        height: 0,
+        elapsed_ms: 500.0,
+        looping: false,
+        crit: false,
+    });
+    let inputs_500 = WorldRenderInputs {
+        render_frame: Some(&frame_500),
+        ..inputs_250
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs_500, 200);
+    let px_500 = readback_rgba8(&ctx, &target_tex, 128, 128);
+    let center_500 = pixel_at(&px_500, 128, 64, 64);
+    assert!(
+        center_500[1] >= 180 && center_500[0] <= 40,
+        "at t=500ms Track 4 visibility=1 must render green delayed.spr without Track 1 rotation culling, got {center_500:?}"
+    );
+
+    world_renderer.clear_map_cache();
+    drop(world_renderer);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn headless_missle_id_zero_skill_26_renders_skill_effect_pixels() {
+    let Some(vfs) = base_client_vfs() else {
+        eprintln!("Skipping real client test: {} not found", REAL_CLIENT_DIR);
+        return;
+    };
+    let mut sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+
+    let mut enc = ProtocolDispatcher::new();
+    let sync_world = enc
+        .encode_s2c(&ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 1,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }))
+        .unwrap()
+        .to_vec();
+    let local_sync = enc
+        .encode_s2c(&ServerPacket::PlayerNormalSync(Box::new(
+            S2cPlayerNormalSync {
+                player_id: 0x1001,
+                sex: 1,
+                figure: 0,
+                level: 30,
+                camp: 1,
+                raw_0b: 0,
+                aux_0c: 0,
+                exp_low: 0,
+                exp_high: 0,
+                stat_15: 0,
+                stat_17: 0,
+                stat_19: 0,
+                stat_1b: 0,
+                stat_1d: 0,
+                field_1f: 0,
+                life: 100,
+                field_27: 0,
+                mana: 100,
+                field_2f: 0,
+                attr_11_raw: 0,
+                field_33: 0,
+                map_x: 500,
+                map_y: 420,
+                state_flags: 0x0001,
+                bag_silver: 0,
+                storage_silver: 0,
+                tong_name: String::new(),
+                tong_title: String::new(),
+                tong_field: 0,
+                tong_flag: 0,
+                stall_name: String::new(),
+                name: "LocalHero".to_string(),
+                secondary_name: String::new(),
+                feature_flags: 0,
+                player_word_ee: 0,
+                anti_addiction: AntiAddictionState::default(),
+                stat_f9: 0,
+                stat_fd: 0,
+                stat_101: 0,
+                stat_105: 0,
+                stat_109: 0,
+                tong_name_id: 0,
+            },
+        )))
+        .unwrap()
+        .to_vec();
+    assert!(sim.feed_network_frame(&sync_world));
+    assert!(sim.feed_network_frame(&local_sync));
+
+    let local_key = sim.world.local_player.expect("local player exists");
+    {
+        let entity = sim.world.get_mut(local_key).expect("local entity");
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 500,
+            target_y: 420,
+            frames: Some(4),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 26,
+            skill_level: 1,
+            target: WireAttackTarget::EntityId(0x1001),
+            release_frame: 2,
+            total_frames: 4,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 1,
+        });
+    }
+
+    sim.step_ticks(1);
+    let mut camera = IsometricCamera::new(128, 128);
+    camera.look_at(500, 500, Some(5500));
+
+    let mut frame = sim.render_snapshot(&camera, 16.0);
+    assert!(frame.missiles.is_empty(), "Skill 26 has MissleID == 0");
+    assert!(
+        !frame.skill_effects.is_empty(),
+        "Skill 26 must emit LauncherBurstSFX_1 SkillEffectRenderDescriptor"
+    );
+    // Render only the skill_effects onto a clean offscreen target to isolate VFX pixels.
+    frame.scene.clear();
+
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let (target_tex, target_view) = create_offscreen_target(&ctx, 128, 128);
+    let mut world_renderer = WorldGpuRenderer::new(&ctx, (128, 128));
+    let inputs = WorldRenderInputs {
+        map_generation: 1,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&frame),
+        vfs: Some(&vfs),
+        sim: &sim,
+        local_pos_mps: Some((500.0, 420.0)),
+        local_attacking: false,
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs, 100);
+    let pixels = readback_rgba8(&ctx, &target_tex, 128, 128);
+
+    let clear_px = [
+        (CLEAR_COLOR.r * 255.0).round() as u8,
+        (CLEAR_COLOR.g * 255.0).round() as u8,
+        (CLEAR_COLOR.b * 255.0).round() as u8,
+        255u8,
+    ];
+    let has_vfx_pixels = pixels.as_chunks::<4>().0.iter().any(|&px| px != clear_px);
+    assert!(
+        has_vfx_pixels,
+        "Skill 26 (金钟罩) LauncherBurstSFX_1 must render visible textured pixels"
+    );
 
     world_renderer.clear_map_cache();
 }

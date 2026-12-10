@@ -5,17 +5,20 @@
 //! `IsometricCamera` (see `docs/evidence/live-world-render-and-tick-seam.md`).
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use jx2_combat::MissilePhase;
 use jx2_render::{
     apply_opacity_mask_if_opaque, calculate_isometric_sort_key, clear_color_target,
     decode_gbk_text, decode_tga, hash_gbk_path, read_vfs_gbk, sync_region_textures_to_atlas,
-    BlendMode, CameraUniform, Effect3eFile, EntityRenderPipeline, EntityTextureCache,
-    GraphicsContext, SceneItem, SceneLayer, SceneQueue, SkinnedSceneUniforms, SprFile, SpriteQuad,
-    TerrainBatchBuilder, TerrainRenderer, TerrainTextureAtlas, TimeAmbientTable, WorldMpsCoord,
+    BlendMode, CameraUniform, Effect3eFile, EffectKeyTracks, EntityRenderPipeline,
+    EntityTextureCache, GraphicsContext, IsometricCamera, SceneItem, SceneLayer, SceneQueue,
+    SkinnedSceneUniforms, SprFile, SpriteQuad, TerrainBatchBuilder, TerrainRenderer,
+    TerrainTextureAtlas, TimeAmbientTable, WorldMpsCoord, DEFAULT_TICK_MS, Z_ELEVATION_FACTOR,
+    Z_ELEVATION_SHIFT,
 };
 use jx2_vfs::VirtualFileSystem;
-use jx2_world::MissileRenderDescriptor;
+use jx2_world::{MissileRenderDescriptor, SkillEffectRenderDescriptor};
 
 use crate::host::WorldRenderInputs;
 
@@ -25,6 +28,14 @@ const MAX_TERRAIN_ATLAS_DIM: u32 = 8192;
 const MIN_MISSILE_SPRITE_DIM_PX: f32 = 24.0;
 // Offset above 32-bit entity dw_ids so additive missiles sort after entities at equal depth.
 const MISSILE_ENTITY_ID_BASE: u64 = 1 << 40;
+const SKILL_EFFECT_ENTITY_ID_BASE: u64 = 2 << 40;
+
+#[derive(Debug, Clone, Copy)]
+struct CachedSprFrame {
+    tex_key: u32,
+    width: f32,
+    height: f32,
+}
 
 fn create_depth_target(
     device: &wgpu::Device,
@@ -62,8 +73,9 @@ pub struct WorldGpuRenderer {
     uploaded_map_id: Option<u32>,
     uploaded_map_generation: u64,
     missing_textures: HashSet<u32>,
-    missile_tex_dims: HashMap<u32, (f32, f32)>,
-    missile_3e_spr_hashes: HashMap<u32, u32>,
+    effect_3e_cache: HashMap<u32, Arc<Effect3eFile>>,
+    spr_cache: HashMap<u32, SprFile>,
+    spr_frame_cache: HashMap<(u32, usize), CachedSprFrame>,
 }
 
 impl WorldGpuRenderer {
@@ -106,8 +118,9 @@ impl WorldGpuRenderer {
             uploaded_map_id: None,
             uploaded_map_generation: 0,
             missing_textures: HashSet::new(),
-            missile_tex_dims: HashMap::new(),
-            missile_3e_spr_hashes: HashMap::new(),
+            effect_3e_cache: HashMap::new(),
+            spr_cache: HashMap::new(),
+            spr_frame_cache: HashMap::new(),
         }
     }
 
@@ -279,11 +292,16 @@ impl WorldGpuRenderer {
             };
 
             let merged_scene_storage;
-            let scene_to_render = if frame.missiles.is_empty() {
+            let scene_to_render = if frame.missiles.is_empty() && frame.skill_effects.is_empty() {
                 &frame.scene
             } else {
                 let mut merged = frame.scene.clone();
-                self.append_missile_sprites(ctx, inputs, &frame.missiles, &mut merged);
+                if !frame.missiles.is_empty() {
+                    self.append_missile_sprites(ctx, inputs, &frame.missiles, &mut merged);
+                }
+                if !frame.skill_effects.is_empty() {
+                    self.append_skill_effects(ctx, inputs, &frame.skill_effects, &mut merged);
+                }
                 merged.sort();
                 merged_scene_storage = merged;
                 &merged_scene_storage
@@ -315,142 +333,238 @@ impl WorldGpuRenderer {
             let Some(fallback_color) = missile_phase_fallback_color(missile.phase) else {
                 continue;
             };
-            let resolved = inputs
-                .vfs
-                .and_then(|vfs| self.resolve_missile_texture(ctx, vfs, &missile.sfx_raw));
-            let ((sprite_w, sprite_h), color, texture_id) = match resolved {
-                Some((tex_hash, dims)) => (dims, [1.0, 1.0, 1.0, 1.0], u64::from(tex_hash)),
-                None => ((0.0, 0.0), fallback_color, 0),
-            };
+            let entity_id = MISSILE_ENTITY_ID_BASE | u64::from(missile.def_id);
+            let looping = missile.phase == MissilePhase::Fly;
+            let resolved = inputs.vfs.and_then(|vfs| {
+                self.evaluate_3e_emitter_quads(
+                    ctx,
+                    vfs,
+                    inputs.camera,
+                    &missile.sfx_raw,
+                    missile.world_mps,
+                    missile.height,
+                    missile.elapsed_ms,
+                    looping,
+                    missile.crit,
+                    entity_id,
+                    scene,
+                )
+            });
+            if resolved.is_some() {
+                continue;
+            }
 
             let screen = inputs.camera.world_to_screen(WorldMpsCoord::new(
                 missile.world_mps.0,
                 missile.world_mps.1,
                 missile.height,
             ));
-            let w = sprite_w.max(MIN_MISSILE_SPRITE_DIM_PX) * zoom_scale;
-            let h = sprite_h.max(MIN_MISSILE_SPRITE_DIM_PX) * zoom_scale;
-            let half_w = w * 0.5;
-            let half_h = h * 0.5;
-
-            let quad = SpriteQuad {
-                x0: screen.x - half_w,
-                y0: screen.y - half_h,
-                x1: screen.x + half_w,
-                y1: screen.y + half_h,
-                u0: 0.0,
-                v0: 0.0,
-                u1: 1.0,
-                v1: 1.0,
-                color,
-            };
+            let w = MIN_MISSILE_SPRITE_DIM_PX * zoom_scale;
+            let h = MIN_MISSILE_SPRITE_DIM_PX * zoom_scale;
             let sort_key = calculate_isometric_sort_key(
                 f64::from(missile.world_mps.1),
                 f64::from(missile.height),
             );
-            scene.push_sprite(
-                SceneLayer::WorldEntity,
+            push_centered_sprite_quad(
+                scene,
                 sort_key,
-                MISSILE_ENTITY_ID_BASE | u64::from(missile.def_id),
-                quad,
-                BlendMode::Additive,
-                texture_id,
+                entity_id,
+                screen.x,
+                screen.y,
+                w,
+                h,
+                fallback_color,
+                0,
             );
         }
     }
 
-    fn resolve_missile_texture(
+    fn append_skill_effects(
+        &mut self,
+        ctx: &GraphicsContext,
+        inputs: &WorldRenderInputs<'_>,
+        effects: &[SkillEffectRenderDescriptor],
+        scene: &mut SceneQueue,
+    ) {
+        let Some(vfs) = inputs.vfs else {
+            return;
+        };
+        for (idx, effect) in effects.iter().enumerate() {
+            let entity_id = SKILL_EFFECT_ENTITY_ID_BASE | (idx as u64);
+            let _ = self.evaluate_3e_emitter_quads(
+                ctx,
+                vfs,
+                inputs.camera,
+                &effect.raw_sfx_path,
+                effect.world_mps,
+                effect.height,
+                effect.elapsed_ms,
+                effect.looping,
+                effect.crit,
+                entity_id,
+                scene,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_3e_emitter_quads(
         &mut self,
         ctx: &GraphicsContext,
         vfs: &VirtualFileSystem,
+        camera: &IsometricCamera,
         sfx_raw: &[u8],
-    ) -> Option<(u32, (f32, f32))> {
-        let resolved_path = resolve_sfx_virtual_path(sfx_raw, false)?;
+        world_mps: (i32, i32),
+        height: i32,
+        elapsed_ms: f32,
+        looping: bool,
+        crit: bool,
+        entity_id: u64,
+        scene: &mut SceneQueue,
+    ) -> Option<usize> {
+        let resolved_path = resolve_sfx_virtual_path(sfx_raw, crit)?;
         let path = resolved_path.as_slice();
+        let zoom_scale = camera.zoom_scale().max(0.01);
+        let base_screen =
+            camera.world_to_screen(WorldMpsCoord::new(world_mps.0, world_mps.1, height));
 
         if raw_ends_with_ascii_ci(path, b".spr") {
-            let tex_hash = jx2_vfs::hash_bytes(path);
-            if tex_hash == 0 {
+            let spr_hash = jx2_vfs::hash_bytes(path);
+            if spr_hash == 0 {
                 return None;
             }
-            if self.tex_cache.get_view(tex_hash).is_some() {
-                let dims = self
-                    .missile_tex_dims
-                    .get(&tex_hash)
-                    .copied()
-                    .unwrap_or((0.0, 0.0));
-                return Some((tex_hash, dims));
-            }
-            if self.missing_textures.contains(&tex_hash) {
-                return None;
-            }
-            let uploaded = read_raw_vfs_bytes(vfs, path, tex_hash)
-                .and_then(|bytes| self.upload_spr_frame0(ctx, tex_hash, &bytes));
-            if let Some(dims) = uploaded {
-                return Some((tex_hash, dims));
-            }
-            self.note_missing_texture(tex_hash, ".spr frame 0 upload failed");
-            return None;
+            let frame = self.resolve_spr_frame_raw(ctx, vfs, spr_hash, path, elapsed_ms)?;
+            let w = frame.width.max(MIN_MISSILE_SPRITE_DIM_PX) * zoom_scale;
+            let h = frame.height.max(MIN_MISSILE_SPRITE_DIM_PX) * zoom_scale;
+            let sort_key = calculate_isometric_sort_key(f64::from(world_mps.1), f64::from(height));
+            push_centered_sprite_quad(
+                scene,
+                sort_key,
+                entity_id,
+                base_screen.x,
+                base_screen.y,
+                w,
+                h,
+                [1.0, 1.0, 1.0, 1.0],
+                frame.tex_key,
+            );
+            return Some(1);
         }
 
         if raw_ends_with_ascii_ci(path, b".3e") {
             let raw_hash = jx2_vfs::hash_bytes(path);
-            if let Some(&tex_hash) = self.missile_3e_spr_hashes.get(&raw_hash) {
-                if tex_hash != 0 && self.tex_cache.get_view(tex_hash).is_some() {
-                    let dims = self
-                        .missile_tex_dims
-                        .get(&tex_hash)
-                        .copied()
-                        .unwrap_or((0.0, 0.0));
-                    return Some((tex_hash, dims));
-                }
-            }
-            if self.missing_textures.contains(&raw_hash) {
+            if raw_hash == 0 || self.missing_textures.contains(&raw_hash) {
                 return None;
             }
-
-            let spr_path = read_raw_vfs_bytes(vfs, path, raw_hash)
-                .and_then(|bytes| Effect3eFile::parse(&bytes).ok())
-                .and_then(|effect| {
-                    effect
-                        .emitters
-                        .into_iter()
-                        .find_map(|emitter| emitter.spr_path.filter(|p| !p.is_empty()))
-                });
-            let Some(spr_path) = spr_path else {
-                self.note_missing_texture(raw_hash, ".3e has no emitter spr");
-                return None;
+            let effect = if let Some(cached) = self.effect_3e_cache.get(&raw_hash) {
+                Arc::clone(cached)
+            } else {
+                let parsed = read_raw_vfs_bytes(vfs, path, raw_hash)
+                    .and_then(|bytes| Effect3eFile::parse(&bytes).ok());
+                let Some(parsed) = parsed else {
+                    self.note_missing_texture(raw_hash, ".3e missing or parse failed");
+                    return None;
+                };
+                let arc = Arc::new(parsed);
+                self.effect_3e_cache.insert(raw_hash, Arc::clone(&arc));
+                arc
             };
 
-            let tex_hash = hash_gbk_path(&spr_path);
-            if tex_hash == 0 {
-                self.note_missing_texture(raw_hash, ".3e spr hash is 0");
-                return None;
-            }
-            if self.tex_cache.get_view(tex_hash).is_some() {
-                self.missile_3e_spr_hashes.insert(raw_hash, tex_hash);
-                let dims = self
-                    .missile_tex_dims
-                    .get(&tex_hash)
-                    .copied()
-                    .unwrap_or((0.0, 0.0));
-                return Some((tex_hash, dims));
-            }
-            if self.missing_textures.contains(&tex_hash) {
-                self.missing_textures.insert(raw_hash);
-                return None;
+            let track_time_ms = evaluate_track_time_ms(elapsed_ms, effect.duration_ms, looping);
+            let elevation_factor = Z_ELEVATION_FACTOR as f32 / (1 << Z_ELEVATION_SHIFT) as f32;
+            let mut emitted = 0usize;
+            let mut resolved_any_spr = false;
+
+            for emitter in &effect.emitters {
+                let Some(spr_path) = emitter
+                    .spr_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|p| !p.is_empty())
+                else {
+                    continue;
+                };
+                let spr_hash = hash_gbk_path(spr_path);
+                if spr_hash == 0 {
+                    continue;
+                }
+                let Some(frame) =
+                    self.resolve_spr_frame_gbk(ctx, vfs, spr_hash, spr_path, elapsed_ms)
+                else {
+                    continue;
+                };
+                resolved_any_spr = true;
+
+                let pos_delta = sample_vec3_track(
+                    &emitter.tracks.pos_times,
+                    &emitter.tracks.pos_values,
+                    track_time_ms,
+                    [0.0, 0.0, 0.0],
+                );
+                let pos = [
+                    emitter.base_offset[0] + pos_delta[0],
+                    emitter.base_offset[1] + pos_delta[1],
+                    emitter.base_offset[2] + pos_delta[2],
+                ];
+                // Track 3 (`velocity_values` in `EffectKeyTracks`) is 3D scale `[sx, sy, sz]` (default `[1.0, 1.0, 1.0]`);
+                // Track 1 (`scale_values`, default `0.0`) is Y-axis rotation and must not scale or cull quads.
+                // See `docs/evidence/skill-animation-and-3e-sfx-rendering.md` Addendum (2026-12-10).
+                let scale_xyz = sample_vec3_track(
+                    &emitter.tracks.velocity_times,
+                    &emitter.tracks.velocity_values,
+                    track_time_ms,
+                    [1.0, 1.0, 1.0],
+                );
+                if !scale_xyz[0].is_finite()
+                    || !scale_xyz[1].is_finite()
+                    || scale_xyz[0] <= 0.0
+                    || scale_xyz[1] <= 0.0
+                {
+                    continue;
+                }
+
+                let color = evaluate_emitter_color(&emitter.tracks, track_time_ms);
+                if color[3] <= 0.0 {
+                    continue;
+                }
+
+                let raw_w = if emitter.base_size[0].is_finite() && emitter.base_size[0] > 0.0 {
+                    emitter.base_size[0]
+                } else {
+                    frame.width.max(MIN_MISSILE_SPRITE_DIM_PX)
+                };
+                let raw_h = if emitter.base_size[1].is_finite() && emitter.base_size[1] > 0.0 {
+                    emitter.base_size[1]
+                } else {
+                    frame.height.max(MIN_MISSILE_SPRITE_DIM_PX)
+                };
+                let w = raw_w * scale_xyz[0] * zoom_scale;
+                let h = raw_h * scale_xyz[1] * zoom_scale;
+                if w <= 0.0 || h <= 0.0 {
+                    continue;
+                }
+
+                let cx = base_screen.x + pos[0] * zoom_scale;
+                let cy = base_screen.y + (pos[2] * 0.5 - pos[1] * elevation_factor) * zoom_scale;
+                let sort_key = calculate_isometric_sort_key(
+                    f64::from(world_mps.1) + f64::from(pos[2]),
+                    f64::from(height) + f64::from(pos[1]),
+                );
+                push_centered_sprite_quad(
+                    scene,
+                    sort_key,
+                    entity_id,
+                    cx,
+                    cy,
+                    w,
+                    h,
+                    color,
+                    frame.tex_key,
+                );
+                emitted += 1;
             }
 
-            let uploaded = read_vfs_gbk(vfs, &spr_path)
-                .ok()
-                .and_then(|bytes| self.upload_spr_frame0(ctx, tex_hash, &bytes));
-            if let Some(dims) = uploaded {
-                self.missile_3e_spr_hashes.insert(raw_hash, tex_hash);
-                return Some((tex_hash, dims));
-            }
-            self.note_missing_texture(tex_hash, ".3e spr upload failed");
-            self.missing_textures.insert(raw_hash);
-            return None;
+            return resolved_any_spr.then_some(emitted);
         }
 
         self.note_missing_texture(
@@ -460,29 +574,268 @@ impl WorldGpuRenderer {
         None
     }
 
-    fn upload_spr_frame0(
+    fn resolve_spr_frame_raw(
         &mut self,
         ctx: &GraphicsContext,
-        tex_hash: u32,
-        spr_bytes: &[u8],
-    ) -> Option<(f32, f32)> {
-        let spr = SprFile::parse(spr_bytes).ok()?;
-        let frame0 = spr.decode_frame(0).ok()?;
-        if frame0.width == 0 || frame0.height == 0 || frame0.rgba.is_empty() {
+        vfs: &VirtualFileSystem,
+        spr_hash: u32,
+        raw_path: &[u8],
+        elapsed_ms: f32,
+    ) -> Option<CachedSprFrame> {
+        if !self.spr_cache.contains_key(&spr_hash) {
+            if self.missing_textures.contains(&spr_hash) {
+                return None;
+            }
+            let spr = read_raw_vfs_bytes(vfs, raw_path, spr_hash)
+                .and_then(|bytes| SprFile::parse(&bytes).ok())
+                .filter(|s| s.frame_count() > 0 && !s.is_dds_spr());
+            let Some(spr) = spr else {
+                self.note_missing_texture(spr_hash, ".spr load or parse failed");
+                return None;
+            };
+            self.spr_cache.insert(spr_hash, spr);
+        }
+        self.decode_cached_spr_frame(ctx, spr_hash, elapsed_ms)
+    }
+
+    fn resolve_spr_frame_gbk(
+        &mut self,
+        ctx: &GraphicsContext,
+        vfs: &VirtualFileSystem,
+        spr_hash: u32,
+        spr_path: &str,
+        elapsed_ms: f32,
+    ) -> Option<CachedSprFrame> {
+        if !self.spr_cache.contains_key(&spr_hash) {
+            if self.missing_textures.contains(&spr_hash) {
+                return None;
+            }
+            let spr = read_vfs_gbk(vfs, spr_path)
+                .ok()
+                .and_then(|bytes| SprFile::parse(&bytes).ok())
+                .filter(|s| s.frame_count() > 0 && !s.is_dds_spr());
+            let Some(spr) = spr else {
+                self.note_missing_texture(spr_hash, ".3e spr load or parse failed");
+                return None;
+            };
+            self.spr_cache.insert(spr_hash, spr);
+        }
+        self.decode_cached_spr_frame(ctx, spr_hash, elapsed_ms)
+    }
+
+    fn decode_cached_spr_frame(
+        &mut self,
+        ctx: &GraphicsContext,
+        spr_hash: u32,
+        elapsed_ms: f32,
+    ) -> Option<CachedSprFrame> {
+        let spr = self.spr_cache.get(&spr_hash)?;
+        let frame_count = spr.frame_count().max(1);
+        let interval = spr.interval();
+        let frame_interval_ms = if interval == 0 {
+            DEFAULT_TICK_MS
+        } else {
+            f32::from(interval) * DEFAULT_TICK_MS
+        };
+        let frame_idx = if frame_count <= 1 {
+            0
+        } else {
+            ((elapsed_ms.max(0.0) / frame_interval_ms.max(1.0)) as usize) % frame_count
+        };
+
+        if let Some(&cached) = self.spr_frame_cache.get(&(spr_hash, frame_idx)) {
+            return Some(cached);
+        }
+
+        let Ok(decoded) = spr.decode_frame(frame_idx) else {
+            self.note_missing_texture(spr_hash, ".spr frame decode failed");
+            return None;
+        };
+        if decoded.width == 0 || decoded.height == 0 || decoded.rgba.is_empty() {
             return None;
         }
+        let tex_key = spr_frame_tex_key(spr_hash, frame_idx);
         self.tex_cache.upload_rgba8(
             ctx.device(),
             ctx.queue(),
-            tex_hash,
-            u32::from(frame0.width),
-            u32::from(frame0.height),
-            &frame0.rgba,
+            tex_key,
+            u32::from(decoded.width),
+            u32::from(decoded.height),
+            &decoded.rgba,
         );
-        let dims = (f32::from(frame0.width), f32::from(frame0.height));
-        self.missile_tex_dims.insert(tex_hash, dims);
-        Some(dims)
+        let cached = CachedSprFrame {
+            tex_key,
+            width: f32::from(decoded.width),
+            height: f32::from(decoded.height),
+        };
+        self.spr_frame_cache.insert((spr_hash, frame_idx), cached);
+        Some(cached)
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn push_centered_sprite_quad(
+    scene: &mut SceneQueue,
+    sort_key: f64,
+    entity_id: u64,
+    cx: f32,
+    cy: f32,
+    w: f32,
+    h: f32,
+    color: [f32; 4],
+    tex_key: u32,
+) {
+    let half_w = w * 0.5;
+    let half_h = h * 0.5;
+    let quad = SpriteQuad {
+        x0: cx - half_w,
+        y0: cy - half_h,
+        x1: cx + half_w,
+        y1: cy + half_h,
+        u0: 0.0,
+        v0: 0.0,
+        u1: 1.0,
+        v1: 1.0,
+        color,
+    };
+    scene.push_sprite(
+        SceneLayer::WorldEntity,
+        sort_key,
+        entity_id,
+        quad,
+        BlendMode::Additive,
+        u64::from(tex_key),
+    );
+}
+
+#[inline]
+fn spr_frame_tex_key(spr_hash: u32, frame_idx: usize) -> u32 {
+    if frame_idx == 0 {
+        return spr_hash;
+    }
+    let mut x = spr_hash ^ ((frame_idx as u32).wrapping_mul(0x9e37_79b9));
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x85eb_ca6b);
+    x ^= x >> 13;
+    if x == 0 {
+        1
+    } else {
+        x
+    }
+}
+
+#[inline]
+fn evaluate_track_time_ms(elapsed_ms: f32, duration_ms: u32, looping: bool) -> f32 {
+    if duration_ms == 0 {
+        return 0.0;
+    }
+    let dur = duration_ms as f32;
+    if looping {
+        elapsed_ms.max(0.0) % dur
+    } else {
+        elapsed_ms.clamp(0.0, dur)
+    }
+}
+
+fn find_keyframe_segment(times: &[u32], len: usize, t_ms: f32) -> (usize, usize, f32) {
+    if len <= 1 || t_ms <= times[0] as f32 {
+        return (0, 0, 0.0);
+    }
+    if t_ms >= times[len - 1] as f32 {
+        return (len - 1, len - 1, 0.0);
+    }
+    for i in 0..len - 1 {
+        let t0 = times[i] as f32;
+        let t1 = times[i + 1] as f32;
+        if t_ms <= t1 {
+            let span = t1 - t0;
+            let frac = if span > 0.0 {
+                ((t_ms - t0) / span).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            return (i, i + 1, frac);
+        }
+    }
+    (len - 1, len - 1, 0.0)
+}
+
+fn find_step_keyframe_index(times: &[u32], len: usize, t_ms: f32) -> usize {
+    if len <= 1 || t_ms < times[0] as f32 {
+        return 0;
+    }
+    let mut active = 0usize;
+    for (i, &t) in times[..len].iter().enumerate() {
+        if t_ms >= t as f32 {
+            active = i;
+        } else {
+            break;
+        }
+    }
+    active
+}
+
+fn sample_vec3_track(times: &[u32], values: &[[f32; 3]], t_ms: f32, default: [f32; 3]) -> [f32; 3] {
+    let len = times.len().min(values.len());
+    if len == 0 {
+        return default;
+    }
+    let (i0, i1, frac) = find_keyframe_segment(times, len, t_ms);
+    let a = values[i0];
+    let b = values[i1];
+    [
+        a[0] + (b[0] - a[0]) * frac,
+        a[1] + (b[1] - a[1]) * frac,
+        a[2] + (b[2] - a[2]) * frac,
+    ]
+}
+
+fn evaluate_emitter_color(tracks: &EffectKeyTracks, t_ms: f32) -> [f32; 4] {
+    let color_len = tracks.color_times.len().min(tracks.color_values.len());
+    let (rgb, color_a, has_nonzero_color_alpha) = if color_len == 0 {
+        ([1.0, 1.0, 1.0], 1.0, true)
+    } else {
+        let (i0, i1, frac) = find_keyframe_segment(&tracks.color_times, color_len, t_ms);
+        let c0 = tracks.color_values[i0];
+        let c1 = tracks.color_values[i1];
+        let lerp_u8 = |a: u8, b: u8| -> f32 {
+            let fa = f32::from(a) / 255.0;
+            let fb = f32::from(b) / 255.0;
+            (fa + (fb - fa) * frac).clamp(0.0, 1.0)
+        };
+        let has_nonzero_a = tracks.color_values[..color_len].iter().any(|c| c[3] != 0);
+        // Track 2 stores D3DCOLOR `[b, g, r, a]`.
+        (
+            [
+                lerp_u8(c0[2], c1[2]),
+                lerp_u8(c0[1], c1[1]),
+                lerp_u8(c0[0], c1[0]),
+            ],
+            lerp_u8(c0[3], c1[3]),
+            has_nonzero_a,
+        )
+    };
+
+    let alpha_len = tracks.alpha_times.len().min(tracks.alpha_values.len());
+    let base_a = if has_nonzero_color_alpha {
+        color_a
+    } else {
+        1.0
+    };
+    let final_a = if alpha_len == 0 {
+        base_a
+    } else {
+        // Track 4 is a step-function boolean (`u32 != 0`, no interpolation).
+        let idx = find_step_keyframe_index(&tracks.alpha_times, alpha_len, t_ms);
+        if tracks.alpha_values[idx].to_bits() != 0 {
+            base_a.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+
+    [rgb[0], rgb[1], rgb[2], final_a]
 }
 
 /// Resolves a raw `missle_res.txt` / `skill_res.txt` SFX path (`z_unpacked.exe 0x0045d021..0x0045d3b5`).

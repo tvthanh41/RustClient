@@ -118,3 +118,17 @@
 - **`U-SFX-2`:** Exact `+0x84` blend flags and 3D primitive mesh geometry for runtime types `0..=5` (`represent3.dll 0x10011c00..0x10012560`).
 - **`U-SFX-3`:** `Blade` / `BladeAni` / `BladeMtl` VFS path prefix and bone attachment (`z_unpacked.exe 0x004675e0`, `0x004f7400`).
 - **`U-SFX-4`:** Normal-NPC (`type >= 4`) skill animation clip names vs `普通npc资源.txt`.
+
+---
+
+## Addendum (2026-12-10)
+
+### 1. `.3e` Keyframe Track Mapping Correction (`represent3.dll`)
+`represent3.dll` (`effect_media_t` track load & evaluation at `0x10011900..0x10011b3a`, `0x100125f4..0x10012620`, `0x10012888..0x100129da`, `0x100363a0..0x100363c2`, `0x10036460..0x10036750`, `0x10011480..0x100115ac`, `0x10055680..0x100556ca`) establishes the exact runtime semantics for Tracks 1, 3, and 4:
+- **Track 1 (`emitter+0xe0`, currently named `EffectKeyTracks::scale_values` in `crates/jx2-render/src/fx.rs`, `f32`, default `0.0`):** Y-axis rotation angle (`D3DXMatrixRotationYawPitchRoll`), NOT scale. Emitters with Track 1 `0.0` or negative values are rotated, never culled.
+- **Track 3 (`emitter+0x120`, currently named `EffectKeyTracks::velocity_values` in `fx.rs`, `[f32; 3]`, default `[1.0, 1.0, 1.0]`):** 3D scale track `[sx, sy, sz]` (`D3DXMatrixScaling`), multiplied by `base_size[0..2] * 0.5` for emitter types `0..=2` (`0x1001294f..0x1001299d`).
+- **Track 4 (`emitter+0x0c`, currently named `EffectKeyTracks::alpha_values` in `fx.rs`, default `u32 = 1`):** Step-function visibility boolean (`values[i] != 0`, no linear interpolation between keyframes).
+
+### 2. Additional Unknowns Extending §6
+- **`U-SFX-5`:** Stage-2 persistent skill SFX lifecycle (`PersistSFX_1` / `PersistSFX_2` in `SkillResourceEntry::persist_sfx`, `z_unpacked.exe 0x004aa8e0`).
+- **`U-SFX-6`:** Afterimage motion blur parameters (`BlurNum` / `BlurInterval` in `SkillResourceEntry::{blur_num, blur_interval}`).

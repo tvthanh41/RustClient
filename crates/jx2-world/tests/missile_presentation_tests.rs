@@ -1,16 +1,21 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use jx2_combat::MissilePhase;
-use jx2_protocol::npc::S2cSyncWorld;
+use jx2_protocol::npc::{NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cSyncWorld};
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
-use jx2_protocol::{MissileSyncPhase, ProtocolDispatcher, S2cMissileSync, ServerPacket};
+use jx2_protocol::{
+    MissileSyncPhase, ProtocolDispatcher, S2cMissileSync, ServerPacket, WireAttackTarget,
+};
 use jx2_render::coords::RegionCoord;
 use jx2_render::IsometricCamera;
-use jx2_vfs::{FindFileMode, VirtualFileSystem};
-use jx2_world::WorldSimulation;
+use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+use jx2_world::{
+    ActiveCastState, NpcCommand, WorldSimulation, DEFAULT_ONE_SHOT_SKILL_EFFECT_LIFETIME_TICKS,
+    NPC_FIXTURE_ARCHIVE_PRECEDENCE, SIMULATION_TICK_MS,
+};
 
 static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -232,6 +237,11 @@ fn missile_scene_tracks_one_phase_and_stale_cleanup_boundary() {
     sim.step_ticks(18);
     let frame_36 = sim.render_snapshot(&camera, 16.0);
     assert_eq!(frame_36.missiles.len(), 1);
+    assert!(
+        frame_36.missiles[0].elapsed_ms >= 18.0 * SIMULATION_TICK_MS - 0.1,
+        "missile elapsed_ms must advance with age ticks, got {}",
+        frame_36.missiles[0].elapsed_ms
+    );
     assert!(frame_36.missile_audio_events.is_empty());
 
     // Type-1 missile disappears at tick 54 (54 - 18 == 36 > 18).
@@ -280,4 +290,429 @@ fn missile_scene_tracks_one_phase_and_stale_cleanup_boundary() {
     let frame_vanish_b = sim.render_snapshot(&camera, 16.0);
     assert_eq!(frame_vanish_b.missiles.len(), 1);
     assert!(frame_vanish_b.missile_audio_events.is_empty());
+}
+
+#[test]
+fn missle_id_zero_skill_emits_burst_end_target_effects_and_expires() {
+    let dir = TempVfsDir::new("skill_res_sfx");
+    write_presentation_world_files(&dir);
+    dir.write_file(
+        "settings/skill/skills.txt",
+        concat!(
+            "ID\tType\tMaxLevel\tMaxExpandLevel\tUseRange\tBurstTime\tMissleID\tMissleWaitTime\tMissleNum\tMisslesForm\n",
+            "26\t1\t10\t10\t300\t2\t0\t0\t0\t0\n",
+        )
+        .as_bytes(),
+    );
+    dir.write_file(
+        "settings/skill/skill_res.txt",
+        concat!(
+            "ID\tName\tLauncherBurstSFX_1\tLauncherBurstSFXPos_1\tLauncherBurstSFXWaittime_1\tLauncherBurstSFX_2\tLauncherBurstSFXPos_2\tLauncherBurstSFXWaittime_2\tLauncherEndSFX\tLauncherEndSFXPos\tLauncherEndSFXWaittime\tTargetSFX\tTargetSFXPos\n",
+            "26\tJinZhongZhao\tburst1.3e\t1\t0\tburst2.3e\t2\t1\tend.3e\t0\t0\ttarget.3e\t1\n",
+        )
+        .as_bytes(),
+    );
+
+    let vfs = Arc::new(VirtualFileSystem::new(&dir.root, FindFileMode::DiskFirst));
+    let mut sim = WorldSimulation::new(vfs).expect("WorldSimulation::new must succeed");
+    let camera = IsometricCamera::with_focus(0, 0, 1280, 720);
+
+    assert!(feed_packet(
+        &mut sim,
+        &sync_world_packet(1, RegionCoord::new(0, 0))
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, (320, 480))
+    ));
+
+    let local_key = sim.world.local_player.expect("local player exists");
+    {
+        let entity = sim.world.get_mut(local_key).expect("local entity");
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 320,
+            target_y: 480,
+            frames: Some(4),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 26,
+            skill_level: 1,
+            target: WireAttackTarget::EntityId(LOCAL_PLAYER_ID),
+            release_frame: 2,
+            total_frames: 4,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 1,
+        });
+    }
+
+    // Tick 1: LauncherBurstSFX_1 (wait_ticks = 0) is active; LauncherBurstSFX_2 (wait_ticks = 1) waits.
+    sim.step_ticks(1);
+    let frame_1 = sim.render_snapshot(&camera, 16.0);
+    assert!(frame_1.missiles.is_empty());
+    assert_eq!(frame_1.skill_effects.len(), 1);
+    assert_eq!(frame_1.skill_effects[0].raw_sfx_path, b"burst1.3e");
+    assert_eq!(frame_1.skill_effects[0].world_mps, (320, 480));
+    assert_eq!(frame_1.skill_effects[0].elapsed_ms, 0.0);
+
+    // Tick 2: release_frame reached -> LauncherBurstSFX_2 activates, LauncherEndSFX & TargetSFX spawn.
+    sim.step_ticks(1);
+    let frame_2 = sim.render_snapshot(&camera, 16.0);
+    assert!(frame_2.missiles.is_empty());
+    let paths: Vec<&[u8]> = frame_2
+        .skill_effects
+        .iter()
+        .map(|fx| fx.raw_sfx_path.as_slice())
+        .collect();
+    assert!(paths.contains(&b"burst1.3e".as_slice()));
+    assert!(paths.contains(&b"burst2.3e".as_slice()));
+    assert!(paths.contains(&b"end.3e".as_slice()));
+    assert!(paths.contains(&b"target.3e".as_slice()));
+
+    let burst1_tick2 = frame_2
+        .skill_effects
+        .iter()
+        .find(|fx| fx.raw_sfx_path == b"burst1.3e")
+        .expect("burst1 present at tick 2");
+    assert!((burst1_tick2.elapsed_ms - SIMULATION_TICK_MS).abs() < 1e-3);
+
+    // Bounded lifetime expiration: after DEFAULT_ONE_SHOT_SKILL_EFFECT_LIFETIME_TICKS, all expire.
+    sim.step_ticks(DEFAULT_ONE_SHOT_SKILL_EFFECT_LIFETIME_TICKS as u32 + 2);
+    let frame_expired = sim.render_snapshot(&camera, 16.0);
+    assert!(
+        frame_expired.skill_effects.is_empty(),
+        "one-shot skill effects must expire after bounded lifetime"
+    );
+}
+
+#[test]
+fn real_pak_skill_26_emits_launcher_burst_sfx_descriptor() {
+    let client_path = Path::new(r"D:\Games\Volam\Client-2021-Offline-Original");
+    if !client_path.exists() {
+        eprintln!(
+            "Skipping real client test: {} not found",
+            client_path.display()
+        );
+        return;
+    }
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in ["update_c.pak"]
+        .into_iter()
+        .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+    {
+        let pak_path = data_dir.join(pak_name);
+        if pak_path.exists() {
+            if let Ok(archive) = PakArchive::open(&pak_path) {
+                vfs.add_package(archive);
+            }
+        }
+    }
+
+    let mut sim = WorldSimulation::new(Arc::new(vfs)).expect("WorldSimulation::new must succeed");
+    let camera = IsometricCamera::with_focus(0, 0, 1280, 720);
+
+    assert!(feed_packet(
+        &mut sim,
+        &sync_world_packet(1, RegionCoord::new(0, 0))
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, (500, 420))
+    ));
+
+    let local_key = sim.world.local_player.expect("local player exists");
+    {
+        let entity = sim.world.get_mut(local_key).expect("local entity");
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 500,
+            target_y: 420,
+            frames: Some(4),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 26,
+            skill_level: 1,
+            target: WireAttackTarget::EntityId(LOCAL_PLAYER_ID),
+            release_frame: 2,
+            total_frames: 4,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 1,
+        });
+    }
+
+    sim.step_ticks(1);
+    let frame = sim.render_snapshot(&camera, 16.0);
+    assert!(frame.missiles.is_empty(), "Skill 26 has MissleID == 0");
+    let expected_raw = sim
+        .world
+        .skills
+        .resource_entry(26)
+        .expect("Skill 26 resource entry")
+        .launcher_burst_sfx[0]
+        .raw_path
+        .clone();
+    assert!(!expected_raw.is_empty());
+    assert!(
+        frame
+            .skill_effects
+            .iter()
+            .any(|fx| fx.raw_sfx_path == expected_raw),
+        "Skill 26 must emit SkillEffectRenderDescriptor from LauncherBurstSFX_1"
+    );
+}
+
+#[test]
+fn missile_collision_sync_emits_target_sfx_descriptor() {
+    let dir = TempVfsDir::new("missile_target_sfx");
+    write_presentation_world_files(&dir);
+    dir.write_file(
+        "settings/skill/skill_res.txt",
+        concat!(
+            "ID\tName\tTargetSFX\tTargetSFXPos\n",
+            "101\tAura\thit_target.3e\t2\n",
+        )
+        .as_bytes(),
+    );
+
+    let vfs = Arc::new(VirtualFileSystem::new(&dir.root, FindFileMode::DiskFirst));
+    let mut sim = WorldSimulation::new(vfs).expect("WorldSimulation::new must succeed");
+    let camera = IsometricCamera::with_focus(0, 0, 1280, 720);
+
+    assert!(feed_packet(
+        &mut sim,
+        &sync_world_packet(1, RegionCoord::new(0, 0))
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, (0, 0))
+    ));
+
+    sim.step_ticks(1);
+    let sync_hit = S2cMissileSync {
+        phase: MissileSyncPhase::Collision,
+        skill_level: 1,
+        skill_id: 101,
+        mps_x: 150,
+        mps_y: 250,
+        missile_id: 9001,
+        launcher_dw_id: LOCAL_PLAYER_ID,
+    };
+    assert!(feed_packet(&mut sim, &ServerPacket::MissileSync(sync_hit)));
+
+    let frame = sim.render_snapshot(&camera, 16.0);
+    assert_eq!(frame.skill_effects.len(), 1);
+    assert_eq!(frame.skill_effects[0].raw_sfx_path, b"hit_target.3e");
+    assert_eq!(frame.skill_effects[0].world_mps, (150, 250));
+    assert!(frame.skill_effects[0].height > 0);
+}
+
+fn npc_normal_sync_packet(
+    id: u32,
+    mps: (i32, i32),
+    template_id: u16,
+    kind: u8,
+    name: &str,
+) -> ServerPacket {
+    ServerPacket::NpcNormalSync(Box::new(S2cNpcNormalSync {
+        id,
+        position: PackedNpcPosition {
+            mps_x: mps.0 as u32,
+            mps_y: mps.1 as u32,
+            life_percent: 100,
+            dir: 0,
+            flag_bit30: false,
+        },
+        npc_setting_idx: (u32::from(template_id) << 16) | 1,
+        kind,
+        series: 0,
+        equipment: NpcNormalEquipRaw::default(),
+        state_flags: 0,
+        state_byte: 0,
+        stats_3d_41: [0; 5],
+        camp: 5,
+        command_params: [0; 5],
+        aux_flags_57_5d: [0; 7],
+        linked_npc_ids: [0; 5],
+        master_id: 0,
+        tong_banner_raw: 0,
+        tong_name_id: 0,
+        tong_name: String::new(),
+        tong_title: String::new(),
+        tong_figure: 0,
+        tong_flag: 0,
+        mount_aura_byte_c3: 0,
+        mount_aura_flag_c4: 0,
+        mount_aura_word_c5: 0,
+        aux_c7: 0,
+        secondary_name: String::new(),
+        stall_name: String::new(),
+        title: String::new(),
+        name: name.to_string(),
+    }))
+}
+
+#[test]
+fn predicted_missile_collision_anchors_target_sfx_to_hit_entity_or_impact_mps() {
+    const TARGET_A_ID: u32 = 0x2001;
+    const BLOCKER_B_ID: u32 = 0x2002;
+
+    let dir = TempVfsDir::new("predicted_target_sfx_anchor");
+    write_presentation_world_files(&dir);
+    dir.write_file(
+        "settings/npcs.txt",
+        concat!(
+            "Name\tKind\tSeriesDef\tSeriesAtk\tLife\tWalkSpeed\tC6\tC7\tC8\tC9\tNpcResType\tReplaceRes\n",
+            "STR_G_MAN_STD\t5\t0\t0\t100\t6\t0\t0\t0\t0\tPlayer\t\n",
+            "TestMonster\t4\t0\t0\t100\t8\t0\t0\t0\t0\tMonster\t\n",
+        )
+        .as_bytes(),
+    );
+    dir.write_file(
+        "settings/skill/skills.txt",
+        concat!(
+            "ID\tType\tMaxLevel\tMaxExpandLevel\tUseRange\tBurstTime\tMissleID\tMissleWaitTime\tMissleNum\tMisslesForm\n",
+            "102\t1\t10\t10\t500\t10\t12\t0\t1\t0\n",
+            "103\t1\t10\t10\t500\t10\t13\t0\t1\t0\n",
+        )
+        .as_bytes(),
+    );
+    dir.write_file(
+        "settings/skill/missles.txt",
+        concat!(
+            "ID\tName\tType\tLifeTime\tHeight\tSpeed\tZSpeed\tZAcceleration\t",
+            "CollidRangeW\tCollidRangeH\tDamageRangeW\tDamageRangeH\tParam1\tParam2\t",
+            "AutoExplode\tMoveKind\tDamageNumLimit\n",
+            "12\tHomingBolt\t0\t20\t60\t32\t0\t0\t1\t1\t1\t1\t1\t0\t1\t3\t-1\n",
+            "13\tShortBolt\t0\t2\t60\t32\t0\t0\t1\t1\t1\t1\t1\t0\t1\t3\t-1\n",
+        )
+        .as_bytes(),
+    );
+    dir.write_file(
+        "settings/skill/skill_res.txt",
+        concat!(
+            "ID\tName\tTargetSFX\tTargetSFXPos\n",
+            "102\tHoming\thit_blocker.3e\t1\n",
+            "103\tShort\thit_midair.3e\t1\n",
+        )
+        .as_bytes(),
+    );
+
+    let vfs = Arc::new(VirtualFileSystem::new(&dir.root, FindFileMode::DiskFirst));
+    let mut sim = WorldSimulation::new(vfs).expect("WorldSimulation::new must succeed");
+    let camera = IsometricCamera::with_focus(0, 0, 1280, 720);
+
+    assert!(feed_packet(
+        &mut sim,
+        &sync_world_packet(1, RegionCoord::new(0, 0))
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, (64, 64))
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &npc_normal_sync_packet(TARGET_A_ID, (64, 384), 2, 4, "TargetA")
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &npc_normal_sync_packet(BLOCKER_B_ID, (64, 160), 2, 4, "BlockerB")
+    ));
+
+    // Case 1: Missile targeted at TargetA (64, 384) collides with intermediate BlockerB (64, 160).
+    let local_key = sim.world.local_player.expect("local player exists");
+    {
+        let entity = sim.world.get_mut(local_key).expect("local entity");
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 64,
+            target_y: 384,
+            frames: Some(4),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 102,
+            skill_level: 1,
+            target: WireAttackTarget::EntityId(TARGET_A_ID),
+            release_frame: 1,
+            total_frames: 4,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 1,
+        });
+    }
+    for _ in 0..8 {
+        sim.step_ticks(1);
+        if !sim.world.skill_effects().is_empty() {
+            break;
+        }
+    }
+    let blocker_fx = sim
+        .world
+        .skill_effects()
+        .iter()
+        .find(|fx| fx.raw_sfx_path == b"hit_blocker.3e")
+        .expect("collision with BlockerB must spawn TargetSFX");
+    assert_eq!(
+        blocker_fx.anchor_dw_id,
+        Some(BLOCKER_B_ID),
+        "TargetSFX must anchor to actual hit entity BlockerB, not original target TargetA"
+    );
+    let frame1 = sim.render_snapshot(&camera, 16.0);
+    let desc1 = frame1
+        .skill_effects
+        .iter()
+        .find(|fx| fx.raw_sfx_path == b"hit_blocker.3e")
+        .expect("blocker TargetSFX rendered");
+    assert_eq!(desc1.world_mps, (64, 160));
+
+    // Case 2: Remove BlockerB and fire ShortBolt (LifeTime=2, AutoExplode=1) toward TargetA (64, 384);
+    // mid-air auto-explosion with no hit entity must anchor to None (impact mps), not TargetA.
+    let blocker_key = sim
+        .world
+        .get_by_dw_id(BLOCKER_B_ID)
+        .expect("blocker exists");
+    sim.world.remove_entity(blocker_key);
+    {
+        let entity = sim.world.get_mut(local_key).expect("local entity");
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 64,
+            target_y: 384,
+            frames: Some(4),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 103,
+            skill_level: 1,
+            target: WireAttackTarget::EntityId(TARGET_A_ID),
+            release_frame: 1,
+            total_frames: 4,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 2,
+        });
+    }
+    for _ in 0..8 {
+        sim.step_ticks(1);
+        if sim
+            .world
+            .skill_effects()
+            .iter()
+            .any(|fx| fx.raw_sfx_path == b"hit_midair.3e")
+        {
+            break;
+        }
+    }
+    let midair_fx = sim
+        .world
+        .skill_effects()
+        .iter()
+        .find(|fx| fx.raw_sfx_path == b"hit_midair.3e")
+        .expect("mid-air AutoExplode must spawn TargetSFX");
+    assert_eq!(
+        midair_fx.anchor_dw_id, None,
+        "mid-air TargetSFX without hit entity must not anchor to TargetA"
+    );
+    assert!(
+        midair_fx.fallback_mps.1 < 384,
+        "mid-air TargetSFX must use impact mps away from TargetA, got {:?}",
+        midair_fx.fallback_mps
+    );
 }

@@ -580,6 +580,8 @@ fn headless_active_missile_renders_between_clear_and_ui() {
         height: 0,
         dir: 0,
         sfx_raw: Vec::new(),
+        elapsed_ms: 0.0,
+        crit: false,
     });
 
     let inputs = WorldRenderInputs {
@@ -746,6 +748,8 @@ fn headless_missile_spr_and_3e_textures_render_and_missing_falls_back() {
         height: 0,
         dir: 0,
         sfx_raw: br"\spr\missile\cyan.spr".to_vec(),
+        elapsed_ms: 0.0,
+        crit: false,
     });
     // .3e referencing magenta.spr at center (screen x = 96, y = 64)
     frame.missiles.push(MissileRenderDescriptor {
@@ -755,6 +759,8 @@ fn headless_missile_spr_and_3e_textures_render_and_missing_falls_back() {
         height: 0,
         dir: 0,
         sfx_raw: br"\effect\missile\bolt.3e".to_vec(),
+        elapsed_ms: 0.0,
+        crit: false,
     });
     // Missing asset in Collision phase at right (screen x = 144, y = 64)
     frame.missiles.push(MissileRenderDescriptor {
@@ -764,6 +770,8 @@ fn headless_missile_spr_and_3e_textures_render_and_missing_falls_back() {
         height: 0,
         dir: 0,
         sfx_raw: br"\effect\missile\missing.3e".to_vec(),
+        elapsed_ms: 0.0,
+        crit: false,
     });
 
     let inputs = WorldRenderInputs {

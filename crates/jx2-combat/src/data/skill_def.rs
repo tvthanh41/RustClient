@@ -98,11 +98,8 @@ impl Default for SkillCombatRow {
 /// Legacy skill `.3e` SFX slot parsed from `skill_res.txt` (`0x00462e80..0x004631bc`, `0x004673c0`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SkillSfxSlot {
-    #[allow(dead_code)] // TODO(TASK-22-54C)
     pub raw_path: Vec<u8>,
-    #[allow(dead_code)] // TODO(TASK-22-54C)
     pub pos: u8,
-    #[allow(dead_code)] // TODO(TASK-22-54C)
     pub waittime_ticks: u16,
 }
 
@@ -123,23 +120,20 @@ pub struct SkillResourceEntry {
     pub ani_end_on_horse: String,
     pub ani_burst_not_on_horse: String,
     pub ani_end_not_on_horse: String,
-    #[allow(dead_code)] // TODO(TASK-22-54C)
     pub launcher_burst_sfx: [SkillSfxSlot; 2],
-    #[allow(dead_code)] // TODO(TASK-22-54C)
     pub launcher_end_sfx: SkillSfxSlot,
-    #[allow(dead_code)] // TODO(TASK-22-54C)
     pub target_sfx: SkillSfxSlot,
-    #[allow(dead_code)] // TODO(TASK-22-54C)
+    // TODO(U-SFX-5): stage-2 persistent skill SFX lifecycle (`0x004aa8e0`).
     pub persist_sfx: [SkillSfxSlot; 2],
-    #[allow(dead_code)] // TODO(TASK-22-54C)
+    // TODO(U-SFX-3): blade ribbon VFS path prefix and bone attachment (`0x004675e0`, `0x004f7400`).
     pub blade: String,
-    #[allow(dead_code)] // TODO(TASK-22-54C)
+    // TODO(U-SFX-3): blade animation path (`0x004675e0`).
     pub blade_ani: String,
-    #[allow(dead_code)] // TODO(TASK-22-54C)
+    // TODO(U-SFX-3): blade material path (`0x004675e0`).
     pub blade_mtl: String,
-    #[allow(dead_code)] // TODO(TASK-22-54C)
+    // TODO(U-SFX-6): afterimage blur count (`BlurNum`).
     pub blur_num: i32,
-    #[allow(dead_code)] // TODO(TASK-22-54C)
+    // TODO(U-SFX-6): afterimage blur interval (`BlurInterval`).
     pub blur_interval: i32,
 }
 

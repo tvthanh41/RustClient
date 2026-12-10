@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 116 | 112 | 0 | 4 |
+| 116 | 113 | 0 | 3 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -120,7 +120,7 @@
 | [TASK-22-53](Task-22-53.md) | `CRITICAL` | Stop emitting `SmoothDrift` without mutating spatial in `S2C 0x25` to fix stationary camera shake | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-51C](Task-22-51C.md) |
 | [TASK-22-54A](Task-22-54A.md) | `CRITICAL` | Parse `skill_res.txt` animation/SFX/blade columns and wire caster skill `.ani` clip playback | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-52B](Task-22-52B.md) |
 | [TASK-22-54B](Task-22-54B.md) | `CRITICAL` | Fix `Effect3eFile` `+0x44` `.SPR` parsing across all 6 emitter types, resolve `\image\effect\sfx\` & comma-delimited SFX paths, and remove synthetic cyan `BladeTrail` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-54A](Task-22-54A.md) |
-| [TASK-22-54C](Task-22-54C.md) | `HIGH` | Render animated multi-emitter `.3e` missile and `skill_res.txt` caster/target/persist VFX | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-54A](Task-22-54A.md), [TASK-22-54B](Task-22-54B.md) |
+| [TASK-22-54C](Task-22-54C.md) | `HIGH` | Render animated multi-emitter `.3e` missile and `skill_res.txt` caster/target/persist VFX | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-54A](Task-22-54A.md), [TASK-22-54B](Task-22-54B.md) |
 | [TASK-22-55A](Task-22-55A.md) | `HIGH` | Fix `DoCast` cooldown `action_offset`, linked-skill max-deadline progress, `S2C 0x34` tag `0x63` clear, and `GameSession::skill_cooldown_progress` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-53](Task-22-53.md), [TASK-22-54C](Task-22-54C.md) |
 | [TASK-22-55B](Task-22-55B.md) | `HIGH` | Add legacy clockwise 12-o'clock `UiCooldownSweep` triangle-fan primitive to `DrawList` and `UiRenderer` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-51C](Task-22-51C.md) |
 | [TASK-22-55C](Task-22-55C.md) | `HIGH` | Wire `UiCooldownSweep` across all 5 skill UI surfaces (`KUiSkillBar`, `KUiQuickBar`, F5, `KUiSkillTree`, `KUiSelectSkillLevel`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-55A](Task-22-55A.md), [TASK-22-55B](Task-22-55B.md) |

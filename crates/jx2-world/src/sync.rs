@@ -349,13 +349,23 @@ impl WorldSyncHandler {
             return;
         }
         let launcher_exists = world.get_by_dw_id(p.launcher_dw_id).is_some();
-        world.missiles.apply_s2c_sync(
+        let prev_phase = (p.missile_id != 0)
+            .then(|| world.missiles.get_by_net_id(p.missile_id))
+            .flatten()
+            .map(|(_, m)| m.phase);
+        let synced = world.missiles.apply_s2c_sync(
             p,
             &world.missile_table,
             &world.skills,
             launcher_exists,
             current_tick,
         );
+        if synced.is_some()
+            && p.phase == jx2_protocol::MissileSyncPhase::Collision
+            && prev_phase != Some(jx2_combat::MissilePhase::Collision)
+        {
+            world.spawn_target_sfx(p.skill_id, None, (p.mps_x, p.mps_y), current_tick);
+        }
     }
 
     /// Returns and clears the queued `C2S 0x26` sub-opcode `0` recovery requests.
@@ -1815,7 +1825,7 @@ fn apply_attack_cast_state(world: &mut WorldState, key: EntityKey, decoded: &Dec
     } else {
         burst_time as u32
     };
-    if let Some(entity) = world.get_mut(key) {
+    let cast_seq = if let Some(entity) = world.get_mut(key) {
         let cast_seq = entity.allocate_cast_seq();
         entity.active_cast = Some(ActiveCastState {
             skill_id: decoded.skill_id,
@@ -1827,6 +1837,12 @@ fn apply_attack_cast_state(world: &mut WorldState, key: EntityKey, decoded: &Dec
             cooldown_delay_ticks: 0,
             cast_seq,
         });
+        Some(cast_seq)
+    } else {
+        None
+    };
+    if let Some(seq) = cast_seq {
+        world.spawn_cast_burst_effects(key, decoded.skill_id, seq);
     }
 }
 

@@ -16,7 +16,7 @@ use jx2_render::{
 };
 use jx2_vfs::VirtualFileSystem;
 
-use crate::action_duration::DurationPreparation;
+use crate::action_duration::{DurationPreparation, SIMULATION_TICK_MS};
 use crate::entity::{EntityKey, NpcKind, WorldEntity};
 use crate::error::WorldError;
 use crate::fsm::NpcDoing;
@@ -153,6 +153,19 @@ pub struct MissileRenderDescriptor {
     pub height: i32,
     pub dir: u8,
     pub sfx_raw: Vec<u8>,
+    pub elapsed_ms: f32,
+    pub crit: bool,
+}
+
+/// Visual presentation descriptor for one active skill `.3e`/`.spr` effect.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillEffectRenderDescriptor {
+    pub raw_sfx_path: Vec<u8>,
+    pub world_mps: (i32, i32),
+    pub height: i32,
+    pub elapsed_ms: f32,
+    pub looping: bool,
+    pub crit: bool,
 }
 
 /// One-shot audio trigger emitted when a missile enters a new presentation phase.
@@ -206,6 +219,8 @@ pub struct RenderFrame {
     pub missile_audio_events: Vec<MissileAudioEvent>,
     /// Active overhead numeric combat feedback descriptors projected from active entities.
     pub combat_feedback: Vec<CombatFeedbackDescriptor>,
+    /// Active skill caster/target/persist `.3e`/`.spr` descriptors projected from `WorldState::skill_effects`.
+    pub skill_effects: Vec<SkillEffectRenderDescriptor>,
 }
 
 /// CPU-side visual cache, identity reconciliation, and single-advance animation bridge.
@@ -767,6 +782,7 @@ impl WorldRenderBridge {
             Vec::new()
         };
         let (missiles, missile_audio_events) = self.collect_missiles(world);
+        let skill_effects = self.collect_skill_effects(world);
         RenderFrame {
             scene,
             overlays,
@@ -775,6 +791,7 @@ impl WorldRenderBridge {
             missiles,
             missile_audio_events,
             combat_feedback,
+            skill_effects,
         }
     }
 
@@ -823,6 +840,8 @@ impl WorldRenderBridge {
                 height: m.height,
                 dir: m.dir,
                 sfx_raw,
+                elapsed_ms: (m.age.max(0) as f32) * SIMULATION_TICK_MS,
+                crit: false,
             });
 
             if self.presented_missile_phases.get(&key) != Some(&m.phase) {
@@ -837,6 +856,34 @@ impl WorldRenderBridge {
         }
 
         (missiles, missile_audio_events)
+    }
+
+    fn collect_skill_effects(&self, world: &WorldState) -> Vec<SkillEffectRenderDescriptor> {
+        let mut out = Vec::with_capacity(world.skill_effects().len());
+        for fx in world.skill_effects() {
+            let active_start = fx.start_tick.saturating_add(u64::from(fx.wait_ticks));
+            if world.current_tick < active_start {
+                continue;
+            }
+            let world_mps = fx
+                .anchor_dw_id
+                .and_then(|dw_id| world.get_by_dw_id(dw_id))
+                .and_then(|key| world.get(key))
+                .map_or(fx.fallback_mps, |entity| {
+                    let mps = entity.mps_pos();
+                    (mps.x, mps.y)
+                });
+            let elapsed_ticks = world.current_tick.saturating_sub(active_start);
+            out.push(SkillEffectRenderDescriptor {
+                raw_sfx_path: fx.raw_sfx_path.clone(),
+                world_mps,
+                height: sfx_pos_height_tier(fx.pos_slot),
+                elapsed_ms: elapsed_ticks as f32 * SIMULATION_TICK_MS,
+                looping: fx.looping,
+                crit: fx.crit,
+            });
+        }
+        out
     }
 
     /// Populates `WorldEntity::action_durations` from real clip metadata without requiring a render pass.
@@ -1025,6 +1072,20 @@ fn resolve_entity_skill_visual(
         skill_clip,
         speed_override,
     )
+}
+
+#[inline]
+fn sfx_pos_height_tier(pos_slot: u8) -> i32 {
+    // TODO(U-SFX-1): replace vertical MPS offset tiers with exact KNpcRes bone-socket lookup (0x00550be0..0x00551200).
+    match pos_slot {
+        0 => 0,
+        1 => 16,
+        2 => 32,
+        3 => 48,
+        4 => 64,
+        5 => 80,
+        _ => 96,
+    }
 }
 
 #[inline]

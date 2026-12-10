@@ -1,6 +1,6 @@
 # TASK-22-54C: Render animated multi-emitter `.3e` missile and `skill_res.txt` caster/target/persist VFX
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, animated skill/missile `.3e` VFX remediation)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3.5h — stop and re-plan before exceeding 5h
@@ -37,11 +37,11 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-combat/src/cooldown.rs` and `crates/jx2-ui/**` (owned by `TASK-22-55A` / `TASK-22-55B`).
 
 ## Done when
-- [ ] `MissleID == 0` skills emit `LauncherBurstSFX_1/2` / `LauncherEndSFX` / `TargetSFX` descriptors and render in `WorldGpuRenderer`.
-- [ ] Multi-emitter `.3e` files evaluate keyframe tracks and animate multi-frame `.SPR` frames over `elapsed_ms`.
-- [ ] Scoped tests pass: `cargo test -p jx2-world --lib --test missile_presentation_tests --test missile_simulation_tests` and `cargo test -p jx2-screens --lib --test skill_vfx_gpu_tests --test world_gpu_composite_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-world -p jx2-screens --lib --test missile_presentation_tests --test missile_simulation_tests --test skill_vfx_gpu_tests --test world_gpu_composite_tests -- -D warnings` and `cargo fmt -p jx2-world -p jx2-screens -- --check`.
-- [ ] No unread field/state added (all `SkillResourceEntry` SFX fields consumed or documented `TODO(U-SFX-*)`).
+- [x] `MissleID == 0` skills emit `LauncherBurstSFX_1/2` / `LauncherEndSFX` / `TargetSFX` descriptors and render in `WorldGpuRenderer`.
+- [x] Multi-emitter `.3e` files evaluate keyframe tracks and animate multi-frame `.SPR` frames over `elapsed_ms`.
+- [x] Scoped tests pass: `cargo test -p jx2-world --lib --test missile_presentation_tests --test missile_simulation_tests` and `cargo test -p jx2-screens --lib --test skill_vfx_gpu_tests --test world_gpu_composite_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-world -p jx2-screens --lib --test missile_presentation_tests --test missile_simulation_tests --test skill_vfx_gpu_tests --test world_gpu_composite_tests -- -D warnings` and `cargo fmt -p jx2-world -p jx2-screens -- --check`.
+- [x] No unread field/state added (all `SkillResourceEntry` SFX fields consumed or documented `TODO(U-SFX-*)`).
 
 ## Log (one line per work session, maximum 5)
-- (pending execution)
+- 2026-12-10: Implemented `ActiveSkillEffect`, `SkillEffectRenderDescriptor`, `RenderFrame::skill_effects`, `MissileRenderDescriptor::{elapsed_ms, crit}`, and multi-emitter `.3e` + animated `.SPR` rendering in `WorldGpuRenderer`; `jx2-combat` 7+3 ok, `jx2-world` 11+4+6 ok, `jx2-screens` 39+6+8 ok, `jx2-app` check ok, clippy/fmt clean.

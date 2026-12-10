@@ -5,8 +5,8 @@ use slotmap::SlotMap;
 use jx2_nav::EntityOccupancyQuery;
 use jx2_protocol::player::AntiAddictionState;
 use jx2_render::coords::{
-    mps_to_map, MapCellCoord, RegionCoord, WorldMpsCoord, CELL_MPS_SIZE, REGION_CELL_HEIGHT,
-    REGION_CELL_WIDTH, SUBCELL_FIXED_SCALE,
+    map_to_mps, mps_to_map, MapCellCoord, RegionCoord, WorldMpsCoord, CELL_MPS_SIZE,
+    REGION_CELL_HEIGHT, REGION_CELL_WIDTH, SUBCELL_FIXED_SCALE,
 };
 use jx2_vfs::VirtualFileSystem;
 
@@ -59,6 +59,40 @@ pub struct CastReleaseEvent {
     pub skill_level: u8,
     pub target: jx2_protocol::WireAttackTarget,
     pub tick: u64,
+}
+
+/// Default bounded lifetime in 18 TPS ticks (3.0 s) for one-shot skill `.3e` effects.
+pub const DEFAULT_ONE_SHOT_SKILL_EFFECT_LIFETIME_TICKS: u64 = 54;
+
+/// Active skill `.3e`/`.spr` effect spawned from `skill_res.txt` slots
+/// (`LauncherBurstSFX_1/2`, `LauncherEndSFX`, `TargetSFX`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveSkillEffect {
+    pub raw_sfx_path: Vec<u8>,
+    pub anchor_dw_id: Option<u32>,
+    pub fallback_mps: (i32, i32),
+    pub pos_slot: u8,
+    pub start_tick: u64,
+    pub wait_ticks: u16,
+    pub looping: bool,
+    pub crit: bool,
+}
+
+#[inline]
+fn has_non_empty_sfx_path(raw: &[u8]) -> bool {
+    raw.iter().any(|b| !b.is_ascii_whitespace())
+}
+
+#[inline]
+fn missile_hits_entity(missile: &jx2_combat::ActiveMissile, e: &WorldEntity) -> bool {
+    if e.dw_id == missile.launcher_dw_id {
+        return false;
+    }
+    let pos = missile.spatial;
+    (e.spatial.cell_x, e.spatial.cell_y) == (pos.cell_x, pos.cell_y)
+        || (e.kind == NpcKind::Monster
+            && (e.spatial.cell_x - pos.cell_x).abs() <= 1
+            && (e.spatial.cell_y - pos.cell_y).abs() <= 1)
 }
 
 /// Read-only local player equipment eligibility context projected from `WorldState`.
@@ -114,16 +148,9 @@ impl jx2_combat::MissileOccupancyQuery for WorldMissileOccupancy<'_> {
         };
         // TODO(FEAT-13-10-U2): full candidate/relation predicate parity (0x005e8cf0 / 0x005e9275).
         reg.entities.iter().any(|&key| {
-            let Some(e) = self.entities.get(key) else {
-                return false;
-            };
-            if e.dw_id == missile.launcher_dw_id {
-                return false;
-            }
-            (e.spatial.cell_x, e.spatial.cell_y) == (pos.cell_x, pos.cell_y)
-                || (e.kind == NpcKind::Monster
-                    && (e.spatial.cell_x - pos.cell_x).abs() <= 1
-                    && (e.spatial.cell_y - pos.cell_y).abs() <= 1)
+            self.entities
+                .get(key)
+                .is_some_and(|e| missile_hits_entity(missile, e))
         })
     }
 }
@@ -186,6 +213,8 @@ pub struct WorldState {
     pub current_tick: u64,
     cast_release_events: Vec<CastReleaseEvent>,
     pending_missile_spawns: Vec<CastReleaseEvent>,
+    skill_effects: Vec<ActiveSkillEffect>,
+    presented_burst_casts: HashMap<EntityKey, (u16, u32)>,
     pub combat_formula: crate::attr_tables::GlobalCombatFormulaConfig,
     pub level_exp: crate::attr_tables::LevelExpTable,
     pub title_table: crate::attr_tables::PlayerTitleTable,
@@ -223,6 +252,8 @@ impl WorldState {
             current_tick: 0,
             cast_release_events: Vec::new(),
             pending_missile_spawns: Vec::new(),
+            skill_effects: Vec::new(),
+            presented_burst_casts: HashMap::new(),
             combat_formula: Default::default(),
             level_exp: Default::default(),
             title_table: Default::default(),
@@ -234,6 +265,91 @@ impl WorldState {
     /// Drains all pending [`CastReleaseEvent`]s emitted during simulation ticks.
     pub fn drain_cast_release_events(&mut self) -> Vec<CastReleaseEvent> {
         std::mem::take(&mut self.cast_release_events)
+    }
+
+    /// Active skill `.3e`/`.spr` effects currently tracked by `WorldState`.
+    #[must_use]
+    pub fn skill_effects(&self) -> &[ActiveSkillEffect] {
+        &self.skill_effects
+    }
+
+    /// Spawns `LauncherBurstSFX_1` and `LauncherBurstSFX_2` once per `(key, skill_id, cast_seq)`.
+    pub(crate) fn spawn_cast_burst_effects(
+        &mut self,
+        key: EntityKey,
+        skill_id: u16,
+        cast_seq: u32,
+    ) {
+        if self.presented_burst_casts.get(&key) == Some(&(skill_id, cast_seq)) {
+            return;
+        }
+        let Some(entity) = self.entities.get(key) else {
+            return;
+        };
+        let dw_id = entity.dw_id;
+        let mps = entity.mps_pos();
+        self.presented_burst_casts.insert(key, (skill_id, cast_seq));
+        let Some(entry) = self.skills.resource_entry(skill_id) else {
+            return;
+        };
+        for slot in &entry.launcher_burst_sfx {
+            if has_non_empty_sfx_path(&slot.raw_path) {
+                self.skill_effects.push(ActiveSkillEffect {
+                    raw_sfx_path: slot.raw_path.clone(),
+                    anchor_dw_id: Some(dw_id),
+                    fallback_mps: (mps.x, mps.y),
+                    pos_slot: slot.pos,
+                    start_tick: self.current_tick,
+                    wait_ticks: slot.waittime_ticks,
+                    looping: false,
+                    crit: false,
+                });
+            }
+        }
+    }
+
+    fn spawn_cast_end_effect(&mut self, caster_dw_id: u32, skill_id: u16, caster_mps: (i32, i32)) {
+        let Some(entry) = self.skills.resource_entry(skill_id) else {
+            return;
+        };
+        let slot = &entry.launcher_end_sfx;
+        if has_non_empty_sfx_path(&slot.raw_path) {
+            self.skill_effects.push(ActiveSkillEffect {
+                raw_sfx_path: slot.raw_path.clone(),
+                anchor_dw_id: Some(caster_dw_id),
+                fallback_mps: caster_mps,
+                pos_slot: slot.pos,
+                start_tick: self.current_tick,
+                wait_ticks: slot.waittime_ticks,
+                looping: false,
+                crit: false,
+            });
+        }
+    }
+
+    pub(crate) fn spawn_target_sfx(
+        &mut self,
+        skill_id: u16,
+        anchor_dw_id: Option<u32>,
+        fallback_mps: (i32, i32),
+        start_tick: u64,
+    ) {
+        let Some(entry) = self.skills.resource_entry(skill_id) else {
+            return;
+        };
+        let slot = &entry.target_sfx;
+        if has_non_empty_sfx_path(&slot.raw_path) {
+            self.skill_effects.push(ActiveSkillEffect {
+                raw_sfx_path: slot.raw_path.clone(),
+                anchor_dw_id,
+                fallback_mps,
+                pos_slot: slot.pos,
+                start_tick,
+                wait_ticks: slot.waittime_ticks,
+                looping: false,
+                crit: false,
+            });
+        }
     }
 
     /// Installs or clears the terrain obstacle grid used for `Walk`/`Run` movement avoidance.
@@ -632,6 +748,8 @@ impl WorldState {
         self.obstacle_grid = None;
         self.cast_release_events.clear();
         self.pending_missile_spawns.clear();
+        self.skill_effects.clear();
+        self.presented_burst_casts.clear();
         self.missiles.clear();
         self.ground_objects.clear();
         self.subworld.reset(subworld_id, weather);
@@ -1448,6 +1566,7 @@ impl WorldState {
     /// If the removed entity is currently designated as `local_player`, `self.local_player` is reset to `None`.
     pub fn remove_entity(&mut self, key: EntityKey) -> Option<WorldEntity> {
         self.verified_absent_counterparts.remove(&key);
+        self.presented_burst_casts.remove(&key);
         if Some(key) == self.local_player {
             self.local_player = None;
             self.reconcile_local_skills_owner(None);
@@ -1520,6 +1639,7 @@ impl WorldState {
     }
 
     fn reset_entity_to_stand(&mut self, key: EntityKey) {
+        self.presented_burst_casts.remove(&key);
         if let Some(entity) = self.entities.get_mut(key) {
             entity.doing = NpcDoing::Stand;
             entity.target_mps = None;
@@ -1554,6 +1674,7 @@ impl WorldState {
                 if let Some(entity) = self.entities.get_mut(key) {
                     entity.dir = dir;
                     if stopped {
+                        self.presented_burst_casts.remove(&key);
                         entity.doing = NpcDoing::Stand;
                         entity.target_mps = None;
                         entity.knockback_speed = 0;
@@ -1694,13 +1815,27 @@ impl WorldState {
             let step = move_one_step(&spatial, tx, ty, speed);
             self.finish_movement_step(key, step.next_spatial, step.dir, step.reached)
         } else {
-            let entity = self
+            let doing = self
                 .entities
-                .get_mut(key)
-                .ok_or(WorldError::InvalidEntityId)?;
-            match entity.doing {
+                .get(key)
+                .ok_or(WorldError::InvalidEntityId)?
+                .doing;
+            match doing {
                 NpcDoing::Attack => {
+                    let cast_burst = self
+                        .entities
+                        .get(key)
+                        .and_then(|e| e.active_cast.map(|c| (c.skill_id, c.cast_seq)));
+                    if let Some((skill_id, cast_seq)) = cast_burst {
+                        self.spawn_cast_burst_effects(key, skill_id, cast_seq);
+                    }
+                    let entity = self
+                        .entities
+                        .get_mut(key)
+                        .ok_or(WorldError::InvalidEntityId)?;
                     entity.cur_frame += 1;
+                    let mut released_end_sfx: Option<(u32, u16, (i32, i32))> = None;
+                    let mut cleared_cast = false;
                     if let Some(mut cast) = entity.active_cast {
                         // TODO(FEAT-13-07-LEAP): skill-driven leap durations (U-4).
                         if !cast.released && entity.cur_frame >= cast.release_frame {
@@ -1713,6 +1848,8 @@ impl WorldState {
                                 target: cast.target,
                                 tick: self.current_tick,
                             };
+                            let mps = entity.mps_pos();
+                            released_end_sfx = Some((entity.dw_id, cast.skill_id, (mps.x, mps.y)));
                             self.cast_release_events.push(release_ev);
                             self.pending_missile_spawns.push(release_ev);
                             if Some(key) == self.local_player {
@@ -1732,10 +1869,12 @@ impl WorldState {
                             entity.cur_frame = 0;
                             entity.total_frames = 0;
                             entity.last_attack_target = None;
+                            cleared_cast = true;
                         } else {
                             entity.active_cast = Some(cast);
                         }
                     } else {
+                        cleared_cast = true;
                         let total = entity.total_frames.max(1);
                         if entity.cur_frame >= total {
                             entity.doing = NpcDoing::Stand;
@@ -1744,9 +1883,20 @@ impl WorldState {
                             entity.last_attack_target = None;
                         }
                     }
+                    if cleared_cast {
+                        self.presented_burst_casts.remove(&key);
+                    }
+                    if let Some((caster_dw_id, skill_id, caster_mps)) = released_end_sfx {
+                        self.spawn_cast_end_effect(caster_dw_id, skill_id, caster_mps);
+                    }
                 }
                 NpcDoing::Cast => {
+                    let entity = self
+                        .entities
+                        .get_mut(key)
+                        .ok_or(WorldError::InvalidEntityId)?;
                     entity.cur_frame += 1;
+                    let mut cleared_cast = false;
                     if let Some(cast) = entity.active_cast {
                         if entity.cur_frame >= cast.total_frames {
                             entity.active_cast = None;
@@ -1754,8 +1904,10 @@ impl WorldState {
                             entity.cur_frame = 0;
                             entity.total_frames = 0;
                             entity.last_attack_target = None;
+                            cleared_cast = true;
                         }
                     } else {
+                        cleared_cast = true;
                         let total = entity.total_frames.max(1);
                         if entity.cur_frame >= total {
                             entity.doing = NpcDoing::Stand;
@@ -1764,55 +1916,66 @@ impl WorldState {
                             entity.last_attack_target = None;
                         }
                     }
-                }
-                NpcDoing::Hurt
-                | NpcDoing::GetUp
-                | NpcDoing::Hurt2
-                | NpcDoing::SpecialSkill
-                | NpcDoing::Special1
-                | NpcDoing::Special2
-                | NpcDoing::Special3
-                | NpcDoing::Special4
-                | NpcDoing::RunAttack
-                | NpcDoing::ManyAttack
-                | NpcDoing::JumpAttack
-                | NpcDoing::RunAttackMagic
-                | NpcDoing::Revive => {
-                    entity.cur_frame += 1;
-                    let total = entity.total_frames.max(1);
-                    if entity.cur_frame >= total {
-                        entity.doing = NpcDoing::Stand;
-                        entity.cur_frame = 0;
-                        entity.total_frames = 0;
-                        entity.last_attack_target = None;
+                    if cleared_cast {
+                        self.presented_burst_casts.remove(&key);
                     }
-                }
-                NpcDoing::Knockdown => {
-                    entity.cur_frame += 1;
-                    let total = entity.total_frames.max(1);
-                    if entity.cur_frame >= total {
-                        // Transitions Knockdown (10) into GetUp (11) with 27 frames (0x1b).
-                        entity.doing = NpcDoing::GetUp;
-                        entity.cur_frame = 0;
-                        entity.total_frames = 0x1b;
-                    }
-                }
-                NpcDoing::Death => {
-                    let total = entity.total_frames.max(1);
-                    entity.cur_frame = (entity.cur_frame + 1).min(total);
-                }
-                NpcDoing::Corpse => {
-                    entity.cur_frame = (entity.cur_frame + 1).min(entity.total_frames);
-                }
-                NpcDoing::Stand
-                | NpcDoing::Stall
-                | NpcDoing::Pet
-                | NpcDoing::None
-                | NpcDoing::None2 => {
-                    entity.cur_frame = entity.cur_frame.wrapping_add(1);
                 }
                 _ => {
-                    entity.cur_frame = entity.cur_frame.wrapping_add(1);
+                    let entity = self
+                        .entities
+                        .get_mut(key)
+                        .ok_or(WorldError::InvalidEntityId)?;
+                    match entity.doing {
+                        NpcDoing::Hurt
+                        | NpcDoing::GetUp
+                        | NpcDoing::Hurt2
+                        | NpcDoing::SpecialSkill
+                        | NpcDoing::Special1
+                        | NpcDoing::Special2
+                        | NpcDoing::Special3
+                        | NpcDoing::Special4
+                        | NpcDoing::RunAttack
+                        | NpcDoing::ManyAttack
+                        | NpcDoing::JumpAttack
+                        | NpcDoing::RunAttackMagic
+                        | NpcDoing::Revive => {
+                            entity.cur_frame += 1;
+                            let total = entity.total_frames.max(1);
+                            if entity.cur_frame >= total {
+                                entity.doing = NpcDoing::Stand;
+                                entity.cur_frame = 0;
+                                entity.total_frames = 0;
+                                entity.last_attack_target = None;
+                            }
+                        }
+                        NpcDoing::Knockdown => {
+                            entity.cur_frame += 1;
+                            let total = entity.total_frames.max(1);
+                            if entity.cur_frame >= total {
+                                // Transitions Knockdown (10) into GetUp (11) with 27 frames (0x1b).
+                                entity.doing = NpcDoing::GetUp;
+                                entity.cur_frame = 0;
+                                entity.total_frames = 0x1b;
+                            }
+                        }
+                        NpcDoing::Death => {
+                            let total = entity.total_frames.max(1);
+                            entity.cur_frame = (entity.cur_frame + 1).min(total);
+                        }
+                        NpcDoing::Corpse => {
+                            entity.cur_frame = (entity.cur_frame + 1).min(entity.total_frames);
+                        }
+                        NpcDoing::Stand
+                        | NpcDoing::Stall
+                        | NpcDoing::Pet
+                        | NpcDoing::None
+                        | NpcDoing::None2 => {
+                            entity.cur_frame = entity.cur_frame.wrapping_add(1);
+                        }
+                        _ => {
+                            entity.cur_frame = entity.cur_frame.wrapping_add(1);
+                        }
+                    }
                 }
             }
             Ok(())
@@ -1863,6 +2026,17 @@ impl WorldState {
         }
 
         self.spawn_pending_missiles();
+        let pre_hit_missiles: Vec<jx2_combat::MissileKey> = self
+            .missiles
+            .iter()
+            .filter(|(_, m)| {
+                matches!(
+                    m.phase,
+                    jx2_combat::MissilePhase::Wait | jx2_combat::MissilePhase::Fly
+                )
+            })
+            .map(|(k, _)| k)
+            .collect();
         let occ = WorldMissileOccupancy {
             subworld: &self.subworld,
             entities: &self.entities,
@@ -1879,6 +2053,37 @@ impl WorldState {
                 Some((mps.x, mps.y))
             },
         );
+        let mut hit_target_sfx = Vec::new();
+        for m_key in pre_hit_missiles {
+            if let Some(m) = self.missiles.get(m_key) {
+                if m.phase == jx2_combat::MissilePhase::Collision {
+                    let mps = map_to_mps(&m.spatial);
+                    let anchor_dw_id = self.find_hit_entity_dw_id_for_missile(m);
+                    hit_target_sfx.push((m.skill_id, anchor_dw_id, (mps.x, mps.y)));
+                }
+            }
+        }
+        for (skill_id, anchor_dw_id, fallback_mps) in hit_target_sfx {
+            self.spawn_target_sfx(skill_id, anchor_dw_id, fallback_mps, self.current_tick);
+        }
+        self.skill_effects.retain(|fx| {
+            if fx.looping {
+                return true;
+            }
+            let active_start = fx.start_tick.saturating_add(u64::from(fx.wait_ticks));
+            loop_rate.saturating_sub(active_start) < DEFAULT_ONE_SHOT_SKILL_EFFECT_LIFETIME_TICKS
+        });
+    }
+
+    fn find_hit_entity_dw_id_for_missile(
+        &self,
+        missile: &jx2_combat::ActiveMissile,
+    ) -> Option<u32> {
+        let reg = self.subworld.get_region(missile.spatial.region)?;
+        reg.entities.iter().find_map(|&key| {
+            let e = self.entities.get(key)?;
+            missile_hits_entity(missile, e).then_some(e.dw_id)
+        })
     }
 
     fn spawn_pending_missiles(&mut self) {
@@ -1888,6 +2093,29 @@ impl WorldState {
                 continue;
             };
             if row.missile_id == 0 {
+                let caster_mps = self
+                    .by_dw_id
+                    .get(&ev.caster_dw_id)
+                    .and_then(|&k| self.entities.get(k))
+                    .map(WorldEntity::mps_pos);
+                let (anchor_dw_id, fallback_mps) = match ev.target {
+                    jx2_protocol::WireAttackTarget::EntityId(target_id) => {
+                        let mps = self
+                            .by_dw_id
+                            .get(&target_id)
+                            .and_then(|&k| self.entities.get(k))
+                            .map(WorldEntity::mps_pos)
+                            .or(caster_mps)
+                            .map_or((0, 0), |m| (m.x, m.y));
+                        (Some(target_id), mps)
+                    }
+                    jx2_protocol::WireAttackTarget::GroundMps { x, y } => (None, (x, y)),
+                    jx2_protocol::WireAttackTarget::CursorToken(_) => (
+                        Some(ev.caster_dw_id),
+                        caster_mps.map_or((0, 0), |m| (m.x, m.y)),
+                    ),
+                };
+                self.spawn_target_sfx(ev.skill_id, anchor_dw_id, fallback_mps, self.current_tick);
                 continue;
             }
             let Some(def) = self.missile_table.get_def(row.missile_id) else {
