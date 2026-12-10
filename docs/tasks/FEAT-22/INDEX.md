@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 107 | 98 | 0 | 9 |
+| 107 | 99 | 0 | 8 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -106,7 +106,7 @@
 | [TASK-22-46B](Task-22-46B.md) | `MEDIUM` | Parse `skill_res.txt` tooltip metadata and implement `format_skill_tooltip` (`0x004638d0` / `0x004642f0`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-44A](Task-22-44A.md) |
 | [TASK-22-46C](Task-22-46C.md) | `MEDIUM` | Wire skill hover tooltips into F5, `KUiSkillBar`, `KUiSkillTree`, and QuickBar | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-46A](Task-22-46A.md), [TASK-22-46B](Task-22-46B.md) |
 | [TASK-22-47](Task-22-47.md) | `HIGH` | Implement F5 level-picker popup (`0xbf2403f6`) and level/page-aware QuickBar drag, hotkey bind, and cast | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-46C](Task-22-46C.md) |
-| [TASK-22-48](Task-22-48.md) | `MEDIUM` | Enable all 4 F5 tabs (`Võ công`, `Sống`, `Mật tịch`, `Phó Mật tịch`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-47](Task-22-47.md) |
+| [TASK-22-48](Task-22-48.md) | `MEDIUM` | Enable all 4 F5 tabs (`Võ công`, `Sống`, `Mật tịch`, `Phó Mật tịch`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-47](Task-22-47.md) |
 | [TASK-22-48B](Task-22-48B.md) | `MEDIUM` | Add F5 Life Skill (`S2C 0x4f`/`0x69`/`0x6a`/`0x32`, `C2S 0x51`) & Book practice (`S2C 0x32/0x11`, `C2S 0x26/0x14`) sync | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-48](Task-22-48.md) |
 | [TASK-22-49A](Task-22-49A.md) | `HIGH` | Fix F3 `BtnInfoPad_4` overlap, sync `WndTitle` + tab gating, and bind Tab 1 (`Tin tức`, `0xc75537f6`) live player fields | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-48B](Task-22-48B.md) |
 | [TASK-22-49B](Task-22-49B.md) | `MEDIUM` | Sanitize F3 Tabs 2..4 (`Thú nuôi`, `Sư đồ`, `Kết hôn`) and upgrade `f3_secondary_tabs_tests` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-49A](Task-22-49A.md) |

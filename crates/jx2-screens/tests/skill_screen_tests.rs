@@ -13,14 +13,16 @@ use jx2_protocol::{
     ItemGridCoord, ProtocolDispatcher, S2cItemSync, S2cOpenUiSync, S2cPlayerShowChat, ServerPacket,
 };
 use jx2_screens::host::{
-    bind_legacy_quickbar_widgets, compose_legacy_f5_layout, prepare_legacy_quickbar_layout,
-    prepare_legacy_select_skill_level_layout, world_item_layouts, ScreenHost, LEGACY_F5_FRAME_HASH,
+    bind_legacy_quickbar_widgets, compose_legacy_f5_layout, compose_legacy_f5_layout_with_tabs,
+    prepare_legacy_quickbar_layout, prepare_legacy_select_skill_level_layout, world_item_layouts,
+    ScreenHost, LEGACY_F5_BOOK_HASH, LEGACY_F5_FRAME_HASH, LEGACY_F5_LIVE_SKILL_HASH,
     LEGACY_QUICKBAR_HASH, LEGACY_SELECT_SKILL_LEVEL_HASH,
 };
 use jx2_screens::npc_dialog_panel::{NPC_MSG_SEL_HASH, NPC_TALK_INFO_HASH};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawItem, LayoutLoader, PointI, RectI, SpriteKey, F4_INVENTORY_HASH,
+    parse_layout, DawnUiShell, DrawItem, LayoutLoader, PointI, RectI, SpriteKey, WidgetFlags,
+    F4_INVENTORY_HASH,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
@@ -2133,11 +2135,23 @@ fn legacy_f5_level_picker_quickbar_page_bind_special_num_and_cast() {
         .unwrap()
         .clone();
 
+    let live_doc = LayoutLoader::from_archive_hashes(&[LEGACY_F5_LIVE_SKILL_HASH], &archives)
+        .unwrap()
+        .by_hash(LEGACY_F5_LIVE_SKILL_HASH)
+        .unwrap()
+        .clone();
+    let book_doc = LayoutLoader::from_archive_hashes(&[LEGACY_F5_BOOK_HASH], &archives)
+        .unwrap()
+        .by_hash(LEGACY_F5_BOOK_HASH)
+        .unwrap()
+        .clone();
+
     let mut docs = world_item_layouts();
-    docs.push(compose_legacy_f5_layout(
+    docs.push(compose_legacy_f5_layout_with_tabs(
         &frame_doc,
         &pad_doc,
         Some(&jump_doc),
+        [Some(&live_doc), Some(&book_doc), Some(&book_doc)],
     ));
     docs.push(prepare_legacy_select_skill_level_layout(&picker_doc));
     docs.push(prepare_legacy_quickbar_layout(&qb_doc));
@@ -2689,11 +2703,23 @@ fn setup_legacy_f5_and_quickbar_host(
         .unwrap()
         .clone();
 
+    let live_doc = LayoutLoader::from_archive_hashes(&[LEGACY_F5_LIVE_SKILL_HASH], &archives)
+        .unwrap()
+        .by_hash(LEGACY_F5_LIVE_SKILL_HASH)
+        .unwrap()
+        .clone();
+    let book_doc = LayoutLoader::from_archive_hashes(&[LEGACY_F5_BOOK_HASH], &archives)
+        .unwrap()
+        .by_hash(LEGACY_F5_BOOK_HASH)
+        .unwrap()
+        .clone();
+
     let mut docs = world_item_layouts();
-    docs.push(compose_legacy_f5_layout(
+    docs.push(compose_legacy_f5_layout_with_tabs(
         &frame_doc,
         &pad_doc,
         Some(&jump_doc),
+        [Some(&live_doc), Some(&book_doc), Some(&book_doc)],
     ));
     if include_picker_layout {
         let picker_doc =
@@ -3166,5 +3192,588 @@ fn absent_level_picker_layout_falls_back_to_direct_drag_and_small_root_resizes_f
     assert!(
         root_abs.width >= 229 && root_abs.height >= 217,
         "max_level > 10 must expand small 228x128 root to at least 229x217, got {root_abs:?}"
+    );
+}
+
+fn legacy_f5_archives() -> Vec<PakArchive> {
+    let data_dir = Path::new(REAL_CLIENT_DIR).join("data");
+    vec![
+        PakArchive::open(data_dir.join("shiina.pak")).unwrap(),
+        PakArchive::open(data_dir.join("update_c.pak")).unwrap(),
+        PakArchive::open(data_dir.join("ui.pak")).unwrap(),
+    ]
+}
+
+#[test]
+fn legacy_f5_four_tabs_switch_cleanly_and_survive_route_sync() {
+    let (_vfs, mut host) = setup_legacy_f5_and_quickbar_host(true, true);
+    host.attach_legacy_f5_assets(&legacy_f5_archives());
+    let metrics = FixedMetrics { per_char: 7 };
+
+    assert_eq!(
+        host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics)
+            .opened,
+        Some(LEGACY_F5_FRAME_HASH)
+    );
+
+    let (btn_centers, wnd_sub_title_id, wnd_label_id) = {
+        let f5 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .expect("F5 open");
+        let empty_tab_widgets = [
+            "TabPage_1_txtName1",
+            "TabPage_1_txtName2",
+            "TabPage_1_txtName3",
+            "TabPage_1_txtName4",
+            "TabPage_1_txtExp1",
+            "TabPage_1_txtExp2",
+            "TabPage_1_txtExp3",
+            "TabPage_1_txtExp4",
+            "TabPage_1_txtLevel1",
+            "TabPage_1_txtLevel2",
+            "TabPage_1_txtLevel3",
+            "TabPage_1_txtLevel4",
+            "TabPage_2_TxtDescrib_0",
+            "TabPage_2_TxtDescrib_1",
+            "TabPage_2_TxtDescrib_2",
+            "TabPage_2_TxtSecretName",
+            "TabPage_3_TxtDescrib_0",
+            "TabPage_3_TxtDescrib_1",
+            "TabPage_3_TxtDescrib_2",
+            "TabPage_3_TxtSecretName",
+        ];
+        for name in empty_tab_widgets {
+            let wid = f5
+                .tree
+                .find(name)
+                .unwrap_or_else(|| panic!("{name} missing"));
+            let raw = f5
+                .tree
+                .widget(wid)
+                .unwrap()
+                .props
+                .get_bytes("$Text")
+                .unwrap_or(&[]);
+            assert!(
+                raw.is_empty(),
+                "dummy string on {name} must be cleared, got {:?}",
+                String::from_utf8_lossy(raw)
+            );
+        }
+        for header in [
+            "TabPage_1_txtLabel1",
+            "TabPage_1_txtLabel2",
+            "TabPage_1_txtLabel3",
+        ] {
+            let wid = f5
+                .tree
+                .find(header)
+                .unwrap_or_else(|| panic!("{header} missing"));
+            let raw = f5
+                .tree
+                .widget(wid)
+                .unwrap()
+                .props
+                .get_bytes("$Text")
+                .unwrap_or(&[]);
+            assert!(!raw.is_empty(), "static header {header} must be preserved");
+        }
+        let centers: Vec<(i32, i32)> = (0..=3)
+            .map(|i| {
+                let id = f5
+                    .tree
+                    .find(&format!("BtnInfoPad_{i}"))
+                    .unwrap_or_else(|| panic!("BtnInfoPad_{i} missing"));
+                let w = f5.tree.widget(id).unwrap();
+                assert!(
+                    !w.flags.contains(WidgetFlags::DISABLED),
+                    "BtnInfoPad_{i} must be enabled"
+                );
+                assert_eq!(
+                    w.flags.contains(WidgetFlags::CHECKED),
+                    i == 0,
+                    "BtnInfoPad_{i} initial checked mismatch"
+                );
+                let c = w.absolute.center();
+                (c.x, c.y)
+            })
+            .collect();
+        (
+            centers,
+            f5.tree.find("WndSubTitle").expect("WndSubTitle missing"),
+            f5.tree.find("WndLabel").expect("WndLabel missing"),
+        )
+    };
+
+    let expected_titles = ["Võ công", "Kỹ năng sống", "Mật tịch", "Phó Mật tịch"];
+    for tab in [1usize, 2, 3, 0] {
+        let (cx, cy) = btn_centers[tab];
+        let _ = host.handle_input(
+            &mouse_down((cx as f32, cy as f32)),
+            20 + tab as u32 * 4,
+            &metrics,
+        );
+        let _ = host.handle_input(
+            &mouse_up((cx as f32, cy as f32)),
+            22 + tab as u32 * 4,
+            &metrics,
+        );
+
+        let f5 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .expect("F5 open");
+        for i in 0..=3 {
+            let id = f5.tree.find(&format!("BtnInfoPad_{i}")).unwrap();
+            let w = f5.tree.widget(id).unwrap();
+            assert_eq!(
+                w.flags.contains(WidgetFlags::CHECKED),
+                i == tab,
+                "BtnInfoPad_{i} checked mismatch on tab {tab}"
+            );
+        }
+        for name in ["Main", "WndSubTitle", "WndLabel"] {
+            let w = f5.tree.widget(f5.tree.find(name).unwrap()).unwrap();
+            assert_eq!(
+                w.flags.contains(WidgetFlags::HIDDEN),
+                tab != 0,
+                "Tab 0 {name} hidden state mismatch on tab {tab}"
+            );
+        }
+        for page in 1..=3 {
+            let pid = f5
+                .tree
+                .find(&format!("TabPage_{page}"))
+                .unwrap_or_else(|| panic!("TabPage_{page} missing"));
+            let pw = f5.tree.widget(pid).unwrap();
+            assert_eq!(
+                pw.flags.contains(WidgetFlags::HIDDEN),
+                page != tab,
+                "TabPage_{page} hidden state mismatch on tab {tab}"
+            );
+        }
+        if let Some(tid) = f5.tree.find("WndTitle") {
+            let title_bytes = f5
+                .tree
+                .widget(tid)
+                .unwrap()
+                .props
+                .get_bytes("$Text")
+                .unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(title_bytes),
+                expected_titles[tab],
+                "WndTitle mismatch on tab {tab}"
+            );
+        }
+
+        let draw = host.draw_list(23 + tab as u32 * 4, &metrics);
+        let skillbox0_id = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .unwrap()
+            .tree
+            .find("SkillBox_0")
+            .unwrap();
+        let drew_skillbox0 = draw.items.iter().any(|item| match item {
+            DrawItem::Quad(q) => q.widget == skillbox0_id,
+            DrawItem::Text(t) => t.widget == skillbox0_id,
+            _ => false,
+        });
+        assert_eq!(
+            drew_skillbox0,
+            tab == 0,
+            "Tab 0 SkillBox_0 draw bleed on tab {tab}"
+        );
+        if tab != 0 {
+            assert!(
+                !draw
+                    .texts()
+                    .any(|t| { t.widget == wnd_sub_title_id || t.widget == wnd_label_id }),
+                "Tab 0 WndSubTitle/WndLabel must not draw on tab {tab}"
+            );
+        }
+    }
+
+    // Switch to Tab 2, trigger a real route swap to 12, and confirm Tab 2 survives while Tab 0 swaps pads.
+    let (cx2, cy2) = btn_centers[2];
+    let _ = host.handle_input(&mouse_down((cx2 as f32, cy2 as f32)), 40, &metrics);
+    let _ = host.handle_input(&mouse_up((cx2 as f32, cy2 as f32)), 42, &metrics);
+    feed_local_player_route(&mut host, 12);
+    host.tick(43);
+    let _ = host.draw_list(43, &metrics);
+
+    {
+        let f5 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .expect("F5 open after route sync");
+        let p2 = f5.tree.widget(f5.tree.find("TabPage_2").unwrap()).unwrap();
+        assert!(
+            !p2.flags.contains(WidgetFlags::HIDDEN),
+            "TabPage_2 must remain visible after route sync"
+        );
+        for name in ["Main", "WndSubTitle", "WndLabel"] {
+            assert!(
+                f5.tree
+                    .widget(f5.tree.find(name).unwrap())
+                    .unwrap()
+                    .flags
+                    .contains(WidgetFlags::HIDDEN),
+                "Tab 0 {name} must stay hidden on Tab 2 after route sync"
+            );
+        }
+        let b2 = f5
+            .tree
+            .widget(f5.tree.find("BtnInfoPad_2").unwrap())
+            .unwrap();
+        assert!(b2.flags.contains(WidgetFlags::CHECKED));
+        let sb0_route12 = f5.tree.widget(f5.tree.find("SkillBox_0").unwrap()).unwrap();
+        assert_ne!(
+            sb0_route12.props.get_i32("SkillId"),
+            Some(103),
+            "route 12 sync must replace route 11 SkillBox_0"
+        );
+    }
+
+    feed_local_player_route(&mut host, 11);
+    host.tick(44);
+    let (cx0, cy0) = btn_centers[0];
+    let _ = host.handle_input(&mouse_down((cx0 as f32, cy0 as f32)), 45, &metrics);
+    let _ = host.handle_input(&mouse_up((cx0 as f32, cy0 as f32)), 46, &metrics);
+    let f5 = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+        .expect("F5 open");
+    let sb0 = f5.tree.widget(f5.tree.find("SkillBox_0").unwrap()).unwrap();
+    assert_eq!(sb0.props.get_i32("SkillId"), Some(103));
+}
+
+#[test]
+fn legacy_f5_book_tabs_render_empty_and_equipped_book() {
+    let (_vfs, mut host) = setup_legacy_f5_and_quickbar_host(true, true);
+    let metrics = FixedMetrics { per_char: 7 };
+
+    assert_eq!(
+        host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics)
+            .opened,
+        Some(LEGACY_F5_FRAME_HASH)
+    );
+
+    let tab_cases = [
+        (2usize, 11u8, 0x6bu8, 120u32, 5u8, "Cấp 5", "120"),
+        (3usize, 9u8, 0x70u8, 85u32, 3u8, "Cấp 3", "85"),
+    ];
+    for (idx, (tab, equip_slot, detail, practice, level, expected_lvl, expected_prac)) in
+        tab_cases.into_iter().enumerate()
+    {
+        let base_t = 12 + idx as u32 * 20;
+        let btn_center = {
+            let f5 = host
+                .shell()
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+                .unwrap();
+            f5.tree
+                .widget(f5.tree.find(&format!("BtnInfoPad_{tab}")).unwrap())
+                .unwrap()
+                .absolute
+                .center()
+        };
+        let _ = host.handle_input(
+            &mouse_down((btn_center.x as f32, btn_center.y as f32)),
+            base_t,
+            &metrics,
+        );
+        let _ = host.handle_input(
+            &mouse_up((btn_center.x as f32, btn_center.y as f32)),
+            base_t + 2,
+            &metrics,
+        );
+
+        let (page_rect, txt_secret_id, obj_secret_id, txt_progress_id, txt_practice_id) = {
+            let f5 = host
+                .shell()
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+                .unwrap();
+            (
+                f5.tree
+                    .widget(f5.tree.find(&format!("TabPage_{tab}")).unwrap())
+                    .unwrap()
+                    .absolute,
+                f5.tree
+                    .find(&format!("TabPage_{tab}_TxtSecretName"))
+                    .expect("TxtSecretName missing"),
+                f5.tree
+                    .find(&format!("TabPage_{tab}_ObjSecret"))
+                    .expect("ObjSecret missing"),
+                f5.tree
+                    .find(&format!("TabPage_{tab}_TxtProgress"))
+                    .expect("TxtProgress missing"),
+                f5.tree
+                    .find(&format!("TabPage_{tab}_TxtPractice"))
+                    .expect("TxtPractice missing"),
+            )
+        };
+
+        let empty_draw = host.draw_list(base_t + 3, &metrics);
+        let empty_title = empty_draw
+            .texts()
+            .find(|t| t.widget == txt_secret_id && t.text.as_ref() == "Chưa trang bị mật tịch")
+            .unwrap_or_else(|| panic!("empty Tab {tab} must render 'Chưa trang bị mật tịch'"));
+        assert_eq!(empty_title.h_align, 1);
+        assert!(
+            empty_title.rect.width > 100 && empty_title.scissor.width > 100,
+            "empty Tab {tab} title must be widened beyond 100px, got rect={:?} scissor={:?}",
+            empty_title.rect,
+            empty_title.scissor
+        );
+        assert_eq!(
+            empty_title.scissor.intersect(&page_rect),
+            empty_title.scissor,
+            "Tab {tab} title scissor must stay inside TabPage_{tab}"
+        );
+
+        let book_pkt = S2cItemSync::new(
+            9001 + idx as u32,
+            0,
+            detail,
+            1,
+            practice,
+            level,
+            ItemGridCoord::new(ROOM_EQUIP, 0, equip_slot),
+        );
+        feed_s2c(&mut host, &ServerPacket::ItemSync(Box::new(book_pkt)));
+
+        let equipped_draw = host.draw_list(base_t + 8, &metrics);
+        assert!(
+            equipped_draw.items.iter().any(|item| match item {
+                DrawItem::Quad(q) => q.widget == obj_secret_id,
+                _ => false,
+            }),
+            "equipped book must render icon/box on TabPage_{tab}_ObjSecret"
+        );
+        let eq_title = equipped_draw
+            .texts()
+            .find(|t| t.widget == txt_secret_id && !t.text.is_empty())
+            .unwrap_or_else(|| panic!("equipped Tab {tab} must render book name"));
+        assert_eq!(eq_title.h_align, 1);
+        assert!(eq_title.scissor.width > 100);
+
+        let prog_cmd = equipped_draw
+            .texts()
+            .find(|t| t.widget == txt_progress_id && t.text.contains(expected_lvl))
+            .unwrap_or_else(|| {
+                panic!("equipped Tab {tab} must render '{expected_lvl}' on TxtProgress")
+            });
+        assert!(!prog_cmd.rect.is_empty() && !prog_cmd.scissor.is_empty());
+        assert_eq!(prog_cmd.scissor.intersect(&page_rect), prog_cmd.scissor);
+
+        let prac_cmd = equipped_draw
+            .texts()
+            .find(|t| t.widget == txt_practice_id && t.text.contains(expected_prac))
+            .unwrap_or_else(|| {
+                panic!("equipped Tab {tab} must render '{expected_prac}' on TxtPractice")
+            });
+        assert!(!prac_cmd.rect.is_empty() && !prac_cmd.scissor.is_empty());
+        assert_eq!(prac_cmd.scissor.intersect(&page_rect), prac_cmd.scissor);
+    }
+}
+
+#[test]
+fn legacy_f5_secondary_tabs_gate_tab0_interactions_and_learn_mode_survives_route_sync() {
+    let (_vfs, mut host) = setup_legacy_f5_and_quickbar_host(true, true);
+    host.attach_legacy_f5_assets(&legacy_f5_archives());
+    let metrics = FixedMetrics { per_char: 7 };
+
+    assert_eq!(
+        host.handle_input(&key_down(KeyCode::F5, false), 10, &metrics)
+            .opened,
+        Some(LEGACY_F5_FRAME_HASH)
+    );
+
+    let (btn1_c, btn2_c, box2_rect, box3_rect, box_jump_rect, skill105_name) = {
+        let f5 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .expect("F5 open");
+        let rect_of = |name: &str| {
+            f5.tree
+                .widget(f5.tree.find(name).unwrap())
+                .unwrap()
+                .absolute
+        };
+        let name_105 = host
+            .world_session()
+            .unwrap()
+            .sim
+            .world
+            .skills
+            .display_name(105)
+            .unwrap_or("105")
+            .to_string();
+        (
+            rect_of("BtnInfoPad_1").center(),
+            rect_of("BtnInfoPad_2").center(),
+            rect_of("SkillBox_2"),
+            rect_of("SkillBox_3"),
+            rect_of("SkillBox_Jump"),
+            name_105,
+        )
+    };
+
+    // Switch to Tab 1; hover/click/drag/info over Tab 0 SkillBox_* coordinates must be completely gated.
+    let _ = host.handle_input(
+        &mouse_down((btn1_c.x as f32, btn1_c.y as f32)),
+        12,
+        &metrics,
+    );
+    let _ = host.handle_input(&mouse_up((btn1_c.x as f32, btn1_c.y as f32)), 14, &metrics);
+
+    let box2_pt = (box2_rect.center().x as f32, box2_rect.center().y as f32);
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: box2_pt,
+            physical: (f64::from(box2_pt.0), f64::from(box2_pt.1)),
+        },
+        16,
+        &metrics,
+    );
+    let hover_draw = host.draw_list(17, &metrics);
+    assert!(
+        !hover_draw
+            .texts()
+            .any(|t| t.text.contains(&skill105_name) || t.text.contains("Luyện đến")),
+        "Tab 1 must not show Tab 0 SkillBox_2 hover tooltip"
+    );
+
+    let _ = host.handle_input(&mouse_down(box2_pt), 18, &metrics);
+    let _ = host.handle_input(&mouse_up(box2_pt), 20, &metrics);
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_SELECT_SKILL_LEVEL_HASH),
+        "clicking Tab 0 SkillBox_2 coords on Tab 1 must not open level picker"
+    );
+
+    let jump_pt = (
+        box_jump_rect.center().x as f32,
+        box_jump_rect.center().y as f32,
+    );
+    let _ = host.handle_input(&mouse_down(jump_pt), 22, &metrics);
+    let _ = host.handle_input(&mouse_up(jump_pt), 24, &metrics);
+    let jump_drag_draw = host.draw_list(25, &metrics);
+    let expected_drag = RectI::new(jump_pt.0 as i32 - 18, jump_pt.1 as i32 - 18, 36, 36);
+    assert!(
+        !jump_drag_draw
+            .quads()
+            .any(|q| q.dst == expected_drag && q.tint[3] == 220),
+        "clicking Tab 0 SkillBox_Jump coords on Tab 1 must not start pending skill drag"
+    );
+
+    let box3_pt = (box3_rect.center().x as f32, box3_rect.center().y as f32);
+    let _ = host.handle_input(&mouse_down(box3_pt), 26, &metrics);
+    let _ = host.handle_input(&mouse_up(box3_pt), 28, &metrics);
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == F5_INFO_HASH),
+        "clicking Tab 0 unlearned SkillBox_3 coords on Tab 1 must not open F5 info"
+    );
+
+    // Switch to Tab 2, then feed S2C 0x32/0x07 param=2 (master NPC learn mode).
+    // F5 must reset back to Tab 0 with Main/WndSubTitle/WndLabel visible and TabPage_2 hidden.
+    let _ = host.handle_input(
+        &mouse_down((btn2_c.x as f32, btn2_c.y as f32)),
+        30,
+        &metrics,
+    );
+    let _ = host.handle_input(&mouse_up((btn2_c.x as f32, btn2_c.y as f32)), 32, &metrics);
+    feed_s2c(
+        &mut host,
+        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_SKILL, 2)),
+    );
+    host.tick(34);
+    {
+        let f5 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .expect("F5 open");
+        assert!(
+            f5.tree
+                .widget(f5.tree.find("BtnInfoPad_0").unwrap())
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::CHECKED),
+            "S2C 0x32/0x07 must reset active tab to Tab 0"
+        );
+        assert!(
+            f5.tree
+                .widget(f5.tree.find("TabPage_2").unwrap())
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "S2C 0x32/0x07 must hide TabPage_2"
+        );
+        for name in ["Main", "WndSubTitle", "WndLabel"] {
+            assert!(
+                !f5.tree
+                    .widget(f5.tree.find(name).unwrap())
+                    .unwrap()
+                    .flags
+                    .contains(WidgetFlags::HIDDEN),
+                "S2C 0x32/0x07 must show Tab 0 {name}"
+            );
+        }
+    }
+
+    // Trigger route change 11 -> 12 -> 11 while learn_mode == true on Tab 0:
+    // sync_legacy_f5_route_layout must reload Tab 0 without wiping learn_mode.
+    feed_local_player_route(&mut host, 12);
+    host.tick(40);
+    feed_local_player_route(&mut host, 11);
+    host.tick(42);
+    let _ = host.draw_list(43, &metrics);
+
+    let _ = drain_packets(&mut host);
+    let learn_btn2 = RectI::new(box2_rect.x + 16, box2_rect.y + 16, 24, 24);
+    let _ = host.handle_input(
+        &mouse_down((learn_btn2.center().x as f32, learn_btn2.center().y as f32)),
+        44,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &mouse_up((learn_btn2.center().x as f32, learn_btn2.center().y as f32)),
+        46,
+        &metrics,
+    );
+    assert_eq!(
+        drain_packets(&mut host),
+        vec![ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+            C2sNotify::learn_skill(105)
+        ))],
+        "learn_mode must survive Tab 0 route sync and keep '+' learn buttons clickable"
     );
 }

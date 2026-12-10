@@ -22,6 +22,8 @@ pub(crate) const F5_SKILLS_HASH: u32 = 0x4A58_3505;
 pub(crate) const F5_INFO_HASH: u32 = 0x4A58_3524;
 
 pub const LEGACY_F5_FRAME_HASH: u32 = 0xc6f2_4499;
+pub const LEGACY_F5_LIVE_SKILL_HASH: u32 = 0x2af9_7e06;
+pub const LEGACY_F5_BOOK_HASH: u32 = 0xe615_0d9f;
 pub(crate) const LEGACY_F5_NO_ROUTE_HASH: u32 = 0xdb79_3830;
 pub const LEGACY_QUICKBAR_HASH: u32 = 0xf6ac_8088;
 pub const LEGACY_SKILL_BAR_HASH: u32 = 0xbf32_c1af;
@@ -37,6 +39,8 @@ const SKILL_BAR_CHILD_SECTIONS: [&str; 5] = [
 ];
 
 pub(crate) const SCRIPT_F5_CLOSE: &str = "SkillF5Close()";
+pub const SCRIPT_F5_TABS: [&str; 4] = ["SkillF5Tab0", "SkillF5Tab1", "SkillF5Tab2", "SkillF5Tab3"];
+const F5_TAB_TITLES: [&str; 4] = ["Võ công", "Kỹ năng sống", "Mật tịch", "Phó Mật tịch"];
 pub(crate) const SCRIPT_LEVEL_PICKER_CLOSE: &str = "SkillLevelPickerClose()";
 pub(crate) const SCRIPT_QB_PREV_PAGE: &str = "QuickBarPrevPage()";
 pub(crate) const SCRIPT_QB_NEXT_PAGE: &str = "QuickBarNextPage()";
@@ -112,6 +116,17 @@ pub fn compose_legacy_f5_layout(
     pad: &LayoutDoc,
     jump: Option<&LayoutDoc>,
 ) -> LayoutDoc {
+    compose_legacy_f5_layout_with_tabs(frame, pad, jump, [None, None, None])
+}
+
+/// Composes the legacy F5 frame (`0xc6f24499`) with Tab 0's route pad, jump skill (`0xedd10ced`),
+/// and optional secondary tab layouts (`TabPage_1..TabPage_3`).
+pub fn compose_legacy_f5_layout_with_tabs(
+    frame: &LayoutDoc,
+    pad: &LayoutDoc,
+    jump: Option<&LayoutDoc>,
+    tab_docs: [Option<&LayoutDoc>; 3],
+) -> LayoutDoc {
     let mut doc = frame.clone();
     doc.hash = LEGACY_F5_FRAME_HASH;
     let Some(frame_head) = find_section_ci(&doc, "MainHead").or(doc.root) else {
@@ -182,6 +197,70 @@ pub fn compose_legacy_f5_layout(
     }
 
     apply_pad_header_text(&mut doc, pad, pad_main_local);
+
+    let frame_head_name = doc.sections[frame_head].name.clone();
+    for (slot, maybe_tab) in tab_docs.into_iter().enumerate() {
+        let Some(tab_doc) = maybe_tab else {
+            continue;
+        };
+        let tab_idx = slot + 1;
+        let tab_offset = doc.sections.len();
+        let tab_main_local = find_section_ci(tab_doc, "Main")
+            .or_else(|| find_section_ci(tab_doc, "wndMain"))
+            .or(tab_doc.root);
+        let page_name = format!("TabPage_{tab_idx}");
+        let child_prefix = format!("TabPage_{tab_idx}_");
+
+        for (i, sec) in tab_doc.sections.iter().enumerate() {
+            let mut cloned = sec.clone();
+            if Some(i) == tab_main_local {
+                cloned.name = page_name.clone().into();
+                cloned.parent = Some(frame_head_name.clone());
+                cloned.parent_index = Some(frame_head);
+                cloned.implicit_parent = false;
+                cloned
+                    .explicit
+                    .insert("._Parent", RawValue::text(frame_head_name.as_ref()));
+                cloned.explicit.insert("Hide", RawValue::text("1"));
+                if let Some(resolved) = cloned.resolved.as_mut() {
+                    resolved.insert("._Parent", RawValue::text(frame_head_name.as_ref()));
+                    resolved.insert("Hide", RawValue::text("1"));
+                }
+            } else {
+                cloned.name = format!("{child_prefix}{}", cloned.name).into();
+                let (new_parent_name, new_parent_idx) = if cloned.parent_index == tab_main_local
+                    || cloned.parent.as_deref().is_some_and(|p| {
+                        p.eq_ignore_ascii_case("Main") || p.eq_ignore_ascii_case("wndMain")
+                    }) {
+                    (
+                        page_name.clone(),
+                        tab_main_local.map(|p| tab_offset + p).or(Some(frame_head)),
+                    )
+                } else if let Some(parent_idx) = cloned.parent_index {
+                    (
+                        format!("{child_prefix}{}", tab_doc.sections[parent_idx].name),
+                        Some(tab_offset + parent_idx),
+                    )
+                } else {
+                    (
+                        page_name.clone(),
+                        tab_main_local.map(|p| tab_offset + p).or(Some(frame_head)),
+                    )
+                };
+                cloned.parent = Some(new_parent_name.clone().into());
+                cloned.parent_index = new_parent_idx;
+                cloned.implicit_parent = false;
+                cloned
+                    .explicit
+                    .insert("._Parent", RawValue::text(new_parent_name.clone()));
+                if let Some(resolved) = cloned.resolved.as_mut() {
+                    resolved.insert("._Parent", RawValue::text(new_parent_name));
+                }
+            }
+            doc.sections.push(cloned);
+        }
+    }
+
     doc.root = Some(frame_head);
     doc
 }
@@ -346,17 +425,19 @@ pub(crate) fn bind_legacy_f5_widgets(
             w.flags.insert(WidgetFlags::DISABLED);
         }
     }
-    for i in 0..=3 {
+    for (i, script) in SCRIPT_F5_TABS.iter().enumerate() {
         let name = format!("BtnInfoPad_{i}");
-        set_widget_class_and_script(screen, &name, WndClass::WndLabeledBtn, None);
-        if i == 0 {
-            if let Some(id) = screen.tree.find(&name) {
-                screen.set_button_checked(id, true);
-            }
-        } else if let Some(id) = screen.tree.find(&name) {
+        set_widget_class_and_script(screen, &name, WndClass::WndLabeledBtn, Some(script));
+        if let Some(id) = screen.tree.find(&name) {
             if let Some(w) = screen.tree.widget_mut(id) {
-                w.flags.insert(WidgetFlags::DISABLED);
+                w.flags.remove(WidgetFlags::DISABLED);
             }
+            screen.set_button_checked(id, i == 0);
+        }
+    }
+    if let Some(id) = screen.tree.find("WndTitle") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.props.insert("$Text", RawValue::text(F5_TAB_TITLES[0]));
         }
     }
     set_widget_class_and_script(screen, "BGBtn_10", WndClass::WndButton, None);
@@ -410,6 +491,64 @@ pub(crate) fn bind_legacy_f5_widgets(
     }
 
     strip_missing_sprites(screen, sprite_exists);
+    clean_legacy_f5_secondary_tab_placeholders(screen);
+}
+
+fn is_legacy_f5_dummy_text_widget(name: &str) -> bool {
+    if let Some(rest) = name.strip_prefix("TabPage_1_") {
+        return matches!(
+            rest,
+            "txtName1"
+                | "txtName2"
+                | "txtName3"
+                | "txtName4"
+                | "txtExp1"
+                | "txtExp2"
+                | "txtExp3"
+                | "txtExp4"
+                | "txtLevel1"
+                | "txtLevel2"
+                | "txtLevel3"
+                | "txtLevel4"
+        );
+    }
+    if let Some(rest) = name
+        .strip_prefix("TabPage_2_")
+        .or_else(|| name.strip_prefix("TabPage_3_"))
+    {
+        return matches!(
+            rest,
+            "TxtSecretName" | "TxtDescrib_0" | "TxtDescrib_1" | "TxtDescrib_2"
+        );
+    }
+    false
+}
+
+fn clean_legacy_f5_secondary_tab_placeholders(screen: &mut OpenScreen) {
+    let tab_widget_ids: Vec<WidgetId> = screen
+        .tree
+        .arena()
+        .iter()
+        .filter(|w| {
+            w.name.starts_with("TabPage_1_")
+                || w.name.starts_with("TabPage_2_")
+                || w.name.starts_with("TabPage_3_")
+        })
+        .map(|w| w.id)
+        .collect();
+    for id in tab_widget_ids {
+        let Some(w) = screen.tree.widget_mut(id) else {
+            continue;
+        };
+        let clear_text = is_legacy_f5_dummy_text_widget(w.name.as_ref())
+            || w.props.get_bytes("$Text").is_some_and(|raw| {
+                let s = String::from_utf8_lossy(raw);
+                s.contains("%d") || s.contains("%s") || s.trim() == "999" || s.contains("999/")
+            });
+        if clear_text {
+            w.props.insert("$Text", RawValue::text(""));
+        }
+    }
 }
 
 /// Binds native widget classes, scripts, and collapsed sub-bar visibility on the legacy QuickBar (`0xf6ac8088`).
@@ -723,9 +862,57 @@ pub(crate) struct SkillUiState {
     pub info_target: Option<(u32, u16)>,
     pub quickbar_page: u8,
     pub active_f5_route: Option<u8>,
+    pub active_tab: u8,
     pub selector: SkillBarSelectorState,
     pub learn_mode: bool,
     pub hovered_skill: Option<SkillHoverTarget>,
+}
+
+/// Switches the active legacy F5 tab (`0..=3`), toggling `BtnInfoPad_0..3` check states,
+/// Tab 0 vs `TabPage_1..3` visibility, and `WndTitle`.
+pub(crate) fn set_f5_tab(state: &mut SkillUiState, screen: &mut OpenScreen, tab: u8) {
+    let tab = tab.min(3);
+    state.active_tab = tab;
+    if tab != 0 {
+        state.learn_mode = false;
+        state.level_picker = None;
+        state.hovered_skill = None;
+    }
+    if screen.hash != LEGACY_F5_FRAME_HASH {
+        return;
+    }
+    for (i, script) in SCRIPT_F5_TABS.iter().enumerate() {
+        let name = format!("BtnInfoPad_{i}");
+        set_widget_class_and_script(screen, &name, WndClass::WndLabeledBtn, Some(script));
+        if let Some(id) = screen.tree.find(&name) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.remove(WidgetFlags::DISABLED);
+            }
+            screen.set_button_checked(id, i as u8 == tab);
+        }
+    }
+    let show_tab0 = tab == 0;
+    for name in ["Main", "WndSubTitle", "WndLabel"] {
+        if let Some(id) = screen.tree.find(name) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.set(WidgetFlags::HIDDEN, !show_tab0);
+            }
+        }
+    }
+    for idx in 1..=3u8 {
+        let name = format!("TabPage_{idx}");
+        if let Some(id) = screen.tree.find(&name) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.set(WidgetFlags::HIDDEN, idx != tab);
+            }
+        }
+    }
+    if let Some(id) = screen.tree.find("WndTitle") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.props
+                .insert("$Text", RawValue::text(F5_TAB_TITLES[usize::from(tab)]));
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1146,7 +1333,7 @@ fn legacy_f5_learn_boxes(
     indexed_boxes
         .into_iter()
         .filter_map(|(idx, w, skill_id)| {
-            if w.flags.contains(WidgetFlags::HIDDEN) {
+            if !is_widget_tree_visible(&screen.tree, w.id) {
                 return None;
             }
             let skill_id = skill_id?;
@@ -1257,8 +1444,9 @@ pub(crate) fn hit_legacy_f5_active_skill(
     session: &GameSession,
     cursor: PointI,
     learn_mode: bool,
+    active_tab: u8,
 ) -> Option<LegacyF5SkillHit> {
-    if learn_mode {
+    if learn_mode || active_tab != 0 {
         return None;
     }
     let top_screen = shell
@@ -1375,6 +1563,7 @@ pub(crate) fn hit_f5_learn(
     cursor: PointI,
     scroll_offset: usize,
     learn_mode: bool,
+    active_tab: u8,
 ) -> Option<(ScreenId, u16)> {
     if !learn_mode {
         return None;
@@ -1388,6 +1577,9 @@ pub(crate) fn hit_f5_learn(
         return None;
     }
     if top_screen.hash == LEGACY_F5_FRAME_HASH {
+        if active_tab != 0 {
+            return None;
+        }
         let viewport = shell.viewport();
         let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
         return legacy_f5_learn_boxes(top_screen, viewport_rect, session, learn_mode)
@@ -1422,6 +1614,7 @@ pub(crate) fn hit_f5_info(
     session: &GameSession,
     cursor: PointI,
     scroll_offset: usize,
+    active_tab: u8,
 ) -> Option<(ScreenId, u16)> {
     let top_screen = shell
         .screens()
@@ -1429,6 +1622,9 @@ pub(crate) fn hit_f5_info(
         .rev()
         .find(|screen| screen.tree.hit_test(cursor).is_some())?;
     if top_screen.hash == LEGACY_F5_FRAME_HASH && shell.accepts_input(top_screen.id) {
+        if active_tab != 0 {
+            return None;
+        }
         let viewport = shell.viewport();
         let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
         return legacy_f5_skill_boxes(top_screen, viewport_rect)
@@ -1464,6 +1660,7 @@ pub(crate) fn draw_f5_overlay(
     session: &GameSession,
     scroll_offset: usize,
     learn_mode: bool,
+    active_tab: u8,
 ) {
     let Some(root) = screen.tree.widget(screen.root) else {
         return;
@@ -1474,6 +1671,13 @@ pub(crate) fn draw_f5_overlay(
 
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
     if screen.hash == LEGACY_F5_FRAME_HASH {
+        if active_tab == 2 || active_tab == 3 {
+            draw_legacy_f5_book_tab(screen, part, viewport_rect, session, active_tab);
+            return;
+        }
+        if active_tab != 0 {
+            return;
+        }
         let (label_w, label_h, label_font, label_color) = legacy_f5_use_level_label_spec(screen);
         for sbox in legacy_f5_skill_boxes(screen, viewport_rect) {
             let learned_level = session.sim.world.local_skills.base_level(sbox.skill_id);
@@ -1671,6 +1875,190 @@ pub(crate) fn draw_f5_overlay(
                 part.stats.texts += 1;
             }
         }
+    }
+}
+
+fn draw_legacy_f5_book_tab(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport_rect: RectI,
+    session: &GameSession,
+    active_tab: u8,
+) {
+    let (slot_idx, expected_detail) = if active_tab == 2 {
+        (11u8, 0x6bu8)
+    } else {
+        (9u8, 0x70u8)
+    };
+    let equipped = session
+        .equipment_view()
+        .and_then(|eq| eq.equipped(jx2_item::EquipmentSlot::new(slot_idx)))
+        .filter(|placed| placed.item.key.genre == 0 && placed.item.key.detail == expected_detail);
+
+    let catalog = session.item_catalog();
+    if let Some(placed) = equipped {
+        let obj_name = format!("TabPage_{active_tab}_ObjSecret");
+        if let Some(obj_id) = screen.tree.find(&obj_name) {
+            if is_widget_tree_visible(&screen.tree, obj_id) {
+                if let Some(w) = screen.tree.widget(obj_id) {
+                    let scissor = w.absolute.intersect(&w.clip).intersect(&viewport_rect);
+                    if !scissor.is_empty() {
+                        let icon_key = catalog
+                            .and_then(|c| c.get(placed.item.key))
+                            .and_then(ItemTemplate::resource_path)
+                            .filter(|p| !p.is_empty())
+                            .map(|p| SpriteKey::from_path_bytes(p, 0))
+                            .unwrap_or(SpriteKey::SOLID);
+                        if icon_key == SpriteKey::SOLID {
+                            append_solid_box(
+                                part,
+                                obj_id,
+                                w.absolute,
+                                [36, 42, 56, 200],
+                                [92, 102, 120, 255],
+                                scissor,
+                            );
+                        } else {
+                            part.items.push(DrawItem::Quad(UiQuad {
+                                widget: obj_id,
+                                key: icon_key,
+                                dst: w.absolute,
+                                tint: [255, 255, 255, 255],
+                                scissor,
+                                stretch: true,
+                                src: None,
+                            }));
+                            part.stats.quads += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let page_name = format!("TabPage_{active_tab}");
+    let page_rect_and_clip = screen
+        .tree
+        .find(&page_name)
+        .filter(|&id| is_widget_tree_visible(&screen.tree, id))
+        .and_then(|id| screen.tree.widget(id))
+        .map(|w| {
+            (
+                w.absolute,
+                w.absolute.intersect(&w.clip).intersect(&viewport_rect),
+            )
+        });
+
+    let emit_book_text = |part: &mut DrawList,
+                          widget_name: &str,
+                          text: String,
+                          h_align: u8,
+                          compute_rect: &dyn Fn(RectI) -> RectI| {
+        let Some(wid) = screen.tree.find(widget_name) else {
+            return;
+        };
+        if !is_widget_tree_visible(&screen.tree, wid) {
+            return;
+        }
+        let Some(w) = screen.tree.widget(wid) else {
+            return;
+        };
+        let rect = compute_rect(w.absolute);
+        let bounds = page_rect_and_clip
+            .map(|(_, clip)| clip)
+            .unwrap_or_else(|| w.clip.intersect(&viewport_rect));
+        let scissor = rect.intersect(&bounds);
+        if scissor.is_empty() {
+            return;
+        }
+        let font = w
+            .props
+            .get_i32("Font")
+            .and_then(|v| u16::try_from(v).ok())
+            .filter(|&f| f > 0)
+            .unwrap_or(12);
+        let color = w.props.get_color("Color").unwrap_or([240, 240, 240]);
+        part.items.push(DrawItem::Text(UiTextCmd {
+            widget: wid,
+            text: Arc::from(text),
+            font,
+            color,
+            border: Some([0, 0, 0]),
+            rect,
+            h_align,
+            v_align: 1,
+            multiline: false,
+            row_space: 0,
+            scissor,
+        }));
+        part.stats.texts += 1;
+    };
+
+    let (title_text, book_stats) = if let Some(placed) = equipped {
+        let book_name = catalog
+            .and_then(|c| c.get(placed.item.key))
+            .map(ItemTemplate::name)
+            .filter(|n| !n.is_empty())
+            .unwrap_or("Mật tịch");
+        let (book_practice, book_level) = placed.item.details.as_ref().map_or((0, 0), |d| {
+            (
+                u32::from_le_bytes([d.fields[0], d.fields[1], d.fields[2], d.fields[3]]),
+                d.fields[4] & 0x7f,
+            )
+        });
+        (book_name.to_string(), Some((book_level, book_practice)))
+    } else {
+        ("Chưa trang bị mật tịch".to_string(), None)
+    };
+
+    let txt_name = format!("TabPage_{active_tab}_TxtSecretName");
+    emit_book_text(&mut *part, &txt_name, title_text, 1, &|abs| {
+        if let Some((page_abs, _)) = page_rect_and_clip {
+            let inset_w = (page_abs.width - 8).max(abs.width);
+            RectI::new(page_abs.x + 4, abs.y, inset_w, abs.height.max(14))
+        } else {
+            abs
+        }
+    });
+
+    if let Some((book_level, book_practice)) = book_stats {
+        let txt_progress = format!("TabPage_{active_tab}_TxtProgress");
+        emit_book_text(
+            &mut *part,
+            &txt_progress,
+            format!("Mức luyện: Cấp {book_level}"),
+            0,
+            &|abs| {
+                let max_w = page_rect_and_clip
+                    .map(|(page_abs, _)| (page_abs.right() - abs.x - 4).max(1))
+                    .unwrap_or(168);
+                let width = if abs.width > 0 {
+                    abs.width
+                } else {
+                    max_w.min(168)
+                };
+                RectI::new(abs.x, abs.y, width, abs.height.max(14))
+            },
+        );
+
+        let txt_practice = format!("TabPage_{active_tab}_TxtPractice");
+        emit_book_text(
+            &mut *part,
+            &txt_practice,
+            format!("Tu luyện: {book_practice}"),
+            0,
+            &|abs| {
+                let max_w = page_rect_and_clip
+                    .map(|(page_abs, _)| (page_abs.right() - abs.x - 4).max(1))
+                    .unwrap_or(95);
+                let width = if abs.width > 0 {
+                    abs.width
+                } else {
+                    max_w.min(95)
+                };
+                RectI::new(abs.x, abs.y, width, abs.height.max(14))
+            },
+        );
     }
 }
 
@@ -2536,6 +2924,9 @@ pub(crate) fn resolve_hovered_skill(
 
     // 2. F5 (LEGACY_F5_FRAME_HASH) visible SkillBox_* / SkillBox_Jump.
     if top_screen.hash == LEGACY_F5_FRAME_HASH {
+        if skill_ui.active_tab != 0 {
+            return None;
+        }
         let sbox = legacy_f5_skill_boxes(top_screen, viewport_rect)
             .into_iter()
             .find(|b| {

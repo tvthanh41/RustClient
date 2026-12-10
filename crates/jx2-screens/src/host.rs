@@ -148,11 +148,13 @@ pub use shop::{
 };
 pub use skill_screen::{
     bind_legacy_quickbar_widgets, bind_legacy_skill_bar_widgets, compose_legacy_f5_layout,
-    draw_legacy_skill_bar_overlay, draw_skill_tree_popup_overlay, prepare_legacy_quickbar_layout,
+    compose_legacy_f5_layout_with_tabs, draw_legacy_skill_bar_overlay,
+    draw_skill_tree_popup_overlay, prepare_legacy_quickbar_layout,
     prepare_legacy_select_skill_level_layout, prepare_legacy_skill_bar_layout,
-    skill_tree_popup_skill_at, SkillBarSelectorMode, SkillBarSelectorState, LEGACY_F5_FRAME_HASH,
-    LEGACY_QUICKBAR_HASH, LEGACY_SELECT_SKILL_LEVEL_HASH, LEGACY_SKILL_BAR_HASH,
-    LEGACY_SKILL_TREE_POPUP_HASH,
+    skill_tree_popup_skill_at, SkillBarSelectorMode, SkillBarSelectorState, LEGACY_F5_BOOK_HASH,
+    LEGACY_F5_FRAME_HASH, LEGACY_F5_LIVE_SKILL_HASH, LEGACY_QUICKBAR_HASH,
+    LEGACY_SELECT_SKILL_LEVEL_HASH, LEGACY_SKILL_BAR_HASH, LEGACY_SKILL_TREE_POPUP_HASH,
+    SCRIPT_F5_TABS,
 };
 pub use stall::{
     LEGACY_STALL_BUY_CONFIRM_HASH, LEGACY_STALL_BUY_PANEL_HASH, LEGACY_STALL_MANAGE_PANEL_HASH,
@@ -502,6 +504,8 @@ struct LegacyF5Assets {
     frame: LayoutDoc,
     jump: Option<LayoutDoc>,
     branches: HashMap<u32, LayoutDoc>,
+    live_skill: Option<LayoutDoc>,
+    book: Option<LayoutDoc>,
     skill_tree_popup: Option<LayoutDoc>,
     select_skill_level: Option<LayoutDoc>,
 }
@@ -510,6 +514,46 @@ fn load_optional_layout(archives: &[PakArchive], hash: u32) -> Option<LayoutDoc>
     let archive = archives.iter().find(|pak| pak.contains_hash(hash))?;
     let doc = load_layout_from_pak(archive, hash).ok()?;
     (!doc.sections.is_empty()).then_some(doc)
+}
+
+fn load_legacy_f5_assets(
+    archives: &[PakArchive],
+    skill_tree_popup: Option<LayoutDoc>,
+    select_skill_level: Option<LayoutDoc>,
+) -> Option<(LayoutDoc, LegacyF5Assets)> {
+    let frame = load_optional_layout(archives, skill_screen::LEGACY_F5_FRAME_HASH)?;
+    let jump = load_optional_layout(archives, COMMON_MOVEMENT_SKILL_HASH);
+    let mut branches = HashMap::new();
+    for &branch_hash in &SKILL_BRANCH_HASHES {
+        if let std::collections::hash_map::Entry::Vacant(e) = branches.entry(branch_hash) {
+            if let Some(doc) = load_optional_layout(archives, branch_hash) {
+                e.insert(doc);
+            }
+        }
+    }
+    let live_skill = load_optional_layout(archives, skill_screen::LEGACY_F5_LIVE_SKILL_HASH);
+    let book = load_optional_layout(archives, skill_screen::LEGACY_F5_BOOK_HASH);
+    let initial_pad = branches
+        .get(&skill_screen::LEGACY_F5_NO_ROUTE_HASH)
+        .or_else(|| branches.values().next())?;
+    let composed = skill_screen::compose_legacy_f5_layout_with_tabs(
+        &frame,
+        initial_pad,
+        jump.as_ref(),
+        [live_skill.as_ref(), book.as_ref(), book.as_ref()],
+    );
+    Some((
+        composed,
+        LegacyF5Assets {
+            frame,
+            jump,
+            branches,
+            live_skill,
+            book,
+            skill_tree_popup,
+            select_skill_level,
+        },
+    ))
 }
 
 fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option<LegacyF5Assets>) {
@@ -711,33 +755,12 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
         docs.push(doc.clone());
     }
 
-    let f5_assets =
-        load_optional_layout(archives, skill_screen::LEGACY_F5_FRAME_HASH).and_then(|frame| {
-            let jump = load_optional_layout(archives, COMMON_MOVEMENT_SKILL_HASH);
-            let mut branches = HashMap::new();
-            for &branch_hash in &SKILL_BRANCH_HASHES {
-                if let std::collections::hash_map::Entry::Vacant(e) = branches.entry(branch_hash) {
-                    if let Some(doc) = load_optional_layout(archives, branch_hash) {
-                        e.insert(doc);
-                    }
-                }
-            }
-            let initial_pad = branches
-                .get(&skill_screen::LEGACY_F5_NO_ROUTE_HASH)
-                .or_else(|| branches.values().next())?;
-            docs.push(skill_screen::compose_legacy_f5_layout(
-                &frame,
-                initial_pad,
-                jump.as_ref(),
-            ));
-            Some(LegacyF5Assets {
-                frame,
-                jump,
-                branches,
-                skill_tree_popup,
-                select_skill_level,
-            })
-        });
+    let f5_assets = load_legacy_f5_assets(archives, skill_tree_popup, select_skill_level).map(
+        |(composed, assets)| {
+            docs.push(composed);
+            assets
+        },
+    );
 
     (docs, f5_assets)
 }
@@ -1069,7 +1092,16 @@ fn sync_legacy_f5_route_layout(
     else {
         return;
     };
-    let doc = skill_screen::compose_legacy_f5_layout(&assets.frame, pad, assets.jump.as_ref());
+    let doc = skill_screen::compose_legacy_f5_layout_with_tabs(
+        &assets.frame,
+        pad,
+        assets.jump.as_ref(),
+        [
+            assets.live_skill.as_ref(),
+            assets.book.as_ref(),
+            assets.book.as_ref(),
+        ],
+    );
     shell.loader_mut().upsert(doc);
     world.skill_ui.active_f5_route = Some(route);
     if shell.reload_open_screen(skill_screen::LEGACY_F5_FRAME_HASH) {
@@ -1081,6 +1113,8 @@ fn sync_legacy_f5_route_layout(
             .find(|s| s.hash == skill_screen::LEGACY_F5_FRAME_HASH)
         {
             bind_legacy_world_screen(screen, pak_source);
+            let active_tab = world.skill_ui.active_tab;
+            skill_screen::set_f5_tab(&mut world.skill_ui, screen, active_tab);
         }
     }
 }
@@ -2986,6 +3020,12 @@ impl ScreenHost {
             show_coat: true,
         });
         Ok(())
+    }
+
+    pub fn attach_legacy_f5_assets(&mut self, archives: &[PakArchive]) {
+        if let Some((_, assets)) = load_legacy_f5_assets(archives, None, None) {
+            self.legacy_f5_assets = Some(assets);
+        }
     }
 
     pub fn take_last_automation_outcome(&mut self) -> Option<AutomationOutcome> {
@@ -5657,6 +5697,7 @@ impl ScreenHost {
                             self.last_cursor,
                             world.skill_ui.scroll_offset,
                             world.skill_ui.learn_mode,
+                            world.skill_ui.active_tab,
                         ) {
                             if let Some(screen) = self
                                 .shell
@@ -5677,6 +5718,7 @@ impl ScreenHost {
                             &world.session,
                             self.last_cursor,
                             world.skill_ui.scroll_offset,
+                            world.skill_ui.active_tab,
                         ) {
                             if let Some(screen) = self
                                 .shell
@@ -5701,6 +5743,7 @@ impl ScreenHost {
                             &world.session,
                             self.last_cursor,
                             world.skill_ui.learn_mode,
+                            world.skill_ui.active_tab,
                         ) {
                             if let Some(screen) = self
                                 .shell
@@ -8146,6 +8189,7 @@ impl ScreenHost {
                                     .find(|s| s.hash == f5_hash)
                                 {
                                     bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                                    skill_screen::set_f5_tab(&mut world.skill_ui, screen, 0);
                                 }
                                 world.skill_ui.scroll_offset = 0;
                                 world.skill_ui.learn_mode = false;
@@ -8781,7 +8825,7 @@ impl ScreenHost {
                     | world_huds::SCRIPT_INTERACTIVE_PARTY
                     | world_huds::SCRIPT_INTERACTIVE_STALL
                     | world_huds::SCRIPT_INTERACTIVE_WHISPER
-            )
+            ) || skill_screen::SCRIPT_F5_TABS.contains(&s)
         };
         let mut pending_script_cmds: Vec<ScriptHostCommand> = Vec::new();
         fn strip_open_target(name: &str) -> &str {
@@ -8861,6 +8905,22 @@ impl ScreenHost {
                     {
                         world.controller.set_f3_tab(screen, tab);
                     }
+                }
+                t if skill_screen::SCRIPT_F5_TABS.contains(&t) => {
+                    let tab = skill_screen::SCRIPT_F5_TABS
+                        .iter()
+                        .position(|&s| s == t)
+                        .unwrap_or(0) as u8;
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == skill_screen::LEGACY_F5_FRAME_HASH)
+                    {
+                        skill_screen::set_f5_tab(&mut world.skill_ui, screen, tab);
+                    }
+                    let _ = clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui);
+                    let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
                 }
                 SCRIPT_F3_TURN_LEFT => {
                     world.f3_preview.turn_left(ROLE_PREVIEW_CLICK_TURN_RAD);
@@ -9326,6 +9386,7 @@ impl ScreenHost {
                             .find(|s| s.hash == f5_hash)
                         {
                             bind_legacy_world_screen(screen, self.pak_source.as_ref());
+                            skill_screen::set_f5_tab(&mut world.skill_ui, screen, 0);
                         }
                         world.skill_ui.scroll_offset = 0;
                         world.skill_ui.learn_mode = false;
@@ -10533,6 +10594,7 @@ impl ScreenHost {
                             &world.session,
                             world.skill_ui.scroll_offset,
                             world.skill_ui.learn_mode,
+                            world.skill_ui.active_tab,
                         );
                     } else if screen.hash == skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH {
                         if let Some(picker) = world.skill_ui.level_picker {
@@ -11401,8 +11463,13 @@ fn sync_skill_ui_panels_inner(
                     if let Some(screen) = shell.screens_mut().iter_mut().find(|s| s.hash == f5_hash)
                     {
                         bind_legacy_world_screen(screen, pak_source);
+                        skill_screen::set_f5_tab(&mut world.skill_ui, screen, 0);
                     }
                     world.skill_ui.scroll_offset = 0;
+                } else if let Some(screen) =
+                    shell.screens_mut().iter_mut().find(|s| s.hash == f5_hash)
+                {
+                    skill_screen::set_f5_tab(&mut world.skill_ui, screen, 0);
                 }
                 world.skill_ui.learn_mode = learn_mode;
                 if learn_mode {
