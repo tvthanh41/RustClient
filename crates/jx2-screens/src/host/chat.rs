@@ -187,6 +187,7 @@ pub(crate) fn bind_legacy_chat_widgets(
                 w.class = WndClass::WndImage;
             }
             w.flags.remove(WidgetFlags::DUMMY);
+            w.flags.insert(WidgetFlags::PENETRABLE);
         }
     }
     if let Some(id) = screen.tree.find(LEGACY_CHAT_INPUT_NAME) {

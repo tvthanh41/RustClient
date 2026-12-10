@@ -1,16 +1,24 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use jx2_app::input::{InputEvent, MouseButton};
+use jx2_app::keycodes::KeyCode as AppKeyCode;
 use jx2_app::GameSession;
 use jx2_combat::SkillTable;
+use jx2_item::ROOM_BAG;
+use jx2_protocol::{
+    C2sUseItem, ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync, ServerPacket,
+};
 use jx2_screens::host::{
-    bind_legacy_skill_bar_widgets, draw_legacy_skill_bar_overlay, prepare_legacy_skill_bar_layout,
-    world_item_layouts, ScreenHost, LEGACY_SKILL_BAR_HASH,
+    bind_legacy_skill_bar_widgets, draw_legacy_skill_bar_overlay, draw_skill_tree_popup_overlay,
+    prepare_legacy_skill_bar_layout, skill_tree_popup_skill_at, world_item_layouts, ScreenHost,
+    SkillBarSelectorMode, SkillBarSelectorState, LEGACY_SKILL_BAR_HASH,
+    LEGACY_SKILL_TREE_POPUP_HASH,
 };
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{
-    load_layout_from_pak, parse_layout, DawnUiShell, DrawItem, DrawList, LayoutLoader, SpriteKey,
-    WidgetFlags, WndClass,
+    load_layout_from_pak, parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, LayoutLoader,
+    PointI, ScreenLayer, SpriteKey, WidgetFlags, WndClass, F4_INVENTORY_HASH,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
@@ -489,5 +497,738 @@ fn skill_bar_renders_through_screen_host_draw_list() {
             .iter()
             .any(|item| matches!(item, DrawItem::Text(t) if t.widget == books_id)),
         "hidden txtCurBooks must not emit any text"
+    );
+}
+
+const SYNTHETIC_SKILL_TREE_POPUP_INI: &[u8] = b"\
+[Main]\r\n\
+LeftBtnPos=740,400\r\n\
+RightBtnPos=740,400\r\n\
+BtnSize=40,40\r\n";
+
+fn load_pak_doc(data_dir: &std::path::Path, hash: u32) -> Option<LayoutDoc> {
+    for pak_name in ["update_c.pak", "ui.pak"] {
+        let pak_path = data_dir.join(pak_name);
+        if let Ok(archive) = PakArchive::open(&pak_path) {
+            if archive.contains_hash(hash) {
+                if let Ok(doc) = load_layout_from_pak(&archive, hash) {
+                    return Some(doc);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn synthetic_combat_skill_table() -> SkillTable {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock")
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "jx2_skill_tree_popup_test_{}_{}",
+        std::process::id(),
+        unique
+    ));
+    let skill_dir = root.join("settings").join("skill");
+    std::fs::create_dir_all(&skill_dir).expect("create temp skill dir");
+    let skills_tsv = "\
+ID\tName\tType\tMaxLevel\tWeaponLimit\tCastInLeftKey\n\
+1\tUnarmedAttack\t-1\t1\t32768\t1\n\
+103\tPassiveMastery\t3\t20\t-1\t0\n\
+105\tRightOnlyPalm\t1\t20\t-1\t0\n\
+107\tLeftRightStrike\t1\t20\t-1\t1\n\
+113\tRightOnlyUltimate\t1\t20\t-1\t0\n\
+201\tExtraL1\t1\t20\t-1\t1\n\
+202\tExtraL2\t1\t20\t-1\t1\n\
+203\tExtraL3\t1\t20\t-1\t1\n\
+204\tExtraL4\t1\t20\t-1\t1\n\
+205\tExtraL5\t1\t20\t-1\t1\n\
+206\tExtraL6\t1\t20\t-1\t1\n";
+    let res_tsv = "\
+ID\tIcon\n\
+1\t\\uimage\\skill\\unarmed_1.spr\n\
+103\t\\uimage\\skill\\passive_103.spr\n\
+105\t\\uimage\\skill\\right_105.spr\n\
+107\t\\uimage\\skill\\both_107.spr\n\
+113\t\\uimage\\skill\\right_113.spr\n";
+    std::fs::write(skill_dir.join("skills.txt"), skills_tsv).expect("write skills.txt");
+    std::fs::write(skill_dir.join("skill_res.txt"), res_tsv).expect("write skill_res.txt");
+
+    let vfs = VirtualFileSystem::new(&root, FindFileMode::DiskFirst);
+    let table = SkillTable::from_vfs(&vfs).expect("load synthetic SkillTable");
+    let _ = std::fs::remove_dir_all(&root);
+    table
+}
+
+fn click_host_point(
+    host: &mut ScreenHost,
+    x: i32,
+    y: i32,
+    button: MouseButton,
+    now_ms: &mut u32,
+    metrics: &FixedMetrics,
+) {
+    let logical = (x as f32, y as f32);
+    *now_ms += 16;
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            logical,
+            physical: (x as f64, y as f64),
+        },
+        *now_ms,
+        metrics,
+    );
+    *now_ms += 16;
+    let _ = host.handle_input(&InputEvent::MouseDown { button, logical }, *now_ms, metrics);
+    *now_ms += 16;
+    let _ = host.handle_input(&InputEvent::MouseUp { button, logical }, *now_ms, metrics);
+}
+
+fn slot_center(host: &ScreenHost, name: &str) -> PointI {
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_SKILL_BAR_HASH)
+        .expect("KUiSkillBar open");
+    let id = screen.tree.find(name).expect("slot widget");
+    screen
+        .tree
+        .widget(id)
+        .expect("slot widget")
+        .absolute
+        .center()
+}
+
+#[test]
+fn skill_tree_popup_pak_keys_and_grid_scaling() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let doc = load_pak_doc(&data_dir, LEGACY_SKILL_TREE_POPUP_HASH)
+        .expect("0x49ed0636 must exist in ui.pak");
+    let main = doc
+        .sections
+        .iter()
+        .find(|s| s.name.eq_ignore_ascii_case("Main"))
+        .expect("0x49ed0636 [Main] section");
+    assert!(
+        main.get_csv("LeftBtnPos").is_some_and(|v| v.len() >= 2),
+        "0x49ed0636 [Main] must contain LeftBtnPos"
+    );
+    assert!(
+        main.get_csv("RightBtnPos").is_some_and(|v| v.len() >= 2),
+        "0x49ed0636 [Main] must contain RightBtnPos"
+    );
+    assert!(
+        main.get_csv("BtnSize").is_some_and(|v| v.len() >= 2),
+        "0x49ed0636 [Main] must contain BtnSize"
+    );
+
+    let vfs = world_vfs_from_data_dir(&data_dir);
+    let sim = WorldSimulation::new(vfs).expect("WorldSimulation");
+    // Verify real PAK skills.txt filtering for ID 103 (passive), 105/113 (R-only), 107 (L+R).
+    let mut real_session = GameSession::new(sim);
+    for (id, lvl) in [(103, 2), (105, 3), (107, 4), (113, 5)] {
+        real_session
+            .sim
+            .world
+            .local_skills
+            .apply_learned_level(id, lvl);
+    }
+    let real_left: Vec<u16> = real_session
+        .left_skill_candidates()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    let mut real_right: Vec<u16> = real_session
+        .right_skill_candidates()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    real_right.sort_unstable();
+    assert_eq!(real_left, vec![1, 107]);
+    assert_eq!(real_right, vec![105, 107, 113]);
+
+    let mut session = real_session;
+    session.sim.world.skills = synthetic_combat_skill_table();
+    for id in [201, 202, 203, 204, 205, 206] {
+        session.sim.world.local_skills.apply_learned_level(id, 4);
+    }
+
+    let mut selector = SkillBarSelectorState::from_layout(&doc);
+    selector.active = Some(SkillBarSelectorMode::Left);
+    let (rect_800, cells_800) = selector
+        .layout_cells(&session, (800, 600))
+        .expect("800x600 cells");
+    let (rect_1920, cells_1920) = selector
+        .layout_cells(&session, (1920, 1080))
+        .expect("1920x1080 cells");
+    assert_eq!(cells_800.len(), 8);
+    assert_eq!(rect_800.width, 6 * selector.btn_size.0);
+    assert_eq!(rect_800.height, 2 * selector.btn_size.1);
+    assert_eq!(rect_1920.x - rect_800.x, 1920 - 800);
+    assert_eq!(rect_1920.y - rect_800.y, 1080 - 600);
+    assert_eq!(
+        cells_800[6].rect.y,
+        cells_800[0].rect.y + selector.btn_size.1
+    );
+    assert_eq!(cells_800[6].rect.x, cells_800[0].rect.x);
+    assert_eq!(
+        skill_tree_popup_skill_at(
+            &selector,
+            &session,
+            (1920, 1080),
+            cells_1920[1].rect.center()
+        ),
+        Some((cells_1920[1].skill_id, 4))
+    );
+}
+
+#[test]
+fn skill_bar_lr_clicks_open_filtered_selectors_and_update_independently() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let vfs = world_vfs_from_data_dir(&data_dir);
+    let mut sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+    sim.world.skills = synthetic_combat_skill_table();
+    let mut session = GameSession::new(sim);
+    for (id, lvl) in [(103, 5), (105, 7), (107, 6), (113, 8)] {
+        session.sim.world.local_skills.apply_learned_level(id, lvl);
+    }
+
+    let mut skill_bar_doc = load_pak_doc(&data_dir, LEGACY_SKILL_BAR_HASH)
+        .unwrap_or_else(|| parse_layout(SYNTHETIC_SKILL_BAR_INI, LEGACY_SKILL_BAR_HASH));
+    prepare_legacy_skill_bar_layout(&mut skill_bar_doc);
+
+    let popup_doc = load_pak_doc(&data_dir, LEGACY_SKILL_TREE_POPUP_HASH).unwrap_or_else(|| {
+        parse_layout(SYNTHETIC_SKILL_TREE_POPUP_INI, LEGACY_SKILL_TREE_POPUP_HASH)
+    });
+    let expected_selector = SkillBarSelectorState::from_layout(&popup_doc);
+
+    let mut docs = world_item_layouts();
+    docs.push(skill_bar_doc);
+    docs.push(popup_doc);
+
+    let mut loader = LayoutLoader::from_docs(docs);
+    loader.set_exact_width_overrides(true);
+    let mut shell = DawnUiShell::new(loader, (800, 600), Box::new(MemoryClipboard::default()));
+    assert!(shell
+        .open_in_layer(LEGACY_SKILL_BAR_HASH, ScreenLayer::Hud, false)
+        .is_ok());
+    if let Some(screen) = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == LEGACY_SKILL_BAR_HASH)
+    {
+        bind_legacy_skill_bar_widgets(screen);
+    }
+
+    let mut host = ScreenHost::new((800, 600), shell);
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach_world_items");
+
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100u32;
+
+    // 1. Click ImediaLeftSkill -> Left selector opens with ID 1 (default unarmed) + ID 107 (CastInLeftKey=1).
+    let left_pt = slot_center(&host, "ImediaLeftSkill");
+    click_host_point(
+        &mut host,
+        left_pt.x,
+        left_pt.y,
+        MouseButton::Left,
+        &mut now_ms,
+        &metrics,
+    );
+
+    let mut left_probe = expected_selector;
+    left_probe.active = Some(SkillBarSelectorMode::Left);
+    let left_cells = {
+        let session_ref = host.world_session().expect("session");
+        let (_, cells) = left_probe
+            .layout_cells(session_ref, (800, 600))
+            .expect("left selector cells");
+        cells
+    };
+    let left_ids: Vec<u16> = left_cells.iter().map(|c| c.skill_id).collect();
+    assert_eq!(
+        left_ids,
+        vec![1, 107],
+        "Left popup must exclude R-only 105/113 and Passive 103"
+    );
+
+    let popup_dl = host.draw_list(now_ms, &metrics);
+    assert!(
+        popup_dl
+            .quads()
+            .any(|q| q.key == SpriteKey::from_path_bytes(br"\uimage\skill\both_107.spr", 0)),
+        "Left popup must draw ID 107 skill icon above HUDs"
+    );
+
+    // Select ID 107 in Left popup -> updates left_skill, leaves right_skill None, dismisses popup.
+    let pick_107 = left_cells
+        .iter()
+        .find(|c| c.skill_id == 107)
+        .expect("cell 107")
+        .rect
+        .center();
+    click_host_point(
+        &mut host,
+        pick_107.x,
+        pick_107.y,
+        MouseButton::Left,
+        &mut now_ms,
+        &metrics,
+    );
+    assert_eq!(host.world_session().unwrap().left_skill, Some((107, 6)));
+    assert_eq!(host.world_session().unwrap().right_skill, None);
+    let after_pick_dl = host.draw_list(now_ms, &metrics);
+    let left_slot_id = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_SKILL_BAR_HASH)
+        .unwrap()
+        .tree
+        .find("ImediaLeftSkill")
+        .unwrap();
+    assert!(after_pick_dl.quads().any(|q| {
+        q.widget == left_slot_id
+            && q.key == SpriteKey::from_path_bytes(br"\uimage\skill\both_107.spr", 0)
+    }));
+    assert!(!after_pick_dl
+        .quads()
+        .any(|q| q.key == SpriteKey::from_path_bytes(br"\uimage\skill\unarmed_1.spr", 0)));
+
+    // 2. Click ImediaRightSkill -> Right selector opens with 105, 107, 113 (excludes Type -1 ID 1 and Type 3 ID 103).
+    let right_pt = slot_center(&host, "ImediaRightSkill");
+    click_host_point(
+        &mut host,
+        right_pt.x,
+        right_pt.y,
+        MouseButton::Left,
+        &mut now_ms,
+        &metrics,
+    );
+
+    let mut right_probe = expected_selector;
+    right_probe.active = Some(SkillBarSelectorMode::Right);
+    let right_cells = {
+        let session_ref = host.world_session().expect("session");
+        let (_, cells) = right_probe
+            .layout_cells(session_ref, (800, 600))
+            .expect("right selector cells");
+        cells
+    };
+    let mut right_ids: Vec<u16> = right_cells.iter().map(|c| c.skill_id).collect();
+    right_ids.sort_unstable();
+    assert_eq!(
+        right_ids,
+        vec![105, 107, 113],
+        "Right popup must show active L+R and R-only skills while excluding Type -1 and Type 3"
+    );
+
+    // Select ID 105 in Right popup -> updates right_skill independently, keeps left_skill at (107, 6).
+    let pick_105 = right_cells
+        .iter()
+        .find(|c| c.skill_id == 105)
+        .expect("cell 105")
+        .rect
+        .center();
+    click_host_point(
+        &mut host,
+        pick_105.x,
+        pick_105.y,
+        MouseButton::Left,
+        &mut now_ms,
+        &metrics,
+    );
+    assert_eq!(host.world_session().unwrap().left_skill, Some((107, 6)));
+    assert_eq!(host.world_session().unwrap().right_skill, Some((105, 7)));
+
+    let final_dl = host.draw_list(now_ms, &metrics);
+    let right_slot_id = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_SKILL_BAR_HASH)
+        .unwrap()
+        .tree
+        .find("ImediaRightSkill")
+        .unwrap();
+    assert!(final_dl.quads().any(|q| {
+        q.widget == left_slot_id
+            && q.key == SpriteKey::from_path_bytes(br"\uimage\skill\both_107.spr", 0)
+    }));
+    assert!(final_dl.quads().any(|q| {
+        q.widget == right_slot_id
+            && q.key == SpriteKey::from_path_bytes(br"\uimage\skill\right_105.spr", 0)
+    }));
+
+    // 3. Re-open Right selector, switch directly to Left by clicking ImediaLeftSkill, then dismiss via outside left-click.
+    click_host_point(
+        &mut host,
+        right_pt.x,
+        right_pt.y,
+        MouseButton::Left,
+        &mut now_ms,
+        &metrics,
+    );
+    click_host_point(
+        &mut host,
+        left_pt.x,
+        left_pt.y,
+        MouseButton::Left,
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(host
+        .draw_list(now_ms, &metrics)
+        .quads()
+        .any(|q| q.key == SpriteKey::from_path_bytes(br"\uimage\skill\unarmed_1.spr", 0)));
+    click_host_point(&mut host, 50, 50, MouseButton::Left, &mut now_ms, &metrics);
+    assert!(!host
+        .draw_list(now_ms, &metrics)
+        .quads()
+        .any(|q| q.key == SpriteKey::from_path_bytes(br"\uimage\skill\unarmed_1.spr", 0)));
+
+    // 4. Re-open Right selector and dismiss with right-click -> selection stays (105, 7).
+    click_host_point(
+        &mut host,
+        right_pt.x,
+        right_pt.y,
+        MouseButton::Left,
+        &mut now_ms,
+        &metrics,
+    );
+    click_host_point(
+        &mut host,
+        100,
+        100,
+        MouseButton::Right,
+        &mut now_ms,
+        &metrics,
+    );
+    assert_eq!(host.world_session().unwrap().right_skill, Some((105, 7)));
+    assert!(!host
+        .draw_list(now_ms, &metrics)
+        .quads()
+        .any(|q| q.key == SpriteKey::from_path_bytes(br"\uimage\skill\right_113.spr", 0)));
+
+    // 5. Re-open Left selector and dismiss with Esc -> selection stays (107, 6).
+    click_host_point(
+        &mut host,
+        left_pt.x,
+        left_pt.y,
+        MouseButton::Left,
+        &mut now_ms,
+        &metrics,
+    );
+    now_ms += 16;
+    let esc_res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::Escape,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(esc_res.consumed);
+    assert_eq!(host.world_session().unwrap().left_skill, Some((107, 6)));
+    assert!(!host
+        .draw_list(now_ms, &metrics)
+        .quads()
+        .any(|q| q.key == SpriteKey::from_path_bytes(br"\uimage\skill\unarmed_1.spr", 0)));
+}
+
+#[test]
+fn skill_tree_popup_overlay_renders_six_per_row_and_ignores_outside_click() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let vfs = world_vfs_from_data_dir(&data_dir);
+    let mut sim = WorldSimulation::new(vfs).expect("WorldSimulation");
+    sim.world.skills = synthetic_combat_skill_table();
+    let mut session = GameSession::new(sim);
+    session.sim.world.local_skills.apply_learned_level(107, 3);
+    session.left_skill = Some((1, 1));
+
+    let state = SkillBarSelectorState {
+        left_btn_pos: (740, 400),
+        right_btn_pos: (740, 400),
+        btn_size: (40, 40),
+        active: Some(SkillBarSelectorMode::Left),
+    };
+    let mut dl = DrawList::default();
+    draw_skill_tree_popup_overlay(&state, &session, (800, 600), &mut dl);
+    assert!(dl.stats.quads >= 2);
+    assert!(dl
+        .items
+        .iter()
+        .any(|item| matches!(item, DrawItem::Text(t) if t.text.as_ref() == "3")));
+    assert_eq!(
+        skill_tree_popup_skill_at(&state, &session, (800, 600), PointI::new(10, 10)),
+        None
+    );
+}
+
+fn setup_skill_bar_host(data_dir: &std::path::Path, session: GameSession) -> ScreenHost {
+    let vfs = world_vfs_from_data_dir(data_dir);
+    let mut skill_bar_doc = load_pak_doc(data_dir, LEGACY_SKILL_BAR_HASH)
+        .unwrap_or_else(|| parse_layout(SYNTHETIC_SKILL_BAR_INI, LEGACY_SKILL_BAR_HASH));
+    prepare_legacy_skill_bar_layout(&mut skill_bar_doc);
+
+    let popup_doc = load_pak_doc(data_dir, LEGACY_SKILL_TREE_POPUP_HASH).unwrap_or_else(|| {
+        parse_layout(SYNTHETIC_SKILL_TREE_POPUP_INI, LEGACY_SKILL_TREE_POPUP_HASH)
+    });
+
+    let mut docs = world_item_layouts();
+    docs.push(skill_bar_doc);
+    docs.push(popup_doc);
+
+    let mut loader = LayoutLoader::from_docs(docs);
+    loader.set_exact_width_overrides(true);
+    let mut shell = DawnUiShell::new(loader, (800, 600), Box::new(MemoryClipboard::default()));
+    assert!(shell
+        .open_in_layer(LEGACY_SKILL_BAR_HASH, ScreenLayer::Hud, false)
+        .is_ok());
+    if let Some(screen) = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == LEGACY_SKILL_BAR_HASH)
+    {
+        bind_legacy_skill_bar_widgets(screen);
+    }
+
+    let mut host = ScreenHost::new((800, 600), shell);
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach_world_items");
+    host
+}
+
+#[test]
+fn right_click_dismissal_does_not_leak_mouse_up_into_f4_bag_item() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let vfs = world_vfs_from_data_dir(&data_dir);
+    let mut sim = WorldSimulation::new(vfs).expect("WorldSimulation");
+    sim.world.skills = synthetic_combat_skill_table();
+    let mut session = GameSession::new(sim);
+    session.sim.world.local_skills.apply_learned_level(105, 4);
+
+    let mut host = setup_skill_bar_host(&data_dir, session);
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100u32;
+
+    // Open F4 inventory underneath and place a usable medicine item at bag cell (0, 0).
+    let f4_res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::F4,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(f4_res.opened, Some(F4_INVENTORY_HASH));
+
+    let pkt = ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+        7001,
+        1,
+        0,
+        1,
+        1,
+        0,
+        ItemGridCoord::new(ROOM_BAG, 0, 0),
+    )));
+    let raw = ProtocolDispatcher::new()
+        .encode_s2c(&pkt)
+        .expect("encode S2cItemSync")
+        .to_vec();
+    assert!(host.world_session_mut().unwrap().feed_network_frame(&raw));
+    host.world_session_mut().unwrap().drain_outbound_packets();
+
+    let cell_0_0 = {
+        let f4 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == F4_INVENTORY_HASH)
+            .expect("F4 open");
+        let grid_id = f4.tree.find("ItemGrid").expect("F4 ItemGrid");
+        let rect = f4.tree.widget(grid_id).expect("ItemGrid widget").absolute;
+        PointI::new(rect.x + rect.width / 10, rect.y + rect.height / 24)
+    };
+
+    // Open Right selector popup.
+    let right_pt = slot_center(&host, "ImediaRightSkill");
+    click_host_point(
+        &mut host,
+        right_pt.x,
+        right_pt.y,
+        MouseButton::Left,
+        &mut now_ms,
+        &metrics,
+    );
+    let right_105_key = SpriteKey::from_path_bytes(br"\uimage\skill\right_105.spr", 0);
+    assert!(host
+        .draw_list(now_ms, &metrics)
+        .quads()
+        .any(|q| q.key == right_105_key));
+
+    // Right-click over F4 bag cell (0, 0): MouseDown keeps popup open, MouseUp dismisses without using item.
+    let cell_logical = (cell_0_0.x as f32, cell_0_0.y as f32);
+    now_ms += 16;
+    let _ = host.handle_input(
+        &InputEvent::MouseMove {
+            logical: cell_logical,
+            physical: (f64::from(cell_0_0.x), f64::from(cell_0_0.y)),
+        },
+        now_ms,
+        &metrics,
+    );
+    now_ms += 16;
+    let rdown = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Right,
+            logical: cell_logical,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(rdown.consumed);
+    assert!(
+        host.draw_list(now_ms, &metrics)
+            .quads()
+            .any(|q| q.key == right_105_key),
+        "MouseDown Right must keep popup open until MouseUp Right"
+    );
+
+    now_ms += 16;
+    let rup = host.handle_input(
+        &InputEvent::MouseUp {
+            button: MouseButton::Right,
+            logical: cell_logical,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(rup.consumed);
+    assert!(
+        !host
+            .draw_list(now_ms, &metrics)
+            .quads()
+            .any(|q| q.key == right_105_key),
+        "MouseUp Right must dismiss popup"
+    );
+    assert!(
+        host.world_session_mut()
+            .unwrap()
+            .drain_outbound_packets()
+            .is_empty(),
+        "dismissing skill selector by right-click must not leak MouseUp Right into F4 bag item use"
+    );
+
+    // Subsequent right-click at the same F4 bag cell (popup closed) does use the item.
+    click_host_point(
+        &mut host,
+        cell_0_0.x,
+        cell_0_0.y,
+        MouseButton::Right,
+        &mut now_ms,
+        &metrics,
+    );
+    let sent = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert_eq!(
+        sent,
+        vec![ClientPacket::UseItem(
+            C2sUseItem::new(ROOM_BAG, 0, 0).unwrap()
+        )]
+    );
+}
+
+#[test]
+fn empty_right_selector_does_not_get_stuck_or_swallow_next_input() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let vfs = world_vfs_from_data_dir(&data_dir);
+    let mut sim = WorldSimulation::new(vfs).expect("WorldSimulation");
+    sim.world.skills = synthetic_combat_skill_table();
+    let mut session = GameSession::new(sim);
+    // Only passive skill 103 learned -> zero active skills for Right selector.
+    session.sim.world.local_skills.apply_learned_level(103, 5);
+
+    let mut host = setup_skill_bar_host(&data_dir, session);
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100u32;
+
+    // Open F4 so we can observe whether the next Escape input is swallowed or reaches normal handling.
+    let f4_res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::F4,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(f4_res.opened, Some(F4_INVENTORY_HASH));
+
+    // Clicking ImediaRightSkill with 0 active skills must not stick an invisible selector.
+    let right_pt = slot_center(&host, "ImediaRightSkill");
+    click_host_point(
+        &mut host,
+        right_pt.x,
+        right_pt.y,
+        MouseButton::Left,
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(!host
+        .draw_list(now_ms, &metrics)
+        .quads()
+        .any(|q| q.key == SpriteKey::from_path_bytes(br"\uimage\skill\passive_103.spr", 0)));
+
+    now_ms += 16;
+    let esc_res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: AppKeyCode::Escape,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(
+        esc_res.closed,
+        Some(F4_INVENTORY_HASH),
+        "Escape must close F4 rather than being swallowed by an empty Right selector"
+    );
+
+    // Clicking ImediaRightSkill again followed by ImediaLeftSkill opens Left selector on the first click.
+    click_host_point(
+        &mut host,
+        right_pt.x,
+        right_pt.y,
+        MouseButton::Left,
+        &mut now_ms,
+        &metrics,
+    );
+    let left_pt = slot_center(&host, "ImediaLeftSkill");
+    click_host_point(
+        &mut host,
+        left_pt.x,
+        left_pt.y,
+        MouseButton::Left,
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        host.draw_list(now_ms, &metrics)
+            .quads()
+            .any(|q| q.key == SpriteKey::from_path_bytes(br"\uimage\skill\unarmed_1.spr", 0)),
+        "Left selector must open immediately after clicking empty Right selector"
     );
 }

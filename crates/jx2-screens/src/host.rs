@@ -148,8 +148,9 @@ pub use shop::{
 };
 pub use skill_screen::{
     bind_legacy_skill_bar_widgets, compose_legacy_f5_layout, draw_legacy_skill_bar_overlay,
-    prepare_legacy_skill_bar_layout, LEGACY_F5_FRAME_HASH, LEGACY_QUICKBAR_HASH,
-    LEGACY_SKILL_BAR_HASH,
+    draw_skill_tree_popup_overlay, prepare_legacy_skill_bar_layout, skill_tree_popup_skill_at,
+    SkillBarSelectorMode, SkillBarSelectorState, LEGACY_F5_FRAME_HASH, LEGACY_QUICKBAR_HASH,
+    LEGACY_SKILL_BAR_HASH, LEGACY_SKILL_TREE_POPUP_HASH,
 };
 pub use stall::{
     LEGACY_STALL_BUY_CONFIRM_HASH, LEGACY_STALL_BUY_PANEL_HASH, LEGACY_STALL_MANAGE_PANEL_HASH,
@@ -401,6 +402,26 @@ struct WorldItems {
     show_coat: bool,
 }
 
+fn is_over_skill_bar_slot(shell: &DawnUiShell, point: PointI) -> bool {
+    let Some(top_screen) = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| shell.accepts_input(s.id) && s.tree.hit_test(point).is_some())
+    else {
+        return false;
+    };
+    if top_screen.hash != skill_screen::LEGACY_SKILL_BAR_HASH {
+        return false;
+    }
+    let Some(hit_id) = top_screen.tree.hit_test_interactive(point) else {
+        return false;
+    };
+    ["ImediaLeftSkill", "ImediaRightSkill"]
+        .iter()
+        .any(|name| top_screen.tree.find(name) == Some(hit_id))
+}
+
 fn selected_other_player(world: &WorldItems) -> Option<&jx2_world::WorldEntity> {
     let sim_world = &world.session.sim.world;
     let key = sim_world.selected_entity()?;
@@ -479,6 +500,7 @@ struct LegacyF5Assets {
     frame: LayoutDoc,
     jump: Option<LayoutDoc>,
     branches: HashMap<u32, LayoutDoc>,
+    skill_tree_popup: Option<LayoutDoc>,
 }
 
 fn load_optional_layout(archives: &[PakArchive], hash: u32) -> Option<LayoutDoc> {
@@ -674,6 +696,12 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
         ));
     }
 
+    let skill_tree_popup =
+        load_optional_layout(archives, skill_screen::LEGACY_SKILL_TREE_POPUP_HASH);
+    if let Some(doc) = skill_tree_popup.as_ref() {
+        docs.push(doc.clone());
+    }
+
     let f5_assets =
         load_optional_layout(archives, skill_screen::LEGACY_F5_FRAME_HASH).and_then(|frame| {
             let jump = load_optional_layout(archives, COMMON_MOVEMENT_SKILL_HASH);
@@ -697,6 +725,7 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
                 frame,
                 jump,
                 branches,
+                skill_tree_popup,
             })
         });
 
@@ -2752,6 +2781,25 @@ impl ScreenHost {
         None
     }
 
+    fn build_skill_tree_popup_selector(
+        &self,
+        active: Option<skill_screen::SkillBarSelectorMode>,
+    ) -> skill_screen::SkillBarSelectorState {
+        let mut selector = self
+            .legacy_f5_assets
+            .as_ref()
+            .and_then(|assets| assets.skill_tree_popup.as_ref())
+            .or_else(|| {
+                self.shell
+                    .loader()
+                    .by_hash(skill_screen::LEGACY_SKILL_TREE_POPUP_HASH)
+            })
+            .map(skill_screen::SkillBarSelectorState::from_layout)
+            .unwrap_or_default();
+        selector.active = active;
+        selector
+    }
+
     pub fn attach_world_items(
         &mut self,
         mut session: GameSession,
@@ -2800,13 +2848,17 @@ impl ScreenHost {
             &session,
             skill_screen::local_player_dw_id(&session),
         );
+        let skill_ui = skill_screen::SkillUiState {
+            selector: self.build_skill_tree_popup_selector(None),
+            ..Default::default()
+        };
         self.world = Some(WorldItems {
             session,
             controller,
             router,
             camera,
             tables,
-            skill_ui: skill_screen::SkillUiState::default(),
+            skill_ui,
             quest_ui: quest_log::QuestLogUiState::default(),
             chat_ui: chat::ChatUiState::default(),
             party_ui: party::PartyUiState::default(),
@@ -3437,6 +3489,95 @@ impl ScreenHost {
         ) {
             if let Some(world) = self.world.as_mut() {
                 world.left_world_move_held = false;
+            }
+        }
+        if !self.shell.has_modal() {
+            let selector_active = self.world.as_mut().and_then(|world| {
+                let mode = world.skill_ui.selector.active?;
+                if world
+                    .skill_ui
+                    .selector
+                    .layout_cells(&world.session, self.shell.viewport())
+                    .is_none()
+                {
+                    world.skill_ui.selector.active = None;
+                    return None;
+                }
+                Some(mode)
+            });
+            if let Some(mode) = selector_active {
+                match event {
+                    InputEvent::MouseDown {
+                        button: MouseButton::Left,
+                        ..
+                    } => {
+                        let viewport = self.shell.viewport();
+                        let over_slot = is_over_skill_bar_slot(&self.shell, self.last_cursor);
+                        if let Some(world) = self.world.as_mut() {
+                            if let Some((skill_id, level)) = skill_screen::skill_tree_popup_skill_at(
+                                &world.skill_ui.selector,
+                                &world.session,
+                                viewport,
+                                self.last_cursor,
+                            ) {
+                                match mode {
+                                    skill_screen::SkillBarSelectorMode::Left => {
+                                        let _ =
+                                            world.session.select_left_skill(skill_id, Some(level));
+                                    }
+                                    skill_screen::SkillBarSelectorMode::Right => {
+                                        let _ =
+                                            world.session.select_right_skill(skill_id, Some(level));
+                                    }
+                                }
+                                world.skill_ui.selector.active = None;
+                                world.hovered_world_target = None;
+                                return ShellResult {
+                                    consumed: true,
+                                    redraw: true,
+                                    ..ShellResult::default()
+                                };
+                            }
+                            if !over_slot {
+                                world.skill_ui.selector.active = None;
+                                world.hovered_world_target = None;
+                                return ShellResult {
+                                    consumed: true,
+                                    redraw: true,
+                                    ..ShellResult::default()
+                                };
+                            }
+                        }
+                    }
+                    // Dismiss on MouseUp (legacy WM_RBUTTONUP 0x00703e50) so MouseUp doesn't leak into F4 bag item use.
+                    InputEvent::MouseDown {
+                        button: MouseButton::Right,
+                        ..
+                    } => {
+                        if let Some(world) = self.world.as_mut() {
+                            world.hovered_world_target = None;
+                        }
+                        return ShellResult {
+                            consumed: true,
+                            ..ShellResult::default()
+                        };
+                    }
+                    InputEvent::MouseUp {
+                        button: MouseButton::Right,
+                        ..
+                    } => {
+                        if let Some(world) = self.world.as_mut() {
+                            world.skill_ui.selector.active = None;
+                            world.hovered_world_target = None;
+                        }
+                        return ShellResult {
+                            consumed: true,
+                            redraw: true,
+                            ..ShellResult::default()
+                        };
+                    }
+                    _ => {}
+                }
             }
         }
         if matches!(
@@ -7352,6 +7493,17 @@ impl ScreenHost {
             world.skill_ui.pending_drag = None;
             return false;
         }
+        if world.skill_ui.selector.active.is_some() {
+            let visible = world
+                .skill_ui
+                .selector
+                .layout_cells(&world.session, self.shell.viewport())
+                .is_some();
+            world.skill_ui.selector.active = None;
+            if visible {
+                return true;
+            }
+        }
         if world.player_menu.take().is_some() {
             return true;
         }
@@ -7611,19 +7763,29 @@ impl ScreenHost {
                         }
                     }
                     open_target @ (OpenTarget::LeftSkill | OpenTarget::RightSkill) => {
-                        let target_slot = if matches!(open_target, OpenTarget::LeftSkill) {
-                            skill_screen::SkillTreeSlot::Left
+                        let target_mode = if matches!(open_target, OpenTarget::LeftSkill) {
+                            skill_screen::SkillBarSelectorMode::Left
                         } else {
-                            skill_screen::SkillTreeSlot::Right
+                            skill_screen::SkillBarSelectorMode::Right
                         };
+                        let prev_active = self
+                            .world
+                            .as_ref()
+                            .and_then(|world| world.skill_ui.selector.active);
+                        let mut next_selector = self.build_skill_tree_popup_selector(prev_active);
                         if let Some(world) = self.world.as_mut() {
-                            // TODO(FEAT-22-45B): replace stub toggle with KUiSkillTree popup open/load.
-                            world.skill_ui.skill_tree_open =
-                                if world.skill_ui.skill_tree_open == Some(target_slot) {
+                            let has_candidates =
+                                skill_screen::SkillBarSelectorState::has_candidates(
+                                    &world.session,
+                                    target_mode,
+                                );
+                            next_selector.active =
+                                if !has_candidates || prev_active == Some(target_mode) {
                                     None
                                 } else {
-                                    Some(target_slot)
+                                    Some(target_mode)
                                 };
+                            world.skill_ui.selector = next_selector;
                             result.consumed = true;
                             result.redraw = true;
                         }
@@ -8180,6 +8342,38 @@ impl ScreenHost {
                     | world_huds::SCRIPT_INTERACTIVE_WHISPER
             )
         };
+        let mut pending_script_cmds: Vec<ScriptHostCommand> = Vec::new();
+        fn strip_open_target(name: &str) -> &str {
+            name.strip_prefix("[[")
+                .and_then(|s| s.strip_suffix("]]"))
+                .unwrap_or(name)
+        }
+        let is_skillbar_open = |action: &UiAction| match action {
+            UiAction::OpenScreen(name) => matches!(
+                classify_open_target(strip_open_target(name)),
+                OpenTarget::LeftSkill | OpenTarget::RightSkill
+            ),
+            _ => false,
+        };
+        for action in &result.actions {
+            if let UiAction::OpenScreen(name) = action {
+                let stripped = strip_open_target(name);
+                if matches!(
+                    classify_open_target(stripped),
+                    OpenTarget::LeftSkill | OpenTarget::RightSkill
+                ) {
+                    pending_script_cmds.push(ScriptHostCommand::OpenWindow {
+                        target: stripped.to_owned(),
+                    });
+                }
+            }
+        }
+        if !pending_script_cmds.is_empty() {
+            result.actions.retain(|action| !is_skillbar_open(action));
+            result.consumed = true;
+            result.redraw = true;
+        }
+
         let tokens: Vec<String> = result
             .actions
             .iter()
@@ -8189,6 +8383,9 @@ impl ScreenHost {
             })
             .collect();
         if tokens.is_empty() {
+            if !pending_script_cmds.is_empty() {
+                self.apply_script_commands(pending_script_cmds, result, now_ms);
+            }
             return;
         }
         result
@@ -8197,8 +8394,6 @@ impl ScreenHost {
         result.scripts.retain(|s| !is_handled(s));
         result.consumed = true;
         result.redraw = true;
-
-        let mut pending_script_cmds: Vec<ScriptHostCommand> = Vec::new();
         for token in tokens {
             match token.as_str() {
                 SCRIPT_F3_CLOSE => {
@@ -9310,7 +9505,13 @@ impl ScreenHost {
                     self.legacy_f5_assets = legacy_f5_assets;
                     ensure_chat_panel_open(&mut self.shell, self.pak_source.as_ref());
                     ensure_quickbar_open(&mut self.shell, self.pak_source.as_ref());
+                    let prev_active = self
+                        .world
+                        .as_ref()
+                        .and_then(|world| world.skill_ui.selector.active);
+                    let next_selector = self.build_skill_tree_popup_selector(prev_active);
                     if let Some(world) = self.world.as_mut() {
+                        world.skill_ui.selector = next_selector;
                         let _ = world.session.feed_tcp_frame(&initial_frame);
                         sync_legacy_f5_route_layout(
                             &mut self.shell,
@@ -10107,6 +10308,14 @@ impl ScreenHost {
                 },
             );
             list.extend(shell_list);
+            if !self.shell.has_modal() && world.skill_ui.selector.active.is_some() {
+                skill_screen::draw_skill_tree_popup_overlay(
+                    &world.skill_ui.selector,
+                    &world.session,
+                    viewport,
+                    &mut list,
+                );
+            }
             if !hide_party_hud {
                 party::draw_party_hud_tooltip_overlay(
                     &self.shell,

@@ -171,11 +171,21 @@ fn clicking_player_bar_chat_minimap_and_role_status_never_raises_above_f3_f4_f5_
     let metrics = FontMetrics::new(&h.fonts);
 
     let hud_targets: &[(&str, u32, &[&str], bool)] = &[
-        ("PlayerBar", LEGACY_CHAT_PANEL_HASH, &["WndMain"], true),
+        (
+            "PlayerBar",
+            LEGACY_CHAT_PANEL_HASH,
+            &[
+                "BtnMotionState_Run",
+                "BtnFightMode_Normal",
+                "BtnBiaoQing",
+                "BtnZhiTiDongZhuo",
+            ],
+            true,
+        ),
         (
             "Chat",
             LEGACY_CHAT_PANEL_HASH,
-            &["InputEdit", "ChatRoom_List", "WndMain"],
+            &["InputEdit", "ChatRoom_List"],
             true,
         ),
         ("Minimap", LEGACY_MINIMAP_HASH, &[], true),
@@ -375,4 +385,41 @@ fn synthetic_hud_normal_modal_partition_survives_clicks() {
     assert_hud_partition_invariant(&shell);
     let hashes_after: Vec<u32> = shell.screens().iter().map(|s| s.hash).collect();
     assert_eq!(hashes_after, vec![0x1002, 0x1001, 0x2001, 0x3001, 0x2002]);
+}
+
+#[test]
+fn clicking_player_bar_never_blocks_skill_bar_slots() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping PlayerBar/SkillBar pass-through test: data dir not found");
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    // Click a non-opening PlayerBar button to raise 0x181bce67 above 0xbf32c1af in ScreenLayer::Hud.
+    click_widget(
+        &mut h.host,
+        LEGACY_CHAT_PANEL_HASH,
+        "BtnMotionState_Run",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(
+        z_order(&h.host, LEGACY_SKILL_BAR_HASH) < z_order(&h.host, LEGACY_CHAT_PANEL_HASH),
+        "PlayerBar/Chat HUD should now sit above SkillBar inside ScreenLayer::Hud"
+    );
+
+    // Clicking ImediaLeftSkill must still pass through WndMain (Penetrable=1) and open KUiSkillTree.
+    click_widget(
+        &mut h.host,
+        LEGACY_SKILL_BAR_HASH,
+        "ImediaLeftSkill",
+        &mut h.now_ms,
+        &metrics,
+    );
+    let dl = h.host.draw_list(h.now_ms, &metrics);
+    assert!(
+        dl.texts().any(|t| t.text.as_ref() == "1"),
+        "KUiSkillTree selector popup must open with default normal attack level '1' even when PlayerBar is above SkillBar"
+    );
 }

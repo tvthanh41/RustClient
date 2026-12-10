@@ -669,7 +669,7 @@ fn filter_tab_click_does_not_raise_overlapping_screen_behind_chat() {
     h.now_ms += 16;
     h.host.tick(h.now_ms);
 
-    // Open F3, then click the unobstructed right side of WndMain:
+    // Open F3, then click an unobstructed non-opening PlayerBar child button:
     // Chat is in ScreenLayer::Hud and must remain strictly below F3.
     press_key(&mut h.host, AppKeyCode::F3, &mut h.now_ms, &metrics);
     let chat_click_pt = {
@@ -680,17 +680,32 @@ fn filter_tab_click_does_not_raise_overlapping_screen_behind_chat() {
             .iter()
             .find(|s| s.hash == LEGACY_CHAT_PANEL_HASH)
             .expect("legacy chat open");
-        let wnd_main = chat
-            .tree
-            .widget(chat.tree.find("WndMain").expect("WndMain"))
-            .expect("WndMain widget")
-            .absolute;
-        (wnd_main.right() - 8, wnd_main.bottom() - 8)
+        let f3 = h
+            .host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .expect("F3 open");
+        [
+            "BtnMotionState_Run",
+            "BtnFightMode_Normal",
+            "BtnBiaoQing",
+            "BtnZhiTiDongZhuo",
+        ]
+        .into_iter()
+        .find_map(|name| {
+            let id = chat.tree.find(name)?;
+            let center = chat.tree.widget(id)?.absolute.center();
+            (chat.tree.hit_test(center).is_some() && f3.tree.hit_test(center).is_none())
+                .then_some(center)
+        })
+        .expect("unobstructed non-opening PlayerBar child button")
     };
     click_point_no_tick(
         &mut h.host,
-        chat_click_pt.0,
-        chat_click_pt.1,
+        chat_click_pt.x,
+        chat_click_pt.y,
         &mut h.now_ms,
         &metrics,
     );
@@ -704,7 +719,7 @@ fn filter_tab_click_does_not_raise_overlapping_screen_behind_chat() {
     };
     assert!(
         z_order(&h.host, LEGACY_CHAT_PANEL_HASH) < z_order(&h.host, LEGACY_F3_FRAME_HASH),
-        "Chat HUD must remain strictly below F3 after clicking unobstructed WndMain"
+        "Chat HUD must remain strictly below F3 after clicking unobstructed PlayerBar button"
     );
 
     let dl = h.host.draw_list(h.now_ms, &metrics);
