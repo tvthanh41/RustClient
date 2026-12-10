@@ -797,7 +797,7 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
         ("TabPage_4_FemaleName", ""),
         ("TabPage_4_MaleName", ""),
         ("TabPage_4_TxtDate", ""),
-        ("TabPage_4_TxtValue", "0"),
+        ("TabPage_4_TxtValue", ""),
     ] {
         if let Some(id) = screen.tree.find(tab4_widget) {
             if let Some(w) = screen.tree.widget_mut(id) {
@@ -1277,11 +1277,15 @@ impl ItemScreenController {
 
     /// Sets whether F3 Tab 4 (`Kết hôn`) is enabled, updating `BtnInfoPad_4` gating on `screen`.
     pub fn set_f3_marriage_enabled(&mut self, screen: Option<&mut OpenScreen>, enabled: bool) {
+        let was_tab4 = self.active_f3_tab == 4;
         self.f3_marriage_enabled = enabled;
+        if !enabled && was_tab4 {
+            self.active_f3_tab = 0;
+        }
         if let Some(screen) = screen {
             if screen.hash == LEGACY_F3_FRAME_HASH {
                 apply_f3_tab_gating(screen, enabled);
-                if !enabled && self.active_f3_tab == 4 {
+                if !enabled && was_tab4 {
                     self.set_f3_tab(screen, 0);
                 }
             }
@@ -1934,7 +1938,11 @@ impl ItemScreenController {
                 return;
             }
             if self.active_f3_tab == 2 {
-                append_f3_tab2_pet_info(screen, part);
+                append_f3_tab2_pet_info(screen, part, session);
+                return;
+            }
+            if self.active_f3_tab == 4 {
+                append_f3_tab4_marriage_info(screen, part, session);
                 return;
             }
             if self.active_f3_tab != 0 {
@@ -3888,10 +3896,13 @@ fn push_tab2_text(
     part.stats.texts += 1;
 }
 
-fn append_f3_tab2_pet_info(screen: &OpenScreen, part: &mut DrawList) {
+fn append_f3_tab2_pet_info(screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
     const DEFAULT_LABEL_COLOR: [u8; 3] = [130, 202, 156];
     const DEFAULT_VALUE_COLOR: [u8; 3] = [255, 255, 255];
     const DISABLED_BTN_COLOR: [u8; 3] = [160, 160, 160];
+
+    let roster = session.pet_summary();
+    let display_pet = roster.active_pet().or_else(|| roster.pets.first());
 
     let Some(page_id) = screen.tree.find("TabPage_2") else {
         return;
@@ -3906,6 +3917,14 @@ fn append_f3_tab2_pet_info(screen: &OpenScreen, part: &mut DrawList) {
     if page_clip.is_empty() {
         return;
     }
+
+    let attr_vals = screen
+        .tree
+        .find("TabPage_2_AttrTxtValues")
+        .and_then(|id| screen.tree.widget(id));
+    let val_color = attr_vals
+        .and_then(|w| w.props.get_color("Color"))
+        .unwrap_or(DEFAULT_VALUE_COLOR);
 
     if let Some(attr_txts) = screen
         .tree
@@ -3925,17 +3944,10 @@ fn append_f3_tab2_pet_info(screen: &OpenScreen, part: &mut DrawList) {
         let row_stride = row_h + attr_txts.props.get_i32("_TxtLineDist").unwrap_or(3);
         let h_txt_offset_len = attr_txts.props.get_i32("_HTxtOffsetLen").unwrap_or(0);
 
-        let attr_vals = screen
-            .tree
-            .find("TabPage_2_AttrTxtValues")
-            .and_then(|id| screen.tree.widget(id));
         let val_font = attr_vals
             .and_then(|w| w.props.get_i32("Font"))
             .map(|f| f.clamp(1, 200) as u16)
             .unwrap_or(label_font);
-        let val_color = attr_vals
-            .and_then(|w| w.props.get_color("Color"))
-            .unwrap_or(DEFAULT_VALUE_COLOR);
         let val_x = attr_vals
             .and_then(|w| w.props.get_i32("_ValueLeft"))
             .map(|left| page.absolute.x + left)
@@ -3976,10 +3988,21 @@ fn append_f3_tab2_pet_info(screen: &OpenScreen, part: &mut DrawList) {
             );
             if i != 0 {
                 let val_rect = RectI::new(val_x, y, val_w, row_h);
+                let val_text = match display_pet {
+                    Some(pet) => match i {
+                        1 => pet.display_name(),
+                        5 => format!("{}/{}", pet.stat0, pet.stat1),
+                        6 => roster.lingli.to_string(),
+                        7 => roster.secondary_stat.to_string(),
+                        9 => format!("Lv.{}", roster.innate_skill_level),
+                        _ => "-".to_string(),
+                    },
+                    None => "-".to_string(),
+                };
                 push_tab2_text(
                     part,
                     page_id,
-                    "-".to_string(),
+                    val_text,
                     val_rect,
                     page_clip,
                     Tab2TextStyle {
@@ -3990,6 +4013,49 @@ fn append_f3_tab2_pet_info(screen: &OpenScreen, part: &mut DrawList) {
                         v_align: 1,
                     },
                 );
+            }
+        }
+    }
+
+    if let Some(pet) = display_pet {
+        if !pet.assist_skills.is_empty() {
+            if let Some(skill_backs) = screen
+                .tree
+                .find("TabPage_2_imgSkillBacks")
+                .and_then(|id| screen.tree.widget(id))
+            {
+                let h_dist = screen
+                    .tree
+                    .find("TabPage_2_objSkills")
+                    .and_then(|id| screen.tree.widget(id))
+                    .and_then(|w| w.props.get_i32("_HDist"))
+                    .unwrap_or(51);
+                let slot_w = skill_backs.absolute.width.max(76);
+                let slot_stride = h_dist.max(slot_w + 4);
+                let row_h = skill_backs.absolute.height.max(18);
+                let font = attr_vals
+                    .and_then(|w| w.props.get_i32("Font"))
+                    .map(|f| f.clamp(1, 200) as u16)
+                    .unwrap_or(12)
+                    .min(12);
+                for (idx, skill) in pet.assist_skills.iter().take(4).enumerate() {
+                    let x = skill_backs.absolute.x + (idx as i32) * slot_stride;
+                    let rect = RectI::new(x, skill_backs.absolute.y, slot_w, row_h);
+                    push_tab2_text(
+                        part,
+                        page_id,
+                        format!("{} Lv.{}", skill.skill_id, skill.level),
+                        rect,
+                        page_clip,
+                        Tab2TextStyle {
+                            font,
+                            color: val_color,
+                            border: None,
+                            h_align: 0,
+                            v_align: 1,
+                        },
+                    );
+                }
             }
         }
     }
@@ -4047,26 +4113,68 @@ fn append_f3_tab2_pet_info(screen: &OpenScreen, part: &mut DrawList) {
                 .get_color("MsgColor")
                 .unwrap_or(DEFAULT_LABEL_COLOR);
             let border = list_pet.props.get_color("MsgBorderColor");
-            let rect = RectI::new(
-                list_pet.absolute.x,
-                list_pet.absolute.y,
-                list_pet.absolute.width,
-                i32::from(font) + 4,
-            );
-            push_tab2_text(
-                part,
-                page_id,
-                "Chưa có bạn đồng hành".to_string(),
-                rect,
-                list_pet.absolute.intersect(&page_clip),
-                Tab2TextStyle {
-                    font,
-                    color,
-                    border,
-                    h_align: 0,
-                    v_align: 0,
-                },
-            );
+            let list_clip = list_pet.absolute.intersect(&page_clip);
+            if roster.pets.is_empty() {
+                let rect = RectI::new(
+                    list_pet.absolute.x,
+                    list_pet.absolute.y,
+                    list_pet.absolute.width,
+                    i32::from(font) + 4,
+                );
+                push_tab2_text(
+                    part,
+                    page_id,
+                    "Chưa có bạn đồng hành".to_string(),
+                    rect,
+                    list_clip,
+                    Tab2TextStyle {
+                        font,
+                        color,
+                        border,
+                        h_align: 0,
+                        v_align: 0,
+                    },
+                );
+            } else {
+                let row_h = i32::from(font) + 4;
+                let row_stride = row_h + 2;
+                let value_color = [255, 255, 255];
+                for (row_idx, pet) in roster.pets.iter().enumerate() {
+                    let y = list_pet.absolute.y + (row_idx as i32) * row_stride;
+                    let status_col = if pet.active {
+                        "Xuất chiến"
+                    } else {
+                        "Nghỉ"
+                    };
+                    let stat_col = if pet.locked {
+                        format!("Khóa {}/{}", pet.stat0, pet.stat1)
+                    } else {
+                        format!("{}/{}", pet.stat0, pet.stat1)
+                    };
+                    let cols = [
+                        (0, 135, pet.display_name()),
+                        (135, 65, status_col.to_string()),
+                        (200, 70, stat_col),
+                    ];
+                    for (dx, w, text) in cols {
+                        let rect = RectI::new(list_pet.absolute.x + dx, y, w, row_h);
+                        push_tab2_text(
+                            part,
+                            page_id,
+                            text,
+                            rect,
+                            list_clip,
+                            Tab2TextStyle {
+                                font,
+                                color: if pet.active { color } else { value_color },
+                                border,
+                                h_align: 0,
+                                v_align: 0,
+                            },
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -4114,6 +4222,59 @@ fn append_f3_tab2_pet_info(screen: &OpenScreen, part: &mut DrawList) {
                 },
             );
         }
+    }
+}
+
+fn append_f3_tab4_marriage_info(screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
+    let Some(info) = session.marriage_info() else {
+        return;
+    };
+    push_f3_widget_text(
+        screen,
+        part,
+        "TabPage_4_MaleName",
+        info.male_name,
+        [255, 255, 255],
+    );
+    push_f3_widget_text(
+        screen,
+        part,
+        "TabPage_4_FemaleName",
+        info.female_name,
+        [255, 255, 255],
+    );
+    push_f3_widget_text(
+        screen,
+        part,
+        "TabPage_4_TxtDate",
+        info.date_text,
+        [255, 255, 255],
+    );
+    push_f3_widget_text(
+        screen,
+        part,
+        "TabPage_4_TxtValue",
+        info.dong_tam_text,
+        [255, 255, 255],
+    );
+    for (idx, level) in info.skill_levels.iter().copied().enumerate() {
+        if level == 0 {
+            continue;
+        }
+        let primary = format!("TabPage_4_SkillBox{idx}");
+        let fallback = format!("TabPage_4_SkillBox_{idx}");
+        let widget_name = if screen.tree.find(&primary).is_some() {
+            primary
+        } else {
+            fallback
+        };
+        push_f3_widget_text(
+            screen,
+            part,
+            &widget_name,
+            level.to_string(),
+            [255, 255, 255],
+        );
     }
 }
 

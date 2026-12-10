@@ -1594,3 +1594,454 @@ fn f3_tab1_all_13_live_fields_edit_nickname_and_title_list_emit_packets() {
     }
     let _ = &mut sync;
 }
+
+#[test]
+fn f3_tab2_pet_and_tab4_marriage_live_sync_and_btn_infopad_4_gating() {
+    use jx2_protocol::{
+        S2cFriendRelationGroup, S2cFriendRelationMember, S2cFriendRelationSync, S2cSyncTaskValue,
+    };
+
+    let mut host = legacy_f3_tabs_host();
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100;
+
+    let sync = S2cPlayerNormalSync {
+        player_id: 2001,
+        sex: 0,
+        figure: 1,
+        level: 95,
+        camp: 11,
+        raw_0b: 0,
+        aux_0c: 0,
+        exp_low: 0,
+        exp_high: 0,
+        stat_15: 20,
+        stat_17: 20,
+        stat_19: 20,
+        stat_1b: 20,
+        stat_1d: 20,
+        field_1f: 0,
+        life: 5000,
+        field_27: 5000,
+        mana: 2000,
+        field_2f: 2000,
+        attr_11_raw: 0,
+        field_33: 0,
+        map_x: 0,
+        map_y: 0,
+        state_flags: 0x0001,
+        bag_silver: 0,
+        storage_silver: 0,
+        tong_name: String::new(),
+        tong_title: String::new(),
+        tong_field: 0,
+        tong_flag: 0,
+        stall_name: String::new(),
+        name: "LangKhach".to_string(),
+        secondary_name: String::new(),
+        feature_flags: 0,
+        player_word_ee: 0,
+        anti_addiction: AntiAddictionState::default(),
+        stat_f9: 0,
+        stat_fd: 0,
+        stat_101: 0,
+        stat_105: 0,
+        stat_109: 0,
+        tong_name_id: 0,
+    };
+    let mut dispatcher = ProtocolDispatcher::new();
+    let mut feed = |host: &mut ScreenHost, pkt: &ServerPacket| {
+        let bytes = dispatcher.encode_s2c(pkt).expect("encode_s2c").to_vec();
+        assert!(host.world_session_mut().unwrap().feed_network_frame(&bytes));
+    };
+
+    feed(
+        &mut host,
+        &ServerPacket::PlayerNormalSync(Box::new(sync.clone())),
+    );
+
+    // Open F3: BtnInfoPad_4 is hidden by default.
+    let res = host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::F3,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert_eq!(res.opened, Some(LEGACY_F3_FRAME_HASH));
+    {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        let btn4 = f3.tree.find("BtnInfoPad_4").unwrap();
+        assert!(f3
+            .tree
+            .widget(btn4)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+    }
+
+    // Feed S2C 0x3e "Phối ngẫu" + Marriage tasks + Pet tasks.
+    feed(
+        &mut host,
+        &ServerPacket::FriendRelationSync(Box::new(S2cFriendRelationSync::Snapshot {
+            header_byte: 0,
+            groups: vec![S2cFriendRelationGroup {
+                group: "Phối ngẫu".to_string(),
+                members: vec![S2cFriendRelationMember {
+                    online: true,
+                    name: "NgocNu".to_string(),
+                    friendliness: 300,
+                }],
+            }],
+        })),
+    );
+    for (task_id, value) in [
+        (2015, 88),
+        (2023, 200),
+        (2016, 2024 * 600 + 5 * 40 + 10),
+        (2017, 3),
+        (2560, 400),
+        (1535, 100),
+        (2912, 0),
+        (2907, (2 << 16) | 12),
+        (2902, 45 | (90 << 16)),
+        (2882, (300 << 8) | 2),
+        (2883, (301 << 8) | 3),
+        (2884, (302 << 8) | 4),
+    ] {
+        feed(
+            &mut host,
+            &ServerPacket::SyncTaskValue(S2cSyncTaskValue { task_id, value }),
+        );
+    }
+    let mut name_buf = [0u8; 16];
+    name_buf[..6].copy_from_slice(b"TieuHo");
+    for (i, chunk) in name_buf.as_chunks::<4>().0.iter().enumerate() {
+        feed(
+            &mut host,
+            &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+                task_id: 2861 + i as u32,
+                value: u32::from_le_bytes(*chunk) as i32,
+            }),
+        );
+    }
+    {
+        let session = host.world_session_mut().unwrap();
+        session.sim.world.local_skills.apply_learned_level(865, 4);
+        session
+            .sim
+            .world
+            .local_skills
+            .apply_learned_level(0x75c5, 3);
+    }
+
+    // Input/step syncs BtnInfoPad_4 visible, allowing Tab 4 click and rendering MarriageInfoView.
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (0.0, 0.0),
+            logical: (0.0, 0.0),
+        },
+        now_ms,
+        &metrics,
+    );
+    click_f3_widget(&mut host, "BtnInfoPad_4", &mut now_ms);
+    let draw_tab4 = host.draw_list(now_ms, &metrics);
+    let tab4_texts: Vec<&str> = draw_tab4.texts().map(|t| t.text.as_ref()).collect();
+    assert!(
+        tab4_texts.contains(&"LangKhach") && tab4_texts.contains(&"NgocNu"),
+        "Tab 4 must render MaleName/FemaleName, got {tab4_texts:?}"
+    );
+    assert!(
+        tab4_texts.contains(&"10/05/2024"),
+        "Tab 4 must render TxtDate, got {tab4_texts:?}"
+    );
+    assert!(
+        tab4_texts.contains(&"88/200"),
+        "Tab 4 must render Đồng tâm TxtValue, got {tab4_texts:?}"
+    );
+    let skill_box0_id = {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        f3.tree.find("TabPage_4_SkillBox0").unwrap()
+    };
+    assert!(
+        draw_tab4
+            .texts()
+            .any(|t| t.widget == skill_box0_id && t.text.as_ref() == "4"),
+        "Tab 4 must render skill level '4' on TabPage_4_SkillBox0"
+    );
+
+    // Switch to Tab 2 and verify AttrTxts per-row rect.y alignment & dedicated assist_skills area.
+    click_f3_widget(&mut host, "BtnInfoPad_2", &mut now_ms);
+    let (tab2_page_id, skill_backs_abs, val_x) = {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        let page = f3.tree.find("TabPage_2").unwrap();
+        let backs = f3
+            .tree
+            .widget(f3.tree.find("TabPage_2_imgSkillBacks").unwrap())
+            .unwrap()
+            .absolute;
+        let attr_vals = f3
+            .tree
+            .widget(f3.tree.find("TabPage_2_AttrTxtValues").unwrap())
+            .unwrap();
+        let vx = attr_vals
+            .props
+            .get_i32("_ValueLeft")
+            .map(|left| f3.tree.widget(page).unwrap().absolute.x + left)
+            .unwrap_or(attr_vals.absolute.x);
+        (page, backs, vx)
+    };
+    let draw_tab2 = host.draw_list(now_ms, &metrics);
+    let tab2_texts: Vec<&str> = draw_tab2.texts().map(|t| t.text.as_ref()).collect();
+    assert!(
+        !tab2_texts.contains(&"Chưa có bạn đồng hành"),
+        "Tab 2 must not show empty placeholder when pets exist"
+    );
+    assert!(
+        tab2_texts.contains(&"Xuất chiến"),
+        "Tab 2 must render active pet status, got {tab2_texts:?}"
+    );
+    assert!(
+        tab2_texts.contains(&"Khóa 45/90"),
+        "Tab 2 must render lock badge and stats in listPet, got {tab2_texts:?}"
+    );
+    for (label, expected_value) in [
+        ("Tên thú nuôi", "TieuHo"),
+        ("Tư chất", "45/90"),
+        ("Điểm nâng cấp", "4"),
+        ("Điểm linh lực", "1"),
+        ("Cấp Giáng Linh Thuật", "Lv.3"),
+    ] {
+        let label_cmd = draw_tab2
+            .texts()
+            .find(|t| t.widget == tab2_page_id && t.text.as_ref() == label)
+            .unwrap_or_else(|| panic!("Tab 2 missing AttrTxts label '{label}'"));
+        let val_cmd = draw_tab2
+            .texts()
+            .find(|t| {
+                t.widget == tab2_page_id
+                    && t.rect.x == val_x
+                    && t.rect.y == label_cmd.rect.y
+                    && t.text.as_ref() == expected_value
+            })
+            .unwrap_or_else(|| {
+                let same_y: Vec<_> = draw_tab2
+                    .texts()
+                    .filter(|t| t.widget == tab2_page_id && t.rect.y == label_cmd.rect.y)
+                    .map(|t| (t.text.as_ref(), t.rect.x))
+                    .collect();
+                panic!(
+                    "Tab 2 row '{label}' (y={}) expected value '{expected_value}' at x={val_x}, found {same_y:?}",
+                    label_cmd.rect.y
+                )
+            });
+        assert_eq!(val_cmd.rect.y, label_cmd.rect.y);
+    }
+    for skill_text in ["300 Lv.2", "301 Lv.3", "302 Lv.4"] {
+        let cmd = draw_tab2
+            .texts()
+            .find(|t| t.widget == tab2_page_id && t.text.as_ref() == skill_text)
+            .unwrap_or_else(|| panic!("Tab 2 missing assist skill '{skill_text}'"));
+        assert_eq!(
+            cmd.rect.y, skill_backs_abs.y,
+            "assist skill '{skill_text}' must render in TabPage_2_imgSkillBacks band (y={}), got y={}",
+            skill_backs_abs.y, cmd.rect.y
+        );
+    }
+
+    // Switch to Tab 4, then delete spouse via sub 0x09 (rel_type=0, state=0): auto-leaves Tab 4 -> Tab 0 & hides BtnInfoPad_4.
+    click_f3_widget(&mut host, "BtnInfoPad_4", &mut now_ms);
+    feed(
+        &mut host,
+        &ServerPacket::FriendRelationSync(Box::new(S2cFriendRelationSync::SingleRelation {
+            rel_type: 0,
+            state: 0,
+            reserved_0b: 0,
+            name: "NgocNu".to_string(),
+        })),
+    );
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (0.0, 0.0),
+            logical: (0.0, 0.0),
+        },
+        now_ms,
+        &metrics,
+    );
+    {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        let btn4 = f3.tree.find("BtnInfoPad_4").unwrap();
+        let btn0 = f3.tree.find("BtnInfoPad_0").unwrap();
+        let tab4 = f3.tree.find("TabPage_4").unwrap();
+        let main = f3.tree.find("Main").unwrap();
+        assert!(f3
+            .tree
+            .widget(btn4)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+        assert!(f3
+            .tree
+            .widget(btn0)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::CHECKED));
+        assert!(f3
+            .tree
+            .widget(tab4)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+        assert!(!f3
+            .tree
+            .widget(main)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+    }
+
+    // Re-sync spouse via sub 0x09 (rel_type=3), enter Tab 4, then delete via sub 0x0c: auto-leaves Tab 4 -> Tab 0.
+    feed(
+        &mut host,
+        &ServerPacket::FriendRelationSync(Box::new(S2cFriendRelationSync::SingleRelation {
+            rel_type: S2cFriendRelationSync::REL_SPOUSE,
+            state: 180,
+            reserved_0b: 0,
+            name: "NgocNu".to_string(),
+        })),
+    );
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (0.0, 0.0),
+            logical: (0.0, 0.0),
+        },
+        now_ms,
+        &metrics,
+    );
+    click_f3_widget(&mut host, "BtnInfoPad_4", &mut now_ms);
+    feed(
+        &mut host,
+        &ServerPacket::FriendRelationSync(Box::new(S2cFriendRelationSync::Delete {
+            group_name: "Phối ngẫu\n".to_string(),
+            names: vec!["NgocNu".to_string()],
+        })),
+    );
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (0.0, 0.0),
+            logical: (0.0, 0.0),
+        },
+        now_ms,
+        &metrics,
+    );
+    {
+        let f3 = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+            .unwrap();
+        assert!(f3
+            .tree
+            .widget(f3.tree.find("BtnInfoPad_4").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+        assert!(f3
+            .tree
+            .widget(f3.tree.find("TabPage_4").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+        assert!(!f3
+            .tree
+            .widget(f3.tree.find("Main").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+    }
+
+    // Re-sync spouse, enter Tab 4, then switch character (different player_id -> relations.clear()): must clear stale BtnInfoPad_4.
+    feed(
+        &mut host,
+        &ServerPacket::FriendRelationSync(Box::new(S2cFriendRelationSync::SingleRelation {
+            rel_type: S2cFriendRelationSync::REL_SPOUSE,
+            state: 220,
+            reserved_0b: 0,
+            name: "NgocNu".to_string(),
+        })),
+    );
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (0.0, 0.0),
+            logical: (0.0, 0.0),
+        },
+        now_ms,
+        &metrics,
+    );
+    click_f3_widget(&mut host, "BtnInfoPad_4", &mut now_ms);
+    let mut alt_sync = sync;
+    alt_sync.player_id = 2002;
+    feed(
+        &mut host,
+        &ServerPacket::PlayerNormalSync(Box::new(alt_sync)),
+    );
+    now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (0.0, 0.0),
+            logical: (0.0, 0.0),
+        },
+        now_ms,
+        &metrics,
+    );
+    let f3 = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+        .unwrap();
+    let btn4 = f3.tree.find("BtnInfoPad_4").unwrap();
+    assert!(
+        f3.tree
+            .widget(btn4)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN),
+        "BtnInfoPad_4 must hide after relations.clear() on character change"
+    );
+    assert!(
+        f3.tree
+            .widget(f3.tree.find("TabPage_4").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN),
+        "TabPage_4 must auto-leave to Tab 0 after relations.clear()"
+    );
+}

@@ -3,12 +3,13 @@ use std::sync::Arc;
 
 use std::time::{Duration, Instant};
 
-use jx2_app::GameSession;
+use jx2_app::{GameSession, PetAssistSkillView};
 use jx2_protocol::npc::{NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sNotify, C2sNotifyEnvelope, C2sRandomTaskCallBack, ClientPacket, ProtocolDispatcher,
-    S2cSyncTaskValue, S2cSyncWorld, S2cTaskProgressPacked, S2cTaskProgressText, ServerPacket,
+    S2cFriendRelationGroup, S2cFriendRelationMember, S2cFriendRelationSync, S2cSyncTaskValue,
+    S2cSyncWorld, S2cTaskProgressPacked, S2cTaskProgressText, ServerPacket,
 };
 use jx2_quest::{
     ClientTriggerTable, MainEventDef, QuestActionPoint, QuestEntryView, QuestFamily, QuestStatus,
@@ -712,4 +713,283 @@ fn sync_npc_quest_markers_requires_bound_local_player() {
             .quest_marker,
         None
     );
+}
+
+#[test]
+fn marriage_info_tracks_s2c_0x3e_spouse_and_tasks_2015_to_2023() {
+    let sim = WorldSimulation::new(real_vfs()).expect("WorldSimulation::new");
+    let mut session = GameSession::new(sim);
+    sync_world(&mut session);
+    sync_local_player(&mut session, 1001);
+
+    assert!(session.marriage_info().is_none());
+    assert!(!session.has_friend_relation_sync());
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::FriendRelationSync(Box::new(S2cFriendRelationSync::Snapshot {
+            header_byte: 0,
+            groups: vec![S2cFriendRelationGroup {
+                group: "Phối ngẫu".to_string(),
+                members: vec![S2cFriendRelationMember {
+                    online: false,
+                    name: "NgocNu".to_string(),
+                    friendliness: 120,
+                }],
+            }],
+        })),
+    );
+    assert!(session.has_friend_relation_sync());
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::FriendRelationSync(Box::new(S2cFriendRelationSync::Online {
+            state: 1,
+            reserved: 0,
+            name: "NgocNu".to_string(),
+        })),
+    );
+
+    for (task_id, value) in [
+        (2015u16, 150),
+        (2023, 500),
+        (2016, 2025 * 600 + 11 * 40 + 25),
+        (2017, 2),
+    ] {
+        feed_s2c(
+            &mut session,
+            &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+                task_id: u32::from(task_id),
+                value,
+            }),
+        );
+    }
+    session.sim.world.local_skills.apply_learned_level(865, 3);
+    session.sim.world.local_skills.apply_learned_level(869, 5);
+
+    let info = session.marriage_info().expect("marriage_info present");
+    assert_eq!(info.spouse_name, "NgocNu");
+    assert!(info.spouse_online);
+    assert_eq!(info.spouse_friendliness, 120);
+    assert_eq!(info.male_name, "Hero");
+    assert_eq!(info.female_name, "NgocNu");
+    assert_eq!(info.dong_tam_text, "150/500");
+    assert_eq!(info.date_text, "25/11/2025");
+    assert_eq!(info.portrait_index, Some(2));
+    assert_eq!(info.skill_levels, [3, 0, 0, 0, 5]);
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::FriendRelationSync(Box::new(S2cFriendRelationSync::Delete {
+            group_name: "Phối ngẫu".to_string(),
+            names: vec!["NgocNu".to_string()],
+        })),
+    );
+    assert!(session.marriage_info().is_none());
+
+    // SingleRelation rel_type=3 (REL_SPOUSE): online=true, friendliness=state as u32.
+    feed_s2c(
+        &mut session,
+        &ServerPacket::FriendRelationSync(Box::new(S2cFriendRelationSync::SingleRelation {
+            rel_type: S2cFriendRelationSync::REL_SPOUSE,
+            state: 250,
+            reserved_0b: 0,
+            name: "NgocNu".to_string(),
+        })),
+    );
+    let info2 = session
+        .marriage_info()
+        .expect("SingleRelation rel_type=3 must populate spouse");
+    assert!(info2.spouse_online);
+    assert_eq!(info2.spouse_friendliness, 250);
+
+    // Symmetric group matching: Delete with "Phối ngẫu\n" removes bare "Phối ngẫu" from SingleRelation.
+    feed_s2c(
+        &mut session,
+        &ServerPacket::FriendRelationSync(Box::new(S2cFriendRelationSync::Delete {
+            group_name: "Phối ngẫu\n".to_string(),
+            names: vec!["NgocNu".to_string()],
+        })),
+    );
+    assert!(session.marriage_info().is_none());
+
+    // SingleRelation rel_type=3 with state=0 keeps online=true (state is friendliness).
+    feed_s2c(
+        &mut session,
+        &ServerPacket::FriendRelationSync(Box::new(S2cFriendRelationSync::SingleRelation {
+            rel_type: S2cFriendRelationSync::REL_SPOUSE,
+            state: 0,
+            reserved_0b: 0,
+            name: "NgocNu".to_string(),
+        })),
+    );
+    let info3 = session.marriage_info().expect("spouse with state=0");
+    assert!(info3.spouse_online);
+    assert_eq!(info3.spouse_friendliness, 0);
+
+    // SingleRelation rel_type=0, state>=0 (divorce/removal) removes spouse from all groups.
+    feed_s2c(
+        &mut session,
+        &ServerPacket::FriendRelationSync(Box::new(S2cFriendRelationSync::SingleRelation {
+            rel_type: 0,
+            state: 0,
+            reserved_0b: 0,
+            name: "NgocNu".to_string(),
+        })),
+    );
+    assert!(
+        session.marriage_info().is_none(),
+        "SingleRelation rel_type=0, state>=0 must remove spouse"
+    );
+
+    // Symmetric group matching in reverse: Snapshot "Phối ngẫu\n" deleted by bare "Phối ngẫu".
+    feed_s2c(
+        &mut session,
+        &ServerPacket::FriendRelationSync(Box::new(S2cFriendRelationSync::Snapshot {
+            header_byte: 0,
+            groups: vec![S2cFriendRelationGroup {
+                group: "Phối ngẫu\n".to_string(),
+                members: vec![S2cFriendRelationMember {
+                    online: true,
+                    name: "NgocNu".to_string(),
+                    friendliness: 50,
+                }],
+            }],
+        })),
+    );
+    assert!(session.marriage_info().is_some());
+    feed_s2c(
+        &mut session,
+        &ServerPacket::FriendRelationSync(Box::new(S2cFriendRelationSync::Delete {
+            group_name: "Phối ngẫu".to_string(),
+            names: vec!["NgocNu".to_string()],
+        })),
+    );
+    assert!(session.marriage_info().is_none());
+}
+
+#[test]
+fn pet_summary_decodes_tasks_2861_to_2912_1535_2560_and_skill_0x75c5() {
+    let sim = WorldSimulation::new(real_vfs()).expect("WorldSimulation::new");
+    let mut session = GameSession::new(sim);
+    sync_world(&mut session);
+    sync_local_player(&mut session, 1001);
+
+    let mut tasks = vec![
+        (2560, 350),
+        (1535, 250),
+        (2912, 1),
+        (2907, (2 << 16) | 10),   // slot 0: locked, template 10
+        (2908, 20),               // slot 1: unlocked, template 20
+        (2902, 50 | (60 << 16)),  // slot 0 stats
+        (2903, 120 | (80 << 16)), // slot 1 stats
+        (2886, (500 << 8) | 4),   // slot 1 assist skill 0
+    ];
+    let pack_name = |base_task: u16, bytes: &[u8]| -> Vec<(u16, i32)> {
+        let mut buf = [0u8; 16];
+        let n = bytes.len().min(16);
+        buf[..n].copy_from_slice(&bytes[..n]);
+        buf.as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (base_task + i as u16, u32::from_le_bytes(*c) as i32))
+            .collect()
+    };
+    tasks.extend(pack_name(2861, b"<Pet>=A"));
+    tasks.extend(pack_name(2865, b"LinhThu"));
+
+    for (task_id, value) in tasks {
+        feed_s2c(
+            &mut session,
+            &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+                task_id: u32::from(task_id),
+                value,
+            }),
+        );
+    }
+    session
+        .sim
+        .world
+        .local_skills
+        .apply_learned_level(0x75c5, 5);
+
+    let roster = session.pet_summary();
+    assert_eq!(roster.lingli, 3);
+    assert_eq!(roster.secondary_stat, 2);
+    assert_eq!(roster.innate_skill_level, 5);
+    assert_eq!(roster.pets.len(), 2);
+    assert_eq!(roster.active_pet().map(|p| p.slot), Some(1));
+
+    assert_eq!(roster.pets[0].slot, 0);
+    assert_eq!(roster.pets[0].template_id, 10);
+    assert!(roster.pets[0].locked);
+    assert!(!roster.pets[0].active);
+    assert_eq!(roster.pets[0].name, "Pet  A");
+
+    assert_eq!(roster.pets[1].slot, 1);
+    assert_eq!(roster.pets[1].template_id, 20);
+    assert!(!roster.pets[1].locked);
+    assert!(roster.pets[1].active);
+    assert_eq!(roster.pets[1].name, "LinhThu");
+    assert_eq!(roster.pets[1].stat0, 120);
+    assert_eq!(roster.pets[1].stat1, 80);
+    assert_eq!(
+        roster.pets[1].assist_skills,
+        vec![PetAssistSkillView {
+            skill_id: 500,
+            level: 4
+        }]
+    );
+}
+
+#[test]
+fn pet_summary_resolves_real_pets_txt_from_vfs_for_unnamed_slot() {
+    let vfs = real_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new");
+    let mut session = GameSession::new(sim);
+    session.configure_pet_templates_from_vfs(&vfs);
+    sync_world(&mut session);
+    sync_local_player(&mut session, 1001);
+
+    // Unnamed pet slots (2861..2868 unset) with real template IDs from \settings\player\pet\pets.txt.
+    for (task_id, value) in [(2907u32, 1), (2908, 2)] {
+        feed_s2c(
+            &mut session,
+            &ServerPacket::SyncTaskValue(S2cSyncTaskValue { task_id, value }),
+        );
+    }
+    let roster = session.pet_summary();
+    assert_eq!(roster.pets.len(), 2);
+    assert_eq!(roster.pets[0].name, "");
+    assert_eq!(roster.pets[0].display_name(), "Độc Giáp Trùng");
+    assert_eq!(roster.pets[1].display_name(), "Dơi");
+
+    // Verify AES-encrypted pets.txt loading via xx_config.ini (Switch=1) and NpcTemplateName fallback.
+    let tmp = std::env::temp_dir().join(format!("jx2_pets_aes_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let pet_dir = tmp.join("settings").join("player").join("pet");
+    std::fs::create_dir_all(&pet_dir).expect("create temp pet dir");
+    let tsv = "ID\tNpcTemplateName\tDefaultPetName\r\n5\tFallbackNpc\t\r\n6\tNpcSix\tPetSix\r\n";
+    let key = jx2_data::default_client_tab_aes_key();
+    let enc = jx2_data::aes_tab::encode_hex_aes256_cbc(tsv.as_bytes(), &key);
+    std::fs::write(
+        tmp.join("settings").join("xx_config.ini"),
+        "[Main]\r\nSwitch=1\r\n[FilePath_X]\r\nX_1=\\settings\\player\\pet\\pets.txt\r\nCount=1\r\n",
+    )
+    .expect("write xx_config.ini");
+    std::fs::write(pet_dir.join("pets.txt"), enc).expect("write encrypted pets.txt");
+
+    let aes_vfs = VirtualFileSystem::new(&tmp, FindFileMode::DiskFirst);
+    session.configure_pet_templates_from_vfs(&aes_vfs);
+    for (task_id, value) in [(2907u32, 5), (2908, 6)] {
+        feed_s2c(
+            &mut session,
+            &ServerPacket::SyncTaskValue(S2cSyncTaskValue { task_id, value }),
+        );
+    }
+    let aes_roster = session.pet_summary();
+    assert_eq!(aes_roster.pets[0].display_name(), "FallbackNpc");
+    assert_eq!(aes_roster.pets[1].display_name(), "PetSix");
+    let _ = std::fs::remove_dir_all(&tmp);
 }

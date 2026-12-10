@@ -5,7 +5,7 @@
 //! executes fixed 18 TPS simulation steps, and produces one CPU [`RenderFrame`] per frame.
 //! GPU upload and sub-tick interpolation remain outside `FEAT-11`.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fmt;
 use std::num::NonZeroU16;
 use std::time::{Duration, Instant};
@@ -35,10 +35,10 @@ use jx2_protocol::{
     C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTeamCmd,
     C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem,
     C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem, ClientPacket, ItemGridCoord,
-    NpcCommandKind, PlayerShowChatDialogView, S2cChatChannel, S2cItemCountSync,
-    S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync, S2cLifeSkillSync,
-    S2cNewTongHandler, S2cOpenUiSync, S2cPlayerShowChat, S2cQuickBarSync, S2cTaskProgressPacked,
-    S2cTaskProgressText, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
+    NpcCommandKind, PlayerShowChatDialogView, S2cChatChannel, S2cFriendRelationSync,
+    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync,
+    S2cLifeSkillSync, S2cNewTongHandler, S2cOpenUiSync, S2cPlayerShowChat, S2cQuickBarSync,
+    S2cTaskProgressPacked, S2cTaskProgressText, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 pub use jx2_world::LocalStatAllocationState;
@@ -546,6 +546,8 @@ pub struct GameSession {
     chat: jx2_social::ChatStore,
     string_resources: StringResourceTable,
     news_marquee: NewsMarqueeState,
+    relations: FriendRelationStore,
+    pet_templates: PetTemplateTable,
     party: jx2_social::PartySocialState,
     guild: jx2_social::GuildStore,
     silver: SilverLedger,
@@ -620,6 +622,8 @@ impl GameSession {
             chat: jx2_social::ChatStore::default(),
             string_resources: StringResourceTable::default(),
             news_marquee: NewsMarqueeState::default(),
+            relations: FriendRelationStore::default(),
+            pet_templates: PetTemplateTable::default(),
             party: jx2_social::PartySocialState::default(),
             guild: jx2_social::GuildStore::default(),
             silver: SilverLedger::default(),
@@ -693,6 +697,7 @@ impl GameSession {
         self.shop_catalog = shop_catalog;
         self.equip_shop_catalog = equip_shop_catalog;
         self.string_resources = StringResourceTable::from_vfs_optional(vfs);
+        self.configure_pet_templates_from_vfs(vfs);
         self.clear_queued_item_packets();
         Ok(())
     }
@@ -3130,6 +3135,149 @@ impl GameSession {
         })
     }
 
+    /// Loads optional pet template names from `\settings\player\pet\pets.txt`.
+    pub fn configure_pet_templates_from_vfs(&mut self, vfs: &jx2_vfs::Vfs) {
+        self.pet_templates = PetTemplateTable::from_vfs_optional(vfs);
+    }
+
+    /// Returns `true` once any `S2C 0x3e` relation packet has been processed in this session.
+    #[must_use]
+    pub fn has_friend_relation_sync(&self) -> bool {
+        self.relations.has_sync
+    }
+
+    /// Monotonic counter incremented whenever `S2C 0x3e` updates or clears friend relations.
+    #[must_use]
+    pub fn friend_relation_epoch(&self) -> u64 {
+        self.relations.epoch
+    }
+
+    /// Clears all cached `S2C 0x3e` friend/spouse relations (e.g. on disconnect).
+    pub fn clear_friend_relations(&mut self) {
+        self.relations.clear();
+    }
+
+    /// Read-only F3 Tab 4 (`KUiMarriageInfo`) snapshot when a `"Phối ngẫu"` spouse exists.
+    #[must_use]
+    pub fn marriage_info(&self) -> Option<MarriageInfoView> {
+        let spouse = self.relations.spouse_entry()?;
+        let identity = self.local_player_identity();
+        let player_name = identity
+            .as_ref()
+            .map(|id| id.name.clone())
+            .unwrap_or_default();
+        let is_female = identity.as_ref().is_some_and(|id| id.sex == 2);
+        let (male_name, female_name) = if is_female {
+            (spouse.name.clone(), player_name)
+        } else {
+            (player_name, spouse.name.clone())
+        };
+
+        let dong_tam = self.quest.task_value(2015);
+        let max_dong_tam = self.quest.task_value(2023);
+        let dong_tam_text = format!("{dong_tam}/{max_dong_tam}");
+
+        let packed_date = self.quest.task_value(2016);
+        let date_text = if packed_date > 0 {
+            let year = packed_date / 600;
+            let rem = packed_date % 600;
+            let month = rem / 40;
+            let day = rem % 40;
+            format!("{day:02}/{month:02}/{year}")
+        } else {
+            String::new()
+        };
+
+        let portrait_raw = self.quest.task_value(2017);
+        let portrait_index = (1..=4)
+            .contains(&portrait_raw)
+            .then_some(portrait_raw as u8);
+
+        let mut skill_levels = [0u16; 5];
+        for (i, skill_id) in (865u16..=869).enumerate() {
+            skill_levels[i] = self
+                .sim
+                .world
+                .local_skills
+                .base_level(skill_id)
+                .unwrap_or(0);
+        }
+
+        Some(MarriageInfoView {
+            spouse_name: spouse.name.clone(),
+            spouse_online: spouse.online,
+            spouse_friendliness: spouse.friendliness,
+            male_name,
+            female_name,
+            dong_tam_text,
+            date_text,
+            portrait_index,
+            skill_levels,
+        })
+    }
+
+    /// Read-only F3 Tab 2 (`KUiPlayerPetPad`) snapshot decoded from `KPlayerTask` + `0x75c5`.
+    #[must_use]
+    pub fn pet_summary(&self) -> PetRosterView {
+        let lingli = self.quest.task_value(2560) / 100;
+        let secondary_stat = self.quest.task_value(1535) / 100;
+        let active_raw = self.quest.task_value(2912);
+        let active_slot = (0..5).contains(&active_raw).then_some(active_raw as usize);
+        let innate_skill_level = self.sim.world.local_skills.base_level(0x75c5).unwrap_or(0);
+
+        let mut pets = Vec::new();
+        for slot in 0..5usize {
+            let meta = self.quest.task_value(2907 + slot as u16) as u32;
+            let template_id = (meta & 0xffff) as u16;
+            if template_id == 0 {
+                continue;
+            }
+            let locked = ((meta >> 16) & 2) != 0;
+
+            let mut name_bytes = [0u8; 16];
+            let (words, _) = name_bytes.as_chunks_mut::<4>();
+            for (word_idx, dst) in words.iter_mut().enumerate() {
+                let word = self.quest.task_value(2861 + (4 * slot + word_idx) as u16) as u32;
+                *dst = word.to_le_bytes();
+            }
+            let name = decode_pet_name(&name_bytes);
+
+            let mut assist_skills = Vec::new();
+            for idx in 0..4usize {
+                let packed = self.quest.task_value(2882 + (4 * slot + idx) as u16) as u32;
+                let skill_id = (packed >> 8) as u16;
+                let level = (packed & 0xff) as u8;
+                if skill_id > 0 && level > 0 {
+                    assist_skills.push(PetAssistSkillView { skill_id, level });
+                }
+            }
+
+            let stats_packed = self.quest.task_value(2902 + slot as u16) as u32;
+            let stat0 = (stats_packed & 0xffff) as u16;
+            let stat1 = ((stats_packed >> 16) & 0xffff) as u16;
+            let template_name = self.pet_templates.get(template_id).map(str::to_owned);
+
+            pets.push(PetEntryView {
+                slot,
+                template_id,
+                template_name,
+                name,
+                locked,
+                active: active_slot == Some(slot),
+                stat0,
+                stat1,
+                assist_skills,
+            });
+        }
+
+        PetRosterView {
+            lingli,
+            secondary_stat,
+            innate_skill_level,
+            pets,
+        }
+    }
+
     /// Effective `reborn` (`0..=10`) from `S2C 0x87` (`reborn_hi + 5`) or `task(0x602) & 0xff`.
     #[must_use]
     pub fn local_reborn(&self) -> u8 {
@@ -4081,6 +4229,10 @@ impl GameSession {
                 }
                 true
             }
+            ServerPacket::FriendRelationSync(p) => {
+                self.relations.apply_packet(p);
+                true
+            }
             ServerPacket::GTaskStateSync(p) => {
                 self.quest
                     .set_gtask_state(p.category, p.slot_id, p.state_flag);
@@ -4491,6 +4643,7 @@ impl GameSession {
                 self.quest.clear();
                 self.chat.clear();
                 self.news_marquee.reset();
+                self.relations.clear();
                 self.party.reset();
                 self.guild.reset();
                 self.silver.reset();
@@ -6922,6 +7075,373 @@ fn resolve_percent_cost(point: i32, percent: i32, max_vital: Option<i32>) -> i32
         total = 1;
     }
     total.max(0)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FriendRelationEntry {
+    name: String,
+    online: bool,
+    friendliness: u32,
+}
+
+#[derive(Debug, Clone, Default)]
+struct FriendRelationGroup {
+    group: String,
+    members: Vec<FriendRelationEntry>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct FriendRelationStore {
+    has_sync: bool,
+    epoch: u64,
+    groups: Vec<FriendRelationGroup>,
+}
+
+impl FriendRelationStore {
+    const SPOUSE_GROUP: &'static str = "Phối ngẫu";
+
+    fn clear(&mut self) {
+        self.has_sync = false;
+        self.epoch = self.epoch.wrapping_add(1);
+        self.groups.clear();
+    }
+
+    fn group_name_for_rel_type(rel_type: u8) -> &'static str {
+        match rel_type {
+            S2cFriendRelationSync::REL_FRIEND => "Hảo hữu",
+            S2cFriendRelationSync::REL_FAMILY => "Thân nhân",
+            S2cFriendRelationSync::REL_SPOUSE => Self::SPOUSE_GROUP,
+            S2cFriendRelationSync::REL_ENEMY => "Thù",
+            _ => "",
+        }
+    }
+
+    fn split_unit_group(s: &str) -> (&str, &str) {
+        match s.split_once('\n') {
+            Some((unit, subgroup)) => (unit, subgroup),
+            None => ("", s),
+        }
+    }
+
+    fn matches_group_name(raw: &str, query: &str) -> bool {
+        if raw == query {
+            return true;
+        }
+        if raw.is_empty() || query.is_empty() {
+            return false;
+        }
+        let (raw_unit, raw_sub) = Self::split_unit_group(raw);
+        let (q_unit, q_sub) = Self::split_unit_group(query);
+        match (raw.contains('\n'), query.contains('\n')) {
+            (false, false) => false,
+            (true, false) => raw_unit == query || raw_sub == query,
+            (false, true) => q_unit == raw || q_sub == raw,
+            (true, true) => {
+                (raw_sub.is_empty() || q_sub.is_empty())
+                    && !raw_unit.is_empty()
+                    && raw_unit == q_unit
+            }
+        }
+    }
+
+    fn apply_packet(&mut self, pkt: &S2cFriendRelationSync) {
+        self.has_sync = true;
+        self.epoch = self.epoch.wrapping_add(1);
+        match pkt {
+            S2cFriendRelationSync::Snapshot { groups, .. } => {
+                self.groups = groups
+                    .iter()
+                    .map(|g| FriendRelationGroup {
+                        group: g.group.clone(),
+                        members: g
+                            .members
+                            .iter()
+                            .map(|m| FriendRelationEntry {
+                                name: m.name.clone(),
+                                online: m.online,
+                                friendliness: m.friendliness,
+                            })
+                            .collect(),
+                    })
+                    .collect();
+            }
+            S2cFriendRelationSync::SingleRelation {
+                rel_type,
+                state,
+                name,
+                ..
+            } => {
+                if *rel_type == 0 {
+                    // Divorce / relation removal (0x005e60a9..0x005e618e).
+                    if *state >= 0 && !name.is_empty() {
+                        for group in &mut self.groups {
+                            group.members.retain(|m| m.name != *name);
+                        }
+                        self.groups.retain(|g| !g.members.is_empty());
+                    }
+                    return;
+                }
+                let target_group = Self::group_name_for_rel_type(*rel_type);
+                if target_group.is_empty() || name.is_empty() {
+                    return;
+                }
+                let is_spouse = *rel_type == S2cFriendRelationSync::REL_SPOUSE;
+                let (online, friendliness) = if is_spouse {
+                    (true, *state as u32)
+                } else {
+                    (*state != 0, 0)
+                };
+                if let Some(group) = self
+                    .groups
+                    .iter_mut()
+                    .find(|g| Self::matches_group_name(&g.group, target_group))
+                {
+                    if let Some(member) = group.members.iter_mut().find(|m| m.name == *name) {
+                        member.online = online;
+                        if is_spouse {
+                            member.friendliness = friendliness;
+                        }
+                    } else {
+                        group.members.push(FriendRelationEntry {
+                            online,
+                            name: name.clone(),
+                            friendliness,
+                        });
+                    }
+                } else {
+                    self.groups.push(FriendRelationGroup {
+                        group: target_group.to_string(),
+                        members: vec![FriendRelationEntry {
+                            online,
+                            name: name.clone(),
+                            friendliness,
+                        }],
+                    });
+                }
+            }
+            S2cFriendRelationSync::Offline { name, .. } => {
+                for group in &mut self.groups {
+                    for member in &mut group.members {
+                        if member.name == *name {
+                            member.online = false;
+                        }
+                    }
+                }
+            }
+            S2cFriendRelationSync::Online { state, name, .. } => {
+                let online = *state != 0;
+                for group in &mut self.groups {
+                    for member in &mut group.members {
+                        if member.name == *name {
+                            member.online = online;
+                        }
+                    }
+                }
+            }
+            S2cFriendRelationSync::BatchOnline { state, names } => {
+                let online = *state != 0;
+                for group in &mut self.groups {
+                    for member in &mut group.members {
+                        if names.iter().any(|n| n == &member.name) {
+                            member.online = online;
+                        }
+                    }
+                }
+            }
+            S2cFriendRelationSync::Delete { group_name, names } => {
+                for group in &mut self.groups {
+                    if Self::matches_group_name(&group.group, group_name) {
+                        group
+                            .members
+                            .retain(|m| !names.iter().any(|n| n == &m.name));
+                    }
+                }
+                self.groups.retain(|g| !g.members.is_empty());
+            }
+            S2cFriendRelationSync::UnknownSub { .. } => {}
+        }
+    }
+
+    fn spouse_entry(&self) -> Option<&FriendRelationEntry> {
+        self.groups
+            .iter()
+            .filter(|g| Self::matches_group_name(&g.group, Self::SPOUSE_GROUP))
+            .find_map(|g| g.members.first())
+    }
+}
+
+/// Read-only F3 Tab 4 (`KUiMarriageInfo`) snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarriageInfoView {
+    pub spouse_name: String,
+    pub spouse_online: bool,
+    pub spouse_friendliness: u32,
+    pub male_name: String,
+    pub female_name: String,
+    pub dong_tam_text: String,
+    pub date_text: String,
+    pub portrait_index: Option<u8>,
+    pub skill_levels: [u16; 5],
+}
+
+#[derive(Debug, Clone, Default)]
+struct PetTemplateTable {
+    names: BTreeMap<u16, String>,
+}
+
+impl PetTemplateTable {
+    fn from_vfs_optional(vfs: &jx2_vfs::Vfs) -> Self {
+        match jx2_data::load_tab_bytes_from_vfs(vfs, r"\settings\player\pet\pets.txt") {
+            Ok(data) => Self::from_tsv_bytes(&data),
+            Err(_) => Self::default(),
+        }
+    }
+
+    fn from_tsv_bytes(raw: &[u8]) -> Self {
+        let utf8 = jx2_data::decode_text(raw);
+        let mut names = BTreeMap::new();
+        let mut lines = utf8.lines();
+        let mut id_col = 0usize;
+        let mut primary_name_col: Option<usize> = None;
+        let mut fallback_name_col: Option<usize> = None;
+
+        if let Some(header) = lines.next() {
+            let cols: Vec<&str> = header.split('\t').collect();
+            if let Some(idx) = cols.iter().position(|c| {
+                let c = c.trim();
+                c.eq_ignore_ascii_case("id") || c.eq_ignore_ascii_case("petid")
+            }) {
+                id_col = idx;
+            }
+            primary_name_col = cols.iter().position(|c| {
+                let c = c.trim();
+                c.eq_ignore_ascii_case("defaultpetname")
+                    || c.eq_ignore_ascii_case("name")
+                    || c.eq_ignore_ascii_case("petname")
+            });
+            fallback_name_col = cols
+                .iter()
+                .position(|c| c.trim().eq_ignore_ascii_case("npctemplatename"));
+            Self::insert_row(
+                &cols,
+                id_col,
+                primary_name_col,
+                fallback_name_col,
+                &mut names,
+            );
+        }
+
+        for line in lines {
+            let cols: Vec<&str> = line.split('\t').collect();
+            Self::insert_row(
+                &cols,
+                id_col,
+                primary_name_col,
+                fallback_name_col,
+                &mut names,
+            );
+        }
+
+        Self { names }
+    }
+
+    fn insert_row(
+        cols: &[&str],
+        id_col: usize,
+        primary_name_col: Option<usize>,
+        fallback_name_col: Option<usize>,
+        names: &mut BTreeMap<u16, String>,
+    ) {
+        let Some(id_str) = cols.get(id_col) else {
+            return;
+        };
+        let Ok(id) = id_str.trim().parse::<u16>() else {
+            return;
+        };
+        let pick_col = |idx: usize| -> Option<String> {
+            let clean = cols.get(idx)?.trim().replace('\0', "");
+            (!clean.is_empty()).then_some(clean)
+        };
+        let name = primary_name_col
+            .and_then(pick_col)
+            .or_else(|| fallback_name_col.and_then(pick_col))
+            .or_else(|| {
+                (primary_name_col.is_none() && fallback_name_col.is_none())
+                    .then(|| pick_col(1))
+                    .flatten()
+            });
+        if let Some(clean) = name {
+            names.insert(id, clean);
+        }
+    }
+
+    fn get(&self, template_id: u16) -> Option<&str> {
+        self.names.get(&template_id).map(String::as_str)
+    }
+}
+
+/// Single assist skill entry on a pet slot (`2882+4*s..=2885+4*s`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PetAssistSkillView {
+    pub skill_id: u16,
+    pub level: u8,
+}
+
+/// Single occupied pet slot (`0..5`) in [`PetRosterView`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PetEntryView {
+    pub slot: usize,
+    pub template_id: u16,
+    pub template_name: Option<String>,
+    pub name: String,
+    pub locked: bool,
+    pub active: bool,
+    pub stat0: u16,
+    pub stat1: u16,
+    pub assist_skills: Vec<PetAssistSkillView>,
+}
+
+impl PetEntryView {
+    /// Display name: custom pet name, else `pets.txt` template name, else `#{template_id}`.
+    #[must_use]
+    pub fn display_name(&self) -> String {
+        if !self.name.is_empty() {
+            self.name.clone()
+        } else if let Some(tpl) = &self.template_name {
+            tpl.clone()
+        } else {
+            format!("#{}", self.template_id)
+        }
+    }
+}
+
+/// Read-only F3 Tab 2 (`KUiPlayerPetPad`) snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PetRosterView {
+    pub lingli: i32,
+    pub secondary_stat: i32,
+    pub innate_skill_level: u16,
+    pub pets: Vec<PetEntryView>,
+}
+
+impl PetRosterView {
+    /// Returns the currently summoned/active pet entry if any.
+    #[must_use]
+    pub fn active_pet(&self) -> Option<&PetEntryView> {
+        self.pets.iter().find(|p| p.active)
+    }
+}
+
+fn decode_pet_name(raw: &[u8; 16]) -> String {
+    let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+    let sanitized: Vec<u8> = raw[..end]
+        .iter()
+        .map(|&b| match b {
+            b'<' | b'>' | b'=' => b' ',
+            _ => b,
+        })
+        .collect();
+    jx2_data::tcvn3_to_utf8(&sanitized).trim().to_string()
 }
 
 #[cfg(test)]
