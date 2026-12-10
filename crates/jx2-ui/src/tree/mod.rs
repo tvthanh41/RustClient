@@ -627,6 +627,11 @@ impl UiTree {
         crate::layout::engine::apply_layout(self, viewport)
     }
 
+    /// Active position variant slot (`0` = `1024x768`, `1` = `1280x800`, `2` = `1920x1080`).
+    pub fn position_variant(&self) -> Option<usize> {
+        self.position_variant
+    }
+
     pub(crate) fn select_resolution_variants(
         &mut self,
         viewport: crate::layout::engine::LayoutViewport,

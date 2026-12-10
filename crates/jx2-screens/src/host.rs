@@ -49,6 +49,8 @@ use crate::options::{
 };
 use crate::role_preview::{
     RolePreviewState, RolePreviewTarget, DEFAULT_PREVIEW_TURN_STEP_RAD, DEFAULT_PREVIEW_YAW_RAD,
+    LEGACY_CAMERA_LOOK_AT_Y, PREVIEW_FEET_FRAC_FROM_TOP, PREVIEW_ORTHO_WORLD_HEIGHT,
+    PREVIEW_ORTHO_WORLD_WIDTH,
 };
 use crate::role_select::{
     bind_legacy_create_role_widgets, bind_legacy_role_select_widgets, create_role_layout,
@@ -1576,12 +1578,11 @@ fn is_screen_widget_visible(screen: &OpenScreen, name: &str) -> bool {
 }
 
 const ROLE_PREVIEW_CLICK_TURN_RAD: f32 = 0.15;
-const LEGACY_PREVIEW_BASE_WIDTH: f32 = 256.0;
-const LEGACY_PREVIEW_BASE_HEIGHT: f32 = 384.0;
 const LEGACY_BASE_VIEWPORT_W: f32 = 800.0;
 const LEGACY_BASE_VIEWPORT_H: f32 = 600.0;
 const LEGACY_DEFAULT_MODEL_POS_X: f32 = 365.0;
 const LEGACY_DEFAULT_MODEL_POS_Y: f32 = 240.0;
+const LEGACY_DEFAULT_MODEL_SCALE: f32 = 1.8;
 
 fn is_screen_root_hidden(screen: &OpenScreen) -> bool {
     screen
@@ -1659,21 +1660,19 @@ fn sync_role_preview_target(shell: &DawnUiShell, login: &mut LoginState) {
     }
 }
 
+/// Legacy `represent3.dll` `0x10027bb1` bottom-anchored foot projection; see docs/evidence/role-select-wire-and-3d-preview.md Addendum 3.
 fn compute_role_preview_viewport(screen: &OpenScreen, viewport: (i32, i32)) -> [f32; 4] {
     let vw = viewport.0.max(1) as f32;
     let vh = viewport.1.max(1) as f32;
-    let scale = (vh / LEGACY_BASE_VIEWPORT_H).clamp(0.5, 2.5);
-    let default_w = LEGACY_PREVIEW_BASE_WIDTH * scale;
-    let default_h = LEGACY_PREVIEW_BASE_HEIGHT * scale;
 
-    if let Some(widget) = screen
+    let (feet_x, raw_top, model_scale) = if let Some(widget) = screen
         .tree
         .find("ModelPos")
         .and_then(|id| screen.tree.widget(id))
     {
         // Legacy `[ModelPos]` has no `._Parent` and stores screen-space coordinates directly;
         // reparenting top-level sections under `SelRole` (`Top=166`) offsets `absolute.y`.
-        // See `docs/evidence/role-select-wire-and-3d-preview.md` §4 & Addendum §4.
+        // See `docs/evidence/role-select-wire-and-3d-preview.md` §4 & Addendum 3.
         let rect = if widget.props.get_text("._Parent").is_some() {
             widget.absolute
         } else {
@@ -1687,23 +1686,39 @@ fn compute_role_preview_viewport(screen: &OpenScreen, viewport: (i32, i32)) -> [
                 rect.height as f32,
             ];
         }
-        let cx = rect.x as f32;
-        let cy = rect.y as f32;
-        return [
-            cx - default_w * 0.5,
-            cy - default_h * 0.5,
-            default_w,
-            default_h,
-        ];
-    }
+        let variant_scale = screen
+            .tree
+            .position_variant()
+            .and_then(|slot| widget.resolution_variant_props(slot))
+            .and_then(|props| props.get_text("Scale"))
+            .and_then(|s| s.trim().parse::<f32>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0);
+        let model_scale = variant_scale.unwrap_or_else(|| {
+            let base_scale = widget
+                .props
+                .get_text("Scale")
+                .and_then(|s| s.trim().parse::<f32>().ok())
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(LEGACY_DEFAULT_MODEL_SCALE);
+            base_scale * (vh / LEGACY_BASE_VIEWPORT_H)
+        });
+        (rect.x as f32, rect.y as f32, model_scale)
+    } else {
+        (
+            LEGACY_DEFAULT_MODEL_POS_X * (vw / LEGACY_BASE_VIEWPORT_W),
+            LEGACY_DEFAULT_MODEL_POS_Y * (vh / LEGACY_BASE_VIEWPORT_H),
+            LEGACY_DEFAULT_MODEL_SCALE * (vh / LEGACY_BASE_VIEWPORT_H),
+        )
+    };
 
-    let cx = vw * (LEGACY_DEFAULT_MODEL_POS_X / LEGACY_BASE_VIEWPORT_W);
-    let cy = vh * (LEGACY_DEFAULT_MODEL_POS_Y / LEGACY_BASE_VIEWPORT_H);
+    let feet_y = vh - (raw_top - LEGACY_CAMERA_LOOK_AT_Y);
+    let box_w = PREVIEW_ORTHO_WORLD_WIDTH * model_scale;
+    let box_h = PREVIEW_ORTHO_WORLD_HEIGHT * model_scale;
     [
-        cx - default_w * 0.5,
-        cy - default_h * 0.5,
-        default_w,
-        default_h,
+        feet_x - box_w * 0.5,
+        feet_y - box_h * PREVIEW_FEET_FRAC_FROM_TOP,
+        box_w,
+        box_h,
     ]
 }
 

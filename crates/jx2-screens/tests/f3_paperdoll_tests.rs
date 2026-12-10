@@ -657,6 +657,7 @@ fn f3_paperdoll_headless_gpu_render_and_f4_modal_occlusion() {
         non_transparent_paperdoll > 500,
         "offscreen 3D paperdoll must render non-transparent pixels, got {non_transparent_paperdoll}"
     );
+    assert_paperdoll_no_head_or_foot_clipping(&paperdoll_pixels, pw, ph, "ManNormal");
 
     ui_renderer.set_external_texture(ctx.device(), F3_PAPERDOLL_TEXTURE_ID, &paperdoll_view);
     let paperdoll_stats = ui_renderer.draw(
@@ -869,7 +870,6 @@ fn f3_paperdoll_headless_gpu_render_and_f4_modal_occlusion() {
     );
 
     // Confirm an empty DrawList after removal does not fail.
-    let _ = vfs;
     let empty_stats = ui_renderer.draw(
         ctx.device(),
         ctx.queue(),
@@ -879,4 +879,61 @@ fn f3_paperdoll_headless_gpu_render_and_f4_modal_occlusion() {
         None,
     );
     assert_eq!(empty_stats.quads_drawn, 0);
+
+    // Verify ManStrong (body_type = 1) also fits within 158x280 without head or foot clipping.
+    let mut man_strong_state = host
+        .f3_paperdoll_inputs()
+        .expect("f3_paperdoll_inputs must be Some")
+        .0
+        .clone();
+    man_strong_state.target = Some(RolePreviewTarget::RoleSelect {
+        body_type: 1,
+        head_res_id: 0,
+        body_res_id: 0,
+        leg_res_id: 0,
+        coat_head_res_id: 0,
+        coat_body_res_id: 0,
+        coat_leg_res_id: 0,
+        show_coat: true,
+    });
+    preview_renderer.render_to_view(
+        ctx.device(),
+        ctx.queue(),
+        &paperdoll_view,
+        (pw, ph),
+        [0.0, 0.0, pw as f32, ph as f32],
+        Some(wgpu::Color::TRANSPARENT),
+        &vfs,
+        &man_strong_state,
+    );
+    let man_strong_pixels = readback_rgba8(&ctx, &paperdoll_tex, pw, ph);
+    assert_paperdoll_no_head_or_foot_clipping(&man_strong_pixels, pw, ph, "ManStrong");
+}
+
+fn assert_paperdoll_no_head_or_foot_clipping(pixels: &[u8], width: u32, height: u32, label: &str) {
+    let mut min_y = u32::MAX;
+    let mut max_y = 0u32;
+    let mut opaque_count = 0usize;
+    for y in 0..height {
+        for x in 0..width {
+            let idx = ((y * width + x) * 4) as usize;
+            if pixels[idx + 3] > 0 {
+                opaque_count += 1;
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    assert!(
+        opaque_count > 500,
+        "{label} 158x280 paperdoll must render > 500 opaque pixels, got {opaque_count}"
+    );
+    assert!(
+        min_y >= 4,
+        "{label} 158x280 paperdoll head clipped into top rows 0..4 (min_y={min_y})"
+    );
+    assert!(
+        max_y <= height - 5,
+        "{label} 158x280 paperdoll feet clipped into bottom rows 276..279 (max_y={max_y})"
+    );
 }

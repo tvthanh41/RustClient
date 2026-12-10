@@ -1648,10 +1648,14 @@ fn test_draw_login_layers_splits_bg_and_fg_and_turn_buttons_rotate_preview() {
         (initial_yaw - DEFAULT_PREVIEW_YAW_RAD).abs() < 1e-5,
         "initial yaw must start at DEFAULT_PREVIEW_YAW_RAD (0.0), got {initial_yaw}"
     );
-    assert_eq!(
-        viewport_rect,
-        [237.0, 48.0, 256.0, 384.0],
-        "legacy [ModelPos] (365, 240) must not be shifted by SelRole Top=166"
+    let expected_y = 490.0 - 450.0 * jx2_screens::role_preview::PREVIEW_FEET_FRAC_FROM_TOP;
+    let expected_rect = [203.0_f32, expected_y, 324.0, 450.0];
+    assert!(
+        viewport_rect
+            .iter()
+            .zip(expected_rect.iter())
+            .all(|(a, b)| (a - b).abs() < 1e-3),
+        "legacy [ModelPos] (365, 240) must not be shifted by SelRole Top=166: got {viewport_rect:?}, expected {expected_rect:?}"
     );
 
     // 2. draw_login_layers places LEGACY_LOGIN_BG_HASH quads in bg and KUiSelPlayer widgets in fg.

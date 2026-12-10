@@ -234,6 +234,11 @@ impl Widget {
         }
     }
 
+    /// Resolution variant property bag for `slot` (`0` = `_01`, `1` = `_02`, `2` = `_03`).
+    pub fn resolution_variant_props(&self, slot: usize) -> Option<&PropertyBag> {
+        self.resolution_variants.get(slot)?.as_ref()
+    }
+
     pub(crate) fn resolution_variant(&self) -> Option<&PropertyBag> {
         self.resolution_variants[self.active_resolution_variant?].as_ref()
     }
