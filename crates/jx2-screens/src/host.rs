@@ -7723,7 +7723,7 @@ impl ScreenHost {
                             result.consumed = true;
                             result.redraw = true;
                         } else {
-                            let picked = world_picking::pick_world_entity(
+                            let picked = world_picking::pick_world_entity_for_right_skill(
                                 &world.session,
                                 &world.camera,
                                 pointer,

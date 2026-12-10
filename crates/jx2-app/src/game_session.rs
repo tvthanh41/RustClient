@@ -6599,7 +6599,7 @@ impl GameSession {
             self.pending_chase_attack = Some(PendingChaseAttack {
                 target_dw_id,
                 skill_id,
-                range_mps: max_range_mps.max(50),
+                range_mps: max_range_mps.max(1),
             });
             let _ = self.check_pending_chase_attack();
             return CombatInputOutcome::Moved(true);
@@ -6608,7 +6608,7 @@ impl GameSession {
         CombatInputOutcome::Cast(decision)
     }
 
-    // See docs/evidence/kobj-mana-pk-runtime-sync.md (§3, 0x00590163..0x005903b1).
+    // See docs/evidence/right-click-cast-target-clamp-and-fsm-gates.md (§4, 0x0058fd00..0x0058ffdb, 0x00510820).
     fn check_pending_chase_attack(&mut self) -> bool {
         let Some(chase) = self.pending_chase_attack else {
             return false;
@@ -6644,17 +6644,29 @@ impl GameSession {
         let dx = i64::from(local_pos.x) - i64::from(target_pos.x);
         let dy = i64::from(local_pos.y) - i64::from(target_pos.y);
         let dist_sq = dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy));
-        let range = i64::from(chase.range_mps);
-        let range_sq = range.saturating_mul(range);
+        let approach_range = if chase.range_mps <= 40 {
+            chase.range_mps
+        } else {
+            ((chase.range_mps * 2) / 3).max(40).min(chase.range_mps)
+        };
+        let approach_sq = i64::from(approach_range).saturating_mul(i64::from(approach_range));
 
-        if dist_sq > range_sq {
+        if dist_sq > approach_sq {
             let _ = self.issue_move_command((target_pos.x, target_pos.y), false);
             true
         } else {
-            self.pending_chase_attack = None;
-            let _ = self.sim.world.send_command(local_key, NpcCommand::Stand);
-            let _ = self.request_cast(chase.skill_id, CastTarget::Entity(chase.target_dw_id));
-            true
+            self.sim.world.halt_walk_run(local_key);
+            match self.request_cast(chase.skill_id, CastTarget::Entity(chase.target_dw_id)) {
+                CastDecision::Rejected(
+                    CastRejection::OnCooldown { .. }
+                    | CastRejection::ActorUnavailable
+                    | CastRejection::OutOfRange { .. },
+                ) => true,
+                _ => {
+                    self.pending_chase_attack = None;
+                    true
+                }
+            }
         }
     }
 

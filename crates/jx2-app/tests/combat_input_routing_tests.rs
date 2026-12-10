@@ -2,19 +2,23 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use jx2_app::input::{InputEvent, Modifiers, MouseButton};
 use jx2_app::keycodes::KeyCode;
-use jx2_app::{CombatInputOutcome, CombatInputRouter, GameSession, ShortcutProfile};
-use jx2_combat::{CastDecision, CastTarget};
-use jx2_protocol::npc::{NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync};
+use jx2_app::{CombatAction, CombatInputOutcome, CombatInputRouter, GameSession, ShortcutProfile};
+use jx2_combat::{CastDecision, CastRejection, CastTarget};
+use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_EQUIP};
+use jx2_protocol::npc::{NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, WireAttackTarget};
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
-use jx2_protocol::{ClientPacket, ProtocolDispatcher, S2cSyncWorld, ServerPacket};
+use jx2_protocol::{
+    ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync, S2cSyncWorld, ServerPacket,
+};
 use jx2_render::{IsometricCamera, RegionCoord};
 use jx2_ui::widgets::MemoryClipboard;
 use jx2_ui::{parse_layout, DawnUiShell, LayoutLoader, PointI, UiEvent};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
-use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+use jx2_world::{NpcDoing, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const ACTIVE_CENTER: RegionCoord = RegionCoord::new(3, 3);
@@ -378,4 +382,277 @@ fn ordinary_shortcut_selects_and_right_click_uses_selected_skill() {
         session.handle_combat_action(action, &camera, None, None),
         CombatInputOutcome::QuickBarTriggered(0)
     );
+}
+
+fn setup_session_with_gloves() -> (GameSession, IsometricCamera) {
+    let vfs = real_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new must succeed");
+    let mut session = GameSession::new(sim);
+    let rooms = default_profile_rooms();
+    let slots = vec![EquipmentSlot::new(2)];
+    session
+        .configure_items(&vfs, &rooms, &slots)
+        .expect("configure_items must succeed");
+    assert!(feed_packet(
+        &mut session.sim,
+        &sync_world_packet(100, ACTIVE_CENTER)
+    ));
+    assert!(feed_packet(
+        &mut session.sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS)
+    ));
+
+    let gloves = {
+        let catalog = session.item_catalog().expect("item_catalog configured");
+        (1..=100u16)
+            .map(|particular| ItemKey {
+                genre: 0,
+                detail: 0,
+                particular,
+            })
+            .find(|&key| catalog.get(key).is_some())
+            .expect("real VFS catalog must contain gloves (detail 0)")
+    };
+    let item_bytes = {
+        let mut encoder = ProtocolDispatcher::new();
+        encoder
+            .encode_s2c(&ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+                9101,
+                gloves.genre,
+                gloves.detail,
+                gloves.particular,
+                1,
+                0,
+                ItemGridCoord::new(ROOM_EQUIP, 0, 2),
+            ))))
+            .expect("S2C ItemSync must encode")
+            .to_vec()
+    };
+    assert!(session.feed_network_frame(&item_bytes));
+
+    let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
+    session.sim.world.local_skills.apply_learned_level(107, 1);
+    assert!(session.select_right_skill(107, Some(1)));
+    (session, camera)
+}
+
+#[test]
+fn pending_chase_attack_retains_on_cooldown_and_approaches_two_thirds_melee_range() {
+    let (mut session, camera) = setup_session_with_gloves();
+
+    let far_id = HOSTILE_NEAR_ID + 1;
+    let far_pos = (ACTIVE_MPS.0 + 110, ACTIVE_MPS.1);
+    assert!(feed_packet(
+        &mut session.sim,
+        &npc_sync_packet(far_id, far_pos, 0, 2)
+    ));
+
+    // Out-of-range (110 > 96 MPS) right-click starts chase with 96-MPS range.
+    let chase_outcome = session.handle_combat_action(
+        CombatAction::MouseForce1 {
+            logical: (640.0, 360.0),
+        },
+        &camera,
+        Some(far_id),
+        None,
+    );
+    assert_eq!(chase_outcome, CombatInputOutcome::Moved(true));
+    let _ = session.drain_outbound_packets();
+
+    // Put skill 107 on cooldown for 25 ticks so the player arrives within 64 MPS while OnCooldown.
+    session
+        .sim
+        .world
+        .cooldowns
+        .record_cooldown(107, session.sim.loop_rate, 0, 25, 0, 0);
+
+    // Step simulated frames: player arrives within 64 MPS while still OnCooldown,
+    // retains pending chase, and automatically fires once cooldown expires.
+    let mut now = Instant::now();
+    let tick_dt = Duration::from_millis(56);
+    let mut fired_at_tick: Option<usize> = None;
+    let mut fired_at_dist_sq: Option<i64> = None;
+
+    for tick in 1..=45 {
+        now += tick_dt;
+        let _ = session.update_simulated(tick_dt, now, &camera);
+        let packets = session.drain_outbound_packets();
+        if let Some(attack) = packets.iter().find_map(|p| match p {
+            ClientPacket::NpcCommandSync(cmd) => cmd.decode_attack(),
+            _ => None,
+        }) {
+            assert_eq!(attack.skill_id, 107);
+            assert_eq!(attack.target, WireAttackTarget::EntityId(far_id));
+            let local_key = session.sim.world.local_player.expect("local player");
+            let local_pos = session.sim.world.get(local_key).expect("local").mps_pos();
+            let dx = i64::from(local_pos.x) - i64::from(far_pos.0);
+            let dy = i64::from(local_pos.y) - i64::from(far_pos.1);
+            fired_at_tick = Some(tick);
+            fired_at_dist_sq = Some(dx * dx + dy * dy);
+            break;
+        }
+    }
+
+    let tick = fired_at_tick.expect("retained chase must fire skill 107 once cooldown expires");
+    assert!(
+        tick >= 25,
+        "chase must wait for 25-tick cooldown instead of firing early at tick {tick}"
+    );
+    let dist_sq = fired_at_dist_sq.unwrap();
+    assert!(
+        dist_sq <= 64 * 64,
+        "melee 96-MPS chase must approach within 64 MPS (2/3 * 96) before firing, got dist_sq={dist_sq}"
+    );
+}
+
+#[test]
+fn pending_chase_attack_retains_during_active_attack_and_fires_after_finish() {
+    let (mut session, camera) = setup_session_with_gloves();
+    session.sim.world.local_skills.apply_learned_level(2, 1);
+
+    let near_pos = (ACTIVE_MPS.0 + 32, ACTIVE_MPS.1);
+    let far_id = HOSTILE_NEAR_ID + 1;
+    let far_pos = (ACTIVE_MPS.0 + 110, ACTIVE_MPS.1);
+    assert!(feed_packet(
+        &mut session.sim,
+        &npc_sync_packet(HOSTILE_NEAR_ID, near_pos, 0, 2)
+    ));
+    assert!(feed_packet(
+        &mut session.sim,
+        &npc_sync_packet(far_id, far_pos, 0, 2)
+    ));
+
+    // Start an active Attack animation with skill 2 (gloves normal attack) on the nearby hostile NPC.
+    assert!(session.select_right_skill(2, Some(1)));
+    let first_outcome = session.handle_combat_action(
+        CombatAction::MouseForce1 {
+            logical: (640.0, 360.0),
+        },
+        &camera,
+        Some(HOSTILE_NEAR_ID),
+        None,
+    );
+    assert!(
+        matches!(
+            first_outcome,
+            CombatInputOutcome::Cast(CastDecision::Admitted(a)) if a.skill_id == 2
+        ),
+        "initial attack on nearby target must be admitted, got {first_outcome:?}"
+    );
+    let _ = session.drain_outbound_packets();
+
+    let local_key = session.sim.world.local_player.expect("local player");
+    let total_frames = {
+        let local = session.sim.world.get(local_key).expect("local entity");
+        assert_eq!(local.doing, NpcDoing::Attack);
+        let cast = local.active_cast.expect("active cast must be in flight");
+        assert_eq!(cast.skill_id, 2);
+        cast.total_frames
+    };
+    assert!(total_frames > 1, "active attack must span multiple ticks");
+
+    // Queue an out-of-range chase with skill 107 while skill 2's Attack is still in flight.
+    assert!(session.select_right_skill(107, Some(1)));
+    let chase_outcome = session.handle_combat_action(
+        CombatAction::MouseForce1 {
+            logical: (640.0, 360.0),
+        },
+        &camera,
+        Some(far_id),
+        None,
+    );
+    assert_eq!(chase_outcome, CombatInputOutcome::Moved(true));
+    assert_eq!(
+        session.sim.world.get(local_key).unwrap().doing,
+        NpcDoing::Attack,
+        "queuing out-of-range chase must not cancel active Attack"
+    );
+
+    // Move far_id inside approach_range (<= 64 MPS) while Attack is still busy.
+    assert!(feed_packet(
+        &mut session.sim,
+        &npc_sync_packet(far_id, (ACTIVE_MPS.0 + 48, ACTIVE_MPS.1), 0, 2)
+    ));
+
+    let mut now = Instant::now();
+    let tick_dt = Duration::from_millis(56);
+
+    // On the next tick, dist <= approach_sq while Attack is busy:
+    // Stand must NOT cancel Attack/active_cast, and ActorUnavailable must retain pending_chase_attack.
+    now += tick_dt;
+    let _ = session.update_simulated(tick_dt, now, &camera);
+    {
+        let local = session.sim.world.get(local_key).expect("local entity");
+        assert_eq!(
+            local.doing,
+            NpcDoing::Attack,
+            "check_pending_chase_attack must not cancel active Attack with Stand"
+        );
+        assert_eq!(
+            local.active_cast.map(|c| c.skill_id),
+            Some(2),
+            "active cast for skill 2 must remain intact while busy"
+        );
+    }
+    let busy_packets = session.drain_outbound_packets();
+    assert!(
+        !busy_packets.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd) if cmd.decode_attack().is_some()
+        )),
+        "queued skill 107 must not fire while active Attack is busy, got {busy_packets:?}"
+    );
+    assert!(
+        matches!(
+            session.check_cast(107, CastTarget::Entity(far_id)),
+            CastDecision::Admitted(_)
+        ) || matches!(
+            session.check_cast(107, CastTarget::Entity(far_id)),
+            CastDecision::Rejected(CastRejection::OnCooldown { .. })
+        )
+    );
+
+    // Advance until active Attack finishes; queued skill 107 must fire automatically on completion.
+    let mut fired_at_tick: Option<u32> = None;
+    for tick in 2..=(total_frames + 10) {
+        now += tick_dt;
+        let _ = session.update_simulated(tick_dt, now, &camera);
+        let packets = session.drain_outbound_packets();
+        if let Some(attack) = packets.iter().find_map(|p| match p {
+            ClientPacket::NpcCommandSync(cmd) => cmd.decode_attack(),
+            _ => None,
+        }) {
+            assert_eq!(attack.skill_id, 107);
+            assert_eq!(attack.target, WireAttackTarget::EntityId(far_id));
+            fired_at_tick = Some(tick);
+            break;
+        }
+        if tick < total_frames {
+            assert_eq!(
+                session.sim.world.get(local_key).unwrap().doing,
+                NpcDoing::Attack,
+                "active Attack must not be interrupted before total_frames ({total_frames})"
+            );
+        }
+    }
+
+    let fired_tick =
+        fired_at_tick.expect("retained chase must fire skill 107 once Attack finishes");
+    assert!(
+        fired_tick >= total_frames,
+        "skill 107 fired prematurely at tick {fired_tick} before active Attack total_frames={total_frames}"
+    );
+
+    // Subsequent ticks must not re-emit C2S 0x23 once the chase attack fires.
+    for _ in 0..5 {
+        now += tick_dt;
+        let _ = session.update_simulated(tick_dt, now, &camera);
+        let packets = session.drain_outbound_packets();
+        assert!(
+            !packets
+                .iter()
+                .any(|p| matches!(p, ClientPacket::NpcCommandSync(_))),
+            "cleared chase must not emit duplicate C2S 0x23"
+        );
+    }
 }

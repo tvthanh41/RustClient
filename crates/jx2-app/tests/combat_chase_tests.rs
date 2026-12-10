@@ -253,7 +253,7 @@ fn assert_chase_converges_and_attacks(
         {
             emitted_attack = true;
             assert!(
-                local_distance_to(session, target_mps) <= max_range_mps.max(50),
+                local_distance_to(session, target_mps) <= max_range_mps,
                 "attack must fire once local player enters <= max_range_mps"
             );
             break;

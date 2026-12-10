@@ -4,15 +4,19 @@ use std::sync::{Arc, OnceLock};
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
+use jx2_item::{ItemKey, ROOM_EQUIP};
 use jx2_protocol::npc::{
     NpcCommandKind, NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, WireAttackTarget,
 };
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
-use jx2_protocol::{ClientPacket, ProtocolDispatcher, S2cSyncWorld, ServerPacket};
+use jx2_protocol::{
+    ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync, S2cSyncWorld, ServerPacket,
+};
 use jx2_render::{IsometricCamera, ScreenCoord, WorldMpsCoord, MAX_ZOOM, MIN_ZOOM};
 use jx2_screens::host::{world_item_layouts, ScreenHost, PLAYER_SOCIAL_MENU_DRAW_TAG};
+use jx2_screens::world_picking::{pick_world_entity, pick_world_entity_for_right_skill};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
-use jx2_ui::{parse_layout, DawnUiShell, LayoutLoader};
+use jx2_ui::{parse_layout, DawnUiShell, LayoutLoader, PointI};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{RegionCoord, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 use winit::dpi::PhysicalPosition;
@@ -670,7 +674,12 @@ fn right_click_blocked_over_ui_and_world_map_and_selects_friendly_npc_without_ac
         &metrics,
     );
 
-    // 3. Right-click on a friendly/dialoger NPC selects it without attack, chase, or talk.
+    // 3. With a TargetType = 0 (EntityOnly) skill bound, right-click on a friendly/dialoger NPC selects it without attack, chase, or talk.
+    {
+        let session = host.world_session_mut().unwrap();
+        session.sim.world.local_skills.apply_learned_level(108, 1);
+        assert!(session.select_right_skill(108, Some(1)));
+    }
     let friendly_res = host.handle_input(&right_down((npc_pt.x, npc_pt.y - 20.0)), 160, &metrics);
     assert!(friendly_res.consumed);
     assert!(friendly_res.redraw);
@@ -682,4 +691,133 @@ fn right_click_blocked_over_ui_and_world_map_and_selects_friendly_npc_without_ac
             .is_empty(),
         "right-click on friendly/dialoger NPC must select without attack, chase, or talk"
     );
+}
+
+fn equip_gloves_and_select_skill_107(host: &mut ScreenHost) {
+    let gloves = {
+        let session = host.world_session().unwrap();
+        let catalog = session.item_catalog().expect("item_catalog configured");
+        (1..=100u16)
+            .map(|particular| ItemKey {
+                genre: 0,
+                detail: 0,
+                particular,
+            })
+            .find(|&key| catalog.get(key).is_some())
+            .expect("real VFS catalog must contain gloves (detail 0)")
+    };
+    feed_s2c(
+        host,
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            9101,
+            gloves.genre,
+            gloves.detail,
+            gloves.particular,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_EQUIP, 0, 2),
+        ))),
+    );
+    {
+        let session = host.world_session_mut().unwrap();
+        session.sim.world.local_skills.apply_learned_level(107, 1);
+        assert!(session.select_right_skill(107, Some(1)));
+    }
+}
+
+#[test]
+fn right_click_friendly_npc_with_target_type_2_skill_falls_back_to_clamped_ground_cast() {
+    let metrics = FixedMetrics { per_char: 7 };
+    let cam = camera_at_local();
+    let mut host = world_host(None);
+    equip_gloves_and_select_skill_107(&mut host);
+
+    let npc_mps = (LOCAL_MPS.0 + 160, LOCAL_MPS.1);
+    spawn_npc(&mut host, 3301, 6, 1, "FriendlyDialoger", npc_mps);
+    let npc_pt = cam.world_to_screen(WorldMpsCoord::new(npc_mps.0, npc_mps.1, 0));
+
+    let res = host.handle_input(&right_down((npc_pt.x, npc_pt.y - 20.0)), 160, &metrics);
+    assert!(res.consumed);
+    assert!(res.redraw);
+    assert_eq!(selected_dw_id(&host), None);
+
+    let outbound = host.world_session_mut().unwrap().drain_outbound_packets();
+    let attack = outbound
+        .iter()
+        .find_map(|p| match p {
+            ClientPacket::NpcCommandSync(cmd) => cmd.decode_attack(),
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            panic!("right-click on friendly NPC with TargetType=2 skill 107 must fall back to ground cast, got {outbound:?}")
+        });
+    assert_eq!(attack.skill_id, 107);
+    match attack.target {
+        WireAttackTarget::GroundMps { x, y } => {
+            let dx = i64::from(x) - i64::from(LOCAL_MPS.0);
+            let dy = i64::from(y) - i64::from(LOCAL_MPS.1);
+            assert!(
+                dx * dx + dy * dy <= 96 * 96,
+                "ground fallback must be clamped within 96 MPS UseRange, got ({x}, {y})"
+            );
+        }
+        other => panic!("expected GroundMps target, got {other:?}"),
+    }
+}
+
+#[test]
+fn right_click_overlapping_friendly_npc_in_front_of_hostile_mob_with_target_type_2_attacks_mob() {
+    let metrics = FixedMetrics { per_char: 7 };
+    let cam = camera_at_local();
+    let mut host = world_host(None);
+    equip_gloves_and_select_skill_107(&mut host);
+
+    // Friendly NPC stands in front of (higher screen Y) an overlapping hostile mob.
+    let mob_mps = (LOCAL_MPS.0 + 48, LOCAL_MPS.1 + 16);
+    let friendly_mps = (LOCAL_MPS.0 + 48, LOCAL_MPS.1 + 24);
+    spawn_npc(&mut host, 3209, 0, 2, "OverlappedMob", mob_mps);
+    spawn_npc(&mut host, 3302, 6, 1, "FrontFriendly", friendly_mps);
+
+    let mob_pt = cam.world_to_screen(WorldMpsCoord::new(mob_mps.0, mob_mps.1, 0));
+    let friendly_pt = cam.world_to_screen(WorldMpsCoord::new(friendly_mps.0, friendly_mps.1, 0));
+    assert!(
+        friendly_pt.y > mob_pt.y,
+        "friendly NPC must project in front of hostile mob (friendly_y={}, mob_y={})",
+        friendly_pt.y,
+        mob_pt.y
+    );
+
+    let click_pos = (mob_pt.x, mob_pt.y - 20.0);
+    let pointer = PointI::new(click_pos.0.round() as i32, click_pos.1.round() as i32);
+    {
+        let session = host.world_session().unwrap();
+        assert_eq!(
+            pick_world_entity(session, &cam, pointer),
+            Some(3302),
+            "unfiltered pick must prefer the front-most friendly NPC"
+        );
+        assert_eq!(
+            pick_world_entity_for_right_skill(session, &cam, pointer),
+            Some(3209),
+            "TargetType=2 right-skill pick must look through friendly NPC to hostile mob"
+        );
+    }
+
+    let res = host.handle_input(&right_down(click_pos), 160, &metrics);
+    assert!(res.consumed);
+    assert!(res.redraw);
+    assert_eq!(selected_dw_id(&host), Some(3209));
+
+    let outbound = host.world_session_mut().unwrap().drain_outbound_packets();
+    let attack = outbound
+        .iter()
+        .find_map(|p| match p {
+            ClientPacket::NpcCommandSync(cmd) => cmd.decode_attack(),
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            panic!("right-click with TargetType=2 skill 107 over overlapped friendly/hostile must attack mob, got {outbound:?}")
+        });
+    assert_eq!(attack.skill_id, 107);
+    assert_eq!(attack.target, WireAttackTarget::EntityId(3209));
 }

@@ -1,7 +1,10 @@
 use jx2_app::GameSession;
 use jx2_render::{IsometricCamera, WorldMpsCoord};
 use jx2_ui::PointI;
-use jx2_world::{EntityVisibility, NpcDoing, NpcKind, VisibilityOutcome};
+use jx2_world::{
+    EntityKey, EntityVisibility, NpcDoing, NpcKind, RelationContext, RelationOutcome, RelationRaw,
+    VisibilityOutcome, WorldState,
+};
 
 const ENTITY_HALF_WIDTH: f32 = 22.0;
 const ENTITY_TOP_OFFSET: f32 = -80.0;
@@ -21,12 +24,56 @@ pub fn pick_world_entity(
     camera: &IsometricCamera,
     pointer: PointI,
 ) -> Option<u32> {
+    pick_world_entity_filtered(session, camera, pointer, |_, _| true)
+}
+
+/// Picks the front-most right-click target entity under `pointer`, falling back to
+/// `None` (ground cast) when an `EntityOrGround` (`target_type == 2`, non-self) skill
+/// would otherwise hit only friendly or neutral entities.
+#[must_use]
+pub fn pick_world_entity_for_right_skill(
+    session: &GameSession,
+    camera: &IsometricCamera,
+    pointer: PointI,
+) -> Option<u32> {
+    let hostile_only = session
+        .selected_right_skill()
+        .and_then(|(skill_id, _)| session.sim.world.skills.combat_row(skill_id))
+        .is_some_and(|row| row.target_type == 2 && (row.valid_object & 0x2) == 0);
+    if hostile_only {
+        pick_world_entity_filtered(session, camera, pointer, is_hostile_target)
+    } else {
+        pick_world_entity(session, camera, pointer)
+    }
+}
+
+fn is_hostile_target(world: &WorldState, target_key: EntityKey) -> bool {
+    let relation_ctx = RelationContext {
+        viewer_peace: Some(false),
+        target_peace: Some(false),
+        team_shortcut: None,
+    };
+    matches!(
+        world.evaluate_relation(world.local_player, Some(target_key), &relation_ctx),
+        RelationOutcome::Raw(RelationRaw(0x8))
+    )
+}
+
+fn pick_world_entity_filtered(
+    session: &GameSession,
+    camera: &IsometricCamera,
+    pointer: PointI,
+    mut predicate: impl FnMut(&WorldState, EntityKey) -> bool,
+) -> Option<u32> {
     let world = &session.sim.world;
     let local_key = world.local_player;
     let mut best: Option<(u32, f32, bool)> = None;
 
     for (key, entity) in world.active_entities() {
-        if Some(key) == local_key || matches!(entity.doing, NpcDoing::Death | NpcDoing::Corpse) {
+        if Some(key) == local_key
+            || matches!(entity.doing, NpcDoing::Death | NpcDoing::Corpse)
+            || !predicate(world, key)
+        {
             continue;
         }
         if !matches!(
