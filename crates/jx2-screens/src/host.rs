@@ -2597,6 +2597,7 @@ impl ScreenHost {
             sync_role_preview_target(&self.shell, login);
         }
         if let Some(audio) = self.audio.as_mut() {
+            audio.stop_world_loops();
             audio.enter_title_screen();
         }
     }
@@ -10561,6 +10562,7 @@ impl ScreenHost {
                 }
                 if let Some(audio) = self.audio.as_mut() {
                     if audio.active_map_id() != Some(subworld_id) {
+                        audio.stop_world_loops();
                         audio.on_map_changed(subworld_id);
                     }
                 }
@@ -10579,8 +10581,13 @@ impl ScreenHost {
             let mut frame = world
                 .session
                 .update_simulated(raw_dt, sim_now, &world.camera);
-            if let Some(audio) = self.audio.as_ref() {
+            if let Some(audio) = self.audio.as_mut() {
+                // Sync the 2D listener to the post-simulation player position before spatial SFX dispatch.
+                let listener_mps = local_player_visual_mps(&world.session);
+                audio.tick(clamped_dt, listener_mps);
                 audio.play_missile_events(&frame.missile_audio_events);
+                audio.play_skill_audio_events(&frame.skill_audio_events);
+                audio.play_npc_action_audio_events(&frame.npc_action_audio_events);
             }
 
             let outcome = world.session.take_automation_outcome();
@@ -10605,11 +10612,6 @@ impl ScreenHost {
                     local_mps,
                     &mut world.session.sim.world,
                 );
-            }
-
-            if let Some(director) = self.audio.as_ref() {
-                let listener_mps = local_player_visual_mps(&world.session);
-                director.tick(clamped_dt, listener_mps);
             }
 
             if world.player_menu.as_ref().is_some_and(|menu| {

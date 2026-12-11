@@ -1,13 +1,15 @@
 //! Live BGM and SFX coordinator over a single [`SharedAudioEngine`].
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jx2_audio::{SoundListTable, TitleMusicConfig};
+use jx2_audio::{NpcActionSoundTable, PlayOutcome, SoundListTable, TitleMusicConfig};
+use jx2_combat::resolve_combat_sound_path;
 use jx2_ui::audio::{SfxName, SfxSink};
-use jx2_vfs::VirtualFileSystem;
-use jx2_world::render_bridge::MissileAudioEvent;
+use jx2_vfs::{hash_bytes, VirtualFileSystem};
+use jx2_world::render_bridge::{MissileAudioEvent, NpcActionAudioEvent, SkillAudioEvent};
 
 use crate::options::SharedAudioEngine;
 
@@ -15,19 +17,34 @@ use crate::options::SharedAudioEngine;
 /// `docs/evidence/world-viewport-input-and-audio-wiring.md` §2.1).
 const UI_CLICK_SFX_INDEX: u32 = 2;
 
-/// Coordinates title BGM, per-map BGM, UI/game SFX tables, missile SFX, and
+fn is_loop_path_referenced(
+    persist_loops: &HashMap<(u32, u16), Vec<u8>>,
+    npc_loops: &HashMap<u32, Vec<u8>>,
+    raw_path: &[u8],
+) -> bool {
+    let target_hash = hash_bytes(raw_path);
+    persist_loops
+        .values()
+        .chain(npc_loops.values())
+        .any(|path| hash_bytes(path) == target_hash)
+}
+
+/// Coordinates title BGM, per-map BGM, UI/game SFX tables, combat/NPC SFX, and
 /// frame updates against a shared [`SharedAudioEngine`].
 pub struct WorldAudioDirector {
     audio: SharedAudioEngine,
     sound_list: Arc<SoundListTable>,
     title_music: TitleMusicConfig,
+    npc_sounds: NpcActionSoundTable,
+    active_persist_loops: HashMap<(u32, u16), Vec<u8>>,
+    active_npc_loops: HashMap<u32, Vec<u8>>,
     active_map_id: Option<u32>,
     in_title_mode: bool,
 }
 
 impl WorldAudioDirector {
-    /// Load `\settings\sound_list.txt` and `\ui\杂烩.ini` from `vfs` when
-    /// available, falling back to empty tables if `vfs` or either file is absent.
+    /// Load `\settings\sound_list.txt`, `\ui\杂烩.ini`, and `\settings\music\人物动作声音表.txt`
+    /// from `vfs` when available, falling back to empty tables if `vfs` or any file is absent.
     pub fn new(audio: SharedAudioEngine, vfs: Option<&Arc<VirtualFileSystem>>) -> Self {
         let sound_list = vfs
             .and_then(|fs| SoundListTable::load_from_vfs(fs).ok())
@@ -35,11 +52,17 @@ impl WorldAudioDirector {
         let title_music = vfs
             .and_then(|fs| TitleMusicConfig::load_from_vfs(fs).ok())
             .unwrap_or_default();
+        let npc_sounds = vfs
+            .and_then(|fs| NpcActionSoundTable::load_from_vfs(fs).ok())
+            .unwrap_or_default();
 
         Self {
             audio,
             sound_list: Arc::new(sound_list),
             title_music,
+            npc_sounds,
+            active_persist_loops: HashMap::new(),
+            active_npc_loops: HashMap::new(),
             active_map_id: None,
             in_title_mode: false,
         }
@@ -78,17 +101,167 @@ impl WorldAudioDirector {
         }
     }
 
-    /// Play one-shot missile audio events, skipping entries with empty `sound_raw`.
+    /// Play spatial one-shot missile audio events, resolving relative `missle_res.txt` cells
+    /// under `\sound\技能音效\` (see `docs/evidence/combat-skill-and-npc-action-sfx.md` §1).
     pub fn play_missile_events(&self, events: &[MissileAudioEvent]) {
         if events.is_empty() {
             return;
         }
         let mut audio = self.audio.borrow_mut();
         for event in events {
-            if event.sound_raw.is_empty() {
+            let Some((path, _)) = resolve_combat_sound_path(&event.sound_raw, false, 0) else {
+                continue;
+            };
+            if let Err(err) =
+                audio.play_sfx_at_raw(&path, event.world_mps.0 as f32, event.world_mps.1 as f32)
+            {
+                tracing::debug!(
+                    def_id = event.def_id,
+                    phase = ?event.phase,
+                    error = %err,
+                    "failed to play missile SFX"
+                );
+            }
+        }
+    }
+
+    /// Play spatial skill one-shot/looping audio events and manage reference-counted
+    /// `PersistSound` loops (see `docs/evidence/combat-skill-and-npc-action-sfx.md` §2).
+    pub fn play_skill_audio_events(&mut self, events: &[SkillAudioEvent]) {
+        if events.is_empty() {
+            return;
+        }
+        let mut audio = self.audio.borrow_mut();
+        for event in events {
+            let key = (event.owner_dw_id, event.skill_id);
+            if event.stop {
+                if let Some(path) = self.active_persist_loops.remove(&key) {
+                    if !is_loop_path_referenced(
+                        &self.active_persist_loops,
+                        &self.active_npc_loops,
+                        &path,
+                    ) {
+                        audio.stop_sfx_raw(&path);
+                    }
+                }
                 continue;
             }
-            let _ = audio.play_sfx_raw(&event.sound_raw);
+
+            let Some((path, has_plus)) =
+                resolve_combat_sound_path(&event.raw_cell, event.crit, event.variant_seed)
+            else {
+                continue;
+            };
+            let looping = event.looping || has_plus;
+            if looping {
+                if let Some(prev) = self.active_persist_loops.remove(&key) {
+                    if !is_loop_path_referenced(
+                        &self.active_persist_loops,
+                        &self.active_npc_loops,
+                        &prev,
+                    ) {
+                        audio.stop_sfx_raw(&prev);
+                    }
+                }
+            }
+            match audio.play_sfx_at_raw_with(
+                &path,
+                event.world_mps.0 as f32,
+                event.world_mps.1 as f32,
+                looping,
+            ) {
+                Ok(PlayOutcome::Played { .. }) => {
+                    if looping {
+                        self.active_persist_loops.insert(key, path);
+                    }
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::debug!(
+                        owner_dw_id = event.owner_dw_id,
+                        skill_id = event.skill_id,
+                        error = %err,
+                        "failed to play skill SFX"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Play spatial character, monster, and NPC action SFX from `\settings\music\人物动作声音表.txt`
+    /// and track active footstep loops (see `docs/evidence/combat-skill-and-npc-action-sfx.md` §3).
+    pub fn play_npc_action_audio_events(&mut self, events: &[NpcActionAudioEvent]) {
+        if events.is_empty() {
+            return;
+        }
+        let mut audio = self.audio.borrow_mut();
+        for event in events {
+            if event.stop_loop {
+                if let Some(prev) = self.active_npc_loops.remove(&event.entity_dw_id) {
+                    if !is_loop_path_referenced(
+                        &self.active_persist_loops,
+                        &self.active_npc_loops,
+                        &prev,
+                    ) {
+                        audio.stop_sfx_raw(&prev);
+                    }
+                }
+                continue;
+            }
+
+            if event.looping {
+                if let Some(prev) = self.active_npc_loops.remove(&event.entity_dw_id) {
+                    if !is_loop_path_referenced(
+                        &self.active_persist_loops,
+                        &self.active_npc_loops,
+                        &prev,
+                    ) {
+                        audio.stop_sfx_raw(&prev);
+                    }
+                }
+            }
+            let Some(path) = self
+                .npc_sounds
+                .action_sound_raw(event.sound_table_row, event.action_index)
+            else {
+                continue;
+            };
+            match audio.play_sfx_at_raw_with(
+                &path,
+                event.world_mps.0 as f32,
+                event.world_mps.1 as f32,
+                event.looping,
+            ) {
+                Ok(PlayOutcome::Played { .. }) => {
+                    if event.looping {
+                        self.active_npc_loops.insert(event.entity_dw_id, path);
+                    }
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::debug!(
+                        entity_dw_id = event.entity_dw_id,
+                        row = event.sound_table_row,
+                        action = event.action_index,
+                        error = %err,
+                        "failed to play NPC action SFX"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Stop all active looping world SFX (skill `PersistSound` and NPC/player footstep loops).
+    pub fn stop_world_loops(&mut self) {
+        if self.active_persist_loops.is_empty() && self.active_npc_loops.is_empty() {
+            return;
+        }
+        let mut audio = self.audio.borrow_mut();
+        for (_, path) in self.active_persist_loops.drain() {
+            audio.stop_sfx_raw(&path);
+        }
+        for (_, path) in self.active_npc_loops.drain() {
+            audio.stop_sfx_raw(&path);
         }
     }
 
@@ -157,9 +330,61 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use jx2_audio::AudioEngine;
+    use jx2_audio::{AudioEngine, NPC_ACTION_SOUND_TABLE_HASH};
     use jx2_combat::MissilePhase;
     use jx2_vfs::{hash_bytes, FindFileMode};
+
+    /// Relative `missle_res.txt` cell `普通\棍b.wav` (GBK).
+    const MISSILE_REL_GBK: &[u8] = b"\xc6\xd5\xcd\xa8\\\xb9\xf7b.wav";
+    /// Resolved VFS path `\sound\技能音效\普通\棍b.wav` (GBK).
+    const MISSILE_FULL_GBK: &[u8] =
+        b"\\sound\\\xbc\xbc\xc4\xdc\xd2\xf4\xd0\xa7\\\xc6\xd5\xcd\xa8\\\xb9\xf7b.wav";
+    const SKILL_BURST_M_GBK: &[u8] = b"\\sound\\\xbc\xbc\xc4\xdc\xd2\xf4\xd0\xa7\\burst_m.wav";
+    const SKILL_BURST_F_GBK: &[u8] = b"\\sound\\\xbc\xbc\xc4\xdc\xd2\xf4\xd0\xa7\\burst_f.wav";
+    const SKILL_PERSIST_GBK: &[u8] = b"\\sound\\\xbc\xbc\xc4\xdc\xd2\xf4\xd0\xa7\\persist_a.wav";
+    const NPC_WALK_GBK: &[u8] = b"\\Sound\\\xbd\xc5\xb2\xbd\\walk.wav";
+    const NPC_RUN_GBK: &[u8] = b"\\Sound\\\xbd\xc5\xb2\xbd\\run.wav";
+    const MONSTER_ATK_GBK: &[u8] = b"\\Sound\\monster\\atk1.wav";
+
+    fn make_short_wav_bytes() -> Vec<u8> {
+        let sample_rate: u32 = 48_000;
+        let num_samples: u32 = 8;
+        let data_size = num_samples * 2;
+        let riff_size = 36 + data_size;
+        let mut wav = Vec::with_capacity((44 + data_size) as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&riff_size.to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&sample_rate.to_le_bytes());
+        wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_size.to_le_bytes());
+        wav.resize((44 + data_size) as usize, 0);
+        wav
+    }
+
+    fn make_npc_action_table_bytes() -> Vec<u8> {
+        let mut tsv = Vec::new();
+        tsv.extend_from_slice(
+            b"Name\tStand\tStand1\tFightStand\tWalk\tRun\tAtk1\tAtk2\tAtk3\tMagic\tHurt\tDeath\tSit\tJump\tRideWalk\tRideRun\r\n",
+        );
+        // Row 0: player body type 0 with Walk (action 3) and Run (action 4).
+        tsv.extend_from_slice(
+            b"Body0\t\t\t\t\xbd\xc5\xb2\xbd\\walk.wav\t\xbd\xc5\xb2\xbd\\run.wav\r\n",
+        );
+        tsv.extend_from_slice(b"Body1\r\n");
+        tsv.extend_from_slice(b"Body2\r\n");
+        tsv.extend_from_slice(b"Body3\r\n");
+        // Row 4: monster with Atk1 (action 5).
+        tsv.extend_from_slice(b"Wolf\t\t\t\t\t\tmonster\\atk1.wav\r\n");
+        tsv
+    }
 
     struct TempDir(PathBuf);
 
@@ -243,6 +468,7 @@ mod tests {
     fn setup_fixture(tag: &str) -> (TempDir, Arc<VirtualFileSystem>, SharedAudioEngine) {
         let tmp = TempDir::new(tag);
         let wav = make_test_wav_bytes();
+        let short_wav = make_short_wav_bytes();
         let pak_path = tmp.path().join("audio_test.pak");
         write_test_pak(
             &pak_path,
@@ -261,9 +487,16 @@ mod tests {
                     b"[JustLaunched]\nTitleMusicCount=1\nTitleMusic_0=\\music\\title.wav\n"
                         .to_vec(),
                 ),
+                (NPC_ACTION_SOUND_TABLE_HASH, make_npc_action_table_bytes()),
                 (hash_bytes(b"\\Sound\\sound_i002.wav"), wav.clone()),
                 (hash_bytes(b"\\Sound\\sound_i016.wav"), wav.clone()),
-                (hash_bytes(b"\\Sound\\missile_fly.wav"), wav.clone()),
+                (hash_bytes(MISSILE_FULL_GBK), short_wav.clone()),
+                (hash_bytes(SKILL_BURST_M_GBK), short_wav.clone()),
+                (hash_bytes(SKILL_BURST_F_GBK), short_wav.clone()),
+                (hash_bytes(SKILL_PERSIST_GBK), short_wav.clone()),
+                (hash_bytes(NPC_WALK_GBK), short_wav.clone()),
+                (hash_bytes(NPC_RUN_GBK), short_wav.clone()),
+                (hash_bytes(MONSTER_ATK_GBK), short_wav),
                 (hash_bytes(b"\\music\\map100.wav"), wav.clone()),
                 (hash_bytes(b"\\music\\title.wav"), wav),
             ],
@@ -344,6 +577,18 @@ mod tests {
         director.play_game_sfx(9);
         assert!(audio.borrow_mut().is_sfx_playing("\\Sound\\sound_i016.wav"));
 
+        // Out-of-range missile is spatially culled and does not allocate a voice.
+        let before = audio.borrow().sfx().active_voices();
+        director.play_missile_events(&[MissileAudioEvent {
+            def_id: 3,
+            phase: MissilePhase::Fly,
+            sound_index: 0,
+            sound_raw: MISSILE_REL_GBK.to_vec(),
+            world_mps: (50_000, 50_000),
+        }]);
+        assert_eq!(audio.borrow().sfx().active_voices(), before);
+
+        // In-range relative missle_res.txt path resolves under \sound\技能音效\.
         director.play_missile_events(&[
             MissileAudioEvent {
                 def_id: 1,
@@ -356,16 +601,194 @@ mod tests {
                 def_id: 2,
                 phase: MissilePhase::Fly,
                 sound_index: 0,
-                sound_raw: b"\\Sound\\missile_fly.wav".to_vec(),
-                world_mps: (0, 0),
+                sound_raw: MISSILE_REL_GBK.to_vec(),
+                world_mps: (16, 16),
             },
         ]);
-        assert!(audio
-            .borrow_mut()
-            .is_sfx_playing("\\Sound\\missile_fly.wav"));
+        assert_eq!(audio.borrow().sfx().active_voices(), before + 1);
 
         director.tick(Duration::from_millis(16), Some((512.0, 1024.0)));
         assert_eq!(audio.borrow().listener().x, 512.0);
         assert_eq!(audio.borrow().listener().y, 1024.0);
+    }
+
+    #[test]
+    fn skill_audio_events_support_oneshot_plus_loop_and_refcounted_persist_stop() {
+        let (_tmp, vfs, audio) = setup_fixture("skill_sfx");
+        let mut director = WorldAudioDirector::new(Rc::clone(&audio), Some(&vfs));
+
+        // Comma-split one-shot selects male/female variant and finishes cleanly.
+        director.play_skill_audio_events(&[SkillAudioEvent {
+            owner_dw_id: 10,
+            skill_id: 5,
+            raw_cell: b"burst_m.wav,burst_f.wav".to_vec(),
+            world_mps: (0, 0),
+            crit: true,
+            variant_seed: 0,
+            looping: false,
+            stop: false,
+        }]);
+        assert_eq!(audio.borrow().sfx().active_voices(), 1);
+        for _ in 0..32 {
+            director.tick(Duration::from_millis(16), Some((0.0, 0.0)));
+        }
+        assert_eq!(audio.borrow().sfx().active_voices(), 0);
+
+        // Out-of-range persist start is culled and does not record a phantom loop owner.
+        director.play_skill_audio_events(&[SkillAudioEvent {
+            owner_dw_id: 99,
+            skill_id: 7,
+            raw_cell: b"persist_a.wav".to_vec(),
+            world_mps: (50_000, 50_000),
+            crit: false,
+            variant_seed: 0,
+            looping: true,
+            stop: false,
+        }]);
+        assert_eq!(audio.borrow().sfx().active_voices(), 0);
+
+        // Two players share the same PersistSound path; stopping the first keeps the loop alive.
+        director.play_skill_audio_events(&[
+            SkillAudioEvent {
+                owner_dw_id: 101,
+                skill_id: 7,
+                raw_cell: b"persist_a.wav".to_vec(),
+                world_mps: (0, 0),
+                crit: false,
+                variant_seed: 0,
+                looping: true,
+                stop: false,
+            },
+            SkillAudioEvent {
+                owner_dw_id: 102,
+                skill_id: 7,
+                raw_cell: b"persist_a.wav".to_vec(),
+                world_mps: (32, 0),
+                crit: false,
+                variant_seed: 0,
+                looping: true,
+                stop: false,
+            },
+        ]);
+        for _ in 0..32 {
+            director.tick(Duration::from_millis(16), Some((0.0, 0.0)));
+        }
+        assert_eq!(audio.borrow().sfx().active_voices(), 2);
+
+        director.play_skill_audio_events(&[SkillAudioEvent {
+            owner_dw_id: 101,
+            skill_id: 7,
+            raw_cell: Vec::new(),
+            world_mps: (0, 0),
+            crit: false,
+            variant_seed: 0,
+            looping: true,
+            stop: true,
+        }]);
+        assert_eq!(
+            audio.borrow().sfx().active_voices(),
+            2,
+            "shared PersistSound path must remain active while another owner still holds it"
+        );
+
+        director.play_skill_audio_events(&[SkillAudioEvent {
+            owner_dw_id: 102,
+            skill_id: 7,
+            raw_cell: Vec::new(),
+            world_mps: (0, 0),
+            crit: false,
+            variant_seed: 0,
+            looping: true,
+            stop: true,
+        }]);
+        assert_eq!(audio.borrow().sfx().active_voices(), 0);
+
+        // Trailing '+' enables looping even when event.looping == false; stop_world_loops clears it.
+        director.play_skill_audio_events(&[SkillAudioEvent {
+            owner_dw_id: 103,
+            skill_id: 8,
+            raw_cell: b"persist_a.wav+".to_vec(),
+            world_mps: (0, 0),
+            crit: false,
+            variant_seed: 0,
+            looping: false,
+            stop: false,
+        }]);
+        for _ in 0..32 {
+            director.tick(Duration::from_millis(16), Some((0.0, 0.0)));
+        }
+        assert_eq!(audio.borrow().sfx().active_voices(), 1);
+        director.stop_world_loops();
+        assert_eq!(audio.borrow().sfx().active_voices(), 0);
+    }
+
+    #[test]
+    fn npc_action_audio_events_manage_footstep_loops_and_monster_oneshots() {
+        let (_tmp, vfs, audio) = setup_fixture("npc_action_sfx");
+        let mut director = WorldAudioDirector::new(Rc::clone(&audio), Some(&vfs));
+
+        // Player body row 0 Walk (action 3) loops until switched or stopped.
+        director.play_npc_action_audio_events(&[NpcActionAudioEvent {
+            entity_dw_id: 1,
+            sound_table_row: 0,
+            action_index: 3,
+            world_mps: (0, 0),
+            looping: true,
+            stop_loop: false,
+        }]);
+        for _ in 0..32 {
+            director.tick(Duration::from_millis(16), Some((0.0, 0.0)));
+        }
+        assert_eq!(audio.borrow().sfx().active_voices(), 1);
+
+        // Switching to Run (action 4) replaces the Walk loop without leaking voices.
+        director.play_npc_action_audio_events(&[NpcActionAudioEvent {
+            entity_dw_id: 1,
+            sound_table_row: 0,
+            action_index: 4,
+            world_mps: (0, 0),
+            looping: true,
+            stop_loop: false,
+        }]);
+        for _ in 0..32 {
+            director.tick(Duration::from_millis(16), Some((0.0, 0.0)));
+        }
+        assert_eq!(audio.borrow().sfx().active_voices(), 1);
+
+        // Explicit stop_loop stops the active footstep loop.
+        director.play_npc_action_audio_events(&[NpcActionAudioEvent {
+            entity_dw_id: 1,
+            sound_table_row: 0,
+            action_index: 0,
+            world_mps: (0, 0),
+            looping: false,
+            stop_loop: true,
+        }]);
+        assert_eq!(audio.borrow().sfx().active_voices(), 0);
+
+        // Monster row 4 Atk1 (action 5) is spatially culled when far and plays one-shot when near.
+        director.play_npc_action_audio_events(&[NpcActionAudioEvent {
+            entity_dw_id: 50,
+            sound_table_row: 4,
+            action_index: 5,
+            world_mps: (50_000, 50_000),
+            looping: false,
+            stop_loop: false,
+        }]);
+        assert_eq!(audio.borrow().sfx().active_voices(), 0);
+
+        director.play_npc_action_audio_events(&[NpcActionAudioEvent {
+            entity_dw_id: 50,
+            sound_table_row: 4,
+            action_index: 5,
+            world_mps: (64, 0),
+            looping: false,
+            stop_loop: false,
+        }]);
+        assert_eq!(audio.borrow().sfx().active_voices(), 1);
+        for _ in 0..32 {
+            director.tick(Duration::from_millis(16), Some((0.0, 0.0)));
+        }
+        assert_eq!(audio.borrow().sfx().active_voices(), 0);
     }
 }

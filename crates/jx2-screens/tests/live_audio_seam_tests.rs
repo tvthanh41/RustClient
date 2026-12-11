@@ -8,20 +8,51 @@ use std::sync::Arc;
 use jx2_app::config::{AppConfig, WindowMode};
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::GameSession;
-use jx2_audio::{AudioEngine, Bus};
+use jx2_audio::{AudioEngine, Bus, NPC_ACTION_SOUND_TABLE_HASH};
 use jx2_combat::MissilePhase;
+use jx2_protocol::npc::{
+    NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cNpcSecondarySync, S2cSyncWorld,
+};
+use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
+use jx2_protocol::{ProtocolDispatcher, ServerPacket, WireAttackTarget};
+use jx2_render::coords::RegionCoord;
 use jx2_screens::host::{world_item_layouts, ScreenHost};
 use jx2_screens::login::LOGIN_SCREEN_HASH;
 use jx2_screens::options::{LiveSettingsSink, SettingsSink};
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{DawnUiShell, LayoutLoader};
 use jx2_vfs::{hash_bytes, FindFileMode, PakArchive, VirtualFileSystem};
-use jx2_world::render_bridge::MissileAudioEvent;
-use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+use jx2_world::render_bridge::{MissileAudioEvent, NpcActionAudioEvent, SkillAudioEvent};
+use jx2_world::{
+    ActiveCastState, NpcCommand, NpcDoing, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
+};
 use winit::event::ElementState;
 use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 
 const VIEWPORT: (u32, u32) = (800, 600);
+
+/// Real relative `missle_res.txt` cell `普通\棍b.wav` (GBK).
+const MISSILE_REL_GBK: &[u8] = b"\xc6\xd5\xcd\xa8\\\xb9\xf7b.wav";
+/// Resolved VFS path `\sound\技能音效\普通\棍b.wav` (GBK).
+const MISSILE_FULL_GBK: &[u8] =
+    b"\\sound\\\xbc\xbc\xc4\xdc\xd2\xf4\xd0\xa7\\\xc6\xd5\xcd\xa8\\\xb9\xf7b.wav";
+const SKILL_BURST_1_GBK: &[u8] = b"\\sound\\\xbc\xbc\xc4\xdc\xd2\xf4\xd0\xa7\\burst_1.wav";
+const SKILL_PERSIST_GBK: &[u8] = b"\\sound\\\xbc\xbc\xc4\xdc\xd2\xf4\xd0\xa7\\persist_loop.wav";
+const NPC_FOOTSTEP_WALK_GBK: &[u8] = b"\\Sound\\\xbd\xc5\xb2\xbd\\walk.wav";
+const MONSTER_ATK1_GBK: &[u8] = b"\\Sound\\monster\\atk1.wav";
+
+fn make_npc_action_sound_table_tsv() -> Vec<u8> {
+    let mut tsv = Vec::new();
+    tsv.extend_from_slice(
+        b"Name\tStand\tStand1\tFightStand\tWalk\tRun\tAtk1\tAtk2\tAtk3\tMagic\tHurt\tDeath\tSit\tJump\tRideWalk\tRideRun\r\n",
+    );
+    tsv.extend_from_slice(b"Body0\t\t\t\t\xbd\xc5\xb2\xbd\\walk.wav\r\n");
+    tsv.extend_from_slice(b"Body1\r\n");
+    tsv.extend_from_slice(b"Body2\r\n");
+    tsv.extend_from_slice(b"Body3\r\n");
+    tsv.extend_from_slice(b"Monster0\t\t\t\t\t\tmonster\\atk1.wav\r\n");
+    tsv
+}
 
 struct FixedMetrics;
 
@@ -131,13 +162,18 @@ fn setup_audio_fixture(tag: &str) -> (TempDir, Arc<VirtualFileSystem>, Rc<RefCel
                 hash_bytes(b"\\ui\\\xd4\xd3\xbb\xe2.ini"),
                 b"[JustLaunched]\nTitleMusicCount=1\nTitleMusic_0=\\music\\title.wav\n".to_vec(),
             ),
+            (NPC_ACTION_SOUND_TABLE_HASH, make_npc_action_sound_table_tsv()),
             (hash_bytes(b"\\Sound\\sound_i014.wav"), sfx_wav.clone()),
             (hash_bytes(b"\\Sound\\sound_i002.wav"), sfx_wav.clone()),
             (hash_bytes(b"\\Sound\\sound_i012.wav"), sfx_wav.clone()),
             (hash_bytes(b"\\Sound\\sound_i023.wav"), sfx_wav.clone()),
             (hash_bytes(b"\\Sound\\sound_i024.wav"), sfx_wav.clone()),
             (hash_bytes(b"\\Sound\\sound_i013.wav"), sfx_wav.clone()),
-            (hash_bytes(b"\\Sound\\missile_fly.wav"), sfx_wav),
+            (hash_bytes(MISSILE_FULL_GBK), sfx_wav.clone()),
+            (hash_bytes(SKILL_BURST_1_GBK), sfx_wav.clone()),
+            (hash_bytes(SKILL_PERSIST_GBK), sfx_wav.clone()),
+            (hash_bytes(NPC_FOOTSTEP_WALK_GBK), sfx_wav.clone()),
+            (hash_bytes(MONSTER_ATK1_GBK), sfx_wav),
             (hash_bytes(b"\\music\\title.wav"), bgm_wav.clone()),
             (hash_bytes(b"\\music\\map100.wav"), bgm_wav.clone()),
             (hash_bytes(b"\\music\\map200.wav"), bgm_wav),
@@ -314,15 +350,24 @@ fn ui_button_click_missile_sfx_and_screen_host_tick_unpins_voices() {
             def_id: 2,
             phase: MissilePhase::Fly,
             sound_index: 1,
-            sound_raw: b"\\Sound\\missile_fly.wav".to_vec(),
+            sound_raw: MISSILE_REL_GBK.to_vec(),
             world_mps: (0, 0),
         },
     ]);
-    assert!(audio
-        .borrow_mut()
-        .is_sfx_playing("\\Sound\\missile_fly.wav"));
     assert_eq!(audio.borrow().sfx().active_voices(), 1);
     assert_eq!(audio.borrow().sfx().bank().pinned_count(), 1);
+
+    // Out-of-range missile event is spatially culled.
+    host.audio_director()
+        .unwrap()
+        .play_missile_events(&[MissileAudioEvent {
+            def_id: 3,
+            phase: MissilePhase::Collision,
+            sound_index: 1,
+            sound_raw: MISSILE_REL_GBK.to_vec(),
+            world_mps: (50_000, 50_000),
+        }]);
+    assert_eq!(audio.borrow().sfx().active_voices(), 1);
 
     for _ in 0..64 {
         now_ms += 16;
@@ -338,6 +383,135 @@ fn ui_button_click_missile_sfx_and_screen_host_tick_unpins_voices() {
         0,
         "ScreenHost::tick must unpin finished missile SFX clips"
     );
+}
+
+#[test]
+fn skill_and_npc_action_audio_spatial_playback_and_loop_lifecycle() {
+    let (_tmp, vfs, audio) = setup_audio_fixture("skill_npc_audio_seam");
+    let mut host = ScreenHost::with_login(VIEWPORT, Vec::new(), None).expect("login host");
+    host.set_audio_engine(Rc::clone(&audio), Some(&vfs));
+    let mut now_ms = 0u32;
+
+    // 1. skill_res.txt LauncherBurstSound_1 one-shot plays spatially and releases after tick.
+    host.audio_director_mut()
+        .unwrap()
+        .play_skill_audio_events(&[SkillAudioEvent {
+            owner_dw_id: 1,
+            skill_id: 42,
+            raw_cell: b"burst_1.wav".to_vec(),
+            world_mps: (32, 0),
+            crit: false,
+            variant_seed: 0,
+            looping: false,
+            stop: false,
+        }]);
+    assert_eq!(audio.borrow().sfx().active_voices(), 1);
+    for _ in 0..64 {
+        now_ms += 16;
+        host.tick(now_ms);
+    }
+    assert_eq!(audio.borrow().sfx().active_voices(), 0);
+
+    // 2. PersistSound start + refcounted shared stop across two players.
+    host.audio_director_mut()
+        .unwrap()
+        .play_skill_audio_events(&[
+            SkillAudioEvent {
+                owner_dw_id: 1,
+                skill_id: 99,
+                raw_cell: b"persist_loop.wav".to_vec(),
+                world_mps: (0, 0),
+                crit: false,
+                variant_seed: 0,
+                looping: true,
+                stop: false,
+            },
+            SkillAudioEvent {
+                owner_dw_id: 2,
+                skill_id: 99,
+                raw_cell: b"persist_loop.wav".to_vec(),
+                world_mps: (16, 0),
+                crit: false,
+                variant_seed: 0,
+                looping: true,
+                stop: false,
+            },
+        ]);
+    for _ in 0..32 {
+        now_ms += 16;
+        host.tick(now_ms);
+    }
+    assert_eq!(audio.borrow().sfx().active_voices(), 2);
+
+    host.audio_director_mut()
+        .unwrap()
+        .play_skill_audio_events(&[SkillAudioEvent {
+            owner_dw_id: 1,
+            skill_id: 99,
+            raw_cell: Vec::new(),
+            world_mps: (0, 0),
+            crit: false,
+            variant_seed: 0,
+            looping: true,
+            stop: true,
+        }]);
+    assert_eq!(audio.borrow().sfx().active_voices(), 2);
+
+    host.audio_director_mut()
+        .unwrap()
+        .play_skill_audio_events(&[SkillAudioEvent {
+            owner_dw_id: 2,
+            skill_id: 99,
+            raw_cell: Vec::new(),
+            world_mps: (0, 0),
+            crit: false,
+            variant_seed: 0,
+            looping: true,
+            stop: true,
+        }]);
+    assert_eq!(audio.borrow().sfx().active_voices(), 0);
+
+    // 3. 人物动作声音表.txt player footstep loop + monster attack one-shot (spatial culling).
+    host.audio_director_mut()
+        .unwrap()
+        .play_npc_action_audio_events(&[
+            NpcActionAudioEvent {
+                entity_dw_id: 1,
+                sound_table_row: 0,
+                action_index: 3,
+                world_mps: (0, 0),
+                looping: true,
+                stop_loop: false,
+            },
+            NpcActionAudioEvent {
+                entity_dw_id: 50,
+                sound_table_row: 4,
+                action_index: 5,
+                world_mps: (50_000, 50_000),
+                looping: false,
+                stop_loop: false,
+            },
+            NpcActionAudioEvent {
+                entity_dw_id: 51,
+                sound_table_row: 4,
+                action_index: 5,
+                world_mps: (64, 0),
+                looping: false,
+                stop_loop: false,
+            },
+        ]);
+    assert_eq!(audio.borrow().sfx().active_voices(), 2);
+
+    // After ticking, monster one-shot finishes while player footstep loop stays alive.
+    for _ in 0..64 {
+        now_ms += 16;
+        host.tick(now_ms);
+    }
+    assert_eq!(audio.borrow().sfx().active_voices(), 1);
+
+    // 4. return_to_login_from_world stops active world loops cleanly.
+    host.return_to_login_from_world();
+    assert_eq!(audio.borrow().sfx().active_voices(), 0);
 }
 
 #[test]
@@ -451,4 +625,501 @@ fn quickbar_shortcuts_play_game_sfx_13_when_triggered() {
         "non-QuickBarTriggered combat action must not trigger [Game] 13 SFX"
     );
     assert_eq!(audio.borrow().sfx().active_voices(), 0);
+}
+
+fn write_disk_file(root: &Path, rel: &str, bytes: &[u8]) {
+    let path = root.join(rel);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("create parent dirs");
+    }
+    fs::write(&path, bytes).expect("write disk file");
+}
+
+fn feed_world_s2c(host: &mut ScreenHost, packet: &ServerPacket) {
+    let mut encoder = ProtocolDispatcher::new();
+    let frame = encoder
+        .encode_s2c(packet)
+        .expect("S2C packet must encode cleanly")
+        .to_vec();
+    let session = host
+        .world_session_mut()
+        .expect("world session must be attached");
+    assert!(
+        session.sim.feed_network_frame(&frame),
+        "S2C packet must be accepted by WorldSimulation"
+    );
+}
+
+fn world_player_sync_packet(player_id: u32, mps: (i32, i32)) -> ServerPacket {
+    ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+        player_id,
+        sex: 0,
+        figure: 0,
+        level: 30,
+        camp: 1,
+        raw_0b: 0,
+        aux_0c: 0,
+        exp_low: 0,
+        exp_high: 0,
+        stat_15: 0,
+        stat_17: 0,
+        stat_19: 0,
+        stat_1b: 0,
+        stat_1d: 0,
+        field_1f: 0,
+        life: 100,
+        field_27: 0,
+        mana: 100,
+        field_2f: 0,
+        attr_11_raw: 0,
+        field_33: 0,
+        map_x: mps.0,
+        map_y: mps.1,
+        state_flags: 0,
+        bag_silver: 0,
+        storage_silver: 0,
+        tong_name: String::new(),
+        tong_title: String::new(),
+        tong_field: 0,
+        tong_flag: 0,
+        stall_name: String::new(),
+        name: "LocalHero".to_string(),
+        secondary_name: String::new(),
+        feature_flags: 0,
+        player_word_ee: 0,
+        anti_addiction: AntiAddictionState::default(),
+        stat_f9: 0,
+        stat_fd: 0,
+        stat_101: 0,
+        stat_105: 0,
+        stat_109: 0,
+        tong_name_id: 0,
+    }))
+}
+
+fn world_npc_sync_packet(id: u32, template_name: &[u8], mps: (u32, u32)) -> ServerPacket {
+    ServerPacket::NpcNormalSync(Box::new(S2cNpcNormalSync {
+        id,
+        position: PackedNpcPosition {
+            mps_x: mps.0,
+            mps_y: mps.1,
+            life_percent: 100,
+            dir: 0,
+            flag_bit30: false,
+        },
+        npc_setting_idx: jx2_world::hash_npc_template_name(template_name),
+        kind: 0,
+        series: 0,
+        equipment: NpcNormalEquipRaw::default(),
+        state_flags: 0,
+        state_byte: 0,
+        stats_3d_41: [0; 5],
+        camp: 1,
+        command_params: [0; 5],
+        aux_flags_57_5d: [0; 7],
+        linked_npc_ids: [0; 5],
+        master_id: 0,
+        tong_banner_raw: 0,
+        tong_name_id: 0,
+        tong_name: String::new(),
+        tong_title: String::new(),
+        tong_figure: 0,
+        tong_flag: 0,
+        mount_aura_byte_c3: 0,
+        mount_aura_flag_c4: 0,
+        mount_aura_word_c5: 0,
+        aux_c7: 0,
+        secondary_name: String::new(),
+        stall_name: String::new(),
+        title: String::new(),
+        name: String::from_utf8_lossy(template_name).into_owned(),
+    }))
+}
+
+#[test]
+fn screen_host_tick_dispatches_spatial_combat_npc_sfx_and_stops_loops_on_map_change() {
+    const LOCAL_PLAYER_ID: u32 = 0x1001;
+    const NEAR_MONSTER_ID: u32 = 0x2002;
+    const FAR_MONSTER_ID: u32 = 0x2003;
+    // Far from origin (> 800 MPS) so stale (0, 0) listener would cull first-tick SFX.
+    const SPAWN_MPS: (i32, i32) = (40_000, 40_000);
+    const MAP2_MPS: (i32, i32) = (80_000, 80_000);
+
+    let tmp = TempDir::new("world_tick_audio_seam");
+    let root = tmp.path();
+
+    // Synthetic offline world tables (missle_res.txt, skill_res.txt, npcs.txt, npcres).
+    write_disk_file(
+        root,
+        "settings/npcs.txt",
+        concat!(
+            "Name\tKind\tSeriesDef\tSeriesAtk\tLife\tWalkSpeed\tC6\tC7\tC8\tC9\tNpcResType\tReplaceRes\n",
+            "STR_G_MAN_STD\t5\t0\t0\t100\t6\t0\t0\t0\t0\tPlayer\t\n",
+            "WildWolf\t0\t0\t0\t100\t6\t0\t0\t0\t0\tWolfRes\t\n",
+        )
+        .as_bytes(),
+    );
+    write_disk_file(
+        root,
+        "settings/player/player_setting.ini",
+        b"[Main]\nWalk=6\nRun=12\n",
+    );
+    write_disk_file(
+        root,
+        "settings/npcres/character_name_color.ini",
+        b"[NPC]\nLEVEL_DIFF_1=-999,0xff00ff00\n",
+    );
+    // GBK header `Npc显示类型`: row 0 = DummyRes, row 1 = WolfRes (sound_table_row = 4 + 1 = 5).
+    write_disk_file(
+        root,
+        "settings/npcres/普通npc资源.txt",
+        b"Npc\xcf\xd4\xca\xbe\xc0\xe0\xd0\xcd\tMesh\tMtl\tAni\nDummyRes\t001.mesh\t001.mtl\t001.ani\nWolfRes\t002.mesh\t002.mtl\t002.ani\n",
+    );
+    for npcres_file in [
+        "settings/npcres/人物类型.txt",
+        "settings/npcres/普通npc资源信息.txt",
+        "settings/npcres/基本动作表.txt",
+        "settings/npcres/武器图形类型表.txt",
+        "settings/npcres/无坐骑行为关联表.txt",
+        "settings/npcres/有坐骑行为关联表.txt",
+    ] {
+        write_disk_file(root, npcres_file, b"ID\n");
+    }
+    write_disk_file(
+        root,
+        "settings/skill/skills.txt",
+        concat!(
+            "ID\tType\tMaxLevel\tMaxExpandLevel\tUseRange\tBurstTime\tMissleID\tMissleWaitTime\tMissleNum\tMisslesForm\n",
+            "26\t1\t10\t10\t300\t2\t0\t0\t0\t0\n",
+            "101\t1\t10\t10\t300\t1\t11\t0\t1\t0\n",
+            "105\t1\t10\t10\t0\t0\t0\t0\t0\t0\n",
+        )
+        .as_bytes(),
+    );
+    write_disk_file(
+        root,
+        "settings/skill/skill_res.txt",
+        concat!(
+            "ID\tName\tLauncherBurstSound_1\tLauncherBurstSoundWaittime_1\tLauncherBurstSound_2\tLauncherBurstSoundWaittime_2\tTargetSound\tPersistSound\n",
+            "26\tBurstSkill\tburst_1.wav\t0\t\t0\t\t\n",
+            "101\tMissileSkill\t\t0\t\t0\t\t\n",
+            "105\tPersistAura\t\t0\t\t0\t\tpersist_loop.wav\n",
+        )
+        .as_bytes(),
+    );
+    write_disk_file(
+        root,
+        "settings/skill/missles.txt",
+        concat!(
+            "ID\tType\tMoveKind\tLifeTime\tSpeed\tHeight\tAutoExplode\n",
+            "11\t0\t1\t1\t0\t32\t1\n",
+        )
+        .as_bytes(),
+    );
+    let mut missle_res = Vec::new();
+    missle_res.extend_from_slice(
+        b"ID\tFlySFX\tFlySound\tCollisionSFX\tCollisionSound\tVanishSFX\tVanishSound\n",
+    );
+    missle_res.extend_from_slice(b"11\tbolt_fly.3e\t");
+    missle_res.extend_from_slice(MISSILE_REL_GBK);
+    missle_res.extend_from_slice(b"\tbolt_hit.3e\t");
+    missle_res.extend_from_slice(MISSILE_REL_GBK);
+    missle_res.extend_from_slice(b"\t\t\n");
+    write_disk_file(root, "settings/skill/missle_res.txt", &missle_res);
+
+    // 人物动作声音表.txt: row 0 Walk (action 3 -> cell 4), row 5 WolfRes Attack (action 12 -> cell 13).
+    let mut npc_sound_tsv = Vec::new();
+    npc_sound_tsv
+        .extend_from_slice(b"Name\tA0\tA1\tA2\tWalk\tRun\tA5\tA6\tA7\tA8\tA9\tA10\tA11\tAtk1\r\n");
+    npc_sound_tsv.extend_from_slice(b"Body0\t\t\t\t\xbd\xc5\xb2\xbd\\walk.wav\r\n");
+    npc_sound_tsv.extend_from_slice(b"Body1\r\n");
+    npc_sound_tsv.extend_from_slice(b"Body2\r\n");
+    npc_sound_tsv.extend_from_slice(b"Body3\r\n");
+    npc_sound_tsv.extend_from_slice(b"DummyRes\r\n");
+    npc_sound_tsv.extend_from_slice(b"WolfRes\t\t\t\t\t\t\t\t\t\t\t\t\tmonster\\atk1.wav\r\n");
+
+    let sfx_wav = tiny_wav(48_000, 8);
+    let bgm_wav = tiny_wav(44_100, 4_410);
+    let pak_path = root.join("world_audio_seam.pak");
+    write_test_pak(
+        &pak_path,
+        vec![
+            (
+                hash_bytes(b"\\settings\\music_list.ini"),
+                b"[LIST]\nMusic_001=music\\map100.wav\nMusic_002=music\\map200.wav\n\n[MAP]\nMap_100=1\nMap_200=2\n"
+                    .to_vec(),
+            ),
+            (NPC_ACTION_SOUND_TABLE_HASH, npc_sound_tsv),
+            (hash_bytes(MISSILE_FULL_GBK), sfx_wav.clone()),
+            (hash_bytes(SKILL_BURST_1_GBK), sfx_wav.clone()),
+            (hash_bytes(SKILL_PERSIST_GBK), sfx_wav.clone()),
+            (hash_bytes(NPC_FOOTSTEP_WALK_GBK), sfx_wav.clone()),
+            (hash_bytes(MONSTER_ATK1_GBK), sfx_wav),
+            (hash_bytes(b"\\music\\map100.wav"), bgm_wav.clone()),
+            (hash_bytes(b"\\music\\map200.wav"), bgm_wav),
+        ],
+    );
+
+    let mut vfs = VirtualFileSystem::new(root, FindFileMode::PakFirst);
+    vfs.load_package(&pak_path)
+        .expect("load world_audio_seam.pak");
+    let vfs = Arc::new(vfs);
+
+    let engine = AudioEngine::mock(Arc::clone(&vfs))
+        .expect("mock audio engine")
+        .with_config_root(root)
+        .expect("audio config root");
+    let audio = Rc::new(RefCell::new(engine));
+
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new");
+    let session = GameSession::new(sim);
+    let shell = DawnUiShell::new(
+        LayoutLoader::from_docs(world_item_layouts()),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach_world_items");
+    host.set_audio_engine(Rc::clone(&audio), Some(&vfs));
+
+    // Spawn map 100 and local player at (40_000, 40_000) plus near & far monsters.
+    feed_world_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 100,
+            region_id: RegionCoord::new(SPAWN_MPS.0 / 512, SPAWN_MPS.1 / 1024).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    feed_world_s2c(
+        &mut host,
+        &world_player_sync_packet(LOCAL_PLAYER_ID, SPAWN_MPS),
+    );
+    feed_world_s2c(
+        &mut host,
+        &world_npc_sync_packet(
+            NEAR_MONSTER_ID,
+            b"WildWolf",
+            ((SPAWN_MPS.0 + 64) as u32, SPAWN_MPS.1 as u32),
+        ),
+    );
+    feed_world_s2c(
+        &mut host,
+        &world_npc_sync_packet(
+            FAR_MONSTER_ID,
+            b"WildWolf",
+            ((SPAWN_MPS.0 + 2_000) as u32, SPAWN_MPS.1 as u32),
+        ),
+    );
+
+    // 1. First world tick: listener must sync to (40_000, 40_000) before spatial SFX dispatch
+    //    so local player footstep loop plays instead of being culled against stale (0, 0).
+    {
+        let world = &mut host.world_session_mut().unwrap().sim.world;
+        let local_key = world.local_player.expect("local player");
+        world.get_mut(local_key).unwrap().doing = NpcDoing::Walk;
+    }
+    let mut now_ms = 100u32;
+    host.tick(now_ms);
+    let listener = audio.borrow().listener();
+    assert_eq!(
+        (listener.x, listener.y),
+        (SPAWN_MPS.0 as f32, SPAWN_MPS.1 as f32)
+    );
+    assert_eq!(
+        audio.borrow().current_music_hash(),
+        Some(hash_bytes(b"\\music\\map100.wav"))
+    );
+    assert_eq!(
+        audio.borrow().sfx().active_voices(),
+        1,
+        "first-tick local player footstep loop at (40_000, 40_000) must not be culled"
+    );
+
+    // Standing stops the footstep loop via ScreenHost::tick -> play_npc_action_audio_events.
+    {
+        let world = &mut host.world_session_mut().unwrap().sim.world;
+        let local_key = world.local_player.expect("local player");
+        world.get_mut(local_key).unwrap().doing = NpcDoing::Stand;
+    }
+    now_ms += 16;
+    host.tick(now_ms);
+    assert_eq!(audio.borrow().sfx().active_voices(), 0);
+
+    // 2. Relative missle_res.txt (`普通\棍b.wav`) through ScreenHost::tick -> play_missile_events.
+    {
+        let world = &mut host.world_session_mut().unwrap().sim.world;
+        let local_key = world.local_player.expect("local player");
+        let entity = world.get_mut(local_key).unwrap();
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: SPAWN_MPS.0,
+            target_y: SPAWN_MPS.1,
+            frames: Some(4),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 101,
+            skill_level: 1,
+            target: WireAttackTarget::GroundMps {
+                x: SPAWN_MPS.0,
+                y: SPAWN_MPS.1,
+            },
+            release_frame: 1,
+            total_frames: 4,
+            released: false,
+            cast_seq: 1,
+            cooldown_delay_ticks: 0,
+        });
+    }
+    now_ms += 60;
+    host.tick(now_ms);
+    assert_eq!(
+        audio.borrow().sfx().active_voices(),
+        1,
+        "relative missle_res.txt SFX must play through ScreenHost::tick at (40_000, 40_000)"
+    );
+    for _ in 0..64 {
+        now_ms += 16;
+        host.tick(now_ms);
+    }
+    assert_eq!(audio.borrow().sfx().active_voices(), 0);
+
+    // 3. Relative skill_res.txt (`LauncherBurstSound_1`) through ScreenHost::tick -> play_skill_audio_events.
+    {
+        let world = &mut host.world_session_mut().unwrap().sim.world;
+        let local_key = world.local_player.expect("local player");
+        let entity = world.get_mut(local_key).unwrap();
+        entity.doing = NpcDoing::Stand;
+        entity.active_cast = None;
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: SPAWN_MPS.0 + 64,
+            target_y: SPAWN_MPS.1,
+            frames: Some(5),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 26,
+            skill_level: 1,
+            target: WireAttackTarget::EntityId(NEAR_MONSTER_ID),
+            release_frame: 2,
+            total_frames: 5,
+            released: false,
+            cast_seq: 2,
+            cooldown_delay_ticks: 0,
+        });
+    }
+    now_ms += 60;
+    host.tick(now_ms);
+    assert_eq!(
+        audio.borrow().sfx().active_voices(),
+        1,
+        "skill_res.txt LauncherBurstSound_1 must play through ScreenHost::tick"
+    );
+    for _ in 0..64 {
+        now_ms += 16;
+        host.tick(now_ms);
+    }
+    assert_eq!(audio.borrow().sfx().active_voices(), 0);
+
+    // 4. Monster 人物动作声音表.txt spatial culling (far monster culled, near monster plays).
+    {
+        let world = &mut host.world_session_mut().unwrap().sim.world;
+        let far_key = world.get_by_dw_id(FAR_MONSTER_ID).expect("far monster");
+        world.get_mut(far_key).unwrap().doing = NpcDoing::Attack;
+    }
+    now_ms += 16;
+    host.tick(now_ms);
+    assert_eq!(
+        audio.borrow().sfx().active_voices(),
+        0,
+        "out-of-range monster attack must be spatially culled"
+    );
+
+    {
+        let world = &mut host.world_session_mut().unwrap().sim.world;
+        let near_key = world.get_by_dw_id(NEAR_MONSTER_ID).expect("near monster");
+        world.get_mut(near_key).unwrap().doing = NpcDoing::Attack;
+    }
+    now_ms += 16;
+    host.tick(now_ms);
+    assert!(
+        audio.borrow_mut().is_sfx_playing("\\Sound\\monster\\atk1.wav"),
+        "in-range monster attack must play through ScreenHost::tick -> play_npc_action_audio_events"
+    );
+    for _ in 0..64 {
+        now_ms += 16;
+        host.tick(now_ms);
+    }
+    assert_eq!(audio.borrow().sfx().active_voices(), 0);
+
+    // 5. PersistSound loop on local player + S2C 0x22 map change triggers stop_world_loops()
+    //    and moves listener to new map coords so immediate post-teleport SFX is not culled.
+    feed_world_s2c(
+        &mut host,
+        &ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
+            id: LOCAL_PLAYER_ID,
+            cmd_state: 0x0b,
+            param1: 105 | (1 << 16),
+            param2: 1,
+            param3: 0,
+            flag: 1,
+        }),
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+    for _ in 0..16 {
+        now_ms += 16;
+        host.tick(now_ms);
+    }
+    assert_eq!(
+        audio.borrow().sfx().active_voices(),
+        1,
+        "PersistSound loop on local player must stay alive across ticks"
+    );
+
+    // S2C 0x22 keeps local player persist state in WorldState, so only ScreenHost::tick_with
+    // calling audio.stop_world_loops() stops the active PersistSound voice here.
+    feed_world_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 200,
+            region_id: RegionCoord::new(MAP2_MPS.0 / 512, MAP2_MPS.1 / 1024).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    feed_world_s2c(
+        &mut host,
+        &world_player_sync_packet(LOCAL_PLAYER_ID, MAP2_MPS),
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+    assert_eq!(
+        audio.borrow().current_music_hash(),
+        Some(hash_bytes(b"\\music\\map200.wav"))
+    );
+    assert_eq!(
+        audio.borrow().sfx().active_voices(),
+        0,
+        "S2C 0x22 map change in ScreenHost::tick must stop active world loops"
+    );
+    let new_listener = audio.borrow().listener();
+    assert_eq!(
+        (new_listener.x, new_listener.y),
+        (MAP2_MPS.0 as f32, MAP2_MPS.1 as f32)
+    );
+
+    // Post-teleport spatial SFX at (80_000, 80_000) plays on the very tick it starts.
+    {
+        let world = &mut host.world_session_mut().unwrap().sim.world;
+        let local_key = world.local_player.expect("local player");
+        world.get_mut(local_key).unwrap().doing = NpcDoing::Walk;
+    }
+    now_ms += 16;
+    host.tick(now_ms);
+    assert_eq!(
+        audio.borrow().sfx().active_voices(),
+        1,
+        "post-map-change local footstep loop at (80_000, 80_000) must play"
+    );
 }

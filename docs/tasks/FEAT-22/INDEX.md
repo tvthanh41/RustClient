@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 140 | 139 | 0 | 1 |
+| 140 | 140 | 0 | 0 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -147,4 +147,4 @@
 | [TASK-22-64C](Task-22-64C.md) | `CRITICAL` | Unblock world movement outside non-modal minimap bounds and wire compact & regional minimap click-to-automove in `ScreenHost` | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-64B](Task-22-64B.md) |
 | [TASK-22-65A](Task-22-65A.md) | `HIGH` | Parse `skill_res.txt` audio columns, add `\sound\技能音效\` path/variant resolvers, load `人物动作声音表.txt`, and add looping spatial SFX in `jx2-audio` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-62A](Task-22-62A.md) |
 | [TASK-22-65B](Task-22-65B.md) | `HIGH` | Emit spatial missile, skill (Burst/Target/Persist), and character/monster/NPC action audio events into `RenderFrame` | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-63A](Task-22-63A.md), [TASK-22-65A](Task-22-65A.md) |
-| [TASK-22-65C](Task-22-65C.md) | `HIGH` | Wire spatial missile, skill, and character/monster/NPC SFX playback and loop lifecycle in `WorldAudioDirector` and `ScreenHost` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-63B](Task-22-63B.md), [TASK-22-64C](Task-22-64C.md), [TASK-22-65B](Task-22-65B.md) |
+| [TASK-22-65C](Task-22-65C.md) | `HIGH` | Wire spatial missile, skill, and character/monster/NPC SFX playback and loop lifecycle in `WorldAudioDirector` and `ScreenHost` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-63B](Task-22-63B.md), [TASK-22-64C](Task-22-64C.md), [TASK-22-65B](Task-22-65B.md) |
