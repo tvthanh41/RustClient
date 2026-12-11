@@ -81,7 +81,8 @@ impl WorldSimulation {
     /// and `NameColorPalette::from_vfs(&vfs)?` (failing loudly with `WorldError`, never
     /// silently falling back to `NameColorPalette::default()`).
     pub fn new(vfs: Arc<VirtualFileSystem>) -> Result<Self, WorldError> {
-        let world = WorldState::from_vfs(&vfs)?;
+        let mut world = WorldState::from_vfs(&vfs)?;
+        world.set_vfs(Arc::clone(&vfs));
         let render_bridge = WorldRenderBridge::new(Arc::clone(&vfs))?;
         let palette = NameColorPalette::from_vfs(&vfs)?;
         Ok(Self {

@@ -55,6 +55,27 @@ pub struct MissilePhaseSfxEvent {
     pub crit: bool,
 }
 
+/// Chained child-skill spawn request emitted on missile `Collision` (`0x005e9f4b..0x005e9f7d`)
+/// or `Vanish` (`0x005ea290..0x005ea2c5`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissileChainedSkillEvent {
+    pub skill_id: u16,
+    pub skill_level: u8,
+    pub launcher_dw_id: u32,
+    pub dir: u8,
+    pub spatial: MapCellCoord,
+    pub chain_depth: u8,
+}
+
+/// Piercing collision hit emitted when a persisting missile hits an entity while staying in `Fly`
+/// (`!vanish_after_collide`, `0x005e9fe0..0x005ea220`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissilePierceHitEvent {
+    pub skill_id: u16,
+    pub launcher_dw_id: u32,
+    pub hit_spatial: MapCellCoord,
+}
+
 /// Runtime state for a single active missile instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActiveMissile {
@@ -82,6 +103,12 @@ pub struct ActiveMissile {
     pub collid_range_w: u16,
     pub collid_range_h: u16,
     pub valid_object: u32,
+    pub vanish_after_collide: bool,
+    pub damage_interval: i32,
+    pub collide_skill_id: u16,
+    pub vanish_skill_id: u16,
+    pub last_damage_tick: Option<i32>,
+    pub chain_depth: u8,
     pub spatial: MapCellCoord,
     pub last_sync_tick: u64,
 }
@@ -97,6 +124,15 @@ pub struct MissileSpawnParams {
     pub wait_ticks: i32,
     pub dir: u8,
     pub valid_object: u32,
+    pub life_time_override: Option<i32>,
+    pub speed_override: Option<i32>,
+    pub collid_range_w_override: Option<i32>,
+    pub collid_range_h_override: Option<i32>,
+    pub vanish_after_collide: Option<bool>,
+    pub damage_interval: i32,
+    pub collide_skill_id: u16,
+    pub vanish_skill_id: u16,
+    pub chain_depth: u8,
     pub spatial: MapCellCoord,
     pub last_sync_tick: u64,
     pub spawn_tick: u64,
@@ -128,6 +164,8 @@ pub struct MissileEngine {
     slots: SlotMap<MissileKey, ActiveMissile>,
     by_net_id: HashMap<u32, MissileKey>,
     pending_phase_sfx: Vec<MissilePhaseSfxEvent>,
+    pending_chained_skills: Vec<MissileChainedSkillEvent>,
+    pending_pierce_hits: Vec<MissilePierceHitEvent>,
 }
 
 impl MissileEngine {
@@ -154,11 +192,23 @@ impl MissileEngine {
         self.slots.clear();
         self.by_net_id.clear();
         self.pending_phase_sfx.clear();
+        self.pending_chained_skills.clear();
+        self.pending_pierce_hits.clear();
     }
 
     /// Drains pending terminal phase SFX events emitted by `step_tick` or `apply_s2c_sync`.
     pub fn drain_phase_sfx_events(&mut self) -> Vec<MissilePhaseSfxEvent> {
         std::mem::take(&mut self.pending_phase_sfx)
+    }
+
+    /// Drains pending chained child-skill spawn events emitted on `Collision` or `Vanish`.
+    pub fn drain_chained_skill_events(&mut self) -> Vec<MissileChainedSkillEvent> {
+        std::mem::take(&mut self.pending_chained_skills)
+    }
+
+    /// Drains pending piercing collision hit events emitted while a missile stays in `Fly`.
+    pub fn drain_pierce_hit_events(&mut self) -> Vec<MissilePierceHitEvent> {
+        std::mem::take(&mut self.pending_pierce_hits)
     }
 
     /// Returns a shared reference to the missile at `key`, if still alive.
@@ -195,10 +245,11 @@ impl MissileEngine {
             params.wait_ticks.max(0)
         };
 
+        let base_lifetime = params.life_time_override.unwrap_or(def.lifetime);
         let lifetime = if def.missile_type == 1 {
             i32::MAX
         } else {
-            def.lifetime.saturating_add(wait_ticks)
+            base_lifetime.saturating_add(wait_ticks)
         };
 
         let mut dir = params.dir & 63;
@@ -219,6 +270,22 @@ impl MissileEngine {
             }
         }
 
+        let speed = params.speed_override.unwrap_or(def.speed);
+        let collid_range_w = u16::try_from(
+            params
+                .collid_range_w_override
+                .unwrap_or(def.collid_range_w)
+                .max(0),
+        )
+        .unwrap_or(u16::MAX);
+        let collid_range_h = u16::try_from(
+            params
+                .collid_range_h_override
+                .unwrap_or(def.collid_range_h)
+                .max(0),
+        )
+        .unwrap_or(u16::MAX);
+
         let missile = ActiveMissile {
             net_id,
             def_id: def.id,
@@ -235,15 +302,21 @@ impl MissileEngine {
             age: 0,
             lifetime,
             dir,
-            speed: def.speed,
+            speed,
             height: def.height,
             z_speed: def.z_speed as i8,
             z_acceleration: def.z_acceleration as i8,
             param1: def.param1,
             auto_explode: def.auto_explode != 0,
-            collid_range_w: u16::try_from(def.collid_range_w.max(0)).unwrap_or(u16::MAX),
-            collid_range_h: u16::try_from(def.collid_range_h.max(0)).unwrap_or(u16::MAX),
+            collid_range_w,
+            collid_range_h,
             valid_object: params.valid_object,
+            vanish_after_collide: params.vanish_after_collide.unwrap_or(true),
+            damage_interval: params.damage_interval.max(0),
+            collide_skill_id: params.collide_skill_id,
+            vanish_skill_id: params.vanish_skill_id,
+            last_damage_tick: None,
+            chain_depth: params.chain_depth,
             spatial: params.spatial,
             last_sync_tick: params.last_sync_tick,
         };
@@ -286,6 +359,7 @@ impl MissileEngine {
                             target_phase,
                             now_tick,
                             &mut self.pending_phase_sfx,
+                            &mut self.pending_chained_skills,
                         );
                     } else if target_phase == MissilePhase::Collision {
                         // Repeated Collision resets the .3e clock without duplicating terminal SFX (`0x0045d01a`).
@@ -315,6 +389,7 @@ impl MissileEngine {
                 spatial: mps_to_map(WorldMpsCoord::new_2d(sync.mps_x, sync.mps_y)),
                 last_sync_tick: if def.missile_type == 1 { now_tick } else { 0 },
                 spawn_tick: now_tick,
+                ..Default::default()
             },
         );
 
@@ -325,6 +400,7 @@ impl MissileEngine {
                     target_phase,
                     now_tick,
                     &mut self.pending_phase_sfx,
+                    &mut self.pending_chained_skills,
                 );
             }
         }
@@ -352,6 +428,8 @@ impl MissileEngine {
     ) {
         let by_net_id = &mut self.by_net_id;
         let events = &mut self.pending_phase_sfx;
+        let chained_events = &mut self.pending_chained_skills;
+        let pierce_hits = &mut self.pending_pierce_hits;
         self.slots.retain(|key, missile| {
             if grid.is_some_and(|g| !g.has_region(missile.spatial.region)) {
                 remove_net_id(by_net_id, key, missile.net_id);
@@ -363,7 +441,13 @@ impl MissileEngine {
             match missile.phase {
                 MissilePhase::Wait => {
                     if missile.age >= missile.wait_ticks {
-                        transition_missile_phase(missile, MissilePhase::Fly, loop_rate, events);
+                        transition_missile_phase(
+                            missile,
+                            MissilePhase::Fly,
+                            loop_rate,
+                            events,
+                            chained_events,
+                        );
                     }
                 }
                 MissilePhase::Fly => {
@@ -377,6 +461,7 @@ impl MissileEngine {
                             terminal_hit_phase(missile.auto_explode),
                             loop_rate,
                             events,
+                            chained_events,
                         );
                         return true;
                     }
@@ -409,24 +494,77 @@ impl MissileEngine {
                         let mut stopped = false;
 
                         for _ in 0..full_steps {
-                            if let Some(hit_phase) = check_and_step(missile, SUBSTEP_MPS, grid, occ)
-                            {
-                                transition_missile_phase(missile, hit_phase, loop_rate, events);
+                            if let Some(hit_phase) = check_and_step(
+                                missile,
+                                SUBSTEP_MPS,
+                                grid,
+                                occ,
+                                events,
+                                chained_events,
+                                pierce_hits,
+                            ) {
+                                transition_missile_phase(
+                                    missile,
+                                    hit_phase,
+                                    loop_rate,
+                                    events,
+                                    chained_events,
+                                );
                                 stopped = true;
                                 break;
                             }
                         }
                         if !stopped {
-                            if let Some(hit_phase) = check_and_step(missile, rem_step, grid, occ) {
-                                transition_missile_phase(missile, hit_phase, loop_rate, events);
+                            if let Some(hit_phase) = check_and_step(
+                                missile,
+                                rem_step,
+                                grid,
+                                occ,
+                                events,
+                                chained_events,
+                                pierce_hits,
+                            ) {
+                                transition_missile_phase(
+                                    missile,
+                                    hit_phase,
+                                    loop_rate,
+                                    events,
+                                    chained_events,
+                                );
                             }
                         }
-                    } else if let Some(hit_phase) = check_current_cell(missile, grid, occ) {
-                        transition_missile_phase(missile, hit_phase, loop_rate, events);
+                    } else {
+                        match check_current_cell(missile, grid, occ) {
+                            CellCheckOutcome::Clear => {}
+                            CellCheckOutcome::Transition(hit_phase) => {
+                                transition_missile_phase(
+                                    missile,
+                                    hit_phase,
+                                    loop_rate,
+                                    events,
+                                    chained_events,
+                                );
+                            }
+                            CellCheckOutcome::PierceHit(hit_spatial) => {
+                                emit_pierce_collision(
+                                    missile,
+                                    hit_spatial,
+                                    events,
+                                    chained_events,
+                                    pierce_hits,
+                                );
+                            }
+                        }
                     }
                 }
                 MissilePhase::Collision => {
-                    transition_missile_phase(missile, MissilePhase::Vanish, loop_rate, events);
+                    transition_missile_phase(
+                        missile,
+                        MissilePhase::Vanish,
+                        loop_rate,
+                        events,
+                        chained_events,
+                    );
                 }
                 MissilePhase::Vanish => {
                     remove_net_id(by_net_id, key, missile.net_id);
@@ -462,6 +600,7 @@ fn transition_missile_phase(
     new_phase: MissilePhase,
     tick: u64,
     events: &mut Vec<MissilePhaseSfxEvent>,
+    chained_events: &mut Vec<MissileChainedSkillEvent>,
 ) {
     missile.phase = new_phase;
     missile.phase_start_tick = tick;
@@ -479,7 +618,72 @@ fn transition_missile_phase(
             move_kind: missile.move_kind,
             crit: false,
         });
+        let chained_skill_id = match new_phase {
+            MissilePhase::Collision => missile.collide_skill_id,
+            MissilePhase::Vanish => missile.vanish_skill_id,
+            _ => 0,
+        };
+        if chained_skill_id > 0 {
+            chained_events.push(MissileChainedSkillEvent {
+                skill_id: chained_skill_id,
+                skill_level: missile.skill_level,
+                launcher_dw_id: missile.launcher_dw_id,
+                dir: missile.dir,
+                spatial: missile.spatial,
+                chain_depth: missile.chain_depth.saturating_add(1),
+            });
+        }
     }
+}
+
+/// Emits a piercing `Collision` SFX and optional chained-skill trigger while keeping the missile
+/// in `Fly`, gated by `damage_interval` (`0x005e9fe0..0x005ea220`).
+fn emit_pierce_collision(
+    missile: &mut ActiveMissile,
+    hit_spatial: MapCellCoord,
+    events: &mut Vec<MissilePhaseSfxEvent>,
+    chained_events: &mut Vec<MissileChainedSkillEvent>,
+    pierce_hits: &mut Vec<MissilePierceHitEvent>,
+) {
+    let interval = missile.damage_interval.max(1);
+    if missile
+        .last_damage_tick
+        .is_some_and(|last| missile.age.saturating_sub(last) < interval)
+    {
+        return;
+    }
+    missile.last_damage_tick = Some(missile.age);
+    pierce_hits.push(MissilePierceHitEvent {
+        skill_id: missile.skill_id,
+        launcher_dw_id: missile.launcher_dw_id,
+        hit_spatial,
+    });
+    let mps = map_to_mps(&hit_spatial);
+    events.push(MissilePhaseSfxEvent {
+        def_id: missile.def_id,
+        phase: MissilePhase::Collision,
+        world_mps: (mps.x, mps.y),
+        height: missile.height,
+        dir: missile.dir,
+        move_kind: missile.move_kind,
+        crit: false,
+    });
+    if missile.collide_skill_id > 0 {
+        chained_events.push(MissileChainedSkillEvent {
+            skill_id: missile.collide_skill_id,
+            skill_level: missile.skill_level,
+            launcher_dw_id: missile.launcher_dw_id,
+            dir: missile.dir,
+            spatial: hit_spatial,
+            chain_depth: missile.chain_depth.saturating_add(1),
+        });
+    }
+}
+
+enum CellCheckOutcome {
+    Clear,
+    Transition(MissilePhase),
+    PierceHit(MapCellCoord),
 }
 
 #[inline]
@@ -507,9 +711,16 @@ fn check_and_step(
     step_mps: i32,
     grid: Option<&ObstacleGrid>,
     occ: Option<&dyn MissileOccupancyQuery>,
+    events: &mut Vec<MissilePhaseSfxEvent>,
+    chained_events: &mut Vec<MissileChainedSkillEvent>,
+    pierce_hits: &mut Vec<MissilePierceHitEvent>,
 ) -> Option<MissilePhase> {
-    if let Some(hit_phase) = check_current_cell(missile, grid, occ) {
-        return Some(hit_phase);
+    match check_current_cell(missile, grid, occ) {
+        CellCheckOutcome::Clear => {}
+        CellCheckOutcome::Transition(hit_phase) => return Some(hit_phase),
+        CellCheckOutcome::PierceHit(hit_spatial) => {
+            emit_pierce_collision(missile, hit_spatial, events, chained_events, pierce_hits);
+        }
     }
 
     if step_mps <= 0 {
@@ -542,7 +753,7 @@ fn check_current_cell(
     missile: &mut ActiveMissile,
     grid: Option<&ObstacleGrid>,
     occ: Option<&dyn MissileOccupancyQuery>,
-) -> Option<MissilePhase> {
+) -> CellCheckOutcome {
     if let Some(grid) = grid {
         match grid.get_cell_barrier(
             missile.spatial.region,
@@ -554,24 +765,30 @@ fn check_current_cell(
                 if missile.missile_type != 2
                     && matches!(kind, ObstacleKind::Normal | ObstacleKind::Jump)
                 {
-                    return Some(MissilePhase::Vanish);
+                    return CellCheckOutcome::Transition(MissilePhase::Vanish);
                 }
             }
-            BarrierResult::UnloadedRegion => return Some(MissilePhase::Vanish),
+            BarrierResult::UnloadedRegion => {
+                return CellCheckOutcome::Transition(MissilePhase::Vanish);
+            }
         }
     }
 
     if missile.missile_type != 1 && missile.missile_type != 2 {
         if let Some(occ) = occ {
             if let Some(hit_spatial) = occ.find_hit_cell(missile) {
-                // Snap missile position to the hit entity before OnCollision (`0x005e9403..0x005e9471`).
-                missile.spatial = hit_spatial;
-                return Some(MissilePhase::Collision);
+                if missile.vanish_after_collide {
+                    // Snap to hit NPC only when `[missile+0x64] == 0` (`0x005e93ef..0x005e9471`).
+                    missile.spatial = hit_spatial;
+                    return CellCheckOutcome::Transition(MissilePhase::Collision);
+                }
+                // Piercing missiles (`!vanish_after_collide`) skip the hit-NPC snap (`0x005e93ef..0x005e9403`).
+                return CellCheckOutcome::PierceHit(hit_spatial);
             }
         }
     }
 
-    None
+    CellCheckOutcome::Clear
 }
 
 fn wrap_map_cell_coord(coord: &mut MapCellCoord) {

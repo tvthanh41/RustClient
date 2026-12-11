@@ -1,6 +1,6 @@
 # TASK-22-67B: Implement `MisslesForm 0..=4` multi-missile spawning, Lua `SKILL_LEVEL_MISSLE_ATTRIB` overrides, piercing persistence, and chained child skills
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3.5h — stop and re-plan before exceeding 5h
@@ -48,11 +48,13 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-protocol/` (owned by `TASK-22-67D`).
 
 ## Done when
-- [ ] `MisslesForm 0..=4` spawns `MissleNum` missiles with legacy spatial/angular offsets (`crates/jx2-world/src/world.rs`).
-- [ ] Lua `SKILL_LEVEL_MISSLE_ATTRIB` overrides, `vanish_after_collide == 0` persistence, and chained `OnCollision`/`OnVanish` skills execute end-to-end.
-- [ ] NEW `missile_forms_and_chains_tests` passes (production caller: `WorldState::step_single_tick -> spawn_pending_missiles -> MissileEngine::step_tick`).
-- [ ] Scoped tests pass: `cargo test -p jx2-combat --test missile_engine_tests --test missile_lifecycle_tests` and `cargo test -p jx2-world --test missile_forms_and_chains_tests --test missile_simulation_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-combat --test missile_engine_tests --test missile_lifecycle_tests -p jx2-world --test missile_forms_and_chains_tests --test missile_simulation_tests -- -D warnings` and `cargo fmt -p jx2-combat -p jx2-world -- --check`
-- [ ] No field/state is written but never read.
+- [x] `MisslesForm 0..=4` spawns `MissleNum` missiles with legacy spatial/angular offsets (`crates/jx2-world/src/world.rs`).
+- [x] Lua `SKILL_LEVEL_MISSLE_ATTRIB` overrides, `vanish_after_collide == 0` persistence, and chained `OnCollision`/`OnVanish` skills execute end-to-end.
+- [x] NEW `missile_forms_and_chains_tests` passes (production caller: `WorldState::step_single_tick -> spawn_pending_missiles -> MissileEngine::step_tick`).
+- [x] Scoped tests pass: `cargo test -p jx2-combat --test missile_engine_tests --test missile_lifecycle_tests` and `cargo test -p jx2-world --test missile_forms_and_chains_tests --test missile_simulation_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-combat --test missile_engine_tests --test missile_lifecycle_tests -p jx2-world --test missile_forms_and_chains_tests --test missile_simulation_tests -- -D warnings` and `cargo fmt -p jx2-combat -p jx2-world -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-11: 4 Neon — Implemented MisslesForm 0..=4 multi-missile spawning, Lua SKILL_LEVEL_MISSLE_ATTRIB overrides, piercing vanish_after_collide==0 with damage_interval, bounded OnCollision/OnVanish chained child skills, and missile_forms_and_chains_tests; tests 25 passed; clippy/fmt clean
+- 2026-12-11: 4 Neon — fix iteration 1: inverted missle_vanish_after_collide polarity + evidence addendum, removed Forms 0/1/2 param1 fallback, aligned generate orders 3/4/6 with 0x0059bf10, emitted TargetSFX on piercing hits, fixed test dir comments; tests 55 passed

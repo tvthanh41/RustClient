@@ -23,8 +23,8 @@ pub use feedback::{
     OverheadFeedbackQueue, OverheadFeedbackView, OVERHEAD_KIND_LIFETIMES, OVERHEAD_RING_CAPACITY,
 };
 pub use missile::{
-    ActiveMissile, MissileEngine, MissileKey, MissileOccupancyQuery, MissilePhase,
-    MissilePhaseSfxEvent, MissileSpawnParams,
+    ActiveMissile, MissileChainedSkillEvent, MissileEngine, MissileKey, MissileOccupancyQuery,
+    MissilePhase, MissilePhaseSfxEvent, MissilePierceHitEvent, MissileSpawnParams,
 };
 pub use quickbar::{
     QuickBarSlotEntry, QuickBarSlotView, QuickBarState, QUICKBAR_COLS, QUICKBAR_PAGES,

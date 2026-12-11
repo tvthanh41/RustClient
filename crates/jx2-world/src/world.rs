@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use slotmap::SlotMap;
 
@@ -29,6 +30,9 @@ use crate::team::{
     NPC_FLAG_TEAM_LEADER_BIT, NPC_FLAG_TEAM_SNAPSHOT_BIT,
 };
 use crate::template::NpcTemplateTable;
+
+/// Maximum recursive depth for chained `OnCollision`/`OnVanish` child skills (`0x005993c0`).
+const MAX_MISSILE_CHAIN_DEPTH: u8 = 4;
 
 /// Origin of a position change, which selects the handover semantics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -380,6 +384,8 @@ pub struct WorldState {
     pub title_table: crate::attr_tables::PlayerTitleTable,
     local_task_0x602: Option<i32>,
     local_reborn_hi: Option<(u8, u8)>,
+    vfs: Option<Arc<VirtualFileSystem>>,
+    skill_level_cache: HashMap<(u16, u8), Option<jx2_combat::SkillLevelData>>,
 }
 
 impl WorldState {
@@ -426,6 +432,8 @@ impl WorldState {
             title_table: Default::default(),
             local_task_0x602: None,
             local_reborn_hi: None,
+            vfs: None,
+            skill_level_cache: HashMap::new(),
         }
     }
 
@@ -881,7 +889,14 @@ impl WorldState {
     #[must_use]
     pub fn with_skills(mut self, skills: SkillTable) -> Self {
         self.skills = skills;
+        self.skill_level_cache.clear();
         self
+    }
+
+    /// Attaches the VFS used for lazy-cached `SkillLevelData` Lua resolution during missile spawns.
+    pub fn set_vfs(&mut self, vfs: Arc<VirtualFileSystem>) {
+        self.vfs = Some(vfs);
+        self.skill_level_cache.clear();
     }
 
     /// Loads the world catalog used by NPC skill validation. Legacy anchor: 0x0046ce80.
@@ -2830,10 +2845,17 @@ impl WorldState {
                 }
             }
         }
+        for hit in self.missiles.drain_pierce_hit_events() {
+            let mps = map_to_mps(&hit.hit_spatial);
+            let anchor_dw_id =
+                self.find_hit_entity_dw_id_at_cell(hit.hit_spatial, hit.launcher_dw_id);
+            hit_target_sfx.push((hit.skill_id, anchor_dw_id, (mps.x, mps.y)));
+        }
         for (skill_id, anchor_dw_id, fallback_mps) in hit_target_sfx {
             self.spawn_target_sfx(skill_id, anchor_dw_id, fallback_mps, self.current_tick);
         }
         self.consume_missile_phase_sfx_events(self.current_tick);
+        self.consume_chained_skill_events();
         self.skill_effects.retain(|fx| {
             if fx.looping {
                 return true;
@@ -2847,12 +2869,19 @@ impl WorldState {
         &self,
         missile: &jx2_combat::ActiveMissile,
     ) -> Option<u32> {
-        let reg = self.subworld.get_region(missile.spatial.region)?;
+        self.find_hit_entity_dw_id_at_cell(missile.spatial, missile.launcher_dw_id)
+    }
+
+    fn find_hit_entity_dw_id_at_cell(
+        &self,
+        spatial: MapCellCoord,
+        launcher_dw_id: u32,
+    ) -> Option<u32> {
+        let reg = self.subworld.get_region(spatial.region)?;
         reg.entities.iter().find_map(|&key| {
             let e = self.entities.get(key)?;
-            (e.dw_id != missile.launcher_dw_id
-                && entity_occupies_cell(e, missile.spatial.cell_x, missile.spatial.cell_y))
-            .then_some(e.dw_id)
+            (e.dw_id != launcher_dw_id && entity_occupies_cell(e, spatial.cell_x, spatial.cell_y))
+                .then_some(e.dw_id)
         })
     }
 
@@ -2888,9 +2917,6 @@ impl WorldState {
                 self.spawn_target_sfx(ev.skill_id, anchor_dw_id, fallback_mps, self.current_tick);
                 continue;
             }
-            let Some(def) = self.missile_table.get_def(row.missile_id) else {
-                continue;
-            };
             let Some(caster_key) = self.by_dw_id.get(&ev.caster_dw_id).copied() else {
                 continue;
             };
@@ -2936,18 +2962,135 @@ impl WorldState {
             } else {
                 caster_spatial
             };
+            self.spawn_skill_missiles(SkillMissileSpawnRequest {
+                skill_id: ev.skill_id,
+                skill_level: ev.skill_level,
+                launcher_dw_id: ev.caster_dw_id,
+                target_dw_id,
+                spawn_spatial,
+                dir,
+                chain_depth: 0,
+            });
+        }
+    }
+
+    fn resolve_cached_skill_level(
+        &mut self,
+        skill_id: u16,
+        skill_level: u8,
+    ) -> Option<jx2_combat::SkillLevelData> {
+        if let Some(cached) = self.skill_level_cache.get(&(skill_id, skill_level)) {
+            return cached.clone();
+        }
+        let resolved = if let Some(vfs) = self.vfs.as_ref() {
+            self.skills.resolve_level(vfs, skill_id, skill_level).ok()
+        } else if let (Some(def), Some(row)) =
+            (self.skills.get(skill_id), self.skills.combat_row(skill_id))
+        {
+            jx2_combat::resolve_level_from_script(skill_id, skill_level, def, row, None).ok()
+        } else {
+            None
+        };
+        self.skill_level_cache
+            .insert((skill_id, skill_level), resolved.clone());
+        resolved
+    }
+
+    /// Consumes chained `OnCollision`/`OnVanish` child-skill requests emitted by `MissileEngine`
+    /// (`0x005993c0`), bounded by [`MAX_MISSILE_CHAIN_DEPTH`].
+    fn consume_chained_skill_events(&mut self) {
+        let events = self.missiles.drain_chained_skill_events();
+        for ev in events {
+            if ev.chain_depth > MAX_MISSILE_CHAIN_DEPTH {
+                continue;
+            }
+            self.spawn_skill_missiles(SkillMissileSpawnRequest {
+                skill_id: ev.skill_id,
+                skill_level: ev.skill_level,
+                launcher_dw_id: ev.launcher_dw_id,
+                target_dw_id: None,
+                spawn_spatial: ev.spatial,
+                dir: ev.dir,
+                chain_depth: ev.chain_depth,
+            });
+        }
+    }
+
+    fn spawn_skill_missiles(&mut self, req: SkillMissileSpawnRequest) {
+        let Some(row) = self.skills.combat_row(req.skill_id).cloned() else {
+            return;
+        };
+        if row.missile_id == 0 {
+            let mps = map_to_mps(&req.spawn_spatial);
+            self.spawn_target_sfx(req.skill_id, None, (mps.x, mps.y), self.current_tick);
+            return;
+        }
+        let Some(def) = self.missile_table.get_def(row.missile_id).cloned() else {
+            return;
+        };
+        let level_data = self.resolve_cached_skill_level(req.skill_id, req.skill_level);
+        let attr = |key: &str| level_data.as_ref().and_then(|d| d.attr_value(key));
+
+        let life_time_override = attr("missle_life_time");
+        let speed_override = attr("missle_speed");
+        let collid_range_w_override = attr("missle_collide_range_w");
+        let collid_range_h_override = attr("missle_collide_range_h");
+        // Legacy `0x0059a8c3..0x0059a8e4` & `0x005ea1f6..0x005ea223`: `> 0` persists/pierces, `<= 0` or absent vanishes.
+        let vanish_after_collide = attr("missle_vanish_after_collide").map(|v| v <= 0);
+        let damage_interval = attr("missle_damage_interval").unwrap_or(0).max(0);
+        let collide_skill_id = attr("missle_collide_skill_id")
+            .and_then(|v| (v > 0).then(|| u16::try_from(v).unwrap_or(0)))
+            .unwrap_or(0);
+        let vanish_skill_id = attr("missle_vanish_skill_id")
+            .and_then(|v| (v > 0).then(|| u16::try_from(v).unwrap_or(0)))
+            .unwrap_or(0);
+
+        let missile_num = attr("skill_missle_num").unwrap_or(row.missile_num).max(1);
+        let base_wait = attr("skill_missle_waittime").unwrap_or(row.missile_wait_time);
+        let gen_data = attr("missle_generate_data").unwrap_or(row.missle_generate_data);
+        let param1 = attr("skill_param1").unwrap_or(0);
+        let param2 = attr("skill_param2").unwrap_or(0);
+
+        let placements = build_missile_form_placements(&MissileFormSpec {
+            missiles_form: row.missiles_form,
+            missile_num,
+            param1,
+            param2,
+            spawn_spatial: req.spawn_spatial,
+            dir: req.dir,
+            seed_tick: self.current_tick,
+            skill_id: req.skill_id,
+        });
+        let order_indices: Vec<i32> = placements.iter().map(|&(_, _, idx)| idx).collect();
+        let wait_offsets = compute_generate_wait_offsets(
+            row.missle_generate_order,
+            gen_data,
+            &order_indices,
+            self.current_tick,
+            req.skill_id,
+        );
+        for ((spatial, m_dir, _), extra_wait) in placements.into_iter().zip(wait_offsets) {
             self.missiles.spawn(
-                def,
+                &def,
                 jx2_combat::MissileSpawnParams {
                     net_id: None,
-                    skill_id: ev.skill_id,
-                    skill_level: ev.skill_level,
-                    launcher_dw_id: ev.caster_dw_id,
-                    target_dw_id,
-                    wait_ticks: row.missile_wait_time,
-                    dir,
+                    skill_id: req.skill_id,
+                    skill_level: req.skill_level,
+                    launcher_dw_id: req.launcher_dw_id,
+                    target_dw_id: req.target_dw_id,
+                    wait_ticks: base_wait.saturating_add(extra_wait),
+                    dir: m_dir,
                     valid_object: row.valid_object,
-                    spatial: spawn_spatial,
+                    life_time_override,
+                    speed_override,
+                    collid_range_w_override,
+                    collid_range_h_override,
+                    vanish_after_collide,
+                    damage_interval,
+                    collide_skill_id,
+                    vanish_skill_id,
+                    chain_depth: req.chain_depth,
+                    spatial,
                     last_sync_tick: if def.missile_type == 1 {
                         self.current_tick
                     } else {
@@ -2974,6 +3117,279 @@ impl WorldState {
         }
         let _ = self.step_entity_fsm(key);
     }
+}
+
+struct SkillMissileSpawnRequest {
+    skill_id: u16,
+    skill_level: u8,
+    launcher_dw_id: u32,
+    target_dw_id: Option<u32>,
+    spawn_spatial: MapCellCoord,
+    dir: u8,
+    chain_depth: u8,
+}
+
+struct MissileFormSpec {
+    missiles_form: i32,
+    missile_num: i32,
+    param1: i32,
+    param2: i32,
+    spawn_spatial: MapCellCoord,
+    dir: u8,
+    seed_tick: u64,
+    skill_id: u16,
+}
+
+/// Deterministic splitmix64 mix for legacy random-cone (`MisslesForm == 2`, `param1 < 0`)
+/// and sparse-grid (`MisslesForm == 4`, `count < cols * rows`) missile patterns.
+fn deterministic_mix(seed_tick: u64, skill_id: u16, idx: i32) -> u64 {
+    let mut z = seed_tick.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ (u64::from(skill_id) << 32)
+        ^ (idx as u32 as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// Computes per-missile stagger delays from `MissleGenerateOrder` and `MissleGenerateData`
+/// (`z_unpacked.exe 0x0059bf10`, jump table `0x0059c180`).
+fn compute_generate_wait_offsets(
+    gen_order: i32,
+    gen_data: i32,
+    order_indices: &[i32],
+    seed_tick: u64,
+    skill_id: u16,
+) -> Vec<i32> {
+    if gen_data <= 0 {
+        return vec![0; order_indices.len()];
+    }
+    let total = order_indices.len() as i32;
+    match gen_order {
+        1 => vec![gen_data; order_indices.len()],
+        2 => order_indices
+            .iter()
+            .map(|&idx| idx.saturating_mul(gen_data))
+            .collect(),
+        // `0x0059bffc`: `idx * gen_data ± rand(gen_data / 2)`.
+        3 => {
+            let half = gen_data / 2;
+            order_indices
+                .iter()
+                .map(|&idx| {
+                    let base = idx.saturating_mul(gen_data);
+                    if half <= 0 {
+                        return base;
+                    }
+                    let h = deterministic_mix(seed_tick, skill_id, idx);
+                    let jitter = (h % (half as u64)) as i32;
+                    let signed = if (h >> 8) & 1 != 0 { -jitter } else { jitter };
+                    base.saturating_add(signed).max(0)
+                })
+                .collect()
+        }
+        // `0x0059c090`: uniform random slot in `0..gen_data`.
+        4 => order_indices
+            .iter()
+            .map(|&idx| (deterministic_mix(seed_tick, skill_id, idx) % (gen_data as u64)) as i32)
+            .collect(),
+        5 => order_indices
+            .iter()
+            .map(|&idx| (total / 2 - idx).abs().saturating_mul(gen_data))
+            .collect(),
+        // `0x0059c0e1`: unique random slot in `0..gen_data` without replacement.
+        6 => {
+            let mut swaps: std::collections::HashMap<i32, i32> = std::collections::HashMap::new();
+            order_indices
+                .iter()
+                .enumerate()
+                .map(|(step_usize, &idx)| {
+                    let step = step_usize as i32;
+                    let h = deterministic_mix(seed_tick, skill_id, idx);
+                    if step < gen_data {
+                        let rem = (gen_data - step) as u64;
+                        let pick = step + (h % rem) as i32;
+                        let val_pick = swaps.get(&pick).copied().unwrap_or(pick);
+                        let val_step = swaps.get(&step).copied().unwrap_or(step);
+                        swaps.insert(pick, val_step);
+                        val_pick
+                    } else {
+                        (h % (gen_data as u64)) as i32
+                    }
+                })
+                .collect()
+        }
+        _ => vec![0; order_indices.len()],
+    }
+}
+
+/// Computes `(spatial, dir, order_idx)` placements for all 5 legacy `MisslesForm` (`0..=4`)
+/// multi-missile generators (`z_unpacked.exe 0x005999f0..0x0059a26c`).
+fn build_missile_form_placements(spec: &MissileFormSpec) -> Vec<(MapCellCoord, u8, i32)> {
+    let origin = map_to_mps(&spec.spawn_spatial);
+    let base_dir = spec.dir & 63;
+    let count = spec.missile_num.max(1);
+    let mut out = Vec::with_capacity(count as usize);
+
+    match spec.missiles_form {
+        // 0: Wall / perpendicular line (`0x005999f0`).
+        0 => {
+            let step = spec.param1;
+            let line_dir = if spec.param2 == 0 {
+                (base_dir + 16) & 63
+            } else {
+                base_dir
+            };
+            let mut offset = -step.saturating_mul(count / 2);
+            for i in 0..count {
+                let x = origin
+                    .x
+                    .saturating_add((jx2_nav::dir64_cos_q10(line_dir) * offset) >> 10);
+                let y = origin
+                    .y
+                    .saturating_add((jx2_nav::dir64_sin_q10(line_dir) * offset) >> 10);
+                if x >= 0 && y >= 0 {
+                    out.push((mps_to_map(WorldMpsCoord::new_2d(x, y)), base_dir, i));
+                }
+                offset = offset.saturating_add(step);
+            }
+        }
+        // 1: Line-forward (`0x00599b50`).
+        1 => {
+            let step = spec.param1;
+            for i in 0..count {
+                let dist = step.saturating_mul(i);
+                let x = origin
+                    .x
+                    .saturating_add((dist * jx2_nav::dir64_cos_q10(base_dir)) >> 10);
+                let y = origin
+                    .y
+                    .saturating_add((dist * jx2_nav::dir64_sin_q10(base_dir)) >> 10);
+                if x >= 0 && y >= 0 {
+                    out.push((mps_to_map(WorldMpsCoord::new_2d(x, y)), base_dir, i));
+                }
+            }
+        }
+        // 2: Spread / fan / random-cone (`0x00599c60`).
+        2 => {
+            if count == 1 {
+                let x = origin
+                    .x
+                    .saturating_add((jx2_nav::dir64_cos_q10(base_dir) * spec.param2) >> 10);
+                let y = origin
+                    .y
+                    .saturating_add((jx2_nav::dir64_sin_q10(base_dir) * spec.param2) >> 10);
+                if x >= 0 && y >= 0 {
+                    out.push((mps_to_map(WorldMpsCoord::new_2d(x, y)), base_dir, 0));
+                }
+            } else if spec.param1 >= 0 {
+                let angle_step = spec.param1;
+                let mut rel_dir = -(angle_step.saturating_mul(count)) / 2
+                    + if count % 2 == 0 { angle_step / 2 } else { 0 };
+                for i in 0..count {
+                    let m_dir = (i32::from(base_dir) + rel_dir).rem_euclid(64) as u8;
+                    let x = origin
+                        .x
+                        .saturating_add((jx2_nav::dir64_cos_q10(m_dir) * spec.param2) >> 10);
+                    let y = origin
+                        .y
+                        .saturating_add((jx2_nav::dir64_sin_q10(m_dir) * spec.param2) >> 10);
+                    if x >= 0 && y >= 0 {
+                        out.push((mps_to_map(WorldMpsCoord::new_2d(x, y)), m_dir, i));
+                    }
+                    rel_dir = rel_dir.saturating_add(angle_step);
+                }
+            } else {
+                let cone_span = spec.param1.saturating_neg();
+                let half_span = (cone_span / 2 + (cone_span % 2)).max(1);
+                for i in 0..count {
+                    let h = deterministic_mix(spec.seed_tick, spec.skill_id, i);
+                    let mag = (h % (half_span as u64)) as i32;
+                    let delta = if (h >> 8) & 1 != 0 { -mag } else { mag };
+                    let m_dir = (i32::from(base_dir) + delta).rem_euclid(64) as u8;
+                    let x = origin
+                        .x
+                        .saturating_add((jx2_nav::dir64_cos_q10(m_dir) * spec.param2) >> 10);
+                    let y = origin
+                        .y
+                        .saturating_add((jx2_nav::dir64_sin_q10(m_dir) * spec.param2) >> 10);
+                    if x >= 0 && y >= 0 {
+                        out.push((mps_to_map(WorldMpsCoord::new_2d(x, y)), m_dir, i));
+                    }
+                }
+            }
+        }
+        // 3: Circle / ring (`0x00599f30`).
+        3 => {
+            let angle_step = (64 / count).max(1);
+            for i in 0..count {
+                let m_dir =
+                    (i32::from(base_dir) + i.saturating_mul(angle_step)).rem_euclid(64) as u8;
+                let x = origin
+                    .x
+                    .saturating_add((jx2_nav::dir64_cos_q10(m_dir) * spec.param2) >> 10);
+                let y = origin
+                    .y
+                    .saturating_add((jx2_nav::dir64_sin_q10(m_dir) * spec.param2) >> 10);
+                if x >= 0 && y >= 0 {
+                    out.push((mps_to_map(WorldMpsCoord::new_2d(x, y)), m_dir, i));
+                }
+            }
+        }
+        // 4: Grid / rect (`0x0059a060`).
+        4 => {
+            let (cols, rows) = if spec.param1 > 0 && spec.param2 > 0 {
+                (spec.param1, spec.param2)
+            } else {
+                let c = (f64::from(count).sqrt().ceil() as i32).max(1);
+                let r = ((count + c - 1) / c).max(1);
+                (c, r)
+            };
+            let start_x = if cols == 1 {
+                origin.x
+            } else {
+                origin.x.saturating_sub((cols << 5) / 2)
+            };
+            let start_y = if rows == 1 {
+                origin.y
+            } else {
+                origin.y.saturating_sub((rows << 5) / 2)
+            };
+            if count >= cols.saturating_mul(rows) {
+                for cx in 0..cols {
+                    for cy in 0..rows {
+                        let x = start_x.saturating_add(cx << 5);
+                        let y = start_y.saturating_add(cy << 5);
+                        if x >= 0 && y >= 0 {
+                            out.push((
+                                mps_to_map(WorldMpsCoord::new_2d(x, y)),
+                                base_dir,
+                                cx * rows + cy,
+                            ));
+                        }
+                    }
+                }
+            } else {
+                if origin.x >= 0 && origin.y >= 0 {
+                    out.push((spec.spawn_spatial, base_dir, 0));
+                }
+                for i in 1..count {
+                    let h = deterministic_mix(spec.seed_tick, spec.skill_id, i);
+                    let cx = (h % (cols as u64)) as i32;
+                    let cy = ((h >> 16) % (rows as u64)) as i32;
+                    let x = start_x.saturating_add(cx << 5);
+                    let y = start_y.saturating_add(cy << 5);
+                    if x >= 0 && y >= 0 {
+                        out.push((mps_to_map(WorldMpsCoord::new_2d(x, y)), base_dir, i));
+                    }
+                }
+            }
+        }
+        _ => {
+            out.push((spec.spawn_spatial, base_dir, 0));
+        }
+    }
+
+    out
 }
 
 fn strip_item_link_tags(input: &str) -> String {

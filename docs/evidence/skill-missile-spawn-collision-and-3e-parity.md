@@ -77,3 +77,15 @@ All `713` `.3e` files (`5,779` emitters, `1,008` `.SPR`, `402` `.Mesh`, `161` `.
 | Track 5 pivot / `tex_fps == 0` / `+0x01` bias / `flags==3` | `37` Track 5 pivot emitters (`17` files), `37` `tex_fps == 0`, `47` `+0x01 != 0`, `7` `flags & 0xff == 3` |
 
 - **Deferred P2 unknowns:** `U-VFX-1` (`Blade` trails `0x004675e0` — `135` skills) and `U-VFX-2` (`Blur` afterimages `48` rows & dynamic missile lights `0x0045d68f..0x0045d761`).
+
+---
+
+## Addendum (2026-12-11)
+
+Correction to §2 line 56 (`missle_vanish_after_collide` polarity):
+
+- Re-verification of `z_unpacked.exe` confirms the opposite polarity from the original summary in §2 line 56:
+  - `0x0059a8c3..0x0059a8e4` loads attrib `0x46` (`"missle_vanish_after_collide"`, `0x00884b30[5]`) and stores `BYTE [missile+0x64] = (val > 0) ? 1 : 0` (`test eax, eax; setg cl`). Passive pierce skill `0x3b` (`0x0059a9f0..0x0059aa4b`) and NPC attrib `0x144` (`0x0059aa60..0x0059aab4`) likewise write `1` to `[missile+0x64]` on pierce proc.
+  - In `KMissle::OnCollision` (`0x005ea1f6..0x005ea223`), `test ecx, ecx; je 0x5ea20d` calls `0x5ea230` (`OnVanish`) when `[missile+0x64] == 0` and calls `0x5e84f0` (`OnFly`, keeping the missile alive) when `[missile+0x64] == 1` (and `[missile+0xa8] <= 0`).
+  - In `KMissle::CheckCollision` (`0x005e93ec..0x005e9403`), the missile snaps to the hit NPC only when `[missile+0x64] == 0`; piercing missiles (`[missile+0x64] == 1`) skip the hit-NPC snap.
+- Effective contract: `missle_vanish_after_collide > 0` persists/pierces (`vanish_after_collide = false`, no hit-NPC snap), while `<= 0` or absent vanishes on collide (`vanish_after_collide = true`, snaps to hit NPC).
