@@ -225,6 +225,68 @@ pub struct ActiveCastState {
     pub cast_seq: u32,
 }
 
+/// 3-phase `Special1 -> Special2 -> Special3` leap trajectory (`0x004aa380..0x004aa613`).
+/// See `docs/evidence/khinh-cong-leap-trajectory.md` §2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeapTrajectoryState {
+    pub skill_id: u16,
+    pub skill_level: u8,
+    pub skill_type: i32,
+    pub dir64: u8,
+    pub speed: i32,
+    pub up_frames: u16,
+    pub mid_frames: u16,
+    pub down_frames: u16,
+    pub target_mps: (i32, i32),
+}
+
+/// Computes the legacy 3-phase leap partition (`KNpc::InitLeapTrajectory`, `0x004aa380..0x004aa613`).
+/// Returns `None` when `speed <= 0`. See `docs/evidence/khinh-cong-leap-trajectory.md` §2.
+#[must_use]
+pub fn compute_leap_trajectory(
+    skill_id: u16,
+    skill_level: u8,
+    skill_type: i32,
+    origin_mps: (i32, i32),
+    target_mps: (i32, i32),
+    up_down_frames: (i32, i32),
+    speed: i32,
+) -> Option<LeapTrajectoryState> {
+    if speed <= 0 {
+        return None;
+    }
+    let (up_frames, down_frames) = up_down_frames;
+    let dx = i64::from(target_mps.0) - i64::from(origin_mps.0);
+    let dy = i64::from(target_mps.1) - i64::from(origin_mps.1);
+    let dist = ((dx * dx + dy * dy) as f64).sqrt() as i64;
+    let speed_i64 = i64::from(speed);
+    let threshold = i64::from(up_frames.saturating_sub(5).max(0)) * speed_i64
+        + i64::from(down_frames.saturating_sub(5).max(0)) * speed_i64;
+    let (up, mid, down) = if dist <= threshold {
+        let half = dist / (2 * speed_i64) + 5;
+        let half_u16 = u16::try_from(half.max(1)).unwrap_or(u16::MAX);
+        (half_u16, 0u16, half_u16)
+    } else {
+        let mid_raw = (dist - threshold) / speed_i64 + 1;
+        let up_u16 = u16::try_from(up_frames.max(1)).unwrap_or(u16::MAX);
+        let mid_u16 = u16::try_from(mid_raw.max(1)).unwrap_or(u16::MAX);
+        let down_u16 = u16::try_from(down_frames.max(1)).unwrap_or(u16::MAX);
+        (up_u16, mid_u16, down_u16)
+    };
+    let dir64 = dir64_from_delta(target_mps.0 - origin_mps.0, target_mps.1 - origin_mps.1);
+    Some(LeapTrajectoryState {
+        skill_id,
+        skill_level,
+        skill_type,
+        dir64,
+        speed,
+        up_frames: up,
+        mid_frames: mid,
+        down_frames: down,
+        target_mps,
+    })
+}
+
 /// Generation-safe link to an owning or linked world entity.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LinkedEntityRef {
@@ -500,6 +562,8 @@ pub struct WorldEntity {
     pub allow_high_speed: bool,
     /// Active skill cast state driving `Attack` -> `Cast` -> `Stand` transitions.
     pub active_cast: Option<ActiveCastState>,
+    /// Active 3-phase leap trajectory (`Special1 -> Special2 -> Special3`).
+    pub leap: Option<LeapTrajectoryState>,
     /// Monotonic per-entity counter incremented on each cast start.
     pub cast_seq_counter: u32,
     /// Circular 20-slot overhead numeric feedback queue (`0x35..0x37`, legacy anchor `0x004f7cb0`).
@@ -620,10 +684,39 @@ impl WorldEntity {
             return false;
         }
 
-        // Clear any pending active cast when an interrupting or replacement command is accepted.
-        self.active_cast = None;
-
         let cur_mps = self.mps_pos();
+        // Pre-validate leap trajectory before clearing active state so `speed <= 0` rejects cleanly.
+        let prepared_leap = if let NpcCommand::Leap {
+            skill_id,
+            skill_level,
+            skill_type,
+            target_x,
+            target_y,
+            up_frames,
+            down_frames,
+            speed,
+        } = cmd
+        {
+            match compute_leap_trajectory(
+                skill_id,
+                skill_level,
+                skill_type,
+                (cur_mps.x, cur_mps.y),
+                (target_x, target_y),
+                (up_frames, down_frames),
+                speed,
+            ) {
+                Some(traj) => Some(traj),
+                None => return false,
+            }
+        } else {
+            None
+        };
+
+        // Clear any pending active cast or leap when an interrupting or replacement command is accepted.
+        self.active_cast = None;
+        self.leap = None;
+
         match cmd {
             NpcCommand::None => {
                 self.doing = NpcDoing::None;
@@ -739,6 +832,19 @@ impl WorldEntity {
                 self.cur_frame = 0;
                 let resolved = self.resolve_command_duration(self.doing, frames);
                 self.total_frames = resolved.frames.max(1);
+            }
+            NpcCommand::Leap { .. } => {
+                let traj = prepared_leap.expect("leap trajectory validated above");
+                self.doing = NpcDoing::Special1;
+                self.target_mps = None;
+                self.knockback_speed = 0;
+                self.dir = traj.dir64;
+                self.cur_frame = 0;
+                self.total_frames = u32::from(traj.up_frames).max(1);
+                self.last_skill_id = traj.skill_id;
+                self.last_skill_level = traj.skill_level;
+                self.leap = Some(traj);
+                self.local_path_finder.reset();
             }
             NpcCommand::Hurt { frames } => {
                 self.doing = NpcDoing::Hurt;

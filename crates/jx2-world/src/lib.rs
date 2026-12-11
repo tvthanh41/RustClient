@@ -35,9 +35,10 @@ pub use attr_tables::{
     SHOW_NICKNAME_TITLE_LABEL,
 };
 pub use entity::{
-    ActiveCastState, CharacterStatSync, CombatAttrSync, EffectiveDamageSync, EntityChatBubble,
-    EntityEquipment, EntityKey, FiveElementSeries, LinkedEntityRef, LocalVitalSync, NpcKind,
-    NpcQuestMarker, NpcTemplate, PlayerNormalSyncMirror, WorldEntity, DEFAULT_CHAT_BUBBLE_TICKS,
+    compute_leap_trajectory, ActiveCastState, CharacterStatSync, CombatAttrSync,
+    EffectiveDamageSync, EntityChatBubble, EntityEquipment, EntityKey, FiveElementSeries,
+    LeapTrajectoryState, LinkedEntityRef, LocalVitalSync, NpcKind, NpcQuestMarker, NpcTemplate,
+    PlayerNormalSyncMirror, WorldEntity, DEFAULT_CHAT_BUBBLE_TICKS,
 };
 pub use error::{NpcResourceKind, NpcVisualError, PlayerPartKind, PlayerVisualError, WorldError};
 pub use fsm::{
@@ -49,8 +50,9 @@ pub use jx2_render::coords::{
     REGION_CELL_WIDTH,
 };
 pub use movement::{
-    dir64_cos_q10, dir64_from_delta, dir64_sin_q10, move_multi_step_with_avoidance, move_one_step,
-    MoveStepResult, MultiStepMoveResult, DIR64_COS_Q10, DIR64_SIN_Q10, MAX_STEP_SPEED_MPS,
+    dir64_cos_q10, dir64_from_delta, dir64_sin_q10, jump_move_step, move_multi_step_with_avoidance,
+    move_one_step, JumpStepResult, MoveStepResult, MultiStepMoveResult, DIR64_COS_Q10,
+    DIR64_SIN_Q10, MAX_STEP_SPEED_MPS,
 };
 pub use nameplate::{
     build_overhead, build_overhead_with_offset, ChatBubbleDescriptor, HealthBarDescriptor,

@@ -221,3 +221,53 @@ pub fn move_multi_step_with_avoidance(
         unloaded_region: None,
     }
 }
+
+/// Result of one leap sub-stepped movement tick (`KNpc::JumpMoveStep`, `0x004a5a00..0x004a5b20`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JumpStepResult {
+    pub next_spatial: MapCellCoord,
+    pub blocked: bool,
+}
+
+/// Advances along `dir64` by `speed` MPS in `<= 31`-MPS sub-steps checking `BarrierResult::is_jumpable()`.
+/// See `docs/evidence/khinh-cong-leap-trajectory.md` §3.
+pub fn jump_move_step(
+    grid: Option<&ObstacleGrid>,
+    occ: Option<&dyn EntityOccupancyQuery>,
+    cur_spatial: &MapCellCoord,
+    dir64: u8,
+    speed: i32,
+) -> JumpStepResult {
+    if speed <= 0 {
+        return JumpStepResult {
+            next_spatial: *cur_spatial,
+            blocked: false,
+        };
+    }
+
+    let dir = dir64 & 63;
+    let mut cur = *cur_spatial;
+    let mut remaining = speed as u32;
+    while remaining > 0 {
+        let chunk = remaining.min(u32::from(MAX_STEP_SPEED_MPS)) as i32;
+        remaining -= chunk as u32;
+        let step_q10 = (dir64_cos_q10(dir) * chunk, dir64_sin_q10(dir) * chunk);
+        if let Some(obstacle_grid) = grid {
+            if !obstacle_grid
+                .test_barrier_min_step(&cur, step_q10, occ)
+                .is_jumpable()
+            {
+                return JumpStepResult {
+                    next_spatial: cur,
+                    blocked: true,
+                };
+            }
+        }
+        cur = advance_spatial_q10(&cur, step_q10.0, step_q10.1);
+    }
+
+    JumpStepResult {
+        next_spatial: cur,
+        blocked: false,
+    }
+}

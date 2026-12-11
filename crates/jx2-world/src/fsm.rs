@@ -244,6 +244,17 @@ pub enum NpcCommand {
         target_y: i32,
         frames: Option<u16>,
     },
+    /// 3-phase `Special1 -> Special2 -> Special3` leap (`skill_type == 7 | 14`, `0x004aa380`).
+    Leap {
+        skill_id: u16,
+        skill_level: u8,
+        skill_type: i32,
+        target_x: i32,
+        target_y: i32,
+        up_frames: i32,
+        down_frames: i32,
+        speed: i32,
+    },
     Hurt {
         /// Full 32-bit `param_y` frame duration parameter.
         frames: u32,
@@ -267,8 +278,9 @@ pub enum NpcCommand {
 /// - `Corpse` unconditionally returns `false` (exits only via internal revive).
 /// - `Death` (`cmd 8`) and `Corpse` (`cmd 9`) unconditionally return `true` from any other state.
 /// - `Hurt` (`cmd 10`) and `Knockdown` (`cmd 11`) interrupt active non-terminal states.
-/// - Active `Cast` (`cur_frame < total_frames.max(1)`) rejects `NpcCommand::Attack` for all entities;
-///   active `Attack` rejects overlapping `NpcCommand::Attack` for local entities (`is_local = true`).
+/// - Active `Cast` (`cur_frame < total_frames.max(1)`) rejects `NpcCommand::Attack` and
+///   `NpcCommand::Leap` for all entities; active `Attack` rejects overlapping `NpcCommand::Attack`
+///   and `NpcCommand::Leap` for local entities (`is_local = true`).
 /// - Stagger/recovery states (`Hurt`, `Knockdown`, `GetUp`, `Hurt2`): while active
 ///   (`cur_frame < total_frames.max(1)`), voluntary movement/attack commands are blocked.
 /// - Forced movement (`KnockBack`, `Drag`, `Jump`): while displacement is active
@@ -326,10 +338,10 @@ pub fn can_change_doing_for_entity(
         return true;
     }
 
-    // Cast blocks Attack for all entities (`0x004a0090..0x004a0106`);
-    // Attack blocks overlapping Attack for the local player only (`0x004a037c..0x004a03c0`).
+    // Cast blocks Attack/Leap for all entities (`0x004a0090..0x004a0106`);
+    // Attack blocks overlapping Attack/Leap for the local player only (`0x004a037c..0x004a03c0`).
     if cur_frame < total_frames.max(1)
-        && matches!(cmd, NpcCommand::Attack { .. })
+        && matches!(cmd, NpcCommand::Attack { .. } | NpcCommand::Leap { .. })
         && (current_doing == NpcDoing::Cast || (is_local && current_doing == NpcDoing::Attack))
     {
         return false;

@@ -164,6 +164,7 @@ fn reset_to_on_stand(entity: &mut WorldEntity) {
     entity.total_frames = 0;
     entity.last_attack_target = None;
     entity.active_cast = None;
+    entity.leap = None;
 }
 
 /// Shared cmd-8 death-cast body for `0x26` id `8` and `0x2a`.
@@ -814,6 +815,7 @@ impl WorldSyncHandler {
             immobilize_root: false,
             allow_high_speed: false,
             active_cast: None,
+            leap: None,
             cast_seq_counter: 0,
             overhead_feedback: Default::default(),
             effective_damage: EffectiveDamageSync::default(),
@@ -1010,6 +1012,7 @@ impl WorldSyncHandler {
                     entity.target_mps = None;
                     entity.cur_frame = 0;
                     entity.active_cast = None;
+                    entity.leap = None;
                     // Command-specific frame budgets (`z_unpacked.exe` `0x004e3662..0x004e36f7`):
                     // Reachable `None`/`Stand` entries in `INITIAL_DOING_TABLE` (`0x01` idx 0,
                     // `0x02` idx 1, `0x0c` idx 12, `0x10` idx 18) use 0 directly without fallback
@@ -1518,15 +1521,31 @@ impl WorldSyncHandler {
                 WireAttackTarget::GroundMps { x, y } => (x, y),
                 WireAttackTarget::CursorToken(_) => (caster_mps.x, caster_mps.y),
             };
-            let applied = self.send(
-                world,
-                key,
-                NpcCommand::Attack {
-                    target_x,
-                    target_y,
-                    frames: None,
-                },
-            );
+            let leap_cmd = matches!(command_id, 0x03 | 0x19)
+                .then(|| {
+                    let skill_type = world.skills.get(decoded.skill_id)?.skill_type;
+                    if !matches!(skill_type, 7 | 14) {
+                        return None;
+                    }
+                    let row = world.skills.combat_row(decoded.skill_id)?;
+                    Some(NpcCommand::Leap {
+                        skill_id: decoded.skill_id,
+                        skill_level: decoded.skill_level,
+                        skill_type,
+                        target_x,
+                        target_y,
+                        up_frames: row.burst_time,
+                        down_frames: row.ankylose_time,
+                        speed: row.burst_speed,
+                    })
+                })
+                .flatten();
+            let cmd = leap_cmd.unwrap_or(NpcCommand::Attack {
+                target_x,
+                target_y,
+                frames: None,
+            });
+            let applied = self.send(world, key, cmd);
             if applied {
                 if let Some(entity) = world.get_mut(key) {
                     entity.last_skill_id = decoded.skill_id;
@@ -1586,9 +1605,9 @@ impl WorldSyncHandler {
                 self.send(
                     world,
                     key,
-                    NpcCommand::Action {
-                        doing: NpcDoing::Jump,
-                        frames: None,
+                    NpcCommand::Jump {
+                        target_mps_x: p.param_x,
+                        target_mps_y: p.param_y,
                     },
                 );
             }
@@ -1817,6 +1836,7 @@ impl WorldSyncHandler {
             immobilize_root: false,
             allow_high_speed: false,
             active_cast: None,
+            leap: None,
             cast_seq_counter: 0,
             overhead_feedback: Default::default(),
             effective_damage: EffectiveDamageSync::default(),

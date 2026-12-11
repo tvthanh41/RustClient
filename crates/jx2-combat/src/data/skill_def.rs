@@ -64,7 +64,10 @@ pub struct SkillDef {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillCombatRow {
     pub use_range: i32,
+    /// Col 43 (`BurstTime`): wind-up/burst frames (`0x004aa380`).
     pub burst_time: i32,
+    /// Col 44 (`BurstSpeed`): horizontal leap speed in MPS/tick (`0x004aa380`).
+    pub burst_speed: i32,
     pub missile_id: u16,
     pub missile_wait_time: i32,
     pub missile_num: i32,
@@ -81,6 +84,8 @@ pub struct SkillCombatRow {
     pub valid_object: u32,
     /// Col 45 (`AnkyloseTime`): post-release recovery frames (`0x004a3e96`).
     pub ankylose_time: i32,
+    /// Col 46 (`AnkyloseSpeed`): post-release movement speed in MPS/tick (`skills.txt`).
+    pub ankylose_speed: i32,
     pub lvl_set_script_raw: Vec<u8>,
     pub default_attribs: Vec<(String, i32)>,
 }
@@ -90,6 +95,7 @@ impl Default for SkillCombatRow {
         Self {
             use_range: 0,
             burst_time: 0,
+            burst_speed: 0,
             missile_id: 0,
             missile_wait_time: 0,
             missile_num: 0,
@@ -102,6 +108,7 @@ impl Default for SkillCombatRow {
             target_type: 2,
             valid_object: 0,
             ankylose_time: 0,
+            ankylose_speed: 0,
             lvl_set_script_raw: Vec::new(),
             default_attribs: Vec::new(),
         }
@@ -205,6 +212,7 @@ struct HeaderColumns {
     max_expand_level: Option<usize>,
     use_range: Option<usize>,
     burst_time: Option<usize>,
+    burst_speed: Option<usize>,
     missile_id: Option<usize>,
     missile_wait_time: Option<usize>,
     missile_num: Option<usize>,
@@ -217,6 +225,7 @@ struct HeaderColumns {
     target_type: Option<usize>,
     valid_object: Option<usize>,
     ankylose_time: Option<usize>,
+    ankylose_speed: Option<usize>,
     lvl_set_script: Option<usize>,
     default_attribs: [Option<usize>; MAX_DEFAULT_ATTRIBS],
     default_values: [Option<usize>; MAX_DEFAULT_ATTRIBS],
@@ -232,6 +241,7 @@ impl HeaderColumns {
         let mut max_expand_level = None;
         let mut use_range = None;
         let mut burst_time = None;
+        let mut burst_speed = None;
         let mut missile_id = None;
         let mut missile_wait_time = None;
         let mut missile_num = None;
@@ -244,6 +254,7 @@ impl HeaderColumns {
         let mut target_type = None;
         let mut valid_object = None;
         let mut ankylose_time = None;
+        let mut ankylose_speed = None;
         let mut lvl_set_script = None;
         let mut default_attribs = [None; MAX_DEFAULT_ATTRIBS];
         let mut default_values = [None; MAX_DEFAULT_ATTRIBS];
@@ -260,6 +271,7 @@ impl HeaderColumns {
                 "MaxExpandLevel" => max_expand_level = Some(idx),
                 "UseRange" => use_range = Some(idx),
                 "BurstTime" => burst_time = Some(idx),
+                "BurstSpeed" => burst_speed = Some(idx),
                 "MissleID" => missile_id = Some(idx),
                 "MissleWaitTime" => missile_wait_time = Some(idx),
                 "MissleNum" => missile_num = Some(idx),
@@ -272,6 +284,7 @@ impl HeaderColumns {
                 "TargetType" => target_type = Some(idx),
                 "ValidObject" => valid_object = Some(idx),
                 "AnkyloseTime" => ankylose_time = Some(idx),
+                "AnkyloseSpeed" => ankylose_speed = Some(idx),
                 "LvlSetScript" => lvl_set_script = Some(idx),
                 _ => {
                     if let Some(rest) = trimmed.strip_prefix("DefaultAttrib") {
@@ -300,6 +313,7 @@ impl HeaderColumns {
             max_expand_level,
             use_range,
             burst_time,
+            burst_speed,
             missile_id,
             missile_wait_time,
             missile_num,
@@ -312,6 +326,7 @@ impl HeaderColumns {
             target_type,
             valid_object,
             ankylose_time,
+            ankylose_speed,
             lvl_set_script,
             default_attribs,
             default_values,
@@ -526,6 +541,9 @@ impl SkillTable {
                     burst_time: cols
                         .burst_time
                         .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
+                    burst_speed: cols
+                        .burst_speed
+                        .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
                     missile_id,
                     missile_wait_time: cols
                         .missile_wait_time
@@ -551,6 +569,9 @@ impl SkillTable {
                         .map_or(0, |idx| parse_cell_u32(&cells, idx, 0)),
                     ankylose_time: cols
                         .ankylose_time
+                        .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
+                    ankylose_speed: cols
+                        .ankylose_speed
                         .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
                     lvl_set_script_raw,
                     default_attribs,
@@ -1182,4 +1203,34 @@ fn trim_ascii_whitespace(mut bytes: &[u8]) -> &[u8] {
         }
     }
     bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_burst_speed_and_ankylose_speed_with_zero_defaults() {
+        let tsv = concat!(
+            "ID\tType\tBurstTime\tBurstSpeed\tAnkyloseTime\tAnkyloseSpeed\n",
+            "20\t7\t8\t30\t8\t20\n",
+            "21\t7\t8\t\t8\t\n",
+        );
+        let table = SkillTable::parse(tsv.as_bytes());
+        let row20 = table.combat_row(20).expect("skill 20 combat row");
+        assert_eq!(row20.burst_time, 8);
+        assert_eq!(row20.burst_speed, 30);
+        assert_eq!(row20.ankylose_time, 8);
+        assert_eq!(row20.ankylose_speed, 20);
+
+        let row21 = table.combat_row(21).expect("skill 21 combat row");
+        assert_eq!(row21.burst_speed, 0);
+        assert_eq!(row21.ankylose_speed, 0);
+
+        let minimal_tsv = "ID\tType\n22\t7\n";
+        let minimal = SkillTable::parse(minimal_tsv.as_bytes());
+        let row22 = minimal.combat_row(22).expect("skill 22 combat row");
+        assert_eq!(row22.burst_speed, 0);
+        assert_eq!(row22.ankylose_speed, 0);
+    }
 }

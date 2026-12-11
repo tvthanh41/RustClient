@@ -11,12 +11,12 @@ use jx2_render::coords::{
 use jx2_vfs::VirtualFileSystem;
 
 use crate::entity::{
-    EntityChatBubble, EntityEquipment, EntityKey, NpcKind, NpcQuestMarker, PlayerNormalSyncMirror,
-    WorldEntity, DEFAULT_CHAT_BUBBLE_TICKS,
+    EntityChatBubble, EntityEquipment, EntityKey, LeapTrajectoryState, NpcKind, NpcQuestMarker,
+    PlayerNormalSyncMirror, WorldEntity, DEFAULT_CHAT_BUBBLE_TICKS,
 };
 use crate::error::WorldError;
 use crate::fsm::{NpcCommand, NpcDoing};
-use crate::movement::{move_multi_step_with_avoidance, move_one_step};
+use crate::movement::{jump_move_step, move_multi_step_with_avoidance, move_one_step};
 use crate::obj::{GroundObjectTable, ObjDataKindTable};
 use crate::pk::{LocalPkRelationView, LocalPkState};
 use crate::player_effect::{LocalPlayerEffectState, PlayerSleepTransition};
@@ -706,6 +706,7 @@ impl WorldState {
             immobilize_root: false,
             allow_high_speed: false,
             active_cast: None,
+            leap: None,
             cast_seq_counter: 0,
             overhead_feedback: Default::default(),
             effective_damage: Default::default(),
@@ -890,6 +891,7 @@ impl WorldState {
             entity.doing = NpcDoing::Stand;
             entity.target_mps = None;
             entity.active_cast = None;
+            entity.leap = None;
             entity.cur_frame = 0;
             entity.total_frames = 0;
             entity.knockback_speed = 0;
@@ -1816,6 +1818,7 @@ impl WorldState {
             entity.total_frames = 0;
             entity.last_attack_target = None;
             entity.active_cast = None;
+            entity.leap = None;
             entity.local_path_finder.reset();
         }
     }
@@ -1851,6 +1854,7 @@ impl WorldState {
                         entity.total_frames = 0;
                         entity.last_attack_target = None;
                         entity.active_cast = None;
+                        entity.leap = None;
                     } else {
                         entity.cur_frame = entity.cur_frame.wrapping_add(1);
                     }
@@ -1864,6 +1868,141 @@ impl WorldState {
             }
             Err(e) => Err(e),
         }
+    }
+
+    fn enter_leap_special3(&mut self, key: EntityKey, leap: LeapTrajectoryState) {
+        if let Some(entity) = self.entities.get_mut(key) {
+            entity.doing = NpcDoing::Special3;
+            entity.cur_frame = 0;
+            entity.total_frames = u32::from(leap.down_frames).max(1);
+        }
+        // `skill_type == 14` teleports to `target_mps` on `Special3` entry when jumpable (`0x004a47b5..0x004a47ea`).
+        if leap.skill_type == 14 {
+            let (tx, ty) = leap.target_mps;
+            let jumpable = self.obstacle_grid.as_ref().is_none_or(|grid| {
+                grid.get_barrier_at_mps(tx, ty, Some(&self.subworld))
+                    .is_jumpable()
+            });
+            if jumpable {
+                let dest = mps_to_map(WorldMpsCoord::new_2d(tx, ty));
+                let _ = self.set_entity_subcell_pos(key, dest);
+            }
+        }
+    }
+
+    fn advance_leap_step(
+        &mut self,
+        key: EntityKey,
+        spatial: MapCellCoord,
+        dir64: u8,
+        speed: i32,
+    ) -> Result<bool, WorldError> {
+        let step = jump_move_step(
+            self.obstacle_grid.as_ref(),
+            Some(&self.subworld),
+            &spatial,
+            dir64,
+            speed,
+        );
+        if step.next_spatial != spatial {
+            if let Err(WorldError::RegionNotActive(r)) =
+                self.set_entity_subcell_pos(key, step.next_spatial)
+            {
+                if let Some(entity) = self.entities.get_mut(key) {
+                    entity.cur_frame = entity.total_frames;
+                }
+                return Err(WorldError::RegionNotActive(r));
+            }
+        }
+        Ok(step.blocked)
+    }
+
+    fn step_leap_phase(
+        &mut self,
+        key: EntityKey,
+        doing: NpcDoing,
+        leap: LeapTrajectoryState,
+    ) -> Result<(), WorldError> {
+        let (cur_frame, total_frames, spatial, active_cast) = {
+            let entity = self
+                .entities
+                .get_mut(key)
+                .ok_or(WorldError::InvalidEntityId)?;
+            entity.cur_frame += 1;
+            (
+                entity.cur_frame,
+                entity.total_frames.max(1),
+                entity.spatial,
+                entity.active_cast,
+            )
+        };
+
+        // See docs/evidence/khinh-cong-leap-trajectory.md §3 (`0x004a61d0..0x004a6524`).
+        match doing {
+            NpcDoing::Special1 => {
+                if cur_frame >= total_frames {
+                    if leap.mid_frames > 0 {
+                        if let Some(entity) = self.entities.get_mut(key) {
+                            entity.doing = NpcDoing::Special2;
+                            entity.cur_frame = 0;
+                            entity.total_frames = u32::from(leap.mid_frames).max(1);
+                        }
+                    } else {
+                        self.enter_leap_special3(key, leap);
+                    }
+                } else if cur_frame >= 5
+                    && self.advance_leap_step(key, spatial, leap.dir64, leap.speed)?
+                {
+                    if let Some(entity) = self.entities.get_mut(key) {
+                        entity.cur_frame = entity.total_frames;
+                    }
+                }
+            }
+            NpcDoing::Special2 => {
+                if cur_frame >= total_frames {
+                    self.enter_leap_special3(key, leap);
+                } else if self.advance_leap_step(key, spatial, leap.dir64, leap.speed)? {
+                    if let Some(entity) = self.entities.get_mut(key) {
+                        entity.cur_frame = entity.total_frames;
+                    }
+                }
+            }
+            NpcDoing::Special3 => {
+                if cur_frame >= total_frames {
+                    if leap.skill_type == 7 && Some(key) == self.local_player {
+                        if let Some(cast) = active_cast {
+                            self.cooldowns.record_cooldown(
+                                leap.skill_id,
+                                self.current_tick,
+                                0,
+                                cast.cooldown_delay_ticks,
+                                0,
+                                self.local_skills.timing_adjust(leap.skill_id) as i32,
+                            );
+                        }
+                    }
+                    self.presented_burst_casts.remove(&key);
+                    self.spawned_burst_missiles.remove(&key);
+                    if let Some(entity) = self.entities.get_mut(key) {
+                        entity.leap = None;
+                        entity.active_cast = None;
+                        entity.doing = NpcDoing::Stand;
+                        entity.cur_frame = 0;
+                        entity.total_frames = 0;
+                        entity.last_attack_target = None;
+                    }
+                } else if leap.skill_type != 14
+                    && cur_frame <= total_frames.saturating_sub(5)
+                    && self.advance_leap_step(key, spatial, leap.dir64, leap.speed)?
+                {
+                    if let Some(entity) = self.entities.get_mut(key) {
+                        entity.cur_frame = entity.total_frames;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// Advances the accepted skill action on the fixed world tick. Legacy anchor: 0x004a6780.
@@ -1885,8 +2024,13 @@ impl WorldState {
     ///   `cur_frame >= cast.total_frames` (either during `Attack` when `release_frame == total_frames`
     ///   or during `Cast`), clears `active_cast = None` and transitions to `NpcDoing::Stand`
     ///   (`cur_frame = 0`).
-    /// - For `Attack` and `Cast` when `active_cast == None`, and for other timed states
-    ///   (`Hurt`, `GetUp`, `Hurt2`, `Special*`, `Revive`), transitions to `NpcDoing::Stand` when
+    /// - For `Special1..=Special3` when `leap == Some(...)`, executes 3-phase leap stepping
+    ///   (`Special1 -> Special2 -> Special3 -> Stand`) via `step_leap_phase`, advancing along
+    ///   `dir64` with `jump_move_step` (or snapping to `target_mps` on `Special3` entry for
+    ///   `skill_type == 14`) and clearing `leap = None` / `active_cast = None` on completion.
+    /// - For `Attack` and `Cast` when `active_cast == None`, `Special1..=Special3` when
+    ///   `leap == None`, and other timed states (`Hurt`, `GetUp`, `Hurt2`, `SpecialSkill`,
+    ///   `Special4`, `Revive`), transitions to `NpcDoing::Stand` when
     ///   `cur_frame >= total_frames.max(1)`.
     /// - For `Knockdown` (`10`), transitions into `NpcDoing::GetUp` (`11`, 27 frames)
     ///   when `cur_frame >= total_frames`.
@@ -2099,6 +2243,28 @@ impl WorldState {
                         self.spawned_burst_missiles.remove(&key);
                     }
                 }
+                NpcDoing::Special1 | NpcDoing::Special2 | NpcDoing::Special3 => {
+                    let leap = self
+                        .entities
+                        .get(key)
+                        .ok_or(WorldError::InvalidEntityId)?
+                        .leap;
+                    if let Some(leap) = leap {
+                        return self.step_leap_phase(key, doing, leap);
+                    }
+                    let entity = self
+                        .entities
+                        .get_mut(key)
+                        .ok_or(WorldError::InvalidEntityId)?;
+                    entity.cur_frame += 1;
+                    let total = entity.total_frames.max(1);
+                    if entity.cur_frame >= total {
+                        entity.doing = NpcDoing::Stand;
+                        entity.cur_frame = 0;
+                        entity.total_frames = 0;
+                        entity.last_attack_target = None;
+                    }
+                }
                 _ => {
                     let entity = self
                         .entities
@@ -2109,9 +2275,6 @@ impl WorldState {
                         | NpcDoing::GetUp
                         | NpcDoing::Hurt2
                         | NpcDoing::SpecialSkill
-                        | NpcDoing::Special1
-                        | NpcDoing::Special2
-                        | NpcDoing::Special3
                         | NpcDoing::Special4
                         | NpcDoing::RunAttack
                         | NpcDoing::ManyAttack
@@ -2493,6 +2656,7 @@ mod tests {
             immobilize_root: false,
             allow_high_speed: false,
             active_cast: None,
+            leap: None,
             cast_seq_counter: 0,
             overhead_feedback: Default::default(),
             effective_damage: Default::default(),

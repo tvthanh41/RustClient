@@ -264,6 +264,7 @@ fn player_entity() -> WorldEntity {
         immobilize_root: false,
         allow_high_speed: false,
         active_cast: None,
+        leap: None,
         cast_seq_counter: 0,
         overhead_feedback: Default::default(),
         effective_damage: Default::default(),

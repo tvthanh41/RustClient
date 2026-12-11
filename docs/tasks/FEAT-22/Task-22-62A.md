@@ -1,6 +1,6 @@
 # TASK-22-62A: Parse `BurstSpeed`/`AnkyloseSpeed` and implement 3-phase `Special1..Special3` leap trajectory in `jx2-combat` and `jx2-world`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3h — stop and re-plan before exceeding 5h
@@ -49,12 +49,14 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-world/src/render_bridge.rs` & `visual_action.rs` (owned by `TASK-22-62B`).
 
 ## Done when
-- [ ] `SkillCombatRow` parses `burst_speed` and `ankylose_speed` (`crates/jx2-combat/src/data/skill_def.rs`).
-- [ ] `WorldState::step_entity_fsm` executes 3-phase `Special1 -> Special2 -> Special3 -> Stand` horizontal sub-stepping with `BarrierResult::is_jumpable()` (`crates/jx2-world/src/world.rs`).
-- [ ] `on_npc_command_sync` routes `skill_type == 7 | 14` to `NpcCommand::Leap` and `cmd_kind == 0x07` to `NpcCommand::Jump` (production callers: `WorldSyncHandler::on_npc_command_sync`, `WorldState::step_entity_fsm`).
-- [ ] `leap_skill_tests` passes, verifying position displacement along `dir64` and barrier stop.
-- [ ] Scoped tests pass: `cargo test -p jx2-combat --lib --test skill_level_parser_tests` and `cargo test -p jx2-world --lib --test leap_skill_tests --test fsm_and_movement_tests --test combat_cast_fsm_tests --test world_npc_doing_sync_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-combat --lib --test skill_level_parser_tests -- -D warnings`, `cargo clippy -p jx2-world --lib --test leap_skill_tests --test fsm_and_movement_tests --test combat_cast_fsm_tests --test world_npc_doing_sync_tests -- -D warnings`, and `cargo fmt -p jx2-combat -p jx2-world -- --check`
-- [ ] No field/state is written but never read.
+- [x] `SkillCombatRow` parses `burst_speed` and `ankylose_speed` (`crates/jx2-combat/src/data/skill_def.rs`).
+- [x] `WorldState::step_entity_fsm` executes 3-phase `Special1 -> Special2 -> Special3 -> Stand` horizontal sub-stepping with `BarrierResult::is_jumpable()` (`crates/jx2-world/src/world.rs`).
+- [x] `on_npc_command_sync` routes `skill_type == 7 | 14` to `NpcCommand::Leap` and `cmd_kind == 0x07` to `NpcCommand::Jump` (production callers: `WorldSyncHandler::on_npc_command_sync`, `WorldState::step_entity_fsm`).
+- [x] `leap_skill_tests` passes, verifying position displacement along `dir64` and barrier stop.
+- [x] Scoped tests pass: `cargo test -p jx2-combat --lib --test skill_level_parser_tests` and `cargo test -p jx2-world --lib --test leap_skill_tests --test fsm_and_movement_tests --test combat_cast_fsm_tests --test world_npc_doing_sync_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-combat --lib --test skill_level_parser_tests -- -D warnings`, `cargo clippy -p jx2-world --lib --test leap_skill_tests --test fsm_and_movement_tests --test combat_cast_fsm_tests --test world_npc_doing_sync_tests -- -D warnings`, and `cargo fmt -p jx2-combat -p jx2-world -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-11: 4 Neon — Parsed `BurstSpeed`/`AnkyloseSpeed` in `SkillCombatRow`, added `LeapTrajectoryState`/`compute_leap_trajectory`/`NpcCommand::Leap` and `jump_move_step` 3-phase `Special1..Special3` stepping with `on_npc_command_sync` routing for `skill_type == 7 | 14` and `0x07` Jump; tests 62 passed (19 jx2-combat + 43 jx2-world); clippy/fmt clean.
+- 2026-12-11: 4 Neon — fix iteration 1: cleared stale `entity.leap` in `reset_to_on_stand`, `on_npc_normal_sync`, and `WorldState::sync_world` with regression test, and updated `step_entity_fsm`/`can_change_doing_for_entity` doc comments; tests 63 passed (19 jx2-combat + 44 jx2-world); clippy/fmt clean.
