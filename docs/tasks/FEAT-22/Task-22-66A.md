@@ -1,6 +1,6 @@
 # TASK-22-66A: Sanitize legacy `.mesh` non-finite UVs, normals, weights, and unreferenced NaN positions
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -43,10 +43,11 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-world/src/visual_validation.rs` (keep strict finite guard on `MeshFile` vertices).
 
 ## Done when
-- [ ] `MeshFile::parse` sanitizes non-finite UVs, normals, bone weights, and unreferenced positions (`crates/jx2-render/src/mesh.rs`).
-- [ ] Real-PAK test verifies `荡刀客` (`022.mesh`) and `f2_hd_mod027`/`028.mesh` assemble with 0 non-finite vertices (production caller: `NpcVisualCache::load_model -> NpcVisualCache::mesh -> MeshFile::parse -> validate_geometry_finite`).
-- [ ] Scoped tests pass: `cargo test -p jx2-render --lib --test mesh_tests` and `cargo test -p jx2-world --test world_visual_resource_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test mesh_tests -p jx2-world --test world_visual_resource_tests -- -D warnings` and `cargo fmt -p jx2-render -p jx2-world -- --check`
-- [ ] No field/state is written but never read.
+- [x] `MeshFile::parse` sanitizes non-finite UVs, normals, bone weights, and unreferenced positions (`crates/jx2-render/src/mesh.rs`).
+- [x] Real-PAK test verifies `荡刀客` (`022.mesh`) and `f2_hd_mod027`/`028.mesh` assemble with 0 non-finite vertices (production caller: `NpcVisualCache::load_model -> NpcVisualCache::mesh -> MeshFile::parse -> validate_geometry_finite`).
+- [x] Scoped tests pass: `cargo test -p jx2-render --lib --test mesh_tests` and `cargo test -p jx2-world --test world_visual_resource_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test mesh_tests -p jx2-world --test world_visual_resource_tests -- -D warnings` and `cargo fmt -p jx2-render -p jx2-world -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-11: 4 Neon — Sanitized non-finite UVs, normals, bone weights, and unreferenced positions in `MeshFile::parse` while keeping referenced non-finite positions rejected; added synthetic, in-memory guard, and real-PAK (`022.mesh`, `f2_hd_mod027`/`028.mesh`) tests and updated byte-patched normal/UV boundary tests; 106 tests passed; clippy/fmt clean.

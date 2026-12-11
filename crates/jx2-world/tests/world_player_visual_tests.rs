@@ -845,8 +845,6 @@ fn player_nonfinite_geometry_is_rejected() {
             f32::INFINITY,
             "non-finite position",
         ),
-        ("nan_body_normal", normal_off, f32::NAN, "non-finite normal"),
-        ("inf_body_uv", uv_off, f32::INFINITY, "non-finite uv"),
         (
             "nan_body_matrix",
             bone_matrix_off,
@@ -875,6 +873,41 @@ fn player_nonfinite_geometry_is_rejected() {
         }
         // No broken model crosses the boundary and a valid sibling still builds.
         build_player_visual(&vfs, &registry, &request(false)).expect("sibling survives");
+    }
+
+    // Non-finite normals and UVs are sanitized during `MeshFile::parse`
+    // (docs/evidence/mesh-nonfinite-vertex-sanitization.md §2–§3) and pass
+    // player visual admission with finite defaults.
+    {
+        let mut bytes = body_bytes.clone();
+        patch_f32(&mut bytes, normal_off, f32::NAN);
+        let guard = OverlayGuard::new("nan_body_normal");
+        let overlay = overlay_vfs_with(&guard, &body_path, &bytes);
+        let overlay_registry = real_registry(&overlay);
+        let sanitized = build_player_visual(&overlay, &overlay_registry, &request(false))
+            .expect("nan_body_normal must be sanitized and accepted");
+        let body = sanitized.paperdoll.body.as_ref().expect("body model");
+        assert_eq!(body.mesh.vertices[0].normal, [0.0, 1.0, 0.0]);
+        assert!(body
+            .mesh
+            .vertices
+            .iter()
+            .all(|v| v.normal.iter().all(|c| c.is_finite())));
+    }
+    {
+        let mut bytes = body_bytes.clone();
+        patch_f32(&mut bytes, uv_off, f32::INFINITY);
+        let guard = OverlayGuard::new("inf_body_uv");
+        let overlay = overlay_vfs_with(&guard, &body_path, &bytes);
+        let overlay_registry = real_registry(&overlay);
+        let sanitized = build_player_visual(&overlay, &overlay_registry, &request(false))
+            .expect("inf_body_uv must be sanitized and accepted");
+        let body = sanitized.paperdoll.body.as_ref().expect("body model");
+        let healthy_body = healthy.paperdoll.body.as_ref().expect("healthy body model");
+        let uv0 = body.mesh.vertices[0].uv;
+        assert_eq!(uv0[0], 0.0);
+        assert!(uv0[1].is_finite());
+        assert_eq!(uv0[1], healthy_body.mesh.vertices[0].uv[1]);
     }
 
     // Weapon geometry is admitted through the same boundary.

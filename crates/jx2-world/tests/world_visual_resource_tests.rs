@@ -374,7 +374,7 @@ fn non_finite_geometry_rejected_at_validated_boundary() {
     .expect("finite control must validate");
     admit_to_scene_queue(&control);
 
-    let cases: &[(&str, usize, f32, &str)] = &[
+    let reject_cases: &[(&str, usize, f32, &str)] = &[
         ("nan_position", pos_off, f32::NAN, "non-finite position"),
         (
             "infinite_position",
@@ -382,8 +382,6 @@ fn non_finite_geometry_rejected_at_validated_boundary() {
             f32::INFINITY,
             "non-finite position",
         ),
-        ("nan_normal", normal_off, f32::NAN, "non-finite normal"),
-        ("infinite_uv", uv_off, f32::INFINITY, "non-finite uv"),
         (
             "nan_bone_matrix",
             bone_mat_off,
@@ -391,7 +389,7 @@ fn non_finite_geometry_rejected_at_validated_boundary() {
             "non-finite offset matrix",
         ),
     ];
-    for (tag, offset, value, reason_fragment) in cases {
+    for (tag, offset, value, reason_fragment) in reject_cases {
         let mut mutated = mesh_bytes.clone();
         patch_f32(&mut mutated, *offset, *value);
         let guard = OverlayGuard::new(tag);
@@ -415,6 +413,45 @@ fn non_finite_geometry_rejected_at_validated_boundary() {
         // still loads from the real VFS.
         load_normal_npc_model(&vfs, &registry, "木人桩", LogicalAction::NormalStand)
             .expect("sibling survives non-finite failure");
+    }
+
+    // Non-finite normals and UVs are sanitized during `MeshFile::parse`
+    // (docs/evidence/mesh-nonfinite-vertex-sanitization.md §2–§3) and pass
+    // scene admission with finite defaults.
+    {
+        let mut mutated = mesh_bytes.clone();
+        patch_f32(&mut mutated, normal_off, f32::NAN);
+        let guard = OverlayGuard::new("nan_normal");
+        let overlay = overlay_vfs_with(&guard, r"\image\enemy\001\001.mesh", &mutated);
+        let overlay_registry = load_npc_registry(&overlay).expect("overlay registry must load");
+        let sanitized = load_normal_npc_model(
+            &overlay,
+            &overlay_registry,
+            "木人桩",
+            LogicalAction::NormalStand,
+        )
+        .expect("nan_normal must be sanitized and accepted");
+        assert_eq!(sanitized.model.mesh.vertices[0].normal, [0.0, 1.0, 0.0]);
+        admit_to_scene_queue(&sanitized);
+    }
+    {
+        let mut mutated = mesh_bytes.clone();
+        patch_f32(&mut mutated, uv_off, f32::INFINITY);
+        let guard = OverlayGuard::new("infinite_uv");
+        let overlay = overlay_vfs_with(&guard, r"\image\enemy\001\001.mesh", &mutated);
+        let overlay_registry = load_npc_registry(&overlay).expect("overlay registry must load");
+        let sanitized = load_normal_npc_model(
+            &overlay,
+            &overlay_registry,
+            "木人桩",
+            LogicalAction::NormalStand,
+        )
+        .expect("infinite_uv must be sanitized and accepted");
+        let uv0 = sanitized.model.mesh.vertices[0].uv;
+        assert_eq!(uv0[0], 0.0);
+        assert!(uv0[1].is_finite());
+        assert_eq!(uv0[1], control.model.mesh.vertices[0].uv[1]);
+        admit_to_scene_queue(&sanitized);
     }
 }
 
@@ -1138,5 +1175,107 @@ fn missing_or_corrupt_npc_resource_isolated() {
         }
         load_normal_npc_model(&vfs, &registry, "木人桩", LogicalAction::NormalStand)
             .expect("sibling survives truncated-fixture failures");
+    }
+}
+
+/// Real-PAK verification for `TASK-22-66A`: `022.mesh` (`荡刀客`, 6 NaN UVs) and
+/// `f2_hd_mod027`/`028.mesh` (8 unreferenced NaN positions) parse with 100% finite
+/// vertices and load cleanly through the validated pipeline.
+#[test]
+fn legacy_nonfinite_pak_meshes_sanitize_and_load_cleanly() {
+    let vfs = real_vfs();
+    let registry = load_npc_registry(&vfs).expect("registry must load");
+
+    // 1. `荡刀客` (`022.mesh` + `022c.Mtl` + `022c.Ani` + `WQ022c`) via NpcVisualCache::load_model.
+    let mut cache = NpcVisualCache::new();
+    let validated = cache
+        .load_model(&vfs, &registry, "荡刀客", LogicalAction::NormalStand)
+        .expect("荡刀客 (022.mesh) must sanitize NaN UVs and validate cleanly");
+    assert!(
+        validated
+            .resolved
+            .mesh_path
+            .eq_ignore_ascii_case(r"\image\enemy\022\022.mesh"),
+        "unexpected mesh path: {}",
+        validated.resolved.mesh_path
+    );
+    assert!(
+        validated
+            .resolved
+            .mtl_path
+            .eq_ignore_ascii_case(r"\image\enemy\022\022c.Mtl"),
+        "unexpected mtl path: {}",
+        validated.resolved.mtl_path
+    );
+    assert!(
+        validated
+            .resolved
+            .ani_path
+            .eq_ignore_ascii_case(r"\image\enemy\022\022c.Ani"),
+        "unexpected ani path: {}",
+        validated.resolved.ani_path
+    );
+    assert!(
+        validated
+            .resolved
+            .weapons
+            .iter()
+            .any(|w| w.mesh_path.to_ascii_lowercase().contains("wq022c")),
+        "expected WQ022c weapon in resolved weapons: {:?}",
+        validated.resolved.weapons
+    );
+    assert!(
+        !validated.weapons.is_empty(),
+        "WQ022c weapon model must attach cleanly"
+    );
+
+    let mesh_022 = &validated.model.mesh;
+    assert_eq!(mesh_022.vertex_count(), 638);
+    assert_eq!(mesh_022.face_count(), 564);
+    for (i, v) in mesh_022.vertices.iter().enumerate() {
+        assert!(
+            v.position.iter().all(|c| c.is_finite())
+                && v.normal.iter().all(|c| c.is_finite())
+                && v.uv.iter().all(|c| c.is_finite())
+                && v.bone_weights.iter().all(|c| c.is_finite()),
+            "022.mesh vertex {i} must be 100% finite after sanitization"
+        );
+    }
+    for idx in [349usize, 350, 351, 361, 362, 363] {
+        assert_eq!(
+            mesh_022.vertices[idx].uv,
+            [0.0, 0.0],
+            "022.mesh NaN UV vertex {idx} must sanitize to [0.0, 0.0]"
+        );
+    }
+    admit_to_scene_queue(&validated);
+
+    // 2. Player head meshes with 8 unreferenced NaN positions parse 100% finite.
+    for head_path in [
+        r"\image\player\f2_hd_mod027.mesh",
+        r"\image\player\f2_hd_mod028.mesh",
+    ] {
+        let bytes = jx2_render::read_vfs_gbk(&vfs, head_path)
+            .unwrap_or_else(|e| panic!("read {head_path}: {e}"));
+        let mesh = jx2_render::MeshFile::parse(&bytes)
+            .unwrap_or_else(|e| panic!("parse {head_path}: {e}"));
+        assert!(mesh.vertex_count() > 72, "{head_path} vertex count");
+        assert!(mesh.face_count() > 0, "{head_path} face count");
+        for (i, v) in mesh.vertices.iter().enumerate() {
+            assert!(
+                v.position.iter().all(|c| c.is_finite())
+                    && v.normal.iter().all(|c| c.is_finite())
+                    && v.uv.iter().all(|c| c.is_finite())
+                    && v.bone_weights.iter().all(|c| c.is_finite()),
+                "{head_path} vertex {i} must be 100% finite after sanitization"
+            );
+        }
+        for idx in [19usize, 20, 21, 38, 55, 56, 57, 72] {
+            assert_eq!(
+                mesh.vertices[idx].position,
+                [0.0, 0.0, 0.0],
+                "{head_path} unreferenced NaN vertex {idx} must sanitize to origin"
+            );
+        }
     }
 }

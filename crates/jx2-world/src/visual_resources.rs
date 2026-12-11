@@ -1316,4 +1316,68 @@ mod tests {
         };
         assert!(!is_valid_optional_mesh("mount", "nan.mesh", &non_finite));
     }
+
+    #[test]
+    fn mesh_nonfinite_reason_rejects_in_memory_nonfinite_normal_uv_and_weights() {
+        use super::validate_geometry_finite;
+        use crate::error::{NpcVisualError, WorldError};
+        use crate::visual_validation::mesh_nonfinite_reason;
+
+        let valid_vertex = MeshVertex::default();
+        let make_mesh = |v0: MeshVertex| MeshFile {
+            vertices: vec![v0, valid_vertex, valid_vertex],
+            indices: vec![0, 1, 2],
+            subsets: Vec::new(),
+            bones: Vec::new(),
+            sockets: Vec::new(),
+            max_blend_weights_per_vertex: 0,
+        };
+
+        assert!(mesh_nonfinite_reason(&make_mesh(valid_vertex)).is_none());
+        assert!(validate_geometry_finite("test_npc", &make_mesh(valid_vertex)).is_ok());
+
+        for (tag, v0, expected_fragment) in [
+            (
+                "in_memory_nan_normal",
+                MeshVertex {
+                    normal: [f32::NAN, 1.0, 0.0],
+                    ..valid_vertex
+                },
+                "non-finite normal at vertex 0 lane 0",
+            ),
+            (
+                "in_memory_inf_uv",
+                MeshVertex {
+                    uv: [f32::INFINITY, 0.0],
+                    ..valid_vertex
+                },
+                "non-finite uv at vertex 0 lane 0",
+            ),
+            (
+                "in_memory_nan_bone_weight",
+                MeshVertex {
+                    bone_weights: [1.0, f32::NAN, 0.0, 0.0],
+                    ..valid_vertex
+                },
+                "non-finite bone weight at vertex 0 slot 1",
+            ),
+        ] {
+            let mesh = make_mesh(v0);
+            let reason = mesh_nonfinite_reason(&mesh)
+                .unwrap_or_else(|| panic!("{tag}: expected rejection reason"));
+            assert!(
+                reason.contains(expected_fragment),
+                "{tag}: reason '{reason}' must mention '{expected_fragment}'"
+            );
+            match validate_geometry_finite("test_npc", &mesh) {
+                Err(WorldError::NpcVisual(NpcVisualError::InvalidGeometry { reason, .. })) => {
+                    assert!(
+                        reason.contains(expected_fragment),
+                        "{tag}: validate_geometry_finite reason '{reason}' must mention '{expected_fragment}'"
+                    );
+                }
+                other => panic!("{tag}: expected InvalidGeometry, got {other:?}"),
+            }
+        }
+    }
 }

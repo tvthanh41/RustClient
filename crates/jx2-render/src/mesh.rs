@@ -556,13 +556,36 @@ impl MeshFile {
             }
         }
 
-        // 9. Assemble MeshVertex array with skinning weights
+        // 9. Assemble MeshVertex array with skinning weights.
+        // Legacy `.mesh` assets can carry non-finite UVs, normals, weights, or unreferenced
+        // vertex positions (`represent3.dll 0x1000eb08..0x1000ebb2`); sanitize them here while
+        // preserving referenced non-finite positions for downstream validation.
+        // See docs/evidence/mesh-nonfinite-vertex-sanitization.md.
+        let mut referenced = vec![false; num_vertices];
+        for &idx in &indices {
+            referenced[idx as usize] = true;
+        }
+
         let mut vertices = Vec::with_capacity(num_vertices);
         let mut max_blend_weights = 0u32;
 
-        for (i, &pos) in positions.iter().enumerate() {
-            let normal = normals[i];
-            let uv = texcoords[i];
+        for (i, &raw_pos) in positions.iter().enumerate() {
+            let pos = if !referenced[i] && raw_pos.iter().any(|c| !c.is_finite()) {
+                [0.0, 0.0, 0.0]
+            } else {
+                raw_pos
+            };
+            let raw_normal = normals[i];
+            let normal = if raw_normal.iter().any(|c| !c.is_finite()) {
+                [0.0, 1.0, 0.0]
+            } else {
+                raw_normal
+            };
+            let [u, v] = texcoords[i];
+            let uv = [
+                if u.is_finite() { u } else { 0.0 },
+                if v.is_finite() { v } else { 0.0 },
+            ];
 
             let mut bone_indices = [0u8; 4];
             let mut bone_weights = [0.0f32; 4];
@@ -572,6 +595,11 @@ impl MeshFile {
                 // Static vertex: default to bone 0 with weight 1.0
                 bone_weights = [1.0, 0.0, 0.0, 0.0];
             } else {
+                for (_, w) in influences.iter_mut() {
+                    if !w.is_finite() {
+                        *w = 0.0;
+                    }
+                }
                 // Sort descending by weight
                 influences
                     .sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -587,12 +615,12 @@ impl MeshFile {
                 }
 
                 // Normalize weights so sum == 1.0
-                if sum > 0.0 {
+                if sum > 0.0 && sum.is_finite() {
                     for weight in bone_weights.iter_mut().take(count) {
                         *weight /= sum;
                     }
                 } else {
-                    bone_weights[0] = 1.0;
+                    bone_weights = [1.0, 0.0, 0.0, 0.0];
                 }
             }
 
