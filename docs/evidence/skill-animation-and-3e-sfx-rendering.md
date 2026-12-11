@@ -188,3 +188,48 @@
   - `(flags >> 16) & 0xff == 1` (e.g., `0x10101` on `308_a` E[4..5]): `D3DRS_ZENABLE = 0` (draw on top).
   - `flags & 0xff == 3`: 2-stage bright TSS (`COLOROP = ADD`).
 - **Sprite animation timing:** Emitter `+0x88` (`f32 tex_fps`) and `+0x8c` (`u32 tex_loop`) drive `.SPR` frame rate instead of `spr.interval() * 55.56ms` (which froze `interval=40` SPRs such as `伏虎气功_(尾火).SPR` on frame 0 for `2222ms`).
+
+---
+
+## Addendum (2026-12-11) — `U-SFX-1` Resolved: `SFXPos 0..=6` Bone Sockets (`S_HL`/`S_HR`), Thông Tý Quyền, and 3D VFX Transform Parity
+
+- **Binaries:**
+  - `z_unpacked.exe` — `19,681,280` bytes — SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`
+  - `D:\Games\Volam\Client-2021-Offline-Original\represent3.dll` — `1,379,840` bytes — SHA-256 `e34acfbed01f7801c82d46fa181baaec08e185a476dac16b949414acb218cd4a`
+- **Confidence:** `observed` (`objdump -d -M intel` disassembly + `skill_res.txt` / `.3e` inspection + Rust source audit)
+- **Reproduce:**
+  ```powershell
+  $exe = "C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe"
+  $dll = "D:\Games\Volam\Client-2021-Offline-Original\represent3.dll"
+  objdump -d -M intel --start-address=0x00550140 --stop-address=0x00550a0e $exe
+  objdump -d -M intel --start-address=0x00550be0 --stop-address=0x0055117f $exe
+  objdump -d -M intel --start-address=0x004aab65 --stop-address=0x004aabc6 $exe
+  objdump -d -M intel --start-address=0x1001f780 --stop-address=0x1001f890 $dll
+  objdump -d -M intel --start-address=0x10070735 --stop-address=0x10070790 $dll
+  ```
+- **Used by:** [TASK-22-63A](../tasks/FEAT-22/Task-22-63A.md), [TASK-22-63B](../tasks/FEAT-22/Task-22-63B.md)
+
+### 1. Exact `SFXPos 0..=6` Mapping (`KNpcRes::SetEffect` `0x00550140..0x00550a0e`, `DrawEffect` `0x00550be0..0x0055117f`)
+| `SFXPos` | Legacy Placement | Disassembly Anchor |
+| :---: | :--- | :--- |
+| `0` | Ground under-entity at `(x, y, z)` in dedicated pre-entity pass | `0x00550be0..0x00550cc0` |
+| `1` | Body / feet at `(x, y, z)` in post-entity pass | `0x00550de5..0x00550e93` |
+| `2` | Head / overhead at `(x, y, z + stature_height + 5.0)` (`ds:0x875a20 = 5.0f64`) | `0x00550e76..0x00550e88` |
+| `3` | Left hand bone socket `"S_HL"` (`BindToModel(body, "S_HL", 0)`) | `0x005503d7` (`push 0x876ef4`) |
+| `4` | Right hand bone socket `"S_HR"` (`BindToModel(body, "S_HR", 0)`) | `0x00550499` (`push 0x876efc`) |
+| `5` | Orbiting circle at `(x + cos(a)*r/1024, y + sin(a)*r/1024, z + stature_height / 2.0)` (`ds:0x874ca0 = 2.0f64`, radius from skill attr `0x44`) | `0x00550f03..0x005510de`, `0x004aab65..0x004aabc6` |
+| `6` | **BOTH HANDS (`"S_HL"` AND `"S_HR"`):** instantiates TWO independent `.3e` effects from the same path and binds slot 3 (`+0x294`) to `"S_HL"` and slot 4 (`+0x354`) to `"S_HR"` | `0x0055017f -> 0x0055054d..0x005509d5` (`0x00876f04`, `0x00876f0c`) |
+
+### 2. Socket-Bound `.3e` Matrix (`represent3.dll 0x1001f780..0x1001f886`, `0x10070735..0x10070790`)
+- Looks up `socket_idx` on parent model (`0x1001f7b2`), applies `D3DXMatrixRotationZ(-π/2)` (`ds:0x1011d4d0 = -1.5707964`, `[cos, sin; -sin, cos]`), multiplies by bind offset (`[effect+0xc4]`), and right-multiplies by `parent_model.socket_world_matrix[socket_idx]` (`0x1001f873..0x1001f881`).
+- Multiplying by `socket_world_matrix` automatically inherits entity `scale_pct` (`60%` for players), bone animation position, and bone orientation.
+
+### 3. Live Case Study (`Thông Tý Quyền`, `skill_id = 105`) & Additional Rust VFX Defects
+- `skill_res.txt` for `Thông Tý Quyền`: `LauncherBurstSFX_1 = 丐帮\301_a(通臂拳).3e` (`Pos = 6`, `Waittime = 12`), `PersistSFX_1 = 丐帮\301_b(通臂拳).3e` (`Pos = 6`), both 100% `emitter_type == 6` 3D meshes.
+- **Rust defects causing "spherical mark above head" & general VFX inaccuracy:**
+  1. `sfx_pos_height_tier` (`crates/jx2-world/src/render_bridge.rs:1082-1093`) maps `pos = 0..=6` to linear height `pos * 16` MPS (`96` MPS for `pos = 6` -> `(96 * 887) >> 9 = 166 px` above feet = above head), never duplicates `pos == 6`, and never binds `S_HL`/`S_HR` socket matrices (`visual_transform.rs:85-98`).
+  2. Unbound world-space rendering (`world_renderer.rs:1104-1150`) lacks entity `scale_pct` (`60%`), making `301_b`'s sphere mesh `1.67×` oversized above the head.
+  3. Missing facing yaw (`dir`): `SkillEffectRenderDescriptor` (`render_bridge.rs:162-169`) omits `dir`, and `append_missile_sprites` (`world_renderer.rs:340-363`) never passes `missile.dir` into `evaluate_3e_emitter_quads`.
+  4. `emitter_type == 3` (`world_renderer.rs:636`) and `emitter_type == 6` (`world_renderer.rs:749`) pass `[sx, sy, sx]` instead of `[sx, sy, sz]` (losing Track 3 Z-scale).
+  5. `SFXPos == 0` pushes to `SceneLayer::WorldEntity` instead of sorting strictly beneath the entity.
+  6. `collect_skill_effects` (`render_bridge.rs:858-891`) uses raw `entity.mps_pos()` instead of applying `reconciler.offset(entity.dw_id)`.

@@ -64,3 +64,30 @@
 6. **Existing tests relying on old wipe/detach behavior (8 tests to align):**
    - `crates/jx2-world/tests/spatial_region_tests.rs:294`, `combat_learned_skill_sync_tests.rs:241`, `combat_status_sync_tests.rs:333`, `render_bridge_tests.rs:425` (asserted `local_player == None` after `sync_world`).
    - `crates/jx2-world/tests/world_relation_social_tests.rs` (`659, 727, 802, 836, 913, 952`), `world_pk_sync_tests.rs` (`284, 314`), `world_relation_pk_tests.rs:467`, and `crates/jx2-app/tests/party_session_tests.rs:701` (used `SyncWorld` as an artificial `unbind_local_player_counterpart(false)` trigger).
+
+---
+
+## Addendum (2026-12-11) — QuickBar & Active-Skill Preservation Across `S2C 0x22`
+
+- **Binary / Live Log:**
+  - `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` — `19,681,280` bytes — SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`
+  - `D:\Games\Volam\Client-2021-Offline-Original\logs\jx2-client.log` (live map transitions sending duplicate `S2C 0x22` -> `S2C 0x23`/`0x25` without `S2C 0x38` `QuickBarSync`)
+- **Confidence:** `observed` (`objdump -d -M intel` disassembly + live log + Rust source audit)
+- **Reproduce:**
+  ```powershell
+  $exe = "C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe"
+  objdump -d -M intel --start-address=0x004890c0 --stop-address=0x00489305 $exe
+  objdump -d -M intel --start-address=0x00489840 --stop-address=0x00489875 $exe
+  objdump -d -M intel --start-address=0x004e2830 --stop-address=0x004e28df $exe
+  ```
+- **Used by:** [TASK-22-61](../tasks/FEAT-22/Task-22-61.md)
+
+### Findings
+1. **Legacy `S2C 0x22` (`0x004e2830..0x004e28df`):** Preserves `KPlayer[1]` across map transitions, keeping the 4×8 QuickBar array (`[player+0x5be0]`) and active left/right skills (`[player+0x66a0..+0x66ac]`) intact.
+2. **Legacy reset points:** `[player+0x5be0]` and `[player+0x66a0..+0x66ac]` are zeroed only in `KPlayer::Init` (`0x00489129..0x00489150`, `0x004892d2..0x004892f9`, fresh player creation `0x00495660`) and `KPlayer::Release` (`0x00489851..0x0048986b`, full teardown such as `S2C 0x32/0x20` -> `0x004943a0 -> 0x004946b0`).
+3. **Server map-change wire stream:** `SO2GameSvrD` sends `S2C 0x38` (`QuickBarSync`) only on initial world entry, never on same-server map transitions (`S2C 0x22 -> S2C 0x23/0x25`).
+4. **Rust defect (`crates/jx2-app/src/game_session.rs:5919-5934`, `3744-3753`):**
+   - `WorldSyncHandler::on_sync_world` (`crates/jx2-world/src/sync.rs:387`) emits `ReconcileEvent::clear_all()`.
+   - `GameSession::sync_reconciler_events` treats `ReconcileKind::ClearAll` as a full combat session reset and calls `self.reset_session_combat_state()`, which wipes `quickbar`, `skill_shortcuts`, `left_skill`, and `right_skill`.
+   - `ServerPacket::SyncWorld` (`game_session.rs:4318-4370`) already clears transient movement/interaction flags (`mount_channel`, `pending_talk_npc_id`, `pending_pickup_obj_id`, `pending_chase_attack`) except `sit_requested`.
+5. **Required fix:** Remove `if has_clear_all { self.reset_session_combat_state(); }` from `sync_reconciler_events` (retaining `self.reconciler.apply_events(events)`), add `self.sit_requested = false;` to `ServerPacket::SyncWorld`, retain `self.reset_session_combat_state()` on different-character `S2C 0x23` (`game_session.rs:4862-4864`), and update the bug-locking assertion in `crates/jx2-app/tests/combat_quickbar_tests.rs:228-258`.
