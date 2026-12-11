@@ -65,8 +65,8 @@ pub struct CastReleaseEvent {
     pub tick: u64,
 }
 
-/// Default bounded lifetime in 18 TPS ticks (3.0 s) for one-shot skill `.3e` effects.
-pub const DEFAULT_ONE_SHOT_SKILL_EFFECT_LIFETIME_TICKS: u64 = 54;
+/// Default bounded lifetime in 18 TPS ticks (10.0 s) for one-shot skill `.3e` effects.
+pub const DEFAULT_ONE_SHOT_SKILL_EFFECT_LIFETIME_TICKS: u64 = 180;
 /// Maximum unconsumed age in ticks for ready audio buffers on headless `WorldState` stepping.
 const MAX_UNCONSUMED_AUDIO_AGE_TICKS: u64 = 36;
 

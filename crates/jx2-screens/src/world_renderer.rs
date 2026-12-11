@@ -20,7 +20,9 @@ use jx2_render::{
     Z_ELEVATION_SHIFT,
 };
 use jx2_vfs::VirtualFileSystem;
-use jx2_world::{MissileRenderDescriptor, RenderFrame, SkillEffectRenderDescriptor};
+use jx2_world::{
+    dir64_to_yaw_radians, MissileRenderDescriptor, RenderFrame, SkillEffectRenderDescriptor,
+};
 
 use crate::host::WorldRenderInputs;
 
@@ -365,6 +367,7 @@ impl WorldGpuRenderer {
                     missile.world_mps,
                     missile.height,
                     missile.dir,
+                    true,
                     None,
                     false,
                     missile.elapsed_ms,
@@ -426,6 +429,7 @@ impl WorldGpuRenderer {
                 effect.world_mps,
                 effect.height,
                 effect.dir,
+                effect.rotate_by_dir,
                 effect.socket_world_transform,
                 effect.render_below_entity,
                 effect.elapsed_ms,
@@ -447,6 +451,7 @@ impl WorldGpuRenderer {
         world_mps: (i32, i32),
         height: i32,
         dir: u8,
+        rotate_by_dir: bool,
         socket_world_transform: Option<[[f32; 4]; 4]>,
         render_below_entity: bool,
         elapsed_ms: f32,
@@ -545,6 +550,7 @@ impl WorldGpuRenderer {
                                 elapsed_ms,
                                 emitter.tex_fps,
                                 emitter.tex_loop,
+                                effect.duration_ms,
                             )
                         })?
                     });
@@ -581,30 +587,53 @@ impl WorldGpuRenderer {
                 if !scale_xyz[0].is_finite()
                     || !scale_xyz[1].is_finite()
                     || !scale_xyz[2].is_finite()
-                    || (scale_xyz[0] <= 0.0 && scale_xyz[1] <= 0.0 && scale_xyz[2] <= 0.0)
                 {
                     continue;
                 }
 
-                let color = evaluate_emitter_color(&emitter.tracks, track_time_ms);
-                if color[3] <= 0.0 {
+                let base_color =
+                    evaluate_emitter_color(&emitter.tracks, emitter.color_bias, track_time_ms);
+                if base_color[3] <= 0.0 {
                     continue;
                 }
 
                 let blend_mode = emitter.blend_mode();
+                let color = if emitter.is_bright_additive() {
+                    [
+                        (base_color[0] * 2.0).clamp(0.0, 2.0),
+                        (base_color[1] * 2.0).clamp(0.0, 2.0),
+                        (base_color[2] * 2.0).clamp(0.0, 2.0),
+                        base_color[3],
+                    ]
+                } else {
+                    base_color
+                };
                 // Ground-layer emitters (`SFXPos == 0`) must stay in pass 1 so `WorldEntity` occludes them.
                 let depth_test = render_below_entity || emitter.depth_test_enabled();
                 let tex_key = spr_frame.map(|f| f.tex_key);
                 let sort_key_from_transform = |m: &[[f32; 4]; 4]| {
                     calculate_isometric_sort_key(f64::from(m[3][1]), f64::from(m[3][2]))
                 };
-                let resolve_3d_transform = |x_pitch: f32, scale: [f32; 3]| -> [[f32; 4]; 4] {
-                    if let Some(sock) = socket_world_transform {
-                        build_3e_socket_world_transform(sock, pos, rot_y, x_pitch, scale)
-                    } else {
-                        build_3e_world_transform(world_mps, height, dir, pos, rot_y, x_pitch, scale)
-                    }
-                };
+                let effective_dir = if rotate_by_dir { dir } else { 0 };
+                let resolve_3d_transform =
+                    |x_pitch: f32, scale: [f32; 3], pivot: [f32; 3]| -> [[f32; 4]; 4] {
+                        if let Some(sock) = socket_world_transform {
+                            build_3e_socket_world_transform_with_pivot(
+                                sock, pos, rot_y, x_pitch, scale, pivot,
+                            )
+                        } else {
+                            build_3e_world_transform_with_pivot(
+                                world_mps,
+                                height,
+                                effective_dir,
+                                pos,
+                                rot_y,
+                                x_pitch,
+                                scale,
+                                pivot,
+                            )
+                        }
+                    };
 
                 let raw_w = if emitter.base_size[0].is_finite() && emitter.base_size[0] > 0.0 {
                     emitter.base_size[0]
@@ -623,9 +652,13 @@ impl WorldGpuRenderer {
 
                 match emitter.emitter_type {
                     1 | 2 => {
-                        let hw = raw_w * 0.5 * scale_xyz[0].max(0.0);
-                        let hh = raw_h * 0.5 * scale_xyz[1].max(0.0);
-                        if hw <= 0.0 || hh <= 0.0 {
+                        let hw = raw_w * 0.5 * scale_xyz[0];
+                        let hh = raw_h * 0.5 * scale_xyz[1];
+                        if scale_xyz[0].abs() <= 1e-6
+                            || scale_xyz[1].abs() <= 1e-6
+                            || hw.abs() <= 1e-6
+                            || hh.abs() <= 1e-6
+                        {
                             continue;
                         }
                         let x_pitch = if emitter.emitter_type == 1 {
@@ -633,7 +666,13 @@ impl WorldGpuRenderer {
                         } else {
                             0.0
                         };
-                        let world_transform = resolve_3d_transform(x_pitch, [hw, hh, 1.0]);
+                        let pivot = sample_vec3_track(
+                            &emitter.tracks.param_times,
+                            &emitter.tracks.param_values,
+                            track_time_ms,
+                            [0.0, 0.0, 0.0],
+                        );
+                        let world_transform = resolve_3d_transform(x_pitch, [hw, hh, 1.0], pivot);
                         let sort_key = sort_key_from_transform(&world_transform);
                         scene.push_vfx_mesh(
                             layer,
@@ -654,15 +693,16 @@ impl WorldGpuRenderer {
                         if !radius.is_finite() || radius <= 0.0 {
                             continue;
                         }
-                        let sx = scale_xyz[0].max(0.0);
-                        let sy = scale_xyz[1].max(0.0);
-                        let sz = scale_xyz[2].max(0.0);
-                        if sx <= 0.0 || sy <= 0.0 || sz <= 0.0 {
+                        let sx = scale_xyz[0];
+                        let sy = scale_xyz[1];
+                        let sz = scale_xyz[2];
+                        if sx.abs() <= 1e-6 || sy.abs() <= 1e-6 || sz.abs() <= 1e-6 {
                             continue;
                         }
                         let mesh =
                             Arc::new(build_sphere_mesh(radius, emitter.seg_u, emitter.seg_v));
-                        let world_transform = resolve_3d_transform(0.0, [sx, sy, sz]);
+                        let world_transform =
+                            resolve_3d_transform(0.0, [sx, sy, sz], [0.0, 0.0, 0.0]);
                         let sort_key = sort_key_from_transform(&world_transform);
                         scene.push_vfx_mesh(
                             layer,
@@ -679,17 +719,18 @@ impl WorldGpuRenderer {
                         emitted += 1;
                     }
                     4 => {
-                        let top_r = emitter.base_size[0].max(0.0) * scale_xyz[0].max(0.0);
-                        let bottom_r = emitter.base_size[1].max(0.0) * scale_xyz[1].max(0.0);
-                        let half_h = emitter.base_height.max(0.0) * 0.5 * scale_xyz[2].max(0.0);
-                        if (top_r <= 0.0 && bottom_r <= 0.0)
-                            || (half_h <= 0.0 && (top_r - bottom_r).abs() <= f32::EPSILON)
+                        let top_r = emitter.base_size[0].max(0.0) * scale_xyz[0];
+                        let bottom_r = emitter.base_size[1].max(0.0) * scale_xyz[1];
+                        let half_h = emitter.base_height.max(0.0) * 0.5 * scale_xyz[2];
+                        if (top_r.abs() <= 1e-6 && bottom_r.abs() <= 1e-6)
+                            || (half_h.abs() <= 1e-6 && (top_r - bottom_r).abs() <= f32::EPSILON)
                         {
                             continue;
                         }
                         let mesh =
                             Arc::new(build_cylinder_mesh(top_r, bottom_r, half_h, emitter.seg_u));
-                        let world_transform = resolve_3d_transform(0.0, [1.0, 1.0, 1.0]);
+                        let world_transform =
+                            resolve_3d_transform(0.0, [1.0, 1.0, 1.0], [0.0, 0.0, 0.0]);
                         let sort_key = sort_key_from_transform(&world_transform);
                         scene.push_vfx_mesh(
                             layer,
@@ -709,9 +750,13 @@ impl WorldGpuRenderer {
                         let Some(frame) = spr_frame else {
                             continue;
                         };
-                        let w = raw_w * scale_xyz[0].max(0.0) * zoom_scale;
-                        let h = raw_h * scale_xyz[1].max(0.0) * zoom_scale;
-                        if w <= 0.0 || h <= 0.0 {
+                        let w = raw_w * scale_xyz[0] * zoom_scale;
+                        let h = raw_h * scale_xyz[1] * zoom_scale;
+                        if scale_xyz[0].abs() <= 1e-6
+                            || scale_xyz[1].abs() <= 1e-6
+                            || w.abs() <= 1e-6
+                            || h.abs() <= 1e-6
+                        {
                             continue;
                         }
                         let cx = base_screen.x + pos[0] * zoom_scale;
@@ -752,10 +797,9 @@ impl WorldGpuRenderer {
                         else {
                             continue;
                         };
-                        let sx = scale_xyz[0].max(0.0);
-                        let sy = scale_xyz[1].max(0.0);
-                        let sz = scale_xyz[2].max(0.0);
-                        if sx <= 0.0 || sy <= 0.0 || sz <= 0.0 {
+                        let sx = scale_xyz[0];
+                        let sy = scale_xyz[1];
+                        if sx.abs() <= 1e-6 || sy.abs() <= 1e-6 {
                             continue;
                         }
                         let ani_path = emitter
@@ -774,7 +818,9 @@ impl WorldGpuRenderer {
                             continue;
                         };
                         resolved_any_asset = true;
-                        let world_transform = resolve_3d_transform(0.0, [sx, sy, sz]);
+                        // See docs/evidence/skill-animation-and-3e-sfx-rendering.md (Addendum 2026-12-11, `0x10036724`).
+                        let world_transform =
+                            resolve_3d_transform(0.0, [sx, sy, sx], [0.0, 0.0, 0.0]);
                         let sort_key = sort_key_from_transform(&world_transform);
                         scene.push_vfx_mesh(
                             layer,
@@ -825,7 +871,7 @@ impl WorldGpuRenderer {
             };
             self.spr_cache.insert(spr_hash, spr);
         }
-        self.decode_cached_spr_frame(ctx, spr_hash, elapsed_ms, None, 0)
+        self.decode_cached_spr_frame(ctx, spr_hash, elapsed_ms, None, 0, 0)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -838,6 +884,7 @@ impl WorldGpuRenderer {
         elapsed_ms: f32,
         tex_fps: f32,
         tex_loop: u32,
+        effect_duration_ms: u32,
     ) -> Option<CachedSprFrame> {
         if !self.spr_cache.contains_key(&spr_hash) {
             if self.missing_textures.contains(&spr_hash) {
@@ -853,7 +900,14 @@ impl WorldGpuRenderer {
             };
             self.spr_cache.insert(spr_hash, spr);
         }
-        self.decode_cached_spr_frame(ctx, spr_hash, elapsed_ms, Some(tex_fps), tex_loop)
+        self.decode_cached_spr_frame(
+            ctx,
+            spr_hash,
+            elapsed_ms,
+            Some(tex_fps),
+            tex_loop,
+            effect_duration_ms,
+        )
     }
 
     fn decode_cached_spr_frame(
@@ -863,14 +917,15 @@ impl WorldGpuRenderer {
         elapsed_ms: f32,
         tex_fps: Option<f32>,
         tex_loop: u32,
+        effect_duration_ms: u32,
     ) -> Option<CachedSprFrame> {
         let spr = self.spr_cache.get(&spr_hash)?;
         let frame_count = spr.frame_count().max(1);
-        // `represent3.dll 0x1001e9ca`: when `tex_fps > 0`, frame step is `spr.interval * tex_fps` ms
-        // (when `tex_fps <= 0`, `0x1001e9a8` uses `duration_ms / frame_count`; here we use the task-spec 18 FPS fallback),
-        // adding `tex_loop` as the starting frame offset.
+        // `represent3.dll 0x1001e9ca`: when `tex_fps > 0`, frame step is `spr.interval * tex_fps` ms;
+        // when `tex_fps <= 0` (`0x1001e9a8`), use `effect_duration_ms / frame_count`, adding `tex_loop` as start offset.
         let frame_interval_ms = match tex_fps {
             Some(fps) if fps > 0.0 && fps.is_finite() => f32::from(spr.interval().max(1)) * fps,
+            Some(_) if effect_duration_ms > 0 => effect_duration_ms as f32 / frame_count as f32,
             Some(_) => 1000.0 / 18.0,
             None => {
                 let interval = spr.interval();
@@ -1129,7 +1184,13 @@ fn build_cylinder_mesh(top_r: f32, bottom_r: f32, half_h: f32, seg_u: u32) -> Me
     make_static_mesh(vertices, indices)
 }
 
-fn build_3e_local_srt(pos: [f32; 3], rot_y: f32, x_pitch: f32, scale: [f32; 3]) -> [[f32; 4]; 4] {
+fn build_3e_local_srt_with_pivot(
+    pos: [f32; 3],
+    rot_y: f32,
+    x_pitch: f32,
+    scale: [f32; 3],
+    pivot: [f32; 3],
+) -> [[f32; 4]; 4] {
     let scale_m = [
         [scale[0], 0.0, 0.0, 0.0],
         [0.0, scale[1], 0.0, 0.0],
@@ -1150,15 +1211,20 @@ fn build_3e_local_srt(pos: [f32; 3], rot_y: f32, x_pitch: f32, scale: [f32; 3]) 
         [-sin_y, 0.0, cos_y, 0.0],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    let trans_m = [
+    // `represent3.dll 0x100114dd..0x100115a9`: S * T(-pivot) * (Rx * Ry) * T(pos + pivot).
+    let neg_pivot_m = [
         [1.0, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0],
         [0.0, 0.0, 1.0, 0.0],
-        [pos[0], pos[1], pos[2], 1.0],
+        [-pivot[0], -pivot[1], -pivot[2], 1.0],
     ];
-    let local_sr = mat4_mul(&scale_m, &rx_m);
-    let local_sry = mat4_mul(&local_sr, &ry_m);
-    mat4_mul(&local_sry, &trans_m)
+    let rot_xy = mat4_mul(&rx_m, &ry_m);
+    let rot_pivoted = mat4_mul(&neg_pivot_m, &rot_xy);
+    let mut local = mat4_mul(&scale_m, &rot_pivoted);
+    local[3][0] += pos[0] + pivot[0];
+    local[3][1] += pos[1] + pivot[1];
+    local[3][2] += pos[2] + pivot[2];
+    local
 }
 
 /// Builds the 4x4 world-space transform for an unbound `.3e` emitter with 64-direction heading `dir`.
@@ -1172,13 +1238,36 @@ pub fn build_3e_world_transform(
     x_pitch: f32,
     scale: [f32; 3],
 ) -> [[f32; 4]; 4] {
-    let local_srt = build_3e_local_srt(pos, rot_y, x_pitch, scale);
-    let yaw = (f32::from(dir & 63) / 64.0) * TAU;
+    build_3e_world_transform_with_pivot(
+        world_mps,
+        height,
+        dir,
+        pos,
+        rot_y,
+        x_pitch,
+        scale,
+        [0.0, 0.0, 0.0],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_3e_world_transform_with_pivot(
+    world_mps: (i32, i32),
+    height: i32,
+    dir: u8,
+    pos: [f32; 3],
+    rot_y: f32,
+    x_pitch: f32,
+    scale: [f32; 3],
+    pivot: [f32; 3],
+) -> [[f32; 4]; 4] {
+    let local_srt = build_3e_local_srt_with_pivot(pos, rot_y, x_pitch, scale, pivot);
+    let yaw = dir64_to_yaw_radians(dir);
     let (sin_yaw, cos_yaw) = yaw.sin_cos();
     let dir_ry_m = [
-        [cos_yaw, 0.0, -sin_yaw, 0.0],
+        [cos_yaw, 0.0, sin_yaw, 0.0],
         [0.0, 1.0, 0.0, 0.0],
-        [sin_yaw, 0.0, cos_yaw, 0.0],
+        [-sin_yaw, 0.0, cos_yaw, 0.0],
         [0.0, 0.0, 0.0, 1.0],
     ];
     let elevation_factor = Z_ELEVATION_FACTOR as f32 / (1 << Z_ELEVATION_SHIFT) as f32;
@@ -1204,7 +1293,25 @@ pub fn build_3e_socket_world_transform(
     x_pitch: f32,
     scale: [f32; 3],
 ) -> [[f32; 4]; 4] {
-    let local_srt = build_3e_local_srt(pos, rot_y, x_pitch, scale);
+    build_3e_socket_world_transform_with_pivot(
+        socket_world,
+        pos,
+        rot_y,
+        x_pitch,
+        scale,
+        [0.0, 0.0, 0.0],
+    )
+}
+
+fn build_3e_socket_world_transform_with_pivot(
+    socket_world: [[f32; 4]; 4],
+    pos: [f32; 3],
+    rot_y: f32,
+    x_pitch: f32,
+    scale: [f32; 3],
+    pivot: [f32; 3],
+) -> [[f32; 4]; 4] {
+    let local_srt = build_3e_local_srt_with_pivot(pos, rot_y, x_pitch, scale, pivot);
     let (sin_z, cos_z) = (-FRAC_PI_2).sin_cos();
     let rz_m = [
         [cos_z, sin_z, 0.0, 0.0],
@@ -1349,7 +1456,7 @@ fn sample_vec3_track(times: &[u32], values: &[[f32; 3]], t_ms: f32, default: [f3
     ]
 }
 
-fn evaluate_emitter_color(tracks: &EffectKeyTracks, t_ms: f32) -> [f32; 4] {
+fn evaluate_emitter_color(tracks: &EffectKeyTracks, color_bias: i8, t_ms: f32) -> [f32; 4] {
     let color_len = tracks.color_times.len().min(tracks.color_values.len());
     let (rgb, color_a, has_nonzero_color_alpha) = if color_len == 0 {
         ([1.0, 1.0, 1.0], 1.0, true)
@@ -1393,7 +1500,13 @@ fn evaluate_emitter_color(tracks: &EffectKeyTracks, t_ms: f32) -> [f32; 4] {
         }
     };
 
-    [rgb[0], rgb[1], rgb[2], final_a]
+    let bias = f32::from(color_bias) / 256.0;
+    [
+        (rgb[0] + bias).clamp(0.0, 1.0),
+        (rgb[1] + bias).clamp(0.0, 1.0),
+        (rgb[2] + bias).clamp(0.0, 1.0),
+        final_a,
+    ]
 }
 
 /// Resolves a raw `missle_res.txt` / `skill_res.txt` SFX path (`z_unpacked.exe 0x0045d021..0x0045d3b5`).

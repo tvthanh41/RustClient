@@ -614,6 +614,7 @@ fn headless_multi_emitter_3e_renders_layers_and_animates_spr_and_tracks() {
     emit0[0x34..0x38].copy_from_slice(&12.0f32.to_le_bytes());
     let spr0 = br"\spr\missile\anim_rb.spr";
     emit0[0x44..0x44 + spr0.len()].copy_from_slice(spr0);
+    emit0[0x88..0x8c].copy_from_slice(&(1000.0f32 / 18.0).to_le_bytes());
     fx_bytes.extend_from_slice(&emit0);
 
     let mut emit1 = vec![0u8; 144];
@@ -685,6 +686,7 @@ fn headless_multi_emitter_3e_renders_layers_and_animates_spr_and_tracks() {
         crit: false,
         socket_world_transform: None,
         dir: 0,
+        rotate_by_dir: false,
         render_below_entity: false,
     });
     let inputs_t0 = WorldRenderInputs {
@@ -737,6 +739,7 @@ fn headless_multi_emitter_3e_renders_layers_and_animates_spr_and_tracks() {
         crit: false,
         socket_world_transform: None,
         dir: 0,
+        rotate_by_dir: false,
         render_below_entity: false,
     });
     let inputs_t200 = WorldRenderInputs {
@@ -780,6 +783,7 @@ fn headless_multi_emitter_3e_renders_layers_and_animates_spr_and_tracks() {
         crit: false,
         socket_world_transform: None,
         dir: 0,
+        rotate_by_dir: false,
         render_below_entity: false,
     });
     let inputs_loop = WorldRenderInputs {
@@ -881,6 +885,7 @@ fn headless_track4_step_visibility_hides_before_keyframe_and_track1_rotation_doe
         crit: false,
         socket_world_transform: None,
         dir: 0,
+        rotate_by_dir: false,
         render_below_entity: false,
     });
     let inputs_250 = WorldRenderInputs {
@@ -911,6 +916,7 @@ fn headless_track4_step_visibility_hides_before_keyframe_and_track1_rotation_doe
         crit: false,
         socket_world_transform: None,
         dir: 0,
+        rotate_by_dir: false,
         render_below_entity: false,
     });
     let inputs_500 = WorldRenderInputs {
@@ -1159,6 +1165,7 @@ fn headless_empty_fly_sfx_emits_no_quad_and_expired_one_shot_stops_rendering() {
             crit: false,
             socket_world_transform: None,
             dir: 0,
+            rotate_by_dir: false,
             render_below_entity: false,
         });
     let inputs_active = WorldRenderInputs {
@@ -1188,6 +1195,7 @@ fn headless_empty_fly_sfx_emits_no_quad_and_expired_one_shot_stops_rendering() {
             crit: false,
             socket_world_transform: None,
             dir: 0,
+            rotate_by_dir: false,
             render_below_entity: false,
         });
     let inputs_expired = WorldRenderInputs {

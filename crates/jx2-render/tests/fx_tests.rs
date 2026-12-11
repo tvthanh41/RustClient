@@ -357,3 +357,36 @@ fn test_3e_unterminated_spr_path_bounded_at_0x84() {
     assert_eq!(parsed.emitters[1].mesh_path.as_deref(), Some("blade.mesh"));
     assert_eq!(parsed.emitters[1].ani_path.as_deref(), Some("blade.ani"));
 }
+
+#[test]
+fn test_3e_color_bias_and_bright_additive_flags() {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(jx2_render::EFFECT_3E_MAGIC_3DE);
+    bytes.extend_from_slice(&0u32.to_le_bytes()); // version
+    bytes.extend_from_slice(&2u32.to_le_bytes()); // num_emitters
+    bytes.extend_from_slice(&400u32.to_le_bytes()); // duration_ms
+    bytes.extend_from_slice(&18.0f32.to_le_bytes()); // frame_rate
+    bytes.extend_from_slice(&[0u8; 12]);
+
+    // Emitter 0: negative signed color_bias (-64 = 0xC0) and flags & 0xff == 3.
+    let mut def0 = vec![0u8; 144];
+    def0[0x00] = 1;
+    def0[0x01] = (-64i8) as u8;
+    def0[0x84..0x88].copy_from_slice(&0x0103u32.to_le_bytes());
+    bytes.extend_from_slice(&def0);
+
+    // Emitter 1: positive signed color_bias (+64) and flags & 0xff == 1 (not bright additive).
+    let mut def1 = vec![0u8; 144];
+    def1[0x00] = 2;
+    def1[0x01] = 64u8;
+    def1[0x84..0x88].copy_from_slice(&0x0101u32.to_le_bytes());
+    bytes.extend_from_slice(&def1);
+
+    bytes.extend_from_slice(&[0u8; 2 * 24]);
+
+    let parsed = Effect3eFile::parse(&bytes).expect("parse color_bias .3e");
+    assert_eq!(parsed.emitters[0].color_bias, -64);
+    assert!(parsed.emitters[0].is_bright_additive());
+    assert_eq!(parsed.emitters[1].color_bias, 64);
+    assert!(!parsed.emitters[1].is_bright_additive());
+}

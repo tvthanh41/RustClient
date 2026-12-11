@@ -211,6 +211,7 @@ pub struct SkillEffectRenderDescriptor {
     pub crit: bool,
     pub socket_world_transform: Option<[[f32; 4]; 4]>,
     pub dir: u8,
+    pub rotate_by_dir: bool,
     pub render_below_entity: bool,
 }
 
@@ -1149,7 +1150,7 @@ impl WorldRenderBridge {
                         phase: m.phase,
                         world_mps: mps_xy,
                         height: m.height,
-                        dir: m.dir,
+                        dir: if m.move_kind != 0 { m.dir } else { 0 },
                         sfx_raw,
                         elapsed_ms: world.current_tick.saturating_sub(m.phase_start_tick) as f32
                             * SIMULATION_TICK_MS,
@@ -1249,6 +1250,7 @@ impl WorldRenderBridge {
                         crit: fx.crit,
                         socket_world_transform: socket,
                         dir,
+                        rotate_by_dir: fx.rotate_by_dir,
                         render_below_entity: false,
                     });
                 }
@@ -1303,6 +1305,7 @@ impl WorldRenderBridge {
                 crit: fx.crit,
                 socket_world_transform,
                 dir,
+                rotate_by_dir: fx.rotate_by_dir,
                 render_below_entity,
             });
         }

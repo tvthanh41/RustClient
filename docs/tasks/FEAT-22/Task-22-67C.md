@@ -1,6 +1,6 @@
 # TASK-22-67C: Fix `.3e` Type-6 Z-scale, negative scale, `dir` heading yaw, Track 5 pivot, color bias, `tex_fps == 0`, and one-shot duration cap
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3.5h — stop and re-plan before exceeding 5h
@@ -49,10 +49,12 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-render/src/mesh.rs` or `crates/jx2-render/src/entity_pipeline.rs` (owned by `TASK-22-68A`).
 
 ## Done when
-- [ ] Type-6 uses `[sx, sy, sx]`, negative scales render, `dir` yaw matches legacy, Track 5 / `+0x01` / `flags & 0xff == 3` / `tex_fps <= 0` / `180`-tick cap are wired.
-- [ ] Real-PAK GPU test renders orange pixels for `306_c(六合拳法).3e` and non-stretched Z for `302_b(霸王拳).3e` (production caller: `WorldGpuRenderer::render_world -> compose_scene_queue -> evaluate_3e_emitter_quads`).
-- [ ] Scoped tests pass: `cargo test -p jx2-render --test fx_tests`, `cargo test -p jx2-world --test missile_presentation_tests --test persist_sfx_tests`, and `cargo test -p jx2-screens --test skill_vfx_parity_tests --test skill_vfx_socket_tests --test skill_vfx_3d_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-render --test fx_tests -p jx2-screens --test skill_vfx_parity_tests --test skill_vfx_socket_tests --test skill_vfx_3d_tests -- -D warnings` and `cargo fmt -p jx2-render -p jx2-world -p jx2-screens -- --check`
-- [ ] No field/state is written but never read.
+- [x] Type-6 uses `[sx, sy, sx]`, negative scales render, `dir` yaw matches legacy, Track 5 / `+0x01` / `flags & 0xff == 3` / `tex_fps <= 0` / `180`-tick cap are wired.
+- [x] Real-PAK GPU test renders orange pixels for `306_c(六合拳法).3e` and non-stretched Z for `302_b(霸王拳).3e` (production caller: `WorldGpuRenderer::render_world -> compose_scene_queue -> evaluate_3e_emitter_quads`).
+- [x] Scoped tests pass: `cargo test -p jx2-render --test fx_tests`, `cargo test -p jx2-world --test missile_presentation_tests --test persist_sfx_tests`, and `cargo test -p jx2-screens --test skill_vfx_parity_tests --test skill_vfx_socket_tests --test skill_vfx_3d_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-render --test fx_tests -p jx2-screens --test skill_vfx_parity_tests --test skill_vfx_socket_tests --test skill_vfx_3d_tests -- -D warnings` and `cargo fmt -p jx2-render -p jx2-world -p jx2-screens -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-11: 4 Neon — aligned .3e Type-6 [sx, sy, sx], negative Track-3 scales, dir yaw & MoveKind==0 non-rotation, Track 5 pivot, +0x01 color_bias, flags&0xff==3 bright additive, tex_fps<=0, and 180-tick one-shot cap; tests 33 passed; clippy/fmt clean
+- 2026-12-11: 4 Neon — fix iteration 1: set emit0 tex_fps in skill_vfx_gpu_tests.rs, moved zero-scale guards per emitter type, preserved emitter.blend_mode() on flags&0xff==3 MODULATE2X; tests 187 passed; clippy/fmt clean

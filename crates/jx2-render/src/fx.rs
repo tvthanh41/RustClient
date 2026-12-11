@@ -60,6 +60,8 @@ pub struct EffectKeyTracks {
 pub struct EffectEmitterDef {
     /// Emitter type (`1..=5` = primitive/billboard emitters; `6` = 3D mesh/sprite emitter).
     pub emitter_type: u8,
+    /// Signed color bias at `+0x01` (`color_bias as f32 / 256.0` added to RGB channels; `represent3.dll 0x1001271e`).
+    pub color_bias: i8,
     /// Emitter name decoded from GBK string at `+0x04`.
     pub name: String,
     /// Base position offset `[x, y, z]` at `+0x24`.
@@ -105,6 +107,13 @@ impl EffectEmitterDef {
     #[must_use]
     pub const fn depth_test_enabled(&self) -> bool {
         ((self.flags >> 16) & 0xff) != 1
+    }
+
+    /// Bright additive TSS mode (`D3DTOP_MODULATE2X`) decoded from `+0x84` (`represent3.dll 0x100202b2..0x10020395`).
+    #[inline]
+    #[must_use]
+    pub const fn is_bright_additive(&self) -> bool {
+        (self.flags & 0xff) == 3
     }
 }
 
@@ -195,6 +204,7 @@ impl Effect3eFile {
             let read_u32 =
                 |rel: usize| -> u32 { u32::from_le_bytes(def[rel..rel + 4].try_into().unwrap()) };
 
+            let color_bias = def[0x01] as i8;
             let name = read_nul_gbk_string(&def[0x04..0x24]).unwrap_or_default();
             let base_offset = [read_f32(0x24), read_f32(0x28), read_f32(0x2c)];
             let base_size = [read_f32(0x30), read_f32(0x34)];
@@ -217,6 +227,7 @@ impl Effect3eFile {
 
             emitter_headers.push((
                 emitter_type,
+                color_bias,
                 name,
                 base_offset,
                 base_size,
@@ -239,6 +250,7 @@ impl Effect3eFile {
             i,
             (
                 emitter_type,
+                color_bias,
                 name,
                 base_offset,
                 base_size,
@@ -452,6 +464,7 @@ impl Effect3eFile {
 
             emitters.push(EffectEmitterDef {
                 emitter_type,
+                color_bias,
                 name,
                 base_offset,
                 base_size,

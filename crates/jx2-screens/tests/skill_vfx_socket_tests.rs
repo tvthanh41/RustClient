@@ -325,6 +325,7 @@ fn thong_ty_quyen_sfxpos6_dual_descriptors_emit_two_distinct_hand_draws() {
             crit: false,
             socket_world_transform: Some(socket),
             dir: 0,
+            rotate_by_dir: false,
             render_below_entity: false,
         });
     }
@@ -456,6 +457,7 @@ fn track3_sz_non_uniform_scaling_preserved_and_zero_sz_culled_for_type3_and_type
             crit: false,
             socket_world_transform: None,
             dir: 0,
+            rotate_by_dir: false,
             render_below_entity: false,
         });
         let inputs = WorldRenderInputs {
@@ -479,26 +481,46 @@ fn track3_sz_non_uniform_scaling_preserved_and_zero_sz_culled_for_type3_and_type
             .collect()
     };
 
-    for (label, path) in [
-        ("type=3", b"t3_nonuniform.3e".as_slice()),
-        ("type=6", b"t6_nonuniform.3e".as_slice()),
-    ] {
-        let mats = run_one(&mut renderer, path);
-        assert_eq!(mats.len(), 1, "{label} should emit 1 mesh");
-        let m = mats[0];
-        let sx_out = vec3_len([m[0][0], m[0][1], m[0][2]]);
-        let sz_out = vec3_len([m[2][0], m[2][1], m[2][2]]);
-        assert_approx(sx_out, 1.5, 1e-4, &format!("{label} sx"));
-        assert_approx(sz_out, 3.5, 1e-4, &format!("{label} sz (not sx)"));
-    }
+    let mats_t3 = run_one(&mut renderer, b"t3_nonuniform.3e");
+    assert_eq!(mats_t3.len(), 1, "type=3 should emit 1 mesh");
+    assert_approx(
+        vec3_len([mats_t3[0][0][0], mats_t3[0][0][1], mats_t3[0][0][2]]),
+        1.5,
+        1e-4,
+        "type=3 sx",
+    );
+    assert_approx(
+        vec3_len([mats_t3[0][2][0], mats_t3[0][2][1], mats_t3[0][2][2]]),
+        3.5,
+        1e-4,
+        "type=3 sz (not sx)",
+    );
+
+    // See docs/evidence/skill-animation-and-3e-sfx-rendering.md (Addendum 2026-12-11, `0x10036724`):
+    // type=6 passes `[sx, sy, sx]` to D3DXMatrixScaling and never uses `sz`.
+    let mats_t6 = run_one(&mut renderer, b"t6_nonuniform.3e");
+    assert_eq!(mats_t6.len(), 1, "type=6 should emit 1 mesh");
+    assert_approx(
+        vec3_len([mats_t6[0][0][0], mats_t6[0][0][1], mats_t6[0][0][2]]),
+        1.5,
+        1e-4,
+        "type=6 sx",
+    );
+    assert_approx(
+        vec3_len([mats_t6[0][2][0], mats_t6[0][2][1], mats_t6[0][2][2]]),
+        1.5,
+        1e-4,
+        "type=6 z-scale uses sx",
+    );
 
     assert!(
         run_one(&mut renderer, b"t3_zero_sz.3e").is_empty(),
         "type=3 with sz <= 0 must be culled"
     );
-    assert!(
-        run_one(&mut renderer, b"t6_zero_sz.3e").is_empty(),
-        "type=6 with sz <= 0 must be culled"
+    assert_eq!(
+        run_one(&mut renderer, b"t6_zero_sz.3e").len(),
+        1,
+        "type=6 with sz == 0 must render using [sx, sy, sx]"
     );
 }
 
@@ -614,6 +636,7 @@ fn heading_dir_rotates_directional_missiles_and_skill_effects() {
             crit: false,
             socket_world_transform: None,
             dir,
+            rotate_by_dir: true,
             render_below_entity: false,
         });
         let inputs = WorldRenderInputs {
@@ -730,6 +753,7 @@ fn render_below_entity_emits_on_ground_layer_and_billboard5_uses_socket_origin()
         crit: false,
         socket_world_transform: None,
         dir: 0,
+        rotate_by_dir: false,
         render_below_entity: true,
     });
     // SFXPos == 1 body effect (render_below_entity = false).
@@ -742,6 +766,7 @@ fn render_below_entity_emits_on_ground_layer_and_billboard5_uses_socket_origin()
         crit: false,
         socket_world_transform: None,
         dir: 0,
+        rotate_by_dir: false,
         render_below_entity: false,
     });
 
@@ -784,6 +809,7 @@ fn render_below_entity_emits_on_ground_layer_and_billboard5_uses_socket_origin()
         crit: false,
         socket_world_transform: Some(sock),
         dir: 0,
+        rotate_by_dir: false,
         render_below_entity: false,
     });
     let bb_inputs = WorldRenderInputs {
@@ -1014,6 +1040,7 @@ fn gpu_render_world_occludes_depth_disabled_ground_emitter_below_opaque_entity()
                 crit: false,
                 socket_world_transform: None,
                 dir: 0,
+                rotate_by_dir: false,
                 render_below_entity,
             });
             let inputs = WorldRenderInputs {

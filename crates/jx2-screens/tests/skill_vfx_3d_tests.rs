@@ -202,6 +202,7 @@ fn render_single_sfx(
         crit: false,
         socket_world_transform: None,
         dir: 0,
+        rotate_by_dir: false,
         render_below_entity: false,
     });
     let inputs = WorldRenderInputs {
@@ -640,6 +641,7 @@ fn headless_blend_mode_depth_disable_and_tex_fps_loop_timing() {
             crit: false,
             socket_world_transform: None,
             dir: 0,
+            rotate_by_dir: false,
             render_below_entity: false,
         });
         frame
