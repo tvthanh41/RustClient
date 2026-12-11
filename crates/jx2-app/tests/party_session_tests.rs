@@ -697,14 +697,8 @@ fn bound_player_with_unavailable_roster_reports_unavailable_and_rejects_actions(
     let mut session = new_session();
     bind_local_player(&mut session, 1001, "Hero");
 
-    // Detach via SyncWorld, downgrade retained Owned roster via sub 0, then rebind same ID.
-    let sync_world = encode_s2c(&ServerPacket::SyncWorld(S2cSyncWorld {
-        subworld_id: 2,
-        region_id: RegionCoord::new(0, 0).region_id(),
-        weather: 0,
-        reserved: [0; 4],
-    }));
-    assert!(session.feed_network_frame(&sync_world));
+    // Detach local player counterpart, downgrade retained Owned roster via sub 0, then rebind same ID.
+    session.sim.world.unbind_local_player_counterpart(false);
     feed_team_sync(
         &mut session,
         0,

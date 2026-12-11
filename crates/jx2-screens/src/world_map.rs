@@ -244,6 +244,7 @@ impl WorldMapOverlay {
             .world
             .local_player
             .and_then(|key| session.sim.world.get(key))
+            .filter(|entity| entity.region_slot.is_some())
             .and_then(|entity| session.visual_entity_mps(entity.dw_id))
         {
             if let Some(point) = proj.mps_to_screen((lx, ly)) {

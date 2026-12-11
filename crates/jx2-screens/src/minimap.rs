@@ -464,6 +464,7 @@ pub(crate) fn minimap_player_position(session: &GameSession) -> Option<(EntityKe
     let world = &session.sim.world;
     let key = world.local_player?;
     let player = world.get(key)?;
+    player.region_slot?;
     Some((key, session.visual_entity_mps(player.dw_id)?))
 }
 

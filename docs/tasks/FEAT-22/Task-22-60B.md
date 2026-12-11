@@ -1,6 +1,6 @@
 # TASK-22-60B: Preserve GameSession/F3 state across map changes, move trade clear into SyncWorld, and gate detached local MPS in ScreenHost
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, map-change session preservation & F3 / 3D paperdoll integration seam)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2.5h — stop and re-plan before exceeding 4h
@@ -39,12 +39,12 @@ Expect: all tests pass, 0 failed.
 - `sync_reconciler_events` `ClearAll` quickbar reset (`combat_quickbar_tests.rs:256` relies on it).
 
 ## Done when
-- [ ] `GameSession` retains F3 attack/combat stats and `quest`/`chat`/`party`/`guild` across `S2C 0x22 -> 0x23`, clears trade on `0x22`, and `ScreenHost` ignores detached old-map `mps` before `0x23`/`0x25`.
-- [ ] `map_change_f3_and_visual_tests` passes (production caller: `GameSession::feed_tcp_frame -> apply_decoded_server_packet(SyncWorld) -> ScreenHost::tick`).
-- [ ] Scoped tests pass: `cargo test -p jx2-app --lib --test party_session_tests --test trade_session_tests --test combat_quickbar_tests --test combat_session_tests` and `cargo test -p jx2-screens --lib --test map_change_f3_and_visual_tests --test f3_character_sheet_tests --test world_tick_and_map_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-app -p jx2-screens --lib --test party_session_tests --test map_change_f3_and_visual_tests -- -D warnings` and `cargo fmt -p jx2-app -p jx2-screens -- --check`.
-- [ ] Sweep: `trade.reset()` is called directly in `ServerPacket::SyncWorld` (`crates/jx2-app/src/game_session.rs`).
-- [ ] No field/state is written but never read.
+- [x] `GameSession` retains F3 attack/combat stats and `quest`/`chat`/`party`/`guild` across `S2C 0x22 -> 0x23`, clears trade on `0x22`, and `ScreenHost` ignores detached old-map `mps` before `0x23`/`0x25`.
+- [x] `map_change_f3_and_visual_tests` passes (production caller: `GameSession::feed_tcp_frame -> apply_decoded_server_packet(SyncWorld) -> ScreenHost::tick`).
+- [x] Scoped tests pass: `cargo test -p jx2-app --lib --test party_session_tests --test trade_session_tests --test combat_quickbar_tests --test combat_session_tests` and `cargo test -p jx2-screens --lib --test map_change_f3_and_visual_tests --test f3_character_sheet_tests --test world_tick_and_map_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-app -p jx2-screens --lib --test party_session_tests --test map_change_f3_and_visual_tests -- -D warnings` and `cargo fmt -p jx2-app -p jx2-screens -- --check`.
+- [x] Sweep: `trade.reset()` is called directly in `ServerPacket::SyncWorld` (`crates/jx2-app/src/game_session.rs`).
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-11: Completed and reviewed (2 fix iterations, escalated to Hydrogen - High; gated `sync_world_camera_to_local_player`, `draw_world_overhead_overlays`, `minimap_player_position`, and `WorldMapOverlay::draw_markers` on `region_slot`); scoped tests, clippy, and fmt passed.

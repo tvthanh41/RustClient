@@ -12346,12 +12346,14 @@ fn submit_get_string_input(shell: &mut DawnUiShell, world: &mut WorldItems) -> b
 fn local_player_mps(session: &GameSession) -> Option<WorldMpsCoord> {
     let key = session.sim.world.local_player?;
     let entity = session.sim.world.get(key)?;
+    entity.region_slot?;
     Some(entity.mps_pos())
 }
 
 fn local_player_visual_mps(session: &GameSession) -> Option<(f32, f32)> {
     let key = session.sim.world.local_player?;
     let entity = session.sim.world.get(key)?;
+    entity.region_slot?;
     session.visual_entity_mps(entity.dw_id).or_else(|| {
         let pos = entity.mps_pos();
         Some((pos.x as f32, pos.y as f32))
@@ -12359,41 +12361,36 @@ fn local_player_visual_mps(session: &GameSession) -> Option<(f32, f32)> {
 }
 
 fn sync_world_camera_to_local_player(world: &mut WorldItems) {
-    let Some(local_key) = world.session.sim.world.local_player else {
-        let fallback = world.map_runtime.region_grid().map(|grid| {
-            if let Some(r) = world.session.sim.world.subworld.center_region {
-                ((r.rx * 512 + 256) as f32, (r.ry * 1024 + 512) as f32)
-            } else {
-                let wor = grid.wor();
-                (
-                    (((wor.rect_left + wor.rect_right) / 2) * 512 + 256) as f32,
-                    (((wor.rect_top + wor.rect_bottom) / 2) * 1024 + 512) as f32,
-                )
-            }
-        });
-        if let Some(fallback) = fallback {
-            world
-                .map_runtime
-                .sync_camera(&mut world.camera, fallback, 0);
+    if let Some(visual_mps) = local_player_visual_mps(&world.session) {
+        let local_z = world
+            .session
+            .sim
+            .world
+            .local_player
+            .and_then(|key| world.session.sim.world.get(key))
+            .map_or(0, |local| local.map_z);
+        world
+            .map_runtime
+            .sync_camera(&mut world.camera, visual_mps, local_z);
+        return;
+    }
+
+    let fallback = world.map_runtime.region_grid().map(|grid| {
+        if let Some(r) = world.session.sim.world.subworld.center_region {
+            ((r.rx * 512 + 256) as f32, (r.ry * 1024 + 512) as f32)
+        } else {
+            let wor = grid.wor();
+            (
+                (((wor.rect_left + wor.rect_right) / 2) * 512 + 256) as f32,
+                (((wor.rect_top + wor.rect_bottom) / 2) * 1024 + 512) as f32,
+            )
         }
-        return;
-    };
-    let Some((dw_id, pos, local_z)) = world
-        .session
-        .sim
-        .world
-        .get(local_key)
-        .map(|local| (local.dw_id, local.mps_pos(), local.map_z))
-    else {
-        return;
-    };
-    let visual_mps = world
-        .session
-        .visual_entity_mps(dw_id)
-        .unwrap_or((pos.x as f32, pos.y as f32));
-    world
-        .map_runtime
-        .sync_camera(&mut world.camera, visual_mps, local_z);
+    });
+    if let Some(fallback) = fallback {
+        world
+            .map_runtime
+            .sync_camera(&mut world.camera, fallback, 0);
+    }
 }
 
 fn rebuild_world_overlays(
@@ -12433,12 +12430,16 @@ fn draw_world_overhead_overlays(list: &mut DrawList, world: &WorldItems, viewpor
     }
 
     let mut camera = world.camera.clone();
-    if let Some(local_key) = world.session.sim.world.local_player {
-        if let Some(local) = world.session.sim.world.get(local_key) {
-            let pos = local.mps_pos();
-            camera.look_at(pos.x, pos.y, None);
-            camera.focus_z = local.map_z;
-        }
+    if let Some(pos) = local_player_mps(&world.session) {
+        let local_z = world
+            .session
+            .sim
+            .world
+            .local_player
+            .and_then(|key| world.session.sim.world.get(key))
+            .map_or(0, |local| local.map_z);
+        camera.look_at(pos.x, pos.y, None);
+        camera.focus_z = local_z;
     }
     world_overlays::emit_world_overhead_overlays(
         list,

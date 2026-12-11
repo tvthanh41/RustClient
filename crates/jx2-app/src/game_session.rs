@@ -4338,6 +4338,10 @@ impl GameSession {
                 self.clear_stall_packets();
                 self.clear_storage_packets();
                 self.clear_shop_packets();
+                self.trade.reset();
+                self.clear_trade_rooms();
+                self.outbound_packets
+                    .retain(|pkt| !matches!(pkt, ClientPacket::Trade(_)));
                 let ok = self.sim.apply_decoded_server_packet(&packet);
                 match new_map_id.and_then(|id| self.auto_move.advance_cross_map_on_map_change(id)) {
                     Some(CrossMapAdvance::NextHop) => {
