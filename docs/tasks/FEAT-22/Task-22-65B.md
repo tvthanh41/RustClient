@@ -1,6 +1,6 @@
 # TASK-22-65B: Emit spatial missile, skill (Burst/Target/Persist), and character/monster/NPC action audio events into `RenderFrame`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2.5h — stop and re-plan before exceeding 4h
@@ -45,11 +45,13 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-screens/src/audio_director.rs` & `host.rs` (owned by `TASK-22-65C`).
 
 ## Done when
-- [ ] `MissileAudioEvent` carries `world_mps`, and `RenderFrame` exposes `skill_audio_events` and `npc_action_audio_events` (`crates/jx2-world/src/render_bridge.rs`).
-- [ ] `WorldState` schedules burst/target/persist skill audio and `WorldRenderBridge` emits player/monster/NPC action audio transitions (`world.rs`, `render_bridge.rs`).
-- [ ] `world_audio_events_tests` passes (production caller: `ScreenHost::tick -> GameSession::step_and_render -> WorldRenderBridge::collect_scene`).
-- [ ] Scoped tests pass: `cargo test -p jx2-world --lib --test world_audio_events_tests --test missile_presentation_tests --test render_bridge_tests --test persist_sfx_tests` and `cargo check -p jx2-screens`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test world_audio_events_tests --test missile_presentation_tests --test render_bridge_tests --test persist_sfx_tests -- -D warnings` and `cargo fmt -p jx2-world -- --check`
-- [ ] No field/state is written but never read.
+- [x] `MissileAudioEvent` carries `world_mps`, and `RenderFrame` exposes `skill_audio_events` and `npc_action_audio_events` (`crates/jx2-world/src/render_bridge.rs`).
+- [x] `WorldState` schedules burst/target/persist skill audio and `WorldRenderBridge` emits player/monster/NPC action audio transitions (`world.rs`, `render_bridge.rs`).
+- [x] `world_audio_events_tests` passes (production caller: `ScreenHost::tick -> GameSession::step_and_render -> WorldRenderBridge::collect_scene`).
+- [x] Scoped tests pass: `cargo test -p jx2-world --lib --test world_audio_events_tests --test missile_presentation_tests --test render_bridge_tests --test persist_sfx_tests` and `cargo check -p jx2-screens`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test world_audio_events_tests --test missile_presentation_tests --test render_bridge_tests --test persist_sfx_tests -- -D warnings` and `cargo fmt -p jx2-world -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-11: 4 Neon — Added `normal_npc_row` on `NpcResRegistry`, `world_mps` on `MissileAudioEvent`, pending skill/missile audio scheduling on `WorldState`, `SkillAudioEvent`/`NpcActionAudioEvent` on `RenderFrame`, §2 evidence addendum, and `world_audio_events_tests`; tests 133 passed; clippy/fmt clean
+- 2026-12-11: 4 Neon — fix iteration 1: clear stale audio queues & stop remote persists in `sync_world`, emit local footstep `stop_loop` on detach/remove, suppress duplicate `Attack -> Cast` release audio, fix `WildWolf` comment; tests 136 passed

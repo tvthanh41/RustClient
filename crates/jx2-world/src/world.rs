@@ -63,6 +63,40 @@ pub struct CastReleaseEvent {
 
 /// Default bounded lifetime in 18 TPS ticks (3.0 s) for one-shot skill `.3e` effects.
 pub const DEFAULT_ONE_SHOT_SKILL_EFFECT_LIFETIME_TICKS: u64 = 54;
+/// Maximum unconsumed age in ticks for ready audio buffers on headless `WorldState` stepping.
+const MAX_UNCONSUMED_AUDIO_AGE_TICKS: u64 = 36;
+
+/// Scheduled skill audio command queued on [`WorldState`] and projected into [`crate::RenderFrame`].
+/// See `docs/evidence/combat-skill-and-npc-action-sfx.md` (§2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkillAudioCommand {
+    Start {
+        owner_dw_id: u32,
+        skill_id: u16,
+        raw_cell: Vec<u8>,
+        world_mps: (i32, i32),
+        wait_ticks: u16,
+        looping: bool,
+        crit: bool,
+        seed: usize,
+    },
+    StopPersist {
+        owner_dw_id: u32,
+        skill_id: u16,
+    },
+}
+
+/// Matches legacy `KSkillRes::PlaySound` (`0x004670a6`) + `KNpc+0xa9` (`0x004aed20`):
+/// female players select token 1 (`crit = true`), male players and non-players select token 0.
+#[inline]
+fn skill_sound_female_token(entity: &WorldEntity) -> bool {
+    entity.kind == NpcKind::Player
+        && match entity.sex {
+            2 => true,
+            1 => false,
+            _ => crate::player_visual::sex_for_figure(entity.figure) == 2,
+        }
+}
 
 /// Active skill `.3e`/`.spr` effect spawned from `skill_res.txt` slots
 /// (`LauncherBurstSFX_1/2`, `LauncherEndSFX`, `TargetSFX`, `PersistSFX_1/2`).
@@ -216,6 +250,12 @@ pub struct WorldState {
     cast_release_events: Vec<CastReleaseEvent>,
     pending_missile_spawns: Vec<CastReleaseEvent>,
     skill_effects: Vec<ActiveSkillEffect>,
+    pending_skill_audio: Vec<SkillAudioCommand>,
+    ready_skill_audio: Vec<(u64, u64, SkillAudioCommand)>,
+    pending_missile_audio: Vec<(u64, u64, crate::render_bridge::MissileAudioEvent)>,
+    active_persist_audio: HashSet<(u32, u16)>,
+    next_audio_seq: u64,
+    audio_seed_counter: usize,
     presented_burst_casts: HashMap<EntityKey, (u16, u32)>,
     spawned_burst_missiles: HashMap<EntityKey, (u16, u32)>,
     pub combat_formula: crate::attr_tables::GlobalCombatFormulaConfig,
@@ -256,6 +296,12 @@ impl WorldState {
             cast_release_events: Vec::new(),
             pending_missile_spawns: Vec::new(),
             skill_effects: Vec::new(),
+            pending_skill_audio: Vec::new(),
+            ready_skill_audio: Vec::new(),
+            pending_missile_audio: Vec::new(),
+            active_persist_audio: HashSet::new(),
+            next_audio_seq: 0,
+            audio_seed_counter: 0,
             presented_burst_casts: HashMap::new(),
             spawned_burst_missiles: HashMap::new(),
             combat_formula: Default::default(),
@@ -277,7 +323,132 @@ impl WorldState {
         &self.skill_effects
     }
 
-    /// Spawns `LauncherBurstSFX_1` and `LauncherBurstSFX_2` once per `(key, skill_id, cast_seq)`.
+    #[inline]
+    fn next_audio_seed(&mut self) -> usize {
+        let seed = self.audio_seed_counter;
+        self.audio_seed_counter = self.audio_seed_counter.wrapping_add(1);
+        seed
+    }
+
+    #[inline]
+    fn alloc_audio_seq(&mut self) -> u64 {
+        self.next_audio_seq = self.next_audio_seq.saturating_add(1);
+        self.next_audio_seq
+    }
+
+    fn queue_skill_audio(&mut self, cmd: SkillAudioCommand) {
+        if matches!(cmd, SkillAudioCommand::Start { wait_ticks, .. } if wait_ticks > 0) {
+            self.pending_skill_audio.push(cmd);
+        } else {
+            let seq = self.alloc_audio_seq();
+            self.ready_skill_audio.push((seq, self.current_tick, cmd));
+        }
+    }
+
+    fn push_pending_missile_audio(&mut self, ev: crate::render_bridge::MissileAudioEvent) {
+        let seq = self.alloc_audio_seq();
+        self.pending_missile_audio
+            .push((seq, self.current_tick, ev));
+    }
+
+    fn tick_pending_skill_audio(&mut self) {
+        let pending = std::mem::take(&mut self.pending_skill_audio);
+        let mut remaining = Vec::with_capacity(pending.len());
+        let mut ready = Vec::new();
+        for cmd in pending {
+            match cmd {
+                SkillAudioCommand::Start {
+                    owner_dw_id,
+                    skill_id,
+                    raw_cell,
+                    world_mps,
+                    wait_ticks,
+                    looping,
+                    crit,
+                    seed,
+                } => {
+                    let next_wait = wait_ticks.saturating_sub(1);
+                    if next_wait == 0 {
+                        let live_mps = self
+                            .by_dw_id
+                            .get(&owner_dw_id)
+                            .copied()
+                            .and_then(|k| self.entities.get(k))
+                            .map(WorldEntity::mps_pos)
+                            .map_or(world_mps, |m| (m.x, m.y));
+                        ready.push(SkillAudioCommand::Start {
+                            owner_dw_id,
+                            skill_id,
+                            raw_cell,
+                            world_mps: live_mps,
+                            wait_ticks: 0,
+                            looping,
+                            crit,
+                            seed,
+                        });
+                    } else {
+                        remaining.push(SkillAudioCommand::Start {
+                            owner_dw_id,
+                            skill_id,
+                            raw_cell,
+                            world_mps,
+                            wait_ticks: next_wait,
+                            looping,
+                            crit,
+                            seed,
+                        });
+                    }
+                }
+                other => ready.push(other),
+            }
+        }
+        self.pending_skill_audio = remaining;
+        for cmd in ready {
+            let seq = self.alloc_audio_seq();
+            self.ready_skill_audio.push((seq, self.current_tick, cmd));
+        }
+        let current_tick = self.current_tick;
+        self.ready_skill_audio.retain(|(_, emitted_tick, _)| {
+            current_tick.saturating_sub(*emitted_tick) <= MAX_UNCONSUMED_AUDIO_AGE_TICKS
+        });
+        self.pending_missile_audio.retain(|(_, emitted_tick, _)| {
+            current_tick.saturating_sub(*emitted_tick) <= MAX_UNCONSUMED_AUDIO_AGE_TICKS
+        });
+    }
+
+    pub(crate) fn ready_skill_audio_since(&self, after_seq: u64) -> (u64, Vec<SkillAudioCommand>) {
+        let mut max_seq = after_seq;
+        let mut out = Vec::new();
+        for (seq, _, cmd) in &self.ready_skill_audio {
+            if *seq > after_seq {
+                max_seq = max_seq.max(*seq);
+                out.push(cmd.clone());
+            }
+        }
+        (max_seq, out)
+    }
+
+    pub(crate) fn pending_missile_audio_since(
+        &self,
+        after_seq: u64,
+    ) -> (u64, Vec<crate::render_bridge::MissileAudioEvent>) {
+        let mut max_seq = after_seq;
+        let mut out = Vec::new();
+        for (seq, _, ev) in &self.pending_missile_audio {
+            if *seq > after_seq {
+                max_seq = max_seq.max(*seq);
+                out.push(ev.clone());
+            }
+        }
+        (max_seq, out)
+    }
+
+    pub(crate) fn clear_ready_audio_events(&mut self) {
+        self.ready_skill_audio.clear();
+        self.pending_missile_audio.clear();
+    }
+
+    /// Spawns `LauncherBurstSFX_1/2` and schedules `LauncherBurstSound_1/2` once per `(key, skill_id, cast_seq)`.
     pub(crate) fn spawn_cast_burst_effects(
         &mut self,
         key: EntityKey,
@@ -292,25 +463,52 @@ impl WorldState {
         };
         let dw_id = entity.dw_id;
         let mps = entity.mps_pos();
+        let crit = skill_sound_female_token(entity);
         self.presented_burst_casts.insert(key, (skill_id, cast_seq));
-        let Some(entry) = self.skills.resource_entry(skill_id) else {
-            return;
-        };
-        for slot in &entry.launcher_burst_sfx {
-            if has_non_empty_sfx_path(&slot.raw_path) {
-                self.skill_effects.push(ActiveSkillEffect {
-                    raw_sfx_path: slot.raw_path.clone(),
-                    anchor_dw_id: Some(dw_id),
-                    fallback_mps: (mps.x, mps.y),
-                    pos_slot: slot.pos,
-                    height_override: None,
-                    start_tick: self.current_tick,
-                    wait_ticks: slot.waittime_ticks,
-                    looping: false,
-                    crit: false,
-                    persist_owner: None,
-                });
+        let burst_sounds = {
+            let Some(entry) = self.skills.resource_entry(skill_id) else {
+                return;
+            };
+            for slot in &entry.launcher_burst_sfx {
+                if has_non_empty_sfx_path(&slot.raw_path) {
+                    self.skill_effects.push(ActiveSkillEffect {
+                        raw_sfx_path: slot.raw_path.clone(),
+                        anchor_dw_id: Some(dw_id),
+                        fallback_mps: (mps.x, mps.y),
+                        pos_slot: slot.pos,
+                        height_override: None,
+                        start_tick: self.current_tick,
+                        wait_ticks: slot.waittime_ticks,
+                        looping: false,
+                        crit: false,
+                        persist_owner: None,
+                    });
+                }
             }
+            entry
+                .launcher_burst_sound
+                .iter()
+                .filter(|slot| has_non_empty_sfx_path(&slot.raw_path))
+                .map(|slot| {
+                    (
+                        slot.raw_path.clone(),
+                        u16::try_from(slot.waittime_ticks).unwrap_or(0),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        for (raw_cell, wait_ticks) in burst_sounds {
+            let seed = self.next_audio_seed();
+            self.queue_skill_audio(SkillAudioCommand::Start {
+                owner_dw_id: dw_id,
+                skill_id,
+                raw_cell,
+                world_mps: (mps.x, mps.y),
+                wait_ticks,
+                looping: false,
+                crit,
+                seed,
+            });
         }
     }
 
@@ -335,55 +533,92 @@ impl WorldState {
         }
     }
 
-    /// Spawns looping `PersistSFX_1/2` descriptors for `(dw_id, skill_id)` if not already active (`0x004aa8e0` stage=2).
+    /// Spawns looping `PersistSFX_1/2` descriptors and persist audio for `(dw_id, skill_id)` (`0x004aa8e0` stage=2).
     pub fn add_persist_skill_effect(&mut self, dw_id: u32, skill_id: u16) {
-        if self
-            .skill_effects
-            .iter()
-            .any(|fx| fx.persist_owner == Some((dw_id, skill_id)))
-        {
-            return;
-        }
-        let Some(mps) = self
+        let Some(entity) = self
             .by_dw_id
             .get(&dw_id)
             .copied()
             .and_then(|key| self.entities.get(key))
-            .map(WorldEntity::mps_pos)
         else {
             return;
         };
-        let Some(entry) = self.skills.resource_entry(skill_id) else {
-            return;
-        };
-        for slot in &entry.persist_sfx {
-            if has_non_empty_sfx_path(&slot.raw_path) {
-                self.skill_effects.push(ActiveSkillEffect {
-                    raw_sfx_path: slot.raw_path.clone(),
-                    anchor_dw_id: Some(dw_id),
-                    fallback_mps: (mps.x, mps.y),
-                    pos_slot: slot.pos,
-                    height_override: None,
-                    start_tick: self.current_tick,
-                    wait_ticks: 0,
-                    looping: true,
-                    crit: false,
-                    persist_owner: Some((dw_id, skill_id)),
-                });
+        let mps = entity.mps_pos();
+        let crit = skill_sound_female_token(entity);
+        let persist_sound_raw = {
+            let Some(entry) = self.skills.resource_entry(skill_id) else {
+                return;
+            };
+            if !self
+                .skill_effects
+                .iter()
+                .any(|fx| fx.persist_owner == Some((dw_id, skill_id)))
+            {
+                for slot in &entry.persist_sfx {
+                    if has_non_empty_sfx_path(&slot.raw_path) {
+                        self.skill_effects.push(ActiveSkillEffect {
+                            raw_sfx_path: slot.raw_path.clone(),
+                            anchor_dw_id: Some(dw_id),
+                            fallback_mps: (mps.x, mps.y),
+                            pos_slot: slot.pos,
+                            height_override: None,
+                            start_tick: self.current_tick,
+                            wait_ticks: 0,
+                            looping: true,
+                            crit: false,
+                            persist_owner: Some((dw_id, skill_id)),
+                        });
+                    }
+                }
             }
+            entry.persist_sound.raw_path.clone()
+        };
+        if has_non_empty_sfx_path(&persist_sound_raw)
+            && self.active_persist_audio.insert((dw_id, skill_id))
+        {
+            let seed = self.next_audio_seed();
+            self.queue_skill_audio(SkillAudioCommand::Start {
+                owner_dw_id: dw_id,
+                skill_id,
+                raw_cell: persist_sound_raw,
+                world_mps: (mps.x, mps.y),
+                wait_ticks: 0,
+                looping: true,
+                crit,
+                seed,
+            });
         }
     }
 
-    /// Removes looping `PersistSFX_1/2` descriptors for `(dw_id, skill_id)` (`0x004aadb0`).
+    /// Removes looping `PersistSFX_1/2` descriptors and stops persist audio for `(dw_id, skill_id)` (`0x004aadb0`).
     pub fn remove_persist_skill_effect(&mut self, dw_id: u32, skill_id: u16) {
         self.skill_effects
             .retain(|fx| fx.persist_owner != Some((dw_id, skill_id)));
+        if self.active_persist_audio.remove(&(dw_id, skill_id)) {
+            self.queue_skill_audio(SkillAudioCommand::StopPersist {
+                owner_dw_id: dw_id,
+                skill_id,
+            });
+        }
     }
 
-    /// Removes all looping `PersistSFX_1/2` descriptors owned by `dw_id`.
+    /// Removes all looping `PersistSFX_1/2` descriptors and stops persist audio owned by `dw_id`.
     pub fn clear_entity_persist_effects(&mut self, dw_id: u32) {
         self.skill_effects
             .retain(|fx| !matches!(fx.persist_owner, Some((owner_id, _)) if owner_id == dw_id));
+        let mut stopped_skills: Vec<u16> = self
+            .active_persist_audio
+            .iter()
+            .filter_map(|&(owner_id, skill_id)| (owner_id == dw_id).then_some(skill_id))
+            .collect();
+        stopped_skills.sort_unstable();
+        for skill_id in stopped_skills {
+            self.active_persist_audio.remove(&(dw_id, skill_id));
+            self.queue_skill_audio(SkillAudioCommand::StopPersist {
+                owner_dw_id: dw_id,
+                skill_id,
+            });
+        }
     }
 
     pub(crate) fn spawn_target_sfx(
@@ -393,22 +628,42 @@ impl WorldState {
         fallback_mps: (i32, i32),
         start_tick: u64,
     ) {
-        let Some(entry) = self.skills.resource_entry(skill_id) else {
-            return;
+        let target_sound = {
+            let Some(entry) = self.skills.resource_entry(skill_id) else {
+                return;
+            };
+            let slot = &entry.target_sfx;
+            if has_non_empty_sfx_path(&slot.raw_path) {
+                self.skill_effects.push(ActiveSkillEffect {
+                    raw_sfx_path: slot.raw_path.clone(),
+                    anchor_dw_id,
+                    fallback_mps,
+                    pos_slot: slot.pos,
+                    height_override: None,
+                    start_tick,
+                    wait_ticks: slot.waittime_ticks,
+                    looping: false,
+                    crit: false,
+                    persist_owner: None,
+                });
+            }
+            entry.target_sound.clone()
         };
-        let slot = &entry.target_sfx;
-        if has_non_empty_sfx_path(&slot.raw_path) {
-            self.skill_effects.push(ActiveSkillEffect {
-                raw_sfx_path: slot.raw_path.clone(),
-                anchor_dw_id,
-                fallback_mps,
-                pos_slot: slot.pos,
-                height_override: None,
-                start_tick,
-                wait_ticks: slot.waittime_ticks,
+        if has_non_empty_sfx_path(&target_sound.raw_path) {
+            let crit = anchor_dw_id
+                .and_then(|id| self.by_dw_id.get(&id).copied())
+                .and_then(|key| self.entities.get(key))
+                .is_some_and(skill_sound_female_token);
+            let seed = self.next_audio_seed();
+            self.queue_skill_audio(SkillAudioCommand::Start {
+                owner_dw_id: anchor_dw_id.unwrap_or(0),
+                skill_id,
+                raw_cell: target_sound.raw_path,
+                world_mps: fallback_mps,
+                wait_ticks: u16::try_from(target_sound.waittime_ticks).unwrap_or(0),
                 looping: false,
-                crit: false,
-                persist_owner: None,
+                crit,
+                seed,
             });
         }
     }
@@ -447,17 +702,27 @@ impl WorldState {
     pub(crate) fn consume_missile_phase_sfx_events(&mut self, tick: u64) {
         let events = self.missiles.drain_phase_sfx_events();
         for ev in events {
-            let Some(res) = self.missile_table.get_res(ev.def_id) else {
-                continue;
+            let (raw_path, sound_index, sound_raw) = {
+                let Some(res) = self.missile_table.get_res(ev.def_id) else {
+                    continue;
+                };
+                match ev.phase {
+                    jx2_combat::MissilePhase::Collision => (
+                        res.collision_sfx_raw.clone(),
+                        1u8,
+                        res.collision_sound_raw.clone(),
+                    ),
+                    jx2_combat::MissilePhase::Vanish => (
+                        res.vanish_sfx_raw.clone(),
+                        2u8,
+                        res.vanish_sound_raw.clone(),
+                    ),
+                    jx2_combat::MissilePhase::Wait | jx2_combat::MissilePhase::Fly => continue,
+                }
             };
-            let raw_path = match ev.phase {
-                jx2_combat::MissilePhase::Collision => &res.collision_sfx_raw,
-                jx2_combat::MissilePhase::Vanish => &res.vanish_sfx_raw,
-                jx2_combat::MissilePhase::Wait | jx2_combat::MissilePhase::Fly => continue,
-            };
-            if has_non_empty_sfx_path(raw_path) {
+            if has_non_empty_sfx_path(&raw_path) {
                 self.skill_effects.push(ActiveSkillEffect {
-                    raw_sfx_path: raw_path.clone(),
+                    raw_sfx_path: raw_path,
                     anchor_dw_id: None,
                     fallback_mps: ev.world_mps,
                     pos_slot: 0,
@@ -467,6 +732,15 @@ impl WorldState {
                     looping: false,
                     crit: ev.crit,
                     persist_owner: None,
+                });
+            }
+            if has_non_empty_sfx_path(&sound_raw) {
+                self.push_pending_missile_audio(crate::render_bridge::MissileAudioEvent {
+                    def_id: ev.def_id,
+                    phase: ev.phase,
+                    sound_index,
+                    sound_raw,
+                    world_mps: ev.world_mps,
                 });
             }
         }
@@ -907,6 +1181,23 @@ impl WorldState {
             local_dw_id
                 .is_some_and(|id| matches!(fx.persist_owner, Some((owner_id, _)) if owner_id == id))
         });
+        self.pending_skill_audio.clear();
+        self.ready_skill_audio.clear();
+        self.pending_missile_audio.clear();
+        let mut stopped_remote_persists: Vec<(u32, u16)> = self
+            .active_persist_audio
+            .iter()
+            .copied()
+            .filter(|&(owner_id, _)| Some(owner_id) != local_dw_id)
+            .collect();
+        stopped_remote_persists.sort_unstable();
+        for (owner_dw_id, skill_id) in stopped_remote_persists {
+            self.active_persist_audio.remove(&(owner_dw_id, skill_id));
+            self.queue_skill_audio(SkillAudioCommand::StopPersist {
+                owner_dw_id,
+                skill_id,
+            });
+        }
         self.presented_burst_casts.clear();
         self.spawned_burst_missiles.clear();
         self.missiles.clear();
@@ -2339,6 +2630,7 @@ impl WorldState {
     /// - Public library API consumed by `WorldSimulation::step_ticks` (`TASK-11-07-02`).
     pub fn step_single_tick(&mut self, loop_rate: u64) {
         self.current_tick = loop_rate;
+        self.tick_pending_skill_audio();
         if let Some(local_key) = self.local_player {
             let local_active = self.entities.get(local_key).is_some_and(|e| {
                 e.region_slot.is_some() && self.subworld.is_region_active(e.spatial.region)

@@ -98,9 +98,9 @@ pub use relation::{
 };
 pub use render_bridge::{
     CombatFeedbackDescriptor, EntityVisualInstance, EntityVisualModel, FailedVisualEntry,
-    LocalStatusDescriptor, MissileAudioEvent, MissileRenderDescriptor, RenderFrame,
-    SkillEffectRenderDescriptor, VisualRequestKey, WorldRenderBridge, DEFAULT_NPC_SCALE_PCT,
-    DEFAULT_PLAYER_SCALE_PCT, MAX_VISUAL_LOAD_ATTEMPTS,
+    LocalStatusDescriptor, MissileAudioEvent, MissileRenderDescriptor, NpcActionAudioEvent,
+    RenderFrame, SkillAudioEvent, SkillEffectRenderDescriptor, VisualRequestKey, WorldRenderBridge,
+    DEFAULT_NPC_SCALE_PCT, DEFAULT_PLAYER_SCALE_PCT, MAX_VISUAL_LOAD_ATTEMPTS,
 };
 pub use skill::{
     SkillCombatRow, SkillDef, SkillTable, COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
@@ -142,5 +142,6 @@ pub use visual_transform::{
 };
 pub use world::{
     ActiveSkillEffect, CastReleaseEvent, LocalCombatAttributes, LocalEquipContext,
-    LocalStatAllocationState, WorldState, DEFAULT_ONE_SHOT_SKILL_EFFECT_LIFETIME_TICKS,
+    LocalStatAllocationState, SkillAudioCommand, WorldState,
+    DEFAULT_ONE_SHOT_SKILL_EFFECT_LIFETIME_TICKS,
 };

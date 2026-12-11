@@ -1307,3 +1307,21 @@ fn real_clip_override_resolves_skill_ani_and_falls_back_when_missing() {
         .expect("missing skill clip falls back cleanly");
     assert_eq!(fallback.body_ani_path, default_atk.body_ani_path);
 }
+
+#[test]
+fn normal_npc_row_tracks_zero_based_first_row_wins() {
+    let tsv = concat!(
+        "Npc显示类型\t模型\t贴图\t动画\t插槽1\t武器名称1\t插槽2\t武器名称2\t坐骑\n",
+        "木人桩\t001.mesh\t001.mtl\t001.ani\t\t\t\t\t\n",
+        "\t\t\t\t\t\t\t\t\n",
+        "野狼\t002.mesh\t002.mtl\t002.ani\t\t\t\t\t\n",
+        "木人桩\tdup.mesh\tdup.mtl\tdup.ani\t\t\t\t\t\n",
+    );
+    let tab = jx2_data::TabDocument::parse(tsv).expect("parse normal npcs tab");
+    let mut registry = NpcResRegistry::new_empty();
+    registry.parse_normal_npcs(&tab);
+
+    assert_eq!(registry.normal_npc_row("木人桩"), Some(0));
+    assert_eq!(registry.normal_npc_row("野狼"), Some(2));
+    assert_eq!(registry.normal_npc_row("不存在的NPC"), None);
+}

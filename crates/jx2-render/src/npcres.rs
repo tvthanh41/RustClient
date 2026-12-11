@@ -358,6 +358,8 @@ pub struct NpcResRegistry {
     pub character_types: HashMap<String, CharacterTypeEntry>,
     /// `普通npc资源.txt`: key = `Npc显示类型`.
     pub normal_npcs: HashMap<String, NormalNpcEntry>,
+    /// `普通npc资源.txt`: key = `Npc显示类型`, value = 0-based data row index (first-row-wins).
+    normal_npc_rows: HashMap<String, usize>,
     /// `普通npc资源信息.txt`: key = `(Npc显示类型, action_name)`.
     pub normal_npc_speeds: HashMap<(String, String), u32>,
     /// `基本动作表.txt`: key = `基础动作` (or legacy `Doing`), value = `马下动作名` (or legacy `动画名`).
@@ -400,6 +402,13 @@ impl NpcResRegistry {
     /// Creates an empty registry.
     pub fn new_empty() -> Self {
         Self::default()
+    }
+
+    /// Returns the 0-based `普通npc资源.txt` data row index for `display_type` (first-row-wins).
+    /// See `docs/evidence/combat-skill-and-npc-action-sfx.md` (§3).
+    #[must_use]
+    pub fn normal_npc_row(&self, display_type: &str) -> Option<usize> {
+        self.normal_npc_rows.get(display_type).copied()
     }
 
     /// Loads and parses all required NPC resource tables from VFS.
@@ -1396,6 +1405,7 @@ impl NpcResRegistry {
                 .filter(|s| !s.is_empty())
                 .map(str::to_string);
 
+            self.normal_npc_rows.insert(display_type.clone(), row);
             self.normal_npcs.insert(
                 display_type.clone(),
                 NormalNpcEntry {

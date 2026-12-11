@@ -350,12 +350,14 @@ mod tests {
                 phase: MissilePhase::Fly,
                 sound_index: 0,
                 sound_raw: Vec::new(),
+                world_mps: (0, 0),
             },
             MissileAudioEvent {
                 def_id: 2,
                 phase: MissilePhase::Fly,
                 sound_index: 0,
                 sound_raw: b"\\Sound\\missile_fly.wav".to_vec(),
+                world_mps: (0, 0),
             },
         ]);
         assert!(audio

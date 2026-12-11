@@ -266,8 +266,14 @@ impl WorldSimulation {
     /// Does not step simulation or increment `loop_rate`.
     pub fn render_snapshot(&mut self, camera: &IsometricCamera, frame_dt_ms: f32) -> RenderFrame {
         self.render_bridge.advance_visuals(&self.world, frame_dt_ms);
-        self.render_bridge
-            .collect_scene(&self.world, camera, &self.palette, &self.overhead_options)
+        let frame = self.render_bridge.collect_scene(
+            &self.world,
+            camera,
+            &self.palette,
+            &self.overhead_options,
+        );
+        self.world.clear_ready_audio_events();
+        frame
     }
 
     /// Advances visual playback once by `frame_dt_ms`, then collects a non-advancing `RenderFrame`
@@ -279,12 +285,14 @@ impl WorldSimulation {
         reconciler: &VisualPositionReconciler,
     ) -> RenderFrame {
         self.render_bridge.advance_visuals(&self.world, frame_dt_ms);
-        self.render_bridge.collect_scene_with_offsets(
+        let frame = self.render_bridge.collect_scene_with_offsets(
             &self.world,
             camera,
             &self.palette,
             &self.overhead_options,
             reconciler,
-        )
+        );
+        self.world.clear_ready_audio_events();
+        frame
     }
 }

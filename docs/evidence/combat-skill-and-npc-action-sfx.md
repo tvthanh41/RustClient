@@ -35,6 +35,9 @@
   3. Trailing `'-'` (`0x2d`, `0x00467163..0x004671ee`): reads count `N` from `[len - 6]` (`atoi`), replaces trailing 6 bytes with `sprintf("%d.wav", rand() % N)` (`0x00865250`).
   4. Prepends **`\sound\技能音效\`** (`VA 0x00865258`) and plays via `g_pSound` (with `play == 0` stopping active looping sound at `0x00467239..0x00467250`).
 
+### Addendum (2026-12-11)
+- At `0x004670a6` (`KSkillRes::PlaySound`), `[ebp+0x10]` selects comma-split token 0 when `!= 0` and token 1 when `== 0`. Its caller at `0x004aed20` passes the caster's `KNpc+0xa9` (`sex`) polarity so male players/non-players select token 0 and female players select token 1. Rust retains the `crit: bool` field name on `SkillAudioEvent`/`SkillAudioCommand::Start` and populates it as `true` for female players (`sex == 2`, or `sex_for_figure(figure) == 2` when `sex` is unset) so token selection matches legacy behavior.
+
 ---
 
 ## 3. Character, Monster & NPC Action Sounds (`0x0047d1a0..0x0047d2e2`, `0x005b5980..0x005b5c7d`)
