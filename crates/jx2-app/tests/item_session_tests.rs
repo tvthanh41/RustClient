@@ -955,13 +955,21 @@ fn item_session_preserves_world_dispatch_accounting_and_resets() {
     assert!(session.inventory().unwrap().item(401).is_some());
     assert!(session.quickbar.get(0, 0).is_some());
 
-    // Same-role map change (S2C 0x22 SyncWorld -> S2C 0x23 PlayerNormalSync) preserves items.
+    // Same-role map change (S2C 0x22 SyncWorld -> S2C 0x23 PlayerNormalSync) preserves items and QuickBar.
     feed_s2c(
         &mut session,
         &sync_world_packet(101, RegionCoord::new(3, 3)),
     );
     feed_s2c(&mut session, &local_player_sync_packet(0x1001));
     assert!(session.inventory().unwrap().item(401).is_some());
+    assert_eq!(
+        session.quickbar.get(0, 0),
+        Some(QuickBarSlotEntry {
+            entry_type: 5,
+            sub_param: 0,
+            entry_id: 401,
+        })
+    );
 
     // Different-role PlayerNormalSync resets both item session and combat state.
     feed_s2c(&mut session, &local_player_sync_packet(0x2002));

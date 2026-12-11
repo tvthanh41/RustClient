@@ -3740,7 +3740,7 @@ impl GameSession {
         self.reconciler.clear_all();
     }
 
-    /// Resets session-level combat UI/QuickBar state on world or local-player reset.
+    /// Resets session-level combat UI/QuickBar state on local-player switch/teardown.
     pub fn reset_session_combat_state(&mut self) {
         self.quickbar.clear_all();
         self.skill_shortcuts.clear_all();
@@ -4318,6 +4318,7 @@ impl GameSession {
             ServerPacket::SyncWorld(p) => {
                 let new_map_id = u16::try_from(p.subworld_id).ok();
                 self.mount_channel = None;
+                self.sit_requested = false;
                 self.pending_talk_npc_id = None;
                 self.pending_pickup_obj_id = None;
                 self.pending_chase_attack = None;
@@ -5914,11 +5915,11 @@ impl GameSession {
             .map_or_else(|| format!("#{dw_id}"), str::to_owned)
     }
 
-    /// Drains queued `ReconcileEvent`s from `WorldSyncHandler` into `self.reconciler`
-    /// and resets session combat state on `ReconcileKind::ClearAll` (`S2C 0x22`).
+    /// Drains queued `ReconcileEvent`s from `WorldSyncHandler` into `self.reconciler`.
+    /// QuickBar and active skills survive `S2C 0x22` (`0x004e2830`); see
+    /// `docs/evidence/map-transition-local-player-lifecycle.md` Addendum (2026-12-11).
     pub fn sync_reconciler_events(&mut self) {
         let events = self.sim.sync.take_reconcile_events();
-        let has_clear_all = events.iter().any(|e| e.kind == ReconcileKind::ClearAll);
         let local_dw_id = self.local_player_dw_id();
         for e in events.iter().filter(|e| e.kind == ReconcileKind::HardSnap) {
             if Some(e.dw_id) == local_dw_id {
@@ -5928,9 +5929,6 @@ impl GameSession {
             }
         }
         self.reconciler.apply_events(events);
-        if has_clear_all {
-            self.reset_session_combat_state();
-        }
     }
 
     /// Returns the entity's visually smoothed `(x, y)` MPS coordinates without mutating

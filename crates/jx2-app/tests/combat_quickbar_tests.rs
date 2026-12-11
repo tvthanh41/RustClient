@@ -225,7 +225,7 @@ fn quickbar_assignment_and_clear_emit_existing_layout() {
 }
 
 #[test]
-fn quickbar_resets_on_sync_world_and_player_switch_but_preserves_same_owner_resync() {
+fn quickbar_preserves_on_sync_world_and_same_owner_resync_but_resets_on_player_switch() {
     let sim = WorldSimulation::new(real_vfs()).expect("WorldSimulation::new must succeed");
     let mut session = GameSession::new(sim);
     let center = RegionCoord::new(3, 3);
@@ -233,9 +233,12 @@ fn quickbar_resets_on_sync_world_and_player_switch_but_preserves_same_owner_resy
     assert!(session.feed_network_frame(&encode_s2c_frame(&sync_world_packet(100, center))));
     assert!(session.feed_network_frame(&encode_s2c_frame(&player_sync_packet(0x1001, "HeroA"))));
     assert!(session.assign_quickbar(0, 1, 4, 0, 26).is_some());
+    assert!(session.skill_shortcuts.bind_direct(1, 26));
+    session.left_skill = Some((1, 1));
+    session.right_skill = Some((26, 3));
     assert!(session.quickbar.get(0, 1).is_some());
 
-    // Same-dw_id 0x23 re-sync preserves QuickBar slots.
+    // Same-dw_id 0x23 re-sync preserves QuickBar, skill shortcuts, and active skills.
     assert!(session.feed_network_frame(&encode_s2c_frame(&player_sync_packet(0x1001, "HeroA"))));
     assert_eq!(
         session.quickbar.get(0, 1),
@@ -245,16 +248,97 @@ fn quickbar_resets_on_sync_world_and_player_switch_but_preserves_same_owner_resy
             entry_id: 26,
         })
     );
+    assert_eq!(session.skill_shortcuts.get(1), Some(26));
+    assert_eq!(session.left_skill, Some((1, 1)));
+    assert_eq!(session.right_skill, Some((26, 3)));
 
-    // Different-dw_id 0x23 replacement clears QuickBar slots.
+    // Same-character map transition (S2C 0x22 -> S2C 0x23) preserves all four.
+    assert!(session.feed_network_frame(&encode_s2c_frame(&sync_world_packet(101, center))));
+    assert_eq!(
+        session.quickbar.get(0, 1),
+        Some(QuickBarSlotEntry {
+            entry_type: 4,
+            sub_param: 0,
+            entry_id: 26,
+        })
+    );
+    assert_eq!(session.skill_shortcuts.get(1), Some(26));
+    assert_eq!(session.left_skill, Some((1, 1)));
+    assert_eq!(session.right_skill, Some((26, 3)));
+
+    assert!(session.feed_network_frame(&encode_s2c_frame(&player_sync_packet(0x1001, "HeroA"))));
+    assert_eq!(
+        session.quickbar.get(0, 1),
+        Some(QuickBarSlotEntry {
+            entry_type: 4,
+            sub_param: 0,
+            entry_id: 26,
+        })
+    );
+    assert_eq!(session.skill_shortcuts.get(1), Some(26));
+    assert_eq!(session.left_skill, Some((1, 1)));
+    assert_eq!(session.right_skill, Some((26, 3)));
+
+    // Different-dw_id 0x23 replacement clears all four.
     assert!(session.feed_network_frame(&encode_s2c_frame(&player_sync_packet(0x2002, "HeroB"))));
     assert_eq!(session.quickbar.get(0, 1), None);
+    assert_eq!(session.skill_shortcuts.get(1), None);
+    assert_eq!(session.left_skill, None);
+    assert_eq!(session.right_skill, None);
+}
 
-    // Re-assign and verify S2C 0x22 (SyncWorld -> ReconcileKind::ClearAll) clears QuickBar slots.
-    assert!(session.assign_quickbar(2, 3, 4, 0, 42).is_some());
-    assert!(session.quickbar.get(2, 3).is_some());
+#[test]
+fn duplicate_sync_world_preserves_quickbar_and_active_skills_while_clearing_sit() {
+    let sim = WorldSimulation::new(real_vfs()).expect("WorldSimulation::new must succeed");
+    let mut session = GameSession::new(sim);
+    let center = RegionCoord::new(3, 3);
+
+    assert!(session.feed_network_frame(&encode_s2c_frame(&sync_world_packet(100, center))));
+    assert!(session.feed_network_frame(&encode_s2c_frame(&player_sync_packet(0x1001, "HeroA"))));
+    assert!(session.assign_quickbar(0, 0, 5, 0, 401).is_some());
+    assert!(session.assign_quickbar(0, 1, 4, 2, 26).is_some());
+    assert!(session.skill_shortcuts.bind_direct(2, 26));
+    session.left_skill = Some((1, 1));
+    session.right_skill = Some((26, 2));
+
+    assert!(session.toggle_sit());
+    let _ = session.drain_outbound_packets();
+
+    // Duplicate S2C 0x22 -> S2C 0x23 (same dw_id) preserves item/skill QuickBar and active skills.
     assert!(session.feed_network_frame(&encode_s2c_frame(&sync_world_packet(101, center))));
-    assert_eq!(session.quickbar.get(2, 3), None);
+    assert!(session.feed_network_frame(&encode_s2c_frame(&sync_world_packet(101, center))));
+    assert!(session.feed_network_frame(&encode_s2c_frame(&player_sync_packet(0x1001, "HeroA"))));
+
+    assert_eq!(
+        session.quickbar.get(0, 0),
+        Some(QuickBarSlotEntry {
+            entry_type: 5,
+            sub_param: 0,
+            entry_id: 401,
+        })
+    );
+    assert_eq!(
+        session.quickbar.get(0, 1),
+        Some(QuickBarSlotEntry {
+            entry_type: 4,
+            sub_param: 2,
+            entry_id: 26,
+        })
+    );
+    assert_eq!(session.skill_shortcuts.get(2), Some(26));
+    assert_eq!(session.left_skill, Some((1, 1)));
+    assert_eq!(session.right_skill, Some((26, 2)));
+
+    // Transient sit_requested was cleared on SyncWorld, so toggling sit re-enters sit (cmd_kind 2).
+    assert!(session.toggle_sit());
+    let outbound = session.drain_outbound_packets();
+    assert!(outbound.iter().any(|pkt| {
+        matches!(
+            pkt,
+            ClientPacket::NpcImmedCommandSync(C2sNpcImmedCommandSync { cmd_kind, .. })
+                if *cmd_kind == NpcCommandKind::from(2)
+        )
+    }));
 }
 
 fn quickbar_item_vfs() -> Arc<VirtualFileSystem> {
@@ -523,7 +607,7 @@ fn sit_clears_on_move_and_reset_and_ignores_pre_spawn() {
         })]
     );
 
-    // Local-player switch and SyncWorld ClearAll reset sit_requested so the next toggle_sit() emits Sit (2).
+    // Local-player switch and SyncWorld reset sit_requested so the next toggle_sit() emits Sit (2).
     assert!(session.feed_network_frame(&encode_s2c_frame(&player_sync_packet(0x2002, "HeroB"))));
     let _ = session.drain_outbound_packets();
     assert!(session.toggle_sit());
