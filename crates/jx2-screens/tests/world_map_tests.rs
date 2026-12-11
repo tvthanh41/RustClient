@@ -4,17 +4,20 @@ use std::sync::Arc;
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
-use jx2_nav::{AutoMoveState, MapRegionRect, ObstacleGrid, WorldPathGraph};
+use jx2_nav::{AutoMoveState, BarrierResult, MapRegionRect, ObstacleGrid, WorldPathGraph};
 use jx2_protocol::npc::{C2sNpcCommandSync, S2cSyncWorld};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, ServerPacket};
+use jx2_render::map_data::ObstacleKind;
 use jx2_screens::host::{world_item_layouts, ScreenHost, LEGACY_WORLD_MAP_HASH};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, LayoutLoader, PointI, RectI,
     ShellResult, SpriteKey, UiQuad, UiTextCmd, WidgetId,
 };
-use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+use jx2_vfs::{
+    hash_bytes, FindFileMode, PakArchive, VirtualFileSystem, MAGIC_PACK, PAK_HEADER_SIZE,
+};
 use jx2_world::{RegionCoord, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceId, ElementState, MouseButton as WinitMouseButton, WindowEvent};
@@ -671,4 +674,295 @@ fn legacy_world_map_click_starts_cross_map_plan_cancels_drag_and_esc_cancels() {
             .all(|p| !matches!(p, ClientPacket::NpcCommandSync(_))),
         "LEGACY_WORLD_MAP_HASH map-only arrival must not emit a bogus walk to (0, 0)"
     );
+}
+
+fn build_synthetic_pak(entries: &[(&[u8], Vec<u8>)]) -> PakArchive {
+    let mut records: Vec<(u32, Vec<u8>)> = entries
+        .iter()
+        .map(|(path, data)| (hash_bytes(path), data.clone()))
+        .collect();
+    records.sort_by_key(|(hash, _)| *hash);
+
+    let data_offset = PAK_HEADER_SIZE as u32;
+    let mut blob = vec![0u8; PAK_HEADER_SIZE];
+    let mut index_entries: Vec<(u32, u32, u32)> = Vec::with_capacity(records.len());
+
+    for (hash, data) in &records {
+        let offset = blob.len() as u32;
+        blob.extend_from_slice(data);
+        index_entries.push((*hash, offset, data.len() as u32));
+    }
+
+    let index_offset = blob.len() as u32;
+    for (hash, offset, size) in &index_entries {
+        blob.extend_from_slice(&hash.to_le_bytes());
+        blob.extend_from_slice(&offset.to_le_bytes());
+        blob.extend_from_slice(&size.to_le_bytes());
+        blob.extend_from_slice(&size.to_le_bytes());
+    }
+
+    blob[0..4].copy_from_slice(&MAGIC_PACK.to_le_bytes());
+    blob[4..8].copy_from_slice(&(records.len() as u32).to_le_bytes());
+    blob[8..12].copy_from_slice(&index_offset.to_le_bytes());
+    blob[12..16].copy_from_slice(&data_offset.to_le_bytes());
+
+    PakArchive::from_bytes(blob).expect("valid synthetic PAK")
+}
+
+fn build_region_c_bytes(blocked_cells: &[(usize, usize, i32)]) -> Vec<u8> {
+    let mut section0 = vec![0u8; 16 * 32 * 4];
+    for &(cx, cy, raw) in blocked_cells {
+        let idx = (cx * 32 + cy) * 4;
+        section0[idx..idx + 4].copy_from_slice(&raw.to_le_bytes());
+    }
+
+    let mut out = Vec::with_capacity(4 + 8 + section0.len());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&(section0.len() as u32).to_le_bytes());
+    out.extend_from_slice(&section0);
+    out
+}
+
+fn build_open_extracted_map_bytes(bounds: MapRegionRect) -> Vec<u8> {
+    let (width, height) = bounds.grid_dimensions().expect("valid bounds");
+    let total_cells = (width as usize) * (height as usize);
+    let mut out = Vec::with_capacity(20 + total_cells * 2);
+    out.extend_from_slice(&0i32.to_le_bytes());
+    out.extend_from_slice(&bounds.left.to_le_bytes());
+    out.extend_from_slice(&bounds.top.to_le_bytes());
+    out.extend_from_slice(&bounds.right.to_le_bytes());
+    out.extend_from_slice(&bounds.bottom.to_le_bytes());
+    for _ in 0..total_cells {
+        out.extend_from_slice(&0i16.to_le_bytes());
+    }
+    out
+}
+
+fn synthetic_10x10_extracted_map_vfs(extracted_bounds: MapRegionRect) -> Arc<VirtualFileSystem> {
+    let pak = build_synthetic_pak(&[
+        (
+            br"\maps\map_list.ini",
+            b"[List]\r\n555=test_fullmap\r\n555_name=FullMap\r\n".to_vec(),
+        ),
+        (
+            br"\maps\test_fullmap.wor",
+            b"[MAIN]\r\nrect=0,0,9,9\r\nIsInDoor=0\r\n".to_vec(),
+        ),
+        (
+            br"\maps\extracted_maps\Extracted_Map_555.map",
+            build_open_extracted_map_bytes(extracted_bounds),
+        ),
+        (
+            br"\maps\test_fullmap\v_000\000_Region_C.dat",
+            build_region_c_bytes(&[(2, 3, 1)]),
+        ),
+        (
+            br"\maps\test_fullmap\v_009\009_Region_C.dat",
+            build_region_c_bytes(&[(4, 6, 3)]),
+        ),
+    ]);
+    let mut vfs = VirtualFileSystem::new(".", FindFileMode::PakFirst);
+    vfs.add_package(pak);
+    Arc::new(vfs)
+}
+
+#[test]
+fn extracted_map_loads_full_obstacle_grid_and_allows_automove_outside_active_window() {
+    let base_vfs = item_vfs();
+    let mut host = world_host(&base_vfs);
+    host.set_world_vfs(synthetic_10x10_extracted_map_vfs(MapRegionRect::new(
+        0, 0, 9, 9,
+    )));
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 555,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    player_normal(&mut host, 1001, 128, 128);
+    host.tick(100);
+
+    let region_grid = host
+        .world_map_runtime()
+        .expect("map runtime")
+        .region_grid()
+        .expect("region grid loaded");
+    assert_eq!(region_grid.streaming_radius(), 3);
+    assert!(
+        !region_grid
+            .active_coords()
+            .contains(&RegionCoord::new(9, 9)),
+        "region (9, 9) must be outside the initial 7x7 active window"
+    );
+
+    {
+        let grid = host
+            .world_session()
+            .expect("session")
+            .sim
+            .world
+            .obstacle_grid
+            .as_ref()
+            .expect("full-map obstacle grid populated");
+        assert!(grid.has_region(RegionCoord::new(9, 9)));
+        assert_eq!(
+            grid.get_cell_barrier(RegionCoord::new(9, 9), 4, 4),
+            BarrierResult::Clear
+        );
+        // Active Region_C.dat overlay must take precedence over coarse Extracted_Map bits.
+        assert_eq!(
+            grid.get_cell_barrier(RegionCoord::new(0, 0), 2, 3),
+            BarrierResult::Blocked(ObstacleKind::Normal)
+        );
+    }
+
+    let dest_in_region_9_9 = (9 * 512 + 256, 9 * 1024 + 512);
+    let session = host.world_session_mut().expect("session");
+    assert_eq!(session.request_automove(dest_in_region_9_9), Ok(true));
+    assert_eq!(session.auto_move.state(), AutoMoveState::Moving);
+    assert!(session
+        .drain_outbound_packets()
+        .iter()
+        .any(|p| matches!(p, ClientPacket::NpcCommandSync(_))));
+}
+
+#[test]
+fn update_focus_regions_preserves_full_map_walkability_and_overlays_new_active_regions() {
+    let base_vfs = item_vfs();
+    let mut host = world_host(&base_vfs);
+    host.set_world_vfs(synthetic_10x10_extracted_map_vfs(MapRegionRect::new(
+        0, 0, 9, 9,
+    )));
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 555,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    player_normal(&mut host, 1001, 128, 128);
+    host.tick(100);
+
+    // Before streaming region (9, 9), cell (4, 6) has only coarse Extracted_Map walkability.
+    assert_eq!(
+        host.world_session()
+            .expect("session")
+            .sim
+            .world
+            .obstacle_grid
+            .as_ref()
+            .expect("obstacle grid")
+            .get_cell_barrier(RegionCoord::new(9, 9), 4, 6),
+        BarrierResult::Clear
+    );
+
+    // Move player into region (9, 9) so update_focus_regions shifts the 7x7 window away from (0, 0).
+    player_normal(&mut host, 1001, 9 * 512 + 64, 9 * 1024 + 64);
+    host.tick(156);
+
+    let region_grid = host
+        .world_map_runtime()
+        .expect("map runtime")
+        .region_grid()
+        .expect("region grid loaded");
+    assert!(region_grid
+        .active_coords()
+        .contains(&RegionCoord::new(9, 9)));
+    assert!(
+        !region_grid
+            .active_coords()
+            .contains(&RegionCoord::new(0, 0)),
+        "region (0, 0) must exit the new 7x7 active window"
+    );
+
+    {
+        let grid = host
+            .world_session()
+            .expect("session")
+            .sim
+            .world
+            .obstacle_grid
+            .as_ref()
+            .expect("obstacle grid preserved");
+        assert!(grid.has_region(RegionCoord::new(0, 0)));
+        assert_eq!(
+            grid.get_cell_barrier(RegionCoord::new(0, 0), 4, 5),
+            BarrierResult::Clear
+        );
+        // Newly active Region_C.dat details for (9, 9) must be overlaid onto the grid.
+        assert_eq!(
+            grid.get_cell_barrier(RegionCoord::new(9, 9), 4, 6),
+            BarrierResult::Blocked(ObstacleKind::Jump)
+        );
+    }
+
+    let session = host.world_session_mut().expect("session");
+    assert_eq!(session.request_automove((128, 128)), Ok(true));
+    assert_eq!(session.auto_move.state(), AutoMoveState::Moving);
+}
+
+#[test]
+fn extracted_map_bounds_mismatch_falls_back_to_active_region_grid() {
+    let base_vfs = item_vfs();
+    let mut host = world_host(&base_vfs);
+    // Mismatched Extracted_Map bounds (0..=4) vs .wor rect (0..=9).
+    host.set_world_vfs(synthetic_10x10_extracted_map_vfs(MapRegionRect::new(
+        0, 0, 4, 4,
+    )));
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 555,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    player_normal(&mut host, 1001, 128, 128);
+    host.tick(100);
+
+    {
+        let grid = host
+            .world_session()
+            .expect("session")
+            .sim
+            .world
+            .obstacle_grid
+            .as_ref()
+            .expect("fallback obstacle grid populated");
+        assert_eq!(
+            grid.bounds(),
+            Some(MapRegionRect::new(0, 0, 9, 9)),
+            "fallback grid must retain .wor bounds rather than mismatched Extracted_Map bounds"
+        );
+        assert_eq!(
+            grid.get_cell_barrier(RegionCoord::new(0, 0), 2, 3),
+            BarrierResult::Blocked(ObstacleKind::Normal)
+        );
+        assert!(
+            !grid.has_region(RegionCoord::new(4, 4)),
+            "region (4, 4) inside mismatched Extracted_Map must not be loaded when falling back to active 7x7 regions"
+        );
+        assert!(
+            !grid.has_region(RegionCoord::new(9, 9)),
+            "mismatched Extracted_Map must fall back to active 7x7 regions only"
+        );
+    }
+
+    let session = host.world_session_mut().expect("session");
+    assert!(session
+        .request_automove((4 * 512 + 256, 4 * 1024 + 512))
+        .is_err());
+    assert!(session
+        .request_automove((9 * 512 + 256, 9 * 1024 + 512))
+        .is_err());
 }

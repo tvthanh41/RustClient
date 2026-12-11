@@ -3,7 +3,7 @@
 //! Keeps `wgpu` out of this module so headless simulation and seam tests run without a GPU device.
 //! See `docs/evidence/live-world-render-and-tick-seam.md` (§3.1, §3.2, Addendum 2026-12-06).
 
-use jx2_nav::ObstacleGrid;
+use jx2_nav::{ExtractedMap, MapRegionRect, ObstacleGrid};
 use jx2_render::camera_controller::CameraController;
 use jx2_render::coords::{mps_to_map, IsometricCamera, RegionCoord, WorldMpsCoord};
 use jx2_render::map_data::{MapList, MapListEntry, WorFile};
@@ -79,7 +79,7 @@ impl WorldMapRuntime {
                     return false;
                 }
 
-                let obstacle_grid = ObstacleGrid::from_active_region_grid(grid);
+                let obstacle_grid = build_map_obstacle_grid(vfs, map_id, grid);
                 world.set_obstacle_grid(Some(obstacle_grid));
                 self.last_region_coord = Some(mps_to_map(clamped).region);
                 self.failed_region_coord = None;
@@ -165,7 +165,7 @@ impl WorldMapRuntime {
             return false;
         }
 
-        let obstacle_grid = ObstacleGrid::from_active_region_grid(&grid);
+        let obstacle_grid = build_map_obstacle_grid(vfs, map_id, &grid);
         world.set_obstacle_grid(Some(obstacle_grid));
 
         self.active_map_id = Some(map_id);
@@ -201,8 +201,22 @@ impl WorldMapRuntime {
                 self.failed_region_coord = None;
                 let changed = !diff.entered.is_empty() || !diff.exited.is_empty();
                 if changed || world.obstacle_grid.is_none() {
-                    let obstacle_grid = ObstacleGrid::from_active_region_grid(grid);
-                    world.set_obstacle_grid(Some(obstacle_grid));
+                    let wor_bounds = MapRegionRect::from_wor(grid.wor());
+                    match world.obstacle_grid {
+                        Some(ref mut existing) if existing.bounds() == Some(wor_bounds) => {
+                            // Preserve full-map walkability outside the active 7x7 window while overlaying newly streamed regions.
+                            for region in grid.active_regions() {
+                                existing.overlay_region(region);
+                            }
+                        }
+                        _ => {
+                            let obstacle_grid = self
+                                .active_map_id
+                                .map(|map_id| build_map_obstacle_grid(vfs, map_id, grid))
+                                .unwrap_or_else(|| ObstacleGrid::from_active_region_grid(grid));
+                            world.set_obstacle_grid(Some(obstacle_grid));
+                        }
+                    }
                 }
                 if changed {
                     self.map_generation = self.map_generation.wrapping_add(1);
@@ -314,6 +328,46 @@ impl WorldMapRuntime {
             self.map_generation = self.map_generation.wrapping_add(1);
         }
     }
+}
+
+fn build_map_obstacle_grid(
+    vfs: &VirtualFileSystem,
+    map_id: u32,
+    grid: &ActiveRegionGrid,
+) -> ObstacleGrid {
+    let extracted_path = format!(r"\maps\extracted_maps\Extracted_Map_{map_id}.map");
+    if let Ok(bytes) = vfs.read_file(&extracted_path) {
+        match ExtractedMap::parse(&bytes) {
+            Ok(extracted) => {
+                let wor_bounds = MapRegionRect::from_wor(grid.wor());
+                if extracted.bounds == wor_bounds {
+                    // Overlay active Region_C.dat detail on top of full-map Extracted_Map walkability.
+                    // See docs/evidence/minimap-input-and-fullmap-automove.md
+                    let mut obstacle_grid = ObstacleGrid::from_extracted_map(&extracted);
+                    for region in grid.active_regions() {
+                        obstacle_grid.overlay_region(region);
+                    }
+                    return obstacle_grid;
+                }
+                tracing::warn!(
+                    map_id,
+                    path = %extracted_path,
+                    extracted_bounds = ?extracted.bounds,
+                    wor_bounds = ?wor_bounds,
+                    "WorldMapRuntime: Extracted_Map bounds differ from .wor rect; falling back to active regions"
+                );
+            }
+            Err(err) => {
+                tracing::warn!(
+                    map_id,
+                    path = %extracted_path,
+                    %err,
+                    "WorldMapRuntime: failed to parse Extracted_Map; falling back to active regions"
+                );
+            }
+        }
+    }
+    ObstacleGrid::from_active_region_grid(grid)
 }
 
 fn clamp_mps_to_wor(wor: &WorFile, mps: WorldMpsCoord) -> WorldMpsCoord {

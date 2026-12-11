@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 140 | 135 | 0 | 5 |
+| 140 | 136 | 0 | 4 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -143,7 +143,7 @@
 | [TASK-22-63A](Task-22-63A.md) | `CRITICAL` | Resolve `SFXPos 0..=6` bone sockets (`S_HL`/`S_HR`), dual-hand duplication, orbit, facing `dir`, and reconciler offset in `WorldRenderBridge` | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-62B](Task-22-62B.md) |
 | [TASK-22-63B](Task-22-63B.md) | `CRITICAL` | Render socket-bound `.3e` effects (`RotZ -π/2`), facing yaw, Track 3 `sz` scale, and under-entity ground pass in `WorldGpuRenderer` | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-63A](Task-22-63A.md) |
 | [TASK-22-64A](Task-22-64A.md) | `CRITICAL` | Parse full-map `Extracted_Map_%d.map` RLE walkability (`U-12-1`) and raise A* clamp/expansion budgets in `jx2-nav` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-60B](Task-22-60B.md) |
-| [TASK-22-64B](Task-22-64B.md) | `CRITICAL` | Load full-map `ObstacleGrid` in `WorldMapRuntime` (`Extracted_Map_%d.map` + `Region_C.dat` overlay) and preserve across region streaming | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-64A](Task-22-64A.md) |
+| [TASK-22-64B](Task-22-64B.md) | `CRITICAL` | Load full-map `ObstacleGrid` in `WorldMapRuntime` (`Extracted_Map_%d.map` + `Region_C.dat` overlay) and preserve across region streaming | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-64A](Task-22-64A.md) |
 | [TASK-22-64C](Task-22-64C.md) | `CRITICAL` | Unblock world movement outside non-modal minimap bounds and wire compact & regional minimap click-to-automove in `ScreenHost` | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-64B](Task-22-64B.md) |
 | [TASK-22-65A](Task-22-65A.md) | `HIGH` | Parse `skill_res.txt` audio columns, add `\sound\技能音效\` path/variant resolvers, load `人物动作声音表.txt`, and add looping spatial SFX in `jx2-audio` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-62A](Task-22-62A.md) |
 | [TASK-22-65B](Task-22-65B.md) | `HIGH` | Emit spatial missile, skill (Burst/Target/Persist), and character/monster/NPC action audio events into `RenderFrame` | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-63A](Task-22-63A.md), [TASK-22-65A](Task-22-65A.md) |

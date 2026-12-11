@@ -1,6 +1,6 @@
 # TASK-22-64B: Load full-map `ObstacleGrid` in `WorldMapRuntime` (`Extracted_Map_%d.map` + `Region_C.dat` overlay) and preserve across region streaming
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1.5h — stop and re-plan before exceeding 3h
@@ -39,11 +39,13 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-screens/src/host.rs` & `minimap.rs` (owned by `TASK-22-64C`).
 
 ## Done when
-- [ ] `WorldMapRuntime::load_map_if_changed` populates full-map `ObstacleGrid` from `Extracted_Map_{map_id}.map` + `Region_C.dat` overlay (`crates/jx2-screens/src/world_map_runtime.rs`).
-- [ ] `WorldMapRuntime::update_focus_regions` overlays active regions without discarding full-map walkability.
-- [ ] Tests in `world_map_tests` pass (production caller: `ScreenHost::tick -> WorldMapRuntime::{load_map_if_changed, update_focus_regions}`).
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib --test world_map_tests --test world_map_runtime_tests --test minimap_radar_tests --test world_tick_and_map_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test world_map_tests --test world_map_runtime_tests --test minimap_radar_tests --test world_tick_and_map_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
-- [ ] No field/state is written but never read.
+- [x] `WorldMapRuntime::load_map_if_changed` populates full-map `ObstacleGrid` from `Extracted_Map_{map_id}.map` + `Region_C.dat` overlay (`crates/jx2-screens/src/world_map_runtime.rs`).
+- [x] `WorldMapRuntime::update_focus_regions` overlays active regions without discarding full-map walkability.
+- [x] Tests in `world_map_tests` pass (production caller: `ScreenHost::tick -> WorldMapRuntime::{load_map_if_changed, update_focus_regions}`).
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib --test world_map_tests --test world_map_runtime_tests --test minimap_radar_tests --test world_tick_and_map_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test world_map_tests --test world_map_runtime_tests --test minimap_radar_tests --test world_tick_and_map_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-11: 4 Neon — Loaded full-map `Extracted_Map_{map_id}.map` + `Region_C.dat` overlay via `build_map_obstacle_grid` in `WorldMapRuntime::load_map_if_changed`, preserved full-map walkability across `update_focus_regions` streaming, and added 3 synthetic 10x10 tests in `world_map_tests.rs`; tests 76 passed; clippy/fmt clean.
+- 2026-12-11: 4 Neon — fix iteration 1: strengthened `extracted_map_bounds_mismatch_falls_back_to_active_region_grid` with fallback-specific `.wor` bounds, `(4, 4)` region absence, and `(4, 4)` automove assertions; tests 76 passed.
