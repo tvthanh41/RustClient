@@ -5,7 +5,7 @@
 - **Date:** 2026-12-09
 - **Confidence:** `observed` (`objdump -d -M intel` disassembly, PAK INI extraction, and `skill_res.txt` inspection); `derived` for Rust mapping
 - **Reproduce:** `objdump -d -M intel --start-address=0x00704a40 --stop-address=0x00705bda z_unpacked.exe`; `--start-address=0x006d3d00 --stop-address=0x006d47d0`; `--start-address=0x006d5ec0 --stop-address=0x006d72f0`; `--start-address=0x004e7ef1 --stop-address=0x004e7f15`; `--start-address=0x004f03e0 --stop-address=0x004f07c0`; `--start-address=0x004638d0 --stop-address=0x00464800`; `--start-address=0x00417e20 --stop-address=0x004180c0`; `--start-address=0x00679170 --stop-address=0x006794c8`
-- **Used by:** [TASK-22-46A](../tasks/FEAT-22/Task-22-46A.md), [TASK-22-46B](../tasks/FEAT-22/Task-22-46B.md), [TASK-22-46C](../tasks/FEAT-22/Task-22-46C.md), [TASK-22-47](../tasks/FEAT-22/Task-22-47.md), [TASK-22-48](../tasks/FEAT-22/Task-22-48.md)
+- **Used by:** [TASK-22-46A](../tasks/FEAT-22/Task-22-46A.md), [TASK-22-46B](../tasks/FEAT-22/Task-22-46B.md), [TASK-22-46C](../tasks/FEAT-22/Task-22-46C.md), [TASK-22-47](../tasks/FEAT-22/Task-22-47.md), [TASK-22-48](../tasks/FEAT-22/Task-22-48.md), [TASK-22-56A](../tasks/FEAT-22/Task-22-56A.md), [TASK-22-56B](../tasks/FEAT-22/Task-22-56B.md)
 
 ---
 
@@ -116,3 +116,52 @@ Frame `\ui\第三版\主界面-技能分页-公用底图.ini` (`0xc6f24499`, `up
 ### 3. `U-F5-3` Resolved — `KUiQuickBar` `SpecialNum_0..7` (`0x00679310..0x006793c2`)
 - `[SpecialNum_0]` in `0xf6ac8088` (`Left=55, Top=31` = `box.x + 5, box.y + 27`, `Width=13, Heigh=12`, `Color=130,202,156 (#82CA9C)`, `HAlign=2`).
 - `KUiQuickBar::UpdateData`: for `uGenre == 4` (skill), calls `SpecialNum[col].SetIntText(uSubParam, 0)` (chosen skill level `1..=20`); for `uGenre != 4` (items `5`, empty slots, or during drag-pick), clears `SpecialNum[col]` to `""` (items draw stack counts via `KWndObjectBox`).
+
+---
+
+## Addendum (2026-12-10) — Skill Tooltip `CalcMagicAttrib` Formulas, `SubSkillOwnerID` & Proc-Rate Display, and `KMouseOver` Wrapping
+
+- **Binary / Corpus:** `z_unpacked.exe` (`19,681,280` B, SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`), `D:\Games\Volam\Client-2021-Offline-Original\data\{shiina,settings,script,update_c,ui,font}.pak`, `D:\Games\Volam\Client-2021-Offline\settings\skill\{skill_res,skills}.txt`
+- **Confidence:** `observed` (`objdump -d -M intel` disassembly + full TSV/Lua corpus scan); `derived` for Rust failure mapping
+- **Reproduce:** `objdump -d -M intel --start-address=0x004638d0 --stop-address=0x004642e0 z_unpacked.exe`; `--start-address=0x004642f0 --stop-address=0x00466420`; `--start-address=0x004a0950 --stop-address=0x004a0df4`; `--start-address=0x004a9f10 --stop-address=0x004aa195`; `--start-address=0x004abf50 --stop-address=0x004ac02e`; `--start-address=0x00715800 --stop-address=0x00716500`
+- **Used by:** [TASK-22-56A](../tasks/FEAT-22/Task-22-56A.md), [TASK-22-56B](../tasks/FEAT-22/Task-22-56B.md)
+
+### 1. Live Case Study (`Thông Tý Quyền` ID `105` -> `Thông Tý Quyền Pháp` ID `334`)
+- **`skill_res.txt` (`shiina.pak`, matches screenshot):**
+  - `[1] Name`: `Thông Tý Quyền`, `[2] Type`: `<enter><enter><color=Red3>Hỗ trợ chủ động tấn công chính diện`, `[37] Desc`: `Quyền pháp sơ cấp, nâng lực đánh quyền pháp thông thường`, `[38] NameColor`: `Gold`.
+  - `[3] EffectDesc`: references `[=334=damage_0]` (`Lực tấn công cơ bản <color=Blue1>[=334=damage_0]`), `[=cost_mana_point]`, `[=skill_effect_persist_time]`, `[=skill_cast_interval/18]`.
+  - `[39] SubSkill1Name`: `Tí Tảo Tứ Hải`, `[40] SubSkill1Desc`: `<color=White>Lực tấn công tăng <color=Blue1>25%`, `[41..42] SubSkill2Name/Desc`: *(empty)*, **`[43] SubSkillOwnerID`: `334`**.
+- **Lua (`update_c.pak` `\script\skill\丐帮净衣\通臂拳法.lua` for ID `334`, `DamageType = 0` Outer):**
+  - `SKILL_MAGIC_DAMAGE_ATTRIB[0]` (`damage_0`): `damage_factor_x = {{1,120},{5,150}}`; `damage_factor_z` is **omitted** (defaults to `0`).
+  - `SKILL_LEVEL_BASE_ATTRIB`: `skill_sub_skill1_probability = {{1,14},{2,18},{3,22},{4,26},{5,30}}` (lv5 = `30`), `skill_sub_skill1_factor = {{1,34},{5,34}}` (lv5 = `34`).
+
+### 2. `KNpc::GetAttackAndWeaponDamage` (`0x004a9f10`) & `KNpc::CalcMagicAttrib` (`0x004a0950`)
+For all three magic groups (`damage_N`, `state_N`, `imme_N`), `0x004642f0` (`0x00464a6a..0x004656c6`) calls `0x004a9f10(DamageType, &base_atk, &weapon_atk, mode=3)` and `0x004a0950`:
+1. **`DamageType` (`skills.txt` col `12`, `skill->vtable+0x04(8)`):**
+   - `0` (Outer, `0x004a9f40`): `base_atk = (attr[0x1e] + attr[0x1f]) / 2`; weapon slot 2 `[item+0x58]` lo16/hi16 average (`weapon_atk = (wmin + wmax) / 2`).
+   - `1` (Inner, `0x004a9f68`): `base_atk = (attr[0x20] + attr[0x21]) / 2`; weapon slot 2 `[item+0x5c]` lo16/hi16 average.
+   - `2` (Fixed, `0x004a9f90`): `base_atk = 0`, `weapon_atk = 0`.
+2. **Exact `attr[0x12..0x16]` -> `damage_factor_{a..e}` mapping (`0x004a0978..0x004a09d4`):**
+   - `A` (`+0x14`) <- `attr[0x12]` (`Str` = `effective[0]`), `B` (`+0x18`) <- `attr[0x15]` (`Vit` = `effective[3]`), `C` (`+0x1c`) <- `attr[0x13]` (`Dex` = `effective[1]`), `D` (`+0x20`) <- `attr[0x14]` (`Eng` = `effective[2]`), `E` (`+0x24`) <- `attr[0x16]` (`Ins` = `effective[4]`).
+3. **Value formula (`0x004a0a8f..0x004a0c71`, `[entry+0x44]`):**
+   - Each stat term uses C signed `idiv 100` before summing: `stat_sum = (Str*A)/100 + (Vit*B)/100 + (Dex*C)/100 + (Eng*D)/100 + (Ins*E)/100`.
+   - `val = trunc(((base_atk * X) / 100) as f64 + (1.0 + (level * Y) as f64 / 100.0) * stat_sum as f64 + ((weapon_atk * F) / 100) as f64 + Z as f64)`; if `M > 0`, `val = min(val, M)`.
+4. **Probability formula (`0x004a0cb0..0x004a0de8`, `[entry+0x40]`):**
+   - Struct offsets (`0x0059beb1..0x0059bf08`): `+0x00 = prob_a`, `+0x04 = prob_b`, `+0x08 = prob_c`, `+0x0c = prob_d` (default `100`), `+0x10 = prob_x` (default `100`).
+   - With `lvl_diff = 0` in tooltip (`0x00464aa4`): `term = (base_atk * prob_a) / 100 + (level * prob_c) / 100`; `prob = max(0, (term * prob_d) / 100 + prob_x)`.
+- **Rust defects (`crates/jx2-combat/src/data/skill_tooltip.rs:512-539`):**
+  - `resolve_magic_slot` reads ONLY `damage_factor_z`/`m`, causing `389` expressions across `273` skills (including `[=334=damage_0]`) to always display `0` and `581` expressions across `398` skills to be wrong; `SkillCombatRow` omits `DamageType` (col 12) and `ValidObject` (col 40).
+  - `resolve_magic_slot` reads `probability_factor_d` (`100`, overridden in `0` scripts) instead of evaluating the `probability_factor_{a,c,d,x}` formula (`667` Lua overrides on `prob_x`), breaking all `34/34` `p`-suffix tooltip expressions.
+
+### 3. Sub-Skill Proc Rate & Formatting (`0x00463d96..0x0046418d`)
+- **`SubSkillOwnerID` (`[res+0xf94]`, col `43`, `0x004635cc..0x004635fe`):** if `> 0`, resolves `skill_sub_skill{1,2}_{probability,factor}` on `SubSkillOwnerID` at `level` (`72` skills, e.g. `105 -> 334`); otherwise on `skill_id`.
+- **Proc-rate formula (`0x00463e21..0x00463ead`, `0x00463ffe..0x0046408a`):** `sub_prob = trunc(prob + (fatal_strike / 100.0) * factor)` using `player.attr[0x9f]` (`fatal_strike`).
+- **Zero-probability gate (`0x00463eb3`, `0x00464090`):** if `sub_prob <= 0`, omits the sub-skill block entirely (e.g. `742` `Huyễn Thần Quyết` lv1–2 hides Sub1, lv1–5 hides Sub2).
+- **Exact string layout (`0x00864f34..0x0086501c`, `0x009271a8..0x0092a4a8`):**
+  - Sub1 prefix is `"* "` (`0x0092a4a8`) when `SubSkill2Name` is empty (`424` skills), `"Chiêu 1: "` (`0x009271a8`) when non-empty; Sub2 prefix is `"Chiêu 2: "` (`0x009272a8`).
+  - Format: `\n\n<color=Gold>{prefix}<color={NameColor}>{sub_name}<color=Blue0>\n{sub_desc}\n<color=White>Tỷ lệ xuất hiện <color=Blue0>{sub_prob}%` (plus optional ` <color=White>(+{bonus}%)` via `0x004abf50` when `> 0`).
+
+### 4. `KMouseOver` Wrapping (`0x00715800..0x007162b8`) & Corpus Audit
+- `KMouseOver` (`弹出说明文字.ini` `0x22bfd3f7`) uses `Indent = 6`, `row_space = 1` (`font_size + 1 = 13px/line` at `0x00715f88`), and minimum width `156px` (`0x1a * 12 / 2` at `0x00715f67`). Rust `draw_skill_tooltip_overlay` (`crates/jx2-screens/src/host/skill_screen.rs:3360`) passes `viewport_rect.width`, so `657` `Desc` lines `> 40` bytes (up to `219` B) never wrap unless wider than the screen.
+- **Full `skill_res.txt` (`1,945` rows / `2,414` exprs) audit:** `581` non-Z magic exprs (`398` skills), `389` always-`0` without Z (`273` skills), `34` `p`-suffix exprs (`34` skills), `523` Sub1 (`72` `SubSkillOwnerID`, `424` Sub1-only), `99` Sub2, `1` `skill_valid_object` col 40 fallback.
+- **Deferred unknowns:** `U-TT-1` (`&ss_1` state-manager lookup on 5 skills `1136,1138,1141,1142,30177`); `U-TT-2` (`skill_skill_rate_add_per_gas` 5 skills & `skill_need_practice` 22 skills).
