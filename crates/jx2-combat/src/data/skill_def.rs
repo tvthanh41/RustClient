@@ -138,7 +138,6 @@ pub struct SkillResourceEntry {
     pub launcher_burst_sfx: [SkillSfxSlot; 2],
     pub launcher_end_sfx: SkillSfxSlot,
     pub target_sfx: SkillSfxSlot,
-    // TODO(U-SFX-5): stage-2 persistent skill SFX lifecycle (`0x004aa8e0`).
     pub persist_sfx: [SkillSfxSlot; 2],
     // TODO(U-SFX-3): blade ribbon VFS path prefix and bone attachment (`0x004675e0`, `0x004f7400`).
     pub blade: String,

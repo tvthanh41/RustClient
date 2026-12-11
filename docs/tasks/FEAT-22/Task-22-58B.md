@@ -1,6 +1,6 @@
 # TASK-22-58B: Wire S2C 0x27 cmd_state=0x0b buff PersistSFX_1/2 add/remove lifecycle in jx2-world
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, `U-SFX-5` resolution: buff skill persistent VFX)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2.5h — stop and re-plan before exceeding 4h
@@ -43,12 +43,12 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-screens/src/world_renderer.rs` (`TASK-22-58C`), `WorldState::sync_world` (`TASK-22-60A`).
 
 ## Done when
-- [ ] `S2C 0x27` `cmd_state = 0x0b` (`param2 != 0` / `== 0`) adds and removes looping `PersistSFX_1/2` descriptors, and death/`remove_entity` purge them.
-- [ ] Test `persist_sfx_tests` passes (production caller: `WorldSyncHandler::on_npc_secondary_sync -> WorldState::add_persist_skill_effect -> WorldRenderBridge::collect_skill_effects`).
-- [ ] Scoped tests pass: `cargo test -p jx2-world --lib --test persist_sfx_tests --test missile_presentation_tests --test network_sync_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test persist_sfx_tests -- -D warnings` and `cargo fmt -p jx2-world -- --check`.
-- [ ] Sweep: `persist_sfx` in `crates/jx2-world/src/` has callers in `add_persist_skill_effect`; `TODO(U-SFX-5)` resolved.
-- [ ] No field/state is written but never read.
+- [x] `S2C 0x27` `cmd_state = 0x0b` (`param2 != 0` / `== 0`) adds and removes looping `PersistSFX_1/2` descriptors, and death/`remove_entity` purge them.
+- [x] Test `persist_sfx_tests` passes (production caller: `WorldSyncHandler::on_npc_secondary_sync -> WorldState::add_persist_skill_effect -> WorldRenderBridge::collect_skill_effects`).
+- [x] Scoped tests pass: `cargo test -p jx2-world --lib --test persist_sfx_tests --test missile_presentation_tests --test network_sync_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test persist_sfx_tests -- -D warnings` and `cargo fmt -p jx2-world -- --check`.
+- [x] Sweep: `persist_sfx` in `crates/jx2-world/src/` has callers in `add_persist_skill_effect`; `TODO(U-SFX-5)` resolved.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-11: Completed and reviewed (approved on first pass); scoped tests, clippy, and fmt passed.

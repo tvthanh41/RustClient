@@ -65,7 +65,7 @@ pub struct CastReleaseEvent {
 pub const DEFAULT_ONE_SHOT_SKILL_EFFECT_LIFETIME_TICKS: u64 = 54;
 
 /// Active skill `.3e`/`.spr` effect spawned from `skill_res.txt` slots
-/// (`LauncherBurstSFX_1/2`, `LauncherEndSFX`, `TargetSFX`).
+/// (`LauncherBurstSFX_1/2`, `LauncherEndSFX`, `TargetSFX`, `PersistSFX_1/2`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActiveSkillEffect {
     pub raw_sfx_path: Vec<u8>,
@@ -77,6 +77,7 @@ pub struct ActiveSkillEffect {
     pub wait_ticks: u16,
     pub looping: bool,
     pub crit: bool,
+    pub persist_owner: Option<(u32, u16)>,
 }
 
 #[inline]
@@ -307,6 +308,7 @@ impl WorldState {
                     wait_ticks: slot.waittime_ticks,
                     looping: false,
                     crit: false,
+                    persist_owner: None,
                 });
             }
         }
@@ -328,8 +330,60 @@ impl WorldState {
                 wait_ticks: slot.waittime_ticks,
                 looping: false,
                 crit: false,
+                persist_owner: None,
             });
         }
+    }
+
+    /// Spawns looping `PersistSFX_1/2` descriptors for `(dw_id, skill_id)` if not already active (`0x004aa8e0` stage=2).
+    pub fn add_persist_skill_effect(&mut self, dw_id: u32, skill_id: u16) {
+        if self
+            .skill_effects
+            .iter()
+            .any(|fx| fx.persist_owner == Some((dw_id, skill_id)))
+        {
+            return;
+        }
+        let Some(mps) = self
+            .by_dw_id
+            .get(&dw_id)
+            .copied()
+            .and_then(|key| self.entities.get(key))
+            .map(WorldEntity::mps_pos)
+        else {
+            return;
+        };
+        let Some(entry) = self.skills.resource_entry(skill_id) else {
+            return;
+        };
+        for slot in &entry.persist_sfx {
+            if has_non_empty_sfx_path(&slot.raw_path) {
+                self.skill_effects.push(ActiveSkillEffect {
+                    raw_sfx_path: slot.raw_path.clone(),
+                    anchor_dw_id: Some(dw_id),
+                    fallback_mps: (mps.x, mps.y),
+                    pos_slot: slot.pos,
+                    height_override: None,
+                    start_tick: self.current_tick,
+                    wait_ticks: 0,
+                    looping: true,
+                    crit: false,
+                    persist_owner: Some((dw_id, skill_id)),
+                });
+            }
+        }
+    }
+
+    /// Removes looping `PersistSFX_1/2` descriptors for `(dw_id, skill_id)` (`0x004aadb0`).
+    pub fn remove_persist_skill_effect(&mut self, dw_id: u32, skill_id: u16) {
+        self.skill_effects
+            .retain(|fx| fx.persist_owner != Some((dw_id, skill_id)));
+    }
+
+    /// Removes all looping `PersistSFX_1/2` descriptors owned by `dw_id`.
+    pub fn clear_entity_persist_effects(&mut self, dw_id: u32) {
+        self.skill_effects
+            .retain(|fx| !matches!(fx.persist_owner, Some((owner_id, _)) if owner_id == dw_id));
     }
 
     pub(crate) fn spawn_target_sfx(
@@ -354,6 +408,7 @@ impl WorldState {
                 wait_ticks: slot.waittime_ticks,
                 looping: false,
                 crit: false,
+                persist_owner: None,
             });
         }
     }
@@ -411,6 +466,7 @@ impl WorldState {
                     wait_ticks: 0,
                     looping: false,
                     crit: ev.crit,
+                    persist_owner: None,
                 });
             }
         }
@@ -1651,6 +1707,7 @@ impl WorldState {
         }
         if let Some(entity) = self.entities.remove(key) {
             self.by_dw_id.remove(&entity.dw_id);
+            self.clear_entity_persist_effects(entity.dw_id);
             // Unlink from region occupancy (no-op when the owning region was evicted).
             if let Some(reg) = self.subworld.get_region_mut(entity.spatial.region) {
                 reg.remove_entity(
@@ -1701,7 +1758,12 @@ impl WorldState {
             .entities
             .get_mut(key)
             .ok_or(WorldError::InvalidEntityId)?;
-        Ok(entity.apply_command_with_scope(cmd, is_local))
+        let dw_id = entity.dw_id;
+        let accepted = entity.apply_command_with_scope(cmd, is_local);
+        if accepted && matches!(entity.doing, NpcDoing::Death | NpcDoing::Corpse) {
+            self.clear_entity_persist_effects(dw_id);
+        }
+        Ok(accepted)
     }
 
     fn reset_entity_to_stand(&mut self, key: EntityKey) {

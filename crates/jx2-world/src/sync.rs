@@ -1042,6 +1042,10 @@ impl WorldSyncHandler {
         {
             entity.quest_marker = None;
         }
+        let is_dead_or_corpse = matches!(entity.doing, NpcDoing::Death | NpcDoing::Corpse);
+        if is_dead_or_corpse {
+            world.clear_entity_persist_effects(p.id);
+        }
 
         // Owner-list back-patch for Player kind (only fills unresolved master keys).
         if p.kind == 5 {
@@ -1391,8 +1395,8 @@ impl WorldSyncHandler {
         self.stats.updated += 1;
     }
 
-    /// `0x27` `S2C_NpcSecondarySync`: secondary commands (`3 | 4` run/walk, `5 | 6` mount/dismount, `9` face target, `0x0e` forced position move).
-    /// `TODO(FEAT-11-05H)`: `cmd_state` 1, 2, 7, 8, `0x0a..=0x14` remain unmapped.
+    /// `0x27` `S2C_NpcSecondarySync`: secondary commands (`3 | 4` run/walk, `5 | 6` mount/dismount, `9` face target, `0x0b` buff persist SFX, `0x0e` forced position move).
+    /// `TODO(FEAT-11-05H)`: `cmd_state` 1, 2, 7, 8, `0x0a`, `0x0c..=0x0d`, `0x0f..=0x14` remain unmapped.
     fn on_npc_secondary_sync(&mut self, world: &mut WorldState, p: &S2cNpcSecondarySync) {
         let Some(key) = world.get_by_dw_id(p.id) else {
             return;
@@ -1455,8 +1459,17 @@ impl WorldSyncHandler {
                 }
                 self.stats.updated += 1;
             }
+            0x0b => {
+                let skill_id = (p.param1 & 0xffff) as u16;
+                if p.param2 != 0 {
+                    world.add_persist_skill_effect(p.id, skill_id);
+                } else {
+                    world.remove_persist_skill_effect(p.id, skill_id);
+                }
+                self.stats.updated += 1;
+            }
             _ => {
-                // TODO(FEAT-11-05H): cmd_state 1, 2, 7, 8, 0x0a..=0x14 stay unmapped (docs/evidence/live-protocol-and-movement-audit.md U-22-34-3).
+                // TODO(FEAT-11-05H): cmd_state 1, 2, 7, 8, 0x0a, 0x0c..=0x0d, 0x0f..=0x14 stay unmapped (docs/evidence/live-protocol-and-movement-audit.md U-22-34-3).
                 self.stats.unhandled_subcommands += 1;
             }
         }
