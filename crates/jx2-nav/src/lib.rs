@@ -4,6 +4,7 @@ pub mod astar;
 pub mod automove;
 pub mod command_emitter;
 pub mod error;
+pub mod extracted_map;
 pub mod find_path;
 pub mod obstacle;
 pub mod reconciler;
@@ -21,6 +22,7 @@ pub use command_emitter::{
     MOVE_CMD_DEBOUNCE_TICKS,
 };
 pub use error::NavError;
+pub use extracted_map::ExtractedMap;
 pub use find_path::{has_direct_los, FindPathStep, LocalPathFinder};
 pub use obstacle::{BarrierResult, EntityOccupancyQuery, MapRegionRect, ObstacleGrid};
 pub use reconciler::{

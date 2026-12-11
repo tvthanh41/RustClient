@@ -50,8 +50,8 @@ pub struct AStarConfig {
 impl Default for AStarConfig {
     fn default() -> Self {
         Self {
-            max_expansions: 64_000,
-            clamp_radius: 1,
+            max_expansions: 256_000,
+            clamp_radius: 6,
         }
     }
 }
@@ -111,7 +111,7 @@ impl Default for AStarPathfinder {
 }
 
 impl AStarPathfinder {
-    /// Creates an [`AStarPathfinder`] with default configuration (`max_expansions = 64_000`, `clamp_radius = 1`).
+    /// Creates an [`AStarPathfinder`] with default configuration (`max_expansions = 256_000`, `clamp_radius = 6`).
     pub fn new() -> Self {
         Self::with_config(AStarConfig::default())
     }

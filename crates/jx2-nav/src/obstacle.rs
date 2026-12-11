@@ -14,6 +14,7 @@ use jx2_render::map_data::{decode_raw_obstacle_at_subcell, ObstacleKind, RegionD
 use jx2_render::region_grid::ActiveRegionGrid;
 
 use crate::error::NavError;
+use crate::extracted_map::ExtractedMap;
 
 const CELL_FIXED_SCALE: i32 = CELL_MPS_SIZE * SUBCELL_FIXED_SCALE;
 
@@ -166,6 +167,50 @@ impl ObstacleGrid {
             out.insert_region(region);
         }
         out
+    }
+
+    /// Creates a full-map `ObstacleGrid` from a decoded `Extracted_Map_%d.map` walkability grid.
+    ///
+    /// Walkable cells are encoded as `0x00` (`Clear`) and blocked cells as `0x11`
+    /// (`ObstacleShape::Full | ObstacleKind::Normal`).
+    pub fn from_extracted_map(map: &ExtractedMap) -> Self {
+        let mut out = Self::with_bounds(map.bounds);
+        if map.width <= 0
+            || map.height <= 0
+            || map.bounds.right < map.bounds.left
+            || map.bounds.bottom < map.bounds.top
+        {
+            return out;
+        }
+
+        let height = map.height as usize;
+        for ry in map.bounds.top..=map.bounds.bottom {
+            let base_gy = ((ry - map.bounds.top) * REGION_CELL_HEIGHT) as usize;
+            for rx in map.bounds.left..=map.bounds.right {
+                let base_gx = ((rx - map.bounds.left) * REGION_CELL_WIDTH) as usize;
+                let mut cells =
+                    Box::new([[0u8; REGION_CELL_HEIGHT as usize]; REGION_CELL_WIDTH as usize]);
+                for (cx, col) in cells.iter_mut().enumerate() {
+                    let col_offset = (base_gx + cx) * height;
+                    for (cy, cell) in col.iter_mut().enumerate() {
+                        let walkable = map
+                            .walkable
+                            .get(col_offset + base_gy + cy)
+                            .copied()
+                            .unwrap_or(false);
+                        *cell = if walkable { 0x00 } else { 0x11 };
+                    }
+                }
+                out.regions.insert(RegionCoord::new(rx, ry), cells);
+            }
+        }
+        out
+    }
+
+    /// Overlays an active streamed `Region_C.dat` region onto the full-map grid,
+    /// replacing coarse `ExtractedMap` bits with exact local obstacle and sub-cell detail.
+    pub fn overlay_region(&mut self, region: &RegionData) {
+        self.insert_region(region);
     }
 
     /// Returns the optional inclusive map region bounds.

@@ -30,4 +30,7 @@ pub enum NavError {
     /// A* reached `AStarConfig::max_expansions` before finding the goal.
     #[error("A* exceeded expansion limit ({limit})")]
     ExpansionLimitExceeded { limit: usize },
+    /// `Extracted_Map_%d.map` buffer is truncated or contains invalid RLE data.
+    #[error("invalid ExtractedMap data: {0}")]
+    InvalidExtractedMap(String),
 }

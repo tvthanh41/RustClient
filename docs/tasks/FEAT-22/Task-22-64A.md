@@ -1,6 +1,6 @@
 # TASK-22-64A: Parse full-map `Extracted_Map_%d.map` RLE walkability (`U-12-1`) and raise A\* clamp/expansion budgets in `jx2-nav`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2.5h — stop and re-plan before exceeding 4h
@@ -52,10 +52,12 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-screens/src/world_map_runtime.rs` (owned by `TASK-22-64B`).
 
 ## Done when
-- [ ] `ExtractedMap::parse` decodes 20-byte header + column-major `i16` RLE stream (`crates/jx2-nav/src/extracted_map.rs`).
-- [ ] `ObstacleGrid::from_extracted_map` and `ObstacleGrid::overlay_region` exist (`crates/jx2-nav/src/obstacle.rs`) and `AStarConfig::default()` uses `clamp_radius = 6`, `max_expansions = 256_000`.
-- [ ] `obstacle_grid_tests`, `astar_pathfinding_tests`, and `automove_tests` pass (`cargo test -p jx2-nav --lib --test obstacle_grid_tests --test astar_pathfinding_tests --test automove_tests`).
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-nav --lib --test obstacle_grid_tests --test astar_pathfinding_tests --test automove_tests -- -D warnings` and `cargo fmt -p jx2-nav -- --check`.
-- [ ] No field/state is written but never read.
+- [x] `ExtractedMap::parse` decodes 20-byte header + column-major `i16` RLE stream (`crates/jx2-nav/src/extracted_map.rs`).
+- [x] `ObstacleGrid::from_extracted_map` and `ObstacleGrid::overlay_region` exist (`crates/jx2-nav/src/obstacle.rs`) and `AStarConfig::default()` uses `clamp_radius = 6`, `max_expansions = 256_000`.
+- [x] `obstacle_grid_tests`, `astar_pathfinding_tests`, and `automove_tests` pass (`cargo test -p jx2-nav --lib --test obstacle_grid_tests --test astar_pathfinding_tests --test automove_tests`).
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-nav --lib --test obstacle_grid_tests --test astar_pathfinding_tests --test automove_tests -- -D warnings` and `cargo fmt -p jx2-nav -- --check`.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-11: 4 Neon — Implemented ExtractedMap::parse (20-byte header + column-major i16 RLE), ObstacleGrid::{from_extracted_map, overlay_region}, raised AStarConfig::default() to clamp_radius=6 / max_expansions=256_000, and added unit + real-asset maps.pak tests; tests 25 passed; clippy/fmt clean.
+- 2026-12-11: 4 Neon — fix iteration 1: updated test_real_asset_extracted_map_parse_and_fullmap_astar to run multi-region A* between distinct reachable Map 200 cells (asserting waypoints.len() > 1, expansions > 0, and endpoints) and cross-check Map 100 .wor bounds and Region_C.dat column-major alignment; tests 25 passed

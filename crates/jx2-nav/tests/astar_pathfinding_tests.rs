@@ -233,20 +233,24 @@ fn blocked_endpoint_clamping_and_bounds_errors() {
         Err(NavError::GoalBlocked { gx: 16, gy: 0 })
     );
 
-    // Fully surrounded 3x3 start -> StartBlocked
+    // Fully surrounded 3x3 start -> StartBlocked (with clamp_radius = 1)
+    let mut pf_r1 = AStarPathfinder::with_config(AStarConfig {
+        clamp_radius: 1,
+        ..Default::default()
+    });
     for dy in -1..=1 {
         for dx in -1..=1 {
             set_blocked_cell(&mut grid, 5 + dx, 5 + dy);
         }
     }
     assert_eq!(
-        pf.find_path(&grid, CellCoord::new(5, 5), CellCoord::new(12, 12)),
+        pf_r1.find_path(&grid, CellCoord::new(5, 5), CellCoord::new(12, 12)),
         Err(NavError::StartBlocked { gx: 5, gy: 5 })
     );
 
-    // Fully surrounded 3x3 goal -> GoalBlocked
+    // Fully surrounded 3x3 goal -> GoalBlocked (with clamp_radius = 1)
     assert_eq!(
-        pf.find_path(&grid, CellCoord::new(12, 12), CellCoord::new(5, 5)),
+        pf_r1.find_path(&grid, CellCoord::new(12, 12), CellCoord::new(5, 5)),
         Err(NavError::GoalBlocked { gx: 5, gy: 5 })
     );
 }
@@ -355,4 +359,74 @@ fn synthetic_512x512_grid_completes_within_budget() {
         "512x512 release A* took {:?}, expected < 5 ms",
         elapsed
     );
+}
+
+#[test]
+fn default_config_clamp_radius_6_nearest_euclidean_and_blocked_rejection() {
+    let default_cfg = AStarConfig::default();
+    assert_eq!(default_cfg.clamp_radius, 6);
+    assert_eq!(default_cfg.max_expansions, 256_000);
+
+    // 2x2 regions -> 32x64 cells.
+    let bounds = MapRegionRect::new(0, 0, 1, 1);
+    let mut grid = build_open_grid(bounds);
+
+    let center = CellCoord::new(16, 20);
+    // Block the full 13x13 (-6..=6) neighborhood around center.
+    for dy in -6..=6 {
+        for dx in -6..=6 {
+            set_blocked_cell(&mut grid, center.gx + dx, center.gy + dy);
+        }
+    }
+
+    let mut pf = AStarPathfinder::new();
+    // Completely surrounded within radius 6 -> StartBlocked / GoalBlocked even though distance 7 is open.
+    assert_eq!(
+        pf.find_path(&grid, center, CellCoord::new(2, 2)),
+        Err(NavError::StartBlocked {
+            gx: center.gx,
+            gy: center.gy,
+        })
+    );
+    assert_eq!(
+        pf.find_path(&grid, CellCoord::new(2, 2), center),
+        Err(NavError::GoalBlocked {
+            gx: center.gx,
+            gy: center.gy,
+        })
+    );
+
+    // Unblock two cells inside radius 6:
+    // - far corner (10, 14): dx=-6, dy=-6 -> dist_sq = 72 (visited first in scan order)
+    // - closer orthogonal (21, 20): dx=+5, dy=0 -> dist_sq = 25 (visited later in scan order)
+    let clear_cell = |grid: &mut ObstacleGrid, gx: i32, gy: i32| {
+        let rx = bounds.left + gx / REGION_CELL_WIDTH;
+        let cx = (gx % REGION_CELL_WIDTH) as usize;
+        let ry = bounds.top + gy / REGION_CELL_HEIGHT;
+        let cy = (gy % REGION_CELL_HEIGHT) as usize;
+        let mut cells = [[0u8; REGION_CELL_HEIGHT as usize]; REGION_CELL_WIDTH as usize];
+        for (x, col) in cells.iter_mut().enumerate() {
+            for (y, cell) in col.iter_mut().enumerate() {
+                if let Some(raw) = grid.get_raw_cell(RegionCoord::new(rx, ry), x as i32, y as i32) {
+                    *cell = raw;
+                }
+            }
+        }
+        cells[cx][cy] = 0x00;
+        grid.insert_raw_region(RegionCoord::new(rx, ry), cells);
+    };
+    clear_cell(&mut grid, 10, 14);
+    clear_cell(&mut grid, 21, 20);
+    // Also open a corridor from (21, 20) out of the blocked box so A* can reach (2, 2).
+    clear_cell(&mut grid, 22, 20);
+
+    let res = pf
+        .find_path(&grid, CellCoord::new(2, 2), center)
+        .expect("goal within clamp_radius=6 should clamp to nearest Euclidean cell");
+    assert_eq!(
+        res.clamped_goal,
+        CellCoord::new(21, 20),
+        "must pick nearest Euclidean cell (dist_sq=25) over earlier scan-order corner (dist_sq=72)"
+    );
+    assert_valid_contiguous_path(&grid, &res.waypoints);
 }

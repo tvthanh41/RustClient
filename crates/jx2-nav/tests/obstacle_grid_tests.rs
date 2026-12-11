@@ -1,12 +1,15 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 
-use jx2_nav::{BarrierResult, EntityOccupancyQuery, MapRegionRect, NavError, ObstacleGrid};
+use jx2_nav::{
+    AStarPathfinder, BarrierResult, CellCoord, EntityOccupancyQuery, ExtractedMap, MapRegionRect,
+    NavError, ObstacleGrid,
+};
 use jx2_render::coords::{
     MapCellCoord, RegionCoord, WorldMpsCoord, CELL_MPS_SIZE, REGION_CELL_HEIGHT, REGION_CELL_WIDTH,
     SUBCELL_FIXED_SCALE,
 };
-use jx2_render::map_data::{MapList, ObstacleKind, WorFile};
+use jx2_render::map_data::{MapList, ObstacleKind, RegionData, WorFile};
 use jx2_render::region_grid::ActiveRegionGrid;
 use jx2_vfs::{PakArchive, VirtualFileSystem};
 
@@ -513,4 +516,265 @@ fn test_real_asset_parity_with_active_region_grid_map_100() {
         tested_nonzero > 0,
         "Map 100 active regions should contain non-zero obstacles"
     );
+}
+
+fn encode_extracted_map(
+    budget_scale: i32,
+    bounds: MapRegionRect,
+    tokens: &[i16],
+    trailing: &[u8],
+) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(20 + tokens.len() * 2 + trailing.len());
+    bytes.extend_from_slice(&budget_scale.to_le_bytes());
+    bytes.extend_from_slice(&bounds.left.to_le_bytes());
+    bytes.extend_from_slice(&bounds.top.to_le_bytes());
+    bytes.extend_from_slice(&bounds.right.to_le_bytes());
+    bytes.extend_from_slice(&bounds.bottom.to_le_bytes());
+    for &tok in tokens {
+        bytes.extend_from_slice(&tok.to_le_bytes());
+    }
+    bytes.extend_from_slice(trailing);
+    bytes
+}
+
+#[test]
+fn test_extracted_map_parse_column_major_rle_and_errors() {
+    // 2x1 regions -> width = 32, height = 32, total_cells = 1024.
+    let bounds = MapRegionRect::new(10, 20, 11, 20);
+    // Column-major:
+    // - skip 3 blocked cells: (0,0), (0,1), (0,2)
+    // - walkable (0,3) with val = 0
+    // - skip 28 blocked cells: (0,4)..(0,31) -> finishes col 0 (idx = 32)
+    // - skip 32 * 16 = 512 blocked cells: cols 1..16 (idx = 544, which is gx=17, gy=0)
+    // - walkable (17,0) with val = 0x0015 (component_id=1, flags=5)
+    // - walkable (17,1) with val = 0x0020
+    // - skip remaining 1024 - 546 = 478 blocked cells
+    let tokens = [-3i16, 0, -28, -512, 0x0015, 0x0020, -478];
+    let bytes = encode_extracted_map(7, bounds, &tokens, &[0xDE, 0xAD, 0xBE, 0xEF]);
+
+    let parsed = ExtractedMap::parse(&bytes).expect("valid RLE extracted map should parse");
+    assert_eq!(parsed.budget_scale, 7);
+    assert_eq!(parsed.bounds, bounds);
+    assert_eq!(parsed.width, 32);
+    assert_eq!(parsed.height, 32);
+    assert_eq!(parsed.walkable.len(), 1024);
+
+    let h = parsed.height as usize;
+    assert!(!parsed.walkable[0]);
+    assert!(parsed.walkable[3]); // (gx=0, gy=3)
+    assert!(!parsed.walkable[3 * h]); // (gx=3, gy=0) must be blocked (proves column-major, not row-major)
+    assert!(parsed.walkable[17 * h]); // (gx=17, gy=0)
+    assert!(parsed.walkable[17 * h + 1]); // (gx=17, gy=1)
+    assert!(!parsed.walkable[17 * h + 2]);
+    assert_eq!(parsed.walkable.iter().filter(|&&w| w).count(), 3);
+
+    // Header shorter than 20 bytes -> InvalidExtractedMap
+    assert!(matches!(
+        ExtractedMap::parse(&bytes[..19]),
+        Err(NavError::InvalidExtractedMap(_))
+    ));
+
+    // Inverted bounds -> InvalidBounds
+    let bad_bounds = encode_extracted_map(1, MapRegionRect::new(12, 20, 10, 20), &[], &[]);
+    assert_eq!(
+        ExtractedMap::parse(&bad_bounds),
+        Err(NavError::InvalidBounds {
+            left: 12,
+            top: 20,
+            right: 10,
+            bottom: 20,
+        })
+    );
+
+    // Truncated RLE stream -> InvalidExtractedMap
+    let truncated = encode_extracted_map(1, bounds, &[-3, 0, -28], &[]);
+    assert!(matches!(
+        ExtractedMap::parse(&truncated),
+        Err(NavError::InvalidExtractedMap(_))
+    ));
+}
+
+#[test]
+fn test_obstacle_grid_from_extracted_map_and_overlay_region() {
+    let bounds = MapRegionRect::new(10, 20, 11, 20);
+    // Mark (gx=0, gy=3) in region (10,20) and (gx=17, gy=0) -> region (11,20) local (1,0) walkable.
+    let tokens = [-3i16, 0, -28, -512, 1, -479];
+    let bytes = encode_extracted_map(1, bounds, &tokens, &[]);
+    let extracted = ExtractedMap::parse(&bytes).expect("parse extracted map");
+
+    let mut grid = ObstacleGrid::from_extracted_map(&extracted);
+    assert_eq!(grid.bounds(), Some(bounds));
+    assert_eq!(grid.loaded_region_count(), 2);
+
+    let reg_left = RegionCoord::new(10, 20);
+    let reg_right = RegionCoord::new(11, 20);
+
+    // Walkable -> 0x00 (Clear); Blocked -> 0x11 (Full Normal)
+    assert_eq!(grid.get_raw_cell(reg_left, 0, 3), Some(0x00));
+    assert_eq!(grid.get_cell_barrier(reg_left, 0, 3), BarrierResult::Clear);
+    assert_eq!(grid.get_raw_cell(reg_left, 0, 0), Some(0x11));
+    assert_eq!(
+        grid.get_cell_barrier(reg_left, 0, 0),
+        BarrierResult::Blocked(ObstacleKind::Normal)
+    );
+    assert_eq!(grid.get_raw_cell(reg_right, 1, 0), Some(0x00));
+    assert_eq!(grid.get_raw_cell(reg_right, 0, 0), Some(0x11));
+
+    // Overlay streamed Region_C.dat onto reg_left: triangle LeftTop Jump (0x23) at (0,0) and clear (0,1).
+    let mut streamed = RegionData::empty(reg_left);
+    streamed.obstacles[0][0] = 0x23;
+    streamed.obstacles[0][1] = 0x00;
+    grid.overlay_region(&streamed);
+
+    assert_eq!(grid.get_raw_cell(reg_left, 0, 0), Some(0x23));
+    assert_eq!(
+        grid.get_barrier_min(reg_left, 0, 0, 0, 0),
+        ObstacleKind::Jump
+    );
+    assert_eq!(
+        grid.get_barrier_min(reg_left, 0, 0, 31, 31),
+        ObstacleKind::None
+    );
+    assert_eq!(grid.get_cell_barrier(reg_left, 0, 1), BarrierResult::Clear);
+
+    // Non-overlaid region retains ExtractedMap cells.
+    assert_eq!(grid.get_raw_cell(reg_right, 1, 0), Some(0x00));
+    assert_eq!(grid.get_raw_cell(reg_right, 0, 0), Some(0x11));
+}
+
+#[test]
+fn test_real_asset_extracted_map_parse_and_fullmap_astar() {
+    if !Path::new(MAPS_PAK_PATH).exists() {
+        eprintln!("Skipping real-asset test: {MAPS_PAK_PATH} not found");
+        return;
+    }
+
+    let pak = PakArchive::open(MAPS_PAK_PATH).expect("open maps.pak");
+    for map_id in [100u32, 200u32] {
+        let path = format!(r"\maps\extracted_maps\Extracted_Map_{map_id}.map");
+        let raw = pak
+            .read_file(&path)
+            .unwrap_or_else(|e| panic!("read {path}: {e}"));
+        let parsed = ExtractedMap::parse(&raw).unwrap_or_else(|e| panic!("parse {path}: {e}"));
+        let walkable_count = parsed.walkable.iter().filter(|&&w| w).count();
+        assert!(
+            walkable_count > 0 && walkable_count < parsed.walkable.len(),
+            "Map {map_id} should have both walkable and blocked cells, got {walkable_count}/{}",
+            parsed.walkable.len()
+        );
+
+        let grid = ObstacleGrid::from_extracted_map(&parsed);
+        let expected_regions =
+            (parsed.bounds.region_width() * parsed.bounds.region_height()) as usize;
+        assert_eq!(grid.loaded_region_count(), expected_regions);
+
+        // Cross-check Map 100 bounds and column-major walkability against real .wor and Region_C.dat.
+        if map_id == 100 {
+            let raw_map_list = pak
+                .read_file(r"\maps\map_list.ini")
+                .expect("read map_list.ini");
+            let map_list = MapList::parse(&raw_map_list).expect("parse map_list.ini");
+            let qz = map_list.get(100).expect("Map 100 Quanzhou");
+            let mut vfs = VirtualFileSystem::default();
+            vfs.add_package(PakArchive::open(MAPS_PAK_PATH).expect("open maps.pak for vfs"));
+            let mut active_grid =
+                ActiveRegionGrid::open_map(&vfs, qz).expect("open ActiveRegionGrid");
+            let wor_bounds = ObstacleGrid::from_wor(active_grid.wor()).bounds();
+            assert_eq!(
+                Some(parsed.bounds),
+                wor_bounds,
+                "Extracted_Map_100 bounds should match Map 100 .wor bounds"
+            );
+
+            let focus = WorldMpsCoord::new(90 * 512 + 100, 92 * 1024 + 200, 0);
+            active_grid.update_focus(&vfs, focus).expect("update_focus");
+
+            let mut total = 0usize;
+            let mut matched = 0usize;
+            for region in active_grid.active_regions() {
+                for cx in 0..REGION_CELL_WIDTH {
+                    for cy in 0..REGION_CELL_HEIGHT {
+                        let raw_cell = region.obstacles[cx as usize][cy as usize];
+                        let region_clear = raw_cell == 0;
+                        let extracted_clear =
+                            grid.get_cell_barrier(region.coord, cx, cy) == BarrierResult::Clear;
+                        total += 1;
+                        if region_clear == extracted_clear {
+                            matched += 1;
+                        }
+                    }
+                }
+            }
+            // ExtractedMap collapses sub-cell triangles and non-normal obstacles to 1-bit walkability (~92% exact parity).
+            assert!(
+                total > 0 && matched * 100 / total >= 90,
+                "Map 100 ExtractedMap column-major layout should align with Region_C.dat ({matched}/{total} cells matched)"
+            );
+        }
+
+        // Verify A* with default config finds a multi-region path between two distinct reachable cells.
+        if map_id == 200 {
+            let w = parsed.width as usize;
+            let h = parsed.height as usize;
+            let mut visited = vec![false; w * h];
+            let mut pair = None;
+
+            'search: for sx in (w / 4)..(3 * w / 4) {
+                for sy in (h / 4)..(3 * h / 4) {
+                    let seed_idx = sx * h + sy;
+                    if !parsed.walkable[seed_idx] || visited[seed_idx] {
+                        continue;
+                    }
+                    let start = CellCoord::new(sx as i32, sy as i32);
+                    let mut queue = VecDeque::new();
+                    visited[seed_idx] = true;
+                    queue.push_back((sx, sy));
+
+                    while let Some((cx, cy)) = queue.pop_front() {
+                        let dist = (cx as i32 - start.gx).abs() + (cy as i32 - start.gy).abs();
+                        let cross_region = (cx as i32 / REGION_CELL_WIDTH)
+                            != (start.gx / REGION_CELL_WIDTH)
+                            && (cy as i32 / REGION_CELL_HEIGHT) != (start.gy / REGION_CELL_HEIGHT);
+                        if dist >= 80 && cross_region {
+                            pair = Some((start, CellCoord::new(cx as i32, cy as i32)));
+                            break 'search;
+                        }
+                        for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                            let nx = cx as isize + dx;
+                            let ny = cy as isize + dy;
+                            if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
+                                continue;
+                            }
+                            let nidx = (nx as usize) * h + (ny as usize);
+                            if parsed.walkable[nidx] && !visited[nidx] {
+                                visited[nidx] = true;
+                                queue.push_back((nx as usize, ny as usize));
+                            }
+                        }
+                    }
+                }
+            }
+
+            let (start, goal) = pair.expect("find two distant reachable walkable cells on Map 200");
+            assert_ne!(start, goal);
+
+            let mut pf = AStarPathfinder::new();
+            let res = pf
+                .find_path(&grid, start, goal)
+                .expect("A* should find multi-region path on Map 200");
+            assert_eq!(res.clamped_start, start);
+            assert_eq!(res.clamped_goal, goal);
+            assert_eq!(res.waypoints.first().copied(), Some(start));
+            assert_eq!(res.waypoints.last().copied(), Some(goal));
+            assert!(
+                res.waypoints.len() > 1,
+                "expected multi-waypoint path, got {}",
+                res.waypoints.len()
+            );
+            assert!(
+                res.expansions > 0,
+                "expected A* to expand nodes, got 0 expansions"
+            );
+        }
+    }
 }
