@@ -714,3 +714,148 @@ fn hidden_entities_skip_vfs_load_and_evict_cached_visuals() {
     assert_eq!(bridge.cached_visual_count(), 0);
     assert_eq!(bridge.load_attempts_total(), attempts_before_unbound);
 }
+
+#[test]
+fn action_independent_normal_npc_failure_suppresses_retries_across_stance_transitions() {
+    let guard = OverlayGuard::new("corrupt_mesh_suppression");
+    let vfs = overlay_vfs_with(&guard, r"\image\enemy\001\001.mesh", b"CORRUPT_MESH");
+    let mut bridge = WorldRenderBridge::new(Arc::clone(&vfs)).expect("bridge init");
+    let (mut world, _player_key) = setup_world_with_local_player(&vfs);
+
+    let npc_dw_id = 0x8001;
+    let npc_key = world
+        .spawn_from_setting_idx(npc_dw_id, (4u32 << 16) | 1, Some(ACTIVE_MPS))
+        .expect("spawn wooden dummy npc");
+    assert_eq!(world.get(npc_key).expect("npc").npc_res_type, "木人桩");
+
+    // Exhaust MAX_VISUAL_LOAD_ATTEMPTS in Stand.
+    for _ in 0..MAX_VISUAL_LOAD_ATTEMPTS {
+        bridge.advance_visuals(&world, 16.0);
+    }
+    assert!(bridge.get_visual(npc_key).is_none());
+    let failure = bridge.failure_for(npc_key).expect("failure recorded");
+    assert_eq!(failure.attempts, MAX_VISUAL_LOAD_ATTEMPTS);
+    assert!(failure.action_independent);
+    assert!(
+        failure.last_error.contains("corrupt mesh"),
+        "unexpected error: {}",
+        failure.last_error
+    );
+
+    let attempts_after_failure = bridge.load_attempts_total();
+    for doing in [
+        NpcDoing::Walk,
+        NpcDoing::Run,
+        NpcDoing::Attack,
+        NpcDoing::Hurt,
+    ] {
+        world.get_mut(npc_key).expect("npc").doing = doing;
+        bridge.advance_visuals(&world, 16.0);
+        assert_eq!(
+            bridge.load_attempts_total(),
+            attempts_after_failure,
+            "action-independent failure must not retry on transition to {doing:?}"
+        );
+        assert!(bridge.get_visual(npc_key).is_none());
+        let retained = bridge.failure_for(npc_key).expect("failure retained");
+        assert_eq!(retained.attempts, MAX_VISUAL_LOAD_ATTEMPTS);
+        assert!(retained.action_independent);
+    }
+
+    // Despawning the entity clears its failure entry.
+    assert!(world.remove_remote_by_dw_id(npc_dw_id).is_some());
+    bridge.advance_visuals(&world, 16.0);
+    assert!(bridge.failure_for(npc_key).is_none());
+    assert_eq!(bridge.failed_visual_count(), 0);
+}
+
+#[test]
+fn changing_normal_npc_display_type_resets_action_independent_suppression() {
+    let guard = OverlayGuard::new("corrupt_mtl_reset");
+    let vfs = overlay_vfs_with(&guard, r"\image\enemy\001\001a.Mtl", b"CORRUPT_MTL");
+    let mut bridge = WorldRenderBridge::new(Arc::clone(&vfs)).expect("bridge init");
+    let (mut world, _player_key) = setup_world_with_local_player(&vfs);
+
+    let npc_key = world
+        .spawn_from_setting_idx(0x8002, (4u32 << 16) | 1, Some(ACTIVE_MPS))
+        .expect("spawn wooden dummy npc");
+
+    for _ in 0..MAX_VISUAL_LOAD_ATTEMPTS {
+        bridge.advance_visuals(&world, 16.0);
+    }
+    let failure = bridge.failure_for(npc_key).expect("failure recorded");
+    assert!(failure.action_independent);
+    let attempts_after_failure = bridge.load_attempts_total();
+
+    // Stance transition stays suppressed while display_type is unchanged.
+    world.get_mut(npc_key).expect("npc").doing = NpcDoing::Walk;
+    bridge.advance_visuals(&world, 16.0);
+    assert_eq!(bridge.load_attempts_total(), attempts_after_failure);
+
+    // Changing display_type resets suppression and loads the new visual.
+    world.get_mut(npc_key).expect("npc").npc_res_type = "山贼头目".to_string();
+    bridge.advance_visuals(&world, 16.0);
+    assert_eq!(bridge.load_attempts_total(), attempts_after_failure + 1);
+    assert!(bridge.failure_for(npc_key).is_none());
+    assert_eq!(bridge.failed_visual_count(), 0);
+    let inst = bridge
+        .get_visual(npc_key)
+        .expect("new display_type visual loaded");
+    assert_eq!(
+        inst.request_key,
+        VisualRequestKey::NormalNpc {
+            display_type: "山贼头目".to_string(),
+            action: LogicalAction::Walk,
+        }
+    );
+}
+
+#[test]
+fn action_specific_normal_npc_failure_still_retries_on_other_actions() {
+    let base_vfs = real_vfs();
+    let ani_path = r"\image\enemy\001\001a.Ani";
+    let mut zero_interval_bytes = read_vfs_gbk(&base_vfs, ani_path).expect("read real 001a.Ani");
+    let offsets = find_clip_patch_offsets(&zero_interval_bytes, "被击01");
+    zero_interval_bytes[offsets.interval_offset..offsets.interval_offset + 4]
+        .copy_from_slice(&0.0f32.to_le_bytes());
+
+    let guard = OverlayGuard::new("action_specific_recovery");
+    let vfs = overlay_vfs_with(&guard, ani_path, &zero_interval_bytes);
+    let mut bridge = WorldRenderBridge::new(Arc::clone(&vfs)).expect("bridge init");
+    let (mut world, _player_key) = setup_world_with_local_player(&vfs);
+
+    let npc_key = world
+        .spawn_from_setting_idx(0x8003, (4u32 << 16) | 1, Some(ACTIVE_MPS))
+        .expect("spawn wooden dummy npc");
+    world.get_mut(npc_key).expect("npc").doing = NpcDoing::Hurt;
+
+    // Hurt fails with action-specific InvalidPose (non-positive clip duration).
+    for _ in 0..MAX_VISUAL_LOAD_ATTEMPTS {
+        bridge.advance_visuals(&world, 16.0);
+    }
+    assert!(bridge.get_visual(npc_key).is_none());
+    let failure = bridge.failure_for(npc_key).expect("hurt failure recorded");
+    assert_eq!(failure.attempts, MAX_VISUAL_LOAD_ATTEMPTS);
+    assert!(!failure.action_independent);
+
+    // Staying in Hurt suppresses repeated retries.
+    let attempts_after_hurt = bridge.load_attempts_total();
+    bridge.advance_visuals(&world, 16.0);
+    assert_eq!(bridge.load_attempts_total(), attempts_after_hurt);
+
+    // Transitioning to Stand (valid clip "站立01") must NOT be suppressed.
+    world.get_mut(npc_key).expect("npc").doing = NpcDoing::Stand;
+    bridge.advance_visuals(&world, 16.0);
+    assert_eq!(bridge.load_attempts_total(), attempts_after_hurt + 1);
+    assert!(bridge.failure_for(npc_key).is_none());
+    match &bridge
+        .get_visual(npc_key)
+        .expect("stand visual loaded")
+        .model
+    {
+        EntityVisualModel::NormalNpc { model, .. } => {
+            assert_eq!(model.active_clip.as_deref(), Some("站立01"));
+        }
+        other => panic!("expected NormalNpc, got {other:?}"),
+    }
+}

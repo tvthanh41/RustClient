@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 158 | 141 | 0 | 17 |
+| 158 | 142 | 0 | 16 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -149,7 +149,7 @@
 | [TASK-22-65B](Task-22-65B.md) | `HIGH` | Emit spatial missile, skill (Burst/Target/Persist), and character/monster/NPC action audio events into `RenderFrame` | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-63A](Task-22-63A.md), [TASK-22-65A](Task-22-65A.md) |
 | [TASK-22-65C](Task-22-65C.md) | `HIGH` | Wire spatial missile, skill, and character/monster/NPC SFX playback and loop lifecycle in `WorldAudioDirector` and `ScreenHost` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-63B](Task-22-63B.md), [TASK-22-64C](Task-22-64C.md), [TASK-22-65B](Task-22-65B.md) |
 | [TASK-22-66A](Task-22-66A.md) | `CRITICAL` | Sanitize legacy `.mesh` non-finite UVs, normals, weights, and unreferenced NaN positions (`022.mesh` / `Đãng Đao Khách`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | — |
-| [TASK-22-66B](Task-22-66B.md) | `MEDIUM` | Deduplicate action-independent NPC visual load failures in `WorldRenderBridge` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | — |
+| [TASK-22-66B](Task-22-66B.md) | `MEDIUM` | Deduplicate action-independent NPC visual load failures in `WorldRenderBridge` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | — |
 | [TASK-22-67A](Task-22-67A.md) | `CRITICAL` | Implement `MissleReferenceFrame` origin, rotated `CollidRangeW×H` cross-region collision, hit snap, and missile `dir` propagation | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | — |
 | [TASK-22-67B](Task-22-67B.md) | `CRITICAL` | Implement `MisslesForm 0..=4` multi-missile spawning, Lua `SKILL_LEVEL_MISSLE_ATTRIB` overrides, piercing persistence, and chained child skills | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-67A](Task-22-67A.md) |
 | [TASK-22-67C](Task-22-67C.md) | `CRITICAL` | Fix `.3e` Type-6 Z-scale, negative scale, `dir` heading yaw, Track 5 pivot, color bias, `tex_fps == 0`, and one-shot duration cap | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-66B](Task-22-66B.md), [TASK-22-67B](Task-22-67B.md) |

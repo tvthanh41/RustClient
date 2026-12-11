@@ -18,7 +18,7 @@ use jx2_vfs::VirtualFileSystem;
 
 use crate::action_duration::{DurationPreparation, SIMULATION_TICK_MS};
 use crate::entity::{EntityKey, NpcKind, WorldEntity};
-use crate::error::WorldError;
+use crate::error::{NpcVisualError, WorldError};
 use crate::fsm::NpcDoing;
 use crate::nameplate::{
     build_overhead_with_offset, OverheadDisplayOptions, OverheadOverlayDescriptor,
@@ -152,6 +152,39 @@ pub struct FailedVisualEntry {
     pub request_key: VisualRequestKey,
     pub attempts: u32,
     pub last_error: String,
+    /// Suppresses retries across `LogicalAction` transitions for the same `NormalNpc` `display_type`.
+    pub action_independent: bool,
+}
+
+impl FailedVisualEntry {
+    fn matches_request(&self, request_key: &VisualRequestKey) -> bool {
+        if self.action_independent {
+            matches!(
+                (&self.request_key, request_key),
+                (
+                    VisualRequestKey::NormalNpc {
+                        display_type: failed_display,
+                        ..
+                    },
+                    VisualRequestKey::NormalNpc { display_type, .. },
+                ) if failed_display == display_type
+            )
+        } else {
+            self.request_key == *request_key
+        }
+    }
+}
+
+fn is_action_independent_visual_error(err: &WorldError) -> bool {
+    matches!(
+        err,
+        WorldError::NpcVisual(
+            NpcVisualError::Missing { .. }
+                | NpcVisualError::Corrupt { .. }
+                | NpcVisualError::EmptyGeometry { .. }
+                | NpcVisualError::InvalidGeometry { .. }
+        )
+    )
 }
 
 /// Visual presentation descriptor for one active non-waiting missile.
@@ -549,9 +582,13 @@ impl WorldRenderBridge {
             }
 
             if let Some(entry) = self.failures.get(&key) {
-                if entry.request_key == request_key && entry.attempts >= MAX_VISUAL_LOAD_ATTEMPTS {
-                    self.visuals.remove(&key);
-                    continue;
+                if entry.matches_request(&request_key) {
+                    if entry.attempts >= MAX_VISUAL_LOAD_ATTEMPTS {
+                        self.visuals.remove(&key);
+                        continue;
+                    }
+                } else {
+                    self.failures.remove(&key);
                 }
             }
 
@@ -628,6 +665,7 @@ impl WorldRenderBridge {
                 }
                 Err(err) => {
                     self.visuals.remove(&key);
+                    let action_independent = is_action_independent_visual_error(&err);
                     let err_msg = err.to_string();
                     tracing::warn!(
                         entity_key = ?key,
@@ -636,9 +674,10 @@ impl WorldRenderBridge {
                         "visual resource load failed"
                     );
                     match self.failures.get_mut(&key) {
-                        Some(entry) if entry.request_key == request_key => {
+                        Some(entry) if entry.matches_request(&request_key) => {
                             entry.attempts = entry.attempts.saturating_add(1);
                             entry.last_error = err_msg;
+                            entry.action_independent = action_independent;
                         }
                         _ => {
                             self.failures.insert(
@@ -647,6 +686,7 @@ impl WorldRenderBridge {
                                     request_key,
                                     attempts: 1,
                                     last_error: err_msg,
+                                    action_independent,
                                 },
                             );
                         }

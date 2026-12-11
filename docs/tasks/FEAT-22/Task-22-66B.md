@@ -1,6 +1,6 @@
 # TASK-22-66B: Deduplicate action-independent NPC visual load failures in `WorldRenderBridge`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1.5h — stop and re-plan before exceeding 2.5h
@@ -38,10 +38,11 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-world/src/visual_resources.rs` (owned by `TASK-22-69A`).
 
 ## Done when
-- [ ] Action-independent `NormalNpc` failures do not re-attempt or re-warn across `LogicalAction` transitions (`crates/jx2-world/src/render_bridge.rs`).
-- [ ] Regression tests pass in `crates/jx2-world/tests/render_bridge_cache_tests.rs` (production caller: `WorldRenderBridge::reconcile_active_entities`).
-- [ ] Scoped tests pass: `cargo test -p jx2-world --test render_bridge_cache_tests --test render_bridge_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-world --test render_bridge_cache_tests --test render_bridge_tests -- -D warnings` and `cargo fmt -p jx2-world -- --check`
-- [ ] No field/state is written but never read.
+- [x] Action-independent `NormalNpc` failures do not re-attempt or re-warn across `LogicalAction` transitions (`crates/jx2-world/src/render_bridge.rs`).
+- [x] Regression tests pass in `crates/jx2-world/tests/render_bridge_cache_tests.rs` (production caller: `WorldRenderBridge::reconcile_active_entities`).
+- [x] Scoped tests pass: `cargo test -p jx2-world --test render_bridge_cache_tests --test render_bridge_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-world --test render_bridge_cache_tests --test render_bridge_tests -- -D warnings` and `cargo fmt -p jx2-world -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-11: 4 Neon — Deduplicated action-independent `NormalNpc` failures by `display_type` via `FailedVisualEntry::action_independent` in `render_bridge.rs` with 3 regression/boundary tests; 19 passed (10 cache + 9 bridge), clippy/fmt clean.
