@@ -435,6 +435,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 dir: (i % 64) as u8,
                 spatial: mps_to_map(WorldMpsCoord::new_2d(mps_x, mps_y)),
                 last_sync_tick: current_tick,
+                spawn_tick: current_tick,
             },
         );
     }

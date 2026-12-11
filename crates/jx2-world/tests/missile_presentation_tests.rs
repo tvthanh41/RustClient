@@ -273,9 +273,17 @@ fn missile_scene_tracks_one_phase_and_stale_cleanup_boundary() {
         &ServerPacket::MissileSync(sync_vanish)
     ));
     let frame_vanish_a = sim.render_snapshot(&camera, 16.0);
-    assert_eq!(frame_vanish_a.missiles.len(), 1);
-    assert_eq!(frame_vanish_a.missiles[0].phase, MissilePhase::Vanish);
-    assert_eq!(frame_vanish_a.missiles[0].sfx_raw, b"aura_vanish.3e");
+    assert!(
+        frame_vanish_a.missiles.is_empty(),
+        "Vanish SFX must render exclusively via skill_effects, not collect_missiles"
+    );
+    let vanish_fx = frame_vanish_a
+        .skill_effects
+        .iter()
+        .find(|fx| fx.raw_sfx_path == b"aura_vanish.3e")
+        .expect("VanishSFX emitted into skill_effects");
+    assert_eq!(vanish_fx.elapsed_ms, 0.0);
+    assert!(!vanish_fx.looping);
     assert_eq!(frame_vanish_a.missile_audio_events.len(), 1);
     assert_eq!(
         frame_vanish_a.missile_audio_events[0].phase,
@@ -288,7 +296,7 @@ fn missile_scene_tracks_one_phase_and_stale_cleanup_boundary() {
     );
 
     let frame_vanish_b = sim.render_snapshot(&camera, 16.0);
-    assert_eq!(frame_vanish_b.missiles.len(), 1);
+    assert!(frame_vanish_b.missiles.is_empty());
     assert!(frame_vanish_b.missile_audio_events.is_empty());
 }
 
@@ -501,10 +509,50 @@ fn missile_collision_sync_emits_target_sfx_descriptor() {
     assert!(feed_packet(&mut sim, &ServerPacket::MissileSync(sync_hit)));
 
     let frame = sim.render_snapshot(&camera, 16.0);
-    assert_eq!(frame.skill_effects.len(), 1);
-    assert_eq!(frame.skill_effects[0].raw_sfx_path, b"hit_target.3e");
-    assert_eq!(frame.skill_effects[0].world_mps, (150, 250));
-    assert!(frame.skill_effects[0].height > 0);
+    assert_eq!(frame.skill_effects.len(), 2);
+    let target_fx = frame
+        .skill_effects
+        .iter()
+        .find(|fx| fx.raw_sfx_path == b"hit_target.3e")
+        .expect("TargetSFX emitted");
+    assert_eq!(target_fx.world_mps, (150, 250));
+    assert!(target_fx.height > 0);
+    let collision_fx = frame
+        .skill_effects
+        .iter()
+        .find(|fx| fx.raw_sfx_path == b"aura_hit.3e")
+        .expect("CollisionSFX emitted");
+    assert_eq!(collision_fx.world_mps, (150, 250));
+    assert_eq!(collision_fx.elapsed_ms, 0.0);
+    assert!(!collision_fx.looping);
+
+    // Repeated Collision sync while still in Collision does not duplicate CollisionSFX.
+    assert!(feed_packet(&mut sim, &ServerPacket::MissileSync(sync_hit)));
+    let frame_repeat = sim.render_snapshot(&camera, 16.0);
+    assert!(
+        frame_repeat.missiles.is_empty(),
+        "Collision SFX must not be double-emitted via collect_missiles"
+    );
+    assert_eq!(
+        frame_repeat
+            .skill_effects
+            .iter()
+            .filter(|fx| fx.raw_sfx_path == b"aura_hit.3e")
+            .count(),
+        1
+    );
+
+    // Next tick transitions Collision -> Vanish and spawns VanishSFX once at elapsed_ms = 0.0.
+    sim.step_ticks(1);
+    let frame_vanish = sim.render_snapshot(&camera, 16.0);
+    assert!(frame_vanish.missiles.is_empty());
+    let vanish_fx = frame_vanish
+        .skill_effects
+        .iter()
+        .find(|fx| fx.raw_sfx_path == b"aura_vanish.3e")
+        .expect("VanishSFX emitted");
+    assert_eq!(vanish_fx.elapsed_ms, 0.0);
+    assert!(!vanish_fx.looping);
 }
 
 fn npc_normal_sync_packet(
@@ -715,4 +763,113 @@ fn predicted_missile_collision_anchors_target_sfx_to_hit_entity_or_impact_mps() 
         "mid-air TargetSFX must use impact mps away from TargetA, got {:?}",
         midair_fx.fallback_mps
     );
+}
+
+#[test]
+fn real_pak_tuy_quyen_112_spawns_missile_68_at_cast_start_and_vanish_3e_at_elapsed_zero() {
+    let client_path = Path::new(r"D:\Games\Volam\Client-2021-Offline-Original");
+    if !client_path.exists() {
+        eprintln!(
+            "Skipping real client test: {} not found",
+            client_path.display()
+        );
+        return;
+    }
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in ["update_c.pak"]
+        .into_iter()
+        .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+    {
+        let pak_path = data_dir.join(pak_name);
+        if pak_path.exists() {
+            if let Ok(archive) = PakArchive::open(&pak_path) {
+                vfs.add_package(archive);
+            }
+        }
+    }
+
+    let mut sim = WorldSimulation::new(Arc::new(vfs)).expect("WorldSimulation::new must succeed");
+    let camera = IsometricCamera::with_focus(0, 0, 1280, 720);
+
+    assert!(feed_packet(
+        &mut sim,
+        &sync_world_packet(1, RegionCoord::new(0, 0))
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, (500, 420))
+    ));
+
+    let row = sim
+        .world
+        .skills
+        .combat_row(112)
+        .expect("Skill 112 (Tuy Quyen) in skills.txt");
+    assert_eq!(row.missile_id, 68);
+    assert_eq!(row.burst_time, 19);
+    assert_eq!(row.missile_wait_time, 18);
+
+    let local_key = sim.world.local_player.expect("local player exists");
+    {
+        let entity = sim.world.get_mut(local_key).expect("local entity");
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 500,
+            target_y: 420,
+            frames: Some(23),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 112,
+            skill_level: 1,
+            target: WireAttackTarget::GroundMps { x: 500, y: 420 },
+            release_frame: 19,
+            total_frames: 23,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 1,
+        });
+    }
+
+    // Tick 1: Missile 68 spawns immediately at cast start with wait_ticks = 17.
+    sim.step_ticks(1);
+    let (_, m1) = sim
+        .world
+        .missiles
+        .iter()
+        .next()
+        .expect("missile 68 spawned");
+    assert_eq!(m1.def_id, 68);
+    assert_eq!(m1.wait_ticks, 17);
+    assert_eq!(m1.phase, MissilePhase::Wait);
+
+    // Tick 17: Wait -> Fly with phase-local elapsed_ms = 0.0 and empty FlySFX.
+    sim.step_ticks(16);
+    let frame_fly = sim.render_snapshot(&camera, 16.0);
+    assert_eq!(frame_fly.missiles.len(), 1);
+    assert_eq!(frame_fly.missiles[0].phase, MissilePhase::Fly);
+    assert_eq!(frame_fly.missiles[0].elapsed_ms, 0.0);
+    assert!(frame_fly.missiles[0].sfx_raw.is_empty());
+
+    // Tick 19: Missile 68 enters Vanish and spawns VanishSFX `308_a2(醉拳).3e` at elapsed_ms = 0.0.
+    sim.step_ticks(2);
+    let frame_vanish = sim.render_snapshot(&camera, 16.0);
+    assert!(
+        frame_vanish.missiles.is_empty(),
+        "Vanish phase must not emit a duplicate MissileRenderDescriptor"
+    );
+    let expected_vanish = sim
+        .world
+        .missile_table
+        .get_res(68)
+        .expect("Missile 68 resource entry")
+        .vanish_sfx_raw
+        .clone();
+    assert!(!expected_vanish.is_empty());
+    let vanish_fx = frame_vanish
+        .skill_effects
+        .iter()
+        .find(|fx| fx.raw_sfx_path == expected_vanish)
+        .expect("VanishSFX 308_a2 must spawn into skill_effects");
+    assert_eq!(vanish_fx.elapsed_ms, 0.0);
+    assert!(!vanish_fx.looping);
 }

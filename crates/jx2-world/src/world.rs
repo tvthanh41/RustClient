@@ -72,6 +72,7 @@ pub struct ActiveSkillEffect {
     pub anchor_dw_id: Option<u32>,
     pub fallback_mps: (i32, i32),
     pub pos_slot: u8,
+    pub height_override: Option<i32>,
     pub start_tick: u64,
     pub wait_ticks: u16,
     pub looping: bool,
@@ -215,6 +216,7 @@ pub struct WorldState {
     pending_missile_spawns: Vec<CastReleaseEvent>,
     skill_effects: Vec<ActiveSkillEffect>,
     presented_burst_casts: HashMap<EntityKey, (u16, u32)>,
+    spawned_burst_missiles: HashMap<EntityKey, (u16, u32)>,
     pub combat_formula: crate::attr_tables::GlobalCombatFormulaConfig,
     pub level_exp: crate::attr_tables::LevelExpTable,
     pub title_table: crate::attr_tables::PlayerTitleTable,
@@ -254,6 +256,7 @@ impl WorldState {
             pending_missile_spawns: Vec::new(),
             skill_effects: Vec::new(),
             presented_burst_casts: HashMap::new(),
+            spawned_burst_missiles: HashMap::new(),
             combat_formula: Default::default(),
             level_exp: Default::default(),
             title_table: Default::default(),
@@ -299,6 +302,7 @@ impl WorldState {
                     anchor_dw_id: Some(dw_id),
                     fallback_mps: (mps.x, mps.y),
                     pos_slot: slot.pos,
+                    height_override: None,
                     start_tick: self.current_tick,
                     wait_ticks: slot.waittime_ticks,
                     looping: false,
@@ -319,6 +323,7 @@ impl WorldState {
                 anchor_dw_id: Some(caster_dw_id),
                 fallback_mps: caster_mps,
                 pos_slot: slot.pos,
+                height_override: None,
                 start_tick: self.current_tick,
                 wait_ticks: slot.waittime_ticks,
                 looping: false,
@@ -344,11 +349,70 @@ impl WorldState {
                 anchor_dw_id,
                 fallback_mps,
                 pos_slot: slot.pos,
+                height_override: None,
                 start_tick,
                 wait_ticks: slot.waittime_ticks,
                 looping: false,
                 crit: false,
             });
+        }
+    }
+
+    pub(crate) fn queue_cast_start_missile_spawn(&mut self, key: EntityKey) {
+        let Some(entity) = self.entities.get(key) else {
+            return;
+        };
+        let Some(cast) = entity.active_cast else {
+            return;
+        };
+        if self.spawned_burst_missiles.get(&key) == Some(&(cast.skill_id, cast.cast_seq)) {
+            return;
+        }
+        let dw_id = entity.dw_id;
+        let entities = &self.entities;
+        self.spawned_burst_missiles
+            .retain(|k, _| entities.contains_key(*k));
+        self.spawned_burst_missiles
+            .insert(key, (cast.skill_id, cast.cast_seq));
+        if self
+            .skills
+            .combat_row(cast.skill_id)
+            .is_some_and(|row| row.missile_id != 0)
+        {
+            self.pending_missile_spawns.push(CastReleaseEvent {
+                caster_dw_id: dw_id,
+                skill_id: cast.skill_id,
+                skill_level: cast.skill_level,
+                target: cast.target,
+                tick: self.current_tick,
+            });
+        }
+    }
+
+    pub(crate) fn consume_missile_phase_sfx_events(&mut self, tick: u64) {
+        let events = self.missiles.drain_phase_sfx_events();
+        for ev in events {
+            let Some(res) = self.missile_table.get_res(ev.def_id) else {
+                continue;
+            };
+            let raw_path = match ev.phase {
+                jx2_combat::MissilePhase::Collision => &res.collision_sfx_raw,
+                jx2_combat::MissilePhase::Vanish => &res.vanish_sfx_raw,
+                jx2_combat::MissilePhase::Wait | jx2_combat::MissilePhase::Fly => continue,
+            };
+            if has_non_empty_sfx_path(raw_path) {
+                self.skill_effects.push(ActiveSkillEffect {
+                    raw_sfx_path: raw_path.clone(),
+                    anchor_dw_id: None,
+                    fallback_mps: ev.world_mps,
+                    pos_slot: 0,
+                    height_override: Some(ev.height),
+                    start_tick: tick,
+                    wait_ticks: 0,
+                    looping: false,
+                    crit: ev.crit,
+                });
+            }
         }
     }
 
@@ -1567,6 +1631,7 @@ impl WorldState {
     pub fn remove_entity(&mut self, key: EntityKey) -> Option<WorldEntity> {
         self.verified_absent_counterparts.remove(&key);
         self.presented_burst_casts.remove(&key);
+        self.spawned_burst_missiles.remove(&key);
         if Some(key) == self.local_player {
             self.local_player = None;
             self.reconcile_local_skills_owner(None);
@@ -1641,6 +1706,7 @@ impl WorldState {
 
     fn reset_entity_to_stand(&mut self, key: EntityKey) {
         self.presented_burst_casts.remove(&key);
+        self.spawned_burst_missiles.remove(&key);
         if let Some(entity) = self.entities.get_mut(key) {
             entity.doing = NpcDoing::Stand;
             entity.target_mps = None;
@@ -1676,6 +1742,7 @@ impl WorldState {
                     entity.dir = dir;
                     if stopped {
                         self.presented_burst_casts.remove(&key);
+                        self.spawned_burst_missiles.remove(&key);
                         entity.doing = NpcDoing::Stand;
                         entity.target_mps = None;
                         entity.knockback_speed = 0;
@@ -1829,7 +1896,13 @@ impl WorldState {
                         .and_then(|e| e.active_cast.map(|c| (c.skill_id, c.cast_seq)));
                     if let Some((skill_id, cast_seq)) = cast_burst {
                         self.spawn_cast_burst_effects(key, skill_id, cast_seq);
+                        self.queue_cast_start_missile_spawn(key);
                     }
+                    let is_zero_missile = cast_burst.is_some_and(|(skill_id, _)| {
+                        self.skills
+                            .combat_row(skill_id)
+                            .is_some_and(|row| row.missile_id == 0)
+                    });
                     let entity = self
                         .entities
                         .get_mut(key)
@@ -1852,7 +1925,9 @@ impl WorldState {
                             let mps = entity.mps_pos();
                             released_end_sfx = Some((entity.dw_id, cast.skill_id, (mps.x, mps.y)));
                             self.cast_release_events.push(release_ev);
-                            self.pending_missile_spawns.push(release_ev);
+                            if is_zero_missile {
+                                self.pending_missile_spawns.push(release_ev);
+                            }
                             if Some(key) == self.local_player {
                                 self.cooldowns.record_cooldown(
                                     cast.skill_id,
@@ -1886,6 +1961,7 @@ impl WorldState {
                     }
                     if cleared_cast {
                         self.presented_burst_casts.remove(&key);
+                        self.spawned_burst_missiles.remove(&key);
                     }
                     if let Some((caster_dw_id, skill_id, caster_mps)) = released_end_sfx {
                         self.spawn_cast_end_effect(caster_dw_id, skill_id, caster_mps);
@@ -1919,6 +1995,7 @@ impl WorldState {
                     }
                     if cleared_cast {
                         self.presented_burst_casts.remove(&key);
+                        self.spawned_burst_missiles.remove(&key);
                     }
                 }
                 _ => {
@@ -2067,6 +2144,7 @@ impl WorldState {
         for (skill_id, anchor_dw_id, fallback_mps) in hit_target_sfx {
             self.spawn_target_sfx(skill_id, anchor_dw_id, fallback_mps, self.current_tick);
         }
+        self.consume_missile_phase_sfx_events(self.current_tick);
         self.skill_effects.retain(|fx| {
             if fx.looping {
                 return true;
@@ -2174,6 +2252,7 @@ impl WorldState {
                     } else {
                         0
                     },
+                    spawn_tick: self.current_tick,
                 },
             );
         }

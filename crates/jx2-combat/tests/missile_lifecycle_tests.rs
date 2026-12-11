@@ -1,5 +1,6 @@
 use jx2_combat::{
-    MissileDef, MissileEngine, MissilePhase, MissileSpawnParams, MissileTable, SkillTable,
+    MissileDef, MissileEngine, MissilePhase, MissilePhaseSfxEvent, MissileSpawnParams,
+    MissileTable, SkillTable,
 };
 use jx2_nav::{MapRegionRect, ObstacleGrid};
 use jx2_protocol::{MissileSyncPhase, S2cMissileSync};
@@ -214,4 +215,119 @@ fn collision_advances_to_vanish_then_retires_and_unloaded_region_retires_consist
     assert!(engine.get(key_unloaded).is_none());
     assert!(engine.get_by_net_id(6003).is_none());
     assert!(engine.is_empty());
+}
+
+#[test]
+fn phase_start_tick_updates_on_every_transition_and_terminal_sfx_events_deduplicate() {
+    let mut grid = ObstacleGrid::with_bounds(MapRegionRect::new(0, 0, 0, 0));
+    grid.insert_raw_region(
+        RegionCoord::new(0, 0),
+        [[0u8; REGION_CELL_HEIGHT as usize]; REGION_CELL_WIDTH as usize],
+    );
+    let (table, skills) = build_tables();
+    let mut engine = MissileEngine::new();
+
+    // 1. Predicted missile with MissileWaitTime = 18 -> wait_ticks = 17, lifetime = 2 + 17 = 19.
+    let mut def = make_def(68, 0, 0);
+    def.lifetime = 2;
+    def.auto_explode = 1;
+    let origin = mps_to_map(WorldMpsCoord::new_2d(64, 96));
+    let key = engine.spawn(
+        &def,
+        MissileSpawnParams {
+            skill_id: 112,
+            wait_ticks: 18,
+            spatial: origin,
+            spawn_tick: 10,
+            ..Default::default()
+        },
+    );
+    assert_eq!(engine.get(key).unwrap().wait_ticks, 17);
+    assert_eq!(engine.get(key).unwrap().phase, MissilePhase::Wait);
+    assert_eq!(engine.get(key).unwrap().phase_start_tick, 10);
+    assert!(engine.drain_phase_sfx_events().is_empty());
+
+    // Wait -> Fly at tick 27 (age = 17).
+    for t in 11..=27 {
+        engine.step_tick(t, Some(&grid), None, |_| None);
+    }
+    let m_fly = engine.get(key).unwrap();
+    assert_eq!(m_fly.phase, MissilePhase::Fly);
+    assert_eq!(m_fly.phase_start_tick, 27);
+    assert!(engine.drain_phase_sfx_events().is_empty());
+
+    // Fly -> Collision at tick 29 (age = 19 == lifetime).
+    engine.step_tick(28, Some(&grid), None, |_| None);
+    engine.step_tick(29, Some(&grid), None, |_| None);
+    let m_col = engine.get(key).unwrap();
+    assert_eq!(m_col.phase, MissilePhase::Collision);
+    assert_eq!(m_col.phase_start_tick, 29);
+    assert_eq!(
+        engine.drain_phase_sfx_events(),
+        vec![MissilePhaseSfxEvent {
+            def_id: 68,
+            phase: MissilePhase::Collision,
+            world_mps: (64, 96),
+            height: 60,
+            crit: false,
+        }]
+    );
+
+    // Collision -> Vanish at tick 30 emits Vanish once.
+    engine.step_tick(30, Some(&grid), None, |_| None);
+    let m_vanish = engine.get(key).unwrap();
+    assert_eq!(m_vanish.phase, MissilePhase::Vanish);
+    assert_eq!(m_vanish.phase_start_tick, 30);
+    assert_eq!(
+        engine.drain_phase_sfx_events(),
+        vec![MissilePhaseSfxEvent {
+            def_id: 68,
+            phase: MissilePhase::Vanish,
+            world_mps: (64, 96),
+            height: 60,
+            crit: false,
+        }]
+    );
+
+    // 2. Repeated S2C 0x2b Collision resets phase_start_tick without duplicating Collision SFX.
+    let sync_col_1 = S2cMissileSync {
+        phase: MissileSyncPhase::Collision,
+        skill_level: 1,
+        skill_id: 100,
+        mps_x: 32,
+        mps_y: 64,
+        missile_id: 7001,
+        launcher_dw_id: 1,
+    };
+    let net_key = engine
+        .apply_s2c_sync(&sync_col_1, &table, &skills, true, 40)
+        .expect("collision sync spawns");
+    assert_eq!(engine.get(net_key).unwrap().phase_start_tick, 40);
+    assert_eq!(engine.drain_phase_sfx_events().len(), 1);
+
+    // Repeated Collision at tick 43 refreshes phase_start_tick to 43 but emits 0 events.
+    assert_eq!(
+        engine.apply_s2c_sync(&sync_col_1, &table, &skills, true, 43),
+        Some(net_key)
+    );
+    assert_eq!(engine.get(net_key).unwrap().phase_start_tick, 43);
+    assert!(engine.drain_phase_sfx_events().is_empty());
+
+    // Subsequent Vanish via S2C 0x2b emits Vanish once and updates phase_start_tick to 45.
+    let sync_vanish = S2cMissileSync {
+        phase: MissileSyncPhase::Vanish,
+        ..sync_col_1
+    };
+    assert_eq!(
+        engine.apply_s2c_sync(&sync_vanish, &table, &skills, true, 45),
+        Some(net_key)
+    );
+    assert_eq!(engine.get(net_key).unwrap().phase_start_tick, 45);
+    assert_eq!(engine.drain_phase_sfx_events().len(), 1);
+
+    assert_eq!(
+        engine.apply_s2c_sync(&sync_vanish, &table, &skills, true, 46),
+        Some(net_key)
+    );
+    assert!(engine.drain_phase_sfx_events().is_empty());
 }

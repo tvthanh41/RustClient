@@ -579,7 +579,7 @@ fn headless_active_missile_renders_between_clear_and_ui() {
         world_mps: (500, 420),
         height: 0,
         dir: 0,
-        sfx_raw: Vec::new(),
+        sfx_raw: br"\effect\missile\missing_fly_fallback.3e".to_vec(),
         elapsed_ms: 0.0,
         crit: false,
     });

@@ -412,20 +412,26 @@ fn cast_release_spawns_homing_missile_preserving_drain_and_sync_world_clears_mis
         });
     }
 
-    // Tick 1: pre-release.
+    // Tick 1 (cast start): missile spawns immediately at Attack burst entry while CastReleaseEvent waits for release_frame.
     sim.step_ticks(1);
-    assert!(sim.world.missiles.is_empty());
+    assert_eq!(sim.world.missiles.len(), 1);
     assert!(sim.world.drain_cast_release_events().is_empty());
+    {
+        let (_, spawned) = sim.world.missiles.iter().next().expect("spawned missile");
+        assert_eq!(spawned.skill_id, 102);
+        assert_eq!(spawned.target_dw_id, Some(TARGET_NPC_ID));
+        assert_eq!(spawned.phase, MissilePhase::Fly);
+        assert_eq!(spawned.phase_start_tick, 1);
+        let mps = map_to_mps(&spawned.spatial);
+        assert_eq!((mps.x, mps.y), (64, 74));
+    }
 
-    // Tick 2: release_frame reached -> spawns missile AND preserves external CastReleaseEvent buffer.
+    // Tick 2: release_frame reached -> emits CastReleaseEvent without duplicating the missile.
     sim.step_ticks(1);
     assert_eq!(sim.world.missiles.len(), 1);
     let (_, spawned) = sim.world.missiles.iter().next().expect("spawned missile");
-    assert_eq!(spawned.skill_id, 102);
-    assert_eq!(spawned.target_dw_id, Some(TARGET_NPC_ID));
-    assert_eq!(spawned.phase, MissilePhase::Fly);
     let mps = map_to_mps(&spawned.spatial);
-    assert_eq!((mps.x, mps.y), (64, 74));
+    assert_eq!((mps.x, mps.y), (64, 84));
 
     let released = sim.world.drain_cast_release_events();
     assert_eq!(
@@ -441,7 +447,7 @@ fn cast_release_spawns_homing_missile_preserving_drain_and_sync_world_clears_mis
     assert_eq!(sim.world.get(local_key).unwrap().doing, NpcDoing::Cast);
 
     // Step until missile reaches the 3x3 Monster occupancy footprint without mutating life_percent.
-    sim.step_ticks(9);
+    sim.step_ticks(8);
     let (_, hit) = sim.world.missiles.iter().next().expect("missile tracked");
     assert_eq!(hit.phase, MissilePhase::Collision);
     let npc_key = sim.world.get_by_dw_id(TARGET_NPC_ID).unwrap();
@@ -701,16 +707,12 @@ fn world_simulation_step_ticks_drives_type1_sweep_local_cast_and_retirement() {
         .next()
         .expect("local type-1 alive");
     assert_eq!(local_type1.missile_type, 1);
-    assert_eq!(local_type1.last_sync_tick, 72);
+    // Cast-start spawn runs on tick 71 (Attack burst entry).
+    assert_eq!(local_type1.last_sync_tick, 71);
 
-    // Tick 90 (90 - 72 == 18): still alive.
+    // Tick 90 (90 - 71 == 19 > 18): retired on sweep tick 90.
     sim.step_ticks(18);
     assert_eq!(sim.world.current_tick, 90);
-    assert_eq!(sim.world.missiles.len(), 1);
-
-    // Tick 108 (108 - 72 == 36 > 18): retired.
-    sim.step_ticks(18);
-    assert_eq!(sim.world.current_tick, 108);
     assert!(sim.world.missiles.is_empty());
 
     // 3. Vanish completion retires normal missile after entering Vanish via 0x2b.
@@ -750,4 +752,108 @@ fn world_simulation_step_ticks_drives_type1_sweep_local_cast_and_retirement() {
     sim.step_ticks(1);
     assert!(sim.world.missiles.get_by_net_id(9103).is_none());
     assert!(sim.world.missiles.is_empty());
+}
+
+#[test]
+fn tuy_quyen_112_spawns_missile_68_at_cast_start_with_wait_17_and_emits_vanish_sfx() {
+    let dir = TempVfsDir::new("tuy_quyen_112");
+    let skills_tsv = concat!(
+        "ID\tType\tMaxLevel\tMaxExpandLevel\tUseRange\tBurstTime\tMissleID\tMissleWaitTime\tMissleNum\tMisslesForm\n",
+        "112\t1\t10\t10\t300\t19\t68\t18\t1\t0\n",
+    )
+    .as_bytes();
+    let missiles_defs = concat!(
+        "ID\tName\tType\tLifeTime\tHeight\tSpeed\tZSpeed\tZAcceleration\t",
+        "CollidRangeW\tCollidRangeH\tDamageRangeW\tDamageRangeH\tParam1\tParam2\t",
+        "AutoExplode\tMoveKind\tDamageNumLimit\n",
+        "68\tDrunkenFist\t2\t2\t0\t0\t0\t0\t1\t1\t1\t1\t0\t0\t0\t0\t-1\n",
+    )
+    .as_bytes();
+    let missiles_res = concat!(
+        "ID\tFlySFX\tCollisionSFX\tVanishSFX\tFlySound\tCollisionSound\tVanishSound\n",
+        "68\t\t\t丐帮\\308_a2(醉拳).3e\t\t\t\n",
+    )
+    .as_bytes();
+    write_minimal_world_files(&dir, skills_tsv, Some((missiles_defs, missiles_res)));
+    let mut sim = build_sim(&dir);
+
+    assert!(feed_packet(
+        &mut sim,
+        &sync_world_packet(1, RegionCoord::new(0, 0))
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, (64, 64))
+    ));
+
+    let local_key = sim.world.local_player.expect("local player exists");
+    {
+        let entity = sim.world.get_mut(local_key).expect("local entity");
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 64,
+            target_y: 64,
+            frames: Some(23),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 112,
+            skill_level: 1,
+            target: WireAttackTarget::GroundMps { x: 64, y: 64 },
+            release_frame: 19,
+            total_frames: 23,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 1,
+        });
+    }
+
+    // Tick 1: spawns Missile 68 immediately at cast start with wait_ticks = 17 (not 19 + 18).
+    sim.step_ticks(1);
+    assert_eq!(sim.world.missiles.len(), 1);
+    {
+        let (_, m) = sim
+            .world
+            .missiles
+            .iter()
+            .next()
+            .expect("missile 68 spawned");
+        assert_eq!(m.def_id, 68);
+        assert_eq!(m.wait_ticks, 17);
+        assert_eq!(m.phase, MissilePhase::Wait);
+        assert_eq!(m.phase_start_tick, 1);
+    }
+    assert!(sim.world.skill_effects().is_empty());
+
+    // Ticks 2..=17: transitions Wait -> Fly at tick 17.
+    sim.step_ticks(16);
+    {
+        let (_, m) = sim.world.missiles.iter().next().expect("missile 68 alive");
+        assert_eq!(m.phase, MissilePhase::Fly);
+        assert_eq!(m.phase_start_tick, 17);
+    }
+
+    // Tick 19 (release_frame): Missile 68 enters Vanish and spawns detached one-shot VanishSFX.
+    sim.step_ticks(2);
+    assert_eq!(sim.world.current_tick, 19);
+    {
+        let (_, m) = sim
+            .world
+            .missiles
+            .iter()
+            .next()
+            .expect("missile 68 in vanish");
+        assert_eq!(m.phase, MissilePhase::Vanish);
+        assert_eq!(m.phase_start_tick, 19);
+    }
+    let expected_vanish = "丐帮\\308_a2(醉拳).3e".as_bytes();
+    assert_eq!(sim.world.skill_effects().len(), 1);
+    let fx = &sim.world.skill_effects()[0];
+    assert_eq!(fx.raw_sfx_path.as_slice(), expected_vanish);
+    assert_eq!(fx.start_tick, 19);
+    assert_eq!(fx.wait_ticks, 0);
+    assert!(!fx.looping);
+
+    // Tick 20: Missile 68 retires, while detached VanishSFX remains active for its bounded lifetime.
+    sim.step_ticks(1);
+    assert!(sim.world.missiles.is_empty());
+    assert_eq!(sim.world.skill_effects().len(), 1);
 }

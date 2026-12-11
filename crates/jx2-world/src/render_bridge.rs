@@ -812,37 +812,34 @@ impl WorldRenderBridge {
             }
 
             let res = world.missile_table.get_res(m.def_id);
-            let (sfx_raw, sound_index, sound_raw) = match m.phase {
+            let (sound_index, sound_raw) = match m.phase {
                 MissilePhase::Wait => unreachable!(),
-                MissilePhase::Fly => (
-                    res.map(|r| r.fly_sfx_raw.clone()).unwrap_or_default(),
-                    0,
-                    res.map(|r| r.fly_sound_raw.clone()).unwrap_or_default(),
-                ),
+                MissilePhase::Fly => {
+                    let sfx_raw = res.map(|r| r.fly_sfx_raw.clone()).unwrap_or_default();
+                    let world_mps = map_to_mps(&m.spatial);
+                    missiles.push(MissileRenderDescriptor {
+                        def_id: m.def_id,
+                        phase: m.phase,
+                        world_mps: (world_mps.x, world_mps.y),
+                        height: m.height,
+                        dir: m.dir,
+                        sfx_raw,
+                        elapsed_ms: world.current_tick.saturating_sub(m.phase_start_tick) as f32
+                            * SIMULATION_TICK_MS,
+                        crit: false,
+                    });
+                    (0, res.map(|r| r.fly_sound_raw.clone()).unwrap_or_default())
+                }
                 MissilePhase::Collision => (
-                    res.map(|r| r.collision_sfx_raw.clone()).unwrap_or_default(),
                     1,
                     res.map(|r| r.collision_sound_raw.clone())
                         .unwrap_or_default(),
                 ),
                 MissilePhase::Vanish => (
-                    res.map(|r| r.vanish_sfx_raw.clone()).unwrap_or_default(),
                     2,
                     res.map(|r| r.vanish_sound_raw.clone()).unwrap_or_default(),
                 ),
             };
-
-            let world_mps = map_to_mps(&m.spatial);
-            missiles.push(MissileRenderDescriptor {
-                def_id: m.def_id,
-                phase: m.phase,
-                world_mps: (world_mps.x, world_mps.y),
-                height: m.height,
-                dir: m.dir,
-                sfx_raw,
-                elapsed_ms: (m.age.max(0) as f32) * SIMULATION_TICK_MS,
-                crit: false,
-            });
 
             if self.presented_missile_phases.get(&key) != Some(&m.phase) {
                 self.presented_missile_phases.insert(key, m.phase);
@@ -877,7 +874,9 @@ impl WorldRenderBridge {
             out.push(SkillEffectRenderDescriptor {
                 raw_sfx_path: fx.raw_sfx_path.clone(),
                 world_mps,
-                height: sfx_pos_height_tier(fx.pos_slot),
+                height: fx
+                    .height_override
+                    .unwrap_or_else(|| sfx_pos_height_tier(fx.pos_slot)),
                 elapsed_ms: elapsed_ticks as f32 * SIMULATION_TICK_MS,
                 looping: fx.looping,
                 crit: fx.crit,

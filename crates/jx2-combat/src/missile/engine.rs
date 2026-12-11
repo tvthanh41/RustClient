@@ -43,6 +43,16 @@ impl From<MissileSyncPhase> for MissilePhase {
     }
 }
 
+/// Terminal missile phase SFX event emitted once per phase entry (`0x005e9f93` / `0x005ea2e5`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissilePhaseSfxEvent {
+    pub def_id: u16,
+    pub phase: MissilePhase,
+    pub world_mps: (i32, i32),
+    pub height: i32,
+    pub crit: bool,
+}
+
 /// Runtime state for a single active missile instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActiveMissile {
@@ -55,6 +65,8 @@ pub struct ActiveMissile {
     pub launcher_dw_id: u32,
     pub target_dw_id: Option<u32>,
     pub phase: MissilePhase,
+    pub phase_start_tick: u64,
+    pub terminal_sfx_emitted_phase: Option<MissilePhase>,
     pub wait_ticks: i32,
     pub age: i32,
     pub lifetime: i32,
@@ -81,6 +93,7 @@ pub struct MissileSpawnParams {
     pub dir: u8,
     pub spatial: MapCellCoord,
     pub last_sync_tick: u64,
+    pub spawn_tick: u64,
 }
 
 /// Entity occupancy query evaluated for an active missile at its current spatial cell.
@@ -104,6 +117,7 @@ impl<T: EntityOccupancyQuery + ?Sized> MissileOccupancyQuery for T {
 pub struct MissileEngine {
     slots: SlotMap<MissileKey, ActiveMissile>,
     by_net_id: HashMap<u32, MissileKey>,
+    pending_phase_sfx: Vec<MissilePhaseSfxEvent>,
 }
 
 impl MissileEngine {
@@ -129,6 +143,12 @@ impl MissileEngine {
     pub fn clear(&mut self) {
         self.slots.clear();
         self.by_net_id.clear();
+        self.pending_phase_sfx.clear();
+    }
+
+    /// Drains pending terminal phase SFX events emitted by `step_tick` or `apply_s2c_sync`.
+    pub fn drain_phase_sfx_events(&mut self) -> Vec<MissilePhaseSfxEvent> {
+        std::mem::take(&mut self.pending_phase_sfx)
     }
 
     /// Returns a shared reference to the missile at `key`, if still alive.
@@ -199,6 +219,8 @@ impl MissileEngine {
             launcher_dw_id: params.launcher_dw_id,
             target_dw_id: params.target_dw_id,
             phase,
+            phase_start_tick: params.spawn_tick,
+            terminal_sfx_emitted_phase: None,
             wait_ticks,
             age: 0,
             lifetime,
@@ -246,7 +268,15 @@ impl MissileEngine {
                         missile.last_sync_tick = now_tick;
                     }
                     if missile.phase != target_phase {
-                        missile.phase = target_phase;
+                        transition_missile_phase(
+                            missile,
+                            target_phase,
+                            now_tick,
+                            &mut self.pending_phase_sfx,
+                        );
+                    } else if target_phase == MissilePhase::Collision {
+                        // Repeated Collision resets the .3e clock without duplicating terminal SFX (`0x0045d01a`).
+                        missile.phase_start_tick = now_tick;
                     }
                     return Some(key);
                 }
@@ -270,11 +300,19 @@ impl MissileEngine {
                 dir: 0,
                 spatial: mps_to_map(WorldMpsCoord::new_2d(sync.mps_x, sync.mps_y)),
                 last_sync_tick: if def.missile_type == 1 { now_tick } else { 0 },
+                spawn_tick: now_tick,
             },
         );
 
         if let Some(missile) = self.slots.get_mut(key) {
-            missile.phase = target_phase;
+            if missile.phase != target_phase {
+                transition_missile_phase(
+                    missile,
+                    target_phase,
+                    now_tick,
+                    &mut self.pending_phase_sfx,
+                );
+            }
         }
 
         Some(key)
@@ -299,6 +337,7 @@ impl MissileEngine {
         target_mps_fn: impl Fn(u32) -> Option<(i32, i32)>,
     ) {
         let by_net_id = &mut self.by_net_id;
+        let events = &mut self.pending_phase_sfx;
         self.slots.retain(|key, missile| {
             if grid.is_some_and(|g| !g.has_region(missile.spatial.region)) {
                 remove_net_id(by_net_id, key, missile.net_id);
@@ -310,7 +349,7 @@ impl MissileEngine {
             match missile.phase {
                 MissilePhase::Wait => {
                     if missile.age >= missile.wait_ticks {
-                        missile.phase = MissilePhase::Fly;
+                        transition_missile_phase(missile, MissilePhase::Fly, loop_rate, events);
                     }
                 }
                 MissilePhase::Fly => {
@@ -319,7 +358,12 @@ impl MissileEngine {
                             && missile.missile_type != 1
                             && missile.missile_type != 2)
                     {
-                        missile.phase = terminal_hit_phase(missile.auto_explode);
+                        transition_missile_phase(
+                            missile,
+                            terminal_hit_phase(missile.auto_explode),
+                            loop_rate,
+                            events,
+                        );
                         return true;
                     }
 
@@ -351,20 +395,24 @@ impl MissileEngine {
                         let mut stopped = false;
 
                         for _ in 0..full_steps {
-                            if check_and_step(missile, SUBSTEP_MPS, grid, occ) {
+                            if let Some(hit_phase) = check_and_step(missile, SUBSTEP_MPS, grid, occ)
+                            {
+                                transition_missile_phase(missile, hit_phase, loop_rate, events);
                                 stopped = true;
                                 break;
                             }
                         }
                         if !stopped {
-                            let _ = check_and_step(missile, rem_step, grid, occ);
+                            if let Some(hit_phase) = check_and_step(missile, rem_step, grid, occ) {
+                                transition_missile_phase(missile, hit_phase, loop_rate, events);
+                            }
                         }
                     } else if let Some(hit_phase) = check_current_cell(missile, grid, occ) {
-                        missile.phase = hit_phase;
+                        transition_missile_phase(missile, hit_phase, loop_rate, events);
                     }
                 }
                 MissilePhase::Collision => {
-                    missile.phase = MissilePhase::Vanish;
+                    transition_missile_phase(missile, MissilePhase::Vanish, loop_rate, events);
                 }
                 MissilePhase::Vanish => {
                     remove_net_id(by_net_id, key, missile.net_id);
@@ -395,6 +443,30 @@ impl MissileEngine {
 }
 
 #[inline]
+fn transition_missile_phase(
+    missile: &mut ActiveMissile,
+    new_phase: MissilePhase,
+    tick: u64,
+    events: &mut Vec<MissilePhaseSfxEvent>,
+) {
+    missile.phase = new_phase;
+    missile.phase_start_tick = tick;
+    if matches!(new_phase, MissilePhase::Collision | MissilePhase::Vanish)
+        && missile.terminal_sfx_emitted_phase != Some(new_phase)
+    {
+        missile.terminal_sfx_emitted_phase = Some(new_phase);
+        let mps = map_to_mps(&missile.spatial);
+        events.push(MissilePhaseSfxEvent {
+            def_id: missile.def_id,
+            phase: new_phase,
+            world_mps: (mps.x, mps.y),
+            height: missile.height,
+            crit: false,
+        });
+    }
+}
+
+#[inline]
 fn remove_net_id(by_net_id: &mut HashMap<u32, MissileKey>, key: MissileKey, net_id: Option<u32>) {
     if let Some(id) = net_id {
         if by_net_id.get(&id) == Some(&key) {
@@ -419,14 +491,13 @@ fn check_and_step(
     step_mps: i32,
     grid: Option<&ObstacleGrid>,
     occ: Option<&dyn MissileOccupancyQuery>,
-) -> bool {
+) -> Option<MissilePhase> {
     if let Some(hit_phase) = check_current_cell(missile, grid, occ) {
-        missile.phase = hit_phase;
-        return true;
+        return Some(hit_phase);
     }
 
     if step_mps <= 0 {
-        return false;
+        return None;
     }
 
     let mut next_spatial = missile.spatial;
@@ -443,13 +514,12 @@ fn check_and_step(
             ),
             BarrierResult::UnloadedRegion
         ) {
-            missile.phase = MissilePhase::Vanish;
-            return true;
+            return Some(MissilePhase::Vanish);
         }
     }
 
     missile.spatial = next_spatial;
-    false
+    None
 }
 
 fn check_current_cell(

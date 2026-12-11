@@ -330,6 +330,9 @@ impl WorldGpuRenderer {
     ) {
         let zoom_scale = inputs.camera.zoom_scale().max(0.01);
         for missile in missiles {
+            if trim_ascii_ws(&missile.sfx_raw).is_empty() {
+                continue;
+            }
             let Some(fallback_color) = missile_phase_fallback_color(missile.phase) else {
                 continue;
             };
@@ -470,6 +473,9 @@ impl WorldGpuRenderer {
                 arc
             };
 
+            if !looping && effect.duration_ms > 0 && elapsed_ms > effect.duration_ms as f32 {
+                return Some(0);
+            }
             let track_time_ms = evaluate_track_time_ms(elapsed_ms, effect.duration_ms, looping);
             let elevation_factor = Z_ELEVATION_FACTOR as f32 / (1 << Z_ELEVATION_SHIFT) as f32;
             let mut emitted = 0usize;

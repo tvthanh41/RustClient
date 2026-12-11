@@ -366,6 +366,7 @@ impl WorldSyncHandler {
         {
             world.spawn_target_sfx(p.skill_id, None, (p.mps_x, p.mps_y), current_tick);
         }
+        world.consume_missile_phase_sfx_events(current_tick);
     }
 
     /// Returns and clears the queued `C2S 0x26` sub-opcode `0` recovery requests.

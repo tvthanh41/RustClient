@@ -1,6 +1,6 @@
 # TASK-22-58A: Fix missile terminal SFX lifecycle, phase-local clock, cast-start MissileWaitTime, and empty-FlySFX fallback
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, `Tuý Quyền` / active missile VFX remediation)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3.5h — stop and re-plan before exceeding 5h
@@ -49,12 +49,12 @@ Expect: all tests pass, 0 failed.
 - `S2C 0x27` `cmd_state=0x0b` / `persist_sfx` (`TASK-22-58B`), 3D `.3e` emitter types `1..=6` (`TASK-22-58C`), `WorldState::sync_world` (`TASK-22-60A`).
 
 ## Done when
-- [ ] `CollisionSFX` / `VanishSFX` spawn detached one-shot `ActiveSkillEffect`s at `elapsed_ms = 0.0`, `Fly` uses `phase_start_tick`, empty `sfx_raw` emits no colored square, and `MissileWaitTime` starts from cast entry (`0x0059a84f`).
-- [ ] Tests for `ID=112` (`Missile 68`, `308_a2(醉拳).3e`) pass (production caller: `WorldState::step_single_tick -> MissileEngine::step_tick -> WorldRenderBridge::collect_skill_effects -> WorldGpuRenderer::render_world`).
-- [ ] Scoped tests pass: `cargo test -p jx2-combat --lib --test missile_lifecycle_tests`, `cargo test -p jx2-world --lib --test missile_presentation_tests --test missile_simulation_tests`, `cargo test -p jx2-screens --lib --test skill_vfx_gpu_tests --test world_gpu_composite_tests`, and `cargo test -p jx2-app --test combat_cast_stages_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-combat -p jx2-world -p jx2-screens --lib --test missile_lifecycle_tests --test missile_presentation_tests --test missile_simulation_tests --test skill_vfx_gpu_tests -- -D warnings` and `cargo fmt -p jx2-combat -p jx2-world -p jx2-screens -- --check`.
-- [ ] Sweep: `m.age` in `collect_missiles` (`crates/jx2-world/src/render_bridge.rs`) returns 0 hits for `elapsed_ms` calculation.
-- [ ] No field/state is written but never read.
+- [x] `CollisionSFX` / `VanishSFX` spawn detached one-shot `ActiveSkillEffect`s at `elapsed_ms = 0.0`, `Fly` uses `phase_start_tick`, empty `sfx_raw` emits no colored square, and `MissileWaitTime` starts from cast entry (`0x0059a84f`).
+- [x] Tests for `ID=112` (`Missile 68`, `308_a2(醉拳).3e`) pass (production caller: `WorldState::step_single_tick -> MissileEngine::step_tick -> WorldRenderBridge::collect_skill_effects -> WorldGpuRenderer::render_world`).
+- [x] Scoped tests pass: `cargo test -p jx2-combat --lib --test missile_lifecycle_tests`, `cargo test -p jx2-world --lib --test missile_presentation_tests --test missile_simulation_tests`, `cargo test -p jx2-screens --lib --test skill_vfx_gpu_tests --test world_gpu_composite_tests`, and `cargo test -p jx2-app --test combat_cast_stages_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-combat -p jx2-world -p jx2-screens --lib --test missile_lifecycle_tests --test missile_presentation_tests --test missile_simulation_tests --test skill_vfx_gpu_tests -- -D warnings` and `cargo fmt -p jx2-combat -p jx2-world -p jx2-screens -- --check`.
+- [x] Sweep: `m.age` in `collect_missiles` (`crates/jx2-world/src/render_bridge.rs`) returns 0 hits for `elapsed_ms` calculation.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-11: Completed and reviewed (1 fix iteration); scoped tests, clippy, and fmt passed.

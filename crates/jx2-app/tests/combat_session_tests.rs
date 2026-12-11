@@ -298,7 +298,7 @@ fn session_replay_links_cast_projectile_and_authoritative_feedback() {
     assert_eq!(cast_wire.len(), 26);
     assert_eq!(cast_wire[0], 0x23);
 
-    // 2. update_simulated advances Attack -> Cast (1 CastReleaseEvent, missile spawned, 0-cd ready) -> Stand.
+    // 2. update_simulated spawns Skill 1's missile at cast start, advances Attack -> Cast (1 CastReleaseEvent, 0-cd ready) -> Stand.
     let active_cast = session
         .sim
         .world
@@ -310,16 +310,25 @@ fn session_replay_links_cast_projectile_and_authoritative_feedback() {
     let total_frames = active_cast.total_frames;
     assert!(release_frame > 1);
 
+    let mut saw_world_missile = !session.sim.world.missiles.is_empty();
+    let mut saw_rendered_missile = false;
     for _ in 0..(release_frame - 1) {
         now += TICK_DURATION;
-        let _ = session.update_simulated(TICK_DURATION, now, &camera);
+        let frame = session.update_simulated(TICK_DURATION, now, &camera);
+        saw_world_missile |= !session.sim.world.missiles.is_empty();
+        saw_rendered_missile |= !frame.missiles.is_empty();
         let local = session.sim.world.get(local_key).expect("local");
         assert_eq!(local.doing, NpcDoing::Attack);
         assert!(session.sim.world.drain_cast_release_events().is_empty());
     }
+    assert!(
+        saw_world_missile,
+        "expected Skill {SKILL_ID} missile spawned in WorldState from cast start"
+    );
 
     now += TICK_DURATION;
     let release_frame_render = session.update_simulated(TICK_DURATION, now, &camera);
+    saw_rendered_missile |= !release_frame_render.missiles.is_empty();
     let releases = session.sim.world.drain_cast_release_events();
     assert_eq!(
         releases,
@@ -339,10 +348,6 @@ fn session_replay_links_cast_projectile_and_authoritative_feedback() {
         assert_eq!(local.doing, NpcDoing::Stand);
         assert!(local.active_cast.is_none());
     }
-    assert!(
-        !session.sim.world.missiles.is_empty(),
-        "expected missile spawned in WorldState on cast release"
-    );
     assert_eq!(
         session.sim.world.cooldowns.remaining_ticks(
             SKILL_ID,
@@ -354,7 +359,6 @@ fn session_replay_links_cast_projectile_and_authoritative_feedback() {
     );
     assert_eq!(session.quickbar_page_views(0)[0].cooldown_fraction, 0.0);
 
-    let mut saw_rendered_missile = !release_frame_render.missiles.is_empty();
     for _ in release_frame..total_frames {
         now += TICK_DURATION;
         let frame = session.update_simulated(TICK_DURATION, now, &camera);

@@ -394,7 +394,7 @@ fn headless_real_missle_res_3e_renders_textured_non_fallback_pixels() {
         world_mps: (500, 420),
         height: 0,
         dir: 0,
-        sfx_raw: Vec::new(),
+        sfx_raw: br"\effect\missile\missing_fly_fallback.3e".to_vec(),
         elapsed_ms: 0.0,
         crit: false,
     });
@@ -1045,6 +1045,366 @@ fn headless_missle_id_zero_skill_26_renders_skill_effect_pixels() {
     assert!(
         has_vfx_pixels,
         "Skill 26 (金钟罩) LauncherBurstSFX_1 must render visible textured pixels"
+    );
+
+    world_renderer.clear_map_cache();
+}
+
+#[test]
+fn headless_empty_fly_sfx_emits_no_quad_and_expired_one_shot_stops_rendering() {
+    let Some(client_vfs) = base_client_vfs() else {
+        eprintln!("Skipping test: {} not found", REAL_CLIENT_DIR);
+        return;
+    };
+    static NEXT_DIR_ID: AtomicU64 = AtomicU64::new(300);
+    let temp_dir = std::env::temp_dir().join(format!(
+        "jx2_skill_vfx_empty_and_expire_{}_{}",
+        std::process::id(),
+        NEXT_DIR_ID.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(temp_dir.join("image/effect/sfx")).expect("create sfx dir");
+    std::fs::create_dir_all(temp_dir.join("spr/missile")).expect("create spr dir");
+    std::fs::write(
+        temp_dir.join("spr/missile/solid_r.spr"),
+        build_solid_4x4_spr([220, 40, 40]),
+    )
+    .expect("write solid_r.spr");
+    std::fs::write(
+        temp_dir.join("image/effect/sfx/oneshot.3e"),
+        build_single_type1_3e(br"\spr\missile\solid_r.spr"),
+    )
+    .expect("write oneshot.3e");
+
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let (target_tex, target_view) = create_offscreen_target(&ctx, 128, 128);
+    let mut world_renderer = WorldGpuRenderer::new(&ctx, (128, 128));
+    let vfs = Arc::new(VirtualFileSystem::new(&temp_dir, FindFileMode::DiskFirst));
+    let sim = WorldSimulation::new(client_vfs).expect("WorldSimulation must initialize");
+
+    let mut camera = IsometricCamera::new(128, 128);
+    camera.look_at(500, 500, Some(5500));
+
+    let clear_px = [
+        (CLEAR_COLOR.r * 255.0).round() as u8,
+        (CLEAR_COLOR.g * 255.0).round() as u8,
+        (CLEAR_COLOR.b * 255.0).round() as u8,
+        255u8,
+    ];
+
+    // 1. Empty / whitespace FlySFX must emit zero fallback quads.
+    let mut empty_sfx_frame = RenderFrame::default();
+    empty_sfx_frame.missiles.push(MissileRenderDescriptor {
+        def_id: 68,
+        phase: MissilePhase::Fly,
+        world_mps: (500, 420),
+        height: 0,
+        dir: 0,
+        sfx_raw: Vec::new(),
+        elapsed_ms: 0.0,
+        crit: false,
+    });
+    empty_sfx_frame.missiles.push(MissileRenderDescriptor {
+        def_id: 61,
+        phase: MissilePhase::Fly,
+        world_mps: (500, 420),
+        height: 0,
+        dir: 0,
+        sfx_raw: b"   \t ".to_vec(),
+        elapsed_ms: 0.0,
+        crit: false,
+    });
+    let inputs_empty = WorldRenderInputs {
+        map_generation: 1,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&empty_sfx_frame),
+        vfs: Some(&vfs),
+        sim: &sim,
+        local_pos_mps: None,
+        local_attacking: false,
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs_empty, 100);
+    let px_empty = readback_rgba8(&ctx, &target_tex, 128, 128);
+    assert!(
+        px_empty.as_chunks::<4>().0.iter().all(|&px| px == clear_px),
+        "empty FlySFX must not draw yellow fallback square"
+    );
+
+    // 2. One-shot .3e (duration_ms = 1000) renders at elapsed_ms = 500.0 and stops once elapsed_ms > 1000.0.
+    let mut active_frame = RenderFrame::default();
+    active_frame
+        .skill_effects
+        .push(SkillEffectRenderDescriptor {
+            raw_sfx_path: b"oneshot.3e".to_vec(),
+            world_mps: (500, 420),
+            height: 0,
+            elapsed_ms: 500.0,
+            looping: false,
+            crit: false,
+        });
+    let inputs_active = WorldRenderInputs {
+        render_frame: Some(&active_frame),
+        ..inputs_empty
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs_active, 200);
+    let px_active = readback_rgba8(&ctx, &target_tex, 128, 128);
+    assert!(
+        px_active
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|&px| px != clear_px),
+        "one-shot .3e must draw while elapsed_ms <= duration_ms"
+    );
+
+    let mut expired_frame = RenderFrame::default();
+    expired_frame
+        .skill_effects
+        .push(SkillEffectRenderDescriptor {
+            raw_sfx_path: b"oneshot.3e".to_vec(),
+            world_mps: (500, 420),
+            height: 0,
+            elapsed_ms: 1050.0,
+            looping: false,
+            crit: false,
+        });
+    let inputs_expired = WorldRenderInputs {
+        render_frame: Some(&expired_frame),
+        ..inputs_empty
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs_expired, 300);
+    let px_expired = readback_rgba8(&ctx, &target_tex, 128, 128);
+    assert!(
+        px_expired
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|&px| px == clear_px),
+        "expired one-shot .3e must stop drawing once elapsed_ms > duration_ms"
+    );
+
+    world_renderer.clear_map_cache();
+    drop(world_renderer);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn headless_tuy_quyen_112_fly_skips_yellow_square_and_vanish_308_a2_renders_until_expired() {
+    let Some(vfs) = base_client_vfs() else {
+        eprintln!("Skipping test: {} not found", REAL_CLIENT_DIR);
+        return;
+    };
+    let mut sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+
+    let mut enc = ProtocolDispatcher::new();
+    let sync_world = enc
+        .encode_s2c(&ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 1,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }))
+        .unwrap()
+        .to_vec();
+    let local_sync = enc
+        .encode_s2c(&ServerPacket::PlayerNormalSync(Box::new(
+            S2cPlayerNormalSync {
+                player_id: 0x1001,
+                sex: 1,
+                figure: 0,
+                level: 30,
+                camp: 1,
+                raw_0b: 0,
+                aux_0c: 0,
+                exp_low: 0,
+                exp_high: 0,
+                stat_15: 0,
+                stat_17: 0,
+                stat_19: 0,
+                stat_1b: 0,
+                stat_1d: 0,
+                field_1f: 0,
+                life: 100,
+                field_27: 0,
+                mana: 100,
+                field_2f: 0,
+                attr_11_raw: 0,
+                field_33: 0,
+                map_x: 500,
+                map_y: 420,
+                state_flags: 0x0001,
+                bag_silver: 0,
+                storage_silver: 0,
+                tong_name: String::new(),
+                tong_title: String::new(),
+                tong_field: 0,
+                tong_flag: 0,
+                stall_name: String::new(),
+                name: "LocalHero".to_string(),
+                secondary_name: String::new(),
+                feature_flags: 0,
+                player_word_ee: 0,
+                anti_addiction: AntiAddictionState::default(),
+                stat_f9: 0,
+                stat_fd: 0,
+                stat_101: 0,
+                stat_105: 0,
+                stat_109: 0,
+                tong_name_id: 0,
+            },
+        )))
+        .unwrap()
+        .to_vec();
+    assert!(sim.feed_network_frame(&sync_world));
+    assert!(sim.feed_network_frame(&local_sync));
+
+    let local_key = sim.world.local_player.expect("local player exists");
+    {
+        let entity = sim.world.get_mut(local_key).expect("local entity");
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 500,
+            target_y: 420,
+            frames: Some(23),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 112,
+            skill_level: 1,
+            target: WireAttackTarget::GroundMps { x: 500, y: 420 },
+            release_frame: 19,
+            total_frames: 23,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 1,
+        });
+    }
+
+    let mut camera = IsometricCamera::new(128, 128);
+    camera.look_at(500, 500, Some(5500));
+
+    // Tick 1: spawns Missile 68 at cast start with wait_ticks = 17.
+    sim.step_ticks(1);
+    assert_eq!(
+        sim.world
+            .missiles
+            .iter()
+            .next()
+            .expect("missile 68")
+            .1
+            .wait_ticks,
+        17
+    );
+
+    // Tick 17: Fly phase with empty FlySFX must emit zero fallback quads.
+    sim.step_ticks(16);
+    let mut fly_frame = sim.render_snapshot(&camera, 16.0);
+    assert_eq!(fly_frame.missiles.len(), 1);
+    assert_eq!(fly_frame.missiles[0].phase, MissilePhase::Fly);
+    assert!(fly_frame.missiles[0].sfx_raw.is_empty());
+    fly_frame.scene.clear();
+    fly_frame.skill_effects.clear();
+
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let (target_tex, target_view) = create_offscreen_target(&ctx, 128, 128);
+    let mut world_renderer = WorldGpuRenderer::new(&ctx, (128, 128));
+    let clear_px = [
+        (CLEAR_COLOR.r * 255.0).round() as u8,
+        (CLEAR_COLOR.g * 255.0).round() as u8,
+        (CLEAR_COLOR.b * 255.0).round() as u8,
+        255u8,
+    ];
+
+    let fly_inputs = WorldRenderInputs {
+        map_generation: 1,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&fly_frame),
+        vfs: Some(&vfs),
+        sim: &sim,
+        local_pos_mps: Some((500.0, 420.0)),
+        local_attacking: false,
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &fly_inputs, 100);
+    let fly_px = readback_rgba8(&ctx, &target_tex, 128, 128);
+    assert!(
+        fly_px.as_chunks::<4>().0.iter().all(|&px| px == clear_px),
+        "Missile 68 Fly with empty FlySFX must emit zero yellow fallback quads"
+    );
+
+    // Tick 19: Missile 68 enters Vanish -> spawns `308_a2(醉拳).3e` into skill_effects at elapsed_ms = 0.0.
+    sim.step_ticks(2);
+    let mut vanish_frame = sim.render_snapshot(&camera, 16.0);
+    let expected_vanish = sim
+        .world
+        .missile_table
+        .get_res(68)
+        .expect("Missile 68 resource")
+        .vanish_sfx_raw
+        .clone();
+    let vanish_fx = vanish_frame
+        .skill_effects
+        .iter()
+        .find(|fx| fx.raw_sfx_path == expected_vanish)
+        .expect("308_a2(醉拳).3e must spawn on Vanish")
+        .clone();
+    assert_eq!(vanish_fx.elapsed_ms, 0.0);
+
+    assert!(
+        vanish_frame.missiles.is_empty(),
+        "Vanish phase must not emit a duplicate MissileRenderDescriptor"
+    );
+    vanish_frame.scene.clear();
+    vanish_frame.skill_effects = vec![vanish_fx.clone()];
+    let vanish_inputs = WorldRenderInputs {
+        map_generation: 1,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&vanish_frame),
+        vfs: Some(&vfs),
+        sim: &sim,
+        local_pos_mps: Some((500.0, 420.0)),
+        local_attacking: false,
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &vanish_inputs, 200);
+    let vanish_px = readback_rgba8(&ctx, &target_tex, 128, 128);
+    assert!(
+        vanish_px
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|&px| px != clear_px),
+        "308_a2(醉拳).3e at elapsed_ms = 0.0 must render visible pixels"
+    );
+
+    // Once elapsed_ms exceeds duration_ms (1200ms), one-shot .3e stops rendering cleanly.
+    let resolved_vanish = resolve_sfx_virtual_path(&expected_vanish, false).expect("vanish path");
+    let fx_bytes = vfs
+        .read_file_by_hash(jx2_vfs::hash_bytes(&resolved_vanish))
+        .expect("read 308_a2.3e");
+    let parsed_fx = jx2_render::Effect3eFile::parse(&fx_bytes).expect("parse 308_a2.3e");
+    let mut expired_fx = vanish_fx;
+    expired_fx.elapsed_ms = parsed_fx.duration_ms as f32 + 50.0;
+    vanish_frame.skill_effects = vec![expired_fx];
+    let expired_inputs = WorldRenderInputs {
+        map_generation: 1,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&vanish_frame),
+        vfs: Some(&vfs),
+        sim: &sim,
+        local_pos_mps: Some((500.0, 420.0)),
+        local_attacking: false,
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &expired_inputs, 300);
+    let expired_px = readback_rgba8(&ctx, &target_tex, 128, 128);
+    assert!(
+        expired_px
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|&px| px == clear_px),
+        "308_a2(醉拳).3e must stop rendering once elapsed_ms > duration_ms"
     );
 
     world_renderer.clear_map_cache();
