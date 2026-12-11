@@ -12,14 +12,15 @@ use std::time::{Duration, Instant};
 
 use jx2_combat::{validate_cast, CastDecision, CastRejection, CastSnapshot, CastTarget};
 use jx2_item::{
-    evaluate_equip_requirements_detailed, slot_accepts_item, ConfirmedInventoryChange,
+    evaluate_equip_requirements_detailed, resolve_book_appendices, slot_accepts_item,
+    BookAppendixCatalog, BookAppendixCatalogError, BookItemDetails, ConfirmedInventoryChange,
     EquipEligibilityContext, EquipRejectionReason, EquipRequestDecision, EquipRequirements,
     EquipShopCatalog, EquipShopCatalogError, EquipSkillLookup, EquipmentSlot, EquipmentView,
     InventoryError, InventoryLocation, InventoryState, ItemCatalog, ItemCatalogError, ItemInstance,
-    ItemKey, MijiSkillInfo, PlacementTarget, RawItemDetails, RoomSpec, ShopCatalog,
-    ShopCatalogError, SilverLedger, MAX_SILVER_COPPER, ROOM_BAG, ROOM_EQUIP, ROOM_HAND,
-    ROOM_STALL_BUY, ROOM_STALL_SELL, ROOM_STORAGE, ROOM_SWAP_SCRATCH, ROOM_TRADE_PARTNER,
-    ROOM_TRADE_SELF,
+    ItemKey, MijiSkillInfo, PlacementTarget, RawItemDetails, ResolvedBookAppendix, RoomSpec,
+    ShopCatalog, ShopCatalogError, SilverLedger, MAX_SILVER_COPPER, ROOM_BAG, ROOM_EQUIP,
+    ROOM_HAND, ROOM_STALL_BUY, ROOM_STALL_SELL, ROOM_STORAGE, ROOM_SWAP_SCRATCH,
+    ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
 };
 use jx2_nav::{
     has_direct_los, AStarPathfinder, AutoMoveAction, AutoMoveController, CrossMapAdvance,
@@ -36,10 +37,11 @@ use jx2_protocol::{
     C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync,
     C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem, ClientPacket,
     ItemGridCoord, MasterPrenticeNode, MasterPrenticePendingEntry, NpcCommandKind,
-    PlayerShowChatDialogView, S2cChatChannel, S2cFriendRelationSync, S2cItemCountSync,
-    S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync, S2cLifeSkillSync,
-    S2cMasterPrenticeSync, S2cNewTongHandler, S2cOpenUiSync, S2cPlayerShowChat, S2cQuickBarSync,
-    S2cTaskProgressPacked, S2cTaskProgressText, S2cTeamSyncEvent, ServerPacket, WireAttackTarget,
+    PlayerShowChatDialogView, S2cChatChannel, S2cFriendRelationSync, S2cIdentifyItemSync,
+    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync,
+    S2cLifeSkillSync, S2cMasterPrenticeSync, S2cNewTongHandler, S2cOpenUiSync, S2cPlayerShowChat,
+    S2cQuickBarSync, S2cTaskProgressPacked, S2cTaskProgressText, S2cTeamSyncEvent, ServerPacket,
+    WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 pub use jx2_world::LocalStatAllocationState;
@@ -232,11 +234,27 @@ pub enum CombatInputOutcome {
     ScreenRequested(u8),
 }
 
+/// Snapshot of an equipped Main Book (`0x0b`) or Sub-Book (`0x09`) for F5 rendering (`0x0041f3de..0x0041f5e0`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EquippedBookView {
+    pub name: String,
+    pub icon: Option<Vec<u8>>,
+    pub level: u8,
+    pub practice: u32,
+    pub next_level_practice: i32,
+    pub book_skill_id: u16,
+    pub book_skill_level: u8,
+    pub sub_book_article: Option<String>,
+    pub appendices: Vec<ResolvedBookAppendix>,
+}
+
 /// Error returned when [`GameSession::configure_items`] fails to load item data or build rooms.
 #[derive(Debug, thiserror::Error)]
 pub enum ItemSessionSetupError {
     #[error(transparent)]
     Catalog(#[from] ItemCatalogError),
+    #[error(transparent)]
+    BookAppendixCatalog(#[from] BookAppendixCatalogError),
     #[error(transparent)]
     ShopCatalog(#[from] ShopCatalogError),
     #[error(transparent)]
@@ -498,6 +516,7 @@ impl LifeSkillStore {
 
 struct ItemSession {
     catalog: ItemCatalog,
+    book_appendices: BookAppendixCatalog,
     inventory: InventoryState,
     rooms: Vec<RoomSpec>,
     equipment_slots: Vec<EquipmentSlot>,
@@ -677,6 +696,7 @@ impl GameSession {
         equipment_slots: &[jx2_item::EquipmentSlot],
     ) -> Result<(), ItemSessionSetupError> {
         let catalog = ItemCatalog::from_vfs(vfs)?;
+        let book_appendices = BookAppendixCatalog::from_vfs(vfs)?;
         let shop_catalog = ShopCatalog::from_vfs_optional(vfs)?;
         let equip_shop_catalog = EquipShopCatalog::from_vfs_optional(vfs)?;
         let inventory = InventoryState::new(rooms)?;
@@ -688,6 +708,7 @@ impl GameSession {
             .map(|entity| entity.dw_id);
         self.items = Some(ItemSession {
             catalog,
+            book_appendices,
             inventory,
             rooms: rooms.to_vec(),
             equipment_slots: equipment_slots.to_vec(),
@@ -827,6 +848,73 @@ impl GameSession {
     #[must_use]
     pub fn item_catalog(&self) -> Option<&jx2_item::ItemCatalog> {
         self.items.as_ref().map(|items| &items.catalog)
+    }
+
+    /// Projects an equipped Main Book (`0x0b`) or Sub-Book (`0x09`) view for F5 (`0x0041f3de..0x0041f5e0`).
+    #[must_use]
+    pub fn equipped_book_view(&self, equip_slot: u8) -> Option<EquippedBookView> {
+        let expected_detail = match equip_slot {
+            0x0b => 0x6bu8,
+            0x09 => 0x70u8,
+            _ => return None,
+        };
+        let items = self.items.as_ref()?;
+        let eq = EquipmentView::new(&items.inventory, &items.equipment_slots);
+        let placed = eq
+            .equipped(EquipmentSlot::new(equip_slot))
+            .filter(|p| p.item.key.genre == 0 && p.item.key.detail == expected_detail)?;
+        let tpl = items.catalog.get(placed.item.key);
+        let name = tpl
+            .map(jx2_item::ItemTemplate::name)
+            .filter(|n| !n.is_empty())
+            .unwrap_or("Mật tịch")
+            .to_owned();
+        let icon = tpl
+            .and_then(jx2_item::ItemTemplate::resource_path)
+            .filter(|p| !p.is_empty())
+            .map(<[u8]>::to_vec);
+        let details = placed.item.details.as_ref().map(BookItemDetails::from_raw);
+        let level = details.map_or(0, |d| d.level);
+        let practice = details.map_or(0, |d| d.practice);
+        let next_level_practice = items
+            .book_appendices
+            .next_level_practice(placed.item.key.particular, level);
+        let book_skill_id = tpl
+            .and_then(jx2_item::ItemTemplate::miji_skill_id)
+            .and_then(|id| u16::try_from(id).ok())
+            .unwrap_or(0);
+        let book_skill_level = if book_skill_id > 0 {
+            self.sim
+                .world
+                .local_skills
+                .base_level(book_skill_id)
+                .unwrap_or(0)
+                .min(u16::from(u8::MAX)) as u8
+        } else {
+            0
+        };
+        let sub_book_article = tpl
+            .and_then(jx2_item::ItemTemplate::sub_book_article)
+            .map(str::to_owned);
+        // TODO(U-BK-1): wire player bonus `0x18a` (`state_add_book_attribute_value`, `0x00421fc0`) once mapped.
+        const BONUS_0X18A: i32 = 0;
+        let appendices = resolve_book_appendices(
+            &placed.item,
+            &items.catalog,
+            &items.book_appendices,
+            BONUS_0X18A,
+        );
+        Some(EquippedBookView {
+            name,
+            icon,
+            level,
+            practice,
+            next_level_practice,
+            book_skill_id,
+            book_skill_level,
+            sub_book_article,
+            appendices,
+        })
     }
 
     /// Formats a template-only item preview tooltip `(title, lines)` for chat `<item=g,d,p>` links.
@@ -4596,7 +4684,10 @@ impl GameSession {
                 }
                 true
             }
-            ServerPacket::IdentifyItemSync(_) => true,
+            ServerPacket::IdentifyItemSync(p) => {
+                self.handle_identify_item_sync(*p);
+                true
+            }
             ServerPacket::OpenStoreBoxSync(p) => {
                 self.close_npc_dialog_local();
                 self.shop.close_local();
@@ -5432,6 +5523,45 @@ impl GameSession {
                 sort.in_flight = None;
             }
             self.dispatch_next_bag_sort_step();
+        }
+    }
+
+    fn handle_identify_item_sync(&mut self, pkt: S2cIdentifyItemSync) {
+        let Some(session) = self.items.as_mut() else {
+            return;
+        };
+        let Some(placed) = session.inventory.item(pkt.item_dw_id) else {
+            return;
+        };
+        let key = placed.item.key;
+        let location = placed.location;
+        let stall_price = placed.item.stall_price;
+        let quantity = placed.item.quantity();
+        let mut details = placed
+            .item
+            .details
+            .clone()
+            .unwrap_or_else(|| RawItemDetails {
+                fields: [0u8; 0x51],
+                custom_tail: Vec::new(),
+            });
+        details.fields[0x09..0x0f].copy_from_slice(&pkt.magic_id);
+        details.fields[0x0f..0x15].copy_from_slice(&pkt.magic_level);
+        details.fields[0x15] |= 0x01;
+        let stack_cap = session
+            .catalog
+            .get(key)
+            .and_then(|tpl| tpl.stack_cap())
+            .and_then(NonZeroU16::new);
+        if let Ok(updated) =
+            ItemInstance::new(pkt.item_dw_id, key, quantity, stack_cap, Some(details))
+        {
+            let _ = session
+                .inventory
+                .apply_confirmed_change(&[ConfirmedInventoryChange::Upsert {
+                    item: updated.with_stall_price(stall_price),
+                    target: PlacementTarget::Exact(location),
+                }]);
         }
     }
 

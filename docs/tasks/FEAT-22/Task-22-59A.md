@@ -1,6 +1,6 @@
 # TASK-22-59A: Parse AddendaAttribute.txt, book_level_up.txt, jue.txt AddendaId, and book.txt article; expose equipped book appendix view in jx2-item & jx2-app
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, F5 `Mật tịch` socketed `yếu quyết` data & formatting)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3.5h — stop and re-plan before exceeding 5h
@@ -46,12 +46,12 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-screens/src/host/skill_screen.rs` (`TASK-22-59B`), `GameSession::apply_decoded_server_packet` `SyncWorld` arm (`TASK-22-60B`).
 
 ## Done when
-- [ ] `AddendaAttribute.txt`, `book_level_up.txt`, `jue.txt` `col[7]`, and `book.txt` `col[29]` load cleanly and `format_addenda_description` matches `0x0060fef0`/`0x006103c0` across all 415 rows.
-- [ ] `GameSession::equipped_book_view` and `S2C 0x43` tests pass (production caller: `GameSession::equipped_book_view -> resolve_book_appendices -> format_addenda_description`).
-- [ ] Scoped tests pass: `cargo test -p jx2-item --lib --test book_appendix_tests --test equip_eligibility_tests` and `cargo test -p jx2-app --lib --test item_session_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-item -p jx2-app --lib --test book_appendix_tests --test item_session_tests -- -D warnings` and `cargo fmt -p jx2-item -p jx2-app -- --check`.
-- [ ] Sweep: `IdentifyItemSync(_) => true` no-op in `crates/jx2-app/src/game_session.rs` returns 0 hits.
-- [ ] No field/state is written but never read (note `U-BK-1` `bonus_0x18a = 0` documented with `TODO(U-BK-1)`).
+- [x] `AddendaAttribute.txt`, `book_level_up.txt`, `jue.txt` `col[7]`, and `book.txt` `col[29]` load cleanly and `format_addenda_description` matches `0x0060fef0`/`0x006103c0` across all 415 rows.
+- [x] `GameSession::equipped_book_view` and `S2C 0x43` tests pass (production caller: `GameSession::equipped_book_view -> resolve_book_appendices -> format_addenda_description`).
+- [x] Scoped tests pass: `cargo test -p jx2-item --lib --test book_appendix_tests --test equip_eligibility_tests` and `cargo test -p jx2-app --lib --test item_session_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-item -p jx2-app --lib --test book_appendix_tests --test item_session_tests -- -D warnings` and `cargo fmt -p jx2-item -p jx2-app -- --check`.
+- [x] Sweep: `IdentifyItemSync(_) => true` no-op in `crates/jx2-app/src/game_session.rs` returns 0 hits.
+- [x] No field/state is written but never read (note `U-BK-1` `bonus_0x18a = 0` documented with `TODO(U-BK-1)`).
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-11: Completed and reviewed (approved on first pass); scoped tests, clippy, and fmt passed.

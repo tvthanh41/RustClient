@@ -79,6 +79,8 @@ pub struct ItemTemplate {
     required_route: Option<i16>,
     costume_faction_type: Option<i32>,
     miji_skill_id: Option<i32>,
+    addenda_id: Option<i32>,
+    sub_book_article: Option<String>,
     pearl_group_5c: Option<i32>,
     pearl_special_64: Option<u16>,
     pearl_type_60: Option<i32>,
@@ -175,6 +177,18 @@ impl ItemTemplate {
     #[must_use]
     pub fn miji_skill_id(&self) -> Option<i32> {
         self.miji_skill_id
+    }
+
+    /// `AddendaId` from `jue.txt` `col[7]` (`0x004c785f`), used for socketed book appendices.
+    #[must_use]
+    pub fn addenda_id(&self) -> Option<i32> {
+        self.addenda_id
+    }
+
+    /// Sub-Book background article from `book.txt` `col[29]` on `(0, 0x70)` (`0x004c76c2`).
+    #[must_use]
+    pub fn sub_book_article(&self) -> Option<&str> {
+        self.sub_book_article.as_deref()
     }
 
     #[must_use]
@@ -360,6 +374,8 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
         let mut required_route = None;
         let mut costume_faction_type = None;
         let mut miji_skill_id = None;
+        let mut addenda_id = None;
+        let mut sub_book_article = None;
         let mut pearl_group_5c = None;
         let mut pearl_special_64 = None;
         let mut pearl_type_60 = None;
@@ -370,6 +386,12 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
                 required_figure = -1;
                 required_route = parse_optional_int(cols.get(27).copied()).map(|v| v as i16);
                 miji_skill_id = parse_first_token_int(cols.get(7).copied());
+                if detail == 0x70 {
+                    sub_book_article = cols
+                        .get(29)
+                        .map(|c| tcvn3_to_utf8(c).trim().to_string())
+                        .filter(|s| !s.is_empty());
+                }
             }
             (0, 0x7a) => {
                 pearl_group_5c = parse_optional_int(cols.get(8).copied());
@@ -393,6 +415,7 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
             }
             (2, 0x06) => {
                 required_route = parse_optional_int(cols.get(27).copied()).map(|v| v as i16);
+                addenda_id = parse_optional_int(cols.get(7).copied());
             }
             _ => {}
         }
@@ -441,6 +464,8 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
                 required_route,
                 costume_faction_type,
                 miji_skill_id,
+                addenda_id,
+                sub_book_article,
                 pearl_group_5c,
                 pearl_special_64,
                 pearl_type_60,

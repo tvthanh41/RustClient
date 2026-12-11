@@ -11,8 +11,9 @@ use jx2_item::{
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerAttrSync, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sPlayerMoveItem, C2sSeparateItem, C2sUseItem, ClientPacket, ItemGridCoord,
-    ProtocolDispatcher, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved,
-    S2cItemRemove, S2cItemSessionReset, S2cItemSync, S2cQuickBarSync, S2cSyncWorld, ServerPacket,
+    ProtocolDispatcher, S2cIdentifyItemSync, S2cItemCountSync, S2cItemDurabilitySync,
+    S2cItemMoveRejected, S2cItemMoved, S2cItemRemove, S2cItemSessionReset, S2cItemSync,
+    S2cQuickBarSync, S2cSyncWorld, ServerPacket,
 };
 use jx2_render::RegionCoord;
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -1118,4 +1119,190 @@ fn right_click_use_admits_scripted_and_equippable_items_only() {
 
     assert!(!session.request_use_bag_item(304));
     assert!(session.drain_outbound_packets().is_empty());
+}
+
+#[test]
+fn equipped_book_view_and_s2c_0x43_identify_update() {
+    let vfs = item_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let mut session = GameSession::new(sim);
+    session
+        .configure_items(&vfs, &default_profile_rooms(), &all_equipment_slots())
+        .expect("configure_items should succeed");
+
+    assert!(session.equipped_book_view(0x0b).is_none());
+    assert!(session.equipped_book_view(0x09).is_none());
+    assert!(session.equipped_book_view(0x00).is_none());
+
+    // Equip Main Book (0, 0x6b, 1) in slot 11 (0x0b) with 4 socketed yếu quyết (particulars 1..=4).
+    let mut book_pkt = S2cItemSync::new(
+        8101,
+        0,
+        0x6b,
+        1,
+        42,
+        5,
+        ItemGridCoord::new(ROOM_EQUIP, 0, 11),
+    );
+    book_pkt.magic_level = [
+        u16::from_le_bytes([80, 75]),
+        u16::from_le_bytes([60, 50]),
+        u16::from_le_bytes([4, 3]),
+    ];
+    book_pkt.max_durability = 1;
+    book_pkt.cur_durability = 2;
+    book_pkt.stack_count = 3;
+    book_pkt.max_stack_count = 4;
+    feed_s2c(&mut session, &ServerPacket::ItemSync(Box::new(book_pkt)));
+
+    // Populate the book's skill level in local_skills when miji_skill_id > 0.
+    let expected_skill_id = session
+        .item_catalog()
+        .unwrap()
+        .get(ItemKey {
+            genre: 0,
+            detail: 0x6b,
+            particular: 1,
+        })
+        .and_then(|tpl| tpl.miji_skill_id())
+        .and_then(|id| u16::try_from(id).ok())
+        .unwrap_or(0);
+    if expected_skill_id > 0 {
+        session
+            .sim
+            .world
+            .local_skills
+            .apply_learned_level(expected_skill_id, 6);
+    }
+
+    let view = session
+        .equipped_book_view(0x0b)
+        .expect("equipped main book view");
+    assert!(!view.name.is_empty());
+    assert!(view.icon.is_some());
+    assert_eq!(view.level, 5);
+    assert_eq!(view.practice, 42);
+    assert!(view.next_level_practice > 0);
+    assert_eq!(view.book_skill_id, expected_skill_id);
+    if expected_skill_id > 0 {
+        assert_eq!(view.book_skill_level, 6);
+    }
+    assert_eq!(view.sub_book_article, None);
+    assert_eq!(view.appendices.len(), 4);
+    for (idx, appendix) in view.appendices.iter().enumerate() {
+        assert_eq!(appendix.slot, idx as u8);
+        assert_eq!(appendix.jue_particular, (idx + 1) as u16);
+        assert!(appendix.icon_path.is_some());
+        assert!(!appendix.description.is_empty());
+        assert!(!appendix.description.contains("[="));
+    }
+
+    // S2C 0x43 IdentifyItemSync updates fields[0x09..0x15] (including book affinities) on the book.
+    let initial_descs: Vec<String> = view
+        .appendices
+        .iter()
+        .map(|a| a.description.clone())
+        .collect();
+    let identify_book = S2cIdentifyItemSync::new(
+        8101,
+        0,
+        [100, 100, 100, 100, 4, 7],
+        [11, 22, 33, 44, 55, 66],
+    );
+    feed_s2c(&mut session, &ServerPacket::IdentifyItemSync(identify_book));
+
+    let updated_raw = session
+        .inventory()
+        .unwrap()
+        .item(8101)
+        .unwrap()
+        .item
+        .details
+        .as_ref()
+        .unwrap();
+    assert_eq!(&updated_raw.fields[0x09..0x0f], &[100, 100, 100, 100, 4, 7]);
+    assert_eq!(&updated_raw.fields[0x0f..0x15], &[11, 22, 33, 44, 55, 66]);
+    assert_ne!(updated_raw.fields[0x15] & 0x01, 0);
+
+    let updated_view = session
+        .equipped_book_view(0x0b)
+        .expect("updated main book view");
+    let updated_descs: Vec<String> = updated_view
+        .appendices
+        .iter()
+        .map(|a| a.description.clone())
+        .collect();
+    assert_ne!(
+        updated_descs, initial_descs,
+        "S2C 0x43 affinity update should change formatted appendix values"
+    );
+
+    // Equip a Sub-Book (0, 0x70, p) that has a non-empty col[29] article in slot 9 (0x09).
+    let sub_particular = (1..=1000u16)
+        .find(|&p| {
+            session
+                .item_catalog()
+                .unwrap()
+                .get(ItemKey {
+                    genre: 0,
+                    detail: 0x70,
+                    particular: p,
+                })
+                .and_then(|tpl| tpl.sub_book_article())
+                .is_some()
+        })
+        .expect("at least one real sub-book with col[29] article");
+    let mut sub_pkt = S2cItemSync::new(
+        8102,
+        0,
+        0x70,
+        sub_particular,
+        10,
+        2,
+        ItemGridCoord::new(ROOM_EQUIP, 0, 9),
+    );
+    sub_pkt.max_durability = 0;
+    sub_pkt.cur_durability = 0;
+    sub_pkt.stack_count = 0;
+    sub_pkt.max_stack_count = 0;
+    feed_s2c(&mut session, &ServerPacket::ItemSync(Box::new(sub_pkt)));
+
+    let sub_view = session
+        .equipped_book_view(0x09)
+        .expect("equipped sub-book view");
+    assert!(sub_view.sub_book_article.is_some());
+    assert!(sub_view.appendices.is_empty());
+
+    // S2C 0x43 on an unidentified bag weapon patches fields[0x09..0x15] and sets identified flag.
+    let weapon_pkt = item_sync_packet(
+        8103,
+        ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 1,
+        },
+        ItemGridCoord::new(ROOM_BAG, 0, 0),
+        40,
+        40,
+        Vec::new(),
+    );
+    feed_s2c(&mut session, &weapon_pkt);
+    let identify_weapon =
+        S2cIdentifyItemSync::new(8103, 0, [1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12]);
+    feed_s2c(
+        &mut session,
+        &ServerPacket::IdentifyItemSync(identify_weapon),
+    );
+    let weapon_details = session
+        .inventory()
+        .unwrap()
+        .item(8103)
+        .unwrap()
+        .item
+        .details
+        .as_ref()
+        .unwrap();
+    assert_eq!(&weapon_details.fields[0x09..0x0f], &[1, 2, 3, 4, 5, 6]);
+    assert_eq!(&weapon_details.fields[0x0f..0x15], &[7, 8, 9, 10, 11, 12]);
+    assert_ne!(weapon_details.fields[0x15] & 0x01, 0);
 }

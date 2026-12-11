@@ -1,4 +1,5 @@
 mod attributes;
+mod book;
 mod catalog;
 mod equip_shop;
 mod equipment;
@@ -10,6 +11,11 @@ pub use attributes::{
     DurabilityCondition, EquippedDamage, FormattedItemAffix, ItemAffixState, ItemAttributeContext,
     ItemAttributeTableError, ItemAttributeTables, ItemDurability, ResolvedItemAffix,
     ResolvedItemAttributes, WeaponEnhancementRow,
+};
+pub use book::{
+    format_addenda_description, resolve_book_appendices, AddendaEntry, BookAppendixCatalog,
+    BookAppendixCatalogError, BookItemDetails, ResolvedBookAppendix, ADDENDA_ATTRIBUTE_TAB_PATH,
+    BOOK_LEVEL_UP_TAB_PATH,
 };
 pub use catalog::{ItemCatalog, ItemCatalogError, ItemKey, ItemTemplate};
 pub use equip_shop::{
