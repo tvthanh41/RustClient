@@ -1,6 +1,6 @@
 # TASK-22-63B: Render socket-bound `.3e` effects (`RotZ -π/2`), facing yaw, Track 3 `sz` scale, and under-entity ground pass in `WorldGpuRenderer`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2.5h — stop and re-plan before exceeding 4h
@@ -43,11 +43,13 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-screens/tests/world_gpu_composite_tests.rs` (already > 1,500 lines — read/run only, do not append).
 
 ## Done when
-- [ ] `build_3e_socket_world_transform` applies `RotZ(-π/2)` and `socket_world_transform` (`crates/jx2-screens/src/world_renderer.rs`).
-- [ ] `append_missile_sprites` passes `missile.dir`, `type == 3 | 6` use `[sx, sy, sz]`, and `render_below_entity` pushes to `SceneLayer::Ground`.
-- [ ] `skill_vfx_socket_tests` passes (production caller: `WorldGpuRenderer::render_world -> append_skill_effects -> evaluate_3e_emitter_quads`).
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib --test skill_vfx_socket_tests --test skill_vfx_3d_tests --test skill_vfx_gpu_tests --test world_gpu_composite_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test skill_vfx_socket_tests --test skill_vfx_3d_tests --test skill_vfx_gpu_tests --test world_gpu_composite_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
-- [ ] No field/state is written but never read.
+- [x] `build_3e_socket_world_transform` applies `RotZ(-π/2)` and `socket_world_transform` (`crates/jx2-screens/src/world_renderer.rs`).
+- [x] `append_missile_sprites` passes `missile.dir`, `type == 3 | 6` use `[sx, sy, sz]`, and `render_below_entity` pushes to `SceneLayer::Ground`.
+- [x] `skill_vfx_socket_tests` passes (production caller: `WorldGpuRenderer::render_world -> append_skill_effects -> evaluate_3e_emitter_quads`).
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib --test skill_vfx_socket_tests --test skill_vfx_3d_tests --test skill_vfx_gpu_tests --test world_gpu_composite_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test skill_vfx_socket_tests --test skill_vfx_3d_tests --test skill_vfx_gpu_tests --test world_gpu_composite_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-11: 4 Neon — Added `build_3e_socket_world_transform` (`RotZ -π/2`), `dir` heading yaw, Track 3 `sz` on types 3/6, `SceneLayer::Ground` for `render_below_entity`, and `skill_vfx_socket_tests`; tests 67 passed; clippy/fmt clean
+- 2026-12-11: 4 Neon — fix iteration 1: force `depth_test` for `render_below_entity` ground pass + GPU occlusion readback test, test `skill_effects` `dir != 0`, derive 3D emitter `sort_key` from `world_transform`; tests 68 passed

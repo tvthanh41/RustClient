@@ -20,7 +20,7 @@ use jx2_render::{
     Z_ELEVATION_SHIFT,
 };
 use jx2_vfs::VirtualFileSystem;
-use jx2_world::{MissileRenderDescriptor, SkillEffectRenderDescriptor};
+use jx2_world::{MissileRenderDescriptor, RenderFrame, SkillEffectRenderDescriptor};
 
 use crate::host::WorldRenderInputs;
 
@@ -303,15 +303,7 @@ impl WorldGpuRenderer {
             let scene_to_render = if frame.missiles.is_empty() && frame.skill_effects.is_empty() {
                 &frame.scene
             } else {
-                let mut merged = frame.scene.clone();
-                if !frame.missiles.is_empty() {
-                    self.append_missile_sprites(ctx, inputs, &frame.missiles, &mut merged);
-                }
-                if !frame.skill_effects.is_empty() {
-                    self.append_skill_effects(ctx, inputs, &frame.skill_effects, &mut merged);
-                }
-                merged.sort();
-                merged_scene_storage = merged;
+                merged_scene_storage = self.compose_scene_queue(ctx, inputs, frame);
                 &merged_scene_storage
             };
 
@@ -327,6 +319,24 @@ impl WorldGpuRenderer {
                 &[],
             );
         }
+    }
+
+    /// Clones `frame.scene`, appends evaluated missile and skill `.3e`/`.spr` items, and sorts.
+    pub fn compose_scene_queue(
+        &mut self,
+        ctx: &GraphicsContext,
+        inputs: &WorldRenderInputs<'_>,
+        frame: &RenderFrame,
+    ) -> SceneQueue {
+        let mut merged = frame.scene.clone();
+        if !frame.missiles.is_empty() {
+            self.append_missile_sprites(ctx, inputs, &frame.missiles, &mut merged);
+        }
+        if !frame.skill_effects.is_empty() {
+            self.append_skill_effects(ctx, inputs, &frame.skill_effects, &mut merged);
+        }
+        merged.sort();
+        merged
     }
 
     fn append_missile_sprites(
@@ -354,6 +364,9 @@ impl WorldGpuRenderer {
                     &missile.sfx_raw,
                     missile.world_mps,
                     missile.height,
+                    missile.dir,
+                    None,
+                    false,
                     missile.elapsed_ms,
                     looping,
                     missile.crit,
@@ -378,6 +391,7 @@ impl WorldGpuRenderer {
             );
             push_centered_sprite_quad(
                 scene,
+                SceneLayer::WorldEntity,
                 sort_key,
                 entity_id,
                 screen.x,
@@ -411,6 +425,9 @@ impl WorldGpuRenderer {
                 &effect.raw_sfx_path,
                 effect.world_mps,
                 effect.height,
+                effect.dir,
+                effect.socket_world_transform,
+                effect.render_below_entity,
                 effect.elapsed_ms,
                 effect.looping,
                 effect.crit,
@@ -429,6 +446,9 @@ impl WorldGpuRenderer {
         sfx_raw: &[u8],
         world_mps: (i32, i32),
         height: i32,
+        dir: u8,
+        socket_world_transform: Option<[[f32; 4]; 4]>,
+        render_below_entity: bool,
         elapsed_ms: f32,
         looping: bool,
         crit: bool,
@@ -438,8 +458,22 @@ impl WorldGpuRenderer {
         let resolved_path = resolve_sfx_virtual_path(sfx_raw, crit)?;
         let path = resolved_path.as_slice();
         let zoom_scale = camera.zoom_scale().max(0.01);
-        let base_screen =
-            camera.world_to_screen(WorldMpsCoord::new(world_mps.0, world_mps.1, height));
+        let layer = if render_below_entity {
+            SceneLayer::Ground
+        } else {
+            SceneLayer::WorldEntity
+        };
+        let base_mps = socket_world_transform.map_or(
+            WorldMpsCoord::new(world_mps.0, world_mps.1, height),
+            |sock| {
+                WorldMpsCoord::new(
+                    sock[3][0].round() as i32,
+                    sock[3][1].round() as i32,
+                    sock[3][2].round() as i32,
+                )
+            },
+        );
+        let base_screen = camera.world_to_screen(base_mps);
 
         if raw_ends_with_ascii_ci(path, b".spr") {
             let spr_hash = jx2_vfs::hash_bytes(path);
@@ -449,9 +483,11 @@ impl WorldGpuRenderer {
             let frame = self.resolve_spr_frame_raw(ctx, vfs, spr_hash, path, elapsed_ms)?;
             let w = frame.width.max(MIN_MISSILE_SPRITE_DIM_PX) * zoom_scale;
             let h = frame.height.max(MIN_MISSILE_SPRITE_DIM_PX) * zoom_scale;
-            let sort_key = calculate_isometric_sort_key(f64::from(world_mps.1), f64::from(height));
+            let sort_key =
+                calculate_isometric_sort_key(f64::from(base_mps.y), f64::from(base_mps.z));
             push_centered_sprite_quad(
                 scene,
+                layer,
                 sort_key,
                 entity_id,
                 base_screen.x,
@@ -489,7 +525,6 @@ impl WorldGpuRenderer {
                 return Some(0);
             }
             let track_time_ms = evaluate_track_time_ms(elapsed_ms, effect.duration_ms, looping);
-            let elevation_factor = Z_ELEVATION_FACTOR as f32 / (1 << Z_ELEVATION_SHIFT) as f32;
             let mut emitted = 0usize;
             let mut resolved_any_asset = false;
 
@@ -557,12 +592,19 @@ impl WorldGpuRenderer {
                 }
 
                 let blend_mode = emitter.blend_mode();
-                let depth_test = emitter.depth_test_enabled();
+                // Ground-layer emitters (`SFXPos == 0`) must stay in pass 1 so `WorldEntity` occludes them.
+                let depth_test = render_below_entity || emitter.depth_test_enabled();
                 let tex_key = spr_frame.map(|f| f.tex_key);
-                let sort_key = calculate_isometric_sort_key(
-                    f64::from(world_mps.1) - f64::from(pos[2]),
-                    f64::from(height) + f64::from(pos[1]),
-                );
+                let sort_key_from_transform = |m: &[[f32; 4]; 4]| {
+                    calculate_isometric_sort_key(f64::from(m[3][1]), f64::from(m[3][2]))
+                };
+                let resolve_3d_transform = |x_pitch: f32, scale: [f32; 3]| -> [[f32; 4]; 4] {
+                    if let Some(sock) = socket_world_transform {
+                        build_3e_socket_world_transform(sock, pos, rot_y, x_pitch, scale)
+                    } else {
+                        build_3e_world_transform(world_mps, height, dir, pos, rot_y, x_pitch, scale)
+                    }
+                };
 
                 let raw_w = if emitter.base_size[0].is_finite() && emitter.base_size[0] > 0.0 {
                     emitter.base_size[0]
@@ -591,17 +633,10 @@ impl WorldGpuRenderer {
                         } else {
                             0.0
                         };
-                        let world_transform = build_3e_world_transform(
-                            world_mps,
-                            height,
-                            elevation_factor,
-                            pos,
-                            rot_y,
-                            x_pitch,
-                            [hw, hh, 1.0],
-                        );
+                        let world_transform = resolve_3d_transform(x_pitch, [hw, hh, 1.0]);
+                        let sort_key = sort_key_from_transform(&world_transform);
                         scene.push_vfx_mesh(
-                            SceneLayer::WorldEntity,
+                            layer,
                             sort_key,
                             entity_id,
                             Arc::clone(&self.unit_quad_mesh),
@@ -621,22 +656,16 @@ impl WorldGpuRenderer {
                         }
                         let sx = scale_xyz[0].max(0.0);
                         let sy = scale_xyz[1].max(0.0);
-                        if sx <= 0.0 || sy <= 0.0 {
+                        let sz = scale_xyz[2].max(0.0);
+                        if sx <= 0.0 || sy <= 0.0 || sz <= 0.0 {
                             continue;
                         }
                         let mesh =
                             Arc::new(build_sphere_mesh(radius, emitter.seg_u, emitter.seg_v));
-                        let world_transform = build_3e_world_transform(
-                            world_mps,
-                            height,
-                            elevation_factor,
-                            pos,
-                            rot_y,
-                            0.0,
-                            [sx, sy, sx],
-                        );
+                        let world_transform = resolve_3d_transform(0.0, [sx, sy, sz]);
+                        let sort_key = sort_key_from_transform(&world_transform);
                         scene.push_vfx_mesh(
-                            SceneLayer::WorldEntity,
+                            layer,
                             sort_key,
                             entity_id,
                             mesh,
@@ -660,17 +689,10 @@ impl WorldGpuRenderer {
                         }
                         let mesh =
                             Arc::new(build_cylinder_mesh(top_r, bottom_r, half_h, emitter.seg_u));
-                        let world_transform = build_3e_world_transform(
-                            world_mps,
-                            height,
-                            elevation_factor,
-                            pos,
-                            rot_y,
-                            0.0,
-                            [1.0, 1.0, 1.0],
-                        );
+                        let world_transform = resolve_3d_transform(0.0, [1.0, 1.0, 1.0]);
+                        let sort_key = sort_key_from_transform(&world_transform);
                         scene.push_vfx_mesh(
-                            SceneLayer::WorldEntity,
+                            layer,
                             sort_key,
                             entity_id,
                             mesh,
@@ -694,8 +716,20 @@ impl WorldGpuRenderer {
                         }
                         let cx = base_screen.x + pos[0] * zoom_scale;
                         let cy = base_screen.y + (-pos[2] * 0.5 - pos[1]) * zoom_scale;
+                        let sort_key = if let Some(sock) = socket_world_transform {
+                            calculate_isometric_sort_key(
+                                f64::from(sock[3][1]) - f64::from(pos[2]),
+                                f64::from(sock[3][2]) + f64::from(pos[1]),
+                            )
+                        } else {
+                            calculate_isometric_sort_key(
+                                f64::from(world_mps.1) - f64::from(pos[2]),
+                                f64::from(height) + f64::from(pos[1]),
+                            )
+                        };
                         push_centered_sprite_quad(
                             scene,
+                            layer,
                             sort_key,
                             entity_id,
                             cx,
@@ -720,7 +754,8 @@ impl WorldGpuRenderer {
                         };
                         let sx = scale_xyz[0].max(0.0);
                         let sy = scale_xyz[1].max(0.0);
-                        if sx <= 0.0 || sy <= 0.0 {
+                        let sz = scale_xyz[2].max(0.0);
+                        if sx <= 0.0 || sy <= 0.0 || sz <= 0.0 {
                             continue;
                         }
                         let ani_path = emitter
@@ -739,17 +774,10 @@ impl WorldGpuRenderer {
                             continue;
                         };
                         resolved_any_asset = true;
-                        let world_transform = build_3e_world_transform(
-                            world_mps,
-                            height,
-                            elevation_factor,
-                            pos,
-                            rot_y,
-                            0.0,
-                            [sx, sy, sx],
-                        );
+                        let world_transform = resolve_3d_transform(0.0, [sx, sy, sz]);
+                        let sort_key = sort_key_from_transform(&world_transform);
                         scene.push_vfx_mesh(
-                            SceneLayer::WorldEntity,
+                            layer,
                             sort_key,
                             entity_id,
                             mesh,
@@ -1101,15 +1129,7 @@ fn build_cylinder_mesh(top_r: f32, bottom_r: f32, half_h: f32, seg_u: u32) -> Me
     make_static_mesh(vertices, indices)
 }
 
-fn build_3e_world_transform(
-    world_mps: (i32, i32),
-    height: i32,
-    elevation_factor: f32,
-    pos: [f32; 3],
-    rot_y: f32,
-    x_pitch: f32,
-    scale: [f32; 3],
-) -> [[f32; 4]; 4] {
+fn build_3e_local_srt(pos: [f32; 3], rot_y: f32, x_pitch: f32, scale: [f32; 3]) -> [[f32; 4]; 4] {
     let scale_m = [
         [scale[0], 0.0, 0.0, 0.0],
         [0.0, scale[1], 0.0, 0.0],
@@ -1136,6 +1156,32 @@ fn build_3e_world_transform(
         [0.0, 0.0, 1.0, 0.0],
         [pos[0], pos[1], pos[2], 1.0],
     ];
+    let local_sr = mat4_mul(&scale_m, &rx_m);
+    let local_sry = mat4_mul(&local_sr, &ry_m);
+    mat4_mul(&local_sry, &trans_m)
+}
+
+/// Builds the 4x4 world-space transform for an unbound `.3e` emitter with 64-direction heading `dir`.
+#[must_use]
+pub fn build_3e_world_transform(
+    world_mps: (i32, i32),
+    height: i32,
+    dir: u8,
+    pos: [f32; 3],
+    rot_y: f32,
+    x_pitch: f32,
+    scale: [f32; 3],
+) -> [[f32; 4]; 4] {
+    let local_srt = build_3e_local_srt(pos, rot_y, x_pitch, scale);
+    let yaw = (f32::from(dir & 63) / 64.0) * TAU;
+    let (sin_yaw, cos_yaw) = yaw.sin_cos();
+    let dir_ry_m = [
+        [cos_yaw, 0.0, -sin_yaw, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [sin_yaw, 0.0, cos_yaw, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let elevation_factor = Z_ELEVATION_FACTOR as f32 / (1 << Z_ELEVATION_SHIFT) as f32;
     let inv_elev = 1.0 / elevation_factor;
     let basis_m = [
         [1.0, 0.0, 0.0, 0.0],
@@ -1143,10 +1189,31 @@ fn build_3e_world_transform(
         [0.0, -1.0, 0.0, 0.0],
         [world_mps.0 as f32, world_mps.1 as f32, height as f32, 1.0],
     ];
-    let local_sr = mat4_mul(&scale_m, &rx_m);
-    let local_sry = mat4_mul(&local_sr, &ry_m);
-    let d3d_world = mat4_mul(&local_sry, &trans_m);
-    mat4_mul(&d3d_world, &basis_m)
+    let rotated = mat4_mul(&local_srt, &dir_ry_m);
+    mat4_mul(&rotated, &basis_m)
+}
+
+/// Builds the 4x4 world transform for a socket-bound `.3e` emitter (`local_srt * RotZ(-π/2) * socket_world`).
+///
+/// See `docs/evidence/skill-animation-and-3e-sfx-rendering.md` (`represent3.dll 0x1001f780..0x1001f886`).
+#[must_use]
+pub fn build_3e_socket_world_transform(
+    socket_world: [[f32; 4]; 4],
+    pos: [f32; 3],
+    rot_y: f32,
+    x_pitch: f32,
+    scale: [f32; 3],
+) -> [[f32; 4]; 4] {
+    let local_srt = build_3e_local_srt(pos, rot_y, x_pitch, scale);
+    let (sin_z, cos_z) = (-FRAC_PI_2).sin_cos();
+    let rz_m = [
+        [cos_z, sin_z, 0.0, 0.0],
+        [-sin_z, cos_z, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let aligned = mat4_mul(&local_srt, &rz_m);
+    mat4_mul(&aligned, &socket_world)
 }
 
 fn sample_scalar_track(times: &[u32], values: &[f32], t_ms: f32, default: f32) -> f32 {
@@ -1164,6 +1231,7 @@ fn sample_scalar_track(times: &[u32], values: &[f32], t_ms: f32, default: f32) -
 #[inline]
 fn push_centered_sprite_quad(
     scene: &mut SceneQueue,
+    layer: SceneLayer,
     sort_key: f64,
     entity_id: u64,
     cx: f32,
@@ -1189,7 +1257,7 @@ fn push_centered_sprite_quad(
         color,
     };
     scene.push_sprite_with_depth(
-        SceneLayer::WorldEntity,
+        layer,
         sort_key,
         entity_id,
         quad,
