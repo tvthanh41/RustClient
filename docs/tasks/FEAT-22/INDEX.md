@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 140 | 140 | 0 | 0 |
+| 158 | 140 | 0 | 18 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -148,3 +148,21 @@
 | [TASK-22-65A](Task-22-65A.md) | `HIGH` | Parse `skill_res.txt` audio columns, add `\sound\技能音效\` path/variant resolvers, load `人物动作声音表.txt`, and add looping spatial SFX in `jx2-audio` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-62A](Task-22-62A.md) |
 | [TASK-22-65B](Task-22-65B.md) | `HIGH` | Emit spatial missile, skill (Burst/Target/Persist), and character/monster/NPC action audio events into `RenderFrame` | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-63A](Task-22-63A.md), [TASK-22-65A](Task-22-65A.md) |
 | [TASK-22-65C](Task-22-65C.md) | `HIGH` | Wire spatial missile, skill, and character/monster/NPC SFX playback and loop lifecycle in `WorldAudioDirector` and `ScreenHost` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-63B](Task-22-63B.md), [TASK-22-64C](Task-22-64C.md), [TASK-22-65B](Task-22-65B.md) |
+| [TASK-22-66A](Task-22-66A.md) | `CRITICAL` | Sanitize legacy `.mesh` non-finite UVs, normals, weights, and unreferenced NaN positions (`022.mesh` / `Đãng Đao Khách`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | — |
+| [TASK-22-66B](Task-22-66B.md) | `MEDIUM` | Deduplicate action-independent NPC visual load failures in `WorldRenderBridge` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | — |
+| [TASK-22-67A](Task-22-67A.md) | `CRITICAL` | Implement `MissleReferenceFrame` origin, rotated `CollidRangeW×H` cross-region collision, hit snap, and missile `dir` propagation | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | — |
+| [TASK-22-67B](Task-22-67B.md) | `CRITICAL` | Implement `MisslesForm 0..=4` multi-missile spawning, Lua `SKILL_LEVEL_MISSLE_ATTRIB` overrides, piercing persistence, and chained child skills | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-67A](Task-22-67A.md) |
+| [TASK-22-67C](Task-22-67C.md) | `CRITICAL` | Fix `.3e` Type-6 Z-scale, negative scale, `dir` heading yaw, Track 5 pivot, color bias, `tex_fps == 0`, and one-shot duration cap | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-66B](Task-22-66B.md), [TASK-22-67B](Task-22-67B.md) |
+| [TASK-22-67D](Task-22-67D.md) | `HIGH` | Wire `S2C 0x7e` NPC-linked missile spawn (`CreateMissle2`) and decode `S2C 0x76` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-67B](Task-22-67B.md) |
+| [TASK-22-68A](Task-22-68A.md) | `CRITICAL` | Add `MeshId`, persistent `MeshGpuCache`, dynamic uniform slabs, and BindGroup cache in `EntityRenderPipeline` | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-66A](Task-22-66A.md) |
+| [TASK-22-68B](Task-22-68B.md) | `HIGH` | Add single-encoder pass-recording APIs, `TerrainRenderer` BindGroup cache, and growable terrain VB | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-68A](Task-22-68A.md) |
+| [TASK-22-68C](Task-22-68C.md) | `HIGH` | Wire single-encoder single-submit world + UI frame rendering and remove standalone clear pass | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-67C](Task-22-67C.md), [TASK-22-68B](Task-22-68B.md) |
+| [TASK-22-69A](Task-22-69A.md) | `CRITICAL` | Unify `VisualAssetCache`, eliminate TGA existence decompression, add player clip fast path, and cache `.ani`-only durations | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-67C](Task-22-67C.md) |
+| [TASK-22-69B](Task-22-69B.md) | `CRITICAL` | Single-pass `SkeletalPose` evaluation, entity 2D frustum culling, and single-reconcile snapshot | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-69A](Task-22-69A.md) |
+| [TASK-22-69C](Task-22-69C.md) | `HIGH` | Sync camera post-tick before snapshot collection and gate closed-panel UI view builds | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-69B](Task-22-69B.md) |
+| [TASK-22-70A](Task-22-70A.md) | `HIGH` | Precompute terrain `TileAtlasKey`, cull regions/tiles before sorting, and cache missing tiles | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-68B](Task-22-68B.md) |
+| [TASK-22-70B](Task-22-70B.md) | `CRITICAL` | Upload `UiSpriteAtlas` dirty sub-rects only, bound `text_cache`, and skip unchanged UI sprite-key scans | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-68C](Task-22-68C.md) |
+| [TASK-22-70C](Task-22-70C.md) | `HIGH` | Batch world overhead nameplates and HP bars into two grouped UI passes | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | — |
+| [TASK-22-70D](Task-22-70D.md) | `HIGH` | Eliminate ~20,000–35,000 per-frame UI heap allocations in `PropertyBag`, `moving_image_spec`, `UiTree::find`, and `draw_list::visit` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-70B](Task-22-70B.md) |
+| [TASK-22-71A](Task-22-71A.md) | `MEDIUM` | Eliminate `frame.scene.clone()` on active VFX and cache procedural/Type-6 `.3e` meshes | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-68C](Task-22-68C.md) |
+| [TASK-22-71B](Task-22-71B.md) | `MEDIUM` | Prefer `PresentMode::Mailbox`, add `SoundBank` missing-SFX cache, and buffer diagnostic log I/O | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | — |

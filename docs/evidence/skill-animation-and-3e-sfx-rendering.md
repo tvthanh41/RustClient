@@ -233,3 +233,14 @@
   4. `emitter_type == 3` (`world_renderer.rs:636`) and `emitter_type == 6` (`world_renderer.rs:749`) pass `[sx, sy, sx]` instead of `[sx, sy, sz]` (losing Track 3 Z-scale).
   5. `SFXPos == 0` pushes to `SceneLayer::WorldEntity` instead of sorting strictly beneath the entity.
   6. `collect_skill_effects` (`render_bridge.rs:858-891`) uses raw `entity.mps_pos()` instead of applying `reconciler.offset(entity.dw_id)`.
+
+
+---
+
+## Addendum (2026-12-11) — Type-6 Z-Scale Correction (`represent3.dll 0x10036724..0x10036738`)
+
+- **Correction to `U-SFX-1` Item #4 (`TASK-22-63B`):** Disassembly of `represent3.dll` (`1,379,840` bytes, SHA-256 `e34acfbed01f7801c82d46fa181baaec08e185a476dac16b949414acb218cd4a`) at `0x100366ad..0x10036750` (specifically `0x10036724..0x10036738`) proves that `emitter_type == 6` (`runtime_type == 5`) loads `scale.x` (`[ebp-0xc]`) for **both** X and Z, passing `(scale.x, scale.y, scale.x)` to `D3DXMatrixScaling` and **never** using `scale.z`.
+- **Reproduce:** `objdump -d -M intel --start-address=0x10036410 --stop-address=0x10036755 D:\Games\Volam\Client-2021-Offline-Original\represent3.dll`
+- **Impact:** Applying `[sx, sy, sz]` in `TASK-22-63B` distorted `874 / 1,779` (`49.1%`) Type-6 emitters across the PAK corpus (for example, `丐帮\302_b(霸王拳).3e` with `scale = (0.08, 0.15, 1.0)` was stretched `12.5×` on Z) and culled `9` emitters whose Track-3 `sz == 0`.
+- **Superseding evidence & remediation:** See [skill-missile-spawn-collision-and-3e-parity.md](skill-missile-spawn-collision-and-3e-parity.md) (§2–§3).
+- **Used by:** [TASK-22-67C](../tasks/FEAT-22/Task-22-67C.md).
