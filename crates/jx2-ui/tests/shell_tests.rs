@@ -1566,3 +1566,131 @@ fn set_sprite_dimensions_after_open_updates_scrollbars_and_thumb_buttons() {
         "con lăn vẫn phải hiển thị sau rebind"
     );
 }
+
+#[test]
+fn set_scroll_range_keeps_props_and_model_in_sync_and_reaches_slide_end() {
+    const SCROLL_DOC: &str = "[Main]\nLeft=0\nTop=0\nWidth=100\nHeight=200\n\
+        [Bar]\n._WndType=WndScrollBar\n._Parent=Main\n\
+        Left=10\nTop=10\nWidth=15\nHeight=100\n\
+        Min=0\nMax=10\nPageSize=1\nSlideBegin=5\nSlideEnd=95\nType=1\n\
+        [Bar_Btn]\n._WndType=WndButton\n._Parent=Bar\n\
+        Left=0\nTop=0\nWidth=15\nHeight=15\n";
+
+    #[derive(Default)]
+    struct FixedBarDims;
+    impl jx2_ui::render::SpriteDimensions for FixedBarDims {
+        fn canvas_size(&mut self, _key_hash: u32) -> Option<(u16, u16)> {
+            Some((17, 25))
+        }
+    }
+
+    let mut shell = synthetic(vec![doc(0xA1, SCROLL_DOC)]);
+    shell.set_sprite_dimensions(Box::new(FixedBarDims));
+    assert!(shell.open(0xA1));
+
+    let screen_id = shell.screens()[0].id;
+    let bar = shell.screens()[0].tree.find("Bar").unwrap();
+    let btn = shell.screens()[0].tree.find("Bar_Btn").unwrap();
+    let bar_rect = shell.screens()[0].tree.widget(bar).unwrap().absolute;
+
+    // Give Bar_Btn an Image= prop so FixedBarDims provides 17x25 canvas size.
+    shell.screens_mut()[0]
+        .tree
+        .widget_mut(btn)
+        .unwrap()
+        .props
+        .insert("Image", jx2_ui::layout::RawValue::text("thumb.spr"));
+
+    // Empty range (0..=0, page=0) hides thumb and updates widget props + model.
+    assert!(shell.set_scroll_range(screen_id, bar, 0, 0, 0, 0));
+    {
+        let screen = &shell.screens()[0];
+        let spec = jx2_ui::widgets::scroll::scroll_bar_spec(&screen.tree, bar).unwrap();
+        let model = screen.scrolls().model(bar).unwrap();
+        assert_eq!((spec.min, spec.max, spec.page), (0, 0, 0));
+        assert_eq!((model.min, model.max, model.page, model.pos), (0, 0, 0, 0));
+        assert!(screen.tree.widget(btn).unwrap().is_hidden());
+        let hit = screen.scrolls().thumb_hit(bar).unwrap();
+        assert_eq!((hit.width, hit.height), (17, 25));
+    }
+
+    // Active range (0..=3, page=0, pos=3) shows thumb and places its center at slide_end.
+    assert!(shell.set_scroll_range(screen_id, bar, 0, 3, 0, 3));
+    {
+        let screen = &shell.screens()[0];
+        let spec = jx2_ui::widgets::scroll::scroll_bar_spec(&screen.tree, bar).unwrap();
+        let model = screen.scrolls().model(bar).unwrap();
+        let thumb = screen.tree.widget(btn).unwrap();
+        assert_eq!((spec.min, spec.max, spec.page), (0, 3, 0));
+        assert_eq!((model.min, model.max, model.page, model.pos), (0, 3, 0, 3));
+        assert!(!thumb.is_hidden());
+        assert_eq!(
+            thumb.absolute.y + thumb.absolute.height / 2,
+            bar_rect.y + 95
+        );
+    }
+
+    // Calling OpenScreen::set_scroll_range with dimensions=None preserves thumb_hit canvas size,
+    // and rebinding from UiTree preserves the updated range.
+    shell.screens_mut()[0].set_scroll_range(bar, 0, 3, 0, 1, None);
+    {
+        let screen = &shell.screens()[0];
+        let hit = screen.scrolls().thumb_hit(bar).unwrap();
+        assert_eq!((hit.width, hit.height), (17, 25));
+        let mut rebound = jx2_ui::widgets::scroll::ScrollInteraction::new();
+        rebound.rebind(&screen.tree);
+        let rebound_model = rebound.model(bar).unwrap();
+        assert_eq!(
+            (rebound_model.min, rebound_model.max, rebound_model.page),
+            (0, 3, 0)
+        );
+    }
+}
+
+#[test]
+fn hidden_scrollbar_and_hidden_ancestor_do_not_shadow_visible_scrollbar() {
+    const OVERLAPPING_TABS: &str = "[Main]\nLeft=0\nTop=0\nWidth=100\nHeight=200\n\
+        [PageA]\n._Parent=Main\nLeft=0\nTop=0\nWidth=100\nHeight=200\nHide=1\n\
+        [PageA_Scroll]\n._WndType=WndScrollBar\n._Parent=PageA\n\
+        Left=10\nTop=10\nWidth=15\nHeight=100\n\
+        Min=0\nMax=4\nPageSize=0\nSlideBegin=5\nSlideEnd=95\nType=1\n\
+        [PageA_Scroll_Btn]\n._WndType=WndButton\n._Parent=PageA_Scroll\n\
+        Left=0\nTop=0\nWidth=15\nHeight=15\n\
+        [PageB]\n._Parent=Main\nLeft=0\nTop=0\nWidth=100\nHeight=200\n\
+        [PageB_Scroll]\n._WndType=WndScrollBar\n._Parent=PageB\n\
+        Left=10\nTop=10\nWidth=15\nHeight=100\n\
+        Min=0\nMax=4\nPageSize=0\nSlideBegin=5\nSlideEnd=95\nType=1\n\
+        [PageB_Scroll_Btn]\n._WndType=WndButton\n._Parent=PageB_Scroll\n\
+        Left=0\nTop=0\nWidth=15\nHeight=15\n";
+
+    let mut shell = synthetic(vec![doc(0xA2, OVERLAPPING_TABS)]);
+    assert!(shell.open(0xA2));
+    let bar_a = shell.screens()[0].tree.find("PageA_Scroll").unwrap();
+    let bar_b = shell.screens()[0].tree.find("PageB_Scroll").unwrap();
+    let btn_b = shell.screens()[0].tree.find("PageB_Scroll_Btn").unwrap();
+
+    // Track click below thumb must route to visible PageB_Scroll, not hidden PageA_Scroll.
+    shell.handle(&left_down(PointI::new(17, 80)), 10);
+    shell.handle(&left_up(PointI::new(17, 80)), 12);
+    assert_eq!(shell.screens()[0].scrolls().model(bar_a).unwrap().pos, 0);
+    assert_eq!(shell.screens()[0].scrolls().model(bar_b).unwrap().pos, 1);
+
+    // Drag PageB_Scroll_Btn to bottom of track.
+    let thumb_b = shell.screens()[0].tree.widget(btn_b).unwrap().absolute;
+    shell.handle(&left_down(thumb_b.center()), 20);
+    shell.handle(&move_to(PointI::new(17, 108)), 22);
+    shell.handle(&left_up(PointI::new(17, 108)), 24);
+    assert_eq!(shell.screens()[0].scrolls().model(bar_a).unwrap().pos, 0);
+    assert_eq!(shell.screens()[0].scrolls().model(bar_b).unwrap().pos, 4);
+
+    // Wheel over scrollbar skips hidden PageA_Scroll and scrolls PageB_Scroll.
+    shell.handle(
+        &UiEvent::Wheel {
+            pos: PointI::new(17, 50),
+            delta: 1,
+        },
+        30,
+    );
+    assert_eq!(shell.screens()[0].scrolls().model(bar_a).unwrap().pos, 0);
+    assert_eq!(shell.screens()[0].scrolls().model(bar_b).unwrap().pos, 3);
+}

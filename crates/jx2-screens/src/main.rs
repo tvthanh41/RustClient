@@ -539,7 +539,8 @@ impl ApplicationHandler for ScreenApp {
                     return;
                 }
                 let now_ms = elapsed_ms(active.started_at);
-                active.host.tick(now_ms);
+                let metrics = FontMetrics::new(&active.fonts);
+                active.host.tick_with(now_ms, &metrics);
                 if let Some(outcome) = active.host.take_last_automation_outcome() {
                     tracing::debug!(
                         used_potion = ?outcome.used_potion_item_id,
@@ -550,7 +551,6 @@ impl ApplicationHandler for ScreenApp {
                         active.window.borrow().request_redraw();
                     }
                 }
-                let metrics = FontMetrics::new(&active.fonts);
                 let is_world =
                     active.world_renderer.is_some() && active.host.world_render_inputs().is_some();
                 let is_role_preview = !is_world && active.host.role_preview_inputs().is_some();

@@ -5191,6 +5191,7 @@ impl ScreenHost {
         self.handle_world_ui_scripts(
             &mut result,
             now_ms,
+            metrics,
             &mut pending_toggle_stall_manage,
             &mut pending_trade_invite,
             &mut pending_stall_inspect,
@@ -5486,6 +5487,7 @@ impl ScreenHost {
             if self.shell.has_modal() {
                 let _ = clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui);
                 let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
+                world.skill_ui.hovered_book_appendix = None;
             }
             if result.closed == Some(skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH) {
                 world.skill_ui.level_picker = None;
@@ -5497,7 +5499,28 @@ impl ScreenHost {
                 world.skill_ui.scroll_offset = 0;
                 world.skill_ui.learn_mode = false;
                 world.skill_ui.live_skill_page = 0;
+                world.skill_ui.book_scroll_offset = [0, 0];
+                world.skill_ui.hovered_book_appendix = None;
                 let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
+                skill_screen::sync_legacy_f5_book_widgets(
+                    &mut self.shell,
+                    &world.session,
+                    &mut world.skill_ui,
+                    Some(metrics),
+                );
+            }
+            if matches!(
+                event,
+                InputEvent::MouseDown { .. }
+                    | InputEvent::MouseMove { .. }
+                    | InputEvent::MouseUp { .. }
+            ) && skill_screen::sync_book_scroll_from_scrollbar(
+                &mut self.shell,
+                &world.session,
+                &mut world.skill_ui,
+                metrics,
+            ) {
+                result.redraw = true;
             }
             if result.closed.is_some_and(quest_log::is_quest_log_hash)
                 || result.opened.is_some_and(quest_log::is_quest_log_hash)
@@ -5660,6 +5683,22 @@ impl ScreenHost {
                 world.equip_shop_ui.prev_shop_id = None;
             }
             if let InputEvent::MouseWheel { delta_y, .. } = event {
+                let f5_scrolled = skill_screen::handle_f5_scroll(
+                    &self.shell,
+                    &world.session,
+                    self.last_cursor,
+                    *delta_y,
+                    &mut world.skill_ui,
+                    metrics,
+                );
+                if f5_scrolled {
+                    skill_screen::sync_legacy_f5_book_widgets(
+                        &mut self.shell,
+                        &world.session,
+                        &mut world.skill_ui,
+                        Some(metrics),
+                    );
+                }
                 if (npc_dialog_panel::msg_sel_contains(&self.shell, self.last_cursor)
                     && npc_dialog_panel::apply_msg_sel_scroll(
                         &self.shell,
@@ -5667,13 +5706,7 @@ impl ScreenHost {
                         metrics,
                         npc_dialog_panel::MsgSelScroll::By(if *delta_y > 0.0 { -1 } else { 1 }),
                     ))
-                    || skill_screen::handle_f5_scroll(
-                        &self.shell,
-                        &world.session,
-                        self.last_cursor,
-                        *delta_y,
-                        &mut world.skill_ui.scroll_offset,
-                    )
+                    || f5_scrolled
                 {
                     result.consumed = true;
                     result.redraw = true;
@@ -5747,6 +5780,7 @@ impl ScreenHost {
                 world.left_world_move_held = false;
                 world.hovered_world_target = None;
                 world.skill_ui.hovered_skill = None;
+                world.skill_ui.hovered_book_appendix = None;
             }
             if matches!(event, InputEvent::WindowFocusChanged(false))
                 || result.closed.is_some_and(skill_screen::is_f5_skills_hash)
@@ -7821,6 +7855,18 @@ impl ScreenHost {
                         world.skill_ui.hovered_skill = next_skill_hover;
                         result.redraw = true;
                     }
+                    let next_book_hover = skill_screen::resolve_hovered_book_appendix(
+                        &self.shell,
+                        &world.session,
+                        &world.skill_ui,
+                        pointer,
+                    );
+                    if world.skill_ui.hovered_book_appendix != next_book_hover
+                        || next_book_hover.is_some()
+                    {
+                        world.skill_ui.hovered_book_appendix = next_book_hover;
+                        result.redraw = true;
+                    }
                     if !self.shell.has_modal()
                         && npc_dialog_panel::hover_msg_sel_row(
                             &self.shell,
@@ -8872,6 +8918,7 @@ impl ScreenHost {
         &mut self,
         result: &mut ShellResult,
         now_ms: u32,
+        metrics: &dyn TextMetrics,
         pending_toggle_stall_manage: &mut bool,
         pending_trade_invite: &mut Option<u32>,
         pending_stall_inspect: &mut Option<u32>,
@@ -8909,6 +8956,10 @@ impl ScreenHost {
                     | skill_screen::SCRIPT_F5_LIVE_BACK
                     | skill_screen::SCRIPT_F5_BOOK_ADD_POINT
                     | skill_screen::SCRIPT_F5_SUB_BOOK_ADD_POINT
+                    | skill_screen::SCRIPT_F5_BOOK_UP
+                    | skill_screen::SCRIPT_F5_BOOK_DOWN
+                    | skill_screen::SCRIPT_F5_SUB_BOOK_UP
+                    | skill_screen::SCRIPT_F5_SUB_BOOK_DOWN
                     | skill_screen::SCRIPT_LEVEL_PICKER_CLOSE
                     | skill_screen::SCRIPT_QB_PREV_PAGE
                     | skill_screen::SCRIPT_QB_NEXT_PAGE
@@ -9057,6 +9108,12 @@ impl ScreenHost {
                     {
                         skill_screen::set_f5_tab(&mut world.skill_ui, screen, tab);
                     }
+                    skill_screen::sync_legacy_f5_book_widgets(
+                        &mut self.shell,
+                        &world.session,
+                        &mut world.skill_ui,
+                        Some(metrics),
+                    );
                     let _ = clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui);
                     let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
                 }
@@ -9145,6 +9202,7 @@ impl ScreenHost {
                             }
                             result.opened = Some(modal_hash);
                             world.skill_ui.hovered_skill = None;
+                            world.skill_ui.hovered_book_appendix = None;
                         }
                     }
                 }
@@ -9184,6 +9242,7 @@ impl ScreenHost {
                                 }
                                 result.opened = Some(LEGACY_F4_LOCK_OP_HASH);
                                 world.skill_ui.hovered_skill = None;
+                                world.skill_ui.hovered_book_appendix = None;
                             }
                         } else {
                             let owner = skill_screen::local_player_dw_id(&world.session);
@@ -9196,6 +9255,7 @@ impl ScreenHost {
                             ) {
                                 result.opened = Some(item_protection::F4_PROTECTION_MODAL_HASH);
                                 world.skill_ui.hovered_skill = None;
+                                world.skill_ui.hovered_book_appendix = None;
                             }
                         }
                     }
@@ -9244,6 +9304,8 @@ impl ScreenHost {
                         world.skill_ui.learn_mode = false;
                         world.skill_ui.scroll_offset = 0;
                         world.skill_ui.live_skill_page = 0;
+                        world.skill_ui.book_scroll_offset = [0, 0];
+                        world.skill_ui.hovered_book_appendix = None;
                         let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
                         world.skill_ui.info_target = None;
                         let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
@@ -9280,6 +9342,46 @@ impl ScreenHost {
                 }
                 skill_screen::SCRIPT_F5_SUB_BOOK_ADD_POINT => {
                     let _ = world.session.request_book_add_point(0x09, 0, 1);
+                }
+                skill_screen::SCRIPT_F5_BOOK_UP => {
+                    skill_screen::step_book_scroll(
+                        &mut self.shell,
+                        &world.session,
+                        &mut world.skill_ui,
+                        2,
+                        false,
+                        metrics,
+                    );
+                }
+                skill_screen::SCRIPT_F5_BOOK_DOWN => {
+                    skill_screen::step_book_scroll(
+                        &mut self.shell,
+                        &world.session,
+                        &mut world.skill_ui,
+                        2,
+                        true,
+                        metrics,
+                    );
+                }
+                skill_screen::SCRIPT_F5_SUB_BOOK_UP => {
+                    skill_screen::step_book_scroll(
+                        &mut self.shell,
+                        &world.session,
+                        &mut world.skill_ui,
+                        3,
+                        false,
+                        metrics,
+                    );
+                }
+                skill_screen::SCRIPT_F5_SUB_BOOK_DOWN => {
+                    skill_screen::step_book_scroll(
+                        &mut self.shell,
+                        &world.session,
+                        &mut world.skill_ui,
+                        3,
+                        true,
+                        metrics,
+                    );
                 }
                 skill_screen::SCRIPT_LEVEL_PICKER_CLOSE => {
                     if close_skill_level_picker(&mut self.shell, &mut world.skill_ui) {
@@ -9562,11 +9664,21 @@ impl ScreenHost {
                         world.skill_ui.scroll_offset = 0;
                         world.skill_ui.learn_mode = false;
                         world.skill_ui.live_skill_page = 0;
+                        world.skill_ui.book_scroll_offset = [0, 0];
+                        world.skill_ui.hovered_book_appendix = None;
                         let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
+                        skill_screen::sync_legacy_f5_book_widgets(
+                            &mut self.shell,
+                            &world.session,
+                            &mut world.skill_ui,
+                            Some(metrics),
+                        );
                     } else if result.closed == Some(f5_hash) {
                         world.skill_ui.scroll_offset = 0;
                         world.skill_ui.learn_mode = false;
                         world.skill_ui.live_skill_page = 0;
+                        world.skill_ui.book_scroll_offset = [0, 0];
+                        world.skill_ui.hovered_book_appendix = None;
                         let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
                         world.skill_ui.info_target = None;
                         let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
@@ -9841,6 +9953,13 @@ impl ScreenHost {
     }
 
     pub fn tick(&mut self, now_ms: u32) {
+        let fallback_metrics = jx2_ui::widgets::FixedMetrics {
+            per_char: jx2_ui::shell::DEFAULT_CHAR_WIDTH,
+        };
+        self.tick_with(now_ms, &fallback_metrics);
+    }
+
+    pub fn tick_with(&mut self, now_ms: u32, metrics: &dyn TextMetrics) {
         let _ = self.shell.tick(now_ms);
         let audio_fallback_dt_ms = match self.last_audio_tick_ms.replace(now_ms) {
             Some(prev) => now_ms.saturating_sub(prev),
@@ -10367,6 +10486,12 @@ impl ScreenHost {
                 self.pak_source.as_ref(),
             );
             sync_skill_ui_panels_inner(&mut self.shell, self.pak_source.as_ref(), world);
+            skill_screen::sync_legacy_f5_book_widgets(
+                &mut self.shell,
+                &world.session,
+                &mut world.skill_ui,
+                Some(metrics),
+            );
             if world.skill_ui.info_target.is_some_and(|(owner_dw_id, _)| {
                 skill_screen::local_player_dw_id(&world.session) != Some(owner_dw_id)
             }) {
@@ -10766,6 +10891,7 @@ impl ScreenHost {
                             viewport,
                             &world.session,
                             &world.skill_ui,
+                            metrics,
                         );
                     } else if screen.hash == skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH {
                         if let Some(picker) = world.skill_ui.level_picker {
@@ -11066,6 +11192,27 @@ impl ScreenHost {
                         &world.session,
                         vfs,
                         hovered,
+                        self.last_cursor,
+                        viewport,
+                        &mut list,
+                        metrics,
+                    );
+                }
+            }
+            if !self.shell.has_modal()
+                && world.chat_ui.active_item_link_tooltip.is_none()
+                && world.controller.visible_tooltip(now_ms).is_none()
+                && world.skill_ui.hovered_skill.is_none()
+                && world.skill_ui.hovered_book_appendix.is_some()
+            {
+                if let Some(hovered) = skill_screen::resolve_hovered_book_appendix(
+                    &self.shell,
+                    &world.session,
+                    &world.skill_ui,
+                    self.last_cursor,
+                ) {
+                    skill_screen::draw_book_appendix_tooltip_overlay(
+                        &hovered.description,
                         self.last_cursor,
                         viewport,
                         &mut list,
@@ -11650,6 +11797,8 @@ fn sync_skill_ui_panels_inner(
             world.skill_ui.learn_mode = false;
             world.skill_ui.scroll_offset = 0;
             world.skill_ui.live_skill_page = 0;
+            world.skill_ui.book_scroll_offset = [0, 0];
+            world.skill_ui.hovered_book_appendix = None;
             world.skill_ui.info_target = None;
             let _ = clear_pending_skill_drag(shell, &mut world.skill_ui);
             let _ = close_skill_level_picker(shell, &mut world.skill_ui);
@@ -11665,6 +11814,8 @@ fn sync_skill_ui_panels_inner(
                     }
                     world.skill_ui.scroll_offset = 0;
                     world.skill_ui.live_skill_page = 0;
+                    world.skill_ui.book_scroll_offset = [0, 0];
+                    world.skill_ui.hovered_book_appendix = None;
                 } else if let Some(screen) =
                     shell.screens_mut().iter_mut().find(|s| s.hash == f5_hash)
                 {

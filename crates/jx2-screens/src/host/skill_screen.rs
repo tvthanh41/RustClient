@@ -44,6 +44,10 @@ pub const SCRIPT_F5_LIVE_FORWARD: &str = "SkillF5LiveForward()";
 pub const SCRIPT_F5_LIVE_BACK: &str = "SkillF5LiveBack()";
 pub const SCRIPT_F5_BOOK_ADD_POINT: &str = "SkillF5BookAddPoint()";
 pub const SCRIPT_F5_SUB_BOOK_ADD_POINT: &str = "SkillF5SubBookAddPoint()";
+pub const SCRIPT_F5_BOOK_UP: &str = "SkillF5BookUp()";
+pub const SCRIPT_F5_BOOK_DOWN: &str = "SkillF5BookDown()";
+pub const SCRIPT_F5_SUB_BOOK_UP: &str = "SkillF5SubBookUp()";
+pub const SCRIPT_F5_SUB_BOOK_DOWN: &str = "SkillF5SubBookDown()";
 const F5_TAB_TITLES: [&str; 4] = ["Võ công", "Kỹ năng sống", "Mật tịch", "Phó Mật tịch"];
 pub(crate) const SCRIPT_LEVEL_PICKER_CLOSE: &str = "SkillLevelPickerClose()";
 pub(crate) const SCRIPT_QB_PREV_PAGE: &str = "QuickBarPrevPage()";
@@ -500,6 +504,10 @@ pub(crate) fn bind_legacy_f5_widgets(
         ("TabPage_1_btnBack", SCRIPT_F5_LIVE_BACK),
         ("TabPage_2_BtnAddPoint", SCRIPT_F5_BOOK_ADD_POINT),
         ("TabPage_3_BtnAddPoint", SCRIPT_F5_SUB_BOOK_ADD_POINT),
+        ("TabPage_2_BtnUp", SCRIPT_F5_BOOK_UP),
+        ("TabPage_2_BtnDown", SCRIPT_F5_BOOK_DOWN),
+        ("TabPage_3_BtnUp", SCRIPT_F5_SUB_BOOK_UP),
+        ("TabPage_3_BtnDown", SCRIPT_F5_SUB_BOOK_DOWN),
     ] {
         set_widget_class_and_script(screen, btn_name, WndClass::WndButton, Some(script));
         if let Some(id) = screen.tree.find(btn_name) {
@@ -507,6 +515,30 @@ pub(crate) fn bind_legacy_f5_widgets(
                 w.flags.remove(WidgetFlags::HIDDEN);
                 w.flags.remove(WidgetFlags::DISABLED);
             }
+        }
+    }
+    for obj_skill in ["TabPage_2_ObjSkill", "TabPage_3_ObjSkill"] {
+        set_widget_class_and_script(screen, obj_skill, WndClass::WndObjectBox, None);
+        if let Some(id) = screen.tree.find(obj_skill) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.remove(WidgetFlags::DUMMY);
+            }
+        }
+    }
+    for hidden_article in [
+        "TabPage_2_ListArticle",
+        "TabPage_2_ListArticle_List",
+        "TabPage_2_ListArticle_Scroll",
+        "TabPage_3_ListArticle_List",
+        "TabPage_3_ListArticle_Scroll",
+    ] {
+        hide_widget_by_name(screen, hidden_article);
+    }
+    if let Some(id) = screen.tree.find("TabPage_3_ListArticle") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.class = WndClass::WndList;
+            w.flags.remove(WidgetFlags::DUMMY);
+            w.flags.insert(WidgetFlags::HIDDEN);
         }
     }
     for bar_name in [
@@ -890,6 +922,12 @@ pub(crate) struct SkillHoverTarget {
     pub anchor_rect: RectI,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BookAppendixHoverTarget {
+    pub slot_index: usize,
+    pub description: String,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct SkillUiState {
     pub scroll_offset: usize,
@@ -901,9 +939,11 @@ pub(crate) struct SkillUiState {
     pub active_f5_route: Option<u8>,
     pub active_tab: u8,
     pub live_skill_page: usize,
+    pub book_scroll_offset: [usize; 2],
     pub selector: SkillBarSelectorState,
     pub learn_mode: bool,
     pub hovered_skill: Option<SkillHoverTarget>,
+    pub hovered_book_appendix: Option<BookAppendixHoverTarget>,
 }
 
 /// Switches the active legacy F5 tab (`0..=3`), toggling `BtnInfoPad_0..3` check states,
@@ -911,6 +951,7 @@ pub(crate) struct SkillUiState {
 pub(crate) fn set_f5_tab(state: &mut SkillUiState, screen: &mut OpenScreen, tab: u8) {
     let tab = tab.min(3);
     state.active_tab = tab;
+    state.hovered_book_appendix = None;
     if tab != 0 {
         state.learn_mode = false;
         state.level_picker = None;
@@ -1484,7 +1525,7 @@ pub(crate) fn hit_legacy_f5_active_skill(
     learn_mode: bool,
     active_tab: u8,
 ) -> Option<LegacyF5SkillHit> {
-    if learn_mode || active_tab != 0 {
+    if learn_mode {
         return None;
     }
     let top_screen = shell
@@ -1497,6 +1538,38 @@ pub(crate) fn hit_legacy_f5_active_skill(
     }
     let viewport = shell.viewport();
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    if let Some(slot_idx) = book_equip_slot_for_tab(active_tab) {
+        let wid = top_screen
+            .tree
+            .find(&format!("TabPage_{active_tab}_ObjSkill"))?;
+        if !widget_matches_top_hit(&top_screen.tree, wid, cursor) {
+            return None;
+        }
+        let w = top_screen.tree.widget(wid)?;
+        let scissor = w.absolute.intersect(&w.clip).intersect(&viewport_rect);
+        if scissor.is_empty() || !scissor.contains(cursor) {
+            return None;
+        }
+        let view = session.equipped_book_view(slot_idx)?;
+        if view.book_skill_id == 0 || view.book_skill_level == 0 {
+            return None;
+        }
+        let is_active = view.book_skill_id == 20
+            || session
+                .sim
+                .world
+                .skills
+                .get(view.book_skill_id)
+                .is_none_or(|def| def.skill_type % 100 != 3);
+        return is_active.then_some(LegacyF5SkillHit {
+            screen_id: top_screen.id,
+            skill_id: view.book_skill_id,
+            learned_level: view.book_skill_level,
+        });
+    }
+    if active_tab != 0 {
+        return None;
+    }
     legacy_f5_skill_boxes(top_screen, viewport_rect)
         .into_iter()
         .find_map(|sbox| {
@@ -1697,6 +1770,7 @@ pub(crate) fn draw_f5_overlay(
     viewport: (i32, i32),
     session: &GameSession,
     skill_ui: &SkillUiState,
+    metrics: &dyn TextMetrics,
 ) {
     let Some(root) = screen.tree.widget(screen.root) else {
         return;
@@ -1718,7 +1792,7 @@ pub(crate) fn draw_f5_overlay(
             return;
         }
         if skill_ui.active_tab == 2 || skill_ui.active_tab == 3 {
-            draw_legacy_f5_book_tab(screen, part, viewport_rect, session, skill_ui.active_tab);
+            draw_legacy_f5_book_tab(screen, part, viewport_rect, session, skill_ui, metrics);
             return;
         }
         if skill_ui.active_tab != 0 {
@@ -2130,88 +2204,399 @@ fn draw_legacy_f5_live_skill_tab(
     }
 }
 
+fn book_equip_slot_for_tab(tab: u8) -> Option<u8> {
+    match tab {
+        2 => Some(11),
+        3 => Some(9),
+        _ => None,
+    }
+}
+
+fn is_sub_book_article_mode(tab: u8, view: Option<&jx2_app::EquippedBookView>) -> bool {
+    tab == 3
+        && view
+            .and_then(|v| v.sub_book_article.as_deref())
+            .is_some_and(|s| !s.is_empty())
+}
+
+fn list_article_style(screen: &OpenScreen, tab: u8) -> (u16, [u8; 3], i32) {
+    let list_w = screen
+        .tree
+        .find(&format!("TabPage_{tab}_ListArticle_List"))
+        .and_then(|id| screen.tree.widget(id));
+    let outer_w = screen
+        .tree
+        .find(&format!("TabPage_{tab}_ListArticle"))
+        .and_then(|id| screen.tree.widget(id));
+    let font = list_w
+        .or(outer_w)
+        .and_then(|w| w.props.get_i32("Font"))
+        .and_then(|v| u16::try_from(v).ok())
+        .filter(|&f| f > 0)
+        .unwrap_or(12);
+    let color = list_w
+        .and_then(|w| {
+            w.props
+                .get_color("MsgColor")
+                .or_else(|| w.props.get_color("Color"))
+        })
+        .or_else(|| {
+            outer_w.and_then(|w| {
+                w.props
+                    .get_color("MsgColor")
+                    .or_else(|| w.props.get_color("Color"))
+            })
+        })
+        .unwrap_or([130, 202, 156]);
+    let row_space = list_w
+        .or(outer_w)
+        .and_then(|w| {
+            w.props
+                .get_i32("RowSpace")
+                .or_else(|| w.props.get_i32("RowSpacing"))
+        })
+        .unwrap_or(0)
+        .max(0);
+    (font, color, row_space)
+}
+
+fn wrap_sub_book_article_lines(
+    article: &str,
+    font: u16,
+    max_width: i32,
+    metrics: &dyn TextMetrics,
+) -> Vec<String> {
+    let trimmed = article.strip_suffix('$').unwrap_or(article);
+    let measurer = MetricsTextMeasurer { metrics, font };
+    let options = LayoutOptions {
+        max_width: Some(max_width.max(1) as f32),
+        word_wrap: true,
+        wrap_mode: WrapMode::Pixels,
+        ..LayoutOptions::default()
+    };
+    let mut lines = Vec::new();
+    for segment in trimmed.split('$') {
+        if segment.is_empty() {
+            lines.push(String::new());
+            continue;
+        }
+        let rich = RichText::parse(segment, &TextContext::default());
+        let laid_out = layout(&rich, &measurer, &options);
+        if laid_out.lines.is_empty() {
+            lines.push(String::new());
+            continue;
+        }
+        for line in laid_out.lines {
+            let text: String = line
+                .glyphs
+                .iter()
+                .filter_map(|g| char::from_u32(g.code))
+                .collect();
+            lines.push(text);
+        }
+    }
+    lines
+}
+
+fn book_tab_max_scroll(
+    screen: &OpenScreen,
+    session: &GameSession,
+    tab: u8,
+    metrics: &dyn TextMetrics,
+) -> usize {
+    let Some(slot_idx) = book_equip_slot_for_tab(tab) else {
+        return 0;
+    };
+    let Some(view) = session.equipped_book_view(slot_idx) else {
+        return 0;
+    };
+    if is_sub_book_article_mode(tab, Some(&view)) {
+        let Some(article) = view.sub_book_article.as_deref() else {
+            return 0;
+        };
+        let list_rect = screen
+            .tree
+            .find("TabPage_3_ListArticle")
+            .and_then(|id| screen.tree.widget(id))
+            .map(|w| w.absolute)
+            .unwrap_or_else(|| RectI::new(0, 0, 196, 123));
+        let (font, _, row_space) = list_article_style(screen, 3);
+        let line_height = (i32::from(font) + row_space).max(1);
+        let visible_lines = (list_rect.height / line_height).max(1) as usize;
+        let lines = wrap_sub_book_article_lines(article, font, list_rect.width, metrics);
+        return lines.len().saturating_sub(visible_lines);
+    }
+    view.appendices.len().saturating_sub(3)
+}
+
+fn collect_book_tab_scroll_updates(
+    screen: &mut OpenScreen,
+    session: &GameSession,
+    skill_ui: &mut SkillUiState,
+    metrics: Option<&dyn TextMetrics>,
+) -> Vec<(WidgetId, i32, i32)> {
+    let mut updates = Vec::new();
+    for tab in [2u8, 3u8] {
+        let Some(slot_idx) = book_equip_slot_for_tab(tab) else {
+            continue;
+        };
+        let view = session.equipped_book_view(slot_idx);
+        let article_mode = is_sub_book_article_mode(tab, view.as_ref());
+        if tab == 3 {
+            for i in 0..3 {
+                for prefix in ["ImgKeyBack_", "ImgKey_", "TxtDescrib_"] {
+                    if let Some(id) = screen.tree.find(&format!("TabPage_3_{prefix}{i}")) {
+                        if let Some(w) = screen.tree.widget_mut(id) {
+                            w.flags.set(WidgetFlags::HIDDEN, article_mode);
+                        }
+                    }
+                }
+            }
+            if let Some(id) = screen.tree.find("TabPage_3_ListArticle") {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.flags.set(WidgetFlags::HIDDEN, !article_mode);
+                }
+            }
+        }
+        let max_scroll = if article_mode {
+            metrics.map(|m| book_tab_max_scroll(screen, session, tab, m))
+        } else {
+            Some(
+                view.as_ref()
+                    .map_or(0, |v| v.appendices.len().saturating_sub(3)),
+            )
+        };
+        if let Some(max_scroll) = max_scroll {
+            let tab_slot = usize::from(tab - 2);
+            let clamped = skill_ui.book_scroll_offset[tab_slot].min(max_scroll);
+            skill_ui.book_scroll_offset[tab_slot] = clamped;
+            if let Some(scroll_id) = screen.tree.find(&format!("TabPage_{tab}_Scroll")) {
+                let target_max = max_scroll as i32;
+                let target_pos = clamped as i32;
+                let needs_sync = match (
+                    jx2_ui::widgets::scroll::scroll_bar_spec(&screen.tree, scroll_id),
+                    screen.scrolls().model(scroll_id),
+                    jx2_ui::widgets::scroll::thumb_button(&screen.tree, scroll_id)
+                        .and_then(|btn| screen.tree.widget(btn)),
+                ) {
+                    (Some(spec), Some(model), Some(btn)) => {
+                        let expect_hidden = !(target_max > 0 || !spec.auto_hide_slide_button);
+                        spec.min != 0
+                            || spec.max != target_max
+                            || spec.page != 0
+                            || model.min != 0
+                            || model.max != target_max
+                            || model.page != 0
+                            || model.pos != target_pos
+                            || btn.flags.contains(WidgetFlags::HIDDEN) != expect_hidden
+                            || screen.scrolls().thumb_hit(scroll_id).is_none()
+                    }
+                    _ => true,
+                };
+                if needs_sync {
+                    updates.push((scroll_id, target_max, target_pos));
+                }
+            }
+        }
+    }
+    updates
+}
+
+pub(crate) fn sync_legacy_f5_book_widgets(
+    shell: &mut DawnUiShell,
+    session: &GameSession,
+    skill_ui: &mut SkillUiState,
+    metrics: Option<&dyn TextMetrics>,
+) {
+    let Some((screen_id, updates)) = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+        .map(|screen| {
+            let id = screen.id;
+            let updates = collect_book_tab_scroll_updates(screen, session, skill_ui, metrics);
+            (id, updates)
+        })
+    else {
+        return;
+    };
+    for (scroll_id, max_scroll, pos) in updates {
+        shell.set_scroll_range(screen_id, scroll_id, 0, max_scroll, 0, pos);
+    }
+}
+
+pub(crate) fn sync_book_scroll_from_scrollbar(
+    shell: &mut DawnUiShell,
+    session: &GameSession,
+    skill_ui: &mut SkillUiState,
+    metrics: &dyn TextMetrics,
+) -> bool {
+    let tab = skill_ui.active_tab;
+    if tab != 2 && tab != 3 {
+        return false;
+    }
+    let Some(screen) = shell
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+    else {
+        return false;
+    };
+    let Some(scroll_id) = screen.tree.find(&format!("TabPage_{tab}_Scroll")) else {
+        return false;
+    };
+    let Some(model) = screen.scrolls().model(scroll_id) else {
+        return false;
+    };
+    let max_scroll = book_tab_max_scroll(screen, session, tab, metrics);
+    let pos = model.pos.clamp(0, max_scroll as i32) as usize;
+    let slot = &mut skill_ui.book_scroll_offset[usize::from(tab - 2)];
+    let changed = *slot != pos || model.pos != pos as i32;
+    *slot = pos;
+    if changed {
+        sync_legacy_f5_book_widgets(shell, session, skill_ui, Some(metrics));
+    }
+    changed
+}
+
+pub(crate) fn step_book_scroll(
+    shell: &mut DawnUiShell,
+    session: &GameSession,
+    skill_ui: &mut SkillUiState,
+    tab: u8,
+    down: bool,
+    metrics: &dyn TextMetrics,
+) {
+    if tab != 2 && tab != 3 {
+        return;
+    }
+    let max_scroll = shell
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+        .map(|s| book_tab_max_scroll(s, session, tab, metrics))
+        .unwrap_or(0);
+    let slot = &mut skill_ui.book_scroll_offset[usize::from(tab - 2)];
+    let cur = (*slot).min(max_scroll);
+    *slot = if down {
+        cur.saturating_add(1).min(max_scroll)
+    } else {
+        cur.saturating_sub(1)
+    };
+    sync_legacy_f5_book_widgets(shell, session, skill_ui, Some(metrics));
+}
+
+fn strip_widgets_from_draw_list(part: &mut DrawList, blocked: &[WidgetId]) {
+    if blocked.is_empty() {
+        return;
+    }
+    let mut removed_quads = 0usize;
+    let mut removed_texts = 0usize;
+    part.items.retain(|item| {
+        let widget = match item {
+            DrawItem::Quad(q) => Some((q.widget, true)),
+            DrawItem::Text(t) => Some((t.widget, false)),
+            DrawItem::CooldownSweep(s) => Some((s.widget, false)),
+            DrawItem::ExternalQuad { .. } => None,
+        };
+        if let Some((wid, is_quad)) = widget {
+            if blocked.contains(&wid) {
+                if is_quad {
+                    removed_quads += 1;
+                } else if matches!(item, DrawItem::Text(_)) {
+                    removed_texts += 1;
+                }
+                return false;
+            }
+        }
+        true
+    });
+    part.stats.quads = part.stats.quads.saturating_sub(removed_quads);
+    part.stats.texts = part.stats.texts.saturating_sub(removed_texts);
+}
+
+fn draw_sprite_or_solid_box(
+    part: &mut DrawList,
+    widget: WidgetId,
+    dst: RectI,
+    scissor: RectI,
+    sprite_path: Option<&[u8]>,
+    tint: [u8; 4],
+) {
+    let icon_key = sprite_path
+        .filter(|p| !p.is_empty())
+        .map(|p| SpriteKey::from_path_bytes(p, 0))
+        .unwrap_or(SpriteKey::SOLID);
+    if icon_key == SpriteKey::SOLID {
+        append_solid_box(
+            part,
+            widget,
+            dst,
+            [36, 42, 56, 200],
+            [92, 102, 120, 255],
+            scissor,
+        );
+    } else {
+        part.items.push(DrawItem::Quad(UiQuad {
+            widget,
+            key: icon_key,
+            dst,
+            tint,
+            scissor,
+            stretch: true,
+            src: None,
+        }));
+        part.stats.quads += 1;
+    }
+}
+
 fn draw_legacy_f5_book_tab(
     screen: &OpenScreen,
     part: &mut DrawList,
     viewport_rect: RectI,
     session: &GameSession,
-    active_tab: u8,
+    skill_ui: &SkillUiState,
+    metrics: &dyn TextMetrics,
 ) {
-    let (slot_idx, expected_detail) = if active_tab == 2 {
-        (11u8, 0x6bu8)
-    } else {
-        (9u8, 0x70u8)
+    let active_tab = skill_ui.active_tab;
+    let Some(slot_idx) = book_equip_slot_for_tab(active_tab) else {
+        return;
     };
-    let equipped = session
-        .equipment_view()
-        .and_then(|eq| eq.equipped(jx2_item::EquipmentSlot::new(slot_idx)))
-        .filter(|placed| placed.item.key.genre == 0 && placed.item.key.detail == expected_detail);
-
-    let catalog = session.item_catalog();
-    if let Some(placed) = equipped {
-        let obj_name = format!("TabPage_{active_tab}_ObjSecret");
-        if let Some(obj_id) = screen.tree.find(&obj_name) {
-            if is_widget_tree_visible(&screen.tree, obj_id) {
-                if let Some(w) = screen.tree.widget(obj_id) {
-                    let scissor = w.absolute.intersect(&w.clip).intersect(&viewport_rect);
-                    if !scissor.is_empty() {
-                        let icon_key = catalog
-                            .and_then(|c| c.get(placed.item.key))
-                            .and_then(ItemTemplate::resource_path)
-                            .filter(|p| !p.is_empty())
-                            .map(|p| SpriteKey::from_path_bytes(p, 0))
-                            .unwrap_or(SpriteKey::SOLID);
-                        if icon_key == SpriteKey::SOLID {
-                            append_solid_box(
-                                part,
-                                obj_id,
-                                w.absolute,
-                                [36, 42, 56, 200],
-                                [92, 102, 120, 255],
-                                scissor,
-                            );
-                        } else {
-                            part.items.push(DrawItem::Quad(UiQuad {
-                                widget: obj_id,
-                                key: icon_key,
-                                dst: w.absolute,
-                                tint: [255, 255, 255, 255],
-                                scissor,
-                                stretch: true,
-                                src: None,
-                            }));
-                            part.stats.quads += 1;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
+    let view = session.equipped_book_view(slot_idx);
     let page_rect_and_clip = tab_page_rect_and_clip(screen, viewport_rect, active_tab);
+    let bounds = page_rect_and_clip
+        .map(|(_, clip)| clip)
+        .unwrap_or(viewport_rect);
     let ctx = TabDrawCtx {
         screen,
         viewport_rect,
         page_rect_and_clip,
     };
 
-    let (title_text, book_stats) = if let Some(placed) = equipped {
-        let book_name = catalog
-            .and_then(|c| c.get(placed.item.key))
-            .map(ItemTemplate::name)
-            .filter(|n| !n.is_empty())
-            .unwrap_or("Mật tịch");
-        let (book_practice, book_level) = placed.item.details.as_ref().map_or((0, 0), |d| {
-            (
-                u32::from_le_bytes([d.fields[0], d.fields[1], d.fields[2], d.fields[3]]),
-                d.fields[4] & 0x7f,
-            )
-        });
-        (book_name.to_string(), Some((book_level, book_practice)))
-    } else {
-        ("Chưa trang bị mật tịch".to_string(), None)
-    };
+    if let Some(ref view) = view {
+        let obj_name = format!("TabPage_{active_tab}_ObjSecret");
+        if let Some(obj_id) = screen.tree.find(&obj_name) {
+            if is_widget_tree_visible(&screen.tree, obj_id) {
+                if let Some(w) = screen.tree.widget(obj_id) {
+                    let scissor = w.absolute.intersect(&w.clip).intersect(&bounds);
+                    if !scissor.is_empty() {
+                        draw_sprite_or_solid_box(
+                            part,
+                            obj_id,
+                            w.absolute,
+                            scissor,
+                            view.icon.as_deref(),
+                            [255, 255, 255, 255],
+                        );
+                    }
+                }
+            }
+        }
+    }
 
+    let title_text = view
+        .as_ref()
+        .map_or_else(|| "Chưa trang bị mật tịch".to_string(), |v| v.name.clone());
     let txt_name = format!("TabPage_{active_tab}_TxtSecretName");
     emit_tab_widget_text(ctx, part, &txt_name, title_text, 1, &|abs| {
         if let Some((page_abs, _)) = page_rect_and_clip {
@@ -2222,13 +2607,231 @@ fn draw_legacy_f5_book_tab(
         }
     });
 
-    if let Some((book_level, book_practice)) = book_stats {
+    let article_mode = is_sub_book_article_mode(active_tab, view.as_ref());
+    if article_mode {
+        let mut hidden_ids = Vec::with_capacity(9);
+        for i in 0..3 {
+            for prefix in ["ImgKeyBack_", "ImgKey_", "TxtDescrib_"] {
+                if let Some(id) = screen.tree.find(&format!("TabPage_3_{prefix}{i}")) {
+                    hidden_ids.push(id);
+                }
+            }
+        }
+        strip_widgets_from_draw_list(part, &hidden_ids);
+
+        if let (Some(article), Some(list_id)) = (
+            view.as_ref().and_then(|v| v.sub_book_article.as_deref()),
+            screen.tree.find("TabPage_3_ListArticle"),
+        ) {
+            if let Some(w) = screen.tree.widget(list_id) {
+                let list_clip = w.absolute.intersect(&w.clip).intersect(&bounds);
+                if !list_clip.is_empty() && !w.flags.contains(WidgetFlags::DUMMY) {
+                    let (font, color, row_space) = list_article_style(screen, 3);
+                    let lines =
+                        wrap_sub_book_article_lines(article, font, w.absolute.width, metrics);
+                    let line_height = (i32::from(font) + row_space).max(1);
+                    let visible_lines = (w.absolute.height / line_height).max(1) as usize;
+                    let max_scroll = lines.len().saturating_sub(visible_lines);
+                    let scroll = skill_ui.book_scroll_offset[1].min(max_scroll);
+                    for (row_idx, line) in lines.iter().skip(scroll).take(visible_lines).enumerate()
+                    {
+                        let row_rect = RectI::new(
+                            w.absolute.x,
+                            w.absolute.y + (row_idx as i32) * line_height,
+                            w.absolute.width,
+                            line_height,
+                        );
+                        let row_scissor = row_rect.intersect(&list_clip);
+                        if row_scissor.is_empty() {
+                            continue;
+                        }
+                        part.items.push(DrawItem::Text(UiTextCmd {
+                            widget: list_id,
+                            text: Arc::from(line.as_str()),
+                            font,
+                            color,
+                            border: Some([0, 0, 0]),
+                            rect: row_rect,
+                            h_align: 0,
+                            v_align: 0,
+                            multiline: false,
+                            row_space: 0,
+                            scissor: row_scissor,
+                        }));
+                        part.stats.texts += 1;
+                    }
+                }
+            }
+        }
+    } else {
+        if let Some(list_id) = screen
+            .tree
+            .find(&format!("TabPage_{active_tab}_ListArticle"))
+        {
+            strip_widgets_from_draw_list(part, &[list_id]);
+        }
+        // Ensure ImgKeyBack_0..2 frames render even if draw_list runs before tick() updates HIDDEN.
+        for i in 0..3 {
+            let back_name = format!("TabPage_{active_tab}_ImgKeyBack_{i}");
+            if let Some(back_id) = screen.tree.find(&back_name) {
+                let already_drawn = part
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, DrawItem::Quad(q) if q.widget == back_id));
+                if !already_drawn {
+                    if let Some(w) = screen.tree.widget(back_id) {
+                        if let Some(path) = w.props.get_bytes("Image").filter(|p| !p.is_empty()) {
+                            let scissor = w.absolute.intersect(&w.clip).intersect(&bounds);
+                            if !scissor.is_empty() {
+                                part.items.push(DrawItem::Quad(UiQuad {
+                                    widget: back_id,
+                                    key: SpriteKey::from_path_bytes(path, 0),
+                                    dst: w.absolute,
+                                    tint: [255, 255, 255, 255],
+                                    scissor,
+                                    stretch: w.props.get_bool("Strentch").unwrap_or(false),
+                                    src: None,
+                                }));
+                                part.stats.quads += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(ref view) = view {
+            let tab_slot = usize::from(active_tab - 2);
+            let max_scroll = view.appendices.len().saturating_sub(3);
+            let scroll = skill_ui.book_scroll_offset[tab_slot].min(max_scroll);
+            for i in 0..3usize {
+                let Some(appendix) = view.appendices.get(scroll + i) else {
+                    continue;
+                };
+                if let Some(img_id) = screen
+                    .tree
+                    .find(&format!("TabPage_{active_tab}_ImgKey_{i}"))
+                {
+                    if let Some(w) = screen.tree.widget(img_id) {
+                        let scissor = w.absolute.intersect(&w.clip).intersect(&bounds);
+                        if !scissor.is_empty() {
+                            draw_sprite_or_solid_box(
+                                part,
+                                img_id,
+                                w.absolute,
+                                scissor,
+                                appendix.icon_path.as_deref(),
+                                [255, 255, 255, 255],
+                            );
+                        }
+                    }
+                }
+                if let Some(txt_id) = screen
+                    .tree
+                    .find(&format!("TabPage_{active_tab}_TxtDescrib_{i}"))
+                {
+                    if let Some(w) = screen.tree.widget(txt_id) {
+                        let scissor = w.absolute.intersect(&w.clip).intersect(&bounds);
+                        if !scissor.is_empty() && !appendix.description.trim().is_empty() {
+                            let font = w
+                                .props
+                                .get_i32("Font")
+                                .and_then(|v| u16::try_from(v).ok())
+                                .filter(|&f| f > 0)
+                                .unwrap_or(12);
+                            let color = w.props.get_color("Color").unwrap_or([255, 255, 255]);
+                            let row_space = w.props.get_i32("RowSpace").unwrap_or(0).max(0);
+                            part.items.push(DrawItem::Text(UiTextCmd {
+                                widget: txt_id,
+                                text: Arc::from(appendix.description.as_str()),
+                                font,
+                                color,
+                                border: Some([0, 0, 0]),
+                                rect: w.absolute,
+                                h_align: 0,
+                                v_align: 0,
+                                multiline: true,
+                                row_space,
+                                scissor,
+                            }));
+                            part.stats.texts += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(ref view) = view {
+        if view.book_skill_id > 0 {
+            if let Some(obj_skill_id) = screen.tree.find(&format!("TabPage_{active_tab}_ObjSkill"))
+            {
+                if is_widget_tree_visible(&screen.tree, obj_skill_id) {
+                    if let Some(w) = screen.tree.widget(obj_skill_id) {
+                        let scissor = w.absolute.intersect(&w.clip).intersect(&bounds);
+                        if !scissor.is_empty() {
+                            let icon_bytes =
+                                session.sim.world.skills.icon_path_bytes(view.book_skill_id);
+                            let tint = if view.book_skill_level > 0 {
+                                [255, 255, 255, 255]
+                            } else {
+                                [110, 110, 120, 210]
+                            };
+                            draw_sprite_or_solid_box(
+                                part,
+                                obj_skill_id,
+                                w.absolute,
+                                scissor,
+                                icon_bytes,
+                                tint,
+                            );
+                            push_skill_cooldown_sweep(
+                                part,
+                                obj_skill_id,
+                                w.absolute,
+                                scissor,
+                                session,
+                                view.book_skill_id,
+                            );
+                            if view.book_skill_level > 0 {
+                                let (_, label_h, label_font, label_color) =
+                                    legacy_f5_use_level_label_spec(screen);
+                                let label_rect = RectI::new(
+                                    w.absolute.x,
+                                    w.absolute.y + w.absolute.height - label_h,
+                                    (w.absolute.width - 2).max(1),
+                                    label_h,
+                                );
+                                let label_scissor = label_rect.intersect(&scissor);
+                                if !label_scissor.is_empty() {
+                                    part.items.push(DrawItem::Text(UiTextCmd {
+                                        widget: obj_skill_id,
+                                        text: Arc::from(view.book_skill_level.to_string()),
+                                        font: label_font,
+                                        color: label_color,
+                                        border: Some([0, 0, 0]),
+                                        rect: label_rect,
+                                        h_align: 2,
+                                        v_align: 2,
+                                        multiline: false,
+                                        row_space: 0,
+                                        scissor: label_scissor,
+                                    }));
+                                    part.stats.texts += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         let txt_progress = format!("TabPage_{active_tab}_TxtProgress");
+        let next = view.next_level_practice;
         emit_tab_widget_text(
             ctx,
             part,
             &txt_progress,
-            format!("Mức luyện: Cấp {book_level}"),
+            format!("Mức luyện: {}/{next}", view.practice),
             0,
             &|abs| {
                 let max_w = page_rect_and_clip
@@ -2248,7 +2851,7 @@ fn draw_legacy_f5_book_tab(
             ctx,
             part,
             &txt_practice,
-            format!("Tu luyện: {book_practice}"),
+            format!("Tu luyện: {}", view.practice),
             0,
             &|abs| {
                 let max_w = page_rect_and_clip
@@ -2263,10 +2866,10 @@ fn draw_legacy_f5_book_tab(
             },
         );
 
-        let ratio = if book_level > 0 {
-            (f32::from(book_level.min(100)) / 100.0).clamp(0.02, 1.0)
-        } else if book_practice > 0 {
-            (book_practice.min(100) as f32 / 100.0).clamp(0.02, 1.0)
+        let ratio = if next > 0 {
+            (view.practice as f32 / next as f32).clamp(0.0, 1.0)
+        } else if view.level >= 100 {
+            (f32::from(view.level.min(100)) / 100.0).clamp(0.0, 1.0)
         } else {
             0.0
         };
@@ -3064,23 +3667,54 @@ pub fn draw_skill_tree_popup_overlay(
     }
 }
 
-fn is_f5_scroll_target(shell: &DawnUiShell, cursor: PointI) -> bool {
+fn top_f5_scroll_screen(shell: &DawnUiShell, cursor: PointI) -> Option<&OpenScreen> {
     for screen in shell.screens().iter().rev() {
         if !shell.accepts_input(screen.id) {
             break;
         }
         if screen.tree.hit_test(cursor).is_some() {
-            return screen.hash == F5_SKILLS_HASH;
+            return is_f5_skills_hash(screen.hash).then_some(screen);
         }
     }
-    false
+    None
 }
 
-fn apply_scroll_delta(scroll_offset: &mut usize, total_skills: usize, delta_y: f32) -> bool {
+fn book_scroll_region_contains(screen: &OpenScreen, tab: u8, cursor: PointI) -> bool {
+    let mut region_widgets = vec![
+        format!("TabPage_{tab}_BtnUp"),
+        format!("TabPage_{tab}_BtnDown"),
+        format!("TabPage_{tab}_Scroll"),
+        format!("TabPage_{tab}_ListArticle"),
+    ];
+    for i in 0..3 {
+        region_widgets.push(format!("TabPage_{tab}_ImgKeyBack_{i}"));
+        region_widgets.push(format!("TabPage_{tab}_ImgKey_{i}"));
+        region_widgets.push(format!("TabPage_{tab}_TxtDescrib_{i}"));
+    }
+    let page_clip = screen
+        .tree
+        .find(&format!("TabPage_{tab}"))
+        .filter(|&id| is_widget_tree_visible(&screen.tree, id))
+        .and_then(|id| screen.tree.widget(id))
+        .map(|w| w.absolute.intersect(&w.clip));
+    let Some(page_clip) = page_clip else {
+        return false;
+    };
+    region_widgets.iter().any(|name| {
+        screen
+            .tree
+            .find(name)
+            .and_then(|id| screen.tree.widget(id))
+            .is_some_and(|w| {
+                !w.absolute.is_empty() && w.absolute.intersect(&page_clip).contains(cursor)
+            })
+    })
+}
+
+fn apply_scroll_delta_max(scroll_offset: &mut usize, max_scroll: usize, delta_y: f32) -> bool {
     if !delta_y.is_finite() {
         return false;
     }
-    let max_scroll = total_skills.saturating_sub(MAX_VISIBLE_ROWS);
     let current = (*scroll_offset).min(max_scroll);
     let steps = delta_y.round() as i32;
     let delta = steps.unsigned_abs() as usize;
@@ -3094,18 +3728,42 @@ fn apply_scroll_delta(scroll_offset: &mut usize, total_skills: usize, delta_y: f
     true
 }
 
+fn apply_scroll_delta(scroll_offset: &mut usize, total_skills: usize, delta_y: f32) -> bool {
+    apply_scroll_delta_max(
+        scroll_offset,
+        total_skills.saturating_sub(MAX_VISIBLE_ROWS),
+        delta_y,
+    )
+}
+
 pub(crate) fn handle_f5_scroll(
     shell: &DawnUiShell,
     session: &GameSession,
     cursor: PointI,
     delta_y: f32,
-    scroll_offset: &mut usize,
+    skill_ui: &mut SkillUiState,
+    metrics: &dyn TextMetrics,
 ) -> bool {
-    if !is_f5_scroll_target(shell, cursor) {
+    let Some(screen) = top_f5_scroll_screen(shell, cursor) else {
         return false;
+    };
+    if screen.hash == F5_SKILLS_HASH {
+        let total = listed_skills(session).len();
+        return apply_scroll_delta(&mut skill_ui.scroll_offset, total, delta_y);
     }
-    let total = listed_skills(session).len();
-    apply_scroll_delta(scroll_offset, total, delta_y)
+    if screen.hash == LEGACY_F5_FRAME_HASH
+        && (skill_ui.active_tab == 2 || skill_ui.active_tab == 3)
+        && book_scroll_region_contains(screen, skill_ui.active_tab, cursor)
+    {
+        let max_scroll = book_tab_max_scroll(screen, session, skill_ui.active_tab, metrics);
+        let tab_slot = usize::from(skill_ui.active_tab - 2);
+        return apply_scroll_delta_max(
+            &mut skill_ui.book_scroll_offset[tab_slot],
+            max_scroll,
+            delta_y,
+        );
+    }
+    false
 }
 
 pub(crate) fn resolve_hovered_skill(
@@ -3165,8 +3823,30 @@ pub(crate) fn resolve_hovered_skill(
         }
     }
 
-    // 2. F5 (LEGACY_F5_FRAME_HASH) visible SkillBox_* / SkillBox_Jump.
+    // 2. F5 (LEGACY_F5_FRAME_HASH) visible SkillBox_* / SkillBox_Jump or Tab 2/3 ObjSkill.
     if top_screen.hash == LEGACY_F5_FRAME_HASH {
+        if let Some(slot_idx) = book_equip_slot_for_tab(skill_ui.active_tab) {
+            let wid = top_screen
+                .tree
+                .find(&format!("TabPage_{}_ObjSkill", skill_ui.active_tab))?;
+            if !widget_matches_top_hit(&top_screen.tree, wid, logical_pt) {
+                return None;
+            }
+            let w = top_screen.tree.widget(wid)?;
+            let scissor = w.absolute.intersect(&w.clip).intersect(&viewport_rect);
+            if scissor.is_empty() || !scissor.contains(logical_pt) {
+                return None;
+            }
+            let view = session
+                .equipped_book_view(slot_idx)
+                .filter(|v| v.book_skill_id > 0)?;
+            return Some(SkillHoverTarget {
+                skill_id: view.book_skill_id,
+                level: view.book_skill_level,
+                show_next_level: false,
+                anchor_rect: w.absolute,
+            });
+        }
         if skill_ui.active_tab != 0 {
             return None;
         }
@@ -3334,37 +4014,81 @@ fn measure_wrapped_tooltip_size(
     (clamped_w, lines * line_height + TOOLTIP_PADDING_Y * 2)
 }
 
-/// Renders the rich-text skill hover tooltip above HUDs when a skill slot is hovered.
-pub(crate) fn draw_skill_tooltip_overlay(
+pub(crate) fn resolve_hovered_book_appendix(
+    shell: &DawnUiShell,
     session: &GameSession,
-    vfs: Option<&VirtualFileSystem>,
-    hovered: SkillHoverTarget,
+    skill_ui: &SkillUiState,
+    logical_pt: PointI,
+) -> Option<BookAppendixHoverTarget> {
+    if shell.has_modal() {
+        return None;
+    }
+    let slot_idx = book_equip_slot_for_tab(skill_ui.active_tab)?;
+    let viewport = shell.viewport();
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    if !viewport_rect.contains(logical_pt) {
+        return None;
+    }
+    let top_screen = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| !shell.accepts_input(s.id) || s.tree.hit_test(logical_pt).is_some())?;
+    if !shell.accepts_input(top_screen.id) || top_screen.hash != LEGACY_F5_FRAME_HASH {
+        return None;
+    }
+    let view = session.equipped_book_view(slot_idx)?;
+    if is_sub_book_article_mode(skill_ui.active_tab, Some(&view)) {
+        return None;
+    }
+    let max_scroll = view.appendices.len().saturating_sub(3);
+    let scroll = skill_ui.book_scroll_offset[usize::from(skill_ui.active_tab - 2)].min(max_scroll);
+    for i in 0..3usize {
+        let Some(appendix) = view.appendices.get(scroll + i) else {
+            continue;
+        };
+        if appendix.description.trim().is_empty() {
+            continue;
+        }
+        let Some(wid) = top_screen
+            .tree
+            .find(&format!("TabPage_{}_TxtDescrib_{i}", skill_ui.active_tab))
+        else {
+            continue;
+        };
+        if !is_widget_tree_visible(&top_screen.tree, wid)
+            || !widget_matches_top_hit(&top_screen.tree, wid, logical_pt)
+        {
+            continue;
+        }
+        let Some(w) = top_screen.tree.widget(wid) else {
+            continue;
+        };
+        let scissor = w.absolute.intersect(&w.clip).intersect(&viewport_rect);
+        if !scissor.is_empty() && scissor.contains(logical_pt) {
+            return Some(BookAppendixHoverTarget {
+                slot_index: i,
+                description: appendix.description.clone(),
+            });
+        }
+    }
+    None
+}
+
+fn draw_rich_text_tooltip_box(
+    tooltip_text: &str,
     cursor: PointI,
     viewport: (i32, i32),
     part: &mut DrawList,
     metrics: &dyn TextMetrics,
 ) {
     const TOOLTIP_FONT: u16 = 12;
-    let skills = &session.sim.world.skills;
-    let max_level = skills.get(hovered.skill_id).map_or(0, |d| d.max_level);
-    let Some(tooltip_text) = format_skill_tooltip_with_context(
-        skills,
-        vfs,
-        hovered.skill_id,
-        hovered.level,
-        max_level,
-        hovered.show_next_level,
-        &session.local_skill_tooltip_context(),
-    ) else {
-        return;
-    };
     if tooltip_text.trim().is_empty() {
         return;
     }
-
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
     let wrapped_size = measure_wrapped_tooltip_size(
-        &tooltip_text,
+        tooltip_text,
         TOOLTIP_FONT,
         MAX_SKILL_TOOLTIP_WIDTH.min(viewport_rect.width),
         metrics,
@@ -3413,6 +4137,48 @@ pub(crate) fn draw_skill_tooltip_overlay(
         scissor: text_clip,
     }));
     part.stats.texts += 1;
+}
+
+/// Renders the `KMouseOver`-style unclipped rich-text tooltip when hovering a book appendix description.
+pub(crate) fn draw_book_appendix_tooltip_overlay(
+    description: &str,
+    cursor: PointI,
+    viewport: (i32, i32),
+    part: &mut DrawList,
+    metrics: &dyn TextMetrics,
+) {
+    draw_rich_text_tooltip_box(description, cursor, viewport, part, metrics);
+}
+
+/// Renders the rich-text skill hover tooltip above HUDs when a skill slot is hovered.
+pub(crate) fn draw_skill_tooltip_overlay(
+    session: &GameSession,
+    vfs: Option<&VirtualFileSystem>,
+    hovered: SkillHoverTarget,
+    cursor: PointI,
+    viewport: (i32, i32),
+    part: &mut DrawList,
+    metrics: &dyn TextMetrics,
+) {
+    let skills = &session.sim.world.skills;
+    let max_level = skills.get(hovered.skill_id).map_or(0, |d| d.max_level);
+    let Some(tooltip_text) = format_skill_tooltip_with_context(
+        skills,
+        vfs,
+        hovered.skill_id,
+        hovered.level,
+        max_level,
+        hovered.show_next_level,
+        &session.local_skill_tooltip_context(),
+    ) else {
+        return;
+    };
+    draw_rich_text_tooltip_box(&tooltip_text, cursor, viewport, part, metrics);
+}
+
+#[cfg(test)]
+fn is_f5_scroll_target(shell: &DawnUiShell, cursor: PointI) -> bool {
+    top_f5_scroll_screen(shell, cursor).is_some_and(|s| s.hash == F5_SKILLS_HASH)
 }
 
 #[cfg(test)]
@@ -3488,5 +4254,13 @@ mod tests {
         // Modal above F5 blocks F5 even outside the modal bounds.
         assert!(shell.open_modal(MODAL_HASH));
         assert!(!is_f5_scroll_target(&shell, PointI::new(500, 138)));
+    }
+
+    #[test]
+    fn sub_book_article_splits_on_dollar_and_wraps_long_segments() {
+        let metrics = jx2_ui::widgets::FixedMetrics { per_char: 7 };
+        let lines = wrap_sub_book_article_lines("Alpha$Beta Gamma Delta$", 12, 60, &metrics);
+        assert_eq!(lines[0], "Alpha");
+        assert!(lines.len() >= 3, "long segment must wrap: {lines:?}");
     }
 }

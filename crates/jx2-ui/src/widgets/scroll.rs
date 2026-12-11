@@ -74,7 +74,7 @@ impl ScrollModel {
         let mut model = Self {
             min,
             max,
-            page: page.max(1),
+            page: page.max(0),
             pos: min,
             slide,
             axis,
@@ -451,6 +451,43 @@ impl ScrollInteraction {
         }
     }
 
+    /// Updates widget `"Min"`/`"Max"`/`"PageSize"` props and `ScrollModel` as a single
+    /// source of truth, then syncs `<bar>_Btn` on the CPU.
+    pub fn set_range(
+        &mut self,
+        tree: &mut UiTree,
+        bar: WidgetId,
+        (min, max): (i32, i32),
+        page: i32,
+        pos: i32,
+        dimensions: Option<&mut dyn crate::render::SpriteDimensions>,
+    ) {
+        let max = max.max(min);
+        let page = page.max(0);
+        if let Some(widget) = tree.widget_mut(bar) {
+            widget
+                .props
+                .insert("Min", crate::layout::RawValue::text(min.to_string()));
+            widget
+                .props
+                .insert("Max", crate::layout::RawValue::text(max.to_string()));
+            widget
+                .props
+                .insert("PageSize", crate::layout::RawValue::text(page.to_string()));
+        }
+        if let Some(model) = self.models.get_mut(&bar) {
+            model.min = min;
+            model.max = max;
+            model.page = page;
+            model.set_pos(pos);
+        } else if let Some(spec) = scroll_bar_spec(tree, bar) {
+            let mut model = spec.model();
+            model.set_pos(pos);
+            self.bind(ScrollBinding { bar, target: bar }, model);
+        }
+        self.sync_tree(tree, dimensions);
+    }
+
     /// Đặt nút con chạy `<bar>_Btn` vào đúng vị trí trong rãnh — **trên CPU**, không ở
     /// tầng vẽ.
     ///
@@ -544,7 +581,7 @@ impl ScrollInteraction {
         // 3. Vùng bấm = khung widget ∪ canvas sprite thật (tầng vẽ đặt sprite tại gốc
         //    widget với kích thước canvas — `renderer::quad_destination`). Toạ độ tuyệt
         //    đối chỉ đúng **sau** `reflow`, nên tính ở đây chứ không trong vòng lặp trên.
-        self.thumb_hits.clear();
+        let prev_hits = std::mem::take(&mut self.thumb_hits);
         for binding in &self.bindings {
             let bar = binding.bar;
             let Some(button) = thumb_button(tree, bar) else {
@@ -561,6 +598,9 @@ impl ScrollInteraction {
                         hit.height = hit.height.max(i32::from(height));
                     }
                 }
+            } else if let Some(prev) = prev_hits.get(&bar) {
+                hit.width = hit.width.max(prev.width);
+                hit.height = hit.height.max(prev.height);
             }
             self.thumb_hits.insert(bar, hit);
         }
@@ -623,9 +663,11 @@ impl ScrollInteraction {
                 ..
             } => {
                 let Some(bar) = self.bindings.iter().map(|binding| binding.bar).find(|bar| {
-                    tree.widget(*bar)
-                        .map(|widget| widget.absolute.contains(point))
-                        .unwrap_or(false)
+                    tree.is_visible(*bar)
+                        && tree
+                            .widget(*bar)
+                            .map(|widget| widget.absolute.contains(point))
+                            .unwrap_or(false)
                 }) else {
                     return result;
                 };
@@ -683,15 +725,19 @@ impl ScrollInteraction {
             }
             UiEvent::MouseMove { .. } => {
                 if let Some(drag) = self.drag {
-                    let target = self.target_of(drag.bar);
-                    if let (Some(widget), Some(model)) =
-                        (tree.widget(drag.bar), self.models.get_mut(&drag.bar))
-                    {
-                        let pixel = axis_pixel(model.axis, widget.absolute, point) - drag.grab;
-                        model.drag_to(pixel);
-                        result.changed = true;
-                        if let Some(target) = target {
-                            result.scrolled.push((target, model.pos));
+                    if !tree.is_visible(drag.bar) {
+                        self.drag = None;
+                    } else {
+                        let target = self.target_of(drag.bar);
+                        if let (Some(widget), Some(model)) =
+                            (tree.widget(drag.bar), self.models.get_mut(&drag.bar))
+                        {
+                            let pixel = axis_pixel(model.axis, widget.absolute, point) - drag.grab;
+                            model.drag_to(pixel);
+                            result.changed = true;
+                            if let Some(target) = target {
+                                result.scrolled.push((target, model.pos));
+                            }
                         }
                     }
                 }
@@ -723,15 +769,19 @@ impl ScrollInteraction {
                     .iter()
                     .map(|binding| binding.bar)
                     .find(|bar| {
-                        tree.widget(*bar)
-                            .map(|widget| widget.absolute.contains(point))
-                            .unwrap_or(false)
+                        tree.is_visible(*bar)
+                            && tree
+                                .widget(*bar)
+                                .map(|widget| widget.absolute.contains(point))
+                                .unwrap_or(false)
                     })
                     .or_else(|| {
                         let mut current = tree.hit_test_interactive(point);
                         while let Some(id) = current {
                             if let Some(bar) = self.bar_of(id) {
-                                return Some(bar);
+                                if tree.is_visible(bar) {
+                                    return Some(bar);
+                                }
                             }
                             current = tree.widget(id).and_then(|widget| widget.parent);
                         }

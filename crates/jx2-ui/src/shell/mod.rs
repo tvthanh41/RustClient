@@ -164,6 +164,20 @@ impl OpenScreen {
         }
         self.scrolls.sync_tree(&mut self.tree, dimensions);
     }
+
+    /// Updates a scrollbar's range, page size, and position, then repositions `<bar>_Btn`.
+    pub fn set_scroll_range(
+        &mut self,
+        bar: WidgetId,
+        min: i32,
+        max: i32,
+        page: i32,
+        pos: i32,
+        dimensions: Option<&mut dyn SpriteDimensions>,
+    ) {
+        self.scrolls
+            .set_range(&mut self.tree, bar, (min, max), page, pos, dimensions);
+    }
 }
 
 /// Kết quả xử lý sự kiện của shell.
@@ -290,6 +304,28 @@ impl DawnUiShell {
         for index in 0..self.screens.len() {
             self.sync_screen_scrolls(index, true);
         }
+    }
+
+    /// Updates a scrollbar's range, page size, and position on `screen_id` using
+    /// the shell's configured [`SpriteDimensions`].
+    pub fn set_scroll_range(
+        &mut self,
+        screen_id: ScreenId,
+        bar: WidgetId,
+        min: i32,
+        max: i32,
+        page: i32,
+        pos: i32,
+    ) -> bool {
+        let dimensions = self
+            .sprite_dimensions
+            .as_mut()
+            .map(|dims| dims.as_mut() as &mut dyn SpriteDimensions);
+        let Some(screen) = self.screens.iter_mut().find(|s| s.id == screen_id) else {
+            return false;
+        };
+        screen.set_scroll_range(bar, min, max, page, pos, dimensions);
+        true
     }
 
     /// Dựng lại (tuỳ chọn) và đồng bộ mô hình cuộn + `<bar>_Btn` của màn hình `index`.

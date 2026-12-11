@@ -759,6 +759,26 @@ impl UiTree {
         self.last_viewport = Some(viewport);
     }
 
+    /// Returns `true` when `id` and every ancestor lack `HIDDEN` and `DUMMY` flags.
+    pub fn is_visible(&self, id: WidgetId) -> bool {
+        let mut current = Some(id);
+        let mut guard = 0usize;
+        while let Some(wid) = current {
+            let Some(widget) = self.arena.get(wid) else {
+                return false;
+            };
+            if widget.is_hidden() {
+                return false;
+            }
+            current = widget.parent;
+            guard += 1;
+            if guard > 4096 {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Chuột đang ở toạ độ `point` thì widget nào nhận (sâu nhất, trên cùng)?
     ///
     /// Hàm **không cấp phát bộ nhớ** (duyệt danh sách liên kết).

@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 129 | 126 | 0 | 3 |
+| 129 | 127 | 0 | 2 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -134,6 +134,6 @@
 | [TASK-22-58B](Task-22-58B.md) | `CRITICAL` | Wire `S2C 0x27` `cmd_state=0x0b` buff `PersistSFX_1/2` add/remove lifecycle in `jx2-world` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-58A](Task-22-58A.md) |
 | [TASK-22-58C](Task-22-58C.md) | `CRITICAL` | Render 3D `.3e` emitter types `1..=6` (`.Mesh`/`.Ani`, XZ ground rings, spheres/cylinders), `+0x84` blend/depth flags, and `tex_fps` timing | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-58B](Task-22-58B.md) |
 | [TASK-22-59A](Task-22-59A.md) | `HIGH` | Parse `AddendaAttribute.txt`, `book_level_up.txt`, `jue.txt` `AddendaId`, and `book.txt` article; expose equipped book appendix view | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-48B](Task-22-48B.md) |
-| [TASK-22-59B](Task-22-59B.md) | `HIGH` | Render socketed `yếu quyết`, `ObjSkill`, `ListArticle`, scrolling, tooltips, and `book_level_up` progress on F5 `Mật tịch` / `Phó Mật tịch` | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-59A](Task-22-59A.md) |
+| [TASK-22-59B](Task-22-59B.md) | `HIGH` | Render socketed `yếu quyết`, `ObjSkill`, `ListArticle`, scrolling, tooltips, and `book_level_up` progress on F5 `Mật tịch` / `Phó Mật tịch` | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-59A](Task-22-59A.md) |
 | [TASK-22-60A](Task-22-60A.md) | `CRITICAL` | Preserve and detach local player across `S2C 0x22` (`SyncWorld`) in `jx2-world`, fix same-cell re-attach, and stop `S2C 0x23` effective-stat stomp | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-58B](Task-22-58B.md) |
 | [TASK-22-60B](Task-22-60B.md) | `CRITICAL` | Preserve `GameSession`/F3 state across map changes, move trade clear into `SyncWorld`, and gate detached local MPS in `ScreenHost` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-60A](Task-22-60A.md), [TASK-22-59B](Task-22-59B.md) |

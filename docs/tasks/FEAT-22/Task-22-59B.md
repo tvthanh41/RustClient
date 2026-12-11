@@ -1,6 +1,6 @@
 # TASK-22-59B: Render socketed yếu quyết, ObjSkill, ListArticle, scrolling, tooltips, and book_level_up progress on F5 Mật tịch / Phó Mật tịch
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, F5 `Mật tịch` socketed `yếu quyết` UI rendering)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3.5h — stop and re-plan before exceeding 5h
@@ -41,12 +41,12 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-world/**`, `crates/jx2-screens/src/world_renderer.rs`, `host.rs` map-change MPS/camera logic (`TASK-22-60B`).
 
 ## Done when
-- [ ] F5 Tab 2 (`Mật tịch`) and Tab 3 (`Phó Mật tịch`) render socketed `yếu quyết` icons + formatted descriptions, `ObjSkill`, scrolling, `TxtDescrib` tooltips, Tab 3 `ListArticle`, and `book_level_up` progress.
-- [ ] `f5_book_appendix_tests` passes (production caller: `draw_f5_overlay -> draw_legacy_f5_book_tab -> GameSession::equipped_book_view`).
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib --test f5_book_appendix_tests --test skill_screen_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test f5_book_appendix_tests --test skill_screen_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`.
-- [ ] Sweep: `ImgKey_` / `TxtDescrib_` in `crates/jx2-screens/src/host/skill_screen.rs` are actively drawn by `draw_legacy_f5_book_tab`.
-- [ ] No field/state is written but never read.
+- [x] F5 Tab 2 (`Mật tịch`) and Tab 3 (`Phó Mật tịch`) render socketed `yếu quyết` icons + formatted descriptions, `ObjSkill`, scrolling, `TxtDescrib` tooltips, Tab 3 `ListArticle`, and `book_level_up` progress.
+- [x] `f5_book_appendix_tests` passes (production caller: `draw_f5_overlay -> draw_legacy_f5_book_tab -> GameSession::equipped_book_view`).
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib --test f5_book_appendix_tests --test skill_screen_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test f5_book_appendix_tests --test skill_screen_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`.
+- [x] Sweep: `ImgKey_` / `TxtDescrib_` in `crates/jx2-screens/src/host/skill_screen.rs` are actively drawn by `draw_legacy_f5_book_tab`.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-11: Completed and reviewed (1 fix iteration); scoped tests, clippy, and fmt passed.

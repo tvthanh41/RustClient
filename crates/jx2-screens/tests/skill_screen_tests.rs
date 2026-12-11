@@ -3475,8 +3475,16 @@ fn legacy_f5_book_tabs_render_empty_and_equipped_book() {
     );
 
     let tab_cases = [
-        (2usize, 11u8, 0x6bu8, 120u32, 5u8, "Cấp 5", "120"),
-        (3usize, 9u8, 0x70u8, 85u32, 3u8, "Cấp 3", "85"),
+        (
+            2usize,
+            11u8,
+            0x6bu8,
+            120u32,
+            5u8,
+            "Mức luyện: 120/100",
+            "120",
+        ),
+        (3usize, 9u8, 0x70u8, 85u32, 3u8, "Mức luyện: 85/100", "85"),
     ];
     for (idx, (tab, equip_slot, detail, practice, level, expected_lvl, expected_prac)) in
         tab_cases.into_iter().enumerate()
