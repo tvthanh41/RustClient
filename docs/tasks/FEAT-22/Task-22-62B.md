@@ -1,6 +1,6 @@
 # TASK-22-62B: Wire local Khinh công leap dispatch in `GameSession` and `Special1..Special3` Skill 20 animations in `WorldRenderBridge`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3.5h
@@ -44,11 +44,12 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-screens/src/world_renderer.rs` (owned by `TASK-22-63B`).
 
 ## Done when
-- [ ] `GameSession::request_cast` issues `NpcCommand::Leap` for `skill_type == 7 | 14` (`crates/jx2-app/src/game_session.rs`).
-- [ ] `WorldRenderBridge::resolve_entity_skill_visual` resolves `Special1` stage 0, `Special2` hold, and `Special3` stage 1 clips (`crates/jx2-world/src/render_bridge.rs`).
-- [ ] Tests in `leap_cast_session_tests` and `leap_skill_tests` pass (production caller: `GameSession::request_cast -> WorldState::send_command -> step_entity_fsm -> WorldRenderBridge::collect_scene`).
-- [ ] Scoped tests pass: `cargo test -p jx2-world --lib --test leap_skill_tests --test render_bridge_tests --test world_visual_animation_tests` and `cargo test -p jx2-app --lib --test leap_cast_session_tests --test combat_cast_stages_tests --test combat_quickbar_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test leap_skill_tests --test render_bridge_tests --test world_visual_animation_tests -- -D warnings`, `cargo clippy -p jx2-app --lib --test leap_cast_session_tests --test combat_cast_stages_tests --test combat_quickbar_tests -- -D warnings`, and `cargo fmt -p jx2-world -p jx2-app -- --check`
-- [ ] No field/state is written but never read.
+- [x] `GameSession::request_cast` issues `NpcCommand::Leap` for `skill_type == 7 | 14` (`crates/jx2-app/src/game_session.rs`).
+- [x] `WorldRenderBridge::resolve_entity_skill_visual` resolves `Special1` stage 0, `Special2` hold, and `Special3` stage 1 clips (`crates/jx2-world/src/render_bridge.rs`).
+- [x] Tests in `leap_cast_session_tests` and `leap_skill_tests` pass (production caller: `GameSession::request_cast -> WorldState::send_command -> step_entity_fsm -> WorldRenderBridge::collect_scene`).
+- [x] Scoped tests pass: `cargo test -p jx2-world --lib --test leap_skill_tests --test render_bridge_tests --test world_visual_animation_tests` and `cargo test -p jx2-app --lib --test leap_cast_session_tests --test combat_cast_stages_tests --test combat_quickbar_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test leap_skill_tests --test render_bridge_tests --test world_visual_animation_tests -- -D warnings`, `cargo clippy -p jx2-app --lib --test leap_cast_session_tests --test combat_cast_stages_tests --test combat_quickbar_tests -- -D warnings`, and `cargo fmt -p jx2-world -p jx2-app -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-11: 4 Neon — wired local `skill_type == 7 | 14` `NpcCommand::Leap` dispatch & deferred cooldown in `GameSession::request_cast`, mapped `Special1..=Special3` Skill 20 animations in `WorldRenderBridge` & `visual_action`, updated `combat_cast_stages_tests` to non-leap Skill 330, and added `leap_cast_session_tests` + `leap_skill_tests` render seam; 57 scoped tests passed (32 jx2-world, 25 jx2-app); clippy/fmt clean.

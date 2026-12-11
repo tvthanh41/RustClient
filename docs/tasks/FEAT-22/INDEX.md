@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 140 | 131 | 0 | 9 |
+| 140 | 132 | 0 | 8 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -139,7 +139,7 @@
 | [TASK-22-60B](Task-22-60B.md) | `CRITICAL` | Preserve `GameSession`/F3 state across map changes, move trade clear into `SyncWorld`, and gate detached local MPS in `ScreenHost` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-60A](Task-22-60A.md), [TASK-22-59B](Task-22-59B.md) |
 | [TASK-22-61](Task-22-61.md) | `CRITICAL` | Preserve QuickBar, skill shortcuts, and left/right active skills across `S2C 0x22` map transitions | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-60B](Task-22-60B.md) |
 | [TASK-22-62A](Task-22-62A.md) | `CRITICAL` | Parse `BurstSpeed`/`AnkyloseSpeed` and implement 3-phase `Special1..Special3` leap trajectory in `jx2-combat` and `jx2-world` | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-60B](Task-22-60B.md) |
-| [TASK-22-62B](Task-22-62B.md) | `CRITICAL` | Wire local Khinh công leap dispatch in `GameSession` and `Special1..Special3` Skill 20 animations in `WorldRenderBridge` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-61](Task-22-61.md), [TASK-22-62A](Task-22-62A.md) |
+| [TASK-22-62B](Task-22-62B.md) | `CRITICAL` | Wire local Khinh công leap dispatch in `GameSession` and `Special1..Special3` Skill 20 animations in `WorldRenderBridge` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-61](Task-22-61.md), [TASK-22-62A](Task-22-62A.md) |
 | [TASK-22-63A](Task-22-63A.md) | `CRITICAL` | Resolve `SFXPos 0..=6` bone sockets (`S_HL`/`S_HR`), dual-hand duplication, orbit, facing `dir`, and reconciler offset in `WorldRenderBridge` | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-62B](Task-22-62B.md) |
 | [TASK-22-63B](Task-22-63B.md) | `CRITICAL` | Render socket-bound `.3e` effects (`RotZ -π/2`), facing yaw, Track 3 `sz` scale, and under-entity ground pass in `WorldGpuRenderer` | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-63A](Task-22-63A.md) |
 | [TASK-22-64A](Task-22-64A.md) | `CRITICAL` | Parse full-map `Extracted_Map_%d.map` RLE walkability (`U-12-1`) and raise A* clamp/expansion budgets in `jx2-nav` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-60B](Task-22-60B.md) |

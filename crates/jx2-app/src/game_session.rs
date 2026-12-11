@@ -7068,6 +7068,12 @@ impl GameSession {
                 CastTarget::GroundMps { x, y } => WireAttackTarget::GroundMps { x, y },
             };
             let combat_row = self.sim.world.skills.combat_row(admitted.skill_id);
+            let skill_type = self
+                .sim
+                .world
+                .skills
+                .get(admitted.skill_id)
+                .map(|def| def.skill_type);
             let release_frame = combat_row.map_or(17, |r| r.burst_time).max(1) as u32;
             let ankylose_frames = combat_row.map_or(0, |r| r.ankylose_time).max(0) as u32;
             let total_frames = release_frame.saturating_add(ankylose_frames);
@@ -7096,18 +7102,27 @@ impl GameSession {
                 WireAttackTarget::CursorToken(_) => (caster_mps.x, caster_mps.y),
             };
             let frames = Some(u16::try_from(total_frames).unwrap_or(u16::MAX));
+            // See docs/evidence/khinh-cong-leap-trajectory.md (§2): `skill_type == 7 | 14` routes to 3-phase leap.
+            let leap_speed = combat_row.map_or(30, |r| r.burst_speed);
+            let cmd = match skill_type {
+                Some(skill_type @ (7 | 14)) => NpcCommand::Leap {
+                    skill_id: admitted.skill_id,
+                    skill_level: admitted.skill_level,
+                    skill_type,
+                    target_x,
+                    target_y,
+                    up_frames: combat_row.map_or(8, |r| r.burst_time),
+                    down_frames: combat_row.map_or(8, |r| r.ankylose_time),
+                    speed: leap_speed,
+                },
+                _ => NpcCommand::Attack {
+                    target_x,
+                    target_y,
+                    frames,
+                },
+            };
             // Gate packet emission on FSM acceptance (`0x004a086a`).
-            if !matches!(
-                self.sim.world.send_command(
-                    local_key,
-                    NpcCommand::Attack {
-                        target_x,
-                        target_y,
-                        frames,
-                    },
-                ),
-                Ok(true)
-            ) {
+            if !matches!(self.sim.world.send_command(local_key, cmd), Ok(true)) {
                 return CastDecision::Rejected(CastRejection::ActorUnavailable);
             }
 
@@ -7134,16 +7149,21 @@ impl GameSession {
                 });
             }
 
-            // Record cooldown on DoAttack entry with action_offset = total_frames (`0x004a3b73`).
-            let timing_adjust = self.sim.world.local_skills.timing_adjust(admitted.skill_id) as i32;
-            self.sim.world.cooldowns.record_cooldown(
-                admitted.skill_id,
-                self.sim.loop_rate,
-                total_frames,
-                cooldown_delay_ticks,
-                0,
-                timing_adjust,
-            );
+            // See docs/evidence/khinh-cong-leap-trajectory.md (§3): `skill_type == 7` starts cooldown
+            // on `Special3` completion (`0x004a63fd`), not on entry (`0x004a3b73`).
+            let defer_leap_cooldown = matches!(skill_type, Some(7)) && leap_speed > 0;
+            if !defer_leap_cooldown {
+                let timing_adjust =
+                    self.sim.world.local_skills.timing_adjust(admitted.skill_id) as i32;
+                self.sim.world.cooldowns.record_cooldown(
+                    admitted.skill_id,
+                    self.sim.loop_rate,
+                    total_frames,
+                    cooldown_delay_ticks,
+                    0,
+                    timing_adjust,
+                );
+            }
 
             let pkt = jx2_protocol::npc::C2sNpcCommandSync::attack(
                 admitted.skill_id,

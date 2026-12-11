@@ -79,10 +79,16 @@ impl VisualRequestKey {
         if entity.kind == NpcKind::Player {
             let selection = select_player_body(entity.figure, entity.sex);
             let (skill_id, cast_stage, cast_seq) = match (entity.doing, entity.active_cast) {
-                (NpcDoing::Attack | NpcDoing::SpecialSkill, Some(cast)) => {
-                    (cast.skill_id, 0, cast.cast_seq)
+                (
+                    NpcDoing::Attack
+                    | NpcDoing::SpecialSkill
+                    | NpcDoing::Special1
+                    | NpcDoing::Special2,
+                    Some(cast),
+                ) => (cast.skill_id, 0, cast.cast_seq),
+                (NpcDoing::Cast | NpcDoing::Special3, Some(cast)) => {
+                    (cast.skill_id, 1, cast.cast_seq)
                 }
-                (NpcDoing::Cast, Some(cast)) => (cast.skill_id, 1, cast.cast_seq),
                 _ => (0, 0, 0),
             };
             Self::Player {
@@ -981,7 +987,12 @@ fn resolve_entity_skill_visual(
     if entity.kind != NpcKind::Player
         || !matches!(
             entity.doing,
-            NpcDoing::Attack | NpcDoing::Cast | NpcDoing::SpecialSkill
+            NpcDoing::Attack
+                | NpcDoing::Cast
+                | NpcDoing::SpecialSkill
+                | NpcDoing::Special1
+                | NpcDoing::Special2
+                | NpcDoing::Special3
         )
     {
         return (0, 0, 0, None, None);
@@ -992,7 +1003,7 @@ fn resolve_entity_skill_visual(
     let Some(entry) = skills.resource_entry(cast.skill_id) else {
         return (
             cast.skill_id,
-            u8::from(entity.doing == NpcDoing::Cast),
+            u8::from(matches!(entity.doing, NpcDoing::Cast | NpcDoing::Special3)),
             cast.cast_seq,
             None,
             None,
@@ -1033,40 +1044,57 @@ fn resolve_entity_skill_visual(
         0,
         variant_seed,
     );
-    let (cast_stage, skill_clip) = if entity.doing == NpcDoing::Cast {
-        let end_clip = resolve_skill_ani_name(
-            entry,
-            mounted,
-            true,
-            weapon_variant,
-            false,
-            is_self_target,
-            style,
-            0,
-            variant_seed,
-        );
-        if end_clip.is_some() {
-            (1, end_clip)
-        } else {
-            let combo_next = resolve_skill_ani_name(
+    let (cast_stage, skill_clip) = match entity.doing {
+        NpcDoing::Cast => {
+            let end_clip = resolve_skill_ani_name(
                 entry,
                 mounted,
-                false,
+                true,
                 weapon_variant,
                 false,
                 is_self_target,
                 style,
-                1,
+                0,
                 variant_seed,
             );
-            if combo_next.is_some() && combo_next != burst_clip {
-                (1, combo_next)
+            if end_clip.is_some() {
+                (1, end_clip)
             } else {
-                (0, burst_clip)
+                let combo_next = resolve_skill_ani_name(
+                    entry,
+                    mounted,
+                    false,
+                    weapon_variant,
+                    false,
+                    is_self_target,
+                    style,
+                    1,
+                    variant_seed,
+                );
+                if combo_next.is_some() && combo_next != burst_clip {
+                    (1, combo_next)
+                } else {
+                    (0, burst_clip)
+                }
             }
         }
-    } else {
-        (0, burst_clip)
+        // See docs/evidence/khinh-cong-leap-trajectory.md (§4): Special1 plays stage 0 (`AniBurst*`),
+        // Special2 holds stage 0 without resetting, and Special3 transitions to stage 1 (`AniEnd*`).
+        NpcDoing::Special3 => {
+            let end_clip = resolve_skill_ani_name(
+                entry,
+                mounted,
+                true,
+                weapon_variant,
+                false,
+                is_self_target,
+                style,
+                0,
+                variant_seed,
+            );
+            (1, end_clip.or(burst_clip))
+        }
+        _ => (0, burst_clip),
     };
     let speed_override = (entry.ani_play_speed > 0).then_some(entry.ani_play_speed as u32);
     (

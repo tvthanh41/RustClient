@@ -906,9 +906,48 @@ fn request_cast_records_immediate_cooldown_and_id_107_uses_burst_plus_zero_ankyl
 
 #[test]
 fn nonzero_ankylose_skill_enters_cast_recovery_blocks_overlap_and_returns_to_stand() {
-    let mut session = setup_session();
+    let vfs = real_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new must succeed");
+    let mut session = GameSession::new(sim);
+    let rooms = default_profile_rooms();
+    let slots = vec![EquipmentSlot::new(2)];
+    session
+        .configure_items(&vfs, &rooms, &slots)
+        .expect("configure_items must succeed");
+    assert!(feed_packet(
+        &mut session.sim,
+        &sync_world_packet(100, ACTIVE_CENTER)
+    ));
+    assert!(feed_packet(
+        &mut session.sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS)
+    ));
+
+    // Equip a detail = 9 weapon (WeaponLimit = 512) to cast non-leap Skill 330 (Type = 1, AnkyloseTime = 36).
+    let catalog = session.item_catalog().expect("item_catalog configured");
+    let weapon = (1..=200u16)
+        .map(|particular| ItemKey {
+            genre: 0,
+            detail: 9,
+            particular,
+        })
+        .find(|&key| catalog.get(key).is_some())
+        .expect("real VFS catalog must contain a detail = 9 weapon");
+    assert!(feed_session_packet(
+        &mut session,
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            9102,
+            weapon.genre,
+            weapon.detail,
+            weapon.particular,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_EQUIP, 0, 2),
+        )))
+    ));
+
+    session.sim.world.local_skills.apply_learned_level(330, 1);
     session.sim.world.local_skills.apply_learned_level(20, 1);
-    session.sim.world.local_skills.apply_learned_level(1, 1);
 
     let near_pos = (ACTIVE_MPS.0 + 32, ACTIVE_MPS.1);
     assert!(feed_packet(
@@ -916,26 +955,20 @@ fn nonzero_ankylose_skill_enters_cast_recovery_blocks_overlap_and_returns_to_sta
         &npc_sync_packet(HOSTILE_NEAR_ID, near_pos, 0, 2)
     ));
 
-    let row_20 = session
+    let row_330 = session
         .sim
         .world
         .skills
-        .combat_row(20)
-        .expect("skill 20 must exist");
-    assert_eq!(row_20.ankylose_time, 8);
-    let expected_release = row_20.burst_time.max(1) as u32;
-    let ankylose_frames = row_20.ankylose_time.max(0) as u32;
+        .combat_row(330)
+        .expect("skill 330 must exist");
+    assert!(row_330.ankylose_time > 0);
+    let expected_release = row_330.burst_time.max(1) as u32;
+    let ankylose_frames = row_330.ankylose_time.max(0) as u32;
 
-    let decision = session.request_cast(
-        20,
-        CastTarget::GroundMps {
-            x: ACTIVE_MPS.0,
-            y: ACTIVE_MPS.1,
-        },
-    );
+    let decision = session.request_cast(330, CastTarget::Entity(HOSTILE_NEAR_ID));
     assert!(
         matches!(decision, CastDecision::Admitted(_)),
-        "expected Admitted for ID=20, got {decision:?}"
+        "expected Admitted for ID=330, got {decision:?}"
     );
     assert_eq!(session.drain_outbound_packets().len(), 1);
     let local_key = session.sim.world.local_player.expect("local");
@@ -950,12 +983,12 @@ fn nonzero_ankylose_skill_enters_cast_recovery_blocks_overlap_and_returns_to_sta
     assert_eq!(cast.total_frames, expected_release + ankylose_frames);
 
     assert_eq!(
-        session.sim.world.cooldowns.action_deadline(20),
+        session.sim.world.cooldowns.action_deadline(330),
         Some(session.sim.loop_rate + u64::from(cast.total_frames))
     );
     assert_eq!(
         session.sim.world.cooldowns.remaining_ticks(
-            20,
+            330,
             session.sim.loop_rate,
             &session.sim.world.skill_mutex,
         ),
@@ -975,7 +1008,13 @@ fn nonzero_ankylose_skill_enters_cast_recovery_blocks_overlap_and_returns_to_sta
     assert!(local.active_cast.expect("still in Cast recovery").released);
 
     // Overlapping cast during Cast recovery is rejected by FSM gate without queuing 0x23.
-    let overlap_cast = session.request_cast(1, CastTarget::Entity(HOSTILE_NEAR_ID));
+    let overlap_cast = session.request_cast(
+        20,
+        CastTarget::GroundMps {
+            x: ACTIVE_MPS.0 + 128,
+            y: ACTIVE_MPS.1,
+        },
+    );
     assert_eq!(
         overlap_cast,
         CastDecision::Rejected(CastRejection::ActorUnavailable)

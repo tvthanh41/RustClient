@@ -108,11 +108,14 @@ pub fn action_mapping(doing: NpcDoing) -> ActionMapping {
             "shared handler 0x004a21c0 (entries 18/26)",
             "None2 = Attack2 is a shared-destination approximation",
         ),
-        NpcDoing::Special1
-        | NpcDoing::Special2
-        | NpcDoing::Special3
-        | NpcDoing::Special4
-        | NpcDoing::JumpAttack => (
+        // See docs/evidence/khinh-cong-leap-trajectory.md (§4): active_cast overrides Special1..=Special3
+        // with skill_res.txt AniBurst*/hold/AniEnd*; CritAttack remains the fallback when active_cast is None.
+        NpcDoing::Special1 | NpcDoing::Special2 | NpcDoing::Special3 => (
+            MappingAssurance::Approximation,
+            "entries 14/15/16 -> 0x004a1753/0x004a17b1/0x004a17c9 (skill_res when active_cast is Some)",
+            "CritAttack fallback remains valid when active_cast is None",
+        ),
+        NpcDoing::Special4 | NpcDoing::JumpAttack => (
             MappingAssurance::Approximation,
             "CritAttack group, no per-state handler body cited",
             "special-attack grouping is an approved approximation",

@@ -447,3 +447,235 @@ fn stale_leap_cleared_on_normal_sync_detached_reset_and_sync_world() {
     assert!(after_sync_world.active_cast.is_none());
     assert!(after_sync_world.leap.is_none());
 }
+
+#[test]
+fn world_render_bridge_resolves_skill_20_special1_holds_special2_and_switches_special3() {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use jx2_protocol::WireAttackTarget;
+    use jx2_render::{IsometricCamera, LogicalAction};
+    use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+    use jx2_world::{
+        ActiveCastState, EntityVisualModel, NameColorPalette, OverheadDisplayOptions,
+        VisualRequestKey, WorldRenderBridge, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
+    };
+
+    const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    assert!(
+        client_path.exists(),
+        "real client folder missing: {REAL_CLIENT_DIR}"
+    );
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in NPC_FIXTURE_ARCHIVE_PRECEDENCE {
+        let pak_path = data_dir.join(pak_name);
+        assert!(
+            pak_path.exists(),
+            "required pak missing: {}",
+            pak_path.display()
+        );
+        let archive =
+            PakArchive::open(&pak_path).unwrap_or_else(|e| panic!("cannot open {pak_name}: {e}"));
+        vfs.add_package(archive);
+    }
+    let vfs = Arc::new(vfs);
+
+    let templates = NpcTemplateTable::from_vfs(&vfs).expect("npcs.txt must load");
+    let mut world = WorldState::new(templates);
+    world.skills = SkillTable::from_vfs(&vfs).expect("skills.txt and skill_res.txt must load");
+    let center = RegionCoord::new(3, 3);
+    let start_mps = (3 * 512 + 128, 3 * 1024 + 128);
+    let target_mps = (start_mps.0 + 300, start_mps.1);
+    world.recenter_region_window(center);
+
+    let player_key = world
+        .spawn_from_setting_idx(0x2001, (4u32 << 16) | 1, Some(start_mps))
+        .expect("spawn player");
+    {
+        let player = world.get_mut(player_key).expect("player exists");
+        player.kind = NpcKind::Player;
+        player.figure = 0;
+        player.sex = 1;
+        player.name = "KhinhCongTester".to_string();
+        player.npc_res_type.clear();
+        player.stature_offset = 0;
+    }
+    assert!(world.bind_local_player_counterpart(player_key, 0x2001));
+
+    // Without active_cast, Special1..=Special3 keep their CritAttack fallback key (skill_id = 0).
+    world.get_mut(player_key).unwrap().doing = NpcDoing::Special1;
+    match VisualRequestKey::from_entity(world.get(player_key).unwrap(), &world.templates) {
+        VisualRequestKey::Player {
+            action,
+            skill_id,
+            cast_stage,
+            cast_seq,
+            ..
+        } => {
+            assert_eq!(action, LogicalAction::CritAttack);
+            assert_eq!((skill_id, cast_stage, cast_seq), (0, 0, 0));
+        }
+        other => panic!("expected Player VisualRequestKey, got {other:?}"),
+    }
+
+    let mut bridge = WorldRenderBridge::new(vfs).expect("WorldRenderBridge::new must succeed");
+    let camera = IsometricCamera::with_focus(start_mps.0, start_mps.1, 1280, 720);
+    let palette = NameColorPalette::default();
+    let options = OverheadDisplayOptions::default();
+
+    // Dispatch Skill 20 leap + attach active_cast.
+    let (burst_time, ankylose_time, burst_speed) = {
+        let row = world
+            .skills
+            .combat_row(20)
+            .expect("Skill 20 combat row must exist");
+        (row.burst_time, row.ankylose_time, row.burst_speed)
+    };
+    assert!(world
+        .send_command(
+            player_key,
+            NpcCommand::Leap {
+                skill_id: 20,
+                skill_level: 1,
+                skill_type: 7,
+                target_x: target_mps.0,
+                target_y: target_mps.1,
+                up_frames: burst_time,
+                down_frames: ankylose_time,
+                speed: burst_speed,
+            },
+        )
+        .expect("leap send_command succeeds"));
+    {
+        let player = world.get_mut(player_key).unwrap();
+        let cast_seq = player.allocate_cast_seq();
+        player.active_cast = Some(ActiveCastState {
+            skill_id: 20,
+            skill_level: 1,
+            target: WireAttackTarget::GroundMps {
+                x: target_mps.0,
+                y: target_mps.1,
+            },
+            release_frame: burst_time.max(1) as u32,
+            total_frames: (burst_time.max(1) + ankylose_time.max(0)) as u32,
+            released: false,
+            cooldown_delay_ticks: 9,
+            cast_seq,
+        });
+    }
+
+    let body_clip_and_elapsed = |bridge: &WorldRenderBridge| -> (Option<String>, f32) {
+        let vis = bridge
+            .get_visual(player_key)
+            .expect("player visual must be cached");
+        match &vis.model {
+            EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => {
+                let body = paperdoll.body.as_ref().expect("player body must exist");
+                (body.active_clip.clone(), body.elapsed_ms)
+            }
+            other => panic!("expected PlayerPaperdoll, got {other:?}"),
+        }
+    };
+
+    let expected_burst_clip = world
+        .skills
+        .resource_entry(20)
+        .expect("Skill 20 skill_res.txt entry must exist")
+        .ani_burst_not_on_horse
+        .clone();
+    let expected_end_clip = world
+        .skills
+        .resource_entry(20)
+        .expect("Skill 20 skill_res.txt entry must exist")
+        .ani_end_not_on_horse
+        .clone();
+    assert_eq!(expected_burst_clip, "轻功-跃起");
+    assert_eq!(expected_end_clip, "轻功-落地");
+
+    // Stage 0 (Special1): resolves AniBurstSkillNotOnHorse ("轻功-跃起").
+    assert_eq!(world.get(player_key).unwrap().doing, NpcDoing::Special1);
+    bridge.advance_visuals(&world, 55.0);
+    let _ = bridge.collect_scene(&world, &camera, &palette, &options);
+    let s1_key = bridge
+        .get_visual(player_key)
+        .expect("Special1 visual")
+        .request_key
+        .clone();
+    assert!(
+        matches!(
+            s1_key,
+            VisualRequestKey::Player {
+                skill_id: 20,
+                cast_stage: 0,
+                cast_seq: 1,
+                ..
+            }
+        ),
+        "expected Special1 cast_stage=0 key, got {s1_key:?}"
+    );
+    let (s1_clip, s1_elapsed) = body_clip_and_elapsed(&bridge);
+    assert_eq!(s1_clip.as_deref(), Some(expected_burst_clip.as_str()));
+    assert!(s1_elapsed > 0.0, "Special1 clip must advance elapsed_ms");
+    let loads_after_s1 = bridge.load_attempts_total();
+
+    // Advance FSM until Special2: airborne hold must reuse Special1 clip without reloading or resetting elapsed_ms.
+    while world.get(player_key).unwrap().doing == NpcDoing::Special1 {
+        world.step_entity_fsm(player_key).unwrap();
+    }
+    assert_eq!(world.get(player_key).unwrap().doing, NpcDoing::Special2);
+    bridge.advance_visuals(&world, 55.0);
+    let _ = bridge.collect_scene(&world, &camera, &palette, &options);
+    let s2_key = bridge
+        .get_visual(player_key)
+        .expect("Special2 visual")
+        .request_key
+        .clone();
+    assert_eq!(
+        s2_key, s1_key,
+        "Special2 must keep identical VisualRequestKey to avoid mid-air restart"
+    );
+    assert_eq!(
+        bridge.load_attempts_total(),
+        loads_after_s1,
+        "Special2 must not trigger a visual reload"
+    );
+    let (s2_clip, s2_elapsed) = body_clip_and_elapsed(&bridge);
+    assert_eq!(s2_clip.as_deref(), Some(expected_burst_clip.as_str()));
+    assert!(
+        s2_elapsed > s1_elapsed,
+        "Special2 must continue playback without resetting elapsed_ms (s1={s1_elapsed}, s2={s2_elapsed})"
+    );
+
+    // Advance FSM until Special3: transitions to cast_stage=1 and resolves AniEndSkillNotOnHorse.
+    while world.get(player_key).unwrap().doing == NpcDoing::Special2 {
+        world.step_entity_fsm(player_key).unwrap();
+    }
+    assert_eq!(world.get(player_key).unwrap().doing, NpcDoing::Special3);
+    bridge.advance_visuals(&world, 55.0);
+    let _ = bridge.collect_scene(&world, &camera, &palette, &options);
+    let s3_key = bridge
+        .get_visual(player_key)
+        .expect("Special3 visual")
+        .request_key
+        .clone();
+    assert!(
+        matches!(
+            s3_key,
+            VisualRequestKey::Player {
+                skill_id: 20,
+                cast_stage: 1,
+                cast_seq: 1,
+                ..
+            }
+        ),
+        "expected Special3 cast_stage=1 key, got {s3_key:?}"
+    );
+    assert!(
+        bridge.load_attempts_total() > loads_after_s1,
+        "Special3 must transition to stage 1 landing animation"
+    );
+    let (s3_clip, _) = body_clip_and_elapsed(&bridge);
+    assert_eq!(s3_clip.as_deref(), Some(expected_end_clip.as_str()));
+}
