@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 158 | 145 | 0 | 13 |
+| 158 | 146 | 0 | 12 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -153,7 +153,7 @@
 | [TASK-22-67A](Task-22-67A.md) | `CRITICAL` | Implement `MissleReferenceFrame` origin, rotated `CollidRangeW×H` cross-region collision, hit snap, and missile `dir` propagation | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | — |
 | [TASK-22-67B](Task-22-67B.md) | `CRITICAL` | Implement `MisslesForm 0..=4` multi-missile spawning, Lua `SKILL_LEVEL_MISSLE_ATTRIB` overrides, piercing persistence, and chained child skills | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-67A](Task-22-67A.md) |
 | [TASK-22-67C](Task-22-67C.md) | `CRITICAL` | Fix `.3e` Type-6 Z-scale, negative scale, `dir` heading yaw, Track 5 pivot, color bias, `tex_fps == 0`, and one-shot duration cap | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-66B](Task-22-66B.md), [TASK-22-67B](Task-22-67B.md) |
-| [TASK-22-67D](Task-22-67D.md) | `HIGH` | Wire `S2C 0x7e` NPC-linked missile spawn (`CreateMissle2`) and decode `S2C 0x76` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-67B](Task-22-67B.md) |
+| [TASK-22-67D](Task-22-67D.md) | `HIGH` | Wire `S2C 0x7e` NPC-linked missile spawn (`CreateMissle2`) and decode `S2C 0x76` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-67B](Task-22-67B.md) |
 | [TASK-22-68A](Task-22-68A.md) | `CRITICAL` | Add `MeshId`, persistent `MeshGpuCache`, dynamic uniform slabs, and BindGroup cache in `EntityRenderPipeline` | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-66A](Task-22-66A.md) |
 | [TASK-22-68B](Task-22-68B.md) | `HIGH` | Add single-encoder pass-recording APIs, `TerrainRenderer` BindGroup cache, and growable terrain VB | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-68A](Task-22-68A.md) |
 | [TASK-22-68C](Task-22-68C.md) | `HIGH` | Wire single-encoder single-submit world + UI frame rendering and remove standalone clear pass | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-67C](Task-22-67C.md), [TASK-22-68B](Task-22-68B.md) |

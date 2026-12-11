@@ -2974,6 +2974,15 @@ impl WorldState {
         }
     }
 
+    pub(crate) fn resolve_skill_missile_overrides(
+        &mut self,
+        skill_id: u16,
+        skill_level: u8,
+    ) -> SkillMissileOverrides {
+        let level_data = self.resolve_cached_skill_level(skill_id, skill_level);
+        SkillMissileOverrides::from_level_data(level_data.as_ref())
+    }
+
     fn resolve_cached_skill_level(
         &mut self,
         skill_id: u16,
@@ -3029,21 +3038,8 @@ impl WorldState {
             return;
         };
         let level_data = self.resolve_cached_skill_level(req.skill_id, req.skill_level);
+        let overrides = SkillMissileOverrides::from_level_data(level_data.as_ref());
         let attr = |key: &str| level_data.as_ref().and_then(|d| d.attr_value(key));
-
-        let life_time_override = attr("missle_life_time");
-        let speed_override = attr("missle_speed");
-        let collid_range_w_override = attr("missle_collide_range_w");
-        let collid_range_h_override = attr("missle_collide_range_h");
-        // Legacy `0x0059a8c3..0x0059a8e4` & `0x005ea1f6..0x005ea223`: `> 0` persists/pierces, `<= 0` or absent vanishes.
-        let vanish_after_collide = attr("missle_vanish_after_collide").map(|v| v <= 0);
-        let damage_interval = attr("missle_damage_interval").unwrap_or(0).max(0);
-        let collide_skill_id = attr("missle_collide_skill_id")
-            .and_then(|v| (v > 0).then(|| u16::try_from(v).unwrap_or(0)))
-            .unwrap_or(0);
-        let vanish_skill_id = attr("missle_vanish_skill_id")
-            .and_then(|v| (v > 0).then(|| u16::try_from(v).unwrap_or(0)))
-            .unwrap_or(0);
 
         let missile_num = attr("skill_missle_num").unwrap_or(row.missile_num).max(1);
         let base_wait = attr("skill_missle_waittime").unwrap_or(row.missile_wait_time);
@@ -3081,14 +3077,14 @@ impl WorldState {
                     wait_ticks: base_wait.saturating_add(extra_wait),
                     dir: m_dir,
                     valid_object: row.valid_object,
-                    life_time_override,
-                    speed_override,
-                    collid_range_w_override,
-                    collid_range_h_override,
-                    vanish_after_collide,
-                    damage_interval,
-                    collide_skill_id,
-                    vanish_skill_id,
+                    life_time_override: overrides.life_time_override,
+                    speed_override: overrides.speed_override,
+                    collid_range_w_override: overrides.collid_range_w_override,
+                    collid_range_h_override: overrides.collid_range_h_override,
+                    vanish_after_collide: overrides.vanish_after_collide,
+                    damage_interval: overrides.damage_interval,
+                    collide_skill_id: overrides.collide_skill_id,
+                    vanish_skill_id: overrides.vanish_skill_id,
                     chain_depth: req.chain_depth,
                     spatial,
                     last_sync_tick: if def.missile_type == 1 {
@@ -3116,6 +3112,39 @@ impl WorldState {
             }
         }
         let _ = self.step_entity_fsm(key);
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct SkillMissileOverrides {
+    pub life_time_override: Option<i32>,
+    pub speed_override: Option<i32>,
+    pub collid_range_w_override: Option<i32>,
+    pub collid_range_h_override: Option<i32>,
+    pub vanish_after_collide: Option<bool>,
+    pub damage_interval: i32,
+    pub collide_skill_id: u16,
+    pub vanish_skill_id: u16,
+}
+
+impl SkillMissileOverrides {
+    pub(crate) fn from_level_data(level_data: Option<&jx2_combat::SkillLevelData>) -> Self {
+        let attr = |key: &str| level_data.and_then(|d| d.attr_value(key));
+        Self {
+            life_time_override: attr("missle_life_time"),
+            speed_override: attr("missle_speed"),
+            collid_range_w_override: attr("missle_collide_range_w"),
+            collid_range_h_override: attr("missle_collide_range_h"),
+            // Legacy `0x0059a8c3..0x0059a8e4` & `0x005ea1f6..0x005ea223`: `> 0` persists/pierces, `<= 0` or absent vanishes.
+            vanish_after_collide: attr("missle_vanish_after_collide").map(|v| v <= 0),
+            damage_interval: attr("missle_damage_interval").unwrap_or(0).max(0),
+            collide_skill_id: attr("missle_collide_skill_id")
+                .and_then(|v| (v > 0).then(|| u16::try_from(v).unwrap_or(0)))
+                .unwrap_or(0),
+            vanish_skill_id: attr("missle_vanish_skill_id")
+                .and_then(|v| (v > 0).then(|| u16::try_from(v).unwrap_or(0)))
+                .unwrap_or(0),
+        }
     }
 }
 

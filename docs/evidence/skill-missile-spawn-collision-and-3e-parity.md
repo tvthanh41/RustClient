@@ -89,3 +89,15 @@ Correction to §2 line 56 (`missle_vanish_after_collide` polarity):
   - In `KMissle::OnCollision` (`0x005ea1f6..0x005ea223`), `test ecx, ecx; je 0x5ea20d` calls `0x5ea230` (`OnVanish`) when `[missile+0x64] == 0` and calls `0x5e84f0` (`OnFly`, keeping the missile alive) when `[missile+0x64] == 1` (and `[missile+0xa8] <= 0`).
   - In `KMissle::CheckCollision` (`0x005e93ec..0x005e9403`), the missile snaps to the hit NPC only when `[missile+0x64] == 0`; piercing missiles (`[missile+0x64] == 1`) skip the hit-NPC snap.
 - Effective contract: `missle_vanish_after_collide > 0` persists/pierces (`vanish_after_collide = false`, no hit-NPC snap), while `<= 0` or absent vanishes on collide (`vanish_after_collide = true`, snaps to hit NPC).
+
+## Addendum (2026-12-11) — `S2C 0x76` (`U-22-67D-1`) & `S2C 0x7e` `CreateMissle2`
+
+Verified in `z_unpacked.exe` (`19,681,280` bytes, SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`):
+
+1. **`S2C 0x76` (`0x004e5dd0..0x004e5e0c` -> `0x004ef310..0x004ef33c`, resolving `U-22-67D-1`):**
+   - Reads `param1: u16` at `+0x01` (`missile_id`) and `param2: u8` at `+0x03` (`active_count`), fetches `KMissleSet` via `0x004ae4d0` (`[core + 0x3f0998]`), and calls `0x004ef310(missile_id, active_count)`.
+   - `0x004ef310` clamps `active_count >= 0` (`cmp [ebp+0xc], 0; setl bl; sub ebx, 1; and ebx, [ebp+0xc]`) and writes `map[missile_id] = active_count` into `std::map<int, int>` at `[KMissleSet + 0x4c]` via `0x00548520`. Cleared in `KMissleSet` destroy/reset (`0x004f4e91`, `0x004f4f46`, `0x004f53a3`).
+   - Sole reader `0x0059dd80` (`GetCount(missile_id)`) is called once at `0x0059c3e3` (inside `0x0059c360..0x0059c449`), which compares `active_count >= max_count` (skill attrib `0x41`) and formats the TCVN3 warning string at `0x0091eea8` (`"Trong cùng thời điểm, số lượng bẫy không thể vượt quá %d"`) to UI channel `0x28` (`0x0040a900`). It does not mutate live missile slots, map tiles, or NPC entities.
+2. **`S2C 0x7e` tail (`0x004e5892..0x004e5b45` -> `KSkill::CreateMissle2` `0x0059abe0`):**
+   - `byte_param2` (`+0x14`) toggles bit `0x400` on NPC attr `0xc1` (`0x004e5892..0x004e58fb`).
+   - `0x004e59d6..0x004e5a28` checks existing `[npc + 0x33f0]` slot liveness (`[missile + 0x28] == [npc + 0x33f0]`), skipping `CreateMissle2` (`0x004e5a12..0x004e5a18`, `je 0x4e5b42`) while the existing slot is still active and resetting `[npc + 0x33f0]` to `-1` if no longer active; when `related_npc` (`[ebp-0x8]`) is resolved (`0x004e5a2b`), it calls `KSkill::CreateMissle2(skill_level, mps_x, mps_y, related_id, related_npc_idx, dir, life_percent)` (`0x0059abe0`) and binds `[npc + 0x33f0] = missile_idx`, `[missile + 0x54] = npc_idx` (`0x004e5a78 -> 0x00422b50`, `[npc + 0x8]`, initialized to `-1` at `0x0059aafe`), `[missile + 0x58] = npc_dw_id` (`0x004e5aa9 -> 0x007b4a60`, `[npc + 0x4]`, matching `SetNpcId` `0x00470a20`, initialized to `0` at `0x0059aaf4`), and `[npc + 0x38e0] = current_frame + [missile + 0x04] - [missile + 0x7c]`.

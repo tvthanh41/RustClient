@@ -1,6 +1,6 @@
 # TASK-22-67D: Wire `S2C 0x7e` NPC-linked missile spawn (`CreateMissle2`) and decode `S2C 0x76`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -44,11 +44,13 @@ Expect: all tests pass, 0 failed.
 - `S2cNpcMedSync` existing NPC spawn/position behavior for non-missile `word_param` skills.
 
 ## Done when
-- [ ] `S2C 0x76` decodes cleanly as 4 bytes without falling into `RawUnknown`.
-- [ ] `WorldSyncHandler::on_npc_med_sync` spawns NPC-linked missiles for `0x7e` (`TODO(FEAT-11-05C)` resolved).
-- [ ] NEW `missile_npc_sync_tests` passes (production caller: `WorldSyncHandler::handle_packet -> on_npc_med_sync`).
-- [ ] Scoped tests pass: `cargo test -p jx2-protocol --test missile_wire_tests --test s2c_opcode_table_tests` and `cargo test -p jx2-world --test missile_npc_sync_tests --test network_sync_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-protocol --test missile_wire_tests --test s2c_opcode_table_tests -p jx2-world --test missile_npc_sync_tests -- -D warnings` and `cargo fmt -p jx2-protocol -p jx2-world -- --check`
-- [ ] No field/state is written but never read.
+- [x] `S2C 0x76` decodes cleanly as 4 bytes without falling into `RawUnknown`.
+- [x] `WorldSyncHandler::on_npc_med_sync` spawns NPC-linked missiles for `0x7e` (`TODO(FEAT-11-05C)` resolved).
+- [x] NEW `missile_npc_sync_tests` passes (production caller: `WorldSyncHandler::handle_packet -> on_npc_med_sync`).
+- [x] Scoped tests pass: `cargo test -p jx2-protocol --test missile_wire_tests --test s2c_opcode_table_tests` and `cargo test -p jx2-world --test missile_npc_sync_tests --test network_sync_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-protocol --test missile_wire_tests --test s2c_opcode_table_tests -p jx2-world --test missile_npc_sync_tests -- -D warnings` and `cargo fmt -p jx2-protocol -p jx2-world -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-11: 4 Neon — Decoded 4-byte S2C 0x76 (`S2cMissileStateSync`), recorded `U-22-67D-1`/`CreateMissle2` addendum, wired `on_npc_med_sync` NPC-linked missile spawn/replace + `missile_npc_sync_tests`; tests 63 passed; clippy/fmt clean
+- 2026-12-11: 4 Neon — fix iteration 1: wired `byte_param2`->`attr_c1` bit `0x400`, shared Lua `SkillMissileOverrides` for `0x7e`, fixed addendum `+0x54`/`+0x58` + skip note, removed no-op SFX drain, added tests; tests 148 passed

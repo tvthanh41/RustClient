@@ -578,6 +578,47 @@ impl DecodePacket for S2cMissileRemove {
     }
 }
 
+/// Decodes missile active-count sync (`S2C_MissileStateSync`, opcode `0x76`).
+/// Legacy anchors: `0x004e5dd0..0x004e5e0c` -> `0x004ef310` (`KMissleSet+0x4c`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cMissileStateSync {
+    pub param1: u16, // +1 u16 LE (missile_id)
+    pub param2: u8,  // +3 u8 (active count)
+}
+
+impl S2cMissileStateSync {
+    pub const OPCODE: u8 = S2cOpcode::MissileStateSync as u8;
+    pub const PACKET_SIZE: usize = 4;
+}
+
+impl GamePacket for S2cMissileStateSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cMissileStateSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u16_le(self.param1);
+        writer.write_u8(self.param2);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cMissileStateSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownS2cOpcode(op));
+        }
+        let param1 = reader.read_u16_le()?;
+        let param2 = reader.read_u8()?;
+        Ok(Self { param1, param2 })
+    }
+}
+
 /// Optional trailing presentation arguments carried by `0x81` and `0x82` local status updates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CombatStatusPayload {

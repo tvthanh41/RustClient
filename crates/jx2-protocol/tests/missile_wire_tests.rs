@@ -1,6 +1,6 @@
 use jx2_protocol::{
-    MissileSyncPhase, ProtocolDispatcher, ProtocolError, S2cMissileRemove, S2cMissileSync,
-    S2cOpcode, ServerPacket,
+    MissileSyncPhase, ProtocolDispatcher, ProtocolError, S2cMissileRemove, S2cMissileStateSync,
+    S2cMissileSync, S2cOpcode, ServerPacket,
 };
 
 #[test]
@@ -90,6 +90,34 @@ fn missile_dispatcher_checks_phase_size_and_wire_id() {
         Err(ProtocolError::UnexpectedEof {
             expected: 5,
             actual: 4,
+        })
+    );
+
+    let state_pkt = S2cMissileStateSync {
+        param1: 0x0142,
+        param2: 3,
+    };
+    let mut expected_state_wire = vec![S2cOpcode::MissileStateSync as u8];
+    expected_state_wire.extend_from_slice(&0x0142u16.to_le_bytes());
+    expected_state_wire.push(3);
+    assert_eq!(expected_state_wire.len(), 4);
+
+    let encoded_state = dispatcher
+        .encode_s2c(&ServerPacket::MissileStateSync(state_pkt))
+        .expect("encode S2cMissileStateSync");
+    assert_eq!(encoded_state.as_ref(), expected_state_wire.as_slice());
+
+    let decoded_state = dispatcher
+        .decode_s2c(&expected_state_wire)
+        .expect("decode S2cMissileStateSync");
+    assert_eq!(decoded_state, ServerPacket::MissileStateSync(state_pkt));
+
+    let truncated_state = vec![0x76u8; 3];
+    assert_eq!(
+        dispatcher.decode_s2c(&truncated_state),
+        Err(ProtocolError::UnexpectedEof {
+            expected: 4,
+            actual: 3,
         })
     );
 

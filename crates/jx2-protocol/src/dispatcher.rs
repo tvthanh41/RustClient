@@ -7,7 +7,7 @@ use crate::chat::{
 use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 use crate::combat::{
     C2sPkCommand, C2sSetQuickBar, S2cCombatFeedback, S2cCombatStatus, S2cMissileRemove,
-    S2cMissileSync, S2cPlayerPkSync, S2cSkillModifierRecord,
+    S2cMissileStateSync, S2cMissileSync, S2cPlayerPkSync, S2cSkillModifierRecord,
 };
 use crate::dialog::{
     C2sCommonInputNumber, C2sCommonInputString, S2cCommonInputPrompt, S2cCountDownDialog,
@@ -143,6 +143,7 @@ pub enum ServerPacket {
     NpcTongSync(S2cNpcTongSync),
     MissileSync(S2cMissileSync),
     MissileRemove(S2cMissileRemove),
+    MissileStateSync(S2cMissileStateSync),
     ObjAddSync(Box<S2cObjAddSync>),
     ObjSyncState(S2cObjSyncState),
     ObjSyncData(Box<S2cObjSyncData>),
@@ -234,6 +235,7 @@ impl ServerPacket {
             Self::NpcTongSync(p) => p.opcode(),
             Self::MissileSync(p) => p.opcode(),
             Self::MissileRemove(p) => p.opcode(),
+            Self::MissileStateSync(p) => p.opcode(),
             Self::ObjAddSync(p) => p.opcode(),
             Self::ObjSyncState(p) => p.opcode(),
             Self::ObjSyncData(p) => p.opcode(),
@@ -349,6 +351,7 @@ impl EncodePacket for ServerPacket {
             Self::NpcTongSync(p) => p.encode(writer),
             Self::MissileSync(p) => p.encode(writer),
             Self::MissileRemove(p) => p.encode(writer),
+            Self::MissileStateSync(p) => p.encode(writer),
             Self::ObjAddSync(p) => p.encode(writer),
             Self::ObjSyncState(p) => p.encode(writer),
             Self::ObjSyncData(p) => p.encode(writer),
@@ -684,6 +687,9 @@ impl ProtocolDispatcher {
             }
             Ok(S2cOpcode::MissileRemove) => {
                 S2cMissileRemove::decode(&mut reader).map(ServerPacket::MissileRemove)
+            }
+            Ok(S2cOpcode::MissileStateSync) => {
+                S2cMissileStateSync::decode(&mut reader).map(ServerPacket::MissileStateSync)
             }
             Ok(
                 S2cOpcode::CombatStatusShort

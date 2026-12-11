@@ -265,7 +265,7 @@ impl WorldSyncHandler {
             ServerPacket::NpcNormalSync(p) => self.on_npc_normal_sync(world, p),
             ServerPacket::NpcPosMinSync(p) => self.on_npc_pos_min_sync(world, p, current_tick),
             ServerPacket::NpcMinSync(p) => self.on_npc_min_sync(world, p, current_tick),
-            ServerPacket::NpcMedSync(p) => self.on_npc_med_sync(world, p),
+            ServerPacket::NpcMedSync(p) => self.on_npc_med_sync(world, p, current_tick),
             ServerPacket::NpcSyncWithoutPos(p) => self.on_npc_sync_without_pos(world, p),
             ServerPacket::NpcSecondarySync(p) => self.on_npc_secondary_sync(world, p),
             ServerPacket::NpcCommandSync(p) => self.on_npc_command_sync(world, p, current_tick),
@@ -293,6 +293,14 @@ impl WorldSyncHandler {
             ServerPacket::MissileSync(p) => self.on_missile_sync(world, p, current_tick),
             ServerPacket::MissileRemove(p) => {
                 world.missiles.apply_s2c_remove(p.missile_id);
+            }
+            // See docs/evidence/skill-missile-spawn-collision-and-3e-parity.md (0x004e5dd0 -> 0x004ef310).
+            ServerPacket::MissileStateSync(p) => {
+                tracing::debug!(
+                    missile_id = p.param1,
+                    active_count = p.param2,
+                    "S2C 0x76 missile active-count sync"
+                );
             }
             ServerPacket::ObjAddSync(p) => world.ground_objects.apply_add(&p.0),
             ServerPacket::ObjSyncState(p) => world.ground_objects.apply_state(p),
@@ -1289,9 +1297,10 @@ impl WorldSyncHandler {
     }
 
     /// `0x7e` `S2C_NpcMedSync`: skill-gated kind-14 spawn/update with linked owner, position, life, and dir.
-    /// Also refreshes master for Pet/Kind13 entities.
-    /// `TODO(FEAT-11-05C)`: byte_param2 and cast/timer tail.
-    fn on_npc_med_sync(&mut self, world: &mut WorldState, p: &S2cNpcMedSync) {
+    /// Also refreshes master for Pet/Kind13 entities and spawns/replaces the NPC-linked missile
+    /// via `KSkill::CreateMissle2` when `word_param` resolves to a missile skill.
+    /// See docs/evidence/skill-missile-spawn-collision-and-3e-parity.md (§2, `0x004e5a2b..0x004e5b45`).
+    fn on_npc_med_sync(&mut self, world: &mut WorldState, p: &S2cNpcMedSync, current_tick: u64) {
         if !world
             .skills
             .is_valid_skill_level(p.word_param, p.byte_param1)
@@ -1318,16 +1327,70 @@ impl WorldSyncHandler {
             key
         };
 
+        let dir = p.dir & 0x3F;
         if let Some(entity) = world.get_mut(key) {
             entity.life_percent = p.life_percent;
-            entity.dir = p.dir & 0x3F;
+            entity.dir = dir;
             entity.linked = linked;
+            // `0x004e5892..0x004e58fb`: `byte_param2` toggles bit `0x400` on NPC attr `0xc1`.
+            if p.byte_param2 != 0 {
+                entity.attr_c1 |= 0x400;
+            } else {
+                entity.attr_c1 &= !0x400;
+            }
             // Refresh master identity for Pet and Kind13 entities.
             if matches!(entity.kind, NpcKind::Pet | NpcKind::Kind13) {
                 entity.master = linked;
             }
         }
         self.stats.updated += 1;
+
+        if let Some(row) = world.skills.combat_row(p.word_param).cloned() {
+            if row.missile_id > 0 {
+                if let Some(def) = world.missile_table.get_def(row.missile_id).cloned() {
+                    let spatial = mps_to_map(mps);
+                    if world.subworld.is_region_loaded(spatial.region) {
+                        let launcher_dw_id = if p.related_id != 0 {
+                            p.related_id
+                        } else {
+                            p.id
+                        };
+                        let overrides =
+                            world.resolve_skill_missile_overrides(p.word_param, p.byte_param1);
+                        // Replaces any existing linked slot for `p.id` per TASK-22-67D (legacy `0x004e5a12` skips while active).
+                        world.missiles.spawn(
+                            &def,
+                            jx2_combat::MissileSpawnParams {
+                                net_id: (p.id != 0).then_some(p.id),
+                                skill_id: p.word_param,
+                                skill_level: p.byte_param1,
+                                launcher_dw_id,
+                                target_dw_id: None,
+                                wait_ticks: 0,
+                                dir,
+                                valid_object: row.valid_object,
+                                life_time_override: overrides.life_time_override,
+                                speed_override: overrides.speed_override,
+                                collid_range_w_override: overrides.collid_range_w_override,
+                                collid_range_h_override: overrides.collid_range_h_override,
+                                vanish_after_collide: overrides.vanish_after_collide,
+                                damage_interval: overrides.damage_interval,
+                                collide_skill_id: overrides.collide_skill_id,
+                                vanish_skill_id: overrides.vanish_skill_id,
+                                chain_depth: 0,
+                                spatial,
+                                last_sync_tick: if def.missile_type == 1 {
+                                    current_tick
+                                } else {
+                                    0
+                                },
+                                spawn_tick: current_tick,
+                            },
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// `0x40` `S2C_NpcSyncWithoutPos`: creates kind-4 linked entity or updates life/duration.

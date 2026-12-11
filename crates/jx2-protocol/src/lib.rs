@@ -44,7 +44,8 @@ pub use chat::{
 pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 pub use combat::{
     C2sPkCommand, C2sSetQuickBar, CombatStatusPayload, MissileSyncPhase, S2cCombatFeedback,
-    S2cCombatStatus, S2cMissileRemove, S2cMissileSync, S2cPlayerPkSync, S2cSkillModifierRecord,
+    S2cCombatStatus, S2cMissileRemove, S2cMissileStateSync, S2cMissileSync, S2cPlayerPkSync,
+    S2cSkillModifierRecord,
 };
 pub use dialog::{
     C2sCommonInputNumber, C2sCommonInputString, PlayerShowChatDialogView, S2cCommonInputPrompt,
