@@ -23,7 +23,7 @@
   objdump -d -M intel --start-address=0x10011750 --stop-address=0x10011c50 $dll
   objdump -d -M intel --start-address=0x10012570 --stop-address=0x10012de0 $dll
   ```
-- **Used by:** [TASK-22-54A](../tasks/FEAT-22/Task-22-54A.md), [TASK-22-54B](../tasks/FEAT-22/Task-22-54B.md), [TASK-22-54C](../tasks/FEAT-22/Task-22-54C.md)
+- **Used by:** [TASK-22-54A](../tasks/FEAT-22/Task-22-54A.md), [TASK-22-54B](../tasks/FEAT-22/Task-22-54B.md), [TASK-22-54C](../tasks/FEAT-22/Task-22-54C.md), [TASK-22-58A](../tasks/FEAT-22/Task-22-58A.md), [TASK-22-58B](../tasks/FEAT-22/Task-22-58B.md), [TASK-22-58C](../tasks/FEAT-22/Task-22-58C.md)
 
 ---
 
@@ -132,3 +132,59 @@
 ### 2. Additional Unknowns Extending §6
 - **`U-SFX-5`:** Stage-2 persistent skill SFX lifecycle (`PersistSFX_1` / `PersistSFX_2` in `SkillResourceEntry::persist_sfx`, `z_unpacked.exe 0x004aa8e0`).
 - **`U-SFX-6`:** Afterimage motion blur parameters (`BlurNum` / `BlurInterval` in `SkillResourceEntry::{blur_num, blur_interval}`).
+
+---
+
+## Addendum (2026-12-11) — Missile Terminal SFX Lifecycle, `U-SFX-5` (`S2C 0x27` `cmd_state=0x0b`), and 3D `.3e` Emitter Rendering
+
+- **Binaries & Corpus:**
+  - `z_unpacked.exe` — `19,681,280` bytes — SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`
+  - `represent3.dll` — `1,379,840` bytes — SHA-256 `e34acfbed01f7801c82d46fa181baaec08e185a476dac16b949414acb218cd4a`
+  - `D:\Games\Volam\Client-2021-Offline-Original\EopiVip.ini` PAK corpus (`684` unique `.3e`, `5,351` emitters, `0` DDS `.spr`)
+  - Live log `D:\Games\Volam\Client-2021-Offline-Original\logs\jx2-client.log` (`0` texture fallback warnings)
+- **Confidence:** `observed` (`objdump -d -M intel` disassembly, full PAK corpus scan, live log & Rust source audit)
+- **Reproduce:**
+  ```powershell
+  $exe = "C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe"
+  $dll = "D:\Games\Volam\Client-2021-Offline-Original\represent3.dll"
+  objdump -d -M intel --start-address=0x005e7a81 --stop-address=0x005e7ac0 $exe
+  objdump -d -M intel --start-address=0x005e9f00 --stop-address=0x005ea415 $exe
+  objdump -d -M intel --start-address=0x0045cf10 --stop-address=0x0045d3b5 $exe
+  objdump -d -M intel --start-address=0x004a3db5 --stop-address=0x004a3e08 $exe
+  objdump -d -M intel --start-address=0x0059a7d8 --stop-address=0x0059a8b9 $exe
+  objdump -d -M intel --start-address=0x004e5270 --stop-address=0x004e52ef $exe
+  objdump -d -M intel --start-address=0x0049dab4 --stop-address=0x0049dbce $exe
+  objdump -d -M intel --start-address=0x004aa8e0 --stop-address=0x004aaf5c $exe
+  objdump -d -M intel --start-address=0x004e3ec0 --stop-address=0x004e3f20 $exe
+  objdump -d -M intel --start-address=0x10012570 --stop-address=0x10012dc8 $dll
+  objdump -d -M intel --start-address=0x10036410 --stop-address=0x10036753 $dll
+  objdump -d -M intel --start-address=0x1001eaa0 --stop-address=0x10020460 $dll
+  ```
+- **Used by:** [TASK-22-58A](../tasks/FEAT-22/Task-22-58A.md), [TASK-22-58B](../tasks/FEAT-22/Task-22-58B.md), [TASK-22-58C](../tasks/FEAT-22/Task-22-58C.md)
+
+### 1. Missile Terminal SFX (`CollisionSFX`/`VanishSFX`) & Cast-Start `MissileWaitTime`
+- `KMissle::Activate` (`0x005e7a81..0x005e7ac0`, jump table `0x005e7ba8`) dispatches `[this+0x80]`: `0` Wait (`0x005e7be0`), `1` Fly (`0x005e8590`), `2` Collision (`0x005e9fe0`), `3` Vanish (`0x005ea360`).
+- `KMissle::OnCollision` (`0x005e9f00..0x005e9fdb`) sets `[this+0x80] = 2`, calls `KMissleRes::PlaySFX(this, stage=2, crit)` (`0x0045cf10` at `0x005e9f93`), and only calls `OnVanish(1)` (`0x005ea230`) if `PlaySFX` returns `false`.
+- `KMissle::OnVanish` (`0x005ea230..0x005ea35b`) sets `[this+0x80] = 3`, calls `PlaySFX(stage=3)` (`0x005ea2e5`), and only deletes the missile (`0x004ae690` at `0x005ea326`) if `PlaySFX` returns `false`. Otherwise `OnVanishTick` (`0x005ea360..0x005ea415`) polls `[this+0x100]` vtable `+0x14` (`GetProgress()`) against `ds:0x00860e78` (`1.0f`) and deletes only once progress `>= 1.0`.
+- `KMissleRes::PlaySFX` (`0x0045cf10..0x0045d3b5`) resets the `.3e` effect clock to `t = 0` on every phase change (`Fly`/`Collision`/`Vanish`) and on repeated `Collision` (`vtable+0x18` at `0x0045d01a`).
+- `KNpc::DoAttack` (`0x004a3db5..0x004a3e08`) enters `KSkill::Cast` (`0x00598c10` -> `0x0059a270` `CreateMissle`) at cast **start** (tick 0), setting `wait_ticks = max(0, floor(MissileWaitTime / speed_ratio) - 1)` (`0x0059a84f..0x0059a864`) and `lifetime += wait_ticks` (`0x0059a8a7`), NOT after `BurstTime`.
+- **Live Case Study (`Tuý Quyền` ID `112`):** `Burst1 = 丐帮\308_a(醉拳).3e`, `MissleID = 68` (`MissileWaitTime = 18`, `lifetime = 2`, `Fly = ""`, `Collision = ""`, `Vanish = 丐帮\308_a2(醉拳).3e` — the expanding red circle: `dur=1200ms`, E[0]/E[2] `type=1` XZ ground rings scaling `2.33 -> 4.79 -> 7.00` with red BGRA fading to `alpha=0` at `400ms`, E[1] `type=4` cylinder). Rust deleted Missile 68 after 1 tick while `WorldRenderBridge::collect_missiles` passed cumulative `m.age * 55.56ms = 1055.6ms` (`alpha=0`), double-waited `BurstTime + MissileWaitTime` (`36` ticks instead of `17`), and drew a flat 24×24 yellow fallback square for empty `FlySFX`.
+
+### 2. `U-SFX-5` Resolved — Buff `PersistSFX_1/2` via `S2C 0x27` `cmd_state = 0x0b`
+- `S2C 0x27` (`S2cNpcSecondarySync`, `0x004e5270`, registered at `0x004e1855`; skips local player only when `flag == 0` at `0x004e52b1..0x004e52bf`) dispatches to `KNpc::DoSecondaryCommand` (`0x0049d170`, jump table `0x0049eb70[10]` -> `0x0049dab4..0x0049dbce`):
+  - `param1 = skill_id | (skill_level << 16)`.
+  - `param2 != 0`: calls `KNpc::AddSkillEffect(stage=2, param1, 1.0f)` (`0x004aa8e0` at `0x0049db29`), looping `PersistSFX_1` (`4`) and `PersistSFX_2` (`5`) in `KNpc+0x34f0`, and records active entry in `KNpc+0x3380`.
+  - `param2 == 0`: calls `KNpc::RemoveSkillEffect(stage=2, skill_id)` (`0x004aadb0` at `0x0049dbc9`) and erases from `KNpc+0x3380`.
+- `S2C 0x72` (`0x004e3ec0`, 9 B seen in `jx2-client.log`) updates `KPlayer+0x528c` (`0x005a92f0`, 5-domain cooldown map), NOT buff SFX.
+- **Rust defects:** `crates/jx2-world/src/sync.rs` (`on_npc_secondary_sync`) ignores `cmd_state = 0x0b`, and `SkillResourceEntry::persist_sfx` has zero callers.
+
+### 3. `U-SFX-2` Resolved — `represent3.dll` `.3e` Emitter Types `1..=6`, Blend/Depth Flags & Timing
+- **Corpus census (`684` `.3e`, `5,351` emitters):** `type=1` ground quad `1,336` (`25.0%`), `type=2` vertical quad `732` (`13.7%`), `type=3` sphere `28` (`0.5%`), `type=4` cylinder `458` (`8.6%`), `type=5` billboard `1,091` (`20.4%`), `type=6` 3D `.Mesh`+`.Ani` `1,706` (`31.9%` — including 4/6 of `308_a`, 100% of `307_a/b`, 100% of `301_b`, 100% of `302_b`, 5/10 of `003_b`). `0` DDS `.spr`; `5,215/5,323` `.spr` decode cleanly; `183` emitters culled by Rust's `scale_xyz[0] <= 0 || scale_xyz[1] <= 0`.
+- **Runtime type & transform mapping (`0x10012570`, `0x10036410`, `0x1001eaa0..0x1001f381`):**
+  - File `1 -> 1` (XZ ground quad via X-pitch `+π/2` `0x1011d4c0` + Track 1 Y-spin), `2 -> 0` (vertical quad), `3 -> 4` (sphere `0x10010e00`), `4 -> 3` (cylinder `0x100111e0`), `5 -> 2` (camera billboard `0x1001ebb0`), `6 -> 5` (3D `.Mesh` + `.Ani` `0x1001ef00`).
+  - `base_size * 0.5` pre-multiplies Track 3 ONLY for file types `1, 2, 5`, NOT `3, 4, 6`.
+- **`ApplyEmitterFlags` (`0x100202a0..0x10020451`, `+0x84`):**
+  - `(flags >> 8) & 0xff == 0`: `AlphaBlend` (`DESTBLEND = INVSRCALPHA`) + `ZWRITEENABLE = 1`; `!= 0`: `Additive` (`DESTBLEND = ONE`) + `ZWRITEENABLE = 0`.
+  - `(flags >> 16) & 0xff == 1` (e.g., `0x10101` on `308_a` E[4..5]): `D3DRS_ZENABLE = 0` (draw on top).
+  - `flags & 0xff == 3`: 2-stage bright TSS (`COLOROP = ADD`).
+- **Sprite animation timing:** Emitter `+0x88` (`f32 tex_fps`) and `+0x8c` (`u32 tex_loop`) drive `.SPR` frame rate instead of `spr.interval() * 55.56ms` (which froze `interval=40` SPRs such as `伏虎气功_(尾火).SPR` on frame 0 for `2222ms`).
