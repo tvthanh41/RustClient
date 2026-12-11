@@ -1,6 +1,6 @@
 # TASK-22-63A: Resolve `SFXPos 0..=6` bone sockets (`S_HL`/`S_HR`), dual-hand duplication, orbit, facing `dir`, and reconciler offset in `WorldRenderBridge`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2.5h — stop and re-plan before exceeding 4h
@@ -49,12 +49,14 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-screens/src/world_renderer.rs` (owned by `TASK-22-63B`).
 
 ## Done when
-- [ ] `sfx_pos_height_tier` is deleted and `SkillEffectRenderDescriptor` carries `socket_world_transform`, `dir`, and `render_below_entity` (`crates/jx2-world/src/render_bridge.rs`).
-- [ ] `SFXPos == 6` emits 2 descriptors on `S_HL` and `S_HR`, and `SFXPos 0..=5` match `0x00550be0..0x0055117f` (`collect_skill_effects`).
-- [ ] `persist_sfx_tests` passes (production caller: `WorldRenderBridge::collect_scene -> collect_skill_effects`).
-- [ ] Scoped tests pass: `cargo test -p jx2-world --lib --test persist_sfx_tests --test render_bridge_tests` and `cargo check -p jx2-screens`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test persist_sfx_tests --test render_bridge_tests -- -D warnings` and `cargo fmt -p jx2-world -- --check`
-- [ ] Sweep: `sfx_pos_height_tier` in `crates/` returns 0 hits.
-- [ ] No field/state is written but never read.
+- [x] `sfx_pos_height_tier` is deleted and `SkillEffectRenderDescriptor` carries `socket_world_transform`, `dir`, and `render_below_entity` (`crates/jx2-world/src/render_bridge.rs`).
+- [x] `SFXPos == 6` emits 2 descriptors on `S_HL` and `S_HR`, and `SFXPos 0..=5` match `0x00550be0..0x0055117f` (`collect_skill_effects`).
+- [x] `persist_sfx_tests` passes (production caller: `WorldRenderBridge::collect_scene -> collect_skill_effects`).
+- [x] Scoped tests pass: `cargo test -p jx2-world --lib --test persist_sfx_tests --test render_bridge_tests` and `cargo check -p jx2-screens`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test persist_sfx_tests --test render_bridge_tests -- -D warnings` and `cargo fmt -p jx2-world -- --check`
+- [x] Sweep: `sfx_pos_height_tier` in `crates/` returns 0 hits.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-11: 4 Neon — Replaced `sfx_pos_height_tier` with `SFXPos 0..=6` socket/orbit/overhead/under-entity placement, `dir`, and reconciler offset in `WorldRenderBridge`; tests 24 passed (11 lib, 4 persist_sfx, 9 render_bridge); `jx2-screens` check + clippy/fmt clean.
+- 2026-12-11: 4 Neon — fix iteration 1: initialized new `SkillEffectRenderDescriptor` fields in `jx2-screens` VFX tests and verified `missile_presentation_tests` + `jx2-screens` VFX targets; tests 44 passed (30 jx2-world, 14 jx2-screens).

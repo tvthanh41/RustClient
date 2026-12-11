@@ -51,6 +51,10 @@ pub const MAX_VISUAL_LOAD_ATTEMPTS: u32 = 1;
 pub const DEFAULT_PLAYER_SCALE_PCT: f32 = 60.0;
 /// Fallback NPC scale percentage when resolved scale is non-finite/non-positive (`0x005f2d80`).
 pub const DEFAULT_NPC_SCALE_PCT: f32 = 50.0;
+/// Default circular orbit radius in MPS for `SFXPos == 5` (`0x00550f03..0x005510de`).
+const DEFAULT_SFX_ORBIT_RADIUS_MPS: f32 = 32.0;
+/// Angular velocity in radians/sec for `SFXPos == 5` orbiting effects.
+const SFX_ORBIT_RAD_PER_SEC: f32 = std::f32::consts::PI;
 
 /// Immutable visual request key derived solely from authoritative `WorldEntity` + `NpcTemplateTable`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -172,6 +176,18 @@ pub struct SkillEffectRenderDescriptor {
     pub elapsed_ms: f32,
     pub looping: bool,
     pub crit: bool,
+    pub socket_world_transform: Option<[[f32; 4]; 4]>,
+    pub dir: u8,
+    pub render_below_entity: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct EntitySfxAnchor {
+    socket_hl: Option<[[f32; 4]; 4]>,
+    socket_hr: Option<[[f32; 4]; 4]>,
+    stature_height: i32,
+    dir: u8,
+    visual_mps: (i32, i32),
 }
 
 /// One-shot audio trigger emitted when a missile enters a new presentation phase.
@@ -664,6 +680,7 @@ impl WorldRenderBridge {
         let mut scene = SceneQueue::new();
         let mut overlays = Vec::new();
         let mut combat_feedback = Vec::new();
+        let mut entity_sfx_anchors: HashMap<u32, EntitySfxAnchor> = HashMap::new();
         let tint = [1.0, 1.0, 1.0, 1.0];
 
         for (key, entity) in world.active_entities() {
@@ -681,6 +698,9 @@ impl WorldRenderBridge {
             }
 
             let offset = reconciler.map_or((0.0, 0.0), |r| r.offset(entity.dw_id));
+            let visual_mps = apply_mps_offset((mps.x, mps.y), offset);
+            let mut socket_hl = None;
+            let mut socket_hr = None;
             if matches!(
                 world.evaluate_visibility(key),
                 VisibilityOutcome::Decided(EntityVisibility { model: true, .. })
@@ -697,6 +717,9 @@ impl WorldRenderBridge {
                     match &mut instance.model {
                         EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => {
                             apply_paperdoll_world_transform(paperdoll, world_transform);
+                            if let Some(body) = &paperdoll.body {
+                                (socket_hl, socket_hr) = read_hand_sockets(body);
+                            }
                             scene.push_paperdoll(
                                 SceneLayer::WorldEntity,
                                 sort_key,
@@ -718,6 +741,7 @@ impl WorldRenderBridge {
                                 mount.as_mut(),
                                 world_transform,
                             );
+                            (socket_hl, socket_hr) = read_hand_sockets(model);
                             if let Some(mount_model) = mount {
                                 scene.push_model(
                                     SceneLayer::WorldEntity,
@@ -750,6 +774,17 @@ impl WorldRenderBridge {
                     }
                 }
             }
+
+            entity_sfx_anchors.insert(
+                entity.dw_id,
+                EntitySfxAnchor {
+                    socket_hl,
+                    socket_hr,
+                    stature_height: entity.stature_offset,
+                    dir: entity.dir,
+                    visual_mps,
+                },
+            );
 
             if let Some(overlay) =
                 build_overhead_with_offset(world, key, camera, palette, options, offset)
@@ -788,7 +823,7 @@ impl WorldRenderBridge {
             Vec::new()
         };
         let (missiles, missile_audio_events) = self.collect_missiles(world);
-        let skill_effects = self.collect_skill_effects(world);
+        let skill_effects = self.collect_skill_effects(world, &entity_sfx_anchors);
         RenderFrame {
             scene,
             overlays,
@@ -861,7 +896,11 @@ impl WorldRenderBridge {
         (missiles, missile_audio_events)
     }
 
-    fn collect_skill_effects(&self, world: &WorldState) -> Vec<SkillEffectRenderDescriptor> {
+    fn collect_skill_effects(
+        &self,
+        world: &WorldState,
+        entity_anchors: &HashMap<u32, EntitySfxAnchor>,
+    ) -> Vec<SkillEffectRenderDescriptor> {
         let mut out = Vec::with_capacity(world.skill_effects().len());
         for fx in world.skill_effects() {
             let active_start = fx.start_tick.saturating_add(u64::from(fx.wait_ticks));
@@ -877,20 +916,103 @@ impl WorldRenderBridge {
             {
                 continue;
             }
-            let world_mps = anchored_entity.map_or(fx.fallback_mps, |entity| {
-                let mps = entity.mps_pos();
-                (mps.x, mps.y)
-            });
+            let anchor = fx
+                .anchor_dw_id
+                .and_then(|dw_id| entity_anchors.get(&dw_id).copied())
+                .unwrap_or_else(|| {
+                    anchored_entity.map_or(
+                        EntitySfxAnchor {
+                            socket_hl: None,
+                            socket_hr: None,
+                            stature_height: 0,
+                            dir: 0,
+                            visual_mps: fx.fallback_mps,
+                        },
+                        |entity| {
+                            let mps = entity.mps_pos();
+                            EntitySfxAnchor {
+                                socket_hl: None,
+                                socket_hr: None,
+                                stature_height: entity.stature_offset,
+                                dir: entity.dir,
+                                visual_mps: (mps.x, mps.y),
+                            }
+                        },
+                    )
+                });
+
             let elapsed_ticks = world.current_tick.saturating_sub(active_start);
+            let elapsed_ms = elapsed_ticks as f32 * SIMULATION_TICK_MS;
+            let base_mps = anchor.visual_mps;
+
+            // See docs/evidence/skill-animation-and-3e-sfx-rendering.md (Addendum U-SFX-1).
+            if fx.pos_slot == 6 {
+                let height = fx.height_override.unwrap_or(0);
+                for socket in [anchor.socket_hl, anchor.socket_hr] {
+                    out.push(SkillEffectRenderDescriptor {
+                        raw_sfx_path: fx.raw_sfx_path.clone(),
+                        world_mps: base_mps,
+                        height,
+                        elapsed_ms,
+                        looping: fx.looping,
+                        crit: fx.crit,
+                        socket_world_transform: socket,
+                        dir: anchor.dir,
+                        render_below_entity: false,
+                    });
+                }
+                continue;
+            }
+
+            let (world_mps, resolved_height, socket_world_transform, render_below_entity) =
+                match fx.pos_slot {
+                    0 => (base_mps, 0, None, fx.height_override.is_none()),
+                    1 => (base_mps, 0, None, false),
+                    2 => (
+                        base_mps,
+                        anchor.stature_height.saturating_add(5),
+                        None,
+                        false,
+                    ),
+                    3 => {
+                        let fallback_h = if anchor.socket_hl.is_some() {
+                            0
+                        } else {
+                            anchor.stature_height / 2
+                        };
+                        (base_mps, fallback_h, anchor.socket_hl, false)
+                    }
+                    4 => {
+                        let fallback_h = if anchor.socket_hr.is_some() {
+                            0
+                        } else {
+                            anchor.stature_height / 2
+                        };
+                        (base_mps, fallback_h, anchor.socket_hr, false)
+                    }
+                    5 => {
+                        let angle = (elapsed_ms * 0.001) * SFX_ORBIT_RAD_PER_SEC;
+                        let orbit_x = base_mps.0.saturating_add(
+                            (angle.cos() * DEFAULT_SFX_ORBIT_RADIUS_MPS).round() as i32,
+                        );
+                        let orbit_y = base_mps.1.saturating_add(
+                            (angle.sin() * DEFAULT_SFX_ORBIT_RADIUS_MPS).round() as i32,
+                        );
+                        ((orbit_x, orbit_y), anchor.stature_height / 2, None, false)
+                    }
+                    _ => (base_mps, 0, None, false),
+                };
+
             out.push(SkillEffectRenderDescriptor {
                 raw_sfx_path: fx.raw_sfx_path.clone(),
                 world_mps,
-                height: fx
-                    .height_override
-                    .unwrap_or_else(|| sfx_pos_height_tier(fx.pos_slot)),
-                elapsed_ms: elapsed_ticks as f32 * SIMULATION_TICK_MS,
+                height: fx.height_override.unwrap_or(resolved_height),
+                elapsed_ms,
                 looping: fx.looping,
                 crit: fx.crit,
+                socket_world_transform,
+                dir: anchor.dir,
+                render_below_entity,
             });
         }
         out
@@ -1107,17 +1229,31 @@ fn resolve_entity_skill_visual(
 }
 
 #[inline]
-fn sfx_pos_height_tier(pos_slot: u8) -> i32 {
-    // TODO(U-SFX-1): replace vertical MPS offset tiers with exact KNpcRes bone-socket lookup (0x00550be0..0x00551200).
-    match pos_slot {
-        0 => 0,
-        1 => 16,
-        2 => 32,
-        3 => 48,
-        4 => 64,
-        5 => 80,
-        _ => 96,
-    }
+fn apply_mps_offset(mps: (i32, i32), offset: (f32, f32)) -> (i32, i32) {
+    let dx = if offset.0.is_finite() {
+        offset.0.round() as i32
+    } else {
+        0
+    };
+    let dy = if offset.1.is_finite() {
+        offset.1.round() as i32
+    } else {
+        0
+    };
+    (mps.0.saturating_add(dx), mps.1.saturating_add(dy))
+}
+
+type SocketMatrix = [[f32; 4]; 4];
+
+#[inline]
+fn read_hand_sockets(model: &Model3D) -> (Option<SocketMatrix>, Option<SocketMatrix>) {
+    let socket_hl = model
+        .get_socket_world_matrix("S_HL")
+        .or_else(|| model.get_socket_world_matrix("s_hand_l"));
+    let socket_hr = model
+        .get_socket_world_matrix("S_HR")
+        .or_else(|| model.get_socket_world_matrix("s_hand_r"));
+    (socket_hl, socket_hr)
 }
 
 #[inline]

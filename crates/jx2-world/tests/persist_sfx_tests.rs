@@ -1,8 +1,9 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use jx2_nav::{ReconcileEvent, VisualPositionReconciler};
 use jx2_protocol::npc::{
     NpcNormalEquipRaw, PackedNpcPosition, S2cNpcCommandSync, S2cNpcNormalSync, S2cNpcRemoveSync,
     S2cNpcSecondarySync, S2cSyncWorld,
@@ -11,7 +12,7 @@ use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
 use jx2_protocol::{NpcCommandKind, ProtocolDispatcher, ServerPacket};
 use jx2_render::coords::RegionCoord;
 use jx2_render::IsometricCamera;
-use jx2_vfs::{FindFileMode, VirtualFileSystem};
+use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{NpcDoing, WorldSimulation};
 
 static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -88,6 +89,12 @@ fn write_persist_world_files(dir: &TempVfsDir) {
             "26\t1\t10\t10\t0\t0\t0\t0\t0\t0\n",
             "105\t1\t10\t10\t0\t0\t0\t0\t0\t0\n",
             "111\t1\t10\t10\t0\t0\t0\t0\t0\t0\n",
+            "200\t1\t10\t10\t0\t0\t0\t0\t0\t0\n",
+            "201\t1\t10\t10\t0\t0\t0\t0\t0\t0\n",
+            "202\t1\t10\t10\t0\t0\t0\t0\t0\t0\n",
+            "203\t1\t10\t10\t0\t0\t0\t0\t0\t0\n",
+            "204\t1\t10\t10\t0\t0\t0\t0\t0\t0\n",
+            "205\t1\t10\t10\t0\t0\t0\t0\t0\t0\n",
         )
         .as_bytes(),
     );
@@ -96,8 +103,14 @@ fn write_persist_world_files(dir: &TempVfsDir) {
         concat!(
             "ID\tPersistSFX_1\tPersistSFXPos_1\tPersistSFX_2\tPersistSFXPos_2\n",
             "26\tshaolin_kim_chung.3e\t1\t\t0\n",
-            "105\twudang_thong_ty.3e\t2\t\t0\n",
+            "105\twudang_thong_ty.3e\t6\t\t0\n",
             "111\temei_tuy_diep_1.3e\t0\temei_tuy_diep_2.3e\t3\n",
+            "200\tsfx_pos0.3e\t0\t\t0\n",
+            "201\tsfx_pos1.3e\t1\t\t0\n",
+            "202\tsfx_pos2.3e\t2\t\t0\n",
+            "203\tsfx_pos3.3e\t3\t\t0\n",
+            "204\tsfx_pos4.3e\t4\t\t0\n",
+            "205\tsfx_pos5.3e\t5\t\t0\n",
         )
         .as_bytes(),
     );
@@ -270,10 +283,11 @@ fn s2c_0x27_0x0b_spawns_dedupes_and_removes_persist_sfx_for_local_and_remote() {
     ));
     assert_eq!(sim.world.skill_effects().len(), 4);
 
-    // Advance many ticks; looping persist effects stay alive and render_snapshot projects all 4.
+    // Advance many ticks; looping persist effects stay alive and render_snapshot projects all 5
+    // descriptors (Skill 105 has PersistSFXPos_1 = 6, duplicating onto S_HL and S_HR).
     sim.step_ticks(100);
     let snap = sim.render_snapshot(&camera, 0.0);
-    assert_eq!(snap.skill_effects.len(), 4);
+    assert_eq!(snap.skill_effects.len(), 5);
     assert!(snap.skill_effects.iter().all(|fx| fx.looping));
     let paths: Vec<&[u8]> = snap
         .skill_effects
@@ -283,7 +297,19 @@ fn s2c_0x27_0x0b_spawns_dedupes_and_removes_persist_sfx_for_local_and_remote() {
     assert!(paths.contains(&b"shaolin_kim_chung.3e".as_slice()));
     assert!(paths.contains(&b"emei_tuy_diep_1.3e".as_slice()));
     assert!(paths.contains(&b"emei_tuy_diep_2.3e".as_slice()));
-    assert!(paths.contains(&b"wudang_thong_ty.3e".as_slice()));
+    let thong_ty: Vec<_> = snap
+        .skill_effects
+        .iter()
+        .filter(|fx| fx.raw_sfx_path == b"wudang_thong_ty.3e")
+        .collect();
+    assert_eq!(
+        thong_ty.len(),
+        2,
+        "SFXPos == 6 must emit two descriptors (S_HL and S_HR), never a single height=96 descriptor"
+    );
+    assert!(thong_ty
+        .iter()
+        .all(|fx| fx.height == 0 && !fx.render_below_entity));
 
     // param2 == 0 removes only the targeted (dw_id, skill_id).
     assert!(feed_packet(
@@ -380,4 +406,228 @@ fn death_and_remove_entity_clear_persist_sfx() {
         sim.world.skill_effects()[0].persist_owner,
         Some((LOCAL_PLAYER_ID, 26))
     );
+}
+
+#[test]
+fn sfx_pos_0_through_6_placement_dir_and_reconciler_offset() {
+    let (_dir, mut sim, camera) = setup_world("sfx_pos_0_to_6");
+    let remote_key = sim
+        .world
+        .get_by_dw_id(REMOTE_NPC_ID)
+        .expect("remote exists");
+    {
+        let entity = sim.world.get_mut(remote_key).expect("remote entity");
+        entity.stature_offset = 60;
+        entity.dir = 17;
+    }
+
+    for skill_id in [200u16, 201, 202, 203, 204, 205, 105] {
+        assert!(feed_packet(
+            &mut sim,
+            &buff_sync(REMOTE_NPC_ID, skill_id, 1, true, 0)
+        ));
+    }
+
+    let mut reconciler = VisualPositionReconciler::new();
+    // old = (128 + 24, 128 - 16) -> initial visual offset = (+24.0, -16.0)
+    reconciler.apply_event(ReconcileEvent::smooth_drift(
+        REMOTE_NPC_ID,
+        (128 + 24, 128 - 16),
+        (128, 128),
+    ));
+    let expected_base_mps = (128 + 24, 128 - 16);
+
+    let snap_t0 = sim.render_snapshot_with_offsets(&camera, 0.0, &reconciler);
+    // 6 single-descriptor effects (pos 0..=5) + 2 descriptors for pos 6 = 8 total.
+    assert_eq!(snap_t0.skill_effects.len(), 8);
+
+    fn find_one<'a>(
+        snap: &'a jx2_world::RenderFrame,
+        name: &[u8],
+    ) -> &'a jx2_world::SkillEffectRenderDescriptor {
+        snap.skill_effects
+            .iter()
+            .find(|fx| fx.raw_sfx_path == name)
+            .unwrap_or_else(|| panic!("missing descriptor for {}", String::from_utf8_lossy(name)))
+    }
+
+    // SFXPos 0: ground under-entity
+    let pos0 = find_one(&snap_t0, b"sfx_pos0.3e");
+    assert_eq!(pos0.height, 0);
+    assert!(pos0.render_below_entity);
+    assert_eq!(pos0.socket_world_transform, None);
+    assert_eq!(pos0.dir, 17);
+    assert_eq!(pos0.world_mps, expected_base_mps);
+
+    // SFXPos 1: body / feet post-entity
+    let pos1 = find_one(&snap_t0, b"sfx_pos1.3e");
+    assert_eq!(pos1.height, 0);
+    assert!(!pos1.render_below_entity);
+    assert_eq!(pos1.socket_world_transform, None);
+    assert_eq!(pos1.dir, 17);
+    assert_eq!(pos1.world_mps, expected_base_mps);
+
+    // SFXPos 2: overhead stature + 5
+    let pos2 = find_one(&snap_t0, b"sfx_pos2.3e");
+    assert_eq!(pos2.height, 65);
+    assert!(!pos2.render_below_entity);
+    assert_eq!(pos2.socket_world_transform, None);
+    assert_eq!(pos2.dir, 17);
+    assert_eq!(pos2.world_mps, expected_base_mps);
+
+    // SFXPos 3 & 4 without loaded mesh fall back to stature / 2
+    let pos3 = find_one(&snap_t0, b"sfx_pos3.3e");
+    assert_eq!(pos3.height, 30);
+    assert!(!pos3.render_below_entity);
+    assert_eq!(pos3.socket_world_transform, None);
+    assert_eq!(pos3.dir, 17);
+    assert_eq!(pos3.world_mps, expected_base_mps);
+
+    let pos4 = find_one(&snap_t0, b"sfx_pos4.3e");
+    assert_eq!(pos4.height, 30);
+    assert!(!pos4.render_below_entity);
+    assert_eq!(pos4.socket_world_transform, None);
+    assert_eq!(pos4.dir, 17);
+    assert_eq!(pos4.world_mps, expected_base_mps);
+
+    // SFXPos 5: circular orbit at stature / 2 around reconciled base_mps
+    let pos5_t0 = find_one(&snap_t0, b"sfx_pos5.3e");
+    assert_eq!(pos5_t0.height, 30);
+    assert!(!pos5_t0.render_below_entity);
+    assert_eq!(pos5_t0.socket_world_transform, None);
+    assert_eq!(pos5_t0.dir, 17);
+    assert_eq!(
+        pos5_t0.world_mps,
+        (expected_base_mps.0 + 32, expected_base_mps.1)
+    );
+
+    // Advance 9 ticks (~500ms -> PI/2 radians): orbit rotates from (+32, 0) to (0, +32).
+    sim.step_ticks(9);
+    let snap_t9 = sim.render_snapshot_with_offsets(&camera, 0.0, &reconciler);
+    let pos5_t9 = find_one(&snap_t9, b"sfx_pos5.3e");
+    assert_eq!(pos5_t9.height, 30);
+    assert_eq!(
+        pos5_t9.world_mps,
+        (expected_base_mps.0, expected_base_mps.1 + 32)
+    );
+
+    // SFXPos 6 (Thông Tý Quyền): dual-hand fallback emits two descriptors at height 0
+    let pos6: Vec<_> = snap_t0
+        .skill_effects
+        .iter()
+        .filter(|fx| fx.raw_sfx_path == b"wudang_thong_ty.3e")
+        .collect();
+    assert_eq!(pos6.len(), 2);
+    for fx in pos6 {
+        assert_eq!(fx.height, 0);
+        assert!(!fx.render_below_entity);
+        assert_eq!(fx.socket_world_transform, None);
+        assert_eq!(fx.dir, 17);
+        assert_eq!(fx.world_mps, expected_base_mps);
+    }
+}
+
+#[test]
+fn thong_ty_quyen_pos6_and_hand_slots_bind_real_s_hl_and_s_hr_sockets() {
+    const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    assert!(
+        client_path.exists(),
+        "real client folder missing: {REAL_CLIENT_DIR}"
+    );
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in ["settings_c.pak", "settings.pak", "image.pak"] {
+        let pak_path = data_dir.join(pak_name);
+        let archive =
+            PakArchive::open(&pak_path).unwrap_or_else(|e| panic!("cannot open {pak_name}: {e}"));
+        vfs.add_package(archive);
+    }
+
+    let mut sim = WorldSimulation::new(Arc::new(vfs)).expect("WorldSimulation::new must succeed");
+    let camera = IsometricCamera::with_focus(0, 0, 1280, 720);
+
+    assert!(feed_packet(
+        &mut sim,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 1,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        })
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: LOCAL_PLAYER_ID,
+            sex: 1,
+            figure: 0,
+            level: 30,
+            camp: 1,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 0,
+            life: 100,
+            field_27: 0,
+            mana: 100,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 0,
+            map_y: 0,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "SocketHero".to_string(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        }))
+    ));
+
+    // Real skill_res.txt row 105 (Thông Tý Quyền) has PersistSFXPos_1 = 6.
+    assert!(feed_packet(
+        &mut sim,
+        &buff_sync(LOCAL_PLAYER_ID, 105, 10, true, 1)
+    ));
+    let snap = sim.render_snapshot(&camera, 0.0);
+
+    assert_eq!(
+        snap.skill_effects.len(),
+        2,
+        "Thông Tý Quyền (skill 105, PersistSFXPos_1 = 6) must emit 2 descriptors on S_HL and S_HR"
+    );
+    let mat_hl = snap.skill_effects[0]
+        .socket_world_transform
+        .expect("first descriptor must bind S_HL socket matrix");
+    let mat_hr = snap.skill_effects[1]
+        .socket_world_transform
+        .expect("second descriptor must bind S_HR socket matrix");
+    assert_ne!(
+        mat_hl, mat_hr,
+        "S_HL and S_HR socket world transforms must be distinct hand positions"
+    );
+    assert!(snap
+        .skill_effects
+        .iter()
+        .all(|fx| fx.height == 0 && !fx.render_below_entity));
 }

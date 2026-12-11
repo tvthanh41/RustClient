@@ -683,6 +683,9 @@ fn headless_multi_emitter_3e_renders_layers_and_animates_spr_and_tracks() {
         elapsed_ms: 0.0,
         looping: false,
         crit: false,
+        socket_world_transform: None,
+        dir: 0,
+        render_below_entity: false,
     });
     let inputs_t0 = WorldRenderInputs {
         map_generation: 1,
@@ -732,6 +735,9 @@ fn headless_multi_emitter_3e_renders_layers_and_animates_spr_and_tracks() {
         elapsed_ms: 200.0,
         looping: false,
         crit: false,
+        socket_world_transform: None,
+        dir: 0,
+        render_below_entity: false,
     });
     let inputs_t200 = WorldRenderInputs {
         render_frame: Some(&frame_t200),
@@ -772,6 +778,9 @@ fn headless_multi_emitter_3e_renders_layers_and_animates_spr_and_tracks() {
         elapsed_ms: 200.0,
         looping: true,
         crit: false,
+        socket_world_transform: None,
+        dir: 0,
+        render_below_entity: false,
     });
     let inputs_loop = WorldRenderInputs {
         render_frame: Some(&frame_loop),
@@ -870,6 +879,9 @@ fn headless_track4_step_visibility_hides_before_keyframe_and_track1_rotation_doe
         elapsed_ms: 250.0,
         looping: false,
         crit: false,
+        socket_world_transform: None,
+        dir: 0,
+        render_below_entity: false,
     });
     let inputs_250 = WorldRenderInputs {
         map_generation: 1,
@@ -897,6 +909,9 @@ fn headless_track4_step_visibility_hides_before_keyframe_and_track1_rotation_doe
         elapsed_ms: 500.0,
         looping: false,
         crit: false,
+        socket_world_transform: None,
+        dir: 0,
+        render_below_entity: false,
     });
     let inputs_500 = WorldRenderInputs {
         render_frame: Some(&frame_500),
@@ -1142,6 +1157,9 @@ fn headless_empty_fly_sfx_emits_no_quad_and_expired_one_shot_stops_rendering() {
             elapsed_ms: 500.0,
             looping: false,
             crit: false,
+            socket_world_transform: None,
+            dir: 0,
+            render_below_entity: false,
         });
     let inputs_active = WorldRenderInputs {
         render_frame: Some(&active_frame),
@@ -1168,6 +1186,9 @@ fn headless_empty_fly_sfx_emits_no_quad_and_expired_one_shot_stops_rendering() {
             elapsed_ms: 1050.0,
             looping: false,
             crit: false,
+            socket_world_transform: None,
+            dir: 0,
+            render_below_entity: false,
         });
     let inputs_expired = WorldRenderInputs {
         render_frame: Some(&expired_frame),

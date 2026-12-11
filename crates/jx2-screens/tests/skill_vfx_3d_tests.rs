@@ -200,6 +200,9 @@ fn render_single_sfx(
         elapsed_ms,
         looping: false,
         crit: false,
+        socket_world_transform: None,
+        dir: 0,
+        render_below_entity: false,
     });
     let inputs = WorldRenderInputs {
         map_generation: 1,
@@ -635,6 +638,9 @@ fn headless_blend_mode_depth_disable_and_tex_fps_loop_timing() {
             elapsed_ms,
             looping: false,
             crit: false,
+            socket_world_transform: None,
+            dir: 0,
+            render_below_entity: false,
         });
         frame
     };
