@@ -315,6 +315,10 @@ pub struct EntityRenderPipeline {
     pub skinned_alpha_test: wgpu::RenderPipeline,
     pub skinned_alpha_blend: wgpu::RenderPipeline,
     pub skinned_additive: wgpu::RenderPipeline,
+
+    /// Depth-disabled (`Always`, `depth_write = false`) 2D Sprite and 3D Skinned Mesh pipelines.
+    sprite_no_depth: [wgpu::RenderPipeline; 4],
+    skinned_no_depth: [wgpu::RenderPipeline; 4],
 }
 
 impl EntityRenderPipeline {
@@ -458,7 +462,8 @@ impl EntityRenderPipeline {
         let build_sprite_pipeline = |label: &'static str,
                                      entry_point: &'static str,
                                      blend: Option<wgpu::BlendState>,
-                                     depth_write: bool|
+                                     depth_write: bool,
+                                     depth_compare: wgpu::CompareFunction|
          -> wgpu::RenderPipeline {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -491,7 +496,7 @@ impl EntityRenderPipeline {
                 depth_stencil: depth_format.map(|fmt| wgpu::DepthStencilState {
                     format: fmt,
                     depth_write_enabled: Some(depth_write),
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    depth_compare: Some(depth_compare),
                     stencil: wgpu::StencilState::default(),
                     bias: wgpu::DepthBiasState::default(),
                 }),
@@ -505,7 +510,8 @@ impl EntityRenderPipeline {
         let build_skinned_pipeline = |label: &'static str,
                                       entry_point: &'static str,
                                       blend: Option<wgpu::BlendState>,
-                                      depth_write: bool|
+                                      depth_write: bool,
+                                      depth_compare: wgpu::CompareFunction|
          -> wgpu::RenderPipeline {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -538,7 +544,7 @@ impl EntityRenderPipeline {
                 depth_stencil: depth_format.map(|fmt| wgpu::DepthStencilState {
                     format: fmt,
                     depth_write_enabled: Some(depth_write),
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    depth_compare: Some(depth_compare),
                     stencil: wgpu::StencilState::default(),
                     bias: wgpu::DepthBiasState::default(),
                 }),
@@ -557,37 +563,101 @@ impl EntityRenderPipeline {
             alpha: wgpu::BlendComponent::OVER,
         };
 
-        let sprite_opaque = build_sprite_pipeline("jx2_sprite_opaque", "fs_main", None, true);
+        let le = wgpu::CompareFunction::LessEqual;
+        let always = wgpu::CompareFunction::Always;
+
+        let sprite_opaque = build_sprite_pipeline("jx2_sprite_opaque", "fs_main", None, true, le);
         let sprite_alpha_test =
-            build_sprite_pipeline("jx2_sprite_alpha_test", "fs_alpha_test", None, true);
+            build_sprite_pipeline("jx2_sprite_alpha_test", "fs_alpha_test", None, true, le);
         let sprite_alpha_blend = build_sprite_pipeline(
             "jx2_sprite_alpha_blend",
             "fs_main",
             Some(wgpu::BlendState::ALPHA_BLENDING),
             false,
+            le,
         );
         let sprite_additive = build_sprite_pipeline(
             "jx2_sprite_additive",
             "fs_main",
             Some(additive_blend),
             false,
+            le,
         );
 
-        let skinned_opaque = build_skinned_pipeline("jx2_skinned_opaque", "fs_main", None, true);
+        let sprite_no_depth = [
+            build_sprite_pipeline("jx2_sprite_no_depth_opaque", "fs_main", None, false, always),
+            build_sprite_pipeline(
+                "jx2_sprite_no_depth_alpha_test",
+                "fs_alpha_test",
+                None,
+                false,
+                always,
+            ),
+            build_sprite_pipeline(
+                "jx2_sprite_no_depth_alpha_blend",
+                "fs_main",
+                Some(wgpu::BlendState::ALPHA_BLENDING),
+                false,
+                always,
+            ),
+            build_sprite_pipeline(
+                "jx2_sprite_no_depth_additive",
+                "fs_main",
+                Some(additive_blend),
+                false,
+                always,
+            ),
+        ];
+
+        let skinned_opaque =
+            build_skinned_pipeline("jx2_skinned_opaque", "fs_main", None, true, le);
         let skinned_alpha_test =
-            build_skinned_pipeline("jx2_skinned_alpha_test", "fs_alpha_test", None, true);
+            build_skinned_pipeline("jx2_skinned_alpha_test", "fs_alpha_test", None, true, le);
         let skinned_alpha_blend = build_skinned_pipeline(
             "jx2_skinned_alpha_blend",
             "fs_main",
             Some(wgpu::BlendState::ALPHA_BLENDING),
             false,
+            le,
         );
         let skinned_additive = build_skinned_pipeline(
             "jx2_skinned_additive",
             "fs_main",
             Some(additive_blend),
             false,
+            le,
         );
+
+        let skinned_no_depth = [
+            build_skinned_pipeline(
+                "jx2_skinned_no_depth_opaque",
+                "fs_main",
+                None,
+                false,
+                always,
+            ),
+            build_skinned_pipeline(
+                "jx2_skinned_no_depth_alpha_test",
+                "fs_alpha_test",
+                None,
+                false,
+                always,
+            ),
+            build_skinned_pipeline(
+                "jx2_skinned_no_depth_alpha_blend",
+                "fs_main",
+                Some(wgpu::BlendState::ALPHA_BLENDING),
+                false,
+                always,
+            ),
+            build_skinned_pipeline(
+                "jx2_skinned_no_depth_additive",
+                "fs_main",
+                Some(additive_blend),
+                false,
+                always,
+            ),
+        ];
 
         Self {
             sprite_bind_group_layout,
@@ -601,12 +671,27 @@ impl EntityRenderPipeline {
             skinned_alpha_test,
             skinned_alpha_blend,
             skinned_additive,
+            sprite_no_depth,
+            skinned_no_depth,
         }
     }
 
     /// Returns the appropriate sprite pipeline for the given blend mode.
     #[inline]
     pub fn get_sprite_pipeline(&self, mode: BlendMode) -> &wgpu::RenderPipeline {
+        self.get_sprite_pipeline_with_depth(mode, true)
+    }
+
+    /// Returns the sprite pipeline for the given blend mode and `depth_test` toggle.
+    #[inline]
+    pub fn get_sprite_pipeline_with_depth(
+        &self,
+        mode: BlendMode,
+        depth_test: bool,
+    ) -> &wgpu::RenderPipeline {
+        if !depth_test {
+            return &self.sprite_no_depth[mode as usize];
+        }
         match mode {
             BlendMode::Opaque => &self.sprite_opaque,
             BlendMode::AlphaTest => &self.sprite_alpha_test,
@@ -618,6 +703,19 @@ impl EntityRenderPipeline {
     /// Returns the appropriate skinned mesh pipeline for the given blend mode.
     #[inline]
     pub fn get_skinned_pipeline(&self, mode: BlendMode) -> &wgpu::RenderPipeline {
+        self.get_skinned_pipeline_with_depth(mode, true)
+    }
+
+    /// Returns the skinned mesh pipeline for the given blend mode and `depth_test` toggle.
+    #[inline]
+    pub fn get_skinned_pipeline_with_depth(
+        &self,
+        mode: BlendMode,
+        depth_test: bool,
+    ) -> &wgpu::RenderPipeline {
+        if !depth_test {
+            return &self.skinned_no_depth[mode as usize];
+        }
         match mode {
             BlendMode::Opaque => &self.skinned_opaque,
             BlendMode::AlphaTest => &self.skinned_alpha_test,
@@ -937,6 +1035,26 @@ impl EntityRenderPipeline {
             }],
         });
 
+        let unlit_scene_uniforms = SkinnedSceneUniforms {
+            view_proj: scene_uniforms.view_proj,
+            light_dir: [0.0; 4],
+            ambient_color: [1.0, 1.0, 1.0, 1.0],
+            diffuse_color: [0.0, 0.0, 0.0, 1.0],
+        };
+        let unlit_scene_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("jx2_scene_queue_unlit_uniform_buf"),
+            contents: bytemuck::bytes_of(&unlit_scene_uniforms),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let unlit_scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("jx2_scene_queue_unlit_bg"),
+            layout: &self.scene_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: unlit_scene_buffer.as_entire_binding(),
+            }],
+        });
+
         let sprite_camera = crate::terrain::CameraUniform {
             viewport_size: [viewport_size.0.max(1) as f32, viewport_size.1.max(1) as f32],
             _padding: [0.0, 0.0],
@@ -960,12 +1078,25 @@ impl EntityRenderPipeline {
                 vertex_buffer: wgpu::Buffer,
                 index_buffer: wgpu::Buffer,
                 subsets: Vec<SubsetDraw>,
+                depth_test: bool,
+                unlit: bool,
             },
             Sprite {
                 vertex_buffer: wgpu::Buffer,
                 bind_group: wgpu::BindGroup,
                 blend_mode: BlendMode,
+                depth_test: bool,
             },
+        }
+        impl PreparedSceneDraw {
+            #[inline]
+            fn depth_test(&self) -> bool {
+                match self {
+                    Self::Skinned { depth_test, .. } | Self::Sprite { depth_test, .. } => {
+                        *depth_test
+                    }
+                }
+            }
         }
 
         let mut prepared = Vec::with_capacity(items.len() + 1);
@@ -1039,6 +1170,8 @@ impl EntityRenderPipeline {
                         vertex_buffer,
                         index_buffer,
                         subsets,
+                        depth_test: m.depth_test,
+                        unlit: m.unlit,
                     });
                 }
                 SceneItem::Sprite(s) => {
@@ -1089,6 +1222,7 @@ impl EntityRenderPipeline {
                         vertex_buffer,
                         bind_group,
                         blend_mode,
+                        depth_test: s.depth_test,
                     });
                 }
             }
@@ -1106,6 +1240,8 @@ impl EntityRenderPipeline {
                     bind_group,
                     blend_mode: BlendMode::Additive,
                 }],
+                depth_test: true,
+                unlit: false,
             });
         }
 
@@ -1145,39 +1281,61 @@ impl EntityRenderPipeline {
                 multiview_mask: None,
             });
 
-            for draw in &prepared {
-                match draw {
-                    PreparedSceneDraw::Skinned {
-                        vertex_buffer,
-                        index_buffer,
-                        subsets,
-                    } => {
-                        rpass.set_vertex_buffer(0, vertex_buffer.slice(..));
-                        rpass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                        for subset in subsets {
-                            rpass.set_pipeline(self.get_skinned_pipeline(subset.blend_mode));
-                            rpass.set_bind_group(0, &scene_bind_group, &[]);
-                            rpass.set_bind_group(1, &subset.bind_group, &[]);
-                            rpass.draw_indexed(
-                                subset.index_start..subset.index_start + subset.index_count,
-                                0,
-                                0..1,
+            // Draw depth-tested items first, then depth-disabled overlay items (`flags = 0x10101`).
+            for pass_depth_test in [true, false] {
+                for draw in prepared
+                    .iter()
+                    .filter(|d| d.depth_test() == pass_depth_test)
+                {
+                    match draw {
+                        PreparedSceneDraw::Skinned {
+                            vertex_buffer,
+                            index_buffer,
+                            subsets,
+                            depth_test,
+                            unlit,
+                        } => {
+                            rpass.set_vertex_buffer(0, vertex_buffer.slice(..));
+                            rpass.set_index_buffer(
+                                index_buffer.slice(..),
+                                wgpu::IndexFormat::Uint32,
                             );
+                            let bg = if *unlit {
+                                &unlit_scene_bind_group
+                            } else {
+                                &scene_bind_group
+                            };
+                            for subset in subsets {
+                                rpass.set_pipeline(self.get_skinned_pipeline_with_depth(
+                                    subset.blend_mode,
+                                    *depth_test,
+                                ));
+                                rpass.set_bind_group(0, bg, &[]);
+                                rpass.set_bind_group(1, &subset.bind_group, &[]);
+                                rpass.draw_indexed(
+                                    subset.index_start..subset.index_start + subset.index_count,
+                                    0,
+                                    0..1,
+                                );
+                            }
                         }
-                    }
-                    PreparedSceneDraw::Sprite {
-                        vertex_buffer,
-                        bind_group,
-                        blend_mode,
-                    } => {
-                        rpass.set_pipeline(self.get_sprite_pipeline(*blend_mode));
-                        rpass.set_bind_group(0, bind_group, &[]);
-                        rpass.set_vertex_buffer(0, vertex_buffer.slice(..));
-                        rpass.set_index_buffer(
-                            sprite_index_buffer.slice(..),
-                            wgpu::IndexFormat::Uint32,
-                        );
-                        rpass.draw_indexed(0..6, 0, 0..1);
+                        PreparedSceneDraw::Sprite {
+                            vertex_buffer,
+                            bind_group,
+                            blend_mode,
+                            depth_test,
+                        } => {
+                            rpass.set_pipeline(
+                                self.get_sprite_pipeline_with_depth(*blend_mode, *depth_test),
+                            );
+                            rpass.set_bind_group(0, bind_group, &[]);
+                            rpass.set_vertex_buffer(0, vertex_buffer.slice(..));
+                            rpass.set_index_buffer(
+                                sprite_index_buffer.slice(..),
+                                wgpu::IndexFormat::Uint32,
+                            );
+                            rpass.draw_indexed(0..6, 0, 0..1);
+                        }
                     }
                 }
             }

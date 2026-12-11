@@ -5,14 +5,16 @@
 //! `IsometricCamera` (see `docs/evidence/live-world-render-and-tick-seam.md`).
 
 use std::collections::{HashMap, HashSet};
+use std::f32::consts::{FRAC_PI_2, TAU};
 use std::sync::Arc;
 
 use jx2_combat::MissilePhase;
 use jx2_render::{
     apply_opacity_mask_if_opaque, calculate_isometric_sort_key, clear_color_target,
-    decode_gbk_text, decode_tga, hash_gbk_path, read_vfs_gbk, sync_region_textures_to_atlas,
-    BlendMode, CameraUniform, Effect3eFile, EffectKeyTracks, EntityRenderPipeline,
-    EntityTextureCache, GraphicsContext, IsometricCamera, SceneItem, SceneLayer, SceneQueue,
+    decode_gbk_text, decode_tga, hash_gbk_path, mat4_mul, read_vfs_gbk,
+    sync_region_textures_to_atlas, AnimationSetFile, BlendMode, CameraUniform, Effect3eFile,
+    EffectKeyTracks, EntityRenderPipeline, EntityTextureCache, GraphicsContext, IsometricCamera,
+    MeshFile, MeshSubset, MeshVertex, Model3D, SceneItem, SceneLayer, SceneQueue, SkeletalPose,
     SkinnedSceneUniforms, SprFile, SpriteQuad, TerrainBatchBuilder, TerrainRenderer,
     TerrainTextureAtlas, TimeAmbientTable, WorldMpsCoord, DEFAULT_TICK_MS, Z_ELEVATION_FACTOR,
     Z_ELEVATION_SHIFT,
@@ -76,6 +78,9 @@ pub struct WorldGpuRenderer {
     effect_3e_cache: HashMap<u32, Arc<Effect3eFile>>,
     spr_cache: HashMap<u32, SprFile>,
     spr_frame_cache: HashMap<(u32, usize), CachedSprFrame>,
+    mesh_cache: HashMap<u32, Option<Arc<MeshFile>>>,
+    ani_cache: HashMap<u32, Option<Arc<AnimationSetFile>>>,
+    unit_quad_mesh: Arc<MeshFile>,
 }
 
 impl WorldGpuRenderer {
@@ -121,6 +126,9 @@ impl WorldGpuRenderer {
             effect_3e_cache: HashMap::new(),
             spr_cache: HashMap::new(),
             spr_frame_cache: HashMap::new(),
+            mesh_cache: HashMap::new(),
+            ani_cache: HashMap::new(),
+            unit_quad_mesh: Arc::new(build_unit_quad_mesh()),
         }
     }
 
@@ -378,6 +386,8 @@ impl WorldGpuRenderer {
                 h,
                 fallback_color,
                 0,
+                BlendMode::Additive,
+                true,
             );
         }
     }
@@ -450,6 +460,8 @@ impl WorldGpuRenderer {
                 h,
                 [1.0, 1.0, 1.0, 1.0],
                 frame.tex_key,
+                BlendMode::Additive,
+                true,
             );
             return Some(1);
         }
@@ -479,27 +491,34 @@ impl WorldGpuRenderer {
             let track_time_ms = evaluate_track_time_ms(elapsed_ms, effect.duration_ms, looping);
             let elevation_factor = Z_ELEVATION_FACTOR as f32 / (1 << Z_ELEVATION_SHIFT) as f32;
             let mut emitted = 0usize;
-            let mut resolved_any_spr = false;
+            let mut resolved_any_asset = false;
 
             for emitter in &effect.emitters {
-                let Some(spr_path) = emitter
+                let spr_frame = emitter
                     .spr_path
                     .as_deref()
                     .map(str::trim)
                     .filter(|p| !p.is_empty())
-                else {
-                    continue;
-                };
-                let spr_hash = hash_gbk_path(spr_path);
-                if spr_hash == 0 {
+                    .and_then(|spr_path| {
+                        let spr_hash = hash_gbk_path(spr_path);
+                        (spr_hash != 0).then(|| {
+                            self.resolve_spr_frame_gbk(
+                                ctx,
+                                vfs,
+                                spr_hash,
+                                spr_path,
+                                elapsed_ms,
+                                emitter.tex_fps,
+                                emitter.tex_loop,
+                            )
+                        })?
+                    });
+
+                if spr_frame.is_some() {
+                    resolved_any_asset = true;
+                } else if emitter.emitter_type != 6 {
                     continue;
                 }
-                let Some(frame) =
-                    self.resolve_spr_frame_gbk(ctx, vfs, spr_hash, spr_path, elapsed_ms)
-                else {
-                    continue;
-                };
-                resolved_any_spr = true;
 
                 let pos_delta = sample_vec3_track(
                     &emitter.tracks.pos_times,
@@ -512,9 +531,12 @@ impl WorldGpuRenderer {
                     emitter.base_offset[1] + pos_delta[1],
                     emitter.base_offset[2] + pos_delta[2],
                 ];
-                // Track 3 (`velocity_values` in `EffectKeyTracks`) is 3D scale `[sx, sy, sz]` (default `[1.0, 1.0, 1.0]`);
-                // Track 1 (`scale_values`, default `0.0`) is Y-axis rotation and must not scale or cull quads.
-                // See `docs/evidence/skill-animation-and-3e-sfx-rendering.md` Addendum (2026-12-10).
+                let rot_y = sample_scalar_track(
+                    &emitter.tracks.scale_times,
+                    &emitter.tracks.scale_values,
+                    track_time_ms,
+                    0.0,
+                );
                 let scale_xyz = sample_vec3_track(
                     &emitter.tracks.velocity_times,
                     &emitter.tracks.velocity_values,
@@ -523,8 +545,8 @@ impl WorldGpuRenderer {
                 );
                 if !scale_xyz[0].is_finite()
                     || !scale_xyz[1].is_finite()
-                    || scale_xyz[0] <= 0.0
-                    || scale_xyz[1] <= 0.0
+                    || !scale_xyz[2].is_finite()
+                    || (scale_xyz[0] <= 0.0 && scale_xyz[1] <= 0.0 && scale_xyz[2] <= 0.0)
                 {
                     continue;
                 }
@@ -534,43 +556,217 @@ impl WorldGpuRenderer {
                     continue;
                 }
 
+                let blend_mode = emitter.blend_mode();
+                let depth_test = emitter.depth_test_enabled();
+                let tex_key = spr_frame.map(|f| f.tex_key);
+                let sort_key = calculate_isometric_sort_key(
+                    f64::from(world_mps.1) - f64::from(pos[2]),
+                    f64::from(height) + f64::from(pos[1]),
+                );
+
                 let raw_w = if emitter.base_size[0].is_finite() && emitter.base_size[0] > 0.0 {
                     emitter.base_size[0]
                 } else {
-                    frame.width.max(MIN_MISSILE_SPRITE_DIM_PX)
+                    spr_frame
+                        .map_or(MIN_MISSILE_SPRITE_DIM_PX, |f| f.width)
+                        .max(MIN_MISSILE_SPRITE_DIM_PX)
                 };
                 let raw_h = if emitter.base_size[1].is_finite() && emitter.base_size[1] > 0.0 {
                     emitter.base_size[1]
                 } else {
-                    frame.height.max(MIN_MISSILE_SPRITE_DIM_PX)
+                    spr_frame
+                        .map_or(MIN_MISSILE_SPRITE_DIM_PX, |f| f.height)
+                        .max(MIN_MISSILE_SPRITE_DIM_PX)
                 };
-                let w = raw_w * scale_xyz[0] * zoom_scale;
-                let h = raw_h * scale_xyz[1] * zoom_scale;
-                if w <= 0.0 || h <= 0.0 {
-                    continue;
-                }
 
-                let cx = base_screen.x + pos[0] * zoom_scale;
-                let cy = base_screen.y + (pos[2] * 0.5 - pos[1] * elevation_factor) * zoom_scale;
-                let sort_key = calculate_isometric_sort_key(
-                    f64::from(world_mps.1) + f64::from(pos[2]),
-                    f64::from(height) + f64::from(pos[1]),
-                );
-                push_centered_sprite_quad(
-                    scene,
-                    sort_key,
-                    entity_id,
-                    cx,
-                    cy,
-                    w,
-                    h,
-                    color,
-                    frame.tex_key,
-                );
-                emitted += 1;
+                match emitter.emitter_type {
+                    1 | 2 => {
+                        let hw = raw_w * 0.5 * scale_xyz[0].max(0.0);
+                        let hh = raw_h * 0.5 * scale_xyz[1].max(0.0);
+                        if hw <= 0.0 || hh <= 0.0 {
+                            continue;
+                        }
+                        let x_pitch = if emitter.emitter_type == 1 {
+                            FRAC_PI_2
+                        } else {
+                            0.0
+                        };
+                        let world_transform = build_3e_world_transform(
+                            world_mps,
+                            height,
+                            elevation_factor,
+                            pos,
+                            rot_y,
+                            x_pitch,
+                            [hw, hh, 1.0],
+                        );
+                        scene.push_vfx_mesh(
+                            SceneLayer::WorldEntity,
+                            sort_key,
+                            entity_id,
+                            Arc::clone(&self.unit_quad_mesh),
+                            empty_pose(),
+                            tex_key,
+                            world_transform,
+                            blend_mode,
+                            color,
+                            depth_test,
+                        );
+                        emitted += 1;
+                    }
+                    3 => {
+                        let radius = emitter.base_size[0];
+                        if !radius.is_finite() || radius <= 0.0 {
+                            continue;
+                        }
+                        let sx = scale_xyz[0].max(0.0);
+                        let sy = scale_xyz[1].max(0.0);
+                        if sx <= 0.0 || sy <= 0.0 {
+                            continue;
+                        }
+                        let mesh =
+                            Arc::new(build_sphere_mesh(radius, emitter.seg_u, emitter.seg_v));
+                        let world_transform = build_3e_world_transform(
+                            world_mps,
+                            height,
+                            elevation_factor,
+                            pos,
+                            rot_y,
+                            0.0,
+                            [sx, sy, sx],
+                        );
+                        scene.push_vfx_mesh(
+                            SceneLayer::WorldEntity,
+                            sort_key,
+                            entity_id,
+                            mesh,
+                            empty_pose(),
+                            tex_key,
+                            world_transform,
+                            blend_mode,
+                            color,
+                            depth_test,
+                        );
+                        emitted += 1;
+                    }
+                    4 => {
+                        let top_r = emitter.base_size[0].max(0.0) * scale_xyz[0].max(0.0);
+                        let bottom_r = emitter.base_size[1].max(0.0) * scale_xyz[1].max(0.0);
+                        let half_h = emitter.base_height.max(0.0) * 0.5 * scale_xyz[2].max(0.0);
+                        if (top_r <= 0.0 && bottom_r <= 0.0)
+                            || (half_h <= 0.0 && (top_r - bottom_r).abs() <= f32::EPSILON)
+                        {
+                            continue;
+                        }
+                        let mesh =
+                            Arc::new(build_cylinder_mesh(top_r, bottom_r, half_h, emitter.seg_u));
+                        let world_transform = build_3e_world_transform(
+                            world_mps,
+                            height,
+                            elevation_factor,
+                            pos,
+                            rot_y,
+                            0.0,
+                            [1.0, 1.0, 1.0],
+                        );
+                        scene.push_vfx_mesh(
+                            SceneLayer::WorldEntity,
+                            sort_key,
+                            entity_id,
+                            mesh,
+                            empty_pose(),
+                            tex_key,
+                            world_transform,
+                            blend_mode,
+                            color,
+                            depth_test,
+                        );
+                        emitted += 1;
+                    }
+                    5 => {
+                        let Some(frame) = spr_frame else {
+                            continue;
+                        };
+                        let w = raw_w * scale_xyz[0].max(0.0) * zoom_scale;
+                        let h = raw_h * scale_xyz[1].max(0.0) * zoom_scale;
+                        if w <= 0.0 || h <= 0.0 {
+                            continue;
+                        }
+                        let cx = base_screen.x + pos[0] * zoom_scale;
+                        let cy = base_screen.y + (-pos[2] * 0.5 - pos[1]) * zoom_scale;
+                        push_centered_sprite_quad(
+                            scene,
+                            sort_key,
+                            entity_id,
+                            cx,
+                            cy,
+                            w,
+                            h,
+                            color,
+                            frame.tex_key,
+                            blend_mode,
+                            depth_test,
+                        );
+                        emitted += 1;
+                    }
+                    6 => {
+                        let Some(mesh_path) = emitter
+                            .mesh_path
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|p| !p.is_empty())
+                        else {
+                            continue;
+                        };
+                        let sx = scale_xyz[0].max(0.0);
+                        let sy = scale_xyz[1].max(0.0);
+                        if sx <= 0.0 || sy <= 0.0 {
+                            continue;
+                        }
+                        let ani_path = emitter
+                            .ani_path
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|p| !p.is_empty());
+                        let Some((mesh, pose)) = self.evaluate_type6_mesh(
+                            vfs,
+                            mesh_path,
+                            ani_path,
+                            track_time_ms,
+                            effect.duration_ms,
+                            looping,
+                        ) else {
+                            continue;
+                        };
+                        resolved_any_asset = true;
+                        let world_transform = build_3e_world_transform(
+                            world_mps,
+                            height,
+                            elevation_factor,
+                            pos,
+                            rot_y,
+                            0.0,
+                            [sx, sy, sx],
+                        );
+                        scene.push_vfx_mesh(
+                            SceneLayer::WorldEntity,
+                            sort_key,
+                            entity_id,
+                            mesh,
+                            pose,
+                            tex_key,
+                            world_transform,
+                            blend_mode,
+                            color,
+                            depth_test,
+                        );
+                        emitted += 1;
+                    }
+                    _ => {}
+                }
             }
 
-            return resolved_any_spr.then_some(emitted);
+            return resolved_any_asset.then_some(emitted);
         }
 
         self.note_missing_texture(
@@ -601,9 +797,10 @@ impl WorldGpuRenderer {
             };
             self.spr_cache.insert(spr_hash, spr);
         }
-        self.decode_cached_spr_frame(ctx, spr_hash, elapsed_ms)
+        self.decode_cached_spr_frame(ctx, spr_hash, elapsed_ms, None, 0)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn resolve_spr_frame_gbk(
         &mut self,
         ctx: &GraphicsContext,
@@ -611,6 +808,8 @@ impl WorldGpuRenderer {
         spr_hash: u32,
         spr_path: &str,
         elapsed_ms: f32,
+        tex_fps: f32,
+        tex_loop: u32,
     ) -> Option<CachedSprFrame> {
         if !self.spr_cache.contains_key(&spr_hash) {
             if self.missing_textures.contains(&spr_hash) {
@@ -626,7 +825,7 @@ impl WorldGpuRenderer {
             };
             self.spr_cache.insert(spr_hash, spr);
         }
-        self.decode_cached_spr_frame(ctx, spr_hash, elapsed_ms)
+        self.decode_cached_spr_frame(ctx, spr_hash, elapsed_ms, Some(tex_fps), tex_loop)
     }
 
     fn decode_cached_spr_frame(
@@ -634,20 +833,38 @@ impl WorldGpuRenderer {
         ctx: &GraphicsContext,
         spr_hash: u32,
         elapsed_ms: f32,
+        tex_fps: Option<f32>,
+        tex_loop: u32,
     ) -> Option<CachedSprFrame> {
         let spr = self.spr_cache.get(&spr_hash)?;
         let frame_count = spr.frame_count().max(1);
-        let interval = spr.interval();
-        let frame_interval_ms = if interval == 0 {
-            DEFAULT_TICK_MS
-        } else {
-            f32::from(interval) * DEFAULT_TICK_MS
+        // `represent3.dll 0x1001e9ca`: when `tex_fps > 0`, frame step is `spr.interval * tex_fps` ms
+        // (when `tex_fps <= 0`, `0x1001e9a8` uses `duration_ms / frame_count`; here we use the task-spec 18 FPS fallback),
+        // adding `tex_loop` as the starting frame offset.
+        let frame_interval_ms = match tex_fps {
+            Some(fps) if fps > 0.0 && fps.is_finite() => f32::from(spr.interval().max(1)) * fps,
+            Some(_) => 1000.0 / 18.0,
+            None => {
+                let interval = spr.interval();
+                if interval == 0 {
+                    DEFAULT_TICK_MS
+                } else {
+                    f32::from(interval) * DEFAULT_TICK_MS
+                }
+            }
         };
-        let frame_idx = if frame_count <= 1 {
+        let step = if frame_count <= 1 || !frame_interval_ms.is_finite() || frame_interval_ms <= 0.0
+        {
             0
         } else {
-            ((elapsed_ms.max(0.0) / frame_interval_ms.max(1.0)) as usize) % frame_count
+            let ratio = elapsed_ms.max(0.0) / frame_interval_ms.max(1e-3);
+            if ratio >= usize::MAX as f32 {
+                0
+            } else {
+                ratio as usize
+            }
         };
+        let frame_idx = (step.wrapping_add(tex_loop as usize)) % frame_count;
 
         if let Some(&cached) = self.spr_frame_cache.get(&(spr_hash, frame_idx)) {
             return Some(cached);
@@ -677,6 +894,270 @@ impl WorldGpuRenderer {
         self.spr_frame_cache.insert((spr_hash, frame_idx), cached);
         Some(cached)
     }
+
+    fn resolve_mesh_gbk(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        mesh_path: &str,
+    ) -> Option<Arc<MeshFile>> {
+        let hash = hash_gbk_path(mesh_path);
+        if hash == 0 {
+            return None;
+        }
+        if let Some(cached) = self.mesh_cache.get(&hash) {
+            return cached.as_ref().map(Arc::clone);
+        }
+        let parsed = read_vfs_gbk(vfs, mesh_path)
+            .ok()
+            .and_then(|bytes| MeshFile::parse(&bytes).ok())
+            .map(Arc::new);
+        if parsed.is_none() {
+            self.note_missing_texture(hash, ".3e mesh missing or parse failed");
+        }
+        self.mesh_cache
+            .insert(hash, parsed.as_ref().map(Arc::clone));
+        parsed
+    }
+
+    fn resolve_ani_gbk(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        ani_path: &str,
+    ) -> Option<Arc<AnimationSetFile>> {
+        let hash = hash_gbk_path(ani_path);
+        if hash == 0 {
+            return None;
+        }
+        if let Some(cached) = self.ani_cache.get(&hash) {
+            return cached.as_ref().map(Arc::clone);
+        }
+        let parsed = read_vfs_gbk(vfs, ani_path)
+            .ok()
+            .and_then(|bytes| AnimationSetFile::parse(&bytes).ok())
+            .map(Arc::new);
+        if parsed.is_none() {
+            self.note_missing_texture(hash, ".3e ani missing or parse failed");
+        }
+        self.ani_cache.insert(hash, parsed.as_ref().map(Arc::clone));
+        parsed
+    }
+
+    fn evaluate_type6_mesh(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        mesh_path: &str,
+        ani_path: Option<&str>,
+        track_time_ms: f32,
+        effect_duration_ms: u32,
+        looping: bool,
+    ) -> Option<(Arc<MeshFile>, SkeletalPose)> {
+        let mesh = self.resolve_mesh_gbk(vfs, mesh_path)?;
+        let ani = ani_path.and_then(|p| self.resolve_ani_gbk(vfs, p));
+        let mut model = Model3D::new(Arc::clone(&mesh), None, ani.clone());
+
+        if let Some(ani_set) = ani {
+            if let Some(first_clip) = ani_set.clips.first() {
+                let clip_name = first_clip.name.clone();
+                let clip_dur = first_clip.total_duration_ms();
+                model.set_clip(&clip_name);
+                model.set_looping(looping);
+                model.elapsed_ms = if effect_duration_ms > 0 && clip_dur > 0.0 {
+                    (track_time_ms / (effect_duration_ms as f32)) * clip_dur
+                } else {
+                    track_time_ms
+                };
+
+                if let Some(morph_positions) = model.evaluate_morph_positions() {
+                    if let Some(morph) = model.get_active_clip().and_then(|c| c.as_morph()) {
+                        let mut morphed_mesh = (*mesh).clone();
+                        for (&vert_idx, &new_pos) in
+                            morph.vertex_indices.iter().zip(morph_positions.iter())
+                        {
+                            if let Some(v) = morphed_mesh.vertices.get_mut(vert_idx as usize) {
+                                v.position = new_pos;
+                                v.bone_weights = [0.0; 4];
+                            }
+                        }
+                        return Some((Arc::new(morphed_mesh), empty_pose()));
+                    }
+                }
+            }
+        }
+
+        let pose = model.evaluate_pose();
+        Some((mesh, pose))
+    }
+}
+
+fn empty_pose() -> SkeletalPose {
+    SkeletalPose {
+        bone_palette: Vec::new(),
+        socket_matrices: Vec::new(),
+    }
+}
+
+fn make_static_mesh(vertices: Vec<MeshVertex>, indices: Vec<u32>) -> MeshFile {
+    let subset = MeshSubset {
+        material_id: 0,
+        index_start: 0,
+        index_count: indices.len() as u32,
+    };
+    MeshFile {
+        vertices,
+        indices,
+        subsets: vec![subset],
+        bones: Vec::new(),
+        sockets: Vec::new(),
+        max_blend_weights_per_vertex: 0,
+    }
+}
+
+fn static_vertex(position: [f32; 3], normal: [f32; 3], uv: [f32; 2]) -> MeshVertex {
+    MeshVertex {
+        position,
+        normal,
+        uv,
+        bone_indices: [0; 4],
+        bone_weights: [0.0; 4],
+    }
+}
+
+fn build_unit_quad_mesh() -> MeshFile {
+    let normal = [0.0, 0.0, -1.0];
+    let vertices = vec![
+        static_vertex([-1.0, 1.0, 0.0], normal, [0.0, 0.0]),
+        static_vertex([1.0, 1.0, 0.0], normal, [1.0, 0.0]),
+        static_vertex([1.0, -1.0, 0.0], normal, [1.0, 1.0]),
+        static_vertex([-1.0, -1.0, 0.0], normal, [0.0, 1.0]),
+    ];
+    make_static_mesh(vertices, vec![0, 1, 2, 0, 2, 3])
+}
+
+/// Upper hemisphere dome matching `represent3.dll 0x10010e00` (`phi in 0..=PI/2`, planar polar UVs).
+fn build_sphere_mesh(radius: f32, seg_u: u32, seg_v: u32) -> MeshFile {
+    let stacks = (if seg_u >= 3 { seg_u } else { 12 }).min(48);
+    let slices = (if seg_v >= 3 { seg_v } else { 16 }).min(48);
+    let mut vertices = Vec::with_capacity(((stacks + 1) * (slices + 1)) as usize);
+    let mut indices = Vec::with_capacity((stacks * slices * 6) as usize);
+
+    for i in 0..=stacks {
+        let v_frac = i as f32 / stacks as f32;
+        let phi = v_frac * FRAC_PI_2;
+        let (sin_p, cos_p) = phi.sin_cos();
+        for j in 0..=slices {
+            let u_frac = j as f32 / slices as f32;
+            let theta = u_frac * TAU;
+            let (sin_t, cos_t) = theta.sin_cos();
+            let normal = [cos_p * cos_t, sin_p, cos_p * sin_t];
+            let pos = [normal[0] * radius, normal[1] * radius, normal[2] * radius];
+            let uv = [0.5 + 0.5 * normal[0], 0.5 + 0.5 * normal[2]];
+            vertices.push(static_vertex(pos, normal, uv));
+        }
+    }
+
+    let stride = slices + 1;
+    for i in 0..stacks {
+        for j in 0..slices {
+            let a = i * stride + j;
+            let b = a + stride;
+            let c = a + 1;
+            let d = b + 1;
+            indices.extend_from_slice(&[a, b, c, b, d, c]);
+        }
+    }
+
+    make_static_mesh(vertices, indices)
+}
+
+fn build_cylinder_mesh(top_r: f32, bottom_r: f32, half_h: f32, seg_u: u32) -> MeshFile {
+    let slices = (if seg_u >= 3 { seg_u } else { 16 }).min(48);
+    let mut vertices = Vec::with_capacity(((slices + 1) * 2) as usize);
+    let mut indices = Vec::with_capacity((slices * 6) as usize);
+
+    for ring in 0..=1u32 {
+        let (y, r, v) = if ring == 0 {
+            (half_h, top_r, 0.0)
+        } else {
+            (-half_h, bottom_r, 1.0)
+        };
+        for j in 0..=slices {
+            let u = j as f32 / slices as f32;
+            let (sin_t, cos_t) = (u * TAU).sin_cos();
+            let pos = [r * cos_t, y, r * sin_t];
+            let normal = [cos_t, 0.0, sin_t];
+            vertices.push(static_vertex(pos, normal, [u, v]));
+        }
+    }
+
+    let stride = slices + 1;
+    for j in 0..slices {
+        let a = j;
+        let b = j + stride;
+        let c = j + 1;
+        let d = b + 1;
+        indices.extend_from_slice(&[a, b, c, b, d, c]);
+    }
+
+    make_static_mesh(vertices, indices)
+}
+
+fn build_3e_world_transform(
+    world_mps: (i32, i32),
+    height: i32,
+    elevation_factor: f32,
+    pos: [f32; 3],
+    rot_y: f32,
+    x_pitch: f32,
+    scale: [f32; 3],
+) -> [[f32; 4]; 4] {
+    let scale_m = [
+        [scale[0], 0.0, 0.0, 0.0],
+        [0.0, scale[1], 0.0, 0.0],
+        [0.0, 0.0, scale[2], 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let (sin_x, cos_x) = x_pitch.sin_cos();
+    let rx_m = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, cos_x, sin_x, 0.0],
+        [0.0, -sin_x, cos_x, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let (sin_y, cos_y) = rot_y.sin_cos();
+    let ry_m = [
+        [cos_y, 0.0, sin_y, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [-sin_y, 0.0, cos_y, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let trans_m = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [pos[0], pos[1], pos[2], 1.0],
+    ];
+    let inv_elev = 1.0 / elevation_factor;
+    let basis_m = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, inv_elev, 0.0],
+        [0.0, -1.0, 0.0, 0.0],
+        [world_mps.0 as f32, world_mps.1 as f32, height as f32, 1.0],
+    ];
+    let local_sr = mat4_mul(&scale_m, &rx_m);
+    let local_sry = mat4_mul(&local_sr, &ry_m);
+    let d3d_world = mat4_mul(&local_sry, &trans_m);
+    mat4_mul(&d3d_world, &basis_m)
+}
+
+fn sample_scalar_track(times: &[u32], values: &[f32], t_ms: f32, default: f32) -> f32 {
+    let len = times.len().min(values.len());
+    if len == 0 {
+        return default;
+    }
+    let (i0, i1, frac) = find_keyframe_segment(times, len, t_ms);
+    let a = values[i0];
+    let b = values[i1];
+    a + (b - a) * frac
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -691,6 +1172,8 @@ fn push_centered_sprite_quad(
     h: f32,
     color: [f32; 4],
     tex_key: u32,
+    blend_mode: BlendMode,
+    depth_test: bool,
 ) {
     let half_w = w * 0.5;
     let half_h = h * 0.5;
@@ -705,13 +1188,14 @@ fn push_centered_sprite_quad(
         v1: 1.0,
         color,
     };
-    scene.push_sprite(
+    scene.push_sprite_with_depth(
         SceneLayer::WorldEntity,
         sort_key,
         entity_id,
         quad,
-        BlendMode::Additive,
+        blend_mode,
         u64::from(tex_key),
+        depth_test,
     );
 }
 

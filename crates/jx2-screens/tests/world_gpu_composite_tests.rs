@@ -548,8 +548,8 @@ fn build_single_billboard_3e(spr_path: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&18.0f32.to_le_bytes()); // frame_rate
     out.extend_from_slice(&[0u8; 12]); // header padding to 32 bytes
 
-    let mut emitter = vec![0u8; 440];
-    emitter[0] = 6; // billboard/sprite emitter
+    let mut emitter = vec![0u8; 144];
+    emitter[0] = 5; // billboard/sprite emitter
     emitter[4..9].copy_from_slice(b"flare");
     emitter[0x44..0x44 + spr_path.len()].copy_from_slice(spr_path);
     out.extend_from_slice(&emitter);

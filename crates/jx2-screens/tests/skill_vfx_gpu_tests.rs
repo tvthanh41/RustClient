@@ -722,8 +722,8 @@ fn headless_multi_emitter_3e_renders_layers_and_animates_spr_and_tracks() {
     // At elapsed_ms = 200ms (one-shot):
     // - Emitter 0 SPR wraps: floor(200 / 55.556) = 3, 3 % 2 = 1 -> frame 1 (blue).
     // - Emitter 1 pos track reaches [48, 0, 0] -> x = 112 (yellow from color track),
-    //   and Track 3 scale [1.5, 1.5, 1.5] expands quad from 12px to 18px (half-width 9px -> x=119 covered),
-    //   while Track 1 negative rotation (-1.5) does not cull the emitter.
+    //   Track 1 Y-rotation (-1.5 rad) turns the type-2 vertical quad nearly edge-on horizontally,
+    //   and Track 3 scale [1.5, 1.5, 1.5] expands vertical height from 12px to 18px (half-height 9px -> (112, 71) covered).
     let mut frame_t200 = RenderFrame::default();
     frame_t200.skill_effects.push(SkillEffectRenderDescriptor {
         raw_sfx_path: b"multi.3e".to_vec(),
@@ -742,7 +742,7 @@ fn headless_multi_emitter_3e_renders_layers_and_animates_spr_and_tracks() {
 
     let left_t200 = pixel_at(&px_t200, 128, 40, 64);
     let right_end_t200 = pixel_at(&px_t200, 128, 112, 64);
-    let right_scaled_edge_t200 = pixel_at(&px_t200, 128, 119, 64);
+    let right_scaled_edge_t200 = pixel_at(&px_t200, 128, 112, 71);
     let right_old_t200 = pixel_at(&px_t200, 128, 88, 64);
     assert!(
         left_t200[2] >= 180 && left_t200[0] <= 60,
@@ -756,7 +756,7 @@ fn headless_multi_emitter_3e_renders_layers_and_animates_spr_and_tracks() {
         right_scaled_edge_t200[0] >= 150
             && right_scaled_edge_t200[1] >= 180
             && right_scaled_edge_t200[2] <= 60,
-        "at t=200ms Track 3 scale 1.5 must expand emitter 1 to x=119, got {right_scaled_edge_t200:?}"
+        "at t=200ms Track 3 scale 1.5 must expand emitter 1 vertically to (112, 71), got {right_scaled_edge_t200:?}"
     );
     assert_ne!(
         right_old_t200, right_start_t0,

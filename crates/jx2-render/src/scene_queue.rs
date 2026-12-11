@@ -56,6 +56,8 @@ pub struct SceneSpriteItem {
     pub blend_mode: BlendMode,
     /// Unique texture or atlas key identifier.
     pub texture_id: u64,
+    /// Whether depth testing is enabled (default `true`).
+    pub depth_test: bool,
 }
 
 /// 3D Hardware-Skinned or Static Mesh renderable item in the scene queue.
@@ -77,6 +79,10 @@ pub struct SceneMeshItem {
     pub blend_mode: BlendMode,
     /// Vertex color tint multiplier `[R, G, B, A]`.
     pub tint: [f32; 4],
+    /// Whether depth testing is enabled (default `true`).
+    pub depth_test: bool,
+    /// Disables directional lighting (`D3DRS_LIGHTING = FALSE` for `.3e` VFX emitters).
+    pub unlit: bool,
 }
 
 /// Generic renderable scene item (either 2D sprite or 3D mesh).
@@ -233,6 +239,32 @@ impl SceneQueue {
                 quad,
                 blend_mode,
                 texture_id,
+                depth_test: true,
+            }),
+        );
+    }
+
+    /// Queues a 2D Sprite quad for rendering with explicit `depth_test`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_sprite_with_depth(
+        &mut self,
+        layer: SceneLayer,
+        sort_key: f64,
+        entity_id: u64,
+        quad: SpriteQuad,
+        blend_mode: BlendMode,
+        texture_id: u64,
+        depth_test: bool,
+    ) {
+        self.push(
+            layer,
+            sort_key,
+            entity_id,
+            SceneItem::Sprite(SceneSpriteItem {
+                quad,
+                blend_mode,
+                texture_id,
+                depth_test,
             }),
         );
     }
@@ -280,6 +312,100 @@ impl SceneQueue {
         blend_mode: BlendMode,
         tint: [f32; 4],
     ) {
+        self.push_mesh_textured_with_depth(
+            layer,
+            sort_key,
+            entity_id,
+            mesh,
+            pose,
+            material,
+            texture_hash,
+            world_transform,
+            blend_mode,
+            tint,
+            true,
+        );
+    }
+
+    /// Queues a 3D Mesh for rendering with explicit pose, transform, texture hash, and `depth_test`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_mesh_textured_with_depth(
+        &mut self,
+        layer: SceneLayer,
+        sort_key: f64,
+        entity_id: u64,
+        mesh: Arc<MeshFile>,
+        pose: SkeletalPose,
+        material: Option<Arc<MaterialFile>>,
+        texture_hash: Option<u32>,
+        world_transform: [[f32; 4]; 4],
+        blend_mode: BlendMode,
+        tint: [f32; 4],
+        depth_test: bool,
+    ) {
+        self.push_mesh_with_flags(
+            layer,
+            sort_key,
+            entity_id,
+            mesh,
+            pose,
+            material,
+            texture_hash,
+            world_transform,
+            blend_mode,
+            tint,
+            depth_test,
+            false,
+        );
+    }
+
+    /// Queues an unlit 3D VFX mesh (`.3e` emitters with `D3DRS_LIGHTING = FALSE`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_vfx_mesh(
+        &mut self,
+        layer: SceneLayer,
+        sort_key: f64,
+        entity_id: u64,
+        mesh: Arc<MeshFile>,
+        pose: SkeletalPose,
+        texture_hash: Option<u32>,
+        world_transform: [[f32; 4]; 4],
+        blend_mode: BlendMode,
+        tint: [f32; 4],
+        depth_test: bool,
+    ) {
+        self.push_mesh_with_flags(
+            layer,
+            sort_key,
+            entity_id,
+            mesh,
+            pose,
+            None,
+            texture_hash,
+            world_transform,
+            blend_mode,
+            tint,
+            depth_test,
+            true,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_mesh_with_flags(
+        &mut self,
+        layer: SceneLayer,
+        sort_key: f64,
+        entity_id: u64,
+        mesh: Arc<MeshFile>,
+        pose: SkeletalPose,
+        material: Option<Arc<MaterialFile>>,
+        texture_hash: Option<u32>,
+        world_transform: [[f32; 4]; 4],
+        blend_mode: BlendMode,
+        tint: [f32; 4],
+        depth_test: bool,
+        unlit: bool,
+    ) {
         self.push(
             layer,
             sort_key,
@@ -293,6 +419,8 @@ impl SceneQueue {
                 world_transform,
                 blend_mode,
                 tint,
+                depth_test,
+                unlit,
             }),
         );
     }

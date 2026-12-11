@@ -1253,3 +1253,118 @@ fn material_slot_prefers_material_id_with_enumeration_fallback() {
     assert_eq!(resolve_material_slot(5, 0, 2), 0);
     assert_eq!(resolve_material_slot(0, 1, 2), 0);
 }
+
+#[test]
+fn test_headless_depth_disabled_mesh_renders_over_closer_opaque_mesh() {
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let target_view = ctx
+        .offscreen_view
+        .as_ref()
+        .expect("headless context must own offscreen_view");
+    let depth_view = create_depth_24_plus(ctx.device(), 128, 128);
+
+    let pipeline = EntityRenderPipeline::new(
+        ctx.device(),
+        ctx.texture_format,
+        Some(wgpu::TextureFormat::Depth24Plus),
+    );
+    let mut tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
+
+    let red_hash = 0xEE11_0001;
+    let blue_hash = 0xEE11_0002;
+    tex_cache.upload_rgba8(
+        ctx.device(),
+        ctx.queue(),
+        red_hash,
+        4,
+        4,
+        &[255u8, 0, 0, 255].repeat(16),
+    );
+    tex_cache.upload_rgba8(
+        ctx.device(),
+        ctx.queue(),
+        blue_hash,
+        4,
+        4,
+        &[0u8, 0, 255, 255].repeat(16),
+    );
+
+    clear_color_target(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        wgpu::Color {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 1.0,
+        },
+    );
+
+    let mut scene = SceneQueue::new();
+    // Closer opaque red quad at z = 0.2.
+    let near_mesh = make_ndc_quad_mesh(0.5, 0.2);
+    let near_pose = Model3D::new(Arc::clone(&near_mesh), None, None).default_bind_pose();
+    scene.push_mesh_textured(
+        SceneLayer::WorldEntity,
+        200.0,
+        1,
+        near_mesh,
+        near_pose,
+        None,
+        Some(red_hash),
+        MAT4_IDENTITY,
+        BlendMode::Opaque,
+        [1.0, 1.0, 1.0, 1.0],
+    );
+
+    // Farther blue overlay quad at z = 0.8 with depth_test = false and smaller sort_key:
+    // must still draw over the closer opaque red mesh without writing depth.
+    let far_mesh = make_ndc_quad_mesh(0.25, 0.8);
+    let far_pose = Model3D::new(Arc::clone(&far_mesh), None, None).default_bind_pose();
+    scene.push_mesh_textured_with_depth(
+        SceneLayer::WorldEntity,
+        50.0,
+        2,
+        far_mesh,
+        far_pose,
+        None,
+        Some(blue_hash),
+        MAT4_IDENTITY,
+        BlendMode::AlphaBlend,
+        [1.0, 1.0, 1.0, 1.0],
+        false,
+    );
+
+    let scene_uniforms = SkinnedSceneUniforms {
+        view_proj: MAT4_IDENTITY,
+        light_dir: [0.0, 0.0, -1.0, 0.0],
+        ambient_color: [1.0, 1.0, 1.0, 1.0],
+        diffuse_color: [0.0, 0.0, 0.0, 1.0],
+    };
+
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 128),
+        &scene_uniforms,
+        &tex_cache,
+        &scene,
+        &[],
+    );
+
+    let pixels = readback_offscreen_rgba8(&ctx);
+    let center = pixel_at(&pixels, 128, 64, 64);
+    assert!(
+        center[2] >= 245 && center[0] <= 10,
+        "depth_test=false overlay mesh at z=0.8 must draw on top of z=0.2 opaque mesh, got {center:?}"
+    );
+    let outer = pixel_at(&pixels, 128, 40, 64);
+    assert!(
+        outer[0] >= 245 && outer[2] <= 10,
+        "outer region must retain opaque red mesh, got {outer:?}"
+    );
+}

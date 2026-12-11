@@ -1,6 +1,6 @@
 # TASK-22-58C: Render 3D .3e emitter types 1..=6 (.Mesh/.Ani, XZ ground rings, spheres/cylinders), +0x84 blend/depth flags, and tex_fps timing
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, `U-SFX-2` resolution: 3D `.3e` emitter geometry & blend parity)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 5h — stop and re-plan before exceeding 7h
@@ -48,12 +48,12 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-world/**` (`TASK-22-58A/58B/60A`), `crates/jx2-screens/src/host/skill_screen.rs` (`TASK-22-59B`).
 
 ## Done when
-- [ ] `.3e` emitters `1..=6` render with 3D geometry/meshes, Track 1 Y-rotation, `+0x84` blend/depth flags, and `tex_fps`/`tex_loop` SPR timing.
-- [ ] `skill_vfx_3d_tests` passes for `308_a`/`308_a2`, `307_a/b`, `301_b`, and `003_b` (caller: `WorldGpuRenderer::render_world -> evaluate_3e_emitter_quads -> EntityRenderPipeline::render_scene_queue`).
-- [ ] Scoped tests pass: `cargo test -p jx2-render --lib --test scene_pipeline_tests` and `cargo test -p jx2-screens --lib --test skill_vfx_3d_tests --test skill_vfx_gpu_tests --test world_gpu_composite_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-render -p jx2-screens --lib --test scene_pipeline_tests --test skill_vfx_3d_tests --test skill_vfx_gpu_tests -- -D warnings` and `cargo fmt -p jx2-render -p jx2-screens -- --check`.
-- [ ] Sweep: `TODO(U-SFX-2)` resolved in `crates/jx2-screens/` and `crates/jx2-render/`.
-- [ ] No field/state is written but never read.
+- [x] `.3e` emitters `1..=6` render with 3D geometry/meshes, Track 1 Y-rotation, `+0x84` blend/depth flags, and `tex_fps`/`tex_loop` SPR timing.
+- [x] `skill_vfx_3d_tests` passes for `308_a`/`308_a2`, `307_a/b`, `301_b`, and `003_b` (caller: `WorldGpuRenderer::render_world -> evaluate_3e_emitter_quads -> EntityRenderPipeline::render_scene_queue`).
+- [x] Scoped tests pass: `cargo test -p jx2-render --lib --test scene_pipeline_tests` and `cargo test -p jx2-screens --lib --test skill_vfx_3d_tests --test skill_vfx_gpu_tests --test world_gpu_composite_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-render -p jx2-screens --lib --test scene_pipeline_tests --test skill_vfx_3d_tests --test skill_vfx_gpu_tests -- -D warnings` and `cargo fmt -p jx2-render -p jx2-screens -- --check`.
+- [x] Sweep: `TODO(U-SFX-2)` resolved in `crates/jx2-screens/` and `crates/jx2-render/`.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-11: Completed and reviewed (1 fix iteration); scoped tests, clippy, and fmt passed.

@@ -10,6 +10,7 @@
 
 use crate::error::RenderError;
 use crate::npcres::decode_gbk_text;
+use crate::scene_queue::BlendMode;
 
 /// Magic header constant for standard `.3e` effect files: ASCII `"3de\0"` (`0x00656433`).
 pub const EFFECT_3E_MAGIC_3DE: &[u8; 4] = b"3de\0";
@@ -65,16 +66,46 @@ pub struct EffectEmitterDef {
     pub base_offset: [f32; 3],
     /// Base `[width, height]` scale factors at `+0x30`.
     pub base_size: [f32; 2],
+    /// Base height / depth at `+0x38` (cylinder height for emitter type `4`).
+    pub base_height: f32,
+    /// Primitive U-segment count at `+0x3c` (sphere rings / cylinder radial segments).
+    pub seg_u: u32,
+    /// Primitive V-segment count at `+0x40` (sphere slices).
+    pub seg_v: u32,
     /// Optional virtual path to 2D Sprite `.spr` at `+0x44` (present for all types `1..=6`).
     pub spr_path: Option<String>,
     /// Emitter flags / blend mode at `+0x84`.
     pub flags: u32,
+    /// Texture animation frame rate (`tex_fps`) at `+0x88`.
+    pub tex_fps: f32,
+    /// Texture animation loop/offset parameter (`tex_loop`) at `+0x8c`.
+    pub tex_loop: u32,
     /// Optional 3D `.Mesh` virtual path at `+0x90` (present when `emitter_type == 6`).
     pub mesh_path: Option<String>,
     /// Optional `.Ani` virtual path at `+0x130` (present when `emitter_type == 6`).
     pub ani_path: Option<String>,
     /// Animated keyframe tracks for this emitter.
     pub tracks: EffectKeyTracks,
+}
+
+impl EffectEmitterDef {
+    /// Blend mode decoded from `+0x84` (`represent3.dll 0x100202a0`): `(flags >> 8) & 0xff == 0` -> `AlphaBlend`, else `Additive`.
+    #[inline]
+    #[must_use]
+    pub const fn blend_mode(&self) -> BlendMode {
+        if (self.flags >> 8) & 0xff == 0 {
+            BlendMode::AlphaBlend
+        } else {
+            BlendMode::Additive
+        }
+    }
+
+    /// Depth test enable decoded from `+0x84` (`represent3.dll 0x1002040d`): disabled when `(flags >> 16) & 0xff == 1`.
+    #[inline]
+    #[must_use]
+    pub const fn depth_test_enabled(&self) -> bool {
+        ((self.flags >> 16) & 0xff) != 1
+    }
 }
 
 fn read_nul_gbk_string(slice: &[u8]) -> Option<String> {
@@ -161,13 +192,20 @@ impl Effect3eFile {
             let def = &bytes[offset..offset + def_size];
             let read_f32 =
                 |rel: usize| -> f32 { f32::from_le_bytes(def[rel..rel + 4].try_into().unwrap()) };
+            let read_u32 =
+                |rel: usize| -> u32 { u32::from_le_bytes(def[rel..rel + 4].try_into().unwrap()) };
 
             let name = read_nul_gbk_string(&def[0x04..0x24]).unwrap_or_default();
             let base_offset = [read_f32(0x24), read_f32(0x28), read_f32(0x2c)];
             let base_size = [read_f32(0x30), read_f32(0x34)];
+            let base_height = read_f32(0x38);
+            let seg_u = read_u32(0x3c);
+            let seg_v = read_u32(0x40);
             // `represent3.dll 0x10012aef..0x10012aff` loads `+0x44` `.SPR` for all emitter types 1..=6.
             let spr_path = read_nul_gbk_string(&def[0x44..0x84]);
-            let flags = u32::from_le_bytes(def[0x84..0x88].try_into().unwrap());
+            let flags = read_u32(0x84);
+            let tex_fps = read_f32(0x88);
+            let tex_loop = read_u32(0x8c);
             let (mesh_path, ani_path) = if emitter_type == 6 {
                 (
                     read_nul_gbk_string(&def[0x90..0x130]),
@@ -182,8 +220,13 @@ impl Effect3eFile {
                 name,
                 base_offset,
                 base_size,
+                base_height,
+                seg_u,
+                seg_v,
                 spr_path,
                 flags,
+                tex_fps,
+                tex_loop,
                 mesh_path,
                 ani_path,
             ));
@@ -194,7 +237,21 @@ impl Effect3eFile {
         let mut emitters = Vec::with_capacity(num_emitters);
         for (
             i,
-            (emitter_type, name, base_offset, base_size, spr_path, flags, mesh_path, ani_path),
+            (
+                emitter_type,
+                name,
+                base_offset,
+                base_size,
+                base_height,
+                seg_u,
+                seg_v,
+                spr_path,
+                flags,
+                tex_fps,
+                tex_loop,
+                mesh_path,
+                ani_path,
+            ),
         ) in emitter_headers.into_iter().enumerate()
         {
             if offset + 24 > bytes.len() {
@@ -398,8 +455,13 @@ impl Effect3eFile {
                 name,
                 base_offset,
                 base_size,
+                base_height,
+                seg_u,
+                seg_v,
                 spr_path,
                 flags,
+                tex_fps,
+                tex_loop,
                 mesh_path,
                 ani_path,
                 tracks,
@@ -1026,5 +1088,55 @@ mod tests {
         assert!((active[0].1 - (63.0 / 255.0)).abs() < 1e-4);
         assert!((active[1].1 - (127.0 / 255.0)).abs() < 1e-4);
         assert!((active[2].1 - (191.0 / 255.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_3e_emitter_segments_flags_and_tex_timing_fields() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(EFFECT_3E_MAGIC_3DE);
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes.extend_from_slice(&1200u32.to_le_bytes());
+        bytes.extend_from_slice(&18.0f32.to_le_bytes());
+        bytes.extend_from_slice(&[0u8; 12]);
+
+        let mut e0 = vec![0u8; 144];
+        e0[0] = 3;
+        e0[0x38..0x3c].copy_from_slice(&60.0f32.to_le_bytes());
+        e0[0x3c..0x40].copy_from_slice(&12u32.to_le_bytes());
+        e0[0x40..0x44].copy_from_slice(&16u32.to_le_bytes());
+        e0[0x84..0x88].copy_from_slice(&0x0000_0003u32.to_le_bytes()); // AlphaBlend + depth on
+        e0[0x88..0x8c].copy_from_slice(&24.0f32.to_le_bytes());
+        e0[0x8c..0x90].copy_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&e0);
+
+        let mut e1 = vec![0u8; 440];
+        e1[0] = 6;
+        e1[0x3c..0x40].copy_from_slice(&8u32.to_le_bytes());
+        e1[0x40..0x44].copy_from_slice(&10u32.to_le_bytes());
+        e1[0x84..0x88].copy_from_slice(&0x0001_0101u32.to_le_bytes()); // Additive + depth off
+        e1[0x88..0x8c].copy_from_slice(&15.0f32.to_le_bytes());
+        e1[0x8c..0x90].copy_from_slice(&2u32.to_le_bytes());
+        bytes.extend_from_slice(&e1);
+
+        bytes.extend_from_slice(&[0u8; 24]);
+        bytes.extend_from_slice(&[0u8; 24]);
+
+        let parsed = Effect3eFile::parse(&bytes).expect("parse 3e");
+        assert_eq!(parsed.emitters.len(), 2);
+        assert_eq!(parsed.emitters[0].base_height, 60.0);
+        assert_eq!(parsed.emitters[0].seg_u, 12);
+        assert_eq!(parsed.emitters[0].seg_v, 16);
+        assert_eq!(parsed.emitters[0].tex_fps, 24.0);
+        assert_eq!(parsed.emitters[0].tex_loop, 1);
+        assert_eq!(parsed.emitters[0].blend_mode(), BlendMode::AlphaBlend);
+        assert!(parsed.emitters[0].depth_test_enabled());
+
+        assert_eq!(parsed.emitters[1].seg_u, 8);
+        assert_eq!(parsed.emitters[1].seg_v, 10);
+        assert_eq!(parsed.emitters[1].tex_fps, 15.0);
+        assert_eq!(parsed.emitters[1].tex_loop, 2);
+        assert_eq!(parsed.emitters[1].blend_mode(), BlendMode::Additive);
+        assert!(!parsed.emitters[1].depth_test_enabled());
     }
 }
