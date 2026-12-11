@@ -132,7 +132,7 @@ impl LocalPkState {
     }
 
     /// Downgrades a retained `Owned` PK state to `Unavailable` when a Row-9-mutating `0x3A`
-    /// sub-command (`3 | 4`) arrives while the live counterpart is detached (e.g. after `0x22`).
+    /// sub-command (`3 | 4`) arrives while `local_counterpart` is unbound or stale.
     /// Sub-commands `1`, `2`, `5`, and out-of-range values do not touch Row-9 fields.
     pub fn note_detached_sync(&mut self, sub_cmd: u8) {
         if matches!(sub_cmd, 3 | 4) {

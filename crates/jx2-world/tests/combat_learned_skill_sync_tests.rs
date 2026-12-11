@@ -254,27 +254,40 @@ fn sync_world_retains_for_same_owner_and_clears_for_different_owner_via_set_loca
     assert_eq!(sim.world.local_skills.base_level(26), Some(8));
     assert_eq!(sim.world.local_skills.timing_adjust(26), -4);
 
-    // 1. 0x22 SyncWorld detaches local_player/local_counterpart but preserves skills for same dw_id rebind.
+    // 1. 0x22 SyncWorld preserves local_player (with region_slot == None) and skills for same dw_id rebind.
     assert!(sim.feed_network_frame(&encode_s2c(&sync_world_packet())));
-    assert!(sim.world.local_player.is_none());
+    let preserved_key = sim
+        .world
+        .local_player
+        .expect("0x22 SyncWorld must preserve local_player");
+    assert_eq!(
+        sim.world.get(preserved_key).and_then(|e| e.region_slot),
+        None
+    );
     assert_eq!(sim.world.local_skills.base_level(26), Some(8));
     assert_eq!(sim.world.local_skills.timing_adjust(26), -4);
 
-    // Same-owner 0x23 rebind retains skills and modifiers.
+    // Same-owner 0x23 re-attaches region_slot and retains skills and modifiers.
     assert!(sim.feed_network_frame(&encode_s2c(&player_0x23(1001, "Hero"))));
+    assert_eq!(sim.world.local_player, Some(preserved_key));
+    assert!(sim
+        .world
+        .get(preserved_key)
+        .and_then(|e| e.region_slot)
+        .is_some());
     assert_eq!(sim.world.local_skills.base_level(26), Some(8));
     assert_eq!(sim.world.local_skills.timing_adjust(26), -4);
 
     // 2. 0x22 SyncWorld followed by different-owner set_local_player(key_2002) clears old owner's skills.
     assert!(sim.feed_network_frame(&encode_s2c(&sync_world_packet())));
-    assert!(sim.world.local_player.is_none());
+    assert_eq!(sim.world.local_player, Some(preserved_key));
     let key_2002 = spawn_test_player(&mut sim.world, 2002);
     assert!(sim.world.set_local_player(key_2002));
     assert_eq!(sim.world.local_skills.base_level(26), None);
     assert_eq!(sim.world.local_skills.modifier(26), None);
     assert_eq!(sim.world.local_skills.timing_adjust(26), 0);
 
-    // 3. Populate 2002's skills, then SyncWorld -> different-owner 0x23(3003) clears 2002's skills.
+    // 3. Populate 2002's skills, then SyncWorld -> different-owner 0x23(3003) clears 2002's skills and removes 2002.
     assert!(sim.feed_network_frame(&encode_s2c(&skill_delta_0x32(27, 5))));
     assert!(sim.feed_network_frame(&encode_s2c(&modifier_0x6e(27, -2, 1))));
     assert_eq!(sim.world.local_skills.base_level(27), Some(5));
@@ -282,6 +295,7 @@ fn sync_world_retains_for_same_owner_and_clears_for_different_owner_via_set_loca
 
     assert!(sim.feed_network_frame(&encode_s2c(&sync_world_packet())));
     assert!(sim.feed_network_frame(&encode_s2c(&player_0x23(3003, "ThirdHero"))));
+    assert!(sim.world.get_by_dw_id(2002).is_none());
     assert_eq!(sim.world.local_skills.base_level(27), None);
     assert_eq!(sim.world.local_skills.modifier(27), None);
     assert_eq!(sim.world.local_skills.timing_adjust(27), 0);

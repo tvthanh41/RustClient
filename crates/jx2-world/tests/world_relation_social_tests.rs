@@ -655,9 +655,8 @@ fn team_roster_lifecycle_preserves_relation_precedence() {
         0
     );
 
-    // Force LocalPkRelationView::Unavailable via detached 0x3A sub 3 + same-ID 0x23 rebind.
-    let pkt_detach_pk = sync_world_packet(&mut dispatcher, 99, 0);
-    sync.handle_packet(&mut world, &pkt_detach_pk, 25);
+    // Force LocalPkRelationView::Unavailable via detached counterpart + 0x3A sub 3 + same-ID 0x23 rebind.
+    world.unbind_local_player_counterpart(false);
     let pkt_pk_detached = decode_wire(&mut dispatcher, &S2cPlayerPkSync::new(3, vec![0; 5]));
     sync.handle_packet(&mut world, &pkt_pk_detached, 26);
     let pkt_a_rebind_pk = player_normal_packet(&mut dispatcher, ID_A, 1);
@@ -723,9 +722,8 @@ fn team_roster_lifecycle_preserves_relation_precedence() {
     assert!(world.get_by_dw_id(ID_B).is_none());
     assert_eq!(world.local_team_membership(ID_B), TeamMembership::Member);
 
-    // 0x22 (SyncWorld) detaches stale EntityKey -> local_team_membership returns Unavailable.
-    let pkt_world_2 = sync_world_packet(&mut dispatcher, 2, 0);
-    sync.handle_packet(&mut world, &pkt_world_2, 24);
+    // Detaching local_counterpart (`unbind_local_player_counterpart(false)`) -> local_team_membership returns Unavailable.
+    world.unbind_local_player_counterpart(false);
     assert_eq!(
         world.local_team_membership(ID_B),
         TeamMembership::Unavailable
@@ -797,10 +795,9 @@ fn detached_team_sync_invalidates_retained_roster_authority() {
     );
     assert_eq!(world.local_team_membership(ID_B), TeamMembership::Member);
 
-    // 2. Send 0x22 followed by read-only 0x39 subtype 6 (plus metadata 12 and out-of-range 14)
-    //    while detached, then same-ID 0x23(A) + 0x24(B) without 0x89(A) so A.custom_camp stays 0.
-    let pkt_world_2 = sync_world_packet(&mut dispatcher, 2, 0);
-    sync.handle_packet(&mut world, &pkt_world_2, next_tick());
+    // 2. Detach local_counterpart followed by read-only 0x39 subtype 6 (plus metadata 12 and out-of-range 14)
+    //    while detached, then same-ID 0x23(A) + 0x24(B).
+    world.unbind_local_player_counterpart(false);
 
     let pkt_notice = team_sync_packet(&mut dispatcher, 6, vec![1, 2, 3, 4]);
     sync.handle_packet(&mut world, &pkt_notice, next_tick());
@@ -831,10 +828,9 @@ fn detached_team_sync_invalidates_retained_roster_authority() {
         "read-only notice while detached must keep row 3 authoritative after same-ID rebind"
     );
 
-    // 3. Send 0x22 followed by mutating 0x39 subtype 1 (remove B) while detached, then same-ID
+    // 3. Detach local_counterpart followed by mutating 0x39 subtype 1 (remove B) while detached, then same-ID
     //    0x23(A) + 0x89(A, 111) + 0x24(B).
-    let pkt_world_3 = sync_world_packet(&mut dispatcher, 3, 0);
-    sync.handle_packet(&mut world, &pkt_world_3, next_tick());
+    world.unbind_local_player_counterpart(false);
     let pkt_rem_b = team_sync_packet(&mut dispatcher, 1, team_member_event_payload(ID_B, true));
     sync.handle_packet(&mut world, &pkt_rem_b, next_tick());
     assert_eq!(
@@ -897,7 +893,7 @@ fn detached_team_sync_invalidates_retained_roster_authority() {
         (5u8, team_snapshot_payload(ID_A, None, &[ID_A])),
         (10u8, xfer_payload),
     ];
-    for (i, (sub_cmd, payload)) in mutating_cases.into_iter().enumerate() {
+    for (sub_cmd, payload) in mutating_cases {
         let pkt_resnap = team_sync_packet(
             &mut dispatcher,
             5,
@@ -910,8 +906,7 @@ fn detached_team_sync_invalidates_retained_roster_authority() {
         );
         assert!(world.local_team_state().is_active());
 
-        let pkt_detach = sync_world_packet(&mut dispatcher, 10 + i as u32, 0);
-        sync.handle_packet(&mut world, &pkt_detach, next_tick());
+        world.unbind_local_player_counterpart(false);
         let pkt_mut = team_sync_packet(&mut dispatcher, sub_cmd, payload);
         sync.handle_packet(&mut world, &pkt_mut, next_tick());
         assert_eq!(
@@ -940,7 +935,7 @@ fn detached_team_sync_invalidates_retained_roster_authority() {
         assert!(!world.local_team_state().is_active());
     }
 
-    // 6. Re-snapshot [A, B], send 0x22, send detached 0x39 subtype 3, then different-ID 0x23(E).
+    // 6. Re-snapshot [A, B], detach local_counterpart, send detached 0x39 subtype 3, then different-ID 0x23(E).
     let pkt_resnap_final = team_sync_packet(
         &mut dispatcher,
         5,
@@ -949,8 +944,7 @@ fn detached_team_sync_invalidates_retained_roster_authority() {
     sync.handle_packet(&mut world, &pkt_resnap_final, next_tick());
     assert_eq!(world.local_team_membership(ID_B), TeamMembership::Member);
 
-    let pkt_world_final = sync_world_packet(&mut dispatcher, 20, 0);
-    sync.handle_packet(&mut world, &pkt_world_final, next_tick());
+    world.unbind_local_player_counterpart(false);
     let pkt_disband_detached = team_sync_packet(&mut dispatcher, 3, Vec::new());
     sync.handle_packet(&mut world, &pkt_disband_detached, next_tick());
     assert_eq!(

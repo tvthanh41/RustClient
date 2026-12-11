@@ -862,14 +862,19 @@ impl WorldRenderBridge {
             if world.current_tick < active_start {
                 continue;
             }
-            let world_mps = fx
+            let anchored_entity = fx
                 .anchor_dw_id
                 .and_then(|dw_id| world.get_by_dw_id(dw_id))
-                .and_then(|key| world.get(key))
-                .map_or(fx.fallback_mps, |entity| {
-                    let mps = entity.mps_pos();
-                    (mps.x, mps.y)
-                });
+                .and_then(|key| world.get(key));
+            if fx.persist_owner.is_some()
+                && anchored_entity.is_none_or(|entity| entity.region_slot.is_none())
+            {
+                continue;
+            }
+            let world_mps = anchored_entity.map_or(fx.fallback_mps, |entity| {
+                let mps = entity.mps_pos();
+                (mps.x, mps.y)
+            });
             let elapsed_ticks = world.current_tick.saturating_sub(active_start);
             out.push(SkillEffectRenderDescriptor {
                 raw_sfx_path: fx.raw_sfx_path.clone(),

@@ -458,15 +458,9 @@ fn row_9_pk_block_a_and_block_b_match_binary() {
         "VerifiedAbsent viewer vs Unavailable target must not bypass Row-9 Block B"
     );
 
-    // 3c. Detached 0x22 + 0x3A sub-cmd 3 + same-ID 0x23 rebind leaves local_pk Unavailable ->
+    // 3c. Detached counterpart + 0x3A sub-cmd 3 + same-ID 0x23 rebind leaves local_pk Unavailable ->
     //     Row 9 returns ConservativeUnknown ("local PK state unavailable..."), never rows 10-12.
-    deliver_wire(
-        &mut dispatcher,
-        &mut sync,
-        &mut world,
-        &sync_world_packet(2, 0),
-        next_tick(),
-    );
+    world.unbind_local_player_counterpart(false);
     deliver_wire(
         &mut dispatcher,
         &mut sync,

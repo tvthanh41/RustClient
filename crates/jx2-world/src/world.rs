@@ -764,9 +764,14 @@ impl WorldState {
         new_spatial: MapCellCoord,
         source: PositionSource,
     ) -> Result<(), WorldError> {
-        let (old_spatial, kind, is_local) = {
+        let (old_spatial, kind, is_local, was_detached) = {
             let entity = self.entities.get(key).ok_or(WorldError::InvalidEntityId)?;
-            (entity.spatial, entity.kind, Some(key) == self.local_player)
+            (
+                entity.spatial,
+                entity.kind,
+                Some(key) == self.local_player,
+                entity.region_slot.is_none(),
+            )
         };
 
         if !is_valid_position(&new_spatial) {
@@ -789,7 +794,9 @@ impl WorldState {
                     return Err(WorldError::RegionNotActive(old_spatial.region));
                 }
             }
-            if old_spatial.cell_x != new_spatial.cell_x || old_spatial.cell_y != new_spatial.cell_y
+            if old_spatial.cell_x != new_spatial.cell_x
+                || old_spatial.cell_y != new_spatial.cell_y
+                || was_detached
             {
                 if let Some(reg) = self.subworld.get_region_mut(new_spatial.region) {
                     if reg.entities.contains(&key) {
@@ -855,27 +862,57 @@ impl WorldState {
         Ok(())
     }
 
-    /// Handles `S2cSyncWorld` (`0x22`) by clearing previous map entities, active missiles,
-    /// and pending cast release events, resetting the subworld, setting subworld ID and weather,
-    /// and loading the new center region and active window.
+    /// Handles `S2cSyncWorld` (`0x22`) by removing non-local entities, detaching the
+    /// preserved local player (`region_slot = None`), clearing transient map/cast/missile
+    /// state while keeping local persistent buff effects, resetting the subworld, and
+    /// loading the new center window without relinking old-map coordinates.
     pub fn sync_world(&mut self, subworld_id: u32, region_id: u32, weather: u8) {
-        self.entities.clear();
-        self.by_dw_id.clear();
+        let preserved = self
+            .local_player
+            .and_then(|key| self.entities.get(key).map(|e| (key, e.dw_id)));
+        let local_key = preserved.map(|(k, _)| k);
+        let local_dw_id = preserved.map(|(_, id)| id);
+
+        self.entities.retain(|key, _| Some(key) == local_key);
+        self.by_dw_id.retain(|_, key| Some(*key) == local_key);
         self.verified_absent_counterparts.clear();
-        self.local_player = None;
+        self.local_player = local_key;
         self.selected_entity = None;
-        self.local_counterpart = None;
+        if self
+            .local_counterpart
+            .is_some_and(|cp| Some(cp.entity_key) != local_key)
+        {
+            self.local_counterpart = None;
+        }
+
+        if let Some(entity) = local_key.and_then(|k| self.entities.get_mut(k)) {
+            entity.region_slot = None;
+            entity.doing = NpcDoing::Stand;
+            entity.target_mps = None;
+            entity.active_cast = None;
+            entity.cur_frame = 0;
+            entity.total_frames = 0;
+            entity.knockback_speed = 0;
+            entity.last_attack_target = None;
+            entity.local_path_finder.reset();
+            entity.overhead_feedback = Default::default();
+        }
+
         self.obstacle_grid = None;
         self.cast_release_events.clear();
         self.pending_missile_spawns.clear();
-        self.skill_effects.clear();
+        self.skill_effects.retain(|fx| {
+            local_dw_id
+                .is_some_and(|id| matches!(fx.persist_owner, Some((owner_id, _)) if owner_id == id))
+        });
         self.presented_burst_casts.clear();
+        self.spawned_burst_missiles.clear();
         self.missiles.clear();
         self.ground_objects.clear();
         self.subworld.reset(subworld_id, weather);
 
         let center = RegionCoord::from_region_id(region_id);
-        self.recenter_region_window(center);
+        let _ = self.subworld.recenter_window(center);
     }
 
     /// Recenters the 3 x 3 active region window around `new_center`.
@@ -1149,9 +1186,10 @@ impl WorldState {
 
     /// Applies one decoded `0x39` (`S2cTeamSync`) event to the verified live local counterpart.
     ///
-    /// When detached (e.g. between `0x22` `SyncWorld` and a same-ID `0x23` rebind) or when the
-    /// cached entity key is stale, membership-mutating subtypes (`0, 1, 2, 3, 5, 10`) downgrade any
-    /// retained `Owned` roster to `TeamRosterAuthority::Unavailable` (VA `0x00494430`, `0x004eae30`).
+    /// When `local_counterpart` is unbound (e.g. before initial `0x23` bind or after
+    /// `ItemSessionReset` / role switch) or its cached entity key is stale, membership-mutating
+    /// subtypes (`0, 1, 2, 3, 5, 10`) downgrade any retained `Owned` roster to
+    /// `TeamRosterAuthority::Unavailable` (VA `0x00494430`, `0x004eae30`).
     pub fn apply_team_sync(&mut self, sub_cmd: u8, payload: &[u8]) {
         let Some(cp) = self.local_counterpart else {
             self.local_team.note_detached_sync(sub_cmd);
@@ -1388,9 +1426,10 @@ impl WorldState {
 
     /// Applies one decoded `0x3A` (`S2cPlayerPkSync`) event to the verified live local counterpart.
     ///
-    /// When detached (e.g. between `0x22` `SyncWorld` and a same-ID `0x23` rebind) or when the
-    /// cached entity key is stale, Row-9-mutating sub-commands (`3 | 4`) downgrade any retained
-    /// `Owned` PK state to `PkStateAuthority::Unavailable`.
+    /// When `local_counterpart` is unbound (e.g. before initial `0x23` bind or after
+    /// `ItemSessionReset` / role switch) or its cached entity key is stale, Row-9-mutating
+    /// sub-commands (`3 | 4`) downgrade any retained `Owned` PK state to
+    /// `PkStateAuthority::Unavailable`.
     pub fn apply_player_pk_sync(&mut self, sub_cmd: u8, payload: &[u8]) {
         let Some(cp) = self.local_counterpart else {
             self.local_pk.note_detached_sync(sub_cmd);
@@ -2126,7 +2165,7 @@ impl WorldState {
     /// (`KSubWorld::Activate` `0x00553640` -> `KRegion::Activate` `0x005addb0` ->
     /// `KNpc::Activate` `0x0049c690`).
     ///
-    /// - Activates the live local player once first when it resides in an active region.
+    /// - Activates the live local player once first when it is linked in an active region.
     /// - Iterates `subworld.active_window` in slot order, snapshotting each region's entity
     ///   list upon visiting that slot so cross-region handovers cannot corrupt iteration.
     /// - Checks `entity.last_active_tick == Some(loop_rate)` (`KNpc+0x3918`, `0x0049c6a8`)
@@ -2138,10 +2177,9 @@ impl WorldState {
     pub fn step_single_tick(&mut self, loop_rate: u64) {
         self.current_tick = loop_rate;
         if let Some(local_key) = self.local_player {
-            let local_active = self
-                .entities
-                .get(local_key)
-                .is_some_and(|e| self.subworld.is_region_active(e.spatial.region));
+            let local_active = self.entities.get(local_key).is_some_and(|e| {
+                e.region_slot.is_some() && self.subworld.is_region_active(e.spatial.region)
+            });
             if local_active {
                 self.activate_entity_once(local_key, loop_rate);
             }

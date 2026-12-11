@@ -383,7 +383,7 @@ fn scene_lifecycle_prunes_removed_reset_and_inactive_entities() {
     // Place local player in (2, 3) so recentering to (1, 3) keeps player active while moving (4, 3) into buffer.
     let player_dw_id = 0x1001;
     let player_mps = (2 * 512 + 128, 3 * 1024 + 128);
-    let (mut world, _player_key) = setup_world_with_local_player(&vfs, player_dw_id, player_mps);
+    let (mut world, player_key) = setup_world_with_local_player(&vfs, player_dw_id, player_mps);
 
     let npc_a_dw_id = 0x2001;
     let npc_a_key = spawn_wooden_dummy(&mut world, npc_a_dw_id, ACTIVE_MPS, 0, 0);
@@ -422,12 +422,21 @@ fn scene_lifecycle_prunes_removed_reset_and_inactive_entities() {
     assert_eq!(overlay_ids(&frame), vec![player_dw_id, npc_b_dw_id]);
     assert!(scene_mesh_ids(&frame).contains(&u64::from(npc_b_dw_id)));
 
-    // sync_world clears every visual and overlay.
+    // sync_world preserves local_player (detached: region_slot == None) and clears non-local entities,
+    // so the active-window scene, overlays, and visual cache are empty until re-attached.
     world.sync_world(100, 0x0003_0003, 0);
+    assert_eq!(world.local_player, Some(player_key));
+    assert_eq!(world.get(player_key).unwrap().region_slot, None);
+    assert!(world.get_by_dw_id(npc_b_dw_id).is_none());
     let frame = bridge.collect_scene(&world, &camera, &palette, &options);
     assert!(frame.scene.is_empty());
     assert!(frame.overlays.is_empty());
     assert_eq!(bridge.cached_visual_count(), 0);
+
+    // Full teardown via unbind + remove_entity clears local_player so same-dw_id respawn works cleanly.
+    world.unbind_local_player_counterpart(true);
+    assert!(world.remove_entity(player_key).is_some());
+    assert!(world.local_player.is_none());
 
     // Re-bind local player in the reset world, then verify same-dw_id respawn after removal emits
     // the new generation cleanly.

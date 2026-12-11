@@ -463,9 +463,9 @@ fn visibility_policy_preserves_concealment_and_team_precedence() {
     assert!(!mode_fallback_allowed(world.get(k2003).unwrap()));
     world.get_mut(k2003).unwrap().attr_c2 = 0;
 
-    // 9. Unavailable local roster (`0x22` + detached `0x39` + same-ID `0x23`):
+    // 9. Unavailable local roster (detached counterpart via `unbind_local_player_counterpart(false)` + detached `0x39` + same-ID `0x23`):
     // `attr_c1 & 2` returns ConservativeUnknown, whereas `mode_fallback_allowed` matching mode_val grants BOTH.
-    sync_world(&mut dispatcher, &mut sync, &mut world);
+    world.unbind_local_player_counterpart(false);
     deliver_wire(
         &mut dispatcher,
         &mut sync,

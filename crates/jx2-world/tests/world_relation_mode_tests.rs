@@ -692,20 +692,9 @@ fn mode_sync_preserves_relation_precedence() {
         "active Row-9 enmity with viewer_peace=true must return 0x1, not 0x400"
     );
 
-    // Detached 0x22 + 0x3A sub-cmd 3 + rebind 0x23 + 0x34 tag 0x52 (0x400 setup):
+    // Detached counterpart + 0x3A sub-cmd 3 + rebind 0x23 + 0x34 tag 0x52 (0x400 setup):
     // local_pk is Unavailable -> Row 9 must stop conservatively, never leaking rows 10-12.
-    deliver_wire(
-        &mut dispatcher,
-        &mut sync,
-        &mut world,
-        &S2cSyncWorld {
-            subworld_id: 2,
-            region_id: 0,
-            weather: 0,
-            reserved: [0; 4],
-        },
-        next_tick(),
-    );
+    world.unbind_local_player_counterpart(false);
     deliver_wire(
         &mut dispatcher,
         &mut sync,
@@ -754,6 +743,6 @@ fn mode_sync_preserves_relation_precedence() {
         RelationOutcome::ConservativeUnknown {
             reason: "local PK state unavailable for row-9 block A",
         },
-        "Unavailable local_pk after detached 0x22+0x3A must stop at Row 9 and never leak rows 10-12"
+        "Unavailable local_pk after detached counterpart + 0x3A must stop at Row 9 and never leak rows 10-12"
     );
 }

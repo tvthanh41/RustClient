@@ -292,7 +292,7 @@ fn recentering_3x3_window_preserves_remote_entities_and_buffers_in_pool() {
 
 #[test]
 fn sync_world_clears_old_entities_and_resets_subworld() {
-    // Finding A2 Verification
+    // Finding A2 Verification (0x00494430 / 0x0055444c: preserve & detach local player, remove non-local)
     let table = make_test_table();
     let mut world = WorldState::new(table);
 
@@ -314,23 +314,40 @@ fn sync_world_clears_old_entities_and_resets_subworld() {
     let target_coord = RegionCoord::new(20, 30);
     world.sync_world(99, target_coord.region_id(), 1);
 
-    // A2 INVARIANT: sync_world must completely reset the arena and subworld (FUN_00494430)
+    // Non-local entities are removed while local_player stays alive and detached (`region_slot == None`).
     assert_eq!(
         world.entity_count(),
-        0,
-        "All old entities must be removed on map change"
+        1,
+        "Only preserved local player must remain after sync_world"
     );
-    assert!(world.get(key1).is_none());
+    assert!(world.get(key1).is_some());
+    assert_eq!(world.get(key1).unwrap().region_slot, None);
     assert!(world.get(key2).is_none());
-    assert_eq!(world.get_by_dw_id(1001), None);
-    assert_eq!(world.local_player, None);
+    assert_eq!(world.get_by_dw_id(1001), Some(key1));
+    assert_eq!(world.get_by_dw_id(1002), None);
+    assert_eq!(world.local_player, Some(key1));
     assert_eq!(world.subworld.subworld_id, 99);
     assert_eq!(world.subworld.center_region, Some(target_coord));
 
-    // Spawning dw_id 1001 on new map MUST succeed without DuplicateEntityId!
+    // Spawning removed non-local dw_id 1002 on new map MUST succeed without DuplicateEntityId!
     let new_spawn =
+        world.spawn_from_setting_idx(1002, 0x0001_0001, Some((20 * 512 + 10, 30 * 1024 + 10)));
+    assert!(
+        new_spawn.is_ok(),
+        "Must not collide with old non-local dw_id 1002"
+    );
+
+    // Full teardown (unbind + remove_entity) clears local_player and allows respawning dw_id 1001.
+    world.unbind_local_player_counterpart(true);
+    assert!(world.remove_entity(key1).is_some());
+    assert_eq!(world.local_player, None);
+    assert_eq!(world.get_by_dw_id(1001), None);
+    let respawn_local =
         world.spawn_from_setting_idx(1001, 0x0001_0001, Some((20 * 512 + 10, 30 * 1024 + 10)));
-    assert!(new_spawn.is_ok(), "Must not collide with old dw_id 1001");
+    assert!(
+        respawn_local.is_ok(),
+        "Must respawn dw_id 1001 after full local teardown"
+    );
 }
 
 #[test]

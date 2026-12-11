@@ -344,9 +344,21 @@ fn local_player_reset_boundaries_retain_or_clear_local_statuses() {
     ))));
     assert!(sim.world.local_statuses.is_active(0x96));
 
-    // `0x22` SyncWorld detaches `local_player`, ignores incoming `CombatStatus` while detached,
-    // and retains `local_statuses` when the same `player_id` (1001) rebinds via `0x23`.
+    // `0x22` SyncWorld preserves `local_player` (detached from region_slot) and retains `local_statuses`;
+    // `unbind_local_player_counterpart(false)` clears `local_player` while ignoring incoming `CombatStatus`,
+    // and same-ID `0x23` rebind retains `local_statuses`.
     assert!(sim.feed_network_frame(&encode_s2c(&sync_world_packet())));
+    let preserved_key = sim
+        .world
+        .local_player
+        .expect("0x22 SyncWorld must preserve local_player");
+    assert_eq!(
+        sim.world.get(preserved_key).and_then(|e| e.region_slot),
+        None
+    );
+    assert!(sim.world.local_statuses.is_active(0x96));
+
+    sim.world.unbind_local_player_counterpart(false);
     assert!(sim.world.local_player.is_none());
     assert!(sim.feed_network_frame(&encode_s2c(&status_packet(
         0x97,
@@ -358,9 +370,10 @@ fn local_player_reset_boundaries_retain_or_clear_local_statuses() {
     assert!(sim.feed_network_frame(&encode_s2c(&player_0x23(1001, "Hero"))));
     assert!(sim.world.local_statuses.is_active(0x96));
 
-    // Identity replacement (`0x23` with different `player_id`) clears `local_statuses`.
+    // Identity replacement (`0x23` with different `player_id`) clears `local_statuses` and removes old entity.
     assert!(sim.feed_network_frame(&encode_s2c(&player_0x23(1002, "AltHero"))));
     assert!(!sim.world.local_statuses.is_active(0x96));
+    assert!(sim.world.get_by_dw_id(1001).is_none());
 
     // `unbind_local_player_counterpart(true)` clears `local_statuses`.
     assert!(sim.feed_network_frame(&encode_s2c(&status_packet(

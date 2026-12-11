@@ -280,8 +280,8 @@ fn pk_sync_0x3a_tracks_enmity_exercise_and_lifecycle() {
         }
     );
 
-    // 6a. Detached 0x22 + sub-cmd 2 (spar notice) preserves Authoritative across same-ID 0x23 rebind.
-    deliver_wire(&mut dispatcher, &mut sync, &mut world, &sync_world(2), 15);
+    // 6a. Detached counterpart + sub-cmd 2 (spar notice) preserves Authoritative across same-ID 0x23 rebind.
+    world.unbind_local_player_counterpart(false);
     assert_eq!(
         world.local_pk_relation_view(),
         LocalPkRelationView::Unavailable
@@ -309,9 +309,9 @@ fn pk_sync_0x3a_tracks_enmity_exercise_and_lifecycle() {
         }
     );
 
-    // 6b. Detached 0x22 + sub-cmd 3 downgrades retained local_pk to Unavailable even after
+    // 6b. Detached counterpart + sub-cmd 3 downgrades retained local_pk to Unavailable even after
     //     same-ID 0x23 rebind; sub-cmd 4 later restores Authoritative deterministically.
-    deliver_wire(&mut dispatcher, &mut sync, &mut world, &sync_world(3), 18);
+    world.unbind_local_player_counterpart(false);
     deliver_wire(
         &mut dispatcher,
         &mut sync,

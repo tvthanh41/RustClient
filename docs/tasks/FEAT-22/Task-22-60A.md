@@ -1,6 +1,6 @@
 # TASK-22-60A: Preserve and detach local player across S2C 0x22 (SyncWorld) in jx2-world, fix same-cell re-attach, and stop S2C 0x23 effective-stat stomp
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, map-change Lv1 appearance reset & F3 `-` attack stats remediation)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3.5h — stop and re-plan before exceeding 5h
@@ -45,12 +45,12 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-app/src/game_session.rs` and `crates/jx2-screens/src/host.rs` (`TASK-22-60B`).
 
 ## Done when
-- [ ] `sync_world` preserves `local_player` (`equipment`, `effective_damage`, `stat_sync.effective`, `combat_attrs`) with `region_slot == None`, same-cell re-attach links cleanly, and `apply_player_fields` preserves synced `effective` stats.
-- [ ] `map_change_local_player_tests` passes (production caller: `WorldSyncHandler::on_sync_world -> WorldState::sync_world -> WorldSyncHandler::on_player_normal_sync -> WorldRenderBridge::reconcile_active_entities`).
-- [ ] Scoped tests pass: `cargo test -p jx2-world --lib --test map_change_local_player_tests --test spatial_region_tests --test combat_learned_skill_sync_tests --test combat_status_sync_tests --test render_bridge_tests --test world_relation_social_tests --test world_pk_sync_tests --test world_relation_pk_tests --test world_visual_assembly_tests --test network_sync_tests --test damage_tag_sync_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test map_change_local_player_tests --test spatial_region_tests --test render_bridge_tests -- -D warnings` and `cargo fmt -p jx2-world -- --check`.
-- [ ] Sweep: `self.entities.clear()` in `WorldState::sync_world` (`crates/jx2-world/src/world.rs`) returns 0 hits.
-- [ ] No field/state is written but never read.
+- [x] `sync_world` preserves `local_player` (`equipment`, `effective_damage`, `stat_sync.effective`, `combat_attrs`) with `region_slot == None`, same-cell re-attach links cleanly, and `apply_player_fields` preserves synced `effective` stats.
+- [x] `map_change_local_player_tests` passes (production caller: `WorldSyncHandler::on_sync_world -> WorldState::sync_world -> WorldSyncHandler::on_player_normal_sync -> WorldRenderBridge::reconcile_active_entities`).
+- [x] Scoped tests pass: `cargo test -p jx2-world --lib --test map_change_local_player_tests --test spatial_region_tests --test combat_learned_skill_sync_tests --test combat_status_sync_tests --test render_bridge_tests --test world_relation_social_tests --test world_pk_sync_tests --test world_relation_pk_tests --test world_visual_assembly_tests --test network_sync_tests --test damage_tag_sync_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test map_change_local_player_tests --test spatial_region_tests --test render_bridge_tests -- -D warnings` and `cargo fmt -p jx2-world -- --check`.
+- [x] Sweep: `self.entities.clear()` in `WorldState::sync_world` (`crates/jx2-world/src/world.rs`) returns 0 hits.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
-- (pending)
+- 2026-12-11: Completed and reviewed (1 fix iteration; also updated `world_relation_mode_tests.rs` & `world_visibility_tests.rs` detached-sync tests and cleared `spawned_burst_missiles` in `sync_world`); scoped tests, clippy, and fmt passed.

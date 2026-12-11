@@ -379,7 +379,8 @@ impl WorldSyncHandler {
         std::mem::take(&mut self.reconcile_events)
     }
 
-    /// `0x22` `S2C_SyncWorld`: resets entities, switches map, and stores weather.
+    /// `0x22` `S2C_SyncWorld`: removes non-local entities, detaches the preserved local player,
+    /// switches map, and stores weather.
     fn on_sync_world(&mut self, world: &mut WorldState, p: &S2cSyncWorld) {
         world.sync_world(p.subworld_id, p.region_id, p.weather);
         self.reconcile_events.clear();
@@ -713,6 +714,7 @@ impl WorldSyncHandler {
                 }
                 Some(_) => {
                     world.unbind_local_player_counterpart(true);
+                    let _ = world.remove_entity(key);
                 }
                 None => {
                     world.unbind_local_player_counterpart(false);
@@ -1975,7 +1977,9 @@ fn apply_player_fields(entity: &mut WorldEntity, p: &S2cPlayerNormalSync) {
     entity.player_normal_sync_mirror = player_normal_sync_mirror_from(p);
     let initial_stats = initial_stats_from_player_sync(p);
     entity.stat_sync.confirmed_base = initial_stats;
-    entity.stat_sync.effective = initial_stats;
+    if entity.stat_sync.effective == [0; 5] {
+        entity.stat_sync.effective = initial_stats;
+    }
     entity.stat_sync.unspent_stat_points.get_or_insert(0);
     apply_player_vital_sync(&mut entity.vital_sync, p);
 }

@@ -216,8 +216,8 @@ impl LocalTeamState {
     }
 
     /// Downgrades a retained `Owned` roster to `Unavailable` when a membership-mutating
-    /// `0x39` subtype (`0, 1, 2, 3, 5, 10`; VA `0x004eae30`) arrives while the live
-    /// counterpart entity key is detached (e.g. after `0x22` `SyncWorld`) or stale.
+    /// `0x39` subtype (`0, 1, 2, 3, 5, 10`; VA `0x004eae30`) arrives while `local_counterpart`
+    /// is unbound or its cached entity key is stale.
     /// Read-only notice (`6`) and metadata/out-of-range subtypes leave authority unchanged.
     pub fn note_detached_sync(&mut self, sub_cmd: u8) {
         if matches!(sub_cmd, 0 | 1 | 2 | 3 | 5 | 10) {
