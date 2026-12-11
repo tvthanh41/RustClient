@@ -1,11 +1,12 @@
 use jx2_combat::{
-    ActiveMissile, MissileDef, MissileEngine, MissileKey, MissilePhase, MissileSpawnParams,
-    MissileTable, SkillTable,
+    ActiveMissile, MissileDef, MissileEngine, MissileKey, MissileOccupancyQuery, MissilePhase,
+    MissilePhaseSfxEvent, MissileSpawnParams, MissileTable, SkillTable,
 };
 use jx2_nav::{dir64_from_delta, EntityOccupancyQuery, MapRegionRect, ObstacleGrid};
 use jx2_protocol::{MissileSyncPhase, S2cMissileSync};
 use jx2_render::coords::{
-    map_to_mps, mps_to_map, RegionCoord, WorldMpsCoord, REGION_CELL_HEIGHT, REGION_CELL_WIDTH,
+    map_to_mps, mps_to_map, MapCellCoord, RegionCoord, WorldMpsCoord, REGION_CELL_HEIGHT,
+    REGION_CELL_WIDTH,
 };
 use jx2_render::map_data::ObstacleKind;
 
@@ -564,4 +565,64 @@ fn s2c_0x2b_idempotency_and_0x75_removal() {
     assert!(!engine.apply_s2c_remove(9001));
     assert!(engine.get(key).is_none());
     assert_eq!(engine.len(), 1);
+}
+
+struct SnappingOcc {
+    hit_spatial: MapCellCoord,
+}
+
+impl MissileOccupancyQuery for SnappingOcc {
+    fn find_hit_cell(&self, missile: &ActiveMissile) -> Option<MapCellCoord> {
+        (missile.collid_range_w == 9
+            && missile.collid_range_h == 9
+            && missile.valid_object == 0x1c8)
+            .then_some(self.hit_spatial)
+    }
+}
+
+#[test]
+fn collision_snaps_missile_to_hit_cell_and_propagates_dir_and_move_kind() {
+    let mut engine = MissileEngine::new();
+    let mut def = make_def(67, 0, 1);
+    def.collid_range_w = 9;
+    def.collid_range_h = 9;
+    def.auto_explode = 0;
+
+    let spawn_spatial = mps_to_map(WorldMpsCoord::new_2d(100, 100));
+    let hit_spatial = mps_to_map(WorldMpsCoord::new_2d(196, 164));
+    let key = engine.spawn(
+        &def,
+        MissileSpawnParams {
+            dir: 48,
+            valid_object: 0x1c8,
+            spatial: spawn_spatial,
+            ..Default::default()
+        },
+    );
+
+    let spawned = engine.get(key).expect("missile spawned");
+    assert_eq!(spawned.collid_range_w, 9);
+    assert_eq!(spawned.collid_range_h, 9);
+    assert_eq!(spawned.valid_object, 0x1c8);
+
+    let occ = SnappingOcc { hit_spatial };
+    engine.step_tick(1, None, Some(&occ), |_| None);
+
+    let collided = engine.get(key).expect("missile in collision");
+    assert_eq!(collided.phase, MissilePhase::Collision);
+    assert_eq!(collided.spatial, hit_spatial);
+
+    let events = engine.drain_phase_sfx_events();
+    assert_eq!(
+        events,
+        vec![MissilePhaseSfxEvent {
+            def_id: 67,
+            phase: MissilePhase::Collision,
+            world_mps: (196, 164),
+            height: 60,
+            dir: 48,
+            move_kind: 1,
+            crit: false,
+        }]
+    );
 }

@@ -1230,6 +1230,11 @@ impl WorldRenderBridge {
             let elapsed_ticks = world.current_tick.saturating_sub(active_start);
             let elapsed_ms = elapsed_ticks as f32 * SIMULATION_TICK_MS;
             let base_mps = anchor.visual_mps;
+            let dir = if fx.rotate_by_dir {
+                fx.dir_override.unwrap_or(anchor.dir)
+            } else {
+                0
+            };
 
             // See docs/evidence/skill-animation-and-3e-sfx-rendering.md (Addendum U-SFX-1).
             if fx.pos_slot == 6 {
@@ -1243,7 +1248,7 @@ impl WorldRenderBridge {
                         looping: fx.looping,
                         crit: fx.crit,
                         socket_world_transform: socket,
-                        dir: anchor.dir,
+                        dir,
                         render_below_entity: false,
                     });
                 }
@@ -1297,7 +1302,7 @@ impl WorldRenderBridge {
                 looping: fx.looping,
                 crit: fx.crit,
                 socket_world_transform,
-                dir: anchor.dir,
+                dir,
                 render_below_entity,
             });
         }

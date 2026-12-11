@@ -269,6 +269,8 @@ fn phase_start_tick_updates_on_every_transition_and_terminal_sfx_events_deduplic
             phase: MissilePhase::Collision,
             world_mps: (64, 96),
             height: 60,
+            dir: 0,
+            move_kind: 0,
             crit: false,
         }]
     );
@@ -285,6 +287,8 @@ fn phase_start_tick_updates_on_every_transition_and_terminal_sfx_events_deduplic
             phase: MissilePhase::Vanish,
             world_mps: (64, 96),
             height: 60,
+            dir: 0,
+            move_kind: 0,
             crit: false,
         }]
     );

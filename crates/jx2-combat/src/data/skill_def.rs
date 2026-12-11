@@ -75,6 +75,19 @@ pub struct SkillCombatRow {
     pub missile_wait_time: i32,
     pub missile_num: i32,
     pub missiles_form: i32,
+    /// `MissleReferenceFrame`: `1` = target origin, `0/2/3` = caster origin (`0x005998a2..0x005998de`).
+    pub missle_reference_frame: i32,
+    /// `MissleGenerateOrder`: missile emission ordering (`0x0059b010`).
+    pub missle_generate_order: i32,
+    /// `MissleRelativePosType`: relative offset mode (`0x0059b010`).
+    pub missle_relative_pos_type: i32,
+    /// `MissleGenerateData`: pattern spacing/angle parameter (`0x0059b010`).
+    pub missle_generate_data: i32,
+    pub next_skill_id: u16,
+    pub next_skill_wait_time: i32,
+    pub following_skill_id: u16,
+    pub sub_skill1_id: u16,
+    pub sub_skill2_id: u16,
     pub weapon_limit: i32,
     pub horse_limit: u8,
     pub cast_in_city: bool,
@@ -103,6 +116,15 @@ impl Default for SkillCombatRow {
             missile_wait_time: 0,
             missile_num: 0,
             missiles_form: 0,
+            missle_reference_frame: 0,
+            missle_generate_order: 0,
+            missle_relative_pos_type: 0,
+            missle_generate_data: 0,
+            next_skill_id: 0,
+            next_skill_wait_time: 0,
+            following_skill_id: 0,
+            sub_skill1_id: 0,
+            sub_skill2_id: 0,
             weapon_limit: -1,
             horse_limit: 0,
             cast_in_city: true,
@@ -234,6 +256,15 @@ struct HeaderColumns {
     missile_wait_time: Option<usize>,
     missile_num: Option<usize>,
     missiles_form: Option<usize>,
+    missle_reference_frame: Option<usize>,
+    missle_generate_order: Option<usize>,
+    missle_relative_pos_type: Option<usize>,
+    missle_generate_data: Option<usize>,
+    next_skill_id: Option<usize>,
+    next_skill_wait_time: Option<usize>,
+    following_skill_id: Option<usize>,
+    sub_skill1_id: Option<usize>,
+    sub_skill2_id: Option<usize>,
     weapon_limit: Option<usize>,
     horse_limit: Option<usize>,
     cast_in_city: Option<usize>,
@@ -263,6 +294,15 @@ impl HeaderColumns {
         let mut missile_wait_time = None;
         let mut missile_num = None;
         let mut missiles_form = None;
+        let mut missle_reference_frame = None;
+        let mut missle_generate_order = None;
+        let mut missle_relative_pos_type = None;
+        let mut missle_generate_data = None;
+        let mut next_skill_id = None;
+        let mut next_skill_wait_time = None;
+        let mut following_skill_id = None;
+        let mut sub_skill1_id = None;
+        let mut sub_skill2_id = None;
         let mut weapon_limit = None;
         let mut horse_limit = None;
         let mut cast_in_city = None;
@@ -293,6 +333,15 @@ impl HeaderColumns {
                 "MissleWaitTime" => missile_wait_time = Some(idx),
                 "MissleNum" => missile_num = Some(idx),
                 "MisslesForm" => missiles_form = Some(idx),
+                "MissleReferenceFrame" => missle_reference_frame = Some(idx),
+                "MissleGenerateOrder" => missle_generate_order = Some(idx),
+                "MissleRelativePosType" => missle_relative_pos_type = Some(idx),
+                "MissleGenerateData" => missle_generate_data = Some(idx),
+                "NextSkillID" => next_skill_id = Some(idx),
+                "NextSkillWaitTime" => next_skill_wait_time = Some(idx),
+                "FollowingSkillID" => following_skill_id = Some(idx),
+                "SubSkill1ID" => sub_skill1_id = Some(idx),
+                "SubSkill2ID" => sub_skill2_id = Some(idx),
                 "WeaponLimit" => weapon_limit = Some(idx),
                 "HorseLimit" => horse_limit = Some(idx),
                 "CastInCity" => cast_in_city = Some(idx),
@@ -335,6 +384,15 @@ impl HeaderColumns {
             missile_wait_time,
             missile_num,
             missiles_form,
+            missle_reference_frame,
+            missle_generate_order,
+            missle_relative_pos_type,
+            missle_generate_data,
+            next_skill_id,
+            next_skill_wait_time,
+            following_skill_id,
+            sub_skill1_id,
+            sub_skill2_id,
             weapon_limit,
             horse_limit,
             cast_in_city,
@@ -571,6 +629,33 @@ impl SkillTable {
                     missiles_form: cols
                         .missiles_form
                         .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
+                    missle_reference_frame: cols
+                        .missle_reference_frame
+                        .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
+                    missle_generate_order: cols
+                        .missle_generate_order
+                        .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
+                    missle_relative_pos_type: cols
+                        .missle_relative_pos_type
+                        .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
+                    missle_generate_data: cols
+                        .missle_generate_data
+                        .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
+                    next_skill_id: cols.next_skill_id.map_or(0, |idx| {
+                        u16::try_from(parse_cell_i32(&cells, idx, 0)).unwrap_or(0)
+                    }),
+                    next_skill_wait_time: cols
+                        .next_skill_wait_time
+                        .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
+                    following_skill_id: cols.following_skill_id.map_or(0, |idx| {
+                        u16::try_from(parse_cell_i32(&cells, idx, 0)).unwrap_or(0)
+                    }),
+                    sub_skill1_id: cols.sub_skill1_id.map_or(0, |idx| {
+                        u16::try_from(parse_cell_i32(&cells, idx, 0)).unwrap_or(0)
+                    }),
+                    sub_skill2_id: cols.sub_skill2_id.map_or(0, |idx| {
+                        u16::try_from(parse_cell_i32(&cells, idx, 0)).unwrap_or(0)
+                    }),
                     weapon_limit,
                     horse_limit,
                     cast_in_city,
@@ -1377,5 +1462,42 @@ mod tests {
         let row22 = minimal.combat_row(22).expect("skill 22 combat row");
         assert_eq!(row22.burst_speed, 0);
         assert_eq!(row22.ankylose_speed, 0);
+    }
+
+    #[test]
+    fn parses_missile_origin_and_chain_columns_with_zero_defaults() {
+        let tsv = concat!(
+            "ID\tType\tMissleReferenceFrame\tMissleGenerateOrder\tMissleRelativePosType\t",
+            "MissleGenerateData\tNextSkillID\tNextSkillWaitTime\tFollowingSkillID\tSubSkill1ID\tSubSkill2ID\n",
+            "110\t1\t1\t2\t3\t45\t240\t6\t241\t239\t242\n",
+            "111\t1\t\t\t\t\t\t\t\t\t\n",
+        );
+        let table = SkillTable::parse(tsv.as_bytes());
+        let row110 = table.combat_row(110).expect("skill 110 combat row");
+        assert_eq!(row110.missle_reference_frame, 1);
+        assert_eq!(row110.missle_generate_order, 2);
+        assert_eq!(row110.missle_relative_pos_type, 3);
+        assert_eq!(row110.missle_generate_data, 45);
+        assert_eq!(row110.next_skill_id, 240);
+        assert_eq!(row110.next_skill_wait_time, 6);
+        assert_eq!(row110.following_skill_id, 241);
+        assert_eq!(row110.sub_skill1_id, 239);
+        assert_eq!(row110.sub_skill2_id, 242);
+
+        let row111 = table.combat_row(111).expect("skill 111 combat row");
+        assert_eq!(row111.missle_reference_frame, 0);
+        assert_eq!(row111.missle_generate_order, 0);
+        assert_eq!(row111.missle_relative_pos_type, 0);
+        assert_eq!(row111.missle_generate_data, 0);
+        assert_eq!(row111.next_skill_id, 0);
+        assert_eq!(row111.next_skill_wait_time, 0);
+        assert_eq!(row111.following_skill_id, 0);
+        assert_eq!(row111.sub_skill1_id, 0);
+        assert_eq!(row111.sub_skill2_id, 0);
+
+        let minimal = SkillTable::parse(b"ID\tType\n112\t1\n");
+        let row112 = minimal.combat_row(112).expect("skill 112 combat row");
+        assert_eq!(row112.missle_reference_frame, 0);
+        assert_eq!(row112.sub_skill1_id, 0);
     }
 }

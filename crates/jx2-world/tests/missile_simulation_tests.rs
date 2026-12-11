@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -16,10 +16,11 @@ use jx2_protocol::{
 };
 use jx2_render::coords::{map_to_mps, RegionCoord, REGION_CELL_HEIGHT, REGION_CELL_WIDTH};
 use jx2_render::map_data::ObstacleKind;
-use jx2_vfs::{FindFileMode, VirtualFileSystem};
+use jx2_render::IsometricCamera;
+use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
     ActiveCastState, CastReleaseEvent, NpcCommand, NpcDoing, WorldError, WorldSimulation,
-    WorldState,
+    WorldState, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
 };
 
 static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -856,4 +857,449 @@ fn tuy_quyen_112_spawns_missile_68_at_cast_start_with_wait_17_and_emits_vanish_s
     sim.step_ticks(1);
     assert!(sim.world.missiles.is_empty());
     assert_eq!(sim.world.skill_effects().len(), 1);
+}
+
+#[test]
+fn missle_reference_frame_1_spawns_at_target_entity_ground_and_falls_back_to_caster() {
+    let dir = TempVfsDir::new("ref_frame_1");
+    let skills_tsv = concat!(
+        "ID\tType\tMaxLevel\tMaxExpandLevel\tUseRange\tBurstTime\tMissleID\tMissleWaitTime\t",
+        "MissleNum\tMisslesForm\tMissleReferenceFrame\tValidObject\n",
+        "110\t1\t10\t10\t224\t18\t67\t12\t1\t1\t1\t8\n",
+    )
+    .as_bytes();
+    let missiles_defs = concat!(
+        "ID\tName\tType\tLifeTime\tHeight\tSpeed\tZSpeed\tZAcceleration\t",
+        "CollidRangeW\tCollidRangeH\tDamageRangeW\tDamageRangeH\tParam1\tParam2\t",
+        "AutoExplode\tMoveKind\tDamageNumLimit\n",
+        "67\tLiuHeQuanFa\t0\t2\t60\t60\t0\t0\t9\t9\t11\t11\t0\t0\t0\t1\t-1\n",
+    )
+    .as_bytes();
+    let missiles_res = concat!(
+        "ID\tFlySFX\tCollisionSFX\tVanishSFX\tFlySound\tCollisionSound\tVanishSound\n",
+        "67\t\t丐帮\\306_c(六合拳法).3e\t\t\t\t\n",
+    )
+    .as_bytes();
+    write_minimal_world_files(&dir, skills_tsv, Some((missiles_defs, missiles_res)));
+    let mut sim = build_sim(&dir);
+    let camera = IsometricCamera::with_focus(0, 0, 1280, 720);
+
+    assert!(feed_packet(
+        &mut sim,
+        &sync_world_packet(1, RegionCoord::new(0, 0))
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, (100, 100))
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &npc_normal_sync_packet(TARGET_NPC_ID, (280, 100), 1, 0, "Monster180")
+    ));
+
+    // 1. Entity target 180 MPS away: spawns at target (280, 100), collides via 9x9, emits 306_c.
+    let local_key = sim.world.local_player.expect("local player exists");
+    {
+        let entity = sim.world.get_mut(local_key).expect("local entity");
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 280,
+            target_y: 100,
+            frames: Some(18),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 110,
+            skill_level: 1,
+            target: WireAttackTarget::EntityId(TARGET_NPC_ID),
+            release_frame: 18,
+            total_frames: 18,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 1,
+        });
+    }
+
+    sim.step_ticks(1);
+    assert_eq!(sim.world.missiles.len(), 1);
+    {
+        let (_, m) = sim.world.missiles.iter().next().expect("missile 67");
+        assert_eq!(m.def_id, 67);
+        assert_eq!(m.wait_ticks, 11);
+        assert_eq!(m.dir, 48);
+        assert_eq!(m.collid_range_w, 9);
+        assert_eq!(m.collid_range_h, 9);
+        let mps = map_to_mps(&m.spatial);
+        assert_eq!((mps.x, mps.y), (280, 100));
+    }
+
+    // Wait -> Fly at tick 11, then Fly -> Collision on tick 12 with snap to monster.
+    sim.step_ticks(11);
+    assert_eq!(sim.world.current_tick, 12);
+    {
+        let (_, m) = sim.world.missiles.iter().next().expect("missile 67 hit");
+        assert_eq!(m.phase, MissilePhase::Collision);
+        let mps = map_to_mps(&m.spatial);
+        assert_eq!((mps.x, mps.y), (280, 100));
+    }
+    let expected_sfx = "丐帮\\306_c(六合拳法).3e".as_bytes();
+    assert_eq!(sim.world.skill_effects().len(), 1);
+    let fx = &sim.world.skill_effects()[0];
+    assert_eq!(fx.raw_sfx_path.as_slice(), expected_sfx);
+    assert_eq!(fx.fallback_mps, (280, 100));
+    assert_eq!(fx.dir_override, Some(48));
+    assert!(fx.rotate_by_dir);
+
+    let frame = sim.render_snapshot(&camera, 16.0);
+    assert_eq!(frame.skill_effects.len(), 1);
+    assert_eq!(frame.skill_effects[0].dir, 48);
+    assert_eq!(frame.skill_effects[0].world_mps, (280, 100));
+
+    // 2. Ground target with MissleReferenceFrame == 1 spawns at ground MPS (240, 100).
+    sim.step_ticks(10);
+    {
+        let entity = sim.world.get_mut(local_key).expect("local entity");
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 240,
+            target_y: 100,
+            frames: Some(18),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 110,
+            skill_level: 1,
+            target: WireAttackTarget::GroundMps { x: 240, y: 100 },
+            release_frame: 18,
+            total_frames: 18,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 2,
+        });
+    }
+    sim.step_ticks(1);
+    let (_, m_ground) = sim.world.missiles.iter().next().expect("ground missile 67");
+    let mps_g = map_to_mps(&m_ground.spatial);
+    assert_eq!((mps_g.x, mps_g.y), (240, 100));
+
+    // 3. Missing entity target with MissleReferenceFrame == 1 falls back to caster.spatial (100, 100).
+    sim.world.missiles.clear();
+    {
+        let entity = sim.world.get_mut(local_key).expect("local entity");
+        entity.doing = NpcDoing::Stand;
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 100,
+            target_y: 100,
+            frames: Some(18),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 110,
+            skill_level: 1,
+            target: WireAttackTarget::EntityId(0x9999),
+            release_frame: 18,
+            total_frames: 18,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 3,
+        });
+    }
+    sim.step_ticks(1);
+    let (_, m_fallback) = sim.world.missiles.iter().next().expect("fallback missile");
+    let mps_fb = map_to_mps(&m_fallback.spatial);
+    assert_eq!((mps_fb.x, mps_fb.y), (100, 100));
+}
+
+#[test]
+fn cross_region_rotated_collid_range_valid_object_filter_and_hit_snap() {
+    let dir = TempVfsDir::new("cross_region_collid");
+    let skills_tsv = concat!(
+        "ID\tType\tMaxLevel\tMaxExpandLevel\tUseRange\tBurstTime\tMissleID\tMissleWaitTime\t",
+        "MissleNum\tMisslesForm\tMissleReferenceFrame\tValidObject\n",
+        // Hostile-only (ValidObject = 8) directional 9x3 box.
+        "200\t1\t10\t10\t300\t10\t70\t0\t1\t0\t0\t8\n",
+        // Hostile-only (ValidObject = 8) directional 9x1 rotated box (W=9 along local X, H=1).
+        "201\t1\t10\t10\t300\t10\t71\t0\t1\t0\t0\t8\n",
+        // MoveKind=0 stationary 3x3 box verifying rotate_by_dir == false.
+        "202\t1\t10\t10\t300\t10\t72\t0\t1\t0\t0\t8\n",
+    )
+    .as_bytes();
+    let missiles_defs = concat!(
+        "ID\tName\tType\tLifeTime\tHeight\tSpeed\tZSpeed\tZAcceleration\t",
+        "CollidRangeW\tCollidRangeH\tDamageRangeW\tDamageRangeH\tParam1\tParam2\t",
+        "AutoExplode\tMoveKind\tDamageNumLimit\n",
+        "70\tCrossRegionBox\t0\t5\t60\t0\t0\t0\t9\t3\t1\t1\t0\t0\t0\t1\t-1\n",
+        "71\tRotatedStrip\t0\t5\t60\t0\t0\t0\t9\t1\t1\t1\t0\t0\t0\t1\t-1\n",
+        "72\tStationaryAoe\t0\t5\t60\t0\t0\t0\t3\t3\t1\t1\t0\t0\t0\t0\t-1\n",
+    )
+    .as_bytes();
+    let missiles_res = concat!(
+        "ID\tFlySFX\tCollisionSFX\tVanishSFX\tFlySound\tCollisionSound\tVanishSound\n",
+        "70\t\thit_70.3e\t\t\t\t\n",
+        "71\t\thit_71.3e\t\t\t\t\n",
+        "72\t\thit_72.3e\t\t\t\t\n",
+    )
+    .as_bytes();
+    write_minimal_world_files(&dir, skills_tsv, Some((missiles_defs, missiles_res)));
+    let mut sim = build_sim(&dir);
+    let camera = IsometricCamera::with_focus(0, 0, 1280, 720);
+
+    // Center window at (0, 0) so neighbor (1, 0) is loaded.
+    assert!(feed_packet(
+        &mut sim,
+        &sync_world_packet(1, RegionCoord::new(0, 0))
+    ));
+    // Local player at right edge of region (0, 0): cell (15, 3) => MPS (480, 96).
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, (480, 96))
+    ));
+    // Friendly Dialoger (kind 6, relation 0x40) in neighbor region (1, 0) at cell (0, 3) => (512, 96).
+    assert!(feed_packet(
+        &mut sim,
+        &npc_normal_sync_packet(0x3001, (512, 96), 2, 6, "NeighborDialoger")
+    ));
+    // Hostile CombatNpc (kind 0, relation 0x8) in neighbor region (1, 0) at cell (2, 3) => (576, 96).
+    assert!(feed_packet(
+        &mut sim,
+        &npc_normal_sync_packet(TARGET_NPC_ID, (576, 96), 1, 0, "NeighborMonster")
+    ));
+
+    // 1. Cross-region 9x3 scan facing East (dir=48): skips Dialoger (0x40), hits Monster (0x8), snaps to (576, 96).
+    let local_key = sim.world.local_player.expect("local player exists");
+    {
+        let entity = sim.world.get_mut(local_key).expect("local entity");
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 576,
+            target_y: 96,
+            frames: Some(10),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 200,
+            skill_level: 1,
+            target: WireAttackTarget::GroundMps { x: 576, y: 96 },
+            release_frame: 10,
+            total_frames: 10,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 1,
+        });
+    }
+    sim.step_ticks(1);
+    {
+        let (_, m) = sim.world.missiles.iter().next().expect("missile 70");
+        assert_eq!(m.phase, MissilePhase::Collision);
+        assert_eq!(m.spatial.region, RegionCoord::new(1, 0));
+        let mps = map_to_mps(&m.spatial);
+        assert_eq!((mps.x, mps.y), (576, 96));
+    }
+    let fx70 = &sim.world.skill_effects()[0];
+    assert_eq!(fx70.raw_sfx_path.as_slice(), b"hit_70.3e");
+    assert_eq!(fx70.fallback_mps, (576, 96));
+    assert_eq!(fx70.dir_override, Some(48));
+    assert!(fx70.rotate_by_dir);
+
+    // 2. Rotated 9x1 strip facing South (dir=0, cos=0, sin=1024): local dx rotates to off_y=-dx,
+    //    so it must NOT hit the Monster 3 cells East at (576, 96), proving rotation is applied.
+    sim.world.missiles.clear();
+    {
+        let entity = sim.world.get_mut(local_key).expect("local entity");
+        entity.doing = NpcDoing::Stand;
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 480,
+            target_y: 256,
+            frames: Some(10),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 201,
+            skill_level: 1,
+            target: WireAttackTarget::GroundMps { x: 480, y: 256 },
+            release_frame: 10,
+            total_frames: 10,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 2,
+        });
+    }
+    sim.step_ticks(1);
+    {
+        let (_, m) = sim.world.missiles.iter().next().expect("missile 71");
+        assert_eq!(m.dir, 0);
+        assert_eq!(
+            m.phase,
+            MissilePhase::Fly,
+            "9x1 strip rotated to South must miss Monster 3 cells East"
+        );
+    }
+
+    // 3. Place a CombatNpc 3 cells South at (480, 192): the same South-facing 9x1 strip hits and snaps to (480, 192).
+    assert!(feed_packet(
+        &mut sim,
+        &npc_normal_sync_packet(0x3002, (480, 192), 1, 0, "SouthMonster")
+    ));
+    sim.step_ticks(1);
+    {
+        let (_, m) = sim.world.missiles.iter().next().expect("missile 71 hit");
+        assert_eq!(m.phase, MissilePhase::Collision);
+        let mps = map_to_mps(&m.spatial);
+        assert_eq!((mps.x, mps.y), (480, 192));
+    }
+
+    // 4. MoveKind=0 stationary AoE emits rotate_by_dir=false and forwards dir=0 to SkillEffectRenderDescriptor.
+    sim.world.missiles.clear();
+    assert!(feed_packet(
+        &mut sim,
+        &npc_normal_sync_packet(0x3003, (480, 128), 1, 0, "NearMonster")
+    ));
+    let effects_before = sim.world.skill_effects().len();
+    {
+        let entity = sim.world.get_mut(local_key).expect("local entity");
+        entity.doing = NpcDoing::Stand;
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 576,
+            target_y: 96,
+            frames: Some(10),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 202,
+            skill_level: 1,
+            target: WireAttackTarget::GroundMps { x: 576, y: 96 },
+            release_frame: 10,
+            total_frames: 10,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 3,
+        });
+    }
+    sim.step_ticks(1);
+    assert_eq!(sim.world.skill_effects().len(), effects_before + 1);
+    let fx72 = sim.world.skill_effects().last().expect("hit_72 effect");
+    assert_eq!(fx72.raw_sfx_path.as_slice(), b"hit_72.3e");
+    assert_eq!(fx72.dir_override, Some(48));
+    assert!(!fx72.rotate_by_dir);
+
+    let frame = sim.render_snapshot(&camera, 16.0);
+    let desc72 = frame
+        .skill_effects
+        .iter()
+        .find(|d| d.raw_sfx_path.as_slice() == b"hit_72.3e")
+        .expect("hit_72 render descriptor");
+    assert_eq!(
+        desc72.dir, 0,
+        "MoveKind=0 must suppress yaw rotation in render_bridge"
+    );
+}
+
+#[test]
+fn real_pak_luc_hop_quyen_phap_110_spawns_missile_67_at_target_collides_and_emits_306_c() {
+    let client_path = Path::new(r"D:\Games\Volam\Client-2021-Offline-Original");
+    if !client_path.exists() {
+        eprintln!(
+            "Skipping real client test: {} not found",
+            client_path.display()
+        );
+        return;
+    }
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in NPC_FIXTURE_ARCHIVE_PRECEDENCE {
+        let pak_path = data_dir.join(pak_name);
+        if pak_path.exists() {
+            if let Ok(archive) = PakArchive::open(&pak_path) {
+                vfs.add_package(archive);
+            }
+        }
+    }
+
+    let mut sim = WorldSimulation::new(Arc::new(vfs)).expect("WorldSimulation::new must succeed");
+
+    // Verify real PAK skills.txt row 110 & missles.txt row 67 parsed cleanly.
+    let row = sim
+        .world
+        .skills
+        .combat_row(110)
+        .expect("Skill 110 (Luc Hop Quyen Phap) in real skills.txt");
+    assert_eq!(row.missile_id, 67);
+    assert_eq!(row.missle_reference_frame, 1);
+    assert_eq!(row.missle_generate_order, 2);
+    assert_eq!(row.missile_wait_time, 12);
+    assert_eq!(row.sub_skill1_id, 239);
+
+    let def67 = sim
+        .world
+        .missile_table
+        .get_def(67)
+        .expect("Missile 67 in real missles.txt");
+    assert_eq!(def67.collid_range_w, 9);
+    assert_eq!(def67.collid_range_h, 9);
+    assert_eq!(def67.auto_explode, 0);
+    assert_eq!(def67.move_kind, 1);
+    assert_eq!(def67.lifetime, 2);
+
+    assert!(feed_packet(
+        &mut sim,
+        &sync_world_packet(1, RegionCoord::new(0, 0))
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, (100, 100))
+    ));
+    // Place hostile CombatNpc 180 MPS away from caster.
+    assert!(feed_packet(
+        &mut sim,
+        &npc_normal_sync_packet(TARGET_NPC_ID, (280, 100), 1, 0, "TargetMonster")
+    ));
+
+    let local_key = sim.world.local_player.expect("local player exists");
+    {
+        let entity = sim.world.get_mut(local_key).expect("local entity");
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 280,
+            target_y: 100,
+            frames: Some(18),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 110,
+            skill_level: 1,
+            target: WireAttackTarget::EntityId(TARGET_NPC_ID),
+            release_frame: 18,
+            total_frames: 18,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 1,
+        });
+    }
+
+    // Tick 1: Missile 67 spawns at target (280, 100) via MissleReferenceFrame == 1.
+    sim.step_ticks(1);
+    assert_eq!(sim.world.missiles.len(), 1);
+    {
+        let (_, m) = sim.world.missiles.iter().next().expect("missile 67");
+        assert_eq!(m.def_id, 67);
+        assert_eq!(m.phase, MissilePhase::Wait);
+        assert_eq!(m.wait_ticks, 11);
+        assert_eq!(m.dir, 48);
+        let mps = map_to_mps(&m.spatial);
+        assert_eq!((mps.x, mps.y), (280, 100));
+    }
+
+    // Step through wait (ticks 2..=11 -> Fly) and collision (tick 12 -> Collision + 306_c).
+    sim.step_ticks(11);
+    assert_eq!(sim.world.current_tick, 12);
+    {
+        let (_, m) = sim
+            .world
+            .missiles
+            .iter()
+            .next()
+            .expect("missile 67 collided");
+        assert_eq!(m.phase, MissilePhase::Collision);
+        let mps = map_to_mps(&m.spatial);
+        assert_eq!((mps.x, mps.y), (280, 100));
+    }
+
+    let collision_fx = sim
+        .world
+        .skill_effects()
+        .iter()
+        .find(|fx| jx2_data::encoding::decode_text(&fx.raw_sfx_path) == "丐帮\\306_c(六合拳法).3e")
+        .expect("real PAK Missile 67 CollisionSFX 丐帮\\306_c(六合拳法).3e must spawn");
+    assert_eq!(collision_fx.fallback_mps, (280, 100));
+    assert_eq!(collision_fx.dir_override, Some(48));
+    assert!(collision_fx.rotate_by_dir);
 }

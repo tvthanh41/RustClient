@@ -1,6 +1,6 @@
 # TASK-22-67A: Implement `MissleReferenceFrame` origin, rotated `CollidRangeW×H` cross-region collision, hit snap, and missile `dir` propagation
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3h — stop and re-plan before exceeding 4.5h
@@ -47,11 +47,12 @@ Expect: all tests pass, 0 failed.
 - `.3e` renderer transforms / `world_renderer.rs` (owned by `TASK-22-67C`).
 
 ## Done when
-- [ ] `MissleReferenceFrame == 1` spawns missiles at target coordinates (`crates/jx2-world/src/world.rs`).
-- [ ] `CollidRangeW × CollidRangeH` rotated cross-region scan, `ValidObject` filter, and hit-NPC snap work across region boundaries (`crates/jx2-combat/src/missile/engine.rs`, `crates/jx2-world/src/world.rs`).
-- [ ] Test for `Lục Hợp Quyền Pháp` (`110`, Missile `67`) passes and spawns `306_c(六合拳法).3e` (production caller: `WorldState::step_single_tick -> spawn_pending_missiles -> MissileEngine::step_tick -> consume_missile_phase_sfx_events`).
-- [ ] Scoped tests pass: `cargo test -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests` and `cargo test -p jx2-world --test missile_simulation_tests --test missile_presentation_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests -p jx2-world --test missile_simulation_tests --test missile_presentation_tests -- -D warnings` and `cargo fmt -p jx2-combat -p jx2-world -- --check`
-- [ ] No field/state is written but never read.
+- [x] `MissleReferenceFrame == 1` spawns missiles at target coordinates (`crates/jx2-world/src/world.rs`).
+- [x] `CollidRangeW × CollidRangeH` rotated cross-region scan, `ValidObject` filter, and hit-NPC snap work across region boundaries (`crates/jx2-combat/src/missile/engine.rs`, `crates/jx2-world/src/world.rs`).
+- [x] Test for `Lục Hợp Quyền Pháp` (`110`, Missile `67`) passes and spawns `306_c(六合拳法).3e` (production caller: `WorldState::step_single_tick -> spawn_pending_missiles -> MissileEngine::step_tick -> consume_missile_phase_sfx_events`).
+- [x] Scoped tests pass: `cargo test -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests` and `cargo test -p jx2-world --test missile_simulation_tests --test missile_presentation_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests -p jx2-world --test missile_simulation_tests --test missile_presentation_tests -- -D warnings` and `cargo fmt -p jx2-combat -p jx2-world -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-11: 4 Neon — Parsed missile origin/chain columns in `SkillCombatRow`, added `CollidRangeW×H`/`ValidObject`/`dir`/`move_kind` & hit-snap in `MissileEngine`, implemented `MissleReferenceFrame == 1` target spawn, rotated cross-region collision scan with `ValidObject` filtering, and `dir_override`/`rotate_by_dir` forwarding with Skill 110 / Missile 67 real-PAK tests; tests 37 passed; clippy/fmt clean

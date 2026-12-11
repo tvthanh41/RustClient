@@ -50,6 +50,8 @@ pub struct MissilePhaseSfxEvent {
     pub phase: MissilePhase,
     pub world_mps: (i32, i32),
     pub height: i32,
+    pub dir: u8,
+    pub move_kind: i32,
     pub crit: bool,
 }
 
@@ -77,6 +79,9 @@ pub struct ActiveMissile {
     pub z_acceleration: i8,
     pub param1: i32,
     pub auto_explode: bool,
+    pub collid_range_w: u16,
+    pub collid_range_h: u16,
+    pub valid_object: u32,
     pub spatial: MapCellCoord,
     pub last_sync_tick: u64,
 }
@@ -91,24 +96,29 @@ pub struct MissileSpawnParams {
     pub target_dw_id: Option<u32>,
     pub wait_ticks: i32,
     pub dir: u8,
+    pub valid_object: u32,
     pub spatial: MapCellCoord,
     pub last_sync_tick: u64,
     pub spawn_tick: u64,
 }
 
 /// Entity occupancy query evaluated for an active missile at its current spatial cell.
+///
+/// Returns the hit entity's [`MapCellCoord`] so `MissileEngine::step_tick` snaps the missile
+/// onto the hit entity before entering `MissilePhase::Collision` (`0x005e9403..0x005e9471`).
 pub trait MissileOccupancyQuery {
-    fn has_entity_hit(&self, missile: &ActiveMissile) -> bool;
+    fn find_hit_cell(&self, missile: &ActiveMissile) -> Option<MapCellCoord>;
 }
 
 impl<T: EntityOccupancyQuery + ?Sized> MissileOccupancyQuery for T {
-    fn has_entity_hit(&self, missile: &ActiveMissile) -> bool {
-        self.cell_collision(
+    fn find_hit_cell(&self, missile: &ActiveMissile) -> Option<MapCellCoord> {
+        (self.cell_collision(
             missile.spatial.region,
             missile.spatial.cell_x,
             missile.spatial.cell_y,
             true,
-        ) != 0
+        ) != 0)
+            .then_some(missile.spatial)
     }
 }
 
@@ -231,6 +241,9 @@ impl MissileEngine {
             z_acceleration: def.z_acceleration as i8,
             param1: def.param1,
             auto_explode: def.auto_explode != 0,
+            collid_range_w: u16::try_from(def.collid_range_w.max(0)).unwrap_or(u16::MAX),
+            collid_range_h: u16::try_from(def.collid_range_h.max(0)).unwrap_or(u16::MAX),
+            valid_object: params.valid_object,
             spatial: params.spatial,
             last_sync_tick: params.last_sync_tick,
         };
@@ -298,6 +311,7 @@ impl MissileEngine {
                 target_dw_id: None,
                 wait_ticks: 0,
                 dir: 0,
+                valid_object: combat_row.valid_object,
                 spatial: mps_to_map(WorldMpsCoord::new_2d(sync.mps_x, sync.mps_y)),
                 last_sync_tick: if def.missile_type == 1 { now_tick } else { 0 },
                 spawn_tick: now_tick,
@@ -461,6 +475,8 @@ fn transition_missile_phase(
             phase: new_phase,
             world_mps: (mps.x, mps.y),
             height: missile.height,
+            dir: missile.dir,
+            move_kind: missile.move_kind,
             crit: false,
         });
     }
@@ -523,7 +539,7 @@ fn check_and_step(
 }
 
 fn check_current_cell(
-    missile: &ActiveMissile,
+    missile: &mut ActiveMissile,
     grid: Option<&ObstacleGrid>,
     occ: Option<&dyn MissileOccupancyQuery>,
 ) -> Option<MissilePhase> {
@@ -547,7 +563,9 @@ fn check_current_cell(
 
     if missile.missile_type != 1 && missile.missile_type != 2 {
         if let Some(occ) = occ {
-            if occ.has_entity_hit(missile) {
+            if let Some(hit_spatial) = occ.find_hit_cell(missile) {
+                // Snap missile position to the hit entity before OnCollision (`0x005e9403..0x005e9471`).
+                missile.spatial = hit_spatial;
                 return Some(MissilePhase::Collision);
             }
         }

@@ -107,6 +107,8 @@ pub struct ActiveSkillEffect {
     pub fallback_mps: (i32, i32),
     pub pos_slot: u8,
     pub height_override: Option<i32>,
+    pub dir_override: Option<u8>,
+    pub rotate_by_dir: bool,
     pub start_tick: u64,
     pub wait_ticks: u16,
     pub looping: bool,
@@ -120,15 +122,24 @@ fn has_non_empty_sfx_path(raw: &[u8]) -> bool {
 }
 
 #[inline]
-fn missile_hits_entity(missile: &jx2_combat::ActiveMissile, e: &WorldEntity) -> bool {
-    if e.dw_id == missile.launcher_dw_id {
-        return false;
-    }
-    let pos = missile.spatial;
-    (e.spatial.cell_x, e.spatial.cell_y) == (pos.cell_x, pos.cell_y)
+fn entity_occupies_cell(e: &WorldEntity, cell_x: i32, cell_y: i32) -> bool {
+    (e.spatial.cell_x, e.spatial.cell_y) == (cell_x, cell_y)
         || (e.kind == NpcKind::Monster
-            && (e.spatial.cell_x - pos.cell_x).abs() <= 1
-            && (e.spatial.cell_y - pos.cell_y).abs() <= 1)
+            && (e.spatial.cell_x - cell_x).abs() <= 1
+            && (e.spatial.cell_y - cell_y).abs() <= 1)
+}
+
+#[inline]
+fn missile_valid_object_mask(valid_object: u32) -> Option<u32> {
+    if valid_object == 0 {
+        return None;
+    }
+    // See docs/evidence/skill-missile-spawn-collision-and-3e-parity.md §2 (`0x005e8dbe..0x005e8dda`).
+    let mut mask = valid_object & 0x000e_203e;
+    if (mask & 0x4) != 0 {
+        mask |= 0x600;
+    }
+    Some(mask)
 }
 
 /// Read-only local player equipment eligibility context projected from `WorldState`.
@@ -167,27 +178,133 @@ pub struct LocalStatAllocationState {
 struct WorldMissileOccupancy<'a> {
     subworld: &'a KSubWorld,
     entities: &'a SlotMap<EntityKey, WorldEntity>,
+    by_dw_id: &'a HashMap<u32, EntityKey>,
+    custom_camps: &'a CustomCampTable,
+    local_pk_view: LocalPkRelationView,
+    local_counterpart: Option<PlayerCounterpart>,
+    local_team: &'a LocalTeamState,
+    verified_absent_counterparts: &'a HashSet<EntityKey>,
+}
+
+impl WorldMissileOccupancy<'_> {
+    fn entity_matches_valid_mask(
+        &self,
+        launcher: Option<&WorldEntity>,
+        candidate: &WorldEntity,
+        valid_mask: Option<u32>,
+    ) -> bool {
+        let Some(mask) = valid_mask else {
+            return true;
+        };
+        if mask == 0 {
+            return false;
+        }
+        let relation_ctx = crate::relation::RelationContext {
+            viewer_peace: Some(false),
+            target_peace: Some(false),
+            team_shortcut: None,
+        };
+        let outcome = crate::relation::evaluate_verified_prefix_with_lookup(
+            launcher,
+            Some(candidate),
+            &relation_ctx,
+            |key| self.entities.get(key),
+            self.custom_camps,
+            |resolved_viewer, resolved_target| {
+                if let Some(cp) = self
+                    .local_counterpart
+                    .filter(|cp| cp.entity_key == resolved_viewer.key)
+                {
+                    crate::relation::ViewerCounterpartView::Bound {
+                        slot_index: cp.slot_index,
+                        target_membership: self
+                            .local_team
+                            .query_member(cp.dw_id, resolved_target.dw_id),
+                    }
+                } else if self
+                    .verified_absent_counterparts
+                    .contains(&resolved_viewer.key)
+                {
+                    crate::relation::ViewerCounterpartView::VerifiedAbsent
+                } else {
+                    crate::relation::ViewerCounterpartView::Unavailable
+                }
+            },
+            self.local_pk_view,
+        );
+        outcome.raw_value().is_some_and(|raw| (raw & mask) != 0)
+    }
 }
 
 impl jx2_combat::MissileOccupancyQuery for WorldMissileOccupancy<'_> {
-    fn has_entity_hit(&self, missile: &jx2_combat::ActiveMissile) -> bool {
-        let pos = missile.spatial;
-        if self
-            .subworld
-            .cell_collision(pos.region, pos.cell_x, pos.cell_y, true)
-            == 0
-        {
-            return false;
+    fn find_hit_cell(&self, missile: &jx2_combat::ActiveMissile) -> Option<MapCellCoord> {
+        // See docs/evidence/skill-missile-spawn-collision-and-3e-parity.md §2 (`0x005e8cf0..0x005e9484`).
+        let valid_mask = missile_valid_object_mask(missile.valid_object);
+        if valid_mask == Some(0) {
+            return None;
         }
-        let Some(reg) = self.subworld.get_region(pos.region) else {
-            return false;
-        };
-        // TODO(FEAT-13-10-U2): full candidate/relation predicate parity (0x005e8cf0 / 0x005e9275).
-        reg.entities.iter().any(|&key| {
-            self.entities
-                .get(key)
-                .is_some_and(|e| missile_hits_entity(missile, e))
-        })
+        let launcher = self
+            .by_dw_id
+            .get(&missile.launcher_dw_id)
+            .copied()
+            .and_then(|key| self.entities.get(key));
+
+        let w = i32::from(missile.collid_range_w);
+        let h = i32::from(missile.collid_range_h);
+        let x_start = -w / 2;
+        let x_end = (w + (w & 1)) / 2;
+        let y_start = -h / 2;
+        let y_end = (h + (h & 1)) / 2;
+
+        let cos = f64::from(jx2_nav::dir64_cos_q10(missile.dir)) / 1024.0;
+        let sin = f64::from(jx2_nav::dir64_sin_q10(missile.dir)) / 1024.0;
+
+        for dx in x_start..x_end {
+            for dy in y_start..y_end {
+                let (off_x, off_y) = if missile.move_kind != 0 {
+                    let fx = f64::from(dx) * cos + f64::from(dy) * sin;
+                    let fy = f64::from(dy) * cos - f64::from(dx) * sin;
+                    (fx as i32, fy as i32)
+                } else {
+                    (dx, dy)
+                };
+
+                let raw_x = missile.spatial.cell_x + off_x;
+                let raw_y = missile.spatial.cell_y + off_y;
+                let reg_dx = raw_x.div_euclid(REGION_CELL_WIDTH);
+                let norm_x = raw_x.rem_euclid(REGION_CELL_WIDTH);
+                let reg_dy = raw_y.div_euclid(REGION_CELL_HEIGHT);
+                let norm_y = raw_y.rem_euclid(REGION_CELL_HEIGHT);
+                let target_region = RegionCoord::new(
+                    missile.spatial.region.rx + reg_dx,
+                    missile.spatial.region.ry + reg_dy,
+                );
+
+                if self
+                    .subworld
+                    .cell_collision(target_region, norm_x, norm_y, true)
+                    == 0
+                {
+                    continue;
+                }
+                let Some(reg) = self.subworld.get_region(target_region) else {
+                    continue;
+                };
+                for &key in &reg.entities {
+                    let Some(e) = self.entities.get(key) else {
+                        continue;
+                    };
+                    if e.dw_id == missile.launcher_dw_id || !entity_occupies_cell(e, norm_x, norm_y)
+                    {
+                        continue;
+                    }
+                    if self.entity_matches_valid_mask(launcher, e, valid_mask) {
+                        return Some(e.spatial);
+                    }
+                }
+            }
+        }
+        None
     }
 }
 
@@ -477,6 +594,8 @@ impl WorldState {
                         fallback_mps: (mps.x, mps.y),
                         pos_slot: slot.pos,
                         height_override: None,
+                        dir_override: None,
+                        rotate_by_dir: true,
                         start_tick: self.current_tick,
                         wait_ticks: slot.waittime_ticks,
                         looping: false,
@@ -524,6 +643,8 @@ impl WorldState {
                 fallback_mps: caster_mps,
                 pos_slot: slot.pos,
                 height_override: None,
+                dir_override: None,
+                rotate_by_dir: true,
                 start_tick: self.current_tick,
                 wait_ticks: slot.waittime_ticks,
                 looping: false,
@@ -562,6 +683,8 @@ impl WorldState {
                             fallback_mps: (mps.x, mps.y),
                             pos_slot: slot.pos,
                             height_override: None,
+                            dir_override: None,
+                            rotate_by_dir: true,
                             start_tick: self.current_tick,
                             wait_ticks: 0,
                             looping: true,
@@ -640,6 +763,8 @@ impl WorldState {
                     fallback_mps,
                     pos_slot: slot.pos,
                     height_override: None,
+                    dir_override: None,
+                    rotate_by_dir: true,
                     start_tick,
                     wait_ticks: slot.waittime_ticks,
                     looping: false,
@@ -727,6 +852,8 @@ impl WorldState {
                     fallback_mps: ev.world_mps,
                     pos_slot: 0,
                     height_override: Some(ev.height),
+                    dir_override: Some(ev.dir),
+                    rotate_by_dir: ev.move_kind != 0,
                     start_tick: tick,
                     wait_ticks: 0,
                     looping: false,
@@ -2670,9 +2797,16 @@ impl WorldState {
             })
             .map(|(k, _)| k)
             .collect();
+        let local_pk_view = self.local_pk_relation_view();
         let occ = WorldMissileOccupancy {
             subworld: &self.subworld,
             entities: &self.entities,
+            by_dw_id: &self.by_dw_id,
+            custom_camps: &self.custom_camps,
+            local_pk_view,
+            local_counterpart: self.local_counterpart,
+            local_team: &self.local_team,
+            verified_absent_counterparts: &self.verified_absent_counterparts,
         };
         let by_dw_id = &self.by_dw_id;
         let entities = &self.entities;
@@ -2716,7 +2850,9 @@ impl WorldState {
         let reg = self.subworld.get_region(missile.spatial.region)?;
         reg.entities.iter().find_map(|&key| {
             let e = self.entities.get(key)?;
-            missile_hits_entity(missile, e).then_some(e.dw_id)
+            (e.dw_id != missile.launcher_dw_id
+                && entity_occupies_cell(e, missile.spatial.cell_x, missile.spatial.cell_y))
+            .then_some(e.dw_id)
         })
     }
 
@@ -2762,14 +2898,16 @@ impl WorldState {
                 continue;
             };
             let caster_mps = caster.mps_pos();
-            let (target_dw_id, dir) = match ev.target {
+            let caster_spatial = caster.spatial;
+            let (target_dw_id, target_spatial, dir) = match ev.target {
                 jx2_protocol::WireAttackTarget::EntityId(target_id) => {
-                    let dir = self
+                    let target_entity = self
                         .by_dw_id
                         .get(&target_id)
                         .copied()
-                        .and_then(|k| self.entities.get(k))
-                        .map(|t| t.mps_pos())
+                        .and_then(|k| self.entities.get(k));
+                    let dir = target_entity
+                        .map(WorldEntity::mps_pos)
                         .filter(|t_mps| t_mps.x != caster_mps.x || t_mps.y != caster_mps.y)
                         .map_or(caster.dir, |t_mps| {
                             crate::movement::dir64_from_delta(
@@ -2777,7 +2915,7 @@ impl WorldState {
                                 t_mps.y - caster_mps.y,
                             )
                         });
-                    (Some(target_id), dir)
+                    (Some(target_id), target_entity.map(|t| t.spatial), dir)
                 }
                 jx2_protocol::WireAttackTarget::GroundMps { x, y } => {
                     let dx = x - caster_mps.x;
@@ -2787,9 +2925,16 @@ impl WorldState {
                     } else {
                         caster.dir
                     };
-                    (None, dir)
+                    let spatial = mps_to_map(WorldMpsCoord::new_2d(x, y));
+                    (None, Some(spatial), dir)
                 }
-                jx2_protocol::WireAttackTarget::CursorToken(_) => (None, caster.dir),
+                jx2_protocol::WireAttackTarget::CursorToken(_) => (None, None, caster.dir),
+            };
+            // `MissleReferenceFrame == 1` spawns at target origin (`0x005998c9`).
+            let spawn_spatial = if row.missle_reference_frame == 1 {
+                target_spatial.unwrap_or(caster_spatial)
+            } else {
+                caster_spatial
             };
             self.missiles.spawn(
                 def,
@@ -2801,7 +2946,8 @@ impl WorldState {
                     target_dw_id,
                     wait_ticks: row.missile_wait_time,
                     dir,
-                    spatial: caster.spatial,
+                    valid_object: row.valid_object,
+                    spatial: spawn_spatial,
                     last_sync_tick: if def.missile_type == 1 {
                         self.current_tick
                     } else {

@@ -433,6 +433,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 target_dw_id: None,
                 wait_ticks: 0,
                 dir: (i % 64) as u8,
+                valid_object: 0,
                 spatial: mps_to_map(WorldMpsCoord::new_2d(mps_x, mps_y)),
                 last_sync_tick: current_tick,
                 spawn_tick: current_tick,
