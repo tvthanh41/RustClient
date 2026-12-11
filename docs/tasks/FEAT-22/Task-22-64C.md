@@ -1,6 +1,6 @@
 # TASK-22-64C: Unblock world movement outside non-modal minimap bounds and wire compact & regional minimap click-to-automove in `ScreenHost`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3.5h
@@ -50,11 +50,13 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-ui/src/shell/mod.rs` (already routes non-modal windows properly).
 
 ## Done when
-- [ ] Clicking outside `0xa1b1d57c` or `0x7d4f1e51` reaches world click-to-move, hold-move, right-click, wheel-zoom, and hover (`crates/jx2-screens/src/host.rs`).
-- [ ] Clicking `MapRect` on both compact `0xa1b1d57c` and expanded `0x7d4f1e51` starts auto-pathing (`start_cross_map_auto_move` -> `C2S 0x23`) and sets `last_dest`.
-- [ ] `world_map_tests` and `minimap_radar_tests` pass (`cargo test -p jx2-screens --lib --test world_map_tests --test minimap_radar_tests --test viewport_left_click_tests --test viewport_right_and_zoom_tests`).
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test world_map_tests --test minimap_radar_tests --test viewport_left_click_tests --test viewport_right_and_zoom_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`.
-- [ ] Sweep: `world_map\.is_open` in `crates/jx2-screens/src/host.rs` only gates fallback `WorldMapOverlay` bounds and drawing, never the full viewport.
-- [ ] No field/state is written but never read.
+- [x] Clicking outside `0xa1b1d57c` or `0x7d4f1e51` reaches world click-to-move, hold-move, right-click, wheel-zoom, and hover (`crates/jx2-screens/src/host.rs`).
+- [x] Clicking `MapRect` on both compact `0xa1b1d57c` and expanded `0x7d4f1e51` starts auto-pathing (`start_cross_map_auto_move` -> `C2S 0x23`) and sets `last_dest`.
+- [x] `world_map_tests` and `minimap_radar_tests` pass (`cargo test -p jx2-screens --lib --test world_map_tests --test minimap_radar_tests --test viewport_left_click_tests --test viewport_right_and_zoom_tests`).
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test world_map_tests --test minimap_radar_tests --test viewport_left_click_tests --test viewport_right_and_zoom_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`.
+- [x] Sweep: `world_map\.is_open` in `crates/jx2-screens/src/host.rs` only gates fallback `WorldMapOverlay` bounds and drawing, never the full viewport.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-11: 4 Neon — Added `screen_to_mps_compact_minimap`, replaced 8 full-viewport `world_map.is_open()` gates with `is_pointer_blocked_by_synthetic_map`, wired compact (`0xa1b1d57c`) and regional (`0x7d4f1e51`) minimap `MapRect` clicks to `start_cross_map_auto_move` with drag-cancel/`.wor`-bounds fallback/debug logging, and updated/added tests; tests 77 passed (41 lib + 7 world_map + 7 minimap_radar + 12 viewport_left_click + 10 viewport_right_and_zoom); clippy/fmt clean
+- 2026-12-11: 4 Neon — fix iteration 1: guarded regional (`0x7d4f1e51`) and compact (`0xa1b1d57c`) minimap `MouseDown::Left` handlers with `!had_modal` and pre-handler `initial_topmost_hit_screen_hash` to block post-close click-through, added regression test in `world_map_tests.rs`; tests 78 passed

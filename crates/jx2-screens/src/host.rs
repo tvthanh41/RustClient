@@ -463,6 +463,19 @@ fn push_cast_rejection_notice(
     true
 }
 
+fn is_pointer_blocked_by_synthetic_map(
+    shell: &DawnUiShell,
+    world: &WorldItems,
+    pointer: PointI,
+) -> bool {
+    world.world_map.is_open()
+        && !shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH)
+        && crate::world_map::WorldMapOverlay::panel_rect(shell.viewport()).contains(pointer)
+}
+
 fn try_reissue_left_hold_move(
     shell: &DawnUiShell,
     world: &mut WorldItems,
@@ -472,7 +485,7 @@ fn try_reissue_left_hold_move(
 ) -> bool {
     if world.left_world_move_held
         && !shell.has_modal()
-        && !world.world_map.is_open()
+        && !is_pointer_blocked_by_synthetic_map(shell, world, cursor)
         && world.player_menu.is_none()
         && !shell.is_input_consumed_at(cursor)
         && now_ms.saturating_sub(world.last_hold_move_ms) >= LEFT_HOLD_MOVE_DEBOUNCE_MS
@@ -5748,7 +5761,11 @@ impl ScreenHost {
                             } else if !result.consumed
                                 && !had_modal
                                 && !self.shell.has_modal()
-                                && !world.world_map.is_open()
+                                && !is_pointer_blocked_by_synthetic_map(
+                                    &self.shell,
+                                    world,
+                                    self.last_cursor,
+                                )
                                 && world.player_menu.is_none()
                                 && !self.shell.is_input_consumed_at(self.last_cursor)
                             {
@@ -5820,6 +5837,15 @@ impl ScreenHost {
                         result.redraw = true;
                     }
                     let pointer = PointI::from(*logical);
+                    // Capture topmost hit screen before earlier panel/modal handlers can close it.
+                    let initial_topmost_hit_screen_hash = self
+                        .shell
+                        .screens()
+                        .iter()
+                        .rev()
+                        .take_while(|s| self.shell.accepts_input(s.id))
+                        .find(|s| s.tree.hit_test(pointer).is_some())
+                        .map(|s| s.hash);
                     let has_legacy_minimap = has_legacy_minimap_ui(&self.shell);
                     let over_map_button = !has_legacy_minimap
                         && crate::minimap::map_button_rect(&world.session, self.shell.viewport())
@@ -7439,14 +7465,16 @@ impl ScreenHost {
                             }
                         }
                     }
-                    let legacy_regional_panel = self
+                    let legacy_regional = self
                         .shell
                         .screens()
                         .iter()
                         .find(|s| s.hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH)
                         .and_then(|s| {
                             crate::world_map::legacy_regional_map_rect(s, self.shell.viewport())
+                                .map(|panel| (s.id, panel))
                         });
+                    let legacy_regional_panel = legacy_regional.map(|(_, panel)| panel);
                     let regional_hit_button = self
                         .shell
                         .screens()
@@ -7467,30 +7495,42 @@ impl ScreenHost {
                     let allow_regional_click = legacy_regional_panel.is_some()
                         && !regional_hit_button
                         && result.actions.is_empty();
+                    let mut handled_map_click = false;
                     if (!result.consumed || allow_regional_click)
                         && !over_map_button
                         && (world.world_map.is_open() || legacy_regional_panel.is_some())
+                        && !had_modal
                         && !self.shell.has_modal()
                     {
                         let panel = legacy_regional_panel.unwrap_or_else(|| {
                             crate::world_map::WorldMapOverlay::panel_rect(self.shell.viewport())
                         });
                         let blocked_by_shell = if legacy_regional_panel.is_some() {
-                            self.shell
-                                .screens()
-                                .iter()
-                                .rev()
-                                .take_while(|s| self.shell.accepts_input(s.id))
-                                .find(|s| s.tree.hit_test(pointer).is_some())
-                                .is_some_and(|s| {
-                                    s.hash != crate::world_map::LEGACY_REGIONAL_MAP_HASH
-                                })
+                            initial_topmost_hit_screen_hash.is_some_and(|hash| {
+                                hash != crate::world_map::LEGACY_REGIONAL_MAP_HASH
+                            })
                         } else {
-                            self.shell.is_input_consumed_at(pointer)
+                            initial_topmost_hit_screen_hash.is_some()
+                                || self.shell.is_input_consumed_at(pointer)
                         };
                         if !blocked_by_shell && panel.contains(pointer) {
-                            if let Some((mps_min, mps_max)) = world.session.active_map_mps_bounds()
-                            {
+                            if let Some((screen_id, _)) = legacy_regional {
+                                if let Some(screen) = self
+                                    .shell
+                                    .screens_mut()
+                                    .iter_mut()
+                                    .find(|screen| screen.id == screen_id)
+                                {
+                                    screen.tree.cancel_drag_and_capture();
+                                }
+                            }
+                            let mps_bounds = world.session.active_map_mps_bounds().or_else(|| {
+                                world
+                                    .map_runtime
+                                    .active_wor()
+                                    .and_then(crate::minimap::wor_mps_bounds)
+                            });
+                            if let Some((mps_min, mps_max)) = mps_bounds {
                                 if let Some(proj) = crate::world_map::WorldMapProjection::new(
                                     panel, mps_min, mps_max,
                                 ) {
@@ -7498,14 +7538,24 @@ impl ScreenHost {
                                         if let Ok(current_map_id) = u16::try_from(
                                             world.session.sim.world.subworld.subworld_id,
                                         ) {
-                                            if world
+                                            match world
                                                 .session
                                                 .start_cross_map_auto_move(current_map_id, dest)
-                                                .is_ok()
                                             {
-                                                world
-                                                    .world_map
-                                                    .set_last_dest(Some((current_map_id, dest)));
+                                                Ok(()) => {
+                                                    world.world_map.set_last_dest(Some((
+                                                        current_map_id,
+                                                        dest,
+                                                    )));
+                                                }
+                                                Err(err) => {
+                                                    tracing::debug!(
+                                                        map_id = current_map_id,
+                                                        dest = ?dest,
+                                                        error = %err,
+                                                        "regional map click auto-move failed"
+                                                    );
+                                                }
                                             }
                                         } else if matches!(
                                             world.session.request_automove(dest),
@@ -7516,8 +7566,96 @@ impl ScreenHost {
                                     }
                                 }
                             }
+                            handled_map_click = true;
                             result.consumed = true;
                             result.redraw = true;
+                        }
+                    }
+                    if !handled_map_click
+                        && !over_map_button
+                        && !had_modal
+                        && !self.shell.has_modal()
+                        && result.actions.is_empty()
+                    {
+                        let legacy_minimap = self
+                            .shell
+                            .screens()
+                            .iter()
+                            .find(|s| s.hash == crate::minimap::LEGACY_MINIMAP_HASH)
+                            .and_then(|s| {
+                                let panel = crate::minimap::legacy_minimap_map_rect(
+                                    s,
+                                    self.shell.viewport(),
+                                )?;
+                                let hit_button = s
+                                    .tree
+                                    .hit_test(pointer)
+                                    .and_then(|wid| s.tree.widget(wid))
+                                    .is_some_and(|w| {
+                                        matches!(
+                                            w.class,
+                                            jx2_ui::layout::WndClass::WndButton
+                                                | jx2_ui::layout::WndClass::WndLabeledBtn
+                                                | jx2_ui::layout::WndClass::WndLabeledButton
+                                        )
+                                    });
+                                Some((s.id, panel, hit_button))
+                            });
+                        if let Some((screen_id, panel, false)) = legacy_minimap {
+                            let blocked_by_shell = initial_topmost_hit_screen_hash
+                                .is_some_and(|hash| hash != crate::minimap::LEGACY_MINIMAP_HASH);
+                            if !blocked_by_shell && panel.contains(pointer) {
+                                if let Some(screen) = self
+                                    .shell
+                                    .screens_mut()
+                                    .iter_mut()
+                                    .find(|screen| screen.id == screen_id)
+                                {
+                                    screen.tree.cancel_drag_and_capture();
+                                }
+                                if let (Some((_, local_mps)), Some(wor)) = (
+                                    crate::minimap::minimap_player_position(&world.session),
+                                    world.map_runtime.active_wor(),
+                                ) {
+                                    if let Some(dest_mps) =
+                                        crate::minimap::screen_to_mps_compact_minimap(
+                                            pointer, panel, local_mps, wor,
+                                        )
+                                    {
+                                        let dest = (dest_mps.x, dest_mps.y);
+                                        if let Ok(current_map_id) = u16::try_from(
+                                            world.session.sim.world.subworld.subworld_id,
+                                        ) {
+                                            match world
+                                                .session
+                                                .start_cross_map_auto_move(current_map_id, dest)
+                                            {
+                                                Ok(()) => {
+                                                    world.world_map.set_last_dest(Some((
+                                                        current_map_id,
+                                                        dest,
+                                                    )));
+                                                }
+                                                Err(err) => {
+                                                    tracing::debug!(
+                                                        map_id = current_map_id,
+                                                        dest = ?dest,
+                                                        error = %err,
+                                                        "compact minimap click auto-move failed"
+                                                    );
+                                                }
+                                            }
+                                        } else if matches!(
+                                            world.session.request_automove(dest),
+                                            Ok(true)
+                                        ) {
+                                            world.world_map.set_last_dest(None);
+                                        }
+                                    }
+                                }
+                                result.consumed = true;
+                                result.redraw = true;
+                            }
                         }
                     }
                     if !self.shell.has_modal() && result.actions.is_empty() {
@@ -7635,7 +7773,7 @@ impl ScreenHost {
                         && !had_modal
                         && !over_map_button
                         && !self.shell.has_modal()
-                        && !world.world_map.is_open()
+                        && !is_pointer_blocked_by_synthetic_map(&self.shell, world, pointer)
                         && !self.shell.is_input_consumed_at(pointer)
                     {
                         sync_world_camera_to_local_player(world);
@@ -7725,7 +7863,7 @@ impl ScreenHost {
                     if !result.consumed
                         && !had_modal
                         && !self.shell.has_modal()
-                        && !world.world_map.is_open()
+                        && !is_pointer_blocked_by_synthetic_map(&self.shell, world, pointer)
                         && !self.shell.is_input_consumed_at(pointer)
                     {
                         sync_world_camera_to_local_player(world);
@@ -7899,7 +8037,8 @@ impl ScreenHost {
                         }
                         let pointer = PointI::from(*logical);
                         let world_unblocked =
-                            !world.world_map.is_open() && !self.shell.is_input_consumed_at(pointer);
+                            !is_pointer_blocked_by_synthetic_map(&self.shell, world, pointer)
+                                && !self.shell.is_input_consumed_at(pointer);
                         let next_hover = if world_unblocked {
                             sync_world_camera_to_local_player(world);
                             world_picking::pick_world_entity(&world.session, &world.camera, pointer)
@@ -7942,7 +8081,9 @@ impl ScreenHost {
                 let _ = clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui);
                 world.storage_ui.pending_drag = None;
             }
-            if self.shell.has_modal() || world.world_map.is_open() {
+            if self.shell.has_modal()
+                || is_pointer_blocked_by_synthetic_map(&self.shell, world, self.last_cursor)
+            {
                 world.left_world_move_held = false;
                 world.hovered_world_target = None;
             }
@@ -8029,7 +8170,9 @@ impl ScreenHost {
             self.trigger_system_escape(&mut result, false);
         }
         if let Some(world) = self.world.as_mut() {
-            if self.shell.has_modal() || world.world_map.is_open() {
+            if self.shell.has_modal()
+                || is_pointer_blocked_by_synthetic_map(&self.shell, world, self.last_cursor)
+            {
                 world.left_world_move_held = false;
                 world.hovered_world_target = None;
             }
@@ -10542,7 +10685,9 @@ impl ScreenHost {
                 &world.session,
                 skill_screen::local_player_dw_id(&world.session),
             );
-            if self.shell.has_modal() || world.world_map.is_open() {
+            if self.shell.has_modal()
+                || is_pointer_blocked_by_synthetic_map(&self.shell, world, self.last_cursor)
+            {
                 world.left_world_move_held = false;
                 world.hovered_world_target = None;
                 if self.shell.has_modal() {

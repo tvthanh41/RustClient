@@ -175,6 +175,56 @@ pub(crate) fn compute_minimap_radar_crop(
     Some(RadarCrop { src, dst })
 }
 
+pub(crate) fn wor_mps_bounds(wor: &WorFile) -> Option<((i32, i32), (i32, i32))> {
+    if wor.rect_right < wor.rect_left || wor.rect_bottom < wor.rect_top {
+        return None;
+    }
+    let min_x = wor
+        .rect_left
+        .checked_mul(jx2_render::coords::REGION_MPS_WIDTH)?;
+    let min_y = wor
+        .rect_top
+        .checked_mul(jx2_render::coords::REGION_MPS_HEIGHT)?;
+    let max_x = wor
+        .rect_right
+        .checked_add(1)?
+        .checked_mul(jx2_render::coords::REGION_MPS_WIDTH)?;
+    let max_y = wor
+        .rect_bottom
+        .checked_add(1)?
+        .checked_mul(jx2_render::coords::REGION_MPS_HEIGHT)?;
+    (max_x > min_x && max_y > min_y).then_some(((min_x, min_y), (max_x, max_y)))
+}
+
+/// Converts a click `point` inside compact minimap `MapRect` (`panel`) into world MPS.
+// See docs/evidence/minimap-input-and-fullmap-automove.md
+pub(crate) fn screen_to_mps_compact_minimap(
+    point: PointI,
+    panel: RectI,
+    local_mps: (f32, f32),
+    wor: &WorFile,
+) -> Option<WorldMpsCoord> {
+    if panel.is_empty()
+        || !panel.contains(point)
+        || !local_mps.0.is_finite()
+        || !local_mps.1.is_finite()
+    {
+        return None;
+    }
+    let ((min_x, min_y), (max_x_excl, max_y_excl)) = wor_mps_bounds(wor)?;
+    let max_x = max_x_excl.checked_sub(1)?;
+    let max_y = max_y_excl.checked_sub(1)?;
+    let dx = point.x - (panel.x + panel.width / 2);
+    let dy = point.y - (panel.y + panel.height / 2);
+    let mps_x = (f64::from(local_mps.0) + f64::from(dx) / f64::from(MINIMAP_PX_PER_MPS_X))
+        .round()
+        .clamp(f64::from(min_x), f64::from(max_x)) as i32;
+    let mps_y = (f64::from(local_mps.1) + f64::from(dy) / f64::from(MINIMAP_PX_PER_MPS_Y))
+        .round()
+        .clamp(f64::from(min_y), f64::from(max_y)) as i32;
+    Some(WorldMpsCoord::new_2d(mps_x, mps_y))
+}
+
 pub(crate) fn radar_splice_index(screen: &OpenScreen, part: &DrawList) -> usize {
     let item_widget = |item: &DrawItem| item.widget();
     let matches_any = |wid: WidgetId, targets: &[Option<WidgetId>]| {
@@ -523,4 +573,79 @@ fn push_quad(list: &mut DrawList, widget: WidgetId, dst: RectI, panel: RectI, ti
         src: None,
     }));
     list.stats.quads += 1;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_wor(left: i32, top: i32, right: i32, bottom: i32) -> WorFile {
+        WorFile {
+            rect_left: left,
+            rect_top: top,
+            rect_right: right,
+            rect_bottom: bottom,
+            is_indoor: false,
+            ambient_color: [255, 255, 255, 255],
+            wind_speed: [0.0, 0.0, 0.0],
+        }
+    }
+
+    #[test]
+    fn screen_to_mps_compact_minimap_inverts_radar_scale_and_clamps() {
+        let panel = RectI::new(653, 41, 127, 127);
+        let wor = test_wor(67, 77, 105, 100);
+        let local = (67.0 * 512.0 + 400.0 * 16.0, 77.0 * 1024.0 + 300.0 * 32.0);
+        let center = PointI::new(panel.x + panel.width / 2, panel.y + panel.height / 2);
+
+        assert_eq!(
+            screen_to_mps_compact_minimap(center, panel, local, &wor),
+            Some(WorldMpsCoord::new_2d(local.0 as i32, local.1 as i32))
+        );
+        assert_eq!(
+            screen_to_mps_compact_minimap(
+                PointI::new(center.x + 10, center.y - 5),
+                panel,
+                local,
+                &wor,
+            ),
+            Some(WorldMpsCoord::new_2d(
+                local.0 as i32 + 160,
+                local.1 as i32 - 160,
+            ))
+        );
+
+        // Near top-left corner: clamp to wor minimum bounds.
+        let near_tl = (67.0 * 512.0 + 16.0, 77.0 * 1024.0 + 32.0);
+        assert_eq!(
+            screen_to_mps_compact_minimap(PointI::new(panel.x, panel.y), panel, near_tl, &wor),
+            Some(WorldMpsCoord::new_2d(67 * 512, 77 * 1024))
+        );
+
+        // Near bottom-right corner: clamp to wor inclusive maximum bounds.
+        let near_br = (106.0 * 512.0 - 16.0, 101.0 * 1024.0 - 32.0);
+        assert_eq!(
+            screen_to_mps_compact_minimap(
+                PointI::new(panel.right() - 1, panel.bottom() - 1),
+                panel,
+                near_br,
+                &wor,
+            ),
+            Some(WorldMpsCoord::new_2d(106 * 512 - 1, 101 * 1024 - 1))
+        );
+
+        // Outside panel or invalid inputs return None.
+        assert_eq!(
+            screen_to_mps_compact_minimap(PointI::new(panel.x - 1, center.y), panel, local, &wor),
+            None
+        );
+        assert_eq!(
+            screen_to_mps_compact_minimap(center, RectI::new(0, 0, 0, 0), local, &wor),
+            None
+        );
+        assert_eq!(
+            screen_to_mps_compact_minimap(center, panel, (f32::NAN, local.1), &wor),
+            None
+        );
+    }
 }

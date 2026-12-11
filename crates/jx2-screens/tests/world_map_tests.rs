@@ -9,7 +9,10 @@ use jx2_protocol::npc::{C2sNpcCommandSync, S2cSyncWorld};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_render::map_data::ObstacleKind;
-use jx2_screens::host::{world_item_layouts, ScreenHost, LEGACY_WORLD_MAP_HASH};
+use jx2_screens::host::{
+    world_item_layouts, ScreenHost, LEGACY_MINIMAP_HASH, LEGACY_REGIONAL_MAP_HASH,
+    LEGACY_WORLD_MAP_HASH,
+};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, LayoutLoader, PointI, RectI,
@@ -270,7 +273,7 @@ fn tab_map_projects_click_to_automove() {
     assert!(!tab_repeat.consumed);
     assert_eq!(world_map_quads(&host.draw_list(4, &metrics)).len(), 2);
 
-    // Click outside panel_rect leaves consumed == false and emits 0 outbound packets.
+    // Click outside panel_rect passes through to world click-to-move (C2S 0x23) without setting last_dest.
     let outside = host.handle_input(
         &InputEvent::MouseDown {
             button: MouseButton::Left,
@@ -280,11 +283,26 @@ fn tab_map_projects_click_to_automove() {
         &metrics,
     );
     assert!(!outside.consumed);
-    assert!(host
-        .world_session_mut()
-        .unwrap()
-        .drain_outbound_packets()
-        .is_empty());
+    assert!(outside.redraw);
+    let outside_packets = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert_eq!(outside_packets.len(), 1);
+    assert!(matches!(
+        outside_packets[0],
+        ClientPacket::NpcCommandSync(C2sNpcCommandSync { .. })
+    ));
+    assert_eq!(world_map_quads(&host.draw_list(5, &metrics)).len(), 2);
+    let _ = host.handle_input(
+        &InputEvent::MouseUp {
+            button: MouseButton::Left,
+            logical: (50.0, 50.0),
+        },
+        6,
+        &metrics,
+    );
+    // Advance simulation past the C2S 0x23 move-command debounce before clicking inside panel_rect.
+    for step in 1..=10 {
+        host.tick(6 + step * 60);
+    }
 
     // Click inside at (300, 250) -> offset (100, 50) -> MPS (512, 256).
     let inside = host.handle_input(
@@ -292,7 +310,7 @@ fn tab_map_projects_click_to_automove() {
             button: MouseButton::Left,
             logical: (300.0, 250.0),
         },
-        6,
+        650,
         &metrics,
     );
     assert!(inside.consumed);
@@ -965,4 +983,261 @@ fn extracted_map_bounds_mismatch_falls_back_to_active_region_grid() {
     assert!(session
         .request_automove((9 * 512 + 256, 9 * 1024 + 512))
         .is_err());
+}
+
+#[test]
+fn dismissing_overlapping_modal_does_not_click_through_to_regional_or_compact_minimap() {
+    const F4_SORT_CONFIRM_MODAL_HASH: u32 = 0x4A58_3525;
+    const REGIONAL_LAYOUT_INI: &[u8] = b"\
+[wndMain]\r\n\
+._WndType=WndWindow\r\n\
+Left=526\r\n\
+Top=0\r\n\
+Width=274\r\n\
+Height=294\r\n\
+\r\n\
+[MapRect]\r\n\
+._WndType=WndWindow\r\n\
+._Parent=wndMain\r\n\
+Left=2\r\n\
+Top=40\r\n\
+Width=252\r\n\
+Height=252\r\n";
+    const COMPACT_OVERLAPPING_MODAL_INI: &[u8] = b"\
+[wndMain]\r\n\
+._WndType=WndWindow\r\n\
+Left=400\r\n\
+Top=160\r\n\
+Width=150\r\n\
+Height=170\r\n\
+\r\n\
+[MapRect]\r\n\
+._WndType=WndWindow\r\n\
+._Parent=wndMain\r\n\
+Left=4\r\n\
+Top=41\r\n\
+Width=127\r\n\
+Height=127\r\n";
+
+    let metrics = FixedMetrics { per_char: 7 };
+    let base_vfs = item_vfs();
+    let map_vfs = synthetic_10x10_extracted_map_vfs(MapRegionRect::new(0, 0, 9, 9));
+
+    let find_text_center = |host: &mut ScreenHost, now_ms: u32, label: &str| -> PointI {
+        host.draw_list(now_ms, &metrics)
+            .items
+            .iter()
+            .find_map(|item| match item {
+                DrawItem::Text(t) if t.text.as_ref() == label => Some(t.rect.center()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("expected drawn text {label:?}"))
+    };
+
+    // 1. Regional map (0x7d4f1e51) at default 800x600: MapRect [528..780, 40..292] overlaps
+    // F4_SORT_CONFIRM_MODAL_HASH Cancel button [408..536, 244..270] at (532, 255).
+    {
+        let mut host = world_host_with_window(
+            &base_vfs,
+            Some(parse_layout(REGIONAL_LAYOUT_INI, LEGACY_REGIONAL_MAP_HASH)),
+        );
+        host.set_world_vfs(Arc::clone(&map_vfs));
+        feed_s2c(
+            &mut host,
+            &ServerPacket::SyncWorld(S2cSyncWorld {
+                subworld_id: 555,
+                region_id: RegionCoord::new(2, 2).region_id(),
+                weather: 0,
+                reserved: [0; 4],
+            }),
+        );
+        player_normal(&mut host, 1001, 2 * 512 + 256, 2 * 1024 + 512);
+        host.tick(100);
+        let _ = host.world_session_mut().unwrap().drain_outbound_packets();
+
+        // Open F4 and click Sort to open F4_SORT_CONFIRM_MODAL_HASH.
+        let _ = host.handle_input(
+            &InputEvent::KeyDown {
+                code: KeyCode::F4,
+                is_repeat: false,
+            },
+            110,
+            &metrics,
+        );
+        let sort_pt = find_text_center(&mut host, 120, "Sort");
+        let _ = host.handle_input(
+            &InputEvent::MouseMove {
+                physical: (f64::from(sort_pt.x), f64::from(sort_pt.y)),
+                logical: (sort_pt.x as f32, sort_pt.y as f32),
+            },
+            125,
+            &metrics,
+        );
+        let _ = host.handle_input(
+            &InputEvent::MouseDown {
+                button: MouseButton::Left,
+                logical: (sort_pt.x as f32, sort_pt.y as f32),
+            },
+            130,
+            &metrics,
+        );
+        assert!(host.shell().has_modal());
+
+        // Click inside the overlap between Cancel button and regional MapRect.
+        let overlap = (532.0f32, 255.0f32);
+        let _ = host.handle_input(
+            &InputEvent::MouseMove {
+                physical: (f64::from(overlap.0), f64::from(overlap.1)),
+                logical: overlap,
+            },
+            135,
+            &metrics,
+        );
+        let dismiss = host.handle_input(
+            &InputEvent::MouseDown {
+                button: MouseButton::Left,
+                logical: overlap,
+            },
+            140,
+            &metrics,
+        );
+        assert_eq!(dismiss.closed, Some(F4_SORT_CONFIRM_MODAL_HASH));
+        assert!(!host.shell().has_modal());
+        assert!(
+            host.world_session_mut()
+                .unwrap()
+                .drain_outbound_packets()
+                .is_empty(),
+            "dismissing overlapping modal must not click through to 0x7d4f1e51 auto-move"
+        );
+
+        // Close F4 and verify clicking the same MapRect point now starts regional auto-move.
+        let _ = host.handle_input(
+            &InputEvent::KeyDown {
+                code: KeyCode::F4,
+                is_repeat: false,
+            },
+            150,
+            &metrics,
+        );
+        let map_click = host.handle_input(
+            &InputEvent::MouseDown {
+                button: MouseButton::Left,
+                logical: overlap,
+            },
+            160,
+            &metrics,
+        );
+        assert!(map_click.consumed);
+        let packets = host.world_session_mut().unwrap().drain_outbound_packets();
+        assert_eq!(packets.len(), 1);
+        assert!(matches!(
+            packets[0],
+            ClientPacket::NpcCommandSync(C2sNpcCommandSync { .. })
+        ));
+    }
+
+    // 2. Compact minimap (0xa1b1d57c) overlapped by F4_SORT_CONFIRM_MODAL_HASH Cancel button.
+    {
+        let mut host = world_host_with_window(
+            &base_vfs,
+            Some(parse_layout(
+                COMPACT_OVERLAPPING_MODAL_INI,
+                LEGACY_MINIMAP_HASH,
+            )),
+        );
+        host.set_world_vfs(Arc::clone(&map_vfs));
+        feed_s2c(
+            &mut host,
+            &ServerPacket::SyncWorld(S2cSyncWorld {
+                subworld_id: 555,
+                region_id: RegionCoord::new(2, 2).region_id(),
+                weather: 0,
+                reserved: [0; 4],
+            }),
+        );
+        player_normal(&mut host, 1001, 2 * 512 + 256, 2 * 1024 + 512);
+        host.tick(100);
+        let _ = host.world_session_mut().unwrap().drain_outbound_packets();
+
+        let _ = host.handle_input(
+            &InputEvent::KeyDown {
+                code: KeyCode::F4,
+                is_repeat: false,
+            },
+            110,
+            &metrics,
+        );
+        let sort_pt = find_text_center(&mut host, 120, "Sort");
+        let _ = host.handle_input(
+            &InputEvent::MouseMove {
+                physical: (f64::from(sort_pt.x), f64::from(sort_pt.y)),
+                logical: (sort_pt.x as f32, sort_pt.y as f32),
+            },
+            125,
+            &metrics,
+        );
+        let _ = host.handle_input(
+            &InputEvent::MouseDown {
+                button: MouseButton::Left,
+                logical: (sort_pt.x as f32, sort_pt.y as f32),
+            },
+            130,
+            &metrics,
+        );
+        assert!(host.shell().has_modal());
+
+        // Click inside the overlap between Cancel button [408..536, 244..270] and compact MapRect [404..531, 201..328].
+        let overlap = (480.0f32, 255.0f32);
+        let _ = host.handle_input(
+            &InputEvent::MouseMove {
+                physical: (f64::from(overlap.0), f64::from(overlap.1)),
+                logical: overlap,
+            },
+            135,
+            &metrics,
+        );
+        let dismiss = host.handle_input(
+            &InputEvent::MouseDown {
+                button: MouseButton::Left,
+                logical: overlap,
+            },
+            140,
+            &metrics,
+        );
+        assert_eq!(dismiss.closed, Some(F4_SORT_CONFIRM_MODAL_HASH));
+        assert!(!host.shell().has_modal());
+        assert!(
+            host.world_session_mut()
+                .unwrap()
+                .drain_outbound_packets()
+                .is_empty(),
+            "dismissing overlapping modal must not click through to 0xa1b1d57c auto-move"
+        );
+
+        // Close F4 and verify clicking the same MapRect point now starts compact minimap auto-move.
+        let _ = host.handle_input(
+            &InputEvent::KeyDown {
+                code: KeyCode::F4,
+                is_repeat: false,
+            },
+            150,
+            &metrics,
+        );
+        let map_click = host.handle_input(
+            &InputEvent::MouseDown {
+                button: MouseButton::Left,
+                logical: overlap,
+            },
+            160,
+            &metrics,
+        );
+        assert!(map_click.consumed);
+        let packets = host.world_session_mut().unwrap().drain_outbound_packets();
+        assert_eq!(packets.len(), 1);
+        assert!(matches!(
+            packets[0],
+            ClientPacket::NpcCommandSync(C2sNpcCommandSync { .. })
+        ));
+    }
 }

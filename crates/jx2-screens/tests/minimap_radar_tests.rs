@@ -4,10 +4,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use jx2_app::input::{InputEvent, MouseButton};
+use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
-use jx2_protocol::npc::S2cSyncWorld;
+use jx2_protocol::npc::{C2sNpcCommandSync, S2cSyncWorld};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
-use jx2_protocol::{ProtocolDispatcher, ServerPacket};
+use jx2_protocol::{ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_screens::host::{
     load_runtime_fonts, open_legacy_sprite_source, parse_shichen_names, ScreenHost,
@@ -912,4 +913,240 @@ fn tick_binds_minimap_and_regional_map_text_widgets_and_keeps_regional_time_hidd
         .is_some(),
         "txtFlagPos must be emitted with formatted destination coordinates"
     );
+}
+
+#[test]
+fn compact_minimap_click_starts_automove_and_outside_regional_map_moves_character() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping real client test: data dir not found");
+        return;
+    };
+    let metrics = FixedMetrics { per_char: 7 };
+
+    // 1. Compact minimap (0xa1b1d57c) MapRect click starts auto-move (C2S 0x23) and updates txtFlagPos.
+    let minimap_source =
+        sprite_source_with_override(&data_dir, LEGACY_MINIMAP_HASH, TEST_MINIMAP_LAYOUT, true);
+    let mut minimap_host = open_radar_world_host(&data_dir, minimap_source, LEGACY_MINIMAP_HASH);
+    let mut now_ms = 100u32;
+    let mps_x = 90 * 512 + 256;
+    let mps_y = 93 * 1024 + 512;
+    enter_map(
+        &mut minimap_host,
+        100,
+        RegionCoord::new(90, 93),
+        (mps_x, mps_y),
+        &mut now_ms,
+    );
+    let _ = minimap_host
+        .world_session_mut()
+        .unwrap()
+        .drain_outbound_packets();
+
+    let compact_map_rect = {
+        let screen = minimap_host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_MINIMAP_HASH)
+            .expect("0xa1b1d57c open");
+        screen
+            .tree
+            .widget(screen.tree.find("MapRect").expect("MapRect"))
+            .unwrap()
+            .absolute
+    };
+
+    // Click +10px east, +5px south of MapRect center -> (+160, +160) MPS from player.
+    let center_x = compact_map_rect.x + compact_map_rect.width / 2;
+    let center_y = compact_map_rect.y + compact_map_rect.height / 2;
+    let click_x = center_x + 10;
+    let click_y = center_y + 5;
+    let compact_click = minimap_host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical: (click_x as f32, click_y as f32),
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(compact_click.consumed);
+    assert!(compact_click.redraw);
+    let compact_packets = minimap_host
+        .world_session_mut()
+        .unwrap()
+        .drain_outbound_packets();
+    assert_eq!(
+        compact_packets.len(),
+        1,
+        "compact minimap MapRect click must emit C2S 0x23 auto-move"
+    );
+    assert!(matches!(
+        compact_packets[0],
+        ClientPacket::NpcCommandSync(C2sNpcCommandSync { .. })
+    ));
+
+    now_ms += 16;
+    minimap_host.tick(now_ms);
+    let flag_text = {
+        let screen = minimap_host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_MINIMAP_HASH)
+            .unwrap();
+        let id = screen.tree.find("txtFlagPos").unwrap();
+        screen
+            .tree
+            .widget(id)
+            .unwrap()
+            .props
+            .get_text("$Text")
+            .map(|s| s.into_owned())
+            .unwrap_or_default()
+    };
+    let expected_flag = format!("{}/{}", (mps_x + 160) / 256, (mps_y + 160) / 512);
+    assert_eq!(
+        flag_text, expected_flag,
+        "compact minimap click must update last_dest / txtFlagPos"
+    );
+
+    // 2. Expanded regional map (0x7d4f1e51): clicking outside 0x7d4f1e51 bounds reaches world
+    // click-to-move (C2S 0x23), hold-move, and wheel zoom without setting txtFlagPos.
+    let regional_source = sprite_source_with_override(
+        &data_dir,
+        LEGACY_REGIONAL_MAP_HASH,
+        TEST_REGIONAL_MAP_LAYOUT,
+        true,
+    );
+    let mut regional_host =
+        open_radar_world_host(&data_dir, regional_source, LEGACY_REGIONAL_MAP_HASH);
+    let mut reg_now_ms = 100u32;
+    enter_map(
+        &mut regional_host,
+        100,
+        RegionCoord::new(90, 93),
+        (mps_x, mps_y),
+        &mut reg_now_ms,
+    );
+    let _ = regional_host
+        .world_session_mut()
+        .unwrap()
+        .drain_outbound_packets();
+
+    // Toggle Tab closed then open so `open_legacy_regional_map` sets `world.world_map.set_open(true)`.
+    let tab_close = regional_host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::Tab,
+            is_repeat: false,
+        },
+        reg_now_ms + 8,
+        &metrics,
+    );
+    assert!(tab_close.consumed);
+    let tab_open = regional_host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::Tab,
+            is_repeat: false,
+        },
+        reg_now_ms + 12,
+        &metrics,
+    );
+    assert!(tab_open.consumed);
+    assert!(regional_host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_REGIONAL_MAP_HASH));
+
+    // Verify world click outside 0x7d4f1e51 (which is at x=526..800, y=0..294) triggers C2S 0x23.
+    let outside_pos = (120.0f32, 420.0f32);
+    let _ = regional_host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (f64::from(outside_pos.0), f64::from(outside_pos.1)),
+            logical: outside_pos,
+        },
+        reg_now_ms + 14,
+        &metrics,
+    );
+    let outside_click = regional_host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical: outside_pos,
+        },
+        reg_now_ms + 16,
+        &metrics,
+    );
+    assert!(!outside_click.consumed);
+    assert!(outside_click.redraw);
+    let outside_packets = regional_host
+        .world_session_mut()
+        .unwrap()
+        .drain_outbound_packets();
+    assert_eq!(
+        outside_packets.len(),
+        1,
+        "left-click outside 0x7d4f1e51 must trigger world click-to-move (C2S 0x23)"
+    );
+    assert!(matches!(
+        outside_packets[0],
+        ClientPacket::NpcCommandSync(C2sNpcCommandSync { .. })
+    ));
+
+    // Holding left mouse outside 0x7d4f1e51 re-issues world move on tick after debounce.
+    reg_now_ms += 400;
+    regional_host.tick(reg_now_ms);
+    let hold_packets = regional_host
+        .world_session_mut()
+        .unwrap()
+        .drain_outbound_packets();
+    assert_eq!(
+        hold_packets.len(),
+        1,
+        "left-hold outside 0x7d4f1e51 must keep re-issuing world move"
+    );
+    let _ = regional_host.handle_input(
+        &InputEvent::MouseUp {
+            button: MouseButton::Left,
+            logical: outside_pos,
+        },
+        reg_now_ms + 16,
+        &metrics,
+    );
+
+    // Mouse wheel outside 0x7d4f1e51 zooms the world camera.
+    let zoom_before = regional_host.world_camera().expect("world camera").zoom;
+    let wheel_res = regional_host.handle_input(
+        &InputEvent::MouseWheel {
+            delta_x: 0.0,
+            delta_y: 1.0,
+        },
+        reg_now_ms + 32,
+        &metrics,
+    );
+    assert!(wheel_res.consumed);
+    assert_ne!(
+        regional_host.world_camera().expect("world camera").zoom,
+        zoom_before,
+        "wheel zoom outside 0x7d4f1e51 must adjust camera zoom"
+    );
+
+    // txtFlagPos must still be empty because outside clicks did not trigger minimap auto-move.
+    let reg_flag_text = {
+        let screen = regional_host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_REGIONAL_MAP_HASH)
+            .unwrap();
+        let id = screen.tree.find("txtFlagPos").unwrap();
+        screen
+            .tree
+            .widget(id)
+            .unwrap()
+            .props
+            .get_text("$Text")
+            .map(|s| s.into_owned())
+            .unwrap_or_default()
+    };
+    assert_eq!(reg_flag_text, "");
 }
