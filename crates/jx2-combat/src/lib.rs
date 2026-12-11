@@ -12,10 +12,11 @@ pub use cooldown::{CombatCooldowns, SkillMutexTable};
 /// Exposes missile data to the combat simulation and presentation consumers. Legacy anchor: 0x0045caf0.
 pub use data::missile_def::{MissileDef, MissileResDef, MissileTable};
 pub use data::{
-    eval_link, format_skill_tooltip, format_skill_tooltip_with_context, resolve_level_from_script,
-    resolve_skill_ani_name, CurveKind, CurvePoint, MagicFactorEntry, SkillCombatRow, SkillDef,
-    SkillLevelData, SkillResourceEntry, SkillSfxSlot, SkillStateTitleTable, SkillTable,
-    SkillTooltipPlayerContext, COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
+    eval_link, format_skill_tooltip, format_skill_tooltip_with_context, resolve_combat_sound_path,
+    resolve_level_from_script, resolve_skill_ani_name, CurveKind, CurvePoint, MagicFactorEntry,
+    SkillCombatRow, SkillDef, SkillLevelData, SkillResourceEntry, SkillSfxSlot, SkillSoundSlot,
+    SkillStateTitleTable, SkillTable, SkillTooltipPlayerContext, COMBAT_SOUND_PREFIX_GBK,
+    COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
 };
 pub use error::CombatError;
 pub use feedback::{

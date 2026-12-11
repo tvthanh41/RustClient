@@ -1,6 +1,9 @@
 use std::path::Path;
 
-use jx2_combat::{resolve_skill_ani_name, SkillResourceEntry, SkillSfxSlot, SkillTable};
+use jx2_combat::{
+    resolve_combat_sound_path, resolve_skill_ani_name, SkillResourceEntry, SkillSfxSlot,
+    SkillSoundSlot, SkillTable, COMBAT_SOUND_PREFIX_GBK,
+};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
@@ -404,5 +407,252 @@ fn real_pak_skill_res_parses_animation_sfx_and_blade_fields() {
     assert_eq!(
         resolve_skill_ani_name(s557, false, false, 0, false, false, 1, 0, 0),
         Some("攻击01".to_string())
+    );
+
+    // Skill 26: LauncherBurstSound_1/2 + waittime 27.
+    assert_eq!(
+        decode_gbk(&s26.launcher_burst_sound[0].raw_path),
+        r"少林\金钟罩A.wav"
+    );
+    assert_eq!(s26.launcher_burst_sound[0].waittime_ticks, 0);
+    assert_eq!(
+        decode_gbk(&s26.launcher_burst_sound[1].raw_path),
+        r"少林\金钟罩B.wav"
+    );
+    assert_eq!(s26.launcher_burst_sound[1].waittime_ticks, 27);
+
+    // Skill 44: LauncherBurstSound_2 with negative waittime -1.
+    assert_eq!(
+        decode_gbk(&s44.launcher_burst_sound[0].raw_path),
+        r"少林\如来神掌A1.wav"
+    );
+    assert_eq!(
+        decode_gbk(&s44.launcher_burst_sound[1].raw_path),
+        r"少林\如来神掌A2.wav"
+    );
+    assert_eq!(s44.launcher_burst_sound[1].waittime_ticks, -1);
+
+    // Skill 9: trailing `-` random variant (`普通\琴攻击03.wav-`), verified against sound.pak.
+    let s9 = skills.resource_entry(9).expect("skill 9 entry");
+    let (s9_v0, s9_loop) =
+        resolve_combat_sound_path(&s9.launcher_burst_sound[0].raw_path, false, 0)
+            .expect("skill 9 sound v0");
+    let (s9_v2, _) = resolve_combat_sound_path(&s9.launcher_burst_sound[0].raw_path, false, 5)
+        .expect("skill 9 sound v2");
+    assert!(!s9_loop);
+    assert_eq!(decode_gbk(&s9_v0), r"\sound\技能音效\普通\琴攻击00.wav");
+    assert_eq!(decode_gbk(&s9_v2), r"\sound\技能音效\普通\琴攻击02.wav");
+
+    // Skill 70: `,` crit split.
+    let s70 = skills.resource_entry(70).expect("skill 70 entry");
+    let (s70_norm, s70_loop) =
+        resolve_combat_sound_path(&s70.launcher_burst_sound[0].raw_path, false, 0)
+            .expect("skill 70 normal");
+    let (s70_crit, _) = resolve_combat_sound_path(&s70.launcher_burst_sound[0].raw_path, true, 0)
+        .expect("skill 70 crit");
+    assert!(!s70_loop);
+    assert_eq!(
+        decode_gbk(&s70_norm),
+        r"\sound\技能音效\唐门\暴雨梨花针A.wav"
+    );
+    assert_eq!(
+        decode_gbk(&s70_crit),
+        r"\sound\技能音效\唐门\暴雨梨花针B.wav"
+    );
+
+    // Skill 91: trailing `+` looping flag + waittime 18.
+    let s91 = skills.resource_entry(91).expect("skill 91 entry");
+    assert_eq!(s91.launcher_burst_sound[0].waittime_ticks, 18);
+    let (s91_path, s91_loop) =
+        resolve_combat_sound_path(&s91.launcher_burst_sound[0].raw_path, false, 0)
+            .expect("skill 91 sound");
+    assert!(s91_loop);
+    assert_eq!(decode_gbk(&s91_path), r"\sound\技能音效\峨嵋\随意曲.wav");
+
+    // Leading-backslash relative sub-paths (e.g. missle_res.txt ID 667/669) still prepend `\sound\技能音效\`.
+    let (m667_path, m667_loop) =
+        resolve_combat_sound_path(b"\\\xc6\xe4\xcb\xfb\\\xc5\xda\xbb\xf7.wav", false, 0)
+            .expect("missile 667 sound");
+    let (m669_path, m669_loop) =
+        resolve_combat_sound_path(b"\\\xc6\xe4\xcb\xfb\\\xbb\xf0\xd1\xe6.wav", false, 0)
+            .expect("missile 669 sound");
+    assert!(!m667_loop);
+    assert!(!m669_loop);
+    assert_eq!(decode_gbk(&m667_path), r"\sound\技能音效\其他\炮击.wav");
+    assert_eq!(decode_gbk(&m669_path), r"\sound\技能音效\其他\火焰.wav");
+
+    // Verify resolved GBK bytes actually hit `sound.pak` when present.
+    let sound_pak = data_dir.join("sound.pak");
+    if sound_pak.exists() {
+        if let Ok(archive) = PakArchive::open(&sound_pak) {
+            vfs.add_package(archive);
+            assert!(vfs.contains_hash(jx2_vfs::hash_bytes(&s9_v0)));
+            assert!(vfs.contains_hash(jx2_vfs::hash_bytes(&s9_v2)));
+            assert!(vfs.contains_hash(jx2_vfs::hash_bytes(&s70_norm)));
+            assert!(vfs.contains_hash(jx2_vfs::hash_bytes(&s70_crit)));
+            assert!(vfs.contains_hash(jx2_vfs::hash_bytes(&s91_path)));
+            assert!(vfs.contains_hash(jx2_vfs::hash_bytes(&m667_path)));
+            assert!(vfs.contains_hash(jx2_vfs::hash_bytes(&m669_path)));
+        }
+    }
+}
+
+#[test]
+fn parses_skill_res_audio_columns_25_to_30() {
+    let header = [
+        "ID",
+        "LauncherBurstSound_1",
+        "LauncherBurstSoundWaittime_1",
+        "LauncherBurstSound_2",
+        "LauncherBurstSoundWaittime_2",
+        "TargetSound",
+        "PersistSound",
+    ]
+    .join("\t");
+
+    let row1 = [
+        "200",
+        r"shaolin\burst1.wav",
+        "18",
+        r"shaolin\burst2.wav+",
+        "-1",
+        r"shaolin\hit_a.wav,shaolin\hit_b.wav",
+        r"shaolin\aura.wav+",
+    ]
+    .join("\t");
+
+    let row2 = ["201", "", "", "", "", "", ""].join("\t");
+
+    let tsv = format!("{header}\n{row1}\n{row2}\n");
+    let mut table = SkillTable::empty();
+    table.load_skill_res_bytes(tsv.as_bytes());
+
+    let e200 = table.resource_entry(200).expect("row 200 parsed");
+    assert_eq!(
+        e200.launcher_burst_sound[0],
+        SkillSoundSlot {
+            raw_path: br"shaolin\burst1.wav".to_vec(),
+            waittime_ticks: 18,
+        }
+    );
+    assert_eq!(
+        e200.launcher_burst_sound[1],
+        SkillSoundSlot {
+            raw_path: br"shaolin\burst2.wav+".to_vec(),
+            waittime_ticks: -1,
+        }
+    );
+    assert_eq!(
+        e200.target_sound,
+        SkillSoundSlot {
+            raw_path: br"shaolin\hit_a.wav,shaolin\hit_b.wav".to_vec(),
+            waittime_ticks: 0,
+        }
+    );
+    assert_eq!(
+        e200.persist_sound,
+        SkillSoundSlot {
+            raw_path: br"shaolin\aura.wav+".to_vec(),
+            waittime_ticks: 0,
+        }
+    );
+
+    let e201 = table.resource_entry(201).expect("row 201 parsed");
+    assert_eq!(
+        e201.launcher_burst_sound,
+        [SkillSoundSlot::default(), SkillSoundSlot::default()]
+    );
+    assert_eq!(e201.target_sound, SkillSoundSlot::default());
+    assert_eq!(e201.persist_sound, SkillSoundSlot::default());
+}
+
+#[test]
+fn resolve_combat_sound_path_handles_prefix_comma_plus_and_dash() {
+    assert_eq!(
+        COMBAT_SOUND_PREFIX_GBK,
+        b"\\sound\\\xbc\xbc\xc4\xdc\xd2\xf4\xd0\xa7\\"
+    );
+
+    // Empty / whitespace / bare-slash cells return None.
+    assert_eq!(resolve_combat_sound_path(b"", false, 0), None);
+    assert_eq!(resolve_combat_sound_path(b"   \t ", true, 0), None);
+    assert_eq!(resolve_combat_sound_path(b"+", false, 0), None);
+    assert_eq!(resolve_combat_sound_path(b"\\", false, 0), None);
+    assert_eq!(resolve_combat_sound_path(b"/", false, 0), None);
+    assert_eq!(resolve_combat_sound_path(b"\\\\", false, 0), None);
+    assert_eq!(resolve_combat_sound_path(b"/+", false, 0), None);
+
+    // Plain relative path prepends `\sound\技能音效\`.
+    let mut expected_plain = COMBAT_SOUND_PREFIX_GBK.to_vec();
+    expected_plain.extend_from_slice(br"fx\slash.wav");
+    assert_eq!(
+        resolve_combat_sound_path(br" fx\slash.wav ", false, 0),
+        Some((expected_plain, false))
+    );
+
+    // Leading-slash relative sub-paths strip leading slashes and prepend `\sound\技能音效\`.
+    let mut expected_leading_bs = COMBAT_SOUND_PREFIX_GBK.to_vec();
+    expected_leading_bs.extend_from_slice(b"\xc6\xe4\xcb\xfb\\\xc5\xda\xbb\xf7.wav");
+    assert_eq!(
+        resolve_combat_sound_path(b"\\\xc6\xe4\xcb\xfb\\\xc5\xda\xbb\xf7.wav", false, 0),
+        Some((expected_leading_bs, false))
+    );
+    let mut expected_leading_fs = COMBAT_SOUND_PREFIX_GBK.to_vec();
+    expected_leading_fs.extend_from_slice(b"fx/slash.wav");
+    assert_eq!(
+        resolve_combat_sound_path(b"/fx/slash.wav+", false, 0),
+        Some((expected_leading_fs, true))
+    );
+
+    // Already rooted `\sound\` or `/sound/` paths (case-insensitive) are preserved without double prefix.
+    assert_eq!(
+        resolve_combat_sound_path(br"\sound\custom.wav", false, 0),
+        Some((br"\sound\custom.wav".to_vec(), false))
+    );
+    assert_eq!(
+        resolve_combat_sound_path(br"\Sound\Custom.wav", false, 0),
+        Some((br"\Sound\Custom.wav".to_vec(), false))
+    );
+    assert_eq!(
+        resolve_combat_sound_path(b"/sound/custom.wav+", false, 0),
+        Some((b"/sound/custom.wav".to_vec(), true))
+    );
+    assert_eq!(
+        resolve_combat_sound_path(b"/SOUND/custom.wav", false, 0),
+        Some((b"/SOUND/custom.wav".to_vec(), false))
+    );
+
+    // Comma `,` crit split: `!crit` -> token 0, `crit` -> token 1; missing token 1 falls back to token 0.
+    let mut expected_a = COMBAT_SOUND_PREFIX_GBK.to_vec();
+    expected_a.extend_from_slice(b"hit_a.wav");
+    let mut expected_b = COMBAT_SOUND_PREFIX_GBK.to_vec();
+    expected_b.extend_from_slice(b"hit_b.wav");
+    assert_eq!(
+        resolve_combat_sound_path(b"hit_a.wav, hit_b.wav+", false, 0),
+        Some((expected_a.clone(), false))
+    );
+    assert_eq!(
+        resolve_combat_sound_path(b"hit_a.wav, hit_b.wav+", true, 0),
+        Some((expected_b, true))
+    );
+    assert_eq!(
+        resolve_combat_sound_path(b"hit_a.wav,", true, 0),
+        Some((expected_a, false))
+    );
+
+    // Trailing `-` replaces trailing 6 bytes (`<N>.wav-`) with `<seed % N>.wav` (GBK bytes preserved).
+    // Raw GBK for `普通\琴攻击03.wav-`.
+    let gbk_dash = b"\xc6\xd5\xcd\xa8\\\xc7\xd9\xb9\xa5\xbb\xf703.wav-";
+    let mut expected_v0 = COMBAT_SOUND_PREFIX_GBK.to_vec();
+    expected_v0.extend_from_slice(b"\xc6\xd5\xcd\xa8\\\xc7\xd9\xb9\xa5\xbb\xf700.wav");
+    let mut expected_v2 = COMBAT_SOUND_PREFIX_GBK.to_vec();
+    expected_v2.extend_from_slice(b"\xc6\xd5\xcd\xa8\\\xc7\xd9\xb9\xa5\xbb\xf702.wav");
+    assert_eq!(
+        resolve_combat_sound_path(gbk_dash, false, 0),
+        Some((expected_v0, false))
+    );
+    assert_eq!(
+        resolve_combat_sound_path(gbk_dash, false, 5),
+        Some((expected_v2, false))
     );
 }

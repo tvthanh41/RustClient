@@ -1,6 +1,9 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use jx2_audio::{AudioEngine, PlayOutcome, SoundListTable, TitleMusicConfig};
+use jx2_audio::{
+    AudioEngine, AudioError, NpcActionSoundTable, PlayOutcome, SoundListTable, TitleMusicConfig,
+    NPC_ACTION_SOUND_TABLE_HASH, NPC_ACTION_SOUND_TABLE_RAW_PATH,
+};
 use jx2_vfs::{hash_bytes, FindFileMode, PakArchive, VirtualFileSystem, MAGIC_PACK};
 
 const DATA_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original\data";
@@ -277,4 +280,138 @@ fn real_data_sound_list_and_gbk_music_integration() {
         frames(&mut audio, 4);
         assert!(audio.is_music_playing());
     }
+
+    // Verify real `\settings\music\人物动作声音表.txt` loads and resolves playable `\Sound\...` entries.
+    if vfs.contains_hash(NPC_ACTION_SOUND_TABLE_HASH) {
+        let npc_sounds =
+            NpcActionSoundTable::load_from_vfs(&vfs).expect("load real 人物动作声音表.txt");
+        assert!(
+            npc_sounds.len() >= 4,
+            "expected at least 4 player body rows"
+        );
+        let mut playable_found = false;
+        for row_idx in 0..npc_sounds.len() {
+            for action_idx in 0..15 {
+                if let Some(raw_path) = npc_sounds.action_sound_raw(row_idx, action_idx) {
+                    assert!(raw_path.starts_with(b"\\Sound\\"));
+                    if vfs.contains_hash(hash_bytes(&raw_path)) {
+                        let outcome = audio
+                            .play_sfx_at_raw_with(&raw_path, 0.0, 0.0, false)
+                            .expect("play real NPC action sfx");
+                        assert!(matches!(outcome, PlayOutcome::Played { .. }));
+                        playable_found = true;
+                        break;
+                    }
+                }
+            }
+            if playable_found {
+                break;
+            }
+        }
+        assert!(
+            playable_found,
+            "expected at least one playable action sound in sound.pak"
+        );
+    }
+}
+
+#[test]
+fn npc_action_sound_table_parses_gbk_rows_and_prepends_sound_prefix() {
+    assert_eq!(
+        hash_bytes(NPC_ACTION_SOUND_TABLE_RAW_PATH),
+        NPC_ACTION_SOUND_TABLE_HASH
+    );
+
+    // Header row + 2 data rows (col 0 = label, cols 1..=15 = LogicalAction 0..=14).
+    let mut tsv = Vec::new();
+    tsv.extend_from_slice(
+        b"Name\tStand\tStand1\tFightStand\tWalk\tRun\tAtk1\tAtk2\tAtk3\tMagic\tHurt\tDeath\tSit\tJump\tRideWalk\tRideRun\r\n",
+    );
+    // Row 0: action 3 (Walk) has GBK relative path, action 14 (RideRun) has leading `\`.
+    tsv.extend_from_slice(b"BodyMale\t\t\t\t");
+    tsv.extend_from_slice(b"\xbd\xc5\xb2\xbd\\walk.wav"); // `脚步\walk.wav`
+    tsv.extend_from_slice(b"\t\t\t\t\t\t\t\t\t\t\t\\horse\\run.wav\r\n");
+    // Row 1: already prefixed with `\Sound\`.
+    tsv.extend_from_slice(b"NpcWolf\t\\Sound\\npc\\wolf_idle.wav\r\n");
+
+    let pak = build_pack(vec![(NPC_ACTION_SOUND_TABLE_HASH, tsv)]);
+    let mut vfs = VirtualFileSystem::new(".", FindFileMode::PakFirst);
+    vfs.add_package(pak);
+
+    let table = NpcActionSoundTable::load_from_vfs(&vfs).expect("load synthetic table");
+    assert_eq!(table.len(), 2);
+    assert!(!table.is_empty());
+
+    assert_eq!(table.action_sound_raw(0, 0), None);
+    assert_eq!(
+        table.action_sound_raw(0, 3),
+        Some(b"\\Sound\\\xbd\xc5\xb2\xbd\\walk.wav".to_vec())
+    );
+    assert_eq!(
+        table.action_sound_raw(0, 14),
+        Some(b"\\Sound\\horse\\run.wav".to_vec())
+    );
+    assert_eq!(table.action_sound_raw(0, 15), None);
+    assert_eq!(
+        table.action_sound_raw(1, 0),
+        Some(b"\\Sound\\npc\\wolf_idle.wav".to_vec())
+    );
+    assert_eq!(table.action_sound_raw(2, 0), None);
+
+    // Missing table returns AudioError::NotFound.
+    let empty_vfs = VirtualFileSystem::new(".", FindFileMode::PakFirst);
+    let err = NpcActionSoundTable::load_from_vfs(&empty_vfs).expect_err("missing table");
+    assert!(matches!(err, AudioError::NotFound { .. }));
+}
+
+#[test]
+fn play_sfx_at_raw_with_supports_spatial_looping_and_culling() {
+    let sfx_raw = b"\\Sound\\\xbd\xc5\xb2\xbd\\step.wav";
+    // 8 samples at 48_000 Hz finishes quickly if non-looping, stays alive if looping.
+    let pak = build_pack(vec![(hash_bytes(sfx_raw), tiny_wav(48_000, 8))]);
+
+    let mut vfs = VirtualFileSystem::new(".", FindFileMode::PakFirst);
+    vfs.add_package(pak);
+
+    let mut audio = AudioEngine::mock(Arc::new(vfs)).expect("mock engine");
+    audio.set_listener(100.0, 100.0);
+
+    // Out-of-range looping call is culled without allocating a voice.
+    let culled = audio
+        .play_sfx_at_raw_with(sfx_raw, 5_000.0, 5_000.0, true)
+        .expect("out-of-range spatial call");
+    assert_eq!(culled, PlayOutcome::SkippedOutOfRange);
+    assert_eq!(audio.sfx().active_voices(), 0);
+
+    // In-range looping call stays active past clip duration until explicitly stopped.
+    let looping_out = audio
+        .play_sfx_at_raw_with(sfx_raw, 120.0, 100.0, true)
+        .expect("in-range looping spatial call");
+    assert!(matches!(looping_out, PlayOutcome::Played { .. }));
+    assert_eq!(audio.sfx().active_voices(), 1);
+    frames(&mut audio, 64);
+    assert_eq!(
+        audio.sfx().active_voices(),
+        1,
+        "looping spatial SFX must stay active past clip duration"
+    );
+    assert_eq!(audio.sfx().bank().pinned_count(), 1);
+
+    audio.stop_sfx_raw(sfx_raw);
+    assert_eq!(audio.sfx().active_voices(), 0);
+    assert_eq!(audio.sfx().bank().pinned_count(), 0);
+
+    // Delegated play_sfx_at_raw (looping = false) still finishes and unpins naturally.
+    let oneshot_out = audio
+        .play_sfx_at_raw(sfx_raw, 120.0, 100.0)
+        .expect("in-range one-shot spatial call");
+    assert!(matches!(oneshot_out, PlayOutcome::Played { .. }));
+    assert_eq!(audio.sfx().active_voices(), 1);
+    frames(&mut audio, 64);
+    assert_eq!(
+        audio.sfx().active_voices(),
+        0,
+        "one-shot spatial SFX must finish naturally"
+    );
+    assert_eq!(audio.sfx().bank().pinned_count(), 0);
 }

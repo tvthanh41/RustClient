@@ -6,7 +6,8 @@ pub mod skill_tooltip;
 
 pub use missile_def::{MissileDef, MissileResDef, MissileTable};
 pub use skill_def::{
-    resolve_skill_ani_name, SkillCombatRow, SkillDef, SkillResourceEntry, SkillSfxSlot, SkillTable,
+    resolve_combat_sound_path, resolve_skill_ani_name, SkillCombatRow, SkillDef,
+    SkillResourceEntry, SkillSfxSlot, SkillSoundSlot, SkillTable, COMBAT_SOUND_PREFIX_GBK,
     COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
 };
 pub use skill_level::{

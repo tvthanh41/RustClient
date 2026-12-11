@@ -1,6 +1,6 @@
 # TASK-22-65A: Parse `skill_res.txt` audio columns, add `\sound\技能音效\` path/variant resolvers, load `人物动作声音表.txt`, and add looping spatial SFX in `jx2-audio`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2.5h — stop and re-plan before exceeding 4h
@@ -41,10 +41,12 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-world/**` and `crates/jx2-screens/**` (owned by `TASK-22-65B` / `TASK-22-65C`).
 
 ## Done when
-- [ ] `SkillResourceEntry` parses cols 25–30 and `resolve_combat_sound_path` resolves `\sound\技能音效\` + `,`/`+`/`-` (`crates/jx2-combat/src/data/skill_def.rs`).
-- [ ] `NpcActionSoundTable` loads `\settings\music\人物动作声音表.txt` and `AudioEngine::play_sfx_at_raw_with` supports spatial looping (`crates/jx2-audio/src/{npc_sound.rs, lib.rs}`).
-- [ ] Scoped tests pass: `cargo test -p jx2-combat --lib --test skill_res_visual_tests --test missile_definition_tests` and `cargo test -p jx2-audio --lib --test gbk_and_sound_list_tests --test spatial_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-combat --lib --test skill_res_visual_tests --test missile_definition_tests -- -D warnings`, `cargo clippy -p jx2-audio --lib --test gbk_and_sound_list_tests --test spatial_tests -- -D warnings`, and `cargo fmt -p jx2-combat -p jx2-audio -- --check`
-- [ ] No field/state is written but never read.
+- [x] `SkillResourceEntry` parses cols 25–30 and `resolve_combat_sound_path` resolves `\sound\技能音效\` + `,`/`+`/`-` (`crates/jx2-combat/src/data/skill_def.rs`).
+- [x] `NpcActionSoundTable` loads `\settings\music\人物动作声音表.txt` and `AudioEngine::play_sfx_at_raw_with` supports spatial looping (`crates/jx2-audio/src/{npc_sound.rs, lib.rs}`).
+- [x] Scoped tests pass: `cargo test -p jx2-combat --lib --test skill_res_visual_tests --test missile_definition_tests` and `cargo test -p jx2-audio --lib --test gbk_and_sound_list_tests --test spatial_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-combat --lib --test skill_res_visual_tests --test missile_definition_tests -- -D warnings`, `cargo clippy -p jx2-audio --lib --test gbk_and_sound_list_tests --test spatial_tests -- -D warnings`, and `cargo fmt -p jx2-combat -p jx2-audio -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-11: 4 Neon — Parsed `skill_res.txt` cols 25–30 (`SkillSoundSlot`), added `resolve_combat_sound_path` (`\sound\技能音效\` + `,`/`+`/`-`), added `NpcActionSoundTable` (`0x5542078b`, `\Sound\` prefix) and `AudioEngine::play_sfx_at_raw_with`; tests 88 passed; clippy/fmt clean.
+- 2026-12-11: 4 Neon — fix iteration 1: fixed `resolve_combat_sound_path` leading-slash handling to preserve only `\sound\`/`/sound/` roots, strip leading slashes, reject bare `/` or `\`, and prepend `COMBAT_SOUND_PREFIX_GBK` with unit + real-PAK tests; tests 88 passed

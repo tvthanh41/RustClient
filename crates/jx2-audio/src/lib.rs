@@ -47,6 +47,7 @@ pub mod error;
 pub mod fade;
 pub mod map_music;
 pub mod mixer;
+pub mod npc_sound;
 pub mod sfx;
 pub mod spatial;
 pub mod voice;
@@ -68,6 +69,10 @@ pub use fade::{Crossfade, Fade, DEFAULT_CROSSFADE};
 pub use map_music::{MusicEntry, MusicTable, TitleMusicConfig, MUSIC_LIST_PATH};
 pub use mixer::{
     gain_to_ds_volume, slider_to_gain, Bus, Mixer, MixerConfig, BUS_COUNT, DEFAULT_RAMP,
+};
+pub use npc_sound::{
+    NpcActionSoundTable, NPC_ACTION_SOUND_COLUMNS, NPC_ACTION_SOUND_TABLE_HASH,
+    NPC_ACTION_SOUND_TABLE_RAW_PATH,
 };
 pub use sfx::{
     PlayOutcome, SfxPlayer, DEFAULT_GLOBAL_VOICES, DEFAULT_PER_NAME_VOICES, SOUND_LIST_PATH,
@@ -500,6 +505,19 @@ impl AudioEngine {
         x: f32,
         y: f32,
     ) -> Result<PlayOutcome, AudioError> {
+        self.play_sfx_at_raw_with(raw_name, x, y, false)
+    }
+
+    /// Spatialized playback using raw GBK path bytes with explicit looping control.
+    ///
+    /// Returns [`PlayOutcome::SkippedOutOfRange`] when culled beyond listener range.
+    pub fn play_sfx_at_raw_with(
+        &mut self,
+        raw_name: &[u8],
+        x: f32,
+        y: f32,
+        looping: bool,
+    ) -> Result<PlayOutcome, AudioError> {
         let spatial = spatial::compute(self.listener, x, y, &self.spatial);
         if spatial.culled {
             return Ok(PlayOutcome::SkippedOutOfRange);
@@ -510,7 +528,7 @@ impl AudioEngine {
             SfxParams {
                 gain: spatial.gain,
                 pan: spatial.pan,
-                looping: false,
+                looping,
             },
         )
     }

@@ -47,6 +47,9 @@ pub const SKILL_BRANCH_HASHES: [u32; 33] = [
 pub const COMMON_MOVEMENT_SKILL_HASH: u32 = 0xedd1_0ced;
 /// Raw GBK prefix `\uimage\技能图标\` concatenated ahead of `skill_res.txt` col 37 (`0x004669b9..0x004669d2`).
 const SKILL_ICON_PREFIX_GBK: &[u8] = b"\x5cuimage\x5c\xbc\xbc\xc4\xdc\xcd\xbc\xb1\xea\x5c";
+/// Raw GBK prefix `\sound\技能音效\` prepended to relative combat sound cells.
+/// See docs/evidence/combat-skill-and-npc-action-sfx.md.
+pub const COMBAT_SOUND_PREFIX_GBK: &[u8] = b"\x5csound\x5c\xbc\xbc\xc4\xdc\xd2\xf4\xd0\xa7\x5c";
 const SKILL_RES_WIN: &str = "\\settings\\skill\\skill_res.txt";
 const SKILL_RES_UNIX: &str = "settings/skill/skill_res.txt";
 
@@ -123,6 +126,14 @@ pub struct SkillSfxSlot {
     pub waittime_ticks: u16,
 }
 
+/// Legacy skill audio slot parsed from `skill_res.txt` cols 25–30.
+/// See docs/evidence/combat-skill-and-npc-action-sfx.md.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SkillSoundSlot {
+    pub raw_path: Vec<u8>,
+    pub waittime_ticks: i16,
+}
+
 /// Decoded UTF-8 tooltip, animation, SFX, and blade metadata parsed from `\settings\skill\skill_res.txt`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillResourceEntry {
@@ -146,6 +157,9 @@ pub struct SkillResourceEntry {
     pub launcher_end_sfx: SkillSfxSlot,
     pub target_sfx: SkillSfxSlot,
     pub persist_sfx: [SkillSfxSlot; 2],
+    pub launcher_burst_sound: [SkillSoundSlot; 2],
+    pub target_sound: SkillSoundSlot,
+    pub persist_sound: SkillSoundSlot,
     // TODO(U-SFX-3): blade ribbon VFS path prefix and bone attachment (`0x004675e0`, `0x004f7400`).
     pub blade: String,
     // TODO(U-SFX-3): blade animation path (`0x004675e0`).
@@ -180,6 +194,9 @@ impl Default for SkillResourceEntry {
             launcher_end_sfx: Default::default(),
             target_sfx: Default::default(),
             persist_sfx: Default::default(),
+            launcher_burst_sound: Default::default(),
+            target_sound: Default::default(),
+            persist_sound: Default::default(),
             blade: String::new(),
             blade_ani: String::new(),
             blade_mtl: String::new(),
@@ -873,6 +890,93 @@ pub fn resolve_skill_ani_name(
     (!final_clip.is_empty()).then_some(final_clip)
 }
 
+/// Resolves a raw `skill_res.txt` / `missle_res.txt` sound cell into `(raw_gbk_vfs_path, looping)`.
+/// See docs/evidence/combat-skill-and-npc-action-sfx.md.
+#[must_use]
+pub fn resolve_combat_sound_path(
+    raw_cell: &[u8],
+    crit: bool,
+    variant_seed: usize,
+) -> Option<(Vec<u8>, bool)> {
+    let trimmed = trim_ascii_whitespace(raw_cell);
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let mut parts = trimmed.split(|&b| b == b',');
+    let first = parts.next().map(trim_ascii_whitespace).unwrap_or_default();
+    let second = parts.next().map(trim_ascii_whitespace).unwrap_or_default();
+    let mut token = if crit && !second.is_empty() {
+        second
+    } else {
+        first
+    };
+    if token.is_empty() {
+        return None;
+    }
+
+    let mut looping = false;
+    if let Some(stripped) = token.strip_suffix(b"+") {
+        looping = true;
+        token = trim_ascii_whitespace(stripped);
+        if token.is_empty() {
+            return None;
+        }
+    }
+
+    let resolved_rel = if token.ends_with(b"-") {
+        if token.len() >= 6 {
+            let suffix = &token[token.len() - 6..];
+            let digit_len = suffix.iter().take_while(|b| b.is_ascii_digit()).count();
+            let count = std::str::from_utf8(&suffix[..digit_len])
+                .ok()
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(0);
+            if count > 0 {
+                let mut buf = Vec::with_capacity(token.len() + 4);
+                buf.extend_from_slice(&token[..token.len() - 6]);
+                buf.extend_from_slice(format!("{}.wav", variant_seed % count).as_bytes());
+                buf
+            } else {
+                token[..token.len() - 1].to_vec()
+            }
+        } else {
+            token[..token.len() - 1].to_vec()
+        }
+    } else {
+        token.to_vec()
+    };
+
+    if resolved_rel.is_empty() {
+        return None;
+    }
+
+    const SOUND_ROOT_WIN: &[u8] = b"\\sound\\";
+    const SOUND_ROOT_UNIX: &[u8] = b"/sound/";
+
+    let full_path = if resolved_rel.len() >= SOUND_ROOT_WIN.len()
+        && (resolved_rel[..SOUND_ROOT_WIN.len()].eq_ignore_ascii_case(SOUND_ROOT_WIN)
+            || resolved_rel[..SOUND_ROOT_UNIX.len()].eq_ignore_ascii_case(SOUND_ROOT_UNIX))
+    {
+        resolved_rel
+    } else {
+        let trimmed_rel = resolved_rel
+            .iter()
+            .position(|&b| b != b'\\' && b != b'/')
+            .map(|idx| &resolved_rel[idx..])
+            .unwrap_or_default();
+        if trimmed_rel.is_empty() {
+            return None;
+        }
+        let mut buf = Vec::with_capacity(COMBAT_SOUND_PREFIX_GBK.len() + trimmed_rel.len());
+        buf.extend_from_slice(COMBAT_SOUND_PREFIX_GBK);
+        buf.extend_from_slice(trimmed_rel);
+        buf
+    };
+
+    Some((full_path, looping))
+}
+
 fn decode_res_cell(cells: &[&[u8]], col: Option<usize>) -> String {
     let Some(raw) = col.and_then(|idx| cells.get(idx).copied()) else {
         return String::new();
@@ -928,6 +1032,21 @@ fn parse_sfx_slot(
     }
 }
 
+fn parse_sound_slot(
+    cells: &[&[u8]],
+    path_col: Option<usize>,
+    wait_col: Option<usize>,
+) -> SkillSoundSlot {
+    let raw_path = raw_res_bytes(cells, path_col);
+    let waittime_ticks = wait_col.map_or(0, |idx| {
+        parse_cell_i32(cells, idx, 0).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+    });
+    SkillSoundSlot {
+        raw_path,
+        waittime_ticks,
+    }
+}
+
 fn parse_skill_res(bytes: &[u8]) -> (HashMap<u16, Vec<u8>>, HashMap<u16, SkillResourceEntry>) {
     let mut lines = bytes.split(|&b| b == b'\n');
     let Some(header_line) = lines.find_map(|raw| {
@@ -961,6 +1080,12 @@ fn parse_skill_res(bytes: &[u8]) -> (HashMap<u16, Vec<u8>>, HashMap<u16, SkillRe
     let mut persist_sfx1_pos_col = None;
     let mut persist_sfx2_col = None;
     let mut persist_sfx2_pos_col = None;
+    let mut launcher_burst_sound1_col = None;
+    let mut launcher_burst_sound1_wait_col = None;
+    let mut launcher_burst_sound2_col = None;
+    let mut launcher_burst_sound2_wait_col = None;
+    let mut target_sound_col = None;
+    let mut persist_sound_col = None;
     let mut blade_col = None;
     let mut blade_ani_col = None;
     let mut blade_mtl_col = None;
@@ -1001,6 +1126,12 @@ fn parse_skill_res(bytes: &[u8]) -> (HashMap<u16, Vec<u8>>, HashMap<u16, SkillRe
             "PersistSFXPos_1" => persist_sfx1_pos_col = Some(idx),
             "PersistSFX_2" => persist_sfx2_col = Some(idx),
             "PersistSFXPos_2" => persist_sfx2_pos_col = Some(idx),
+            "LauncherBurstSound_1" => launcher_burst_sound1_col = Some(idx),
+            "LauncherBurstSoundWaittime_1" => launcher_burst_sound1_wait_col = Some(idx),
+            "LauncherBurstSound_2" => launcher_burst_sound2_col = Some(idx),
+            "LauncherBurstSoundWaittime_2" => launcher_burst_sound2_wait_col = Some(idx),
+            "TargetSound" => target_sound_col = Some(idx),
+            "PersistSound" => persist_sound_col = Some(idx),
             "Blade" => blade_col = Some(idx),
             "BladeAni" => blade_ani_col = Some(idx),
             "BladeMtl" => blade_mtl_col = Some(idx),
@@ -1092,6 +1223,20 @@ fn parse_skill_res(bytes: &[u8]) -> (HashMap<u16, Vec<u8>>, HashMap<u16, SkillRe
                 parse_sfx_slot(&cells, persist_sfx1_col, persist_sfx1_pos_col, None),
                 parse_sfx_slot(&cells, persist_sfx2_col, persist_sfx2_pos_col, None),
             ],
+            launcher_burst_sound: [
+                parse_sound_slot(
+                    &cells,
+                    launcher_burst_sound1_col,
+                    launcher_burst_sound1_wait_col,
+                ),
+                parse_sound_slot(
+                    &cells,
+                    launcher_burst_sound2_col,
+                    launcher_burst_sound2_wait_col,
+                ),
+            ],
+            target_sound: parse_sound_slot(&cells, target_sound_col, None),
+            persist_sound: parse_sound_slot(&cells, persist_sound_col, None),
             blade: decode_res_gbk_cell(&cells, blade_col),
             blade_ani: decode_res_gbk_cell(&cells, blade_ani_col),
             blade_mtl: decode_res_gbk_cell(&cells, blade_mtl_col),
