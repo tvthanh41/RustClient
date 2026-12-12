@@ -57,6 +57,7 @@ fn setup_world_with_missile_skill() -> (WorldState, WorldSyncHandler) {
         id: 77,
         skill_type: 0,
         style1: 0,
+        route: 0,
         max_level: 5,
         max_expand_level: 5,
     });
@@ -73,6 +74,7 @@ fn setup_world_with_missile_skill() -> (WorldState, WorldSyncHandler) {
         id: 78,
         skill_type: 0,
         style1: 0,
+        route: 0,
         max_level: 5,
         max_expand_level: 5,
     });
@@ -88,6 +90,7 @@ fn setup_world_with_missile_skill() -> (WorldState, WorldSyncHandler) {
         id: 79,
         skill_type: 0,
         style1: 0,
+        route: 0,
         max_level: 5,
         max_expand_level: 5,
     });

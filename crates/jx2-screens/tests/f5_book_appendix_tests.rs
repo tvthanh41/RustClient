@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use jx2_app::input::{InputEvent, MouseButton};
@@ -15,12 +16,15 @@ use jx2_screens::host::{
     LEGACY_QUICKBAR_HASH, LEGACY_SELECT_SKILL_LEVEL_HASH,
 };
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
-use jx2_ui::{DawnUiShell, LayoutLoader, PointI, RectI, SpriteKey, WidgetFlags, WidgetId};
+use jx2_ui::{
+    parse_layout, DawnUiShell, LayoutLoader, PointI, RectI, SpriteKey, WidgetFlags, WidgetId,
+};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{RegionCoord, SkillDef, WorldSimulation};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const VIEWPORT: (u32, u32) = (800, 600);
+const F5_INFO_HASH: u32 = 0x4A58_3524;
 
 fn pak_vfs(pak_names: &[&str]) -> Arc<VirtualFileSystem> {
     let client_path = Path::new(REAL_CLIENT_DIR);
@@ -843,6 +847,7 @@ fn book_objskill_renders_icon_level_hover_and_opens_level_picker_only_when_activ
             id: passive_skill_id,
             skill_type: 3,
             style1: 0,
+            route: 0,
             max_level: 10,
             max_expand_level: 10,
         });
@@ -1294,4 +1299,519 @@ fn tab3_scrollbar_live_tick_sync_hidden_tab2_non_interference_track_click_and_dr
     let (pos_empty, max_empty, _, _, hidden_empty, _, _) =
         scrollbar_state(&host, "TabPage_3_Scroll");
     assert_eq!((pos_empty, max_empty, hidden_empty), (0, 0, true));
+}
+
+#[test]
+fn f5_book_skill_selection_and_quickbar() {
+    let (_vfs, mut host) = setup_book_host();
+    let metrics = FixedMetrics { per_char: 7 };
+
+    // Upgrade local player to level 90, route 11 so real Main Book (0, 0x6b, 30051) -> skill 30235 is eligible.
+    feed_s2c(
+        &mut host,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: 1001,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level: 90,
+            camp: 11,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 0,
+            life: 100,
+            field_27: 0,
+            mana: 100,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 0,
+            map_y: 0,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "Hero".to_string(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+    );
+
+    // Equip book (0, 0x6b, 30051) at mastery 5 with NO learned-skill packet.
+    feed_s2c(
+        &mut host,
+        &ServerPacket::ItemSync(Box::new(make_book_sync(
+            9801,
+            0x6b,
+            30051,
+            50,
+            5,
+            [90, 90, 90, 90],
+            5,
+            [0, 0, 0, 0],
+            11,
+        ))),
+    );
+    {
+        let session = host.world_session().unwrap();
+        assert!(session.sim.world.local_skills.base_level(30235).is_none());
+        assert_eq!(session.effective_skill_level(30235), Some(5));
+    }
+    let skill_name = host
+        .world_session()
+        .unwrap()
+        .sim
+        .world
+        .skills
+        .display_name(30235)
+        .unwrap_or("")
+        .to_string();
+
+    // 1. Open F5 Tab 2: ObjSkill shows icon + level badge "5", hover shows skill tooltip.
+    open_f5_and_select_tab(&mut host, 2, 10, &metrics);
+    let (obj_skill_id, obj_skill_rect) = f5_widget_id_and_rect(&host, "TabPage_2_ObjSkill");
+    let draw_active = host.draw_list(15, &metrics);
+    assert!(
+        draw_active
+            .quads()
+            .any(|q| q.widget == obj_skill_id && q.key != SpriteKey::SOLID),
+        "ObjSkill must render primary book skill icon"
+    );
+    assert!(
+        draw_active
+            .texts()
+            .any(|t| t.widget == obj_skill_id && t.text.as_ref() == "5"),
+        "ObjSkill must render effective level badge '5'"
+    );
+
+    move_mouse(&mut host, obj_skill_rect.center(), 18, &metrics);
+    let draw_hover = host.draw_list(20, &metrics);
+    assert!(
+        draw_hover
+            .texts()
+            .any(|t| t.text.contains(&skill_name) || t.text.contains("Luyện đến: cấp 5")),
+        "hovering active book ObjSkill must render skill tooltip"
+    );
+
+    // 2. Click ObjSkill -> opens KUiSelectSkillLevel with levels 1..5 visible, level 6 hidden.
+    click(&mut host, obj_skill_rect.center(), 25, &metrics);
+    let (slot2_rect, slot3_rect) = {
+        let picker = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_SELECT_SKILL_LEVEL_HASH)
+            .expect("clicking eligible book ObjSkill must open KUiSelectSkillLevel");
+        assert!(
+            !picker
+                .tree
+                .widget(picker.tree.find("SkillBox_4").unwrap())
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "SkillBox_4 (level 5) must be visible"
+        );
+        assert!(
+            picker
+                .tree
+                .widget(picker.tree.find("SkillBox_5").unwrap())
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "SkillBox_5 (level 6) must be hidden"
+        );
+        let rect_of = |name: &str| {
+            picker
+                .tree
+                .widget(picker.tree.find(name).unwrap())
+                .unwrap()
+                .absolute
+        };
+        (rect_of("SkillBox_2"), rect_of("SkillBox_3"))
+    };
+
+    // Right-click SkillBox_2 (level 3) selects right skill (30235, 3) and closes picker.
+    let _ = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Right,
+            logical: (slot2_rect.center().x as f32, slot2_rect.center().y as f32),
+        },
+        30,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &InputEvent::MouseUp {
+            button: MouseButton::Right,
+            logical: (slot2_rect.center().x as f32, slot2_rect.center().y as f32),
+        },
+        32,
+        &metrics,
+    );
+    assert_eq!(
+        host.world_session().unwrap().selected_right_skill(),
+        Some((30235, 3))
+    );
+
+    // 3. Re-open picker, left-drag SkillBox_3 (level 4) onto QuickBar slot 0, trigger & hover QuickBar.
+    click(&mut host, obj_skill_rect.center(), 35, &metrics);
+    let qb_slot0_rect = {
+        let qb = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_QUICKBAR_HASH)
+            .expect("QuickBar must be open");
+        let id = qb.tree.find("MainBox_0").expect("MainBox_0");
+        qb.tree.widget(id).unwrap().absolute
+    };
+    let _ = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical: (slot3_rect.center().x as f32, slot3_rect.center().y as f32),
+        },
+        40,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &InputEvent::MouseUp {
+            button: MouseButton::Left,
+            logical: (
+                qb_slot0_rect.center().x as f32,
+                qb_slot0_rect.center().y as f32,
+            ),
+        },
+        42,
+        &metrics,
+    );
+    let _ = host.handle_input(&key_down(KeyCode::Num1), 45, &metrics);
+    assert_eq!(
+        host.world_session().unwrap().selected_right_skill(),
+        Some((30235, 4)),
+        "triggering bound QuickBar slot 0 must select book skill (30235, 4)"
+    );
+    move_mouse(&mut host, qb_slot0_rect.center(), 48, &metrics);
+    let draw_qb_hover = host.draw_list(50, &metrics);
+    assert!(
+        draw_qb_hover
+            .texts()
+            .any(|t| t.text.contains(&skill_name) || t.text.contains("Luyện đến: cấp 4")),
+        "hovering bound QuickBar slot must render book skill tooltip"
+    );
+
+    // 4. Lose eligibility (route mismatch camp=2): icon retained at zero level, no badge, picker blocked, QuickBar inert.
+    feed_s2c(
+        &mut host,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: 1001,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level: 90,
+            camp: 2,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 0,
+            life: 100,
+            field_27: 0,
+            mana: 100,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 0,
+            map_y: 0,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "Hero".to_string(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+    );
+    assert_eq!(
+        host.world_session().unwrap().effective_skill_level(30235),
+        None
+    );
+    assert_eq!(host.world_session().unwrap().selected_right_skill(), None);
+
+    let draw_inactive = host.draw_list(55, &metrics);
+    assert!(
+        draw_inactive
+            .quads()
+            .any(|q| q.widget == obj_skill_id && q.key != SpriteKey::SOLID),
+        "ObjSkill must retain primary skill icon at zero level after eligibility loss"
+    );
+    assert!(
+        !draw_inactive
+            .texts()
+            .any(|t| t.widget == obj_skill_id && t.text.as_ref() == "5"),
+        "ObjSkill must not render active level badge after eligibility loss"
+    );
+
+    click(&mut host, obj_skill_rect.center(), 60, &metrics);
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_SELECT_SKILL_LEVEL_HASH),
+        "clicking ineligible ObjSkill must not open KUiSelectSkillLevel"
+    );
+
+    let _ = host.handle_input(&key_down(KeyCode::Num1), 65, &metrics);
+    assert_eq!(
+        host.world_session().unwrap().selected_right_skill(),
+        None,
+        "triggering QuickBar slot after eligibility loss must not select book skill"
+    );
+}
+
+#[test]
+fn f5_tab0_book_granted_skill_with_learning_details_opens_level_picker_not_info_modal() {
+    static TEMP_SEQ: AtomicUsize = AtomicUsize::new(0);
+    struct TempGuard(PathBuf);
+    impl Drop for TempGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "jx2_f5_tab0_book_info_{}_{}",
+        std::process::id(),
+        TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let item_dir = temp_dir.join("settings").join("item");
+    std::fs::create_dir_all(&item_dir).expect("create temp settings/item");
+    let _guard = TempGuard(temp_dir.clone());
+
+    // Synthetic Main Book (0, 0x6b, 9999) granting active skill 26 (which has learning_details).
+    let mut book_bytes = (0..30)
+        .map(|i| format!("Col{i}"))
+        .collect::<Vec<_>>()
+        .join("\t")
+        .into_bytes();
+    book_bytes.extend_from_slice(b"\r\n");
+    let mut cols = vec![String::new(); 30];
+    cols[0] = "TestBook26".to_string();
+    cols[1] = "0".to_string();
+    cols[2] = "107".to_string();
+    cols[3] = "9999".to_string();
+    cols[7] = "26".to_string();
+    cols[24] = "1".to_string();
+    cols[27] = "0".to_string();
+    book_bytes.extend_from_slice(cols.join("\t").as_bytes());
+    book_bytes.extend_from_slice(b"\r\n");
+    std::fs::write(item_dir.join("book.txt"), book_bytes).expect("write synthetic book.txt");
+
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(&temp_dir, FindFileMode::DiskFirst);
+    for pak_name in [
+        "shiina.pak",
+        "update_c.pak",
+        "settings_c.pak",
+        "settings.pak",
+        "ui.pak",
+        "image.pak",
+        "uimage.pak",
+    ] {
+        let archive = PakArchive::open(data_dir.join(pak_name)).expect("open pak");
+        vfs.add_package(archive);
+    }
+    let vfs = Arc::new(vfs);
+    let archives = legacy_f5_archives();
+    let picker_doc =
+        LayoutLoader::from_archive_hashes(&[LEGACY_SELECT_SKILL_LEVEL_HASH], &archives)
+            .unwrap()
+            .by_hash(LEGACY_SELECT_SKILL_LEVEL_HASH)
+            .unwrap()
+            .clone();
+    let legacy_f5 = parse_layout(
+        b"[MainHead]\n._WndType=WndImage\nLeft=10\nTop=20\nWidth=460\nHeight=391\n\
+          [SkillBox_Detail]\n._WndType=WndObjectBox\n._Parent=MainHead\nLeft=70\nTop=40\nWidth=36\nHeight=36\nSkillId=26\n",
+        LEGACY_F5_FRAME_HASH,
+    );
+
+    let mut docs = world_item_layouts();
+    docs.push(legacy_f5);
+    docs.push(prepare_legacy_select_skill_level_layout(&picker_doc));
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open(LEGACY_F5_FRAME_HASH));
+
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let session = GameSession::new(sim);
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach_world_items should succeed");
+    host.attach_legacy_f5_assets(&archives);
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 1,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: 1001,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level: 90,
+            camp: 2,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 0,
+            life: 100,
+            field_27: 0,
+            mana: 100,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 0,
+            map_y: 0,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "Hero".to_string(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+    );
+
+    let metrics = FixedMetrics { per_char: 7 };
+    {
+        let session = host.world_session().unwrap();
+        assert!(session.sim.world.skills.learning_details(26).is_some());
+        assert!(session.sim.world.local_skills.base_level(26).is_none());
+        assert_eq!(session.effective_skill_level(26), None);
+    }
+
+    // 1. Before equipping book: clicking unlearned skill 26 opens F5_INFO_HASH, not level picker.
+    let (_, box_rect) = f5_widget_id_and_rect(&host, "SkillBox_Detail");
+    click(&mut host, box_rect.center(), 10, &metrics);
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == F5_INFO_HASH),
+        "unlearned skill 26 with learning_details must open F5 info modal"
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_SELECT_SKILL_LEVEL_HASH),
+        "unlearned skill 26 must not open KUiSelectSkillLevel"
+    );
+    let _ = host.handle_input(&key_down(KeyCode::Escape), 15, &metrics);
+    assert!(!host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == F5_INFO_HASH));
+
+    // 2. Equip book granting skill 26 (no learned packet): clicking opens KUiSelectSkillLevel, not F5_INFO_HASH.
+    feed_s2c(
+        &mut host,
+        &ServerPacket::ItemSync(Box::new(make_book_sync(
+            9901,
+            0x6b,
+            9999,
+            50,
+            5,
+            [90, 90, 90, 90],
+            5,
+            [0, 0, 0, 0],
+            11,
+        ))),
+    );
+    {
+        let session = host.world_session().unwrap();
+        assert!(session.sim.world.local_skills.base_level(26).is_none());
+        assert_eq!(session.effective_skill_level(26), Some(5));
+    }
+
+    click(&mut host, box_rect.center(), 25, &metrics);
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_SELECT_SKILL_LEVEL_HASH),
+        "clicking book-granted Tab 0 skill with learning_details must open KUiSelectSkillLevel"
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == F5_INFO_HASH),
+        "clicking book-granted Tab 0 skill must not open unlearned F5 info modal"
+    );
 }

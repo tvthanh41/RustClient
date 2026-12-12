@@ -59,6 +59,7 @@ pub struct SkillDef {
     pub id: u16,
     pub skill_type: i32,
     pub style1: i32,
+    pub route: i32,
     pub max_level: i32,
     pub max_expand_level: i32,
 }
@@ -247,6 +248,7 @@ struct HeaderColumns {
     name: Option<usize>,
     skill_type: Option<usize>,
     style1: Option<usize>,
+    route: Option<usize>,
     max_level: Option<usize>,
     max_expand_level: Option<usize>,
     use_range: Option<usize>,
@@ -285,6 +287,7 @@ impl HeaderColumns {
         let mut name_col = None;
         let mut skill_type = None;
         let mut style1 = None;
+        let mut route = None;
         let mut max_level = None;
         let mut max_expand_level = None;
         let mut use_range = None;
@@ -324,6 +327,7 @@ impl HeaderColumns {
                 "Name" => name_col = Some(idx),
                 "Type" => skill_type = Some(idx),
                 "Style1" => style1 = Some(idx),
+                "Route" => route = Some(idx),
                 "MaxLevel" => max_level = Some(idx),
                 "MaxExpandLevel" => max_expand_level = Some(idx),
                 "UseRange" => use_range = Some(idx),
@@ -375,6 +379,7 @@ impl HeaderColumns {
             name: name_col,
             skill_type,
             style1,
+            route,
             max_level,
             max_expand_level,
             use_range,
@@ -535,6 +540,7 @@ impl SkillTable {
                 .skill_type
                 .map_or(-2, |idx| parse_cell_i32(&cells, idx, -2));
             let style1 = cols.style1.map_or(0, |idx| parse_cell_i32(&cells, idx, 0));
+            let route = cols.route.map_or(0, |idx| parse_cell_i32(&cells, idx, 0));
             let type_mod = skill_type % 100;
             if type_mod <= -2 || type_mod >= 51 {
                 continue;
@@ -603,6 +609,7 @@ impl SkillTable {
                     id: id_u16,
                     skill_type,
                     style1,
+                    route,
                     max_level,
                     max_expand_level,
                 },

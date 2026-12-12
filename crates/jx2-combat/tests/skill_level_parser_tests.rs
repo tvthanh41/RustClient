@@ -85,6 +85,7 @@ fn skill_26_fixture_resolves_exact_levels() {
         id: 26,
         skill_type: 2,
         style1: 0,
+        route: 0,
         max_level: 10,
         max_expand_level: 10,
     };
@@ -150,6 +151,7 @@ fn skill_1_fixture_preserves_default_attrib_and_empty_cost() {
         id: 1,
         skill_type: -1,
         style1: 0,
+        route: 0,
         max_level: 1,
         max_expand_level: 1,
     };
@@ -185,6 +187,7 @@ fn script_overrides_matching_default_attrib_key() {
         id: 77,
         skill_type: 1,
         style1: 0,
+        route: 0,
         max_level: 10,
         max_expand_level: 10,
     };
@@ -286,6 +289,7 @@ fn gbk_comments_and_strings_parse_without_utf8_failure() {
         id: 500,
         skill_type: 1,
         style1: 0,
+        route: 0,
         max_level: 10,
         max_expand_level: 10,
     };
@@ -320,6 +324,7 @@ fn rejects_procedural_script_missing_skill_table_and_invalid_levels() {
         id: 26,
         skill_type: 2,
         style1: 0,
+        route: 0,
         max_level: 10,
         max_expand_level: 10,
     };
@@ -376,6 +381,7 @@ fn none_script_bytes_respects_lvl_set_script_raw() {
         id: 88,
         skill_type: 1,
         style1: 0,
+        route: 0,
         max_level: 10,
         max_expand_level: 10,
     };
@@ -417,6 +423,7 @@ fn rejects_unknown_magic_factor_keys() {
         id: 89,
         skill_type: 1,
         style1: 0,
+        route: 0,
         max_level: 10,
         max_expand_level: 10,
     };
@@ -467,6 +474,7 @@ fn procedural_get_skill_level_data_with_lua_operators_reports_procedural_reason(
         id: 90,
         skill_type: 1,
         style1: 0,
+        route: 0,
         max_level: 10,
         max_expand_level: 10,
     };
@@ -566,4 +574,19 @@ fn skill_combat_row_default_allows_all_weapons_foot_and_city_casts() {
     assert_eq!(row.horse_limit, 0);
     assert!(row.cast_in_city);
     assert!(!row.cast_in_left_key);
+}
+
+#[test]
+fn skill_table_loads_signed_route_alongside_style1() {
+    let raw = b"ID\tType\tStyle1\tRoute\tMaxLevel\tMaxExpandLevel\r\n\
+30235\t20\t2\t11\t10\t10\r\n\
+30236\t3\t14\t-1\t10\t10\r\n\
+30237\t20\t3\t\t10\t15\r\n";
+    let table = jx2_combat::SkillTable::parse(raw);
+    let s1 = table.get(30235).expect("30235");
+    assert_eq!((s1.skill_type, s1.style1, s1.route), (20, 2, 11));
+    let s2 = table.get(30236).expect("30236");
+    assert_eq!((s2.skill_type, s2.style1, s2.route), (3, 14, -1));
+    let s3 = table.get(30237).expect("30237");
+    assert_eq!((s3.skill_type, s3.style1, s3.route), (20, 3, 0));
 }

@@ -371,6 +371,7 @@ fn kind14_skill_gate_matches_canonical_skills_txt() {
             id: 1,
             skill_type: -1,
             style1: 0,
+            route: 0,
             max_level: 1,
             max_expand_level: 1,
         })
@@ -381,6 +382,7 @@ fn kind14_skill_gate_matches_canonical_skills_txt() {
             id: 24,
             skill_type: 1,
             style1: 0,
+            route: 0,
             max_level: 5,
             max_expand_level: 7,
         })
@@ -391,6 +393,7 @@ fn kind14_skill_gate_matches_canonical_skills_txt() {
             id: 100,
             skill_type: 100,
             style1: 0,
+            route: 0,
             max_level: 20,
             max_expand_level: 20,
         })
@@ -507,6 +510,7 @@ fn kind14_packet_identity_reaches_relation() {
         id: 1,
         skill_type: -1,
         style1: 0,
+        route: 0,
         max_level: 1,
         max_expand_level: 1,
     });
@@ -514,6 +518,7 @@ fn kind14_packet_identity_reaches_relation() {
         id: 24,
         skill_type: 1,
         style1: 0,
+        route: 0,
         max_level: 5,
         max_expand_level: 5,
     });

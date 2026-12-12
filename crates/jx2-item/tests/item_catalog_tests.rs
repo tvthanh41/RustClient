@@ -1060,3 +1060,66 @@ fn script_column_23_sets_has_script() {
         .unwrap()
         .has_script());
 }
+
+#[test]
+fn book_table_parses_primary_and_secondary_skill_tokens_positionally() {
+    let mut synth = ItemCatalog::default();
+    let mut buf = Vec::new();
+    buf.extend_from_slice(b"Name\tGenre\tDetail\tParticular\tC4\tC5\tC6\tSkillID\r\n");
+
+    let mut both: Vec<&[u8]> = vec![b""; 10];
+    both[0] = b"TwoSkillMain";
+    both[1] = b"0";
+    both[2] = b"107";
+    both[3] = b"1";
+    both[7] = b"30235;30236";
+    buf.extend_from_slice(&make_row(&both));
+
+    let mut empty_primary: Vec<&[u8]> = vec![b""; 10];
+    empty_primary[0] = b"EmptyPrimarySub";
+    empty_primary[1] = b"0";
+    empty_primary[2] = b"112";
+    empty_primary[3] = b"2";
+    empty_primary[7] = b";30236";
+    buf.extend_from_slice(&make_row(&empty_primary));
+
+    let mut zero_primary: Vec<&[u8]> = vec![b""; 10];
+    zero_primary[0] = b"ZeroPrimarySub";
+    zero_primary[1] = b"0";
+    zero_primary[2] = b"112";
+    zero_primary[3] = b"3";
+    zero_primary[7] = b"0;30236";
+    buf.extend_from_slice(&make_row(&zero_primary));
+
+    synth.parse_table_bytes(&buf);
+
+    let t1 = synth
+        .get(ItemKey {
+            genre: 0,
+            detail: 107,
+            particular: 1,
+        })
+        .unwrap();
+    assert_eq!(t1.miji_skill_id(), Some(30235));
+    assert_eq!(t1.miji_secondary_skill_id(), Some(30236));
+
+    let t2 = synth
+        .get(ItemKey {
+            genre: 0,
+            detail: 112,
+            particular: 2,
+        })
+        .unwrap();
+    assert_eq!(t2.miji_skill_id(), None);
+    assert_eq!(t2.miji_secondary_skill_id(), Some(30236));
+
+    let t3 = synth
+        .get(ItemKey {
+            genre: 0,
+            detail: 112,
+            particular: 3,
+        })
+        .unwrap();
+    assert_eq!(t3.miji_skill_id(), Some(0));
+    assert_eq!(t3.miji_secondary_skill_id(), Some(30236));
+}

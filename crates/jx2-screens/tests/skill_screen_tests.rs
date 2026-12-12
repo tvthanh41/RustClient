@@ -231,6 +231,7 @@ fn f5_panel_renders_learned_skills_scrolls_and_respects_modals() {
             id: 42,
             skill_type: 0,
             style1: 0,
+            route: 0,
             max_level: 5,
             max_expand_level: 5,
         });
@@ -296,6 +297,7 @@ fn f5_panel_renders_learned_skills_scrolls_and_respects_modals() {
             id: 42,
             skill_type: 0,
             style1: 0,
+            route: 0,
             max_level: 5,
             max_expand_level: 5,
         });

@@ -1016,19 +1016,19 @@ fn is_skill_in_active_route(session: &GameSession, skill_id: u16) -> bool {
 }
 
 fn listed_skills(session: &GameSession) -> Vec<(u16, u16)> {
-    let local_skills = &session.sim.world.local_skills;
+    let effective_skills = session.effective_skill_roster();
     let Some(branch_ids) = session
         .sim
         .world
         .local_equip_context()
         .and_then(|local| session.sim.world.skills.branch_skill_ids(local.route))
     else {
-        return local_skills.learned_levels().collect();
+        return effective_skills.learned_levels().collect();
     };
     let mut ordered = Vec::new();
     let mut push_unique = |skill_id: u16| {
         if !ordered.iter().any(|&(id, _)| id == skill_id) {
-            ordered.push((skill_id, local_skills.base_level(skill_id).unwrap_or(0)));
+            ordered.push((skill_id, effective_skills.base_level(skill_id).unwrap_or(0)));
         }
     };
     for &skill_id in branch_ids {
@@ -1037,7 +1037,7 @@ fn listed_skills(session: &GameSession) -> Vec<(u16, u16)> {
     if let Some(move_id) = session.sim.world.skills.common_movement_skill_id() {
         push_unique(move_id);
     }
-    for (skill_id, _) in local_skills.learned_levels() {
+    for (skill_id, _) in effective_skills.learned_levels() {
         push_unique(skill_id);
     }
     ordered
@@ -1579,10 +1579,7 @@ pub(crate) fn hit_legacy_f5_active_skill(
                 return None;
             }
             let learned_level = session
-                .sim
-                .world
-                .local_skills
-                .base_level(sbox.skill_id)
+                .effective_skill_level(sbox.skill_id)
                 .filter(|&lvl| lvl > 0)?;
             let is_active = sbox.skill_id == 20
                 || session
@@ -1660,10 +1657,7 @@ pub(crate) fn hit_f5_skill_row(
     }
     let (id, row) = hit_f5_row(shell, session, cursor, scroll_offset, learn_mode)?;
     session
-        .sim
-        .world
-        .local_skills
-        .base_level(row.skill_id)
+        .effective_skill_level(row.skill_id)
         .is_some()
         .then_some((id, row.skill_id))
 }
@@ -1742,12 +1736,7 @@ pub(crate) fn hit_f5_info(
             .into_iter()
             .find(|sbox| {
                 sbox.scissor.contains(cursor)
-                    && session
-                        .sim
-                        .world
-                        .local_skills
-                        .base_level(sbox.skill_id)
-                        .is_none()
+                    && session.effective_skill_level(sbox.skill_id).is_none()
                     && session
                         .sim
                         .world
@@ -1800,7 +1789,7 @@ pub(crate) fn draw_f5_overlay(
         }
         let (label_w, label_h, label_font, label_color) = legacy_f5_use_level_label_spec(screen);
         for sbox in legacy_f5_skill_boxes(screen, viewport_rect) {
-            let learned_level = session.sim.world.local_skills.base_level(sbox.skill_id);
+            let learned_level = session.effective_skill_level(sbox.skill_id);
             let icon_key = session
                 .sim
                 .world
@@ -3857,10 +3846,7 @@ pub(crate) fn resolve_hovered_skill(
                     && widget_matches_top_hit(&top_screen.tree, b.widget, logical_pt)
             })?;
         let level = session
-            .sim
-            .world
-            .local_skills
-            .base_level(sbox.skill_id)
+            .effective_skill_level(sbox.skill_id)
             .unwrap_or(0)
             .min(u16::from(u8::MAX)) as u8;
         return Some(SkillHoverTarget {
@@ -3889,10 +3875,7 @@ pub(crate) fn resolve_hovered_skill(
             .filter(|e| e.entry_type == 4)?;
         let skill_id = u16::try_from(entry.entry_id).ok().filter(|&id| id > 0)?;
         let base_level = session
-            .sim
-            .world
-            .local_skills
-            .base_level(skill_id)
+            .effective_skill_level(skill_id)
             .unwrap_or(0)
             .min(u16::from(u8::MAX)) as u8;
         let level = if entry.sub_param > 0 {
@@ -3932,10 +3915,7 @@ pub(crate) fn resolve_hovered_skill(
                 .intersect(&viewport_rect);
             if !scissor.is_empty() && scissor.contains(logical_pt) {
                 let base_level = session
-                    .sim
-                    .world
-                    .local_skills
-                    .base_level(skill_id)
+                    .effective_skill_level(skill_id)
                     .unwrap_or(0)
                     .min(u16::from(u8::MAX)) as u8;
                 let level = if chosen_level > 0 {

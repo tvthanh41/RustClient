@@ -107,6 +107,7 @@ fn world_loads_skill_catalog_and_uses_it_for_npc_med_sync() {
             id: 1,
             skill_type: -1,
             style1: 0,
+            route: 0,
             max_level: 2,
             max_expand_level: 2,
         })
@@ -131,6 +132,7 @@ fn world_loads_skill_catalog_and_uses_it_for_npc_med_sync() {
             id: 24,
             skill_type: 1,
             style1: 0,
+            route: 0,
             max_level: 5,
             max_expand_level: 7,
         })

@@ -79,6 +79,7 @@ pub struct ItemTemplate {
     required_route: Option<i16>,
     costume_faction_type: Option<i32>,
     miji_skill_id: Option<i32>,
+    miji_secondary_skill_id: Option<i32>,
     addenda_id: Option<i32>,
     sub_book_article: Option<String>,
     pearl_group_5c: Option<i32>,
@@ -180,6 +181,13 @@ impl ItemTemplate {
     #[must_use]
     pub fn miji_skill_id(&self) -> Option<i32> {
         self.miji_skill_id
+    }
+
+    /// Secondary book skill ID from the second semicolon-delimited token in `book.txt` `col[7]`.
+    /// See `docs/evidence/book-skill-activation-and-max-level.md`.
+    #[must_use]
+    pub fn miji_secondary_skill_id(&self) -> Option<i32> {
+        self.miji_secondary_skill_id
     }
 
     /// `AddendaId` from `jue.txt` `col[7]` (`0x004c785f`), used for socketed book appendices.
@@ -396,6 +404,7 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
         let mut required_route = None;
         let mut costume_faction_type = None;
         let mut miji_skill_id = None;
+        let mut miji_secondary_skill_id = None;
         let mut addenda_id = None;
         let mut sub_book_article = None;
         let mut pearl_group_5c = None;
@@ -407,7 +416,9 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
                 required_sex = Some(0);
                 required_figure = -1;
                 required_route = parse_optional_int(cols.get(27).copied()).map(|v| v as i16);
-                miji_skill_id = parse_first_token_int(cols.get(7).copied());
+                let (primary, secondary) = parse_book_skill_ids(cols.get(7).copied());
+                miji_skill_id = primary;
+                miji_secondary_skill_id = secondary;
                 if detail == 0x70 {
                     sub_book_article = cols
                         .get(29)
@@ -502,6 +513,7 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
                 required_route,
                 costume_faction_type,
                 miji_skill_id,
+                miji_secondary_skill_id,
                 addenda_id,
                 sub_book_article,
                 pearl_group_5c,
@@ -526,12 +538,24 @@ fn parse_non_novice_flag(cols: &[&[u8]]) -> i16 {
     i16::from(cols.get(17).is_some_and(|c| !c.is_empty()))
 }
 
-fn parse_first_token_int(cell: Option<&[u8]>) -> Option<i32> {
-    let bytes = cell?;
-    let tok = bytes
-        .split(|&b| b == b';')
-        .find(|part| !part.trim_ascii().is_empty())?;
-    Some(parse_c_atoi(tok))
+// Parses both semicolon-delimited book skill IDs from `book.txt` `col[7]` (`0x004c6232..0x004c6340`).
+// See `docs/evidence/book-skill-activation-and-max-level.md`.
+fn parse_book_skill_ids(cell: Option<&[u8]>) -> (Option<i32>, Option<i32>) {
+    let Some(bytes) = cell else {
+        return (None, None);
+    };
+    let mut parts = bytes.split(|&b| b == b';');
+    let primary = parts
+        .next()
+        .map(<[u8]>::trim_ascii)
+        .filter(|part| !part.is_empty())
+        .map(parse_c_atoi);
+    let secondary = parts
+        .next()
+        .map(<[u8]>::trim_ascii)
+        .filter(|part| !part.is_empty())
+        .map(parse_c_atoi);
+    (primary, secondary)
 }
 
 fn parse_optional_range(cell: Option<&[u8]>) -> Option<(i32, i32)> {

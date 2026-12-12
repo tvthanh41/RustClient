@@ -922,10 +922,7 @@ impl GameSession {
             .and_then(|id| u16::try_from(id).ok())
             .unwrap_or(0);
         let book_skill_level = if book_skill_id > 0 {
-            self.sim
-                .world
-                .local_skills
-                .base_level(book_skill_id)
+            self.effective_skill_level(book_skill_id)
                 .unwrap_or(0)
                 .min(u16::from(u8::MAX)) as u8
         } else {
@@ -988,9 +985,14 @@ impl GameSession {
         };
         let equip_view = EquipmentView::new(&items.inventory, &items.equipment_slots);
         let ctx = self.local_equip_context();
+        let prereq_skills = if slot == EquipmentSlot::new(0x09) {
+            self.derive_effective_skill_roster(false)
+        } else {
+            self.effective_skill_roster()
+        };
         let skills = WorldEquipSkillLookup {
             skills: &self.sim.world.skills,
-            local_skills: &self.sim.world.local_skills,
+            local_skills: &prereq_skills,
         };
         evaluate_equip_requirements_detailed(
             &placed.item,
@@ -1000,6 +1002,155 @@ impl GameSession {
             ctx.as_ref(),
             Some(&skills),
         )
+    }
+
+    /// Derives the local player's effective skill roster from authoritative learned skills plus
+    /// eligible equipped Main Book (`0x0b`) and Sub-Book (`0x09`) grants.
+    /// See `docs/evidence/book-skill-activation-and-max-level.md`.
+    #[must_use]
+    pub fn effective_skill_roster(&self) -> jx2_combat::LocalSkillRoster {
+        self.derive_effective_skill_roster(true)
+    }
+
+    /// Returns the effective level for `skill_id` across learned skills and eligible equipped books.
+    #[must_use]
+    pub fn effective_skill_level(&self, skill_id: u16) -> Option<u16> {
+        self.effective_skill_roster().base_level(skill_id)
+    }
+
+    fn derive_effective_skill_roster(
+        &self,
+        include_sub_book: bool,
+    ) -> jx2_combat::LocalSkillRoster {
+        let mut roster = self.sim.world.local_skills.clone();
+        let Some(items) = self.items.as_ref() else {
+            return roster;
+        };
+        let Some(ctx) = self.local_equip_context() else {
+            return roster;
+        };
+        let equip_view = EquipmentView::new(&items.inventory, &items.equipment_slots);
+        self.apply_equipped_book_slot_grant(
+            &mut roster,
+            items,
+            &equip_view,
+            &ctx,
+            EquipmentSlot::new(0x0b),
+        );
+        if include_sub_book {
+            self.apply_equipped_book_slot_grant(
+                &mut roster,
+                items,
+                &equip_view,
+                &ctx,
+                EquipmentSlot::new(0x09),
+            );
+        }
+        roster
+    }
+
+    fn apply_equipped_book_slot_grant(
+        &self,
+        roster: &mut jx2_combat::LocalSkillRoster,
+        items: &ItemSession,
+        equip_view: &EquipmentView<'_, '_>,
+        ctx: &EquipEligibilityContext,
+        slot: EquipmentSlot,
+    ) {
+        let expected_detail = match slot.index() {
+            0x0b => 0x6bu8,
+            0x09 => 0x70u8,
+            _ => return,
+        };
+        let Some(placed) = equip_view
+            .equipped(slot)
+            .filter(|p| p.item.key.genre == 0 && p.item.key.detail == expected_detail)
+        else {
+            return;
+        };
+        let Some(template) = items.catalog.get(placed.item.key) else {
+            return;
+        };
+        let Some(details) = placed.item.details.as_ref().map(BookItemDetails::from_raw) else {
+            return;
+        };
+        let mastery = details.book_skill_level;
+        if mastery == 0 {
+            return;
+        }
+        let skills_lookup = WorldEquipSkillLookup {
+            skills: &self.sim.world.skills,
+            local_skills: roster,
+        };
+        let (req, _) = evaluate_equip_requirements_detailed(
+            &placed.item,
+            &items.catalog,
+            slot,
+            equip_view,
+            Some(ctx),
+            Some(&skills_lookup),
+        );
+        if req != EquipRequirements::Met {
+            return;
+        }
+        let player_route = i32::from(ctx.route as i8);
+        if let Some(primary_id) = template
+            .miji_skill_id()
+            .and_then(|id| u16::try_from(id).ok())
+            .filter(|&id| id > 0)
+        {
+            self.apply_book_skill_grant(roster, primary_id, mastery, player_route, true);
+        }
+        if let Some(secondary_id) = template
+            .miji_secondary_skill_id()
+            .and_then(|id| u16::try_from(id).ok())
+            .filter(|&id| id > 0)
+        {
+            self.apply_book_skill_grant(roster, secondary_id, mastery, player_route, false);
+        }
+    }
+
+    // Applies B4-B5 add, replace, route, and delta rules (`0x00571d00..0x00571f45`, `0x00519e70..0x0051a26e`).
+    // See `docs/evidence/book-skill-activation-and-max-level.md`.
+    fn apply_book_skill_grant(
+        &self,
+        roster: &mut jx2_combat::LocalSkillRoster,
+        skill_id: u16,
+        mastery: u8,
+        player_route: i32,
+        allow_style_delta: bool,
+    ) {
+        if mastery == 0 {
+            return;
+        }
+        let Some(def) = self.sim.world.skills.get(skill_id) else {
+            return;
+        };
+        if allow_style_delta && matches!(def.style1, 3 | 7) {
+            if let Some(existing) = roster.base_level(skill_id) {
+                let updated = i32::from(existing) + i32::from(mastery);
+                if updated <= 0 {
+                    roster.apply_learned_level(skill_id, 0);
+                } else if updated <= def.max_expand_level {
+                    if let Ok(lvl) = u16::try_from(updated) {
+                        roster.apply_learned_level(skill_id, lvl);
+                    }
+                }
+                return;
+            }
+        }
+        if def.route > 0 && def.route != player_route {
+            return;
+        }
+        if !self
+            .sim
+            .world
+            .skills
+            .is_valid_skill_level(skill_id, mastery)
+        {
+            return;
+        }
+        roster.apply_learned_level(skill_id, u16::from(mastery));
     }
 
     /// Projects the local player's server-confirmed stat allocation state, or `None` before `S2C 0x23`.
@@ -3758,7 +3909,8 @@ impl GameSession {
     pub fn left_skill_candidates(&self) -> Vec<(u16, u8)> {
         let default_id = self.default_normal_attack_skill();
         let mut out = vec![(default_id, 1)];
-        for (skill_id, base_level) in self.sim.world.local_skills.learned_levels() {
+        let roster = self.effective_skill_roster();
+        for (skill_id, base_level) in roster.learned_levels() {
             if skill_id == default_id || !self.sim.world.skills.is_left_selectable(skill_id) {
                 continue;
             }
@@ -3775,7 +3927,8 @@ impl GameSession {
     /// Returns `(skill_id, level)` candidates for the Right skill popup (`0x0051a270`).
     pub fn right_skill_candidates(&self) -> Vec<(u16, u8)> {
         let mut out = Vec::new();
-        for (skill_id, base_level) in self.sim.world.local_skills.learned_levels() {
+        let roster = self.effective_skill_roster();
+        for (skill_id, base_level) in roster.learned_levels() {
             if !self.sim.world.skills.is_right_selectable(skill_id) {
                 continue;
             }
@@ -3790,7 +3943,7 @@ impl GameSession {
     }
 
     fn resolve_learned_skill_level(&self, skill_id: u16, level: Option<u8>) -> Option<u8> {
-        let base_lvl = self.sim.world.local_skills.base_level(skill_id)?;
+        let base_lvl = self.effective_skill_level(skill_id)?;
         let resolved = match level {
             Some(explicit) => {
                 if u16::from(explicit) > base_lvl {
@@ -3892,6 +4045,75 @@ impl GameSession {
                 .is_some_and(|(id, _)| id == prev_default_normal);
         if should_update {
             self.left_skill = Some((new_default_normal, 1));
+        }
+    }
+
+    fn reconcile_skill_selections(&mut self) {
+        let roster = self.effective_skill_roster();
+        let default_normal = self.default_normal_attack_skill();
+        if let Some((skill_id, level)) = self.left_skill {
+            if skill_id != default_normal {
+                let eff = roster
+                    .base_level(skill_id)
+                    .and_then(|lvl| u8::try_from(lvl).ok())
+                    .filter(|&lvl| self.sim.world.skills.is_valid_skill_level(skill_id, lvl));
+                if let Some(eff) =
+                    eff.filter(|_| self.sim.world.skills.is_left_selectable(skill_id))
+                {
+                    let clamped = level.clamp(1, eff);
+                    self.left_skill = if self
+                        .sim
+                        .world
+                        .skills
+                        .is_valid_skill_level(skill_id, clamped)
+                    {
+                        Some((skill_id, clamped))
+                    } else {
+                        Some((skill_id, eff))
+                    };
+                } else {
+                    self.left_skill = Some((default_normal, 1));
+                }
+            }
+        }
+        if let Some((skill_id, level)) = self.right_skill {
+            let eff = roster
+                .base_level(skill_id)
+                .and_then(|lvl| u8::try_from(lvl).ok())
+                .filter(|&lvl| self.sim.world.skills.is_valid_skill_level(skill_id, lvl));
+            let selectable = self.sim.world.skills.is_right_selectable(skill_id)
+                || self.is_active_combat_skill(skill_id);
+            if let Some(eff) = eff.filter(|_| selectable) {
+                let clamped = level.clamp(1, eff);
+                self.right_skill = if self
+                    .sim
+                    .world
+                    .skills
+                    .is_valid_skill_level(skill_id, clamped)
+                {
+                    Some((skill_id, clamped))
+                } else {
+                    Some((skill_id, eff))
+                };
+            } else {
+                self.right_skill = None;
+            }
+        }
+        let skills = &self.sim.world.skills;
+        self.skill_shortcuts.retain(|skill_id| {
+            let active_combat = skills
+                .get(skill_id)
+                .is_some_and(|def| matches!(def.skill_type % 100, -1..=2));
+            (skills.is_right_selectable(skill_id) || active_combat)
+                && roster
+                    .base_level(skill_id)
+                    .and_then(|lvl| u8::try_from(lvl).ok())
+                    .is_some_and(|eff| skills.is_valid_skill_level(skill_id, eff))
+        });
+        if let Some(chase) = self.pending_chase_attack {
+            if chase.skill_id != default_normal && roster.base_level(chase.skill_id).is_none() {
+                self.pending_chase_attack = None;
+            }
         }
     }
 
@@ -4086,7 +4308,7 @@ impl GameSession {
     ///
     /// Legacy anchor: `KSkillResManager::DrawSkillIcon` (`0x00466a11`) + `GetSkillCooldownProgress` (`0x0051a360`).
     pub fn skill_cooldown_progress(&self, skill_id: u16) -> f32 {
-        if self.sim.world.local_skills.base_level(skill_id).is_none() {
+        if self.effective_skill_level(skill_id).is_none() {
             return 1.0;
         }
         self.sim.world.cooldowns.cooldown_progress(
@@ -4199,6 +4421,20 @@ impl GameSession {
         };
         self.trace_s2c_packet(&packet, frame.len());
         let prev_default_normal = self.default_normal_attack_skill();
+        let prev_effective_roster = match &packet {
+            ServerPacket::ItemSync(_)
+            | ServerPacket::ItemMoved(_)
+            | ServerPacket::ItemRemove(_)
+            | ServerPacket::IdentifyItemSync(_)
+            | ServerPacket::PlayerAttrSync(_)
+            | ServerPacket::PlayerNormalSync(_)
+            | ServerPacket::NpcTagValueSync(_)
+            | ServerPacket::PlayerRebornSync(_) => true,
+            ServerPacket::SyncTaskValue(p) => p.task_id == 0x602,
+            ServerPacket::NpcNormalSync(p) => self.local_player_dw_id() == Some(p.id),
+            _ => false,
+        }
+        .then(|| self.effective_skill_roster());
 
         let applied = match &packet {
             ServerPacket::SyncEnd => {
@@ -4824,6 +5060,11 @@ impl GameSession {
             self.try_auto_select_default_skill();
         }
         self.sync_left_skill_after_weapon_change(prev_default_normal);
+        if let Some(prev_roster) = prev_effective_roster {
+            if prev_roster != self.effective_skill_roster() {
+                self.reconcile_skill_selections();
+            }
+        }
         if let Some(after_riding) = self.local_player_riding() {
             if prev_riding != Some(after_riding) {
                 self.mount_channel = None;
@@ -5267,6 +5508,10 @@ impl GameSession {
     }
 
     fn reset_item_session(&mut self) {
+        if self.items.is_none() {
+            return;
+        }
+        let prev_roster = self.effective_skill_roster();
         let Some(session) = self.items.as_mut() else {
             return;
         };
@@ -5283,6 +5528,9 @@ impl GameSession {
         session.last_item_protection_outcome = None;
         self.item_session_epoch = self.item_session_epoch.wrapping_add(1);
         self.clear_queued_item_packets();
+        if prev_roster != self.effective_skill_roster() {
+            self.reconcile_skill_selections();
+        }
     }
 
     fn handle_quickbar_sync(&mut self, pkt: S2cQuickBarSync) {
@@ -6858,7 +7106,8 @@ impl GameSession {
         // Pass level 1 when unlearned so validate_cast reports SkillNotLearned (except the active
         // weapon's default normal attack, which is castable at level 1 without being in local_skills).
         // Map base_level > u8::MAX to 0 so is_valid_skill_level rejects instead of clamping to 255.
-        let learned_level = self.sim.world.local_skills.base_level(skill_id);
+        let effective_roster = self.effective_skill_roster();
+        let learned_level = effective_roster.base_level(skill_id);
         let chosen_level = [self.right_skill, self.left_skill]
             .into_iter()
             .flatten()
@@ -7036,7 +7285,7 @@ impl GameSession {
 
         validate_cast(
             &self.sim.world.skills,
-            &self.sim.world.local_skills,
+            &effective_roster,
             &self.sim.world.cooldowns,
             &self.sim.world.skill_mutex,
             &snap,
@@ -7333,7 +7582,7 @@ impl EquipSkillLookup for WorldEquipSkillLookup<'_> {
     fn lookup_skill(&self, skill_id: u16) -> Option<MijiSkillInfo> {
         let def = self.skills.get(skill_id)?;
         Some(MijiSkillInfo {
-            style: def.skill_type,
+            style: def.style1,
             level: self.local_skills.base_level(skill_id).unwrap_or(0),
         })
     }
@@ -8523,5 +8772,85 @@ mod life_skill_and_book_tests {
         );
         assert!(!session.is_master_prentice_enabled());
         assert!(session.master_prentice_view().is_none());
+    }
+
+    #[test]
+    fn equipped_book_missing_raw_details_grants_nothing() {
+        let mut session = setup_session();
+        let local_sync = jx2_protocol::S2cPlayerNormalSync {
+            player_id: 5002,
+            sex: 1,
+            figure: 1,
+            level: 90,
+            camp: 11,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 20,
+            stat_17: 20,
+            stat_19: 20,
+            stat_1b: 20,
+            stat_1d: 20,
+            field_1f: 0,
+            life: 1000,
+            field_27: 1000,
+            mana: 500,
+            field_2f: 500,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 0,
+            map_y: 0,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "BookTester".to_string(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: jx2_protocol::AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        };
+        feed_pkt(&mut session, &local_sync);
+
+        let book_no_details = ItemInstance::new(
+            9901,
+            ItemKey {
+                genre: 0,
+                detail: 0x6b,
+                particular: 30051,
+            },
+            None,
+            None,
+            None,
+        )
+        .expect("book instance without details");
+        session
+            .items
+            .as_mut()
+            .expect("items")
+            .inventory
+            .apply_confirmed_change(&[ConfirmedInventoryChange::Upsert {
+                item: book_no_details,
+                target: PlacementTarget::Exact(InventoryLocation {
+                    room: ROOM_EQUIP,
+                    x: 0,
+                    y: 0x0b,
+                }),
+            }])
+            .expect("equip book without RawItemDetails");
+
+        assert_eq!(session.effective_skill_level(30235), None);
+        assert_eq!(session.effective_skill_level(30236), None);
     }
 }

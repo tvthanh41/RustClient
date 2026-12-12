@@ -1390,10 +1390,7 @@ fn try_drop_pending_skill_drag(
         || skill_screen::local_player_dw_id(&world.session) != Some(pending.local_dw_id)
         || world
             .session
-            .sim
-            .world
-            .local_skills
-            .base_level(pending.skill_id)
+            .effective_skill_level(pending.skill_id)
             .is_none()
     {
         return false;
@@ -9108,10 +9105,7 @@ impl ScreenHost {
                                     == Some(pending.local_dw_id)
                                 && world
                                     .session
-                                    .sim
-                                    .world
-                                    .local_skills
-                                    .base_level(pending.skill_id)
+                                    .effective_skill_level(pending.skill_id)
                                     .is_some()
                                 && slot < 8
                             {

@@ -1,5 +1,6 @@
 # TASK-22-73C: Equipped Book Skills in Selection, F5 and Casting
 
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3h — stop and re-plan before exceeding 4.5h
@@ -35,13 +36,15 @@ Make eligible main and sub-book grants available to the existing skill consumers
 
 ## Done when
 
-- [ ] `book_template_grants_two_skills` loads a two-ID template and a matching item sync without a learned packet. Both IDs reach the roster, only eligible skills reach the selectors, and a missing primary does not suppress a valid secondary.
-- [ ] `subbook_style_and_route_gates` distinguishes Style1 from Type, tests prerequisite levels 9 and 10, and covers mismatched route, zero mastery, missing details and invalid levels.
-- [ ] `book_grants_follow_equipment_and_sync` covers repeated sync, replacement, level changes, delta versus replacement, removal, preserved server state and session reset. Include a lower replacement level to catch highest-level merging.
-- [ ] `book_skill_cast_and_cooldown` uses an eligible actor and target, observes the queued `0x23` attack ID and level, then verifies cooldown rejection and no further attack after unequip.
-- [ ] `f5_book_skill_selection_and_quickbar` drives the actual screen through hover, selection, binding and use, then verifies the inactive state after loss of eligibility.
-- [ ] Run affected library and integration tests, scoped Clippy with warnings denied, formatting and downstream checks per [Quality Gate §8](../../ENGINEERING_QUALITY_GATE.md#8-definition-of-done--scoped-verification-policy-replacing-full-suite-per-task-runs). Include item eligibility, combat validation, app cast/QuickBar and screen F5/HUD siblings.
+- [x] `book_template_grants_two_skills` loads a two-ID template and a matching item sync without a learned packet. Both IDs reach the roster, only eligible skills reach the selectors, and a missing primary does not suppress a valid secondary.
+- [x] `subbook_style_and_route_gates` distinguishes Style1 from Type, tests prerequisite levels 9 and 10, and covers mismatched route, zero mastery, missing details and invalid levels.
+- [x] `book_grants_follow_equipment_and_sync` covers repeated sync, replacement, level changes, delta versus replacement, removal, preserved server state and session reset. Include a lower replacement level to catch highest-level merging.
+- [x] `book_skill_cast_and_cooldown` uses an eligible actor and target, observes the queued `0x23` attack ID and level, then verifies cooldown rejection and no further attack after unequip.
+- [x] `f5_book_skill_selection_and_quickbar` drives the actual screen through hover, selection, binding and use, then verifies the inactive state after loss of eligibility.
+- [x] Run affected library and integration tests, scoped Clippy with warnings denied, formatting and downstream checks per [Quality Gate §8](../../ENGINEERING_QUALITY_GATE.md#8-definition-of-done--scoped-verification-policy-replacing-full-suite-per-task-runs). Include item eligibility, combat validation, app cast/QuickBar and screen F5/HUD siblings.
 
 ## Log (one line per work session, maximum 5)
 
 - 2026-12-12 — Reviewed the specification and corrected skill sources, level handling, production callers and test coverage.
+- 2026-12-12: 4 Neon — Implemented dual book skill parsing, signed Route loading, derived effective skill roster with B4-B5 gates/reconciliation, F5/QuickBar/cast wiring, and 5 required tests; tests 162 passed (4 ignored); clippy/fmt clean.
+- 2026-12-12: 4 Neon — fix iteration 1: expanded prev_effective_roster guard (NpcTagValueSync, PlayerRebornSync, SyncTaskValue 0x602, local NpcNormalSync; removed PlayerAttr2Sync), switched hit_f5_info to effective_skill_level, added regression tests, and ran skill_bar_hud_tests, quickbar_item_icons_tests, combat_skill_catalog_tests; tests 180 passed (4 ignored); clippy/fmt clean.

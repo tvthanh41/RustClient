@@ -17,6 +17,7 @@ impl TestContext {
             id: 26,
             skill_type: 1,
             style1: 0,
+            route: 0,
             max_level: 10,
             max_expand_level: 12,
         });
@@ -24,6 +25,7 @@ impl TestContext {
             id: 465,
             skill_type: 1,
             style1: 0,
+            route: 0,
             max_level: 10,
             max_expand_level: 10,
         });
@@ -161,6 +163,7 @@ fn rejects_unlearned_and_unsupported_skill_style() {
         id: 77,
         skill_type: 2,
         style1: 0,
+        route: 0,
         max_level: 10,
         max_expand_level: 10,
     });
@@ -192,6 +195,7 @@ fn admits_unlearned_active_default_normal_attack_at_level_one_only() {
         id: 1,
         skill_type: -1,
         style1: 0,
+        route: 0,
         max_level: 10,
         max_expand_level: 10,
     });
@@ -199,6 +203,7 @@ fn admits_unlearned_active_default_normal_attack_at_level_one_only() {
         id: 77,
         skill_type: 2,
         style1: 0,
+        route: 0,
         max_level: 10,
         max_expand_level: 10,
     });

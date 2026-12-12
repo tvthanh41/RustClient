@@ -58,6 +58,17 @@ impl SkillShortcutBindings {
     pub fn clear_all(&mut self) {
         self.slots = [None; SKILL_SHORTCUT_SLOTS];
     }
+
+    /// Retains only shortcut bindings for which `keep(skill_id)` returns `true`.
+    pub fn retain<F: FnMut(u16) -> bool>(&mut self, mut keep: F) {
+        for entry in &mut self.slots {
+            if let Some(skill_id) = *entry {
+                if !keep(skill_id) {
+                    *entry = None;
+                }
+            }
+        }
+    }
 }
 
 /// Configurable key-binding profile mapping `(KeyCode, Modifiers)` to [`CombatAction`].

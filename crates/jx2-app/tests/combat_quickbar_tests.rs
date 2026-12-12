@@ -804,6 +804,7 @@ fn skill_cooldown_progress_normal_attack_zero_cd_and_type25_quickbar_cooldown() 
         id: TYPE25_ID,
         skill_type: 25,
         style1: 0,
+        route: 0,
         max_level: 10,
         max_expand_level: 10,
     });
