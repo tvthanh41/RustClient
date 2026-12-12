@@ -13,6 +13,7 @@ use jx2_render::coords::map_to_mps;
 use jx2_render::{
     calculate_isometric_sort_key, BlendMode, CharacterBodyType, IsometricCamera, LogicalAction,
     Model3D, NpcResRegistry, PaperdollCharacter, PlayerEquipmentIds, SceneLayer, SceneQueue,
+    SkeletalPose, WorldMpsCoord,
 };
 use jx2_vfs::VirtualFileSystem;
 
@@ -31,7 +32,7 @@ use crate::player_visual::{
 use crate::template::NpcTemplateTable;
 use crate::visibility::{EntityVisibility, VisibilityOutcome};
 use crate::visual_action::{
-    advance_model, advance_paperdoll, clip_metadata_from_clip, full_action_inventory,
+    advance_model, clip_metadata_from_clip, full_action_inventory, sanitize_frame_delta_ms,
     set_model_clip_if_changed, VisualClipMetadata,
 };
 use crate::visual_resources::{
@@ -39,8 +40,8 @@ use crate::visual_resources::{
     ResolvedTextureSource,
 };
 use crate::visual_transform::{
-    apply_normal_npc_world_transform, apply_paperdoll_world_transform, entity_world_mps,
-    entity_world_transform_with_offset,
+    apply_normal_npc_world_transform_with_pose, apply_paperdoll_world_transform_with_poses,
+    entity_world_mps, entity_world_transform_with_offset,
 };
 use crate::visual_validation::pose_nonfinite_reason;
 use crate::world::{SkillAudioCommand, WorldState};
@@ -51,6 +52,8 @@ pub const MAX_VISUAL_LOAD_ATTEMPTS: u32 = 1;
 pub const DEFAULT_PLAYER_SCALE_PCT: f32 = 60.0;
 /// Fallback NPC scale percentage when resolved scale is non-finite/non-positive (`0x005f2d80`).
 pub const DEFAULT_NPC_SCALE_PCT: f32 = 50.0;
+/// Base screen-space margin (pixels, scaled by `camera.zoom_scale()`) for 2D entity frustum culling.
+const ENTITY_FRUSTUM_MARGIN_PX: f32 = 256.0;
 /// Default circular orbit radius in MPS for `SFXPos == 5` (`0x00550f03..0x005510de`).
 const DEFAULT_SFX_ORBIT_RADIUS_MPS: f32 = 32.0;
 /// Angular velocity in radians/sec for `SFXPos == 5` orbiting effects.
@@ -448,14 +451,17 @@ impl WorldRenderBridge {
             .map(|source| (source.diffuse_path.as_str(), source.opacity_path.as_deref()))
     }
 
-    /// Reconciles cached visuals and bounded failure records against active entities in `world`.
-    pub(crate) fn reconcile_active_entities(&mut self, world: &WorldState) {
-        let active = world.active_entities();
+    /// Reconciles cached visuals and bounded failure records against a pre-collected active slice.
+    pub(crate) fn reconcile_active_entities_slice(
+        &mut self,
+        world: &WorldState,
+        active: &[(EntityKey, &WorldEntity)],
+    ) {
         let active_keys: HashSet<EntityKey> = active.iter().map(|(key, _)| *key).collect();
         self.visuals.retain(|key, _| active_keys.contains(key));
         self.failures.retain(|key, _| active_keys.contains(key));
 
-        for (key, entity) in active {
+        for &(key, entity) in active {
             if !matches!(
                 world.evaluate_visibility(key),
                 VisibilityOutcome::Decided(EntityVisibility { model: true, .. })
@@ -784,12 +790,25 @@ impl WorldRenderBridge {
 
     /// Reconciles active visuals and advances each visible cached model exactly once by `dt_ms`.
     pub fn advance_visuals(&mut self, world: &WorldState, dt_ms: f32) {
-        self.reconcile_active_entities(world);
-        for (key, _) in world.active_entities() {
+        let active = world.active_entities();
+        self.reconcile_active_entities_slice(world, &active);
+        self.advance_visuals_reconciled(&active, dt_ms);
+    }
+
+    /// Advances cached models for an already-reconciled `active` slice without evaluating poses.
+    pub(crate) fn advance_visuals_reconciled(
+        &mut self,
+        active: &[(EntityKey, &WorldEntity)],
+        dt_ms: f32,
+    ) {
+        let dt = sanitize_frame_delta_ms(dt_ms);
+        for &(key, _) in active {
             if let Some(instance) = self.visuals.get_mut(&key) {
                 match &mut instance.model {
                     EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => {
-                        advance_paperdoll(paperdoll, dt_ms);
+                        if dt > 0.0 {
+                            paperdoll.advance_time(dt);
+                        }
                     }
                     EntityVisualModel::NormalNpc {
                         model,
@@ -797,14 +816,14 @@ impl WorldRenderBridge {
                         mount,
                         ..
                     } => {
-                        advance_model(model, dt_ms);
+                        advance_model(model, dt);
                         for weapon in weapons {
                             if weapon.model.anim_set.is_some() {
-                                advance_model(&mut weapon.model, dt_ms);
+                                advance_model(&mut weapon.model, dt);
                             }
                         }
                         if let Some(mount_model) = mount {
-                            advance_model(mount_model, dt_ms);
+                            advance_model(mount_model, dt);
                         }
                     }
                 }
@@ -848,8 +867,28 @@ impl WorldRenderBridge {
         options: &OverheadDisplayOptions,
         reconciler: Option<&VisualPositionReconciler>,
     ) -> RenderFrame {
-        self.reconcile_active_entities(world);
+        let active_entities = world.active_entities();
+        self.reconcile_active_entities_slice(world, &active_entities);
+        self.collect_scene_reconciled(
+            world,
+            &active_entities,
+            camera,
+            palette,
+            options,
+            reconciler,
+        )
+    }
 
+    /// Collects a `RenderFrame` from an already-reconciled `active_entities` slice.
+    pub(crate) fn collect_scene_reconciled(
+        &mut self,
+        world: &WorldState,
+        active_entities: &[(EntityKey, &WorldEntity)],
+        camera: &IsometricCamera,
+        palette: &NameColorPalette,
+        options: &OverheadDisplayOptions,
+        reconciler: Option<&VisualPositionReconciler>,
+    ) -> RenderFrame {
         let mut scene = SceneQueue::new();
         let mut overlays = Vec::new();
         let mut combat_feedback = Vec::new();
@@ -857,7 +896,19 @@ impl WorldRenderBridge {
         let mut entity_sfx_anchors: HashMap<u32, EntitySfxAnchor> = HashMap::new();
         let tint = [1.0, 1.0, 1.0, 1.0];
 
-        let active_entities = world.active_entities();
+        // Only extract hand sockets for entities targeted by an active pos_slot ∈ {3, 4, 6} effect.
+        let mut hand_socket_targets: HashSet<u32> = HashSet::new();
+        for fx in world.skill_effects() {
+            if matches!(fx.pos_slot, 3 | 4 | 6) {
+                let active_start = fx.start_tick.saturating_add(u64::from(fx.wait_ticks));
+                if world.current_tick >= active_start {
+                    if let Some(dw_id) = fx.anchor_dw_id {
+                        hand_socket_targets.insert(dw_id);
+                    }
+                }
+            }
+        }
+
         let active_keys: HashSet<EntityKey> = active_entities.iter().map(|(key, _)| *key).collect();
         if let Some(active) = self.active_local_footstep_loop {
             if !active_keys.contains(&active.key) || world.local_player != Some(active.key) {
@@ -879,7 +930,7 @@ impl WorldRenderBridge {
         self.prev_entity_actions
             .retain(|key, _| active_keys.contains(key));
 
-        for (key, entity) in active_entities {
+        for &(key, entity) in active_entities {
             let mps = entity_world_mps(entity);
             self.collect_entity_action_audio(
                 world,
@@ -902,12 +953,15 @@ impl WorldRenderBridge {
 
             let offset = reconciler.map_or((0.0, 0.0), |r| r.offset(entity.dw_id));
             let visual_mps = apply_mps_offset((mps.x, mps.y), offset);
+            let visual_world = WorldMpsCoord::new(visual_mps.0, visual_mps.1, mps.z);
             let mut socket_hl = None;
             let mut socket_hr = None;
-            if matches!(
-                world.evaluate_visibility(key),
-                VisibilityOutcome::Decided(EntityVisibility { model: true, .. })
-            ) {
+            if is_entity_in_viewport_frustum(camera, visual_world)
+                && matches!(
+                    world.evaluate_visibility(key),
+                    VisibilityOutcome::Decided(EntityVisibility { model: true, .. })
+                )
+            {
                 if let Some(instance) = self.visuals.get_mut(&key) {
                     let sort_key = calculate_isometric_sort_key(
                         mps.y as f64 + f64::from(offset.1),
@@ -916,20 +970,29 @@ impl WorldRenderBridge {
                     let world_transform =
                         entity_world_transform_with_offset(entity, instance.scale_pct, offset);
                     let entity_id = u64::from(entity.dw_id);
+                    let needs_hand_sockets = hand_socket_targets.contains(&entity.dw_id);
 
                     match &mut instance.model {
                         EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => {
-                            apply_paperdoll_world_transform(paperdoll, world_transform);
-                            if let Some(body) = &paperdoll.body {
-                                (socket_hl, socket_hr) = read_hand_sockets(body);
+                            let poses = apply_paperdoll_world_transform_with_poses(
+                                paperdoll,
+                                world_transform,
+                            );
+                            if needs_hand_sockets {
+                                if let (Some(body), Some(body_pose)) =
+                                    (&paperdoll.body, poses.body.as_ref())
+                                {
+                                    (socket_hl, socket_hr) =
+                                        read_hand_sockets_from_pose(body, body_pose);
+                                }
                             }
-                            scene.push_paperdoll(
+                            scene.push_paperdoll_with_poses(
                                 SceneLayer::WorldEntity,
                                 sort_key,
                                 entity_id,
                                 paperdoll,
-                                BlendMode::Opaque,
-                                tint,
+                                (poses.mount, poses.body),
+                                (BlendMode::Opaque, tint),
                             );
                         }
                         EntityVisualModel::NormalNpc {
@@ -938,13 +1001,16 @@ impl WorldRenderBridge {
                             mount,
                             ..
                         } => {
-                            apply_normal_npc_world_transform(
+                            let body_pose = apply_normal_npc_world_transform_with_pose(
                                 model,
                                 weapons,
                                 mount.as_mut(),
                                 world_transform,
                             );
-                            (socket_hl, socket_hr) = read_hand_sockets(model);
+                            if needs_hand_sockets {
+                                (socket_hl, socket_hr) =
+                                    read_hand_sockets_from_pose(model, &body_pose);
+                            }
                             if let Some(mount_model) = mount {
                                 scene.push_model(
                                     SceneLayer::WorldEntity,
@@ -955,13 +1021,13 @@ impl WorldRenderBridge {
                                     tint,
                                 );
                             }
-                            scene.push_model(
+                            scene.push_model_with_pose(
                                 SceneLayer::WorldEntity,
                                 sort_key,
                                 entity_id,
                                 model,
-                                BlendMode::Opaque,
-                                tint,
+                                body_pose,
+                                (BlendMode::Opaque, tint),
                             );
                             for weapon in weapons {
                                 scene.push_model(
@@ -1468,16 +1534,11 @@ impl WorldRenderBridge {
                     else {
                         continue;
                     };
-                    let mounted = resolved.mount.is_some();
-                    if let Some(clip_name) =
-                        resolve_available_clip(&anim_set, &resolved.clip_name, mounted)
-                    {
-                        if let Some(clip) = anim_set.find_clip(clip_name) {
-                            if let Some(meta) =
-                                clip_metadata_from_clip(action, clip, resolved.speed_percent)
-                            {
-                                clips.push(meta);
-                            }
+                    if let Some(clip) = anim_set.find_clip(&resolved.clip_name) {
+                        if let Some(meta) =
+                            clip_metadata_from_clip(action, clip, resolved.speed_percent)
+                        {
+                            clips.push(meta);
                         }
                     }
                 }
@@ -1664,13 +1725,28 @@ fn apply_mps_offset(mps: (i32, i32), offset: (f32, f32)) -> (i32, i32) {
 type SocketMatrix = [[f32; 4]; 4];
 
 #[inline]
-fn read_hand_sockets(model: &Model3D) -> (Option<SocketMatrix>, Option<SocketMatrix>) {
+fn is_entity_in_viewport_frustum(camera: &IsometricCamera, world_mps: WorldMpsCoord) -> bool {
+    let vp_w = camera.viewport_width as f32;
+    let vp_h = camera.viewport_height as f32;
+    let margin = ENTITY_FRUSTUM_MARGIN_PX * camera.zoom_scale().max(0.0);
+    let screen = camera.world_to_screen(world_mps);
+    screen.x >= -margin
+        && screen.x <= vp_w + margin
+        && screen.y >= -margin
+        && screen.y <= vp_h + margin
+}
+
+#[inline]
+fn read_hand_sockets_from_pose(
+    model: &Model3D,
+    pose: &SkeletalPose,
+) -> (Option<SocketMatrix>, Option<SocketMatrix>) {
     let socket_hl = model
-        .get_socket_world_matrix("S_HL")
-        .or_else(|| model.get_socket_world_matrix("s_hand_l"));
+        .socket_world_matrix_from_pose(pose, "S_HL")
+        .or_else(|| model.socket_world_matrix_from_pose(pose, "s_hand_l"));
     let socket_hr = model
-        .get_socket_world_matrix("S_HR")
-        .or_else(|| model.get_socket_world_matrix("s_hand_r"));
+        .socket_world_matrix_from_pose(pose, "S_HR")
+        .or_else(|| model.socket_world_matrix_from_pose(pose, "s_hand_r"));
     (socket_hl, socket_hr)
 }
 

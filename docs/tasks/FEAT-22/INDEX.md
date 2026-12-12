@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 164 | 148 | 0 | 16 |
+| 164 | 149 | 0 | 15 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -158,7 +158,7 @@
 | [TASK-22-68B](Task-22-68B.md) | `HIGH` | Add single-encoder pass-recording APIs, `TerrainRenderer` BindGroup cache, and growable terrain VB | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-68A](Task-22-68A.md) |
 | [TASK-22-68C](Task-22-68C.md) | `HIGH` | Wire single-encoder single-submit world + UI frame rendering and remove standalone clear pass | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-67C](Task-22-67C.md), [TASK-22-68B](Task-22-68B.md) |
 | [TASK-22-69A](Task-22-69A.md) | `CRITICAL` | Unify `VisualAssetCache`, eliminate TGA existence decompression, add player clip fast path, and cache `.ani`-only durations | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-67C](Task-22-67C.md) |
-| [TASK-22-69B](Task-22-69B.md) | `CRITICAL` | Single-pass `SkeletalPose` evaluation, entity 2D frustum culling, and single-reconcile snapshot | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-69A](Task-22-69A.md) |
+| [TASK-22-69B](Task-22-69B.md) | `CRITICAL` | Single-pass `SkeletalPose` evaluation, entity 2D frustum culling, and single-reconcile snapshot | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-69A](Task-22-69A.md) |
 | [TASK-22-69C](Task-22-69C.md) | `HIGH` | Sync camera post-tick before snapshot collection and gate closed-panel UI view builds | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-69B](Task-22-69B.md) |
 | [TASK-22-70A](Task-22-70A.md) | `HIGH` | Precompute terrain `TileAtlasKey`, cull regions/tiles before sorting, and cache missing tiles | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-68B](Task-22-68B.md) |
 | [TASK-22-70B](Task-22-70B.md) | `CRITICAL` | Upload `UiSpriteAtlas` dirty sub-rects only, bound `text_cache`, and skip unchanged UI sprite-key scans | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-68C](Task-22-68C.md) |

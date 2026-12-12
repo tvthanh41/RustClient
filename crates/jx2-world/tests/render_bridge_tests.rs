@@ -1045,3 +1045,104 @@ fn in_place_display_type_change_with_shared_body_paths_reloads_weapons_and_mount
         .collect();
     assert_eq!(npc_items.len(), expected_mesh_count);
 }
+
+#[test]
+fn collect_scene_culls_offscreen_entities_with_zoom_scaled_margin() {
+    let vfs = real_vfs();
+    let registry = real_registry(&vfs);
+    let mut bridge = WorldRenderBridge::with_registry(Arc::clone(&vfs), registry);
+    let palette = NameColorPalette::from_vfs(&vfs).expect("load character_name_color.ini");
+    let options = OverheadDisplayOptions::default();
+
+    let (mut world, _player_key) = setup_world_with_local_player(&vfs, 0x4001, ACTIVE_MPS);
+    // Viewport width = 400 (half = 200). With zoom-scaled +/-256 px margin:
+    // - At zoom = 5500 (scale = 1.0): max dx = 200 + 256 = 456 MPS.
+    // - At zoom = 10000 (scale = 2.0): max dx = 100 + 256 = 356 MPS.
+    // - At zoom = 3250 (scale = 0.5): max dx = 400 + 256 = 656 MPS.
+    // Both NPCs stay inside the active 3x3 region window (rx = 4 ends at 2559):
+    // mid_id at dx = +400 (inside at 1.0x/0.5x, culled at 2.0x), far_id at dx = +750 (culled at all).
+    let mid_id = 0x4002;
+    let far_id = 0x4003;
+    let mid_mps = (ACTIVE_MPS.0 + 400, ACTIVE_MPS.1);
+    let far_mps = (ACTIVE_MPS.0 + 750, ACTIVE_MPS.1);
+    world
+        .spawn_from_setting_idx(mid_id, (4u32 << 16) | 1, Some(mid_mps))
+        .expect("spawn mid npc");
+    world
+        .spawn_from_setting_idx(far_id, (4u32 << 16) | 1, Some(far_mps))
+        .expect("spawn far npc");
+    assert!(
+        world
+            .active_entities()
+            .iter()
+            .any(|(_, e)| e.dw_id == mid_id)
+            && world
+                .active_entities()
+                .iter()
+                .any(|(_, e)| e.dw_id == far_id),
+        "both test NPCs must be active in WorldState so culling is strictly frustum-driven"
+    );
+
+    let mut camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 400, 480);
+
+    // scale = 1.0 (zoom 5500): dx=+400 -> screen_x = 200 + 400 = 600 <= 400 + 256 = 656 (kept);
+    // dx=+750 -> screen_x = 950 > 656 (culled).
+    camera.set_zoom(5500);
+    let frame_1x = bridge.collect_scene(&world, &camera, &palette, &options);
+    assert!(frame_1x.scene.items().iter().any(|i| i.entity_id == 0x4001));
+    assert!(
+        frame_1x
+            .scene
+            .items()
+            .iter()
+            .any(|i| i.entity_id == u64::from(mid_id)),
+        "entity inside 1.0x zoom-scaled margin must be queued"
+    );
+    assert!(
+        !frame_1x
+            .scene
+            .items()
+            .iter()
+            .any(|i| i.entity_id == u64::from(far_id)),
+        "entity outside 1.0x zoom-scaled margin must be culled"
+    );
+
+    // scale = 2.0 (zoom 10000): dx=+400 -> screen_x = 200 + 800 = 1000 > 400 + 512 = 912 (culled).
+    camera.set_zoom(10000);
+    let frame_2x = bridge.collect_scene(&world, &camera, &palette, &options);
+    assert!(frame_2x.scene.items().iter().any(|i| i.entity_id == 0x4001));
+    assert!(
+        !frame_2x
+            .scene
+            .items()
+            .iter()
+            .any(|i| i.entity_id == u64::from(mid_id)),
+        "entity outside 2.0x zoom-scaled margin must be culled when zoomed in"
+    );
+    assert!(!frame_2x
+        .scene
+        .items()
+        .iter()
+        .any(|i| i.entity_id == u64::from(far_id)));
+
+    // scale = 0.5 (zoom 3250): dx=+400 -> screen_x = 200 + 200 = 400 <= 400 + 128 = 528 (kept);
+    // dx=+750 -> screen_x = 200 + 375 = 575 > 528 (culled).
+    camera.set_zoom(3250);
+    let frame_half = bridge.collect_scene(&world, &camera, &palette, &options);
+    assert!(
+        frame_half
+            .scene
+            .items()
+            .iter()
+            .any(|i| i.entity_id == u64::from(mid_id)),
+        "entity inside 0.5x zoom-scaled margin must be queued when zoomed out"
+    );
+    assert!(
+        !frame_half
+            .scene
+            .items()
+            .iter()
+            .any(|i| i.entity_id == u64::from(far_id)),
+        "entity outside 0.5x zoom-scaled margin must stay culled"
+    );
+}

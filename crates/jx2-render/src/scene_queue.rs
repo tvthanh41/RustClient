@@ -436,6 +436,20 @@ impl SceneQueue {
         tint: [f32; 4],
     ) {
         let pose = model.evaluate_pose();
+        self.push_model_with_pose(layer, sort_key, entity_id, model, pose, (blend_mode, tint));
+    }
+
+    /// Queues a `Model3D` entity using a pre-evaluated `SkeletalPose`.
+    pub fn push_model_with_pose(
+        &mut self,
+        layer: SceneLayer,
+        sort_key: f64,
+        entity_id: u64,
+        model: &Model3D,
+        pose: SkeletalPose,
+        style: (BlendMode, [f32; 4]),
+    ) {
+        let (blend_mode, tint) = style;
         self.push_mesh_textured(
             layer,
             sort_key,
@@ -467,15 +481,47 @@ impl SceneQueue {
         blend_mode: BlendMode,
         tint: [f32; 4],
     ) {
+        self.push_paperdoll_with_poses(
+            layer,
+            sort_key,
+            entity_id,
+            paperdoll,
+            (None, None),
+            (blend_mode, tint),
+        );
+    }
+
+    /// Queues all active parts of a `PaperdollCharacter`, reusing pre-evaluated `(mount, body)` poses.
+    pub fn push_paperdoll_with_poses(
+        &mut self,
+        layer: SceneLayer,
+        sort_key: f64,
+        entity_id: u64,
+        paperdoll: &PaperdollCharacter,
+        pre_evaluated: (Option<SkeletalPose>, Option<SkeletalPose>),
+        style: (BlendMode, [f32; 4]),
+    ) {
+        let (mount_pose, body_pose) = pre_evaluated;
+        let (blend_mode, tint) = style;
         // Mount is rendered under character if present
         if let Some(mount) = &paperdoll.mount {
-            self.push_model(layer, sort_key, entity_id, mount, blend_mode, tint);
+            match mount_pose {
+                Some(pose) => {
+                    self.push_model_with_pose(layer, sort_key, entity_id, mount, pose, style)
+                }
+                None => self.push_model(layer, sort_key, entity_id, mount, blend_mode, tint),
+            }
         }
         if let Some(leg) = &paperdoll.leg {
             self.push_model(layer, sort_key, entity_id, leg, blend_mode, tint);
         }
         if let Some(body) = &paperdoll.body {
-            self.push_model(layer, sort_key, entity_id, body, blend_mode, tint);
+            match body_pose {
+                Some(pose) => {
+                    self.push_model_with_pose(layer, sort_key, entity_id, body, pose, style)
+                }
+                None => self.push_model(layer, sort_key, entity_id, body, blend_mode, tint),
+            }
         }
         if let Some(head) = &paperdoll.head {
             self.push_model(layer, sort_key, entity_id, head, blend_mode, tint);

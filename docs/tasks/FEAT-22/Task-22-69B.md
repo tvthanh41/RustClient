@@ -1,6 +1,6 @@
 # TASK-22-69B: Single-pass `SkeletalPose` evaluation, entity 2D frustum culling, and single-reconcile snapshot
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3.5h — stop and re-plan before exceeding 5h
@@ -38,11 +38,12 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-app/src/game_session.rs` or `crates/jx2-screens/src/host.rs` (owned by `TASK-22-69C`).
 
 ## Done when
-- [ ] Each visible model evaluates `evaluate_pose()` at most once per frame (`crates/jx2-render/src/model.rs`, `visual_transform.rs`, `render_bridge.rs`).
-- [ ] Offscreen entities outside the zoom-scaled viewport margin are culled before pose evaluation/submission; `render_snapshot_with_offsets` reconciles once.
-- [ ] Tests verify offscreen culling and single-pose socket consistency (production caller: `GameSession::render_snapshot_with_offsets -> WorldRenderBridge::collect_scene_inner`).
-- [ ] Scoped tests pass: `cargo test -p jx2-render --test model_tests` and `cargo test -p jx2-world --test render_bridge_tests --test tick_tests --test world_visual_transform_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-render --test model_tests -p jx2-world --test render_bridge_tests --test tick_tests --test world_visual_transform_tests -- -D warnings` and `cargo fmt -p jx2-render -p jx2-world -- --check`
-- [ ] No field/state is written but never read.
+- [x] Each visible model evaluates `evaluate_pose()` at most once per frame (`crates/jx2-render/src/model.rs`, `visual_transform.rs`, `render_bridge.rs`).
+- [x] Offscreen entities outside the zoom-scaled viewport margin are culled before pose evaluation/submission; `render_snapshot_with_offsets` reconciles once.
+- [x] Tests verify offscreen culling and single-pose socket consistency (production caller: `GameSession::render_snapshot_with_offsets -> WorldRenderBridge::collect_scene_inner`).
+- [x] Scoped tests pass: `cargo test -p jx2-render --test model_tests` and `cargo test -p jx2-world --test render_bridge_tests --test tick_tests --test world_visual_transform_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-render --test model_tests -p jx2-world --test render_bridge_tests --test tick_tests --test world_visual_transform_tests -- -D warnings` and `cargo fmt -p jx2-render -p jx2-world -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-12: 4 Neon — Implemented single-pass SkeletalPose socket extraction & SceneQueue pose reuse, zoom-scaled ±256 px 2D entity frustum culling, gated hand-socket reads, and single-reconcile snapshot; tests 49 passed (16 model + 26 world + 7 sfx/tex); clippy/fmt/check clean

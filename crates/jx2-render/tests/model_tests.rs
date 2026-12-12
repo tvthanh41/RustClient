@@ -684,3 +684,75 @@ fn test_paperdoll_non_looping_clamp_snap_and_resume() {
         assert_eq!(part.evaluate_pose().bone_palette[0][3][0], 2.0);
     }
 }
+
+#[test]
+fn socket_world_matrix_from_pose_matches_get_socket_world_matrix_and_paperdoll_single_pass() {
+    let mut body_mesh = make_synthetic_mesh(2, true);
+    let mut left_socket = MAT4_IDENTITY;
+    left_socket[3][0] = -3.0;
+    left_socket[3][1] = 4.0;
+    body_mesh.sockets.push(MeshSocket {
+        name: "S_HL".to_string(),
+        parent_bone_name: "Bone_1".to_string(),
+        parent_bone_index: Some(1),
+        local_matrix: left_socket,
+    });
+    let body_mesh = Arc::new(body_mesh);
+    let anim_set = Arc::new(make_synthetic_anim_set(2, 4, 100.0));
+    let weapon_mesh = Arc::new(make_synthetic_mesh(1, false));
+
+    let mut body = Model3D::new(Arc::clone(&body_mesh), None, Some(Arc::clone(&anim_set)));
+    body.set_clip("stand");
+    let mut root_tf = MAT4_IDENTITY;
+    root_tf[3][0] = 120.0;
+    root_tf[3][1] = -45.0;
+    root_tf[3][2] = 10.0;
+    body.world_transform = root_tf;
+    body.update(150.0);
+
+    let pose = body.evaluate_pose();
+    assert_eq!(
+        body.socket_world_matrix_from_pose(&pose, "S_HR"),
+        body.get_socket_world_matrix("S_HR"),
+        "single-pose S_HR lookup must match get_socket_world_matrix bit-for-bit"
+    );
+    assert_eq!(
+        body.socket_world_matrix_from_pose(&pose, "s_hl"),
+        body.get_socket_world_matrix("S_HL"),
+        "single-pose case-insensitive S_HL lookup must match get_socket_world_matrix bit-for-bit"
+    );
+    assert_eq!(
+        body.socket_world_matrix_from_pose(&pose, "nonexistent"),
+        None
+    );
+
+    // PaperdollCharacter::advance_time advances elapsed_ms without touching weapon transforms,
+    // while PaperdollCharacter::update synchronizes both weapons from the single body pose.
+    let mut pd = PaperdollCharacter::new();
+    pd.body = Some(Model3D::new(body_mesh, None, Some(anim_set)));
+    pd.right_weapon = Some(Model3D::new(Arc::clone(&weapon_mesh), None, None));
+    pd.left_weapon = Some(Model3D::new(weapon_mesh, None, None));
+    pd.set_clip("stand");
+    pd.set_world_transform(root_tf);
+
+    pd.advance_time(150.0);
+    assert_eq!(pd.elapsed_ms, 150.0);
+    assert_eq!(pd.body.as_ref().unwrap().elapsed_ms, 150.0);
+    assert_eq!(
+        pd.right_weapon.as_ref().unwrap().world_transform,
+        MAT4_IDENTITY
+    );
+
+    pd.update(0.0);
+    let pd_body = pd.body.as_ref().unwrap();
+    let expected_hr = pd_body.get_socket_world_matrix("S_HR").unwrap();
+    let expected_hl = pd_body.get_socket_world_matrix("S_HL").unwrap();
+    assert_eq!(
+        pd.right_weapon.as_ref().unwrap().world_transform,
+        expected_hr
+    );
+    assert_eq!(
+        pd.left_weapon.as_ref().unwrap().world_transform,
+        expected_hl
+    );
+}

@@ -866,3 +866,71 @@ fn inplace_0x24_identity_change_with_timed_initial_state_uses_new_clip_duration(
     assert_eq!(entity.total_frames, u32::from(expected_wasp_attack_ticks));
     assert_eq!(sim.world.duration_fallback_count(DUMMY_ID), Some(0));
 }
+
+#[test]
+fn render_snapshot_with_offsets_culls_offscreen_and_advances_once() {
+    let vfs = real_vfs();
+    let mut sim =
+        WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new must succeed");
+    assert!(feed_packet(
+        &mut sim,
+        &sync_world_packet(100, ACTIVE_CENTER)
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS)
+    ));
+    // Spawn dummy outside a 640x480 viewport at zoom 5500 (margin = 256, max dx = 576)
+    // while staying inside the active 3x3 region window (rx = 4 ends at 2559).
+    let offscreen_mps = (ACTIVE_MPS.0 + 700, ACTIVE_MPS.1);
+    assert!(feed_packet(
+        &mut sim,
+        &npc_normal_sync_packet_with_title_and_state(
+            DUMMY_ID,
+            WOODEN_DUMMY_SETTING_IDX,
+            offscreen_mps,
+            0,
+            100,
+            "",
+            "OffscreenDummy",
+            1,
+        )
+    ));
+
+    let mut camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 640, 480);
+    camera.set_zoom(5500);
+    let reconciler = jx2_nav::VisualPositionReconciler::new();
+    let loop_before = sim.loop_rate;
+
+    let frame = sim.render_snapshot_with_offsets(&camera, 40.0, &reconciler);
+    assert_eq!(sim.loop_rate, loop_before);
+    assert!(
+        frame
+            .scene
+            .items()
+            .iter()
+            .any(|item| item.entity_id == u64::from(LOCAL_PLAYER_ID)),
+        "on-screen local player must be queued"
+    );
+    assert!(
+        !frame
+            .scene
+            .items()
+            .iter()
+            .any(|item| item.entity_id == u64::from(DUMMY_ID)),
+        "offscreen NPC outside viewport margin must be culled before pose submission"
+    );
+
+    // Pan camera to the dummy's position: it must now appear in the scene without stepping sim.
+    camera.look_at(offscreen_mps.0, offscreen_mps.1, Some(5500));
+    let frame2 = sim.render_snapshot_with_offsets(&camera, 40.0, &reconciler);
+    assert_eq!(sim.loop_rate, loop_before);
+    assert!(
+        frame2
+            .scene
+            .items()
+            .iter()
+            .any(|item| item.entity_id == u64::from(DUMMY_ID)),
+        "NPC must appear once camera pans it inside the viewport frustum"
+    );
+}

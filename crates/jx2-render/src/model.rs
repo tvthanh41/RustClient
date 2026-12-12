@@ -435,11 +435,20 @@ impl Model3D {
         }
     }
 
+    /// Computes the world-space transformation matrix for a named socket from a pre-evaluated pose.
+    pub fn socket_world_matrix_from_pose(
+        &self,
+        pose: &SkeletalPose,
+        socket_name: &str,
+    ) -> Option<[[f32; 4]; 4]> {
+        let local_socket = pose.find_socket_matrix(&self.mesh, socket_name)?;
+        Some(mat4_mul(&local_socket, &self.world_transform))
+    }
+
     /// Computes the world-space transformation matrix for a named socket on this model.
     pub fn get_socket_world_matrix(&self, socket_name: &str) -> Option<[[f32; 4]; 4]> {
         let pose = self.evaluate_pose();
-        let local_socket = pose.find_socket_matrix(&self.mesh, socket_name)?;
-        Some(mat4_mul(&local_socket, &self.world_transform))
+        self.socket_world_matrix_from_pose(&pose, socket_name)
     }
 }
 
@@ -581,8 +590,8 @@ impl PaperdollCharacter {
         }
     }
 
-    /// Advances animation playback time and synchronizes all part transforms and sockets.
-    pub fn update(&mut self, dt_ms: f32) {
+    /// Advances animation playback time across all parts without evaluating skeletal poses.
+    pub fn advance_time(&mut self, dt_ms: f32) {
         let effective_speed = (self.speed_percent / 100.0).max(0.01);
         self.elapsed_ms += dt_ms * effective_speed;
         if !self.is_looping {
@@ -593,22 +602,13 @@ impl PaperdollCharacter {
             }
         }
 
-        // 1. If mounted, update mount and compute rider anchor matrix
-        let rider_world = if let Some(m) = &mut self.mount {
+        if let Some(m) = &mut self.mount {
             m.speed_percent = self.speed_percent;
             m.set_looping(self.is_looping);
             m.world_transform = self.world_transform;
             m.update(dt_ms);
+        }
 
-            // Check if mount has rider socket (e.g. "Bone01" or "s_rider")
-            m.get_socket_world_matrix("s_rider")
-                .or_else(|| m.get_socket_world_matrix("Bone01"))
-                .unwrap_or(self.world_transform)
-        } else {
-            self.world_transform
-        };
-
-        // 2. Synchronize Head, Body, Leg with rider_world and shared elapsed_ms
         for part in [&mut self.head, &mut self.body, &mut self.leg]
             .into_iter()
             .flatten()
@@ -616,28 +616,61 @@ impl PaperdollCharacter {
             part.elapsed_ms = self.elapsed_ms;
             part.speed_percent = self.speed_percent;
             part.set_looping(self.is_looping);
-            part.world_transform = rider_world;
             part.update(0.0); // sync state without double-advancing elapsed_ms
         }
+    }
 
-        // 3. Update weapons attached to Body sockets
-        if let Some(b) = &self.body {
-            // Right hand weapon socket: S_HR or s_hand_r
-            if let Some(rw) = &mut self.right_weapon {
-                let socket_m = b
-                    .get_socket_world_matrix("S_HR")
-                    .or_else(|| b.get_socket_world_matrix("s_hand_r"))
-                    .unwrap_or(rider_world);
-                rw.world_transform = socket_m;
+    /// Advances animation playback time and synchronizes all part transforms and sockets.
+    pub fn update(&mut self, dt_ms: f32) {
+        self.advance_time(dt_ms);
+
+        // 1. If mounted, evaluate mount pose at most once to compute rider anchor matrix
+        let rider_world = if let Some(m) = &self.mount {
+            if m.mesh.sockets.is_empty() {
+                self.world_transform
+            } else {
+                let mount_pose = m.evaluate_pose();
+                m.socket_world_matrix_from_pose(&mount_pose, "s_rider")
+                    .or_else(|| m.socket_world_matrix_from_pose(&mount_pose, "Bone01"))
+                    .unwrap_or(self.world_transform)
             }
+        } else {
+            self.world_transform
+        };
 
-            // Left hand weapon socket: S_HL or s_hand_l
-            if let Some(lw) = &mut self.left_weapon {
-                let socket_m = b
-                    .get_socket_world_matrix("S_HL")
-                    .or_else(|| b.get_socket_world_matrix("s_hand_l"))
-                    .unwrap_or(rider_world);
-                lw.world_transform = socket_m;
+        // 2. Apply rider_world to Head, Body, Leg
+        for part in [&mut self.head, &mut self.body, &mut self.leg]
+            .into_iter()
+            .flatten()
+        {
+            part.world_transform = rider_world;
+        }
+
+        // 3. Update weapons attached to Body sockets from a single body pose evaluation
+        if let Some(b) = &self.body {
+            if self.right_weapon.is_some() || self.left_weapon.is_some() {
+                let body_pose = (!b.mesh.sockets.is_empty()).then(|| b.evaluate_pose());
+                if let Some(rw) = &mut self.right_weapon {
+                    let socket_m = body_pose
+                        .as_ref()
+                        .and_then(|pose| {
+                            b.socket_world_matrix_from_pose(pose, "S_HR")
+                                .or_else(|| b.socket_world_matrix_from_pose(pose, "s_hand_r"))
+                        })
+                        .unwrap_or(rider_world);
+                    rw.world_transform = socket_m;
+                }
+
+                if let Some(lw) = &mut self.left_weapon {
+                    let socket_m = body_pose
+                        .as_ref()
+                        .and_then(|pose| {
+                            b.socket_world_matrix_from_pose(pose, "S_HL")
+                                .or_else(|| b.socket_world_matrix_from_pose(pose, "s_hand_l"))
+                        })
+                        .unwrap_or(rider_world);
+                    lw.world_transform = socket_m;
+                }
             }
         }
     }

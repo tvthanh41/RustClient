@@ -10,10 +10,11 @@ use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 
 mod player_equip_common;
 use jx2_world::{
-    apply_paperdoll_world_transform, build_player_visual, entity_world_transform,
-    load_npc_registry, mps_to_map, EntityEquipment, EntityKey, FiveElementSeries, MapCellCoord,
-    NpcDoing, NpcKind, NpcTemplate, NpcTemplateTable, PlayerNormalSyncMirror, PlayerVisualRequest,
-    RegionCoord, WorldEntity, WorldMpsCoord, WorldState, DIR64_COS_Q10, DIR64_SIN_Q10,
+    apply_paperdoll_world_transform, apply_paperdoll_world_transform_with_poses,
+    build_player_visual, entity_world_transform, load_npc_registry, mps_to_map, EntityEquipment,
+    EntityKey, FiveElementSeries, MapCellCoord, NpcDoing, NpcKind, NpcTemplate, NpcTemplateTable,
+    PlayerNormalSyncMirror, PlayerVisualRequest, RegionCoord, WorldEntity, WorldMpsCoord,
+    WorldState, DIR64_COS_Q10, DIR64_SIN_Q10,
 };
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
@@ -444,4 +445,71 @@ fn template_table_res_type_override_resolves_deterministically() {
     assert_eq!(table.res_type_override("blankres"), None);
     assert_eq!(table.res_type_override(""), None);
     assert_eq!(table.res_type_override("MissingNpc"), None);
+}
+
+#[test]
+fn apply_paperdoll_world_transform_with_poses_reuses_single_body_pose_for_weapons() {
+    let vfs = real_vfs();
+    let registry = real_registry(&vfs);
+
+    let mut equipment = EntityEquipment::default();
+    player_equip_common::arm_equipment_with_dual_sabers(&mut equipment, &registry);
+    let request = PlayerVisualRequest {
+        figure: 0,
+        sex: 1,
+        mounted: true,
+        equipment: &equipment,
+        action: LogicalAction::NormalStand,
+        skill_clip: None,
+        speed_percent_override: None,
+    };
+    let mut visual =
+        build_player_visual(&vfs, &registry, &request).expect("dual-wield mounted player");
+    let mut entity = synthetic_entity(77, mps_to_map(WorldMpsCoord::new(1664, 3200, 0)));
+    entity.dir = 16;
+    let transform = entity_world_transform(&entity, 60.0);
+
+    let poses = apply_paperdoll_world_transform_with_poses(&mut visual.paperdoll, transform);
+    let body = visual.paperdoll.body.as_ref().expect("body part");
+    let body_pose = poses.body.as_ref().expect("body pose must be returned");
+
+    assert_eq!(visual.paperdoll.elapsed_ms, 0.0);
+    assert_eq!(
+        visual
+            .paperdoll
+            .right_weapon
+            .as_ref()
+            .unwrap()
+            .world_transform,
+        body.socket_world_matrix_from_pose(body_pose, "S_HR")
+            .unwrap()
+    );
+    assert_eq!(
+        visual
+            .paperdoll
+            .right_weapon
+            .as_ref()
+            .unwrap()
+            .world_transform,
+        body.get_socket_world_matrix("S_HR").unwrap()
+    );
+    assert_eq!(
+        visual
+            .paperdoll
+            .left_weapon
+            .as_ref()
+            .unwrap()
+            .world_transform,
+        body.socket_world_matrix_from_pose(body_pose, "S_HL")
+            .unwrap()
+    );
+    assert_eq!(
+        visual
+            .paperdoll
+            .left_weapon
+            .as_ref()
+            .unwrap()
+            .world_transform,
+        body.get_socket_world_matrix("S_HL").unwrap()
+    );
 }

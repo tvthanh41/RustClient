@@ -137,8 +137,10 @@ pub use visual_resources::{
     NPC_FIXTURE_ARCHIVE_PRECEDENCE,
 };
 pub use visual_transform::{
-    apply_normal_npc_world_transform, apply_paperdoll_world_transform, dir64_to_yaw_radians,
-    entity_world_mps, entity_world_transform, entity_world_transform_with_offset,
+    apply_normal_npc_world_transform, apply_normal_npc_world_transform_with_pose,
+    apply_paperdoll_world_transform, apply_paperdoll_world_transform_with_poses,
+    dir64_to_yaw_radians, entity_world_mps, entity_world_transform,
+    entity_world_transform_with_offset, PaperdollEvaluatedPoses,
 };
 pub use world::{
     ActiveSkillEffect, CastReleaseEvent, LocalCombatAttributes, LocalEquipContext,

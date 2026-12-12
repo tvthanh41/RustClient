@@ -4,7 +4,9 @@
 
 use std::f32::consts::PI;
 
-use jx2_render::{build_entity_world_transform, Model3D, PaperdollCharacter, WorldMpsCoord};
+use jx2_render::{
+    build_entity_world_transform, Model3D, PaperdollCharacter, SkeletalPose, WorldMpsCoord,
+};
 
 use crate::entity::WorldEntity;
 use crate::visual_resources::NormalNpcWeaponModel;
@@ -57,24 +59,38 @@ pub fn entity_world_transform_with_offset(
     mat
 }
 
-/// Propagates `transform` across all paperdoll parts and weapon sockets WITHOUT advancing `elapsed_ms`.
+/// Pre-evaluated skeletal poses produced while applying paperdoll world transforms.
+#[derive(Debug, Clone, Default)]
+pub struct PaperdollEvaluatedPoses {
+    pub mount: Option<SkeletalPose>,
+    pub body: Option<SkeletalPose>,
+}
+
+/// Propagates `transform` across all paperdoll parts and weapon sockets WITHOUT advancing `elapsed_ms`,
+/// returning the single-pass `mount` and `body` poses for downstream reuse.
 ///
 /// Mirrors `ApplyTransformToSlot` (`0x005f2e80..0x005f2f8d`): mount, leg, body, and head share the
 /// exact root world transform (`rider_anchor_is_root = true` unless a custom mesh exposes `s_rider`/`Bone01`),
 /// while left/right weapons attach to `body`'s `S_HL`/`S_HR` sockets (`0x005f0dc1..0x005f0e11`).
-pub fn apply_paperdoll_world_transform(
+pub fn apply_paperdoll_world_transform_with_poses(
     paperdoll: &mut PaperdollCharacter,
     transform: [[f32; 4]; 4],
-) {
+) -> PaperdollEvaluatedPoses {
     paperdoll.set_world_transform(transform);
-    let rider_world = if let Some(mount) = &mut paperdoll.mount {
+    let (rider_world, mount_pose) = if let Some(mount) = &mut paperdoll.mount {
         mount.world_transform = transform;
-        mount
-            .get_socket_world_matrix("s_rider")
-            .or_else(|| mount.get_socket_world_matrix("Bone01"))
-            .unwrap_or(transform)
+        if mount.mesh.sockets.is_empty() {
+            (transform, None)
+        } else {
+            let pose = mount.evaluate_pose();
+            let rider = mount
+                .socket_world_matrix_from_pose(&pose, "s_rider")
+                .or_else(|| mount.socket_world_matrix_from_pose(&pose, "Bone01"))
+                .unwrap_or(transform);
+            (rider, Some(pose))
+        }
     } else {
-        transform
+        (transform, None)
     };
     for part in [&mut paperdoll.head, &mut paperdoll.body, &mut paperdoll.leg]
         .into_iter()
@@ -82,20 +98,57 @@ pub fn apply_paperdoll_world_transform(
     {
         part.world_transform = rider_world;
     }
-    if let Some(body) = &paperdoll.body {
+    let body_pose = if let Some(body) = &paperdoll.body {
+        let pose = body.evaluate_pose();
         if let Some(rw) = &mut paperdoll.right_weapon {
             rw.world_transform = body
-                .get_socket_world_matrix("S_HR")
-                .or_else(|| body.get_socket_world_matrix("s_hand_r"))
+                .socket_world_matrix_from_pose(&pose, "S_HR")
+                .or_else(|| body.socket_world_matrix_from_pose(&pose, "s_hand_r"))
                 .unwrap_or(rider_world);
         }
         if let Some(lw) = &mut paperdoll.left_weapon {
             lw.world_transform = body
-                .get_socket_world_matrix("S_HL")
-                .or_else(|| body.get_socket_world_matrix("s_hand_l"))
+                .socket_world_matrix_from_pose(&pose, "S_HL")
+                .or_else(|| body.socket_world_matrix_from_pose(&pose, "s_hand_l"))
                 .unwrap_or(rider_world);
         }
+        Some(pose)
+    } else {
+        None
+    };
+    PaperdollEvaluatedPoses {
+        mount: mount_pose,
+        body: body_pose,
     }
+}
+
+/// Propagates `transform` across all paperdoll parts and weapon sockets WITHOUT advancing `elapsed_ms`.
+pub fn apply_paperdoll_world_transform(
+    paperdoll: &mut PaperdollCharacter,
+    transform: [[f32; 4]; 4],
+) {
+    let _ = apply_paperdoll_world_transform_with_poses(paperdoll, transform);
+}
+
+/// Shares the root transform between a normal NPC body and its peer mount (`0x005f3430`, `0x005f2e80`),
+/// binds each weapon to its declared body socket (`0x005f0670`), and returns the single-pass body pose.
+pub fn apply_normal_npc_world_transform_with_pose(
+    body: &mut Model3D,
+    weapons: &mut [NormalNpcWeaponModel],
+    mount: Option<&mut Model3D>,
+    transform: [[f32; 4]; 4],
+) -> SkeletalPose {
+    body.world_transform = transform;
+    if let Some(mount_model) = mount {
+        mount_model.world_transform = transform;
+    }
+    let body_pose = body.evaluate_pose();
+    for weapon in weapons {
+        weapon.model.world_transform = body
+            .socket_world_matrix_from_pose(&body_pose, &weapon.socket_name)
+            .unwrap_or(transform);
+    }
+    body_pose
 }
 
 /// Shares the root transform between a normal NPC body and its peer mount (`0x005f3430`, `0x005f2e80`)
@@ -106,13 +159,5 @@ pub fn apply_normal_npc_world_transform(
     mount: Option<&mut Model3D>,
     transform: [[f32; 4]; 4],
 ) {
-    body.world_transform = transform;
-    if let Some(mount_model) = mount {
-        mount_model.world_transform = transform;
-    }
-    for weapon in weapons {
-        weapon.model.world_transform = body
-            .get_socket_world_matrix(&weapon.socket_name)
-            .unwrap_or(transform);
-    }
+    let _ = apply_normal_npc_world_transform_with_pose(body, weapons, mount, transform);
 }

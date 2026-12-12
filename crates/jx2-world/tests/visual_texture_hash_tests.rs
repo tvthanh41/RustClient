@@ -301,7 +301,7 @@ fn normal_npc_and_player_paperdoll_resolve_diffuse_texture_hashes_and_sort_scene
         .expect("spawn normal npc");
     assert_eq!(sim.world.get(npc_key).unwrap().npc_res_type, "dummy_res");
 
-    let camera = IsometricCamera::new(1024, 768);
+    let camera = IsometricCamera::with_focus(NPC_MPS.0, NPC_MPS.1, 1024, 768);
     let reconciler = VisualPositionReconciler::new();
     let frame = sim.render_snapshot_with_offsets(&camera, 0.0, &reconciler);
 
@@ -407,7 +407,7 @@ fn missing_diffuse_tga_leaves_texture_hash_none_without_failing_model_load() {
         .spawn_from_setting_idx(201, (1u32 << 16) | 1, Some(NPC_MPS))
         .expect("spawn normal npc");
 
-    let camera = IsometricCamera::new(1024, 768);
+    let camera = IsometricCamera::with_focus(NPC_MPS.0, NPC_MPS.1, 1024, 768);
     let reconciler = VisualPositionReconciler::new();
     let frame = sim.render_snapshot_with_offsets(&camera, 0.0, &reconciler);
 
@@ -587,7 +587,7 @@ fn npc_029a_resolves_one_hash_per_subset() {
         .spawn_from_setting_idx(301, (1u32 << 16) | 1, Some(NPC_MPS))
         .expect("spawn 029a npc");
 
-    let camera = IsometricCamera::new(1024, 768);
+    let camera = IsometricCamera::with_focus(NPC_MPS.0, NPC_MPS.1, 1024, 768);
     let reconciler = VisualPositionReconciler::new();
     let frame = sim.render_snapshot_with_offsets(&camera, 0.0, &reconciler);
 

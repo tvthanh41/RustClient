@@ -235,12 +235,18 @@ impl WorldSimulation {
     /// Advances visual playback once by `frame_dt_ms`, then collects a non-advancing `RenderFrame`.
     /// Does not step simulation or increment `loop_rate`.
     pub fn render_snapshot(&mut self, camera: &IsometricCamera, frame_dt_ms: f32) -> RenderFrame {
-        self.render_bridge.advance_visuals(&self.world, frame_dt_ms);
-        let frame = self.render_bridge.collect_scene(
+        let active_entities = self.world.active_entities();
+        self.render_bridge
+            .reconcile_active_entities_slice(&self.world, &active_entities);
+        self.render_bridge
+            .advance_visuals_reconciled(&active_entities, frame_dt_ms);
+        let frame = self.render_bridge.collect_scene_reconciled(
             &self.world,
+            &active_entities,
             camera,
             &self.palette,
             &self.overhead_options,
+            None,
         );
         self.world.clear_ready_audio_events();
         frame
@@ -254,13 +260,18 @@ impl WorldSimulation {
         frame_dt_ms: f32,
         reconciler: &VisualPositionReconciler,
     ) -> RenderFrame {
-        self.render_bridge.advance_visuals(&self.world, frame_dt_ms);
-        let frame = self.render_bridge.collect_scene_with_offsets(
+        let active_entities = self.world.active_entities();
+        self.render_bridge
+            .reconcile_active_entities_slice(&self.world, &active_entities);
+        self.render_bridge
+            .advance_visuals_reconciled(&active_entities, frame_dt_ms);
+        let frame = self.render_bridge.collect_scene_reconciled(
             &self.world,
+            &active_entities,
             camera,
             &self.palette,
             &self.overhead_options,
-            reconciler,
+            Some(reconciler),
         );
         self.world.clear_ready_audio_events();
         frame
