@@ -348,19 +348,17 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
             (None, None)
         };
 
-        // See docs/evidence/item-tooltip-formatting.md (Addendum 2 §1, U-22-25-2).
+        // Defense is armor-only (`cap`/`cloth`/`shoe`); see docs/evidence/item-tooltip-formatting.md.
         let defense = if genre == 0 && matches!(detail, 100 | 101 | 103) {
             parse_optional_range(cols.get(8).copied())
         } else {
             None
         };
-        let description = if genre == 0 && (detail < 15 || matches!(detail, 100 | 101 | 103)) {
-            cols.get(20)
-                .map(|c| tcvn3_to_utf8(c).trim().to_string())
-                .filter(|s| !s.is_empty())
-        } else {
-            None
-        };
+        // Flavor text col[20] (`Thuyết minh`) is loaded unconditionally across all 29 item tables; see docs/evidence/item-tooltip-formatting.md.
+        let description = cols
+            .get(20)
+            .map(|c| tcvn3_to_utf8(c).trim().to_string())
+            .filter(|s| !s.is_empty());
 
         let resource_path = cols
             .get(18)

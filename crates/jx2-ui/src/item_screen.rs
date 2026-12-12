@@ -3028,6 +3028,24 @@ pub fn split_affix_rich_text(text: &str, fallback: [u8; 3]) -> Vec<(String, [u8;
     rows
 }
 
+// Legacy KItem::GetDesc durability display gate (0x004b4f42..0x004b5076);
+// see docs/evidence/item-tooltip-formatting.md.
+fn should_display_durability(item: &ItemInstance) -> bool {
+    if item.key.genre != 0 || matches!(item.key.detail, 0x69 | 0x6b | 0x70 | 0x77..=0x79 | 0x7a) {
+        return false;
+    }
+    let Some(details) = item.details.as_ref() else {
+        return false;
+    };
+    let flags = u32::from_le_bytes([
+        details.fields[0x15],
+        details.fields[0x16],
+        details.fields[0x17],
+        details.fields[0x18],
+    ]);
+    (flags & 0x1) != 0 && (flags & 0x10000) == 0
+}
+
 fn build_item_tooltip_lines(
     placed: &PlacedItem,
     template: Option<&ItemTemplate>,
@@ -3102,21 +3120,23 @@ fn build_item_tooltip_lines(
                 });
             }
         }
-        if let ItemDurability::Known {
-            current,
-            maximum,
-            condition,
-        } = resolved.durability
-        {
-            let color = if condition == DurabilityCondition::Broken {
-                [235, 90, 90]
-            } else {
-                [220, 220, 220]
-            };
-            lines.push(TooltipLine {
-                text: format!("Độ bền: {current}/{maximum}"),
-                color,
-            });
+        if should_display_durability(&placed.item) {
+            if let ItemDurability::Known {
+                current,
+                maximum,
+                condition,
+            } = resolved.durability
+            {
+                let color = if condition == DurabilityCondition::Broken {
+                    [235, 90, 90]
+                } else {
+                    [220, 220, 220]
+                };
+                lines.push(TooltipLine {
+                    text: format!("Độ bền: {current}/{maximum}"),
+                    color,
+                });
+            }
         }
         if let Some(tmpl) = template {
             if let Some(lv) = tmpl.required_level().filter(|&lv| lv > 0) {
@@ -5014,14 +5034,231 @@ mod tests {
             .iter()
             .any(|l| l.text.starts_with("The luc +") && l.color == [130, 214, 165]));
 
-        // Unidentified item uses BAttr title colour and hides affixes; broken durability is red.
+        // Unidentified item uses BAttr title colour and hides both affixes and durability.
         let mut unid = placed.clone();
         let unid_fields = &mut unid.item.details.as_mut().unwrap().fields;
         unid_fields[0x15] = 0x0;
         unid_fields[0x1c..0x1e].copy_from_slice(&0u16.to_le_bytes());
         let unid_lines = build_item_tooltip_lines(&unid, Some(template), Some(&tables), false);
+        let unid_texts: Vec<&str> = unid_lines.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(unid_lines[0].color, [72, 141, 255]);
-        assert!(unid_lines
+        assert!(
+            !unid_texts.iter().any(|t| t.starts_with("Độ bền:")),
+            "unidentified item must hide durability: {unid_texts:?}"
+        );
+        assert!(
+            !unid_texts.iter().any(|t| t.starts_with("The luc +")),
+            "unidentified item must hide affixes: {unid_texts:?}"
+        );
+
+        // Identified broken ordinary equipment preserves red broken durability.
+        let mut broken = placed.clone();
+        broken.item.details.as_mut().unwrap().fields[0x1c..0x1e]
+            .copy_from_slice(&0u16.to_le_bytes());
+        let broken_lines = build_item_tooltip_lines(&broken, Some(template), Some(&tables), true);
+        assert!(broken_lines
+            .iter()
+            .any(|l| l.text == "Độ bền: 0/200" && l.color == [235, 90, 90]));
+    }
+
+    #[test]
+    fn build_item_tooltip_lines_descriptions_books_and_durability_exclusions() {
+        use jx2_item::{ItemCatalog, ItemKey, RawItemDetails};
+        use jx2_vfs::{FindFileMode, VirtualFileSystem};
+
+        let tmp = std::env::temp_dir().join(format!(
+            "jx2_ui_tooltip_durability_exclusions_{}",
+            std::process::id()
+        ));
+        let item_dir = tmp.join("settings").join("item");
+        let enhance_dir = item_dir.join("enhance");
+        std::fs::create_dir_all(&enhance_dir).expect("create temp enhance dir");
+
+        let mut header: Vec<&str> = vec!["Col"; 30];
+        header[1] = "ID";
+        header[20] = "Mi\u{00ea}u t\u{00b6}";
+        let mut row: Vec<&str> = vec!["0"; 30];
+        row[1] = "1";
+        row[9] = "0";
+        row[10] = "state_stamina_max_point_add";
+        row[11] = "50;10";
+        row[20] = "The luc +/1";
+        row[28] = "1;10";
+        row[29] = "1";
+        let attr_tsv = format!("{}\n{}\n", header.join("\t"), row.join("\t"));
+        std::fs::write(item_dir.join("item_attribute.txt"), attr_tsv.as_bytes())
+            .expect("write item_attribute.txt");
+        std::fs::write(
+            enhance_dir.join("weapon_enhance.txt"),
+            b"EnhanceNum\tOutEnhance\tInterEnhance\n1\t5\t5\n",
+        )
+        .expect("write weapon_enhance.txt");
+
+        let vfs = VirtualFileSystem::new(&tmp, FindFileMode::DiskFirst);
+        let tables = ItemAttributeTables::from_vfs(&vfs).expect("load fixture tables");
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        let make_catalog_row = |name: &str, genre: u8, detail: u8, desc: &str| -> String {
+            let mut cols: Vec<String> = vec![String::new(); 21];
+            cols[0] = name.to_string();
+            cols[1] = genre.to_string();
+            cols[2] = detail.to_string();
+            cols[3] = "1".to_string();
+            cols[20] = desc.to_string();
+            cols.join("\t")
+        };
+        let mut catalog_tsv = format!("{}\n", vec!["Col"; 21].join("\t"));
+        for (name, genre, detail, desc) in [
+            ("HorseItem", 0u8, 0x69u8, "Swift steed"),
+            ("MainBook", 0, 0x6b, "Ancient main manual"),
+            ("Detail6cEquip", 0, 0x6c, "Eligible detail 0x6c"),
+            ("Detail6dEquip", 0, 0x6d, "Eligible detail 0x6d"),
+            ("Detail6eEquip", 0, 0x6e, "Eligible detail 0x6e"),
+            ("SubBook", 0, 0x70, "Ancient sub manual"),
+            ("Coat77", 0, 0x77, "Ornament 0x77"),
+            ("Coat78", 0, 0x78, "Ornament 0x78"),
+            ("Coat79", 0, 0x79, "Ornament 0x79"),
+            ("LeftPearl", 0, 0x7a, "Left pearl flavor"),
+            ("CapEquip", 0, 103, "Cap flavor"),
+            ("RingEquip", 0, 102, "Ring flavor"),
+            ("UsablePill", 1, 0, "Consumable flavor"),
+        ] {
+            catalog_tsv.push_str(&make_catalog_row(name, genre, detail, desc));
+            catalog_tsv.push('\n');
+        }
+        let mut catalog = ItemCatalog::default();
+        catalog.parse_table_bytes(catalog_tsv.as_bytes());
+
+        let make_placed = |genre: u8, detail: u8, flags: u32, cur: u16, max: u16| -> PlacedItem {
+            let mut fields = [0u8; 81];
+            fields[0x09..0x0b].copy_from_slice(&1u16.to_le_bytes()); // magic_id[0] = 1
+            fields[0x0f..0x11].copy_from_slice(&(5u16 << 11).to_le_bytes()); // magic_level[0] = 5
+            fields[0x15..0x19].copy_from_slice(&flags.to_le_bytes());
+            fields[0x1a..0x1c].copy_from_slice(&max.to_le_bytes());
+            fields[0x1c..0x1e].copy_from_slice(&cur.to_le_bytes());
+            PlacedItem {
+                item: ItemInstance::new(
+                    1,
+                    ItemKey {
+                        genre,
+                        detail,
+                        particular: 1,
+                    },
+                    None,
+                    None,
+                    Some(RawItemDetails {
+                        fields,
+                        custom_tail: Vec::new(),
+                    }),
+                )
+                .expect("item"),
+                location: InventoryLocation {
+                    room: ROOM_EQUIP,
+                    x: 0,
+                    y: 0,
+                },
+            }
+        };
+
+        // Positive controls: eligible equipment including detail 0x6c..=0x6e and cap show description, durability, and affix.
+        for (detail, desc) in [
+            (0x6cu8, "Eligible detail 0x6c"),
+            (0x6d, "Eligible detail 0x6d"),
+            (0x6e, "Eligible detail 0x6e"),
+            (103, "Cap flavor"),
+            (102, "Ring flavor"),
+        ] {
+            let placed = make_placed(0, detail, 0x1, 199, 200);
+            let tmpl = catalog.get(placed.item.key);
+            let lines = build_item_tooltip_lines(&placed, tmpl, Some(&tables), true);
+            let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+            assert!(
+                texts.contains(&desc),
+                "detail 0x{detail:x} must show description: {texts:?}"
+            );
+            assert!(
+                texts.contains(&"Độ bền: 199/200"),
+                "detail 0x{detail:x} must show durability: {texts:?}"
+            );
+            assert!(
+                texts.iter().any(|t| t.starts_with("The luc +")),
+                "detail 0x{detail:x} must resolve affix: {texts:?}"
+            );
+        }
+
+        // Books (0x6b and 0x70) with the exact same bytes show description but suppress durability and affixes.
+        for (detail, desc) in [
+            (0x6bu8, "Ancient main manual"),
+            (0x70, "Ancient sub manual"),
+        ] {
+            let placed = make_placed(0, detail, 0x1, 199, 200);
+            let tmpl = catalog.get(placed.item.key);
+            let lines = build_item_tooltip_lines(&placed, tmpl, Some(&tables), true);
+            let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+            assert!(
+                texts.contains(&desc),
+                "book 0x{detail:x} must show description: {texts:?}"
+            );
+            assert!(
+                !texts.iter().any(|t| t.starts_with("Độ bền:")),
+                "book 0x{detail:x} must suppress durability: {texts:?}"
+            );
+            assert!(
+                !texts.iter().any(|t| t.starts_with("The luc +")),
+                "book 0x{detail:x} must suppress spurious affixes: {texts:?}"
+            );
+        }
+
+        // All documented durability-excluded details hide durability while keeping descriptions visible.
+        for (detail, desc) in [
+            (0x69u8, "Swift steed"),
+            (0x77, "Ornament 0x77"),
+            (0x78, "Ornament 0x78"),
+            (0x79, "Ornament 0x79"),
+            (0x7a, "Left pearl flavor"),
+        ] {
+            let placed = make_placed(0, detail, 0x1, 199, 200);
+            let tmpl = catalog.get(placed.item.key);
+            let lines = build_item_tooltip_lines(&placed, tmpl, Some(&tables), true);
+            let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+            assert!(
+                texts.contains(&desc),
+                "detail 0x{detail:x} must show description: {texts:?}"
+            );
+            assert!(
+                !texts.iter().any(|t| t.starts_with("Độ bền:")),
+                "detail 0x{detail:x} must suppress durability: {texts:?}"
+            );
+        }
+
+        // Flag 0x10000 suppresses durability even on identified ordinary equipment, while keeping affixes and description.
+        let masked = make_placed(0, 103, 0x1 | 0x10000, 199, 200);
+        let masked_lines =
+            build_item_tooltip_lines(&masked, catalog.get(masked.item.key), Some(&tables), true);
+        let masked_texts: Vec<&str> = masked_lines.iter().map(|l| l.text.as_str()).collect();
+        assert!(masked_texts.contains(&"Cap flavor"));
+        assert!(masked_texts.iter().any(|t| t.starts_with("The luc +")));
+        assert!(
+            !masked_texts.iter().any(|t| t.starts_with("Độ bền:")),
+            "flags & 0x10000 must suppress durability: {masked_texts:?}"
+        );
+
+        // Usable consumable (genre 1) shows description and no durability.
+        let usable = make_placed(1, 0, 0x1, 199, 200);
+        let usable_lines =
+            build_item_tooltip_lines(&usable, catalog.get(usable.item.key), Some(&tables), false);
+        assert!(usable_lines.iter().any(|l| l.text == "Consumable flavor"));
+        assert!(!usable_lines.iter().any(|l| l.text.starts_with("Độ bền:")));
+
+        // Identified broken detail 0x6c shows red durability.
+        let broken_6c = make_placed(0, 0x6c, 0x1, 0, 200);
+        let broken_6c_lines = build_item_tooltip_lines(
+            &broken_6c,
+            catalog.get(broken_6c.item.key),
+            Some(&tables),
+            true,
+        );
+        assert!(broken_6c_lines
             .iter()
             .any(|l| l.text == "Độ bền: 0/200" && l.color == [235, 90, 90]));
     }

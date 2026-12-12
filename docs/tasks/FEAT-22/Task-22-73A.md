@@ -1,5 +1,6 @@
 # TASK-22-73A: Item descriptions, book attributes and durability display
 
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2.5h — stop and re-plan before exceeding 4h
@@ -33,11 +34,12 @@ Show available descriptions and suppress misleading durability and affix lines i
 
 ## Done when
 
-- [ ] `item_catalog_tests` checks all 29 selected headers, decoded examples across genres, missing and blank cells, and unchanged defense and pearl values.
-- [ ] `item_attribute_tests` verifies both book details preserve sockets and mastery without durability or affixes. Ordinary affixes and broken damage behavior remain covered.
-- [ ] F3/F4 tooltip tests assert visible descriptions, absence of spurious lines for books and all documented durability exclusions, and visible durability on eligible controls including detail 0x6c.
-- [ ] Run affected library and integration tests for `jx2-item` and `jx2-ui`, including the above targets and `item_tooltip_tests`. Run the ignored catalog and attribute checks using the documented client root. Check affected downstream consumers, scoped Clippy with warnings denied and formatting per [Quality Gate §8](../../ENGINEERING_QUALITY_GATE.md).
+- [x] `item_catalog_tests` checks all 29 selected headers, decoded examples across genres, missing and blank cells, and unchanged defense and pearl values.
+- [x] `item_attribute_tests` verifies both book details preserve sockets and mastery without durability or affixes. Ordinary affixes and broken damage behavior remain covered.
+- [x] F3/F4 tooltip tests assert visible descriptions, absence of spurious lines for books and all documented durability exclusions, and visible durability on eligible controls including detail 0x6c.
+- [x] Run affected library and integration tests for `jx2-item` and `jx2-ui`, including the above targets and `item_tooltip_tests`. Run the ignored catalog and attribute checks using the documented client root. Check affected downstream consumers, scoped Clippy with warnings denied and formatting per [Quality Gate §8](../../ENGINEERING_QUALITY_GATE.md).
 
 ## Log
 
 - 2026-12-12 — Reviewed the specification against decoded tables, display branches and existing fixtures.
+- 2026-12-12: 4 Neon — Decoded col[20] descriptions unconditionally, suppressed book durability/affixes in resolve_item_attributes while preserving BookItemDetails raw bytes, gated F3/F4 durability display (excluding 0x69/0x6b/0x70/0x77..=0x7a, unidentified, and flags & 0x10000 while keeping 0x6c and red broken state), and updated/added catalog, attribute, and tooltip tests; tests 189 passed (incl. 6 ignored profile + 10 jx2-app integration); clippy/fmt clean.

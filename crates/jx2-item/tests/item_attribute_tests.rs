@@ -1,8 +1,9 @@
 use jx2_item::{
     calc_weapon_enhanced_damage, format_attribute_template, resolve_item_attributes,
-    DurabilityCondition, EquippedDamage, FormattedItemAffix, ItemAffixState, ItemAttributeContext,
-    ItemAttributeTableError, ItemAttributeTables, ItemCatalog, ItemDurability, ItemInstance,
-    ItemKey, RawItemDetails, ResolvedItemAffix, ResolvedItemAttributes, WeaponEnhancementRow,
+    BookItemDetails, DurabilityCondition, EquippedDamage, FormattedItemAffix, ItemAffixState,
+    ItemAttributeContext, ItemAttributeTableError, ItemAttributeTables, ItemCatalog,
+    ItemDurability, ItemInstance, ItemKey, RawItemDetails, ResolvedItemAffix,
+    ResolvedItemAttributes, WeaponEnhancementRow,
 };
 use jx2_vfs::{FindFileMode, Vfs};
 use std::fmt::Write as _;
@@ -631,38 +632,73 @@ fn enhanced_item_matches_verified_fixture() {
         .iter()
         .all(|a| a.state == ItemAffixState::Inactive));
 
-    let exempt_book = ItemInstance::new(
-        4,
-        ItemKey {
-            genre: 0,
-            detail: 0x6b,
-            particular: 1,
-        },
-        None,
-        None,
-        Some(make_raw_details(affixes, 0x1, 0, 100, 0)),
-    )
-    .expect("exempt book");
-    let resolved_book = resolve_item_attributes(
+    // Books (0/0x6b main book and 0/0x70 sub-book) reuse affix & durability bytes for affinities,
+    // pages, mastery and socketed yếu quyết IDs: resolve_item_attributes must suppress durability
+    // and affixes while preserving raw details for BookItemDetails::from_raw.
+    let mut book_raw = make_raw_details(affixes, 0x1, 0, 100, 200);
+    book_raw.fields[0x00..0x04].copy_from_slice(&500u32.to_le_bytes()); // practice
+    book_raw.fields[0x04] = 75; // book level
+    book_raw.fields[0x1e..0x20].copy_from_slice(&301u16.to_le_bytes()); // socket 2
+    book_raw.fields[0x20..0x22].copy_from_slice(&402u16.to_le_bytes()); // socket 3
+
+    // Positive control: the exact same bytes on ordinary equipment resolve real durability and affixes.
+    let control_equip =
+        ItemInstance::new(4, weapon_key, None, None, Some(book_raw.clone())).expect("control");
+    let resolved_control = resolve_item_attributes(
         &tables,
-        None,
-        &exempt_book,
+        Some(template),
+        &control_equip,
         ItemAttributeContext {
             equipped: true,
             trigger_active: None,
         },
     );
     assert_eq!(
-        resolved_book.durability,
+        resolved_control.durability,
         ItemDurability::Known {
-            current: 0,
+            current: 200,
             maximum: 100,
             condition: DurabilityCondition::Serviceable,
         }
     );
-    assert_eq!(resolved_book.equipped_damage, EquippedDamage::Disabled);
-    assert_eq!(resolved_book.affixes[0].state, ItemAffixState::Active);
-    assert_eq!(resolved_book.affixes[1].state, ItemAffixState::Unknown);
+    assert_eq!(resolved_control.affixes.len(), 2);
+    assert_eq!(resolved_control.formatted_affixes.len(), 2);
+
+    for (idx, detail) in [0x6bu8, 0x70u8].into_iter().enumerate() {
+        let book = ItemInstance::new(
+            5 + idx as u32,
+            ItemKey {
+                genre: 0,
+                detail,
+                particular: 1,
+            },
+            None,
+            None,
+            Some(book_raw.clone()),
+        )
+        .expect("book item");
+        let resolved_book = resolve_item_attributes(
+            &tables,
+            None,
+            &book,
+            ItemAttributeContext {
+                equipped: true,
+                trigger_active: Some(true),
+            },
+        );
+        assert_eq!(resolved_book.durability, ItemDurability::Unknown);
+        assert!(resolved_book.affixes.is_empty());
+        assert!(resolved_book.formatted_affixes.is_empty());
+        assert_eq!(resolved_book.equipped_damage, EquippedDamage::Disabled);
+
+        let decoded = BookItemDetails::from_raw(book.details.as_ref().expect("book raw details"));
+        assert_eq!(decoded.practice, 500);
+        assert_eq!(decoded.level, 75);
+        assert_eq!(decoded.affinities, [100, 0, 200, 0]);
+        assert_eq!(decoded.page_count, 0x0f);
+        assert_eq!(decoded.book_skill_level, 0x27);
+        assert_eq!(decoded.socketed_jue_particulars, [100, 200, 301, 402]);
+    }
 }
 
 #[test]

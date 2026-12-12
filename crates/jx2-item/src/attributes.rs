@@ -573,10 +573,14 @@ pub fn resolve_item_attributes(
         None
     };
 
-    let (durability, condition) = if item.key.genre == 0 {
+    // Books (`0/0x6b`, `0/0x70`) reuse fields[0x09..0x15] for affinities/pages/skill level and
+    // fields[0x1a..0x22] for socketed `yếu quyết` particulars; see docs/evidence/f5-book-appendices-and-subbook.md.
+    let is_book = item.key.genre == 0 && matches!(item.key.detail, 0x6b | 0x70);
+
+    let (durability, condition) = if item.key.genre == 0 && !is_book {
         let maximum = read_u16_le(fields, 0x1a);
         let current = read_u16_le(fields, 0x1c);
-        let condition = if current == 0 && item.key.detail != 0x6b && item.key.detail != 0x70 {
+        let condition = if current == 0 {
             DurabilityCondition::Broken
         } else {
             DurabilityCondition::Serviceable
@@ -595,7 +599,7 @@ pub fn resolve_item_attributes(
 
     let mut affixes = Vec::new();
     let mut formatted_affixes = Vec::new();
-    if identified {
+    if identified && !is_book {
         for i in 0..3 {
             let raw_id = read_u16_le(fields, 0x09 + i * 2);
             let raw_lv = read_u16_le(fields, 0x0f + i * 2);
