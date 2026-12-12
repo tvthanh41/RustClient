@@ -235,6 +235,7 @@ fn trim_ascii(mut bytes: &[u8]) -> &[u8] {
 pub struct SoundBank {
     vfs: Arc<VirtualFileSystem>,
     clips: HashMap<u32, Arc<SoundClip>>,
+    missing: HashSet<u32>,
     last_use: HashMap<u32, u64>,
     pinned: HashSet<u32>,
     clock: u64,
@@ -249,6 +250,7 @@ impl SoundBank {
         Self {
             vfs,
             clips: HashMap::new(),
+            missing: HashSet::new(),
             last_use: HashMap::new(),
             pinned: HashSet::new(),
             clock: 0,
@@ -324,11 +326,18 @@ impl SoundBank {
             self.touch(hash);
             return Ok(clip);
         }
+        // Negative-cache missing/corrupt hashes to avoid repeated PAK scans and error String allocs.
+        if self.missing.contains(&hash) {
+            return Err(AudioError::NotFound {
+                path: String::new(),
+            });
+        }
 
         self.stats.misses += 1;
         let clip = match self.load(hash, label) {
             Ok(clip) => clip,
             Err(err) => {
+                self.missing.insert(hash);
                 self.stats.failures += 1;
                 return Err(err);
             }
@@ -491,5 +500,40 @@ mod tests {
     fn ignores_malformed_lines() {
         let entries = parse_sound_list(b"no-equals\n[Bad\n=\n; x=y\n");
         assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn missing_hash_is_cached_and_skips_repeat_lookup() {
+        let vfs = Arc::new(VirtualFileSystem::new(
+            std::path::Path::new("."),
+            jx2_vfs::FindFileMode::PakFirst,
+        ));
+        let mut bank = SoundBank::new(vfs, 8);
+        let hash_a = hash_virtual_path(r"\sound\missing_sfx_a.wav");
+        let hash_b = hash_virtual_path(r"\sound\missing_sfx_b.wav");
+
+        let err1 = bank
+            .clip_by_hash(hash_a, r"\sound\missing_sfx_a.wav")
+            .expect_err("first lookup must fail");
+        assert!(matches!(err1, AudioError::NotFound { ref path } if !path.is_empty()));
+        assert_eq!(bank.stats().misses, 1);
+        assert_eq!(bank.stats().failures, 1);
+        assert!(bank.missing.contains(&hash_a));
+
+        // Repeat lookup for hash_a short-circuits via negative cache without re-scanning VFS.
+        let err2 = bank
+            .clip_by_hash(hash_a, r"\sound\missing_sfx_a.wav")
+            .expect_err("cached missing lookup must fail");
+        assert!(matches!(err2, AudioError::NotFound { ref path } if path.is_empty()));
+        assert_eq!(bank.stats().misses, 1);
+        assert_eq!(bank.stats().failures, 1);
+
+        // Distinct uncached hash still performs a VFS lookup.
+        let err3 = bank
+            .clip_by_hash(hash_b, r"\sound\missing_sfx_b.wav")
+            .expect_err("uncached hash must fail");
+        assert!(matches!(err3, AudioError::NotFound { ref path } if !path.is_empty()));
+        assert_eq!(bank.stats().misses, 2);
+        assert_eq!(bank.stats().failures, 2);
     }
 }

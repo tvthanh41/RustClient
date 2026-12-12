@@ -2,15 +2,15 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     ffi::OsStr,
-    fs::{self, OpenOptions},
-    io::Write,
+    fs::{self, File, OpenOptions},
+    io::{BufWriter, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex, MutexGuard},
 };
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::{
     filter::Targets,
-    fmt::writer::{BoxMakeWriter, MakeWriterExt},
+    fmt::writer::{BoxMakeWriter, MakeWriter, MakeWriterExt},
     prelude::*,
 };
 
@@ -32,6 +32,83 @@ pub struct ActiveLog {
     pub path: PathBuf,
     pub filter: LogFilter,
     pub warnings: Vec<String>,
+    flush_guard: Option<BufferedLogWriter>,
+}
+
+impl Drop for ActiveLog {
+    fn drop(&mut self) {
+        if let Some(writer) = &self.flush_guard {
+            writer.flush();
+        }
+    }
+}
+
+/// Buffered file writer that skips per-event OS flushes on `INFO`/`DEBUG` and flushes on `WARN`/`ERROR` or `Drop`.
+#[derive(Debug, Clone)]
+pub struct BufferedLogWriter {
+    inner: Arc<Mutex<BufWriter<File>>>,
+}
+
+pub struct BufferedLogGuard<'a> {
+    guard: MutexGuard<'a, BufWriter<File>>,
+    flush_on_drop: bool,
+}
+
+impl BufferedLogWriter {
+    pub fn new(file: File) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(BufWriter::new(file))),
+        }
+    }
+
+    fn flush(&self) {
+        if let Ok(mut writer) = self.inner.lock() {
+            let _ = writer.flush();
+        }
+    }
+}
+
+impl Drop for BufferedLogWriter {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
+impl Write for BufferedLogGuard<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.guard.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.guard.flush()
+    }
+}
+
+impl Drop for BufferedLogGuard<'_> {
+    fn drop(&mut self) {
+        if self.flush_on_drop {
+            let _ = self.guard.flush();
+        }
+    }
+}
+
+impl<'a> MakeWriter<'a> for BufferedLogWriter {
+    type Writer = BufferedLogGuard<'a>;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        BufferedLogGuard {
+            guard: self.inner.lock().unwrap_or_else(|e| e.into_inner()),
+            flush_on_drop: false,
+        }
+    }
+
+    fn make_writer_for(&'a self, meta: &tracing::Metadata<'_>) -> Self::Writer {
+        let flush_on_drop = matches!(*meta.level(), tracing::Level::WARN | tracing::Level::ERROR);
+        BufferedLogGuard {
+            guard: self.inner.lock().unwrap_or_else(|e| e.into_inner()),
+            flush_on_drop,
+        }
+    }
 }
 
 fn default_filter() -> String {
@@ -161,11 +238,17 @@ pub fn init_diagnostics(options: &LogOptions, logs_dir: &Path) -> ActiveLog {
     if let Err(err) = rotate_logs(&path, &format_utc_stamp(secs), 10) {
         warnings.push(format!("log rotation failed: {err}"));
     }
+    let mut flush_guard = None;
     let writer = match OpenOptions::new().create(true).append(true).open(&path) {
-        Ok(file) if cfg!(debug_assertions) => {
-            BoxMakeWriter::new(Mutex::new(file).and(std::io::stderr))
+        Ok(file) => {
+            let buffered = BufferedLogWriter::new(file);
+            flush_guard = Some(buffered.clone());
+            if cfg!(debug_assertions) {
+                BoxMakeWriter::new(buffered.and(std::io::stderr))
+            } else {
+                BoxMakeWriter::new(buffered)
+            }
         }
-        Ok(file) => BoxMakeWriter::new(Mutex::new(file)),
         Err(err) => {
             warnings.push(format!("cannot open {}: {err}", path.display()));
             BoxMakeWriter::new(std::io::stderr)
@@ -173,7 +256,11 @@ pub fn init_diagnostics(options: &LogOptions, logs_dir: &Path) -> ActiveLog {
     };
     let _ = build_subscriber(writer, filter.targets.clone()).try_init();
     let hook_path = path.clone();
+    let panic_flush = flush_guard.clone();
     std::panic::set_hook(Box::new(move |info| {
+        if let Some(writer) = &panic_flush {
+            writer.flush();
+        }
         append_log_line(&hook_path, &format!("PANIC: {info}"));
         if cfg!(debug_assertions) {
             eprintln!("PANIC: {info}");
@@ -183,5 +270,6 @@ pub fn init_diagnostics(options: &LogOptions, logs_dir: &Path) -> ActiveLog {
         path,
         filter,
         warnings,
+        flush_guard,
     }
 }

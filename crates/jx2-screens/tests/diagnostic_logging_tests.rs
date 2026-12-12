@@ -1,11 +1,15 @@
 use std::{
+    fs::{self, OpenOptions},
     io::Write,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
 };
 
 use jx2_app::GameSession;
-use jx2_screens::diagnostics::{build_log_filter, build_subscriber};
+use jx2_screens::diagnostics::{build_log_filter, build_subscriber, BufferedLogWriter};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 use tracing_subscriber::fmt::writer::{BoxMakeWriter, MakeWriter};
@@ -68,4 +72,59 @@ fn unknown_s2c_opcode_warns_once_per_session_and_names_the_opcode() {
     let warns: Vec<_> = log.lines().filter(|l| l.contains("WARN")).collect();
     assert_eq!(warns.len(), 1, "log was: {log}");
     assert!(warns[0].contains("0x30"), "{}", warns[0]);
+}
+
+#[test]
+fn buffered_log_writer_buffers_info_and_flushes_on_warn_error_and_drop() {
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let log_path =
+        std::env::temp_dir().join(format!("jx2_buffered_log_{}_{id}.log", std::process::id()));
+    let _ = fs::remove_file(&log_path);
+
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .expect("open temp log file");
+    let sub = build_subscriber(
+        BoxMakeWriter::new(BufferedLogWriter::new(file)),
+        build_log_filter(Some("debug"), None, None).targets,
+    );
+
+    tracing::subscriber::with_default(sub, || {
+        tracing::info!("buffered_info_before_warn");
+        tracing::debug!("buffered_debug_before_warn");
+        let mid_info = fs::read_to_string(&log_path).expect("read log after info/debug");
+        assert!(
+            mid_info.is_empty(),
+            "INFO/DEBUG lines should stay buffered before WARN/ERROR/Drop, got: {mid_info}"
+        );
+
+        tracing::warn!("flushes_on_warn");
+        let after_warn = fs::read_to_string(&log_path).expect("read log after warn");
+        assert!(after_warn.contains("buffered_info_before_warn"));
+        assert!(after_warn.contains("buffered_debug_before_warn"));
+        assert!(after_warn.contains("flushes_on_warn"));
+
+        tracing::info!("buffered_info_before_error");
+        let before_error = fs::read_to_string(&log_path).expect("read log before error");
+        assert!(!before_error.contains("buffered_info_before_error"));
+
+        tracing::error!("flushes_on_error");
+        let after_error = fs::read_to_string(&log_path).expect("read log after error");
+        assert!(after_error.contains("buffered_info_before_error"));
+        assert!(after_error.contains("flushes_on_error"));
+
+        tracing::info!("buffered_info_until_drop");
+        let before_drop = fs::read_to_string(&log_path).expect("read log before drop");
+        assert!(!before_drop.contains("buffered_info_until_drop"));
+    });
+
+    let after_drop = fs::read_to_string(&log_path).expect("read log after drop");
+    assert!(
+        after_drop.contains("buffered_info_until_drop"),
+        "Buffered INFO line must be flushed on Drop, got: {after_drop}"
+    );
+    let _ = fs::remove_file(&log_path);
 }

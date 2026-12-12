@@ -165,12 +165,14 @@ impl GraphicsContext {
                     .unwrap_or(surface_caps.formats[0])
             });
 
+        let present_mode = select_present_mode(&surface_caps.present_modes);
+
         let surface_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: texture_format,
             width,
             height,
-            present_mode: wgpu::PresentMode::AutoVsync,
+            present_mode,
             desired_maximum_frame_latency: 2,
             alpha_mode: surface_caps.alpha_modes[0],
             view_formats: vec![],
@@ -415,6 +417,16 @@ impl GraphicsContext {
     }
 }
 
+/// Prefers `PresentMode::Mailbox` when supported to avoid FIFO's 60->30 FPS VSync cliff.
+#[inline]
+fn select_present_mode(present_modes: &[wgpu::PresentMode]) -> wgpu::PresentMode {
+    if present_modes.contains(&wgpu::PresentMode::Mailbox) {
+        wgpu::PresentMode::Mailbox
+    } else {
+        wgpu::PresentMode::AutoVsync
+    }
+}
+
 /// Selects headless wgpu backends, excluding GL unless `WGPU_BACKEND` overrides it.
 #[inline]
 fn headless_backends(env_backends: Option<wgpu::Backends>) -> wgpu::Backends {
@@ -535,5 +547,26 @@ mod tests {
             headless_backends(Some(wgpu::Backends::VULKAN)),
             wgpu::Backends::VULKAN
         );
+    }
+
+    #[test]
+    fn test_select_present_mode_prefers_mailbox_and_falls_back_to_auto_vsync() {
+        assert_eq!(
+            select_present_mode(&[
+                wgpu::PresentMode::Fifo,
+                wgpu::PresentMode::Mailbox,
+                wgpu::PresentMode::Immediate,
+            ]),
+            wgpu::PresentMode::Mailbox
+        );
+        assert_eq!(
+            select_present_mode(&[wgpu::PresentMode::Mailbox]),
+            wgpu::PresentMode::Mailbox
+        );
+        assert_eq!(
+            select_present_mode(&[wgpu::PresentMode::Fifo, wgpu::PresentMode::Immediate]),
+            wgpu::PresentMode::AutoVsync
+        );
+        assert_eq!(select_present_mode(&[]), wgpu::PresentMode::AutoVsync);
     }
 }
