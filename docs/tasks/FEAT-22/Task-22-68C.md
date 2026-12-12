@@ -1,6 +1,6 @@
 # TASK-22-68C: Wire single-encoder single-submit world + UI frame rendering and remove standalone clear pass
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -36,10 +36,11 @@ Expect: all tests pass, 0 failed.
 - `compose_scene_queue` / `.3e` procedural mesh caching (owned by `TASK-22-71A`).
 
 ## Done when
-- [ ] Live frame rendering uses one `CommandEncoder` and one `queue.submit()` without `clear_color_target` (`crates/jx2-screens/src/world_renderer.rs`, `main.rs`).
-- [ ] NEW `render_frame_perf_tests` passes (production caller: `ActiveWindow::window_event(RedrawRequested) -> WorldGpuRenderer::record_world + UiRenderer::record_draw`).
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --test render_frame_perf_tests --test world_gpu_composite_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --test render_frame_perf_tests --test world_gpu_composite_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
-- [ ] No field/state is written but never read.
+- [x] Live frame rendering uses one `CommandEncoder` and one `queue.submit()` without `clear_color_target` (`crates/jx2-screens/src/world_renderer.rs`, `main.rs`).
+- [x] NEW `render_frame_perf_tests` passes (production caller: `ActiveWindow::window_event(RedrawRequested) -> WorldGpuRenderer::record_world + UiRenderer::record_draw`).
+- [x] Scoped tests pass: `cargo test -p jx2-screens --test render_frame_perf_tests --test world_gpu_composite_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --test render_frame_perf_tests --test world_gpu_composite_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-12: 4 Neon — Added WorldGpuRenderer::record_world with LoadOp::Clear (eliminating clear_color_target), wired single-encoder single-submit world + UI rendering in main.rs RedrawRequested, and added headless composite parity tests in render_frame_perf_tests.rs; tests 11 passed; clippy/fmt clean.

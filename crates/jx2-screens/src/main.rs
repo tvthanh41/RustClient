@@ -629,20 +629,27 @@ impl ApplicationHandler for ScreenApp {
                                 );
                             }
                             FrameDrawLists::Single(draw_list) => {
+                                let mut encoder = active.context.device().create_command_encoder(
+                                    &wgpu::CommandEncoderDescriptor {
+                                        label: Some("jx2_frame_encoder"),
+                                    },
+                                );
                                 if let (Some(world_renderer), Some(inputs)) = (
                                     active.world_renderer.as_mut(),
                                     active.host.world_render_inputs(),
                                 ) {
-                                    world_renderer.render_world(
+                                    world_renderer.record_world(
                                         &active.context,
+                                        &mut encoder,
                                         &view,
                                         CLEAR_COLOR,
                                         &inputs,
                                         now_ms,
                                     );
-                                    let _ = active.renderer.draw(
+                                    let _ = active.renderer.record_draw(
                                         active.context.device(),
                                         active.context.queue(),
+                                        &mut encoder,
                                         &view,
                                         &draw_list,
                                         &active.atlas,
@@ -652,15 +659,17 @@ impl ApplicationHandler for ScreenApp {
                                     if let Some(world_renderer) = active.world_renderer.as_mut() {
                                         world_renderer.clear_map_cache();
                                     }
-                                    let _ = active.renderer.draw(
+                                    let _ = active.renderer.record_draw(
                                         active.context.device(),
                                         active.context.queue(),
+                                        &mut encoder,
                                         &view,
                                         &draw_list,
                                         &active.atlas,
                                         Some(CLEAR_COLOR),
                                     );
                                 }
+                                active.context.queue().submit(Some(encoder.finish()));
                             }
                         }
                         active.context.queue().present(frame);

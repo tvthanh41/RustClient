@@ -10,14 +10,14 @@ use std::sync::Arc;
 
 use jx2_combat::MissilePhase;
 use jx2_render::{
-    apply_opacity_mask_if_opaque, calculate_isometric_sort_key, clear_color_target,
-    decode_gbk_text, decode_tga, hash_gbk_path, mat4_mul, read_vfs_gbk,
-    sync_region_textures_to_atlas, AnimationSetFile, BlendMode, CameraUniform, Effect3eFile,
-    EffectKeyTracks, EntityPipelineCacheStats, EntityRenderPipeline, EntityTextureCache,
-    GraphicsContext, IsometricCamera, MeshFile, MeshId, MeshSubset, MeshVertex, Model3D, SceneItem,
-    SceneLayer, SceneQueue, SkeletalPose, SkinnedSceneUniforms, SprFile, SpriteQuad,
-    TerrainBatchBuilder, TerrainRenderer, TerrainTextureAtlas, TimeAmbientTable, WorldMpsCoord,
-    DEFAULT_TICK_MS, Z_ELEVATION_FACTOR, Z_ELEVATION_SHIFT,
+    apply_opacity_mask_if_opaque, calculate_isometric_sort_key, decode_gbk_text, decode_tga,
+    hash_gbk_path, mat4_mul, read_vfs_gbk, sync_region_textures_to_atlas, AnimationSetFile,
+    BlendMode, CameraUniform, Effect3eFile, EffectKeyTracks, EntityPipelineCacheStats,
+    EntityRenderPipeline, EntityTextureCache, GraphicsContext, IsometricCamera, MeshFile, MeshId,
+    MeshSubset, MeshVertex, Model3D, SceneItem, SceneLayer, SceneQueue, SkeletalPose,
+    SkinnedSceneUniforms, SprFile, SpriteQuad, TerrainBatchBuilder, TerrainRenderer,
+    TerrainTextureAtlas, TimeAmbientTable, WorldMpsCoord, DEFAULT_TICK_MS, Z_ELEVATION_FACTOR,
+    Z_ELEVATION_SHIFT,
 };
 use jx2_vfs::VirtualFileSystem;
 use jx2_world::{
@@ -64,7 +64,7 @@ fn create_depth_target(
     (texture, view)
 }
 
-/// GPU-side world renderer executing Clear -> Terrain -> Skinned Entities.
+/// GPU-side world renderer executing Terrain -> Skinned Entities on a shared encoder.
 pub struct WorldGpuRenderer {
     atlas: TerrainTextureAtlas,
     batch_builder: TerrainBatchBuilder,
@@ -177,15 +177,20 @@ impl WorldGpuRenderer {
         self.missing_textures.clear();
     }
 
-    pub fn render_world(
+    /// Records terrain and entity render passes onto `encoder` without submitting.
+    ///
+    /// Clears `target_view` with `clear_color` on the first active pass (`TerrainRenderer` when
+    /// visible quads exist, otherwise `EntityRenderPipeline` or a clear-only pass).
+    pub fn record_world(
         &mut self,
         ctx: &GraphicsContext,
+        encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
         clear_color: wgpu::Color,
         inputs: &WorldRenderInputs<'_>,
         _now_ms: u32,
     ) {
-        clear_color_target(ctx.device(), ctx.queue(), target_view, clear_color);
+        let mut target_cleared = false;
 
         let ambient = inputs
             .region_grid
@@ -206,19 +211,29 @@ impl WorldGpuRenderer {
             let quads = self
                 .batch_builder
                 .build_visible_quads(grid, inputs.camera, &self.atlas);
-            let camera_uniform = CameraUniform {
-                viewport_size: [
-                    inputs.camera.viewport_width.max(1) as f32,
-                    inputs.camera.viewport_height.max(1) as f32,
-                ],
-                _padding: [0.0; 2],
-                ambient_rgba: ambient.unwrap_or([1.0, 1.0, 1.0, 1.0]),
-            };
-            if let Err(err) =
-                self.terrain
-                    .render_batch(ctx, target_view, &self.atlas, camera_uniform, quads)
-            {
-                tracing::warn!(%err, "WorldGpuRenderer: terrain render_batch failed");
+            if quads.len() >= 4 {
+                let camera_uniform = CameraUniform {
+                    viewport_size: [
+                        inputs.camera.viewport_width.max(1) as f32,
+                        inputs.camera.viewport_height.max(1) as f32,
+                    ],
+                    _padding: [0.0; 2],
+                    ambient_rgba: ambient.unwrap_or([1.0, 1.0, 1.0, 1.0]),
+                };
+                match self.terrain.record_batch(
+                    ctx,
+                    encoder,
+                    target_view,
+                    wgpu::LoadOp::Clear(clear_color),
+                    &self.atlas,
+                    camera_uniform,
+                    quads,
+                ) {
+                    Ok(()) => target_cleared = true,
+                    Err(err) => {
+                        tracing::warn!(%err, "WorldGpuRenderer: terrain record_batch failed");
+                    }
+                }
             }
         }
 
@@ -318,18 +333,63 @@ impl WorldGpuRenderer {
                 &merged_scene_storage
             };
 
-            self.entity_pipeline.render_scene_queue(
+            let entity_load_op = if target_cleared {
+                wgpu::LoadOp::Load
+            } else {
+                wgpu::LoadOp::Clear(clear_color)
+            };
+            self.entity_pipeline.record_scene_queue(
                 ctx.device(),
                 ctx.queue(),
+                encoder,
                 target_view,
                 Some(&self.depth_view),
+                entity_load_op,
                 self.viewport,
                 &scene_uniforms,
                 &self.tex_cache,
                 scene_to_render,
                 &[],
             );
+            target_cleared = true;
         }
+
+        if !target_cleared {
+            let _rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("jx2_world_clear_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear_color),
+                        store: wgpu::StoreOp::Store,
+                    },
+                    depth_slice: None,
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+        }
+    }
+
+    /// Convenience wrapper recording terrain and entities into one encoder and submitting once.
+    pub fn render_world(
+        &mut self,
+        ctx: &GraphicsContext,
+        target_view: &wgpu::TextureView,
+        clear_color: wgpu::Color,
+        inputs: &WorldRenderInputs<'_>,
+        now_ms: u32,
+    ) {
+        let mut encoder = ctx
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("jx2_world_render_encoder"),
+            });
+        self.record_world(ctx, &mut encoder, target_view, clear_color, inputs, now_ms);
+        ctx.queue().submit(std::iter::once(encoder.finish()));
     }
 
     /// Clones `frame.scene`, appends evaluated missile and skill `.3e`/`.spr` items, and sorts.
