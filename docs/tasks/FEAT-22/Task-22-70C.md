@@ -1,6 +1,6 @@
 # TASK-22-70C: Batch world overhead nameplates and HP bars into two grouped UI passes
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1.5h — stop and re-plan before exceeding 2.5h
@@ -37,10 +37,11 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-ui/src/render/renderer.rs` (owned by `TASK-22-68B` / `TASK-22-70B`).
 
 ## Done when
-- [ ] Overhead quads and unclipped texts emit in two grouped passes with shared `viewport_rect` scissor (`crates/jx2-screens/src/world_overlays.rs`).
-- [ ] Batch-count test passes in `world_overlays_seam_tests.rs` (production caller: `ScreenHost::draw_list -> emit_world_overhead_overlays`).
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --test world_overlays_seam_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --test world_overlays_seam_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
-- [ ] No field/state is written but never read.
+- [x] Overhead quads and unclipped texts emit in two grouped passes with shared `viewport_rect` scissor (`crates/jx2-screens/src/world_overlays.rs`).
+- [x] Batch-count test passes in `world_overlays_seam_tests.rs` (production caller: `ScreenHost::draw_list -> emit_world_overhead_overlays`).
+- [x] Scoped tests pass: `cargo test -p jx2-screens --test world_overlays_seam_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --test world_overlays_seam_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-12: 4 Neon — Batched unclipped overhead quads and texts in `world_overlays.rs` into two `viewport_rect`-scissored passes ahead of tight-scissored stall banners/chat bubbles and added 20-entity batch seam test; tests 6 passed; clippy/fmt clean

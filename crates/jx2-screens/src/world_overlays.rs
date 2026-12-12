@@ -43,6 +43,21 @@ const GROUND_OTHER_COLOR: [u8; 3] = [220, 220, 220];
 const STALL_BANNER_BG: [u8; 4] = [48, 34, 12, 224];
 const STALL_BANNER_BORDER: [u8; 4] = [218, 174, 68, 240];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OverlayPass {
+    UnclippedQuads,
+    UnclippedTexts,
+    ClippedBoxes,
+}
+
+struct EntityOverlayCtx<'a> {
+    viewport_rect: RectI,
+    camera: &'a IsometricCamera,
+    session: &'a GameSession,
+    hovered: Option<WorldHoverTarget>,
+    selected_dw_id: Option<u32>,
+}
+
 /// Emits world overhead overlays (ground object labels, hover/selection rings,
 /// HP bars, name/tong/title lines, stall banners, quest markers, chat bubbles,
 /// and floating combat feedback) into `draw_list` before 2D HUD screens.
@@ -55,8 +70,6 @@ pub fn emit_world_overhead_overlays(
     hovered: Option<WorldHoverTarget>,
 ) {
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
-
-    emit_ground_object_labels(draw_list, viewport_rect, camera, session, hovered);
 
     let fallback_overlays: Vec<OverheadOverlayDescriptor>;
     let overlays: &[OverheadOverlayDescriptor] = match frame {
@@ -93,22 +106,48 @@ pub fn emit_world_overhead_overlays(
         .and_then(|key| session.sim.world.get(key))
         .map(|entity| entity.dw_id);
 
+    let ctx = EntityOverlayCtx {
+        viewport_rect,
+        camera,
+        session,
+        hovered,
+        selected_dw_id,
+    };
+
+    // Pass 1: unclipped SpriteAtlas quads sharing `viewport_rect` scissor.
+    emit_ground_object_labels(
+        draw_list,
+        viewport_rect,
+        camera,
+        session,
+        hovered,
+        OverlayPass::UnclippedQuads,
+    );
     for overlay in overlays {
-        emit_entity_overlay(
-            draw_list,
-            viewport_rect,
-            camera,
-            session,
-            overlay,
-            hovered,
-            selected_dw_id,
-        );
+        emit_entity_overlay(draw_list, &ctx, overlay, OverlayPass::UnclippedQuads);
     }
 
+    // Pass 2: unclipped GlyphAtlas texts sharing `viewport_rect` scissor.
+    emit_ground_object_labels(
+        draw_list,
+        viewport_rect,
+        camera,
+        session,
+        hovered,
+        OverlayPass::UnclippedTexts,
+    );
+    for overlay in overlays {
+        emit_entity_overlay(draw_list, &ctx, overlay, OverlayPass::UnclippedTexts);
+    }
     if let Some(render_frame) = frame {
         for feedback in &render_frame.combat_feedback {
             emit_combat_feedback(draw_list, viewport_rect, camera, feedback);
         }
+    }
+
+    // Clipped tail: stall banners and chat bubbles keep per-box tight scissors.
+    for overlay in overlays {
+        emit_entity_overlay(draw_list, &ctx, overlay, OverlayPass::ClippedBoxes);
     }
 }
 
@@ -118,7 +157,12 @@ fn emit_ground_object_labels(
     camera: &IsometricCamera,
     session: &GameSession,
     hovered: Option<WorldHoverTarget>,
+    pass: OverlayPass,
 ) {
+    if session.sim.world.ground_objects.is_empty() || pass == OverlayPass::ClippedBoxes {
+        return;
+    }
+
     let mut objects: Vec<_> = session.sim.world.ground_objects.iter().collect();
     objects.sort_by_key(|obj| obj.obj_id);
 
@@ -139,124 +183,152 @@ fn emit_ground_object_labels(
         let width = (label.chars().count().max(4) as i32 * 7) + 12;
         let height = 16;
         let rect = RectI::new(cx - width / 2, cy - height - 4, width, height);
-        let scissor = rect.intersect(&viewport_rect);
-        if scissor.is_empty() {
+        if rect.intersect(&viewport_rect).is_empty() {
             continue;
         }
 
         let is_hovered = hovered == Some(WorldHoverTarget::GroundObject(obj.obj_id));
-        let base_color = match obj.kind {
-            3 => GROUND_MONEY_COLOR,
-            2 => GROUND_ITEM_COLOR,
-            _ => GROUND_OTHER_COLOR,
-        };
-        let text_color = if is_hovered {
-            brighten_rgb(base_color, 40)
-        } else {
-            base_color
-        };
-        let (bg_tint, border_tint) = if is_hovered {
-            ([36, 30, 14, 215], [255, 224, 112, 240])
-        } else {
-            ([12, 14, 18, 168], [96, 88, 60, 180])
-        };
-
-        append_solid_box(
-            draw_list,
-            GROUND_OBJECT_LABEL_DRAW_TAG,
-            rect,
-            bg_tint,
-            border_tint,
-            scissor,
-        );
-        draw_list.items.push(DrawItem::Text(UiTextCmd {
-            widget: GROUND_OBJECT_LABEL_DRAW_TAG,
-            text: Arc::from(label),
-            font: 12,
-            color: text_color,
-            border: Some([12, 10, 6]),
-            rect,
-            h_align: 1,
-            v_align: 1,
-            multiline: false,
-            row_space: 0,
-            scissor,
-        }));
-        draw_list.stats.texts += 1;
+        match pass {
+            OverlayPass::UnclippedQuads => {
+                let (bg_tint, border_tint) = if is_hovered {
+                    ([36, 30, 14, 215], [255, 224, 112, 240])
+                } else {
+                    ([12, 14, 18, 168], [96, 88, 60, 180])
+                };
+                append_solid_box(
+                    draw_list,
+                    GROUND_OBJECT_LABEL_DRAW_TAG,
+                    rect,
+                    bg_tint,
+                    border_tint,
+                    viewport_rect,
+                );
+            }
+            OverlayPass::UnclippedTexts => {
+                let base_color = match obj.kind {
+                    3 => GROUND_MONEY_COLOR,
+                    2 => GROUND_ITEM_COLOR,
+                    _ => GROUND_OTHER_COLOR,
+                };
+                let text_color = if is_hovered {
+                    brighten_rgb(base_color, 40)
+                } else {
+                    base_color
+                };
+                draw_list.items.push(DrawItem::Text(UiTextCmd {
+                    widget: GROUND_OBJECT_LABEL_DRAW_TAG,
+                    text: Arc::from(label),
+                    font: 12,
+                    color: text_color,
+                    border: Some([12, 10, 6]),
+                    rect,
+                    h_align: 1,
+                    v_align: 1,
+                    multiline: false,
+                    row_space: 0,
+                    scissor: viewport_rect,
+                }));
+                draw_list.stats.texts += 1;
+            }
+            OverlayPass::ClippedBoxes => {}
+        }
     }
 }
 
 fn emit_entity_overlay(
     draw_list: &mut DrawList,
-    viewport_rect: RectI,
-    camera: &IsometricCamera,
-    session: &GameSession,
+    ctx: &EntityOverlayCtx<'_>,
     overlay: &OverheadOverlayDescriptor,
-    hovered: Option<WorldHoverTarget>,
-    selected_dw_id: Option<u32>,
+    pass: OverlayPass,
 ) {
-    let is_hovered = hovered == Some(WorldHoverTarget::Entity(overlay.entity_id));
-    let is_selected = selected_dw_id == Some(overlay.entity_id);
-    if is_hovered || is_selected {
-        let foot_z = session
-            .sim
-            .world
-            .get_by_dw_id(overlay.entity_id)
-            .and_then(|key| session.sim.world.get(key))
-            .map_or(overlay.base_world.z, |entity| entity.map_z);
-        let foot_screen = camera.world_to_screen(WorldMpsCoord::new(
-            overlay.base_world.x,
-            overlay.base_world.y,
-            foot_z,
-        ));
-        let fx = foot_screen.x.round() as i32;
-        let fy = foot_screen.y.round() as i32;
-        let ring_rect = RectI::new(fx - 18, fy - 5, 36, 10);
-        let ring_clip = ring_rect.intersect(&viewport_rect);
-        if !ring_clip.is_empty() {
-            let (bg, border) = if is_selected {
-                ([255, 224, 96, 48], [255, 224, 96, 196])
-            } else {
-                ([220, 240, 255, 36], [220, 240, 255, 168])
-            };
-            append_solid_box(
-                draw_list,
-                HOVER_SELECT_RING_DRAW_TAG,
-                ring_rect,
-                bg,
-                border,
-                ring_clip,
-            );
-        }
-    }
+    let viewport_rect = ctx.viewport_rect;
+    match pass {
+        OverlayPass::UnclippedQuads => {
+            let is_hovered = ctx.hovered == Some(WorldHoverTarget::Entity(overlay.entity_id));
+            let is_selected = ctx.selected_dw_id == Some(overlay.entity_id);
+            if is_hovered || is_selected {
+                let foot_z = ctx
+                    .session
+                    .sim
+                    .world
+                    .get_by_dw_id(overlay.entity_id)
+                    .and_then(|key| ctx.session.sim.world.get(key))
+                    .map_or(overlay.base_world.z, |entity| entity.map_z);
+                let foot_screen = ctx.camera.world_to_screen(WorldMpsCoord::new(
+                    overlay.base_world.x,
+                    overlay.base_world.y,
+                    foot_z,
+                ));
+                let fx = foot_screen.x.round() as i32;
+                let fy = foot_screen.y.round() as i32;
+                let ring_rect = RectI::new(fx - 18, fy - 5, 36, 10);
+                if !ring_rect.intersect(&viewport_rect).is_empty() {
+                    let (bg, border) = if is_selected {
+                        ([255, 224, 96, 48], [255, 224, 96, 196])
+                    } else {
+                        ([220, 240, 255, 36], [220, 240, 255, 168])
+                    };
+                    append_solid_box(
+                        draw_list,
+                        HOVER_SELECT_RING_DRAW_TAG,
+                        ring_rect,
+                        bg,
+                        border,
+                        viewport_rect,
+                    );
+                }
+            }
 
-    if let Some(hp) = overlay.health_bar {
-        let w = hp.width as i32;
-        let h = hp.height as i32;
-        let cx = hp.screen.x.round() as i32;
-        let cy = hp.screen.y.round() as i32;
-        let bg_rect = RectI::new(cx - w / 2 - 1, cy - h - 1, w + 2, h + 2);
-        let scissor = bg_rect.intersect(&viewport_rect);
-        if !scissor.is_empty() {
-            append_solid_box(
-                draw_list,
-                HP_BAR_DRAW_TAG,
-                bg_rect,
-                unpack_rgba(hp.colors.empty_argb),
-                [16, 16, 20, 220],
-                scissor,
-            );
-            let fill_w = (hp.fill_width as i32).min(w);
-            if fill_w > 0 {
-                let fill_rect = RectI::new(cx - w / 2, cy - h, fill_w, h);
-                let fill_clip = fill_rect.intersect(&viewport_rect);
-                if !fill_clip.is_empty() {
+            if let Some(hp) = overlay.health_bar {
+                let w = hp.width as i32;
+                let h = hp.height as i32;
+                let cx = hp.screen.x.round() as i32;
+                let cy = hp.screen.y.round() as i32;
+                let bg_rect = RectI::new(cx - w / 2 - 1, cy - h - 1, w + 2, h + 2);
+                if !bg_rect.intersect(&viewport_rect).is_empty() {
+                    append_solid_box(
+                        draw_list,
+                        HP_BAR_DRAW_TAG,
+                        bg_rect,
+                        unpack_rgba(hp.colors.empty_argb),
+                        [16, 16, 20, 220],
+                        viewport_rect,
+                    );
+                    let fill_w = (hp.fill_width as i32).min(w);
+                    if fill_w > 0 {
+                        let fill_rect = RectI::new(cx - w / 2, cy - h, fill_w, h);
+                        if !fill_rect.intersect(&viewport_rect).is_empty() {
+                            draw_list.items.push(DrawItem::Quad(UiQuad {
+                                widget: HP_BAR_DRAW_TAG,
+                                key: SpriteKey::SOLID,
+                                dst: fill_rect,
+                                tint: unpack_rgba(hp.colors.fill_argb),
+                                scissor: viewport_rect,
+                                stretch: true,
+                                src: None,
+                            }));
+                            draw_list.stats.quads += 1;
+                        }
+                    }
+                }
+            }
+
+            if let Some(qm) = overlay.quest_marker {
+                let cx = qm.screen.x.round() as i32;
+                let cy = qm.screen.y.round() as i32;
+                let rect = RectI::new(cx - 9, cy - 18, 18, 18);
+                let visible = rect.intersect(&viewport_rect);
+                if !visible.is_empty() {
+                    let badge_tint = match qm.marker {
+                        NpcQuestMarker::Accept => [224, 176, 36, 228],
+                        NpcQuestMarker::TurnIn => [242, 148, 28, 236],
+                    };
                     draw_list.items.push(DrawItem::Quad(UiQuad {
-                        widget: HP_BAR_DRAW_TAG,
+                        widget: QUEST_MARKER_DRAW_TAG,
                         key: SpriteKey::SOLID,
-                        dst: fill_rect,
-                        tint: unpack_rgba(hp.colors.fill_argb),
-                        scissor: fill_clip,
+                        dst: visible,
+                        tint: badge_tint,
+                        scissor: viewport_rect,
                         stretch: true,
                         src: None,
                     }));
@@ -264,15 +336,75 @@ fn emit_entity_overlay(
                 }
             }
         }
-    }
+        OverlayPass::UnclippedTexts => {
+            for line in &overlay.lines {
+                if line.text.is_empty() {
+                    continue;
+                }
+                match line.kind {
+                    OverheadTextKind::PrimaryName
+                    | OverheadTextKind::Kind13Master
+                    | OverheadTextKind::Tong
+                    | OverheadTextKind::CustomTitle => {
+                        let est_w = ((line.text.chars().count().max(4) as i32)
+                            * i32::from(line.font_size))
+                        .max(48);
+                        let est_h = i32::from(line.font_size) + 4;
+                        let cx = line.screen.x.round() as i32;
+                        let cy = line.screen.y.round() as i32;
+                        let rect = RectI::new(cx - est_w / 2, cy - est_h, est_w, est_h);
+                        if !rect.intersect(&viewport_rect).is_empty() {
+                            draw_list.items.push(DrawItem::Text(UiTextCmd {
+                                widget: NAMEPLATE_DRAW_TAG,
+                                text: Arc::from(line.text.as_str()),
+                                font: line.font_size,
+                                color: unpack_rgb(line.color_argb),
+                                border: Some([12, 12, 12]),
+                                rect,
+                                h_align: 1,
+                                v_align: 1,
+                                multiline: false,
+                                row_space: 0,
+                                scissor: viewport_rect,
+                            }));
+                            draw_list.stats.texts += 1;
+                        }
+                    }
+                    OverheadTextKind::StallBanner => {}
+                }
+            }
 
-    for line in &overlay.lines {
-        if line.text.is_empty() {
-            continue;
+            if let Some(qm) = overlay.quest_marker {
+                let cx = qm.screen.x.round() as i32;
+                let cy = qm.screen.y.round() as i32;
+                let rect = RectI::new(cx - 9, cy - 18, 18, 18);
+                if !rect.intersect(&viewport_rect).is_empty() {
+                    let (label, text_color) = match qm.marker {
+                        NpcQuestMarker::Accept => ("!", [255, 248, 160]),
+                        NpcQuestMarker::TurnIn => ("?", [255, 236, 96]),
+                    };
+                    draw_list.items.push(DrawItem::Text(UiTextCmd {
+                        widget: QUEST_MARKER_DRAW_TAG,
+                        text: Arc::from(label),
+                        font: 14,
+                        color: text_color,
+                        border: Some([28, 20, 8]),
+                        rect,
+                        h_align: 1,
+                        v_align: 1,
+                        multiline: false,
+                        row_space: 0,
+                        scissor: viewport_rect,
+                    }));
+                    draw_list.stats.texts += 1;
+                }
+            }
         }
-        let rgb = unpack_rgb(line.color_argb);
-        match line.kind {
-            OverheadTextKind::StallBanner => {
+        OverlayPass::ClippedBoxes => {
+            for line in &overlay.lines {
+                if line.text.is_empty() || !matches!(line.kind, OverheadTextKind::StallBanner) {
+                    continue;
+                }
                 // Share exact geometry with `StallBannerHitBox` (`pick_world_stall_banner`).
                 let rect = if let Some(hb) = overlay.stall_banner_hit {
                     RectI::new(hb.left, hb.top, hb.right - hb.left, hb.bottom - hb.top)
@@ -297,7 +429,7 @@ fn emit_entity_overlay(
                         widget: STALL_BANNER_DRAW_TAG,
                         text: Arc::from(line.text.as_str()),
                         font: line.font_size,
-                        color: rgb,
+                        color: unpack_rgb(line.color_argb),
                         border: Some([20, 14, 4]),
                         rect,
                         h_align: 1,
@@ -309,111 +441,46 @@ fn emit_entity_overlay(
                     draw_list.stats.texts += 1;
                 }
             }
-            OverheadTextKind::PrimaryName
-            | OverheadTextKind::Kind13Master
-            | OverheadTextKind::Tong
-            | OverheadTextKind::CustomTitle => {
-                let est_w =
-                    ((line.text.chars().count().max(4) as i32) * i32::from(line.font_size)).max(48);
-                let est_h = i32::from(line.font_size) + 4;
-                let cx = line.screen.x.round() as i32;
-                let cy = line.screen.y.round() as i32;
-                let rect = RectI::new(cx - est_w / 2, cy - est_h, est_w, est_h);
+
+            if let Some(bubble) = &overlay.chat_bubble {
+                let cx = bubble.screen.x.round() as i32;
+                let cy = bubble.screen.y.round() as i32;
+                let w = bubble.width_px as i32;
+                let h = bubble.height_px as i32;
+                let rect = RectI::new(cx - w / 2, cy - h, w, h);
                 let scissor = rect.intersect(&viewport_rect);
                 if !scissor.is_empty() {
-                    draw_list.items.push(DrawItem::Text(UiTextCmd {
-                        widget: NAMEPLATE_DRAW_TAG,
-                        text: Arc::from(line.text.as_str()),
-                        font: line.font_size,
-                        color: rgb,
-                        border: Some([12, 12, 12]),
+                    append_solid_box(
+                        draw_list,
+                        CHAT_BUBBLE_DRAW_TAG,
                         rect,
-                        h_align: 1,
-                        v_align: 1,
-                        multiline: false,
-                        row_space: 0,
+                        [12, 16, 20, 190],
+                        [96, 108, 128, 220],
                         scissor,
-                    }));
-                    draw_list.stats.texts += 1;
+                    );
+                    for (row_idx, line) in bubble.lines.iter().enumerate() {
+                        let row_rect =
+                            RectI::new(rect.x, rect.y + 3 + (row_idx as i32) * 13, rect.width, 13);
+                        let row_clip = row_rect.intersect(&scissor);
+                        if row_clip.is_empty() {
+                            continue;
+                        }
+                        draw_list.items.push(DrawItem::Text(UiTextCmd {
+                            widget: CHAT_BUBBLE_DRAW_TAG,
+                            text: Arc::from(line.as_str()),
+                            font: 12,
+                            color: [255, 255, 255],
+                            border: None,
+                            rect: row_rect,
+                            h_align: 1,
+                            v_align: 1,
+                            multiline: false,
+                            row_space: 0,
+                            scissor: row_clip,
+                        }));
+                        draw_list.stats.texts += 1;
+                    }
                 }
-            }
-        }
-    }
-
-    if let Some(qm) = overlay.quest_marker {
-        let cx = qm.screen.x.round() as i32;
-        let cy = qm.screen.y.round() as i32;
-        let rect = RectI::new(cx - 9, cy - 18, 18, 18);
-        let scissor = rect.intersect(&viewport_rect);
-        if !scissor.is_empty() {
-            let (label, badge_tint, text_color) = match qm.marker {
-                NpcQuestMarker::Accept => ("!", [224, 176, 36, 228], [255, 248, 160]),
-                NpcQuestMarker::TurnIn => ("?", [242, 148, 28, 236], [255, 236, 96]),
-            };
-            draw_list.items.push(DrawItem::Quad(UiQuad {
-                widget: QUEST_MARKER_DRAW_TAG,
-                key: SpriteKey::SOLID,
-                dst: scissor,
-                tint: badge_tint,
-                scissor,
-                stretch: true,
-                src: None,
-            }));
-            draw_list.stats.quads += 1;
-            draw_list.items.push(DrawItem::Text(UiTextCmd {
-                widget: QUEST_MARKER_DRAW_TAG,
-                text: Arc::from(label),
-                font: 14,
-                color: text_color,
-                border: Some([28, 20, 8]),
-                rect,
-                h_align: 1,
-                v_align: 1,
-                multiline: false,
-                row_space: 0,
-                scissor,
-            }));
-            draw_list.stats.texts += 1;
-        }
-    }
-
-    if let Some(bubble) = &overlay.chat_bubble {
-        let cx = bubble.screen.x.round() as i32;
-        let cy = bubble.screen.y.round() as i32;
-        let w = bubble.width_px as i32;
-        let h = bubble.height_px as i32;
-        let rect = RectI::new(cx - w / 2, cy - h, w, h);
-        let scissor = rect.intersect(&viewport_rect);
-        if !scissor.is_empty() {
-            append_solid_box(
-                draw_list,
-                CHAT_BUBBLE_DRAW_TAG,
-                rect,
-                [12, 16, 20, 190],
-                [96, 108, 128, 220],
-                scissor,
-            );
-            for (row_idx, line) in bubble.lines.iter().enumerate() {
-                let row_rect =
-                    RectI::new(rect.x, rect.y + 3 + (row_idx as i32) * 13, rect.width, 13);
-                let row_clip = row_rect.intersect(&scissor);
-                if row_clip.is_empty() {
-                    continue;
-                }
-                draw_list.items.push(DrawItem::Text(UiTextCmd {
-                    widget: CHAT_BUBBLE_DRAW_TAG,
-                    text: Arc::from(line.as_str()),
-                    font: 12,
-                    color: [255, 255, 255],
-                    border: None,
-                    rect: row_rect,
-                    h_align: 1,
-                    v_align: 1,
-                    multiline: false,
-                    row_space: 0,
-                    scissor: row_clip,
-                }));
-                draw_list.stats.texts += 1;
             }
         }
     }
@@ -440,8 +507,7 @@ fn emit_combat_feedback(
     let cx = (base_screen.x.round() as i32).saturating_add(feedback.horizontal_offset);
     let cy = (base_screen.y.round() as i32).saturating_sub(rise_px);
     let rect = RectI::new(cx - width / 2, cy - height / 2, width, height);
-    let scissor = rect.intersect(&viewport_rect);
-    if scissor.is_empty() {
+    if rect.intersect(&viewport_rect).is_empty() {
         return;
     }
 
@@ -456,7 +522,7 @@ fn emit_combat_feedback(
         v_align: 1,
         multiline: false,
         row_space: 0,
-        scissor,
+        scissor: viewport_rect,
     }));
     draw_list.stats.texts += 1;
 }

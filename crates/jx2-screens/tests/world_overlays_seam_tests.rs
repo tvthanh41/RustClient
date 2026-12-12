@@ -20,7 +20,7 @@ use jx2_screens::world_overlays::{
 };
 use jx2_screens::WorldHoverTarget;
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
-use jx2_ui::{parse_layout, DawnUiShell, LayoutLoader, RectI};
+use jx2_ui::{parse_layout, DawnUiShell, DrawItem, LayoutLoader, RectI};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
     build_overhead_with_offset, NpcKind, NpcQuestMarker, RegionCoord, WorldSimulation,
@@ -945,4 +945,251 @@ Color=255,255,255
             .any(|t| t.text.as_ref().starts_with("Thú cưỡi(")),
         "expected KUiGatherProgress hidden after disconnect"
     );
+}
+
+#[test]
+fn overhead_overlays_batch_20_entities_into_minimal_scissor_source_passes() {
+    let mut host = world_host(None);
+    let viewport_rect = RectI::new(0, 0, VIEWPORT.0 as i32, VIEWPORT.1 as i32);
+
+    // Spawn 20 visible entities around the local player with HP bars, nameplates, and combat feedback.
+    let entity_count = 20u32;
+    for i in 0..entity_count {
+        let id = 6000 + i;
+        let col = (i % 5) as i32 - 2;
+        let row = (i / 5) as i32 - 2;
+        let mps = (LOCAL_MPS.0 + col * 32, LOCAL_MPS.1 + row * 32);
+        spawn_npc_or_player(
+            &mut host,
+            id,
+            NpcKind::Player,
+            mps,
+            60,
+            &format!("BatchHero{i}"),
+            &format!("Tong{i}"),
+            "",
+        );
+    }
+
+    // Add 1 stalling entity and 1 entity with a chat bubble to verify clipped boxes stay tight and trailing.
+    let stall_id = 6100;
+    spawn_npc_or_player(
+        &mut host,
+        stall_id,
+        NpcKind::Player,
+        (LOCAL_MPS.0 + 48, LOCAL_MPS.1 + 48),
+        100,
+        "ClippedStall",
+        "",
+        "StallClip",
+    );
+    set_stall_state(&mut host, stall_id, 100, "StallClip");
+
+    let speaker_id = 6101;
+    spawn_npc_or_player(
+        &mut host,
+        speaker_id,
+        NpcKind::Player,
+        (LOCAL_MPS.0 - 48, LOCAL_MPS.1 - 48),
+        100,
+        "ClippedSpeaker",
+        "",
+        "",
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::ChatChannel(S2cChatChannel::NotifyChannelId {
+            channel_name: "Cận".to_string(),
+            channel_id: 1,
+            cost: 0,
+            flag: 0,
+        }),
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::ChatChannel(S2cChatChannel::ChannelMessage {
+            sender: "ClippedSpeaker".to_string(),
+            channel_id: 1,
+            message: "Clipped bubble text".to_string(),
+        }),
+    );
+
+    // Add 5 ground object labels.
+    {
+        let session = host.world_session_mut().expect("session");
+        session.sim.world.ground_objects.register_data_kind(300, 3);
+        session.sim.world.ground_objects.register_data_kind(200, 2);
+    }
+    for i in 0..5u32 {
+        feed_s2c(
+            &mut host,
+            &ServerPacket::ObjAddSync(Box::new(S2cObjAddSync(S2cObjSyncPayload {
+                obj_id: 7000 + i,
+                data_id: if i % 2 == 0 { 300 } else { 200 },
+                map_x: LOCAL_MPS.0 + (i as i32 - 2) * 24,
+                map_y: LOCAL_MPS.1 + 24,
+                dir: 0,
+                state: 0,
+                param0: 0,
+                param1: 0,
+                color_or_flag: 0,
+                sound_flag: false,
+                have_name: true,
+                raw_name: format!("DropItem{i}").into_bytes(),
+            }))),
+        );
+    }
+
+    // Attach combat feedback to all 20 entities, plus a selection ring and a quest marker.
+    {
+        let session = host.world_session_mut().expect("session");
+        let tick = session.sim.world.current_tick;
+        for i in 0..entity_count {
+            let key = session
+                .sim
+                .world
+                .get_by_dw_id(6000 + i)
+                .expect("batch entity");
+            let entity = session.sim.world.get_mut(key).expect("batch entity mut");
+            entity.overhead_feedback.push(100 + i as i32, 0, tick);
+            if i == 0 {
+                entity.quest_marker = Some(NpcQuestMarker::Accept);
+            }
+            if i == 1 {
+                session.sim.overhead_options.selected_target = Some(key);
+            }
+        }
+    }
+
+    host.tick(100);
+    let metrics = FixedMetrics { per_char: 7 };
+    let list = host.draw_list(100, &metrics);
+
+    let overhead_items: Vec<&DrawItem> = list
+        .items
+        .iter()
+        .filter(|item| jx2_screens::is_world_overlay_widget(item.widget()))
+        .collect();
+    assert!(
+        !overhead_items.is_empty(),
+        "expected world overhead items in draw_list"
+    );
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum BatchSource {
+        SpriteAtlas,
+        GlyphAtlas,
+        Other,
+    }
+
+    let item_key = |item: &DrawItem| -> (RectI, BatchSource) {
+        match item {
+            DrawItem::Quad(q) => (q.scissor, BatchSource::SpriteAtlas),
+            DrawItem::Text(t) => (t.scissor, BatchSource::GlyphAtlas),
+            DrawItem::ExternalQuad { scissor, .. } => (*scissor, BatchSource::Other),
+            DrawItem::CooldownSweep(s) => (s.scissor, BatchSource::Other),
+        }
+    };
+
+    let is_clipped_widget = |w| matches!(w, STALL_BANNER_DRAW_TAG | CHAT_BUBBLE_DRAW_TAG);
+
+    // All unclipped items must precede any tight-scissored stall banner / chat bubble.
+    let max_unclipped_idx = overhead_items
+        .iter()
+        .rposition(|item| !is_clipped_widget(item.widget()))
+        .expect("unclipped overhead items");
+    let min_clipped_idx = overhead_items
+        .iter()
+        .position(|item| is_clipped_widget(item.widget()))
+        .expect("clipped overhead items");
+    assert!(
+        max_unclipped_idx < min_clipped_idx,
+        "all unclipped overhead items (last idx {max_unclipped_idx}) must precede clipped banners/bubbles (first idx {min_clipped_idx})"
+    );
+
+    // Count consecutive (scissor, source) batches across all unclipped overhead items.
+    let unclipped = &overhead_items[..=max_unclipped_idx];
+    let mut batches: Vec<(RectI, BatchSource)> = Vec::new();
+    let mut hp_quad_count = 0usize;
+    let mut nameplate_text_count = 0usize;
+    let mut ground_label_text_count = 0usize;
+    let mut feedback_text_count = 0usize;
+
+    for item in unclipped {
+        let key = item_key(item);
+        assert_eq!(
+            key.0,
+            viewport_rect,
+            "unclipped overhead item {:?} must use shared viewport_rect scissor",
+            item.widget()
+        );
+        if batches.last().copied() != Some(key) {
+            batches.push(key);
+        }
+        match item {
+            DrawItem::Quad(q) if q.widget == HP_BAR_DRAW_TAG => hp_quad_count += 1,
+            DrawItem::Text(t) if t.widget == NAMEPLATE_DRAW_TAG => nameplate_text_count += 1,
+            DrawItem::Text(t) if t.widget == GROUND_OBJECT_LABEL_DRAW_TAG => {
+                ground_label_text_count += 1;
+            }
+            DrawItem::Text(t) if t.widget == COMBAT_FEEDBACK_DRAW_TAG => {
+                feedback_text_count += 1;
+            }
+            _ => {}
+        }
+    }
+
+    assert!(
+        hp_quad_count >= entity_count as usize * 6,
+        "expected HP bar quads for all 20 entities, got {hp_quad_count}"
+    );
+    assert!(
+        nameplate_text_count >= entity_count as usize * 2,
+        "expected name + tong texts for all 20 entities, got {nameplate_text_count}"
+    );
+    assert_eq!(
+        ground_label_text_count, 5,
+        "expected all 5 ground labels emitted"
+    );
+    assert_eq!(
+        feedback_text_count, entity_count as usize,
+        "expected combat feedback for all 20 entities"
+    );
+    assert!(
+        batches.len() <= 4,
+        "expected <= 4 consecutive (scissor, source) batches for unclipped overhead items, got {} ({batches:?})",
+        batches.len()
+    );
+    assert_eq!(
+        batches,
+        vec![
+            (viewport_rect, BatchSource::SpriteAtlas),
+            (viewport_rect, BatchSource::GlyphAtlas),
+        ],
+        "expected Pass 1 (SpriteAtlas) followed by Pass 2 (GlyphAtlas)"
+    );
+
+    // Clipped stall banners and chat bubbles must retain per-box tight scissors.
+    let clipped = &overhead_items[min_clipped_idx..];
+    assert!(
+        clipped
+            .iter()
+            .any(|item| item.widget() == STALL_BANNER_DRAW_TAG),
+        "expected stall banner in clipped tail"
+    );
+    assert!(
+        clipped
+            .iter()
+            .any(|item| item.widget() == CHAT_BUBBLE_DRAW_TAG),
+        "expected chat bubble in clipped tail"
+    );
+    for item in clipped {
+        let (scissor, _) = item_key(item);
+        assert_ne!(
+            scissor,
+            viewport_rect,
+            "clipped overlay {:?} must retain tight box scissor rather than viewport_rect",
+            item.widget()
+        );
+    }
 }
