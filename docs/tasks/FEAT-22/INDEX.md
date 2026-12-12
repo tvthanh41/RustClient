@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 164 | 149 | 0 | 15 |
+| 164 | 150 | 0 | 14 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -166,7 +166,7 @@
 | [TASK-22-70D](Task-22-70D.md) | `HIGH` | Eliminate ~20,000–35,000 per-frame UI heap allocations in `PropertyBag`, `moving_image_spec`, `UiTree::find`, and `draw_list::visit` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-70B](Task-22-70B.md) |
 | [TASK-22-71A](Task-22-71A.md) | `MEDIUM` | Eliminate `frame.scene.clone()` on active VFX and cache procedural/Type-6 `.3e` meshes | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-68C](Task-22-68C.md) |
 | [TASK-22-71B](Task-22-71B.md) | `MEDIUM` | Prefer `PresentMode::Mailbox`, add `SoundBank` missing-SFX cache, and buffer diagnostic log I/O | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | — |
-| [TASK-22-72A](Task-22-72A.md) | `CRITICAL` | Implement `KMissle::InitFly` re-tracking, `OnFly` / `Type == 4` periodic child skills, and full Lua `SkillMissileOverrides` | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-67B](Task-22-67B.md) |
+| [TASK-22-72A](Task-22-72A.md) | `CRITICAL` | Implement `KMissle::InitFly` re-tracking, `OnFly` / `Type == 4` periodic child skills, and full Lua `SkillMissileOverrides` | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-67B](Task-22-67B.md) |
 | [TASK-22-72B](Task-22-72B.md) | `CRITICAL` | Fix non-local missile collision relations and `S2C 0x2b` dir, overrides, and drop diagnostics | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-72A](Task-22-72A.md) |
 | [TASK-22-72C](Task-22-72C.md) | `HIGH` | Fix `S2C 0x7e` NPC-linked missile skip-while-active guard, namespace isolation, and despawn cleanup | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-72B](Task-22-72B.md), [TASK-22-67D](Task-22-67D.md) |
 | [TASK-22-73A](Task-22-73A.md) | `CRITICAL` | Item descriptions, book attributes and durability display | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-25-02](Task-22-25-02.md), [TASK-22-59A](Task-22-59A.md) |

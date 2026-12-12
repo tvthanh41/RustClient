@@ -1,6 +1,6 @@
 # TASK-22-72A: Implement `KMissle::InitFly` re-tracking, `OnFly` / `Type == 4` periodic child skills, and full Lua `SkillMissileOverrides`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3h — stop and re-plan before exceeding 4.5h
@@ -81,11 +81,13 @@ Expect: all pass, 0 failed.
 - `crates/jx2-world/tests/missile_simulation_tests.rs` (1,305 lines, near ~1,500 cap — read/run only).
 
 ## Done when
-- [ ] `init_fly_move_kind_0_snaps_to_moving_target_and_vanishes_if_target_missing` & `init_fly_move_kind_1_recomputes_dir_toward_moving_target` pass (production caller: `WorldState::step_tick -> MissileEngine::step_tick`).
-- [ ] `onfly_periodic_skill_and_type_4_child_spawner_respect_chain_depth` & `lua_missile_height_param_and_valid_object_overrides_apply_at_spawn` pass (production caller: `WorldState::spawn_skill_missiles` & `WorldState::consume_chained_skill_events`).
-- [ ] Scoped tests pass: `cargo test -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests` and `cargo test -p jx2-world --lib --test missile_simulation_tests --test missile_vfx_remediation_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests -- -D warnings`, `cargo clippy -p jx2-world --lib --test missile_simulation_tests --test missile_vfx_remediation_tests -- -D warnings`, and `cargo fmt -p jx2-combat -p jx2-world -- --check`.
-- [ ] Sweep: `struct SkillMissileOverrides` in `crates/` returns only `crates/jx2-combat/src/missile/engine.rs`.
-- [ ] No field/state is written but never read.
+- [x] `init_fly_move_kind_0_snaps_to_moving_target_and_vanishes_if_target_missing` & `init_fly_move_kind_1_recomputes_dir_toward_moving_target` pass (production caller: `WorldState::step_tick -> MissileEngine::step_tick`).
+- [x] `onfly_periodic_skill_and_type_4_child_spawner_respect_chain_depth` & `lua_missile_height_param_and_valid_object_overrides_apply_at_spawn` pass (production caller: `WorldState::spawn_skill_missiles` & `WorldState::consume_chained_skill_events`).
+- [x] Scoped tests pass: `cargo test -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests` and `cargo test -p jx2-world --lib --test missile_simulation_tests --test missile_vfx_remediation_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests -- -D warnings`, `cargo clippy -p jx2-world --lib --test missile_simulation_tests --test missile_vfx_remediation_tests -- -D warnings`, and `cargo fmt -p jx2-combat -p jx2-world -- --check`.
+- [x] Sweep: `struct SkillMissileOverrides` in `crates/` returns only `crates/jx2-combat/src/missile/engine.rs`.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-12: 4 Neon — Implemented `KMissle::InitFly` re-tracking/mounted `+35` height, periodic `OnFly`/`Type == 4` child skills, and full `SkillMissileOverrides` in `jx2-combat`/`jx2-world`; tests 52 passed (23 `jx2-combat` + 29 `jx2-world`); clippy/fmt/sweep clean.
+- 2026-12-12: 4 Neon — fix iteration 1: silent forced InitFly abort, U-22-72-2 addendum/comment, drain_chained_skill_events doc, Type == 4 level > 0 guard; tests 59 passed

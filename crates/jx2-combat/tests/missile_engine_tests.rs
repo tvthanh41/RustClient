@@ -626,3 +626,198 @@ fn collision_snaps_missile_to_hit_cell_and_propagates_dir_and_move_kind() {
         }]
     );
 }
+
+#[test]
+fn init_fly_move_kind_0_snaps_to_moving_target_and_vanishes_if_target_missing() {
+    let mut engine = MissileEngine::new();
+    let def_kind0 = make_def(67, 0, 0);
+
+    // 1. Wait -> Fly snaps move_kind == 0 to live target MPS and adds +35 height for mounted Type == 0.
+    let key_snap = engine.spawn(
+        &def_kind0,
+        MissileSpawnParams {
+            launcher_dw_id: 10,
+            target_dw_id: Some(42),
+            wait_ticks: 3, // decremented to 2 on spawn
+            launcher_mounted: true,
+            spatial: mps_to_map(WorldMpsCoord::new_2d(100, 100)),
+            ..Default::default()
+        },
+    );
+    assert_eq!(engine.get(key_snap).unwrap().phase, MissilePhase::Wait);
+    assert_eq!(engine.get(key_snap).unwrap().height, 60);
+
+    // Tick 1 (age = 1 < 2): stays in Wait without snapping or adding mounted height.
+    engine.step_tick(1, None, None, |id| (id == 42).then_some((250, 300)));
+    let m_wait = engine.get(key_snap).unwrap();
+    assert_eq!(m_wait.phase, MissilePhase::Wait);
+    let mps_wait = map_to_mps(&m_wait.spatial);
+    assert_eq!((mps_wait.x, mps_wait.y), (100, 100));
+    assert_eq!(m_wait.height, 60);
+
+    // Tick 2 (age = 2 == wait_ticks): InitFly snaps to live target (320, 440) and adds +35 height.
+    engine.step_tick(2, None, None, |id| (id == 42).then_some((320, 440)));
+    let m_fly = engine.get(key_snap).unwrap();
+    assert_eq!(m_fly.phase, MissilePhase::Fly);
+    let mps_fly = map_to_mps(&m_fly.spatial);
+    assert_eq!((mps_fly.x, mps_fly.y), (320, 440));
+    assert_eq!(m_fly.height, 95);
+
+    // 2. Missing target at Wait -> Fly aborts silently to Vanish (bForce=1: no VanishSFX or vanish_skill_id).
+    let _ = engine.drain_phase_sfx_events();
+    let _ = engine.drain_chained_skill_events();
+    let key_missing = engine.spawn(
+        &def_kind0,
+        MissileSpawnParams {
+            launcher_dw_id: 10,
+            target_dw_id: Some(99),
+            wait_ticks: 2, // decremented to 1 on spawn
+            vanish_skill_id: 555,
+            skill_level: 3,
+            spatial: mps_to_map(WorldMpsCoord::new_2d(100, 100)),
+            ..Default::default()
+        },
+    );
+    engine.step_tick(3, None, None, |id| (id == 42).then_some((320, 440)));
+    assert_eq!(engine.get(key_missing).unwrap().phase, MissilePhase::Vanish);
+    assert!(
+        engine.drain_phase_sfx_events().is_empty(),
+        "forced InitFly abort must not emit VanishSFX"
+    );
+    assert!(
+        engine.drain_chained_skill_events().is_empty(),
+        "forced InitFly abort must not emit vanish_skill_id"
+    );
+
+    // 3. missle_reference_frame == 3 and follow_launcher (target_dw_id == None) shift by launcher delta.
+    let key_ref3 = engine.spawn(
+        &def_kind0,
+        MissileSpawnParams {
+            launcher_dw_id: 7,
+            target_dw_id: None,
+            wait_ticks: 2,
+            missle_reference_frame: 3,
+            initial_launcher_mps: (100, 100),
+            spatial: mps_to_map(WorldMpsCoord::new_2d(120, 130)),
+            ..Default::default()
+        },
+    );
+    let key_follow = engine.spawn(
+        &def_kind0,
+        MissileSpawnParams {
+            launcher_dw_id: 7,
+            target_dw_id: None,
+            wait_ticks: 2,
+            follow_launcher: true,
+            initial_launcher_mps: (100, 100),
+            spatial: mps_to_map(WorldMpsCoord::new_2d(110, 110)),
+            ..Default::default()
+        },
+    );
+    engine.step_tick(4, None, None, |id| (id == 7).then_some((150, 180)));
+    let mps_ref3 = map_to_mps(&engine.get(key_ref3).unwrap().spatial);
+    let mps_follow = map_to_mps(&engine.get(key_follow).unwrap().spatial);
+    assert_eq!((mps_ref3.x, mps_ref3.y), (170, 210));
+    assert_eq!((mps_follow.x, mps_follow.y), (160, 190));
+}
+
+#[test]
+fn init_fly_move_kind_1_recomputes_dir_toward_moving_target() {
+    let mut engine = MissileEngine::new();
+    let def_kind1 = make_def(68, 0, 1);
+
+    // 1. move_kind == 1 recomputes dir toward moving target at Wait -> Fly without translating spatial.
+    let key_k1 = engine.spawn(
+        &def_kind1,
+        MissileSpawnParams {
+            launcher_dw_id: 10,
+            target_dw_id: Some(42),
+            wait_ticks: 3, // decremented to 2
+            dir: 0,
+            spatial: mps_to_map(WorldMpsCoord::new_2d(100, 100)),
+            ..Default::default()
+        },
+    );
+    engine.step_tick(1, None, None, |id| (id == 42).then_some((300, 100)));
+    assert_eq!(engine.get(key_k1).unwrap().phase, MissilePhase::Wait);
+    assert_eq!(engine.get(key_k1).unwrap().dir, 0);
+
+    engine.step_tick(2, None, None, |id| (id == 42).then_some((300, 100)));
+    let m_fly = engine.get(key_k1).unwrap();
+    assert_eq!(m_fly.phase, MissilePhase::Fly);
+    assert_eq!(m_fly.dir, dir64_from_delta(200, 0));
+    let mps_fly = map_to_mps(&m_fly.spatial);
+    assert_eq!((mps_fly.x, mps_fly.y), (100, 100));
+
+    // 2. move_kind == 2 reverses dir in InitFly (on Wait -> Fly when wait_ticks > 0).
+    let def_kind2 = make_def(69, 0, 2);
+    let key_k2 = engine.spawn(
+        &def_kind2,
+        MissileSpawnParams {
+            wait_ticks: 2, // decremented to 1
+            dir: 5,
+            ..Default::default()
+        },
+    );
+    assert_eq!(engine.get(key_k2).unwrap().phase, MissilePhase::Wait);
+    assert_eq!(engine.get(key_k2).unwrap().dir, 5);
+    engine.step_tick(3, None, None, |_| None);
+    assert_eq!(engine.get(key_k2).unwrap().phase, MissilePhase::Fly);
+    assert_eq!(engine.get(key_k2).unwrap().dir, (5 + 32) & 63);
+
+    // 3. Non-Type-0 mounted missile does NOT receive the +35 mounted height offset.
+    let def_type1 = make_def(70, 1, 0);
+    let key_t1 = engine.spawn(
+        &def_type1,
+        MissileSpawnParams {
+            wait_ticks: 0,
+            launcher_mounted: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(engine.get(key_t1).unwrap().height, 60);
+}
+
+#[test]
+fn type_4_child_spawner_rejects_zero_skill_level_and_emits_nonzero() {
+    let mut engine = MissileEngine::new();
+    let mut def_zero_level = make_def(71, 4, 0);
+    def_zero_level.param1 = 2;
+    def_zero_level.param2 = 301i32 << 16; // skill_id = 301, skill_level = 0
+    engine.spawn(
+        &def_zero_level,
+        MissileSpawnParams {
+            launcher_dw_id: 10,
+            wait_ticks: 0,
+            ..Default::default()
+        },
+    );
+
+    engine.step_tick(1, None, None, |_| None);
+    engine.step_tick(2, None, None, |_| None);
+    assert!(
+        engine.drain_chained_skill_events().is_empty(),
+        "Type == 4 child spawner must reject child_skill_level == 0"
+    );
+
+    let mut def_valid = make_def(72, 4, 0);
+    def_valid.param1 = 2;
+    def_valid.param2 = (301i32 << 16) | 3; // skill_id = 301, skill_level = 3
+    engine.spawn(
+        &def_valid,
+        MissileSpawnParams {
+            launcher_dw_id: 10,
+            wait_ticks: 0,
+            ..Default::default()
+        },
+    );
+
+    engine.step_tick(3, None, None, |_| None);
+    assert!(engine.drain_chained_skill_events().is_empty());
+    engine.step_tick(4, None, None, |_| None);
+    let events = engine.drain_chained_skill_events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].skill_id, 301);
+    assert_eq!(events[0].skill_level, 3);
+    assert_eq!(events[0].chain_depth, 1);
+}

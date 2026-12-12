@@ -1370,13 +1370,22 @@ impl WorldSyncHandler {
                                 dir,
                                 valid_object: row.valid_object,
                                 life_time_override: overrides.life_time_override,
+                                height_override: overrides.height_override,
                                 speed_override: overrides.speed_override,
+                                z_speed_override: overrides.z_speed_override,
+                                z_acceleration_override: overrides.z_acceleration_override,
                                 collid_range_w_override: overrides.collid_range_w_override,
                                 collid_range_h_override: overrides.collid_range_h_override,
+                                param1_override: overrides.param1_override,
+                                param2_override: overrides.param2_override,
+                                move_kind_override: overrides.move_kind_override,
+                                valid_object_override: overrides.valid_object_override,
                                 vanish_after_collide: overrides.vanish_after_collide,
                                 damage_interval: overrides.damage_interval,
                                 collide_skill_id: overrides.collide_skill_id,
                                 vanish_skill_id: overrides.vanish_skill_id,
+                                onfly_skill_id: overrides.onfly_skill_id,
+                                onfly_interval: overrides.onfly_interval,
                                 chain_depth: 0,
                                 spatial,
                                 last_sync_tick: if def.missile_type == 1 {
@@ -1385,6 +1394,7 @@ impl WorldSyncHandler {
                                     0
                                 },
                                 spawn_tick: current_tick,
+                                ..Default::default()
                             },
                         );
                     }

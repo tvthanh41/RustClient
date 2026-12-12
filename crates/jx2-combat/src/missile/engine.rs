@@ -12,7 +12,7 @@ use jx2_render::coords::{
 use jx2_render::map_data::ObstacleKind;
 use slotmap::SlotMap;
 
-use crate::data::{MissileDef, MissileTable, SkillTable};
+use crate::data::{MissileDef, MissileTable, SkillLevelData, SkillTable};
 
 const CELL_FIXED_SCALE: i32 = CELL_MPS_SIZE * SUBCELL_FIXED_SCALE;
 const SUBSTEP_MPS: i32 = 10;
@@ -55,8 +55,8 @@ pub struct MissilePhaseSfxEvent {
     pub crit: bool,
 }
 
-/// Chained child-skill spawn request emitted on missile `Collision` (`0x005e9f4b..0x005e9f7d`)
-/// or `Vanish` (`0x005ea290..0x005ea2c5`).
+/// Chained child-skill spawn request emitted on missile `Collision` (`0x005e9f4b..0x005e9f7d`),
+/// `Vanish` (`0x005ea290..0x005ea2c5`), or periodic `OnFly` / `Type == 4` (`0x005e8a20..0x005e8b42`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MissileChainedSkillEvent {
     pub skill_id: u16,
@@ -65,6 +65,63 @@ pub struct MissileChainedSkillEvent {
     pub dir: u8,
     pub spatial: MapCellCoord,
     pub chain_depth: u8,
+}
+
+/// Lua `SKILL_LEVEL_MISSLE_ATTRIB` & `skill_valid_object` overrides (`0x0059a368..0x0059a635`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SkillMissileOverrides {
+    pub life_time_override: Option<i32>,
+    pub height_override: Option<i32>,
+    pub speed_override: Option<i32>,
+    pub z_speed_override: Option<i32>,
+    pub z_acceleration_override: Option<i32>,
+    pub collid_range_w_override: Option<i32>,
+    pub collid_range_h_override: Option<i32>,
+    pub param1_override: Option<i32>,
+    pub param2_override: Option<i32>,
+    pub move_kind_override: Option<i32>,
+    pub valid_object_override: Option<i32>,
+    pub vanish_after_collide: Option<bool>,
+    pub damage_interval: i32,
+    pub collide_skill_id: u16,
+    pub vanish_skill_id: u16,
+    /// `missle_fly_timing_skill_id` (`0x4b`) & `missle_fly_timing_cycle` (`0x4c`) (`0x005e8a75..0x005e8ab2`).
+    pub onfly_skill_id: u16,
+    pub onfly_interval: i32,
+}
+
+impl SkillMissileOverrides {
+    /// Extracts missile attribute overrides from resolved Lua `SkillLevelData`.
+    /// See docs/evidence/skill-vfx-systemic-remediation-audit.md.
+    #[must_use]
+    pub fn from_level_data(level_data: Option<&SkillLevelData>) -> Self {
+        let attr = |key: &str| level_data.and_then(|d| d.attr_value(key));
+        let skill_id_attr = |key: &str| {
+            attr(key)
+                .and_then(|v| (v > 0).then(|| u16::try_from(v).unwrap_or(0)))
+                .unwrap_or(0)
+        };
+        Self {
+            life_time_override: attr("missle_life_time"),
+            height_override: attr("missle_height"),
+            speed_override: attr("missle_speed"),
+            z_speed_override: attr("missle_z_speed"),
+            z_acceleration_override: attr("missle_z_acceleration"),
+            collid_range_w_override: attr("missle_collide_range_w"),
+            collid_range_h_override: attr("missle_collide_range_h"),
+            param1_override: attr("missle_param1"),
+            param2_override: attr("missle_param2"),
+            move_kind_override: attr("missle_move_kind"),
+            valid_object_override: attr("skill_valid_object"),
+            // Legacy `0x0059a8c3..0x0059a8e4` & `0x005ea1f6..0x005ea223`: `> 0` persists/pierces, `<= 0` or absent vanishes.
+            vanish_after_collide: attr("missle_vanish_after_collide").map(|v| v <= 0),
+            damage_interval: attr("missle_damage_interval").unwrap_or(0).max(0),
+            collide_skill_id: skill_id_attr("missle_collide_skill_id"),
+            vanish_skill_id: skill_id_attr("missle_vanish_skill_id"),
+            onfly_skill_id: skill_id_attr("missle_fly_timing_skill_id"),
+            onfly_interval: attr("missle_fly_timing_cycle").unwrap_or(0).max(0),
+        }
+    }
 }
 
 /// Piercing collision hit emitted when a persisting missile hits an entity while staying in `Fly`
@@ -99,6 +156,7 @@ pub struct ActiveMissile {
     pub z_speed: i8,
     pub z_acceleration: i8,
     pub param1: i32,
+    pub param2: i32,
     pub auto_explode: bool,
     pub collid_range_w: u16,
     pub collid_range_h: u16,
@@ -107,6 +165,12 @@ pub struct ActiveMissile {
     pub damage_interval: i32,
     pub collide_skill_id: u16,
     pub vanish_skill_id: u16,
+    pub onfly_skill_id: u16,
+    pub onfly_interval: i32,
+    pub missle_reference_frame: i32,
+    pub follow_launcher: bool,
+    pub initial_launcher_mps: (i32, i32),
+    pub launcher_mounted: bool,
     pub last_damage_tick: Option<i32>,
     pub chain_depth: u8,
     pub spatial: MapCellCoord,
@@ -125,13 +189,26 @@ pub struct MissileSpawnParams {
     pub dir: u8,
     pub valid_object: u32,
     pub life_time_override: Option<i32>,
+    pub height_override: Option<i32>,
     pub speed_override: Option<i32>,
+    pub z_speed_override: Option<i32>,
+    pub z_acceleration_override: Option<i32>,
     pub collid_range_w_override: Option<i32>,
     pub collid_range_h_override: Option<i32>,
+    pub param1_override: Option<i32>,
+    pub param2_override: Option<i32>,
+    pub move_kind_override: Option<i32>,
+    pub valid_object_override: Option<i32>,
     pub vanish_after_collide: Option<bool>,
     pub damage_interval: i32,
     pub collide_skill_id: u16,
     pub vanish_skill_id: u16,
+    pub onfly_skill_id: u16,
+    pub onfly_interval: i32,
+    pub missle_reference_frame: i32,
+    pub follow_launcher: bool,
+    pub initial_launcher_mps: (i32, i32),
+    pub launcher_mounted: bool,
     pub chain_depth: u8,
     pub spatial: MapCellCoord,
     pub last_sync_tick: u64,
@@ -201,7 +278,7 @@ impl MissileEngine {
         std::mem::take(&mut self.pending_phase_sfx)
     }
 
-    /// Drains pending chained child-skill spawn events emitted on `Collision` or `Vanish`.
+    /// Drains pending chained child-skill spawn events emitted on `Collision`, `Vanish`, periodic `OnFly`, or `Type == 4` spawning.
     pub fn drain_chained_skill_events(&mut self) -> Vec<MissileChainedSkillEvent> {
         std::mem::take(&mut self.pending_chained_skills)
     }
@@ -252,10 +329,7 @@ impl MissileEngine {
             base_lifetime.saturating_add(wait_ticks)
         };
 
-        let mut dir = params.dir & 63;
-        if def.move_kind == 2 {
-            dir = (dir + 32) & 63;
-        }
+        let dir = params.dir & 63;
 
         let phase = if wait_ticks == 0 {
             MissilePhase::Fly
@@ -270,7 +344,17 @@ impl MissileEngine {
             }
         }
 
+        let move_kind = params.move_kind_override.unwrap_or(def.move_kind);
         let speed = params.speed_override.unwrap_or(def.speed);
+        let height = params.height_override.unwrap_or(def.height);
+        let z_speed = params.z_speed_override.unwrap_or(def.z_speed) as i8;
+        let z_acceleration = params.z_acceleration_override.unwrap_or(def.z_acceleration) as i8;
+        let param1 = params.param1_override.unwrap_or(def.param1);
+        let param2 = params.param2_override.unwrap_or(def.param2);
+        let valid_object = params
+            .valid_object_override
+            .and_then(|v| u32::try_from(v).ok())
+            .unwrap_or(params.valid_object);
         let collid_range_w = u16::try_from(
             params
                 .collid_range_w_override
@@ -286,11 +370,11 @@ impl MissileEngine {
         )
         .unwrap_or(u16::MAX);
 
-        let missile = ActiveMissile {
+        let mut missile = ActiveMissile {
             net_id,
             def_id: def.id,
             missile_type: def.missile_type,
-            move_kind: def.move_kind,
+            move_kind,
             skill_id: params.skill_id,
             skill_level: params.skill_level,
             launcher_dw_id: params.launcher_dw_id,
@@ -303,23 +387,34 @@ impl MissileEngine {
             lifetime,
             dir,
             speed,
-            height: def.height,
-            z_speed: def.z_speed as i8,
-            z_acceleration: def.z_acceleration as i8,
-            param1: def.param1,
+            height,
+            z_speed,
+            z_acceleration,
+            param1,
+            param2,
             auto_explode: def.auto_explode != 0,
             collid_range_w,
             collid_range_h,
-            valid_object: params.valid_object,
+            valid_object,
             vanish_after_collide: params.vanish_after_collide.unwrap_or(true),
             damage_interval: params.damage_interval.max(0),
             collide_skill_id: params.collide_skill_id,
             vanish_skill_id: params.vanish_skill_id,
+            onfly_skill_id: params.onfly_skill_id,
+            onfly_interval: params.onfly_interval.max(0),
+            missle_reference_frame: params.missle_reference_frame,
+            follow_launcher: params.follow_launcher,
+            initial_launcher_mps: params.initial_launcher_mps,
+            launcher_mounted: params.launcher_mounted,
             last_damage_tick: None,
             chain_depth: params.chain_depth,
             spatial: params.spatial,
             last_sync_tick: params.last_sync_tick,
         };
+
+        if wait_ticks == 0 {
+            init_fly(&mut missile, None);
+        }
 
         let key = self.slots.insert(missile);
         if let Some(id) = net_id {
@@ -441,13 +536,19 @@ impl MissileEngine {
             match missile.phase {
                 MissilePhase::Wait => {
                     if missile.age >= missile.wait_ticks {
-                        transition_missile_phase(
-                            missile,
-                            MissilePhase::Fly,
-                            loop_rate,
-                            events,
-                            chained_events,
-                        );
+                        if init_fly(missile, Some(&target_mps_fn)) {
+                            transition_missile_phase(
+                                missile,
+                                MissilePhase::Fly,
+                                loop_rate,
+                                events,
+                                chained_events,
+                            );
+                        } else {
+                            // Forced OnVanish(bForce=1) aborts silently without VanishSFX or vanish_skill_id (`0x005e7d22..0x005ea2e5`).
+                            missile.phase = MissilePhase::Vanish;
+                            missile.phase_start_tick = loop_rate;
+                        }
                     }
                 }
                 MissilePhase::Fly => {
@@ -556,6 +657,42 @@ impl MissileEngine {
                             }
                         }
                     }
+
+                    if missile.phase == MissilePhase::Fly {
+                        // Periodic OnFly child skill (`0x005e8a20..0x005e8ab2`); see docs/evidence/skill-vfx-systemic-remediation-audit.md.
+                        if missile.onfly_skill_id > 0
+                            && missile.onfly_interval > 0
+                            && missile.age % missile.onfly_interval == 0
+                        {
+                            chained_events.push(MissileChainedSkillEvent {
+                                skill_id: missile.onfly_skill_id,
+                                skill_level: missile.skill_level,
+                                launcher_dw_id: missile.launcher_dw_id,
+                                dir: missile.dir,
+                                spatial: missile.spatial,
+                                chain_depth: missile.chain_depth.saturating_add(1),
+                            });
+                        }
+
+                        // Type == 4 periodic child spawner (`0x005e8ab2..0x005e8b42`); see docs/evidence/skill-vfx-systemic-remediation-audit.md.
+                        if missile.missile_type == 4
+                            && missile.param1 > 0
+                            && missile.age % missile.param1 == 0
+                        {
+                            let child_skill_id = ((missile.param2 >> 16) & 0xffff) as u16;
+                            let child_skill_level = (missile.param2 & 0xffff) as u8;
+                            if child_skill_id > 0 && child_skill_level > 0 {
+                                chained_events.push(MissileChainedSkillEvent {
+                                    skill_id: child_skill_id,
+                                    skill_level: child_skill_level,
+                                    launcher_dw_id: missile.launcher_dw_id,
+                                    dir: missile.dir,
+                                    spatial: missile.spatial,
+                                    chain_depth: missile.chain_depth.saturating_add(1),
+                                });
+                            }
+                        }
+                    }
                 }
                 MissilePhase::Collision => {
                     transition_missile_phase(
@@ -592,6 +729,61 @@ impl MissileEngine {
             !expired
         });
     }
+}
+
+/// Applies legacy `KMissle::InitFly` (`0x005e7d50..0x005e84d5`); returns `false` if the target is missing.
+/// See docs/evidence/skill-vfx-systemic-remediation-audit.md.
+fn init_fly(
+    missile: &mut ActiveMissile,
+    entity_mps_fn: Option<&dyn Fn(u32) -> Option<(i32, i32)>>,
+) -> bool {
+    if let Some(lookup) = entity_mps_fn {
+        let shift_by_launcher = |m: &mut ActiveMissile| {
+            if m.launcher_dw_id != 0 {
+                if let Some((lx, ly)) = lookup(m.launcher_dw_id) {
+                    let dx = lx - m.initial_launcher_mps.0;
+                    let dy = ly - m.initial_launcher_mps.1;
+                    if dx != 0 || dy != 0 {
+                        m.spatial.dx_fixed += dx * SUBCELL_FIXED_SCALE;
+                        m.spatial.dy_fixed += dy * SUBCELL_FIXED_SCALE;
+                        wrap_map_cell_coord(&mut m.spatial);
+                    }
+                }
+            }
+        };
+
+        if missile.missle_reference_frame == 3 {
+            shift_by_launcher(missile);
+        }
+
+        if let Some(tid) = missile.target_dw_id {
+            let Some((tx, ty)) = lookup(tid) else {
+                return false;
+            };
+            if missile.move_kind == 0 {
+                missile.spatial = mps_to_map(WorldMpsCoord::new_2d(tx, ty));
+            } else if missile.move_kind == 1 || missile.move_kind == 3 {
+                let cur = map_to_mps(&missile.spatial);
+                let dx = tx - cur.x;
+                let dy = ty - cur.y;
+                if dx != 0 || dy != 0 {
+                    missile.dir = dir64_from_delta(dx, dy);
+                }
+            }
+        } else if missile.follow_launcher && missile.missle_reference_frame != 3 {
+            shift_by_launcher(missile);
+        }
+    }
+
+    if missile.move_kind == 2 {
+        missile.dir = (missile.dir + 32) & 63;
+    }
+
+    if missile.missile_type == 0 && missile.launcher_mounted {
+        missile.height += 35;
+    }
+
+    true
 }
 
 #[inline]

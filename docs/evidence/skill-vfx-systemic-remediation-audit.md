@@ -142,3 +142,11 @@
 3. **Original Client Live Re-Verification (2026-12-12):**
    - Live testing in the original client confirmed the orange ground AoE (`丐帮\306_c(六合拳法).3e`) renders **only when a collision occurs**, not on empty ground.
 
+---
+
+## Addendum (2026-12-12) — Explicit Unknown `U-22-72-2` (`KSkill::GetAttr(9)` Follow-Launcher Column)
+
+- **Confidence:** `unverified` (legacy `KMissle::InitFly` call site at `0x005e817e..0x005e82ad` is `observed`; `skills.txt` source column for `KSkill::GetAttr(9)` is not yet parsed in `crates/jx2-combat/src/data/skill_def.rs`).
+- **Status:** Open. `WorldState::spawn_skill_missiles` (`crates/jx2-world/src/world.rs`) currently passes `follow_launcher: false` until the `skills.txt` column backing `KSkill::GetAttr(9)` is verified in `KSkill::Load` (`z_unpacked.exe`) and wired into `SkillCombatRow`.
+- **Verification Plan:** Inspect `KSkill::Load` / `KSkill::GetAttr` in `z_unpacked.exe` to identify the exact `skills.txt` column name for attribute index `9`, parse it in `crates/jx2-combat/src/data/skill_def.rs`, and wire it into `WorldState::spawn_skill_missiles`.
+

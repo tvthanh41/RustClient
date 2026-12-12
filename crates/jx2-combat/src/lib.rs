@@ -25,6 +25,7 @@ pub use feedback::{
 pub use missile::{
     ActiveMissile, MissileChainedSkillEvent, MissileEngine, MissileKey, MissileOccupancyQuery,
     MissilePhase, MissilePhaseSfxEvent, MissilePierceHitEvent, MissileSpawnParams,
+    SkillMissileOverrides,
 };
 pub use quickbar::{
     QuickBarSlotEntry, QuickBarSlotView, QuickBarState, QUICKBAR_COLS, QUICKBAR_PAGES,

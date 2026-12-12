@@ -2978,9 +2978,9 @@ impl WorldState {
         &mut self,
         skill_id: u16,
         skill_level: u8,
-    ) -> SkillMissileOverrides {
+    ) -> jx2_combat::SkillMissileOverrides {
         let level_data = self.resolve_cached_skill_level(skill_id, skill_level);
-        SkillMissileOverrides::from_level_data(level_data.as_ref())
+        jx2_combat::SkillMissileOverrides::from_level_data(level_data.as_ref())
     }
 
     fn resolve_cached_skill_level(
@@ -3005,8 +3005,8 @@ impl WorldState {
         resolved
     }
 
-    /// Consumes chained `OnCollision`/`OnVanish` child-skill requests emitted by `MissileEngine`
-    /// (`0x005993c0`), bounded by [`MAX_MISSILE_CHAIN_DEPTH`].
+    /// Consumes chained `OnCollision`/`OnVanish`/`OnFly`/`Type == 4` child-skill requests emitted
+    /// by `MissileEngine` (`0x005993c0`, `0x005e8a20..0x005e8b42`), bounded by [`MAX_MISSILE_CHAIN_DEPTH`].
     fn consume_chained_skill_events(&mut self) {
         let events = self.missiles.drain_chained_skill_events();
         for ev in events {
@@ -3038,8 +3038,23 @@ impl WorldState {
             return;
         };
         let level_data = self.resolve_cached_skill_level(req.skill_id, req.skill_level);
-        let overrides = SkillMissileOverrides::from_level_data(level_data.as_ref());
+        let overrides = jx2_combat::SkillMissileOverrides::from_level_data(level_data.as_ref());
         let attr = |key: &str| level_data.as_ref().and_then(|d| d.attr_value(key));
+
+        let launcher_entity = self
+            .by_dw_id
+            .get(&req.launcher_dw_id)
+            .copied()
+            .and_then(|k| self.entities.get(k));
+        let initial_launcher_mps = launcher_entity.map(WorldEntity::mps_pos).map_or_else(
+            || {
+                let mps = map_to_mps(&req.spawn_spatial);
+                (mps.x, mps.y)
+            },
+            |m| (m.x, m.y),
+        );
+        let launcher_mounted = launcher_entity
+            .is_some_and(|e| (e.entity_flags & WorldEntity::ENTITY_FLAG_RIDE_HORSE) != 0);
 
         let missile_num = attr("skill_missle_num").unwrap_or(row.missile_num).max(1);
         let base_wait = attr("skill_missle_waittime").unwrap_or(row.missile_wait_time);
@@ -3078,13 +3093,27 @@ impl WorldState {
                     dir: m_dir,
                     valid_object: row.valid_object,
                     life_time_override: overrides.life_time_override,
+                    height_override: overrides.height_override,
                     speed_override: overrides.speed_override,
+                    z_speed_override: overrides.z_speed_override,
+                    z_acceleration_override: overrides.z_acceleration_override,
                     collid_range_w_override: overrides.collid_range_w_override,
                     collid_range_h_override: overrides.collid_range_h_override,
+                    param1_override: overrides.param1_override,
+                    param2_override: overrides.param2_override,
+                    move_kind_override: overrides.move_kind_override,
+                    valid_object_override: overrides.valid_object_override,
                     vanish_after_collide: overrides.vanish_after_collide,
                     damage_interval: overrides.damage_interval,
                     collide_skill_id: overrides.collide_skill_id,
                     vanish_skill_id: overrides.vanish_skill_id,
+                    onfly_skill_id: overrides.onfly_skill_id,
+                    onfly_interval: overrides.onfly_interval,
+                    missle_reference_frame: row.missle_reference_frame,
+                    // Unparsed `KSkill::GetAttr(9)` column; tracked as `U-22-72-2` in docs/evidence/skill-vfx-systemic-remediation-audit.md.
+                    follow_launcher: false,
+                    initial_launcher_mps,
+                    launcher_mounted,
                     chain_depth: req.chain_depth,
                     spatial,
                     last_sync_tick: if def.missile_type == 1 {
@@ -3112,39 +3141,6 @@ impl WorldState {
             }
         }
         let _ = self.step_entity_fsm(key);
-    }
-}
-
-#[derive(Debug, Default, Clone, Copy)]
-pub(crate) struct SkillMissileOverrides {
-    pub life_time_override: Option<i32>,
-    pub speed_override: Option<i32>,
-    pub collid_range_w_override: Option<i32>,
-    pub collid_range_h_override: Option<i32>,
-    pub vanish_after_collide: Option<bool>,
-    pub damage_interval: i32,
-    pub collide_skill_id: u16,
-    pub vanish_skill_id: u16,
-}
-
-impl SkillMissileOverrides {
-    pub(crate) fn from_level_data(level_data: Option<&jx2_combat::SkillLevelData>) -> Self {
-        let attr = |key: &str| level_data.and_then(|d| d.attr_value(key));
-        Self {
-            life_time_override: attr("missle_life_time"),
-            speed_override: attr("missle_speed"),
-            collid_range_w_override: attr("missle_collide_range_w"),
-            collid_range_h_override: attr("missle_collide_range_h"),
-            // Legacy `0x0059a8c3..0x0059a8e4` & `0x005ea1f6..0x005ea223`: `> 0` persists/pierces, `<= 0` or absent vanishes.
-            vanish_after_collide: attr("missle_vanish_after_collide").map(|v| v <= 0),
-            damage_interval: attr("missle_damage_interval").unwrap_or(0).max(0),
-            collide_skill_id: attr("missle_collide_skill_id")
-                .and_then(|v| (v > 0).then(|| u16::try_from(v).unwrap_or(0)))
-                .unwrap_or(0),
-            vanish_skill_id: attr("missle_vanish_skill_id")
-                .and_then(|v| (v > 0).then(|| u16::try_from(v).unwrap_or(0)))
-                .unwrap_or(0),
-        }
     }
 }
 
