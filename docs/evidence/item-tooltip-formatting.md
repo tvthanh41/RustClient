@@ -126,3 +126,21 @@ Corrections to the 2026-12-11 addendum for [TASK-22-73A](../tasks/FEAT-22/Task-2
 - **Durability display.** The flag test at `0x004b46c6..0x004b46d9` supplies the identified check at `0x004b4fb0`. The block `0x004b4f42..0x004b5076` excludes 0x69, 0x6b, 0x70, 0x77–0x79 (`0x004b40f0..0x004b4132`), 0x7a (`0x00422710..0x00422750`) and mask 0x10000. It does not exclude 0x6c–0x6e by detail. This proves display rules only. Preserve ordinary equipment condition calculations.
 - **Book data.** At `0x004b78bd..0x004b7916` both book details bypass ordinary affix rendering. In `jx2-item/src/book.rs::BookItemDetails::from_raw`, fields [9..15] carry affinities, pages and mastery. The first two of four socket IDs occupy [0x1a..0x1e]. At `3660be0`, `attributes.rs::resolve_item_attributes` reads durability for genre 0 and attempts affixes for identified items regardless of genre. False lines depend on the actual bytes and table matches. `ItemDurability` uses Known/Unknown. The fixture in `item_attribute_tests.rs` expects book durability and affixes, and `item_screen.rs` expects unidentified durability.
 - **Test scope.** Set `JX2_ITEM_TEST_CLIENT_ROOT` to the profile above and run `cargo test -p jx2-item --test item_attribute_tests --test item_catalog_tests -- --ignored`. Two attribute and three catalog cases pass. This checks selected fixtures only. It cannot exclude runtime loading failures. `cargo test -p jx2-item --test book_appendix_tests real_pak_corpus` passes separately against its hardcoded `Client-2021-Offline-Original` root. That test has no ignore attribute.
+
+### U-22-73-2 Resolution & Remaining Runtime Gaps (`KItem::CanOp`, `0x004b88d0`)
+
+- **Observed** in `z_unpacked.exe` (`0x004064c0`, `0x004b890a..0x004b94fb`, `0x004c75e6..0x004c7662`).
+  - `col[25]` (`[item+0xba8]`) is parsed via `0x004064c0` (first signed integer before `;`); `col[26]` (`[item+0xbac]`) is an integer; runtime flags `KItem[+0xc14]` map to `RawItemDetails.fields[0x15..0x19]` (`u32::from_le_bytes`).
+  - **Case 1 (`Bán tiệm`, `0x004b890a`)**: Denied when `col[25] ∈ {1, 3, 5}` or `flags & (0x10 | 0x20000 | 0x40) != 0`; else if `flags & (0x200 | 0x800) != 0` requires `player[+0xae] >= 1` (`Unknown` when unmapped); else Allowed.
+  - **Case 2 (`Giao dịch`, `0x004b8abb`)**: Denied when `flags & (0x10 | 0x08 | 0x80 | 0x20000) != 0`, or when `col[25] ∉ {0, 3, 4, 5}` and `flags & (0x20 | 0x04) == 0`; if `flags & 0x40 != 0` requires `[item+0xc00] != 0` (`Unknown` when unmapped); if `flags & (0x200 | 0x800) != 0` requires `player[+0xae] >= 1` (`Unknown` when unmapped); else Allowed.
+  - **Case 6 (`Vứt bỏ`, `0x004b8d0c`)**: Denied when `col[26] != 0` or `flags & (0x10 | 0x08 | 0x40 | 0x20000) != 0`; else if `flags & (0x200 | 0x800) != 0` requires `player[+0xae] >= 1` (`Unknown` when unmapped); else Allowed.
+  - **Case 15 (`Tách`, `0x004b93fd`)**: Requires `0x0043b6b0` / `0x0043b740` split-table lookup with `[item+0xbb0]` (unmapped in Rust; stays `Unknown` unless supplied in context).
+- **Remaining unmapped inputs**: `player[+0xae]` lock/unlock state, `[item+0xc00]` trade-override field, and the `0x0043b6b0`/`0x0043b740` split table remain unmapped in Rust; affected permission tokens stay `ItemPermissionState::Unknown` (omitted from tooltip) rather than guessing allowed/denied.
+
+### Correction (2026-12-12) — Packed `col[25]` (`0x004064c0`) and book `[item+0xba8]` zeroing (`0x004d000a`)
+
+- **Observed** in `z_unpacked.exe`:
+  - `0x004064c0` (`0x00406584..0x0040658d`) packs `"a;b"` as `(b << 16) + a`, not just the first integer before `;` (e.g. `book.txt` row `30051` has `"0;60"` -> `0x003c0000`).
+  - The book initializer at `0x004cffbf..0x004d0011` (`0x004d000a`) explicitly executes `mov DWORD PTR [eax+0xba8], 0x0`, so main books and sub-books (`genre == 0 && (detail == 0x6b || detail == 0x70)`) always have `[item+0xba8] = 0` and are not trade-denied by `col[25]`.
+
+

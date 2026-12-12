@@ -1405,6 +1405,66 @@ pub(crate) fn handle_trade_invite_click(
     Some(TradeClickOutcome::Consumed)
 }
 
+/// Returns `(is_self, item_id)` when `cursor` hovers an item in the Trade panel (self or partner grid).
+pub(crate) fn hovered_trade_item(
+    screen: &OpenScreen,
+    view: &TradePanelView,
+    viewport: (i32, i32),
+    cursor: PointI,
+) -> Option<(bool, u32)> {
+    let root = screen.tree.widget(screen.root)?;
+    if root.flags.contains(WidgetFlags::HIDDEN) {
+        return None;
+    }
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let panel_clip = root
+        .absolute
+        .intersect(&root.clip)
+        .intersect(&viewport_rect);
+    if panel_clip.is_empty() || !panel_clip.contains(cursor) {
+        return None;
+    }
+    if screen.hash == LEGACY_TRADE_PANEL_HASH {
+        for (is_self, widget_name, items) in [
+            (true, "SelfItemsBox", view.self_items.as_slice()),
+            (false, "OtherItemsBox", view.partner_items.as_slice()),
+        ] {
+            let Some(grid_id) = screen.tree.find(widget_name) else {
+                continue;
+            };
+            let Some(grid_w) = screen.tree.widget(grid_id) else {
+                continue;
+            };
+            if grid_w.flags.contains(WidgetFlags::HIDDEN) || !grid_w.absolute.contains(cursor) {
+                continue;
+            }
+            if let Some((gx, gy)) =
+                legacy_grid_cell_at(grid_w.absolute, TRADE_GRID_WIDTH, TRADE_GRID_HEIGHT, cursor)
+            {
+                if let Some(entry) = items.iter().find(|e| e.x == gx && e.y == gy) {
+                    return Some((is_self, entry.item.id));
+                }
+            }
+        }
+        return None;
+    }
+    if screen.hash == TRADE_PANEL_HASH {
+        for (is_self, origin_x, items) in [
+            (true, SELF_GRID_X, view.self_items.as_slice()),
+            (false, PARTNER_GRID_X, view.partner_items.as_slice()),
+        ] {
+            for entry in items {
+                let (_, scissor) =
+                    grid_cell_rect(root.absolute, panel_clip, origin_x, entry.x, entry.y);
+                if !scissor.is_empty() && scissor.contains(cursor) {
+                    return Some((is_self, entry.item.id));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Handles a left click on `KUiTrade` (`TRADE_PANEL_HASH` or `LEGACY_TRADE_PANEL_HASH`),
 /// updating draft silver or returning an action.
 pub(crate) fn handle_trade_click(

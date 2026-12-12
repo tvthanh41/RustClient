@@ -4,6 +4,7 @@ mod catalog;
 mod equip_shop;
 mod equipment;
 mod inventory;
+mod permissions;
 mod shop_catalog;
 
 pub use attributes::{
@@ -35,6 +36,9 @@ pub use inventory::{
     RoomSpec, RoomView, SilverDenomination, SilverLedger, MAX_SILVER_COPPER, ROOM_BAG, ROOM_EQUIP,
     ROOM_HAND, ROOM_PEARL_BAG, ROOM_STALL_BUY, ROOM_STALL_SELL, ROOM_STORAGE, ROOM_SWAP_SCRATCH,
     ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
+};
+pub use permissions::{
+    evaluate_item_permissions, ItemPermissionContext, ItemPermissionState, ItemPermissions,
 };
 pub use shop_catalog::{
     parse_buysell_cell, GoodsEntry, ShopCatalog, ShopCatalogError, ShopGoodsEntry,

@@ -1,5 +1,6 @@
 # TASK-22-73B: Shared Vietnamese item and book tooltips
 
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3.5h — stop and re-plan before exceeding 5h
@@ -35,11 +36,13 @@ Share Vietnamese item details across inventory, equipment, secondary panels, Qui
 
 ## Done when
 
-- [ ] `template_preview_without_tables` and `item_permissions_and_requirements` cover absent tables versus empty affixes, duration, zero weight, missing instance data, permission differences for identical templates, requirement boundaries and rendered colors.
-- [ ] `book_tooltip_uses_instance_and_socket_names` checks both details, nonzero practice over zero, a nonterminal denominator, zero pages, sparse sockets, missing skill names, signed and absent bonuses, and an unequipped copy. Verify actual text, order and colors.
-- [ ] `item_hover_across_panels` exercises each listed surface through input and draw commands, including prices, delayed display, stale hover removal and modal overlap. `ctrl_click_f4_bag_and_f3_equip_inserts_item_link_without_drag_and_click_shows_tooltip` verifies Vietnamese template content and dismissal.
-- [ ] Run unit tests for changed crates and all affected integration targets, including `jx2-ui`'s `item_tooltip_tests`, `item_screen_geometry_tests` and the affected `jx2-screens` panel, chat, QuickBar and `skill_bar_hud_tests` suites. Check downstream API consumers, lint libraries and tested targets with warnings denied, and check formatting per §8.
+- [x] `template_preview_without_tables` and `item_permissions_and_requirements` cover absent tables versus empty affixes, duration, zero weight, missing instance data, permission differences for identical templates, requirement boundaries and rendered colors.
+- [x] `book_tooltip_uses_instance_and_socket_names` checks both details, nonzero practice over zero, a nonterminal denominator, zero pages, sparse sockets, missing skill names, signed and absent bonuses, and an unequipped copy. Verify actual text, order and colors.
+- [x] `item_hover_across_panels` exercises each listed surface through input and draw commands, including prices, delayed display, stale hover removal and modal overlap. `ctrl_click_f4_bag_and_f3_equip_inserts_item_link_without_drag_and_click_shows_tooltip` verifies Vietnamese template content and dismissal.
+- [x] Run unit tests for changed crates and all affected integration targets, including `jx2-ui`'s `item_tooltip_tests`, `item_screen_geometry_tests` and the affected `jx2-screens` panel, chat, QuickBar and `skill_bar_hud_tests` suites. Check downstream API consumers, lint libraries and tested targets with warnings denied, and check formatting per §8.
 
 ## Log
 
 - 2026-12-12 — Reviewed planned rendering rules, data dependencies and test targets against the client and Rust callers.
+- 2026-12-12: 4 Neon — Implemented shared Vietnamese item/book tooltips across F3/F4, Storage, Shop, Equip Shop, Trade, Stall, QuickBar, and chat links with U-22-73-2 permissions and inline color spans; 252+ tests passed; clippy/fmt clean.
+- 2026-12-12: 4 Neon — fix iteration 1: zeroed book col[25] (`[item+0xba8]`) for 0x6b/0x70 with regression test and evidence correction, expanded `item_tooltip_tests` coverage, fixed Vietnamese label checks and added skill-tooltip suppression test, delegated `split_affix_rich_text`; tests 289 passed.

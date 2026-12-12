@@ -87,6 +87,9 @@ pub struct ItemTemplate {
     restores_life: bool,
     restores_mana: bool,
     has_script: bool,
+    consumable_duration_secs: Option<i32>,
+    trade_flag_raw: Option<i32>,
+    drop_flag_raw: Option<i32>,
 }
 
 impl ItemTemplate {
@@ -227,6 +230,27 @@ impl ItemTemplate {
     #[must_use]
     pub fn has_script(&self) -> bool {
         self.has_script
+    }
+
+    /// Positive consumable effect duration in whole seconds from `usable.txt` `col[15]` (`genre == 1`).
+    /// See `docs/evidence/item-tooltip-formatting.md`.
+    #[must_use]
+    pub fn consumable_duration_secs(&self) -> Option<i32> {
+        self.consumable_duration_secs
+    }
+
+    /// Raw trade/sell flag parsed from `col[25]` (`[item+0xba8]`, `0x004064c0` / `0x004c75e6`).
+    /// See `docs/evidence/item-tooltip-formatting.md`.
+    #[must_use]
+    pub fn trade_flag_raw(&self) -> Option<i32> {
+        self.trade_flag_raw
+    }
+
+    /// Raw drop flag parsed from `col[26]` (`[item+0xbac]`, `0x004c7632`).
+    /// See `docs/evidence/item-tooltip-formatting.md`.
+    #[must_use]
+    pub fn drop_flag_raw(&self) -> Option<i32> {
+        self.drop_flag_raw
     }
 }
 
@@ -441,6 +465,22 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
             });
 
         let has_script = cols.get(23).is_some_and(|c| !c.trim_ascii().is_empty());
+        // Consumable duration col[15] is loaded only for genre == 1 (`0x004c711c..0x004c7161`).
+        let consumable_duration_secs = if genre == 1 {
+            parse_optional_int(cols.get(15).copied()).filter(|&secs| secs > 0)
+        } else {
+            None
+        };
+        // Book initializer (`0x004cffbf..0x004d0011`, `0x004d000a`) zeroes `[item+0xba8]`.
+        let trade_flag_raw = if genre == 0 && matches!(detail, 0x6b | 0x70) {
+            Some(0)
+        } else {
+            cols.get(25).copied().map(parse_packed_flag_pair)
+        };
+        let drop_flag_raw = cols
+            .get(26)
+            .copied()
+            .map(|c| parse_optional_int(Some(c)).unwrap_or(0));
 
         templates.insert(
             key,
@@ -470,6 +510,9 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
                 restores_life,
                 restores_mana,
                 has_script,
+                consumable_duration_secs,
+                trade_flag_raw,
+                drop_flag_raw,
             },
         );
     }
@@ -497,6 +540,26 @@ fn parse_optional_range(cell: Option<&[u8]>) -> Option<(i32, i32)> {
 
 fn parse_optional_int(cell: Option<&[u8]>) -> Option<i32> {
     cell.filter(|c| !c.is_empty()).map(parse_c_atoi)
+}
+
+// Legacy packed `a;b` parser at `0x004064c0` used for `col[25]` (`[item+0xba8]`).
+// See `docs/evidence/item-tooltip-formatting.md`.
+fn parse_packed_flag_pair(cell: &[u8]) -> i32 {
+    if let Some(semi) = cell.iter().position(|&b| b == b';') {
+        let p1 = cell[..semi].strip_prefix(b"\"").unwrap_or(&cell[..semi]);
+        let a = parse_c_atoi(p1);
+        let p2_raw = &cell[semi + 1..];
+        if p2_raw.len() >= 8 {
+            return 0;
+        }
+        let p2 = p2_raw.strip_suffix(b"\"").unwrap_or(p2_raw);
+        let b = parse_c_atoi(p2);
+        (b.wrapping_shl(16)).wrapping_add(a)
+    } else if cell.len() < 8 {
+        parse_c_atoi(cell)
+    } else {
+        0
+    }
 }
 
 pub(crate) fn parse_i32_pair_bytes(bytes: &[u8]) -> Option<(i32, i32)> {

@@ -1492,6 +1492,45 @@ pub(crate) fn draw_stall_notice_hud(viewport: (i32, i32), view: &BuyerStallView)
 }
 
 /// Handles left clicks on active stall modals and panels (modals take precedence).
+/// Returns `(is_seller, item_id)` when `cursor` hovers an item in the Seller or Buyer Stall panel.
+pub(crate) fn hovered_stall_item(
+    screen: &OpenScreen,
+    seller_view: &SellerStallView,
+    buyer_view: &BuyerStallView,
+    viewport: (i32, i32),
+    cursor: PointI,
+) -> Option<(bool, u32)> {
+    let (root, panel_clip) = panel_clip_rect(screen, viewport)?;
+    if !panel_clip.contains(cursor) {
+        return None;
+    }
+    let (is_seller, is_legacy, items) = match screen.hash {
+        LEGACY_STALL_MANAGE_PANEL_HASH => (true, true, seller_view.items.as_slice()),
+        LEGACY_STALL_BUY_PANEL_HASH => (false, true, buyer_view.items.as_slice()),
+        STALL_MANAGE_PANEL_HASH => (true, false, seller_view.items.as_slice()),
+        STALL_BUY_PANEL_HASH => (false, false, buyer_view.items.as_slice()),
+        _ => return None,
+    };
+    if is_legacy {
+        let grid_id = screen.tree.find("StallItemBox")?;
+        let grid_w = screen.tree.widget(grid_id)?;
+        if grid_w.flags.contains(WidgetFlags::HIDDEN) || !grid_w.absolute.contains(cursor) {
+            return None;
+        }
+        let (gx, gy) =
+            legacy_grid_cell_at(grid_w.absolute, STALL_GRID_WIDTH, STALL_GRID_HEIGHT, cursor)?;
+        let entry = items.iter().find(|e| e.x == gx && e.y == gy)?;
+        return Some((is_seller, entry.item.id));
+    }
+    for entry in items {
+        let (_, scissor) = grid_cell_rect(root, panel_clip, entry.x, entry.y);
+        if !scissor.is_empty() && scissor.contains(cursor) {
+            return Some((is_seller, entry.item.id));
+        }
+    }
+    None
+}
+
 pub(crate) fn handle_stall_click(
     shell: &DawnUiShell,
     seller_view: &SellerStallView,

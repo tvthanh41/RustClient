@@ -503,6 +503,9 @@ fn ctrl_click_f4_bag_and_f3_equip_inserts_item_link_without_drag_and_click_shows
         "F4 must be closed before opening F3"
     );
     press_key(&mut h.host, AppKeyCode::F3, &mut h.now_ms, &metrics);
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    while h.c2s_rx.try_recv().is_ok() {}
     let f3_slot_pt = {
         let f3 = h
             .host
@@ -573,19 +576,31 @@ fn ctrl_click_f4_bag_and_f3_equip_inserts_item_link_without_drag_and_click_shows
         &metrics,
     );
     let dl_tip = h.host.draw_list(h.now_ms, &metrics);
-    assert!(
-        dl_tip
-            .texts()
-            .any(|t| t.widget == ITEM_LINK_TOOLTIP_DRAW_TAG && t.text.as_ref() == weapon_name),
-        "Clicking item link must render ITEM_LINK_TOOLTIP_DRAW_TAG with template name"
-    );
-    let expected_id_line = format!(
-        "Template: {},{},{}",
-        weapon_key.genre, weapon_key.detail, weapon_key.particular
-    );
-    assert!(dl_tip
+    let tip_texts: Vec<&str> = dl_tip
         .texts()
-        .any(|t| t.widget == ITEM_LINK_TOOLTIP_DRAW_TAG && t.text.as_ref() == expected_id_line));
+        .filter(|t| t.widget == ITEM_LINK_TOOLTIP_DRAW_TAG)
+        .map(|t| t.text.as_ref())
+        .collect();
+    assert!(
+        tip_texts.contains(&weapon_name.as_str()),
+        "Clicking item link must render ITEM_LINK_TOOLTIP_DRAW_TAG with template name; got {tip_texts:?}"
+    );
+    assert!(
+        tip_texts.iter().any(|t| {
+            t.starts_with("Ngoại công:")
+                || t.starts_with("Nội công:")
+                || t.starts_with("Nặng:")
+                || t.starts_with("Giá:")
+                || t.starts_with("Cần:")
+        }),
+        "Chat item-link tooltip must use shared Vietnamese template preview; got {tip_texts:?}"
+    );
+    assert!(
+        !tip_texts
+            .iter()
+            .any(|t| t.starts_with("Template:") || t.starts_with("Required Level:")),
+        "Chat item-link tooltip must not emit legacy English debug lines; got {tip_texts:?}"
+    );
 
     // Clicking elsewhere dismisses the tooltip.
     click_point_no_tick(&mut h.host, 10, 10, &mut h.now_ms, &metrics);

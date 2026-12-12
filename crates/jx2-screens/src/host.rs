@@ -401,11 +401,341 @@ struct WorldItems {
     last_hold_move_ms: u32,
     last_cast_rejection_notice: Option<(&'static str, u32)>,
     hovered_world_target: Option<WorldHoverTarget>,
+    panel_item_tooltips: jx2_ui::TooltipManager<PanelItemHoverKey>,
     interactive_bar_expanded: bool,
     f3_preview: RolePreviewState,
     show_coat: bool,
     last_friend_relation_epoch: u64,
     last_master_prentice_epoch: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PanelItemHoverKey {
+    Storage {
+        screen: jx2_ui::ScreenId,
+        item_id: u32,
+    },
+    Shop {
+        screen: jx2_ui::ScreenId,
+        slot_idx: usize,
+        key: jx2_item::ItemKey,
+    },
+    EquipShop {
+        screen: jx2_ui::ScreenId,
+        good_id: u32,
+        key: jx2_item::ItemKey,
+    },
+    TradeSelf {
+        screen: jx2_ui::ScreenId,
+        item_id: u32,
+    },
+    TradePartner {
+        screen: jx2_ui::ScreenId,
+        item_id: u32,
+    },
+    StallSeller {
+        screen: jx2_ui::ScreenId,
+        item_id: u32,
+    },
+    StallBuyer {
+        screen: jx2_ui::ScreenId,
+        item_id: u32,
+    },
+    QuickBar {
+        screen: jx2_ui::ScreenId,
+        page: u8,
+        col: u8,
+        item_id: u32,
+    },
+}
+
+fn resolve_hovered_panel_item(
+    shell: &DawnUiShell,
+    world: &WorldItems,
+    cursor: PointI,
+) -> Option<(PanelItemHoverKey, WidgetId)> {
+    if shell.has_modal() {
+        return None;
+    }
+    let viewport = shell.viewport();
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    if !viewport_rect.contains(cursor) {
+        return None;
+    }
+    if let Some((window_rect, _)) = world
+        .skill_ui
+        .selector
+        .layout_cells(&world.session, viewport)
+    {
+        if window_rect.intersect(&viewport_rect).contains(cursor) {
+            return None;
+        }
+    }
+    let top_screen = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| !shell.accepts_input(s.id) || s.tree.hit_test(cursor).is_some())?;
+    if !shell.accepts_input(top_screen.id) {
+        return None;
+    }
+
+    if storage::is_storage_panel_hash(top_screen.hash) {
+        let (gx, gy) = storage::storage_cell_at(shell, cursor)?;
+        let view = world.session.storage_panel_view();
+        let entry = view
+            .page_items
+            .iter()
+            .find(|e| e.x == gx && e.page_y == gy)?;
+        return Some((
+            PanelItemHoverKey::Storage {
+                screen: top_screen.id,
+                item_id: entry.item.id,
+            },
+            top_screen.root,
+        ));
+    }
+    if shop::is_shop_panel_hash(top_screen.hash) {
+        let view = world.session.merchant_shop_view();
+        let slot_idx = shop::shop_cell_at(shell, cursor, view.page_items.len())?;
+        let item = view.page_items.get(slot_idx)?;
+        return Some((
+            PanelItemHoverKey::Shop {
+                screen: top_screen.id,
+                slot_idx,
+                key: jx2_item::ItemKey {
+                    genre: item.genre,
+                    detail: item.detail,
+                    particular: item.particular,
+                },
+            },
+            top_screen.root,
+        ));
+    }
+    if equip_shop_panel::is_equip_shop_hash(top_screen.hash) {
+        let view = world.session.equip_shop_view();
+        let (good_id, key) =
+            equip_shop_panel::hovered_equip_shop_good(top_screen, &view, viewport, cursor)?;
+        return Some((
+            PanelItemHoverKey::EquipShop {
+                screen: top_screen.id,
+                good_id,
+                key,
+            },
+            top_screen.root,
+        ));
+    }
+    if trade::is_trade_panel_hash(top_screen.hash) {
+        let view = world.session.trade_view();
+        let (is_self, item_id) = trade::hovered_trade_item(top_screen, &view, viewport, cursor)?;
+        let key = if is_self {
+            PanelItemHoverKey::TradeSelf {
+                screen: top_screen.id,
+                item_id,
+            }
+        } else {
+            PanelItemHoverKey::TradePartner {
+                screen: top_screen.id,
+                item_id,
+            }
+        };
+        return Some((key, top_screen.root));
+    }
+    if stall::is_stall_manage_hash(top_screen.hash) || stall::is_stall_buy_hash(top_screen.hash) {
+        let seller_view = world.session.seller_stall_view();
+        let buyer_view = world.session.buyer_stall_view();
+        let (is_seller, item_id) =
+            stall::hovered_stall_item(top_screen, &seller_view, &buyer_view, viewport, cursor)?;
+        let key = if is_seller {
+            PanelItemHoverKey::StallSeller {
+                screen: top_screen.id,
+                item_id,
+            }
+        } else {
+            PanelItemHoverKey::StallBuyer {
+                screen: top_screen.id,
+                item_id,
+            }
+        };
+        return Some((key, top_screen.root));
+    }
+    if top_screen.hash == skill_screen::LEGACY_QUICKBAR_HASH {
+        let (col, item_id) = skill_screen::hovered_quickbar_item(
+            top_screen,
+            &world.session,
+            &world.skill_ui,
+            viewport,
+            cursor,
+        )?;
+        return Some((
+            PanelItemHoverKey::QuickBar {
+                screen: top_screen.id,
+                page: world.skill_ui.quickbar_page,
+                col,
+                item_id,
+            },
+            top_screen.root,
+        ));
+    }
+    None
+}
+
+fn draw_panel_item_tooltip_overlay(
+    shell: &DawnUiShell,
+    world: &WorldItems,
+    cursor: PointI,
+    now_ms: u32,
+    list: &mut DrawList,
+    metrics: &dyn TextMetrics,
+) -> bool {
+    let Some(visible_key) = world.panel_item_tooltips.visible(now_ms) else {
+        return false;
+    };
+    let Some((live_key, widget_id)) = resolve_hovered_panel_item(shell, world, cursor) else {
+        return false;
+    };
+    if live_key != visible_key {
+        return false;
+    }
+
+    let lines = match visible_key {
+        PanelItemHoverKey::Storage { item_id, .. } => {
+            let view = world.session.storage_panel_view();
+            let Some(entry) = view.page_items.iter().find(|e| e.item.id == item_id) else {
+                return false;
+            };
+            jx2_ui::build_item_tooltip_lines_for_session(
+                &world.session,
+                entry.item.key,
+                Some(&entry.item),
+                false,
+                world.tables.as_ref(),
+                None,
+            )
+        }
+        PanelItemHoverKey::Shop { slot_idx, key, .. } => {
+            let view = world.session.merchant_shop_view();
+            let Some(item) = view.page_items.get(slot_idx) else {
+                return false;
+            };
+            let live_item_key = jx2_item::ItemKey {
+                genre: item.genre,
+                detail: item.detail,
+                particular: item.particular,
+            };
+            if live_item_key != key {
+                return false;
+            }
+            let offer_price = (item.unit_price_copper > 0)
+                .then(|| i32::try_from(item.unit_price_copper).unwrap_or(i32::MAX));
+            jx2_ui::build_item_tooltip_lines_for_session(
+                &world.session,
+                key,
+                None,
+                false,
+                world.tables.as_ref(),
+                offer_price,
+            )
+        }
+        PanelItemHoverKey::EquipShop { good_id, key, .. } => {
+            let view = world.session.equip_shop_view();
+            if !view.page_goods.iter().any(|g| g.good_id == good_id) {
+                return false;
+            }
+            jx2_ui::build_item_tooltip_lines_for_session(
+                &world.session,
+                key,
+                None,
+                false,
+                world.tables.as_ref(),
+                None,
+            )
+        }
+        PanelItemHoverKey::TradeSelf { item_id, .. } => {
+            let view = world.session.trade_view();
+            let Some(entry) = view.self_items.iter().find(|e| e.item.id == item_id) else {
+                return false;
+            };
+            jx2_ui::build_item_tooltip_lines_for_session(
+                &world.session,
+                entry.item.key,
+                Some(&entry.item),
+                false,
+                world.tables.as_ref(),
+                None,
+            )
+        }
+        PanelItemHoverKey::TradePartner { item_id, .. } => {
+            let view = world.session.trade_view();
+            let Some(entry) = view.partner_items.iter().find(|e| e.item.id == item_id) else {
+                return false;
+            };
+            jx2_ui::build_item_tooltip_lines_for_session(
+                &world.session,
+                entry.item.key,
+                Some(&entry.item),
+                false,
+                world.tables.as_ref(),
+                None,
+            )
+        }
+        PanelItemHoverKey::StallSeller { item_id, .. } => {
+            let view = world.session.seller_stall_view();
+            let Some(entry) = view.items.iter().find(|e| e.item.id == item_id) else {
+                return false;
+            };
+            let offer_price = (entry.price_copper > 0)
+                .then(|| i32::try_from(entry.price_copper).unwrap_or(i32::MAX));
+            jx2_ui::build_item_tooltip_lines_for_session(
+                &world.session,
+                entry.item.key,
+                Some(&entry.item),
+                false,
+                world.tables.as_ref(),
+                offer_price,
+            )
+        }
+        PanelItemHoverKey::StallBuyer { item_id, .. } => {
+            let view = world.session.buyer_stall_view();
+            let Some(entry) = view.items.iter().find(|e| e.item.id == item_id) else {
+                return false;
+            };
+            let offer_price = (entry.price_copper > 0)
+                .then(|| i32::try_from(entry.price_copper).unwrap_or(i32::MAX));
+            jx2_ui::build_item_tooltip_lines_for_session(
+                &world.session,
+                entry.item.key,
+                Some(&entry.item),
+                false,
+                world.tables.as_ref(),
+                offer_price,
+            )
+        }
+        PanelItemHoverKey::QuickBar { item_id, .. } => {
+            let Some(placed) = world.session.inventory().and_then(|inv| inv.item(item_id)) else {
+                return false;
+            };
+            jx2_ui::build_item_tooltip_lines_for_session(
+                &world.session,
+                placed.item.key,
+                Some(&placed.item),
+                placed.location.room == jx2_item::ROOM_EQUIP,
+                world.tables.as_ref(),
+                None,
+            )
+        }
+    };
+
+    let _ = jx2_ui::draw_item_tooltip_lines(
+        list,
+        widget_id,
+        cursor,
+        shell.viewport(),
+        &lines,
+        [130, 140, 160, 255],
+        metrics,
+    );
+    true
 }
 
 fn is_over_skill_bar_slot(shell: &DawnUiShell, point: PointI) -> bool {
@@ -3042,6 +3372,7 @@ impl ScreenHost {
             last_hold_move_ms: 0,
             last_cast_rejection_notice: None,
             hovered_world_target: None,
+            panel_item_tooltips: jx2_ui::TooltipManager::default(),
             interactive_bar_expanded: true,
             f3_preview: RolePreviewState::new(),
             show_coat: true,
@@ -5795,10 +6126,19 @@ impl ScreenHost {
 
             if matches!(event, InputEvent::WindowFocusChanged(false)) {
                 world.chat_ui.active_item_link_tooltip = None;
+                world.panel_item_tooltips.hide();
                 world.left_world_move_held = false;
                 world.hovered_world_target = None;
                 world.skill_ui.hovered_skill = None;
                 world.skill_ui.hovered_book_appendix = None;
+            }
+            if matches!(
+                event,
+                InputEvent::MouseDown { .. }
+                    | InputEvent::MouseUp { .. }
+                    | InputEvent::KeyDown { .. }
+            ) {
+                world.panel_item_tooltips.hide();
             }
             if matches!(event, InputEvent::WindowFocusChanged(false))
                 || result.closed.is_some_and(skill_screen::is_f5_skills_hash)
@@ -6121,12 +6461,38 @@ impl ScreenHost {
                                         detail,
                                         particular,
                                     } => {
-                                        if let Some((title, lines)) = world
-                                            .session
-                                            .format_item_template_tooltip(genre, detail, particular)
+                                        if let (Ok(g), Ok(d)) =
+                                            (u8::try_from(genre), u8::try_from(detail))
                                         {
-                                            world.chat_ui.active_item_link_tooltip =
-                                                Some((self.last_cursor, title, lines));
+                                            let key = jx2_item::ItemKey {
+                                                genre: g,
+                                                detail: d,
+                                                particular,
+                                            };
+                                            if let Some(catalog) = world.session.item_catalog() {
+                                                if let Some(tpl) = catalog.get(key) {
+                                                    let lines = jx2_ui::build_item_tooltip_lines(
+                                                        &jx2_ui::ItemTooltipInput {
+                                                            key,
+                                                            template: Some(tpl),
+                                                            instance: None,
+                                                            equipped: false,
+                                                            tables: None,
+                                                            item_catalog: Some(catalog),
+                                                            book_appendices: world
+                                                                .session
+                                                                .book_appendix_catalog(),
+                                                            player: None,
+                                                            permission_ctx: None,
+                                                            skill_name: None,
+                                                            panel_price: None,
+                                                            book_affinity_bonus: None,
+                                                        },
+                                                    );
+                                                    world.chat_ui.active_item_link_tooltip =
+                                                        Some((self.last_cursor, lines));
+                                                }
+                                            }
                                         }
                                         result.consumed = true;
                                         result.redraw = true;
@@ -7982,6 +8348,14 @@ impl ScreenHost {
                         result.redraw = true;
                     }
                     let pointer = PointI::from(*logical);
+                    let next_panel_item_hover =
+                        resolve_hovered_panel_item(&self.shell, world, pointer).map(|(k, _)| k);
+                    if world
+                        .panel_item_tooltips
+                        .update(next_panel_item_hover, now_ms)
+                    {
+                        result.redraw = true;
+                    }
                     let next_skill_hover = skill_screen::resolve_hovered_skill(
                         &self.shell,
                         &world.session,
@@ -8081,6 +8455,7 @@ impl ScreenHost {
             if self.shell.has_modal() {
                 let _ = clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui);
                 world.storage_ui.pending_drag = None;
+                world.panel_item_tooltips.hide();
             }
             if self.shell.has_modal()
                 || is_pointer_blocked_by_synthetic_map(&self.shell, world, self.last_cursor)
@@ -11320,12 +11695,24 @@ impl ScreenHost {
             if let Some(news) = world.session.news_marquee_view() {
                 chat::draw_news_marquee(&mut list, viewport, &news);
             }
-            if let Some((anchor, title, lines)) = world.chat_ui.active_item_link_tooltip.as_ref() {
-                chat::draw_item_link_tooltip(&mut list, viewport, *anchor, title, lines, metrics);
+            if let Some((anchor, lines)) = world.chat_ui.active_item_link_tooltip.as_ref() {
+                chat::draw_item_link_tooltip(&mut list, viewport, *anchor, lines, metrics);
             }
+            let panel_item_tooltip_drawn = !self.shell.has_modal()
+                && world.chat_ui.active_item_link_tooltip.is_none()
+                && world.controller.visible_tooltip(now_ms).is_none()
+                && draw_panel_item_tooltip_overlay(
+                    &self.shell,
+                    world,
+                    self.last_cursor,
+                    now_ms,
+                    &mut list,
+                    metrics,
+                );
             if !self.shell.has_modal()
                 && world.chat_ui.active_item_link_tooltip.is_none()
                 && world.controller.visible_tooltip(now_ms).is_none()
+                && !panel_item_tooltip_drawn
                 && world.skill_ui.hovered_skill.is_some()
             {
                 if let Some(hovered) = skill_screen::resolve_hovered_skill(
@@ -11349,6 +11736,7 @@ impl ScreenHost {
             if !self.shell.has_modal()
                 && world.chat_ui.active_item_link_tooltip.is_none()
                 && world.controller.visible_tooltip(now_ms).is_none()
+                && !panel_item_tooltip_drawn
                 && world.skill_ui.hovered_skill.is_none()
                 && world.skill_ui.hovered_book_appendix.is_some()
             {

@@ -442,6 +442,39 @@ pub fn handle_equip_shop_click(
     Some(EquipShopClickOutcome::Consumed)
 }
 
+/// Returns `(good_id, item_key)` when `cursor` hovers a listed good row with an award item.
+pub(crate) fn hovered_equip_shop_good(
+    screen: &OpenScreen,
+    view: &EquipShopView,
+    viewport: (i32, i32),
+    cursor: PointI,
+) -> Option<(u32, jx2_item::ItemKey)> {
+    let root = screen.tree.widget(screen.root)?;
+    if root.flags.contains(WidgetFlags::HIDDEN) {
+        return None;
+    }
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let clip = root
+        .absolute
+        .intersect(&root.clip)
+        .intersect(&viewport_rect);
+    if clip.is_empty() || !clip.contains(cursor) {
+        return None;
+    }
+    let geom = panel_geometry(screen)?;
+    if !geom.list_rect.contains(cursor) {
+        return None;
+    }
+    let rel_y = cursor.y - geom.list_rect.y;
+    if rel_y < 0 {
+        return None;
+    }
+    let row_idx = (rel_y / geom.row_height) as usize;
+    let good = view.page_goods.get(row_idx)?;
+    let spec = good.award_item?;
+    Some((good.good_id, spec.item_key()))
+}
+
 pub fn format_equip_shop_error(err: ShopError) -> String {
     match err {
         ShopError::Disconnected => "Not connected to game server".to_owned(),

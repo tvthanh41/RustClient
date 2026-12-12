@@ -11,13 +11,11 @@ use jx2_social::{
     TONG_CHANNEL_ID,
 };
 use jx2_ui::render::append_solid_box;
-use jx2_ui::widgets::tooltip::{
-    measure_tooltip_size, place_tooltip, TOOLTIP_PADDING_X, TOOLTIP_PADDING_Y,
-};
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI,
-    SpriteKey, UiQuad, UiTextCmd, WidgetFlags, WidgetId, WndClass,
+    draw_item_tooltip_lines, parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen,
+    PointI, RawValue, RectI, SpriteKey, TooltipLine, UiQuad, UiTextCmd, WidgetFlags, WidgetId,
+    WndClass,
 };
 
 pub(crate) const CHAT_PANEL_HASH: u32 = 0x4A58_350C;
@@ -274,7 +272,7 @@ pub(crate) struct ChatUiState {
     pub recall: VecDeque<String>,
     pub recall_cursor: Option<usize>,
     pub status_banner: Option<String>,
-    pub active_item_link_tooltip: Option<(PointI, String, Vec<String>)>,
+    pub active_item_link_tooltip: Option<(PointI, Vec<TooltipLine>)>,
     pub(crate) cycle_whisper_index: Option<usize>,
     pub(crate) last_cycled_whisper_prefix: Option<String>,
 }
@@ -1324,63 +1322,18 @@ pub(crate) fn draw_item_link_tooltip(
     part: &mut DrawList,
     viewport: (i32, i32),
     anchor: PointI,
-    title: &str,
-    lines: &[String],
+    lines: &[TooltipLine],
     metrics: &dyn TextMetrics,
 ) {
-    const TOOLTIP_FONT: u16 = 12;
-    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
-    let mut all_lines = Vec::with_capacity(lines.len() + 1);
-    all_lines.push(title);
-    for line in lines {
-        all_lines.push(line.as_str());
-    }
-    let joined = all_lines.join("\n");
-    let raw_size = measure_tooltip_size(&joined, TOOLTIP_FONT, metrics);
-    let clamped_size = (
-        raw_size.0.min(viewport_rect.width).max(1),
-        raw_size.1.min(viewport_rect.height).max(1),
-    );
-    let rect = place_tooltip(anchor, clamped_size, viewport_rect);
-    let scissor = rect.intersect(&viewport_rect);
-    if scissor.is_empty() {
-        return;
-    }
-    append_solid_box(
+    let _ = draw_item_tooltip_lines(
         part,
         ITEM_LINK_TOOLTIP_DRAW_TAG,
-        rect,
-        [18, 20, 28, 235],
+        anchor,
+        viewport,
+        lines,
         [180, 156, 72, 255],
-        scissor,
+        metrics,
     );
-    let line_height = i32::from(TOOLTIP_FONT);
-    let text_w = (rect.width - TOOLTIP_PADDING_X * 2).max(0);
-    for (row_idx, text) in all_lines.iter().enumerate() {
-        let row_rect = RectI::new(
-            rect.x + TOOLTIP_PADDING_X,
-            rect.y + TOOLTIP_PADDING_Y + (row_idx as i32) * line_height,
-            text_w,
-            line_height,
-        );
-        let row_clip = row_rect.intersect(&scissor);
-        if row_clip.is_empty() {
-            continue;
-        }
-        let color = if row_idx == 0 {
-            ITEM_LINK_COLOR
-        } else {
-            [230, 234, 240]
-        };
-        push_text(
-            part,
-            ITEM_LINK_TOOLTIP_DRAW_TAG,
-            Arc::from(*text),
-            color,
-            row_rect,
-            row_clip,
-        );
-    }
 }
 
 /// Applies mouse-wheel scrollback when the chat panel is the top hit-tested unblocked target.

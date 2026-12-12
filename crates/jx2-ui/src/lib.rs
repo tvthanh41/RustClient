@@ -134,10 +134,12 @@ pub use geometry::{PointI, RectI};
 pub use interaction::{ButtonInteraction, InteractionResult};
 pub use item_screen::{
     bind_legacy_f3_widgets, bind_legacy_f4_lock_op_widgets, bind_legacy_f4_sort_prompt,
-    bind_legacy_f4_widgets, compose_legacy_f3_layout, f3_equip_slot_at, f3_paperdoll_rect,
+    bind_legacy_f4_widgets, build_item_tooltip_lines, build_item_tooltip_lines_for_session,
+    compose_legacy_f3_layout, draw_item_tooltip_lines, f3_equip_slot_at, f3_paperdoll_rect,
     f4_bag_cell_at, is_f3_screen_hash, is_f4_primary_hash, is_f4_screen_hash, item_screen_layouts,
-    prepare_legacy_f4_layout, ItemScreenController, ItemScreenInput, StatAllocationAction,
-    StatAllocationDraft, DEFAULT_STAT_CAP, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH, FATIGUE_LOCK_SECS,
+    measure_tooltip_lines_size, prepare_legacy_f4_layout, ItemScreenController, ItemScreenInput,
+    ItemTooltipInput, StatAllocationAction, StatAllocationDraft, TooltipLine, TooltipSpan,
+    DEFAULT_STAT_CAP, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH, FATIGUE_LOCK_SECS,
     LEGACY_F3_EQUIP_HASH, LEGACY_F3_FRAME_HASH, LEGACY_F3_TAB1_BASE_INFO_HASH,
     LEGACY_F3_TAB2_PET_HASH, LEGACY_F3_TAB3_MASTER_PRENTICE_HASH, LEGACY_F3_TAB4_MARRIAGE_HASH,
     LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH,

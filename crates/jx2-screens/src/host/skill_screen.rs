@@ -3956,6 +3956,35 @@ pub(crate) fn resolve_hovered_skill(
     None
 }
 
+/// Returns `(col, item_id)` when `cursor` hovers a QuickBar item slot (`entry_type == 5`)
+/// backed by an exact owned item instance in `session.inventory()`.
+pub(crate) fn hovered_quickbar_item(
+    screen: &OpenScreen,
+    session: &GameSession,
+    skill_ui: &SkillUiState,
+    viewport: (i32, i32),
+    logical_pt: PointI,
+) -> Option<(u8, u32)> {
+    if screen.hash != LEGACY_QUICKBAR_HASH || !is_widget_tree_visible(&screen.tree, screen.root) {
+        return None;
+    }
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let rects = legacy_quickbar_slot_rects(screen, viewport)?;
+    let col = rects.iter().position(|rect| {
+        let clipped = rect.intersect(&viewport_rect);
+        !clipped.is_empty() && clipped.contains(logical_pt)
+    })?;
+    let views = session.quickbar_page_views(skill_ui.quickbar_page);
+    let entry = views
+        .into_iter()
+        .find(|v| usize::from(v.col) == col)
+        .and_then(|v| v.entry)
+        .filter(|e| e.entry_type == 5)?;
+    let item_id = u32::try_from(entry.entry_id).ok()?;
+    let placed = session.inventory()?.item(item_id)?;
+    Some((col as u8, placed.item.id))
+}
+
 struct MetricsTextMeasurer<'a> {
     metrics: &'a dyn TextMetrics,
     font: u16,

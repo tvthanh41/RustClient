@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 164 | 152 | 0 | 12 |
+| 164 | 153 | 0 | 11 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -170,5 +170,5 @@
 | [TASK-22-72B](Task-22-72B.md) | `CRITICAL` | Fix non-local missile collision relations and `S2C 0x2b` dir, overrides, and drop diagnostics | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-72A](Task-22-72A.md) |
 | [TASK-22-72C](Task-22-72C.md) | `HIGH` | Fix `S2C 0x7e` NPC-linked missile skip-while-active guard, namespace isolation, and despawn cleanup | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-72B](Task-22-72B.md), [TASK-22-67D](Task-22-67D.md) |
 | [TASK-22-73A](Task-22-73A.md) | `CRITICAL` | Item descriptions, book attributes and durability display | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-25-02](Task-22-25-02.md), [TASK-22-59A](Task-22-59A.md) |
-| [TASK-22-73B](Task-22-73B.md) | `CRITICAL` | Shared Vietnamese item and book tooltips | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-73A](Task-22-73A.md) |
+| [TASK-22-73B](Task-22-73B.md) | `CRITICAL` | Shared Vietnamese item and book tooltips | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-73A](Task-22-73A.md) |
 | [TASK-22-73C](Task-22-73C.md) | `CRITICAL` | Equipped book skills in selection, F5 and casting | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-73A](Task-22-73A.md) |

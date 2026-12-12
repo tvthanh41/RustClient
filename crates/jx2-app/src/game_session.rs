@@ -850,6 +850,44 @@ impl GameSession {
         self.items.as_ref().map(|items| &items.catalog)
     }
 
+    /// Returns the loaded book appendix and level-up practice catalog when configured.
+    #[must_use]
+    pub fn book_appendix_catalog(&self) -> Option<&jx2_item::BookAppendixCatalog> {
+        self.items.as_ref().map(|items| &items.book_appendices)
+    }
+
+    /// Returns the localized display name for `skill_id` when loaded and nonempty.
+    #[must_use]
+    pub fn skill_display_name(&self, skill_id: u16) -> Option<&str> {
+        self.sim
+            .world
+            .skills
+            .display_name(skill_id)
+            .filter(|name| !name.is_empty())
+    }
+
+    /// Returns the local player's equip eligibility context when synced.
+    #[must_use]
+    pub fn local_equip_context(&self) -> Option<EquipEligibilityContext> {
+        self.sim
+            .world
+            .local_equip_context()
+            .map(|c| EquipEligibilityContext {
+                level: c.level,
+                reborn_count: c.reborn_count,
+                equip_level_reduction: c.equip_level_reduction,
+                sex: c.sex,
+                figure: c.figure,
+                route: c.route,
+                allowed_weapon_mask: c.allowed_weapon_mask,
+                pk_mode: c.pk_mode,
+                slot_lock_mask: c.slot_lock_mask,
+                faction_reputation: c.faction_reputation,
+                task_6b3_state: c.task_6b3_state,
+                costume_appearance_valid: c.costume_appearance_valid,
+            })
+    }
+
     /// Projects an equipped Main Book (`0x0b`) or Sub-Book (`0x09`) view for F5 (`0x0041f3de..0x0041f5e0`).
     #[must_use]
     pub fn equipped_book_view(&self, equip_slot: u8) -> Option<EquippedBookView> {
@@ -917,43 +955,6 @@ impl GameSession {
         })
     }
 
-    /// Formats a template-only item preview tooltip `(title, lines)` for chat `<item=g,d,p>` links.
-    #[must_use]
-    pub fn format_item_template_tooltip(
-        &self,
-        genre: u16,
-        detail: u16,
-        particular: u16,
-    ) -> Option<(String, Vec<String>)> {
-        let key = ItemKey {
-            genre: u8::try_from(genre).ok()?,
-            detail: u8::try_from(detail).ok()?,
-            particular,
-        };
-        let tpl = self.items.as_ref()?.catalog.get(key)?;
-        let mut lines = Vec::new();
-        lines.push(format!("Template: {genre},{detail},{particular}"));
-        if let Some(level) = tpl.required_level().filter(|&lvl| lvl > 0) {
-            lines.push(format!("Required Level: {level}"));
-        }
-        if let Some((min, max)) = tpl.outer_damage().filter(|&(a, b)| a != 0 || b != 0) {
-            lines.push(format!("Outer Attack: {min} - {max}"));
-        }
-        if let Some((min, max)) = tpl.inner_damage().filter(|&(a, b)| a != 0 || b != 0) {
-            lines.push(format!("Inner Attack: {min} - {max}"));
-        }
-        if let Some(durability) = tpl.durability().filter(|&d| d > 0) {
-            lines.push(format!("Durability: {durability}/{durability}"));
-        }
-        if let Some(weight) = tpl.weight().filter(|&w| w > 0) {
-            lines.push(format!("Weight: {weight}"));
-        }
-        if let Some(price) = tpl.price().filter(|&p| p > 0) {
-            lines.push(format!("Price: {price}"));
-        }
-        Some((tpl.name().to_owned(), lines))
-    }
-
     /// Returns a read-only equipment view over the configured inventory and slots.
     #[must_use]
     pub fn equipment_view(&self) -> Option<jx2_item::EquipmentView<'_, '_>> {
@@ -986,24 +987,7 @@ impl GameSession {
             return (EquipRequirements::Unknown, None);
         };
         let equip_view = EquipmentView::new(&items.inventory, &items.equipment_slots);
-        let ctx = self
-            .sim
-            .world
-            .local_equip_context()
-            .map(|c| EquipEligibilityContext {
-                level: c.level,
-                reborn_count: c.reborn_count,
-                equip_level_reduction: c.equip_level_reduction,
-                sex: c.sex,
-                figure: c.figure,
-                route: c.route,
-                allowed_weapon_mask: c.allowed_weapon_mask,
-                pk_mode: c.pk_mode,
-                slot_lock_mask: c.slot_lock_mask,
-                faction_reputation: c.faction_reputation,
-                task_6b3_state: c.task_6b3_state,
-                costume_appearance_valid: c.costume_appearance_valid,
-            });
+        let ctx = self.local_equip_context();
         let skills = WorldEquipSkillLookup {
             skills: &self.sim.world.skills,
             local_skills: &self.sim.world.local_skills,

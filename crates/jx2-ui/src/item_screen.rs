@@ -7,9 +7,11 @@ use jx2_app::{
     CombatAction, CombatInputOutcome, CombatInputRouter, GameSession, LocalStatAllocationState,
 };
 use jx2_item::{
-    resolve_item_attributes, DurabilityCondition, EquipRequirements, EquipmentSlot,
-    InventoryLocation, ItemAffixState, ItemAttributeContext, ItemAttributeTables, ItemDurability,
-    ItemInstance, ItemTemplate, PlacedItem, ROOM_BAG, ROOM_EQUIP,
+    evaluate_item_permissions, resolve_item_attributes, BookAppendixCatalog, BookItemDetails,
+    DurabilityCondition, EquipEligibilityContext, EquipRequirements, EquipmentSlot,
+    InventoryLocation, ItemAffixState, ItemAttributeContext, ItemAttributeTables, ItemCatalog,
+    ItemDurability, ItemInstance, ItemKey, ItemPermissionContext, ItemPermissionState,
+    ItemTemplate, PlacedItem, ROOM_BAG, ROOM_EQUIP,
 };
 use jx2_render::coords::IsometricCamera;
 
@@ -23,9 +25,9 @@ use crate::render::draw_list::{
 use crate::shell::{modal::ScreenId, DawnUiShell, OpenScreen, ShellResult};
 use crate::tree::{UiTree, WidgetFlags, WidgetId};
 use crate::widgets::object_matrix::{matrix_spec, MatrixGeometry};
-use crate::widgets::tooltip::{
-    measure_tooltip_size, place_tooltip, TOOLTIP_PADDING_X, TOOLTIP_PADDING_Y,
-};
+#[cfg(test)]
+use crate::widgets::tooltip::measure_tooltip_size;
+use crate::widgets::tooltip::{place_tooltip, TOOLTIP_PADDING_X, TOOLTIP_PADDING_Y};
 use crate::widgets::{TextMetrics, TooltipManager};
 
 /// Layout hash for the synthetic F3 Equipment window.
@@ -2715,50 +2717,23 @@ impl ItemScreenController {
             return;
         }
 
-        let template = session
-            .item_catalog()
-            .and_then(|catalog| catalog.get(placed.item.key));
-        let lines = build_item_tooltip_lines(placed, template, tables, loc.room == ROOM_EQUIP);
-        let joined = lines
-            .iter()
-            .map(|line| line.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        let tooltip_rect = place_tooltip_clamped(cursor, shell.viewport(), &joined, metrics);
-
-        append_solid_box(
+        let lines = build_item_tooltip_lines_for_session(
+            session,
+            placed.item.key,
+            Some(&placed.item),
+            loc.room == ROOM_EQUIP,
+            tables,
+            None,
+        );
+        draw_item_tooltip_lines(
             list,
             tooltip_widget,
-            tooltip_rect,
-            [18, 20, 28, 235],
+            cursor,
+            shell.viewport(),
+            &lines,
             [130, 140, 160, 255],
-            tooltip_rect,
+            metrics,
         );
-        let line_height = i32::from(TOOLTIP_FONT);
-        let text_w = (tooltip_rect.width - TOOLTIP_PADDING_X * 2).max(0);
-        for (row_idx, line) in lines.iter().enumerate() {
-            let row_rect = RectI::new(
-                tooltip_rect.x + TOOLTIP_PADDING_X,
-                tooltip_rect.y + TOOLTIP_PADDING_Y + (row_idx as i32) * line_height,
-                text_w,
-                line_height,
-            );
-            list.items.push(DrawItem::Text(UiTextCmd {
-                widget: tooltip_widget,
-                text: Arc::from(line.text.as_str()),
-                font: TOOLTIP_FONT,
-                color: line.color,
-                border: None,
-                rect: row_rect,
-                h_align: 0,
-                v_align: 0,
-                multiline: false,
-                row_space: 0,
-                scissor: tooltip_rect,
-            }));
-            list.stats.texts += 1;
-        }
     }
 
     fn location_at(
@@ -2794,11 +2769,153 @@ impl ItemScreenController {
     }
 }
 
-struct TooltipLine {
-    text: String,
-    color: [u8; 3],
+/// One colored text run inside a [`TooltipLine`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TooltipSpan {
+    pub text: String,
+    pub color: [u8; 3],
 }
 
+/// One visual row in a shared item tooltip, supporting multiple inline colors without literal markup.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TooltipLine {
+    pub spans: Vec<TooltipSpan>,
+}
+
+impl TooltipLine {
+    /// Creates a single-color tooltip row.
+    #[must_use]
+    pub fn solid(text: impl Into<String>, color: [u8; 3]) -> Self {
+        Self {
+            spans: vec![TooltipSpan {
+                text: text.into(),
+                color,
+            }],
+        }
+    }
+
+    /// Creates a multi-span tooltip row.
+    #[must_use]
+    pub fn from_spans(spans: Vec<TooltipSpan>) -> Self {
+        Self { spans }
+    }
+
+    /// Concatenated plain text of all spans in this row.
+    #[must_use]
+    pub fn plain_text(&self) -> String {
+        let mut out = String::new();
+        for span in &self.spans {
+            out.push_str(&span.text);
+        }
+        out
+    }
+
+    /// Returns the first span's RGB color, if any.
+    #[must_use]
+    pub fn first_color(&self) -> Option<[u8; 3]> {
+        self.spans.first().map(|s| s.color)
+    }
+}
+
+/// Inputs for formatting a shared Vietnamese item or book tooltip.
+pub struct ItemTooltipInput<'a> {
+    pub key: ItemKey,
+    pub template: Option<&'a ItemTemplate>,
+    pub instance: Option<&'a ItemInstance>,
+    pub equipped: bool,
+    pub tables: Option<&'a ItemAttributeTables>,
+    pub item_catalog: Option<&'a ItemCatalog>,
+    pub book_appendices: Option<&'a BookAppendixCatalog>,
+    pub player: Option<&'a EquipEligibilityContext>,
+    pub permission_ctx: Option<ItemPermissionContext>,
+    pub skill_name: Option<&'a dyn Fn(u16) -> Option<&'a str>>,
+    pub panel_price: Option<i32>,
+    /// Equipped-only book affinity bonus (`U-BK-1`, `[player+0x18a]`); `None` while unmapped.
+    pub book_affinity_bonus: Option<i32>,
+}
+
+/// Measures the bounding box `(width, height)` of `lines` including tooltip padding.
+#[must_use]
+pub fn measure_tooltip_lines_size(lines: &[TooltipLine], metrics: &dyn TextMetrics) -> (i32, i32) {
+    let mut max_w = 0i32;
+    for line in lines {
+        let span_sum: i32 = line
+            .spans
+            .iter()
+            .map(|s| metrics.advance(&s.text, TOOLTIP_FONT).max(0))
+            .sum();
+        let full_w = metrics.advance(&line.plain_text(), TOOLTIP_FONT).max(0);
+        max_w = max_w.max(span_sum.max(full_w));
+    }
+    let line_height = i32::from(TOOLTIP_FONT);
+    let raw_w = (max_w + TOOLTIP_PADDING_X * 2).max(8);
+    let raw_h = (lines.len().max(1) as i32) * line_height + TOOLTIP_PADDING_Y * 2;
+    (raw_w, raw_h)
+}
+
+/// Measures, clamps, and draws `lines` with inline per-span colors and zero literal markup.
+pub fn draw_item_tooltip_lines(
+    list: &mut DrawList,
+    widget: WidgetId,
+    cursor: PointI,
+    viewport: (i32, i32),
+    lines: &[TooltipLine],
+    border: [u8; 4],
+    metrics: &dyn TextMetrics,
+) -> RectI {
+    let vp_w = viewport.0.max(1);
+    let vp_h = viewport.1.max(1);
+    let (raw_w, raw_h) = measure_tooltip_lines_size(lines, metrics);
+    let clamped_size = (raw_w.min(vp_w), raw_h.min(vp_h));
+    let tooltip_rect = place_tooltip(cursor, clamped_size, RectI::new(0, 0, vp_w, vp_h));
+    if lines.is_empty() {
+        return tooltip_rect;
+    }
+
+    append_solid_box(
+        list,
+        widget,
+        tooltip_rect,
+        [18, 20, 28, 235],
+        border,
+        tooltip_rect,
+    );
+    let line_height = i32::from(TOOLTIP_FONT);
+    let max_x = tooltip_rect.x + tooltip_rect.width - TOOLTIP_PADDING_X;
+    for (row_idx, line) in lines.iter().enumerate() {
+        let mut cur_x = tooltip_rect.x + TOOLTIP_PADDING_X;
+        let row_y = tooltip_rect.y + TOOLTIP_PADDING_Y + (row_idx as i32) * line_height;
+        for span in &line.spans {
+            if span.text.is_empty() {
+                continue;
+            }
+            let span_w = metrics.advance(&span.text, TOOLTIP_FONT).max(0);
+            let avail_w = (max_x - cur_x).max(0);
+            if avail_w <= 0 {
+                break;
+            }
+            let draw_w = span_w.max(1).min(avail_w);
+            list.items.push(DrawItem::Text(UiTextCmd {
+                widget,
+                text: Arc::from(span.text.as_str()),
+                font: TOOLTIP_FONT,
+                color: span.color,
+                border: None,
+                rect: RectI::new(cur_x, row_y, draw_w, line_height),
+                h_align: 0,
+                v_align: 0,
+                multiline: false,
+                row_space: 0,
+                scissor: tooltip_rect,
+            }));
+            list.stats.texts += 1;
+            cur_x += span_w;
+        }
+    }
+    tooltip_rect
+}
+
+#[cfg(test)]
 fn place_tooltip_clamped(
     cursor: PointI,
     viewport: (i32, i32),
@@ -2999,33 +3116,17 @@ pub fn format_vietnamese_price(copper: i32) -> String {
 /// Splits a rich-text affix on `<enter>`; each non-empty row takes its first span's colour, else `fallback`.
 #[must_use]
 pub fn split_affix_rich_text(text: &str, fallback: [u8; 3]) -> Vec<(String, [u8; 3])> {
-    use jx2_text::rich_text::{Rgba8, RichText, TextContext};
-    let ctx = TextContext {
-        default_color: Rgba8::rgb(fallback[0], fallback[1], fallback[2]),
-        ..Default::default()
-    };
-    let rich = RichText::parse(text, &ctx);
-    let mut rows: Vec<(String, [u8; 3])> = vec![(String::new(), fallback)];
-    let mut row_has_color = false;
-    for span in &rich.spans {
-        for (i, piece) in span.text.split('\n').enumerate() {
-            if i > 0 {
-                rows.push((String::new(), fallback));
-                row_has_color = false;
-            }
-            if piece.trim().is_empty() {
-                continue;
-            }
-            let row = rows.last_mut().expect("rows is never empty");
-            if !row_has_color {
-                row.1 = [span.style.color.r, span.style.color.g, span.style.color.b];
-                row_has_color = true;
-            }
-            row.0.push_str(piece);
-        }
-    }
-    rows.retain(|(t, _)| !t.trim().is_empty());
-    rows
+    split_affix_rich_text_spans(text, fallback)
+        .into_iter()
+        .map(|line| {
+            let color = line
+                .spans
+                .iter()
+                .find(|s| !s.text.trim().is_empty())
+                .map_or(fallback, |s| s.color);
+            (line.plain_text(), color)
+        })
+        .collect()
 }
 
 // Legacy KItem::GetDesc durability display gate (0x004b4f42..0x004b5076);
@@ -3046,28 +3147,121 @@ fn should_display_durability(item: &ItemInstance) -> bool {
     (flags & 0x1) != 0 && (flags & 0x10000) == 0
 }
 
-fn build_item_tooltip_lines(
-    placed: &PlacedItem,
-    template: Option<&ItemTemplate>,
-    tables: Option<&ItemAttributeTables>,
+const TOOLTIP_COLOR_TITLE: [u8; 3] = [238, 224, 196];
+const TOOLTIP_COLOR_UNIDENTIFIED: [u8; 3] = [72, 141, 255];
+const TOOLTIP_COLOR_NORMAL: [u8; 3] = [220, 220, 220];
+const TOOLTIP_COLOR_UNMET: [u8; 3] = [235, 90, 90];
+const TOOLTIP_COLOR_GRAY: [u8; 3] = [156, 161, 170];
+const TOOLTIP_COLOR_AFFIX_ACTIVE: [u8; 3] = [130, 214, 165];
+const TOOLTIP_COLOR_DESC: [u8; 3] = [210, 200, 170];
+const TOOLTIP_COLOR_PRICE: [u8; 3] = [220, 200, 140];
+const TOOLTIP_COLOR_HBLUE: [u8; 3] = [100, 100, 255];
+const TOOLTIP_COLOR_GOLD: [u8; 3] = [249, 193, 21];
+
+const BOOK_AFFINITY_LABELS: [&str; 4] = [
+    "Công kích ngoại công chủ động tăng",
+    "Công kích nội công chủ động tăng",
+    "Hỗ trợ tấn công tăng",
+    "Hỗ trợ phòng ngự tăng",
+];
+
+fn figure_display_name(figure: i16) -> Option<&'static str> {
+    match figure {
+        0 => Some("Nam tiêu chuẩn"),
+        1 => Some("Nam khôi ngô"),
+        2 => Some("Nữ gợi cảm"),
+        3 => Some("Nữ kiều nữ"),
+        _ => None,
+    }
+}
+
+fn split_affix_rich_text_spans(text: &str, fallback: [u8; 3]) -> Vec<TooltipLine> {
+    use jx2_text::rich_text::{Rgba8, RichText, TextContext};
+    let ctx = TextContext {
+        default_color: Rgba8::rgb(fallback[0], fallback[1], fallback[2]),
+        ..Default::default()
+    };
+    let rich = RichText::parse(text, &ctx);
+    let mut rows: Vec<Vec<TooltipSpan>> = vec![Vec::new()];
+    for span in &rich.spans {
+        let color = [span.style.color.r, span.style.color.g, span.style.color.b];
+        for (i, piece) in span.text.split('\n').enumerate() {
+            if i > 0 {
+                rows.push(Vec::new());
+            }
+            if piece.is_empty() {
+                continue;
+            }
+            let row = rows.last_mut().expect("rows is never empty");
+            if let Some(last) = row.last_mut().filter(|s| s.color == color) {
+                last.text.push_str(piece);
+            } else {
+                row.push(TooltipSpan {
+                    text: piece.to_string(),
+                    color,
+                });
+            }
+        }
+    }
+    rows.into_iter()
+        .filter(|spans| spans.iter().any(|s| !s.text.trim().is_empty()))
+        .map(TooltipLine::from_spans)
+        .collect()
+}
+
+/// Builds Vietnamese tooltip lines for any item instance or template preview using `GameSession` context.
+#[must_use]
+pub fn build_item_tooltip_lines_for_session(
+    session: &GameSession,
+    key: ItemKey,
+    instance: Option<&ItemInstance>,
     equipped: bool,
+    tables: Option<&ItemAttributeTables>,
+    panel_price: Option<i32>,
 ) -> Vec<TooltipLine> {
-    let resolved = tables.map(|t| {
-        resolve_item_attributes(
-            t,
-            template,
-            &placed.item,
+    let item_catalog = session.item_catalog();
+    let template = item_catalog.and_then(|catalog| catalog.get(key));
+    let book_appendices = session.book_appendix_catalog();
+    let player = session.local_equip_context();
+    let skill_lookup = |skill_id: u16| session.skill_display_name(skill_id);
+    build_item_tooltip_lines(&ItemTooltipInput {
+        key,
+        template,
+        instance,
+        equipped,
+        tables,
+        item_catalog,
+        book_appendices,
+        player: player.as_ref(),
+        permission_ctx: None,
+        skill_name: Some(&skill_lookup),
+        panel_price,
+        book_affinity_bonus: None,
+    })
+}
+
+/// Formats Vietnamese tooltip lines for either a concrete item instance or a template-only preview.
+/// See `docs/evidence/item-tooltip-formatting.md` and `docs/evidence/f5-book-appendices-and-subbook.md`.
+#[must_use]
+pub fn build_item_tooltip_lines(input: &ItemTooltipInput<'_>) -> Vec<TooltipLine> {
+    let resolved = match (input.instance, input.tables) {
+        (Some(inst), Some(tables)) => Some(resolve_item_attributes(
+            tables,
+            input.template,
+            inst,
             ItemAttributeContext {
-                equipped,
+                equipped: input.equipped,
                 trigger_active: None,
             },
-        )
-    });
+        )),
+        _ => None,
+    };
     let enhance = match &resolved {
         Some(r) => r.enhancement_level,
-        None => raw_enhancement_level(&placed.item),
+        None => input.instance.and_then(raw_enhancement_level),
     };
-    let base_name = template
+    let base_name = input
+        .template
         .map(ItemTemplate::name)
         .filter(|name| !name.is_empty())
         .unwrap_or("Unknown item");
@@ -3076,117 +3270,359 @@ fn build_item_tooltip_lines(
         None => base_name.to_string(),
     };
     // See docs/evidence/item-tooltip-formatting.md (U-22-25-1: BAttr when unidentified).
-    let unidentified = placed
-        .item
-        .details
-        .as_ref()
+    let unidentified = input
+        .instance
+        .and_then(|inst| inst.details.as_ref())
         .is_some_and(|d| (d.fields[0x15] & 0x1) == 0);
     let title_color = if unidentified {
-        [72, 141, 255]
+        TOOLTIP_COLOR_UNIDENTIFIED
     } else {
-        [238, 224, 196]
+        TOOLTIP_COLOR_TITLE
     };
-    let mut lines = vec![TooltipLine {
-        text: title,
-        color: title_color,
-    }];
+    let mut lines = vec![TooltipLine::solid(title, title_color)];
 
-    if let Some(resolved) = resolved {
-        if let Some(tmpl) = template {
-            if let Some((outer, inner)) = tmpl.defense() {
-                if outer > 0 {
-                    lines.push(TooltipLine {
-                        text: format!("Ngoại phòng: +{outer}"),
-                        color: [220, 220, 220],
-                    });
-                }
-                if inner > 0 {
-                    lines.push(TooltipLine {
-                        text: format!("Nội phòng: +{inner}"),
-                        color: [220, 220, 220],
-                    });
-                }
+    // Book-specific header and appendix listing for main (0x6b) and sub-books (0x70) with instance details.
+    let is_book = input.key.genre == 0 && matches!(input.key.detail, 0x6b | 0x70);
+    if is_book {
+        if let Some(book_details) = input
+            .instance
+            .and_then(|inst| inst.details.as_ref())
+            .map(BookItemDetails::from_raw)
+        {
+            lines.push(TooltipLine::solid(
+                format!("Cấp: {}", book_details.level),
+                TOOLTIP_COLOR_NORMAL,
+            ));
+            if let Some(book_catalog) = input.book_appendices {
+                let next_practice =
+                    book_catalog.next_level_practice(input.key.particular, book_details.level);
+                lines.push(TooltipLine::solid(
+                    format!("Luyện: {}/{next_practice}", book_details.practice),
+                    TOOLTIP_COLOR_NORMAL,
+                ));
             }
-            if let Some((min, max)) = tmpl.outer_damage().filter(|&(_, max)| max > 0) {
-                lines.push(TooltipLine {
-                    text: format!("Ngoại công: {min}-{max}"),
-                    color: [220, 220, 220],
-                });
-            }
-            if let Some((min, max)) = tmpl.inner_damage().filter(|&(_, max)| max > 0) {
-                lines.push(TooltipLine {
-                    text: format!("Nội công: {min}-{max}"),
-                    color: [220, 220, 220],
-                });
+            if book_details.page_count > 0 {
+                // Used pages = last positive signed socket's 1-based index (including after gaps);
+                // see docs/evidence/item-tooltip-formatting.md (`0x00571620..0x00571849`).
+                let mut used_pages: u8 = 0;
+                for (slot, &raw_p) in book_details.socketed_jue_particulars.iter().enumerate() {
+                    if (raw_p as i16) > 0 {
+                        used_pages = (slot as u8) + 1;
+                    }
+                }
+                lines.push(TooltipLine::solid(
+                    format!(
+                        "Bảng phụ lục: {}/{}",
+                        used_pages % 10,
+                        book_details.page_count % 10
+                    ),
+                    TOOLTIP_COLOR_NORMAL,
+                ));
             }
         }
-        if should_display_durability(&placed.item) {
+    }
+
+    // Template stats remain independent of attribute tables.
+    if let Some(tmpl) = input.template {
+        if let Some((outer, inner)) = tmpl.defense() {
+            if outer > 0 {
+                lines.push(TooltipLine::solid(
+                    format!("Ngoại phòng: +{outer}"),
+                    TOOLTIP_COLOR_NORMAL,
+                ));
+            }
+            if inner > 0 {
+                lines.push(TooltipLine::solid(
+                    format!("Nội phòng: +{inner}"),
+                    TOOLTIP_COLOR_NORMAL,
+                ));
+            }
+        }
+        if let Some((min, max)) = tmpl.outer_damage().filter(|&(_, max)| max > 0) {
+            lines.push(TooltipLine::solid(
+                format!("Ngoại công: {min}-{max}"),
+                TOOLTIP_COLOR_NORMAL,
+            ));
+        }
+        if let Some((min, max)) = tmpl.inner_damage().filter(|&(_, max)| max > 0) {
+            lines.push(TooltipLine::solid(
+                format!("Nội công: {min}-{max}"),
+                TOOLTIP_COLOR_NORMAL,
+            ));
+        }
+        if let Some(secs) = tmpl.consumable_duration_secs().filter(|&s| s > 0) {
+            lines.push(TooltipLine::solid(
+                format!("Thời gian duy trì: {secs} giây"),
+                TOOLTIP_COLOR_NORMAL,
+            ));
+        }
+        if let Some(weight) = tmpl.weight() {
+            lines.push(TooltipLine::solid(
+                format!("Nặng: {weight}"),
+                TOOLTIP_COLOR_NORMAL,
+            ));
+        }
+    }
+
+    if let (Some(inst), Some(res)) = (input.instance, resolved.as_ref()) {
+        if should_display_durability(inst) {
             if let ItemDurability::Known {
                 current,
                 maximum,
                 condition,
-            } = resolved.durability
+            } = res.durability
             {
                 let color = if condition == DurabilityCondition::Broken {
-                    [235, 90, 90]
+                    TOOLTIP_COLOR_UNMET
                 } else {
-                    [220, 220, 220]
+                    TOOLTIP_COLOR_NORMAL
                 };
-                lines.push(TooltipLine {
-                    text: format!("Độ bền: {current}/{maximum}"),
+                lines.push(TooltipLine::solid(
+                    format!("Độ bền: {current}/{maximum}"),
                     color,
-                });
+                ));
             }
         }
-        if let Some(tmpl) = template {
-            if let Some(lv) = tmpl.required_level().filter(|&lv| lv > 0) {
-                lines.push(TooltipLine {
-                    text: format!("Yêu cầu cấp: {lv}"),
-                    color: [220, 220, 220],
-                });
+    }
+
+    // Requirements (independent of attribute tables).
+    if let Some(tmpl) = input.template {
+        if let Some(base_lv) = tmpl.required_level().filter(|&lv| lv > 0) {
+            let (effective_req, unmet) = match input.player {
+                Some(player) => {
+                    let eff = (base_lv - i32::from(player.equip_level_reduction)).max(1);
+                    let unmet = player.reborn_count.is_some_and(|reborn| {
+                        let combined = i32::from(player.level) + i32::from(reborn) * 100;
+                        combined < eff
+                    });
+                    (eff, unmet)
+                }
+                None => (base_lv.max(1), false),
+            };
+            let color = if unmet {
+                TOOLTIP_COLOR_UNMET
+            } else {
+                TOOLTIP_COLOR_NORMAL
+            };
+            lines.push(TooltipLine::solid(
+                format!(
+                    "Cần: {} chuyển {} cấp",
+                    effective_req / 100,
+                    effective_req % 100
+                ),
+                color,
+            ));
+        }
+        match tmpl.required_sex() {
+            Some(1) => {
+                let color = if input.player.is_some_and(|p| p.sex != 1) {
+                    TOOLTIP_COLOR_UNMET
+                } else {
+                    TOOLTIP_COLOR_NORMAL
+                };
+                lines.push(TooltipLine::solid("Yêu cầu giới tính: Nam", color));
             }
-            match tmpl.required_sex() {
-                Some(1) => lines.push(TooltipLine {
-                    text: "Yêu cầu giới tính: Nam".to_string(),
-                    color: [220, 220, 220],
-                }),
-                Some(2) => lines.push(TooltipLine {
-                    text: "Yêu cầu giới tính: Nữ".to_string(),
-                    color: [220, 220, 220],
-                }),
-                _ => {}
+            Some(2) => {
+                let color = if input.player.is_some_and(|p| p.sex != 2) {
+                    TOOLTIP_COLOR_UNMET
+                } else {
+                    TOOLTIP_COLOR_NORMAL
+                };
+                lines.push(TooltipLine::solid("Yêu cầu giới tính: Nữ", color));
             }
-            if let Some(r) = tmpl.required_route().filter(|&r| r > 0) {
-                lines.push(TooltipLine {
-                    text: format!("Yêu cầu lưu phái: {}", jx2_app::route_name(r as u8)),
-                    color: [220, 220, 220],
-                });
+            _ => {}
+        }
+        let req_figure = tmpl.required_figure();
+        if let Some(fig_name) = figure_display_name(req_figure) {
+            let color = if input
+                .player
+                .is_some_and(|p| i16::from(p.figure) != req_figure)
+            {
+                TOOLTIP_COLOR_UNMET
+            } else {
+                TOOLTIP_COLOR_NORMAL
+            };
+            lines.push(TooltipLine::solid(
+                format!("Yêu cầu hình thể: {fig_name}"),
+                color,
+            ));
+        }
+        if let Some(req_route) = tmpl.required_route().filter(|&r| (1..=32).contains(&r)) {
+            match input.player {
+                Some(player) => {
+                    // Legacy `0x004b58d6..0x004b596a` shows route only on mismatch when player context is present.
+                    if i16::from(player.route) != req_route {
+                        lines.push(TooltipLine::solid(
+                            format!("Yêu cầu lưu phái: {}", jx2_app::route_name(req_route as u8)),
+                            TOOLTIP_COLOR_UNMET,
+                        ));
+                    }
+                }
+                None => {
+                    lines.push(TooltipLine::solid(
+                        format!("Yêu cầu lưu phái: {}", jx2_app::route_name(req_route as u8)),
+                        TOOLTIP_COLOR_NORMAL,
+                    ));
+                }
             }
         }
+    }
+
+    // Book mastery, four affinity rows, and grouped Gold socketed `yếu quyết` names (`0x00571890`).
+    if is_book {
+        if let Some(book_details) = input
+            .instance
+            .and_then(|inst| inst.details.as_ref())
+            .map(BookItemDetails::from_raw)
+        {
+            if book_details.book_skill_level > 0 {
+                if let Some(skill_id) = input
+                    .template
+                    .and_then(ItemTemplate::miji_skill_id)
+                    .and_then(|id| u16::try_from(id).ok())
+                    .filter(|&id| id > 0)
+                {
+                    if let Some(skill_name) = input
+                        .skill_name
+                        .and_then(|lookup| lookup(skill_id))
+                        .filter(|name| !name.is_empty())
+                    {
+                        lines.push(TooltipLine::from_spans(vec![
+                            TooltipSpan {
+                                text: "Tâm pháp võ công ".to_string(),
+                                color: TOOLTIP_COLOR_NORMAL,
+                            },
+                            TooltipSpan {
+                                text: skill_name.to_string(),
+                                color: TOOLTIP_COLOR_GOLD,
+                            },
+                            TooltipSpan {
+                                text: " lĩnh hội được ".to_string(),
+                                color: TOOLTIP_COLOR_NORMAL,
+                            },
+                            TooltipSpan {
+                                text: book_details.book_skill_level.to_string(),
+                                color: TOOLTIP_COLOR_HBLUE,
+                            },
+                            TooltipSpan {
+                                text: " thành.".to_string(),
+                                color: TOOLTIP_COLOR_NORMAL,
+                            },
+                        ]));
+                    }
+                }
+            }
+
+            if book_details.page_count > 0 {
+                let bonus = if input.equipped {
+                    input.book_affinity_bonus.filter(|&b| b != 0)
+                } else {
+                    None
+                };
+                for (idx, label) in BOOK_AFFINITY_LABELS.iter().enumerate() {
+                    let pct = book_details.affinities[idx];
+                    let text = match bonus {
+                        Some(b) => format!("{label} {pct}%{b:+}%"),
+                        None => format!("{label} {pct}%"),
+                    };
+                    lines.push(TooltipLine::solid(text, TOOLTIP_COLOR_HBLUE));
+
+                    let target_type = (idx as i32) + 1;
+                    if let (Some(item_catalog), Some(book_catalog)) =
+                        (input.item_catalog, input.book_appendices)
+                    {
+                        for &raw_p in &book_details.socketed_jue_particulars {
+                            if (raw_p as i16) <= 0 {
+                                continue;
+                            }
+                            let Some(jue_tmpl) = item_catalog.get(ItemKey {
+                                genre: 2,
+                                detail: 6,
+                                particular: raw_p,
+                            }) else {
+                                continue;
+                            };
+                            let Some(addenda_id) = jue_tmpl.addenda_id() else {
+                                continue;
+                            };
+                            let Some(addenda) = book_catalog.get_addenda(addenda_id) else {
+                                continue;
+                            };
+                            if addenda.addenda_type == target_type && !jue_tmpl.name().is_empty() {
+                                lines.push(TooltipLine::solid(jue_tmpl.name(), TOOLTIP_COLOR_GOLD));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(resolved) = resolved {
         for affix in resolved.formatted_affixes {
             let fallback = match affix.state {
-                ItemAffixState::Active => [130, 214, 165],
-                ItemAffixState::Inactive | ItemAffixState::Unknown => [156, 161, 170],
+                ItemAffixState::Active => TOOLTIP_COLOR_AFFIX_ACTIVE,
+                ItemAffixState::Inactive | ItemAffixState::Unknown => TOOLTIP_COLOR_GRAY,
             };
-            for (text, color) in split_affix_rich_text(&affix.text, fallback) {
-                lines.push(TooltipLine { text, color });
-            }
+            lines.extend(split_affix_rich_text_spans(&affix.text, fallback));
         }
-        if let Some(desc) = template
-            .and_then(ItemTemplate::description)
-            .filter(|d| !d.is_empty())
-        {
-            lines.push(TooltipLine {
-                text: desc.to_string(),
-                color: [210, 200, 170],
+    }
+
+    // Flavor text (`Thuyết minh`), independent of attribute tables.
+    if let Some(desc) = input
+        .template
+        .and_then(ItemTemplate::description)
+        .filter(|d| !d.is_empty())
+    {
+        lines.push(TooltipLine::solid(desc, TOOLTIP_COLOR_DESC));
+    }
+
+    // Permissions in legacy order (`Bán tiệm`, `Giao dịch`, `Vứt bỏ`, `Tách`), with disabled tokens gray.
+    let perm_ctx = input.permission_ctx.unwrap_or_else(|| {
+        input
+            .instance
+            .map(ItemPermissionContext::from_item)
+            .unwrap_or_default()
+    });
+    let perms = evaluate_item_permissions(input.template, perm_ctx);
+    let perm_tokens = [
+        ("Bán tiệm", perms.sell),
+        ("Giao dịch", perms.trade),
+        ("Vứt bỏ", perms.drop),
+        ("Tách", perms.split),
+    ];
+    let mut perm_spans = Vec::new();
+    for (label, state) in perm_tokens {
+        let color = match state {
+            ItemPermissionState::Allowed => TOOLTIP_COLOR_NORMAL,
+            ItemPermissionState::Denied => TOOLTIP_COLOR_GRAY,
+            ItemPermissionState::Unknown => continue,
+        };
+        if !perm_spans.is_empty() {
+            perm_spans.push(TooltipSpan {
+                text: ", ".to_string(),
+                color: TOOLTIP_COLOR_NORMAL,
             });
         }
-        if let Some(price) = template.and_then(ItemTemplate::price).filter(|&p| p > 0) {
-            lines.push(TooltipLine {
-                text: format_vietnamese_price(price),
-                color: [220, 200, 140],
-            });
-        }
+        perm_spans.push(TooltipSpan {
+            text: label.to_string(),
+            color,
+        });
+    }
+    if !perm_spans.is_empty() {
+        lines.push(TooltipLine::from_spans(perm_spans));
+    }
+
+    // Panel offer price overrides template price; independent of attribute tables.
+    if let Some(price) = input
+        .panel_price
+        .or_else(|| input.template.and_then(ItemTemplate::price))
+        .filter(|&p| p > 0)
+    {
+        lines.push(TooltipLine::solid(
+            format_vietnamese_price(price),
+            TOOLTIP_COLOR_PRICE,
+        ));
     }
 
     lines
@@ -5014,34 +5450,55 @@ mod tests {
             },
         };
 
-        let lines = build_item_tooltip_lines(&placed, Some(template), Some(&tables), true);
-        let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
-        assert_eq!(lines[0].text, "[+15] Chien Cuong Than Du Can");
-        assert_eq!(lines[0].color, [238, 224, 196]);
-        assert!(texts.contains(&"Ngoại phòng: +25"));
-        assert!(texts.contains(&"Nội phòng: +17"));
-        assert!(texts.contains(&"Độ bền: 199/200"));
-        assert!(texts.contains(&"Yêu cầu cấp: 79"));
-        assert!(texts.contains(&"Yêu cầu giới tính: Nam"));
-        assert!(texts.contains(&format!("Yêu cầu lưu phái: {}", jx2_app::route_name(2)).as_str()));
-        assert!(texts.contains(&"Flavor text"));
-        assert!(texts.contains(&"Giá: 4 vàng"));
+        let call_tooltip = |p: &PlacedItem, tmpl: Option<&ItemTemplate>, eq: bool| {
+            build_item_tooltip_lines(&ItemTooltipInput {
+                key: p.item.key,
+                template: tmpl,
+                instance: Some(&p.item),
+                equipped: eq,
+                tables: Some(&tables),
+                item_catalog: Some(&catalog),
+                book_appendices: None,
+                player: None,
+                permission_ctx: None,
+                skill_name: None,
+                panel_price: None,
+                book_affinity_bonus: None,
+            })
+        };
+
+        let lines = call_tooltip(&placed, Some(template), true);
+        let texts: Vec<String> = lines.iter().map(TooltipLine::plain_text).collect();
+        let text_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+        assert_eq!(texts[0], "[+15] Chien Cuong Than Du Can");
+        assert_eq!(lines[0].first_color(), Some([238, 224, 196]));
+        assert!(text_refs.contains(&"Ngoại phòng: +25"));
+        assert!(text_refs.contains(&"Nội phòng: +17"));
+        assert!(text_refs.contains(&"Độ bền: 199/200"));
+        assert!(text_refs.contains(&"Cần: 0 chuyển 79 cấp"));
+        assert!(text_refs.contains(&"Yêu cầu giới tính: Nam"));
         assert!(
-            texts.iter().all(|t| !t.contains("state_")),
-            "tooltip must not expose raw state_* key: {texts:?}"
+            text_refs.contains(&format!("Yêu cầu lưu phái: {}", jx2_app::route_name(2)).as_str())
+        );
+        assert!(text_refs.contains(&"Flavor text"));
+        assert!(text_refs.contains(&"Giá: 4 vàng"));
+        assert!(
+            text_refs.iter().all(|t| !t.contains("state_")),
+            "tooltip must not expose raw state_* key: {text_refs:?}"
         );
         assert!(lines
             .iter()
-            .any(|l| l.text.starts_with("The luc +") && l.color == [130, 214, 165]));
+            .any(|l| l.plain_text().starts_with("The luc +")
+                && l.first_color() == Some([130, 214, 165])));
 
         // Unidentified item uses BAttr title colour and hides both affixes and durability.
         let mut unid = placed.clone();
         let unid_fields = &mut unid.item.details.as_mut().unwrap().fields;
         unid_fields[0x15] = 0x0;
         unid_fields[0x1c..0x1e].copy_from_slice(&0u16.to_le_bytes());
-        let unid_lines = build_item_tooltip_lines(&unid, Some(template), Some(&tables), false);
-        let unid_texts: Vec<&str> = unid_lines.iter().map(|l| l.text.as_str()).collect();
-        assert_eq!(unid_lines[0].color, [72, 141, 255]);
+        let unid_lines = call_tooltip(&unid, Some(template), false);
+        let unid_texts: Vec<String> = unid_lines.iter().map(TooltipLine::plain_text).collect();
+        assert_eq!(unid_lines[0].first_color(), Some([72, 141, 255]));
         assert!(
             !unid_texts.iter().any(|t| t.starts_with("Độ bền:")),
             "unidentified item must hide durability: {unid_texts:?}"
@@ -5055,10 +5512,10 @@ mod tests {
         let mut broken = placed.clone();
         broken.item.details.as_mut().unwrap().fields[0x1c..0x1e]
             .copy_from_slice(&0u16.to_le_bytes());
-        let broken_lines = build_item_tooltip_lines(&broken, Some(template), Some(&tables), true);
+        let broken_lines = call_tooltip(&broken, Some(template), true);
         assert!(broken_lines
             .iter()
-            .any(|l| l.text == "Độ bền: 0/200" && l.color == [235, 90, 90]));
+            .any(|l| l.plain_text() == "Độ bền: 0/200" && l.first_color() == Some([235, 90, 90])));
     }
 
     #[test]
@@ -5160,6 +5617,23 @@ mod tests {
             }
         };
 
+        let call_tooltip = |p: &PlacedItem, tmpl: Option<&ItemTemplate>, eq: bool| {
+            build_item_tooltip_lines(&ItemTooltipInput {
+                key: p.item.key,
+                template: tmpl,
+                instance: Some(&p.item),
+                equipped: eq,
+                tables: Some(&tables),
+                item_catalog: Some(&catalog),
+                book_appendices: None,
+                player: None,
+                permission_ctx: None,
+                skill_name: None,
+                panel_price: None,
+                book_affinity_bonus: None,
+            })
+        };
+
         // Positive controls: eligible equipment including detail 0x6c..=0x6e and cap show description, durability, and affix.
         for (detail, desc) in [
             (0x6cu8, "Eligible detail 0x6c"),
@@ -5170,14 +5644,14 @@ mod tests {
         ] {
             let placed = make_placed(0, detail, 0x1, 199, 200);
             let tmpl = catalog.get(placed.item.key);
-            let lines = build_item_tooltip_lines(&placed, tmpl, Some(&tables), true);
-            let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+            let lines = call_tooltip(&placed, tmpl, true);
+            let texts: Vec<String> = lines.iter().map(TooltipLine::plain_text).collect();
             assert!(
-                texts.contains(&desc),
+                texts.iter().any(|t| t == desc),
                 "detail 0x{detail:x} must show description: {texts:?}"
             );
             assert!(
-                texts.contains(&"Độ bền: 199/200"),
+                texts.iter().any(|t| t == "Độ bền: 199/200"),
                 "detail 0x{detail:x} must show durability: {texts:?}"
             );
             assert!(
@@ -5193,10 +5667,10 @@ mod tests {
         ] {
             let placed = make_placed(0, detail, 0x1, 199, 200);
             let tmpl = catalog.get(placed.item.key);
-            let lines = build_item_tooltip_lines(&placed, tmpl, Some(&tables), true);
-            let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+            let lines = call_tooltip(&placed, tmpl, true);
+            let texts: Vec<String> = lines.iter().map(TooltipLine::plain_text).collect();
             assert!(
-                texts.contains(&desc),
+                texts.iter().any(|t| t == desc),
                 "book 0x{detail:x} must show description: {texts:?}"
             );
             assert!(
@@ -5219,10 +5693,10 @@ mod tests {
         ] {
             let placed = make_placed(0, detail, 0x1, 199, 200);
             let tmpl = catalog.get(placed.item.key);
-            let lines = build_item_tooltip_lines(&placed, tmpl, Some(&tables), true);
-            let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+            let lines = call_tooltip(&placed, tmpl, true);
+            let texts: Vec<String> = lines.iter().map(TooltipLine::plain_text).collect();
             assert!(
-                texts.contains(&desc),
+                texts.iter().any(|t| t == desc),
                 "detail 0x{detail:x} must show description: {texts:?}"
             );
             assert!(
@@ -5233,10 +5707,9 @@ mod tests {
 
         // Flag 0x10000 suppresses durability even on identified ordinary equipment, while keeping affixes and description.
         let masked = make_placed(0, 103, 0x1 | 0x10000, 199, 200);
-        let masked_lines =
-            build_item_tooltip_lines(&masked, catalog.get(masked.item.key), Some(&tables), true);
-        let masked_texts: Vec<&str> = masked_lines.iter().map(|l| l.text.as_str()).collect();
-        assert!(masked_texts.contains(&"Cap flavor"));
+        let masked_lines = call_tooltip(&masked, catalog.get(masked.item.key), true);
+        let masked_texts: Vec<String> = masked_lines.iter().map(TooltipLine::plain_text).collect();
+        assert!(masked_texts.iter().any(|t| t == "Cap flavor"));
         assert!(masked_texts.iter().any(|t| t.starts_with("The luc +")));
         assert!(
             !masked_texts.iter().any(|t| t.starts_with("Độ bền:")),
@@ -5245,22 +5718,20 @@ mod tests {
 
         // Usable consumable (genre 1) shows description and no durability.
         let usable = make_placed(1, 0, 0x1, 199, 200);
-        let usable_lines =
-            build_item_tooltip_lines(&usable, catalog.get(usable.item.key), Some(&tables), false);
-        assert!(usable_lines.iter().any(|l| l.text == "Consumable flavor"));
-        assert!(!usable_lines.iter().any(|l| l.text.starts_with("Độ bền:")));
+        let usable_lines = call_tooltip(&usable, catalog.get(usable.item.key), false);
+        assert!(usable_lines
+            .iter()
+            .any(|l| l.plain_text() == "Consumable flavor"));
+        assert!(!usable_lines
+            .iter()
+            .any(|l| l.plain_text().starts_with("Độ bền:")));
 
         // Identified broken detail 0x6c shows red durability.
         let broken_6c = make_placed(0, 0x6c, 0x1, 0, 200);
-        let broken_6c_lines = build_item_tooltip_lines(
-            &broken_6c,
-            catalog.get(broken_6c.item.key),
-            Some(&tables),
-            true,
-        );
+        let broken_6c_lines = call_tooltip(&broken_6c, catalog.get(broken_6c.item.key), true);
         assert!(broken_6c_lines
             .iter()
-            .any(|l| l.text == "Độ bền: 0/200" && l.color == [235, 90, 90]));
+            .any(|l| l.plain_text() == "Độ bền: 0/200" && l.first_color() == Some([235, 90, 90])));
     }
 
     #[test]
