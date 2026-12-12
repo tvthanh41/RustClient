@@ -56,6 +56,10 @@ Version info extracted from `.rsrc` (UTF-16LE):
 >
 > **STRICT RULE:** Never search or use any other `z_unpacked.exe` or temporary binaries in `Dev2021` or other folders. Always verify the SHA-256 matches `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`.
 
+### 1.3. Live Test VM Access (Gitignored Credentials)
+
+When inspecting the live GameServer VM (`SO2GameSvrD`, loose server tables/scripts, or `tcpdump` packet captures), read the SSH connection details, hostkey fingerprint, and server paths from the gitignored root file [`.vm-credentials.local`](file:///d:/Games/Volam/RustClient/.vm-credentials.local). **Never copy credentials into tracked documentation, code, or git commits.**
+
 ---
 
 ## 2. Tooling Matrix (Verified 2026-11-07)

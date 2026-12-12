@@ -18,3 +18,6 @@ Cargo.lock
 /rea_work/
 
 .tmp.driveupload/
+
+# Local test VM SSH credentials (never commit)
+/.vm-credentials.local

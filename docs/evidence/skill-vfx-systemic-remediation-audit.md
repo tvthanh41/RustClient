@@ -122,3 +122,23 @@
 - **Verification Plan:**
   1. Enable `tracing::debug!` drop logging in `WorldSyncHandler::on_missile_sync` (`TASK-22-72B`) so any `S2C 0x2b` packet from `192.168.45.130` is immediately observable in `jx2-client.log`.
   2. Capture a live `pcap` (or attach Frida to `z.exe` hooking `0x005e9f00` `OnCollision`, `0x004e5b60` `S2C 0x2b`, `0x004e5640` `S2C 0x7e`, and `0x0045cf10` `PlaySFX`) during an empty-ground cast of Skill `110` on `192.168.45.130`, then append the observed finding as a dated addendum here before implementing any empty-ground fallback.
+
+---
+
+## Addendum (2026-12-12) — Resolution of `U-22-72-1` (Collision-Only Verified)
+
+- **Confidence:** `observed`
+- **Closure Status:** `U-22-72-1` is **closed**. Client disassembly (`z_unpacked.exe`), live VM server audit (`SO2GameSvrD`), live port `6666` wire capture, and original-client live re-verification agree 100%: `Type == 0`, `AutoExplode == 0` missiles (`skill_id = 110`, Missile `67`) play `CollisionSFX` (`丐帮\306_c(六合拳法).3e`) **strictly on valid target collision**, never on empty ground and never via `S2C 0x2b`. Do **not** add an empty-ground fallback.
+
+### Independent Verification Evidence
+1. **Live VM Server Audit (`$VM_GAMESERVER_DIR`, connection details in gitignored `.vm-credentials.local`):**
+   - `SO2GameSvrD` (`26,586,944` bytes, unpacked ELF64, SHA-256 `3f81cc902b03503a77588d1edc5eb8668b1065e62ad1aa2234cf512ba77488ce`): executable `PT_LOAD[0]` (`0x400000..0x1a1c72e`) matches local `SO2GameSvrD_unpacked.bin` across `352 / 354` 64 KiB chunks; the only code diff is `2` bytes at `VA 0x726c9f..0x726ca0` (`cmp eax, 0` → `cmp eax, 0x144`, unrelated to missiles). `AutoExplode` loader (`0x68f22b`, default `0`), `SendMissleSync` (`0x64ae3e`), `KMissle::OnFly` (`0xe2494c`, gate `0xe249e4`), and `KMissle::OnCollision` (`0xe27224`) are byte-for-byte identical.
+   - `LD_PRELOAD` hooks in `run.sh` (`libequip_cd.so` hooking `0x9c1fec`; `libnpc_state_title.so` hooking `KNpc::Activate` at `0x5aa094`) do not touch missiles or `S2C 0x2b`.
+   - `data/settings_s.pak` (`3,532,496` bytes, SHA-256 `3a738f52b39a45d730f98fe87464702c43b441109f93cafc7a4e1309185e5cb0`), loose `settings/skill/missles.txt` (row `67`: `Type=0`, `LifeTime=2`, `Speed=60`, `MoveKind=1`, `CollidRangeW/H=9`, `DamageRangeW/H=11`, `AutoExplode=""`), `settings/skill/skills.txt` (rows `110`, `239`), `settings/skill/missle_res.txt` (row `67`), `settings/skill/skill_res.txt` (row `110`), and `script/skill/丐帮净衣/六合拳法.lua` all match the local baseline.
+2. **Live Wire Capture (`tcpdump -i ens33 -s 0 -U 'tcp port 6666'`, 120s, `4,523` packets, `523,560` bytes):**
+   - Stream is plaintext (`WithIdentify4` C2S / `Standard4` S2C); `6,437 / 6,437` C2S bytes and `189,089 / 189,089` S2C bytes decoded with `0` framing errors.
+   - Across `20` total skill casts — including **12 casts of Skill `110` (`Lục Hợp Quyền Pháp`, lv 6)** hitting 1–2 monsters each, plus Skills `105`, `111`, `112`, `334`, and `108` — the server emitted **0 `S2C 0x2b` (`MissileSync`)** and **0 `S2C 0x75` (`MissileRemove`)** packets.
+   - Every Skill `110` cast transmitted only `S2C 0x26` (`cmd=3`, `skill=110`, `lv=6`, ground `(x, y)`), `S2C 0x72` (cooldown), and `S2C 0x34` (mana), followed `+0.448s..+0.578s` later on monster hit by `S2C 0x35` (`CombatHit`) + `S2C 0x27` (`NpcSecondarySync`) + `S2C 0x26` (`cmd=8`).
+3. **Original Client Live Re-Verification (2026-12-12):**
+   - Live testing in the original client confirmed the orange ground AoE (`丐帮\306_c(六合拳法).3e`) renders **only when a collision occurs**, not on empty ground.
+

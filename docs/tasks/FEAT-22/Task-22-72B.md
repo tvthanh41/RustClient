@@ -5,14 +5,14 @@
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3h — stop and re-plan before exceeding 4.5h
 - **Depends on:** [TASK-22-72A](Task-22-72A.md) (must be Completed)
-- **Evidence:** [docs/evidence/skill-vfx-systemic-remediation-audit.md](../../evidence/skill-vfx-systemic-remediation-audit.md) — §1, §2 (Defects 2 & 3), §3, §4 (`U-22-72-1`)
+- **Evidence:** [docs/evidence/skill-vfx-systemic-remediation-audit.md](../../evidence/skill-vfx-systemic-remediation-audit.md) — §1, §2 (Defects 2 & 3), §3, §4 & Addendum (2026-12-12, `U-22-72-1` closed: collision-only)
 
 ## Goal
 Ensure missiles launched by non-local entities spawned via `S2C 0x7e`/`S2C 0x40`/direct `WorldState::spawn*` (or unbound local players) evaluate deterministic pairwise relations instead of collapsing to `ConservativeUnknown -> false`, and pass resolved `dir`, `SkillMissileOverrides`, `tracing::debug!` drop diagnostics, and immediate `consume_chained_skill_events()` in `S2C 0x2b` (`on_missile_sync`).
 
 ## STOP — report back, do not improvise, if:
 - Any existing `relation.rs` unit or integration test for local-viewer nameplate colors/targeting changes behavior — keep `evaluate_verified_prefix_with_lookup` untouched for UI/targeting callers and add a dedicated missile pairwise fallback helper.
-- Live capture evidence for `U-22-72-1` requires changing `is_valid_skill_level` or `launcher_exists` gates — do not relax `0x0046d118..0x0046d154` or `0x0059a2e5..0x0059a2f6` without an evidence addendum.
+- Any change would relax `is_valid_skill_level` or `launcher_exists` gates in `S2C 0x2b` — keep legacy parity with `0x0046d118..0x0046d154` and `0x0059a2e5..0x0059a2f6`, and do not add any empty-ground fallback for `AutoExplode == 0` missiles (`U-22-72-1` closed as collision-only).
 
 ## Pre-flight
 1. `git status` clean; on `feat/FEAT-22-live-client-playability-remediation` with `TASK-22-72A` committed.
@@ -64,9 +64,9 @@ Run: `cargo test -p jx2-combat --lib --test missile_engine_tests --test missile_
 Expect: all pass, 0 failed.
 
 ### Step 3 — Tests in `crates/jx2-world/tests/missile_vfx_remediation_tests.rs`
-1. `non_local_provisional_and_direct_spawn_missiles_collide_per_valid_object`
+1. `non_local_provisional_and_direct_spawn_missiles_collide_per_valid_object` (including Skill `110` emitting `306_c` on hostile collision and not on empty ground)
 2. `s2c_0x2b_preserves_launcher_dir_and_lua_missile_overrides`
-3. `s2c_0x2b_empty_ground_collision_skill_110_emits_306_c_and_target_sfx`
+3. `s2c_0x2b_phase2_collision_emits_collision_sfx_and_chained_skill_events` (verifies `Type == 1` `S2C 0x2b` `phase == 2` collision emits `CollisionSFX` and immediately runs `consume_chained_skill_events()`)
 
 Run: `cargo test -p jx2-world --lib --test missile_simulation_tests --test missile_vfx_remediation_tests --test network_sync_tests`
 Expect: all pass, 0 failed.
@@ -78,7 +78,7 @@ Expect: all pass, 0 failed.
 
 ## Done when
 - [ ] `non_local_provisional_and_direct_spawn_missiles_collide_per_valid_object` passes (production caller: `WorldState::step_tick -> WorldMissileOccupancy::entity_matches_valid_mask`).
-- [ ] `s2c_0x2b_preserves_launcher_dir_and_lua_missile_overrides` & `s2c_0x2b_empty_ground_collision_skill_110_emits_306_c_and_target_sfx` pass (production caller: `WorldSyncHandler::on_missile_sync -> MissileEngine::apply_s2c_sync`).
+- [ ] `s2c_0x2b_preserves_launcher_dir_and_lua_missile_overrides` & `s2c_0x2b_phase2_collision_emits_collision_sfx_and_chained_skill_events` pass (production caller: `WorldSyncHandler::on_missile_sync -> MissileEngine::apply_s2c_sync`).
 - [ ] Scoped tests pass: `cargo test -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests` and `cargo test -p jx2-world --lib --test missile_simulation_tests --test missile_vfx_remediation_tests --test network_sync_tests`.
 - [ ] Scoped lint & format clean: `cargo clippy -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests -- -D warnings`, `cargo clippy -p jx2-world --lib --test missile_simulation_tests --test missile_vfx_remediation_tests -- -D warnings`, and `cargo fmt -p jx2-combat -p jx2-world -- --check`.
 - [ ] Sweep: `apply_s2c_sync` in `crates/` shows all callers pass resolved `dir` and `overrides`.
