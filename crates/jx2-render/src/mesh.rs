@@ -12,7 +12,39 @@
 //! - Accumulates bone weights onto vertices (up to 4 influences per vertex, normalized).
 //! - Extracts attachment sockets (`MeshSocket`) with local matrices and parent bone bindings.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use crate::error::RenderError;
+
+/// Monotonic identifier for immutable `MeshFile` geometry payloads (`0` = uncached/transient).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MeshId(pub u64);
+
+static NEXT_MESH_ID: AtomicU64 = AtomicU64::new(1);
+
+impl MeshId {
+    /// Sentinel for transient or mutated meshes that must bypass persistent GPU VB/IB caching.
+    pub const UNCACHED: Self = Self(0);
+
+    /// Mints a new monotonically increasing non-zero `MeshId`.
+    #[inline]
+    pub fn next() -> Self {
+        Self(NEXT_MESH_ID.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// Returns `true` if this mesh may be stored in `MeshGpuCache`.
+    #[inline]
+    pub const fn is_cacheable(self) -> bool {
+        self.0 != 0
+    }
+}
+
+impl Default for MeshId {
+    #[inline]
+    fn default() -> Self {
+        Self::next()
+    }
+}
 
 /// Header signature constant: ASCII `'MESH'` as little-endian u32 (`0x4d455348`),
 /// or bytes `b"HSEM"`.
@@ -138,6 +170,8 @@ pub struct MeshSubset {
 /// Complete parsed 3D Mesh container (`mesh_media_t`).
 #[derive(Debug, Clone)]
 pub struct MeshFile {
+    /// Unique monotonic identifier for GPU buffer caching; preserved on `Clone`.
+    pub id: MeshId,
     /// List of vertices with positions, normals, UVs, and skinning weights.
     pub vertices: Vec<MeshVertex>,
     /// Index buffer (triangle vertex indices).
@@ -634,6 +668,7 @@ impl MeshFile {
         }
 
         Ok(Self {
+            id: MeshId::next(),
             vertices,
             indices,
             subsets,
@@ -641,6 +676,12 @@ impl MeshFile {
             sockets,
             max_blend_weights_per_vertex: max_blend_weights,
         })
+    }
+
+    /// Marks this mesh as uncached after in-place vertex mutation (e.g. `.3e` vertex morphing).
+    #[inline]
+    pub fn invalidate_id(&mut self) {
+        self.id = MeshId::UNCACHED;
     }
 
     /// Returns true if this is a skinned skeletal mesh.
@@ -788,6 +829,16 @@ mod tests {
         assert!(!mesh.is_skinned());
         assert_eq!(mesh.subsets.len(), 1);
         assert_eq!(mesh.subsets[0].index_count, 3);
+        assert!(mesh.id.is_cacheable());
+
+        let mesh2 = MeshFile::parse(&raw).expect("Must parse second synthetic mesh");
+        assert!(mesh2.id > mesh.id);
+
+        let mut cloned = mesh.clone();
+        assert_eq!(cloned.id, mesh.id);
+        cloned.invalidate_id();
+        assert_eq!(cloned.id, MeshId::UNCACHED);
+        assert!(!cloned.id.is_cacheable());
     }
 
     #[test]

@@ -359,7 +359,7 @@ fn run_smoke_test(client_path: &Path) -> Result<(), Box<dyn std::error::Error>> 
     // 3. Initialize Headless Graphics Context & EntityRenderPipeline
     let render_config = RenderConfig::default();
     let ctx = GraphicsContext::new_headless(800, 600, render_config)?;
-    let pipeline = EntityRenderPipeline::new(
+    let mut pipeline = EntityRenderPipeline::new(
         ctx.device(),
         ctx.texture_format,
         Some(wgpu::TextureFormat::Depth24Plus),
@@ -1317,7 +1317,8 @@ impl ApplicationHandler for MapDemoApp {
                         let _ = scene.render(ctx, &view);
 
                         // Pass 2: Render 3D Hardware-Skinned Paperdoll, Mount, Weapons, NPCs & BladeTrail
-                        if let (Some(pipeline), Some(tex_cache)) = (&self.pipeline, &self.tex_cache)
+                        if let (Some(pipeline), Some(tex_cache)) =
+                            (&mut self.pipeline, &self.tex_cache)
                         {
                             let ambient = scene
                                 .time_ambient

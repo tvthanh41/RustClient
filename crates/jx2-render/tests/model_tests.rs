@@ -52,6 +52,7 @@ fn make_synthetic_mesh(num_bones: usize, has_sockets: bool) -> MeshFile {
     }
 
     MeshFile {
+        id: jx2_render::MeshId::next(),
         vertices: vec![MeshVertex::default()],
         indices: vec![0, 0, 0],
         subsets: vec![MeshSubset {

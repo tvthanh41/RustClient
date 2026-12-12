@@ -365,6 +365,7 @@ fn make_ndc_quad_mesh(half_extent: f32, z: f32) -> Arc<MeshFile> {
     ];
     let indices = vec![0, 2, 1, 0, 3, 2];
     Arc::new(MeshFile {
+        id: jx2_render::MeshId::next(),
         vertices,
         indices,
         subsets: vec![MeshSubset {
@@ -554,7 +555,7 @@ fn test_headless_clear_and_render_scene_queue_mesh_and_ground_sprite() {
         .expect("headless context must own offscreen_view");
     let depth_view = create_depth_24_plus(ctx.device(), 128, 128);
 
-    let pipeline = EntityRenderPipeline::new(
+    let mut pipeline = EntityRenderPipeline::new(
         ctx.device(),
         ctx.texture_format,
         Some(wgpu::TextureFormat::Depth24Plus),
@@ -669,7 +670,7 @@ fn test_headless_ground_opaque_sprite_does_not_occlude_mesh_behind_z_half() {
         .expect("headless context must own offscreen_view");
     let depth_view = create_depth_24_plus(ctx.device(), 128, 128);
 
-    let pipeline = EntityRenderPipeline::new(
+    let mut pipeline = EntityRenderPipeline::new(
         ctx.device(),
         ctx.texture_format,
         Some(wgpu::TextureFormat::Depth24Plus),
@@ -866,7 +867,7 @@ fn two_subset_model_draws_two_ranges_with_distinct_textures() {
         .expect("headless context must own offscreen_view");
     let depth_view = create_depth_24_plus(ctx.device(), 128, 128);
 
-    let pipeline = EntityRenderPipeline::new(
+    let mut pipeline = EntityRenderPipeline::new(
         ctx.device(),
         ctx.texture_format,
         Some(wgpu::TextureFormat::Depth24Plus),
@@ -902,6 +903,7 @@ fn two_subset_model_draws_two_ranges_with_distinct_textures() {
         0.5,
     );
     let mesh = Arc::new(MeshFile {
+        id: jx2_render::MeshId::next(),
         vertices,
         indices,
         subsets,
@@ -1092,7 +1094,7 @@ fn opacity_stage_subset_cuts_out_and_opaque_draws_before_transparent() {
         .expect("headless context must own offscreen_view");
     let depth_view = create_depth_24_plus(ctx.device(), 128, 128);
 
-    let pipeline = EntityRenderPipeline::new(
+    let mut pipeline = EntityRenderPipeline::new(
         ctx.device(),
         ctx.texture_format,
         Some(wgpu::TextureFormat::Depth24Plus),
@@ -1169,6 +1171,7 @@ fn opacity_stage_subset_cuts_out_and_opaque_draws_before_transparent() {
     );
 
     let mesh = Arc::new(MeshFile {
+        id: jx2_render::MeshId::next(),
         vertices,
         indices,
         subsets,
@@ -1264,7 +1267,7 @@ fn test_headless_depth_disabled_mesh_renders_over_closer_opaque_mesh() {
         .expect("headless context must own offscreen_view");
     let depth_view = create_depth_24_plus(ctx.device(), 128, 128);
 
-    let pipeline = EntityRenderPipeline::new(
+    let mut pipeline = EntityRenderPipeline::new(
         ctx.device(),
         ctx.texture_format,
         Some(wgpu::TextureFormat::Depth24Plus),

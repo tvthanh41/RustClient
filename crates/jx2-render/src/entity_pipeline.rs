@@ -10,14 +10,17 @@
 //! - Seamless depth testing and 2.5D Isometric projection matching `world_to_screen`.
 
 use std::collections::HashMap;
+use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 use wgpu::util::DeviceExt;
 
 use crate::fx::BladeRibbonVertex;
 use crate::material::{MaterialFile, MaterialSubset, MaterialSubsetFlags};
-use crate::mesh::{MeshFile, MeshVertex};
+use crate::mesh::{MeshFile, MeshId, MeshVertex};
 use crate::model::{Model3D, SkeletalPose, MAT4_IDENTITY};
 use crate::scene_queue::{BlendMode, SceneItem, SceneLayer, SceneQueue};
 use crate::spr_anim::SpriteQuad;
+use crate::terrain::CameraUniform;
 
 /// WGSL shader source for 2D batched sprite quads.
 pub const SPRITE_SHADER_WGSL: &str = include_str!("shaders/sprite.wgsl");
@@ -55,11 +58,318 @@ pub fn resolve_material_slot(
     }
 }
 
+/// Default maximum number of static meshes retained in `MeshGpuCache`.
+pub const DEFAULT_MESH_GPU_CACHE_CAPACITY: usize = 512;
+
+const INITIAL_MODEL_SLAB_SLOTS: usize = 64;
+const INITIAL_BONE_SLAB_SLOTS: usize = 16;
+const INITIAL_SPRITE_VERTEX_QUADS: usize = 64;
+const INITIAL_SPRITE_INDEX_QUADS: usize = 256;
+
+#[inline]
+const fn align_up(size: usize, align: usize) -> usize {
+    let rem = size % align;
+    if rem == 0 {
+        size
+    } else {
+        size + (align - rem)
+    }
+}
+
+fn upload_mesh_buffers(
+    device: &wgpu::Device,
+    mesh: &MeshFile,
+    label: &'static str,
+) -> (wgpu::Buffer, wgpu::Buffer) {
+    let gpu_vertices: Vec<GpuSkinnedVertex> = mesh
+        .vertices
+        .iter()
+        .map(GpuSkinnedVertex::from_mesh_vertex)
+        .collect();
+    let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some(label),
+        contents: bytemuck::cast_slice(&gpu_vertices),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
+    let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some(label),
+        contents: bytemuck::cast_slice(&mesh.indices),
+        usage: wgpu::BufferUsages::INDEX,
+    });
+    (vertex_buffer, index_buffer)
+}
+
+fn build_sprite_quad_indices(quad_count: usize) -> Vec<u32> {
+    let mut indices = Vec::with_capacity(quad_count * 6);
+    for q in 0..quad_count as u32 {
+        let base = q * 4;
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    indices
+}
+
+struct CachedMeshBuffers {
+    vertex_buffer: wgpu::Buffer,
+    index_buffer: wgpu::Buffer,
+    last_used_frame: u64,
+}
+
+/// Bounded LRU cache of immutable GPU vertex/index buffers keyed by `MeshId`.
+pub struct MeshGpuCache {
+    entries: HashMap<MeshId, CachedMeshBuffers>,
+    capacity: usize,
+    frame_counter: u64,
+    total_uploads: u64,
+}
+
+impl MeshGpuCache {
+    /// Creates a new cache with the given maximum entry count (clamped to at least `1`).
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            capacity: capacity.max(1),
+            frame_counter: 0,
+            total_uploads: 0,
+        }
+    }
+
+    fn begin_frame(&mut self) {
+        self.frame_counter = self.frame_counter.wrapping_add(1);
+    }
+
+    /// Returns cached `(vertex_buffer, index_buffer)` for `mesh.id`, uploading on miss.
+    /// Meshes with `MeshId::UNCACHED` bypass the cache and return transient buffers.
+    pub fn get_or_upload(
+        &mut self,
+        device: &wgpu::Device,
+        mesh: &MeshFile,
+    ) -> (wgpu::Buffer, wgpu::Buffer) {
+        if !mesh.id.is_cacheable() {
+            return upload_mesh_buffers(device, mesh, "jx2_transient_mesh");
+        }
+        let frame = self.frame_counter;
+        if let Some(entry) = self.entries.get_mut(&mesh.id) {
+            entry.last_used_frame = frame;
+            return (entry.vertex_buffer.clone(), entry.index_buffer.clone());
+        }
+        if self.entries.len() >= self.capacity {
+            if let Some(evict_id) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used_frame)
+                .map(|(&id, _)| id)
+            {
+                self.entries.remove(&evict_id);
+            }
+        }
+        let (vertex_buffer, index_buffer) = upload_mesh_buffers(device, mesh, "jx2_cached_mesh");
+        self.total_uploads += 1;
+        self.entries.insert(
+            mesh.id,
+            CachedMeshBuffers {
+                vertex_buffer: vertex_buffer.clone(),
+                index_buffer: index_buffer.clone(),
+                last_used_frame: frame,
+            },
+        );
+        (vertex_buffer, index_buffer)
+    }
+
+    /// Number of meshes currently cached on the GPU.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Returns `true` if no meshes are cached.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Total number of GPU mesh uploads performed since creation.
+    #[inline]
+    pub fn total_uploads(&self) -> u64 {
+        self.total_uploads
+    }
+
+    /// Updates the maximum cached mesh capacity, immediately evicting LRU entries if needed.
+    pub fn set_capacity(&mut self, capacity: usize) {
+        self.capacity = capacity.max(1);
+        while self.entries.len() > self.capacity {
+            if let Some(evict_id) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used_frame)
+                .map(|(&id, _)| id)
+            {
+                self.entries.remove(&evict_id);
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+struct DynamicUniformSlab {
+    label: &'static str,
+    buffer: wgpu::Buffer,
+    stride: usize,
+    capacity_slots: usize,
+    generation: u64,
+    staging: Vec<u8>,
+    used_slots: usize,
+    has_identity_slot_zero: bool,
+}
+
+impl DynamicUniformSlab {
+    fn new_model(device: &wgpu::Device, align: usize, initial_slots: usize) -> Self {
+        let stride = align_up(std::mem::size_of::<ModelUniforms>(), align);
+        let capacity_slots = initial_slots.max(1);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("jx2_model_uniform_slab"),
+            size: (capacity_slots * stride) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            label: "jx2_model_uniform_slab",
+            buffer,
+            stride,
+            capacity_slots,
+            generation: 1,
+            staging: Vec::with_capacity(capacity_slots * stride),
+            used_slots: 0,
+            has_identity_slot_zero: false,
+        }
+    }
+
+    fn create_bone_buffer(
+        device: &wgpu::Device,
+        label: &'static str,
+        capacity_slots: usize,
+        stride: usize,
+    ) -> wgpu::Buffer {
+        let mut init_bytes = vec![0u8; capacity_slots * stride];
+        let identity = BonePaletteUniform::default();
+        let id_bytes = bytemuck::bytes_of(&identity);
+        init_bytes[..id_bytes.len()].copy_from_slice(id_bytes);
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents: &init_bytes,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        })
+    }
+
+    fn new_bone(device: &wgpu::Device, align: usize, initial_slots: usize) -> Self {
+        let stride = align_up(std::mem::size_of::<BonePaletteUniform>(), align);
+        let capacity_slots = initial_slots.max(2);
+        let label = "jx2_bone_uniform_slab";
+        let buffer = Self::create_bone_buffer(device, label, capacity_slots, stride);
+        Self {
+            label,
+            buffer,
+            stride,
+            capacity_slots,
+            generation: 1,
+            staging: Vec::with_capacity((capacity_slots - 1) * stride),
+            used_slots: 1,
+            has_identity_slot_zero: true,
+        }
+    }
+
+    fn begin_frame(&mut self) {
+        self.staging.clear();
+        self.used_slots = usize::from(self.has_identity_slot_zero);
+    }
+
+    fn push_bytes(&mut self, data: &[u8]) -> u32 {
+        let slot = self.used_slots;
+        let start = self.staging.len();
+        self.staging.resize(start + self.stride, 0);
+        self.staging[start..start + data.len()].copy_from_slice(data);
+        self.used_slots += 1;
+        (slot * self.stride) as u32
+    }
+
+    fn push_pose(&mut self, pose: &SkeletalPose) -> u32 {
+        if pose.bone_palette.is_empty() {
+            return 0;
+        }
+        let uniform = BonePaletteUniform::from_pose(pose);
+        self.push_bytes(bytemuck::bytes_of(&uniform))
+    }
+
+    fn flush(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if self.used_slots > self.capacity_slots {
+            while self.capacity_slots < self.used_slots {
+                self.capacity_slots = self.capacity_slots.saturating_mul(2).max(1);
+            }
+            self.buffer = if self.has_identity_slot_zero {
+                Self::create_bone_buffer(device, self.label, self.capacity_slots, self.stride)
+            } else {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(self.label),
+                    size: (self.capacity_slots * self.stride) as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            };
+            self.generation += 1;
+        }
+        if !self.staging.is_empty() {
+            let write_offset = if self.has_identity_slot_zero {
+                self.stride as u64
+            } else {
+                0
+            };
+            queue.write_buffer(&self.buffer, write_offset, &self.staging);
+        }
+    }
+}
+
+/// Snapshot of `EntityRenderPipeline` GPU cache, slab, and sprite batching state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EntityPipelineCacheStats {
+    pub mesh_cache_len: usize,
+    pub mesh_cache_uploads: u64,
+    pub model_bind_group_cache_len: usize,
+    pub model_bind_group_creates: u64,
+    pub sprite_bind_group_cache_len: usize,
+    pub model_slab_capacity: usize,
+    pub model_slab_generation: u64,
+    pub bone_slab_capacity: usize,
+    pub bone_slab_generation: u64,
+    pub last_sprite_batch_count: usize,
+    pub last_sprite_quad_count: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BoundPipelineKey {
+    Skinned {
+        blend_mode: BlendMode,
+        depth_test: bool,
+    },
+    Sprite {
+        blend_mode: BlendMode,
+        depth_test: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BoundGroup0Key {
+    SceneLit,
+    SceneUnlit,
+    SpriteTex(Option<u32>),
+}
+
 struct SubsetDraw {
     index_start: u32,
     index_count: u32,
-    bind_group: wgpu::BindGroup,
+    effective_tex_key: Option<u32>,
     blend_mode: BlendMode,
+    model_offset: u32,
+    bone_offset: u32,
 }
 
 struct SubsetDrawInputs<'a> {
@@ -68,9 +378,8 @@ struct SubsetDrawInputs<'a> {
     subset_texture_hashes: &'a [Option<u32>],
     fallback_hash: Option<u32>,
     fallback_blend: BlendMode,
-    model_buffer: &'a wgpu::Buffer,
-    bone_buffer: &'a wgpu::Buffer,
-    bind_group_label: &'static str,
+    model_offset: u32,
+    bone_offset: u32,
 }
 
 /// GPU vertex format for 2D batched sprite rendering.
@@ -319,6 +628,33 @@ pub struct EntityRenderPipeline {
     /// Depth-disabled (`Always`, `depth_write = false`) 2D Sprite and 3D Skinned Mesh pipelines.
     sprite_no_depth: [wgpu::RenderPipeline; 4],
     skinned_no_depth: [wgpu::RenderPipeline; 4],
+
+    /// Persistent GPU cache for immutable static/skinned mesh VBs and IBs.
+    mesh_cache: MeshGpuCache,
+    /// Growable dynamic-offset uniform slabs for per-model and per-bone-palette data.
+    model_slab: DynamicUniformSlab,
+    bone_slab: DynamicUniformSlab,
+    /// Cached group-1 BindGroups keyed by `(tex_cache_id, effective_tex_key)`.
+    model_bind_groups: HashMap<(u64, Option<u32>), wgpu::BindGroup>,
+    cached_slab_generations: (u64, u64),
+    model_bind_group_creates: u64,
+
+    /// Persistent scene-level uniform buffers and group-0 BindGroups.
+    scene_buffer: wgpu::Buffer,
+    scene_bind_group: wgpu::BindGroup,
+    unlit_scene_buffer: wgpu::Buffer,
+    unlit_scene_bind_group: wgpu::BindGroup,
+
+    /// Persistent 2D sprite camera uniform, static quad index buffer, growable VB, and BG cache.
+    sprite_camera_buffer: wgpu::Buffer,
+    sprite_index_buffer: wgpu::Buffer,
+    sprite_index_quad_capacity: usize,
+    sprite_vertex_buffer: wgpu::Buffer,
+    sprite_vertex_quad_capacity: usize,
+    sprite_vertices_staging: Vec<GpuSpriteVertex>,
+    sprite_bind_groups: HashMap<(u64, Option<u32>), wgpu::BindGroup>,
+    last_sprite_batch_count: usize,
+    last_sprite_quad_count: usize,
 }
 
 impl EntityRenderPipeline {
@@ -397,25 +733,29 @@ impl EntityRenderPipeline {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("jx2_skinned_model_bind_group_layout"),
                 entries: &[
-                    // binding 0: ModelUniforms
+                    // binding 0: ModelUniforms (dynamic offset)
                     wgpu::BindGroupLayoutEntry {
                         binding: 0,
                         visibility: wgpu::ShaderStages::VERTEX,
                         ty: wgpu::BindingType::Buffer {
                             ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
+                            has_dynamic_offset: true,
+                            min_binding_size: NonZeroU64::new(
+                                std::mem::size_of::<ModelUniforms>() as u64
+                            ),
                         },
                         count: None,
                     },
-                    // binding 1: BonePaletteUniform
+                    // binding 1: BonePaletteUniform (dynamic offset)
                     wgpu::BindGroupLayoutEntry {
                         binding: 1,
                         visibility: wgpu::ShaderStages::VERTEX,
                         ty: wgpu::BindingType::Buffer {
                             ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
+                            has_dynamic_offset: true,
+                            min_binding_size: NonZeroU64::new(
+                                std::mem::size_of::<BonePaletteUniform>() as u64,
+                            ),
                         },
                         count: None,
                     },
@@ -659,6 +999,66 @@ impl EntityRenderPipeline {
             ),
         ];
 
+        let uniform_align = (device.limits().min_uniform_buffer_offset_alignment as usize).max(256);
+        let model_slab =
+            DynamicUniformSlab::new_model(device, uniform_align, INITIAL_MODEL_SLAB_SLOTS);
+        let bone_slab =
+            DynamicUniformSlab::new_bone(device, uniform_align, INITIAL_BONE_SLAB_SLOTS);
+        let cached_slab_generations = (model_slab.generation, bone_slab.generation);
+
+        let default_scene = SkinnedSceneUniforms::default();
+        let scene_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("jx2_skinned_scene_uniform_buf"),
+            contents: bytemuck::bytes_of(&default_scene),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("jx2_skinned_scene_bg"),
+            layout: &scene_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: scene_buffer.as_entire_binding(),
+            }],
+        });
+
+        let unlit_scene_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("jx2_skinned_unlit_scene_uniform_buf"),
+            contents: bytemuck::bytes_of(&default_scene),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let unlit_scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("jx2_skinned_unlit_scene_bg"),
+            layout: &scene_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: unlit_scene_buffer.as_entire_binding(),
+            }],
+        });
+
+        let default_camera = CameraUniform {
+            viewport_size: [1.0, 1.0],
+            _padding: [0.0, 0.0],
+            ambient_rgba: [1.0, 1.0, 1.0, 1.0],
+        };
+        let sprite_camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("jx2_sprite_camera_uniform_buf"),
+            contents: bytemuck::bytes_of(&default_camera),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let sprite_quad_indices = build_sprite_quad_indices(INITIAL_SPRITE_INDEX_QUADS);
+        let sprite_index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("jx2_sprite_quad_ib"),
+            contents: bytemuck::cast_slice(&sprite_quad_indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        let sprite_vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("jx2_sprite_quad_vb"),
+            size: (INITIAL_SPRITE_VERTEX_QUADS * 4 * std::mem::size_of::<GpuSpriteVertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
         Self {
             sprite_bind_group_layout,
             scene_bind_group_layout,
@@ -673,7 +1073,138 @@ impl EntityRenderPipeline {
             skinned_additive,
             sprite_no_depth,
             skinned_no_depth,
+            mesh_cache: MeshGpuCache::new(DEFAULT_MESH_GPU_CACHE_CAPACITY),
+            model_slab,
+            bone_slab,
+            model_bind_groups: HashMap::new(),
+            cached_slab_generations,
+            model_bind_group_creates: 0,
+            scene_buffer,
+            scene_bind_group,
+            unlit_scene_buffer,
+            unlit_scene_bind_group,
+            sprite_camera_buffer,
+            sprite_index_buffer,
+            sprite_index_quad_capacity: INITIAL_SPRITE_INDEX_QUADS,
+            sprite_vertex_buffer,
+            sprite_vertex_quad_capacity: INITIAL_SPRITE_VERTEX_QUADS,
+            sprite_vertices_staging: Vec::with_capacity(INITIAL_SPRITE_VERTEX_QUADS * 4),
+            sprite_bind_groups: HashMap::new(),
+            last_sprite_batch_count: 0,
+            last_sprite_quad_count: 0,
         }
+    }
+
+    /// Returns a snapshot of internal GPU cache, uniform slab, and sprite batch metrics.
+    #[inline]
+    pub fn cache_stats(&self) -> EntityPipelineCacheStats {
+        EntityPipelineCacheStats {
+            mesh_cache_len: self.mesh_cache.len(),
+            mesh_cache_uploads: self.mesh_cache.total_uploads(),
+            model_bind_group_cache_len: self.model_bind_groups.len(),
+            model_bind_group_creates: self.model_bind_group_creates,
+            sprite_bind_group_cache_len: self.sprite_bind_groups.len(),
+            model_slab_capacity: self.model_slab.capacity_slots,
+            model_slab_generation: self.model_slab.generation,
+            bone_slab_capacity: self.bone_slab.capacity_slots,
+            bone_slab_generation: self.bone_slab.generation,
+            last_sprite_batch_count: self.last_sprite_batch_count,
+            last_sprite_quad_count: self.last_sprite_quad_count,
+        }
+    }
+
+    /// Configures the maximum number of cached static meshes in `MeshGpuCache`.
+    pub fn set_mesh_cache_capacity(&mut self, capacity: usize) {
+        self.mesh_cache.set_capacity(capacity);
+    }
+
+    fn sync_model_bind_group_cache_generations(&mut self) {
+        let gens = (self.model_slab.generation, self.bone_slab.generation);
+        if self.cached_slab_generations != gens {
+            self.model_bind_groups.clear();
+            self.cached_slab_generations = gens;
+        }
+    }
+
+    fn ensure_model_bind_group(
+        &mut self,
+        device: &wgpu::Device,
+        tex_cache: &EntityTextureCache,
+        effective_tex_key: Option<u32>,
+    ) {
+        let key = (tex_cache.cache_id, effective_tex_key);
+        if self.model_bind_groups.contains_key(&key) {
+            return;
+        }
+        let tex_view = effective_tex_key
+            .and_then(|h| tex_cache.get_view(h))
+            .unwrap_or(&tex_cache.fallback_view);
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("jx2_model_cached_bg"),
+            layout: &self.model_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.model_slab.buffer,
+                        offset: 0,
+                        size: NonZeroU64::new(std::mem::size_of::<ModelUniforms>() as u64),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.bone_slab.buffer,
+                        offset: 0,
+                        size: NonZeroU64::new(std::mem::size_of::<BonePaletteUniform>() as u64),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(tex_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&tex_cache.sampler),
+                },
+            ],
+        });
+        self.model_bind_group_creates += 1;
+        self.model_bind_groups.insert(key, bg);
+    }
+
+    fn ensure_sprite_bind_group(
+        &mut self,
+        device: &wgpu::Device,
+        tex_cache: &EntityTextureCache,
+        effective_tex_key: Option<u32>,
+    ) {
+        let key = (tex_cache.cache_id, effective_tex_key);
+        if self.sprite_bind_groups.contains_key(&key) {
+            return;
+        }
+        let tex_view = effective_tex_key
+            .and_then(|h| tex_cache.get_view(h))
+            .unwrap_or(&tex_cache.fallback_view);
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("jx2_sprite_cached_bg"),
+            layout: &self.sprite_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.sprite_camera_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(tex_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&tex_cache.sampler),
+                },
+            ],
+        });
+        self.sprite_bind_groups.insert(key, bg);
     }
 
     /// Returns the appropriate sprite pipeline for the given blend mode.
@@ -728,7 +1259,7 @@ impl EntityRenderPipeline {
     /// and an optional 3D weapon `BladeTrail` ribbon over an already-rendered terrain target view.
     #[allow(clippy::too_many_arguments)]
     pub fn render_models_and_trail(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         target_view: &wgpu::TextureView,
@@ -757,7 +1288,7 @@ impl EntityRenderPipeline {
     /// viewport (`[x, y, w, h]`), scissor rect (`[x, y, w, h]`), and color clear value.
     #[allow(clippy::too_many_arguments)]
     pub fn render_models_in_viewport(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         target_view: &wgpu::TextureView,
@@ -786,7 +1317,7 @@ impl EntityRenderPipeline {
 
     #[allow(clippy::too_many_arguments)]
     fn render_models_inner(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         target_view: &wgpu::TextureView,
@@ -803,20 +1334,9 @@ impl EntityRenderPipeline {
             return;
         }
 
-        let scene_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("jx2_skinned_scene_uniform_buf"),
-            contents: bytemuck::bytes_of(scene_uniforms),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
-
-        let scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("jx2_skinned_scene_bg"),
-            layout: &self.scene_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: scene_buffer.as_entire_binding(),
-            }],
-        });
+        self.mesh_cache.begin_frame();
+        self.model_slab.begin_frame();
+        self.bone_slab.begin_frame();
 
         struct PreparedDraw {
             vertex_buffer: wgpu::Buffer,
@@ -832,56 +1352,47 @@ impl EntityRenderPipeline {
             }
 
             let morph_positions = model.evaluate_morph_positions();
-            let gpu_vertices: Vec<GpuSkinnedVertex> = model
-                .mesh
-                .vertices
-                .iter()
-                .enumerate()
-                .map(|(idx, v)| {
-                    let mut gv = GpuSkinnedVertex::from_mesh_vertex(v);
-                    if let Some(ref morph) = morph_positions {
+            let (vertex_buffer, index_buffer) = if let Some(ref morph) = morph_positions {
+                let gpu_vertices: Vec<GpuSkinnedVertex> = model
+                    .mesh
+                    .vertices
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, v)| {
+                        let mut gv = GpuSkinnedVertex::from_mesh_vertex(v);
                         if let Some(&pos) = morph.get(idx) {
                             gv.pos = pos;
                             gv.bone_weights = [0.0; 4];
                         }
-                    }
-                    gv
-                })
-                .collect();
-
-            let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("jx2_model_vb"),
-                contents: bytemuck::cast_slice(&gpu_vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-
-            let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("jx2_model_ib"),
-                contents: bytemuck::cast_slice(&model.mesh.indices),
-                usage: wgpu::BufferUsages::INDEX,
-            });
+                        gv
+                    })
+                    .collect();
+                let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("jx2_morphed_model_vb"),
+                    contents: bytemuck::cast_slice(&gpu_vertices),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+                let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("jx2_morphed_model_ib"),
+                    contents: bytemuck::cast_slice(&model.mesh.indices),
+                    usage: wgpu::BufferUsages::INDEX,
+                });
+                (vb, ib)
+            } else {
+                self.mesh_cache.get_or_upload(device, &model.mesh)
+            };
 
             let pose = model.evaluate_pose();
-            let bone_uniform = BonePaletteUniform::from_pose(&pose);
             let model_uniform = ModelUniforms {
                 world_transform: model.world_transform,
                 tint_color,
             };
+            let model_offset = self
+                .model_slab
+                .push_bytes(bytemuck::bytes_of(&model_uniform));
+            let bone_offset = self.bone_slab.push_pose(&pose);
 
-            let model_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("jx2_model_uniform_buf"),
-                contents: bytemuck::bytes_of(&model_uniform),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
-
-            let bone_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("jx2_bone_uniform_buf"),
-                contents: bytemuck::bytes_of(&bone_uniform),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
-
-            let subsets = self.build_subset_draws(
-                device,
+            let subsets = Self::build_subset_draws(
                 tex_cache,
                 SubsetDrawInputs {
                     mesh: &model.mesh,
@@ -889,9 +1400,8 @@ impl EntityRenderPipeline {
                     subset_texture_hashes: &model.subset_texture_hashes,
                     fallback_hash: tex_hash.or(model.texture_hash),
                     fallback_blend: BlendMode::Opaque,
-                    model_buffer: &model_buffer,
-                    bone_buffer: &bone_buffer,
-                    bind_group_label: "jx2_model_bg",
+                    model_offset,
+                    bone_offset,
                 },
             );
             if subsets.is_empty() {
@@ -906,8 +1416,8 @@ impl EntityRenderPipeline {
         }
 
         // Optional 3D BladeTrail ribbon draw
-        if let Some((vertex_buffer, index_buffer, index_count, bind_group)) =
-            self.prepare_trail_draw(device, tex_cache, trail_vertices)
+        if let Some((vertex_buffer, index_buffer, index_count, model_offset, bone_offset)) =
+            self.prepare_trail_draw(device, trail_vertices)
         {
             prepared.push(PreparedDraw {
                 vertex_buffer,
@@ -915,14 +1425,28 @@ impl EntityRenderPipeline {
                 subsets: vec![SubsetDraw {
                     index_start: 0,
                     index_count,
-                    bind_group,
+                    effective_tex_key: None,
                     blend_mode: BlendMode::Additive,
+                    model_offset,
+                    bone_offset,
                 }],
             });
         }
 
         if prepared.is_empty() && clear_color.is_none() {
             return;
+        }
+
+        if !prepared.is_empty() {
+            queue.write_buffer(&self.scene_buffer, 0, bytemuck::bytes_of(scene_uniforms));
+            self.model_slab.flush(device, queue);
+            self.bone_slab.flush(device, queue);
+            self.sync_model_bind_group_cache_generations();
+            for draw in &prepared {
+                for subset in &draw.subsets {
+                    self.ensure_model_bind_group(device, tex_cache, subset.effective_tex_key);
+                }
+            }
         }
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -972,13 +1496,23 @@ impl EntityRenderPipeline {
                     rpass.set_scissor_rect(x, y, w, h);
                 }
 
+                let mut last_pipeline: Option<BlendMode> = None;
+                let mut scene_bg_bound = false;
                 for draw in &prepared {
                     rpass.set_vertex_buffer(0, draw.vertex_buffer.slice(..));
                     rpass.set_index_buffer(draw.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                     for subset in &draw.subsets {
-                        rpass.set_pipeline(self.get_skinned_pipeline(subset.blend_mode));
-                        rpass.set_bind_group(0, &scene_bind_group, &[]);
-                        rpass.set_bind_group(1, &subset.bind_group, &[]);
+                        if last_pipeline != Some(subset.blend_mode) {
+                            rpass.set_pipeline(self.get_skinned_pipeline(subset.blend_mode));
+                            last_pipeline = Some(subset.blend_mode);
+                        }
+                        if !scene_bg_bound {
+                            rpass.set_bind_group(0, &self.scene_bind_group, &[]);
+                            scene_bg_bound = true;
+                        }
+                        let bg = &self.model_bind_groups
+                            [&(tex_cache.cache_id, subset.effective_tex_key)];
+                        rpass.set_bind_group(1, bg, &[subset.model_offset, subset.bone_offset]);
                         rpass.draw_indexed(
                             subset.index_start..subset.index_start + subset.index_count,
                             0,
@@ -996,7 +1530,7 @@ impl EntityRenderPipeline {
     /// 3D weapon `BladeTrail` ribbon over an already-rendered color target (`LoadOp::Load`).
     #[allow(clippy::too_many_arguments)]
     pub fn render_scene_queue(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         target_view: &wgpu::TextureView,
@@ -1008,6 +1542,8 @@ impl EntityRenderPipeline {
         trail_vertices: &[BladeRibbonVertex],
     ) {
         if scene.is_empty() && trail_vertices.is_empty() {
+            self.last_sprite_batch_count = 0;
+            self.last_sprite_quad_count = 0;
             return;
         }
 
@@ -1020,58 +1556,10 @@ impl EntityRenderPipeline {
             indices
         };
 
-        let scene_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("jx2_scene_queue_skinned_uniform_buf"),
-            contents: bytemuck::bytes_of(scene_uniforms),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
-
-        let scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("jx2_scene_queue_skinned_bg"),
-            layout: &self.scene_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: scene_buffer.as_entire_binding(),
-            }],
-        });
-
-        let unlit_scene_uniforms = SkinnedSceneUniforms {
-            view_proj: scene_uniforms.view_proj,
-            light_dir: [0.0; 4],
-            ambient_color: [1.0, 1.0, 1.0, 1.0],
-            diffuse_color: [0.0, 0.0, 0.0, 1.0],
-        };
-        let unlit_scene_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("jx2_scene_queue_unlit_uniform_buf"),
-            contents: bytemuck::bytes_of(&unlit_scene_uniforms),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
-        let unlit_scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("jx2_scene_queue_unlit_bg"),
-            layout: &self.scene_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: unlit_scene_buffer.as_entire_binding(),
-            }],
-        });
-
-        let sprite_camera = crate::terrain::CameraUniform {
-            viewport_size: [viewport_size.0.max(1) as f32, viewport_size.1.max(1) as f32],
-            _padding: [0.0, 0.0],
-            ambient_rgba: [1.0, 1.0, 1.0, 1.0],
-        };
-        let sprite_camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("jx2_scene_queue_sprite_camera_buf"),
-            contents: bytemuck::bytes_of(&sprite_camera),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-
-        const SPRITE_QUAD_INDICES: [u32; 6] = [0, 1, 2, 0, 2, 3];
-        let sprite_index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("jx2_scene_queue_sprite_ib"),
-            contents: bytemuck::cast_slice(&SPRITE_QUAD_INDICES),
-            usage: wgpu::BufferUsages::INDEX,
-        });
+        self.mesh_cache.begin_frame();
+        self.model_slab.begin_frame();
+        self.bone_slab.begin_frame();
+        self.sprite_vertices_staging.clear();
 
         enum PreparedSceneDraw {
             Skinned {
@@ -1081,9 +1569,10 @@ impl EntityRenderPipeline {
                 depth_test: bool,
                 unlit: bool,
             },
-            Sprite {
-                vertex_buffer: wgpu::Buffer,
-                bind_group: wgpu::BindGroup,
+            SpriteBatch {
+                first_quad: u32,
+                quad_count: u32,
+                effective_tex_key: Option<u32>,
                 blend_mode: BlendMode,
                 depth_test: bool,
             },
@@ -1092,7 +1581,7 @@ impl EntityRenderPipeline {
             #[inline]
             fn depth_test(&self) -> bool {
                 match self {
-                    Self::Skinned { depth_test, .. } | Self::Sprite { depth_test, .. } => {
+                    Self::Skinned { depth_test, .. } | Self::SpriteBatch { depth_test, .. } => {
                         *depth_test
                     }
                 }
@@ -1100,6 +1589,11 @@ impl EntityRenderPipeline {
         }
 
         let mut prepared = Vec::with_capacity(items.len() + 1);
+        let mut has_lit_mesh = false;
+        let mut has_unlit_mesh = false;
+        let mut max_sprite_batch_quads: usize = 0;
+        let mut sprite_batch_count: usize = 0;
+        let mut sprite_quad_count: usize = 0;
 
         for &idx in &sorted_indices {
             let sort_item = &items[idx];
@@ -1109,47 +1603,19 @@ impl EntityRenderPipeline {
                         continue;
                     }
 
-                    let gpu_vertices: Vec<GpuSkinnedVertex> = m
-                        .mesh
-                        .vertices
-                        .iter()
-                        .map(GpuSkinnedVertex::from_mesh_vertex)
-                        .collect();
-
-                    let vertex_buffer =
-                        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("jx2_scene_mesh_vb"),
-                            contents: bytemuck::cast_slice(&gpu_vertices),
-                            usage: wgpu::BufferUsages::VERTEX,
-                        });
-                    let index_buffer =
-                        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("jx2_scene_mesh_ib"),
-                            contents: bytemuck::cast_slice(&m.mesh.indices),
-                            usage: wgpu::BufferUsages::INDEX,
-                        });
+                    let (vertex_buffer, index_buffer) =
+                        self.mesh_cache.get_or_upload(device, &m.mesh);
 
                     let model_uniform = ModelUniforms {
                         world_transform: m.world_transform,
                         tint_color: m.tint,
                     };
-                    let bone_uniform = BonePaletteUniform::from_pose(&m.pose);
+                    let model_offset = self
+                        .model_slab
+                        .push_bytes(bytemuck::bytes_of(&model_uniform));
+                    let bone_offset = self.bone_slab.push_pose(&m.pose);
 
-                    let model_buffer =
-                        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("jx2_scene_mesh_model_buf"),
-                            contents: bytemuck::bytes_of(&model_uniform),
-                            usage: wgpu::BufferUsages::UNIFORM,
-                        });
-                    let bone_buffer =
-                        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("jx2_scene_mesh_bone_buf"),
-                            contents: bytemuck::bytes_of(&bone_uniform),
-                            usage: wgpu::BufferUsages::UNIFORM,
-                        });
-
-                    let subsets = self.build_subset_draws(
-                        device,
+                    let subsets = Self::build_subset_draws(
                         tex_cache,
                         SubsetDrawInputs {
                             mesh: &m.mesh,
@@ -1157,13 +1623,18 @@ impl EntityRenderPipeline {
                             subset_texture_hashes: &m.subset_texture_hashes,
                             fallback_hash: m.texture_hash,
                             fallback_blend: m.blend_mode,
-                            model_buffer: &model_buffer,
-                            bone_buffer: &bone_buffer,
-                            bind_group_label: "jx2_scene_mesh_bg",
+                            model_offset,
+                            bone_offset,
                         },
                     );
                     if subsets.is_empty() {
                         continue;
+                    }
+
+                    if m.unlit {
+                        has_unlit_mesh = true;
+                    } else {
+                        has_lit_mesh = true;
                     }
 
                     prepared.push(PreparedSceneDraw::Skinned {
@@ -1176,37 +1647,13 @@ impl EntityRenderPipeline {
                 }
                 SceneItem::Sprite(s) => {
                     let quad_verts = GpuSpriteVertex::from_sprite_quad(&s.quad);
-                    let vertex_buffer =
-                        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("jx2_scene_sprite_vb"),
-                            contents: bytemuck::cast_slice(&quad_verts),
-                            usage: wgpu::BufferUsages::VERTEX,
-                        });
+                    let first_quad = (self.sprite_vertices_staging.len() / 4) as u32;
+                    self.sprite_vertices_staging.extend_from_slice(&quad_verts);
+                    sprite_quad_count += 1;
 
-                    let tex_view = u32::try_from(s.texture_id)
+                    let effective_tex_key = u32::try_from(s.texture_id)
                         .ok()
-                        .filter(|&h| h != 0)
-                        .and_then(|h| tex_cache.get_view(h))
-                        .unwrap_or(&tex_cache.fallback_view);
-
-                    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("jx2_scene_sprite_bg"),
-                        layout: &self.sprite_bind_group_layout,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: sprite_camera_buffer.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: wgpu::BindingResource::TextureView(tex_view),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 2,
-                                resource: wgpu::BindingResource::Sampler(&tex_cache.sampler),
-                            },
-                        ],
-                    });
+                        .filter(|&h| h != 0 && tex_cache.get_view(h).is_some());
 
                     // sprite.wgsl outputs z = 0.0; disable depth writes on Ground sprites so 3D meshes are not occluded (see docs/evidence/live-world-render-and-tick-seam.md).
                     let blend_mode = if depth_view.is_some()
@@ -1218,9 +1665,31 @@ impl EntityRenderPipeline {
                         s.blend_mode
                     };
 
-                    prepared.push(PreparedSceneDraw::Sprite {
-                        vertex_buffer,
-                        bind_group,
+                    if let Some(PreparedSceneDraw::SpriteBatch {
+                        quad_count,
+                        effective_tex_key: prev_tex,
+                        blend_mode: prev_blend,
+                        depth_test: prev_depth,
+                        ..
+                    }) = prepared.last_mut()
+                    {
+                        if *prev_tex == effective_tex_key
+                            && *prev_blend == blend_mode
+                            && *prev_depth == s.depth_test
+                        {
+                            *quad_count += 1;
+                            max_sprite_batch_quads =
+                                max_sprite_batch_quads.max(*quad_count as usize);
+                            continue;
+                        }
+                    }
+
+                    sprite_batch_count += 1;
+                    max_sprite_batch_quads = max_sprite_batch_quads.max(1);
+                    prepared.push(PreparedSceneDraw::SpriteBatch {
+                        first_quad,
+                        quad_count: 1,
+                        effective_tex_key,
                         blend_mode,
                         depth_test: s.depth_test,
                     });
@@ -1228,25 +1697,116 @@ impl EntityRenderPipeline {
             }
         }
 
-        if let Some((vertex_buffer, index_buffer, index_count, bind_group)) =
-            self.prepare_trail_draw(device, tex_cache, trail_vertices)
+        if let Some((vertex_buffer, index_buffer, index_count, model_offset, bone_offset)) =
+            self.prepare_trail_draw(device, trail_vertices)
         {
+            has_lit_mesh = true;
             prepared.push(PreparedSceneDraw::Skinned {
                 vertex_buffer,
                 index_buffer,
                 subsets: vec![SubsetDraw {
                     index_start: 0,
                     index_count,
-                    bind_group,
+                    effective_tex_key: None,
                     blend_mode: BlendMode::Additive,
+                    model_offset,
+                    bone_offset,
                 }],
                 depth_test: true,
                 unlit: false,
             });
         }
 
+        self.last_sprite_batch_count = sprite_batch_count;
+        self.last_sprite_quad_count = sprite_quad_count;
+
         if prepared.is_empty() {
             return;
+        }
+
+        if has_lit_mesh {
+            queue.write_buffer(&self.scene_buffer, 0, bytemuck::bytes_of(scene_uniforms));
+        }
+        if has_unlit_mesh {
+            let unlit_scene_uniforms = SkinnedSceneUniforms {
+                view_proj: scene_uniforms.view_proj,
+                light_dir: [0.0; 4],
+                ambient_color: [1.0, 1.0, 1.0, 1.0],
+                diffuse_color: [0.0, 0.0, 0.0, 1.0],
+            };
+            queue.write_buffer(
+                &self.unlit_scene_buffer,
+                0,
+                bytemuck::bytes_of(&unlit_scene_uniforms),
+            );
+        }
+
+        if has_lit_mesh || has_unlit_mesh {
+            self.model_slab.flush(device, queue);
+            self.bone_slab.flush(device, queue);
+            self.sync_model_bind_group_cache_generations();
+        }
+
+        if sprite_quad_count > 0 {
+            let sprite_camera = CameraUniform {
+                viewport_size: [viewport_size.0.max(1) as f32, viewport_size.1.max(1) as f32],
+                _padding: [0.0, 0.0],
+                ambient_rgba: [1.0, 1.0, 1.0, 1.0],
+            };
+            queue.write_buffer(
+                &self.sprite_camera_buffer,
+                0,
+                bytemuck::bytes_of(&sprite_camera),
+            );
+
+            if sprite_quad_count > self.sprite_vertex_quad_capacity {
+                while self.sprite_vertex_quad_capacity < sprite_quad_count {
+                    self.sprite_vertex_quad_capacity =
+                        self.sprite_vertex_quad_capacity.saturating_mul(2).max(1);
+                }
+                self.sprite_vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("jx2_sprite_quad_vb"),
+                    size: (self.sprite_vertex_quad_capacity
+                        * 4
+                        * std::mem::size_of::<GpuSpriteVertex>()) as u64,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+            }
+            queue.write_buffer(
+                &self.sprite_vertex_buffer,
+                0,
+                bytemuck::cast_slice(&self.sprite_vertices_staging),
+            );
+
+            if max_sprite_batch_quads > self.sprite_index_quad_capacity {
+                while self.sprite_index_quad_capacity < max_sprite_batch_quads {
+                    self.sprite_index_quad_capacity =
+                        self.sprite_index_quad_capacity.saturating_mul(2).max(1);
+                }
+                let quad_indices = build_sprite_quad_indices(self.sprite_index_quad_capacity);
+                self.sprite_index_buffer =
+                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("jx2_sprite_quad_ib"),
+                        contents: bytemuck::cast_slice(&quad_indices),
+                        usage: wgpu::BufferUsages::INDEX,
+                    });
+            }
+        }
+
+        for draw in &prepared {
+            match draw {
+                PreparedSceneDraw::Skinned { subsets, .. } => {
+                    for subset in subsets {
+                        self.ensure_model_bind_group(device, tex_cache, subset.effective_tex_key);
+                    }
+                }
+                PreparedSceneDraw::SpriteBatch {
+                    effective_tex_key, ..
+                } => {
+                    self.ensure_sprite_bind_group(device, tex_cache, *effective_tex_key);
+                }
+            }
         }
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1281,6 +1841,10 @@ impl EntityRenderPipeline {
                 multiview_mask: None,
             });
 
+            let mut last_pipeline: Option<BoundPipelineKey> = None;
+            let mut last_group0: Option<BoundGroup0Key> = None;
+            let mut sprite_buffers_bound = false;
+
             // Draw depth-tested items first, then depth-disabled overlay items (`flags = 0x10101`).
             for pass_depth_test in [true, false] {
                 for draw in prepared
@@ -1300,18 +1864,40 @@ impl EntityRenderPipeline {
                                 index_buffer.slice(..),
                                 wgpu::IndexFormat::Uint32,
                             );
-                            let bg = if *unlit {
-                                &unlit_scene_bind_group
+                            sprite_buffers_bound = false;
+                            let g0_key = if *unlit {
+                                BoundGroup0Key::SceneUnlit
                             } else {
-                                &scene_bind_group
+                                BoundGroup0Key::SceneLit
                             };
                             for subset in subsets {
-                                rpass.set_pipeline(self.get_skinned_pipeline_with_depth(
-                                    subset.blend_mode,
-                                    *depth_test,
-                                ));
-                                rpass.set_bind_group(0, bg, &[]);
-                                rpass.set_bind_group(1, &subset.bind_group, &[]);
+                                let pipe_key = BoundPipelineKey::Skinned {
+                                    blend_mode: subset.blend_mode,
+                                    depth_test: *depth_test,
+                                };
+                                if last_pipeline != Some(pipe_key) {
+                                    rpass.set_pipeline(self.get_skinned_pipeline_with_depth(
+                                        subset.blend_mode,
+                                        *depth_test,
+                                    ));
+                                    last_pipeline = Some(pipe_key);
+                                }
+                                if last_group0 != Some(g0_key) {
+                                    let bg = if *unlit {
+                                        &self.unlit_scene_bind_group
+                                    } else {
+                                        &self.scene_bind_group
+                                    };
+                                    rpass.set_bind_group(0, bg, &[]);
+                                    last_group0 = Some(g0_key);
+                                }
+                                let bg = &self.model_bind_groups
+                                    [&(tex_cache.cache_id, subset.effective_tex_key)];
+                                rpass.set_bind_group(
+                                    1,
+                                    bg,
+                                    &[subset.model_offset, subset.bone_offset],
+                                );
                                 rpass.draw_indexed(
                                     subset.index_start..subset.index_start + subset.index_count,
                                     0,
@@ -1319,22 +1905,43 @@ impl EntityRenderPipeline {
                                 );
                             }
                         }
-                        PreparedSceneDraw::Sprite {
-                            vertex_buffer,
-                            bind_group,
+                        PreparedSceneDraw::SpriteBatch {
+                            first_quad,
+                            quad_count,
+                            effective_tex_key,
                             blend_mode,
                             depth_test,
                         } => {
-                            rpass.set_pipeline(
-                                self.get_sprite_pipeline_with_depth(*blend_mode, *depth_test),
+                            let pipe_key = BoundPipelineKey::Sprite {
+                                blend_mode: *blend_mode,
+                                depth_test: *depth_test,
+                            };
+                            if last_pipeline != Some(pipe_key) {
+                                rpass.set_pipeline(
+                                    self.get_sprite_pipeline_with_depth(*blend_mode, *depth_test),
+                                );
+                                last_pipeline = Some(pipe_key);
+                            }
+                            let g0_key = BoundGroup0Key::SpriteTex(*effective_tex_key);
+                            if last_group0 != Some(g0_key) {
+                                let bg = &self.sprite_bind_groups
+                                    [&(tex_cache.cache_id, *effective_tex_key)];
+                                rpass.set_bind_group(0, bg, &[]);
+                                last_group0 = Some(g0_key);
+                            }
+                            if !sprite_buffers_bound {
+                                rpass.set_vertex_buffer(0, self.sprite_vertex_buffer.slice(..));
+                                rpass.set_index_buffer(
+                                    self.sprite_index_buffer.slice(..),
+                                    wgpu::IndexFormat::Uint32,
+                                );
+                                sprite_buffers_bound = true;
+                            }
+                            rpass.draw_indexed(
+                                0..(*quad_count * 6),
+                                (*first_quad * 4) as i32,
+                                0..1,
                             );
-                            rpass.set_bind_group(0, bind_group, &[]);
-                            rpass.set_vertex_buffer(0, vertex_buffer.slice(..));
-                            rpass.set_index_buffer(
-                                sprite_index_buffer.slice(..),
-                                wgpu::IndexFormat::Uint32,
-                            );
-                            rpass.draw_indexed(0..6, 0, 0..1);
                         }
                     }
                 }
@@ -1345,8 +1952,6 @@ impl EntityRenderPipeline {
     }
 
     fn build_subset_draws(
-        &self,
-        device: &wgpu::Device,
         tex_cache: &EntityTextureCache,
         inputs: SubsetDrawInputs<'_>,
     ) -> Vec<SubsetDraw> {
@@ -1389,43 +1994,20 @@ impl EntityRenderPipeline {
                 .copied()
                 .flatten()
                 .or(inputs.fallback_hash);
-            let tex_view = tex_hash
-                .and_then(|h| tex_cache.get_view(h))
-                .unwrap_or(&tex_cache.fallback_view);
+            let effective_tex_key = tex_hash.filter(|&h| tex_cache.get_view(h).is_some());
             let blend_mode = inputs
                 .material
                 .and_then(|m| m.subsets.get(mat_idx))
                 .map(resolve_subset_blend_mode)
                 .unwrap_or(inputs.fallback_blend);
 
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(inputs.bind_group_label),
-                layout: &self.model_bind_group_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: inputs.model_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: inputs.bone_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(tex_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::Sampler(&tex_cache.sampler),
-                    },
-                ],
-            });
-
             subsets.push(SubsetDraw {
                 index_start,
                 index_count,
-                bind_group,
+                effective_tex_key,
                 blend_mode,
+                model_offset: inputs.model_offset,
+                bone_offset: inputs.bone_offset,
             });
         }
 
@@ -1438,11 +2020,10 @@ impl EntityRenderPipeline {
     }
 
     fn prepare_trail_draw(
-        &self,
+        &mut self,
         device: &wgpu::Device,
-        tex_cache: &EntityTextureCache,
         trail_vertices: &[BladeRibbonVertex],
-    ) -> Option<(wgpu::Buffer, wgpu::Buffer, u32, wgpu::BindGroup)> {
+    ) -> Option<(wgpu::Buffer, wgpu::Buffer, u32, u32, u32)> {
         if trail_vertices.is_empty() {
             return None;
         }
@@ -1474,47 +2055,16 @@ impl EntityRenderPipeline {
             world_transform: MAT4_IDENTITY,
             tint_color: [0.4, 0.85, 1.0, 0.85],
         };
-        let bone_uniform = BonePaletteUniform::default();
-
-        let model_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("jx2_trail_model_buf"),
-            contents: bytemuck::bytes_of(&model_uniform),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let bone_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("jx2_trail_bone_buf"),
-            contents: bytemuck::bytes_of(&bone_uniform),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("jx2_trail_bg"),
-            layout: &self.model_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: model_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: bone_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&tex_cache.fallback_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::Sampler(&tex_cache.sampler),
-                },
-            ],
-        });
+        let model_offset = self
+            .model_slab
+            .push_bytes(bytemuck::bytes_of(&model_uniform));
 
         Some((
             vertex_buffer,
             index_buffer,
             trail_indices_u32.len() as u32,
-            bind_group,
+            model_offset,
+            0,
         ))
     }
 }
@@ -1641,8 +2191,12 @@ pub fn build_preview_world_transform(yaw_rad: f32, scale: f32, offset_y: f32) ->
     ]
 }
 
+static NEXT_TEXTURE_CACHE_ID: AtomicU64 = AtomicU64::new(1);
+
 /// GPU 2D Texture Cache for 3D Entity `.tga` textures.
 pub struct EntityTextureCache {
+    /// Monotonic identity distinguishing separate `EntityTextureCache` instances for BindGroup caching.
+    cache_id: u64,
     /// Default fallback 4x4 white/shaded texture when an entity lacks a `.tga` texture.
     pub fallback_texture: wgpu::Texture,
     /// View into `fallback_texture`.
@@ -1701,6 +2255,7 @@ impl EntityTextureCache {
         });
 
         Self {
+            cache_id: NEXT_TEXTURE_CACHE_ID.fetch_add(1, Ordering::Relaxed),
             fallback_texture,
             fallback_view,
             sampler,

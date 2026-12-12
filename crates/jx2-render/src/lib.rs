@@ -40,9 +40,10 @@ pub use coords::{
 };
 pub use entity_pipeline::{
     build_preview_ortho_view_proj, build_preview_view_proj, build_preview_world_transform,
-    resolve_material_slot, resolve_subset_blend_mode, BonePaletteUniform, EntityRenderPipeline,
-    EntityTextureCache, GpuSkinnedVertex, GpuSpriteVertex, ModelUniforms, SkinnedSceneUniforms,
-    MAX_BONES_PER_PALETTE, SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,
+    resolve_material_slot, resolve_subset_blend_mode, BonePaletteUniform, EntityPipelineCacheStats,
+    EntityRenderPipeline, EntityTextureCache, GpuSkinnedVertex, GpuSpriteVertex, MeshGpuCache,
+    ModelUniforms, SkinnedSceneUniforms, DEFAULT_MESH_GPU_CACHE_CAPACITY, MAX_BONES_PER_PALETTE,
+    SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,
 };
 pub use error::RenderError;
 pub use fx::{
@@ -61,8 +62,8 @@ pub use material::{
     MaterialTextureStage, MIN_MTL_HEADER_SIZE, MTL_MAGIC,
 };
 pub use mesh::{
-    derive_local_bind_matrices, BoneKind, MeshBone, MeshFile, MeshSocket, MeshSubset, MeshVertex,
-    MESH_MAGIC, MIN_MESH_HEADER_SIZE,
+    derive_local_bind_matrices, BoneKind, MeshBone, MeshFile, MeshId, MeshSocket, MeshSubset,
+    MeshVertex, MESH_MAGIC, MIN_MESH_HEADER_SIZE,
 };
 pub use model::{
     mat4_invert, mat4_lerp, mat4_mul, Model3D, PaperdollCharacter, SkeletalPose, SocketAttachment,

@@ -6,9 +6,10 @@ use jx2_combat::MissilePhase;
 use jx2_nav::VisualPositionReconciler;
 use jx2_render::{
     clear_color_target, hash_gbk_path, ActiveRegionGrid, BlendMode, GraphicsContext, GroundTileRef,
-    IsometricCamera, MaterialSubsetFlags, MeshFile, MeshSubset, MeshVertex, Model3D, RegionCoord,
-    RegionData, RenderConfig, SceneLayer, WorFile, WorldMpsCoord, ANI_EOF_SENTINEL, ANI_MAGIC,
-    EFFECT_3E_MAGIC_3DE, MAT4_IDENTITY, MESH_MAGIC, MIN_MESH_HEADER_SIZE, MTL_MAGIC, SPR_MAGIC,
+    IsometricCamera, MaterialSubsetFlags, MeshFile, MeshId, MeshSubset, MeshVertex, Model3D,
+    RegionCoord, RegionData, RenderConfig, SceneItem, SceneLayer, WorFile, WorldMpsCoord,
+    ANI_EOF_SENTINEL, ANI_MAGIC, EFFECT_3E_MAGIC_3DE, MAT4_IDENTITY, MESH_MAGIC,
+    MIN_MESH_HEADER_SIZE, MTL_MAGIC, SPR_MAGIC,
 };
 use jx2_screens::host::{startup_fonts, ScreenHost};
 use jx2_screens::{WorldGpuRenderer, WorldRenderInputs};
@@ -200,6 +201,7 @@ fn make_world_quad_mesh(x_min: f32, x_max: f32, y_min: f32, y_max: f32) -> Arc<M
         },
     ];
     Arc::new(MeshFile {
+        id: jx2_render::MeshId::next(),
         vertices,
         indices: vec![0, 1, 2, 0, 2, 3],
         subsets: vec![MeshSubset {
@@ -1510,4 +1512,209 @@ fn separate_opacity_tga_masks_opaque_diffuse_in_world_renderer() {
         right_half_non_clear_pixels, 0,
         "masked subset 1 right half (x >= 64) must remain CLEAR_COLOR (not fallback white or opaque diffuse), got {right_half_non_clear_pixels} non-clear pixels"
     );
+}
+
+fn build_single_emitter_3e(
+    emitter_type: u8,
+    base_size: [f32; 2],
+    base_height: f32,
+    seg_u: u32,
+    seg_v: u32,
+    spr_path: &[u8],
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(EFFECT_3E_MAGIC_3DE);
+    out.extend_from_slice(&0u32.to_le_bytes()); // version
+    out.extend_from_slice(&1u32.to_le_bytes()); // num_emitters
+    out.extend_from_slice(&1000u32.to_le_bytes()); // duration_ms
+    out.extend_from_slice(&18.0f32.to_le_bytes()); // frame_rate
+    out.extend_from_slice(&[0u8; 12]); // header padding to 32 bytes
+
+    let mut emitter = vec![0u8; 144];
+    emitter[0] = emitter_type;
+    emitter[4..7].copy_from_slice(b"vfx");
+    emitter[0x30..0x34].copy_from_slice(&base_size[0].to_le_bytes());
+    emitter[0x34..0x38].copy_from_slice(&base_size[1].to_le_bytes());
+    emitter[0x38..0x3c].copy_from_slice(&base_height.to_le_bytes());
+    emitter[0x3c..0x40].copy_from_slice(&seg_u.to_le_bytes());
+    emitter[0x40..0x44].copy_from_slice(&seg_v.to_le_bytes());
+    emitter[0x44..0x44 + spr_path.len()].copy_from_slice(spr_path);
+    out.extend_from_slice(&emitter);
+
+    // 6 empty keyframe track counts
+    out.extend_from_slice(&[0u8; 24]);
+    out
+}
+
+#[test]
+fn headless_type3_and_type4_3e_meshes_bypass_mesh_gpu_cache_without_eviction() {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let temp_dir = std::env::temp_dir().join(format!(
+        "jx2_3e_mesh_cache_test_{}_{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(temp_dir.join("spr/missile")).expect("create spr dir");
+    std::fs::create_dir_all(temp_dir.join("effect/missile")).expect("create effect dir");
+
+    std::fs::write(
+        temp_dir.join("spr/missile/vfx.spr"),
+        build_solid_4x4_spr([240, 120, 40]),
+    )
+    .expect("write vfx.spr");
+    std::fs::write(
+        temp_dir.join("effect/missile/quad.3e"),
+        build_single_emitter_3e(1, [48.0, 48.0], 0.0, 0, 0, br"\spr\missile\vfx.spr"),
+    )
+    .expect("write quad.3e");
+    std::fs::write(
+        temp_dir.join("effect/missile/sphere.3e"),
+        build_single_emitter_3e(3, [32.0, 32.0], 0.0, 6, 8, br"\spr\missile\vfx.spr"),
+    )
+    .expect("write sphere.3e");
+    std::fs::write(
+        temp_dir.join("effect/missile/cylinder.3e"),
+        build_single_emitter_3e(4, [24.0, 24.0], 48.0, 8, 0, br"\spr\missile\vfx.spr"),
+    )
+    .expect("write cylinder.3e");
+
+    let disk_vfs = Arc::new(VirtualFileSystem::new(&temp_dir, FindFileMode::DiskFirst));
+    let sim = WorldSimulation::new(base_client_vfs()).expect("WorldSimulation must initialize");
+
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let (target_tex, target_view) = create_offscreen_target(&ctx, 128, 128);
+
+    let mut camera = IsometricCamera::new(128, 128);
+    camera.look_at(500, 500, Some(5500));
+
+    let mut world_renderer = WorldGpuRenderer::new(&ctx, (128, 128));
+    // Capacity 1 guarantees any transient insertion immediately evicts the persistent unit_quad_mesh.
+    world_renderer.set_entity_mesh_cache_capacity(1);
+
+    let mut frame = RenderFrame::default();
+    frame.missiles.push(MissileRenderDescriptor {
+        def_id: 1,
+        phase: MissilePhase::Fly,
+        world_mps: (500, 420),
+        height: 0,
+        dir: 0,
+        sfx_raw: br"\effect\missile\quad.3e".to_vec(),
+        elapsed_ms: 0.0,
+        crit: false,
+    });
+    let warmup_inputs = WorldRenderInputs {
+        map_generation: 0,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&frame),
+        vfs: Some(&disk_vfs),
+        sim: &sim,
+        local_pos_mps: Some((500.0, 420.0)),
+        local_attacking: false,
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &warmup_inputs, 100);
+    let after_warmup = world_renderer.entity_pipeline_cache_stats();
+    assert_eq!(
+        after_warmup.mesh_cache_len, 1,
+        "persistent unit_quad_mesh from Type 1 .3e must populate MeshGpuCache"
+    );
+    assert_eq!(
+        after_warmup.mesh_cache_uploads, 1,
+        "warmup frame must perform exactly 1 cached mesh upload"
+    );
+
+    frame.missiles.push(MissileRenderDescriptor {
+        def_id: 2,
+        phase: MissilePhase::Fly,
+        world_mps: (480, 420),
+        height: 0,
+        dir: 0,
+        sfx_raw: br"\effect\missile\sphere.3e".to_vec(),
+        elapsed_ms: 16.0,
+        crit: false,
+    });
+    frame.missiles.push(MissileRenderDescriptor {
+        def_id: 3,
+        phase: MissilePhase::Fly,
+        world_mps: (520, 420),
+        height: 0,
+        dir: 0,
+        sfx_raw: br"\effect\missile\cylinder.3e".to_vec(),
+        elapsed_ms: 16.0,
+        crit: false,
+    });
+    let active_inputs = WorldRenderInputs {
+        map_generation: 0,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&frame),
+        vfs: Some(&disk_vfs),
+        sim: &sim,
+        local_pos_mps: Some((500.0, 420.0)),
+        local_attacking: false,
+    };
+
+    let composed = world_renderer.compose_scene_queue(&ctx, &active_inputs, &frame);
+    let vfx_mesh_ids: Vec<MeshId> = composed
+        .items()
+        .iter()
+        .filter_map(|sort_item| match &sort_item.item {
+            SceneItem::Mesh(mesh_item) => Some(mesh_item.mesh.id),
+            SceneItem::Sprite(_) => None,
+        })
+        .collect();
+    assert_eq!(
+        vfx_mesh_ids.len(),
+        3,
+        "Type 1 quad + Type 3 sphere + Type 4 cylinder must all emit VfxMesh items"
+    );
+    assert_eq!(
+        vfx_mesh_ids.iter().filter(|id| id.is_cacheable()).count(),
+        1,
+        "only persistent unit_quad_mesh may have a cacheable MeshId, got {vfx_mesh_ids:?}"
+    );
+    assert_eq!(
+        vfx_mesh_ids
+            .iter()
+            .filter(|&&id| id == MeshId::UNCACHED)
+            .count(),
+        2,
+        "per-frame Type 3 sphere and Type 4 cylinder meshes must use MeshId::UNCACHED, got {vfx_mesh_ids:?}"
+    );
+
+    for frame_idx in 0..4u32 {
+        world_renderer.render_world(
+            &ctx,
+            &target_view,
+            CLEAR_COLOR,
+            &active_inputs,
+            116 + frame_idx * 16,
+        );
+    }
+
+    let after_transient = world_renderer.entity_pipeline_cache_stats();
+    assert_eq!(
+        after_transient.mesh_cache_len, 1,
+        "per-frame sphere/cylinder .3e emitters must not insert into MeshGpuCache"
+    );
+    assert_eq!(
+        after_transient.mesh_cache_uploads, 1,
+        "per-frame sphere/cylinder .3e emitters must not evict or re-upload persistent unit_quad_mesh"
+    );
+
+    let pixels = readback_rgba8(&ctx, &target_tex, 128, 128);
+    let lit_pixels = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[0] > 30 || px[1] > 30 || px[2] > 40)
+        .count();
+    assert!(
+        lit_pixels > 0,
+        "rendered Type 1/3/4 .3e frame must still produce visible pixels"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }

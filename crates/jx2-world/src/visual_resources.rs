@@ -1262,6 +1262,7 @@ mod tests {
     fn optional_mesh_gate_rejects_empty_and_non_finite_geometry() {
         let valid_vertex = MeshVertex::default();
         let valid_mesh = MeshFile {
+            id: jx2_render::MeshId::next(),
             vertices: vec![valid_vertex, valid_vertex, valid_vertex],
             indices: vec![0, 1, 2],
             subsets: Vec::new(),
@@ -1272,6 +1273,7 @@ mod tests {
         assert!(is_valid_optional_mesh("weapon", "valid.mesh", &valid_mesh));
 
         let empty_vertices = MeshFile {
+            id: jx2_render::MeshId::next(),
             vertices: Vec::new(),
             indices: vec![0, 1, 2],
             subsets: Vec::new(),
@@ -1286,6 +1288,7 @@ mod tests {
         ));
 
         let empty_faces = MeshFile {
+            id: jx2_render::MeshId::next(),
             vertices: vec![valid_vertex, valid_vertex, valid_vertex],
             indices: Vec::new(),
             subsets: Vec::new(),
@@ -1300,6 +1303,7 @@ mod tests {
         ));
 
         let non_finite = MeshFile {
+            id: jx2_render::MeshId::next(),
             vertices: vec![
                 MeshVertex {
                     position: [f32::NAN, 0.0, 0.0],
@@ -1325,6 +1329,7 @@ mod tests {
 
         let valid_vertex = MeshVertex::default();
         let make_mesh = |v0: MeshVertex| MeshFile {
+            id: jx2_render::MeshId::next(),
             vertices: vec![v0, valid_vertex, valid_vertex],
             indices: vec![0, 1, 2],
             subsets: Vec::new(),

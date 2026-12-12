@@ -1,6 +1,6 @@
 # TASK-22-68A: Add `MeshId`, persistent `MeshGpuCache`, dynamic uniform slabs, and BindGroup cache in `EntityRenderPipeline`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 4h — stop and re-plan before exceeding 6h
@@ -45,11 +45,13 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-render/src/terrain.rs` or `crates/jx2-ui/src/render/renderer.rs` (owned by `TASK-22-68B`).
 
 ## Done when
-- [ ] `MeshId` and `MeshGpuCache` eliminate per-frame static VB/IB creation (`crates/jx2-render/src/mesh.rs`, `entity_pipeline.rs`).
-- [ ] Dynamic uniform slabs, texture-keyed BindGroup cache, persistent scene/sprite buffers, and redundant state elision are wired in both `render_scene_queue` and `render_models_inner`.
-- [ ] NEW `entity_pipeline_cache_tests` passes (production caller: `WorldGpuRenderer::render_world -> EntityRenderPipeline::render_scene_queue`).
-- [ ] Scoped tests pass: `cargo test -p jx2-render --lib --test entity_pipeline_cache_tests --test scene_pipeline_tests --test mesh_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test entity_pipeline_cache_tests --test scene_pipeline_tests --test mesh_tests -- -D warnings` and `cargo fmt -p jx2-render -- --check`
-- [ ] No field/state is written but never read.
+- [x] `MeshId` and `MeshGpuCache` eliminate per-frame static VB/IB creation (`crates/jx2-render/src/mesh.rs`, `entity_pipeline.rs`).
+- [x] Dynamic uniform slabs, texture-keyed BindGroup cache, persistent scene/sprite buffers, and redundant state elision are wired in both `render_scene_queue` and `render_models_inner`.
+- [x] NEW `entity_pipeline_cache_tests` passes (production caller: `WorldGpuRenderer::render_world -> EntityRenderPipeline::render_scene_queue`).
+- [x] Scoped tests pass: `cargo test -p jx2-render --lib --test entity_pipeline_cache_tests --test scene_pipeline_tests --test mesh_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test entity_pipeline_cache_tests --test scene_pipeline_tests --test mesh_tests -- -D warnings` and `cargo fmt -p jx2-render -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-12: 4 Neon — Added monotonic `MeshId`, bounded LRU `MeshGpuCache`, dynamic-offset `model_slab`/`bone_slab` (with shared identity slot 0), texture-keyed group-1/sprite BindGroup caches, persistent scene/sprite buffers with consecutive sprite batching, pipeline/group-0 state tracking, and `entity_pipeline_cache_tests`; tests 93 passed; clippy/fmt clean.
+- 2026-12-12: 4 Neon — fix iteration 1: assigned `MeshId::UNCACHED` to per-frame `.3e` Type 3/4 sphere/cylinder meshes in `world_renderer.rs` (keeping `MeshId::next()` for persistent `unit_quad_mesh`), added cache non-eviction test in `world_gpu_composite_tests.rs`, and ran full scoped test/clippy/fmt across `jx2-render`, `jx2-screens`, and `jx2-world`; tests 123 passed

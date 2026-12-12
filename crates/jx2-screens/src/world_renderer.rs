@@ -13,11 +13,11 @@ use jx2_render::{
     apply_opacity_mask_if_opaque, calculate_isometric_sort_key, clear_color_target,
     decode_gbk_text, decode_tga, hash_gbk_path, mat4_mul, read_vfs_gbk,
     sync_region_textures_to_atlas, AnimationSetFile, BlendMode, CameraUniform, Effect3eFile,
-    EffectKeyTracks, EntityRenderPipeline, EntityTextureCache, GraphicsContext, IsometricCamera,
-    MeshFile, MeshSubset, MeshVertex, Model3D, SceneItem, SceneLayer, SceneQueue, SkeletalPose,
-    SkinnedSceneUniforms, SprFile, SpriteQuad, TerrainBatchBuilder, TerrainRenderer,
-    TerrainTextureAtlas, TimeAmbientTable, WorldMpsCoord, DEFAULT_TICK_MS, Z_ELEVATION_FACTOR,
-    Z_ELEVATION_SHIFT,
+    EffectKeyTracks, EntityPipelineCacheStats, EntityRenderPipeline, EntityTextureCache,
+    GraphicsContext, IsometricCamera, MeshFile, MeshId, MeshSubset, MeshVertex, Model3D, SceneItem,
+    SceneLayer, SceneQueue, SkeletalPose, SkinnedSceneUniforms, SprFile, SpriteQuad,
+    TerrainBatchBuilder, TerrainRenderer, TerrainTextureAtlas, TimeAmbientTable, WorldMpsCoord,
+    DEFAULT_TICK_MS, Z_ELEVATION_FACTOR, Z_ELEVATION_SHIFT,
 };
 use jx2_vfs::VirtualFileSystem;
 use jx2_world::{
@@ -142,6 +142,15 @@ impl WorldGpuRenderer {
     #[must_use]
     pub fn terrain_atlas_allocations(&self) -> usize {
         self.atlas.packer().allocation_count()
+    }
+
+    #[must_use]
+    pub fn entity_pipeline_cache_stats(&self) -> EntityPipelineCacheStats {
+        self.entity_pipeline.cache_stats()
+    }
+
+    pub fn set_entity_mesh_cache_capacity(&mut self, capacity: usize) {
+        self.entity_pipeline.set_mesh_cache_capacity(capacity);
     }
 
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
@@ -1061,6 +1070,7 @@ impl WorldGpuRenderer {
                                 v.bone_weights = [0.0; 4];
                             }
                         }
+                        morphed_mesh.invalidate_id();
                         return Some((Arc::new(morphed_mesh), empty_pose()));
                     }
                 }
@@ -1079,13 +1089,14 @@ fn empty_pose() -> SkeletalPose {
     }
 }
 
-fn make_static_mesh(vertices: Vec<MeshVertex>, indices: Vec<u32>) -> MeshFile {
+fn make_static_mesh(id: MeshId, vertices: Vec<MeshVertex>, indices: Vec<u32>) -> MeshFile {
     let subset = MeshSubset {
         material_id: 0,
         index_start: 0,
         index_count: indices.len() as u32,
     };
     MeshFile {
+        id,
         vertices,
         indices,
         subsets: vec![subset],
@@ -1113,7 +1124,7 @@ fn build_unit_quad_mesh() -> MeshFile {
         static_vertex([1.0, -1.0, 0.0], normal, [1.0, 1.0]),
         static_vertex([-1.0, -1.0, 0.0], normal, [0.0, 1.0]),
     ];
-    make_static_mesh(vertices, vec![0, 1, 2, 0, 2, 3])
+    make_static_mesh(MeshId::next(), vertices, vec![0, 1, 2, 0, 2, 3])
 }
 
 /// Upper hemisphere dome matching `represent3.dll 0x10010e00` (`phi in 0..=PI/2`, planar polar UVs).
@@ -1149,7 +1160,8 @@ fn build_sphere_mesh(radius: f32, seg_u: u32, seg_v: u32) -> MeshFile {
         }
     }
 
-    make_static_mesh(vertices, indices)
+    // Rebuilt per frame for active Type 3 emitters; bypass MeshGpuCache to avoid LRU thrashing.
+    make_static_mesh(MeshId::UNCACHED, vertices, indices)
 }
 
 fn build_cylinder_mesh(top_r: f32, bottom_r: f32, half_h: f32, seg_u: u32) -> MeshFile {
@@ -1181,7 +1193,8 @@ fn build_cylinder_mesh(top_r: f32, bottom_r: f32, half_h: f32, seg_u: u32) -> Me
         indices.extend_from_slice(&[a, b, c, b, d, c]);
     }
 
-    make_static_mesh(vertices, indices)
+    // Rebuilt per frame for active Type 4 emitters; bypass MeshGpuCache to avoid LRU thrashing.
+    make_static_mesh(MeshId::UNCACHED, vertices, indices)
 }
 
 fn build_3e_local_srt_with_pivot(
