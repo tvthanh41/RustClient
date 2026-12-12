@@ -1,6 +1,6 @@
 use jx2_combat::{
     ActiveMissile, MissileDef, MissileEngine, MissileKey, MissileOccupancyQuery, MissilePhase,
-    MissilePhaseSfxEvent, MissileSpawnParams, MissileTable, SkillTable,
+    MissilePhaseSfxEvent, MissileSpawnParams, MissileTable, SkillMissileOverrides, SkillTable,
 };
 use jx2_nav::{dir64_from_delta, EntityOccupancyQuery, MapRegionRect, ObstacleGrid};
 use jx2_protocol::{MissileSyncPhase, S2cMissileSync};
@@ -464,14 +464,31 @@ fn s2c_0x2b_idempotency_and_0x75_removal() {
         missile_id: 9001,
         launcher_dw_id: 77,
     };
+    let default_overrides = SkillMissileOverrides::default();
     assert!(engine
-        .apply_s2c_sync(&sync_no_launcher, &table, &skills, false, 10)
+        .apply_s2c_sync(
+            &sync_no_launcher,
+            &table,
+            &skills,
+            false,
+            0,
+            &default_overrides,
+            10,
+        )
         .is_none());
     assert!(engine.is_empty());
 
     // With launcher_exists, allocates 1 slot
     let key = engine
-        .apply_s2c_sync(&sync_no_launcher, &table, &skills, true, 10)
+        .apply_s2c_sync(
+            &sync_no_launcher,
+            &table,
+            &skills,
+            true,
+            0,
+            &default_overrides,
+            10,
+        )
         .expect("allocated");
     assert_eq!(engine.len(), 1);
     let initial_spatial = engine.get(key).unwrap().spatial;
@@ -483,7 +500,7 @@ fn s2c_0x2b_idempotency_and_0x75_removal() {
         ..sync_no_launcher
     };
     let key_dup = engine
-        .apply_s2c_sync(&dup_sync, &table, &skills, true, 20)
+        .apply_s2c_sync(&dup_sync, &table, &skills, true, 0, &default_overrides, 20)
         .expect("idempotent");
     assert_eq!(key_dup, key);
     assert_eq!(engine.len(), 1);
@@ -496,7 +513,15 @@ fn s2c_0x2b_idempotency_and_0x75_removal() {
         ..dup_sync
     };
     let key_vanish = engine
-        .apply_s2c_sync(&vanish_sync, &table, &skills, true, 30)
+        .apply_s2c_sync(
+            &vanish_sync,
+            &table,
+            &skills,
+            true,
+            0,
+            &default_overrides,
+            30,
+        )
         .expect("transition");
     assert_eq!(key_vanish, key);
     assert_eq!(engine.get(key).unwrap().phase, MissilePhase::Vanish);
@@ -513,13 +538,29 @@ fn s2c_0x2b_idempotency_and_0x75_removal() {
         launcher_dw_id: 88,
     };
     let key_t1 = engine
-        .apply_s2c_sync(&sync_type1, &table, &skills, false, 18)
+        .apply_s2c_sync(
+            &sync_type1,
+            &table,
+            &skills,
+            false,
+            0,
+            &default_overrides,
+            18,
+        )
         .expect("type 1 allowed without launcher");
     assert_eq!(engine.get(key_t1).unwrap().last_sync_tick, 18);
     assert_eq!(engine.get(key_t1).unwrap().lifetime, i32::MAX);
 
     engine
-        .apply_s2c_sync(&sync_type1, &table, &skills, false, 36)
+        .apply_s2c_sync(
+            &sync_type1,
+            &table,
+            &skills,
+            false,
+            0,
+            &default_overrides,
+            36,
+        )
         .expect("type 1 refresh");
     assert_eq!(engine.get(key_t1).unwrap().last_sync_tick, 36);
 
@@ -530,7 +571,15 @@ fn s2c_0x2b_idempotency_and_0x75_removal() {
         ..sync_type1
     };
     assert!(engine
-        .apply_s2c_sync(&invalid_skill_sync, &table, &skills, true, 99)
+        .apply_s2c_sync(
+            &invalid_skill_sync,
+            &table,
+            &skills,
+            true,
+            0,
+            &default_overrides,
+            99,
+        )
         .is_none());
     assert_eq!(engine.get(key_t1).unwrap().last_sync_tick, 36);
     assert_eq!(engine.get(key_t1).unwrap().phase, MissilePhase::Fly);
@@ -541,7 +590,15 @@ fn s2c_0x2b_idempotency_and_0x75_removal() {
         ..sync_type1
     };
     assert!(engine
-        .apply_s2c_sync(&invalid_level_sync, &table, &skills, true, 99)
+        .apply_s2c_sync(
+            &invalid_level_sync,
+            &table,
+            &skills,
+            true,
+            0,
+            &default_overrides,
+            99,
+        )
         .is_none());
     assert_eq!(engine.get(key_t1).unwrap().last_sync_tick, 36);
     assert_eq!(engine.get(key_t1).unwrap().phase, MissilePhase::Fly);

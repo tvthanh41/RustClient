@@ -208,7 +208,8 @@ impl WorldMissileOccupancy<'_> {
             target_peace: Some(false),
             team_shortcut: None,
         };
-        let outcome = crate::relation::evaluate_verified_prefix_with_lookup(
+        let counterpart_unavailable = std::cell::Cell::new(false);
+        let mut outcome = crate::relation::evaluate_verified_prefix_with_lookup(
             launcher,
             Some(candidate),
             &relation_ctx,
@@ -231,11 +232,26 @@ impl WorldMissileOccupancy<'_> {
                 {
                     crate::relation::ViewerCounterpartView::VerifiedAbsent
                 } else {
+                    counterpart_unavailable.set(true);
                     crate::relation::ViewerCounterpartView::Unavailable
                 }
             },
             self.local_pk_view,
         );
+        if matches!(
+            outcome,
+            crate::relation::RelationOutcome::ConservativeUnknown { .. }
+        ) && counterpart_unavailable.get()
+        {
+            outcome = crate::relation::evaluate_missile_pairwise_relation(
+                launcher,
+                candidate,
+                &relation_ctx,
+                |key| self.entities.get(key),
+                self.custom_camps,
+                self.local_pk_view,
+            );
+        }
         outcome.raw_value().is_some_and(|raw| (raw & mask) != 0)
     }
 }
@@ -3007,7 +3023,7 @@ impl WorldState {
 
     /// Consumes chained `OnCollision`/`OnVanish`/`OnFly`/`Type == 4` child-skill requests emitted
     /// by `MissileEngine` (`0x005993c0`, `0x005e8a20..0x005e8b42`), bounded by [`MAX_MISSILE_CHAIN_DEPTH`].
-    fn consume_chained_skill_events(&mut self) {
+    pub(crate) fn consume_chained_skill_events(&mut self) {
         let events = self.missiles.drain_chained_skill_events();
         for ev in events {
             if ev.chain_depth > MAX_MISSILE_CHAIN_DEPTH {

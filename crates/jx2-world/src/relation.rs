@@ -886,6 +886,28 @@ where
     }))
 }
 
+/// Pairwise missile-collision relation when `viewer` lacks a `ViewerCounterpartView`
+/// (`S2C 0x7e`/`0x40`/direct spawn or unbound local player) (`0x005e8cf0..0x005e9484`).
+#[must_use]
+pub(crate) fn evaluate_missile_pairwise_relation<'a>(
+    launcher: Option<&'a WorldEntity>,
+    candidate: &'a WorldEntity,
+    ctx: &RelationContext,
+    resolve_entity: impl Fn(EntityKey) -> Option<&'a WorldEntity>,
+    custom_table: &CustomCampTable,
+    local_pk_view: LocalPkRelationView,
+) -> RelationOutcome {
+    evaluate_verified_prefix_with_lookup(
+        launcher,
+        Some(candidate),
+        ctx,
+        resolve_entity,
+        custom_table,
+        |_, _| ViewerCounterpartView::VerifiedAbsent,
+        local_pk_view,
+    )
+}
+
 #[cfg(test)]
 mod unit_tests {
     use super::*;

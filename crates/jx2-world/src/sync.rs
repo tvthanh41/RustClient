@@ -348,16 +348,60 @@ impl WorldSyncHandler {
 
     /// Applies server missile messages to the live projectile store. Legacy anchor: 0x004e5b60.
     fn on_missile_sync(&mut self, world: &mut WorldState, p: &S2cMissileSync, current_tick: u64) {
-        if world.local_player.is_none()
-            || !world.skills.is_valid_skill_level(p.skill_id, p.skill_level)
-        {
-            return;
-        }
         let region = mps_to_map(WorldMpsCoord::new_2d(p.mps_x, p.mps_y)).region;
-        if !world.subworld.is_region_loaded(region) {
+        if world.local_player.is_none() {
+            tracing::debug!(
+                missile_id = p.missile_id,
+                skill_id = p.skill_id,
+                skill_level = p.skill_level,
+                launcher_dw_id = p.launcher_dw_id,
+                phase = ?p.phase,
+                ?region,
+                "dropping S2C 0x2b missile sync: local player not spawned"
+            );
             return;
         }
-        let launcher_exists = world.get_by_dw_id(p.launcher_dw_id).is_some();
+        if !world.skills.is_valid_skill_level(p.skill_id, p.skill_level) {
+            tracing::debug!(
+                missile_id = p.missile_id,
+                skill_id = p.skill_id,
+                skill_level = p.skill_level,
+                launcher_dw_id = p.launcher_dw_id,
+                phase = ?p.phase,
+                ?region,
+                "dropping S2C 0x2b missile sync: invalid skill/level"
+            );
+            return;
+        }
+        if !world.subworld.is_region_loaded(region) {
+            tracing::debug!(
+                missile_id = p.missile_id,
+                skill_id = p.skill_id,
+                skill_level = p.skill_level,
+                launcher_dw_id = p.launcher_dw_id,
+                phase = ?p.phase,
+                ?region,
+                "dropping S2C 0x2b missile sync: region not loaded"
+            );
+            return;
+        }
+        let launcher = world
+            .get_by_dw_id(p.launcher_dw_id)
+            .and_then(|key| world.get(key));
+        let launcher_exists = launcher.is_some();
+        let dir = if let Some(launcher) = launcher {
+            let launcher_mps = launcher.mps_pos();
+            let dx = p.mps_x - launcher_mps.x;
+            let dy = p.mps_y - launcher_mps.y;
+            if dx != 0 || dy != 0 {
+                dir64_from_delta(dx, dy)
+            } else {
+                launcher.dir
+            }
+        } else {
+            0
+        };
+        let overrides = world.resolve_skill_missile_overrides(p.skill_id, p.skill_level);
         let prev_phase = (p.missile_id != 0)
             .then(|| world.missiles.get_by_net_id(p.missile_id))
             .flatten()
@@ -367,8 +411,21 @@ impl WorldSyncHandler {
             &world.missile_table,
             &world.skills,
             launcher_exists,
+            dir,
+            &overrides,
             current_tick,
         );
+        if synced.is_none() {
+            tracing::debug!(
+                missile_id = p.missile_id,
+                skill_id = p.skill_id,
+                skill_level = p.skill_level,
+                launcher_dw_id = p.launcher_dw_id,
+                phase = ?p.phase,
+                ?region,
+                "dropping S2C 0x2b missile sync: apply_s2c_sync rejected"
+            );
+        }
         if synced.is_some()
             && p.phase == jx2_protocol::MissileSyncPhase::Collision
             && prev_phase != Some(jx2_combat::MissilePhase::Collision)
@@ -376,6 +433,7 @@ impl WorldSyncHandler {
             world.spawn_target_sfx(p.skill_id, None, (p.mps_x, p.mps_y), current_tick);
         }
         world.consume_missile_phase_sfx_events(current_tick);
+        world.consume_chained_skill_events();
     }
 
     /// Returns and clears the queued `C2S 0x26` sub-opcode `0` recovery requests.
@@ -888,6 +946,9 @@ impl WorldSyncHandler {
             // Updating an existing entity by dw_id is a deliberate Rust robustness choice.
             if let Err(error) = world.set_entity_mps_pos(key, mps) {
                 tracing::warn!(id = p.id, %error, "0x24 duplicate position update failed");
+            }
+            if Some(key) != world.local_player {
+                world.mark_counterpart_verified_absent(key);
             }
             self.stats.updated += 1;
             key

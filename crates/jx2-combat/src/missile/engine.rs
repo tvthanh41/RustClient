@@ -426,12 +426,15 @@ impl MissileEngine {
     /// Applies an incoming `S2C 0x2b` missile phase synchronization packet.
     ///
     /// Legacy anchors: `0x004e5b60..0x004e5d42`, `0x0059ab20`, `0x004f5610`.
+    #[allow(clippy::too_many_arguments)]
     pub fn apply_s2c_sync(
         &mut self,
         sync: &S2cMissileSync,
         table: &MissileTable,
         skills: &SkillTable,
         launcher_exists: bool,
+        dir: u8,
+        overrides: &SkillMissileOverrides,
         now_tick: u64,
     ) -> Option<MissileKey> {
         if !skills.is_valid_skill_level(sync.skill_id, sync.skill_level) {
@@ -479,8 +482,25 @@ impl MissileEngine {
                 launcher_dw_id: sync.launcher_dw_id,
                 target_dw_id: None,
                 wait_ticks: 0,
-                dir: 0,
+                dir,
                 valid_object: combat_row.valid_object,
+                life_time_override: overrides.life_time_override,
+                height_override: overrides.height_override,
+                speed_override: overrides.speed_override,
+                z_speed_override: overrides.z_speed_override,
+                z_acceleration_override: overrides.z_acceleration_override,
+                collid_range_w_override: overrides.collid_range_w_override,
+                collid_range_h_override: overrides.collid_range_h_override,
+                param1_override: overrides.param1_override,
+                param2_override: overrides.param2_override,
+                move_kind_override: overrides.move_kind_override,
+                valid_object_override: overrides.valid_object_override,
+                vanish_after_collide: overrides.vanish_after_collide,
+                damage_interval: overrides.damage_interval,
+                collide_skill_id: overrides.collide_skill_id,
+                vanish_skill_id: overrides.vanish_skill_id,
+                onfly_skill_id: overrides.onfly_skill_id,
+                onfly_interval: overrides.onfly_interval,
                 spatial: mps_to_map(WorldMpsCoord::new_2d(sync.mps_x, sync.mps_y)),
                 last_sync_tick: if def.missile_type == 1 { now_tick } else { 0 },
                 spawn_tick: now_tick,

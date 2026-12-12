@@ -1,6 +1,6 @@
 # TASK-22-72B: Fix non-local missile collision relations and `S2C 0x2b` dir, overrides, and drop diagnostics
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3h — stop and re-plan before exceeding 4.5h
@@ -77,11 +77,13 @@ Expect: all pass, 0 failed.
 - `crates/jx2-world/tests/network_sync_tests.rs` (3,539 lines) and `missile_simulation_tests.rs` (1,305 lines) — read/run only.
 
 ## Done when
-- [ ] `non_local_provisional_and_direct_spawn_missiles_collide_per_valid_object` passes (production caller: `WorldState::step_tick -> WorldMissileOccupancy::entity_matches_valid_mask`).
-- [ ] `s2c_0x2b_preserves_launcher_dir_and_lua_missile_overrides` & `s2c_0x2b_phase2_collision_emits_collision_sfx_and_chained_skill_events` pass (production caller: `WorldSyncHandler::on_missile_sync -> MissileEngine::apply_s2c_sync`).
-- [ ] Scoped tests pass: `cargo test -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests` and `cargo test -p jx2-world --lib --test missile_simulation_tests --test missile_vfx_remediation_tests --test network_sync_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests -- -D warnings`, `cargo clippy -p jx2-world --lib --test missile_simulation_tests --test missile_vfx_remediation_tests -- -D warnings`, and `cargo fmt -p jx2-combat -p jx2-world -- --check`.
-- [ ] Sweep: `apply_s2c_sync` in `crates/` shows all callers pass resolved `dir` and `overrides`.
-- [ ] No field/state is written but never read.
+- [x] `non_local_provisional_and_direct_spawn_missiles_collide_per_valid_object` passes (production caller: `WorldState::step_tick -> WorldMissileOccupancy::entity_matches_valid_mask`).
+- [x] `s2c_0x2b_preserves_launcher_dir_and_lua_missile_overrides` & `s2c_0x2b_phase2_collision_emits_collision_sfx_and_chained_skill_events` pass (production caller: `WorldSyncHandler::on_missile_sync -> MissileEngine::apply_s2c_sync`).
+- [x] Scoped tests pass: `cargo test -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests` and `cargo test -p jx2-world --lib --test missile_simulation_tests --test missile_vfx_remediation_tests --test network_sync_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests -- -D warnings`, `cargo clippy -p jx2-world --lib --test missile_simulation_tests --test missile_vfx_remediation_tests -- -D warnings`, and `cargo fmt -p jx2-combat -p jx2-world -- --check`.
+- [x] Sweep: `apply_s2c_sync` in `crates/` shows all callers pass resolved `dir` and `overrides`.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-12: 4 Neon — Added `evaluate_missile_pairwise_relation` fallback and `mark_counterpart_verified_absent` on `0x24`/`0x7e`/`0x40`, wired resolved `dir`, `SkillMissileOverrides`, `tracing::debug!` drop logs, and immediate `consume_chained_skill_events()` into `apply_s2c_sync`/`on_missile_sync`, and added 3 remediation tests; 97 passed, 0 failed; clippy/fmt clean.
+- 2026-12-12: 4 Neon — fix iteration 1: removed `mark_counterpart_verified_absent` from `S2C 0x7e`/`0x40` (kept `0x24` duplicate-update path), added `S2C 0x7e` pairwise-fallback collision check, and ran sibling visibility/relation/missile test targets; tests 148 passed, 0 failed; clippy/fmt clean.

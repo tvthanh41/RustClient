@@ -1,6 +1,6 @@
 use jx2_combat::{
     MissileDef, MissileEngine, MissilePhase, MissilePhaseSfxEvent, MissileSpawnParams,
-    MissileTable, SkillTable,
+    MissileTable, SkillMissileOverrides, SkillTable,
 };
 use jx2_nav::{MapRegionRect, ObstacleGrid};
 use jx2_protocol::{MissileSyncPhase, S2cMissileSync};
@@ -64,8 +64,9 @@ fn type1_missile_stamped_at_18_survives_36_and_expires_at_54() {
         missile_id: 5001,
         launcher_dw_id: 77,
     };
+    let default_overrides = SkillMissileOverrides::default();
     let key = engine
-        .apply_s2c_sync(&sync, &table, &skills, false, 18)
+        .apply_s2c_sync(&sync, &table, &skills, false, 0, &default_overrides, 18)
         .expect("type-1 spawned at tick 18");
     assert_eq!(engine.get(key).unwrap().last_sync_tick, 18);
 
@@ -105,13 +106,14 @@ fn type1_renewal_at_36_keeps_missile_alive_past_54() {
         missile_id: 5002,
         launcher_dw_id: 77,
     };
+    let default_overrides = SkillMissileOverrides::default();
     let key = engine
-        .apply_s2c_sync(&sync, &table, &skills, false, 18)
+        .apply_s2c_sync(&sync, &table, &skills, false, 0, &default_overrides, 18)
         .expect("type-1 spawned at tick 18");
 
     // Renew at tick 36.
     let renewed_key = engine
-        .apply_s2c_sync(&sync, &table, &skills, false, 36)
+        .apply_s2c_sync(&sync, &table, &skills, false, 0, &default_overrides, 36)
         .expect("type-1 renewed at tick 36");
     assert_eq!(renewed_key, key);
     assert_eq!(engine.get(key).unwrap().last_sync_tick, 36);
@@ -303,15 +305,32 @@ fn phase_start_tick_updates_on_every_transition_and_terminal_sfx_events_deduplic
         missile_id: 7001,
         launcher_dw_id: 1,
     };
+    let default_overrides = SkillMissileOverrides::default();
     let net_key = engine
-        .apply_s2c_sync(&sync_col_1, &table, &skills, true, 40)
+        .apply_s2c_sync(
+            &sync_col_1,
+            &table,
+            &skills,
+            true,
+            0,
+            &default_overrides,
+            40,
+        )
         .expect("collision sync spawns");
     assert_eq!(engine.get(net_key).unwrap().phase_start_tick, 40);
     assert_eq!(engine.drain_phase_sfx_events().len(), 1);
 
     // Repeated Collision at tick 43 refreshes phase_start_tick to 43 but emits 0 events.
     assert_eq!(
-        engine.apply_s2c_sync(&sync_col_1, &table, &skills, true, 43),
+        engine.apply_s2c_sync(
+            &sync_col_1,
+            &table,
+            &skills,
+            true,
+            0,
+            &default_overrides,
+            43
+        ),
         Some(net_key)
     );
     assert_eq!(engine.get(net_key).unwrap().phase_start_tick, 43);
@@ -323,14 +342,30 @@ fn phase_start_tick_updates_on_every_transition_and_terminal_sfx_events_deduplic
         ..sync_col_1
     };
     assert_eq!(
-        engine.apply_s2c_sync(&sync_vanish, &table, &skills, true, 45),
+        engine.apply_s2c_sync(
+            &sync_vanish,
+            &table,
+            &skills,
+            true,
+            0,
+            &default_overrides,
+            45,
+        ),
         Some(net_key)
     );
     assert_eq!(engine.get(net_key).unwrap().phase_start_tick, 45);
     assert_eq!(engine.drain_phase_sfx_events().len(), 1);
 
     assert_eq!(
-        engine.apply_s2c_sync(&sync_vanish, &table, &skills, true, 46),
+        engine.apply_s2c_sync(
+            &sync_vanish,
+            &table,
+            &skills,
+            true,
+            0,
+            &default_overrides,
+            46,
+        ),
         Some(net_key)
     );
     assert!(engine.drain_phase_sfx_events().is_empty());
