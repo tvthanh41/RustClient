@@ -37,6 +37,19 @@ pub struct AtlasEntry {
     pub offset_y: i16,
 }
 
+/// Sub-rectangle of [`UiSpriteAtlas`] pixels modified since the last GPU upload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AtlasDirtyRect {
+    /// Left pixel coordinate in the atlas.
+    pub x: u32,
+    /// Top pixel coordinate in the atlas.
+    pub y: u32,
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+}
+
 /// Atlas sprite (CPU): pixel RGBA + bảng UV.
 #[derive(Debug, Clone)]
 pub struct UiSpriteAtlas {
@@ -47,6 +60,8 @@ pub struct UiSpriteAtlas {
     shelves: Vec<Shelf>,
     cursor_y: u32,
     padding: u32,
+    dirty_rects: Vec<AtlasDirtyRect>,
+    full_upload_needed: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -71,6 +86,8 @@ impl UiSpriteAtlas {
             shelves: Vec::new(),
             cursor_y: 0,
             padding: 1,
+            dirty_rects: Vec::new(),
+            full_upload_needed: true,
         };
         let white = DecodedSprFrame {
             width: 1,
@@ -106,6 +123,27 @@ impl UiSpriteAtlas {
     /// Các khung không lọt atlas (cần texture riêng hoặc atlas lớn hơn).
     pub fn overflow(&self) -> &[SpriteKey] {
         &self.overflow
+    }
+
+    /// Pending dirty sub-rectangles queued since the last GPU upload.
+    pub fn dirty_rects(&self) -> &[AtlasDirtyRect] {
+        &self.dirty_rects
+    }
+
+    /// Returns `true` when the entire atlas texture must be uploaded (initial creation or rebuild).
+    pub fn needs_full_upload(&self) -> bool {
+        self.full_upload_needed
+    }
+
+    /// Drains and returns all pending dirty sub-rectangles.
+    pub fn drain_dirty_rects(&mut self) -> Vec<AtlasDirtyRect> {
+        std::mem::take(&mut self.dirty_rects)
+    }
+
+    /// Marks the atlas clean after a full GPU texture upload.
+    pub fn clear_dirty(&mut self) {
+        self.full_upload_needed = false;
+        self.dirty_rects.clear();
     }
 
     /// UV của một khung.
@@ -152,6 +190,12 @@ impl UiSpriteAtlas {
             offset_x: frame.offset_x,
             offset_y: frame.offset_y,
         };
+        self.dirty_rects.push(AtlasDirtyRect {
+            x,
+            y,
+            width,
+            height,
+        });
         self.entries.insert(key, entry);
         Some(entry)
     }

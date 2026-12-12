@@ -227,6 +227,8 @@ pub struct DawnUiShell {
     sprite_dimensions: Option<Box<dyn SpriteDimensions>>,
     last_now_ms: u32,
     frames: u64,
+    /// Monotonic revision bumped on screen open/close/reload or layout mutation.
+    tree_revision: u64,
 }
 
 impl std::fmt::Debug for DawnUiShell {
@@ -260,6 +262,7 @@ impl DawnUiShell {
             sprite_dimensions: None,
             last_now_ms: 0,
             frames: 0,
+            tree_revision: 0,
         }
     }
 
@@ -292,6 +295,7 @@ impl DawnUiShell {
                 }
             }
         }
+        let had_relayout = !relayout.is_empty();
         for index in relayout {
             self.screens[index]
                 .tree
@@ -303,6 +307,9 @@ impl DawnUiShell {
         // (Task-10-14 S5: `set_sprite_dimensions` gọi sau `open` vẫn đúng).
         for index in 0..self.screens.len() {
             self.sync_screen_scrolls(index, true);
+        }
+        if had_relayout {
+            self.tree_revision += 1;
         }
     }
 
@@ -325,6 +332,7 @@ impl DawnUiShell {
             return false;
         };
         screen.set_scroll_range(bar, min, max, page, pos, dimensions);
+        self.tree_revision += 1;
         true
     }
 
@@ -384,6 +392,7 @@ impl DawnUiShell {
         rect.y = pos.y;
         screen.tree.set_local_rect(root, rect);
         screen.tree.reflow();
+        self.tree_revision += 1;
         true
     }
 
@@ -395,6 +404,11 @@ impl DawnUiShell {
     /// Số frame đã xử lý (`handle` + `tick`).
     pub fn frames(&self) -> u64 {
         self.frames
+    }
+
+    /// Monotonic revision bumped whenever screens open, close, reload, or mutate layout.
+    pub fn tree_revision(&self) -> u64 {
+        self.tree_revision
     }
 
     /// Thời điểm của lượt xử lý gần nhất.
@@ -483,6 +497,7 @@ impl DawnUiShell {
         for index in 0..self.screens.len() {
             self.sync_screen_scrolls(index, true);
         }
+        self.tree_revision += 1;
     }
 
     /// Mở màn hình theo hash (non-modal). Trả `false` nếu không tìm thấy layout.
@@ -609,6 +624,7 @@ impl DawnUiShell {
         screen.scrolls = scrolls;
         screen.caret_visible = false;
         self.sync_screen_scrolls(index, false);
+        self.tree_revision += 1;
         self.refresh_cursor();
         true
     }
@@ -678,6 +694,7 @@ impl DawnUiShell {
         };
         // Đặt `<bar>_Btn` vào rãnh ngay trên CPU (không chờ tới lần vẽ đầu).
         self.sync_screen_scrolls(index, false);
+        self.tree_revision += 1;
         Ok(())
     }
 
@@ -688,6 +705,7 @@ impl DawnUiShell {
             // Tooltip trỏ vào widget của màn hình vừa đóng ⇒ bỏ ngay.
             self.tooltips.hide();
             self.tooltip_visible = false;
+            self.tree_revision += 1;
             self.refresh_cursor();
         }
         closed
@@ -699,6 +717,7 @@ impl DawnUiShell {
         self.tooltips.hide();
         self.tooltip_visible = false;
         let closed = self.screens.remove(index).hash;
+        self.tree_revision += 1;
         self.refresh_cursor();
         Some(closed)
     }
@@ -1285,6 +1304,7 @@ impl DawnUiShell {
         };
         self.tooltips.hide();
         self.tooltip_visible = false;
+        self.tree_revision += 1;
         EscOutcome::Closed(screen.hash)
     }
 

@@ -770,7 +770,7 @@ fn f3_paperdoll_headless_gpu_render_and_f4_modal_occlusion() {
     let draw_occluded = host.draw_list(now_ms, &metrics);
     let f4_keys = host.collect_active_sprite_keys(&draw_occluded);
     atlas.fill_from(&mut *pak_source.borrow_mut(), &f4_keys);
-    ui_renderer.update_sprite_atlas(ctx.queue(), &atlas);
+    ui_renderer.update_sprite_atlas(ctx.queue(), &mut atlas);
 
     // Verify F4 remains topmost in DawnUiShell and draws strictly after F3's ExternalQuad.
     assert_eq!(

@@ -233,7 +233,7 @@ fn viewport_jpeg_added_after_renderer_creation_reaches_the_gpu() {
     let draw = host.draw_list(0, &metrics);
     let keys = host.collect_active_sprite_keys(&draw);
     assert_eq!(atlas.fill_from(&mut source, &keys), 1);
-    renderer.update_sprite_atlas(context.queue(), &atlas);
+    renderer.update_sprite_atlas(context.queue(), &mut atlas);
     let stats = renderer.draw(
         context.device(),
         context.queue(),

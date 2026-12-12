@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -22,7 +23,8 @@ use jx2_screens::role_preview::RolePreviewRenderer;
 use jx2_screens::WorldGpuRenderer;
 use jx2_text::font::FontSet;
 use jx2_ui::render::{
-    FontMetrics, PakSpriteSource, SpriteKey, UiRenderer, UiSpriteAtlas, DEFAULT_ATLAS_SIZE,
+    collect_sprite_keys, DrawItem, FontMetrics, PakSpriteSource, SpriteKey, UiRenderer,
+    UiSpriteAtlas, DEFAULT_ATLAS_SIZE,
 };
 use jx2_ui::{DrawList, UiError, F3_PAPERDOLL_TEXTURE_ID};
 use jx2_vfs::{hash_virtual_path, FindFileMode, Vfs, VfsConfig};
@@ -58,7 +60,8 @@ struct ActiveWindow {
     f3_paperdoll_target: Option<F3PaperdollTarget>,
     host: ScreenHost,
     sprite_source: Option<SharedPakSource>,
-    active_sprite_keys: Vec<SpriteKey>,
+    synced_tree_revision: Option<u64>,
+    unresolvable_sprite_keys: HashSet<SpriteKey>,
     started_at: Instant,
     surface_size: (u32, u32),
     modifiers: ModifiersState,
@@ -216,7 +219,7 @@ impl ScreenApp {
             )
         };
         let context = GraphicsContext::new_windowed(raw_window, RenderConfig::default())?;
-        let atlas = if sprite_source.is_some() {
+        let mut atlas = if sprite_source.is_some() {
             UiSpriteAtlas::new(DEFAULT_ATLAS_SIZE)
         } else {
             UiSpriteAtlas::new(64)
@@ -229,6 +232,7 @@ impl ScreenApp {
             &fonts,
             dims,
         )?;
+        atlas.clear_dirty();
         let surface_size = (size.width, size.height);
         let world_renderer = if preview.is_some() {
             None
@@ -249,7 +253,8 @@ impl ScreenApp {
             f3_paperdoll_target: None,
             host,
             sprite_source,
-            active_sprite_keys: Vec::new(),
+            synced_tree_revision: None,
+            unresolvable_sprite_keys: HashSet::new(),
             started_at: Instant::now(),
             surface_size,
             modifiers: ModifiersState::empty(),
@@ -326,19 +331,44 @@ impl ActiveWindow {
         let Some(source) = self.sprite_source.as_ref() else {
             return Ok(());
         };
-        let mut keys = Vec::new();
+        let mut missing = Vec::new();
         for draw_list in draw_lists {
-            keys.extend(self.host.collect_active_sprite_keys(draw_list));
+            for item in &draw_list.items {
+                if let DrawItem::Quad(quad) = item {
+                    if self.atlas.entry(quad.key).is_none()
+                        && !self.unresolvable_sprite_keys.contains(&quad.key)
+                    {
+                        missing.push(quad.key);
+                    }
+                }
+            }
         }
-        keys.sort_unstable();
-        keys.dedup();
-        if keys == self.active_sprite_keys {
+        let tree_revision = self.host.shell().tree_revision();
+        if self.synced_tree_revision != Some(tree_revision) {
+            for screen in self.host.shell().screens() {
+                for key in collect_sprite_keys(&screen.tree) {
+                    if self.atlas.entry(key).is_none()
+                        && !self.unresolvable_sprite_keys.contains(&key)
+                    {
+                        missing.push(key);
+                    }
+                }
+            }
+            self.synced_tree_revision = Some(tree_revision);
+        }
+        if missing.is_empty() {
             return Ok(());
         }
         let mut source = source.borrow_mut();
-        let added = self.atlas.fill_from(&mut *source, &keys);
+        let added = self.atlas.fill_from(&mut *source, &missing);
         if !self.atlas.overflow().is_empty() {
             // A previous screen can occupy space even after its widgets close.
+            let mut keys = Vec::new();
+            for draw_list in draw_lists {
+                keys.extend(self.host.collect_active_sprite_keys(draw_list));
+            }
+            keys.sort_unstable();
+            keys.dedup();
             let mut atlas = UiSpriteAtlas::new(DEFAULT_ATLAS_SIZE);
             atlas.fill_from(&mut *source, &keys);
             if !atlas.overflow().is_empty() {
@@ -349,12 +379,18 @@ impl ActiveWindow {
             }
             self.atlas = atlas;
             self.renderer
-                .update_sprite_atlas(self.context.queue(), &self.atlas);
-        } else if added > 0 {
-            self.renderer
-                .update_sprite_atlas(self.context.queue(), &self.atlas);
+                .update_sprite_atlas(self.context.queue(), &mut self.atlas);
+        } else {
+            for key in missing {
+                if self.atlas.entry(key).is_none() {
+                    self.unresolvable_sprite_keys.insert(key);
+                }
+            }
+            if added > 0 {
+                self.renderer
+                    .update_sprite_atlas(self.context.queue(), &mut self.atlas);
+            }
         }
-        self.active_sprite_keys = keys;
         Ok(())
     }
 

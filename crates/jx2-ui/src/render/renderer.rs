@@ -21,6 +21,7 @@
 //! - Khung không lọt atlas sprite cũng bị đếm là `quads_missing`.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use jx2_render::text::{build_glyph_atlas, build_text_vertices, GlyphAtlas};
 use jx2_text::{
@@ -29,10 +30,13 @@ use jx2_text::{
 };
 
 use crate::geometry::RectI;
-use crate::render::atlas::{AtlasEntry, UiSpriteAtlas};
+use crate::render::atlas::{AtlasDirtyRect, AtlasEntry, UiSpriteAtlas};
 use crate::render::draw_list::{
     cooldown_sweep_fan_points, DrawItem, DrawList, ExternalTextureId, SpriteKey, UiTextCmd,
 };
+
+/// Maximum number of cached text layouts retained in [`UiRenderer`].
+pub const MAX_TEXT_CACHE_ENTRIES: usize = 2048;
 
 /// Một vertex của UI (sprite hoặc glyph).
 #[repr(C)]
@@ -153,7 +157,7 @@ pub struct UiRenderer {
     vertex_capacity: usize,
     resolution: [f32; 2],
     text_context: TextContext,
-    text_cache: HashMap<u64, (RichText, TextLayout)>,
+    text_cache: HashMap<u64, Arc<(RichText, TextLayout)>>,
     layout_cache_hits: usize,
     layout_cache_misses: usize,
 }
@@ -383,10 +387,21 @@ impl UiRenderer {
         );
     }
 
-    /// Upload pixels into the bound atlas texture. The atlas size must match that texture.
-    pub fn update_sprite_atlas(&self, queue: &wgpu::Queue, atlas: &UiSpriteAtlas) {
+    /// Uploads pending dirty sub-rects (or the full texture on initial upload / rebuild)
+    /// into the bound atlas texture. The atlas size must match that texture.
+    pub fn update_sprite_atlas(&self, queue: &wgpu::Queue, atlas: &mut UiSpriteAtlas) {
         assert_eq!(atlas.size(), self.sprite_texture.width());
-        write_sprite_pixels(queue, &self.sprite_texture, atlas);
+        if atlas.needs_full_upload() {
+            write_sprite_pixels(queue, &self.sprite_texture, atlas);
+            atlas.clear_dirty();
+            return;
+        }
+        if atlas.dirty_rects().is_empty() {
+            return;
+        }
+        for rect in atlas.drain_dirty_rects() {
+            write_sprite_subrect(queue, &self.sprite_texture, atlas, rect);
+        }
     }
 
     /// Binds an externally rendered `Rgba8Unorm` texture view under `id` for `DrawItem::ExternalQuad`.
@@ -423,9 +438,9 @@ impl UiRenderer {
         };
 
         let key = text_cache_key(cmd, font_height);
-        let (rich, laid_out) = if let Some(cached) = self.text_cache.get(&key) {
+        let cached = if let Some(cached) = self.text_cache.get(&key) {
             self.layout_cache_hits += 1;
-            cached.clone()
+            Arc::clone(cached)
         } else {
             self.layout_cache_misses += 1;
             let rich = styled_rich_text(cmd, &self.text_context);
@@ -451,10 +466,14 @@ impl UiRenderer {
                 ..LayoutOptions::default()
             };
             let laid_out = layout(&rich, &measurer, &options);
-            let value = (rich, laid_out);
-            self.text_cache.insert(key, value.clone());
+            let value = Arc::new((rich, laid_out));
+            if self.text_cache.len() >= MAX_TEXT_CACHE_ENTRIES {
+                self.text_cache.clear();
+            }
+            self.text_cache.insert(key, Arc::clone(&value));
             value
         };
+        let (rich, laid_out) = cached.as_ref();
 
         // Canh dọc: 0 = trên, 1 = giữa, 2 = dưới (theo chiều cao khung).
         let dy = match cmd.v_align {
@@ -465,8 +484,8 @@ impl UiRenderer {
 
         let (generated, missing) = build_text_vertices(
             &self.glyph_atlas,
-            &rich,
-            &laid_out,
+            rich,
+            laid_out,
             [cmd.rect.x as f32, cmd.rect.y as f32 + dy],
             font_height,
         );
@@ -836,6 +855,45 @@ fn write_sprite_pixels(queue: &wgpu::Queue, texture: &wgpu::Texture, atlas: &UiS
     );
 }
 
+fn write_sprite_subrect(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    atlas: &UiSpriteAtlas,
+    rect: AtlasDirtyRect,
+) {
+    if rect.width == 0 || rect.height == 0 {
+        return;
+    }
+    let size = atlas.size();
+    debug_assert!(rect.x + rect.width <= size && rect.y + rect.height <= size);
+    let stride = size as usize;
+    let start_byte = ((rect.y as usize) * stride + (rect.x as usize)) * 4;
+    let end_byte = start_byte + (((rect.height as usize - 1) * stride) + rect.width as usize) * 4;
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d {
+                x: rect.x,
+                y: rect.y,
+                z: 0,
+            },
+            aspect: wgpu::TextureAspect::All,
+        },
+        &atlas.pixels()[start_byte..end_byte],
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size * 4),
+            rows_per_image: Some(rect.height),
+        },
+        wgpu::Extent3d {
+            width: rect.width,
+            height: rect.height,
+            depth_or_array_layers: 1,
+        },
+    );
+}
+
 fn upload_glyph_rgba(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -1046,7 +1104,6 @@ fn text_cache_key(cmd: &UiTextCmd, font: u16) -> u64 {
 mod tests {
     use super::*;
     use crate::render::draw_list::SpriteKey;
-    use std::sync::Arc;
 
     fn text_cmd(text: &str, color: [u8; 3], border: Option<[u8; 3]>) -> UiTextCmd {
         UiTextCmd {

@@ -1,6 +1,6 @@
 # TASK-22-70B: Upload `UiSpriteAtlas` dirty sub-rects only, bound `text_cache`, and skip unchanged UI sprite-key scans
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3.5h — stop and re-plan before exceeding 5h
@@ -38,11 +38,12 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-ui/src/layout/model.rs`, `widgets/image.rs`, `tree/mod.rs`, `render/draw_list.rs` (owned by `TASK-22-70D`).
 
 ## Done when
-- [ ] `UiSpriteAtlas` + `UiRenderer::update_sprite_atlas` upload only dirty sub-rects after initial creation (`crates/jx2-ui/src/render/atlas.rs`, `renderer.rs`).
-- [ ] `text_cache` uses `Arc` and is bounded to `2048` entries; `sync_sprite_atlas` skips full tree walks on unchanged frames (`shell/mod.rs`, `main.rs`).
-- [ ] NEW `sprite_atlas_dirty_rect_tests` passes (production caller: `ActiveWindow::sync_sprite_atlas -> UiRenderer::update_sprite_atlas`).
-- [ ] Scoped tests pass: `cargo test -p jx2-ui --test sprite_atlas_dirty_rect_tests --test render_real_tests --test shell_tests` and `cargo test -p jx2-screens --test render_frame_perf_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-ui --test sprite_atlas_dirty_rect_tests --test render_real_tests -p jx2-screens --test render_frame_perf_tests -- -D warnings` and `cargo fmt -p jx2-ui -p jx2-screens -- --check`
-- [ ] No field/state is written but never read.
+- [x] `UiSpriteAtlas` + `UiRenderer::update_sprite_atlas` upload only dirty sub-rects after initial creation (`crates/jx2-ui/src/render/atlas.rs`, `renderer.rs`).
+- [x] `text_cache` uses `Arc` and is bounded to `2048` entries; `sync_sprite_atlas` skips full tree walks on unchanged frames (`shell/mod.rs`, `main.rs`).
+- [x] NEW `sprite_atlas_dirty_rect_tests` passes (production caller: `ActiveWindow::sync_sprite_atlas -> UiRenderer::update_sprite_atlas`).
+- [x] Scoped tests pass: `cargo test -p jx2-ui --test sprite_atlas_dirty_rect_tests --test render_real_tests --test shell_tests` and `cargo test -p jx2-screens --test render_frame_perf_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-ui --test sprite_atlas_dirty_rect_tests --test render_real_tests -p jx2-screens --test render_frame_perf_tests -- -D warnings` and `cargo fmt -p jx2-ui -p jx2-screens -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-12: 4 Neon — Added dirty sub-rect tracking/upload in UiSpriteAtlas & UiRenderer::update_sprite_atlas, Arc-backed bounded (2048) text_cache, DawnUiShell::tree_revision + O(1) quad sync in ActiveWindow::sync_sprite_atlas, and sprite_atlas_dirty_rect_tests; tests 52 passed (jx2-ui 50, jx2-screens 2); clippy/fmt clean
