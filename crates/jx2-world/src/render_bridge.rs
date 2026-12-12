@@ -25,14 +25,14 @@ use crate::nameplate::{
 };
 use crate::overhead_color::NameColorPalette;
 use crate::player_visual::{
-    build_player_visual, select_player_body, PlayerEquipmentNote, PlayerMountComposition,
-    PlayerVisualRequest,
+    build_player_visual_cached, clip_name_from_ani_path, select_player_body,
+    switch_player_visual_action, PlayerEquipmentNote, PlayerMountComposition, PlayerVisualRequest,
 };
 use crate::template::NpcTemplateTable;
 use crate::visibility::{EntityVisibility, VisibilityOutcome};
 use crate::visual_action::{
     advance_model, advance_paperdoll, clip_metadata_from_clip, full_action_inventory,
-    set_model_clip_if_changed,
+    set_model_clip_if_changed, VisualClipMetadata,
 };
 use crate::visual_resources::{
     load_npc_registry, resolve_available_clip, NormalNpcWeaponModel, NpcVisualCache,
@@ -55,6 +55,39 @@ pub const DEFAULT_NPC_SCALE_PCT: f32 = 50.0;
 const DEFAULT_SFX_ORBIT_RADIUS_MPS: f32 = 32.0;
 /// Angular velocity in radians/sec for `SFXPos == 5` orbiting effects.
 const SFX_ORBIT_RAD_PER_SEC: f32 = std::f32::consts::PI;
+
+/// Visual identity subset that governs `.ani` action clip durations (`prepare_entity_durations`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum DurationIdentity {
+    Player {
+        body_type: CharacterBodyType,
+        mounted: bool,
+        weapon: i16,
+    },
+    NormalNpc {
+        display_type: String,
+    },
+}
+
+/// Derives the duration-relevant visual identity from authoritative world state.
+pub(crate) fn duration_identity(
+    entity: &WorldEntity,
+    templates: &NpcTemplateTable,
+) -> DurationIdentity {
+    if entity.kind == NpcKind::Player {
+        DurationIdentity::Player {
+            body_type: select_player_body(entity.figure, entity.sex).body_type,
+            mounted: entity.equipment.is_riding,
+            weapon: entity.equipment.ids.weapon,
+        }
+    } else {
+        let display_type = templates
+            .res_type_override(&entity.title)
+            .unwrap_or(entity.npc_res_type.as_str())
+            .to_string();
+        DurationIdentity::NormalNpc { display_type }
+    }
+}
 
 /// Immutable visual request key derived solely from authoritative `WorldEntity` + `NpcTemplateTable`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -324,6 +357,7 @@ pub struct WorldRenderBridge {
     vfs: Arc<VirtualFileSystem>,
     registry: NpcResRegistry,
     npc_cache: NpcVisualCache,
+    duration_cache: HashMap<DurationIdentity, Vec<VisualClipMetadata>>,
     visuals: HashMap<EntityKey, EntityVisualInstance>,
     failures: HashMap<EntityKey, FailedVisualEntry>,
     presented_missile_phases: HashMap<MissileKey, MissilePhase>,
@@ -349,6 +383,7 @@ impl WorldRenderBridge {
             vfs,
             registry,
             npc_cache: NpcVisualCache::new(),
+            duration_cache: HashMap::new(),
             visuals: HashMap::new(),
             failures: HashMap::new(),
             presented_missile_phases: HashMap::new(),
@@ -580,6 +615,55 @@ impl WorldRenderBridge {
                         }
                     }
                 }
+                // Player animation-only clip-switch fast path: when body_type, mount state, and
+                // equipment/coat slots are unchanged, swap only the cached `.ani` clips without
+                // rebuilding meshes, materials, or textures.
+                if let (
+                    VisualRequestKey::Player {
+                        body_type: cached_body_type,
+                        mounted: cached_mounted,
+                        equipment: cached_equipment,
+                        ..
+                    },
+                    EntityVisualModel::PlayerPaperdoll {
+                        paperdoll,
+                        mount,
+                        equipment_note,
+                    },
+                    VisualRequestKey::Player {
+                        body_type,
+                        mounted,
+                        equipment,
+                        ..
+                    },
+                ) = (&instance.request_key, &mut instance.model, &request_key)
+                {
+                    if cached_body_type == body_type
+                        && cached_mounted == mounted
+                        && cached_equipment == equipment
+                    {
+                        let mut req = PlayerVisualRequest::from_entity(entity);
+                        req.skill_clip = skill_clip.clone();
+                        req.speed_percent_override = speed_percent_override;
+                        if switch_player_visual_action(
+                            &self.vfs,
+                            &self.registry,
+                            &mut self.npc_cache,
+                            &req,
+                            entity.doing.starts_at_action_end(),
+                            paperdoll,
+                            mount,
+                        )
+                        .is_ok()
+                        {
+                            *equipment_note =
+                                PlayerEquipmentNote::from_equipment(&entity.equipment);
+                            instance.request_key = request_key;
+                            self.failures.remove(&key);
+                            continue;
+                        }
+                    }
+                }
             }
 
             if let Some(entry) = self.failures.get(&key) {
@@ -599,27 +683,28 @@ impl WorldRenderBridge {
                     let mut req = PlayerVisualRequest::from_entity(entity);
                     req.skill_clip = skill_clip;
                     req.speed_percent_override = speed_percent_override;
-                    build_player_visual(&self.vfs, &self.registry, &req).map(|built| {
-                        let scale_pct = self
-                            .registry
-                            .character_types
-                            .get(built.selection.body_type.as_str())
-                            .map(|entry| entry.scale)
-                            .map(|scale| sanitize_scale_pct(scale, DEFAULT_PLAYER_SCALE_PCT))
-                            .unwrap_or(DEFAULT_PLAYER_SCALE_PCT);
-                        (
-                            EntityVisualInstance {
-                                request_key: request_key.clone(),
-                                model: EntityVisualModel::PlayerPaperdoll {
-                                    paperdoll: built.paperdoll,
-                                    mount: built.mount,
-                                    equipment_note: built.equipment_note,
+                    build_player_visual_cached(&self.vfs, &self.registry, &req, &mut self.npc_cache)
+                        .map(|built| {
+                            let scale_pct = self
+                                .registry
+                                .character_types
+                                .get(built.selection.body_type.as_str())
+                                .map(|entry| entry.scale)
+                                .map(|scale| sanitize_scale_pct(scale, DEFAULT_PLAYER_SCALE_PCT))
+                                .unwrap_or(DEFAULT_PLAYER_SCALE_PCT);
+                            (
+                                EntityVisualInstance {
+                                    request_key: request_key.clone(),
+                                    model: EntityVisualModel::PlayerPaperdoll {
+                                        paperdoll: built.paperdoll,
+                                        mount: built.mount,
+                                        equipment_note: built.equipment_note,
+                                    },
+                                    scale_pct,
                                 },
-                                scale_pct,
-                            },
-                            built.resolved_textures,
-                        )
-                    })
+                                built.resolved_textures,
+                            )
+                        })
                 }
                 VisualRequestKey::NormalNpc {
                     display_type,
@@ -1312,86 +1397,96 @@ impl WorldRenderBridge {
         out
     }
 
-    /// Populates `WorldEntity::action_durations` from real clip metadata without requiring a render pass.
+    /// Populates `WorldEntity::action_durations` from cached `.ani` clip metadata without loading
+    /// meshes, materials, or textures, caching the resulting inventory by [`DurationIdentity`].
     pub fn prepare_entity_durations(
         &mut self,
         world: &mut WorldState,
         key: EntityKey,
     ) -> Option<DurationPreparation> {
-        let clips = {
+        let identity = {
             let entity = world.get(key)?;
-            let request_key = VisualRequestKey::from_entity(entity, &world.templates);
-
-            let mut seen_actions = HashSet::new();
-            let mut distinct_actions = Vec::new();
-            for entry in full_action_inventory() {
-                if seen_actions.insert(entry.action) {
-                    distinct_actions.push(entry.action);
-                }
-            }
-
-            let mut clips = Vec::new();
-            match request_key {
-                VisualRequestKey::Player { .. } => {
-                    for action in distinct_actions {
-                        let req = PlayerVisualRequest {
-                            figure: entity.figure,
-                            sex: entity.sex,
-                            mounted: entity.equipment.is_riding,
-                            equipment: &entity.equipment,
-                            action,
-                            skill_clip: None,
-                            speed_percent_override: None,
-                        };
-                        if let Ok(built) = build_player_visual(&self.vfs, &self.registry, &req) {
-                            for (hash, source) in built.resolved_textures {
-                                self.resolved_texture_paths.entry(hash).or_insert(source);
-                            }
-                            if let Some(clip) = built
-                                .paperdoll
-                                .body
-                                .as_ref()
-                                .and_then(|b| b.get_active_clip())
-                            {
-                                if let Some(meta) = clip_metadata_from_clip(
-                                    action,
-                                    clip,
-                                    built.resolved.speed_percent,
-                                ) {
-                                    clips.push(meta);
-                                }
-                            }
-                        }
-                    }
-                }
-                VisualRequestKey::NormalNpc { display_type, .. } => {
-                    for action in distinct_actions {
-                        if let Ok(validated) = self.npc_cache.load_model(
-                            &self.vfs,
-                            &self.registry,
-                            &display_type,
-                            action,
-                        ) {
-                            for (hash, source) in validated.resolved_textures {
-                                self.resolved_texture_paths.entry(hash).or_insert(source);
-                            }
-                            if let Some(clip) = validated.model.get_active_clip() {
-                                if let Some(meta) = clip_metadata_from_clip(
-                                    action,
-                                    clip,
-                                    validated.resolved.speed_percent,
-                                ) {
-                                    clips.push(meta);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            clips
+            duration_identity(entity, &world.templates)
         };
 
-        world.prepare_action_durations(key, &clips)
+        if let Some(cached) = self.duration_cache.get(&identity) {
+            return world.prepare_action_durations(key, cached);
+        }
+
+        let mut seen_actions = HashSet::new();
+        let mut distinct_actions = Vec::new();
+        for entry in full_action_inventory() {
+            if seen_actions.insert(entry.action) {
+                distinct_actions.push(entry.action);
+            }
+        }
+
+        let mut clips = Vec::new();
+        match &identity {
+            DurationIdentity::Player {
+                body_type,
+                mounted,
+                weapon,
+            } => {
+                let ids = PlayerEquipmentIds {
+                    weapon: *weapon,
+                    horse: i16::from(*mounted),
+                    show_coat: true,
+                    ..PlayerEquipmentIds::default()
+                };
+                for action in distinct_actions {
+                    let Ok(resolved) = self.registry.resolve_player_paperdoll_with_clip_override(
+                        &self.vfs, *body_type, &ids, action, None,
+                    ) else {
+                        continue;
+                    };
+                    let Ok(anim_set) = self
+                        .npc_cache
+                        .load_animation_raw(&self.vfs, &resolved.body_ani_path)
+                    else {
+                        continue;
+                    };
+                    let clip_name = clip_name_from_ani_path(&resolved.body_ani_path);
+                    if let Some(clip) = anim_set.find_clip(clip_name) {
+                        if let Some(meta) =
+                            clip_metadata_from_clip(action, clip, resolved.speed_percent)
+                        {
+                            clips.push(meta);
+                        }
+                    }
+                }
+            }
+            DurationIdentity::NormalNpc { display_type } => {
+                for action in distinct_actions {
+                    let Ok(resolved) = self.registry.resolve_normal_npc(display_type, action)
+                    else {
+                        continue;
+                    };
+                    let Ok(anim_set) = self
+                        .npc_cache
+                        .load_animation_raw(&self.vfs, &resolved.ani_path)
+                    else {
+                        continue;
+                    };
+                    let mounted = resolved.mount.is_some();
+                    if let Some(clip_name) =
+                        resolve_available_clip(&anim_set, &resolved.clip_name, mounted)
+                    {
+                        if let Some(clip) = anim_set.find_clip(clip_name) {
+                            if let Some(meta) =
+                                clip_metadata_from_clip(action, clip, resolved.speed_percent)
+                            {
+                                clips.push(meta);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let prep = world.prepare_action_durations(key, &clips);
+        self.duration_cache.insert(identity, clips);
+        prep
     }
 }
 
@@ -1628,5 +1723,102 @@ fn snap_visual_to_end(model: &mut EntityVisualModel) {
                 mount_model.snap_to_end();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jx2_render::RegionCoord;
+    use jx2_vfs::{FindFileMode, PakArchive};
+    use std::path::Path;
+
+    const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+
+    #[test]
+    fn prepare_entity_durations_loads_only_ani_and_caches_by_duration_identity() {
+        let client_path = Path::new(REAL_CLIENT_DIR);
+        assert!(
+            client_path.exists(),
+            "real client folder missing: {REAL_CLIENT_DIR}"
+        );
+        let data_dir = client_path.join("data");
+        let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+        for pak_name in ["settings_c.pak", "settings.pak", "image.pak"] {
+            let archive = PakArchive::open(data_dir.join(pak_name)).expect("open pak");
+            vfs.add_package(archive);
+        }
+        let vfs = Arc::new(vfs);
+        let templates = NpcTemplateTable::from_vfs(&vfs).expect("load npcs.txt");
+        let mut world = WorldState::new(templates);
+        world.recenter_region_window(RegionCoord::new(3, 3));
+        let mps = (3 * 512 + 128, 3 * 1024 + 128);
+
+        let npc1 = world
+            .spawn_from_setting_idx(0x9001, (4u32 << 16) | 1, Some(mps))
+            .expect("spawn npc1");
+        let npc2 = world
+            .spawn_from_setting_idx(0x9002, (4u32 << 16) | 1, Some(mps))
+            .expect("spawn npc2");
+        let player1 = world
+            .spawn_from_setting_idx(0x9003, (4u32 << 16) | 1, Some(mps))
+            .expect("spawn player1");
+        {
+            let p = world.get_mut(player1).expect("player1");
+            p.kind = NpcKind::Player;
+            p.figure = 0;
+            p.sex = 1;
+        }
+        let player2 = world
+            .spawn_from_setting_idx(0x9004, (4u32 << 16) | 1, Some(mps))
+            .expect("spawn player2");
+        {
+            let p = world.get_mut(player2).expect("player2");
+            p.kind = NpcKind::Player;
+            p.figure = 0;
+            p.sex = 1;
+        }
+
+        let mut bridge = WorldRenderBridge::new(Arc::clone(&vfs)).expect("bridge init");
+
+        let p1 = bridge
+            .prepare_entity_durations(&mut world, npc1)
+            .expect("npc1 prep");
+        assert!(p1.prepared_states > 0);
+        assert_eq!(bridge.npc_cache.mesh_count(), 0);
+        assert_eq!(bridge.npc_cache.material_count(), 0);
+        assert!(bridge.npc_cache.animation_count() > 0);
+        assert_eq!(bridge.duration_cache.len(), 1);
+        assert!(bridge.resolved_texture_paths.is_empty());
+
+        // Second NPC of the same display_type hits duration_cache with zero new cache entries.
+        let ani_count_after_npc1 = bridge.npc_cache.animation_count();
+        let p2 = bridge
+            .prepare_entity_durations(&mut world, npc2)
+            .expect("npc2 prep");
+        assert_eq!(p2, p1);
+        assert_eq!(bridge.npc_cache.mesh_count(), 0);
+        assert_eq!(bridge.npc_cache.material_count(), 0);
+        assert_eq!(bridge.npc_cache.animation_count(), ani_count_after_npc1);
+        assert_eq!(bridge.duration_cache.len(), 1);
+
+        // First player populates a second DurationIdentity without loading meshes or materials.
+        let pp1 = bridge
+            .prepare_entity_durations(&mut world, player1)
+            .expect("player1 prep");
+        assert!(pp1.prepared_states > 0);
+        assert_eq!(bridge.npc_cache.mesh_count(), 0);
+        assert_eq!(bridge.npc_cache.material_count(), 0);
+        assert_eq!(bridge.duration_cache.len(), 2);
+        assert!(bridge.resolved_texture_paths.is_empty());
+
+        // Second player with identical (body_type, mounted, weapon) hits duration_cache.
+        let ani_count_after_player1 = bridge.npc_cache.animation_count();
+        let pp2 = bridge
+            .prepare_entity_durations(&mut world, player2)
+            .expect("player2 prep");
+        assert_eq!(pp2, pp1);
+        assert_eq!(bridge.npc_cache.animation_count(), ani_count_after_player1);
+        assert_eq!(bridge.duration_cache.len(), 2);
     }
 }

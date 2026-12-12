@@ -859,3 +859,195 @@ fn action_specific_normal_npc_failure_still_retries_on_other_actions() {
         other => panic!("expected NormalNpc, got {other:?}"),
     }
 }
+
+#[test]
+fn player_clip_switch_fast_path_reuses_meshes_and_shares_asset_cache() {
+    let vfs = real_vfs();
+    let mut bridge = WorldRenderBridge::new(Arc::clone(&vfs)).expect("bridge init");
+    let (mut world, player1_key) = setup_world_with_local_player(&vfs);
+
+    // Spawn a second player with identical body_type and equipment.
+    let player2_key = world
+        .spawn_from_setting_idx(0x1002, (4u32 << 16) | 1, Some(ACTIVE_MPS))
+        .expect("spawn remote player");
+    {
+        let p2 = world.get_mut(player2_key).expect("player2");
+        p2.kind = NpcKind::Player;
+        p2.figure = 0;
+        p2.sex = 1;
+        p2.npc_res_type.clear();
+    }
+
+    bridge.advance_visuals(&world, 50.0);
+    assert_eq!(bridge.cached_visual_count(), 2);
+    assert_eq!(bridge.load_attempts_total(), 2);
+
+    // Both players must share the exact same Arc<MeshFile> and Arc<MaterialFile> from the unified cache.
+    let (p1_head_mesh, p1_body_mesh, p1_body_mtl, p1_stand_clip) =
+        match &bridge.get_visual(player1_key).expect("p1 visual").model {
+            EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => (
+                Arc::clone(&paperdoll.head.as_ref().expect("p1 head").mesh),
+                Arc::clone(&paperdoll.body.as_ref().expect("p1 body").mesh),
+                Arc::clone(
+                    paperdoll
+                        .body
+                        .as_ref()
+                        .expect("p1 body")
+                        .material
+                        .as_ref()
+                        .expect("p1 body mtl"),
+                ),
+                paperdoll
+                    .body
+                    .as_ref()
+                    .and_then(|b| b.active_clip.clone())
+                    .expect("p1 stand clip"),
+            ),
+            other => panic!("expected PlayerPaperdoll, got {other:?}"),
+        };
+    match &bridge.get_visual(player2_key).expect("p2 visual").model {
+        EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => {
+            assert!(Arc::ptr_eq(
+                &p1_head_mesh,
+                &paperdoll.head.as_ref().expect("p2 head").mesh
+            ));
+            assert!(Arc::ptr_eq(
+                &p1_body_mesh,
+                &paperdoll.body.as_ref().expect("p2 body").mesh
+            ));
+            assert!(Arc::ptr_eq(
+                &p1_body_mtl,
+                paperdoll
+                    .body
+                    .as_ref()
+                    .expect("p2 body")
+                    .material
+                    .as_ref()
+                    .expect("p2 body mtl")
+            ));
+        }
+        other => panic!("expected PlayerPaperdoll, got {other:?}"),
+    }
+
+    // Animation-only switch Stand -> Run -> Attack -> Stand must NOT increment load_attempts_total
+    // and must keep the exact same head/body MeshFile Arcs while swapping clips.
+    let attempts_before = bridge.load_attempts_total();
+    world.get_mut(player1_key).expect("p1").doing = NpcDoing::Run;
+    bridge.advance_visuals(&world, 20.0);
+    assert_eq!(bridge.load_attempts_total(), attempts_before);
+    let run_clip = match &bridge.get_visual(player1_key).expect("p1 run").model {
+        EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => {
+            assert!(Arc::ptr_eq(
+                &p1_head_mesh,
+                &paperdoll.head.as_ref().expect("p1 head").mesh
+            ));
+            assert!(Arc::ptr_eq(
+                &p1_body_mesh,
+                &paperdoll.body.as_ref().expect("p1 body").mesh
+            ));
+            assert!((paperdoll.elapsed_ms - 20.0).abs() < 1e-3);
+            paperdoll
+                .body
+                .as_ref()
+                .and_then(|b| b.active_clip.clone())
+                .expect("p1 run clip")
+        }
+        other => panic!("expected PlayerPaperdoll, got {other:?}"),
+    };
+    assert_ne!(run_clip, p1_stand_clip);
+
+    world.get_mut(player1_key).expect("p1").doing = NpcDoing::Attack;
+    bridge.advance_visuals(&world, 16.0);
+    assert_eq!(bridge.load_attempts_total(), attempts_before);
+    match &bridge.get_visual(player1_key).expect("p1 attack").model {
+        EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => {
+            assert!(Arc::ptr_eq(
+                &p1_body_mesh,
+                &paperdoll.body.as_ref().expect("p1 body").mesh
+            ));
+            assert!((paperdoll.elapsed_ms - 16.0).abs() < 1e-3);
+        }
+        other => panic!("expected PlayerPaperdoll, got {other:?}"),
+    }
+
+    // Boundary: equipment/coat/mount change MUST bypass the fast path and increment load_attempts_total.
+    world.get_mut(player1_key).expect("p1").equipment.is_riding = true;
+    bridge.advance_visuals(&world, 16.0);
+    assert_eq!(bridge.load_attempts_total(), attempts_before + 1);
+    match &bridge.get_visual(player1_key).expect("p1 mounted").model {
+        EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => {
+            assert!(paperdoll.mount.is_some());
+        }
+        other => panic!("expected PlayerPaperdoll, got {other:?}"),
+    }
+
+    // Mounted animation-only switch Attack -> Run uses the fast path and updates mount clip.
+    let attempts_after_mount = bridge.load_attempts_total();
+    world.get_mut(player1_key).expect("p1").doing = NpcDoing::Run;
+    bridge.advance_visuals(&world, 16.0);
+    assert_eq!(bridge.load_attempts_total(), attempts_after_mount);
+    match &bridge
+        .get_visual(player1_key)
+        .expect("p1 mounted run")
+        .model
+    {
+        EntityVisualModel::PlayerPaperdoll {
+            paperdoll, mount, ..
+        } => {
+            let mount_clip = paperdoll
+                .mount
+                .as_ref()
+                .and_then(|m| m.active_clip.as_deref())
+                .expect("mounted run clip");
+            assert_eq!(mount.mount_clip, mount_clip);
+        }
+        other => panic!("expected PlayerPaperdoll, got {other:?}"),
+    }
+
+    // Coat suppression change MUST bypass fast path and drop body mesh.
+    world
+        .get_mut(player1_key)
+        .expect("p1")
+        .equipment
+        .ids
+        .coat_body = -1;
+    bridge.advance_visuals(&world, 16.0);
+    assert_eq!(bridge.load_attempts_total(), attempts_after_mount + 1);
+    match &bridge
+        .get_visual(player1_key)
+        .expect("p1 coat suppressed")
+        .model
+    {
+        EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => {
+            assert!(paperdoll.body.is_none());
+        }
+        other => panic!("expected PlayerPaperdoll, got {other:?}"),
+    }
+}
+
+#[test]
+fn prepare_entity_durations_succeeds_with_corrupt_mesh_and_reuses_cache_on_repeated_spawns() {
+    let guard = OverlayGuard::new("ani_only_durations");
+    let vfs = overlay_vfs_with(&guard, r"\image\enemy\001\001.mesh", b"CORRUPT_MESH");
+    let mut bridge = WorldRenderBridge::new(Arc::clone(&vfs)).expect("bridge init");
+    let (mut world, _player_key) = setup_world_with_local_player(&vfs);
+
+    let npc1 = world
+        .spawn_from_setting_idx(0x9101, (4u32 << 16) | 1, Some(ACTIVE_MPS))
+        .expect("spawn npc1");
+    let npc2 = world
+        .spawn_from_setting_idx(0x9102, (4u32 << 16) | 1, Some(ACTIVE_MPS))
+        .expect("spawn npc2");
+
+    // Even though `001.mesh` is corrupt, `.ani`-only duration preparation must succeed for both.
+    let prep1 = bridge
+        .prepare_entity_durations(&mut world, npc1)
+        .expect("npc1 duration prep");
+    let prep2 = bridge
+        .prepare_entity_durations(&mut world, npc2)
+        .expect("npc2 duration prep");
+    assert!(prep1.prepared_states > 0);
+    assert_eq!(prep1, prep2);
+    assert_eq!(bridge.cached_visual_count(), 0);
+    assert_eq!(bridge.load_attempts_total(), 0);
+}

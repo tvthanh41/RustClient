@@ -672,9 +672,10 @@ fn world_render_bridge_resolves_skill_20_special1_holds_special2_and_switches_sp
         ),
         "expected Special3 cast_stage=1 key, got {s3_key:?}"
     );
-    assert!(
-        bridge.load_attempts_total() > loads_after_s1,
-        "Special3 must transition to stage 1 landing animation"
+    assert_eq!(
+        bridge.load_attempts_total(),
+        loads_after_s1,
+        "Special3 must switch to stage 1 landing clip via player fast path without full rebuild"
     );
     let (s3_clip, _) = body_clip_and_elapsed(&bridge);
     assert_eq!(s3_clip.as_deref(), Some(expected_end_clip.as_str()));

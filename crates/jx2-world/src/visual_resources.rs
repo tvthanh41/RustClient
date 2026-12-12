@@ -29,7 +29,7 @@ use jx2_render::{
     hash_gbk_path, read_vfs_gbk, AnimationSetFile, LogicalAction, MaterialFile, MeshFile, Model3D,
     NormalNpcResolvedRes, NpcResRegistry,
 };
-use jx2_vfs::{FindFileMode, VirtualFileSystem};
+use jx2_vfs::{normalize_virtual_path, FindFileMode, VirtualFileSystem};
 
 use crate::error::{NpcResourceKind, NpcVisualError, WorldError};
 
@@ -334,9 +334,11 @@ fn resolve_first_existing_texture_path(
     mtl_path: &str,
     stage: &jx2_render::MaterialTextureStage,
 ) -> Option<String> {
+    // Avoid OS `fs::read_dir` walks on PAK misses when no disk override root is active.
+    let check_disk = vfs.find_mode() == FindFileMode::DiskFirst || vfs.package_count() == 0;
     for candidate in jx2_render::candidate_texture_virtual_paths(mtl_path, stage) {
         let hash = hash_gbk_path(&candidate);
-        if vfs.read_file_by_hash(hash).is_ok() || vfs.read_file(&candidate).is_ok() {
+        if vfs.contains_hash(hash) || (check_disk && vfs.exists(&candidate)) {
             return Some(candidate);
         }
     }
@@ -408,8 +410,115 @@ pub(crate) fn resolve_subset_texture_entries(
     (subset_hashes, entries)
 }
 
-/// Shares immutable parsed mesh/material/animation resources by exact
-/// resolved virtual path within one VFS context.
+/// Raw asset-load error returned by the shared [`VisualAssetCache`] so NPC and player
+/// loaders map failures to their own typed error variants without duplicating VFS/parse logic.
+#[derive(Debug)]
+pub(crate) enum AssetLoadError {
+    Missing(jx2_render::RenderError),
+    Corrupt(jx2_render::RenderError),
+    NonFiniteGeometry(String),
+}
+
+#[derive(Debug, Clone)]
+struct CachedMtlTextures {
+    subset_hashes: Vec<Option<u32>>,
+    entries: Vec<(u32, ResolvedTextureSource)>,
+}
+
+/// Shared parsed `.mesh`, `.mtl`, `.ani`, and resolved `.mtl` texture cache keyed by
+/// normalized virtual path within one VFS context.
+#[derive(Debug, Default)]
+struct VisualAssetCache {
+    meshes: HashMap<String, Arc<MeshFile>>,
+    materials: HashMap<String, Arc<MaterialFile>>,
+    animations: HashMap<String, Arc<AnimationSetFile>>,
+    mtl_textures: HashMap<String, CachedMtlTextures>,
+}
+
+impl VisualAssetCache {
+    fn mesh(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        path: &str,
+    ) -> Result<Arc<MeshFile>, AssetLoadError> {
+        let key = normalize_virtual_path(path);
+        if let Some(hit) = self.meshes.get(&key) {
+            return Ok(Arc::clone(hit));
+        }
+        let bytes = read_vfs_gbk(vfs, path).map_err(AssetLoadError::Missing)?;
+        let parsed = Arc::new(MeshFile::parse(&bytes).map_err(AssetLoadError::Corrupt)?);
+        // Reject before insertion: a mesh with non-finite geometry must never become a
+        // cache hit, otherwise repaired bytes at this path are never re-read on retry.
+        // EmptyGeometry is validated by callers so NPC cache-warming and error precedence stay intact.
+        if let Some(reason) = crate::visual_validation::mesh_nonfinite_reason(&parsed) {
+            return Err(AssetLoadError::NonFiniteGeometry(reason));
+        }
+        self.meshes.insert(key, Arc::clone(&parsed));
+        Ok(parsed)
+    }
+
+    fn material(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        path: &str,
+    ) -> Result<Arc<MaterialFile>, AssetLoadError> {
+        let key = normalize_virtual_path(path);
+        if let Some(hit) = self.materials.get(&key) {
+            return Ok(Arc::clone(hit));
+        }
+        let bytes = read_vfs_gbk(vfs, path).map_err(AssetLoadError::Missing)?;
+        let parsed = Arc::new(MaterialFile::parse(&bytes).map_err(AssetLoadError::Corrupt)?);
+        self.materials.insert(key, Arc::clone(&parsed));
+        Ok(parsed)
+    }
+
+    fn animation(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        path: &str,
+    ) -> Result<Arc<AnimationSetFile>, AssetLoadError> {
+        let key = normalize_virtual_path(path);
+        if let Some(hit) = self.animations.get(&key) {
+            return Ok(Arc::clone(hit));
+        }
+        let bytes = read_vfs_gbk(vfs, path).map_err(AssetLoadError::Missing)?;
+        let parsed = Arc::new(AnimationSetFile::parse(&bytes).map_err(AssetLoadError::Corrupt)?);
+        self.animations.insert(key, Arc::clone(&parsed));
+        Ok(parsed)
+    }
+
+    fn mtl_textures(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        mtl_path: &str,
+        material: &MaterialFile,
+    ) -> (Vec<Option<u32>>, Vec<(u32, ResolvedTextureSource)>) {
+        let key = normalize_virtual_path(mtl_path);
+        if let Some(hit) = self.mtl_textures.get(&key) {
+            return (hit.subset_hashes.clone(), hit.entries.clone());
+        }
+        let (subset_hashes, entries) = resolve_subset_texture_entries(vfs, mtl_path, material);
+        self.mtl_textures.insert(
+            key,
+            CachedMtlTextures {
+                subset_hashes: subset_hashes.clone(),
+                entries: entries.clone(),
+            },
+        );
+        (subset_hashes, entries)
+    }
+
+    fn evict_mesh(&mut self, path: &str) {
+        self.meshes.remove(&normalize_virtual_path(path));
+    }
+
+    fn evict_animation(&mut self, path: &str) {
+        self.animations.remove(&normalize_virtual_path(path));
+    }
+}
+
+/// Shares immutable parsed mesh/material/animation/texture-resolution resources by normalized
+/// virtual path within one VFS context across both normal-NPC and player paperdoll loaders.
 ///
 /// Insert on success only: a failed parse never poisons the cache, geometry
 /// is validated before a mesh is inserted, and any resource proven invalid
@@ -426,9 +535,7 @@ pub(crate) fn resolve_subset_texture_entries(
 /// fresh cache instead.
 #[derive(Debug, Default)]
 pub struct NpcVisualCache {
-    meshes: HashMap<String, Arc<MeshFile>>,
-    materials: HashMap<String, Arc<MaterialFile>>,
-    animations: HashMap<String, Arc<AnimationSetFile>>,
+    assets: VisualAssetCache,
 }
 
 impl NpcVisualCache {
@@ -439,17 +546,58 @@ impl NpcVisualCache {
 
     /// Number of cached mesh resources.
     pub fn mesh_count(&self) -> usize {
-        self.meshes.len()
+        self.assets.meshes.len()
     }
 
     /// Number of cached material resources.
     pub fn material_count(&self) -> usize {
-        self.materials.len()
+        self.assets.materials.len()
     }
 
     /// Number of cached animation resources.
     pub fn animation_count(&self) -> usize {
-        self.animations.len()
+        self.assets.animations.len()
+    }
+
+    pub(crate) fn load_mesh_raw(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        path: &str,
+    ) -> Result<Arc<MeshFile>, AssetLoadError> {
+        self.assets.mesh(vfs, path)
+    }
+
+    pub(crate) fn load_material_raw(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        path: &str,
+    ) -> Result<Arc<MaterialFile>, AssetLoadError> {
+        self.assets.material(vfs, path)
+    }
+
+    pub(crate) fn load_animation_raw(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        path: &str,
+    ) -> Result<Arc<AnimationSetFile>, AssetLoadError> {
+        self.assets.animation(vfs, path)
+    }
+
+    pub(crate) fn resolve_mtl_textures(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        mtl_path: &str,
+        material: &MaterialFile,
+    ) -> (Vec<Option<u32>>, Vec<(u32, ResolvedTextureSource)>) {
+        self.assets.mtl_textures(vfs, mtl_path, material)
+    }
+
+    pub(crate) fn evict_mesh(&mut self, path: &str) {
+        self.assets.evict_mesh(path);
+    }
+
+    pub(crate) fn evict_animation(&mut self, path: &str) {
+        self.assets.evict_animation(path);
     }
 
     /// Loads and validates one normal-NPC CPU model, reusing cached parses.
@@ -476,6 +624,8 @@ impl NpcVisualCache {
         let mesh = self.mesh(vfs, display_type, &resolved.mesh_path)?;
         let material = self.material(vfs, display_type, &resolved.mtl_path)?;
         let anim_set = self.animation(vfs, display_type, &resolved.ani_path)?;
+        let (subset_texture_hashes, resolved_textures) =
+            self.assets.mtl_textures(vfs, &resolved.mtl_path, &material);
         let result = assemble_validated_model(
             vfs,
             display_type,
@@ -484,6 +634,8 @@ impl NpcVisualCache {
             mesh,
             material,
             anim_set,
+            subset_texture_hashes,
+            resolved_textures,
         );
         if let Err(e) = &result {
             let evict_mesh = matches!(
@@ -495,10 +647,10 @@ impl NpcVisualCache {
             let evict_animation =
                 matches!(e, WorldError::NpcVisual(NpcVisualError::InvalidPose { .. }));
             if evict_mesh {
-                self.meshes.remove(&resolved.mesh_path);
+                self.assets.evict_mesh(&resolved.mesh_path);
             }
             if evict_animation {
-                self.animations.remove(&resolved.ani_path);
+                self.assets.evict_animation(&resolved.ani_path);
             }
         }
         let mut validated = result?;
@@ -512,21 +664,16 @@ impl NpcVisualCache {
         display_type: &str,
         path: &str,
     ) -> Result<Arc<MeshFile>, WorldError> {
-        if let Some(hit) = self.meshes.get(path) {
-            return Ok(Arc::clone(hit));
-        }
-        let bytes = read_vfs_gbk(vfs, path)
-            .map_err(|e| missing(display_type, NpcResourceKind::Mesh, path, e))?;
-        let parsed = Arc::new(
-            MeshFile::parse(&bytes)
-                .map_err(|e| corrupt(display_type, NpcResourceKind::Mesh, path, e))?,
-        );
-        // Reject before insertion: a mesh that fails model validation must
-        // never become a cache hit, otherwise repaired bytes at this path are
-        // never re-read on retry.
-        validate_geometry_finite(display_type, &parsed)?;
-        self.meshes.insert(path.to_string(), Arc::clone(&parsed));
-        Ok(parsed)
+        self.assets.mesh(vfs, path).map_err(|e| match e {
+            AssetLoadError::Missing(err) => missing(display_type, NpcResourceKind::Mesh, path, err),
+            AssetLoadError::Corrupt(err) => corrupt(display_type, NpcResourceKind::Mesh, path, err),
+            AssetLoadError::NonFiniteGeometry(reason) => {
+                WorldError::NpcVisual(NpcVisualError::InvalidGeometry {
+                    display_type: display_type.to_string(),
+                    reason,
+                })
+            }
+        })
     }
 
     fn material(
@@ -535,17 +682,17 @@ impl NpcVisualCache {
         display_type: &str,
         path: &str,
     ) -> Result<Arc<MaterialFile>, WorldError> {
-        if let Some(hit) = self.materials.get(path) {
-            return Ok(Arc::clone(hit));
-        }
-        let bytes = read_vfs_gbk(vfs, path)
-            .map_err(|e| missing(display_type, NpcResourceKind::Material, path, e))?;
-        let parsed = Arc::new(
-            MaterialFile::parse(&bytes)
-                .map_err(|e| corrupt(display_type, NpcResourceKind::Material, path, e))?,
-        );
-        self.materials.insert(path.to_string(), Arc::clone(&parsed));
-        Ok(parsed)
+        self.assets.material(vfs, path).map_err(|e| match e {
+            AssetLoadError::Missing(err) => {
+                missing(display_type, NpcResourceKind::Material, path, err)
+            }
+            AssetLoadError::Corrupt(err) => {
+                corrupt(display_type, NpcResourceKind::Material, path, err)
+            }
+            AssetLoadError::NonFiniteGeometry(_) => {
+                unreachable!("material load never produces geometry errors")
+            }
+        })
     }
 
     fn animation(
@@ -554,18 +701,17 @@ impl NpcVisualCache {
         display_type: &str,
         path: &str,
     ) -> Result<Arc<AnimationSetFile>, WorldError> {
-        if let Some(hit) = self.animations.get(path) {
-            return Ok(Arc::clone(hit));
-        }
-        let bytes = read_vfs_gbk(vfs, path)
-            .map_err(|e| missing(display_type, NpcResourceKind::Animation, path, e))?;
-        let parsed = Arc::new(
-            AnimationSetFile::parse(&bytes)
-                .map_err(|e| corrupt(display_type, NpcResourceKind::Animation, path, e))?,
-        );
-        self.animations
-            .insert(path.to_string(), Arc::clone(&parsed));
-        Ok(parsed)
+        self.assets.animation(vfs, path).map_err(|e| match e {
+            AssetLoadError::Missing(err) => {
+                missing(display_type, NpcResourceKind::Animation, path, err)
+            }
+            AssetLoadError::Corrupt(err) => {
+                corrupt(display_type, NpcResourceKind::Animation, path, err)
+            }
+            AssetLoadError::NonFiniteGeometry(_) => {
+                unreachable!("animation load never produces geometry errors")
+            }
+        })
     }
 }
 
@@ -686,11 +832,11 @@ fn assemble_validated_model(
     mesh: Arc<MeshFile>,
     material: Arc<MaterialFile>,
     anim_set: Arc<AnimationSetFile>,
+    subset_texture_hashes: Vec<Option<u32>>,
+    resolved_textures: Vec<(u32, ResolvedTextureSource)>,
 ) -> Result<ValidatedNpcModel, WorldError> {
     validate_geometry_finite(display_type, &mesh)?;
 
-    let (subset_texture_hashes, resolved_textures) =
-        resolve_subset_texture_entries(vfs, &resolved.mtl_path, &material);
     let texture_hash = subset_texture_hashes.iter().copied().flatten().next();
     let available = anim_set.clip_count();
     let effective_clip =
@@ -789,6 +935,12 @@ trait NpcAssetLoader {
         display_type: &str,
         path: &str,
     ) -> Result<Arc<AnimationSetFile>, WorldError>;
+    fn resolve_mtl_textures(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        mtl_path: &str,
+        material: &MaterialFile,
+    ) -> (Vec<Option<u32>>, Vec<(u32, ResolvedTextureSource)>);
 }
 
 impl NpcAssetLoader for NpcVisualCache {
@@ -817,6 +969,15 @@ impl NpcAssetLoader for NpcVisualCache {
         path: &str,
     ) -> Result<Arc<AnimationSetFile>, WorldError> {
         self.animation(vfs, display_type, path)
+    }
+
+    fn resolve_mtl_textures(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        mtl_path: &str,
+        material: &MaterialFile,
+    ) -> (Vec<Option<u32>>, Vec<(u32, ResolvedTextureSource)>) {
+        self.assets.mtl_textures(vfs, mtl_path, material)
     }
 }
 
@@ -848,6 +1009,15 @@ impl NpcAssetLoader for DirectVfsLoader {
         path: &str,
     ) -> Result<Arc<AnimationSetFile>, WorldError> {
         read_anim_direct(vfs, display_type, path)
+    }
+
+    fn resolve_mtl_textures(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        mtl_path: &str,
+        material: &MaterialFile,
+    ) -> (Vec<Option<u32>>, Vec<(u32, ResolvedTextureSource)>) {
+        resolve_subset_texture_entries(vfs, mtl_path, material)
     }
 }
 
@@ -911,7 +1081,7 @@ fn attach_optional_parts(
                 .ok()
         });
         let (subset_hashes, entries) =
-            resolve_subset_texture_entries(vfs, &weapon_ref.mtl_path, &material);
+            loader.resolve_mtl_textures(vfs, &weapon_ref.mtl_path, &material);
         let texture_hash = subset_hashes.iter().copied().flatten().next();
         validated.resolved_textures.extend(entries);
         let clip_name = anim_set.as_ref().and_then(|anim| {
@@ -964,7 +1134,7 @@ fn attach_optional_parts(
             }
         };
         let (subset_hashes, entries) =
-            resolve_subset_texture_entries(vfs, &mount_ref.mtl_path, &material);
+            loader.resolve_mtl_textures(vfs, &mount_ref.mtl_path, &material);
         let texture_hash = subset_hashes.iter().copied().flatten().next();
         validated.resolved_textures.extend(entries);
         let clip_name = anim_set.as_ref().and_then(|anim| {
@@ -1067,6 +1237,8 @@ pub fn load_normal_npc_model(
     let material = read_material_direct(vfs, display_type, &resolved.mtl_path)?;
     let anim_set = read_anim_direct(vfs, display_type, &resolved.ani_path)?;
 
+    let (subset_texture_hashes, resolved_textures) =
+        resolve_subset_texture_entries(vfs, &resolved.mtl_path, &material);
     let mut validated = assemble_validated_model(
         vfs,
         display_type,
@@ -1075,6 +1247,8 @@ pub fn load_normal_npc_model(
         mesh,
         material,
         anim_set,
+        subset_texture_hashes,
+        resolved_textures,
     )?;
     let mut loader = DirectVfsLoader;
     attach_optional_parts(vfs, display_type, action, &mut validated, &mut loader);
@@ -1384,5 +1558,85 @@ mod tests {
                 other => panic!("{tag}: expected InvalidGeometry, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn resolve_subset_textures_checks_pak_index_without_decompressing_tga() {
+        use super::{resolve_subset_textures_from_mtl, ResolvedTextureSource};
+        use jx2_render::{
+            hash_gbk_path, D3dMaterial, MaterialFile, MaterialSubset, MaterialSubsetFlags,
+            MaterialTextureStage,
+        };
+        use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem, MAGIC_PACK, PAK_HEADER_SIZE};
+        use std::path::Path;
+
+        // Build a synthetic PAK where the TGA entry is flagged as NRV2B-compressed with
+        // invalid payload bytes so `read_file_by_hash` fails decompression while `contains_hash`
+        // succeeds purely from the PAK index.
+        let tga_path = r"\image\enemy\001\texture\dummy.tga";
+        let tga_hash = hash_gbk_path(tga_path);
+        let corrupt_compressed = vec![0xFFu8; 16];
+        let data_offset = PAK_HEADER_SIZE as u32;
+        let index_offset = data_offset + corrupt_compressed.len() as u32;
+        let compressed_flag_nrv2b = 0x2000_0000u32;
+        let c_size_flagged = compressed_flag_nrv2b | (corrupt_compressed.len() as u32);
+
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&MAGIC_PACK.to_le_bytes());
+        buf.extend_from_slice(&1u32.to_le_bytes()); // count
+        buf.extend_from_slice(&index_offset.to_le_bytes());
+        buf.extend_from_slice(&data_offset.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&[0u8; 12]);
+        buf.extend_from_slice(&corrupt_compressed);
+        buf.extend_from_slice(&tga_hash.to_le_bytes());
+        buf.extend_from_slice(&data_offset.to_le_bytes());
+        buf.extend_from_slice(&64u32.to_le_bytes()); // uncompressed_size
+        buf.extend_from_slice(&c_size_flagged.to_le_bytes());
+
+        let pak = PakArchive::from_bytes(buf).expect("build synthetic PAK");
+        let mut vfs = VirtualFileSystem::new(Path::new("."), FindFileMode::PakFirst);
+        vfs.add_package(pak);
+
+        // Precondition: decompression fails, index lookup succeeds.
+        assert!(vfs.read_file_by_hash(tga_hash).is_err());
+        assert!(vfs.contains_hash(tga_hash));
+
+        let mtl = MaterialFile {
+            subsets: vec![
+                MaterialSubset {
+                    material: D3dMaterial::default(),
+                    flags: MaterialSubsetFlags(MaterialSubsetFlags::LIGHTING),
+                    stages: vec![MaterialTextureStage {
+                        blend_weight: 1.0,
+                        map_type: "*MAP_DIFFUSE".to_string(),
+                        raw_texture_path: r"D:\Work\enemy\001\texture\dummy.tga".to_string(),
+                        texture_filename: "dummy.tga".to_string(),
+                    }],
+                },
+                MaterialSubset {
+                    material: D3dMaterial::default(),
+                    flags: MaterialSubsetFlags(MaterialSubsetFlags::LIGHTING),
+                    stages: vec![MaterialTextureStage {
+                        blend_weight: 1.0,
+                        map_type: "*MAP_DIFFUSE".to_string(),
+                        raw_texture_path: r"D:\Work\enemy\001\texture\absent.tga".to_string(),
+                        texture_filename: "absent.tga".to_string(),
+                    }],
+                },
+            ],
+        };
+
+        let resolved = resolve_subset_textures_from_mtl(&vfs, r"\image\enemy\001\001a.Mtl", &mtl);
+        assert_eq!(
+            resolved,
+            vec![
+                Some(ResolvedTextureSource {
+                    diffuse_path: tga_path.to_string(),
+                    opacity_path: None,
+                }),
+                None,
+            ]
+        );
     }
 }

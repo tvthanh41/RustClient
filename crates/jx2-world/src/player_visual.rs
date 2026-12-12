@@ -15,17 +15,17 @@
 use std::sync::Arc;
 
 use jx2_render::{
-    read_vfs_gbk, AnimationSetFile, AnimationTrackData, CharacterBodyType, LogicalAction,
-    MaterialFile, MeshFile, Model3D, NpcResRegistry, PaperdollCharacter, PartMeshRef,
-    PlayerEquipmentIds, PlayerPaperdollResolvedRes,
+    AnimationSetFile, AnimationTrackData, CharacterBodyType, LogicalAction, MeshFile, Model3D,
+    NpcResRegistry, PaperdollCharacter, PartMeshRef, PlayerEquipmentIds,
+    PlayerPaperdollResolvedRes,
 };
 use jx2_vfs::VirtualFileSystem;
 
 use crate::entity::{EntityEquipment, WorldEntity};
 use crate::error::{PlayerPartKind, PlayerVisualError, WorldError};
-use crate::visual_resources::{resolve_subset_texture_entries, ResolvedTextureSource};
+use crate::visual_resources::{AssetLoadError, NpcVisualCache, ResolvedTextureSource};
 use crate::visual_validation::{
-    matrix_nonfinite_reason, mesh_nonfinite_reason, pose_nonfinite_reason, socket_nonfinite_reason,
+    matrix_nonfinite_reason, pose_nonfinite_reason, socket_nonfinite_reason,
 };
 
 /// Highest body-figure id accepted (0..=3).
@@ -258,7 +258,19 @@ pub fn build_player_visual(
     registry: &NpcResRegistry,
     request: &PlayerVisualRequest<'_>,
 ) -> Result<PlayerVisualModel, WorldError> {
-    match build_player_visual_inner(vfs, registry, request) {
+    let mut cache = NpcVisualCache::new();
+    build_player_visual_cached(vfs, registry, request, &mut cache)
+}
+
+/// Builds a player paperdoll on the CPU using a shared [`NpcVisualCache`] for parsed `.mesh`,
+/// `.mtl`, `.ani`, and resolved `.mtl` textures.
+pub(crate) fn build_player_visual_cached(
+    vfs: &VirtualFileSystem,
+    registry: &NpcResRegistry,
+    request: &PlayerVisualRequest<'_>,
+    cache: &mut NpcVisualCache,
+) -> Result<PlayerVisualModel, WorldError> {
+    match build_player_visual_inner(vfs, registry, request, cache) {
         Ok(model) => Ok(model),
         Err(
             err @ WorldError::PlayerVisual(
@@ -278,16 +290,215 @@ pub fn build_player_visual(
                 speed_percent_override: None,
                 ..request.clone()
             };
-            build_player_visual_inner(vfs, registry, &fallback)
+            build_player_visual_inner(vfs, registry, &fallback, cache)
         }
         Err(err) => Err(err),
     }
+}
+
+/// Animation-only clip switch on an existing player paperdoll whose body type, mount presence,
+/// and equipment slots are unchanged; swaps only cached `.ani` clips without rebuilding meshes
+/// or textures.
+pub(crate) fn switch_player_visual_action(
+    vfs: &VirtualFileSystem,
+    registry: &NpcResRegistry,
+    cache: &mut NpcVisualCache,
+    request: &PlayerVisualRequest<'_>,
+    snap_to_end: bool,
+    paperdoll: &mut PaperdollCharacter,
+    mount: &mut PlayerMountComposition,
+) -> Result<(), WorldError> {
+    match switch_player_visual_action_inner(
+        vfs,
+        registry,
+        cache,
+        request,
+        snap_to_end,
+        paperdoll,
+        mount,
+    ) {
+        Ok(()) => Ok(()),
+        Err(
+            err @ WorldError::PlayerVisual(
+                PlayerVisualError::Missing { .. }
+                | PlayerVisualError::Corrupt { .. }
+                | PlayerVisualError::UnknownClip { .. }
+                | PlayerVisualError::InvalidAnimationTiming { .. },
+            ),
+        ) if request.skill_clip.is_some() => {
+            tracing::warn!(
+                skill_clip = ?request.skill_clip,
+                error = %err,
+                "skill clip override failed on fast path; falling back to default action clip"
+            );
+            let fallback = PlayerVisualRequest {
+                skill_clip: None,
+                speed_percent_override: None,
+                ..request.clone()
+            };
+            switch_player_visual_action_inner(
+                vfs,
+                registry,
+                cache,
+                &fallback,
+                snap_to_end,
+                paperdoll,
+                mount,
+            )
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn switch_player_visual_action_inner(
+    vfs: &VirtualFileSystem,
+    registry: &NpcResRegistry,
+    cache: &mut NpcVisualCache,
+    request: &PlayerVisualRequest<'_>,
+    snap_to_end: bool,
+    paperdoll: &mut PaperdollCharacter,
+    mount: &mut PlayerMountComposition,
+) -> Result<(), WorldError> {
+    let selection = select_player_body(request.figure, request.sex);
+    let body_type = selection.body_type;
+    let body_name = body_type.as_str();
+    let ids = request.equipment_ids();
+    let resolved = registry.resolve_player_paperdoll_with_clip_override(
+        vfs,
+        body_type,
+        &ids,
+        request.action,
+        request.skill_clip.as_deref(),
+    )?;
+
+    let body_ani = load_animation(
+        cache,
+        vfs,
+        body_name,
+        PlayerPartKind::Body,
+        &resolved.body_ani_path,
+    )?;
+    let body_clip = resolve_clip_name(
+        &body_ani,
+        &resolved.body_ani_path,
+        request.skill_clip.is_some(),
+    );
+    if let Err(err) = require_usable_clip(body_name, PlayerPartKind::Body, &body_ani, &body_clip) {
+        cache.evict_animation(&resolved.body_ani_path);
+        return Err(err);
+    }
+    if body_ani.find_clip(&body_clip).is_none() {
+        return Err(PlayerVisualError::UnknownClip {
+            body_type: body_name.to_string(),
+            part: PlayerPartKind::Body,
+            clip: body_clip,
+            available: body_ani.clip_count(),
+        }
+        .into());
+    }
+
+    let mount_update = if paperdoll.mount.is_some() {
+        let mount_path = resolved.mount_ani_path.as_deref().ok_or_else(|| {
+            PlayerVisualError::MissingAnimationPath {
+                body_type: body_name.to_string(),
+                part: PlayerPartKind::Mount,
+            }
+        })?;
+        let mount_ani = load_animation(cache, vfs, body_name, PlayerPartKind::Mount, mount_path)?;
+        let mount_clip = resolve_clip_name(&mount_ani, mount_path, request.skill_clip.is_some());
+        if let Err(err) =
+            require_usable_clip(body_name, PlayerPartKind::Mount, &mount_ani, &mount_clip)
+        {
+            cache.evict_animation(mount_path);
+            return Err(err);
+        }
+        if mount_ani.find_clip(&mount_clip).is_none() {
+            return Err(PlayerVisualError::UnknownClip {
+                body_type: body_name.to_string(),
+                part: PlayerPartKind::Mount,
+                clip: mount_clip,
+                available: mount_ani.clip_count(),
+            }
+            .into());
+        }
+        Some((mount_path, mount_ani, mount_clip))
+    } else {
+        None
+    };
+
+    let mut candidate = paperdoll.clone();
+    let looping = request.action.is_looping();
+    candidate.speed_percent = match request.speed_percent_override {
+        Some(pct) if pct > 0 => (resolved.speed_percent as f32) * (pct as f32 / 100.0),
+        _ => resolved.speed_percent as f32,
+    };
+
+    let same_body_clip = looping
+        && [&candidate.body, &candidate.head, &candidate.leg]
+            .into_iter()
+            .flatten()
+            .next()
+            .is_some_and(|part| {
+                part.anim_set
+                    .as_ref()
+                    .is_some_and(|a| Arc::ptr_eq(a, &body_ani))
+                    && part.active_clip.as_deref() == Some(body_clip.as_str())
+            });
+    if !same_body_clip {
+        for part in [&mut candidate.head, &mut candidate.body, &mut candidate.leg]
+            .into_iter()
+            .flatten()
+        {
+            part.anim_set = Some(Arc::clone(&body_ani));
+            part.set_clip(&body_clip);
+        }
+        candidate.elapsed_ms = 0.0;
+    }
+
+    let mut next_mount_clip = None;
+    if let (Some(mount_model), Some((_, mount_ani, mount_clip))) =
+        (&mut candidate.mount, mount_update.as_ref())
+    {
+        let same_mount_clip = looping
+            && mount_model
+                .anim_set
+                .as_ref()
+                .is_some_and(|a| Arc::ptr_eq(a, mount_ani))
+            && mount_model.active_clip.as_deref() == Some(mount_clip.as_str());
+        if !same_mount_clip {
+            mount_model.anim_set = Some(Arc::clone(mount_ani));
+            mount_model.set_clip(mount_clip);
+        }
+        next_mount_clip = Some(mount_clip.clone());
+    }
+
+    candidate.set_looping(looping);
+    if snap_to_end {
+        candidate.snap_to_end();
+    }
+    candidate.update(0.0);
+    if let Err(err) = validate_composed_pose(&candidate, body_name) {
+        evict_failed_pose_resources(
+            cache,
+            &resolved,
+            mount_update.as_ref().map(|(path, _, _)| *path),
+            &err,
+        );
+        return Err(err);
+    }
+
+    *paperdoll = candidate;
+    if let Some(clip) = next_mount_clip {
+        mount.mount_clip = clip;
+    }
+    Ok(())
 }
 
 fn build_player_visual_inner(
     vfs: &VirtualFileSystem,
     registry: &NpcResRegistry,
     request: &PlayerVisualRequest<'_>,
+    cache: &mut NpcVisualCache,
 ) -> Result<PlayerVisualModel, WorldError> {
     let selection = select_player_body(request.figure, request.sex);
     if selection.unknown_figure || selection.sex_conflict {
@@ -331,6 +542,7 @@ fn build_player_visual_inner(
     }
 
     let body_ani = load_animation(
+        cache,
         vfs,
         body_name,
         PlayerPartKind::Body,
@@ -345,7 +557,10 @@ fn build_player_visual_inner(
     // the bind pose when the selected clip has no frames or a non-positive
     // interval; non-finite timing is also unusable and must be checked directly.
     // Head and leg share this body animation.
-    require_usable_clip(body_name, PlayerPartKind::Body, &body_ani, &body_clip)?;
+    if let Err(err) = require_usable_clip(body_name, PlayerPartKind::Body, &body_ani, &body_clip) {
+        cache.evict_animation(&resolved.body_ani_path);
+        return Err(err);
+    }
     let body_ani = Some(body_ani);
 
     let mut paperdoll = PaperdollCharacter::new();
@@ -358,6 +573,7 @@ fn build_player_visual_inner(
 
     if let Some(part) = &resolved.head {
         let (model, part_textures) = load_player_part(
+            cache,
             vfs,
             body_name,
             PlayerPartKind::Head,
@@ -370,6 +586,7 @@ fn build_player_visual_inner(
     }
     if let Some(part) = &resolved.body {
         let (model, part_textures) = load_player_part(
+            cache,
             vfs,
             body_name,
             PlayerPartKind::Body,
@@ -382,6 +599,7 @@ fn build_player_visual_inner(
     }
     if let Some(part) = &resolved.leg {
         let (model, part_textures) = load_player_part(
+            cache,
             vfs,
             body_name,
             PlayerPartKind::Leg,
@@ -399,11 +617,17 @@ fn build_player_visual_inner(
                 part: PlayerPartKind::Mount,
             }
         })?;
-        let mount_ani = load_animation(vfs, body_name, PlayerPartKind::Mount, mount_path)?;
+        let mount_ani = load_animation(cache, vfs, body_name, PlayerPartKind::Mount, mount_path)?;
         let mount_clip = resolve_clip_name(&mount_ani, mount_path, request.skill_clip.is_some());
-        require_usable_clip(body_name, PlayerPartKind::Mount, &mount_ani, &mount_clip)?;
+        if let Err(err) =
+            require_usable_clip(body_name, PlayerPartKind::Mount, &mount_ani, &mount_clip)
+        {
+            cache.evict_animation(mount_path);
+            return Err(err);
+        }
         let mount_ani = Some(mount_ani);
         let (mount_model, part_textures) = load_player_part(
+            cache,
             vfs,
             body_name,
             PlayerPartKind::Mount,
@@ -432,13 +656,21 @@ fn build_player_visual_inner(
         paperdoll.mount = Some(mount_model);
     }
     if let Some(part) = &resolved.left_weapon {
-        let (model, part_textures) =
-            load_player_part(vfs, body_name, PlayerPartKind::LeftWeapon, part, None, None)?;
+        let (model, part_textures) = load_player_part(
+            cache,
+            vfs,
+            body_name,
+            PlayerPartKind::LeftWeapon,
+            part,
+            None,
+            None,
+        )?;
         resolved_textures.extend(part_textures);
         paperdoll.left_weapon = Some(model);
     }
     if let Some(part) = &resolved.right_weapon {
         let (model, part_textures) = load_player_part(
+            cache,
             vfs,
             body_name,
             PlayerPartKind::RightWeapon,
@@ -453,7 +685,10 @@ fn build_player_visual_inner(
     // Establishes rider/hand socket transforms without advancing playback.
     paperdoll.set_looping(request.action.is_looping());
     paperdoll.update(0.0);
-    validate_composed_pose(&paperdoll, body_name)?;
+    if let Err(err) = validate_composed_pose(&paperdoll, body_name) {
+        evict_failed_pose_resources(cache, &resolved, resolved.mount_ani_path.as_deref(), &err);
+        return Err(err);
+    }
 
     Ok(PlayerVisualModel {
         paperdoll,
@@ -463,6 +698,32 @@ fn build_player_visual_inner(
         mount: mount_composition,
         resolved_textures,
     })
+}
+
+fn evict_failed_pose_resources(
+    cache: &mut NpcVisualCache,
+    resolved: &PlayerPaperdollResolvedRes,
+    mount_ani_path: Option<&str>,
+    err: &WorldError,
+) {
+    cache.evict_animation(&resolved.body_ani_path);
+    if let Some(mount_path) = mount_ani_path {
+        cache.evict_animation(mount_path);
+    }
+    // Non-finite socket transforms bypass mesh vertex validation; evict the failing part's mesh so retries re-read repaired bytes.
+    if let WorldError::PlayerVisual(PlayerVisualError::InvalidPose { part, .. }) = err {
+        let failing_part = match part {
+            PlayerPartKind::Head => resolved.head.as_ref(),
+            PlayerPartKind::Body => resolved.body.as_ref(),
+            PlayerPartKind::Leg => resolved.leg.as_ref(),
+            PlayerPartKind::Mount => resolved.mount.as_ref(),
+            PlayerPartKind::LeftWeapon => resolved.left_weapon.as_ref(),
+            PlayerPartKind::RightWeapon => resolved.right_weapon.as_ref(),
+        };
+        if let Some(mesh_ref) = failing_part {
+            cache.evict_mesh(&mesh_ref.mesh_path);
+        }
+    }
 }
 
 /// Rejects a paperdoll whose required parts did not resolve.
@@ -558,7 +819,7 @@ fn mount_rider_socket(mesh: &MeshFile) -> Option<String> {
 ///
 /// `NpcResRegistry` builds `...\\{action_name}.ani`, so the file stem is the
 /// clip the table expects; the caller still verifies it resolves.
-fn clip_name_from_ani_path(path: &str) -> &str {
+pub(crate) fn clip_name_from_ani_path(path: &str) -> &str {
     let file = path.rsplit(['\\', '/']).next().unwrap_or(path);
     file.strip_suffix(".ani")
         .or_else(|| file.strip_suffix(".Ani"))
@@ -648,17 +909,23 @@ fn require_usable_clip(
 }
 
 fn load_animation(
+    cache: &mut NpcVisualCache,
     vfs: &VirtualFileSystem,
     body_type: &str,
     part: PlayerPartKind,
     path: &str,
 ) -> Result<Arc<AnimationSetFile>, WorldError> {
-    let bytes = read_vfs_gbk(vfs, path).map_err(|e| missing(body_type, part, path, e))?;
-    let parsed = AnimationSetFile::parse(&bytes).map_err(|e| corrupt(body_type, part, path, e))?;
-    Ok(Arc::new(parsed))
+    cache.load_animation_raw(vfs, path).map_err(|e| match e {
+        AssetLoadError::Missing(err) => missing(body_type, part, path, err),
+        AssetLoadError::Corrupt(err) => corrupt(body_type, part, path, err),
+        AssetLoadError::NonFiniteGeometry(_) => {
+            unreachable!("animation load never produces geometry errors")
+        }
+    })
 }
 
 fn load_player_part(
+    cache: &mut NpcVisualCache,
     vfs: &VirtualFileSystem,
     body_type: &str,
     part: PlayerPartKind,
@@ -666,40 +933,43 @@ fn load_player_part(
     anim_set: Option<Arc<AnimationSetFile>>,
     clip: Option<&str>,
 ) -> Result<(Model3D, Vec<(u32, ResolvedTextureSource)>), WorldError> {
-    let mesh_bytes = read_vfs_gbk(vfs, &mesh_ref.mesh_path)
-        .map_err(|e| missing(body_type, part, &mesh_ref.mesh_path, e))?;
-    let mesh = Arc::new(
-        MeshFile::parse(&mesh_bytes)
-            .map_err(|e| corrupt(body_type, part, &mesh_ref.mesh_path, e))?,
-    );
-    // Renderer-consumed floats are rejected before any model is built.
-    if let Some(reason) = mesh_nonfinite_reason(&mesh) {
-        return Err(PlayerVisualError::InvalidGeometry {
-            body_type: body_type.to_string(),
-            part,
-            reason,
-        }
-        .into());
-    }
-    if mesh.vertex_count() == 0 || mesh.face_count() == 0 {
+    let mesh = cache
+        .load_mesh_raw(vfs, &mesh_ref.mesh_path)
+        .map_err(|e| match e {
+            AssetLoadError::Missing(err) => missing(body_type, part, &mesh_ref.mesh_path, err),
+            AssetLoadError::Corrupt(err) => corrupt(body_type, part, &mesh_ref.mesh_path, err),
+            AssetLoadError::NonFiniteGeometry(reason) => PlayerVisualError::InvalidGeometry {
+                body_type: body_type.to_string(),
+                part,
+                reason,
+            }
+            .into(),
+        })?;
+    let vertices = mesh.vertex_count();
+    let faces = mesh.face_count();
+    if vertices == 0 || faces == 0 {
+        cache.evict_mesh(&mesh_ref.mesh_path);
         return Err(PlayerVisualError::EmptyGeometry {
             body_type: body_type.to_string(),
             part,
-            vertices: mesh.vertex_count(),
-            faces: mesh.face_count(),
+            vertices,
+            faces,
         }
         .into());
     }
 
-    let mtl_bytes = read_vfs_gbk(vfs, &mesh_ref.mtl_path)
-        .map_err(|e| missing(body_type, part, &mesh_ref.mtl_path, e))?;
-    let material = Arc::new(
-        MaterialFile::parse(&mtl_bytes)
-            .map_err(|e| corrupt(body_type, part, &mesh_ref.mtl_path, e))?,
-    );
+    let material = cache
+        .load_material_raw(vfs, &mesh_ref.mtl_path)
+        .map_err(|e| match e {
+            AssetLoadError::Missing(err) => missing(body_type, part, &mesh_ref.mtl_path, err),
+            AssetLoadError::Corrupt(err) => corrupt(body_type, part, &mesh_ref.mtl_path, err),
+            AssetLoadError::NonFiniteGeometry(_) => {
+                unreachable!("material load never produces geometry errors")
+            }
+        })?;
 
     let (subset_texture_hashes, resolved_textures) =
-        resolve_subset_texture_entries(vfs, &mesh_ref.mtl_path, &material);
+        cache.resolve_mtl_textures(vfs, &mesh_ref.mtl_path, &material);
     let texture_hash = subset_texture_hashes.iter().copied().flatten().next();
     let mut model = Model3D::new(mesh, Some(material), anim_set)
         .with_texture_hash(texture_hash)
@@ -751,4 +1021,248 @@ fn corrupt(
         source,
     }
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use jx2_render::read_vfs_gbk;
+    use jx2_vfs::{FindFileMode, PakArchive};
+
+    use super::*;
+    use crate::visual_resources::load_npc_registry;
+
+    const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+    static TEST_OVERLAY_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    struct TestOverlayGuard {
+        root: PathBuf,
+    }
+
+    impl TestOverlayGuard {
+        fn new(tag: &str) -> Self {
+            let id = TEST_OVERLAY_COUNTER.fetch_add(1, Ordering::SeqCst);
+            let root =
+                std::env::temp_dir().join(format!("jx2_22_69a_{tag}_{}_{id}", std::process::id()));
+            if root.exists() {
+                let _ = std::fs::remove_dir_all(&root);
+            }
+            std::fs::create_dir_all(&root).expect("overlay scratch dir");
+            Self { root }
+        }
+
+        fn disk_path(&self, virtual_path: &str) -> PathBuf {
+            virtual_path
+                .split(['/', '\\'])
+                .filter(|s| !s.is_empty())
+                .fold(self.root.clone(), |p, s| p.join(s))
+        }
+
+        fn write(&self, virtual_path: &str, bytes: &[u8]) {
+            let path = self.disk_path(virtual_path);
+            std::fs::create_dir_all(path.parent().expect("overlay parent")).expect("overlay dirs");
+            std::fs::write(&path, bytes).expect("overlay file");
+        }
+
+        fn build_vfs(&self) -> VirtualFileSystem {
+            let mut vfs = VirtualFileSystem::new(&self.root, FindFileMode::DiskFirst);
+            for pak_name in ["settings_c.pak", "settings.pak", "image.pak"] {
+                let pak = PakArchive::open(Path::new(REAL_CLIENT_DIR).join("data").join(pak_name))
+                    .unwrap_or_else(|e| panic!("cannot open {pak_name}: {e}"));
+                vfs.add_package(pak);
+            }
+            vfs
+        }
+    }
+
+    impl Drop for TestOverlayGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn real_vfs() -> VirtualFileSystem {
+        let client_path = Path::new(REAL_CLIENT_DIR);
+        let data_dir = client_path.join("data");
+        let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+        for pak_name in ["settings_c.pak", "settings.pak", "image.pak"] {
+            let pak = PakArchive::open(data_dir.join(pak_name))
+                .unwrap_or_else(|e| panic!("cannot open {pak_name}: {e}"));
+            vfs.add_package(pak);
+        }
+        vfs
+    }
+
+    fn default_player_request(equipment: &EntityEquipment) -> PlayerVisualRequest<'_> {
+        PlayerVisualRequest {
+            figure: 0,
+            sex: 1,
+            mounted: false,
+            action: LogicalAction::NormalStand,
+            equipment,
+            skill_clip: None,
+            speed_percent_override: None,
+        }
+    }
+
+    #[test]
+    fn player_empty_geometry_evicts_mesh_and_recovers_on_repair() {
+        let vfs = real_vfs();
+        let registry = load_npc_registry(&vfs).expect("registry loads");
+        let equipment = EntityEquipment::default();
+        let resolved = registry
+            .resolve_player_paperdoll_with_clip_override(
+                &vfs,
+                CharacterBodyType::StandardMale,
+                &equipment.ids,
+                LogicalAction::NormalStand,
+                None,
+            )
+            .expect("resolve player");
+        let body_mesh_path = &resolved.body.as_ref().expect("body part").mesh_path;
+        let mesh_bytes = read_vfs_gbk(&vfs, body_mesh_path).expect("body mesh bytes");
+
+        let mut empty_mesh = mesh_bytes.clone();
+        empty_mesh[0x90..0x94].copy_from_slice(&0u32.to_le_bytes());
+        empty_mesh[0x94..0x98].copy_from_slice(&0u32.to_le_bytes());
+
+        let guard = TestOverlayGuard::new("player_empty_mesh");
+        guard.write(body_mesh_path, &empty_mesh);
+        let overlay = guard.build_vfs();
+        let request = default_player_request(&equipment);
+        let mut cache = NpcVisualCache::new();
+
+        match build_player_visual_cached(&overlay, &registry, &request, &mut cache) {
+            Err(WorldError::PlayerVisual(PlayerVisualError::EmptyGeometry {
+                part: PlayerPartKind::Body,
+                vertices: 0,
+                faces: 0,
+                ..
+            })) => {}
+            other => panic!("expected PlayerVisualError::EmptyGeometry for Body, got {other:?}"),
+        }
+        // Head loaded before Body and stays cached; empty Body mesh must be evicted.
+        assert_eq!(cache.mesh_count(), 1);
+
+        guard.write(body_mesh_path, &mesh_bytes);
+        let repaired = build_player_visual_cached(&overlay, &registry, &request, &mut cache)
+            .expect("repaired body mesh must load");
+        assert!(repaired.paperdoll.body.is_some());
+        assert_eq!(cache.mesh_count(), 3);
+    }
+
+    #[test]
+    fn player_invalid_pose_nonfinite_socket_evicts_mesh_and_recovers_on_repair() {
+        let vfs = real_vfs();
+        let registry = load_npc_registry(&vfs).expect("registry loads");
+        let equipment = EntityEquipment::default();
+        let resolved = registry
+            .resolve_player_paperdoll_with_clip_override(
+                &vfs,
+                CharacterBodyType::StandardMale,
+                &equipment.ids,
+                LogicalAction::NormalStand,
+                None,
+            )
+            .expect("resolve player");
+        let body_mesh_path = &resolved.body.as_ref().expect("body part").mesh_path;
+        let mesh_bytes = read_vfs_gbk(&vfs, body_mesh_path).expect("body mesh bytes");
+
+        // Corrupt the first float of socket `S_HR`'s 4x4 local_matrix (60 bytes after socket name).
+        // Use `rposition` so we target the trailing socket section rather than any earlier bone name.
+        let socket_tag = b"S_HR\0";
+        let socket_offset = mesh_bytes
+            .windows(socket_tag.len())
+            .rposition(|w| w == socket_tag)
+            .expect("body mesh must contain S_HR socket");
+        let mut bad_socket_mesh = mesh_bytes.clone();
+        bad_socket_mesh[socket_offset + 60..socket_offset + 64]
+            .copy_from_slice(&f32::NAN.to_le_bytes());
+
+        let parsed = MeshFile::parse(&bad_socket_mesh).expect("mutated socket mesh parses");
+        assert!(
+            parsed
+                .sockets
+                .iter()
+                .any(|s| s.local_matrix.iter().flatten().any(|v| !v.is_finite())),
+            "mutated mesh must carry a non-finite socket transform"
+        );
+        assert!(
+            crate::visual_validation::mesh_nonfinite_reason(&parsed).is_none(),
+            "socket matrix NaN must bypass mesh_nonfinite_reason so validate_composed_pose catches it"
+        );
+
+        let guard = TestOverlayGuard::new("player_bad_socket");
+        guard.write(body_mesh_path, &bad_socket_mesh);
+        let overlay = guard.build_vfs();
+        let request = default_player_request(&equipment);
+        let mut cache = NpcVisualCache::new();
+
+        match build_player_visual_cached(&overlay, &registry, &request, &mut cache) {
+            Err(WorldError::PlayerVisual(PlayerVisualError::InvalidPose {
+                part: PlayerPartKind::Body,
+                ..
+            })) => {}
+            other => panic!("expected PlayerVisualError::InvalidPose for Body, got {other:?}"),
+        }
+        // Head and Leg stay cached; the failing Body mesh and animation must be evicted.
+        assert_eq!(cache.mesh_count(), 2);
+        assert_eq!(cache.animation_count(), 0);
+
+        guard.write(body_mesh_path, &mesh_bytes);
+        let repaired = build_player_visual_cached(&overlay, &registry, &request, &mut cache)
+            .expect("repaired socket mesh must validate");
+        assert!(repaired.paperdoll.body.is_some());
+        assert_eq!(cache.mesh_count(), 3);
+    }
+
+    #[test]
+    fn switch_player_visual_action_preserves_elapsed_when_coat_body_suppressed() {
+        let vfs = real_vfs();
+        let registry = load_npc_registry(&vfs).expect("registry loads");
+        let mut equipment = EntityEquipment::default();
+        equipment.ids.coat_body = -1;
+
+        let stand_req = default_player_request(&equipment);
+        let mut cache = NpcVisualCache::new();
+        let mut visual = build_player_visual_cached(&vfs, &registry, &stand_req, &mut cache)
+            .expect("coat-suppressed player builds");
+        assert!(visual.paperdoll.body.is_none());
+        assert!(visual.paperdoll.head.is_some());
+
+        visual.paperdoll.update(120.0);
+        assert!((visual.paperdoll.elapsed_ms - 120.0).abs() < 1e-3);
+
+        // Same looping clip with body suppressed must preserve elapsed_ms via head/leg fallback.
+        switch_player_visual_action(
+            &vfs,
+            &registry,
+            &mut cache,
+            &stand_req,
+            false,
+            &mut visual.paperdoll,
+            &mut visual.mount,
+        )
+        .expect("same-clip switch succeeds");
+        assert!((visual.paperdoll.elapsed_ms - 120.0).abs() < 1e-3);
+
+        // Boundary: switching to a different looping clip still resets elapsed_ms to 0.0.
+        let run_req = PlayerVisualRequest {
+            action: LogicalAction::Run,
+            ..stand_req
+        };
+        switch_player_visual_action(
+            &vfs,
+            &registry,
+            &mut cache,
+            &run_req,
+            false,
+            &mut visual.paperdoll,
+            &mut visual.mount,
+        )
+        .expect("different-clip switch succeeds");
+        assert!((visual.paperdoll.elapsed_ms - 0.0).abs() < 1e-3);
+    }
 }

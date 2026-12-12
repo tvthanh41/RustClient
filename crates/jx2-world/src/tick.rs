@@ -9,19 +9,16 @@ use jx2_combat::SkillLevelData;
 use jx2_nav::VisualPositionReconciler;
 use jx2_protocol::npc::initial_doing_from_state_byte;
 use jx2_protocol::{C2sNpcRequest, ProtocolDispatcher, ServerPacket};
-use jx2_render::{CharacterBodyType, IsometricCamera};
+use jx2_render::IsometricCamera;
 use jx2_vfs::VirtualFileSystem;
 
-use crate::entity::{NpcKind, WorldEntity};
 use crate::error::WorldError;
 use crate::nameplate::OverheadDisplayOptions;
 use crate::overhead_color::NameColorPalette;
-use crate::player_visual::select_player_body;
-use crate::render_bridge::{RenderFrame, WorldRenderBridge};
+use crate::render_bridge::{duration_identity, RenderFrame, WorldRenderBridge};
 use crate::sync::{
     doing_from_command_id, resolve_npc_normal_initial_total_frames, WorldSyncHandler,
 };
-use crate::template::NpcTemplateTable;
 use crate::world::WorldState;
 
 /// Pure discrete simulation facade owning world state, sync, protocol decode, visual bridge,
@@ -35,34 +32,6 @@ pub struct WorldSimulation {
     pub overhead_options: OverheadDisplayOptions,
     pub loop_rate: u64,
     vfs: Option<Arc<VirtualFileSystem>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum DurationIdentity {
-    Player {
-        body_type: CharacterBodyType,
-        mounted: bool,
-        weapon: i16,
-    },
-    NormalNpc {
-        display_type: String,
-    },
-}
-
-fn duration_identity(entity: &WorldEntity, templates: &NpcTemplateTable) -> DurationIdentity {
-    if entity.kind == NpcKind::Player {
-        DurationIdentity::Player {
-            body_type: select_player_body(entity.figure, entity.sex).body_type,
-            mounted: entity.equipment.is_riding,
-            weapon: entity.equipment.ids.weapon,
-        }
-    } else {
-        let display_type = templates
-            .res_type_override(&entity.title)
-            .unwrap_or(entity.npc_res_type.as_str())
-            .to_string();
-        DurationIdentity::NormalNpc { display_type }
-    }
 }
 
 fn packet_identity_target_dw_id(packet: &ServerPacket) -> Option<u32> {

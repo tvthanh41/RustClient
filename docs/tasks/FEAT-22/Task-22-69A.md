@@ -1,6 +1,6 @@
 # TASK-22-69A: Unify `VisualAssetCache`, eliminate TGA existence decompression, add player clip fast path, and cache `.ani`-only durations
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 4h — stop and re-plan before exceeding 6h
@@ -38,11 +38,13 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-app/` or `crates/jx2-screens/` (owned by `TASK-22-69C`).
 
 ## Done when
-- [ ] `resolve_first_existing_texture_path` never decompresses TGA bytes to test existence (`crates/jx2-world/src/visual_resources.rs`).
-- [ ] Player visuals share the asset cache, switch clips without mesh rebuilds, and `prepare_entity_durations` loads `.ani`-only with `DurationIdentity` caching.
-- [ ] Tests verify `load_attempts_total` / cache hit behavior on player clip switches and repeated entity spawns (production caller: `WorldRenderBridge::reconcile_active_entities`, `WorldState::apply_decoded_server_packet -> prepare_entity_durations`).
-- [ ] Scoped tests pass: `cargo test -p jx2-world --test render_bridge_cache_tests --test world_player_visual_tests --test world_action_duration_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-world --test render_bridge_cache_tests --test world_player_visual_tests --test world_action_duration_tests -- -D warnings` and `cargo fmt -p jx2-world -- --check`
-- [ ] No field/state is written but never read.
+- [x] `resolve_first_existing_texture_path` never decompresses TGA bytes to test existence (`crates/jx2-world/src/visual_resources.rs`).
+- [x] Player visuals share the asset cache, switch clips without mesh rebuilds, and `prepare_entity_durations` loads `.ani`-only with `DurationIdentity` caching.
+- [x] Tests verify `load_attempts_total` / cache hit behavior on player clip switches and repeated entity spawns (production caller: `WorldRenderBridge::reconcile_active_entities`, `WorldState::apply_decoded_server_packet -> prepare_entity_durations`).
+- [x] Scoped tests pass: `cargo test -p jx2-world --test render_bridge_cache_tests --test world_player_visual_tests --test world_action_duration_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-world --test render_bridge_cache_tests --test world_player_visual_tests --test world_action_duration_tests -- -D warnings` and `cargo fmt -p jx2-world -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-12: 4 Neon — Unified VisualAssetCache across NPC/player loaders, replaced TGA existence reads with contains_hash/exists, added player animation-only clip-switch fast path, and cached .ani-only durations by DurationIdentity; tests 24 scoped (45 with lib+leap_skill) passed; clippy/fmt clean
+- 2026-12-12: 4 Neon — fix iteration 1: restored EmptyGeometry caller validation/eviction, evicted failing part mesh on InvalidPose, preserved looping elapsed_ms when coat_body<0, and ran full sibling test/clippy suite; tests 82 passed
