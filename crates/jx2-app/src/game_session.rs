@@ -1944,6 +1944,12 @@ impl GameSession {
         Ok(pkt)
     }
 
+    /// Returns `true` when `KUiShop` is currently open without projecting a view snapshot.
+    #[must_use]
+    pub const fn is_merchant_shop_open(&self) -> bool {
+        self.shop.is_open()
+    }
+
     /// Read-only projection of `KUiShop` open state, `price_rate`-scaled entries, and `U-3` coin guard.
     #[must_use]
     pub fn merchant_shop_view(&self) -> MerchantShopView {
@@ -1957,6 +1963,12 @@ impl GameSession {
     /// Closes `KUiShop` locally with no C2S close packet (`z_unpacked.exe 0x006fa940`).
     pub fn close_shop_local(&mut self) {
         self.shop.close_local();
+    }
+
+    /// Returns `true` when `KUiEquipShop` is currently open without projecting a view snapshot.
+    #[must_use]
+    pub const fn is_equip_shop_open(&self) -> bool {
+        self.equip_shop.is_open()
     }
 
     /// Read-only projection of `KUiEquipShop` (`S2C 0x7a DoScript` -> `C2S 0x55/0x03`).
@@ -3126,6 +3138,20 @@ impl GameSession {
 
         self.outbound_packets.push(ClientPacket::Team(cmd));
         Ok(cmd)
+    }
+
+    /// Returns `true` when the local player belongs to a guild without projecting a full view.
+    #[must_use]
+    pub fn is_in_guild(&self) -> bool {
+        let Some(entity) = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+        else {
+            return false;
+        };
+        !entity.tong_name.is_empty() || entity.tong_name_id.unwrap_or(0) != 0
     }
 
     /// Projects read-only guild overview combining local `WorldEntity` identity and `GuildStore`.
@@ -6334,7 +6360,8 @@ impl GameSession {
     /// one single-advance [`RenderFrame`].
     pub fn update(&mut self, camera: &IsometricCamera) -> RenderFrame {
         let step = self.game_loop.update();
-        self.step_and_render(step, camera)
+        let frame_dt_ms = self.step_simulation(step);
+        self.collect_render_frame(camera, frame_dt_ms)
     }
 
     /// Deterministic headless/test variant using [`GameLoop::update_simulated`].
@@ -6344,11 +6371,30 @@ impl GameSession {
         now: Instant,
         camera: &IsometricCamera,
     ) -> RenderFrame {
-        let step = self.game_loop.update_simulated(delta, now);
-        self.step_and_render(step, camera)
+        let frame_dt_ms = self.step_simulated(delta, now);
+        self.collect_render_frame(camera, frame_dt_ms)
     }
 
-    fn step_and_render(&mut self, step: StepInfo, camera: &IsometricCamera) -> RenderFrame {
+    /// Advances simulation and visual reconciliation without collecting a [`RenderFrame`],
+    /// returning the clamped visual `frame_dt_ms` so callers can sync the camera to the
+    /// post-tick focus before calling [`Self::collect_render_frame`].
+    pub fn step_simulated(&mut self, delta: Duration, now: Instant) -> f32 {
+        let step = self.game_loop.update_simulated(delta, now);
+        self.step_simulation(step)
+    }
+
+    /// Collects one single-advance [`RenderFrame`] against `camera` using the `frame_dt_ms`
+    /// returned by [`Self::step_simulated`].
+    pub fn collect_render_frame(
+        &mut self,
+        camera: &IsometricCamera,
+        frame_dt_ms: f32,
+    ) -> RenderFrame {
+        self.sim
+            .render_snapshot_with_offsets(camera, frame_dt_ms, &self.reconciler)
+    }
+
+    fn step_simulation(&mut self, step: StepInfo) -> f32 {
         let total_ns = u128::from(self.session_clock_sub_ms_ns) + step.frame_delta.as_nanos();
         let dt_ms = u64::try_from(total_ns / 1_000_000).unwrap_or(u64::MAX);
         self.session_clock_sub_ms_ns = (total_ns % 1_000_000) as u32;
@@ -6367,8 +6413,7 @@ impl GameSession {
         }
         let frame_dt_ms = (step.frame_delta.as_secs_f32() * 1000.0).min(MAX_VISUAL_FRAME_DELTA_MS);
         self.reconciler.advance(frame_dt_ms);
-        self.sim
-            .render_snapshot_with_offsets(camera, frame_dt_ms, &self.reconciler)
+        frame_dt_ms
     }
 
     fn local_player_move_snapshot(
@@ -8852,5 +8897,172 @@ mod life_skill_and_book_tests {
 
         assert_eq!(session.effective_skill_level(30235), None);
         assert_eq!(session.effective_skill_level(30236), None);
+    }
+
+    #[test]
+    fn step_simulated_then_collect_render_frame_uses_post_tick_camera_focus() {
+        let mut session = setup_session();
+        let local_sync = jx2_protocol::S2cPlayerNormalSync {
+            player_id: 5003,
+            sex: 1,
+            figure: 1,
+            level: 40,
+            camp: 1,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 100,
+            life: 100,
+            field_27: 100,
+            mana: 100,
+            field_2f: 0,
+            attr_11_raw: 100,
+            field_33: 0,
+            map_x: 512,
+            map_y: 512,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "CamSyncHero".to_string(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: jx2_protocol::AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        };
+        feed_pkt(&mut session, &local_sync);
+        session
+            .reconciler
+            .apply_event(jx2_nav::ReconcileEvent::smooth_drift(
+                5003,
+                (512, 512),
+                (552, 488),
+            ));
+
+        let now = Instant::now();
+        let frame_dt_ms = session.step_simulated(Duration::from_millis(16), now);
+        assert!((frame_dt_ms - 16.0).abs() < 1e-3);
+
+        let visual_mps = session
+            .visual_entity_mps(5003)
+            .expect("visual_entity_mps after step_simulated");
+        let post_cam = IsometricCamera::with_focus(
+            visual_mps.0.round() as i32,
+            visual_mps.1.round() as i32,
+            800,
+            600,
+        );
+        let stale_cam = IsometricCamera::with_focus(512, 512, 800, 600);
+        assert_ne!(
+            (post_cam.focus_x, post_cam.focus_y),
+            (stale_cam.focus_x, stale_cam.focus_y)
+        );
+
+        let frame = session.collect_render_frame(&post_cam, frame_dt_ms);
+        let local_key = session.sim.world.local_player.expect("local player");
+        let expected = jx2_world::build_overhead_with_offset(
+            &session.sim.world,
+            local_key,
+            &post_cam,
+            &session.sim.palette,
+            &session.sim.overhead_options,
+            session.reconciler.offset(5003),
+        )
+        .expect("expected post-tick overhead");
+        let actual = frame
+            .overlays
+            .iter()
+            .find(|ov| ov.entity_id == 5003)
+            .expect("collected overlay");
+        assert_eq!(actual, &expected);
+    }
+
+    #[test]
+    fn panel_state_predicates_match_open_and_closed_views() {
+        let mut session = setup_session();
+        assert!(!session.is_in_guild());
+        assert!(!session.is_merchant_shop_open());
+        assert!(!session.is_equip_shop_open());
+
+        let local_sync = jx2_protocol::S2cPlayerNormalSync {
+            player_id: 5004,
+            sex: 1,
+            figure: 1,
+            level: 40,
+            camp: 1,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 100,
+            life: 100,
+            field_27: 100,
+            mana: 100,
+            field_2f: 0,
+            attr_11_raw: 100,
+            field_33: 0,
+            map_x: 512,
+            map_y: 512,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: "HoaSon".to_string(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "GuildTester".to_string(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: jx2_protocol::AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        };
+        feed_pkt(&mut session, &local_sync);
+        assert!(session.is_in_guild());
+        assert!(matches!(
+            session.guild_view(),
+            jx2_social::GuildPanelView::MemberSummary { .. }
+        ));
+
+        session.shop.on_open_sale(12, 100);
+        assert!(session.is_merchant_shop_open());
+        assert!(session.merchant_shop_view().is_open);
+        session.close_shop_local();
+        assert!(!session.is_merchant_shop_open());
+        assert!(!session.merchant_shop_view().is_open);
+
+        session.equip_shop.open(7, "EquipShop".to_string());
+        assert!(session.is_equip_shop_open());
+        assert!(session.equip_shop_view().is_open);
+        session.close_equip_shop_local();
+        assert!(!session.is_equip_shop_open());
+        assert!(!session.equip_shop_view().is_open);
     }
 }

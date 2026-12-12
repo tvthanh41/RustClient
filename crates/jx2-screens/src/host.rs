@@ -118,10 +118,9 @@ use jx2_ui::{
 };
 use jx2_vfs::{PakArchive, Vfs, VirtualFileSystem};
 use jx2_world::{
-    build_overhead_with_offset, EntityVisibility, NpcDoing, NpcKind, OverheadDisplayOptions,
-    OverheadOverlayDescriptor, RelationContext, RelationOutcome, RelationRaw, RenderFrame,
-    SkillTable, VisibilityOutcome, WorldSimulation, COMMON_MOVEMENT_SKILL_HASH,
-    SKILL_BRANCH_HASHES,
+    EntityVisibility, NpcDoing, NpcKind, OverheadDisplayOptions, RelationContext, RelationOutcome,
+    RelationRaw, RenderFrame, SkillTable, VisibilityOutcome, WorldSimulation,
+    COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
 };
 
 pub use crate::world_overlays::{CHAT_BUBBLE_DRAW_TAG, QUEST_MARKER_DRAW_TAG};
@@ -10937,19 +10936,15 @@ impl ScreenHost {
                 }
             }
 
-            world.session.sync_reconciler_events();
-            sync_world_camera_to_local_player(world);
-            let pre_tick_camera_focus = (
-                world.camera.focus_x,
-                world.camera.focus_y,
-                world.camera.focus_z,
-            );
-
             world.sim_elapsed_ms = world.sim_elapsed_ms.saturating_add(u64::from(dt_ms));
             let sim_now = world.sim_clock_base + Duration::from_millis(world.sim_elapsed_ms);
-            let mut frame = world
+            let frame_dt_ms = world.session.step_simulated(raw_dt, sim_now);
+            // Sync camera to post-tick focus before snapshot collection so frustum culling and
+            // entity overlays are computed once against the final viewport.
+            sync_world_camera_to_local_player(world);
+            let frame = world
                 .session
-                .update_simulated(raw_dt, sim_now, &world.camera);
+                .collect_render_frame(&world.camera, frame_dt_ms);
             if let Some(audio) = self.audio.as_mut() {
                 // Sync the 2D listener to the post-simulation player position before spatial SFX dispatch.
                 let listener_mps = local_player_visual_mps(&world.session);
@@ -10964,15 +10959,6 @@ impl ScreenHost {
                 world.last_automation_outcome = Some(outcome);
             }
 
-            sync_world_camera_to_local_player(world);
-            let post_tick_camera_focus = (
-                world.camera.focus_x,
-                world.camera.focus_y,
-                world.camera.focus_z,
-            );
-            if post_tick_camera_focus != pre_tick_camera_focus {
-                frame.overlays = rebuild_world_overlays(&world.session, &world.camera);
-            }
             world.last_render_frame = Some(frame);
 
             if let Some(local_mps) = local_player_mps(&world.session) {
@@ -11094,17 +11080,32 @@ impl ScreenHost {
                 ScreenCoord::new(self.last_cursor.x as f32, self.last_cursor.y as f32),
                 now_ms,
             );
-            let in_guild = matches!(
-                world.session.guild_view(),
-                jx2_social::GuildPanelView::MemberSummary { .. }
-            );
+            let in_guild = world.session.is_in_guild();
             if !in_guild {
                 world.guild_ui.initial_sync_sent = false;
             }
-            guild::sync_guild_edit_visibility(&mut self.shell, in_guild, world.guild_ui.active_tab);
-            guild::sync_legacy_online_checkbox(&mut self.shell, world.guild_ui.online_only);
-            let party_view = world.session.party_view();
-            party::sync_legacy_party_widgets(&mut self.shell, &party_view);
+            if self
+                .shell
+                .screens()
+                .iter()
+                .any(|s| guild::is_guild_panel_hash(s.hash))
+            {
+                guild::sync_guild_edit_visibility(
+                    &mut self.shell,
+                    in_guild,
+                    world.guild_ui.active_tab,
+                );
+                guild::sync_legacy_online_checkbox(&mut self.shell, world.guild_ui.online_only);
+            }
+            if self
+                .shell
+                .screens()
+                .iter()
+                .any(|s| s.hash == party::LEGACY_PARTY_PANEL_HASH)
+            {
+                let party_view = world.session.party_view();
+                party::sync_legacy_party_widgets(&mut self.shell, &party_view);
+            }
             let shichen_names = self.shichen_names.get_or_insert_with(|| {
                 self.pak_source
                     .as_ref()
@@ -11255,7 +11256,12 @@ impl ScreenHost {
             }
             let buyer_stall_view = world.session.buyer_stall_view();
             list.extend(stall::draw_stall_notice_hud(viewport, &buyer_stall_view));
-            let quest_view = world.session.quest_log_view();
+            let quest_view = self
+                .shell
+                .screens()
+                .iter()
+                .any(|s| quest_log::is_quest_log_hash(s.hash))
+                .then(|| world.session.quest_log_view());
             let chat_view = world.session.chat_view();
             let party_hud_members = world.session.party_hud_members();
             let local_dw_id = skill_screen::local_player_dw_id(&world.session);
@@ -11464,13 +11470,15 @@ impl ScreenHost {
                             radar_overlay,
                         );
                     } else if quest_log::is_quest_log_hash(screen.hash) {
-                        quest_log::draw_quest_log_overlay(
-                            screen,
-                            part,
-                            viewport,
-                            &quest_view,
-                            &world.quest_ui,
-                        );
+                        if let Some(quest_view) = quest_view.as_ref() {
+                            quest_log::draw_quest_log_overlay(
+                                screen,
+                                part,
+                                viewport,
+                                quest_view,
+                                &world.quest_ui,
+                            );
+                        }
                     } else if screen.hash == quest_log::LEGACY_TASK_CANCEL_HASH {
                         quest_log::draw_task_cancel_modal_overlay(screen, part, viewport);
                     } else if chat::is_chat_panel_hash(screen.hash) {
@@ -12766,6 +12774,18 @@ fn sync_shop_panels_inner(
     audio: Option<&WorldAudioDirector>,
     world: &mut WorldItems,
 ) {
+    let any_shop_screen_open = shell.screens().iter().any(|s| {
+        shop::is_shop_panel_hash(s.hash)
+            || shop::is_shop_buy_modal_hash(s.hash)
+            || shop::is_shop_sell_modal_hash(s.hash)
+            || shop::is_shop_repair_modal_hash(s.hash)
+    });
+    if !world.session.is_merchant_shop_open()
+        && !world.shop_ui.prev_is_open
+        && !any_shop_screen_open
+    {
+        return;
+    }
     let view = world.session.merchant_shop_view();
     let shop_key = view.is_open.then_some((view.shop_id, view.price_rate));
     if view.is_open && !world.shop_ui.prev_is_open {
@@ -12818,6 +12838,16 @@ fn sync_equip_shop_panel_inner(
     audio: Option<&WorldAudioDirector>,
     world: &mut WorldItems,
 ) {
+    let any_equip_shop_screen_open = shell
+        .screens()
+        .iter()
+        .any(|s| equip_shop_panel::is_equip_shop_hash(s.hash));
+    if !world.session.is_equip_shop_open()
+        && !world.equip_shop_ui.prev_is_open
+        && !any_equip_shop_screen_open
+    {
+        return;
+    }
     let view = world.session.equip_shop_view();
     let shop_key = view.is_open.then_some(view.shop_id);
     if view.is_open && !world.equip_shop_ui.prev_is_open {
@@ -12920,29 +12950,6 @@ fn sync_world_camera_to_local_player(world: &mut WorldItems) {
             .map_runtime
             .sync_camera(&mut world.camera, fallback, 0);
     }
-}
-
-fn rebuild_world_overlays(
-    session: &GameSession,
-    camera: &IsometricCamera,
-) -> Vec<OverheadOverlayDescriptor> {
-    session
-        .sim
-        .world
-        .active_entities()
-        .into_iter()
-        .filter_map(|(key, entity)| {
-            let offset = session.reconciler.offset(entity.dw_id);
-            build_overhead_with_offset(
-                &session.sim.world,
-                key,
-                camera,
-                &session.sim.palette,
-                &session.sim.overhead_options,
-                offset,
-            )
-        })
-        .collect()
 }
 
 fn draw_world_overhead_overlays(list: &mut DrawList, world: &WorldItems, viewport: (i32, i32)) {

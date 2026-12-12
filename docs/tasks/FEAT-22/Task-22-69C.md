@@ -1,6 +1,6 @@
 # TASK-22-69C: Sync camera post-tick before snapshot collection and gate closed-panel UI view builds
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -35,10 +35,11 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-screens/src/world_overlays.rs` (owned by `TASK-22-70C`).
 
 ## Done when
-- [ ] Moving frames compute entity overlays once with post-tick camera focus (`crates/jx2-app/src/game_session.rs`, `crates/jx2-screens/src/host.rs`).
-- [ ] Closed guild/party/quest/shop panels do not allocate view snapshots every frame.
-- [ ] Scoped tests pass: `cargo test -p jx2-app --lib` and `cargo test -p jx2-screens --test world_overlays_seam_tests --test world_tick_and_map_tests --test stationary_camera_reconcile_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-app --lib -p jx2-screens --test world_overlays_seam_tests --test world_tick_and_map_tests -- -D warnings` and `cargo fmt -p jx2-app -p jx2-screens -- --check`
-- [ ] No field/state is written but never read.
+- [x] Moving frames compute entity overlays once with post-tick camera focus (`crates/jx2-app/src/game_session.rs`, `crates/jx2-screens/src/host.rs`).
+- [x] Closed guild/party/quest/shop panels do not allocate view snapshots every frame.
+- [x] Scoped tests pass: `cargo test -p jx2-app --lib` and `cargo test -p jx2-screens --test world_overlays_seam_tests --test world_tick_and_map_tests --test stationary_camera_reconcile_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-app --lib -p jx2-screens --test world_overlays_seam_tests --test world_tick_and_map_tests -- -D warnings` and `cargo fmt -p jx2-app -p jx2-screens -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-12: 4 Neon — Split GameSession::step_simulated/collect_render_frame so ScreenHost::tick_with syncs post-tick camera once before snapshot collection (removing rebuild_world_overlays) and gated closed guild/party/quest/shop view builds; tests 54 passed (10 app + 15 core screens + 29 panel screens); clippy/fmt clean
