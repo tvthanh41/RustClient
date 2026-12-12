@@ -4,10 +4,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use jx2_combat::{MissilePhase, MissileTable, SkillCombatRow, SkillDef};
-use jx2_protocol::{ProtocolDispatcher, S2cMissileStateSync, S2cNpcMedSync, ServerPacket};
+use jx2_protocol::{
+    MissileSyncPhase, NpcCommandKind, ProtocolDispatcher, S2cMissileRemove, S2cMissileStateSync,
+    S2cMissileSync, S2cNpcCommandSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcRemoveSync,
+    ServerPacket,
+};
 use jx2_render::coords::{map_to_mps, mps_to_map, WorldMpsCoord};
 use jx2_vfs::{FindFileMode, VirtualFileSystem};
-use jx2_world::{NpcKind, NpcTemplateTable, WorldState, WorldSyncHandler};
+use jx2_world::{NpcDoing, NpcKind, NpcTemplateTable, WorldState, WorldSyncHandler};
 
 static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -136,10 +140,16 @@ fn s2c_0x7e_spawns_and_replaces_npc_linked_missile() {
     assert_eq!(npc.linked.dw_id, 1001);
 
     assert_eq!(world.missiles.len(), 1);
+    assert!(
+        world.missiles.get_by_net_id(4001).is_none(),
+        "S2C 0x7e linked missile must stay isolated from by_net_id"
+    );
     let (m_key_1, m1) = world
         .missiles
-        .get_by_net_id(4001)
-        .expect("npc-linked missile tracked by p.id");
+        .get_by_linked_npc_id(4001)
+        .expect("npc-linked missile tracked by linked_npc_id");
+    assert_eq!(m1.net_id, None);
+    assert_eq!(m1.linked_npc_id, Some(4001));
     assert_eq!(m1.def_id, 501);
     assert_eq!(m1.skill_id, 77);
     assert_eq!(m1.skill_level, 2);
@@ -147,10 +157,12 @@ fn s2c_0x7e_spawns_and_replaces_npc_linked_missile() {
     assert_eq!(m1.dir, 17);
     assert_eq!(m1.valid_object, 4);
     assert_eq!(m1.phase, MissilePhase::Fly);
+    assert_eq!(m1.phase_start_tick, 10);
     let m1_mps = map_to_mps(&m1.spatial);
     assert_eq!((m1_mps.x, m1_mps.y), (2048, 1024));
 
-    // Subsequent 0x7e for the same NPC id replaces the previous linked missile.
+    // Subsequent 0x7e for the same NPC id refreshes position/dir without respawning
+    // or resetting phase_start_tick while the linked missile is active (`0x004e5a12..0x004e5a18`).
     let second_pkt = S2cNpcMedSync {
         id: 4001,
         mps_x: 2200,
@@ -170,17 +182,17 @@ fn s2c_0x7e_spawns_and_replaces_npc_linked_missile() {
 
     assert_eq!(world.missiles.len(), 1);
     assert!(
-        world.missiles.get(m_key_1).is_none(),
-        "previous linked missile slot must be replaced"
+        world.missiles.get(m_key_1).is_some(),
+        "active linked missile slot must be preserved across repeated 0x7e"
     );
     let (m_key_2, m2) = world
         .missiles
-        .get_by_net_id(4001)
-        .expect("replacement npc-linked missile tracked by p.id");
-    assert_ne!(m_key_2, m_key_1);
-    assert_eq!(m2.skill_level, 3);
+        .get_by_linked_npc_id(4001)
+        .expect("npc-linked missile still tracked by linked_npc_id");
+    assert_eq!(m_key_2, m_key_1);
+    assert_eq!(m2.skill_level, 2);
     assert_eq!(m2.dir, 42);
-    assert_eq!(m2.phase_start_tick, 15);
+    assert_eq!(m2.phase_start_tick, 10);
     let m2_mps = map_to_mps(&m2.spatial);
     assert_eq!((m2_mps.x, m2_mps.y), (2200, 1200));
 }
@@ -404,9 +416,10 @@ fn s2c_0x7e_applies_lua_skill_level_missile_overrides() {
         40,
     );
 
+    assert!(world.missiles.get_by_net_id(4020).is_none());
     let (_, m) = world
         .missiles
-        .get_by_net_id(4020)
+        .get_by_linked_npc_id(4020)
         .expect("0x7e missile spawned");
     assert_eq!(m.lifetime, 45, "missle_life_time Lua override must apply");
     assert_eq!(m.speed, 7, "missle_speed Lua override must apply");
@@ -434,4 +447,286 @@ fn s2c_0x7e_applies_lua_skill_level_missile_overrides() {
         m.vanish_skill_id, 89,
         "missle_vanish_skill_id override must apply"
     );
+}
+
+#[test]
+fn s2c_0x7e_skips_respawn_and_preserves_phase_start_tick_while_active() {
+    let (mut world, mut handler) = setup_world_with_missile_skill();
+
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcMedSync(S2cNpcMedSync {
+            id: 4030,
+            mps_x: 2048,
+            mps_y: 1024,
+            life_percent: 100,
+            dir: 10,
+            related_id: 1001,
+            word_param: 77,
+            byte_param1: 2,
+            byte_param2: 0,
+        }),
+        10,
+    );
+    let (key_1, m1) = world
+        .missiles
+        .get_by_linked_npc_id(4030)
+        .expect("initial linked missile");
+    assert_eq!(m1.phase_start_tick, 10);
+    assert_eq!(m1.dir, 10);
+
+    // Repeated 0x7e while active refreshes spatial/dir and preserves MissileKey + phase_start_tick.
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcMedSync(S2cNpcMedSync {
+            id: 4030,
+            mps_x: 2112,
+            mps_y: 1088,
+            life_percent: 90,
+            dir: 27,
+            related_id: 1001,
+            word_param: 77,
+            byte_param1: 4,
+            byte_param2: 0,
+        }),
+        25,
+    );
+    let (key_2, m2) = world
+        .missiles
+        .get_by_linked_npc_id(4030)
+        .expect("refreshed linked missile");
+    assert_eq!(key_2, key_1);
+    assert_eq!(m2.phase_start_tick, 10);
+    assert_eq!(m2.dir, 27);
+    let m2_mps = map_to_mps(&m2.spatial);
+    assert_eq!((m2_mps.x, m2_mps.y), (2112, 1088));
+
+    // Once the linked missile is no longer active, a subsequent 0x7e spawns a fresh slot.
+    assert!(world.missiles.remove_by_linked_npc_id(4030));
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcMedSync(S2cNpcMedSync {
+            id: 4030,
+            mps_x: 2144,
+            mps_y: 1120,
+            life_percent: 80,
+            dir: 31,
+            related_id: 1001,
+            word_param: 77,
+            byte_param1: 4,
+            byte_param2: 0,
+        }),
+        40,
+    );
+    let (key_3, m3) = world
+        .missiles
+        .get_by_linked_npc_id(4030)
+        .expect("respawned linked missile after retirement");
+    assert_ne!(key_3, key_1);
+    assert_eq!(m3.phase_start_tick, 40);
+    assert_eq!(m3.skill_level, 4);
+    assert_eq!(m3.dir, 31);
+}
+
+#[test]
+fn s2c_0x7e_and_s2c_0x2b_same_id_do_not_collide_in_namespaces() {
+    let (mut world, mut handler) = setup_world_with_missile_skill();
+
+    // Seed a local player launcher so S2C 0x2b is accepted.
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcMedSync(S2cNpcMedSync {
+            id: 1001,
+            mps_x: 2048,
+            mps_y: 1024,
+            life_percent: 100,
+            dir: 0,
+            related_id: 0,
+            word_param: 78,
+            byte_param1: 1,
+            byte_param2: 0,
+        }),
+        1,
+    );
+    let local_key = world.get_by_dw_id(1001).expect("launcher spawned");
+    assert!(world.set_local_player(local_key));
+
+    // Spawn an S2C 0x7e NPC-linked missile and an S2C 0x2b network missile with identical ID 5000.
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcMedSync(S2cNpcMedSync {
+            id: 5000,
+            mps_x: 2048,
+            mps_y: 1024,
+            life_percent: 100,
+            dir: 14,
+            related_id: 1001,
+            word_param: 77,
+            byte_param1: 2,
+            byte_param2: 0,
+        }),
+        10,
+    );
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::MissileSync(S2cMissileSync {
+            phase: MissileSyncPhase::Fly,
+            skill_level: 3,
+            skill_id: 77,
+            mps_x: 2100,
+            mps_y: 1080,
+            missile_id: 5000,
+            launcher_dw_id: 1001,
+        }),
+        12,
+    );
+
+    assert_eq!(world.missiles.len(), 2);
+    let (linked_key, linked_m) = world
+        .missiles
+        .get_by_linked_npc_id(5000)
+        .expect("0x7e linked missile present");
+    let (net_key, net_m) = world
+        .missiles
+        .get_by_net_id(5000)
+        .expect("0x2b net missile present");
+    assert_ne!(linked_key, net_key);
+    assert_eq!(linked_m.net_id, None);
+    assert_eq!(linked_m.linked_npc_id, Some(5000));
+    assert_eq!(net_m.net_id, Some(5000));
+    assert_eq!(net_m.linked_npc_id, None);
+
+    // S2C 0x75 removal targets only by_net_id, leaving the 0x7e linked missile untouched.
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::MissileRemove(S2cMissileRemove { missile_id: 5000 }),
+        14,
+    );
+    assert!(world.missiles.get_by_net_id(5000).is_none());
+    assert_eq!(
+        world.missiles.get_by_linked_npc_id(5000).map(|(k, _)| k),
+        Some(linked_key)
+    );
+    assert_eq!(world.missiles.len(), 1);
+
+    // Re-spawn 0x2b with ID 5000, then remove NPC 5000 via S2C 0x29: only the 0x7e missile is removed.
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::MissileSync(S2cMissileSync {
+            phase: MissileSyncPhase::Fly,
+            skill_level: 3,
+            skill_id: 77,
+            mps_x: 2100,
+            mps_y: 1080,
+            missile_id: 5000,
+            launcher_dw_id: 1001,
+        }),
+        15,
+    );
+    assert_eq!(world.missiles.len(), 2);
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcRemoveSync(S2cNpcRemoveSync { id: 5000 }),
+        16,
+    );
+    assert!(world.missiles.get_by_linked_npc_id(5000).is_none());
+    assert!(world.missiles.get_by_net_id(5000).is_some());
+    assert_eq!(world.missiles.len(), 1);
+}
+
+#[test]
+fn s2c_0x29_remove_and_death_clean_up_linked_npc_missile() {
+    let (mut world, mut handler) = setup_world_with_missile_skill();
+
+    // 1. S2C 0x29 (NpcRemoveSync) removes the NPC and its linked missile.
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcMedSync(S2cNpcMedSync {
+            id: 4040,
+            mps_x: 2048,
+            mps_y: 1024,
+            life_percent: 100,
+            dir: 5,
+            related_id: 1001,
+            word_param: 77,
+            byte_param1: 2,
+            byte_param2: 0,
+        }),
+        10,
+    );
+    assert!(world.missiles.get_by_linked_npc_id(4040).is_some());
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcRemoveSync(S2cNpcRemoveSync { id: 4040 }),
+        11,
+    );
+    assert!(world.get_by_dw_id(4040).is_none());
+    assert!(world.missiles.get_by_linked_npc_id(4040).is_none());
+    assert!(world.missiles.is_empty());
+
+    // 2. S2C 0x26 cmd 0x08 (Death) cleans up the linked missile on NPC death.
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcMedSync(S2cNpcMedSync {
+            id: 4041,
+            mps_x: 2048,
+            mps_y: 1024,
+            life_percent: 100,
+            dir: 8,
+            related_id: 1001,
+            word_param: 77,
+            byte_param1: 2,
+            byte_param2: 0,
+        }),
+        20,
+    );
+    assert!(world.missiles.get_by_linked_npc_id(4041).is_some());
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 4041,
+            cmd_kind: NpcCommandKind::Death,
+            param_x: 0,
+            param_y: 0,
+            param_z: 0,
+            extra: 0,
+            skill_params: None,
+        }),
+        21,
+    );
+    let key_4041 = world.get_by_dw_id(4041).expect("dead npc still present");
+    assert_eq!(world.get(key_4041).expect("npc").doing, NpcDoing::Death);
+    assert!(world.missiles.get_by_linked_npc_id(4041).is_none());
+    assert!(world.missiles.is_empty());
+
+    // 3. S2C 0x2a (NpcDeathSync on local player) also cleans up any linked missile.
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcMedSync(S2cNpcMedSync {
+            id: 4042,
+            mps_x: 2048,
+            mps_y: 1024,
+            life_percent: 100,
+            dir: 12,
+            related_id: 0,
+            word_param: 77,
+            byte_param1: 2,
+            byte_param2: 0,
+        }),
+        30,
+    );
+    let key_4042 = world.get_by_dw_id(4042).expect("local npc present");
+    assert!(world.set_local_player(key_4042));
+    assert!(world.missiles.get_by_linked_npc_id(4042).is_some());
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcDeathSync(S2cNpcDeathSync { id: 4042, param: 0 }),
+        31,
+    );
+    assert_eq!(
+        world.get(key_4042).expect("local npc").doing,
+        NpcDoing::Death
+    );
+    assert!(world.missiles.get_by_linked_npc_id(4042).is_none());
+    assert!(world.missiles.is_empty());
 }

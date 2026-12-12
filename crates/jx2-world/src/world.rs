@@ -2198,6 +2198,7 @@ impl WorldState {
         if let Some(entity) = self.entities.remove(key) {
             self.by_dw_id.remove(&entity.dw_id);
             self.clear_entity_persist_effects(entity.dw_id);
+            self.missiles.remove_by_linked_npc_id(entity.dw_id);
             // Unlink from region occupancy (no-op when the owning region was evicted).
             if let Some(reg) = self.subworld.get_region_mut(entity.spatial.region) {
                 reg.remove_entity(
@@ -2252,6 +2253,7 @@ impl WorldState {
         let accepted = entity.apply_command_with_scope(cmd, is_local);
         if accepted && matches!(entity.doing, NpcDoing::Death | NpcDoing::Corpse) {
             self.clear_entity_persist_effects(dw_id);
+            self.missiles.remove_by_linked_npc_id(dw_id);
         }
         Ok(accepted)
     }
@@ -3101,6 +3103,7 @@ impl WorldState {
                 &def,
                 jx2_combat::MissileSpawnParams {
                     net_id: None,
+                    linked_npc_id: None,
                     skill_id: req.skill_id,
                     skill_level: req.skill_level,
                     launcher_dw_id: req.launcher_dw_id,

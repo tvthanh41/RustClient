@@ -137,6 +137,8 @@ pub struct MissilePierceHitEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActiveMissile {
     pub net_id: Option<u32>,
+    /// Owning NPC `dw_id` for `S2C 0x7e` linked missiles (`[missile+0x54..+0x58]`).
+    pub linked_npc_id: Option<u32>,
     pub def_id: u16,
     pub missile_type: i32,
     pub move_kind: i32,
@@ -181,6 +183,7 @@ pub struct ActiveMissile {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MissileSpawnParams {
     pub net_id: Option<u32>,
+    pub linked_npc_id: Option<u32>,
     pub skill_id: u16,
     pub skill_level: u8,
     pub launcher_dw_id: u32,
@@ -240,6 +243,7 @@ impl<T: EntityOccupancyQuery + ?Sized> MissileOccupancyQuery for T {
 pub struct MissileEngine {
     slots: SlotMap<MissileKey, ActiveMissile>,
     by_net_id: HashMap<u32, MissileKey>,
+    by_linked_npc_id: HashMap<u32, MissileKey>,
     pending_phase_sfx: Vec<MissilePhaseSfxEvent>,
     pending_chained_skills: Vec<MissileChainedSkillEvent>,
     pending_pierce_hits: Vec<MissilePierceHitEvent>,
@@ -268,6 +272,7 @@ impl MissileEngine {
     pub fn clear(&mut self) {
         self.slots.clear();
         self.by_net_id.clear();
+        self.by_linked_npc_id.clear();
         self.pending_phase_sfx.clear();
         self.pending_chained_skills.clear();
         self.pending_pierce_hits.clear();
@@ -307,6 +312,51 @@ impl MissileEngine {
         self.slots.get(key).map(|m| (key, m))
     }
 
+    /// Resolves an `S2C 0x7e` NPC-linked missile by owning NPC `dw_id` (`0x004e5a12`).
+    #[must_use]
+    pub fn get_by_linked_npc_id(&self, npc_dw_id: u32) -> Option<(MissileKey, &ActiveMissile)> {
+        let &key = self.by_linked_npc_id.get(&npc_dw_id)?;
+        self.slots.get(key).map(|m| (key, m))
+    }
+
+    /// Refreshes position/dir/`last_sync_tick` for an active linked missile without resetting
+    /// `phase_start_tick` (`0x004e5a12..0x004e5a18`). Returns `false` if none is active.
+    pub fn refresh_linked_npc_missile_sync(
+        &mut self,
+        npc_dw_id: u32,
+        spatial: MapCellCoord,
+        dir: u8,
+        now_tick: u64,
+    ) -> bool {
+        let Some(&key) = self.by_linked_npc_id.get(&npc_dw_id) else {
+            return false;
+        };
+        if let Some(missile) = self.slots.get_mut(key) {
+            missile.spatial = spatial;
+            missile.dir = dir & 63;
+            if missile.missile_type == 1 {
+                missile.last_sync_tick = now_tick;
+            }
+            true
+        } else {
+            self.by_linked_npc_id.remove(&npc_dw_id);
+            false
+        }
+    }
+
+    /// Removes the missile linked to `npc_dw_id` on NPC despawn or death.
+    pub fn remove_by_linked_npc_id(&mut self, npc_dw_id: u32) -> bool {
+        let Some(key) = self.by_linked_npc_id.remove(&npc_dw_id) else {
+            return false;
+        };
+        if let Some(removed) = self.slots.remove(key) {
+            remove_id_mapping(&mut self.by_net_id, key, removed.net_id);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Iterates over all active `(MissileKey, &ActiveMissile)` pairs.
     pub fn iter(&self) -> impl Iterator<Item = (MissileKey, &ActiveMissile)> {
         self.slots.iter()
@@ -340,7 +390,18 @@ impl MissileEngine {
         let net_id = params.net_id.filter(|&id| id != 0);
         if let Some(id) = net_id {
             if let Some(prev_key) = self.by_net_id.remove(&id) {
-                self.slots.remove(prev_key);
+                if let Some(removed) = self.slots.remove(prev_key) {
+                    remove_id_mapping(&mut self.by_linked_npc_id, prev_key, removed.linked_npc_id);
+                }
+            }
+        }
+
+        let linked_npc_id = params.linked_npc_id.filter(|&id| id != 0);
+        if let Some(id) = linked_npc_id {
+            if let Some(prev_key) = self.by_linked_npc_id.remove(&id) {
+                if let Some(removed) = self.slots.remove(prev_key) {
+                    remove_id_mapping(&mut self.by_net_id, prev_key, removed.net_id);
+                }
             }
         }
 
@@ -372,6 +433,7 @@ impl MissileEngine {
 
         let mut missile = ActiveMissile {
             net_id,
+            linked_npc_id,
             def_id: def.id,
             missile_type: def.missile_type,
             move_kind,
@@ -419,6 +481,9 @@ impl MissileEngine {
         let key = self.slots.insert(missile);
         if let Some(id) = net_id {
             self.by_net_id.insert(id, key);
+        }
+        if let Some(id) = linked_npc_id {
+            self.by_linked_npc_id.insert(id, key);
         }
         key
     }
@@ -530,7 +595,12 @@ impl MissileEngine {
         let Some(key) = self.by_net_id.remove(&missile_id) else {
             return false;
         };
-        self.slots.remove(key).is_some()
+        if let Some(removed) = self.slots.remove(key) {
+            remove_id_mapping(&mut self.by_linked_npc_id, key, removed.linked_npc_id);
+            true
+        } else {
+            false
+        }
     }
 
     /// Retires expired projectiles from the same store used for sync. Legacy anchor: 0x004f5680.
@@ -542,12 +612,14 @@ impl MissileEngine {
         target_mps_fn: impl Fn(u32) -> Option<(i32, i32)>,
     ) {
         let by_net_id = &mut self.by_net_id;
+        let by_linked_npc_id = &mut self.by_linked_npc_id;
         let events = &mut self.pending_phase_sfx;
         let chained_events = &mut self.pending_chained_skills;
         let pierce_hits = &mut self.pending_pierce_hits;
         self.slots.retain(|key, missile| {
             if grid.is_some_and(|g| !g.has_region(missile.spatial.region)) {
-                remove_net_id(by_net_id, key, missile.net_id);
+                remove_id_mapping(by_net_id, key, missile.net_id);
+                remove_id_mapping(by_linked_npc_id, key, missile.linked_npc_id);
                 return false;
             }
 
@@ -724,7 +796,8 @@ impl MissileEngine {
                     );
                 }
                 MissilePhase::Vanish => {
-                    remove_net_id(by_net_id, key, missile.net_id);
+                    remove_id_mapping(by_net_id, key, missile.net_id);
+                    remove_id_mapping(by_linked_npc_id, key, missile.linked_npc_id);
                     return false;
                 }
             }
@@ -740,11 +813,13 @@ impl MissileEngine {
 
     fn retire_stale_type1(&mut self, loop_rate: u64) {
         let by_net_id = &mut self.by_net_id;
+        let by_linked_npc_id = &mut self.by_linked_npc_id;
         self.slots.retain(|key, missile| {
             let expired =
                 missile.missile_type == 1 && loop_rate.saturating_sub(missile.last_sync_tick) > 18;
             if expired {
-                remove_net_id(by_net_id, key, missile.net_id);
+                remove_id_mapping(by_net_id, key, missile.net_id);
+                remove_id_mapping(by_linked_npc_id, key, missile.linked_npc_id);
             }
             !expired
         });
@@ -899,10 +974,10 @@ enum CellCheckOutcome {
 }
 
 #[inline]
-fn remove_net_id(by_net_id: &mut HashMap<u32, MissileKey>, key: MissileKey, net_id: Option<u32>) {
-    if let Some(id) = net_id {
-        if by_net_id.get(&id) == Some(&key) {
-            by_net_id.remove(&id);
+fn remove_id_mapping(id_map: &mut HashMap<u32, MissileKey>, key: MissileKey, id: Option<u32>) {
+    if let Some(id) = id {
+        if id_map.get(&id) == Some(&key) {
+            id_map.remove(&id);
         }
     }
 }
@@ -1108,5 +1183,100 @@ mod tests {
         engine.step_tick(54, Some(&grid), None, |_| None);
         assert!(engine.slots.is_empty());
         assert!(engine.by_net_id.is_empty());
+    }
+
+    #[test]
+    fn retirement_removes_entries_from_by_linked_npc_id_map() {
+        let mut grid = ObstacleGrid::with_bounds(MapRegionRect::new(0, 0, 0, 0));
+        grid.insert_raw_region(
+            RegionCoord::new(0, 0),
+            [[0u8; REGION_CELL_HEIGHT as usize]; REGION_CELL_WIDTH as usize],
+        );
+
+        let mut engine = MissileEngine::new();
+        let origin = mps_to_map(WorldMpsCoord::new_2d(0, 0));
+
+        // 1. Vanish completion removes linked_npc_id from `by_linked_npc_id`.
+        let vanish_def = test_def(1, 0, 1);
+        engine.spawn(
+            &vanish_def,
+            MissileSpawnParams {
+                linked_npc_id: Some(201),
+                spatial: origin,
+                ..Default::default()
+            },
+        );
+        assert_eq!(engine.by_linked_npc_id.len(), 1);
+        assert!(engine.by_net_id.is_empty());
+        engine.step_tick(1, Some(&grid), None, |_| None);
+        assert_eq!(engine.by_linked_npc_id.len(), 1);
+        engine.step_tick(2, Some(&grid), None, |_| None);
+        assert!(engine.slots.is_empty());
+        assert!(engine.by_linked_npc_id.is_empty());
+
+        // 2. Unloaded region detachment removes linked_npc_id from `by_linked_npc_id`.
+        engine.spawn(
+            &vanish_def,
+            MissileSpawnParams {
+                linked_npc_id: Some(202),
+                spatial: mps_to_map(WorldMpsCoord::new_2d(512, 0)),
+                ..Default::default()
+            },
+        );
+        assert_eq!(engine.by_linked_npc_id.len(), 1);
+        engine.step_tick(3, Some(&grid), None, |_| None);
+        assert!(engine.slots.is_empty());
+        assert!(engine.by_linked_npc_id.is_empty());
+
+        // 3. Type-1 sweep removes expired linked_npc_id from `by_linked_npc_id`.
+        let type1_def = test_def(2, 1, 10);
+        engine.spawn(
+            &type1_def,
+            MissileSpawnParams {
+                linked_npc_id: Some(203),
+                spatial: origin,
+                last_sync_tick: 18,
+                spawn_tick: 18,
+                ..Default::default()
+            },
+        );
+        assert_eq!(engine.by_linked_npc_id.len(), 1);
+        // Refreshing updates last_sync_tick without resetting phase_start_tick.
+        assert!(engine.refresh_linked_npc_missile_sync(203, origin, 12, 36));
+        assert!(!engine.refresh_linked_npc_missile_sync(999, origin, 0, 36));
+        let (_, m) = engine.get_by_linked_npc_id(203).expect("active type-1");
+        assert_eq!(m.phase_start_tick, 18);
+        assert_eq!(m.last_sync_tick, 36);
+        assert_eq!(m.dir, 12);
+        engine.step_tick(54, Some(&grid), None, |_| None);
+        assert_eq!(engine.by_linked_npc_id.len(), 1);
+        engine.step_tick(72, Some(&grid), None, |_| None);
+        assert!(engine.slots.is_empty());
+        assert!(engine.by_linked_npc_id.is_empty());
+
+        // 4. Explicit remove_by_linked_npc_id and clear clean up `by_linked_npc_id`.
+        engine.spawn(
+            &type1_def,
+            MissileSpawnParams {
+                linked_npc_id: Some(204),
+                spatial: origin,
+                ..Default::default()
+            },
+        );
+        assert!(engine.remove_by_linked_npc_id(204));
+        assert!(!engine.remove_by_linked_npc_id(204));
+        assert!(engine.by_linked_npc_id.is_empty());
+
+        engine.spawn(
+            &type1_def,
+            MissileSpawnParams {
+                linked_npc_id: Some(205),
+                spatial: origin,
+                ..Default::default()
+            },
+        );
+        engine.clear();
+        assert!(engine.slots.is_empty());
+        assert!(engine.by_linked_npc_id.is_empty());
     }
 }

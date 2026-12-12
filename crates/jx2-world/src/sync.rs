@@ -1358,9 +1358,9 @@ impl WorldSyncHandler {
     }
 
     /// `0x7e` `S2C_NpcMedSync`: skill-gated kind-14 spawn/update with linked owner, position, life, and dir.
-    /// Also refreshes master for Pet/Kind13 entities and spawns/replaces the NPC-linked missile
-    /// via `KSkill::CreateMissle2` when `word_param` resolves to a missile skill.
-    /// See docs/evidence/skill-missile-spawn-collision-and-3e-parity.md (§2, `0x004e5a2b..0x004e5b45`).
+    /// Also refreshes master for Pet/Kind13 entities and spawns (or refreshes while active) the
+    /// NPC-linked missile via `KSkill::CreateMissle2` when `word_param` resolves to a missile skill.
+    /// See docs/evidence/skill-vfx-systemic-remediation-audit.md (§2 Defect 4, `0x004e59d6..0x004e5b45`).
     fn on_npc_med_sync(&mut self, world: &mut WorldState, p: &S2cNpcMedSync, current_tick: u64) {
         if !world
             .skills
@@ -1411,6 +1411,18 @@ impl WorldSyncHandler {
                 if let Some(def) = world.missile_table.get_def(row.missile_id).cloned() {
                     let spatial = mps_to_map(mps);
                     if world.subworld.is_region_loaded(spatial.region) {
+                        // Legacy `0x004e5a12..0x004e5a18`: skip respawning while the NPC's linked missile is active.
+                        // See docs/evidence/skill-vfx-systemic-remediation-audit.md.
+                        if p.id != 0
+                            && world.missiles.refresh_linked_npc_missile_sync(
+                                p.id,
+                                spatial,
+                                dir,
+                                current_tick,
+                            )
+                        {
+                            return;
+                        }
                         let launcher_dw_id = if p.related_id != 0 {
                             p.related_id
                         } else {
@@ -1418,11 +1430,11 @@ impl WorldSyncHandler {
                         };
                         let overrides =
                             world.resolve_skill_missile_overrides(p.word_param, p.byte_param1);
-                        // Replaces any existing linked slot for `p.id` per TASK-22-67D (legacy `0x004e5a12` skips while active).
                         world.missiles.spawn(
                             &def,
                             jx2_combat::MissileSpawnParams {
-                                net_id: (p.id != 0).then_some(p.id),
+                                net_id: None,
+                                linked_npc_id: (p.id != 0).then_some(p.id),
                                 skill_id: p.word_param,
                                 skill_level: p.byte_param1,
                                 launcher_dw_id,

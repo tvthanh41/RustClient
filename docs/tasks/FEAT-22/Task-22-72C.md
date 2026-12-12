@@ -1,6 +1,6 @@
 # TASK-22-72C: Fix `S2C 0x7e` NPC-linked missile skip-while-active guard, namespace isolation, and despawn cleanup
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -65,11 +65,12 @@ Expect: all pass, 0 failed.
 - `crates/jx2-combat/src/missile/engine.rs` `InitFly` / `OnFly` / `Type == 4` logic (`TASK-22-72A`) and `apply_s2c_sync` (`TASK-22-72B`).
 
 ## Done when
-- [ ] `s2c_0x7e_skips_respawn_and_preserves_phase_start_tick_while_active` & `s2c_0x7e_and_s2c_0x2b_same_id_do_not_collide_in_namespaces` pass (production caller: `WorldSyncHandler::on_npc_med_sync -> MissileEngine::refresh_linked_npc_missile_sync`).
-- [ ] `s2c_0x29_remove_and_death_clean_up_linked_npc_missile` passes (production caller: `WorldState::remove_entity` & `WorldState::send_command -> MissileEngine::remove_by_linked_npc_id`).
-- [ ] Scoped tests pass: `cargo test -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests` and `cargo test -p jx2-world --lib --test missile_npc_sync_tests --test missile_simulation_tests --test network_sync_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests -- -D warnings`, `cargo clippy -p jx2-world --lib --test missile_npc_sync_tests -- -D warnings`, and `cargo fmt -p jx2-combat -p jx2-world -- --check`.
-- [ ] Sweep: `by_linked_npc_id` in `crates/` shows symmetric cleanup in `spawn`, `step_tick`, `retire_stale_type1`, `apply_s2c_remove`, and `clear`.
-- [ ] No field/state is written but never read.
+- [x] `s2c_0x7e_skips_respawn_and_preserves_phase_start_tick_while_active` & `s2c_0x7e_and_s2c_0x2b_same_id_do_not_collide_in_namespaces` pass (production caller: `WorldSyncHandler::on_npc_med_sync -> MissileEngine::refresh_linked_npc_missile_sync`).
+- [x] `s2c_0x29_remove_and_death_clean_up_linked_npc_missile` passes (production caller: `WorldState::remove_entity` & `WorldState::send_command -> MissileEngine::remove_by_linked_npc_id`).
+- [x] Scoped tests pass: `cargo test -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests` and `cargo test -p jx2-world --lib --test missile_npc_sync_tests --test missile_simulation_tests --test network_sync_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests -- -D warnings`, `cargo clippy -p jx2-world --lib --test missile_npc_sync_tests -- -D warnings`, and `cargo fmt -p jx2-combat -p jx2-world -- --check`.
+- [x] Sweep: `by_linked_npc_id` in `crates/` shows symmetric cleanup in `spawn`, `step_tick`, `retire_stale_type1`, `apply_s2c_remove`, and `clear`.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-12: 4 Neon — Isolated S2C 0x7e linked missiles in `by_linked_npc_id`, added skip-while-active refresh preserving `phase_start_tick`, wired despawn/death cleanup in `WorldState::remove_entity`/`send_command`, and updated/added unit+sync tests; tests 25 jx2-combat + 76 jx2-world passed; clippy/fmt clean.
