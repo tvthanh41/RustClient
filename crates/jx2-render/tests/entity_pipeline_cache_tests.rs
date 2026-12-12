@@ -849,3 +849,144 @@ fn cached_rendering_matches_uncached_pixel_output_identically() {
         "warm cached render_scene_queue output must match uncached rendering pixel-for-pixel"
     );
 }
+
+#[test]
+fn record_scene_queue_shares_encoder_with_terrain_and_handles_clear_on_empty() {
+    use jx2_render::{
+        CameraUniform, TerrainQuadVertex, TerrainRenderer, TerrainTextureAtlas, TileAtlasKey,
+    };
+
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let target_view = ctx.offscreen_view.as_ref().unwrap();
+    let depth_view = create_depth_24_plus(ctx.device(), 128, 128);
+
+    let mut terrain = TerrainRenderer::new(&ctx, 16);
+    let mut atlas = TerrainTextureAtlas::new(128, 128, Some(ctx.device()));
+    let red_alloc = atlas
+        .upload_tile(
+            Some(ctx.queue()),
+            TileAtlasKey::new(7, 0),
+            16,
+            16,
+            &[255, 0, 0, 255].repeat(16 * 16),
+        )
+        .expect("upload red tile");
+    let terrain_quad = [
+        TerrainQuadVertex::new([8.0, 32.0], [red_alloc.uv.u0, red_alloc.uv.v0], [1.0; 4]),
+        TerrainQuadVertex::new([56.0, 32.0], [red_alloc.uv.u1, red_alloc.uv.v0], [1.0; 4]),
+        TerrainQuadVertex::new([56.0, 96.0], [red_alloc.uv.u1, red_alloc.uv.v1], [1.0; 4]),
+        TerrainQuadVertex::new([8.0, 96.0], [red_alloc.uv.u0, red_alloc.uv.v1], [1.0; 4]),
+    ];
+    let terrain_uniform = CameraUniform {
+        viewport_size: [128.0, 128.0],
+        _padding: [0.0; 2],
+        ambient_rgba: [1.0; 4],
+    };
+
+    let mut pipeline = EntityRenderPipeline::new(
+        ctx.device(),
+        ctx.texture_format,
+        Some(wgpu::TextureFormat::Depth24Plus),
+    );
+    let mut tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
+    let tex_green = 0xBB00_0001;
+    tex_cache.upload_rgba8(
+        ctx.device(),
+        ctx.queue(),
+        tex_green,
+        4,
+        4,
+        &[0, 255, 0, 255].repeat(16),
+    );
+    let mesh = make_ndc_rect_mesh((0.2, 0.8), (-0.5, 0.5), 0.5, false);
+    let model = Model3D::new(mesh, None, None).with_texture_hash(Some(tex_green));
+    let mut scene = SceneQueue::new();
+    scene.push_model(
+        SceneLayer::WorldEntity,
+        10.0,
+        1,
+        &model,
+        BlendMode::Opaque,
+        [1.0; 4],
+    );
+    scene.sort();
+    let uniforms = identity_scene_uniforms();
+
+    // Record both terrain (LoadOp::Clear) and entity scene (LoadOp::Load) into ONE encoder + ONE submit.
+    let mut encoder = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("shared_terrain_and_entity_encoder"),
+        });
+    terrain
+        .record_batch(
+            &ctx,
+            &mut encoder,
+            target_view,
+            wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+            &atlas,
+            terrain_uniform,
+            &terrain_quad,
+        )
+        .expect("record terrain batch");
+    pipeline.record_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        &mut encoder,
+        target_view,
+        Some(&depth_view),
+        wgpu::LoadOp::Load,
+        (128, 128),
+        &uniforms,
+        &tex_cache,
+        &scene,
+        &[],
+    );
+    ctx.queue().submit(std::iter::once(encoder.finish()));
+
+    let composite = readback_offscreen_rgba8(&ctx);
+    let left_px = pixel_at(&composite, 128, 32, 64);
+    let right_px = pixel_at(&composite, 128, 96, 64);
+    let corner_px = pixel_at(&composite, 128, 2, 2);
+    assert!(
+        left_px[0] > 200 && left_px[1] < 20 && left_px[2] < 20,
+        "left terrain quad must be red, got {left_px:?}"
+    );
+    assert!(
+        right_px[0] < 20 && right_px[1] > 200 && right_px[2] < 20,
+        "right entity mesh must be green, got {right_px:?}"
+    );
+    assert_eq!(
+        corner_px,
+        [0, 0, 0, 255],
+        "background must be cleared black"
+    );
+
+    // Empty SceneQueue with LoadOp::Clear must still clear the color target.
+    let empty_scene = SceneQueue::new();
+    let mut clear_encoder = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    pipeline.record_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        &mut clear_encoder,
+        target_view,
+        Some(&depth_view),
+        wgpu::LoadOp::Clear(wgpu::Color::BLUE),
+        (128, 128),
+        &uniforms,
+        &tex_cache,
+        &empty_scene,
+        &[],
+    );
+    ctx.queue().submit(std::iter::once(clear_encoder.finish()));
+
+    let cleared = readback_offscreen_rgba8(&ctx);
+    assert_eq!(
+        pixel_at(&cleared, 128, 32, 64),
+        [0, 0, 255, 255],
+        "empty record_scene_queue with LoadOp::Clear must clear target to blue"
+    );
+}

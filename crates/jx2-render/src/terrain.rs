@@ -449,27 +449,39 @@ impl TerrainBatchBuilder {
     }
 }
 
-/// GPU Terrain Pipeline Renderer executing batched instanced quad draws.
+fn build_terrain_quad_indices(quad_count: usize) -> Vec<u32> {
+    let mut indices = Vec::with_capacity(quad_count * 6);
+    for q in 0..quad_count as u32 {
+        let base = q * 4;
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    indices
+}
+
+/// GPU Terrain Pipeline Renderer executing batched quad draws.
 pub struct TerrainRenderer {
     pipeline: wgpu::RenderPipeline,
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     camera_buffer: wgpu::Buffer,
     bind_group_layout: wgpu::BindGroupLayout,
-    max_batched_quad_count: usize,
+    cached_bind_group: Option<(u64, wgpu::BindGroup)>,
+    bind_group_creates: u64,
+    quad_capacity: usize,
 }
 
 impl TerrainRenderer {
-    /// Initializes a new terrain renderer with preallocated GPU buffers.
+    /// Initializes a new terrain renderer with preallocated growable GPU buffers.
     pub fn new(ctx: &GraphicsContext, max_batched_quad_count: usize) -> Self {
         let device = ctx.device();
+        let quad_capacity = max_batched_quad_count.max(1);
 
         // 1. Compile WGSL Shader
         let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/terrain.wgsl"));
 
-        // 2. Preallocate Vertex Buffer (max_batched_quad_count * 4 vertices * 32 bytes)
+        // 2. Preallocate growable Vertex Buffer (quad_capacity * 4 vertices * 32 bytes)
         let vertex_buffer_size =
-            (max_batched_quad_count * 4 * std::mem::size_of::<TerrainQuadVertex>()) as u64;
+            (quad_capacity * 4 * std::mem::size_of::<TerrainQuadVertex>()) as u64;
         let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("jx2_terrain_vertex_buffer"),
             size: vertex_buffer_size,
@@ -477,19 +489,8 @@ impl TerrainRenderer {
             mapped_at_creation: false,
         });
 
-        // 3. Precalculate static Index Buffer for quads: 0,1,2, 0,2,3
-        let index_count = max_batched_quad_count * 6;
-        let mut indices = Vec::with_capacity(index_count);
-        for q in 0..max_batched_quad_count {
-            let base = (q * 4) as u16;
-            indices.push(base);
-            indices.push(base + 1);
-            indices.push(base + 2);
-            indices.push(base);
-            indices.push(base + 2);
-            indices.push(base + 3);
-        }
-
+        // 3. Precalculate growable u32 Index Buffer for quads: 0,1,2, 0,2,3
+        let indices = build_terrain_quad_indices(quad_capacity);
         let index_buffer_bytes: &[u8] = bytemuck::cast_slice(&indices);
         let index_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("jx2_terrain_index_buffer"),
@@ -591,38 +592,76 @@ impl TerrainRenderer {
             index_buffer,
             camera_buffer,
             bind_group_layout,
-            max_batched_quad_count,
+            cached_bind_group: None,
+            bind_group_creates: 0,
+            quad_capacity,
         }
     }
 
-    /// Renders a batch of vertices to the specified target texture view.
-    ///
-    /// Automatically chunks batches if the vertex slice exceeds `max_batched_quad_count`.
-    pub fn render_batch(
-        &mut self,
-        ctx: &GraphicsContext,
-        target_view: &wgpu::TextureView,
-        atlas: &TerrainTextureAtlas,
-        uniform: CameraUniform,
-        vertices: &[TerrainQuadVertex],
-    ) -> Result<(), RenderError> {
-        if vertices.is_empty() {
-            return Ok(());
-        }
+    /// Current quad capacity of the growable terrain vertex and `u32` index buffers.
+    #[inline]
+    pub const fn quad_capacity(&self) -> usize {
+        self.quad_capacity
+    }
 
+    /// Total number of terrain texture BindGroups created since initialization.
+    #[inline]
+    pub const fn bind_group_creates(&self) -> u64 {
+        self.bind_group_creates
+    }
+
+    fn ensure_buffer_capacity(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        required_quads: usize,
+    ) {
+        if required_quads <= self.quad_capacity {
+            return;
+        }
+        let mut new_capacity = self.quad_capacity.max(1);
+        while new_capacity < required_quads {
+            new_capacity = new_capacity.saturating_mul(2);
+        }
+        self.quad_capacity = new_capacity;
+        let vertex_buffer_size =
+            (new_capacity * 4 * std::mem::size_of::<TerrainQuadVertex>()) as u64;
+        self.vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("jx2_terrain_vertex_buffer"),
+            size: vertex_buffer_size,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let indices = build_terrain_quad_indices(new_capacity);
+        let index_bytes: &[u8] = bytemuck::cast_slice(&indices);
+        self.index_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("jx2_terrain_index_buffer"),
+            size: index_bytes.len() as u64,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&self.index_buffer, 0, index_bytes);
+    }
+
+    fn ensure_bind_group(
+        &mut self,
+        device: &wgpu::Device,
+        atlas: &TerrainTextureAtlas,
+    ) -> Result<(), RenderError> {
         let atlas_view = atlas
             .view()
             .ok_or_else(|| RenderError::Surface("Atlas GPU view is missing".into()))?;
         let atlas_sampler = atlas
             .sampler()
             .ok_or_else(|| RenderError::Surface("Atlas GPU sampler is missing".into()))?;
-
-        // Update Camera Uniform buffer
-        ctx.queue()
-            .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
-
-        // Create Bind Group
-        let bind_group = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
+        let generation = atlas.gpu_generation();
+        if let Some((cached_gen, _)) = &self.cached_bind_group {
+            if *cached_gen == generation {
+                return Ok(());
+            }
+        }
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("jx2_terrain_bind_group"),
             layout: &self.bind_group_layout,
             entries: &[
@@ -640,33 +679,37 @@ impl TerrainRenderer {
                 },
             ],
         });
+        self.cached_bind_group = Some((generation, bind_group));
+        self.bind_group_creates += 1;
+        Ok(())
+    }
 
-        let chunk_vertex_size = self.max_batched_quad_count * 4;
-
-        for chunk in vertices.chunks(chunk_vertex_size) {
-            let quad_count = (chunk.len() / 4) as u32;
-            if quad_count == 0 {
-                continue;
-            }
-
-            // Upload chunk vertex data
-            ctx.queue()
-                .write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(chunk));
-
-            let mut encoder =
-                ctx.device()
-                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("jx2_terrain_render_encoder"),
-                    });
-
-            {
-                let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("jx2_terrain_render_pass"),
+    /// Stages vertex/uniform writes and records the terrain render pass onto a caller-supplied
+    /// `CommandEncoder` without submitting.
+    ///
+    /// Grows the `u32`-indexed vertex/index buffers dynamically so large visible batches draw in
+    /// one pass, and reuses the cached atlas `BindGroup` while `atlas.gpu_generation()` is unchanged.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_batch(
+        &mut self,
+        ctx: &GraphicsContext,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        load_op: wgpu::LoadOp<wgpu::Color>,
+        atlas: &TerrainTextureAtlas,
+        uniform: CameraUniform,
+        vertices: &[TerrainQuadVertex],
+    ) -> Result<(), RenderError> {
+        let quad_count = vertices.len() / 4;
+        if quad_count == 0 {
+            if matches!(load_op, wgpu::LoadOp::Clear(_)) {
+                let _rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("jx2_terrain_clear_pass"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target_view,
+                        view,
                         resolve_target: None,
                         ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
+                            load: load_op,
                             store: wgpu::StoreOp::Store,
                         },
                         depth_slice: None,
@@ -676,17 +719,84 @@ impl TerrainRenderer {
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-
-                rpass.set_pipeline(&self.pipeline);
-                rpass.set_bind_group(0, &bind_group, &[]);
-                rpass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-                rpass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-                rpass.draw_indexed(0..(quad_count * 6), 0, 0..1);
             }
-
-            ctx.queue().submit(std::iter::once(encoder.finish()));
+            return Ok(());
         }
 
+        self.ensure_bind_group(ctx.device(), atlas)?;
+        self.ensure_buffer_capacity(ctx.device(), ctx.queue(), quad_count);
+
+        ctx.queue()
+            .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
+        ctx.queue().write_buffer(
+            &self.vertex_buffer,
+            0,
+            bytemuck::cast_slice(&vertices[..quad_count * 4]),
+        );
+
+        let bind_group = &self
+            .cached_bind_group
+            .as_ref()
+            .expect("ensure_bind_group populates cached_bind_group")
+            .1;
+
+        let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("jx2_terrain_render_pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: load_op,
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+
+        rpass.set_pipeline(&self.pipeline);
+        rpass.set_bind_group(0, bind_group, &[]);
+        rpass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+        rpass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+        rpass.draw_indexed(0..((quad_count as u32) * 6), 0, 0..1);
+
+        Ok(())
+    }
+
+    /// Renders a batch of vertices to the specified target texture view (`LoadOp::Load`)
+    /// by recording onto a single `CommandEncoder` and submitting once.
+    pub fn render_batch(
+        &mut self,
+        ctx: &GraphicsContext,
+        target_view: &wgpu::TextureView,
+        atlas: &TerrainTextureAtlas,
+        uniform: CameraUniform,
+        vertices: &[TerrainQuadVertex],
+    ) -> Result<(), RenderError> {
+        if vertices.len() < 4 {
+            return Ok(());
+        }
+
+        let mut encoder = ctx
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("jx2_terrain_render_encoder"),
+            });
+
+        self.record_batch(
+            ctx,
+            &mut encoder,
+            target_view,
+            wgpu::LoadOp::Load,
+            atlas,
+            uniform,
+            vertices,
+        )?;
+
+        ctx.queue().submit(std::iter::once(encoder.finish()));
         Ok(())
     }
 }

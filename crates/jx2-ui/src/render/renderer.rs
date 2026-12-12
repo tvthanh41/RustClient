@@ -620,13 +620,16 @@ impl UiRenderer {
         prepared
     }
 
-    /// Vẽ draw list lên `view`.
+    /// Stages vertex writes and records the UI render pass onto a caller-supplied
+    /// `CommandEncoder` without submitting.
     ///
-    /// `clear = Some(color)` xoá nền trước khi vẽ; `None` vẽ đè (Load).
-    pub fn draw(
+    /// `clear = Some(color)` clears `view` before drawing; `None` preserves existing contents (`LoadOp::Load`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_draw(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
         draw_list: &DrawList,
         atlas: &UiSpriteAtlas,
@@ -639,28 +642,22 @@ impl UiRenderer {
 
         if vertices.is_empty() {
             if let Some(color) = clear {
-                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("jx2_ui_clear_only"),
+                let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("jx2_ui_clear_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(color),
+                            store: wgpu::StoreOp::Store,
+                        },
+                        depth_slice: None,
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
                 });
-                {
-                    let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("jx2_ui_clear_pass"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view,
-                            resolve_target: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(color),
-                                store: wgpu::StoreOp::Store,
-                            },
-                            depth_slice: None,
-                        })],
-                        depth_stencil_attachment: None,
-                        timestamp_writes: None,
-                        occlusion_query_set: None,
-                        multiview_mask: None,
-                    });
-                }
-                queue.submit(std::iter::once(encoder.finish()));
             }
             return stats;
         }
@@ -676,9 +673,6 @@ impl UiRenderer {
         }
         queue.write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(&vertices));
 
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("jx2_ui_encoder"),
-        });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("jx2_ui_render_pass"),
@@ -732,9 +726,30 @@ impl UiRenderer {
                 pass.draw(batch.start..batch.end, 0..1);
             }
         }
-        queue.submit(std::iter::once(encoder.finish()));
         stats.batches = batches.len();
         stats.vertices = vertices.len();
+        stats
+    }
+
+    /// Vẽ draw list lên `view`.
+    ///
+    /// `clear = Some(color)` xoá nền trước khi vẽ; `None` vẽ đè (Load).
+    pub fn draw(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view: &wgpu::TextureView,
+        draw_list: &DrawList,
+        atlas: &UiSpriteAtlas,
+        clear: Option<wgpu::Color>,
+    ) -> RenderStats {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("jx2_ui_encoder"),
+        });
+        let stats = self.record_draw(device, queue, &mut encoder, view, draw_list, atlas, clear);
+        if stats.vertices > 0 || clear.is_some() {
+            queue.submit(std::iter::once(encoder.finish()));
+        }
         stats
     }
 }

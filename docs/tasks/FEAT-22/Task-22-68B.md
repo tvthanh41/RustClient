@@ -1,6 +1,6 @@
 # TASK-22-68B: Add single-encoder pass-recording APIs, `TerrainRenderer` BindGroup cache, and growable terrain VB
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2.5h — stop and re-plan before exceeding 4h
@@ -42,10 +42,11 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-screens/src/world_renderer.rs` or `main.rs` (owned by `TASK-22-68C`).
 
 ## Done when
-- [ ] `TerrainRenderer::record_batch`, `EntityRenderPipeline::record_scene_queue`, and `UiRenderer::record_draw` record into a shared `CommandEncoder` while keeping existing submit wrappers intact.
-- [ ] `TerrainRenderer` caches its BindGroup and grows `u32`-indexed buffers without per-chunk submits.
-- [ ] Scoped tests pass: `cargo test -p jx2-render --test terrain_tests --test entity_pipeline_cache_tests --test scene_pipeline_tests` and `cargo test -p jx2-ui --test render_real_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-render --test terrain_tests --test entity_pipeline_cache_tests -p jx2-ui --test render_real_tests -- -D warnings` and `cargo fmt -p jx2-render -p jx2-ui -- --check`
-- [ ] No field/state is written but never read.
+- [x] `TerrainRenderer::record_batch`, `EntityRenderPipeline::record_scene_queue`, and `UiRenderer::record_draw` record into a shared `CommandEncoder` while keeping existing submit wrappers intact.
+- [x] `TerrainRenderer` caches its BindGroup and grows `u32`-indexed buffers without per-chunk submits.
+- [x] Scoped tests pass: `cargo test -p jx2-render --test terrain_tests --test entity_pipeline_cache_tests --test scene_pipeline_tests` and `cargo test -p jx2-ui --test render_real_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-render --test terrain_tests --test entity_pipeline_cache_tests -p jx2-ui --test render_real_tests -- -D warnings` and `cargo fmt -p jx2-render -p jx2-ui -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-12: 4 Neon — Added `TerrainTextureAtlas::gpu_generation`, `TerrainRenderer` generation-keyed BindGroup cache + growable `u32`-indexed VB/IB + `record_batch`, `EntityRenderPipeline::record_scene_queue`, and `UiRenderer::record_draw` with submit wrappers and headless GPU tests; tests 27 passed; clippy/fmt clean.

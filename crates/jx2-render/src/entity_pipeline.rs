@@ -1526,15 +1526,53 @@ impl EntityRenderPipeline {
         queue.submit(std::iter::once(encoder.finish()));
     }
 
-    /// Executes a GPU render pass drawing all sorted `SceneQueue` meshes/sprites and an optional
-    /// 3D weapon `BladeTrail` ribbon over an already-rendered color target (`LoadOp::Load`).
+    fn record_scene_clear_only_pass(
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        depth_view: Option<&wgpu::TextureView>,
+        color_load_op: wgpu::LoadOp<wgpu::Color>,
+    ) {
+        if !matches!(color_load_op, wgpu::LoadOp::Clear(_)) {
+            return;
+        }
+        let depth_stencil_attachment =
+            depth_view.map(|dv| wgpu::RenderPassDepthStencilAttachment {
+                view: dv,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            });
+        let _rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("jx2_scene_queue_clear_pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: color_load_op,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+    }
+
+    /// Stages per-frame GPU buffer writes and records the sorted `SceneQueue` + optional
+    /// 3D weapon `BladeTrail` render pass onto a caller-supplied `CommandEncoder` without submitting.
     #[allow(clippy::too_many_arguments)]
-    pub fn render_scene_queue(
+    pub fn record_scene_queue(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
         depth_view: Option<&wgpu::TextureView>,
+        color_load_op: wgpu::LoadOp<wgpu::Color>,
         viewport_size: (u32, u32),
         scene_uniforms: &SkinnedSceneUniforms,
         tex_cache: &EntityTextureCache,
@@ -1544,6 +1582,7 @@ impl EntityRenderPipeline {
         if scene.is_empty() && trail_vertices.is_empty() {
             self.last_sprite_batch_count = 0;
             self.last_sprite_quad_count = 0;
+            Self::record_scene_clear_only_pass(encoder, target_view, depth_view, color_load_op);
             return;
         }
 
@@ -1721,6 +1760,7 @@ impl EntityRenderPipeline {
         self.last_sprite_quad_count = sprite_quad_count;
 
         if prepared.is_empty() {
+            Self::record_scene_clear_only_pass(encoder, target_view, depth_view, color_load_op);
             return;
         }
 
@@ -1809,145 +1849,165 @@ impl EntityRenderPipeline {
             }
         }
 
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("jx2_scene_queue_render_encoder"),
-        });
-
-        {
-            let depth_stencil_attachment =
-                depth_view.map(|dv| wgpu::RenderPassDepthStencilAttachment {
-                    view: dv,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                });
-
-            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("jx2_scene_queue_render_pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
+        let depth_stencil_attachment =
+            depth_view.map(|dv| wgpu::RenderPassDepthStencilAttachment {
+                view: dv,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
             });
 
-            let mut last_pipeline: Option<BoundPipelineKey> = None;
-            let mut last_group0: Option<BoundGroup0Key> = None;
-            let mut sprite_buffers_bound = false;
+        let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("jx2_scene_queue_render_pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: color_load_op,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
 
-            // Draw depth-tested items first, then depth-disabled overlay items (`flags = 0x10101`).
-            for pass_depth_test in [true, false] {
-                for draw in prepared
-                    .iter()
-                    .filter(|d| d.depth_test() == pass_depth_test)
-                {
-                    match draw {
-                        PreparedSceneDraw::Skinned {
-                            vertex_buffer,
-                            index_buffer,
-                            subsets,
-                            depth_test,
-                            unlit,
-                        } => {
-                            rpass.set_vertex_buffer(0, vertex_buffer.slice(..));
-                            rpass.set_index_buffer(
-                                index_buffer.slice(..),
-                                wgpu::IndexFormat::Uint32,
-                            );
-                            sprite_buffers_bound = false;
-                            let g0_key = if *unlit {
-                                BoundGroup0Key::SceneUnlit
-                            } else {
-                                BoundGroup0Key::SceneLit
-                            };
-                            for subset in subsets {
-                                let pipe_key = BoundPipelineKey::Skinned {
-                                    blend_mode: subset.blend_mode,
-                                    depth_test: *depth_test,
-                                };
-                                if last_pipeline != Some(pipe_key) {
-                                    rpass.set_pipeline(self.get_skinned_pipeline_with_depth(
-                                        subset.blend_mode,
-                                        *depth_test,
-                                    ));
-                                    last_pipeline = Some(pipe_key);
-                                }
-                                if last_group0 != Some(g0_key) {
-                                    let bg = if *unlit {
-                                        &self.unlit_scene_bind_group
-                                    } else {
-                                        &self.scene_bind_group
-                                    };
-                                    rpass.set_bind_group(0, bg, &[]);
-                                    last_group0 = Some(g0_key);
-                                }
-                                let bg = &self.model_bind_groups
-                                    [&(tex_cache.cache_id, subset.effective_tex_key)];
-                                rpass.set_bind_group(
-                                    1,
-                                    bg,
-                                    &[subset.model_offset, subset.bone_offset],
-                                );
-                                rpass.draw_indexed(
-                                    subset.index_start..subset.index_start + subset.index_count,
-                                    0,
-                                    0..1,
-                                );
-                            }
-                        }
-                        PreparedSceneDraw::SpriteBatch {
-                            first_quad,
-                            quad_count,
-                            effective_tex_key,
-                            blend_mode,
-                            depth_test,
-                        } => {
-                            let pipe_key = BoundPipelineKey::Sprite {
-                                blend_mode: *blend_mode,
+        let mut last_pipeline: Option<BoundPipelineKey> = None;
+        let mut last_group0: Option<BoundGroup0Key> = None;
+        let mut sprite_buffers_bound = false;
+
+        // Draw depth-tested items first, then depth-disabled overlay items (`flags = 0x10101`).
+        for pass_depth_test in [true, false] {
+            for draw in prepared
+                .iter()
+                .filter(|d| d.depth_test() == pass_depth_test)
+            {
+                match draw {
+                    PreparedSceneDraw::Skinned {
+                        vertex_buffer,
+                        index_buffer,
+                        subsets,
+                        depth_test,
+                        unlit,
+                    } => {
+                        rpass.set_vertex_buffer(0, vertex_buffer.slice(..));
+                        rpass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                        sprite_buffers_bound = false;
+                        let g0_key = if *unlit {
+                            BoundGroup0Key::SceneUnlit
+                        } else {
+                            BoundGroup0Key::SceneLit
+                        };
+                        for subset in subsets {
+                            let pipe_key = BoundPipelineKey::Skinned {
+                                blend_mode: subset.blend_mode,
                                 depth_test: *depth_test,
                             };
                             if last_pipeline != Some(pipe_key) {
-                                rpass.set_pipeline(
-                                    self.get_sprite_pipeline_with_depth(*blend_mode, *depth_test),
-                                );
+                                rpass.set_pipeline(self.get_skinned_pipeline_with_depth(
+                                    subset.blend_mode,
+                                    *depth_test,
+                                ));
                                 last_pipeline = Some(pipe_key);
                             }
-                            let g0_key = BoundGroup0Key::SpriteTex(*effective_tex_key);
                             if last_group0 != Some(g0_key) {
-                                let bg = &self.sprite_bind_groups
-                                    [&(tex_cache.cache_id, *effective_tex_key)];
+                                let bg = if *unlit {
+                                    &self.unlit_scene_bind_group
+                                } else {
+                                    &self.scene_bind_group
+                                };
                                 rpass.set_bind_group(0, bg, &[]);
                                 last_group0 = Some(g0_key);
                             }
-                            if !sprite_buffers_bound {
-                                rpass.set_vertex_buffer(0, self.sprite_vertex_buffer.slice(..));
-                                rpass.set_index_buffer(
-                                    self.sprite_index_buffer.slice(..),
-                                    wgpu::IndexFormat::Uint32,
-                                );
-                                sprite_buffers_bound = true;
-                            }
+                            let bg = &self.model_bind_groups
+                                [&(tex_cache.cache_id, subset.effective_tex_key)];
+                            rpass.set_bind_group(1, bg, &[subset.model_offset, subset.bone_offset]);
                             rpass.draw_indexed(
-                                0..(*quad_count * 6),
-                                (*first_quad * 4) as i32,
+                                subset.index_start..subset.index_start + subset.index_count,
+                                0,
                                 0..1,
                             );
                         }
                     }
+                    PreparedSceneDraw::SpriteBatch {
+                        first_quad,
+                        quad_count,
+                        effective_tex_key,
+                        blend_mode,
+                        depth_test,
+                    } => {
+                        let pipe_key = BoundPipelineKey::Sprite {
+                            blend_mode: *blend_mode,
+                            depth_test: *depth_test,
+                        };
+                        if last_pipeline != Some(pipe_key) {
+                            rpass.set_pipeline(
+                                self.get_sprite_pipeline_with_depth(*blend_mode, *depth_test),
+                            );
+                            last_pipeline = Some(pipe_key);
+                        }
+                        let g0_key = BoundGroup0Key::SpriteTex(*effective_tex_key);
+                        if last_group0 != Some(g0_key) {
+                            let bg =
+                                &self.sprite_bind_groups[&(tex_cache.cache_id, *effective_tex_key)];
+                            rpass.set_bind_group(0, bg, &[]);
+                            last_group0 = Some(g0_key);
+                        }
+                        if !sprite_buffers_bound {
+                            rpass.set_vertex_buffer(0, self.sprite_vertex_buffer.slice(..));
+                            rpass.set_index_buffer(
+                                self.sprite_index_buffer.slice(..),
+                                wgpu::IndexFormat::Uint32,
+                            );
+                            sprite_buffers_bound = true;
+                        }
+                        rpass.draw_indexed(0..(*quad_count * 6), (*first_quad * 4) as i32, 0..1);
+                    }
                 }
             }
         }
+    }
 
+    /// Executes a GPU render pass drawing all sorted `SceneQueue` meshes/sprites and an optional
+    /// 3D weapon `BladeTrail` ribbon over an already-rendered color target (`LoadOp::Load`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_scene_queue(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target_view: &wgpu::TextureView,
+        depth_view: Option<&wgpu::TextureView>,
+        viewport_size: (u32, u32),
+        scene_uniforms: &SkinnedSceneUniforms,
+        tex_cache: &EntityTextureCache,
+        scene: &SceneQueue,
+        trail_vertices: &[BladeRibbonVertex],
+    ) {
+        if scene.is_empty() && trail_vertices.is_empty() {
+            self.last_sprite_batch_count = 0;
+            self.last_sprite_quad_count = 0;
+            return;
+        }
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("jx2_scene_queue_render_encoder"),
+        });
+        self.record_scene_queue(
+            device,
+            queue,
+            &mut encoder,
+            target_view,
+            depth_view,
+            wgpu::LoadOp::Load,
+            viewport_size,
+            scene_uniforms,
+            tex_cache,
+            scene,
+            trail_vertices,
+        );
         queue.submit(std::iter::once(encoder.finish()));
     }
 

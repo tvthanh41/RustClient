@@ -370,3 +370,114 @@ fn readback(context: &GraphicsContext, width: u32, height: u32) -> Vec<u8> {
     buffer.unmap();
     rgba
 }
+
+#[test]
+fn record_draw_matches_draw_pixel_for_pixel_and_supports_clear_on_empty() {
+    if !has_fonts() {
+        return;
+    }
+    let Some(pak) = open_ui_pak() else { return };
+    let layouts = load_all_layouts_from_pak(&pak);
+    let doc = layouts.iter().find(|doc| doc.hash == 0x002F_184F).unwrap();
+
+    let mut tree = UiTree::from_layout(doc);
+    let root = tree.root().unwrap();
+    tree.set_local_rect(root, RectI::new(20, 20, 233, 400));
+    tree.apply_layout(jx2_ui::LayoutViewport::new(640, 480));
+
+    let mut source = match PakSpriteSource::from_data_dir(data_dir()) {
+        Ok(source) => source,
+        Err(_) => return,
+    };
+    let mut atlas = UiSpriteAtlas::new(DEFAULT_ATLAS_SIZE);
+    atlas.fill_from(&mut source, &collect_sprite_keys(&tree));
+    if atlas.is_empty() {
+        return;
+    }
+    let Ok(fonts) = FontSet::load_from_dir(data_dir(), AsfAlphaMode::Exact) else {
+        return;
+    };
+    let Ok(context) = GraphicsContext::new_headless(640, 480, RenderConfig::default()) else {
+        return;
+    };
+    let mut renderer = UiRenderer::new(
+        context.device(),
+        context.queue(),
+        context.texture_format,
+        &atlas,
+        &fonts,
+        (640, 480),
+    )
+    .unwrap();
+
+    let draw_list = build_draw_list(&tree);
+    let view = context.offscreen_view.as_ref().unwrap();
+    let stats_draw = renderer.draw(
+        context.device(),
+        context.queue(),
+        view,
+        &draw_list,
+        &atlas,
+        Some(wgpu::Color::BLACK),
+    );
+    let pixels_draw = readback(&context, 640, 480);
+
+    let mut encoder = context
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ui_record_draw_test_enc"),
+        });
+    let stats_record = renderer.record_draw(
+        context.device(),
+        context.queue(),
+        &mut encoder,
+        view,
+        &draw_list,
+        &atlas,
+        Some(wgpu::Color::BLACK),
+    );
+    context.queue().submit(std::iter::once(encoder.finish()));
+    let pixels_record = readback(&context, 640, 480);
+
+    assert_eq!(stats_record, stats_draw);
+    assert_eq!(
+        pixels_record, pixels_draw,
+        "UiRenderer::record_draw must match UiRenderer::draw pixel-for-pixel"
+    );
+
+    // Empty draw_list with clear = Some(BLUE) must clear the target; clear = None must preserve it.
+    let empty_list = jx2_ui::render::DrawList::default();
+    let mut clear_enc = context
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let empty_stats = renderer.record_draw(
+        context.device(),
+        context.queue(),
+        &mut clear_enc,
+        view,
+        &empty_list,
+        &atlas,
+        Some(wgpu::Color::BLUE),
+    );
+    context.queue().submit(std::iter::once(clear_enc.finish()));
+    assert_eq!(empty_stats.vertices, 0);
+    let cleared = readback(&context, 640, 480);
+    assert_eq!(&cleared[0..4], &[0, 0, 255, 255]);
+
+    let mut noop_enc = context
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let noop_stats = renderer.record_draw(
+        context.device(),
+        context.queue(),
+        &mut noop_enc,
+        view,
+        &empty_list,
+        &atlas,
+        None,
+    );
+    context.queue().submit(std::iter::once(noop_enc.finish()));
+    assert_eq!(noop_stats.vertices, 0);
+    let preserved = readback(&context, 640, 480);
+    assert_eq!(&preserved[0..4], &[0, 0, 255, 255]);
+}

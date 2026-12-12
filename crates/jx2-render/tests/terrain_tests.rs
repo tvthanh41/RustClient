@@ -122,3 +122,268 @@ fn test_real_quanzhou_9_regions_terrain_batch_and_culling() {
         timeout: None,
     });
 }
+
+fn readback_offscreen_rgba8(ctx: &GraphicsContext) -> Vec<u8> {
+    let (width, height) = ctx.viewport_size;
+    let target = ctx
+        .offscreen_target
+        .as_ref()
+        .expect("headless context must own offscreen_target");
+    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let unpadded = width * 4;
+    let padded = unpadded.div_ceil(align) * align;
+
+    let readback = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("terrain_test_readback"),
+        size: u64::from(padded) * u64::from(height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("terrain_test_readback_enc"),
+        });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: target,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    ctx.queue().submit(std::iter::once(encoder.finish()));
+
+    let slice = readback.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
+    let _ = ctx.device().poll(wgpu::PollType::wait_indefinitely());
+
+    let mapped = slice.get_mapped_range().expect("mapped readback buffer");
+    let mut out = vec![0u8; (unpadded * height) as usize];
+    for y in 0..height as usize {
+        let src = y * padded as usize;
+        let dst = y * unpadded as usize;
+        out[dst..dst + unpadded as usize].copy_from_slice(&mapped[src..src + unpadded as usize]);
+    }
+    drop(mapped);
+    readback.unmap();
+    out
+}
+
+fn pixel_at(pixels: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
+    let off = ((y * width + x) * 4) as usize;
+    [
+        pixels[off],
+        pixels[off + 1],
+        pixels[off + 2],
+        pixels[off + 3],
+    ]
+}
+
+fn make_quad(
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    uv: jx2_render::UvRect,
+) -> [jx2_render::TerrainQuadVertex; 4] {
+    use jx2_render::TerrainQuadVertex;
+    [
+        TerrainQuadVertex::new([x0, y0], [uv.u0, uv.v0], [1.0; 4]),
+        TerrainQuadVertex::new([x1, y0], [uv.u1, uv.v0], [1.0; 4]),
+        TerrainQuadVertex::new([x1, y1], [uv.u1, uv.v1], [1.0; 4]),
+        TerrainQuadVertex::new([x0, y1], [uv.u0, uv.v1], [1.0; 4]),
+    ]
+}
+
+#[test]
+fn terrain_renderer_caches_bind_group_grows_u32_buffers_and_records_into_shared_encoder() {
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext must initialize");
+    let view = ctx.offscreen_view.as_ref().unwrap();
+    let mut renderer = TerrainRenderer::new(&ctx, 2);
+    assert_eq!(renderer.quad_capacity(), 2);
+    assert_eq!(renderer.bind_group_creates(), 0);
+
+    let mut atlas_red = TerrainTextureAtlas::new(128, 128, Some(ctx.device()));
+    let red_alloc = atlas_red
+        .upload_tile(
+            Some(ctx.queue()),
+            TileAtlasKey::new(1, 0),
+            16,
+            16,
+            &[255, 0, 0, 255].repeat(16 * 16),
+        )
+        .expect("upload red tile");
+
+    let mut atlas_blue = TerrainTextureAtlas::new(128, 128, Some(ctx.device()));
+    let blue_alloc = atlas_blue
+        .upload_tile(
+            Some(ctx.queue()),
+            TileAtlasKey::new(2, 0),
+            16,
+            16,
+            &[0, 0, 255, 255].repeat(16 * 16),
+        )
+        .expect("upload blue tile");
+
+    let uniform = CameraUniform {
+        viewport_size: [128.0, 128.0],
+        _padding: [0.0; 2],
+        ambient_rgba: [1.0; 4],
+    };
+
+    // 1. Repeated record_batch with same atlas must reuse the cached BindGroup.
+    let quad_red = make_quad(16.0, 16.0, 48.0, 48.0, red_alloc.uv);
+    for _ in 0..2 {
+        let mut encoder = ctx
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer
+            .record_batch(
+                &ctx,
+                &mut encoder,
+                view,
+                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                &atlas_red,
+                uniform,
+                &quad_red,
+            )
+            .expect("record_batch red must succeed");
+        ctx.queue().submit(std::iter::once(encoder.finish()));
+    }
+    assert_eq!(renderer.bind_group_creates(), 1);
+    let px = pixel_at(&readback_offscreen_rgba8(&ctx), 128, 32, 32);
+    assert!(
+        px[0] > 200 && px[1] < 20 && px[2] < 20,
+        "expected red, got {px:?}"
+    );
+
+    // 2. Switching to a different TerrainTextureAtlas must invalidate and recreate BindGroup.
+    let quad_blue = make_quad(16.0, 16.0, 48.0, 48.0, blue_alloc.uv);
+    let mut encoder = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    renderer
+        .record_batch(
+            &ctx,
+            &mut encoder,
+            view,
+            wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+            &atlas_blue,
+            uniform,
+            &quad_blue,
+        )
+        .expect("record_batch blue must succeed");
+    ctx.queue().submit(std::iter::once(encoder.finish()));
+    assert_eq!(renderer.bind_group_creates(), 2);
+    let px = pixel_at(&readback_offscreen_rgba8(&ctx), 128, 32, 32);
+    assert!(
+        px[0] < 20 && px[1] < 20 && px[2] > 200,
+        "expected blue, got {px:?}"
+    );
+
+    // 3. Grow beyond u16 vertex index boundary (17,000 quads = 68,000 vertices > 65,535) in one pass.
+    let total_quads = 17_000usize;
+    let mut big_batch = Vec::with_capacity(total_quads * 4);
+    let offscreen_quad = make_quad(-10.0, -10.0, -2.0, -2.0, red_alloc.uv);
+    for _ in 0..(total_quads - 1) {
+        big_batch.extend_from_slice(&offscreen_quad);
+    }
+    big_batch.extend_from_slice(&make_quad(64.0, 64.0, 96.0, 96.0, red_alloc.uv));
+
+    let mut encoder = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    renderer
+        .record_batch(
+            &ctx,
+            &mut encoder,
+            view,
+            wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+            &atlas_red,
+            uniform,
+            &big_batch,
+        )
+        .expect("record_batch >16384 quads must grow u32 VB/IB cleanly");
+    ctx.queue().submit(std::iter::once(encoder.finish()));
+    assert!(renderer.quad_capacity() >= total_quads);
+    assert_eq!(renderer.bind_group_creates(), 3);
+    let big_pixels = readback_offscreen_rgba8(&ctx);
+    let last_quad_px = pixel_at(&big_pixels, 128, 80, 80);
+    assert!(
+        last_quad_px[0] > 200 && last_quad_px[1] < 20 && last_quad_px[2] < 20,
+        "17,000th quad (u32 vertex index > 65535) must render red, got {last_quad_px:?}"
+    );
+    assert_eq!(pixel_at(&big_pixels, 128, 4, 4), [0, 0, 0, 255]);
+
+    // 4. Empty batch with LoadOp::Clear clears target; empty batch with LoadOp::Load preserves it.
+    let mut encoder = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    renderer
+        .record_batch(
+            &ctx,
+            &mut encoder,
+            view,
+            wgpu::LoadOp::Clear(wgpu::Color::GREEN),
+            &atlas_red,
+            uniform,
+            &[],
+        )
+        .expect("empty Clear batch must succeed");
+    ctx.queue().submit(std::iter::once(encoder.finish()));
+    assert_eq!(
+        pixel_at(&readback_offscreen_rgba8(&ctx), 128, 80, 80),
+        [0, 255, 0, 255]
+    );
+
+    let mut encoder = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    renderer
+        .record_batch(
+            &ctx,
+            &mut encoder,
+            view,
+            wgpu::LoadOp::Load,
+            &atlas_red,
+            uniform,
+            &[],
+        )
+        .expect("empty Load batch must succeed");
+    ctx.queue().submit(std::iter::once(encoder.finish()));
+    assert_eq!(
+        pixel_at(&readback_offscreen_rgba8(&ctx), 128, 80, 80),
+        [0, 255, 0, 255]
+    );
+
+    // 5. CPU-only atlas without GPU texture view must return Err on non-empty batch.
+    let cpu_only_atlas = TerrainTextureAtlas::new(64, 64, None);
+    let mut encoder = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let err = renderer.record_batch(
+        &ctx,
+        &mut encoder,
+        view,
+        wgpu::LoadOp::Load,
+        &cpu_only_atlas,
+        uniform,
+        &quad_red,
+    );
+    assert!(err.is_err(), "CPU-only atlas must fail record_batch");
+}

@@ -11,8 +11,11 @@
 //! allowing 576+ tiles across 9 active regions to be batched in a single draw call.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::RenderError;
+
+static NEXT_ATLAS_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 /// Unique lookup key for an atlas texture entry.
 ///
@@ -269,6 +272,7 @@ pub struct TerrainTextureAtlas {
     texture: Option<wgpu::Texture>,
     view: Option<wgpu::TextureView>,
     sampler: Option<wgpu::Sampler>,
+    gpu_generation: u64,
 }
 
 impl TerrainTextureAtlas {
@@ -280,7 +284,7 @@ impl TerrainTextureAtlas {
         let packer = ShelfAtlasPacker::new(width, height, 2);
         let cpu_pixels = vec![0u8; (width * height * 4) as usize];
 
-        let (texture, view, sampler) = if let Some(dev) = device {
+        let (texture, view, sampler, gpu_generation) = if let Some(dev) = device {
             let tex = dev.create_texture(&wgpu::TextureDescriptor {
                 label: Some("jx2_terrain_texture_atlas"),
                 size: wgpu::Extent3d {
@@ -306,9 +310,10 @@ impl TerrainTextureAtlas {
                 mipmap_filter: wgpu::MipmapFilterMode::Linear,
                 ..Default::default()
             });
-            (Some(tex), Some(v), Some(s))
+            let gen = NEXT_ATLAS_GENERATION.fetch_add(1, Ordering::Relaxed);
+            (Some(tex), Some(v), Some(s), gen)
         } else {
-            (None, None, None)
+            (None, None, None, 0)
         };
 
         Self {
@@ -317,6 +322,7 @@ impl TerrainTextureAtlas {
             texture,
             view,
             sampler,
+            gpu_generation,
         }
     }
 
@@ -354,6 +360,12 @@ impl TerrainTextureAtlas {
     #[inline]
     pub fn sampler(&self) -> Option<&wgpu::Sampler> {
         self.sampler.as_ref()
+    }
+
+    /// Monotonic identity for the atlas GPU texture/view/sampler (`0` when CPU-only).
+    #[inline]
+    pub const fn gpu_generation(&self) -> u64 {
+        self.gpu_generation
     }
 
     /// Uploads a tile into the atlas.
