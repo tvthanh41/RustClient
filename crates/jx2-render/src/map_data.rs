@@ -5,6 +5,7 @@
 //! - `\maps\<map_folder>.wor` (`VA 0x006da6b6..0x006da920`)
 //! - `\maps\<map_folder>\v_%03d\%03d_Region_C.dat` & `Region_S.dat` (`KRegion::Load` at `VA 0x006cdf44..0x006ce670`)
 
+use crate::atlas::TileAtlasKey;
 use crate::coords::RegionCoord;
 use crate::error::RenderError;
 use std::collections::BTreeMap;
@@ -475,6 +476,22 @@ pub struct GroundTileRef {
     pub frame_index: u16,
     /// Raw GBK path bytes to the tile `.spr` file.
     pub spr_path_bytes: Vec<u8>,
+    /// Precomputed atlas key derived from `spr_path_bytes` and `frame_index`.
+    pub atlas_key: TileAtlasKey,
+}
+
+impl GroundTileRef {
+    /// Constructs a ground tile reference with its precomputed `TileAtlasKey`.
+    pub fn new(tile_x: u16, tile_y: u16, frame_index: u16, spr_path_bytes: Vec<u8>) -> Self {
+        let atlas_key = TileAtlasKey::from_path_bytes(&spr_path_bytes, frame_index);
+        Self {
+            tile_x,
+            tile_y,
+            frame_index,
+            spr_path_bytes,
+            atlas_key,
+        }
+    }
 }
 
 /// Ground overlay object in Section 4 (flat surface stones, grass, pavement).
@@ -496,6 +513,8 @@ pub struct GroundObjectRef {
     pub style: u16,
     /// Depth sort order modifier.
     pub sort_order: i16,
+    /// Precomputed atlas key derived from `spr_path_bytes` and `frame_index`.
+    pub atlas_key: TileAtlasKey,
 }
 
 /// Buildin 2.5D scene object in Section 5 (`KIpotBuildinObj`, 228 bytes per record: trees, houses, shops, walls).
@@ -531,6 +550,8 @@ pub struct BuildinObjectRef {
     pub sort_y2: i32,
     /// Ground footprint sort anchor 2 Z (`+0xD8`).
     pub sort_z2: i32,
+    /// Precomputed atlas key derived from `spr_path_bytes` and `frame_index`.
+    pub atlas_key: TileAtlasKey,
 }
 
 impl BuildinObjectRef {
@@ -756,12 +777,12 @@ impl RegionData {
                             raw_path
                         };
 
-                        ground_tiles.push(GroundTileRef {
+                        ground_tiles.push(GroundTileRef::new(
                             tile_x,
                             tile_y,
                             frame_index,
-                            spr_path_bytes: spr_path.to_vec(),
-                        });
+                            spr_path.to_vec(),
+                        ));
                         cursor += path_len;
                     }
 
@@ -808,6 +829,8 @@ impl RegionData {
                                     .unwrap(),
                             );
 
+                            let atlas_key =
+                                TileAtlasKey::from_path_bytes(&spr_path_bytes, frame_index);
                             ground_objects.push(GroundObjectRef {
                                 world_mps_x,
                                 world_mps_y,
@@ -817,6 +840,7 @@ impl RegionData {
                                 frame_index,
                                 style,
                                 sort_order,
+                                atlas_key,
                             });
                         }
                     }
@@ -868,6 +892,8 @@ impl RegionData {
                             let sort_z2 = i32::from_le_bytes(rec[216..220].try_into().unwrap());
 
                             if !spr_path_bytes.is_empty() && width > 0 && height > 0 {
+                                let atlas_key =
+                                    TileAtlasKey::from_path_bytes(&spr_path_bytes, frame_index);
                                 buildin_objects.push(BuildinObjectRef {
                                     kind,
                                     x1,
@@ -884,6 +910,7 @@ impl RegionData {
                                     sort_x2,
                                     sort_y2,
                                     sort_z2,
+                                    atlas_key,
                                 });
                             }
                         }

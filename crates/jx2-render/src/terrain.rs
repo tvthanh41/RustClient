@@ -8,15 +8,21 @@
 //! window are culled against the 2D viewport, batched into contiguous vertex arrays,
 //! and rendered in a single GPU draw call using `terrain.wgsl` with dynamic time-of-day ambient light.
 
-use crate::atlas::TerrainTextureAtlas;
+use crate::atlas::{TerrainTextureAtlas, UvRect};
 use crate::context::GraphicsContext;
-use crate::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
+use crate::coords::{
+    IsometricCamera, RegionCoord, ScreenCoord, WorldMpsCoord, REGION_MPS_HEIGHT, REGION_MPS_WIDTH,
+};
 use crate::error::RenderError;
 use crate::map_data::WorFile;
 use crate::region_grid::ActiveRegionGrid;
 
 /// Default maximum number of quads per GPU draw batch (`VA 0x10001709` in `represent3.dll`).
 pub const DEFAULT_MAX_BATCHED_QUAD_COUNT: usize = 4096;
+
+/// Overhang margin in pixels applied around projected region AABBs so tall overhanging
+/// `BuildinObjectRef` sprites from adjacent regions are never clipped during coarse culling.
+const REGION_CULL_OVERHANG_PX: f32 = 512.0;
 
 /// Time-of-day ambient lighting color table parsed from `config.ini` section `[TIMEAMBIENT]`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -217,10 +223,55 @@ impl TerrainQuadVertex {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct VisibleGroundObj {
+    sort_key: (i16, u32, u32),
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    uv: UvRect,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct VisibleBuildinObj {
+    sort_key: (i32, i32),
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    uv: UvRect,
+}
+
+#[inline]
+fn region_intersects_viewport(
+    coord: RegionCoord,
+    camera: &IsometricCamera,
+    vp_w: f32,
+    vp_h: f32,
+    margin: f32,
+) -> bool {
+    let left_mps = coord.left_mps();
+    let top_mps = coord.top_mps();
+    let tl = camera.world_to_screen(WorldMpsCoord::new(left_mps, top_mps, 0));
+    let br = camera.world_to_screen(WorldMpsCoord::new(
+        left_mps.saturating_add(REGION_MPS_WIDTH),
+        top_mps.saturating_add(REGION_MPS_HEIGHT),
+        0,
+    ));
+    let min_x = tl.x.min(br.x) - margin;
+    let max_x = tl.x.max(br.x) + margin;
+    let min_y = tl.y.min(br.y) - margin;
+    let max_y = tl.y.max(br.y) + margin;
+    max_x >= 0.0 && min_x <= vp_w && max_y >= 0.0 && min_y <= vp_h
+}
+
 /// High-performance CPU batch builder with 2D Viewport Frustum Culling.
 #[derive(Debug, Default)]
 pub struct TerrainBatchBuilder {
     vertices: Vec<TerrainQuadVertex>,
+    ground_obj_scratch: Vec<VisibleGroundObj>,
+    buildin_obj_scratch: Vec<VisibleBuildinObj>,
 }
 
 impl TerrainBatchBuilder {
@@ -228,6 +279,8 @@ impl TerrainBatchBuilder {
     pub fn new() -> Self {
         Self {
             vertices: Vec::with_capacity(DEFAULT_MAX_BATCHED_QUAD_COUNT * 4),
+            ground_obj_scratch: Vec::with_capacity(256),
+            buildin_obj_scratch: Vec::with_capacity(256),
         }
     }
 
@@ -235,6 +288,8 @@ impl TerrainBatchBuilder {
     #[inline]
     pub fn clear(&mut self) {
         self.vertices.clear();
+        self.ground_obj_scratch.clear();
+        self.buildin_obj_scratch.clear();
     }
 
     /// Returns a slice of generated quad vertices.
@@ -247,6 +302,18 @@ impl TerrainBatchBuilder {
     #[inline]
     pub fn quad_count(&self) -> usize {
         self.vertices.len() / 4
+    }
+
+    #[inline]
+    fn push_quad(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, uv: UvRect, tint: [f32; 4]) {
+        self.vertices
+            .push(TerrainQuadVertex::new([x0, y0], [uv.u0, uv.v0], tint));
+        self.vertices
+            .push(TerrainQuadVertex::new([x1, y0], [uv.u1, uv.v0], tint));
+        self.vertices
+            .push(TerrainQuadVertex::new([x1, y1], [uv.u1, uv.v1], tint));
+        self.vertices
+            .push(TerrainQuadVertex::new([x0, y1], [uv.u0, uv.v1], tint));
     }
 
     /// Builds a culled vertex list for all visible ground tiles, ground objects, and buildin scene objects in the active grid.
@@ -262,187 +329,190 @@ impl TerrainBatchBuilder {
         atlas: &TerrainTextureAtlas,
     ) -> &[TerrainQuadVertex] {
         self.vertices.clear();
+        self.ground_obj_scratch.clear();
+        self.buildin_obj_scratch.clear();
+
+        let packer = atlas.packer();
+        if packer.allocation_count() == 0 {
+            return &self.vertices;
+        }
 
         let vp_w = camera.viewport_width as f32;
         let vp_h = camera.viewport_height as f32;
         let scale = camera.zoom_scale();
+        let region_margin = REGION_CULL_OVERHANG_PX * scale.max(1.0);
+        let max_tile_w_scaled = (packer.max_tile_width() as f32) * scale;
+        let max_tile_h_scaled = (packer.max_tile_height() as f32) * scale;
         let white_tint = [1.0f32, 1.0f32, 1.0f32, 1.0f32];
 
-        // Pass 1: Process 8x8 Base Ground Tiles across ALL active regions first
+        // Single region traversal: coarse region AABB cull + per-tile/object cull before atlas
+        // lookup and sorting. Ground tiles emit immediately (Pass 1); overlay/buildin objects
+        // collect into reusable scratch buffers and emit sorted in Pass 2 and Pass 3.
         for region in grid.active_regions() {
-            if region.is_empty {
+            if region.is_empty
+                || !region_intersects_viewport(region.coord, camera, vp_w, vp_h, region_margin)
+            {
                 continue;
             }
 
+            let region_left_mps = region.coord.rx * REGION_MPS_WIDTH;
+            let region_top_mps = region.coord.ry * REGION_MPS_HEIGHT;
+
+            // Pass 1: 8x8 Base Ground Tiles
             for tile in &region.ground_tiles {
-                let mps_x = region.coord.rx * 512 + (tile.tile_x as i32) * 32;
+                let mps_x = region_left_mps + (tile.tile_x as i32) * 32;
                 // Each tile_y step (0, 2, 4, .., 14) is 2 cells = 64 screen pixels = 128 MPS Y (tile_y * 64 MPS Y)
-                let mps_y = region.coord.ry * 1024 + (tile.tile_y as i32) * 64;
+                let mps_y = region_top_mps + (tile.tile_y as i32) * 64;
 
                 let screen: ScreenCoord =
                     camera.world_to_screen(WorldMpsCoord::new(mps_x, mps_y, 0));
+                let x0 = screen.x;
+                let y0 = screen.y;
 
-                let key = crate::atlas::TileAtlasKey::from_path_bytes(
-                    &tile.spr_path_bytes,
-                    tile.frame_index,
-                );
+                // Cull offscreen tiles before atlas lookup using packer's max allocated tile size.
+                if x0 > vp_w
+                    || y0 > vp_h
+                    || x0 + max_tile_w_scaled + 0.5 < 0.0
+                    || y0 + max_tile_h_scaled + 0.5 < 0.0
+                {
+                    continue;
+                }
 
-                if let Some(alloc) = atlas.packer().get(&key) {
-                    let x0 = screen.x;
-                    let y0 = screen.y;
+                if let Some(alloc) = packer.get(&tile.atlas_key) {
                     // Add 0.5px subpixel overlap to ensure adjacent rasterized quads
                     // seamlessly join without any 1px background gaps.
                     let x1 = x0 + (alloc.width as f32) * scale + 0.5;
                     let y1 = y0 + (alloc.height as f32) * scale + 0.5;
 
-                    // 2D Viewport Frustum Culling
-                    if x1 < 0.0 || x0 > vp_w || y1 < 0.0 || y0 > vp_h {
+                    if x1 < 0.0 || y1 < 0.0 {
                         continue;
                     }
 
-                    // Push 4 quad vertices (0: TL, 1: TR, 2: BR, 3: BL)
-                    self.vertices.push(TerrainQuadVertex::new(
-                        [x0, y0],
-                        [alloc.uv.u0, alloc.uv.v0],
-                        white_tint,
-                    ));
-                    self.vertices.push(TerrainQuadVertex::new(
-                        [x1, y0],
-                        [alloc.uv.u1, alloc.uv.v0],
-                        white_tint,
-                    ));
-                    self.vertices.push(TerrainQuadVertex::new(
-                        [x1, y1],
-                        [alloc.uv.u1, alloc.uv.v1],
-                        white_tint,
-                    ));
-                    self.vertices.push(TerrainQuadVertex::new(
-                        [x0, y1],
-                        [alloc.uv.u0, alloc.uv.v1],
-                        white_tint,
-                    ));
+                    self.push_quad(x0, y0, x1, y1, alloc.uv, white_tint);
                 }
             }
-        }
 
-        // Pass 2: Process Ground Overlay Objects across ALL active regions sorted by (sort_order, world_mps_y, world_mps_x)
-        let mut all_ground_objs = Vec::new();
-        for region in grid.active_regions() {
-            if !region.is_empty {
-                all_ground_objs.extend(region.ground_objects.iter());
-            }
-        }
-        all_ground_objs.sort_by_key(|o| (o.sort_order, o.world_mps_y, o.world_mps_x));
-
-        for obj in all_ground_objs {
-            let screen = camera.world_to_screen(WorldMpsCoord::new(
-                obj.world_mps_x as i32,
-                obj.world_mps_y as i32,
-                0,
-            ));
-
-            let key =
-                crate::atlas::TileAtlasKey::from_path_bytes(&obj.spr_path_bytes, obj.frame_index);
-
-            if let Some(alloc) = atlas.packer().get(&key) {
-                let w = if obj.width > 0 {
-                    obj.width as f32
-                } else {
-                    alloc.width as f32
-                };
-                let h = if obj.height > 0 {
-                    obj.height as f32
-                } else {
-                    alloc.height as f32
-                };
+            // Pass 2 collection: Ground Overlay Objects
+            for obj in &region.ground_objects {
+                let screen = camera.world_to_screen(WorldMpsCoord::new(
+                    obj.world_mps_x as i32,
+                    obj.world_mps_y as i32,
+                    0,
+                ));
                 let x0 = screen.x;
                 let y0 = screen.y;
-                let x1 = x0 + w * scale;
-                let y1 = y0 + h * scale;
 
-                if x1 < 0.0 || x0 > vp_w || y1 < 0.0 || y0 > vp_h {
+                if x0 > vp_w || y0 > vp_h {
+                    continue;
+                }
+                let est_w = if obj.width > 0 {
+                    (obj.width as f32) * scale
+                } else {
+                    max_tile_w_scaled
+                };
+                let est_h = if obj.height > 0 {
+                    (obj.height as f32) * scale
+                } else {
+                    max_tile_h_scaled
+                };
+                if x0 + est_w < 0.0 || y0 + est_h < 0.0 {
                     continue;
                 }
 
-                self.vertices.push(TerrainQuadVertex::new(
-                    [x0, y0],
-                    [alloc.uv.u0, alloc.uv.v0],
-                    white_tint,
-                ));
-                self.vertices.push(TerrainQuadVertex::new(
-                    [x1, y0],
-                    [alloc.uv.u1, alloc.uv.v0],
-                    white_tint,
-                ));
-                self.vertices.push(TerrainQuadVertex::new(
-                    [x1, y1],
-                    [alloc.uv.u1, alloc.uv.v1],
-                    white_tint,
-                ));
-                self.vertices.push(TerrainQuadVertex::new(
-                    [x0, y1],
-                    [alloc.uv.u0, alloc.uv.v1],
-                    white_tint,
-                ));
+                if let Some(alloc) = packer.get(&obj.atlas_key) {
+                    let w = if obj.width > 0 {
+                        obj.width as f32
+                    } else {
+                        alloc.width as f32
+                    };
+                    let h = if obj.height > 0 {
+                        obj.height as f32
+                    } else {
+                        alloc.height as f32
+                    };
+                    let x1 = x0 + w * scale;
+                    let y1 = y0 + h * scale;
+
+                    if x1 < 0.0 || y1 < 0.0 {
+                        continue;
+                    }
+
+                    self.ground_obj_scratch.push(VisibleGroundObj {
+                        sort_key: (obj.sort_order, obj.world_mps_y, obj.world_mps_x),
+                        x0,
+                        y0,
+                        x1,
+                        y1,
+                        uv: alloc.uv,
+                    });
+                }
             }
-        }
 
-        // Pass 3: Process Section 5 Buildin Scene Objects (trees, shops, houses, walls) sorted back-to-front
-        let mut all_buildin_objs = Vec::new();
-        for region in grid.active_regions() {
-            if !region.is_empty {
-                all_buildin_objs.extend(region.buildin_objects.iter());
-            }
-        }
-        all_buildin_objs.sort_by_key(|o| (o.sort_mps_y(), o.sort_mps_x()));
-
-        for obj in all_buildin_objs {
-            let screen = camera.world_to_screen(obj.top_left_mps());
-
-            let key =
-                crate::atlas::TileAtlasKey::from_path_bytes(&obj.spr_path_bytes, obj.frame_index);
-
-            if let Some(alloc) = atlas.packer().get(&key) {
-                let w = if obj.width > 0 {
-                    obj.width as f32
-                } else {
-                    alloc.width as f32
-                };
-                let h = if obj.height > 0 {
-                    obj.height as f32
-                } else {
-                    alloc.height as f32
-                };
+            // Pass 3 collection: Section 5 Buildin Scene Objects
+            for obj in &region.buildin_objects {
+                let screen = camera.world_to_screen(obj.top_left_mps());
                 let x0 = screen.x;
                 let y0 = screen.y;
-                let x1 = x0 + w * scale;
-                let y1 = y0 + h * scale;
 
-                if x1 < 0.0 || x0 > vp_w || y1 < 0.0 || y0 > vp_h {
+                if x0 > vp_w || y0 > vp_h {
+                    continue;
+                }
+                let est_w = if obj.width > 0 {
+                    (obj.width as f32) * scale
+                } else {
+                    max_tile_w_scaled
+                };
+                let est_h = if obj.height > 0 {
+                    (obj.height as f32) * scale
+                } else {
+                    max_tile_h_scaled
+                };
+                if x0 + est_w < 0.0 || y0 + est_h < 0.0 {
                     continue;
                 }
 
-                self.vertices.push(TerrainQuadVertex::new(
-                    [x0, y0],
-                    [alloc.uv.u0, alloc.uv.v0],
-                    white_tint,
-                ));
-                self.vertices.push(TerrainQuadVertex::new(
-                    [x1, y0],
-                    [alloc.uv.u1, alloc.uv.v0],
-                    white_tint,
-                ));
-                self.vertices.push(TerrainQuadVertex::new(
-                    [x1, y1],
-                    [alloc.uv.u1, alloc.uv.v1],
-                    white_tint,
-                ));
-                self.vertices.push(TerrainQuadVertex::new(
-                    [x0, y1],
-                    [alloc.uv.u0, alloc.uv.v1],
-                    white_tint,
-                ));
+                if let Some(alloc) = packer.get(&obj.atlas_key) {
+                    let w = if obj.width > 0 {
+                        obj.width as f32
+                    } else {
+                        alloc.width as f32
+                    };
+                    let h = if obj.height > 0 {
+                        obj.height as f32
+                    } else {
+                        alloc.height as f32
+                    };
+                    let x1 = x0 + w * scale;
+                    let y1 = y0 + h * scale;
+
+                    if x1 < 0.0 || y1 < 0.0 {
+                        continue;
+                    }
+
+                    self.buildin_obj_scratch.push(VisibleBuildinObj {
+                        sort_key: (obj.sort_mps_y(), obj.sort_mps_x()),
+                        x0,
+                        y0,
+                        x1,
+                        y1,
+                        uv: alloc.uv,
+                    });
+                }
             }
+        }
+
+        // Pass 2 emit: sorted Ground Overlay Objects
+        self.ground_obj_scratch.sort_by_key(|o| o.sort_key);
+        for i in 0..self.ground_obj_scratch.len() {
+            let obj = self.ground_obj_scratch[i];
+            self.push_quad(obj.x0, obj.y0, obj.x1, obj.y1, obj.uv, white_tint);
+        }
+
+        // Pass 3 emit: sorted Section 5 Buildin Scene Objects
+        self.buildin_obj_scratch.sort_by_key(|o| o.sort_key);
+        for i in 0..self.buildin_obj_scratch.len() {
+            let obj = self.buildin_obj_scratch[i];
+            self.push_quad(obj.x0, obj.y0, obj.x1, obj.y1, obj.uv, white_tint);
         }
 
         &self.vertices
@@ -937,6 +1007,227 @@ mod tests {
         let mut builder = TerrainBatchBuilder::new();
         let vertices = builder.build_visible_quads(&grid, &camera, &atlas);
         assert_eq!(vertices.len(), 0);
+    }
+
+    #[test]
+    fn test_coarse_region_culling_preserves_tall_buildin_overhang_and_reuses_scratch() {
+        use crate::atlas::TileAtlasKey;
+        use crate::map_data::{BuildinObjectRef, GroundObjectRef, GroundTileRef, RegionData};
+
+        let wor = WorFile {
+            rect_left: 0,
+            rect_top: 0,
+            rect_right: 10,
+            rect_bottom: 10,
+            is_indoor: false,
+            ambient_color: [255, 255, 255, 255],
+            wind_speed: [0.0; 3],
+        };
+        let mut grid = ActiveRegionGrid::with_wor(100, b"test".to_vec(), wor);
+        grid.set_streaming_radius(5);
+
+        let tile_path = b"\\maps\\test\\base.spr".to_vec();
+        let gobj_a_path = b"\\maps\\test\\gobj_a.spr".to_vec();
+        let gobj_b_path = b"\\maps\\test\\gobj_b.spr".to_vec();
+        let bld_a_path = b"\\maps\\test\\bld_a.spr".to_vec();
+        let bld_b_path = b"\\maps\\test\\bld_b.spr".to_vec();
+        let overhang_path = b"\\maps\\test\\overhang.spr".to_vec();
+
+        let key_tile = TileAtlasKey::from_path_bytes(&tile_path, 0);
+        let key_gobj_a = TileAtlasKey::from_path_bytes(&gobj_a_path, 0);
+        let key_gobj_b = TileAtlasKey::from_path_bytes(&gobj_b_path, 0);
+        let key_bld_a = TileAtlasKey::from_path_bytes(&bld_a_path, 0);
+        let key_bld_b = TileAtlasKey::from_path_bytes(&bld_b_path, 0);
+        let key_overhang = TileAtlasKey::from_path_bytes(&overhang_path, 0);
+
+        let mut atlas = TerrainTextureAtlas::new(512, 512, None);
+        let rgba64 = TerrainTextureAtlas::generate_fallback_tile_rgba(64, 64, 0);
+        for key in [
+            key_tile,
+            key_gobj_a,
+            key_gobj_b,
+            key_bld_a,
+            key_bld_b,
+            key_overhang,
+        ] {
+            atlas
+                .upload_tile(None, key, 64, 64, &rgba64)
+                .expect("upload test tile");
+        }
+
+        // Camera 400x300 at zoom=5500 (scale=1.0), focused on center of region (5, 5).
+        // Region (5, 5) spans MPS x=[2560..3072], y=[5120..6144], center=(2816, 5632).
+        let center_mps = WorldMpsCoord::new(5 * 512 + 256, 5 * 1024 + 512, 0);
+        let mut camera = IsometricCamera::new(400, 300);
+        camera.look_at(center_mps.x, center_mps.y, Some(5500));
+
+        // 1) Visible center region (5, 5): 1 visible ground tile, 2 unsorted visible ground objects,
+        //    1 offscreen ground object, and 2 unsorted visible buildin objects.
+        let mut reg_center = RegionData::empty(RegionCoord::new(5, 5));
+        reg_center.is_empty = false;
+        reg_center
+            .ground_tiles
+            .push(GroundTileRef::new(8, 8, 0, tile_path.clone()));
+        reg_center.ground_objects.push(GroundObjectRef {
+            world_mps_x: (center_mps.x + 20) as u32,
+            world_mps_y: (center_mps.y + 40) as u32,
+            spr_path_bytes: gobj_b_path.clone(),
+            width: 64,
+            height: 64,
+            frame_index: 0,
+            style: 0,
+            sort_order: 2,
+            atlas_key: key_gobj_b,
+        });
+        reg_center.ground_objects.push(GroundObjectRef {
+            world_mps_x: (center_mps.x - 10) as u32,
+            world_mps_y: (center_mps.y - 20) as u32,
+            spr_path_bytes: gobj_a_path.clone(),
+            width: 64,
+            height: 64,
+            frame_index: 0,
+            style: 0,
+            sort_order: 1,
+            atlas_key: key_gobj_a,
+        });
+        // Offscreen ground object inside visible region (must be culled before sorting).
+        reg_center.ground_objects.push(GroundObjectRef {
+            world_mps_x: (center_mps.x + 2000) as u32,
+            world_mps_y: center_mps.y as u32,
+            spr_path_bytes: gobj_a_path.clone(),
+            width: 64,
+            height: 64,
+            frame_index: 0,
+            style: 0,
+            sort_order: 0,
+            atlas_key: key_gobj_a,
+        });
+        reg_center.buildin_objects.push(BuildinObjectRef {
+            kind: 1,
+            x1: center_mps.x,
+            y1: center_mps.y + 40,
+            z1: 0,
+            width: 64,
+            height: 64,
+            spr_path_bytes: bld_b_path.clone(),
+            frame_index: 0,
+            frame_count: 1,
+            sort_x1: center_mps.x,
+            sort_y1: center_mps.y + 40,
+            sort_z1: 0,
+            sort_x2: 0,
+            sort_y2: 0,
+            sort_z2: 0,
+            atlas_key: key_bld_b,
+        });
+        reg_center.buildin_objects.push(BuildinObjectRef {
+            kind: 1,
+            x1: center_mps.x,
+            y1: center_mps.y - 40,
+            z1: 0,
+            width: 64,
+            height: 64,
+            spr_path_bytes: bld_a_path.clone(),
+            frame_index: 0,
+            frame_count: 1,
+            sort_x1: center_mps.x,
+            sort_y1: center_mps.y - 40,
+            sort_z1: 0,
+            sort_x2: 0,
+            sort_y2: 0,
+            sort_z2: 0,
+            atlas_key: key_bld_a,
+        });
+
+        // 2) Adjacent south region (5, 6): ground rect starts at y=6144 (screen y = 446 > 300),
+        //    so its ground is offscreen, but within 512px overhang margin. A tall building (z1=450)
+        //    projects upward into the viewport and must NOT be clipped.
+        let mut reg_south = RegionData::empty(RegionCoord::new(5, 6));
+        reg_south.is_empty = false;
+        reg_south.buildin_objects.push(BuildinObjectRef {
+            kind: 1,
+            x1: center_mps.x,
+            y1: 6 * 1024 + 100,
+            z1: 450,
+            width: 64,
+            height: 128,
+            spr_path_bytes: overhang_path.clone(),
+            frame_index: 0,
+            frame_count: 1,
+            sort_x1: center_mps.x,
+            sort_y1: 6 * 1024 + 100,
+            sort_z1: 0,
+            sort_x2: 0,
+            sort_y2: 0,
+            sort_z2: 0,
+            atlas_key: key_overhang,
+        });
+
+        // 3) Far region (0, 0): well beyond 512px overhang margin, must be coarse-culled.
+        let mut reg_far = RegionData::empty(RegionCoord::new(0, 0));
+        reg_far.is_empty = false;
+        reg_far
+            .ground_tiles
+            .push(GroundTileRef::new(0, 0, 0, tile_path));
+
+        grid.insert_region_for_testing(reg_center);
+        grid.insert_region_for_testing(reg_south);
+        grid.insert_region_for_testing(reg_far);
+        let vfs = jx2_vfs::VirtualFileSystem::default();
+        grid.update_focus(&vfs, center_mps)
+            .expect("activate synthetic regions");
+
+        // Verify coarse region culling gate directly on allowed vs blocked regions.
+        let margin = REGION_CULL_OVERHANG_PX * camera.zoom_scale().max(1.0);
+        assert!(region_intersects_viewport(
+            RegionCoord::new(5, 5),
+            &camera,
+            400.0,
+            300.0,
+            margin
+        ));
+        assert!(region_intersects_viewport(
+            RegionCoord::new(5, 6),
+            &camera,
+            400.0,
+            300.0,
+            margin
+        ));
+        assert!(!region_intersects_viewport(
+            RegionCoord::new(0, 0),
+            &camera,
+            400.0,
+            300.0,
+            margin
+        ));
+
+        let mut builder = TerrainBatchBuilder::new();
+        let verts1 = builder.build_visible_quads(&grid, &camera, &atlas);
+        // Expected: 1 ground tile + 2 ground objects + 3 buildin objects (2 center + 1 overhang) = 6 quads
+        assert_eq!(verts1.len() / 4, 6);
+
+        // Verify Pass 1 -> sorted Pass 2 -> sorted Pass 3 UV order.
+        let expected_uvs = [
+            atlas.packer().get(&key_tile).unwrap().uv,
+            atlas.packer().get(&key_gobj_a).unwrap().uv,
+            atlas.packer().get(&key_gobj_b).unwrap().uv,
+            atlas.packer().get(&key_bld_a).unwrap().uv,
+            atlas.packer().get(&key_bld_b).unwrap().uv,
+            atlas.packer().get(&key_overhang).unwrap().uv,
+        ];
+        for (q, uv) in expected_uvs.iter().enumerate() {
+            assert_eq!(verts1[q * 4].uv, [uv.u0, uv.v0], "quad {q} UV mismatch");
+        }
+
+        // Verify zero-allocation scratch Vec reuse on subsequent frame.
+        let verts_ptr = builder.vertices.as_ptr();
+        let gobj_ptr = builder.ground_obj_scratch.as_ptr();
+        let bld_ptr = builder.buildin_obj_scratch.as_ptr();
+        let verts2 = builder.build_visible_quads(&grid, &camera, &atlas);
+        assert_eq!(verts2.len() / 4, 6);
+        assert_eq!(builder.vertices.as_ptr(), verts_ptr);
+        assert_eq!(builder.ground_obj_scratch.as_ptr(), gobj_ptr);
+        assert_eq!(builder.buildin_obj_scratch.as_ptr(), bld_ptr);
     }
 
     #[test]

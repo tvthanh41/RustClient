@@ -1,6 +1,6 @@
 # TASK-22-70A: Precompute terrain `TileAtlasKey`, cull regions/tiles before sorting, and cache missing tiles
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3h — stop and re-plan before exceeding 4.5h
@@ -36,10 +36,12 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-screens/` (world map runtime & composite renderer are unchanged).
 
 ## Done when
-- [ ] `TileAtlasKey` is precomputed once on `Region_C.dat` parse (`crates/jx2-render/src/map_data.rs`).
-- [ ] `TerrainBatchBuilder` culls regions and tiles before atlas lookups and sorting with zero per-frame `Vec` allocations (`terrain.rs`), and `TerrainTextureAtlas` negatively caches missing `.spr` keys (`atlas.rs`, `scene.rs`).
-- [ ] Scoped tests pass: `cargo test -p jx2-render --test map_data_tests --test terrain_tests --test atlas_tests --test map_render_integration`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-render --test map_data_tests --test terrain_tests --test atlas_tests --test map_render_integration -- -D warnings` and `cargo fmt -p jx2-render -- --check`
-- [ ] No field/state is written but never read.
+- [x] `TileAtlasKey` is precomputed once on `Region_C.dat` parse (`crates/jx2-render/src/map_data.rs`).
+- [x] `TerrainBatchBuilder` culls regions and tiles before atlas lookups and sorting with zero per-frame `Vec` allocations (`terrain.rs`), and `TerrainTextureAtlas` negatively caches missing `.spr` keys (`atlas.rs`, `scene.rs`).
+- [x] Scoped tests pass: `cargo test -p jx2-render --test map_data_tests --test terrain_tests --test atlas_tests --test map_render_integration`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-render --test map_data_tests --test terrain_tests --test atlas_tests --test map_render_integration -- -D warnings` and `cargo fmt -p jx2-render -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-12: 4 Neon — Precomputed `TileAtlasKey` on `GroundTileRef`/`GroundObjectRef`/`BuildinObjectRef` (with `GroundTileRef::new`), added coarse region + pre-lookup/pre-sort viewport culling and scratch `Vec` reuse on `TerrainBatchBuilder`, and added `missing_tiles` negative cache on `TerrainTextureAtlas`/`sync_region_textures_to_atlas_opt`; tests 26 passed; clippy/fmt clean.
+- 2026-12-12: 4 Neon — fix iteration 1: strengthened `test_missing_non_ground_tiles_negatively_cached_and_cleared_on_reset` to prove negative-cache short-circuit against a VFS containing the missing sprites and upload after `clear()`; tests 26 passed

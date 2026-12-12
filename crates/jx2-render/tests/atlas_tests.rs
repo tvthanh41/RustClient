@@ -176,11 +176,13 @@ fn make_region_with_tiles(coord: RegionCoord, paths: &[&[u8]]) -> RegionData {
     region.ground_tiles = paths
         .iter()
         .enumerate()
-        .map(|(idx, path)| GroundTileRef {
-            tile_x: ((idx % 8) * 2) as u16,
-            tile_y: ((idx / 8) * 2) as u16,
-            frame_index: 0,
-            spr_path_bytes: path.to_vec(),
+        .map(|(idx, path)| {
+            GroundTileRef::new(
+                ((idx % 8) * 2) as u16,
+                ((idx / 8) * 2) as u16,
+                0,
+                path.to_vec(),
+            )
         })
         .collect();
     region
@@ -419,4 +421,126 @@ fn test_atlas_full_single_region_overflow_returns_err_without_looping() {
         sync_region_textures_to_atlas(&scene.grid, &vfs, &mut direct_atlas, ctx.queue()),
         0
     );
+}
+
+#[test]
+fn test_missing_non_ground_tiles_negatively_cached_and_cleared_on_reset() {
+    let ctx = GraphicsContext::new_headless(256, 256, RenderConfig::default())
+        .expect("GraphicsContext::new_headless must succeed");
+
+    let valid_tile: &[u8] = b"\\maps\\test\\valid_ground.spr";
+    let missing_ground: &[u8] = b"\\maps\\test\\missing_ground.spr";
+    let missing_gobj: &[u8] = b"\\maps\\test\\missing_gobj.spr";
+    let missing_buildin: &[u8] = b"\\maps\\test\\missing_buildin.spr";
+
+    let pak = build_memory_pak(&[(valid_tile, build_synthetic_spr(64, 64))]);
+    let mut vfs = VirtualFileSystem::default();
+    vfs.add_package(pak);
+
+    let key_valid = TileAtlasKey::from_path_bytes(valid_tile, 0);
+    let key_missing_ground = TileAtlasKey::from_path_bytes(missing_ground, 0);
+    let key_missing_gobj = TileAtlasKey::from_path_bytes(missing_gobj, 0);
+    let key_missing_buildin = TileAtlasKey::from_path_bytes(missing_buildin, 0);
+
+    let coord = RegionCoord::new(2, 2);
+    let mut region = RegionData::empty(coord);
+    region.is_empty = false;
+    region
+        .ground_tiles
+        .push(GroundTileRef::new(0, 0, 0, valid_tile.to_vec()));
+    region
+        .ground_tiles
+        .push(GroundTileRef::new(2, 0, 0, missing_ground.to_vec()));
+    region.ground_objects.push(jx2_render::GroundObjectRef {
+        world_mps_x: (coord.rx * 512 + 32) as u32,
+        world_mps_y: (coord.ry * 1024 + 32) as u32,
+        spr_path_bytes: missing_gobj.to_vec(),
+        width: 64,
+        height: 64,
+        frame_index: 0,
+        style: 0,
+        sort_order: 0,
+        atlas_key: key_missing_gobj,
+    });
+    region.buildin_objects.push(jx2_render::BuildinObjectRef {
+        kind: 1,
+        x1: coord.rx * 512 + 64,
+        y1: coord.ry * 1024 + 64,
+        z1: 0,
+        width: 64,
+        height: 64,
+        spr_path_bytes: missing_buildin.to_vec(),
+        frame_index: 0,
+        frame_count: 1,
+        sort_x1: 0,
+        sort_y1: 0,
+        sort_z1: 0,
+        sort_x2: 0,
+        sort_y2: 0,
+        sort_z2: 0,
+        atlas_key: key_missing_buildin,
+    });
+
+    let mut grid = ActiveRegionGrid::with_wor(1, b"test".to_vec(), make_synthetic_wor());
+    grid.insert_region_for_testing(region);
+    grid.update_focus(&vfs, region_center_mps(coord))
+        .expect("Focus synthetic region");
+
+    let mut atlas = TerrainTextureAtlas::new(512, 512, Some(ctx.device()));
+    let uploaded_first = sync_region_textures_to_atlas(&grid, &vfs, &mut atlas, ctx.queue());
+    // Valid ground tile + fallback for missing ground tile = 2 uploads
+    assert_eq!(uploaded_first, 2);
+    assert!(atlas.packer().contains(&key_valid));
+    assert!(atlas.packer().contains(&key_missing_ground));
+    assert!(!atlas.is_missing(&key_valid));
+    assert!(!atlas.is_missing(&key_missing_ground));
+
+    // Missing non-ground objects must be negatively cached and not allocated
+    assert!(!atlas.packer().contains(&key_missing_gobj));
+    assert!(!atlas.packer().contains(&key_missing_buildin));
+    assert!(atlas.is_missing(&key_missing_gobj));
+    assert!(atlas.is_missing(&key_missing_buildin));
+
+    // Second sync against a VFS that now contains the missing non-ground sprites must still
+    // short-circuit via the negative cache (0 uploads, still unallocated).
+    let pak_with_all = build_memory_pak(&[
+        (valid_tile, build_synthetic_spr(64, 64)),
+        (missing_gobj, build_synthetic_spr(64, 64)),
+        (missing_buildin, build_synthetic_spr(64, 64)),
+    ]);
+    let mut vfs_with_all = VirtualFileSystem::default();
+    vfs_with_all.add_package(pak_with_all);
+
+    let uploaded_second =
+        sync_region_textures_to_atlas(&grid, &vfs_with_all, &mut atlas, ctx.queue());
+    assert_eq!(uploaded_second, 0);
+    assert!(!atlas.packer().contains(&key_missing_gobj));
+    assert!(!atlas.packer().contains(&key_missing_buildin));
+    assert!(atlas.is_missing(&key_missing_gobj));
+    assert!(atlas.is_missing(&key_missing_buildin));
+
+    // Uploading a previously-missing key clears its negative cache entry
+    let fallback = TerrainTextureAtlas::generate_fallback_tile_rgba(32, 32, 0);
+    atlas
+        .upload_tile(Some(ctx.queue()), key_missing_gobj, 32, 32, &fallback)
+        .expect("upload previously missing key");
+    assert!(!atlas.is_missing(&key_missing_gobj));
+    assert!(atlas.packer().contains(&key_missing_gobj));
+
+    // clear() resets both allocations (including max tile bounds) and negative cache
+    atlas.clear();
+    assert_eq!(atlas.packer().allocation_count(), 0);
+    assert_eq!(atlas.packer().max_tile_width(), 0);
+    assert_eq!(atlas.packer().max_tile_height(), 0);
+    assert!(!atlas.is_missing(&key_missing_gobj));
+    assert!(!atlas.is_missing(&key_missing_buildin));
+
+    // After clear(), previously cached-missing sprites upload from the VFS that provides them
+    let uploaded_after_clear =
+        sync_region_textures_to_atlas(&grid, &vfs_with_all, &mut atlas, ctx.queue());
+    assert_eq!(uploaded_after_clear, 4);
+    assert!(atlas.packer().contains(&key_missing_gobj));
+    assert!(atlas.packer().contains(&key_missing_buildin));
+    assert!(!atlas.is_missing(&key_missing_gobj));
+    assert!(!atlas.is_missing(&key_missing_buildin));
 }

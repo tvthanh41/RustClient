@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 164 | 158 | 0 | 6 |
+| 164 | 159 | 0 | 5 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -160,7 +160,7 @@
 | [TASK-22-69A](Task-22-69A.md) | `CRITICAL` | Unify `VisualAssetCache`, eliminate TGA existence decompression, add player clip fast path, and cache `.ani`-only durations | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-67C](Task-22-67C.md) |
 | [TASK-22-69B](Task-22-69B.md) | `CRITICAL` | Single-pass `SkeletalPose` evaluation, entity 2D frustum culling, and single-reconcile snapshot | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-69A](Task-22-69A.md) |
 | [TASK-22-69C](Task-22-69C.md) | `HIGH` | Sync camera post-tick before snapshot collection and gate closed-panel UI view builds | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-69B](Task-22-69B.md) |
-| [TASK-22-70A](Task-22-70A.md) | `HIGH` | Precompute terrain `TileAtlasKey`, cull regions/tiles before sorting, and cache missing tiles | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-68B](Task-22-68B.md) |
+| [TASK-22-70A](Task-22-70A.md) | `HIGH` | Precompute terrain `TileAtlasKey`, cull regions/tiles before sorting, and cache missing tiles | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-68B](Task-22-68B.md) |
 | [TASK-22-70B](Task-22-70B.md) | `CRITICAL` | Upload `UiSpriteAtlas` dirty sub-rects only, bound `text_cache`, and skip unchanged UI sprite-key scans | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-68C](Task-22-68C.md) |
 | [TASK-22-70C](Task-22-70C.md) | `HIGH` | Batch world overhead nameplates and HP bars into two grouped UI passes | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | — |
 | [TASK-22-70D](Task-22-70D.md) | `HIGH` | Eliminate ~20,000–35,000 per-frame UI heap allocations in `PropertyBag`, `moving_image_spec`, `UiTree::find`, and `draw_list::visit` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-70B](Task-22-70B.md) |

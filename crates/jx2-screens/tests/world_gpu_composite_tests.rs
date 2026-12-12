@@ -903,12 +903,9 @@ fn build_single_tile_grid(
     let coord = RegionCoord::new(0, 0);
     let mut region = RegionData::empty(coord);
     region.is_empty = false;
-    region.ground_tiles.push(GroundTileRef {
-        tile_x: 0,
-        tile_y: 0,
-        frame_index: 0,
-        spr_path_bytes: tile_path.to_vec(),
-    });
+    region
+        .ground_tiles
+        .push(GroundTileRef::new(0, 0, 0, tile_path.to_vec()));
     grid.insert_region_for_testing(region);
     grid.update_focus(vfs, WorldMpsCoord::new(32, 32, 0))
         .expect("update_focus must activate synthetic region (0, 0)");

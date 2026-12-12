@@ -10,7 +10,7 @@
 //! Deduplication ensures identical tiles across regions share the exact same atlas allocation,
 //! allowing 576+ tiles across 9 active regions to be batched in a single draw call.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::RenderError;
@@ -100,6 +100,8 @@ pub struct ShelfAtlasPacker {
     padding: u32,
     shelves: Vec<Shelf>,
     current_y: u32,
+    max_tile_width: u32,
+    max_tile_height: u32,
     allocations: HashMap<TileAtlasKey, AtlasAllocation>,
 }
 
@@ -112,6 +114,8 @@ impl ShelfAtlasPacker {
             padding,
             shelves: Vec::new(),
             current_y: padding,
+            max_tile_width: 0,
+            max_tile_height: 0,
             allocations: HashMap::new(),
         }
     }
@@ -132,6 +136,18 @@ impl ShelfAtlasPacker {
     #[inline]
     pub const fn padding(&self) -> u32 {
         self.padding
+    }
+
+    /// Maximum tile width currently allocated in the packer (0 if empty).
+    #[inline]
+    pub const fn max_tile_width(&self) -> u32 {
+        self.max_tile_width
+    }
+
+    /// Maximum tile height currently allocated in the packer (0 if empty).
+    #[inline]
+    pub const fn max_tile_height(&self) -> u32 {
+        self.max_tile_height
     }
 
     /// Total number of unique allocations stored in the packer.
@@ -253,6 +269,8 @@ impl ShelfAtlasPacker {
             uv: UvRect { u0, v0, u1, v1 },
         };
 
+        self.max_tile_width = self.max_tile_width.max(tile_w);
+        self.max_tile_height = self.max_tile_height.max(tile_h);
         self.allocations.insert(key, alloc);
         Ok(alloc)
     }
@@ -262,6 +280,8 @@ impl ShelfAtlasPacker {
         self.shelves.clear();
         self.allocations.clear();
         self.current_y = self.padding;
+        self.max_tile_width = 0;
+        self.max_tile_height = 0;
     }
 }
 
@@ -273,6 +293,7 @@ pub struct TerrainTextureAtlas {
     view: Option<wgpu::TextureView>,
     sampler: Option<wgpu::Sampler>,
     gpu_generation: u64,
+    missing_tiles: HashSet<TileAtlasKey>,
 }
 
 impl TerrainTextureAtlas {
@@ -323,6 +344,7 @@ impl TerrainTextureAtlas {
             view,
             sampler,
             gpu_generation,
+            missing_tiles: HashSet::new(),
         }
     }
 
@@ -332,10 +354,23 @@ impl TerrainTextureAtlas {
         &self.packer
     }
 
-    /// Clears all atlas allocations and zeroes the CPU shadow buffer.
+    /// Returns `true` if `key` is negatively cached as missing/undecodable.
+    #[inline]
+    pub fn is_missing(&self, key: &TileAtlasKey) -> bool {
+        self.missing_tiles.contains(key)
+    }
+
+    /// Records `key` in the negative cache so subsequent frames skip VFS probes.
+    #[inline]
+    pub fn mark_missing(&mut self, key: TileAtlasKey) {
+        self.missing_tiles.insert(key);
+    }
+
+    /// Clears all atlas allocations, negative cache entries, and zeroes the CPU shadow buffer.
     pub fn clear(&mut self) {
         self.packer.clear();
         self.cpu_pixels.fill(0);
+        self.missing_tiles.clear();
     }
 
     /// Read-only slice of the CPU pixel buffer (RGBA8, `width * height * 4` bytes).
@@ -401,6 +436,7 @@ impl TerrainTextureAtlas {
 
         // Allocate space
         let alloc = self.packer.allocate(key, width, height)?;
+        self.missing_tiles.remove(&key);
 
         let atlas_w = self.packer.width() as usize;
         let atlas_h = self.packer.height() as usize;

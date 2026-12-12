@@ -98,6 +98,26 @@ fn test_read_real_map_list_and_quanzhou_wor() {
         20,
         "Vùng 90, 92 có 20 ground overlay objects"
     );
+
+    // Verify precomputed TileAtlasKey matches from_path_bytes for all parsed refs
+    for tile in &reg90_92.ground_tiles {
+        assert_eq!(
+            tile.atlas_key,
+            jx2_render::TileAtlasKey::from_path_bytes(&tile.spr_path_bytes, tile.frame_index)
+        );
+    }
+    for obj in &reg90_92.ground_objects {
+        assert_eq!(
+            obj.atlas_key,
+            jx2_render::TileAtlasKey::from_path_bytes(&obj.spr_path_bytes, obj.frame_index)
+        );
+    }
+    for obj in &reg90_92.buildin_objects {
+        assert_eq!(
+            obj.atlas_key,
+            jx2_render::TileAtlasKey::from_path_bytes(&obj.spr_path_bytes, obj.frame_index)
+        );
+    }
 }
 
 #[test]

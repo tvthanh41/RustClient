@@ -72,8 +72,6 @@ fn sync_region_textures_to_atlas_opt(
 
     struct PendingItem {
         key: TileAtlasKey,
-        path_bytes: Vec<u8>,
-        frame_index: u16,
         is_ground: bool,
     }
 
@@ -90,36 +88,30 @@ fn sync_region_textures_to_atlas_opt(
             }
 
             for tile in &region.ground_tiles {
-                let key = TileAtlasKey::from_path_bytes(&tile.spr_path_bytes, tile.frame_index);
-                if !atlas.packer().contains(&key) && seen.insert(key) {
+                let key = tile.atlas_key;
+                if !atlas.packer().contains(&key) && !atlas.is_missing(&key) && seen.insert(key) {
                     pending.push(PendingItem {
                         key,
-                        path_bytes: tile.spr_path_bytes.clone(),
-                        frame_index: tile.frame_index,
                         is_ground: true,
                     });
                 }
             }
 
             for obj in &region.ground_objects {
-                let key = TileAtlasKey::from_path_bytes(&obj.spr_path_bytes, obj.frame_index);
-                if !atlas.packer().contains(&key) && seen.insert(key) {
+                let key = obj.atlas_key;
+                if !atlas.packer().contains(&key) && !atlas.is_missing(&key) && seen.insert(key) {
                     pending.push(PendingItem {
                         key,
-                        path_bytes: obj.spr_path_bytes.clone(),
-                        frame_index: obj.frame_index,
                         is_ground: false,
                     });
                 }
             }
 
             for obj in &region.buildin_objects {
-                let key = TileAtlasKey::from_path_bytes(&obj.spr_path_bytes, obj.frame_index);
-                if !atlas.packer().contains(&key) && seen.insert(key) {
+                let key = obj.atlas_key;
+                if !atlas.packer().contains(&key) && !atlas.is_missing(&key) && seen.insert(key) {
                     pending.push(PendingItem {
                         key,
-                        path_bytes: obj.spr_path_bytes.clone(),
-                        frame_index: obj.frame_index,
                         is_ground: false,
                     });
                 }
@@ -134,11 +126,10 @@ fn sync_region_textures_to_atlas_opt(
         let mut decoded_items: Vec<_> = pending
             .into_par_iter()
             .map(|item| {
-                let hash = jx2_vfs::hash_bytes(&item.path_bytes);
-                if let Ok(data) = vfs.read_file_by_hash(hash) {
+                if let Ok(data) = vfs.read_file_by_hash(item.key.path_hash) {
                     if let Ok(spr) = SprFile::parse(&data) {
-                        let frame_idx =
-                            (item.frame_index as usize).min(spr.frame_count().saturating_sub(1));
+                        let frame_idx = (item.key.frame_index as usize)
+                            .min(spr.frame_count().saturating_sub(1));
                         if let Ok(decoded) = spr.decode_frame(frame_idx) {
                             if decoded.width > 0 && decoded.height > 0 && !decoded.rgba.is_empty() {
                                 return (
@@ -170,6 +161,7 @@ fn sync_region_textures_to_atlas_opt(
             } else if w > 0 && h > 0 {
                 atlas.upload_tile(queue, key, w, h, &fallback_rgba)
             } else {
+                atlas.mark_missing(key);
                 continue;
             };
 
