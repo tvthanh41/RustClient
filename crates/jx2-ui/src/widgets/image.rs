@@ -147,13 +147,12 @@ pub fn image_spec(widget: &Widget) -> Option<ImageSpec> {
 /// Thứ tự khung theo số trong tên khoá (`_Image00`, `_Image01`, …). Mục rỗng bị bỏ
 /// qua (dữ liệu thật có `_Image00=`).
 pub fn moving_image_spec(widget: &Widget) -> Option<MovingImageSpec> {
+    if !widget.props.has_moving_image() {
+        return None;
+    }
     let mut frames: Vec<(u32, SpriteKey)> = Vec::new();
     for entry in widget.props.iter() {
-        let key = entry.key.to_ascii_lowercase();
-        let Some(index_text) = key.strip_prefix("_image") else {
-            continue;
-        };
-        let Ok(index) = index_text.parse::<u32>() else {
+        let Some(index) = crate::layout::model::parse_moving_image_index(&entry.key) else {
             continue;
         };
         let bytes = entry.value.as_bytes();
@@ -340,5 +339,26 @@ mod tests {
         let spec = moving_image_spec(&w).unwrap();
         assert_eq!(spec.speed_ms, 100, "mặc định 100 ms");
         assert_eq!(spec.offset, (0, 0));
+    }
+
+    #[test]
+    fn moving_image_cache_tracks_insert_and_clear() {
+        let mut w = widget(
+            WndClass::WndImage,
+            &[("Image", "static.spr"), ("_ImageSpeed", "50")],
+        );
+        assert!(!w.props.has_moving_image());
+        assert!(moving_image_spec(&w).is_none());
+
+        w.props
+            .insert("_IMAGE02", RawValue::raw(b"frame2.spr".to_vec()));
+        assert!(w.props.has_moving_image());
+        let spec = moving_image_spec(&w).expect("mixed-case _IMAGE02 must activate moving spec");
+        assert_eq!(spec.frames, vec![SpriteKey::from_path("frame2.spr", 0)]);
+        assert_eq!(spec.speed_ms, 50);
+
+        w.props.insert("_Image02", RawValue::raw(Vec::new()));
+        assert!(!w.props.has_moving_image());
+        assert!(moving_image_spec(&w).is_none());
     }
 }

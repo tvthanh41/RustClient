@@ -423,3 +423,36 @@ fn children_of_returns_direct_children_in_file_order() {
     assert_eq!(doc.children_of(1).collect::<Vec<_>>(), vec![3]);
     assert_eq!(doc.children_of(2).count(), 0);
 }
+
+#[test]
+fn property_bag_case_insensitive_lookup_covers_stack_boundary_and_heap_fallback() {
+    let mut bag = jx2_ui::PropertyBag::new();
+    let key_64 = format!("K{}", "aB".repeat(31) + "c");
+    assert_eq!(key_64.len(), 64);
+    let key_65 = format!("L{}", "xY".repeat(32));
+    assert_eq!(key_65.len(), 65);
+
+    bag.insert("Image", RawValue::raw(b"panel.spr".to_vec()));
+    bag.insert(key_64.as_str(), RawValue::text("at_64"));
+    bag.insert(key_65.as_str(), RawValue::text("at_65"));
+
+    assert_eq!(bag.get_bytes("image"), Some(b"panel.spr".as_slice()));
+    assert_eq!(bag.get_bytes("IMAGE"), Some(b"panel.spr".as_slice()));
+    assert_eq!(
+        bag.get_text(&key_64.to_ascii_uppercase()).as_deref(),
+        Some("at_64")
+    );
+    assert_eq!(
+        bag.get_text(&key_64.to_ascii_lowercase()).as_deref(),
+        Some("at_64")
+    );
+    assert_eq!(
+        bag.get_text(&key_65.to_ascii_uppercase()).as_deref(),
+        Some("at_65")
+    );
+    assert_eq!(
+        bag.get_text(&key_65.to_ascii_lowercase()).as_deref(),
+        Some("at_65")
+    );
+    assert!(bag.get("MISSING_KEY").is_none());
+}

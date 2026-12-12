@@ -47,6 +47,7 @@ pub enum ReparentFrame {
 #[derive(Debug)]
 pub struct UiTree {
     pub(crate) arena: WidgetArena,
+    pub(crate) name_index: HashMap<String, WidgetId>,
     pub(crate) roots: Vec<WidgetId>,
     pub(crate) layout_hash: u32,
     pub(crate) warnings: Vec<LayoutWarning>,
@@ -74,6 +75,7 @@ impl UiTree {
         exact_width_overrides: bool,
     ) -> Self {
         let mut arena = WidgetArena::new();
+        let mut name_index = HashMap::with_capacity(doc.sections.len());
         let (mut variants, variant_sections) = if exact_width_overrides {
             resolution_sections(doc)
         } else {
@@ -100,7 +102,12 @@ impl UiTree {
             if let Some(variants) = variants.remove(&index) {
                 widget.resolution_variants = variants;
             }
-            ids[index] = Some(arena.insert(widget));
+            let id = arena.insert(widget);
+            // Keep first-declared widget on duplicate names to match linear arena scan order.
+            name_index
+                .entry(def.name.to_ascii_lowercase())
+                .or_insert(id);
+            ids[index] = Some(id);
         }
 
         // Nối cây theo `parent_index` (đã resolve, không có chu trình).
@@ -123,6 +130,7 @@ impl UiTree {
 
         let mut tree = Self {
             arena,
+            name_index,
             roots,
             layout_hash: doc.hash,
             warnings: doc.warnings.clone(),
@@ -500,10 +508,9 @@ impl UiTree {
 
     /// Tìm widget theo tên section (không phân biệt hoa thường).
     pub fn find(&self, name: &str) -> Option<WidgetId> {
-        self.arena
-            .iter()
-            .find(|widget| widget.name.as_ref().eq_ignore_ascii_case(name))
-            .map(|widget| widget.id)
+        crate::layout::model::with_ascii_lowercase(name, |lowered| {
+            self.name_index.get(lowered).copied()
+        })
     }
 
     /// Cửa sổ gốc chứa widget.
@@ -1049,7 +1056,18 @@ impl UiTree {
                 stack.push(child_id);
                 child = next;
             }
-            if self.arena.remove(current).is_some() {
+            if let Some(removed_widget) = self.arena.remove(current) {
+                let lowered = removed_widget.name.to_ascii_lowercase();
+                if self.name_index.get(&lowered) == Some(&current) {
+                    self.name_index.remove(&lowered);
+                    if let Some(replacement) = self
+                        .arena
+                        .iter()
+                        .find(|w| w.name.as_ref().eq_ignore_ascii_case(&lowered))
+                    {
+                        self.name_index.insert(lowered, replacement.id);
+                    }
+                }
                 removed += 1;
             }
         }

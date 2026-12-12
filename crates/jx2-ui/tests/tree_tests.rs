@@ -476,3 +476,34 @@ fn real_inventory_zero_size_buttons_get_natural_sizes() {
         "chiều cao lấy từ canvas .spr của ảnh nút"
     );
 }
+
+#[test]
+fn find_name_index_stays_consistent_across_remove_duplicates_and_long_names() {
+    let long_name = format!("Widget_{}", "Ab".repeat(32));
+    assert!(long_name.len() > 64);
+    let ini = format!(
+        "[Main]\n\
+         [Dup]\n._Parent=Main\nLeft=1\n\
+         [DupChild]\n._Parent=Dup\n\
+         [dup]\n._Parent=Main\nLeft=2\n\
+         [{long_name}]\n._Parent=Main\n"
+    );
+    let mut tree = tree_from(&ini);
+
+    let first_dup = tree.find("DUP").expect("first duplicate must be indexed");
+    assert_eq!(tree.widget(first_dup).unwrap().local.x, 1);
+    assert!(tree.find("dupchild").is_some());
+    assert!(tree.find(&long_name.to_ascii_uppercase()).is_some());
+
+    assert_eq!(tree.remove_subtree(first_dup), 2);
+    assert!(tree.find("DupChild").is_none());
+
+    let second_dup = tree
+        .find("dup")
+        .expect("remaining duplicate must become reachable after first is removed");
+    assert_ne!(second_dup, first_dup);
+    assert_eq!(tree.widget(second_dup).unwrap().local.x, 2);
+
+    assert_eq!(tree.remove_subtree(second_dup), 1);
+    assert!(tree.find("Dup").is_none());
+}

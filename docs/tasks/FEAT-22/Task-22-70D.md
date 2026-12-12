@@ -1,6 +1,6 @@
 # TASK-22-70D: Eliminate ~20,000–35,000 per-frame UI heap allocations in `PropertyBag`, `moving_image_spec`, `UiTree::find`, and `draw_list::visit`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2.5h — stop and re-plan before exceeding 4h
@@ -35,9 +35,10 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-ui/tests/shell_tests.rs` (> 1,600 lines — run only, do not append).
 
 ## Done when
-- [ ] `PropertyBag::get`, `moving_image_spec`, `UiTree::find`, and `draw_list::visit` eliminate per-lookup `String` and `Vec` allocations.
-- [ ] Scoped tests pass: `cargo test -p jx2-ui --test draw_list_tests --test tree_tests --test ini_tests --test layout_engine_tests --test hit_test_alloc_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-ui --test draw_list_tests --test tree_tests --test ini_tests --test layout_engine_tests -- -D warnings` and `cargo fmt -p jx2-ui -- --check`
-- [ ] No field/state is written but never read.
+- [x] `PropertyBag::get`, `moving_image_spec`, `UiTree::find`, and `draw_list::visit` eliminate per-lookup `String` and `Vec` allocations.
+- [x] Scoped tests pass: `cargo test -p jx2-ui --test draw_list_tests --test tree_tests --test ini_tests --test layout_engine_tests --test hit_test_alloc_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-ui --test draw_list_tests --test tree_tests --test ini_tests --test layout_engine_tests -- -D warnings` and `cargo fmt -p jx2-ui -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-12: 4 Neon — Added 64-byte stack-buffer lowercase lookup in PropertyBag::get and UiTree::find, cached PropertyBag::has_moving_image + zero-alloc _ImageNN parsing in moving_image_spec, O(1) UiTree::name_index (synced on build/remove_subtree), and arena sibling-link traversal in draw_list::visit; tests 96 passed (lib widgets::image 7 + 5 scoped integration suites 89); clippy/fmt clean

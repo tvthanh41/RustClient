@@ -6,6 +6,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use jx2_ui::widgets::image::moving_image_spec;
 use jx2_ui::{parse_layout, PointI, UiTree};
 
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
@@ -69,5 +70,38 @@ fn hit_test_never_allocates() {
     assert_eq!(
         allocated, 0,
         "hit_test phải zero-allocation (đo được {allocated} lần cấp phát)"
+    );
+
+    // Hot-path UI lookups (PropertyBag::get, moving_image_spec on static widgets, UiTree::find)
+    // must also perform zero heap allocations.
+    let sample_id = tree.find("Cell_5_5").expect("Cell_5_5 must exist");
+    let sample_widget = tree.widget(sample_id).expect("sample widget");
+    let before_lookups = ALLOCATIONS.load(Ordering::Relaxed);
+    let mut found = 0usize;
+    for _ in 0..5_000 {
+        if sample_widget.props.get("WIDTH").is_some() {
+            found += 1;
+        }
+        if sample_widget.props.get("Height").is_some() {
+            found += 1;
+        }
+        if sample_widget.props.get("MissingProp").is_none() {
+            found += 1;
+        }
+        if moving_image_spec(sample_widget).is_none() {
+            found += 1;
+        }
+        if tree.find("CELL_11_11").is_some() {
+            found += 1;
+        }
+        if tree.find("missing_widget").is_none() {
+            found += 1;
+        }
+    }
+    let lookup_allocated = ALLOCATIONS.load(Ordering::Relaxed) - before_lookups;
+    std::hint::black_box(found);
+    assert_eq!(
+        lookup_allocated, 0,
+        "PropertyBag::get / moving_image_spec / UiTree::find must be zero-allocation (measured {lookup_allocated})"
     );
 }

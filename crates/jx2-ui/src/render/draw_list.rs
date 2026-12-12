@@ -688,9 +688,10 @@ fn visit(tree: &UiTree, id: WidgetId, list: &mut DrawList, depth: usize, elapsed
         list.stats.skipped_empty += 1;
     }
 
-    let children: Vec<WidgetId> = tree.children(id).map(|child| child.id).collect();
-    for child in children {
-        visit(tree, child, list, depth + 1, elapsed_ms);
+    let mut child = widget.first_child;
+    while let Some(child_id) = child {
+        visit(tree, child_id, list, depth + 1, elapsed_ms);
+        child = tree.widget(child_id).and_then(|w| w.next_sibling);
     }
 }
 

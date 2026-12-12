@@ -110,6 +110,34 @@ pub struct PropEntry {
     pub value: RawValue,
 }
 
+/// Runs `f` with the ASCII-lowercased form of `key`, using a 64-byte stack buffer
+/// for short keys to avoid per-lookup heap allocation on hot UI paths.
+pub(crate) fn with_ascii_lowercase<R>(key: &str, f: impl FnOnce(&str) -> R) -> R {
+    if !key.bytes().any(|b| b.is_ascii_uppercase()) {
+        return f(key);
+    }
+    if key.len() <= 64 {
+        let mut buf = [0u8; 64];
+        let slice = &mut buf[..key.len()];
+        slice.copy_from_slice(key.as_bytes());
+        slice.make_ascii_lowercase();
+        let lowered = std::str::from_utf8(slice).expect("ASCII lowercasing preserves UTF-8");
+        f(lowered)
+    } else {
+        let lowered = key.to_ascii_lowercase();
+        f(&lowered)
+    }
+}
+
+/// Parses the frame index from a `_ImageNN` moving-image property key without allocating.
+pub(crate) fn parse_moving_image_index(key: &str) -> Option<u32> {
+    let bytes = key.as_bytes();
+    if bytes.len() <= 6 || !bytes[..6].eq_ignore_ascii_case(b"_image") {
+        return None;
+    }
+    key[6..].parse::<u32>().ok()
+}
+
 /// Tập thuộc tính có thứ tự + chỉ mục tra cứu **không phân biệt hoa thường**.
 ///
 /// - Giữ thứ tự xuất hiện trong file (phục vụ debug và tái tạo layout).
@@ -119,6 +147,7 @@ pub struct PropEntry {
 pub struct PropertyBag {
     entries: Vec<PropEntry>,
     index: HashMap<Box<str>, usize>,
+    has_moving_image: bool,
 }
 
 impl PropertyBag {
@@ -145,22 +174,41 @@ impl PropertyBag {
     /// Chèn/cập nhật thuộc tính.
     pub fn insert(&mut self, key: impl Into<Arc<str>>, value: RawValue) {
         let key = key.into();
+        let is_moving_frame = parse_moving_image_index(&key).is_some();
+        let non_empty_moving_frame = is_moving_frame && !value.as_bytes().is_empty();
         let lowered = key.to_ascii_lowercase().into_boxed_str();
         if let Some(&position) = self.index.get(&lowered) {
             self.entries[position].value = value;
+            if non_empty_moving_frame {
+                self.has_moving_image = true;
+            } else if is_moving_frame && self.has_moving_image {
+                self.has_moving_image = self.entries.iter().any(|entry| {
+                    parse_moving_image_index(&entry.key).is_some()
+                        && !entry.value.as_bytes().is_empty()
+                });
+            }
             return;
+        }
+        if non_empty_moving_frame {
+            self.has_moving_image = true;
         }
         let position = self.entries.len();
         self.index.insert(lowered, position);
         self.entries.push(PropEntry { key, value });
     }
 
+    /// Returns `true` when at least one non-empty `_ImageNN` moving-image frame key is present.
+    pub(crate) fn has_moving_image(&self) -> bool {
+        self.has_moving_image
+    }
+
     /// Tra cứu giá trị (không phân biệt hoa thường).
     pub fn get(&self, key: &str) -> Option<&RawValue> {
-        let lowered = key.to_ascii_lowercase();
-        self.index
-            .get(lowered.as_str())
-            .map(|&position| &self.entries[position].value)
+        with_ascii_lowercase(key, |lowered| {
+            self.index
+                .get(lowered)
+                .map(|&position| &self.entries[position].value)
+        })
     }
 
     /// Khoá có tồn tại hay không.
