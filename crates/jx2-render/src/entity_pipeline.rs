@@ -1579,21 +1579,74 @@ impl EntityRenderPipeline {
         scene: &SceneQueue,
         trail_vertices: &[BladeRibbonVertex],
     ) {
-        if scene.is_empty() && trail_vertices.is_empty() {
+        self.record_scene_queues(
+            device,
+            queue,
+            encoder,
+            target_view,
+            depth_view,
+            color_load_op,
+            viewport_size,
+            scene_uniforms,
+            tex_cache,
+            &[scene],
+            trail_vertices,
+        );
+    }
+
+    /// Stages per-frame GPU buffer writes and records one or more `SceneQueue`s merged in
+    /// deterministic draw order (plus optional 3D weapon `BladeTrail`) onto `encoder` without
+    /// cloning queue items or `SkeletalPose`s.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_scene_queues(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        depth_view: Option<&wgpu::TextureView>,
+        color_load_op: wgpu::LoadOp<wgpu::Color>,
+        viewport_size: (u32, u32),
+        scene_uniforms: &SkinnedSceneUniforms,
+        tex_cache: &EntityTextureCache,
+        scenes: &[&SceneQueue],
+        trail_vertices: &[BladeRibbonVertex],
+    ) {
+        if scenes.iter().all(|s| s.is_empty()) && trail_vertices.is_empty() {
             self.last_sprite_batch_count = 0;
             self.last_sprite_quad_count = 0;
             Self::record_scene_clear_only_pass(encoder, target_view, depth_view, color_load_op);
             return;
         }
 
-        let items = scene.items();
-        let sorted_indices: Vec<usize> = if scene.is_sorted() {
-            (0..items.len()).collect()
-        } else {
-            let mut indices: Vec<usize> = (0..items.len()).collect();
-            indices.sort_by(|&a, &b| items[a].cmp(&items[b]));
-            indices
-        };
+        let total_items: usize = scenes.iter().map(|s| s.len()).sum();
+        let mut non_empty_count = 0usize;
+        let mut single_non_empty_sorted = true;
+        let mut sorted_indices: Vec<(usize, usize)> = Vec::with_capacity(total_items);
+        for (q_idx, scene) in scenes.iter().enumerate() {
+            if !scene.is_empty() {
+                non_empty_count += 1;
+                if !scene.is_sorted() {
+                    single_non_empty_sorted = false;
+                }
+                for item_idx in 0..scene.items().len() {
+                    sorted_indices.push((q_idx, item_idx));
+                }
+            }
+        }
+        if !(non_empty_count <= 1 && single_non_empty_sorted) {
+            // Break equal-entity ties by queue index before per-queue insert_order to match compose_scene_queue.
+            sorted_indices.sort_by(|&(qa, ia), &(qb, ib)| {
+                let a = &scenes[qa].items()[ia];
+                let b = &scenes[qb].items()[ib];
+                a.layer
+                    .cmp(&b.layer)
+                    .then_with(|| a.sort_key.total_cmp(&b.sort_key))
+                    .then_with(|| a.entity_id.cmp(&b.entity_id))
+                    .then_with(|| qa.cmp(&qb))
+                    .then_with(|| a.insert_order.cmp(&b.insert_order))
+            });
+        }
 
         self.mesh_cache.begin_frame();
         self.model_slab.begin_frame();
@@ -1627,15 +1680,15 @@ impl EntityRenderPipeline {
             }
         }
 
-        let mut prepared = Vec::with_capacity(items.len() + 1);
+        let mut prepared = Vec::with_capacity(total_items + 1);
         let mut has_lit_mesh = false;
         let mut has_unlit_mesh = false;
         let mut max_sprite_batch_quads: usize = 0;
         let mut sprite_batch_count: usize = 0;
         let mut sprite_quad_count: usize = 0;
 
-        for &idx in &sorted_indices {
-            let sort_item = &items[idx];
+        for &(q_idx, item_idx) in &sorted_indices {
+            let sort_item = &scenes[q_idx].items()[item_idx];
             match &sort_item.item {
                 SceneItem::Mesh(m) => {
                     if m.mesh.vertices.is_empty() || m.mesh.indices.is_empty() {

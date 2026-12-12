@@ -481,19 +481,20 @@ fn track3_sz_non_uniform_scaling_preserved_and_zero_sz_culled_for_type3_and_type
             .collect()
     };
 
+    // Unit sphere caches radius=1.0, so base_size[0]=12.0 is folded into world_transform scale.
     let mats_t3 = run_one(&mut renderer, b"t3_nonuniform.3e");
     assert_eq!(mats_t3.len(), 1, "type=3 should emit 1 mesh");
     assert_approx(
         vec3_len([mats_t3[0][0][0], mats_t3[0][0][1], mats_t3[0][0][2]]),
-        1.5,
+        12.0 * 1.5,
         1e-4,
-        "type=3 sx",
+        "type=3 radius * sx",
     );
     assert_approx(
         vec3_len([mats_t3[0][2][0], mats_t3[0][2][1], mats_t3[0][2][2]]),
-        3.5,
+        12.0 * 3.5,
         1e-4,
-        "type=3 sz (not sx)",
+        "type=3 radius * sz (not sx)",
     );
 
     // See docs/evidence/skill-animation-and-3e-sfx-rendering.md (Addendum 2026-12-11, `0x10036724`):

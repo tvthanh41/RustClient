@@ -1,6 +1,6 @@
 # TASK-22-71A: Eliminate `frame.scene.clone()` on active VFX and cache procedural/Type-6 `.3e` meshes
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2.5h — stop and re-plan before exceeding 4h
@@ -35,10 +35,12 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-screens/tests/world_gpu_composite_tests.rs` or `skill_vfx_gpu_tests.rs` (> 1,400 lines — run only, do not append).
 
 ## Done when
-- [ ] Live frame rendering with active VFX/persist buffs never clones `frame.scene` (`crates/jx2-screens/src/world_renderer.rs`).
-- [ ] Unit Type 3/4 meshes and Type-6 `(mesh_hash, ani_hash)` bone maps are cached with stable `MeshId`s.
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --test render_frame_perf_tests --test skill_vfx_parity_tests --test skill_vfx_3d_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --test render_frame_perf_tests --test skill_vfx_parity_tests --test skill_vfx_3d_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
-- [ ] No field/state is written but never read.
+- [x] Live frame rendering with active VFX/persist buffs never clones `frame.scene` (`crates/jx2-screens/src/world_renderer.rs`).
+- [x] Unit Type 3/4 meshes and Type-6 `(mesh_hash, ani_hash)` bone maps are cached with stable `MeshId`s.
+- [x] Scoped tests pass: `cargo test -p jx2-screens --test render_frame_perf_tests --test skill_vfx_parity_tests --test skill_vfx_3d_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --test render_frame_perf_tests --test skill_vfx_parity_tests --test skill_vfx_3d_tests -- -D warnings` and `cargo fmt -p jx2-screens -- --check`
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
+- 2026-12-12: 4 Neon — Added `EntityRenderPipeline::record_scene_queues` multi-queue draw merging, reused `WorldGpuRenderer::vfx_scene` without cloning `frame.scene`, cached unit Type-3 sphere / Type-4 cylinder meshes with stable `MeshId`s and Type-6 `(mesh_hash, ani_hash)` bound `Model3D` bone maps, and added multi-queue + Type-3/4/6 cache tests; tests 34 passed; clippy/fmt clean.
+- 2026-12-12: 4 Neon — fix iteration 1: updated `world_gpu_composite_tests` Type-1/3/4 unit-mesh cache test for stable `MeshId`s and 0 re-uploads/evictions, updated `skill_vfx_socket_tests` Type-3 radius-folded scale assertions (`12.0 * 1.5`, `12.0 * 3.5`), and completed full scoped verification; tests 172 passed (jx2-render 90, jx2-screens 82); clippy/fmt clean.

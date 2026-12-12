@@ -1544,7 +1544,7 @@ fn build_single_emitter_3e(
 }
 
 #[test]
-fn headless_type3_and_type4_3e_meshes_bypass_mesh_gpu_cache_without_eviction() {
+fn headless_type3_and_type4_3e_meshes_cache_with_stable_ids_without_eviction() {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let temp_dir = std::env::temp_dir().join(format!(
         "jx2_3e_mesh_cache_test_{}_{}",
@@ -1587,8 +1587,8 @@ fn headless_type3_and_type4_3e_meshes_bypass_mesh_gpu_cache_without_eviction() {
     camera.look_at(500, 500, Some(5500));
 
     let mut world_renderer = WorldGpuRenderer::new(&ctx, (128, 128));
-    // Capacity 1 guarantees any transient insertion immediately evicts the persistent unit_quad_mesh.
-    world_renderer.set_entity_mesh_cache_capacity(1);
+    // Capacity 3 fits unit quad + unit sphere + unit cylinder with zero room for duplicate MeshIds.
+    world_renderer.set_entity_mesh_cache_capacity(3);
 
     let mut frame = RenderFrame::default();
     frame.missiles.push(MissileRenderDescriptor {
@@ -1653,35 +1653,53 @@ fn headless_type3_and_type4_3e_meshes_bypass_mesh_gpu_cache_without_eviction() {
         local_attacking: false,
     };
 
-    let composed = world_renderer.compose_scene_queue(&ctx, &active_inputs, &frame);
-    let vfx_mesh_ids: Vec<MeshId> = composed
-        .items()
-        .iter()
-        .filter_map(|sort_item| match &sort_item.item {
-            SceneItem::Mesh(mesh_item) => Some(mesh_item.mesh.id),
-            SceneItem::Sprite(_) => None,
-        })
-        .collect();
+    let collect_vfx_mesh_ids = |renderer: &mut WorldGpuRenderer| -> Vec<MeshId> {
+        renderer
+            .compose_scene_queue(&ctx, &active_inputs, &frame)
+            .items()
+            .iter()
+            .filter_map(|sort_item| match &sort_item.item {
+                SceneItem::Mesh(mesh_item) => Some(mesh_item.mesh.id),
+                SceneItem::Sprite(_) => None,
+            })
+            .collect()
+    };
+    let vfx_mesh_ids_first = collect_vfx_mesh_ids(&mut world_renderer);
+    let vfx_mesh_ids_second = collect_vfx_mesh_ids(&mut world_renderer);
     assert_eq!(
-        vfx_mesh_ids.len(),
+        vfx_mesh_ids_first.len(),
         3,
         "Type 1 quad + Type 3 sphere + Type 4 cylinder must all emit VfxMesh items"
     );
+    assert!(
+        vfx_mesh_ids_first.iter().all(|id| id.is_cacheable()),
+        "Type 1/3/4 unit meshes must all have cacheable MeshIds, got {vfx_mesh_ids_first:?}"
+    );
+    let unique_ids: std::collections::HashSet<MeshId> =
+        vfx_mesh_ids_first.iter().copied().collect();
     assert_eq!(
-        vfx_mesh_ids.iter().filter(|id| id.is_cacheable()).count(),
-        1,
-        "only persistent unit_quad_mesh may have a cacheable MeshId, got {vfx_mesh_ids:?}"
+        unique_ids.len(),
+        3,
+        "Type 1 quad, Type 3 unit sphere, and Type 4 unit cylinder must have distinct MeshIds, got {vfx_mesh_ids_first:?}"
     );
     assert_eq!(
-        vfx_mesh_ids
-            .iter()
-            .filter(|&&id| id == MeshId::UNCACHED)
-            .count(),
-        2,
-        "per-frame Type 3 sphere and Type 4 cylinder meshes must use MeshId::UNCACHED, got {vfx_mesh_ids:?}"
+        vfx_mesh_ids_second, vfx_mesh_ids_first,
+        "repeated Type 1/3/4 evaluation must reuse identical MeshIds"
     );
 
-    for frame_idx in 0..4u32 {
+    // First active frame uploads the cached unit sphere and unit cylinder alongside the unit quad.
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &active_inputs, 116);
+    let after_active_warmup = world_renderer.entity_pipeline_cache_stats();
+    assert_eq!(
+        after_active_warmup.mesh_cache_len, 3,
+        "Type 1/3/4 unit meshes must occupy all 3 MeshGpuCache slots"
+    );
+    assert_eq!(
+        after_active_warmup.mesh_cache_uploads, 3,
+        "Type 1/3/4 warmup must upload exactly 3 meshes total"
+    );
+
+    for frame_idx in 1..5u32 {
         world_renderer.render_world(
             &ctx,
             &target_view,
@@ -1691,14 +1709,14 @@ fn headless_type3_and_type4_3e_meshes_bypass_mesh_gpu_cache_without_eviction() {
         );
     }
 
-    let after_transient = world_renderer.entity_pipeline_cache_stats();
+    let after_repeated = world_renderer.entity_pipeline_cache_stats();
     assert_eq!(
-        after_transient.mesh_cache_len, 1,
-        "per-frame sphere/cylinder .3e emitters must not insert into MeshGpuCache"
+        after_repeated.mesh_cache_len, 3,
+        "cached Type 1/3/4 unit meshes must remain resident in MeshGpuCache without eviction"
     );
     assert_eq!(
-        after_transient.mesh_cache_uploads, 1,
-        "per-frame sphere/cylinder .3e emitters must not evict or re-upload persistent unit_quad_mesh"
+        after_repeated.mesh_cache_uploads, 3,
+        "repeated Type 1/3/4 frames must incur 0 re-uploads and 0 evictions after warmup"
     );
 
     let pixels = readback_rgba8(&ctx, &target_tex, 128, 128);

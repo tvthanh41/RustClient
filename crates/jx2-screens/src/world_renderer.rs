@@ -83,6 +83,10 @@ pub struct WorldGpuRenderer {
     mesh_cache: HashMap<u32, Option<Arc<MeshFile>>>,
     ani_cache: HashMap<u32, Option<Arc<AnimationSetFile>>>,
     unit_quad_mesh: Arc<MeshFile>,
+    unit_sphere_cache: HashMap<(u32, u32), Arc<MeshFile>>,
+    unit_cylinder_cache: HashMap<(u32, i16, i16), Arc<MeshFile>>,
+    type6_model_cache: HashMap<(u32, u32), Model3D>,
+    vfx_scene: SceneQueue,
 }
 
 impl WorldGpuRenderer {
@@ -131,6 +135,10 @@ impl WorldGpuRenderer {
             mesh_cache: HashMap::new(),
             ani_cache: HashMap::new(),
             unit_quad_mesh: Arc::new(build_unit_quad_mesh()),
+            unit_sphere_cache: HashMap::new(),
+            unit_cylinder_cache: HashMap::new(),
+            type6_model_cache: HashMap::new(),
+            vfx_scene: SceneQueue::new(),
         }
     }
 
@@ -325,32 +333,56 @@ impl WorldGpuRenderer {
                 diffuse_color: [0.65, 0.65, 0.65, 1.0],
             };
 
-            let merged_scene_storage;
-            let scene_to_render = if frame.missiles.is_empty() && frame.skill_effects.is_empty() {
-                &frame.scene
+            let has_vfx = !frame.missiles.is_empty() || !frame.skill_effects.is_empty();
+            if has_vfx {
+                let mut vfx_scene = std::mem::take(&mut self.vfx_scene);
+                vfx_scene.clear();
+                if !frame.missiles.is_empty() {
+                    self.append_missile_sprites(ctx, inputs, &frame.missiles, &mut vfx_scene);
+                }
+                if !frame.skill_effects.is_empty() {
+                    self.append_skill_effects(ctx, inputs, &frame.skill_effects, &mut vfx_scene);
+                }
+                self.vfx_scene = vfx_scene;
             } else {
-                merged_scene_storage = self.compose_scene_queue(ctx, inputs, frame);
-                &merged_scene_storage
-            };
+                self.vfx_scene.clear();
+            }
 
             let entity_load_op = if target_cleared {
                 wgpu::LoadOp::Load
             } else {
                 wgpu::LoadOp::Clear(clear_color)
             };
-            self.entity_pipeline.record_scene_queue(
-                ctx.device(),
-                ctx.queue(),
-                encoder,
-                target_view,
-                Some(&self.depth_view),
-                entity_load_op,
-                self.viewport,
-                &scene_uniforms,
-                &self.tex_cache,
-                scene_to_render,
-                &[],
-            );
+            if has_vfx && !self.vfx_scene.is_empty() {
+                let scenes = [&frame.scene, &self.vfx_scene];
+                self.entity_pipeline.record_scene_queues(
+                    ctx.device(),
+                    ctx.queue(),
+                    encoder,
+                    target_view,
+                    Some(&self.depth_view),
+                    entity_load_op,
+                    self.viewport,
+                    &scene_uniforms,
+                    &self.tex_cache,
+                    &scenes,
+                    &[],
+                );
+            } else {
+                self.entity_pipeline.record_scene_queue(
+                    ctx.device(),
+                    ctx.queue(),
+                    encoder,
+                    target_view,
+                    Some(&self.depth_view),
+                    entity_load_op,
+                    self.viewport,
+                    &scene_uniforms,
+                    &self.tex_cache,
+                    &frame.scene,
+                    &[],
+                );
+            }
             target_cleared = true;
         }
 
@@ -768,10 +800,12 @@ impl WorldGpuRenderer {
                         if sx.abs() <= 1e-6 || sy.abs() <= 1e-6 || sz.abs() <= 1e-6 {
                             continue;
                         }
-                        let mesh =
-                            Arc::new(build_sphere_mesh(radius, emitter.seg_u, emitter.seg_v));
-                        let world_transform =
-                            resolve_3d_transform(0.0, [sx, sy, sz], [0.0, 0.0, 0.0]);
+                        let mesh = self.cached_unit_sphere_mesh(emitter.seg_u, emitter.seg_v);
+                        let world_transform = resolve_3d_transform(
+                            0.0,
+                            [radius * sx, radius * sy, radius * sz],
+                            [0.0, 0.0, 0.0],
+                        );
                         let sort_key = sort_key_from_transform(&world_transform);
                         scene.push_vfx_mesh(
                             layer,
@@ -791,15 +825,22 @@ impl WorldGpuRenderer {
                         let top_r = emitter.base_size[0].max(0.0) * scale_xyz[0];
                         let bottom_r = emitter.base_size[1].max(0.0) * scale_xyz[1];
                         let half_h = emitter.base_height.max(0.0) * 0.5 * scale_xyz[2];
-                        if (top_r.abs() <= 1e-6 && bottom_r.abs() <= 1e-6)
+                        if !top_r.is_finite()
+                            || !bottom_r.is_finite()
+                            || !half_h.is_finite()
+                            || (top_r.abs() <= 1e-6 && bottom_r.abs() <= 1e-6)
                             || (half_h.abs() <= 1e-6 && (top_r - bottom_r).abs() <= f32::EPSILON)
                         {
                             continue;
                         }
-                        let mesh =
-                            Arc::new(build_cylinder_mesh(top_r, bottom_r, half_h, emitter.seg_u));
+                        let max_r = top_r.abs().max(bottom_r.abs());
+                        let q_top =
+                            ((top_r / max_r) * 1000.0).round().clamp(-1000.0, 1000.0) as i16;
+                        let q_bottom =
+                            ((bottom_r / max_r) * 1000.0).round().clamp(-1000.0, 1000.0) as i16;
+                        let mesh = self.cached_unit_cylinder_mesh(emitter.seg_u, q_top, q_bottom);
                         let world_transform =
-                            resolve_3d_transform(0.0, [1.0, 1.0, 1.0], [0.0, 0.0, 0.0]);
+                            resolve_3d_transform(0.0, [max_r, half_h, max_r], [0.0, 0.0, 0.0]);
                         let sort_key = sort_key_from_transform(&world_transform);
                         scene.push_vfx_mesh(
                             layer,
@@ -1094,6 +1135,36 @@ impl WorldGpuRenderer {
         parsed
     }
 
+    fn cached_unit_sphere_mesh(&mut self, seg_u: u32, seg_v: u32) -> Arc<MeshFile> {
+        let stacks = (if seg_u >= 3 { seg_u } else { 12 }).min(48);
+        let slices = (if seg_v >= 3 { seg_v } else { 16 }).min(48);
+        Arc::clone(
+            self.unit_sphere_cache
+                .entry((stacks, slices))
+                .or_insert_with(|| Arc::new(build_unit_sphere_mesh(stacks, slices))),
+        )
+    }
+
+    fn cached_unit_cylinder_mesh(
+        &mut self,
+        seg_u: u32,
+        q_top: i16,
+        q_bottom: i16,
+    ) -> Arc<MeshFile> {
+        let slices = (if seg_u >= 3 { seg_u } else { 16 }).min(48);
+        Arc::clone(
+            self.unit_cylinder_cache
+                .entry((slices, q_top, q_bottom))
+                .or_insert_with(|| {
+                    Arc::new(build_unit_cylinder_mesh(
+                        slices,
+                        f32::from(q_top) / 1000.0,
+                        f32::from(q_bottom) / 1000.0,
+                    ))
+                }),
+        )
+    }
+
     fn evaluate_type6_mesh(
         &mut self,
         vfs: &VirtualFileSystem,
@@ -1103,42 +1174,53 @@ impl WorldGpuRenderer {
         effect_duration_ms: u32,
         looping: bool,
     ) -> Option<(Arc<MeshFile>, SkeletalPose)> {
-        let mesh = self.resolve_mesh_gbk(vfs, mesh_path)?;
-        let ani = ani_path.and_then(|p| self.resolve_ani_gbk(vfs, p));
-        let mut model = Model3D::new(Arc::clone(&mesh), None, ani.clone());
+        let mesh_hash = hash_gbk_path(mesh_path);
+        if mesh_hash == 0 {
+            return None;
+        }
+        let ani_hash = ani_path.map_or(0, hash_gbk_path);
+        let cache_key = (mesh_hash, ani_hash);
 
-        if let Some(ani_set) = ani {
-            if let Some(first_clip) = ani_set.clips.first() {
+        if !self.type6_model_cache.contains_key(&cache_key) {
+            let mesh = self.resolve_mesh_gbk(vfs, mesh_path)?;
+            let ani = ani_path.and_then(|p| self.resolve_ani_gbk(vfs, p));
+            let mut model = Model3D::new(Arc::clone(&mesh), None, ani.clone());
+            if let Some(first_clip) = ani.as_ref().and_then(|a| a.clips.first()) {
                 let clip_name = first_clip.name.clone();
-                let clip_dur = first_clip.total_duration_ms();
                 model.set_clip(&clip_name);
-                model.set_looping(looping);
-                model.elapsed_ms = if effect_duration_ms > 0 && clip_dur > 0.0 {
-                    (track_time_ms / (effect_duration_ms as f32)) * clip_dur
-                } else {
-                    track_time_ms
-                };
+            }
+            self.type6_model_cache.insert(cache_key, model);
+        }
 
-                if let Some(morph_positions) = model.evaluate_morph_positions() {
-                    if let Some(morph) = model.get_active_clip().and_then(|c| c.as_morph()) {
-                        let mut morphed_mesh = (*mesh).clone();
-                        for (&vert_idx, &new_pos) in
-                            morph.vertex_indices.iter().zip(morph_positions.iter())
-                        {
-                            if let Some(v) = morphed_mesh.vertices.get_mut(vert_idx as usize) {
-                                v.position = new_pos;
-                                v.bone_weights = [0.0; 4];
-                            }
+        let model = self.type6_model_cache.get_mut(&cache_key)?;
+        if let Some(first_clip) = model.anim_set.as_ref().and_then(|a| a.clips.first()) {
+            let clip_dur = first_clip.total_duration_ms();
+            model.set_looping(looping);
+            model.elapsed_ms = if effect_duration_ms > 0 && clip_dur > 0.0 {
+                (track_time_ms / (effect_duration_ms as f32)) * clip_dur
+            } else {
+                track_time_ms
+            };
+
+            if let Some(morph_positions) = model.evaluate_morph_positions() {
+                if let Some(morph) = model.get_active_clip().and_then(|c| c.as_morph()) {
+                    let mut morphed_mesh = (*model.mesh).clone();
+                    for (&vert_idx, &new_pos) in
+                        morph.vertex_indices.iter().zip(morph_positions.iter())
+                    {
+                        if let Some(v) = morphed_mesh.vertices.get_mut(vert_idx as usize) {
+                            v.position = new_pos;
+                            v.bone_weights = [0.0; 4];
                         }
-                        morphed_mesh.invalidate_id();
-                        return Some((Arc::new(morphed_mesh), empty_pose()));
                     }
+                    morphed_mesh.invalidate_id();
+                    return Some((Arc::new(morphed_mesh), empty_pose()));
                 }
             }
         }
 
         let pose = model.evaluate_pose();
-        Some((mesh, pose))
+        Some((Arc::clone(&model.mesh), pose))
     }
 }
 
@@ -1187,10 +1269,8 @@ fn build_unit_quad_mesh() -> MeshFile {
     make_static_mesh(MeshId::next(), vertices, vec![0, 1, 2, 0, 2, 3])
 }
 
-/// Upper hemisphere dome matching `represent3.dll 0x10010e00` (`phi in 0..=PI/2`, planar polar UVs).
-fn build_sphere_mesh(radius: f32, seg_u: u32, seg_v: u32) -> MeshFile {
-    let stacks = (if seg_u >= 3 { seg_u } else { 12 }).min(48);
-    let slices = (if seg_v >= 3 { seg_v } else { 16 }).min(48);
+/// Unit upper hemisphere dome matching `represent3.dll 0x10010e00` (`phi in 0..=PI/2`, planar polar UVs).
+fn build_unit_sphere_mesh(stacks: u32, slices: u32) -> MeshFile {
     let mut vertices = Vec::with_capacity(((stacks + 1) * (slices + 1)) as usize);
     let mut indices = Vec::with_capacity((stacks * slices * 6) as usize);
 
@@ -1203,9 +1283,8 @@ fn build_sphere_mesh(radius: f32, seg_u: u32, seg_v: u32) -> MeshFile {
             let theta = u_frac * TAU;
             let (sin_t, cos_t) = theta.sin_cos();
             let normal = [cos_p * cos_t, sin_p, cos_p * sin_t];
-            let pos = [normal[0] * radius, normal[1] * radius, normal[2] * radius];
             let uv = [0.5 + 0.5 * normal[0], 0.5 + 0.5 * normal[2]];
-            vertices.push(static_vertex(pos, normal, uv));
+            vertices.push(static_vertex(normal, normal, uv));
         }
     }
 
@@ -1220,20 +1299,18 @@ fn build_sphere_mesh(radius: f32, seg_u: u32, seg_v: u32) -> MeshFile {
         }
     }
 
-    // Rebuilt per frame for active Type 3 emitters; bypass MeshGpuCache to avoid LRU thrashing.
-    make_static_mesh(MeshId::UNCACHED, vertices, indices)
+    make_static_mesh(MeshId::next(), vertices, indices)
 }
 
-fn build_cylinder_mesh(top_r: f32, bottom_r: f32, half_h: f32, seg_u: u32) -> MeshFile {
-    let slices = (if seg_u >= 3 { seg_u } else { 16 }).min(48);
+fn build_unit_cylinder_mesh(slices: u32, norm_top: f32, norm_bottom: f32) -> MeshFile {
     let mut vertices = Vec::with_capacity(((slices + 1) * 2) as usize);
     let mut indices = Vec::with_capacity((slices * 6) as usize);
 
     for ring in 0..=1u32 {
         let (y, r, v) = if ring == 0 {
-            (half_h, top_r, 0.0)
+            (1.0, norm_top, 0.0)
         } else {
-            (-half_h, bottom_r, 1.0)
+            (-1.0, norm_bottom, 1.0)
         };
         for j in 0..=slices {
             let u = j as f32 / slices as f32;
@@ -1253,8 +1330,7 @@ fn build_cylinder_mesh(top_r: f32, bottom_r: f32, half_h: f32, seg_u: u32) -> Me
         indices.extend_from_slice(&[a, b, c, b, d, c]);
     }
 
-    // Rebuilt per frame for active Type 4 emitters; bypass MeshGpuCache to avoid LRU thrashing.
-    make_static_mesh(MeshId::UNCACHED, vertices, indices)
+    make_static_mesh(MeshId::next(), vertices, indices)
 }
 
 fn build_3e_local_srt_with_pivot(

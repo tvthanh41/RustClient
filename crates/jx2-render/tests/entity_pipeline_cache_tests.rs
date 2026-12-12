@@ -990,3 +990,192 @@ fn record_scene_queue_shares_encoder_with_terrain_and_handles_clear_on_empty() {
         "empty record_scene_queue with LoadOp::Clear must clear target to blue"
     );
 }
+
+#[test]
+fn record_scene_queues_merges_sorted_queues_and_preserves_queue_idx_tie_break() {
+    let ctx = GraphicsContext::new_headless(128, 64, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let target_view = ctx.offscreen_view.as_ref().unwrap();
+    let depth_view = create_depth_24_plus(ctx.device(), 128, 64);
+
+    let mut pipeline = EntityRenderPipeline::new(
+        ctx.device(),
+        ctx.texture_format,
+        Some(wgpu::TextureFormat::Depth24Plus),
+    );
+    let mut tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
+    let tex_white = 0xCC00_0001u32;
+    tex_cache.upload_rgba8(
+        ctx.device(),
+        ctx.queue(),
+        tex_white,
+        4,
+        4,
+        &[255, 255, 255, 255].repeat(16),
+    );
+    let uniforms = identity_scene_uniforms();
+
+    let make_quad = |x0: f32, x1: f32, color: [f32; 4]| SpriteQuad {
+        x0,
+        y0: 8.0,
+        x1,
+        y1: 56.0,
+        u0: 0.0,
+        v0: 0.0,
+        u1: 1.0,
+        v1: 1.0,
+        color,
+    };
+
+    let red = [1.0, 0.0, 0.0, 1.0];
+    let green = [0.0, 1.0, 0.0, 1.0];
+    let blue = [0.0, 0.0, 1.0, 1.0];
+    let yellow = [1.0, 1.0, 0.0, 1.0];
+
+    let mut q0 = SceneQueue::new();
+    let mut q1 = SceneQueue::new();
+
+    // Region A [4..36]: q1 (sort_key=10) must draw before q0 (sort_key=20) -> red on top.
+    q0.push_sprite_with_depth(
+        SceneLayer::WorldEntity,
+        20.0,
+        10,
+        make_quad(4.0, 36.0, red),
+        BlendMode::AlphaBlend,
+        u64::from(tex_white),
+        false,
+    );
+    q1.push_sprite_with_depth(
+        SceneLayer::WorldEntity,
+        10.0,
+        11,
+        make_quad(4.0, 36.0, green),
+        BlendMode::AlphaBlend,
+        u64::from(tex_white),
+        false,
+    );
+
+    // Region B [46..78]: q0 (sort_key=10) must draw before q1 (sort_key=20) -> yellow on top.
+    q0.push_sprite_with_depth(
+        SceneLayer::WorldEntity,
+        10.0,
+        20,
+        make_quad(46.0, 78.0, blue),
+        BlendMode::AlphaBlend,
+        u64::from(tex_white),
+        false,
+    );
+    q1.push_sprite_with_depth(
+        SceneLayer::WorldEntity,
+        20.0,
+        21,
+        make_quad(46.0, 78.0, yellow),
+        BlendMode::AlphaBlend,
+        u64::from(tex_white),
+        false,
+    );
+
+    // Region C [88..120]: equal (layer, sort_key=15, entity_id=42), with q0.insert_order (2) > q1.insert_order (0).
+    // Queue index (0 < 1) must win over per-queue insert_order so q1 (green) draws on top of q0 (red).
+    q0.push_sprite_with_depth(
+        SceneLayer::WorldEntity,
+        15.0,
+        42,
+        make_quad(88.0, 120.0, red),
+        BlendMode::AlphaBlend,
+        u64::from(tex_white),
+        false,
+    );
+    let mut q1_tie = SceneQueue::new();
+    q1_tie.push_sprite_with_depth(
+        SceneLayer::WorldEntity,
+        15.0,
+        42,
+        make_quad(88.0, 120.0, green),
+        BlendMode::AlphaBlend,
+        u64::from(tex_white),
+        false,
+    );
+
+    // Individually sort all queues to verify cross-queue merge is never skipped when each is sorted.
+    q0.sort();
+    q1.sort();
+    q1_tie.sort();
+    assert!(q0.is_sorted() && q1.is_sorted() && q1_tie.is_sorted());
+
+    // Reference: single merged queue appending q0, then q1, then q1_tie.
+    let mut merged = q0.clone();
+    for item in q1.items().iter().chain(q1_tie.items().iter()) {
+        merged.push(item.layer, item.sort_key, item.entity_id, item.item.clone());
+    }
+    merged.sort();
+
+    let mut enc_multi = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    pipeline.record_scene_queues(
+        ctx.device(),
+        ctx.queue(),
+        &mut enc_multi,
+        target_view,
+        Some(&depth_view),
+        wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+        (128, 64),
+        &uniforms,
+        &tex_cache,
+        &[&q0, &q1, &q1_tie],
+        &[],
+    );
+    ctx.queue().submit(std::iter::once(enc_multi.finish()));
+    let multi_pixels = readback_offscreen_rgba8(&ctx);
+
+    let mut enc_single = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    pipeline.record_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        &mut enc_single,
+        target_view,
+        Some(&depth_view),
+        wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+        (128, 64),
+        &uniforms,
+        &tex_cache,
+        &merged,
+        &[],
+    );
+    ctx.queue().submit(std::iter::once(enc_single.finish()));
+    let single_pixels = readback_offscreen_rgba8(&ctx);
+
+    assert_eq!(
+        multi_pixels, single_pixels,
+        "record_scene_queues output must match single merged SceneQueue pixel-for-pixel"
+    );
+    assert_eq!(pixel_at(&multi_pixels, 128, 20, 32), [255, 0, 0, 255]);
+    assert_eq!(pixel_at(&multi_pixels, 128, 62, 32), [255, 255, 0, 255]);
+    assert_eq!(pixel_at(&multi_pixels, 128, 104, 32), [0, 255, 0, 255]);
+
+    // All-empty multi-queue slice with LoadOp::Clear must still clear target.
+    let empty_a = SceneQueue::new();
+    let empty_b = SceneQueue::new();
+    let mut enc_empty = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    pipeline.record_scene_queues(
+        ctx.device(),
+        ctx.queue(),
+        &mut enc_empty,
+        target_view,
+        Some(&depth_view),
+        wgpu::LoadOp::Clear(wgpu::Color::BLUE),
+        (128, 64),
+        &uniforms,
+        &tex_cache,
+        &[&empty_a, &empty_b],
+        &[],
+    );
+    ctx.queue().submit(std::iter::once(enc_empty.finish()));
+    let cleared = readback_offscreen_rgba8(&ctx);
+    assert_eq!(pixel_at(&cleared, 128, 20, 32), [0, 0, 255, 255]);
+}

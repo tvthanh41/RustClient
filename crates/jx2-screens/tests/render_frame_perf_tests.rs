@@ -2,11 +2,13 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use jx2_render::{
-    ActiveRegionGrid, BlendMode, GraphicsContext, GroundTileRef, IsometricCamera, MeshFile, MeshId,
-    MeshSubset, MeshVertex, Model3D, RegionCoord, RegionData, RenderConfig, SceneLayer, WorFile,
-    WorldMpsCoord, MAT4_IDENTITY, SPR_MAGIC,
+    read_vfs_gbk, ActiveRegionGrid, BlendMode, Effect3eFile, GraphicsContext, GroundTileRef,
+    IsometricCamera, MeshFile, MeshId, MeshSubset, MeshVertex, Model3D, RegionCoord, RegionData,
+    RenderConfig, SceneItem, SceneLayer, WorFile, WorldMpsCoord, EFFECT_3E_MAGIC_3DE,
+    MAT4_IDENTITY, SPR_MAGIC,
 };
 use jx2_screens::host::startup_fonts;
+use jx2_screens::world_renderer::resolve_sfx_virtual_path;
 use jx2_screens::{WorldGpuRenderer, WorldRenderInputs};
 use jx2_ui::render::{append_solid_box, UiRenderer, UiSpriteAtlas};
 use jx2_ui::{DrawList, RectI, WidgetId};
@@ -14,7 +16,9 @@ use jx2_vfs::{
     hash_bytes, FindFileMode, PakArchive, VirtualFileSystem, FLAG_TYPE_NONE, MAGIC_PACK,
     PAK_HEADER_SIZE,
 };
-use jx2_world::{RenderFrame, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+use jx2_world::{
+    RenderFrame, SkillEffectRenderDescriptor, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
+};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 
@@ -662,5 +666,361 @@ fn single_encoder_clears_target_when_terrain_is_skipped_or_empty() {
             && ui_px[2].abs_diff(ui_color[2]) <= 2
             && ui_px[3] == 255,
         "UI overlay pixel (68, 68) must render over empty cleared world, got {ui_px:?}"
+    );
+}
+
+fn build_synthetic_emitter_3e(
+    emitter_type: u8,
+    base_size: [f32; 2],
+    base_height: f32,
+    seg_u: u32,
+    seg_v: u32,
+    spr_path: &[u8],
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(EFFECT_3E_MAGIC_3DE);
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&1000u32.to_le_bytes());
+    out.extend_from_slice(&18.0f32.to_le_bytes());
+    out.extend_from_slice(&[0u8; 12]);
+
+    let mut emitter = vec![0u8; 144];
+    emitter[0] = emitter_type;
+    emitter[4..9].copy_from_slice(b"emit0");
+    emitter[0x30..0x34].copy_from_slice(&base_size[0].to_le_bytes());
+    emitter[0x34..0x38].copy_from_slice(&base_size[1].to_le_bytes());
+    emitter[0x38..0x3c].copy_from_slice(&base_height.to_le_bytes());
+    emitter[0x3c..0x40].copy_from_slice(&seg_u.to_le_bytes());
+    emitter[0x40..0x44].copy_from_slice(&seg_v.to_le_bytes());
+    emitter[0x44..0x44 + spr_path.len()].copy_from_slice(spr_path);
+    emitter[0x84..0x88].copy_from_slice(&0x0001_0001u32.to_le_bytes());
+    out.extend_from_slice(&emitter);
+    out.extend_from_slice(&[0u8; 24]);
+    out
+}
+
+#[test]
+fn repeated_type3_and_type4_3e_vfx_reuse_cached_mesh_ids_and_vfx_scene() {
+    let (width, height) = (128u32, 128u32);
+    let ctx = GraphicsContext::new_headless(width, height, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let (target_tex, target_view) = create_offscreen_target(&ctx, width, height);
+
+    let spr_path = br"\image\effect\sfx\perf_white.spr";
+    let sphere_a_path = br"\image\effect\sfx\perf_sphere_a.3e";
+    let sphere_b_path = br"\image\effect\sfx\perf_sphere_b.3e";
+    let cyl_a_path = br"\image\effect\sfx\perf_cyl_a.3e";
+    let cyl_b_path = br"\image\effect\sfx\perf_cyl_b.3e";
+    let cyl_c_path = br"\image\effect\sfx\perf_cyl_c.3e";
+
+    let pak = build_in_memory_pak(&[
+        (spr_path, build_solid_spr(8, 8, [255, 255, 255])),
+        (
+            sphere_a_path,
+            build_synthetic_emitter_3e(3, [40.0, 0.0], 0.0, 8, 12, spr_path),
+        ),
+        (
+            sphere_b_path,
+            build_synthetic_emitter_3e(3, [80.0, 0.0], 0.0, 8, 12, spr_path),
+        ),
+        (
+            cyl_a_path,
+            build_synthetic_emitter_3e(4, [20.0, 40.0], 60.0, 12, 0, spr_path),
+        ),
+        (
+            cyl_b_path,
+            build_synthetic_emitter_3e(4, [30.0, 60.0], 90.0, 12, 0, spr_path),
+        ),
+        (
+            cyl_c_path,
+            build_synthetic_emitter_3e(4, [40.0, 40.0], 60.0, 12, 0, spr_path),
+        ),
+    ]);
+    let mut mem_vfs = VirtualFileSystem::new(".", FindFileMode::PakFirst);
+    mem_vfs.add_package(pak);
+    let mem_vfs = Arc::new(mem_vfs);
+    let sim = WorldSimulation::new(base_client_vfs()).expect("WorldSimulation must initialize");
+
+    let mut camera = IsometricCamera::new(width, height);
+    camera.look_at(0, 80, Some(5500));
+
+    let make_effect = |path: &[u8], elapsed_ms: f32| SkillEffectRenderDescriptor {
+        raw_sfx_path: path.to_vec(),
+        world_mps: (0, 0),
+        height: 0,
+        elapsed_ms,
+        looping: true,
+        crit: false,
+        socket_world_transform: None,
+        dir: 0,
+        rotate_by_dir: false,
+        render_below_entity: false,
+    };
+
+    let mut renderer = WorldGpuRenderer::new(&ctx, (width, height));
+
+    let eval_single_mesh = |renderer: &mut WorldGpuRenderer,
+                            path: &[u8],
+                            elapsed_ms: f32|
+     -> (Arc<MeshFile>, [[f32; 4]; 4]) {
+        let mut frame = RenderFrame::default();
+        frame.skill_effects.push(make_effect(path, elapsed_ms));
+        let inputs = WorldRenderInputs {
+            map_generation: 1,
+            camera: &camera,
+            region_grid: None,
+            render_frame: Some(&frame),
+            vfs: Some(&mem_vfs),
+            sim: &sim,
+            local_pos_mps: Some((0.0, 0.0)),
+            local_attacking: false,
+        };
+        let scene = renderer.compose_scene_queue(&ctx, &inputs, &frame);
+        assert_eq!(scene.len(), 1, "expected 1 emitted VFX mesh");
+        match &scene.items()[0].item {
+            SceneItem::Mesh(m) => (Arc::clone(&m.mesh), m.world_transform),
+            other => panic!("expected Mesh item, got {other:?}"),
+        }
+    };
+
+    // Type-3 spheres with different radii but identical (seg_u, seg_v) must share one cached MeshId.
+    let (sphere_a0, tf_a0) = eval_single_mesh(&mut renderer, sphere_a_path, 50.0);
+    let (sphere_a1, _) = eval_single_mesh(&mut renderer, sphere_a_path, 250.0);
+    let (sphere_b, tf_b) = eval_single_mesh(&mut renderer, sphere_b_path, 50.0);
+    assert_ne!(sphere_a0.id, MeshId::UNCACHED);
+    assert_eq!(sphere_a0.id, sphere_a1.id);
+    assert!(Arc::ptr_eq(&sphere_a0, &sphere_a1));
+    assert_eq!(sphere_a0.id, sphere_b.id);
+    assert!(Arc::ptr_eq(&sphere_a0, &sphere_b));
+    assert!(
+        (tf_b[0][0] - tf_a0[0][0] * 2.0).abs() < 1e-4,
+        "radius 80 sphere transform must scale 2x radius 40"
+    );
+
+    // Type-4 frustums with identical (seg_u, ratio) must share one cached MeshId; distinct ratio gets a distinct MeshId.
+    let (cyl_a0, _) = eval_single_mesh(&mut renderer, cyl_a_path, 50.0);
+    let (cyl_a1, _) = eval_single_mesh(&mut renderer, cyl_a_path, 300.0);
+    let (cyl_b, _) = eval_single_mesh(&mut renderer, cyl_b_path, 50.0);
+    let (cyl_c, _) = eval_single_mesh(&mut renderer, cyl_c_path, 50.0);
+    assert_ne!(cyl_a0.id, MeshId::UNCACHED);
+    assert_eq!(cyl_a0.id, cyl_a1.id);
+    assert!(Arc::ptr_eq(&cyl_a0, &cyl_a1));
+    assert_eq!(cyl_a0.id, cyl_b.id);
+    assert!(Arc::ptr_eq(&cyl_a0, &cyl_b));
+    assert_ne!(cyl_c.id, MeshId::UNCACHED);
+    assert_ne!(cyl_a0.id, cyl_c.id);
+
+    // Live render_world path with base frame.scene entity + active Type-3 & Type-4 VFX:
+    // GPU MeshGpuCache must warm on frame 1 and perform 0 uploads on frames 2..=4.
+    let mut frame = RenderFrame::default();
+    let entity_mesh = make_world_quad_mesh(-32.0, 32.0, -64.0, 64.0);
+    let pose = Model3D::new(Arc::clone(&entity_mesh), None, None).default_bind_pose();
+    frame.scene.push_mesh(
+        SceneLayer::WorldEntity,
+        0.0,
+        1,
+        entity_mesh,
+        pose,
+        None,
+        MAT4_IDENTITY,
+        BlendMode::Opaque,
+        [1.0, 0.0, 0.0, 1.0],
+    );
+    frame.scene.sort();
+    frame.skill_effects.push(make_effect(sphere_a_path, 100.0));
+    frame.skill_effects.push(make_effect(cyl_a_path, 100.0));
+
+    let inputs = WorldRenderInputs {
+        map_generation: 1,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&frame),
+        vfs: Some(&mem_vfs),
+        sim: &sim,
+        local_pos_mps: Some((0.0, 0.0)),
+        local_attacking: false,
+    };
+
+    renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs, 100);
+    let stats_frame1 = renderer.entity_pipeline_cache_stats();
+    assert_eq!(stats_frame1.mesh_cache_len, 3);
+    assert_eq!(stats_frame1.mesh_cache_uploads, 3);
+
+    for tick in 1..4u32 {
+        renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs, 100 + tick * 16);
+    }
+    let stats_steady = renderer.entity_pipeline_cache_stats();
+    assert_eq!(
+        stats_steady.mesh_cache_uploads, stats_frame1.mesh_cache_uploads,
+        "repeated Type-3/4 VFX frames must reuse cached GPU meshes with zero re-uploads"
+    );
+
+    let pixels = readback_rgba8(&ctx, &target_tex, width, height);
+    let center = pixel_at(&pixels, width, width / 2, height / 2);
+    assert_ne!(
+        center,
+        expected_clear_rgba(),
+        "live record_world with vfx_scene must draw visible entity + VFX pixels"
+    );
+}
+
+#[test]
+fn repeated_type6_3e_vfx_reuses_cached_mesh_id_and_bone_map() {
+    let vfs = base_client_vfs();
+    // Locate a real PAK Type-6 .3e emitter backed by a skeletal (non-morph) .Mesh + .Ani pair.
+    let mut found_sfx: Option<Vec<u8>> = None;
+    'outer: for res_file in [
+        r"\settings\skill\skill_res.txt",
+        r"\settings\skill\missle_res.txt",
+    ] {
+        let Ok(bytes) = vfs.read_file_by_hash(hash_bytes(res_file.as_bytes())) else {
+            continue;
+        };
+        for line in bytes.split(|&b| b == b'\n').skip(1) {
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            for cell in line.split(|&b| b == b'\t') {
+                let Some(path) = resolve_sfx_virtual_path(cell, false) else {
+                    continue;
+                };
+                if path.len() < 3 || !path[path.len() - 3..].eq_ignore_ascii_case(b".3e") {
+                    continue;
+                }
+                let Ok(fx_bytes) = vfs.read_file_by_hash(hash_bytes(&path)) else {
+                    continue;
+                };
+                let Ok(fx) = Effect3eFile::parse(&fx_bytes) else {
+                    continue;
+                };
+                let has_skeletal_type6 = fx.emitters.iter().any(|e| {
+                    if e.emitter_type != 6 {
+                        return false;
+                    }
+                    let Some(mp) = e
+                        .mesh_path
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    else {
+                        return false;
+                    };
+                    let Some(ap) = e
+                        .ani_path
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    else {
+                        return false;
+                    };
+                    let Ok(mb) = read_vfs_gbk(&vfs, mp) else {
+                        return false;
+                    };
+                    let Ok(ab) = read_vfs_gbk(&vfs, ap) else {
+                        return false;
+                    };
+                    let Ok(mesh) = MeshFile::parse(&mb) else {
+                        return false;
+                    };
+                    let Ok(ani) = jx2_render::AnimationSetFile::parse(&ab) else {
+                        return false;
+                    };
+                    !mesh.bones.is_empty()
+                        && ani.clips.first().is_some_and(|c| c.as_skeletal().is_some())
+                });
+                if has_skeletal_type6 {
+                    found_sfx = Some(path);
+                    break 'outer;
+                }
+            }
+        }
+    }
+    let sfx_path = found_sfx.expect("real client PAK must contain a skeletal Type-6 .3e effect");
+
+    let (width, height) = (128u32, 128u32);
+    let ctx = GraphicsContext::new_headless(width, height, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let (_target_tex, target_view) = create_offscreen_target(&ctx, width, height);
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let mut camera = IsometricCamera::new(width, height);
+    camera.look_at(0, 80, Some(5500));
+
+    let mut renderer = WorldGpuRenderer::new(&ctx, (width, height));
+
+    let make_frame = |elapsed_ms: f32| {
+        let mut frame = RenderFrame::default();
+        frame.skill_effects.push(SkillEffectRenderDescriptor {
+            raw_sfx_path: sfx_path.clone(),
+            world_mps: (0, 0),
+            height: 0,
+            elapsed_ms,
+            looping: true,
+            crit: false,
+            socket_world_transform: None,
+            dir: 0,
+            rotate_by_dir: false,
+            render_below_entity: false,
+        });
+        frame
+    };
+
+    let frame_a = make_frame(100.0);
+    let inputs_a = WorldRenderInputs {
+        map_generation: 1,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&frame_a),
+        vfs: Some(&vfs),
+        sim: &sim,
+        local_pos_mps: Some((0.0, 0.0)),
+        local_attacking: false,
+    };
+    let scene_a = renderer.compose_scene_queue(&ctx, &inputs_a, &frame_a);
+    let meshes_a: Vec<Arc<MeshFile>> = scene_a
+        .items()
+        .iter()
+        .filter_map(|e| match &e.item {
+            SceneItem::Mesh(m) if !m.mesh.bones.is_empty() => Some(Arc::clone(&m.mesh)),
+            _ => None,
+        })
+        .collect();
+    assert!(!meshes_a.is_empty(), "expected skeletal Type-6 mesh items");
+
+    let frame_b = make_frame(250.0);
+    let inputs_b = WorldRenderInputs {
+        map_generation: 1,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&frame_b),
+        vfs: Some(&vfs),
+        sim: &sim,
+        local_pos_mps: Some((0.0, 0.0)),
+        local_attacking: false,
+    };
+    let scene_b = renderer.compose_scene_queue(&ctx, &inputs_b, &frame_b);
+    let meshes_b: Vec<Arc<MeshFile>> = scene_b
+        .items()
+        .iter()
+        .filter_map(|e| match &e.item {
+            SceneItem::Mesh(m) if !m.mesh.bones.is_empty() => Some(Arc::clone(&m.mesh)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(meshes_a.len(), meshes_b.len());
+    for (a, b) in meshes_a.iter().zip(meshes_b.iter()) {
+        assert_ne!(a.id, MeshId::UNCACHED);
+        assert_eq!(a.id, b.id);
+        assert!(Arc::ptr_eq(a, b));
+    }
+
+    // Live render_world across multiple frames must keep MeshGpuCache warm with zero re-uploads.
+    renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs_a, 100);
+    let stats_after_first = renderer.entity_pipeline_cache_stats();
+    assert!(stats_after_first.mesh_cache_uploads >= meshes_a.len() as u64);
+
+    renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs_b, 250);
+    let stats_after_second = renderer.entity_pipeline_cache_stats();
+    assert_eq!(
+        stats_after_second.mesh_cache_uploads, stats_after_first.mesh_cache_uploads,
+        "repeated Type-6 skeletal VFX frames must not re-upload cached meshes"
     );
 }
