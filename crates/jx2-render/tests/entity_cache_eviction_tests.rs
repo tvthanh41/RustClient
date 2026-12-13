@@ -258,7 +258,7 @@ fn entity_pipeline_invalidate_texture_bind_groups_drops_stale_and_rebinds_new_te
                 pose: empty_pose(),
                 material: None,
                 texture_hash: Some(tex_a),
-                subset_texture_hashes: vec![Some(tex_a)],
+                subset_texture_hashes: Arc::from([Some(tex_a)]),
                 world_transform: MAT4_IDENTITY,
                 blend_mode: BlendMode::Opaque,
                 tint: [1.0, 1.0, 1.0, 1.0],
@@ -277,7 +277,7 @@ fn entity_pipeline_invalidate_texture_bind_groups_drops_stale_and_rebinds_new_te
                 pose: empty_pose(),
                 material: None,
                 texture_hash: Some(tex_b),
-                subset_texture_hashes: vec![Some(tex_b)],
+                subset_texture_hashes: Arc::from([Some(tex_b)]),
                 world_transform: [
                     [0.25, 0.0, 0.0, 0.0],
                     [0.0, 0.25, 0.0, 0.0],

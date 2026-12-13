@@ -17,7 +17,9 @@ use std::sync::Arc;
 use crate::coords::WorldMpsCoord;
 use crate::material::MaterialFile;
 use crate::mesh::MeshFile;
-use crate::model::{Model3D, PaperdollCharacter, SkeletalPose};
+use crate::model::{
+    empty_subset_texture_hashes, Model3D, PaperdollCharacter, PoseEvalScratch, SkeletalPose,
+};
 use crate::spr_anim::SpriteQuad;
 
 /// Three-tier depth layer partitioning matching Kingsoft `scene_t`.
@@ -84,7 +86,7 @@ pub struct SceneMeshItem {
     /// Resolved diffuse texture VFS path hash, if available.
     pub texture_hash: Option<u32>,
     /// Per-subset resolved diffuse texture VFS path hashes (indexed by material subset).
-    pub subset_texture_hashes: Vec<Option<u32>>,
+    pub subset_texture_hashes: Arc<[Option<u32>]>,
     /// Model-to-world transformation matrix.
     pub world_transform: [[f32; 4]; 4],
     /// Alpha blending mode.
@@ -201,6 +203,18 @@ impl SceneQueue {
     /// Clears all queued items and resets insertion tracking.
     pub fn clear(&mut self) {
         self.items.clear();
+        self.next_insert_order = 0;
+        self.is_sorted = true;
+    }
+
+    /// Drains queued mesh `SkeletalPose` buffers into `pool` in reverse item order
+    /// (so subsequent `pool.pop()` calls match part capacities in FIFO order) and resets the queue.
+    pub fn drain_poses_into(&mut self, pool: &mut Vec<SkeletalPose>) {
+        for sort_item in self.items.drain(..).rev() {
+            if let SceneItem::Mesh(mesh_item) = sort_item.item {
+                pool.push(mesh_item.pose);
+            }
+        }
         self.next_insert_order = 0;
         self.is_sorted = true;
     }
@@ -482,7 +496,7 @@ impl SceneQueue {
                 pose,
                 material,
                 texture_hash,
-                subset_texture_hashes: Vec::new(),
+                subset_texture_hashes: empty_subset_texture_hashes(),
                 world_transform,
                 blend_mode,
                 tint,
@@ -519,25 +533,41 @@ impl SceneQueue {
         style: (BlendMode, [f32; 4]),
     ) {
         let (blend_mode, tint) = style;
-        self.push_mesh_textured(
+        self.push(
             layer,
             sort_key,
             entity_id,
-            Arc::clone(&model.mesh),
-            pose,
-            model.material.clone(),
-            model.texture_hash,
-            model.world_transform,
-            blend_mode,
-            tint,
+            SceneItem::Mesh(SceneMeshItem {
+                mesh: Arc::clone(&model.mesh),
+                pose,
+                material: model.material.clone(),
+                texture_hash: model.texture_hash,
+                subset_texture_hashes: Arc::clone(&model.subset_texture_hashes),
+                world_transform: model.world_transform,
+                blend_mode,
+                tint,
+                depth_test: true,
+                unlit: false,
+                morph_overrides: Vec::new(),
+                wrap_mode: TextureWrapMode::Repeat,
+            }),
         );
-        if let Some(SceneSortItem {
-            item: SceneItem::Mesh(item),
-            ..
-        }) = self.items.last_mut()
-        {
-            item.subset_texture_hashes = model.subset_texture_hashes.clone();
-        }
+    }
+
+    /// Queues a `Model3D` entity by evaluating its pose into a recycled `SkeletalPose` from `pose_pool`.
+    pub fn push_model_pooled(
+        &mut self,
+        layer: SceneLayer,
+        sort_key: f64,
+        entity_id: u64,
+        model: &Model3D,
+        style: (BlendMode, [f32; 4]),
+        buffers: (&mut PoseEvalScratch, &mut Vec<SkeletalPose>),
+    ) {
+        let (scratch, pose_pool) = buffers;
+        let mut pose = pose_pool.pop().unwrap_or_default();
+        model.evaluate_current_pose_into(scratch, &mut pose);
+        self.push_model_with_pose(layer, sort_key, entity_id, model, pose, style);
     }
 
     /// Queues all active parts of an assembled `PaperdollCharacter` (head, body, legs, weapons, mount).
@@ -600,6 +630,84 @@ impl SceneQueue {
         }
         if let Some(weapon_l) = &paperdoll.left_weapon {
             self.push_model(layer, sort_key, entity_id, weapon_l, blend_mode, tint);
+        }
+    }
+
+    /// Queues all active parts of a `PaperdollCharacter`, reusing pre-evaluated `(mount, body)` poses
+    /// and evaluating remaining parts into recycled `SkeletalPose` buffers from the pool.
+    pub fn push_paperdoll_with_poses_pooled(
+        &mut self,
+        sort: (SceneLayer, f64, u64),
+        paperdoll: &PaperdollCharacter,
+        pre_evaluated: (Option<SkeletalPose>, Option<SkeletalPose>),
+        style: (BlendMode, [f32; 4]),
+        buffers: (&mut PoseEvalScratch, &mut Vec<SkeletalPose>),
+    ) {
+        let (layer, sort_key, entity_id) = sort;
+        let (mount_pose, body_pose) = pre_evaluated;
+        let (scratch, pose_pool) = buffers;
+        if let Some(mount) = &paperdoll.mount {
+            match mount_pose {
+                Some(pose) => {
+                    self.push_model_with_pose(layer, sort_key, entity_id, mount, pose, style)
+                }
+                None => self.push_model_pooled(
+                    layer,
+                    sort_key,
+                    entity_id,
+                    mount,
+                    style,
+                    (scratch, pose_pool),
+                ),
+            }
+        }
+        if let Some(leg) = &paperdoll.leg {
+            self.push_model_pooled(layer, sort_key, entity_id, leg, style, (scratch, pose_pool));
+        }
+        if let Some(body) = &paperdoll.body {
+            match body_pose {
+                Some(pose) => {
+                    self.push_model_with_pose(layer, sort_key, entity_id, body, pose, style)
+                }
+                None => self.push_model_pooled(
+                    layer,
+                    sort_key,
+                    entity_id,
+                    body,
+                    style,
+                    (scratch, pose_pool),
+                ),
+            }
+        }
+        if let Some(head) = &paperdoll.head {
+            self.push_model_pooled(
+                layer,
+                sort_key,
+                entity_id,
+                head,
+                style,
+                (scratch, pose_pool),
+            );
+        }
+        if let Some(weapon_r) = &paperdoll.right_weapon {
+            self.push_model_pooled(
+                layer,
+                sort_key,
+                entity_id,
+                weapon_r,
+                style,
+                (scratch, pose_pool),
+            );
+        }
+        if let Some(weapon_l) = &paperdoll.left_weapon {
+            self.push_model_pooled(
+                layer,
+                sort_key,
+                entity_id,
+                weapon_l,
+                style,
+                (scratch, pose_pool),
+            );
         }
     }
 

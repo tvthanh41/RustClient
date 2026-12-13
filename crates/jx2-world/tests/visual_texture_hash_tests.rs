@@ -334,8 +334,8 @@ fn normal_npc_and_player_paperdoll_resolve_diffuse_texture_hashes_and_sort_scene
         SceneItem::Mesh(mesh_item) => {
             assert_eq!(mesh_item.texture_hash, Some(expected_npc_hash));
             assert_eq!(
-                mesh_item.subset_texture_hashes,
-                vec![Some(expected_npc_hash)]
+                mesh_item.subset_texture_hashes.as_ref(),
+                &[Some(expected_npc_hash)]
             );
         }
         other => panic!("expected SceneItem::Mesh for NormalNpc, got {other:?}"),
@@ -608,8 +608,8 @@ fn npc_029a_resolves_one_hash_per_subset() {
         SceneItem::Mesh(mesh_item) => {
             assert_eq!(mesh_item.texture_hash, Some(expected_sub0_hash));
             assert_eq!(
-                mesh_item.subset_texture_hashes,
-                vec![Some(expected_sub0_hash), Some(expected_sub1_hash)]
+                mesh_item.subset_texture_hashes.as_ref(),
+                &[Some(expected_sub0_hash), Some(expected_sub1_hash)]
             );
         }
         other => panic!("expected SceneItem::Mesh, got {other:?}"),

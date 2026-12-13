@@ -1,6 +1,6 @@
 # TASK-22-86A: Add reusable skeletal pose scratch/pool and `Arc` subset texture hashes in `jx2-render`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2.0h — stop and re-plan before exceeding 3.5h
@@ -46,10 +46,12 @@ Expect: all pass, 0 failed.
 - `WorldRenderBridge`, `GameSession`, `ScreenHost`, `UiRenderer`, or `EntityRenderPipeline::record_scene_queues` (owned by `TASK-22-86B`/`C` and `TASK-22-87B`).
 
 ## Done when
-- [ ] `evaluate_pose_into_matches_owned_and_reuses_buffers` and `scene_queue_drain_poses_preserves_capacity_and_order` pass; `PoseEvalScratch` has no `resolved` `Vec`, and `SceneMeshItem::subset_texture_hashes` uses `Arc<[Option<u32>]>` (production callers wired in `TASK-22-86B`).
-- [ ] Scoped tests pass: `cargo test -p jx2-render --lib --test model_tests --test scene_pipeline_tests --test entity_cache_eviction_tests --test entity_pipeline_cache_tests` and `cargo test -p jx2-world --test visual_texture_hash_tests`
-- [ ] Scoped lint, downstream check & format clean: `cargo clippy -p jx2-render --lib --test model_tests --test scene_pipeline_tests --test entity_cache_eviction_tests --test entity_pipeline_cache_tests -- -D warnings`, `cargo check -p jx2-world -p jx2-screens --tests`, and `cargo fmt -p jx2-render -p jx2-world -- --check`
-- [ ] Sweep: `rg -n 'subset_texture_hashes' crates/` shows `Arc<[Option<u32>]>` on `Model3D` and `SceneMeshItem` with no `.to_vec()`/`Vec` cloning per queued mesh.
+- [x] `evaluate_pose_into_matches_owned_and_reuses_buffers` and `scene_queue_drain_poses_preserves_capacity_and_order` pass; `PoseEvalScratch` has no `resolved` `Vec`, and `SceneMeshItem::subset_texture_hashes` uses `Arc<[Option<u32>]>` (production callers wired in `TASK-22-86B`).
+- [x] Scoped tests pass: `cargo test -p jx2-render --lib --test model_tests --test scene_pipeline_tests --test entity_cache_eviction_tests --test entity_pipeline_cache_tests` and `cargo test -p jx2-world --test visual_texture_hash_tests`
+- [x] Scoped lint, downstream check & format clean: `cargo clippy -p jx2-render --lib --test model_tests --test scene_pipeline_tests --test entity_cache_eviction_tests --test entity_pipeline_cache_tests -- -D warnings`, `cargo check -p jx2-world -p jx2-screens --tests`, and `cargo fmt -p jx2-render -p jx2-world -- --check`
+- [x] Sweep: `rg -n 'subset_texture_hashes' crates/` shows `Arc<[Option<u32>]>` on `Model3D` and `SceneMeshItem` with no `.to_vec()`/`Vec` cloning per queued mesh.
 
 ## Log (one line per work session, maximum 5)
 - 2026-12-13 — Split from `TASK-22-86`; removed redundant `resolved` `Vec` and listed all 4 `Arc<[Option<u32>]>` test sites.
+- 2026-12-13: 4 Neon — Added `PoseEvalScratch`, `evaluate_pose_into`/`default_bind_pose_into`, pooled `SceneQueue` pose draining/pushing, and `Arc<[Option<u32>]>` `subset_texture_hashes`; tests 117 passed; clippy/fmt clean.
+- 2026-12-13: 4 Neon — fix iteration 1: guard `evaluate_pose_into` `bone_map` fast path with clip pointer equality + name-lookup fallback, share static `OnceLock` empty `subset_texture_hashes` `Arc`; tests 114 passed

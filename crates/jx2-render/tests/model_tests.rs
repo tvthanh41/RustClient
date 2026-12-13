@@ -7,7 +7,8 @@ use std::sync::Arc;
 use jx2_render::{
     derive_local_bind_matrices, hash_gbk_path, mat4_invert, mat4_mul, AnimationClip,
     AnimationSetFile, AnimationTrackData, MeshBone, MeshFile, MeshSocket, MeshSubset, MeshVertex,
-    Model3D, PaperdollCharacter, SkeletalTrack, VertexMorphTrack, MAT4_IDENTITY,
+    Model3D, PaperdollCharacter, PoseEvalScratch, SkeletalPose, SkeletalTrack, VertexMorphTrack,
+    MAT4_IDENTITY,
 };
 use jx2_vfs::PakArchive;
 
@@ -755,4 +756,152 @@ fn socket_world_matrix_from_pose_matches_get_socket_world_matrix_and_paperdoll_s
         pd.left_weapon.as_ref().unwrap().world_transform,
         expected_hl
     );
+}
+
+#[test]
+fn evaluate_pose_into_matches_owned_and_reuses_buffers() {
+    // 1. Animated 3-bone mesh with mapped parent, unmapped child, and 2 sockets.
+    let mut mesh = make_synthetic_mesh(3, true);
+    let mut left_socket = MAT4_IDENTITY;
+    left_socket[3][0] = -4.0;
+    left_socket[3][2] = 2.0;
+    mesh.sockets.push(MeshSocket {
+        name: "S_HL".to_string(),
+        parent_bone_name: "Bone_2".to_string(),
+        parent_bone_index: Some(2),
+        local_matrix: left_socket,
+    });
+    let mesh = Arc::new(mesh);
+
+    // Only Bone_0 and Bone_1 have tracks; Bone_2 resolves via parent chain.
+    let mut anim_set = make_synthetic_anim_set(2, 3, 100.0);
+    if let AnimationTrackData::Skeletal(ref mut skel) = anim_set.clips[0].track {
+        // Scale parent bone 0 on frame 1 to verify socket scale stripping parity.
+        skel.matrices[1][0][0] = 2.0;
+        skel.matrices[1][1][1] = 2.0;
+        skel.matrices[1][2][2] = 2.0;
+    }
+    let anim_set = Arc::new(anim_set);
+    let clip = anim_set.clips[0].clone();
+
+    let mut model = Model3D::new(Arc::clone(&mesh), None, Some(Arc::clone(&anim_set)));
+    let mut scratch = PoseEvalScratch::default();
+    let mut out = SkeletalPose::default();
+
+    // Calling evaluate_pose_into before set_clip (unbound bone_map) still resolves tracks by name.
+    model.evaluate_pose_into(&clip, 50.0, true, &mut scratch, &mut out);
+    assert!(model.set_clip("stand"));
+    model.elapsed_ms = 50.0;
+    model.is_looping = true;
+    let expected_stand_50 = model.evaluate_pose();
+    assert_eq!(out, expected_stand_50);
+    assert_ne!(out.bone_palette, vec![MAT4_IDENTITY; 3]);
+
+    // Bound active clip (pointer-equal to get_active_clip) uses fast bone_map path and matches.
+    let active_clip = model.get_active_clip().unwrap();
+    model.evaluate_pose_into(active_clip, 50.0, true, &mut scratch, &mut out);
+    assert_eq!(out, expected_stand_50);
+
+    let bone_cap = out.bone_palette.capacity();
+    let socket_cap = out.socket_matrices.capacity();
+    let bone_ptr = out.bone_palette.as_ptr();
+    let socket_ptr = out.socket_matrices.as_ptr();
+    assert!(bone_cap >= 3);
+    assert!(socket_cap >= 2);
+
+    // Passing a different clip with reordered bone_names falls back to name lookup instead of stale bone_map.
+    let mut m_b1 = MAT4_IDENTITY;
+    m_b1[3] = [10.0, 20.0, 30.0, 1.0];
+    let mut m_b0 = MAT4_IDENTITY;
+    m_b0[3] = [1.0, 2.0, 3.0, 1.0];
+    let reordered_clip = AnimationClip {
+        name: "reordered".to_string(),
+        anim_type: 10,
+        track: AnimationTrackData::Skeletal(SkeletalTrack {
+            bone_names: vec!["Bone_1".to_string(), "Bone_0".to_string()],
+            num_frames: 1,
+            frame_interval: 100.0,
+            matrices: vec![m_b1, m_b0],
+        }),
+    };
+    let mut ref_model = Model3D::new(
+        Arc::clone(&mesh),
+        None,
+        Some(Arc::new(AnimationSetFile {
+            mask: 0,
+            clips: vec![reordered_clip.clone()],
+        })),
+    );
+    assert!(ref_model.set_clip("reordered"));
+    let expected_reordered = ref_model.evaluate_pose();
+    model.evaluate_pose_into(&reordered_clip, 0.0, true, &mut scratch, &mut out);
+    assert_eq!(out, expected_reordered);
+    assert_eq!(out.bone_palette.capacity(), bone_cap);
+    assert_eq!(out.socket_matrices.capacity(), socket_cap);
+    assert_eq!(out.bone_palette.as_ptr(), bone_ptr);
+    assert_eq!(out.socket_matrices.as_ptr(), socket_ptr);
+
+    // Subsequent animated calls (looping and non-looping clamped) match owned output without realloc.
+    for &(time_ms, looping) in &[(0.0, true), (150.0, true), (500.0, false)] {
+        model.elapsed_ms = time_ms;
+        model.is_looping = looping;
+        model.evaluate_pose_into(&clip, time_ms, looping, &mut scratch, &mut out);
+        assert_eq!(out, model.evaluate_pose());
+        assert_eq!(out.bone_palette.capacity(), bone_cap);
+        assert_eq!(out.socket_matrices.capacity(), socket_cap);
+        assert_eq!(out.bone_palette.as_ptr(), bone_ptr);
+        assert_eq!(out.socket_matrices.as_ptr(), socket_ptr);
+    }
+
+    // 2. Bind pose into reused buffer matches default_bind_pose and keeps capacities.
+    model.default_bind_pose_into(&mut out);
+    assert_eq!(out, model.default_bind_pose());
+    assert_eq!(out.bone_palette, vec![MAT4_IDENTITY; 3]);
+    assert_eq!(out.bone_palette.capacity(), bone_cap);
+    assert_eq!(out.socket_matrices.capacity(), socket_cap);
+    assert_eq!(out.bone_palette.as_ptr(), bone_ptr);
+    assert_eq!(out.socket_matrices.as_ptr(), socket_ptr);
+
+    // 3. Zero-frame clip falls back to bind pose without reallocating.
+    let empty_clip = AnimationClip {
+        name: "empty".to_string(),
+        anim_type: 10,
+        track: AnimationTrackData::Skeletal(SkeletalTrack {
+            bone_names: Vec::new(),
+            num_frames: 0,
+            frame_interval: 0.0,
+            matrices: Vec::new(),
+        }),
+    };
+    model.evaluate_pose_into(&empty_clip, 25.0, true, &mut scratch, &mut out);
+    assert_eq!(out, model.default_bind_pose());
+    assert_eq!(out.bone_palette.capacity(), bone_cap);
+    assert_eq!(out.socket_matrices.capacity(), socket_cap);
+
+    // 4. Zero-bone mesh with a socket preserves socket local matrix and buffer capacities.
+    let mut zero_bone_mesh = make_synthetic_mesh(0, false);
+    let mut socket_mat = MAT4_IDENTITY;
+    socket_mat[3] = [2.0, 3.0, 4.0, 1.0];
+    zero_bone_mesh.sockets.push(MeshSocket {
+        name: "S_ORIGIN".to_string(),
+        parent_bone_name: String::new(),
+        parent_bone_index: None,
+        local_matrix: socket_mat,
+    });
+    let zero_model = Model3D::new(Arc::new(zero_bone_mesh), None, None);
+
+    zero_model.evaluate_pose_into(&clip, 50.0, true, &mut scratch, &mut out);
+    assert_eq!(out, zero_model.evaluate_pose());
+    assert!(out.bone_palette.is_empty());
+    assert_eq!(out.socket_matrices, vec![socket_mat]);
+    assert_eq!(out.bone_palette.capacity(), bone_cap);
+    assert_eq!(out.socket_matrices.capacity(), socket_cap);
+    assert_eq!(out.bone_palette.as_ptr(), bone_ptr);
+    assert_eq!(out.socket_matrices.as_ptr(), socket_ptr);
+
+    zero_model.default_bind_pose_into(&mut out);
+    assert_eq!(out, zero_model.default_bind_pose());
+    assert_eq!(out.socket_matrices, vec![socket_mat]);
+    assert_eq!(out.bone_palette.capacity(), bone_cap);
+    assert_eq!(out.socket_matrices.capacity(), socket_cap);
 }

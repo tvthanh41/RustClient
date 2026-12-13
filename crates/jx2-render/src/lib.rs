@@ -66,8 +66,8 @@ pub use mesh::{
     MeshVertex, MESH_MAGIC, MIN_MESH_HEADER_SIZE,
 };
 pub use model::{
-    mat4_invert, mat4_lerp, mat4_mul, Model3D, PaperdollCharacter, SkeletalPose, SocketAttachment,
-    MAT4_IDENTITY,
+    mat4_invert, mat4_lerp, mat4_mul, Model3D, PaperdollCharacter, PoseEvalScratch, SkeletalPose,
+    SocketAttachment, MAT4_IDENTITY,
 };
 pub use npcres::{
     decode_gbk_text, hash_gbk_path, read_vfs_gbk, CharacterBodyType, CharacterTypeEntry,

@@ -4,7 +4,7 @@
 //! Implements hardware skeletal animation pose evaluation, vertex morphing,
 //! socket attachment (weapons/mounts), and synchronized multi-part Paperdoll rendering.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::animation::{AnimationClip, AnimationSetFile, SkeletalTrack};
 use crate::material::MaterialFile;
@@ -75,7 +75,7 @@ pub fn mat4_lerp(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4], t: f32) -> [[f32; 4]; 4] 
 }
 
 /// Evaluated skeletal pose containing final bone skinning and socket matrices.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct SkeletalPose {
     /// Palette of final bone transformation matrices for GPU vertex skinning:
     /// `M_final[i] = M_offset[i] * M_anim[i]`.
@@ -106,7 +106,7 @@ pub struct Model3D {
     /// Resolved diffuse texture VFS path hash, if available.
     pub texture_hash: Option<u32>,
     /// Per-subset resolved diffuse texture VFS path hashes (indexed by material subset).
-    pub subset_texture_hashes: Vec<Option<u32>>,
+    pub subset_texture_hashes: Arc<[Option<u32>]>,
     /// Animation set file containing animation clips.
     pub anim_set: Option<Arc<AnimationSetFile>>,
     /// Currently playing animation clip name.
@@ -125,12 +125,24 @@ pub struct Model3D {
     bone_map: Vec<Option<usize>>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum BoneAnimState {
     Unvisited,
     Visiting,
     /// `Some(model-space animated matrix)`, or `None` when the whole parent chain is unmapped.
     Resolved(Option<[[f32; 4]; 4]>),
+}
+
+/// Reusable scratch buffer for [`Model3D::evaluate_pose_into`] bone hierarchy traversal.
+#[derive(Default, Debug)]
+pub struct PoseEvalScratch {
+    states: Vec<BoneAnimState>,
+}
+
+/// Shared empty slice for `subset_texture_hashes` to avoid per-call `ArcInner` heap allocations.
+pub(crate) fn empty_subset_texture_hashes() -> Arc<[Option<u32>]> {
+    static EMPTY: OnceLock<Arc<[Option<u32>]>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| Arc::from([])))
 }
 
 impl Model3D {
@@ -145,7 +157,7 @@ impl Model3D {
             mesh,
             material,
             texture_hash: None,
-            subset_texture_hashes: Vec::new(),
+            subset_texture_hashes: empty_subset_texture_hashes(),
             anim_set,
             active_clip: None,
             elapsed_ms: 0.0,
@@ -165,8 +177,8 @@ impl Model3D {
 
     /// Sets per-subset resolved diffuse texture VFS path hashes on this model.
     #[must_use]
-    pub fn with_subset_texture_hashes(mut self, hashes: Vec<Option<u32>>) -> Self {
-        self.subset_texture_hashes = hashes;
+    pub fn with_subset_texture_hashes(mut self, hashes: impl Into<Arc<[Option<u32>]>>) -> Self {
+        self.subset_texture_hashes = hashes.into();
         self
     }
 
@@ -261,36 +273,72 @@ impl Model3D {
 
     /// Evaluates the current skeletal skinning pose and socket matrices.
     pub fn evaluate_pose(&self) -> SkeletalPose {
-        let bone_count = self.mesh.bones.len();
-        let socket_count = self.mesh.sockets.len();
+        let mut scratch = PoseEvalScratch::default();
+        let mut out = SkeletalPose::default();
+        self.evaluate_current_pose_into(&mut scratch, &mut out);
+        out
+    }
 
-        let clip = match self.get_active_clip() {
-            Some(c) => c,
-            None => return self.default_bind_pose(),
-        };
-
-        let skel = match clip.as_skeletal() {
-            Some(s) => s,
-            None => return self.default_bind_pose(),
-        };
-
-        if skel.num_frames == 0 || skel.frame_interval <= 0.0 {
-            return self.default_bind_pose();
+    pub(crate) fn evaluate_current_pose_into(
+        &self,
+        scratch: &mut PoseEvalScratch,
+        out: &mut SkeletalPose,
+    ) {
+        match self.get_active_clip() {
+            Some(clip) => {
+                self.evaluate_pose_inner(clip, self.elapsed_ms, self.is_looping, true, scratch, out)
+            }
+            None => self.default_bind_pose_into(out),
         }
+    }
 
+    /// Evaluates a skeletal animation clip into `out` while reusing `scratch` and `out` buffers.
+    pub fn evaluate_pose_into(
+        &self,
+        anim: &AnimationClip,
+        time_ms: f32,
+        looping: bool,
+        scratch: &mut PoseEvalScratch,
+        out: &mut SkeletalPose,
+    ) {
+        // Reuse pre-bound O(1) bone_map only when `anim` is the exact active clip; fall back otherwise.
+        let use_bone_map = self
+            .get_active_clip()
+            .is_some_and(|c| std::ptr::eq(c, anim));
+        self.evaluate_pose_inner(anim, time_ms, looping, use_bone_map, scratch, out);
+    }
+
+    fn evaluate_pose_inner(
+        &self,
+        anim: &AnimationClip,
+        time_ms: f32,
+        looping: bool,
+        use_bone_map: bool,
+        scratch: &mut PoseEvalScratch,
+        out: &mut SkeletalPose,
+    ) {
+        let skel = match anim.as_skeletal() {
+            Some(s) if s.num_frames > 0 && s.frame_interval > 0.0 => s,
+            _ => {
+                self.default_bind_pose_into(out);
+                return;
+            }
+        };
+
+        let bone_count = self.mesh.bones.len();
         let frames = skel.num_frames as f32;
         let interval = skel.frame_interval;
         let total_dur = frames * interval;
 
-        let curr_time = if self.is_looping && total_dur > 0.0 {
-            self.elapsed_ms % total_dur
+        let curr_time = if looping && total_dur > 0.0 {
+            time_ms % total_dur
         } else {
-            self.elapsed_ms.min(total_dur)
+            time_ms.min(total_dur)
         };
 
         let frame_f = (curr_time / interval).max(0.0);
         let frame_a = (frame_f.floor() as usize).min(skel.num_frames as usize - 1);
-        let frame_b = if self.is_looping {
+        let frame_b = if looping {
             (frame_a + 1) % (skel.num_frames as usize)
         } else {
             (frame_a + 1).min(skel.num_frames as usize - 1)
@@ -302,6 +350,7 @@ impl Model3D {
         fn resolve_bone(
             model: &Model3D,
             skel: &SkeletalTrack,
+            use_bone_map: bool,
             frame: (usize, usize, f32),
             states: &mut [BoneAnimState],
             i: usize,
@@ -314,18 +363,23 @@ impl Model3D {
             states[i] = BoneAnimState::Visiting;
 
             let bone = &model.mesh.bones[i];
-            let result = if let Some(Some(track_idx)) = model.bone_map.get(i) {
+            let track_idx = if use_bone_map {
+                model.bone_map.get(i).copied().flatten()
+            } else {
+                skel.find_bone_index(&bone.name)
+            };
+            let result = if let Some(track_idx) = track_idx {
                 let (frame_a, frame_b, t) = frame;
                 let m_a = skel
-                    .get_bone_matrix(*track_idx, frame_a)
+                    .get_bone_matrix(track_idx, frame_a)
                     .unwrap_or(bone.local_bind_matrix);
                 let m_b = skel
-                    .get_bone_matrix(*track_idx, frame_b)
+                    .get_bone_matrix(track_idx, frame_b)
                     .unwrap_or(bone.local_bind_matrix);
                 Some(mat4_lerp(&m_a, &m_b, t))
             } else if let Some(parent_idx) = bone.parent_index {
                 if parent_idx < model.mesh.bones.len() {
-                    resolve_bone(model, skel, frame, states, parent_idx)
+                    resolve_bone(model, skel, use_bone_map, frame, states, parent_idx)
                         .map(|parent_anim_m| mat4_mul(&bone.local_bind_matrix, &parent_anim_m))
                 } else {
                     None
@@ -338,29 +392,39 @@ impl Model3D {
             result
         }
 
-        let mut states = vec![BoneAnimState::Unvisited; bone_count];
+        scratch.states.clear();
+        scratch.states.resize(bone_count, BoneAnimState::Unvisited);
         let frame = (frame_a, frame_b, t);
-        let resolved: Vec<Option<[[f32; 4]; 4]>> = (0..bone_count)
-            .map(|i| resolve_bone(self, skel, frame, &mut states, i))
-            .collect();
+        for i in 0..bone_count {
+            resolve_bone(self, skel, use_bone_map, frame, &mut scratch.states, i);
+        }
+
+        let resolved_anim = |idx: usize| -> Option<[[f32; 4]; 4]> {
+            match scratch.states.get(idx).copied() {
+                Some(BoneAnimState::Resolved(m)) => m,
+                _ => None,
+            }
+        };
 
         // 2. Evaluate final skinning bone matrices
-        let mut bone_palette = Vec::with_capacity(bone_count);
+        out.bone_palette.clear();
+        out.bone_palette.reserve(bone_count);
         for (i, bone) in self.mesh.bones.iter().enumerate() {
             // M_final = M_offset * M_anim
-            let final_m = match resolved[i] {
+            let final_m = match resolved_anim(i) {
                 Some(anim_m) => mat4_mul(&bone.offset_matrix, &anim_m),
                 None => MAT4_IDENTITY,
             };
-            bone_palette.push(final_m);
+            out.bone_palette.push(final_m);
         }
 
         // 3. Evaluate socket model-space matrices
-        let mut socket_matrices = Vec::with_capacity(socket_count);
+        out.socket_matrices.clear();
+        out.socket_matrices.reserve(self.mesh.sockets.len());
         for socket in &self.mesh.sockets {
             let parent_anim_m = socket
                 .parent_bone_index
-                .and_then(|idx| resolved.get(idx).copied().flatten())
+                .and_then(resolved_anim)
                 .unwrap_or(MAT4_IDENTITY);
 
             // Legacy divides out the parent's row lengths (represent3.dll 0x1001ce94..0x1001cfc7); row 3 untouched.
@@ -373,12 +437,8 @@ impl Model3D {
                     row[2] /= len;
                 }
             }
-            socket_matrices.push(mat4_mul(&socket.local_matrix, &parent_unscaled));
-        }
-
-        SkeletalPose {
-            bone_palette,
-            socket_matrices,
+            out.socket_matrices
+                .push(mat4_mul(&socket.local_matrix, &parent_unscaled));
         }
     }
 
@@ -433,15 +493,22 @@ impl Model3D {
         Some(out)
     }
 
+    /// Computes the default un-animated bind pose into `out` while reusing its buffers.
+    pub fn default_bind_pose_into(&self, out: &mut SkeletalPose) {
+        out.bone_palette.clear();
+        out.bone_palette
+            .resize(self.mesh.bones.len(), MAT4_IDENTITY);
+        out.socket_matrices.clear();
+        out.socket_matrices.reserve(self.mesh.sockets.len());
+        out.socket_matrices
+            .extend(self.mesh.sockets.iter().map(|s| s.local_matrix));
+    }
+
     /// Computes the default un-animated bind pose.
     pub fn default_bind_pose(&self) -> SkeletalPose {
-        let bone_count = self.mesh.bones.len();
-        let bone_palette = vec![MAT4_IDENTITY; bone_count];
-        let socket_matrices = self.mesh.sockets.iter().map(|s| s.local_matrix).collect();
-        SkeletalPose {
-            bone_palette,
-            socket_matrices,
-        }
+        let mut out = SkeletalPose::default();
+        self.default_bind_pose_into(&mut out);
+        out
     }
 
     /// Computes the world-space transformation matrix for a named socket from a pre-evaluated pose.
@@ -706,5 +773,70 @@ impl PaperdollCharacter {
             models.push(rw);
         }
         models
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::animation::{AnimationTrackData, SkeletalTrack};
+    use crate::mesh::{BoneKind, MeshBone, MeshId, MeshSubset, MeshVertex};
+
+    #[test]
+    fn pose_eval_scratch_reuses_states_buffer_without_reallocation() {
+        let bones: Vec<MeshBone> = (0..4usize)
+            .map(|i| MeshBone {
+                name: format!("Bone_{i}"),
+                parent_name: if i > 0 {
+                    format!("Bone_{}", i - 1)
+                } else {
+                    String::new()
+                },
+                parent_index: i.checked_sub(1),
+                kind: BoneKind::Standard,
+                local_bind_matrix: MAT4_IDENTITY,
+                offset_matrix: MAT4_IDENTITY,
+            })
+            .collect();
+        let mesh = Arc::new(MeshFile {
+            id: MeshId::next(),
+            vertices: vec![MeshVertex::default()],
+            indices: vec![0, 0, 0],
+            subsets: vec![MeshSubset {
+                index_start: 0,
+                index_count: 3,
+                material_id: 0,
+            }],
+            bones,
+            sockets: Vec::new(),
+            max_blend_weights_per_vertex: 1,
+        });
+        let clip = AnimationClip {
+            name: "stand".to_string(),
+            anim_type: 10,
+            track: AnimationTrackData::Skeletal(SkeletalTrack {
+                bone_names: vec!["Bone_0".to_string()],
+                num_frames: 2,
+                frame_interval: 100.0,
+                matrices: vec![MAT4_IDENTITY, MAT4_IDENTITY],
+            }),
+        };
+        let anim_set = Arc::new(AnimationSetFile {
+            mask: 0,
+            clips: vec![clip.clone()],
+        });
+        let mut model = Model3D::new(mesh, None, Some(anim_set));
+        assert!(model.set_clip("stand"));
+
+        let mut scratch = PoseEvalScratch::default();
+        let mut out = SkeletalPose::default();
+        model.evaluate_pose_into(&clip, 0.0, true, &mut scratch, &mut out);
+        let states_cap = scratch.states.capacity();
+        let states_ptr = scratch.states.as_ptr();
+        assert!(states_cap >= 4);
+
+        model.evaluate_pose_into(&clip, 50.0, true, &mut scratch, &mut out);
+        assert_eq!(scratch.states.capacity(), states_cap);
+        assert_eq!(scratch.states.as_ptr(), states_ptr);
     }
 }

@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use jx2_render::{
     apply_opacity_mask_if_opaque, calculate_isometric_sort_key, clear_color_target,
-    resolve_material_slot, resolve_subset_blend_mode, BlendMode, D3dMaterial, EntityRenderPipeline,
-    EntityTextureCache, GpuSkinnedVertex, GpuSpriteVertex, GraphicsContext, MaterialFile,
-    MaterialSubset, MaterialSubsetFlags, MaterialTextureStage, MeshFile, MeshSubset, MeshVertex,
-    Model3D, ModelUniforms, PaperdollCharacter, RenderConfig, SceneItem, SceneLayer, SceneQueue,
-    SkinnedSceneUniforms, SpriteQuad, MAT4_IDENTITY, SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,
+    resolve_material_slot, resolve_subset_blend_mode, BlendMode, BoneKind, D3dMaterial,
+    EntityRenderPipeline, EntityTextureCache, GpuSkinnedVertex, GpuSpriteVertex, GraphicsContext,
+    MaterialFile, MaterialSubset, MaterialSubsetFlags, MaterialTextureStage, MeshBone, MeshFile,
+    MeshId, MeshSubset, MeshVertex, Model3D, ModelUniforms, PaperdollCharacter, PoseEvalScratch,
+    RenderConfig, SceneItem, SceneLayer, SceneQueue, SkeletalPose, SkinnedSceneUniforms,
+    SpriteQuad, MAT4_IDENTITY, SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,
 };
 use jx2_vfs::PakArchive;
 
@@ -972,8 +973,8 @@ fn two_subset_model_draws_two_ranges_with_distinct_textures() {
         panic!("expected SceneItem::Mesh");
     };
     assert_eq!(
-        queued_mesh.subset_texture_hashes,
-        vec![Some(red_hash), Some(blue_hash)]
+        queued_mesh.subset_texture_hashes.as_ref(),
+        &[Some(red_hash), Some(blue_hash)]
     );
 
     pipeline.render_scene_queue(
@@ -1367,4 +1368,225 @@ fn test_headless_depth_disabled_mesh_renders_over_closer_opaque_mesh() {
         outer[0] >= 245 && outer[2] <= 10,
         "outer region must retain opaque red mesh, got {outer:?}"
     );
+}
+
+fn make_boned_test_mesh(bone_count: usize) -> Arc<MeshFile> {
+    let bones = (0..bone_count)
+        .map(|i| MeshBone {
+            name: format!("Bone_{i}"),
+            parent_name: if i > 0 {
+                format!("Bone_{}", i - 1)
+            } else {
+                String::new()
+            },
+            parent_index: i.checked_sub(1),
+            kind: BoneKind::Standard,
+            local_bind_matrix: MAT4_IDENTITY,
+            offset_matrix: MAT4_IDENTITY,
+        })
+        .collect();
+    Arc::new(MeshFile {
+        id: MeshId::next(),
+        vertices: vec![MeshVertex::default()],
+        indices: vec![0, 0, 0],
+        subsets: vec![MeshSubset {
+            index_start: 0,
+            index_count: 3,
+            material_id: 0,
+        }],
+        bones,
+        sockets: Vec::new(),
+        max_blend_weights_per_vertex: if bone_count > 0 { 1 } else { 0 },
+    })
+}
+
+#[test]
+fn scene_queue_drain_poses_preserves_capacity_and_order() {
+    let model_a = Model3D::new(make_boned_test_mesh(6), None, None)
+        .with_subset_texture_hashes([Some(0x1111_0001), Some(0x1111_0002)]);
+    let model_b = Model3D::new(make_boned_test_mesh(2), None, None)
+        .with_subset_texture_hashes([Some(0x2222_0001)]);
+
+    let mut queue = SceneQueue::new();
+    let mut scratch = PoseEvalScratch::default();
+    let mut pool: Vec<SkeletalPose> = Vec::new();
+    let style = (BlendMode::Opaque, [1.0, 1.0, 1.0, 1.0]);
+
+    // Frame 1: push mesh A (6 bones), a sprite, and mesh B (2 bones).
+    queue.push_model_pooled(
+        SceneLayer::WorldEntity,
+        10.0,
+        1,
+        &model_a,
+        style,
+        (&mut scratch, &mut pool),
+    );
+    queue.push_sprite(
+        SceneLayer::WorldEntity,
+        15.0,
+        2,
+        make_dummy_sprite_quad(0.0, 0.0),
+        BlendMode::AlphaBlend,
+        99,
+    );
+    queue.push_model_pooled(
+        SceneLayer::WorldEntity,
+        20.0,
+        3,
+        &model_b,
+        style,
+        (&mut scratch, &mut pool),
+    );
+    assert!(!queue.is_sorted());
+
+    let (cap_a, ptr_a, cap_b, ptr_b) = {
+        let items = queue.items();
+        assert_eq!(items.len(), 3);
+        let SceneItem::Mesh(item_a) = &items[0].item else {
+            panic!("expected mesh item A");
+        };
+        let SceneItem::Mesh(item_b) = &items[2].item else {
+            panic!("expected mesh item B");
+        };
+        assert!(Arc::ptr_eq(
+            &item_a.subset_texture_hashes,
+            &model_a.subset_texture_hashes
+        ));
+        assert!(Arc::ptr_eq(
+            &item_b.subset_texture_hashes,
+            &model_b.subset_texture_hashes
+        ));
+        (
+            item_a.pose.bone_palette.capacity(),
+            item_a.pose.bone_palette.as_ptr(),
+            item_b.pose.bone_palette.capacity(),
+            item_b.pose.bone_palette.as_ptr(),
+        )
+    };
+    assert!(cap_a >= 6);
+    assert!(cap_b >= 2);
+
+    // Drain in reverse so pool.pop() hands back A then B in FIFO order.
+    queue.drain_poses_into(&mut pool);
+    assert!(queue.is_empty());
+    assert_eq!(queue.len(), 0);
+    assert!(queue.is_sorted());
+    assert_eq!(pool.len(), 2);
+    assert_eq!(pool[0].bone_palette.as_ptr(), ptr_b);
+    assert_eq!(pool[1].bone_palette.as_ptr(), ptr_a);
+
+    // Frame 2: re-push A, sprite, B; poses are reused in FIFO order with zero reallocation.
+    queue.push_model_pooled(
+        SceneLayer::WorldEntity,
+        10.0,
+        1,
+        &model_a,
+        style,
+        (&mut scratch, &mut pool),
+    );
+    queue.push_sprite(
+        SceneLayer::WorldEntity,
+        15.0,
+        2,
+        make_dummy_sprite_quad(0.0, 0.0),
+        BlendMode::AlphaBlend,
+        99,
+    );
+    queue.push_model_pooled(
+        SceneLayer::WorldEntity,
+        20.0,
+        3,
+        &model_b,
+        style,
+        (&mut scratch, &mut pool),
+    );
+    assert!(pool.is_empty());
+
+    let items = queue.items();
+    assert_eq!(items[0].insert_order, 0);
+    assert_eq!(items[1].insert_order, 1);
+    assert_eq!(items[2].insert_order, 2);
+    let SceneItem::Mesh(item_a2) = &items[0].item else {
+        panic!("expected mesh item A on frame 2");
+    };
+    let SceneItem::Mesh(item_b2) = &items[2].item else {
+        panic!("expected mesh item B on frame 2");
+    };
+    assert_eq!(item_a2.pose.bone_palette.capacity(), cap_a);
+    assert_eq!(item_a2.pose.bone_palette.as_ptr(), ptr_a);
+    assert_eq!(item_b2.pose.bone_palette.capacity(), cap_b);
+    assert_eq!(item_b2.pose.bone_palette.as_ptr(), ptr_b);
+    assert!(Arc::ptr_eq(
+        &item_a2.subset_texture_hashes,
+        &model_a.subset_texture_hashes
+    ));
+    assert!(Arc::ptr_eq(
+        &item_b2.subset_texture_hashes,
+        &model_b.subset_texture_hashes
+    ));
+
+    // Paperdoll pooled push also reuses drained poses and shares subset_texture_hashes Arc.
+    queue.drain_poses_into(&mut pool);
+    assert_eq!(pool.len(), 2);
+
+    let mut pd = PaperdollCharacter::new();
+    pd.body = Some(model_a.clone());
+    pd.head = Some(model_b.clone());
+    let mut pre_body = pool.pop().unwrap();
+    pd.body
+        .as_ref()
+        .unwrap()
+        .default_bind_pose_into(&mut pre_body);
+    queue.push_paperdoll_with_poses_pooled(
+        (SceneLayer::WorldEntity, 30.0, 7),
+        &pd,
+        (None, Some(pre_body)),
+        style,
+        (&mut scratch, &mut pool),
+    );
+    assert!(pool.is_empty());
+    assert_eq!(queue.len(), 2);
+    let SceneItem::Mesh(pd_body) = &queue.items()[0].item else {
+        panic!("expected paperdoll body mesh");
+    };
+    let SceneItem::Mesh(pd_head) = &queue.items()[1].item else {
+        panic!("expected paperdoll head mesh");
+    };
+    assert_eq!(pd_body.pose.bone_palette.as_ptr(), ptr_a);
+    assert_eq!(pd_head.pose.bone_palette.as_ptr(), ptr_b);
+    assert!(Arc::ptr_eq(
+        &pd_body.subset_texture_hashes,
+        &model_a.subset_texture_hashes
+    ));
+    assert!(Arc::ptr_eq(
+        &pd_head.subset_texture_hashes,
+        &model_b.subset_texture_hashes
+    ));
+
+    // Empty subset_texture_hashes share one static Arc across Model3D::new and push_mesh_with_flags.
+    let empty_model_1 = Model3D::new(make_boned_test_mesh(1), None, None);
+    let empty_model_2 = Model3D::new(make_boned_test_mesh(1), None, None);
+    assert!(Arc::ptr_eq(
+        &empty_model_1.subset_texture_hashes,
+        &empty_model_2.subset_texture_hashes
+    ));
+    queue.push_vfx_mesh(
+        SceneLayer::SkyOverlay,
+        40.0,
+        9,
+        make_boned_test_mesh(1),
+        SkeletalPose::default(),
+        None,
+        jx2_render::MAT4_IDENTITY,
+        BlendMode::Additive,
+        [1.0, 1.0, 1.0, 1.0],
+        true,
+    );
+    let SceneItem::Mesh(vfx_item) = &queue.items()[2].item else {
+        panic!("expected vfx mesh item");
+    };
+    assert!(Arc::ptr_eq(
+        &vfx_item.subset_texture_hashes,
+        &empty_model_1.subset_texture_hashes
+    ));
 }
