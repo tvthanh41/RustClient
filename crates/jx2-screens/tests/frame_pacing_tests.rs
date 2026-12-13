@@ -86,3 +86,68 @@ fn discrete_input_wakes_immediately_while_cursor_moved_coalesces() {
     assert!(!after_consumed);
     assert_eq!(consumed_deadline, click_deadline);
 }
+
+#[test]
+fn late_polls_keep_phase_and_stalls_rebase() {
+    let t0 = Instant::now();
+    let interval = Duration::from_millis(10);
+    assert_eq!(frame_interval_for_paint_fps(100), Some(interval));
+
+    // Sub-interval lateness holds the 10, 20, 30 ms cadence phase without drift.
+    let mut pacer = FramePacer::new(100, t0);
+    assert_eq!(
+        pacer.poll_redraw(t0),
+        (true, t0 + Duration::from_millis(10))
+    );
+    assert_eq!(
+        pacer.poll_redraw(t0 + Duration::from_millis(12)),
+        (true, t0 + Duration::from_millis(20))
+    );
+    assert_eq!(
+        pacer.poll_redraw(t0 + Duration::from_millis(21)),
+        (true, t0 + Duration::from_millis(30))
+    );
+    // Polling again at the same instant does not trigger a second redraw.
+    assert_eq!(
+        pacer.poll_redraw(t0 + Duration::from_millis(21)),
+        (false, t0 + Duration::from_millis(30))
+    );
+
+    // Exact 1-interval lateness (due at 10 ms, polled at 20 ms) rebases to 30 ms.
+    let mut exact_late = FramePacer::new(100, t0);
+    assert_eq!(
+        exact_late.poll_redraw(t0),
+        (true, t0 + Duration::from_millis(10))
+    );
+    assert_eq!(
+        exact_late.poll_redraw(t0 + Duration::from_millis(20)),
+        (true, t0 + Duration::from_millis(30))
+    );
+    assert_eq!(
+        exact_late.poll_redraw(t0 + Duration::from_millis(20)),
+        (false, t0 + Duration::from_millis(30))
+    );
+
+    // Multi-interval stall rebases from now + interval and does not emit burst catch-up frames.
+    assert_eq!(
+        exact_late.poll_redraw(t0 + Duration::from_millis(85)),
+        (true, t0 + Duration::from_millis(95))
+    );
+    assert_eq!(
+        exact_late.poll_redraw(t0 + Duration::from_millis(85)),
+        (false, t0 + Duration::from_millis(95))
+    );
+
+    // When both the timer is due and discrete input is pending, due-timer phase wins and clears the flag.
+    let mut tie = FramePacer::new(100, t0);
+    assert_eq!(tie.poll_redraw(t0), (true, t0 + Duration::from_millis(10)));
+    tie.note_input_event(false, true);
+    assert_eq!(
+        tie.poll_redraw(t0 + Duration::from_millis(12)),
+        (true, t0 + Duration::from_millis(20))
+    );
+    assert_eq!(
+        tie.poll_redraw(t0 + Duration::from_millis(13)),
+        (false, t0 + Duration::from_millis(20))
+    );
+}

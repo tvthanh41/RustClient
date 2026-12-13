@@ -15,6 +15,9 @@ use jx2_item::ItemAttributeTables;
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_screens::diagnostics::{append_log_line, init_diagnostics, ActiveLog, LogOptions};
 use jx2_screens::frame_pacing::FramePacer;
+use jx2_screens::frame_telemetry::{
+    FrameKind, FrameStageDurations, FrameTelemetry, WindowGraphicsInfo,
+};
 use jx2_screens::host::{
     load_runtime_fonts, open_legacy_sprite_source, ScreenHost, WorldBootstrap,
 };
@@ -65,6 +68,7 @@ struct ActiveWindow {
     unresolvable_sprite_keys: HashSet<SpriteKey>,
     started_at: Instant,
     frame_pacer: FramePacer,
+    frame_telemetry: FrameTelemetry,
     surface_size: (u32, u32),
     modifiers: ModifiersState,
 }
@@ -222,6 +226,9 @@ impl ScreenApp {
             )
         };
         let context = GraphicsContext::new_windowed(raw_window, RenderConfig::default())?;
+        if let Some(info) = WindowGraphicsInfo::from_context(&context, paint_fps) {
+            info.log_window_graphics_config();
+        }
         let mut atlas = if sprite_source.is_some() {
             UiSpriteAtlas::new(DEFAULT_ATLAS_SIZE)
         } else {
@@ -250,6 +257,7 @@ impl ScreenApp {
         };
         window.borrow().request_redraw();
 
+        let now = Instant::now();
         Ok(ActiveWindow {
             window,
             context,
@@ -264,8 +272,9 @@ impl ScreenApp {
             sprite_source,
             synced_tree_revision: None,
             unresolvable_sprite_keys: HashSet::new(),
-            started_at: Instant::now(),
-            frame_pacer: FramePacer::new(paint_fps, Instant::now()),
+            started_at: now,
+            frame_pacer: FramePacer::new(paint_fps, now),
+            frame_telemetry: FrameTelemetry::new(now),
             surface_size,
             modifiers: ModifiersState::empty(),
         })
@@ -584,8 +593,10 @@ impl ApplicationHandler for ScreenApp {
                 if active.surface_size.0 == 0 || active.surface_size.1 == 0 {
                     return;
                 }
+                let frame_start = Instant::now();
                 let now_ms = elapsed_ms(active.started_at);
                 let metrics = FontMetrics::new(&active.fonts);
+                let t_tick = Instant::now();
                 active.host.tick_with(now_ms, &metrics);
                 if let Some(outcome) = active.host.take_last_automation_outcome() {
                     tracing::debug!(
@@ -594,136 +605,220 @@ impl ApplicationHandler for ScreenApp {
                         "automation QoL tick outcome"
                     );
                 }
+                let tick = t_tick.elapsed();
                 let is_world =
                     active.world_renderer.is_some() && active.host.world_render_inputs().is_some();
                 let is_role_preview = !is_world && active.host.role_preview_inputs().is_some();
-                let frame_lists = if is_role_preview {
+                let (frame_lists, draw_list_dur, atlas_sync) = if is_role_preview {
+                    let t_draw = Instant::now();
                     let (bg, fg) = active.host.draw_login_layers(now_ms, &metrics);
+                    let draw_list_dur = t_draw.elapsed();
+                    let t_atlas = Instant::now();
                     if let Err(err) = active.sync_sprite_atlas(&[&bg, &fg]) {
                         self.fatal_error = Some(err.into());
                         event_loop.exit();
                         return;
                     }
-                    FrameDrawLists::LoginPreview { bg, fg }
+                    (
+                        FrameDrawLists::LoginPreview { bg, fg },
+                        draw_list_dur,
+                        t_atlas.elapsed(),
+                    )
                 } else {
+                    let t_draw = Instant::now();
                     let draw_list = active.host.draw_list(now_ms, &metrics);
+                    let draw_list_dur = t_draw.elapsed();
+                    let t_atlas = Instant::now();
                     if let Err(err) = active.sync_sprite_atlas(&[&draw_list]) {
                         self.fatal_error = Some(err.into());
                         event_loop.exit();
                         return;
                     }
-                    FrameDrawLists::Single(draw_list)
+                    (
+                        FrameDrawLists::Single(draw_list),
+                        draw_list_dur,
+                        t_atlas.elapsed(),
+                    )
                 };
 
                 let Some(surface) = active.context.surface.as_ref() else {
                     return;
                 };
-                match surface.get_current_texture() {
+                let t_acquire = Instant::now();
+                let acquired = surface.get_current_texture();
+                let surface_acquire = t_acquire.elapsed();
+                match acquired {
                     wgpu::CurrentSurfaceTexture::Success(frame)
                     | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
                         let view = frame
                             .texture
                             .create_view(&wgpu::TextureViewDescriptor::default());
+                        // Includes offscreen RolePreviewRenderer::render_to_view recording and internal submit when F3 is open.
+                        let t_paperdoll = Instant::now();
                         active.update_f3_paperdoll();
-                        match frame_lists {
-                            FrameDrawLists::LoginPreview { bg, fg } => {
-                                if let Some(world_renderer) = active.world_renderer.as_mut() {
-                                    world_renderer.clear_map_cache();
-                                }
-                                let _ = active.renderer.draw(
-                                    active.context.device(),
-                                    active.context.queue(),
-                                    &view,
-                                    &bg,
-                                    &active.atlas,
-                                    Some(CLEAR_COLOR),
-                                );
-                                if let Some((preview_state, vfs, viewport_rect)) =
-                                    active.host.role_preview_inputs()
-                                {
-                                    let preview_renderer =
-                                        active.role_preview_renderer.get_or_insert_with(|| {
-                                            RolePreviewRenderer::new(
-                                                active.context.device(),
-                                                active.context.queue(),
-                                                active.context.texture_format,
-                                                active.surface_size,
-                                                vfs,
-                                            )
-                                        });
-                                    preview_renderer.render_to_view(
-                                        active.context.device(),
-                                        active.context.queue(),
-                                        &view,
-                                        active.surface_size,
-                                        viewport_rect,
-                                        None,
-                                        vfs,
-                                        preview_state,
-                                    );
-                                }
-                                let _ = active.renderer.draw(
-                                    active.context.device(),
-                                    active.context.queue(),
-                                    &view,
-                                    &fg,
-                                    &active.atlas,
-                                    None,
-                                );
-                            }
-                            FrameDrawLists::Single(draw_list) => {
-                                let mut encoder = active.context.device().create_command_encoder(
-                                    &wgpu::CommandEncoderDescriptor {
-                                        label: Some("jx2_frame_encoder"),
-                                    },
-                                );
-                                if let (Some(world_renderer), Some(inputs)) = (
-                                    active.world_renderer.as_mut(),
-                                    active.host.world_render_inputs(),
-                                ) {
-                                    world_renderer.record_world(
-                                        &active.context,
-                                        &mut encoder,
-                                        &view,
-                                        CLEAR_COLOR,
-                                        &inputs,
-                                        now_ms,
-                                    );
-                                    let _ = active.renderer.record_draw(
-                                        active.context.device(),
-                                        active.context.queue(),
-                                        &mut encoder,
-                                        &view,
-                                        &draw_list,
-                                        &active.atlas,
-                                        None,
-                                    );
-                                } else {
+                        let paperdoll = t_paperdoll.elapsed();
+                        let (frame_kind, world_record, ui_record, preview_render, submit) =
+                            match frame_lists {
+                                FrameDrawLists::LoginPreview { bg, fg } => {
                                     if let Some(world_renderer) = active.world_renderer.as_mut() {
                                         world_renderer.clear_map_cache();
                                     }
-                                    let _ = active.renderer.record_draw(
+                                    // LoginPreview renderer.draw calls include command recording and internal queue.submit.
+                                    let t_bg = Instant::now();
+                                    let _ = active.renderer.draw(
                                         active.context.device(),
                                         active.context.queue(),
-                                        &mut encoder,
                                         &view,
-                                        &draw_list,
+                                        &bg,
                                         &active.atlas,
                                         Some(CLEAR_COLOR),
                                     );
+                                    let mut ui_record = t_bg.elapsed();
+                                    // RolePreviewRenderer::render_to_view includes command recording and internal queue.submit.
+                                    let t_preview = Instant::now();
+                                    if let Some((preview_state, vfs, viewport_rect)) =
+                                        active.host.role_preview_inputs()
+                                    {
+                                        let preview_renderer =
+                                            active.role_preview_renderer.get_or_insert_with(|| {
+                                                RolePreviewRenderer::new(
+                                                    active.context.device(),
+                                                    active.context.queue(),
+                                                    active.context.texture_format,
+                                                    active.surface_size,
+                                                    vfs,
+                                                )
+                                            });
+                                        preview_renderer.render_to_view(
+                                            active.context.device(),
+                                            active.context.queue(),
+                                            &view,
+                                            active.surface_size,
+                                            viewport_rect,
+                                            None,
+                                            vfs,
+                                            preview_state,
+                                        );
+                                    }
+                                    let preview_render = t_preview.elapsed();
+                                    let t_fg = Instant::now();
+                                    let _ = active.renderer.draw(
+                                        active.context.device(),
+                                        active.context.queue(),
+                                        &view,
+                                        &fg,
+                                        &active.atlas,
+                                        None,
+                                    );
+                                    ui_record += t_fg.elapsed();
+                                    (
+                                        FrameKind::LoginPreview,
+                                        Duration::ZERO,
+                                        ui_record,
+                                        preview_render,
+                                        Duration::ZERO,
+                                    )
                                 }
-                                active.context.queue().submit(Some(encoder.finish()));
-                            }
-                        }
+                                FrameDrawLists::Single(draw_list) => {
+                                    let mut encoder = active
+                                        .context
+                                        .device()
+                                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                            label: Some("jx2_frame_encoder"),
+                                        });
+                                    let (world_record, ui_record) =
+                                        if let (Some(world_renderer), Some(inputs)) = (
+                                            active.world_renderer.as_mut(),
+                                            active.host.world_render_inputs(),
+                                        ) {
+                                            let t_world = Instant::now();
+                                            world_renderer.record_world(
+                                                &active.context,
+                                                &mut encoder,
+                                                &view,
+                                                CLEAR_COLOR,
+                                                &inputs,
+                                                now_ms,
+                                            );
+                                            let world_record = t_world.elapsed();
+                                            let t_ui = Instant::now();
+                                            let _ = active.renderer.record_draw(
+                                                active.context.device(),
+                                                active.context.queue(),
+                                                &mut encoder,
+                                                &view,
+                                                &draw_list,
+                                                &active.atlas,
+                                                None,
+                                            );
+                                            (world_record, t_ui.elapsed())
+                                        } else {
+                                            if let Some(world_renderer) =
+                                                active.world_renderer.as_mut()
+                                            {
+                                                world_renderer.clear_map_cache();
+                                            }
+                                            let t_ui = Instant::now();
+                                            let _ = active.renderer.record_draw(
+                                                active.context.device(),
+                                                active.context.queue(),
+                                                &mut encoder,
+                                                &view,
+                                                &draw_list,
+                                                &active.atlas,
+                                                Some(CLEAR_COLOR),
+                                            );
+                                            (Duration::ZERO, t_ui.elapsed())
+                                        };
+                                    let t_submit = Instant::now();
+                                    active.context.queue().submit(Some(encoder.finish()));
+                                    let submit = t_submit.elapsed();
+                                    (
+                                        FrameKind::Normal,
+                                        world_record,
+                                        ui_record,
+                                        Duration::ZERO,
+                                        submit,
+                                    )
+                                }
+                            };
+                        let t_present = Instant::now();
                         active.context.queue().present(frame);
+                        let present = t_present.elapsed();
+                        let now = Instant::now();
+                        active.frame_telemetry.record_presented(
+                            now,
+                            frame_kind,
+                            FrameStageDurations {
+                                tick,
+                                draw_list: draw_list_dur,
+                                atlas_sync,
+                                surface_acquire,
+                                paperdoll,
+                                world_record,
+                                ui_record,
+                                preview_render,
+                                submit,
+                                present,
+                                total: now.saturating_duration_since(frame_start),
+                            },
+                        );
+                        active.frame_telemetry.maybe_emit_summary(now);
                     }
                     wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                         if let Some(cfg) = &active.context.surface_config {
                             surface.configure(active.context.device(), cfg);
                         }
+                        let now = Instant::now();
+                        active.frame_telemetry.record_skipped_acquisition(now);
+                        active.frame_telemetry.maybe_emit_summary(now);
                     }
                     wgpu::CurrentSurfaceTexture::Timeout
-                    | wgpu::CurrentSurfaceTexture::Occluded => {}
+                    | wgpu::CurrentSurfaceTexture::Occluded => {
+                        let now = Instant::now();
+                        active.frame_telemetry.record_skipped_acquisition(now);
+                        active.frame_telemetry.maybe_emit_summary(now);
+                    }
                     other => {
                         self.fatal_error =
                             Some(format!("Failed to acquire surface texture: {other:?}").into());

@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 181 | 175 | 0 | 6 |
+| 181 | 176 | 0 | 5 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -183,7 +183,7 @@
 | [TASK-22-82](Task-22-82.md) | `HIGH` | Bind dedicated `ClampToEdge` sampler for `.spr` and `.3e` VFX quads | `[Complexity: Low]` (`Neon - Low`) | `[x]` Completed | [TASK-22-81](Task-22-81.md) |
 | [TASK-22-83](Task-22-83.md) | `MEDIUM` | Generate mipmap chains for 3D entity `.tga` textures in `EntityTextureCache` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-82](Task-22-82.md) |
 | [TASK-22-84](Task-22-84.md) | `CRITICAL` | Correct `S2C 0x26`/`0x24` combat reactions and clear stale jumps on local `0x25` snaps | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-62A](Task-22-62A.md) |
-| [TASK-22-85](Task-22-85.md) | `HIGH` | Log graphics configuration, measure frame stages and stabilize redraw deadlines | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-74](Task-22-74.md) |
+| [TASK-22-85](Task-22-85.md) | `HIGH` | Log graphics configuration, measure frame stages and stabilize redraw deadlines | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-74](Task-22-74.md) |
 | [TASK-22-86A](Task-22-86A.md) | `HIGH` | Add reusable skeletal pose scratch/pool and `Arc` subset texture hashes in `jx2-render` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-79](Task-22-79.md) |
 | [TASK-22-86B](Task-22-86B.md) | `HIGH` | Reuse `RenderFrame`, active-entity keys, borrowed NPC visual keys and conservative overhead culling | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-85](Task-22-85.md), [TASK-22-86A](Task-22-86A.md) |
 | [TASK-22-86C](Task-22-86C.md) | `HIGH` | Stream UI text vertices without temporaries, cache radar metadata and diff-guard HUD sync | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-86B](Task-22-86B.md) |

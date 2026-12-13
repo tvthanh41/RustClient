@@ -41,7 +41,18 @@ impl FramePacer {
             self.next_redraw_at = now;
             return (true, now);
         };
-        if self.pending_discrete_input || now >= self.next_redraw_at {
+        if now >= self.next_redraw_at {
+            // Advance by one interval to hold cadence phase; rebase only after a full-interval stall.
+            let candidate = self.next_redraw_at + interval;
+            let next = if candidate <= now {
+                now + interval
+            } else {
+                candidate
+            };
+            self.next_redraw_at = next;
+            self.pending_discrete_input = false;
+            (true, next)
+        } else if self.pending_discrete_input {
             let next = now + interval;
             self.next_redraw_at = next;
             self.pending_discrete_input = false;

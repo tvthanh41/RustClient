@@ -6,10 +6,14 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
     },
+    time::{Duration, Instant},
 };
 
 use jx2_app::GameSession;
 use jx2_screens::diagnostics::{build_log_filter, build_subscriber, BufferedLogWriter};
+use jx2_screens::frame_telemetry::{
+    FrameKind, FrameStageDurations, FrameTelemetry, WindowGraphicsInfo, SUMMARY_INTERVAL,
+};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 use tracing_subscriber::fmt::writer::{BoxMakeWriter, MakeWriter};
@@ -127,4 +131,123 @@ fn buffered_log_writer_buffers_info_and_flushes_on_warn_error_and_drop() {
         "Buffered INFO line must be flushed on Drop, got: {after_drop}"
     );
     let _ = fs::remove_file(&log_path);
+}
+
+#[test]
+fn window_config_reaches_client_log() {
+    let capture = Capture::default();
+    let sub = build_subscriber(
+        BoxMakeWriter::new(capture.clone()),
+        build_log_filter(None, None, None).targets,
+    );
+    let info = WindowGraphicsInfo {
+        adapter_name: "AMD Radeon RX 9060 XT".to_string(),
+        backend: wgpu::Backend::Dx12,
+        device_type: wgpu::DeviceType::DiscreteGpu,
+        driver: "AMD".to_string(),
+        driver_info: "32.0.32015.7029".to_string(),
+        supported_present_modes: vec![wgpu::PresentMode::Fifo, wgpu::PresentMode::Mailbox],
+        configured_present_mode: wgpu::PresentMode::Mailbox,
+        surface_width: 1024,
+        surface_height: 768,
+        texture_format: wgpu::TextureFormat::Bgra8Unorm,
+        paint_fps: 100,
+    };
+
+    tracing::subscriber::with_default(sub, || {
+        info.log_window_graphics_config();
+    });
+
+    let log = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    let lines: Vec<_> = log.lines().collect();
+    assert_eq!(
+        lines.len(),
+        1,
+        "expected 1 graphics config line, got:\n{log}"
+    );
+    assert!(lines[0].contains("INFO"));
+    assert!(lines[0].contains("AMD Radeon RX 9060 XT"));
+    assert!(lines[0].contains("backend=Dx12"));
+    assert!(lines[0].contains("device_type=DiscreteGpu"));
+    assert!(lines[0].contains("configured_present_mode=Mailbox"));
+    assert!(lines[0].contains("surface_width=1024"));
+    assert!(lines[0].contains("surface_height=768"));
+    assert!(lines[0].contains("texture_format=Bgra8Unorm"));
+    assert!(lines[0].contains("paint_fps=100"));
+}
+
+#[test]
+fn frame_summary_counts_only_presented_frames() {
+    let capture = Capture::default();
+    let sub = build_subscriber(
+        BoxMakeWriter::new(capture.clone()),
+        build_log_filter(None, None, None).targets,
+    );
+    let t0 = Instant::now();
+    let mut telemetry = FrameTelemetry::new(t0);
+
+    tracing::subscriber::with_default(sub, || {
+        for total_ms in [4u64, 6, 8] {
+            telemetry.record_presented(
+                t0 + Duration::from_secs(1),
+                FrameKind::Normal,
+                FrameStageDurations {
+                    tick: Duration::from_millis(1),
+                    world_record: Duration::from_millis(2),
+                    ui_record: Duration::from_millis(1),
+                    submit: Duration::from_millis(1),
+                    present: Duration::from_millis(1),
+                    total: Duration::from_millis(total_ms),
+                    ..Default::default()
+                },
+            );
+        }
+        telemetry.record_presented(
+            t0 + Duration::from_secs(2),
+            FrameKind::LoginPreview,
+            FrameStageDurations {
+                ui_record: Duration::from_millis(3),
+                preview_render: Duration::from_millis(5),
+                total: Duration::from_millis(12),
+                ..Default::default()
+            },
+        );
+        telemetry.record_skipped_acquisition(t0 + Duration::from_secs(3));
+        telemetry.record_skipped_acquisition(t0 + Duration::from_secs(4));
+
+        // Before 5s elapsed: emits nothing.
+        assert!(!telemetry.maybe_emit_summary(t0 + Duration::from_secs(4)));
+        assert!(telemetry.maybe_emit_summary(t0 + SUMMARY_INTERVAL));
+
+        // Second window with only skipped acquisitions: emits without div-by-zero.
+        let t1 = t0 + SUMMARY_INTERVAL;
+        telemetry.record_skipped_acquisition(t1 + Duration::from_secs(1));
+        assert!(telemetry.maybe_emit_summary(t1 + SUMMARY_INTERVAL));
+    });
+
+    let log = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    let lines: Vec<_> = log.lines().collect();
+    assert_eq!(lines.len(), 3, "expected 3 summary lines, got:\n{log}");
+
+    assert!(lines[0].contains("frame_kind=Normal"));
+    assert!(lines[0].contains("sample_count=3"));
+    assert!(lines[0].contains("fps=0.60"));
+    assert!(lines[0].contains("skipped_acquisitions=2"));
+    assert!(lines[0].contains("p95_samples=3"));
+    assert!(lines[0].contains("p95_sample_cap=4096"));
+    assert!(lines[0].contains("p95_resolution_us=1"));
+    assert!(lines[0].contains("total_mean_ms=6.000"));
+    assert!(lines[0].contains("total_p95_ms=8.000"));
+    assert!(lines[0].contains("total_max_ms=8.000"));
+
+    assert!(lines[1].contains("frame_kind=LoginPreview"));
+    assert!(lines[1].contains("sample_count=1"));
+    assert!(lines[1].contains("fps=0.20"));
+    assert!(lines[1].contains("skipped_acquisitions=2"));
+    assert!(lines[1].contains("preview_render_ms=5.000"));
+    assert!(lines[1].contains("submit_ms=0.000"));
+
+    assert!(lines[2].contains("sample_count=0"));
+    assert!(lines[2].contains("fps=0.00"));
+    assert!(lines[2].contains("skipped_acquisitions=1"));
 }
