@@ -14,6 +14,7 @@ use jx2_audio::AudioEngine;
 use jx2_item::ItemAttributeTables;
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_screens::diagnostics::{append_log_line, init_diagnostics, ActiveLog, LogOptions};
+use jx2_screens::frame_pacing::FramePacer;
 use jx2_screens::host::{
     load_runtime_fonts, open_legacy_sprite_source, ScreenHost, WorldBootstrap,
 };
@@ -63,6 +64,7 @@ struct ActiveWindow {
     synced_tree_revision: Option<u64>,
     unresolvable_sprite_keys: HashSet<SpriteKey>,
     started_at: Instant,
+    frame_pacer: FramePacer,
     surface_size: (u32, u32),
     modifiers: ModifiersState,
 }
@@ -184,6 +186,7 @@ impl ScreenApp {
         if preview.is_some() {
             config.title = "Archive Layout Preview".into();
         }
+        let paint_fps = config.paint_fps;
         let window = Rc::new(RefCell::new(AppWindow::create(event_loop, config.clone())?));
         let (size, raw_window) = {
             let win = window.borrow();
@@ -256,6 +259,7 @@ impl ScreenApp {
             synced_tree_revision: None,
             unresolvable_sprite_keys: HashSet::new(),
             started_at: Instant::now(),
+            frame_pacer: FramePacer::new(paint_fps, Instant::now()),
             surface_size,
             modifiers: ModifiersState::empty(),
         })
@@ -583,9 +587,6 @@ impl ApplicationHandler for ScreenApp {
                         selected_target = ?outcome.selected_target_dw_id,
                         "automation QoL tick outcome"
                     );
-                    if outcome.selected_target_dw_id.is_some() {
-                        active.window.borrow().request_redraw();
-                    }
                 }
                 let is_world =
                     active.world_renderer.is_some() && active.host.world_render_inputs().is_some();
@@ -732,22 +733,26 @@ impl ApplicationHandler for ScreenApp {
                     event_loop.exit();
                     return;
                 }
-                if result.redraw || result.consumed {
-                    active.window.borrow().request_redraw();
-                }
+                active.frame_pacer.note_input_event(
+                    matches!(event, WindowEvent::CursorMoved { .. }),
+                    result.redraw || result.consumed,
+                );
             }
         }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        event_loop.set_control_flow(ControlFlow::WaitUntil(
-            Instant::now() + Duration::from_millis(16),
-        ));
-        if let Some(active) = self.state.as_ref() {
-            if active.surface_size.0 > 0 && active.surface_size.1 > 0 {
+        if let Some(active) = self.state.as_mut() {
+            let (should_redraw, deadline) = active.frame_pacer.poll_redraw(Instant::now());
+            event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+            if should_redraw && active.surface_size.0 > 0 && active.surface_size.1 > 0 {
                 active.window.borrow().request_redraw();
             }
             active.window.borrow_mut().flush_pending_resize();
+        } else {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(16),
+            ));
         }
     }
 }

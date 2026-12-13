@@ -3,6 +3,7 @@ pub mod bishop_session;
 pub mod connect_info;
 pub mod diagnostics;
 pub mod equip_shop_panel;
+pub mod frame_pacing;
 pub mod game_transport;
 pub mod host;
 pub mod install_root;
