@@ -493,7 +493,7 @@ impl WorldGpuRenderer {
                                 Some(diffuse_img)
                             })
                             .is_some_and(|img| {
-                                self.tex_cache.upload_rgba8(
+                                self.tex_cache.upload_rgba8_with_mips(
                                     ctx.device(),
                                     ctx.queue(),
                                     hash,

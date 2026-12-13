@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 174 | 173 | 0 | 1 |
+| 174 | 174 | 0 | 0 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -181,4 +181,4 @@
 | [TASK-22-80](Task-22-80.md) | `CRITICAL` | Lower `fs_alpha_test` discard threshold (`5.0 / 255.0`) and guard `normalize()` against NaN normals | `[Complexity: Low]` (`Neon - Low`) | `[x]` Completed | [TASK-22-79](Task-22-79.md) |
 | [TASK-22-81](Task-22-81.md) | `CRITICAL` | Separate `WorldEntity` opaque vs. transparent sub-passes and pass per-sprite `depth_z` via `GpuSpriteVertex` | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-80](Task-22-80.md) |
 | [TASK-22-82](Task-22-82.md) | `HIGH` | Bind dedicated `ClampToEdge` sampler for `.spr` and `.3e` VFX quads | `[Complexity: Low]` (`Neon - Low`) | `[x]` Completed | [TASK-22-81](Task-22-81.md) |
-| [TASK-22-83](Task-22-83.md) | `MEDIUM` | Generate mipmap chains for 3D entity `.tga` textures in `EntityTextureCache` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-82](Task-22-82.md) |
+| [TASK-22-83](Task-22-83.md) | `MEDIUM` | Generate mipmap chains for 3D entity `.tga` textures in `EntityTextureCache` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-82](Task-22-82.md) |

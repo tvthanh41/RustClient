@@ -768,7 +768,7 @@ impl RolePreviewRenderer {
                             &opacity_img.rgba,
                             (opacity_img.width, opacity_img.height),
                         );
-                        self.tex_cache.upload_rgba8(
+                        self.tex_cache.upload_rgba8_with_mips(
                             device,
                             queue,
                             combined_hash,
@@ -784,7 +784,7 @@ impl RolePreviewRenderer {
 
         let tex_hash = hash_gbk_path(&diffuse_path);
         if self.tex_cache.get_view(tex_hash).is_none() {
-            self.tex_cache.upload_rgba8(
+            self.tex_cache.upload_rgba8_with_mips(
                 device,
                 queue,
                 tex_hash,
