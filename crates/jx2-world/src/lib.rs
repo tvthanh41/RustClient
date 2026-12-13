@@ -138,7 +138,8 @@ pub use visual_resources::{
 };
 pub use visual_transform::{
     apply_normal_npc_world_transform, apply_normal_npc_world_transform_with_pose,
-    apply_paperdoll_world_transform, apply_paperdoll_world_transform_with_poses,
+    apply_normal_npc_world_transform_with_pose_pooled, apply_paperdoll_world_transform,
+    apply_paperdoll_world_transform_with_poses, apply_paperdoll_world_transform_with_poses_pooled,
     dir64_to_yaw_radians, entity_world_mps, entity_world_transform,
     entity_world_transform_with_offset, PaperdollEvaluatedPoses,
 };

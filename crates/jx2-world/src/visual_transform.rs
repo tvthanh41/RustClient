@@ -5,7 +5,8 @@
 use std::f32::consts::PI;
 
 use jx2_render::{
-    build_entity_world_transform, Model3D, PaperdollCharacter, SkeletalPose, WorldMpsCoord,
+    build_entity_world_transform, Model3D, PaperdollCharacter, PoseEvalScratch, SkeletalPose,
+    WorldMpsCoord,
 };
 
 use crate::entity::WorldEntity;
@@ -66,15 +67,30 @@ pub struct PaperdollEvaluatedPoses {
     pub body: Option<SkeletalPose>,
 }
 
+fn evaluate_model_pose_into(
+    model: &Model3D,
+    scratch: &mut PoseEvalScratch,
+    out: &mut SkeletalPose,
+) {
+    match model.get_active_clip() {
+        Some(clip) => {
+            model.evaluate_pose_into(clip, model.elapsed_ms, model.is_looping, scratch, out)
+        }
+        None => model.default_bind_pose_into(out),
+    }
+}
+
 /// Propagates `transform` across all paperdoll parts and weapon sockets WITHOUT advancing `elapsed_ms`,
-/// returning the single-pass `mount` and `body` poses for downstream reuse.
+/// returning the single-pass `mount` and `body` poses evaluated into recycled buffers from `pose_pool`.
 ///
 /// Mirrors `ApplyTransformToSlot` (`0x005f2e80..0x005f2f8d`): mount, leg, body, and head share the
 /// exact root world transform (`rider_anchor_is_root = true` unless a custom mesh exposes `s_rider`/`Bone01`),
 /// while left/right weapons attach to `body`'s `S_HL`/`S_HR` sockets (`0x005f0dc1..0x005f0e11`).
-pub fn apply_paperdoll_world_transform_with_poses(
+pub fn apply_paperdoll_world_transform_with_poses_pooled(
     paperdoll: &mut PaperdollCharacter,
     transform: [[f32; 4]; 4],
+    scratch: &mut PoseEvalScratch,
+    pose_pool: &mut Vec<SkeletalPose>,
 ) -> PaperdollEvaluatedPoses {
     paperdoll.set_world_transform(transform);
     let (rider_world, mount_pose) = if let Some(mount) = &mut paperdoll.mount {
@@ -82,7 +98,8 @@ pub fn apply_paperdoll_world_transform_with_poses(
         if mount.mesh.sockets.is_empty() {
             (transform, None)
         } else {
-            let pose = mount.evaluate_pose();
+            let mut pose = pose_pool.pop().unwrap_or_default();
+            evaluate_model_pose_into(mount, scratch, &mut pose);
             let rider = mount
                 .socket_world_matrix_from_pose(&pose, "s_rider")
                 .or_else(|| mount.socket_world_matrix_from_pose(&pose, "Bone01"))
@@ -99,7 +116,8 @@ pub fn apply_paperdoll_world_transform_with_poses(
         part.world_transform = rider_world;
     }
     let body_pose = if let Some(body) = &paperdoll.body {
-        let pose = body.evaluate_pose();
+        let mut pose = pose_pool.pop().unwrap_or_default();
+        evaluate_model_pose_into(body, scratch, &mut pose);
         if let Some(rw) = &mut paperdoll.right_weapon {
             rw.world_transform = body
                 .socket_world_matrix_from_pose(&pose, "S_HR")
@@ -122,12 +140,53 @@ pub fn apply_paperdoll_world_transform_with_poses(
     }
 }
 
+/// Propagates `transform` across all paperdoll parts and weapon sockets WITHOUT advancing `elapsed_ms`,
+/// returning the single-pass `mount` and `body` poses for downstream reuse.
+pub fn apply_paperdoll_world_transform_with_poses(
+    paperdoll: &mut PaperdollCharacter,
+    transform: [[f32; 4]; 4],
+) -> PaperdollEvaluatedPoses {
+    let mut scratch = PoseEvalScratch::default();
+    let mut pose_pool = Vec::new();
+    apply_paperdoll_world_transform_with_poses_pooled(
+        paperdoll,
+        transform,
+        &mut scratch,
+        &mut pose_pool,
+    )
+}
+
 /// Propagates `transform` across all paperdoll parts and weapon sockets WITHOUT advancing `elapsed_ms`.
 pub fn apply_paperdoll_world_transform(
     paperdoll: &mut PaperdollCharacter,
     transform: [[f32; 4]; 4],
 ) {
     let _ = apply_paperdoll_world_transform_with_poses(paperdoll, transform);
+}
+
+/// Shares the root transform between a normal NPC body and its peer mount (`0x005f3430`, `0x005f2e80`),
+/// binds each weapon to its declared body socket (`0x005f0670`), and returns the single-pass body pose
+/// evaluated into a recycled buffer from `pose_pool`.
+pub fn apply_normal_npc_world_transform_with_pose_pooled(
+    body: &mut Model3D,
+    weapons: &mut [NormalNpcWeaponModel],
+    mount: Option<&mut Model3D>,
+    transform: [[f32; 4]; 4],
+    scratch: &mut PoseEvalScratch,
+    pose_pool: &mut Vec<SkeletalPose>,
+) -> SkeletalPose {
+    body.world_transform = transform;
+    if let Some(mount_model) = mount {
+        mount_model.world_transform = transform;
+    }
+    let mut body_pose = pose_pool.pop().unwrap_or_default();
+    evaluate_model_pose_into(body, scratch, &mut body_pose);
+    for weapon in weapons {
+        weapon.model.world_transform = body
+            .socket_world_matrix_from_pose(&body_pose, &weapon.socket_name)
+            .unwrap_or(transform);
+    }
+    body_pose
 }
 
 /// Shares the root transform between a normal NPC body and its peer mount (`0x005f3430`, `0x005f2e80`),
@@ -138,17 +197,16 @@ pub fn apply_normal_npc_world_transform_with_pose(
     mount: Option<&mut Model3D>,
     transform: [[f32; 4]; 4],
 ) -> SkeletalPose {
-    body.world_transform = transform;
-    if let Some(mount_model) = mount {
-        mount_model.world_transform = transform;
-    }
-    let body_pose = body.evaluate_pose();
-    for weapon in weapons {
-        weapon.model.world_transform = body
-            .socket_world_matrix_from_pose(&body_pose, &weapon.socket_name)
-            .unwrap_or(transform);
-    }
-    body_pose
+    let mut scratch = PoseEvalScratch::default();
+    let mut pose_pool = Vec::new();
+    apply_normal_npc_world_transform_with_pose_pooled(
+        body,
+        weapons,
+        mount,
+        transform,
+        &mut scratch,
+        &mut pose_pool,
+    )
 }
 
 /// Shares the root transform between a normal NPC body and its peer mount (`0x005f3430`, `0x005f2e80`)

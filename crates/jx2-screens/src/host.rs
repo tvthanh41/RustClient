@@ -10964,9 +10964,10 @@ impl ScreenHost {
             // Sync camera to post-tick focus before snapshot collection so frustum culling and
             // entity overlays are computed once against the final viewport.
             sync_world_camera_to_local_player(world);
-            let frame = world
+            let mut frame = world.last_render_frame.take().unwrap_or_default();
+            world
                 .session
-                .collect_render_frame(&world.camera, frame_dt_ms);
+                .collect_render_frame_into(&world.camera, frame_dt_ms, &mut frame);
             if let Some(audio) = self.audio.as_mut() {
                 // Sync the 2D listener to the post-simulation player position before spatial SFX dispatch.
                 let listener_mps = local_player_visual_mps(&world.session);

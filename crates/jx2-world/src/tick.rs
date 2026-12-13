@@ -249,20 +249,8 @@ impl WorldSimulation {
     /// Advances visual playback once by `frame_dt_ms`, then collects a non-advancing `RenderFrame`.
     /// Does not step simulation or increment `loop_rate`.
     pub fn render_snapshot(&mut self, camera: &IsometricCamera, frame_dt_ms: f32) -> RenderFrame {
-        let active_entities = self.world.active_entities();
-        self.render_bridge
-            .reconcile_active_entities_slice(&self.world, &active_entities);
-        self.render_bridge
-            .advance_visuals_reconciled(&active_entities, frame_dt_ms);
-        let frame = self.render_bridge.collect_scene_reconciled(
-            &self.world,
-            &active_entities,
-            camera,
-            &self.palette,
-            &self.overhead_options,
-            None,
-        );
-        self.world.clear_ready_audio_events();
+        let mut frame = RenderFrame::default();
+        self.render_snapshot_into_inner(camera, frame_dt_ms, None, &mut frame);
         frame
     }
 
@@ -274,20 +262,43 @@ impl WorldSimulation {
         frame_dt_ms: f32,
         reconciler: &VisualPositionReconciler,
     ) -> RenderFrame {
-        let active_entities = self.world.active_entities();
+        let mut frame = RenderFrame::default();
+        self.render_snapshot_with_offsets_into(camera, frame_dt_ms, reconciler, &mut frame);
+        frame
+    }
+
+    /// Advances visual playback once by `frame_dt_ms`, then collects a non-advancing `RenderFrame`
+    /// into `out` with per-entity visual reconciliation offsets applied, reusing `out`'s buffers.
+    /// Does not step simulation or increment `loop_rate`.
+    pub fn render_snapshot_with_offsets_into(
+        &mut self,
+        camera: &IsometricCamera,
+        frame_dt_ms: f32,
+        reconciler: &VisualPositionReconciler,
+        out: &mut RenderFrame,
+    ) {
+        self.render_snapshot_into_inner(camera, frame_dt_ms, Some(reconciler), out);
+    }
+
+    fn render_snapshot_into_inner(
+        &mut self,
+        camera: &IsometricCamera,
+        frame_dt_ms: f32,
+        reconciler: Option<&VisualPositionReconciler>,
+        out: &mut RenderFrame,
+    ) {
+        self.render_bridge.refresh_active_entity_keys(&self.world);
         self.render_bridge
-            .reconcile_active_entities_slice(&self.world, &active_entities);
-        self.render_bridge
-            .advance_visuals_reconciled(&active_entities, frame_dt_ms);
-        let frame = self.render_bridge.collect_scene_reconciled(
+            .reconcile_active_entities_slice(&self.world);
+        self.render_bridge.advance_visuals_reconciled(frame_dt_ms);
+        self.render_bridge.collect_scene_reconciled_into(
             &self.world,
-            &active_entities,
             camera,
             &self.palette,
             &self.overhead_options,
-            Some(reconciler),
+            reconciler,
+            out,
         );
         self.world.clear_ready_audio_events();
-        frame
     }
 }

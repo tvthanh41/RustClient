@@ -6423,8 +6423,21 @@ impl GameSession {
         camera: &IsometricCamera,
         frame_dt_ms: f32,
     ) -> RenderFrame {
+        let mut frame = RenderFrame::default();
+        self.collect_render_frame_into(camera, frame_dt_ms, &mut frame);
+        frame
+    }
+
+    /// Collects one single-advance [`RenderFrame`] into `out` (reusing its scene and vector buffers)
+    /// against `camera` using the `frame_dt_ms` returned by [`Self::step_simulated`].
+    pub fn collect_render_frame_into(
+        &mut self,
+        camera: &IsometricCamera,
+        frame_dt_ms: f32,
+        out: &mut RenderFrame,
+    ) {
         self.sim
-            .render_snapshot_with_offsets(camera, frame_dt_ms, &self.reconciler)
+            .render_snapshot_with_offsets_into(camera, frame_dt_ms, &self.reconciler, out);
     }
 
     fn step_simulation(&mut self, step: StepInfo) -> f32 {

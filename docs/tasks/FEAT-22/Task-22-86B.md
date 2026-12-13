@@ -1,6 +1,6 @@
 # TASK-22-86B: Reuse `RenderFrame`, active-entity keys, borrowed NPC visual keys and conservative overhead culling
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3.0h — stop and re-plan before exceeding 4.5h
@@ -53,10 +53,12 @@ Expect: all pass, 0 failed.
 - `crates/jx2-render/src/text/renderer.rs`, `crates/jx2-ui/src/render/renderer.rs`, `minimap.rs`, `role_status_hud.rs` (`TASK-22-86C`), or `world_renderer.rs` / `entity_pipeline.rs` (`TASK-22-87A`/`B`).
 
 ## Done when
-- [ ] `snapshot_reuses_independent_poses_and_resets_events`, `active_region_change_preserves_order_and_overhead_edges`, and `partial_overlays_survive_zoom_and_offset` pass (production caller: `ScreenHost::tick_with -> GameSession::collect_render_frame_into -> WorldSimulation::render_snapshot_with_offsets_into -> WorldRenderBridge::collect_scene_reconciled_into`).
-- [ ] Scoped tests pass: `cargo test -p jx2-world --lib --test render_frame_reuse_tests --test render_bridge_tests --test render_bridge_cache_tests --test world_visual_transform_tests --test tick_tests --test world_overhead_tests --test position_reconciliation_tests --test spatial_region_tests`, `cargo test -p jx2-app --lib --test game_loop_world_integration_tests`, and `cargo test -p jx2-screens --lib --test world_overlays_seam_tests --test world_tick_and_map_tests --test live_audio_seam_tests`
-- [ ] Scoped lint & format clean: `cargo clippy` with the same package/target flags plus `-- -D warnings`, and `cargo fmt -p jx2-world -p jx2-app -p jx2-screens -- --check`
-- [ ] Sweep: `rg -n 'active_entities\(|build_overhead_with_offset\(' crates/jx2-world/src/tick.rs crates/jx2-world/src/render_bridge.rs` returns 0 hits in the `*_into` path; all new scratch fields have readers.
+- [x] `snapshot_reuses_independent_poses_and_resets_events`, `active_region_change_preserves_order_and_overhead_edges`, and `partial_overlays_survive_zoom_and_offset` pass (production caller: `ScreenHost::tick_with -> GameSession::collect_render_frame_into -> WorldSimulation::render_snapshot_with_offsets_into -> WorldRenderBridge::collect_scene_reconciled_into`).
+- [x] Scoped tests pass: `cargo test -p jx2-world --lib --test render_frame_reuse_tests --test render_bridge_tests --test render_bridge_cache_tests --test world_visual_transform_tests --test tick_tests --test world_overhead_tests --test position_reconciliation_tests --test spatial_region_tests`, `cargo test -p jx2-app --lib --test game_loop_world_integration_tests`, and `cargo test -p jx2-screens --lib --test world_overlays_seam_tests --test world_tick_and_map_tests --test live_audio_seam_tests`
+- [x] Scoped lint & format clean: `cargo clippy` with the same package/target flags plus `-- -D warnings`, and `cargo fmt -p jx2-world -p jx2-app -p jx2-screens -- --check`
+- [x] Sweep: `rg -n 'active_entities\(|build_overhead_with_offset\(' crates/jx2-world/src/tick.rs crates/jx2-world/src/render_bridge.rs` returns 0 hits in the `*_into` path; all new scratch fields have readers.
 
 ## Log (one line per work session, maximum 5)
 - 2026-12-13 — Split from `TASK-22-86`; specified `EntityKey` scratch ownership, `collect_*_into` sub-buffers, and foot+head overhead culling.
+- 2026-12-13: 4 Neon — Implemented RenderFrame/pose/active-key reuse, borrowed NormalNpc visual key lookup, conservative foot+head overhead culling, and reuse/edge-overlay seam tests; tests 171 passed; clippy/fmt clean
+- 2026-12-13: 4 Neon — fix iteration 1: guard collect_active_entity_keys_into seen insertion with live-entity check and tighten bottom-edge HP bar quad assertions; tests 27 passed

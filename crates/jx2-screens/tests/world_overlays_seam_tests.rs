@@ -1193,3 +1193,275 @@ fn overhead_overlays_batch_20_entities_into_minimal_scissor_source_passes() {
         );
     }
 }
+
+#[test]
+fn partial_overlays_survive_zoom_and_offset() {
+    use jx2_nav::{ReconcileEvent, ReconcileKind};
+    use jx2_screens::world_overlays::emit_world_overhead_overlays;
+    use jx2_ui::DrawList;
+    use jx2_world::RenderFrame;
+
+    let mut host = world_host(None);
+    let metrics = FixedMetrics { per_char: 7 };
+
+    // 1. Top-edge selected entity: head/nameplate is above y=0, but foot selection ring is visible inside [0, 600].
+    // With default zoom=6000 (scale=10/9), center_y=300, LOOKAT_Y_OFFSET=80:
+    // foot.y = 300 + ((y - (LOCAL_MPS.1 - 80)) * 0.5) * (10/9).
+    // dy = -600 -> dy_cam = -520 -> foot.y = 11.1 (ring [6..16] visible!), stature_offset = 60 -> head.y = -104 (above y=0!).
+    let top_ring_id = 3001;
+    let top_ring_mps = (LOCAL_MPS.0 - 80, LOCAL_MPS.1 - 600);
+    spawn_npc_or_player(
+        &mut host,
+        top_ring_id,
+        NpcKind::Player,
+        top_ring_mps,
+        100,
+        "TopEdgeRing",
+        "",
+        "",
+    );
+
+    // 2. Bottom-edge entity: foot is below y=600, but head HP bar + nameplate poke into [0, 600].
+    // dy = +620 -> foot.y = 650 (below viewport!), stature_offset = 60 -> head.y = 650 - 103 = 547 (HP bar + name visible!).
+    let bottom_hp_id = 3002;
+    let bottom_hp_mps = (LOCAL_MPS.0 + 40, LOCAL_MPS.1 + 620);
+    spawn_npc_or_player(
+        &mut host,
+        bottom_hp_id,
+        NpcKind::Player,
+        bottom_hp_mps,
+        75,
+        "BottomEdgeHero",
+        "",
+        "",
+    );
+
+    // 3. Right-edge speaker: foot.x is past x=800, but its wide chat bubble extends left into [0, 800].
+    // dx = +460 -> foot.x = 400 + 460 = 860 (past right edge!), bubble half-width = 156 -> left edge 704 (visible!).
+    let right_bubble_id = 3003;
+    let right_bubble_mps = (LOCAL_MPS.0 + 460, LOCAL_MPS.1);
+    spawn_npc_or_player(
+        &mut host,
+        right_bubble_id,
+        NpcKind::Player,
+        right_bubble_mps,
+        100,
+        "RightSpeaker",
+        "",
+        "",
+    );
+
+    // 4. Left-edge entity pulled from outside the left edge into visibility by a positive X reconciliation offset.
+    // Authoritative dx = -470 -> screen.x = -70; offset +90 -> visual screen.x = +20 (nameplate visible!).
+    let offset_name_id = 3004;
+    let offset_name_mps = (LOCAL_MPS.0 - 470, LOCAL_MPS.1 + 40);
+    spawn_npc_or_player(
+        &mut host,
+        offset_name_id,
+        NpcKind::Dialoger,
+        offset_name_mps,
+        100,
+        "OffsetEdgeLabel",
+        "",
+        "",
+    );
+
+    // 5. Far-offscreen entity (same active window, >1000px outside viewport) must be culled.
+    let far_id = 3005;
+    let far_mps = (4 * 512 + 480, LOCAL_MPS.1);
+    spawn_npc_or_player(
+        &mut host,
+        far_id,
+        NpcKind::Dialoger,
+        far_mps,
+        100,
+        "FarOffscreenLabel",
+        "",
+        "",
+    );
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::ChatChannel(S2cChatChannel::NotifyChannelId {
+            channel_name: "Cận".to_string(),
+            channel_id: 1,
+            cost: 0,
+            flag: 0,
+        }),
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::ChatChannel(S2cChatChannel::ChannelMessage {
+            sender: "RightSpeaker".to_string(),
+            channel_id: 1,
+            message: "Xin chao tu mep phai man hinh!".to_string(),
+        }),
+    );
+
+    {
+        let session = host.world_session_mut().expect("session");
+        for id in [top_ring_id, bottom_hp_id, right_bubble_id, offset_name_id] {
+            let key = session.sim.world.get_by_dw_id(id).expect("entity key");
+            session.sim.world.get_mut(key).unwrap().stature_offset = 60;
+        }
+        let top_key = session
+            .sim
+            .world
+            .get_by_dw_id(top_ring_id)
+            .expect("top ring entity");
+        session.sim.overhead_options.selected_target = Some(top_key);
+        session.reconciler.apply_event(ReconcileEvent {
+            dw_id: offset_name_id,
+            kind: ReconcileKind::SmoothDrift,
+            old_mps: (offset_name_mps.0 + 90, offset_name_mps.1),
+            new_mps: offset_name_mps,
+        });
+    }
+
+    // Verify default zoom (1.0x) through the full `ScreenHost::tick -> collect_render_frame_into -> draw_list` path.
+    host.tick(16);
+    let list_1x = host.draw_list(16, &metrics);
+    let frame_1x = host.last_render_frame().expect("last_render_frame");
+    assert!(
+        !frame_1x.overlays.iter().any(|o| o.entity_id == far_id),
+        "far-offscreen entity must be culled before build_overhead_with_offset"
+    );
+    assert!(
+        list_1x
+            .quads()
+            .any(|q| q.widget == HOVER_SELECT_RING_DRAW_TAG),
+        "top-edge selected entity must emit foot selection ring at 1.0x zoom"
+    );
+    let bottom_hp_1x = frame_1x
+        .overlays
+        .iter()
+        .find(|o| o.entity_id == bottom_hp_id)
+        .and_then(|o| o.health_bar)
+        .expect("bottom-edge entity must retain health_bar in frame_1x");
+    assert!(
+        bottom_hp_1x.screen.y > 500.0,
+        "bottom-edge HP bar should project into the bottom viewport band at 1.0x zoom, got y={}",
+        bottom_hp_1x.screen.y
+    );
+    assert!(
+        list_1x.quads().any(|q| {
+            q.widget == HP_BAR_DRAW_TAG
+                && q.dst.y > 500
+                && (q.dst.y as f32 - bottom_hp_1x.screen.y).abs() <= 20.0
+        }),
+        "bottom-edge entity must emit HP bar quad in its bottom-edge band at 1.0x zoom (expected near y={})",
+        bottom_hp_1x.screen.y
+    );
+    let names_1x: Vec<&str> = list_1x
+        .texts()
+        .filter(|t| t.widget == NAMEPLATE_DRAW_TAG)
+        .map(|t| t.text.as_ref())
+        .collect();
+    assert!(
+        names_1x.contains(&"BottomEdgeHero"),
+        "bottom-edge nameplate must survive culling at 1.0x zoom, got {names_1x:?}"
+    );
+    assert!(
+        names_1x.contains(&"OffsetEdgeLabel"),
+        "reconciliation-offset nameplate must survive culling at 1.0x zoom, got {names_1x:?}"
+    );
+    assert!(
+        list_1x.quads().any(|q| q.widget == CHAT_BUBBLE_DRAW_TAG),
+        "right-edge chat bubble must survive culling at 1.0x zoom"
+    );
+
+    // Verify zoomed-in (zoom = 8200, scale = 1.6x) with `collect_render_frame_into` reusing a `RenderFrame`
+    // and checking edge overlays via `emit_world_overhead_overlays`.
+    let mut cam_zoomed = camera_at_local();
+    cam_zoomed.zoom = 8200; // scale = (8200 - 1000) / 4500 = 1.6
+    let mut reused_frame = RenderFrame::default();
+    let session = host.world_session_mut().expect("session");
+    // Place bottom-edge entity so its foot is below y=600 at 1.6x zoom while its head HP bar & nameplate
+    // remain inside [0, 600], and right-edge speaker so its bubble overlaps x=800 at 1.6x zoom.
+    let z_bottom_mps = (LOCAL_MPS.0 + 20, LOCAL_MPS.1 + 420);
+    let z_right_mps = (LOCAL_MPS.0 + 290, LOCAL_MPS.1);
+    {
+        let b_key = session.sim.world.get_by_dw_id(bottom_hp_id).unwrap();
+        let b_ent = session.sim.world.get_mut(b_key).unwrap();
+        b_ent.spatial = jx2_world::mps_to_map(jx2_render::WorldMpsCoord::new(
+            z_bottom_mps.0,
+            z_bottom_mps.1,
+            0,
+        ));
+        let r_key = session.sim.world.get_by_dw_id(right_bubble_id).unwrap();
+        let r_ent = session.sim.world.get_mut(r_key).unwrap();
+        r_ent.spatial = jx2_world::mps_to_map(jx2_render::WorldMpsCoord::new(
+            z_right_mps.0,
+            z_right_mps.1,
+            0,
+        ));
+        // Re-apply fresh reconciliation offset for left-edge entity at 1.6x zoom:
+        // visual screen.x = 400 + (-270 + 30) * 1.6 = 16 (inside viewport), auth screen.x = -32.
+        let o_key = session.sim.world.get_by_dw_id(offset_name_id).unwrap();
+        let z_offset_mps = (LOCAL_MPS.0 - 270, LOCAL_MPS.1);
+        session.sim.world.get_mut(o_key).unwrap().spatial = jx2_world::mps_to_map(
+            jx2_render::WorldMpsCoord::new(z_offset_mps.0, z_offset_mps.1, 0),
+        );
+        session.reconciler.remove_entity(offset_name_id);
+        session.reconciler.apply_event(ReconcileEvent {
+            dw_id: offset_name_id,
+            kind: ReconcileKind::SmoothDrift,
+            old_mps: (z_offset_mps.0 + 30, z_offset_mps.1),
+            new_mps: z_offset_mps,
+        });
+    }
+    session.collect_render_frame_into(&cam_zoomed, 16.0, &mut reused_frame);
+
+    assert!(
+        !reused_frame.overlays.iter().any(|o| o.entity_id == far_id),
+        "far-offscreen entity must stay culled at 1.6x zoom"
+    );
+    let mut zoomed_list = DrawList::default();
+    emit_world_overhead_overlays(
+        &mut zoomed_list,
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        &cam_zoomed,
+        session,
+        Some(&reused_frame),
+        None,
+    );
+    let bottom_hp_zoomed = reused_frame
+        .overlays
+        .iter()
+        .find(|o| o.entity_id == bottom_hp_id)
+        .and_then(|o| o.health_bar)
+        .expect("bottom-edge entity must retain health_bar at 1.6x zoom");
+    assert!(
+        bottom_hp_zoomed.screen.y > 500.0,
+        "bottom-edge HP bar should project into the bottom viewport band at 1.6x zoom, got y={}",
+        bottom_hp_zoomed.screen.y
+    );
+    assert!(
+        zoomed_list.quads().any(|q| {
+            q.widget == HP_BAR_DRAW_TAG
+                && q.dst.y > 500
+                && (q.dst.y as f32 - bottom_hp_zoomed.screen.y).abs() <= 20.0
+        }),
+        "bottom-edge HP bar quad must survive 1.6x zoom in its bottom-edge band (expected near y={})",
+        bottom_hp_zoomed.screen.y
+    );
+    let zoomed_names: Vec<&str> = zoomed_list
+        .texts()
+        .filter(|t| t.widget == NAMEPLATE_DRAW_TAG)
+        .map(|t| t.text.as_ref())
+        .collect();
+    assert!(
+        zoomed_names.contains(&"BottomEdgeHero"),
+        "bottom-edge nameplate must survive 1.6x zoom, got {zoomed_names:?}"
+    );
+    assert!(
+        zoomed_names.contains(&"OffsetEdgeLabel"),
+        "reconciliation-offset nameplate must survive 1.6x zoom, got {zoomed_names:?}"
+    );
+    assert!(
+        zoomed_list
+            .quads()
+            .any(|q| q.widget == CHAT_BUBBLE_DRAW_TAG),
+        "right-edge chat bubble must survive 1.6x zoom"
+    );
+}

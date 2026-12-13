@@ -1502,6 +1502,29 @@ impl WorldState {
         out
     }
 
+    /// Populates `seen` and `out` with all currently active entity keys in the 9-region window,
+    /// deduplicated and sorted deterministically by `dw_id`, reusing caller-owned buffers.
+    pub fn collect_active_entity_keys_into(
+        &self,
+        seen: &mut HashSet<EntityKey>,
+        out: &mut Vec<EntityKey>,
+    ) {
+        seen.clear();
+        out.clear();
+        for reg in self.subworld.active_regions() {
+            for &key in &reg.entities {
+                if self.entities.contains_key(key) && seen.insert(key) {
+                    out.push(key);
+                }
+            }
+        }
+        out.sort_by_key(|&key| {
+            self.entities
+                .get(key)
+                .map_or(u32::MAX, |entity| entity.dw_id)
+        });
+    }
+
     /// Evaluates relation for `viewer` and `target` using generation-safe world
     /// entity lookups for pet/master and linked-entity substitution, rows 4–5
     /// (`resolved_target.entity_flags` bits `0x0004_0000` and `0x0800_0000`) whenever
@@ -3647,5 +3670,40 @@ mod tests {
         assert_eq!(world.selected_entity(), Some(again_key));
         world.sync_world(101, 0x0003_0003, 0);
         assert_eq!(world.selected_entity(), None);
+    }
+
+    #[test]
+    fn collect_active_entity_keys_into_excludes_stale_region_keys_from_seen() {
+        let mut world = WorldState::new(NpcTemplateTable::empty());
+        world.sync_world(100, 0x0003_0003, 0);
+
+        let live_key = world
+            .spawn_entity(test_entity(1001, NpcKind::Player))
+            .unwrap();
+        let stale_key = world
+            .spawn_entity(test_entity(1002, NpcKind::CombatNpc))
+            .unwrap();
+        assert!(world.remove_entity(stale_key).is_some());
+
+        // Inject a stale key and a duplicate live key into an active region.
+        let center_coord = world.subworld.active_regions().next().unwrap().id();
+        let region = world
+            .subworld
+            .get_region_mut(center_coord)
+            .expect("active region");
+        region.entities.push(stale_key);
+        region.entities.push(live_key);
+
+        let mut seen = HashSet::from([stale_key]);
+        let mut out = vec![stale_key];
+        world.collect_active_entity_keys_into(&mut seen, &mut out);
+
+        assert_eq!(out, vec![live_key]);
+        assert!(seen.contains(&live_key));
+        assert!(
+            !seen.contains(&stale_key),
+            "stale/missing region key must not be inserted into seen"
+        );
+        assert_eq!(seen.len(), out.len());
     }
 }
