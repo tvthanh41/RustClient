@@ -6,7 +6,7 @@
 //! Supports:
 //! - Unified hardware skeletal skinning (up to 4 weighted bone influences per vertex).
 //! - Compact GPU storage buffer bone palette rendering player and high-bone NPC meshes in a single draw call.
-//! - 4 Alpha Blending modes: `Opaque`, `AlphaTest` (alpha < 0.5 discard), `AlphaBlend`, and `Additive`.
+//! - 4 Alpha Blending modes: `Opaque`, `AlphaTest` (alpha <= 5/255 discard), `AlphaBlend`, and `Additive`.
 //! - Seamless depth testing and 2.5D Isometric projection matching `world_to_screen`.
 
 use std::collections::HashMap;

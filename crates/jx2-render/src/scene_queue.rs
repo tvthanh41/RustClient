@@ -39,7 +39,7 @@ pub enum BlendMode {
     /// Opaque geometry with full depth testing and writing.
     #[default]
     Opaque = 0,
-    /// Alpha-tested geometry (fragments with alpha < 0.5 are discarded).
+    /// Alpha-tested geometry (fragments with alpha <= 5/255 are discarded).
     AlphaTest = 1,
     /// Standard alpha blending (`SrcAlpha, OneMinusSrcAlpha`) with depth write disabled.
     AlphaBlend = 2,

@@ -7,7 +7,7 @@
 // - Up to 4 bone influences per vertex with normalized blend weights.
 // - Read-only storage buffer bone palette with per-draw bone_offset and bone_count.
 // - Directional lighting + ambient lighting + per-model tint color.
-// - Standard Opaque, AlphaTest (alpha < 0.5 discard), AlphaBlend, and Additive rendering.
+// - Standard Opaque, AlphaTest (alpha <= 5/255 discard), AlphaBlend, and Additive rendering.
 
 struct SceneUniforms {
     view_proj: mat4x4<f32>,
@@ -110,7 +110,8 @@ fn vs_main(model: VertexInput) -> VertexOutput {
     // Apply model world transform
     let world_pos = model_uniforms.world_transform * vec4<f32>(skinned_pos.xyz, 1.0);
     let world_norm_vec = model_uniforms.world_transform * vec4<f32>(skinned_norm, 0.0);
-    let world_normal = normalize(world_norm_vec.xyz);
+    let n_len_sq = dot(world_norm_vec.xyz, world_norm_vec.xyz);
+    let world_normal = select(vec3<f32>(0.0, 1.0, 0.0), world_norm_vec.xyz * inverseSqrt(n_len_sq), n_len_sq > 1e-12);
 
     out.clip_position = scene.view_proj * world_pos;
     out.world_normal = world_normal;
@@ -137,7 +138,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn fs_alpha_test(in: VertexOutput) -> @location(0) vec4<f32> {
     let tex_color = textureSample(t_diffuse, s_diffuse, in.uv);
-    if (tex_color.a < 0.5) {
+    // represent3.dll 0x10004561 sets D3DRS_ALPHAREF = 0x00 (never 0x80/0.5); 5/255 discards near-zero alpha fringe; see docs/evidence/engine-perf-and-graphics-parity-audit.md
+    const ALPHA_TEST_REF: f32 = 5.0 / 255.0;
+    if (tex_color.a <= ALPHA_TEST_REF) {
         discard;
     }
 

@@ -436,7 +436,7 @@ fn preview_merges_separate_opacity_tga() {
         "image/player/texture/wing.tga",
         &build_synthetic_tga_rgba(4, 4, [240, 200, 100, 255]),
     );
-    // Cutout opacity mask (red = 0, below the 0.5 alpha-test discard threshold) hides subset 0.
+    // Cutout opacity mask (red = 0, at/below the 5/255 alpha-test discard threshold) hides subset 0.
     tmp.write(
         "image/player/texture/wing_op.tga",
         &build_synthetic_tga_rgba(4, 4, [0, 0, 0, 255]),

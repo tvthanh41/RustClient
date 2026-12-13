@@ -58,7 +58,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn fs_alpha_test(in: VertexOutput) -> @location(0) vec4<f32> {
     let tex_color = textureSample(t_diffuse, s_diffuse, in.uv);
-    if (tex_color.a < 0.5) {
+    // represent3.dll 0x10004561 sets D3DRS_ALPHAREF = 0x00 (never 0x80/0.5); 5/255 discards near-zero alpha fringe; see docs/evidence/engine-perf-and-graphics-parity-audit.md
+    const ALPHA_TEST_REF: f32 = 5.0 / 255.0;
+    if (tex_color.a <= ALPHA_TEST_REF) {
         discard;
     }
     let final_rgb = tex_color.rgb * in.color.rgb * camera.ambient_rgba.rgb;
