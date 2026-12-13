@@ -76,3 +76,24 @@
 ## Addendum (2026-12-13)
 
 - **Correction to §5 item 3 (`cmd_kind == 0x07`):** Disassembly of `z_unpacked.exe` (`KNpc::ProcessCommand` `0x0049f6b0`, `0x004a5720..0x004a5821`, `OnDoing` table `0x008733f8`, and `KNpc::Paint` `0x004a2574`) proves that `S2C 0x26` `cmd_kind == 5`, `6`, and `7` are **stationary combat reactions** (`m_Doing = 2, 3, 4` → `0x004a6b60` countdown → `OnStand`, painting actions `0x5` Hurt, `0x6` Dodge, `0x7` Block/Defend) and do **not** read `(param_x, param_y)` as leap coordinates. Routing `cmd_kind == 0x07` to `NpcCommand::Jump { target_mps_x, target_mps_y }` in `TASK-22-62A` caused live combat rubberbanding toward `(0, 0)` and player action lockout. See [`s2c-0x26-combat-reaction-rubberbanding.md`](s2c-0x26-combat-reaction-rubberbanding.md) and `TASK-22-84`.
+
+## Addendum (2026-12-13) — Command dispatch review
+
+### Skill types and wire commands
+
+The first addendum reversed the action names for commands 6 and 7 and overstated the incident attribution. Use the [verified command mapping and incident limits](s2c-0x26-combat-reaction-rubberbanding.md#verified-command-mapping) for [TASK-22-84](../tasks/FEAT-22/Task-22-84.md), including the command 5 attack exception. The movement fit supports a possible cause. The live packet values remain unknown.
+
+The distinction in §2 stands. In the binary identified above, `objdump -d -M intel --start-address=0x004a33dd --stop-address=0x004a33f9 $exe` shows the attack branch comparing **skill types** 7 and 14 before calling `0x004a4230`. At `5a3c9c9`, `jx2-world/src/sync.rs::on_npc_command_sync` selects `NpcCommand::Leap` for qualifying decoded attacks, separately from its erroneous **command** 7 jump branch. Preserve the skill path when correcting the command.
+
+### Skill 20 resources and phase boundaries
+
+- **Observed, §§1 and 4** — The literal GBK animation keys in row ID 20 are `轻功-跃起` and `轻功-落地`. The Vietnamese landing label above is a translation and will not resolve as the resource key. Both archives below agree on the listed skill values, including burst speed 30 and ankylose speed 20. The trajectory calculation uses the former for both moving legs.
+- **Reproduce** — Under the client data directory in the header, verify with `Get-FileHash -Algorithm SHA256 shiina.pak,settings.pak`. Read `\settings\skill\skills.txt` and `\settings\skill\skill_res.txt` with `jx2_vfs::PakArchive::read_file_by_hash` (respectively `0x0de8e5e0` and `0xe3181eca`). The table gives decimal byte offsets of the member data. For a command-line check, use the [archive reader example](s2c-0x26-combat-reaction-rubberbanding.md#resource-checks) with the skill hashes and select the row by ID instead of truncating to nine lines. Decode the tab-separated animation cells on the row with first column `20` as GBK.
+
+| Archive | Bytes | SHA-256 | Skills offset | Resources offset |
+| --- | ---: | --- | ---: | ---: |
+| `shiina.pak` | 38,487,530 | `d7b30c79486689b0d2fe1b668b5d41124a241e1261b6d0db5107e8896eaaff8b` | 2211867 | 35294108 |
+| `settings.pak` | 2,494,662 | `8ec328874c16c1c8bb1f9aa32e5f2e70e23cbe96e637a4087437e7adff249154` | 2123758 | 2208005 |
+
+- **Observed, §§2–4** — Use the header's disassembly commands plus `objdump -d -M intel --start-address=0x004a08b0 --stop-address=0x004a08d8 $exe`. Completion tests `cur_frame >= total_frames` before movement. At `0x004a620d` the wind-up excludes frame 5, so movement may start at 5. At `0x004a47b5..0x004a47ea` the type 14 reposition call also requires `[npc+0x4c] == [npc+0x3434]`. Type 14 skips ordinary landing movement at `0x004a6462`. For other types the upper bound is inclusive at `total_frames - 5`. The two paint calls push the constant skill ID 20 and stages 0 and 1 (`0x004a1790..0x004a17a7`, `0x004a1806..0x004a181d`). The middle branch skips the lookup. An airborne hold is the inferred visual effect.
+- **Source scope, §5** — The defect inventory describes `0b37efb` before `c548802` and `39e9aaf`. Compare `git diff 0b37efb 39e9aaf -- crates/jx2-combat/src/data/skill_def.rs crates/jx2-app/src/game_session.rs crates/jx2-world/src`. The local 400 MPS threshold applies to the maximum absolute axis delta. Region, flag or attribute gates can also cause smaller snaps (`sync.rs:1239–1243` at `5a3c9c9`). Check current skill presentation with `cargo test -p jx2-world --test leap_skill_tests world_render_bridge_resolves_skill_20_special1_holds_special2_and_switches_special3 -- --exact`.

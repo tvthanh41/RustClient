@@ -61,3 +61,61 @@
    - `on_npc_pos_min_sync` calls `world.halt_walk_run(key)` on server hard-snap, which only matches `NpcDoing::Walk | NpcDoing::Run`, leaving `NpcDoing::Jump` and `target_mps = Some((0, 0))` intact → infinite rubberband loop.
 3. **Voluntary-action lockout (`crates/jx2-world/src/fsm.rs:371-373`):**
    - `if current_doing == NpcDoing::Jump && target_mps_active { return matches!(cmd, NpcCommand::Hurt { .. } | NpcCommand::KnockBack { .. }); }` permanently rejects all player movement, attacks, casts, sit, mount, and stand inputs while `Jump` flies toward `(0, 0)`.
+
+## Addendum (2026-12-13) — Dispatch, animation and incident verification
+
+### Verified command mapping
+
+This correction supersedes the labels and unconditional claims in §§1–3. **Observed** in the header's SHA-256-verified x86 PE (REA `open_binary`, JX2-VIP-2022 repack). Use the original commands plus these ranges with the same `$exe`.
+
+```powershell
+foreach ($range in '49ecc8:49edd5','49f6b0:49f88e','4a6b60:4a6b7f','4a08b0:4a08d8','4a25f0:4a2644','422620:42263f','4a2369:4a23a8','4e3662:4e36fc','5b2f54:5b2f85','5b3151:5b31df','5b3a8b:5b3a98','49f4db:49f643') {
+    $lo, $hi = $range.Split(':')
+    objdump -d -M intel --start-address=0x$lo --stop-address=0x$hi $exe
+}
+objdump -s --start-address=0x49f9a4 --stop-address=0x49f9c4 $exe
+objdump -s --start-address=0x4a2574 --stop-address=0x4a25b8 $exe
+objdump -s --start-address=0x875200 --stop-address=0x875214 $exe
+```
+
+- The local allowlist admits all three commands. `SendCommand` checks acceptance at `0x49ecdf`. Before queueing, `0x49eced..0x49ed57` treats **command 5 with X = −1** specially. It rewrites the local command to attack (3), using the high byte of Z for level, and drops this form for remote entities. Preserve `S2cNpcCommandSync::decode_attack` and the early branch at `sync.rs:1649–1706`.
+- `ProcessCommand` indexes `0x49f9a4` by command minus one. For ordinary 5, 6, 7 the targets are `0x49f807`, `0x49f86b`, `0x49f87f`. The callees, numeric states and duration arithmetic in §2.2 are correct. State 2, 3 or 4 waits until signed current frame ≥ total (`0x4a08b0`), then `0x4a25f0` sets state 0. The paint branches assign actions only if `[npc+0x3598] & 2` is clear (`0x422620`). Action selection does not guarantee playback of a specific clip.
+- **Derived from the two tables below**, with zero-based data rows after the header. §2.2 swapped the names of actions 6 and 7. The blanket claim about all locomotion in §2.2 also excludes the moving [skill phases](khinh-cong-leap-trajectory.md#skill-types-and-wire-commands).
+
+| Ordinary command | Legacy state | Paint action and table key | Rust logical action | Frame base |
+| --- | --- | --- | --- | --- |
+| 5 | 2 | 5 `被击` | Hurt | `+0x3902`, scaled by signed Y per §2.2 |
+| 6 | 3 | 6 `格档` | Block | `+0x3904` |
+| 7 | 4 | 7 `闪避` | Dodge | `+0x3906` |
+
+The same command family occurs at spawn. `0x4e3662..0x4e36f7` maps `0x24` state bytes 2, 3, 4 through `0x875200` to commands 5, 6, 7 and calls `SendCommand`. At `5a3c9c9`, check `jx2-world/src/sync.rs::doing_from_command_id`, `apply_npc_normal` and `tick.rs::apply_decoded_server_packet` (post-preparation duration refresh). The Rust state discriminants for Walk/Run/Jump are unrelated to the legacy reaction labels.
+
+**Observed frame sources.** The template loader stores one-based columns 7, 8, 9 at `[ebp-0x1e5..-0x1e3]` relative to the row base `[ebp-0x234]` (`0x5b2f54`, `0x5b3151..0x5b31de`, `0x5b3a8b`). The lookup at `0x49f4f0` supplies the row. At `0x49f605..0x49f63a` the client sign-extends row bytes `+0x4f, +0x51, +0x50` to the three frame bases respectively. Thus Hurt/Block/Dodge use columns **7/9/8** (zero-based **6/8/7**). `template.rs` currently omits these budgets. Clip duration and the fallback in `action_duration.rs` are Rust policies. **U-1 (TASK-22-84)** — verify the runtime template or alternate source for the local player and missing rows before claiming exact timings.
+
+### Resource checks
+
+**Observed** under `D:\Games\Volam\Client-2021-Offline-Original\data`. Hash archives with `Get-FileHash`. Using `D:\Games\Volam\Client-2021-Offline\tools\pak_reader.py` from its directory, reproduce each row with `python -B -X utf8 -c "from pak_reader import PakArchive as P; a=P(r'..\..\Client-2021-Offline-Original\data\shiina.pak'); k=0xb531ab8c; print(a.entries[k],a.extract_by_hash(k).decode('gbk','replace').splitlines()[:9])"`, substituting the archive and key. Use raw tab-separated bytes for the localized NPC table.
+
+| Archive (bytes) | SHA-256 | Member hashes and decimal data offsets |
+| --- | --- | --- |
+| `shiina.pak` (38,487,530) | `d7b30c79486689b0d2fe1b668b5d41124a241e1261b6d0db5107e8896eaaff8b` | `0xb531ab8c` at 30025356, `0x38ebcb17` at 16795066, `0xa001a05c` at 28613479 |
+| `settings.pak` (2,494,662) | `8ec328874c16c1c8bb1f9aa32e5f2e70e23cbe96e637a4087437e7adff249154` | `0xb531ab8c` at 1698419, `0x38ebcb17` at 1875715, `0xa001a05c` at 2046288 |
+
+- `\settings\npcres\基本动作表.txt` (`0xb531ab8c`) has the same keys in both archives. The mounted Dodge cell is blank in `shiina.pak`. See `jx2-render/src/npcres.rs::LogicalAction` and mounted fallback handling.
+- `\settings\npcs.txt` (`0x38ebcb17`) has recovery, dodge and block timing columns. `\settings\player\player_setting.ini` (`0xa001a05c`) has `[Main] Run=14`. The value 8 in §1 comes from a Rust fallback (`jx2-world/src/template.rs`). Neither value measures the player's speed during this incident.
+
+### Template timing checks
+
+Both archives yield the same 621,395-byte `npcs.txt` (SHA-256 `2d61bb7a0cddbacbc56c52c9dc8982565e6442e7535e544da6412a59b5f2196a`). Using the reader above with key `0x38ebcb17`, split the raw output at LF and then tabs. Inspect one-based lines 9–12 and 1915, counting the header. The four player rows (kind 5) give 17/8/8 for Hurt/Block/Dodge. These rows alone cannot detect a swap. Line 1915 stores 20/5/10 in columns 7–9, so the derived command budgets at Y = 0 are **20/10/5** in command order.
+
+At `5a3c9c9`, `jx2-world/src/sync.rs:809–813` can initialize a player with template ID 0. `template.rs::NpcTableParser::parse` skips the first player row when assigning IDs. U-1 concerns runtime selection and missing rows. Preserve the existing template IDs when checking that path.
+
+### What the incident establishes
+
+**Observed.** The header's 11,010-byte log (SHA-256 `ab0e16de76ebcc59d3f4822628cb950abbbfa89a1c2f8c959b06d00399f3c741`) identifies map 207 on line 13. Run `rg -n 'SyncWorld|hard-snapped' <log>`. Lines 78–105 contain 28 corrections to the same point. The first displacement was (−31, −74), omitted from §1. A matching local clip, `C:\Users\Thanh\Videos\Screen Recordings\Screen Recording 2026-12-13 183603.mp4` (1,158,679 bytes, SHA-256 `d3a3eea38b5bf65993921a716ffa792a367f4d70523b87aa4933d086279f49e8`, MP4 `mvhd` duration 243000/30000 s), has a different filename. Identity with the cited capture is unverified. Inspecting frames via WPF `MediaPlayer` at 0.3, 0.9, 3.3, 4.4 and 7.6 seconds shows mounted `abtest` repeatedly separating from and returning to the group, with damage numbers visible. The frames do not establish which entity received every hit or which inputs were attempted.
+
+**Derived.** At `5a3c9c9`, `jx2-nav/src/trig.rs::dir64_from_delta(-43702, -98115)` gives **28** (ratio −935, Q10 vector −391, −946). Direction 44 points right and up. Using `jx2-world/src/movement.rs::move_one_step` with speed 20, floor each component of `n × 20 × (-391, -946) / 1024` after accumulating subcells. The 4/10/20/30-tick predictions exactly reproduce the four old positions (1/7/6/14 occurrences). Tick counts are inferred from displacement and timing.
+
+**Inferred, U-2 (TASK-22-84).** Commit `c548802` introduced the command 7 jump mapping. A zero payload can reproduce the drift, but multiple destinations share this heading. `GameSession::sync_reconciler_events` logs the same message for `0x25` and `0x27` subcommand `0x0e` (`sync.rs:1257,1588`). A local `0x25` delta ≤400 also needs a region, flag or attribute gate to snap. Confirm the incident cause only with correlated command, position packet, gate and actor-state traces. The reproducible protocol error can be fixed independently.
+
+**Source correction to §3.** `WorldEntity::apply_command` clears prior targets for the 5/6 action branches. The next movement tick with no target returns to Stand. For 7, `can_change_doing_for_entity` in `fsm.rs` blocks voluntary FSM commands while the jump target persists. Earlier guards still admit interrupts. The log cannot demonstrate permanent rejection of every user action. `halt_walk_run` also serves chase-to-cast in `jx2-app/src/game_session.rs:7100`, so jump cancellation belongs specifically at the local snap.
