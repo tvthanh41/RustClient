@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 174 | 174 | 0 | 0 |
+| 178 | 174 | 0 | 4 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -182,3 +182,7 @@
 | [TASK-22-81](Task-22-81.md) | `CRITICAL` | Separate `WorldEntity` opaque vs. transparent sub-passes and pass per-sprite `depth_z` via `GpuSpriteVertex` | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-80](Task-22-80.md) |
 | [TASK-22-82](Task-22-82.md) | `HIGH` | Bind dedicated `ClampToEdge` sampler for `.spr` and `.3e` VFX quads | `[Complexity: Low]` (`Neon - Low`) | `[x]` Completed | [TASK-22-81](Task-22-81.md) |
 | [TASK-22-83](Task-22-83.md) | `MEDIUM` | Generate mipmap chains for 3D entity `.tga` textures in `EntityTextureCache` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-82](Task-22-82.md) |
+| [TASK-22-84](Task-22-84.md) | `CRITICAL` | Fix `S2C 0x26` `cmd 5/6/7` combat-reaction mapping, `S2C 0x25` jump halt, and `Jump` FSM lockout | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-62A](Task-22-62A.md) |
+| [TASK-22-85](Task-22-85.md) | `HIGH` | Add GPU/`PresentMode` startup logging, frame-stage timing telemetry, and fixed-phase `FramePacer` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-74](Task-22-74.md) |
+| [TASK-22-86](Task-22-86.md) | `HIGH` | Eliminate steady-state per-frame CPU allocation storms across `Model3D`, `WorldRenderBridge`, `TextRenderer`, and `ScreenHost` | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-79](Task-22-79.md), [TASK-22-85](Task-22-85.md) |
+| [TASK-22-87](Task-22-87.md) | `HIGH` | Budget synchronous entity texture/model loading and optimize `EntityRenderPipeline` draw dispatch | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-83](Task-22-83.md), [TASK-22-86](Task-22-86.md) |

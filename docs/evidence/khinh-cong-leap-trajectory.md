@@ -70,3 +70,9 @@
 4. **`crates/jx2-world/src/world.rs:1895-2162` (`step_entity_fsm`):** `Special1 | Special2 | Special3` have `is_movement = false` and never sub-step horizontally or chain phases (`TODO(FEAT-13-07-LEAP)` at line `2015`).
 5. **`crates/jx2-world/src/sync.rs:1167-1190` (`on_npc_pos_min_sync`):** Local `snap_threshold = 400` MPS hides server-side leaps `<= 400` MPS when local prediction is missing.
 6. **`crates/jx2-world/src/render_bridge.rs:976-1079` & `visual_action.rs:111-119`:** `Special1..=Special3` map to `LogicalAction::CritAttack` instead of `AniBurst*` / airborne hold / `AniEnd*` for `active_cast`.
+
+---
+
+## Addendum (2026-12-13)
+
+- **Correction to §5 item 3 (`cmd_kind == 0x07`):** Disassembly of `z_unpacked.exe` (`KNpc::ProcessCommand` `0x0049f6b0`, `0x004a5720..0x004a5821`, `OnDoing` table `0x008733f8`, and `KNpc::Paint` `0x004a2574`) proves that `S2C 0x26` `cmd_kind == 5`, `6`, and `7` are **stationary combat reactions** (`m_Doing = 2, 3, 4` → `0x004a6b60` countdown → `OnStand`, painting actions `0x5` Hurt, `0x6` Dodge, `0x7` Block/Defend) and do **not** read `(param_x, param_y)` as leap coordinates. Routing `cmd_kind == 0x07` to `NpcCommand::Jump { target_mps_x, target_mps_y }` in `TASK-22-62A` caused live combat rubberbanding toward `(0, 0)` and player action lockout. See [`s2c-0x26-combat-reaction-rubberbanding.md`](s2c-0x26-combat-reaction-rubberbanding.md) and `TASK-22-84`.
