@@ -455,6 +455,7 @@ fn dynamic_uniform_slabs_reallocate_and_refresh_bind_groups_cleanly() {
                 tint: [1.0; 4],
                 depth_test: true,
                 unlit: false,
+                morph_overrides: Vec::new(),
             }),
         );
     }
@@ -753,6 +754,7 @@ fn cached_rendering_matches_uncached_pixel_output_identically() {
                 tint: [1.0; 4],
                 depth_test: true,
                 unlit: false,
+                morph_overrides: Vec::new(),
             }),
         );
         q.push(
@@ -773,6 +775,7 @@ fn cached_rendering_matches_uncached_pixel_output_identically() {
                 tint: [1.0; 4],
                 depth_test: true,
                 unlit: false,
+                morph_overrides: Vec::new(),
             }),
         );
         q.push(
@@ -790,6 +793,7 @@ fn cached_rendering_matches_uncached_pixel_output_identically() {
                 tint: [0.5, 0.5, 0.5, 1.0],
                 depth_test: false,
                 unlit: true,
+                morph_overrides: Vec::new(),
             }),
         );
         q.sort();
@@ -1348,6 +1352,7 @@ fn compact_bone_storage_uploads_exact_palette_advances_offsets_and_guards_oob_in
             tint: [1.0; 4],
             depth_test: true,
             unlit: false,
+            morph_overrides: Vec::new(),
         }),
     );
     scene_32.sort();
@@ -1399,6 +1404,7 @@ fn compact_bone_storage_uploads_exact_palette_advances_offsets_and_guards_oob_in
             tint: [1.0; 4],
             depth_test: true,
             unlit: false,
+            morph_overrides: Vec::new(),
         }),
     );
     scene_seq.push(
@@ -1419,6 +1425,7 @@ fn compact_bone_storage_uploads_exact_palette_advances_offsets_and_guards_oob_in
             tint: [1.0; 4],
             depth_test: true,
             unlit: false,
+            morph_overrides: Vec::new(),
         }),
     );
     scene_seq.sort();
@@ -1473,6 +1480,7 @@ fn compact_bone_storage_uploads_exact_palette_advances_offsets_and_guards_oob_in
             tint: [1.0; 4],
             depth_test: true,
             unlit: false,
+            morph_overrides: Vec::new(),
         }),
     );
     scene_oob.sort();

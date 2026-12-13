@@ -1121,7 +1121,7 @@ impl WorldGpuRenderer {
                             .as_deref()
                             .map(str::trim)
                             .filter(|p| !p.is_empty());
-                        let Some((mesh, pose)) = self.evaluate_type6_mesh(
+                        let Some(evaluated) = self.evaluate_type6_mesh(
                             vfs,
                             mesh_path,
                             ani_path,
@@ -1136,12 +1136,13 @@ impl WorldGpuRenderer {
                         let world_transform =
                             resolve_3d_transform(0.0, [sx, sy, sx], [0.0, 0.0, 0.0]);
                         let sort_key = sort_key_from_transform(&world_transform);
-                        scene.push_vfx_mesh(
+                        scene.push_vfx_morphed_mesh(
                             layer,
                             sort_key,
                             entity_id,
-                            mesh,
-                            pose,
+                            evaluated.mesh,
+                            evaluated.pose,
+                            evaluated.morph_overrides,
                             tex_key,
                             world_transform,
                             blend_mode,
@@ -1384,7 +1385,7 @@ impl WorldGpuRenderer {
         track_time_ms: f32,
         effect_duration_ms: u32,
         looping: bool,
-    ) -> Option<(Arc<MeshFile>, SkeletalPose)> {
+    ) -> Option<EvaluatedType6Mesh> {
         let mesh_hash = hash_gbk_path(mesh_path);
         if mesh_hash == 0 {
             return None;
@@ -1419,26 +1420,28 @@ impl WorldGpuRenderer {
                 track_time_ms
             };
 
-            if let Some(morph_positions) = model.evaluate_morph_positions() {
-                if let Some(morph) = model.get_active_clip().and_then(|c| c.as_morph()) {
-                    let mut morphed_mesh = (*model.mesh).clone();
-                    for (&vert_idx, &new_pos) in
-                        morph.vertex_indices.iter().zip(morph_positions.iter())
-                    {
-                        if let Some(v) = morphed_mesh.vertices.get_mut(vert_idx as usize) {
-                            v.position = new_pos;
-                            v.bone_weights = [0.0; 4];
-                        }
-                    }
-                    morphed_mesh.invalidate_id();
-                    return Some((Arc::new(morphed_mesh), empty_pose()));
-                }
+            if let Some(morph_overrides) = model.evaluate_morph_overrides() {
+                return Some(EvaluatedType6Mesh {
+                    mesh: Arc::clone(&model.mesh),
+                    pose: empty_pose(),
+                    morph_overrides,
+                });
             }
         }
 
         let pose = model.evaluate_pose();
-        Some((Arc::clone(&model.mesh), pose))
+        Some(EvaluatedType6Mesh {
+            mesh: Arc::clone(&model.mesh),
+            pose,
+            morph_overrides: Vec::new(),
+        })
     }
+}
+
+struct EvaluatedType6Mesh {
+    mesh: Arc<MeshFile>,
+    pose: SkeletalPose,
+    morph_overrides: Vec<(u32, [f32; 3])>,
 }
 
 fn empty_pose() -> SkeletalPose {

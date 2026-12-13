@@ -65,6 +65,7 @@ const INITIAL_MODEL_SLAB_SLOTS: usize = 64;
 const INITIAL_BONE_STORAGE_MATRICES: usize = 16;
 const INITIAL_SPRITE_VERTEX_QUADS: usize = 64;
 const INITIAL_SPRITE_INDEX_QUADS: usize = 256;
+const INITIAL_MORPH_VERTICES: usize = 256;
 
 #[inline]
 const fn align_up(size: usize, align: usize) -> usize {
@@ -349,8 +350,39 @@ pub struct EntityPipelineCacheStats {
     pub bone_slab_capacity: usize,
     pub bone_slab_generation: u64,
     pub last_bone_matrices_uploaded: usize,
+    pub morph_slab_capacity: usize,
+    pub morph_slab_generation: u64,
+    pub last_morph_vertices_uploaded: usize,
     pub last_sprite_batch_count: usize,
     pub last_sprite_quad_count: usize,
+}
+
+enum PreparedSceneDraw {
+    Skinned {
+        vertex_buffer: Option<wgpu::Buffer>,
+        index_buffer: wgpu::Buffer,
+        base_vertex: i32,
+        subset_start: usize,
+        subset_end: usize,
+        depth_test: bool,
+        unlit: bool,
+    },
+    SpriteBatch {
+        first_quad: u32,
+        quad_count: u32,
+        effective_tex_key: Option<u32>,
+        blend_mode: BlendMode,
+        depth_test: bool,
+    },
+}
+
+impl PreparedSceneDraw {
+    #[inline]
+    fn depth_test(&self) -> bool {
+        match self {
+            Self::Skinned { depth_test, .. } | Self::SpriteBatch { depth_test, .. } => *depth_test,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -644,6 +676,18 @@ pub struct EntityRenderPipeline {
     sprite_bind_groups: HashMap<(u64, Option<u32>), wgpu::BindGroup>,
     last_sprite_batch_count: usize,
     last_sprite_quad_count: usize,
+
+    /// Per-frame growable dynamic vertex slab for Type-6 morph-animated `.3e` meshes.
+    morph_vertex_buffer: wgpu::Buffer,
+    morph_vertex_capacity: usize,
+    morph_slab_generation: u64,
+    morph_vertices_staging: Vec<GpuSkinnedVertex>,
+    last_morph_vertices_uploaded: usize,
+
+    /// Reusable per-frame scratch buffers for `record_scene_queues` / `render_models_inner`.
+    sorted_indices_scratch: Vec<(usize, usize)>,
+    prepared_draws_scratch: Vec<PreparedSceneDraw>,
+    prepared_subsets_scratch: Vec<SubsetDraw>,
 }
 
 impl EntityRenderPipeline {
@@ -1046,6 +1090,12 @@ impl EntityRenderPipeline {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let morph_vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("jx2_morph_slab_vb"),
+            size: (INITIAL_MORPH_VERTICES * std::mem::size_of::<GpuSkinnedVertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
 
         Self {
             sprite_bind_group_layout,
@@ -1080,6 +1130,14 @@ impl EntityRenderPipeline {
             sprite_bind_groups: HashMap::new(),
             last_sprite_batch_count: 0,
             last_sprite_quad_count: 0,
+            morph_vertex_buffer,
+            morph_vertex_capacity: INITIAL_MORPH_VERTICES,
+            morph_slab_generation: 1,
+            morph_vertices_staging: Vec::with_capacity(INITIAL_MORPH_VERTICES),
+            last_morph_vertices_uploaded: 0,
+            sorted_indices_scratch: Vec::new(),
+            prepared_draws_scratch: Vec::new(),
+            prepared_subsets_scratch: Vec::new(),
         }
     }
 
@@ -1097,6 +1155,9 @@ impl EntityRenderPipeline {
             bone_slab_capacity: self.bone_storage.capacity_matrices,
             bone_slab_generation: self.bone_storage.generation,
             last_bone_matrices_uploaded: self.bone_storage.last_uploaded_matrices,
+            morph_slab_capacity: self.morph_vertex_capacity,
+            morph_slab_generation: self.morph_slab_generation,
+            last_morph_vertices_uploaded: self.last_morph_vertices_uploaded,
             last_sprite_batch_count: self.last_sprite_batch_count,
             last_sprite_quad_count: self.last_sprite_quad_count,
         }
@@ -1326,56 +1387,23 @@ impl EntityRenderPipeline {
     ) {
         if models.is_empty() && trail_vertices.is_empty() && clear_color.is_none() {
             self.bone_storage.last_uploaded_matrices = 0;
+            self.last_morph_vertices_uploaded = 0;
+            self.prepared_draws_scratch.clear();
+            self.prepared_subsets_scratch.clear();
             return;
         }
 
         self.mesh_cache.begin_frame();
         self.model_slab.begin_frame();
         self.bone_storage.begin_frame();
-
-        struct PreparedDraw {
-            vertex_buffer: wgpu::Buffer,
-            index_buffer: wgpu::Buffer,
-            subsets: Vec<SubsetDraw>,
-        }
-
-        let mut prepared = Vec::with_capacity(models.len() + 1);
+        self.morph_vertices_staging.clear();
+        self.prepared_draws_scratch.clear();
+        self.prepared_subsets_scratch.clear();
 
         for &(model, tex_hash, tint_color) in models {
             if model.mesh.vertices.is_empty() || model.mesh.indices.is_empty() {
                 continue;
             }
-
-            let morph_positions = model.evaluate_morph_positions();
-            let (vertex_buffer, index_buffer) = if let Some(ref morph) = morph_positions {
-                let gpu_vertices: Vec<GpuSkinnedVertex> = model
-                    .mesh
-                    .vertices
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, v)| {
-                        let mut gv = GpuSkinnedVertex::from_mesh_vertex(v);
-                        if let Some(&pos) = morph.get(idx) {
-                            gv.pos = pos;
-                            gv.bone_weights = [0.0; 4];
-                        }
-                        gv
-                    })
-                    .collect();
-                let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("jx2_morphed_model_vb"),
-                    contents: bytemuck::cast_slice(&gpu_vertices),
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
-                let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("jx2_morphed_model_ib"),
-                    contents: bytemuck::cast_slice(&model.mesh.indices),
-                    usage: wgpu::BufferUsages::INDEX,
-                });
-                (vb, ib)
-            } else {
-                self.mesh_cache.get_or_upload(device, &model.mesh)
-            };
 
             let pose = model.evaluate_pose();
             let (bone_offset, bone_count) = self.bone_storage.push_pose(&pose);
@@ -1390,7 +1418,8 @@ impl EntityRenderPipeline {
                 .model_slab
                 .push_bytes(bytemuck::bytes_of(&model_uniform));
 
-            let subsets = Self::build_subset_draws(
+            let (subset_start, subset_end) = Self::push_subset_draws(
+                &mut self.prepared_subsets_scratch,
                 tex_cache,
                 SubsetDrawInputs {
                     mesh: &model.mesh,
@@ -1401,48 +1430,75 @@ impl EntityRenderPipeline {
                     model_offset,
                 },
             );
-            if subsets.is_empty() {
+            if subset_start == subset_end {
                 continue;
             }
 
-            prepared.push(PreparedDraw {
-                vertex_buffer,
-                index_buffer,
-                subsets,
-            });
+            let (static_vb, index_buffer) = self.mesh_cache.get_or_upload(device, &model.mesh);
+            let (vertex_buffer, base_vertex) =
+                if let Some(morph_overrides) = model.evaluate_morph_overrides() {
+                    let base = self.append_morph_vertices(&model.mesh, &morph_overrides);
+                    (None, base)
+                } else {
+                    (Some(static_vb), 0)
+                };
+
+            self.prepared_draws_scratch
+                .push(PreparedSceneDraw::Skinned {
+                    vertex_buffer,
+                    index_buffer,
+                    base_vertex,
+                    subset_start,
+                    subset_end,
+                    depth_test: true,
+                    unlit: false,
+                });
         }
 
         // Optional 3D BladeTrail ribbon draw
         if let Some((vertex_buffer, index_buffer, index_count, model_offset)) =
             self.prepare_trail_draw(device, trail_vertices)
         {
-            prepared.push(PreparedDraw {
-                vertex_buffer,
-                index_buffer,
-                subsets: vec![SubsetDraw {
-                    index_start: 0,
-                    index_count,
-                    effective_tex_key: None,
-                    blend_mode: BlendMode::Additive,
-                    model_offset,
-                }],
+            let subset_start = self.prepared_subsets_scratch.len();
+            self.prepared_subsets_scratch.push(SubsetDraw {
+                index_start: 0,
+                index_count,
+                effective_tex_key: None,
+                blend_mode: BlendMode::Additive,
+                model_offset,
             });
+            let subset_end = self.prepared_subsets_scratch.len();
+            self.prepared_draws_scratch
+                .push(PreparedSceneDraw::Skinned {
+                    vertex_buffer: Some(vertex_buffer),
+                    index_buffer,
+                    base_vertex: 0,
+                    subset_start,
+                    subset_end,
+                    depth_test: true,
+                    unlit: false,
+                });
         }
 
-        if prepared.is_empty() && clear_color.is_none() {
+        if self.prepared_draws_scratch.is_empty() && clear_color.is_none() {
+            self.last_morph_vertices_uploaded = 0;
+            self.prepared_draws_scratch.clear();
+            self.prepared_subsets_scratch.clear();
             return;
         }
 
-        if !prepared.is_empty() {
+        if !self.prepared_draws_scratch.is_empty() {
             queue.write_buffer(&self.scene_buffer, 0, bytemuck::bytes_of(scene_uniforms));
             self.model_slab.flush(device, queue);
             self.bone_storage.flush(device, queue);
+            self.flush_morph_vertex_slab(device, queue);
             self.sync_model_bind_group_cache_generations();
-            for draw in &prepared {
-                for subset in &draw.subsets {
-                    self.ensure_model_bind_group(device, tex_cache, subset.effective_tex_key);
-                }
+            for i in 0..self.prepared_subsets_scratch.len() {
+                let effective_tex_key = self.prepared_subsets_scratch[i].effective_tex_key;
+                self.ensure_model_bind_group(device, tex_cache, effective_tex_key);
             }
+        } else {
+            self.last_morph_vertices_uploaded = 0;
         }
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1494,10 +1550,22 @@ impl EntityRenderPipeline {
 
                 let mut last_pipeline: Option<BlendMode> = None;
                 let mut scene_bg_bound = false;
-                for draw in &prepared {
-                    rpass.set_vertex_buffer(0, draw.vertex_buffer.slice(..));
-                    rpass.set_index_buffer(draw.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                    for subset in &draw.subsets {
+                for draw in &self.prepared_draws_scratch {
+                    let PreparedSceneDraw::Skinned {
+                        vertex_buffer,
+                        index_buffer,
+                        base_vertex,
+                        subset_start,
+                        subset_end,
+                        ..
+                    } = draw
+                    else {
+                        continue;
+                    };
+                    let vb = vertex_buffer.as_ref().unwrap_or(&self.morph_vertex_buffer);
+                    rpass.set_vertex_buffer(0, vb.slice(..));
+                    rpass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                    for subset in &self.prepared_subsets_scratch[*subset_start..*subset_end] {
                         if last_pipeline != Some(subset.blend_mode) {
                             rpass.set_pipeline(self.get_skinned_pipeline(subset.blend_mode));
                             last_pipeline = Some(subset.blend_mode);
@@ -1511,7 +1579,7 @@ impl EntityRenderPipeline {
                         rpass.set_bind_group(1, bg, &[subset.model_offset]);
                         rpass.draw_indexed(
                             subset.index_start..subset.index_start + subset.index_count,
-                            0,
+                            *base_vertex,
                             0..1,
                         );
                     }
@@ -1520,6 +1588,8 @@ impl EntityRenderPipeline {
         }
 
         queue.submit(std::iter::once(encoder.finish()));
+        self.prepared_draws_scratch.clear();
+        self.prepared_subsets_scratch.clear();
     }
 
     fn record_scene_clear_only_pass(
@@ -1612,14 +1682,16 @@ impl EntityRenderPipeline {
             self.last_sprite_batch_count = 0;
             self.last_sprite_quad_count = 0;
             self.bone_storage.last_uploaded_matrices = 0;
+            self.last_morph_vertices_uploaded = 0;
+            self.prepared_draws_scratch.clear();
+            self.prepared_subsets_scratch.clear();
             Self::record_scene_clear_only_pass(encoder, target_view, depth_view, color_load_op);
             return;
         }
 
-        let total_items: usize = scenes.iter().map(|s| s.len()).sum();
         let mut non_empty_count = 0usize;
         let mut single_non_empty_sorted = true;
-        let mut sorted_indices: Vec<(usize, usize)> = Vec::with_capacity(total_items);
+        self.sorted_indices_scratch.clear();
         for (q_idx, scene) in scenes.iter().enumerate() {
             if !scene.is_empty() {
                 non_empty_count += 1;
@@ -1627,13 +1699,13 @@ impl EntityRenderPipeline {
                     single_non_empty_sorted = false;
                 }
                 for item_idx in 0..scene.items().len() {
-                    sorted_indices.push((q_idx, item_idx));
+                    self.sorted_indices_scratch.push((q_idx, item_idx));
                 }
             }
         }
         if !(non_empty_count <= 1 && single_non_empty_sorted) {
             // Break equal-entity ties by queue index before per-queue insert_order to match compose_scene_queue.
-            sorted_indices.sort_by(|&(qa, ia), &(qb, ib)| {
+            self.sorted_indices_scratch.sort_by(|&(qa, ia), &(qb, ib)| {
                 let a = &scenes[qa].items()[ia];
                 let b = &scenes[qb].items()[ib];
                 a.layer
@@ -1649,51 +1721,24 @@ impl EntityRenderPipeline {
         self.model_slab.begin_frame();
         self.bone_storage.begin_frame();
         self.sprite_vertices_staging.clear();
+        self.morph_vertices_staging.clear();
+        self.prepared_draws_scratch.clear();
+        self.prepared_subsets_scratch.clear();
 
-        enum PreparedSceneDraw {
-            Skinned {
-                vertex_buffer: wgpu::Buffer,
-                index_buffer: wgpu::Buffer,
-                subsets: Vec<SubsetDraw>,
-                depth_test: bool,
-                unlit: bool,
-            },
-            SpriteBatch {
-                first_quad: u32,
-                quad_count: u32,
-                effective_tex_key: Option<u32>,
-                blend_mode: BlendMode,
-                depth_test: bool,
-            },
-        }
-        impl PreparedSceneDraw {
-            #[inline]
-            fn depth_test(&self) -> bool {
-                match self {
-                    Self::Skinned { depth_test, .. } | Self::SpriteBatch { depth_test, .. } => {
-                        *depth_test
-                    }
-                }
-            }
-        }
-
-        let mut prepared = Vec::with_capacity(total_items + 1);
         let mut has_lit_mesh = false;
         let mut has_unlit_mesh = false;
         let mut max_sprite_batch_quads: usize = 0;
         let mut sprite_batch_count: usize = 0;
         let mut sprite_quad_count: usize = 0;
 
-        for &(q_idx, item_idx) in &sorted_indices {
+        for idx in 0..self.sorted_indices_scratch.len() {
+            let (q_idx, item_idx) = self.sorted_indices_scratch[idx];
             let sort_item = &scenes[q_idx].items()[item_idx];
             match &sort_item.item {
                 SceneItem::Mesh(m) => {
                     if m.mesh.vertices.is_empty() || m.mesh.indices.is_empty() {
                         continue;
                     }
-
-                    let (vertex_buffer, index_buffer) =
-                        self.mesh_cache.get_or_upload(device, &m.mesh);
 
                     let (bone_offset, bone_count) = self.bone_storage.push_pose(&m.pose);
                     let model_uniform = ModelUniforms {
@@ -1707,7 +1752,8 @@ impl EntityRenderPipeline {
                         .model_slab
                         .push_bytes(bytemuck::bytes_of(&model_uniform));
 
-                    let subsets = Self::build_subset_draws(
+                    let (subset_start, subset_end) = Self::push_subset_draws(
+                        &mut self.prepared_subsets_scratch,
                         tex_cache,
                         SubsetDrawInputs {
                             mesh: &m.mesh,
@@ -1718,9 +1764,17 @@ impl EntityRenderPipeline {
                             model_offset,
                         },
                     );
-                    if subsets.is_empty() {
+                    if subset_start == subset_end {
                         continue;
                     }
+
+                    let (static_vb, index_buffer) = self.mesh_cache.get_or_upload(device, &m.mesh);
+                    let (vertex_buffer, base_vertex) = if m.morph_overrides.is_empty() {
+                        (Some(static_vb), 0)
+                    } else {
+                        let base = self.append_morph_vertices(&m.mesh, &m.morph_overrides);
+                        (None, base)
+                    };
 
                     if m.unlit {
                         has_unlit_mesh = true;
@@ -1728,13 +1782,16 @@ impl EntityRenderPipeline {
                         has_lit_mesh = true;
                     }
 
-                    prepared.push(PreparedSceneDraw::Skinned {
-                        vertex_buffer,
-                        index_buffer,
-                        subsets,
-                        depth_test: m.depth_test,
-                        unlit: m.unlit,
-                    });
+                    self.prepared_draws_scratch
+                        .push(PreparedSceneDraw::Skinned {
+                            vertex_buffer,
+                            index_buffer,
+                            base_vertex,
+                            subset_start,
+                            subset_end,
+                            depth_test: m.depth_test,
+                            unlit: m.unlit,
+                        });
                 }
                 SceneItem::Sprite(s) => {
                     let quad_verts = GpuSpriteVertex::from_sprite_quad(&s.quad);
@@ -1762,7 +1819,7 @@ impl EntityRenderPipeline {
                         blend_mode: prev_blend,
                         depth_test: prev_depth,
                         ..
-                    }) = prepared.last_mut()
+                    }) = self.prepared_draws_scratch.last_mut()
                     {
                         if *prev_tex == effective_tex_key
                             && *prev_blend == blend_mode
@@ -1777,13 +1834,14 @@ impl EntityRenderPipeline {
 
                     sprite_batch_count += 1;
                     max_sprite_batch_quads = max_sprite_batch_quads.max(1);
-                    prepared.push(PreparedSceneDraw::SpriteBatch {
-                        first_quad,
-                        quad_count: 1,
-                        effective_tex_key,
-                        blend_mode,
-                        depth_test: s.depth_test,
-                    });
+                    self.prepared_draws_scratch
+                        .push(PreparedSceneDraw::SpriteBatch {
+                            first_quad,
+                            quad_count: 1,
+                            effective_tex_key,
+                            blend_mode,
+                            depth_test: s.depth_test,
+                        });
                 }
             }
         }
@@ -1792,25 +1850,34 @@ impl EntityRenderPipeline {
             self.prepare_trail_draw(device, trail_vertices)
         {
             has_lit_mesh = true;
-            prepared.push(PreparedSceneDraw::Skinned {
-                vertex_buffer,
-                index_buffer,
-                subsets: vec![SubsetDraw {
-                    index_start: 0,
-                    index_count,
-                    effective_tex_key: None,
-                    blend_mode: BlendMode::Additive,
-                    model_offset,
-                }],
-                depth_test: true,
-                unlit: false,
+            let subset_start = self.prepared_subsets_scratch.len();
+            self.prepared_subsets_scratch.push(SubsetDraw {
+                index_start: 0,
+                index_count,
+                effective_tex_key: None,
+                blend_mode: BlendMode::Additive,
+                model_offset,
             });
+            let subset_end = self.prepared_subsets_scratch.len();
+            self.prepared_draws_scratch
+                .push(PreparedSceneDraw::Skinned {
+                    vertex_buffer: Some(vertex_buffer),
+                    index_buffer,
+                    base_vertex: 0,
+                    subset_start,
+                    subset_end,
+                    depth_test: true,
+                    unlit: false,
+                });
         }
 
         self.last_sprite_batch_count = sprite_batch_count;
         self.last_sprite_quad_count = sprite_quad_count;
 
-        if prepared.is_empty() {
+        if self.prepared_draws_scratch.is_empty() {
+            self.last_morph_vertices_uploaded = 0;
+            self.prepared_draws_scratch.clear();
+            self.prepared_subsets_scratch.clear();
             Self::record_scene_clear_only_pass(encoder, target_view, depth_view, color_load_op);
             return;
         }
@@ -1835,7 +1902,10 @@ impl EntityRenderPipeline {
         if has_lit_mesh || has_unlit_mesh {
             self.model_slab.flush(device, queue);
             self.bone_storage.flush(device, queue);
+            self.flush_morph_vertex_slab(device, queue);
             self.sync_model_bind_group_cache_generations();
+        } else {
+            self.last_morph_vertices_uploaded = 0;
         }
 
         if sprite_quad_count > 0 {
@@ -1885,18 +1955,16 @@ impl EntityRenderPipeline {
             }
         }
 
-        for draw in &prepared {
-            match draw {
-                PreparedSceneDraw::Skinned { subsets, .. } => {
-                    for subset in subsets {
-                        self.ensure_model_bind_group(device, tex_cache, subset.effective_tex_key);
-                    }
-                }
-                PreparedSceneDraw::SpriteBatch {
-                    effective_tex_key, ..
-                } => {
-                    self.ensure_sprite_bind_group(device, tex_cache, *effective_tex_key);
-                }
+        for i in 0..self.prepared_subsets_scratch.len() {
+            let effective_tex_key = self.prepared_subsets_scratch[i].effective_tex_key;
+            self.ensure_model_bind_group(device, tex_cache, effective_tex_key);
+        }
+        for i in 0..self.prepared_draws_scratch.len() {
+            if let PreparedSceneDraw::SpriteBatch {
+                effective_tex_key, ..
+            } = self.prepared_draws_scratch[i]
+            {
+                self.ensure_sprite_bind_group(device, tex_cache, effective_tex_key);
             }
         }
 
@@ -1933,7 +2001,8 @@ impl EntityRenderPipeline {
 
         // Draw depth-tested items first, then depth-disabled overlay items (`flags = 0x10101`).
         for pass_depth_test in [true, false] {
-            for draw in prepared
+            for draw in self
+                .prepared_draws_scratch
                 .iter()
                 .filter(|d| d.depth_test() == pass_depth_test)
             {
@@ -1941,11 +2010,14 @@ impl EntityRenderPipeline {
                     PreparedSceneDraw::Skinned {
                         vertex_buffer,
                         index_buffer,
-                        subsets,
+                        base_vertex,
+                        subset_start,
+                        subset_end,
                         depth_test,
                         unlit,
                     } => {
-                        rpass.set_vertex_buffer(0, vertex_buffer.slice(..));
+                        let vb = vertex_buffer.as_ref().unwrap_or(&self.morph_vertex_buffer);
+                        rpass.set_vertex_buffer(0, vb.slice(..));
                         rpass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                         sprite_buffers_bound = false;
                         let g0_key = if *unlit {
@@ -1953,7 +2025,7 @@ impl EntityRenderPipeline {
                         } else {
                             BoundGroup0Key::SceneLit
                         };
-                        for subset in subsets {
+                        for subset in &self.prepared_subsets_scratch[*subset_start..*subset_end] {
                             let pipe_key = BoundPipelineKey::Skinned {
                                 blend_mode: subset.blend_mode,
                                 depth_test: *depth_test,
@@ -1979,7 +2051,7 @@ impl EntityRenderPipeline {
                             rpass.set_bind_group(1, bg, &[subset.model_offset]);
                             rpass.draw_indexed(
                                 subset.index_start..subset.index_start + subset.index_count,
-                                0,
+                                *base_vertex,
                                 0..1,
                             );
                         }
@@ -2021,6 +2093,9 @@ impl EntityRenderPipeline {
                 }
             }
         }
+        drop(rpass);
+        self.prepared_draws_scratch.clear();
+        self.prepared_subsets_scratch.clear();
     }
 
     /// Executes a GPU render pass drawing all sorted `SceneQueue` meshes/sprites and an optional
@@ -2042,6 +2117,7 @@ impl EntityRenderPipeline {
             self.last_sprite_batch_count = 0;
             self.last_sprite_quad_count = 0;
             self.bone_storage.last_uploaded_matrices = 0;
+            self.last_morph_vertices_uploaded = 0;
             return;
         }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -2061,73 +2137,114 @@ impl EntityRenderPipeline {
             trail_vertices,
         );
         queue.submit(std::iter::once(encoder.finish()));
+        self.prepared_draws_scratch.clear();
+        self.prepared_subsets_scratch.clear();
     }
 
-    fn build_subset_draws(
+    fn append_morph_vertices(&mut self, mesh: &MeshFile, overrides: &[(u32, [f32; 3])]) -> i32 {
+        let base = self.morph_vertices_staging.len();
+        self.morph_vertices_staging
+            .extend(mesh.vertices.iter().map(GpuSkinnedVertex::from_mesh_vertex));
+        for &(vert_idx, new_pos) in overrides {
+            if let Some(gv) = self
+                .morph_vertices_staging
+                .get_mut(base + vert_idx as usize)
+            {
+                gv.pos = new_pos;
+                gv.bone_weights = [0.0; 4];
+            }
+        }
+        base as i32
+    }
+
+    fn flush_morph_vertex_slab(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let count = self.morph_vertices_staging.len();
+        self.last_morph_vertices_uploaded = count;
+        if count == 0 {
+            return;
+        }
+        if count > self.morph_vertex_capacity {
+            while self.morph_vertex_capacity < count {
+                self.morph_vertex_capacity = self.morph_vertex_capacity.saturating_mul(2).max(1);
+            }
+            self.morph_vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("jx2_morph_slab_vb"),
+                size: (self.morph_vertex_capacity * std::mem::size_of::<GpuSkinnedVertex>()) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.morph_slab_generation = self.morph_slab_generation.wrapping_add(1);
+        }
+        queue.write_buffer(
+            &self.morph_vertex_buffer,
+            0,
+            bytemuck::cast_slice(&self.morph_vertices_staging),
+        );
+    }
+
+    fn push_subset_draws(
+        out: &mut Vec<SubsetDraw>,
         tex_cache: &EntityTextureCache,
         inputs: SubsetDrawInputs<'_>,
-    ) -> Vec<SubsetDraw> {
+    ) -> (usize, usize) {
+        let start = out.len();
         let total_indices = inputs.mesh.indices.len() as u32;
         let slot_count = inputs
             .subset_texture_hashes
             .len()
             .max(inputs.material.map_or(0, |m| m.subsets.len()));
-        let ranges: Vec<(u32, u32, usize)> = if inputs.mesh.subsets.is_empty() {
-            vec![(0, total_indices, 0)]
+
+        let push_entry =
+            |out: &mut Vec<SubsetDraw>, index_start: u32, index_count: u32, mat_idx: usize| {
+                let tex_hash = inputs
+                    .subset_texture_hashes
+                    .get(mat_idx)
+                    .copied()
+                    .flatten()
+                    .or(inputs.fallback_hash);
+                let effective_tex_key = tex_hash.filter(|&h| tex_cache.get_view(h).is_some());
+                let blend_mode = inputs
+                    .material
+                    .and_then(|m| m.subsets.get(mat_idx))
+                    .map(resolve_subset_blend_mode)
+                    .unwrap_or(inputs.fallback_blend);
+                out.push(SubsetDraw {
+                    index_start,
+                    index_count,
+                    effective_tex_key,
+                    blend_mode,
+                    model_offset: inputs.model_offset,
+                });
+            };
+
+        if inputs.mesh.subsets.is_empty() {
+            if total_indices > 0 {
+                push_entry(out, 0, total_indices, 0);
+            }
         } else {
-            inputs
-                .mesh
-                .subsets
-                .iter()
-                .enumerate()
-                .filter_map(|(mat_idx, subset)| {
-                    if subset.index_count == 0 || subset.index_start >= total_indices {
-                        return None;
-                    }
-                    let end = subset
-                        .index_start
-                        .saturating_add(subset.index_count)
-                        .min(total_indices);
-                    let count = end - subset.index_start;
-                    (count > 0).then_some((
-                        subset.index_start,
-                        count,
-                        resolve_material_slot(subset.material_id, mat_idx, slot_count),
-                    ))
-                })
-                .collect()
-        };
-
-        let mut subsets = Vec::with_capacity(ranges.len());
-        for (index_start, index_count, mat_idx) in ranges {
-            let tex_hash = inputs
-                .subset_texture_hashes
-                .get(mat_idx)
-                .copied()
-                .flatten()
-                .or(inputs.fallback_hash);
-            let effective_tex_key = tex_hash.filter(|&h| tex_cache.get_view(h).is_some());
-            let blend_mode = inputs
-                .material
-                .and_then(|m| m.subsets.get(mat_idx))
-                .map(resolve_subset_blend_mode)
-                .unwrap_or(inputs.fallback_blend);
-
-            subsets.push(SubsetDraw {
-                index_start,
-                index_count,
-                effective_tex_key,
-                blend_mode,
-                model_offset: inputs.model_offset,
-            });
+            for (mat_idx, subset) in inputs.mesh.subsets.iter().enumerate() {
+                if subset.index_count == 0 || subset.index_start >= total_indices {
+                    continue;
+                }
+                let end = subset
+                    .index_start
+                    .saturating_add(subset.index_count)
+                    .min(total_indices);
+                let count = end - subset.index_start;
+                if count > 0 {
+                    let slot = resolve_material_slot(subset.material_id, mat_idx, slot_count);
+                    push_entry(out, subset.index_start, count, slot);
+                }
+            }
         }
 
+        let end = out.len();
         // Draw opaque and alpha-tested subsets before transparent ones so depth writes settle first.
-        subsets.sort_by_key(|s| match s.blend_mode {
+        out[start..end].sort_by_key(|s| match s.blend_mode {
             BlendMode::Opaque | BlendMode::AlphaTest => 0u8,
             BlendMode::AlphaBlend | BlendMode::Additive => 1u8,
         });
-        subsets
+        (start, end)
     }
 
     fn prepare_trail_draw(

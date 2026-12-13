@@ -384,6 +384,15 @@ impl Model3D {
 
     /// Evaluates interpolated vertex positions if the active clip is a Vertex Morph animation.
     pub fn evaluate_morph_positions(&self) -> Option<Vec<[f32; 3]>> {
+        self.evaluate_morph_with(|_, pos| pos)
+    }
+
+    /// Evaluates `(mesh_vertex_index, position)` overrides for an active Vertex Morph clip.
+    pub fn evaluate_morph_overrides(&self) -> Option<Vec<(u32, [f32; 3])>> {
+        self.evaluate_morph_with(|mesh_vert_idx, pos| (mesh_vert_idx, pos))
+    }
+
+    fn evaluate_morph_with<T>(&self, mut map: impl FnMut(u32, [f32; 3]) -> T) -> Option<Vec<T>> {
         let clip = self.get_active_clip()?;
         let morph = clip.as_morph()?;
 
@@ -410,18 +419,18 @@ impl Model3D {
         let inv_t = 1.0 - t;
 
         let vert_count = morph.vertex_indices.len();
-        let mut positions = Vec::with_capacity(vert_count);
+        let mut out = Vec::with_capacity(vert_count);
 
-        for v_idx in 0..vert_count {
+        for (v_idx, &mesh_vert_idx) in morph.vertex_indices.iter().enumerate() {
             let p_a = morph.get_vertex_position(v_idx, frame_a)?;
             let p_b = morph.get_vertex_position(v_idx, frame_b)?;
             let x = p_a[0] * inv_t + p_b[0] * t;
             let y = p_a[1] * inv_t + p_b[1] * t;
             let z = p_a[2] * inv_t + p_b[2] * t;
-            positions.push([x, y, z]);
+            out.push(map(mesh_vert_idx, [x, y, z]));
         }
 
-        Some(positions)
+        Some(out)
     }
 
     /// Computes the default un-animated bind pose.

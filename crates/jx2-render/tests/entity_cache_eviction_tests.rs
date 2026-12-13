@@ -263,6 +263,7 @@ fn entity_pipeline_invalidate_texture_bind_groups_drops_stale_and_rebinds_new_te
                 tint: [1.0, 1.0, 1.0, 1.0],
                 depth_test: true,
                 unlit: true,
+                morph_overrides: Vec::new(),
             }),
         );
         queue.push(
@@ -285,6 +286,7 @@ fn entity_pipeline_invalidate_texture_bind_groups_drops_stale_and_rebinds_new_te
                 tint: [1.0, 1.0, 1.0, 1.0],
                 depth_test: true,
                 unlit: true,
+                morph_overrides: Vec::new(),
             }),
         );
         queue.push(

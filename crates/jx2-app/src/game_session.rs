@@ -1683,6 +1683,12 @@ impl GameSession {
             .project_view(self.inventory(), self.silver.bag_silver(), world_banner)
     }
 
+    /// Returns the idle buyer stall notice without projecting Room `9` items.
+    #[must_use]
+    pub fn buyer_stall_idle_notice(&self) -> Option<&str> {
+        self.buyer_stall.idle_notice()
+    }
+
     /// Opens seller stall preparation (`Closed` -> `Preparing`), initializing default `"Cửa hiệu <PlayerName>"` when empty.
     pub fn stall_open_manage(&mut self) {
         let player_name = self.local_player_name().unwrap_or_default().to_owned();
@@ -2811,6 +2817,12 @@ impl GameSession {
         }
     }
 
+    /// Monotonic revision bumped whenever chat channels, messages, or recent whispers change.
+    #[must_use]
+    pub fn chat_revision(&self) -> u64 {
+        self.chat.revision()
+    }
+
     /// Read-only chat panel snapshot (subscribed channels and delivered history).
     #[must_use]
     pub fn chat_view(&self) -> jx2_social::ChatPanelView {
@@ -2898,6 +2910,27 @@ impl GameSession {
             team_flag_0x40: self.party.team_flag_0x40(),
             last_notice: self.party.last_notice().cloned(),
         }
+    }
+
+    /// Returns `true` if the active authoritative party roster has any visible HUD member without allocating.
+    #[must_use]
+    pub fn has_party_hud_members(&self, exclude_dw_id: Option<u32>) -> bool {
+        let Some(local_id) = self.local_player_dw_id() else {
+            return false;
+        };
+        matches!(
+            self.sim.world.local_team_state(),
+            LocalTeamState::Owned {
+                owner_dw_id,
+                authority: TeamRosterAuthority::Authoritative,
+                active: true,
+                slots,
+                ..
+            } if *owner_dw_id == local_id
+                && slots
+                    .iter()
+                    .any(|slot| slot.dw_id != 0 && exclude_dw_id != Some(slot.dw_id))
+        )
     }
 
     /// Projects the roster for frame drawing without scanning nearby players.

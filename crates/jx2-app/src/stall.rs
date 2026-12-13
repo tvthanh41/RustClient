@@ -356,6 +356,16 @@ impl BuyerStallState {
         }
     }
 
+    /// Returns the remote-closed notice when idle without cloning Room `9` items.
+    #[must_use]
+    pub fn idle_notice(&self) -> Option<&str> {
+        if self.stage == BuyerStallStage::Idle {
+            self.last_notice.as_deref()
+        } else {
+            None
+        }
+    }
+
     /// Returns `true` when the next `S2C 0x31(room=9)` begins a fresh snapshot or re-sync.
     #[must_use]
     pub fn should_clear_room9_on_sync(&self) -> bool {

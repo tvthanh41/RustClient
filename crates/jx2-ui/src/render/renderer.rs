@@ -160,6 +160,8 @@ pub struct UiRenderer {
     text_cache: HashMap<u64, Arc<(RichText, TextLayout)>>,
     layout_cache_hits: usize,
     layout_cache_misses: usize,
+    scratch_vertices: Vec<UiVertex>,
+    scratch_batches: Vec<Batch>,
 }
 
 impl UiRenderer {
@@ -342,6 +344,8 @@ impl UiRenderer {
             text_cache: HashMap::new(),
             layout_cache_hits: 0,
             layout_cache_misses: 0,
+            scratch_vertices: Vec::new(),
+            scratch_batches: Vec::new(),
         };
         renderer.update_resolution(queue);
         Ok(renderer)
@@ -355,6 +359,14 @@ impl UiRenderer {
     /// Số lần layout chữ lấy từ cache / phải tính mới.
     pub fn layout_cache_stats(&self) -> (usize, usize) {
         (self.layout_cache_hits, self.layout_cache_misses)
+    }
+
+    /// Current `(vertices_capacity, batches_capacity)` retained in `UiRenderer` scratch buffers.
+    pub fn scratch_capacities(&self) -> (usize, usize) {
+        (
+            self.scratch_vertices.capacity(),
+            self.scratch_batches.capacity(),
+        )
     }
 
     /// Cập nhật kích thước viewport (pixel).
@@ -513,17 +525,36 @@ impl UiRenderer {
     /// Dựng draw list thành vertex + batch, không submit.
     pub fn build_batches(&mut self, draw_list: &DrawList, atlas: &UiSpriteAtlas) -> PreparedDraw {
         let mut prepared = PreparedDraw::default();
+        prepared.stats = self.build_batches_into(
+            draw_list,
+            atlas,
+            &mut prepared.vertices,
+            &mut prepared.batches,
+        );
+        prepared
+    }
+
+    fn build_batches_into(
+        &mut self,
+        draw_list: &DrawList,
+        atlas: &UiSpriteAtlas,
+        vertices: &mut Vec<UiVertex>,
+        batches: &mut Vec<Batch>,
+    ) -> RenderStats {
+        vertices.clear();
+        batches.clear();
+        let mut stats = RenderStats::default();
 
         for item in &draw_list.items {
             match item {
                 DrawItem::Quad(quad) => {
                     let Some(entry) = atlas.entry(quad.key) else {
-                        prepared.stats.quads_missing += 1;
+                        stats.quads_missing += 1;
                         continue;
                     };
                     let scissor = clamp_scissor(quad.scissor, self.resolution);
                     if scissor.is_empty() {
-                        prepared.stats.quads_missing += 1;
+                        stats.quads_missing += 1;
                         continue;
                     }
                     // Vùng nguồn con (`Jigsaw2 Segment`) ⇒ co UV theo tỉ lệ.
@@ -532,38 +563,26 @@ impl UiRenderer {
                         None => entry.uv,
                     };
                     let dst = quad_destination(quad, &entry);
-                    let start = prepared.vertices.len() as u32;
-                    push_sprite_quad(&mut prepared.vertices, dst, uv, quad.tint);
-                    let end = prepared.vertices.len() as u32;
-                    extend_batch(
-                        &mut prepared.batches,
-                        BatchSource::SpriteAtlas,
-                        scissor,
-                        start,
-                        end,
-                    );
-                    prepared.stats.quads_drawn += 1;
+                    let start = vertices.len() as u32;
+                    push_sprite_quad(vertices, dst, uv, quad.tint);
+                    let end = vertices.len() as u32;
+                    extend_batch(batches, BatchSource::SpriteAtlas, scissor, start, end);
+                    stats.quads_drawn += 1;
                 }
                 DrawItem::Text(cmd) => {
                     let scissor = clamp_scissor(cmd.scissor, self.resolution);
                     if scissor.is_empty() {
                         continue;
                     }
-                    let start = prepared.vertices.len() as u32;
-                    let missing = self.text_vertices(cmd, &mut prepared.vertices);
-                    let end = prepared.vertices.len() as u32;
-                    prepared.stats.glyphs_missing += missing;
+                    let start = vertices.len() as u32;
+                    let missing = self.text_vertices(cmd, vertices);
+                    let end = vertices.len() as u32;
+                    stats.glyphs_missing += missing;
                     if end == start {
                         continue;
                     }
-                    prepared.stats.texts_drawn += 1;
-                    extend_batch(
-                        &mut prepared.batches,
-                        BatchSource::GlyphAtlas,
-                        scissor,
-                        start,
-                        end,
-                    );
+                    stats.texts_drawn += 1;
+                    extend_batch(batches, BatchSource::GlyphAtlas, scissor, start, end);
                 }
                 DrawItem::ExternalQuad {
                     texture,
@@ -574,25 +593,25 @@ impl UiRenderer {
                     ..
                 } => {
                     if !self.external_bind_groups.contains_key(texture) {
-                        prepared.stats.quads_missing += 1;
+                        stats.quads_missing += 1;
                         continue;
                     }
                     let scissor = clamp_scissor(*scissor, self.resolution);
                     if scissor.is_empty() || dst.is_empty() {
-                        prepared.stats.quads_missing += 1;
+                        stats.quads_missing += 1;
                         continue;
                     }
-                    let start = prepared.vertices.len() as u32;
-                    push_sprite_quad(&mut prepared.vertices, *dst, *uv, *tint);
-                    let end = prepared.vertices.len() as u32;
+                    let start = vertices.len() as u32;
+                    push_sprite_quad(vertices, *dst, *uv, *tint);
+                    let end = vertices.len() as u32;
                     extend_batch(
-                        &mut prepared.batches,
+                        batches,
                         BatchSource::External(*texture),
                         scissor,
                         start,
                         end,
                     );
-                    prepared.stats.quads_drawn += 1;
+                    stats.quads_drawn += 1;
                 }
                 DrawItem::CooldownSweep(sweep) => {
                     let fan = cooldown_sweep_fan_points(sweep.dst, sweep.progress);
@@ -616,27 +635,21 @@ impl UiRenderer {
                         sweep.tint[2] as f32 / 255.0,
                         sweep.tint[3] as f32 / 255.0,
                     ];
-                    let start = prepared.vertices.len() as u32;
+                    let start = vertices.len() as u32;
                     for i in 1..(fan.len() - 1) {
                         for pos in [fan[0], fan[i], fan[i + 1]] {
-                            prepared.vertices.push(UiVertex { pos, uv, color });
+                            vertices.push(UiVertex { pos, uv, color });
                         }
                     }
-                    let end = prepared.vertices.len() as u32;
-                    extend_batch(
-                        &mut prepared.batches,
-                        BatchSource::SpriteAtlas,
-                        scissor,
-                        start,
-                        end,
-                    );
+                    let end = vertices.len() as u32;
+                    extend_batch(batches, BatchSource::SpriteAtlas, scissor, start, end);
                 }
             }
         }
 
-        prepared.stats.batches = prepared.batches.len();
-        prepared.stats.vertices = prepared.vertices.len();
-        prepared
+        stats.batches = batches.len();
+        stats.vertices = vertices.len();
+        stats
     }
 
     /// Stages vertex writes and records the UI render pass onto a caller-supplied
@@ -654,10 +667,9 @@ impl UiRenderer {
         atlas: &UiSpriteAtlas,
         clear: Option<wgpu::Color>,
     ) -> RenderStats {
-        let prepared = self.build_batches(draw_list, atlas);
-        let mut stats = prepared.stats;
-        let vertices = prepared.vertices;
-        let batches = prepared.batches;
+        let mut vertices = std::mem::take(&mut self.scratch_vertices);
+        let mut batches = std::mem::take(&mut self.scratch_batches);
+        let mut stats = self.build_batches_into(draw_list, atlas, &mut vertices, &mut batches);
 
         if vertices.is_empty() {
             if let Some(color) = clear {
@@ -678,6 +690,8 @@ impl UiRenderer {
                     multiview_mask: None,
                 });
             }
+            self.scratch_vertices = vertices;
+            self.scratch_batches = batches;
             return stats;
         }
 
@@ -747,6 +761,8 @@ impl UiRenderer {
         }
         stats.batches = batches.len();
         stats.vertices = vertices.len();
+        self.scratch_vertices = vertices;
+        self.scratch_batches = batches;
         stats
     }
 

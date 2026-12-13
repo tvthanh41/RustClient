@@ -83,6 +83,8 @@ pub struct SceneMeshItem {
     pub depth_test: bool,
     /// Disables directional lighting (`D3DRS_LIGHTING = FALSE` for `.3e` VFX emitters).
     pub unlit: bool,
+    /// Optional `(mesh_vertex_index, position)` overrides for vertex-morph `.3e` VFX.
+    pub morph_overrides: Vec<(u32, [f32; 3])>,
 }
 
 /// Generic renderable scene item (either 2D sprite or 3D mesh).
@@ -356,6 +358,7 @@ impl SceneQueue {
             tint,
             depth_test,
             false,
+            Vec::new(),
         );
     }
 
@@ -387,6 +390,40 @@ impl SceneQueue {
             tint,
             depth_test,
             true,
+            Vec::new(),
+        );
+    }
+
+    /// Queues an unlit 3D VFX mesh with per-vertex morph overrides (zero `MeshFile` clone).
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_vfx_morphed_mesh(
+        &mut self,
+        layer: SceneLayer,
+        sort_key: f64,
+        entity_id: u64,
+        mesh: Arc<MeshFile>,
+        pose: SkeletalPose,
+        morph_overrides: Vec<(u32, [f32; 3])>,
+        texture_hash: Option<u32>,
+        world_transform: [[f32; 4]; 4],
+        blend_mode: BlendMode,
+        tint: [f32; 4],
+        depth_test: bool,
+    ) {
+        self.push_mesh_with_flags(
+            layer,
+            sort_key,
+            entity_id,
+            mesh,
+            pose,
+            None,
+            texture_hash,
+            world_transform,
+            blend_mode,
+            tint,
+            depth_test,
+            true,
+            morph_overrides,
         );
     }
 
@@ -405,6 +442,7 @@ impl SceneQueue {
         tint: [f32; 4],
         depth_test: bool,
         unlit: bool,
+        morph_overrides: Vec<(u32, [f32; 3])>,
     ) {
         self.push(
             layer,
@@ -421,6 +459,7 @@ impl SceneQueue {
                 tint,
                 depth_test,
                 unlit,
+                morph_overrides,
             }),
         );
     }

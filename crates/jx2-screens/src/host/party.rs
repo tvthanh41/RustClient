@@ -960,13 +960,6 @@ pub(crate) const fn team_vital_fill_width(step: u8, full_width: u32) -> u32 {
     (clamped * full_width) / 15
 }
 
-pub(crate) fn has_legacy_party_hud_members(
-    members: &[PartyMemberView],
-    local_dw_id: Option<u32>,
-) -> bool {
-    members.iter().any(|m| local_dw_id != Some(m.dw_id))
-}
-
 fn ordered_party_hud_members<'a>(
     members: &'a [PartyMemberView],
     local_dw_id: Option<u32>,

@@ -32,6 +32,7 @@ pub struct ChatStore {
     messages: VecDeque<DeliveredChatMessage>,
     recent_whispers: VecDeque<String>,
     next_seq: u64,
+    revision: u64,
     last_sent_ms: HashMap<u32, u32>,
     local_player_name: Option<String>,
 }
@@ -43,6 +44,7 @@ impl Default for ChatStore {
             messages: VecDeque::new(),
             recent_whispers: VecDeque::new(),
             next_seq: 1,
+            revision: 0,
             last_sent_ms: HashMap::new(),
             local_player_name: None,
         }
@@ -74,12 +76,18 @@ impl ChatStore {
         self.local_player_name.as_deref()
     }
 
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn clear(&mut self) {
         self.channels.clear();
         self.messages.clear();
         self.recent_whispers.clear();
         self.last_sent_ms.clear();
         self.local_player_name = None;
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub fn push_system_message(&mut self, text: impl Into<String>) {
@@ -122,6 +130,7 @@ impl ChatStore {
                         },
                     );
                 }
+                self.revision = self.revision.wrapping_add(1);
             }
             S2cChatChannel::ChannelMessage {
                 sender,
@@ -395,6 +404,7 @@ impl ChatStore {
         while self.recent_whispers.len() > MAX_RECENT_WHISPERS {
             self.recent_whispers.pop_back();
         }
+        self.revision = self.revision.wrapping_add(1);
     }
 
     fn push_message(&mut self, source: ChatMessageSource, text: String) {
@@ -405,6 +415,7 @@ impl ChatStore {
         self.next_seq = self.next_seq.saturating_add(1);
         self.messages
             .push_back(DeliveredChatMessage { seq, source, text });
+        self.revision = self.revision.wrapping_add(1);
     }
 
     fn local_name_or_empty(&self) -> String {

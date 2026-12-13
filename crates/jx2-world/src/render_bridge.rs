@@ -370,6 +370,9 @@ pub struct WorldRenderBridge {
     consumed_missile_audio_seq: u64,
     resolved_texture_paths: HashMap<u32, ResolvedTextureSource>,
     load_attempts_total: u64,
+    active_keys_scratch: HashSet<EntityKey>,
+    entity_sfx_anchors_scratch: HashMap<u32, EntitySfxAnchor>,
+    hand_socket_targets_scratch: HashSet<u32>,
 }
 
 impl WorldRenderBridge {
@@ -396,6 +399,9 @@ impl WorldRenderBridge {
             consumed_missile_audio_seq: 0,
             resolved_texture_paths: HashMap::new(),
             load_attempts_total: 0,
+            active_keys_scratch: HashSet::new(),
+            entity_sfx_anchors_scratch: HashMap::new(),
+            hand_socket_targets_scratch: HashSet::new(),
         }
     }
 
@@ -457,9 +463,13 @@ impl WorldRenderBridge {
         world: &WorldState,
         active: &[(EntityKey, &WorldEntity)],
     ) {
-        let active_keys: HashSet<EntityKey> = active.iter().map(|(key, _)| *key).collect();
-        self.visuals.retain(|key, _| active_keys.contains(key));
-        self.failures.retain(|key, _| active_keys.contains(key));
+        self.active_keys_scratch.clear();
+        self.active_keys_scratch
+            .extend(active.iter().map(|(key, _)| *key));
+        self.visuals
+            .retain(|key, _| self.active_keys_scratch.contains(key));
+        self.failures
+            .retain(|key, _| self.active_keys_scratch.contains(key));
 
         for &(key, entity) in active {
             if !matches!(
@@ -893,25 +903,29 @@ impl WorldRenderBridge {
         let mut overlays = Vec::new();
         let mut combat_feedback = Vec::new();
         let mut npc_action_audio_events = Vec::new();
-        let mut entity_sfx_anchors: HashMap<u32, EntitySfxAnchor> = HashMap::new();
+        self.entity_sfx_anchors_scratch.clear();
         let tint = [1.0, 1.0, 1.0, 1.0];
 
         // Only extract hand sockets for entities targeted by an active pos_slot ∈ {3, 4, 6} effect.
-        let mut hand_socket_targets: HashSet<u32> = HashSet::new();
+        self.hand_socket_targets_scratch.clear();
         for fx in world.skill_effects() {
             if matches!(fx.pos_slot, 3 | 4 | 6) {
                 let active_start = fx.start_tick.saturating_add(u64::from(fx.wait_ticks));
                 if world.current_tick >= active_start {
                     if let Some(dw_id) = fx.anchor_dw_id {
-                        hand_socket_targets.insert(dw_id);
+                        self.hand_socket_targets_scratch.insert(dw_id);
                     }
                 }
             }
         }
 
-        let active_keys: HashSet<EntityKey> = active_entities.iter().map(|(key, _)| *key).collect();
+        self.active_keys_scratch.clear();
+        self.active_keys_scratch
+            .extend(active_entities.iter().map(|(key, _)| *key));
         if let Some(active) = self.active_local_footstep_loop {
-            if !active_keys.contains(&active.key) || world.local_player != Some(active.key) {
+            if !self.active_keys_scratch.contains(&active.key)
+                || world.local_player != Some(active.key)
+            {
                 let world_mps = world.get(active.key).map_or(active.world_mps, |entity| {
                     let mps = entity_world_mps(entity);
                     (mps.x, mps.y)
@@ -928,7 +942,7 @@ impl WorldRenderBridge {
             }
         }
         self.prev_entity_actions
-            .retain(|key, _| active_keys.contains(key));
+            .retain(|key, _| self.active_keys_scratch.contains(key));
 
         for &(key, entity) in active_entities {
             let mps = entity_world_mps(entity);
@@ -970,7 +984,8 @@ impl WorldRenderBridge {
                     let world_transform =
                         entity_world_transform_with_offset(entity, instance.scale_pct, offset);
                     let entity_id = u64::from(entity.dw_id);
-                    let needs_hand_sockets = hand_socket_targets.contains(&entity.dw_id);
+                    let needs_hand_sockets =
+                        self.hand_socket_targets_scratch.contains(&entity.dw_id);
 
                     match &mut instance.model {
                         EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => {
@@ -1044,7 +1059,7 @@ impl WorldRenderBridge {
                 }
             }
 
-            entity_sfx_anchors.insert(
+            self.entity_sfx_anchors_scratch.insert(
                 entity.dw_id,
                 EntitySfxAnchor {
                     socket_hl,
@@ -1093,7 +1108,7 @@ impl WorldRenderBridge {
         };
         let (missiles, missile_audio_events) = self.collect_missiles(world);
         let skill_audio_events = self.collect_skill_audio_events(world);
-        let skill_effects = self.collect_skill_effects(world, &entity_sfx_anchors);
+        let skill_effects = self.collect_skill_effects(world, &self.entity_sfx_anchors_scratch);
         RenderFrame {
             scene,
             overlays,

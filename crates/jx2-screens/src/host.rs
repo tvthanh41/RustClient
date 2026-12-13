@@ -406,6 +406,22 @@ struct WorldItems {
     show_coat: bool,
     last_friend_relation_epoch: u64,
     last_master_prentice_epoch: u64,
+    cached_chat_view: RefCell<Option<(u64, Arc<jx2_social::ChatPanelView>)>>,
+}
+
+impl WorldItems {
+    fn chat_view_arc(&self) -> Arc<jx2_social::ChatPanelView> {
+        let rev = self.session.chat_revision();
+        let mut guard = self.cached_chat_view.borrow_mut();
+        if let Some((cached_rev, cached_view)) = guard.as_ref() {
+            if *cached_rev == rev {
+                return Arc::clone(cached_view);
+            }
+        }
+        let fresh = Arc::new(self.session.chat_view());
+        *guard = Some((rev, Arc::clone(&fresh)));
+        fresh
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3374,6 +3390,7 @@ impl ScreenHost {
             show_coat: true,
             last_friend_relation_epoch: 0,
             last_master_prentice_epoch: 0,
+            cached_chat_view: RefCell::new(None),
         });
         Ok(())
     }
@@ -3613,6 +3630,12 @@ impl ScreenHost {
 
     pub fn world_session_mut(&mut self) -> Option<&mut GameSession> {
         self.world.as_mut().map(|world| &mut world.session)
+    }
+
+    /// Returns the revision-cached `Arc<ChatPanelView>` snapshot used by `draw_list`.
+    #[must_use]
+    pub fn cached_chat_view_arc(&self) -> Option<Arc<jx2_social::ChatPanelView>> {
+        self.world.as_ref().map(WorldItems::chat_view_arc)
     }
 
     #[must_use]
@@ -3885,10 +3908,9 @@ impl ScreenHost {
         let Some(world) = self.world.as_ref() else {
             return;
         };
-        let has_members = party::has_legacy_party_hud_members(
-            &world.session.party_hud_members(),
-            skill_screen::local_player_dw_id(&world.session),
-        );
+        let has_members = world
+            .session
+            .has_party_hud_members(skill_screen::local_player_dw_id(&world.session));
         let hide_party_hud = should_hide_party_hud(&self.shell, has_members);
         if let Some(hud) = self
             .shell
@@ -11163,6 +11185,7 @@ impl ScreenHost {
             if world.f3_preview.target.is_some() {
                 world.f3_preview.advance((dt_ms as f32) / 1000.0);
             }
+            let _ = world.chat_view_arc();
             self.sync_legacy_party_hud_visibility();
             self.sync_f3_preview_state();
 
@@ -11254,38 +11277,45 @@ impl ScreenHost {
                     world.world_map.is_open(),
                 );
             }
-            let buyer_stall_view = world.session.buyer_stall_view();
-            list.extend(stall::draw_stall_notice_hud(viewport, &buyer_stall_view));
+            list.extend(stall::draw_stall_notice_hud(
+                viewport,
+                world.session.buyer_stall_idle_notice(),
+            ));
+            let buyer_stall_view = self
+                .shell
+                .screens()
+                .iter()
+                .any(|s| stall::is_stall_buy_hash(s.hash))
+                .then(|| world.session.buyer_stall_view());
             let quest_view = self
                 .shell
                 .screens()
                 .iter()
                 .any(|s| quest_log::is_quest_log_hash(s.hash))
                 .then(|| world.session.quest_log_view());
-            let chat_view = world.session.chat_view();
-            let party_hud_members = world.session.party_hud_members();
+            let chat_view = world.chat_view_arc();
             let local_dw_id = skill_screen::local_player_dw_id(&world.session);
             let has_legacy_party_hud = self
                 .shell
                 .screens()
                 .iter()
                 .any(|s| s.hash == party::LEGACY_PARTY_HUD_HASH);
-            let has_party_hud_members = if has_legacy_party_hud {
-                party::has_legacy_party_hud_members(&party_hud_members, local_dw_id)
-            } else {
-                !party_hud_members.is_empty()
-            };
+            let has_party_hud_members = world
+                .session
+                .has_party_hud_members(has_legacy_party_hud.then_some(local_dw_id).flatten());
             let hide_party_hud = should_hide_party_hud(&self.shell, has_party_hud_members);
-            let party_view = if self
+            let party_panel_open = self
                 .shell
                 .screens()
                 .iter()
-                .any(|screen| party::is_party_panel_hash(screen.hash))
-            {
+                .any(|screen| party::is_party_panel_hash(screen.hash));
+            let party_hud_members =
+                (!party_panel_open && !hide_party_hud).then(|| world.session.party_hud_members());
+            let party_view = if party_panel_open {
                 Some(world.session.party_view())
             } else {
-                if !hide_party_hud && !has_legacy_party_hud {
-                    list.extend(party::draw_party_hud(viewport, &party_hud_members));
+                if let (false, Some(members)) = (has_legacy_party_hud, party_hud_members.as_ref()) {
+                    list.extend(party::draw_party_hud(viewport, members));
                 }
                 None
             };
@@ -11492,13 +11522,15 @@ impl ScreenHost {
                         );
                     } else if screen.hash == party::LEGACY_PARTY_HUD_HASH {
                         if !hide_party_hud {
-                            party::draw_legacy_party_hud_overlay(
-                                screen,
-                                part,
-                                viewport,
-                                &party_hud_members,
-                                local_dw_id,
-                            );
+                            if let Some(members) = party_hud_members.as_ref() {
+                                party::draw_legacy_party_hud_overlay(
+                                    screen,
+                                    part,
+                                    viewport,
+                                    members,
+                                    local_dw_id,
+                                );
+                            }
                         }
                     } else if screen.hash == role_status_hud::LEGACY_ROLE_STATUS_HASH {
                         let local_statuses = world
@@ -11576,15 +11608,17 @@ impl ScreenHost {
                             &world.stall_ui,
                         );
                     } else if stall::is_stall_buy_hash(screen.hash) {
-                        stall::draw_stall_buy_overlay(
-                            screen,
-                            part,
-                            viewport,
-                            &buyer_stall_view,
-                            &world.stall_ui,
-                            world.session.item_catalog(),
-                            |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
-                        );
+                        if let Some(buyer_view) = buyer_stall_view.as_ref() {
+                            stall::draw_stall_buy_overlay(
+                                screen,
+                                part,
+                                viewport,
+                                buyer_view,
+                                &world.stall_ui,
+                                world.session.item_catalog(),
+                                |hash| sprite_exists_in_pak(self.pak_source.as_ref(), hash),
+                            );
+                        }
                     } else if stall::is_stall_buy_confirm_hash(screen.hash) {
                         stall::draw_stall_buy_confirm_overlay(
                             screen,
@@ -11685,14 +11719,16 @@ impl ScreenHost {
                 );
             }
             if !hide_party_hud {
-                party::draw_party_hud_tooltip_overlay(
-                    &self.shell,
-                    &mut list,
-                    viewport,
-                    &party_hud_members,
-                    local_dw_id,
-                    self.last_cursor,
-                );
+                if let Some(members) = party_hud_members.as_ref() {
+                    party::draw_party_hud_tooltip_overlay(
+                        &self.shell,
+                        &mut list,
+                        viewport,
+                        members,
+                        local_dw_id,
+                        self.last_cursor,
+                    );
+                }
             }
             if let Some(news) = world.session.news_marquee_view() {
                 chat::draw_news_marquee(&mut list, viewport, &news);

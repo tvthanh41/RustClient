@@ -9,8 +9,8 @@ use crate::minimap::{
     hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
 };
 use jx2_app::{
-    BuyerStallStage, BuyerStallView, SellerStallStage, SellerStallView, StallError,
-    STALL_GRID_HEIGHT, STALL_GRID_WIDTH,
+    BuyerStallView, SellerStallStage, SellerStallView, StallError, STALL_GRID_HEIGHT,
+    STALL_GRID_WIDTH,
 };
 use jx2_item::{split_copper, ItemCatalog, MAX_SILVER_COPPER};
 use jx2_ui::render::append_solid_box;
@@ -1457,12 +1457,9 @@ pub(crate) fn draw_stall_buy_confirm_overlay(
 }
 
 /// Draws a HUD notice when a watched seller closes their stall remotely (`"Người bán đã xếp cất hàng!"`).
-pub(crate) fn draw_stall_notice_hud(viewport: (i32, i32), view: &BuyerStallView) -> DrawList {
+pub(crate) fn draw_stall_notice_hud(viewport: (i32, i32), notice: Option<&str>) -> DrawList {
     let mut list = DrawList::default();
-    if view.stage != BuyerStallStage::Idle {
-        return list;
-    }
-    let Some(notice) = view.last_notice.as_deref() else {
+    let Some(notice) = notice else {
         return list;
     };
     let w = 320.min(viewport.0.max(1));
