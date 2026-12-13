@@ -5,7 +5,7 @@
 //
 // Supports:
 // - Up to 4 bone influences per vertex with normalized blend weights.
-// - Uniform buffer bone palette with up to 192 4x4 transformation matrices.
+// - Read-only storage buffer bone palette with per-draw bone_offset and bone_count.
 // - Directional lighting + ambient lighting + per-model tint color.
 // - Standard Opaque, AlphaTest (alpha < 0.5 discard), AlphaBlend, and Additive rendering.
 
@@ -19,10 +19,10 @@ struct SceneUniforms {
 struct ModelUniforms {
     world_transform: mat4x4<f32>,
     tint_color: vec4<f32>,
-};
-
-struct BonePalette {
-    bones: array<mat4x4<f32>, 192>,
+    bone_offset: u32,
+    bone_count: u32,
+    _pad0: u32,
+    _pad1: u32,
 };
 
 @group(0) @binding(0)
@@ -32,7 +32,7 @@ var<uniform> scene: SceneUniforms;
 var<uniform> model_uniforms: ModelUniforms;
 
 @group(1) @binding(1)
-var<uniform> bone_palette: BonePalette;
+var<storage, read> bone_matrices: array<mat4x4<f32>>;
 
 @group(1) @binding(2)
 var t_diffuse: texture_2d<f32>;
@@ -55,6 +55,18 @@ struct VertexOutput {
     @location(2) tint: vec4<f32>,
 };
 
+fn skin_matrix(idx: u32) -> mat4x4<f32> {
+    if (idx < model_uniforms.bone_count) {
+        return bone_matrices[model_uniforms.bone_offset + idx];
+    }
+    return mat4x4<f32>(
+        vec4<f32>(1.0, 0.0, 0.0, 0.0),
+        vec4<f32>(0.0, 1.0, 0.0, 0.0),
+        vec4<f32>(0.0, 0.0, 1.0, 0.0),
+        vec4<f32>(0.0, 0.0, 0.0, 1.0),
+    );
+}
+
 @vertex
 fn vs_main(model: VertexInput) -> VertexOutput {
     var out: VertexOutput;
@@ -70,22 +82,22 @@ fn vs_main(model: VertexInput) -> VertexOutput {
     if (total_weight > 0.0001) {
         // Accumulate up to 4 bone influences
         if (model.bone_weights.x > 0.0) {
-            let m0 = bone_palette.bones[min(model.bone_indices.x, 191u)];
+            let m0 = skin_matrix(model.bone_indices.x);
             skinned_pos += (m0 * pos4) * model.bone_weights.x;
             skinned_norm += (m0 * norm4).xyz * model.bone_weights.x;
         }
         if (model.bone_weights.y > 0.0) {
-            let m1 = bone_palette.bones[min(model.bone_indices.y, 191u)];
+            let m1 = skin_matrix(model.bone_indices.y);
             skinned_pos += (m1 * pos4) * model.bone_weights.y;
             skinned_norm += (m1 * norm4).xyz * model.bone_weights.y;
         }
         if (model.bone_weights.z > 0.0) {
-            let m2 = bone_palette.bones[min(model.bone_indices.z, 191u)];
+            let m2 = skin_matrix(model.bone_indices.z);
             skinned_pos += (m2 * pos4) * model.bone_weights.z;
             skinned_norm += (m2 * norm4).xyz * model.bone_weights.z;
         }
         if (model.bone_weights.w > 0.0) {
-            let m3 = bone_palette.bones[min(model.bone_indices.w, 191u)];
+            let m3 = skin_matrix(model.bone_indices.w);
             skinned_pos += (m3 * pos4) * model.bone_weights.w;
             skinned_norm += (m3 * norm4).xyz * model.bone_weights.w;
         }

@@ -477,8 +477,9 @@ fn dynamic_uniform_slabs_reallocate_and_refresh_bind_groups_cleanly() {
     let grown = pipeline.cache_stats();
     assert!(grown.model_slab_capacity >= 90);
     assert!(grown.model_slab_generation > initial_stats.model_slab_generation);
-    assert!(grown.bone_slab_capacity >= 21);
+    assert!(grown.bone_slab_capacity >= 20);
     assert!(grown.bone_slab_generation > initial_stats.bone_slab_generation);
+    assert_eq!(grown.last_bone_matrices_uploaded, 20);
     assert_eq!(grown.mesh_cache_len, 2);
 
     // Pixel at NDC (+0.5, 0.0) -> screen (96, 64) must be blue from the 20th skinned mesh.
@@ -1178,4 +1179,397 @@ fn record_scene_queues_merges_sorted_queues_and_preserves_queue_idx_tie_break() 
     ctx.queue().submit(std::iter::once(enc_empty.finish()));
     let cleared = readback_offscreen_rgba8(&ctx);
     assert_eq!(pixel_at(&cleared, 128, 20, 32), [0, 0, 255, 255]);
+}
+
+fn make_skinned_bone_rect_mesh(
+    x_range: (f32, f32),
+    y_range: (f32, f32),
+    z: f32,
+    bone_index: u8,
+) -> Arc<MeshFile> {
+    let vertices = vec![
+        MeshVertex {
+            position: [x_range.0, y_range.1, z],
+            normal: [0.0, 0.0, -1.0],
+            uv: [0.0, 0.0],
+            bone_indices: [bone_index, 0, 0, 0],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+        },
+        MeshVertex {
+            position: [x_range.1, y_range.1, z],
+            normal: [0.0, 0.0, -1.0],
+            uv: [1.0, 0.0],
+            bone_indices: [bone_index, 0, 0, 0],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+        },
+        MeshVertex {
+            position: [x_range.1, y_range.0, z],
+            normal: [0.0, 0.0, -1.0],
+            uv: [1.0, 1.0],
+            bone_indices: [bone_index, 0, 0, 0],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+        },
+        MeshVertex {
+            position: [x_range.0, y_range.0, z],
+            normal: [0.0, 0.0, -1.0],
+            uv: [0.0, 1.0],
+            bone_indices: [bone_index, 0, 0, 0],
+            bone_weights: [1.0, 0.0, 0.0, 0.0],
+        },
+    ];
+    Arc::new(MeshFile {
+        id: MeshId::next(),
+        vertices,
+        indices: vec![0, 2, 1, 0, 3, 2],
+        subsets: vec![MeshSubset {
+            material_id: 0,
+            index_start: 0,
+            index_count: 6,
+        }],
+        bones: Vec::new(),
+        sockets: Vec::new(),
+        max_blend_weights_per_vertex: 1,
+    })
+}
+
+#[test]
+fn static_unskinned_mesh_uploads_zero_bone_matrices() {
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let target_view = ctx.offscreen_view.as_ref().unwrap();
+    let depth_view = create_depth_24_plus(ctx.device(), 128, 128);
+    let mut pipeline = EntityRenderPipeline::new(
+        ctx.device(),
+        ctx.texture_format,
+        Some(wgpu::TextureFormat::Depth24Plus),
+    );
+    let mut tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
+    let tex_green = 201u32;
+    tex_cache.upload_rgba8(
+        ctx.device(),
+        ctx.queue(),
+        tex_green,
+        4,
+        4,
+        &[0, 255, 0, 255].repeat(16),
+    );
+
+    let static_mesh = make_ndc_rect_mesh((-0.25, 0.25), (-0.25, 0.25), 0.5, false);
+    let mut scene = SceneQueue::new();
+    let model = Model3D::new(static_mesh, None, None).with_texture_hash(Some(tex_green));
+    scene.push_model(
+        SceneLayer::WorldEntity,
+        1.0,
+        1,
+        &model,
+        BlendMode::Opaque,
+        [1.0; 4],
+    );
+    scene.sort();
+
+    let uniforms = identity_scene_uniforms();
+    clear_color_target(ctx.device(), ctx.queue(), target_view, wgpu::Color::BLACK);
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 128),
+        &uniforms,
+        &tex_cache,
+        &scene,
+        &[],
+    );
+
+    let stats = pipeline.cache_stats();
+    assert_eq!(stats.last_bone_matrices_uploaded, 0);
+
+    let pixels = readback_offscreen_rgba8(&ctx);
+    let center_px = pixel_at(&pixels, 128, 64, 64);
+    assert!(
+        center_px[1] >= 245 && center_px[0] <= 10 && center_px[2] <= 10,
+        "static unskinned mesh must render green at center (64, 64), got {center_px:?}"
+    );
+}
+
+#[test]
+fn compact_bone_storage_uploads_exact_palette_advances_offsets_and_guards_oob_indices() {
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let target_view = ctx.offscreen_view.as_ref().unwrap();
+    let depth_view = create_depth_24_plus(ctx.device(), 128, 128);
+    let mut pipeline = EntityRenderPipeline::new(
+        ctx.device(),
+        ctx.texture_format,
+        Some(wgpu::TextureFormat::Depth24Plus),
+    );
+    let mut tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
+    let tex_red = 301u32;
+    let tex_blue = 302u32;
+    tex_cache.upload_rgba8(
+        ctx.device(),
+        ctx.queue(),
+        tex_red,
+        4,
+        4,
+        &[255, 0, 0, 255].repeat(16),
+    );
+    tex_cache.upload_rgba8(
+        ctx.device(),
+        ctx.queue(),
+        tex_blue,
+        4,
+        4,
+        &[0, 0, 255, 255].repeat(16),
+    );
+
+    let uniforms = identity_scene_uniforms();
+
+    // 1. 32-bone mesh uploads exactly 32 matrices (2048 bytes), using bone 31 at (+0.5, 0).
+    let mesh_32 = make_skinned_bone_rect_mesh((-0.2, 0.2), (-0.2, 0.2), 0.5, 31);
+    let mut palette_32 = vec![MAT4_IDENTITY; 32];
+    palette_32[31] = translation_mat4(0.5, 0.0, 0.0);
+    let mut scene_32 = SceneQueue::new();
+    scene_32.push(
+        SceneLayer::WorldEntity,
+        1.0,
+        1,
+        SceneItem::Mesh(SceneMeshItem {
+            mesh: mesh_32,
+            pose: SkeletalPose {
+                bone_palette: palette_32,
+                socket_matrices: Vec::new(),
+            },
+            material: None,
+            texture_hash: Some(tex_red),
+            subset_texture_hashes: Vec::new(),
+            world_transform: MAT4_IDENTITY,
+            blend_mode: BlendMode::Opaque,
+            tint: [1.0; 4],
+            depth_test: true,
+            unlit: false,
+        }),
+    );
+    scene_32.sort();
+
+    clear_color_target(ctx.device(), ctx.queue(), target_view, wgpu::Color::BLACK);
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 128),
+        &uniforms,
+        &tex_cache,
+        &scene_32,
+        &[],
+    );
+    assert_eq!(pipeline.cache_stats().last_bone_matrices_uploaded, 32);
+    let px_32 = readback_offscreen_rgba8(&ctx);
+    let right_px = pixel_at(&px_32, 128, 96, 64);
+    assert!(
+        right_px[0] >= 245 && right_px[1] <= 10 && right_px[2] <= 10,
+        "32-bone mesh must render red at (96, 64), got {right_px:?}"
+    );
+
+    // 2. Sequential draws (3 bones + 5 bones = 8 matrices) get advancing bone_offset.
+    let mesh_draw_a = make_skinned_bone_rect_mesh((-0.15, 0.15), (-0.15, 0.15), 0.5, 1);
+    let mesh_draw_b = make_skinned_bone_rect_mesh((-0.15, 0.15), (-0.15, 0.15), 0.5, 4);
+    let mut palette_a = vec![MAT4_IDENTITY; 3];
+    palette_a[1] = translation_mat4(0.5, 0.0, 0.0);
+    let mut palette_b = vec![MAT4_IDENTITY; 5];
+    palette_b[4] = translation_mat4(-0.5, 0.0, 0.0);
+
+    let mut scene_seq = SceneQueue::new();
+    scene_seq.push(
+        SceneLayer::WorldEntity,
+        1.0,
+        10,
+        SceneItem::Mesh(SceneMeshItem {
+            mesh: mesh_draw_a,
+            pose: SkeletalPose {
+                bone_palette: palette_a,
+                socket_matrices: Vec::new(),
+            },
+            material: None,
+            texture_hash: Some(tex_red),
+            subset_texture_hashes: Vec::new(),
+            world_transform: MAT4_IDENTITY,
+            blend_mode: BlendMode::Opaque,
+            tint: [1.0; 4],
+            depth_test: true,
+            unlit: false,
+        }),
+    );
+    scene_seq.push(
+        SceneLayer::WorldEntity,
+        2.0,
+        11,
+        SceneItem::Mesh(SceneMeshItem {
+            mesh: mesh_draw_b,
+            pose: SkeletalPose {
+                bone_palette: palette_b,
+                socket_matrices: Vec::new(),
+            },
+            material: None,
+            texture_hash: Some(tex_blue),
+            subset_texture_hashes: Vec::new(),
+            world_transform: MAT4_IDENTITY,
+            blend_mode: BlendMode::Opaque,
+            tint: [1.0; 4],
+            depth_test: true,
+            unlit: false,
+        }),
+    );
+    scene_seq.sort();
+
+    clear_color_target(ctx.device(), ctx.queue(), target_view, wgpu::Color::BLACK);
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 128),
+        &uniforms,
+        &tex_cache,
+        &scene_seq,
+        &[],
+    );
+    assert_eq!(pipeline.cache_stats().last_bone_matrices_uploaded, 8);
+    let px_seq = readback_offscreen_rgba8(&ctx);
+    let seq_right = pixel_at(&px_seq, 128, 96, 64);
+    let seq_left = pixel_at(&px_seq, 128, 32, 64);
+    assert!(
+        seq_right[0] >= 245 && seq_right[2] <= 10,
+        "first draw (bone_offset=0) must render red at (96, 64), got {seq_right:?}"
+    );
+    assert!(
+        seq_left[2] >= 245 && seq_left[0] <= 10,
+        "second draw (bone_offset=3) must render blue at (32, 64), got {seq_left:?}"
+    );
+
+    // 3. Out-of-range vertex bone index (99 >= bone_count 2) safely uses identity matrix.
+    let mesh_oob = make_skinned_bone_rect_mesh((-0.2, 0.2), (-0.2, 0.2), 0.5, 99);
+    let palette_oob = vec![
+        translation_mat4(0.7, 0.0, 0.0),
+        translation_mat4(-0.7, 0.0, 0.0),
+    ];
+    let mut scene_oob = SceneQueue::new();
+    scene_oob.push(
+        SceneLayer::WorldEntity,
+        1.0,
+        20,
+        SceneItem::Mesh(SceneMeshItem {
+            mesh: mesh_oob,
+            pose: SkeletalPose {
+                bone_palette: palette_oob,
+                socket_matrices: Vec::new(),
+            },
+            material: None,
+            texture_hash: Some(tex_blue),
+            subset_texture_hashes: Vec::new(),
+            world_transform: MAT4_IDENTITY,
+            blend_mode: BlendMode::Opaque,
+            tint: [1.0; 4],
+            depth_test: true,
+            unlit: false,
+        }),
+    );
+    scene_oob.sort();
+
+    clear_color_target(ctx.device(), ctx.queue(), target_view, wgpu::Color::BLACK);
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 128),
+        &uniforms,
+        &tex_cache,
+        &scene_oob,
+        &[],
+    );
+    assert_eq!(pipeline.cache_stats().last_bone_matrices_uploaded, 2);
+    let px_oob = readback_offscreen_rgba8(&ctx);
+    let center_oob = pixel_at(&px_oob, 128, 64, 64);
+    assert!(
+        center_oob[2] >= 245 && center_oob[0] <= 10 && center_oob[1] <= 10,
+        "OOB bone index must fall back to identity and render blue at center (64, 64), got {center_oob:?}"
+    );
+
+    // Empty scene/model draws must reset last_bone_matrices_uploaded to 0 instead of leaving stale stats.
+    let empty_scene = SceneQueue::default();
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 128),
+        &uniforms,
+        &tex_cache,
+        &empty_scene,
+        &[],
+    );
+    assert_eq!(pipeline.cache_stats().last_bone_matrices_uploaded, 0);
+
+    // Re-upload 2 matrices via scene_oob, then verify record_scene_queues + render_models empty early returns also reset.
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 128),
+        &uniforms,
+        &tex_cache,
+        &scene_oob,
+        &[],
+    );
+    assert_eq!(pipeline.cache_stats().last_bone_matrices_uploaded, 2);
+
+    let mut encoder = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("empty_scene_queues_reset_test"),
+        });
+    pipeline.record_scene_queues(
+        ctx.device(),
+        ctx.queue(),
+        &mut encoder,
+        target_view,
+        Some(&depth_view),
+        wgpu::LoadOp::Load,
+        (128, 128),
+        &uniforms,
+        &tex_cache,
+        &[&empty_scene],
+        &[],
+    );
+    assert_eq!(pipeline.cache_stats().last_bone_matrices_uploaded, 0);
+
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 128),
+        &uniforms,
+        &tex_cache,
+        &scene_oob,
+        &[],
+    );
+    assert_eq!(pipeline.cache_stats().last_bone_matrices_uploaded, 2);
+
+    pipeline.render_models_in_viewport(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        &uniforms,
+        &tex_cache,
+        &[],
+        None,
+        None,
+        None,
+    );
+    assert_eq!(pipeline.cache_stats().last_bone_matrices_uploaded, 0);
 }

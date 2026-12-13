@@ -5,7 +5,7 @@
 //!
 //! Supports:
 //! - Unified hardware skeletal skinning (up to 4 weighted bone influences per vertex).
-//! - 192-bone GPU Uniform palette rendering player and high-bone NPC meshes in a single draw call.
+//! - Compact GPU storage buffer bone palette rendering player and high-bone NPC meshes in a single draw call.
 //! - 4 Alpha Blending modes: `Opaque`, `AlphaTest` (alpha < 0.5 discard), `AlphaBlend`, and `Additive`.
 //! - Seamless depth testing and 2.5D Isometric projection matching `world_to_screen`.
 
@@ -28,7 +28,7 @@ pub const SPRITE_SHADER_WGSL: &str = include_str!("shaders/sprite.wgsl");
 /// WGSL shader source for hardware-skinned 3D character/NPC models.
 pub const SKINNED_MESH_SHADER_WGSL: &str = include_str!("shaders/skinned_mesh.wgsl");
 
-/// Bone palette capacity: `192 * 64 = 12_288` bytes, under the 16 KiB minimum uniform binding.
+/// Legacy per-palette bone count reference (`192`); GPU bone palettes now grow dynamically in a read-only storage buffer.
 pub const MAX_BONES_PER_PALETTE: usize = 192;
 
 /// Picks the draw blend mode for one subset; legacy default is `ZWRITE=1`, `ALPHABLEND=0` (represent3.dll `0x1000451f..0x10004606`).
@@ -62,7 +62,7 @@ pub fn resolve_material_slot(
 pub const DEFAULT_MESH_GPU_CACHE_CAPACITY: usize = 512;
 
 const INITIAL_MODEL_SLAB_SLOTS: usize = 64;
-const INITIAL_BONE_SLAB_SLOTS: usize = 16;
+const INITIAL_BONE_STORAGE_MATRICES: usize = 16;
 const INITIAL_SPRITE_VERTEX_QUADS: usize = 64;
 const INITIAL_SPRITE_INDEX_QUADS: usize = 256;
 
@@ -219,7 +219,6 @@ struct DynamicUniformSlab {
     generation: u64,
     staging: Vec<u8>,
     used_slots: usize,
-    has_identity_slot_zero: bool,
 }
 
 impl DynamicUniformSlab {
@@ -240,47 +239,12 @@ impl DynamicUniformSlab {
             generation: 1,
             staging: Vec::with_capacity(capacity_slots * stride),
             used_slots: 0,
-            has_identity_slot_zero: false,
-        }
-    }
-
-    fn create_bone_buffer(
-        device: &wgpu::Device,
-        label: &'static str,
-        capacity_slots: usize,
-        stride: usize,
-    ) -> wgpu::Buffer {
-        let mut init_bytes = vec![0u8; capacity_slots * stride];
-        let identity = BonePaletteUniform::default();
-        let id_bytes = bytemuck::bytes_of(&identity);
-        init_bytes[..id_bytes.len()].copy_from_slice(id_bytes);
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(label),
-            contents: &init_bytes,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        })
-    }
-
-    fn new_bone(device: &wgpu::Device, align: usize, initial_slots: usize) -> Self {
-        let stride = align_up(std::mem::size_of::<BonePaletteUniform>(), align);
-        let capacity_slots = initial_slots.max(2);
-        let label = "jx2_bone_uniform_slab";
-        let buffer = Self::create_bone_buffer(device, label, capacity_slots, stride);
-        Self {
-            label,
-            buffer,
-            stride,
-            capacity_slots,
-            generation: 1,
-            staging: Vec::with_capacity((capacity_slots - 1) * stride),
-            used_slots: 1,
-            has_identity_slot_zero: true,
         }
     }
 
     fn begin_frame(&mut self) {
         self.staging.clear();
-        self.used_slots = usize::from(self.has_identity_slot_zero);
+        self.used_slots = 0;
     }
 
     fn push_bytes(&mut self, data: &[u8]) -> u32 {
@@ -292,38 +256,82 @@ impl DynamicUniformSlab {
         (slot * self.stride) as u32
     }
 
-    fn push_pose(&mut self, pose: &SkeletalPose) -> u32 {
-        if pose.bone_palette.is_empty() {
-            return 0;
-        }
-        let uniform = BonePaletteUniform::from_pose(pose);
-        self.push_bytes(bytemuck::bytes_of(&uniform))
-    }
-
     fn flush(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         if self.used_slots > self.capacity_slots {
             while self.capacity_slots < self.used_slots {
                 self.capacity_slots = self.capacity_slots.saturating_mul(2).max(1);
             }
-            self.buffer = if self.has_identity_slot_zero {
-                Self::create_bone_buffer(device, self.label, self.capacity_slots, self.stride)
-            } else {
-                device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some(self.label),
-                    size: (self.capacity_slots * self.stride) as u64,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
-            };
+            self.buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(self.label),
+                size: (self.capacity_slots * self.stride) as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
             self.generation += 1;
         }
         if !self.staging.is_empty() {
-            let write_offset = if self.has_identity_slot_zero {
-                self.stride as u64
-            } else {
-                0
-            };
-            queue.write_buffer(&self.buffer, write_offset, &self.staging);
+            queue.write_buffer(&self.buffer, 0, &self.staging);
+        }
+    }
+}
+
+struct BoneStorageBuffer {
+    buffer: wgpu::Buffer,
+    capacity_matrices: usize,
+    generation: u64,
+    staging: Vec<[[f32; 4]; 4]>,
+    last_uploaded_matrices: usize,
+}
+
+impl BoneStorageBuffer {
+    fn new(device: &wgpu::Device, initial_matrices: usize) -> Self {
+        let capacity_matrices = initial_matrices.max(1);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("jx2_bone_storage_buf"),
+            size: (capacity_matrices * std::mem::size_of::<[[f32; 4]; 4]>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            buffer,
+            capacity_matrices,
+            generation: 1,
+            staging: Vec::with_capacity(capacity_matrices),
+            last_uploaded_matrices: 0,
+        }
+    }
+
+    fn begin_frame(&mut self) {
+        self.staging.clear();
+        self.last_uploaded_matrices = 0;
+    }
+
+    fn push_pose(&mut self, pose: &SkeletalPose) -> (u32, u32) {
+        if pose.bone_palette.is_empty() {
+            return (0, 0);
+        }
+        let offset = self.staging.len() as u32;
+        let count = pose.bone_palette.len() as u32;
+        self.staging.extend_from_slice(&pose.bone_palette);
+        (offset, count)
+    }
+
+    fn flush(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        self.last_uploaded_matrices = self.staging.len();
+        if self.staging.len() > self.capacity_matrices {
+            while self.capacity_matrices < self.staging.len() {
+                self.capacity_matrices = self.capacity_matrices.saturating_mul(2).max(1);
+            }
+            self.buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("jx2_bone_storage_buf"),
+                size: (self.capacity_matrices * std::mem::size_of::<[[f32; 4]; 4]>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.generation += 1;
+        }
+        if !self.staging.is_empty() {
+            queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&self.staging));
         }
     }
 }
@@ -340,6 +348,7 @@ pub struct EntityPipelineCacheStats {
     pub model_slab_generation: u64,
     pub bone_slab_capacity: usize,
     pub bone_slab_generation: u64,
+    pub last_bone_matrices_uploaded: usize,
     pub last_sprite_batch_count: usize,
     pub last_sprite_quad_count: usize,
 }
@@ -369,7 +378,6 @@ struct SubsetDraw {
     effective_tex_key: Option<u32>,
     blend_mode: BlendMode,
     model_offset: u32,
-    bone_offset: u32,
 }
 
 struct SubsetDrawInputs<'a> {
@@ -379,7 +387,6 @@ struct SubsetDrawInputs<'a> {
     fallback_hash: Option<u32>,
     fallback_blend: BlendMode,
     model_offset: u32,
-    bone_offset: u32,
 }
 
 /// GPU vertex format for 2D batched sprite rendering.
@@ -558,7 +565,7 @@ impl Default for SkinnedSceneUniforms {
     }
 }
 
-/// Per-model transformation and tint uniforms passed at `@group(1) @binding(0)`.
+/// Per-model transformation, tint, and bone slice uniforms passed at `@group(1) @binding(0)`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct ModelUniforms {
@@ -566,6 +573,12 @@ pub struct ModelUniforms {
     pub world_transform: [[f32; 4]; 4],
     /// Vertex color tint multiplier `[R, G, B, A]`.
     pub tint_color: [f32; 4],
+    /// Starting matrix index in the bone storage buffer for this draw.
+    pub bone_offset: u32,
+    /// Number of bone matrices uploaded for this draw (`0` for static unskinned meshes).
+    pub bone_count: u32,
+    /// Explicit padding for 16-byte WGSL struct alignment (96 bytes total).
+    pub _pad: [u32; 2],
 }
 
 impl Default for ModelUniforms {
@@ -573,34 +586,10 @@ impl Default for ModelUniforms {
         Self {
             world_transform: MAT4_IDENTITY,
             tint_color: [1.0, 1.0, 1.0, 1.0],
+            bone_offset: 0,
+            bone_count: 0,
+            _pad: [0; 2],
         }
-    }
-}
-
-/// Bone palette uniform buffer containing up to 192 4x4 bone skinning matrices
-/// passed at `@group(1) @binding(1)` (12288 bytes).
-#[repr(C)]
-#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct BonePaletteUniform {
-    /// Palette of bone matrices.
-    pub bones: [[[f32; 4]; 4]; MAX_BONES_PER_PALETTE],
-}
-
-impl Default for BonePaletteUniform {
-    fn default() -> Self {
-        Self {
-            bones: [MAT4_IDENTITY; MAX_BONES_PER_PALETTE],
-        }
-    }
-}
-
-impl BonePaletteUniform {
-    /// Creates a bone palette uniform populated from an evaluated `SkeletalPose`.
-    pub fn from_pose(pose: &SkeletalPose) -> Self {
-        let mut uniform = Self::default();
-        let copy_count = pose.bone_palette.len().min(MAX_BONES_PER_PALETTE);
-        uniform.bones[..copy_count].copy_from_slice(&pose.bone_palette[..copy_count]);
-        uniform
     }
 }
 
@@ -631,9 +620,9 @@ pub struct EntityRenderPipeline {
 
     /// Persistent GPU cache for immutable static/skinned mesh VBs and IBs.
     mesh_cache: MeshGpuCache,
-    /// Growable dynamic-offset uniform slabs for per-model and per-bone-palette data.
+    /// Growable dynamic-offset model uniform slab and bone matrix storage buffer.
     model_slab: DynamicUniformSlab,
-    bone_slab: DynamicUniformSlab,
+    bone_storage: BoneStorageBuffer,
     /// Cached group-1 BindGroups keyed by `(tex_cache_id, effective_tex_key)`.
     model_bind_groups: HashMap<(u64, Option<u32>), wgpu::BindGroup>,
     cached_slab_generations: (u64, u64),
@@ -746,15 +735,15 @@ impl EntityRenderPipeline {
                         },
                         count: None,
                     },
-                    // binding 1: BonePaletteUniform (dynamic offset)
+                    // binding 1: Bone matrices storage buffer
                     wgpu::BindGroupLayoutEntry {
                         binding: 1,
                         visibility: wgpu::ShaderStages::VERTEX,
                         ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: true,
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
                             min_binding_size: NonZeroU64::new(
-                                std::mem::size_of::<BonePaletteUniform>() as u64,
+                                std::mem::size_of::<[[f32; 4]; 4]>() as u64
                             ),
                         },
                         count: None,
@@ -1002,9 +991,8 @@ impl EntityRenderPipeline {
         let uniform_align = (device.limits().min_uniform_buffer_offset_alignment as usize).max(256);
         let model_slab =
             DynamicUniformSlab::new_model(device, uniform_align, INITIAL_MODEL_SLAB_SLOTS);
-        let bone_slab =
-            DynamicUniformSlab::new_bone(device, uniform_align, INITIAL_BONE_SLAB_SLOTS);
-        let cached_slab_generations = (model_slab.generation, bone_slab.generation);
+        let bone_storage = BoneStorageBuffer::new(device, INITIAL_BONE_STORAGE_MATRICES);
+        let cached_slab_generations = (model_slab.generation, bone_storage.generation);
 
         let default_scene = SkinnedSceneUniforms::default();
         let scene_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1075,7 +1063,7 @@ impl EntityRenderPipeline {
             skinned_no_depth,
             mesh_cache: MeshGpuCache::new(DEFAULT_MESH_GPU_CACHE_CAPACITY),
             model_slab,
-            bone_slab,
+            bone_storage,
             model_bind_groups: HashMap::new(),
             cached_slab_generations,
             model_bind_group_creates: 0,
@@ -1106,8 +1094,9 @@ impl EntityRenderPipeline {
             sprite_bind_group_cache_len: self.sprite_bind_groups.len(),
             model_slab_capacity: self.model_slab.capacity_slots,
             model_slab_generation: self.model_slab.generation,
-            bone_slab_capacity: self.bone_slab.capacity_slots,
-            bone_slab_generation: self.bone_slab.generation,
+            bone_slab_capacity: self.bone_storage.capacity_matrices,
+            bone_slab_generation: self.bone_storage.generation,
+            last_bone_matrices_uploaded: self.bone_storage.last_uploaded_matrices,
             last_sprite_batch_count: self.last_sprite_batch_count,
             last_sprite_quad_count: self.last_sprite_quad_count,
         }
@@ -1119,7 +1108,7 @@ impl EntityRenderPipeline {
     }
 
     fn sync_model_bind_group_cache_generations(&mut self) {
-        let gens = (self.model_slab.generation, self.bone_slab.generation);
+        let gens = (self.model_slab.generation, self.bone_storage.generation);
         if self.cached_slab_generations != gens {
             self.model_bind_groups.clear();
             self.cached_slab_generations = gens;
@@ -1153,11 +1142,7 @@ impl EntityRenderPipeline {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &self.bone_slab.buffer,
-                        offset: 0,
-                        size: NonZeroU64::new(std::mem::size_of::<BonePaletteUniform>() as u64),
-                    }),
+                    resource: self.bone_storage.buffer.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -1331,12 +1316,13 @@ impl EntityRenderPipeline {
         clear_color: Option<wgpu::Color>,
     ) {
         if models.is_empty() && trail_vertices.is_empty() && clear_color.is_none() {
+            self.bone_storage.last_uploaded_matrices = 0;
             return;
         }
 
         self.mesh_cache.begin_frame();
         self.model_slab.begin_frame();
-        self.bone_slab.begin_frame();
+        self.bone_storage.begin_frame();
 
         struct PreparedDraw {
             vertex_buffer: wgpu::Buffer,
@@ -1383,14 +1369,17 @@ impl EntityRenderPipeline {
             };
 
             let pose = model.evaluate_pose();
+            let (bone_offset, bone_count) = self.bone_storage.push_pose(&pose);
             let model_uniform = ModelUniforms {
                 world_transform: model.world_transform,
                 tint_color,
+                bone_offset,
+                bone_count,
+                _pad: [0; 2],
             };
             let model_offset = self
                 .model_slab
                 .push_bytes(bytemuck::bytes_of(&model_uniform));
-            let bone_offset = self.bone_slab.push_pose(&pose);
 
             let subsets = Self::build_subset_draws(
                 tex_cache,
@@ -1401,7 +1390,6 @@ impl EntityRenderPipeline {
                     fallback_hash: tex_hash.or(model.texture_hash),
                     fallback_blend: BlendMode::Opaque,
                     model_offset,
-                    bone_offset,
                 },
             );
             if subsets.is_empty() {
@@ -1416,7 +1404,7 @@ impl EntityRenderPipeline {
         }
 
         // Optional 3D BladeTrail ribbon draw
-        if let Some((vertex_buffer, index_buffer, index_count, model_offset, bone_offset)) =
+        if let Some((vertex_buffer, index_buffer, index_count, model_offset)) =
             self.prepare_trail_draw(device, trail_vertices)
         {
             prepared.push(PreparedDraw {
@@ -1428,7 +1416,6 @@ impl EntityRenderPipeline {
                     effective_tex_key: None,
                     blend_mode: BlendMode::Additive,
                     model_offset,
-                    bone_offset,
                 }],
             });
         }
@@ -1440,7 +1427,7 @@ impl EntityRenderPipeline {
         if !prepared.is_empty() {
             queue.write_buffer(&self.scene_buffer, 0, bytemuck::bytes_of(scene_uniforms));
             self.model_slab.flush(device, queue);
-            self.bone_slab.flush(device, queue);
+            self.bone_storage.flush(device, queue);
             self.sync_model_bind_group_cache_generations();
             for draw in &prepared {
                 for subset in &draw.subsets {
@@ -1512,7 +1499,7 @@ impl EntityRenderPipeline {
                         }
                         let bg = &self.model_bind_groups
                             [&(tex_cache.cache_id, subset.effective_tex_key)];
-                        rpass.set_bind_group(1, bg, &[subset.model_offset, subset.bone_offset]);
+                        rpass.set_bind_group(1, bg, &[subset.model_offset]);
                         rpass.draw_indexed(
                             subset.index_start..subset.index_start + subset.index_count,
                             0,
@@ -1615,6 +1602,7 @@ impl EntityRenderPipeline {
         if scenes.iter().all(|s| s.is_empty()) && trail_vertices.is_empty() {
             self.last_sprite_batch_count = 0;
             self.last_sprite_quad_count = 0;
+            self.bone_storage.last_uploaded_matrices = 0;
             Self::record_scene_clear_only_pass(encoder, target_view, depth_view, color_load_op);
             return;
         }
@@ -1650,7 +1638,7 @@ impl EntityRenderPipeline {
 
         self.mesh_cache.begin_frame();
         self.model_slab.begin_frame();
-        self.bone_slab.begin_frame();
+        self.bone_storage.begin_frame();
         self.sprite_vertices_staging.clear();
 
         enum PreparedSceneDraw {
@@ -1698,14 +1686,17 @@ impl EntityRenderPipeline {
                     let (vertex_buffer, index_buffer) =
                         self.mesh_cache.get_or_upload(device, &m.mesh);
 
+                    let (bone_offset, bone_count) = self.bone_storage.push_pose(&m.pose);
                     let model_uniform = ModelUniforms {
                         world_transform: m.world_transform,
                         tint_color: m.tint,
+                        bone_offset,
+                        bone_count,
+                        _pad: [0; 2],
                     };
                     let model_offset = self
                         .model_slab
                         .push_bytes(bytemuck::bytes_of(&model_uniform));
-                    let bone_offset = self.bone_slab.push_pose(&m.pose);
 
                     let subsets = Self::build_subset_draws(
                         tex_cache,
@@ -1716,7 +1707,6 @@ impl EntityRenderPipeline {
                             fallback_hash: m.texture_hash,
                             fallback_blend: m.blend_mode,
                             model_offset,
-                            bone_offset,
                         },
                     );
                     if subsets.is_empty() {
@@ -1789,7 +1779,7 @@ impl EntityRenderPipeline {
             }
         }
 
-        if let Some((vertex_buffer, index_buffer, index_count, model_offset, bone_offset)) =
+        if let Some((vertex_buffer, index_buffer, index_count, model_offset)) =
             self.prepare_trail_draw(device, trail_vertices)
         {
             has_lit_mesh = true;
@@ -1802,7 +1792,6 @@ impl EntityRenderPipeline {
                     effective_tex_key: None,
                     blend_mode: BlendMode::Additive,
                     model_offset,
-                    bone_offset,
                 }],
                 depth_test: true,
                 unlit: false,
@@ -1836,7 +1825,7 @@ impl EntityRenderPipeline {
 
         if has_lit_mesh || has_unlit_mesh {
             self.model_slab.flush(device, queue);
-            self.bone_slab.flush(device, queue);
+            self.bone_storage.flush(device, queue);
             self.sync_model_bind_group_cache_generations();
         }
 
@@ -1978,7 +1967,7 @@ impl EntityRenderPipeline {
                             }
                             let bg = &self.model_bind_groups
                                 [&(tex_cache.cache_id, subset.effective_tex_key)];
-                            rpass.set_bind_group(1, bg, &[subset.model_offset, subset.bone_offset]);
+                            rpass.set_bind_group(1, bg, &[subset.model_offset]);
                             rpass.draw_indexed(
                                 subset.index_start..subset.index_start + subset.index_count,
                                 0,
@@ -2043,6 +2032,7 @@ impl EntityRenderPipeline {
         if scene.is_empty() && trail_vertices.is_empty() {
             self.last_sprite_batch_count = 0;
             self.last_sprite_quad_count = 0;
+            self.bone_storage.last_uploaded_matrices = 0;
             return;
         }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -2120,7 +2110,6 @@ impl EntityRenderPipeline {
                 effective_tex_key,
                 blend_mode,
                 model_offset: inputs.model_offset,
-                bone_offset: inputs.bone_offset,
             });
         }
 
@@ -2136,7 +2125,7 @@ impl EntityRenderPipeline {
         &mut self,
         device: &wgpu::Device,
         trail_vertices: &[BladeRibbonVertex],
-    ) -> Option<(wgpu::Buffer, wgpu::Buffer, u32, u32, u32)> {
+    ) -> Option<(wgpu::Buffer, wgpu::Buffer, u32, u32)> {
         if trail_vertices.is_empty() {
             return None;
         }
@@ -2167,6 +2156,9 @@ impl EntityRenderPipeline {
         let model_uniform = ModelUniforms {
             world_transform: MAT4_IDENTITY,
             tint_color: [0.4, 0.85, 1.0, 0.85],
+            bone_offset: 0,
+            bone_count: 0,
+            _pad: [0; 2],
         };
         let model_offset = self
             .model_slab
@@ -2177,7 +2169,6 @@ impl EntityRenderPipeline {
             index_buffer,
             trail_indices_u32.len() as u32,
             model_offset,
-            0,
         ))
     }
 }
@@ -2463,13 +2454,9 @@ mod tests {
         assert_eq!(std::mem::size_of::<SkinnedSceneUniforms>(), 112);
         assert_eq!(std::mem::size_of::<SkinnedSceneUniforms>() % 16, 0);
 
-        // ModelUniforms: 16 + 4 floats = 20 floats = 80 bytes
-        assert_eq!(std::mem::size_of::<ModelUniforms>(), 80);
+        // ModelUniforms: 16 + 4 floats + 4 u32 = 24 words = 96 bytes
+        assert_eq!(std::mem::size_of::<ModelUniforms>(), 96);
         assert_eq!(std::mem::size_of::<ModelUniforms>() % 16, 0);
-
-        // BonePaletteUniform: 192 * 16 floats = 3072 floats = 12288 bytes
-        assert_eq!(std::mem::size_of::<BonePaletteUniform>(), 12288);
-        assert_eq!(std::mem::size_of::<BonePaletteUniform>() % 16, 0);
 
         // Validate bytemuck cast_slice and bytes_of operations
         let vertex = GpuSkinnedVertex::new(
@@ -2506,34 +2493,12 @@ mod tests {
     }
 
     #[test]
-    fn test_bone_palette_uniform_from_pose() {
-        let mut palette = vec![MAT4_IDENTITY; 10];
-        palette[1][3][0] = 50.0; // bone 1 translation X = 50.0
-        palette[3][3][1] = 120.0; // bone 3 translation Y = 120.0
-
-        let pose = SkeletalPose {
-            bone_palette: palette,
-            socket_matrices: Vec::new(),
-        };
-
-        let uniform = BonePaletteUniform::from_pose(&pose);
-        assert_eq!(uniform.bones[0], MAT4_IDENTITY);
-        assert_eq!(uniform.bones[1][3][0], 50.0);
-        assert_eq!(uniform.bones[3][3][1], 120.0);
-        // Bone 15 (beyond 10) must remain identity
-        assert_eq!(uniform.bones[15], MAT4_IDENTITY);
-
-        // Verify high-bone NPC poses (> 64 bones) copy up to MAX_BONES_PER_PALETTE - 1 and clamp excess.
-        let mut large_palette = vec![MAT4_IDENTITY; MAX_BONES_PER_PALETTE + 8];
-        large_palette[170][3][0] = 170.0;
-        large_palette[MAX_BONES_PER_PALETTE - 1][3][1] = 191.0;
-        let large_pose = SkeletalPose {
-            bone_palette: large_palette,
-            socket_matrices: Vec::new(),
-        };
-        let large_uniform = BonePaletteUniform::from_pose(&large_pose);
-        assert_eq!(large_uniform.bones[170][3][0], 170.0);
-        assert_eq!(large_uniform.bones[MAX_BONES_PER_PALETTE - 1][3][1], 191.0);
+    fn test_model_uniforms_default_is_identity_zero_bones() {
+        let model = ModelUniforms::default();
+        assert_eq!(model.world_transform, MAT4_IDENTITY);
+        assert_eq!(model.tint_color, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(model.bone_offset, 0);
+        assert_eq!(model.bone_count, 0);
     }
 
     #[test]

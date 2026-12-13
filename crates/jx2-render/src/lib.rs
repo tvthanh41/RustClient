@@ -40,7 +40,7 @@ pub use coords::{
 };
 pub use entity_pipeline::{
     build_preview_ortho_view_proj, build_preview_view_proj, build_preview_world_transform,
-    resolve_material_slot, resolve_subset_blend_mode, BonePaletteUniform, EntityPipelineCacheStats,
+    resolve_material_slot, resolve_subset_blend_mode, EntityPipelineCacheStats,
     EntityRenderPipeline, EntityTextureCache, GpuSkinnedVertex, GpuSpriteVertex, MeshGpuCache,
     ModelUniforms, SkinnedSceneUniforms, DEFAULT_MESH_GPU_CACHE_CAPACITY, MAX_BONES_PER_PALETTE,
     SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,

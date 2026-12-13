@@ -5,12 +5,11 @@ use std::sync::Arc;
 
 use jx2_render::{
     apply_opacity_mask_if_opaque, calculate_isometric_sort_key, clear_color_target,
-    resolve_material_slot, resolve_subset_blend_mode, BlendMode, BonePaletteUniform, D3dMaterial,
-    EntityRenderPipeline, EntityTextureCache, GpuSkinnedVertex, GpuSpriteVertex, GraphicsContext,
-    MaterialFile, MaterialSubset, MaterialSubsetFlags, MaterialTextureStage, MeshFile, MeshSubset,
-    MeshVertex, Model3D, PaperdollCharacter, RenderConfig, SceneItem, SceneLayer, SceneQueue,
-    SkinnedSceneUniforms, SpriteQuad, MAT4_IDENTITY, MAX_BONES_PER_PALETTE,
-    SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,
+    resolve_material_slot, resolve_subset_blend_mode, BlendMode, D3dMaterial, EntityRenderPipeline,
+    EntityTextureCache, GpuSkinnedVertex, GpuSpriteVertex, GraphicsContext, MaterialFile,
+    MaterialSubset, MaterialSubsetFlags, MaterialTextureStage, MeshFile, MeshSubset, MeshVertex,
+    Model3D, ModelUniforms, PaperdollCharacter, RenderConfig, SceneItem, SceneLayer, SceneQueue,
+    SkinnedSceneUniforms, SpriteQuad, MAT4_IDENTITY, SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,
 };
 use jx2_vfs::PakArchive;
 
@@ -157,12 +156,12 @@ fn test_ac2_gpu_struct_memory_alignment_and_cpu_skinning() {
     assert_eq!(std::mem::size_of::<GpuSpriteVertex>(), 32);
     assert_eq!(std::mem::size_of::<GpuSkinnedVertex>(), 64);
     assert_eq!(std::mem::size_of::<SkinnedSceneUniforms>(), 112);
-    assert_eq!(std::mem::size_of::<BonePaletteUniform>(), 12288);
+    assert_eq!(std::mem::size_of::<ModelUniforms>(), 96);
 
     // 2. CPU simulation of 4-bone vertex skinning:
     // M_final = sum(weight_i * M_bone_i)
     // If all bones are identity, skinned position must equal original position!
-    let mut palette = BonePaletteUniform::default();
+    let mut palette = [MAT4_IDENTITY; 4];
     let original_pos = [15.5f32, -22.3, 104.8];
     let _original_norm = [0.0f32, 1.0, 0.0];
 
@@ -172,7 +171,7 @@ fn test_ac2_gpu_struct_memory_alignment_and_cpu_skinning() {
     // Compute skinned pos
     let mut skinned_pos = [0.0f32; 3];
     for i in 0..4 {
-        let b = &palette.bones[indices[i]];
+        let b = &palette[indices[i]];
         let w = weights[i];
         // Multiply: pos * b
         let px = original_pos[0] * b[0][0]
@@ -197,10 +196,10 @@ fn test_ac2_gpu_struct_memory_alignment_and_cpu_skinning() {
     assert!((skinned_pos[2] - original_pos[2]).abs() < 1e-4);
 
     // Now displace bone 1 by +10 along X:
-    palette.bones[1][3][0] = 10.0;
+    palette[1][3][0] = 10.0;
     let mut displaced_pos = [0.0f32; 3];
     for i in 0..4 {
-        let b = &palette.bones[indices[i]];
+        let b = &palette[indices[i]];
         let w = weights[i];
         let px = original_pos[0] * b[0][0]
             + original_pos[1] * b[1][0]
@@ -324,9 +323,7 @@ fn test_real_client_mesh_and_paperdoll_queueing() {
 
     if let SceneItem::Mesh(mesh_item) = &items[0].item {
         assert_eq!(mesh_item.mesh.bones.len(), 50);
-        // Bone palette must be ready for GPU uniform upload
-        let bone_uniform = BonePaletteUniform::from_pose(&mesh_item.pose);
-        assert_eq!(bone_uniform.bones.len(), MAX_BONES_PER_PALETTE);
+        assert_eq!(mesh_item.pose.bone_palette.len(), 50);
     } else {
         panic!("Queued item should be SceneItem::Mesh");
     }
