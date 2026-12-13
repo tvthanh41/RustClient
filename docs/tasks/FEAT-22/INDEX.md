@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 174 | 165 | 0 | 9 |
+| 174 | 166 | 0 | 8 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -173,7 +173,7 @@
 | [TASK-22-73B](Task-22-73B.md) | `CRITICAL` | Shared Vietnamese item and book tooltips | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-73A](Task-22-73A.md) |
 | [TASK-22-73C](Task-22-73C.md) | `CRITICAL` | Equipped book skills in selection, F5 and casting | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-73A](Task-22-73A.md) |
 | [TASK-22-74](Task-22-74.md) | `CRITICAL` | Enforce `AppConfig.paint_fps` frame pacing and eliminate Mailbox busy-spin | `[Complexity: Low]` (`Neon - Low`) | `[x]` Completed | [TASK-22-71B](Task-22-71B.md) |
-| [TASK-22-75](Task-22-75.md) | `CRITICAL` | Remove 256 MiB terrain `cpu_pixels` shadow buffer and per-tile `ext_buf` allocations | `[Complexity: Low]` (`Neon - Low`) | `[ ]` Planned | [TASK-22-70A](Task-22-70A.md) |
+| [TASK-22-75](Task-22-75.md) | `CRITICAL` | Remove 256 MiB terrain `cpu_pixels` shadow buffer and per-tile `ext_buf` allocations | `[Complexity: Low]` (`Neon - Low`) | `[x]` Completed | [TASK-22-70A](Task-22-70A.md) |
 | [TASK-22-76](Task-22-76.md) | `CRITICAL` | Offload terrain tile PAK decoding off render thread with per-frame GPU upload budget | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | [TASK-22-74](Task-22-74.md), [TASK-22-75](Task-22-75.md) |
 | [TASK-22-77](Task-22-77.md) | `HIGH` | Compact skinned bone palette uploads via storage buffer | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-68A](Task-22-68A.md) |
 | [TASK-22-78](Task-22-78.md) | `HIGH` | Add LRU and map-transition eviction to entity and VFX GPU/CPU caches | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-76](Task-22-76.md), [TASK-22-77](Task-22-77.md) |

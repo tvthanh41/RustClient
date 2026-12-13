@@ -544,3 +544,108 @@ fn test_missing_non_ground_tiles_negatively_cached_and_cleared_on_reset() {
     assert!(!atlas.is_missing(&key_missing_gobj));
     assert!(!atlas.is_missing(&key_missing_buildin));
 }
+
+#[test]
+fn test_extruded_tile_scratch_border_matches_boundary_texels() {
+    let w = 4u32;
+    let h = 3u32;
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            rgba.extend_from_slice(&[x as u8 + 1, y as u8 + 10, (x + y) as u8 + 100, 255]);
+        }
+    }
+
+    let mut scratch = Vec::new();
+    TerrainTextureAtlas::build_extruded_tile_scratch(&mut scratch, w, h, &rgba);
+
+    let ext_w = (w + 2) as usize;
+    let ext_h = (h + 2) as usize;
+    assert_eq!(scratch.len(), ext_w * ext_h * 4);
+
+    let texel = |buf: &[u8], stride: usize, x: usize, y: usize| -> [u8; 4] {
+        let idx = (y * stride + x) * 4;
+        [buf[idx], buf[idx + 1], buf[idx + 2], buf[idx + 3]]
+    };
+
+    // 4 corners
+    assert_eq!(texel(&scratch, ext_w, 0, 0), texel(&rgba, w as usize, 0, 0));
+    assert_eq!(
+        texel(&scratch, ext_w, ext_w - 1, 0),
+        texel(&rgba, w as usize, (w - 1) as usize, 0)
+    );
+    assert_eq!(
+        texel(&scratch, ext_w, 0, ext_h - 1),
+        texel(&rgba, w as usize, 0, (h - 1) as usize)
+    );
+    assert_eq!(
+        texel(&scratch, ext_w, ext_w - 1, ext_h - 1),
+        texel(&rgba, w as usize, (w - 1) as usize, (h - 1) as usize)
+    );
+
+    // Top and bottom edges
+    for x in 0..w as usize {
+        assert_eq!(
+            texel(&scratch, ext_w, x + 1, 0),
+            texel(&rgba, w as usize, x, 0)
+        );
+        assert_eq!(
+            texel(&scratch, ext_w, x + 1, ext_h - 1),
+            texel(&rgba, w as usize, x, (h - 1) as usize)
+        );
+    }
+
+    // Left and right edges, plus interior core
+    for y in 0..h as usize {
+        assert_eq!(
+            texel(&scratch, ext_w, 0, y + 1),
+            texel(&rgba, w as usize, 0, y)
+        );
+        assert_eq!(
+            texel(&scratch, ext_w, ext_w - 1, y + 1),
+            texel(&rgba, w as usize, (w - 1) as usize, y)
+        );
+        for x in 0..w as usize {
+            assert_eq!(
+                texel(&scratch, ext_w, x + 1, y + 1),
+                texel(&rgba, w as usize, x, y)
+            );
+        }
+    }
+}
+
+#[test]
+fn test_upload_tile_reuses_scratch_capacity_without_reallocating() {
+    let mut atlas = TerrainTextureAtlas::new(512, 512, None);
+    let large_rgba = TerrainTextureAtlas::generate_fallback_tile_rgba(64, 64, 0);
+    atlas
+        .upload_tile(None, TileAtlasKey::new(1, 0), 64, 64, &large_rgba)
+        .expect("64x64 upload must succeed");
+
+    let cap_after_large = atlas.upload_scratch_capacity();
+    assert!(cap_after_large >= 66 * 66 * 4);
+
+    // Equal-size upload reuses scratch buffer with zero capacity growth
+    let same_rgba = TerrainTextureAtlas::generate_fallback_tile_rgba(64, 64, 1);
+    atlas
+        .upload_tile(None, TileAtlasKey::new(2, 0), 64, 64, &same_rgba)
+        .expect("second 64x64 upload must succeed");
+    assert_eq!(atlas.upload_scratch_capacity(), cap_after_large);
+
+    // Smaller upload reuses scratch buffer with zero capacity growth
+    let small_rgba = TerrainTextureAtlas::generate_fallback_tile_rgba(32, 32, 2);
+    atlas
+        .upload_tile(None, TileAtlasKey::new(3, 0), 32, 32, &small_rgba)
+        .expect("32x32 upload must succeed");
+    assert_eq!(atlas.upload_scratch_capacity(), cap_after_large);
+
+    // clear() retains scratch capacity
+    atlas.clear();
+    assert_eq!(atlas.upload_scratch_capacity(), cap_after_large);
+}
+
+#[test]
+fn test_large_terrain_atlas_new_has_zero_scratch_allocation() {
+    let atlas = TerrainTextureAtlas::new(8192, 8192, None);
+    assert_eq!(atlas.upload_scratch_capacity(), 0);
+}

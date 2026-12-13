@@ -285,10 +285,10 @@ impl ShelfAtlasPacker {
     }
 }
 
-/// GPU-backed texture atlas with CPU shadow buffer for terrain and ground tiles.
+/// GPU-backed texture atlas for terrain and ground tiles.
 pub struct TerrainTextureAtlas {
     packer: ShelfAtlasPacker,
-    cpu_pixels: Vec<u8>,
+    upload_scratch: Vec<u8>,
     texture: Option<wgpu::Texture>,
     view: Option<wgpu::TextureView>,
     sampler: Option<wgpu::Sampler>,
@@ -300,10 +300,9 @@ impl TerrainTextureAtlas {
     /// Constructs a new terrain texture atlas.
     ///
     /// If `device` is provided, allocates an underlying `wgpu::Texture` (Rgba8Unorm),
-    /// `wgpu::TextureView`, and nearest-neighbor `wgpu::Sampler`.
+    /// `wgpu::TextureView`, and linear `wgpu::Sampler`.
     pub fn new(width: u32, height: u32, device: Option<&wgpu::Device>) -> Self {
         let packer = ShelfAtlasPacker::new(width, height, 2);
-        let cpu_pixels = vec![0u8; (width * height * 4) as usize];
 
         let (texture, view, sampler, gpu_generation) = if let Some(dev) = device {
             let tex = dev.create_texture(&wgpu::TextureDescriptor {
@@ -339,7 +338,7 @@ impl TerrainTextureAtlas {
 
         Self {
             packer,
-            cpu_pixels,
+            upload_scratch: Vec::new(),
             texture,
             view,
             sampler,
@@ -366,17 +365,75 @@ impl TerrainTextureAtlas {
         self.missing_tiles.insert(key);
     }
 
-    /// Clears all atlas allocations, negative cache entries, and zeroes the CPU shadow buffer.
+    /// Clears all atlas allocations and negative cache entries, retaining scratch capacity.
     pub fn clear(&mut self) {
         self.packer.clear();
-        self.cpu_pixels.fill(0);
+        self.upload_scratch.clear();
         self.missing_tiles.clear();
     }
 
-    /// Read-only slice of the CPU pixel buffer (RGBA8, `width * height * 4` bytes).
+    /// Current capacity in bytes of the reusable tile upload scratch buffer.
+    #[must_use]
     #[inline]
-    pub fn cpu_pixels(&self) -> &[u8] {
-        &self.cpu_pixels
+    pub fn upload_scratch_capacity(&self) -> usize {
+        self.upload_scratch.capacity()
+    }
+
+    /// Read-only slice of the most recently built extruded tile scratch buffer.
+    #[cfg(test)]
+    #[inline]
+    pub fn last_upload_scratch(&self) -> &[u8] {
+        &self.upload_scratch
+    }
+
+    /// Populates `scratch` with a `(width + 2) x (height + 2)` RGBA8 image containing `rgba`
+    /// centered at `(1, 1)` and its 1px outer border extruded from the boundary texels.
+    pub fn build_extruded_tile_scratch(
+        scratch: &mut Vec<u8>,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) {
+        if width == 0 || height == 0 {
+            scratch.clear();
+            return;
+        }
+        let w = width as usize;
+        let h = height as usize;
+        let row_pitch = w * 4;
+        assert_eq!(rgba.len(), h * row_pitch);
+
+        let ext_w = w + 2;
+        let ext_h = h + 2;
+        let ext_row_pitch = ext_w * 4;
+        scratch.resize(ext_h * ext_row_pitch, 0);
+
+        // Top extruded row (corners + top edge)
+        scratch[0..4].copy_from_slice(&rgba[0..4]);
+        scratch[4..4 + row_pitch].copy_from_slice(&rgba[0..row_pitch]);
+        scratch[4 + row_pitch..ext_row_pitch].copy_from_slice(&rgba[row_pitch - 4..row_pitch]);
+
+        // Core rows with 1px left/right extrusion
+        for r in 0..h {
+            let src_start = r * row_pitch;
+            let src_end = src_start + row_pitch;
+            let dst_row = (r + 1) * ext_row_pitch;
+
+            scratch[dst_row..dst_row + 4].copy_from_slice(&rgba[src_start..src_start + 4]);
+            scratch[dst_row + 4..dst_row + 4 + row_pitch]
+                .copy_from_slice(&rgba[src_start..src_end]);
+            scratch[dst_row + 4 + row_pitch..dst_row + ext_row_pitch]
+                .copy_from_slice(&rgba[src_end - 4..src_end]);
+        }
+
+        // Bottom extruded row (corners + bottom edge)
+        let last_row_src = (h - 1) * row_pitch;
+        let bot_dst = (h + 1) * ext_row_pitch;
+        scratch[bot_dst..bot_dst + 4].copy_from_slice(&rgba[last_row_src..last_row_src + 4]);
+        scratch[bot_dst + 4..bot_dst + 4 + row_pitch]
+            .copy_from_slice(&rgba[last_row_src..last_row_src + row_pitch]);
+        scratch[bot_dst + 4 + row_pitch..bot_dst + ext_row_pitch]
+            .copy_from_slice(&rgba[last_row_src + row_pitch - 4..last_row_src + row_pitch]);
     }
 
     /// Optional reference to the GPU texture.
@@ -391,7 +448,7 @@ impl TerrainTextureAtlas {
         self.view.as_ref()
     }
 
-    /// Optional reference to the GPU nearest-neighbor sampler.
+    /// Optional reference to the GPU linear sampler.
     #[inline]
     pub fn sampler(&self) -> Option<&wgpu::Sampler> {
         self.sampler.as_ref()
@@ -408,7 +465,7 @@ impl TerrainTextureAtlas {
     /// If `key` has already been uploaded, returns the existing allocation immediately (O(1)).
     /// Otherwise:
     /// 1. Allocates a rectangle in the shelf bin-packer.
-    /// 2. Blits the RGBA8 pixel rows into the CPU shadow buffer.
+    /// 2. Extrudes a 1px border into `upload_scratch` when atlas bounds permit.
     /// 3. If `queue` and GPU texture exist, syncs the subregion to the GPU via `queue.write_texture`.
     pub fn upload_tile(
         &mut self,
@@ -440,111 +497,42 @@ impl TerrainTextureAtlas {
 
         let atlas_w = self.packer.width() as usize;
         let atlas_h = self.packer.height() as usize;
-        let bytes_per_pixel = 4usize;
-        let row_pitch = (width as usize) * bytes_per_pixel;
-
         let alloc_x = alloc.x as usize;
         let alloc_y = alloc.y as usize;
         let w = width as usize;
         let h = height as usize;
 
-        // Blit core rows into CPU shadow buffer and extrude horizontal edges into 1px padding
-        for r in 0..h {
-            let src_start = r * row_pitch;
-            let src_end = src_start + row_pitch;
-
-            let dst_y = alloc_y + r;
-            let dst_start = (dst_y * atlas_w + alloc_x) * bytes_per_pixel;
-            let dst_end = dst_start + row_pitch;
-
-            self.cpu_pixels[dst_start..dst_end].copy_from_slice(&rgba[src_start..src_end]);
-
-            // Extrude left edge pixel into (alloc_x - 1)
-            if alloc_x > 0 {
-                let left_dst = (dst_y * atlas_w + (alloc_x - 1)) * bytes_per_pixel;
-                self.cpu_pixels[left_dst..left_dst + 4]
-                    .copy_from_slice(&rgba[src_start..src_start + 4]);
-            }
-            // Extrude right edge pixel into (alloc_x + w)
-            if alloc_x + w < atlas_w {
-                let right_dst = (dst_y * atlas_w + (alloc_x + w)) * bytes_per_pixel;
-                self.cpu_pixels[right_dst..right_dst + 4]
-                    .copy_from_slice(&rgba[src_end - 4..src_end]);
-            }
-        }
-
-        // Extrude top edge row into (alloc_y - 1)
-        if alloc_y > 0 {
-            let top_dst = ((alloc_y - 1) * atlas_w + alloc_x) * bytes_per_pixel;
-            self.cpu_pixels[top_dst..top_dst + row_pitch].copy_from_slice(&rgba[0..row_pitch]);
-            if alloc_x > 0 {
-                let corner_dst = ((alloc_y - 1) * atlas_w + (alloc_x - 1)) * bytes_per_pixel;
-                self.cpu_pixels[corner_dst..corner_dst + 4].copy_from_slice(&rgba[0..4]);
-            }
-            if alloc_x + w < atlas_w {
-                let corner_dst = ((alloc_y - 1) * atlas_w + (alloc_x + w)) * bytes_per_pixel;
-                self.cpu_pixels[corner_dst..corner_dst + 4]
-                    .copy_from_slice(&rgba[row_pitch - 4..row_pitch]);
-            }
-        }
-
-        // Extrude bottom edge row into (alloc_y + h)
-        if alloc_y + h < atlas_h {
-            let bot_dst = ((alloc_y + h) * atlas_w + alloc_x) * bytes_per_pixel;
-            let last_row_src = (h - 1) * row_pitch;
-            self.cpu_pixels[bot_dst..bot_dst + row_pitch]
-                .copy_from_slice(&rgba[last_row_src..last_row_src + row_pitch]);
-            if alloc_x > 0 {
-                let corner_dst = ((alloc_y + h) * atlas_w + (alloc_x - 1)) * bytes_per_pixel;
-                self.cpu_pixels[corner_dst..corner_dst + 4]
-                    .copy_from_slice(&rgba[last_row_src..last_row_src + 4]);
-            }
-            if alloc_x + w < atlas_w {
-                let corner_dst = ((alloc_y + h) * atlas_w + (alloc_x + w)) * bytes_per_pixel;
-                self.cpu_pixels[corner_dst..corner_dst + 4]
-                    .copy_from_slice(&rgba[last_row_src + row_pitch - 4..last_row_src + row_pitch]);
-            }
+        let can_extrude =
+            alloc_x > 0 && alloc_y > 0 && alloc_x + w < atlas_w && alloc_y + h < atlas_h;
+        if can_extrude {
+            Self::build_extruded_tile_scratch(&mut self.upload_scratch, width, height, rgba);
         }
 
         // Sync to GPU texture with 1px extruded border if queue and texture exist
         if let (Some(q), Some(tex)) = (queue, &self.texture) {
-            let can_extrude =
-                alloc_x > 0 && alloc_y > 0 && alloc_x + w < atlas_w && alloc_y + h < atlas_h;
             if can_extrude {
-                let ext_w = (width + 2) as usize;
-                let ext_h = (height + 2) as usize;
-                let mut ext_buf = vec![0u8; ext_w * ext_h * 4];
-                let ext_row_pitch = ext_w * 4;
-
-                for row in 0..ext_h {
-                    let atlas_row = (alloc_y - 1) + row;
-                    let atlas_col_start = (alloc_x - 1) * 4;
-                    let src_idx = atlas_row * atlas_w * 4 + atlas_col_start;
-                    let dst_idx = row * ext_row_pitch;
-                    ext_buf[dst_idx..dst_idx + ext_row_pitch]
-                        .copy_from_slice(&self.cpu_pixels[src_idx..src_idx + ext_row_pitch]);
-                }
-
+                let ext_w = width + 2;
+                let ext_h = height + 2;
                 q.write_texture(
                     wgpu::TexelCopyTextureInfo {
                         texture: tex,
                         mip_level: 0,
                         origin: wgpu::Origin3d {
-                            x: (alloc.x - 1),
-                            y: (alloc.y - 1),
+                            x: alloc.x - 1,
+                            y: alloc.y - 1,
                             z: 0,
                         },
                         aspect: wgpu::TextureAspect::All,
                     },
-                    &ext_buf,
+                    &self.upload_scratch,
                     wgpu::TexelCopyBufferLayout {
                         offset: 0,
-                        bytes_per_row: Some((ext_w * 4) as u32),
-                        rows_per_image: Some(ext_h as u32),
+                        bytes_per_row: Some(ext_w * 4),
+                        rows_per_image: Some(ext_h),
                     },
                     wgpu::Extent3d {
-                        width: (width + 2),
-                        height: (height + 2),
+                        width: ext_w,
+                        height: ext_h,
                         depth_or_array_layers: 1,
                     },
                 );
@@ -743,13 +731,14 @@ mod tests {
         assert_eq!(alloc.width, 64);
         assert_eq!(alloc.height, 64);
 
-        // Check that the CPU pixels at alloc.x, alloc.y match the fallback tile
-        let atlas_w = 256usize;
-        let start_idx = (alloc.y as usize * atlas_w + alloc.x as usize) * 4;
-        assert_eq!(
-            &atlas.cpu_pixels()[start_idx..start_idx + 4],
-            &fallback_rgba[0..4]
-        );
+        // Check that the extruded scratch buffer has the expected (64+2)x(64+2) dimensions
+        // and that the core origin (1, 1) and extruded top-left corner (0, 0) match the fallback tile
+        let scratch = atlas.last_upload_scratch();
+        let ext_w = 66usize;
+        assert_eq!(scratch.len(), ext_w * ext_w * 4);
+        let core_start = (ext_w + 1) * 4;
+        assert_eq!(&scratch[core_start..core_start + 4], &fallback_rgba[0..4]);
+        assert_eq!(&scratch[0..4], &fallback_rgba[0..4]);
     }
 
     #[test]
