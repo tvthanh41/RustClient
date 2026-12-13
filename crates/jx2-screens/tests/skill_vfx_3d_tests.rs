@@ -3,8 +3,9 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use jx2_render::{
-    decode_gbk_text, read_vfs_gbk, BlendMode, Effect3eFile, GraphicsContext, IsometricCamera,
-    MeshFile, RenderConfig, SceneLayer, SpriteQuad, EFFECT_3E_MAGIC_3DE, SPR_MAGIC,
+    calculate_isometric_sort_key, decode_gbk_text, read_vfs_gbk, BlendMode, Effect3eFile,
+    GraphicsContext, IsometricCamera, MeshFile, MeshId, MeshSubset, MeshVertex, RenderConfig,
+    SceneLayer, SkeletalPose, EFFECT_3E_MAGIC_3DE, MAT4_IDENTITY, SPR_MAGIC,
 };
 use jx2_screens::world_renderer::resolve_sfx_virtual_path;
 use jx2_screens::{WorldGpuRenderer, WorldRenderInputs};
@@ -612,25 +613,68 @@ fn headless_blend_mode_depth_disable_and_tex_fps_loop_timing() {
     let (target_tex, target_view) = create_offscreen_target(&ctx, 128, 128);
     let mut renderer = WorldGpuRenderer::new(&ctx, (128, 128));
 
+    // 3D opaque blocker covering screen [40..88, 40..88] at world_z=23.09 (NDC z < 0.4992),
+    // closer than alpha_depth.3e at (500, 420, 0) (NDC z ~= 0.5).
+    let blocker_mesh = Arc::new(MeshFile {
+        id: MeshId::next(),
+        vertices: vec![
+            MeshVertex {
+                position: [476.0, 452.0, 23.09],
+                normal: [0.0, 0.0, 1.0],
+                uv: [0.0, 0.0],
+                bone_indices: [0; 4],
+                bone_weights: [0.0; 4],
+            },
+            MeshVertex {
+                position: [524.0, 452.0, 23.09],
+                normal: [0.0, 0.0, 1.0],
+                uv: [1.0, 0.0],
+                bone_indices: [0; 4],
+                bone_weights: [0.0; 4],
+            },
+            MeshVertex {
+                position: [524.0, 548.0, 23.09],
+                normal: [0.0, 0.0, 1.0],
+                uv: [1.0, 1.0],
+                bone_indices: [0; 4],
+                bone_weights: [0.0; 4],
+            },
+            MeshVertex {
+                position: [476.0, 548.0, 23.09],
+                normal: [0.0, 0.0, 1.0],
+                uv: [0.0, 1.0],
+                bone_indices: [0; 4],
+                bone_weights: [0.0; 4],
+            },
+        ],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        subsets: vec![MeshSubset {
+            index_start: 0,
+            index_count: 6,
+            material_id: 0,
+        }],
+        bones: Vec::new(),
+        sockets: Vec::new(),
+        max_blend_weights_per_vertex: 0,
+    });
+    let blocker_sort_key = calculate_isometric_sort_key(500.0, 23.09);
+
     let make_frame = |raw_sfx_path: Vec<u8>, elapsed_ms: f32| -> RenderFrame {
         let mut frame = RenderFrame::default();
-        frame.scene.push_sprite(
+        frame.scene.push_vfx_mesh(
             SceneLayer::WorldEntity,
-            0.0,
+            blocker_sort_key,
             1,
-            SpriteQuad {
-                x0: 40.0,
-                y0: 40.0,
-                x1: 88.0,
-                y1: 88.0,
-                u0: 0.0,
-                v0: 0.0,
-                u1: 1.0,
-                v1: 1.0,
-                color: [100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0, 1.0],
+            Arc::clone(&blocker_mesh),
+            SkeletalPose {
+                bone_palette: Vec::new(),
+                socket_matrices: Vec::new(),
             },
+            None,
+            MAT4_IDENTITY,
             BlendMode::Opaque,
-            0,
+            [106.0 / 255.0, 106.0 / 255.0, 106.0 / 255.0, 1.0],
+            true,
         );
         frame.skill_effects.push(SkillEffectRenderDescriptor {
             raw_sfx_path,
@@ -647,7 +691,7 @@ fn headless_blend_mode_depth_disable_and_tex_fps_loop_timing() {
         frame
     };
 
-    // Opaque 2D sprite blocker writes depth z = 0.0 vs the 3D quad's z ~= 0.5,
+    // Closer 3D opaque blocker writes depth z < 0.4992 vs the behind-entity 3D quad's z ~= 0.5,
     // so depth_test=true (flags=0x0) is occluded while depth_test=false (flags=0x10000) draws on top.
     let frame_depth = make_frame(b"alpha_depth.3e".to_vec(), 0.0);
     let inputs_depth = WorldRenderInputs {
@@ -668,7 +712,7 @@ fn headless_blend_mode_depth_disable_and_tex_fps_loop_timing() {
             && (80..=115).contains(&c_depth[1])
             && (80..=115).contains(&c_depth[2])
             && (i32::from(c_depth[0]) - i32::from(c_depth[2])).abs() <= 5,
-        "depth_test=true (flags=0x0) behind z=0.0 opaque sprite blocker must be occluded, got {c_depth:?}"
+        "depth_test=true (flags=0x0) behind closer 3D opaque blocker must be occluded, got {c_depth:?}"
     );
 
     let frame_alpha_t0 = make_frame(b"alpha_nodepth.3e".to_vec(), 0.0);

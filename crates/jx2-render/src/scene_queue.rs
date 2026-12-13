@@ -58,6 +58,8 @@ pub struct SceneSpriteItem {
     pub texture_id: u64,
     /// Whether depth testing is enabled (default `true`).
     pub depth_test: bool,
+    /// Projected NDC depth Z (`0.0` by default; world sprites pass `project_isometric_depth`).
+    pub depth_z: f32,
 }
 
 /// 3D Hardware-Skinned or Static Mesh renderable item in the scene queue.
@@ -233,16 +235,8 @@ impl SceneQueue {
         blend_mode: BlendMode,
         texture_id: u64,
     ) {
-        self.push(
-            layer,
-            sort_key,
-            entity_id,
-            SceneItem::Sprite(SceneSpriteItem {
-                quad,
-                blend_mode,
-                texture_id,
-                depth_test: true,
-            }),
+        self.push_sprite_with_depth_z(
+            layer, sort_key, entity_id, quad, blend_mode, texture_id, true, 0.0,
         );
     }
 
@@ -258,6 +252,24 @@ impl SceneQueue {
         texture_id: u64,
         depth_test: bool,
     ) {
+        self.push_sprite_with_depth_z(
+            layer, sort_key, entity_id, quad, blend_mode, texture_id, depth_test, 0.0,
+        );
+    }
+
+    /// Queues a 2D Sprite quad for rendering with explicit `depth_test` and NDC `depth_z`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_sprite_with_depth_z(
+        &mut self,
+        layer: SceneLayer,
+        sort_key: f64,
+        entity_id: u64,
+        quad: SpriteQuad,
+        blend_mode: BlendMode,
+        texture_id: u64,
+        depth_test: bool,
+        depth_z: f32,
+    ) {
         self.push(
             layer,
             sort_key,
@@ -267,6 +279,7 @@ impl SceneQueue {
                 blend_mode,
                 texture_id,
                 depth_test,
+                depth_z,
             }),
         );
     }

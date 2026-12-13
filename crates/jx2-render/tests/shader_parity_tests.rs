@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use jx2_render::{
     clear_color_target, BlendMode, EntityRenderPipeline, EntityTextureCache, GraphicsContext,
-    MeshFile, MeshSubset, MeshVertex, Model3D, RenderConfig, SceneLayer, SceneQueue,
-    SkinnedSceneUniforms, SpriteQuad, MAT4_IDENTITY,
+    IsometricCamera, MeshFile, MeshSubset, MeshVertex, Model3D, RenderConfig, SceneLayer,
+    SceneQueue, SkinnedSceneUniforms, SpriteQuad, MAT4_IDENTITY,
 };
 
 fn create_depth_24_plus(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
@@ -511,5 +511,449 @@ fn test_skinned_mesh_zero_normal_renders_finite_lit_pixels() {
             && px[2].abs_diff(37) <= 4
             && px[3] == 255,
         "zero-length normal must fall back to finite (0,1,0) lit pixel (~150,75,37,255), got {px:?}"
+    );
+}
+
+#[test]
+fn test_ground_layer_stays_under_world_entity_characters() {
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let target_view = ctx
+        .offscreen_view
+        .as_ref()
+        .expect("headless context must own offscreen_view");
+    let depth_view = create_depth_24_plus(ctx.device(), 128, 128);
+
+    let mut pipeline = EntityRenderPipeline::new(
+        ctx.device(),
+        ctx.texture_format,
+        Some(wgpu::TextureFormat::Depth24Plus),
+    );
+    let mut tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
+
+    let tex_white = 0xDD01_0001;
+    tex_cache.upload_rgba8(
+        ctx.device(),
+        ctx.queue(),
+        tex_white,
+        4,
+        4,
+        &[255u8; 4 * 4 * 4],
+    );
+
+    clear_color_target(ctx.device(), ctx.queue(), target_view, wgpu::Color::BLACK);
+
+    let mut scene = SceneQueue::new();
+    // Ground Opaque sprite with high sort_key and shallower depth_z=0.1 must still render before
+    // WorldEntity and never occlude WorldEntity characters.
+    scene.push_sprite_with_depth_z(
+        SceneLayer::Ground,
+        9999.0,
+        1,
+        SpriteQuad {
+            x0: 16.0,
+            y0: 16.0,
+            x1: 112.0,
+            y1: 112.0,
+            u0: 0.0,
+            v0: 0.0,
+            u1: 1.0,
+            v1: 1.0,
+            color: [0.0, 1.0, 0.0, 1.0],
+        },
+        BlendMode::Opaque,
+        u64::from(tex_white),
+        true,
+        0.1,
+    );
+
+    let mesh_char = make_ndc_rect_mesh(-0.6, -0.5, 0.0, 0.5, 0.5, [0.0, 0.0, 1.0]);
+    let model_char = Model3D::new(mesh_char, None, None).with_texture_hash(Some(tex_white));
+    scene.push_model(
+        SceneLayer::WorldEntity,
+        10.0,
+        2,
+        &model_char,
+        BlendMode::Opaque,
+        [1.0, 0.0, 0.0, 1.0],
+    );
+
+    scene.push_sprite_with_depth_z(
+        SceneLayer::WorldEntity,
+        20.0,
+        3,
+        SpriteQuad {
+            x0: 64.0,
+            y0: 32.0,
+            x1: 104.0,
+            y1: 96.0,
+            u0: 0.0,
+            v0: 0.0,
+            u1: 1.0,
+            v1: 1.0,
+            color: [0.0, 0.0, 1.0, 1.0],
+        },
+        BlendMode::AlphaBlend,
+        u64::from(tex_white),
+        true,
+        0.4,
+    );
+
+    let scene_uniforms = SkinnedSceneUniforms {
+        view_proj: MAT4_IDENTITY,
+        light_dir: [0.0, 0.0, -1.0, 0.0],
+        ambient_color: [1.0, 1.0, 1.0, 1.0],
+        diffuse_color: [0.0, 0.0, 0.0, 1.0],
+    };
+
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 128),
+        &scene_uniforms,
+        &tex_cache,
+        &scene,
+        &[],
+    );
+
+    let pixels = readback_offscreen_rgba8(&ctx);
+    let ground_px = pixel_at(&pixels, 128, 20, 24);
+    assert!(
+        ground_px[1] >= 245 && ground_px[0] <= 10 && ground_px[2] <= 10,
+        "Ground-only pixel must be green, got {ground_px:?}"
+    );
+    let char_px = pixel_at(&pixels, 128, 44, 64);
+    assert!(
+        char_px[0] >= 245 && char_px[1] <= 10 && char_px[2] <= 10,
+        "WorldEntity character must draw over Ground sprite, got {char_px:?}"
+    );
+    let sprite_px = pixel_at(&pixels, 128, 84, 64);
+    assert!(
+        sprite_px[2] >= 245 && sprite_px[0] <= 10 && sprite_px[1] <= 10,
+        "WorldEntity transparent sprite must draw over Ground sprite, got {sprite_px:?}"
+    );
+}
+
+#[test]
+fn test_world_entity_opaque_precedes_transparent_in_back_to_front_order() {
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let target_view = ctx
+        .offscreen_view
+        .as_ref()
+        .expect("headless context must own offscreen_view");
+    let depth_view = create_depth_24_plus(ctx.device(), 128, 128);
+
+    let mut pipeline = EntityRenderPipeline::new(
+        ctx.device(),
+        ctx.texture_format,
+        Some(wgpu::TextureFormat::Depth24Plus),
+    );
+    let mut tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
+
+    let tex_white = 0xDD02_0001;
+    tex_cache.upload_rgba8(
+        ctx.device(),
+        ctx.queue(),
+        tex_white,
+        4,
+        4,
+        &[255u8; 4 * 4 * 4],
+    );
+
+    clear_color_target(ctx.device(), ctx.queue(), target_view, wgpu::Color::BLACK);
+
+    let mut scene = SceneQueue::new();
+
+    // Left half [8..56, 16..112]: transparent sprite has lower sort_key (10.0) than opaque mesh (50.0),
+    // yet opaque mesh must draw first so half-alpha blue blends over red.
+    scene.push_sprite_with_depth_z(
+        SceneLayer::WorldEntity,
+        10.0,
+        1,
+        SpriteQuad {
+            x0: 8.0,
+            y0: 16.0,
+            x1: 56.0,
+            y1: 112.0,
+            u0: 0.0,
+            v0: 0.0,
+            u1: 1.0,
+            v1: 1.0,
+            color: [0.0, 0.0, 1.0, 0.5],
+        },
+        BlendMode::AlphaBlend,
+        u64::from(tex_white),
+        true,
+        0.2,
+    );
+    let left_opaque = make_ndc_rect_mesh(-0.875, -0.75, -0.125, 0.75, 0.5, [0.0, 0.0, 1.0]);
+    let left_model = Model3D::new(left_opaque, None, None).with_texture_hash(Some(tex_white));
+    scene.push_model(
+        SceneLayer::WorldEntity,
+        50.0,
+        2,
+        &left_model,
+        BlendMode::Opaque,
+        [1.0, 0.0, 0.0, 1.0],
+    );
+
+    // Right half [72..120, 16..112]: opaque mesh (sort_key=30.0) sits between two transparent
+    // sprites (sort_key=20.0 and 40.0); opaque must draw first, then back-to-front transparent.
+    scene.push_sprite_with_depth_z(
+        SceneLayer::WorldEntity,
+        20.0,
+        3,
+        SpriteQuad {
+            x0: 72.0,
+            y0: 16.0,
+            x1: 120.0,
+            y1: 112.0,
+            u0: 0.0,
+            v0: 0.0,
+            u1: 1.0,
+            v1: 1.0,
+            color: [1.0, 0.0, 0.0, 1.0],
+        },
+        BlendMode::AlphaBlend,
+        u64::from(tex_white),
+        true,
+        0.2,
+    );
+    let right_opaque = make_ndc_rect_mesh(0.125, -0.75, 0.875, 0.75, 0.5, [0.0, 0.0, 1.0]);
+    let right_model = Model3D::new(right_opaque, None, None).with_texture_hash(Some(tex_white));
+    scene.push_model(
+        SceneLayer::WorldEntity,
+        30.0,
+        4,
+        &right_model,
+        BlendMode::Opaque,
+        [0.5, 0.5, 0.5, 1.0],
+    );
+    scene.push_sprite_with_depth_z(
+        SceneLayer::WorldEntity,
+        40.0,
+        5,
+        SpriteQuad {
+            x0: 72.0,
+            y0: 16.0,
+            x1: 120.0,
+            y1: 112.0,
+            u0: 0.0,
+            v0: 0.0,
+            u1: 1.0,
+            v1: 1.0,
+            color: [0.0, 1.0, 0.0, 0.5],
+        },
+        BlendMode::AlphaBlend,
+        u64::from(tex_white),
+        true,
+        0.2,
+    );
+
+    let scene_uniforms = SkinnedSceneUniforms {
+        view_proj: MAT4_IDENTITY,
+        light_dir: [0.0, 0.0, -1.0, 0.0],
+        ambient_color: [1.0, 1.0, 1.0, 1.0],
+        diffuse_color: [0.0, 0.0, 0.0, 1.0],
+    };
+
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 128),
+        &scene_uniforms,
+        &tex_cache,
+        &scene,
+        &[],
+    );
+
+    let pixels = readback_offscreen_rgba8(&ctx);
+    let left_px = pixel_at(&pixels, 128, 32, 64);
+    assert!(
+        left_px[0].abs_diff(127) <= 8 && left_px[1] <= 8 && left_px[2].abs_diff(128) <= 8,
+        "Opaque mesh must precede lower-sort_key AlphaBlend sprite (expected purple ~127,0,128), got {left_px:?}"
+    );
+    let right_px = pixel_at(&pixels, 128, 96, 64);
+    assert!(
+        right_px[0].abs_diff(127) <= 8 && right_px[1].abs_diff(128) <= 8 && right_px[2] <= 8,
+        "Transparent draws must stay back-to-front after opaque (expected ~127,128,0), got {right_px:?}"
+    );
+}
+
+#[test]
+fn test_closer_3d_mesh_depth_occludes_behind_entity_sprite() {
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let target_view = ctx
+        .offscreen_view
+        .as_ref()
+        .expect("headless context must own offscreen_view");
+    let depth_view = create_depth_24_plus(ctx.device(), 128, 128);
+
+    let mut pipeline = EntityRenderPipeline::new(
+        ctx.device(),
+        ctx.texture_format,
+        Some(wgpu::TextureFormat::Depth24Plus),
+    );
+    let mut tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
+
+    let tex_white = 0xDD03_0001;
+    tex_cache.upload_rgba8(
+        ctx.device(),
+        ctx.queue(),
+        tex_white,
+        4,
+        4,
+        &[255u8; 4 * 4 * 4],
+    );
+
+    clear_color_target(ctx.device(), ctx.queue(), target_view, wgpu::Color::BLACK);
+
+    let mut camera = IsometricCamera::new(128, 128);
+    camera.look_at(500, 500, Some(5500));
+    const DEPTH_RANGE: f32 = 50000.0;
+
+    // Closer 3D opaque mesh projecting onto screen [40..88, 40..88] at world_y in [452..548], z=23.09.
+    let mesh_vertices = vec![
+        MeshVertex {
+            position: [476.0, 452.0, 23.09],
+            normal: [0.0, 0.0, 1.0],
+            uv: [0.0, 0.0],
+            bone_indices: [0; 4],
+            bone_weights: [0.0; 4],
+        },
+        MeshVertex {
+            position: [524.0, 452.0, 23.09],
+            normal: [0.0, 0.0, 1.0],
+            uv: [1.0, 0.0],
+            bone_indices: [0; 4],
+            bone_weights: [0.0; 4],
+        },
+        MeshVertex {
+            position: [524.0, 548.0, 23.09],
+            normal: [0.0, 0.0, 1.0],
+            uv: [1.0, 1.0],
+            bone_indices: [0; 4],
+            bone_weights: [0.0; 4],
+        },
+        MeshVertex {
+            position: [476.0, 548.0, 23.09],
+            normal: [0.0, 0.0, 1.0],
+            uv: [0.0, 1.0],
+            bone_indices: [0; 4],
+            bone_weights: [0.0; 4],
+        },
+    ];
+    let closer_mesh = Arc::new(MeshFile {
+        id: jx2_render::MeshId::next(),
+        vertices: mesh_vertices,
+        indices: vec![0, 1, 2, 0, 2, 3],
+        subsets: vec![MeshSubset {
+            index_start: 0,
+            index_count: 6,
+            material_id: 0,
+        }],
+        bones: Vec::new(),
+        sockets: Vec::new(),
+        max_blend_weights_per_vertex: 0,
+    });
+    let mesh_z = camera.project_isometric_depth(452.0, 23.09, DEPTH_RANGE);
+    let behind_depth_z = camera.project_isometric_depth(380.0, 0.0, DEPTH_RANGE);
+    let front_depth_z = camera.project_isometric_depth(600.0, 0.0, DEPTH_RANGE);
+    assert!(
+        behind_depth_z > mesh_z && front_depth_z < mesh_z,
+        "expected behind_depth_z ({behind_depth_z}) > mesh_z ({mesh_z}) > front_depth_z ({front_depth_z})"
+    );
+
+    let mut scene = SceneQueue::new();
+    let closer_model = Model3D::new(closer_mesh, None, None).with_texture_hash(Some(tex_white));
+    scene.push_model(
+        SceneLayer::WorldEntity,
+        500.0,
+        1,
+        &closer_model,
+        BlendMode::Opaque,
+        [1.0, 0.0, 0.0, 1.0],
+    );
+    scene.push_sprite_with_depth_z(
+        SceneLayer::WorldEntity,
+        380.0,
+        2,
+        SpriteQuad {
+            x0: 16.0,
+            y0: 16.0,
+            x1: 112.0,
+            y1: 112.0,
+            u0: 0.0,
+            v0: 0.0,
+            u1: 1.0,
+            v1: 1.0,
+            color: [0.0, 1.0, 0.0, 1.0],
+        },
+        BlendMode::AlphaBlend,
+        u64::from(tex_white),
+        true,
+        behind_depth_z,
+    );
+    scene.push_sprite_with_depth_z(
+        SceneLayer::WorldEntity,
+        600.0,
+        3,
+        SpriteQuad {
+            x0: 64.0,
+            y0: 64.0,
+            x1: 104.0,
+            y1: 104.0,
+            u0: 0.0,
+            v0: 0.0,
+            u1: 1.0,
+            v1: 1.0,
+            color: [0.0, 0.0, 1.0, 1.0],
+        },
+        BlendMode::AlphaBlend,
+        u64::from(tex_white),
+        true,
+        front_depth_z,
+    );
+
+    let scene_uniforms = SkinnedSceneUniforms {
+        view_proj: camera.build_isometric_view_proj(DEPTH_RANGE),
+        light_dir: [0.0, 0.0, -1.0, 0.0],
+        ambient_color: [1.0, 1.0, 1.0, 1.0],
+        diffuse_color: [0.0, 0.0, 0.0, 1.0],
+    };
+
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 128),
+        &scene_uniforms,
+        &tex_cache,
+        &scene,
+        &[],
+    );
+
+    let pixels = readback_offscreen_rgba8(&ctx);
+    let occluded_px = pixel_at(&pixels, 128, 50, 50);
+    assert!(
+        occluded_px[0] >= 245 && occluded_px[1] <= 10 && occluded_px[2] <= 10,
+        "closer 3D mesh must occlude behind-entity 2D sprite (expected red), got {occluded_px:?}"
+    );
+    let unoccluded_px = pixel_at(&pixels, 128, 24, 24);
+    assert!(
+        unoccluded_px[1] >= 245 && unoccluded_px[0] <= 10 && unoccluded_px[2] <= 10,
+        "behind-entity 2D sprite outside 3D mesh must remain green, got {unoccluded_px:?}"
+    );
+    let front_px = pixel_at(&pixels, 128, 76, 76);
+    assert!(
+        front_px[2] >= 245 && front_px[0] <= 10 && front_px[1] <= 10,
+        "in-front 2D sprite (depth_z < mesh_z) must draw over 3D mesh (expected blue), got {front_px:?}"
     );
 }

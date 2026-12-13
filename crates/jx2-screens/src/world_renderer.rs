@@ -695,6 +695,11 @@ impl WorldGpuRenderer {
                 f64::from(missile.world_mps.1),
                 f64::from(missile.height),
             );
+            let depth_z = inputs.camera.project_isometric_depth(
+                missile.world_mps.1 as f32,
+                missile.height as f32,
+                ISOMETRIC_DEPTH_RANGE,
+            );
             push_centered_sprite_quad(
                 scene,
                 SceneLayer::WorldEntity,
@@ -708,6 +713,7 @@ impl WorldGpuRenderer {
                 0,
                 BlendMode::Additive,
                 true,
+                depth_z,
             );
         }
     }
@@ -793,6 +799,11 @@ impl WorldGpuRenderer {
             let h = frame.height.max(MIN_MISSILE_SPRITE_DIM_PX) * zoom_scale;
             let sort_key =
                 calculate_isometric_sort_key(f64::from(base_mps.y), f64::from(base_mps.z));
+            let depth_z = camera.project_isometric_depth(
+                base_mps.y as f32,
+                base_mps.z as f32,
+                ISOMETRIC_DEPTH_RANGE,
+            );
             push_centered_sprite_quad(
                 scene,
                 layer,
@@ -806,6 +817,7 @@ impl WorldGpuRenderer {
                 frame.tex_key,
                 BlendMode::Additive,
                 true,
+                depth_z,
             );
             return Some(1);
         }
@@ -1075,17 +1087,21 @@ impl WorldGpuRenderer {
                         }
                         let cx = base_screen.x + pos[0] * zoom_scale;
                         let cy = base_screen.y + (-pos[2] * 0.5 - pos[1]) * zoom_scale;
-                        let sort_key = if let Some(sock) = socket_world_transform {
-                            calculate_isometric_sort_key(
-                                f64::from(sock[3][1]) - f64::from(pos[2]),
-                                f64::from(sock[3][2]) + f64::from(pos[1]),
-                            )
-                        } else {
-                            calculate_isometric_sort_key(
-                                f64::from(world_mps.1) - f64::from(pos[2]),
-                                f64::from(height) + f64::from(pos[1]),
-                            )
-                        };
+                        let (sprite_world_y, sprite_world_z) =
+                            if let Some(sock) = socket_world_transform {
+                                (sock[3][1] - pos[2], sock[3][2] + pos[1])
+                            } else {
+                                (world_mps.1 as f32 - pos[2], height as f32 + pos[1])
+                            };
+                        let sort_key = calculate_isometric_sort_key(
+                            f64::from(sprite_world_y),
+                            f64::from(sprite_world_z),
+                        );
+                        let depth_z = camera.project_isometric_depth(
+                            sprite_world_y,
+                            sprite_world_z,
+                            ISOMETRIC_DEPTH_RANGE,
+                        );
                         push_centered_sprite_quad(
                             scene,
                             layer,
@@ -1099,6 +1115,7 @@ impl WorldGpuRenderer {
                             frame.tex_key,
                             blend_mode,
                             depth_test,
+                            depth_z,
                         );
                         emitted += 1;
                     }
@@ -1718,6 +1735,7 @@ fn push_centered_sprite_quad(
     tex_key: u32,
     blend_mode: BlendMode,
     depth_test: bool,
+    depth_z: f32,
 ) {
     let half_w = w * 0.5;
     let half_h = h * 0.5;
@@ -1732,7 +1750,7 @@ fn push_centered_sprite_quad(
         v1: 1.0,
         color,
     };
-    scene.push_sprite_with_depth(
+    scene.push_sprite_with_depth_z(
         layer,
         sort_key,
         entity_id,
@@ -1740,6 +1758,7 @@ fn push_centered_sprite_quad(
         blend_mode,
         u64::from(tex_key),
         depth_test,
+        depth_z,
     );
 }
 

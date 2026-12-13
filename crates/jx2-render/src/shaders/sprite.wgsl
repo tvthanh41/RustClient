@@ -22,6 +22,7 @@ struct VertexInput {
     @location(0) position: vec2<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) color: vec4<f32>,
+    @location(3) depth_z: f32,
 };
 
 struct VertexOutput {
@@ -41,7 +42,7 @@ fn vs_main(model: VertexInput) -> VertexOutput {
     let ndc_x = (model.position.x / camera.viewport_size.x) * 2.0 - 1.0;
     let ndc_y = 1.0 - (model.position.y / camera.viewport_size.y) * 2.0;
 
-    out.clip_position = vec4<f32>(ndc_x, ndc_y, 0.0, 1.0);
+    out.clip_position = vec4<f32>(ndc_x, ndc_y, clamp(model.depth_z, 0.0, 1.0), 1.0);
     out.uv = model.uv;
     out.color = model.color;
     return out;

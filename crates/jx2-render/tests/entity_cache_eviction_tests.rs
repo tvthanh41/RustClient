@@ -308,6 +308,7 @@ fn entity_pipeline_invalidate_texture_bind_groups_drops_stale_and_rebinds_new_te
                 blend_mode: BlendMode::AlphaBlend,
                 texture_id: u64::from(tex_a),
                 depth_test: false,
+                depth_z: 0.0,
             }),
         );
         queue.push(
@@ -329,6 +330,7 @@ fn entity_pipeline_invalidate_texture_bind_groups_drops_stale_and_rebinds_new_te
                 blend_mode: BlendMode::AlphaBlend,
                 texture_id: u64::from(tex_b),
                 depth_test: false,
+                depth_z: 0.0,
             }),
         );
         let mut encoder = ctx

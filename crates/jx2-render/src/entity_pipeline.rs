@@ -357,6 +357,11 @@ pub struct EntityPipelineCacheStats {
     pub last_sprite_quad_count: usize,
 }
 
+#[inline]
+const fn is_transparent_blend(mode: BlendMode) -> bool {
+    matches!(mode, BlendMode::AlphaBlend | BlendMode::Additive)
+}
+
 enum PreparedSceneDraw {
     Skinned {
         vertex_buffer: Option<wgpu::Buffer>,
@@ -366,6 +371,8 @@ enum PreparedSceneDraw {
         subset_end: usize,
         depth_test: bool,
         unlit: bool,
+        layer: SceneLayer,
+        is_transparent: bool,
     },
     SpriteBatch {
         first_quad: u32,
@@ -373,6 +380,7 @@ enum PreparedSceneDraw {
         effective_tex_key: Option<u32>,
         blend_mode: BlendMode,
         depth_test: bool,
+        layer: SceneLayer,
     },
 }
 
@@ -381,6 +389,21 @@ impl PreparedSceneDraw {
     fn depth_test(&self) -> bool {
         match self {
             Self::Skinned { depth_test, .. } | Self::SpriteBatch { depth_test, .. } => *depth_test,
+        }
+    }
+
+    #[inline]
+    fn layer(&self) -> SceneLayer {
+        match self {
+            Self::Skinned { layer, .. } | Self::SpriteBatch { layer, .. } => *layer,
+        }
+    }
+
+    #[inline]
+    fn is_transparent(&self) -> bool {
+        match self {
+            Self::Skinned { is_transparent, .. } => *is_transparent,
+            Self::SpriteBatch { blend_mode, .. } => is_transparent_blend(*blend_mode),
         }
     }
 }
@@ -421,7 +444,7 @@ struct SubsetDrawInputs<'a> {
     model_offset: u32,
 }
 
-/// GPU vertex format for 2D batched sprite rendering.
+/// GPU vertex format for 2D batched sprite rendering (36 bytes, 4-byte aligned).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GpuSpriteVertex {
@@ -431,23 +454,56 @@ pub struct GpuSpriteVertex {
     pub uv: [f32; 2],
     /// Vertex color tint multiplier `[R, G, B, A]`.
     pub color: [f32; 4],
+    /// Projected NDC depth Z (`[0.0, 1.0]`).
+    pub depth_z: f32,
 }
 
 impl GpuSpriteVertex {
-    /// Creates a new sprite vertex.
+    /// Creates a new sprite vertex with default `depth_z = 0.0`.
     #[inline]
     pub const fn new(pos: [f32; 2], uv: [f32; 2], color: [f32; 4]) -> Self {
-        Self { pos, uv, color }
+        Self {
+            pos,
+            uv,
+            color,
+            depth_z: 0.0,
+        }
     }
 
-    /// Converts a calculated `SpriteQuad` into 4 quad corner vertices:
+    /// Converts a calculated `SpriteQuad` into 4 quad corner vertices with `depth_z = 0.0`:
     /// `[Top-Left, Top-Right, Bottom-Right, Bottom-Left]`.
     pub fn from_sprite_quad(quad: &SpriteQuad) -> [Self; 4] {
+        Self::from_sprite_quad_with_depth(quad, 0.0)
+    }
+
+    /// Converts a calculated `SpriteQuad` into 4 quad corner vertices with explicit `depth_z`:
+    /// `[Top-Left, Top-Right, Bottom-Right, Bottom-Left]`.
+    pub fn from_sprite_quad_with_depth(quad: &SpriteQuad, depth_z: f32) -> [Self; 4] {
         [
-            Self::new([quad.x0, quad.y0], [quad.u0, quad.v0], quad.color),
-            Self::new([quad.x1, quad.y0], [quad.u1, quad.v0], quad.color),
-            Self::new([quad.x1, quad.y1], [quad.u1, quad.v1], quad.color),
-            Self::new([quad.x0, quad.y1], [quad.u0, quad.v1], quad.color),
+            Self {
+                pos: [quad.x0, quad.y0],
+                uv: [quad.u0, quad.v0],
+                color: quad.color,
+                depth_z,
+            },
+            Self {
+                pos: [quad.x1, quad.y0],
+                uv: [quad.u1, quad.v0],
+                color: quad.color,
+                depth_z,
+            },
+            Self {
+                pos: [quad.x1, quad.y1],
+                uv: [quad.u1, quad.v1],
+                color: quad.color,
+                depth_z,
+            },
+            Self {
+                pos: [quad.x0, quad.y1],
+                uv: [quad.u0, quad.v1],
+                color: quad.color,
+                depth_z,
+            },
         ]
     }
 
@@ -474,6 +530,12 @@ impl GpuSpriteVertex {
                     offset: 16,
                     shader_location: 2,
                     format: wgpu::VertexFormat::Float32x4,
+                },
+                // location 3: depth_z
+                wgpu::VertexAttribute {
+                    offset: 32,
+                    shader_location: 3,
+                    format: wgpu::VertexFormat::Float32,
                 },
             ],
         }
@@ -939,9 +1001,10 @@ impl EntityRenderPipeline {
         let le = wgpu::CompareFunction::LessEqual;
         let always = wgpu::CompareFunction::Always;
 
-        let sprite_opaque = build_sprite_pipeline("jx2_sprite_opaque", "fs_main", None, true, le);
+        // 2D billboard sprites never write depth so closer 3D meshes occlude behind-entity sprites.
+        let sprite_opaque = build_sprite_pipeline("jx2_sprite_opaque", "fs_main", None, false, le);
         let sprite_alpha_test =
-            build_sprite_pipeline("jx2_sprite_alpha_test", "fs_alpha_test", None, true, le);
+            build_sprite_pipeline("jx2_sprite_alpha_test", "fs_alpha_test", None, false, le);
         let sprite_alpha_blend = build_sprite_pipeline(
             "jx2_sprite_alpha_blend",
             "fs_main",
@@ -1452,6 +1515,8 @@ impl EntityRenderPipeline {
                     subset_end,
                     depth_test: true,
                     unlit: false,
+                    layer: SceneLayer::WorldEntity,
+                    is_transparent: false,
                 });
         }
 
@@ -1477,6 +1542,8 @@ impl EntityRenderPipeline {
                     subset_end,
                     depth_test: true,
                     unlit: false,
+                    layer: SceneLayer::WorldEntity,
+                    is_transparent: true,
                 });
         }
 
@@ -1782,19 +1849,41 @@ impl EntityRenderPipeline {
                         has_lit_mesh = true;
                     }
 
-                    self.prepared_draws_scratch
-                        .push(PreparedSceneDraw::Skinned {
-                            vertex_buffer,
-                            index_buffer,
-                            base_vertex,
-                            subset_start,
-                            subset_end,
-                            depth_test: m.depth_test,
-                            unlit: m.unlit,
-                        });
+                    let split = subset_start
+                        + self.prepared_subsets_scratch[subset_start..subset_end]
+                            .partition_point(|s| !is_transparent_blend(s.blend_mode));
+                    if subset_start < split {
+                        self.prepared_draws_scratch
+                            .push(PreparedSceneDraw::Skinned {
+                                vertex_buffer: vertex_buffer.clone(),
+                                index_buffer: index_buffer.clone(),
+                                base_vertex,
+                                subset_start,
+                                subset_end: split,
+                                depth_test: m.depth_test,
+                                unlit: m.unlit,
+                                layer: sort_item.layer,
+                                is_transparent: false,
+                            });
+                    }
+                    if split < subset_end {
+                        self.prepared_draws_scratch
+                            .push(PreparedSceneDraw::Skinned {
+                                vertex_buffer,
+                                index_buffer,
+                                base_vertex,
+                                subset_start: split,
+                                subset_end,
+                                depth_test: m.depth_test,
+                                unlit: m.unlit,
+                                layer: sort_item.layer,
+                                is_transparent: true,
+                            });
+                    }
                 }
                 SceneItem::Sprite(s) => {
-                    let quad_verts = GpuSpriteVertex::from_sprite_quad(&s.quad);
+                    let quad_verts =
+                        GpuSpriteVertex::from_sprite_quad_with_depth(&s.quad, s.depth_z);
                     let first_quad = (self.sprite_vertices_staging.len() / 4) as u32;
                     self.sprite_vertices_staging.extend_from_slice(&quad_verts);
                     sprite_quad_count += 1;
@@ -1803,27 +1892,21 @@ impl EntityRenderPipeline {
                         .ok()
                         .filter(|&h| h != 0 && tex_cache.get_view(h).is_some());
 
-                    // sprite.wgsl outputs z = 0.0; disable depth writes on Ground sprites so 3D meshes are not occluded (see docs/evidence/live-world-render-and-tick-seam.md).
-                    let blend_mode = if depth_view.is_some()
-                        && sort_item.layer == SceneLayer::Ground
-                        && matches!(s.blend_mode, BlendMode::Opaque | BlendMode::AlphaTest)
-                    {
-                        BlendMode::AlphaBlend
-                    } else {
-                        s.blend_mode
-                    };
+                    let blend_mode = s.blend_mode;
 
                     if let Some(PreparedSceneDraw::SpriteBatch {
                         quad_count,
                         effective_tex_key: prev_tex,
                         blend_mode: prev_blend,
                         depth_test: prev_depth,
+                        layer: prev_layer,
                         ..
                     }) = self.prepared_draws_scratch.last_mut()
                     {
                         if *prev_tex == effective_tex_key
                             && *prev_blend == blend_mode
                             && *prev_depth == s.depth_test
+                            && *prev_layer == sort_item.layer
                         {
                             *quad_count += 1;
                             max_sprite_batch_quads =
@@ -1841,6 +1924,7 @@ impl EntityRenderPipeline {
                             effective_tex_key,
                             blend_mode,
                             depth_test: s.depth_test,
+                            layer: sort_item.layer,
                         });
                 }
             }
@@ -1868,6 +1952,8 @@ impl EntityRenderPipeline {
                     subset_end,
                     depth_test: true,
                     unlit: false,
+                    layer: SceneLayer::WorldEntity,
+                    is_transparent: true,
                 });
         }
 
@@ -1999,13 +2085,30 @@ impl EntityRenderPipeline {
         let mut last_group0: Option<BoundGroup0Key> = None;
         let mut sprite_buffers_bound = false;
 
-        // Draw depth-tested items first, then depth-disabled overlay items (`flags = 0x10101`).
-        for pass_depth_test in [true, false] {
-            for draw in self
-                .prepared_draws_scratch
-                .iter()
-                .filter(|d| d.depth_test() == pass_depth_test)
-            {
+        #[derive(Clone, Copy)]
+        enum DrawPhase {
+            DepthLayer(SceneLayer),
+            DepthWorldEntity { transparent: bool },
+            NoDepth,
+        }
+        const PHASES: [DrawPhase; 5] = [
+            DrawPhase::DepthLayer(SceneLayer::Ground),
+            DrawPhase::DepthWorldEntity { transparent: false },
+            DrawPhase::DepthWorldEntity { transparent: true },
+            DrawPhase::DepthLayer(SceneLayer::SkyOverlay),
+            DrawPhase::NoDepth,
+        ];
+
+        for phase in PHASES {
+            for draw in self.prepared_draws_scratch.iter().filter(|d| match phase {
+                DrawPhase::DepthLayer(layer) => d.depth_test() && d.layer() == layer,
+                DrawPhase::DepthWorldEntity { transparent } => {
+                    d.depth_test()
+                        && d.layer() == SceneLayer::WorldEntity
+                        && d.is_transparent() == transparent
+                }
+                DrawPhase::NoDepth => !d.depth_test(),
+            }) {
                 match draw {
                     PreparedSceneDraw::Skinned {
                         vertex_buffer,
@@ -2015,6 +2118,7 @@ impl EntityRenderPipeline {
                         subset_end,
                         depth_test,
                         unlit,
+                        ..
                     } => {
                         let vb = vertex_buffer.as_ref().unwrap_or(&self.morph_vertex_buffer);
                         rpass.set_vertex_buffer(0, vb.slice(..));
@@ -2062,6 +2166,7 @@ impl EntityRenderPipeline {
                         effective_tex_key,
                         blend_mode,
                         depth_test,
+                        ..
                     } => {
                         let pipe_key = BoundPipelineKey::Sprite {
                             blend_mode: *blend_mode,
@@ -2638,8 +2743,8 @@ mod tests {
 
     #[test]
     fn test_gpu_struct_alignments_and_sizes() {
-        // GpuSpriteVertex: 2x f32 + 2x f32 + 4x f32 = 8 floats = 32 bytes
-        assert_eq!(std::mem::size_of::<GpuSpriteVertex>(), 32);
+        // GpuSpriteVertex: 2x f32 + 2x f32 + 4x f32 + 1x f32 = 9 floats = 36 bytes
+        assert_eq!(std::mem::size_of::<GpuSpriteVertex>(), 36);
         // GpuSkinnedVertex: 3x f32 + 3x f32 + 2x f32 + 4x u32 + 4x f32 = 16 elements = 64 bytes
         assert_eq!(std::mem::size_of::<GpuSkinnedVertex>(), 64);
 
@@ -2730,6 +2835,20 @@ mod tests {
                 + view_proj[1][1] * fy
                 + view_proj[2][1] * fz
                 + view_proj[3][1];
+            let clip_z = view_proj[0][2] * fx
+                + view_proj[1][2] * fy
+                + view_proj[2][2] * fz
+                + view_proj[3][2];
+            let expected_depth_z = camera.project_isometric_depth(fy, fz, 50000.0);
+            assert!(
+                (clip_z - expected_depth_z).abs() < 1e-6,
+                "Clip Z mismatch at ({}, {}, {}): matrix={} vs project_isometric_depth={}",
+                x,
+                y,
+                z,
+                clip_z,
+                expected_depth_z
+            );
 
             // Convert NDC [-1, 1] to screen pixel space
             let screen_x = (clip_x + 1.0) * 0.5 * w;

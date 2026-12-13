@@ -153,7 +153,7 @@ fn test_ac1_scene_queue_depth_layering_and_stability() {
 #[test]
 fn test_ac2_gpu_struct_memory_alignment_and_cpu_skinning() {
     // 1. Validate GPU Pod structure sizes and alignment
-    assert_eq!(std::mem::size_of::<GpuSpriteVertex>(), 32);
+    assert_eq!(std::mem::size_of::<GpuSpriteVertex>(), 36);
     assert_eq!(std::mem::size_of::<GpuSkinnedVertex>(), 64);
     assert_eq!(std::mem::size_of::<SkinnedSceneUniforms>(), 112);
     assert_eq!(std::mem::size_of::<ModelUniforms>(), 96);

@@ -370,6 +370,26 @@ impl IsometricCamera {
         ScreenCoord::new(screen_x, screen_y)
     }
 
+    #[inline]
+    fn isometric_depth_params(&self, depth_range: f32) -> (f32, f32) {
+        let cam_y = (self.focus_y - LOOKAT_Y_OFFSET) as f32;
+        let depth_half = if depth_range.abs() > 0.001 {
+            depth_range.abs() * 0.5
+        } else {
+            50000.0
+        };
+        let inv_depth_span = 1.0 / (2.0 * depth_half);
+        (cam_y, inv_depth_span)
+    }
+
+    /// Projects `(world_y, world_z)` to NDC `depth_z` using the same isometric depth formula as
+    /// `build_isometric_view_proj`.
+    #[inline]
+    pub fn project_isometric_depth(&self, world_y: f32, world_z: f32, depth_range: f32) -> f32 {
+        let (cam_y, inv_depth_span) = self.isometric_depth_params(depth_range);
+        0.5 + (cam_y - world_y - 0.5 * world_z) * inv_depth_span
+    }
+
     /// Computes a 4x4 View-Projection matrix for rendering 3D hardware-skinned entities
     /// in the 2.5D Isometric viewport matching `world_to_screen`.
     ///
@@ -381,29 +401,23 @@ impl IsometricCamera {
         let w = self.viewport_width as f32;
         let h = self.viewport_height as f32;
         let cam_x = self.focus_x as f32;
-        let cam_y = (self.focus_y - LOOKAT_Y_OFFSET) as f32;
+        let (cam_y, inv_depth_span) = self.isometric_depth_params(depth_range);
         let focus_z = self.focus_z as f32;
 
         let elevation_factor = Z_ELEVATION_FACTOR as f32 / (1 << Z_ELEVATION_SHIFT) as f32; // 887.0 / 512.0
 
-        let depth_half = if depth_range.abs() > 0.001 {
-            depth_range.abs() * 0.5
-        } else {
-            50000.0
-        };
-
         let col0 = [2.0 * scale / w, 0.0, 0.0, 0.0];
-        let col1 = [0.0, -scale / h, -1.0 / (2.0 * depth_half), 0.0];
+        let col1 = [0.0, -scale / h, -inv_depth_span, 0.0];
         let col2 = [
             0.0,
             2.0 * scale * elevation_factor / h,
-            -0.5 / (2.0 * depth_half),
+            -0.5 * inv_depth_span,
             0.0,
         ];
         let col3 = [
             -(2.0 * scale / w) * cam_x,
             (scale / h) * cam_y - (2.0 * scale * elevation_factor / h) * focus_z,
-            0.5 + cam_y / (2.0 * depth_half),
+            self.project_isometric_depth(0.0, 0.0, depth_range),
             1.0,
         ];
 
