@@ -1,6 +1,6 @@
 # TASK-22-86C: Stream UI text vertices without temporaries, cache radar metadata and diff-guard HUD sync
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2.5h — stop and re-plan before exceeding 4.0h
@@ -51,11 +51,12 @@ Expect: all pass, 0 failed.
 - Model/texture load budgets or `EntityRenderPipeline` dispatch (`TASK-22-87A`/`B`), legacy `.ini` screen layouts, or simulation timing.
 
 ## Done when
-- [ ] `ui_text_appends_without_temporary_vertices`, `radar_metadata_follows_map_changes`, and `unchanged_hud_skips_writes_and_reopen_refreshes` pass (production callers: `UiRenderer::record_draw -> build_batches_into -> text_vertices`, `ScreenHost::draw_list -> cached_radar_meta`, `ScreenHost::tick_with -> sync_minimap_widgets / sync_role_status_hud`).
-- [ ] Matched `U-1` post-`86` comparison appended to `post-task22-83-frame-perf-bottlenecks.md` confirming reduced allocations and zero per-part pose buffers or temporary text vertex vectors after warmup.
-- [ ] Scoped tests pass: `cargo test -p jx2-render --lib --test text_render_tests`, `cargo test -p jx2-ui --lib --test render_real_tests`, and `cargo test -p jx2-screens --lib --test frame_alloc_and_morph_tests --test minimap_radar_tests --test minimap_tests --test role_status_hud_tests --test world_map_runtime_tests --test render_frame_perf_tests`
-- [ ] Scoped lint, downstream check & format clean: `cargo clippy` with the same package/target flags plus `-- -D warnings`, `cargo check -p jx2-app -p jx2-world --tests`, and `cargo fmt -p jx2-render -p jx2-ui -p jx2-screens -- --check`
-- [ ] Sweep: `rg -n 'build_text_vertices' crates/jx2-ui/` returns 0 hits; all new cache fields have invalidation and consumers.
+- [x] `ui_text_appends_without_temporary_vertices`, `radar_metadata_follows_map_changes`, and `unchanged_hud_skips_writes_and_reopen_refreshes` pass (production callers: `UiRenderer::record_draw -> build_batches_into -> text_vertices`, `ScreenHost::draw_list -> cached_radar_meta`, `ScreenHost::tick_with -> sync_minimap_widgets / sync_role_status_hud`).
+- [x] Matched `U-1` post-`86` comparison appended to `post-task22-83-frame-perf-bottlenecks.md` confirming reduced allocations and zero per-part pose buffers or temporary text vertex vectors after warmup.
+- [x] Scoped tests pass: `cargo test -p jx2-render --lib --test text_render_tests`, `cargo test -p jx2-ui --lib --test render_real_tests`, and `cargo test -p jx2-screens --lib --test frame_alloc_and_morph_tests --test minimap_radar_tests --test minimap_tests --test role_status_hud_tests --test world_map_runtime_tests --test render_frame_perf_tests`
+- [x] Scoped lint, downstream check & format clean: `cargo clippy` with the same package/target flags plus `-- -D warnings`, `cargo check -p jx2-app -p jx2-world --tests`, and `cargo fmt -p jx2-render -p jx2-ui -p jx2-screens -- --check`
+- [x] Sweep: `rg -n 'build_text_vertices' crates/jx2-ui/` returns 0 hits; all new cache fields have invalidation and consumers.
 
 ## Log (one line per work session, maximum 5)
 - 2026-12-13 — Split from `TASK-22-86`; added `WorldMapRuntime::minimap_jpg_hash` caching, `RefCell` radar cache key, and stack-buffer HUD diffing.
+- 2026-12-13: 4 Neon — Streamed UI text vertices via `emit_text_vertices`, cached `minimap_jpg_hash` & radar metadata, diff-guarded HUD sync with stack formatting, added 3 regression tests and `U-1` post-86 comparison; tests 327 passed; clippy/fmt clean

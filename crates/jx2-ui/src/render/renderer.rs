@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use jx2_render::text::{build_glyph_atlas, build_text_vertices, GlyphAtlas};
+use jx2_render::text::{build_glyph_atlas, emit_text_vertices, GlyphAtlas};
 use jx2_text::{
     layout, AdvanceMode, AsfMeasurer, FontSet, HAlign, LayoutOptions, Rgba8, RichText, TextContext,
     TextLayout, VAlign, WrapMode,
@@ -494,19 +494,20 @@ impl UiRenderer {
             _ => 0.0,
         };
 
-        let (generated, missing) = build_text_vertices(
+        emit_text_vertices(
             &self.glyph_atlas,
             rich,
             laid_out,
             [cmd.rect.x as f32, cmd.rect.y as f32 + dy],
             font_height,
-        );
-        vertices.extend(generated.into_iter().map(|vertex| UiVertex {
-            pos: vertex.pos,
-            uv: vertex.uv,
-            color: vertex.color,
-        }));
-        missing
+            |vertex| {
+                vertices.push(UiVertex {
+                    pos: vertex.pos,
+                    uv: vertex.uv,
+                    color: vertex.color,
+                });
+            },
+        )
     }
 
     fn resolve_font_height(&self, requested: u16) -> u16 {

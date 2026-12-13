@@ -365,6 +365,21 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
     ]
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RadarMetaKey {
+    map_generation: u64,
+    active_map_id: Option<u32>,
+    jpg_hash: Option<u32>,
+    pak_source_ptr: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CachedRadarMeta {
+    key: RadarMetaKey,
+    jpg_hash: Option<u32>,
+    jpg_size: Option<(u32, u32)>,
+}
+
 struct WorldItems {
     session: GameSession,
     controller: ItemScreenController,
@@ -407,6 +422,7 @@ struct WorldItems {
     last_friend_relation_epoch: u64,
     last_master_prentice_epoch: u64,
     cached_chat_view: RefCell<Option<(u64, Arc<jx2_social::ChatPanelView>)>>,
+    cached_radar_meta: RefCell<Option<CachedRadarMeta>>,
 }
 
 impl WorldItems {
@@ -3391,6 +3407,7 @@ impl ScreenHost {
             last_friend_relation_epoch: 0,
             last_master_prentice_epoch: 0,
             cached_chat_view: RefCell::new(None),
+            cached_radar_meta: RefCell::new(None),
         });
         Ok(())
     }
@@ -11375,23 +11392,46 @@ impl ScreenHost {
                     || s.hash == LEGACY_F4_LOCK_OP_HASH
             });
             let radar_overlay = {
-                let (jpg_hash, jpg_size) =
-                    match world.map_runtime.minimap_jpg_hash().and_then(|hash| {
-                        let source = self.pak_source.as_ref()?;
-                        let exists = source
-                            .borrow()
-                            .archives()
-                            .iter()
-                            .any(|pak| pak.contains_hash(hash));
-                        if !exists {
-                            return None;
-                        }
-                        let (w, h) = source.borrow_mut().canvas_size(hash)?;
-                        (w > 0 && h > 0).then_some((hash, (u32::from(w), u32::from(h))))
-                    }) {
-                        Some((hash, size)) => (Some(hash), Some(size)),
-                        None => (None, None),
-                    };
+                let raw_jpg_hash = world.map_runtime.minimap_jpg_hash();
+                let key = RadarMetaKey {
+                    map_generation: world.map_runtime.map_generation(),
+                    active_map_id: world.map_runtime.active_map_id(),
+                    jpg_hash: raw_jpg_hash,
+                    pak_source_ptr: self
+                        .pak_source
+                        .as_ref()
+                        .map_or(0, |src| Rc::as_ptr(src) as usize),
+                };
+                let (jpg_hash, jpg_size) = {
+                    let mut cache = world.cached_radar_meta.borrow_mut();
+                    if let Some(cached) = cache.as_ref().filter(|entry| entry.key == key) {
+                        (cached.jpg_hash, cached.jpg_size)
+                    } else {
+                        let resolved = raw_jpg_hash.and_then(|hash| {
+                            let source = self.pak_source.as_ref()?;
+                            let exists = source
+                                .borrow()
+                                .archives()
+                                .iter()
+                                .any(|pak| pak.contains_hash(hash));
+                            if !exists {
+                                return None;
+                            }
+                            let (w, h) = source.borrow_mut().canvas_size(hash)?;
+                            (w > 0 && h > 0).then_some((hash, (u32::from(w), u32::from(h))))
+                        });
+                        let (resolved_hash, resolved_size) = match resolved {
+                            Some((hash, size)) => (Some(hash), Some(size)),
+                            None => (None, None),
+                        };
+                        *cache = Some(CachedRadarMeta {
+                            key,
+                            jpg_hash: resolved_hash,
+                            jpg_size: resolved_size,
+                        });
+                        (resolved_hash, resolved_size)
+                    }
+                };
                 crate::minimap::RadarMapOverlay {
                     jpg_hash,
                     jpg_size,

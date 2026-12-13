@@ -1,7 +1,8 @@
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
-use crate::minimap::{hide_widget, splice_draw_list};
+use crate::minimap::{hide_widget, set_widget_prop_text_if_changed, splice_draw_list, StackStr};
 use jx2_app::GameSession;
 use jx2_ui::{
     DrawItem, DrawList, LayoutDoc, OpenScreen, RawValue, RectI, SpriteKey, UiQuad, UiTextCmd,
@@ -133,19 +134,11 @@ fn relink_layout_parents(doc: &mut LayoutDoc) {
 }
 
 fn set_widget_text(screen: &mut OpenScreen, name: &str, text: &str) {
-    if let Some(id) = screen.tree.find(name) {
-        if let Some(w) = screen.tree.widget_mut(id) {
-            w.props.insert("$Text", RawValue::text(text));
-        }
-    }
+    set_widget_prop_text_if_changed(screen, name, "$Text", text);
 }
 
 fn set_widget_label(screen: &mut OpenScreen, name: &str, label: &str) {
-    if let Some(id) = screen.tree.find(name) {
-        if let Some(w) = screen.tree.widget_mut(id) {
-            w.props.insert("$Label", RawValue::text(label));
-        }
-    }
+    set_widget_prop_text_if_changed(screen, name, "$Label", label);
 }
 
 // See docs/evidence/minimap-radar-and-world-hud-assembly.md Addendum §3.
@@ -216,14 +209,27 @@ pub fn sync_role_status_hud(screen: &mut OpenScreen, session: &GameSession) {
     let sta = i32::from(vitals.stamina.unwrap_or(0)).max(0);
     let max_sta = i32::from(vitals.max_stamina.unwrap_or(0)).max(0);
 
-    set_widget_text(screen, "LifeTxt", &format!("{hp}/{max_hp}"));
-    set_widget_text(screen, "ManaTxt", &format!("{mp}/{max_mp}"));
-    set_widget_text(screen, "StaminaTxt", &format!("{sta}/{max_sta}"));
+    let mut buf = StackStr::<48>::new();
+    let _ = write!(buf, "{hp}/{max_hp}");
+    set_widget_text(screen, "LifeTxt", buf.as_str());
+
+    buf.clear();
+    let _ = write!(buf, "{mp}/{max_mp}");
+    set_widget_text(screen, "ManaTxt", buf.as_str());
+
+    buf.clear();
+    let _ = write!(buf, "{sta}/{max_sta}");
+    set_widget_text(screen, "StaminaTxt", buf.as_str());
 
     let (level, exp) = session.local_experience().unwrap_or((0, 0));
-    set_widget_label(screen, "BtnLevel", &level.to_string());
+    buf.clear();
+    let _ = write!(buf, "{level}");
+    set_widget_label(screen, "BtnLevel", buf.as_str());
+
     // TODO(FEAT-22-15A): wire next_level_exp table for %
-    set_widget_text(screen, "ExpTxt", &exp.to_string());
+    buf.clear();
+    let _ = write!(buf, "{exp}");
+    set_widget_text(screen, "ExpTxt", buf.as_str());
     set_widget_label(screen, "Ico-Exp", "0%");
 }
 

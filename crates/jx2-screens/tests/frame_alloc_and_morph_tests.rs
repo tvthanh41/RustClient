@@ -573,3 +573,139 @@ fn screen_host_chat_view_arc_reuses_across_unchanged_ticks_and_gates_idle_views(
     assert!(!Arc::ptr_eq(&arc_1, &arc_3));
     assert_eq!(arc_3.messages.len(), arc_1.messages.len() + 1);
 }
+
+#[test]
+fn ui_text_appends_without_temporary_vertices() {
+    let ctx = GraphicsContext::new_headless(160, 128, RenderConfig::default())
+        .expect("headless GraphicsContext");
+    let (_, target_view) = create_offscreen_target(&ctx, 160, 128);
+    let atlas = UiSpriteAtlas::new(64);
+    let fonts = startup_fonts().expect("startup_fonts");
+    let mut renderer = UiRenderer::new(
+        ctx.device(),
+        ctx.queue(),
+        ctx.texture_format,
+        &atlas,
+        &fonts,
+        (160, 128),
+    )
+    .expect("UiRenderer");
+
+    // Verify direct emit_text_vertices matches build_text_vertices bit-for-bit, including
+    // decorations, KeyHint key-caps, and missing glyph counts, without reallocating the target Vec.
+    let font12 = fonts.by_height(12).expect("12px startup font");
+    let rich = jx2_text::RichText::parse(
+        "<color=yellow>JX2</color> <F3> 漢字",
+        &jx2_text::TextContext::default(),
+    );
+    let measurer = jx2_text::AsfMeasurer::new(font12, jx2_text::AdvanceMode::InkFit);
+    let laid_out = jx2_text::layout(&rich, &measurer, &jx2_text::LayoutOptions::default());
+    let (expected_verts, expected_missing) =
+        jx2_render::build_text_vertices(renderer.glyph_atlas(), &rich, &laid_out, [8.0, 12.0], 12);
+    assert!(!expected_verts.is_empty());
+    assert_eq!(
+        expected_missing, 2,
+        "two CJK glyphs absent from TCVN3 atlas"
+    );
+
+    let mut streamed = Vec::with_capacity(expected_verts.len() + 16);
+    let initial_ptr = streamed.as_ptr();
+    let initial_cap = streamed.capacity();
+    let streamed_missing = jx2_render::emit_text_vertices(
+        renderer.glyph_atlas(),
+        &rich,
+        &laid_out,
+        [8.0, 12.0],
+        12,
+        |v| streamed.push(v),
+    );
+    assert_eq!(streamed_missing, expected_missing);
+    assert_eq!(streamed, expected_verts);
+    assert_eq!(streamed.as_ptr(), initial_ptr);
+    assert_eq!(streamed.capacity(), initial_cap);
+
+    // Exercise production caller: UiRenderer::record_draw -> build_batches_into -> text_vertices.
+    let mut list = DrawList::default();
+    append_solid_box(
+        &mut list,
+        WidgetId::new(1, 1),
+        RectI::new(4, 4, 152, 120),
+        [20, 40, 60, 255],
+        [255, 255, 255, 255],
+        RectI::new(0, 0, 160, 128),
+    );
+    list.items.push(DrawItem::Text(UiTextCmd {
+        widget: WidgetId::new(1, 2),
+        text: Arc::from("HP 500/1000"),
+        font: 12,
+        color: [255, 220, 120],
+        border: Some([0, 0, 0]),
+        rect: RectI::new(10, 12, 140, 18),
+        h_align: 0,
+        v_align: 0,
+        multiline: false,
+        row_space: 0,
+        scissor: RectI::new(0, 0, 160, 128),
+    }));
+    list.items.push(DrawItem::Text(UiTextCmd {
+        widget: WidgetId::new(1, 3),
+        text: Arc::from("MP 120/400 漢字"),
+        font: 12,
+        color: [120, 200, 255],
+        border: None,
+        rect: RectI::new(10, 36, 140, 18),
+        h_align: 1,
+        v_align: 1,
+        multiline: false,
+        row_space: 0,
+        scissor: RectI::new(8, 30, 144, 30),
+    }));
+
+    let prepared_before = renderer.build_batches(&list, &atlas);
+    assert_eq!(prepared_before.stats.texts_drawn, 2);
+    assert_eq!(prepared_before.stats.glyphs_missing, 2);
+    assert!(prepared_before.batches.len() >= 3);
+
+    let mut enc_warm = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ui_text_stream_warmup"),
+        });
+    let stats_warm = renderer.record_draw(
+        ctx.device(),
+        ctx.queue(),
+        &mut enc_warm,
+        &target_view,
+        &list,
+        &atlas,
+        Some(wgpu::Color::BLACK),
+    );
+    ctx.queue().submit(std::iter::once(enc_warm.finish()));
+    let cap_warm = renderer.scratch_capacities();
+    let (hits_warm, misses_warm) = renderer.layout_cache_stats();
+
+    let mut enc_repeat = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ui_text_stream_repeat"),
+        });
+    let stats_repeat = renderer.record_draw(
+        ctx.device(),
+        ctx.queue(),
+        &mut enc_repeat,
+        &target_view,
+        &list,
+        &atlas,
+        Some(wgpu::Color::BLACK),
+    );
+    ctx.queue().submit(std::iter::once(enc_repeat.finish()));
+
+    assert_eq!(stats_repeat, stats_warm);
+    assert_eq!(stats_repeat, prepared_before.stats);
+    assert_eq!(renderer.scratch_capacities(), cap_warm);
+    assert_eq!(renderer.layout_cache_stats(), (hits_warm + 2, misses_warm));
+
+    let prepared_after = renderer.build_batches(&list, &atlas);
+    assert_eq!(prepared_after.vertices, prepared_before.vertices);
+    assert_eq!(prepared_after.batches, prepared_before.batches);
+}

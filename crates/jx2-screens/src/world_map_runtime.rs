@@ -29,6 +29,7 @@ pub struct WorldMapRuntime {
     failed_region_coord: Option<RegionCoord>,
     camera_controller: CameraController,
     map_generation: u64,
+    cached_minimap_jpg_hash: Option<u32>,
     failed_map_load: Option<FailedMapLoad>,
 }
 
@@ -128,6 +129,8 @@ impl WorldMapRuntime {
             return false;
         };
 
+        let minimap_jpg_hash = compute_minimap_jpg_hash(entry);
+
         let mut grid = match ActiveRegionGrid::open_map(vfs, entry) {
             Ok(grid) => grid,
             Err(err) => {
@@ -169,6 +172,7 @@ impl WorldMapRuntime {
         world.set_obstacle_grid(Some(obstacle_grid));
 
         self.active_map_id = Some(map_id);
+        self.cached_minimap_jpg_hash = minimap_jpg_hash;
         self.last_region_coord = Some(mps_to_map(clamped).region);
         self.failed_region_coord = None;
         self.region_grid = Some(grid);
@@ -275,16 +279,9 @@ impl WorldMapRuntime {
         self.region_grid.as_ref().map(ActiveRegionGrid::wor)
     }
 
-    pub fn minimap_jpg_hash(&self) -> Option<u32> {
-        let entry = self.active_map_entry()?;
-        if entry.folder_raw_bytes.is_empty() {
-            return None;
-        }
-        let mut path = Vec::with_capacity(14 + entry.folder_raw_bytes.len());
-        path.extend_from_slice(b"\\maps\\");
-        path.extend_from_slice(&entry.folder_raw_bytes);
-        path.extend_from_slice(b"24.jpg");
-        Some(jx2_vfs::hash_bytes(&path))
+    #[inline]
+    pub const fn minimap_jpg_hash(&self) -> Option<u32> {
+        self.cached_minimap_jpg_hash
     }
 
     #[inline]
@@ -307,6 +304,7 @@ impl WorldMapRuntime {
         self.map_list = None;
         self.map_list_attempted = false;
         self.active_map_id = None;
+        self.cached_minimap_jpg_hash = None;
         self.region_grid = None;
         self.last_region_coord = None;
         self.failed_region_coord = None;
@@ -320,6 +318,7 @@ impl WorldMapRuntime {
     fn reset_active_map(&mut self, world: &mut WorldState) {
         let had_active_map = self.active_map_id.is_some() || self.region_grid.is_some();
         self.active_map_id = None;
+        self.cached_minimap_jpg_hash = None;
         self.region_grid = None;
         self.last_region_coord = None;
         self.failed_region_coord = None;
@@ -368,6 +367,17 @@ fn build_map_obstacle_grid(
         }
     }
     ObstacleGrid::from_active_region_grid(grid)
+}
+
+fn compute_minimap_jpg_hash(entry: &MapListEntry) -> Option<u32> {
+    if entry.folder_raw_bytes.is_empty() {
+        return None;
+    }
+    let mut path = Vec::with_capacity(14 + entry.folder_raw_bytes.len());
+    path.extend_from_slice(b"\\maps\\");
+    path.extend_from_slice(&entry.folder_raw_bytes);
+    path.extend_from_slice(b"24.jpg");
+    Some(jx2_vfs::hash_bytes(&path))
 }
 
 fn clamp_mps_to_wor(wor: &WorFile, mps: WorldMpsCoord) -> WorldMpsCoord {

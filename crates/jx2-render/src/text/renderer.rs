@@ -62,8 +62,8 @@ fn rgba(color: Rgba8) -> [f32; 4] {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn push_quad(
-    vertices: &mut Vec<GpuTextVertex>,
+fn push_quad<F: FnMut(GpuTextVertex)>(
+    emit: &mut F,
     origin: [f32; 2],
     width: f32,
     height: f32,
@@ -82,7 +82,7 @@ fn push_quad(
         ([x0, y1], [uv[0], uv[3]]),
     ];
     for index in [0usize, 1, 2, 0, 2, 3] {
-        vertices.push(GpuTextVertex {
+        emit(GpuTextVertex {
             pos: corners[index].0,
             uv: corners[index].1,
             color,
@@ -90,22 +90,17 @@ fn push_quad(
     }
 }
 
-/// Sinh danh sách vertex cho `rich` + `layout`.
+/// Streams text vertices for `rich` + `layout` into `emit` without allocating a temporary buffer.
 ///
-/// `origin` là góc trên-trái của khối văn bản (pixel). Trả kèm số glyph bị bỏ vì
-/// không có trong atlas (chữ Hán, glyph blank). Khoảng trắng không tính là thiếu.
-///
-/// Các span `KeyHint` (`<F3>`, `<PageUp>`…) được vẽ thêm **nền + viền 1 px** quanh
-/// cả cụm nhãn (hình "key cap"), dùng [`jx2_text::rich_text::KEY_HINT_PADDING`].
-#[must_use]
-pub fn build_text_vertices(
+/// Returns the number of glyphs skipped because they were absent from `atlas` (whitespace is not counted).
+pub fn emit_text_vertices<F: FnMut(GpuTextVertex)>(
     atlas: &GlyphAtlas,
     rich: &RichText,
     layout: &TextLayout,
     origin: [f32; 2],
     font_height: u16,
-) -> (Vec<GpuTextVertex>, u32) {
-    let mut vertices = Vec::new();
+    mut emit: F,
+) -> u32 {
     let mut missing = 0u32;
     let white_uv = atlas.white_uv();
     let pad = jx2_text::rich_text::KEY_HINT_PADDING;
@@ -145,7 +140,7 @@ pub fn build_text_vertices(
 
                     if let Some(background) = span.style.background {
                         push_quad(
-                            &mut vertices,
+                            &mut emit,
                             [x0, y0],
                             width,
                             cap_height,
@@ -155,30 +150,23 @@ pub fn build_text_vertices(
                     }
                     if let Some(border) = span.style.border {
                         let color = rgba(border);
-                        push_quad(&mut vertices, [x0, y0], width, 1.0, white_uv, color);
+                        push_quad(&mut emit, [x0, y0], width, 1.0, white_uv, color);
                         push_quad(
-                            &mut vertices,
+                            &mut emit,
                             [x0, y0 + cap_height - 1.0],
                             width,
                             1.0,
                             white_uv,
                             color,
                         );
-                        push_quad(&mut vertices, [x0, y0], 1.0, cap_height, white_uv, color);
-                        push_quad(
-                            &mut vertices,
-                            [x1 - 1.0, y0],
-                            1.0,
-                            cap_height,
-                            white_uv,
-                            color,
-                        );
+                        push_quad(&mut emit, [x0, y0], 1.0, cap_height, white_uv, color);
+                        push_quad(&mut emit, [x1 - 1.0, y0], 1.0, cap_height, white_uv, color);
                     }
                 }
 
                 for glyph in &glyphs[index..end] {
                     emit_glyph(
-                        &mut vertices,
+                        &mut emit,
                         atlas,
                         rich,
                         &default_span,
@@ -196,7 +184,7 @@ pub fn build_text_vertices(
             }
 
             emit_glyph(
-                &mut vertices,
+                &mut emit,
                 atlas,
                 rich,
                 &default_span,
@@ -212,6 +200,28 @@ pub fn build_text_vertices(
         }
     }
 
+    missing
+}
+
+/// Sinh danh sách vertex cho `rich` + `layout`.
+///
+/// `origin` là góc trên-trái của khối văn bản (pixel). Trả kèm số glyph bị bỏ vì
+/// không có trong atlas (chữ Hán, glyph blank). Khoảng trắng không tính là thiếu.
+///
+/// Các span `KeyHint` (`<F3>`, `<PageUp>`…) được vẽ thêm **nền + viền 1 px** quanh
+/// cả cụm nhãn (hình "key cap"), dùng [`jx2_text::rich_text::KEY_HINT_PADDING`].
+#[must_use]
+pub fn build_text_vertices(
+    atlas: &GlyphAtlas,
+    rich: &RichText,
+    layout: &TextLayout,
+    origin: [f32; 2],
+    font_height: u16,
+) -> (Vec<GpuTextVertex>, u32) {
+    let mut vertices = Vec::new();
+    let missing = emit_text_vertices(atlas, rich, layout, origin, font_height, |vertex| {
+        vertices.push(vertex);
+    });
     (vertices, missing)
 }
 
@@ -227,8 +237,8 @@ fn glyph_slot(atlas: &GlyphAtlas, font_height: u16, code: u32) -> Option<crate::
 
 /// Phát quad cho một glyph (nền `<bclr>`, viền `<border>`, glyph, gạch chân URL).
 #[allow(clippy::too_many_arguments)]
-fn emit_glyph(
-    vertices: &mut Vec<GpuTextVertex>,
+fn emit_glyph<F: FnMut(GpuTextVertex)>(
+    emit: &mut F,
     atlas: &GlyphAtlas,
     rich: &RichText,
     default_span: &TextSpan,
@@ -266,24 +276,24 @@ fn emit_glyph(
     // một lần cho cả cụm nên bỏ qua ở từng glyph để không vẽ chồng.
     if !ignore_decorations {
         if let Some(background) = style.background {
-            push_quad(vertices, base, width, height, white_uv, rgba(background));
+            push_quad(emit, base, width, height, white_uv, rgba(background));
         }
 
         // Viền `<border>`: dùng bitmap ring đã tính sẵn trong atlas (chỉ pixel
         // ngoài nét chữ, không đổ đặc cả ô).
         if let Some(border) = style.border {
             if let Some(ring) = atlas.ring_slot(font_height, u16::from(byte)) {
-                push_quad(vertices, base, width, height, ring.uv, rgba(border));
+                push_quad(emit, base, width, height, ring.uv, rgba(border));
             }
         }
     }
 
-    push_quad(vertices, base, width, height, slot.uv, rgba(style.color));
+    push_quad(emit, base, width, height, slot.uv, rgba(style.color));
 
     // Gạch chân URL.
     if style.underlined {
         push_quad(
-            vertices,
+            emit,
             [base[0], base[1] + height - 1.0],
             slot.advance.max(1.0),
             1.0,

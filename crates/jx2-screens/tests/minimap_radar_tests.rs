@@ -1150,3 +1150,90 @@ fn compact_minimap_click_starts_automove_and_outside_regional_map_moves_characte
     };
     assert_eq!(reg_flag_text, "");
 }
+
+#[test]
+fn radar_metadata_follows_map_changes() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping: real client data dir not present");
+        return;
+    };
+
+    let source =
+        sprite_source_with_override(&data_dir, LEGACY_MINIMAP_HASH, TEST_MINIMAP_LAYOUT, true);
+    let mut host = open_radar_world_host(&data_dir, Rc::clone(&source), LEGACY_MINIMAP_HASH);
+    let metrics = FixedMetrics { per_char: 8 };
+    let mut now_ms = 100u32;
+
+    // Before entering a map, no radar JPG quad is emitted.
+    let dl_empty = host.draw_list(now_ms, &metrics);
+    assert!(
+        !dl_empty
+            .quads()
+            .any(|q| q.widget == MINIMAP_DRAW_TAG && q.key.hash != SpriteKey::SOLID.hash),
+        "before map entry, radar overlay must emit no JPG quad"
+    );
+
+    // Enter map 100: first draw_list resolves and caches map 100 radar metadata.
+    enter_map(
+        &mut host,
+        100,
+        RegionCoord::new(6, 12),
+        (48_000, 96_000),
+        &mut now_ms,
+    );
+    let dl_map100_first = host.draw_list(now_ms, &metrics);
+    let quad_100_first = dl_map100_first
+        .quads()
+        .find(|q| q.widget == MINIMAP_DRAW_TAG && q.key.hash == MAP_100_JPG_HASH)
+        .cloned()
+        .expect("map 100 radar JPG quad");
+    assert!(quad_100_first.src.is_some());
+    assert!(!quad_100_first.dst.is_empty());
+
+    // Second draw_list on unchanged map 100 must hit cached_radar_meta without borrowing pak_source mutably.
+    {
+        let _active_ref = source.borrow();
+        let dl_map100_cached = host.draw_list(now_ms + 16, &metrics);
+        let quad_100_cached = dl_map100_cached
+            .quads()
+            .find(|q| q.widget == MINIMAP_DRAW_TAG && q.key.hash == MAP_100_JPG_HASH)
+            .cloned()
+            .expect("cached map 100 radar JPG quad");
+        assert_eq!(quad_100_cached.src, quad_100_first.src);
+        assert_eq!(quad_100_cached.dst, quad_100_first.dst);
+    }
+
+    // Switch to map 200: cache invalidates on map_generation/active_map_id/jpg_hash change.
+    enter_map(
+        &mut host,
+        200,
+        RegionCoord::new(6, 12),
+        (48_000, 96_000),
+        &mut now_ms,
+    );
+    let dl_map200_first = host.draw_list(now_ms, &metrics);
+    let quad_200_first = dl_map200_first
+        .quads()
+        .find(|q| q.widget == MINIMAP_DRAW_TAG && q.key.hash == MAP_200_JPG_HASH)
+        .cloned()
+        .expect("map 200 radar JPG quad after map transition");
+    assert!(
+        !dl_map200_first
+            .quads()
+            .any(|q| q.widget == MINIMAP_DRAW_TAG && q.key.hash == MAP_100_JPG_HASH),
+        "stale map 100 radar quad must not remain after switching to map 200"
+    );
+
+    // Subsequent draw_list on map 200 hits cache without mutable pak_source borrow.
+    {
+        let _active_ref = source.borrow();
+        let dl_map200_cached = host.draw_list(now_ms + 16, &metrics);
+        let quad_200_cached = dl_map200_cached
+            .quads()
+            .find(|q| q.widget == MINIMAP_DRAW_TAG && q.key.hash == MAP_200_JPG_HASH)
+            .cloned()
+            .expect("cached map 200 radar JPG quad");
+        assert_eq!(quad_200_cached.src, quad_200_first.src);
+        assert_eq!(quad_200_cached.dst, quad_200_first.dst);
+    }
+}

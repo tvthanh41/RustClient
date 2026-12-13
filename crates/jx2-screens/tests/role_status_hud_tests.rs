@@ -25,14 +25,15 @@ use jx2_screens::bishop_session::RealmEntry;
 use jx2_screens::host::{
     bind_legacy_role_status_widgets, format_status_remaining_time, open_legacy_sprite_source,
     prepare_legacy_role_status_layout, world_item_layouts, ScreenHost, WorldBootstrap,
-    LEGACY_ROLE_STATUS_HASH,
+    LEGACY_MINIMAP_HASH, LEGACY_REGIONAL_MAP_HASH, LEGACY_ROLE_STATUS_HASH,
 };
 use jx2_screens::login::{LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
 use jx2_screens::role_select::LEGACY_ROLE_SELECT_HASH;
 use jx2_ui::render::{PakSpriteSource, SpriteKey, UiSpriteAtlas, DEFAULT_ATLAS_SIZE};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawItem, LayoutLoader, RectI, WidgetFlags, WidgetId, WndClass,
+    parse_layout, DawnUiShell, DrawItem, LayoutLoader, RawValue, RectI, WidgetFlags, WidgetId,
+    WndClass,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
@@ -1251,4 +1252,207 @@ fn role_status_local_statuses_render_icons_and_timers() {
     assert_eq!(timer_cmds[1].font, 12);
     assert_eq!(timer_cmds[1].color, [255, 255, 255]);
     assert_eq!(timer_cmds[1].border, Some([9, 9, 9]));
+}
+
+#[test]
+fn unchanged_hud_skips_writes_and_reopen_refreshes() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping: real client data dir not present");
+        return;
+    };
+
+    const MINIMAP_INI: &[u8] = b"\
+[wndMain]\r\n\
+._WndType=WndWindow\r\n\
+Left=600\r\nTop=0\r\nWidth=150\r\nHeight=170\r\n\
+[txtSceneName]\r\n._WndType=WndText\r\n._Parent=wndMain\r\n$Text=stale_map\r\n\
+[txtScenePos]\r\n._WndType=WndText\r\n._Parent=wndMain\r\n$Text=0/0\r\n\
+[txtFlagPos]\r\n._WndType=WndText\r\n._Parent=wndMain\r\n$Text=stale_flag\r\n\
+[txtTime]\r\n._WndType=WndText\r\n._Parent=wndMain\r\n$Text=stale_time\r\n";
+
+    let mut role_doc = parse_layout(SYNTHETIC_ROLE_STATUS_INI, LEGACY_ROLE_STATUS_HASH);
+    prepare_legacy_role_status_layout(&mut role_doc);
+    let minimap_doc = parse_layout(MINIMAP_INI, LEGACY_MINIMAP_HASH);
+    let regional_doc = parse_layout(MINIMAP_INI, LEGACY_REGIONAL_MAP_HASH);
+
+    let mut docs = world_item_layouts();
+    docs.push(role_doc);
+    docs.push(minimap_doc);
+    docs.push(regional_doc);
+
+    let vfs = world_vfs_from_data_dir(&data_dir);
+    let build_host = || {
+        let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+        let session = GameSession::new(sim);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs.clone()),
+            (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open_full(LEGACY_ROLE_STATUS_HASH, false, false));
+        assert!(shell.open_full(LEGACY_MINIMAP_HASH, false, false));
+        assert!(shell.open_full(LEGACY_REGIONAL_MAP_HASH, false, false));
+        for screen in shell.screens_mut() {
+            if screen.hash == LEGACY_ROLE_STATUS_HASH {
+                bind_legacy_role_status_widgets(screen);
+            }
+        }
+        let mut host = ScreenHost::new(VIEWPORT, shell);
+        host.attach_world_items(session, &vfs, None)
+            .expect("attach world items");
+        host
+    };
+
+    let mut host = build_host();
+
+    let metrics = FixedMetrics { per_char: 8 };
+    let get_prop_arc = |host: &ScreenHost, screen_hash: u32, widget: &str, key: &str| -> Arc<str> {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == screen_hash)
+            .expect("screen open");
+        let id = screen.tree.find(widget).expect("widget exists");
+        match screen.tree.widget(id).unwrap().props.get(key) {
+            Some(RawValue::Text(arc)) => Arc::clone(arc),
+            other => panic!("expected RawValue::Text for {widget}.{key}, got {other:?}"),
+        }
+    };
+
+    feed_vitals(
+        &mut host,
+        TestVitals {
+            level: 42,
+            exp: 98_765,
+            hp: (500, 1000),
+            mp: (120, 400),
+            sta: (60, 100),
+        },
+    );
+    host.tick_with(100, &metrics);
+
+    let life_1 = get_prop_arc(&host, LEGACY_ROLE_STATUS_HASH, "LifeTxt", "$Text");
+    let mana_1 = get_prop_arc(&host, LEGACY_ROLE_STATUS_HASH, "ManaTxt", "$Text");
+    let sta_1 = get_prop_arc(&host, LEGACY_ROLE_STATUS_HASH, "StaminaTxt", "$Text");
+    let lvl_1 = get_prop_arc(&host, LEGACY_ROLE_STATUS_HASH, "BtnLevel", "$Label");
+    let exp_1 = get_prop_arc(&host, LEGACY_ROLE_STATUS_HASH, "ExpTxt", "$Text");
+    let ico_1 = get_prop_arc(&host, LEGACY_ROLE_STATUS_HASH, "Ico-Exp", "$Label");
+    assert_eq!(life_1.as_ref(), "500/1000");
+    assert_eq!(mana_1.as_ref(), "120/400");
+    assert_eq!(sta_1.as_ref(), "60/100");
+    assert_eq!(lvl_1.as_ref(), "42");
+    assert_eq!(exp_1.as_ref(), "98765");
+    assert_eq!(ico_1.as_ref(), "0%");
+
+    let mm_pos_1 = get_prop_arc(&host, LEGACY_MINIMAP_HASH, "txtScenePos", "$Text");
+    let mm_flag_1 = get_prop_arc(&host, LEGACY_MINIMAP_HASH, "txtFlagPos", "$Text");
+    let mm_time_1 = get_prop_arc(&host, LEGACY_MINIMAP_HASH, "txtTime", "$Text");
+    assert_eq!(mm_pos_1.as_ref(), "156/156");
+    assert_eq!(mm_flag_1.as_ref(), "");
+
+    // Regional map txtTime must be hidden on first sync.
+    let regional_time_hidden = |host: &ScreenHost| -> bool {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_REGIONAL_MAP_HASH)
+            .expect("regional map open");
+        let id = screen.tree.find("txtTime").expect("txtTime");
+        let w = screen.tree.widget(id).unwrap();
+        w.flags.contains(WidgetFlags::HIDDEN) && !w.flags.contains(WidgetFlags::INTERACTIVE)
+    };
+    assert!(regional_time_hidden(&host));
+
+    // Unchanged tick must skip property re-insertions (identical Arc<str> pointers).
+    host.tick_with(116, &metrics);
+    assert!(Arc::ptr_eq(
+        &life_1,
+        &get_prop_arc(&host, LEGACY_ROLE_STATUS_HASH, "LifeTxt", "$Text")
+    ));
+    assert!(Arc::ptr_eq(
+        &mana_1,
+        &get_prop_arc(&host, LEGACY_ROLE_STATUS_HASH, "ManaTxt", "$Text")
+    ));
+    assert!(Arc::ptr_eq(
+        &sta_1,
+        &get_prop_arc(&host, LEGACY_ROLE_STATUS_HASH, "StaminaTxt", "$Text")
+    ));
+    assert!(Arc::ptr_eq(
+        &lvl_1,
+        &get_prop_arc(&host, LEGACY_ROLE_STATUS_HASH, "BtnLevel", "$Label")
+    ));
+    assert!(Arc::ptr_eq(
+        &exp_1,
+        &get_prop_arc(&host, LEGACY_ROLE_STATUS_HASH, "ExpTxt", "$Text")
+    ));
+    assert!(Arc::ptr_eq(
+        &ico_1,
+        &get_prop_arc(&host, LEGACY_ROLE_STATUS_HASH, "Ico-Exp", "$Label")
+    ));
+    assert!(Arc::ptr_eq(
+        &mm_pos_1,
+        &get_prop_arc(&host, LEGACY_MINIMAP_HASH, "txtScenePos", "$Text")
+    ));
+    assert!(Arc::ptr_eq(
+        &mm_flag_1,
+        &get_prop_arc(&host, LEGACY_MINIMAP_HASH, "txtFlagPos", "$Text")
+    ));
+    assert!(Arc::ptr_eq(
+        &mm_time_1,
+        &get_prop_arc(&host, LEGACY_MINIMAP_HASH, "txtTime", "$Text")
+    ));
+    assert!(regional_time_hidden(&host));
+
+    // Changing only HP updates LifeTxt while leaving unchanged HUD properties untouched.
+    let updated_vitals = TestVitals {
+        level: 42,
+        exp: 98_765,
+        hp: (750, 1000),
+        mp: (120, 400),
+        sta: (60, 100),
+    };
+    feed_vitals(&mut host, updated_vitals);
+    host.tick_with(132, &metrics);
+    let life_2 = get_prop_arc(&host, LEGACY_ROLE_STATUS_HASH, "LifeTxt", "$Text");
+    assert_eq!(life_2.as_ref(), "750/1000");
+    assert!(!Arc::ptr_eq(&life_1, &life_2));
+    assert!(Arc::ptr_eq(
+        &mana_1,
+        &get_prop_arc(&host, LEGACY_ROLE_STATUS_HASH, "ManaTxt", "$Text")
+    ));
+    assert!(Arc::ptr_eq(
+        &exp_1,
+        &get_prop_arc(&host, LEGACY_ROLE_STATUS_HASH, "ExpTxt", "$Text")
+    ));
+
+    // Rebuilding/reopening fresh HUD screens must initialize all properties and hide regional txtTime on first sync.
+    let mut reopened = build_host();
+    assert!(
+        !regional_time_hidden(&reopened),
+        "freshly reopened regional map starts with txtTime visible"
+    );
+    feed_vitals(&mut reopened, updated_vitals);
+    reopened.tick_with(148, &metrics);
+    assert_eq!(
+        get_prop_arc(&reopened, LEGACY_ROLE_STATUS_HASH, "LifeTxt", "$Text").as_ref(),
+        "750/1000"
+    );
+    assert_eq!(
+        get_prop_arc(&reopened, LEGACY_ROLE_STATUS_HASH, "ManaTxt", "$Text").as_ref(),
+        "120/400"
+    );
+    assert_eq!(
+        get_prop_arc(&reopened, LEGACY_ROLE_STATUS_HASH, "BtnLevel", "$Label").as_ref(),
+        "42"
+    );
+    assert_eq!(
+        get_prop_arc(&reopened, LEGACY_ROLE_STATUS_HASH, "Ico-Exp", "$Label").as_ref(),
+        "0%"
+    );
+    assert!(
+        regional_time_hidden(&reopened),
+        "reopened regional map must hide txtTime on first sync"
+    );
 }

@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use jx2_app::GameSession;
 use jx2_render::map_data::WorFile;
 use jx2_ui::{
@@ -73,12 +75,61 @@ fn trim_ascii_whitespace(mut bytes: &[u8]) -> &[u8] {
     bytes
 }
 
-fn set_widget_text(screen: &mut OpenScreen, name: &str, text: &str) {
-    if let Some(id) = screen.tree.find(name) {
-        if let Some(w) = screen.tree.widget_mut(id) {
-            w.props.insert("$Text", RawValue::text(text));
+pub(crate) struct StackStr<const N: usize = 48> {
+    buf: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> StackStr<N> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            buf: [0; N],
+            len: 0,
         }
     }
+
+    pub(crate) fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
+    }
+}
+
+impl<const N: usize> std::fmt::Write for StackStr<N> {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let bytes = s.as_bytes();
+        let end = self.len.checked_add(bytes.len()).ok_or(std::fmt::Error)?;
+        if end > N {
+            return Err(std::fmt::Error);
+        }
+        self.buf[self.len..end].copy_from_slice(bytes);
+        self.len = end;
+        Ok(())
+    }
+}
+
+pub(crate) fn set_widget_prop_text_if_changed(
+    screen: &mut OpenScreen,
+    name: &str,
+    key: &str,
+    text: &str,
+) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    let Some(w) = screen.tree.widget_mut(id) else {
+        return;
+    };
+    if matches!(w.props.get(key), Some(RawValue::Text(existing)) if existing.as_ref() == text) {
+        return;
+    }
+    w.props.insert(key, RawValue::text(text));
+}
+
+fn set_widget_text(screen: &mut OpenScreen, name: &str, text: &str) {
+    set_widget_prop_text_if_changed(screen, name, "$Text", text);
 }
 
 pub fn sync_minimap_widgets(
@@ -89,10 +140,27 @@ pub fn sync_minimap_widgets(
     shichen: Option<&str>,
 ) {
     set_widget_text(screen, "txtSceneName", map_name);
-    let scene_pos = player_mps.map(|mps| format!("{}/{}", mps.x / 256, mps.y / 512));
-    set_widget_text(screen, "txtScenePos", scene_pos.as_deref().unwrap_or("-/-"));
-    let flag_pos = flag_mps.map(|f| format!("{}/{}", f.x / 256, f.y / 512));
-    set_widget_text(screen, "txtFlagPos", flag_pos.as_deref().unwrap_or(""));
+
+    let mut buf = StackStr::<48>::new();
+    let scene_pos = match player_mps {
+        Some(mps) => {
+            let _ = write!(buf, "{}/{}", mps.x / 256, mps.y / 512);
+            buf.as_str()
+        }
+        None => "-/-",
+    };
+    set_widget_text(screen, "txtScenePos", scene_pos);
+
+    buf.clear();
+    let flag_pos = match flag_mps {
+        Some(f) => {
+            let _ = write!(buf, "{}/{}", f.x / 256, f.y / 512);
+            buf.as_str()
+        }
+        None => "",
+    };
+    set_widget_text(screen, "txtFlagPos", flag_pos);
+
     if let Some(shichen) = shichen {
         set_widget_text(screen, "txtTime", shichen);
     } else {
@@ -301,8 +369,10 @@ pub(crate) fn hide_widget(screen: &mut OpenScreen, name: &str) {
         return;
     };
     if let Some(w) = screen.tree.widget_mut(id) {
-        w.flags.insert(WidgetFlags::HIDDEN);
-        w.flags.remove(WidgetFlags::INTERACTIVE);
+        if !w.flags.contains(WidgetFlags::HIDDEN) || w.flags.contains(WidgetFlags::INTERACTIVE) {
+            w.flags.insert(WidgetFlags::HIDDEN);
+            w.flags.remove(WidgetFlags::INTERACTIVE);
+        }
     }
 }
 

@@ -97,7 +97,7 @@ pub use terrain::{
     DEFAULT_MAX_BATCHED_QUAD_COUNT,
 };
 pub use text::{
-    build_glyph_atlas, build_text_vertices, GlyphAtlas, GlyphKey, GlyphSlot, GpuTextVertex,
-    TextRenderer,
+    build_glyph_atlas, build_text_vertices, emit_text_vertices, GlyphAtlas, GlyphKey, GlyphSlot,
+    GpuTextVertex, TextRenderer,
 };
 pub use tga::{decode_tga, DecodedImage, TGA_HEADER_SIZE};
