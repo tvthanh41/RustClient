@@ -13,6 +13,7 @@
 
 use jx2_render::{AnimationClip, LogicalAction, Model3D, PaperdollCharacter};
 
+use crate::action_duration::NPC_DOING_STATE_COUNT;
 use crate::fsm::NpcDoing;
 
 /// Assurance level of one `NpcDoing` -> `LogicalAction` entry.
@@ -75,17 +76,17 @@ pub fn action_mapping(doing: NpcDoing) -> ActionMapping {
         ),
         NpcDoing::Walk => (
             MappingAssurance::Approximation,
-            "paint switch entry 2 -> 0x004a1473",
-            "name-matched; dedicated destination does not prove clip identity",
+            "paint switch locomotion (legacy m_Doing == 1)",
+            "name-matched; locomotion handler distinct from reaction VAs",
         ),
         NpcDoing::Run => (
             MappingAssurance::Approximation,
-            "paint switch entry 3 -> 0x004a14b5",
+            "paint switch locomotion (legacy m_Doing == 1)",
             "name-matched; handler body uninspected",
         ),
         NpcDoing::Jump => (
             MappingAssurance::Approximation,
-            "paint switch entry 4 -> 0x004a14e8, distinct from Run",
+            "paint switch jump fallback, distinct from Run",
             "Jump = Run is an unverified fallback, not shared-destination evidence",
         ),
         NpcDoing::Death | NpcDoing::Corpse => (
@@ -125,10 +126,25 @@ pub fn action_mapping(doing: NpcDoing) -> ActionMapping {
             "NormalStand fallback, no dedicated action row",
             "stall/pet have no verified stand clip; fallback is explicit",
         ),
-        NpcDoing::Hurt | NpcDoing::Hurt2 => (
+        NpcDoing::Hurt => (
             MappingAssurance::Verified,
-            "entries 9/12 -> 0x004a2058/0x004a20be set action 0x5 (被击)",
+            "legacy m_Doing == 2 -> 0x004a1473 (and entry 9 -> 0x004a2058) set action 0x5 (被击)",
             "KNpc::Paint action 0x5 matches 基本动作表 row 5 (Hurt)",
+        ),
+        NpcDoing::Hurt2 => (
+            MappingAssurance::Verified,
+            "entry 12 -> 0x004a20be sets action 0x5 (被击)",
+            "KNpc::Paint action 0x5 matches 基本动作表 row 5 (Hurt)",
+        ),
+        NpcDoing::Block => (
+            MappingAssurance::Verified,
+            "legacy m_Doing == 3 -> 0x004a14b5 sets action 0x6 (格档)",
+            "KNpc::Paint action 0x6 matches 基本动作表 row 6 (Block)",
+        ),
+        NpcDoing::Dodge => (
+            MappingAssurance::Verified,
+            "legacy m_Doing == 4 -> 0x004a14e8 sets action 0x7 (闪避)",
+            "KNpc::Paint action 0x7 matches 基本动作表 row 7 (Dodge)",
         ),
         NpcDoing::Knockdown => (
             MappingAssurance::Verified,
@@ -160,12 +176,12 @@ pub fn action_mapping(doing: NpcDoing) -> ActionMapping {
     }
 }
 
-/// All 29 inventoried mappings in `NpcDoing` discriminant order (`0..=28`).
-pub fn full_action_inventory() -> [ActionMapping; 29] {
+/// All 31 inventoried mappings in `NpcDoing` discriminant order (`0..=30`).
+pub fn full_action_inventory() -> [ActionMapping; NPC_DOING_STATE_COUNT] {
     let mut i = 0u8;
-    let mut out = [action_mapping(NpcDoing::None); 29];
-    while i < 29 {
-        out[i as usize] = action_mapping(NpcDoing::from_u8(i));
+    let mut out = [action_mapping(NpcDoing::None); NPC_DOING_STATE_COUNT];
+    while usize::from(i) < NPC_DOING_STATE_COUNT {
+        out[usize::from(i)] = action_mapping(NpcDoing::from_u8(i));
         i += 1;
     }
     out
@@ -174,7 +190,7 @@ pub fn full_action_inventory() -> [ActionMapping; 29] {
 /// Logical actions with no `NpcDoing` producer in [`full_action_inventory`].
 ///
 /// These targets exist in the renderer tables but are unreachable through the
-/// current gameplay mapping: `FightStand`, `GuardStand`, `Block`, and `Dodge`.
+/// current gameplay mapping: `FightStand` and `GuardStand`.
 /// They are unsupported as clip-selection outputs, not missing renderer features.
 pub fn unmapped_logical_actions() -> Vec<LogicalAction> {
     let mut produced = [false; 15];

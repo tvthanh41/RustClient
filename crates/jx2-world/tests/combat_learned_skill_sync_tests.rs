@@ -219,6 +219,9 @@ fn spawn_test_player(world: &mut WorldState, dw_id: u32) -> EntityKey {
             series_atk: FiveElementSeries::Metal,
             life_max: 500,
             walk_speed: 6,
+            hurt_frames: 0,
+            dodge_frames: 0,
+            block_frames: 0,
             npc_res_type: "std_man".to_string(),
             replace_res: String::new(),
         });

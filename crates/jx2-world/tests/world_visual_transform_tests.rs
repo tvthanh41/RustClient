@@ -389,6 +389,9 @@ fn template_table_res_type_override_resolves_deterministically() {
         series_atk: FiveElementSeries::Fire,
         life_max: 1000,
         walk_speed: 8,
+        hurt_frames: 0,
+        dodge_frames: 0,
+        block_frames: 0,
         npc_res_type: "res_20".into(),
         replace_res: String::new(),
     });
@@ -400,6 +403,9 @@ fn template_table_res_type_override_resolves_deterministically() {
         series_atk: FiveElementSeries::Metal,
         life_max: 500,
         walk_speed: 6,
+        hurt_frames: 0,
+        dodge_frames: 0,
+        block_frames: 0,
         npc_res_type: "res_5".into(),
         replace_res: String::new(),
     });
@@ -411,6 +417,9 @@ fn template_table_res_type_override_resolves_deterministically() {
         series_atk: FiveElementSeries::Unknown,
         life_max: 100,
         walk_speed: 0,
+        hurt_frames: 0,
+        dodge_frames: 0,
+        block_frames: 0,
         npc_res_type: String::new(),
         replace_res: String::new(),
     });
@@ -422,6 +431,9 @@ fn template_table_res_type_override_resolves_deterministically() {
         series_atk: FiveElementSeries::Unknown,
         life_max: 100,
         walk_speed: 0,
+        hurt_frames: 0,
+        dodge_frames: 0,
+        block_frames: 0,
         npc_res_type: "res_40".into(),
         replace_res: String::new(),
     });

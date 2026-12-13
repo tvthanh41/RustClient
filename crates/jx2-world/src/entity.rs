@@ -153,6 +153,10 @@ pub struct NpcTemplate {
     pub series_atk: FiveElementSeries,
     pub life_max: u32,
     pub walk_speed: u16,
+    /// Reaction frame budgets from `npcs.txt` 0-based columns `6`, `7`, `8` (see docs/evidence/s2c-0x26-combat-reaction-rubberbanding.md).
+    pub hurt_frames: i8,
+    pub dodge_frames: i8,
+    pub block_frames: i8,
     pub npc_res_type: String,
     pub replace_res: String,
 }

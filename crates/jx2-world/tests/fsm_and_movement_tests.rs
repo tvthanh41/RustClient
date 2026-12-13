@@ -506,6 +506,8 @@ fn doing_to_logical_action_maps_all_states_to_npcres_logical_action() {
         NpcDoing::Pet.to_logical_action(),
         LogicalAction::NormalStand
     );
+    assert_eq!(NpcDoing::Block.to_logical_action(), LogicalAction::Block);
+    assert_eq!(NpcDoing::Dodge.to_logical_action(), LogicalAction::Dodge);
 }
 
 #[test]
@@ -814,6 +816,8 @@ fn npc_doing_blocks_client_move_matches_voluntary_move_gate() {
         NpcDoing::Walk,
         NpcDoing::Run,
         NpcDoing::None2,
+        NpcDoing::Block,
+        NpcDoing::Dodge,
     ];
     for state in allowed {
         assert!(

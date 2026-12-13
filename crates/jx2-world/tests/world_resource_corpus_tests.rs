@@ -150,6 +150,9 @@ fn resource_corpus_has_explicit_support_classification() {
         series_atk: FiveElementSeries::Metal,
         life_max: 100,
         walk_speed: 8,
+        hurt_frames: 0,
+        dodge_frames: 0,
+        block_frames: 0,
         npc_res_type: "__synthetic_missing_npc_res__".to_string(),
         replace_res: String::new(),
     });

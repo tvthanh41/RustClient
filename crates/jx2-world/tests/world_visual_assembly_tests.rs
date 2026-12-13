@@ -740,6 +740,9 @@ fn replay_covers_generation_window_and_failure_recovery() {
         series_atk: FiveElementSeries::Metal,
         life_max: 100,
         walk_speed: 6,
+        hurt_frames: 0,
+        dodge_frames: 0,
+        block_frames: 0,
         npc_res_type: "__missing_assembly_npc__".to_string(),
         replace_res: String::new(),
     });

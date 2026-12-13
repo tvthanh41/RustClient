@@ -18,8 +18,8 @@ use crate::visual_action::VisualClipMetadata;
 /// second hard-coded `18`.
 pub const SIMULATION_TICK_MS: f32 = 1000.0 / TICKS_PER_SECOND as f32;
 
-/// Number of `NpcDoing` states (`0..=28`) the table is keyed by.
-pub const NPC_DOING_STATE_COUNT: usize = 29;
+/// Number of `NpcDoing` states (`0..=30`) the table is keyed by.
+pub const NPC_DOING_STATE_COUNT: usize = 31;
 
 /// Where one resolved action frame budget came from.
 ///
@@ -98,7 +98,7 @@ impl ActionDurationTable {
         self.frames[doing.to_u8() as usize]
     }
 
-    /// Number of prepared states (`0..=29`).
+    /// Number of prepared states (`0..=31`).
     pub fn prepared_states(&self) -> usize {
         self.frames.iter().filter(|slot| slot.is_some()).count()
     }

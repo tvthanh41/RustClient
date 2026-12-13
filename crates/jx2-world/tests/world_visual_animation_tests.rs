@@ -1497,8 +1497,8 @@ fn unverified_actions_remain_explicit() {
     let inventory = full_action_inventory();
     assert_eq!(
         inventory.len(),
-        29,
-        "all NpcDoing 0..=28 must be inventoried"
+        jx2_world::NPC_DOING_STATE_COUNT,
+        "all NpcDoing 0..=30 must be inventoried"
     );
 
     // Single source of truth: the inventoried action always equals the FSM map.
@@ -1511,7 +1511,7 @@ fn unverified_actions_remain_explicit() {
         );
     }
 
-    // States 5..=12 are promoted to Verified from KNpc::Paint (`0x004a2574`) +
+    // States 5..=12 plus Block/Dodge are promoted to Verified from KNpc::Paint (`0x004a2574`) +
     // 基本动作表.txt; remaining states stay explicit approximations pending
     // full handler-body and action-table proof.
     for entry in &inventory {
@@ -1525,6 +1525,8 @@ fn unverified_actions_remain_explicit() {
                 | NpcDoing::Knockdown
                 | NpcDoing::GetUp
                 | NpcDoing::Hurt2
+                | NpcDoing::Block
+                | NpcDoing::Dodge
         ) {
             MappingAssurance::Verified
         } else {
@@ -1542,7 +1544,7 @@ fn unverified_actions_remain_explicit() {
         );
     }
 
-    // States 5..=12 verify exact KNpc::Paint mappings; Jump remains an approximation.
+    // Verified KNpc::Paint mappings including reaction VAs 0x004a1473/b5/e8; Jump remains an approximation.
     let cast = action_mapping(NpcDoing::Cast);
     assert_eq!(cast.action, LogicalAction::Attack1);
     assert!(cast.handler_evidence.contains("0x004a1827"));
@@ -1550,18 +1552,22 @@ fn unverified_actions_remain_explicit() {
     assert_eq!(knockdown.action, LogicalAction::Knockdown);
     let get_up = action_mapping(NpcDoing::GetUp);
     assert_eq!(get_up.action, LogicalAction::GetUp);
+    let hurt = action_mapping(NpcDoing::Hurt);
+    assert_eq!(hurt.action, LogicalAction::Hurt);
+    assert!(hurt.handler_evidence.contains("0x004a1473"));
+    let block = action_mapping(NpcDoing::Block);
+    assert_eq!(block.action, LogicalAction::Block);
+    assert!(block.handler_evidence.contains("0x004a14b5"));
+    let dodge = action_mapping(NpcDoing::Dodge);
+    assert_eq!(dodge.action, LogicalAction::Dodge);
+    assert!(dodge.handler_evidence.contains("0x004a14e8"));
     let jump = action_mapping(NpcDoing::Jump);
     assert_eq!(jump.action, LogicalAction::Run);
-    assert!(jump.handler_evidence.contains("0x004a14e8"));
+    assert!(!jump.handler_evidence.contains("0x004a14e8"));
 
     // Renderer targets without a gameplay producer stay unsupported outputs.
     let unmapped = unmapped_logical_actions();
-    for expected in [
-        LogicalAction::FightStand,
-        LogicalAction::GuardStand,
-        LogicalAction::Block,
-        LogicalAction::Dodge,
-    ] {
+    for expected in [LogicalAction::FightStand, LogicalAction::GuardStand] {
         assert!(
             unmapped.contains(&expected),
             "{expected:?} has no NpcDoing producer and must be listed as unmapped"
@@ -1572,6 +1578,8 @@ fn unverified_actions_remain_explicit() {
         LogicalAction::Walk,
         LogicalAction::Run,
         LogicalAction::Hurt,
+        LogicalAction::Block,
+        LogicalAction::Dodge,
         LogicalAction::Knockdown,
         LogicalAction::Death,
         LogicalAction::GetUp,

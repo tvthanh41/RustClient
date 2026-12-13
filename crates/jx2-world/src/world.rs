@@ -1446,6 +1446,16 @@ impl WorldState {
         self.entities.get_mut(key)
     }
 
+    /// Split-borrows a mutable entity alongside the immutable NPC template table.
+    pub(crate) fn entity_and_templates_mut(
+        &mut self,
+        key: EntityKey,
+    ) -> Option<(&mut WorldEntity, &NpcTemplateTable)> {
+        self.entities
+            .get_mut(key)
+            .map(|entity| (entity, &self.templates))
+    }
+
     /// Looks up the generational `EntityKey` corresponding to a server `dw_id`.
     pub fn get_by_dw_id(&self, dw_id: u32) -> Option<EntityKey> {
         self.by_dw_id.get(&dw_id).copied()
@@ -2284,6 +2294,16 @@ impl WorldState {
         }
     }
 
+    /// Stops an active local `Walk`/`Run`/`Jump` and clears its target; other `doing` states are untouched.
+    pub fn halt_local_movement(&mut self, key: EntityKey) {
+        if matches!(
+            self.entities.get(key).map(|e| e.doing),
+            Some(NpcDoing::Walk | NpcDoing::Run | NpcDoing::Jump)
+        ) {
+            self.reset_entity_to_stand(key);
+        }
+    }
+
     fn finish_movement_step(
         &mut self,
         key: EntityKey,
@@ -2480,8 +2500,8 @@ impl WorldState {
     ///   `dir64` with `jump_move_step` (or snapping to `target_mps` on `Special3` entry for
     ///   `skill_type == 14`) and clearing `leap = None` / `active_cast = None` on completion.
     /// - For `Attack` and `Cast` when `active_cast == None`, `Special1..=Special3` when
-    ///   `leap == None`, and other timed states (`Hurt`, `GetUp`, `Hurt2`, `SpecialSkill`,
-    ///   `Special4`, `Revive`), transitions to `NpcDoing::Stand` when
+    ///   `leap == None`, and other timed states (`Hurt`, `Block`, `Dodge`, `GetUp`, `Hurt2`,
+    ///   `SpecialSkill`, `Special4`, `Revive`), transitions to `NpcDoing::Stand` when
     ///   `cur_frame >= total_frames.max(1)`.
     /// - For `Knockdown` (`10`), transitions into `NpcDoing::GetUp` (`11`, 27 frames)
     ///   when `cur_frame >= total_frames`.
@@ -2723,6 +2743,8 @@ impl WorldState {
                         .ok_or(WorldError::InvalidEntityId)?;
                     match entity.doing {
                         NpcDoing::Hurt
+                        | NpcDoing::Block
+                        | NpcDoing::Dodge
                         | NpcDoing::GetUp
                         | NpcDoing::Hurt2
                         | NpcDoing::SpecialSkill

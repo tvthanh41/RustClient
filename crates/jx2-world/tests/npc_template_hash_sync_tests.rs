@@ -13,6 +13,9 @@ fn table_with_caibang_master(template_id: u16) -> NpcTemplateTable {
         series_atk: FiveElementSeries::Fire,
         life_max: 1000,
         walk_speed: 6,
+        hurt_frames: 0,
+        dodge_frames: 0,
+        block_frames: 0,
         npc_res_type: "caibang_zhangmen".to_string(),
         replace_res: String::new(),
     });

@@ -23,6 +23,9 @@ fn test_templates() -> NpcTemplateTable {
         series_atk: FiveElementSeries::Metal,
         life_max: 120,
         walk_speed: 6,
+        hurt_frames: 0,
+        dodge_frames: 0,
+        block_frames: 0,
         npc_res_type: "木人桩".to_string(),
         replace_res: String::new(),
     });

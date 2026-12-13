@@ -4,7 +4,7 @@ use tracing::warn;
 use jx2_text::{decode_gbk_lossy, gbk_to_utf8, tcvn3_to_utf8};
 use jx2_vfs::VirtualFileSystem;
 
-use crate::entity::{FiveElementSeries, NpcKind, NpcTemplate};
+use crate::entity::{FiveElementSeries, NpcKind, NpcTemplate, WorldEntity};
 use crate::error::WorldError;
 
 /// Kingsoft `g_FileName2Id` (`z_unpacked.exe 0x00405e40`) over raw name bytes: lowercase ASCII,
@@ -116,6 +116,7 @@ impl NpcTableParser {
 
         let mut templates = HashMap::new();
         let mut templates_by_hash: HashMap<u32, u16> = HashMap::new();
+        let mut player_reaction_budgets: [Option<(i8, i8, i8)>; 4] = [None; 4];
         let mut in_data = false;
         let mut ktab_row = 0usize;
         let mut malformed_count = 0usize;
@@ -140,6 +141,15 @@ impl NpcTableParser {
                     if !res_str.is_empty() && kind_str.trim().parse::<i32>().is_ok() {
                         in_data = true;
                         ktab_row = 1;
+                        if col_name < cells.len() {
+                            let row_name = tcvn3_to_utf8(cells[col_name]);
+                            if let Some(slot) = player_reaction_slot(row_name.trim()) {
+                                let hurt = parse_i8_cell(&cells, 6);
+                                let dodge = parse_i8_cell(&cells, 7);
+                                let block = parse_i8_cell(&cells, 8);
+                                player_reaction_budgets[slot] = Some((hurt, block, dodge));
+                            }
+                        }
                         // KTabFile row 1 (e.g. STR_G_MAN_STD) is skipped by KNpcTemplate::Init
                         continue;
                     }
@@ -272,8 +282,18 @@ impl NpcTableParser {
                 8
             };
 
-            // TODO(FEAT-11-01B): columns 7..9 timing semantics, col 24 AI type, and col 38 drop count
-            // are unparsed and deferred to combat/AI tasks.
+            // See docs/evidence/s2c-0x26-combat-reaction-rubberbanding.md: columns 6/7/8 hold
+            // Hurt/Dodge/Block frame budgets (`+0x4f/+0x50/+0x51`).
+            let hurt_frames = parse_i8_cell(&cells, 6);
+            let dodge_frames = parse_i8_cell(&cells, 7);
+            let block_frames = parse_i8_cell(&cells, 8);
+            if ktab_row <= 4 {
+                if let Some(slot) = player_reaction_slot(&name) {
+                    player_reaction_budgets[slot] = Some((hurt_frames, block_frames, dodge_frames));
+                }
+            }
+
+            // TODO(FEAT-11-01B): col 24 AI type and col 38 drop count are unparsed and deferred to combat/AI tasks.
 
             let npc_res_type = if col_npc_res_type < cells.len() {
                 gbk_to_utf8(cells[col_npc_res_type])
@@ -299,6 +319,9 @@ impl NpcTableParser {
                 series_atk,
                 life_max,
                 walk_speed,
+                hurt_frames,
+                dodge_frames,
+                block_frames,
                 npc_res_type,
                 replace_res,
             };
@@ -320,6 +343,7 @@ impl NpcTableParser {
         Ok(NpcTemplateTable {
             templates,
             templates_by_hash,
+            player_reaction_budgets,
             player_walk_speed: 8, // Default Kingsoft engine fallback when player_setting.ini is not loaded
             player_run_speed: 8, // Default Kingsoft engine fallback when player_setting.ini is not loaded
         })
@@ -331,6 +355,7 @@ impl NpcTableParser {
 pub struct NpcTemplateTable {
     templates: HashMap<u16, NpcTemplate>,
     templates_by_hash: HashMap<u32, u16>,
+    player_reaction_budgets: [Option<(i8, i8, i8)>; 4],
     pub player_walk_speed: u16,
     pub player_run_speed: u16,
 }
@@ -341,6 +366,7 @@ impl NpcTemplateTable {
         Self {
             templates: HashMap::new(),
             templates_by_hash: HashMap::new(),
+            player_reaction_budgets: [None; 4],
             player_walk_speed: 8,
             player_run_speed: 8,
         }
@@ -395,12 +421,40 @@ impl NpcTemplateTable {
 
     /// Directly inserts a template (useful for tests and synthetic setups).
     pub fn insert(&mut self, template: NpcTemplate) {
+        if let Some(slot) = player_reaction_slot(&template.name) {
+            self.player_reaction_budgets[slot] = Some((
+                template.hurt_frames,
+                template.block_frames,
+                template.dodge_frames,
+            ));
+        }
         let h = hash_npc_template_name(&jx2_data::utf8_to_tcvn3(&template.name));
         let template_id = template.template_id;
         self.templates.insert(template_id, template);
         if h != 0 {
             self.templates_by_hash.entry(h).or_insert(template_id);
         }
+    }
+
+    /// Returns `(hurt, block, dodge)` reaction frame budgets for `entity`
+    /// (see docs/evidence/s2c-0x26-combat-reaction-rubberbanding.md).
+    #[must_use]
+    pub fn reaction_budgets_for(&self, entity: &WorldEntity) -> Option<(i8, i8, i8)> {
+        if let Some(tpl) = self.get(entity.template_id) {
+            return Some((tpl.hurt_frames, tpl.block_frames, tpl.dodge_frames));
+        }
+        if entity.kind == NpcKind::Player && entity.template_id == 0 {
+            if let Some(budget) = self
+                .player_reaction_budgets
+                .get(usize::from(entity.figure))
+                .copied()
+                .flatten()
+            {
+                return Some(budget);
+            }
+            return self.player_reaction_budgets.into_iter().flatten().next();
+        }
+        None
     }
 
     /// Resolves `S2C 0x24` `npc_setting_idx` by full 32-bit name hash first (`0x004e3069`); returns
@@ -443,6 +497,31 @@ impl NpcTemplateTable {
             .map(|tpl| tpl.npc_res_type.as_str())
             .filter(|res| !res.is_empty())
     }
+}
+
+#[inline]
+fn player_reaction_slot(name: &str) -> Option<usize> {
+    if name.eq_ignore_ascii_case("STR_G_MAN_STD") {
+        Some(0)
+    } else if name.eq_ignore_ascii_case("STR_G_MAN_STRONG") {
+        Some(1)
+    } else if name.eq_ignore_ascii_case("STR_G_WOMAN_SEXY") {
+        Some(2)
+    } else if name.eq_ignore_ascii_case("STR_G_WOMAN_AMORETTO") {
+        Some(3)
+    } else {
+        None
+    }
+}
+
+#[inline]
+fn parse_i8_cell(cells: &[&[u8]], col: usize) -> i8 {
+    cells
+        .get(col)
+        .map(|c| tcvn3_to_utf8(c))
+        .and_then(|s| s.trim().parse::<i32>().ok())
+        .map(|v| v.clamp(i32::from(i8::MIN), i32::from(i8::MAX)) as i8)
+        .unwrap_or(0)
 }
 
 #[inline]

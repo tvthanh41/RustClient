@@ -172,7 +172,10 @@ fn action_durations_do_not_depend_on_render_frequency() {
         // `NormalStand` covers 4 states (None/Stand/Stall/Pet); `CritAttack`
         // covers the 5 special-attack states.
         assert_eq!(prep.prepared_states, 4 + 5);
-        assert_eq!(prep.unresolved_states, 29 - prep.prepared_states);
+        assert_eq!(
+            prep.unresolved_states,
+            jx2_world::NPC_DOING_STATE_COUNT - prep.prepared_states
+        );
     }
 
     for key in [unrendered, rendered] {

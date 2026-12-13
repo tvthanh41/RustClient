@@ -13,6 +13,7 @@ use jx2_render::IsometricCamera;
 use jx2_vfs::VirtualFileSystem;
 
 use crate::error::WorldError;
+use crate::fsm::NpcDoing;
 use crate::nameplate::OverheadDisplayOptions;
 use crate::overhead_color::NameColorPalette;
 use crate::render_bridge::{duration_identity, RenderFrame, WorldRenderBridge};
@@ -185,15 +186,28 @@ impl WorldSimulation {
                     .prepare_entity_durations(&mut self.world, after_key);
                 if let ServerPacket::NpcNormalSync(p) = packet {
                     if let Some(command_id) = initial_doing_from_state_byte(p.state_byte) {
-                        if let Some(doing) = doing_from_command_id(command_id) {
-                            let fallbacks_before = before
-                                .as_ref()
-                                .filter(|(bk, _, _)| *bk == after_key)
-                                .map_or(0, |(_, _, fb)| *fb);
-                            if let Some(entity) = self.world.get_mut(after_key) {
+                        let fallbacks_before = before
+                            .as_ref()
+                            .filter(|(bk, _, _)| *bk == after_key)
+                            .map_or(0, |(_, _, fb)| *fb);
+                        if command_id == 5 && p.command_params[0] == -1 {
+                            if self.world.local_player == Some(after_key) {
+                                if let Some(entity) = self.world.get_mut(after_key) {
+                                    entity.duration_fallbacks = fallbacks_before;
+                                    entity.total_frames = entity
+                                        .resolve_command_duration(NpcDoing::Attack, None)
+                                        .frames
+                                        .max(1);
+                                }
+                            }
+                        } else if let Some(doing) = doing_from_command_id(command_id) {
+                            if let Some((entity, templates)) =
+                                self.world.entity_and_templates_mut(after_key)
+                            {
                                 entity.duration_fallbacks = fallbacks_before;
                                 entity.total_frames = resolve_npc_normal_initial_total_frames(
                                     entity,
+                                    templates,
                                     command_id,
                                     doing,
                                     p.command_params[1],

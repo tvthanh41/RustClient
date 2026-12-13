@@ -25,6 +25,9 @@ fn test_templates() -> NpcTemplateTable {
         series_atk: FiveElementSeries::Metal,
         life_max: 1000,
         walk_speed: 8,
+        hurt_frames: 0,
+        dodge_frames: 0,
+        block_frames: 0,
         npc_res_type: "man".to_string(),
         replace_res: String::new(),
     });
@@ -296,7 +299,7 @@ fn skill_type_14_teleports_on_special3_when_jumpable_and_skips_when_blocked() {
 }
 
 #[test]
-fn s2c_0x26_cmd_0x19_and_0x07_drive_remote_leap_and_jump_movement() {
+fn remote_skill_leaps_but_command_7_stays_put() {
     let (mut world, mut handler, key) = setup_world_with_grid(empty_region_cells());
     if let Some(e) = world.get_mut(key) {
         e.jump_speed = 24;
@@ -338,15 +341,15 @@ fn s2c_0x26_cmd_0x19_and_0x07_drive_remote_leap_and_jump_movement() {
     assert_eq!(after_leap.x, 304);
     assert_eq!(after_leap.y, 160);
 
-    // 2. S2C 0x26 cmd_kind = 0x07 (Jump) routes to NpcCommand::Jump with (param_x, param_y).
-    let jump_dest = (after_leap.x + 64, after_leap.y);
+    // 2. S2C 0x26 cmd_kind = 0x07 is stationary Dodge and must ignore (param_x, param_y) coordinates.
+    let ignored_coords = (after_leap.x + 64, after_leap.y);
     handler.handle_packet(
         &mut world,
         &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
             npc_id: 5001,
             cmd_kind: NpcCommandKind::Jump,
-            param_x: jump_dest.0,
-            param_y: jump_dest.1,
+            param_x: ignored_coords.0,
+            param_y: ignored_coords.1,
             param_z: 0,
             extra: 0,
             skill_params: None,
@@ -354,9 +357,10 @@ fn s2c_0x26_cmd_0x19_and_0x07_drive_remote_leap_and_jump_movement() {
         50,
     );
 
-    let jumping = world.get(key).unwrap();
-    assert_eq!(jumping.doing, NpcDoing::Jump);
-    assert_eq!(jumping.target_mps, Some(jump_dest));
+    let dodging = world.get(key).unwrap();
+    assert_eq!(dodging.doing, NpcDoing::Dodge);
+    assert_eq!(dodging.target_mps, None);
+    assert_eq!((dodging.mps_pos().x, dodging.mps_pos().y), (304, 160));
 
     for _ in 0..10 {
         world.step_entity_fsm(key).unwrap();
@@ -364,12 +368,14 @@ fn s2c_0x26_cmd_0x19_and_0x07_drive_remote_leap_and_jump_movement() {
             break;
         }
     }
-    let after_jump = world.get(key).unwrap();
-    assert_eq!(after_jump.doing, NpcDoing::Stand);
-    assert_eq!((after_jump.mps_pos().x, after_jump.mps_pos().y), jump_dest);
-    // Ensure MapCellCoord remains valid in region (0, 0).
-    let expected_cell = MapCellCoord::new(RegionCoord::new(0, 0), 11, 5);
-    assert_eq!(after_jump.spatial.region, expected_cell.region);
+    let after_dodge = world.get(key).unwrap();
+    assert_eq!(after_dodge.doing, NpcDoing::Stand);
+    assert_eq!(
+        (after_dodge.mps_pos().x, after_dodge.mps_pos().y),
+        (304, 160)
+    );
+    let expected_cell = MapCellCoord::new(RegionCoord::new(0, 0), 9, 5);
+    assert_eq!(after_dodge.spatial.region, expected_cell.region);
 }
 
 #[test]

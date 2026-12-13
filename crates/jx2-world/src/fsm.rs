@@ -1,6 +1,6 @@
 //! Character Finite State Machine (`NpcDoing`, `NpcCommand` & State Priority Guards).
 //!
-//! Provides the 29-state character FSM (`0..=28`), command definitions, and state priority guards.
+//! Provides the 31-state character FSM (`0..=30`), command definitions, and state priority guards.
 
 use jx2_render::LogicalAction;
 
@@ -12,7 +12,7 @@ use jx2_render::LogicalAction;
 /// tracked under `TODO(FEAT-13-SKILLS)`.
 pub const DEFAULT_UNLINKED_ACTION_FRAMES: u16 = 18;
 
-/// 29-state character finite state machine (`0..=28`).
+/// 31-state character finite state machine (`0..=30`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[repr(u8)]
 pub enum NpcDoing {
@@ -54,6 +54,10 @@ pub enum NpcDoing {
     None2 = 26,
     RunAttackMagic = 27,
     Pet = 28,
+    /// Stationary combat block/defend reaction (`S2C 0x26` cmd 6, legacy `m_Doing == 3`).
+    Block = 29,
+    /// Stationary combat dodge reaction (`S2C 0x26` cmd 7, legacy `m_Doing == 4`).
+    Dodge = 30,
 }
 
 impl NpcDoing {
@@ -62,7 +66,7 @@ impl NpcDoing {
 
     /// Converts a raw wire integer to `NpcDoing`.
     ///
-    /// Unknown values (`> 28`) safely map to `NpcDoing::Stand`.
+    /// Unknown values (`> 30`) safely map to `NpcDoing::Stand`.
     pub fn from_u8(val: u8) -> Self {
         match val {
             0 => Self::None,
@@ -94,11 +98,13 @@ impl NpcDoing {
             26 => Self::None2,
             27 => Self::RunAttackMagic,
             28 => Self::Pet,
+            29 => Self::Block,
+            30 => Self::Dodge,
             _ => Self::Stand,
         }
     }
 
-    /// Returns the raw integer value (`0..=28`).
+    /// Returns the raw integer value (`0..=30`).
     #[inline]
     pub fn to_u8(self) -> u8 {
         self as u8
@@ -144,6 +150,8 @@ impl NpcDoing {
             | Self::JumpAttack => LogicalAction::CritAttack,
             Self::Stall | Self::Pet => LogicalAction::NormalStand,
             Self::Hurt | Self::Hurt2 => LogicalAction::Hurt,
+            Self::Block => LogicalAction::Block,
+            Self::Dodge => LogicalAction::Dodge,
             Self::Knockdown => LogicalAction::Knockdown,
             Self::GetUp | Self::Revive | Self::MovePos => LogicalAction::GetUp,
             Self::KnockBack | Self::Drag => LogicalAction::Knockback,
@@ -158,16 +166,22 @@ impl NpcDoing {
     }
 
     /// Returns `true` when this state blocks voluntary client `MoveTo` commands
-    /// (`KNpc::SendClientCommand`, `VA 0x0049d1db` & `0x0049d35b`).
+    /// (`KNpc::SendClientCommand`, `VA 0x0049d1db` & `0x0049d35b`, and
+    /// `KNpc::CanExecuteCommand`, `VA 0x004a05b3`).
     ///
-    /// Note: in `z_unpacked.exe`, raw `m_Doing == 1` is unified Walk/Run and `2` is Jump;
-    /// in Rust [`NpcDoing`], `Walk` (`2`) and `Run` (`3`) allow voluntary retargeting,
-    /// while `Jump` (`4`), death/stagger/combat/stall/forced-move states block it.
+    /// `Walk`, `Run`, `Block`, and `Dodge` allow voluntary movement immediately;
+    /// `Jump`, `Hurt`, death/stagger/combat/stall/forced-move states block it.
     #[inline]
     pub const fn blocks_client_move(self) -> bool {
         !matches!(
             self,
-            Self::None | Self::Stand | Self::Walk | Self::Run | Self::None2
+            Self::None
+                | Self::Stand
+                | Self::Walk
+                | Self::Run
+                | Self::None2
+                | Self::Block
+                | Self::Dodge
         )
     }
 }
@@ -277,7 +291,9 @@ pub enum NpcCommand {
 /// - `Death` permits ONLY `Corpse` (`cmd 9`), rejecting all other commands.
 /// - `Corpse` unconditionally returns `false` (exits only via internal revive).
 /// - `Death` (`cmd 8`) and `Corpse` (`cmd 9`) unconditionally return `true` from any other state.
-/// - `Hurt` (`cmd 10`) and `Knockdown` (`cmd 11`) interrupt active non-terminal states.
+/// - `Hurt` (`cmd 5`/`10`) and `Knockdown` (`cmd 11`) interrupt active non-terminal states.
+/// - `Block` (`cmd 6`) and `Dodge` (`cmd 7`) are accepted only from `Stand`, and do not block
+///   subsequent outgoing commands while active.
 /// - Active `Cast` (`cur_frame < total_frames.max(1)`) rejects `NpcCommand::Attack` and
 ///   `NpcCommand::Leap` for all entities; active `Attack` rejects overlapping `NpcCommand::Attack`
 ///   and `NpcCommand::Leap` for local entities (`is_local = true`).
@@ -325,7 +341,7 @@ pub fn can_change_doing_for_entity(
         return true;
     }
 
-    // Incoming Hurt (cmd 10) / Knockdown (cmd 11) interrupt other active states.
+    // Incoming Hurt (cmd 5/10) / Knockdown (cmd 11) interrupt other active states (`0x0049f44d`).
     if matches!(
         cmd,
         NpcCommand::Hurt { .. }
@@ -336,6 +352,18 @@ pub fn can_change_doing_for_entity(
             }
     ) {
         return true;
+    }
+
+    // Incoming Block (cmd 6) / Dodge (cmd 7) are accepted only from Stand (`0x0049f053`).
+    // See docs/evidence/s2c-0x26-combat-reaction-rubberbanding.md.
+    if matches!(
+        cmd,
+        NpcCommand::Action {
+            doing: NpcDoing::Block | NpcDoing::Dodge,
+            ..
+        }
+    ) {
+        return current_doing == NpcDoing::Stand;
     }
 
     // Cast blocks Attack/Leap for all entities (`0x004a0090..0x004a0106`);

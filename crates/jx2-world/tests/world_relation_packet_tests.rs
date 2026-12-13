@@ -246,6 +246,9 @@ fn kind4_packet_identity_reaches_relation() {
         series_atk: FiveElementSeries::Fire,
         life_max: 200,
         walk_speed: 5,
+        hurt_frames: 0,
+        dodge_frames: 0,
+        block_frames: 0,
         npc_res_type: "trap_res".to_string(),
         replace_res: String::new(),
     });

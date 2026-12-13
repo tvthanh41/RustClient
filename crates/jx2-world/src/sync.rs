@@ -31,8 +31,9 @@ use crate::entity::{
     WorldEntity,
 };
 use crate::error::WorldError;
-use crate::fsm::{NpcCommand, NpcDoing};
+use crate::fsm::{can_change_doing_for_entity, NpcCommand, NpcDoing};
 use crate::movement::dir64_from_delta;
+use crate::template::NpcTemplateTable;
 use crate::world::WorldState;
 
 /// Cooldown between two unknown-entity recovery requests for the same ID (18 simulation ticks).
@@ -73,9 +74,9 @@ pub fn doing_from_command_id(command_id: u32) -> Option<NpcDoing> {
         1 => NpcDoing::None,
         2 | 0x12 | 0x18 => NpcDoing::Stand,
         3 | 0x19 => NpcDoing::Attack,
-        5 => NpcDoing::Walk,
-        6 => NpcDoing::Run,
-        7 => NpcDoing::Jump,
+        5 => NpcDoing::Hurt,
+        6 => NpcDoing::Block,
+        7 => NpcDoing::Dodge,
         8 => NpcDoing::Death,
         9 => NpcDoing::Corpse,
         10 => NpcDoing::Hurt,
@@ -99,6 +100,34 @@ pub fn doing_from_command_id(command_id: u32) -> Option<NpcDoing> {
     Some(doing)
 }
 
+/// Resolves stationary reaction frame budgets for ordinary `0x26`/`0x24` commands `5`/`6`/`7`
+/// (`Hurt`/`Block`/`Dodge`) from `NpcTemplateTable`, falling back to clip metadata / default.
+/// See docs/evidence/s2c-0x26-combat-reaction-rubberbanding.md.
+pub(crate) fn resolve_reaction_frames(
+    entity: &mut WorldEntity,
+    templates: &NpcTemplateTable,
+    command_id: u32,
+    param_y: i32,
+) -> u32 {
+    if let Some((hurt, block, dodge)) = templates.reaction_budgets_for(entity) {
+        return match command_id {
+            5 => {
+                ((i32::from(hurt).saturating_mul(param_y.saturating_add(100))) / 100).max(1) as u32
+            }
+            6 => i32::from(block).max(1) as u32,
+            7 => i32::from(dodge).max(1) as u32,
+            _ => 1,
+        };
+    }
+    let doing = match command_id {
+        5 => NpcDoing::Hurt,
+        6 => NpcDoing::Block,
+        7 => NpcDoing::Dodge,
+        _ => NpcDoing::Stand,
+    };
+    entity.resolve_command_duration(doing, None).frames.max(1)
+}
+
 /// Resolves the `0x24` `S2cNpcNormalSync` initial command frame budget for `command_id`/`doing`
 /// (`z_unpacked.exe` `0x004e3662..0x004e36f7`).
 ///
@@ -106,12 +135,14 @@ pub fn doing_from_command_id(command_id: u32) -> Option<NpcDoing> {
 /// `WorldSimulation::feed_network_frame` post-preparation reconciliation.
 pub(crate) fn resolve_npc_normal_initial_total_frames(
     entity: &mut WorldEntity,
+    templates: &NpcTemplateTable,
     command_id: u32,
     doing: NpcDoing,
     param_y: i32,
 ) -> u32 {
     match command_id {
         0x01 | 0x02 | 0x0c | 0x10 => 0,
+        0x05..=0x07 => resolve_reaction_frames(entity, templates, command_id, param_y),
         0x08 | 0x0b => 0x36,
         0x09 => 0,
         0x0a => u32::try_from(param_y).unwrap_or(1).max(1),
@@ -1000,7 +1031,8 @@ impl WorldSyncHandler {
             .then(|| world.get_by_dw_id(p.linked_npc_ids[0]))
             .flatten();
 
-        let Some(entity) = world.get_mut(key) else {
+        let is_local = world.local_player == Some(key);
+        let Some((entity, templates)) = world.entity_and_templates_mut(key) else {
             return;
         };
 
@@ -1071,39 +1103,76 @@ impl WorldSyncHandler {
 
         // State byte maps to initial SendCommand id.
         // `TODO(FEAT-11-05I)`: command-parameter translation.
+        let mut initial_local_walk_attack: Option<DecodedAttackCommand> = None;
         entity.initial_command_id = 0;
         entity.initial_command_params = p.command_params;
         if let Some(command_id) = initial_doing_from_state_byte(p.state_byte) {
             entity.initial_command_id = command_id as u8;
-            match doing_from_command_id(command_id) {
-                Some(doing) => {
-                    entity.doing = doing;
-                    entity.target_mps = None;
-                    entity.cur_frame = 0;
-                    entity.active_cast = None;
-                    entity.leap = None;
-                    // Command-specific frame budgets (`z_unpacked.exe` `0x004e3662..0x004e36f7`):
-                    // Reachable `None`/`Stand` entries in `INITIAL_DOING_TABLE` (`0x01` idx 0,
-                    // `0x02` idx 1, `0x0c` idx 12, `0x10` idx 18) use 0 directly without fallback
-                    // tracking (`0x0d`, `0x12`, `0x18`, `0x1c` are unreachable from `0x24` and
-                    // handled in `0x26`), commands 8 and 11 use fixed 0x36 frames (`0x004a2a60`,
-                    // `0x004a4040`), command 9 (`Corpse`) uses 0 for non-players (`0x004a3f87`),
-                    // and command 10 uses full-width `param_y` (`0x004a400b`). Other commands
-                    // use metadata or fallback.
-                    entity.total_frames = resolve_npc_normal_initial_total_frames(
-                        entity,
-                        command_id,
-                        doing,
-                        p.command_params[1],
-                    );
+            if command_id == 5 && p.command_params[0] == -1 {
+                // See docs/evidence/s2c-0x26-combat-reaction-rubberbanding.md (`0x49eced..0x49ed57`):
+                // cmd 5 with X = -1 rewrites local to Attack and drops for remote entities.
+                entity.target_mps = None;
+                entity.cur_frame = 0;
+                entity.active_cast = None;
+                entity.leap = None;
+                if is_local {
+                    let param_z = p.command_params[2] as u32;
+                    let skill_id = (param_z & 0x00ff_ffff) as u16;
+                    let skill_level = ((param_z >> 24) & 0xff) as u8;
+                    let decoded = DecodedAttackCommand {
+                        cmd_kind: NpcCommandKind::Walk,
+                        skill_id,
+                        skill_level,
+                        target: WireAttackTarget::EntityId(p.command_params[1] as u32),
+                        param4: 0,
+                        param5: 0,
+                    };
+                    entity.doing = NpcDoing::Attack;
+                    entity.total_frames = entity
+                        .resolve_command_duration(NpcDoing::Attack, None)
+                        .frames
+                        .max(1);
+                    entity.last_skill_id = skill_id;
+                    entity.last_skill_level = skill_level;
+                    entity.last_attack_target = Some(decoded.target);
+                    initial_local_walk_attack = Some(decoded);
+                } else {
+                    entity.doing = NpcDoing::Stand;
+                    entity.total_frames = 0;
                 }
-                None => {
-                    self.stats.unhandled_subcommands += 1;
-                    tracing::debug!(
-                        id = p.id,
-                        command_id,
-                        "0x24 initial command id has no verified doing mapping"
-                    );
+            } else {
+                match doing_from_command_id(command_id) {
+                    Some(doing) => {
+                        entity.doing = doing;
+                        entity.target_mps = None;
+                        entity.cur_frame = 0;
+                        entity.active_cast = None;
+                        entity.leap = None;
+                        // Command-specific frame budgets (`z_unpacked.exe` `0x004e3662..0x004e36f7`):
+                        // Reachable `None`/`Stand` entries in `INITIAL_DOING_TABLE` (`0x01` idx 0,
+                        // `0x02` idx 1, `0x0c` idx 12, `0x10` idx 18) use 0 directly without fallback
+                        // tracking (`0x0d`, `0x12`, `0x18`, `0x1c` are unreachable from `0x24` and
+                        // handled in `0x26`), commands 5/6/7 use template reaction budgets,
+                        // commands 8 and 11 use fixed 0x36 frames (`0x004a2a60`, `0x004a4040`),
+                        // command 9 (`Corpse`) uses 0 for non-players (`0x004a3f87`),
+                        // and command 10 uses full-width `param_y` (`0x004a400b`). Other commands
+                        // use metadata or fallback.
+                        entity.total_frames = resolve_npc_normal_initial_total_frames(
+                            entity,
+                            templates,
+                            command_id,
+                            doing,
+                            p.command_params[1],
+                        );
+                    }
+                    None => {
+                        self.stats.unhandled_subcommands += 1;
+                        tracing::debug!(
+                            id = p.id,
+                            command_id,
+                            "0x24 initial command id has no verified doing mapping"
+                        );
+                    }
                 }
             }
         }
@@ -1119,6 +1188,9 @@ impl WorldSyncHandler {
         let is_dead_or_corpse = matches!(entity.doing, NpcDoing::Death | NpcDoing::Corpse);
         if is_dead_or_corpse {
             world.clear_entity_persist_effects(p.id);
+        }
+        if let Some(decoded) = initial_local_walk_attack {
+            apply_attack_cast_state(world, key, &decoded);
         }
 
         // Owner-list back-patch for Player kind (only fills unresolved master keys).
@@ -1246,9 +1318,9 @@ impl WorldSyncHandler {
             if let Err(error) = world.set_entity_mps_pos(key, target) {
                 tracing::warn!(id = p.id, %error, "0x25 position snap rejected");
             }
-            // Authoritative snap: drop the predicted path (docs/evidence/live-protocol-and-movement-audit.md M-4).
+            // Authoritative snap: drop predicted Walk/Run/Jump (see docs/evidence/s2c-0x26-combat-reaction-rubberbanding.md).
             if is_local {
-                world.halt_walk_run(key);
+                world.halt_local_movement(key);
             }
             // The primed gate is consumed by the snap path.
             if let Some(entity) = world.get_mut(key) {
@@ -1726,34 +1798,43 @@ impl WorldSyncHandler {
                     },
                 );
             }
-            // Walk/Run/Jump action commands; durations resolved from metadata or fallback.
-            0x05 => {
+            // Stationary combat reactions (`5` Hurt, `6` Block, `7` Dodge); never read `(param_x, param_y)` as coordinates.
+            // See docs/evidence/s2c-0x26-combat-reaction-rubberbanding.md.
+            0x05..=0x07 => {
+                let doing = match command_id {
+                    0x05 => NpcDoing::Hurt,
+                    0x06 => NpcDoing::Block,
+                    _ => NpcDoing::Dodge,
+                };
+                let probe = NpcCommand::Action {
+                    doing,
+                    frames: Some(1),
+                };
+                let can_accept = world.get(key).is_some_and(|entity| {
+                    can_change_doing_for_entity(
+                        entity.doing,
+                        entity.cur_frame,
+                        entity.total_frames,
+                        entity.target_mps.is_some(),
+                        is_local,
+                        &probe,
+                    )
+                });
+                if !can_accept {
+                    return;
+                }
+                let frames = world
+                    .entity_and_templates_mut(key)
+                    .map(|(entity, templates)| {
+                        resolve_reaction_frames(entity, templates, u32::from(command_id), p.param_y)
+                    })
+                    .unwrap_or(1);
                 self.send(
                     world,
                     key,
                     NpcCommand::Action {
-                        doing: NpcDoing::Walk,
-                        frames: None,
-                    },
-                );
-            }
-            0x06 => {
-                self.send(
-                    world,
-                    key,
-                    NpcCommand::Action {
-                        doing: NpcDoing::Run,
-                        frames: None,
-                    },
-                );
-            }
-            0x07 => {
-                self.send(
-                    world,
-                    key,
-                    NpcCommand::Jump {
-                        target_mps_x: p.param_x,
-                        target_mps_y: p.param_y,
+                        doing,
+                        frames: Some(frames.min(u16::MAX as u32) as u16),
                     },
                 );
             }

@@ -52,6 +52,9 @@ fn make_synthetic_table() -> NpcTemplateTable {
         series_atk: FiveElementSeries::Metal,
         life_max: 120,
         walk_speed: 0, // Legitimate stationary dummy
+        hurt_frames: 0,
+        dodge_frames: 0,
+        block_frames: 0,
         npc_res_type: "木人桩".to_string(),
         replace_res: String::new(),
     });
@@ -64,6 +67,9 @@ fn make_synthetic_table() -> NpcTemplateTable {
         series_atk: FiveElementSeries::Metal,
         life_max: 500,
         walk_speed: 5,
+        hurt_frames: 0,
+        dodge_frames: 0,
+        block_frames: 0,
         npc_res_type: "std_man".to_string(),
         replace_res: String::new(),
     });
@@ -416,6 +422,9 @@ fn resolve_by_setting_idx_prefers_hash_over_row() {
         series_atk: FiveElementSeries::Fire,
         life_max: 1000,
         walk_speed: 6,
+        hurt_frames: 0,
+        dodge_frames: 0,
+        block_frames: 0,
         npc_res_type: "caibang_zhangmen".to_string(),
         replace_res: String::new(),
     });
@@ -427,6 +436,9 @@ fn resolve_by_setting_idx_prefers_hash_over_row() {
         series_atk: FiveElementSeries::Wood,
         life_max: 100,
         walk_speed: 5,
+        hurt_frames: 0,
+        dodge_frames: 0,
+        block_frames: 0,
         npc_res_type: "decoy".to_string(),
         replace_res: String::new(),
     });

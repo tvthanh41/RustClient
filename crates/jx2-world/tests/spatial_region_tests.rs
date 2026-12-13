@@ -18,6 +18,9 @@ fn make_test_table() -> NpcTemplateTable {
         series_atk: FiveElementSeries::Metal,
         life_max: 500,
         walk_speed: 5,
+        hurt_frames: 0,
+        dodge_frames: 0,
+        block_frames: 0,
         npc_res_type: "std_man".to_string(),
         replace_res: String::new(),
     });
@@ -29,6 +32,9 @@ fn make_test_table() -> NpcTemplateTable {
         series_atk: FiveElementSeries::Fire,
         life_max: 300,
         walk_speed: 8,
+        hurt_frames: 0,
+        dodge_frames: 0,
+        block_frames: 0,
         npc_res_type: "std_wolf".to_string(),
         replace_res: String::new(),
     });

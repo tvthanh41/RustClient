@@ -934,3 +934,89 @@ fn render_snapshot_with_offsets_culls_offscreen_and_advances_once() {
         "NPC must appear once camera pans it inside the viewport frustum"
     );
 }
+
+#[test]
+fn initial_command_5_respects_attack_exception() {
+    let vfs = real_vfs();
+    let mut sim = WorldSimulation::new(vfs).expect("WorldSimulation loads from real PAKs");
+
+    assert!(feed_packet(&mut sim, &sync_world_packet(1, ACTIVE_CENTER)));
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS)
+    ));
+
+    // Remote 0x24 with state_byte = 2 (initial command 5) and param_x = -1 must be dropped:
+    // entity stays Stand with total_frames == 0 even after post-preparation reconciliation.
+    let mut remote_pkt = match npc_normal_sync_packet_with_title_and_state(
+        DUMMY_ID,
+        WASP_SETTING_IDX,
+        (ACTIVE_MPS.0 + 48, ACTIVE_MPS.1),
+        12,
+        100,
+        "",
+        "RemoteDrop",
+        2,
+    ) {
+        ServerPacket::NpcNormalSync(p) => p,
+        _ => unreachable!(),
+    };
+    remote_pkt.command_params = [-1, LOCAL_PLAYER_ID as i32, (3 << 24) | 20, 0, 0];
+    assert!(feed_packet(
+        &mut sim,
+        &ServerPacket::NpcNormalSync(remote_pkt)
+    ));
+
+    let remote_key = sim
+        .world
+        .get_by_dw_id(DUMMY_ID)
+        .expect("remote entity spawned");
+    let remote = sim.world.get(remote_key).expect("remote entity exists");
+    assert_eq!(remote.doing, NpcDoing::Stand);
+    assert_eq!(remote.total_frames, 0);
+    assert!(remote.active_cast.is_none());
+
+    // Local 0x24 with state_byte = 2 (initial command 5) and param_x = -1 must rewrite to Attack,
+    // decode skill_id/skill_level from param_z, preserve dir, set active_cast, and refresh
+    // total_frames to the post-preparation Attack clip duration.
+    let mut local_pkt = match npc_normal_sync_packet_with_title_and_state(
+        LOCAL_PLAYER_ID,
+        0,
+        ACTIVE_MPS,
+        19,
+        100,
+        "",
+        "HeroLocal",
+        2,
+    ) {
+        ServerPacket::NpcNormalSync(p) => p,
+        _ => unreachable!(),
+    };
+    local_pkt.kind = 5;
+    local_pkt.series = 1; // figure 1 -> forces duration identity change and re-preparation
+    local_pkt.command_params = [-1, DUMMY_ID as i32, (4 << 24) | 20, 0, 0];
+    assert!(feed_packet(
+        &mut sim,
+        &ServerPacket::NpcNormalSync(local_pkt)
+    ));
+
+    let local_key = sim
+        .world
+        .get_by_dw_id(LOCAL_PLAYER_ID)
+        .expect("local player exists");
+    let local = sim.world.get(local_key).expect("local entity exists");
+    assert_eq!(local.doing, NpcDoing::Attack);
+    assert_eq!(local.dir, 19);
+    assert_eq!(local.last_skill_id, 20);
+    assert_eq!(local.last_skill_level, 4);
+    let cast = local
+        .active_cast
+        .expect("local cmd 5 X=-1 must initialize active_cast");
+    assert_eq!(cast.skill_id, 20);
+    assert_eq!(cast.skill_level, 4);
+    let prepared_attack = local
+        .action_durations
+        .frames_for(NpcDoing::Attack)
+        .expect("local player Attack clip duration prepared from real PAKs");
+    assert_eq!(local.total_frames, u32::from(prepared_attack).max(1));
+}
