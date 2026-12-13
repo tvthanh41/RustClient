@@ -5,7 +5,7 @@ use std::sync::Arc;
 use jx2_render::{
     clear_color_target, BlendMode, EntityRenderPipeline, EntityTextureCache, GraphicsContext,
     IsometricCamera, MeshFile, MeshSubset, MeshVertex, Model3D, RenderConfig, SceneLayer,
-    SceneQueue, SkinnedSceneUniforms, SpriteQuad, MAT4_IDENTITY,
+    SceneQueue, SkeletalPose, SkinnedSceneUniforms, SpriteQuad, MAT4_IDENTITY,
 };
 
 fn create_depth_24_plus(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
@@ -955,5 +955,251 @@ fn test_closer_3d_mesh_depth_occludes_behind_entity_sprite() {
     assert!(
         front_px[2] >= 245 && front_px[0] <= 10 && front_px[1] <= 10,
         "in-front 2D sprite (depth_z < mesh_z) must draw over 3D mesh (expected blue), got {front_px:?}"
+    );
+}
+
+fn make_ndc_uv_quad_mesh(x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, u1: f32) -> Arc<MeshFile> {
+    let vertices = vec![
+        MeshVertex {
+            position: [x0, y0, 0.5],
+            normal: [0.0, 0.0, -1.0],
+            uv: [u0, 1.0],
+            bone_indices: [0; 4],
+            bone_weights: [0.0; 4],
+        },
+        MeshVertex {
+            position: [x1, y0, 0.5],
+            normal: [0.0, 0.0, -1.0],
+            uv: [u1, 1.0],
+            bone_indices: [0; 4],
+            bone_weights: [0.0; 4],
+        },
+        MeshVertex {
+            position: [x1, y1, 0.5],
+            normal: [0.0, 0.0, -1.0],
+            uv: [u1, 0.0],
+            bone_indices: [0; 4],
+            bone_weights: [0.0; 4],
+        },
+        MeshVertex {
+            position: [x0, y1, 0.5],
+            normal: [0.0, 0.0, -1.0],
+            uv: [u0, 0.0],
+            bone_indices: [0; 4],
+            bone_weights: [0.0; 4],
+        },
+    ];
+    Arc::new(MeshFile {
+        id: jx2_render::MeshId::next(),
+        vertices,
+        indices: vec![0, 1, 2, 0, 2, 3],
+        subsets: vec![MeshSubset {
+            index_start: 0,
+            index_count: 6,
+            material_id: 0,
+        }],
+        bones: Vec::new(),
+        sockets: Vec::new(),
+        max_blend_weights_per_vertex: 0,
+    })
+}
+
+#[test]
+fn test_wrap_mode_bind_groups_cached_distinctly_and_invalidated() {
+    let ctx = GraphicsContext::new_headless(128, 64, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let target_view = ctx
+        .offscreen_view
+        .as_ref()
+        .expect("headless context must own offscreen_view");
+    let depth_view = create_depth_24_plus(ctx.device(), 128, 64);
+
+    let mut pipeline = EntityRenderPipeline::new(
+        ctx.device(),
+        ctx.texture_format,
+        Some(wgpu::TextureFormat::Depth24Plus),
+    );
+    let mut tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
+
+    // 4x1 strip: left texel = red, middle = black, right texel = blue.
+    let tex_key = 0xEE01_0001;
+    let strip_pixels: [u8; 4 * 4] = [
+        255, 0, 0, 255, // u = 0.125 (left edge)
+        0, 0, 0, 255, // u = 0.375
+        0, 0, 0, 255, // u = 0.625
+        0, 0, 255, 255, // u = 0.875 (right edge)
+    ];
+    tex_cache.upload_rgba8(ctx.device(), ctx.queue(), tex_key, 4, 1, &strip_pixels);
+
+    clear_color_target(ctx.device(), ctx.queue(), target_view, wgpu::Color::BLACK);
+
+    let mut scene = SceneQueue::new();
+    let empty_pose = SkeletalPose {
+        bone_palette: Vec::new(),
+        socket_matrices: Vec::new(),
+    };
+    // Left half: Repeat mesh with UV [-0.125, 1.125] wraps left edge to right-edge blue.
+    let repeat_mesh = make_ndc_uv_quad_mesh(-1.0, -1.0, 0.0, 1.0, -0.125, 1.125);
+    scene.push_mesh_textured(
+        SceneLayer::WorldEntity,
+        10.0,
+        1,
+        repeat_mesh,
+        empty_pose.clone(),
+        None,
+        Some(tex_key),
+        MAT4_IDENTITY,
+        BlendMode::Opaque,
+        [1.0; 4],
+    );
+    // Right half: ClampToEdge VFX mesh with identical tex_key and UV [-0.125, 1.125] clamps to left-edge red.
+    let clamp_mesh = make_ndc_uv_quad_mesh(0.0, -1.0, 1.0, 1.0, -0.125, 1.125);
+    scene.push_vfx_mesh(
+        SceneLayer::WorldEntity,
+        20.0,
+        2,
+        clamp_mesh,
+        empty_pose,
+        Some(tex_key),
+        MAT4_IDENTITY,
+        BlendMode::Opaque,
+        [1.0; 4],
+        true,
+    );
+
+    let scene_uniforms = SkinnedSceneUniforms {
+        view_proj: MAT4_IDENTITY,
+        light_dir: [0.0, 0.0, -1.0, 0.0],
+        ambient_color: [1.0, 1.0, 1.0, 1.0],
+        diffuse_color: [0.0, 0.0, 0.0, 1.0],
+    };
+
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 64),
+        &scene_uniforms,
+        &tex_cache,
+        &scene,
+        &[],
+    );
+
+    let stats_first = pipeline.cache_stats();
+    assert_eq!(stats_first.model_bind_group_cache_len, 2);
+    assert_eq!(stats_first.model_bind_group_creates, 2);
+
+    // Second render reuses both cached BindGroups without extra creations.
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 64),
+        &scene_uniforms,
+        &tex_cache,
+        &scene,
+        &[],
+    );
+    let stats_second = pipeline.cache_stats();
+    assert_eq!(stats_second.model_bind_group_cache_len, 2);
+    assert_eq!(stats_second.model_bind_group_creates, 2);
+
+    let pixels = readback_offscreen_rgba8(&ctx);
+    // At x=0 of Repeat quad (u = -0.125 -> wraps to 0.875), pixel must be blue.
+    let repeat_left_px = pixel_at(&pixels, 128, 0, 32);
+    assert!(
+        repeat_left_px[2] >= 245 && repeat_left_px[0] <= 10,
+        "Repeat mesh at u=-0.125 must wrap to right-edge blue, got {repeat_left_px:?}"
+    );
+    // At x=64 of ClampToEdge quad (u = -0.125 -> clamps to 0.0), pixel must be red.
+    let clamp_left_px = pixel_at(&pixels, 128, 64, 32);
+    assert!(
+        clamp_left_px[0] >= 245 && clamp_left_px[2] <= 10,
+        "ClampToEdge VFX mesh at u=-0.125 must clamp to left-edge red, got {clamp_left_px:?}"
+    );
+
+    // Invalidating tex_key must evict both Repeat and ClampToEdge BindGroups.
+    pipeline.invalidate_texture_bind_groups(tex_cache.cache_id(), &[tex_key]);
+    assert_eq!(pipeline.cache_stats().model_bind_group_cache_len, 0);
+}
+
+#[test]
+fn test_clamp_to_edge_sprite_quad_does_not_bleed_opposite_edge() {
+    let ctx = GraphicsContext::new_headless(64, 64, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let target_view = ctx
+        .offscreen_view
+        .as_ref()
+        .expect("headless context must own offscreen_view");
+    let depth_view = create_depth_24_plus(ctx.device(), 64, 64);
+
+    let mut pipeline = EntityRenderPipeline::new(
+        ctx.device(),
+        ctx.texture_format,
+        Some(wgpu::TextureFormat::Depth24Plus),
+    );
+    let mut tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
+
+    // 2x1 texture: left texel = green, right texel = red.
+    let tex_key = 0xEE02_0001;
+    let pixels_2x1: [u8; 2 * 4] = [0, 255, 0, 255, 255, 0, 0, 255];
+    tex_cache.upload_rgba8(ctx.device(), ctx.queue(), tex_key, 2, 1, &pixels_2x1);
+
+    clear_color_target(ctx.device(), ctx.queue(), target_view, wgpu::Color::BLACK);
+
+    let mut scene = SceneQueue::new();
+    scene.push_sprite_with_depth_z(
+        SceneLayer::WorldEntity,
+        10.0,
+        1,
+        SpriteQuad {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 64.0,
+            y1: 64.0,
+            u0: 0.0,
+            v0: 0.0,
+            u1: 1.0,
+            v1: 1.0,
+            color: [1.0, 1.0, 1.0, 1.0],
+        },
+        BlendMode::Opaque,
+        u64::from(tex_key),
+        true,
+        0.5,
+    );
+
+    let scene_uniforms = SkinnedSceneUniforms {
+        view_proj: MAT4_IDENTITY,
+        light_dir: [0.0, 0.0, -1.0, 0.0],
+        ambient_color: [1.0, 1.0, 1.0, 1.0],
+        diffuse_color: [0.0, 0.0, 0.0, 1.0],
+    };
+
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (64, 64),
+        &scene_uniforms,
+        &tex_cache,
+        &scene,
+        &[],
+    );
+
+    let pixels = readback_offscreen_rgba8(&ctx);
+    // At x=0 (u = 0.5/64), Repeat would blend ~48% red from the right edge; ClampToEdge stays pure green.
+    let left_edge = pixel_at(&pixels, 64, 0, 32);
+    assert!(
+        left_edge[0] <= 2 && left_edge[1] >= 250,
+        "ClampToEdge sprite left edge must not bleed right-edge red, got {left_edge:?}"
+    );
+    let right_edge = pixel_at(&pixels, 64, 63, 32);
+    assert!(
+        right_edge[0] >= 250 && right_edge[1] <= 2,
+        "ClampToEdge sprite right edge must not bleed left-edge green, got {right_edge:?}"
     );
 }

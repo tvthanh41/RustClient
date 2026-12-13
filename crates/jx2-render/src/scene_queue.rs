@@ -47,6 +47,16 @@ pub enum BlendMode {
     Additive = 3,
 }
 
+/// Texture coordinate wrapping mode for sampled 2D textures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum TextureWrapMode {
+    /// Wrap UVs modulo 1.0 (default for 3D character/NPC/mesh `.tga` textures).
+    #[default]
+    Repeat,
+    /// Clamp UVs to `[0.0, 1.0]` edges (for `.spr` and non-tiling `.3e` VFX quads).
+    ClampToEdge,
+}
+
 /// 2D Sprite quad renderable item in the scene queue.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneSpriteItem {
@@ -87,6 +97,8 @@ pub struct SceneMeshItem {
     pub unlit: bool,
     /// Optional `(mesh_vertex_index, position)` overrides for vertex-morph `.3e` VFX.
     pub morph_overrides: Vec<(u32, [f32; 3])>,
+    /// Texture coordinate wrap mode for this mesh's bind groups.
+    pub wrap_mode: TextureWrapMode,
 }
 
 /// Generic renderable scene item (either 2D sprite or 3D mesh).
@@ -372,6 +384,7 @@ impl SceneQueue {
             depth_test,
             false,
             Vec::new(),
+            TextureWrapMode::Repeat,
         );
     }
 
@@ -404,6 +417,7 @@ impl SceneQueue {
             depth_test,
             true,
             Vec::new(),
+            TextureWrapMode::ClampToEdge,
         );
     }
 
@@ -437,6 +451,7 @@ impl SceneQueue {
             depth_test,
             true,
             morph_overrides,
+            TextureWrapMode::Repeat,
         );
     }
 
@@ -456,6 +471,7 @@ impl SceneQueue {
         depth_test: bool,
         unlit: bool,
         morph_overrides: Vec<(u32, [f32; 3])>,
+        wrap_mode: TextureWrapMode,
     ) {
         self.push(
             layer,
@@ -473,6 +489,7 @@ impl SceneQueue {
                 depth_test,
                 unlit,
                 morph_overrides,
+                wrap_mode,
             }),
         );
     }

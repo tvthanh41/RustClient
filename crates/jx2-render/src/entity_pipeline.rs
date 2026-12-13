@@ -18,7 +18,7 @@ use crate::fx::BladeRibbonVertex;
 use crate::material::{MaterialFile, MaterialSubset, MaterialSubsetFlags};
 use crate::mesh::{MeshFile, MeshId, MeshVertex};
 use crate::model::{Model3D, SkeletalPose, MAT4_IDENTITY};
-use crate::scene_queue::{BlendMode, SceneItem, SceneLayer, SceneQueue};
+use crate::scene_queue::{BlendMode, SceneItem, SceneLayer, SceneQueue, TextureWrapMode};
 use crate::spr_anim::SpriteQuad;
 use crate::terrain::CameraUniform;
 
@@ -433,6 +433,7 @@ struct SubsetDraw {
     effective_tex_key: Option<u32>,
     blend_mode: BlendMode,
     model_offset: u32,
+    wrap_mode: TextureWrapMode,
 }
 
 struct SubsetDrawInputs<'a> {
@@ -442,6 +443,7 @@ struct SubsetDrawInputs<'a> {
     fallback_hash: Option<u32>,
     fallback_blend: BlendMode,
     model_offset: u32,
+    wrap_mode: TextureWrapMode,
 }
 
 /// GPU vertex format for 2D batched sprite rendering (36 bytes, 4-byte aligned).
@@ -717,8 +719,8 @@ pub struct EntityRenderPipeline {
     /// Growable dynamic-offset model uniform slab and bone matrix storage buffer.
     model_slab: DynamicUniformSlab,
     bone_storage: BoneStorageBuffer,
-    /// Cached group-1 BindGroups keyed by `(tex_cache_id, effective_tex_key)`.
-    model_bind_groups: HashMap<(u64, Option<u32>), wgpu::BindGroup>,
+    /// Cached group-1 BindGroups keyed by `(tex_cache_id, effective_tex_key, wrap_mode)`.
+    model_bind_groups: HashMap<(u64, Option<u32>, TextureWrapMode), wgpu::BindGroup>,
     cached_slab_generations: (u64, u64),
     model_bind_group_creates: u64,
 
@@ -1234,9 +1236,15 @@ impl EntityRenderPipeline {
     /// Removes cached model and sprite bind groups referencing evicted texture keys.
     pub fn invalidate_texture_bind_groups(&mut self, tex_cache_id: u64, evicted_keys: &[u32]) {
         for &tex_key in evicted_keys {
-            let key = (tex_cache_id, Some(tex_key));
-            self.model_bind_groups.remove(&key);
-            self.sprite_bind_groups.remove(&key);
+            self.model_bind_groups
+                .remove(&(tex_cache_id, Some(tex_key), TextureWrapMode::Repeat));
+            self.model_bind_groups.remove(&(
+                tex_cache_id,
+                Some(tex_key),
+                TextureWrapMode::ClampToEdge,
+            ));
+            self.sprite_bind_groups
+                .remove(&(tex_cache_id, Some(tex_key)));
         }
     }
 
@@ -1253,14 +1261,19 @@ impl EntityRenderPipeline {
         device: &wgpu::Device,
         tex_cache: &EntityTextureCache,
         effective_tex_key: Option<u32>,
+        wrap_mode: TextureWrapMode,
     ) {
-        let key = (tex_cache.cache_id, effective_tex_key);
+        let key = (tex_cache.cache_id, effective_tex_key, wrap_mode);
         if self.model_bind_groups.contains_key(&key) {
             return;
         }
         let tex_view = effective_tex_key
             .and_then(|h| tex_cache.get_view(h))
             .unwrap_or(&tex_cache.fallback_view);
+        let sampler = match wrap_mode {
+            TextureWrapMode::Repeat => &tex_cache.sampler,
+            TextureWrapMode::ClampToEdge => &tex_cache.clamp_sampler,
+        };
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("jx2_model_cached_bg"),
             layout: &self.model_bind_group_layout,
@@ -1283,7 +1296,7 @@ impl EntityRenderPipeline {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: wgpu::BindingResource::Sampler(&tex_cache.sampler),
+                    resource: wgpu::BindingResource::Sampler(sampler),
                 },
             ],
         });
@@ -1318,7 +1331,7 @@ impl EntityRenderPipeline {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&tex_cache.sampler),
+                    resource: wgpu::BindingResource::Sampler(&tex_cache.clamp_sampler),
                 },
             ],
         });
@@ -1491,6 +1504,7 @@ impl EntityRenderPipeline {
                     fallback_hash: tex_hash.or(model.texture_hash),
                     fallback_blend: BlendMode::Opaque,
                     model_offset,
+                    wrap_mode: TextureWrapMode::Repeat,
                 },
             );
             if subset_start == subset_end {
@@ -1531,6 +1545,7 @@ impl EntityRenderPipeline {
                 effective_tex_key: None,
                 blend_mode: BlendMode::Additive,
                 model_offset,
+                wrap_mode: TextureWrapMode::Repeat,
             });
             let subset_end = self.prepared_subsets_scratch.len();
             self.prepared_draws_scratch
@@ -1562,7 +1577,8 @@ impl EntityRenderPipeline {
             self.sync_model_bind_group_cache_generations();
             for i in 0..self.prepared_subsets_scratch.len() {
                 let effective_tex_key = self.prepared_subsets_scratch[i].effective_tex_key;
-                self.ensure_model_bind_group(device, tex_cache, effective_tex_key);
+                let wrap_mode = self.prepared_subsets_scratch[i].wrap_mode;
+                self.ensure_model_bind_group(device, tex_cache, effective_tex_key, wrap_mode);
             }
         } else {
             self.last_morph_vertices_uploaded = 0;
@@ -1641,8 +1657,11 @@ impl EntityRenderPipeline {
                             rpass.set_bind_group(0, &self.scene_bind_group, &[]);
                             scene_bg_bound = true;
                         }
-                        let bg = &self.model_bind_groups
-                            [&(tex_cache.cache_id, subset.effective_tex_key)];
+                        let bg = &self.model_bind_groups[&(
+                            tex_cache.cache_id,
+                            subset.effective_tex_key,
+                            subset.wrap_mode,
+                        )];
                         rpass.set_bind_group(1, bg, &[subset.model_offset]);
                         rpass.draw_indexed(
                             subset.index_start..subset.index_start + subset.index_count,
@@ -1829,6 +1848,7 @@ impl EntityRenderPipeline {
                             fallback_hash: m.texture_hash,
                             fallback_blend: m.blend_mode,
                             model_offset,
+                            wrap_mode: m.wrap_mode,
                         },
                     );
                     if subset_start == subset_end {
@@ -1941,6 +1961,7 @@ impl EntityRenderPipeline {
                 effective_tex_key: None,
                 blend_mode: BlendMode::Additive,
                 model_offset,
+                wrap_mode: TextureWrapMode::Repeat,
             });
             let subset_end = self.prepared_subsets_scratch.len();
             self.prepared_draws_scratch
@@ -2043,7 +2064,8 @@ impl EntityRenderPipeline {
 
         for i in 0..self.prepared_subsets_scratch.len() {
             let effective_tex_key = self.prepared_subsets_scratch[i].effective_tex_key;
-            self.ensure_model_bind_group(device, tex_cache, effective_tex_key);
+            let wrap_mode = self.prepared_subsets_scratch[i].wrap_mode;
+            self.ensure_model_bind_group(device, tex_cache, effective_tex_key, wrap_mode);
         }
         for i in 0..self.prepared_draws_scratch.len() {
             if let PreparedSceneDraw::SpriteBatch {
@@ -2150,8 +2172,11 @@ impl EntityRenderPipeline {
                                 rpass.set_bind_group(0, bg, &[]);
                                 last_group0 = Some(g0_key);
                             }
-                            let bg = &self.model_bind_groups
-                                [&(tex_cache.cache_id, subset.effective_tex_key)];
+                            let bg = &self.model_bind_groups[&(
+                                tex_cache.cache_id,
+                                subset.effective_tex_key,
+                                subset.wrap_mode,
+                            )];
                             rpass.set_bind_group(1, bg, &[subset.model_offset]);
                             rpass.draw_indexed(
                                 subset.index_start..subset.index_start + subset.index_count,
@@ -2319,6 +2344,7 @@ impl EntityRenderPipeline {
                     effective_tex_key,
                     blend_mode,
                     model_offset: inputs.model_offset,
+                    wrap_mode: inputs.wrap_mode,
                 });
             };
 
@@ -2544,6 +2570,8 @@ pub struct EntityTextureCache {
     pub fallback_view: wgpu::TextureView,
     /// Linear filtering sampler with repeat wrap mode.
     pub sampler: wgpu::Sampler,
+    /// Linear filtering sampler with clamp-to-edge wrap mode for `.spr` and `.3e` VFX quads.
+    pub clamp_sampler: wgpu::Sampler,
     /// Uploaded textures keyed by 32-bit VFS path hash.
     textures: HashMap<u32, CachedEntityTexture>,
     current_frame: u64,
@@ -2596,11 +2624,23 @@ impl EntityTextureCache {
             ..Default::default()
         });
 
+        let clamp_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("jx2_entity_clamp_sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+
         Self {
             cache_id: NEXT_TEXTURE_CACHE_ID.fetch_add(1, Ordering::Relaxed),
             fallback_texture,
             fallback_view,
             sampler,
+            clamp_sampler,
             textures: HashMap::new(),
             current_frame: 0,
         }

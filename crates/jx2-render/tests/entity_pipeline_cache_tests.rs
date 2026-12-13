@@ -7,7 +7,7 @@ use jx2_render::{
     clear_color_target, BlendMode, BoneKind, EntityRenderPipeline, EntityTextureCache,
     GraphicsContext, MeshBone, MeshFile, MeshId, MeshSubset, MeshVertex, Model3D, RenderConfig,
     SceneItem, SceneLayer, SceneMeshItem, SceneQueue, SkeletalPose, SkinnedSceneUniforms,
-    SpriteQuad, MAT4_IDENTITY,
+    SpriteQuad, TextureWrapMode, MAT4_IDENTITY,
 };
 
 fn empty_pose() -> SkeletalPose {
@@ -456,6 +456,7 @@ fn dynamic_uniform_slabs_reallocate_and_refresh_bind_groups_cleanly() {
                 depth_test: true,
                 unlit: false,
                 morph_overrides: Vec::new(),
+                wrap_mode: TextureWrapMode::Repeat,
             }),
         );
     }
@@ -755,6 +756,7 @@ fn cached_rendering_matches_uncached_pixel_output_identically() {
                 depth_test: true,
                 unlit: false,
                 morph_overrides: Vec::new(),
+                wrap_mode: TextureWrapMode::Repeat,
             }),
         );
         q.push(
@@ -776,6 +778,7 @@ fn cached_rendering_matches_uncached_pixel_output_identically() {
                 depth_test: true,
                 unlit: false,
                 morph_overrides: Vec::new(),
+                wrap_mode: TextureWrapMode::Repeat,
             }),
         );
         q.push(
@@ -794,6 +797,7 @@ fn cached_rendering_matches_uncached_pixel_output_identically() {
                 depth_test: false,
                 unlit: true,
                 morph_overrides: Vec::new(),
+                wrap_mode: TextureWrapMode::Repeat,
             }),
         );
         q.sort();
@@ -1353,6 +1357,7 @@ fn compact_bone_storage_uploads_exact_palette_advances_offsets_and_guards_oob_in
             depth_test: true,
             unlit: false,
             morph_overrides: Vec::new(),
+            wrap_mode: TextureWrapMode::Repeat,
         }),
     );
     scene_32.sort();
@@ -1405,6 +1410,7 @@ fn compact_bone_storage_uploads_exact_palette_advances_offsets_and_guards_oob_in
             depth_test: true,
             unlit: false,
             morph_overrides: Vec::new(),
+            wrap_mode: TextureWrapMode::Repeat,
         }),
     );
     scene_seq.push(
@@ -1426,6 +1432,7 @@ fn compact_bone_storage_uploads_exact_palette_advances_offsets_and_guards_oob_in
             depth_test: true,
             unlit: false,
             morph_overrides: Vec::new(),
+            wrap_mode: TextureWrapMode::Repeat,
         }),
     );
     scene_seq.sort();
@@ -1481,6 +1488,7 @@ fn compact_bone_storage_uploads_exact_palette_advances_offsets_and_guards_oob_in
             depth_test: true,
             unlit: false,
             morph_overrides: Vec::new(),
+            wrap_mode: TextureWrapMode::Repeat,
         }),
     );
     scene_oob.sort();

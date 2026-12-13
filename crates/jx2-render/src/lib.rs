@@ -82,7 +82,7 @@ pub use scene::{
 };
 pub use scene_queue::{
     calculate_isometric_sort_key, calculate_isometric_sort_key_mps, BlendMode, SceneItem,
-    SceneLayer, SceneMeshItem, SceneQueue, SceneSortItem, SceneSpriteItem,
+    SceneLayer, SceneMeshItem, SceneQueue, SceneSortItem, SceneSpriteItem, TextureWrapMode,
 };
 pub use spr::{
     DecodedSprFrame, SprDdsFrameMeta, SprFile, SprFrameHeader, SprFrameOffset, SprHeader,

@@ -6,7 +6,8 @@ use std::sync::Arc;
 use jx2_render::{
     clear_color_target, BlendMode, EntityRenderPipeline, EntityTextureCache, GraphicsContext,
     MeshFile, MeshId, MeshSubset, MeshVertex, RenderConfig, SceneItem, SceneLayer, SceneMeshItem,
-    SceneQueue, SceneSpriteItem, SkeletalPose, SkinnedSceneUniforms, SpriteQuad, MAT4_IDENTITY,
+    SceneQueue, SceneSpriteItem, SkeletalPose, SkinnedSceneUniforms, SpriteQuad, TextureWrapMode,
+    MAT4_IDENTITY,
 };
 
 fn empty_pose() -> SkeletalPose {
@@ -264,6 +265,7 @@ fn entity_pipeline_invalidate_texture_bind_groups_drops_stale_and_rebinds_new_te
                 depth_test: true,
                 unlit: true,
                 morph_overrides: Vec::new(),
+                wrap_mode: TextureWrapMode::Repeat,
             }),
         );
         queue.push(
@@ -287,6 +289,7 @@ fn entity_pipeline_invalidate_texture_bind_groups_drops_stale_and_rebinds_new_te
                 depth_test: true,
                 unlit: true,
                 morph_overrides: Vec::new(),
+                wrap_mode: TextureWrapMode::Repeat,
             }),
         );
         queue.push(
