@@ -119,3 +119,27 @@ At `5a3c9c9`, `jx2-world/src/sync.rs:809–813` can initialize a player with tem
 **Inferred, U-2 (TASK-22-84).** Commit `c548802` introduced the command 7 jump mapping. A zero payload can reproduce the drift, but multiple destinations share this heading. `GameSession::sync_reconciler_events` logs the same message for `0x25` and `0x27` subcommand `0x0e` (`sync.rs:1257,1588`). A local `0x25` delta ≤400 also needs a region, flag or attribute gate to snap. Confirm the incident cause only with correlated command, position packet, gate and actor-state traces. The reproducible protocol error can be fixed independently.
 
 **Source correction to §3.** `WorldEntity::apply_command` clears prior targets for the 5/6 action branches. The next movement tick with no target returns to Stand. For 7, `can_change_doing_for_entity` in `fsm.rs` blocks voluntary FSM commands while the jump target persists. Earlier guards still admit interrupts. The log cannot demonstrate permanent rejection of every user action. `halt_walk_run` also serves chase-to-cast in `jx2-app/src/game_session.rs:7100`, so jump cancellation belongs specifically at the local snap.
+
+## Addendum (2026-12-13) — `U-1` resolved and legacy reaction interrupt rules
+
+**Observed** in `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (`SHA-256 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`). Reproduce with:
+
+```powershell
+$exe = "C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe"
+foreach ($range in '495660:4957a7','494fd0:495060','49c390:49c3c0','49ee20:49f464','49ff64:4a0684') {
+    $lo, $hi = $range.Split(':')
+    objdump -d -M intel --start-address=0x$lo --stop-address=0x$hi $exe
+}
+objdump -s --start-address=0x009072a8 --stop-address=0x00907600 $exe
+objdump -s --start-address=0x0049f47c --stop-address=0x0049f494 $exe
+objdump -s --start-address=0x004a0684 --stop-address=0x004a06b4 $exe
+```
+
+- **`U-1` resolved (player runtime templates & missing rows):**
+  - `S2C 0x23` (`0x004e2afe..0x004e2b1a`) passes `BYTE [pkt+0x8]` (`body_type`) to `KPlayerSet::Add` (`0x00495660`), which switches on `0..=3` to `g_FileName2Id` (`0x00405e40`) of `"STR_G_MAN_STD"` (`0x009072a8`), `"STR_G_MAN_STRONG"` (`0x009073a8`), `"STR_G_WOMAN_SEXY"` (`0x009074a8`), `"STR_G_WOMAN_AMORETTO"` (`0x009075a8`) (else `-1`) and passes that hash to `KNpcSet::Add` (`0x00494f90`) → `KNpc::Load` (`0x0049f4a0` at `0x00495034`).
+  - `KNpc::Load` (`0x0049f605..0x0049f63a`) is the sole non-zero writer to `+0x3902/+0x3904/+0x3906` (loading `17/8/8` ticks for Hurt/Block/Dodge on all 4 player body types from `npcs.txt`). `KNpc::Init` (`0x0049c390..0x0049c3b1`) zeroes all three; if `HasTemplate` (`0x004ae560`) fails, `KNpc::Load` returns `0` and `KNpcSet::Add` aborts spawn (`0x0049503b..0x00495052`).
+  - In RustClient, `template.rs:143` skipping row 1 (`STR_G_MAN_STD`) is a Rust parser quirk (legacy `KNpcTemplate::Init` starts at `KTabFile` row 2, which is the first data row after the header). Preserve existing `template_id` numbering (`1..=N`) while indexing the 4 player body-type rows (`0..=3`) separately for player reaction lookups.
+- **Legacy reaction interrupt & lockout rules (`KNpc::CanChangeDoing` & `KNpc::CanExecuteCommand`):**
+  - **Incoming (`KNpc::CanChangeDoing` `0x0049ee20`, jump table `0x0049f47c` for `cmd - 2`):** `cmd 5` (Hurt) branches to `0x0049f44d` (returns `1`; interrupts any non-terminal state and clears movement targets). `cmd 6` (Block) and `cmd 7` (Dodge) branch to `0x0049f053` (`cmp [ecx+0xfc], 0; jne return 0` — accepted **only** when `m_Doing == 0` (`Stand`) and command queue empty; rejected during Walk/Run/Attack/Jump/Hurt).
+  - **Outgoing (`KNpc::CanExecuteCommand` `0x0049fcc0`, jump table `0x004a0684` / index table `0x004a069c` for `m_Doing - 2`):** active `m_Doing == 2` (`Hurt`, index 0 → byte `0x00` → `0x0049ffa6`) returns `0` (blocks voluntary movement/attack until recovery finishes); active `m_Doing == 3` (`Block`, index 1 → byte `0x05` → `0x004a05b3`) and `m_Doing == 4` (`Dodge`, index 2 → byte `0x05` → `0x004a05b3`) fall through and **allow** voluntary movement/attack immediately (`blocks_client_move() == false`).
+  - **Non-positive budgets:** `OnDoing` (`0x004a6b60` → `0x004a08b0`) checks signed `cur_frame >= total_frames` on the first tick after entry (`cur_frame = 0`), transitioning to `Stand` on tick 1 — equivalent to clamping scaled reaction durations to `>= 1` in Rust (`step_entity_fsm` uses `total_frames.max(1)`).

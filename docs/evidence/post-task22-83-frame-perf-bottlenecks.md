@@ -8,7 +8,7 @@
 - **Confidence:** `observed` (static code audit of `5a3c9c9`, `winit-0.30.13` & `wgpu-hal-30.0.1` registry sources, and host GPU configuration)
 - **Reproduce:**
   - Inspect anchors below in `crates/jx2-screens`, `crates/jx2-world`, `crates/jx2-render`, and `crates/jx2-ui` at commit `5a3c9c9`.
-- **Used by:** [TASK-22-85](../tasks/FEAT-22/Task-22-85.md), [TASK-22-86](../tasks/FEAT-22/Task-22-86.md), [TASK-22-87](../tasks/FEAT-22/Task-22-87.md)
+- **Used by:** [TASK-22-85](../tasks/FEAT-22/Task-22-85.md), [TASK-22-86A](../tasks/FEAT-22/Task-22-86A.md), [TASK-22-86B](../tasks/FEAT-22/Task-22-86B.md), [TASK-22-86C](../tasks/FEAT-22/Task-22-86C.md), [TASK-22-87A](../tasks/FEAT-22/Task-22-87A.md), [TASK-22-87B](../tasks/FEAT-22/Task-22-87B.md)
 
 ---
 
@@ -76,3 +76,13 @@ git grep -n -E 'poll_redraw|note_input_event|RedrawRequested|about_to_wait|log_s
 git grep -n -E 'collect_render_frame|render_snapshot_with_offsets|reconcile_active_entities_slice|prepare_entity_durations|switch_player_visual_action_inner|upload_rgba8_with_mips|missing_textures|PHASES|LessEqual|subset.model_offset|effective_tex_key' 5a3c9c9 -- 'crates/*/src/*.rs'
 git grep -n -E 'evaluate_pose\(|default_bind_pose\(|subset_texture_hashes|active_entities\(|from_equipment\(|build_overhead_with_offset\(|build_text_vertices\(|text_vertices\(|minimap_jpg_hash\(|canvas_size\(|sync_minimap_widgets\(|sync_role_status_hud\(' 5a3c9c9 -- 'crates/*/src/*.rs'
 ```
+
+## Addendum (2026-12-13) — Source line corrections, overlooked allocations, and task split
+
+- **Pacing & telemetry (`jx2-screens/src/main.rs`, `diagnostics.rs`):** `RedrawRequested` ends at line `733` (`734–738` is the `_ =>` arm). Line `627` runs `active.update_f3_paperdoll()` (which invokes `RolePreviewRenderer::render_to_view` with its own `queue.submit` when F3 is open). The `LoginPreview` branch (`629–673`) performs 3 internal `queue.submit` calls (`renderer.draw(&bg)`, `render_to_view`, `renderer.draw(&fg)`) with no standalone submit in `main.rs`. `log_startup` (`766–790`) logs raw `config.ini` values *before* CLI `--windowed`/`--resolution` overrides (`179–185`) and OS physical surface sizing. `BufferedLogWriter` is at `diagnostics.rs:48–112` (wired in `init_diagnostics` at `244–250`).
+- **Overlooked allocations & loading/dispatch seams:**
+  - `Model3D::evaluate_pose` (`jx2-render/src/model.rs:341–345`) allocates a redundant `resolved: Vec<Option<[[f32; 4]; 4]>>` alongside `states: Vec<BoneAnimState>`, which already holds `BoneAnimState::Resolved(...)`.
+  - `WorldMapRuntime::minimap_jpg_hash` (`jx2-screens/src/world_map_runtime.rs:278–288`) allocates a `Vec<u8>` on every call.
+  - `WorldRenderBridge::reconcile_active_entities_slice` has two additional callers in `render_bridge.rs`: `collect_scene_inner` (`872–890`, which already receives `camera` and `reconciler`) and `advance_visuals` (`802–806`, which has no camera). Furthermore, `jx2-world/tests/render_bridge_cache_tests.rs:937, 961, 988` asserts that player animation-only clip switches do **not** increment `load_attempts_total()`.
+  - `WorldGpuRenderer::record_world` (`jx2-screens/src/world_renderer.rs:451–455`) only chains `mesh_item.texture_hash` when `subset_texture_hashes.is_empty()`, whereas `entity_pipeline.rs:2329–2335` falls back per slot on `None` or out-of-range material indices.
+- **Task split & `U-1` ownership:** Original `TASK-22-86` was split into `TASK-22-86A` (pose scratch/pool + `Arc<[Option<u32>]>` subset hashes in `jx2-render`), `TASK-22-86B` (frame/key/borrowed-key reuse + conservative overhead culling), and `TASK-22-86C` (UI text vertex sink, cached radar metadata, and diff-guarded HUD sync). Original `TASK-22-87` was split into `TASK-22-87A` (B-1 budgeted visual & texture loading) and `TASK-22-87B` (B-4 `EntityRenderPipeline::record_scene_queues` phase partitioning and bind reuse). Under `U-1`, `TASK-22-86C`, `TASK-22-87A`, and `TASK-22-87B` own the matched post-change comparisons against the `TASK-22-85` baseline.
