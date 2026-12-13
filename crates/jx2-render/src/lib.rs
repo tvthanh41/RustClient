@@ -76,7 +76,10 @@ pub use npcres::{
     PlayerPaperdollResolvedRes, PlayerPartKind, PlayerWeaponRes, WeaponEntry,
 };
 pub use region_grid::{ActiveRegionGrid, RegionUpdateDiff, DEFAULT_GRID_CACHE_CAPACITY};
-pub use scene::{clear_color_target, sync_region_textures_to_atlas, WorldMapScene};
+pub use scene::{
+    clear_color_target, sync_region_textures_to_atlas, TerrainDecodeWorker, TerrainDrainSummary,
+    WorldMapScene,
+};
 pub use scene_queue::{
     calculate_isometric_sort_key, calculate_isometric_sort_key_mps, BlendMode, SceneItem,
     SceneLayer, SceneMeshItem, SceneQueue, SceneSortItem, SceneSpriteItem,

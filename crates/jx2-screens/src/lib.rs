@@ -27,4 +27,4 @@ pub use options::SharedAudioEngine;
 pub use world_map_runtime::WorldMapRuntime;
 pub use world_overlays::{emit_world_overhead_overlays, is_world_overlay_widget};
 pub use world_picking::{pick_ground_object, pick_world_entity, WorldHoverTarget};
-pub use world_renderer::WorldGpuRenderer;
+pub use world_renderer::{TerrainStreamingMode, WorldGpuRenderer};

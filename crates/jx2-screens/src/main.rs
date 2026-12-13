@@ -21,7 +21,7 @@ use jx2_screens::host::{
 use jx2_screens::install_root::{load_login_catalog, InstallRoot};
 use jx2_screens::options::LiveSettingsSink;
 use jx2_screens::role_preview::RolePreviewRenderer;
-use jx2_screens::WorldGpuRenderer;
+use jx2_screens::{TerrainStreamingMode, WorldGpuRenderer};
 use jx2_text::font::FontSet;
 use jx2_ui::render::{
     collect_sprite_keys, DrawItem, FontMetrics, PakSpriteSource, SpriteKey, UiRenderer,
@@ -240,7 +240,13 @@ impl ScreenApp {
         let world_renderer = if preview.is_some() {
             None
         } else {
-            Some(WorldGpuRenderer::new(&context, surface_size))
+            Some(
+                WorldGpuRenderer::new(&context, surface_size).with_terrain_streaming_mode(
+                    TerrainStreamingMode::Async {
+                        upload_budget: Duration::from_millis(2),
+                    },
+                ),
+            )
         };
         window.borrow().request_redraw();
 

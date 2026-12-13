@@ -3,6 +3,12 @@
 //! Provides a unified interface for the client game loop to load maps, handle input
 //! picking, step camera movement, and render terrain in a single call.
 
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
 use crate::atlas::{TerrainTextureAtlas, TileAtlasKey};
 use crate::camera_controller::{CameraController, CameraMode, MapPickResult};
 use crate::context::GraphicsContext;
@@ -43,6 +49,370 @@ pub fn clear_color_target(
         });
     }
     queue.submit(std::iter::once(encoder.finish()));
+}
+
+fn decode_terrain_tile(
+    vfs: &VirtualFileSystem,
+    key: TileAtlasKey,
+    is_ground: bool,
+) -> (TileAtlasKey, u32, u32, Option<Vec<u8>>) {
+    if let Ok(data) = vfs.read_file_by_hash(key.path_hash) {
+        if let Ok(spr) = SprFile::parse(&data) {
+            let frame_idx = (key.frame_index as usize).min(spr.frame_count().saturating_sub(1));
+            if let Ok(decoded) = spr.decode_frame(frame_idx) {
+                if decoded.width > 0 && decoded.height > 0 && !decoded.rgba.is_empty() {
+                    return (
+                        key,
+                        decoded.width as u32,
+                        decoded.height as u32,
+                        Some(decoded.rgba),
+                    );
+                }
+            }
+        }
+    }
+    if is_ground {
+        (key, 64, 64, None)
+    } else {
+        (key, 0, 0, None)
+    }
+}
+
+struct TerrainDecodeRequest {
+    generation: u64,
+    key: TileAtlasKey,
+    is_ground: bool,
+    vfs: Arc<VirtualFileSystem>,
+}
+
+struct TerrainDecodeResult {
+    generation: u64,
+    key: TileAtlasKey,
+    width: u32,
+    height: u32,
+    rgba: Option<Vec<u8>>,
+}
+
+/// Summary of a single drain or flush pass on [`TerrainDecodeWorker`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TerrainDrainSummary {
+    /// Number of decoded terrain tiles uploaded to the GPU atlas in this pass.
+    pub uploaded: usize,
+    /// `true` if `RenderError::AtlasFull` triggered `atlas.clear()` during this pass.
+    pub atlas_cleared: bool,
+}
+
+/// Background worker pool decoding terrain `.spr` tiles from PAK archives off the render thread.
+pub struct TerrainDecodeWorker {
+    request_tx: Option<mpsc::Sender<TerrainDecodeRequest>>,
+    result_rx: mpsc::Receiver<TerrainDecodeResult>,
+    workers: Vec<JoinHandle<()>>,
+    // INVARIANT: tracks keys queued for the current map_generation until drained on the main thread.
+    in_flight: HashSet<TileAtlasKey>,
+    current_generation: Arc<AtomicU64>,
+    shutdown: Arc<AtomicBool>,
+    atlas_cleared_in_active_set: bool,
+    fallback_rgba: Vec<u8>,
+}
+
+impl Default for TerrainDecodeWorker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TerrainDecodeWorker {
+    const WORKER_COUNT: usize = 2;
+
+    /// Spawns background worker threads for asynchronous terrain tile decoding.
+    #[must_use]
+    pub fn new() -> Self {
+        let (request_tx, request_rx) = mpsc::channel::<TerrainDecodeRequest>();
+        let (result_tx, result_rx) = mpsc::channel::<TerrainDecodeResult>();
+        let shared_rx = Arc::new(Mutex::new(request_rx));
+        let current_generation = Arc::new(AtomicU64::new(0));
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let mut workers = Vec::with_capacity(Self::WORKER_COUNT);
+
+        for idx in 0..Self::WORKER_COUNT {
+            let rx = Arc::clone(&shared_rx);
+            let tx = result_tx.clone();
+            let gen_atomic = Arc::clone(&current_generation);
+            let shutdown_flag = Arc::clone(&shutdown);
+            let handle = std::thread::Builder::new()
+                .name(format!("jx2-terrain-decode-{idx}"))
+                .spawn(move || loop {
+                    if shutdown_flag.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let req = match rx.lock() {
+                        Ok(guard) => guard.recv(),
+                        Err(_) => break,
+                    };
+                    let Ok(req) = req else {
+                        break;
+                    };
+                    if shutdown_flag.load(Ordering::Acquire) {
+                        break;
+                    }
+                    if req.generation != gen_atomic.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    let (key, width, height, rgba) =
+                        decode_terrain_tile(&req.vfs, req.key, req.is_ground);
+                    if shutdown_flag.load(Ordering::Acquire)
+                        || req.generation != gen_atomic.load(Ordering::Acquire)
+                    {
+                        continue;
+                    }
+                    if tx
+                        .send(TerrainDecodeResult {
+                            generation: req.generation,
+                            key,
+                            width,
+                            height,
+                            rgba,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                })
+                .expect("spawn terrain decode worker thread");
+            workers.push(handle);
+        }
+
+        Self {
+            request_tx: Some(request_tx),
+            result_rx,
+            workers,
+            in_flight: HashSet::new(),
+            current_generation,
+            shutdown,
+            atlas_cleared_in_active_set: false,
+            fallback_rgba: TerrainTextureAtlas::generate_fallback_tile_rgba(64, 64, 0),
+        }
+    }
+
+    /// Number of tiles currently queued or decoded and awaiting main-thread drain.
+    #[must_use]
+    pub fn in_flight_count(&self) -> usize {
+        self.in_flight.len()
+    }
+
+    /// Current map generation tag attached to newly queued decode requests.
+    #[must_use]
+    pub fn map_generation(&self) -> u64 {
+        self.current_generation.load(Ordering::Acquire)
+    }
+
+    /// Bumps the generation counter and drops in-flight tracking on map switch or cache clear.
+    pub fn reset_generation(&mut self) {
+        self.current_generation.fetch_add(1, Ordering::AcqRel);
+        self.in_flight.clear();
+        self.atlas_cleared_in_active_set = false;
+    }
+
+    /// Resets the clear-at-most-once guard when the active region set changes.
+    ///
+    /// Allows clearing stale allocations once if `atlas` currently holds prior tiles; skips
+    /// clearing when `atlas` is already empty so an overflowing single active set fails cleanly.
+    pub fn reset_atlas_clear_guard(&mut self, atlas: &TerrainTextureAtlas) {
+        self.atlas_cleared_in_active_set = atlas.packer().allocation_count() == 0;
+    }
+
+    /// Enqueues active region tiles missing from `atlas` and not already in flight.
+    pub fn enqueue_missing_tiles(
+        &mut self,
+        grid: &ActiveRegionGrid,
+        vfs: &Arc<VirtualFileSystem>,
+        atlas: &TerrainTextureAtlas,
+    ) {
+        let Some(tx) = self.request_tx.as_ref() else {
+            return;
+        };
+        let generation = self.map_generation();
+
+        for region in grid.active_regions() {
+            if region.is_empty {
+                continue;
+            }
+
+            let items = region
+                .ground_tiles
+                .iter()
+                .map(|tile| (tile.atlas_key, true))
+                .chain(
+                    region
+                        .ground_objects
+                        .iter()
+                        .map(|obj| (obj.atlas_key, false)),
+                )
+                .chain(
+                    region
+                        .buildin_objects
+                        .iter()
+                        .map(|obj| (obj.atlas_key, false)),
+                );
+
+            for (key, is_ground) in items {
+                if atlas.packer().contains(&key)
+                    || atlas.is_missing(&key)
+                    || !self.in_flight.insert(key)
+                {
+                    continue;
+                }
+                let req = TerrainDecodeRequest {
+                    generation,
+                    key,
+                    is_ground,
+                    vfs: Arc::clone(vfs),
+                };
+                if tx.send(req).is_err() {
+                    self.in_flight.remove(&key);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Drains ready current-generation tiles into `atlas` within `budget` (at least 1 tile if ready).
+    pub fn drain_decoded_with_budget(
+        &mut self,
+        atlas: &mut TerrainTextureAtlas,
+        queue: &wgpu::Queue,
+        budget: Duration,
+    ) -> TerrainDrainSummary {
+        let start = Instant::now();
+        let mut summary = TerrainDrainSummary::default();
+        loop {
+            if summary.uploaded >= 1 && start.elapsed() >= budget {
+                break;
+            }
+            match self.result_rx.try_recv() {
+                Ok(item) => {
+                    let (uploaded, cleared) = self.apply_decoded_result(item, atlas, queue);
+                    if uploaded {
+                        summary.uploaded += 1;
+                    }
+                    summary.atlas_cleared |= cleared;
+                }
+                Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => break,
+            }
+        }
+        summary
+    }
+
+    /// Blocks until all in-flight tiles for the current generation are decoded and drained.
+    pub fn flush_pending(
+        &mut self,
+        atlas: &mut TerrainTextureAtlas,
+        queue: &wgpu::Queue,
+    ) -> TerrainDrainSummary {
+        let mut summary = TerrainDrainSummary::default();
+        while !self.in_flight.is_empty() {
+            match self.result_rx.recv_timeout(Duration::from_secs(10)) {
+                Ok(item) => {
+                    let (uploaded, cleared) = self.apply_decoded_result(item, atlas, queue);
+                    if uploaded {
+                        summary.uploaded += 1;
+                    }
+                    summary.atlas_cleared |= cleared;
+                }
+                Err(_) => break,
+            }
+        }
+        while let Ok(item) = self.result_rx.try_recv() {
+            let (uploaded, cleared) = self.apply_decoded_result(item, atlas, queue);
+            if uploaded {
+                summary.uploaded += 1;
+            }
+            summary.atlas_cleared |= cleared;
+        }
+        summary
+    }
+
+    fn apply_decoded_result(
+        &mut self,
+        item: TerrainDecodeResult,
+        atlas: &mut TerrainTextureAtlas,
+        queue: &wgpu::Queue,
+    ) -> (bool, bool) {
+        if item.generation != self.map_generation() {
+            return (false, false);
+        }
+        self.in_flight.remove(&item.key);
+
+        let upload_res = if let Some(buf) = item.rgba.as_deref() {
+            atlas.upload_tile(Some(queue), item.key, item.width, item.height, buf)
+        } else if item.width > 0 && item.height > 0 {
+            atlas.upload_tile(
+                Some(queue),
+                item.key,
+                item.width,
+                item.height,
+                &self.fallback_rgba,
+            )
+        } else {
+            atlas.mark_missing(item.key);
+            return (false, false);
+        };
+
+        match upload_res {
+            Ok(_) => (true, false),
+            Err(err @ RenderError::AtlasFull { .. }) => {
+                if !self.atlas_cleared_in_active_set && atlas.packer().allocation_count() > 0 {
+                    tracing::info!(
+                        "TerrainTextureAtlas full during async upload; clearing stale tiles"
+                    );
+                    atlas.clear();
+                    self.atlas_cleared_in_active_set = true;
+                    let retry_pixels = item.rgba.as_deref().unwrap_or(&self.fallback_rgba);
+                    if let Err(retry_err) = atlas.upload_tile(
+                        Some(queue),
+                        item.key,
+                        item.width,
+                        item.height,
+                        retry_pixels,
+                    ) {
+                        tracing::warn!(
+                            error = ?retry_err,
+                            key = ?item.key,
+                            "Skipping terrain tile upload after atlas clear"
+                        );
+                        return (false, true);
+                    }
+                    return (true, true);
+                }
+                tracing::warn!(
+                    error = ?err,
+                    key = ?item.key,
+                    "TerrainTextureAtlas full; skipping terrain tile upload"
+                );
+                (false, false)
+            }
+            Err(err) => {
+                tracing::warn!(
+                    error = ?err,
+                    key = ?item.key,
+                    w = item.width,
+                    h = item.height,
+                    "Skipping terrain tile upload"
+                );
+                (false, false)
+            }
+        }
+    }
+}
+
+impl Drop for TerrainDecodeWorker {
+    fn drop(&mut self) {
+        self.shutdown.store(true, Ordering::Release);
+        self.request_tx.take();
+        for handle in self.workers.drain(..) {
+            let _ = handle.join();
+        }
+    }
 }
 
 /// Synchronizes and uploads all ground tiles and ground/buildin objects from active regions
@@ -125,29 +495,7 @@ fn sync_region_textures_to_atlas_opt(
         use rayon::prelude::*;
         let mut decoded_items: Vec<_> = pending
             .into_par_iter()
-            .map(|item| {
-                if let Ok(data) = vfs.read_file_by_hash(item.key.path_hash) {
-                    if let Ok(spr) = SprFile::parse(&data) {
-                        let frame_idx = (item.key.frame_index as usize)
-                            .min(spr.frame_count().saturating_sub(1));
-                        if let Ok(decoded) = spr.decode_frame(frame_idx) {
-                            if decoded.width > 0 && decoded.height > 0 && !decoded.rgba.is_empty() {
-                                return (
-                                    item.key,
-                                    decoded.width as u32,
-                                    decoded.height as u32,
-                                    Some(decoded.rgba),
-                                );
-                            }
-                        }
-                    }
-                }
-                if item.is_ground {
-                    (item.key, 64, 64, None)
-                } else {
-                    (item.key, 0, 0, None)
-                }
-            })
+            .map(|item| decode_terrain_tile(vfs, item.key, item.is_ground))
             .collect();
 
         decoded_items.sort_by_key(|a| std::cmp::Reverse(a.2));

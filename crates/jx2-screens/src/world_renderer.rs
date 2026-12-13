@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::sync::Arc;
+use std::time::Duration;
 
 use jx2_combat::MissilePhase;
 use jx2_render::{
@@ -15,9 +16,9 @@ use jx2_render::{
     BlendMode, CameraUniform, Effect3eFile, EffectKeyTracks, EntityPipelineCacheStats,
     EntityRenderPipeline, EntityTextureCache, GraphicsContext, IsometricCamera, MeshFile, MeshId,
     MeshSubset, MeshVertex, Model3D, SceneItem, SceneLayer, SceneQueue, SkeletalPose,
-    SkinnedSceneUniforms, SprFile, SpriteQuad, TerrainBatchBuilder, TerrainRenderer,
-    TerrainTextureAtlas, TimeAmbientTable, WorldMpsCoord, DEFAULT_TICK_MS, Z_ELEVATION_FACTOR,
-    Z_ELEVATION_SHIFT,
+    SkinnedSceneUniforms, SprFile, SpriteQuad, TerrainBatchBuilder, TerrainDecodeWorker,
+    TerrainRenderer, TerrainTextureAtlas, TimeAmbientTable, WorldMpsCoord, DEFAULT_TICK_MS,
+    Z_ELEVATION_FACTOR, Z_ELEVATION_SHIFT,
 };
 use jx2_vfs::VirtualFileSystem;
 use jx2_world::{
@@ -64,11 +65,20 @@ fn create_depth_target(
     (texture, view)
 }
 
+/// Terrain tile decoding and GPU upload scheduling mode for `WorldGpuRenderer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerrainStreamingMode {
+    Sync,
+    Async { upload_budget: Duration },
+}
+
 /// GPU-side world renderer executing Terrain -> Skinned Entities on a shared encoder.
 pub struct WorldGpuRenderer {
     atlas: TerrainTextureAtlas,
     batch_builder: TerrainBatchBuilder,
     terrain: TerrainRenderer,
+    terrain_streaming_mode: TerrainStreamingMode,
+    terrain_worker: TerrainDecodeWorker,
     entity_pipeline: EntityRenderPipeline,
     tex_cache: EntityTextureCache,
     depth_texture: wgpu::Texture,
@@ -121,6 +131,8 @@ impl WorldGpuRenderer {
             atlas,
             batch_builder,
             terrain,
+            terrain_streaming_mode: TerrainStreamingMode::Sync,
+            terrain_worker: TerrainDecodeWorker::new(),
             entity_pipeline,
             tex_cache,
             depth_texture,
@@ -140,6 +152,28 @@ impl WorldGpuRenderer {
             type6_model_cache: HashMap::new(),
             vfx_scene: SceneQueue::new(),
         }
+    }
+
+    #[must_use]
+    pub const fn with_terrain_streaming_mode(mut self, mode: TerrainStreamingMode) -> Self {
+        self.terrain_streaming_mode = mode;
+        self
+    }
+
+    #[must_use]
+    pub fn with_terrain_atlas_size_for_test(mut self, ctx: &GraphicsContext, size: u32) -> Self {
+        let size = size.max(1);
+        self.atlas = TerrainTextureAtlas::new(size, size, Some(ctx.device()));
+        self
+    }
+
+    pub fn flush_pending_terrain_uploads_for_test(&mut self, queue: &wgpu::Queue) {
+        self.terrain_worker.flush_pending(&mut self.atlas, queue);
+    }
+
+    #[must_use]
+    pub fn terrain_in_flight_count_for_test(&self) -> usize {
+        self.terrain_worker.in_flight_count()
     }
 
     #[must_use]
@@ -172,7 +206,6 @@ impl WorldGpuRenderer {
     }
 
     fn clear_terrain_atlas_if_nonempty(&mut self) {
-        // Skip zero-filling the up to 256 MiB CPU atlas backing buffer when already empty.
         if self.atlas.packer().allocation_count() > 0 {
             self.atlas.clear();
         }
@@ -180,6 +213,7 @@ impl WorldGpuRenderer {
 
     pub fn clear_map_cache(&mut self) {
         self.clear_terrain_atlas_if_nonempty();
+        self.terrain_worker.reset_generation();
         self.uploaded_map_id = None;
         self.uploaded_map_generation = 0;
         self.missing_textures.clear();
@@ -208,13 +242,42 @@ impl WorldGpuRenderer {
             let map_changed = self.uploaded_map_id != Some(grid.map_id());
             if map_changed {
                 self.clear_terrain_atlas_if_nonempty();
+                self.terrain_worker.reset_generation();
                 self.uploaded_map_id = Some(grid.map_id());
             }
-            if map_changed || self.uploaded_map_generation != inputs.map_generation {
-                let uploaded =
-                    sync_region_textures_to_atlas(grid, vfs, &mut self.atlas, ctx.queue());
-                tracing::info!(map_id = ?grid.map_id(), uploaded, "terrain textures uploaded");
-                self.uploaded_map_generation = inputs.map_generation;
+            match self.terrain_streaming_mode {
+                TerrainStreamingMode::Sync => {
+                    if map_changed || self.uploaded_map_generation != inputs.map_generation {
+                        let uploaded =
+                            sync_region_textures_to_atlas(grid, vfs, &mut self.atlas, ctx.queue());
+                        tracing::info!(map_id = ?grid.map_id(), uploaded, "terrain textures uploaded");
+                        self.uploaded_map_generation = inputs.map_generation;
+                    }
+                }
+                TerrainStreamingMode::Async { upload_budget } => {
+                    if map_changed || self.uploaded_map_generation != inputs.map_generation {
+                        self.terrain_worker.reset_atlas_clear_guard(&self.atlas);
+                        self.terrain_worker
+                            .enqueue_missing_tiles(grid, vfs, &self.atlas);
+                        self.uploaded_map_generation = inputs.map_generation;
+                    }
+                    let drain = self.terrain_worker.drain_decoded_with_budget(
+                        &mut self.atlas,
+                        ctx.queue(),
+                        upload_budget,
+                    );
+                    if drain.uploaded > 0 {
+                        tracing::debug!(
+                            map_id = ?grid.map_id(),
+                            uploaded = drain.uploaded,
+                            "terrain textures streamed"
+                        );
+                    }
+                    if drain.atlas_cleared {
+                        self.terrain_worker
+                            .enqueue_missing_tiles(grid, vfs, &self.atlas);
+                    }
+                }
             }
             let quads = self
                 .batch_builder
