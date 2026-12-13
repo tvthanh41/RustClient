@@ -1107,6 +1107,15 @@ impl EntityRenderPipeline {
         self.mesh_cache.set_capacity(capacity);
     }
 
+    /// Removes cached model and sprite bind groups referencing evicted texture keys.
+    pub fn invalidate_texture_bind_groups(&mut self, tex_cache_id: u64, evicted_keys: &[u32]) {
+        for &tex_key in evicted_keys {
+            let key = (tex_cache_id, Some(tex_key));
+            self.model_bind_groups.remove(&key);
+            self.sprite_bind_groups.remove(&key);
+        }
+    }
+
     fn sync_model_bind_group_cache_generations(&mut self) {
         let gens = (self.model_slab.generation, self.bone_storage.generation);
         if self.cached_slab_generations != gens {
@@ -2297,6 +2306,12 @@ pub fn build_preview_world_transform(yaw_rad: f32, scale: f32, offset_y: f32) ->
 
 static NEXT_TEXTURE_CACHE_ID: AtomicU64 = AtomicU64::new(1);
 
+struct CachedEntityTexture {
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    last_used_frame: std::cell::Cell<u64>,
+}
+
 /// GPU 2D Texture Cache for 3D Entity `.tga` textures.
 pub struct EntityTextureCache {
     /// Monotonic identity distinguishing separate `EntityTextureCache` instances for BindGroup caching.
@@ -2308,7 +2323,8 @@ pub struct EntityTextureCache {
     /// Linear filtering sampler with repeat wrap mode.
     pub sampler: wgpu::Sampler,
     /// Uploaded textures keyed by 32-bit VFS path hash.
-    textures: HashMap<u32, (wgpu::Texture, wgpu::TextureView)>,
+    textures: HashMap<u32, CachedEntityTexture>,
+    current_frame: u64,
 }
 
 impl EntityTextureCache {
@@ -2364,7 +2380,20 @@ impl EntityTextureCache {
             fallback_view,
             sampler,
             textures: HashMap::new(),
+            current_frame: 0,
         }
+    }
+
+    /// Monotonic identifier of this cache instance for BindGroup keying.
+    #[inline]
+    pub fn cache_id(&self) -> u64 {
+        self.cache_id
+    }
+
+    /// Updates the current frame counter used to stamp subsequent uploads and lookups.
+    #[inline]
+    pub fn touch_frame(&mut self, frame: u64) {
+        self.current_frame = frame;
     }
 
     /// Uploads an RGBA8 image into the cache under `tex_hash` if not already present.
@@ -2377,7 +2406,11 @@ impl EntityTextureCache {
         height: u32,
         rgba: &[u8],
     ) {
-        if self.textures.contains_key(&tex_hash) || width == 0 || height == 0 {
+        if let Some(entry) = self.textures.get(&tex_hash) {
+            entry.last_used_frame.set(self.current_frame);
+            return;
+        }
+        if width == 0 || height == 0 {
             return;
         }
         let expected_len = (width as usize) * (height as usize) * 4;
@@ -2416,13 +2449,56 @@ impl EntityTextureCache {
             size,
         );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.textures.insert(tex_hash, (texture, view));
+        self.textures.insert(
+            tex_hash,
+            CachedEntityTexture {
+                _texture: texture,
+                view,
+                last_used_frame: std::cell::Cell::new(self.current_frame),
+            },
+        );
     }
 
-    /// Looks up a cached texture view by its 32-bit VFS path hash.
+    /// Looks up a cached texture view by its 32-bit VFS path hash and updates its LRU frame.
     #[inline]
     pub fn get_view(&self, tex_hash: u32) -> Option<&wgpu::TextureView> {
-        self.textures.get(&tex_hash).map(|(_, v)| v)
+        self.textures.get(&tex_hash).map(|entry| {
+            entry.last_used_frame.set(self.current_frame);
+            &entry.view
+        })
+    }
+
+    /// Evicts entries unused since `min_frame` first, then oldest entries above `max_entries`.
+    pub fn evict_unused_before(&mut self, min_frame: u64, max_entries: usize) -> Vec<u32> {
+        let mut evicted: Vec<u32> = if min_frame > 0 {
+            let stale: Vec<u32> = self
+                .textures
+                .iter()
+                .filter_map(|(&key, entry)| {
+                    (entry.last_used_frame.get() < min_frame).then_some(key)
+                })
+                .collect();
+            for &key in &stale {
+                self.textures.remove(&key);
+            }
+            stale
+        } else {
+            Vec::new()
+        };
+        if self.textures.len() > max_entries {
+            let mut remaining: Vec<(u64, u32)> = self
+                .textures
+                .iter()
+                .map(|(&key, entry)| (entry.last_used_frame.get(), key))
+                .collect();
+            remaining.sort_unstable();
+            let excess = self.textures.len() - max_entries;
+            for (_, key) in remaining.into_iter().take(excess) {
+                self.textures.remove(&key);
+                evicted.push(key);
+            }
+        }
+        evicted
     }
 
     /// Returns the number of uploaded textures in the cache.

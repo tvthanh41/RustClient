@@ -31,6 +31,9 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
 const ISOMETRIC_DEPTH_RANGE: f32 = 50000.0;
 const MAX_TERRAIN_ATLAS_DIM: u32 = 8192;
 const MIN_MISSILE_SPRITE_DIM_PX: f32 = 24.0;
+const VFX_CACHE_CAP: usize = 256;
+const SPR_FRAME_CACHE_CAP: usize = 1024;
+const TEX_CACHE_CAP: usize = 1024;
 // Offset above 32-bit entity dw_ids so additive missiles sort after entities at equal depth.
 const MISSILE_ENTITY_ID_BASE: u64 = 1 << 40;
 const SKILL_EFFECT_ENTITY_ID_BASE: u64 = 2 << 40;
@@ -40,6 +43,90 @@ struct CachedSprFrame {
     tex_key: u32,
     width: f32,
     height: f32,
+}
+
+struct LruEntry<V> {
+    value: V,
+    last_used_frame: u64,
+}
+
+struct LruCacheMap<K, V> {
+    entries: HashMap<K, LruEntry<V>>,
+    capacity: usize,
+}
+
+impl<K: Eq + std::hash::Hash, V> LruCacheMap<K, V> {
+    fn new(capacity: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            capacity: capacity.max(1),
+        }
+    }
+
+    fn get(&mut self, key: &K, frame: u64) -> Option<&V> {
+        let entry = self.entries.get_mut(key)?;
+        entry.last_used_frame = frame;
+        Some(&entry.value)
+    }
+
+    fn get_mut(&mut self, key: &K, frame: u64) -> Option<&mut V> {
+        let entry = self.entries.get_mut(key)?;
+        entry.last_used_frame = frame;
+        Some(&mut entry.value)
+    }
+
+    fn contains_key(&mut self, key: &K, frame: u64) -> bool {
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.last_used_frame = frame;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn insert(&mut self, key: K, value: V, frame: u64)
+    where
+        K: Clone,
+    {
+        if !self.entries.contains_key(&key) && self.entries.len() >= self.capacity {
+            if let Some(evict_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used_frame)
+                .map(|(k, _)| k.clone())
+            {
+                self.entries.remove(&evict_key);
+            }
+        }
+        self.entries.insert(
+            key,
+            LruEntry {
+                value,
+                last_used_frame: frame,
+            },
+        );
+    }
+
+    fn evict_unused_before(&mut self, min_frame: u64) {
+        self.entries
+            .retain(|_, entry| entry.last_used_frame >= min_frame);
+    }
+
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// Snapshot of `WorldGpuRenderer` CPU/GPU cache entry counts for eviction tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorldCacheStatsForTest {
+    pub tex_cache_len: usize,
+    pub effect_3e_len: usize,
+    pub spr_len: usize,
+    pub spr_frame_len: usize,
+    pub mesh_len: usize,
+    pub ani_len: usize,
+    pub type6_model_len: usize,
 }
 
 fn create_depth_target(
@@ -86,16 +173,17 @@ pub struct WorldGpuRenderer {
     viewport: (u32, u32),
     uploaded_map_id: Option<u32>,
     uploaded_map_generation: u64,
+    frame_counter: u64,
     missing_textures: HashSet<u32>,
-    effect_3e_cache: HashMap<u32, Arc<Effect3eFile>>,
-    spr_cache: HashMap<u32, SprFile>,
-    spr_frame_cache: HashMap<(u32, usize), CachedSprFrame>,
-    mesh_cache: HashMap<u32, Option<Arc<MeshFile>>>,
-    ani_cache: HashMap<u32, Option<Arc<AnimationSetFile>>>,
+    effect_3e_cache: LruCacheMap<u32, Arc<Effect3eFile>>,
+    spr_cache: LruCacheMap<u32, SprFile>,
+    spr_frame_cache: LruCacheMap<(u32, usize), CachedSprFrame>,
+    mesh_cache: LruCacheMap<u32, Option<Arc<MeshFile>>>,
+    ani_cache: LruCacheMap<u32, Option<Arc<AnimationSetFile>>>,
     unit_quad_mesh: Arc<MeshFile>,
     unit_sphere_cache: HashMap<(u32, u32), Arc<MeshFile>>,
     unit_cylinder_cache: HashMap<(u32, i16, i16), Arc<MeshFile>>,
-    type6_model_cache: HashMap<(u32, u32), Model3D>,
+    type6_model_cache: LruCacheMap<(u32, u32), Model3D>,
     vfx_scene: SceneQueue,
 }
 
@@ -140,16 +228,17 @@ impl WorldGpuRenderer {
             viewport: (width, height),
             uploaded_map_id: None,
             uploaded_map_generation: 0,
+            frame_counter: 0,
             missing_textures: HashSet::new(),
-            effect_3e_cache: HashMap::new(),
-            spr_cache: HashMap::new(),
-            spr_frame_cache: HashMap::new(),
-            mesh_cache: HashMap::new(),
-            ani_cache: HashMap::new(),
+            effect_3e_cache: LruCacheMap::new(VFX_CACHE_CAP),
+            spr_cache: LruCacheMap::new(VFX_CACHE_CAP),
+            spr_frame_cache: LruCacheMap::new(SPR_FRAME_CACHE_CAP),
+            mesh_cache: LruCacheMap::new(VFX_CACHE_CAP),
+            ani_cache: LruCacheMap::new(VFX_CACHE_CAP),
             unit_quad_mesh: Arc::new(build_unit_quad_mesh()),
             unit_sphere_cache: HashMap::new(),
             unit_cylinder_cache: HashMap::new(),
-            type6_model_cache: HashMap::new(),
+            type6_model_cache: LruCacheMap::new(VFX_CACHE_CAP),
             vfx_scene: SceneQueue::new(),
         }
     }
@@ -195,6 +284,28 @@ impl WorldGpuRenderer {
         self.entity_pipeline.set_mesh_cache_capacity(capacity);
     }
 
+    #[must_use]
+    pub fn cache_stats_for_test(&self) -> WorldCacheStatsForTest {
+        WorldCacheStatsForTest {
+            tex_cache_len: self.tex_cache.len(),
+            effect_3e_len: self.effect_3e_cache.len(),
+            spr_len: self.spr_cache.len(),
+            spr_frame_len: self.spr_frame_cache.len(),
+            mesh_len: self.mesh_cache.len(),
+            ani_len: self.ani_cache.len(),
+            type6_model_len: self.type6_model_cache.len(),
+        }
+    }
+
+    pub fn evict_tex_cache_for_test(&mut self, min_frame: u64, max_entries: usize) -> Vec<u32> {
+        let evicted = self.tex_cache.evict_unused_before(min_frame, max_entries);
+        if !evicted.is_empty() {
+            self.entity_pipeline
+                .invalidate_texture_bind_groups(self.tex_cache.cache_id(), &evicted);
+        }
+        evicted
+    }
+
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         if width == 0 || height == 0 {
             return;
@@ -211,12 +322,32 @@ impl WorldGpuRenderer {
         }
     }
 
+    fn prune_map_caches(&mut self) {
+        let evicted = self
+            .tex_cache
+            .evict_unused_before(self.frame_counter, TEX_CACHE_CAP);
+        if !evicted.is_empty() {
+            self.entity_pipeline
+                .invalidate_texture_bind_groups(self.tex_cache.cache_id(), &evicted);
+        }
+        self.effect_3e_cache.evict_unused_before(self.frame_counter);
+        self.spr_cache.evict_unused_before(self.frame_counter);
+        self.spr_frame_cache.evict_unused_before(self.frame_counter);
+        self.mesh_cache.evict_unused_before(self.frame_counter);
+        self.ani_cache.evict_unused_before(self.frame_counter);
+        self.type6_model_cache
+            .evict_unused_before(self.frame_counter);
+    }
+
     pub fn clear_map_cache(&mut self) {
         self.clear_terrain_atlas_if_nonempty();
         self.terrain_worker.reset_generation();
         self.uploaded_map_id = None;
         self.uploaded_map_generation = 0;
         self.missing_textures.clear();
+        self.frame_counter = self.frame_counter.wrapping_add(1);
+        self.tex_cache.touch_frame(self.frame_counter);
+        self.prune_map_caches();
     }
 
     /// Records terrain and entity render passes onto `encoder` without submitting.
@@ -232,6 +363,8 @@ impl WorldGpuRenderer {
         inputs: &WorldRenderInputs<'_>,
         _now_ms: u32,
     ) {
+        self.frame_counter = self.frame_counter.wrapping_add(1);
+        self.tex_cache.touch_frame(self.frame_counter);
         let mut target_cleared = false;
 
         let ambient = inputs
@@ -244,6 +377,7 @@ impl WorldGpuRenderer {
                 self.clear_terrain_atlas_if_nonempty();
                 self.terrain_worker.reset_generation();
                 self.uploaded_map_id = Some(grid.map_id());
+                self.prune_map_caches();
             }
             match self.terrain_streaming_mode {
                 TerrainStreamingMode::Sync => {
@@ -447,6 +581,11 @@ impl WorldGpuRenderer {
                 );
             }
             target_cleared = true;
+            let evicted = self.tex_cache.evict_unused_before(0, TEX_CACHE_CAP);
+            if !evicted.is_empty() {
+                self.entity_pipeline
+                    .invalidate_texture_bind_groups(self.tex_cache.cache_id(), &evicted);
+            }
         }
 
         if !target_cleared {
@@ -676,19 +815,21 @@ impl WorldGpuRenderer {
             if raw_hash == 0 || self.missing_textures.contains(&raw_hash) {
                 return None;
             }
-            let effect = if let Some(cached) = self.effect_3e_cache.get(&raw_hash) {
-                Arc::clone(cached)
-            } else {
-                let parsed = read_raw_vfs_bytes(vfs, path, raw_hash)
-                    .and_then(|bytes| Effect3eFile::parse(&bytes).ok());
-                let Some(parsed) = parsed else {
-                    self.note_missing_texture(raw_hash, ".3e missing or parse failed");
-                    return None;
+            let effect =
+                if let Some(cached) = self.effect_3e_cache.get(&raw_hash, self.frame_counter) {
+                    Arc::clone(cached)
+                } else {
+                    let parsed = read_raw_vfs_bytes(vfs, path, raw_hash)
+                        .and_then(|bytes| Effect3eFile::parse(&bytes).ok());
+                    let Some(parsed) = parsed else {
+                        self.note_missing_texture(raw_hash, ".3e missing or parse failed");
+                        return None;
+                    };
+                    let arc = Arc::new(parsed);
+                    self.effect_3e_cache
+                        .insert(raw_hash, Arc::clone(&arc), self.frame_counter);
+                    arc
                 };
-                let arc = Arc::new(parsed);
-                self.effect_3e_cache.insert(raw_hash, Arc::clone(&arc));
-                arc
-            };
 
             if !looping && effect.duration_ms > 0 && elapsed_ms > effect.duration_ms as f32 {
                 return Some(0);
@@ -1031,7 +1172,7 @@ impl WorldGpuRenderer {
         raw_path: &[u8],
         elapsed_ms: f32,
     ) -> Option<CachedSprFrame> {
-        if !self.spr_cache.contains_key(&spr_hash) {
+        if !self.spr_cache.contains_key(&spr_hash, self.frame_counter) {
             if self.missing_textures.contains(&spr_hash) {
                 return None;
             }
@@ -1042,7 +1183,7 @@ impl WorldGpuRenderer {
                 self.note_missing_texture(spr_hash, ".spr load or parse failed");
                 return None;
             };
-            self.spr_cache.insert(spr_hash, spr);
+            self.spr_cache.insert(spr_hash, spr, self.frame_counter);
         }
         self.decode_cached_spr_frame(ctx, spr_hash, elapsed_ms, None, 0, 0)
     }
@@ -1059,7 +1200,7 @@ impl WorldGpuRenderer {
         tex_loop: u32,
         effect_duration_ms: u32,
     ) -> Option<CachedSprFrame> {
-        if !self.spr_cache.contains_key(&spr_hash) {
+        if !self.spr_cache.contains_key(&spr_hash, self.frame_counter) {
             if self.missing_textures.contains(&spr_hash) {
                 return None;
             }
@@ -1071,7 +1212,7 @@ impl WorldGpuRenderer {
                 self.note_missing_texture(spr_hash, ".3e spr load or parse failed");
                 return None;
             };
-            self.spr_cache.insert(spr_hash, spr);
+            self.spr_cache.insert(spr_hash, spr, self.frame_counter);
         }
         self.decode_cached_spr_frame(
             ctx,
@@ -1092,7 +1233,7 @@ impl WorldGpuRenderer {
         tex_loop: u32,
         effect_duration_ms: u32,
     ) -> Option<CachedSprFrame> {
-        let spr = self.spr_cache.get(&spr_hash)?;
+        let spr = self.spr_cache.get(&spr_hash, self.frame_counter)?;
         let frame_count = spr.frame_count().max(1);
         // `represent3.dll 0x1001e9ca`: when `tex_fps > 0`, frame step is `spr.interval * tex_fps` ms;
         // when `tex_fps <= 0` (`0x1001e9a8`), use `effect_duration_ms / frame_count`, adding `tex_loop` as start offset.
@@ -1122,8 +1263,13 @@ impl WorldGpuRenderer {
         };
         let frame_idx = (step.wrapping_add(tex_loop as usize)) % frame_count;
 
-        if let Some(&cached) = self.spr_frame_cache.get(&(spr_hash, frame_idx)) {
-            return Some(cached);
+        if let Some(&cached) = self
+            .spr_frame_cache
+            .get(&(spr_hash, frame_idx), self.frame_counter)
+        {
+            if self.tex_cache.get_view(cached.tex_key).is_some() {
+                return Some(cached);
+            }
         }
 
         let Ok(decoded) = spr.decode_frame(frame_idx) else {
@@ -1147,7 +1293,8 @@ impl WorldGpuRenderer {
             width: f32::from(decoded.width),
             height: f32::from(decoded.height),
         };
-        self.spr_frame_cache.insert((spr_hash, frame_idx), cached);
+        self.spr_frame_cache
+            .insert((spr_hash, frame_idx), cached, self.frame_counter);
         Some(cached)
     }
 
@@ -1160,7 +1307,7 @@ impl WorldGpuRenderer {
         if hash == 0 {
             return None;
         }
-        if let Some(cached) = self.mesh_cache.get(&hash) {
+        if let Some(cached) = self.mesh_cache.get(&hash, self.frame_counter) {
             return cached.as_ref().map(Arc::clone);
         }
         let parsed = read_vfs_gbk(vfs, mesh_path)
@@ -1171,7 +1318,7 @@ impl WorldGpuRenderer {
             self.note_missing_texture(hash, ".3e mesh missing or parse failed");
         }
         self.mesh_cache
-            .insert(hash, parsed.as_ref().map(Arc::clone));
+            .insert(hash, parsed.as_ref().map(Arc::clone), self.frame_counter);
         parsed
     }
 
@@ -1184,7 +1331,7 @@ impl WorldGpuRenderer {
         if hash == 0 {
             return None;
         }
-        if let Some(cached) = self.ani_cache.get(&hash) {
+        if let Some(cached) = self.ani_cache.get(&hash, self.frame_counter) {
             return cached.as_ref().map(Arc::clone);
         }
         let parsed = read_vfs_gbk(vfs, ani_path)
@@ -1194,7 +1341,8 @@ impl WorldGpuRenderer {
         if parsed.is_none() {
             self.note_missing_texture(hash, ".3e ani missing or parse failed");
         }
-        self.ani_cache.insert(hash, parsed.as_ref().map(Arc::clone));
+        self.ani_cache
+            .insert(hash, parsed.as_ref().map(Arc::clone), self.frame_counter);
         parsed
     }
 
@@ -1244,7 +1392,10 @@ impl WorldGpuRenderer {
         let ani_hash = ani_path.map_or(0, hash_gbk_path);
         let cache_key = (mesh_hash, ani_hash);
 
-        if !self.type6_model_cache.contains_key(&cache_key) {
+        if !self
+            .type6_model_cache
+            .contains_key(&cache_key, self.frame_counter)
+        {
             let mesh = self.resolve_mesh_gbk(vfs, mesh_path)?;
             let ani = ani_path.and_then(|p| self.resolve_ani_gbk(vfs, p));
             let mut model = Model3D::new(Arc::clone(&mesh), None, ani.clone());
@@ -1252,10 +1403,13 @@ impl WorldGpuRenderer {
                 let clip_name = first_clip.name.clone();
                 model.set_clip(&clip_name);
             }
-            self.type6_model_cache.insert(cache_key, model);
+            self.type6_model_cache
+                .insert(cache_key, model, self.frame_counter);
         }
 
-        let model = self.type6_model_cache.get_mut(&cache_key)?;
+        let model = self
+            .type6_model_cache
+            .get_mut(&cache_key, self.frame_counter)?;
         if let Some(first_clip) = model.anim_set.as_ref().and_then(|a| a.clips.first()) {
             let clip_dur = first_clip.total_duration_ms();
             model.set_looping(looping);
@@ -1796,5 +1950,40 @@ fn missile_phase_fallback_color(phase: MissilePhase) -> Option<[f32; 4]> {
         MissilePhase::Fly => Some([1.0, 0.85, 0.25, 0.9]),
         MissilePhase::Collision => Some([1.0, 0.35, 0.15, 0.95]),
         MissilePhase::Vanish => Some([0.7, 0.9, 1.0, 0.6]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LruCacheMap;
+
+    #[test]
+    fn lru_cache_map_evicts_oldest_frame_and_respects_hit_refresh() {
+        let mut cache = LruCacheMap::new(2);
+        cache.insert(1u32, "a", 1);
+        cache.insert(2u32, "b", 2);
+        assert_eq!(cache.len(), 2);
+
+        // Refresh key 1 on frame 3 so key 2 (frame 2) becomes the LRU entry.
+        assert_eq!(cache.get(&1, 3), Some(&"a"));
+        assert!(cache.contains_key(&1, 3));
+
+        // Overwriting an existing key at capacity must not evict any other entry.
+        cache.insert(1, "a2", 3);
+        assert_eq!(cache.len(), 2);
+
+        // Inserting a new key past capacity evicts key 2 (oldest frame), keeping key 1 and key 3.
+        cache.insert(3, "c", 4);
+        assert_eq!(cache.len(), 2);
+        assert_eq!(cache.get(&2, 4), None);
+        assert_eq!(cache.get(&1, 4), Some(&"a2"));
+        assert_eq!(cache.get(&3, 4), Some(&"c"));
+
+        // Touching key 1 on frame 5 and pruning `< 5` drops key 3 (frame 4).
+        assert_eq!(cache.get_mut(&1, 5), Some(&mut "a2"));
+        cache.evict_unused_before(5);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.get(&1, 5), Some(&"a2"));
+        assert_eq!(cache.get(&3, 5), None);
     }
 }
