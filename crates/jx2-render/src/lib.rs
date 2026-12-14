@@ -36,7 +36,7 @@ pub use coords::{
     RegionCoord, ScreenCoord, WorldMpsCoord, BASE_ZOOM_DIVISOR, BASE_ZOOM_OFFSET, CELL_MPS_SIZE,
     DEFAULT_CAMERA_ZOOM, LOOKAT_Y_OFFSET, REGION_CELL_HEIGHT, REGION_CELL_WIDTH, REGION_MPS_HEIGHT,
     REGION_MPS_WIDTH, SUBCELL_FIXED_SCALE, SUBCELL_FIXED_SHIFT, Z_ELEVATION_FACTOR,
-    Z_ELEVATION_SHIFT,
+    Z_ELEVATION_SCREEN_FACTOR, Z_ELEVATION_SHIFT,
 };
 pub use entity_pipeline::{
     build_preview_ortho_view_proj, build_preview_view_proj, build_preview_world_transform,

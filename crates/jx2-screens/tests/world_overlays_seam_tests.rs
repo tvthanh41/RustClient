@@ -1207,7 +1207,7 @@ fn partial_overlays_survive_zoom_and_offset() {
     // 1. Top-edge selected entity: head/nameplate is above y=0, but foot selection ring is visible inside [0, 600].
     // With default zoom=6000 (scale=10/9), center_y=300, LOOKAT_Y_OFFSET=80:
     // foot.y = 300 + ((y - (LOCAL_MPS.1 - 80)) * 0.5) * (10/9).
-    // dy = -600 -> dy_cam = -520 -> foot.y = 11.1 (ring [6..16] visible!), stature_offset = 60 -> head.y = -104 (above y=0!).
+    // dy = -600 -> dy_cam = -520 -> foot.y = 11.1 (ring [6..16] visible!), stature_offset = 130 -> head.y = -113.9 (above y=0!).
     let top_ring_id = 3001;
     let top_ring_mps = (LOCAL_MPS.0 - 80, LOCAL_MPS.1 - 600);
     spawn_npc_or_player(
@@ -1222,7 +1222,7 @@ fn partial_overlays_survive_zoom_and_offset() {
     );
 
     // 2. Bottom-edge entity: foot is below y=600, but head HP bar + nameplate poke into [0, 600].
-    // dy = +620 -> foot.y = 650 (below viewport!), stature_offset = 60 -> head.y = 650 - 103 = 547 (HP bar + name visible!).
+    // dy = +620 -> foot.y = 650 (below viewport at 1.0x!), stature_offset = 130 -> head.y = 537.5 (HP bar + name visible!).
     let bottom_hp_id = 3002;
     let bottom_hp_mps = (LOCAL_MPS.0 + 40, LOCAL_MPS.1 + 620);
     spawn_npc_or_player(
@@ -1302,7 +1302,7 @@ fn partial_overlays_survive_zoom_and_offset() {
         let session = host.world_session_mut().expect("session");
         for id in [top_ring_id, bottom_hp_id, right_bubble_id, offset_name_id] {
             let key = session.sim.world.get_by_dw_id(id).expect("entity key");
-            session.sim.world.get_mut(key).unwrap().stature_offset = 60;
+            session.sim.world.get_mut(key).unwrap().stature_offset = 130;
         }
         let top_key = session
             .sim

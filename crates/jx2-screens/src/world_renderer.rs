@@ -18,7 +18,7 @@ use jx2_render::{
     MeshSubset, MeshVertex, Model3D, SceneItem, SceneLayer, SceneQueue, SkeletalPose,
     SkinnedSceneUniforms, SprFile, SpriteQuad, TerrainBatchBuilder, TerrainDecodeWorker,
     TerrainRenderer, TerrainTextureAtlas, TimeAmbientTable, WorldMpsCoord, DEFAULT_TICK_MS,
-    Z_ELEVATION_FACTOR, Z_ELEVATION_SHIFT,
+    Z_ELEVATION_SCREEN_FACTOR,
 };
 use jx2_vfs::VirtualFileSystem;
 use jx2_world::{
@@ -1734,8 +1734,7 @@ fn build_3e_world_transform_with_pivot(
         [-sin_yaw, 0.0, cos_yaw, 0.0],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    let elevation_factor = Z_ELEVATION_FACTOR as f32 / (1 << Z_ELEVATION_SHIFT) as f32;
-    let inv_elev = 1.0 / elevation_factor;
+    let inv_elev = 1.0 / Z_ELEVATION_SCREEN_FACTOR;
     let basis_m = [
         [1.0, 0.0, 0.0, 0.0],
         [0.0, 0.0, inv_elev, 0.0],

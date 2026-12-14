@@ -3203,9 +3203,9 @@ mod tests {
                 screen_x,
                 expected_screen.x
             );
-            // Elevation uses discrete integer bit shift `((z * 887) >> 9)` on CPU
-            // while GPU matrix performs continuous floating-point evaluation `z * (887.0 / 512.0)`.
-            // The maximum sub-pixel truncation difference is (511 / 512) * scale < 1.0 pixel.
+            // Elevation uses discrete integer bit shift `0.5 * ((z * 887) >> 9)` on CPU
+            // while GPU matrix performs continuous floating-point evaluation `z * Z_ELEVATION_SCREEN_FACTOR` (`887.0 / 1024.0`).
+            // The maximum sub-pixel truncation difference is 0.5 * (511 / 512) * scale < 1.0 pixel.
             assert!(
                 (screen_y - expected_screen.y).abs() < 1.0,
                 "Screen Y mismatch at ({}, {}, {}): matrix={} vs camera={}",

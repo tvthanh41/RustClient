@@ -52,6 +52,11 @@ pub const Z_ELEVATION_FACTOR: i32 = 887;
 /// Note: `887 / 512 = 1.732421875 ≈ √3`.
 pub const Z_ELEVATION_SHIFT: i32 = 9;
 
+/// Screen-Y elevation scale per world-Z unit (`0.5 * 887 / 512 = 887 / 1024 ≈ 0.86621094`).
+/// See `docs/evidence/overhead-nameplate-stature-height.md` (`represent3.dll 0x10029f58`, `0x1002a442`).
+pub const Z_ELEVATION_SCREEN_FACTOR: f32 =
+    Z_ELEVATION_FACTOR as f32 / (1 << (Z_ELEVATION_SHIFT + 1)) as f32;
+
 /// 2D Region Coordinate identifying a `512 x 1024` MPS region on the world map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct RegionCoord {
@@ -349,7 +354,8 @@ impl IsometricCamera {
     /// Employs:
     /// - 2:1 isometric vertical foreshortening (`dy * 0.5`)
     /// - Vertical LookAt camera offset `LOOKAT_Y_OFFSET = 80`
-    /// - Vertical elevation projection: `((world.z - focus_z) * 887) >> 9`
+    /// - Vertical elevation projection in world-Y: `((world.z - focus_z) * 887) >> 9`
+    ///   (halved with `dy` into screen-Y; see `docs/evidence/overhead-nameplate-stature-height.md`)
     /// - Viewport centering & zoom scaling
     pub fn world_to_screen(&self, world: WorldMpsCoord) -> ScreenCoord {
         let cam_x = self.focus_x;
@@ -358,14 +364,14 @@ impl IsometricCamera {
         let dx = (world.x - cam_x) as f32;
         let dy = (world.y - cam_y) as f32;
         let delta_z = world.z - self.focus_z;
-        let elevation_px = ((delta_z * Z_ELEVATION_FACTOR) >> Z_ELEVATION_SHIFT) as f32;
+        let elevation_world_y = ((delta_z * Z_ELEVATION_FACTOR) >> Z_ELEVATION_SHIFT) as f32;
 
         let scale = self.zoom_scale();
         let center_x = self.viewport_width as f32 * 0.5;
         let center_y = self.viewport_height as f32 * 0.5;
 
         let screen_x = center_x + dx * scale;
-        let screen_y = center_y + (dy * 0.5 - elevation_px) * scale;
+        let screen_y = center_y + ((dy - elevation_world_y) * 0.5) * scale;
 
         ScreenCoord::new(screen_x, screen_y)
     }
@@ -404,7 +410,7 @@ impl IsometricCamera {
         let (cam_y, inv_depth_span) = self.isometric_depth_params(depth_range);
         let focus_z = self.focus_z as f32;
 
-        let elevation_factor = Z_ELEVATION_FACTOR as f32 / (1 << Z_ELEVATION_SHIFT) as f32; // 887.0 / 512.0
+        let elevation_factor = Z_ELEVATION_SCREEN_FACTOR; // 887.0 / 1024.0
 
         let col0 = [2.0 * scale / w, 0.0, 0.0, 0.0];
         let col1 = [0.0, -scale / h, -inv_depth_span, 0.0];
@@ -439,10 +445,10 @@ impl IsometricCamera {
         let rel_y = (screen.y - center_y) / scale;
 
         let delta_z = z - self.focus_z;
-        let elevation_px = ((delta_z * Z_ELEVATION_FACTOR) >> Z_ELEVATION_SHIFT) as f32;
+        let elevation_world_y = ((delta_z * Z_ELEVATION_FACTOR) >> Z_ELEVATION_SHIFT) as f32;
 
         let world_x = (cam_x as f64 + rel_x as f64).round() as i32;
-        let world_y = (cam_y as f64 + (rel_y as f64 + elevation_px as f64) * 2.0).round() as i32;
+        let world_y = (cam_y as f64 + rel_y as f64 * 2.0 + elevation_world_y as f64).round() as i32;
 
         WorldMpsCoord::new(world_x, world_y, z)
     }
@@ -472,8 +478,7 @@ pub fn build_entity_world_transform(
     scale_pct: f32,
 ) -> [[f32; 4]; 4] {
     let s = (scale_pct / 100.0).max(0.01);
-    let elev_factor = Z_ELEVATION_FACTOR as f32 / (1 << Z_ELEVATION_SHIFT) as f32; // 887.0 / 512.0
-    let s_z = s / elev_factor;
+    let s_z = s / Z_ELEVATION_SCREEN_FACTOR;
     let (sin_y, cos_y) = yaw_radians.sin_cos();
 
     [
@@ -658,9 +663,69 @@ mod tests {
         let ground = cam.world_to_screen(WorldMpsCoord::new(0, 0, 0));
         let elevated = cam.world_to_screen(WorldMpsCoord::new(0, 0, 512));
 
-        // Delta Y due to elevation (512 * 887) >> 9 = 887 pixels upwards
+        // Delta Y due to elevation: 0.5 * ((512 * 887) >> 9) = 443.5 pixels upwards.
         assert_eq!(elevated.x, ground.x);
-        assert_eq!(ground.y - elevated.y, 887.0);
+        assert_eq!(ground.y - elevated.y, 443.5);
+    }
+
+    #[test]
+    fn test_screen_to_world_z_matches_represent3() {
+        let mut cam = IsometricCamera::new(800, 600);
+        cam.look_at(1000, 2000, Some(5500)); // scale = 1.0
+        let cam_y = cam.focus_y - LOOKAT_Y_OFFSET;
+
+        for (screen_y, z) in [(300.0_f32, 0_i32), (350.0, 130), (240.0, 512), (310.0, -64)] {
+            let world = cam.screen_to_world(ScreenCoord::new(400.0, screen_y), z);
+            let rel_y = screen_y - 300.0;
+            let expected_y =
+                (cam_y as f64 + rel_y as f64 * 2.0 + (((z * 887) >> 9) as f64)).round() as i32;
+            assert_eq!(world.x, 1000);
+            assert_eq!(
+                world.y, expected_y,
+                "mismatch for screen_y={screen_y}, z={z}"
+            );
+            assert_eq!(world.z, z);
+        }
+    }
+
+    #[test]
+    fn test_entity_world_transform_preserves_screen_height() {
+        let mut cam = IsometricCamera::new(1024, 768);
+        let mps = WorldMpsCoord::new(5000, 6000, 0);
+
+        for (zoom, scale_pct) in [(5500, 100.0_f32), (6000, 60.0), (8200, 75.0)] {
+            cam.look_at(mps.x, mps.y, Some(zoom));
+            let vp = cam.build_isometric_view_proj(50000.0);
+            let model = build_entity_world_transform(mps, 0.0, scale_pct);
+
+            let project_local = |local: [f32; 4]| -> (f32, f32) {
+                // Direct3D row-vector convention: world = local * model.
+                let mut w = [0.0_f32; 4];
+                for c in 0..4 {
+                    w[c] = local[0] * model[0][c]
+                        + local[1] * model[1][c]
+                        + local[2] * model[2][c]
+                        + local[3] * model[3][c];
+                }
+                // WGSL column-major matrix multiplication: clip = vp * world.
+                let clip_x = vp[0][0] * w[0] + vp[1][0] * w[1] + vp[2][0] * w[2] + vp[3][0] * w[3];
+                let clip_y = vp[0][1] * w[0] + vp[1][1] * w[1] + vp[2][1] * w[2] + vp[3][1] * w[3];
+                let screen_x = (clip_x + 1.0) * 0.5 * cam.viewport_width as f32;
+                let screen_y = (1.0 - clip_y) * 0.5 * cam.viewport_height as f32;
+                (screen_x, screen_y)
+            };
+
+            let (foot_x, foot_y) = project_local([0.0, 0.0, 0.0, 1.0]);
+            let (head_x, head_y) = project_local([0.0, 100.0, 0.0, 1.0]);
+            let expected_dy = -100.0 * (scale_pct / 100.0) * cam.zoom_scale();
+
+            assert!((head_x - foot_x).abs() < 1e-4);
+            assert!(
+                ((head_y - foot_y) - expected_dy).abs() < 1e-3,
+                "zoom={zoom}, scale_pct={scale_pct}: got dy={}, expected {expected_dy}",
+                head_y - foot_y
+            );
+        }
     }
 
     #[test]

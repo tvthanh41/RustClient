@@ -225,11 +225,11 @@ fn expected_iso_screen(cam: &IsometricCamera, mps_x: i32, mps_y: i32, total_z: i
     let dx = (mps_x - cam_x) as f32;
     let dy = (mps_y - cam_y) as f32;
     let delta_z = total_z - cam.focus_z;
-    let elev_px = ((delta_z * 887) >> 9) as f32;
+    let elev_world_y = ((delta_z * 887) >> 9) as f32;
     let scale = (cam.zoom - 1000) as f32 / 4500.0;
     let cx = cam.viewport_width as f32 * 0.5;
     let cy = cam.viewport_height as f32 * 0.5;
-    ScreenCoord::new(cx + dx * scale, cy + (dy * 0.5 - elev_px) * scale)
+    ScreenCoord::new(cx + dx * scale, cy + ((dy - elev_world_y) * 0.5) * scale)
 }
 
 #[test]

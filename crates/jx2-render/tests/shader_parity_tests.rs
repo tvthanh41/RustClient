@@ -6,6 +6,7 @@ use jx2_render::{
     clear_color_target, BlendMode, EntityRenderPipeline, EntityTextureCache, GraphicsContext,
     IsometricCamera, MeshFile, MeshSubset, MeshVertex, Model3D, RenderConfig, SceneLayer,
     SceneQueue, SkeletalPose, SkinnedSceneUniforms, SpriteQuad, MAT4_IDENTITY,
+    Z_ELEVATION_SCREEN_FACTOR,
 };
 
 fn create_depth_24_plus(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
@@ -818,31 +819,33 @@ fn test_closer_3d_mesh_depth_occludes_behind_entity_sprite() {
     camera.look_at(500, 500, Some(5500));
     const DEPTH_RANGE: f32 = 50000.0;
 
-    // Closer 3D opaque mesh projecting onto screen [40..88, 40..88] at world_y in [452..548], z=23.09.
+    // Closer 3D opaque mesh projecting onto screen [40..88, 40..88] at world_y in [452..548],
+    // canceling LOOKAT_Y_OFFSET * 0.5 = 40 px via z = 40.0 / Z_ELEVATION_SCREEN_FACTOR.
+    let mesh_world_z = 40.0 / Z_ELEVATION_SCREEN_FACTOR;
     let mesh_vertices = vec![
         MeshVertex {
-            position: [476.0, 452.0, 23.09],
+            position: [476.0, 452.0, mesh_world_z],
             normal: [0.0, 0.0, 1.0],
             uv: [0.0, 0.0],
             bone_indices: [0; 4],
             bone_weights: [0.0; 4],
         },
         MeshVertex {
-            position: [524.0, 452.0, 23.09],
+            position: [524.0, 452.0, mesh_world_z],
             normal: [0.0, 0.0, 1.0],
             uv: [1.0, 0.0],
             bone_indices: [0; 4],
             bone_weights: [0.0; 4],
         },
         MeshVertex {
-            position: [524.0, 548.0, 23.09],
+            position: [524.0, 548.0, mesh_world_z],
             normal: [0.0, 0.0, 1.0],
             uv: [1.0, 1.0],
             bone_indices: [0; 4],
             bone_weights: [0.0; 4],
         },
         MeshVertex {
-            position: [476.0, 548.0, 23.09],
+            position: [476.0, 548.0, mesh_world_z],
             normal: [0.0, 0.0, 1.0],
             uv: [0.0, 1.0],
             bone_indices: [0; 4],
@@ -862,7 +865,7 @@ fn test_closer_3d_mesh_depth_occludes_behind_entity_sprite() {
         sockets: Vec::new(),
         max_blend_weights_per_vertex: 0,
     });
-    let mesh_z = camera.project_isometric_depth(452.0, 23.09, DEPTH_RANGE);
+    let mesh_z = camera.project_isometric_depth(452.0, mesh_world_z, DEPTH_RANGE);
     let behind_depth_z = camera.project_isometric_depth(380.0, 0.0, DEPTH_RANGE);
     let front_depth_z = camera.project_isometric_depth(600.0, 0.0, DEPTH_RANGE);
     assert!(

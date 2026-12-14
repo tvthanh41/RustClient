@@ -7,7 +7,7 @@ use jx2_render::{
     build_entity_world_transform, calculate_isometric_sort_key, mat4_mul, BlendMode,
     GraphicsContext, IsometricCamera, MeshFile, RenderConfig, SceneItem, SceneLayer, SkeletalPose,
     WorldMpsCoord, EFFECT_3E_MAGIC_3DE, MESH_MAGIC, MIN_MESH_HEADER_SIZE, SPR_MAGIC,
-    Z_ELEVATION_FACTOR, Z_ELEVATION_SHIFT,
+    Z_ELEVATION_SCREEN_FACTOR,
 };
 use jx2_screens::world_renderer::{build_3e_socket_world_transform, build_3e_world_transform};
 use jx2_screens::{WorldGpuRenderer, WorldRenderInputs};
@@ -240,7 +240,7 @@ fn make_socket_world(
 
 #[test]
 fn build_3e_socket_world_transform_scales_by_060_and_places_at_hand_socket() {
-    let elev = Z_ELEVATION_FACTOR as f32 / (1 << Z_ELEVATION_SHIFT) as f32;
+    let elev = Z_ELEVATION_SCREEN_FACTOR;
     let entity_mps = WorldMpsCoord::new(500, 420, 0);
     let s_hl_local = [-18.0, 46.0, 6.0];
     let s_hl_world = make_socket_world(entity_mps, 0, 60.0, s_hl_local);

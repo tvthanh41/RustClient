@@ -2121,8 +2121,9 @@ fn is_overhead_potentially_visible(
         z_above = z_above.saturating_add(20);
     }
 
-    // Matches `IsometricCamera::world_to_screen` Z elevation factor (`887 / 512 * scale`).
-    let top_margin_px = (z_above as f32) * (887.0 / 512.0) * scale + top_element_px + 24.0;
+    // Matches `IsometricCamera::world_to_screen` Z elevation factor (`887 / 1024 * scale`).
+    let top_margin_px =
+        (z_above as f32) * jx2_render::Z_ELEVATION_SCREEN_FACTOR * scale + top_element_px + 24.0;
     let bottom_margin_px = 24.0;
 
     let vp_w = camera.viewport_width.max(1) as f32;
