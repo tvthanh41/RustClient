@@ -22,8 +22,8 @@ use crate::entity::{EntityKey, NpcKind, WorldEntity};
 use crate::error::{NpcVisualError, WorldError};
 use crate::fsm::NpcDoing;
 use crate::nameplate::{
-    build_overhead_with_offset, OverheadDisplayOptions, OverheadOverlayDescriptor,
-    OVERHEAD_FONT_SIZE_PX,
+    build_overhead_with_offset, doing_overhead_extra_z, OverheadDisplayOptions,
+    OverheadOverlayDescriptor, OVERHEAD_FONT_SIZE_PX,
 };
 use crate::overhead_color::NameColorPalette;
 use crate::player_visual::{
@@ -94,6 +94,40 @@ pub(crate) fn duration_identity(
             .unwrap_or(entity.npc_res_type.as_str())
             .to_string();
         DurationIdentity::NormalNpc { display_type }
+    }
+}
+
+/// Visual identity subset that governs `WorldEntity::stature_offset` (`sync_entity_stature`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StatureIdentity {
+    pub is_player: bool,
+    pub display_type: String,
+    pub mounted: bool,
+    pub horse_id: i16,
+}
+
+/// Derives the stature-relevant visual identity from authoritative world state.
+pub(crate) fn stature_identity(
+    entity: &WorldEntity,
+    templates: &NpcTemplateTable,
+) -> StatureIdentity {
+    let is_player = entity.kind == NpcKind::Player;
+    let display_type = if is_player {
+        select_player_body(entity.figure, entity.sex)
+            .body_type
+            .as_str()
+            .to_string()
+    } else {
+        templates
+            .res_type_override(&entity.title)
+            .unwrap_or(entity.npc_res_type.as_str())
+            .to_string()
+    };
+    StatureIdentity {
+        is_player,
+        display_type,
+        mounted: entity.equipment.is_riding,
+        horse_id: entity.equipment.ids.horse,
     }
 }
 
@@ -1782,6 +1816,22 @@ impl WorldRenderBridge {
         }
     }
 
+    /// Resolves and writes `WorldEntity::stature_offset` from `人物类型.txt`, mounted `+35`,
+    /// and `特殊坐骑动作路径表.txt` (`0x005f3a90..0x005f3b63`).
+    /// See `docs/evidence/overhead-nameplate-stature-height.md` (§2.2–2.3).
+    pub fn sync_entity_stature(&self, world: &mut WorldState, key: EntityKey) -> Option<i32> {
+        let id = stature_identity(world.get(key)?, &world.templates);
+        let height = self.registry.resolve_stature_height(
+            &id.display_type,
+            id.mounted,
+            i32::from(id.horse_id),
+        );
+        if let Some(entity) = world.get_mut(key) {
+            entity.stature_offset = height;
+        }
+        Some(height)
+    }
+
     /// Populates `WorldEntity::action_durations` from cached `.ani` clip metadata without loading
     /// meshes, materials, or textures, caching the resulting inventory by [`DurationIdentity`].
     pub fn prepare_entity_durations(
@@ -2071,7 +2121,10 @@ fn is_overhead_potentially_visible(
     let head = camera.world_to_screen(WorldMpsCoord::new(
         visual_mps.0,
         visual_mps.1,
-        entity.map_z.saturating_add(entity.stature_offset),
+        entity
+            .map_z
+            .saturating_add(entity.stature_offset)
+            .saturating_add(doing_overhead_extra_z(entity)),
     ));
     if !foot.x.is_finite() || !foot.y.is_finite() || !head.x.is_finite() || !head.y.is_finite() {
         return true;

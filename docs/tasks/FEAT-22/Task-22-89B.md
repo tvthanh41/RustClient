@@ -1,6 +1,6 @@
 # TASK-22-89B: Populate Entity Stature Height (`U-7-1`), Mount Offsets, and Doing `extra_z` (`U-7-4`)
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3.5h
@@ -95,13 +95,14 @@ Expect: 4 passed, 0 failed.
 - `character_name_color.ini` color resolution, stall banner formatting, chat bubble layout, or `jx2-protocol` wire offsets.
 
 ## Done when
-- [ ] `NpcResRegistry` loads `特殊坐骑动作路径表.txt` (`Height` gated by `!AniPath.is_empty()`), defaults empty `高度` to `0.0`, and exposes `resolve_stature_height`; live-synced players/NPCs populate `stature_offset` so `标准男主角` projects HP bar `112.5 px` and nameplate `129.5 px` above feet at `zoom = 5500`.
-- [ ] All 4 tests in `overhead_stature_height_tests` and the new `npcres_tests` stature tests pass (production callers: `NpcResRegistry::load_from_vfs`, `WorldSimulation::apply_decoded_server_packet -> WorldRenderBridge::sync_entity_stature`, `build_overhead_with_offset`, `is_overhead_potentially_visible`).
-- [ ] Scoped tests pass: `cargo test -p jx2-render --lib --test npcres_tests`, `cargo test -p jx2-world --lib --test overhead_stature_height_tests --test world_overhead_tests --test persist_sfx_tests --test leap_skill_tests --test tick_tests --test render_bridge_tests --test render_frame_reuse_tests --test player_equip_appearance_tests --test world_mode_sync_tests --test world_quest_marker_tests`, and `cargo test -p jx2-screens --lib --test world_overlays_seam_tests --test stall_world_and_player_menu_tests --test viewport_left_click_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test npcres_tests -- -D warnings`, `cargo clippy -p jx2-world --lib --test overhead_stature_height_tests --test world_overhead_tests --test persist_sfx_tests --test leap_skill_tests --test tick_tests --test render_bridge_tests --test render_frame_reuse_tests --test player_equip_appearance_tests --test world_mode_sync_tests --test world_quest_marker_tests -- -D warnings`, `cargo clippy -p jx2-screens --lib --test world_overlays_seam_tests --test stall_world_and_player_menu_tests --test viewport_left_click_tests -- -D warnings`, `cargo check -p jx2-app`, and `cargo fmt -p jx2-render -p jx2-world -p jx2-screens -- --check`.
-- [ ] Sweep: `git grep -n "stature_offset" crates/jx2-world/src/` confirms `WorldRenderBridge::sync_entity_stature` is the single production writer (besides `0` at spawn constructors) and all readers (`nameplate.rs`, `render_bridge.rs`) consume it directly.
-- [ ] No field/state is written without a production reader.
+- [x] `NpcResRegistry` loads `特殊坐骑动作路径表.txt` (`Height` gated by `!AniPath.is_empty()`), defaults empty `高度` to `0.0`, and exposes `resolve_stature_height`; live-synced players/NPCs populate `stature_offset` so `标准男主角` projects HP bar `112.5 px` and nameplate `129.5 px` above feet at `zoom = 5500`.
+- [x] All 4 tests in `overhead_stature_height_tests` and the new `npcres_tests` stature tests pass (production callers: `NpcResRegistry::load_from_vfs`, `WorldSimulation::apply_decoded_server_packet -> WorldRenderBridge::sync_entity_stature`, `build_overhead_with_offset`, `is_overhead_potentially_visible`).
+- [x] Scoped tests pass: `cargo test -p jx2-render --lib --test npcres_tests`, `cargo test -p jx2-world --lib --test overhead_stature_height_tests --test world_overhead_tests --test persist_sfx_tests --test leap_skill_tests --test tick_tests --test render_bridge_tests --test render_frame_reuse_tests --test player_equip_appearance_tests --test world_mode_sync_tests --test world_quest_marker_tests`, and `cargo test -p jx2-screens --lib --test world_overlays_seam_tests --test stall_world_and_player_menu_tests --test viewport_left_click_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test npcres_tests -- -D warnings`, `cargo clippy -p jx2-world --lib --test overhead_stature_height_tests --test world_overhead_tests --test persist_sfx_tests --test leap_skill_tests --test tick_tests --test render_bridge_tests --test render_frame_reuse_tests --test player_equip_appearance_tests --test world_mode_sync_tests --test world_quest_marker_tests -- -D warnings`, `cargo clippy -p jx2-screens --lib --test world_overlays_seam_tests --test stall_world_and_player_menu_tests --test viewport_left_click_tests -- -D warnings`, `cargo check -p jx2-app`, and `cargo fmt -p jx2-render -p jx2-world -p jx2-screens -- --check`.
+- [x] Sweep: `git grep -n "stature_offset" crates/jx2-world/src/` confirms `WorldRenderBridge::sync_entity_stature` is the single production writer (besides `0` at spawn constructors) and all readers (`nameplate.rs`, `render_bridge.rs`) consume it directly.
+- [x] No field/state is written without a production reader.
 
 ## Log (one line per work session, maximum 5)
 - 2026-12-13: Architect — Created task from `z_unpacked.exe` `0x0047da3b`/`0x004f7830`/`0x005f3a90` disassembly and `jx2-world` audit.
 - 2026-12-14: 4 Neon — Reviewed and refined task spec: added `AniPath` gate & 0-based indexing, `equipment.is_riding` + `ids.horse`, `NpcSecondarySync` + `StatureIdentity` guard, `SpecialSkill`/`Special1..=3` `extra_z`, and scoped Quality Gate §8 checks.
+- 2026-12-14: 4 Neon — Implemented `NpcResRegistry::special_mount_heights`/`resolve_stature_height`, `WorldRenderBridge::sync_entity_stature` via `StatureIdentity` in `tick.rs`, and `doing_overhead_extra_z` in `nameplate.rs`/`render_bridge.rs`; tests 247 passed (100 jx2-render, 75 jx2-world, 72 jx2-screens); clippy/check/fmt clean.

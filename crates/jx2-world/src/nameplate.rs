@@ -5,7 +5,7 @@
 
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 
-use crate::entity::{EntityKey, NpcKind, NpcQuestMarker};
+use crate::entity::{EntityKey, NpcKind, NpcQuestMarker, WorldEntity};
 use crate::fsm::NpcDoing;
 use crate::overhead_color::{
     resolve_hp_bar_colors, HpBarColors, NameColorPalette, STALL_TEXT_COLOR_ARGB,
@@ -156,6 +156,24 @@ pub struct OverheadOverlayDescriptor {
 
 pub type NameplateDescriptor = OverheadOverlayDescriptor;
 
+/// Legacy `extra_z` (`0x004f78e0..0x004f79ec`): Sit (`0x0d`) ramp to `-45` and 3-phase leap (`0x0e..=0x10`) arc `0..=+100`.
+/// See `docs/evidence/overhead-nameplate-stature-height.md` (§2.4).
+pub(crate) fn doing_overhead_extra_z(entity: &WorldEntity) -> i32 {
+    match entity.doing {
+        NpcDoing::SpecialSkill => -((entity.cur_frame.min(22) as i32) * 45 / 22),
+        NpcDoing::Special1 => {
+            if entity.cur_frame >= 5 {
+                ((entity.cur_frame - 5).saturating_mul(25)).min(100) as i32
+            } else {
+                0
+            }
+        }
+        NpcDoing::Special2 => 100,
+        NpcDoing::Special3 => 100i32.saturating_sub((entity.cur_frame.min(4) as i32) * 25),
+        _ => 0,
+    }
+}
+
 /// Builds the CPU overhead health-bar and text-stack descriptor for `target_key`
 /// (`0x004f7680..0x004faf47`).
 #[must_use]
@@ -200,7 +218,10 @@ pub fn build_overhead_with_offset(
     let base_world = WorldMpsCoord::new(
         mps.x.saturating_add(dx),
         mps.y.saturating_add(dy),
-        entity.map_z.saturating_add(entity.stature_offset),
+        entity
+            .map_z
+            .saturating_add(entity.stature_offset)
+            .saturating_add(doing_overhead_extra_z(entity)),
     );
     let project = |z_off: i32| {
         camera.world_to_screen(WorldMpsCoord::new(

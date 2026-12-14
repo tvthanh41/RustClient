@@ -1325,3 +1325,93 @@ fn normal_npc_row_tracks_zero_based_first_row_wins() {
     assert_eq!(registry.normal_npc_row("野狼"), Some(2));
     assert_eq!(registry.normal_npc_row("不存在的NPC"), None);
 }
+
+#[test]
+fn resolve_stature_height_handles_base_empty_normal_and_special_mounts() {
+    let char_tsv = concat!(
+        "人物显示类型\t人物类型\t资源文件路经\t阴影大小\t高度\t缩放比例\t头部\t躯体\t下身\t坐骑\t躯体基本动作\t坐骑基本动作\n",
+        "标准男主角\t主角\t\\image\\player\t2\t130\t60\t\t\t\t\t\t\n",
+        "饿狼\t普通npc\t\\image\\npc\t2\t80\t70\t\t\t\t\t\t\n",
+        "箱子\t普通npc\t\\image\\npc\t1\t\t50\t\t\t\t\t\t\n",
+    );
+    let mut special_tsv = String::from("Name\tAniPath\tHeight\n");
+    for row in 0..=75 {
+        match row {
+            1 => special_tsv.push_str("马01\t\t0\n"),
+            46 => special_tsv.push_str("玉麒麟\t\\image\\horse\\qilin\t50\n"),
+            49 => special_tsv.push_str("象\t\\image\\horse\\elephant\t100\n"),
+            75 => special_tsv.push_str("斑马\t\t50\n"),
+            _ => special_tsv.push_str("占位\t\t0\n"),
+        }
+    }
+
+    let mut registry = NpcResRegistry::new_empty();
+    registry.parse_character_types(&jx2_data::TabDocument::parse(char_tsv).expect("char tab"));
+    registry.parse_special_mount_heights(
+        &jx2_data::TabDocument::parse(&special_tsv).expect("special mount tab"),
+    );
+
+    assert_eq!(registry.character_types["箱子"].height, 0.0);
+    assert_eq!(registry.resolve_stature_height("标准男主角", false, 0), 130);
+    assert_eq!(registry.resolve_stature_height("饿狼", false, 0), 80);
+    assert_eq!(registry.resolve_stature_height("箱子", false, 0), 0);
+    assert_eq!(registry.resolve_stature_height("未知类型", false, 0), 0);
+
+    // Mounted: +35 base horse offset plus special Height only when AniPath is non-empty.
+    assert_eq!(
+        registry.resolve_stature_height("标准男主角", true, 1),
+        130 + 35
+    );
+    assert_eq!(
+        registry.resolve_stature_height("标准男主角", true, 46),
+        130 + 35 + 50
+    );
+    assert_eq!(
+        registry.resolve_stature_height("标准男主角", true, 49),
+        130 + 35 + 100
+    );
+    assert_eq!(
+        registry.resolve_stature_height("标准男主角", true, 75),
+        130 + 35
+    );
+    assert!(!registry.special_mount_heights.contains_key(&75));
+
+    // Dismounted with retained horse_id=46 must not add +35 or special height.
+    assert_eq!(
+        registry.resolve_stature_height("标准男主角", false, 46),
+        130
+    );
+}
+
+#[test]
+fn real_pak_stature_heights_match_character_types_and_special_mounts() {
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    if !client_path.exists() {
+        eprintln!("Skipping real client test: client folder not found");
+        return;
+    }
+
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in ["settings_c.pak", "settings.pak"] {
+        let p = data_dir.join(pak_name);
+        if p.exists() {
+            let archive = PakArchive::open(&p).expect("Open PAK archive");
+            vfs.add_package(archive);
+        }
+    }
+
+    let registry = NpcResRegistry::load_from_vfs(&vfs).expect("Load NpcResRegistry from VFS");
+    assert_eq!(registry.resolve_stature_height("标准男主角", false, 0), 130);
+    assert_eq!(registry.resolve_stature_height("饿狼", false, 0), 80);
+    assert_eq!(registry.resolve_stature_height("箱子", false, 0), 0);
+    assert_eq!(registry.resolve_stature_height("未知类型", false, 0), 0);
+    assert_eq!(registry.resolve_stature_height("标准男主角", true, 1), 165);
+    assert_eq!(registry.resolve_stature_height("标准男主角", true, 46), 215);
+    assert_eq!(registry.resolve_stature_height("标准男主角", true, 49), 265);
+    assert_eq!(registry.resolve_stature_height("标准男主角", true, 75), 165);
+    assert_eq!(
+        registry.resolve_stature_height("标准男主角", false, 46),
+        130
+    );
+}

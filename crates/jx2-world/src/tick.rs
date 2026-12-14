@@ -16,7 +16,7 @@ use crate::error::WorldError;
 use crate::fsm::NpcDoing;
 use crate::nameplate::OverheadDisplayOptions;
 use crate::overhead_color::NameColorPalette;
-use crate::render_bridge::{duration_identity, RenderFrame, WorldRenderBridge};
+use crate::render_bridge::{duration_identity, stature_identity, RenderFrame, WorldRenderBridge};
 use crate::sync::{
     doing_from_command_id, resolve_npc_normal_initial_total_frames, WorldSyncHandler,
 };
@@ -41,6 +41,7 @@ fn packet_identity_target_dw_id(packet: &ServerPacket) -> Option<u32> {
         ServerPacket::NpcNormalSync(p) => Some(p.id),
         ServerPacket::NpcMedSync(p) => Some(p.id),
         ServerPacket::NpcSyncWithoutPos(p) => Some(p.id),
+        ServerPacket::NpcSecondarySync(p) => Some(p.id),
         ServerPacket::NpcTagValueSync(p) => Some(p.npc_id),
         _ => None,
     }
@@ -125,6 +126,7 @@ impl WorldSimulation {
                     (
                         key,
                         duration_identity(e, &self.world.templates),
+                        stature_identity(e, &self.world.templates),
                         e.duration_fallbacks,
                     )
                 })
@@ -171,12 +173,24 @@ impl WorldSimulation {
         }
 
         if let Some(after_key) = target_dw_id.and_then(|id| self.world.get_by_dw_id(id)) {
-            let after_id = self
-                .world
-                .get(after_key)
-                .map(|e| duration_identity(e, &self.world.templates));
-            let changed = match (&before, &after_id) {
-                (Some((bk, bid, _)), Some(aid)) => *bk != after_key || bid != aid,
+            let after_ids = self.world.get(after_key).map(|e| {
+                (
+                    duration_identity(e, &self.world.templates),
+                    stature_identity(e, &self.world.templates),
+                )
+            });
+            let stature_changed = match (&before, &after_ids) {
+                (Some((bk, _, bsid, _)), Some((_, asid))) => *bk != after_key || bsid != asid,
+                (None, Some(_)) => true,
+                _ => false,
+            };
+            if stature_changed {
+                let _ = self
+                    .render_bridge
+                    .sync_entity_stature(&mut self.world, after_key);
+            }
+            let changed = match (&before, &after_ids) {
+                (Some((bk, bid, _, _)), Some((aid, _))) => *bk != after_key || bid != aid,
                 (None, Some(_)) => true,
                 _ => false,
             };
@@ -188,8 +202,8 @@ impl WorldSimulation {
                     if let Some(command_id) = initial_doing_from_state_byte(p.state_byte) {
                         let fallbacks_before = before
                             .as_ref()
-                            .filter(|(bk, _, _)| *bk == after_key)
-                            .map_or(0, |(_, _, fb)| *fb);
+                            .filter(|(bk, _, _, _)| *bk == after_key)
+                            .map_or(0, |(_, _, _, fb)| *fb);
                         if command_id == 5 && p.command_params[0] == -1 {
                             if self.world.local_player == Some(after_key) {
                                 if let Some(entity) = self.world.get_mut(after_key) {

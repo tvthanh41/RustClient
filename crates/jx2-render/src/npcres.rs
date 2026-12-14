@@ -379,6 +379,8 @@ pub struct NpcResRegistry {
     pub mounted_basic_actions: HashMap<String, String>,
     /// `普通npc坐骑类型表.txt`: key = `horse`.
     pub normal_npc_mounts: HashMap<String, NormalNpcMountEntry>,
+    /// `特殊坐骑动作路径表.txt`: key = 0-based data row index, value = `Height` when `AniPath` is non-empty.
+    pub special_mount_heights: HashMap<i32, i32>,
     /// Equipment part tables: key = `(table_filename, equip_name)`, value = `(mesh, mtl)`.
     pub equipment_parts: HashMap<(String, String), (String, String)>,
     /// Row-ordered equipment part tables: key = `table_filename`, index = 0-based `TabDocument` row (`KTabFile` row `part_id + 2`), value = `(mesh, mtl)`.
@@ -459,6 +461,13 @@ impl NpcResRegistry {
         if let Ok(bytes) = read_vfs_gbk(vfs, r"\settings\npcres\普通npc坐骑类型表.txt") {
             if let Ok(tab) = TabDocument::parse(&decode_gbk_text(&bytes)) {
                 registry.parse_normal_npc_mounts(&tab);
+            }
+        }
+
+        // Optional: 特殊坐骑动作路径表.txt (missing file defaults to empty map).
+        if let Ok(bytes) = read_vfs_gbk(vfs, r"\settings\npcres\特殊坐骑动作路径表.txt") {
+            if let Ok(tab) = TabDocument::parse(&decode_gbk_text(&bytes)) {
+                registry.parse_special_mount_heights(&tab);
             }
         }
 
@@ -1348,7 +1357,7 @@ impl NpcResRegistry {
 
             let height = col_height
                 .and_then(|c| tab.get_float(row, c))
-                .unwrap_or(130.0);
+                .unwrap_or(0.0);
 
             let scale = col_scale
                 .and_then(|c| tab.get_float(row, c))
@@ -1618,6 +1627,45 @@ impl NpcResRegistry {
                     ani_dir: cell(c_ani),
                 });
         }
+    }
+
+    /// Parses `特殊坐骑动作路径表.txt` (`AniPath`, `Height`) by 0-based data row index (`0x0047daa4..0x0047dc08`).
+    /// See `docs/evidence/overhead-nameplate-stature-height.md` (§2.2).
+    pub fn parse_special_mount_heights(&mut self, tab: &TabDocument) {
+        let (Some(c_ani), Some(c_height)) = (tab.find_column("AniPath"), tab.find_column("Height"))
+        else {
+            return;
+        };
+        for row in 0..tab.row_count() {
+            let ani_path = tab.get_str(row, c_ani).unwrap_or("").trim();
+            if ani_path.is_empty() {
+                continue;
+            }
+            let height = tab.get_int(row, c_height).unwrap_or(0);
+            if height != 0 {
+                self.special_mount_heights.insert(row as i32, height);
+            }
+        }
+    }
+
+    /// Resolves `KNpcRes::GetHeight + GetHorseHeightOffset` (`0x005f3a90..0x005f3b63`).
+    /// See `docs/evidence/overhead-nameplate-stature-height.md` (§2.2–2.3).
+    #[must_use]
+    pub fn resolve_stature_height(&self, display_type: &str, mounted: bool, horse_id: i32) -> i32 {
+        let base = self
+            .character_types
+            .get(display_type)
+            .map_or(0, |e| e.height.round() as i32)
+            .max(0);
+        if !mounted {
+            return base;
+        }
+        base.saturating_add(35).saturating_add(
+            self.special_mount_heights
+                .get(&horse_id)
+                .copied()
+                .unwrap_or(0),
+        )
     }
 
     /// Parses `武器图形类型表.txt` into `weapons` using positional columns (first-row-wins).
