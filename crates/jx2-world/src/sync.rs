@@ -931,6 +931,7 @@ impl WorldSyncHandler {
             cultural_hi: 0,
             owned_titles: Vec::new(),
             active_title: None,
+            burst_speed_rate: 100,
         };
         // Apply state flags word (bit 0x1 overrides sex byte).
         apply_player_state_flags(&mut entity, p.state_flags);
@@ -2077,6 +2078,7 @@ impl WorldSyncHandler {
             cultural_hi: 0,
             owned_titles: Vec::new(),
             active_title: None,
+            burst_speed_rate: 100,
         };
 
         match world.spawn_entity(entity) {
@@ -2132,6 +2134,7 @@ fn apply_attack_cast_state(world: &mut WorldState, key: EntityKey, decoded: &Dec
     };
     let cast_seq = if let Some(entity) = world.get_mut(key) {
         let cast_seq = entity.allocate_cast_seq();
+        entity.burst_speed_rate = if action_rate > 0 { action_rate } else { 100 };
         entity.active_cast = Some(ActiveCastState {
             skill_id: decoded.skill_id,
             skill_level: decoded.skill_level,

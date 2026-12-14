@@ -1,4 +1,5 @@
 use jx2_combat::{
+    compute_burst_speed_rate, compute_scaled_burst_or_ankylose, scale_missile_wait_time,
     ActiveMissile, MissileDef, MissileEngine, MissileKey, MissileOccupancyQuery, MissilePhase,
     MissilePhaseSfxEvent, MissileSpawnParams, MissileTable, SkillMissileOverrides, SkillTable,
 };
@@ -877,4 +878,95 @@ fn type_4_child_spawner_rejects_zero_skill_level_and_emits_nonzero() {
     assert_eq!(events[0].skill_id, 301);
     assert_eq!(events[0].skill_level, 3);
     assert_eq!(events[0].chain_depth, 1);
+}
+
+#[test]
+fn compute_scaled_burst_or_ankylose_matches_legacy_branches_and_gates() {
+    // Martial skill (skill_type != 0): cast_speed = 0 -> identity; cast_speed = 40 -> ceil(18 / 1.4) = 13.
+    assert_eq!(
+        compute_scaled_burst_or_ankylose(18, 1, 0, false, 100, 100, 0),
+        18
+    );
+    assert_eq!(
+        compute_scaled_burst_or_ankylose(18, 1, 0, false, 100, 100, 40),
+        13
+    );
+    // Ankylose branch uses skill_speed_percent without cast_speed.
+    assert_eq!(
+        compute_scaled_burst_or_ankylose(18, 1, 0, true, 100, 100, 40),
+        18
+    );
+    assert_eq!(
+        compute_scaled_burst_or_ankylose(18, 1, 0, true, 150, 100, 40),
+        12
+    );
+    // Negative skill_speed_percent falls back to f_rate = 1.0 (unscaled).
+    assert_eq!(
+        compute_scaled_burst_or_ankylose(18, 1, 0, false, -1, 100, 40),
+        18
+    );
+
+    // Basic attack (skill_type == 0, -1 normalized to 0, or multiple of 100): scales by attack_speed * (base_time / 18.0).
+    assert_eq!(
+        compute_scaled_burst_or_ankylose(18, 0, 0, false, 100, 150, 0),
+        12
+    );
+    assert_eq!(
+        compute_scaled_burst_or_ankylose(18, -1, 0, false, 100, 150, 0),
+        12
+    );
+    assert_eq!(
+        compute_scaled_burst_or_ankylose(18, 100, 0, false, 100, 150, 0),
+        12
+    );
+
+    // Style1 == 3 | 7 forces f_rate = 1.0 (unscaled) even with speed bonuses.
+    assert_eq!(
+        compute_scaled_burst_or_ankylose(18, 1, 3, false, 100, 100, 40),
+        18
+    );
+    assert_eq!(
+        compute_scaled_burst_or_ankylose(18, 1, 7, false, 100, 100, 40),
+        18
+    );
+    assert_eq!(
+        compute_scaled_burst_or_ankylose(18, -1, 3, false, 100, 200, 0),
+        18
+    );
+
+    // 0.05 floor clamps near-zero or negative speed rates to 20x base_time.
+    assert_eq!(
+        compute_scaled_burst_or_ankylose(10, 1, 0, false, 100, 100, -200),
+        200
+    );
+    assert_eq!(
+        compute_scaled_burst_or_ankylose(10, 0, 0, false, 100, 0, 0),
+        200
+    );
+
+    // Non-positive base_time returns 0.
+    assert_eq!(
+        compute_scaled_burst_or_ankylose(0, 1, 0, false, 100, 100, 40),
+        0
+    );
+    assert_eq!(
+        compute_scaled_burst_or_ankylose(-5, 1, 0, false, 100, 100, 40),
+        0
+    );
+}
+
+#[test]
+fn compute_burst_speed_rate_and_scale_missile_wait_time_match_legacy_math() {
+    assert_eq!(compute_burst_speed_rate(18, 13), 138);
+    assert_eq!(compute_burst_speed_rate(18, 18), 100);
+    assert_eq!(compute_burst_speed_rate(0, 13), 100);
+    assert_eq!(compute_burst_speed_rate(18, 0), 100);
+    assert_eq!(compute_burst_speed_rate(-1, 10), 100);
+
+    assert_eq!(scale_missile_wait_time(-1, 138), 0);
+    assert_eq!(scale_missile_wait_time(12, 0), 0);
+    assert_eq!(scale_missile_wait_time(12, -50), 0);
+    assert_eq!(scale_missile_wait_time(12, 100), 12);
+    assert_eq!(scale_missile_wait_time(0, 100), 0);
+    assert_eq!(scale_missile_wait_time(12, 138), 8);
 }

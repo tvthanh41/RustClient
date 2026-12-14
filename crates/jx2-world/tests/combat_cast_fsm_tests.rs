@@ -97,6 +97,7 @@ fn create_cast_world() -> (WorldState, EntityKey) {
         cultural_hi: 0,
         owned_titles: Vec::new(),
         active_title: None,
+        burst_speed_rate: 100,
     };
     let key = world.spawn_entity(entity).expect("spawn caster");
     world.local_player = Some(key);

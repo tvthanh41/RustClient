@@ -1152,6 +1152,7 @@ impl WorldState {
             cultural_hi: 0,
             owned_titles: Vec::new(),
             active_title: None,
+            burst_speed_rate: 100,
         };
 
         self.spawn_entity(entity)
@@ -3118,6 +3119,13 @@ impl WorldState {
         );
         let launcher_mounted = launcher_entity
             .is_some_and(|e| (e.entity_flags & WorldEntity::ENTITY_FLAG_RIDE_HORSE) != 0);
+        let launcher_burst_rate = launcher_entity.map_or(100, |e| {
+            if e.kind == NpcKind::Kind14 || e.burst_speed_rate <= 0 {
+                100
+            } else {
+                e.burst_speed_rate
+            }
+        });
 
         let missile_num = attr("skill_missle_num").unwrap_or(row.missile_num).max(1);
         let base_wait = attr("skill_missle_waittime").unwrap_or(row.missile_wait_time);
@@ -3153,7 +3161,10 @@ impl WorldState {
                     skill_level: req.skill_level,
                     launcher_dw_id: req.launcher_dw_id,
                     target_dw_id: req.target_dw_id,
-                    wait_ticks: base_wait.saturating_add(extra_wait),
+                    wait_ticks: jx2_combat::scale_missile_wait_time(
+                        base_wait.saturating_add(extra_wait),
+                        launcher_burst_rate,
+                    ),
                     dir: m_dir,
                     valid_object: row.valid_object,
                     life_time_override: overrides.life_time_override,
@@ -3613,6 +3624,7 @@ mod tests {
             cultural_hi: 0,
             owned_titles: Vec::new(),
             active_title: None,
+            burst_speed_rate: 100,
         }
     }
 

@@ -1,6 +1,6 @@
 # TASK-22-92A: Add Legacy Speed-Rate Math and Scale Missile `wait_ticks` by `burst_speed_rate`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22) — missing `Lục Hợp Quyền Pháp` (`110`) on-hit `306_c(六合拳法).3e` VFX when target dies before unscaled tick 12
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1.5h — stop and re-plan before exceeding 3h
@@ -122,13 +122,14 @@ wait_ticks: jx2_combat::scale_missile_wait_time(base_wait.saturating_add(extra_w
 - `WorldEntity::ankylose_speed_rate` (`U-22-92-2`) and `S2C 0x34` secondary speed tags (`U-22-92-1`).
 
 ## Done when
-- [ ] `compute_scaled_burst_or_ankylose(18, 1, 0, false, 100, 100, 40) == 13`, `compute_burst_speed_rate(18, 13) == 138`, and `scale_missile_wait_time(12, 138) == 8`.
-- [ ] Test `missile_wait_ticks_scales_with_launcher_burst_speed_rate` passes (production caller: `WorldState::spawn_skill_missiles -> scale_missile_wait_time -> MissileEngine::spawn`).
-- [ ] Scoped tests pass: `cargo test -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests`, `cargo test -p jx2-world --no-run`, and `cargo test -p jx2-world --lib --test missile_simulation_tests --test missile_forms_and_chains_tests --test missile_vfx_remediation_tests --test combat_cast_fsm_tests --test network_sync_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-combat -p jx2-world --lib --test missile_engine_tests --test missile_simulation_tests -- -D warnings`, `cargo check -p jx2-app --tests`, and `cargo fmt -p jx2-combat -p jx2-world -- --check`.
-- [ ] Sweep: `wait_ticks: base_wait` in `crates/` returns 0 hits, and every `WorldEntity {` struct literal initializes `burst_speed_rate: 100`.
-- [ ] No field/state is written without a production reader (`burst_speed_rate` read in `WorldState::spawn_skill_missiles`; `compute_scaled_burst_or_ankylose` / `compute_burst_speed_rate` are public API for `TASK-22-92B`).
+- [x] `compute_scaled_burst_or_ankylose(18, 1, 0, false, 100, 100, 40) == 13`, `compute_burst_speed_rate(18, 13) == 138`, and `scale_missile_wait_time(12, 138) == 8`.
+- [x] Test `missile_wait_ticks_scales_with_launcher_burst_speed_rate` passes (production caller: `WorldState::spawn_skill_missiles -> scale_missile_wait_time -> MissileEngine::spawn`).
+- [x] Scoped tests pass: `cargo test -p jx2-combat --lib --test missile_engine_tests --test missile_lifecycle_tests`, `cargo test -p jx2-world --no-run`, and `cargo test -p jx2-world --lib --test missile_simulation_tests --test missile_forms_and_chains_tests --test missile_vfx_remediation_tests --test combat_cast_fsm_tests --test network_sync_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-combat -p jx2-world --lib --test missile_engine_tests --test missile_simulation_tests -- -D warnings`, `cargo check -p jx2-app --tests`, and `cargo fmt -p jx2-combat -p jx2-world -- --check`.
+- [x] Sweep: `wait_ticks: base_wait` in `crates/` returns 0 hits, and every `WorldEntity {` struct literal initializes `burst_speed_rate: 100`.
+- [x] No field/state is written without a production reader (`burst_speed_rate` read in `WorldState::spawn_skill_missiles`; `compute_scaled_burst_or_ankylose` / `compute_burst_speed_rate` are public API for `TASK-22-92B`).
 
 ## Log (one line per work session, maximum 5)
 - 2026-12-14: Architect — created task from `docs/evidence/missile-wait-time-attack-speed-scaling.md`.
 - 2026-12-14: Review — normalized `skill_type == -1 | % 100`, dropped unread `ankylose_speed_rate` (`U-22-92-2`), enumerated all `WorldEntity` struct literals, removed redundant `as i32`, and added compile/sweep gates.
+- 2026-12-14: 4 Neon — added legacy speed-rate/wait-scaling helpers in `jx2-combat`, added `WorldEntity::burst_speed_rate` (`100` default) wired in `sync.rs` and `WorldState::spawn_skill_missiles`, and added unit/simulation tests; 122 passed; clippy/fmt/check clean.

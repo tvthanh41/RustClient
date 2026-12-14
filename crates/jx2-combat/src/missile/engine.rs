@@ -1096,6 +1096,76 @@ fn wrap_map_cell_coord(coord: &mut MapCellCoord) {
     coord.region.ry += reg_dy;
 }
 
+/// Computes speed-scaled burst or ankylose frame count (`KSkill::GetScaledBurstOrAnkylose`,
+/// `z_unpacked.exe 0x0059ce90..0x0059d4f0`, normalizing raw `skills.txt` `Type` via `0x0059ad42..0x0059ad77`).
+/// `skill_speed_percent` defaults to `100` (`0x0059b209..0x0059b273`); secondary modifiers (`U-22-92-1`) deferred.
+#[must_use]
+pub fn compute_scaled_burst_or_ankylose(
+    base_time: i32,
+    skill_type: i32,
+    style1: i32,
+    is_ankylose: bool,
+    skill_speed_percent: i32,
+    attack_speed: i32,
+    cast_speed: i32,
+) -> i32 {
+    if base_time <= 0 {
+        return 0;
+    }
+    // TODO(FEAT-22-92-U1): fold attr[0x97]/attr[0x98]/attr[0xa2]/attr[0x153..=0x157] & 0x0048bac0.
+    let normalized_type = if skill_type == -1 {
+        0
+    } else {
+        skill_type % 100
+    };
+    let mut f_rate: f32 = if normalized_type == 0 {
+        ((f64::from(attack_speed) / 100.0) * (f64::from(base_time) / 18.0)) as f32
+    } else if !is_ankylose && skill_speed_percent >= 0 {
+        (f64::from(skill_speed_percent.saturating_add(cast_speed)) / 100.0) as f32
+    } else if is_ankylose && skill_speed_percent >= 0 {
+        (f64::from(skill_speed_percent) / 100.0) as f32
+    } else {
+        1.0
+    };
+    if f64::from(f_rate) < 0.050_000_000_745_058_06 {
+        f_rate = 0.05;
+    }
+    if matches!(style1, 3 | 7) {
+        f_rate = 1.0;
+    }
+    let raw = (f64::from(base_time) / f64::from(f_rate)) as f32;
+    let trunc = raw as i32;
+    if raw > trunc as f32 {
+        trunc.saturating_add(1)
+    } else {
+        trunc
+    }
+}
+
+/// Converts `(base_time, scaled_time)` to `[KNpc+0x3424]` percentage rate (`KNpc::DoAttack`, `0x004a3995..0x004a3a65`).
+#[must_use]
+pub fn compute_burst_speed_rate(base_time: i32, scaled_time: i32) -> i32 {
+    if base_time <= 0 || scaled_time <= 0 {
+        return 100;
+    }
+    ((f64::from(base_time) / f64::from(scaled_time)) * 100.0) as i32
+}
+
+/// Scales raw missile wait ticks by `[KNpc+0x3424] / 100.0` (`KSkill::CreateMissle`, `0x0059a7d8..0x0059a84d`).
+/// The post-scale `if > 1 { - 1 }` adjustment remains in `MissileEngine::spawn`.
+#[must_use]
+pub fn scale_missile_wait_time(raw_wait: i32, burst_speed_rate: i32) -> i32 {
+    if raw_wait < 0 {
+        return 0;
+    }
+    let f_speed = (f64::from(burst_speed_rate) / 100.0) as f32;
+    if f_speed > 0.0 {
+        (f64::from(raw_wait) / f64::from(f_speed)) as i32
+    } else {
+        0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

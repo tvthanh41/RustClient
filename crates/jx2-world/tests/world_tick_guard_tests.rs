@@ -89,6 +89,7 @@ fn create_entity(dw_id: u32, spatial: MapCellCoord, walk_speed: u16) -> WorldEnt
         cultural_hi: 0,
         owned_titles: Vec::new(),
         active_title: None,
+        burst_speed_rate: 100,
     }
 }
 

@@ -94,6 +94,7 @@ pub fn test_entity(kind: NpcKind, doing: NpcDoing, key_seed: u64) -> WorldEntity
         cultural_hi: 0,
         owned_titles: Vec::new(),
         active_title: None,
+        burst_speed_rate: 100,
     }
 }
 

@@ -594,6 +594,8 @@ pub struct WorldEntity {
     pub owned_titles: Vec<(u8, u16)>,
     /// Active title `(genre, detail)` synced by `S2C 0x33` sub `0x00`.
     pub active_title: Option<(u8, u16)>,
+    /// Legacy [KNpc+0x3424] (m_nBurstSpeedRate, 100 = 1.0x). See docs/evidence/missile-wait-time-attack-speed-scaling.md §2.2.
+    pub burst_speed_rate: i32,
 }
 
 impl WorldEntity {

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use jx2_combat::{CombatError, MissilePhase};
 use jx2_nav::{MapRegionRect, ObstacleGrid};
 use jx2_protocol::npc::{
-    NpcMinFlags, NpcNormalEquipRaw, PackedNpcPosition, S2cNpcMinSync, S2cNpcNormalSync,
-    S2cSyncWorld,
+    NpcCommandKind, NpcMinFlags, NpcNormalEquipRaw, PackedNpcPosition, S2cNpcCommandSync,
+    S2cNpcMinSync, S2cNpcNormalSync, S2cSyncWorld,
 };
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
 use jx2_protocol::{
@@ -19,7 +19,7 @@ use jx2_render::map_data::ObstacleKind;
 use jx2_render::IsometricCamera;
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
-    ActiveCastState, CastReleaseEvent, NpcCommand, NpcDoing, WorldError, WorldSimulation,
+    ActiveCastState, CastReleaseEvent, NpcCommand, NpcDoing, NpcKind, WorldError, WorldSimulation,
     WorldState, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
 };
 
@@ -1302,4 +1302,200 @@ fn real_pak_luc_hop_quyen_phap_110_spawns_missile_67_at_target_collides_and_emit
     assert_eq!(collision_fx.fallback_mps, (280, 100));
     assert_eq!(collision_fx.dir_override, Some(48));
     assert!(collision_fx.rotate_by_dir);
+}
+
+#[test]
+fn missile_wait_ticks_scales_with_launcher_burst_speed_rate() {
+    let dir = TempVfsDir::new("wait_ticks_burst_speed_rate");
+    let skills_tsv = concat!(
+        "ID\tType\tMaxLevel\tMaxExpandLevel\tUseRange\tBurstTime\tMissleID\tMissleWaitTime\tMissleNum\tMisslesForm\tValidObject\tMissleReferenceFrame\n",
+        "110\t1\t10\t10\t300\t18\t67\t12\t1\t0\t456\t1\n",
+    )
+    .as_bytes();
+    let missiles_defs = concat!(
+        "ID\tName\tType\tLifeTime\tHeight\tSpeed\tZSpeed\tZAcceleration\t",
+        "CollidRangeW\tCollidRangeH\tDamageRangeW\tDamageRangeH\tParam1\tParam2\t",
+        "AutoExplode\tMoveKind\tDamageNumLimit\n",
+        "67\tLucHopMissile\t0\t2\t60\t0\t0\t0\t9\t9\t1\t1\t0\t0\t0\t1\t-1\n",
+    )
+    .as_bytes();
+    let missiles_res = concat!(
+        "ID\tFlySFX\tCollisionSFX\tVanishSFX\tFlySound\tCollisionSound\tVanishSound\n",
+        "67\t\thit_306c.3e\t\t\t\t\n",
+    )
+    .as_bytes();
+    write_minimal_world_files(&dir, skills_tsv, Some((missiles_defs, missiles_res)));
+    let mut sim = build_sim(&dir);
+
+    assert!(feed_packet(
+        &mut sim,
+        &sync_world_packet(1, RegionCoord::new(0, 0))
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, (100, 100))
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &npc_normal_sync_packet(TARGET_NPC_ID, (280, 100), 1, 0, "TargetMonster")
+    ));
+
+    let local_key = sim.world.local_player.expect("local player exists");
+    let target_key = sim
+        .world
+        .get_by_dw_id(TARGET_NPC_ID)
+        .expect("target exists");
+    assert_eq!(sim.world.get(local_key).unwrap().burst_speed_rate, 100);
+
+    // 1. Local launcher with burst_speed_rate = 138 scales wait 12 -> 8 -> wait_ticks = 7,
+    //    transitions Wait -> Fly on tick 7, and collides on tick 8 before target dies on tick 9.
+    {
+        let entity = sim.world.get_mut(local_key).expect("local entity");
+        entity.burst_speed_rate = 138;
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 280,
+            target_y: 100,
+            frames: Some(13),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 110,
+            skill_level: 1,
+            target: WireAttackTarget::EntityId(TARGET_NPC_ID),
+            release_frame: 13,
+            total_frames: 13,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 1,
+        });
+    }
+
+    sim.step_ticks(1);
+    assert_eq!(sim.world.current_tick, 1);
+    assert_eq!(sim.world.missiles.len(), 1);
+    {
+        let (_, m) = sim.world.missiles.iter().next().expect("missile 67");
+        assert_eq!(m.phase, MissilePhase::Wait);
+        assert_eq!(m.wait_ticks, 7);
+    }
+
+    // Ticks 2..=6 remain in Wait; tick 7 transitions Wait -> Fly.
+    sim.step_ticks(5);
+    assert_eq!(sim.world.current_tick, 6);
+    assert_eq!(
+        sim.world.missiles.iter().next().unwrap().1.phase,
+        MissilePhase::Wait
+    );
+    sim.step_ticks(1);
+    assert_eq!(sim.world.current_tick, 7);
+    assert_eq!(
+        sim.world.missiles.iter().next().unwrap().1.phase,
+        MissilePhase::Fly
+    );
+
+    // Tick 8: collides while target is alive and emits CollisionSFX.
+    sim.step_ticks(1);
+    assert_eq!(sim.world.current_tick, 8);
+    assert_eq!(
+        sim.world.missiles.iter().next().unwrap().1.phase,
+        MissilePhase::Collision
+    );
+    assert!(sim
+        .world
+        .skill_effects()
+        .iter()
+        .any(|fx| fx.raw_sfx_path.as_slice() == b"hit_306c.3e"));
+
+    // Tick 9: target enters Death after collision already occurred on tick 8.
+    sim.world.get_mut(target_key).unwrap().doing = NpcDoing::Death;
+    sim.step_ticks(1);
+    assert_eq!(sim.world.current_tick, 9);
+    assert!(sim
+        .world
+        .skill_effects()
+        .iter()
+        .any(|fx| fx.raw_sfx_path.as_slice() == b"hit_306c.3e"));
+
+    // 2. Remote S2C 0x26 Attack stores burst_speed_rate = ((param4 >> 16) & 0xff) * 10 (or 100 if 0).
+    let remote_id = 0x3001;
+    assert!(feed_packet(
+        &mut sim,
+        &npc_normal_sync_packet(remote_id, (140, 100), 1, 5, "RemoteCaster")
+    ));
+    let remote_key = sim.world.get_by_dw_id(remote_id).expect("remote caster");
+    assert_eq!(sim.world.get(remote_key).unwrap().burst_speed_rate, 100);
+
+    assert!(feed_packet(
+        &mut sim,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: remote_id,
+            cmd_kind: NpcCommandKind::Attack,
+            param_x: -1,
+            param_y: TARGET_NPC_ID as i32,
+            param_z: (1 << 16) | 110,
+            extra: 0,
+            skill_params: Some((14 << 16, 0)),
+        })
+    ));
+    assert_eq!(sim.world.get(remote_key).unwrap().burst_speed_rate, 140);
+    sim.step_ticks(1);
+    let remote_missile = sim
+        .world
+        .missiles
+        .iter()
+        .find(|(_, m)| m.launcher_dw_id == remote_id)
+        .expect("remote missile spawned")
+        .1;
+    assert_eq!(remote_missile.wait_ticks, 7);
+
+    // Zero action_rate byte falls back to 100.
+    assert!(feed_packet(
+        &mut sim,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: remote_id,
+            cmd_kind: NpcCommandKind::Attack,
+            param_x: -1,
+            param_y: TARGET_NPC_ID as i32,
+            param_z: (1 << 16) | 110,
+            extra: 0,
+            skill_params: Some((0, 0)),
+        })
+    ));
+    assert_eq!(sim.world.get(remote_key).unwrap().burst_speed_rate, 100);
+
+    // 3. Kind14 launchers keep unscaled wait_ticks = 11 even with elevated burst_speed_rate.
+    let kind14_id = 0x3002;
+    assert!(feed_packet(
+        &mut sim,
+        &npc_normal_sync_packet(kind14_id, (140, 120), 1, 14, "Kind14Launcher")
+    ));
+    let kind14_key = sim.world.get_by_dw_id(kind14_id).expect("kind14 launcher");
+    {
+        let entity = sim.world.get_mut(kind14_key).unwrap();
+        assert_eq!(entity.kind, NpcKind::Kind14);
+        entity.burst_speed_rate = 138;
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 280,
+            target_y: 100,
+            frames: Some(18),
+        }));
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 110,
+            skill_level: 1,
+            target: WireAttackTarget::EntityId(TARGET_NPC_ID),
+            release_frame: 18,
+            total_frames: 18,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 1,
+        });
+    }
+    sim.step_ticks(1);
+    let kind14_missile = sim
+        .world
+        .missiles
+        .iter()
+        .find(|(_, m)| m.launcher_dw_id == kind14_id)
+        .expect("kind14 missile spawned")
+        .1;
+    assert_eq!(kind14_missile.wait_ticks, 11);
 }
