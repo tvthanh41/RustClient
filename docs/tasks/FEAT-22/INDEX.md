@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 195 | 189 | 0 | 6 |
+| 195 | 190 | 0 | 5 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -197,7 +197,7 @@
 | [TASK-22-91](Task-22-91.md) | `HIGH` | Fix ASF 3+5-bit RLE decoding (`represent3.dll 0x1000c130`), separate foreground/border channels, and foreground-only `ink_width` metrics | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | — |
 | [TASK-22-92A](Task-22-92A.md) | `HIGH` | Add legacy speed-rate math and scale missile `wait_ticks` by `burst_speed_rate` (`[KNpc+0x3424]`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-72B](Task-22-72B.md) |
 | [TASK-22-92B](Task-22-92B.md) | `HIGH` | Compute local cast speed rates in `GameSession::request_cast` and verify Skill `110` on-hit `306_c` VFX | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-92A](Task-22-92A.md) |
-| [TASK-22-93](Task-22-93.md) | `HIGH` | Fix in-world 3D entity dark lighting (`light_enable == 0` parity & `light_dir` Z-sign) in `world_renderer.rs` | `[Complexity: Low]` (`Neon - Low`) | `[ ]` Planned | [TASK-22-90](Task-22-90.md) |
+| [TASK-22-93](Task-22-93.md) | `HIGH` | Fix in-world 3D entity dark lighting (`light_enable == 0` parity & `light_dir` Z-sign) in `world_renderer.rs` | `[Complexity: Low]` (`Neon - Low`) | `[x]` Completed | [TASK-22-90](Task-22-90.md) |
 | [TASK-22-94A](Task-22-94A.md) | `HIGH` | Wire `S2C 0x27` `cmd_state == 0x0c` (dodge/miss/dy) in `jx2-world` and extend `OverheadFeedbackQueue` for kinds `6..=9` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-84](Task-22-84.md) |
 | [TASK-22-94B](Task-22-94B.md) | `HIGH` | Render dodge/miss/dy floating overhead text (`"Né"`, kinds `6..=9`) in `world_overlays.rs` | `[Complexity: Low]` (`Neon - Low`) | `[ ]` Planned | [TASK-22-94A](Task-22-94A.md) |
 | [TASK-22-95](Task-22-95.md) | `MEDIUM` | Match legacy borderless `50×3` / `60×7` overhead health bar style (`KNpcRes::PaintLife` parity) in `world_overlays.rs` | `[Complexity: Low]` (`Neon - Low`) | `[ ]` Planned | [TASK-22-94B](Task-22-94B.md) |

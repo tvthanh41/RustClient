@@ -596,7 +596,7 @@ impl WorldGpuRenderer {
                 view_proj: inputs
                     .camera
                     .build_isometric_view_proj(ISOMETRIC_DEPTH_RANGE),
-                light_dir: [0.35, -0.45, 0.82, 0.0],
+                light_dir: [-0.35, 0.45, -0.82, 0.0],
                 ambient_color,
                 diffuse_color,
             };
@@ -2045,18 +2045,18 @@ fn missile_phase_fallback_color(phase: MissilePhase) -> Option<[f32; 4]> {
     }
 }
 
-/// Calibrated `(ambient_color, diffuse_color)` for in-world 3D entities (`ambient + diffuse <= 1.0`).
+/// Returns `(ambient_color, diffuse_color)` matching `represent3.dll 0x1001dcf0` (`light_enable == 0`).
 /// See docs/evidence/3d-model-lighting-clamp-and-texture-sharpness.md.
 pub(crate) fn world_entity_lighting(ambient: Option<[f32; 4]>) -> ([f32; 4], [f32; 4]) {
-    let ambient_color = ambient.map_or([0.68, 0.68, 0.68, 1.0], |a| {
+    let ambient_color = ambient.map_or([1.0, 1.0, 1.0, 1.0], |a| {
         [
-            (a[0] * 0.50 + 0.20).clamp(0.0, 0.70),
-            (a[1] * 0.50 + 0.20).clamp(0.0, 0.70),
-            (a[2] * 0.50 + 0.20).clamp(0.0, 0.70),
+            a[0].clamp(0.0, 1.0),
+            a[1].clamp(0.0, 1.0),
+            a[2].clamp(0.0, 1.0),
             1.0,
         ]
     });
-    (ambient_color, [0.30, 0.30, 0.30, 1.0])
+    (ambient_color, [0.0, 0.0, 0.0, 1.0])
 }
 
 #[cfg(test)]
@@ -2117,9 +2117,30 @@ mod tests {
                 );
             }
         }
-        // Over-bright map ambient clamps at 0.70 so ambient + diffuse == 1.0.
+        // Over-bright map ambient clamps at 1.0 with zero diffuse so ambient + diffuse == 1.0.
         let (clamped_ambient, diffuse) = world_entity_lighting(Some([1.5; 4]));
-        assert!((clamped_ambient[0] - 0.70).abs() <= 1e-6);
+        assert!((clamped_ambient[0] - 1.0).abs() <= 1e-6);
+        assert!((diffuse[0] - 0.0).abs() <= 1e-6);
         assert!((clamped_ambient[0] + diffuse[0] - 1.0).abs() <= 1e-6);
+    }
+
+    #[test]
+    fn world_entity_lighting_matches_legacy_unlit_ambient_parity() {
+        assert_eq!(
+            world_entity_lighting(None),
+            ([1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 1.0])
+        );
+        assert_eq!(
+            world_entity_lighting(Some([1.0, 1.0, 1.0, 1.0])),
+            ([1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 1.0])
+        );
+        assert_eq!(
+            world_entity_lighting(Some([0.4, 0.5, 0.6, 1.0])),
+            ([0.4, 0.5, 0.6, 1.0], [0.0, 0.0, 0.0, 1.0])
+        );
+        assert_eq!(
+            world_entity_lighting(Some([1.5, -0.2, 0.8, 1.0])),
+            ([1.0, 0.0, 0.8, 1.0], [0.0, 0.0, 0.0, 1.0])
+        );
     }
 }

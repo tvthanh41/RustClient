@@ -317,7 +317,7 @@ fn headless_world_renders_before_ui_overlay() {
     for (x, y) in [(36, 36), (92, 92)] {
         let world_px = pixel_at(&pixels, 128, x, y);
         assert!(
-            world_px[0] >= 150 && world_px[1] <= 20 && world_px[2] <= 20 && world_px[3] >= 200,
+            world_px[0] >= 170 && world_px[1] <= 20 && world_px[2] <= 20 && world_px[3] >= 200,
             "world pixel ({x}, {y}) outside UI rect must preserve non-clear red world color, got {world_px:?}"
         );
     }
@@ -388,7 +388,7 @@ fn headless_world_renderer_resize_and_teardown_are_safe() {
     let pixels = readback_rgba8(&ctx, &target_tex, 256, 192);
     let center = pixel_at(&pixels, 256, 128, 96);
     assert!(
-        center[2] >= 150 && center[3] >= 200,
+        center[2] >= 170 && center[3] >= 200,
         "resized (256, 192) render must draw mesh at viewport center, got {center:?}"
     );
 
