@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 189 | 188 | 0 | 1 |
+| 189 | 189 | 0 | 0 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -196,4 +196,4 @@
 | [TASK-22-90](Task-22-90.md) | `HIGH` | Clamp 3D skinned mesh lighting to `1.0` (`represent3.dll` parity), calibrate `ambient+diffuse <= 1.0`, and enable anisotropic entity texture filtering | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-83](Task-22-83.md) |
 | [TASK-22-91](Task-22-91.md) | `HIGH` | Fix ASF 3+5-bit RLE decoding (`represent3.dll 0x1000c130`), separate foreground/border channels, and foreground-only `ink_width` metrics | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | — |
 | [TASK-22-92A](Task-22-92A.md) | `HIGH` | Add legacy speed-rate math and scale missile `wait_ticks` by `burst_speed_rate` (`[KNpc+0x3424]`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-72B](Task-22-72B.md) |
-| [TASK-22-92B](Task-22-92B.md) | `HIGH` | Compute local cast speed rates in `GameSession::request_cast` and verify Skill `110` on-hit `306_c` VFX | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-92A](Task-22-92A.md) |
+| [TASK-22-92B](Task-22-92B.md) | `HIGH` | Compute local cast speed rates in `GameSession::request_cast` and verify Skill `110` on-hit `306_c` VFX | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-92A](Task-22-92A.md) |

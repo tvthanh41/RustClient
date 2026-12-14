@@ -7392,15 +7392,77 @@ impl GameSession {
                 CastTarget::GroundMps { x, y } => WireAttackTarget::GroundMps { x, y },
             };
             let combat_row = self.sim.world.skills.combat_row(admitted.skill_id);
-            let skill_type = self
+            let skill_def = self.sim.world.skills.get(admitted.skill_id);
+            let skill_type = skill_def.map(|def| def.skill_type);
+            let style1 = skill_def.map_or(0, |def| def.style1);
+            let level_data = self
+                .sim
+                .resolve_skill_level(admitted.skill_id, admitted.skill_level)
+                .and_then(Result::ok);
+            let base_burst_time = level_data
+                .as_ref()
+                .and_then(|d| d.attr_value("skill_burst_time"))
+                .or_else(|| combat_row.map(|r| r.burst_time))
+                .unwrap_or(17)
+                .max(1);
+            let base_ankylose_time = level_data
+                .as_ref()
+                .and_then(|d| d.attr_value("skill_ankylose_time"))
+                .or_else(|| combat_row.map(|r| r.ankylose_time))
+                .unwrap_or(0)
+                .max(0);
+            let burst_speed_pct = level_data
+                .as_ref()
+                .and_then(|d| d.attr_value("skill_burst_speed_percent"))
+                .unwrap_or(100);
+            let ankylose_speed_pct = level_data
+                .as_ref()
+                .and_then(|d| d.attr_value("skill_ankylose_speed_percent"))
+                .unwrap_or(100);
+
+            let (attack_speed_raw, cast_speed) = self
                 .sim
                 .world
-                .skills
-                .get(admitted.skill_id)
-                .map(|def| def.skill_type);
-            let release_frame = combat_row.map_or(17, |r| r.burst_time).max(1) as u32;
-            let ankylose_frames = combat_row.map_or(0, |r| r.ankylose_time).max(0) as u32;
-            let total_frames = release_frame.saturating_add(ankylose_frames);
+                .local_player
+                .and_then(|k| self.sim.world.get(k))
+                .map_or((100, 0), |e| {
+                    (
+                        e.stat_sync.combat_attrs.attack_speed,
+                        e.stat_sync.combat_attrs.cast_speed,
+                    )
+                });
+            // `CombatAttrSync::default()` starts at `0`, while live `S2C 0x34` `0x1f` sends `100`.
+            let attack_speed = if attack_speed_raw > 0 {
+                attack_speed_raw
+            } else {
+                100
+            };
+
+            // See docs/evidence/missile-wait-time-attack-speed-scaling.md (§2.2, §2.3).
+            let scaled_burst = jx2_combat::compute_scaled_burst_or_ankylose(
+                base_burst_time,
+                skill_type.unwrap_or(1),
+                style1,
+                false,
+                burst_speed_pct,
+                attack_speed,
+                cast_speed,
+            )
+            .max(1);
+            let scaled_ankylose = jx2_combat::compute_scaled_burst_or_ankylose(
+                base_ankylose_time,
+                skill_type.unwrap_or(1),
+                style1,
+                true,
+                ankylose_speed_pct,
+                attack_speed,
+                cast_speed,
+            )
+            .max(0);
+            let burst_speed_rate =
+                jx2_combat::compute_burst_speed_rate(base_burst_time, scaled_burst);
+            let release_frame = scaled_burst as u32;
+            let total_frames = release_frame.saturating_add(scaled_ankylose as u32);
             let cooldown_delay_ticks =
                 self.resolve_skill_cast_interval(admitted.skill_id, admitted.skill_level);
 
@@ -7461,6 +7523,7 @@ impl GameSession {
                 entity.last_skill_id = admitted.skill_id;
                 entity.last_skill_level = admitted.skill_level;
                 entity.last_attack_target = Some(wire_target);
+                entity.burst_speed_rate = burst_speed_rate;
                 entity.active_cast = Some(ActiveCastState {
                     skill_id: admitted.skill_id,
                     skill_level: admitted.skill_level,

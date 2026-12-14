@@ -8,10 +8,11 @@ use std::time::{Duration, Instant};
 
 use jx2_app::game_loop::TICK_DURATION;
 use jx2_app::GameSession;
-use jx2_combat::{CastDecision, CastRejection, CastTarget};
+use jx2_combat::{CastDecision, CastRejection, CastTarget, MissilePhase};
 use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_EQUIP};
 use jx2_protocol::npc::{
     NpcCommandKind, NpcNormalEquipRaw, PackedNpcPosition, S2cNpcCommandSync, S2cNpcNormalSync,
+    S2cNpcTagValueSync,
 };
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
 use jx2_protocol::{
@@ -1029,4 +1030,212 @@ fn nonzero_ankylose_skill_enters_cast_recovery_blocks_overlap_and_returns_to_sta
     assert_eq!(local.doing, NpcDoing::Stand);
     assert_eq!(local.cur_frame, 0);
     assert_eq!(local.active_cast, None);
+}
+
+fn setup_luc_hop_110_session() -> GameSession {
+    let vfs = real_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new must succeed");
+    let mut session = GameSession::new(sim);
+    let rooms = default_profile_rooms();
+    let slots = vec![EquipmentSlot::new(2)];
+    session
+        .configure_items(&vfs, &rooms, &slots)
+        .expect("configure_items must succeed");
+    assert!(feed_packet(
+        &mut session.sim,
+        &sync_world_packet(100, ACTIVE_CENTER)
+    ));
+    assert!(feed_packet(
+        &mut session.sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS)
+    ));
+
+    let catalog = session.item_catalog().expect("item_catalog configured");
+    let gloves = (1..=100u16)
+        .map(|particular| ItemKey {
+            genre: 0,
+            detail: 0,
+            particular,
+        })
+        .find(|&key| catalog.get(key).is_some())
+        .expect("real VFS catalog must contain gloves (detail 0)");
+    assert!(feed_session_packet(
+        &mut session,
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            9110,
+            gloves.genre,
+            gloves.detail,
+            gloves.particular,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_EQUIP, 0, 2),
+        )))
+    ));
+
+    let near_pos = (ACTIVE_MPS.0 + 32, ACTIVE_MPS.1);
+    assert!(feed_packet(
+        &mut session.sim,
+        &npc_sync_packet(HOSTILE_NEAR_ID, near_pos, 0, 2)
+    ));
+    session.sim.world.local_skills.apply_learned_level(110, 1);
+    session
+}
+
+#[test]
+fn luc_hop_110_with_cast_speed_emits_collision_sfx_before_tick9_death() {
+    let mut session = setup_luc_hop_110_session();
+    assert!(feed_session_packet(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_PLAYER_ID,
+            pairs: vec![(0x42, 40)],
+        })
+    ));
+
+    let decision = session.request_cast(110, CastTarget::Entity(HOSTILE_NEAR_ID));
+    assert!(
+        matches!(decision, CastDecision::Admitted(_)),
+        "expected Admitted for Skill 110, got {decision:?}"
+    );
+
+    let local_key = session.sim.world.local_player.expect("local");
+    let local = session.sim.world.get(local_key).expect("local");
+    assert_eq!(local.burst_speed_rate, 138);
+    assert_eq!(
+        local
+            .active_cast
+            .expect("active_cast attached")
+            .release_frame,
+        13
+    );
+
+    let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
+    let mut now = Instant::now();
+    for _ in 0..8 {
+        now += TICK_DURATION;
+        let _ = session.update_simulated(TICK_DURATION, now, &camera);
+    }
+
+    let expected_sfx = "丐帮\\306_c(六合拳法).3e";
+    assert!(
+        session
+            .sim
+            .world
+            .missiles
+            .iter()
+            .any(|(_, m)| m.def_id == 67 && m.phase == MissilePhase::Collision),
+        "Missile 67 must collide on tick 8 at cast_speed = 40"
+    );
+    assert!(
+        session
+            .sim
+            .world
+            .skill_effects()
+            .iter()
+            .any(|fx| jx2_data::encoding::decode_text(&fx.raw_sfx_path) == expected_sfx),
+        "expected {expected_sfx} in skill_effects on tick 8"
+    );
+
+    assert!(feed_session_packet(
+        &mut session,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: HOSTILE_NEAR_ID,
+            cmd_kind: NpcCommandKind::Death,
+            param_x: 0,
+            param_y: 0,
+            param_z: 0,
+            extra: 0,
+            skill_params: None,
+        })
+    ));
+    for _ in 0..6 {
+        now += TICK_DURATION;
+        let _ = session.update_simulated(TICK_DURATION, now, &camera);
+    }
+    assert!(
+        session
+            .sim
+            .world
+            .skill_effects()
+            .iter()
+            .any(|fx| jx2_data::encoding::decode_text(&fx.raw_sfx_path) == expected_sfx),
+        "expected {expected_sfx} to remain emitted through tick 14"
+    );
+}
+
+#[test]
+fn cast_speed_zero_keeps_unscaled_release_frame_and_wait_ticks() {
+    let mut session = setup_luc_hop_110_session();
+
+    let decision = session.request_cast(110, CastTarget::Entity(HOSTILE_NEAR_ID));
+    assert!(
+        matches!(decision, CastDecision::Admitted(_)),
+        "expected Admitted for Skill 110 at cast_speed = 0, got {decision:?}"
+    );
+
+    let local_key = session.sim.world.local_player.expect("local");
+    let local = session.sim.world.get(local_key).expect("local");
+    assert_eq!(local.burst_speed_rate, 100);
+    assert_eq!(
+        local
+            .active_cast
+            .expect("active_cast attached")
+            .release_frame,
+        18
+    );
+
+    let expected_sfx = "丐帮\\306_c(六合拳法).3e";
+    let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
+    let mut now = Instant::now();
+    for _ in 0..8 {
+        now += TICK_DURATION;
+        let _ = session.update_simulated(TICK_DURATION, now, &camera);
+    }
+
+    assert!(
+        session
+            .sim
+            .world
+            .missiles
+            .iter()
+            .any(|(_, m)| m.def_id == 67 && m.phase == MissilePhase::Wait && m.wait_ticks == 11),
+        "Missile 67 must still be in Wait (wait_ticks == 11) on tick 8 at cast_speed = 0"
+    );
+    assert!(
+        !session
+            .sim
+            .world
+            .skill_effects()
+            .iter()
+            .any(|fx| jx2_data::encoding::decode_text(&fx.raw_sfx_path) == expected_sfx),
+        "306_c must not emit on tick 8 at cast_speed = 0"
+    );
+
+    assert!(feed_session_packet(
+        &mut session,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: HOSTILE_NEAR_ID,
+            cmd_kind: NpcCommandKind::Death,
+            param_x: 0,
+            param_y: 0,
+            param_z: 0,
+            extra: 0,
+            skill_params: None,
+        })
+    ));
+    let mut saw_306_c = false;
+    for _ in 0..6 {
+        now += TICK_DURATION;
+        let _ = session.update_simulated(TICK_DURATION, now, &camera);
+        saw_306_c |= session
+            .sim
+            .world
+            .skill_effects()
+            .iter()
+            .any(|fx| jx2_data::encoding::decode_text(&fx.raw_sfx_path) == expected_sfx);
+    }
+    assert!(
+        !saw_306_c,
+        "zero 306_c CollisionSFX effects must be emitted when target dies before tick 12"
+    );
 }

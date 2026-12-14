@@ -1,6 +1,6 @@
 # TASK-22-92B: Compute Local Cast Speed Rates in `GameSession::request_cast` and Verify Skill `110` On-Hit VFX
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22) — local player `request_cast` uses unscaled `BurstTime`/`AnkyloseTime` and leaves `burst_speed_rate = 100`, dropping Skill `110` `306_c(六合拳法).3e` on 1-hit kills
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1.5h — stop and re-plan before exceeding 3h
@@ -113,14 +113,15 @@ Using the file's `real_vfs()` + `configure_items` + gloves (`detail == 0` in `RO
 - `crates/jx2-screens/` or `crates/jx2-render/` (`.3e` rendering for `306_c` is already verified by `real_pak_306_c_renders_visible_orange_pixels`).
 
 ## Done when
-- [ ] `GameSession::request_cast` sets `burst_speed_rate = 138` and `release_frame = 13` for Skill `110` at `cast_speed = 40`, and `100` / `18` at `cast_speed = 0`.
-- [ ] Test `luc_hop_110_with_cast_speed_emits_collision_sfx_before_tick9_death` passes (production caller: `GameSession::request_cast -> WorldState::step_entity_fsm -> WorldState::queue_cast_start_missile_spawn -> WorldState::spawn_pending_missiles -> WorldState::spawn_skill_missiles -> MissileEngine::spawn`).
-- [ ] Test `cast_speed_zero_keeps_unscaled_release_frame_and_wait_ticks` passes.
-- [ ] Scoped tests pass: `cargo test -p jx2-app --lib --test combat_cast_stages_tests --test combat_session_tests --test combat_cast_validation_tests --test combat_cast_wire_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-app --lib --test combat_cast_stages_tests --test combat_session_tests -- -D warnings` and `cargo fmt -p jx2-app -- --check`.
-- [ ] Sweep: `compute_scaled_burst_or_ankylose` and `compute_burst_speed_rate` in `crates/jx2-app/src` match `GameSession::request_cast`.
-- [ ] No field/state is written without a production reader.
+- [x] `GameSession::request_cast` sets `burst_speed_rate = 138` and `release_frame = 13` for Skill `110` at `cast_speed = 40`, and `100` / `18` at `cast_speed = 0`.
+- [x] Test `luc_hop_110_with_cast_speed_emits_collision_sfx_before_tick9_death` passes (production caller: `GameSession::request_cast -> WorldState::step_entity_fsm -> WorldState::queue_cast_start_missile_spawn -> WorldState::spawn_pending_missiles -> WorldState::spawn_skill_missiles -> MissileEngine::spawn`).
+- [x] Test `cast_speed_zero_keeps_unscaled_release_frame_and_wait_ticks` passes.
+- [x] Scoped tests pass: `cargo test -p jx2-app --lib --test combat_cast_stages_tests --test combat_session_tests --test combat_cast_validation_tests --test combat_cast_wire_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-app --lib --test combat_cast_stages_tests --test combat_session_tests -- -D warnings` and `cargo fmt -p jx2-app -- --check`.
+- [x] Sweep: `compute_scaled_burst_or_ankylose` and `compute_burst_speed_rate` in `crates/jx2-app/src` match `GameSession::request_cast`.
+- [x] No field/state is written without a production reader.
 
 ## Log (one line per work session, maximum 5)
 - 2026-12-14: Architect — created task from `docs/evidence/missile-wait-time-attack-speed-scaling.md`.
 - 2026-12-14: Review — switched to `self.sim.resolve_skill_level`, dropped unread `ankylose_speed_rate` (`U-22-92-2`), aligned tests to `real_vfs()` + `S2cNpcTagValueSync` / `NpcCommandKind::Death`, and added sweep/caller chain gates.
+- 2026-12-14: 4 Neon — wired `compute_scaled_burst_or_ankylose`/`compute_burst_speed_rate` in `GameSession::request_cast` and added Skill `110` cast-speed regression tests; post-`TASK-22-72-01` (`5b3f8ea`) scoped tests 35/35 passed (`lib` 10, `combat_cast_stages_tests` 8, `combat_session_tests` 9, `combat_cast_validation_tests` 7, `combat_cast_wire_tests` 1); clippy/fmt clean.
