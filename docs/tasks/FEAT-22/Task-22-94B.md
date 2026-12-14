@@ -1,6 +1,6 @@
 # TASK-22-94B: Render Dodge / Miss / Dy Floating Overhead Text (`"Né"`, Kinds `6..=9`) in `world_overlays.rs`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1h — stop and re-plan before exceeding 2h
@@ -61,12 +61,13 @@ Expect: all tests pass, 0 failed.
 - Nameplate colors or stature height projection (`TASK-22-89A/B`).
 
 ## Done when
-- [ ] `feedback_lifetime_ticks` delegates to `jx2_combat::feedback::lifetime_ticks` and returns `8` for `6, 7` and `7` for `8, 9`.
-- [ ] `format_combat_feedback` formats `6/7` as `"Né"` (red/white) and `8/9` as `"Đỡ"` (red/white) without printing `"0"` or `"MISS"`.
-- [ ] `emit_combat_feedback` emits `"Né"` text commands for active `kind = 6/7` (`amount == 0`) entries (production caller: `emit_world_overhead_overlays -> emit_combat_feedback`).
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib world_overlays` and `cargo test -p jx2-screens --test world_overlays_seam_tests --test playable_runtime_e2e_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test world_overlays_seam_tests --test playable_runtime_e2e_tests -- -D warnings`, `cargo check -p jx2-app`, and `cargo fmt -p jx2-screens -- --check`.
-- [ ] No field/state is written but never read.
+- [x] `feedback_lifetime_ticks` delegates to `jx2_combat::feedback::lifetime_ticks` and returns `8` for `6, 7` and `7` for `8, 9`.
+- [x] `format_combat_feedback` formats `6/7` as `"Né"` (red/white) and `8/9` as `"Đỡ"` (red/white) without printing `"0"` or `"MISS"`.
+- [x] `emit_combat_feedback` emits `"Né"` text commands for active `kind = 6/7` (`amount == 0`) entries (production caller: `emit_world_overhead_overlays -> emit_combat_feedback`).
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib world_overlays` and `cargo test -p jx2-screens --test world_overlays_seam_tests --test playable_runtime_e2e_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test world_overlays_seam_tests --test playable_runtime_e2e_tests -- -D warnings`, `cargo check -p jx2-app`, and `cargo fmt -p jx2-screens -- --check`.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
 - 2026-12-14: Architect — Created task from `z_unpacked.exe` `0x004e5270` -> `0x0049de0b..0x0049e011`, `0x00b7fc64`/`0x00b7fcd8`, and `world_overlays.rs:489-552` audit.
+- 2026-12-14: 4 Neon — Delegated `feedback_lifetime_ticks` to `jx2_combat::feedback::lifetime_ticks`, added dodge/dy (`"Né"`/`"Đỡ"`) formatting for kinds `6..=9`, and added 3 unit tests in `world_overlays.rs`; tests 12 passed (4 unit, 7 seam, 1 e2e); clippy/check/fmt clean.

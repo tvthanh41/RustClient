@@ -528,14 +528,7 @@ fn emit_combat_feedback(
 }
 
 fn feedback_lifetime_ticks(kind: u8) -> i32 {
-    match kind {
-        0 => 8,
-        1 => 28,
-        2 => 8,
-        3 => 7,
-        4 => 28,
-        _ => 54,
-    }
+    jx2_combat::feedback::lifetime_ticks(kind)
 }
 
 fn format_combat_feedback(kind: u8, amount: i32) -> (String, [u8; 3], u16) {
@@ -546,6 +539,10 @@ fn format_combat_feedback(kind: u8, amount: i32) -> (String, [u8; 3], u16) {
         3 => (format!("{amount}!"), [255, 224, 64], 16),
         4 => (format!("+{amount}"), [96, 184, 255], 14),
         5 => (format!("EXP +{amount}"), [255, 212, 72], 14),
+        6 => ("Né".to_string(), [255, 64, 64], 14),
+        7 => ("Né".to_string(), [248, 248, 248], 14),
+        8 => ("Đỡ".to_string(), [255, 64, 64], 14),
+        9 => ("Đỡ".to_string(), [248, 248, 248], 14),
         _ if amount == 0 => ("MISS".to_string(), [220, 220, 220], 13),
         _ => (format!("{amount}"), [220, 220, 220], 13),
     }
@@ -620,5 +617,118 @@ mod tests {
                 "expected normal widget {normal:?} not to match"
             );
         }
+    }
+
+    #[test]
+    fn format_combat_feedback_renders_dodge_and_dy_kinds() {
+        assert_eq!(
+            format_combat_feedback(6, 0),
+            ("Né".to_string(), [255, 64, 64], 14)
+        );
+        assert_eq!(
+            format_combat_feedback(7, 0),
+            ("Né".to_string(), [248, 248, 248], 14)
+        );
+        assert_eq!(
+            format_combat_feedback(8, 0),
+            ("Đỡ".to_string(), [255, 64, 64], 14)
+        );
+        assert_eq!(
+            format_combat_feedback(9, 0),
+            ("Đỡ".to_string(), [248, 248, 248], 14)
+        );
+
+        assert_eq!(
+            format_combat_feedback(0, 120),
+            ("-120".to_string(), [255, 64, 64], 14)
+        );
+        assert_eq!(
+            format_combat_feedback(1, 50),
+            ("+50".to_string(), [80, 240, 96], 14)
+        );
+        assert_eq!(
+            format_combat_feedback(2, 75),
+            ("-75".to_string(), [248, 248, 248], 14)
+        );
+        assert_eq!(
+            format_combat_feedback(3, 300),
+            ("300!".to_string(), [255, 224, 64], 16)
+        );
+        assert_eq!(
+            format_combat_feedback(4, 25),
+            ("+25".to_string(), [96, 184, 255], 14)
+        );
+        assert_eq!(
+            format_combat_feedback(5, 500),
+            ("EXP +500".to_string(), [255, 212, 72], 14)
+        );
+        assert_eq!(
+            format_combat_feedback(10, 0),
+            ("MISS".to_string(), [220, 220, 220], 13)
+        );
+        assert_eq!(
+            format_combat_feedback(10, 42),
+            ("42".to_string(), [220, 220, 220], 13)
+        );
+    }
+
+    #[test]
+    fn feedback_lifetime_ticks_matches_legacy_table_for_markup_kinds() {
+        assert_eq!(feedback_lifetime_ticks(6), 8);
+        assert_eq!(feedback_lifetime_ticks(7), 8);
+        assert_eq!(feedback_lifetime_ticks(8), 7);
+        assert_eq!(feedback_lifetime_ticks(9), 7);
+        assert_eq!(feedback_lifetime_ticks(99), 54);
+    }
+
+    #[test]
+    fn emit_combat_feedback_emits_dodge_text_for_zero_amount_kind_6_and_7() {
+        let viewport = RectI::new(0, 0, 800, 600);
+        let camera = IsometricCamera::with_focus(0, 0, 800, 600);
+        let mut draw_list = DrawList::default();
+
+        let red_dodge = CombatFeedbackDescriptor {
+            entity_dw_id: 1,
+            world_mps: (0, 0),
+            horizontal_offset: 15,
+            amount: 0,
+            kind: 6,
+            remaining_ticks: 8,
+            aliases: vec!["(redmiss)".into()],
+        };
+        emit_combat_feedback(&mut draw_list, viewport, &camera, &red_dodge);
+        assert_eq!(draw_list.stats.texts, 1);
+
+        let white_dodge = CombatFeedbackDescriptor {
+            entity_dw_id: 1,
+            world_mps: (0, 0),
+            horizontal_offset: -15,
+            amount: 0,
+            kind: 7,
+            remaining_ticks: 8,
+            aliases: vec!["(whitemiss)".into()],
+        };
+        emit_combat_feedback(&mut draw_list, viewport, &camera, &white_dodge);
+        assert_eq!(draw_list.stats.texts, 2);
+
+        let texts: Vec<&UiTextCmd> = draw_list
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                DrawItem::Text(cmd) => Some(cmd),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts.len(), 2);
+
+        assert_eq!(texts[0].widget, COMBAT_FEEDBACK_DRAW_TAG);
+        assert_eq!(texts[0].text.as_ref(), "Né");
+        assert_eq!(texts[0].color, [255, 64, 64]);
+        assert_eq!(texts[0].font, 14);
+
+        assert_eq!(texts[1].widget, COMBAT_FEEDBACK_DRAW_TAG);
+        assert_eq!(texts[1].text.as_ref(), "Né");
+        assert_eq!(texts[1].color, [248, 248, 248]);
+        assert_eq!(texts[1].font, 14);
     }
 }
