@@ -12352,7 +12352,8 @@ pub fn startup_fonts() -> Result<FontSet, TextError> {
             let row = rows[y * 7 / CELL_H as usize];
             for x in 0..CELL_W as usize {
                 let ink = x < 10 && ((row >> (4 - x / 2)) & 1) != 0;
-                payload.push(if ink { 0xF1 } else { 0x01 });
+                // 3+5-bit ASF RLE: (7 << 5) | 1 = 0xE1 (1 foreground pixel), 0x01 (1 transparent pixel).
+                payload.push(if ink { 0xE1 } else { 0x01 });
             }
         }
     }

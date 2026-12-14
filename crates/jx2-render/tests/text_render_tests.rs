@@ -399,3 +399,49 @@ fn ac9_key_hint_draws_key_cap() {
     let (laid_without, _m) = layout_for(&without, &fonts, 16);
     assert!(laid_out.width > laid_without.width + 8.0);
 }
+
+#[test]
+fn ring_atlas_uses_baked_border_disjoint_from_foreground() {
+    let Some(fonts) = load_fonts() else { return };
+    let atlas = build_glyph_atlas(&fonts).expect("dựng atlas");
+
+    for height in [12u16, 14, 16] {
+        let font = fonts.by_height(height).expect("font");
+        for code in [b'A' as u16, b'g' as u16, b'0' as u16, 0xA9, 0xD6, 0xE2] {
+            let bitmap = font.glyph(code).expect("giải mã").expect("có glyph");
+            let fg_slot = atlas.slot(height, code).expect("có fg slot");
+            let ring_slot = atlas.ring_slot(height, code).expect("có ring slot");
+            assert_eq!(ring_slot.width, bitmap.width as u32);
+            assert_eq!(ring_slot.height, bitmap.height as u32);
+
+            let mut border_pixels = 0usize;
+            for row in 0..bitmap.height as u32 {
+                for col in 0..bitmap.width as u32 {
+                    let idx = (row * bitmap.width as u32 + col) as usize;
+                    let fg_px = atlas
+                        .pixel(fg_slot.x + col, fg_slot.y + row)
+                        .expect("fg pixel");
+                    let ring_px = atlas
+                        .pixel(ring_slot.x + col, ring_slot.y + row)
+                        .expect("ring pixel");
+                    assert_eq!(
+                        ring_px, bitmap.border[idx],
+                        "ring pixel must equal baked bitmap.border: font {height} code 0x{code:02X} ({col},{row})"
+                    );
+                    assert_eq!(
+                        fg_px & ring_px,
+                        0,
+                        "ring pixel must never overlap foreground: font {height} code 0x{code:02X} ({col},{row})"
+                    );
+                    if ring_px != 0 {
+                        border_pixels += 1;
+                    }
+                }
+            }
+            assert!(
+                border_pixels > 0,
+                "font {height} code 0x{code:02X} must have baked border pixels"
+            );
+        }
+    }
+}

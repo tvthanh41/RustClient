@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 186 | 185 | 0 | 1 |
+| 186 | 186 | 0 | 0 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -193,4 +193,4 @@
 | [TASK-22-89A](Task-22-89A.md) | `HIGH` | Fix `IsometricCamera` 2x Z-elevation projection parity (`represent3.dll` `0.5 * ((dz * 887) >> 9)`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | — |
 | [TASK-22-89B](Task-22-89B.md) | `HIGH` | Populate `WorldEntity::stature_offset` from `人物类型.txt` + mount offsets (`U-7-1`) and doing `extra_z` (`U-7-4`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-89A](Task-22-89A.md) |
 | [TASK-22-90](Task-22-90.md) | `HIGH` | Clamp 3D skinned mesh lighting to `1.0` (`represent3.dll` parity), calibrate `ambient+diffuse <= 1.0`, and enable anisotropic entity texture filtering | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-83](Task-22-83.md) |
-| [TASK-22-91](Task-22-91.md) | `HIGH` | Fix ASF 3+5-bit RLE decoding (`represent3.dll 0x1000c130`), separate foreground/border channels, and foreground-only `ink_width` metrics | `[Complexity: High]` (`Neon - High`) | `[ ]` Planned | — |
+| [TASK-22-91](Task-22-91.md) | `HIGH` | Fix ASF 3+5-bit RLE decoding (`represent3.dll 0x1000c130`), separate foreground/border channels, and foreground-only `ink_width` metrics | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | — |

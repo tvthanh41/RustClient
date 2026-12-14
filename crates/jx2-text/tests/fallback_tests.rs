@@ -35,6 +35,7 @@ impl FallbackFont for FakeFallback {
             width: 1,
             height: 1,
             alpha: vec![255],
+            border: vec![0],
         })
     }
 

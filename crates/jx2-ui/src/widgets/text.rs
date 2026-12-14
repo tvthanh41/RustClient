@@ -3,7 +3,7 @@
 //! Quy tắc đọc thuộc tính (đo trên `ui.pak`, RE-FINDINGS §6.5):
 //! - `$Text` is the main content; buttons use `$Label`; `$PrefixText` is prepended only for `WndPrefixText` (see `docs/evidence/role-select-wire-and-3d-preview.md`).
 //! - `$…` đã được parser giải mã và **giữ nguyên khoảng trắng** (U17).
-//! - `Font` mặc định 12; `Color` mặc định trắng; `BorderColor` tuỳ chọn.
+//! - `Font` defaults to 12; `Color` defaults to white; `BorderColor`/`FontBorderColor` default to black (`Some([0, 0, 0])`) on `WndText`/`WndPrefixText`/`WndRichText` when omitted (`Button`/`Edit` stay `None`).
 //! - `HAlign`: 0 trái / 1 giữa / 2 phải; `VAlign`: 0 trên / 1 giữa / 2 dưới.
 //! - `MaxLen` (ô nhập) cắt theo **ký tự Unicode**, không theo byte.
 //! - `Password=1` ⇒ hiển thị mặt nạ.
@@ -122,10 +122,19 @@ pub fn text_spec(widget: &Widget) -> Option<TextSpec> {
             .get_color("Color")
             .or_else(|| widget.props.get_color("FontColor"))
             .unwrap_or([255, 255, 255]),
+        // Default KWndText/KWndPrefixText/KWndRichText borders to black (z_unpacked.exe 0x00689fb8).
+        // See docs/evidence/asf-font-rle-border-and-metrics-parity.md.
         border: widget
             .props
             .get_color("BorderColor")
-            .or_else(|| widget.props.get_color("FontBorderColor")),
+            .or_else(|| widget.props.get_color("FontBorderColor"))
+            .or_else(|| {
+                matches!(
+                    behavior_for(class),
+                    Behavior::Text | Behavior::PrefixText | Behavior::RichText
+                )
+                .then_some([0, 0, 0])
+            }),
         h_align: widget
             .props
             .get_i32("HAlign")
@@ -209,10 +218,36 @@ mod tests {
         let spec = text_spec(&widget(WndClass::WndText, &[("$Text", "x")])).unwrap();
         assert_eq!(spec.font, 12);
         assert_eq!(spec.color, [255, 255, 255]);
-        assert_eq!(spec.border, None);
+        assert_eq!(spec.border, Some([0, 0, 0]));
         assert_eq!(spec.h_align, 0);
         assert_eq!(spec.v_align, 0);
         assert!(!spec.multiline);
+
+        // PrefixText and RichText also default to black border when omitted; Button and Edit stay None.
+        assert_eq!(
+            text_spec(&widget(WndClass::WndPrefixText, &[("$Text", "x")]))
+                .unwrap()
+                .border,
+            Some([0, 0, 0])
+        );
+        assert_eq!(
+            text_spec(&widget(WndClass::WndRichText, &[("$Text", "x")]))
+                .unwrap()
+                .border,
+            Some([0, 0, 0])
+        );
+        assert_eq!(
+            text_spec(&widget(WndClass::WndLabeledBtn, &[("$Label", "go")]))
+                .unwrap()
+                .border,
+            None
+        );
+        assert_eq!(
+            text_spec(&widget(WndClass::WndEdit, &[("$Text", "x")]))
+                .unwrap()
+                .border,
+            None
+        );
 
         let spec = text_spec(&widget(
             WndClass::WndText,
@@ -220,7 +255,7 @@ mod tests {
                 ("$Text", "x"),
                 ("Font", "16"),
                 ("Color", "166,255,202"),
-                ("BorderColor", "0,0,0"),
+                ("BorderColor", "10,20,30"),
                 ("HAlign", "9"),
                 ("VAlign", "2"),
                 ("MultiLine", "1"),
@@ -231,7 +266,7 @@ mod tests {
         .unwrap();
         assert_eq!(spec.font, 16);
         assert_eq!(spec.color, [166, 255, 202]);
-        assert_eq!(spec.border, Some([0, 0, 0]));
+        assert_eq!(spec.border, Some([10, 20, 30]));
         assert_eq!(spec.h_align, 2, "giá trị lạ bị kẹp");
         assert_eq!(spec.v_align, 2);
         assert!(spec.multiline);

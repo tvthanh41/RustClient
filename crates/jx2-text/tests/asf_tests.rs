@@ -54,19 +54,24 @@ const ART_QUESTION: Art = [
     "  %@@%          ", "  %@@%          ", "  %%%%          ", "                ",
 ];
 
-/// Ánh xạ alpha → ký tự art (0 → space, 136 → %, 238 → @).
+/// Ánh xạ `(alpha, border)` → ký tự art (`(255, 0) => '@'`, `(0, 255) => '%'`, `(0, 0) => ' '`).
 fn art_of(font: &AsfFont, code: u16) -> Option<Vec<String>> {
     let bitmap = font.glyph(code).expect("giải mã glyph")?;
     let width = bitmap.width as usize;
     let mut lines = Vec::with_capacity(bitmap.height as usize);
-    for row in bitmap.alpha.chunks_exact(width) {
-        let line: String = row
+    for (alpha_row, border_row) in bitmap
+        .alpha
+        .chunks_exact(width)
+        .zip(bitmap.border.chunks_exact(width))
+    {
+        let line: String = alpha_row
             .iter()
-            .map(|&a| match a {
-                0 => ' ',
-                136 => '%',
-                238 => '@',
-                _ => '?',
+            .zip(border_row.iter())
+            .map(|(&a, &b)| match (a, b) {
+                (255, 0) => '@',
+                (0, 255) => '%',
+                (0, 0) => ' ',
+                _ => '!',
             })
             .collect();
         lines.push(line);
@@ -148,6 +153,15 @@ fn ac2_all_glyphs_decode_to_full_cell() {
             assert_eq!(bitmap.width as usize, width);
             assert_eq!(bitmap.height as usize, height);
             assert_eq!(bitmap.alpha.len(), width * height, "glyph 0x{code:02X}");
+            assert_eq!(bitmap.border.len(), width * height, "glyph 0x{code:02X}");
+            assert!(
+                bitmap
+                    .alpha
+                    .iter()
+                    .zip(bitmap.border.iter())
+                    .all(|(&a, &b)| (a == 0 || a == 255) && (b == 0 || b == 255) && (a & b) == 0),
+                "glyph 0x{code:02X}: alpha and border must be disjoint 0|255"
+            );
             decoded += 1;
         }
 
@@ -248,26 +262,19 @@ fn binarize_alpha_mode() {
     };
 
     let exact_bitmap = font16(&exact).glyph(0x41).unwrap().unwrap();
+    assert!(exact_bitmap.alpha.iter().all(|&a| a == 0 || a == 255));
+    assert!(exact_bitmap.border.iter().all(|&b| b == 0 || b == 255));
     assert!(exact_bitmap
         .alpha
         .iter()
-        .all(|&a| matches!(a, 0 | 136 | 238)));
+        .zip(exact_bitmap.border.iter())
+        .all(|(&a, &b)| (a & b) == 0));
 
     let binary_bitmap = font16(&binarized).glyph(0x41).unwrap().unwrap();
     assert!(binary_bitmap.alpha.iter().all(|&a| a == 0 || a == 255));
-    // Cùng hình dạng: chỉ khác giá trị mực
-    assert_eq!(
-        exact_bitmap
-            .alpha
-            .iter()
-            .map(|&a| a != 0)
-            .collect::<Vec<_>>(),
-        binary_bitmap
-            .alpha
-            .iter()
-            .map(|&a| a != 0)
-            .collect::<Vec<_>>()
-    );
+    assert!(binary_bitmap.border.iter().all(|&b| b == 0 || b == 255));
+    assert_eq!(exact_bitmap.alpha, binary_bitmap.alpha);
+    assert_eq!(exact_bitmap.border, binary_bitmap.border);
 }
 
 #[test]
@@ -433,7 +440,7 @@ fn corrupted_rle_is_reported() {
     bytes.extend_from_slice(&2u16.to_le_bytes());
     bytes.extend_from_slice(&1u32.to_le_bytes()); // offset[0] = 1
     bytes.push(0x10); // pad ở offset 0
-    bytes.push(0x8F); // glyph 0: run 15 pixel mức 8
+    bytes.push(0x8F); // glyph 0: class 4, len 15 (> 4 pixels)
 
     let font = AsfFont::parse(&bytes, AsfAlphaMode::Exact).expect("header hợp lệ");
     assert!(!font.is_blank(0));
@@ -441,4 +448,65 @@ fn corrupted_rle_is_reported() {
         font.glyph(0),
         Err(TextError::CorruptedGlyph { code: 0 })
     ));
+}
+
+fn build_single_glyph_asf(cell_w: u16, cell_h: u16, run_data: &[u8]) -> AsfFont {
+    let data_size = (1 + run_data.len()) as u32;
+    let mut bytes = Vec::with_capacity(16 + 4 + data_size as usize);
+    bytes.extend_from_slice(b"ASF\0");
+    bytes.extend_from_slice(&data_size.to_le_bytes());
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&cell_w.to_le_bytes());
+    bytes.extend_from_slice(&cell_h.to_le_bytes());
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.push(0x00); // offset 0 sentinel pad
+    bytes.extend_from_slice(run_data);
+    AsfFont::parse(&bytes, AsfAlphaMode::Exact).expect("valid synthetic ASF")
+}
+
+#[test]
+fn rle_3_plus_5_bit_class_and_length_boundaries() {
+    // class == 0: len = 1..=31 advances the cursor by exactly `len` transparent pixels.
+    for len in 1u8..=31 {
+        let font = build_single_glyph_asf(u16::from(len) + 1, 1, &[len, 0xE1]);
+        let bmp = font.glyph(0).unwrap().unwrap();
+        let n = len as usize;
+        assert!(
+            bmp.alpha[..n].iter().all(|&a| a == 0),
+            "len {len}: prefix must be transparent"
+        );
+        assert_eq!(
+            bmp.alpha[n], 255,
+            "len {len}: trailing 0xE1 must land at index {n}"
+        );
+        assert_eq!(
+            bmp.border,
+            vec![0u8; n + 1],
+            "len {len}: border must stay 0"
+        );
+    }
+
+    // class in 1..=6: emits border = 255, alpha = 0 for len pixels.
+    for class in 1u8..=6 {
+        let byte = (class << 5) | 3;
+        let font = build_single_glyph_asf(4, 1, &[byte, 0x01]);
+        let bmp = font.glyph(0).unwrap().unwrap();
+        assert_eq!(bmp.alpha, vec![0, 0, 0, 0], "class {class}");
+        assert_eq!(bmp.border, vec![255, 255, 255, 0], "class {class}");
+    }
+
+    // class == 7: emits alpha = 255, border = 0 for len pixels (including max len = 31).
+    let font = build_single_glyph_asf(31, 1, &[(7 << 5) | 31]);
+    let bmp = font.glyph(0).unwrap().unwrap();
+    assert_eq!(bmp.alpha, vec![255u8; 31]);
+    assert_eq!(bmp.border, vec![0u8; 31]);
+
+    // len == 0 in any class is rejected as CorruptedGlyph.
+    for class in 0u8..=7 {
+        let font = build_single_glyph_asf(4, 1, &[class << 5]);
+        assert!(
+            matches!(font.glyph(0), Err(TextError::CorruptedGlyph { code: 0 })),
+            "class {class} with len == 0 must fail"
+        );
+    }
 }

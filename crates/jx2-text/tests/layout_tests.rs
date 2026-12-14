@@ -235,19 +235,35 @@ fn load_font16() -> Option<jx2_text::AsfFont> {
 
 #[test]
 fn ac_inkfit_advances_match_research_numbers() {
-    let Some(font) = load_font16() else { return };
-    let measurer = AsfMeasurer::new(&font, AdvanceMode::InkFit);
+    let Some(set) = load_all_fonts() else { return };
+    let font = set.by_height(16).expect("font 16");
+    let measurer = AsfMeasurer::new(font, AdvanceMode::InkFit);
 
     let width = |text: &str| {
         let result = layout(&rich(text), &measurer, &LayoutOptions::default());
         result.width
     };
 
-    assert_eq!(width("ệ"), 9.0);
-    assert_eq!(width("AB"), 21.0);
-    assert_eq!(width("Võ Lâm 2"), 71.0);
+    assert_eq!(width("ệ"), 8.0);
+    assert_eq!(width("AB"), 19.0);
+    assert_eq!(width("Võ Lâm 2"), 65.0);
     assert_eq!(width(" "), 6.0, "khoảng trắng = round(16*0.4)");
-    assert_eq!(width("Hoàn thành chuỗi nhiệm vụ"), 228.0);
+    assert_eq!(width("Hoàn thành chuỗi nhiệm vụ"), 207.0);
+
+    // Role-select labels at font 12 must fit single-line within 112.0 px.
+    let font12 = set.by_height(12).expect("font 12");
+    let measurer12 = AsfMeasurer::new(font12, AdvanceMode::InkFit);
+    let width12 = |text: &str| layout(&rich(text), &measurer12, &LayoutOptions::default()).width;
+    let date_w = width12("2026-12-14 13:27");
+    let sect_w = width12("Dương Gia Thương");
+    assert!(
+        date_w <= 112.0,
+        "\"2026-12-14 13:27\" at font 12 was {date_w}px (> 112.0px)"
+    );
+    assert!(
+        sect_w <= 112.0,
+        "\"Dương Gia Thương\" at font 12 was {sect_w}px (> 112.0px)"
+    );
 }
 
 /// Nạp cả 3 font (12/14/16) để kiểm tra bất biến trên toàn bộ.
@@ -288,8 +304,8 @@ fn ac_inkfit_never_overlaps_glyphs() {
 fn ac_halfcell_overlap_count_is_known() {
     let Some(set) = load_all_fonts() else { return };
 
-    // Số glyph ASCII rộng hơn nửa ô → chồng lấn khi dùng HalfCell (đo độc lập).
-    let expected: [(u16, u32); 3] = [(12, 58), (14, 41), (16, 57)];
+    // Foreground-only ink widths: count of ASCII glyphs wider than half-cell under HalfCell.
+    let expected: [(u16, u32); 3] = [(12, 0), (14, 0), (16, 3)];
 
     for (height, expected_overlaps) in expected {
         let font = set.by_height(height).expect("có font");
@@ -326,7 +342,7 @@ fn ac_wrap_real_vietnamese_text_fits() {
     };
     let result = layout(&rich(text), &measurer, &options);
 
-    assert!(result.lines.len() > 3, "phải ngắt nhiều dòng");
+    assert!(result.lines.len() >= 3, "phải ngắt nhiều dòng");
     for line in &result.lines {
         assert!(
             line.width <= 240.0 + 16.0,

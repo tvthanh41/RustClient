@@ -271,8 +271,13 @@ pub fn build_glyph_atlas(fonts: &FontSet) -> Result<GlyphAtlas, RenderError> {
                 },
             );
 
-            // 2. Viền (ring) — chỉ tạo nếu có ít nhất 1 pixel viền.
-            let ring = ring_alpha(&bitmap.alpha, cell_w, cell_h);
+            // 2. Ring (border) — pack baked-in ASF border when present; fall back to dilation for borderless glyphs.
+            // See docs/evidence/asf-font-rle-border-and-metrics-parity.md.
+            let ring: std::borrow::Cow<'_, [u8]> = if bitmap.border.iter().any(|&b| b != 0) {
+                std::borrow::Cow::Borrowed(&bitmap.border)
+            } else {
+                std::borrow::Cow::Owned(ring_alpha(&bitmap.alpha, cell_w, cell_h))
+            };
             if ring.iter().any(|&a| a != 0) {
                 let Some((rx, ry)) = allocator.allocate(cell_w, cell_h) else {
                     return Err(RenderError::AtlasFull {

@@ -106,7 +106,7 @@ fn world_panels_clear_the_800x600_hud_and_chat() {
     session.quest_catalog_mut().insert_main_event(
         7,
         MainEventDef {
-            title: "BIANJING INVESTIGATION".into(),
+            title: "BIANJING INVESTIGATION REPORT".into(),
             finish_step: 3,
         },
     );
@@ -128,7 +128,7 @@ fn world_panels_clear_the_800x600_hud_and_chat() {
     }
     let long_row = draw
         .texts()
-        .find(|text| text.text.as_ref() == "BIANJING INVESTIGATION - IN PROGRESS")
+        .find(|text| text.text.as_ref() == "BIANJING INVESTIGATION REPORT - IN PROGRESS")
         .expect("long quest row is drawn");
     assert_eq!(long_row.rect.width, 236);
     assert!(metrics.advance(&long_row.text, long_row.font) > long_row.rect.width);

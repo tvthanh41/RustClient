@@ -15,11 +15,13 @@
 //! Điều kiện hợp lệ đúng như loader gốc (`represent3.dll` VA `0x1000C4C0`):
 //! `file_size == 16 + glyph_count*4 + data_size`.
 //!
-//! # Giải mã glyph — RLE nibble
+//! # Giải mã glyph — RLE 3+5 bit (`represent3.dll` `0x1000c130`)
 //!
-//! - Byte `b` có bit 7 = 1: `len = b & 0x0F` (0 → 16), `level = (b >> 4) & 0x0F`
-//!   (dữ liệu thật chỉ dùng **8** và **14**) → ghi `len` pixel mức `level`.
-//! - Byte `b` < 0x80: `len = b` (0 → 16) → ghi `len` pixel trong suốt.
+//! See `docs/evidence/asf-font-rle-border-and-metrics-parity.md`.
+//! - `class = byte >> 5` (top 3 bits, `0..=7`), `len = byte & 0x1F` (low 5 bits, `1..=31`; `len == 0` is corrupted).
+//! - `class == 0`: `len` transparent pixels (`alpha = 0, border = 0`).
+//! - `class in 1..=6`: `len` baked-in border pixels (`alpha = 0, border = 255`).
+//! - `class == 7`: `len` foreground stroke pixels (`alpha = 255, border = 0`).
 //! - Độ dài glyph = `next_nonzero_offset(i) - offsets[i]` (hoặc `data_size` nếu là glyph
 //!   cuối). Mỗi glyph giải mã ra **đúng** `cell_width * cell_height` pixel.
 //!
@@ -35,13 +37,14 @@ pub const ASF_HEADER_SIZE: usize = 16;
 /// Số glyph của cả 3 font trong bản 2021.
 pub const ASF_GLYPH_COUNT: u32 = 512;
 
-/// Cách chuyển mức mực 4-bit sang alpha 8-bit.
+/// Alpha decoding mode for `ASF` fonts (kept for API compatibility; both modes emit
+/// crisp `0 | 255` foreground/border channels per `represent3.dll` `0x1000c130`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AsfAlphaMode {
-    /// Giữ đúng 2 mức của dữ liệu: `8 → 136`, `14 → 238` (công thức `level * 17`).
+    /// Emits separate `alpha` (foreground) and `border` channels (`0 | 255`).
     #[default]
     Exact,
-    /// Nhị phân hóa: mọi pixel có mực → 255 (dùng cho atlas 1-bit hoặc so khớp hình).
+    /// Equivalent to `Exact` (retained for API compatibility).
     Binarize,
 }
 
@@ -58,15 +61,18 @@ pub struct AsfHeader {
     pub cell_height: u16,
 }
 
-/// Bitmap alpha của một glyph.
+/// Foreground and border bitmap of a single glyph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GlyphBitmap {
     /// Chiều rộng (= `cell_width`).
     pub width: u16,
     /// Chiều cao (= `cell_height`).
     pub height: u16,
-    /// Kênh alpha, dài đúng `width * height`.
+    /// Foreground alpha channel, length `width * height` (`0` or `255`).
     pub alpha: Vec<u8>,
+    /// Baked-in border channel, length `width * height` (`0` or `255`),
+    /// disjoint from `alpha`.
+    pub border: Vec<u8>,
 }
 
 impl GlyphBitmap {
@@ -240,9 +246,9 @@ impl AsfFont {
     ///
     /// Trả `None` nếu mã ngoài bảng hoặc là blank.
     ///
-    /// # Lỗi
+    /// # Errors
     ///
-    /// Trả [`TextError::CorruptedGlyph`] nếu RLE ghi vượt quá khung ô.
+    /// Returns [`TextError::CorruptedGlyph`] if an RLE run has `len == 0` or overflows the cell bounds.
     pub fn glyph(&self, code: u16) -> Result<Option<GlyphBitmap>, TextError> {
         let index = code as usize;
         if self.is_blank(code) {
@@ -257,42 +263,34 @@ impl AsfFont {
         let height = self.header.cell_height as usize;
         let total = width * height;
 
+        // 3+5-bit RLE: class = byte >> 5, len = byte & 0x1F.
+        // See docs/evidence/asf-font-rle-border-and-metrics-parity.md.
         let mut alpha = Vec::with_capacity(total);
+        let mut border = Vec::with_capacity(total);
         for &byte in run_data {
-            let (len, level) = if byte & 0x80 != 0 {
-                let len = match byte & 0x0F {
-                    0 => 16,
-                    n => n as usize,
-                };
-                (len, (byte >> 4) & 0x0F)
-            } else {
-                (
-                    match byte {
-                        0 => 16,
-                        n => n as usize,
-                    },
-                    0,
-                )
-            };
-
-            if alpha.len() + len > total {
+            let class = byte >> 5;
+            let len = (byte & 0x1F) as usize;
+            if len == 0 || alpha.len() + len > total {
                 return Err(TextError::CorruptedGlyph { code });
             }
-            let value = match (self.alpha_mode, level) {
-                (AsfAlphaMode::Binarize, 0) => 0,
-                (AsfAlphaMode::Binarize, _) => 255,
-                (AsfAlphaMode::Exact, level) => level * 17,
+            let (fg, brd) = match class {
+                0 => (0u8, 0u8),
+                7 => (255u8, 0u8),
+                _ => (0u8, 255u8),
             };
-            alpha.extend(std::iter::repeat_n(value, len));
+            alpha.extend(std::iter::repeat_n(fg, len));
+            border.extend(std::iter::repeat_n(brd, len));
         }
 
         // Dữ liệu thật luôn đủ pixel; đệm 0 nếu ngắn (phòng dữ liệu hỏng nhẹ).
         alpha.resize(total, 0);
+        border.resize(total, 0);
 
         Ok(Some(GlyphBitmap {
             width: self.header.cell_width,
             height: self.header.cell_height,
             alpha,
+            border,
         }))
     }
 
