@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 195 | 192 | 0 | 3 |
+| 195 | 193 | 0 | 2 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -200,6 +200,6 @@
 | [TASK-22-93](Task-22-93.md) | `HIGH` | Fix in-world 3D entity dark lighting (`light_enable == 0` parity & `light_dir` Z-sign) in `world_renderer.rs` | `[Complexity: Low]` (`Neon - Low`) | `[x]` Completed | [TASK-22-90](Task-22-90.md) |
 | [TASK-22-94A](Task-22-94A.md) | `HIGH` | Wire `S2C 0x27` `cmd_state == 0x0c` (dodge/miss/dy) in `jx2-world` and extend `OverheadFeedbackQueue` for kinds `6..=9` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-84](Task-22-84.md) |
 | [TASK-22-94B](Task-22-94B.md) | `HIGH` | Render dodge/miss/dy floating overhead text (`"Né"`, kinds `6..=9`) in `world_overlays.rs` | `[Complexity: Low]` (`Neon - Low`) | `[x]` Completed | [TASK-22-94A](Task-22-94A.md) |
-| [TASK-22-95](Task-22-95.md) | `MEDIUM` | Match legacy borderless `50×3` / `60×7` overhead health bar style (`KNpcRes::PaintLife` parity) in `world_overlays.rs` | `[Complexity: Low]` (`Neon - Low`) | `[ ]` Planned | [TASK-22-94B](Task-22-94B.md) |
+| [TASK-22-95](Task-22-95.md) | `MEDIUM` | Match legacy borderless `50×3` / `60×7` overhead health bar style (`KNpcRes::PaintLife` parity) in `world_overlays.rs` | `[Complexity: Low]` (`Neon - Low`) | `[x]` Completed | [TASK-22-94B](Task-22-94B.md) |
 | [TASK-22-96A](Task-22-96A.md) | `HIGH` | Restore uniform `(s, s, s)` scale in `build_entity_world_transform` (`represent3.dll` parity) | `[Complexity: Low]` (`Neon - Low`) | `[ ]` Planned | [TASK-22-89A](Task-22-89A.md) |
 | [TASK-22-96B](Task-22-96B.md) | `HIGH` | Replace element-wise `mat4_lerp` with quaternion SLERP bone interpolation in `Model3D::evaluate_pose_inner` | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-96A](Task-22-96A.md) |

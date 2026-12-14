@@ -5,7 +5,7 @@ use jx2_render::{IsometricCamera, WorldMpsCoord};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{DrawItem, DrawList, RectI, SpriteKey, UiQuad, UiTextCmd, WidgetId};
 use jx2_world::{
-    build_overhead_with_offset, CombatFeedbackDescriptor, NpcQuestMarker,
+    build_overhead_with_offset, CombatFeedbackDescriptor, HealthBarDescriptor, NpcQuestMarker,
     OverheadOverlayDescriptor, OverheadTextKind, RenderFrame,
 };
 
@@ -280,37 +280,7 @@ fn emit_entity_overlay(
             }
 
             if let Some(hp) = overlay.health_bar {
-                let w = hp.width as i32;
-                let h = hp.height as i32;
-                let cx = hp.screen.x.round() as i32;
-                let cy = hp.screen.y.round() as i32;
-                let bg_rect = RectI::new(cx - w / 2 - 1, cy - h - 1, w + 2, h + 2);
-                if !bg_rect.intersect(&viewport_rect).is_empty() {
-                    append_solid_box(
-                        draw_list,
-                        HP_BAR_DRAW_TAG,
-                        bg_rect,
-                        unpack_rgba(hp.colors.empty_argb),
-                        [16, 16, 20, 220],
-                        viewport_rect,
-                    );
-                    let fill_w = (hp.fill_width as i32).min(w);
-                    if fill_w > 0 {
-                        let fill_rect = RectI::new(cx - w / 2, cy - h, fill_w, h);
-                        if !fill_rect.intersect(&viewport_rect).is_empty() {
-                            draw_list.items.push(DrawItem::Quad(UiQuad {
-                                widget: HP_BAR_DRAW_TAG,
-                                key: SpriteKey::SOLID,
-                                dst: fill_rect,
-                                tint: unpack_rgba(hp.colors.fill_argb),
-                                scissor: viewport_rect,
-                                stretch: true,
-                                src: None,
-                            }));
-                            draw_list.stats.quads += 1;
-                        }
-                    }
-                }
+                emit_health_bar(draw_list, viewport_rect, hp);
             }
 
             if let Some(qm) = overlay.quest_marker {
@@ -482,6 +452,53 @@ fn emit_entity_overlay(
                     }
                 }
             }
+        }
+    }
+}
+
+fn emit_health_bar(draw_list: &mut DrawList, viewport_rect: RectI, hp: HealthBarDescriptor) {
+    let w = hp.width as i32;
+    let h = hp.height as i32;
+    let cx = hp.screen.x.round() as i32;
+    let cy = hp.screen.y.round() as i32;
+    let x0 = cx - w / 2;
+    let y0 = cy - h;
+    let bar_rect = RectI::new(x0, y0, w, h);
+    if bar_rect.intersect(&viewport_rect).is_empty() {
+        return;
+    }
+    let fill_w = (hp.fill_width as i32).clamp(0, w);
+    if fill_w > 0 {
+        let fill_rect = RectI::new(x0, y0, fill_w, h);
+        if !fill_rect.intersect(&viewport_rect).is_empty() {
+            draw_list.items.push(DrawItem::Quad(UiQuad {
+                widget: HP_BAR_DRAW_TAG,
+                key: SpriteKey::SOLID,
+                dst: fill_rect,
+                tint: unpack_rgba(hp.colors.fill_argb),
+                scissor: viewport_rect,
+                stretch: true,
+                src: None,
+            }));
+            draw_list.stats.quads += 1;
+        }
+    }
+    if fill_w < w {
+        let empty_rect = RectI::new(x0 + fill_w, y0, w - fill_w, h);
+        if !empty_rect.intersect(&viewport_rect).is_empty() {
+            let mut empty_tint = unpack_rgba(hp.colors.empty_argb);
+            // See docs/evidence/overhead-health-bar-style-parity.md
+            empty_tint[3] = 160;
+            draw_list.items.push(DrawItem::Quad(UiQuad {
+                widget: HP_BAR_DRAW_TAG,
+                key: SpriteKey::SOLID,
+                dst: empty_rect,
+                tint: empty_tint,
+                scissor: viewport_rect,
+                stretch: true,
+                src: None,
+            }));
+            draw_list.stats.quads += 1;
         }
     }
 }
@@ -730,5 +747,95 @@ mod tests {
         assert_eq!(texts[1].text.as_ref(), "Né");
         assert_eq!(texts[1].color, [248, 248, 248]);
         assert_eq!(texts[1].font, 14);
+    }
+
+    fn make_hp_bar(
+        width: u32,
+        height: u32,
+        life_percent: u8,
+        fill_width: u32,
+    ) -> HealthBarDescriptor {
+        HealthBarDescriptor {
+            screen: jx2_render::ScreenCoord { x: 400.0, y: 300.0 },
+            z_offset: 0,
+            width,
+            height,
+            life_percent,
+            fill_width,
+            colors: jx2_world::HpBarColors {
+                fill_argb: 0x0000_FF00,
+                empty_argb: 0x00A0_A0A0,
+            },
+        }
+    }
+
+    #[test]
+    fn hp_bar_full_hp_emits_single_borderless_50x3_quad() {
+        let viewport = RectI::new(0, 0, 800, 600);
+        let mut draw_list = DrawList::default();
+        emit_health_bar(&mut draw_list, viewport, make_hp_bar(50, 3, 100, 50));
+
+        assert_eq!(draw_list.stats.quads, 1);
+        let quads: Vec<&UiQuad> = draw_list.quads().collect();
+        assert_eq!(quads.len(), 1);
+        assert_eq!(quads[0].widget, HP_BAR_DRAW_TAG);
+        assert_eq!(quads[0].key, SpriteKey::SOLID);
+        assert_eq!(quads[0].dst, RectI::new(375, 297, 50, 3));
+        assert_eq!(quads[0].tint, [0, 255, 0, 255]);
+        assert_eq!(quads[0].scissor, viewport);
+        assert!(!quads.iter().any(|q| q.tint == [16, 16, 20, 220]));
+    }
+
+    #[test]
+    fn hp_bar_partial_hp_emits_two_contiguous_borderless_quads() {
+        let viewport = RectI::new(0, 0, 800, 600);
+        let mut draw_list = DrawList::default();
+        emit_health_bar(&mut draw_list, viewport, make_hp_bar(50, 3, 50, 25));
+
+        assert_eq!(draw_list.stats.quads, 2);
+        let quads: Vec<&UiQuad> = draw_list.quads().collect();
+        assert_eq!(quads.len(), 2);
+
+        assert_eq!(quads[0].widget, HP_BAR_DRAW_TAG);
+        assert_eq!(quads[0].dst, RectI::new(375, 297, 25, 3));
+        assert_eq!(quads[0].tint, [0, 255, 0, 255]);
+
+        assert_eq!(quads[1].widget, HP_BAR_DRAW_TAG);
+        assert_eq!(quads[1].dst, RectI::new(400, 297, 25, 3));
+        assert_eq!(quads[1].tint, [160, 160, 160, 160]);
+        assert_eq!(quads[0].dst.x + quads[0].dst.width, quads[1].dst.x);
+        assert!(!quads.iter().any(|q| q.tint == [16, 16, 20, 220]));
+    }
+
+    #[test]
+    fn hp_bar_boss_uses_60x7_borderless_geometry() {
+        let viewport = RectI::new(0, 0, 800, 600);
+        let mut draw_list = DrawList::default();
+        emit_health_bar(&mut draw_list, viewport, make_hp_bar(60, 7, 50, 30));
+
+        assert_eq!(draw_list.stats.quads, 2);
+        let quads: Vec<&UiQuad> = draw_list.quads().collect();
+        assert_eq!(quads.len(), 2);
+
+        assert_eq!(quads[0].dst, RectI::new(370, 293, 30, 7));
+        assert_eq!(quads[0].tint, [0, 255, 0, 255]);
+        assert_eq!(quads[1].dst, RectI::new(400, 293, 30, 7));
+        assert_eq!(quads[1].tint, [160, 160, 160, 160]);
+        assert!(!quads.iter().any(|q| q.tint == [16, 16, 20, 220]));
+    }
+
+    #[test]
+    fn hp_bar_zero_hp_emits_only_empty_remainder_quad() {
+        let viewport = RectI::new(0, 0, 800, 600);
+        let mut draw_list = DrawList::default();
+        emit_health_bar(&mut draw_list, viewport, make_hp_bar(50, 3, 0, 0));
+
+        assert_eq!(draw_list.stats.quads, 1);
+        let quads: Vec<&UiQuad> = draw_list.quads().collect();
+        assert_eq!(quads.len(), 1);
+        assert_eq!(quads[0].widget, HP_BAR_DRAW_TAG);
+        assert_eq!(quads[0].dst, RectI::new(375, 297, 50, 3));
+        assert_eq!(quads[0].tint, [160, 160, 160, 160]);
+        assert!(!quads.iter().any(|q| q.tint == [16, 16, 20, 220]));
     }
 }

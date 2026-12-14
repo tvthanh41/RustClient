@@ -356,7 +356,7 @@ fn emits_hp_bar_nameplate_tong_stall_quest_chat_bubble_combat_feedback_and_hover
         .count();
     assert!(ring_quads >= 5, "selected entity must emit highlight ring");
 
-    // HP bar emitted (border/bg + filled rect for 50% life).
+    // HP bar emitted (borderless filled + empty remainder rects for 50% life).
     let hp_quads: Vec<_> = list
         .quads()
         .filter(|q| q.widget == HP_BAR_DRAW_TAG)
@@ -1051,6 +1051,7 @@ fn overhead_overlays_batch_20_entities_into_minimal_scissor_source_passes() {
                 .get_by_dw_id(6000 + i)
                 .expect("batch entity");
             let entity = session.sim.world.get_mut(key).expect("batch entity mut");
+            entity.life_percent = 60;
             entity.overhead_feedback.push(100 + i as i32, 0, tick);
             if i == 0 {
                 entity.quest_marker = Some(NpcQuestMarker::Accept);
@@ -1140,7 +1141,7 @@ fn overhead_overlays_batch_20_entities_into_minimal_scissor_source_passes() {
     }
 
     assert!(
-        hp_quad_count >= entity_count as usize * 6,
+        hp_quad_count >= entity_count as usize * 2,
         "expected HP bar quads for all 20 entities, got {hp_quad_count}"
     );
     assert!(
