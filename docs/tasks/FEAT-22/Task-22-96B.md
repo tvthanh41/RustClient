@@ -1,6 +1,6 @@
 # TASK-22-96B: Replace Element-Wise `mat4_lerp` with Quaternion SLERP Bone Interpolation in `model.rs`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -49,11 +49,13 @@ Expect: all tests pass, 0 failed.
 - `SkeletalPose` / `PoseEvalScratch` scratch pool (`TASK-22-86A`).
 
 ## Done when
-- [ ] `Model3D::evaluate_pose_inner` (`resolve_bone`) uses `mat4_interp_trs` (TRS + shortest-arc quaternion SLERP) with degenerate/reflection fallback.
-- [ ] All 4 unit tests (90°/150° orthogonality, shortest-arc, combined TRS, degenerate/reflection fallback) pass (production caller: `Model3D::evaluate_pose_inner`).
-- [ ] Scoped tests pass: `cargo test -p jx2-render --lib --test model_tests --test scene_pipeline_tests --test shader_parity_tests` and `cargo test -p jx2-screens --test role_preview_tests --test world_gpu_composite_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test model_tests --test scene_pipeline_tests --test shader_parity_tests -- -D warnings`, `cargo check -p jx2-app`, and `cargo fmt -p jx2-render -- --check`.
-- [ ] No field/state is written but never read.
+- [x] `Model3D::evaluate_pose_inner` (`resolve_bone`) uses `mat4_interp_trs` (TRS + shortest-arc quaternion SLERP) with degenerate/reflection fallback.
+- [x] All 4 unit tests (90°/150° orthogonality, shortest-arc, combined TRS, degenerate/reflection fallback) pass (production caller: `Model3D::evaluate_pose_inner`).
+- [x] Scoped tests pass: `cargo test -p jx2-render --lib --test model_tests --test scene_pipeline_tests --test shader_parity_tests` and `cargo test -p jx2-screens --test role_preview_tests --test world_gpu_composite_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test model_tests --test scene_pipeline_tests --test shader_parity_tests -- -D warnings`, `cargo check -p jx2-app`, and `cargo fmt -p jx2-render -- --check`.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
 - 2026-12-14: Architect — Created task from `represent3.dll 0x10011480` orthogonal TRS composition, `model.rs:379` `mat4_lerp` audit, and `Cung Liệp` bow-warp video frames.
+- 2026-12-14: 4 Neon — Implemented `mat4_interp_trs` (TRS + shortest-arc quaternion SLERP with degenerate/reflection fallback), wired `Model3D::evaluate_pose_inner`, and added 4 unit tests in `model.rs`; tests 139 passed; clippy/check/fmt clean.
+- 2026-12-14: 4 Neon — fix iteration 1: added negative-dot `tr = 0` crossing check (`-110° -> -130°`) and X/Y-axis 150° Shepperd branch coverage in `model.rs` tests; tests 139 passed

@@ -74,6 +74,196 @@ pub fn mat4_lerp(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4], t: f32) -> [[f32; 4]; 4] 
     out
 }
 
+#[inline]
+fn mat3_det(m: &[[f32; 3]; 3]) -> f32 {
+    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+}
+
+/// Converts a Direct3D row-major proper rotation matrix to a unit quaternion `[x, y, z, w]`.
+fn mat3_to_quat(m: &[[f32; 3]; 3]) -> [f32; 4] {
+    let tr = m[0][0] + m[1][1] + m[2][2];
+    let q = if tr > 0.0 {
+        let s = (1.0 + tr).max(0.0).sqrt() * 2.0;
+        if s <= 1e-12 {
+            [0.0, 0.0, 0.0, 1.0]
+        } else {
+            [
+                (m[1][2] - m[2][1]) / s,
+                (m[2][0] - m[0][2]) / s,
+                (m[0][1] - m[1][0]) / s,
+                0.25 * s,
+            ]
+        }
+    } else if m[0][0] > m[1][1] && m[0][0] > m[2][2] {
+        let s = (1.0 + m[0][0] - m[1][1] - m[2][2]).max(0.0).sqrt() * 2.0;
+        if s <= 1e-12 {
+            [0.0, 0.0, 0.0, 1.0]
+        } else {
+            [
+                0.25 * s,
+                (m[0][1] + m[1][0]) / s,
+                (m[2][0] + m[0][2]) / s,
+                (m[1][2] - m[2][1]) / s,
+            ]
+        }
+    } else if m[1][1] > m[2][2] {
+        let s = (1.0 + m[1][1] - m[0][0] - m[2][2]).max(0.0).sqrt() * 2.0;
+        if s <= 1e-12 {
+            [0.0, 0.0, 0.0, 1.0]
+        } else {
+            [
+                (m[0][1] + m[1][0]) / s,
+                0.25 * s,
+                (m[1][2] + m[2][1]) / s,
+                (m[2][0] - m[0][2]) / s,
+            ]
+        }
+    } else {
+        let s = (1.0 + m[2][2] - m[0][0] - m[1][1]).max(0.0).sqrt() * 2.0;
+        if s <= 1e-12 {
+            [0.0, 0.0, 0.0, 1.0]
+        } else {
+            [
+                (m[2][0] + m[0][2]) / s,
+                (m[1][2] + m[2][1]) / s,
+                0.25 * s,
+                (m[0][1] - m[1][0]) / s,
+            ]
+        }
+    };
+
+    let len = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+    if len > 1e-12 {
+        [q[0] / len, q[1] / len, q[2] / len, q[3] / len]
+    } else {
+        [0.0, 0.0, 0.0, 1.0]
+    }
+}
+
+/// Shortest-arc spherical linear interpolation between unit quaternions `[x, y, z, w]`.
+fn quat_slerp(qa: [f32; 4], mut qb: [f32; 4], t: f32) -> [f32; 4] {
+    let mut dot = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
+    if dot < 0.0 {
+        qb = [-qb[0], -qb[1], -qb[2], -qb[3]];
+        dot = -dot;
+    }
+
+    let raw = if dot > 0.9995 {
+        let inv_t = 1.0 - t;
+        [
+            qa[0] * inv_t + qb[0] * t,
+            qa[1] * inv_t + qb[1] * t,
+            qa[2] * inv_t + qb[2] * t,
+            qa[3] * inv_t + qb[3] * t,
+        ]
+    } else {
+        let theta = dot.clamp(-1.0, 1.0).acos();
+        let sin_theta = theta.sin();
+        let w_a = ((1.0 - t) * theta).sin() / sin_theta;
+        let w_b = (t * theta).sin() / sin_theta;
+        [
+            qa[0] * w_a + qb[0] * w_b,
+            qa[1] * w_a + qb[1] * w_b,
+            qa[2] * w_a + qb[2] * w_b,
+            qa[3] * w_a + qb[3] * w_b,
+        ]
+    };
+
+    let len = (raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2] + raw[3] * raw[3]).sqrt();
+    if len > 1e-12 {
+        [raw[0] / len, raw[1] / len, raw[2] / len, raw[3] / len]
+    } else {
+        [0.0, 0.0, 0.0, 1.0]
+    }
+}
+
+/// Converts a unit quaternion `[x, y, z, w]` to a Direct3D row-major 3x3 rotation matrix.
+fn quat_to_mat3(q: [f32; 4]) -> [[f32; 3]; 3] {
+    let [x, y, z, w] = q;
+    let xx = x * x;
+    let yy = y * y;
+    let zz = z * z;
+    let xy = x * y;
+    let xz = x * z;
+    let yz = y * z;
+    let wx = w * x;
+    let wy = w * y;
+    let wz = w * z;
+
+    [
+        [1.0 - 2.0 * (yy + zz), 2.0 * (xy + wz), 2.0 * (xz - wy)],
+        [2.0 * (xy - wz), 1.0 - 2.0 * (xx + zz), 2.0 * (yz + wx)],
+        [2.0 * (xz + wy), 2.0 * (yz - wx), 1.0 - 2.0 * (xx + yy)],
+    ]
+}
+
+/// Interpolates two Direct3D row-major affine 4x4 matrices via TRS decomposition and
+/// shortest-arc quaternion SLERP, falling back to `mat4_lerp` on degenerate/reflection inputs.
+/// See docs/evidence/monster-model-scale-and-bone-interp-distortion.md.
+pub fn mat4_interp_trs(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4], t: f32) -> [[f32; 4]; 4] {
+    if !t.is_finite() {
+        return mat4_lerp(a, b, t);
+    }
+    if t <= 1e-5 {
+        return *a;
+    }
+    if t >= 1.0 - 1e-5 {
+        return *b;
+    }
+
+    let is_valid_affine = |m: &[[f32; 4]; 4]| {
+        m.iter().flatten().all(|v| v.is_finite())
+            && m[0][3].abs() <= 1e-5
+            && m[1][3].abs() <= 1e-5
+            && m[2][3].abs() <= 1e-5
+            && (m[3][3] - 1.0).abs() <= 1e-5
+    };
+    if !is_valid_affine(a) || !is_valid_affine(b) {
+        return mat4_lerp(a, b, t);
+    }
+
+    let mut s_a = [0.0f32; 3];
+    let mut s_b = [0.0f32; 3];
+    let mut r_a = [[0.0f32; 3]; 3];
+    let mut r_b = [[0.0f32; 3]; 3];
+
+    for i in 0..3 {
+        let la = (a[i][0] * a[i][0] + a[i][1] * a[i][1] + a[i][2] * a[i][2]).sqrt();
+        let lb = (b[i][0] * b[i][0] + b[i][1] * b[i][1] + b[i][2] * b[i][2]).sqrt();
+        if la <= 1e-6 || lb <= 1e-6 {
+            return mat4_lerp(a, b, t);
+        }
+        s_a[i] = la;
+        s_b[i] = lb;
+        r_a[i] = [a[i][0] / la, a[i][1] / la, a[i][2] / la];
+        r_b[i] = [b[i][0] / lb, b[i][1] / lb, b[i][2] / lb];
+    }
+
+    if mat3_det(&r_a) <= 1e-6 || mat3_det(&r_b) <= 1e-6 {
+        return mat4_lerp(a, b, t);
+    }
+
+    let q_a = mat3_to_quat(&r_a);
+    let q_b = mat3_to_quat(&r_b);
+    let r_out = quat_to_mat3(quat_slerp(q_a, q_b, t));
+
+    let inv_t = 1.0 - t;
+    let mut out = [[0.0f32; 4]; 4];
+    for i in 0..3 {
+        let s = s_a[i] * inv_t + s_b[i] * t;
+        out[i] = [r_out[i][0] * s, r_out[i][1] * s, r_out[i][2] * s, 0.0];
+    }
+    out[3] = [
+        a[3][0] * inv_t + b[3][0] * t,
+        a[3][1] * inv_t + b[3][1] * t,
+        a[3][2] * inv_t + b[3][2] * t,
+        1.0,
+    ];
+    out
+}
+
 /// Evaluated skeletal pose containing final bone skinning and socket matrices.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SkeletalPose {
@@ -376,7 +566,7 @@ impl Model3D {
                 let m_b = skel
                     .get_bone_matrix(track_idx, frame_b)
                     .unwrap_or(bone.local_bind_matrix);
-                Some(mat4_lerp(&m_a, &m_b, t))
+                Some(mat4_interp_trs(&m_a, &m_b, t))
             } else if let Some(parent_idx) = bone.parent_index {
                 if parent_idx < model.mesh.bones.len() {
                     resolve_bone(model, skel, use_bone_map, frame, states, parent_idx)
@@ -838,5 +1028,189 @@ mod tests {
         model.evaluate_pose_into(&clip, 50.0, true, &mut scratch, &mut out);
         assert_eq!(scratch.states.capacity(), states_cap);
         assert_eq!(scratch.states.as_ptr(), states_ptr);
+    }
+
+    fn make_rot_x(deg: f32) -> [[f32; 4]; 4] {
+        let (s, c) = deg.to_radians().sin_cos();
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, c, s, 0.0],
+            [0.0, -s, c, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+    }
+
+    fn make_rot_y(deg: f32) -> [[f32; 4]; 4] {
+        let (s, c) = deg.to_radians().sin_cos();
+        [
+            [c, 0.0, -s, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [s, 0.0, c, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+    }
+
+    fn make_rot_z(deg: f32) -> [[f32; 4]; 4] {
+        let (s, c) = deg.to_radians().sin_cos();
+        [
+            [c, s, 0.0, 0.0],
+            [-s, c, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+    }
+
+    fn row_len(row: [f32; 4]) -> f32 {
+        (row[0] * row[0] + row[1] * row[1] + row[2] * row[2]).sqrt()
+    }
+
+    fn row_dot(a: [f32; 4], b: [f32; 4]) -> f32 {
+        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    }
+
+    #[test]
+    fn mat4_interp_trs_preserves_orthogonality_and_length_at_90_and_150_deg() {
+        let id = MAT4_IDENTITY;
+        let cases: &[(&str, fn(f32) -> [[f32; 4]; 4], f32)] = &[
+            ("z", make_rot_z, 90.0),
+            ("z", make_rot_z, 150.0),
+            ("x", make_rot_x, 150.0),
+            ("y", make_rot_y, 150.0),
+        ];
+        for &(axis, make_rot, deg) in cases {
+            let target = make_rot(deg);
+            let mid = mat4_interp_trs(&id, &target, 0.5);
+
+            for (i, row) in mid.iter().take(3).enumerate() {
+                let len = row_len(*row);
+                assert!(
+                    (len - 1.0).abs() < 1e-4,
+                    "axis={axis} deg={deg} row {i} length {len} != 1.0"
+                );
+            }
+            for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+                let dot = row_dot(mid[i], mid[j]);
+                assert!(
+                    dot.abs() < 1e-4,
+                    "axis={axis} deg={deg} dot({i}, {j}) = {dot} != 0.0"
+                );
+            }
+
+            let expected = make_rot(deg * 0.5);
+            for r in 0..4 {
+                for c in 0..4 {
+                    assert!(
+                        (mid[r][c] - expected[r][c]).abs() < 1e-4,
+                        "axis={axis} deg={deg} mid[{r}][{c}] = {}, expected {}",
+                        mid[r][c],
+                        expected[r][c]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mat4_interp_trs_takes_shortest_arc_across_antipodal_quaternions() {
+        let a = make_rot_z(-170.0);
+        let b = make_rot_z(170.0);
+        let mid = mat4_interp_trs(&a, &b, 0.5);
+
+        // Shortest 20-degree arc passes through 180 deg, not 0 deg.
+        let expected = make_rot_z(180.0);
+        for r in 0..4 {
+            for c in 0..4 {
+                assert!(
+                    (mid[r][c] - expected[r][c]).abs() < 1e-4,
+                    "mid[{r}][{c}] = {}, expected {}",
+                    mid[r][c],
+                    expected[r][c]
+                );
+            }
+        }
+
+        // Crossing tr = 0 (-110 deg -> -130 deg) produces negative quaternion dot; must flip qb.
+        let neg_a = make_rot_z(-110.0);
+        let neg_b = make_rot_z(-130.0);
+        let neg_mid = mat4_interp_trs(&neg_a, &neg_b, 0.5);
+        let neg_expected = make_rot_z(-120.0);
+        for r in 0..4 {
+            for c in 0..4 {
+                assert!(
+                    (neg_mid[r][c] - neg_expected[r][c]).abs() < 1e-4,
+                    "neg_mid[{r}][{c}] = {}, expected {}",
+                    neg_mid[r][c],
+                    neg_expected[r][c]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn mat4_interp_trs_interpolates_scale_and_translation_cleanly() {
+        let a = MAT4_IDENTITY;
+        let rot90 = make_rot_z(90.0);
+        let mut b = [[0.0f32; 4]; 4];
+        for i in 0..3 {
+            b[i] = [rot90[i][0] * 2.0, rot90[i][1] * 2.0, rot90[i][2] * 2.0, 0.0];
+        }
+        b[3] = [10.0, 20.0, 30.0, 1.0];
+
+        let mid = mat4_interp_trs(&a, &b, 0.5);
+        let rot45 = make_rot_z(45.0);
+
+        for i in 0..3 {
+            let len = row_len(mid[i]);
+            assert!((len - 1.5).abs() < 1e-4, "row {i} scale {len} != 1.5");
+            for c in 0..3 {
+                let expected = rot45[i][c] * 1.5;
+                assert!(
+                    (mid[i][c] - expected).abs() < 1e-4,
+                    "mid[{i}][{c}] = {}, expected {expected}",
+                    mid[i][c]
+                );
+            }
+            assert_eq!(mid[i][3], 0.0);
+        }
+
+        let expected_t = [5.0, 10.0, 15.0, 1.0];
+        for c in 0..4 {
+            assert!(
+                (mid[3][c] - expected_t[c]).abs() < 1e-4,
+                "mid[3][{c}] = {}, expected {}",
+                mid[3][c],
+                expected_t[c]
+            );
+        }
+    }
+
+    #[test]
+    fn mat4_interp_trs_falls_back_cleanly_on_degenerate_or_reflection_matrix() {
+        let id = MAT4_IDENTITY;
+
+        // Zero-scale matrix.
+        let mut zero_scale = MAT4_IDENTITY;
+        zero_scale[0][0] = 0.0;
+        let res_zero = mat4_interp_trs(&zero_scale, &id, 0.5);
+        assert!(res_zero.iter().flatten().all(|v| v.is_finite()));
+        assert_eq!(res_zero, mat4_lerp(&zero_scale, &id, 0.5));
+
+        // Reflection matrix (det = -1).
+        let mut reflection = MAT4_IDENTITY;
+        reflection[0][0] = -1.0;
+        let res_refl = mat4_interp_trs(&reflection, &id, 0.5);
+        assert!(res_refl.iter().flatten().all(|v| v.is_finite()));
+        assert_eq!(res_refl, mat4_lerp(&reflection, &id, 0.5));
+
+        // Non-affine column 3.
+        let mut non_affine = MAT4_IDENTITY;
+        non_affine[0][3] = 1.0;
+        let res_non_affine = mat4_interp_trs(&non_affine, &id, 0.5);
+        assert!(res_non_affine.iter().flatten().all(|v| v.is_finite()));
+        assert_eq!(res_non_affine, mat4_lerp(&non_affine, &id, 0.5));
+
+        // Fast-path endpoints.
+        assert_eq!(mat4_interp_trs(&reflection, &id, 0.0), reflection);
+        assert_eq!(mat4_interp_trs(&reflection, &id, 1.0), id);
     }
 }
