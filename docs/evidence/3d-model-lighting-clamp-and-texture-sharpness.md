@@ -8,7 +8,7 @@
   - `objdump -d -M intel --start-address=0x100044f0 --stop-address=0x10004830 represent3.dll`
   - `objdump -d -M intel --start-address=0x1000f5a0 --stop-address=0x1000f6e0 represent3.dll`
   - `objdump -s -j .rdata --start-address=0x10117a90 --stop-address=0x10118180 represent3.dll`
-- **Used by:** TASK-22-90
+- **Used by:** TASK-22-90, TASK-22-93
 
 ## 1. Legacy 3D Skinned Mesh Lighting (`represent3.dll`)
 
@@ -74,3 +74,23 @@ Measured on the same `WomanAmoretto` character (`cbtest`) in the Role Select scr
 2. In Rust, `crates/jx2-render/src/entity_pipeline.rs` (`EntityTextureCache::new`) creates `jx2_entity_linear_sampler` and `jx2_entity_clamp_sampler` with `mag_filter: Linear`, `min_filter: Linear`, `mipmap_filter: Linear`, and `..Default::default()` — leaving **`anisotropy_clamp: 1`** (isotropic trilinear filtering).
 3. `crates/jx2-screens/src/role_preview.rs` uploads character `.tga` textures via `upload_rgba8_with_mips` (full 2×2 box-filtered mip chain). When a 256×256 head texture is projected onto a ~24×28 screen-pixel face with isotropic trilinear filtering (`anisotropy_clamp: 1`), GPU LOD selection blends mips 2–3 (64×64 / 32×32), smearing 1–2 texel facial features (pupils, eyelashes, eyebrows, hair strands) into adjacent skin texels.
 4. Enabling anisotropic filtering (`anisotropy_clamp: 4`) on `jx2_entity_linear_sampler` and `jx2_entity_clamp_sampler` (valid in `wgpu` whenever mag/min/mipmap filters are all `Linear`) preserves mipmap anti-aliasing at distance while keeping angled and small-footprint face/body textures sharp.
+
+## Addendum (2026-12-14) — In-World Dark Entity Regression (`light_enable == 0` & `light_dir` Z-Sign Inversion)
+
+Paired in-world video frames (`original client.mp4` vs `rust client.mp4`, post-`TASK-22-90`) show that terrain brightness matches closely (mean RGB `(131.5, 137.3, 49.9)` vs `(138.5, 143.9, 55.4)`), whereas 3D characters and monsters render noticeably darker (`cbtest` red outfit: original mean `(162.4, 96.3, 74.3)` / p90 R `229.0` vs Rust mean `(134.2, 86.0, 74.6)` / p90 R `176.0`, ~23% darker peak red).
+
+Two compounding bugs introduced/exposed by `TASK-22-90` (`194985e`) explain this:
+
+1. **`represent3.dll` runs with `light_enable == 0` by default:**
+   - Globals `light_enable` (`0x10148610`), `light_dir` (`0x10148630..0x10148638`), `light_min` (`0x1014863c`), and `light_max` (`0x10148640`) reside in zero-initialized `.bss`.
+   - `D:\Games\Volam\Client-2021-Offline-Original\config.ini` omits `light_enable`, so `light_enable == 0` at runtime.
+   - At draw setup (`0x1001dcf0..0x1001dd30`, `0x1001e101..0x1001e13c`, `0x10020f44`, `0x1002139e`), `light_enable == 0` sets `ambient_scale = 0.5f` (`0x1011cc14`) and `diffuse_scale = 0.0f` (`fldz`). With D3D9 `MODULATE2X` (`* 2.0`), effective 3D entity lighting is **`1.0 * map_ambient`** (`[1.0, 1.0, 1.0]` at noon `[timeambient] noon=0,255,255,255`).
+   - Rust `world_entity_lighting(ambient)` (`crates/jx2-screens/src/world_renderer.rs:2050-2060`) instead splits lighting into `ambient_color = (a * 0.50 + 0.20).clamp(0.0, 0.70)` (fallback `0.68`) + `diffuse_color = [0.30, 0.30, 0.30, 1.0]`.
+2. **Inverted `light_dir` sign in `WorldGpuRenderer::record_world` (`crates/jx2-screens/src/world_renderer.rs:599`):**
+   - `record_world` passes `light_dir: [0.35, -0.45, 0.82, 0.0]`.
+   - `skinned_mesh.wgsl:129, 148` computes `max(dot(in.world_normal, -scene.light_dir.xyz), 0.0)`.
+   - Negating `[0.35, -0.45, +0.82]` yields `(-0.35, +0.45, -0.82)` — pointing **downward into the ground (`-Z`)** and away from the camera (`+Y`). Upward- and camera-facing surfaces therefore evaluate `n_dot_l ≈ 0.0`, losing the entire `0.30` diffuse term and rendering at `0.68..0.70` (~30% darker; this also forced `TASK-22-90` to lower `world_gpu_composite_tests` and `render_frame_perf_tests` red thresholds from `>= 170` to `>= 150`).
+
+**Target fix (`TASK-22-93`):**
+- Match `represent3.dll` `light_enable == 0` in `world_entity_lighting(ambient)`: `ambient_color = [a[0].clamp(0.0, 1.0), a[1].clamp(0.0, 1.0), a[2].clamp(0.0, 1.0), 1.0]` (fallback `[1.0, 1.0, 1.0, 1.0]`), `diffuse_color = [0.0, 0.0, 0.0, 1.0]`.
+- Fix `light_dir` in `WorldGpuRenderer::record_world` to `[-0.35, 0.45, -0.82, 0.0]` so `-light_dir` points skyward (`+Z`) and toward the isometric camera (`-Y`) if directional lighting is ever enabled.

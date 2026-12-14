@@ -4,7 +4,7 @@
 - **Date:** 2026-11-27
 - **Confidence:** observed dispatch assignments, fields, table bytes and instructions. Derived display semantics from their consumers. Gameplay names and runtime capture coverage remain open.
 - **Reproduce:** Set `$client = 'C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe'`. Run `Get-FileHash $client`. Use `objdump -d -M intel --start-address=0x4e1940 --stop-address=0x4e1990 $client` and `objdump -d -M intel --start-address=0x4eabe0 --stop-address=0x4ead20 $client`. Read framing with `objdump -s --start-address=0x8f7660 --stop-address=0x8f766c $client`.
-- **Used by:** [TASK-13-12](../tasks/FEAT-13/Task-13-12.md), [TASK-13-13](../tasks/FEAT-13/Task-13-13.md)
+- **Used by:** [TASK-13-12](../tasks/FEAT-13/Task-13-12.md), [TASK-13-13](../tasks/FEAT-13/Task-13-13.md), [TASK-22-94A](../tasks/FEAT-22/Task-22-94A.md), [TASK-22-94B](../tasks/FEAT-22/Task-22-94B.md)
 
 The binary is the repository's canonical unpacked JX2-VIP-2022 repack. These results describe that build.
 
@@ -42,3 +42,33 @@ Reproduce the data and consumers with `objdump -s --start-address=0xb7fc64 --sto
 ## Addendum (2026-11-27) — Entity flag `0x10` field identity
 
 Disassembly of `0x0049bc70` shows that it sets or clears bit masks on `KNpc+0x3598`. `S2C 0x25` (`S2cNpcPosMinSync`) calls `0x0049bc70` with mask `0x10` at `0x004e4c24`, `0x004e4d22`, and `0x004e4e98`, which maps directly to `WorldEntity::entity_flags` in `crates/jx2-world/src/entity.rs`. Therefore `0x35` (`0x004eac44`) setting `entity.entity_flags |= 0x10` writes the verified legacy bitfield.
+
+## Addendum (2026-12-14) — `S2C 0x27` (`S2cNpcSecondarySync`) `cmd_state == 0x0c` Dodge / Miss / Dy Text Routing (`U-13-13.2` Resolved)
+
+Reproduce:
+- `objdump -d -M intel --start-address=0x004e5270 --stop-address=0x004e52f0 C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe`
+- `objdump -d -M intel --start-address=0x0049de0b --stop-address=0x0049e015 C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe`
+- `objdump -d -M intel --start-address=0x004f7d40 --stop-address=0x004f7da0 C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe`
+- `objdump -s --start-address=0x00b7fc64 --stop-address=0x00b7fc98 C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe`
+- `objdump -s --start-address=0x00b7fcd8 --stop-address=0x00b7fd0c C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe`
+
+### 1. Upstream Caller & `S2C 0x27` Wire Dispatch
+
+`S2C 0x27` (`S2cNpcSecondarySync`, handler `0x004e5270`) skips the local player only when `p.flag == 0` (`0x004e52b1..0x004e52bf`), then calls `KNpc::DoSecondaryCommand` / `KNpc::SendClientCommand` (`0x0049d170`) with `(p.cmd_state, p.param1, p.param2, p.param3, p.flag, 0)`. `0x0049d290` subtracts `1` from `cmd_state`, so `cmd_state == 12 (0x0c)` dispatches through jump table `0x0049eb70` index `11` (`0x0049eb9c`) to `0x0049de0b..0x0049e011`, which switches on `p.param1` (`[ebp+0xc]`, table `0x0049ebc0`) for kinds `6..=9`:
+
+| `param1` (kind) | String VA | Alias | Meaning (paired video) | Lifetime (`0x00b7fc64`) | Z-offset (`0x00b7fcd8`) |
+| :---: | :--- | :--- | :--- | :---: | :---: |
+| `6` | `0x00873250` | `(redmiss)` | Dodge/evade on local/enemy (`"Né"`, red) | `8` ticks | `+10` |
+| `7` | `0x00873268` | `(whitemiss)` | Dodge/evade (`"Né"`, white) | `8` ticks | `+10` |
+| `8` | `0x00873280` | `(reddy)` | Deflect/absorb/dy (red) | `7` ticks | `+10` |
+| `9` | `0x00873294` | `(whitedy)` | Deflect/absorb/dy (white) | `7` ticks | `+10` |
+
+Each branch resolves the alias via `0x0040a930`, formats `sprintf(buf, "<pic=%d>", idx)`, and calls `KNpcRes::AddOverheadMarkup(buf, param1)` (`0x004f7d40` -> `0x004f84b0`, `this = KNpc+0xe64`) into the same 20-slot ring (`+0x548`, stride `0x9c`). When `p.param1` is outside `6..=9`, the buffer remains `""` and `KNpcRes::AddOverheadMarkup` (`0x004f7d40..0x004f7d57`) returns early without enqueueing. Full verified tables for kinds `0..=12`:
+- Lifetimes (`0x00b7fc64`, file offset `0x77fc64`, getter `0x004fcf40`): `[8, 28, 8, 7, 28, 54, 8, 8, 7, 7, 27, 54, 12]` ticks.
+- Z-offsets (`0x00b7fcd8`, file offset `0x77fcd8`, getter `0x004fcf70`): `[10, 10, 10, 10, 10, 0, 10, 10, 10, 10, -50, 0, 0]`.
+
+### 2. Rust Gaps Causing Missing `"Né"` Floating Text
+
+1. `crates/jx2-world/src/sync.rs:1624-1700` (`SyncHandler::on_npc_secondary_sync`, `S2C 0x27`): `p.cmd_state == 0x0c` currently falls into `_ => self.stats.unhandled_subcommands += 1` (listed in `TODO(FEAT-11-05H)`), and `apply_packet` (`sync.rs:301`) does not pass `current_tick` to `on_npc_secondary_sync`. Note that `S2C 0x26` (`on_npc_command_sync`) maps `0x0c` to `NpcCommand::None` (`world_npc_doing_sync_tests.rs:457`) and must not be changed.
+2. `crates/jx2-combat/src/feedback.rs`: `OVERHEAD_KIND_LIFETIMES` only has 6 entries (`0..=5`), and `OverheadFeedbackQueue::push` returns early on `amount <= 0` (`if amount <= 0 { return; }`), preventing non-numeric textual kinds `6..=9` from being enqueued.
+3. `crates/jx2-screens/src/world_overlays.rs:530-552`: `feedback_lifetime_ticks` and `format_combat_feedback` only map kinds `0..=5` and have no rendering cases for kinds `6..=9` (`"Né"` red/white for `6`/`7`, `"Đỡ"` or equivalent dy red/white for `8`/`9`).
