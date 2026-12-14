@@ -50,6 +50,7 @@ replace the Binary line with the artifact path, size, and hash.
 
 | Evidence file | Subject | Used by |
 | :--- | :--- | :--- |
+| [mounted-combat-reaction-missing-ani-eviction.md](mounted-combat-reaction-missing-ani-eviction.md) | Mounted/unmounted missing player `.ani` eviction (`骑马被击`/`骑马空手格档`, 4-body + `RD_HORSE` census, `KNpcRes::SetAction` `0x005f265b..0x005f2668` early-return parity) | TASK-22-88 |
 | [s2c-0x26-combat-reaction-rubberbanding.md](s2c-0x26-combat-reaction-rubberbanding.md) | `0x26`/`0x24` reactions (`Hurt`/`Block`/`Dodge`), command 5 attack exception, `U-1` resolved (`KPlayerSet::Add`), `CanChangeDoing`/`CanExecuteCommand` interrupt rules, local jump/snap behavior, and Map 207 log limits. See the [corrected mapping](s2c-0x26-combat-reaction-rubberbanding.md#verified-command-mapping). | TASK-22-84 |
 | [post-task22-83-frame-perf-bottlenecks.md](post-task22-83-frame-perf-bottlenecks.md) | [Source audit and measurement limits](post-task22-83-frame-perf-bottlenecks.md#addendum-2026-12-13) for redraw pacing, world and UI allocations, entity loading and draw order | TASK-22-85, TASK-22-86A, TASK-22-86B, TASK-22-86C, TASK-22-87A, TASK-22-87B |
 | [engine-perf-and-graphics-parity-audit.md](engine-perf-and-graphics-parity-audit.md) | Post-`TASK-22-73C` render/CPU/GPU performance bottlenecks (`P-1..P-6`), graphics parity (`G-1..G-4`), live Map 208 log timings, and `U-22-*` RE unknowns | TASK-22-74 through TASK-22-83 |
