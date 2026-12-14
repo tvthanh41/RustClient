@@ -406,13 +406,28 @@ fn switch_player_visual_action_inner(
         request.skill_clip.as_deref(),
     )?;
 
-    let body_ani = load_animation(
+    let body_ani = match load_animation(
         cache,
         vfs,
         body_name,
         PlayerPartKind::Body,
         &action_res.body_ani_path,
-    )?;
+    ) {
+        Ok(ani) => ani,
+        // See docs/evidence/mounted-combat-reaction-missing-ani-eviction.md (§2, KNpcRes::SetAction 0x005f265b..0x005f2668)
+        Err(WorldError::PlayerVisual(PlayerVisualError::Missing { path, .. }))
+            if request.skill_clip.is_none() =>
+        {
+            tracing::debug!(
+                body_type = body_name,
+                action = ?request.action,
+                path = %path,
+                "player action body .ani missing; preserving active clip"
+            );
+            return Ok(());
+        }
+        Err(err) => return Err(err),
+    };
     let body_clip = resolve_clip_name(
         &body_ani,
         &action_res.body_ani_path,
@@ -439,24 +454,41 @@ fn switch_player_visual_action_inner(
                 part: PlayerPartKind::Mount,
             }
         })?;
-        let mount_ani = load_animation(cache, vfs, body_name, PlayerPartKind::Mount, mount_path)?;
-        let mount_clip = resolve_clip_name(&mount_ani, mount_path, request.skill_clip.is_some());
-        if let Err(err) =
-            require_usable_clip(body_name, PlayerPartKind::Mount, &mount_ani, &mount_clip)
-        {
-            cache.evict_animation(mount_path);
-            return Err(err);
-        }
-        if mount_ani.find_clip(&mount_clip).is_none() {
-            return Err(PlayerVisualError::UnknownClip {
-                body_type: body_name.to_string(),
-                part: PlayerPartKind::Mount,
-                clip: mount_clip,
-                available: mount_ani.clip_count(),
+        match load_animation(cache, vfs, body_name, PlayerPartKind::Mount, mount_path) {
+            Ok(mount_ani) => {
+                let mount_clip =
+                    resolve_clip_name(&mount_ani, mount_path, request.skill_clip.is_some());
+                if let Err(err) =
+                    require_usable_clip(body_name, PlayerPartKind::Mount, &mount_ani, &mount_clip)
+                {
+                    cache.evict_animation(mount_path);
+                    return Err(err);
+                }
+                if mount_ani.find_clip(&mount_clip).is_none() {
+                    return Err(PlayerVisualError::UnknownClip {
+                        body_type: body_name.to_string(),
+                        part: PlayerPartKind::Mount,
+                        clip: mount_clip,
+                        available: mount_ani.clip_count(),
+                    }
+                    .into());
+                }
+                Some((mount_path, mount_ani, mount_clip))
             }
-            .into());
+            // See docs/evidence/mounted-combat-reaction-missing-ani-eviction.md (§2, KNpcRes::SetAction 0x005f2664)
+            Err(WorldError::PlayerVisual(PlayerVisualError::Missing { path, .. }))
+                if request.skill_clip.is_none() =>
+            {
+                tracing::debug!(
+                    body_type = body_name,
+                    action = ?request.action,
+                    path = %path,
+                    "player action mount .ani missing; preserving active mount clip"
+                );
+                None
+            }
+            Err(err) => return Err(err),
         }
-        Some((mount_path, mount_ani, mount_clip))
     } else {
         None
     };
@@ -566,7 +598,7 @@ fn build_player_visual_inner(
     let body_type = selection.body_type;
     let body_name = body_type.as_str();
     let ids = request.equipment_ids();
-    let resolved = registry.resolve_player_paperdoll_with_clip_override(
+    let mut resolved = registry.resolve_player_paperdoll_with_clip_override(
         vfs,
         body_type,
         &ids,
@@ -590,13 +622,17 @@ fn build_player_visual_inner(
         require_part(resolved.mount.as_ref(), body_name, PlayerPartKind::Mount)?;
     }
 
-    let body_ani = load_animation(
+    let is_mounted = resolved.mount.is_some();
+    let (body_ani, body_ani_path, body_used_fallback) = load_player_action_animation_with_fallback(
         cache,
         vfs,
-        body_name,
+        registry,
+        request,
+        is_mounted,
         PlayerPartKind::Body,
         &resolved.body_ani_path,
     )?;
+    resolved.body_ani_path = body_ani_path;
     let body_clip = resolve_clip_name(
         &body_ani,
         &resolved.body_ani_path,
@@ -666,7 +702,16 @@ fn build_player_visual_inner(
                 part: PlayerPartKind::Mount,
             }
         })?;
-        let mount_ani = load_animation(cache, vfs, body_name, PlayerPartKind::Mount, mount_path)?;
+        let (mount_ani, mount_ani_path, _) = load_player_action_animation_with_fallback(
+            cache,
+            vfs,
+            registry,
+            request,
+            true,
+            PlayerPartKind::Mount,
+            mount_path,
+        )?;
+        let mount_path = resolved.mount_ani_path.insert(mount_ani_path).as_str();
         let mount_clip = resolve_clip_name(&mount_ani, mount_path, request.skill_clip.is_some());
         if let Err(err) =
             require_usable_clip(body_name, PlayerPartKind::Mount, &mount_ani, &mount_clip)
@@ -732,7 +777,11 @@ fn build_player_visual_inner(
     }
 
     // Establishes rider/hand socket transforms without advancing playback.
-    paperdoll.set_looping(request.action.is_looping());
+    paperdoll.set_looping(if body_used_fallback {
+        true
+    } else {
+        request.action.is_looping()
+    });
     paperdoll.update(0.0);
     if let Err(err) = validate_composed_pose(&paperdoll, body_name) {
         evict_failed_pose_resources(cache, &resolved, resolved.mount_ani_path.as_deref(), &err);
@@ -955,6 +1004,76 @@ fn require_usable_clip(
         .into()),
         None => Ok(()),
     }
+}
+
+fn load_player_action_animation_with_fallback(
+    cache: &mut NpcVisualCache,
+    vfs: &VirtualFileSystem,
+    registry: &NpcResRegistry,
+    request: &PlayerVisualRequest<'_>,
+    is_mounted: bool,
+    part: PlayerPartKind,
+    requested_path: &str,
+) -> Result<(Arc<AnimationSetFile>, String, bool), WorldError> {
+    let body_type = select_player_body(request.figure, request.sex).body_type;
+    let body_name = body_type.as_str();
+    let original_err = match load_animation(cache, vfs, body_name, part, requested_path) {
+        Ok(ani) => return Ok((ani, requested_path.to_string(), false)),
+        Err(err @ WorldError::PlayerVisual(PlayerVisualError::Missing { .. }))
+            if request.skill_clip.is_none() =>
+        {
+            err
+        }
+        Err(err) => return Err(err),
+    };
+
+    // See docs/evidence/mounted-combat-reaction-missing-ani-eviction.md (§3, §4)
+    let mut tried_paths = vec![requested_path.to_string()];
+    let weapon_row = request.equipment.ids.weapon;
+    for candidate_weapon_row in [weapon_row, 0] {
+        let Ok(candidate_action) = registry.resolve_player_action_with_clip_override(
+            vfs,
+            body_type,
+            candidate_weapon_row,
+            is_mounted,
+            LogicalAction::NormalStand,
+            None,
+        ) else {
+            continue;
+        };
+        let candidate_path = match part {
+            PlayerPartKind::Body => Some(candidate_action.body_ani_path),
+            PlayerPartKind::Mount => candidate_action.mount_ani_path,
+            _ => None,
+        };
+        let Some(candidate_path) = candidate_path else {
+            continue;
+        };
+        if tried_paths
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(&candidate_path))
+        {
+            continue;
+        }
+        tried_paths.push(candidate_path.clone());
+        match load_animation(cache, vfs, body_name, part, &candidate_path) {
+            Ok(ani) => {
+                tracing::debug!(
+                    body_type = body_name,
+                    part = ?part,
+                    action = ?request.action,
+                    missing_path = requested_path,
+                    fallback_path = %candidate_path,
+                    "player action .ani missing on full build; falling back to NormalStand"
+                );
+                return Ok((ani, candidate_path, true));
+            }
+            Err(WorldError::PlayerVisual(PlayerVisualError::Missing { .. })) => continue,
+            Err(err) => return Err(err),
+        }
+    }
+
+    Err(original_err)
 }
 
 fn load_animation(

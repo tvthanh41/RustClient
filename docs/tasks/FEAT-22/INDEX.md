@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 184 | 181 | 0 | 3 |
+| 184 | 182 | 0 | 2 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -189,6 +189,6 @@
 | [TASK-22-86C](Task-22-86C.md) | `HIGH` | Stream UI text vertices without temporaries, cache radar metadata and diff-guard HUD sync | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-86B](Task-22-86B.md) |
 | [TASK-22-87A](Task-22-87A.md) | `HIGH` | Budget synchronous entity visual and texture loads per frame with near-first prioritization | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-22-83](Task-22-83.md), [TASK-22-86C](Task-22-86C.md) |
 | [TASK-22-87B](Task-22-87B.md) | `HIGH` | Partition `EntityRenderPipeline` draws once per frame and eliminate redundant pass binds | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-87A](Task-22-87A.md) |
-| [TASK-22-88](Task-22-88.md) | `HIGH` | Preserve player paperdoll visuals when an action `.ani` is missing (legacy `KNpcRes::SetAction` parity) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-84](Task-22-84.md), [TASK-22-87A](Task-22-87A.md) |
+| [TASK-22-88](Task-22-88.md) | `HIGH` | Preserve player paperdoll visuals when an action `.ani` is missing (legacy `KNpcRes::SetAction` parity) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-84](Task-22-84.md), [TASK-22-87A](Task-22-87A.md) |
 | [TASK-22-89A](Task-22-89A.md) | `HIGH` | Fix `IsometricCamera` 2x Z-elevation projection parity (`represent3.dll` `0.5 * ((dz * 887) >> 9)`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | — |
 | [TASK-22-89B](Task-22-89B.md) | `HIGH` | Populate `WorldEntity::stature_offset` from `人物类型.txt` + mount offsets (`U-7-1`) and doing `extra_z` (`U-7-4`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-89A](Task-22-89A.md) |
