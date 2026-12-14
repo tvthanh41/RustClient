@@ -1,6 +1,6 @@
 # TASK-22-87B: Partition `EntityRenderPipeline` draws once per frame and eliminate redundant pass binds
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2.0h — stop and re-plan before exceeding 3.5h
@@ -45,11 +45,12 @@ Expect: passes, 0 failed.
 - `render_models_inner` (preview path), `WorldGpuRenderer` texture budgets (`TASK-22-87A`), `EntityTextureCache` mipmaps/samplers, or `FramePacer`/`FrameTelemetry`.
 
 ## Done when
-- [ ] `phase_dispatch_preserves_pixels_and_reuses_bindings` passes (production callers: `WorldGpuRenderer::record_world -> EntityRenderPipeline::record_scene_queue -> record_scene_queues`), confirming single classification per draw, pre-pass subset bind resolution, reduced redundant binds, and pixel parity.
-- [ ] Matched `U-1` warm comparison appended to `post-task22-83-frame-perf-bottlenecks.md`; all new `EntityPipelineCacheStats` counters are read in tests/stats.
-- [ ] Scoped tests pass: `cargo test -p jx2-render --lib --test scene_pipeline_tests --test entity_pipeline_cache_tests --test shader_parity_tests --test entity_cache_eviction_tests --test entity_mipmap_tests`
-- [ ] Scoped lint, downstream check & format clean: `cargo clippy -p jx2-render --lib --test scene_pipeline_tests --test entity_pipeline_cache_tests --test shader_parity_tests --test entity_cache_eviction_tests --test entity_mipmap_tests -- -D warnings`, `cargo check -p jx2-screens --tests`, and `cargo fmt -p jx2-render -- --check`
-- [ ] Sweep: `rg -n 'model_bind_groups\[' crates/jx2-render/src/entity_pipeline.rs` returns 0 hits inside the `wgpu::RenderPass` loop.
+- [x] `phase_dispatch_preserves_pixels_and_reuses_bindings` passes (production callers: `WorldGpuRenderer::record_world -> EntityRenderPipeline::record_scene_queue -> record_scene_queues`), confirming single classification per draw, pre-pass subset bind resolution, reduced redundant binds, and pixel parity.
+- [x] Matched `U-1` warm comparison appended to `post-task22-83-frame-perf-bottlenecks.md`; all new `EntityPipelineCacheStats` counters are read in tests/stats.
+- [x] Scoped tests pass: `cargo test -p jx2-render --lib --test scene_pipeline_tests --test entity_pipeline_cache_tests --test shader_parity_tests --test entity_cache_eviction_tests --test entity_mipmap_tests`
+- [x] Scoped lint, downstream check & format clean: `cargo clippy -p jx2-render --lib --test scene_pipeline_tests --test entity_pipeline_cache_tests --test shader_parity_tests --test entity_cache_eviction_tests --test entity_mipmap_tests -- -D warnings`, `cargo check -p jx2-screens --tests`, and `cargo fmt -p jx2-render -- --check`
+- [x] Sweep: `rg -n 'model_bind_groups\[' crates/jx2-render/src/entity_pipeline.rs` returns 0 hits inside the `wgpu::RenderPass` loop.
 
 ## Log (one line per work session, maximum 5)
 - 2026-12-13 — Split B-4 draw-dispatch from `TASK-22-87`; specified `wgpu::Buffer` `==` comparison, Sprite `group 1` invalidation, and dispatch stats.
+- 2026-12-14: 4 Neon — Partitioned `record_scene_queues` draws once via `phase_draws_scratch`, pre-resolved subset bind groups before `begin_render_pass`, added VB/IB/group-1 bind elision with Sprite layout reset and `EntityPipelineCacheStats` dispatch counters, added `phase_dispatch_preserves_pixels_and_reuses_bindings`, and recorded matched `U-1` comparison; tests 110 passed; clippy/fmt clean.

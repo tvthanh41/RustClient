@@ -355,6 +355,12 @@ pub struct EntityPipelineCacheStats {
     pub last_morph_vertices_uploaded: usize,
     pub last_sprite_batch_count: usize,
     pub last_sprite_quad_count: usize,
+    pub last_frame_phase_classifications: usize,
+    pub last_frame_pipeline_binds: usize,
+    pub last_frame_group0_binds: usize,
+    pub last_frame_group1_binds: usize,
+    pub last_frame_vb_binds: usize,
+    pub last_frame_ib_binds: usize,
 }
 
 #[inline]
@@ -425,6 +431,19 @@ enum BoundGroup0Key {
     SceneLit,
     SceneUnlit,
     SpriteTex(Option<u32>),
+}
+
+#[derive(PartialEq, Eq)]
+enum BoundVertexBuffer {
+    Sprite,
+    Morph,
+    Static(wgpu::Buffer),
+}
+
+#[derive(PartialEq, Eq)]
+enum BoundIndexBuffer {
+    Sprite,
+    Static(wgpu::Buffer),
 }
 
 struct SubsetDraw {
@@ -752,6 +771,16 @@ pub struct EntityRenderPipeline {
     sorted_indices_scratch: Vec<(usize, usize)>,
     prepared_draws_scratch: Vec<PreparedSceneDraw>,
     prepared_subsets_scratch: Vec<SubsetDraw>,
+    phase_draws_scratch: [Vec<usize>; 5],
+    resolved_subset_bind_groups_scratch: Vec<wgpu::BindGroup>,
+
+    /// Per-frame draw-dispatch telemetry from the most recent `record_scene_queues` pass.
+    last_frame_phase_classifications: usize,
+    last_frame_pipeline_binds: usize,
+    last_frame_group0_binds: usize,
+    last_frame_group1_binds: usize,
+    last_frame_vb_binds: usize,
+    last_frame_ib_binds: usize,
 }
 
 impl EntityRenderPipeline {
@@ -1203,6 +1232,14 @@ impl EntityRenderPipeline {
             sorted_indices_scratch: Vec::new(),
             prepared_draws_scratch: Vec::new(),
             prepared_subsets_scratch: Vec::new(),
+            phase_draws_scratch: std::array::from_fn(|_| Vec::new()),
+            resolved_subset_bind_groups_scratch: Vec::new(),
+            last_frame_phase_classifications: 0,
+            last_frame_pipeline_binds: 0,
+            last_frame_group0_binds: 0,
+            last_frame_group1_binds: 0,
+            last_frame_vb_binds: 0,
+            last_frame_ib_binds: 0,
         }
     }
 
@@ -1225,7 +1262,23 @@ impl EntityRenderPipeline {
             last_morph_vertices_uploaded: self.last_morph_vertices_uploaded,
             last_sprite_batch_count: self.last_sprite_batch_count,
             last_sprite_quad_count: self.last_sprite_quad_count,
+            last_frame_phase_classifications: self.last_frame_phase_classifications,
+            last_frame_pipeline_binds: self.last_frame_pipeline_binds,
+            last_frame_group0_binds: self.last_frame_group0_binds,
+            last_frame_group1_binds: self.last_frame_group1_binds,
+            last_frame_vb_binds: self.last_frame_vb_binds,
+            last_frame_ib_binds: self.last_frame_ib_binds,
         }
+    }
+
+    #[inline]
+    fn reset_last_frame_dispatch_stats(&mut self) {
+        self.last_frame_phase_classifications = 0;
+        self.last_frame_pipeline_binds = 0;
+        self.last_frame_group0_binds = 0;
+        self.last_frame_group1_binds = 0;
+        self.last_frame_vb_binds = 0;
+        self.last_frame_ib_binds = 0;
     }
 
     /// Configures the maximum number of cached static meshes in `MeshGpuCache`.
@@ -1769,8 +1822,13 @@ impl EntityRenderPipeline {
             self.last_sprite_quad_count = 0;
             self.bone_storage.last_uploaded_matrices = 0;
             self.last_morph_vertices_uploaded = 0;
+            self.reset_last_frame_dispatch_stats();
             self.prepared_draws_scratch.clear();
             self.prepared_subsets_scratch.clear();
+            self.resolved_subset_bind_groups_scratch.clear();
+            for bucket in &mut self.phase_draws_scratch {
+                bucket.clear();
+            }
             Self::record_scene_clear_only_pass(encoder, target_view, depth_view, color_load_op);
             return;
         }
@@ -1983,8 +2041,13 @@ impl EntityRenderPipeline {
 
         if self.prepared_draws_scratch.is_empty() {
             self.last_morph_vertices_uploaded = 0;
+            self.reset_last_frame_dispatch_stats();
             self.prepared_draws_scratch.clear();
             self.prepared_subsets_scratch.clear();
+            self.resolved_subset_bind_groups_scratch.clear();
+            for bucket in &mut self.phase_draws_scratch {
+                bucket.clear();
+            }
             Self::record_scene_clear_only_pass(encoder, target_view, depth_view, color_load_op);
             return;
         }
@@ -2062,11 +2125,46 @@ impl EntityRenderPipeline {
             }
         }
 
+        self.resolved_subset_bind_groups_scratch.clear();
+        self.resolved_subset_bind_groups_scratch
+            .reserve(self.prepared_subsets_scratch.len());
         for i in 0..self.prepared_subsets_scratch.len() {
             let effective_tex_key = self.prepared_subsets_scratch[i].effective_tex_key;
             let wrap_mode = self.prepared_subsets_scratch[i].wrap_mode;
             self.ensure_model_bind_group(device, tex_cache, effective_tex_key, wrap_mode);
+            let bg = self
+                .model_bind_groups
+                .get(&(tex_cache.cache_id, effective_tex_key, wrap_mode))
+                .expect("ensure_model_bind_group must populate key")
+                .clone();
+            self.resolved_subset_bind_groups_scratch.push(bg);
         }
+
+        // Partition draws once into [Ground, WorldEntity(opaque), WorldEntity(transparent), SkyOverlay, NoDepth].
+        for bucket in &mut self.phase_draws_scratch {
+            bucket.clear();
+        }
+        let mut phase_classifications = 0usize;
+        for (draw_idx, draw) in self.prepared_draws_scratch.iter().enumerate() {
+            let phase_idx = if !draw.depth_test() {
+                4
+            } else {
+                match draw.layer() {
+                    SceneLayer::Ground => 0,
+                    SceneLayer::WorldEntity => {
+                        if draw.is_transparent() {
+                            2
+                        } else {
+                            1
+                        }
+                    }
+                    SceneLayer::SkyOverlay => 3,
+                }
+            };
+            self.phase_draws_scratch[phase_idx].push(draw_idx);
+            phase_classifications += 1;
+        }
+
         for i in 0..self.prepared_draws_scratch.len() {
             if let PreparedSceneDraw::SpriteBatch {
                 effective_tex_key, ..
@@ -2105,33 +2203,18 @@ impl EntityRenderPipeline {
 
         let mut last_pipeline: Option<BoundPipelineKey> = None;
         let mut last_group0: Option<BoundGroup0Key> = None;
-        let mut sprite_buffers_bound = false;
+        let mut last_group1: Option<(u64, Option<u32>, TextureWrapMode, u32)> = None;
+        let mut last_vb: Option<BoundVertexBuffer> = None;
+        let mut last_ib: Option<BoundIndexBuffer> = None;
+        let mut pipeline_binds = 0usize;
+        let mut group0_binds = 0usize;
+        let mut group1_binds = 0usize;
+        let mut vb_binds = 0usize;
+        let mut ib_binds = 0usize;
 
-        #[derive(Clone, Copy)]
-        enum DrawPhase {
-            DepthLayer(SceneLayer),
-            DepthWorldEntity { transparent: bool },
-            NoDepth,
-        }
-        const PHASES: [DrawPhase; 5] = [
-            DrawPhase::DepthLayer(SceneLayer::Ground),
-            DrawPhase::DepthWorldEntity { transparent: false },
-            DrawPhase::DepthWorldEntity { transparent: true },
-            DrawPhase::DepthLayer(SceneLayer::SkyOverlay),
-            DrawPhase::NoDepth,
-        ];
-
-        for phase in PHASES {
-            for draw in self.prepared_draws_scratch.iter().filter(|d| match phase {
-                DrawPhase::DepthLayer(layer) => d.depth_test() && d.layer() == layer,
-                DrawPhase::DepthWorldEntity { transparent } => {
-                    d.depth_test()
-                        && d.layer() == SceneLayer::WorldEntity
-                        && d.is_transparent() == transparent
-                }
-                DrawPhase::NoDepth => !d.depth_test(),
-            }) {
-                match draw {
+        for phase_bucket in &self.phase_draws_scratch {
+            for &draw_idx in phase_bucket {
+                match &self.prepared_draws_scratch[draw_idx] {
                     PreparedSceneDraw::Skinned {
                         vertex_buffer,
                         index_buffer,
@@ -2142,16 +2225,43 @@ impl EntityRenderPipeline {
                         unlit,
                         ..
                     } => {
-                        let vb = vertex_buffer.as_ref().unwrap_or(&self.morph_vertex_buffer);
-                        rpass.set_vertex_buffer(0, vb.slice(..));
-                        rpass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                        sprite_buffers_bound = false;
+                        match vertex_buffer {
+                            Some(static_vb) => {
+                                if !matches!(
+                                    &last_vb,
+                                    Some(BoundVertexBuffer::Static(bound)) if bound == static_vb
+                                ) {
+                                    rpass.set_vertex_buffer(0, static_vb.slice(..));
+                                    last_vb = Some(BoundVertexBuffer::Static(static_vb.clone()));
+                                    vb_binds += 1;
+                                }
+                            }
+                            None => {
+                                if !matches!(&last_vb, Some(BoundVertexBuffer::Morph)) {
+                                    rpass.set_vertex_buffer(0, self.morph_vertex_buffer.slice(..));
+                                    last_vb = Some(BoundVertexBuffer::Morph);
+                                    vb_binds += 1;
+                                }
+                            }
+                        }
+                        if !matches!(
+                            &last_ib,
+                            Some(BoundIndexBuffer::Static(bound)) if bound == index_buffer
+                        ) {
+                            rpass.set_index_buffer(
+                                index_buffer.slice(..),
+                                wgpu::IndexFormat::Uint32,
+                            );
+                            last_ib = Some(BoundIndexBuffer::Static(index_buffer.clone()));
+                            ib_binds += 1;
+                        }
                         let g0_key = if *unlit {
                             BoundGroup0Key::SceneUnlit
                         } else {
                             BoundGroup0Key::SceneLit
                         };
-                        for subset in &self.prepared_subsets_scratch[*subset_start..*subset_end] {
+                        for subset_idx in *subset_start..*subset_end {
+                            let subset = &self.prepared_subsets_scratch[subset_idx];
                             let pipe_key = BoundPipelineKey::Skinned {
                                 blend_mode: subset.blend_mode,
                                 depth_test: *depth_test,
@@ -2162,6 +2272,7 @@ impl EntityRenderPipeline {
                                     *depth_test,
                                 ));
                                 last_pipeline = Some(pipe_key);
+                                pipeline_binds += 1;
                             }
                             if last_group0 != Some(g0_key) {
                                 let bg = if *unlit {
@@ -2171,13 +2282,20 @@ impl EntityRenderPipeline {
                                 };
                                 rpass.set_bind_group(0, bg, &[]);
                                 last_group0 = Some(g0_key);
+                                group0_binds += 1;
                             }
-                            let bg = &self.model_bind_groups[&(
+                            let g1_key = (
                                 tex_cache.cache_id,
                                 subset.effective_tex_key,
                                 subset.wrap_mode,
-                            )];
-                            rpass.set_bind_group(1, bg, &[subset.model_offset]);
+                                subset.model_offset,
+                            );
+                            if last_group1 != Some(g1_key) {
+                                let bg = &self.resolved_subset_bind_groups_scratch[subset_idx];
+                                rpass.set_bind_group(1, bg, &[subset.model_offset]);
+                                last_group1 = Some(g1_key);
+                                group1_binds += 1;
+                            }
                             rpass.draw_indexed(
                                 subset.index_start..subset.index_start + subset.index_count,
                                 *base_vertex,
@@ -2202,21 +2320,30 @@ impl EntityRenderPipeline {
                                 self.get_sprite_pipeline_with_depth(*blend_mode, *depth_test),
                             );
                             last_pipeline = Some(pipe_key);
+                            pipeline_binds += 1;
                         }
+                        // Sprite group 0 layout is incompatible with skinned group 0 and disturbs group 1.
+                        last_group1 = None;
                         let g0_key = BoundGroup0Key::SpriteTex(*effective_tex_key);
                         if last_group0 != Some(g0_key) {
                             let bg =
                                 &self.sprite_bind_groups[&(tex_cache.cache_id, *effective_tex_key)];
                             rpass.set_bind_group(0, bg, &[]);
                             last_group0 = Some(g0_key);
+                            group0_binds += 1;
                         }
-                        if !sprite_buffers_bound {
+                        if !matches!(&last_vb, Some(BoundVertexBuffer::Sprite)) {
                             rpass.set_vertex_buffer(0, self.sprite_vertex_buffer.slice(..));
+                            last_vb = Some(BoundVertexBuffer::Sprite);
+                            vb_binds += 1;
+                        }
+                        if !matches!(&last_ib, Some(BoundIndexBuffer::Sprite)) {
                             rpass.set_index_buffer(
                                 self.sprite_index_buffer.slice(..),
                                 wgpu::IndexFormat::Uint32,
                             );
-                            sprite_buffers_bound = true;
+                            last_ib = Some(BoundIndexBuffer::Sprite);
+                            ib_binds += 1;
                         }
                         rpass.draw_indexed(0..(*quad_count * 6), (*first_quad * 4) as i32, 0..1);
                     }
@@ -2224,8 +2351,18 @@ impl EntityRenderPipeline {
             }
         }
         drop(rpass);
+        self.resolved_subset_bind_groups_scratch.clear();
+        for bucket in &mut self.phase_draws_scratch {
+            bucket.clear();
+        }
         self.prepared_draws_scratch.clear();
         self.prepared_subsets_scratch.clear();
+        self.last_frame_phase_classifications = phase_classifications;
+        self.last_frame_pipeline_binds = pipeline_binds;
+        self.last_frame_group0_binds = group0_binds;
+        self.last_frame_group1_binds = group1_binds;
+        self.last_frame_vb_binds = vb_binds;
+        self.last_frame_ib_binds = ib_binds;
     }
 
     /// Executes a GPU render pass drawing all sorted `SceneQueue` meshes/sprites and an optional
@@ -2248,6 +2385,7 @@ impl EntityRenderPipeline {
             self.last_sprite_quad_count = 0;
             self.bone_storage.last_uploaded_matrices = 0;
             self.last_morph_vertices_uploaded = 0;
+            self.reset_last_frame_dispatch_stats();
             return;
         }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {

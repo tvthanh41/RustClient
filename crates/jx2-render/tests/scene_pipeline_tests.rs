@@ -1590,3 +1590,561 @@ fn scene_queue_drain_poses_preserves_capacity_and_order() {
         &empty_model_1.subset_texture_hashes
     ));
 }
+
+fn make_ndc_rect_mesh_with_id(
+    id: MeshId,
+    x0: f32,
+    x1: f32,
+    y0: f32,
+    y1: f32,
+    z: f32,
+) -> Arc<MeshFile> {
+    let vertices = vec![
+        MeshVertex {
+            position: [x0, y1, z],
+            normal: [0.0, 0.0, 1.0],
+            uv: [0.0, 0.0],
+            bone_indices: [0; 4],
+            bone_weights: [0.0; 4],
+        },
+        MeshVertex {
+            position: [x1, y1, z],
+            normal: [0.0, 0.0, 1.0],
+            uv: [1.0, 0.0],
+            bone_indices: [0; 4],
+            bone_weights: [0.0; 4],
+        },
+        MeshVertex {
+            position: [x1, y0, z],
+            normal: [0.0, 0.0, 1.0],
+            uv: [1.0, 1.0],
+            bone_indices: [0; 4],
+            bone_weights: [0.0; 4],
+        },
+        MeshVertex {
+            position: [x0, y0, z],
+            normal: [0.0, 0.0, 1.0],
+            uv: [0.0, 1.0],
+            bone_indices: [0; 4],
+            bone_weights: [0.0; 4],
+        },
+    ];
+    Arc::new(MeshFile {
+        id,
+        vertices,
+        indices: vec![0, 2, 1, 0, 3, 2],
+        subsets: vec![MeshSubset {
+            index_start: 0,
+            index_count: 6,
+            material_id: 0,
+        }],
+        bones: Vec::new(),
+        sockets: Vec::new(),
+        max_blend_weights_per_vertex: 0,
+    })
+}
+
+fn make_three_subset_strip_mesh(id: MeshId, z: f32) -> Arc<MeshFile> {
+    let strips = [(-0.95f32, -0.65f32), (-0.65, -0.35), (-0.35, -0.10)];
+    let mut vertices = Vec::with_capacity(12);
+    let mut indices = Vec::with_capacity(18);
+    let mut subsets = Vec::with_capacity(3);
+    for (idx, &(x0, x1)) in strips.iter().enumerate() {
+        let base = (idx * 4) as u32;
+        vertices.extend_from_slice(&[
+            MeshVertex {
+                position: [x0, 0.95, z],
+                normal: [0.0, 0.0, 1.0],
+                uv: [0.0, 0.0],
+                bone_indices: [0; 4],
+                bone_weights: [0.0; 4],
+            },
+            MeshVertex {
+                position: [x1, 0.95, z],
+                normal: [0.0, 0.0, 1.0],
+                uv: [1.0, 0.0],
+                bone_indices: [0; 4],
+                bone_weights: [0.0; 4],
+            },
+            MeshVertex {
+                position: [x1, 0.10, z],
+                normal: [0.0, 0.0, 1.0],
+                uv: [1.0, 1.0],
+                bone_indices: [0; 4],
+                bone_weights: [0.0; 4],
+            },
+            MeshVertex {
+                position: [x0, 0.10, z],
+                normal: [0.0, 0.0, 1.0],
+                uv: [0.0, 1.0],
+                bone_indices: [0; 4],
+                bone_weights: [0.0; 4],
+            },
+        ]);
+        let index_start = indices.len() as u32;
+        indices.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+        subsets.push(MeshSubset {
+            index_start,
+            index_count: 6,
+            material_id: idx as u32,
+        });
+    }
+    Arc::new(MeshFile {
+        id,
+        vertices,
+        indices,
+        subsets,
+        bones: Vec::new(),
+        sockets: Vec::new(),
+        max_blend_weights_per_vertex: 0,
+    })
+}
+
+fn translate_x(tx: f32) -> [[f32; 4]; 4] {
+    let mut m = MAT4_IDENTITY;
+    m[3][0] = tx;
+    m
+}
+
+#[test]
+fn phase_dispatch_preserves_pixels_and_reuses_bindings() {
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let target_view = ctx
+        .offscreen_view
+        .as_ref()
+        .expect("headless context must own offscreen_view");
+    let depth_view = create_depth_24_plus(ctx.device(), 128, 128);
+
+    let mut tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
+    const TEX_WHITE: u32 = 101;
+    const TEX_SPRITE: u32 = 102;
+    tex_cache.upload_rgba8(
+        ctx.device(),
+        ctx.queue(),
+        TEX_WHITE,
+        1,
+        1,
+        &[255, 255, 255, 255],
+    );
+    tex_cache.upload_rgba8(
+        ctx.device(),
+        ctx.queue(),
+        TEX_SPRITE,
+        1,
+        1,
+        &[0, 255, 255, 255],
+    );
+
+    let scene_uniforms = SkinnedSceneUniforms {
+        view_proj: MAT4_IDENTITY,
+        light_dir: [0.0, 0.0, 1.0, 0.0],
+        ambient_color: [1.0, 1.0, 1.0, 1.0],
+        diffuse_color: [0.0, 0.0, 0.0, 1.0],
+    };
+
+    let build_scene = |cached: bool| -> SceneQueue {
+        let id = || {
+            if cached {
+                MeshId::next()
+            } else {
+                MeshId::UNCACHED
+            }
+        };
+        let mesh_ground = make_ndc_rect_mesh_with_id(id(), -0.95, -0.70, -0.95, -0.55, 0.6);
+        let mesh_3sub = make_three_subset_strip_mesh(id(), 0.5);
+        let mesh_tr = make_ndc_rect_mesh_with_id(id(), 0.10, 0.90, 0.10, 0.90, 0.4);
+        let mesh_br = make_ndc_rect_mesh_with_id(id(), 0.10, 0.90, -0.90, -0.10, 0.2);
+
+        let mut scene = SceneQueue::new();
+
+        // Phase 0 (Ground): Skinned -> Sprite -> Skinned forces group-1 reset across Sprite layout.
+        scene.push_mesh_textured(
+            SceneLayer::Ground,
+            1.0,
+            10,
+            Arc::clone(&mesh_ground),
+            SkeletalPose::default(),
+            None,
+            Some(TEX_WHITE),
+            MAT4_IDENTITY,
+            BlendMode::Opaque,
+            [0.0, 0.0, 1.0, 1.0],
+        );
+        scene.push_sprite(
+            SceneLayer::Ground,
+            2.0,
+            11,
+            SpriteQuad {
+                x0: 24.0,
+                y0: 99.0,
+                x1: 40.0,
+                y1: 124.0,
+                u0: 0.0,
+                v0: 0.0,
+                u1: 1.0,
+                v1: 1.0,
+                color: [1.0, 1.0, 1.0, 1.0],
+            },
+            BlendMode::Opaque,
+            u64::from(TEX_SPRITE),
+        );
+        scene.push_mesh_textured(
+            SceneLayer::Ground,
+            3.0,
+            12,
+            Arc::clone(&mesh_ground),
+            SkeletalPose::default(),
+            None,
+            Some(TEX_WHITE),
+            translate_x(0.60),
+            BlendMode::Opaque,
+            [1.0, 1.0, 0.0, 1.0],
+        );
+
+        // Phase 1 (WorldEntity opaque): 3 matching subsets reuse group 1; coplanar draw at same z=0.5
+        // shares cached VB/IB via `==` while binding distinct `model_offset` and overwriting red with green.
+        scene.push_mesh_textured(
+            SceneLayer::WorldEntity,
+            10.0,
+            1,
+            Arc::clone(&mesh_3sub),
+            SkeletalPose::default(),
+            None,
+            Some(TEX_WHITE),
+            MAT4_IDENTITY,
+            BlendMode::Opaque,
+            [1.0, 0.0, 0.0, 1.0],
+        );
+        scene.push_mesh_textured(
+            SceneLayer::WorldEntity,
+            20.0,
+            2,
+            Arc::clone(&mesh_3sub),
+            SkeletalPose::default(),
+            None,
+            Some(TEX_WHITE),
+            MAT4_IDENTITY,
+            BlendMode::Opaque,
+            [0.0, 1.0, 0.0, 1.0],
+        );
+
+        // Phase 2 (WorldEntity transparent): equal sort_key tie broken by entity_id (20 red before 21 blue).
+        scene.push_mesh_textured(
+            SceneLayer::WorldEntity,
+            50.0,
+            20,
+            Arc::clone(&mesh_tr),
+            SkeletalPose::default(),
+            None,
+            Some(TEX_WHITE),
+            MAT4_IDENTITY,
+            BlendMode::AlphaBlend,
+            [1.0, 0.0, 0.0, 0.5],
+        );
+        scene.push_mesh_textured(
+            SceneLayer::WorldEntity,
+            50.0,
+            21,
+            Arc::clone(&mesh_tr),
+            SkeletalPose::default(),
+            None,
+            Some(TEX_WHITE),
+            MAT4_IDENTITY,
+            BlendMode::AlphaBlend,
+            [0.0, 0.0, 1.0, 0.5],
+        );
+
+        // Phase 3 (SkyOverlay, z=0.2) and Phase 4 (NoDepth, z=0.8 overwrites closer SkyOverlay).
+        scene.push_mesh_textured(
+            SceneLayer::SkyOverlay,
+            1.0,
+            30,
+            Arc::clone(&mesh_br),
+            SkeletalPose::default(),
+            None,
+            Some(TEX_WHITE),
+            MAT4_IDENTITY,
+            BlendMode::Opaque,
+            [1.0, 0.0, 0.0, 1.0],
+        );
+        scene.push_mesh_textured_with_depth(
+            SceneLayer::WorldEntity,
+            5.0,
+            31,
+            Arc::clone(&mesh_br),
+            SkeletalPose::default(),
+            None,
+            Some(TEX_WHITE),
+            MAT4_IDENTITY,
+            BlendMode::Opaque,
+            [1.0, 0.0, 1.0, 1.0],
+            false,
+        );
+
+        scene
+    };
+
+    let cached_scene = build_scene(true);
+    let mut pipeline = EntityRenderPipeline::new(
+        ctx.device(),
+        ctx.texture_format,
+        Some(wgpu::TextureFormat::Depth24Plus),
+    );
+
+    clear_color_target(ctx.device(), ctx.queue(), target_view, wgpu::Color::BLACK);
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 128),
+        &scene_uniforms,
+        &tex_cache,
+        &cached_scene,
+        &[],
+    );
+    let cached_stats = pipeline.cache_stats();
+    let cached_pixels = readback_offscreen_rgba8(&ctx);
+
+    // 9 prepared draws classified exactly once each (not 9 * 5 = 45).
+    assert_eq!(cached_stats.last_frame_phase_classifications, 9);
+    // 12 total skinned subsets -> 8 group-1 binds (4 elided across the two 3-subset draws; distinct model_offsets & post-Sprite bind preserved).
+    assert_eq!(cached_stats.last_frame_group1_binds, 8);
+    // 9 draws -> 6 VB binds & 6 IB binds (3 elided where consecutive draws share cached MeshId buffers via `==`).
+    assert_eq!(cached_stats.last_frame_vb_binds, 6);
+    assert_eq!(cached_stats.last_frame_ib_binds, 6);
+    assert_eq!(cached_stats.last_frame_pipeline_binds, 6);
+    assert_eq!(cached_stats.last_frame_group0_binds, 3);
+
+    // Observable pixel checks across all 5 phases and tie/order invariants.
+    // Ground: Blue skinned (11, 112), Cyan sprite (32, 112), Yellow skinned after Sprite reset (49, 112).
+    assert_eq!(pixel_at(&cached_pixels, 128, 11, 112), [0, 0, 255, 255]);
+    assert_eq!(pixel_at(&cached_pixels, 128, 32, 112), [0, 255, 255, 255]);
+    assert_eq!(pixel_at(&cached_pixels, 128, 49, 112), [255, 255, 0, 255]);
+
+    // Coplanar opaque WorldEntity (3 subsets, same z=0.5): later green draw overwrites red across all 3 strips.
+    for x in [12, 32, 48] {
+        assert_eq!(
+            pixel_at(&cached_pixels, 128, x, 30),
+            [0, 255, 0, 255],
+            "coplanar opaque strip at x={x} must keep later green draw"
+        );
+    }
+
+    // Transparent tie (sort_key=50.0, entity 20 red 0.5 then entity 21 blue 0.5): R ~= 64, B ~= 128.
+    let tie_px = pixel_at(&cached_pixels, 128, 96, 32);
+    assert!(
+        tie_px[2] > tie_px[0] + 40 && tie_px[0] >= 50 && tie_px[2] >= 115,
+        "transparent tie must blend red then blue (B > R), got {tie_px:?}"
+    );
+
+    // NoDepth (Phase 4) overwrites closer SkyOverlay (Phase 3) with magenta.
+    assert_eq!(pixel_at(&cached_pixels, 128, 96, 96), [255, 0, 255, 255]);
+
+    // Exact byte-for-byte pixel parity against uncached meshes (forces distinct VBs/IBs on every draw).
+    let uncached_scene = build_scene(false);
+    let mut ref_pipeline = EntityRenderPipeline::new(
+        ctx.device(),
+        ctx.texture_format,
+        Some(wgpu::TextureFormat::Depth24Plus),
+    );
+    clear_color_target(ctx.device(), ctx.queue(), target_view, wgpu::Color::BLACK);
+    ref_pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 128),
+        &scene_uniforms,
+        &tex_cache,
+        &uncached_scene,
+        &[],
+    );
+    let ref_stats = ref_pipeline.cache_stats();
+    let ref_pixels = readback_offscreen_rgba8(&ctx);
+    assert_eq!(ref_stats.last_frame_vb_binds, 9);
+    assert_eq!(ref_stats.last_frame_ib_binds, 9);
+    assert_eq!(cached_pixels, ref_pixels);
+
+    // Morph draws share BoundVertexBuffer::Morph (1 VB bind) while preserving distinct `*base_vertex`.
+    let morph_base = make_ndc_rect_mesh_with_id(MeshId::next(), -0.1, 0.1, -0.1, 0.1, 0.5);
+    let left_overrides = vec![
+        (0, [-0.8, 0.4, 0.5]),
+        (1, [-0.3, 0.4, 0.5]),
+        (2, [-0.3, -0.4, 0.5]),
+        (3, [-0.8, -0.4, 0.5]),
+    ];
+    let right_overrides = vec![
+        (0, [0.3, 0.4, 0.5]),
+        (1, [0.8, 0.4, 0.5]),
+        (2, [0.8, -0.4, 0.5]),
+        (3, [0.3, -0.4, 0.5]),
+    ];
+    let mut morph_scene = SceneQueue::new();
+    morph_scene.push_vfx_morphed_mesh(
+        SceneLayer::WorldEntity,
+        1.0,
+        100,
+        Arc::clone(&morph_base),
+        SkeletalPose::default(),
+        left_overrides,
+        Some(TEX_WHITE),
+        MAT4_IDENTITY,
+        BlendMode::Opaque,
+        [1.0, 0.0, 0.0, 1.0],
+        true,
+    );
+    morph_scene.push_vfx_morphed_mesh(
+        SceneLayer::WorldEntity,
+        2.0,
+        101,
+        Arc::clone(&morph_base),
+        SkeletalPose::default(),
+        right_overrides,
+        Some(TEX_WHITE),
+        MAT4_IDENTITY,
+        BlendMode::Opaque,
+        [0.0, 1.0, 0.0, 1.0],
+        true,
+    );
+    clear_color_target(ctx.device(), ctx.queue(), target_view, wgpu::Color::BLACK);
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 128),
+        &scene_uniforms,
+        &tex_cache,
+        &morph_scene,
+        &[],
+    );
+    let morph_stats = pipeline.cache_stats();
+    let morph_pixels = readback_offscreen_rgba8(&ctx);
+    assert_eq!(morph_stats.last_frame_phase_classifications, 2);
+    assert_eq!(morph_stats.last_frame_vb_binds, 1);
+    assert_eq!(morph_stats.last_frame_ib_binds, 1);
+    assert_eq!(pixel_at(&morph_pixels, 128, 28, 64), [255, 0, 0, 255]);
+    assert_eq!(pixel_at(&morph_pixels, 128, 100, 64), [0, 255, 0, 255]);
+
+    // Sprite->Skinned layout reset: a single mesh split across opaque (Phase 1) and additive (Phase 2)
+    // shares an identical group-1 key (cache_id, tex, wrap, model_offset). Without an intervening sprite
+    // group 1 is bound once; with an intervening opaque sprite it must be rebound (2 binds) and render cleanly.
+    let split_mesh = make_three_subset_strip_mesh(MeshId::next(), 0.5);
+    let split_mat = Arc::new(MaterialFile {
+        subsets: vec![
+            MaterialSubset {
+                material: D3dMaterial::default(),
+                flags: MaterialSubsetFlags(0),
+                stages: Vec::new(),
+            },
+            MaterialSubset {
+                material: D3dMaterial::default(),
+                flags: MaterialSubsetFlags(MaterialSubsetFlags::ADDITIVE_BLEND),
+                stages: Vec::new(),
+            },
+            MaterialSubset {
+                material: D3dMaterial::default(),
+                flags: MaterialSubsetFlags(0),
+                stages: Vec::new(),
+            },
+        ],
+    });
+    let mut split_no_sprite = SceneQueue::new();
+    split_no_sprite.push_mesh_textured(
+        SceneLayer::WorldEntity,
+        1.0,
+        200,
+        Arc::clone(&split_mesh),
+        SkeletalPose::default(),
+        Some(Arc::clone(&split_mat)),
+        Some(TEX_WHITE),
+        MAT4_IDENTITY,
+        BlendMode::Opaque,
+        [1.0, 1.0, 1.0, 1.0],
+    );
+    clear_color_target(ctx.device(), ctx.queue(), target_view, wgpu::Color::BLACK);
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 128),
+        &scene_uniforms,
+        &tex_cache,
+        &split_no_sprite,
+        &[],
+    );
+    assert_eq!(pipeline.cache_stats().last_frame_group1_binds, 1);
+
+    let mut split_with_sprite = SceneQueue::new();
+    split_with_sprite.push_mesh_textured(
+        SceneLayer::WorldEntity,
+        1.0,
+        200,
+        Arc::clone(&split_mesh),
+        SkeletalPose::default(),
+        Some(split_mat),
+        Some(TEX_WHITE),
+        MAT4_IDENTITY,
+        BlendMode::Opaque,
+        [1.0, 1.0, 1.0, 1.0],
+    );
+    split_with_sprite.push_sprite(
+        SceneLayer::WorldEntity,
+        2.0,
+        201,
+        SpriteQuad {
+            x0: 80.0,
+            y0: 80.0,
+            x1: 112.0,
+            y1: 112.0,
+            u0: 0.0,
+            v0: 0.0,
+            u1: 1.0,
+            v1: 1.0,
+            color: [1.0, 1.0, 1.0, 1.0],
+        },
+        BlendMode::Opaque,
+        u64::from(TEX_SPRITE),
+    );
+    clear_color_target(ctx.device(), ctx.queue(), target_view, wgpu::Color::BLACK);
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 128),
+        &scene_uniforms,
+        &tex_cache,
+        &split_with_sprite,
+        &[],
+    );
+    assert_eq!(pipeline.cache_stats().last_frame_group1_binds, 2);
+    let split_pixels = readback_offscreen_rgba8(&ctx);
+    assert_eq!(pixel_at(&split_pixels, 128, 12, 30), [255, 255, 255, 255]);
+    assert_eq!(pixel_at(&split_pixels, 128, 32, 30), [255, 255, 255, 255]);
+    assert_eq!(pixel_at(&split_pixels, 128, 96, 96), [0, 255, 255, 255]);
+
+    // Empty scene resets all per-frame dispatch counters to zero.
+    let empty_scene = SceneQueue::new();
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (128, 128),
+        &scene_uniforms,
+        &tex_cache,
+        &empty_scene,
+        &[],
+    );
+    let empty_stats = pipeline.cache_stats();
+    assert_eq!(empty_stats.last_frame_phase_classifications, 0);
+    assert_eq!(empty_stats.last_frame_pipeline_binds, 0);
+    assert_eq!(empty_stats.last_frame_group0_binds, 0);
+    assert_eq!(empty_stats.last_frame_group1_binds, 0);
+    assert_eq!(empty_stats.last_frame_vb_binds, 0);
+    assert_eq!(empty_stats.last_frame_ib_binds, 0);
+}
