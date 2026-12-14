@@ -674,8 +674,8 @@ impl Default for SkinnedSceneUniforms {
         Self {
             view_proj: MAT4_IDENTITY,
             light_dir: [0.577_350_26, -0.577_350_26, 0.577_350_26, 0.0],
-            ambient_color: [0.6, 0.6, 0.6, 1.0],
-            diffuse_color: [0.8, 0.8, 0.8, 1.0],
+            ambient_color: [0.68, 0.68, 0.68, 1.0],
+            diffuse_color: [0.32, 0.32, 0.32, 1.0],
         }
     }
 }
@@ -2819,6 +2819,7 @@ impl EntityTextureCache {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 4,
             ..Default::default()
         });
 
@@ -2830,6 +2831,7 @@ impl EntityTextureCache {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 4,
             ..Default::default()
         });
 

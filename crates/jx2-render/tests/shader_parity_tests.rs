@@ -1206,3 +1206,88 @@ fn test_clamp_to_edge_sprite_quad_does_not_bleed_opposite_edge() {
         "ClampToEdge sprite right edge must not bleed left-edge green, got {right_edge:?}"
     );
 }
+
+#[test]
+fn test_skinned_mesh_lighting_clamps_at_one_in_opaque_and_alpha_test() {
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let target_view = ctx
+        .offscreen_view
+        .as_ref()
+        .expect("headless context must own offscreen_view");
+    let depth_view = create_depth_24_plus(ctx.device(), 128, 128);
+
+    let mut pipeline = EntityRenderPipeline::new(
+        ctx.device(),
+        ctx.texture_format,
+        Some(wgpu::TextureFormat::Depth24Plus),
+    );
+    let mut tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
+
+    let tex_key = 0xCC01_0001;
+    let texel = [205u8, 174, 157, 255];
+    tex_cache.upload_rgba8(ctx.device(), ctx.queue(), tex_key, 4, 4, &texel.repeat(16));
+
+    let mesh_lit = make_ndc_rect_mesh(-0.9, -0.5, -0.1, 0.5, 0.25, [0.0, 0.0, 1.0]);
+    let mesh_shadow = make_ndc_rect_mesh(0.1, -0.5, 0.9, 0.5, 0.25, [0.0, 0.0, -1.0]);
+    let model_lit = Model3D::new(mesh_lit, None, None).with_texture_hash(Some(tex_key));
+    let model_shadow = Model3D::new(mesh_shadow, None, None).with_texture_hash(Some(tex_key));
+
+    let scene_uniforms = SkinnedSceneUniforms {
+        view_proj: MAT4_IDENTITY,
+        light_dir: [0.0, 0.0, -1.0, 0.0],
+        ambient_color: [0.7, 0.7, 0.7, 1.0],
+        diffuse_color: [0.7, 0.7, 0.7, 1.0],
+    };
+
+    for blend_mode in [BlendMode::Opaque, BlendMode::AlphaTest] {
+        clear_color_target(ctx.device(), ctx.queue(), target_view, wgpu::Color::BLACK);
+
+        let mut scene = SceneQueue::new();
+        scene.push_model(
+            SceneLayer::WorldEntity,
+            10.0,
+            1,
+            &model_lit,
+            blend_mode,
+            [1.0; 4],
+        );
+        scene.push_model(
+            SceneLayer::WorldEntity,
+            20.0,
+            2,
+            &model_shadow,
+            blend_mode,
+            [1.0; 4],
+        );
+
+        pipeline.render_scene_queue(
+            ctx.device(),
+            ctx.queue(),
+            target_view,
+            Some(&depth_view),
+            (128, 128),
+            &scene_uniforms,
+            &tex_cache,
+            &scene,
+            &[],
+        );
+
+        let pixels = readback_offscreen_rgba8(&ctx);
+        let px_lit = pixel_at(&pixels, 128, 32, 64);
+        assert!(
+            px_lit[0].abs_diff(205) <= 1
+                && px_lit[1].abs_diff(174) <= 1
+                && px_lit[2].abs_diff(157) <= 1,
+            "{blend_mode:?} front-facing lighting must clamp at 1.0 (~(205, 174, 157)), got {px_lit:?}"
+        );
+
+        let px_shadow = pixel_at(&pixels, 128, 96, 64);
+        assert!(
+            px_shadow[0].abs_diff(144) <= 2
+                && px_shadow[1].abs_diff(122) <= 2
+                && px_shadow[2].abs_diff(110) <= 2,
+            "{blend_mode:?} shadowed lighting must scale by 0.7 (~(144, 122, 110)), got {px_shadow:?}"
+        );
+    }
+}

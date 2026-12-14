@@ -591,21 +591,14 @@ impl WorldGpuRenderer {
                 }
             }
 
-            let ambient_color = ambient.map_or([0.75, 0.75, 0.75, 1.0], |a| {
-                [
-                    (a[0] * 0.65 + 0.25).min(1.0),
-                    (a[1] * 0.65 + 0.25).min(1.0),
-                    (a[2] * 0.65 + 0.25).min(1.0),
-                    1.0,
-                ]
-            });
+            let (ambient_color, diffuse_color) = world_entity_lighting(ambient);
             let scene_uniforms = SkinnedSceneUniforms {
                 view_proj: inputs
                     .camera
                     .build_isometric_view_proj(ISOMETRIC_DEPTH_RANGE),
                 light_dir: [0.35, -0.45, 0.82, 0.0],
                 ambient_color,
-                diffuse_color: [0.65, 0.65, 0.65, 1.0],
+                diffuse_color,
             };
 
             let has_vfx = !frame.missiles.is_empty() || !frame.skill_effects.is_empty();
@@ -2052,9 +2045,23 @@ fn missile_phase_fallback_color(phase: MissilePhase) -> Option<[f32; 4]> {
     }
 }
 
+/// Calibrated `(ambient_color, diffuse_color)` for in-world 3D entities (`ambient + diffuse <= 1.0`).
+/// See docs/evidence/3d-model-lighting-clamp-and-texture-sharpness.md.
+pub(crate) fn world_entity_lighting(ambient: Option<[f32; 4]>) -> ([f32; 4], [f32; 4]) {
+    let ambient_color = ambient.map_or([0.68, 0.68, 0.68, 1.0], |a| {
+        [
+            (a[0] * 0.50 + 0.20).clamp(0.0, 0.70),
+            (a[1] * 0.50 + 0.20).clamp(0.0, 0.70),
+            (a[2] * 0.50 + 0.20).clamp(0.0, 0.70),
+            1.0,
+        ]
+    });
+    (ambient_color, [0.30, 0.30, 0.30, 1.0])
+}
+
 #[cfg(test)]
 mod tests {
-    use super::LruCacheMap;
+    use super::{world_entity_lighting, LruCacheMap};
 
     #[test]
     fn lru_cache_map_evicts_oldest_frame_and_respects_hit_refresh() {
@@ -2084,5 +2091,35 @@ mod tests {
         assert_eq!(cache.len(), 1);
         assert_eq!(cache.get(&1, 5), Some(&"a2"));
         assert_eq!(cache.get(&3, 5), None);
+    }
+
+    #[test]
+    fn world_entity_lighting_does_not_exceed_unit_intensity() {
+        let cases = [
+            None,
+            Some([0.0; 4]),
+            Some([0.5; 4]),
+            Some([1.0; 4]),
+            Some([1.5; 4]),
+        ];
+        for ambient_in in cases {
+            let (ambient_color, diffuse_color) = world_entity_lighting(ambient_in);
+            for c in 0..3 {
+                assert!(
+                    ambient_color[c] >= 0.0 && diffuse_color[c] >= 0.0,
+                    "input {ambient_in:?} channel {c} must be non-negative"
+                );
+                assert!(
+                    ambient_color[c] + diffuse_color[c] <= 1.0,
+                    "input {ambient_in:?} channel {c} peak lighting {} + {} exceeds 1.0",
+                    ambient_color[c],
+                    diffuse_color[c]
+                );
+            }
+        }
+        // Over-bright map ambient clamps at 0.70 so ambient + diffuse == 1.0.
+        let (clamped_ambient, diffuse) = world_entity_lighting(Some([1.5; 4]));
+        assert!((clamped_ambient[0] - 0.70).abs() <= 1e-6);
+        assert!((clamped_ambient[0] + diffuse[0] - 1.0).abs() <= 1e-6);
     }
 }

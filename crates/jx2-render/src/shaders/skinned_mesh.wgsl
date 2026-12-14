@@ -127,7 +127,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Directional lighting calculation: max(N . -L, 0.0)
     let n_dot_l = max(dot(in.world_normal, -scene.light_dir.xyz), 0.0);
-    let lighting = scene.ambient_color.rgb + scene.diffuse_color.rgb * n_dot_l;
+    // represent3.dll .rdata 0x101180d0: min oD0, r0, c0.x
+    let lighting = min(scene.ambient_color.rgb + scene.diffuse_color.rgb * n_dot_l, vec3<f32>(1.0));
 
     let final_rgb = tex_color.rgb * lighting * in.tint.rgb;
     let final_a = tex_color.a * in.tint.a;
@@ -145,7 +146,8 @@ fn fs_alpha_test(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     let n_dot_l = max(dot(in.world_normal, -scene.light_dir.xyz), 0.0);
-    let lighting = scene.ambient_color.rgb + scene.diffuse_color.rgb * n_dot_l;
+    // represent3.dll .rdata 0x101180d0: min oD0, r0, c0.x
+    let lighting = min(scene.ambient_color.rgb + scene.diffuse_color.rgb * n_dot_l, vec3<f32>(1.0));
 
     let final_rgb = tex_color.rgb * lighting * in.tint.rgb;
     let final_a = tex_color.a * in.tint.a;

@@ -499,11 +499,12 @@ impl RolePreviewRenderer {
             .collect();
 
         // Point light direction from camera/upper-left toward origin so front-facing normals are lit.
+        let (ambient_color, diffuse_color) = preview_scene_lighting();
         let scene_uniforms = SkinnedSceneUniforms {
             view_proj,
             light_dir: [0.28, -0.46, 0.84, 0.0],
-            ambient_color: [0.65, 0.65, 0.65, 1.0],
-            diffuse_color: [0.7, 0.7, 0.7, 1.0],
+            ambient_color,
+            diffuse_color,
         };
 
         self.entity_pipeline.render_models_in_viewport(
@@ -891,4 +892,35 @@ fn load_looping_animation(
         .map(|clip| clip.name.clone())?;
 
     Some((Arc::new(anim_set), clip_name))
+}
+
+/// Calibrated `(ambient_color, diffuse_color)` for 3D character previews (`ambient + diffuse <= 1.0`).
+/// See docs/evidence/3d-model-lighting-clamp-and-texture-sharpness.md.
+#[inline]
+pub(crate) fn preview_scene_lighting() -> ([f32; 4], [f32; 4]) {
+    ([0.68, 0.68, 0.68, 1.0], [0.32, 0.32, 0.32, 1.0])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preview_scene_lighting;
+
+    #[test]
+    fn preview_scene_lighting_does_not_exceed_unit_intensity() {
+        let (ambient, diffuse) = preview_scene_lighting();
+        for c in 0..3 {
+            assert!(
+                ambient[c] >= 0.0 && diffuse[c] >= 0.0,
+                "channel {c} lighting must be non-negative: ambient={}, diffuse={}",
+                ambient[c],
+                diffuse[c]
+            );
+            assert!(
+                ambient[c] + diffuse[c] <= 1.0,
+                "channel {c} peak lighting {} + {} exceeds 1.0",
+                ambient[c],
+                diffuse[c]
+            );
+        }
+    }
 }

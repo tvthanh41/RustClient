@@ -497,7 +497,7 @@ fn single_encoder_world_and_ui_matches_legacy_multi_submit_pixel_for_pixel() {
 
     let entity_px = pixel_at(&single_pixels, width, 40, 40);
     assert!(
-        entity_px[0] >= 170 && entity_px[1] <= 20 && entity_px[2] <= 20 && entity_px[3] >= 200,
+        entity_px[0] >= 150 && entity_px[1] <= 20 && entity_px[2] <= 20 && entity_px[3] >= 200,
         "entity-only pixel (40, 40) must show red entity mesh, got {entity_px:?}"
     );
 
@@ -613,7 +613,7 @@ fn single_encoder_clears_target_when_terrain_is_skipped_or_empty() {
     );
     let entity_px = pixel_at(&pixels_no_terrain, width, 40, 40);
     assert!(
-        entity_px[0] >= 170 && entity_px[1] <= 20 && entity_px[2] <= 20 && entity_px[3] >= 200,
+        entity_px[0] >= 150 && entity_px[1] <= 20 && entity_px[2] <= 20 && entity_px[3] >= 200,
         "entity pixel (40, 40) must render when terrain is skipped, got {entity_px:?}"
     );
 
