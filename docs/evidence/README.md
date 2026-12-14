@@ -50,6 +50,7 @@ replace the Binary line with the artifact path, size, and hash.
 
 | Evidence file | Subject | Used by |
 | :--- | :--- | :--- |
+| [missile-wait-time-attack-speed-scaling.md](missile-wait-time-attack-speed-scaling.md) | `KSkill::CreateMissle` (`0x0059a7d8`) `MissleWaitTime` scaling by `[KNpc+0x3424]/100.0`, `KNpc::DoAttack` (`0x004a3202`/`0x004a3995`), `KSkill::GetScaledBurstOrAnkylose` (`0x0059ce90..0x0059d4f0`), and `Lục Hợp Quyền Pháp` (`110`) tick-12 post-death `CollisionSFX` miss | TASK-22-92A, TASK-22-92B |
 | [asf-font-rle-border-and-metrics-parity.md](asf-font-rle-border-and-metrics-parity.md) | `represent3.dll` ASF 3+5-bit RLE (`0x1000c130`), 3-state glyph upload (`0x00`/`0x7F`/`0xFF` at `0x1000d7ea`), baked-in 1px border vs Rust `level=8` foreground glow, double-ring halo, and `+2px` `ink_width` bloat | TASK-22-91 |
 | [3d-model-lighting-clamp-and-texture-sharpness.md](3d-model-lighting-clamp-and-texture-sharpness.md) | `represent3.dll` `vs.1.1` `min oD0, r0, c0.x` lighting clamp (`0x10118010`), `light_min`/`light_max` (`0x1001dcf0`), Rust `1.35x..1.55x` face whiteout (`24.0% >= 240`), and `anisotropy_clamp: 1` mipmap blur | TASK-22-90 |
 | [mounted-combat-reaction-missing-ani-eviction.md](mounted-combat-reaction-missing-ani-eviction.md) | Mounted/unmounted missing player `.ani` eviction (`骑马被击`/`骑马空手格档`, 4-body + `RD_HORSE` census, `KNpcRes::SetAction` `0x005f265b..0x005f2668` early-return parity) | TASK-22-88 |
