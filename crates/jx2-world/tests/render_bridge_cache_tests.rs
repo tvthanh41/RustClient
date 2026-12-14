@@ -5,14 +5,16 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use jx2_nav::VisualPositionReconciler;
 use jx2_render::{
-    read_vfs_gbk, AnimationSetFile, CharacterBodyType, LogicalAction, PlayerEquipmentIds,
-    RegionCoord, ANI_EOF_SENTINEL,
+    read_vfs_gbk, AnimationSetFile, CharacterBodyType, IsometricCamera, LogicalAction,
+    PlayerEquipmentIds, RegionCoord, ANI_EOF_SENTINEL,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
-    EntityVisualModel, NpcDoing, NpcKind, NpcTemplateTable, VisualRequestKey, WorldRenderBridge,
-    WorldState, MAX_VISUAL_LOAD_ATTEMPTS,
+    EntityVisualModel, NpcDoing, NpcKind, NpcTemplateTable, RenderFrame, VisualRequestKey,
+    WorldRenderBridge, WorldSimulation, WorldState, DEFAULT_VISUAL_LOAD_BUDGET_PER_SNAPSHOT,
+    MAX_VISUAL_LOAD_ATTEMPTS,
 };
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
@@ -1050,4 +1052,237 @@ fn prepare_entity_durations_succeeds_with_corrupt_mesh_and_reuses_cache_on_repea
     assert_eq!(prep1, prep2);
     assert_eq!(bridge.cached_visual_count(), 0);
     assert_eq!(bridge.load_attempts_total(), 0);
+}
+
+#[test]
+fn snapshot_prioritizes_current_visual_requests() {
+    assert_eq!(DEFAULT_VISUAL_LOAD_BUDGET_PER_SNAPSHOT, 6);
+
+    let vfs = real_vfs();
+    let mut sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation init");
+    sim.world.recenter_region_window(ACTIVE_CENTER);
+
+    let focus = ACTIVE_MPS;
+    let mut camera = IsometricCamera::new(640, 480);
+    camera.look_at(focus.0, focus.1, Some(6000));
+    let reconciler = VisualPositionReconciler::new();
+    let mut frame = RenderFrame::default();
+
+    // Local player placed far offscreen with a high dw_id so `is_local_desc` must beat closer/lower-dw_id NPCs.
+    let local_key = sim
+        .world
+        .spawn_from_setting_idx(
+            0x5000,
+            (4u32 << 16) | 1,
+            Some((focus.0 + 480, focus.1 + 900)),
+        )
+        .expect("spawn local player");
+    {
+        let p = sim.world.get_mut(local_key).expect("local player");
+        p.kind = NpcKind::Player;
+        p.figure = 0;
+        p.sex = 1;
+        p.npc_res_type.clear();
+    }
+    assert!(sim.world.bind_local_player_counterpart(local_key, 0x5000));
+
+    // In-frustum NPCs at equal distance (32 MPS): tie-break by dw_id_asc (0x2001 before 0x2002).
+    let npc_near_hi = sim
+        .world
+        .spawn_from_setting_idx(0x2002, (4u32 << 16) | 1, Some((focus.0 + 32, focus.1)))
+        .expect("spawn npc_near_hi");
+    let npc_near_lo = sim
+        .world
+        .spawn_from_setting_idx(0x2001, (4u32 << 16) | 1, Some((focus.0 - 32, focus.1)))
+        .expect("spawn npc_near_lo");
+
+    // In-frustum broken NPC at 64 MPS: real failure consumes 1 budget slot and is suppressed afterwards.
+    let npc_broken = sim
+        .world
+        .spawn_from_setting_idx(0x2003, (4u32 << 16) | 1, Some((focus.0 + 64, focus.1)))
+        .expect("spawn npc_broken");
+    sim.world
+        .get_mut(npc_broken)
+        .expect("npc_broken")
+        .npc_res_type = "__nonexistent_budget_test_npc__".to_string();
+
+    // In-frustum mid NPC at 128 MPS.
+    let npc_mid = sim
+        .world
+        .spawn_from_setting_idx(0x1002, (4u32 << 16) | 1, Some((focus.0 + 128, focus.1)))
+        .expect("spawn npc_mid");
+
+    // Offscreen NPC with the lowest dw_id: must sort after all in-frustum entities.
+    let npc_offscreen = sim
+        .world
+        .spawn_from_setting_idx(
+            0x1001,
+            (4u32 << 16) | 1,
+            Some((focus.0 + 480, focus.1 + 920)),
+        )
+        .expect("spawn npc_offscreen");
+
+    // Clamp check: budget 0 must clamp to 1, loading only the highest-priority entity (local player).
+    sim.render_bridge.set_visual_load_budget(0);
+    sim.render_snapshot_with_offsets_into(&camera, 16.0, &reconciler, &mut frame);
+    assert_eq!(sim.render_bridge.load_attempts_total(), 1);
+    assert!(sim.render_bridge.get_visual(local_key).is_some());
+    assert!(sim.render_bridge.get_visual(npc_near_lo).is_none());
+    assert!(sim.render_bridge.failure_for(npc_near_lo).is_none());
+
+    // Budget = 1: equal-distance in-frustum NPCs must tie-break by dw_id_asc (0x2001 before 0x2002).
+    sim.render_bridge.set_visual_load_budget(1);
+    sim.render_snapshot_with_offsets_into(&camera, 16.0, &reconciler, &mut frame);
+    assert_eq!(sim.render_bridge.load_attempts_total(), 2);
+    assert!(sim.render_bridge.get_visual(npc_near_lo).is_some());
+    assert!(sim.render_bridge.get_visual(npc_near_hi).is_none());
+    assert!(sim.render_bridge.failure_for(npc_near_hi).is_none());
+
+    // Next budget = 1 snapshot loads npc_near_hi (dw_id 0x2002) while farther NPCs stay deferred.
+    sim.render_snapshot_with_offsets_into(&camera, 16.0, &reconciler, &mut frame);
+    assert_eq!(sim.render_bridge.load_attempts_total(), 3);
+    assert!(sim.render_bridge.get_visual(npc_near_hi).is_some());
+    assert!(sim.render_bridge.get_visual(npc_mid).is_none());
+    assert!(sim.render_bridge.failure_for(npc_mid).is_none());
+    assert!(sim.render_bridge.failure_for(npc_broken).is_none());
+
+    // Budget = 2: npc_broken (64 MPS) fails (consumes 1 slot) + npc_mid (128 MPS) loads (consumes 1 slot).
+    sim.render_bridge.set_visual_load_budget(2);
+    sim.render_snapshot_with_offsets_into(&camera, 16.0, &reconciler, &mut frame);
+    assert_eq!(sim.render_bridge.load_attempts_total(), 5);
+    assert!(sim.render_bridge.get_visual(npc_broken).is_none());
+    assert_eq!(
+        sim.render_bridge
+            .failure_for(npc_broken)
+            .expect("broken npc failure")
+            .attempts,
+        1
+    );
+    assert!(sim.render_bridge.get_visual(npc_mid).is_some());
+    assert!(sim.render_bridge.get_visual(npc_offscreen).is_none());
+    assert!(sim.render_bridge.failure_for(npc_offscreen).is_none());
+
+    // Next snapshot: npc_broken is failure-capped (free skip), npc_offscreen loads.
+    sim.render_snapshot_with_offsets_into(&camera, 16.0, &reconciler, &mut frame);
+    assert_eq!(sim.render_bridge.load_attempts_total(), 6);
+    assert!(sim.render_bridge.get_visual(npc_offscreen).is_some());
+    assert_eq!(sim.render_bridge.cached_visual_count(), 5);
+
+    // Warm steady-state: 0 new load attempts.
+    sim.render_snapshot_with_offsets_into(&camera, 16.0, &reconciler, &mut frame);
+    assert_eq!(sim.render_bridge.load_attempts_total(), 6);
+
+    // Spawn a second player (same body type) and warm its Stand visual.
+    let remote_player = sim
+        .world
+        .spawn_from_setting_idx(0x5001, (4u32 << 16) | 1, Some((focus.0 + 48, focus.1)))
+        .expect("spawn remote player");
+    {
+        let p = sim.world.get_mut(remote_player).expect("remote player");
+        p.kind = NpcKind::Player;
+        p.figure = 0;
+        p.sex = 1;
+        p.npc_res_type.clear();
+    }
+    sim.render_snapshot_with_offsets_into(&camera, 16.0, &reconciler, &mut frame);
+    assert_eq!(sim.render_bridge.load_attempts_total(), 7);
+    assert!(sim.render_bridge.get_visual(remote_player).is_some());
+
+    // Uncached player clip switch is budgeted (budget=1) without incrementing load_attempts_total().
+    let attempts_before_clip_switch = sim.render_bridge.load_attempts_total();
+    sim.render_bridge.set_visual_load_budget(1);
+    sim.world.get_mut(local_key).expect("local").doing = NpcDoing::Run;
+    sim.world.get_mut(remote_player).expect("remote").doing = NpcDoing::Run;
+    sim.render_snapshot_with_offsets_into(&camera, 16.0, &reconciler, &mut frame);
+    assert_eq!(
+        sim.render_bridge.load_attempts_total(),
+        attempts_before_clip_switch
+    );
+    assert!(matches!(
+        sim.render_bridge
+            .get_visual(local_key)
+            .expect("local run")
+            .request_key,
+        VisualRequestKey::Player {
+            action: LogicalAction::Run,
+            ..
+        }
+    ));
+    assert!(
+        matches!(
+            sim.render_bridge
+                .get_visual(remote_player)
+                .expect("remote deferred")
+                .request_key,
+            VisualRequestKey::Player {
+                action: LogicalAction::NormalStand,
+                ..
+            }
+        ),
+        "remote player uncached clip switch must defer when budget=1 is consumed by local player"
+    );
+
+    // Next snapshot: Run .ani is now cached in VisualAssetCache, so remote_player switches for free
+    // in Pass 1 while a newly spawned NPC can still use the 1 budgeted slot in the same snapshot!
+    let npc_new_near = sim
+        .world
+        .spawn_from_setting_idx(0x2004, (4u32 << 16) | 1, Some((focus.0 + 16, focus.1)))
+        .expect("spawn npc_new_near");
+    sim.render_snapshot_with_offsets_into(&camera, 16.0, &reconciler, &mut frame);
+    assert!(matches!(
+        sim.render_bridge
+            .get_visual(remote_player)
+            .expect("remote run")
+            .request_key,
+        VisualRequestKey::Player {
+            action: LogicalAction::Run,
+            ..
+        }
+    ));
+    assert!(sim.render_bridge.get_visual(npc_new_near).is_some());
+    assert_eq!(
+        sim.render_bridge.load_attempts_total(),
+        attempts_before_clip_switch + 1
+    );
+
+    // Changed mount/equipment on a deferred entity must evict stale visual without incrementing failures;
+    // removed entity must also be pruned cleanly.
+    sim.world.remove_entity(npc_offscreen);
+    let npc_closer = sim
+        .world
+        .spawn_from_setting_idx(0x2005, (4u32 << 16) | 1, Some((focus.0 + 8, focus.1)))
+        .expect("spawn npc_closer");
+    sim.world
+        .get_mut(remote_player)
+        .expect("remote player")
+        .equipment
+        .is_riding = true;
+    sim.render_snapshot_with_offsets_into(&camera, 16.0, &reconciler, &mut frame);
+    assert!(sim.render_bridge.get_visual(npc_offscreen).is_none());
+    assert!(sim.render_bridge.get_visual(npc_closer).is_some());
+    assert!(
+        sim.render_bridge.get_visual(remote_player).is_none(),
+        "deferred player with changed mount/equipment must not retain stale visual"
+    );
+    assert!(
+        sim.render_bridge.failure_for(remote_player).is_none(),
+        "deferral must not record a failure"
+    );
+
+    // Following snapshot loads the updated mounted visual, then warm steady-state performs 0 loads.
+    sim.render_snapshot_with_offsets_into(&camera, 16.0, &reconciler, &mut frame);
+    match &sim
+        .render_bridge
+        .get_visual(remote_player)
+        .expect("remote mounted visual")
+        .model
+    {
+        EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => {
+            assert!(paperdoll.mount.is_some());
+        }
+        other => panic!("expected PlayerPaperdoll, got {other:?}"),
+    }
+    let settled_attempts = sim.render_bridge.load_attempts_total();
+    sim.render_snapshot_with_offsets_into(&camera, 16.0, &reconciler, &mut frame);
+    assert_eq!(sim.render_bridge.load_attempts_total(), settled_attempts);
 }

@@ -27,8 +27,9 @@ use crate::nameplate::{
 };
 use crate::overhead_color::NameColorPalette;
 use crate::player_visual::{
-    build_player_visual_cached, clip_name_from_ani_path, select_player_body,
-    switch_player_visual_action, PlayerEquipmentNote, PlayerMountComposition, PlayerVisualRequest,
+    build_player_visual_cached, clip_name_from_ani_path, player_clip_switch_is_cached,
+    select_player_body, switch_player_visual_action, PlayerEquipmentNote, PlayerMountComposition,
+    PlayerVisualRequest,
 };
 use crate::template::NpcTemplateTable;
 use crate::visibility::{EntityVisibility, VisibilityOutcome};
@@ -50,6 +51,8 @@ use crate::world::{SkillAudioCommand, WorldState};
 
 /// Maximum load attempts per unchanged failed visual identity before suppressing retries/logs.
 pub const MAX_VISUAL_LOAD_ATTEMPTS: u32 = 1;
+/// Default maximum number of synchronous visual builds or uncached player clip switches per snapshot.
+pub const DEFAULT_VISUAL_LOAD_BUDGET_PER_SNAPSHOT: usize = 6;
 /// Fallback player scale percentage when `人物类型.txt` entry is absent/non-positive (`0x005f2d80`).
 pub const DEFAULT_PLAYER_SCALE_PCT: f32 = 60.0;
 /// Fallback NPC scale percentage when resolved scale is non-finite/non-positive (`0x005f2d80`).
@@ -369,6 +372,65 @@ struct ActiveLocalFootstepLoop {
     world_mps: (i32, i32),
 }
 
+#[derive(Debug)]
+enum PendingVisualKind {
+    PlayerClipSwitch {
+        request_key: VisualRequestKey,
+        skill_clip: Option<String>,
+        speed_percent_override: Option<u32>,
+    },
+    PlayerFull {
+        request_key: VisualRequestKey,
+        skill_clip: Option<String>,
+        speed_percent_override: Option<u32>,
+    },
+    NormalNpc {
+        action: LogicalAction,
+    },
+}
+
+#[derive(Debug)]
+struct PendingVisualLoad {
+    key: EntityKey,
+    dw_id: u32,
+    is_local: bool,
+    in_frustum: bool,
+    dist_sq_mps: f64,
+    kind: PendingVisualKind,
+}
+
+#[inline]
+fn build_pending_visual_load(
+    world: &WorldState,
+    key: EntityKey,
+    entity: &WorldEntity,
+    camera: Option<&IsometricCamera>,
+    reconciler: Option<&VisualPositionReconciler>,
+    kind: PendingVisualKind,
+) -> PendingVisualLoad {
+    let is_local = world.local_player == Some(key);
+    let (in_frustum, dist_sq_mps) = if let Some(cam) = camera {
+        let mps = entity_world_mps(entity);
+        let offset = reconciler.map_or((0.0, 0.0), |r| r.offset(entity.dw_id));
+        let visual_mps = apply_mps_offset((mps.x, mps.y), offset);
+        let visual_world = WorldMpsCoord::new(visual_mps.0, visual_mps.1, mps.z);
+        let in_frustum = is_entity_in_viewport_frustum(cam, visual_world);
+        let dx = f64::from(visual_mps.0) - f64::from(cam.focus_x);
+        let dy = f64::from(visual_mps.1) - f64::from(cam.focus_y);
+        (in_frustum, dx * dx + dy * dy)
+    } else {
+        (false, 0.0)
+    };
+    PendingVisualLoad {
+        key,
+        dw_id: entity.dw_id,
+        is_local,
+        in_frustum,
+        dist_sq_mps,
+        kind,
+    }
+}
+
 /// CPU-side visual cache, identity reconciliation, and single-advance animation bridge.
 #[derive(Debug)]
 pub struct WorldRenderBridge {
@@ -385,6 +447,8 @@ pub struct WorldRenderBridge {
     consumed_missile_audio_seq: u64,
     resolved_texture_paths: HashMap<u32, ResolvedTextureSource>,
     load_attempts_total: u64,
+    visual_load_budget: usize,
+    pending_visual_loads_scratch: Vec<PendingVisualLoad>,
     pose_scratch: PoseEvalScratch,
     pose_pool: Vec<SkeletalPose>,
     active_seen_scratch: HashSet<EntityKey>,
@@ -417,6 +481,8 @@ impl WorldRenderBridge {
             consumed_missile_audio_seq: 0,
             resolved_texture_paths: HashMap::new(),
             load_attempts_total: 0,
+            visual_load_budget: DEFAULT_VISUAL_LOAD_BUDGET_PER_SNAPSHOT,
+            pending_visual_loads_scratch: Vec::new(),
             pose_scratch: PoseEvalScratch::default(),
             pose_pool: Vec::new(),
             active_seen_scratch: HashSet::new(),
@@ -462,6 +528,11 @@ impl WorldRenderBridge {
         self.load_attempts_total
     }
 
+    /// Sets the maximum number of synchronous visual builds or uncached player clip switches per snapshot (clamped to `>= 1`).
+    pub fn set_visual_load_budget(&mut self, limit: usize) {
+        self.visual_load_budget = limit.max(1);
+    }
+
     /// Returns the resolved diffuse TGA VFS path for a `hash_gbk_path` key, if known.
     #[must_use]
     pub fn resolved_texture_path(&self, hash: u32) -> Option<&str> {
@@ -487,12 +558,21 @@ impl WorldRenderBridge {
     }
 
     /// Reconciles cached visuals and bounded failure records against `active_keys_scratch_ordered`.
-    pub(crate) fn reconcile_active_entities_slice(&mut self, world: &WorldState) {
+    pub(crate) fn reconcile_active_entities_slice(
+        &mut self,
+        world: &WorldState,
+        camera: Option<&IsometricCamera>,
+        reconciler: Option<&VisualPositionReconciler>,
+    ) {
         self.visuals
             .retain(|key, _| self.active_seen_scratch.contains(key));
         self.failures
             .retain(|key, _| self.active_seen_scratch.contains(key));
 
+        let mut pending = std::mem::take(&mut self.pending_visual_loads_scratch);
+        pending.clear();
+
+        // Pass 1 (unbudgeted): visibility, exact cache hits, cached clip switches, and failure caps.
         for idx in 0..self.active_keys_scratch_ordered.len() {
             let key = self.active_keys_scratch_ordered[idx];
             let Some(entity) = world.get(key) else {
@@ -522,6 +602,8 @@ impl WorldRenderBridge {
                     *key_seq = cast_seq;
                 }
 
+                let mut clip_switch_eligible = false;
+                let mut has_stale_visual = false;
                 if let Some(instance) = self.visuals.get_mut(&key) {
                     if instance.request_key == request_key {
                         if entity.doing.starts_at_action_end() {
@@ -538,8 +620,9 @@ impl WorldRenderBridge {
                     }
 
                     // Player animation-only clip-switch fast path: when body_type, mount state, and
-                    // equipment/coat slots are unchanged, swap only the cached `.ani` clips without
-                    // rebuilding meshes, materials, or textures.
+                    // equipment/coat slots are unchanged, swap only `.ani` clips without rebuilding
+                    // meshes, materials, or textures. Cached `.ani` switches are free; uncached ones
+                    // are budgeted in Pass 2.
                     if let (
                         VisualRequestKey::Player {
                             body_type: cached_body_type,
@@ -567,24 +650,38 @@ impl WorldRenderBridge {
                             let mut req = PlayerVisualRequest::from_entity(entity);
                             req.skill_clip = skill_clip.clone();
                             req.speed_percent_override = speed_percent_override;
-                            if switch_player_visual_action(
+                            if player_clip_switch_is_cached(
                                 &self.vfs,
                                 &self.registry,
-                                &mut self.npc_cache,
+                                &self.npc_cache,
                                 &req,
-                                entity.doing.starts_at_action_end(),
-                                paperdoll,
-                                mount,
-                            )
-                            .is_ok()
-                            {
-                                *equipment_note =
-                                    PlayerEquipmentNote::from_equipment(&entity.equipment);
-                                instance.request_key = request_key;
-                                self.failures.remove(&key);
-                                continue;
+                                paperdoll.mount.is_some(),
+                            ) {
+                                if switch_player_visual_action(
+                                    &self.vfs,
+                                    &self.registry,
+                                    &mut self.npc_cache,
+                                    &req,
+                                    entity.doing.starts_at_action_end(),
+                                    paperdoll,
+                                    mount,
+                                )
+                                .is_ok()
+                                {
+                                    *equipment_note =
+                                        PlayerEquipmentNote::from_equipment(&entity.equipment);
+                                    instance.request_key = request_key;
+                                    self.failures.remove(&key);
+                                    continue;
+                                }
+                            } else {
+                                clip_switch_eligible = true;
                             }
+                        } else {
+                            has_stale_visual = true;
                         }
+                    } else {
+                        has_stale_visual = true;
                     }
                 }
 
@@ -599,38 +696,27 @@ impl WorldRenderBridge {
                     }
                 }
 
-                self.load_attempts_total += 1;
-                let mut req = PlayerVisualRequest::from_entity(entity);
-                req.skill_clip = skill_clip;
-                req.speed_percent_override = speed_percent_override;
-                let load_result = build_player_visual_cached(
-                    &self.vfs,
-                    &self.registry,
-                    &req,
-                    &mut self.npc_cache,
-                )
-                .map(|built| {
-                    let scale_pct = self
-                        .registry
-                        .character_types
-                        .get(built.selection.body_type.as_str())
-                        .map(|entry| entry.scale)
-                        .map(|scale| sanitize_scale_pct(scale, DEFAULT_PLAYER_SCALE_PCT))
-                        .unwrap_or(DEFAULT_PLAYER_SCALE_PCT);
-                    (
-                        EntityVisualInstance {
-                            request_key: request_key.clone(),
-                            model: EntityVisualModel::PlayerPaperdoll {
-                                paperdoll: built.paperdoll,
-                                mount: built.mount,
-                                equipment_note: built.equipment_note,
-                            },
-                            scale_pct,
-                        },
-                        built.resolved_textures,
-                    )
-                });
-                self.finish_visual_load(key, entity, request_key, load_result);
+                // Evict stale body/mount/equipment visuals immediately so deferred entities never render old gear.
+                if has_stale_visual {
+                    self.visuals.remove(&key);
+                }
+
+                let kind = if clip_switch_eligible {
+                    PendingVisualKind::PlayerClipSwitch {
+                        request_key,
+                        skill_clip,
+                        speed_percent_override,
+                    }
+                } else {
+                    PendingVisualKind::PlayerFull {
+                        request_key,
+                        skill_clip,
+                        speed_percent_override,
+                    }
+                };
+                pending.push(build_pending_visual_load(
+                    world, key, entity, camera, reconciler, kind,
+                ));
                 continue;
             }
 
@@ -642,6 +728,7 @@ impl WorldRenderBridge {
                 .unwrap_or(entity.npc_res_type.as_str());
             let action = entity.doing.to_logical_action();
 
+            let mut has_stale_visual = false;
             if let Some(instance) = self.visuals.get_mut(&key) {
                 if let VisualRequestKey::NormalNpc {
                     display_type: cached_display_type,
@@ -762,7 +849,11 @@ impl WorldRenderBridge {
                                 }
                             }
                         }
+                    } else {
+                        has_stale_visual = true;
                     }
+                } else {
+                    has_stale_visual = true;
                 }
             }
 
@@ -777,40 +868,181 @@ impl WorldRenderBridge {
                 }
             }
 
-            let request_key = VisualRequestKey::NormalNpc {
-                display_type: display_type.to_string(),
-                action,
-            };
-            self.load_attempts_total += 1;
-            let load_result = self
-                .npc_cache
-                .load_model(&self.vfs, &self.registry, display_type, action)
-                .map(|validated| {
-                    let scale_pct =
-                        sanitize_scale_pct(validated.resolved.scale, DEFAULT_NPC_SCALE_PCT);
+            if has_stale_visual {
+                self.visuals.remove(&key);
+            }
+
+            pending.push(build_pending_visual_load(
+                world,
+                key,
+                entity,
+                camera,
+                reconciler,
+                PendingVisualKind::NormalNpc { action },
+            ));
+        }
+
+        // Pass 2 (prioritized & budgeted): local -> in-frustum -> nearest MPS -> dw_id.
+        if !pending.is_empty() {
+            pending.sort_by(|a, b| {
+                b.is_local
+                    .cmp(&a.is_local)
+                    .then_with(|| b.in_frustum.cmp(&a.in_frustum))
+                    .then_with(|| a.dist_sq_mps.total_cmp(&b.dist_sq_mps))
+                    .then_with(|| a.dw_id.cmp(&b.dw_id))
+            });
+
+            let budget = self.visual_load_budget;
+            for candidate in pending.drain(..).take(budget) {
+                let key = candidate.key;
+                let Some(entity) = world.get(key) else {
+                    continue;
+                };
+                match candidate.kind {
+                    PendingVisualKind::PlayerClipSwitch {
+                        request_key,
+                        skill_clip,
+                        speed_percent_override,
+                    } => {
+                        let mut switched = false;
+                        if let Some(instance) = self.visuals.get_mut(&key) {
+                            if let EntityVisualModel::PlayerPaperdoll {
+                                paperdoll,
+                                mount,
+                                equipment_note,
+                            } = &mut instance.model
+                            {
+                                let mut req = PlayerVisualRequest::from_entity(entity);
+                                req.skill_clip = skill_clip.clone();
+                                req.speed_percent_override = speed_percent_override;
+                                if switch_player_visual_action(
+                                    &self.vfs,
+                                    &self.registry,
+                                    &mut self.npc_cache,
+                                    &req,
+                                    entity.doing.starts_at_action_end(),
+                                    paperdoll,
+                                    mount,
+                                )
+                                .is_ok()
+                                {
+                                    *equipment_note =
+                                        PlayerEquipmentNote::from_equipment(&entity.equipment);
+                                    instance.request_key = request_key.clone();
+                                    self.failures.remove(&key);
+                                    switched = true;
+                                }
+                            }
+                        }
+                        if !switched {
+                            self.load_player_visual_full(
+                                key,
+                                entity,
+                                request_key,
+                                skill_clip,
+                                speed_percent_override,
+                            );
+                        }
+                    }
+                    PendingVisualKind::PlayerFull {
+                        request_key,
+                        skill_clip,
+                        speed_percent_override,
+                    } => {
+                        self.load_player_visual_full(
+                            key,
+                            entity,
+                            request_key,
+                            skill_clip,
+                            speed_percent_override,
+                        );
+                    }
+                    PendingVisualKind::NormalNpc { action } => {
+                        let display_type = world
+                            .templates
+                            .res_type_override(&entity.title)
+                            .unwrap_or(entity.npc_res_type.as_str());
+                        let request_key = VisualRequestKey::NormalNpc {
+                            display_type: display_type.to_string(),
+                            action,
+                        };
+                        self.load_attempts_total += 1;
+                        let load_result = self
+                            .npc_cache
+                            .load_model(&self.vfs, &self.registry, display_type, action)
+                            .map(|validated| {
+                                let scale_pct = sanitize_scale_pct(
+                                    validated.resolved.scale,
+                                    DEFAULT_NPC_SCALE_PCT,
+                                );
+                                (
+                                    EntityVisualInstance {
+                                        request_key: request_key.clone(),
+                                        model: EntityVisualModel::NormalNpc {
+                                            model: validated.model,
+                                            weapons: validated.weapons,
+                                            mount: validated.mount,
+                                            mesh_path: validated.resolved.mesh_path,
+                                            mtl_path: validated.resolved.mtl_path,
+                                            ani_path: validated.resolved.ani_path,
+                                            mount_ani_path: validated
+                                                .resolved
+                                                .mount
+                                                .as_ref()
+                                                .map(|m| m.ani_path.clone()),
+                                        },
+                                        scale_pct,
+                                    },
+                                    validated.resolved_textures,
+                                )
+                            });
+                        self.finish_visual_load(key, entity, request_key, load_result);
+                    }
+                }
+            }
+        }
+
+        pending.clear();
+        self.pending_visual_loads_scratch = pending;
+    }
+
+    fn load_player_visual_full(
+        &mut self,
+        key: EntityKey,
+        entity: &WorldEntity,
+        request_key: VisualRequestKey,
+        skill_clip: Option<String>,
+        speed_percent_override: Option<u32>,
+    ) {
+        self.load_attempts_total += 1;
+        let mut req = PlayerVisualRequest::from_entity(entity);
+        req.skill_clip = skill_clip;
+        req.speed_percent_override = speed_percent_override;
+        let load_result =
+            build_player_visual_cached(&self.vfs, &self.registry, &req, &mut self.npc_cache).map(
+                |built| {
+                    let scale_pct = self
+                        .registry
+                        .character_types
+                        .get(built.selection.body_type.as_str())
+                        .map(|entry| entry.scale)
+                        .map(|scale| sanitize_scale_pct(scale, DEFAULT_PLAYER_SCALE_PCT))
+                        .unwrap_or(DEFAULT_PLAYER_SCALE_PCT);
                     (
                         EntityVisualInstance {
                             request_key: request_key.clone(),
-                            model: EntityVisualModel::NormalNpc {
-                                model: validated.model,
-                                weapons: validated.weapons,
-                                mount: validated.mount,
-                                mesh_path: validated.resolved.mesh_path,
-                                mtl_path: validated.resolved.mtl_path,
-                                ani_path: validated.resolved.ani_path,
-                                mount_ani_path: validated
-                                    .resolved
-                                    .mount
-                                    .as_ref()
-                                    .map(|m| m.ani_path.clone()),
+                            model: EntityVisualModel::PlayerPaperdoll {
+                                paperdoll: built.paperdoll,
+                                mount: built.mount,
+                                equipment_note: built.equipment_note,
                             },
                             scale_pct,
                         },
-                        validated.resolved_textures,
+                        built.resolved_textures,
                     )
-                });
-            self.finish_visual_load(key, entity, request_key, load_result);
-        }
+                },
+            );
+        self.finish_visual_load(key, entity, request_key, load_result);
     }
 
     fn finish_visual_load(
@@ -866,7 +1098,7 @@ impl WorldRenderBridge {
     /// Reconciles active visuals and advances each visible cached model exactly once by `dt_ms`.
     pub fn advance_visuals(&mut self, world: &WorldState, dt_ms: f32) {
         self.refresh_active_entity_keys(world);
-        self.reconcile_active_entities_slice(world);
+        self.reconcile_active_entities_slice(world, None, None);
         self.advance_visuals_reconciled(dt_ms);
     }
 
@@ -939,7 +1171,7 @@ impl WorldRenderBridge {
         reconciler: Option<&VisualPositionReconciler>,
     ) -> RenderFrame {
         self.refresh_active_entity_keys(world);
-        self.reconcile_active_entities_slice(world);
+        self.reconcile_active_entities_slice(world, Some(camera), reconciler);
         self.collect_scene_reconciled(world, camera, palette, options, reconciler)
     }
 

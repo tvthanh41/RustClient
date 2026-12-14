@@ -100,7 +100,8 @@ pub use render_bridge::{
     CombatFeedbackDescriptor, EntityVisualInstance, EntityVisualModel, FailedVisualEntry,
     LocalStatusDescriptor, MissileAudioEvent, MissileRenderDescriptor, NpcActionAudioEvent,
     RenderFrame, SkillAudioEvent, SkillEffectRenderDescriptor, VisualRequestKey, WorldRenderBridge,
-    DEFAULT_NPC_SCALE_PCT, DEFAULT_PLAYER_SCALE_PCT, MAX_VISUAL_LOAD_ATTEMPTS,
+    DEFAULT_NPC_SCALE_PCT, DEFAULT_PLAYER_SCALE_PCT, DEFAULT_VISUAL_LOAD_BUDGET_PER_SNAPSHOT,
+    MAX_VISUAL_LOAD_ATTEMPTS,
 };
 pub use skill::{
     SkillCombatRow, SkillDef, SkillTable, COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,

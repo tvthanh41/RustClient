@@ -515,6 +515,10 @@ impl VisualAssetCache {
     fn evict_animation(&mut self, path: &str) {
         self.animations.remove(&normalize_virtual_path(path));
     }
+
+    fn has_animation(&self, path: &str) -> bool {
+        self.animations.contains_key(&normalize_virtual_path(path))
+    }
 }
 
 /// Shares immutable parsed mesh/material/animation/texture-resolution resources by normalized
@@ -598,6 +602,10 @@ impl NpcVisualCache {
 
     pub(crate) fn evict_animation(&mut self, path: &str) {
         self.assets.evict_animation(path);
+    }
+
+    pub(crate) fn has_animation(&self, path: &str) -> bool {
+        self.assets.has_animation(path)
     }
 
     /// Loads and validates one normal-NPC CPU model, reusing cached parses.

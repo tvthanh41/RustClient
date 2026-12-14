@@ -289,7 +289,7 @@ impl WorldSimulation {
     ) {
         self.render_bridge.refresh_active_entity_keys(&self.world);
         self.render_bridge
-            .reconcile_active_entities_slice(&self.world);
+            .reconcile_active_entities_slice(&self.world, Some(camera), reconciler);
         self.render_bridge.advance_visuals_reconciled(frame_dt_ms);
         self.render_bridge.collect_scene_reconciled_into(
             &self.world,

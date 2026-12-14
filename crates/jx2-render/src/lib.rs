@@ -72,8 +72,8 @@ pub use model::{
 pub use npcres::{
     decode_gbk_text, hash_gbk_path, read_vfs_gbk, CharacterBodyType, CharacterTypeEntry,
     LogicalAction, NormalNpcEntry, NormalNpcMountEntry, NormalNpcMountRef, NormalNpcResolvedRes,
-    NormalNpcWeaponRef, NpcResRegistry, PartMeshRef, PlayerEquipmentIds, PlayerEquipmentQuery,
-    PlayerPaperdollResolvedRes, PlayerPartKind, PlayerWeaponRes, WeaponEntry,
+    NormalNpcWeaponRef, NpcResRegistry, PartMeshRef, PlayerActionResolvedRes, PlayerEquipmentIds,
+    PlayerEquipmentQuery, PlayerPaperdollResolvedRes, PlayerPartKind, PlayerWeaponRes, WeaponEntry,
 };
 pub use region_grid::{ActiveRegionGrid, RegionUpdateDiff, DEFAULT_GRID_CACHE_CAPACITY};
 pub use scene::{

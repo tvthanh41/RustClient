@@ -34,6 +34,8 @@ const MIN_MISSILE_SPRITE_DIM_PX: f32 = 24.0;
 const VFX_CACHE_CAP: usize = 256;
 const SPR_FRAME_CACHE_CAP: usize = 1024;
 const TEX_CACHE_CAP: usize = 1024;
+/// Default maximum number of distinct uncached entity textures decoded and uploaded per frame.
+pub const DEFAULT_ENTITY_TEX_LOAD_BUDGET_PER_FRAME: usize = 8;
 // Offset above 32-bit entity dw_ids so additive missiles sort after entities at equal depth.
 const MISSILE_ENTITY_ID_BASE: u64 = 1 << 40;
 const SKILL_EFFECT_ENTITY_ID_BASE: u64 = 2 << 40;
@@ -121,12 +123,21 @@ impl<K: Eq + std::hash::Hash, V> LruCacheMap<K, V> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorldCacheStatsForTest {
     pub tex_cache_len: usize,
+    pub missing_textures_len: usize,
+    pub entity_tex_load_attempts: u64,
     pub effect_3e_len: usize,
     pub spr_len: usize,
     pub spr_frame_len: usize,
     pub mesh_len: usize,
     pub ani_len: usize,
     pub type6_model_len: usize,
+}
+
+#[inline]
+fn cmp_entity_tex_priority(a: (f64, u64, usize), b: (f64, u64, usize)) -> std::cmp::Ordering {
+    a.0.total_cmp(&b.0)
+        .then_with(|| a.1.cmp(&b.1))
+        .then_with(|| a.2.cmp(&b.2))
 }
 
 fn create_depth_target(
@@ -175,6 +186,10 @@ pub struct WorldGpuRenderer {
     uploaded_map_generation: u64,
     frame_counter: u64,
     missing_textures: HashSet<u32>,
+    entity_texture_load_budget: usize,
+    entity_tex_load_attempts_total: u64,
+    pending_entity_tex_map: HashMap<u32, (f64, u64, usize)>,
+    pending_entity_tex_sorted: Vec<(f64, u64, usize, u32)>,
     effect_3e_cache: LruCacheMap<u32, Arc<Effect3eFile>>,
     spr_cache: LruCacheMap<u32, SprFile>,
     spr_frame_cache: LruCacheMap<(u32, usize), CachedSprFrame>,
@@ -230,6 +245,10 @@ impl WorldGpuRenderer {
             uploaded_map_generation: 0,
             frame_counter: 0,
             missing_textures: HashSet::new(),
+            entity_texture_load_budget: DEFAULT_ENTITY_TEX_LOAD_BUDGET_PER_FRAME,
+            entity_tex_load_attempts_total: 0,
+            pending_entity_tex_map: HashMap::new(),
+            pending_entity_tex_sorted: Vec::new(),
             effect_3e_cache: LruCacheMap::new(VFX_CACHE_CAP),
             spr_cache: LruCacheMap::new(VFX_CACHE_CAP),
             spr_frame_cache: LruCacheMap::new(SPR_FRAME_CACHE_CAP),
@@ -284,10 +303,17 @@ impl WorldGpuRenderer {
         self.entity_pipeline.set_mesh_cache_capacity(capacity);
     }
 
+    /// Sets the maximum number of distinct uncached entity textures attempted per frame (clamped to `>= 1`).
+    pub fn set_entity_texture_load_budget(&mut self, limit: usize) {
+        self.entity_texture_load_budget = limit.max(1);
+    }
+
     #[must_use]
     pub fn cache_stats_for_test(&self) -> WorldCacheStatsForTest {
         WorldCacheStatsForTest {
             tex_cache_len: self.tex_cache.len(),
+            missing_textures_len: self.missing_textures.len(),
+            entity_tex_load_attempts: self.entity_tex_load_attempts_total,
             effect_3e_len: self.effect_3e_cache.len(),
             spr_len: self.spr_cache.len(),
             spr_frame_len: self.spr_frame_cache.len(),
@@ -444,11 +470,31 @@ impl WorldGpuRenderer {
 
         if let Some(frame) = inputs.render_frame {
             if let Some(vfs) = inputs.vfs {
+                let focus_x = f64::from(inputs.camera.focus_x);
+                let focus_y = f64::from(inputs.camera.focus_y);
+                self.pending_entity_tex_map.clear();
+                self.pending_entity_tex_sorted.clear();
+                let mut seen_seq = 0usize;
+
                 for entry in frame.scene.items() {
                     let SceneItem::Mesh(mesh_item) = &entry.item else {
                         continue;
                     };
-                    let fallback = if mesh_item.subset_texture_hashes.is_empty() {
+                    let dx = f64::from(mesh_item.world_transform[3][0]) - focus_x;
+                    let dy = f64::from(mesh_item.world_transform[3][1]) - focus_y;
+                    let raw_dist_sq = dx * dx + dy * dy;
+                    let dist_sq = if raw_dist_sq.is_finite() {
+                        raw_dist_sq
+                    } else {
+                        f64::INFINITY
+                    };
+                    let needs_fallback = mesh_item.subset_texture_hashes.is_empty()
+                        || mesh_item.subset_texture_hashes.iter().any(Option::is_none)
+                        || mesh_item.mesh.subsets.len() > mesh_item.subset_texture_hashes.len()
+                        || mesh_item.material.as_ref().is_some_and(|m| {
+                            m.subsets.len() > mesh_item.subset_texture_hashes.len()
+                        });
+                    let fallback = if needs_fallback {
                         mesh_item.texture_hash
                     } else {
                         None
@@ -465,6 +511,38 @@ impl WorldGpuRenderer {
                         {
                             continue;
                         }
+                        let prio = (dist_sq, entry.insert_order, seen_seq);
+                        seen_seq += 1;
+                        self.pending_entity_tex_map
+                            .entry(hash)
+                            .and_modify(|best| {
+                                if cmp_entity_tex_priority(prio, *best).is_lt() {
+                                    *best = prio;
+                                }
+                            })
+                            .or_insert(prio);
+                    }
+                }
+
+                if !self.pending_entity_tex_map.is_empty() {
+                    self.pending_entity_tex_sorted
+                        .extend(self.pending_entity_tex_map.drain().map(
+                            |(hash, (dist_sq, insert_order, seq))| {
+                                (dist_sq, insert_order, seq, hash)
+                            },
+                        ));
+                    self.pending_entity_tex_sorted.sort_by(|a, b| {
+                        cmp_entity_tex_priority((a.0, a.1, a.2), (b.0, b.1, b.2))
+                            .then_with(|| a.3.cmp(&b.3))
+                    });
+
+                    let attempt_count = self
+                        .pending_entity_tex_sorted
+                        .len()
+                        .min(self.entity_texture_load_budget);
+                    for idx in 0..attempt_count {
+                        let hash = self.pending_entity_tex_sorted[idx].3;
+                        self.entity_tex_load_attempts_total += 1;
                         let uploaded = inputs
                             .sim
                             .resolved_texture_source(hash)

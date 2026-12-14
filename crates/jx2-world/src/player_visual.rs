@@ -296,7 +296,41 @@ pub(crate) fn build_player_visual_cached(
     }
 }
 
-/// Animation-only clip switch on an existing player paperdoll whose body type, mount presence,
+/// Returns `true` when all `.ani` files required for a player animation-only clip switch
+/// are already resident in `VisualAssetCache` (zero VFS reads or `.ani` parses needed).
+pub(crate) fn player_clip_switch_is_cached(
+    vfs: &VirtualFileSystem,
+    registry: &NpcResRegistry,
+    cache: &NpcVisualCache,
+    request: &PlayerVisualRequest<'_>,
+    has_mount: bool,
+) -> bool {
+    let selection = select_player_body(request.figure, request.sex);
+    let ids = request.equipment_ids();
+    let Ok(resolved) = registry.resolve_player_action_with_clip_override(
+        vfs,
+        selection.body_type,
+        ids.weapon,
+        has_mount,
+        request.action,
+        request.skill_clip.as_deref(),
+    ) else {
+        return false;
+    };
+    if !cache.has_animation(&resolved.body_ani_path) {
+        return false;
+    }
+    if has_mount {
+        resolved
+            .mount_ani_path
+            .as_deref()
+            .is_some_and(|mount_path| cache.has_animation(mount_path))
+    } else {
+        true
+    }
+}
+
+/// Switches a player paperdoll's active action clips in-place when body type, mount state,
 /// and equipment slots are unchanged; swaps only cached `.ani` clips without rebuilding meshes
 /// or textures.
 pub(crate) fn switch_player_visual_action(
@@ -363,10 +397,11 @@ fn switch_player_visual_action_inner(
     let body_type = selection.body_type;
     let body_name = body_type.as_str();
     let ids = request.equipment_ids();
-    let resolved = registry.resolve_player_paperdoll_with_clip_override(
+    let action_res = registry.resolve_player_action_with_clip_override(
         vfs,
         body_type,
-        &ids,
+        ids.weapon,
+        paperdoll.mount.is_some(),
         request.action,
         request.skill_clip.as_deref(),
     )?;
@@ -376,15 +411,15 @@ fn switch_player_visual_action_inner(
         vfs,
         body_name,
         PlayerPartKind::Body,
-        &resolved.body_ani_path,
+        &action_res.body_ani_path,
     )?;
     let body_clip = resolve_clip_name(
         &body_ani,
-        &resolved.body_ani_path,
+        &action_res.body_ani_path,
         request.skill_clip.is_some(),
     );
     if let Err(err) = require_usable_clip(body_name, PlayerPartKind::Body, &body_ani, &body_clip) {
-        cache.evict_animation(&resolved.body_ani_path);
+        cache.evict_animation(&action_res.body_ani_path);
         return Err(err);
     }
     if body_ani.find_clip(&body_clip).is_none() {
@@ -398,7 +433,7 @@ fn switch_player_visual_action_inner(
     }
 
     let mount_update = if paperdoll.mount.is_some() {
-        let mount_path = resolved.mount_ani_path.as_deref().ok_or_else(|| {
+        let mount_path = action_res.mount_ani_path.as_deref().ok_or_else(|| {
             PlayerVisualError::MissingAnimationPath {
                 body_type: body_name.to_string(),
                 part: PlayerPartKind::Mount,
@@ -429,8 +464,8 @@ fn switch_player_visual_action_inner(
     let mut candidate = paperdoll.clone();
     let looping = request.action.is_looping();
     candidate.speed_percent = match request.speed_percent_override {
-        Some(pct) if pct > 0 => (resolved.speed_percent as f32) * (pct as f32 / 100.0),
-        _ => resolved.speed_percent as f32,
+        Some(pct) if pct > 0 => (action_res.speed_percent as f32) * (pct as f32 / 100.0),
+        _ => action_res.speed_percent as f32,
     };
 
     let same_body_clip = looping
@@ -478,12 +513,26 @@ fn switch_player_visual_action_inner(
     }
     candidate.update(0.0);
     if let Err(err) = validate_composed_pose(&candidate, body_name) {
-        evict_failed_pose_resources(
-            cache,
-            &resolved,
-            mount_update.as_ref().map(|(path, _, _)| *path),
-            &err,
-        );
+        // Resolve full part mesh paths only on the rare pose-validation failure path.
+        if let Ok(resolved) = registry.resolve_player_paperdoll_with_clip_override(
+            vfs,
+            body_type,
+            &ids,
+            request.action,
+            request.skill_clip.as_deref(),
+        ) {
+            evict_failed_pose_resources(
+                cache,
+                &resolved,
+                mount_update.as_ref().map(|(path, _, _)| *path),
+                &err,
+            );
+        } else {
+            cache.evict_animation(&action_res.body_ani_path);
+            if let Some((mount_path, _, _)) = mount_update.as_ref() {
+                cache.evict_animation(mount_path);
+            }
+        }
         return Err(err);
     }
 
@@ -1264,5 +1313,73 @@ mod tests {
         )
         .expect("different-clip switch succeeds");
         assert!((visual.paperdoll.elapsed_ms - 0.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn cached_player_clip_switch_succeeds_without_vfs_reads() {
+        let vfs = real_vfs();
+        let registry = load_npc_registry(&vfs).expect("registry loads");
+        let mut equipment = EntityEquipment::default();
+        equipment.is_riding = true;
+
+        let stand_req = PlayerVisualRequest {
+            mounted: true,
+            ..default_player_request(&equipment)
+        };
+        let run_req = PlayerVisualRequest {
+            action: LogicalAction::Run,
+            ..stand_req.clone()
+        };
+
+        let mut cache = NpcVisualCache::new();
+        let mut visual = build_player_visual_cached(&vfs, &registry, &stand_req, &mut cache)
+            .expect("mounted player builds");
+        assert!(visual.paperdoll.mount.is_some());
+
+        // Uncached Run .ani must report false before loading.
+        assert!(!player_clip_switch_is_cached(
+            &vfs, &registry, &cache, &run_req, true
+        ));
+
+        // Warm Run .ani via real VFS, then switch back and forth using an empty VFS (zero reads possible).
+        switch_player_visual_action(
+            &vfs,
+            &registry,
+            &mut cache,
+            &run_req,
+            false,
+            &mut visual.paperdoll,
+            &mut visual.mount,
+        )
+        .expect("initial Run switch warms cache");
+
+        let empty_vfs =
+            VirtualFileSystem::new(std::path::PathBuf::new(), jx2_vfs::FindFileMode::PakFirst);
+        assert!(player_clip_switch_is_cached(
+            &empty_vfs, &registry, &cache, &stand_req, true
+        ));
+        assert!(player_clip_switch_is_cached(
+            &empty_vfs, &registry, &cache, &run_req, true
+        ));
+        switch_player_visual_action(
+            &empty_vfs,
+            &registry,
+            &mut cache,
+            &stand_req,
+            false,
+            &mut visual.paperdoll,
+            &mut visual.mount,
+        )
+        .expect("cached Stand switch must succeed without VFS");
+        switch_player_visual_action(
+            &empty_vfs,
+            &registry,
+            &mut cache,
+            &run_req,
+            false,
+            &mut visual.paperdoll,
+            &mut visual.mount,
+        )
+        .expect("cached Run switch must succeed without VFS");
     }
 }

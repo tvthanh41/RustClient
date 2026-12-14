@@ -1,15 +1,17 @@
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
+use jx2_nav::VisualPositionReconciler;
 use jx2_render::{
-    read_vfs_gbk, ActiveRegionGrid, BlendMode, Effect3eFile, GraphicsContext, GroundTileRef,
-    IsometricCamera, MeshFile, MeshId, MeshSubset, MeshVertex, Model3D, RegionCoord, RegionData,
-    RenderConfig, SceneItem, SceneLayer, WorFile, WorldMpsCoord, EFFECT_3E_MAGIC_3DE,
-    MAT4_IDENTITY, SPR_MAGIC,
+    hash_gbk_path, read_vfs_gbk, ActiveRegionGrid, BlendMode, Effect3eFile, GraphicsContext,
+    GroundTileRef, IsometricCamera, MaterialSubsetFlags, MeshFile, MeshId, MeshSubset, MeshVertex,
+    Model3D, RegionCoord, RegionData, RenderConfig, SceneItem, SceneLayer, WorFile, WorldMpsCoord,
+    ANI_EOF_SENTINEL, ANI_MAGIC, EFFECT_3E_MAGIC_3DE, MAT4_IDENTITY, MESH_MAGIC,
+    MIN_MESH_HEADER_SIZE, MTL_MAGIC, SPR_MAGIC,
 };
 use jx2_screens::host::startup_fonts;
 use jx2_screens::world_renderer::resolve_sfx_virtual_path;
-use jx2_screens::{WorldGpuRenderer, WorldRenderInputs};
+use jx2_screens::{WorldGpuRenderer, WorldRenderInputs, DEFAULT_ENTITY_TEX_LOAD_BUDGET_PER_FRAME};
 use jx2_ui::render::{append_solid_box, UiRenderer, UiSpriteAtlas};
 use jx2_ui::{DrawList, RectI, WidgetId};
 use jx2_vfs::{
@@ -17,7 +19,8 @@ use jx2_vfs::{
     PAK_HEADER_SIZE,
 };
 use jx2_world::{
-    RenderFrame, SkillEffectRenderDescriptor, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE,
+    NpcKind, RenderFrame, SkillEffectRenderDescriptor, WorldSimulation,
+    NPC_FIXTURE_ARCHIVE_PRECEDENCE,
 };
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
@@ -1023,4 +1026,468 @@ fn repeated_type6_3e_vfx_reuses_cached_mesh_id_and_bone_map() {
         stats_after_second.mesh_cache_uploads, stats_after_first.mesh_cache_uploads,
         "repeated Type-6 skeletal VFX frames must not re-upload cached meshes"
     );
+}
+
+fn build_solid_tga_rgba_for_perf(width: u16, height: u16, rgba: [u8; 4]) -> Vec<u8> {
+    let mut tga = vec![0u8; 18];
+    tga[2] = 2;
+    tga[12..14].copy_from_slice(&width.to_le_bytes());
+    tga[14..16].copy_from_slice(&height.to_le_bytes());
+    tga[16] = 32;
+    tga[17] = 8;
+    for _ in 0..(usize::from(width) * usize::from(height)) {
+        tga.extend_from_slice(&[rgba[2], rgba[1], rgba[0], rgba[3]]);
+    }
+    tga
+}
+
+fn build_two_subset_masked_npc_mesh() -> Vec<u8> {
+    let vertices: &[([f32; 3], [f32; 3], [f32; 2])] = &[
+        ([-60.0, -60.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0]),
+        ([-4.0, -60.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0]),
+        ([-4.0, 60.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0]),
+        ([-60.0, 60.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0]),
+        ([4.0, -60.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0]),
+        ([60.0, -60.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0]),
+        ([60.0, 60.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0]),
+        ([4.0, 60.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0]),
+    ];
+    let indices: &[u32] = &[0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7];
+    let subset_ids: &[u32] = &[0, 0, 1, 1];
+
+    let num_verts = vertices.len() as u32;
+    let num_faces = (indices.len() / 3) as u32;
+    let num_subsets = 2u32;
+
+    let pos_offset = MIN_MESH_HEADER_SIZE as u32;
+    let normal_offset = pos_offset + num_verts * 12;
+    let uv_offset = normal_offset + num_verts * 12;
+    let index_offset = uv_offset + num_verts * 12;
+    let subset_id_offset = index_offset + (indices.len() as u32) * 4;
+
+    let mut bytes = vec![0u8; MIN_MESH_HEADER_SIZE];
+    bytes[0x54..0x58].copy_from_slice(&MESH_MAGIC.to_le_bytes());
+    bytes[0x90..0x94].copy_from_slice(&num_verts.to_le_bytes());
+    bytes[0x94..0x98].copy_from_slice(&num_faces.to_le_bytes());
+    bytes[0x98..0x9c].copy_from_slice(&num_subsets.to_le_bytes());
+    bytes[0x9c..0xa0].copy_from_slice(&pos_offset.to_le_bytes());
+    bytes[0xa0..0xa4].copy_from_slice(&normal_offset.to_le_bytes());
+    bytes[0xa8..0xac].copy_from_slice(&uv_offset.to_le_bytes());
+    bytes[0xb4..0xb8].copy_from_slice(&index_offset.to_le_bytes());
+    bytes[0xb8..0xbc].copy_from_slice(&subset_id_offset.to_le_bytes());
+
+    for (pos, _, _) in vertices {
+        for c in pos {
+            bytes.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    for (_, norm, _) in vertices {
+        for c in norm {
+            bytes.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    for (_, _, uv) in vertices {
+        bytes.extend_from_slice(&uv[0].to_le_bytes());
+        bytes.extend_from_slice(&uv[1].to_le_bytes());
+        bytes.extend_from_slice(&0.0f32.to_le_bytes());
+    }
+    for idx in indices {
+        bytes.extend_from_slice(&idx.to_le_bytes());
+    }
+    for sid in subset_ids {
+        bytes.extend_from_slice(&sid.to_le_bytes());
+    }
+    bytes
+}
+
+fn build_multi_subset_mtl_for_perf(subsets: &[(u32, &[(&str, &str)])]) -> Vec<u8> {
+    let mut subsets_bytes = Vec::new();
+    for (flags, stages) in subsets {
+        for val in [1.0f32; 4] {
+            subsets_bytes.extend_from_slice(&val.to_le_bytes());
+        }
+        for val in [1.0f32; 4] {
+            subsets_bytes.extend_from_slice(&val.to_le_bytes());
+        }
+        for val in [0.0f32, 0.0, 0.0, 1.0] {
+            subsets_bytes.extend_from_slice(&val.to_le_bytes());
+        }
+        for val in [0.0f32, 0.0, 0.0, 1.0] {
+            subsets_bytes.extend_from_slice(&val.to_le_bytes());
+        }
+        subsets_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        subsets_bytes.extend_from_slice(&flags.to_le_bytes());
+        subsets_bytes.extend_from_slice(&0u32.to_le_bytes());
+        subsets_bytes.extend_from_slice(&(stages.len() as u32).to_le_bytes());
+        for (map_type, raw_path) in *stages {
+            subsets_bytes.extend_from_slice(&1.0f32.to_le_bytes());
+            let mut mt_buf = [0u8; 20];
+            mt_buf[..map_type.len()].copy_from_slice(map_type.as_bytes());
+            subsets_bytes.extend_from_slice(&mt_buf);
+            let mut path_buf = [0u8; 256];
+            path_buf[..raw_path.len()].copy_from_slice(raw_path.as_bytes());
+            subsets_bytes.extend_from_slice(&path_buf);
+            subsets_bytes.extend_from_slice(&0u32.to_le_bytes());
+        }
+    }
+    let total_len = 12 + subsets_bytes.len() as u32;
+    let mut data = Vec::with_capacity(total_len as usize);
+    data.extend_from_slice(&MTL_MAGIC.to_le_bytes());
+    data.extend_from_slice(&total_len.to_le_bytes());
+    data.extend_from_slice(&(subsets.len() as u32).to_le_bytes());
+    data.extend_from_slice(&subsets_bytes);
+    data
+}
+
+fn build_synthetic_npc_ani_for_perf(clip_name: &str) -> Vec<u8> {
+    let mut data = Vec::new();
+    data.extend_from_slice(&ANI_MAGIC.to_le_bytes());
+    data.extend_from_slice(&0u32.to_le_bytes());
+    data.extend_from_slice(&1u32.to_le_bytes());
+    data.extend_from_slice(&10u32.to_le_bytes());
+    let mut name_buf = [0u8; 30];
+    let name_gbk = jx2_text::utf8_to_gbk(clip_name).expect("encode clip name");
+    name_buf[..name_gbk.len()].copy_from_slice(&name_gbk);
+    data.extend_from_slice(&name_buf);
+    data.extend_from_slice(&1u32.to_le_bytes());
+    data.extend_from_slice(&2u32.to_le_bytes());
+    data.extend_from_slice(&100.0f32.to_le_bytes());
+    let mut bone_name = [0u8; 30];
+    bone_name[..4].copy_from_slice(b"Root");
+    data.extend_from_slice(&bone_name);
+    for _ in 0..2 {
+        for row in &MAT4_IDENTITY {
+            for val in row {
+                data.extend_from_slice(&val.to_le_bytes());
+            }
+        }
+    }
+    data.extend_from_slice(&ANI_EOF_SENTINEL.to_le_bytes());
+    data
+}
+
+fn build_gbk_pak_for_perf(entries: Vec<(&str, Vec<u8>)>) -> PakArchive {
+    let mut hashed: Vec<(u32, Vec<u8>)> = entries
+        .into_iter()
+        .map(|(path, bytes)| (hash_gbk_path(path), bytes))
+        .collect();
+    hashed.sort_by_key(|(h, _)| *h);
+    let mut data_section = Vec::new();
+    let mut index = Vec::with_capacity(hashed.len());
+    for (hash, payload) in hashed {
+        let offset = (PAK_HEADER_SIZE + data_section.len()) as u32;
+        let len = payload.len() as u32;
+        data_section.extend_from_slice(&payload);
+        index.push((hash, offset, len));
+    }
+    let index_offset = (PAK_HEADER_SIZE + data_section.len()) as u32;
+    let mut pak = Vec::with_capacity(index_offset as usize + index.len() * 16);
+    pak.extend_from_slice(&MAGIC_PACK.to_le_bytes());
+    pak.extend_from_slice(&(index.len() as u32).to_le_bytes());
+    pak.extend_from_slice(&index_offset.to_le_bytes());
+    pak.extend_from_slice(&(PAK_HEADER_SIZE as u32).to_le_bytes());
+    pak.extend_from_slice(&0u32.to_le_bytes());
+    pak.extend_from_slice(&[0u8; 12]);
+    pak.extend_from_slice(&data_section);
+    for (hash, offset, len) in index {
+        pak.extend_from_slice(&hash.to_le_bytes());
+        pak.extend_from_slice(&offset.to_le_bytes());
+        pak.extend_from_slice(&len.to_le_bytes());
+        pak.extend_from_slice(&(len | FLAG_TYPE_NONE).to_le_bytes());
+    }
+    PakArchive::from_bytes(pak).expect("synthetic GBK PAK must parse")
+}
+
+#[test]
+fn record_world_defers_then_resolves_masked_textures() {
+    assert_eq!(DEFAULT_ENTITY_TEX_LOAD_BUDGET_PER_FRAME, 8);
+
+    let enc = |s: &str| jx2_text::utf8_to_gbk(s).expect("encode gbk");
+    let mesh = build_two_subset_masked_npc_mesh();
+    let masked_mtl = build_multi_subset_mtl_for_perf(&[
+        (
+            MaterialSubsetFlags::LIGHTING,
+            &[("*MAP_DIFFUSE", r"D:\Work\passby\029\texture\sub0_red.tga")],
+        ),
+        (
+            MaterialSubsetFlags::LIGHTING | MaterialSubsetFlags::ALPHA_TEST,
+            &[
+                ("*MAP_DIFFUSE", r"D:\Work\passby\029\texture\sub1_green.tga"),
+                (
+                    "*MAP_OPACITY",
+                    r"D:\Work\passby\029\texture\sub1_zero_mask.tga",
+                ),
+            ],
+        ),
+    ]);
+    let far_mtl = build_multi_subset_mtl_for_perf(&[(
+        MaterialSubsetFlags::LIGHTING,
+        &[("*MAP_DIFFUSE", r"D:\Work\passby\029\texture\far_blue.tga")],
+    )]);
+    let ani = build_synthetic_npc_ani_for_perf("stand01");
+    let red_tga = build_solid_tga_rgba_for_perf(4, 4, [230, 20, 20, 255]);
+    let green_tga = build_solid_tga_rgba_for_perf(4, 4, [20, 230, 20, 255]);
+    let zero_mask_tga = build_solid_tga_rgba_for_perf(4, 4, [0, 0, 0, 255]);
+    let blue_tga = build_solid_tga_rgba_for_perf(4, 4, [20, 40, 230, 255]);
+
+    let npcs_txt = concat!(
+        "Name\tKind\tNpcResType\n",
+        "Player\t0\tSTR_G_MAN_STD\n",
+        "MaskedNpc\t0\tmasked_npc\n",
+        "FarNpc\t0\tfar_npc\n",
+    );
+    let char_types_txt = concat!(
+        "人物显示类型\t人物类型\t资源文件路经\t阴影大小\t高度\t缩放比例\t头部\t躯体\t下身\t坐骑\t躯体基本动作\t坐骑基本动作\n",
+        "masked_npc\t普通\t\\image\\passby\\029\t2\t130\t100\t\t\t\t\t\t\n",
+        "far_npc\t普通\t\\image\\passby\\029\t2\t130\t100\t\t\t\t\t\t\n",
+    );
+    let normal_npcs_txt = concat!(
+        "Npc显示类型\t模型\t贴图\t动画\n",
+        "masked_npc\t029.mesh\t029a.Mtl\t029a.Ani\n",
+        "far_npc\t029.mesh\t029b.Mtl\t029a.Ani\n",
+    );
+    let basic_actions_txt = "Doing\t动画名\n普通站立\tstand01\n";
+
+    let pak = build_gbk_pak_for_perf(vec![
+        (r"\settings\npcs.txt", enc(npcs_txt)),
+        (
+            r"\settings\skill\skills.txt",
+            b"SkillName\tSkillId\n".to_vec(),
+        ),
+        (
+            r"\settings\player\player_setting.ini",
+            b"[Main]\nWalk=6\nRun=12\n".to_vec(),
+        ),
+        (
+            r"\settings\npcres\character_name_color.ini",
+            b"[NPC]\nLEVEL_DIFF_1=-999,0xff00ff00\n".to_vec(),
+        ),
+        (r"\settings\npcres\人物类型.txt", enc(char_types_txt)),
+        (r"\settings\npcres\普通npc资源.txt", enc(normal_npcs_txt)),
+        (r"\settings\npcres\普通npc资源信息.txt", b"ID\n".to_vec()),
+        (r"\settings\npcres\基本动作表.txt", enc(basic_actions_txt)),
+        (r"\settings\npcres\武器图形类型表.txt", b"Weapon\n".to_vec()),
+        (
+            r"\settings\npcres\无坐骑行为关联表.txt",
+            enc("武器显示类型\n"),
+        ),
+        (
+            r"\settings\npcres\有坐骑行为关联表.txt",
+            enc("武器显示类型\n"),
+        ),
+        (r"\image\passby\029\029.mesh", mesh),
+        (r"\image\passby\029\029a.Mtl", masked_mtl),
+        (r"\image\passby\029\029b.Mtl", far_mtl),
+        (r"\image\passby\029\029a.Ani", ani),
+        (r"\image\passby\029\texture\sub0_red.tga", red_tga),
+        (r"\image\passby\029\texture\sub1_green.tga", green_tga),
+        (
+            r"\image\passby\029\texture\sub1_zero_mask.tga",
+            zero_mask_tga,
+        ),
+        (r"\image\passby\029\texture\far_blue.tga", blue_tga),
+    ]);
+    let mut vfs = VirtualFileSystem::new(".", FindFileMode::PakFirst);
+    vfs.add_package(pak);
+    let vfs = Arc::new(vfs);
+
+    let mut sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation init");
+    let center_region = RegionCoord::new(3, 3);
+    let npc_mps = (3 * 512 + 256, 3 * 1024 + 512);
+    sim.world.recenter_region_window(center_region);
+    let player_key = sim
+        .world
+        .spawn_from_setting_idx(
+            900,
+            (1u32 << 16) | 1,
+            Some((npc_mps.0 + 400, npc_mps.1 + 400)),
+        )
+        .expect("spawn local player");
+    {
+        let player = sim.world.get_mut(player_key).expect("player");
+        player.kind = NpcKind::Player;
+        player.figure = 0;
+        player.sex = 1;
+        player.npc_res_type.clear();
+    }
+    assert!(sim.world.bind_local_player_counterpart(player_key, 900));
+
+    // Near masked NPC (sub0_red + sub1_green/sub1_zero_mask) and an offscreen far_npc so `sim`
+    // registers `far_blue.tga` in `resolved_texture_source` without emitting it in `frame.scene`.
+    sim.world
+        .spawn_from_setting_idx(902, (1u32 << 16) | 1, Some(npc_mps))
+        .expect("spawn near masked NPC");
+    sim.world
+        .spawn_from_setting_idx(
+            903,
+            (2u32 << 16) | 1,
+            Some((npc_mps.0 + 480, npc_mps.1 + 920)),
+        )
+        .expect("spawn offscreen far blue NPC");
+
+    let mut camera = IsometricCamera::new(128, 128);
+    camera.look_at(npc_mps.0, npc_mps.1 + 80, Some(5500));
+    let reconciler = VisualPositionReconciler::new();
+    let mut frame = sim.render_snapshot_with_offsets(&camera, 0.0, &reconciler);
+
+    // Append: (1) a duplicate-hash far item referencing sub0_red (must deduplicate to 1 attempt),
+    // (2) a mid-distance item with an unresolvable missing hash (real failure consumes 1 budget slot),
+    // and (3) a far model with a `None` subset slot falling back to `texture_hash = Some(far_blue_hash)`.
+    let sub0_red_hash = hash_gbk_path(r"\image\passby\029\texture\sub0_red.tga");
+    let far_blue_hash = hash_gbk_path(r"\image\passby\029\texture\far_blue.tga");
+    let missing_hash = hash_gbk_path(r"\image\passby\029\texture\does_not_exist.tga");
+
+    let template_mesh_item = frame
+        .scene
+        .items()
+        .iter()
+        .find_map(|entry| match &entry.item {
+            SceneItem::Mesh(m) if entry.entity_id == 902 => Some(m.clone()),
+            _ => None,
+        })
+        .expect("near NPC mesh item");
+
+    let mut dup_transform = template_mesh_item.world_transform;
+    dup_transform[3][0] = (npc_mps.0 + 280) as f32;
+    dup_transform[3][1] = npc_mps.1 as f32;
+    frame.scene.push_mesh_textured(
+        SceneLayer::WorldEntity,
+        999.0,
+        904,
+        Arc::clone(&template_mesh_item.mesh),
+        template_mesh_item.pose.clone(),
+        None,
+        Some(sub0_red_hash),
+        dup_transform,
+        BlendMode::Opaque,
+        [1.0, 1.0, 1.0, 1.0],
+    );
+
+    let mut missing_transform = template_mesh_item.world_transform;
+    missing_transform[3][0] = (npc_mps.0 + 200) as f32;
+    missing_transform[3][1] = npc_mps.1 as f32;
+    frame.scene.push_mesh_textured(
+        SceneLayer::WorldEntity,
+        998.0,
+        905,
+        Arc::clone(&template_mesh_item.mesh),
+        template_mesh_item.pose.clone(),
+        None,
+        Some(missing_hash),
+        missing_transform,
+        BlendMode::Opaque,
+        [1.0, 1.0, 1.0, 1.0],
+    );
+
+    // Extra far model whose subset_texture_hashes contains `[None]` so per-slot fallback must resolve `far_blue_hash`.
+    let mut fallback_model = Model3D::new(Arc::clone(&template_mesh_item.mesh), None, None);
+    fallback_model.texture_hash = Some(far_blue_hash);
+    fallback_model.subset_texture_hashes = Arc::from([None]);
+    let mut far_fallback_transform = template_mesh_item.world_transform;
+    far_fallback_transform[3][0] = (npc_mps.0 + 300) as f32;
+    far_fallback_transform[3][1] = npc_mps.1 as f32;
+    fallback_model.world_transform = far_fallback_transform;
+    frame.scene.push_model(
+        SceneLayer::WorldEntity,
+        997.0,
+        906,
+        &fallback_model,
+        BlendMode::Opaque,
+        [1.0, 1.0, 1.0, 1.0],
+    );
+    frame.scene.sort();
+
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext init");
+    let (target_tex, target_view) = create_offscreen_target(&ctx, 128, 128);
+    let mut renderer = WorldGpuRenderer::new(&ctx, (128, 128));
+    // Clamp check: 0 must clamp to 1 distinct uncached texture attempt per frame.
+    renderer.set_entity_texture_load_budget(0);
+
+    let inputs = WorldRenderInputs {
+        map_generation: 0,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&frame),
+        vfs: Some(&vfs),
+        sim: &sim,
+        local_pos_mps: None,
+        local_attacking: false,
+    };
+
+    let count_quad_pixels = |pixels: &[u8]| -> (usize, usize, usize) {
+        let mut red = 0usize;
+        let mut green = 0usize;
+        let mut right_non_clear = 0usize;
+        for y in 0..128u32 {
+            for x in 0..128u32 {
+                let px = pixel_at(pixels, 128, x, y);
+                let is_clear = px[0] <= 18 && px[1] <= 26 && px[2] <= 34;
+                if is_clear {
+                    continue;
+                }
+                if px[0] > px[2].saturating_add(60) {
+                    red += 1;
+                }
+                if px[1] > px[0].saturating_add(60) && px[1] > px[2].saturating_add(60) {
+                    green += 1;
+                }
+                if x >= 64 {
+                    right_non_clear += 1;
+                }
+            }
+        }
+        (red, green, right_non_clear)
+    };
+
+    // Frame 1 (budget=1): sub0_red loads; masked sub1_green is deferred (uses white fallback, NOT missing).
+    renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs, 100);
+    let s1 = renderer.cache_stats_for_test();
+    assert_eq!(s1.entity_tex_load_attempts, 1);
+    assert_eq!(s1.tex_cache_len, 1);
+    assert_eq!(s1.missing_textures_len, 0);
+    let (red1, _green1, right1) = count_quad_pixels(&readback_rgba8(&ctx, &target_tex, 128, 128));
+    assert!(red1 >= 50, "sub0_red must draw red on frame 1, got {red1}");
+    assert!(
+        right1 >= 50,
+        "deferred masked subset must draw fallback texture on frame 1, got {right1}"
+    );
+
+    // Frame 2 (budget=1): sub1_green + sub1_zero_mask loads in 1 attempt; masked right half is now discarded!
+    renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs, 116);
+    let s2 = renderer.cache_stats_for_test();
+    assert_eq!(s2.entity_tex_load_attempts, 2);
+    assert_eq!(s2.tex_cache_len, 2);
+    assert_eq!(s2.missing_textures_len, 0);
+    let (red2, green2, right2) = count_quad_pixels(&readback_rgba8(&ctx, &target_tex, 128, 128));
+    assert!(
+        red2 >= 50,
+        "sub0_red must remain red on frame 2, got {red2}"
+    );
+    assert_eq!(green2, 0, "masked diffuse must be discarded on frame 2");
+    assert_eq!(
+        right2, 0,
+        "right half must become transparent once opacity mask resolves on frame 2"
+    );
+
+    // Frame 3 (budget=1): mid-distance missing_hash is attempted and fails -> missing_textures_len == 1.
+    renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs, 132);
+    let s3 = renderer.cache_stats_for_test();
+    assert_eq!(s3.entity_tex_load_attempts, 3);
+    assert_eq!(s3.tex_cache_len, 2);
+    assert_eq!(s3.missing_textures_len, 1);
+
+    // Frame 4 (budget=1): missing_hash is skipped; far_blue per-slot fallback loads -> tex_cache_len == 3.
+    renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs, 148);
+    let s4 = renderer.cache_stats_for_test();
+    assert_eq!(s4.entity_tex_load_attempts, 4);
+    assert_eq!(s4.tex_cache_len, 3);
+    assert_eq!(s4.missing_textures_len, 1);
+
+    // Frame 5 (warm steady-state): 0 new attempts (duplicate sub0_red & missing_hash both skipped).
+    renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs, 164);
+    let s5 = renderer.cache_stats_for_test();
+    assert_eq!(s5.entity_tex_load_attempts, 4);
+    assert_eq!(s5.tex_cache_len, 3);
+    assert_eq!(s5.missing_textures_len, 1);
 }

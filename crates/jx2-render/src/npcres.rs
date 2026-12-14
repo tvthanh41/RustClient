@@ -280,6 +280,17 @@ pub struct PlayerPaperdollResolvedRes {
     pub speed_percent: u32,
 }
 
+/// Resolved `.ani` paths and playback speed for a player action without scanning equipment parts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayerActionResolvedRes {
+    /// Virtual path to the body `.ani` animation set file.
+    pub body_ani_path: String,
+    /// Virtual path to the mount `.ani` animation set file (if mounted).
+    pub mount_ani_path: Option<String>,
+    /// Animation playback speed percentage.
+    pub speed_percent: u32,
+}
+
 /// Entry in `\settings\npcres\人物类型.txt`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CharacterTypeEntry {
@@ -1080,70 +1091,14 @@ impl NpcResRegistry {
         };
         let weapon = self.resolve_weapon_by_row(equipment.weapon, equipment.weapon_hand_mode);
         let weapon_name = weapon.weapon_name.as_deref().unwrap_or("空手");
-        let (default_body_ani, default_mount_ani) =
-            self.resolve_player_action_paths(char_entry, weapon_name, mount.is_some(), action);
-
-        let (body_ani_path, mount_ani_path) =
-            if let Some(clip) = clip_override.map(str::trim).filter(|s| !s.is_empty()) {
-                let base_dir = char_entry.base_dir.trim_end_matches(['\\', '/']);
-                let candidate_body =
-                    format!(r"{}{}\{}.ani", base_dir, char_entry.body_action_dir, clip);
-                let body_ani = if vfs_gbk_exists(vfs, &candidate_body) {
-                    candidate_body
-                } else {
-                    let mut fallbacks = vec![default_body_ani.clone()];
-                    if mount.is_some() {
-                        fallbacks.push(format!(
-                            r"{}{}\骑马空手攻击00.ani",
-                            base_dir, char_entry.body_action_dir
-                        ));
-                        fallbacks.push(format!(
-                            r"{}{}\骑马空手站立.ani",
-                            base_dir, char_entry.body_action_dir
-                        ));
-                    } else {
-                        fallbacks.push(format!(
-                            r"{}{}\空手攻击00.ani",
-                            base_dir, char_entry.body_action_dir
-                        ));
-                        fallbacks.push(format!(
-                            r"{}{}\空手普通站立.ani",
-                            base_dir, char_entry.body_action_dir
-                        ));
-                        fallbacks.push(format!(
-                            r"{}{}\普通站立.ani",
-                            base_dir, char_entry.body_action_dir
-                        ));
-                    }
-                    fallbacks
-                        .into_iter()
-                        .find(|path| vfs_gbk_exists(vfs, path))
-                        .unwrap_or(default_body_ani)
-                };
-
-                let mount_ani = default_mount_ani.map(|default_mount| {
-                    let candidate_mount =
-                        format!(r"{}{}\{}.ani", base_dir, char_entry.mount_action_dir, clip);
-                    if vfs_gbk_exists(vfs, &candidate_mount) {
-                        candidate_mount
-                    } else if vfs_gbk_exists(vfs, &default_mount) {
-                        default_mount
-                    } else {
-                        let stand = format!(
-                            r"{}{}\骑马空手站立.ani",
-                            base_dir, char_entry.mount_action_dir
-                        );
-                        if vfs_gbk_exists(vfs, &stand) {
-                            stand
-                        } else {
-                            default_mount
-                        }
-                    }
-                });
-                (body_ani, mount_ani)
-            } else {
-                (default_body_ani, default_mount_ani)
-            };
+        let (body_ani_path, mount_ani_path) = self.resolve_player_action_paths_with_clip_override(
+            vfs,
+            char_entry,
+            weapon_name,
+            mount.is_some(),
+            action,
+            clip_override,
+        );
 
         Ok(PlayerPaperdollResolvedRes {
             head,
@@ -1156,6 +1111,125 @@ impl NpcResRegistry {
             mount_ani_path,
             speed_percent: 100,
         })
+    }
+
+    /// Resolves player body/mount `.ani` paths with an optional skill clip override without VFS `.mtl` reads.
+    pub fn resolve_player_action_with_clip_override(
+        &self,
+        vfs: &VirtualFileSystem,
+        body_type: CharacterBodyType,
+        weapon_row: i16,
+        is_mounted: bool,
+        action: LogicalAction,
+        clip_override: Option<&str>,
+    ) -> Result<PlayerActionResolvedRes, RenderError> {
+        let char_entry = self
+            .character_types
+            .get(body_type.as_str())
+            .ok_or_else(|| {
+                RenderError::NpcResError(format!(
+                    "CharacterBodyType not found: {}",
+                    body_type.as_str()
+                ))
+            })?;
+        let weapon_name = self.weapon_name_by_row(weapon_row);
+        let (body_ani_path, mount_ani_path) = self.resolve_player_action_paths_with_clip_override(
+            vfs,
+            char_entry,
+            weapon_name,
+            is_mounted,
+            action,
+            clip_override,
+        );
+        Ok(PlayerActionResolvedRes {
+            body_ani_path,
+            mount_ani_path,
+            speed_percent: 100,
+        })
+    }
+
+    fn weapon_name_by_row(&self, row_id: i16) -> &str {
+        usize::try_from(row_id)
+            .ok()
+            .filter(|r| *r > 0)
+            .and_then(|r| self.weapon_rows.get(r))
+            .map(|entry| entry.weapon_name.as_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or("空手")
+    }
+
+    fn resolve_player_action_paths_with_clip_override(
+        &self,
+        vfs: &VirtualFileSystem,
+        char_entry: &CharacterTypeEntry,
+        weapon_name: &str,
+        is_mounted: bool,
+        action: LogicalAction,
+        clip_override: Option<&str>,
+    ) -> (String, Option<String>) {
+        let (default_body_ani, default_mount_ani) =
+            self.resolve_player_action_paths(char_entry, weapon_name, is_mounted, action);
+
+        if let Some(clip) = clip_override.map(str::trim).filter(|s| !s.is_empty()) {
+            let base_dir = char_entry.base_dir.trim_end_matches(['\\', '/']);
+            let candidate_body =
+                format!(r"{}{}\{}.ani", base_dir, char_entry.body_action_dir, clip);
+            let body_ani = if vfs_gbk_exists(vfs, &candidate_body) {
+                candidate_body
+            } else {
+                let mut fallbacks = vec![default_body_ani.clone()];
+                if is_mounted {
+                    fallbacks.push(format!(
+                        r"{}{}\骑马空手攻击00.ani",
+                        base_dir, char_entry.body_action_dir
+                    ));
+                    fallbacks.push(format!(
+                        r"{}{}\骑马空手站立.ani",
+                        base_dir, char_entry.body_action_dir
+                    ));
+                } else {
+                    fallbacks.push(format!(
+                        r"{}{}\空手攻击00.ani",
+                        base_dir, char_entry.body_action_dir
+                    ));
+                    fallbacks.push(format!(
+                        r"{}{}\空手普通站立.ani",
+                        base_dir, char_entry.body_action_dir
+                    ));
+                    fallbacks.push(format!(
+                        r"{}{}\普通站立.ani",
+                        base_dir, char_entry.body_action_dir
+                    ));
+                }
+                fallbacks
+                    .into_iter()
+                    .find(|path| vfs_gbk_exists(vfs, path))
+                    .unwrap_or(default_body_ani)
+            };
+
+            let mount_ani = default_mount_ani.map(|default_mount| {
+                let candidate_mount =
+                    format!(r"{}{}\{}.ani", base_dir, char_entry.mount_action_dir, clip);
+                if vfs_gbk_exists(vfs, &candidate_mount) {
+                    candidate_mount
+                } else if vfs_gbk_exists(vfs, &default_mount) {
+                    default_mount
+                } else {
+                    let stand = format!(
+                        r"{}{}\骑马空手站立.ani",
+                        base_dir, char_entry.mount_action_dir
+                    );
+                    if vfs_gbk_exists(vfs, &stand) {
+                        stand
+                    } else {
+                        default_mount
+                    }
+                }
+            });
+            (body_ani, mount_ani)
+        } else {
+            (default_body_ani, default_mount_ani)
+        }
     }
 
     /// Resolves a default playable Paperdoll loadout for any of the 4 `CharacterBodyType`s,
@@ -1653,4 +1727,131 @@ pub fn read_vfs_gbk(vfs: &VirtualFileSystem, virtual_path: &str) -> Result<Vec<u
 pub fn decode_gbk_text(bytes: &[u8]) -> String {
     let (decoded, _, _) = encoding_rs::GBK.decode(bytes);
     decoded.into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn synthetic_player_registry() -> NpcResRegistry {
+        let mut registry = NpcResRegistry::default();
+        registry.character_types.insert(
+            CharacterBodyType::StandardMale.as_str().to_string(),
+            CharacterTypeEntry {
+                display_type: CharacterBodyType::StandardMale.as_str().to_string(),
+                is_player: true,
+                base_dir: r"\image\player".to_string(),
+                shadow_size: 1,
+                height: 150.0,
+                scale: 100.0,
+                head_table: String::new(),
+                body_table: String::new(),
+                leg_table: String::new(),
+                mount_table: String::new(),
+                body_action_dir: r"\ani\body".to_string(),
+                mount_action_dir: r"\ani\mount".to_string(),
+            },
+        );
+        registry.unmounted_actions.insert(
+            (
+                "空手".to_string(),
+                LogicalAction::NormalStand.as_str().to_string(),
+            ),
+            "空手普通站立".to_string(),
+        );
+        registry.unmounted_actions.insert(
+            (
+                "单刀1c".to_string(),
+                LogicalAction::Run.as_str().to_string(),
+            ),
+            "单手类跑步".to_string(),
+        );
+        registry.mounted_actions.insert(
+            (
+                "空手".to_string(),
+                LogicalAction::NormalStand.as_str().to_string(),
+            ),
+            "骑马空手站立".to_string(),
+        );
+        registry.weapon_rows = vec![
+            WeaponEntry::default(),
+            WeaponEntry {
+                weapon_name: "单刀1c".to_string(),
+                ..WeaponEntry::default()
+            },
+        ];
+        registry
+    }
+
+    #[test]
+    fn resolve_player_action_with_clip_override_skips_equipment_part_scan() {
+        let registry = synthetic_player_registry();
+        let vfs =
+            VirtualFileSystem::new(std::path::PathBuf::new(), jx2_vfs::FindFileMode::PakFirst);
+
+        let unmounted = registry
+            .resolve_player_action_with_clip_override(
+                &vfs,
+                CharacterBodyType::StandardMale,
+                1,
+                false,
+                LogicalAction::Run,
+                None,
+            )
+            .expect("unmounted weapon action resolves");
+        assert_eq!(
+            unmounted.body_ani_path,
+            r"\image\player\ani\body\单手类跑步.ani"
+        );
+        assert_eq!(unmounted.mount_ani_path, None);
+        assert_eq!(unmounted.speed_percent, 100);
+
+        // Mounted resolution works directly from `is_mounted = true` without needing `equipment_parts`.
+        let mounted = registry
+            .resolve_player_action_with_clip_override(
+                &vfs,
+                CharacterBodyType::StandardMale,
+                0,
+                true,
+                LogicalAction::NormalStand,
+                None,
+            )
+            .expect("mounted action resolves");
+        assert_eq!(
+            mounted.body_ani_path,
+            r"\image\player\ani\body\骑马空手站立.ani"
+        );
+        assert_eq!(
+            mounted.mount_ani_path.as_deref(),
+            Some(r"\image\player\ani\mount\骑马空手站立.ani")
+        );
+
+        // Missing clip override falls back cleanly to default action paths without panicking or VFS reads.
+        let fallback = registry
+            .resolve_player_action_with_clip_override(
+                &vfs,
+                CharacterBodyType::StandardMale,
+                0,
+                false,
+                LogicalAction::NormalStand,
+                Some("missing_skill_clip"),
+            )
+            .expect("fallback action resolves");
+        assert_eq!(
+            fallback.body_ani_path,
+            r"\image\player\ani\body\空手普通站立.ani"
+        );
+        assert_eq!(fallback.mount_ani_path, None);
+
+        // Unknown body type returns an error.
+        let err = NpcResRegistry::default().resolve_player_action_with_clip_override(
+            &vfs,
+            CharacterBodyType::StandardMale,
+            0,
+            false,
+            LogicalAction::NormalStand,
+            None,
+        );
+        assert!(err.is_err());
+    }
 }
