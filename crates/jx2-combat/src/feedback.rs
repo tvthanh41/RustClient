@@ -1,8 +1,12 @@
 /// Fixed circular ring capacity for overhead numeric feedback. Legacy anchor: `0x004f7cb0`.
 pub const OVERHEAD_RING_CAPACITY: usize = 20;
 
-/// Per-kind tick lifetimes for numeric kinds `0..=5`. Legacy table VA: `0x00b7fc64`.
-pub const OVERHEAD_KIND_LIFETIMES: [i32; 6] = [8, 28, 8, 7, 28, 54];
+/// Per-kind tick lifetimes for kinds `0..=12`. Legacy table VA: `0x00b7fc64`.
+pub const OVERHEAD_KIND_LIFETIMES: [i32; 13] = [8, 28, 8, 7, 28, 54, 8, 8, 7, 7, 27, 54, 12];
+pub const OVERHEAD_KIND_RED_MISS: u8 = 6;
+pub const OVERHEAD_KIND_WHITE_MISS: u8 = 7;
+pub const OVERHEAD_KIND_RED_DY: u8 = 8;
+pub const OVERHEAD_KIND_WHITE_DY: u8 = 9;
 
 const KIND_PREFIXES: [&str; 6] = ["red", "green", "white", "yellow", "blue", "exp"];
 const FALLBACK_LIFETIME_TICKS: i32 = 54;
@@ -34,7 +38,7 @@ pub struct OverheadFeedbackQueue {
     write_idx: usize,
 }
 
-/// Returns the tick lifetime for overhead feedback `kind` (`0..=5` from table, `54` fallback).
+/// Returns the tick lifetime for overhead feedback `kind` (`0..=12` from table, `54` fallback).
 pub fn lifetime_ticks(kind: u8) -> i32 {
     OVERHEAD_KIND_LIFETIMES
         .get(kind as usize)
@@ -48,7 +52,7 @@ impl OverheadFeedbackQueue {
         Self::default()
     }
 
-    /// Returns the tick lifetime for overhead feedback `kind` (`0..=5` from table, `54` fallback).
+    /// Returns the tick lifetime for overhead feedback `kind` (`0..=12` from table, `54` fallback).
     pub fn lifetime_ticks(kind: u8) -> i32 {
         lifetime_ticks(kind)
     }
@@ -62,6 +66,22 @@ impl OverheadFeedbackQueue {
         self.slots[slot_index] = Some(OverheadFeedbackEntry {
             slot_index,
             amount,
+            kind,
+            created_tick: current_tick,
+        });
+        self.write_idx = (self.write_idx + 1) % OVERHEAD_RING_CAPACITY;
+    }
+
+    /// Enqueues a non-numeric textual markup feedback event (`6..=9`) at `current_tick`, wrapping modulo 20.
+    /// Legacy anchor: `z_unpacked.exe 0x0049de0b..0x0049e011` (`KNpcRes::AddOverheadMarkup` `0x004f7d40`).
+    pub fn push_markup(&mut self, kind: u8, current_tick: u64) {
+        if !(OVERHEAD_KIND_RED_MISS..=OVERHEAD_KIND_WHITE_DY).contains(&kind) {
+            return;
+        }
+        let slot_index = self.write_idx;
+        self.slots[slot_index] = Some(OverheadFeedbackEntry {
+            slot_index,
+            amount: 0,
             kind,
             created_tick: current_tick,
         });
@@ -112,6 +132,14 @@ fn compute_remaining_ticks(lifetime: i32, created_tick: u64, current_tick: u64) 
 }
 
 fn format_aliases(kind: u8, amount: i32) -> Vec<String> {
+    // Textual markup aliases (`z_unpacked.exe 0x00873250..0x00873294`); see docs/evidence/combat-overhead-feedback.md.
+    match kind {
+        OVERHEAD_KIND_RED_MISS => return vec!["(redmiss)".to_string()],
+        OVERHEAD_KIND_WHITE_MISS => return vec!["(whitemiss)".to_string()],
+        OVERHEAD_KIND_RED_DY => return vec!["(reddy)".to_string()],
+        OVERHEAD_KIND_WHITE_DY => return vec!["(whitedy)".to_string()],
+        _ => {}
+    }
     let Some(&prefix) = KIND_PREFIXES.get(kind as usize) else {
         return Vec::new();
     };

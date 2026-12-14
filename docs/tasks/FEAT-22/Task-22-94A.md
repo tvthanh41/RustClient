@@ -1,6 +1,6 @@
 # TASK-22-94A: Wire `S2C 0x27` `cmd_state == 0x0c` (Dodge/Miss/Dy) and Extend `OverheadFeedbackQueue` for Kinds `6..=9`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1.5h — stop and re-plan before exceeding 2.5h
@@ -94,12 +94,13 @@ Expect: all tests pass, 0 failed.
 - `S2C 0x35` / `0x36` / `0x37` numeric feedback handlers or `entity_flags |= 0x10`.
 
 ## Done when
-- [ ] `OVERHEAD_KIND_LIFETIMES` covers kinds `0..=12` (`[8, 28, 8, 7, 28, 54, 8, 8, 7, 7, 27, 54, 12]`) and `OVERHEAD_KIND_RED_MISS..=OVERHEAD_KIND_WHITE_DY` are exported.
-- [ ] `OverheadFeedbackQueue::push_markup` enqueues kinds `6..=9` with aliases `(redmiss)`..`(whitedy)` while rejecting out-of-range kinds; `push` still rejects `amount <= 0`.
-- [ ] `SyncHandler::on_npc_secondary_sync` handles `0x0c` for `p.param1 in 6..=9` without incrementing `unhandled_subcommands` or mutating `doing` (production caller: `SyncHandler::apply_packet -> on_npc_secondary_sync`).
-- [ ] Scoped tests pass: `cargo test -p jx2-combat --lib --test combat_feedback_queue_tests` and `cargo test -p jx2-world --lib --test combat_feedback_render_tests --test network_sync_tests --test world_npc_doing_sync_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-combat --lib --test combat_feedback_queue_tests -- -D warnings`, `cargo clippy -p jx2-world --lib --test combat_feedback_render_tests --test network_sync_tests --test world_npc_doing_sync_tests -- -D warnings`, `cargo check -p jx2-screens`, and `cargo fmt -p jx2-combat -p jx2-world -- --check`.
-- [ ] No field/state is written but never read.
+- [x] `OVERHEAD_KIND_LIFETIMES` covers kinds `0..=12` (`[8, 28, 8, 7, 28, 54, 8, 8, 7, 7, 27, 54, 12]`) and `OVERHEAD_KIND_RED_MISS..=OVERHEAD_KIND_WHITE_DY` are exported.
+- [x] `OverheadFeedbackQueue::push_markup` enqueues kinds `6..=9` with aliases `(redmiss)`..`(whitedy)` while rejecting out-of-range kinds; `push` still rejects `amount <= 0`.
+- [x] `SyncHandler::on_npc_secondary_sync` handles `0x0c` for `p.param1 in 6..=9` without incrementing `unhandled_subcommands` or mutating `doing` (production caller: `SyncHandler::apply_packet -> on_npc_secondary_sync`).
+- [x] Scoped tests pass: `cargo test -p jx2-combat --lib --test combat_feedback_queue_tests` and `cargo test -p jx2-world --lib --test combat_feedback_render_tests --test network_sync_tests --test world_npc_doing_sync_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-combat --lib --test combat_feedback_queue_tests -- -D warnings`, `cargo clippy -p jx2-world --lib --test combat_feedback_render_tests --test network_sync_tests --test world_npc_doing_sync_tests -- -D warnings`, `cargo check -p jx2-screens`, and `cargo fmt -p jx2-combat -p jx2-world -- --check`.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
 - 2026-12-14: Architect — Created task from `z_unpacked.exe` `S2C 0x27` (`0x004e5270` -> `0x0049de0b..0x0049e011`, `cmd_state == 0x0c`), `0x00b7fc64` lifetime table, and `sync.rs`/`feedback.rs` audit.
+- 2026-12-14: 4 Neon — Extended `OVERHEAD_KIND_LIFETIMES` (`0..=12`), added `OVERHEAD_KIND_RED_MISS..=OVERHEAD_KIND_WHITE_DY`, `OverheadFeedbackQueue::push_markup`, and `format_aliases` for kinds `6..=9`, and wired `S2C 0x27` `cmd_state == 0x0c` in `SyncHandler::on_npc_secondary_sync`; tests 85 passed (18 jx2-combat + 67 jx2-world); clippy/check/fmt clean.

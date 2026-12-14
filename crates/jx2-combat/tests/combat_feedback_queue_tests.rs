@@ -1,16 +1,25 @@
 use jx2_combat::feedback::lifetime_ticks;
-use jx2_combat::{OverheadFeedbackQueue, OVERHEAD_KIND_LIFETIMES, OVERHEAD_RING_CAPACITY};
+use jx2_combat::{
+    OverheadFeedbackQueue, OVERHEAD_KIND_LIFETIMES, OVERHEAD_KIND_RED_DY, OVERHEAD_KIND_RED_MISS,
+    OVERHEAD_KIND_WHITE_DY, OVERHEAD_KIND_WHITE_MISS, OVERHEAD_RING_CAPACITY,
+};
 
 #[test]
 fn lifetime_table_and_fallback_match_legacy_values() {
     assert_eq!(OVERHEAD_RING_CAPACITY, 20);
-    assert_eq!(OVERHEAD_KIND_LIFETIMES, [8, 28, 8, 7, 28, 54]);
+    assert_eq!(
+        OVERHEAD_KIND_LIFETIMES,
+        [8, 28, 8, 7, 28, 54, 8, 8, 7, 7, 27, 54, 12]
+    );
     for (idx, &expected) in OVERHEAD_KIND_LIFETIMES.iter().enumerate() {
         assert_eq!(lifetime_ticks(idx as u8), expected);
         assert_eq!(OverheadFeedbackQueue::lifetime_ticks(idx as u8), expected);
     }
-    assert_eq!(lifetime_ticks(6), 54);
-    assert_eq!(lifetime_ticks(11), 54);
+    assert_eq!(lifetime_ticks(OVERHEAD_KIND_RED_MISS), 8);
+    assert_eq!(lifetime_ticks(OVERHEAD_KIND_WHITE_MISS), 8);
+    assert_eq!(lifetime_ticks(OVERHEAD_KIND_RED_DY), 7);
+    assert_eq!(lifetime_ticks(OVERHEAD_KIND_WHITE_DY), 7);
+    assert_eq!(lifetime_ticks(13), 54);
     assert_eq!(lifetime_ticks(255), 54);
 }
 
@@ -118,11 +127,15 @@ fn formats_aliases_for_kinds_0_to_5_and_empty_for_kind_6_and_above() {
     queue.push(78, 3, 1);
     queue.push(90, 4, 1);
     queue.push(450, 5, 1);
-    queue.push(99, 6, 1);
+    queue.push_markup(OVERHEAD_KIND_RED_MISS, 1);
+    queue.push_markup(OVERHEAD_KIND_WHITE_MISS, 1);
+    queue.push_markup(OVERHEAD_KIND_RED_DY, 1);
+    queue.push_markup(OVERHEAD_KIND_WHITE_DY, 1);
+    queue.push(99, 10, 1);
     queue.push(88, 11, 1);
 
     let views = queue.active_entries(1);
-    assert_eq!(views.len(), 8);
+    assert_eq!(views.len(), 12);
     assert_eq!(views[0].aliases, vec!["(red1)", "(red2)"]);
     assert_eq!(views[1].aliases, vec!["(green3)", "(green4)"]);
     assert_eq!(views[2].aliases, vec!["(white5)", "(white6)"]);
@@ -132,6 +145,83 @@ fn formats_aliases_for_kinds_0_to_5_and_empty_for_kind_6_and_above() {
         views[5].aliases,
         vec!["(exp)", "(exp4)", "(exp5)", "(exp0)"]
     );
-    assert!(views[6].aliases.is_empty());
-    assert!(views[7].aliases.is_empty());
+    assert_eq!(views[6].aliases, vec!["(redmiss)"]);
+    assert_eq!(views[7].aliases, vec!["(whitemiss)"]);
+    assert_eq!(views[8].aliases, vec!["(reddy)"]);
+    assert_eq!(views[9].aliases, vec!["(whitedy)"]);
+    assert!(views[10].aliases.is_empty());
+    assert!(views[11].aliases.is_empty());
+}
+
+#[test]
+fn markup_kinds_use_legacy_lifetimes_and_share_ring() {
+    let mut queue = OverheadFeedbackQueue::new();
+    queue.push(100, 0, 50); // slot 0 (+15), numeric
+    queue.push_markup(OVERHEAD_KIND_RED_MISS, 50); // slot 1 (-15), lifetime 8 -> expires at 58
+    queue.push_markup(OVERHEAD_KIND_WHITE_MISS, 50); // slot 2 (+15), lifetime 8 -> expires at 58
+    queue.push_markup(OVERHEAD_KIND_RED_DY, 50); // slot 3 (-15), lifetime 7 -> expires at 57
+    queue.push_markup(OVERHEAD_KIND_WHITE_DY, 50); // slot 4 (+15), lifetime 7 -> expires at 57
+
+    let at_50 = queue.active_entries(50);
+    assert_eq!(at_50.len(), 5);
+    assert_eq!(at_50[0].slot_index, 0);
+    assert_eq!(at_50[0].amount, 100);
+    assert_eq!(at_50[1].slot_index, 1);
+    assert_eq!(at_50[1].amount, 0);
+    assert_eq!(at_50[1].kind, OVERHEAD_KIND_RED_MISS);
+    assert_eq!(at_50[1].horizontal_offset, -15);
+    assert_eq!(at_50[1].remaining_ticks, 8);
+    assert_eq!(at_50[1].aliases, vec!["(redmiss)"]);
+    assert_eq!(at_50[2].slot_index, 2);
+    assert_eq!(at_50[2].horizontal_offset, 15);
+    assert_eq!(at_50[2].remaining_ticks, 8);
+    assert_eq!(at_50[3].slot_index, 3);
+    assert_eq!(at_50[3].horizontal_offset, -15);
+    assert_eq!(at_50[3].remaining_ticks, 7);
+    assert_eq!(at_50[4].slot_index, 4);
+    assert_eq!(at_50[4].horizontal_offset, 15);
+    assert_eq!(at_50[4].remaining_ticks, 7);
+
+    // At tick 57: kinds 8 and 9 (lifetime 7) expire; numeric kind 0 and miss kinds 6/7 remain with 1 tick.
+    let at_57 = queue.active_entries(57);
+    assert_eq!(at_57.len(), 3);
+    assert_eq!(at_57[0].kind, 0);
+    assert_eq!(at_57[1].kind, OVERHEAD_KIND_RED_MISS);
+    assert_eq!(at_57[1].remaining_ticks, 1);
+    assert_eq!(at_57[2].kind, OVERHEAD_KIND_WHITE_MISS);
+    assert_eq!(at_57[2].remaining_ticks, 1);
+
+    // At tick 58: kinds 0, 6, and 7 (lifetime 8) all expire.
+    assert!(queue.active_entries(58).is_empty());
+
+    // Push 16 more markup entries to wrap past capacity 20 (total 21 writes -> slot 0 overwritten).
+    for _ in 0..16 {
+        queue.push_markup(OVERHEAD_KIND_RED_MISS, 100);
+    }
+    let at_100 = queue.active_entries(100);
+    assert_eq!(at_100.len(), 16);
+    assert!(
+        at_100
+            .iter()
+            .any(|v| v.slot_index == 0 && v.kind == OVERHEAD_KIND_RED_MISS),
+        "21st write must wrap and overwrite slot 0"
+    );
+}
+
+#[test]
+fn push_markup_rejects_out_of_range_kinds() {
+    let mut queue = OverheadFeedbackQueue::new();
+    for invalid_kind in [0u8, 5, 10, 11, 12, 255] {
+        queue.push_markup(invalid_kind, 10);
+    }
+    assert!(queue.active_entries(10).is_empty());
+
+    // Rejected calls must not advance write_idx: first valid markup still lands in slot 0 (+15).
+    queue.push_markup(OVERHEAD_KIND_RED_MISS, 10);
+    let views = queue.active_entries(10);
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].slot_index, 0);
+    assert_eq!(views[0].horizontal_offset, 15);
+    assert_eq!(views[0].kind, OVERHEAD_KIND_RED_MISS);
+    assert_eq!(views[0].amount, 0);
 }

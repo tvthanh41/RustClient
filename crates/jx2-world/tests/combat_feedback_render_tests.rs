@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use jx2_protocol::npc::{NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cSyncWorld};
+use jx2_protocol::npc::{
+    NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cNpcSecondarySync, S2cSyncWorld,
+};
 use jx2_protocol::{ProtocolDispatcher, S2cCombatFeedback, ServerPacket};
 use jx2_render::coords::RegionCoord;
 use jx2_render::IsometricCamera;
@@ -131,6 +133,17 @@ fn feedback_packet(opcode: u8, target_dw_id: u32, amount: i32, raw_kind: u8) -> 
         target_dw_id,
         amount,
         raw_kind,
+    })
+}
+
+fn secondary_sync_packet(id: u32, cmd_state: u8, param1: i32, flag: u8) -> ServerPacket {
+    ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
+        id,
+        cmd_state,
+        param1,
+        param2: 0,
+        param3: 0,
+        flag,
     })
 }
 
@@ -267,4 +280,127 @@ fn overhead_feedback_uses_ring_lifetime_and_preserves_hp() {
 
     let target = sim.world.get(target_key).unwrap();
     assert_eq!(target.life_percent, 100);
+}
+
+#[test]
+fn s2c_0x27_cmd_0x0c_enqueues_dodge_and_dy_into_render_frame_without_mutating_doing() {
+    let dir = TempVfsDir::new("secondary_0x0c_enqueue");
+    write_test_world_files(&dir);
+
+    let vfs = VirtualFileSystem::new(&dir.root, FindFileMode::DiskFirst);
+    let mut sim = WorldSimulation::new(Arc::new(vfs)).expect("WorldSimulation::new must succeed");
+
+    let center = RegionCoord::new(0, 0);
+    let mps = (100, 100);
+    assert!(feed_packet(&mut sim, &sync_world_packet(1, center)));
+    assert!(feed_packet(&mut sim, &npc_0x24(TARGET_ID, mps, 100)));
+
+    let camera = IsometricCamera::with_focus(mps.0, mps.1, 1280, 720);
+    let target_key = sim
+        .world
+        .get_by_dw_id(TARGET_ID)
+        .expect("target entity must exist");
+    let doing_before = sim.world.get(target_key).unwrap().doing;
+
+    for param1 in [6, 7, 8, 9] {
+        assert!(feed_packet(
+            &mut sim,
+            &secondary_sync_packet(TARGET_ID, 0x0c, param1, 1),
+        ));
+    }
+
+    assert_eq!(sim.sync.stats.unhandled_subcommands, 0);
+    assert_eq!(sim.world.get(target_key).unwrap().doing, doing_before);
+
+    let frame_t0 = sim.render_snapshot(&camera, 0.0);
+    assert_eq!(frame_t0.combat_feedback.len(), 4);
+
+    let expected = [
+        (6u8, "(redmiss)", 8i32, 15i32),
+        (7u8, "(whitemiss)", 8i32, -15i32),
+        (8u8, "(reddy)", 7i32, 15i32),
+        (9u8, "(whitedy)", 7i32, -15i32),
+    ];
+    for (desc, (kind, alias, lifetime, offset)) in
+        frame_t0.combat_feedback.iter().zip(expected.iter())
+    {
+        assert_eq!(desc.entity_dw_id, TARGET_ID);
+        assert_eq!(desc.amount, 0);
+        assert_eq!(desc.kind, *kind);
+        assert_eq!(desc.aliases, vec![(*alias).to_string()]);
+        assert_eq!(desc.remaining_ticks, *lifetime);
+        assert_eq!(desc.horizontal_offset, *offset);
+    }
+
+    // Step 7 ticks: kinds 8 and 9 expire at 7 ticks; kinds 6 and 7 remain with 1 tick.
+    sim.step_ticks(7);
+    let frame_t7 = sim.render_snapshot(&camera, 0.0);
+    assert_eq!(frame_t7.combat_feedback.len(), 2);
+    assert_eq!(frame_t7.combat_feedback[0].kind, 6);
+    assert_eq!(frame_t7.combat_feedback[0].remaining_ticks, 1);
+    assert_eq!(frame_t7.combat_feedback[1].kind, 7);
+    assert_eq!(frame_t7.combat_feedback[1].remaining_ticks, 1);
+
+    // Step 1 more tick (total 8): kinds 6 and 7 expire.
+    sim.step_ticks(1);
+    assert!(sim.render_snapshot(&camera, 0.0).combat_feedback.is_empty());
+}
+
+#[test]
+fn s2c_0x27_cmd_0x0c_respects_local_flag_and_ignores_out_of_range_param1() {
+    let dir = TempVfsDir::new("secondary_0x0c_guards");
+    write_test_world_files(&dir);
+
+    let vfs = VirtualFileSystem::new(&dir.root, FindFileMode::DiskFirst);
+    let mut sim = WorldSimulation::new(Arc::new(vfs)).expect("WorldSimulation::new must succeed");
+
+    let center = RegionCoord::new(0, 0);
+    let mps = (100, 100);
+    assert!(feed_packet(&mut sim, &sync_world_packet(1, center)));
+    assert!(feed_packet(&mut sim, &npc_0x24(TARGET_ID, mps, 100)));
+
+    let camera = IsometricCamera::with_focus(mps.0, mps.1, 1280, 720);
+    let local_key = sim
+        .world
+        .get_by_dw_id(TARGET_ID)
+        .expect("target entity must exist");
+    sim.world.local_player = Some(local_key);
+
+    // Unknown entity ID is silently ignored without incrementing unhandled_subcommands.
+    assert!(feed_packet(
+        &mut sim,
+        &secondary_sync_packet(0xDEAD_BEEF, 0x0c, 6, 1),
+    ));
+
+    // Out-of-range param1 (5 and 10) on known entity enqueues nothing and does not count as unhandled.
+    for invalid_param1 in [5, 10] {
+        assert!(feed_packet(
+            &mut sim,
+            &secondary_sync_packet(TARGET_ID, 0x0c, invalid_param1, 1),
+        ));
+    }
+
+    // Local player skips flag == 0.
+    assert!(feed_packet(
+        &mut sim,
+        &secondary_sync_packet(TARGET_ID, 0x0c, 6, 0),
+    ));
+
+    assert_eq!(sim.sync.stats.unhandled_subcommands, 0);
+    assert!(sim.render_snapshot(&camera, 0.0).combat_feedback.is_empty());
+
+    // Local player accepts flag == 1 and enqueues in slot 0 (+15).
+    assert!(feed_packet(
+        &mut sim,
+        &secondary_sync_packet(TARGET_ID, 0x0c, 6, 1),
+    ));
+    assert_eq!(sim.sync.stats.unhandled_subcommands, 0);
+
+    let frame = sim.render_snapshot(&camera, 0.0);
+    assert_eq!(frame.combat_feedback.len(), 1);
+    assert_eq!(frame.combat_feedback[0].kind, 6);
+    assert_eq!(frame.combat_feedback[0].amount, 0);
+    assert_eq!(frame.combat_feedback[0].aliases, vec!["(redmiss)"]);
+    assert_eq!(frame.combat_feedback[0].remaining_ticks, 8);
+    assert_eq!(frame.combat_feedback[0].horizontal_offset, 15);
 }

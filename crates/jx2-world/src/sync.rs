@@ -298,7 +298,7 @@ impl WorldSyncHandler {
             ServerPacket::NpcMinSync(p) => self.on_npc_min_sync(world, p, current_tick),
             ServerPacket::NpcMedSync(p) => self.on_npc_med_sync(world, p, current_tick),
             ServerPacket::NpcSyncWithoutPos(p) => self.on_npc_sync_without_pos(world, p),
-            ServerPacket::NpcSecondarySync(p) => self.on_npc_secondary_sync(world, p),
+            ServerPacket::NpcSecondarySync(p) => self.on_npc_secondary_sync(world, p, current_tick),
             ServerPacket::NpcCommandSync(p) => self.on_npc_command_sync(world, p, current_tick),
             ServerPacket::NpcRemoveSync(p) => self.on_npc_remove_sync(world, p),
             ServerPacket::NpcDeathSync(p) => self.on_npc_death_sync(world, p, current_tick),
@@ -1619,9 +1619,14 @@ impl WorldSyncHandler {
         self.stats.updated += 1;
     }
 
-    /// `0x27` `S2C_NpcSecondarySync`: secondary commands (`3 | 4` run/walk, `5 | 6` mount/dismount, `9` face target, `0x0b` buff persist SFX, `0x0e` forced position move).
-    /// `TODO(FEAT-11-05H)`: `cmd_state` 1, 2, 7, 8, `0x0a`, `0x0c..=0x0d`, `0x0f..=0x14` remain unmapped.
-    fn on_npc_secondary_sync(&mut self, world: &mut WorldState, p: &S2cNpcSecondarySync) {
+    /// `0x27` `S2C_NpcSecondarySync`: secondary commands (`3 | 4` run/walk, `5 | 6` mount/dismount, `9` face target, `0x0b` buff persist SFX, `0x0c` overhead dodge/miss/dy markup, `0x0e` forced position move).
+    /// `TODO(FEAT-11-05H)`: `cmd_state` 1, 2, 7, 8, `0x0a`, `0x0d`, `0x0f..=0x14` remain unmapped.
+    fn on_npc_secondary_sync(
+        &mut self,
+        world: &mut WorldState,
+        p: &S2cNpcSecondarySync,
+        current_tick: u64,
+    ) {
         let Some(key) = world.get_by_dw_id(p.id) else {
             return;
         };
@@ -1692,8 +1697,20 @@ impl WorldSyncHandler {
                 }
                 self.stats.updated += 1;
             }
+            // z_unpacked.exe 0x0049de0b..0x0049e011: 6=(redmiss), 7=(whitemiss), 8=(reddy), 9=(whitedy);
+            // out-of-range param1 returns early in KNpcRes::AddOverheadMarkup (0x004f7d40).
+            0x0c => {
+                if (6..=9).contains(&p.param1) {
+                    if let Some(entity) = world.get_mut(key) {
+                        entity
+                            .overhead_feedback
+                            .push_markup(p.param1 as u8, current_tick);
+                    }
+                }
+                self.stats.updated += 1;
+            }
             _ => {
-                // TODO(FEAT-11-05H): cmd_state 1, 2, 7, 8, 0x0a, 0x0c..=0x0d, 0x0f..=0x14 stay unmapped (docs/evidence/live-protocol-and-movement-audit.md U-22-34-3).
+                // TODO(FEAT-11-05H): cmd_state 1, 2, 7, 8, 0x0a, 0x0d, 0x0f..=0x14 stay unmapped (docs/evidence/live-protocol-and-movement-audit.md U-22-34-3).
                 self.stats.unhandled_subcommands += 1;
             }
         }

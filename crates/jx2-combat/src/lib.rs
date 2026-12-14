@@ -20,7 +20,9 @@ pub use data::{
 };
 pub use error::CombatError;
 pub use feedback::{
-    OverheadFeedbackQueue, OverheadFeedbackView, OVERHEAD_KIND_LIFETIMES, OVERHEAD_RING_CAPACITY,
+    OverheadFeedbackQueue, OverheadFeedbackView, OVERHEAD_KIND_LIFETIMES, OVERHEAD_KIND_RED_DY,
+    OVERHEAD_KIND_RED_MISS, OVERHEAD_KIND_WHITE_DY, OVERHEAD_KIND_WHITE_MISS,
+    OVERHEAD_RING_CAPACITY,
 };
 pub use missile::{
     compute_burst_speed_rate, compute_scaled_burst_or_ankylose, scale_missile_wait_time,
