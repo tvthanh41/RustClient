@@ -30,6 +30,7 @@ pub struct WorldMapRuntime {
     camera_controller: CameraController,
     map_generation: u64,
     cached_minimap_jpg_hash: Option<u32>,
+    cached_minimap_lt_region: Option<(i32, i32)>,
     failed_map_load: Option<FailedMapLoad>,
 }
 
@@ -130,6 +131,7 @@ impl WorldMapRuntime {
         };
 
         let minimap_jpg_hash = compute_minimap_jpg_hash(entry);
+        let minimap_lt_region = load_minimap_lt_region(vfs, entry);
 
         let mut grid = match ActiveRegionGrid::open_map(vfs, entry) {
             Ok(grid) => grid,
@@ -173,6 +175,7 @@ impl WorldMapRuntime {
 
         self.active_map_id = Some(map_id);
         self.cached_minimap_jpg_hash = minimap_jpg_hash;
+        self.cached_minimap_lt_region = minimap_lt_region;
         self.last_region_coord = Some(mps_to_map(clamped).region);
         self.failed_region_coord = None;
         self.region_grid = Some(grid);
@@ -285,6 +288,11 @@ impl WorldMapRuntime {
     }
 
     #[inline]
+    pub const fn minimap_lt_region(&self) -> Option<(i32, i32)> {
+        self.cached_minimap_lt_region
+    }
+
+    #[inline]
     pub fn region_grid(&self) -> Option<&ActiveRegionGrid> {
         self.region_grid.as_ref()
     }
@@ -305,6 +313,7 @@ impl WorldMapRuntime {
         self.map_list_attempted = false;
         self.active_map_id = None;
         self.cached_minimap_jpg_hash = None;
+        self.cached_minimap_lt_region = None;
         self.region_grid = None;
         self.last_region_coord = None;
         self.failed_region_coord = None;
@@ -319,6 +328,7 @@ impl WorldMapRuntime {
         let had_active_map = self.active_map_id.is_some() || self.region_grid.is_some();
         self.active_map_id = None;
         self.cached_minimap_jpg_hash = None;
+        self.cached_minimap_lt_region = None;
         self.region_grid = None;
         self.last_region_coord = None;
         self.failed_region_coord = None;
@@ -378,6 +388,16 @@ fn compute_minimap_jpg_hash(entry: &MapListEntry) -> Option<u32> {
     path.extend_from_slice(&entry.folder_raw_bytes);
     path.extend_from_slice(b"24.jpg");
     Some(jx2_vfs::hash_bytes(&path))
+}
+
+fn load_minimap_lt_region(vfs: &VirtualFileSystem, entry: &MapListEntry) -> Option<(i32, i32)> {
+    if entry.folder_raw_bytes.is_empty() {
+        return None;
+    }
+    let bytes = vfs
+        .read_file_by_hash(jx2_vfs::hash_bytes(&entry.ini_file_path_bytes()))
+        .ok()?;
+    jx2_render::map_data::parse_map_lt_region_index(&bytes)
 }
 
 fn clamp_mps_to_wor(wor: &WorFile, mps: WorldMpsCoord) -> WorldMpsCoord {

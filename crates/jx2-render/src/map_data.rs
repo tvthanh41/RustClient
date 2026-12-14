@@ -38,6 +38,15 @@ impl MapListEntry {
         path
     }
 
+    /// Constructs the VFS virtual path bytes for `\maps\<folder_raw_bytes>.ini`.
+    pub fn ini_file_path_bytes(&self) -> Vec<u8> {
+        let mut path = Vec::with_capacity(16 + self.folder_raw_bytes.len());
+        path.extend_from_slice(b"\\maps\\");
+        path.extend_from_slice(&self.folder_raw_bytes);
+        path.extend_from_slice(b".ini");
+        path
+    }
+
     /// Constructs the VFS virtual path bytes for a Client Region file:
     /// `\maps\<folder_raw_bytes>\v_{ry:03}\{rx:03}_Region_C.dat`.
     pub fn region_c_path_bytes(&self, rx: i32, ry: i32) -> Vec<u8> {
@@ -336,6 +345,58 @@ impl WorFile {
             && coord.ry >= self.rect_top
             && coord.ry <= self.rect_bottom
     }
+}
+
+fn parse_atoi_prefix(bytes: &[u8]) -> Option<i32> {
+    let s = trim_bytes(bytes);
+    if s.is_empty() {
+        return None;
+    }
+    let sign_len = usize::from(matches!(s[0], b'+' | b'-'));
+    let mut idx = sign_len;
+    while idx < s.len() && s[idx].is_ascii_digit() {
+        idx += 1;
+    }
+    if idx == sign_len {
+        return None;
+    }
+    std::str::from_utf8(&s[..idx]).ok()?.parse::<i32>().ok()
+}
+
+/// Parses `[Main] MapLTRegionIndex=lt_rx,lt_ry` from `\maps\<folder>.ini`.
+/// Legacy anchor: `z_unpacked.exe 0x005dc0bc..0x005dc1b2` (`KIniFile::GetInteger2`).
+/// See docs/evidence/minimap-origin-mapltregionindex-and-bounds.md.
+pub fn parse_map_lt_region_index(raw_bytes: &[u8]) -> Option<(i32, i32)> {
+    let mut in_main = false;
+    for raw_line in raw_bytes.split(|&b| b == b'\n') {
+        let line = trim_bytes(raw_line);
+        if line.is_empty() || line.starts_with(b";") || line.starts_with(b"//") {
+            continue;
+        }
+        if line.starts_with(b"[") {
+            if let Some(close) = line.iter().position(|&b| b == b']') {
+                in_main = trim_bytes(&line[1..close]).eq_ignore_ascii_case(b"Main");
+            }
+            continue;
+        }
+        if !in_main {
+            continue;
+        }
+        let Some(eq_pos) = line.iter().position(|&b| b == b'=') else {
+            continue;
+        };
+        if !trim_bytes(&line[..eq_pos]).eq_ignore_ascii_case(b"MapLTRegionIndex") {
+            continue;
+        }
+        let mut parts = line[eq_pos + 1..].split(|&b| b == b',');
+        let lt_rx = parse_atoi_prefix(parts.next()?)?;
+        if lt_rx == -1 {
+            return None;
+        }
+        let lt_ry = parse_atoi_prefix(parts.next()?)?;
+        return Some((lt_rx, lt_ry));
+    }
+    None
 }
 
 /// Sub-cell diagonal geometry (`nKind = (raw >> 4) & 0x0F`, `z_unpacked.exe` `VA 0x005e1598`).
@@ -1026,6 +1087,10 @@ mod tests {
             b"\\maps\\\xbd\xad\xc4\xcf\xc7\xf8\\\xc8\xaa\xd6\xdd.wor"
         );
         assert_eq!(
+            entry.ini_file_path_bytes(),
+            b"\\maps\\\xbd\xad\xc4\xcf\xc7\xf8\\\xc8\xaa\xd6\xdd.ini"
+        );
+        assert_eq!(
             entry.region_c_path_bytes(80, 85),
             b"\\maps\\\xbd\xad\xc4\xcf\xc7\xf8\\\xc8\xaa\xd6\xdd\\v_085\\080_Region_C.dat"
         );
@@ -1185,6 +1250,55 @@ mod tests {
         assert_eq!(
             decode_raw_obstacle_at_subcell(0x20, 0, 0),
             ObstacleKind::None
+        );
+    }
+
+    #[test]
+    fn parse_map_lt_region_index_reads_standard_and_gbk_commented_ini() {
+        let standard = b"[Main]\r\n;GBK\xb5\xd8\xcd\xbc\r\nMapLTRegionIndex=96,92\r\n";
+        assert_eq!(parse_map_lt_region_index(standard), Some((96, 92)));
+
+        let lowercase = b"[main]\nmapltregionindex = 100 , 85 \n";
+        assert_eq!(parse_map_lt_region_index(lowercase), Some((100, 85)));
+    }
+
+    #[test]
+    fn parse_map_lt_region_index_handles_trailing_semicolon_and_four_values() {
+        let trailing_semicolon = b"[Main]\r\nMapLTRegionIndex=95,96;\r\n";
+        assert_eq!(
+            parse_map_lt_region_index(trailing_semicolon),
+            Some((95, 96))
+        );
+
+        let four_values = b"[Main]\r\nMapLTRegionIndex=93,98,118,114\r\n";
+        assert_eq!(parse_map_lt_region_index(four_values), Some((93, 98)));
+    }
+
+    #[test]
+    fn parse_map_lt_region_index_rejects_missing_or_sentinel() {
+        assert_eq!(
+            parse_map_lt_region_index(b"[Main]\r\nOtherKey=1,2\r\n"),
+            None
+        );
+        assert_eq!(
+            parse_map_lt_region_index(b"[Other]\r\nMapLTRegionIndex=96,92\r\n"),
+            None
+        );
+        assert_eq!(
+            parse_map_lt_region_index(b"[Main]\r\nMapLTRegionIndex=-1,92\r\n"),
+            None
+        );
+        assert_eq!(
+            parse_map_lt_region_index(b"[Main]\r\nMapLTRegionIndex=abc,92\r\n"),
+            None
+        );
+        assert_eq!(
+            parse_map_lt_region_index(b"[Main]\r\nMapLTRegionIndex=96,abc\r\n"),
+            None
+        );
+        assert_eq!(
+            parse_map_lt_region_index(b"[Main]\r\nMapLTRegionIndex=96\r\n"),
+            None
         );
     }
 }

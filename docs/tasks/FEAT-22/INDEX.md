@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 197 | 195 | 0 | 2 |
+| 197 | 196 | 0 | 1 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -203,5 +203,5 @@
 | [TASK-22-95](Task-22-95.md) | `MEDIUM` | Match legacy borderless `50×3` / `60×7` overhead health bar style (`KNpcRes::PaintLife` parity) in `world_overlays.rs` | `[Complexity: Low]` (`Neon - Low`) | `[x]` Completed | [TASK-22-94B](Task-22-94B.md) |
 | [TASK-22-96A](Task-22-96A.md) | `HIGH` | Restore uniform `(s, s, s)` scale in `build_entity_world_transform` (`represent3.dll` parity) | `[Complexity: Low]` (`Neon - Low`) | `[x]` Completed | [TASK-22-89A](Task-22-89A.md) |
 | [TASK-22-96B](Task-22-96B.md) | `HIGH` | Replace element-wise `mat4_lerp` with quaternion SLERP bone interpolation in `Model3D::evaluate_pose_inner` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-96A](Task-22-96A.md) |
-| [TASK-22-97A](Task-22-97A.md) | `HIGH` | Parse `\maps\<folder>.ini` `[Main] MapLTRegionIndex` and cache minimap origin in `WorldMapRuntime` | `[Complexity: Low]` (`Neon - Low`) | `[ ]` Planned | [TASK-22-14A](Task-22-14A.md), [TASK-22-86C](Task-22-86C.md) |
+| [TASK-22-97A](Task-22-97A.md) | `HIGH` | Parse `\maps\<folder>.ini` `[Main] MapLTRegionIndex` and cache minimap origin in `WorldMapRuntime` | `[Complexity: Low]` (`Neon - Low`) | `[x]` Completed | [TASK-22-14A](Task-22-14A.md), [TASK-22-86C](Task-22-86C.md) |
 | [TASK-22-97B](Task-22-97B.md) | `HIGH` | Align compact & regional minimap origin, edge clamping, entity dots & click projection (`MapLTRegionIndex`) | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-97A](Task-22-97A.md) |

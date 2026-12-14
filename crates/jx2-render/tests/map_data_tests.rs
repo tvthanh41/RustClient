@@ -1,5 +1,7 @@
 use jx2_render::coords::RegionCoord;
-use jx2_render::map_data::{MapList, ObstacleKind, ObstacleShape, RegionData, WorFile};
+use jx2_render::map_data::{
+    parse_map_lt_region_index, MapList, ObstacleKind, ObstacleShape, RegionData, WorFile,
+};
 use jx2_vfs::{hash_bytes, PakArchive};
 use std::path::Path;
 
@@ -291,4 +293,30 @@ fn test_real_quanzhou_obstacle_bitmask_decoding() {
         triangle_checked,
         "Expected at least one triangle obstacle cell (nKind 2..=5) in Map 100"
     );
+}
+
+#[test]
+fn test_read_real_map_116_lt_region_index() {
+    if !Path::new(MAPS_PAK_PATH).exists() {
+        eprintln!("Skipping test because PAK not found: {MAPS_PAK_PATH}");
+        return;
+    }
+
+    let pak = PakArchive::open(MAPS_PAK_PATH).expect("open maps.pak");
+    let raw_map_list = pak
+        .read_file(r"\maps\map_list.ini")
+        .expect("read map_list.ini");
+    let map_list = MapList::parse(&raw_map_list).expect("parse map_list.ini");
+    let map_116 = map_list.get(116).expect("Map 116");
+
+    let raw_wor = pak
+        .read_file_by_hash(hash_bytes(&map_116.wor_file_path_bytes()))
+        .expect("read Map 116 .wor");
+    let wor = WorFile::parse(&raw_wor).expect("parse Map 116 .wor");
+    assert_eq!(wor.rect_left, 98);
+
+    let raw_ini = pak
+        .read_file_by_hash(hash_bytes(&map_116.ini_file_path_bytes()))
+        .expect("read Map 116 .ini");
+    assert_eq!(parse_map_lt_region_index(&raw_ini), Some((96, 92)));
 }

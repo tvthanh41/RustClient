@@ -1,6 +1,6 @@
 # TASK-22-97A: Parse `\maps\<folder>.ini` `[Main] MapLTRegionIndex` and Cache Minimap Origin in `WorldMapRuntime`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1h — stop and re-plan before exceeding 2h
@@ -126,11 +126,12 @@ Expect: all tests pass, 0 failed.
 - `ActiveRegionGrid`, `ObstacleGrid`, or `WorFile::parse`.
 
 ## Done when
-- [ ] `MapListEntry::ini_file_path_bytes` and `parse_map_lt_region_index` implemented in `crates/jx2-render/src/map_data.rs` with GBK-safe scanning and C `atoi` tolerance (`95,96;`, `93,98,118,114`, `-1` rejection).
-- [ ] `WorldMapRuntime` caches `cached_minimap_lt_region`, clears it on `clear()` / `reset_active_map()`, and exposes `minimap_lt_region()`.
-- [ ] Scoped tests pass: `cargo test -p jx2-render --lib`, `cargo test -p jx2-render --test map_data_tests --test region_grid_tests`, `cargo test -p jx2-screens --lib`, and `cargo test -p jx2-screens --test world_map_runtime_tests --test minimap_radar_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test map_data_tests --test region_grid_tests -- -D warnings`, `cargo clippy -p jx2-screens --lib --test world_map_runtime_tests --test minimap_radar_tests -- -D warnings`, and `cargo fmt -p jx2-render -p jx2-screens -- --check`.
-- [ ] No unread dead state (`WorldMapRuntime::minimap_lt_region()` is the `pub` API seam consumed by `TASK-22-97B`; clippy passes with `-D warnings`).
+- [x] `MapListEntry::ini_file_path_bytes` and `parse_map_lt_region_index` implemented in `crates/jx2-render/src/map_data.rs` with GBK-safe scanning and C `atoi` tolerance (`95,96;`, `93,98,118,114`, `-1` rejection).
+- [x] `WorldMapRuntime` caches `cached_minimap_lt_region`, clears it on `clear()` / `reset_active_map()`, and exposes `minimap_lt_region()`.
+- [x] Scoped tests pass: `cargo test -p jx2-render --lib`, `cargo test -p jx2-render --test map_data_tests --test region_grid_tests`, `cargo test -p jx2-screens --lib`, and `cargo test -p jx2-screens --test world_map_runtime_tests --test minimap_radar_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test map_data_tests --test region_grid_tests -- -D warnings`, `cargo clippy -p jx2-screens --lib --test world_map_runtime_tests --test minimap_radar_tests -- -D warnings`, and `cargo fmt -p jx2-render -p jx2-screens -- --check`.
+- [x] No unread dead state (`WorldMapRuntime::minimap_lt_region()` is the `pub` API seam consumed by `TASK-22-97B`; clippy passes with `-D warnings`).
 
 ## Log (one line per work session, maximum 5)
 - 2026-12-14: Architect — Created and reviewed task from `z_unpacked.exe 0x004dda30`/`0x005dc040` disassembly and 663-map PAK census (`247/638` mismatches; Map 116 `-64 px` X offset).
+- 2026-12-14: 4 Neon — Added `MapListEntry::ini_file_path_bytes`, `parse_map_lt_region_index`, and `WorldMapRuntime::minimap_lt_region()` caching/reset + unit/PAK/runtime tests; tests 170 passed; clippy/fmt clean.

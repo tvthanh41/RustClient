@@ -750,3 +750,47 @@ fn update_focus_regions_clamps_out_of_bounds_mps_before_last_region_comparison()
     ));
     assert_eq!(runtime.map_generation(), gen_after_load + 2);
 }
+
+#[test]
+fn load_map_caches_and_clears_minimap_lt_region_index() {
+    let map_list_ini =
+        b"[List]\r\n116=test_cave\r\n116_name=Cave\r\n200=test_no_ini\r\n200_name=NoIni\r\n"
+            .to_vec();
+    let cave_wor = b"[MAIN]\r\nrect=98,92,111,105\r\nIsInDoor=1\r\n".to_vec();
+    let cave_ini = b"[Main]\r\nMapLTRegionIndex=96,92\r\n".to_vec();
+    let no_ini_wor = b"[MAIN]\r\nrect=10,10,12,12\r\nIsInDoor=0\r\n".to_vec();
+
+    let pak = build_synthetic_pak(&[
+        (br"\maps\map_list.ini", map_list_ini),
+        (br"\maps\test_cave.wor", cave_wor),
+        (br"\maps\test_cave.ini", cave_ini),
+        (br"\maps\test_no_ini.wor", no_ini_wor),
+    ]);
+    let mut vfs = VirtualFileSystem::new(".", FindFileMode::PakFirst);
+    vfs.add_package(pak);
+
+    let mut world = empty_world();
+    let mut runtime = WorldMapRuntime::new();
+    assert_eq!(runtime.minimap_lt_region(), None);
+
+    let cave_center = WorldMpsCoord::new_2d(100 * 512, 95 * 1024);
+    assert!(runtime.load_map_if_changed(Some(&vfs), 116, cave_center, &mut world));
+    assert_eq!(runtime.minimap_lt_region(), Some((96, 92)));
+
+    // Map without .ini must clear the cached origin to None.
+    let other_center = WorldMpsCoord::new_2d(11 * 512, 11 * 1024);
+    assert!(runtime.load_map_if_changed(Some(&vfs), 200, other_center, &mut world));
+    assert_eq!(runtime.minimap_lt_region(), None);
+
+    // Reload Map 116, then verify clear() resets cached origin to None.
+    assert!(runtime.load_map_if_changed(Some(&vfs), 116, cave_center, &mut world));
+    assert_eq!(runtime.minimap_lt_region(), Some((96, 92)));
+    runtime.clear();
+    assert_eq!(runtime.minimap_lt_region(), None);
+
+    // Reload Map 116, then verify failed map switch (reset_active_map) resets cached origin to None.
+    assert!(runtime.load_map_if_changed(Some(&vfs), 116, cave_center, &mut world));
+    assert_eq!(runtime.minimap_lt_region(), Some((96, 92)));
+    assert!(!runtime.load_map_if_changed(None, 200, other_center, &mut world));
+    assert_eq!(runtime.minimap_lt_region(), None);
+}
