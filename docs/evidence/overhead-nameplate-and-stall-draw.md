@@ -138,3 +138,9 @@ Invoked by `CoreDrawGameObj` (`0x004efc87..0x004efe39`; see [entity-visibility-r
 
 - **`U-7-3` resolved (`0x006308a2` -> `KNpcRes::PaintChatBubble` `0x004f91c0..0x004f9335`):** Nearby channel (`ChatChannelKind::Nearby`) arrivals write bubble text and `spawn_tick` onto the speaker's `KNpcRes` (`+0x2030..+0x213c`). While active (`current_tick - spawn_tick < bubble_seconds * 20`), `0x004f7b80` calls `0x004f91c0` (font `12`, box width `(max_line_chars + 6) * 12`, height `13 * line_count + 6`, Z advance `+15`) and suppresses the normal nameplate stack. Full details in [chat-commands-itemlinks-and-news.md](chat-commands-itemlinks-and-news.md) §6 (`TASK-17-04`).
 - **Stall banner click hit-box (`0x004f98d0`, `0x0067681e..0x0067687c`):** World `LeftClick` hit-tests the projected `StallBanner` overhead region (`height + 8`, golden `0x0ffcc662`) to trigger `C2S 0x44` (`C2sStallViewStall`). Full details in [party-hud-and-world-social-interaction.md](party-hud-and-world-social-interaction.md) §3 (`TASK-17-10`).
+
+---
+
+## Addendum (2026-12-13 — FEAT-22 Root Cause for `U-7-1`, `U-7-4`, and `represent3.dll` Z-Projection Parity)
+
+- **`U-7-1` (`WorldEntity::stature_offset` hardcoded to `0`) & `U-7-4` (doing `extra_z`):** Full disassembly of `人物类型.txt` (`0x0047c000..0x0047c435`), `特殊坐骑动作路径表.txt` (`0x0047da3b..0x0047dc08`), `KNpcRes::GetHeight` (`0x005f3a90..0x005f3b37`, `+35` mounted), `KNpcRes::GetHorseHeightOffset` (`0x005f3b40..0x005f3b63`), and the coupled 2x Z-elevation projection bug in `crates/jx2-render/src/coords.rs` vs `represent3.dll` (`0x10029f58`, `0x1002a442`) are documented in [overhead-nameplate-stature-height.md](overhead-nameplate-stature-height.md) (`TASK-22-89A`, `TASK-22-89B`).
