@@ -470,20 +470,19 @@ impl IsometricCamera {
 /// standing at `mps` with yaw angle `yaw_radians` (`0.0` = facing South / towards viewer)
 /// and scale percentage `scale_pct` (e.g. `60.0` for standard character, `50.0` for NPC).
 ///
-/// Maps 3D Model Space `(mx, my_up, mz_depth)` to 2.5D World MPS Space `(wx, wy, wz_elevation)`
-/// so that `my_up` projects straight up on screen without vertical distortion.
+/// Applies uniform `(s, s, s)` scale matching `represent3.dll 0x1001ca9b..0x1001cb63`.
+/// See docs/evidence/monster-model-scale-and-bone-interp-distortion.md.
 pub fn build_entity_world_transform(
     mps: WorldMpsCoord,
     yaw_radians: f32,
     scale_pct: f32,
 ) -> [[f32; 4]; 4] {
     let s = (scale_pct / 100.0).max(0.01);
-    let s_z = s / Z_ELEVATION_SCREEN_FACTOR;
     let (sin_y, cos_y) = yaw_radians.sin_cos();
 
     [
         [s * cos_y, -s * sin_y, 0.0, 0.0],
-        [0.0, 0.0, s_z, 0.0],
+        [0.0, 0.0, s, 0.0],
         [-s * sin_y, -s * cos_y, 0.0, 0.0],
         [mps.x as f32, mps.y as f32, mps.z as f32, 1.0],
     ]
@@ -717,14 +716,58 @@ mod tests {
 
             let (foot_x, foot_y) = project_local([0.0, 0.0, 0.0, 1.0]);
             let (head_x, head_y) = project_local([0.0, 100.0, 0.0, 1.0]);
-            let expected_dy = -100.0 * (scale_pct / 100.0) * cam.zoom_scale();
+            let expected_dy =
+                -100.0 * (scale_pct / 100.0) * Z_ELEVATION_SCREEN_FACTOR * cam.zoom_scale();
 
             assert!((head_x - foot_x).abs() < 1e-4);
             assert!(
                 ((head_y - foot_y) - expected_dy).abs() < 1e-3,
-                "zoom={zoom}, scale_pct={scale_pct}: got dy={}, expected {expected_dy}",
+                "zoom={zoom}, scale_pct={scale_pct}: got dy={}, expected {expected_dy} (isometric cos(30°) foreshortening)",
                 head_y - foot_y
             );
+        }
+    }
+
+    #[test]
+    fn entity_world_transform_is_uniformly_scaled_and_orthogonal() {
+        let mps = WorldMpsCoord::new(5000, 6000, 128);
+        let row_len = |r: [f32; 4]| (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
+        let row_dot = |a: [f32; 4], b: [f32; 4]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+        for scale_pct in [60.0_f32, 100.0, 0.0] {
+            let s = (scale_pct / 100.0).max(0.01);
+            for dir in [0_u8, 8, 16, 24, 32, 48] {
+                let yaw = -(dir as f32) * (std::f32::consts::PI / 32.0);
+                let m = build_entity_world_transform(mps, yaw, scale_pct);
+
+                for (axis, row) in [m[0], m[1], m[2]].iter().enumerate() {
+                    let len = row_len(*row);
+                    assert!(
+                        (len - s).abs() <= 1e-5,
+                        "scale_pct={scale_pct}, dir={dir}, axis={axis}: row len {len} != {s}"
+                    );
+                }
+
+                for (label, d) in [
+                    ("r0·r1", row_dot(m[0], m[1])),
+                    ("r0·r2", row_dot(m[0], m[2])),
+                    ("r1·r2", row_dot(m[1], m[2])),
+                ] {
+                    assert!(
+                        d.abs() <= 1e-5,
+                        "scale_pct={scale_pct}, dir={dir}: {label} = {d} != 0.0"
+                    );
+                }
+
+                let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+                    - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+                    + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+                let expected_det = s.powi(3);
+                assert!(
+                    (det - expected_det).abs() <= 1e-5,
+                    "scale_pct={scale_pct}, dir={dir}: det {det} != {expected_det}"
+                );
+            }
         }
     }
 

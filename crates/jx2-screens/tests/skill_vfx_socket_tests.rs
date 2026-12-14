@@ -240,7 +240,6 @@ fn make_socket_world(
 
 #[test]
 fn build_3e_socket_world_transform_scales_by_060_and_places_at_hand_socket() {
-    let elev = Z_ELEVATION_SCREEN_FACTOR;
     let entity_mps = WorldMpsCoord::new(500, 420, 0);
     let s_hl_local = [-18.0, 46.0, 6.0];
     let s_hl_world = make_socket_world(entity_mps, 0, 60.0, s_hl_local);
@@ -257,10 +256,10 @@ fn build_3e_socket_world_transform_scales_by_060_and_places_at_hand_socket() {
         m[3][2]
     );
 
-    // RotZ(-π/2) maps local X -> socket -Y (vertical Z/elev) and local Y -> socket +X (horizontal 0.60).
+    // RotZ(-π/2) maps local X -> socket -Y (vertical Z) and local Y -> socket +X (horizontal 0.60).
     assert_approx(m[0][0], 0.0, 1e-5, "row0.x");
     assert_approx(m[0][1], 0.0, 1e-5, "row0.y");
-    assert_approx(m[0][2], -0.60 / elev, 1e-4, "row0.z (-0.60 / elev)");
+    assert_approx(m[0][2], -0.60, 1e-4, "row0.z (-0.60)");
     assert_approx(m[1][0], 0.60, 1e-4, "row1.x (+0.60)");
     assert_approx(m[1][1], 0.0, 1e-5, "row1.y");
     assert_approx(m[1][2], 0.0, 1e-5, "row1.z");
@@ -538,9 +537,16 @@ fn heading_dir_rotates_directional_missiles_and_skill_effects() {
         );
         for row in 0..4 {
             for col in 0..4 {
+                // Unbound .3e VFX retains 1/Z_ELEVATION_SCREEN_FACTOR on up-axis Z, whereas
+                // entity transforms use uniform (s, s, s) scale.
+                let expected = if row == 1 && col == 2 {
+                    ent_m[1][2] / Z_ELEVATION_SCREEN_FACTOR
+                } else {
+                    ent_m[row][col]
+                };
                 assert_approx(
                     fx_m[row][col],
-                    ent_m[row][col],
+                    expected,
                     1e-4,
                     &format!("dir={dir} m[{row}][{col}]"),
                 );

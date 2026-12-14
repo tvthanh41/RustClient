@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use jx2_render::{LogicalAction, NpcResRegistry, MAT4_IDENTITY, Z_ELEVATION_SCREEN_FACTOR};
+use jx2_render::{LogicalAction, NpcResRegistry, MAT4_IDENTITY};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 
 mod player_equip_common;
@@ -208,8 +208,7 @@ fn active_entities_excludes_buffered_and_detached_without_duplicates() {
 fn dir64_world_transform_matches_movement_trig_and_elevation() {
     let scale_pct = 60.0_f32;
     let s = scale_pct / 100.0;
-    let elev_factor = Z_ELEVATION_SCREEN_FACTOR;
-    let expected_up_z = s / elev_factor;
+    let expected_up_z = s;
 
     let mps_x = 41234;
     let mps_y = 87654;

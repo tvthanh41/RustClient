@@ -1,6 +1,6 @@
 # TASK-22-96A: Restore Uniform `(s, s, s)` Scale in `build_entity_world_transform` (`represent3.dll` Parity)
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1h — stop and re-plan before exceeding 2h
@@ -68,11 +68,12 @@ Expect: all tests pass, 0 failed.
 - `crates/jx2-world/src/visual_transform.rs` mount/override rules.
 
 ## Done when
-- [ ] `build_entity_world_transform` applies uniform `s = (scale_pct / 100.0).max(0.01)` to all three axes (no `/ Z_ELEVATION_SCREEN_FACTOR` vertical inflation).
-- [ ] Unit test `entity_world_transform_is_uniformly_scaled_and_orthogonal` passes across multiple facing angles (production callers: `entity_world_transform_with_offset -> build_entity_world_transform`, `RolePreviewRenderer`).
-- [ ] Scoped tests pass: `cargo test -p jx2-render --lib --test scene_pipeline_tests`, `cargo test -p jx2-world --test world_visual_transform_tests --test overhead_stature_height_tests`, and `cargo test -p jx2-screens --test skill_vfx_socket_tests --test world_gpu_composite_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test scene_pipeline_tests -- -D warnings`, `cargo clippy -p jx2-world --test world_visual_transform_tests --test overhead_stature_height_tests -- -D warnings`, `cargo clippy -p jx2-screens --test skill_vfx_socket_tests --test world_gpu_composite_tests -- -D warnings`, `cargo check -p jx2-app`, and `cargo fmt -p jx2-render -p jx2-world -p jx2-screens -- --check`.
-- [ ] No field/state is written but never read.
+- [x] `build_entity_world_transform` applies uniform `s = (scale_pct / 100.0).max(0.01)` to all three axes (no `/ Z_ELEVATION_SCREEN_FACTOR` vertical inflation).
+- [x] Unit test `entity_world_transform_is_uniformly_scaled_and_orthogonal` passes across multiple facing angles (production callers: `entity_world_transform_with_offset -> build_entity_world_transform`, `RolePreviewRenderer`).
+- [x] Scoped tests pass: `cargo test -p jx2-render --lib --test scene_pipeline_tests`, `cargo test -p jx2-world --test world_visual_transform_tests --test overhead_stature_height_tests`, and `cargo test -p jx2-screens --test skill_vfx_socket_tests --test world_gpu_composite_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-render --lib --test scene_pipeline_tests -- -D warnings`, `cargo clippy -p jx2-world --test world_visual_transform_tests --test overhead_stature_height_tests -- -D warnings`, `cargo clippy -p jx2-screens --test skill_vfx_socket_tests --test world_gpu_composite_tests -- -D warnings`, `cargo check -p jx2-app`, and `cargo fmt -p jx2-render -p jx2-world -p jx2-screens -- --check`.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
 - 2026-12-14: Architect — Created task from `represent3.dll 0x1001ca9b..0x1001cb63` uniform `D3DXMatrixScaling(s, s, s)` disassembly and `coords.rs:481` audit.
+- 2026-12-14: 4 Neon — Restored uniform (s, s, s) scaling in `build_entity_world_transform`, added `entity_world_transform_is_uniformly_scaled_and_orthogonal`, updated downstream tests; 115 passed; clippy/check/fmt clean.
