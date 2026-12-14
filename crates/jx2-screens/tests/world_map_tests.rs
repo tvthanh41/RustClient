@@ -1,4 +1,6 @@
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use jx2_app::input::{InputEvent, MouseButton};
@@ -10,9 +12,10 @@ use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_render::map_data::ObstacleKind;
 use jx2_screens::host::{
-    world_item_layouts, ScreenHost, LEGACY_MINIMAP_HASH, LEGACY_REGIONAL_MAP_HASH,
-    LEGACY_WORLD_MAP_HASH,
+    world_item_layouts, ScreenHost, LEGACY_CLIENT_PAKS, LEGACY_MINIMAP_HASH,
+    LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH,
 };
+use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, LayoutLoader, PointI, RectI,
@@ -1240,4 +1243,180 @@ Height=127\r\n";
             ClientPacket::NpcCommandSync(C2sNpcCommandSync { .. })
         ));
     }
+}
+
+#[test]
+fn map_116_regional_map_markers_and_click_use_jpg_mps_bounds() {
+    const REGIONAL_LAYOUT_INI: &[u8] = b"\
+[wndMain]\r\n\
+._WndType=WndWindow\r\n\
+Left=526\r\n\
+Top=0\r\n\
+Width=274\r\n\
+Height=294\r\n\
+\r\n\
+[MapRect]\r\n\
+._WndType=WndWindow\r\n\
+._Parent=wndMain\r\n\
+Left=2\r\n\
+Top=40\r\n\
+Width=252\r\n\
+Height=252\r\n\
+\r\n\
+[txtFlagPos]\r\n\
+._WndType=WndText\r\n\
+._Parent=wndMain\r\n\
+Left=161\r\n\
+Top=276\r\n\
+Width=56\r\n\
+Height=8\r\n\
+$Text=\r\n";
+    const LOCAL_TINT: [u8; 4] = [124, 233, 205, 255];
+    const DEST_TINT: [u8; 4] = [255, 214, 102, 255];
+
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    let data_dir = client_path.join("data");
+    if !data_dir.is_dir() {
+        eprintln!("Skipping real client test: data dir not found");
+        return;
+    }
+
+    let layout_pak = {
+        let data_offset = PAK_HEADER_SIZE as u32;
+        let size = REGIONAL_LAYOUT_INI.len() as u32;
+        let mut pak = Vec::new();
+        for value in [MAGIC_PACK, 1, data_offset + size, data_offset] {
+            pak.extend(value.to_le_bytes());
+        }
+        pak.resize(PAK_HEADER_SIZE, 0);
+        pak.extend(REGIONAL_LAYOUT_INI);
+        for value in [LEGACY_REGIONAL_MAP_HASH, data_offset, size, size] {
+            pak.extend(value.to_le_bytes());
+        }
+        PakArchive::from_bytes(pak).unwrap()
+    };
+    let mut archives = vec![("override", layout_pak)];
+    for &pak_name in LEGACY_CLIENT_PAKS.iter() {
+        if let Some(path) =
+            jx2_vfs::resolve_case_insensitive_child(&data_dir, pak_name).filter(|p| p.is_file())
+        {
+            if let Ok(archive) = PakArchive::open(&path) {
+                archives.push((pak_name, archive));
+            }
+        }
+    }
+    let source = Rc::new(RefCell::new(PakSpriteSource::from_archives(archives)));
+
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in ["update_c.pak", "maps.pak"]
+        .into_iter()
+        .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+    {
+        let path = data_dir.join(pak_name);
+        if path.is_file() {
+            if let Ok(archive) = PakArchive::open(&path) {
+                vfs.add_package(archive);
+            }
+        }
+    }
+    let vfs = Arc::new(vfs);
+
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+    let session = GameSession::new(sim);
+    let mut host = ScreenHost::with_archived_layout(VIEWPORT, source, LEGACY_REGIONAL_MAP_HASH)
+        .expect("regional archived layout host");
+    host.set_world_vfs(Arc::clone(&vfs));
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach world items");
+
+    let metrics = FixedMetrics { per_char: 7 };
+    // Map 116: .wor [98..112) x [92..106), .ini MapLTRegionIndex (96, 92), JPEG 576x480
+    // => jpg_mps_bounds = [49152..58368) x [94208..109568).
+    let player_mps = (51968i32, 100352i32); // 203/196
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 116,
+            region_id: RegionCoord::new(player_mps.0 / 512, player_mps.1 / 1024).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    player_normal(&mut host, 1001, player_mps.0, player_mps.1);
+    host.tick(100);
+
+    // Install an open ObstacleGrid with .wor bounds [98..=111] x [92..=105] so
+    // session.active_map_mps_bounds() explicitly reflects .wor while regional map must use jpg_bounds.
+    {
+        let session = host.world_session_mut().expect("world session");
+        let mut grid = ObstacleGrid::with_bounds(MapRegionRect::new(98, 92, 111, 105));
+        for rx in 98..=111 {
+            for ry in 92..=105 {
+                grid.insert_raw_region(RegionCoord::new(rx, ry), [[0u8; 32]; 16]);
+            }
+        }
+        session.sim.world.obstacle_grid = Some(grid);
+        assert_eq!(
+            session.active_map_mps_bounds(),
+            Some(((98 * 512, 92 * 1024), (112 * 512, 106 * 1024)))
+        );
+    }
+
+    let panel = RectI::new(528, 40, 252, 252);
+    let list_before = host.draw_list(116, &metrics);
+    let local_marker = world_map_quads(&list_before)
+        .into_iter()
+        .find(|q| q.tint == LOCAL_TINT)
+        .expect("regional local player marker");
+    // Expected under jpg_bounds [49152..58368) x [94208..109568):
+    // px = 528 + round((51968 - 49152) * 252 / 9216) = 528 + 77 = 605
+    // py = 40 + round((100352 - 94208) * 252 / 15360) = 40 + 101 = 141
+    // (Under .wor bounds this would be (591, 148).)
+    assert_eq!(local_marker.dst.center(), PointI::new(605, 141));
+
+    // Click at (528 + 84, 40 + 42) = (612, 82):
+    // Under jpg_bounds: (49152 + 84*9216/252, 94208 + 42*15360/252) = (52224, 96768) => "204/189".
+    // Under .wor bounds this would be (52565, 96597) => "205/188".
+    let click_pt = PointI::new(panel.x + 84, panel.y + 42);
+    let click_res = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical: (click_pt.x as f32, click_pt.y as f32),
+        },
+        132,
+        &metrics,
+    );
+    assert!(click_res.consumed);
+    let packets = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert_eq!(packets.len(), 1);
+    assert!(matches!(
+        packets[0],
+        ClientPacket::NpcCommandSync(C2sNpcCommandSync { .. })
+    ));
+
+    host.tick(148);
+    let list_after = host.draw_list(148, &metrics);
+    let dest_marker = world_map_quads(&list_after)
+        .into_iter()
+        .find(|q| q.tint == DEST_TINT)
+        .expect("regional destination marker");
+    assert_eq!(dest_marker.dst.center(), click_pt);
+    let flag_text = {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_REGIONAL_MAP_HASH)
+            .unwrap();
+        let id = screen.tree.find("txtFlagPos").unwrap();
+        screen
+            .tree
+            .widget(id)
+            .unwrap()
+            .props
+            .get_text("$Text")
+            .map(|s| s.into_owned())
+            .unwrap_or_default()
+    };
+    assert_eq!(flag_text, "204/189");
 }

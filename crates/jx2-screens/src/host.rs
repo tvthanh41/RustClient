@@ -380,6 +380,46 @@ struct CachedRadarMeta {
     jpg_size: Option<(u32, u32)>,
 }
 
+fn resolve_radar_meta(
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    world: &WorldItems,
+) -> (Option<u32>, Option<(u32, u32)>) {
+    let raw_jpg_hash = world.map_runtime.minimap_jpg_hash();
+    let key = RadarMetaKey {
+        map_generation: world.map_runtime.map_generation(),
+        active_map_id: world.map_runtime.active_map_id(),
+        jpg_hash: raw_jpg_hash,
+        pak_source_ptr: pak_source.map_or(0, |src| Rc::as_ptr(src) as usize),
+    };
+    let mut cache = world.cached_radar_meta.borrow_mut();
+    if let Some(cached) = cache.as_ref().filter(|entry| entry.key == key) {
+        return (cached.jpg_hash, cached.jpg_size);
+    }
+    let resolved = raw_jpg_hash.and_then(|hash| {
+        let source = pak_source?;
+        let exists = source
+            .borrow()
+            .archives()
+            .iter()
+            .any(|pak| pak.contains_hash(hash));
+        if !exists {
+            return None;
+        }
+        let (w, h) = source.borrow_mut().canvas_size(hash)?;
+        (w > 0 && h > 0).then_some((hash, (u32::from(w), u32::from(h))))
+    });
+    let (resolved_hash, resolved_size) = match resolved {
+        Some((hash, size)) => (Some(hash), Some(size)),
+        None => (None, None),
+    };
+    *cache = Some(CachedRadarMeta {
+        key,
+        jpg_hash: resolved_hash,
+        jpg_size: resolved_size,
+    });
+    (resolved_hash, resolved_size)
+}
+
 struct WorldItems {
     session: GameSession,
     controller: ItemScreenController,
@@ -7926,12 +7966,25 @@ impl ScreenHost {
                                     screen.tree.cancel_drag_and_capture();
                                 }
                             }
-                            let mps_bounds = world.session.active_map_mps_bounds().or_else(|| {
-                                world
-                                    .map_runtime
-                                    .active_wor()
-                                    .and_then(crate::minimap::wor_mps_bounds)
-                            });
+                            let mps_bounds = legacy_regional_panel
+                                .and_then(|_| {
+                                    let (jpg_hash, jpg_size) =
+                                        resolve_radar_meta(self.pak_source.as_ref(), world);
+                                    jpg_hash.and(jpg_size).and_then(|size| {
+                                        crate::minimap::minimap_jpg_mps_bounds(
+                                            world.map_runtime.minimap_lt_region(),
+                                            world.map_runtime.active_wor(),
+                                            size,
+                                        )
+                                    })
+                                })
+                                .or_else(|| world.session.active_map_mps_bounds())
+                                .or_else(|| {
+                                    world
+                                        .map_runtime
+                                        .active_wor()
+                                        .and_then(crate::minimap::wor_mps_bounds)
+                                });
                             if let Some((mps_min, mps_max)) = mps_bounds {
                                 if let Some(proj) = crate::world_map::WorldMapProjection::new(
                                     panel, mps_min, mps_max,
@@ -8019,9 +8072,16 @@ impl ScreenHost {
                                     crate::minimap::minimap_player_position(&world.session),
                                     world.map_runtime.active_wor(),
                                 ) {
+                                    let (_, jpg_size) =
+                                        resolve_radar_meta(self.pak_source.as_ref(), world);
                                     if let Some(dest_mps) =
                                         crate::minimap::screen_to_mps_compact_minimap(
-                                            pointer, panel, local_mps, wor,
+                                            pointer,
+                                            panel,
+                                            local_mps,
+                                            wor,
+                                            world.map_runtime.minimap_lt_region(),
+                                            jpg_size,
                                         )
                                     {
                                         let dest = (dest_mps.x, dest_mps.y);
@@ -11392,50 +11452,12 @@ impl ScreenHost {
                     || s.hash == LEGACY_F4_LOCK_OP_HASH
             });
             let radar_overlay = {
-                let raw_jpg_hash = world.map_runtime.minimap_jpg_hash();
-                let key = RadarMetaKey {
-                    map_generation: world.map_runtime.map_generation(),
-                    active_map_id: world.map_runtime.active_map_id(),
-                    jpg_hash: raw_jpg_hash,
-                    pak_source_ptr: self
-                        .pak_source
-                        .as_ref()
-                        .map_or(0, |src| Rc::as_ptr(src) as usize),
-                };
-                let (jpg_hash, jpg_size) = {
-                    let mut cache = world.cached_radar_meta.borrow_mut();
-                    if let Some(cached) = cache.as_ref().filter(|entry| entry.key == key) {
-                        (cached.jpg_hash, cached.jpg_size)
-                    } else {
-                        let resolved = raw_jpg_hash.and_then(|hash| {
-                            let source = self.pak_source.as_ref()?;
-                            let exists = source
-                                .borrow()
-                                .archives()
-                                .iter()
-                                .any(|pak| pak.contains_hash(hash));
-                            if !exists {
-                                return None;
-                            }
-                            let (w, h) = source.borrow_mut().canvas_size(hash)?;
-                            (w > 0 && h > 0).then_some((hash, (u32::from(w), u32::from(h))))
-                        });
-                        let (resolved_hash, resolved_size) = match resolved {
-                            Some((hash, size)) => (Some(hash), Some(size)),
-                            None => (None, None),
-                        };
-                        *cache = Some(CachedRadarMeta {
-                            key,
-                            jpg_hash: resolved_hash,
-                            jpg_size: resolved_size,
-                        });
-                        (resolved_hash, resolved_size)
-                    }
-                };
+                let (jpg_hash, jpg_size) = resolve_radar_meta(self.pak_source.as_ref(), world);
                 crate::minimap::RadarMapOverlay {
                     jpg_hash,
                     jpg_size,
                     active_wor: world.map_runtime.active_wor(),
+                    lt_region: world.map_runtime.minimap_lt_region(),
                 }
             };
             let npc_dialog_view = world.session.npc_dialog_view();

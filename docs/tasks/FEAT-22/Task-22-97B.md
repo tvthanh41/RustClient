@@ -1,6 +1,6 @@
 # TASK-22-97B: Align Compact & Regional Minimap Origin, Edge Clamping, Entity Dots & Click Projection
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1.5h — stop and re-plan before exceeding 3h
@@ -112,12 +112,13 @@ Expect: all tests pass, 0 failed.
 - Terrain streaming or `clamp_mps_to_wor` in `WorldMapRuntime`.
 
 ## Done when
-- [ ] Compact minimap crop, entity dots, and click-to-move all share `MapLTRegionIndex` origin and JPEG edge clamping (`z_unpacked.exe 0x005dc147..0x005dd350`).
-- [ ] Regional map (`0x7d4f1e51`) markers and click-to-move use `minimap_jpg_mps_bounds` matching the stretched `*24.jpg`.
-- [ ] Map 116 (`Vương Mẫu động-3`), edge-clamping round-trip, and regional map mismatch tests pass.
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib` and `cargo test -p jx2-screens --test minimap_radar_tests --test minimap_tests --test world_map_tests`.
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test minimap_radar_tests --test minimap_tests --test world_map_tests -- -D warnings`, `cargo check -p jx2-client`, and `cargo fmt -p jx2-screens -- --check`.
-- [ ] No field/state is written but never read.
+- [x] Compact minimap crop, entity dots, and click-to-move all share `MapLTRegionIndex` origin and JPEG edge clamping (`z_unpacked.exe 0x005dc147..0x005dd350`).
+- [x] Regional map (`0x7d4f1e51`) markers and click-to-move use `minimap_jpg_mps_bounds` matching the stretched `*24.jpg`.
+- [x] Map 116 (`Vương Mẫu động-3`), edge-clamping round-trip, and regional map mismatch tests pass.
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib` and `cargo test -p jx2-screens --test minimap_radar_tests --test minimap_tests --test world_map_tests`.
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens --lib --test minimap_radar_tests --test minimap_tests --test world_map_tests -- -D warnings`, `cargo check -p jx2-client`, and `cargo fmt -p jx2-screens -- --check`.
+- [x] No field/state is written but never read.
 
 ## Log (one line per work session, maximum 5)
 - 2026-12-14: Architect — Created and reviewed task from `z_unpacked.exe 0x005dc147..0x005dd350` disassembly, 663-map PAK census, and Map 116 (`203/196`) screenshot audit.
+- 2026-12-14: 4 Neon — Aligned compact & regional minimap origin to MapLTRegionIndex, clamped compact crop/entity/click projection to *24.jpg bounds, extracted resolve_radar_meta, and added Map 116 & edge-clamping unit/seam tests; tests 81 passed; clippy/fmt clean.

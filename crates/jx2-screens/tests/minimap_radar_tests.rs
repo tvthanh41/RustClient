@@ -6,7 +6,10 @@ use std::sync::Arc;
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
-use jx2_protocol::npc::{C2sNpcCommandSync, S2cSyncWorld};
+use jx2_nav::{MapRegionRect, ObstacleGrid};
+use jx2_protocol::npc::{
+    C2sNpcCommandSync, NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cSyncWorld,
+};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_render::{GraphicsContext, RenderConfig};
@@ -20,7 +23,7 @@ use jx2_ui::render::{
     UiSpriteAtlas, DEFAULT_ATLAS_SIZE,
 };
 use jx2_ui::widgets::FixedMetrics;
-use jx2_ui::{DrawItem, DrawList, RectI, WidgetFlags, WidgetId};
+use jx2_ui::{DrawItem, DrawList, PointI, RectI, WidgetFlags, WidgetId};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem, MAGIC_PACK, PAK_HEADER_SIZE};
 use jx2_world::{RegionCoord, WorldMpsCoord, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 
@@ -484,7 +487,7 @@ fn minimap_radar_emits_edge_clamped_crop_1_16_by_1_32_scale_and_splices_before_c
     assert_eq!(shifted_src.x, center_src.x + 10);
     assert_eq!(shifted_src.y, center_src.y + 10);
 
-    // 3. Top-left corner border clamp: player at JPEG pixel (10, 12) -> src clamped to (0, 0), dst shifted right/down.
+    // 3. Top-left corner border clamp: player at JPEG pixel (10, 12) -> src clamped to (0, 0), dst stays map_rect, dot moves off-center.
     {
         let world = &mut host.world_session_mut().unwrap().sim.world;
         let local_key = world.local_player.unwrap();
@@ -501,17 +504,21 @@ fn minimap_radar_emits_edge_clamped_crop_1_16_by_1_32_scale_and_splices_before_c
         .find(|q| q.key == SpriteKey::new(MAP_200_JPG_HASH, 0))
         .expect("top-left clamped radar quad");
     let tl_src = tl_quad.src.expect("top-left src");
-    assert_eq!(tl_src.x, 0);
-    assert_eq!(tl_src.y, 0);
-    assert!(tl_src.right() <= jpg_w && tl_src.bottom() <= jpg_h);
-    assert_eq!(tl_quad.dst.width, tl_src.width);
-    assert_eq!(tl_quad.dst.height, tl_src.height);
-    assert!(map_rect.contains_rect(&tl_quad.dst));
-    assert!(tl_quad.dst.x > map_rect.x && tl_quad.dst.y > map_rect.y);
-    assert_eq!(tl_quad.dst.right(), map_rect.right());
-    assert_eq!(tl_quad.dst.bottom(), map_rect.bottom());
-    assert_eq!(tl_quad.dst.x + (10 - tl_src.x), map_rect.center().x);
-    assert_eq!(tl_quad.dst.y + (12 - tl_src.y), map_rect.center().y);
+    assert_eq!(tl_src, RectI::new(0, 0, map_rect.width, map_rect.height));
+    assert_eq!(tl_quad.dst, map_rect);
+    let tl_dot = list_tl
+        .quads()
+        .find(|q| {
+            q.widget == MINIMAP_DRAW_TAG
+                && q.key == SpriteKey::SOLID
+                && q.tint == [124, 233, 205, 255]
+                && q.scissor == map_rect
+        })
+        .expect("top-left clamped local dot");
+    assert_eq!(
+        tl_dot.dst.center(),
+        PointI::new(map_rect.x + 10, map_rect.y + 12)
+    );
 
     // 4. Bottom-right corner border clamp: player at JPEG pixel (jpg_w - 10, jpg_h - 12).
     let br_px_x = jpg_w - 10;
@@ -532,16 +539,29 @@ fn minimap_radar_emits_edge_clamped_crop_1_16_by_1_32_scale_and_splices_before_c
         .find(|q| q.key == SpriteKey::new(MAP_200_JPG_HASH, 0))
         .expect("bottom-right clamped radar quad");
     let br_src = br_quad.src.expect("bottom-right src");
-    assert!(br_src.x >= 0 && br_src.y >= 0);
-    assert_eq!(br_src.right(), jpg_w);
-    assert_eq!(br_src.bottom(), jpg_h);
-    assert_eq!(br_quad.dst.x, map_rect.x);
-    assert_eq!(br_quad.dst.y, map_rect.y);
-    assert_eq!(br_quad.dst.width, br_src.width);
-    assert_eq!(br_quad.dst.height, br_src.height);
-    assert!(map_rect.contains_rect(&br_quad.dst));
-    assert_eq!(br_quad.dst.x + (br_px_x - br_src.x), map_rect.center().x);
-    assert_eq!(br_quad.dst.y + (br_px_y - br_src.y), map_rect.center().y);
+    assert_eq!(
+        br_src,
+        RectI::new(
+            jpg_w - map_rect.width,
+            jpg_h - map_rect.height,
+            map_rect.width,
+            map_rect.height,
+        )
+    );
+    assert_eq!(br_quad.dst, map_rect);
+    let br_dot = list_br
+        .quads()
+        .find(|q| {
+            q.widget == MINIMAP_DRAW_TAG
+                && q.key == SpriteKey::SOLID
+                && q.tint == [124, 233, 205, 255]
+                && q.scissor == map_rect
+        })
+        .expect("bottom-right clamped local dot");
+    assert_eq!(
+        br_dot.dst.center(),
+        PointI::new(map_rect.right() - 10, map_rect.bottom() - 12)
+    );
 
     // 5. GPU seam check: pack 1248x768 *24.jpg + minimap chrome into 4096 atlas with 0 missing quads.
     if let Ok(context) =
@@ -1236,4 +1256,255 @@ fn radar_metadata_follows_map_changes() {
         assert_eq!(quad_200_cached.src, quad_200_first.src);
         assert_eq!(quad_200_cached.dst, quad_200_first.dst);
     }
+}
+
+#[test]
+fn map_116_compact_minimap_aligns_lt_region_crop_entities_and_edge_click() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping real client test: data dir not found");
+        return;
+    };
+    let source =
+        sprite_source_with_override(&data_dir, LEGACY_MINIMAP_HASH, TEST_MINIMAP_LAYOUT, true);
+    let mut host = open_radar_world_host(&data_dir, source, LEGACY_MINIMAP_HASH);
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100u32;
+
+    // Map 116 (Vương Mẫu động-3): .wor 98,92,111,105, .ini MapLTRegionIndex 96,92, JPEG 576x480.
+    // Player at 203/196 = (51968, 100352) MPS.
+    let player_mps = (51968i32, 100352i32);
+    enter_map(
+        &mut host,
+        116,
+        RegionCoord::new(player_mps.0 / 512, player_mps.1 / 1024),
+        player_mps,
+        &mut now_ms,
+    );
+
+    let (jpg_hash, lt_region, wor_left, wor_top) = {
+        let runtime = host.world_map_runtime().expect("world map runtime");
+        let wor = runtime.active_wor().expect("map 116 .wor");
+        (
+            runtime.minimap_jpg_hash().expect("map 116 *24.jpg hash"),
+            runtime.minimap_lt_region(),
+            wor.rect_left,
+            wor.rect_top,
+        )
+    };
+    assert_eq!((wor_left, wor_top), (98, 92));
+    assert_eq!(lt_region, Some((96, 92)));
+
+    let map_rect = {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_MINIMAP_HASH)
+            .expect("0xa1b1d57c open");
+        screen
+            .tree
+            .widget(screen.tree.find("MapRect").expect("MapRect"))
+            .unwrap()
+            .absolute
+    };
+
+    // Spawn a monster NPC at (+10px, +8px) from the player in minimap pixel space.
+    let npc_mps = (player_mps.0 + 10 * 16, player_mps.1 + 8 * 32);
+    feed_s2c(
+        &mut host,
+        &ServerPacket::NpcNormalSync(Box::new(S2cNpcNormalSync {
+            id: 2002,
+            position: PackedNpcPosition {
+                mps_x: npc_mps.0 as u32,
+                mps_y: npc_mps.1 as u32,
+                life_percent: 100,
+                dir: 0,
+                flag_bit30: false,
+            },
+            npc_setting_idx: 1,
+            kind: 4, // NpcKind::Monster
+            series: 0,
+            equipment: NpcNormalEquipRaw::default(),
+            state_flags: 0,
+            state_byte: 0,
+            stats_3d_41: [0; 5],
+            camp: 1,
+            command_params: [0; 5],
+            aux_flags_57_5d: [0; 7],
+            linked_npc_ids: [0; 5],
+            master_id: 0,
+            tong_banner_raw: 0,
+            tong_name_id: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_figure: 0,
+            tong_flag: 0,
+            mount_aura_byte_c3: 0,
+            mount_aura_flag_c4: 0,
+            mount_aura_word_c5: 0,
+            aux_c7: 0,
+            secondary_name: String::new(),
+            stall_name: String::new(),
+            title: String::new(),
+            name: "IceGuard".into(),
+        })),
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+
+    // 1. Interior position: +64 px X correction relative to .wor rect_left=98.
+    let list_interior = host.draw_list(now_ms, &metrics);
+    let radar_quad = list_interior
+        .quads()
+        .find(|q| q.widget == MINIMAP_DRAW_TAG && q.key == SpriteKey::new(jpg_hash, 0))
+        .expect("map 116 radar quad");
+    let expected_px_x = (player_mps.0 - 96 * 512) / 16; // 176 (vs 112 with wor_left=98)
+    let expected_px_y = (player_mps.1 - 92 * 1024) / 32; // 192
+    assert_eq!(expected_px_x, 176);
+    assert_eq!(expected_px_y, 192);
+    assert_eq!(
+        radar_quad.src,
+        Some(RectI::new(
+            expected_px_x - map_rect.width / 2,
+            expected_px_y - map_rect.height / 2,
+            map_rect.width,
+            map_rect.height,
+        ))
+    );
+    assert_eq!(radar_quad.dst, map_rect);
+
+    let local_dot = list_interior
+        .quads()
+        .find(|q| {
+            q.widget == MINIMAP_DRAW_TAG
+                && q.key == SpriteKey::SOLID
+                && q.tint == [124, 233, 205, 255]
+        })
+        .expect("local dot");
+    let npc_dot = list_interior
+        .quads()
+        .find(|q| {
+            q.widget == MINIMAP_DRAW_TAG
+                && q.key == SpriteKey::SOLID
+                && q.tint == [247, 162, 107, 255]
+        })
+        .expect("monster dot");
+    assert_eq!(local_dot.dst.center(), map_rect.center());
+    assert_eq!(
+        npc_dot.dst.center(),
+        PointI::new(map_rect.center().x + 10, map_rect.center().y + 8)
+    );
+
+    // 2. Clamped top edge: move player to JPEG pixel (176, 12) and NPC to (186, 20).
+    let edge_player = (96 * 512 + 176 * 16, 92 * 1024 + 12 * 32);
+    let edge_npc = (96 * 512 + 186 * 16, 92 * 1024 + 20 * 32);
+    {
+        let world = &mut host.world_session_mut().unwrap().sim.world;
+        let local_key = world.local_player.unwrap();
+        let npc_key = world.get_by_dw_id(2002).expect("npc 2002");
+        world
+            .set_entity_mps_pos(
+                local_key,
+                WorldMpsCoord::new_2d(edge_player.0, edge_player.1),
+            )
+            .unwrap();
+        world
+            .set_entity_mps_pos(npc_key, WorldMpsCoord::new_2d(edge_npc.0, edge_npc.1))
+            .unwrap();
+    }
+    let _ = host.world_session_mut().unwrap().drain_outbound_packets();
+
+    let list_edge = host.draw_list(now_ms + 16, &metrics);
+    let edge_quad = list_edge
+        .quads()
+        .find(|q| q.widget == MINIMAP_DRAW_TAG && q.key == SpriteKey::new(jpg_hash, 0))
+        .expect("edge radar quad");
+    assert_eq!(
+        edge_quad.src,
+        Some(RectI::new(
+            176 - map_rect.width / 2,
+            0,
+            map_rect.width,
+            map_rect.height,
+        ))
+    );
+    assert_eq!(edge_quad.dst, map_rect);
+
+    let edge_local_dot = list_edge
+        .quads()
+        .find(|q| {
+            q.widget == MINIMAP_DRAW_TAG
+                && q.key == SpriteKey::SOLID
+                && q.tint == [124, 233, 205, 255]
+        })
+        .expect("edge local dot");
+    let edge_npc_dot = list_edge
+        .quads()
+        .find(|q| {
+            q.widget == MINIMAP_DRAW_TAG
+                && q.key == SpriteKey::SOLID
+                && q.tint == [247, 162, 107, 255]
+        })
+        .expect("edge npc dot");
+    assert_eq!(
+        edge_local_dot.dst.center(),
+        PointI::new(map_rect.x + map_rect.width / 2, map_rect.y + 12)
+    );
+    assert_eq!(
+        edge_npc_dot.dst.center(),
+        PointI::new(map_rect.x + map_rect.width / 2 + 10, map_rect.y + 20)
+    );
+
+    // Clicking the NPC dot on the clamped viewport round-trips to edge_npc MPS.
+    // Ensure obstacle grid covers Map 116's .wor bounds so edge automove emits C2sNpcCommandSync.
+    {
+        let session = host.world_session_mut().unwrap();
+        let mut grid = ObstacleGrid::with_bounds(MapRegionRect::new(98, 92, 111, 105));
+        for rx in 98..=111 {
+            for ry in 92..=105 {
+                grid.insert_raw_region(RegionCoord::new(rx, ry), [[0u8; 32]; 16]);
+            }
+        }
+        session.sim.world.obstacle_grid = Some(grid);
+    }
+    let click_pt = edge_npc_dot.dst.center();
+    let click_res = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical: (click_pt.x as f32, click_pt.y as f32),
+        },
+        now_ms + 32,
+        &metrics,
+    );
+    assert!(click_res.consumed);
+    let packets = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert_eq!(packets.len(), 1);
+    assert!(matches!(
+        packets[0],
+        ClientPacket::NpcCommandSync(C2sNpcCommandSync { .. })
+    ));
+
+    now_ms += 48;
+    host.tick(now_ms);
+    let flag_text = {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_MINIMAP_HASH)
+            .unwrap();
+        let id = screen.tree.find("txtFlagPos").unwrap();
+        screen
+            .tree
+            .widget(id)
+            .unwrap()
+            .props
+            .get_text("$Text")
+            .map(|s| s.into_owned())
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        flag_text,
+        format!("{}/{}", edge_npc.0 / 256, edge_npc.1 / 512)
+    );
 }

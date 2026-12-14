@@ -179,6 +179,7 @@ pub(crate) struct RadarMapOverlay<'a> {
     pub jpg_hash: Option<u32>,
     pub jpg_size: Option<(u32, u32)>,
     pub active_wor: Option<&'a WorFile>,
+    pub lt_region: Option<(i32, i32)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -187,10 +188,58 @@ pub(crate) struct RadarCrop {
     pub dst: RectI,
 }
 
+// See docs/evidence/minimap-origin-mapltregionindex-and-bounds.md
+pub(crate) fn minimap_origin_mps(lt_region: Option<(i32, i32)>, wor: &WorFile) -> (f64, f64) {
+    let (rx, ry) = lt_region.unwrap_or((wor.rect_left, wor.rect_top));
+    (f64::from(rx) * 512.0, f64::from(ry) * 1024.0)
+}
+
+pub(crate) fn minimap_jpg_mps_bounds(
+    lt_region: Option<(i32, i32)>,
+    wor: Option<&WorFile>,
+    jpg_size: (u32, u32),
+) -> Option<((i32, i32), (i32, i32))> {
+    let (rx, ry) = lt_region.or_else(|| wor.map(|w| (w.rect_left, w.rect_top)))?;
+    let min_x = rx.checked_mul(jx2_render::coords::REGION_MPS_WIDTH)?;
+    let min_y = ry.checked_mul(jx2_render::coords::REGION_MPS_HEIGHT)?;
+    let max_x = min_x.checked_add(i32::try_from(jpg_size.0).ok()?.checked_mul(16)?)?;
+    let max_y = min_y.checked_add(i32::try_from(jpg_size.1).ok()?.checked_mul(32)?)?;
+    (max_x > min_x && max_y > min_y).then_some(((min_x, min_y), (max_x, max_y)))
+}
+
+impl RadarCrop {
+    pub(crate) fn entity_to_panel(
+        &self,
+        origin_mps: (f64, f64),
+        mps: (f32, f32),
+    ) -> Option<PointI> {
+        if !mps.0.is_finite() || !mps.1.is_finite() {
+            return None;
+        }
+        let px = ((f64::from(mps.0) - origin_mps.0) * f64::from(MINIMAP_PX_PER_MPS_X)).round();
+        let py = ((f64::from(mps.1) - origin_mps.1) * f64::from(MINIMAP_PX_PER_MPS_Y)).round();
+        if !px.is_finite()
+            || !py.is_finite()
+            || px < f64::from(i32::MIN / 2)
+            || px > f64::from(i32::MAX / 2)
+            || py < f64::from(i32::MIN / 2)
+            || py > f64::from(i32::MAX / 2)
+        {
+            return None;
+        }
+        Some(PointI::new(
+            self.dst.x + px as i32 - self.src.x,
+            self.dst.y + py as i32 - self.src.y,
+        ))
+    }
+}
+
+// See docs/evidence/minimap-origin-mapltregionindex-and-bounds.md
 pub(crate) fn compute_minimap_radar_crop(
     panel: RectI,
     local_mps: (f32, f32),
     wor: &WorFile,
+    lt_region: Option<(i32, i32)>,
     jpg_size: (u32, u32),
 ) -> Option<RadarCrop> {
     if panel.is_empty()
@@ -203,12 +252,11 @@ pub(crate) fn compute_minimap_radar_crop(
     }
     let jpg_w = i32::try_from(jpg_size.0).ok()?;
     let jpg_h = i32::try_from(jpg_size.1).ok()?;
-    let wor_min_x = f64::from(wor.rect_left) * 512.0;
-    let wor_min_y = f64::from(wor.rect_top) * 1024.0;
+    let (origin_x, origin_y) = minimap_origin_mps(lt_region, wor);
     let player_px_x =
-        ((f64::from(local_mps.0) - wor_min_x) * f64::from(MINIMAP_PX_PER_MPS_X)).round();
+        ((f64::from(local_mps.0) - origin_x) * f64::from(MINIMAP_PX_PER_MPS_X)).round();
     let player_px_y =
-        ((f64::from(local_mps.1) - wor_min_y) * f64::from(MINIMAP_PX_PER_MPS_Y)).round();
+        ((f64::from(local_mps.1) - origin_y) * f64::from(MINIMAP_PX_PER_MPS_Y)).round();
     if !player_px_x.is_finite()
         || !player_px_y.is_finite()
         || player_px_x < f64::from(i32::MIN / 2)
@@ -219,25 +267,31 @@ pub(crate) fn compute_minimap_radar_crop(
         return None;
     }
 
-    let raw_src_x = (player_px_x as i32).saturating_sub(panel.width / 2);
-    let raw_src_y = (player_px_y as i32).saturating_sub(panel.height / 2);
-    let raw_src = RectI::new(raw_src_x, raw_src_y, panel.width, panel.height);
-    let jpg_bounds = RectI::new(0, 0, jpg_w, jpg_h);
-    let src = raw_src.intersect(&jpg_bounds);
-    if src.is_empty() {
-        return None;
-    }
-
-    let dx = src.x.saturating_sub(raw_src.x);
-    let dy = src.y.saturating_sub(raw_src.y);
-    let dst = RectI::new(
-        panel.x.saturating_add(dx),
-        panel.y.saturating_add(dy),
-        src.width,
-        src.height,
-    )
-    .intersect(&panel);
-    if dst.is_empty() {
+    let (src_x, src_w, dst_x) = if jpg_w >= panel.width {
+        (
+            (player_px_x as i32)
+                .saturating_sub(panel.width / 2)
+                .clamp(0, jpg_w - panel.width),
+            panel.width,
+            panel.x,
+        )
+    } else {
+        (0, jpg_w, panel.x + (panel.width - jpg_w) / 2)
+    };
+    let (src_y, src_h, dst_y) = if jpg_h >= panel.height {
+        (
+            (player_px_y as i32)
+                .saturating_sub(panel.height / 2)
+                .clamp(0, jpg_h - panel.height),
+            panel.height,
+            panel.y,
+        )
+    } else {
+        (0, jpg_h, panel.y + (panel.height - jpg_h) / 2)
+    };
+    let src = RectI::new(src_x, src_y, src_w, src_h);
+    let dst = RectI::new(dst_x, dst_y, src_w, src_h).intersect(&panel);
+    if src.is_empty() || dst.is_empty() {
         return None;
     }
     Some(RadarCrop { src, dst })
@@ -266,11 +320,14 @@ pub(crate) fn wor_mps_bounds(wor: &WorFile) -> Option<((i32, i32), (i32, i32))> 
 
 /// Converts a click `point` inside compact minimap `MapRect` (`panel`) into world MPS.
 // See docs/evidence/minimap-input-and-fullmap-automove.md
+// See docs/evidence/minimap-origin-mapltregionindex-and-bounds.md
 pub(crate) fn screen_to_mps_compact_minimap(
     point: PointI,
     panel: RectI,
     local_mps: (f32, f32),
     wor: &WorFile,
+    lt_region: Option<(i32, i32)>,
+    jpg_size: Option<(u32, u32)>,
 ) -> Option<WorldMpsCoord> {
     if panel.is_empty()
         || !panel.contains(point)
@@ -282,6 +339,19 @@ pub(crate) fn screen_to_mps_compact_minimap(
     let ((min_x, min_y), (max_x_excl, max_y_excl)) = wor_mps_bounds(wor)?;
     let max_x = max_x_excl.checked_sub(1)?;
     let max_y = max_y_excl.checked_sub(1)?;
+    if let Some(size) = jpg_size {
+        if let Some(crop) = compute_minimap_radar_crop(panel, local_mps, wor, lt_region, size) {
+            if !crop.dst.contains(point) {
+                return None;
+            }
+            let (rx, ry) = lt_region.unwrap_or((wor.rect_left, wor.rect_top));
+            let mps_x = (i64::from(rx) * 512 + i64::from(point.x - crop.dst.x + crop.src.x) * 16)
+                .clamp(i64::from(min_x), i64::from(max_x)) as i32;
+            let mps_y = (i64::from(ry) * 1024 + i64::from(point.y - crop.dst.y + crop.src.y) * 32)
+                .clamp(i64::from(min_y), i64::from(max_y)) as i32;
+            return Some(WorldMpsCoord::new_2d(mps_x, mps_y));
+        }
+    }
     let dx = point.x - (panel.x + panel.width / 2);
     let dy = point.y - (panel.y + panel.height / 2);
     let mps_x = (f64::from(local_mps.0) + f64::from(dx) / f64::from(MINIMAP_PX_PER_MPS_X))
@@ -489,13 +559,16 @@ pub(crate) fn draw_legacy_minimap_overlay(
     };
 
     let mut overlay = DrawList::default();
+    let mut active_crop = None;
     if let (Some(jpg_hash), Some(jpg_size), Some(wor), Some((_, local_mps))) = (
         radar.jpg_hash,
         radar.jpg_size,
         radar.active_wor,
         minimap_player_position(session),
     ) {
-        if let Some(crop) = compute_minimap_radar_crop(panel, local_mps, wor, jpg_size) {
+        if let Some(crop) =
+            compute_minimap_radar_crop(panel, local_mps, wor, radar.lt_region, jpg_size)
+        {
             overlay.items.push(DrawItem::Quad(UiQuad {
                 widget: MINIMAP_DRAW_TAG,
                 key: SpriteKey::new(jpg_hash, 0),
@@ -506,9 +579,10 @@ pub(crate) fn draw_legacy_minimap_overlay(
                 src: Some(crop.src),
             }));
             overlay.stats.quads += 1;
+            active_crop = Some((crop, minimap_origin_mps(radar.lt_region, wor)));
         }
     }
-    draw_minimap_entities(session, panel, &mut overlay);
+    draw_minimap_entities(session, panel, active_crop, &mut overlay);
 
     if !overlay.is_empty() {
         let splice_idx = radar_splice_index(screen, part);
@@ -528,11 +602,16 @@ pub(crate) fn draw_minimap(session: &GameSession, viewport: (i32, i32)) -> DrawL
     }
 
     push_quad(&mut list, MINIMAP_DRAW_TAG, panel, panel, [21, 34, 48, 224]);
-    draw_minimap_entities(session, panel, &mut list);
+    draw_minimap_entities(session, panel, None, &mut list);
     list
 }
 
-fn draw_minimap_entities(session: &GameSession, panel: RectI, list: &mut DrawList) {
+fn draw_minimap_entities(
+    session: &GameSession,
+    panel: RectI,
+    active_crop: Option<(RadarCrop, (f64, f64))>,
+    list: &mut DrawList,
+) {
     let world = &session.sim.world;
     let Some((local_key, (local_x, local_y))) = minimap_player_position(session) else {
         return;
@@ -550,10 +629,15 @@ fn draw_minimap_entities(session: &GameSession, panel: RectI, list: &mut DrawLis
         let Some((x, y)) = session.visual_entity_mps(entity.dw_id) else {
             continue;
         };
-        let point = PointI::from((
-            center.x as f32 + (x - local_x) * MINIMAP_PX_PER_MPS_X,
-            center.y as f32 + (y - local_y) * MINIMAP_PX_PER_MPS_Y,
-        ));
+        let Some(point) = (match active_crop {
+            Some((crop, origin_mps)) => crop.entity_to_panel(origin_mps, (x, y)),
+            None => Some(PointI::from((
+                center.x as f32 + (x - local_x) * MINIMAP_PX_PER_MPS_X,
+                center.y as f32 + (y - local_y) * MINIMAP_PX_PER_MPS_Y,
+            ))),
+        }) else {
+            continue;
+        };
         if !panel.contains(point) {
             continue;
         }
@@ -571,13 +655,21 @@ fn draw_minimap_entities(session: &GameSession, panel: RectI, list: &mut DrawLis
             tint,
         );
     }
-    push_quad(
-        list,
-        MINIMAP_DRAW_TAG,
-        RectI::new(center.x - 2, center.y - 2, 5, 5),
-        panel,
-        [124, 233, 205, 255],
-    );
+    let local_point = match active_crop {
+        Some((crop, origin_mps)) => crop
+            .entity_to_panel(origin_mps, (local_x, local_y))
+            .filter(|p| panel.contains(*p)),
+        None => Some(center),
+    };
+    if let Some(point) = local_point {
+        push_quad(
+            list,
+            MINIMAP_DRAW_TAG,
+            RectI::new(point.x - 2, point.y - 2, 5, 5),
+            panel,
+            [124, 233, 205, 255],
+        );
+    }
 }
 
 pub(crate) fn minimap_player_position(session: &GameSession) -> Option<(EntityKey, (f32, f32))> {
@@ -669,7 +761,7 @@ mod tests {
         let center = PointI::new(panel.x + panel.width / 2, panel.y + panel.height / 2);
 
         assert_eq!(
-            screen_to_mps_compact_minimap(center, panel, local, &wor),
+            screen_to_mps_compact_minimap(center, panel, local, &wor, None, None),
             Some(WorldMpsCoord::new_2d(local.0 as i32, local.1 as i32))
         );
         assert_eq!(
@@ -678,6 +770,8 @@ mod tests {
                 panel,
                 local,
                 &wor,
+                None,
+                None,
             ),
             Some(WorldMpsCoord::new_2d(
                 local.0 as i32 + 160,
@@ -688,7 +782,14 @@ mod tests {
         // Near top-left corner: clamp to wor minimum bounds.
         let near_tl = (67.0 * 512.0 + 16.0, 77.0 * 1024.0 + 32.0);
         assert_eq!(
-            screen_to_mps_compact_minimap(PointI::new(panel.x, panel.y), panel, near_tl, &wor),
+            screen_to_mps_compact_minimap(
+                PointI::new(panel.x, panel.y),
+                panel,
+                near_tl,
+                &wor,
+                None,
+                None,
+            ),
             Some(WorldMpsCoord::new_2d(67 * 512, 77 * 1024))
         );
 
@@ -700,21 +801,205 @@ mod tests {
                 panel,
                 near_br,
                 &wor,
+                None,
+                None,
             ),
             Some(WorldMpsCoord::new_2d(106 * 512 - 1, 101 * 1024 - 1))
         );
 
         // Outside panel or invalid inputs return None.
         assert_eq!(
-            screen_to_mps_compact_minimap(PointI::new(panel.x - 1, center.y), panel, local, &wor),
+            screen_to_mps_compact_minimap(
+                PointI::new(panel.x - 1, center.y),
+                panel,
+                local,
+                &wor,
+                None,
+                None,
+            ),
             None
         );
         assert_eq!(
-            screen_to_mps_compact_minimap(center, RectI::new(0, 0, 0, 0), local, &wor),
+            screen_to_mps_compact_minimap(center, RectI::new(0, 0, 0, 0), local, &wor, None, None,),
             None
         );
         assert_eq!(
-            screen_to_mps_compact_minimap(center, panel, (f32::NAN, local.1), &wor),
+            screen_to_mps_compact_minimap(center, panel, (f32::NAN, local.1), &wor, None, None),
+            None
+        );
+    }
+
+    #[test]
+    fn map_116_lt_region_shifts_crop_origin_by_plus_64_px() {
+        let panel = RectI::new(653, 41, 127, 127);
+        let wor = test_wor(98, 92, 111, 105);
+        let jpg_size = (576, 480);
+        // Player at 203/196 => (51968, 100352) MPS.
+        let local = (51968.0f32, 100352.0f32);
+
+        let crop_wor = compute_minimap_radar_crop(panel, local, &wor, None, jpg_size)
+            .expect("wor fallback crop");
+        let crop_ini = compute_minimap_radar_crop(panel, local, &wor, Some((96, 92)), jpg_size)
+            .expect("ini lt_region crop");
+
+        assert_eq!(crop_ini.src.x - crop_wor.src.x, 64);
+        assert_eq!(crop_ini.src.y, crop_wor.src.y);
+        assert_eq!(crop_ini.dst, panel);
+        assert_eq!(
+            crop_ini.entity_to_panel(minimap_origin_mps(Some((96, 92)), &wor), local),
+            Some(PointI::new(
+                panel.x + panel.width / 2,
+                panel.y + panel.height / 2,
+            ))
+        );
+    }
+
+    #[test]
+    fn edge_clamped_entity_projection_round_trips_compact_click() {
+        let panel = RectI::new(653, 41, 127, 127);
+        let wor = test_wor(98, 92, 111, 105);
+        let lt_region = Some((96, 92));
+        let jpg_size = (576, 480);
+        let origin = minimap_origin_mps(lt_region, &wor);
+
+        // Near top-left of .wor (which is 64px right of JPEG left, 12px below top): Y clamps to 0.
+        let tl_player = (98.0 * 512.0 + 160.0, 92.0 * 1024.0 + 12.0 * 32.0);
+        let crop_tl = compute_minimap_radar_crop(panel, tl_player, &wor, lt_region, jpg_size)
+            .expect("top-left clamped crop");
+        assert_eq!(crop_tl.src.y, 0);
+        assert_eq!(crop_tl.dst, panel);
+
+        let player_pt = crop_tl
+            .entity_to_panel(origin, tl_player)
+            .expect("player point");
+        assert_eq!(player_pt.y, panel.y + 12);
+        assert_eq!(
+            screen_to_mps_compact_minimap(
+                player_pt,
+                panel,
+                tl_player,
+                &wor,
+                lt_region,
+                Some(jpg_size)
+            ),
+            Some(WorldMpsCoord::new_2d(
+                tl_player.0 as i32,
+                tl_player.1 as i32
+            ))
+        );
+
+        // Near bottom-right of JPEG: both X and Y clamp to jpg_size - panel.size.
+        let br_player = (
+            (96 * 512 + (576 - 20) * 16) as f32,
+            (92 * 1024 + (480 - 20) * 32) as f32,
+        );
+        let crop_br = compute_minimap_radar_crop(panel, br_player, &wor, lt_region, jpg_size)
+            .expect("bottom-right clamped crop");
+        assert_eq!(
+            crop_br.src,
+            RectI::new(
+                576 - panel.width,
+                480 - panel.height,
+                panel.width,
+                panel.height
+            )
+        );
+        assert_eq!(crop_br.dst, panel);
+        let br_pt = crop_br
+            .entity_to_panel(origin, br_player)
+            .expect("br player point");
+        assert_eq!(br_pt, PointI::new(panel.right() - 20, panel.bottom() - 20));
+        // Clicking an entity inside both the clamped viewport and .wor bounds round-trips exactly.
+        let target_mps = ((96 * 512 + 496 * 16) as f32, (92 * 1024 + 440 * 32) as f32);
+        let target_pt = crop_br
+            .entity_to_panel(origin, target_mps)
+            .expect("target point inside clamped viewport");
+        assert_eq!(
+            screen_to_mps_compact_minimap(
+                target_pt,
+                panel,
+                br_player,
+                &wor,
+                lt_region,
+                Some(jpg_size)
+            ),
+            Some(WorldMpsCoord::new_2d(
+                target_mps.0 as i32,
+                target_mps.1 as i32
+            ))
+        );
+    }
+
+    #[test]
+    fn small_map_centers_jpg_and_rejects_margin_clicks() {
+        let panel = RectI::new(653, 41, 127, 127);
+        let wor = test_wor(10, 20, 12, 22);
+        let jpg_size = (64, 64);
+        let local = ((10 * 512 + 32 * 16) as f32, (20 * 1024 + 32 * 32) as f32);
+
+        let crop = compute_minimap_radar_crop(panel, local, &wor, Some((10, 20)), jpg_size)
+            .expect("small map crop");
+        assert_eq!(crop.src, RectI::new(0, 0, 64, 64));
+        assert_eq!(
+            crop.dst,
+            RectI::new(
+                panel.x + (panel.width - 64) / 2,
+                panel.y + (panel.height - 64) / 2,
+                64,
+                64,
+            )
+        );
+
+        // Margin click inside panel but outside crop.dst returns None.
+        assert_eq!(
+            screen_to_mps_compact_minimap(
+                PointI::new(panel.x + 2, panel.y + 2),
+                panel,
+                local,
+                &wor,
+                Some((10, 20)),
+                Some(jpg_size),
+            ),
+            None
+        );
+        // Click inside crop.dst maps accurately to world MPS.
+        assert_eq!(
+            screen_to_mps_compact_minimap(
+                PointI::new(crop.dst.x + 32, crop.dst.y + 32),
+                panel,
+                local,
+                &wor,
+                Some((10, 20)),
+                Some(jpg_size),
+            ),
+            Some(WorldMpsCoord::new_2d(local.0 as i32, local.1 as i32))
+        );
+    }
+
+    #[test]
+    fn minimap_jpg_mps_bounds_prefers_lt_region_and_falls_back_to_wor() {
+        let wor = test_wor(98, 92, 111, 105);
+        assert_eq!(
+            minimap_jpg_mps_bounds(Some((96, 92)), Some(&wor), (576, 480)),
+            Some((
+                (96 * 512, 92 * 1024),
+                (96 * 512 + 576 * 16, 92 * 1024 + 480 * 32)
+            ))
+        );
+        assert_eq!(
+            minimap_jpg_mps_bounds(None, Some(&wor), (576, 480)),
+            Some((
+                (98 * 512, 92 * 1024),
+                (98 * 512 + 576 * 16, 92 * 1024 + 480 * 32)
+            ))
+        );
+        assert_eq!(minimap_jpg_mps_bounds(None, None, (576, 480)), None);
+        assert_eq!(
+            minimap_jpg_mps_bounds(Some((96, 92)), Some(&wor), (0, 480)),
+            None
+        );
+        assert_eq!(
+            minimap_jpg_mps_bounds(Some((96, 92)), Some(&wor), (576, 0)),
             None
         );
     }

@@ -6,9 +6,9 @@ use jx2_ui::{
 use jx2_world::WorldMpsCoord;
 
 use crate::minimap::{
-    hide_exact_case_widgets, hide_widget, radar_splice_index, reparent_unlinked_to_root,
-    set_widget_button, splice_draw_list, strip_missing_sprites, RadarMapOverlay,
-    SCRIPT_WORLD_MAP_OPEN,
+    hide_exact_case_widgets, hide_widget, minimap_jpg_mps_bounds, radar_splice_index,
+    reparent_unlinked_to_root, set_widget_button, splice_draw_list, strip_missing_sprites,
+    RadarMapOverlay, SCRIPT_WORLD_MAP_OPEN,
 };
 
 pub const LEGACY_REGIONAL_MAP_HASH: u32 = 0x7d4f_1e51;
@@ -232,9 +232,19 @@ impl WorldMapOverlay {
     }
 
     pub(crate) fn draw_markers(&self, session: &GameSession, panel: RectI, list: &mut DrawList) {
-        let Some((mps_min, mps_max)) = session.active_map_mps_bounds() else {
+        let Some(mps_bounds) = session.active_map_mps_bounds() else {
             return;
         };
+        self.draw_markers_with_bounds(session, panel, mps_bounds, list);
+    }
+
+    pub(crate) fn draw_markers_with_bounds(
+        &self,
+        session: &GameSession,
+        panel: RectI,
+        (mps_min, mps_max): ((i32, i32), (i32, i32)),
+        list: &mut DrawList,
+    ) {
         let Some(proj) = WorldMapProjection::new(panel, mps_min, mps_max) else {
             return;
         };
@@ -423,6 +433,7 @@ pub(crate) fn draw_legacy_regional_map_overlay(
     };
 
     let mut radar_overlay = DrawList::default();
+    let mut jpg_bounds = None;
     if let (Some(jpg_hash), Some((jpg_w, jpg_h)), Some(wor)) =
         (radar.jpg_hash, radar.jpg_size, radar.active_wor)
     {
@@ -437,9 +448,14 @@ pub(crate) fn draw_legacy_regional_map_overlay(
                 src: None,
             }));
             radar_overlay.stats.quads += 1;
+            jpg_bounds = minimap_jpg_mps_bounds(radar.lt_region, Some(wor), (jpg_w, jpg_h));
         }
     }
-    overlay.draw_markers(session, panel, &mut radar_overlay);
+    if let Some(bounds) = jpg_bounds {
+        overlay.draw_markers_with_bounds(session, panel, bounds, &mut radar_overlay);
+    } else {
+        overlay.draw_markers(session, panel, &mut radar_overlay);
+    }
 
     if !radar_overlay.is_empty() {
         let splice_idx = radar_splice_index(screen, part);
