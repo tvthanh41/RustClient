@@ -1239,3 +1239,179 @@ fn cast_speed_zero_keeps_unscaled_release_frame_and_wait_ticks() {
         "zero 306_c CollisionSFX effects must be emitted when target dies before tick 12"
     );
 }
+
+#[test]
+fn empty_burst_time_left_click_skill_enforces_17_tick_cadence_and_blocks_rapid_clicks() {
+    let mut session = setup_session();
+    let skill_id = 483;
+    let combat_row = session
+        .sim
+        .world
+        .skills
+        .combat_row(skill_id)
+        .expect("starter skill 483 must exist in canonical skills.txt");
+    assert_eq!(
+        combat_row.burst_time, 0,
+        "starter skill 483 must have empty/0 BurstTime in canonical skills.txt"
+    );
+    session
+        .sim
+        .world
+        .local_skills
+        .apply_learned_level(skill_id, 1);
+
+    let near_pos = (ACTIVE_MPS.0 + 32, ACTIVE_MPS.1);
+    assert!(feed_packet(
+        &mut session.sim,
+        &npc_sync_packet(HOSTILE_NEAR_ID, near_pos, 0, 2)
+    ));
+
+    let local_key = session
+        .sim
+        .world
+        .local_player
+        .expect("local player must exist");
+
+    // First cast at tick T: Admitted, emits 1 outbound packet, total_frames == 17 at attack_speed = 100.
+    let entry_tick = session.sim.loop_rate;
+    let decision = session.request_cast(skill_id, CastTarget::Entity(HOSTILE_NEAR_ID));
+    assert!(
+        matches!(decision, CastDecision::Admitted(_)),
+        "expected first cast Admitted, got {decision:?}"
+    );
+    assert_eq!(session.drain_outbound_packets().len(), 1);
+    let cast = session
+        .sim
+        .world
+        .get(local_key)
+        .expect("local entity")
+        .active_cast
+        .expect("active_cast attached");
+    assert_eq!(cast.total_frames, 17);
+    assert_eq!(
+        session.sim.world.cooldowns.action_deadline(skill_id),
+        Some(entry_tick + 17)
+    );
+
+    // Immediate repeated clicks at ticks T..T+16 must be rejected with exact OnCooldown remaining ticks and emit 0 packets.
+    let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
+    let mut now = Instant::now();
+    for tick_offset in 0u64..17 {
+        if tick_offset > 0 {
+            now += TICK_DURATION;
+            let _ = session.update_simulated(TICK_DURATION, now, &camera);
+        }
+        let repeat = session.request_cast(skill_id, CastTarget::Entity(HOSTILE_NEAR_ID));
+        assert_eq!(
+            repeat,
+            CastDecision::Rejected(CastRejection::OnCooldown {
+                remaining_ticks: 17 - tick_offset,
+            }),
+            "expected OnCooldown with remaining_ticks={} at tick offset {tick_offset}, got {repeat:?}",
+            17 - tick_offset
+        );
+        assert_eq!(
+            session.sim.world.cooldowns.action_deadline(skill_id),
+            Some(entry_tick + 17),
+            "cooldown deadline must remain entry_tick + 17 at tick offset {tick_offset}"
+        );
+        assert!(
+            session.drain_outbound_packets().is_empty(),
+            "expected 0 outbound packets on rejected cast at tick offset {tick_offset}"
+        );
+    }
+
+    // Advance to tick T+17: animation and cooldown complete -> 2nd cast Admitted and emits 1 packet.
+    now += TICK_DURATION;
+    let _ = session.update_simulated(TICK_DURATION, now, &camera);
+    let decision2 = session.request_cast(skill_id, CastTarget::Entity(HOSTILE_NEAR_ID));
+    assert!(
+        matches!(decision2, CastDecision::Admitted(_)),
+        "expected second cast Admitted at T+17, got {decision2:?}"
+    );
+    assert_eq!(session.drain_outbound_packets().len(), 1);
+}
+
+#[test]
+fn ankylose_boundary_blocks_recast_after_release_frame_until_total_frames() {
+    let mut session = setup_session();
+    let skill_id = 9001;
+    session.sim.world.skills = jx2_world::SkillTable::parse(
+        b"ID\tName\tType\tMaxLevel\tMaxExpandLevel\tBurstTime\tAnkyloseTime\tCastInLeftKey\n\
+          9001\tAnkyloseFixture\t1\t10\t10\t10\t8\t1\n",
+    );
+    session
+        .sim
+        .world
+        .local_skills
+        .apply_learned_level(skill_id, 1);
+
+    assert!(feed_packet(
+        &mut session.sim,
+        &npc_sync_packet(HOSTILE_NEAR_ID, ACTIVE_MPS, 0, 2)
+    ));
+
+    let local_key = session
+        .sim
+        .world
+        .local_player
+        .expect("local player must exist");
+
+    let entry_tick = session.sim.loop_rate;
+    let decision = session.request_cast(skill_id, CastTarget::Entity(HOSTILE_NEAR_ID));
+    assert!(
+        matches!(decision, CastDecision::Admitted(_)),
+        "expected Admitted for fixture skill, got {decision:?}"
+    );
+    assert_eq!(session.drain_outbound_packets().len(), 1);
+
+    let cast = session
+        .sim
+        .world
+        .get(local_key)
+        .expect("local entity")
+        .active_cast
+        .expect("active_cast attached");
+    assert_eq!(cast.release_frame, 10);
+    assert_eq!(cast.total_frames, 18);
+    assert_eq!(
+        session.sim.world.cooldowns.action_deadline(skill_id),
+        Some(entry_tick + 18)
+    );
+
+    // Step past release_frame (tick 10) and verify cooldown deadline is NOT shortened:
+    // casts at T+11..T+17 remain blocked by OnCooldown until T+18.
+    let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
+    let mut now = Instant::now();
+    for tick_offset in 1u64..=17 {
+        now += TICK_DURATION;
+        let _ = session.update_simulated(TICK_DURATION, now, &camera);
+        if tick_offset >= 11 {
+            let blocked = session.request_cast(skill_id, CastTarget::Entity(HOSTILE_NEAR_ID));
+            assert_eq!(
+                blocked,
+                CastDecision::Rejected(CastRejection::OnCooldown {
+                    remaining_ticks: 18 - tick_offset,
+                }),
+                "expected OnCooldown with remaining_ticks={} during ankylose at T+{tick_offset}, got {blocked:?}",
+                18 - tick_offset
+            );
+            assert_eq!(
+                session.sim.world.cooldowns.action_deadline(skill_id),
+                Some(entry_tick + 18),
+                "release frame must not shorten cooldown deadline at T+{tick_offset}"
+            );
+            assert!(session.drain_outbound_packets().is_empty());
+        }
+    }
+
+    // At T+18, full release_frame + scaled_ankylose has elapsed -> cast Admitted.
+    now += TICK_DURATION;
+    let _ = session.update_simulated(TICK_DURATION, now, &camera);
+    let decision2 = session.request_cast(skill_id, CastTarget::Entity(HOSTILE_NEAR_ID));
+    assert!(
+        matches!(decision2, CastDecision::Admitted(_)),
+        "expected cast Admitted at T+18, got {decision2:?}"
+    );
+    assert_eq!(session.drain_outbound_packets().len(), 1);
+}

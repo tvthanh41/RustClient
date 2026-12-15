@@ -2115,7 +2115,10 @@ fn apply_attack_cast_state(world: &mut WorldState, key: EntityKey, decoded: &Dec
     }
     let action_rate = ((decoded.param4 >> 16) & 0xff) * 10;
     let combat_row = world.skills.combat_row(decoded.skill_id);
-    let burst_time = combat_row.map_or(17, |r| r.burst_time).max(1);
+    let burst_time = combat_row
+        .map(|r| r.burst_time)
+        .filter(|&v| v > 0)
+        .unwrap_or(17);
     let existing_delay = if world.local_player == Some(key) {
         world
             .get(key)

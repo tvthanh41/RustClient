@@ -2514,8 +2514,7 @@ impl WorldState {
     ///   `set_entity_subcell_pos`, transitioning to `NpcDoing::Stand` upon arrival.
     /// - For `Attack` with `active_cast == Some(cast)`, advances `cur_frame`; when `!cast.released`
     ///   and `cur_frame >= cast.release_frame`, marks `cast.released = true`, transitions
-    ///   `Attack -> Cast`, pushes a `CastReleaseEvent` into `self.cast_release_events`, and
-    ///   records local-player cooldown via `self.cooldowns.record_cooldown`. Once
+    ///   `Attack -> Cast`, and pushes a `CastReleaseEvent` into `self.cast_release_events`. Once
     ///   `cur_frame >= cast.total_frames` (either during `Attack` when `release_frame == total_frames`
     ///   or during `Cast`), clears `active_cast = None` and transitions to `NpcDoing::Stand`
     ///   (`cur_frame = 0`).
@@ -2667,16 +2666,6 @@ impl WorldState {
                             self.cast_release_events.push(release_ev);
                             if is_zero_missile {
                                 self.pending_missile_spawns.push(release_ev);
-                            }
-                            if Some(key) == self.local_player {
-                                self.cooldowns.record_cooldown(
-                                    cast.skill_id,
-                                    self.current_tick,
-                                    0,
-                                    cast.cooldown_delay_ticks,
-                                    0,
-                                    self.local_skills.timing_adjust(cast.skill_id) as i32,
-                                );
                             }
                         }
                         if entity.cur_frame >= cast.total_frames {

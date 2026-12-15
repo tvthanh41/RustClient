@@ -1,6 +1,6 @@
 # TASK-22-98A: Fix Basic-Attack / Empty `BurstTime` Rapid-Click Exploit & Release-Frame Cooldown Truncation
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1h — stop and re-plan before exceeding 2h
@@ -69,3 +69,5 @@ In `crates/jx2-world/src/world.rs` (`WorldState::step_entity_tick`, `NpcDoing::A
 - `cargo clippy -p jx2-app -p jx2-world --tests -- -D warnings` passes cleanly.
 
 ## Log
+
+- `2026-12-15`: Completed `TASK-22-98A` (`exec-1` `gemini-4-neon-low`, `fix-1-1` `gemini-4-neon-high`, `review-1-2` `gemini-4-neon-high` APPROVED). Filtered non-positive `BurstTime` before `.unwrap_or(17)` in `GameSession::request_cast` and `apply_attack_cast_state`, removed redundant release-frame cooldown overwrite in `WorldState::step_entity_tick`, and verified with `combat_cast_stages_tests` (10/10) and `combat_cast_fsm_tests` (15/15).

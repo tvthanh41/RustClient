@@ -138,7 +138,7 @@ fn active_cast_transitions_attack_to_cast_at_release_and_stand_on_completion() {
         assert_eq!(e.life_percent, 100);
     }
 
-    // Tick 3: release_frame reached -> Attack -> Cast, emit 1 CastReleaseEvent, record cooldown.
+    // Tick 3: release_frame reached -> Attack -> Cast, emit 1 CastReleaseEvent (cooldown is recorded at cast entry, not on release).
     world.step_single_tick(3);
     assert_eq!(world.current_tick, 3);
     let events = world.drain_cast_release_events();
@@ -152,11 +152,7 @@ fn active_cast_transitions_attack_to_cast_at_release_and_stand_on_completion() {
             tick: 3,
         }]
     );
-    assert_eq!(world.cooldowns.action_deadline(101), Some(3));
-    assert_eq!(
-        world.cooldowns.remaining_ticks(101, 3, &world.skill_mutex),
-        10
-    );
+    assert_eq!(world.cooldowns.action_deadline(101), None);
     let e = world.get(key).unwrap();
     assert_eq!(e.doing, NpcDoing::Cast);
     assert_eq!(e.cur_frame, 3);
@@ -1014,6 +1010,9 @@ fn s2c_0x26_apply_attack_cast_state_resolves_lua_interval_for_local_and_zero_for
             cast_seq: 1,
         });
     }
+    sim.world
+        .cooldowns
+        .record_cooldown(301, sim.world.current_tick, 6, 15, 0, 0);
     assert!(
         sim.apply_decoded_server_packet(&ServerPacket::NpcCommandSync(S2cNpcCommandSync {
             npc_id: 1001,
@@ -1055,13 +1054,14 @@ fn s2c_0x26_apply_attack_cast_state_resolves_lua_interval_for_local_and_zero_for
         .expect("remote active_cast after S2C 0x26");
     assert_eq!(remote_cast.cooldown_delay_ticks, 0);
 
-    // Stepping past release_frame (2) records local cooldown (15) and leaves remote cooldown unaffected.
+    // Stepping past release_frame (2) preserves entry-recorded cooldown (total_frames=6 + delay=15 - 2 ticks = 19)
+    // and leaves remote cooldown unaffected.
     sim.step_ticks(2);
     assert_eq!(
         sim.world
             .cooldowns
             .remaining_ticks(301, sim.world.current_tick, &sim.world.skill_mutex),
-        15
+        19
     );
 
     let _ = fs::remove_dir_all(&temp_root);
@@ -1236,4 +1236,124 @@ fn remote_attack_command_replaces_active_attack_but_is_rejected_during_cast() {
     let remote = world.get(remote_key).expect("remote");
     assert_eq!(remote.doing, NpcDoing::Cast);
     assert_eq!(remote.cur_frame, 2);
+}
+
+#[test]
+fn step_entity_tick_release_frame_preserves_entry_recorded_cooldown_deadline() {
+    let (mut world, key) = create_cast_world();
+    let target = WireAttackTarget::GroundMps { x: 1024, y: 2048 };
+    let entry_tick: u64 = 10;
+    let release_frame: u32 = 10;
+    let scaled_ankylose: u32 = 8;
+    let total_frames: u32 = release_frame + scaled_ankylose;
+
+    world.current_tick = entry_tick;
+    let entity = world.get_mut(key).expect("caster exists");
+    assert!(entity.apply_command(NpcCommand::Attack {
+        target_x: 1024,
+        target_y: 2048,
+        frames: Some(total_frames as u16),
+    }));
+    entity.active_cast = Some(ActiveCastState {
+        skill_id: 101,
+        skill_level: 1,
+        target,
+        release_frame,
+        total_frames,
+        released: false,
+        cooldown_delay_ticks: 0,
+        cast_seq: 1,
+    });
+    world
+        .cooldowns
+        .record_cooldown(101, entry_tick, total_frames, 0, 0, 0);
+
+    let expected_deadline = entry_tick + u64::from(total_frames);
+    assert_eq!(
+        world.cooldowns.action_deadline(101),
+        Some(expected_deadline)
+    );
+
+    // Step across release_frame (tick 20): release event fires, but cooldown deadline
+    // must remain T + release_frame + scaled_ankylose (28), not T + release_frame (20).
+    for step in 1..=release_frame {
+        world.step_single_tick(entry_tick + u64::from(step));
+    }
+    assert_eq!(world.drain_cast_release_events().len(), 1);
+    assert_eq!(
+        world.cooldowns.action_deadline(101),
+        Some(expected_deadline)
+    );
+    assert_eq!(
+        world.cooldowns.remaining_ticks(
+            101,
+            entry_tick + u64::from(release_frame),
+            &world.skill_mutex
+        ),
+        u64::from(scaled_ankylose)
+    );
+}
+
+#[test]
+fn inbound_s2c_attack_zero_burst_time_defaults_to_17_frames() {
+    let (mut world, _local_key) = create_cast_world();
+    world.skills = SkillTable::parse(
+        b"ID\tName\tType\tMaxLevel\tMaxExpandLevel\tBurstTime\n\
+          483\tZeroBurstSkill\t1\t10\t10\t0\n",
+    );
+    assert_eq!(
+        world
+            .skills
+            .combat_row(483)
+            .expect("skill 483 row")
+            .burst_time,
+        0
+    );
+
+    let mut handler = WorldSyncHandler::new();
+    let remote_key = spawn_remote_npc_via_sync(&mut world, &mut handler, 2002);
+
+    // 100% speed (wire byte 10 -> action_rate = 100): burst_time == 0 must default to 17, not clamp to 1.
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 2002,
+            cmd_kind: NpcCommandKind::Attack,
+            param_x: 400,
+            param_y: 500,
+            param_z: (1 << 16) | 483,
+            extra: 0,
+            skill_params: Some((10 << 16, 0)),
+        }),
+        1,
+    );
+    let cast_100 = world
+        .get(remote_key)
+        .unwrap()
+        .active_cast
+        .expect("active_cast for 100% speed");
+    assert_eq!(cast_100.release_frame, 17);
+    assert_eq!(cast_100.total_frames, 21);
+
+    // action_rate == 0 fallback path must also default burst_time == 0 to 17.
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 2002,
+            cmd_kind: NpcCommandKind::Attack,
+            param_x: 400,
+            param_y: 500,
+            param_z: (1 << 16) | 483,
+            extra: 0,
+            skill_params: Some((0, 0)),
+        }),
+        2,
+    );
+    let cast_zero_rate = world
+        .get(remote_key)
+        .unwrap()
+        .active_cast
+        .expect("active_cast for action_rate == 0");
+    assert_eq!(cast_zero_rate.release_frame, 17);
+    assert_eq!(cast_zero_rate.total_frames, 21);
 }

@@ -7402,9 +7402,9 @@ impl GameSession {
             let base_burst_time = level_data
                 .as_ref()
                 .and_then(|d| d.attr_value("skill_burst_time"))
-                .or_else(|| combat_row.map(|r| r.burst_time))
-                .unwrap_or(17)
-                .max(1);
+                .filter(|&v| v > 0)
+                .or_else(|| combat_row.map(|r| r.burst_time).filter(|&v| v > 0))
+                .unwrap_or(17);
             let base_ankylose_time = level_data
                 .as_ref()
                 .and_then(|d| d.attr_value("skill_ankylose_time"))
