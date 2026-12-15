@@ -117,17 +117,19 @@ impl NpcDoing {
     /// - Entry 7 (`Attack`) and Entry 8 (`Cast`) map to `LogicalAction::Attack1`.
     /// - Entry 9 (`Hurt`) and Entry 12 (`Hurt2`) map to `LogicalAction::Hurt`.
     /// - Entry 10 (`Knockdown`) maps to `LogicalAction::Knockdown`.
-    /// - Entry 11 (`GetUp`) maps to `LogicalAction::GetUp`.
-    /// - Entry 20 (`Revive`) and Entry 22 (`MovePos`) map to `LogicalAction::GetUp`.
-    /// - Entry 23 (`KnockBack`) and Entry 24 (`Drag`) map to `LogicalAction::Knockback`.
-    /// - Entry 13 (`SpecialSkill`) and Entry 27 (`RunAttackMagic`) map to `LogicalAction::Attack1`.
-    /// - Entry 18 (`ManyAttack`) and Entry 26 (`None2`) map to `LogicalAction::Attack2`.
+    ///
+    /// Maps remaining `KNpc::Paint` switch entries (`0x004a2574`) onto their fallback `LogicalAction`:
+    /// - `SpecialSkill` (`13`), `RunAttack` (`17`), and `RunAttackMagic` (`27`) call `0x463760` (`0x004a1697`/`0x004a16f5`); `Attack1` is the static fallback.
+    /// - `Special1..=Special3` (`14..=16`) call `0x463760` (`0x004a1753`/`0x004a17b1`/`0x004a17c9`); `CritAttack` is the fallback when `active_cast` is `None`.
+    /// - `JumpAttack` (`19` at `0x004a20e0 -> 0x004fb690`) and `Special4` (`25` at `0x004a2139`) map to `LogicalAction::CritAttack`.
+    /// - `Stall` (`21` at `0x004a112f`) and `Pet` (`28` at `0x004a2156`) map to `LogicalAction::NormalStand`.
+    /// - `GetUp` (`11` at `0x004a209c`), `Revive` (`20` at `0x004a1567`), and `MovePos` (`22` at `0x004a1567`) map to `LogicalAction::GetUp`.
+    /// - `KnockBack` (`23` at `0x004a15fc`) and `Drag` (`24` at `0x004a15fc`) map to `LogicalAction::Knockback`.
+    /// - `ManyAttack` (`18` at `0x004a21c0`) and `None2` (`26` at `0x004a21c0`) map to `LogicalAction::Attack2`.
     /// - `Jump` maps to `LogicalAction::Run` as an approximation.
-    /// - `Stall` and `Pet` map to `LogicalAction::NormalStand`.
     ///
     /// This enum value is the metadata key: clip durations convert into FSM ticks
-    /// in [`crate::action_duration`]. Full visual parity for states `13..=28` stays open
-    /// (`TODO(FEAT-11-06-ANIM)`).
+    /// in [`crate::action_duration`].
     #[inline]
     pub fn to_logical_action(self) -> LogicalAction {
         match self {

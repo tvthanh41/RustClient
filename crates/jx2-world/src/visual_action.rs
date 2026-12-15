@@ -1,8 +1,8 @@
 //! Action mapping and visual playback ownership.
 //!
 //! Maps `NpcDoing (0..=28)` to `LogicalAction` and manages visual playback contracts:
-//! - States 0..=12 reflect verified action mappings; states 13..=28 are working
-//!   approximations pending full animation audit (`TODO(FEAT-11-06-ANIM)`).
+//! - States 0..=12 reflect verified action mappings; states 13..=28 map to their
+//!   `KNpc::Paint` (`0x004a2574`) handler targets and dynamic-skill fallbacks.
 //! - Visual playback elapsed time lives in `Model3D` / `PaperdollCharacter`.
 //!
 //! External task integration notes:
@@ -116,15 +116,25 @@ pub fn action_mapping(doing: NpcDoing) -> ActionMapping {
             "entries 14/15/16 -> 0x004a1753/0x004a17b1/0x004a17c9 (skill_res when active_cast is Some)",
             "CritAttack fallback remains valid when active_cast is None",
         ),
-        NpcDoing::Special4 | NpcDoing::JumpAttack => (
+        NpcDoing::Special4 => (
             MappingAssurance::Approximation,
-            "CritAttack group, no per-state handler body cited",
-            "special-attack grouping is an approved approximation",
+            "entry 25 -> 0x004a2139 calls 0x004ae9a0(1) and sets shadow/alpha flags",
+            "special-attack CritAttack fallback without a fixed action-table row",
         ),
-        NpcDoing::Stall | NpcDoing::Pet => (
+        NpcDoing::JumpAttack => (
             MappingAssurance::Approximation,
-            "NormalStand fallback, no dedicated action row",
-            "stall/pet have no verified stand clip; fallback is explicit",
+            "entry 19 -> 0x004a20e0 calls 0x004fb690 (mounted jump-attack dispatch)",
+            "CritAttack fallback when skill/mount action lookup is not resolved",
+        ),
+        NpcDoing::Stall => (
+            MappingAssurance::Approximation,
+            "entry 21 -> 0x004a112f calls 0x004ae9a0(1) (stall pose)",
+            "NormalStand fallback matching static stall idle pose",
+        ),
+        NpcDoing::Pet => (
+            MappingAssurance::Approximation,
+            "entry 28 -> 0x004a2156 calls 0x00463760 for kind == Player",
+            "NormalStand fallback when no pet action override is active",
         ),
         NpcDoing::Hurt => (
             MappingAssurance::Verified,

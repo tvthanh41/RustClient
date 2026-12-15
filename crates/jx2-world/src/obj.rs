@@ -115,6 +115,19 @@ impl ObjDataKindTable {
     }
 }
 
+/// Legacy `KObj` name/item ARGB color palette (`0x008f9494`, indexed by `color_or_flag` in
+/// `KObjSet::ClientAdd` `0x004f2c92` and consumed by `KObj::DrawName` `0x005ead67`).
+pub const OBJ_NAME_COLOR_PALETTE: [u32; 8] = [
+    0xfff5_f5f5,
+    0xff2b_a1fe,
+    0xff5f_f066,
+    0xffd5_64fe,
+    0xffff_c801,
+    0xffff_5a00,
+    0x0000_0000,
+    0xffff_ffff,
+];
+
 /// Client-side ground object synced via `S2C 0x2c..=0x2f`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroundObject {
@@ -146,6 +159,29 @@ impl GroundObject {
     #[must_use]
     pub const fn is_selectable(&self) -> bool {
         matches!(self.kind, 1 | 2 | 3 | 7 | 9)
+    }
+
+    /// Display name gated by `have_name` (`KObjSet::ClientAdd` `0x004f29a0`).
+    #[must_use]
+    pub fn display_name(&self) -> Option<&str> {
+        (self.have_name && !self.name.is_empty()).then_some(self.name.as_str())
+    }
+
+    /// Floating label ARGB color for pickable drops (`Item = 2`, `Money = 3`, `0x005ead39`).
+    #[must_use]
+    pub fn name_color_argb(&self) -> Option<u32> {
+        if !self.is_pickable() {
+            return None;
+        }
+        OBJ_NAME_COLOR_PALETTE
+            .get(usize::from(self.color_or_flag))
+            .copied()
+    }
+
+    /// `true` when an `Item` (`kind == 2`) drop has a pending one-shot drop sound (`0x004f2be9`).
+    #[must_use]
+    pub const fn should_play_drop_sound(&self) -> bool {
+        self.kind == 2 && self.sound_flag
     }
 }
 
@@ -249,6 +285,20 @@ impl GroundObjectTable {
 
     pub fn clear(&mut self) {
         self.objects.clear();
+    }
+
+    /// Drains `obj_id`s of `Item` ground objects with pending drop sounds and consumes
+    /// their `sound_flag` (matching `0x005eb128..0x005eb15a` play-once transition).
+    pub fn take_pending_drop_sounds(&mut self) -> Vec<u32> {
+        let mut out = Vec::new();
+        for obj in self.objects.values_mut() {
+            if obj.should_play_drop_sound() {
+                obj.sound_flag = false;
+                out.push(obj.obj_id);
+            }
+        }
+        out.sort_unstable();
+        out
     }
 
     #[must_use]

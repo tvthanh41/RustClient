@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use jx2_vfs::{FindFileMode, VirtualFileSystem};
-use jx2_world::{GlobalCombatFormulaConfig, LevelExpTable};
+use jx2_world::{GlobalCombatFormulaConfig, LevelExpTable, PlayerRebornTable, PlayerTitleTable};
 
 static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -190,4 +190,45 @@ fn level_exp_row_and_columns() {
     assert_eq!(table.next_level_exp(0, 0), None);
     assert_eq!(table.next_level_exp(100, 0), None);
     assert_eq!(table.next_level_exp(59, 6), None);
+}
+
+#[test]
+fn player_title_and_reborn_tables_parse_full_columns() {
+    let dir = TempVfsDir::new("title_reborn");
+    let title_tsv = concat!(
+        "GENRE\tDETAIL_TYPE\tCONTENT\tUNREPLACABLE\tUNREMOVABLE\tVERSION\tEXPIRE\tTYPE\tSCRIPTFILE\tEQUIPFUN\tUNEQUIPFUN\tICONPATH\tREMARK\r\n",
+        "10\t200\tGrandmaster\t1\t1\t3\t20261231\tSpecial\tscript.lua\ton_eq\ton_uneq\ticon.spr\tNote\r\n"
+    );
+    let reborn_tsv = concat!(
+        "reborn\tskill_cap\tstat_cap\r\n",
+        "1\t8\t450\r\n",
+        "5\t11\t650\r\n"
+    );
+    dir.write_file("settings/player/title.txt", title_tsv.as_bytes());
+    dir.write_file("settings/player_reborn.txt", reborn_tsv.as_bytes());
+    let vfs = VirtualFileSystem::new(&dir.root, FindFileMode::DiskFirst);
+
+    let titles = PlayerTitleTable::from_vfs(&vfs);
+    assert_eq!(titles.get(10, 200), Some("Grandmaster"));
+    let meta = titles.metadata(10, 200).expect("full title metadata");
+    assert_eq!(meta.unreplaceable, 1);
+    assert_eq!(meta.unremovable, 1);
+    assert_eq!(meta.version, 3);
+    assert_eq!(
+        (meta.expire_year, meta.expire_month, meta.expire_day),
+        (2026, 12, 31)
+    );
+    assert_eq!(meta.title_type, "Special");
+    assert_eq!(meta.script_file, "script.lua");
+    assert_eq!(meta.equip_fun, "on_eq");
+    assert_eq!(meta.unequip_fun, "on_uneq");
+    assert_eq!(meta.icon_path, "icon.spr");
+    assert_eq!(meta.remark, "Note");
+
+    let reborn = PlayerRebornTable::from_vfs(&vfs);
+    assert_eq!(reborn.skill_level_cap(1), Some(8));
+    assert_eq!(reborn.stat_cap(1), Some(450));
+    assert_eq!(reborn.skill_level_cap(5), Some(11));
+    assert_eq!(reborn.stat_cap(5), Some(650));
+    assert_eq!(reborn.stat_cap(6), None);
 }

@@ -3541,3 +3541,559 @@ fn npc_normal_initial_command_keeps_explicit_durations() {
         "the conflicting-metadata floored stagger completes after one tick"
     );
 }
+
+#[test]
+fn parity_23_03a_sync_opcodes_tags_reborn_and_effect_seams() {
+    use jx2_protocol::npc::S2cNpcTagValueSync;
+    use jx2_protocol::player::{
+        S2cAntiAddictionSync, S2cAttributeSetSync, S2cPlayerCharmSync, S2cPlayerFactionSync,
+        S2cPlayerSaveBlobSync,
+    };
+    use jx2_protocol::S2cSyncTaskValue;
+    use jx2_world::{NpcCommand, PlayerRebornTable, VisualClipMetadata};
+
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::default();
+    world.reborn_table = PlayerRebornTable::parse_raw_bytes(b"r\tskill\tstat\r\n1\t8\t450\r\n");
+
+    // 1. S2C 0x23 local player + task 0x602 reborn = 1 -> reborn_stat_cap wired to 450.
+    deliver(&mut world, &mut handler, player_sync(1001, "Hero"), 1);
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+            task_id: 0x602,
+            value: 1,
+        }),
+        1,
+    );
+    let local_key = world.local_player.unwrap();
+    assert_eq!(
+        world.local_stat_allocation_state().unwrap().reborn_stat_cap,
+        Some(450)
+    );
+
+    // 2. S2C 0x24 applies state_flags, packed_23 mantle, and mount_aura without altering life_percent.
+    let mut spawn = match npc_spawn(2002, (4 << 16) | 1, 128, 128, "M", 5, 1, 33, 4, 1) {
+        ServerPacket::NpcNormalSync(n) => n,
+        _ => unreachable!(),
+    };
+    spawn.state_flags = 0x0001; // male bit -> sex = 1
+    spawn.equipment.packed_23 = (3 << 11) | 42;
+    spawn.mount_aura_byte_c3 = 7;
+    spawn.mount_aura_flag_c4 = 1;
+    spawn.mount_aura_word_c5 = 99;
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcNormalSync(spawn),
+        2,
+    );
+    let remote_key = world.get_by_dw_id(2002).unwrap();
+    let remote = world.get(remote_key).unwrap();
+    assert_eq!(remote.sex, 1);
+    assert_eq!(remote.life_percent, 100);
+    assert_eq!(remote.decoded_mantle(), Some((42, 3)));
+    assert_eq!(world.mount_aura(remote_key), Some((7, true, 99)));
+
+    // 3. S2C 0x34 tag 0x0b cloak slot, 0x21 camp/current_camp (preserving route), 0x65 high_speed, 0x68 flag, and attrs.
+    let initial_route = world.get(remote_key).unwrap().route;
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 2002,
+            pairs: vec![
+                (0x0b, (1 << 12) | 321),
+                (0x21, (7 << 8) | 2),
+                (0x65, 1),
+                (0x68, 1),
+                (0x49, 77),
+            ],
+        }),
+        3,
+    );
+    let remote = world.get(remote_key).unwrap();
+    assert_eq!(remote.equipment.extra_slots[1], 321);
+    assert_eq!(remote.route, initial_route);
+    assert_eq!(remote.camp, 7);
+    assert_eq!(remote.current_camp, 3);
+    assert!(remote.allow_high_speed);
+    assert_ne!(remote.entity_flags & 0x4000_0000, 0);
+    assert_eq!(world.entity_attr(remote_key, 0x7c), Some(77));
+
+    // 4. Newly wired S2C 0x41, 0x70, 0x8d, 0x92, and 0xa4 head/tail clamping.
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::PlayerFactionSync(S2cPlayerFactionSync::new(6)),
+        4,
+    );
+    assert_eq!(world.local_faction(), Some(6));
+    assert_eq!(world.get(local_key).unwrap().stat_sync.faction, 6);
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::AttributeSetSync(S2cAttributeSetSync::new(2002, 0xa8, 2)),
+        4,
+    );
+    assert!(world.get(remote_key).unwrap().immobilize_root);
+    assert_eq!(world.entity_attr(remote_key, 0xa8), Some(2));
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::AntiAddictionSync(S2cAntiAddictionSync::new(2, 111, 222)),
+        4,
+    );
+    assert_eq!(
+        world
+            .get(local_key)
+            .unwrap()
+            .player_normal_sync_mirror
+            .anti_addiction,
+        AntiAddictionState {
+            kind: 2,
+            value_lo: 111,
+            value_hi: 222,
+        }
+    );
+
+    let mut blob = [0u8; 1024];
+    blob[..4].copy_from_slice(b"ABCD");
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::PlayerSaveBlobSync(Box::new(S2cPlayerSaveBlobSync::new(3, 4, blob))),
+        4,
+    );
+    assert_eq!(world.local_save_blob(3), Some(b"ABCD".as_slice()));
+
+    let mut head = [0u8; 20];
+    head[0..4].copy_from_slice(&123i32.to_le_bytes());
+    head[4..8].copy_from_slice(&(-5i32).to_le_bytes());
+    head[8..12].copy_from_slice(&200_000_000i32.to_le_bytes());
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::PlayerCharmSync(S2cPlayerCharmSync {
+            head,
+            charm: 55,
+            tail: 12_345i32.to_le_bytes(),
+        }),
+        4,
+    );
+    assert_eq!(world.get(local_key).unwrap().charm, 55);
+    assert_eq!(world.local_reborn_attr_tails(), (123, 0, 0x05f5_e0ff, 9999));
+
+    // 5. S2C 0x26 KnockBack/Drag ignore MPS target coords and S2C 0x27 newly mapped states (no unhandled bump).
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 2002,
+            cmd_kind: NpcCommandKind::from(0x16),
+            param_x: 777,
+            param_y: 256,
+            param_z: 20,
+            extra: 0,
+            skill_params: None,
+        }),
+        5,
+    );
+    let remote = world.get(remote_key).unwrap();
+    assert_eq!(remote.doing, NpcDoing::KnockBack);
+    assert_eq!(remote.target_mps, None);
+    assert_eq!(remote.last_skill_id, 777);
+
+    let unhandled_before = handler.stats.unhandled_subcommands;
+    for st in [1u8, 2, 7, 8, 0x0a, 0x0d, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14] {
+        deliver(
+            &mut world,
+            &mut handler,
+            ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
+                id: 2002,
+                cmd_state: st,
+                param1: 0,
+                param2: 0,
+                param3: 0,
+                flag: 1,
+            }),
+            6,
+        );
+    }
+    assert_eq!(handler.stats.unhandled_subcommands, unhandled_before);
+
+    // 6. ankylose_speed_rate scaling + 2-tick post-sleep send_command debounce vs send_forced_command.
+    world.prepare_action_durations(
+        local_key,
+        &[VisualClipMetadata {
+            action: jx2_render::LogicalAction::Attack1,
+            clip_name: "atk".to_string(),
+            num_frames: 12,
+            frame_interval_ms: 100.0,
+            total_duration_ms: 1200.0,
+            speed_percent: 100,
+        }],
+    );
+    world
+        .get_mut(local_key)
+        .unwrap()
+        .stat_sync
+        .ankylose_speed_rate = 200;
+    let resolved = world
+        .get_mut(local_key)
+        .unwrap()
+        .resolve_command_duration(NpcDoing::Cast, None);
+    assert!(resolved.frames > 0 && resolved.frames < 22);
+
+    world.current_tick = 10;
+    let _ = world.apply_local_sleep_bit_at(1001, true, 10);
+    assert!(!world.active_local_effect_resource_ids().is_empty());
+    let _ = world.apply_local_sleep_bit_at(1001, false, 15);
+    assert!(world.active_local_effect_resource_ids().is_empty());
+    world.current_tick = 16;
+    assert!(!world
+        .send_command(
+            local_key,
+            NpcCommand::Walk {
+                target_mps_x: 500,
+                target_mps_y: 500,
+            },
+        )
+        .unwrap());
+    assert!(world
+        .send_forced_command(
+            local_key,
+            NpcCommand::Walk {
+                target_mps_x: 500,
+                target_mps_y: 500,
+            },
+        )
+        .unwrap());
+    world.current_tick = 17;
+    assert!(world
+        .send_command(
+            local_key,
+            NpcCommand::Walk {
+                target_mps_x: 520,
+                target_mps_y: 520,
+            },
+        )
+        .unwrap());
+}
+
+#[test]
+fn parity_23_03a_review_fixes_regression() {
+    use jx2_protocol::npc::S2cNpcTagValueSync;
+    use jx2_protocol::player::{S2cAttributeSetSync, S2cPlayerFactionSync, S2cPlayerSaveBlobSync};
+    use jx2_world::NpcCommand;
+
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::default();
+
+    // Finding 5: S2C 0x41 arriving before S2C 0x23 mirrors onto bound entity,
+    // and unbind(true) clears local_faction, local_save_blobs, local_reborn_attr_tails, loaded_local_effect_3e.
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::PlayerFactionSync(S2cPlayerFactionSync::new(9)),
+        1,
+    );
+    assert_eq!(world.local_faction(), Some(9));
+    deliver(&mut world, &mut handler, player_sync(1001, "Hero"), 1);
+    let local_key = world.local_player.unwrap();
+    assert_eq!(world.get(local_key).unwrap().stat_sync.faction, 9);
+
+    let mut blob = [0u8; 1024];
+    blob[..2].copy_from_slice(b"XY");
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::PlayerSaveBlobSync(Box::new(S2cPlayerSaveBlobSync::new(1, 2, blob))),
+        1,
+    );
+    let _ = world.apply_local_sleep_bit_at(1001, true, 1);
+    assert!(!world.active_local_effect_resource_ids().is_empty());
+
+    world.unbind_local_player_counterpart(true);
+    assert_eq!(world.local_faction(), None);
+    assert_eq!(world.local_save_blob(1), None);
+    assert_eq!(world.local_reborn_attr_tails(), (0, 0, 0, 0));
+    assert!(world.active_local_effect_resource_ids().is_empty());
+
+    // Re-bind local player for remaining checks.
+    deliver(&mut world, &mut handler, player_sync(1001, "Hero"), 2);
+    let local_key = world.local_player.unwrap();
+
+    // Finding 5b: S2C 0x24 state_flags bits 0x0008 (ride) and 0x1000 (stall) are Player-only.
+    let mut monster_spawn = match npc_spawn(3003, (4 << 16) | 1, 128, 128, "M", 1, 1, 44, 4, 1) {
+        ServerPacket::NpcNormalSync(n) => n,
+        _ => unreachable!(),
+    };
+    monster_spawn.kind = 0; // non-player
+    monster_spawn.state_flags = 0x1008;
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcNormalSync(monster_spawn),
+        2,
+    );
+    let monster_key = world.get_by_dw_id(3003).unwrap();
+    let monster = world.get(monster_key).unwrap();
+    assert!(!monster.equipment.is_riding);
+    assert!(!monster.hidden_by_state_flag);
+
+    // Finding 1: S2C 0x34 tags (0x21, 0x6c/0x6d/0x7c/0x7d, 0x22, 0x66/0x67, 0x68, 0x71, 0x0b, 0x43).
+    let prev_route = monster.route;
+    let prev_extra2 = monster.equipment.extra_slots[2];
+    let prev_extra4 = monster.equipment.extra_slots[4];
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 3003,
+            pairs: vec![
+                (0x21, (3 << 8) | 0xff), // low=255 -> current_camp=current_camp_from_camp(3)=1
+                (0x6c, 111),             // set ac0[111]
+                (0x7c, 222),             // set ae0[222]
+                (0x22, 2),               // immobilize_root (bit 1) + attr 0xa8
+                (0x66, 0x2345),          // ((0x2000)<<4) + 0x345 = 0x20345 -> attr 0x17d
+                (0x67, 0xf123),          // ((0xf000)<<4) + 0x123 = 0xf0123 -> attr 0x17e
+                (0x68, 2),               // bit 0 is 0 -> clear 0x4000_0000
+                (0x71, 1),               // (value as i16) > 0 -> hidden_by_state_flag = true
+                (0x0b, (-42i16) as u16), // (value as i16) < 0 -> id = value & 0x0fff -> extra_slots[1] = 0x0fd6
+                (0x43, 20),              // attr 0xa2 = +20 -> ankylose_speed_rate = 120
+            ],
+        }),
+        3,
+    );
+    let m = world.get(monster_key).unwrap();
+    assert_eq!(m.route, prev_route);
+    assert_eq!(m.camp, 3);
+    assert_eq!(m.current_camp, 1);
+    assert_eq!(m.equipment.extra_slots[2], prev_extra2);
+    assert_eq!(m.equipment.extra_slots[4], prev_extra4);
+    assert!(world
+        .entity_state_effects_ac0(monster_key)
+        .is_some_and(|s| s.contains(&111)));
+    assert!(world
+        .entity_state_effects_ae0(monster_key)
+        .is_some_and(|s| s.contains(&222)));
+    assert!(m.immobilize_root);
+    assert_eq!(world.entity_attr(monster_key, 0xa8), Some(2));
+    assert_eq!(world.entity_attr(monster_key, 0x17d), Some(0x2_0345));
+    assert_eq!(world.entity_attr(monster_key, 0x17e), Some(0xf_0123));
+    assert_eq!(m.entity_flags & 0x4000_0000, 0);
+    assert!(m.hidden_by_state_flag);
+    assert_eq!(m.equipment.extra_slots[0], (-42i16 as u16) & 0x0fff);
+    assert_eq!(m.stat_sync.ankylose_speed_rate, 120);
+    assert_eq!(world.entity_attr(monster_key, 0xa2), Some(20));
+
+    // Tags 0x6d & 0x7d erase from ac0 & ae0, tag 0x71 <= 0 clears hidden_by_state_flag,
+    // and negative tag 0x43 (-20) converts to 80% ankylose_speed_rate while keeping attr 0xa2 = -20.
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 3003,
+            pairs: vec![
+                (0x6d, 111),
+                (0x7d, 222),
+                (0x71, (-1i16) as u16),
+                (0x43, (-20i16) as u16),
+            ],
+        }),
+        3,
+    );
+    assert!(world
+        .entity_state_effects_ac0(monster_key)
+        .is_none_or(|s| !s.contains(&111)));
+    assert!(world
+        .entity_state_effects_ae0(monster_key)
+        .is_none_or(|s| !s.contains(&222)));
+    let m = world.get(monster_key).unwrap();
+    assert!(!m.hidden_by_state_flag);
+    assert_eq!(m.stat_sync.ankylose_speed_rate, 80);
+    assert_eq!(world.entity_attr(monster_key, 0xa2), Some(-20));
+
+    // Attr 0xa2 via S2C 0x70 converts 0-based bonus to 100-based ankylose_speed_rate while keeping raw attr 0xa2.
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::AttributeSetSync(S2cAttributeSetSync::new(3003, 0xa2, 20)),
+        3,
+    );
+    assert_eq!(
+        world
+            .get(monster_key)
+            .unwrap()
+            .stat_sync
+            .ankylose_speed_rate,
+        120
+    );
+    assert_eq!(world.entity_attr(monster_key, 0xa2), Some(20));
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::AttributeSetSync(S2cAttributeSetSync::new(3003, 0xa2, -20)),
+        3,
+    );
+    assert_eq!(
+        world
+            .get(monster_key)
+            .unwrap()
+            .stat_sync
+            .ankylose_speed_rate,
+        80
+    );
+    assert_eq!(world.entity_attr(monster_key, 0xa2), Some(-20));
+
+    // Finding 3: S2C 0x27 cmd_state == 1 only stands for {SpecialSkill, RunAttack, Stand, Revive, RunAttackMagic, Pet}.
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 3003,
+            cmd_kind: NpcCommandKind::from(5), // Hurt
+            param_x: 10,
+            param_y: 0,
+            param_z: 0,
+            extra: 0,
+            skill_params: None,
+        }),
+        4,
+    );
+    assert_eq!(world.get(monster_key).unwrap().doing, NpcDoing::Hurt);
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
+            id: 3003,
+            cmd_state: 1,
+            param1: 0,
+            param2: 0,
+            param3: 0,
+            flag: 0,
+        }),
+        4,
+    );
+    assert_eq!(world.get(monster_key).unwrap().doing, NpcDoing::Hurt);
+
+    // Advance ticks so Hurt finishes back to Stand before triggering 0x13 (RunAttackMagic), then verify 0x27 cmd_state == 1 stands it.
+    for _ in 0..30 {
+        world.step_single_tick(0);
+    }
+    assert_eq!(world.get(monster_key).unwrap().doing, NpcDoing::Stand);
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
+            id: 3003,
+            cmd_state: 0x13, // RunAttackMagic
+            param1: 0,
+            param2: 0,
+            param3: 0,
+            flag: 0,
+        }),
+        4,
+    );
+    assert_eq!(
+        world.get(monster_key).unwrap().doing,
+        NpcDoing::RunAttackMagic
+    );
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
+            id: 3003,
+            cmd_state: 1,
+            param1: 0,
+            param2: 0,
+            param3: 0,
+            flag: 0,
+        }),
+        4,
+    );
+    assert_eq!(world.get(monster_key).unwrap().doing, NpcDoing::None);
+
+    // S2C 0x27 cmd_state == 0x0f packs (param2 << 16) + param1 into skill_id and calls Attack.
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
+            id: 3003,
+            cmd_state: 0x0f,
+            param1: 42,
+            param2: 5,
+            param3: 0,
+            flag: 0,
+        }),
+        4,
+    );
+    let m = world.get(monster_key).unwrap();
+    assert_eq!(m.doing, NpcDoing::Attack);
+    assert_eq!(m.last_skill_id, 42);
+    assert_eq!(m.last_skill_level, 5);
+
+    // Finding 3b: S2C 0x26 Drag ignores param_x/y/z (does not set target_mps) and S2C 0x26 updates world.current_tick & dispatches via send_forced_command.
+    let sleep_tick = world.current_tick + 1;
+    let wake_tick = sleep_tick + 5;
+    let _ = world.apply_local_sleep_bit_at(1001, true, sleep_tick);
+    let _ = world.apply_local_sleep_bit_at(1001, false, wake_tick);
+    assert!(!world
+        .send_command(
+            local_key,
+            NpcCommand::Jump {
+                target_mps_x: 600,
+                target_mps_y: 600,
+            },
+        )
+        .unwrap());
+    assert!(world
+        .send_forced_command(
+            local_key,
+            NpcCommand::Walk {
+                target_mps_x: 600,
+                target_mps_y: 600,
+            },
+        )
+        .unwrap());
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 1001,
+            cmd_kind: NpcCommandKind::from(0x0e), // SpecialSkill (accepted by local_player_accepts_command)
+            param_x: 320,
+            param_y: 480,
+            param_z: 0,
+            extra: 0,
+            skill_params: None,
+        }),
+        wake_tick + 1,
+    );
+    assert_eq!(world.current_tick, wake_tick + 1);
+    assert_eq!(world.get(local_key).unwrap().doing, NpcDoing::SpecialSkill);
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 3003,
+            cmd_kind: NpcCommandKind::from(0x17), // Drag
+            param_x: 999,
+            param_y: 888,
+            param_z: 777,
+            extra: 0,
+            skill_params: None,
+        }),
+        17,
+    );
+    let m = world.get(monster_key).unwrap();
+    assert_eq!(m.doing, NpcDoing::Drag);
+    assert_eq!(m.target_mps, None);
+}

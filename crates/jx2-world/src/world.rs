@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use slotmap::SlotMap;
@@ -401,8 +401,18 @@ pub struct WorldState {
     pub combat_formula: crate::attr_tables::GlobalCombatFormulaConfig,
     pub level_exp: crate::attr_tables::LevelExpTable,
     pub title_table: crate::attr_tables::PlayerTitleTable,
+    pub reborn_table: crate::attr_tables::PlayerRebornTable,
+    pub npc_effects: crate::player_effect::NpcEffectTable,
     local_task_0x602: Option<i32>,
     local_reborn_hi: Option<(u8, u8)>,
+    local_faction: Option<u8>,
+    local_save_blobs: HashMap<u8, Vec<u8>>,
+    local_reborn_attr_tails: (i32, i32, i32, i32),
+    entity_attrs: HashMap<EntityKey, HashMap<u32, i32>>,
+    state_effects_ac0: HashMap<EntityKey, BTreeSet<i32>>,
+    state_effects_ae0: HashMap<EntityKey, BTreeSet<i32>>,
+    mount_auras: HashMap<EntityKey, (u8, bool, u16)>,
+    loaded_local_effect_3e: Option<String>,
     vfs: Option<Arc<VirtualFileSystem>>,
     skill_level_cache: HashMap<(u16, u8), Option<jx2_combat::SkillLevelData>>,
 }
@@ -449,8 +459,18 @@ impl WorldState {
             combat_formula: Default::default(),
             level_exp: Default::default(),
             title_table: Default::default(),
+            reborn_table: Default::default(),
+            npc_effects: Default::default(),
             local_task_0x602: None,
             local_reborn_hi: None,
+            local_faction: None,
+            local_save_blobs: HashMap::new(),
+            local_reborn_attr_tails: (0, 0, 0, 0),
+            entity_attrs: HashMap::new(),
+            state_effects_ac0: HashMap::new(),
+            state_effects_ae0: HashMap::new(),
+            mount_auras: HashMap::new(),
+            loaded_local_effect_3e: None,
             vfs: None,
             skill_level_cache: HashMap::new(),
         }
@@ -941,6 +961,8 @@ impl WorldState {
         world.combat_formula = crate::attr_tables::GlobalCombatFormulaConfig::from_vfs(vfs);
         world.level_exp = crate::attr_tables::LevelExpTable::from_vfs(vfs);
         world.title_table = crate::attr_tables::PlayerTitleTable::from_vfs(vfs);
+        world.reborn_table = crate::attr_tables::PlayerRebornTable::from_vfs(vfs);
+        world.npc_effects = crate::player_effect::NpcEffectTable::from_vfs(vfs).unwrap_or_default();
         Ok(world)
     }
 
@@ -1074,7 +1096,10 @@ impl WorldState {
             camp: 0,
             route: 0,
             current_camp: 0,
-            name: template.name.clone(),
+            name: self
+                .templates
+                .resolve_display_name(&template.name)
+                .to_string(),
             title: String::new(),
             tong_name: String::new(),
             tong_title: String::new(),
@@ -1086,7 +1111,11 @@ impl WorldState {
             secondary_name: String::new(),
             stall_state: 0,
             custom_text_title_enabled: false,
-            npc_res_type: template.npc_res_type.clone(),
+            npc_res_type: if !template.npc_res_type.is_empty() {
+                template.npc_res_type.clone()
+            } else {
+                template.replace_res.clone()
+            },
             walk_speed,
             run_speed,
             jump_speed,
@@ -1146,7 +1175,7 @@ impl WorldState {
             cast_seq_counter: 0,
             overhead_feedback: Default::default(),
             effective_damage: Default::default(),
-            stat_sync: Default::default(),
+            stat_sync: crate::entity::CharacterStatSync::default(),
             vital_sync: Default::default(),
             quest_marker: None,
             chat_bubble: None,
@@ -1313,6 +1342,12 @@ impl WorldState {
 
         self.entities.retain(|key, _| Some(key) == local_key);
         self.by_dw_id.retain(|_, key| Some(*key) == local_key);
+        self.entity_attrs.retain(|key, _| Some(*key) == local_key);
+        self.state_effects_ac0
+            .retain(|key, _| Some(*key) == local_key);
+        self.state_effects_ae0
+            .retain(|key, _| Some(*key) == local_key);
+        self.mount_auras.retain(|key, _| Some(*key) == local_key);
         self.verified_absent_counterparts.clear();
         self.local_player = local_key;
         self.selected_entity = None;
@@ -1642,12 +1677,20 @@ impl WorldState {
         {
             self.local_task_0x602 = None;
             self.local_reborn_hi = None;
+            self.local_faction = None;
+            self.local_save_blobs.clear();
+            self.local_reborn_attr_tails = (0, 0, 0, 0);
+            self.loaded_local_effect_3e = None;
         }
         self.reconcile_local_skills_owner(Some(expected_dw_id));
         let (reborn_hi, cultural_hi) = self.local_reborn_hi.unwrap_or((0, 0));
+        let local_faction = self.local_faction;
         if let Some(entity) = self.entities.get_mut(key) {
             entity.reborn_hi = reborn_hi;
             entity.cultural_hi = cultural_hi;
+            if let Some(faction) = local_faction {
+                entity.stat_sync.faction = faction;
+            }
         }
         true
     }
@@ -1659,6 +1702,7 @@ impl WorldState {
             if let Some(entity) = self.local_player.and_then(|key| self.entities.get_mut(key)) {
                 entity.reborn_hi = 0;
                 entity.cultural_hi = 0;
+                entity.stat_sync.faction = 0;
             }
         }
         self.local_player = None;
@@ -1670,6 +1714,10 @@ impl WorldState {
             self.local_effect_state = LocalPlayerEffectState::Unowned;
             self.local_task_0x602 = None;
             self.local_reborn_hi = None;
+            self.local_faction = None;
+            self.local_save_blobs.clear();
+            self.local_reborn_attr_tails = (0, 0, 0, 0);
+            self.loaded_local_effect_3e = None;
             self.reconcile_local_skills_owner(None);
         }
     }
@@ -1828,8 +1876,9 @@ impl WorldState {
             anti_addiction: entity.player_normal_sync_mirror.anti_addiction,
             external_injury: entity.stat_sync.external_injury,
             internal_injury: entity.stat_sync.internal_injury,
-            // U-3: reborn stat cap table not yet wired.
-            reborn_stat_cap: None,
+            reborn_stat_cap: self
+                .local_effective_reborn()
+                .and_then(|r| self.reborn_table.stat_cap(r)),
             doing: entity.doing,
         })
     }
@@ -2006,11 +2055,22 @@ impl WorldState {
     }
 
     /// Applies one idempotent U-8 sleep-bit update (`KPlayer+0x668c` bit `4`) for the live
-    /// slot-1 local counterpart (`TASK-11-06-61`).
+    /// slot-1 local counterpart (`TASK-11-06-61`), stamping `current_tick` on clear (`0x004eed00`).
     pub fn apply_local_sleep_bit(
         &mut self,
         expected_owner_dw_id: u32,
         set: bool,
+    ) -> PlayerSleepTransition {
+        self.apply_local_sleep_bit_at(expected_owner_dw_id, set, self.current_tick)
+    }
+
+    /// Timestamped sleep-bit update (`apply_sleep_bit_at`) that resolves the attached `.3e`
+    /// resource via `NpcEffectTable::load_transition_effect_3e` when VFS is present.
+    pub fn apply_local_sleep_bit_at(
+        &mut self,
+        expected_owner_dw_id: u32,
+        set: bool,
+        now_tick: u64,
     ) -> PlayerSleepTransition {
         let Some(cp) = self.local_counterpart else {
             return PlayerSleepTransition::Unchanged;
@@ -2023,8 +2083,154 @@ impl WorldState {
         {
             return PlayerSleepTransition::Unchanged;
         }
-        self.local_effect_state
-            .apply_sleep_bit(expected_owner_dw_id, set)
+        let transition =
+            self.local_effect_state
+                .apply_sleep_bit_at(expected_owner_dw_id, set, now_tick);
+        match transition {
+            PlayerSleepTransition::Attached { .. } => {
+                if let Some(vfs) = self.vfs.as_ref() {
+                    if let Ok(Some((path, _))) =
+                        self.npc_effects.load_transition_effect_3e(vfs, transition)
+                    {
+                        self.loaded_local_effect_3e = Some(path);
+                    }
+                }
+            }
+            PlayerSleepTransition::Detached { .. } => {
+                self.loaded_local_effect_3e = None;
+            }
+            PlayerSleepTransition::Unchanged => {}
+        }
+        transition
+    }
+
+    /// Active `.3e` resource IDs on the local slot-1 player (`player_effect.rs`).
+    #[must_use]
+    pub fn active_local_effect_resource_ids(&self) -> Vec<u32> {
+        self.local_effect_state.active_effect_resource_ids()
+    }
+
+    /// Last resolved transition `.3e` asset path for local sleep effect, if loaded.
+    #[must_use]
+    pub fn loaded_local_effect_3e_path(&self) -> Option<&str> {
+        self.loaded_local_effect_3e.as_deref()
+    }
+
+    /// Sets an entity attribute value (`S2C 0x70` / `S2C 0x34`).
+    pub fn set_entity_attr(&mut self, key: EntityKey, attr_id: u32, value: i32) {
+        if !self.entities.contains_key(key) {
+            return;
+        }
+        self.entity_attrs
+            .entry(key)
+            .or_default()
+            .insert(attr_id, value);
+    }
+
+    /// Queries an entity attribute value stored via `S2C 0x70` / `S2C 0x34`.
+    #[must_use]
+    pub fn entity_attr(&self, key: EntityKey, attr_id: u32) -> Option<i32> {
+        self.entity_attrs
+            .get(&key)
+            .and_then(|map| map.get(&attr_id).copied())
+    }
+
+    /// Inserts an effect ID into `[KNpc+0xac0]` (`S2C 0x34` tag `0x6c`).
+    pub fn set_entity_state_effect_ac0(&mut self, key: EntityKey, effect_id: i32) {
+        if !self.entities.contains_key(key) {
+            return;
+        }
+        self.state_effects_ac0
+            .entry(key)
+            .or_default()
+            .insert(effect_id);
+    }
+
+    /// Removes an effect ID from `[KNpc+0xac0]` (`S2C 0x34` tag `0x6d`).
+    pub fn clear_entity_state_effect_ac0(&mut self, key: EntityKey, effect_id: i32) {
+        if let Some(set) = self.state_effects_ac0.get_mut(&key) {
+            set.remove(&effect_id);
+        }
+    }
+
+    /// Queries active effect IDs stored in `[KNpc+0xac0]`.
+    #[must_use]
+    pub fn entity_state_effects_ac0(&self, key: EntityKey) -> Option<&BTreeSet<i32>> {
+        self.state_effects_ac0.get(&key)
+    }
+
+    /// Inserts an effect ID into `[KNpc+0xae0]` (`S2C 0x34` tag `0x7c`).
+    pub fn set_entity_state_effect_ae0(&mut self, key: EntityKey, effect_id: i32) {
+        if !self.entities.contains_key(key) {
+            return;
+        }
+        self.state_effects_ae0
+            .entry(key)
+            .or_default()
+            .insert(effect_id);
+    }
+
+    /// Removes an effect ID from `[KNpc+0xae0]` (`S2C 0x34` tag `0x7d`).
+    pub fn clear_entity_state_effect_ae0(&mut self, key: EntityKey, effect_id: i32) {
+        if let Some(set) = self.state_effects_ae0.get_mut(&key) {
+            set.remove(&effect_id);
+        }
+    }
+
+    /// Queries active effect IDs stored in `[KNpc+0xae0]`.
+    #[must_use]
+    pub fn entity_state_effects_ae0(&self, key: EntityKey) -> Option<&BTreeSet<i32>> {
+        self.state_effects_ae0.get(&key)
+    }
+
+    /// Records `(mount_aura_byte_c3, flag_c4_nonzero, mount_aura_word_c5)` from `S2C 0x24`.
+    pub fn set_mount_aura(&mut self, key: EntityKey, byte_c3: u8, active: bool, word_c5: u16) {
+        if !self.entities.contains_key(key) {
+            return;
+        }
+        self.mount_auras.insert(key, (byte_c3, active, word_c5));
+    }
+
+    /// Queries mount aura triple `(byte_c3, active, word_c5)` synced by `S2C 0x24`.
+    #[must_use]
+    pub fn mount_aura(&self, key: EntityKey) -> Option<(u8, bool, u16)> {
+        self.mount_auras.get(&key).copied()
+    }
+
+    /// Records the local player's faction synced by `S2C 0x41`.
+    pub fn set_local_faction(&mut self, faction: u8) {
+        self.local_faction = Some(faction);
+        if let Some(entity) = self.local_player.and_then(|k| self.entities.get_mut(k)) {
+            entity.stat_sync.faction = faction;
+        }
+    }
+
+    /// Local player faction synced by `S2C 0x41`.
+    #[must_use]
+    pub fn local_faction(&self) -> Option<u8> {
+        self.local_faction
+    }
+
+    /// Stores a variable-length save blob for `category` synced by `S2C 0x92`.
+    pub fn set_local_save_blob(&mut self, category: u8, data: Vec<u8>) {
+        self.local_save_blobs.insert(category, data);
+    }
+
+    /// Retrieves a save blob stored by `S2C 0x92`.
+    #[must_use]
+    pub fn local_save_blob(&self, category: u8) -> Option<&[u8]> {
+        self.local_save_blobs.get(&category).map(Vec::as_slice)
+    }
+
+    /// Stores clamped `S2C 0xa4` attribute counters `(head[0..3], tail)` (`0x0053d2d0`).
+    pub fn set_local_reborn_attr_tails(&mut self, vals: (i32, i32, i32, i32)) {
+        self.local_reborn_attr_tails = vals;
+    }
+
+    /// Clamped `S2C 0xa4` attribute counters `(head_0, head_1, head_2, tail)`.
+    #[must_use]
+    pub fn local_reborn_attr_tails(&self) -> (i32, i32, i32, i32) {
+        self.local_reborn_attr_tails
     }
 
     /// Read-only view of local slot-1 player sleep-effect state (public library API for `TASK-11-06-08`).
@@ -2217,6 +2423,10 @@ impl WorldState {
         self.verified_absent_counterparts.remove(&key);
         self.presented_burst_casts.remove(&key);
         self.spawned_burst_missiles.remove(&key);
+        self.entity_attrs.remove(&key);
+        self.state_effects_ac0.remove(&key);
+        self.state_effects_ae0.remove(&key);
+        self.mount_auras.remove(&key);
         if Some(key) == self.local_player {
             self.local_player = None;
             self.reconcile_local_skills_owner(None);
@@ -2276,14 +2486,51 @@ impl WorldState {
         true
     }
 
-    /// Dispatches an [`NpcCommand`] to an entity, respecting authoritative state priority guards.
+    /// Dispatches a client-initiated [`NpcCommand`] (`bForce == 0`, debounced during the 2-tick
+    /// post-sleep window on the local player).
     ///
     /// Returns:
     /// - `Ok(true)` if the command was accepted and applied.
-    /// - `Ok(false)` if the command was rejected by state priority guards (e.g. voluntary move while dead/hurt).
+    /// - `Ok(false)` if debounced or rejected by state priority guards (e.g. voluntary move while dead/hurt).
     /// - `Err(WorldError::InvalidEntityId)` if the entity does not exist.
     pub fn send_command(&mut self, key: EntityKey, cmd: NpcCommand) -> Result<bool, WorldError> {
+        self.send_command_inner(key, cmd, false)
+    }
+
+    /// Dispatches a server-forced [`NpcCommand`] (`bForce == 1`, bypassing the 2-tick post-sleep
+    /// client command debounce).
+    pub fn send_forced_command(
+        &mut self,
+        key: EntityKey,
+        cmd: NpcCommand,
+    ) -> Result<bool, WorldError> {
+        self.send_command_inner(key, cmd, true)
+    }
+
+    fn send_command_inner(
+        &mut self,
+        key: EntityKey,
+        cmd: NpcCommand,
+        force: bool,
+    ) -> Result<bool, WorldError> {
         let is_local = self.local_player == Some(key);
+        if !force
+            && is_local
+            && self
+                .local_effect_state
+                .is_command_debounced(self.current_tick)
+            && matches!(
+                cmd,
+                NpcCommand::Walk { .. }
+                    | NpcCommand::Run { .. }
+                    | NpcCommand::Jump { .. }
+                    | NpcCommand::Attack { .. }
+                    | NpcCommand::Cast { .. }
+                    | NpcCommand::Leap { .. }
+            )
+        {
+            return Ok(false);
+        }
         let entity = self
             .entities
             .get_mut(key)

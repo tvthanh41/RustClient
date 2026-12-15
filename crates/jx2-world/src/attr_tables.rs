@@ -154,20 +154,39 @@ pub const SHOW_NICKNAME_TITLE_KEY: (u8, u16) = (0xff, 0xffff);
 /// Display label appended at the end of F3 Tab 1 `TitleList` (`0x00414e50`).
 pub const SHOW_NICKNAME_TITLE_LABEL: &str = "<Hiển thị biệt hiệu>";
 
-/// `\settings\player\title.txt` lookup table (`(GENRE, DETAIL_TYPE) -> CONTENT`, `0x005b1c50`).
+/// Full metadata for one row in `\settings\player\title.txt` (`0x005b1c50`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlayerTitleMetadata {
+    pub genre: u8,
+    pub detail_type: u16,
+    pub content: String,
+    pub unreplaceable: i32,
+    pub unremovable: i32,
+    pub version: i32,
+    pub expire_raw: String,
+    pub expire_year: u16,
+    pub expire_month: u8,
+    pub expire_day: u8,
+    pub title_type: String,
+    pub script_file: String,
+    pub equip_fun: String,
+    pub unequip_fun: String,
+    pub icon_path: String,
+    pub remark: String,
+}
+
+/// `\settings\player\title.txt` lookup table (`(GENRE, DETAIL_TYPE) -> metadata`, `0x005b1c50`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlayerTitleTable {
-    titles: std::collections::HashMap<(u8, u16), String>,
+    titles: std::collections::HashMap<(u8, u16), PlayerTitleMetadata>,
 }
 
 impl PlayerTitleTable {
     /// Missing file yields an empty table.
     pub fn from_vfs(vfs: &VirtualFileSystem) -> Self {
-        let Some(bytes) = read_either(
-            vfs,
-            "\\settings\\player\\title.txt",
-            "settings/player/title.txt",
-        ) else {
+        let Ok(bytes) = jx2_data::load_tab_bytes_from_vfs(vfs, "\\settings\\player\\title.txt")
+            .or_else(|_| jx2_data::load_tab_bytes_from_vfs(vfs, "settings/player/title.txt"))
+        else {
             return Self::default();
         };
         Self::parse_raw_bytes(&bytes)
@@ -187,11 +206,32 @@ impl PlayerTitleTable {
         let mut genre_col = None;
         let mut detail_col = None;
         let mut content_col = None;
+        let mut unreplaceable_col = None;
+        let mut unremovable_col = None;
+        let mut version_col = None;
+        let mut expire_col = None;
+        let mut type_col = None;
+        let mut scriptfile_col = None;
+        let mut equipfun_col = None;
+        let mut unequipfun_col = None;
+        let mut iconpath_col = None;
+        let mut remark_col = None;
+
         for (idx, cell) in header_line.split(|&b| b == b'\t').enumerate() {
             match String::from_utf8_lossy(cell).trim() {
                 "GENRE" => genre_col = Some(idx),
                 "DETAIL_TYPE" => detail_col = Some(idx),
                 "CONTENT" => content_col = Some(idx),
+                "UNREPLACABLE" => unreplaceable_col = Some(idx),
+                "UNREMOVABLE" => unremovable_col = Some(idx),
+                "VERSION" => version_col = Some(idx),
+                "EXPIRE" => expire_col = Some(idx),
+                "TYPE" => type_col = Some(idx),
+                "SCRIPTFILE" => scriptfile_col = Some(idx),
+                "EQUIPFUN" => equipfun_col = Some(idx),
+                "UNEQUIPFUN" => unequipfun_col = Some(idx),
+                "ICONPATH" => iconpath_col = Some(idx),
+                "REMARK" => remark_col = Some(idx),
                 _ => {}
             }
         }
@@ -199,6 +239,18 @@ impl PlayerTitleTable {
             (genre_col, detail_col, content_col)
         else {
             return Self::default();
+        };
+
+        let parse_i32 = |cells: &[&[u8]], col: Option<usize>| -> i32 {
+            col.and_then(|c| cells.get(c))
+                .and_then(|raw| std::str::from_utf8(trim_ascii_whitespace(raw)).ok())
+                .and_then(|s| s.parse::<i32>().ok())
+                .unwrap_or(0)
+        };
+        let parse_text = |cells: &[&[u8]], col: Option<usize>| -> String {
+            col.and_then(|c| cells.get(c))
+                .map(|raw| jx2_data::encoding::decode_text(trim_ascii_whitespace(raw)))
+                .unwrap_or_default()
         };
 
         let mut titles = std::collections::HashMap::new();
@@ -230,9 +282,35 @@ impl PlayerTitleTable {
                 continue;
             }
             let content = jx2_data::encoding::decode_text(trimmed);
-            if !content.is_empty() {
-                titles.insert((genre, detail), content);
+            if content.is_empty() {
+                continue;
             }
+            let expire_raw = parse_text(&cells, expire_col);
+            let expire_num = expire_raw.parse::<u32>().unwrap_or(0);
+            let expire_year = (expire_num / 10_000) as u16;
+            let expire_month = ((expire_num % 10_000) / 100) as u8;
+            let expire_day = (expire_num % 100) as u8;
+            titles.insert(
+                (genre, detail),
+                PlayerTitleMetadata {
+                    genre,
+                    detail_type: detail,
+                    content,
+                    unreplaceable: parse_i32(&cells, unreplaceable_col),
+                    unremovable: parse_i32(&cells, unremovable_col),
+                    version: parse_i32(&cells, version_col),
+                    expire_raw,
+                    expire_year,
+                    expire_month,
+                    expire_day,
+                    title_type: parse_text(&cells, type_col),
+                    script_file: parse_text(&cells, scriptfile_col),
+                    equip_fun: parse_text(&cells, equipfun_col),
+                    unequip_fun: parse_text(&cells, unequipfun_col),
+                    icon_path: parse_text(&cells, iconpath_col),
+                    remark: parse_text(&cells, remark_col),
+                },
+            );
         }
         Self { titles }
     }
@@ -242,7 +320,18 @@ impl PlayerTitleTable {
         if (genre, detail) == SHOW_NICKNAME_TITLE_KEY {
             return None;
         }
-        self.titles.get(&(genre, detail)).map(String::as_str)
+        self.titles
+            .get(&(genre, detail))
+            .map(|entry| entry.content.as_str())
+    }
+
+    /// Returns full parsed metadata for `(genre, detail)` (`None` for the nickname sentinel).
+    #[must_use]
+    pub fn metadata(&self, genre: u8, detail: u16) -> Option<&PlayerTitleMetadata> {
+        if (genre, detail) == SHOW_NICKNAME_TITLE_KEY {
+            return None;
+        }
+        self.titles.get(&(genre, detail))
     }
 
     #[must_use]
@@ -256,7 +345,104 @@ impl PlayerTitleTable {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = ((u8, u16), &str)> + '_ {
-        self.titles.iter().map(|(&k, v)| (k, v.as_str()))
+        self.titles.iter().map(|(&k, v)| (k, v.content.as_str()))
+    }
+}
+
+/// One row of `\settings\player_reborn.txt` (`z_unpacked.exe 0x005fe310`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PlayerRebornEntry {
+    pub reborn: u8,
+    pub skill_level_cap: i32,
+    pub stat_cap: i32,
+}
+
+/// Reborn level skill-cap and potential-stat-cap table loaded from `\settings\player_reborn.txt`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlayerRebornTable {
+    entries: std::collections::HashMap<u8, PlayerRebornEntry>,
+}
+
+impl PlayerRebornTable {
+    /// Missing file yields an empty table (`reborn_stat_cap: None`).
+    pub fn from_vfs(vfs: &VirtualFileSystem) -> Self {
+        let Ok(bytes) = jx2_data::load_tab_bytes_from_vfs(vfs, "\\settings\\player_reborn.txt")
+            .or_else(|_| jx2_data::load_tab_bytes_from_vfs(vfs, "settings/player_reborn.txt"))
+        else {
+            return Self::default();
+        };
+        Self::parse_raw_bytes(&bytes)
+    }
+
+    #[must_use]
+    pub fn parse_raw_bytes(bytes: &[u8]) -> Self {
+        let mut lines = bytes.split(|&b| b == b'\n');
+        let Some(_header) = lines.find_map(|raw| {
+            let line = raw.strip_suffix(b"\r").unwrap_or(raw);
+            let trimmed = line.strip_prefix(b"\xef\xbb\xbf").unwrap_or(line);
+            (!trimmed.is_empty()).then_some(trimmed)
+        }) else {
+            return Self::default();
+        };
+        let mut entries = std::collections::HashMap::new();
+        for raw in lines {
+            let line = raw.strip_suffix(b"\r").unwrap_or(raw);
+            if line.is_empty() {
+                continue;
+            }
+            let mut cols = line.split(|&b| b == b'\t');
+            let Some(reborn) = cols
+                .next()
+                .and_then(|c| std::str::from_utf8(trim_ascii_whitespace(c)).ok())
+                .and_then(|s| s.parse::<u8>().ok())
+            else {
+                continue;
+            };
+            let skill_level_cap = cols
+                .next()
+                .and_then(|c| std::str::from_utf8(trim_ascii_whitespace(c)).ok())
+                .and_then(|s| s.parse::<i32>().ok())
+                .unwrap_or(0);
+            let stat_cap = cols
+                .next()
+                .and_then(|c| std::str::from_utf8(trim_ascii_whitespace(c)).ok())
+                .and_then(|s| s.parse::<i32>().ok())
+                .unwrap_or(0);
+            entries.insert(
+                reborn,
+                PlayerRebornEntry {
+                    reborn,
+                    skill_level_cap,
+                    stat_cap,
+                },
+            );
+        }
+        Self { entries }
+    }
+
+    #[must_use]
+    pub fn get(&self, reborn: u8) -> Option<PlayerRebornEntry> {
+        self.entries.get(&reborn).copied()
+    }
+
+    #[must_use]
+    pub fn stat_cap(&self, reborn: u8) -> Option<i32> {
+        self.entries.get(&reborn).map(|e| e.stat_cap)
+    }
+
+    #[must_use]
+    pub fn skill_level_cap(&self, reborn: u8) -> Option<i32> {
+        self.entries.get(&reborn).map(|e| e.skill_level_cap)
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
 }
 

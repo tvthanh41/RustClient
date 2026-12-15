@@ -32,8 +32,8 @@ pub use action_duration::{
     ResolvedActionDuration, NPC_DOING_STATE_COUNT, SIMULATION_TICK_MS,
 };
 pub use attr_tables::{
-    GlobalCombatFormulaConfig, LevelExpTable, PlayerTitleTable, SHOW_NICKNAME_TITLE_KEY,
-    SHOW_NICKNAME_TITLE_LABEL,
+    GlobalCombatFormulaConfig, LevelExpTable, PlayerRebornEntry, PlayerRebornTable,
+    PlayerTitleMetadata, PlayerTitleTable, SHOW_NICKNAME_TITLE_KEY, SHOW_NICKNAME_TITLE_LABEL,
 };
 pub use entity::{
     compute_leap_trajectory, ActiveCastState, CharacterStatSync, CombatAttrSync,
@@ -65,7 +65,9 @@ pub use nameplate::{
     POST_HP_SKIPPED_Z_GAP, QUEST_MARKER_Z_GAP, STALL_BANNER_Z_GAP, STALL_TAIL_Z_ADVANCE,
     STALL_TEXT_Z_GAP,
 };
-pub use obj::{GroundObject, GroundObjectTable, ObjDataKindTable, OBJ_DATA_TABLE_PATH};
+pub use obj::{
+    GroundObject, GroundObjectTable, ObjDataKindTable, OBJ_DATA_TABLE_PATH, OBJ_NAME_COLOR_PALETTE,
+};
 pub use overhead_color::{
     resolve_hp_bar_colors, HpBarColors, NameColorPalette, CHARACTER_NAME_COLOR_INI_PATH,
     HP_BAR_EMPTY_ARGB, HP_BAR_GREEN_ARGB, HP_BAR_PLAYER_MODE2_ARGB, HP_BAR_PLAYER_MODE3_ARGB,
@@ -121,7 +123,9 @@ pub use team::{
     NPC_FLAG_TEAM_CREATE_BLOCKED, NPC_FLAG_TEAM_LEADER_BIT, NPC_FLAG_TEAM_SNAPSHOT_BIT,
     TEAM_MEMBER_EVENT_PAYLOAD_LEN, TEAM_SNAPSHOT_FIXED_PAYLOAD_LEN, TEAM_SNAPSHOT_NAME_STRIDE,
 };
-pub use template::{hash_npc_template_name, NpcTableParser, NpcTemplateTable};
+pub use template::{
+    hash_npc_template_name, NpcTableParser, NpcTemplateCombatConfig, NpcTemplateTable,
+};
 pub use tick::WorldSimulation;
 pub use visibility::{
     can_see_concealed, evaluate_entity_visibility, is_entity_concealed, mode_fallback_allowed,

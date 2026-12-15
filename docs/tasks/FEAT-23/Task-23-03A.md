@@ -1,6 +1,6 @@
 # TASK-23-03A: [SUBAGENT-03] Resolve `jx2-world` sync gaps, `npcs.txt` AES/names & `NpcDoing 13..=28`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-23)
 - **Branch:** feat/FEAT-23-full-legacy-parity
 - **Estimate:** 4h — stop and re-plan before exceeding 6h
@@ -37,11 +37,11 @@ Expect: all world sync tests pass, 0 failed.
 - `crates/jx2-world/src/{pk.rs,player_effect.rs,action_duration.rs}` (owned by `SUBAGENT-01`), `crates/jx2-world/src/{subworld.rs,render_bridge.rs,overhead_color.rs}` (owned by `SUBAGENT-06`).
 
 ## Done when
-- [ ] `S2C 0x24 state_flags`, `0x26`/`0x27` subcommands, `0x34` tag `0x0b`, `npcs.txt` AES + `npc_replace_name_*`, and `NpcDoing 13..=28` are wired in `jx2-world`
-- [ ] `TODO(FEAT-11-01A)`, `TODO(FEAT-11-01B)`, `TODO(FEAT-11-05G/H/I)`, `TODO(FEAT-11-06-ANIM)` removed cleanly
-- [ ] Scoped tests pass: `cargo test -p jx2-world --lib`, `cargo test -p jx2-world --test template_and_entity_tests --test network_sync_tests --test s2c_0x26_combat_reaction_tests --test fsm_and_movement_tests --test attr_tables_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test template_and_entity_tests --test network_sync_tests --test attr_tables_tests -- -D warnings` and `cargo fmt -p jx2-world -- --check`
-- [ ] Sweep: `TODO(FEAT-11-01A)` and `TODO(FEAT-11-06-ANIM)` in `crates/jx2-world/` return 0 hits
+- [x] `S2C 0x24 state_flags`, `0x26`/`0x27` subcommands, `0x34` tag `0x0b`, `npcs.txt` AES + `npc_replace_name_*`, and `NpcDoing 13..=28` are wired in `jx2-world`
+- [x] `TODO(FEAT-11-01A)`, `TODO(FEAT-11-01B)`, `TODO(FEAT-11-05G/H/I)`, `TODO(FEAT-11-06-ANIM)` removed cleanly
+- [x] Scoped tests pass: `cargo test -p jx2-world --lib`, `cargo test -p jx2-world --test template_and_entity_tests --test network_sync_tests --test s2c_0x26_combat_reaction_tests --test fsm_and_movement_tests --test attr_tables_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-world --lib --test template_and_entity_tests --test network_sync_tests --test attr_tables_tests -- -D warnings` and `cargo fmt -p jx2-world -- --check`
+- [x] Sweep: `TODO(FEAT-11-01A)` and `TODO(FEAT-11-06-ANIM)` in `crates/jx2-world/` return 0 hits
 
 ## Log (one line per work session, maximum 5)
-- (Planned)
+- 2026-12-15: Completed via Swarm (`exec-8` / `fix-8-2` `gemini-4-hydrogen-high`, `review-8-3` `gemini-4-neon-high` APPROVED).

@@ -72,6 +72,9 @@ impl NpcTableParser {
         let mut col_walk_speed = 5usize;
         let mut col_npc_res_type = 10usize;
         let mut col_replace_res = 11usize;
+        let mut col_ai_type = 23usize;
+        let mut col_ai_interval = 24usize;
+        let mut col_drop_count = 38usize;
 
         for (idx, cell) in header_cells.iter().enumerate() {
             let tcvn3_lower = tcvn3_to_utf8(cell).trim().to_lowercase();
@@ -109,6 +112,13 @@ impl NpcTableParser {
                 || tcvn3_lower == "walkspeed"
             {
                 col_walk_speed = idx;
+            } else if tcvn3_lower == "loại ai" || tcvn3_lower == "aitype" {
+                col_ai_type = idx;
+            } else if tcvn3_lower.contains("xử lý ai") || tcvn3_lower == "aiinterval" {
+                col_ai_interval = idx;
+            } else if tcvn3_lower.contains("số lượng vật rơi") || tcvn3_lower == "dropcount"
+            {
+                col_drop_count = idx;
             } else if tcvn3_lower == "name" || tcvn3_lower == "tên npc" || idx == 0 {
                 col_name = idx;
             }
@@ -116,6 +126,7 @@ impl NpcTableParser {
 
         let mut templates = HashMap::new();
         let mut templates_by_hash: HashMap<u32, u16> = HashMap::new();
+        let mut ai_drop_configs: HashMap<u16, NpcTemplateCombatConfig> = HashMap::new();
         let mut player_reaction_budgets: [Option<(i8, i8, i8)>; 4] = [None; 4];
         let mut in_data = false;
         let mut ktab_row = 0usize;
@@ -177,8 +188,6 @@ impl NpcTableParser {
             } else {
                 String::new()
             };
-            // TODO(FEAT-11-01B): Some rows use localization keys (e.g. `STR_G_MAN_STD`);
-            // resolution through `npc_replace_name_*.txt` is deferred to downstream tasks.
 
             let kind = if col_kind < cells.len() {
                 let s = tcvn3_to_utf8(cells[col_kind]);
@@ -293,7 +302,10 @@ impl NpcTableParser {
                 }
             }
 
-            // TODO(FEAT-11-01B): col 24 AI type and col 38 drop count are unparsed and deferred to combat/AI tasks.
+            // AI type (col 23), AI interval (col 24), and drop count (col 38) from KNpcTemplate::Init (`0x005b34eb..0x005b36bb`).
+            let ai_type = parse_i32_cell(&cells, col_ai_type);
+            let ai_interval = parse_i32_cell(&cells, col_ai_interval);
+            let drop_count = parse_i32_cell(&cells, col_drop_count);
 
             let npc_res_type = if col_npc_res_type < cells.len() {
                 gbk_to_utf8(cells[col_npc_res_type])
@@ -331,6 +343,16 @@ impl NpcTableParser {
             if name_hash != 0 {
                 templates_by_hash.entry(name_hash).or_insert(template_id);
             }
+            if ai_type != 0 || ai_interval != 0 || drop_count != 0 {
+                ai_drop_configs.insert(
+                    template_id,
+                    NpcTemplateCombatConfig {
+                        ai_type,
+                        ai_interval,
+                        drop_count,
+                    },
+                );
+            }
             templates.insert(template_id, template);
         }
 
@@ -343,6 +365,9 @@ impl NpcTableParser {
         Ok(NpcTemplateTable {
             templates,
             templates_by_hash,
+            ai_drop_configs,
+            replace_names: HashMap::new(),
+            string_table: HashMap::new(),
             player_reaction_budgets,
             player_walk_speed: 8, // Default Kingsoft engine fallback when player_setting.ini is not loaded
             player_run_speed: 8, // Default Kingsoft engine fallback when player_setting.ini is not loaded
@@ -350,11 +375,22 @@ impl NpcTableParser {
     }
 }
 
+/// AI and drop metadata parsed from `\settings\npcs.txt` cols 23/24/38.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NpcTemplateCombatConfig {
+    pub ai_type: i32,
+    pub ai_interval: i32,
+    pub drop_count: i32,
+}
+
 /// Table of NPC templates loaded from `\settings\npcs.txt` and speeds from `\settings\player\player_setting.ini`.
 #[derive(Debug, Clone)]
 pub struct NpcTemplateTable {
     templates: HashMap<u16, NpcTemplate>,
     templates_by_hash: HashMap<u32, u16>,
+    ai_drop_configs: HashMap<u16, NpcTemplateCombatConfig>,
+    replace_names: HashMap<String, (String, String)>,
+    string_table: HashMap<String, String>,
     player_reaction_budgets: [Option<(i8, i8, i8)>; 4],
     pub player_walk_speed: u16,
     pub player_run_speed: u16,
@@ -366,6 +402,9 @@ impl NpcTemplateTable {
         Self {
             templates: HashMap::new(),
             templates_by_hash: HashMap::new(),
+            ai_drop_configs: HashMap::new(),
+            replace_names: HashMap::new(),
+            string_table: HashMap::new(),
             player_reaction_budgets: [None; 4],
             player_walk_speed: 8,
             player_run_speed: 8,
@@ -374,18 +413,35 @@ impl NpcTemplateTable {
 
     /// Loads the NPC template table and player settings from the given VFS.
     ///
-    /// Priority follows Kingsoft client conventions:
-    /// 1. `settings_c.pak` (54-column localized table)
-    /// 2. `settings.pak` (53-column legacy localized table)
-    ///
-    /// // TODO(FEAT-11-01A): `update_c.pak` contains an ASCII-hex encoded `npcs.txt` payload (`1F8B01CF...`)
-    /// which the current VFS returns verbatim. Hex decoding is deferred.
+    /// Routes `\settings\npcs.txt` through `jx2_data::load_tab_bytes_from_vfs` so
+    /// AES-256-CBC payloads guarded by `xx_config.ini` (`Switch=1`, `update_c.pak`)
+    /// decrypt seamlessly alongside plaintext tables (`settings_c.pak`, `settings.pak`).
     pub fn from_vfs(vfs: &VirtualFileSystem) -> Result<Self, WorldError> {
-        let npcs_bytes = vfs
-            .read_file("\\settings\\npcs.txt")
-            .or_else(|_| vfs.read_file("settings/npcs.txt"))?;
+        let npcs_bytes = jx2_data::load_tab_bytes_from_vfs(vfs, "\\settings\\npcs.txt")
+            .or_else(|_| jx2_data::load_tab_bytes_from_vfs(vfs, "settings/npcs.txt"))?;
 
         let mut table = NpcTableParser::parse(&npcs_bytes)?;
+
+        if let (Ok(old_bytes), Ok(new_bytes)) = (
+            jx2_data::load_tab_bytes_from_vfs(vfs, "\\settings\\npc\\npc_replace_name_old.txt")
+                .or_else(|_| {
+                    jx2_data::load_tab_bytes_from_vfs(vfs, "settings/npc/npc_replace_name_old.txt")
+                }),
+            jx2_data::load_tab_bytes_from_vfs(vfs, "\\settings\\npc\\npc_replace_name_new.txt")
+                .or_else(|_| {
+                    jx2_data::load_tab_bytes_from_vfs(vfs, "settings/npc/npc_replace_name_new.txt")
+                }),
+        ) {
+            table.replace_names = Self::parse_replace_name_pair(&old_bytes, &new_bytes);
+        }
+
+        if let Ok(str_bytes) = jx2_data::load_tab_bytes_from_vfs(vfs, "\\settings\\StringTable.txt")
+            .or_else(|_| jx2_data::load_tab_bytes_from_vfs(vfs, "settings/StringTable.txt"))
+            .or_else(|_| jx2_data::load_tab_bytes_from_vfs(vfs, "\\settings\\stringtable.txt"))
+            .or_else(|_| jx2_data::load_tab_bytes_from_vfs(vfs, "settings/stringtable.txt"))
+        {
+            table.string_table = Self::parse_string_table(&str_bytes);
+        }
 
         // Load player speeds from \settings\player\player_setting.ini
         let ini_bytes = vfs
@@ -402,6 +458,153 @@ impl NpcTemplateTable {
         }
 
         Ok(table)
+    }
+
+    /// Parses row-aligned `\settings\npc\npc_replace_name_old.txt` (GBK) and
+    /// `npc_replace_name_new.txt` (TCVN3) pairs (`0x00496380`).
+    #[must_use]
+    pub fn parse_replace_name_pair(
+        old_bytes: &[u8],
+        new_bytes: &[u8],
+    ) -> HashMap<String, (String, String)> {
+        let mut map = HashMap::new();
+        let old_lines = old_bytes.split(|&b| b == b'\n').skip(1);
+        let new_lines = new_bytes.split(|&b| b == b'\n').skip(1);
+        for (old_raw, new_raw) in old_lines.zip(new_lines) {
+            let old_trimmed = trim_cr(old_raw);
+            let new_trimmed = trim_cr(new_raw);
+            if old_trimmed.is_empty() || new_trimmed.is_empty() {
+                continue;
+            }
+            let mut old_cols = old_trimmed.split(|&b| b == b'\t');
+            let mut new_cols = new_trimmed.split(|&b| b == b'\t');
+            let old_name = old_cols
+                .next()
+                .map(|c| {
+                    gbk_to_utf8(c)
+                        .unwrap_or_else(|| decode_gbk_lossy(c))
+                        .trim()
+                        .to_string()
+                })
+                .unwrap_or_default();
+            if old_name.is_empty() {
+                continue;
+            }
+            let new_name = new_cols
+                .next()
+                .map(|c| tcvn3_to_utf8(c).trim().to_string())
+                .unwrap_or_default();
+            let new_temp = new_cols
+                .next()
+                .map(|c| tcvn3_to_utf8(c).trim().to_string())
+                .unwrap_or_default();
+            if !new_name.is_empty() {
+                map.entry(old_name).or_insert((new_name, new_temp));
+            }
+        }
+        map
+    }
+
+    /// Parses `\settings\StringTable.txt` (`<KEY>\t<TCVN3_TEXT>`) for `LOC_*`/`STR_*` localization keys.
+    #[must_use]
+    pub fn parse_string_table(bytes: &[u8]) -> HashMap<String, String> {
+        let mut map = HashMap::new();
+        let mut saw_non_empty = false;
+        for raw_line in bytes.split(|&b| b == b'\n') {
+            let line = trim_cr(raw_line);
+            let line = if !saw_non_empty {
+                line.strip_prefix(b"\xef\xbb\xbf").unwrap_or(line)
+            } else {
+                line
+            };
+            if line.is_empty() {
+                continue;
+            }
+            let is_first = !saw_non_empty;
+            saw_non_empty = true;
+            let mut cols = line.split(|&b| b == b'\t');
+            let key = cols
+                .next()
+                .map(|c| tcvn3_to_utf8(c).trim().to_string())
+                .unwrap_or_default();
+            let val = cols
+                .next()
+                .map(|c| tcvn3_to_utf8(c).trim().to_string())
+                .unwrap_or_default();
+            if is_first
+                && key.eq_ignore_ascii_case("enum_core")
+                && val.eq_ignore_ascii_case("string")
+            {
+                continue;
+            }
+            if !key.is_empty() && !val.is_empty() {
+                map.entry(key).or_insert(val);
+            }
+        }
+        map
+    }
+
+    /// Returns parsed AI type/interval and drop count for `template_id` (cols 23, 24, 38).
+    #[must_use]
+    pub fn combat_config(&self, template_id: u16) -> Option<NpcTemplateCombatConfig> {
+        self.ai_drop_configs.get(&template_id).copied()
+    }
+
+    /// Resolves a replacement `(new_name, new_temp)` pair from `npc_replace_name_{old,new}.txt`.
+    #[must_use]
+    pub fn replace_name_for(&self, old_name: &str) -> Option<(&str, &str)> {
+        self.replace_names
+            .get(old_name)
+            .map(|(name, temp)| (name.as_str(), temp.as_str()))
+    }
+
+    /// Replaces the loaded `npc_replace_name` mapping table.
+    pub fn set_replace_names(&mut self, map: HashMap<String, (String, String)>) {
+        self.replace_names = map;
+    }
+
+    /// Replaces the loaded `StringTable` localization map.
+    pub fn set_string_table(&mut self, map: HashMap<String, String>) {
+        self.string_table = map;
+    }
+
+    /// Resolves a localization key (`LOC_*`/`STR_*`) or replaced NPC name to its localized display string.
+    #[must_use]
+    pub fn resolve_display_name<'a>(&'a self, raw_name: &'a str) -> &'a str {
+        if let Some((replaced, _)) = self.replace_names.get(raw_name) {
+            return self
+                .string_table
+                .get(replaced.as_str())
+                .map(String::as_str)
+                .unwrap_or(replaced.as_str());
+        }
+        if let Some(localized) = self.string_table.get(raw_name) {
+            return self
+                .replace_names
+                .get(localized.as_str())
+                .map(|(replaced, _)| replaced.as_str())
+                .unwrap_or(localized.as_str());
+        }
+        raw_name
+    }
+
+    /// Number of loaded `npc_replace_name` mappings.
+    #[must_use]
+    pub fn replace_name_count(&self) -> usize {
+        self.replace_names.len()
+    }
+
+    /// Returns the effective `npc_res_type`, falling back to `replace_res` when empty.
+    #[must_use]
+    pub fn effective_res_type(&self, template_id: u16) -> Option<&str> {
+        let tpl = self.get(template_id)?;
+        if !tpl.npc_res_type.is_empty() {
+            Some(tpl.npc_res_type.as_str())
+        } else if !tpl.replace_res.is_empty() {
+            Some(tpl.replace_res.as_str())
+        } else {
+            None
+        }
     }
 
     /// Retrieves an NPC template by its 1-based `template_id`.
@@ -512,6 +715,15 @@ fn player_reaction_slot(name: &str) -> Option<usize> {
     } else {
         None
     }
+}
+
+#[inline]
+fn parse_i32_cell(cells: &[&[u8]], col: usize) -> i32 {
+    cells
+        .get(col)
+        .map(|c| tcvn3_to_utf8(c))
+        .and_then(|s| s.trim().parse::<i32>().ok())
+        .unwrap_or(0)
 }
 
 #[inline]

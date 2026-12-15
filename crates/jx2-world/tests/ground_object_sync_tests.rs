@@ -651,3 +651,55 @@ fn ground_object_is_selectable_matches_search_obj_at_kinds() {
     assert_eq!(stub.kind, 0);
     assert!(!stub.is_selectable());
 }
+
+#[test]
+fn ground_object_consumes_sound_flag_have_name_and_color_palette() {
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    world.sync_world(0, RegionCoord::new(0, 0).region_id(), 0);
+    let mut sync = WorldSyncHandler::default();
+    world.ground_objects.register_data_kind(101, 2); // Item
+    world.ground_objects.register_data_kind(102, 1); // Box
+
+    let mut p_item = make_payload(501, 101, 1000, 1000, 1, 1, b"DropSword");
+    p_item.color_or_flag = 2;
+    p_item.sound_flag = true;
+    p_item.have_name = true;
+    deliver(
+        &mut world,
+        &mut sync,
+        ServerPacket::ObjAddSync(Box::new(S2cObjAddSync(p_item))),
+        1,
+    );
+
+    let mut p_hidden = make_payload(502, 102, 1020, 1000, 1, 3, b"SilentBox");
+    p_hidden.sound_flag = true;
+    p_hidden.have_name = false;
+    deliver(
+        &mut world,
+        &mut sync,
+        ServerPacket::ObjAddSync(Box::new(S2cObjAddSync(p_hidden))),
+        2,
+    );
+
+    let item = world.ground_objects.get(501).unwrap();
+    assert_eq!(item.display_name(), Some("DropSword"));
+    assert_eq!(
+        item.name_color_argb(),
+        Some(jx2_world::OBJ_NAME_COLOR_PALETTE[2])
+    );
+    assert!(item.should_play_drop_sound());
+
+    let hidden_box = world.ground_objects.get(502).unwrap();
+    assert_eq!(hidden_box.display_name(), None);
+    assert_eq!(hidden_box.name_color_argb(), None);
+    assert!(!hidden_box.should_play_drop_sound());
+
+    // Drop sound drains once per spawn/refresh transition (m_nSoundFlag 1 -> 2).
+    assert_eq!(world.ground_objects.take_pending_drop_sounds(), vec![501]);
+    assert!(!world
+        .ground_objects
+        .get(501)
+        .unwrap()
+        .should_play_drop_sound());
+    assert!(world.ground_objects.take_pending_drop_sounds().is_empty());
+}

@@ -500,3 +500,118 @@ fn npc_table_parser_indexes_tcvn3_names_by_hash_first_wins() {
         assert_eq!(tpl.npc_res_type, expected_res);
     }
 }
+
+#[test]
+fn template_table_parses_ai_drop_replace_names_and_propagates_to_entity() {
+    // 40+ column npcs.txt row verifying col 23 (AI type), col 24 (AI interval),
+    // col 38 (drop count), col 3 (series_atk), col 4 (life_max), and col 11 (replace_res).
+    let mut cols = vec![String::new(); 40];
+    cols[0] = "Name".to_string();
+    cols[1] = "Kind".to_string();
+    cols[2] = "SeriesDef".to_string();
+    cols[3] = "SeriesAtk".to_string();
+    cols[4] = "Life".to_string();
+    cols[5] = "WalkSpeed".to_string();
+    cols[10] = "NpcResType".to_string();
+    cols[11] = "ReplaceRes".to_string();
+    let header = cols.join("\t");
+
+    let mut row1 = vec![String::new(); 40];
+    row1[0] = "STR_G_MAN_STD".to_string();
+    row1[1] = "5".to_string();
+    row1[10] = "std_man".to_string();
+
+    let mut row2 = vec![String::new(); 40];
+    row2[0] = "ReplaceTestNpc".to_string();
+    row2[1] = "3".to_string();
+    row2[2] = "1".to_string();
+    row2[3] = "3".to_string(); // Fire
+    row2[4] = "4200".to_string();
+    row2[5] = "7".to_string();
+    row2[10] = String::new();
+    row2[11] = "fallback_npc_res".to_string();
+    row2[23] = "12".to_string();
+    row2[24] = "45".to_string();
+    row2[38] = "4".to_string();
+
+    let tsv = format!("{header}\r\n{}\r\n{}\r\n", row1.join("\t"), row2.join("\t"));
+    let table = NpcTableParser::parse(tsv.as_bytes()).expect("extended npcs table");
+    let cfg = table
+        .combat_config(1)
+        .expect("template 1 combat config parsed");
+    assert_eq!(cfg.ai_type, 12);
+    assert_eq!(cfg.ai_interval, 45);
+    assert_eq!(cfg.drop_count, 4);
+    assert_eq!(table.effective_res_type(1), Some("fallback_npc_res"));
+
+    let mut world = WorldState::new(table);
+    let key = world
+        .spawn_from_setting_idx(88, 1 << 16, Some((100, 200)))
+        .expect("spawn succeeds");
+    let ent = world.get(key).unwrap();
+    assert_eq!(ent.npc_res_type, "fallback_npc_res");
+
+    // Verify npc_replace_name_old (GBK) -> npc_replace_name_new (TCVN3) & StringTable parsing.
+    let old_tsv = b"name\ttemp\r\nBossOld\tOldTemp\r\n";
+    let mut new_tsv = Vec::new();
+    new_tsv.extend_from_slice(b"name\ttemp\r\n");
+    new_tsv.extend_from_slice(&jx2_data::utf8_to_tcvn3("Tên mới"));
+    new_tsv.extend_from_slice(b"\tNewTemp\r\n");
+    let rep_map = NpcTemplateTable::parse_replace_name_pair(old_tsv, &new_tsv);
+    assert_eq!(
+        rep_map.get("BossOld"),
+        Some(&("Tên mới".to_string(), "NewTemp".to_string()))
+    );
+
+    let str_tbl = NpcTemplateTable::parse_string_table(
+        b"\xef\xbb\xbfenum_core\tstring\r\nSTR_G_MAN_STD\tStandard Man\r\nLOC_BOSS_TITLE\tBoss Title\r\n",
+    );
+    assert!(!str_tbl.contains_key("enum_core"));
+    assert_eq!(
+        str_tbl.get("STR_G_MAN_STD").map(String::as_str),
+        Some("Standard Man")
+    );
+    assert_eq!(
+        str_tbl.get("LOC_BOSS_TITLE").map(String::as_str),
+        Some("Boss Title")
+    );
+
+    let mut named_table = NpcTableParser::parse(tsv.as_bytes()).expect("named npcs table");
+    named_table.set_replace_names(NpcTemplateTable::parse_replace_name_pair(
+        b"name\ttemp\r\nReplaceTestNpc\tOld\r\n",
+        b"name\ttemp\r\nLOC_REPLACED_BOSS\tNew\r\n",
+    ));
+    named_table.set_string_table(NpcTemplateTable::parse_string_table(
+        b"enum_core\tstring\r\nLOC_REPLACED_BOSS\tLocalized Boss\r\n",
+    ));
+    let mut named_world = WorldState::new(named_table);
+    let named_key = named_world
+        .spawn_from_setting_idx(99, 1 << 16, Some((100, 200)))
+        .expect("spawn succeeds");
+    assert_eq!(named_world.get(named_key).unwrap().name, "Localized Boss");
+}
+
+#[test]
+fn real_update_c_pak_npcs_txt_decrypts_via_from_vfs() {
+    let dir = Path::new(r"D:\Games\Volam\Client-2021-Offline\data");
+    if !dir.join("update_c.pak").exists() || !dir.join("settings_c.pak").exists() {
+        return;
+    }
+    let mut vfs = VirtualFileSystem::new(dir, FindFileMode::PakFirst);
+    for pak_name in [
+        "update_c.pak",
+        "settings_c.pak",
+        "settings.pak",
+        "shiina.pak",
+    ] {
+        let p = dir.join(pak_name);
+        if p.exists() {
+            if let Ok(arc) = PakArchive::open(&p) {
+                vfs.add_package(arc);
+            }
+        }
+    }
+    let table = NpcTemplateTable::from_vfs(&vfs).expect("encrypted update_c.pak npcs.txt decrypts");
+    assert!(!table.is_empty());
+    assert!(table.replace_name_count() > 0);
+}

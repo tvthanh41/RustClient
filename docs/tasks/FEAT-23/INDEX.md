@@ -2,7 +2,7 @@
 
 - **Feature Spec:** [`docs/features/FEAT-23-FULL-LEGACY-PARITY-REMEDIATION.md`](../../features/FEAT-23-FULL-LEGACY-PARITY-REMEDIATION.md)
 - **Branch:** `feat/FEAT-23-full-legacy-parity`
-- **Aggregate Counts:** Total: `15` | Completed: `7` | In Progress: `0` | Planned: `8`
+- **Aggregate Counts:** Total: `15` | Completed: `8` | In Progress: `0` | Planned: `7`
 
 ## Execution Queue & Task Status
 
@@ -15,7 +15,7 @@
 | [TASK-23-01B](Task-23-01B.md) | `SUBAGENT-01` | `P1` | Complete cast validation, skill chaining, procedural scripts & F5/QuickBar UI | `High` | `[x]` Completed | [TASK-23-01A](Task-23-01A.md) |
 | [TASK-23-02A](Task-23-02A.md) | `SUBAGENT-02` | `P1` | Complete `0x31` item fields, stack split, item lock ops, storage sort & shop/trade/stall gaps | `High` | `[x]` Completed | [TASK-23-00C](Task-23-00C.md) |
 | [TASK-23-02B](Task-23-02B.md) | `SUBAGENT-02` | `P1` | Implement Enhancement, Bagua/Gem Socketing, Crafting, IBShop & `C2S 0x51` | `High` | `[x]` Completed | [TASK-23-02A](Task-23-02A.md) |
-| [TASK-23-03A](Task-23-03A.md) | `SUBAGENT-03` | `P1` | Resolve `jx2-world` sync gaps, `npcs.txt` AES/names & `NpcDoing 13..=28` | `High` | `[ ]` Planned | [TASK-23-00C](Task-23-00C.md) |
+| [TASK-23-03A](Task-23-03A.md) | `SUBAGENT-03` | `P1` | Resolve `jx2-world` sync gaps, `npcs.txt` AES/names & `NpcDoing 13..=28` | `High` | `[x]` Completed | [TASK-23-00C](Task-23-00C.md) |
 | [TASK-23-03B](Task-23-03B.md) | `SUBAGENT-03` | `P1` | Wire F3 tabs/buttons, Pets, Meridian, LeftPearl, Parade, Collection & RoleStatus HUD | `High` | `[ ]` Planned | [TASK-23-03A](Task-23-03A.md) |
 | [TASK-23-04A](Task-23-04A.md) | `SUBAGENT-04` | `P1` | Implement Friends (`KUiChatCentre`), Mail (`KUiPostOffice*`) & full Player Context Menu | `High` | `[ ]` Planned | [TASK-23-00C](Task-23-00C.md) |
 | [TASK-23-04B](Task-23-04B.md) | `SUBAGENT-04` | `P1` | Complete Guild (`0x62`/`0x48`/Totem), Chat Filter/Emote/Menus & Party HUD | `High` | `[ ]` Planned | [TASK-23-04A](Task-23-04A.md) |

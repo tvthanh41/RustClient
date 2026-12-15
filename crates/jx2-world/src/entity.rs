@@ -5,8 +5,8 @@ use jx2_render::PlayerEquipmentIds;
 use slotmap::new_key_type;
 
 use crate::action_duration::{
-    resolve_action_duration, ActionDurationTable, DurationPreparation, ResolvedActionDuration,
-    NPC_DOING_STATE_COUNT,
+    resolve_action_duration_with_ankylose_rate, ActionDurationTable, DurationPreparation,
+    ResolvedActionDuration, NPC_DOING_STATE_COUNT,
 };
 use crate::fsm::{can_change_doing_for_entity, NpcCommand, NpcDoing};
 use crate::movement::dir64_from_delta;
@@ -388,6 +388,10 @@ pub struct CharacterStatSync {
     pub external_injury: i32, // GetData(1)+0x30 (0x00733900)
     pub internal_injury: i32, // GetData(1)+0x34 (0x00733900)
     pub combat_attrs: CombatAttrSync,
+    /// Legacy `[KNpc+0x3428]` recovery/ankylose speed rate (`100` / `<= 0` = `1.0x`).
+    pub ankylose_speed_rate: i32,
+    /// Local player faction byte synced by `S2C 0x41` (`0x004eb3c0 -> 0x004abf00`).
+    pub faction: u8,
 }
 
 /// Authoritative local absolute vitals from `S2C 0x23` + `S2C 0x34` tags `0x10..=0x19`.
@@ -533,8 +537,8 @@ pub struct WorldEntity {
     /// Remains opaque to visibility culling (`visibility::evaluate_entity_visibility`).
     /// `TODO(FEAT-14-EQUIP)`: part-pass floor `min_slot` under `entity_flags & 0x8000` (`0x004f7055`, `U-8-2`, `docs/evidence/npc-duration-and-cooldown-audit.md`).
     pub aux_33dc: u32,
-    /// Initial command id and raw parameters from spawn sync.
-    /// `TODO(FEAT-11-05I)`: command-specific parameter roles.
+    /// Initial command id and raw `[param_x, param_y, param_z, extra, reserved]` parameters
+    /// from `S2C 0x24` (`0x004e3662..0x004e36f7`).
     pub initial_command_id: u8,
     pub initial_command_params: [i32; 5],
     /// Last skill id and level decoded from attack/skill command.
@@ -672,14 +676,31 @@ impl WorldEntity {
         }
     }
 
-    /// Applies duration precedence for a command: explicit wire value, prepared clip metadata,
-    /// or tracked fallback.
+    /// Unpacks `(mantle_res_id, mantle_level)` from `equipment.packed_23` (`S2C 0x24` `0x004e3403`).
+    #[must_use]
+    pub const fn decoded_mantle(&self) -> Option<(u16, u8)> {
+        if self.equipment.packed_23 == 0 {
+            return None;
+        }
+        let raw = self.equipment.packed_23 as i16 as i32;
+        let res_id = (raw & 0x7ff) as u16;
+        let level = ((raw & 0xf800) >> 11) as u8;
+        Some((res_id, level))
+    }
+
+    /// Applies duration precedence for a command: explicit wire value, prepared clip metadata
+    /// (scaled by `ankylose_speed_rate`), or tracked fallback.
     pub fn resolve_command_duration(
         &mut self,
         doing: NpcDoing,
         explicit: Option<u16>,
     ) -> ResolvedActionDuration {
-        let resolved = resolve_action_duration(&self.action_durations, doing, explicit);
+        let resolved = resolve_action_duration_with_ankylose_rate(
+            &self.action_durations,
+            doing,
+            explicit,
+            self.stat_sync.ankylose_speed_rate,
+        );
         if resolved.is_fallback() {
             self.duration_fallbacks = self.duration_fallbacks.saturating_add(1);
         }
