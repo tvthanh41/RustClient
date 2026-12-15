@@ -27,7 +27,7 @@ use jx2_render::PlayerEquipmentIds;
 
 use crate::entity::{
     ActiveCastState, CharacterStatSync, EffectiveDamageSync, EntityEquipment, EntityKey,
-    FiveElementSeries, LinkedEntityRef, LocalVitalSync, NpcKind, PlayerNormalSyncMirror,
+    FiveElementSeries, LinkedEntityRef, LocalVitalSync, NpcKind, PlayerNormalSyncMirror, RushState,
     WorldEntity,
 };
 use crate::error::WorldError;
@@ -196,6 +196,7 @@ fn reset_to_on_stand(entity: &mut WorldEntity) {
     entity.last_attack_target = None;
     entity.active_cast = None;
     entity.leap = None;
+    entity.rush = None;
 }
 
 /// Shared cmd-8 death-cast body for `0x26` id `8` and `0x2a`.
@@ -913,6 +914,7 @@ impl WorldSyncHandler {
             allow_high_speed: false,
             active_cast: None,
             leap: None,
+            rush: None,
             cast_seq_counter: 0,
             overhead_feedback: Default::default(),
             effective_damage: EffectiveDamageSync::default(),
@@ -1116,6 +1118,7 @@ impl WorldSyncHandler {
                 entity.cur_frame = 0;
                 entity.active_cast = None;
                 entity.leap = None;
+                entity.rush = None;
                 if is_local {
                     let param_z = p.command_params[2] as u32;
                     let skill_id = (param_z & 0x00ff_ffff) as u16;
@@ -1149,6 +1152,7 @@ impl WorldSyncHandler {
                         entity.cur_frame = 0;
                         entity.active_cast = None;
                         entity.leap = None;
+                        entity.rush = None;
                         // Command-specific frame budgets (`z_unpacked.exe` `0x004e3662..0x004e36f7`):
                         // Reachable `None`/`Stand` entries in `INITIAL_DOING_TABLE` (`0x01` idx 0,
                         // `0x02` idx 1, `0x0c` idx 12, `0x10` idx 18) use 0 directly without fallback
@@ -2082,6 +2086,7 @@ impl WorldSyncHandler {
             allow_high_speed: false,
             active_cast: None,
             leap: None,
+            rush: None,
             cast_seq_counter: 0,
             overhead_feedback: Default::default(),
             effective_damage: EffectiveDamageSync::default(),
@@ -2152,6 +2157,45 @@ fn apply_attack_cast_state(world: &mut WorldState, key: EntityKey, decoded: &Dec
     } else {
         burst_time as u32
     };
+    let ankylose_frames = if let Some(row) = combat_row {
+        let ankylose_time = row.ankylose_time.max(0);
+        if ankylose_time == 0 {
+            0
+        } else if action_rate > 0 {
+            u32::try_from((i64::from(ankylose_time) * 100 / i64::from(action_rate)).max(1))
+                .unwrap_or(u32::MAX)
+        } else {
+            ankylose_time as u32
+        }
+    } else {
+        4
+    };
+    let is_rush_skill = world
+        .skills
+        .get(decoded.skill_id)
+        .is_some_and(|def| def.skill_type == 20);
+    let rush_param1 = if is_rush_skill {
+        world
+            .resolve_cached_skill_level(decoded.skill_id, decoded.skill_level)
+            .and_then(|data| data.attr_value("skill_param1"))
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let caster_mps = world
+        .get(key)
+        .map_or_else(|| WorldMpsCoord::new_2d(0, 0), WorldEntity::mps_pos);
+    let rush_target_mps = match decoded.target {
+        WireAttackTarget::EntityId(id) => world
+            .get_by_dw_id(id)
+            .and_then(|target_key| world.get(target_key))
+            .map_or((caster_mps.x, caster_mps.y), |target_entity| {
+                let mps = target_entity.mps_pos();
+                (mps.x, mps.y)
+            }),
+        WireAttackTarget::GroundMps { x, y } => (x, y),
+        WireAttackTarget::CursorToken(_) => (caster_mps.x, caster_mps.y),
+    };
     let cast_seq = if let Some(entity) = world.get_mut(key) {
         let cast_seq = entity.allocate_cast_seq();
         entity.burst_speed_rate = if action_rate > 0 { action_rate } else { 100 };
@@ -2160,10 +2204,15 @@ fn apply_attack_cast_state(world: &mut WorldState, key: EntityKey, decoded: &Dec
             skill_level: decoded.skill_level,
             target: decoded.target,
             release_frame,
-            total_frames: release_frame.saturating_add(4),
+            total_frames: release_frame.saturating_add(ankylose_frames),
             released: false,
             cooldown_delay_ticks,
             cast_seq,
+        });
+        entity.rush = (is_rush_skill && rush_param1 != 0).then_some(RushState {
+            speed_mps_per_tick: rush_param1.saturating_abs(),
+            allow_pass_target: rush_param1 < 0,
+            target_mps: rush_target_mps,
         });
         Some(cast_seq)
     } else {

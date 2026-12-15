@@ -244,6 +244,15 @@ pub struct LeapTrajectoryState {
     pub target_mps: (i32, i32),
 }
 
+/// Active `Type == 20` (`KSkill::OnRush`) dash state during `NpcDoing::Attack`.
+/// See `docs/evidence/rush-skill-type20-and-following-skill-chain.md` §2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RushState {
+    pub speed_mps_per_tick: i32,
+    pub allow_pass_target: bool,
+    pub target_mps: (i32, i32),
+}
+
 /// Computes the legacy 3-phase leap partition (`KNpc::InitLeapTrajectory`, `0x004aa380..0x004aa613`).
 /// Returns `None` when `speed <= 0`. See `docs/evidence/khinh-cong-leap-trajectory.md` §2.
 #[must_use]
@@ -568,6 +577,8 @@ pub struct WorldEntity {
     pub active_cast: Option<ActiveCastState>,
     /// Active 3-phase leap trajectory (`Special1 -> Special2 -> Special3`).
     pub leap: Option<LeapTrajectoryState>,
+    /// Active `Type == 20` rush dash state (`NpcDoing::Attack`).
+    pub rush: Option<RushState>,
     /// Monotonic per-entity counter incremented on each cast start.
     pub cast_seq_counter: u32,
     /// Circular 20-slot overhead numeric feedback queue (`0x35..0x37`, legacy anchor `0x004f7cb0`).
@@ -719,9 +730,10 @@ impl WorldEntity {
             None
         };
 
-        // Clear any pending active cast or leap when an interrupting or replacement command is accepted.
+        // Clear any pending active cast, leap, or rush when an interrupting or replacement command is accepted.
         self.active_cast = None;
         self.leap = None;
+        self.rush = None;
 
         match cmd {
             NpcCommand::None => {

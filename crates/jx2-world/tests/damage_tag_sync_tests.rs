@@ -79,6 +79,7 @@ fn spawn_test_entity(world: &mut WorldState, dw_id: u32, is_local: bool) -> Enti
         allow_high_speed: false,
         active_cast: None,
         leap: None,
+        rush: None,
         cast_seq_counter: 0,
         overhead_feedback: Default::default(),
         effective_damage: EffectiveDamageSync::default(),

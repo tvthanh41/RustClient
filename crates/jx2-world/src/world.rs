@@ -1139,6 +1139,7 @@ impl WorldState {
             allow_high_speed: false,
             active_cast: None,
             leap: None,
+            rush: None,
             cast_seq_counter: 0,
             overhead_feedback: Default::default(),
             effective_damage: Default::default(),
@@ -1325,6 +1326,7 @@ impl WorldState {
             entity.target_mps = None;
             entity.active_cast = None;
             entity.leap = None;
+            entity.rush = None;
             entity.cur_frame = 0;
             entity.total_frames = 0;
             entity.knockback_speed = 0;
@@ -2304,6 +2306,7 @@ impl WorldState {
             entity.last_attack_target = None;
             entity.active_cast = None;
             entity.leap = None;
+            entity.rush = None;
             entity.local_path_finder.reset();
         }
     }
@@ -2318,13 +2321,15 @@ impl WorldState {
         }
     }
 
-    /// Stops an active local `Walk`/`Run`/`Jump` and clears its target; other `doing` states are untouched.
+    /// Stops an active local `Walk`/`Run`/`Jump` and clears its target; clears any active `rush` on snap.
     pub fn halt_local_movement(&mut self, key: EntityKey) {
         if matches!(
             self.entities.get(key).map(|e| e.doing),
             Some(NpcDoing::Walk | NpcDoing::Run | NpcDoing::Jump)
         ) {
             self.reset_entity_to_stand(key);
+        } else if let Some(entity) = self.entities.get_mut(key) {
+            entity.rush = None;
         }
     }
 
@@ -2350,6 +2355,7 @@ impl WorldState {
                         entity.last_attack_target = None;
                         entity.active_cast = None;
                         entity.leap = None;
+                        entity.rush = None;
                     } else {
                         entity.cur_frame = entity.cur_frame.wrapping_add(1);
                     }
@@ -2410,6 +2416,107 @@ impl WorldState {
             }
         }
         Ok(step.blocked)
+    }
+
+    /// Legacy `KNpc::EndRushAndSnapToRelease` (`0x004ac150..0x004ac238`):
+    /// clears `rush`, snaps `cur_frame = release_frame`, and refreshes local cooldown.
+    fn end_rush_and_snap_to_release(&mut self, key: EntityKey) {
+        let local_cast = if let Some(entity) = self.entities.get_mut(key) {
+            entity.rush = None;
+            if let Some(cast) = entity.active_cast {
+                entity.cur_frame = cast.release_frame;
+                Some(cast)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if Some(key) == self.local_player {
+            if let Some(cast) = local_cast {
+                let timing_adjust = self.local_skills.timing_adjust(cast.skill_id) as i32;
+                self.cooldowns.record_cooldown(
+                    cast.skill_id,
+                    self.current_tick,
+                    cast.total_frames.saturating_sub(cast.release_frame),
+                    cast.cooldown_delay_ticks,
+                    0,
+                    timing_adjust,
+                );
+            }
+        }
+    }
+
+    /// Legacy `KSkill::OnRush` (`z_unpacked.exe 0x0059c660..0x0059c902`).
+    fn step_rush_tick(&mut self, key: EntityKey) {
+        let Some((mut rush, cast, rooted, dir64, mut spatial)) =
+            self.entities.get(key).and_then(|e| {
+                let rush = e.rush?;
+                let cast = e.active_cast.filter(|c| !c.released)?;
+                let rooted = e.immobilize_root || (e.attr_c2 & 1) != 0;
+                Some((rush, cast, rooted, e.dir, e.spatial))
+            })
+        else {
+            return;
+        };
+
+        if rooted {
+            self.end_rush_and_snap_to_release(key);
+            return;
+        }
+        if rush.speed_mps_per_tick <= 0 {
+            return;
+        }
+
+        let target_mps = match cast.target {
+            jx2_protocol::WireAttackTarget::EntityId(dw_id) => self
+                .by_dw_id
+                .get(&dw_id)
+                .and_then(|&target_key| self.entities.get(target_key))
+                .map_or(rush.target_mps, |target| {
+                    let mps = target.mps_pos();
+                    (mps.x, mps.y)
+                }),
+            _ => rush.target_mps,
+        };
+        if target_mps != rush.target_mps {
+            rush.target_mps = target_mps;
+            if let Some(r) = self.entities.get_mut(key).and_then(|e| e.rush.as_mut()) {
+                r.target_mps = target_mps;
+            }
+        }
+
+        let max_step = i32::from(crate::movement::MAX_STEP_SPEED_MPS);
+        let full_substeps = rush.speed_mps_per_tick / max_step;
+        let rem_substep = rush.speed_mps_per_tick % max_step;
+        for chunk in (0..full_substeps)
+            .map(|_| max_step)
+            .chain((rem_substep > 0).then_some(rem_substep))
+        {
+            let step = jump_move_step(
+                self.obstacle_grid.as_ref(),
+                Some(&self.subworld),
+                &spatial,
+                dir64,
+                chunk,
+            );
+            if step.next_spatial != spatial {
+                if self.set_entity_subcell_pos(key, step.next_spatial).is_err() {
+                    self.end_rush_and_snap_to_release(key);
+                    break;
+                }
+                spatial = step.next_spatial;
+            }
+            if !rush.allow_pass_target {
+                let cur_mps = map_to_mps(&spatial);
+                let dx = i64::from(cur_mps.x) - i64::from(target_mps.0);
+                let dy = i64::from(cur_mps.y) - i64::from(target_mps.1);
+                if step.blocked || dx * dx + dy * dy < 64 * 64 {
+                    self.end_rush_and_snap_to_release(key);
+                    break;
+                }
+            }
+        }
     }
 
     fn step_leap_phase(
@@ -2647,6 +2754,15 @@ impl WorldState {
                         .get_mut(key)
                         .ok_or(WorldError::InvalidEntityId)?;
                     entity.cur_frame += 1;
+                    let should_step_rush =
+                        entity.rush.is_some() && entity.active_cast.is_some_and(|c| !c.released);
+                    if should_step_rush {
+                        self.step_rush_tick(key);
+                    }
+                    let entity = self
+                        .entities
+                        .get_mut(key)
+                        .ok_or(WorldError::InvalidEntityId)?;
                     let mut released_end_sfx: Option<(u32, u16, (i32, i32))> = None;
                     let mut cleared_cast = false;
                     if let Some(mut cast) = entity.active_cast {
@@ -2654,6 +2770,7 @@ impl WorldState {
                         if !cast.released && entity.cur_frame >= cast.release_frame {
                             cast.released = true;
                             entity.doing = NpcDoing::Cast;
+                            entity.rush = None;
                             let release_ev = CastReleaseEvent {
                                 caster_dw_id: entity.dw_id,
                                 skill_id: cast.skill_id,
@@ -2670,6 +2787,7 @@ impl WorldState {
                         }
                         if entity.cur_frame >= cast.total_frames {
                             entity.active_cast = None;
+                            entity.rush = None;
                             entity.doing = NpcDoing::Stand;
                             entity.cur_frame = 0;
                             entity.total_frames = 0;
@@ -2682,6 +2800,7 @@ impl WorldState {
                         cleared_cast = true;
                         let total = entity.total_frames.max(1);
                         if entity.cur_frame >= total {
+                            entity.rush = None;
                             entity.doing = NpcDoing::Stand;
                             entity.cur_frame = 0;
                             entity.total_frames = 0;
@@ -3036,7 +3155,7 @@ impl WorldState {
         jx2_combat::SkillMissileOverrides::from_level_data(level_data.as_ref())
     }
 
-    fn resolve_cached_skill_level(
+    pub(crate) fn resolve_cached_skill_level(
         &mut self,
         skill_id: u16,
         skill_level: u8,
@@ -3600,6 +3719,7 @@ mod tests {
             allow_high_speed: false,
             active_cast: None,
             leap: None,
+            rush: None,
             cast_seq_counter: 0,
             overhead_feedback: Default::default(),
             effective_damage: Default::default(),

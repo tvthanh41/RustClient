@@ -692,8 +692,20 @@ fn remote_s2c_attack_drives_stages_with_action_rate_and_guards() {
     let remote = session.sim.world.get(remote_key).expect("remote entity");
     assert_eq!(remote.doing, NpcDoing::Attack);
     let cast = remote.active_cast.expect("remote active_cast attached");
+    let ankylose_time = session
+        .sim
+        .world
+        .skills
+        .combat_row(1)
+        .map_or(0, |r| r.ankylose_time)
+        .max(0);
+    let expected_ankylose = if ankylose_time == 0 {
+        0
+    } else {
+        (i64::from(ankylose_time) * 100 / 200).max(1) as u32
+    };
     assert_eq!(cast.release_frame, expected_release);
-    assert_eq!(cast.total_frames, expected_release + 4);
+    assert_eq!(cast.total_frames, expected_release + expected_ankylose);
 
     let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
     let mut now = Instant::now();
@@ -719,14 +731,15 @@ fn remote_s2c_attack_drives_stages_with_action_rate_and_guards() {
             tick: session.sim.loop_rate,
         }]
     );
-    assert_eq!(
-        session.sim.world.get(remote_key).expect("remote").doing,
-        NpcDoing::Cast
-    );
-
-    for _ in expected_release..cast.total_frames {
-        now += TICK_DURATION;
-        let _ = session.update_simulated(TICK_DURATION, now, &camera);
+    if cast.total_frames > expected_release {
+        assert_eq!(
+            session.sim.world.get(remote_key).expect("remote").doing,
+            NpcDoing::Cast
+        );
+        for _ in expected_release..cast.total_frames {
+            now += TICK_DURATION;
+            let _ = session.update_simulated(TICK_DURATION, now, &camera);
+        }
     }
     let remote = session.sim.world.get(remote_key).expect("remote");
     assert_eq!(remote.doing, NpcDoing::Stand);
@@ -1518,4 +1531,151 @@ fn combat_row_negative_and_positive_burst_speed_scale_active_cast_frames() {
     let cast2 = entity.active_cast.expect("active_cast 993");
     assert_eq!(cast2.total_frames, 9);
     assert_eq!(entity.burst_speed_rate, 200);
+}
+
+#[test]
+fn local_type20_rush_records_zero_action_offset_cooldown_and_advances_toward_target() {
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    assert!(
+        client_path.exists(),
+        "TASK-22-99B: real client folder missing: {REAL_CLIENT_DIR}"
+    );
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in ["update_c.pak"]
+        .into_iter()
+        .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        .chain(["script.pak"])
+    {
+        let pak_path = data_dir.join(pak_name);
+        assert!(
+            pak_path.exists(),
+            "TASK-22-99B: required pak missing: {}",
+            pak_path.display()
+        );
+        let archive = PakArchive::open(&pak_path)
+            .unwrap_or_else(|e| panic!("TASK-22-99B: cannot open {pak_name}: {e}"));
+        vfs.add_package(archive);
+    }
+    let vfs = Arc::new(vfs);
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new must succeed");
+    let mut session = GameSession::new(sim);
+    let rooms = default_profile_rooms();
+    let slots = vec![EquipmentSlot::new(2)];
+    session
+        .configure_items(&vfs, &rooms, &slots)
+        .expect("configure_items must succeed");
+    assert!(feed_packet(
+        &mut session.sim,
+        &sync_world_packet(100, ACTIVE_CENTER)
+    ));
+    assert!(feed_packet(
+        &mut session.sim,
+        &local_player_sync_packet(LOCAL_PLAYER_ID, ACTIVE_MPS)
+    ));
+    session.sim.world.local_skills.apply_learned_level(30235, 1);
+
+    let catalog = session.item_catalog().expect("item_catalog configured");
+    let gloves = (1..=100u16)
+        .map(|particular| ItemKey {
+            genre: 0,
+            detail: 0,
+            particular,
+        })
+        .find(|&key| catalog.get(key).is_some())
+        .expect("real VFS catalog must contain gloves (detail 0)");
+    let mut weapon = S2cItemSync::new(
+        9300,
+        gloves.genre,
+        gloves.detail,
+        gloves.particular,
+        1,
+        0,
+        ItemGridCoord::new(ROOM_EQUIP, 0, 2),
+    );
+    weapon.max_durability = 100;
+    weapon.cur_durability = 100;
+    assert!(feed_session_packet(
+        &mut session,
+        &ServerPacket::ItemSync(Box::new(weapon))
+    ));
+
+    let target_mps = (ACTIVE_MPS.0 + 560, ACTIVE_MPS.1);
+    assert!(feed_packet(
+        &mut session.sim,
+        &npc_sync_packet(HOSTILE_NEAR_ID, target_mps, 0, 2)
+    ));
+    let _ = session.drain_outbound_packets();
+
+    let local_key = session
+        .sim
+        .world
+        .local_player
+        .expect("local player must exist");
+    let start_tick = session.sim.loop_rate;
+    let decision = session.request_cast(30235, CastTarget::Entity(HOSTILE_NEAR_ID));
+    assert!(
+        matches!(decision, CastDecision::Admitted(_)),
+        "got {decision:?}"
+    );
+    assert_eq!(session.drain_outbound_packets().len(), 1);
+
+    let local = session.sim.world.get(local_key).expect("local entity");
+    let cast = local.active_cast.expect("active_cast attached");
+    assert_eq!(cast.release_frame, 54);
+    assert_eq!(cast.total_frames, 54);
+    assert_eq!(
+        local.rush,
+        Some(jx2_world::RushState {
+            speed_mps_per_tick: 100,
+            allow_pass_target: false,
+            target_mps,
+        })
+    );
+    // Entry cooldown uses action_offset = 0 (deadline = start_tick + 216, not start_tick + 270).
+    assert_eq!(
+        session.sim.world.cooldowns.action_deadline(30235),
+        Some(start_tick)
+    );
+    assert_eq!(
+        session.sim.world.cooldowns.remaining_ticks(
+            30235,
+            start_tick,
+            &session.sim.world.skill_mutex
+        ),
+        216
+    );
+
+    let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
+    let mut now = Instant::now();
+    let mut released_at = None;
+    for step in 1u64..=6 {
+        now += TICK_DURATION;
+        let _ = session.update_simulated(TICK_DURATION, now, &camera);
+        if !session.sim.world.drain_cast_release_events().is_empty() {
+            released_at = Some(start_tick + step);
+            break;
+        }
+    }
+    let arrived_tick = released_at.expect("30235 rush must reach target and release by tick +6");
+    let local = session.sim.world.get(local_key).expect("local entity");
+    let final_pos = local.mps_pos();
+    let dist = ((i64::from(final_pos.x - target_mps.0).pow(2)
+        + i64::from(final_pos.y - target_mps.1).pow(2)) as f64)
+        .sqrt();
+    assert!(dist < 64.0, "expected final dist < 64, got {dist}");
+    assert_eq!(local.rush, None);
+    assert_eq!(local.doing, NpcDoing::Stand);
+    assert_eq!(
+        session.sim.world.cooldowns.action_deadline(30235),
+        Some(arrived_tick)
+    );
+    assert_eq!(
+        session.sim.world.cooldowns.remaining_ticks(
+            30235,
+            arrived_tick,
+            &session.sim.world.skill_mutex
+        ),
+        216
+    );
 }

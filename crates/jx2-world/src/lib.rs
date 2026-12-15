@@ -38,7 +38,7 @@ pub use entity::{
     compute_leap_trajectory, ActiveCastState, CharacterStatSync, CombatAttrSync,
     EffectiveDamageSync, EntityChatBubble, EntityEquipment, EntityKey, FiveElementSeries,
     LeapTrajectoryState, LinkedEntityRef, LocalVitalSync, NpcKind, NpcQuestMarker, NpcTemplate,
-    PlayerNormalSyncMirror, WorldEntity, DEFAULT_CHAT_BUBBLE_TICKS,
+    PlayerNormalSyncMirror, RushState, WorldEntity, DEFAULT_CHAT_BUBBLE_TICKS,
 };
 pub use error::{NpcResourceKind, NpcVisualError, PlayerPartKind, PlayerVisualError, WorldError};
 pub use fsm::{

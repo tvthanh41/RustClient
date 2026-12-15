@@ -7868,6 +7868,19 @@ impl GameSession {
                     cooldown_delay_ticks,
                     cast_seq,
                 });
+                if skill_type == Some(20) {
+                    let param1 = level_data
+                        .as_ref()
+                        .and_then(|d| d.attr_value("skill_param1"))
+                        .unwrap_or(0);
+                    if param1 != 0 {
+                        entity.rush = Some(jx2_world::RushState {
+                            speed_mps_per_tick: param1.saturating_abs(),
+                            allow_pass_target: param1 < 0,
+                            target_mps: (target_x, target_y),
+                        });
+                    }
+                }
             }
 
             // See docs/evidence/khinh-cong-leap-trajectory.md (§3): `skill_type == 7` starts cooldown
@@ -7876,10 +7889,15 @@ impl GameSession {
             if !defer_leap_cooldown {
                 let timing_adjust =
                     self.sim.world.local_skills.timing_adjust(admitted.skill_id) as i32;
+                let action_offset = if matches!(skill_type, Some(17 | 20)) {
+                    0
+                } else {
+                    total_frames
+                };
                 self.sim.world.cooldowns.record_cooldown(
                     admitted.skill_id,
                     self.sim.loop_rate,
-                    total_frames,
+                    action_offset,
                     cooldown_delay_ticks,
                     0,
                     timing_adjust,

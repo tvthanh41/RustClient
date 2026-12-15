@@ -93,6 +93,7 @@ fn create_test_entity(
         allow_high_speed: false,
         active_cast: None,
         leap: None,
+        rush: None,
         cast_seq_counter: 0,
         overhead_feedback: Default::default(),
         effective_damage: Default::default(),

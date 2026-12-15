@@ -1,6 +1,6 @@
 # TASK-22-99B: Implement `Type == 20` (`KSkill::OnRush`) Per-Tick Dash Movement, Early-Stop Release & Entry Cooldown Parity
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2.5h — stop and re-plan before exceeding 3.5h
@@ -83,4 +83,4 @@ Match `z_unpacked.exe 0x0059c660..0x0059c902` & `0x004ac150..0x004ac238` (server
 
 ## Log
 
-- *(Pending implementation)*
+- `2026-12-15`: Completed via `auto-task-runner` (`exec-2` Hydrogen-High, `review-2-1` Neon-High). Scoped tests, clippy, and fmt passed.

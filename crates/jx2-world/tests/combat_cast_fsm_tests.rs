@@ -6,7 +6,7 @@ use jx2_protocol::{ServerPacket, WireAttackTarget};
 use jx2_world::{
     ActiveCastState, CastReleaseEvent, EntityEquipment, EntityKey, FiveElementSeries, MapCellCoord,
     NpcCommand, NpcDoing, NpcKind, NpcTemplateTable, PlayerNormalSyncMirror, RegionCoord,
-    SkillTable, WorldEntity, WorldState, WorldSyncHandler,
+    RushState, SkillTable, WorldEntity, WorldState, WorldSyncHandler,
 };
 
 fn create_cast_world() -> (WorldState, EntityKey) {
@@ -84,6 +84,7 @@ fn create_cast_world() -> (WorldState, EntityKey) {
         allow_high_speed: false,
         active_cast: None,
         leap: None,
+        rush: None,
         cast_seq_counter: 0,
         overhead_feedback: Default::default(),
         effective_damage: Default::default(),
@@ -491,9 +492,9 @@ fn spawn_remote_npc_via_sync(
 fn inbound_s2c_attack_populates_active_cast_and_scales_action_rate() {
     let (mut world, _local_key) = create_cast_world();
     world.skills = SkillTable::parse(
-        b"ID\tName\tType\tMaxLevel\tMaxExpandLevel\tBurstTime\n\
-          101\tSkill101\t1\t10\t10\t20\n\
-          102\tSkill102\t1\t10\t10\t2\n",
+        b"ID\tName\tType\tMaxLevel\tMaxExpandLevel\tBurstTime\tAnkyloseTime\n\
+          101\tSkill101\t1\t10\t10\t20\t4\n\
+          102\tSkill102\t1\t10\t10\t2\t0\n",
     );
     let mut handler = WorldSyncHandler::new();
     let remote_key = spawn_remote_npc_via_sync(&mut world, &mut handler, 2002);
@@ -584,7 +585,7 @@ fn inbound_s2c_attack_populates_active_cast_and_scales_action_rate() {
         .active_cast
         .expect("200% active_cast");
     assert_eq!(cast_fast.release_frame, 10);
-    assert_eq!(cast_fast.total_frames, 14);
+    assert_eq!(cast_fast.total_frames, 12);
     for tick in 25..=33 {
         world.step_single_tick(tick);
         assert!(world.drain_cast_release_events().is_empty());
@@ -592,13 +593,13 @@ fn inbound_s2c_attack_populates_active_cast_and_scales_action_rate() {
     world.step_single_tick(34);
     assert_eq!(world.drain_cast_release_events().len(), 1);
     assert_eq!(world.get(remote_key).unwrap().doing, NpcDoing::Cast);
-    for tick in 35..=38 {
+    for tick in 35..=36 {
         world.step_single_tick(tick);
     }
     assert_eq!(world.get(remote_key).unwrap().doing, NpcDoing::Stand);
     assert_eq!(world.get(remote_key).unwrap().active_cast, None);
 
-    // 3. 50% speed: wire byte 5 -> action_rate = 50 -> release_frame = 20 * 100 / 50 = 40.
+    // 3. 50% speed: wire byte 5 -> action_rate = 50 -> release_frame = 20 * 100 / 50 = 40, ankylose = 8.
     handler.handle_packet(
         &mut world,
         &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
@@ -610,7 +611,7 @@ fn inbound_s2c_attack_populates_active_cast_and_scales_action_rate() {
             extra: 0,
             skill_params: Some((5 << 16, 0)),
         }),
-        38,
+        36,
     );
     let cast_slow = world
         .get(remote_key)
@@ -618,15 +619,15 @@ fn inbound_s2c_attack_populates_active_cast_and_scales_action_rate() {
         .active_cast
         .expect("50% active_cast");
     assert_eq!(cast_slow.release_frame, 40);
-    assert_eq!(cast_slow.total_frames, 44);
-    for tick in 39..=82 {
+    assert_eq!(cast_slow.total_frames, 48);
+    for tick in 37..=84 {
         world.step_single_tick(tick);
     }
     assert_eq!(world.drain_cast_release_events().len(), 1);
     assert_eq!(world.get(remote_key).unwrap().doing, NpcDoing::Stand);
     assert_eq!(world.get(remote_key).unwrap().active_cast, None);
 
-    // 4. High speed clamps release_frame to >= 1 (burst_time = 2, byte = 255 -> 200 / 2550 = 0 -> 1).
+    // 4. High speed clamps release_frame to >= 1 and AnkyloseTime == 0 yields total_frames == release_frame.
     handler.handle_packet(
         &mut world,
         &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
@@ -638,7 +639,7 @@ fn inbound_s2c_attack_populates_active_cast_and_scales_action_rate() {
             extra: 0,
             skill_params: Some((255 << 16, 0)),
         }),
-        82,
+        84,
     );
     let cast_clamped = world
         .get(remote_key)
@@ -646,15 +647,13 @@ fn inbound_s2c_attack_populates_active_cast_and_scales_action_rate() {
         .active_cast
         .expect("clamped active_cast");
     assert_eq!(cast_clamped.release_frame, 1);
-    assert_eq!(cast_clamped.total_frames, 5);
-    for tick in 83..=87 {
-        world.step_single_tick(tick);
-    }
+    assert_eq!(cast_clamped.total_frames, 1);
+    world.step_single_tick(85);
     assert_eq!(world.drain_cast_release_events().len(), 1);
     assert_eq!(world.get(remote_key).unwrap().doing, NpcDoing::Stand);
     assert_eq!(world.get(remote_key).unwrap().active_cast, None);
 
-    // 5. action_rate == 0 (no div-by-zero) falls back to burst_time.
+    // 5. action_rate == 0 (no div-by-zero) falls back to unscaled burst_time + ankylose_time.
     handler.handle_packet(
         &mut world,
         &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
@@ -666,7 +665,7 @@ fn inbound_s2c_attack_populates_active_cast_and_scales_action_rate() {
             extra: 0,
             skill_params: Some((0, 0)),
         }),
-        87,
+        85,
     );
     let cast_zero_rate = world
         .get(remote_key)
@@ -675,14 +674,14 @@ fn inbound_s2c_attack_populates_active_cast_and_scales_action_rate() {
         .expect("action_rate == 0 active_cast");
     assert_eq!(cast_zero_rate.release_frame, 20);
     assert_eq!(cast_zero_rate.total_frames, 24);
-    for tick in 88..107 {
+    for tick in 86..105 {
         world.step_single_tick(tick);
         assert!(world.drain_cast_release_events().is_empty());
     }
-    world.step_single_tick(107);
+    world.step_single_tick(105);
     assert_eq!(world.drain_cast_release_events().len(), 1);
     assert_eq!(world.get(remote_key).unwrap().doing, NpcDoing::Cast);
-    for tick in 108..=111 {
+    for tick in 106..=109 {
         world.step_single_tick(tick);
     }
     assert_eq!(world.get(remote_key).unwrap().doing, NpcDoing::Stand);
@@ -1333,7 +1332,7 @@ fn inbound_s2c_attack_zero_burst_time_defaults_to_17_frames() {
         .active_cast
         .expect("active_cast for 100% speed");
     assert_eq!(cast_100.release_frame, 17);
-    assert_eq!(cast_100.total_frames, 21);
+    assert_eq!(cast_100.total_frames, 17);
 
     // action_rate == 0 fallback path must also default burst_time == 0 to 17.
     handler.handle_packet(
@@ -1355,5 +1354,428 @@ fn inbound_s2c_attack_zero_burst_time_defaults_to_17_frames() {
         .active_cast
         .expect("active_cast for action_rate == 0");
     assert_eq!(cast_zero_rate.release_frame, 17);
-    assert_eq!(cast_zero_rate.total_frames, 21);
+    assert_eq!(cast_zero_rate.total_frames, 17);
+
+    // Unknown skill (combat_row == None) keeps the +4 ankylose fallback.
+    handler.handle_packet(
+        &mut world,
+        &ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 2002,
+            cmd_kind: NpcCommandKind::Attack,
+            param_x: 400,
+            param_y: 500,
+            param_z: (1 << 16) | 999,
+            extra: 0,
+            skill_params: Some((10 << 16, 0)),
+        }),
+        3,
+    );
+    let cast_unknown = world
+        .get(remote_key)
+        .unwrap()
+        .active_cast
+        .expect("active_cast for unknown skill");
+    assert_eq!(cast_unknown.release_frame, 17);
+    assert_eq!(cast_unknown.total_frames, 21);
+}
+
+#[test]
+fn rush_normal_arrival_30235_profile_stops_within_64_mps_snaps_release_and_keeps_cooldown() {
+    use jx2_render::coords::WorldMpsCoord;
+
+    let (mut world, key) = create_cast_world();
+    world
+        .set_entity_mps_pos(key, WorldMpsCoord::new_2d(100, 100))
+        .expect("position local caster");
+
+    let target_mps = (660, 100);
+    let start_tick: u64 = 10;
+    world.current_tick = start_tick;
+    let entity = world.get_mut(key).expect("caster exists");
+    assert!(entity.apply_command(NpcCommand::Attack {
+        target_x: target_mps.0,
+        target_y: target_mps.1,
+        frames: Some(54),
+    }));
+    entity.active_cast = Some(ActiveCastState {
+        skill_id: 30235,
+        skill_level: 1,
+        target: WireAttackTarget::GroundMps {
+            x: target_mps.0,
+            y: target_mps.1,
+        },
+        release_frame: 54,
+        total_frames: 54,
+        released: false,
+        cooldown_delay_ticks: 216,
+        cast_seq: 1,
+    });
+    entity.rush = Some(RushState {
+        speed_mps_per_tick: 100,
+        allow_pass_target: false,
+        target_mps,
+    });
+    world
+        .cooldowns
+        .record_cooldown(30235, start_tick, 0, 216, 0, 0);
+
+    let mut release_tick = None;
+    for step in 1u64..=6 {
+        let tick = start_tick + step;
+        world.step_single_tick(tick);
+        let events = world.drain_cast_release_events();
+        if !events.is_empty() {
+            assert_eq!(events.len(), 1);
+            release_tick = Some(tick);
+            break;
+        }
+        let e = world.get(key).unwrap();
+        assert_eq!(e.doing, NpcDoing::Attack);
+        assert_eq!(e.cur_frame, step as u32);
+        assert!(e.rush.is_some());
+    }
+
+    let arrived_tick = release_tick.expect("rush must release by tick +6, not +54");
+    assert!(arrived_tick <= start_tick + 6);
+    let e = world.get(key).unwrap();
+    let final_pos = e.mps_pos();
+    let dist = ((i64::from(final_pos.x - target_mps.0).pow(2)
+        + i64::from(final_pos.y - target_mps.1).pow(2)) as f64)
+        .sqrt();
+    assert!(
+        dist < 64.0,
+        "caster must stop within <64 MPS of target, got dist={dist}"
+    );
+    assert_eq!(e.doing, NpcDoing::Stand);
+    assert_eq!(e.cur_frame, 0);
+    assert_eq!(e.rush, None);
+    assert_eq!(e.active_cast, None);
+    assert_eq!(world.cooldowns.action_deadline(30235), Some(arrived_tick));
+    assert_eq!(
+        world
+            .cooldowns
+            .remaining_ticks(30235, arrived_tick, &world.skill_mutex),
+        216
+    );
+}
+
+#[test]
+fn rush_barrier_block_stops_early_and_snaps_to_release() {
+    use jx2_nav::ObstacleGrid;
+    use jx2_render::coords::{WorldMpsCoord, REGION_CELL_HEIGHT, REGION_CELL_WIDTH};
+
+    let (mut world, key) = create_cast_world();
+    world
+        .set_entity_mps_pos(key, WorldMpsCoord::new_2d(100, 100))
+        .expect("position caster");
+
+    let mut grid = ObstacleGrid::new();
+    let mut cells = [[0u8; REGION_CELL_HEIGHT as usize]; REGION_CELL_WIDTH as usize];
+    cells[8].fill(0x11);
+    grid.insert_raw_region(RegionCoord::new(0, 0), cells);
+    grid.insert_raw_region(
+        RegionCoord::new(1, 0),
+        [[0u8; REGION_CELL_HEIGHT as usize]; REGION_CELL_WIDTH as usize],
+    );
+    world.set_obstacle_grid(Some(grid));
+
+    let target_mps = (660, 100);
+    let entity = world.get_mut(key).expect("caster");
+    assert!(entity.apply_command(NpcCommand::Attack {
+        target_x: target_mps.0,
+        target_y: target_mps.1,
+        frames: Some(54),
+    }));
+    entity.active_cast = Some(ActiveCastState {
+        skill_id: 30235,
+        skill_level: 1,
+        target: WireAttackTarget::GroundMps {
+            x: target_mps.0,
+            y: target_mps.1,
+        },
+        release_frame: 10,
+        total_frames: 14,
+        released: false,
+        cooldown_delay_ticks: 216,
+        cast_seq: 1,
+    });
+    entity.rush = Some(RushState {
+        speed_mps_per_tick: 100,
+        allow_pass_target: false,
+        target_mps,
+    });
+
+    let mut released_at = None;
+    for tick in 1u64..=5 {
+        world.step_single_tick(tick);
+        if !world.drain_cast_release_events().is_empty() {
+            released_at = Some(tick);
+            break;
+        }
+    }
+    let tick = released_at.expect("barrier must trigger early release before tick 10");
+    assert!(tick < 10);
+    let e = world.get(key).unwrap();
+    assert!(
+        e.mps_pos().x < 256,
+        "caster must stop before wall cell 8 (x=256), got x={}",
+        e.mps_pos().x
+    );
+    assert_eq!(e.doing, NpcDoing::Cast);
+    assert_eq!(e.cur_frame, 10);
+    assert_eq!(e.rush, None);
+}
+
+#[test]
+fn rush_allow_pass_target_continues_past_64_mps_until_release_frame() {
+    use jx2_render::coords::WorldMpsCoord;
+
+    let (mut world, key) = create_cast_world();
+    world
+        .set_entity_mps_pos(key, WorldMpsCoord::new_2d(100, 100))
+        .expect("position caster");
+
+    let target_mps = (250, 100);
+    let entity = world.get_mut(key).expect("caster");
+    assert!(entity.apply_command(NpcCommand::Attack {
+        target_x: target_mps.0,
+        target_y: target_mps.1,
+        frames: Some(5),
+    }));
+    entity.active_cast = Some(ActiveCastState {
+        skill_id: 30235,
+        skill_level: 1,
+        target: WireAttackTarget::GroundMps {
+            x: target_mps.0,
+            y: target_mps.1,
+        },
+        release_frame: 5,
+        total_frames: 5,
+        released: false,
+        cooldown_delay_ticks: 0,
+        cast_seq: 1,
+    });
+    entity.rush = Some(RushState {
+        speed_mps_per_tick: 100,
+        allow_pass_target: true,
+        target_mps,
+    });
+
+    for tick in 1u64..=4 {
+        world.step_single_tick(tick);
+        assert!(world.drain_cast_release_events().is_empty());
+        let e = world.get(key).unwrap();
+        assert_eq!(e.doing, NpcDoing::Attack);
+        assert!(e.rush.is_some());
+    }
+
+    world.step_single_tick(5);
+    assert_eq!(world.drain_cast_release_events().len(), 1);
+    let e = world.get(key).unwrap();
+    assert_eq!(e.doing, NpcDoing::Stand);
+    assert_eq!(e.rush, None);
+    assert!(
+        e.mps_pos().x > target_mps.0 + 200,
+        "allow_pass_target must rush well past target, got x={}",
+        e.mps_pos().x
+    );
+}
+
+#[test]
+fn rush_immobilize_root_ends_immediately_without_moving_and_snaps_to_release() {
+    use jx2_render::coords::WorldMpsCoord;
+
+    let (mut world, key) = create_cast_world();
+    world
+        .set_entity_mps_pos(key, WorldMpsCoord::new_2d(100, 100))
+        .expect("position caster");
+
+    let target_mps = (660, 100);
+    let entity = world.get_mut(key).expect("caster");
+    entity.immobilize_root = true;
+    assert!(entity.apply_command(NpcCommand::Attack {
+        target_x: target_mps.0,
+        target_y: target_mps.1,
+        frames: Some(54),
+    }));
+    entity.active_cast = Some(ActiveCastState {
+        skill_id: 30235,
+        skill_level: 1,
+        target: WireAttackTarget::GroundMps {
+            x: target_mps.0,
+            y: target_mps.1,
+        },
+        release_frame: 54,
+        total_frames: 58,
+        released: false,
+        cooldown_delay_ticks: 216,
+        cast_seq: 1,
+    });
+    entity.rush = Some(RushState {
+        speed_mps_per_tick: 100,
+        allow_pass_target: false,
+        target_mps,
+    });
+
+    world.step_single_tick(1);
+    assert_eq!(world.drain_cast_release_events().len(), 1);
+    let e = world.get(key).unwrap();
+    assert_eq!((e.mps_pos().x, e.mps_pos().y), (100, 100));
+    assert_eq!(e.doing, NpcDoing::Cast);
+    assert_eq!(e.cur_frame, 54);
+    assert_eq!(e.rush, None);
+}
+
+#[test]
+fn remote_type20_sync_attaches_rush_from_script_and_uses_ankylose_time() {
+    use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
+    use jx2_protocol::S2cSyncWorld;
+    use jx2_render::coords::WorldMpsCoord;
+    use jx2_vfs::{FindFileMode, VirtualFileSystem};
+    use jx2_world::WorldSimulation;
+    use std::fs;
+    use std::sync::Arc;
+
+    let temp_root =
+        std::env::temp_dir().join(format!("jx2_cast_fsm_type20_sync_{}", std::process::id()));
+    if temp_root.exists() {
+        let _ = fs::remove_dir_all(&temp_root);
+    }
+    let write_file = |rel: &str, bytes: &[u8]| {
+        let path = temp_root.join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("create parent dirs");
+        }
+        fs::write(&path, bytes).expect("write temp file");
+    };
+    write_file("settings/npcs.txt", b"Name\tKind\n");
+    write_file(
+        "settings/player/player_setting.ini",
+        b"[Main]\nWalk=6\nRun=12\n",
+    );
+    write_file(
+        "settings/npcres/character_name_color.ini",
+        b"[NPC]\nLEVEL_DIFF_1=-999,0xff00ff00\n",
+    );
+    for npcres_file in [
+        "settings/npcres/人物类型.txt",
+        "settings/npcres/普通npc资源.txt",
+        "settings/npcres/普通npc资源信息.txt",
+        "settings/npcres/基本动作表.txt",
+        "settings/npcres/武器图形类型表.txt",
+        "settings/npcres/无坐骑行为关联表.txt",
+        "settings/npcres/有坐骑行为关联表.txt",
+    ] {
+        write_file(npcres_file, b"ID\n");
+    }
+    write_file(
+        "settings/skill/skills.txt",
+        b"ID\tName\tType\tStyle1\tMaxLevel\tMaxExpandLevel\tBurstTime\tBurstSpeed\tAnkyloseTime\tLvlSetScript\n\
+          30235\tRush30235\t20\t2\t10\t10\t54\t-100\t0\t\\script\\skill\\test_30235.lua\n",
+    );
+    write_file(
+        "script/skill/test_30235.lua",
+        b"SKILL = {\n\
+          \tSKILL_LEVEL_BASE_ATTRIB = {\n\
+          \t\t{\"skill_param1\", {{1, 100}, {10, 100}}},\n\
+          \t},\n\
+          }\n",
+    );
+
+    let vfs = Arc::new(VirtualFileSystem::new(&temp_root, FindFileMode::DiskFirst));
+    let mut sim = WorldSimulation::new(vfs).expect("WorldSimulation::new must succeed");
+    assert!(
+        sim.apply_decoded_server_packet(&ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 1,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }))
+    );
+    assert!(
+        sim.apply_decoded_server_packet(&ServerPacket::PlayerNormalSync(Box::new(
+            S2cPlayerNormalSync {
+                player_id: 1001,
+                sex: 1,
+                figure: 0,
+                level: 30,
+                camp: 1,
+                raw_0b: 0,
+                aux_0c: 0,
+                exp_low: 0,
+                exp_high: 0,
+                stat_15: 0,
+                stat_17: 0,
+                stat_19: 0,
+                stat_1b: 0,
+                stat_1d: 0,
+                field_1f: 0,
+                life: 100,
+                field_27: 0,
+                mana: 100,
+                field_2f: 0,
+                attr_11_raw: 0,
+                field_33: 0,
+                map_x: 128,
+                map_y: 128,
+                state_flags: 0x0001,
+                bag_silver: 0,
+                storage_silver: 0,
+                tong_name: String::new(),
+                tong_title: String::new(),
+                tong_field: 0,
+                tong_flag: 0,
+                stall_name: String::new(),
+                name: "LocalCaster".to_string(),
+                secondary_name: String::new(),
+                feature_flags: 0,
+                player_word_ee: 0,
+                anti_addiction: AntiAddictionState::default(),
+                stat_f9: 0,
+                stat_fd: 0,
+                stat_101: 0,
+                stat_105: 0,
+                stat_109: 0,
+                tong_name_id: 0,
+            },
+        )))
+    );
+    let remote_key = spawn_remote_npc_via_sync(&mut sim.world, &mut sim.sync, 2002);
+    sim.world
+        .set_entity_mps_pos(remote_key, WorldMpsCoord::new_2d(400, 128))
+        .expect("position remote npc");
+
+    assert!(
+        sim.apply_decoded_server_packet(&ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+            npc_id: 2002,
+            cmd_kind: NpcCommandKind::Attack,
+            param_x: -1,
+            param_y: 1001,
+            param_z: (1 << 16) | 30235,
+            extra: 0,
+            skill_params: Some((10 << 16, 0)),
+        }))
+    );
+
+    let remote = sim.world.get(remote_key).unwrap();
+    let cast = remote.active_cast.expect("remote rush active_cast");
+    assert_eq!(cast.release_frame, 54);
+    assert_eq!(cast.total_frames, 54);
+    assert_eq!(
+        remote.rush,
+        Some(RushState {
+            speed_mps_per_tick: 100,
+            allow_pass_target: false,
+            target_mps: (128, 128),
+        })
+    );
+
+    sim.step_ticks(1);
+    let moved_x = sim.world.get(remote_key).unwrap().mps_pos().x;
+    assert!(
+        moved_x < 350,
+        "remote Type 20 caster must rush toward target, got x={moved_x}"
+    );
+
+    let _ = fs::remove_dir_all(&temp_root);
 }
