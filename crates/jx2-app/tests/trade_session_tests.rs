@@ -966,3 +966,87 @@ fn trade_start_zero_auto_reject_notices_and_invalid_locations() {
     );
     assert!(session.drain_outbound_packets().is_empty());
 }
+
+#[test]
+fn trade_yinpiao_and_special_currency_state_gates_locks_and_resets_cooldown() {
+    use jx2_app::{TradeSessionState, TRADE_CONFIRM_COOLDOWN_MS};
+
+    let mut trade = TradeSessionState::default();
+    trade.on_trade_start(50, 2002, "Partner".to_owned(), 1_000);
+
+    // Without balance caps (U-1), self offers are rejected and balances project as None.
+    assert_eq!(
+        trade.set_self_high_yinpiao(1),
+        Err(TradeError::InvalidSilverAmount)
+    );
+    let view_none = trade.project_view(None, 0, 1_000);
+    assert_eq!(view_none.self_high_yinpiao_balance, None);
+    assert_eq!(view_none.self_low_yinpiao_balance, None);
+    assert_eq!(view_none.self_special_currency_balance, None);
+
+    // With balance caps set, self offers validate bounds and partner updates reset the 6s cooldown.
+    trade.set_extra_currency_balances(Some(10), Some(20), Some(5));
+    assert_eq!(trade.set_self_high_yinpiao(4), Ok(4));
+    assert_eq!(trade.set_self_low_yinpiao(12), Ok(12));
+    assert_eq!(trade.set_self_special_currency(3), Ok(3));
+    assert_eq!(
+        trade.set_self_high_yinpiao(11),
+        Err(TradeError::InvalidSilverAmount)
+    );
+
+    trade.on_partner_high_yinpiao_changed(2, 2_000);
+    assert_eq!(
+        trade.confirm_cooldown_remaining_ms(2_000),
+        TRADE_CONFIRM_COOLDOWN_MS
+    );
+    trade.on_partner_low_yinpiao_changed(7, 3_000);
+    assert_eq!(
+        trade.confirm_cooldown_remaining_ms(3_000),
+        TRADE_CONFIRM_COOLDOWN_MS
+    );
+    trade.on_partner_special_currency_changed(1, 4_000);
+    assert_eq!(
+        trade.confirm_cooldown_remaining_ms(4_000),
+        TRADE_CONFIRM_COOLDOWN_MS
+    );
+
+    let view_active = trade.project_view(None, 0, 4_500);
+    assert_eq!(view_active.self_high_yinpiao, 4);
+    assert_eq!(view_active.self_low_yinpiao, 12);
+    assert_eq!(view_active.self_special_currency, 3);
+    assert_eq!(view_active.partner_high_yinpiao, 2);
+    assert_eq!(view_active.partner_low_yinpiao, 7);
+    assert_eq!(view_active.partner_special_currency, 1);
+    assert_eq!(view_active.self_high_yinpiao_balance, Some(10));
+    assert_eq!(view_active.self_low_yinpiao_balance, Some(20));
+    assert_eq!(view_active.self_special_currency_balance, Some(5));
+    assert_eq!(
+        view_active.confirm_cooldown_remaining_ms,
+        TRADE_CONFIRM_COOLDOWN_MS - 500
+    );
+
+    // Self lock blocks further extra-currency edits.
+    trade.latch_lock().expect("lock");
+    assert_eq!(
+        trade.set_self_high_yinpiao(1),
+        Err(TradeError::SelfAlreadyLocked)
+    );
+    assert_eq!(
+        trade.set_self_low_yinpiao(1),
+        Err(TradeError::SelfAlreadyLocked)
+    );
+    assert_eq!(
+        trade.set_self_special_currency(1),
+        Err(TradeError::SelfAlreadyLocked)
+    );
+
+    // Trade close resets all extra offer fields to 0.
+    assert!(trade.on_trade_state(0, 5_000));
+    let view_closed = trade.project_view(None, 0, 5_000);
+    assert_eq!(view_closed.self_high_yinpiao, 0);
+    assert_eq!(view_closed.self_low_yinpiao, 0);
+    assert_eq!(view_closed.self_special_currency, 0);
+    assert_eq!(view_closed.partner_high_yinpiao, 0);
+    assert_eq!(view_closed.partner_low_yinpiao, 0);
+    assert_eq!(view_closed.partner_special_currency, 0);
+}

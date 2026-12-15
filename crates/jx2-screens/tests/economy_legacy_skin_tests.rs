@@ -1436,8 +1436,13 @@ fn legacy_scr11_13_economy_skins_icons_smart_esc_and_wgpu_renders() {
             assert!(
                 modal_draw
                     .texts()
-                    .any(|t| t.widget == id && t.text.as_ref() == "0"),
-                "Shop Repair modal {field} must emit \"0\" immediately on open"
+                    .all(|t| t.widget != id || t.text.is_empty()),
+                "Shop Repair modal {field} must not emit hardcoded \"0\" or stale placeholder when cost is unset"
+            );
+            assert_eq!(
+                modal.tree.widget(id).and_then(|w| w.props.get("$Text")),
+                Some(&jx2_ui::RawValue::Text(std::sync::Arc::from(""))),
+                "Shop Repair modal {field} must clear $Text when pending_repair_cost_copper is None"
             );
         }
     }

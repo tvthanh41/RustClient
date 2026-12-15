@@ -452,7 +452,9 @@ pub(crate) fn sync_legacy_trade_widgets(
     }
 
     let prev_synced = ui.last_synced_self_silver;
+    let prev_locked = ui.last_synced_self_locked;
     ui.sync_from_view(view);
+    ui.last_synced_self_locked = view.self_locked;
     if prev_synced != view.self_silver {
         ui.synced_edit_copper = None;
     }
@@ -481,6 +483,25 @@ pub(crate) fn sync_legacy_trade_widgets(
     for name in LEGACY_TRADE_MONEY_EDITS {
         set_widget_enabled(screen, name, unlocked);
     }
+
+    // Yinpiao currency rows stay hidden/disabled when balances are None (U-1).
+    // TODO(FEAT-23-STAGE2): wire S2C Yinpiao balance sync (U-1).
+    sync_yinpiao_row(
+        screen,
+        ["SelfHighYinpiao", "OtherHighYinpiao", "TextSelfHighYinPiao"],
+        view.self_high_yinpiao_balance,
+        (view.self_high_yinpiao, view.partner_high_yinpiao),
+        (view.self_locked, prev_locked),
+        &mut ui.high_yinpiao,
+    );
+    sync_yinpiao_row(
+        screen,
+        ["SelfLowYinpiao", "OtherLowYinpiao", "TextSelfLowYinPiao"],
+        view.self_low_yinpiao_balance,
+        (view.self_low_yinpiao, view.partner_low_yinpiao),
+        (view.self_locked, prev_locked),
+        &mut ui.low_yinpiao,
+    );
     if view.self_locked {
         if ui.synced_edit_copper != Some(view.self_silver) {
             let d = split_copper(view.self_silver);
@@ -560,6 +581,56 @@ pub(crate) fn handle_trade_enter_key(
     Some(TradeAction::SetSilver(draft))
 }
 
+fn sync_yinpiao_row(
+    screen: &mut OpenScreen,
+    widgets: [&str; 3],
+    self_balance: Option<i32>,
+    offers: (i32, i32),
+    locked: (bool, bool),
+    state: &mut YinpiaoEditSync,
+) {
+    let [self_widget, other_widget, balance_widget] = widgets;
+    let (self_offer, partner_offer) = offers;
+    let (self_locked, prev_locked) = locked;
+    if state.last_synced != self_offer {
+        state.last_synced = self_offer;
+        state.synced_edit = None;
+    }
+    if !prev_locked && self_locked {
+        state.synced_edit = None;
+    }
+    if let Some(bal) = self_balance {
+        set_widget_visible(screen, self_widget, true);
+        set_widget_enabled(screen, self_widget, !self_locked);
+        set_widget_visible(screen, other_widget, true);
+        set_widget_visible(screen, balance_widget, true);
+        let focused = screen.edits().focused() == screen.tree.find(self_widget);
+        if self_locked {
+            if state.synced_edit != Some(self_offer) {
+                set_edit_text(screen, self_widget, &self_offer.to_string());
+                state.synced_edit = Some(self_offer);
+            }
+        } else if state.synced_edit.is_none() && !focused {
+            set_edit_text(screen, self_widget, &self_offer.to_string());
+            state.synced_edit = Some(self_offer);
+        }
+        set_text_prop(screen, other_widget, &partner_offer.to_string());
+        set_text_prop(screen, balance_widget, &bal.to_string());
+    } else {
+        set_widget_visible(screen, self_widget, false);
+        set_widget_enabled(screen, self_widget, false);
+        set_widget_visible(screen, other_widget, false);
+        set_widget_visible(screen, balance_widget, false);
+        state.synced_edit = None;
+    }
+}
+
+#[derive(Debug, Default)]
+struct YinpiaoEditSync {
+    last_synced: i32,
+    synced_edit: Option<i32>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct TradeUiState {
     pub offer_copper_draft: i32,
@@ -567,6 +638,9 @@ pub(crate) struct TradeUiState {
     pub dismissed_screen_hash: Option<u32>,
     last_synced_self_silver: i32,
     pub synced_edit_copper: Option<i32>,
+    high_yinpiao: YinpiaoEditSync,
+    low_yinpiao: YinpiaoEditSync,
+    last_synced_self_locked: bool,
 }
 
 impl TradeUiState {
@@ -1270,15 +1344,34 @@ pub(crate) fn draw_trade_overlay(
         );
     }
 
-    // Extra currencies (Yinpiao / special currency) remain disabled/omitted per U-1.
     let (extra_rect, extra_clip) =
         clipped_rect(root.absolute, panel_clip, 254, ITEM_BTN_Y + 4, 252, 16);
     if !extra_clip.is_empty() {
+        let has_extra = view.self_high_yinpiao_balance.is_some()
+            || view.self_low_yinpiao_balance.is_some()
+            || view.self_special_currency_balance.is_some();
+        let (label, color) = if has_extra {
+            (
+                format!(
+                    "YP H:{}/{} L:{}/{} SP:{}/{}",
+                    view.self_high_yinpiao,
+                    view.partner_high_yinpiao,
+                    view.self_low_yinpiao,
+                    view.partner_low_yinpiao,
+                    view.self_special_currency,
+                    view.partner_special_currency,
+                ),
+                [210, 230, 248],
+            )
+        } else {
+            // TODO(FEAT-23-STAGE2): wire S2C Yinpiao / special-currency balance sync (U-1).
+            ("SPECIAL CURRENCY: DISABLED".to_owned(), [110, 118, 132])
+        };
         push_text(
             part,
             screen.root,
-            Arc::from("SPECIAL CURRENCY: DISABLED"),
-            [110, 118, 132],
+            Arc::from(label.as_str()),
+            color,
             extra_rect,
             extra_clip,
         );
@@ -1732,5 +1825,143 @@ Height=20
             .flags
             .insert(WidgetFlags::HIDDEN);
         assert!(!widget_hit(screen, "Btn", cursor));
+    }
+
+    #[test]
+    fn trade_yinpiao_widgets_track_optional_balance_availability() {
+        let mut doc = parse_layout(
+            b"\
+[Main]
+._WndType=WndWindow
+Left=10
+Top=20
+Width=400
+Height=300
+
+[SelfHighYinpiao]
+._WndType=WndEdit
+._Parent=Main
+Left=10
+Top=40
+Width=60
+Height=16
+
+[OtherHighYinpiao]
+._WndType=WndText
+._Parent=Main
+Left=80
+Top=40
+Width=60
+Height=16
+
+[TextSelfHighYinPiao]
+._WndType=WndText
+._Parent=Main
+Left=150
+Top=40
+Width=60
+Height=16
+
+[SelfLowYinpiao]
+._WndType=WndEdit
+._Parent=Main
+Left=10
+Top=60
+Width=60
+Height=16
+
+[OtherLowYinpiao]
+._WndType=WndText
+._Parent=Main
+Left=80
+Top=60
+Width=60
+Height=16
+
+[TextSelfLowYinPiao]
+._WndType=WndText
+._Parent=Main
+Left=150
+Top=60
+Width=60
+Height=16
+",
+            LEGACY_TRADE_PANEL_HASH,
+        );
+        doc.hash = LEGACY_TRADE_PANEL_HASH;
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![doc]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_TRADE_PANEL_HASH));
+        let mut ui = TradeUiState::default();
+
+        // None balances -> Yinpiao widgets stay hidden/disabled.
+        let mut view = TradePanelView::default();
+        {
+            let screen = shell.screens_mut().last_mut().unwrap();
+            sync_legacy_trade_widgets(screen, &view, &mut ui, "Self");
+            let w = screen
+                .tree
+                .widget(screen.tree.find("SelfHighYinpiao").unwrap())
+                .unwrap();
+            assert!(w.flags.contains(WidgetFlags::HIDDEN));
+            assert!(w.flags.contains(WidgetFlags::DISABLED));
+        }
+
+        // Some balances -> Yinpiao widgets become visible and show values.
+        view.self_high_yinpiao_balance = Some(15);
+        view.self_high_yinpiao = 3;
+        view.partner_high_yinpiao = 5;
+        view.self_low_yinpiao_balance = Some(25);
+        view.self_low_yinpiao = 7;
+        view.partner_low_yinpiao = 9;
+        {
+            let screen = shell.screens_mut().last_mut().unwrap();
+            sync_legacy_trade_widgets(screen, &view, &mut ui, "Self");
+            let self_hi_id = screen.tree.find("SelfHighYinpiao").unwrap();
+            let self_lo_id = screen.tree.find("SelfLowYinpiao").unwrap();
+            let self_hi = screen.tree.widget(self_hi_id).unwrap();
+            assert!(!self_hi.flags.contains(WidgetFlags::HIDDEN));
+            assert!(!self_hi.flags.contains(WidgetFlags::DISABLED));
+            assert_eq!(screen.edit_value(self_hi_id), "3");
+            assert_eq!(screen.edit_value(self_lo_id), "7");
+            let bal_hi = screen
+                .tree
+                .widget(screen.tree.find("TextSelfHighYinPiao").unwrap())
+                .unwrap();
+            assert_eq!(
+                bal_hi.props.get("$Text"),
+                Some(&RawValue::Text("15".into()))
+            );
+            let other_lo = screen
+                .tree
+                .widget(screen.tree.find("OtherLowYinpiao").unwrap())
+                .unwrap();
+            assert_eq!(
+                other_lo.props.get("$Text"),
+                Some(&RawValue::Text("9".into()))
+            );
+
+            // Unlocked user edits (both unfocused and actively focused) are not clobbered on resync.
+            screen.set_edit_text(self_hi_id, "12");
+            assert!(screen.focus_edit(self_lo_id, 100));
+            screen.set_edit_text(self_lo_id, "21");
+            sync_legacy_trade_widgets(screen, &view, &mut ui, "Self");
+            assert_eq!(screen.edit_value(self_hi_id), "12");
+            assert_eq!(screen.edit_value(self_lo_id), "21");
+
+            // Even if server offer updates while focused and unlocked, active typing is preserved.
+            view.self_low_yinpiao = 8;
+            sync_legacy_trade_widgets(screen, &view, &mut ui, "Self");
+            assert_eq!(screen.edit_value(self_lo_id), "21");
+
+            // Once locked, edits sync to the authoritative server offer values.
+            view.self_locked = true;
+            sync_legacy_trade_widgets(screen, &view, &mut ui, "Self");
+            assert_eq!(screen.edit_value(self_hi_id), "3");
+            assert_eq!(screen.edit_value(self_lo_id), "8");
+        }
     }
 }

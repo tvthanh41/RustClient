@@ -253,3 +253,166 @@ fn equipment_iteration_uses_verified_slots_once() {
         .collect();
     assert_eq!(iterated, vec![(2, 201), (4, 202)]);
 }
+
+#[test]
+fn attached_sub_items_enforce_multi_slot_conflict_and_recursive_eligibility() {
+    use jx2_item::{
+        equip_slot_mask, evaluate_equip_requirements_detailed, EquipEligibilityContext,
+        EquipRejectionReason, ItemCatalog, RawItemDetails,
+    };
+
+    let tsv = concat!(
+        "Name\tGenre\tDetail\tParticular\tWeight\tPrice\tCap\tDur\tDef\tOutDmg\tInDmg\tC11\tC12\tFaction\tReqLv\tReqSex\tReqFig\tCamp\tRes\tC19\tDesc\tC21\tC22\tScript\tC24\tTrade\tDrop\tReqRoute\n",
+        "Hat\t0\t103\t1\t1\t1\t\t100\t\t\t\t\t\t0\t1\t0\t0\t\t\t\t\t\t\t\t\t0\t0\t0\n",
+        "Ring\t0\t102\t1\t1\t1\t\t100\t\t\t\t\t\t0\t1\t0\t0\t\t\t\t\t\t\t\t\t0\t0\t0\n",
+        "HighRing\t0\t102\t2\t1\t1\t\t100\t\t\t\t\t\t0\t90\t0\t0\t\t\t\t\t\t\t\t\t0\t0\t0\n",
+    );
+    let mut catalog = ItemCatalog::default();
+    catalog.parse_table_bytes(tsv.as_bytes());
+
+    let mut identified = [0u8; 0x51];
+    identified[0x15..0x19].copy_from_slice(&0x1u32.to_le_bytes());
+
+    let sub_ok = ItemInstance::new(
+        501,
+        ItemKey {
+            genre: 0,
+            detail: 102,
+            particular: 1,
+        },
+        None,
+        None,
+        Some(RawItemDetails {
+            fields: identified,
+            custom_tail: Vec::new(),
+        }),
+    )
+    .expect("sub ok");
+    let sub_high = ItemInstance::new(
+        502,
+        ItemKey {
+            genre: 0,
+            detail: 102,
+            particular: 2,
+        },
+        None,
+        None,
+        Some(RawItemDetails {
+            fields: identified,
+            custom_tail: Vec::new(),
+        }),
+    )
+    .expect("sub high");
+
+    let hat_with_ok_sub = ItemInstance::new(
+        500,
+        ItemKey {
+            genre: 0,
+            detail: 103,
+            particular: 1,
+        },
+        None,
+        None,
+        Some(RawItemDetails {
+            fields: identified,
+            custom_tail: Vec::new(),
+        }),
+    )
+    .expect("hat")
+    .with_attached_sub_items(vec![sub_ok]);
+
+    // Hat -> slot 0, sub_ok (ring) -> default slot 4.
+    assert_eq!(
+        equip_slot_mask(&hat_with_ok_sub, Some(EquipmentSlot::new(0)), true),
+        (1 << 0) | (1 << 4)
+    );
+    assert_eq!(
+        equip_slot_mask(&hat_with_ok_sub, Some(EquipmentSlot::new(0)), false),
+        1 << 4
+    );
+
+    let mut inv = InventoryState::new(&default_profile_rooms()).expect("rooms");
+    let verified = [EquipmentSlot::new(0), EquipmentSlot::new(4)];
+    let ctx = EquipEligibilityContext {
+        level: 10,
+        reborn_count: Some(0),
+        equip_level_reduction: 0,
+        sex: 1,
+        figure: 0,
+        route: 0,
+        allowed_weapon_mask: 0,
+        pk_mode: Some(0),
+        slot_lock_mask: None,
+        faction_reputation: None,
+        task_6b3_state: None,
+        costume_appearance_valid: None,
+    };
+
+    // Unoccupied slot 4 -> passes Steps 20-21.
+    let view_empty = EquipmentView::new(&inv, &verified);
+    assert_eq!(
+        evaluate_equip_requirements_detailed(
+            &hat_with_ok_sub,
+            &catalog,
+            EquipmentSlot::new(0),
+            &view_empty,
+            Some(&ctx),
+            None,
+        ),
+        (EquipRequirements::Met, None)
+    );
+
+    // Step 21: sub-item requires level 90 -> LevelTooLow.
+    let hat_with_high_sub = ItemInstance::new(
+        503,
+        ItemKey {
+            genre: 0,
+            detail: 103,
+            particular: 1,
+        },
+        None,
+        None,
+        Some(RawItemDetails {
+            fields: identified,
+            custom_tail: Vec::new(),
+        }),
+    )
+    .expect("hat")
+    .with_attached_sub_items(vec![sub_high]);
+    assert_eq!(
+        evaluate_equip_requirements_detailed(
+            &hat_with_high_sub,
+            &catalog,
+            EquipmentSlot::new(0),
+            &view_empty,
+            Some(&ctx),
+            None,
+        ),
+        (
+            EquipRequirements::Unmet,
+            Some(EquipRejectionReason::LevelTooLow)
+        )
+    );
+
+    // Step 20: occupying slot 4 causes MultiSlotConflict.
+    inv.apply_confirmed_change(&[ConfirmedInventoryChange::Upsert {
+        item: make_item(600, 0, 102),
+        target: PlacementTarget::Exact(EquipmentSlot::new(4).location()),
+    }])
+    .expect("occupy slot 4");
+    let view_occupied = EquipmentView::new(&inv, &verified);
+    assert_eq!(
+        evaluate_equip_requirements_detailed(
+            &hat_with_ok_sub,
+            &catalog,
+            EquipmentSlot::new(0),
+            &view_occupied,
+            Some(&ctx),
+            None,
+        ),
+        (
+            EquipRequirements::Unmet,
+            Some(EquipRejectionReason::MultiSlotConflict)
+        )
+    );
+}

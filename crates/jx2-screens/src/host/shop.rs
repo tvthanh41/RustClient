@@ -371,9 +371,17 @@ pub(crate) fn sync_legacy_shop_widgets(
             LEGACY_SHOP_REPAIR_MODAL_HASH => {
                 if let Some(repair) = ui.pending_repair.as_ref() {
                     set_text_prop(screen, "TxtName", &repair.name);
-                    set_text_prop(screen, "TxtPriceGold", "0");
-                    set_text_prop(screen, "TxtPriceSilver", "0");
-                    set_text_prop(screen, "TxtPriceCopper", "0");
+                    if let Some(cost) = ui.pending_repair_cost_copper {
+                        let d = split_copper(i32::try_from(cost).unwrap_or(i32::MAX));
+                        set_text_prop(screen, "TxtPriceGold", &d.gold.to_string());
+                        set_text_prop(screen, "TxtPriceSilver", &d.silver.to_string());
+                        set_text_prop(screen, "TxtPriceCopper", &d.copper.to_string());
+                    } else {
+                        // TODO(FEAT-23-STAGE2): populate pending_repair_cost_copper from world.session in host.rs.
+                        set_text_prop(screen, "TxtPriceGold", "");
+                        set_text_prop(screen, "TxtPriceSilver", "");
+                        set_text_prop(screen, "TxtPriceCopper", "");
+                    }
                 }
             }
             _ => {}
@@ -423,6 +431,7 @@ pub(crate) struct ShopUiState {
     pub pending_buy: Option<PendingShopBuy>,
     pub pending_sell: Option<PendingShopSell>,
     pub pending_repair: Option<PendingShopRepair>,
+    pub pending_repair_cost_copper: Option<u32>,
     pub status_banner: Option<String>,
     pub modal_status_banner: Option<String>,
 }
@@ -432,6 +441,7 @@ impl ShopUiState {
         self.pending_buy = None;
         self.pending_sell = None;
         self.pending_repair = None;
+        self.pending_repair_cost_copper = None;
         self.modal_status_banner = None;
     }
 
@@ -1247,10 +1257,17 @@ pub(crate) fn draw_repair_modal_overlay(
         }
         let (mode_rect, mode_clip) = clipped_rect(root, panel_clip, 14, 60, 292, 18);
         if !mode_clip.is_empty() {
+            let cost_text = match ui.pending_repair_cost_copper {
+                Some(cost) => {
+                    let cost_i32 = i32::try_from(cost).unwrap_or(i32::MAX);
+                    format!("Mode: Normal  Cost: {}", format_copper(cost_i32))
+                }
+                None => "Mode: Normal  Cost: --".to_owned(),
+            };
             push_text(
                 part,
                 screen.root,
-                Arc::from("Mode: Normal"),
+                Arc::from(cost_text.as_str()),
                 [208, 220, 236],
                 mode_rect,
                 mode_clip,
@@ -1713,5 +1730,63 @@ mod tests {
         view.cess_permille = 50;
         sync_legacy_shop_widgets(&mut shell, &view, &mut ui);
         assert_eq!(read_txt_cess(&shell).as_deref(), Some("5.0%"));
+    }
+
+    #[test]
+    fn sync_legacy_repair_modal_displays_computed_cost_or_empty_when_unknown() {
+        let legacy_repair = parse_layout(
+            b"[ImgMain]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=260\nHeight=160\n\
+              \n[TxtName]\n._WndType=WndText\n._Parent=ImgMain\nLeft=10\nTop=10\nWidth=180\nHeight=16\n\
+              \n[TxtPriceGold]\n._WndType=WndText\n._Parent=ImgMain\nLeft=10\nTop=30\nWidth=50\nHeight=16\n\
+              \n[TxtPriceSilver]\n._WndType=WndText\n._Parent=ImgMain\nLeft=70\nTop=30\nWidth=50\nHeight=16\n\
+              \n[TxtPriceCopper]\n._WndType=WndText\n._Parent=ImgMain\nLeft=130\nTop=30\nWidth=50\nHeight=16\n",
+            LEGACY_SHOP_REPAIR_MODAL_HASH,
+        );
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![legacy_repair]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_SHOP_REPAIR_MODAL_HASH));
+
+        let read_text = |s: &DawnUiShell, name: &str| -> Option<String> {
+            let screen = s
+                .screens()
+                .iter()
+                .find(|sc| sc.hash == LEGACY_SHOP_REPAIR_MODAL_HASH)?;
+            let id = screen.tree.find(name)?;
+            match screen.tree.widget(id)?.props.get("$Text") {
+                Some(RawValue::Text(text)) => Some(text.to_string()),
+                _ => None,
+            }
+        };
+
+        let mut ui = ShopUiState {
+            pending_repair: Some(PendingShopRepair {
+                item_id: 77,
+                name: "Iron Blade".to_owned(),
+                room: 2,
+                x: 0,
+                y: 0,
+                mode: ShopRepairMode::Normal,
+            }),
+            pending_repair_cost_copper: None,
+            ..ShopUiState::default()
+        };
+        let view = MerchantShopView::default();
+
+        // Unknown cost renders empty strings, never hardcoded "0".
+        sync_legacy_shop_widgets(&mut shell, &view, &mut ui);
+        assert_eq!(read_text(&shell, "TxtName").as_deref(), Some("Iron Blade"));
+        assert_eq!(read_text(&shell, "TxtPriceGold").as_deref(), Some(""));
+        assert_eq!(read_text(&shell, "TxtPriceSilver").as_deref(), Some(""));
+        assert_eq!(read_text(&shell, "TxtPriceCopper").as_deref(), Some(""));
+
+        // Computed copper cost (12g 34s 56c) formats split_copper components.
+        ui.pending_repair_cost_copper = Some(123_456);
+        sync_legacy_shop_widgets(&mut shell, &view, &mut ui);
+        assert_eq!(read_text(&shell, "TxtPriceGold").as_deref(), Some("12"));
+        assert_eq!(read_text(&shell, "TxtPriceSilver").as_deref(), Some("34"));
+        assert_eq!(read_text(&shell, "TxtPriceCopper").as_deref(), Some("56"));
     }
 }

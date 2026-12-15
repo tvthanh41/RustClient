@@ -554,6 +554,19 @@ fn enhanced_item_matches_verified_fixture() {
                 outer: (10, 20),
                 inner: (9, 17),
             },
+            luck: Some(0),
+            expire_time: None,
+            has_expire_flag: false,
+            generator_param: Some([0; 28]),
+            random_seed: Some(0),
+            extra_param: Some([0; 6]),
+            lingqi: Some(0),
+            max_lingqi: Some(0),
+            lingshi_max_dur: None,
+            bagua_suit_id: None,
+            armory_param: None,
+            gu: None,
+            pet: None,
         }
     );
 
@@ -737,6 +750,19 @@ fn missing_details_remain_unknown() {
             affixes: Vec::new(),
             formatted_affixes: Vec::new(),
             equipped_damage: EquippedDamage::Unknown,
+            luck: None,
+            expire_time: None,
+            has_expire_flag: false,
+            generator_param: None,
+            random_seed: None,
+            extra_param: None,
+            lingqi: None,
+            max_lingqi: None,
+            lingshi_max_dur: None,
+            bagua_suit_id: None,
+            armory_param: None,
+            gu: None,
+            pet: None,
         }
     );
 
@@ -756,6 +782,19 @@ fn missing_details_remain_unknown() {
             affixes: Vec::new(),
             formatted_affixes: Vec::new(),
             equipped_damage: EquippedDamage::Disabled,
+            luck: None,
+            expire_time: None,
+            has_expire_flag: false,
+            generator_param: None,
+            random_seed: None,
+            extra_param: None,
+            lingqi: None,
+            max_lingqi: None,
+            lingshi_max_dur: None,
+            bagua_suit_id: None,
+            armory_param: None,
+            gu: None,
+            pet: None,
         }
     );
 }
@@ -1438,4 +1477,285 @@ fn item_attribute_schema_rejects_empty_and_missing_id() {
             "case {suffix}: unexpected error {err:?}"
         );
     }
+}
+
+#[test]
+fn decodes_remaining_0x31_fields_and_per_genre_remaps() {
+    use jx2_item::{GuItemAttributes, PetItemAttributes};
+
+    let dir = TempDirGuard::new("jx2_attr_0x31_remaps");
+    write_attribute_fixture(&dir.path, &build_weapon_enhance_tsv());
+    let mut attr_tsv = build_item_attribute_header(30);
+    attr_tsv.push_str(&build_item_attribute_row(
+        30,
+        1,
+        Some((0, "damage_percent", "200;0")),
+        None,
+        "1;7",
+        1,
+    ));
+    std::fs::write(
+        dir.path
+            .join("settings")
+            .join("item")
+            .join("item_attribute.txt"),
+        attr_tsv,
+    )
+    .expect("write item_attribute.txt");
+    let vfs = Vfs::new(&dir.path, FindFileMode::DiskFirst);
+    let tables = ItemAttributeTables::from_vfs(&vfs).expect("load tables");
+
+    let mut base_fields = [0u8; 0x51];
+    base_fields[0x05..0x09].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+    base_fields[0x15..0x19].copy_from_slice(&0x1u32.to_le_bytes());
+    base_fields[0x19] = 9;
+    base_fields[0x1a..0x1c].copy_from_slice(&120u16.to_le_bytes());
+    base_fields[0x1c..0x1e].copy_from_slice(&45u16.to_le_bytes());
+    base_fields[0x1e..0x20].copy_from_slice(&88u16.to_le_bytes());
+    base_fields[0x20..0x22].copy_from_slice(&100u16.to_le_bytes());
+    base_fields[0x22..0x26].copy_from_slice(&1_700_000_000u32.to_le_bytes());
+    for (i, b) in base_fields[0x2b..0x47].iter_mut().enumerate() {
+        *b = (i as u8) + 1;
+    }
+    base_fields[0x47..0x4b].copy_from_slice(&0xdead_beefu32.to_le_bytes());
+    base_fields[0x4b..0x51].copy_from_slice(&[10, 20, 30, 40, 50, 60]);
+
+    let standard = ItemInstance::new(
+        1,
+        ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 1,
+        },
+        None,
+        None,
+        Some(RawItemDetails {
+            fields: base_fields,
+            custom_tail: Vec::new(),
+        }),
+    )
+    .expect("standard equip");
+    let res_std = resolve_item_attributes(
+        &tables,
+        None,
+        &standard,
+        ItemAttributeContext {
+            equipped: false,
+            trigger_active: None,
+        },
+    );
+    assert_eq!(res_std.luck, Some(0x1234_5678));
+    assert_eq!(res_std.enhancement_level, Some(9));
+    assert_eq!(res_std.expire_time, Some(1_700_000_000));
+    assert!(res_std.has_expire_flag);
+    assert_eq!(res_std.random_seed, Some(0xdead_beef));
+    assert_eq!(res_std.extra_param, Some([10, 20, 30, 40, 50, 60]));
+    assert_eq!(res_std.generator_param.expect("gen")[0], 1);
+    assert_eq!(res_std.generator_param.expect("gen")[27], 28);
+    assert_eq!(res_std.lingqi, Some(88));
+    assert_eq!(res_std.max_lingqi, Some(100));
+    assert_eq!(res_std.bagua_suit_id, None);
+
+    // Wire bit 0x10000 maps to internal 0x200000 (not internal 0x10000) and keeps lingqi/max_lingqi.
+    let mut wire_bit_fields = base_fields;
+    wire_bit_fields[0x15..0x19].copy_from_slice(&0x10001u32.to_le_bytes());
+    wire_bit_fields[0x1e..0x22].copy_from_slice(&0x0002_0045u32.to_le_bytes());
+    let non_composite_wire_bit = ItemInstance::new(
+        2,
+        ItemKey {
+            genre: 0,
+            detail: 100,
+            particular: 1,
+        },
+        None,
+        None,
+        Some(RawItemDetails {
+            fields: wire_bit_fields,
+            custom_tail: Vec::new(),
+        }),
+    )
+    .expect("non-composite with wire bit 0x10000");
+    let res_wire_bit = resolve_item_attributes(
+        &tables,
+        None,
+        &non_composite_wire_bit,
+        ItemAttributeContext {
+            equipped: false,
+            trigger_active: None,
+        },
+    );
+    assert_eq!(res_wire_bit.lingqi, Some(0x0045));
+    assert_eq!(res_wire_bit.max_lingqi, Some(0x0002));
+    assert_eq!(res_wire_bit.bagua_suit_id, None);
+
+    // Composite container (non-empty attached_sub_items / internal 0x10000) switches [0x1e..0x22] to Bagua/Suit ID.
+    let bagua = non_composite_wire_bit.with_attached_sub_items(vec![standard.clone()]);
+    let res_bagua = resolve_item_attributes(
+        &tables,
+        None,
+        &bagua,
+        ItemAttributeContext {
+            equipped: false,
+            trigger_active: None,
+        },
+    );
+    assert_eq!(res_bagua.lingqi, None);
+    assert_eq!(res_bagua.max_lingqi, None);
+    assert_eq!(res_bagua.bagua_suit_id, Some(0x0002_0045));
+
+    // Armory (0, 0x71..=0x75): max_dur = cur_dur = fields[0x1a..0x1c], armory_param = fields[0x1c..0x1e].
+    let armory = ItemInstance::new(
+        3,
+        ItemKey {
+            genre: 0,
+            detail: 0x72,
+            particular: 1,
+        },
+        None,
+        None,
+        Some(RawItemDetails {
+            fields: base_fields,
+            custom_tail: Vec::new(),
+        }),
+    )
+    .expect("armory");
+    let res_armory = resolve_item_attributes(
+        &tables,
+        None,
+        &armory,
+        ItemAttributeContext {
+            equipped: false,
+            trigger_active: None,
+        },
+    );
+    assert_eq!(
+        res_armory.durability,
+        ItemDurability::Known {
+            current: 120,
+            maximum: 120,
+            condition: DurabilityCondition::Serviceable,
+        }
+    );
+    assert_eq!(res_armory.armory_param, Some(45));
+
+    // Gu (2, 0x10): lifespan, hunger, 4x u16, 4x u8 packed in [0x1a..0x1e].
+    let mut gu_fields = [0u8; 0x51];
+    gu_fields[0x15..0x19].copy_from_slice(&0x1u32.to_le_bytes());
+    gu_fields[0x09..0x0b].copy_from_slice(&(-12i16).to_le_bytes());
+    gu_fields[0x0b..0x0d].copy_from_slice(&340i16.to_le_bytes());
+    gu_fields[0x0d..0x0f].copy_from_slice(&11u16.to_le_bytes());
+    gu_fields[0x0f..0x11].copy_from_slice(&22u16.to_le_bytes());
+    gu_fields[0x11..0x13].copy_from_slice(&33u16.to_le_bytes());
+    gu_fields[0x13..0x15].copy_from_slice(&44u16.to_le_bytes());
+    gu_fields[0x1a..0x1e].copy_from_slice(&[1, 2, 3, 4]);
+    let gu = ItemInstance::new(
+        4,
+        ItemKey {
+            genre: 2,
+            detail: 0x10,
+            particular: 1,
+        },
+        None,
+        None,
+        Some(RawItemDetails {
+            fields: gu_fields,
+            custom_tail: Vec::new(),
+        }),
+    )
+    .expect("gu");
+    let res_gu = resolve_item_attributes(
+        &tables,
+        None,
+        &gu,
+        ItemAttributeContext {
+            equipped: false,
+            trigger_active: None,
+        },
+    );
+    assert_eq!(
+        res_gu.gu,
+        Some(GuItemAttributes {
+            lifespan: -12,
+            hunger: 340,
+            stats: [11, 22, 33, 44],
+            packed_params: [2, 1, 4, 3],
+        })
+    );
+    assert!(res_gu.affixes.is_empty());
+
+    // LingShi (2, 0x12): lingqi = fields[0x1e..0x20], max_dur = 1, max_lingqi = 1.
+    let lingshi = ItemInstance::new(
+        5,
+        ItemKey {
+            genre: 2,
+            detail: 0x12,
+            particular: 1,
+        },
+        None,
+        None,
+        Some(RawItemDetails {
+            fields: base_fields,
+            custom_tail: Vec::new(),
+        }),
+    )
+    .expect("lingshi");
+    let res_ls = resolve_item_attributes(
+        &tables,
+        None,
+        &lingshi,
+        ItemAttributeContext {
+            equipped: false,
+            trigger_active: None,
+        },
+    );
+    assert_eq!(res_ls.lingqi, Some(88));
+    assert_eq!(res_ls.max_lingqi, Some(1));
+    assert_eq!(res_ls.lingshi_max_dur, Some(1));
+    assert!(res_ls.affixes.is_empty());
+
+    // Pet (2, 0x14): pet params + affixes.
+    let mut pet_fields = [0u8; 0x51];
+    pet_fields[0x15..0x19].copy_from_slice(&0x1u32.to_le_bytes());
+    pet_fields[0x09..0x0b].copy_from_slice(&1u16.to_le_bytes());
+    pet_fields[0x0f..0x11].copy_from_slice(&((1u16 << 11) | 7u16).to_le_bytes());
+    pet_fields[0x1a..0x1c].copy_from_slice(&777u16.to_le_bytes());
+    pet_fields[0x1c..0x1e].copy_from_slice(&555u16.to_le_bytes());
+    pet_fields[0x1e] = 4;
+    pet_fields[0x1f] = 9;
+    pet_fields[0x20..0x22].copy_from_slice(&999u16.to_le_bytes());
+    let pet = ItemInstance::new(
+        6,
+        ItemKey {
+            genre: 2,
+            detail: 0x14,
+            particular: 1,
+        },
+        None,
+        None,
+        Some(RawItemDetails {
+            fields: pet_fields,
+            custom_tail: Vec::new(),
+        }),
+    )
+    .expect("pet");
+    let res_pet = resolve_item_attributes(
+        &tables,
+        None,
+        &pet,
+        ItemAttributeContext {
+            equipped: false,
+            trigger_active: None,
+        },
+    );
+    assert_eq!(
+        res_pet.pet,
+        Some(PetItemAttributes {
+            exp_or_dur: 555,
+            skill: 777,
+            tier: 9,
+            param_60: 4,
+            param_64: 999,
+        })
+    );
+    assert_eq!(res_pet.affixes.len(), 1);
 }

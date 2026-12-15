@@ -1,7 +1,10 @@
 use jx2_item::{
-    InventoryState, ItemInstance, SilverLedger, MAX_SILVER_COPPER, ROOM_BAG, ROOM_STORAGE,
+    InventoryLocation, InventoryState, ItemInstance, SilverLedger, MAX_SILVER_COPPER, ROOM_BAG,
+    ROOM_HAND, ROOM_STORAGE,
 };
-use jx2_protocol::{C2sBoxOperation, C2sExchangeMoney, ProtocolError};
+use jx2_protocol::{
+    C2sBoxOperation, C2sExchangeMoney, C2sSeparateItem, ItemGridCoord, ProtocolError,
+};
 
 /// Width of each `ROOM_STORAGE` (`3`) page grid (`5 x 7` cells per page).
 pub const STORAGE_GRID_WIDTH: u8 = 5;
@@ -141,6 +144,13 @@ pub enum StorageError {
     InvalidPassword,
     #[error("invalid storage box operation code")]
     InvalidOpCode,
+}
+
+/// Typed `C2S 0x40` (`SeparateItem`) split request (`SO2GameSvrD 0x0076ba4a`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StorageSplitRequest {
+    pub item_id: u32,
+    pub split_count: u16,
 }
 
 /// Typed `C2S 0x3c` (`BoxOperation`) client requests (`docs/evidence/storage-merchant-screen-contract.md` §2.4).
@@ -400,6 +410,63 @@ impl StorageSessionState {
             return Err(StorageError::PageLocked);
         }
         Ok(())
+    }
+
+    /// Plans row-major `ROOM_STORAGE` sort moves bounded by `unlocked_pages * 7` (`0x005047e0`).
+    pub fn plan_storage_sort(
+        &self,
+        inventory: &InventoryState,
+    ) -> Result<Vec<(u32, InventoryLocation)>, StorageError> {
+        self.validate_open()?;
+        if StoreBoxFlags::from_box_state(self.box_state).is_locked() {
+            return Err(StorageError::InvalidMove);
+        }
+        Ok(inventory.plan_room_sort(ROOM_STORAGE, self.unlocked_y_limit()))
+    }
+
+    /// Validates a `C2S 0x40` stack split in `ROOM_BAG` or unlocked `ROOM_STORAGE` (`0x0076ba4a`).
+    pub fn validate_split(
+        &self,
+        inventory: &InventoryState,
+        req: StorageSplitRequest,
+    ) -> Result<C2sSeparateItem, StorageError> {
+        self.validate_open()?;
+        if StoreBoxFlags::from_box_state(self.box_state).is_locked() {
+            return Err(StorageError::InvalidSplit);
+        }
+        let hand_occupied = inventory
+            .room_view(ROOM_HAND)
+            .is_some_and(|v| v.cells.iter().any(Option::is_some));
+        if hand_occupied {
+            return Err(StorageError::InvalidSplit);
+        }
+        let placed = inventory
+            .item(req.item_id)
+            .ok_or(StorageError::InvalidLocation)?;
+        match placed.location.room {
+            ROOM_STORAGE => {
+                self.validate_storage_coord(placed.location.x, placed.location.y)?;
+            }
+            ROOM_BAG => {}
+            _ => return Err(StorageError::InvalidSplit),
+        }
+        if placed.item.key.genre == 0 {
+            return Err(StorageError::InvalidSplit);
+        }
+        let Some(qty) = placed.item.quantity() else {
+            return Err(StorageError::InvalidSplit);
+        };
+        if req.split_count == 0 || req.split_count >= qty.get() {
+            return Err(StorageError::InvalidSplit);
+        }
+        Ok(C2sSeparateItem::new(
+            ItemGridCoord {
+                room: placed.location.room,
+                x: placed.location.x,
+                y: placed.location.y,
+            },
+            req.split_count,
+        ))
     }
 
     pub fn validate_exchange_silver(

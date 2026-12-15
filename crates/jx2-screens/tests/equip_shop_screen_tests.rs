@@ -465,6 +465,33 @@ fn synthetic_equip_shop_pagination_and_close_button() {
     assert!(texts_p0.iter().any(|t| t == "Dragon Helm"));
     assert!(texts_p0.iter().any(|t| t == "1/2"));
 
+    // Footer stepper `-` must not overlap `Next` (`qty_dec_rect.x >= next_rect.x + next_rect.width + 4`).
+    {
+        let dl = host.draw_list(110, &metrics);
+        let next_rect = dl
+            .texts()
+            .find(|t| !jx2_screens::is_world_overlay_widget(t.widget) && t.text.as_ref() == "Next")
+            .expect("Next button text")
+            .rect;
+        let dec_rect = dl
+            .texts()
+            .find(|t| !jx2_screens::is_world_overlay_widget(t.widget) && t.text.as_ref() == "-")
+            .expect("qty dec button text")
+            .rect;
+        assert!(
+            dec_rect.x >= next_rect.x + next_rect.width + 4,
+            "stepper `-` {dec_rect:?} must not overlap `Next` {next_rect:?}"
+        );
+    }
+
+    // Clicking `+` then `-` updates quantity without accidentally triggering `Next` page.
+    let (inc_x, inc_y) = find_text_center(&host, "+", 110, &metrics);
+    click_point(&mut host, inc_x, inc_y, 112, &metrics);
+    assert_eq!(host.world_session_mut().unwrap().equip_shop_view().page, 0);
+    let (dec_x, dec_y) = find_text_center(&host, "-", 114, &metrics);
+    click_point(&mut host, dec_x, dec_y, 116, &metrics);
+    assert_eq!(host.world_session_mut().unwrap().equip_shop_view().page, 0);
+
     // Click Next -> Page 2 shows Tiger Boots.
     let (nx, ny) = find_text_center(&host, "Next", 110, &metrics);
     click_point(&mut host, nx, ny, 120, &metrics);

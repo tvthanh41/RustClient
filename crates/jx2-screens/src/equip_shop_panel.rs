@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use jx2_app::{EquipShopView, ShopError};
+use jx2_app::{EquipShopView, ShopError, SHOP_MAX_BUY_COUNT};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI,
@@ -57,7 +57,7 @@ $Label=Close\n\
 ._Parent=Main\n\
 Left=16\n\
 Top=382\n\
-Width=76\n\
+Width=64\n\
 Height=24\n\
 Font=12\n\
 Color=255,255,255\n\
@@ -67,9 +67,9 @@ $Label=Prev\n\
 [BtnNextPage]\n\
 ._WndType=WndLabeledBtn\n\
 ._Parent=Main\n\
-Left=180\n\
+Left=152\n\
 Top=382\n\
-Width=76\n\
+Width=64\n\
 Height=24\n\
 Font=12\n\
 Color=255,255,255\n\
@@ -120,6 +120,7 @@ impl EquipShopUiState {
     }
 
     pub fn ensure_selection(&mut self, view: &EquipShopView) {
+        let prev_good = self.selected_good_id;
         let selected_good = self
             .selected_good_id
             .and_then(|gid| view.page_goods.iter().find(|g| g.good_id == gid))
@@ -127,17 +128,19 @@ impl EquipShopUiState {
         let Some(good) = selected_good else {
             self.selected_good_id = None;
             self.selected_exchange_id = None;
+            self.count = 1;
             return;
         };
+        if prev_good != Some(good.good_id) {
+            self.count = 1;
+        }
         self.selected_good_id = Some(good.good_id);
         let valid_ex = self
             .selected_exchange_id
             .filter(|eid| good.exchanges.iter().any(|e| e.exchange_id == *eid));
         self.selected_exchange_id =
             valid_ex.or_else(|| good.exchanges.first().map(|e| e.exchange_id));
-        if self.count == 0 {
-            self.count = 1;
-        }
+        self.count = self.count.clamp(1, SHOP_MAX_BUY_COUNT);
     }
 }
 
@@ -183,6 +186,8 @@ const CLOSE_BTN_NAMES: &[&str] = &["BtnClose", "CloseBtn", "btnClose", "Close"];
 const PREV_BTN_NAMES: &[&str] = &["BtnPrevPage", "PrePageBtn", "BtnPrePage", "btnPrevPage"];
 const NEXT_BTN_NAMES: &[&str] = &["BtnNextPage", "NextPageBtn", "btnNextPage"];
 const EXCHANGE_BTN_NAMES: &[&str] = &["BtnExchange", "BtnBuy", "BuyBtn", "btnBuy", "btnExchange"];
+const DEC_BTN_NAMES: &[&str] = &["BtnDecrease", "btnDecrease"];
+const INC_BTN_NAMES: &[&str] = &["BtnIncrease", "btnIncrease"];
 
 fn find_first_widget(screen: &OpenScreen, names: &[&str]) -> Option<WidgetId> {
     names.iter().find_map(|name| screen.tree.find(name))
@@ -217,6 +222,8 @@ pub fn bind_legacy_equip_shop_widgets(
         .chain(PREV_BTN_NAMES)
         .chain(NEXT_BTN_NAMES)
         .chain(EXCHANGE_BTN_NAMES)
+        .chain(DEC_BTN_NAMES)
+        .chain(INC_BTN_NAMES)
     {
         if screen.tree.find(name).is_some() {
             set_widget_button(screen, name, None);
@@ -259,6 +266,9 @@ struct PanelGeometry {
     prev_rect: RectI,
     next_rect: RectI,
     page_rect: RectI,
+    qty_dec_rect: RectI,
+    qty_rect: RectI,
+    qty_inc_rect: RectI,
     exchange_rect: RectI,
 }
 
@@ -295,12 +305,12 @@ fn panel_geometry(screen: &OpenScreen) -> Option<PanelGeometry> {
         .and_then(|id| screen.tree.widget(id))
         .filter(|w| !w.flags.contains(WidgetFlags::HIDDEN) && w.absolute.width > 0)
         .map(|w| w.absolute)
-        .unwrap_or_else(|| RectI::new(panel_rect.x + pad, footer_y, 72, 24));
+        .unwrap_or_else(|| RectI::new(panel_rect.x + pad, footer_y, 64, 24));
     let next_rect = find_first_widget(screen, NEXT_BTN_NAMES)
         .and_then(|id| screen.tree.widget(id))
         .filter(|w| !w.flags.contains(WidgetFlags::HIDDEN) && w.absolute.width > 0)
         .map(|w| w.absolute)
-        .unwrap_or_else(|| RectI::new(prev_rect.x + prev_rect.width + 80, footer_y, 72, 24));
+        .unwrap_or_else(|| RectI::new(prev_rect.x + prev_rect.width + 72, footer_y, 64, 24));
     let page_rect = RectI::new(
         prev_rect.x + prev_rect.width + 4,
         footer_y,
@@ -312,6 +322,17 @@ fn panel_geometry(screen: &OpenScreen) -> Option<PanelGeometry> {
         .filter(|w| !w.flags.contains(WidgetFlags::HIDDEN) && w.absolute.width > 0)
         .map(|w| w.absolute)
         .unwrap_or_else(|| RectI::new(panel_rect.x + panel_rect.width - 114, footer_y, 100, 24));
+    let qty_inc_rect = find_first_widget(screen, INC_BTN_NAMES)
+        .and_then(|id| screen.tree.widget(id))
+        .filter(|w| !w.flags.contains(WidgetFlags::HIDDEN) && w.absolute.width > 0)
+        .map(|w| w.absolute)
+        .unwrap_or_else(|| RectI::new(exchange_rect.x - 28, exchange_rect.y, 24, 24));
+    let qty_rect = RectI::new(qty_inc_rect.x - 44, exchange_rect.y, 42, 24);
+    let qty_dec_rect = find_first_widget(screen, DEC_BTN_NAMES)
+        .and_then(|id| screen.tree.widget(id))
+        .filter(|w| !w.flags.contains(WidgetFlags::HIDDEN) && w.absolute.width > 0)
+        .map(|w| w.absolute)
+        .unwrap_or_else(|| RectI::new(qty_rect.x - 26, exchange_rect.y, 24, 24));
     let list_top = panel_rect.y + 42;
     let summary_h = 84;
     let list_h = (footer_y - list_top - summary_h - 12).max(120);
@@ -337,6 +358,9 @@ fn panel_geometry(screen: &OpenScreen) -> Option<PanelGeometry> {
         prev_rect,
         next_rect,
         page_rect,
+        qty_dec_rect,
+        qty_rect,
+        qty_inc_rect,
         exchange_rect,
     })
 }
@@ -392,6 +416,24 @@ pub fn handle_equip_shop_click(
     {
         return Some(EquipShopClickOutcome::NextPage);
     }
+    if DEC_BTN_NAMES
+        .iter()
+        .any(|name| widget_hit(screen, name, cursor))
+        || geom.qty_dec_rect.contains(cursor)
+    {
+        ui.count = ui.count.saturating_sub(1).clamp(1, SHOP_MAX_BUY_COUNT);
+        ui.status_banner = None;
+        return Some(EquipShopClickOutcome::Consumed);
+    }
+    if INC_BTN_NAMES
+        .iter()
+        .any(|name| widget_hit(screen, name, cursor))
+        || geom.qty_inc_rect.contains(cursor)
+    {
+        ui.count = ui.count.saturating_add(1).clamp(1, SHOP_MAX_BUY_COUNT);
+        ui.status_banner = None;
+        return Some(EquipShopClickOutcome::Consumed);
+    }
     if EXCHANGE_BTN_NAMES
         .iter()
         .any(|name| widget_hit(screen, name, cursor))
@@ -402,7 +444,7 @@ pub fn handle_equip_shop_click(
             return Some(EquipShopClickOutcome::Exchange {
                 good_id,
                 exchange_id,
-                count: ui.count.max(1),
+                count: ui.count.clamp(1, SHOP_MAX_BUY_COUNT),
             });
         }
         return Some(EquipShopClickOutcome::Consumed);
@@ -413,6 +455,9 @@ pub fn handle_equip_shop_click(
         if rel_y >= 0 {
             let row_idx = (rel_y / geom.row_height) as usize;
             if let Some(good) = view.page_goods.get(row_idx) {
+                if ui.selected_good_id != Some(good.good_id) {
+                    ui.count = 1;
+                }
                 ui.selected_good_id = Some(good.good_id);
                 ui.selected_exchange_id = good.exchanges.first().map(|e| e.exchange_id);
                 ui.status_banner = None;
@@ -694,6 +739,16 @@ pub fn draw_equip_shop_overlay(
     draw_fallback_btn(part, CLOSE_BTN_NAMES, geom.close_rect, "Close");
     draw_fallback_btn(part, PREV_BTN_NAMES, geom.prev_rect, "Prev");
     draw_fallback_btn(part, NEXT_BTN_NAMES, geom.next_rect, "Next");
+    draw_fallback_btn(part, DEC_BTN_NAMES, geom.qty_dec_rect, "-");
+    push_text(
+        part,
+        geom.qty_rect,
+        format!("x{}", ui.count.clamp(1, SHOP_MAX_BUY_COUNT)),
+        12,
+        [255, 240, 150],
+        1,
+    );
+    draw_fallback_btn(part, INC_BTN_NAMES, geom.qty_inc_rect, "+");
     draw_fallback_btn(part, EXCHANGE_BTN_NAMES, geom.exchange_rect, "Exchange");
 
     if let Some(banner) = ui.status_banner.as_deref() {
@@ -710,5 +765,120 @@ pub fn draw_equip_shop_overlay(
             [255, 160, 140],
             0,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jx2_app::{EquipShopExchangeView, EquipShopGoodView};
+    use jx2_ui::widgets::MemoryClipboard;
+    use jx2_ui::LayoutLoader;
+
+    fn sample_view() -> EquipShopView {
+        let mk_good = |id: u32, title: &str| EquipShopGoodView {
+            good_id: id,
+            title: title.to_owned(),
+            award_item: None,
+            time_limit_hours: 0,
+            exchanges: vec![EquipShopExchangeView {
+                exchange_id: 10,
+                title: "Default".to_owned(),
+                limit_desc: String::new(),
+                batch_num: 1,
+                cost_items: Vec::new(),
+                cost_vmoneys: Vec::new(),
+                cost_task_value: None,
+                requirement_summary: "Cost".to_owned(),
+            }],
+        };
+        EquipShopView {
+            is_open: true,
+            shop_id: 1,
+            title: "Test EquipShop".to_owned(),
+            page: 0,
+            page_count: 1,
+            page_size: 8,
+            page_goods: vec![mk_good(101, "Sword"), mk_good(102, "Helm")],
+            all_goods: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn equip_shop_quantity_stepper_clamps_resets_on_good_change_and_draws_count() {
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![equip_shop_panel_layout()]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(EQUIP_SHOP_PANEL_HASH));
+        let view = sample_view();
+        let mut ui = EquipShopUiState::default();
+        sync_equip_shop_widgets(&mut shell, &view, &mut ui);
+
+        let screen = shell.screens().last().unwrap();
+        let geom = panel_geometry(screen).unwrap();
+        assert!(
+            geom.qty_dec_rect.x >= geom.next_rect.x + geom.next_rect.width + 4,
+            "qty_dec_rect {:?} must leave >=4px gap after next_rect {:?}",
+            geom.qty_dec_rect,
+            geom.next_rect
+        );
+        let dec_pt = geom.qty_dec_rect.center();
+        let inc_pt = geom.qty_inc_rect.center();
+        let ex_pt = geom.exchange_rect.center();
+        let second_row_pt = PointI::new(
+            geom.list_rect.x + 20,
+            geom.list_rect.y + geom.row_height + 10,
+        );
+
+        // Decrement clamps at 1.
+        assert_eq!(
+            handle_equip_shop_click(&shell, &view, dec_pt, &mut ui),
+            Some(EquipShopClickOutcome::Consumed)
+        );
+        assert_eq!(ui.count, 1);
+
+        // Increment raises count, returns Consumed, and Exchange carries updated count.
+        assert_eq!(
+            handle_equip_shop_click(&shell, &view, inc_pt, &mut ui),
+            Some(EquipShopClickOutcome::Consumed)
+        );
+        assert_eq!(
+            handle_equip_shop_click(&shell, &view, inc_pt, &mut ui),
+            Some(EquipShopClickOutcome::Consumed)
+        );
+        assert_eq!(ui.count, 3);
+        assert_eq!(
+            handle_equip_shop_click(&shell, &view, ex_pt, &mut ui),
+            Some(EquipShopClickOutcome::Exchange {
+                good_id: 101,
+                exchange_id: 10,
+                count: 3,
+            })
+        );
+
+        // Draw overlay renders selected count `x3`.
+        let mut dl = DrawList::default();
+        draw_equip_shop_overlay(screen, &mut dl, (800, 600), &view, &ui);
+        assert!(dl
+            .items
+            .iter()
+            .any(|item| matches!(item, DrawItem::Text(cmd) if cmd.text.as_ref() == "x3")));
+
+        // Upper clamp at SHOP_MAX_BUY_COUNT.
+        ui.count = SHOP_MAX_BUY_COUNT;
+        assert_eq!(
+            handle_equip_shop_click(&shell, &view, inc_pt, &mut ui),
+            Some(EquipShopClickOutcome::Consumed)
+        );
+        assert_eq!(ui.count, SHOP_MAX_BUY_COUNT);
+
+        // Selecting a different good resets count back to 1.
+        assert_eq!(
+            handle_equip_shop_click(&shell, &view, second_row_pt, &mut ui),
+            Some(EquipShopClickOutcome::SelectGood(102))
+        );
+        assert_eq!(ui.count, 1);
     }
 }

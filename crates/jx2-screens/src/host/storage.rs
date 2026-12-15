@@ -274,6 +274,7 @@ pub(crate) fn bind_legacy_storage_widgets(
             for disabled in ["BtnSeparate", "BtnSortOut", "BtnHelp"] {
                 set_widget_enabled(screen, disabled, false);
             }
+            // TODO(FEAT-23-STAGE2): wire BtnSortOut/BtnSeparate and KUiTradeConfirmSeparate dispatch in host.rs and item_screen.rs.
             strip_missing_sprites(screen, sprite_exists);
         }
         LEGACY_STORAGE_DEPOSIT_HASH | LEGACY_STORAGE_WITHDRAW_HASH => {
@@ -1842,6 +1843,235 @@ pub(crate) fn move_storage_item_to_bag(
     Err(StorageError::InvalidMove)
 }
 
+// TODO(FEAT-23-STAGE2): wire KUiTradeConfirmSeparate into host.rs and item_screen.rs.
+#[allow(dead_code)]
+pub(crate) const STORAGE_SEPARATE_MODAL_HASH: u32 = 0x4A58_3518;
+
+#[allow(dead_code)]
+const SEPARATE_DEC_GEOM: (i32, i32, i32, i32) = (20, 68, 32, 24);
+#[allow(dead_code)]
+const SEPARATE_COUNT_GEOM: (i32, i32, i32, i32) = (56, 68, 168, 24);
+#[allow(dead_code)]
+const SEPARATE_INC_GEOM: (i32, i32, i32, i32) = (228, 68, 32, 24);
+#[allow(dead_code)]
+const SEPARATE_OK_GEOM: (i32, i32, i32, i32) = (20, 104, 114, 24);
+#[allow(dead_code)]
+const SEPARATE_CANCEL_GEOM: (i32, i32, i32, i32) = (146, 104, 114, 24);
+
+#[allow(dead_code)]
+const STORAGE_SEPARATE_MODAL_INI: &[u8] = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=260\n\
+Top=170\n\
+Width=280\n\
+Height=142\n\
+\n\
+[Title]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=14\n\
+Top=8\n\
+Width=220\n\
+Height=20\n\
+Font=12\n\
+Color=255,255,255\n\
+$Text=SPLIT STACK\n";
+
+/// Builds the layout document for `KUiTradeConfirmSeparate` (`STORAGE_SEPARATE_MODAL_HASH`).
+#[allow(dead_code)]
+pub(crate) fn storage_separate_modal_layout() -> LayoutDoc {
+    parse_layout(STORAGE_SEPARATE_MODAL_INI, STORAGE_SEPARATE_MODAL_HASH)
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingSeparateModal {
+    pub item_id: u32,
+    pub item_name: String,
+    pub max_split: u16,
+    pub count: u16,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SeparateModalOutcome {
+    Consumed,
+    Confirm { item_id: u32, split_count: u16 },
+    Cancel,
+}
+
+#[allow(dead_code)]
+pub(crate) fn open_separate_modal(
+    shell: &mut DawnUiShell,
+    pending: &mut Option<PendingSeparateModal>,
+    item_id: u32,
+    item_name: String,
+    stack_qty: u16,
+) -> bool {
+    if stack_qty < 2 || !shell.open_modal(STORAGE_SEPARATE_MODAL_HASH) {
+        return false;
+    }
+    *pending = Some(PendingSeparateModal {
+        item_id,
+        item_name,
+        max_split: stack_qty - 1,
+        count: 1,
+    });
+    true
+}
+
+#[allow(dead_code)]
+pub(crate) fn handle_separate_modal_click(
+    shell: &DawnUiShell,
+    cursor: PointI,
+    pending: &mut Option<PendingSeparateModal>,
+) -> Option<SeparateModalOutcome> {
+    let modal = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| s.hash == STORAGE_SEPARATE_MODAL_HASH)?;
+    if !shell.accepts_input(modal.id) {
+        return None;
+    }
+    let (root, panel_clip) = panel_clip_rect(modal, shell.viewport())?;
+    if !panel_clip.contains(cursor) {
+        return None;
+    }
+    let state = pending.as_mut()?;
+    let dec = clipped_rect(
+        root,
+        panel_clip,
+        SEPARATE_DEC_GEOM.0,
+        SEPARATE_DEC_GEOM.1,
+        SEPARATE_DEC_GEOM.2,
+        SEPARATE_DEC_GEOM.3,
+    )
+    .1;
+    if !dec.is_empty() && dec.contains(cursor) {
+        state.count = state.count.saturating_sub(1).clamp(1, state.max_split);
+        return Some(SeparateModalOutcome::Consumed);
+    }
+    let inc = clipped_rect(
+        root,
+        panel_clip,
+        SEPARATE_INC_GEOM.0,
+        SEPARATE_INC_GEOM.1,
+        SEPARATE_INC_GEOM.2,
+        SEPARATE_INC_GEOM.3,
+    )
+    .1;
+    if !inc.is_empty() && inc.contains(cursor) {
+        state.count = state.count.saturating_add(1).clamp(1, state.max_split);
+        return Some(SeparateModalOutcome::Consumed);
+    }
+    let ok = clipped_rect(
+        root,
+        panel_clip,
+        SEPARATE_OK_GEOM.0,
+        SEPARATE_OK_GEOM.1,
+        SEPARATE_OK_GEOM.2,
+        SEPARATE_OK_GEOM.3,
+    )
+    .1;
+    if !ok.is_empty() && ok.contains(cursor) {
+        return Some(SeparateModalOutcome::Confirm {
+            item_id: state.item_id,
+            split_count: state.count.clamp(1, state.max_split),
+        });
+    }
+    let cancel = clipped_rect(
+        root,
+        panel_clip,
+        SEPARATE_CANCEL_GEOM.0,
+        SEPARATE_CANCEL_GEOM.1,
+        SEPARATE_CANCEL_GEOM.2,
+        SEPARATE_CANCEL_GEOM.3,
+    )
+    .1;
+    if !cancel.is_empty() && cancel.contains(cursor) {
+        return Some(SeparateModalOutcome::Cancel);
+    }
+    Some(SeparateModalOutcome::Consumed)
+}
+
+#[allow(dead_code)]
+pub(crate) fn draw_separate_modal_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    pending: Option<&PendingSeparateModal>,
+) {
+    let Some((root, panel_clip)) = prepend_panel_background(
+        screen,
+        part,
+        viewport,
+        [20, 24, 36, 255],
+        [136, 154, 184, 255],
+    ) else {
+        return;
+    };
+    if let Some(state) = pending {
+        let (name_rect, name_clip) = clipped_rect(root, panel_clip, 20, 38, 240, 20);
+        if !name_clip.is_empty() {
+            push_text(
+                part,
+                screen.root,
+                Arc::from(format!("{} (max {})", state.item_name, state.max_split).as_str()),
+                [240, 244, 250],
+                name_rect,
+                name_clip,
+            );
+        }
+        let (cnt_rect, cnt_clip) = clipped_rect(
+            root,
+            panel_clip,
+            SEPARATE_COUNT_GEOM.0,
+            SEPARATE_COUNT_GEOM.1,
+            SEPARATE_COUNT_GEOM.2,
+            SEPARATE_COUNT_GEOM.3,
+        );
+        if !cnt_clip.is_empty() {
+            push_text(
+                part,
+                screen.root,
+                Arc::from(format!("Split: {}", state.count).as_str()),
+                [255, 232, 160],
+                cnt_rect,
+                cnt_clip,
+            );
+        }
+    }
+    for (geom, label) in [
+        (SEPARATE_DEC_GEOM, "-"),
+        (SEPARATE_INC_GEOM, "+"),
+        (SEPARATE_OK_GEOM, "OK"),
+        (SEPARATE_CANCEL_GEOM, "Cancel"),
+    ] {
+        let (rect, scissor) = clipped_rect(root, panel_clip, geom.0, geom.1, geom.2, geom.3);
+        if scissor.is_empty() {
+            continue;
+        }
+        append_solid_box(
+            part,
+            screen.root,
+            rect,
+            [44, 52, 68, 240],
+            [160, 174, 198, 255],
+            scissor,
+        );
+        push_text(
+            part,
+            screen.root,
+            Arc::from(label),
+            [242, 242, 246],
+            rect,
+            scissor,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1881,5 +2111,86 @@ mod tests {
         assert!(shell.open(OVERLAY_HASH));
         assert_eq!(f4_bag_cell_at(&shell, f4_cell_0_0), None);
         assert_eq!(storage_cell_at(&shell, storage_cell_0_0), None);
+    }
+
+    #[test]
+    fn separate_modal_steps_clamps_and_confirms_split_count() {
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![storage_separate_modal_layout()]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut pending = None;
+        assert!(!open_separate_modal(
+            &mut shell,
+            &mut pending,
+            1,
+            "Herb".to_owned(),
+            1
+        ));
+        assert!(open_separate_modal(
+            &mut shell,
+            &mut pending,
+            42,
+            "Herb".to_owned(),
+            5
+        ));
+        let modal = shell.screens().last().unwrap();
+        let (root, clip) = panel_clip_rect(modal, shell.viewport()).unwrap();
+
+        let dec_pt = clipped_rect(
+            root,
+            clip,
+            SEPARATE_DEC_GEOM.0,
+            SEPARATE_DEC_GEOM.1,
+            SEPARATE_DEC_GEOM.2,
+            SEPARATE_DEC_GEOM.3,
+        )
+        .0
+        .center();
+        let inc_pt = clipped_rect(
+            root,
+            clip,
+            SEPARATE_INC_GEOM.0,
+            SEPARATE_INC_GEOM.1,
+            SEPARATE_INC_GEOM.2,
+            SEPARATE_INC_GEOM.3,
+        )
+        .0
+        .center();
+        let ok_pt = clipped_rect(
+            root,
+            clip,
+            SEPARATE_OK_GEOM.0,
+            SEPARATE_OK_GEOM.1,
+            SEPARATE_OK_GEOM.2,
+            SEPARATE_OK_GEOM.3,
+        )
+        .0
+        .center();
+
+        // Clamp lower bound at 1.
+        assert_eq!(
+            handle_separate_modal_click(&shell, dec_pt, &mut pending),
+            Some(SeparateModalOutcome::Consumed)
+        );
+        assert_eq!(pending.as_ref().unwrap().count, 1);
+
+        // Increment up to max_split (5 - 1 = 4) and clamp.
+        for _ in 0..5 {
+            assert_eq!(
+                handle_separate_modal_click(&shell, inc_pt, &mut pending),
+                Some(SeparateModalOutcome::Consumed)
+            );
+        }
+        assert_eq!(pending.as_ref().unwrap().count, 4);
+
+        assert_eq!(
+            handle_separate_modal_click(&shell, ok_pt, &mut pending),
+            Some(SeparateModalOutcome::Confirm {
+                item_id: 42,
+                split_count: 4,
+            })
+        );
     }
 }

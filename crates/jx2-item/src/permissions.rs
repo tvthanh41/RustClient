@@ -1,4 +1,253 @@
-use crate::{ItemInstance, ItemTemplate};
+use crate::{ItemInstance, ItemKey, ItemTemplate};
+use jx2_data::{load_tab_bytes_from_vfs, DataError};
+use jx2_vfs::Vfs;
+use std::collections::HashSet;
+
+pub const EQUIP_RECYCLE_TAB_PATH: &str = r"\settings\item\equip_recycle.txt";
+pub const EQUIP_RECYCLE_ENHANCE_TAB_PATH: &str = r"\settings\item\equip_recycle_enhance.txt";
+
+/// Errors returned when loading or parsing equipment recycle/split tables.
+#[derive(Debug, thiserror::Error)]
+pub enum EquipRecycleTableError {
+    #[error("cannot load equip recycle table {path}: {source}")]
+    Table {
+        path: &'static str,
+        #[source]
+        source: DataError,
+    },
+    #[error("missing required column {column} in {path}")]
+    MissingColumn {
+        path: &'static str,
+        column: &'static str,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct EquipRecycleRule {
+    genre: (u8, u8),
+    detail: (u8, u8),
+    particular: (u16, u16),
+    enhance_type: u16,
+}
+
+impl EquipRecycleRule {
+    fn matches(&self, key: ItemKey) -> bool {
+        (self.genre.0..=self.genre.1).contains(&key.genre)
+            && (self.detail.0..=self.detail.1).contains(&key.detail)
+            && (self.particular.0..=self.particular.1).contains(&key.particular)
+    }
+}
+
+/// Loaded `\settings\item\equip_recycle.txt` and `\settings\item\equip_recycle_enhance.txt`
+/// tables used to evaluate `KItem::CanOp(15)` (`can_split`, `z_unpacked.exe 0x004b93fd`).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct EquipRecycleTable {
+    rules: Vec<EquipRecycleRule>,
+    enhance_rules: Option<HashSet<(u16, u8)>>,
+}
+
+impl EquipRecycleTable {
+    /// Loads `\settings\item\equip_recycle.txt` (and optional `equip_recycle_enhance.txt`) from VFS.
+    pub fn from_vfs(vfs: &Vfs) -> Result<Self, EquipRecycleTableError> {
+        let recycle_bytes =
+            load_tab_bytes_from_vfs(vfs, EQUIP_RECYCLE_TAB_PATH).map_err(|source| {
+                EquipRecycleTableError::Table {
+                    path: EQUIP_RECYCLE_TAB_PATH,
+                    source,
+                }
+            })?;
+        let enhance_bytes = match load_tab_bytes_from_vfs(vfs, EQUIP_RECYCLE_ENHANCE_TAB_PATH) {
+            Ok(bytes) => Some(bytes),
+            Err(DataError::FileNotFound(_)) => None,
+            Err(source) => {
+                return Err(EquipRecycleTableError::Table {
+                    path: EQUIP_RECYCLE_ENHANCE_TAB_PATH,
+                    source,
+                });
+            }
+        };
+        Self::from_bytes(&recycle_bytes, enhance_bytes.as_deref())
+    }
+
+    /// Parses raw TSV bytes for `equip_recycle.txt` and optional `equip_recycle_enhance.txt`.
+    pub fn from_bytes(
+        recycle_bytes: &[u8],
+        enhance_bytes: Option<&[u8]>,
+    ) -> Result<Self, EquipRecycleTableError> {
+        let rules = parse_recycle_rules(recycle_bytes)?;
+        let enhance_rules = match enhance_bytes {
+            Some(bytes) => Some(parse_enhance_rules(bytes)?),
+            None => None,
+        };
+        Ok(Self {
+            rules,
+            enhance_rules,
+        })
+    }
+
+    /// Evaluates whether `(key, enhance)` is splittable/recyclable (`0x004b93fd`).
+    #[must_use]
+    pub fn can_recycle(&self, key: ItemKey, enhance: u8) -> bool {
+        let Some(enhance_rules) = self.enhance_rules.as_ref() else {
+            return false;
+        };
+        let Some(rule) = self.rules.iter().find(|rule| rule.matches(key)) else {
+            return false;
+        };
+        enhance_rules.contains(&(rule.enhance_type, enhance))
+    }
+
+    /// Evaluates whether an `ItemInstance` is splittable/recyclable (`[item+0xbb0]` when identified).
+    #[must_use]
+    pub fn can_recycle_item(&self, item: &ItemInstance) -> bool {
+        let enhance = item
+            .details
+            .as_ref()
+            .filter(|d| {
+                (u32::from_le_bytes([
+                    d.fields[0x15],
+                    d.fields[0x16],
+                    d.fields[0x17],
+                    d.fields[0x18],
+                ]) & 0x1)
+                    != 0
+            })
+            .map_or(0, |d| d.fields[0x19]);
+        self.can_recycle(item.key, enhance)
+    }
+}
+
+fn parse_strict_u8(cell: &[u8]) -> Option<u8> {
+    let raw = cell.trim_ascii();
+    if raw.is_empty() || !raw.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(raw).ok()?.parse::<u8>().ok()
+}
+
+fn parse_strict_u16(cell: &[u8]) -> Option<u16> {
+    let raw = cell.trim_ascii();
+    if raw.is_empty() || !raw.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(raw).ok()?.parse::<u16>().ok()
+}
+
+fn parse_strict_range<T: Ord + Copy>(
+    cell: &[u8],
+    parse_one: fn(&[u8]) -> Option<T>,
+) -> Option<(T, T)> {
+    let raw = cell.trim_ascii();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Some(pos) = raw.iter().position(|&b| b == b';') {
+        let a = parse_one(&raw[..pos])?;
+        let b = parse_one(&raw[pos + 1..])?;
+        Some((a.min(b), a.max(b)))
+    } else {
+        let v = parse_one(raw)?;
+        Some((v, v))
+    }
+}
+
+fn split_tsv_rows(bytes: &[u8]) -> impl Iterator<Item = Vec<&[u8]>> {
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    bytes
+        .split(|&b| b == b'\n')
+        .map(|raw| raw.strip_suffix(b"\r").unwrap_or(raw))
+        .map(|line| line.split(|&b| b == b'\t').collect())
+}
+
+fn find_header_col(
+    cols: &[&[u8]],
+    name: &'static str,
+    path: &'static str,
+) -> Result<usize, EquipRecycleTableError> {
+    cols.iter()
+        .position(|c| c.trim_ascii() == name.as_bytes())
+        .ok_or(EquipRecycleTableError::MissingColumn { path, column: name })
+}
+
+fn parse_recycle_rules(bytes: &[u8]) -> Result<Vec<EquipRecycleRule>, EquipRecycleTableError> {
+    let mut rows = split_tsv_rows(bytes);
+    let Some(header) = rows.next() else {
+        return Err(EquipRecycleTableError::MissingColumn {
+            path: EQUIP_RECYCLE_TAB_PATH,
+            column: "nG",
+        });
+    };
+    let g_col = find_header_col(&header, "nG", EQUIP_RECYCLE_TAB_PATH)?;
+    let d_col = find_header_col(&header, "nD", EQUIP_RECYCLE_TAB_PATH)?;
+    let p_col = find_header_col(&header, "nP", EQUIP_RECYCLE_TAB_PATH)?;
+    let enh_col = header.iter().position(|c| c.trim_ascii() == b"EnhanceType");
+
+    // LoadMainCfg (`0x0043a840`) starts at 1-based row 3, skipping row 2 TCVN3 description.
+    let _ = rows.next();
+
+    let mut rules = Vec::new();
+    for cols in rows {
+        if cols.len() == 1 && cols[0].is_empty() {
+            continue;
+        }
+        let (Some(g), Some(d), Some(p)) = (
+            cols.get(g_col)
+                .and_then(|b| parse_strict_range(b, parse_strict_u8)),
+            cols.get(d_col)
+                .and_then(|b| parse_strict_range(b, parse_strict_u8)),
+            cols.get(p_col)
+                .and_then(|b| parse_strict_range(b, parse_strict_u16)),
+        ) else {
+            continue;
+        };
+        let enhance_type = match enh_col.and_then(|c| cols.get(c)) {
+            Some(cell) if !cell.trim_ascii().is_empty() => {
+                let Some(val) = parse_strict_u16(cell) else {
+                    continue;
+                };
+                val
+            }
+            _ => 0,
+        };
+        rules.push(EquipRecycleRule {
+            genre: g,
+            detail: d,
+            particular: p,
+            enhance_type,
+        });
+    }
+    Ok(rules)
+}
+
+fn parse_enhance_rules(bytes: &[u8]) -> Result<HashSet<(u16, u8)>, EquipRecycleTableError> {
+    let mut rows = split_tsv_rows(bytes);
+    let Some(header) = rows.next() else {
+        return Err(EquipRecycleTableError::MissingColumn {
+            path: EQUIP_RECYCLE_ENHANCE_TAB_PATH,
+            column: "EnhanceType",
+        });
+    };
+    let type_col = find_header_col(&header, "EnhanceType", EQUIP_RECYCLE_ENHANCE_TAB_PATH)?;
+    let enh_col = find_header_col(&header, "Enhance", EQUIP_RECYCLE_ENHANCE_TAB_PATH)?;
+
+    // LoadEnhanceCfg (`0x0043b19b`) starts at 1-based row 3, skipping row 2 TCVN3 description.
+    let _ = rows.next();
+
+    let mut set = HashSet::new();
+    for cols in rows {
+        if cols.len() == 1 && cols[0].is_empty() {
+            continue;
+        }
+        let (Some(t_raw), Some(e_raw)) = (cols.get(type_col), cols.get(enh_col)) else {
+            continue;
+        };
+        let (Some(t), Some(e)) = (parse_strict_u16(t_raw), parse_strict_u8(e_raw)) else {
+            continue;
+        };
+        set.insert((t, e));
+    }
+    Ok(set)
+}
 
 /// Evaluation result for one legacy item permission token (`KItem::CanOp`, `0x004b88d0`).
 /// See `docs/evidence/item-tooltip-formatting.md`.
@@ -41,6 +290,32 @@ impl ItemPermissionContext {
             item_flag_c00: None,
             can_split: None,
         }
+    }
+
+    /// Extracts runtime permission inputs from an item instance and optional `EquipRecycleTable`.
+    #[must_use]
+    pub fn from_item_with_recycle_table(
+        item: &ItemInstance,
+        recycle_table: Option<&EquipRecycleTable>,
+    ) -> Self {
+        let mut ctx = Self::from_item(item);
+        if item.details.is_some() {
+            ctx.can_split = recycle_table.map(|tbl| tbl.can_recycle_item(item));
+        }
+        ctx
+    }
+
+    /// Populates `can_split` from `recycle_table` when runtime item details are present.
+    #[must_use]
+    pub fn with_recycle_table(
+        mut self,
+        item: &ItemInstance,
+        recycle_table: Option<&EquipRecycleTable>,
+    ) -> Self {
+        if item.details.is_some() {
+            self.can_split = recycle_table.map(|tbl| tbl.can_recycle_item(item));
+        }
+        self
     }
 }
 
@@ -313,5 +588,188 @@ mod tests {
         assert_eq!(equip.trade_flag_raw(), Some(0x003c_0000));
         let equip_perms = evaluate_item_permissions(Some(equip), ctx);
         assert_eq!(equip_perms.trade, ItemPermissionState::Denied);
+    }
+
+    #[test]
+    fn equip_recycle_table_evaluates_can_split_with_ranges_and_enhance() {
+        let recycle_tsv = concat!(
+            "ID\tTips\tnG\tnD\tnP\tEnhanceType\n",
+            "Group\tTip\tG\tD\tP\tEnh\n",
+            "#1\tWeapon\t0\t3\t30207\t1\n",
+            "#11\tPattern\t0\t113;117\t11;20\t2\n",
+        );
+        let enhance_tsv = concat!(
+            "EnhanceType\tEnhance\tgG1\n",
+            "\tLv\tG\n",
+            "1\t0\t2\n",
+            "1\t7\t2\n",
+            "2\t0\t2\n",
+        );
+        let table =
+            EquipRecycleTable::from_bytes(recycle_tsv.as_bytes(), Some(enhance_tsv.as_bytes()))
+                .expect("parse recycle table");
+
+        let mut fields = [0u8; 0x51];
+        fields[0x15..0x19].copy_from_slice(&0x1u32.to_le_bytes());
+        fields[0x19] = 7;
+
+        let valid_weapon = ItemInstance::new(
+            1,
+            ItemKey {
+                genre: 0,
+                detail: 3,
+                particular: 30207,
+            },
+            None,
+            None,
+            Some(crate::RawItemDetails {
+                fields,
+                custom_tail: Vec::new(),
+            }),
+        )
+        .expect("weapon");
+        let ctx_ok =
+            ItemPermissionContext::from_item_with_recycle_table(&valid_weapon, Some(&table));
+        assert_eq!(ctx_ok.can_split, Some(true));
+        assert_eq!(
+            evaluate_item_permissions(None, ctx_ok).split,
+            ItemPermissionState::Allowed
+        );
+
+        let mut fields_bad_enh = fields;
+        fields_bad_enh[0x19] = 8;
+        let bad_enh_weapon = ItemInstance::new(
+            2,
+            ItemKey {
+                genre: 0,
+                detail: 3,
+                particular: 30207,
+            },
+            None,
+            None,
+            Some(crate::RawItemDetails {
+                fields: fields_bad_enh,
+                custom_tail: Vec::new(),
+            }),
+        )
+        .expect("weapon");
+        let ctx_bad_enh =
+            ItemPermissionContext::from_item_with_recycle_table(&bad_enh_weapon, Some(&table));
+        assert_eq!(ctx_bad_enh.can_split, Some(false));
+        assert_eq!(
+            evaluate_item_permissions(None, ctx_bad_enh).split,
+            ItemPermissionState::Denied
+        );
+
+        let mut fields_pattern = [0u8; 0x51];
+        fields_pattern[0x15..0x19].copy_from_slice(&0x1u32.to_le_bytes());
+        let range_item = ItemInstance::new(
+            3,
+            ItemKey {
+                genre: 0,
+                detail: 115,
+                particular: 15,
+            },
+            None,
+            None,
+            Some(crate::RawItemDetails {
+                fields: fields_pattern,
+                custom_tail: Vec::new(),
+            }),
+        )
+        .expect("pattern");
+        assert!(table.can_recycle_item(&range_item));
+
+        let ctx_no_table = ItemPermissionContext::from_item_with_recycle_table(&range_item, None);
+        assert_eq!(ctx_no_table.can_split, None);
+        assert_eq!(
+            evaluate_item_permissions(None, ctx_no_table).split,
+            ItemPermissionState::Unknown
+        );
+    }
+
+    #[test]
+    fn equip_recycle_table_skips_row2_rejects_non_digits_requires_enhance_and_uses_first_match() {
+        // Row 2 has valid-looking digits in both TSVs that must be skipped, and row 3 has non-digit text
+        // that must be rejected rather than parsed as 0 by atoi.
+        let recycle_tsv = concat!(
+            "ID\tTips\tnG\tnD\tnP\tEnhanceType\n",
+            "#0\tRow2Desc\t0\t99\t500\t1\n",
+            "#bad\tBadText\tabc\tdef\tghi\t1\n",
+            "#first\tFirstMatch\t0\t3\t30207\t1\n",
+            "#second\tShadowedMatch\t0\t3\t30207\t2\n",
+        );
+        let enhance_tsv = concat!(
+            "EnhanceType\tEnhance\tgG1\n",
+            "1\t9\t2\n",
+            "1\t0\t2\n",
+            "2\t7\t2\n",
+        );
+
+        // Missing or empty enhance table must deny recycling rather than accepting all levels.
+        let missing_enh =
+            EquipRecycleTable::from_bytes(recycle_tsv.as_bytes(), None).expect("no enhance table");
+        assert!(!missing_enh.can_recycle(
+            ItemKey {
+                genre: 0,
+                detail: 3,
+                particular: 30207,
+            },
+            0
+        ));
+        let empty_enh = EquipRecycleTable::from_bytes(
+            recycle_tsv.as_bytes(),
+            Some(b"EnhanceType\tEnhance\tgG1\n1\t0\t2\n"),
+        )
+        .expect("empty enhance table after row 2");
+        assert!(!empty_enh.can_recycle(
+            ItemKey {
+                genre: 0,
+                detail: 3,
+                particular: 30207,
+            },
+            0
+        ));
+
+        let table =
+            EquipRecycleTable::from_bytes(recycle_tsv.as_bytes(), Some(enhance_tsv.as_bytes()))
+                .expect("valid recycle table");
+
+        // Row-2 entries in both main (0,99,500) and enhance (1,9) must be skipped.
+        assert!(!table.can_recycle(
+            ItemKey {
+                genre: 0,
+                detail: 99,
+                particular: 500,
+            },
+            0
+        ));
+        assert!(!table.can_recycle(
+            ItemKey {
+                genre: 0,
+                detail: 3,
+                particular: 30207,
+            },
+            9
+        ));
+
+        // Non-digit row must not be coerced to (0, 0, 0).
+        assert!(!table.can_recycle(
+            ItemKey {
+                genre: 0,
+                detail: 0,
+                particular: 0,
+            },
+            0
+        ));
+
+        // First-entry precedence: (0,3,30207) binds to EnhanceType=1 (allows 0, rejects 7 from shadowed rule 2).
+        let key = ItemKey {
+            genre: 0,
+            detail: 3,
+            particular: 30207,
+        };
+        assert!(table.can_recycle(key, 0));
+        assert!(!table.can_recycle(key, 7));
     }
 }

@@ -329,7 +329,7 @@ fn open_shop_buy_sell_repair_and_price_rate_coin_guard_flow() {
         Err(ShopError::ItemNotFound)
     );
     assert_eq!(
-        session.shop_repair(4, 0, 0, ShopRepairMode::SpecialMode2),
+        session.shop_repair(10, 0, 0, ShopRepairMode::SpecialMode2),
         Err(ShopError::InvalidLocation)
     );
     assert_eq!(
@@ -844,4 +844,162 @@ fn sync_world_and_role_switch_purge_queued_equip_shop_exchange_packets() {
     assert!(!session.equip_shop_view().is_open);
     let after_item_reset = session.drain_outbound_packets();
     assert_purged_only_equip_shop(&after_item_reset);
+}
+
+#[test]
+fn estimate_repair_price_matches_kitem_get_repair_price_formula() {
+    use jx2_app::{estimate_item_repair_price, estimate_repair_price, RepairQuote};
+    use jx2_item::{ItemInstance, ItemKey, RawItemDetails};
+
+    // Non-repairable: genre != 0, books/armory/coats, cur >= max, max == 0.
+    assert_eq!(
+        estimate_repair_price(1, 0, 10, 100, 5_000, 0, 0),
+        RepairQuote {
+            cost_copper: 0,
+            repairable: false
+        }
+    );
+    for detail in [0x6bu8, 0x70, 0x72, 0x78] {
+        assert_eq!(
+            estimate_repair_price(0, detail, 10, 100, 5_000, 0, 0),
+            RepairQuote {
+                cost_copper: 0,
+                repairable: false
+            }
+        );
+    }
+    assert_eq!(
+        estimate_repair_price(0, 0, 100, 100, 5_000, 0, 0),
+        RepairQuote {
+            cost_copper: 0,
+            repairable: false
+        }
+    );
+    assert_eq!(
+        estimate_repair_price(0, 0, 0, 0, 5_000, 0, 0),
+        RepairQuote {
+            cost_copper: 0,
+            repairable: false
+        }
+    );
+
+    // Costumes (0x6c..=0x6f): (max_dur - cur_dur) * 100_000.
+    assert_eq!(
+        estimate_repair_price(0, 0x6c, 97, 100, 500, 0, 0),
+        RepairQuote {
+            cost_copper: 300_000,
+            repairable: true
+        }
+    );
+
+    // Standard equip: ((100 - 40) * 1000) / 100 = 600; + (30 * 600) / 60 = 300 => 900.
+    assert_eq!(
+        estimate_repair_price(0, 0, 40, 100, 1_000, 30, 0),
+        RepairQuote {
+            cost_copper: 900,
+            repairable: true
+        }
+    );
+
+    // Floor .max(1) and broken * 2 penalty when cur_dur == 0.
+    assert_eq!(
+        estimate_repair_price(0, 0, 99, 100, 1, 0, 0),
+        RepairQuote {
+            cost_copper: 1,
+            repairable: true
+        }
+    );
+    assert_eq!(
+        estimate_repair_price(0, 0, 0, 100, 1_000, 30, 0),
+        RepairQuote {
+            cost_copper: 3_000,
+            repairable: true
+        }
+    );
+
+    // Recursive attached_sub_items sum.
+    let mut costume_fields = [0u8; 0x51];
+    costume_fields[0x1a..0x1c].copy_from_slice(&10u16.to_le_bytes());
+    costume_fields[0x1c..0x1e].copy_from_slice(&8u16.to_le_bytes());
+    let sub_a = ItemInstance::new(
+        1,
+        ItemKey {
+            genre: 0,
+            detail: 0x6c,
+            particular: 1,
+        },
+        None,
+        None,
+        Some(RawItemDetails {
+            fields: costume_fields,
+            custom_tail: Vec::new(),
+        }),
+    )
+    .expect("sub_a");
+    let sub_b = ItemInstance::new(
+        2,
+        ItemKey {
+            genre: 0,
+            detail: 0x6d,
+            particular: 2,
+        },
+        None,
+        None,
+        Some(RawItemDetails {
+            fields: costume_fields,
+            custom_tail: Vec::new(),
+        }),
+    )
+    .expect("sub_b");
+    let parent = ItemInstance::new(
+        3,
+        ItemKey {
+            genre: 0,
+            detail: 100,
+            particular: 1,
+        },
+        None,
+        None,
+        None,
+    )
+    .expect("parent")
+    .with_attached_sub_items(vec![sub_a, sub_b]);
+    assert_eq!(
+        estimate_item_repair_price(&parent, None),
+        RepairQuote {
+            cost_copper: 400_000,
+            repairable: true
+        }
+    );
+
+    // Non-composite item with wire bit 0x10000 still includes max_lingqi in repair estimate.
+    let mut catalog = jx2_item::ItemCatalog::default();
+    catalog.parse_table_bytes(b"Name\tG\tD\tP\tW\tPrice\nWeapon\t0\t0\t1\t1\t1000\n");
+    let mut wire_bit_fields = [0u8; 0x51];
+    wire_bit_fields[0x15..0x19].copy_from_slice(&0x10001u32.to_le_bytes());
+    wire_bit_fields[0x1a..0x1c].copy_from_slice(&100u16.to_le_bytes());
+    wire_bit_fields[0x1c..0x1e].copy_from_slice(&40u16.to_le_bytes());
+    wire_bit_fields[0x20..0x22].copy_from_slice(&30u16.to_le_bytes());
+    let wire_bit_item = ItemInstance::new(
+        4,
+        ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 1,
+        },
+        None,
+        None,
+        Some(RawItemDetails {
+            fields: wire_bit_fields,
+            custom_tail: Vec::new(),
+        }),
+    )
+    .expect("wire_bit_item");
+    assert_eq!(
+        estimate_item_repair_price(&wire_bit_item, Some(&catalog)),
+        RepairQuote {
+            cost_copper: 900,
+            repairable: true,
+        }
+    );
 }

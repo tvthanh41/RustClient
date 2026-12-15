@@ -540,3 +540,131 @@ fn silver_ledger_denominations_clamping_and_exchange() {
     assert_eq!(ledger.bag_silver(), 35_000);
     assert_eq!(ledger.storage_silver(), 105_000);
 }
+
+#[test]
+fn additional_rooms_and_bounded_room_sort_work() {
+    use jx2_item::{
+        ROOM_COMPOUND, ROOM_ENHANCE, ROOM_ENHANCE_EX, ROOM_GUILD_BOX, ROOM_IMMEDIACY,
+        ROOM_PARADE_EQUIP, ROOM_STORAGE,
+    };
+
+    let mut state = InventoryState::new(&default_profile_rooms()).expect("valid rooms");
+    assert_eq!(
+        state.room_view(ROOM_IMMEDIACY).map(|v| (v.width, v.height)),
+        Some((10, 10))
+    );
+    assert_eq!(
+        state.room_view(ROOM_ENHANCE).map(|v| (v.width, v.height)),
+        Some((5, 2))
+    );
+    assert_eq!(
+        state
+            .room_view(ROOM_PARADE_EQUIP)
+            .map(|v| (v.width, v.height)),
+        Some((1, 36))
+    );
+    assert_eq!(
+        state.room_view(ROOM_COMPOUND).map(|v| (v.width, v.height)),
+        Some((8, 1))
+    );
+    assert_eq!(
+        state
+            .room_view(ROOM_ENHANCE_EX)
+            .map(|v| (v.width, v.height)),
+        Some((5, 2))
+    );
+    assert_eq!(
+        state.room_view(ROOM_GUILD_BOX).map(|v| (v.width, v.height)),
+        Some((5, 12))
+    );
+
+    // Seed storage items inside unlocked pages (y < 14) and on a locked page (y = 20).
+    let item_hi = ItemInstance::new(
+        10,
+        ItemKey {
+            genre: 2,
+            detail: 1,
+            particular: 2,
+        },
+        None,
+        None,
+        None,
+    )
+    .expect("hi");
+    let item_lo = ItemInstance::new(
+        11,
+        ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 1,
+        },
+        None,
+        None,
+        None,
+    )
+    .expect("lo");
+    let item_locked_page = ItemInstance::new(
+        12,
+        ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 1,
+        },
+        None,
+        None,
+        None,
+    )
+    .expect("locked");
+
+    state
+        .apply_confirmed_change(&[
+            ConfirmedInventoryChange::Upsert {
+                item: item_hi,
+                target: PlacementTarget::Exact(InventoryLocation {
+                    room: ROOM_STORAGE,
+                    x: 3,
+                    y: 1,
+                }),
+            },
+            ConfirmedInventoryChange::Upsert {
+                item: item_lo,
+                target: PlacementTarget::Exact(InventoryLocation {
+                    room: ROOM_STORAGE,
+                    x: 4,
+                    y: 2,
+                }),
+            },
+            ConfirmedInventoryChange::Upsert {
+                item: item_locked_page,
+                target: PlacementTarget::Exact(InventoryLocation {
+                    room: ROOM_STORAGE,
+                    x: 0,
+                    y: 20,
+                }),
+            },
+        ])
+        .expect("seed storage");
+
+    let plan = state.plan_room_sort(ROOM_STORAGE, 14);
+    assert_eq!(
+        plan,
+        vec![
+            (
+                11,
+                InventoryLocation {
+                    room: ROOM_STORAGE,
+                    x: 0,
+                    y: 0,
+                }
+            ),
+            (
+                10,
+                InventoryLocation {
+                    room: ROOM_STORAGE,
+                    x: 1,
+                    y: 0,
+                }
+            ),
+        ]
+    );
+}

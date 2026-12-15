@@ -1,6 +1,6 @@
 # TASK-23-02A: [SUBAGENT-02] Complete `0x31` item fields, stack split, item lock ops, storage sort & shop/trade/stall gaps
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-23)
 - **Branch:** feat/FEAT-23-full-legacy-parity
 - **Estimate:** 4h — stop and re-plan before exceeding 6h
@@ -37,11 +37,11 @@ Expect: all economy session tests pass, 0 failed.
 - `crates/jx2-ui/src/item_screen.rs` (owned by `SUBAGENT-03`), `crates/jx2-screens/src/host.rs`, `crates/jx2-protocol/**`.
 
 ## Done when
-- [ ] `S2C 0x31` luck/expire/stack/lingqi/suit & Gu/LingShi/Pet/Armory fields render in item tooltips and drive permissions
-- [ ] Repair preview displays real silver/copper cost instead of `"0"`; stack split, storage sort, equip-shop qty, stall messages, and lock ops are interactive
-- [ ] Scoped tests pass: `cargo test -p jx2-item --lib`, `cargo test -p jx2-item --test item_attribute_tests --test inventory_state_tests`, `cargo test -p jx2-app --test shop_session_tests --test storage_session_tests --test trade_session_tests --test stall_session_tests`, `cargo test -p jx2-screens --lib`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-item -p jx2-app -p jx2-screens --lib -- -D warnings` and `cargo fmt -p jx2-item -p jx2-app -p jx2-screens -- --check`
-- [ ] Sweep: repair preview `"0"` literal in `host/shop.rs` removed
+- [x] `S2C 0x31` luck/expire/stack/lingqi/suit & Gu/LingShi/Pet/Armory fields render in item tooltips and drive permissions
+- [x] Repair preview displays real silver/copper cost instead of `"0"`; stack split, storage sort, equip-shop qty, stall messages, and lock ops are interactive
+- [x] Scoped tests pass: `cargo test -p jx2-item --lib`, `cargo test -p jx2-item --test item_attribute_tests --test inventory_state_tests`, `cargo test -p jx2-app --test shop_session_tests --test storage_session_tests --test trade_session_tests --test stall_session_tests`, `cargo test -p jx2-screens --lib`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-item -p jx2-app -p jx2-screens --lib -- -D warnings` and `cargo fmt -p jx2-item -p jx2-app -p jx2-screens -- --check`
+- [x] Sweep: repair preview `"0"` literal in `host/shop.rs` removed
 
 ## Log (one line per work session, maximum 5)
-- (Planned)
+- 2026-12-15: Completed via Swarm (`exec-6-r` / `fix-6-1` `gemini-4-hydrogen-high`, `review-6-2` `gemini-4-neon-high` APPROVED).

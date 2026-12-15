@@ -868,3 +868,193 @@ fn gold_locked_and_box_locked_block_silver_withdrawal_while_allowing_unlock() {
         .storage_exchange_silver(ROOM_STORAGE, ROOM_BAG, 1_000)
         .is_ok());
 }
+
+#[test]
+fn storage_session_sort_and_split_validation_enforce_lock_and_bounds() {
+    use jx2_app::{StorageSessionState, StorageSplitRequest};
+    use jx2_item::{
+        default_profile_rooms, ConfirmedInventoryChange, InventoryLocation, InventoryState,
+        ItemInstance, ItemKey, PlacementTarget, ROOM_BAG, ROOM_HAND, ROOM_STORAGE,
+    };
+    use jx2_protocol::ItemGridCoord;
+    use std::num::NonZeroU16;
+
+    let mut inv = InventoryState::new(&default_profile_rooms()).expect("rooms");
+    let stack_key = ItemKey {
+        genre: 2,
+        detail: 1,
+        particular: 5,
+    };
+    let equip_key = ItemKey {
+        genre: 0,
+        detail: 100,
+        particular: 1,
+    };
+    inv.apply_confirmed_change(&[
+        ConfirmedInventoryChange::Upsert {
+            item: ItemInstance::new(10, stack_key, NonZeroU16::new(12), None, None).expect("stack"),
+            target: PlacementTarget::Exact(InventoryLocation {
+                room: ROOM_STORAGE,
+                x: 4,
+                y: 2,
+            }),
+        },
+        ConfirmedInventoryChange::Upsert {
+            item: ItemInstance::new(11, equip_key, None, None, None).expect("equip"),
+            target: PlacementTarget::Exact(InventoryLocation {
+                room: ROOM_STORAGE,
+                x: 2,
+                y: 3,
+            }),
+        },
+        ConfirmedInventoryChange::Upsert {
+            item: ItemInstance::new(12, stack_key, NonZeroU16::new(5), None, None)
+                .expect("locked page"),
+            target: PlacementTarget::Exact(InventoryLocation {
+                room: ROOM_STORAGE,
+                x: 0,
+                y: 20,
+            }),
+        },
+    ])
+    .expect("seed storage");
+
+    let mut storage = StorageSessionState::default();
+    assert_eq!(storage.plan_storage_sort(&inv), Err(StorageError::NotOpen));
+    assert_eq!(
+        storage.validate_split(
+            &inv,
+            StorageSplitRequest {
+                item_id: 10,
+                split_count: 3
+            }
+        ),
+        Err(StorageError::NotOpen)
+    );
+
+    // Locked storage rejects sort and split.
+    storage.on_open_store_box(StoreBoxFlags::BOX_LOCKED);
+    assert_eq!(
+        storage.plan_storage_sort(&inv),
+        Err(StorageError::InvalidMove)
+    );
+    assert_eq!(
+        storage.validate_split(
+            &inv,
+            StorageSplitRequest {
+                item_id: 10,
+                split_count: 3
+            }
+        ),
+        Err(StorageError::InvalidSplit)
+    );
+
+    // Unlocked storage sorts within unlocked pages (0..14) and splits stackable items.
+    storage.on_open_store_box(0);
+    let sort_plan = storage.plan_storage_sort(&inv).expect("sort plan");
+    assert_eq!(
+        sort_plan,
+        vec![
+            (
+                11,
+                InventoryLocation {
+                    room: ROOM_STORAGE,
+                    x: 0,
+                    y: 0
+                }
+            ),
+            (
+                10,
+                InventoryLocation {
+                    room: ROOM_STORAGE,
+                    x: 1,
+                    y: 0
+                }
+            ),
+        ]
+    );
+
+    let pkt = storage
+        .validate_split(
+            &inv,
+            StorageSplitRequest {
+                item_id: 10,
+                split_count: 4,
+            },
+        )
+        .expect("valid split");
+    assert_eq!(
+        pkt,
+        C2sSeparateItem::new(
+            ItemGridCoord {
+                room: ROOM_STORAGE,
+                x: 4,
+                y: 2
+            },
+            4
+        )
+    );
+
+    // Rejects genre == 0, invalid counts, locked page, and occupied hand.
+    assert_eq!(
+        storage.validate_split(
+            &inv,
+            StorageSplitRequest {
+                item_id: 11,
+                split_count: 1
+            }
+        ),
+        Err(StorageError::InvalidSplit)
+    );
+    assert_eq!(
+        storage.validate_split(
+            &inv,
+            StorageSplitRequest {
+                item_id: 10,
+                split_count: 0
+            }
+        ),
+        Err(StorageError::InvalidSplit)
+    );
+    assert_eq!(
+        storage.validate_split(
+            &inv,
+            StorageSplitRequest {
+                item_id: 10,
+                split_count: 12
+            }
+        ),
+        Err(StorageError::InvalidSplit)
+    );
+    assert_eq!(
+        storage.validate_split(
+            &inv,
+            StorageSplitRequest {
+                item_id: 12,
+                split_count: 2
+            }
+        ),
+        Err(StorageError::PageLocked)
+    );
+
+    inv.apply_confirmed_change(&[ConfirmedInventoryChange::Upsert {
+        item: ItemInstance::new(99, stack_key, NonZeroU16::new(1), None, None).expect("hand"),
+        target: PlacementTarget::Exact(InventoryLocation {
+            room: ROOM_HAND,
+            x: 0,
+            y: 0,
+        }),
+    }])
+    .expect("occupy hand");
+    assert_eq!(
+        storage.validate_split(
+            &inv,
+            StorageSplitRequest {
+                item_id: 10,
+                split_count: 4
+            }
+        ),
+        Err(StorageError::InvalidSplit)
+    );
+    let _ = ROOM_BAG;
+}

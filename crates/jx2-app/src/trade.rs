@@ -123,6 +123,15 @@ pub struct TradePanelView {
     pub partner_confirmed: bool,
     pub confirm_cooldown_remaining_ms: u64,
     pub last_notice: Option<TradeNotice>,
+    pub self_high_yinpiao: i32,
+    pub self_low_yinpiao: i32,
+    pub self_special_currency: i32,
+    pub partner_high_yinpiao: i32,
+    pub partner_low_yinpiao: i32,
+    pub partner_special_currency: i32,
+    pub self_high_yinpiao_balance: Option<i32>,
+    pub self_low_yinpiao_balance: Option<i32>,
+    pub self_special_currency_balance: Option<i32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,6 +148,15 @@ pub struct TradeSessionState {
     self_offers: Vec<TradeSelfOffer>,
     auto_reject: bool,
     last_notice: Option<TradeNotice>,
+    self_high_yinpiao: i32,
+    self_low_yinpiao: i32,
+    self_special_currency: i32,
+    partner_high_yinpiao: i32,
+    partner_low_yinpiao: i32,
+    partner_special_currency: i32,
+    self_high_yinpiao_balance: Option<i32>,
+    self_low_yinpiao_balance: Option<i32>,
+    self_special_currency_balance: Option<i32>,
 }
 
 impl TradeSessionState {
@@ -319,12 +337,72 @@ impl TradeSessionState {
         Ok(C2sTradeStateChange::new(C2sTradeStateChange::STATE_CONFIRM))
     }
 
+    /// Sets optional self balance caps for Yinpiao and special trade currencies (`U-1`).
+    pub fn set_extra_currency_balances(
+        &mut self,
+        high_yinpiao: Option<i32>,
+        low_yinpiao: Option<i32>,
+        special_currency: Option<i32>,
+    ) {
+        self.self_high_yinpiao_balance = high_yinpiao.map(|v| v.max(0));
+        self.self_low_yinpiao_balance = low_yinpiao.map(|v| v.max(0));
+        self.self_special_currency_balance = special_currency.map(|v| v.max(0));
+    }
+
+    fn set_extra_offer(
+        ensure_editable: Result<(), TradeError>,
+        offer_slot: &mut i32,
+        cap_opt: Option<i32>,
+        amount: i32,
+    ) -> Result<i32, TradeError> {
+        ensure_editable?;
+        let Some(cap) = cap_opt else {
+            return Err(TradeError::InvalidSilverAmount);
+        };
+        if amount < 0 || amount > cap {
+            return Err(TradeError::InvalidSilverAmount);
+        }
+        *offer_slot = amount;
+        Ok(amount)
+    }
+
+    pub fn set_self_high_yinpiao(&mut self, amount: i32) -> Result<i32, TradeError> {
+        let editable = self.ensure_editable();
+        Self::set_extra_offer(
+            editable,
+            &mut self.self_high_yinpiao,
+            self.self_high_yinpiao_balance,
+            amount,
+        )
+    }
+
+    pub fn set_self_low_yinpiao(&mut self, amount: i32) -> Result<i32, TradeError> {
+        let editable = self.ensure_editable();
+        Self::set_extra_offer(
+            editable,
+            &mut self.self_low_yinpiao,
+            self.self_low_yinpiao_balance,
+            amount,
+        )
+    }
+
+    pub fn set_self_special_currency(&mut self, amount: i32) -> Result<i32, TradeError> {
+        let editable = self.ensure_editable();
+        Self::set_extra_offer(
+            editable,
+            &mut self.self_special_currency,
+            self.self_special_currency_balance,
+            amount,
+        )
+    }
+
     /// Cancels an active trade (`C2S 0x39(0)`); there is no unlock state.
     pub fn cancel(&mut self) -> Result<C2sTradeStateChange, TradeError> {
         if !matches!(self.stage, TradeStage::Active { .. }) {
             return Err(TradeError::NotActive);
         }
         self.self_offers.clear();
+        self.clear_extra_offers();
         self.stage = TradeStage::Idle;
         Ok(C2sTradeStateChange::new(C2sTradeStateChange::STATE_CANCEL))
     }
@@ -358,6 +436,7 @@ impl TradeSessionState {
         now_ms: u64,
     ) {
         self.self_offers.clear();
+        self.clear_extra_offers();
         if partner_level_or_zero == 0 {
             self.stage = TradeStage::Idle;
         } else {
@@ -381,6 +460,7 @@ impl TradeSessionState {
         match state {
             S2cTradeStateSync::STATE_CLOSE => {
                 self.self_offers.clear();
+                self.clear_extra_offers();
                 self.stage = TradeStage::Idle;
                 true
             }
@@ -415,6 +495,27 @@ impl TradeSessionState {
         } = &mut self.stage
         {
             *slot = partner_silver.clamp(0, MAX_SILVER_COPPER);
+            self.reset_cooldown(now_ms);
+        }
+    }
+
+    pub fn on_partner_high_yinpiao_changed(&mut self, amount: i32, now_ms: u64) {
+        if matches!(self.stage, TradeStage::Active { .. }) {
+            self.partner_high_yinpiao = amount.max(0);
+            self.reset_cooldown(now_ms);
+        }
+    }
+
+    pub fn on_partner_low_yinpiao_changed(&mut self, amount: i32, now_ms: u64) {
+        if matches!(self.stage, TradeStage::Active { .. }) {
+            self.partner_low_yinpiao = amount.max(0);
+            self.reset_cooldown(now_ms);
+        }
+    }
+
+    pub fn on_partner_special_currency_changed(&mut self, amount: i32, now_ms: u64) {
+        if matches!(self.stage, TradeStage::Active { .. }) {
+            self.partner_special_currency = amount.max(0);
             self.reset_cooldown(now_ms);
         }
     }
@@ -465,6 +566,10 @@ impl TradeSessionState {
         self.stage = TradeStage::Idle;
         self.self_offers.clear();
         self.last_notice = None;
+        self.clear_extra_offers();
+        self.self_high_yinpiao_balance = None;
+        self.self_low_yinpiao_balance = None;
+        self.self_special_currency_balance = None;
     }
 
     #[must_use]
@@ -554,7 +659,25 @@ impl TradeSessionState {
             partner_confirmed,
             confirm_cooldown_remaining_ms: self.confirm_cooldown_remaining_ms(now_ms),
             last_notice: self.last_notice.clone(),
+            self_high_yinpiao: self.self_high_yinpiao,
+            self_low_yinpiao: self.self_low_yinpiao,
+            self_special_currency: self.self_special_currency,
+            partner_high_yinpiao: self.partner_high_yinpiao,
+            partner_low_yinpiao: self.partner_low_yinpiao,
+            partner_special_currency: self.partner_special_currency,
+            self_high_yinpiao_balance: self.self_high_yinpiao_balance,
+            self_low_yinpiao_balance: self.self_low_yinpiao_balance,
+            self_special_currency_balance: self.self_special_currency_balance,
         }
+    }
+
+    fn clear_extra_offers(&mut self) {
+        self.self_high_yinpiao = 0;
+        self.self_low_yinpiao = 0;
+        self.self_special_currency = 0;
+        self.partner_high_yinpiao = 0;
+        self.partner_low_yinpiao = 0;
+        self.partner_special_currency = 0;
     }
 
     fn reset_cooldown(&mut self, now_ms: u64) {

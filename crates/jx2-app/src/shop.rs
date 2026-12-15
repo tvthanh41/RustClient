@@ -1,6 +1,6 @@
 use jx2_item::{
     EquipShopCatalog, EquipShopExchange, EquipShopGood, EquipShopItemSpec, EquipShopVMoneyCost,
-    ItemCatalog, ShopCatalog, ShopGoodsEntry,
+    ItemCatalog, ItemInstance, ShopCatalog, ShopGoodsEntry,
 };
 use jx2_protocol::{C2sNotifyBig, C2sPlayerBuyCmd, C2sRepairItem};
 
@@ -98,6 +98,123 @@ pub fn estimate_sell_price(
 #[must_use]
 pub const fn can_repair_item(cur_dur: u16, max_dur: u16) -> bool {
     max_dur > 0 && cur_dur < max_dur
+}
+
+/// Estimated copper repair cost (`KItem::GetRepairPrice`, `SO2GameSvrD 0x0074d6dc..0x0074da99`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RepairQuote {
+    pub cost_copper: u32,
+    pub repairable: bool,
+}
+
+/// Computes `KItem::GetRepairPrice` (`SO2GameSvrD 0x0074d6dc..0x0074da99`) for scalar item fields.
+#[must_use]
+pub fn estimate_repair_price(
+    genre: u8,
+    detail: u8,
+    cur_dur: u16,
+    max_dur: u16,
+    base_price: u32,
+    max_lingqi: u16,
+    attached_sub_items_cost: u32,
+) -> RepairQuote {
+    if genre != 0 {
+        return RepairQuote {
+            cost_copper: 0,
+            repairable: false,
+        };
+    }
+    if attached_sub_items_cost > 0 {
+        return RepairQuote {
+            cost_copper: attached_sub_items_cost,
+            repairable: true,
+        };
+    }
+    if matches!(detail, 0x6b | 0x70 | 0x71..=0x75 | 0x77..=0x79)
+        || max_dur == 0
+        || cur_dur >= max_dur
+    {
+        return RepairQuote {
+            cost_copper: 0,
+            repairable: false,
+        };
+    }
+    let missing_dur = u32::from(max_dur - cur_dur);
+    let cost_copper = if matches!(detail, 0x6c..=0x6f) {
+        missing_dur.saturating_mul(100_000)
+    } else {
+        let mut cost = u32::try_from(
+            (u64::from(missing_dur).saturating_mul(u64::from(base_price))) / u64::from(max_dur),
+        )
+        .unwrap_or(u32::MAX);
+        if max_lingqi > 0 {
+            let lingqi_extra =
+                u32::try_from((u64::from(max_lingqi).saturating_mul(u64::from(cost))) / 60)
+                    .unwrap_or(u32::MAX);
+            cost = cost.saturating_add(lingqi_extra);
+        }
+        cost = cost.max(1);
+        if cur_dur == 0 {
+            cost = cost.saturating_mul(2);
+        }
+        cost
+    };
+    RepairQuote {
+        cost_copper,
+        repairable: true,
+    }
+}
+
+/// Computes `KItem::GetRepairPrice` recursively for an `ItemInstance` and optional `ItemCatalog`.
+#[must_use]
+pub fn estimate_item_repair_price(
+    item: &ItemInstance,
+    catalog: Option<&ItemCatalog>,
+) -> RepairQuote {
+    if item.key.genre != 0 {
+        return RepairQuote {
+            cost_copper: 0,
+            repairable: false,
+        };
+    }
+    if !item.attached_sub_items().is_empty() {
+        let sub_cost = item.attached_sub_items().iter().fold(0u32, |acc, sub| {
+            acc.saturating_add(estimate_item_repair_price(sub, catalog).cost_copper)
+        });
+        return RepairQuote {
+            cost_copper: sub_cost,
+            repairable: sub_cost > 0,
+        };
+    }
+    let Some(details) = item.details.as_ref() else {
+        return RepairQuote {
+            cost_copper: 0,
+            repairable: false,
+        };
+    };
+    let fields = &details.fields;
+    let max_dur = u16::from_le_bytes([fields[0x1a], fields[0x1b]]);
+    let cur_dur = u16::from_le_bytes([fields[0x1c], fields[0x1d]]);
+    // Wire bit 0x10000 maps to internal 0x200000; only composite items (attached_sub_items non-empty) omit max_lingqi.
+    let max_lingqi = if item.attached_sub_items().is_empty() {
+        u16::from_le_bytes([fields[0x20], fields[0x21]])
+    } else {
+        0
+    };
+    let base_price = catalog
+        .and_then(|cat| cat.get(item.key))
+        .and_then(|tpl| tpl.price())
+        .and_then(|p| u32::try_from(p).ok())
+        .unwrap_or(0);
+    estimate_repair_price(
+        item.key.genre,
+        item.key.detail,
+        cur_dur,
+        max_dur,
+        base_price,
+        max_lingqi,
+        0,
+    )
 }
 
 /// Repair modes mapped to `C2S 0x26` subcommands `0x0c / 0x10 / 0x11 / 0x12` (`SO2GameSvrD 0x0066556d`).

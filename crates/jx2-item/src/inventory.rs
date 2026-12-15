@@ -7,10 +7,16 @@ pub const ROOM_HAND: u8 = 0; // 1x1 cursor/hand
 pub const ROOM_EQUIP: u8 = 1; // 1x36 equipment
 pub const ROOM_BAG: u8 = 2; // 5x12 main F4 bag (60 cells)
 pub const ROOM_STORAGE: u8 = 3; // 5x70 storage repository
+pub const ROOM_IMMEDIACY: u8 = 4; // 10x10 immediacy hotbar slots
 pub const ROOM_TRADE_SELF: u8 = 5; // 3x5 local trade table
 pub const ROOM_TRADE_PARTNER: u8 = 6; // 3x5 partner trade table
 pub const ROOM_STALL_SELL: u8 = 7; // 5x7 seller stall grid
+pub const ROOM_ENHANCE: u8 = 8; // 5x2 item enhancement box
 pub const ROOM_STALL_BUY: u8 = 9; // 5x7 buyer stall grid
+pub const ROOM_PARADE_EQUIP: u8 = 11; // 1x36 inspected player equipment
+pub const ROOM_COMPOUND: u8 = 12; // 8x1 item compound box
+pub const ROOM_ENHANCE_EX: u8 = 13; // 5x2 extended enhancement box
+pub const ROOM_GUILD_BOX: u8 = 19; // 5x12 guild storage box
 pub const ROOM_PEARL_BAG: u8 = 24; // 10x30 pearl bag
 pub const ROOM_SWAP_SCRATCH: u8 = 33; // 1x1 temporary swap cell (0x21)
 
@@ -174,6 +180,11 @@ pub fn default_profile_rooms() -> Vec<RoomSpec> {
             height: 70,
         },
         RoomSpec {
+            room: ROOM_IMMEDIACY,
+            width: 10,
+            height: 10,
+        },
+        RoomSpec {
             room: ROOM_TRADE_SELF,
             width: 3,
             height: 5,
@@ -189,9 +200,34 @@ pub fn default_profile_rooms() -> Vec<RoomSpec> {
             height: 7,
         },
         RoomSpec {
+            room: ROOM_ENHANCE,
+            width: 5,
+            height: 2,
+        },
+        RoomSpec {
             room: ROOM_STALL_BUY,
             width: 5,
             height: 7,
+        },
+        RoomSpec {
+            room: ROOM_PARADE_EQUIP,
+            width: 1,
+            height: 36,
+        },
+        RoomSpec {
+            room: ROOM_COMPOUND,
+            width: 8,
+            height: 1,
+        },
+        RoomSpec {
+            room: ROOM_ENHANCE_EX,
+            width: 5,
+            height: 2,
+        },
+        RoomSpec {
+            room: ROOM_GUILD_BOX,
+            width: 5,
+            height: 12,
         },
         RoomSpec {
             room: ROOM_PEARL_BAG,
@@ -240,6 +276,7 @@ pub struct ItemInstance {
     quantity: Option<NonZeroU16>,
     pub stall_price: u32,
     pub details: Option<RawItemDetails>,
+    pub attached_sub_items: Vec<ItemInstance>,
 }
 
 impl ItemInstance {
@@ -264,7 +301,19 @@ impl ItemInstance {
             quantity,
             stall_price: 0,
             details,
+            attached_sub_items: Vec::new(),
         })
+    }
+
+    #[must_use]
+    pub fn with_attached_sub_items(mut self, sub_items: Vec<ItemInstance>) -> Self {
+        self.attached_sub_items = sub_items;
+        self
+    }
+
+    #[must_use]
+    pub fn attached_sub_items(&self) -> &[ItemInstance] {
+        &self.attached_sub_items
     }
 
     #[must_use]
@@ -391,16 +440,20 @@ impl InventoryState {
         })
     }
 
-    /// Plans row-major `ROOM_BAG` moves sorted by `(genre, detail, particular, item_id)` (`z_unpacked.exe 0x005047e0`, `0x005058e0`).
+    /// Plans row-major moves in `room` (bounded by `max_height`) sorted by `(genre, detail, particular, item_id)` (`z_unpacked.exe 0x005047e0`, `0x005058e0`).
     #[must_use]
-    pub fn plan_bag_sort(&self) -> Vec<(u32, InventoryLocation)> {
-        let Some(spec) = self.rooms.get(&ROOM_BAG) else {
+    pub fn plan_room_sort(&self, room: u8, max_height: u8) -> Vec<(u32, InventoryLocation)> {
+        let Some(spec) = self.rooms.get(&room) else {
             return Vec::new();
         };
+        let height = spec.height.min(max_height);
+        if spec.width == 0 || height == 0 {
+            return Vec::new();
+        }
         let mut entries: Vec<&PlacedItem> = self
             .items
             .values()
-            .filter(|placed| placed.location.room == ROOM_BAG)
+            .filter(|placed| placed.location.room == room && placed.location.y < height)
             .collect();
         entries.sort_by_key(|placed| {
             (
@@ -411,7 +464,6 @@ impl InventoryState {
             )
         });
         let width = spec.width;
-        let height = spec.height;
         let mut x = 0u8;
         let mut y = 0u8;
         let mut plan = Vec::new();
@@ -419,11 +471,7 @@ impl InventoryState {
             if y >= height {
                 break;
             }
-            let target = InventoryLocation {
-                room: ROOM_BAG,
-                x,
-                y,
-            };
+            let target = InventoryLocation { room, x, y };
             if placed.location != target {
                 plan.push((placed.item.id, target));
             }
@@ -434,6 +482,12 @@ impl InventoryState {
             }
         }
         plan
+    }
+
+    /// Plans row-major `ROOM_BAG` moves sorted by `(genre, detail, particular, item_id)` (`z_unpacked.exe 0x005047e0`, `0x005058e0`).
+    #[must_use]
+    pub fn plan_bag_sort(&self) -> Vec<(u32, InventoryLocation)> {
+        self.plan_room_sort(ROOM_BAG, u8::MAX)
     }
 
     /// Applies a verified placement batch atomically, using legacy row-major free-cell order (0x00517580).

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use jx2_app::{GameSession, ItemProtectionError, ItemProtectionOutcome, ItemProtectionRequest};
+use jx2_protocol::{encode_item_lock_password_slot, C2sItemLockOp};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiTextCmd,
@@ -505,5 +506,344 @@ fn format_protection_outcome(outcome: ItemProtectionOutcome) -> (String, [u8; 3]
         ItemProtectionOutcome::UnlockRejected { result } => {
             (format!("Unlock rejected ({result})"), [255, 148, 148])
         }
+    }
+}
+
+// TODO(FEAT-23-STAGE2): wire ChangePassword (0x02), StartForceUnlock (0x03), CancelForceUnlock (0x04),
+// and ConfirmPerItemUnlock (0x0b) into game_session.rs, item_screen.rs, and host.rs; defer BtnLock cursor-click & BtnViewLockItem.
+#[allow(dead_code)]
+pub(crate) const F4_LOCK_OP_EXT_MODAL_HASH: u32 = 0x4A58_3527;
+#[allow(dead_code)]
+pub(crate) const F4_LOCK_OP_OLD_PW_INPUT: &str = "InputOldProtectPassword";
+
+#[allow(dead_code)]
+const F4_LOCK_OP_EXT_MODAL_INI: &[u8] = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=230\n\
+Top=130\n\
+Width=360\n\
+Height=224\n\
+\n\
+[Title]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=14\n\
+Top=8\n\
+Width=240\n\
+Height=20\n\
+Font=12\n\
+Color=255,255,255\n\
+$Text=ITEM LOCK OPERATION\n\
+\n\
+[InputOldProtectPassword]\n\
+._WndType=WndEdit\n\
+._Parent=Main\n\
+Left=110\n\
+Top=42\n\
+Width=226\n\
+Height=20\n\
+Font=12\n\
+Color=255,255,255\n\
+Password=1\n\
+MaxLen=8\n\
+$Text=\n\
+\n\
+[InputProtectPassword]\n\
+._WndType=WndEdit\n\
+._Parent=Main\n\
+Left=110\n\
+Top=70\n\
+Width=226\n\
+Height=20\n\
+Font=12\n\
+Color=255,255,255\n\
+Password=1\n\
+MaxLen=8\n\
+$Text=\n\
+\n\
+[InputProtectConfirm]\n\
+._WndType=WndEdit\n\
+._Parent=Main\n\
+Left=110\n\
+Top=98\n\
+Width=226\n\
+Height=20\n\
+Font=12\n\
+Color=255,255,255\n\
+Password=1\n\
+MaxLen=8\n\
+$Text=\n";
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ItemLockOpAction {
+    ChangePassword,
+    StartForceUnlock,
+    CancelForceUnlock,
+    ConfirmPerItemUnlock,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ItemLockOpRequest<'a> {
+    ChangePassword {
+        old_password: &'a str,
+        new_password: &'a str,
+        confirm_password: &'a str,
+    },
+    StartForceUnlock,
+    CancelForceUnlock,
+    ConfirmPerItemUnlock {
+        password: &'a str,
+    },
+}
+
+#[allow(dead_code)]
+pub(crate) fn f4_lock_op_ext_modal_layout() -> LayoutDoc {
+    parse_layout(F4_LOCK_OP_EXT_MODAL_INI, F4_LOCK_OP_EXT_MODAL_HASH)
+}
+
+#[allow(dead_code)]
+pub(crate) fn build_item_lock_op_packet(
+    req: ItemLockOpRequest<'_>,
+) -> Result<C2sItemLockOp, ItemProtectionError> {
+    match req {
+        ItemLockOpRequest::ChangePassword {
+            old_password,
+            new_password,
+            confirm_password,
+        } => {
+            if new_password != confirm_password {
+                return Err(ItemProtectionError::PasswordMismatch);
+            }
+            let slot_a = encode_item_lock_password_slot(old_password)
+                .map_err(|_| ItemProtectionError::InvalidPasswordLength)?;
+            let slot_b = encode_item_lock_password_slot(new_password)
+                .map_err(|_| ItemProtectionError::InvalidPasswordLength)?;
+            Ok(
+                C2sItemLockOp::new(C2sItemLockOp::OP_CHANGE_PASSWORD, slot_a, slot_b)
+                    .expect("OP_CHANGE_PASSWORD <= MAX_OPERATION"),
+            )
+        }
+        ItemLockOpRequest::StartForceUnlock => {
+            Ok(
+                C2sItemLockOp::new(C2sItemLockOp::OP_FORCE_UNLOCK_START, [0u8; 64], [0u8; 64])
+                    .expect("OP_FORCE_UNLOCK_START <= MAX_OPERATION"),
+            )
+        }
+        ItemLockOpRequest::CancelForceUnlock => {
+            Ok(
+                C2sItemLockOp::new(C2sItemLockOp::OP_FORCE_UNLOCK_CANCEL, [0u8; 64], [0u8; 64])
+                    .expect("OP_FORCE_UNLOCK_CANCEL <= MAX_OPERATION"),
+            )
+        }
+        ItemLockOpRequest::ConfirmPerItemUnlock { password } => {
+            let slot_a = encode_item_lock_password_slot(password)
+                .map_err(|_| ItemProtectionError::InvalidPasswordLength)?;
+            Ok(
+                C2sItemLockOp::new(C2sItemLockOp::OP_CONFIRM_ITEM_UNLOCK, slot_a, [0u8; 64])
+                    .expect("OP_CONFIRM_ITEM_UNLOCK <= MAX_OPERATION"),
+            )
+        }
+    }
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Default)]
+pub(crate) struct ItemLockOpModalState {
+    pub action: Option<ItemLockOpAction>,
+    pub local_error: Option<String>,
+}
+
+#[allow(dead_code)]
+pub(crate) fn open_item_lock_op_modal(
+    shell: &mut DawnUiShell,
+    ui: &mut ItemLockOpModalState,
+    action: ItemLockOpAction,
+    now_ms: u32,
+) -> bool {
+    if !shell.open_modal(F4_LOCK_OP_EXT_MODAL_HASH) {
+        return false;
+    }
+    ui.action = Some(action);
+    ui.local_error = None;
+    if let Some(modal) = shell
+        .screens_mut()
+        .iter_mut()
+        .rev()
+        .find(|s| s.hash == F4_LOCK_OP_EXT_MODAL_HASH)
+    {
+        for (name, visible) in [
+            (
+                F4_LOCK_OP_OLD_PW_INPUT,
+                action == ItemLockOpAction::ChangePassword,
+            ),
+            (
+                F4_PROTECT_PW_INPUT,
+                matches!(
+                    action,
+                    ItemLockOpAction::ChangePassword | ItemLockOpAction::ConfirmPerItemUnlock
+                ),
+            ),
+            (
+                F4_PROTECT_CONFIRM_INPUT,
+                action == ItemLockOpAction::ChangePassword,
+            ),
+        ] {
+            if let Some(id) = modal.tree.find(name) {
+                modal.clear_edit(id);
+                if let Some(w) = modal.tree.widget_mut(id) {
+                    w.flags.set(WidgetFlags::HIDDEN, !visible);
+                }
+            }
+        }
+        let focus_target = if action == ItemLockOpAction::ChangePassword {
+            F4_LOCK_OP_OLD_PW_INPUT
+        } else {
+            F4_PROTECT_PW_INPUT
+        };
+        if matches!(
+            action,
+            ItemLockOpAction::ChangePassword | ItemLockOpAction::ConfirmPerItemUnlock
+        ) {
+            if let Some(id) = modal.tree.find(focus_target) {
+                let _ = modal.focus_edit(id, now_ms);
+            }
+        }
+    }
+    true
+}
+
+#[allow(dead_code)]
+pub(crate) fn submit_item_lock_op_modal(
+    shell: &DawnUiShell,
+    ui: &mut ItemLockOpModalState,
+) -> Option<C2sItemLockOp> {
+    let action = ui.action?;
+    let modal = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| s.hash == F4_LOCK_OP_EXT_MODAL_HASH)?;
+    let read_edit = |name: &str| -> String {
+        modal
+            .tree
+            .find(name)
+            .map(|id| modal.edit_value(id))
+            .unwrap_or_default()
+    };
+    let old_pw = read_edit(F4_LOCK_OP_OLD_PW_INPUT);
+    let pw = read_edit(F4_PROTECT_PW_INPUT);
+    let confirm = read_edit(F4_PROTECT_CONFIRM_INPUT);
+    let req = match action {
+        ItemLockOpAction::ChangePassword => ItemLockOpRequest::ChangePassword {
+            old_password: &old_pw,
+            new_password: &pw,
+            confirm_password: &confirm,
+        },
+        ItemLockOpAction::StartForceUnlock => ItemLockOpRequest::StartForceUnlock,
+        ItemLockOpAction::CancelForceUnlock => ItemLockOpRequest::CancelForceUnlock,
+        ItemLockOpAction::ConfirmPerItemUnlock => {
+            ItemLockOpRequest::ConfirmPerItemUnlock { password: &pw }
+        }
+    };
+    match build_item_lock_op_packet(req) {
+        Ok(pkt) => {
+            ui.local_error = None;
+            Some(pkt)
+        }
+        Err(err) => {
+            ui.local_error = Some(format_protection_error(err));
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jx2_protocol::box_password_md5_hex;
+    use jx2_ui::widgets::MemoryClipboard;
+    use jx2_ui::LayoutLoader;
+
+    #[test]
+    fn item_lock_op_helpers_build_0x02_0x03_0x04_0x0b_packets() {
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![f4_lock_op_ext_modal_layout()]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut ui = ItemLockOpModalState::default();
+
+        assert!(open_item_lock_op_modal(
+            &mut shell,
+            &mut ui,
+            ItemLockOpAction::ChangePassword,
+            0
+        ));
+        {
+            let modal = shell.screens_mut().last_mut().unwrap();
+            let old_id = modal.tree.find(F4_LOCK_OP_OLD_PW_INPUT).unwrap();
+            let new_id = modal.tree.find(F4_PROTECT_PW_INPUT).unwrap();
+            let cfg_id = modal.tree.find(F4_PROTECT_CONFIRM_INPUT).unwrap();
+            modal.set_edit_text(old_id, "old1");
+            modal.set_edit_text(new_id, "new2");
+            modal.set_edit_text(cfg_id, "mismatch");
+        }
+        assert!(submit_item_lock_op_modal(&shell, &mut ui).is_none());
+        assert_eq!(ui.local_error.as_deref(), Some("Passwords do not match"));
+
+        {
+            let modal = shell.screens_mut().last_mut().unwrap();
+            let cfg_id = modal.tree.find(F4_PROTECT_CONFIRM_INPUT).unwrap();
+            modal.set_edit_text(cfg_id, "new2");
+        }
+        let change_pkt = submit_item_lock_op_modal(&shell, &mut ui).expect("change password");
+        assert_eq!(change_pkt.operation, C2sItemLockOp::OP_CHANGE_PASSWORD);
+        assert_eq!(
+            &change_pkt.field_a[..32],
+            box_password_md5_hex("old1").as_bytes()
+        );
+        assert_eq!(
+            &change_pkt.field_b[..32],
+            box_password_md5_hex("new2").as_bytes()
+        );
+
+        assert!(open_item_lock_op_modal(
+            &mut shell,
+            &mut ui,
+            ItemLockOpAction::StartForceUnlock,
+            1
+        ));
+        let start_pkt = submit_item_lock_op_modal(&shell, &mut ui).expect("start force unlock");
+        assert_eq!(start_pkt.operation, C2sItemLockOp::OP_FORCE_UNLOCK_START);
+
+        assert!(open_item_lock_op_modal(
+            &mut shell,
+            &mut ui,
+            ItemLockOpAction::CancelForceUnlock,
+            2
+        ));
+        let cancel_pkt = submit_item_lock_op_modal(&shell, &mut ui).expect("cancel force unlock");
+        assert_eq!(cancel_pkt.operation, C2sItemLockOp::OP_FORCE_UNLOCK_CANCEL);
+
+        assert!(open_item_lock_op_modal(
+            &mut shell,
+            &mut ui,
+            ItemLockOpAction::ConfirmPerItemUnlock,
+            3
+        ));
+        {
+            let modal = shell.screens_mut().last_mut().unwrap();
+            let pw_id = modal.tree.find(F4_PROTECT_PW_INPUT).unwrap();
+            modal.set_edit_text(pw_id, "pw123");
+        }
+        let confirm_pkt = submit_item_lock_op_modal(&shell, &mut ui).expect("confirm item unlock");
+        assert_eq!(confirm_pkt.operation, C2sItemLockOp::OP_CONFIRM_ITEM_UNLOCK);
+        assert_eq!(
+            &confirm_pkt.field_a[..32],
+            box_password_md5_hex("pw123").as_bytes()
+        );
     }
 }

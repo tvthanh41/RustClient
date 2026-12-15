@@ -40,9 +40,10 @@ pub use npc_dialog::{
     NpcDialogState, SayReplyMode, NPC_TALK_RANGE_MPS,
 };
 pub use shop::{
-    can_repair_item, estimate_sell_price, parse_equip_shop_open_script, scale_shop_silver_price,
-    EquipShopExchangeView, EquipShopGoodView, EquipShopState, EquipShopView, MerchantShopItemView,
-    MerchantShopState, MerchantShopView, SellQuote, ShopError, ShopRepairMode,
+    can_repair_item, estimate_item_repair_price, estimate_repair_price, estimate_sell_price,
+    parse_equip_shop_open_script, scale_shop_silver_price, EquipShopExchangeView,
+    EquipShopGoodView, EquipShopState, EquipShopView, MerchantShopItemView, MerchantShopState,
+    MerchantShopView, RepairQuote, SellQuote, ShopError, ShopRepairMode,
     EQUIP_SHOP_DEFAULT_PAGE_SIZE, SHOP_DEFAULT_PAGE_SIZE, SHOP_DEFAULT_PRICE_RATE,
     SHOP_MAX_BUY_COUNT, SHOP_MIN_BUY_COUNT,
 };
@@ -54,11 +55,11 @@ pub use stall::{
 };
 pub use storage::{
     BoxOperationFeedback, StorageBoxRequest, StorageError, StorageItemEntry, StoragePanelView,
-    StorageSessionState, StoreBoxFlags, BOX_STATE_ACTIVE_LOCK_GATE, BOX_STATE_FLAG_0X10,
-    BOX_STATE_FLAG_0X80, BOX_STATE_FORCE_UNLOCK_PENDING, BOX_STATE_HAS_PASSWORD,
-    BOX_STATE_LOCK_FEATURE_ENABLED, BOX_STATE_LOCK_SLOT_1, BOX_STATE_LOCK_SLOT_2,
-    BOX_STATE_LOCK_SYSTEM_ACTIVE, STORAGE_DEFAULT_PAGES, STORAGE_GRID_HEIGHT, STORAGE_GRID_WIDTH,
-    STORAGE_MAX_PAGES, STORAGE_MIN_PAGES,
+    StorageSessionState, StorageSplitRequest, StoreBoxFlags, BOX_STATE_ACTIVE_LOCK_GATE,
+    BOX_STATE_FLAG_0X10, BOX_STATE_FLAG_0X80, BOX_STATE_FORCE_UNLOCK_PENDING,
+    BOX_STATE_HAS_PASSWORD, BOX_STATE_LOCK_FEATURE_ENABLED, BOX_STATE_LOCK_SLOT_1,
+    BOX_STATE_LOCK_SLOT_2, BOX_STATE_LOCK_SYSTEM_ACTIVE, STORAGE_DEFAULT_PAGES,
+    STORAGE_GRID_HEIGHT, STORAGE_GRID_WIDTH, STORAGE_MAX_PAGES, STORAGE_MIN_PAGES,
 };
 pub use trade::{
     TradeError, TradeItemEntry, TradeNotice, TradeNoticeKind, TradePanelView, TradeSessionState,

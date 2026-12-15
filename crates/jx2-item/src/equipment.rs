@@ -255,6 +255,7 @@ pub enum EquipRejectionReason {
     FigureMismatch,
     WeaponTypeDisallowed,
     MijiSkillLevelTooLow,
+    MultiSlotConflict,
 }
 
 enum StepResult {
@@ -471,8 +472,67 @@ pub fn evaluate_equip_requirements_detailed(
     }
 
     // Steps 20-21 (multi-slot mask & recursive sub-items, docs/evidence/character-equip-and-stat-actions.md §1.2):
-    // ItemInstance carries no attached sub-items, so GetEquipSlotMask(item, slot, 1) & ~(1 << slot) == 0.
+    let mut occupied_equip_mask = 0u32;
+    for (eq_slot, _) in equipment.iter() {
+        let eq_idx = eq_slot.index();
+        if eq_idx < 32 {
+            occupied_equip_mask |= 1u32 << eq_idx;
+        }
+    }
+    let self_bit = if slot < 32 { 1u32 << slot } else { 0 };
+    let conflict_mask = equip_slot_mask(item, Some(target_slot), true) & !self_bit;
+    if (conflict_mask & occupied_equip_mask) != 0 {
+        return (
+            EquipRequirements::Unmet,
+            Some(EquipRejectionReason::MultiSlotConflict),
+        );
+    }
+
+    for sub in item.attached_sub_items() {
+        let Some(sub_slot) = default_slot(sub.key) else {
+            return (
+                EquipRequirements::Unmet,
+                Some(EquipRejectionReason::InvalidSlot),
+            );
+        };
+        let (req, reason) = evaluate_equip_requirements_detailed(
+            sub,
+            catalog,
+            sub_slot,
+            equipment,
+            Some(ctx),
+            skills,
+        );
+        if req != EquipRequirements::Met {
+            return (req, reason);
+        }
+    }
+
     (EquipRequirements::Met, None)
+}
+
+/// Computes the occupied-slot bitmask for `item` and all attached sub-items (`KItemList::GetEquipSlotMask` `0x004cf350`).
+#[must_use]
+pub fn equip_slot_mask(
+    item: &ItemInstance,
+    slot: Option<EquipmentSlot>,
+    include_self: bool,
+) -> u32 {
+    let resolved_slot = match slot {
+        Some(s) => s,
+        None => match default_slot(item.key) {
+            Some(s) => s,
+            None => return 0,
+        },
+    };
+    let mut mask = 0u32;
+    for sub in item.attached_sub_items() {
+        mask |= equip_slot_mask(sub, None, true);
+    }
+    if include_self && resolved_slot.index() < 32 {
+        mask |= 1u32 << resolved_slot.index();
+    }
+    mask
 }
 
 fn check_left_pearl(

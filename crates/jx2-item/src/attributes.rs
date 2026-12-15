@@ -401,6 +401,25 @@ pub enum EquippedDamage {
     },
 }
 
+/// Gu insect (`genre=2, detail=0x10`) decoded fields (`z_unpacked.exe 0x004e6a58..0x004e6afc`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GuItemAttributes {
+    pub lifespan: i16,
+    pub hunger: i16,
+    pub stats: [u16; 4],
+    pub packed_params: [u8; 4],
+}
+
+/// Pet (`genre=2, detail=0x14`) decoded fields (`z_unpacked.exe 0x004e6b32..0x004e6bd0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PetItemAttributes {
+    pub exp_or_dur: u16,
+    pub skill: u16,
+    pub tier: u8,
+    pub param_60: u8,
+    pub param_64: u16,
+}
+
 /// Aggregated attribute resolution result for an item instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedItemAttributes {
@@ -409,6 +428,19 @@ pub struct ResolvedItemAttributes {
     pub affixes: Vec<ResolvedItemAffix>,
     pub formatted_affixes: Vec<FormattedItemAffix>,
     pub equipped_damage: EquippedDamage,
+    pub luck: Option<u32>,
+    pub expire_time: Option<u32>,
+    pub has_expire_flag: bool,
+    pub generator_param: Option<[u8; 28]>,
+    pub random_seed: Option<u32>,
+    pub extra_param: Option<[u8; 6]>,
+    pub lingqi: Option<u16>,
+    pub max_lingqi: Option<u16>,
+    pub lingshi_max_dur: Option<u16>,
+    pub bagua_suit_id: Option<u32>,
+    pub armory_param: Option<u32>,
+    pub gu: Option<GuItemAttributes>,
+    pub pet: Option<PetItemAttributes>,
 }
 
 /// Applies iterative compounding weapon enhancement over levels 1..=enhance.min(15) (0x00564070).
@@ -560,10 +592,24 @@ pub fn resolve_item_attributes(
             } else {
                 EquippedDamage::Disabled
             },
+            luck: None,
+            expire_time: None,
+            has_expire_flag: false,
+            generator_param: None,
+            random_seed: None,
+            extra_param: None,
+            lingqi: None,
+            max_lingqi: None,
+            lingshi_max_dur: None,
+            bagua_suit_id: None,
+            armory_param: None,
+            gu: None,
+            pet: None,
         };
     };
 
     let fields = &details.fields;
+    let luck = Some(read_u32_le(fields, 0x05));
     let flags = read_u32_le(fields, 0x15);
     let identified = (flags & 0x1) != 0;
     let enhance = fields[0x19];
@@ -572,12 +618,40 @@ pub fn resolve_item_attributes(
     } else {
         None
     };
+    let expire_raw = read_u32_le(fields, 0x22);
+    let has_expire_flag = expire_raw != 0;
+    let expire_time = has_expire_flag.then_some(expire_raw);
+    let mut generator_param_bytes = [0u8; 28];
+    generator_param_bytes.copy_from_slice(&fields[0x2b..0x47]);
+    let random_seed = Some(read_u32_le(fields, 0x47));
+    let mut extra_param_bytes = [0u8; 6];
+    extra_param_bytes.copy_from_slice(&fields[0x4b..0x51]);
 
     // Books (`0/0x6b`, `0/0x70`) reuse fields[0x09..0x15] for affinities/pages/skill level and
     // fields[0x1a..0x22] for socketed `yếu quyết` particulars; see docs/evidence/f5-book-appendices-and-subbook.md.
     let is_book = item.key.genre == 0 && matches!(item.key.detail, 0x6b | 0x70);
+    let is_armory = item.key.genre == 0 && matches!(item.key.detail, 0x71..=0x75);
+    let is_gu = item.key.genre == 2 && item.key.detail == 0x10;
+    let is_lingshi = item.key.genre == 2 && item.key.detail == 0x12;
+    let is_pet = item.key.genre == 2 && item.key.detail == 0x14;
 
-    let (durability, condition) = if item.key.genre == 0 && !is_book {
+    let (durability, condition) = if is_armory {
+        let maximum = read_u16_le(fields, 0x1a);
+        let current = maximum;
+        let condition = if current == 0 {
+            DurabilityCondition::Broken
+        } else {
+            DurabilityCondition::Serviceable
+        };
+        (
+            ItemDurability::Known {
+                current,
+                maximum,
+                condition,
+            },
+            condition,
+        )
+    } else if item.key.genre == 0 && !is_book {
         let maximum = read_u16_le(fields, 0x1a);
         let current = read_u16_le(fields, 0x1c);
         let condition = if current == 0 {
@@ -599,7 +673,7 @@ pub fn resolve_item_attributes(
 
     let mut affixes = Vec::new();
     let mut formatted_affixes = Vec::new();
-    if identified && !is_book {
+    if identified && !is_book && !is_gu && !is_lingshi {
         for i in 0..3 {
             let raw_id = read_u16_le(fields, 0x09 + i * 2);
             let raw_lv = read_u16_le(fields, 0x0f + i * 2);
@@ -683,11 +757,68 @@ pub fn resolve_item_attributes(
         EquippedDamage::Unknown
     };
 
+    let mut lingqi = None;
+    let mut max_lingqi = None;
+    let mut lingshi_max_dur = None;
+    let mut bagua_suit_id = None;
+    let mut armory_param = None;
+    let mut gu = None;
+    let mut pet = None;
+
+    if is_gu {
+        gu = Some(GuItemAttributes {
+            lifespan: i16::from_le_bytes([fields[0x09], fields[0x0a]]),
+            hunger: i16::from_le_bytes([fields[0x0b], fields[0x0c]]),
+            stats: [
+                read_u16_le(fields, 0x0d),
+                read_u16_le(fields, 0x0f),
+                read_u16_le(fields, 0x11),
+                read_u16_le(fields, 0x13),
+            ],
+            packed_params: [fields[0x1b], fields[0x1a], fields[0x1d], fields[0x1c]],
+        });
+    } else if is_lingshi {
+        lingqi = Some(read_u16_le(fields, 0x1e));
+        max_lingqi = Some(1);
+        lingshi_max_dur = Some(1);
+    } else if is_pet {
+        pet = Some(PetItemAttributes {
+            exp_or_dur: read_u16_le(fields, 0x1c),
+            skill: read_u16_le(fields, 0x1a),
+            tier: fields[0x1f],
+            param_60: fields[0x1e],
+            param_64: read_u16_le(fields, 0x20),
+        });
+    } else if is_armory {
+        armory_param = Some(u32::from(read_u16_le(fields, 0x1c)));
+    } else if !is_book {
+        // Wire bit 0x10000 maps to internal 0x200000; internal 0x10000 is the composite sub-item container flag.
+        if item.attached_sub_items().is_empty() {
+            lingqi = Some(read_u16_le(fields, 0x1e));
+            max_lingqi = Some(read_u16_le(fields, 0x20));
+        } else {
+            bagua_suit_id = Some(read_u32_le(fields, 0x1e));
+        }
+    }
+
     ResolvedItemAttributes {
         durability,
         enhancement_level,
         affixes,
         formatted_affixes,
         equipped_damage,
+        luck,
+        expire_time,
+        has_expire_flag,
+        generator_param: Some(generator_param_bytes),
+        random_seed,
+        extra_param: Some(extra_param_bytes),
+        lingqi,
+        max_lingqi,
+        lingshi_max_dur,
+        bagua_suit_id,
+        armory_param,
+        gu,
+        pet,
     }
 }
