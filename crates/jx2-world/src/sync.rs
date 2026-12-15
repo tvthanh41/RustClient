@@ -2208,6 +2208,7 @@ fn apply_attack_cast_state(world: &mut WorldState, key: EntityKey, decoded: &Dec
             released: false,
             cooldown_delay_ticks,
             cast_seq,
+            chain_depth: 0,
         });
         entity.rush = (is_rush_skill && rush_param1 != 0).then_some(RushState {
             speed_mps_per_tick: rush_param1.saturating_abs(),

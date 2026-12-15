@@ -1533,12 +1533,11 @@ fn combat_row_negative_and_positive_burst_speed_scale_active_cast_frames() {
     assert_eq!(entity.burst_speed_rate, 200);
 }
 
-#[test]
-fn local_type20_rush_records_zero_action_offset_cooldown_and_advances_toward_target() {
+fn setup_real_30235_session() -> GameSession {
     let client_path = Path::new(REAL_CLIENT_DIR);
     assert!(
         client_path.exists(),
-        "TASK-22-99B: real client folder missing: {REAL_CLIENT_DIR}"
+        "TASK-22-99: real client folder missing: {REAL_CLIENT_DIR}"
     );
     let data_dir = client_path.join("data");
     let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
@@ -1550,11 +1549,11 @@ fn local_type20_rush_records_zero_action_offset_cooldown_and_advances_toward_tar
         let pak_path = data_dir.join(pak_name);
         assert!(
             pak_path.exists(),
-            "TASK-22-99B: required pak missing: {}",
+            "TASK-22-99: required pak missing: {}",
             pak_path.display()
         );
         let archive = PakArchive::open(&pak_path)
-            .unwrap_or_else(|e| panic!("TASK-22-99B: cannot open {pak_name}: {e}"));
+            .unwrap_or_else(|e| panic!("TASK-22-99: cannot open {pak_name}: {e}"));
         vfs.add_package(archive);
     }
     let vfs = Arc::new(vfs);
@@ -1599,6 +1598,12 @@ fn local_type20_rush_records_zero_action_offset_cooldown_and_advances_toward_tar
         &mut session,
         &ServerPacket::ItemSync(Box::new(weapon))
     ));
+    session
+}
+
+#[test]
+fn local_type20_rush_records_zero_action_offset_cooldown_and_advances_toward_target() {
+    let mut session = setup_real_30235_session();
 
     let target_mps = (ACTIVE_MPS.0 + 560, ACTIVE_MPS.1);
     assert!(feed_packet(
@@ -1665,7 +1670,9 @@ fn local_type20_rush_records_zero_action_offset_cooldown_and_advances_toward_tar
         .sqrt();
     assert!(dist < 64.0, "expected final dist < 64, got {dist}");
     assert_eq!(local.rush, None);
-    assert_eq!(local.doing, NpcDoing::Stand);
+    // Real PAK 30235 chains immediately into FollowingSkillID = 993 on arrival.
+    assert_eq!(local.doing, NpcDoing::Attack);
+    assert_eq!(local.active_cast.map(|c| c.skill_id), Some(993));
     assert_eq!(
         session.sim.world.cooldowns.action_deadline(30235),
         Some(arrived_tick)
@@ -1678,4 +1685,135 @@ fn local_type20_rush_records_zero_action_offset_cooldown_and_advances_toward_tar
         ),
         216
     );
+    for _ in 0..9 {
+        now += TICK_DURATION;
+        let _ = session.update_simulated(TICK_DURATION, now, &camera);
+    }
+    assert_eq!(
+        session.sim.world.get(local_key).expect("local").doing,
+        NpcDoing::Stand
+    );
+}
+
+#[test]
+fn local_type20_30235_right_click_chains_993_with_zero_extra_c2s_vfx_and_missiles() {
+    let mut session = setup_real_30235_session();
+    let target_mps = (ACTIVE_MPS.0 + 560, ACTIVE_MPS.1);
+    assert!(feed_packet(
+        &mut session.sim,
+        &npc_sync_packet(HOSTILE_NEAR_ID, target_mps, 0, 2)
+    ));
+    let _ = session.drain_outbound_packets();
+
+    let local_key = session
+        .sim
+        .world
+        .local_player
+        .expect("local player must exist");
+    let decision = session.request_cast(30235, CastTarget::Entity(HOSTILE_NEAR_ID));
+    assert!(
+        matches!(decision, CastDecision::Admitted(_)),
+        "got {decision:?}"
+    );
+    let outbound = session.drain_outbound_packets();
+    assert_eq!(
+        outbound.len(),
+        1,
+        "expected exactly 1 C2S attack packet for 30235"
+    );
+    match &outbound[0] {
+        jx2_protocol::ClientPacket::NpcCommandSync(pkt) => {
+            assert_eq!(
+                *pkt,
+                jx2_protocol::npc::C2sNpcCommandSync::attack(
+                    30235,
+                    1,
+                    WireAttackTarget::EntityId(HOSTILE_NEAR_ID),
+                    0,
+                    0,
+                )
+            );
+        }
+        other => panic!("expected NpcCommandSync packet, got {other:?}"),
+    }
+
+    let expected_dir = session.sim.world.get(local_key).expect("local").dir;
+    let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
+    let mut now = Instant::now();
+    let mut chained = false;
+    for _ in 1u64..=6 {
+        now += TICK_DURATION;
+        let _ = session.update_simulated(TICK_DURATION, now, &camera);
+        assert!(
+            session.drain_outbound_packets().is_empty(),
+            "chaining must emit 0 extra C2S packets"
+        );
+        let events = session.sim.world.drain_cast_release_events();
+        if !events.is_empty() {
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].skill_id, 30235);
+            chained = true;
+            break;
+        }
+    }
+    assert!(
+        chained,
+        "30235 rush must reach target and chain 993 within 6 ticks"
+    );
+
+    let local = session.sim.world.get(local_key).expect("local entity");
+    let final_pos = local.mps_pos();
+    let dist = ((i64::from(final_pos.x - target_mps.0).pow(2)
+        + i64::from(final_pos.y - target_mps.1).pow(2)) as f64)
+        .sqrt();
+    assert!(dist < 64.0, "expected rush arrival < 64 MPS, got {dist}");
+    assert_eq!(local.doing, NpcDoing::Attack);
+    assert_eq!(local.last_skill_id, 993);
+    assert_eq!(local.burst_speed_rate, 200);
+    assert_eq!(local.total_frames, 9);
+    assert_eq!(local.dir, expected_dir);
+    assert_eq!(local.rush, None);
+    let cast = local.active_cast.expect("993 active_cast");
+    assert_eq!(cast.skill_id, 993);
+    assert_eq!(cast.chain_depth, 1);
+
+    let count_993_vfx = |world: &jx2_world::WorldState| {
+        world
+            .skill_effects()
+            .iter()
+            .filter(|fx| {
+                jx2_data::encoding::decode_text(&fx.raw_sfx_path) == "秘籍\\mj007_a(混沌五岳拳).3e"
+            })
+            .count()
+    };
+    assert_eq!(count_993_vfx(&session.sim.world), 1);
+    let missiles_993: Vec<_> = session
+        .sim
+        .world
+        .missiles
+        .iter()
+        .filter(|(_, m)| m.skill_id == 993 && m.def_id == 105)
+        .collect();
+    assert_eq!(
+        missiles_993.len(),
+        5,
+        "993 must spawn 5 MissleID=105 missiles"
+    );
+
+    for _ in 1..=8 {
+        now += TICK_DURATION;
+        let _ = session.update_simulated(TICK_DURATION, now, &camera);
+        assert!(session.drain_outbound_packets().is_empty());
+        assert_eq!(count_993_vfx(&session.sim.world), 1);
+    }
+
+    now += TICK_DURATION;
+    let _ = session.update_simulated(TICK_DURATION, now, &camera);
+    assert!(session.drain_outbound_packets().is_empty());
+    let release_993 = session.sim.world.drain_cast_release_events();
+    assert_eq!(release_993.len(), 1);
+    assert_eq!(release_993[0].skill_id, 993);
+    let local = session.sim.world.get(local_key).expect("local");
+    assert_eq!(local.doing, NpcDoing::Stand);
+    assert_eq!(local.active_cast, None);
 }

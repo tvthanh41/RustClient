@@ -118,6 +118,7 @@ fn active_cast_transitions_attack_to_cast_at_release_and_stand_on_completion() {
         released: false,
         cooldown_delay_ticks: 10,
         cast_seq: 1,
+        chain_depth: 0,
     };
 
     let entity = world.get_mut(key).expect("caster exists");
@@ -200,6 +201,7 @@ fn active_cast_release_at_final_frame_releases_and_completes_to_stand() {
         released: false,
         cooldown_delay_ticks: 5,
         cast_seq: 1,
+        chain_depth: 0,
     });
 
     world.step_single_tick(1);
@@ -237,6 +239,7 @@ fn hurt_interrupts_active_cast_and_suppresses_release_event() {
         released: false,
         cooldown_delay_ticks: 10,
         cast_seq: 1,
+        chain_depth: 0,
     });
 
     world.step_single_tick(1);
@@ -282,6 +285,7 @@ fn sync_world_clears_pending_cast_release_events_across_map_transition() {
         released: false,
         cooldown_delay_ticks: 10,
         cast_seq: 1,
+        chain_depth: 0,
     });
 
     world.step_single_tick(1);
@@ -312,6 +316,7 @@ fn npc_normal_sync_update_clears_active_cast_and_suppresses_spurious_release() {
         released: false,
         cooldown_delay_ticks: 10,
         cast_seq: 1,
+        chain_depth: 0,
     });
 
     world.step_single_tick(1);
@@ -374,6 +379,7 @@ fn detached_death_sync_resets_to_on_stand_and_clears_active_cast() {
             released: false,
             cooldown_delay_ticks: 10,
             cast_seq: 1,
+            chain_depth: 0,
         });
         entity.region_slot = None;
     }
@@ -409,6 +415,7 @@ fn detached_death_sync_resets_to_on_stand_and_clears_active_cast() {
             released: false,
             cooldown_delay_ticks: 5,
             cast_seq: 1,
+            chain_depth: 0,
         });
         remote.region_slot = None;
     }
@@ -453,6 +460,7 @@ fn reset_entity_to_stand_clears_active_cast() {
         released: false,
         cooldown_delay_ticks: 5,
         cast_seq: 1,
+        chain_depth: 0,
     });
 
     world.step_single_tick(1);
@@ -526,6 +534,7 @@ fn inbound_s2c_attack_populates_active_cast_and_scales_action_rate() {
             released: false,
             cooldown_delay_ticks: 0,
             cast_seq: 1,
+            chain_depth: 0,
         })
     );
 
@@ -1007,6 +1016,7 @@ fn s2c_0x26_apply_attack_cast_state_resolves_lua_interval_for_local_and_zero_for
             released: false,
             cooldown_delay_ticks: 15,
             cast_seq: 1,
+            chain_depth: 0,
         });
     }
     sim.world
@@ -1090,6 +1100,7 @@ fn attack_command_is_rejected_during_active_attack_or_cast_preserving_cur_frame(
         released: false,
         cooldown_delay_ticks: 10,
         cast_seq: 1,
+        chain_depth: 0,
     });
 
     world.step_single_tick(1);
@@ -1181,6 +1192,7 @@ fn remote_attack_command_replaces_active_attack_but_is_rejected_during_cast() {
         released: false,
         cooldown_delay_ticks: 0,
         cast_seq: 1,
+        chain_depth: 0,
     });
 
     world.step_single_tick(1);
@@ -1214,6 +1226,7 @@ fn remote_attack_command_replaces_active_attack_but_is_rejected_during_cast() {
         released: false,
         cooldown_delay_ticks: 0,
         cast_seq: 2,
+        chain_depth: 0,
     });
     world.step_single_tick(2);
     world.step_single_tick(3);
@@ -1262,6 +1275,7 @@ fn step_entity_tick_release_frame_preserves_entry_recorded_cooldown_deadline() {
         released: false,
         cooldown_delay_ticks: 0,
         cast_seq: 1,
+        chain_depth: 0,
     });
     world
         .cooldowns
@@ -1409,6 +1423,7 @@ fn rush_normal_arrival_30235_profile_stops_within_64_mps_snaps_release_and_keeps
         released: false,
         cooldown_delay_ticks: 216,
         cast_seq: 1,
+        chain_depth: 0,
     });
     entity.rush = Some(RushState {
         speed_mps_per_tick: 100,
@@ -1498,6 +1513,7 @@ fn rush_barrier_block_stops_early_and_snaps_to_release() {
         released: false,
         cooldown_delay_ticks: 216,
         cast_seq: 1,
+        chain_depth: 0,
     });
     entity.rush = Some(RushState {
         speed_mps_per_tick: 100,
@@ -1554,6 +1570,7 @@ fn rush_allow_pass_target_continues_past_64_mps_until_release_frame() {
         released: false,
         cooldown_delay_ticks: 0,
         cast_seq: 1,
+        chain_depth: 0,
     });
     entity.rush = Some(RushState {
         speed_mps_per_tick: 100,
@@ -1610,6 +1627,7 @@ fn rush_immobilize_root_ends_immediately_without_moving_and_snaps_to_release() {
         released: false,
         cooldown_delay_ticks: 216,
         cast_seq: 1,
+        chain_depth: 0,
     });
     entity.rush = Some(RushState {
         speed_mps_per_tick: 100,
@@ -1778,4 +1796,456 @@ fn remote_type20_sync_attaches_rush_from_script_and_uses_ankylose_time() {
     );
 
     let _ = fs::remove_dir_all(&temp_root);
+}
+
+fn build_following_chain_sim(
+    tag: &str,
+    skills_tsv: &[u8],
+    skill_res_tsv: &[u8],
+    missiles_tsv: &[u8],
+    missile_res_tsv: &[u8],
+    script_files: &[(&str, &[u8])],
+) -> (std::path::PathBuf, jx2_world::WorldSimulation, EntityKey) {
+    use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
+    use jx2_protocol::S2cSyncWorld;
+    use jx2_vfs::{FindFileMode, VirtualFileSystem};
+    use jx2_world::WorldSimulation;
+    use std::fs;
+    use std::sync::Arc;
+
+    let temp_root = std::env::temp_dir().join(format!("jx2_{tag}_{}", std::process::id()));
+    if temp_root.exists() {
+        let _ = fs::remove_dir_all(&temp_root);
+    }
+    let write_file = |rel: &str, bytes: &[u8]| {
+        let path = temp_root.join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("create parent dirs");
+        }
+        fs::write(&path, bytes).expect("write temp file");
+    };
+    write_file("settings/npcs.txt", b"Name\tKind\n");
+    write_file(
+        "settings/player/player_setting.ini",
+        b"[Main]\nWalk=6\nRun=12\n",
+    );
+    write_file(
+        "settings/npcres/character_name_color.ini",
+        b"[NPC]\nLEVEL_DIFF_1=-999,0xff00ff00\n",
+    );
+    for npcres_file in [
+        "settings/npcres/人物类型.txt",
+        "settings/npcres/普通npc资源.txt",
+        "settings/npcres/普通npc资源信息.txt",
+        "settings/npcres/基本动作表.txt",
+        "settings/npcres/武器图形类型表.txt",
+        "settings/npcres/无坐骑行为关联表.txt",
+        "settings/npcres/有坐骑行为关联表.txt",
+    ] {
+        write_file(npcres_file, b"ID\n");
+    }
+    write_file("settings/skill/skills.txt", skills_tsv);
+    write_file("settings/skill/skill_res.txt", skill_res_tsv);
+    write_file("settings/skill/missles.txt", missiles_tsv);
+    write_file("settings/skill/missle_res.txt", missile_res_tsv);
+    for &(rel, bytes) in script_files {
+        write_file(rel, bytes);
+    }
+
+    let vfs = Arc::new(VirtualFileSystem::new(&temp_root, FindFileMode::DiskFirst));
+    let mut sim = WorldSimulation::new(vfs).expect("WorldSimulation::new must succeed");
+    assert!(
+        sim.apply_decoded_server_packet(&ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 1,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }))
+    );
+    assert!(
+        sim.apply_decoded_server_packet(&ServerPacket::PlayerNormalSync(Box::new(
+            S2cPlayerNormalSync {
+                player_id: 1001,
+                sex: 1,
+                figure: 0,
+                level: 30,
+                camp: 1,
+                raw_0b: 0,
+                aux_0c: 0,
+                exp_low: 0,
+                exp_high: 0,
+                stat_15: 0,
+                stat_17: 0,
+                stat_19: 0,
+                stat_1b: 0,
+                stat_1d: 0,
+                field_1f: 0,
+                life: 100,
+                field_27: 0,
+                mana: 100,
+                field_2f: 0,
+                attr_11_raw: 0,
+                field_33: 0,
+                map_x: 100,
+                map_y: 100,
+                state_flags: 0x0001,
+                bag_silver: 0,
+                storage_silver: 0,
+                tong_name: String::new(),
+                tong_title: String::new(),
+                tong_field: 0,
+                tong_flag: 0,
+                stall_name: String::new(),
+                name: "ChainTester".to_string(),
+                secondary_name: String::new(),
+                feature_flags: 0,
+                player_word_ee: 0,
+                anti_addiction: AntiAddictionState::default(),
+                stat_f9: 0,
+                stat_fd: 0,
+                stat_101: 0,
+                stat_105: 0,
+                stat_109: 0,
+                tong_name_id: 0,
+            },
+        )))
+    );
+    let key = sim.world.local_player.expect("local player exists");
+    (temp_root, sim, key)
+}
+
+#[test]
+fn following_skill_30235_chains_to_993_with_vfx_missiles_and_preserved_dir() {
+    let skills_tsv = concat!(
+        "ID\tName\tType\tStyle1\tMaxLevel\tMaxExpandLevel\tBurstTime\tBurstSpeed\tAnkyloseTime\t",
+        "MissleID\tMissleWaitTime\tMissleNum\tMisslesForm\tMissleReferenceFrame\tMissleGenerateOrder\tMissleGenerateData\t",
+        "FollowingSkillID\tFollowingSkillBurstMode\tFollowingSkillTargetType\tLvlSetScript\n",
+        "30235\tRush30235\t20\t2\t10\t10\t54\t-100\t0\t0\t0\t0\t0\t0\t0\t0\t993\t0\t0\t\\script\\skill\\test_30235.lua\n",
+        "993\tFollow993\t1\t2\t10\t10\t18\t200\t0\t105\t6\t5\t4\t1\t2\t2\t0\t0\t0\t\n",
+    );
+    let skill_res_tsv = concat!(
+        "ID\tName\tLauncherBurstSFX_1\tLauncherBurstSFXPos_1\tLauncherBurstSFXWaittime_1\n",
+        "30235\tRush30235\t\t0\t0\n",
+        "993\tFollow993\t秘籍\\mj007_a(混沌五岳拳).3e\t1\t0\n",
+    );
+    let missiles_tsv = concat!(
+        "ID\tName\tType\tMoveKind\tSpeed\tLifeTime\tCollidRangeW\tCollidRangeH\tAutoExplode\n",
+        "105\tZhenYue\t0\t1\t16\t2\t5\t5\t0\n",
+    );
+    let missile_res_tsv = "ID\tName\n105\tZhenYue\n";
+    let script_30235 = b"SKILL = {\n\
+        \tSKILL_LEVEL_BASE_ATTRIB = {\n\
+        \t\t{\"skill_param1\", {{1, 100}, {10, 100}}},\n\
+        \t},\n\
+        }\n";
+
+    let (temp_root, mut sim, key) = build_following_chain_sim(
+        "follow_30235_993",
+        skills_tsv.as_bytes(),
+        skill_res_tsv.as_bytes(),
+        missiles_tsv.as_bytes(),
+        missile_res_tsv.as_bytes(),
+        &[("script/skill/test_30235.lua", script_30235)],
+    );
+
+    let target_mps = (660, 100);
+    let expected_dir = {
+        let entity = sim.world.get_mut(key).expect("caster");
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: target_mps.0,
+            target_y: target_mps.1,
+            frames: Some(54),
+        }));
+        let cast_seq = entity.allocate_cast_seq();
+        entity.last_skill_id = 30235;
+        entity.last_skill_level = 1;
+        entity.last_attack_target = Some(WireAttackTarget::GroundMps {
+            x: target_mps.0,
+            y: target_mps.1,
+        });
+        entity.burst_speed_rate = 100;
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 30235,
+            skill_level: 1,
+            target: WireAttackTarget::GroundMps {
+                x: target_mps.0,
+                y: target_mps.1,
+            },
+            release_frame: 54,
+            total_frames: 54,
+            released: false,
+            cooldown_delay_ticks: 216,
+            cast_seq,
+            chain_depth: 0,
+        });
+        entity.rush = Some(RushState {
+            speed_mps_per_tick: 100,
+            allow_pass_target: false,
+            target_mps,
+        });
+        entity.dir
+    };
+
+    let mut chained_at = None;
+    for step in 1u64..=6 {
+        sim.step_ticks(1);
+        let events = sim.world.drain_cast_release_events();
+        if !events.is_empty() {
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].skill_id, 30235);
+            chained_at = Some(step);
+            break;
+        }
+    }
+    assert!(
+        chained_at.is_some(),
+        "30235 must arrive and chain within 6 ticks"
+    );
+
+    let e = sim.world.get(key).unwrap();
+    let caster_mps = e.mps_pos();
+    let dist = ((i64::from(caster_mps.x - target_mps.0).pow(2)
+        + i64::from(caster_mps.y - target_mps.1).pow(2)) as f64)
+        .sqrt();
+    assert!(dist < 64.0, "expected rush to stop < 64 MPS, got {dist}");
+    assert_eq!(e.doing, NpcDoing::Attack);
+    assert_eq!(e.cur_frame, 0);
+    assert_eq!(e.total_frames, 9);
+    assert_eq!(e.last_skill_id, 993);
+    assert_eq!(e.burst_speed_rate, 200);
+    assert_eq!(e.dir, expected_dir);
+    assert_eq!(e.rush, None);
+    let cast = e.active_cast.expect("993 active_cast");
+    assert_eq!(cast.skill_id, 993);
+    assert_eq!(cast.chain_depth, 1);
+    assert_eq!(cast.release_frame, 9);
+    assert_eq!(cast.total_frames, 9);
+    assert_eq!(
+        cast.target,
+        WireAttackTarget::GroundMps {
+            x: caster_mps.x,
+            y: caster_mps.y,
+        }
+    );
+
+    let vfx_matches: Vec<_> = sim
+        .world
+        .skill_effects()
+        .iter()
+        .filter(|fx| {
+            jx2_data::encoding::decode_text(&fx.raw_sfx_path) == "秘籍\\mj007_a(混沌五岳拳).3e"
+        })
+        .collect();
+    assert_eq!(
+        vfx_matches.len(),
+        1,
+        "993 LauncherBurstSFX_1 must spawn once"
+    );
+    assert_eq!(
+        sim.world.missiles.len(),
+        5,
+        "993 must spawn 5 MissleID=105 missiles"
+    );
+    let mut wait_ticks: Vec<i32> = Vec::new();
+    for (_, m) in sim.world.missiles.iter() {
+        assert_eq!(m.def_id, 105);
+        assert_eq!(m.skill_id, 993);
+        wait_ticks.push(m.wait_ticks);
+    }
+    // Base MissleWaitTime=6 scaled by 200% -> 3 (stored as 3 - 1 = 2); MissleGenerateOrder=2 staggers subsequent missiles.
+    assert_eq!(wait_ticks.iter().copied().min(), Some(2));
+
+    // Step through ticks 1..=8 of 993: no duplicate VFX or missile spawns; missiles enter Fly at tick 1.
+    for tick in 1..=8 {
+        sim.step_ticks(1);
+        assert!(sim.world.drain_cast_release_events().is_empty());
+        let e = sim.world.get(key).unwrap();
+        assert_eq!(e.doing, NpcDoing::Attack);
+        assert_eq!(e.cur_frame, tick);
+        let vfx_count = sim
+            .world
+            .skill_effects()
+            .iter()
+            .filter(|fx| {
+                jx2_data::encoding::decode_text(&fx.raw_sfx_path) == "秘籍\\mj007_a(混沌五岳拳).3e"
+            })
+            .count();
+        assert_eq!(
+            vfx_count, 1,
+            "993 VFX must not duplicate during Attack ticks"
+        );
+    }
+
+    // Tick 9 completes 993 and returns to Stand.
+    sim.step_ticks(1);
+    let release_993 = sim.world.drain_cast_release_events();
+    assert_eq!(release_993.len(), 1);
+    assert_eq!(release_993[0].skill_id, 993);
+    let e = sim.world.get(key).unwrap();
+    assert_eq!(e.doing, NpcDoing::Stand);
+    assert_eq!(e.active_cast, None);
+    assert_eq!(e.cur_frame, 0);
+
+    let _ = std::fs::remove_dir_all(&temp_root);
+}
+
+#[test]
+fn following_skill_blocked_when_burst_mode_is_two() {
+    let skills_tsv = concat!(
+        "ID\tName\tType\tStyle1\tMaxLevel\tMaxExpandLevel\tBurstTime\tBurstSpeed\tAnkyloseTime\t",
+        "FollowingSkillID\tFollowingSkillBurstMode\tFollowingSkillTargetType\n",
+        "401\tBlockedParent\t1\t1\t10\t10\t2\t100\t0\t402\t2\t0\n",
+        "402\tNeverChained\t1\t1\t10\t10\t5\t100\t0\t0\t0\t0\n",
+    );
+    let (temp_root, mut sim, key) = build_following_chain_sim(
+        "follow_mode_2",
+        skills_tsv.as_bytes(),
+        b"ID\tName\n",
+        b"ID\tName\n",
+        b"ID\tName\n",
+        &[],
+    );
+
+    {
+        let entity = sim.world.get_mut(key).expect("caster");
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 160,
+            target_y: 100,
+            frames: Some(2),
+        }));
+        let cast_seq = entity.allocate_cast_seq();
+        entity.last_skill_id = 401;
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 401,
+            skill_level: 1,
+            target: WireAttackTarget::GroundMps { x: 160, y: 100 },
+            release_frame: 2,
+            total_frames: 2,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq,
+            chain_depth: 0,
+        });
+    }
+
+    sim.step_ticks(2);
+    let e = sim.world.get(key).unwrap();
+    assert_eq!(e.doing, NpcDoing::Stand);
+    assert_eq!(e.active_cast, None);
+    assert_eq!(e.last_skill_id, 401);
+
+    let _ = std::fs::remove_dir_all(&temp_root);
+}
+
+#[test]
+fn following_skill_cycle_guard_stops_at_max_chain_depth() {
+    let skills_tsv = concat!(
+        "ID\tName\tType\tStyle1\tMaxLevel\tMaxExpandLevel\tBurstTime\tBurstSpeed\tAnkyloseTime\t",
+        "FollowingSkillID\tFollowingSkillBurstMode\tFollowingSkillTargetType\n",
+        "501\tCycleA\t1\t1\t10\t10\t1\t100\t1\t502\t0\t0\n",
+        "502\tCycleB\t1\t1\t10\t10\t1\t100\t0\t501\t1\t0\n",
+    );
+    let (temp_root, mut sim, key) = build_following_chain_sim(
+        "follow_cycle_guard",
+        skills_tsv.as_bytes(),
+        b"ID\tName\n",
+        b"ID\tName\n",
+        b"ID\tName\n",
+        &[],
+    );
+
+    {
+        let entity = sim.world.get_mut(key).expect("caster");
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 160,
+            target_y: 100,
+            frames: Some(2),
+        }));
+        let cast_seq = entity.allocate_cast_seq();
+        entity.last_skill_id = 501;
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 501,
+            skill_level: 1,
+            target: WireAttackTarget::GroundMps { x: 160, y: 100 },
+            release_frame: 1,
+            total_frames: 2,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq,
+            chain_depth: 0,
+        });
+    }
+
+    // 501 (2 ticks, depth 0) -> 502 (1 tick, depth 1) -> 501 (2 ticks, depth 2)
+    // -> 502 (1 tick, depth 3) -> 501 (2 ticks, depth 4) -> Stand. Total = 8 ticks.
+    for (expected_skill, expected_depth, ticks) in [
+        (501, 0u8, 2),
+        (502, 1, 1),
+        (501, 2, 2),
+        (502, 3, 1),
+        (501, 4, 2),
+    ] {
+        let e = sim.world.get(key).unwrap();
+        let cast = e.active_cast.expect("active cast during chain");
+        assert_eq!(cast.skill_id, expected_skill);
+        assert_eq!(cast.chain_depth, expected_depth);
+        sim.step_ticks(ticks);
+    }
+
+    let e = sim.world.get(key).unwrap();
+    assert_eq!(e.doing, NpcDoing::Stand);
+    assert_eq!(e.active_cast, None);
+
+    let _ = std::fs::remove_dir_all(&temp_root);
+}
+
+#[test]
+fn following_skill_nonzero_target_type_preserves_target_and_updates_dir() {
+    let skills_tsv = concat!(
+        "ID\tName\tType\tStyle1\tMaxLevel\tMaxExpandLevel\tBurstTime\tBurstSpeed\tAnkyloseTime\t",
+        "FollowingSkillID\tFollowingSkillBurstMode\tFollowingSkillTargetType\n",
+        "601\tParent\t1\t1\t10\t10\t1\t100\t0\t602\t0\t1\n",
+        "602\tFollowTarget\t1\t1\t10\t10\t2\t100\t0\t0\t0\t0\n",
+    );
+    let (temp_root, mut sim, key) = build_following_chain_sim(
+        "follow_nonzero_target",
+        skills_tsv.as_bytes(),
+        b"ID\tName\n",
+        b"ID\tName\n",
+        b"ID\tName\n",
+        &[],
+    );
+
+    let target = WireAttackTarget::GroundMps { x: 100, y: 260 };
+    let expected_dir = jx2_world::dir64_from_delta(0, 160);
+    {
+        let entity = sim.world.get_mut(key).expect("caster");
+        assert!(entity.apply_command(NpcCommand::Attack {
+            target_x: 200,
+            target_y: 100,
+            frames: Some(1),
+        }));
+        let cast_seq = entity.allocate_cast_seq();
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: 601,
+            skill_level: 1,
+            target,
+            release_frame: 1,
+            total_frames: 1,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq,
+            chain_depth: 0,
+        });
+    }
+
+    sim.step_ticks(1);
+    let e = sim.world.get(key).unwrap();
+    assert_eq!(e.doing, NpcDoing::Attack);
+    assert_eq!(e.dir, expected_dir);
+    let cast = e.active_cast.expect("chained cast");
+    assert_eq!(cast.skill_id, 602);
+    assert_eq!(cast.target, target);
+
+    let _ = std::fs::remove_dir_all(&temp_root);
 }

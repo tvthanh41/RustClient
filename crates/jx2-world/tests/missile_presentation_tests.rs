@@ -351,6 +351,7 @@ fn missle_id_zero_skill_emits_burst_end_target_effects_and_expires() {
             released: false,
             cooldown_delay_ticks: 0,
             cast_seq: 1,
+            chain_depth: 0,
         });
     }
 
@@ -446,6 +447,7 @@ fn real_pak_skill_26_emits_launcher_burst_sfx_descriptor() {
             released: false,
             cooldown_delay_ticks: 0,
             cast_seq: 1,
+            chain_depth: 0,
         });
     }
 
@@ -685,6 +687,7 @@ fn predicted_missile_collision_anchors_target_sfx_to_hit_entity_or_impact_mps() 
             released: false,
             cooldown_delay_ticks: 0,
             cast_seq: 1,
+            chain_depth: 0,
         });
     }
     for _ in 0..8 {
@@ -735,6 +738,7 @@ fn predicted_missile_collision_anchors_target_sfx_to_hit_entity_or_impact_mps() 
             released: false,
             cooldown_delay_ticks: 0,
             cast_seq: 2,
+            chain_depth: 0,
         });
     }
     for _ in 0..8 {
@@ -827,6 +831,7 @@ fn real_pak_tuy_quyen_112_spawns_missile_68_at_cast_start_and_vanish_3e_at_elaps
             released: false,
             cooldown_delay_ticks: 0,
             cast_seq: 1,
+            chain_depth: 0,
         });
     }
 

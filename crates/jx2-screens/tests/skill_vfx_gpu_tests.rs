@@ -1023,6 +1023,7 @@ fn headless_missle_id_zero_skill_26_renders_skill_effect_pixels() {
             released: false,
             cooldown_delay_ticks: 0,
             cast_seq: 1,
+            chain_depth: 0,
         });
     }
 
@@ -1305,6 +1306,7 @@ fn headless_tuy_quyen_112_fly_skips_yellow_square_and_vanish_308_a2_renders_unti
             released: false,
             cooldown_delay_ticks: 0,
             cast_seq: 1,
+            chain_depth: 0,
         });
     }
 

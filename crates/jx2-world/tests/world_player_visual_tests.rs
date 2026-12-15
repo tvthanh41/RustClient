@@ -1273,6 +1273,7 @@ fn real_pak_player_skill_casts_resolve_distinct_clips_and_fallback_safely() {
             released: doing == NpcDoing::Cast,
             cooldown_delay_ticks: 0,
             cast_seq: seq,
+            chain_depth: 0,
         });
     };
 

@@ -569,6 +569,7 @@ fn world_render_bridge_resolves_skill_20_special1_holds_special2_and_switches_sp
             released: false,
             cooldown_delay_ticks: 9,
             cast_seq,
+            chain_depth: 0,
         });
     }
 

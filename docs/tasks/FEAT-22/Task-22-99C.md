@@ -1,6 +1,6 @@
 # TASK-22-99C: Implement `FollowingSkillID` Automatic Cast Chaining (`KNpc::OnAttack` `0x004a691d`) for Animation, `.3e` VFX & Missiles
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2.5h — stop and re-plan before exceeding 3.5h
@@ -82,4 +82,4 @@ Match `z_unpacked.exe 0x004a691d..0x004a6a3c` & `SO2GameSvrD 0x5bedb2..0x5beecd`
 
 ## Log
 
-- *(Pending implementation)*
+- `2026-12-15`: Completed via `auto-task-runner` (`exec-3` Hydrogen-High, `review-3-1` Neon-High). Scoped tests, clippy, and fmt passed.

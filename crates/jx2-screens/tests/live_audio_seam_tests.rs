@@ -970,6 +970,7 @@ fn screen_host_tick_dispatches_spatial_combat_npc_sfx_and_stops_loops_on_map_cha
             released: false,
             cast_seq: 1,
             cooldown_delay_ticks: 0,
+            chain_depth: 0,
         });
     }
     now_ms += 60;
@@ -1006,6 +1007,7 @@ fn screen_host_tick_dispatches_spatial_combat_npc_sfx_and_stops_loops_on_map_cha
             released: false,
             cast_seq: 2,
             cooldown_delay_ticks: 0,
+            chain_depth: 0,
         });
     }
     now_ms += 60;

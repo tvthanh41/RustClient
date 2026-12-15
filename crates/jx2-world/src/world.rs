@@ -12,8 +12,8 @@ use jx2_render::coords::{
 use jx2_vfs::VirtualFileSystem;
 
 use crate::entity::{
-    EntityChatBubble, EntityEquipment, EntityKey, LeapTrajectoryState, NpcKind, NpcQuestMarker,
-    PlayerNormalSyncMirror, WorldEntity, DEFAULT_CHAT_BUBBLE_TICKS,
+    ActiveCastState, EntityChatBubble, EntityEquipment, EntityKey, LeapTrajectoryState, NpcKind,
+    NpcQuestMarker, PlayerNormalSyncMirror, WorldEntity, DEFAULT_CHAT_BUBBLE_TICKS,
 };
 use crate::error::WorldError;
 use crate::fsm::{NpcCommand, NpcDoing};
@@ -33,6 +33,9 @@ use crate::template::NpcTemplateTable;
 
 /// Maximum recursive depth for chained `OnCollision`/`OnVanish` child skills (`0x005993c0`).
 const MAX_MISSILE_CHAIN_DEPTH: u8 = 4;
+
+/// Maximum recursive depth for `FollowingSkillID` cast chains (`KNpc::OnAttack` `0x004a691d`).
+const MAX_FOLLOWING_CHAIN_DEPTH: u8 = 4;
 
 /// Origin of a position change, which selects the handover semantics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2447,6 +2450,162 @@ impl WorldState {
         }
     }
 
+    /// Legacy `KNpc::OnAttack` (`z_unpacked.exe 0x004a691d..0x004a6a3c`, server `0x5bedb2..0x5beecd`):
+    /// chains `FollowingSkillID` locally on cast completion without emitting a C2S packet.
+    fn try_chain_following_skill(&mut self, key: EntityKey, cast: ActiveCastState) -> bool {
+        if cast.chain_depth >= MAX_FOLLOWING_CHAIN_DEPTH {
+            return false;
+        }
+        let Some(parent_row) = self.skills.combat_row(cast.skill_id) else {
+            return false;
+        };
+        let following_id = parent_row.following_skill_id;
+        if following_id == 0 || !matches!(parent_row.following_skill_burst_mode, 0 | 1) {
+            return false;
+        }
+        let target_mode = parent_row.following_skill_target_type;
+        let Some(follow_def) = self.skills.get(following_id) else {
+            return false;
+        };
+        let Some(follow_row) = self.skills.combat_row(following_id) else {
+            return false;
+        };
+        let follow_skill_type = follow_def.skill_type;
+        let follow_style1 = follow_def.style1;
+        let row_burst_time = follow_row.burst_time;
+        let row_ankylose_time = follow_row.ankylose_time;
+        let row_burst_speed = follow_row.burst_speed;
+        let row_ankylose_speed = follow_row.ankylose_speed;
+
+        let level_data = self.resolve_cached_skill_level(following_id, cast.skill_level);
+        let base_burst_time = level_data
+            .as_ref()
+            .and_then(|d| d.attr_value("skill_burst_time"))
+            .filter(|&v| v > 0)
+            .or((row_burst_time > 0).then_some(row_burst_time))
+            .unwrap_or(17);
+        let base_ankylose_time = level_data
+            .as_ref()
+            .and_then(|d| d.attr_value("skill_ankylose_time"))
+            .unwrap_or(row_ankylose_time)
+            .max(0);
+        let burst_speed_pct = level_data
+            .as_ref()
+            .and_then(|d| d.attr_value("skill_burst_speed_percent"))
+            .filter(|&v| v != 0)
+            .or((row_burst_speed != 0).then_some(row_burst_speed))
+            .unwrap_or(100);
+        let ankylose_speed_pct = level_data
+            .as_ref()
+            .and_then(|d| d.attr_value("skill_ankylose_speed_percent"))
+            .filter(|&v| v != 0)
+            .or((row_ankylose_speed != 0).then_some(row_ankylose_speed))
+            .unwrap_or(100);
+
+        let Some((caster_mps, cur_dir, attack_speed_raw, cast_speed)) =
+            self.entities.get(key).map(|e| {
+                (
+                    e.mps_pos(),
+                    e.dir,
+                    e.stat_sync.combat_attrs.attack_speed,
+                    e.stat_sync.combat_attrs.cast_speed,
+                )
+            })
+        else {
+            return false;
+        };
+        let attack_speed = if attack_speed_raw > 0 {
+            attack_speed_raw
+        } else {
+            100
+        };
+        let scaled_burst = jx2_combat::compute_scaled_burst_or_ankylose(
+            base_burst_time,
+            follow_skill_type,
+            follow_style1,
+            false,
+            burst_speed_pct,
+            attack_speed,
+            cast_speed,
+        )
+        .max(1);
+        let scaled_ankylose = jx2_combat::compute_scaled_burst_or_ankylose(
+            base_ankylose_time,
+            follow_skill_type,
+            follow_style1,
+            true,
+            ankylose_speed_pct,
+            attack_speed,
+            cast_speed,
+        )
+        .max(0);
+        let follow_burst_speed_rate =
+            jx2_combat::compute_burst_speed_rate(base_burst_time, scaled_burst);
+        let release_frame = scaled_burst as u32;
+        let total_frames = release_frame.saturating_add(scaled_ankylose as u32);
+
+        let (follow_target, follow_dir) = if target_mode == 0 {
+            (
+                jx2_protocol::WireAttackTarget::GroundMps {
+                    x: caster_mps.x,
+                    y: caster_mps.y,
+                },
+                cur_dir,
+            )
+        } else {
+            let new_dir = match cast.target {
+                jx2_protocol::WireAttackTarget::EntityId(target_dw_id) => self
+                    .by_dw_id
+                    .get(&target_dw_id)
+                    .and_then(|&target_key| self.entities.get(target_key))
+                    .map(WorldEntity::mps_pos)
+                    .filter(|t| t.x != caster_mps.x || t.y != caster_mps.y)
+                    .map_or(cur_dir, |t| {
+                        crate::movement::dir64_from_delta(t.x - caster_mps.x, t.y - caster_mps.y)
+                    }),
+                jx2_protocol::WireAttackTarget::GroundMps { x, y }
+                    if x != caster_mps.x || y != caster_mps.y =>
+                {
+                    crate::movement::dir64_from_delta(x - caster_mps.x, y - caster_mps.y)
+                }
+                _ => cur_dir,
+            };
+            (cast.target, new_dir)
+        };
+
+        self.presented_burst_casts.remove(&key);
+        self.spawned_burst_missiles.remove(&key);
+
+        let Some(entity) = self.entities.get_mut(key) else {
+            return false;
+        };
+        let cast_seq = entity.allocate_cast_seq();
+        entity.doing = NpcDoing::Attack;
+        entity.cur_frame = 0;
+        entity.total_frames = total_frames;
+        entity.dir = follow_dir;
+        entity.last_skill_id = following_id;
+        entity.last_skill_level = cast.skill_level;
+        entity.last_attack_target = Some(follow_target);
+        entity.burst_speed_rate = follow_burst_speed_rate;
+        entity.rush = None;
+        entity.active_cast = Some(ActiveCastState {
+            skill_id: following_id,
+            skill_level: cast.skill_level,
+            target: follow_target,
+            release_frame,
+            total_frames,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq,
+            chain_depth: cast.chain_depth.saturating_add(1),
+        });
+
+        self.spawn_cast_burst_effects(key, following_id, cast_seq);
+        self.queue_cast_start_missile_spawn(key);
+        true
+    }
+
     /// Legacy `KSkill::OnRush` (`z_unpacked.exe 0x0059c660..0x0059c902`).
     fn step_rush_tick(&mut self, key: EntityKey) {
         let Some((mut rush, cast, rooted, dir64, mut spatial)) =
@@ -2765,6 +2924,7 @@ impl WorldState {
                         .ok_or(WorldError::InvalidEntityId)?;
                     let mut released_end_sfx: Option<(u32, u16, (i32, i32))> = None;
                     let mut cleared_cast = false;
+                    let mut completed_cast: Option<ActiveCastState> = None;
                     if let Some(mut cast) = entity.active_cast {
                         // TODO(FEAT-13-07-LEAP): skill-driven leap durations (U-4).
                         if !cast.released && entity.cur_frame >= cast.release_frame {
@@ -2793,6 +2953,7 @@ impl WorldState {
                             entity.total_frames = 0;
                             entity.last_attack_target = None;
                             cleared_cast = true;
+                            completed_cast = Some(cast);
                         } else {
                             entity.active_cast = Some(cast);
                         }
@@ -2814,6 +2975,9 @@ impl WorldState {
                     if let Some((caster_dw_id, skill_id, caster_mps)) = released_end_sfx {
                         self.spawn_cast_end_effect(caster_dw_id, skill_id, caster_mps);
                     }
+                    if let Some(completed) = completed_cast {
+                        let _ = self.try_chain_following_skill(key, completed);
+                    }
                 }
                 NpcDoing::Cast => {
                     let entity = self
@@ -2822,6 +2986,7 @@ impl WorldState {
                         .ok_or(WorldError::InvalidEntityId)?;
                     entity.cur_frame += 1;
                     let mut cleared_cast = false;
+                    let mut completed_cast: Option<ActiveCastState> = None;
                     if let Some(cast) = entity.active_cast {
                         if entity.cur_frame >= cast.total_frames {
                             entity.active_cast = None;
@@ -2830,6 +2995,7 @@ impl WorldState {
                             entity.total_frames = 0;
                             entity.last_attack_target = None;
                             cleared_cast = true;
+                            completed_cast = Some(cast);
                         }
                     } else {
                         cleared_cast = true;
@@ -2844,6 +3010,9 @@ impl WorldState {
                     if cleared_cast {
                         self.presented_burst_casts.remove(&key);
                         self.spawned_burst_missiles.remove(&key);
+                    }
+                    if let Some(completed) = completed_cast {
+                        let _ = self.try_chain_following_skill(key, completed);
                     }
                 }
                 NpcDoing::Special1 | NpcDoing::Special2 | NpcDoing::Special3 => {

@@ -7867,6 +7867,7 @@ impl GameSession {
                     released: false,
                     cooldown_delay_ticks,
                     cast_seq,
+                    chain_depth: 0,
                 });
                 if skill_type == Some(20) {
                     let param1 = level_data

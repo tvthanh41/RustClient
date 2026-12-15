@@ -410,6 +410,7 @@ fn cast_release_spawns_homing_missile_preserving_drain_and_sync_world_clears_mis
             released: false,
             cooldown_delay_ticks: 5,
             cast_seq: 1,
+            chain_depth: 0,
         });
     }
 
@@ -696,6 +697,7 @@ fn world_simulation_step_ticks_drives_type1_sweep_local_cast_and_retirement() {
             released: false,
             cooldown_delay_ticks: 5,
             cast_seq: 1,
+            chain_depth: 0,
         });
     }
     sim.step_ticks(2);
@@ -804,6 +806,7 @@ fn tuy_quyen_112_spawns_missile_68_at_cast_start_with_wait_17_and_emits_vanish_s
             released: false,
             cooldown_delay_ticks: 0,
             cast_seq: 1,
+            chain_depth: 0,
         });
     }
 
@@ -915,6 +918,7 @@ fn missle_reference_frame_1_spawns_at_target_entity_ground_and_falls_back_to_cas
             released: false,
             cooldown_delay_ticks: 0,
             cast_seq: 1,
+            chain_depth: 0,
         });
     }
 
@@ -971,6 +975,7 @@ fn missle_reference_frame_1_spawns_at_target_entity_ground_and_falls_back_to_cas
             released: false,
             cooldown_delay_ticks: 0,
             cast_seq: 2,
+            chain_depth: 0,
         });
     }
     sim.step_ticks(1);
@@ -997,6 +1002,7 @@ fn missle_reference_frame_1_spawns_at_target_entity_ground_and_falls_back_to_cas
             released: false,
             cooldown_delay_ticks: 0,
             cast_seq: 3,
+            chain_depth: 0,
         });
     }
     sim.step_ticks(1);
@@ -1078,6 +1084,7 @@ fn cross_region_rotated_collid_range_valid_object_filter_and_hit_snap() {
             released: false,
             cooldown_delay_ticks: 0,
             cast_seq: 1,
+            chain_depth: 0,
         });
     }
     sim.step_ticks(1);
@@ -1114,6 +1121,7 @@ fn cross_region_rotated_collid_range_valid_object_filter_and_hit_snap() {
             released: false,
             cooldown_delay_ticks: 0,
             cast_seq: 2,
+            chain_depth: 0,
         });
     }
     sim.step_ticks(1);
@@ -1164,6 +1172,7 @@ fn cross_region_rotated_collid_range_valid_object_filter_and_hit_snap() {
             released: false,
             cooldown_delay_ticks: 0,
             cast_seq: 3,
+            chain_depth: 0,
         });
     }
     sim.step_ticks(1);
@@ -1262,6 +1271,7 @@ fn real_pak_luc_hop_quyen_phap_110_spawns_missile_67_at_target_collides_and_emit
             released: false,
             cooldown_delay_ticks: 0,
             cast_seq: 1,
+            chain_depth: 0,
         });
     }
 
@@ -1366,6 +1376,7 @@ fn missile_wait_ticks_scales_with_launcher_burst_speed_rate() {
             released: false,
             cooldown_delay_ticks: 0,
             cast_seq: 1,
+            chain_depth: 0,
         });
     }
 
@@ -1487,6 +1498,7 @@ fn missile_wait_ticks_scales_with_launcher_burst_speed_rate() {
             released: false,
             cooldown_delay_ticks: 0,
             cast_seq: 1,
+            chain_depth: 0,
         });
     }
     sim.step_ticks(1);

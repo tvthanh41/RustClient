@@ -227,6 +227,7 @@ pub struct ActiveCastState {
     pub released: bool,
     pub cooldown_delay_ticks: i32,
     pub cast_seq: u32,
+    pub chain_depth: u8,
 }
 
 /// 3-phase `Special1 -> Special2 -> Special3` leap trajectory (`0x004aa380..0x004aa613`).

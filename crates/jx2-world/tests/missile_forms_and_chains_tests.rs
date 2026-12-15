@@ -234,6 +234,7 @@ fn cast_ground(sim: &mut WorldSimulation, skill_id: u16, skill_level: u8, target
         released: false,
         cooldown_delay_ticks: 0,
         cast_seq,
+        chain_depth: 0,
     });
 }
 

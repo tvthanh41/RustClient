@@ -311,6 +311,7 @@ fn sync_world_and_duplicate_0x22_preserve_local_state_and_reattach_same_cell_on_
             released: false,
             cooldown_delay_ticks: 6,
             cast_seq: 1,
+            chain_depth: 0,
         });
         entity.cur_frame = 5;
         entity.total_frames = 12;

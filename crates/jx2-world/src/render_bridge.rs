@@ -2375,4 +2375,150 @@ mod tests {
         assert_eq!(bridge.npc_cache.animation_count(), ani_count_after_player1);
         assert_eq!(bridge.duration_cache.len(), 2);
     }
+
+    #[test]
+    fn world_render_bridge_swaps_clip_on_attack_to_attack_following_chain() {
+        let client_path = Path::new(REAL_CLIENT_DIR);
+        assert!(
+            client_path.exists(),
+            "real client folder missing: {REAL_CLIENT_DIR}"
+        );
+        let data_dir = client_path.join("data");
+        let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+        for pak_name in [
+            "update_c.pak",
+            "settings_c.pak",
+            "settings.pak",
+            "image.pak",
+        ] {
+            let pak_path = data_dir.join(pak_name);
+            if pak_path.exists() {
+                let archive = PakArchive::open(pak_path).expect("open pak");
+                vfs.add_package(archive);
+            }
+        }
+        let vfs = Arc::new(vfs);
+        let mut sim = crate::WorldSimulation::new(Arc::clone(&vfs)).expect("sim init");
+        assert!(
+            sim.apply_decoded_server_packet(&jx2_protocol::ServerPacket::SyncWorld(
+                jx2_protocol::S2cSyncWorld {
+                    subworld_id: 1,
+                    region_id: RegionCoord::new(3, 3).region_id(),
+                    weather: 0,
+                    reserved: [0; 4],
+                }
+            ))
+        );
+        let mps = (3 * 512 + 128, 3 * 1024 + 128);
+        assert!(
+            sim.apply_decoded_server_packet(&jx2_protocol::ServerPacket::PlayerNormalSync(
+                Box::new(jx2_protocol::player::S2cPlayerNormalSync {
+                    player_id: 0x9010,
+                    sex: 1,
+                    figure: 0,
+                    level: 30,
+                    camp: 1,
+                    raw_0b: 0,
+                    aux_0c: 0,
+                    exp_low: 0,
+                    exp_high: 0,
+                    stat_15: 0,
+                    stat_17: 0,
+                    stat_19: 0,
+                    stat_1b: 0,
+                    stat_1d: 0,
+                    field_1f: 0,
+                    life: 100,
+                    field_27: 0,
+                    mana: 100,
+                    field_2f: 0,
+                    attr_11_raw: 0,
+                    field_33: 0,
+                    map_x: mps.0,
+                    map_y: mps.1,
+                    state_flags: 0x0001,
+                    bag_silver: 0,
+                    storage_silver: 0,
+                    tong_name: String::new(),
+                    tong_title: String::new(),
+                    tong_field: 0,
+                    tong_flag: 0,
+                    stall_name: String::new(),
+                    name: "ChainBridge".to_string(),
+                    secondary_name: String::new(),
+                    feature_flags: 0,
+                    player_word_ee: 0,
+                    anti_addiction: jx2_protocol::player::AntiAddictionState::default(),
+                    stat_f9: 0,
+                    stat_fd: 0,
+                    stat_101: 0,
+                    stat_105: 0,
+                    stat_109: 0,
+                    tong_name_id: 0,
+                })
+            ))
+        );
+        let player_key = sim.world.local_player.expect("local player spawned");
+        {
+            let p = sim.world.get_mut(player_key).expect("player");
+            p.doing = crate::NpcDoing::Attack;
+            p.cur_frame = 1;
+            p.total_frames = 54;
+            let seq1 = p.allocate_cast_seq();
+            p.active_cast = Some(crate::ActiveCastState {
+                skill_id: 30235,
+                skill_level: 1,
+                target: jx2_protocol::WireAttackTarget::GroundMps {
+                    x: mps.0 + 100,
+                    y: mps.1,
+                },
+                release_frame: 54,
+                total_frames: 54,
+                released: false,
+                cooldown_delay_ticks: 0,
+                cast_seq: seq1,
+                chain_depth: 0,
+            });
+        }
+
+        let mut bridge = WorldRenderBridge::new(vfs).expect("bridge init");
+        let camera = IsometricCamera::with_focus(mps.0, mps.1, 1280, 720);
+        let palette = NameColorPalette::default();
+        let options = OverheadDisplayOptions::default();
+
+        bridge.advance_visuals(&sim.world, 55.0);
+        let _ = bridge.collect_scene(&sim.world, &camera, &palette, &options);
+
+        // Simulate Attack -> Attack direct chain into 993 with incremented cast_seq.
+        {
+            let p = sim.world.get_mut(player_key).expect("player");
+            p.doing = crate::NpcDoing::Attack;
+            p.cur_frame = 0;
+            p.total_frames = 9;
+            let seq2 = p.allocate_cast_seq();
+            p.active_cast = Some(crate::ActiveCastState {
+                skill_id: 993,
+                skill_level: 1,
+                target: jx2_protocol::WireAttackTarget::GroundMps { x: mps.0, y: mps.1 },
+                release_frame: 9,
+                total_frames: 9,
+                released: false,
+                cooldown_delay_ticks: 0,
+                cast_seq: seq2,
+                chain_depth: 1,
+            });
+        }
+
+        bridge.advance_visuals(&sim.world, 55.0);
+        let _ = bridge.collect_scene(&sim.world, &camera, &palette, &options);
+
+        let vis = bridge.get_visual(player_key).expect("player visual cached");
+        match &vis.model {
+            EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => {
+                let body = paperdoll.body.as_ref().expect("player body");
+                assert_eq!(body.active_clip.as_deref(), Some("六合拳法"));
+            }
+            other => panic!("expected PlayerPaperdoll, got {other:?}"),
+        }
+    }
 }

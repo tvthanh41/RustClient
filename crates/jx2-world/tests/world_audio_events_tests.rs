@@ -287,6 +287,7 @@ fn single_tick_missile_collision_and_vanish_emit_spatial_audio_with_world_mps() 
             released: false,
             cast_seq: 1,
             cooldown_delay_ticks: 0,
+            chain_depth: 0,
         });
     }
 
@@ -325,6 +326,7 @@ fn single_tick_missile_collision_and_vanish_emit_spatial_audio_with_world_mps() 
             released: false,
             cast_seq: 2,
             cooldown_delay_ticks: 0,
+            chain_depth: 0,
         });
     }
 
@@ -371,6 +373,7 @@ fn skill_burst_respects_waittime_target_sound_fires_on_hit_and_crit_follows_sex_
             released: false,
             cast_seq: 1,
             cooldown_delay_ticks: 0,
+            chain_depth: 0,
         });
     }
 
@@ -435,6 +438,7 @@ fn skill_burst_respects_waittime_target_sound_fires_on_hit_and_crit_follows_sex_
             released: false,
             cast_seq: 1,
             cooldown_delay_ticks: 0,
+            chain_depth: 0,
         });
     }
     sim_f.step_ticks(1);
@@ -642,6 +646,7 @@ fn local_player_and_npc_action_audio_transitions_match_legacy_rules() {
             released: false,
             cast_seq: 1,
             cooldown_delay_ticks: 0,
+            chain_depth: 0,
         });
     }
     let f_cast = sim.render_snapshot(&camera, 16.0);
@@ -700,6 +705,7 @@ fn sync_world_clears_stale_audio_queues_and_stops_only_remote_persists() {
             released: false,
             cast_seq: 1,
             cooldown_delay_ticks: 0,
+            chain_depth: 0,
         });
     }
     sim.step_ticks(1);
@@ -721,6 +727,7 @@ fn sync_world_clears_stale_audio_queues_and_stops_only_remote_persists() {
             released: false,
             cast_seq: 2,
             cooldown_delay_ticks: 0,
+            chain_depth: 0,
         });
     }
     sim.step_ticks(1);
@@ -881,6 +888,7 @@ fn skill_cast_attack_to_cast_release_suppresses_duplicate_action_audio_but_direc
             released: false,
             cast_seq: 1,
             cooldown_delay_ticks: 0,
+            chain_depth: 0,
         });
     }
     let f_start = sim.render_snapshot(&camera, 16.0);
