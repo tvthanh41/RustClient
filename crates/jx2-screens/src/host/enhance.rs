@@ -1,6 +1,1245 @@
-//! Item enhancement, stone/stuff epuration, beset, and lingshi UI state (`FEAT-23`).
+//! Item enhancement, stone/stuff epuration, beset, lingshi, and equip-recycle UI state (`FEAT-23`).
 
-#[derive(Debug, Default)]
-pub(crate) struct EnhanceUiState;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
 
-impl crate::host::ParityScreenModule for EnhanceUiState {}
+use jx2_item::{
+    EnhanceActionMode, EnhanceCatalog, EquipEnhanceKind, EquipRecycleTable, ItemKey, ROOM_BAG,
+    ROOM_ENHANCE,
+};
+use jx2_protocol::{
+    C2sBaGuaSuit, C2sCleanEnhance2Room, C2sItemBeset, C2sItemEnhance2, C2sLingShiCompose,
+    C2sNotify, C2sNotifyEnvelope, C2sStoneEpurate, C2sStuffEpurate,
+};
+use jx2_ui::render::append_solid_box;
+use jx2_ui::widgets::TextMetrics;
+use jx2_ui::{
+    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI,
+    ShellResult, UiAction, UiTextCmd, WidgetFlags, WndClass,
+};
+use jx2_vfs::{PakArchive, VirtualFileSystem};
+
+use crate::host::trade::set_text_prop;
+use crate::host::{ParityModuleCtx, ParityScreenModule};
+use crate::minimap::{reparent_unlinked_to_root, set_widget_button, strip_missing_sprites};
+use crate::role_select::{panel_clip_rect, prepend_panel_background};
+use crate::script_bridge::OpenTarget;
+use jx2_app::input::InputEvent;
+use jx2_app::{GameSession, GameSessionParityExt};
+
+pub const LEGACY_ENHANCE_ITEM_HASH: u32 = 0x7148_31e1; // \ui\第三版\物品强化.ini
+pub const LEGACY_ENHANCE_ITEM2_HASH: u32 = 0x45e0_ac01; // \ui\第三版\物品强化2.ini
+pub const LEGACY_BESET_ITEM_HASH: u32 = 0xd062_61fd; // \ui\第三版\灵石镶嵌.ini
+pub const LEGACY_BAGUA_COMPOSE_ENH_HASH: u32 = 0x14f2_0c20; // \ui\第三版\八卦-合成.ini
+pub const LEGACY_EQUIP_RECYCLE_HASH: u32 = 0x879f_478f; // \ui\第三版\装备拆解.ini
+pub const LEGACY_EPURATE_STONE_HASH: u32 = 0x8505_556f; // \ui\第三版\玄秘提取.ini
+pub const LEGACY_COMPOSE_LINGSHI_HASH: u32 = 0x5306_c99a; // \ui\第三版\灵石合成.ini
+pub const LEGACY_COMMON_ENHANCE_HASH: u32 = 0xaee1_f46d; // \ui\第三版\通用强化界面.ini
+pub const LEGACY_EQUIP_EVOLUTION_HASH: u32 = 0xb9cd_b1a2; // \ui\第三版\装备进化界面.ini
+
+pub(crate) const ENHANCE_ITEM_PANEL_HASH: u32 = 0x4A58_3601;
+pub(crate) const ENHANCE_ITEM2_PANEL_HASH: u32 = 0x4A58_3602;
+pub(crate) const BESET_ITEM_PANEL_HASH: u32 = 0x4A58_3603;
+pub(crate) const EQUIP_RECYCLE_PANEL_HASH: u32 = 0x4A58_3604;
+pub(crate) const EPURATE_PANEL_HASH: u32 = 0x4A58_3606;
+pub(crate) const COMPOSE_LINGSHI_PANEL_HASH: u32 = 0x4A58_3607;
+
+const SCRIPT_ENH_CONFIRM: &str = "__jx2_enh_confirm()";
+const SCRIPT_ENH_CANCEL: &str = "__jx2_enh_cancel()";
+const SCRIPT_ENH_MODE_NEXT: &str = "__jx2_enh_mode_next()";
+const SCRIPT_ENH_ITEM_NEXT: &str = "__jx2_enh_item_next()";
+const SCRIPT_ENH_STONE_NEXT: &str = "__jx2_enh_stone_next()";
+const SCRIPT_ENH_SOCKET_NEXT: &str = "__jx2_enh_socket_next()";
+
+const ENHANCE_ITEM_INI: &[u8] = b"\
+[Main]\n._WndType=WndWindow\nLeft=210\nTop=60\nWidth=380\nHeight=320\n\
+[WndTitle]\n._WndType=WndText\n._Parent=Main\nLeft=16\nTop=10\nWidth=260\nHeight=22\nFont=14\nColor=255,232,160\n$Text=ENHANCE ITEM\n\
+[BtnClose]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=310\nTop=8\nWidth=56\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Close\n\
+[Confirm]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=16\nTop=280\nWidth=104\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Enhance\n\
+[Cancel]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=260\nTop=280\nWidth=104\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Cancel\n";
+
+const ENHANCE_ITEM2_INI: &[u8] = b"\
+[Main]\n._WndType=WndWindow\nLeft=210\nTop=60\nWidth=380\nHeight=320\n\
+[txtTitle]\n._WndType=WndText\n._Parent=Main\nLeft=16\nTop=10\nWidth=260\nHeight=22\nFont=14\nColor=255,232,160\n$Text=ENHANCE ITEM 2\n\
+[btnClose]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=310\nTop=8\nWidth=56\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Close\n\
+[btnStart]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=16\nTop=280\nWidth=104\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Start\n\
+[btnCancel]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=260\nTop=280\nWidth=104\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Clean\n";
+
+const BESET_ITEM_INI: &[u8] = b"\
+[Main]\n._WndType=WndWindow\nLeft=210\nTop=60\nWidth=380\nHeight=320\n\
+[WndTitle]\n._WndType=WndText\n._Parent=Main\nLeft=16\nTop=10\nWidth=260\nHeight=22\nFont=14\nColor=255,232,160\n$Text=BESET GEM / LINGSHI\n\
+[BtnClose]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=310\nTop=8\nWidth=56\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Close\n\
+[BtnStone]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=16\nTop=244\nWidth=104\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Next Stone\n\
+[BtnSocket]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=132\nTop=244\nWidth=104\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Next Socket\n\
+[Confirm]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=16\nTop=280\nWidth=104\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Beset\n\
+[Cancel]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=260\nTop=280\nWidth=104\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Cancel\n";
+
+const EQUIP_RECYCLE_INI: &[u8] = b"\
+[Main]\n._WndType=WndWindow\nLeft=210\nTop=60\nWidth=380\nHeight=320\n\
+[WndTitle]\n._WndType=WndText\n._Parent=Main\nLeft=16\nTop=10\nWidth=260\nHeight=22\nFont=14\nColor=255,232,160\n$Text=EQUIP RECYCLE\n\
+[BtnClose]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=310\nTop=8\nWidth=56\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Close\n\
+[Confirm]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=16\nTop=280\nWidth=104\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Recycle\n\
+[Cancel]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=260\nTop=280\nWidth=104\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Cancel\n";
+
+const EPURATE_INI: &[u8] = b"\
+[Main]\n._WndType=WndWindow\nLeft=210\nTop=60\nWidth=380\nHeight=320\n\
+[WndTitle]\n._WndType=WndText\n._Parent=Main\nLeft=16\nTop=10\nWidth=260\nHeight=22\nFont=14\nColor=255,232,160\n$Text=EPURATE STONE / STUFF\n\
+[BtnClose]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=310\nTop=8\nWidth=56\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Close\n\
+[BtnStone]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=16\nTop=244\nWidth=120\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Next Material\n\
+[Confirm]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=16\nTop=280\nWidth=104\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Epurate\n\
+[Cancel]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=260\nTop=280\nWidth=104\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Cancel\n";
+
+const COMPOSE_LINGSHI_INI: &[u8] = b"\
+[Main]\n._WndType=WndWindow\nLeft=210\nTop=60\nWidth=380\nHeight=320\n\
+[txtTitle]\n._WndType=WndText\n._Parent=Main\nLeft=16\nTop=10\nWidth=260\nHeight=22\nFont=14\nColor=255,232,160\n$Text=LINGSHI COMPOSE\n\
+[Exit]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=310\nTop=8\nWidth=56\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Close\n\
+[Confirm]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=16\nTop=280\nWidth=104\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Compose\n\
+[CancelCompose]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=260\nTop=280\nWidth=104\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Cancel\n";
+
+const ENHANCE_MODES: [EnhanceActionMode; 7] = [
+    EnhanceActionMode::NormalEnhance,
+    EnhanceActionMode::Mode1,
+    EnhanceActionMode::Mode2,
+    EnhanceActionMode::Mode3,
+    EnhanceActionMode::Neg1,
+    EnhanceActionMode::Neg3,
+    EnhanceActionMode::Neg4,
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ActiveEnhanceScreen {
+    EnhanceItem,
+    EnhanceItem2,
+    BesetItem,
+    EquipRecycle,
+    EpurateStone,
+    EpurateStuff,
+    ComposeLingShi,
+    BaguaCompose,
+    CommonEnhance,
+    EquipEvolution,
+}
+
+#[derive(Debug)]
+pub(crate) struct EnhanceUiState {
+    catalog: Option<EnhanceCatalog>,
+    recycle_table: Option<EquipRecycleTable>,
+    active_screen: Option<ActiveEnhanceScreen>,
+    selected_item_id: Option<u32>,
+    enhance_mode_idx: usize,
+    beset_socket: u8,
+    beset_stone_id: u32,
+    secondary_item_ids: [u32; 2],
+    status_banner: Option<String>,
+}
+
+impl Default for EnhanceUiState {
+    fn default() -> Self {
+        Self {
+            catalog: None,
+            recycle_table: None,
+            active_screen: None,
+            selected_item_id: None,
+            enhance_mode_idx: 0,
+            beset_socket: 1,
+            beset_stone_id: 0,
+            secondary_item_ids: [0; 2],
+            status_banner: None,
+        }
+    }
+}
+
+impl EnhanceUiState {
+    fn ensure_tables_loaded(&mut self, vfs: Option<&Arc<VirtualFileSystem>>) {
+        let Some(vfs) = vfs else {
+            return;
+        };
+        if self.catalog.is_none() {
+            match EnhanceCatalog::from_vfs(vfs) {
+                Ok(cat) => self.catalog = Some(cat),
+                Err(err) => {
+                    self.status_banner = Some(format!("Enhance config error: {err}"));
+                }
+            }
+        }
+        if self.recycle_table.is_none() {
+            if let Ok(tbl) = EquipRecycleTable::from_vfs(vfs) {
+                self.recycle_table = Some(tbl);
+            }
+        }
+    }
+
+    pub(crate) fn selected_mode(&self) -> EnhanceActionMode {
+        ENHANCE_MODES[self.enhance_mode_idx % ENHANCE_MODES.len()]
+    }
+
+    fn preferred_hashes_for(screen: ActiveEnhanceScreen) -> (u32, u32) {
+        match screen {
+            ActiveEnhanceScreen::EnhanceItem => (LEGACY_ENHANCE_ITEM_HASH, ENHANCE_ITEM_PANEL_HASH),
+            ActiveEnhanceScreen::EnhanceItem2 => {
+                (LEGACY_ENHANCE_ITEM2_HASH, ENHANCE_ITEM2_PANEL_HASH)
+            }
+            ActiveEnhanceScreen::BesetItem => (LEGACY_BESET_ITEM_HASH, BESET_ITEM_PANEL_HASH),
+            ActiveEnhanceScreen::EquipRecycle => {
+                (LEGACY_EQUIP_RECYCLE_HASH, EQUIP_RECYCLE_PANEL_HASH)
+            }
+            ActiveEnhanceScreen::EpurateStone | ActiveEnhanceScreen::EpurateStuff => {
+                (LEGACY_EPURATE_STONE_HASH, EPURATE_PANEL_HASH)
+            }
+            ActiveEnhanceScreen::ComposeLingShi => {
+                (LEGACY_COMPOSE_LINGSHI_HASH, COMPOSE_LINGSHI_PANEL_HASH)
+            }
+            ActiveEnhanceScreen::BaguaCompose => {
+                (LEGACY_BAGUA_COMPOSE_ENH_HASH, ENHANCE_ITEM_PANEL_HASH)
+            }
+            ActiveEnhanceScreen::CommonEnhance => {
+                (LEGACY_COMMON_ENHANCE_HASH, ENHANCE_ITEM_PANEL_HASH)
+            }
+            ActiveEnhanceScreen::EquipEvolution => {
+                (LEGACY_EQUIP_EVOLUTION_HASH, ENHANCE_ITEM_PANEL_HASH)
+            }
+        }
+    }
+
+    fn is_own_screen_hash(hash: u32) -> bool {
+        matches!(
+            hash,
+            LEGACY_ENHANCE_ITEM_HASH
+                | LEGACY_ENHANCE_ITEM2_HASH
+                | LEGACY_BESET_ITEM_HASH
+                | LEGACY_BAGUA_COMPOSE_ENH_HASH
+                | LEGACY_EQUIP_RECYCLE_HASH
+                | LEGACY_EPURATE_STONE_HASH
+                | LEGACY_COMPOSE_LINGSHI_HASH
+                | LEGACY_COMMON_ENHANCE_HASH
+                | LEGACY_EQUIP_EVOLUTION_HASH
+                | ENHANCE_ITEM_PANEL_HASH
+                | ENHANCE_ITEM2_PANEL_HASH
+                | BESET_ITEM_PANEL_HASH
+                | EQUIP_RECYCLE_PANEL_HASH
+                | EPURATE_PANEL_HASH
+                | COMPOSE_LINGSHI_PANEL_HASH
+        )
+    }
+
+    fn reconcile_open_state(&mut self, shell: &DawnUiShell) {
+        if let Some(active) = self.active_screen {
+            let (legacy_hash, fallback_hash) = Self::preferred_hashes_for(active);
+            let still_open = shell
+                .screens()
+                .iter()
+                .any(|s| s.hash == legacy_hash || s.hash == fallback_hash);
+            if !still_open {
+                self.active_screen = None;
+            }
+        }
+    }
+
+    fn close_all_enhance_screens(&mut self, shell: &mut DawnUiShell) {
+        let ids: Vec<_> = shell
+            .screens()
+            .iter()
+            .filter(|s| Self::is_own_screen_hash(s.hash))
+            .map(|s| s.id)
+            .collect();
+        for id in ids {
+            let _ = shell.close(id);
+        }
+        self.active_screen = None;
+    }
+
+    fn first_candidate_item_id(&self, session: &GameSession) -> Option<u32> {
+        let inv = session.inventory()?;
+        for room in [ROOM_ENHANCE, ROOM_BAG] {
+            if let Some(view) = inv.room_view(room) {
+                if let Some(placed) = view.cells.into_iter().flatten().find(|p| {
+                    p.item.key.genre == 0
+                        || matches!(
+                            self.active_screen,
+                            Some(ActiveEnhanceScreen::ComposeLingShi)
+                        )
+                }) {
+                    return Some(placed.item.id);
+                }
+            }
+        }
+        None
+    }
+
+    fn cycle_candidate_item(&mut self, session: &GameSession) {
+        let items = collect_enhance_and_bag_items(session);
+        if items.is_empty() {
+            self.selected_item_id = None;
+            return;
+        }
+        let next = self
+            .selected_item_id
+            .and_then(|cur| items.iter().position(|(id, _)| *id == cur))
+            .map_or(0, |idx| (idx + 1) % items.len());
+        self.selected_item_id = Some(items[next].0);
+        self.sync_slot_selections(session);
+    }
+
+    fn secondary_candidate_ids(&self, session: &GameSession, primary_id: u32) -> Vec<u32> {
+        let items = collect_enhance_and_bag_items(session);
+        let mut preferred = Vec::new();
+        let mut fallback = Vec::new();
+        for (id, key) in items {
+            if id == primary_id {
+                continue;
+            }
+            let is_gem_or_material = self
+                .catalog
+                .as_ref()
+                .and_then(|c| c.gem_by_key(key))
+                .is_some()
+                || key.genre != 0;
+            if is_gem_or_material {
+                preferred.push(id);
+            } else {
+                fallback.push(id);
+            }
+        }
+        preferred.extend(fallback);
+        preferred
+    }
+
+    fn resolve_beset_stone_id(&self, session: &GameSession, primary_id: u32) -> u32 {
+        let valid_selected = self.beset_stone_id != 0
+            && self.beset_stone_id != primary_id
+            && session
+                .inventory()
+                .is_some_and(|inv| inv.item(self.beset_stone_id).is_some());
+        if valid_selected {
+            return self.beset_stone_id;
+        }
+        self.secondary_candidate_ids(session, primary_id)
+            .into_iter()
+            .next()
+            .unwrap_or(0)
+    }
+
+    fn resolve_epurate_secondary_ids(&self, session: &GameSession, primary_id: u32) -> [u32; 2] {
+        let candidates = self.secondary_candidate_ids(session, primary_id);
+        let inv = session.inventory();
+        let is_valid = |id: u32| -> bool {
+            id != 0 && id != primary_id && inv.is_some_and(|inventory| inventory.item(id).is_some())
+        };
+        let p2 = if is_valid(self.secondary_item_ids[0]) {
+            self.secondary_item_ids[0]
+        } else {
+            candidates.first().copied().unwrap_or(0)
+        };
+        let p3 = if is_valid(self.secondary_item_ids[1]) && self.secondary_item_ids[1] != p2 {
+            self.secondary_item_ids[1]
+        } else {
+            candidates.iter().copied().find(|&id| id != p2).unwrap_or(0)
+        };
+        [p2, p3]
+    }
+
+    fn sync_slot_selections(&mut self, session: &GameSession) {
+        let primary = self
+            .selected_item_id
+            .or_else(|| self.first_candidate_item_id(session));
+        let Some(primary_id) = primary else {
+            self.beset_stone_id = 0;
+            self.secondary_item_ids = [0; 2];
+            return;
+        };
+        self.beset_stone_id = self.resolve_beset_stone_id(session, primary_id);
+        self.secondary_item_ids = self.resolve_epurate_secondary_ids(session, primary_id);
+    }
+
+    fn cycle_secondary_material(&mut self, session: &GameSession) {
+        let Some(primary_id) = self
+            .selected_item_id
+            .or_else(|| self.first_candidate_item_id(session))
+        else {
+            return;
+        };
+        let candidates = self.secondary_candidate_ids(session, primary_id);
+        if candidates.is_empty() {
+            self.beset_stone_id = 0;
+            self.secondary_item_ids = [0; 2];
+            return;
+        }
+        match self.active_screen {
+            Some(ActiveEnhanceScreen::EpurateStone) => {
+                let cur = self.resolve_epurate_secondary_ids(session, primary_id)[0];
+                let next_idx = candidates
+                    .iter()
+                    .position(|&id| id == cur)
+                    .map_or(0, |idx| (idx + 1) % candidates.len());
+                let p2 = candidates[next_idx];
+                let p3 = candidates
+                    .get((next_idx + 1) % candidates.len())
+                    .copied()
+                    .filter(|&id| id != p2)
+                    .unwrap_or(0);
+                self.secondary_item_ids = [p2, p3];
+            }
+            _ => {
+                let cur = self.resolve_beset_stone_id(session, primary_id);
+                let next_idx = candidates
+                    .iter()
+                    .position(|&id| id == cur)
+                    .map_or(0, |idx| (idx + 1) % candidates.len());
+                self.beset_stone_id = candidates[next_idx];
+            }
+        }
+    }
+
+    fn submit_primary_action(&mut self, session: &mut GameSession) -> bool {
+        let item_id = self
+            .selected_item_id
+            .or_else(|| self.first_candidate_item_id(session));
+        match self
+            .active_screen
+            .unwrap_or(ActiveEnhanceScreen::EnhanceItem)
+        {
+            ActiveEnhanceScreen::EnhanceItem
+            | ActiveEnhanceScreen::CommonEnhance
+            | ActiveEnhanceScreen::EquipEvolution => {
+                let Some(dw_id) = item_id else {
+                    self.status_banner = Some("Select an item to enhance".to_owned());
+                    return true;
+                };
+                let mode = self.selected_mode();
+                let sub = mode.notify_sub_opcode();
+                session
+                    .send_notify_envelope(C2sNotifyEnvelope::Standard(C2sNotify::new(sub, dw_id)));
+                self.status_banner = Some(format!(
+                    "Sent enhance mode={} (0x26 sub 0x{sub:02x}) for item #{dw_id}",
+                    mode.mode_code()
+                ));
+                true
+            }
+            ActiveEnhanceScreen::EnhanceItem2 => {
+                session.send_item_enhance2(C2sItemEnhance2 { param: 1 });
+                self.status_banner = Some("Sent C2S 0x30 EnhanceItem2".to_owned());
+                true
+            }
+            ActiveEnhanceScreen::BesetItem => {
+                let Some(dw_id) = item_id else {
+                    self.status_banner = Some("Select equipment to socket".to_owned());
+                    return true;
+                };
+                let stone_id = self.resolve_beset_stone_id(session, dw_id);
+                self.beset_stone_id = stone_id;
+                let socket = self.beset_socket.clamp(1, 4);
+                session.send_item_beset(C2sItemBeset {
+                    param1: dw_id,
+                    param2: stone_id,
+                    param3: u32::from(socket),
+                    param4: 0,
+                });
+                self.status_banner = Some(format!(
+                    "Sent C2S 0x2c ItemBeset for #{dw_id} stone=#{stone_id} slot={socket}"
+                ));
+                true
+            }
+            ActiveEnhanceScreen::EquipRecycle => {
+                let Some(dw_id) = item_id else {
+                    self.status_banner = Some("Select equipment to recycle".to_owned());
+                    return true;
+                };
+                if let (Some(tbl), Some(placed)) = (
+                    self.recycle_table.as_ref(),
+                    session.inventory().and_then(|inv| inv.item(dw_id)),
+                ) {
+                    if !tbl.can_recycle_item(&placed.item) {
+                        self.status_banner = Some("Selected item cannot be recycled".to_owned());
+                        return true;
+                    }
+                }
+                session
+                    .send_notify_envelope(C2sNotifyEnvelope::Standard(C2sNotify::new(0x4d, dw_id)));
+                self.status_banner = Some(format!("Sent C2S 0x26/0x4d EquipRecycle for #{dw_id}"));
+                true
+            }
+            ActiveEnhanceScreen::EpurateStone => {
+                let dw_id = item_id.unwrap_or(0);
+                let [p2, p3] = if dw_id == 0 {
+                    [0, 0]
+                } else {
+                    self.resolve_epurate_secondary_ids(session, dw_id)
+                };
+                self.secondary_item_ids = [p2, p3];
+                session.send_stone_epurate(C2sStoneEpurate {
+                    param1: dw_id,
+                    param2: p2,
+                    param3: p3,
+                });
+                self.status_banner = Some(format!(
+                    "Sent C2S 0x32 StoneEpurate for #{dw_id} ({p2}, {p3})"
+                ));
+                true
+            }
+            ActiveEnhanceScreen::EpurateStuff => {
+                session.send_stuff_epurate(C2sStuffEpurate {
+                    param1: 1,
+                    param2: 0,
+                    param3: 0,
+                });
+                self.status_banner = Some("Sent C2S 0x33 StuffEpurate".to_owned());
+                true
+            }
+            ActiveEnhanceScreen::ComposeLingShi => {
+                let ids = collect_bagua_compose_item_ids(session, item_id);
+                session.send_ling_shi_compose(C2sLingShiCompose { item_ids: ids });
+                self.status_banner = Some("Sent C2S 0x50 LingShiCompose".to_owned());
+                true
+            }
+            ActiveEnhanceScreen::BaguaCompose => {
+                let ids = collect_bagua_compose_item_ids(session, item_id);
+                session.send_ba_gua_suit(C2sBaGuaSuit::Sub2 {
+                    reserved_02: 0,
+                    params: [0; 4],
+                    reserved_16: 0,
+                    item_ids: ids,
+                });
+                self.status_banner = Some("Sent C2S 0x58 BaguaCompose".to_owned());
+                true
+            }
+        }
+    }
+
+    fn submit_cancel_action(&mut self, session: &mut GameSession, shell: &mut DawnUiShell) -> bool {
+        if self.active_screen == Some(ActiveEnhanceScreen::EnhanceItem2) {
+            session.send_clean_enhance2_room(C2sCleanEnhance2Room {
+                param1: 0,
+                param2: u16::MAX,
+            });
+            self.status_banner = Some("Sent C2S 0x31 CleanEnhance2Room".to_owned());
+        }
+        self.close_all_enhance_screens(shell);
+        true
+    }
+}
+
+pub(crate) fn collect_enhance_and_bag_items(session: &GameSession) -> Vec<(u32, ItemKey)> {
+    let Some(inv) = session.inventory() else {
+        return Vec::new();
+    };
+    let mut items = Vec::new();
+    let mut seen = Vec::new();
+    for room in [ROOM_ENHANCE, ROOM_BAG] {
+        if let Some(view) = inv.room_view(room) {
+            for placed in view.cells.into_iter().flatten() {
+                if !seen.contains(&placed.item.id) {
+                    seen.push(placed.item.id);
+                    items.push((placed.item.id, placed.item.key));
+                }
+            }
+        }
+    }
+    items
+}
+
+pub(crate) fn collect_bagua_compose_item_ids(
+    session: &GameSession,
+    primary_id: Option<u32>,
+) -> [u32; 10] {
+    let mut ids = [0u32; 10];
+    let mut idx = 0usize;
+    if let Some(id) = primary_id.filter(|&id| id != 0) {
+        ids[idx] = id;
+        idx += 1;
+    }
+    for (id, _) in collect_enhance_and_bag_items(session) {
+        if idx >= ids.len() {
+            break;
+        }
+        if !ids[..idx].contains(&id) {
+            ids[idx] = id;
+            idx += 1;
+        }
+    }
+    ids
+}
+
+pub(crate) fn prepare_legacy_parity_doc(archive_doc: &LayoutDoc, hash: u32) -> LayoutDoc {
+    let mut doc = archive_doc.clone();
+    doc.hash = hash;
+    let root_name = doc
+        .sections
+        .first()
+        .map(|s| s.name.to_string())
+        .unwrap_or_else(|| "Main".to_owned());
+    reparent_unlinked_to_root(&mut doc, &root_name);
+    doc
+}
+
+pub(crate) fn push_overlay_text(
+    part: &mut DrawList,
+    screen: &OpenScreen,
+    clip: RectI,
+    rect: RectI,
+    text: &str,
+    color: [u8; 3],
+) {
+    let scissor = rect.intersect(&clip);
+    if scissor.is_empty() {
+        return;
+    }
+    part.items.push(DrawItem::Text(UiTextCmd {
+        widget: screen.root,
+        text: Arc::from(text),
+        font: 12,
+        color,
+        border: Some([0, 0, 0]),
+        rect,
+        h_align: 0,
+        v_align: 1,
+        multiline: false,
+        row_space: 2,
+        scissor,
+    }));
+    part.stats.texts += 1;
+}
+
+fn bind_common_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<PakSpriteSource>>>) {
+    if let Some(w) = screen.tree.widget_mut(screen.root) {
+        if w.class == WndClass::WndWindow
+            && w.props.get_bytes("Image").is_some_and(|b| !b.is_empty())
+        {
+            w.class = WndClass::WndImage;
+        }
+        w.flags.remove(WidgetFlags::DUMMY);
+    }
+    for name in ["Confirm", "btnStart", "BtnStartCompose", "BtnStart"] {
+        if screen.tree.find(name).is_some() {
+            set_widget_button(screen, name, Some(SCRIPT_ENH_CONFIRM));
+        }
+    }
+    for name in [
+        "Cancel",
+        "btnCancel",
+        "btnQuit",
+        "BtnClose",
+        "btnClose",
+        "Exit",
+        "CancelCompose",
+        "BtnExit",
+        "BtnCancel",
+    ] {
+        if screen.tree.find(name).is_some() {
+            set_widget_button(screen, name, Some(SCRIPT_ENH_CANCEL));
+        }
+    }
+    for name in ["Stuff", "Stuff_Safe", "Item", "Stuff_1"] {
+        if screen.tree.find(name).is_some() {
+            set_widget_button(screen, name, Some(SCRIPT_ENH_ITEM_NEXT));
+        }
+    }
+    for name in ["BtnStone", "Stone", "LingShi"] {
+        if screen.tree.find(name).is_some() {
+            set_widget_button(screen, name, Some(SCRIPT_ENH_STONE_NEXT));
+        }
+    }
+    for name in ["BtnSocket", "Socket"] {
+        if screen.tree.find(name).is_some() {
+            set_widget_button(screen, name, Some(SCRIPT_ENH_SOCKET_NEXT));
+        }
+    }
+    if screen.tree.find("EnhanceNum").is_some() {
+        set_widget_button(screen, "EnhanceNum", Some(SCRIPT_ENH_MODE_NEXT));
+    }
+    strip_missing_sprites(screen, |hash| {
+        crate::host::sprite_exists_in_pak(pak_source, hash)
+    });
+}
+
+use jx2_ui::render::PakSpriteSource;
+
+impl ParityScreenModule for EnhanceUiState {
+    fn default_layouts(&self, docs: &mut Vec<LayoutDoc>) {
+        docs.push(parse_layout(ENHANCE_ITEM_INI, ENHANCE_ITEM_PANEL_HASH));
+        docs.push(parse_layout(ENHANCE_ITEM2_INI, ENHANCE_ITEM2_PANEL_HASH));
+        docs.push(parse_layout(BESET_ITEM_INI, BESET_ITEM_PANEL_HASH));
+        docs.push(parse_layout(EQUIP_RECYCLE_INI, EQUIP_RECYCLE_PANEL_HASH));
+        docs.push(parse_layout(EPURATE_INI, EPURATE_PANEL_HASH));
+        docs.push(parse_layout(
+            COMPOSE_LINGSHI_INI,
+            COMPOSE_LINGSHI_PANEL_HASH,
+        ));
+    }
+
+    fn load_layouts(&self, archives: &[PakArchive], docs: &mut Vec<LayoutDoc>) {
+        for hash in [
+            LEGACY_ENHANCE_ITEM_HASH,
+            LEGACY_ENHANCE_ITEM2_HASH,
+            LEGACY_BESET_ITEM_HASH,
+            LEGACY_BAGUA_COMPOSE_ENH_HASH,
+            LEGACY_EQUIP_RECYCLE_HASH,
+            LEGACY_EPURATE_STONE_HASH,
+            LEGACY_COMPOSE_LINGSHI_HASH,
+            LEGACY_COMMON_ENHANCE_HASH,
+            LEGACY_EQUIP_EVOLUTION_HASH,
+        ] {
+            if let Some(archive) = archives.iter().find(|pak| pak.contains_hash(hash)) {
+                if let Ok(doc) = jx2_ui::load_layout_from_pak(archive, hash) {
+                    docs.push(prepare_legacy_parity_doc(&doc, hash));
+                }
+            }
+        }
+    }
+
+    fn bind_widgets(
+        &self,
+        screen: &mut OpenScreen,
+        pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    ) {
+        if Self::is_own_screen_hash(screen.hash) {
+            bind_common_buttons(screen, pak_source);
+        }
+    }
+
+    fn hides_party_hud(&self, screen: &OpenScreen) -> bool {
+        Self::is_own_screen_hash(screen.hash)
+    }
+
+    fn handle_open_target(
+        &mut self,
+        target: OpenTarget,
+        raw_target: &str,
+        ctx: &mut ParityModuleCtx<'_>,
+    ) -> bool {
+        if target != OpenTarget::Enhance {
+            return false;
+        }
+        self.reconcile_open_state(ctx.shell);
+        self.ensure_tables_loaded(ctx.vfs);
+        let screen_kind = match raw_target.trim().to_ascii_lowercase().as_str() {
+            "enhance2" | "enhanceitem2" => ActiveEnhanceScreen::EnhanceItem2,
+            "beset" => ActiveEnhanceScreen::BesetItem,
+            "equiprecycle" => ActiveEnhanceScreen::EquipRecycle,
+            "equrate" | "stoneepurate" => ActiveEnhanceScreen::EpurateStone,
+            "stuffepurate" => ActiveEnhanceScreen::EpurateStuff,
+            "lingshi" | "ling_shi" => ActiveEnhanceScreen::ComposeLingShi,
+            "compose" => ActiveEnhanceScreen::BaguaCompose,
+            "commonenhanceitem" => ActiveEnhanceScreen::CommonEnhance,
+            "equipevolution" => ActiveEnhanceScreen::EquipEvolution,
+            _ => ActiveEnhanceScreen::EnhanceItem,
+        };
+        if self.active_screen == Some(screen_kind) {
+            self.close_all_enhance_screens(ctx.shell);
+            return true;
+        }
+        self.close_all_enhance_screens(ctx.shell);
+        self.active_screen = Some(screen_kind);
+        self.selected_item_id = self.first_candidate_item_id(ctx.session);
+        self.sync_slot_selections(ctx.session);
+        let (legacy_hash, fallback_hash) = Self::preferred_hashes_for(screen_kind);
+        let opened = crate::host::open_preferred_world_screen(
+            ctx.shell,
+            ctx.pak_source,
+            ctx.audio,
+            legacy_hash,
+            fallback_hash,
+            false,
+        );
+        if let Some(open_hash) = opened {
+            if let Some(screen) = ctx
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == open_hash)
+            {
+                bind_common_buttons(screen, ctx.pak_source);
+                let title = match screen_kind {
+                    ActiveEnhanceScreen::EnhanceItem => "ENHANCE ITEM",
+                    ActiveEnhanceScreen::EnhanceItem2 => "ENHANCE ITEM 2",
+                    ActiveEnhanceScreen::BesetItem => "BESET GEM / LINGSHI",
+                    ActiveEnhanceScreen::EquipRecycle => "EQUIP RECYCLE",
+                    ActiveEnhanceScreen::EpurateStone => "EPURATE STONE",
+                    ActiveEnhanceScreen::EpurateStuff => "EPURATE STUFF",
+                    ActiveEnhanceScreen::ComposeLingShi => "LINGSHI COMPOSE",
+                    ActiveEnhanceScreen::BaguaCompose => "BAGUA COMPOSE",
+                    ActiveEnhanceScreen::CommonEnhance => "COMMON ENHANCE",
+                    ActiveEnhanceScreen::EquipEvolution => "EQUIP EVOLUTION",
+                };
+                set_text_prop(screen, "WndTitle", title);
+                set_text_prop(screen, "txtTitle", title);
+            }
+        }
+        true
+    }
+
+    fn handle_ui_action(&mut self, action: &UiAction, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        self.reconcile_open_state(ctx.shell);
+        let UiAction::RunScript(script) = action else {
+            return false;
+        };
+        match script.as_str() {
+            SCRIPT_ENH_CONFIRM => self.submit_primary_action(ctx.session),
+            SCRIPT_ENH_CANCEL => self.submit_cancel_action(ctx.session, ctx.shell),
+            SCRIPT_ENH_MODE_NEXT => {
+                self.enhance_mode_idx = (self.enhance_mode_idx + 1) % ENHANCE_MODES.len();
+                true
+            }
+            SCRIPT_ENH_ITEM_NEXT => {
+                self.cycle_candidate_item(ctx.session);
+                true
+            }
+            SCRIPT_ENH_STONE_NEXT => {
+                self.cycle_secondary_material(ctx.session);
+                true
+            }
+            SCRIPT_ENH_SOCKET_NEXT => {
+                self.beset_socket = (self.beset_socket % 4) + 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn on_input(
+        &mut self,
+        _event: &InputEvent,
+        ctx: &mut ParityModuleCtx<'_>,
+        _result: &mut ShellResult,
+    ) -> bool {
+        self.reconcile_open_state(ctx.shell);
+        false
+    }
+
+    fn tick(&mut self, ctx: &mut ParityModuleCtx<'_>, _metrics: &dyn TextMetrics) {
+        self.reconcile_open_state(ctx.shell);
+    }
+
+    fn draw_screen_overlay(
+        &self,
+        screen: &OpenScreen,
+        part: &mut DrawList,
+        viewport: (i32, i32),
+        session: &GameSession,
+        _last_cursor: PointI,
+        _metrics: &dyn TextMetrics,
+    ) {
+        if !Self::is_own_screen_hash(screen.hash) {
+            return;
+        }
+        prepend_panel_background(
+            screen,
+            part,
+            viewport,
+            [20, 24, 34, 240],
+            [136, 154, 184, 255],
+        );
+        let Some((panel_rect, clip)) = panel_clip_rect(screen, viewport) else {
+            return;
+        };
+
+        let info_rect = RectI::new(
+            panel_rect.x + 16,
+            panel_rect.y + 44,
+            (panel_rect.width - 32).max(120),
+            120,
+        );
+        append_solid_box(
+            part,
+            screen.root,
+            info_rect,
+            [28, 34, 48, 220],
+            [92, 108, 134, 255],
+            clip,
+        );
+
+        let selected = self
+            .selected_item_id
+            .and_then(|id| session.inventory().and_then(|inv| inv.item(id)));
+        let item_line = match selected {
+            Some(placed) => {
+                let tpl_name = session
+                    .item_catalog()
+                    .and_then(|cat| cat.get(placed.item.key))
+                    .map(|t| t.name())
+                    .unwrap_or("Unknown");
+                format!(
+                    "Item #{}: {tpl_name} ({},{},{})",
+                    placed.item.id,
+                    placed.item.key.genre,
+                    placed.item.key.detail,
+                    placed.item.key.particular
+                )
+            }
+            None => "Item: (none selected)".to_owned(),
+        };
+        push_overlay_text(
+            part,
+            screen,
+            clip,
+            RectI::new(info_rect.x + 8, info_rect.y + 8, info_rect.width - 16, 18),
+            &item_line,
+            [235, 240, 250],
+        );
+
+        if let (Some(cat), Some(placed)) = (self.catalog.as_ref(), selected) {
+            let next_lv = placed
+                .item
+                .details
+                .as_ref()
+                .map_or(1, |d| d.fields[0x19].saturating_add(1));
+            if let Some(step) = cat.enhance_step(placed.item.key, next_lv) {
+                let line = format!(
+                    "+{} -> +{} | Rate {}% | Fee {} copper",
+                    next_lv.saturating_sub(1),
+                    step.level,
+                    step.success_odd_1,
+                    step.need_fee_copper
+                );
+                push_overlay_text(
+                    part,
+                    screen,
+                    clip,
+                    RectI::new(info_rect.x + 8, info_rect.y + 30, info_rect.width - 16, 18),
+                    &line,
+                    [255, 220, 140],
+                );
+            } else {
+                let _ = EquipEnhanceKind::for_item_key(placed.item.key);
+            }
+        }
+
+        let mode_line = match self.active_screen {
+            Some(ActiveEnhanceScreen::BesetItem) => format!(
+                "Stone #{} | Socket #{}",
+                selected
+                    .map(|p| self.resolve_beset_stone_id(session, p.item.id))
+                    .unwrap_or(self.beset_stone_id),
+                self.beset_socket.clamp(1, 4)
+            ),
+            Some(ActiveEnhanceScreen::EpurateStone) => {
+                let [p2, p3] = selected
+                    .map(|p| self.resolve_epurate_secondary_ids(session, p.item.id))
+                    .unwrap_or(self.secondary_item_ids);
+                format!("Epurate materials: #{p2}, #{p3}")
+            }
+            Some(ActiveEnhanceScreen::BaguaCompose) => {
+                let ids = collect_bagua_compose_item_ids(session, self.selected_item_id);
+                let count = ids.iter().filter(|&&id| id != 0).count();
+                format!("Bagua slots filled: {count}/10")
+            }
+            _ => {
+                let mode = self.selected_mode();
+                format!(
+                    "Mode: {} (sub 0x{:02x})",
+                    mode.mode_code(),
+                    mode.notify_sub_opcode()
+                )
+            }
+        };
+        push_overlay_text(
+            part,
+            screen,
+            clip,
+            RectI::new(info_rect.x + 8, info_rect.y + 54, info_rect.width - 16, 18),
+            &mode_line,
+            [180, 210, 255],
+        );
+
+        if let Some(msg) = &self.status_banner {
+            push_overlay_text(
+                part,
+                screen,
+                clip,
+                RectI::new(info_rect.x + 8, info_rect.y + 82, info_rect.width - 16, 18),
+                msg,
+                [150, 240, 180],
+            );
+        }
+    }
+
+    fn reset(&mut self) {
+        self.active_screen = None;
+        self.selected_item_id = None;
+        self.enhance_mode_idx = 0;
+        self.beset_socket = 1;
+        self.beset_stone_id = 0;
+        self.secondary_item_ids = [0; 2];
+        self.status_banner = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, EQUIP_SLOT_COUNT};
+    use jx2_protocol::{
+        ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync, ServerPacket,
+    };
+    use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
+    use jx2_ui::LayoutLoader;
+    use jx2_vfs::FindFileMode;
+    use jx2_world::WorldSimulation;
+    use std::path::PathBuf;
+
+    fn real_test_vfs() -> Option<Arc<VirtualFileSystem>> {
+        let client_path = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original");
+        if !client_path.is_dir() {
+            return None;
+        }
+        let data_dir = jx2_vfs::resolve_or_default_child(&client_path, "data");
+        let mut vfs = VirtualFileSystem::new(&client_path, FindFileMode::PakFirst);
+        for pak_name in ["update_c.pak"]
+            .into_iter()
+            .chain(jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            let pak_path = jx2_vfs::resolve_or_default_child(&data_dir, pak_name);
+            let archive = PakArchive::open(pak_path).expect("open pak");
+            vfs.add_package(archive);
+        }
+        Some(Arc::new(vfs))
+    }
+
+    fn test_session_with_weapon(vfs: &Arc<VirtualFileSystem>) -> GameSession {
+        let sim = WorldSimulation::new(Arc::clone(vfs)).expect("sim");
+        let mut session = GameSession::new(sim);
+        let slots: Vec<_> = (0..EQUIP_SLOT_COUNT as u8)
+            .map(EquipmentSlot::new)
+            .collect();
+        session
+            .configure_items(vfs, &default_profile_rooms(), &slots)
+            .expect("configure items");
+        let pkt = ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            777,
+            0,
+            0,
+            1,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_BAG, 0, 0),
+        )));
+        let mut d = ProtocolDispatcher::new();
+        let bytes = d.encode_s2c(&pkt).unwrap().to_vec();
+        assert!(session.feed_network_frame(&bytes));
+        let _ = session.drain_outbound_packets();
+        session
+    }
+
+    #[test]
+    fn enhance_screens_emit_verified_c2s_packets_and_render_overlays() {
+        let Some(vfs) = real_test_vfs() else {
+            return;
+        };
+        let mut state = EnhanceUiState::default();
+        let mut docs = Vec::new();
+        state.default_layouts(&mut docs);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut session = test_session_with_weapon(&vfs);
+        let metrics = FixedMetrics { per_char: 7 };
+
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: Some(&vfs),
+            audio: None,
+            last_cursor: PointI::new(0, 0),
+            now_ms: 100,
+        };
+
+        // 1. KUiEnhanceItem: cycles mode and sends C2S 0x26 with verified sub-opcodes (never 0x1f).
+        assert!(state.handle_open_target(OpenTarget::Enhance, "enhance", &mut ctx));
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ENH_CONFIRM.into()), &mut ctx));
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ENH_MODE_NEXT.into()), &mut ctx));
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ENH_CONFIRM.into()), &mut ctx));
+
+        let screen = ctx.shell.screens().last().expect("enhance screen");
+        let mut dl = DrawList::default();
+        state.draw_screen_overlay(
+            screen,
+            &mut dl,
+            (800, 600),
+            ctx.session,
+            PointI::new(0, 0),
+            &metrics,
+        );
+        assert!(dl.stats.texts >= 2);
+
+        // 2. KUiEnhanceItem2: C2S 0x30 + C2S 0x31 on cancel.
+        assert!(state.handle_open_target(OpenTarget::Enhance, "enhance2", &mut ctx));
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ENH_CONFIRM.into()), &mut ctx));
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ENH_CANCEL.into()), &mut ctx));
+
+        // 3. KUiBesetItem (0x2c) and KUiEquipRecycle (blocked for non-recyclable (0,0,1), allowed for (0,148,53)).
+        assert!(state.handle_open_target(OpenTarget::Enhance, "beset", &mut ctx));
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ENH_CONFIRM.into()), &mut ctx));
+        assert!(state.handle_open_target(OpenTarget::Enhance, "equiprecycle", &mut ctx));
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ENH_CONFIRM.into()), &mut ctx));
+        assert!(state
+            .status_banner
+            .as_deref()
+            .is_some_and(|s| s.contains("cannot be recycled")));
+
+        let recyclable = ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            778,
+            0,
+            148,
+            53,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_BAG, 1, 0),
+        )));
+        let mut d = ProtocolDispatcher::new();
+        let bytes = d.encode_s2c(&recyclable).unwrap().to_vec();
+        assert!(ctx.session.feed_network_frame(&bytes));
+        state.selected_item_id = Some(778);
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ENH_CONFIRM.into()), &mut ctx));
+
+        let sent = ctx.session.drain_outbound_packets();
+        assert_eq!(sent.len(), 6);
+        assert_eq!(
+            sent[0],
+            ClientPacket::Notify(C2sNotifyEnvelope::Standard(C2sNotify::new(0x0f, 777)))
+        );
+        assert_eq!(
+            sent[1],
+            ClientPacket::Notify(C2sNotifyEnvelope::Standard(C2sNotify::new(0x2b, 777)))
+        );
+        assert!(matches!(sent[2], ClientPacket::ItemEnhance2(_)));
+        assert_eq!(
+            sent[3],
+            ClientPacket::CleanEnhance2Room(C2sCleanEnhance2Room {
+                param1: 0,
+                param2: u16::MAX
+            })
+        );
+        assert!(matches!(sent[4], ClientPacket::ItemBeset(p) if p.param1 == 777));
+        assert_eq!(
+            sent[5],
+            ClientPacket::Notify(C2sNotifyEnvelope::Standard(C2sNotify::new(0x4d, 778)))
+        );
+        let _ = ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 1,
+        };
+    }
+
+    #[test]
+    fn smart_esc_reconcile_and_beset_epurate_bagua_populate_inventory_ids() {
+        let Some(vfs) = real_test_vfs() else {
+            return;
+        };
+        let mut state = EnhanceUiState::default();
+        let mut docs = Vec::new();
+        state.default_layouts(&mut docs);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut session = test_session_with_weapon(&vfs);
+        let mut d = ProtocolDispatcher::new();
+        // Add two stones/materials to bag (ids 801, 802) and one item in ROOM_ENHANCE (id 803).
+        for (id, genre, detail, particular, room, x) in [
+            (801u32, 2u8, 1u8, 198u16, ROOM_BAG, 1u8),
+            (802u32, 2u8, 1u8, 198u16, ROOM_BAG, 2u8),
+            (803u32, 2u8, 1u8, 198u16, ROOM_ENHANCE, 0u8),
+        ] {
+            let pkt = ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+                id,
+                genre,
+                detail,
+                particular,
+                1,
+                0,
+                ItemGridCoord::new(room, x, 0),
+            )));
+            let bytes = d.encode_s2c(&pkt).unwrap().to_vec();
+            assert!(session.feed_network_frame(&bytes));
+        }
+        let _ = session.drain_outbound_packets();
+
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: Some(&vfs),
+            audio: None,
+            last_cursor: PointI::new(0, 0),
+            now_ms: 100,
+        };
+
+        // SmartEsc closes the shell screen without calling module; reopening on first press must succeed.
+        assert!(state.handle_open_target(OpenTarget::Enhance, "enhance", &mut ctx));
+        assert!(ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| EnhanceUiState::is_own_screen_hash(s.hash)));
+        assert!(ctx.shell.smart_esc().is_some());
+        assert!(!ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| EnhanceUiState::is_own_screen_hash(s.hash)));
+        assert!(state.handle_open_target(OpenTarget::Enhance, "enhance", &mut ctx));
+        assert!(
+            ctx.shell
+                .screens()
+                .iter()
+                .any(|s| EnhanceUiState::is_own_screen_hash(s.hash)),
+            "pressing open after SmartEsc must reopen on the first press"
+        );
+
+        // BesetItem resolves stone & selectable socket from inventory/buttons rather than 0.
+        assert!(state.handle_open_target(OpenTarget::Enhance, "beset", &mut ctx));
+        assert!(state.handle_ui_action(
+            &UiAction::RunScript(SCRIPT_ENH_SOCKET_NEXT.into()),
+            &mut ctx
+        ));
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ENH_CONFIRM.into()), &mut ctx));
+
+        // EpurateStone populates param2/param3 from bag/enhance materials rather than 0s.
+        assert!(state.handle_open_target(OpenTarget::Enhance, "stoneepurate", &mut ctx));
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ENH_CONFIRM.into()), &mut ctx));
+
+        // BaguaCompose populates item_ids from inventory items and owns 0x14f2_0c20.
+        assert!(EnhanceUiState::is_own_screen_hash(
+            LEGACY_BAGUA_COMPOSE_ENH_HASH
+        ));
+        assert!(state.handle_open_target(OpenTarget::Enhance, "compose", &mut ctx));
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ENH_CONFIRM.into()), &mut ctx));
+
+        let sent = ctx.session.drain_outbound_packets();
+        assert_eq!(sent.len(), 3);
+        assert_eq!(
+            sent[0],
+            ClientPacket::ItemBeset(C2sItemBeset {
+                param1: 777,
+                param2: 803,
+                param3: 2,
+                param4: 0,
+            })
+        );
+        assert_eq!(
+            sent[1],
+            ClientPacket::StoneEpurate(C2sStoneEpurate {
+                param1: 777,
+                param2: 803,
+                param3: 801,
+            })
+        );
+        match &sent[2] {
+            ClientPacket::BaGuaSuit(pkt) => match pkt.as_ref() {
+                C2sBaGuaSuit::Sub2 { item_ids, .. } => {
+                    assert_eq!(item_ids[0], 777);
+                    assert_eq!(item_ids[1], 803);
+                    assert_eq!(item_ids[2], 801);
+                    assert_eq!(item_ids[3], 802);
+                }
+                other => panic!("expected BaGuaSuit::Sub2, got {other:?}"),
+            },
+            other => panic!("expected BaGuaSuit, got {other:?}"),
+        }
+    }
+}

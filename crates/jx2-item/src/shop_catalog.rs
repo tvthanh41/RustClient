@@ -1,6 +1,7 @@
+use std::collections::HashMap;
 use std::path::Path;
 
-use jx2_data::{load_tab_bytes_from_vfs, tcvn3_to_utf8, DataError};
+use jx2_data::{decode_text, load_tab_bytes_from_vfs, tcvn3_to_utf8, DataError, IniDocument};
 use jx2_vfs::Vfs;
 
 use crate::ItemKey;
@@ -10,6 +11,25 @@ pub const BUYSELL_TAB_PATH: &str = r"\settings\buysell.txt";
 
 /// Virtual path to the goods definition table (`KBuySell::Init`, `4,490` entries).
 pub const GOODS_TAB_PATH: &str = r"\settings\goods.txt";
+
+/// Virtual path to the Imperial Bureau (IBShop) catalog (`\settings\item\ib.txt`).
+pub const IB_TAB_PATH: &str = r"\settings\item\ib.txt";
+
+/// Virtual path to IBShop category metadata (`\settings\item\ibsort.ini`).
+pub const IB_SORT_INI_PATH: &str = r"\settings\item\ibsort.ini";
+
+/// Virtual path to VIP card configuration (`\settings\vip_card.txt`, `KVipCardConfig::Init`).
+pub const VIP_CARD_TAB_PATH: &str = r"\settings\vip_card.txt";
+
+/// Virtual path to the coin item key definition (`\settings\item\coin.txt`).
+pub const COIN_TAB_PATH: &str = r"\settings\item\coin.txt";
+
+/// Default coin item key `(2, 1, 198)` verified in `\settings\item\coin.txt` (`z_unpacked.exe VA 0x008603ae`).
+pub const DEFAULT_COIN_ITEM_KEY: ItemKey = ItemKey {
+    genre: 2,
+    detail: 1,
+    particular: 198,
+};
 
 /// Errors returned when loading or parsing `\settings\buysell.txt` and `\settings\goods.txt`.
 #[derive(Debug, thiserror::Error)]
@@ -349,6 +369,374 @@ fn parse_i32_cell(cell: Option<&[u8]>, line: usize, field: &str) -> Result<i32, 
         line,
         reason: format!("invalid integer `{text}` in {field}"),
     })
+}
+
+/// IBShop sort/tab entry parsed from `\settings\item\ibsort.ini`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IbSortCategory {
+    pub sort_id: u8,
+    pub name: String,
+    pub description: String,
+}
+
+/// One product entry parsed from `\settings\item\ib.txt`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IbShopItem {
+    pub sort: u8,
+    pub page: u8,
+    pub pos: u16,
+    pub x: u8,
+    pub y: u8,
+    pub name: String,
+    pub info: String,
+    pub give_type: u8,
+    pub give_item: ItemKey,
+    pub give_count: u32,
+    pub want_type: u8,
+    pub want_item: Option<ItemKey>,
+    pub want_count: u32,
+    pub time_limit: u32,
+    pub day_limit: u32,
+}
+
+/// One VIP card row parsed from `\settings\vip_card.txt`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VipCardEntry {
+    pub id: u32,
+    pub enabled: bool,
+    pub name: String,
+    pub item_key: ItemKey,
+    pub start_time: String,
+    pub end_time: String,
+    pub duration_days: u32,
+}
+
+/// Loaded IBShop (`ib.txt`, `ibsort.ini`), VIP card (`vip_card.txt`), and Coin (`coin.txt`) catalog.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IbShopCatalog {
+    pub coin_key: ItemKey,
+    pub sorts: Vec<IbSortCategory>,
+    pub items: Vec<IbShopItem>,
+    pub vip_cards: Vec<VipCardEntry>,
+}
+
+impl Default for IbShopCatalog {
+    fn default() -> Self {
+        Self {
+            coin_key: DEFAULT_COIN_ITEM_KEY,
+            sorts: Vec::new(),
+            items: Vec::new(),
+            vip_cards: Vec::new(),
+        }
+    }
+}
+
+impl IbShopCatalog {
+    /// Loads `\settings\item\ib.txt`, `\settings\item\ibsort.ini`, `\settings\vip_card.txt`,
+    /// and optional `\settings\item\coin.txt` from `Vfs`.
+    pub fn from_vfs(vfs: &Vfs) -> Result<Self, ShopCatalogError> {
+        let ib_bytes = load_tab_bytes_from_vfs(vfs, IB_TAB_PATH).map_err(|source| {
+            ShopCatalogError::Table {
+                path: IB_TAB_PATH.to_owned(),
+                source,
+            }
+        })?;
+        let ibsort_bytes = match load_tab_bytes_from_vfs(vfs, IB_SORT_INI_PATH) {
+            Ok(bytes) => Some(bytes),
+            Err(DataError::FileNotFound(_)) => None,
+            Err(source) => {
+                return Err(ShopCatalogError::Table {
+                    path: IB_SORT_INI_PATH.to_owned(),
+                    source,
+                })
+            }
+        };
+        let vip_bytes = match load_tab_bytes_from_vfs(vfs, VIP_CARD_TAB_PATH) {
+            Ok(bytes) => Some(bytes),
+            Err(DataError::FileNotFound(_)) => None,
+            Err(source) => {
+                return Err(ShopCatalogError::Table {
+                    path: VIP_CARD_TAB_PATH.to_owned(),
+                    source,
+                })
+            }
+        };
+        let coin_bytes = match load_tab_bytes_from_vfs(vfs, COIN_TAB_PATH) {
+            Ok(bytes) => Some(bytes),
+            Err(DataError::FileNotFound(_)) => None,
+            Err(source) => {
+                return Err(ShopCatalogError::Table {
+                    path: COIN_TAB_PATH.to_owned(),
+                    source,
+                })
+            }
+        };
+        Self::from_bytes(
+            &ib_bytes,
+            ibsort_bytes.as_deref(),
+            vip_bytes.as_deref(),
+            coin_bytes.as_deref(),
+        )
+    }
+
+    pub fn from_vfs_optional(vfs: &Vfs) -> Result<Option<Self>, ShopCatalogError> {
+        match load_tab_bytes_from_vfs(vfs, IB_TAB_PATH) {
+            Ok(_) => Self::from_vfs(vfs).map(Some),
+            Err(DataError::FileNotFound(_)) => Ok(None),
+            Err(source) => Err(ShopCatalogError::Table {
+                path: IB_TAB_PATH.to_owned(),
+                source,
+            }),
+        }
+    }
+
+    pub fn from_bytes(
+        ib_bytes: &[u8],
+        ibsort_bytes: Option<&[u8]>,
+        vip_bytes: Option<&[u8]>,
+        coin_bytes: Option<&[u8]>,
+    ) -> Result<Self, ShopCatalogError> {
+        let coin_key = coin_bytes
+            .and_then(parse_coin_txt)
+            .unwrap_or(DEFAULT_COIN_ITEM_KEY);
+        let sorts = ibsort_bytes.map(parse_ibsort_ini).unwrap_or_default();
+        let items = parse_ib_items(ib_bytes);
+        let vip_cards = vip_bytes.map(parse_vip_cards).unwrap_or_default();
+        Ok(Self {
+            coin_key,
+            sorts,
+            items,
+            vip_cards,
+        })
+    }
+
+    #[must_use]
+    pub fn items_for(&self, sort: u8, page: u8) -> Vec<&IbShopItem> {
+        self.items
+            .iter()
+            .filter(|item| item.sort == sort && item.page == page)
+            .collect()
+    }
+
+    #[must_use]
+    pub fn pages_for_sort(&self, sort: u8) -> Vec<u8> {
+        let mut pages: Vec<u8> = self
+            .items
+            .iter()
+            .filter(|item| item.sort == sort)
+            .map(|item| item.page)
+            .collect();
+        pages.sort_unstable();
+        pages.dedup();
+        pages
+    }
+
+    #[must_use]
+    pub fn find_item(&self, sort: u8, page: u8, pos: u16) -> Option<&IbShopItem> {
+        self.items
+            .iter()
+            .find(|item| item.sort == sort && item.page == page && item.pos == pos)
+    }
+}
+
+fn parse_coin_txt(bytes: &[u8]) -> Option<ItemKey> {
+    let lines = split_tsv_lines(bytes);
+    let data = lines.get(1)?;
+    let cols: Vec<&[u8]> = data.split(|&b| b == b'\t').collect();
+    let genre = std::str::from_utf8(cols.first()?.trim_ascii())
+        .ok()?
+        .parse::<u8>()
+        .ok()?;
+    let detail = std::str::from_utf8(cols.get(1)?.trim_ascii())
+        .ok()?
+        .parse::<u8>()
+        .ok()?;
+    let particular = std::str::from_utf8(cols.get(2)?.trim_ascii())
+        .ok()?
+        .parse::<u16>()
+        .ok()?;
+    Some(ItemKey {
+        genre,
+        detail,
+        particular,
+    })
+}
+
+fn parse_ibsort_ini(bytes: &[u8]) -> Vec<IbSortCategory> {
+    let text = decode_text(bytes);
+    let Ok(ini) = IniDocument::parse(&text) else {
+        return Vec::new();
+    };
+    let Some(section) = ini.section("Main") else {
+        return Vec::new();
+    };
+    let mut by_id: HashMap<u8, (String, String)> = HashMap::new();
+    for (k, v) in section {
+        if let Some(id_str) = k.strip_suffix("_Name") {
+            if let Ok(sort_id) = id_str.trim().parse::<u8>() {
+                by_id.entry(sort_id).or_default().0 = v.clone();
+            }
+        } else if let Some(id_str) = k.strip_suffix("_Desc") {
+            if let Ok(sort_id) = id_str.trim().parse::<u8>() {
+                by_id.entry(sort_id).or_default().1 = v.clone();
+            }
+        }
+    }
+    let mut out: Vec<IbSortCategory> = by_id
+        .into_iter()
+        .map(|(sort_id, (name, description))| IbSortCategory {
+            sort_id,
+            name,
+            description,
+        })
+        .collect();
+    out.sort_by_key(|c| c.sort_id);
+    out
+}
+
+fn parse_ib_items(bytes: &[u8]) -> Vec<IbShopItem> {
+    let lines = split_tsv_lines(bytes);
+    let Some(header) = lines.first() else {
+        return Vec::new();
+    };
+    let cols_hdr: Vec<String> = header
+        .split(|&b| b == b'\t')
+        .map(|c| tcvn3_to_utf8(c.trim_ascii()).trim().to_string())
+        .collect();
+    let idx_of = |name: &str| cols_hdr.iter().position(|c| c == name);
+    let mut per_page_pos: HashMap<(u8, u8), u16> = HashMap::new();
+    let mut items = Vec::new();
+
+    for line in lines.iter().skip(1) {
+        if line.trim_ascii().is_empty() {
+            continue;
+        }
+        let cols: Vec<&[u8]> = line.split(|&b| b == b'\t').collect();
+        let get_u32 = |name: &str| -> Option<u32> {
+            let idx = idx_of(name)?;
+            let raw = std::str::from_utf8(cols.get(idx)?.trim_ascii()).ok()?;
+            raw.parse::<i32>().ok().and_then(|v| u32::try_from(v).ok())
+        };
+        let get_str = |name: &str| -> String {
+            idx_of(name)
+                .and_then(|idx| cols.get(idx))
+                .map(|b| tcvn3_to_utf8(b).trim().to_string())
+                .unwrap_or_default()
+        };
+
+        let Some(sort) = get_u32("Sort").and_then(|v| u8::try_from(v).ok()) else {
+            continue;
+        };
+        let Some(page) = get_u32("Page").and_then(|v| u8::try_from(v).ok()) else {
+            continue;
+        };
+        let x = get_u32("X").and_then(|v| u8::try_from(v).ok()).unwrap_or(1);
+        let y = get_u32("Y").and_then(|v| u8::try_from(v).ok()).unwrap_or(1);
+        let pos_entry = per_page_pos.entry((sort, page)).or_insert(0);
+        let pos = *pos_entry;
+        *pos_entry = pos.saturating_add(1);
+
+        let give_item = ItemKey {
+            genre: get_u32("GiveItem1Genre")
+                .and_then(|v| u8::try_from(v).ok())
+                .unwrap_or(0),
+            detail: get_u32("GiveItem1Detail")
+                .and_then(|v| u8::try_from(v).ok())
+                .unwrap_or(0),
+            particular: get_u32("GiveItem1Particular")
+                .and_then(|v| u16::try_from(v).ok())
+                .unwrap_or(0),
+        };
+        let want_item = match (
+            get_u32("WantItem1Genre").and_then(|v| u8::try_from(v).ok()),
+            get_u32("WantItem1Detail").and_then(|v| u8::try_from(v).ok()),
+            get_u32("WantItem1Particular").and_then(|v| u16::try_from(v).ok()),
+        ) {
+            (Some(genre), Some(detail), Some(particular)) => Some(ItemKey {
+                genre,
+                detail,
+                particular,
+            }),
+            _ => None,
+        };
+
+        items.push(IbShopItem {
+            sort,
+            page,
+            pos,
+            x,
+            y,
+            name: get_str("Description"),
+            info: get_str("Information"),
+            give_type: get_u32("GiveItem1Type")
+                .and_then(|v| u8::try_from(v).ok())
+                .unwrap_or(0),
+            give_item,
+            give_count: get_u32("GiveItem1Count").unwrap_or(1),
+            want_type: get_u32("WantItem1Type")
+                .and_then(|v| u8::try_from(v).ok())
+                .unwrap_or(0),
+            want_item,
+            want_count: get_u32("WantItem1Count").unwrap_or(0),
+            time_limit: get_u32("TimeLimit").unwrap_or(0),
+            day_limit: get_u32("DayLimit").unwrap_or(0),
+        });
+    }
+    items
+}
+
+fn parse_vip_cards(bytes: &[u8]) -> Vec<VipCardEntry> {
+    let lines = split_tsv_lines(bytes);
+    let Some(header) = lines.first() else {
+        return Vec::new();
+    };
+    let cols_hdr: Vec<String> = header
+        .split(|&b| b == b'\t')
+        .map(|c| tcvn3_to_utf8(c.trim_ascii()).trim().to_string())
+        .collect();
+    let idx_of = |name: &str| cols_hdr.iter().position(|c| c == name);
+    let mut out = Vec::new();
+    // Skip row 1 (header) and row 2 (Vietnamese guidance); non-numeric IDs are ignored.
+    for line in lines.iter().skip(1) {
+        let cols: Vec<&[u8]> = line.split(|&b| b == b'\t').collect();
+        let get_u32 = |name: &str| -> Option<u32> {
+            let idx = idx_of(name)?;
+            std::str::from_utf8(cols.get(idx)?.trim_ascii())
+                .ok()?
+                .parse::<u32>()
+                .ok()
+        };
+        let get_str = |name: &str| -> String {
+            idx_of(name)
+                .and_then(|idx| cols.get(idx))
+                .map(|b| tcvn3_to_utf8(b).trim().to_string())
+                .unwrap_or_default()
+        };
+        let Some(id) = get_u32("ID") else {
+            continue;
+        };
+        let (Some(genre), Some(detail), Some(particular)) = (
+            get_u32("G").and_then(|v| u8::try_from(v).ok()),
+            get_u32("D").and_then(|v| u8::try_from(v).ok()),
+            get_u32("P").and_then(|v| u16::try_from(v).ok()),
+        ) else {
+            continue;
+        };
+        out.push(VipCardEntry {
+            id,
+            enabled: get_u32("Switch").unwrap_or(0) != 0,
+            name: get_str("Name"),
+            item_key: ItemKey {
+                genre,
+                detail,
+                particular,
+            },
+            start_time: get_str("StartTime"),
+            end_time: get_str("EndTime"),
+            duration_days: get_u32("Time").unwrap_or(0),
+        });
+    }
+    out
 }
 
 fn parse_u8_cell(cell: Option<&[u8]>, line: usize, field: &str) -> Result<u8, ShopCatalogError> {

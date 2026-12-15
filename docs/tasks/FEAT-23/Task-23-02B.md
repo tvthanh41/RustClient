@@ -1,6 +1,6 @@
 # TASK-23-02B: [SUBAGENT-02] Implement Enhancement, Bagua/Gem Socketing, Crafting, IBShop & `C2S 0x51`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-23)
 - **Branch:** feat/FEAT-23-full-legacy-parity
 - **Estimate:** 5h — stop and re-plan before exceeding 7h
@@ -37,12 +37,12 @@ Expect: enhance, Bagua, craft, and IBShop tests pass, 0 failed.
 - `crates/jx2-screens/src/{host.rs,role_preview.rs}`, `crates/jx2-app/src/game_session.rs`, `crates/jx2-protocol/**`.
 
 ## Done when
-- [ ] Enhance, Bagua, Gem, Suit, WeaponEffect, LifeSkill recipe/gather, and IBShop tables load from VFS (`ItemCatalog` / new `jx2-item` modules)
-- [ ] `C2S 0x51 CatchLifeSkill` and item enhance/socket/craft/IBShop flows are wired end-to-end via `host/{enhance,crafting,ib_shop}.rs`
-- [ ] Test `parity_enhance_craft_tests` passes in `crates/jx2-item/tests/parity_enhance_craft_tests.rs`
-- [ ] Scoped tests pass: `cargo test -p jx2-item --lib`, `cargo test -p jx2-item --test parity_enhance_craft_tests --test item_catalog_tests --test shop_catalog_tests`, `cargo test -p jx2-app --test shop_session_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-item -p jx2-app -p jx2-screens --lib -- -D warnings` and `cargo fmt -p jx2-item -p jx2-app -p jx2-screens -- --check`
-- [ ] Sweep: `CoinCurrencyUnsupported` no longer blocks valid IB/coin shop items
+- [x] Enhance, Bagua, Gem, Suit, WeaponEffect, LifeSkill recipe/gather, and IBShop tables load from VFS (`ItemCatalog` / new `jx2-item` modules)
+- [x] `C2S 0x51 CatchLifeSkill` and item enhance/socket/craft/IBShop flows are wired end-to-end via `host/{enhance,crafting,ib_shop}.rs`
+- [x] Test `parity_enhance_craft_tests` passes in `crates/jx2-item/tests/parity_enhance_craft_tests.rs`
+- [x] Scoped tests pass: `cargo test -p jx2-item --lib`, `cargo test -p jx2-item --test parity_enhance_craft_tests --test item_catalog_tests --test shop_catalog_tests`, `cargo test -p jx2-app --test shop_session_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-item -p jx2-app -p jx2-screens --lib -- -D warnings` and `cargo fmt -p jx2-item -p jx2-app -p jx2-screens -- --check`
+- [x] Sweep: `CoinCurrencyUnsupported` no longer blocks valid IB/coin shop items
 
 ## Log (one line per work session, maximum 5)
-- (Planned)
+- 2026-12-15: Completed via Swarm (`exec-7-r` / `fix-7-1` `gemini-4-hydrogen-high`, `review-7-2` `gemini-4-neon-high` APPROVED).

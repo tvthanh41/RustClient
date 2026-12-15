@@ -89,6 +89,7 @@ pub struct ItemTemplate {
     restores_mana: bool,
     has_script: bool,
     consumable_duration_secs: Option<i32>,
+    script_path: Option<String>,
     trade_flag_raw: Option<i32>,
     drop_flag_raw: Option<i32>,
 }
@@ -238,6 +239,12 @@ impl ItemTemplate {
     #[must_use]
     pub fn has_script(&self) -> bool {
         self.has_script
+    }
+
+    /// Script path from `col[23]` when present (`[item+0xba4]`, `0x004cff10`).
+    #[must_use]
+    pub fn script_path(&self) -> Option<&str> {
+        self.script_path.as_deref()
     }
 
     /// Positive consumable effect duration in whole seconds from `usable.txt` `col[15]` (`genre == 1`).
@@ -475,7 +482,13 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
                 })
             });
 
-        let has_script = cols.get(23).is_some_and(|c| !c.trim_ascii().is_empty());
+        let script_path = cols
+            .get(23)
+            .map(|c| c.trim_ascii())
+            .filter(|c| !c.is_empty())
+            .map(|c| jx2_data::decode_text(c).trim().to_string())
+            .filter(|s| !s.is_empty());
+        let has_script = script_path.is_some();
         // Consumable duration col[15] is loaded only for genre == 1 (`0x004c711c..0x004c7161`).
         let consumable_duration_secs = if genre == 1 {
             parse_optional_int(cols.get(15).copied()).filter(|&secs| secs > 0)
@@ -523,6 +536,7 @@ fn parse_table_into(bytes: &[u8], templates: &mut HashMap<ItemKey, ItemTemplate>
                 restores_mana,
                 has_script,
                 consumable_duration_secs,
+                script_path,
                 trade_flag_raw,
                 drop_flag_raw,
             },

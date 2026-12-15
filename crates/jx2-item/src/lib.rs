@@ -1,6 +1,8 @@
 mod attributes;
 mod book;
 mod catalog;
+pub mod craft;
+pub mod enhance;
 mod equip_shop;
 mod equipment;
 mod inventory;
@@ -19,6 +21,35 @@ pub use book::{
     BOOK_LEVEL_UP_TAB_PATH,
 };
 pub use catalog::{ItemCatalog, ItemCatalogError, ItemKey, ItemTemplate};
+pub use craft::{
+    ComposeSkillDef, CraftCatalog, CraftCatalogError, CraftRecipeDef, GatherMapEntry,
+    GatherSkillDef, GatherToolDef, RecipeIngredient, SilingMountBaseItem, SilingMountMaterial,
+    COMPOSE_PRICE_TAB_PATH, COMPOSE_RATE_TAB_PATH, COMPOSE_RECIPE_TAB_PATH, GATHER_MAP_INI_PATH,
+    GATHER_TOOL_TAB_PATH, SILING_MOUNT_BASEITEM_TAB_PATH, SILING_MOUNT_CHANCE_DESC_TAB_PATH,
+    SILING_MOUNT_CHANCE_TAB_PATH, SILING_MOUNT_MATERIAL_TAB_PATH, SKILLS_COMPOSE_TAB_PATH,
+    SKILLS_COMPOSE_TYPE_TAB_PATH, SKILLS_GATHER_TAB_PATH,
+};
+pub use enhance::{
+    ArmoryStepRow, AttrTransformRow, BaguaRawStoneRow, BaguaSuitDef, BaguaSuitPart,
+    BaguaTakeOutRateRow, CommonEnhanceGemRow, CommonEnhanceSimpleRow, EnhanceActionMode,
+    EnhanceCatalog, EnhanceCatalogError, EnhanceMaterialReq, EnhanceStepRow, EpurateOddsRow,
+    EpurateTypeRow, EquipEnhanceKind, GdpPattern, GemDef, LingShiAttrRow, LingShiLevelSpec,
+    LingqiBandRates, LuckyEnhanceRow, MagicDescCatalog, StoneLimitRow, SuitAttributeEntry,
+    TwinDiagramRow, WeaponEffectActiveInfo, WeaponEffectAttributeRow, WeaponEffectDisplayRow,
+    WeaponEffectInfo, WeaponEffectLegacyRow, WeaponEffectMatchRow, ARMORY_ADVANCE_TAB_PATH,
+    ARMORY_LEVEL_TAB_PATH, ARMORY_QUALITY_TAB_PATH, ARMORY_REBUILD_TAB_PATH,
+    ATTR_TRANSFORM_TAB_PATH, BADGE_ENHANCE_TAB_PATH, BA_GUA_ATTR_ACTIVE_TAB_PATH,
+    BA_GUA_SUIT_RAW_STONE_TAB_PATH, BA_GUA_SUIT_SCATTER_TAB_PATH, BA_GUA_SUIT_TAB_PATH,
+    BA_GUA_SUIT_TAKE_OUT_RATE_TAB_PATH, CAPE_ENHANCE_TAB_PATH, CAP_ENHANCE_TAB_PATH,
+    CLOTH_ENHANCE_TAB_PATH, COMMON_ENHANCE_EMBROIDERY_TAB_PATH, COMMON_ENHANCE_GEM_TAB_PATH,
+    COMMON_ENHANCE_UNBIND_TAB_PATH, CUT_BLOCK_LEVEL_TAB_PATH, EPURATE_ODDS_TAB_PATH,
+    EPURATE_TYPE_TAB_PATH, FOOT_ENHANCE_TAB_PATH, ITEM_GEM_TAB_PATH, ITEM_WEAPON_EFFECT_TAB_PATH,
+    LINGSHI_ATTR_TAB_PATH, LUCKY_ENHANCE_TAB_PATH, MAGICDESC_INI_PATH, PET_SWORD_LEVEL_TAB_PATH,
+    SHOE_ENHANCE_TAB_PATH, STONELIM_TAB_PATH, SUIT_ATTRIBUTE_TAB_PATH, SUIT_NAME_TAB_PATH,
+    TWIN_DIAGRAM_TAB_PATH, WEAPON_EFFECT_ACTIVE_INFO_TAB_PATH,
+    WEAPON_EFFECT_ATTRIBUTE_MATCH_TAB_PATH, WEAPON_EFFECT_ATTRIBUTE_TAB_PATH,
+    WEAPON_EFFECT_DISPLAY_INFO_TAB_PATH, WEAPON_EFFECT_TAB_PATH, WEAPON_ENHANCE_TAB_PATH,
+};
 pub use equip_shop::{
     EquipShopCatalog, EquipShopCatalogError, EquipShopDef, EquipShopExchange, EquipShopGood,
     EquipShopItemSpec, EquipShopVMoneyCost, EQUIP_SHOP_EXCHANGE_TAB_PATH,
@@ -44,6 +75,7 @@ pub use permissions::{
     ItemPermissionState, ItemPermissions, EQUIP_RECYCLE_ENHANCE_TAB_PATH, EQUIP_RECYCLE_TAB_PATH,
 };
 pub use shop_catalog::{
-    parse_buysell_cell, GoodsEntry, ShopCatalog, ShopCatalogError, ShopGoodsEntry,
-    BUYSELL_TAB_PATH, GOODS_TAB_PATH,
+    parse_buysell_cell, GoodsEntry, IbShopCatalog, IbShopItem, IbSortCategory, ShopCatalog,
+    ShopCatalogError, ShopGoodsEntry, VipCardEntry, BUYSELL_TAB_PATH, COIN_TAB_PATH,
+    DEFAULT_COIN_ITEM_KEY, GOODS_TAB_PATH, IB_SORT_INI_PATH, IB_TAB_PATH, VIP_CARD_TAB_PATH,
 };

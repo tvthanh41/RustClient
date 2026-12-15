@@ -1,6 +1,10 @@
+use std::collections::BTreeSet;
+use std::num::NonZeroU16;
+
 use jx2_item::{
     EquipShopCatalog, EquipShopExchange, EquipShopGood, EquipShopItemSpec, EquipShopVMoneyCost,
-    ItemCatalog, ItemInstance, ShopCatalog, ShopGoodsEntry,
+    IbShopCatalog, IbShopItem, IbSortCategory, InventoryState, ItemCatalog, ItemInstance, ItemKey,
+    ShopCatalog, ShopGoodsEntry, DEFAULT_COIN_ITEM_KEY, ROOM_BAG,
 };
 use jx2_protocol::{C2sNotifyBig, C2sPlayerBuyCmd, C2sRepairItem};
 
@@ -496,6 +500,42 @@ impl MerchantShopState {
         C2sPlayerBuyCmd::for_bag(buy_idx, count).map_err(|_| ShopError::InvalidCount)
     }
 
+    /// Coin-aware merchant purchase validator (`entry.coin > 0` checks `coin_balance` instead of
+    /// returning `CoinCurrencyUnsupported`). Keeps `validate_buy` unchanged for silver-only callers.
+    pub fn validate_buy_with_coin(
+        &self,
+        catalog: Option<&ShopCatalog>,
+        bag_silver: i32,
+        coin_balance: u32,
+        buy_idx: u8,
+        count: u16,
+    ) -> Result<C2sPlayerBuyCmd, CoinShopError> {
+        if !self.is_open {
+            return Err(CoinShopError::NotOpen);
+        }
+        if !(SHOP_MIN_BUY_COUNT..=SHOP_MAX_BUY_COUNT).contains(&count) {
+            return Err(CoinShopError::InvalidCount);
+        }
+        let catalog = catalog.ok_or(CoinShopError::CatalogNotConfigured)?;
+        let entry = catalog
+            .shop_item(self.shop_id, buy_idx)
+            .ok_or(CoinShopError::ItemNotFound)?;
+        if entry.coin > 0 {
+            let total_coin = u64::from(entry.coin).saturating_mul(u64::from(count));
+            if total_coin > u64::from(coin_balance) {
+                return Err(CoinShopError::InsufficientCoins);
+            }
+        } else {
+            let unit_price = scale_shop_silver_price(entry.price_copper, self.price_rate);
+            let total_cost = u64::from(unit_price).saturating_mul(u64::from(count));
+            let available_silver = u64::try_from(bag_silver.max(0)).unwrap_or(0);
+            if total_cost > available_silver {
+                return Err(CoinShopError::InsufficientSilver);
+            }
+        }
+        C2sPlayerBuyCmd::for_bag(buy_idx, count).map_err(|_| CoinShopError::InvalidCount)
+    }
+
     #[must_use]
     pub fn project_view(
         &self,
@@ -965,5 +1005,271 @@ impl EquipShopState {
             page_goods,
             all_goods,
         }
+    }
+}
+
+/// Errors for coin-aware merchant and IBShop purchases (`InsufficientCoins` rather than `CoinCurrencyUnsupported`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum CoinShopError {
+    #[error("local player is not connected")]
+    Disconnected,
+    #[error("inventory session is not configured")]
+    ItemsNotConfigured,
+    #[error("shop catalog is not configured")]
+    CatalogNotConfigured,
+    #[error("shop is not open")]
+    NotOpen,
+    #[error("invalid purchase count")]
+    InvalidCount,
+    #[error("item not found in shop")]
+    ItemNotFound,
+    #[error("insufficient bag silver for purchase")]
+    InsufficientSilver,
+    #[error("insufficient bag coins for purchase")]
+    InsufficientCoins,
+}
+
+/// Counts total stack quantity of `coin_key` items in Bag (`ROOM_BAG`), defaulting to `(2, 1, 198)`.
+#[must_use]
+pub fn count_bag_coins(inventory: Option<&InventoryState>, coin_key: ItemKey) -> u32 {
+    let Some(inv) = inventory else {
+        return 0;
+    };
+    let Some(bag) = inv.room_view(ROOM_BAG) else {
+        return 0;
+    };
+    let mut seen_ids = BTreeSet::new();
+    let mut total = 0u32;
+    for placed in bag.cells.into_iter().flatten() {
+        if placed.item.key == coin_key && seen_ids.insert(placed.item.id) {
+            let qty = u32::from(placed.item.quantity().map_or(1, NonZeroU16::get));
+            total = total.saturating_add(qty);
+        }
+    }
+    total
+}
+
+/// Counts default Xu/Coin `(2, 1, 198)` items in Bag (`ROOM_BAG`).
+#[must_use]
+pub fn count_default_bag_coins(inventory: Option<&InventoryState>) -> u32 {
+    count_bag_coins(inventory, DEFAULT_COIN_ITEM_KEY)
+}
+
+/// Sub-opcode for `KUiIbFrame` IBShop checkout (`C2S 0x55` sub `0x00`, `z_unpacked.exe 0x005083d0`).
+pub const IB_SHOP_CHECKOUT_SUB_OPCODE: u8 = 0x00;
+
+/// Read-only snapshot of the current IBShop page (`KUiIbFrame`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct IbShopView {
+    pub is_open: bool,
+    pub active_sort: u8,
+    pub active_page: u8,
+    pub coin_balance: u32,
+    pub sorts: Vec<IbSortCategory>,
+    pub available_pages: Vec<u8>,
+    pub page_items: Vec<IbShopItem>,
+}
+
+/// Domain state and checkout validator for `KUiIbFrame` (`C2S 0x55 sub 0x00`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IbShopState {
+    is_open: bool,
+    active_sort: u8,
+    active_page: u8,
+}
+
+impl Default for IbShopState {
+    fn default() -> Self {
+        Self {
+            is_open: false,
+            active_sort: 1,
+            active_page: 1,
+        }
+    }
+}
+
+impl IbShopState {
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
+        self.is_open
+    }
+
+    #[must_use]
+    pub const fn active_sort(&self) -> u8 {
+        self.active_sort
+    }
+
+    #[must_use]
+    pub const fn active_page(&self) -> u8 {
+        self.active_page
+    }
+
+    pub fn open(&mut self, sort: u8) {
+        self.is_open = true;
+        self.active_sort = sort;
+        self.active_page = 1;
+    }
+
+    pub fn close_local(&mut self) {
+        self.is_open = false;
+    }
+
+    pub fn set_sort(&mut self, sort: u8) {
+        self.active_sort = sort;
+        self.active_page = 1;
+    }
+
+    pub fn set_page(&mut self, page: u8) {
+        if page >= 1 {
+            self.active_page = page;
+        }
+    }
+
+    #[must_use]
+    pub fn project_view(
+        &self,
+        catalog: Option<&IbShopCatalog>,
+        inventory: Option<&InventoryState>,
+    ) -> IbShopView {
+        let coin_key = catalog.map_or(DEFAULT_COIN_ITEM_KEY, |c| c.coin_key);
+        let coin_balance = count_bag_coins(inventory, coin_key);
+        let Some(cat) = catalog else {
+            return IbShopView {
+                is_open: self.is_open,
+                active_sort: self.active_sort,
+                active_page: self.active_page,
+                coin_balance,
+                ..Default::default()
+            };
+        };
+        let available_pages = cat.pages_for_sort(self.active_sort);
+        let active_page = if available_pages.contains(&self.active_page) {
+            self.active_page
+        } else {
+            available_pages.first().copied().unwrap_or(self.active_page)
+        };
+        let page_items = cat
+            .items_for(self.active_sort, active_page)
+            .into_iter()
+            .cloned()
+            .collect();
+        IbShopView {
+            is_open: self.is_open,
+            active_sort: self.active_sort,
+            active_page,
+            coin_balance,
+            sorts: cat.sorts.clone(),
+            available_pages,
+            page_items,
+        }
+    }
+
+    /// Validates coin/material balance and builds 10-byte `C2S 0x55 sub 0x00` (`z_unpacked.exe 0x005083d0`):
+    /// `param1 = u32::from_le_bytes([sort, page, pos_lo, pos_hi])`, `param2 = count`.
+    pub fn build_checkout(
+        &self,
+        catalog: Option<&IbShopCatalog>,
+        inventory: Option<&InventoryState>,
+        sort: u8,
+        page: u8,
+        pos: u16,
+        count: u32,
+    ) -> Result<C2sNotifyBig, CoinShopError> {
+        if count == 0 {
+            return Err(CoinShopError::InvalidCount);
+        }
+        let catalog = catalog.ok_or(CoinShopError::CatalogNotConfigured)?;
+        let item = catalog
+            .find_item(sort, page, pos)
+            .ok_or(CoinShopError::ItemNotFound)?;
+        let total_cost = u64::from(item.want_count).saturating_mul(u64::from(count));
+        if total_cost > 0 {
+            let currency_key = item.want_item.unwrap_or(catalog.coin_key);
+            let balance = count_bag_coins(inventory, currency_key);
+            if total_cost > u64::from(balance) {
+                return Err(CoinShopError::InsufficientCoins);
+            }
+        }
+        let [pos_lo, pos_hi] = pos.to_le_bytes();
+        let param1 = u32::from_le_bytes([sort, page, pos_lo, pos_hi]);
+        Ok(C2sNotifyBig::new(
+            IB_SHOP_CHECKOUT_SUB_OPCODE,
+            param1,
+            count,
+        ))
+    }
+}
+
+#[cfg(test)]
+mod coin_and_ib_tests {
+    use super::*;
+    use jx2_item::{
+        default_profile_rooms, ConfirmedInventoryChange, ItemInstance, PlacementTarget,
+    };
+
+    #[test]
+    fn coin_shop_and_ib_checkout_validate_bag_coins_and_build_packets() {
+        let mut inv = InventoryState::new(&default_profile_rooms()).expect("rooms");
+        let coin = ItemInstance::new(1, DEFAULT_COIN_ITEM_KEY, NonZeroU16::new(250), None, None)
+            .expect("coin stack");
+        inv.apply_confirmed_change(&[ConfirmedInventoryChange::Upsert {
+            item: coin,
+            target: PlacementTarget::FirstFree { room: ROOM_BAG },
+        }])
+        .expect("insert coin");
+        assert_eq!(count_default_bag_coins(Some(&inv)), 250);
+
+        let mut goods_tsv = Vec::new();
+        goods_tsv.extend_from_slice(
+            b"Genre\tDetail\tParticular\tSeries\tLevel\tPrice\tOption\tRepute\tCoin\tLog\tName\r\n",
+        );
+        goods_tsv.extend_from_slice(b"2\t1\t270\t0\t1\t0\t0\t0\t100\t0\tCoinItem\r\n");
+        let buysell_tsv = b"Item1\r\n1\r\n";
+        let shop_cat = ShopCatalog::from_bytes(buysell_tsv, &goods_tsv).expect("shop cat");
+
+        let mut shop_state = MerchantShopState::default();
+        shop_state.on_open_sale(0, 100);
+        // Existing silver-only validate_buy keeps CoinCurrencyUnsupported intact.
+        assert_eq!(
+            shop_state.validate_buy(Some(&shop_cat), 10_000, 0, 1),
+            Err(ShopError::CoinCurrencyUnsupported)
+        );
+        // Coin-aware validate_buy_with_coin succeeds when balance covers cost, else InsufficientCoins.
+        let pkt = shop_state
+            .validate_buy_with_coin(
+                Some(&shop_cat),
+                0,
+                count_default_bag_coins(Some(&inv)),
+                0,
+                2,
+            )
+            .expect("2 * 100 <= 250");
+        assert_eq!(pkt.buy_idx, 0);
+        assert_eq!(pkt.count, 2);
+        assert_eq!(
+            shop_state.validate_buy_with_coin(
+                Some(&shop_cat),
+                0,
+                count_default_bag_coins(Some(&inv)),
+                0,
+                3
+            ),
+            Err(CoinShopError::InsufficientCoins)
+        );
+
+        let ib_tsv = b"Sort\tPage\tX\tY\tDescription\tInformation\tGiveItem1Type\tGiveItem1Genre\tGiveItem1Detail\tGiveItem1Particular\tGiveItem1Count\tWantItem1Type\tWantItem1Genre\tWantItem1Detail\tWantItem1Particular\tWantItem1Count\tTimeLimit\tDayLimit\r\n\
+                       2\t3\t1\t1\tScroll\t120 Xu\t6\t2\t1\t50001\t1\t10\t\t\t\t120\t0\t0\r\n";
+        let ib_cat = IbShopCatalog::from_bytes(ib_tsv, None, None, None).expect("ib cat");
+        let ib_state = IbShopState::default();
+        let ib_pkt = ib_state
+            .build_checkout(Some(&ib_cat), Some(&inv), 2, 3, 0, 2)
+            .expect("2 * 120 <= 250");
+        assert_eq!(ib_pkt.sub_opcode, 0x00);
+        assert_eq!(ib_pkt.param1, u32::from_le_bytes([2, 3, 0, 0]));
+        assert_eq!(ib_pkt.param2, 2);
+        assert_eq!(
+            ib_state.build_checkout(Some(&ib_cat), Some(&inv), 2, 3, 0, 3),
+            Err(CoinShopError::InsufficientCoins)
+        );
     }
 }

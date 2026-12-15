@@ -40,12 +40,13 @@ pub use npc_dialog::{
     NpcDialogState, SayReplyMode, NPC_TALK_RANGE_MPS,
 };
 pub use shop::{
-    can_repair_item, estimate_item_repair_price, estimate_repair_price, estimate_sell_price,
-    parse_equip_shop_open_script, scale_shop_silver_price, EquipShopExchangeView,
-    EquipShopGoodView, EquipShopState, EquipShopView, MerchantShopItemView, MerchantShopState,
-    MerchantShopView, RepairQuote, SellQuote, ShopError, ShopRepairMode,
-    EQUIP_SHOP_DEFAULT_PAGE_SIZE, SHOP_DEFAULT_PAGE_SIZE, SHOP_DEFAULT_PRICE_RATE,
-    SHOP_MAX_BUY_COUNT, SHOP_MIN_BUY_COUNT,
+    can_repair_item, count_bag_coins, count_default_bag_coins, estimate_item_repair_price,
+    estimate_repair_price, estimate_sell_price, parse_equip_shop_open_script,
+    scale_shop_silver_price, CoinShopError, EquipShopExchangeView, EquipShopGoodView,
+    EquipShopState, EquipShopView, IbShopState, IbShopView, MerchantShopItemView,
+    MerchantShopState, MerchantShopView, RepairQuote, SellQuote, ShopError, ShopRepairMode,
+    EQUIP_SHOP_DEFAULT_PAGE_SIZE, IB_SHOP_CHECKOUT_SUB_OPCODE, SHOP_DEFAULT_PAGE_SIZE,
+    SHOP_DEFAULT_PRICE_RATE, SHOP_MAX_BUY_COUNT, SHOP_MIN_BUY_COUNT,
 };
 pub use stall::{
     default_stall_banner, BuyerStallStage, BuyerStallState, BuyerStallView, SellerStallStage,
