@@ -79,9 +79,9 @@ flowchart TB
 
 ---
 
-## 2. Master Feature Catalog (22 Major Features)
+## 2. Master Feature Catalog (23 Major Features)
 
-Below is the catalog of 22 major features spanning the extensive legacy codebase developed by Kingsoft over more than a decade for Swordsman Online 2 (Võ Lâm Truyền Kỳ 2). Priorities follow software engineering best practices:
+Below is the catalog of 23 major features spanning the extensive legacy codebase developed by Kingsoft over more than a decade for Swordsman Online 2 (Võ Lâm Truyền Kỳ 2). Priorities follow software engineering best practices:
 - **P0 (Critical Infrastructure):** Data loading, window lifecycle, networking; without these, the client cannot start or connect.
 - **P1 (Core Gameplay & Engine):** Movement, map rendering, character sprites, protocols, combat, inventory.
 - **P2 (Game Systems & Content):** Detailed UI screens, NPC dialogs, audio, chat, guilds.
@@ -111,6 +111,7 @@ Below is the catalog of 22 major features spanning the extensive legacy codebase
 | **FEAT-20** | Integration Bug Fixes & Infrastructure Reliability | Internal Rust Quality Gate | **P1** | 7/10 | Ongoing | [FEAT-20-INTEGRATION-BUG-FIXES.md](features/FEAT-20-INTEGRATION-BUG-FIXES.md) |
 | **FEAT-21** | Live World Runtime Integration (Playable Client Assembly) | `z.exe` (`KSubWorldSet`/`KScenePlaceC`), `represent3.dll`, `sound.dll` | **P1** | 8/10 | 6 sessions (30h) | [FEAT-21-LIVE-WORLD-RUNTIME-INTEGRATION.md](features/FEAT-21-LIVE-WORLD-RUNTIME-INTEGRATION.md) |
 | **FEAT-22** | Live Client Playability & Legacy Parity Remediation | `z.exe`, `SO2GameSvrD`, `KUiSelServer`/`KUiConnectInfo`/`KUiSelPlayer`/`KUiRoleStatus`/`KUiState` | **P0** | 9/10 | 8 sessions (40h) | [FEAT-22-LIVE-CLIENT-PLAYABILITY-REMEDIATION.md](features/FEAT-22-LIVE-CLIENT-PLAYABILITY-REMEDIATION.md) |
+| **FEAT-23** | Full Legacy Parity & Missing Subsystems Remediation | `KProtocolProcess`, `KUi*` (186 missing), `KWnd*`, `\settings\*`, `KLuaScript` | **P1** | 9/10 | 12 sessions (60h) | [FEAT-23-FULL-LEGACY-PARITY-REMEDIATION.md](features/FEAT-23-FULL-LEGACY-PARITY-REMEDIATION.md) |
 
 ---
 
