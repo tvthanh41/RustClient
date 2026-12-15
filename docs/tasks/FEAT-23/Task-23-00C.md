@@ -1,6 +1,6 @@
 # TASK-23-00C: [SUBAGENT-00] Wire Stage 1 extension hooks in `game_session.rs`, `host.rs` & `script_bridge.rs`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-23)
 - **Branch:** feat/FEAT-23-full-legacy-parity
 - **Estimate:** 4h — stop and re-plan before exceeding 6h
@@ -45,12 +45,12 @@ Expect: all hook routing and `/auto mp` tests pass, 0 failed.
 - Any Stage 1 crate internals (`jx2-combat`, `jx2-item`, `jx2-world`, `jx2-social`, `jx2-quest`, `jx2-nav`, `jx2-script`, `jx2-render`, `jx2-audio`).
 
 ## Done when
-- [ ] All 14 new `host/*.rs` submodule stubs compile and are dispatched from `host.rs` without needing future `host.rs` edits
-- [ ] `S2C 0x60` server clock replaces `sim_elapsed_ms` fallback (`TODO(FEAT-22-14B)` removed) and `/auto mp` executes live (`AUTO_MP_UNAVAILABLE_BANNER` removed)
-- [ ] Test `parity_hooks_tests` passes in `crates/jx2-screens/tests/parity_hooks_tests.rs`
-- [ ] Scoped tests pass: `cargo test -p jx2-app --lib`, `cargo test -p jx2-screens --lib`, `cargo test -p jx2-screens --test parity_hooks_tests`, `cargo test -p jx2-app --test automation_hooks_tests --test session_burst_handshake_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-app -p jx2-screens --lib --test parity_hooks_tests -- -D warnings` and `cargo fmt -p jx2-app -p jx2-screens -- --check`
-- [ ] Sweep: `AUTO_MP_UNAVAILABLE_BANNER` and `TODO(FEAT-22-14B)` in `crates/` return 0 hits
+- [x] All 14 new `host/*.rs` submodule stubs compile and are dispatched from `host.rs` without needing future `host.rs` edits
+- [x] `S2C 0x60` server clock replaces `sim_elapsed_ms` fallback (`TODO(FEAT-22-14B)` removed) and `/auto mp` executes live (`AUTO_MP_UNAVAILABLE_BANNER` removed)
+- [x] Test `parity_hooks_tests` passes in `crates/jx2-screens/tests/parity_hooks_tests.rs`
+- [x] Scoped tests pass: `cargo test -p jx2-app --lib`, `cargo test -p jx2-screens --lib`, `cargo test -p jx2-screens --test parity_hooks_tests`, `cargo test -p jx2-app --test automation_hooks_tests --test session_burst_handshake_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-app -p jx2-screens --lib --test parity_hooks_tests -- -D warnings` and `cargo fmt -p jx2-app -p jx2-screens -- --check`
+- [x] Sweep: `AUTO_MP_UNAVAILABLE_BANNER` and `TODO(FEAT-22-14B)` in `crates/` return 0 hits
 
 ## Log (one line per work session, maximum 5)
-- (Planned)
+- 2026-12-15: Completed via Swarm (`exec-3b` / `fix-3-1` `gemini-4-hydrogen-high`, `review-3-2` `gemini-4-neon-high` APPROVED).

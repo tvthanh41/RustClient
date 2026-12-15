@@ -513,7 +513,7 @@ fn auto_hp_tick_queues_use_item_and_records_outcome_mp_rejected_and_off_stops() 
 
     while h.c2s_rx.try_recv().is_ok() {}
 
-    // `/auto mp 50` sets U-18-2 rejection banner and emits 0 packets (use short gap within cooldown).
+    // `/auto mp 50` configures MP threshold without emitting packets while mana is unsynced.
     submit_legacy_chat_send_button_with_gap(
         &mut h.host,
         "/auto mp 50",
@@ -525,8 +525,8 @@ fn auto_hp_tick_queues_use_item_and_records_outcome_mp_rejected_and_off_stops() 
     assert!(
         dl_mp
             .texts()
-            .any(|t| t.text.as_ref() == "Auto MP unavailable (blocked on U-18-2 mana sync)"),
-        "`/auto mp 50` must show U-18-2 rejection banner"
+            .any(|t| t.text.as_ref() == "Auto MP set to 50%"),
+        "`/auto mp 50` must show Auto MP confirmation banner"
     );
     while let Ok(pkt) = h.c2s_rx.try_recv() {
         assert!(

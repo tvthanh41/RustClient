@@ -270,7 +270,25 @@ fn classify_open_and_switch_targets_cover_all_variants_case_insensitively() {
     assert_eq!(classify_open_target("Fairy"), OpenTarget::NoopStub);
     assert_eq!(classify_open_target("neigua"), OpenTarget::NoopStub);
     assert_eq!(classify_open_target("NEIGUA"), OpenTarget::NoopStub);
-    assert_eq!(classify_open_target("topscore"), OpenTarget::Unsupported);
+    assert_eq!(classify_open_target("topscore"), OpenTarget::Battlefield);
+    assert_eq!(classify_open_target("enhance"), OpenTarget::Enhance);
+    assert_eq!(classify_open_target("crafting"), OpenTarget::Crafting);
+    assert_eq!(classify_open_target("ibshop"), OpenTarget::IbShop);
+    assert_eq!(classify_open_target("meridian"), OpenTarget::Meridian);
+    assert_eq!(classify_open_target("leftpearl"), OpenTarget::LeftPearl);
+    assert_eq!(classify_open_target("paradeitem"), OpenTarget::ParadeItem);
+    assert_eq!(classify_open_target("collection"), OpenTarget::Collection);
+    assert_eq!(classify_open_target("friends"), OpenTarget::Friends);
+    assert_eq!(classify_open_target("mail"), OpenTarget::Mail);
+    assert_eq!(classify_open_target("battlefield"), OpenTarget::Battlefield);
+    assert_eq!(classify_open_target("arena"), OpenTarget::Arena);
+    assert_eq!(classify_open_target("bounty"), OpenTarget::Bounty);
+    assert_eq!(classify_open_target("help"), OpenTarget::Help);
+    assert_eq!(classify_open_target("alerts"), OpenTarget::Alerts);
+    assert_eq!(
+        classify_open_target("__unknown_open__"),
+        OpenTarget::Unsupported
+    );
     assert_eq!(classify_open_target(""), OpenTarget::Unsupported);
 
     assert_eq!(classify_switch_target("Run"), SwitchTarget::Run);
@@ -288,7 +306,21 @@ fn classify_open_and_switch_targets_cover_all_variants_case_insensitively() {
     );
     assert_eq!(classify_switch_target("sit"), SwitchTarget::Sit);
     assert_eq!(classify_switch_target("horse"), SwitchTarget::Horse);
-    assert_eq!(classify_switch_target("pk"), SwitchTarget::Unsupported);
+    assert_eq!(classify_switch_target("pk"), SwitchTarget::Pk);
+    assert_eq!(
+        classify_switch_target("showplayermana"),
+        SwitchTarget::ShowPlayerMana
+    );
+    assert_eq!(
+        classify_switch_target("showplayernumber"),
+        SwitchTarget::ShowPlayerNumber
+    );
+    assert_eq!(classify_switch_target("switch"), SwitchTarget::SwitchAssist);
+    assert_eq!(classify_switch_target("combat"), SwitchTarget::Combat);
+    assert_eq!(
+        classify_switch_target("__unknown_switch__"),
+        SwitchTarget::Unsupported
+    );
 }
 
 #[test]
@@ -359,16 +391,30 @@ fn try_handle_slash_or_auto_command_covers_auto_aliases_and_fallthrough() {
         try_handle_slash_or_auto_command("/auto mp 50", &mut shortcuts, &mut session),
         SlashCommandOutcome::Handled {
             commands: Vec::new(),
-            banner: Some("Auto MP unavailable (blocked on U-18-2 mana sync)".to_owned()),
+            banner: Some("Auto MP set to 50%".to_owned()),
+        }
+    );
+    assert!(session.automation_config().enabled);
+    assert_eq!(session.automation_config().mp_threshold_pct, 50);
+
+    assert_eq!(
+        try_handle_slash_or_auto_command("/auto mp 0", &mut shortcuts, &mut session),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some("Auto MP disabled".to_owned()),
         }
     );
     assert!(!session.automation_config().enabled);
+    assert_eq!(session.automation_config().mp_threshold_pct, 0);
 
     assert_eq!(
         try_handle_slash_or_auto_command("/auto hp 100", &mut shortcuts, &mut session),
         SlashCommandOutcome::Handled {
             commands: Vec::new(),
-            banner: Some("Usage: /auto hp <0..99> | /auto target on|off | /auto off".to_owned()),
+            banner: Some(
+                "Usage: /auto hp <0..99> | /auto mp <0..99> | /auto target on|off | /auto off"
+                    .to_owned()
+            ),
         }
     );
 

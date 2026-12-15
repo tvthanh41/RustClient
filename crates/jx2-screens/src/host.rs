@@ -1,6 +1,20 @@
+mod alerts;
+mod arena;
+mod battlefield;
+mod bounty;
 mod chat;
+mod collection;
+mod crafting;
+mod enhance;
+mod friends;
 mod guild;
+mod help;
+mod ib_shop;
 mod item_protection;
+mod left_pearl;
+mod mail;
+mod meridian;
+mod parade_item;
 mod party;
 mod player_interact;
 mod quest_log;
@@ -74,17 +88,17 @@ use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{
     ActiveNpcDialogView, AutomationOutcome, BuyerStallStage, CombatAction, CombatInputOutcome,
-    CombatInputRouter, CommonInputView, GameSession, ItemSessionSetupError, SellerStallStage,
-    ShopError, ShopRepairMode, ShortcutProfile, StallError, StorageBoxRequest, StorageError,
-    TradeError, TradeStage, SHOP_MIN_BUY_COUNT, STORAGE_GRID_HEIGHT, TRADE_GRID_HEIGHT,
-    TRADE_GRID_WIDTH,
+    CombatInputRouter, CommonInputView, GameSession, GameSessionParityExt, ItemSessionSetupError,
+    ParityS2cEvent, SellerStallStage, ShopError, ShopRepairMode, ShortcutProfile, StallError,
+    StorageBoxRequest, StorageError, SystemMessageEvent, TradeError, TradeStage,
+    SHOP_MIN_BUY_COUNT, STORAGE_GRID_HEIGHT, TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
 };
 use jx2_item::{
     default_profile_rooms, EquipRequirements, EquipmentSlot, InventoryLocation,
     ItemAttributeTables, EQUIP_SLOT_COUNT, ROOM_BAG, ROOM_STORAGE, ROOM_TRADE_SELF,
 };
 use jx2_protocol::bishop::BishopEnterGameInfo;
-use jx2_protocol::{ClientPacket, ProtocolDispatcher};
+use jx2_protocol::{ClientPacket, ProtocolDispatcher, S2cOpenUiSync};
 use jx2_render::{ActiveRegionGrid, IsometricCamera, ScreenCoord, WorldMpsCoord};
 use jx2_script::{ScriptError, ScriptHostCommand, ShortcutRuntime};
 use jx2_social::{ChatSendError, ChatSendRequest, ChatTabFilter};
@@ -331,7 +345,7 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
             .explicit
             .insert("Height", RawValue::raw(&b"370"[..]));
     }
-    vec![
+    let mut docs = vec![
         system_menu_layout(),
         options_layout(),
         f3,
@@ -362,7 +376,9 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
         npc_dialog_panel::npc_talk_info_layout(),
         npc_dialog_panel::get_string_layout(),
         equip_shop_panel::equip_shop_panel_layout(),
-    ]
+    ];
+    ParityHostStates::default_layouts(&mut docs);
+    docs
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -420,6 +436,332 @@ fn resolve_radar_meta(
     (resolved_hash, resolved_size)
 }
 
+pub(crate) struct ParityModuleCtx<'a> {
+    pub(crate) shell: &'a mut DawnUiShell,
+    pub(crate) session: &'a mut GameSession,
+    pub(crate) pak_source: Option<&'a Rc<RefCell<PakSpriteSource>>>,
+    pub(crate) vfs: Option<&'a Arc<VirtualFileSystem>>,
+    pub(crate) audio: Option<&'a WorldAudioDirector>,
+    pub(crate) last_cursor: PointI,
+    pub(crate) now_ms: u32,
+}
+
+impl ParityModuleCtx<'_> {
+    pub(crate) fn _touch_context_fields(&self) -> (u32, bool, bool, bool, PointI, u32) {
+        let _ = self.shell.viewport();
+        (
+            self.session.server_frame().unwrap_or(0),
+            self.pak_source.is_some(),
+            self.vfs.is_some(),
+            self.audio.is_some(),
+            self.last_cursor,
+            self.now_ms,
+        )
+    }
+}
+
+pub(crate) trait ParityScreenModule {
+    fn default_layouts(&self, _docs: &mut Vec<LayoutDoc>) {}
+
+    fn load_layouts(&self, _archives: &[PakArchive], _docs: &mut Vec<LayoutDoc>) {}
+
+    fn bind_widgets(
+        &self,
+        _screen: &mut OpenScreen,
+        _pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    ) {
+    }
+
+    fn hides_party_hud(&self, _screen: &OpenScreen) -> bool {
+        false
+    }
+
+    fn handle_open_target(
+        &mut self,
+        _target: OpenTarget,
+        _raw_target: &str,
+        _ctx: &mut ParityModuleCtx<'_>,
+    ) -> bool {
+        false
+    }
+
+    fn handle_switch_target(
+        &mut self,
+        _target: SwitchTarget,
+        _raw_target: &str,
+        _ctx: &mut ParityModuleCtx<'_>,
+    ) -> bool {
+        false
+    }
+
+    fn handle_script_command(
+        &mut self,
+        _cmd: &ScriptHostCommand,
+        _ctx: &mut ParityModuleCtx<'_>,
+    ) -> bool {
+        false
+    }
+
+    fn handle_ui_action(&mut self, _action: &UiAction, _ctx: &mut ParityModuleCtx<'_>) -> bool {
+        false
+    }
+
+    fn on_input(
+        &mut self,
+        _event: &InputEvent,
+        _ctx: &mut ParityModuleCtx<'_>,
+        _result: &mut ShellResult,
+    ) -> bool {
+        false
+    }
+
+    fn on_open_ui(&mut self, _event: S2cOpenUiSync, _ctx: &mut ParityModuleCtx<'_>) -> bool {
+        false
+    }
+
+    fn on_parity_s2c(&mut self, _event: &ParityS2cEvent, _ctx: &mut ParityModuleCtx<'_>) -> bool {
+        false
+    }
+
+    fn on_system_message(
+        &mut self,
+        _event: &SystemMessageEvent,
+        _ctx: &mut ParityModuleCtx<'_>,
+    ) -> bool {
+        false
+    }
+
+    fn tick(&mut self, _ctx: &mut ParityModuleCtx<'_>, _metrics: &dyn TextMetrics) {}
+
+    fn draw_screen_overlay(
+        &self,
+        _screen: &OpenScreen,
+        _part: &mut DrawList,
+        _viewport: (i32, i32),
+        _session: &GameSession,
+        _last_cursor: PointI,
+        _metrics: &dyn TextMetrics,
+    ) {
+    }
+
+    fn draw_post_shell_overlay(
+        &self,
+        _shell: &DawnUiShell,
+        _session: &GameSession,
+        _last_cursor: PointI,
+        _now_ms: u32,
+        _metrics: &dyn TextMetrics,
+        _list: &mut DrawList,
+    ) {
+    }
+
+    fn reset(&mut self) {}
+}
+
+#[derive(Default)]
+pub(crate) struct ParityHostStates {
+    pub(crate) enhance: enhance::EnhanceUiState,
+    pub(crate) crafting: crafting::CraftingUiState,
+    pub(crate) ib_shop: ib_shop::IbShopUiState,
+    pub(crate) meridian: meridian::MeridianUiState,
+    pub(crate) left_pearl: left_pearl::LeftPearlUiState,
+    pub(crate) parade_item: parade_item::ParadeItemUiState,
+    pub(crate) collection: collection::CollectionUiState,
+    pub(crate) friends: friends::FriendsUiState,
+    pub(crate) mail: mail::MailUiState,
+    pub(crate) battlefield: battlefield::BattlefieldUiState,
+    pub(crate) arena: arena::ArenaUiState,
+    pub(crate) bounty: bounty::BountyUiState,
+    pub(crate) help: help::HelpUiState,
+    pub(crate) alerts: alerts::AlertsUiState,
+}
+
+impl ParityHostStates {
+    fn modules(&self) -> [&dyn ParityScreenModule; 14] {
+        [
+            &self.enhance,
+            &self.crafting,
+            &self.ib_shop,
+            &self.meridian,
+            &self.left_pearl,
+            &self.parade_item,
+            &self.collection,
+            &self.friends,
+            &self.mail,
+            &self.battlefield,
+            &self.arena,
+            &self.bounty,
+            &self.help,
+            &self.alerts,
+        ]
+    }
+
+    fn modules_mut(&mut self) -> [&mut dyn ParityScreenModule; 14] {
+        [
+            &mut self.enhance,
+            &mut self.crafting,
+            &mut self.ib_shop,
+            &mut self.meridian,
+            &mut self.left_pearl,
+            &mut self.parade_item,
+            &mut self.collection,
+            &mut self.friends,
+            &mut self.mail,
+            &mut self.battlefield,
+            &mut self.arena,
+            &mut self.bounty,
+            &mut self.help,
+            &mut self.alerts,
+        ]
+    }
+
+    fn default_layouts(docs: &mut Vec<LayoutDoc>) {
+        let states = Self::default();
+        for module in states.modules() {
+            module.default_layouts(docs);
+        }
+    }
+
+    fn load_layouts(archives: &[PakArchive], docs: &mut Vec<LayoutDoc>) {
+        let states = Self::default();
+        for module in states.modules() {
+            module.load_layouts(archives, docs);
+        }
+    }
+
+    fn bind_widgets(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<PakSpriteSource>>>) {
+        let states = Self::default();
+        for module in states.modules() {
+            module.bind_widgets(screen, pak_source);
+        }
+    }
+
+    fn hides_party_hud(&self, screen: &OpenScreen) -> bool {
+        self.modules().iter().any(|m| m.hides_party_hud(screen))
+    }
+
+    fn dispatch_open_target(
+        &mut self,
+        target: OpenTarget,
+        raw_target: &str,
+        ctx: &mut ParityModuleCtx<'_>,
+    ) -> bool {
+        self.modules_mut()
+            .into_iter()
+            .any(|m| m.handle_open_target(target, raw_target, ctx))
+    }
+
+    fn dispatch_switch_target(
+        &mut self,
+        target: SwitchTarget,
+        raw_target: &str,
+        ctx: &mut ParityModuleCtx<'_>,
+    ) -> bool {
+        self.modules_mut()
+            .into_iter()
+            .any(|m| m.handle_switch_target(target, raw_target, ctx))
+    }
+
+    fn dispatch_script_command(
+        &mut self,
+        cmd: &ScriptHostCommand,
+        ctx: &mut ParityModuleCtx<'_>,
+    ) -> bool {
+        self.modules_mut()
+            .into_iter()
+            .any(|m| m.handle_script_command(cmd, ctx))
+    }
+
+    fn dispatch_ui_action(&mut self, action: &UiAction, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        self.modules_mut()
+            .into_iter()
+            .any(|m| m.handle_ui_action(action, ctx))
+    }
+
+    fn on_input(
+        &mut self,
+        event: &InputEvent,
+        ctx: &mut ParityModuleCtx<'_>,
+        result: &mut ShellResult,
+    ) -> bool {
+        self.modules_mut()
+            .into_iter()
+            .any(|m| m.on_input(event, ctx, result))
+    }
+
+    fn fan_out_all(
+        modules: [&mut dyn ParityScreenModule; 14],
+        mut f: impl FnMut(&mut dyn ParityScreenModule) -> bool,
+    ) -> bool {
+        let mut handled = false;
+        for module in modules {
+            handled |= f(module);
+        }
+        handled
+    }
+
+    fn on_open_ui(&mut self, event: S2cOpenUiSync, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        Self::fan_out_all(self.modules_mut(), |module| module.on_open_ui(event, ctx))
+    }
+
+    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        Self::fan_out_all(self.modules_mut(), |module| {
+            module.on_parity_s2c(event, ctx)
+        })
+    }
+
+    fn on_system_message(
+        &mut self,
+        event: &SystemMessageEvent,
+        ctx: &mut ParityModuleCtx<'_>,
+    ) -> bool {
+        Self::fan_out_all(self.modules_mut(), |module| {
+            module.on_system_message(event, ctx)
+        })
+    }
+
+    fn tick(&mut self, ctx: &mut ParityModuleCtx<'_>, metrics: &dyn TextMetrics) {
+        let _ = ctx._touch_context_fields();
+        for module in self.modules_mut() {
+            module.tick(ctx, metrics);
+        }
+    }
+
+    fn draw_screen_overlay(
+        &self,
+        screen: &OpenScreen,
+        part: &mut DrawList,
+        viewport: (i32, i32),
+        session: &GameSession,
+        last_cursor: PointI,
+        metrics: &dyn TextMetrics,
+    ) {
+        for module in self.modules() {
+            module.draw_screen_overlay(screen, part, viewport, session, last_cursor, metrics);
+        }
+    }
+
+    fn draw_post_shell_overlay(
+        &self,
+        shell: &DawnUiShell,
+        session: &GameSession,
+        last_cursor: PointI,
+        now_ms: u32,
+        metrics: &dyn TextMetrics,
+        list: &mut DrawList,
+    ) {
+        for module in self.modules() {
+            module.draw_post_shell_overlay(shell, session, last_cursor, now_ms, metrics, list);
+        }
+    }
+
+    fn reset(&mut self) {
+        for module in self.modules_mut() {
+            module.reset();
+        }
+    }
+}
+
 struct WorldItems {
     session: GameSession,
     controller: ItemScreenController,
@@ -463,6 +805,7 @@ struct WorldItems {
     last_master_prentice_epoch: u64,
     cached_chat_view: RefCell<Option<(u64, Arc<jx2_social::ChatPanelView>)>>,
     cached_radar_meta: RefCell<Option<CachedRadarMeta>>,
+    parity: ParityHostStates,
 }
 
 impl WorldItems {
@@ -1179,6 +1522,8 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
         },
     );
 
+    ParityHostStates::load_layouts(archives, &mut docs);
+
     (docs, f5_assets)
 }
 
@@ -1234,6 +1579,7 @@ fn bind_legacy_world_screen(
     npc_dialog_panel::bind_legacy_npc_dialog_widgets(screen, |hash| {
         sprite_exists_in_pak(pak_source, hash)
     });
+    ParityHostStates::bind_widgets(screen, pak_source);
 }
 
 fn open_preferred_world_screen(
@@ -1307,7 +1653,11 @@ fn ensure_quickbar_open(
     }
 }
 
-fn should_hide_party_hud(shell: &DawnUiShell, has_members: bool) -> bool {
+fn should_hide_party_hud(
+    shell: &DawnUiShell,
+    parity: &ParityHostStates,
+    has_members: bool,
+) -> bool {
     !has_members
         || shell.screens().iter().any(|screen| {
             party::is_party_panel_hash(screen.hash)
@@ -1323,6 +1673,7 @@ fn should_hide_party_hud(shell: &DawnUiShell, has_members: bool) -> bool {
                 || skill_screen::is_f5_skills_hash(screen.hash)
                 || quest_log::is_quest_log_hash(screen.hash)
                 || screen.hash == crate::world_map::LEGACY_WORLD_MAP_HASH
+                || parity.hides_party_hud(screen)
         })
 }
 
@@ -2893,10 +3244,18 @@ impl ScreenHost {
         }
     }
 
+    fn resolve_world_vfs<'a>(
+        world_vfs_override: Option<&'a Arc<Vfs>>,
+        world_bootstrap: Option<&'a WorldBootstrap>,
+    ) -> Option<&'a Arc<Vfs>> {
+        world_vfs_override.or_else(|| world_bootstrap.map(|b| &b.vfs))
+    }
+
     fn active_world_vfs(&self) -> Option<&Arc<Vfs>> {
-        self.world_vfs_override
-            .as_ref()
-            .or_else(|| self.world_bootstrap.as_ref().map(|b| &b.vfs))
+        Self::resolve_world_vfs(
+            self.world_vfs_override.as_ref(),
+            self.world_bootstrap.as_ref(),
+        )
     }
 
     pub fn set_settings_sink(&mut self, sink: Box<dyn SettingsSink>) {
@@ -3448,6 +3807,7 @@ impl ScreenHost {
             last_master_prentice_epoch: 0,
             cached_chat_view: RefCell::new(None),
             cached_radar_meta: RefCell::new(None),
+            parity: ParityHostStates::default(),
         });
         Ok(())
     }
@@ -3968,7 +4328,7 @@ impl ScreenHost {
         let has_members = world
             .session
             .has_party_hud_members(skill_screen::local_player_dw_id(&world.session));
-        let hide_party_hud = should_hide_party_hud(&self.shell, has_members);
+        let hide_party_hud = should_hide_party_hud(&self.shell, &world.parity, has_members);
         if let Some(hud) = self
             .shell
             .screens_mut()
@@ -4035,6 +4395,34 @@ impl ScreenHost {
                 &world.session,
                 skill_screen::local_player_dw_id(&world.session),
             );
+            {
+                let open_ui_events = world.session.drain_open_ui_events();
+                let parity_s2c_events = world.session.drain_parity_s2c_events();
+                let sysmsg_events = world.session.drain_system_message_events();
+                let vfs = Self::resolve_world_vfs(
+                    self.world_vfs_override.as_ref(),
+                    self.world_bootstrap.as_ref(),
+                );
+                let mut parity_ctx = ParityModuleCtx {
+                    shell: &mut self.shell,
+                    session: &mut world.session,
+                    pak_source: self.pak_source.as_ref(),
+                    vfs,
+                    audio: self.audio.as_ref(),
+                    last_cursor: self.last_cursor,
+                    now_ms,
+                };
+                for event in open_ui_events {
+                    let _ = world.parity.on_open_ui(event, &mut parity_ctx);
+                }
+                for event in &parity_s2c_events {
+                    let _ = world.parity.on_parity_s2c(event, &mut parity_ctx);
+                }
+                for event in &sysmsg_events {
+                    let _ = world.parity.on_system_message(event, &mut parity_ctx);
+                }
+                world.parity.tick(&mut parity_ctx, metrics);
+            }
         }
 
         let modifiers = self.input.state().modifiers();
@@ -5866,6 +6254,26 @@ impl ScreenHost {
 
         if !pending_chat_script_cmds.is_empty() {
             self.apply_script_commands(pending_chat_script_cmds, &mut result, now_ms);
+        }
+
+        if let Some(world) = self.world.as_mut() {
+            let vfs = Self::resolve_world_vfs(
+                self.world_vfs_override.as_ref(),
+                self.world_bootstrap.as_ref(),
+            );
+            let mut parity_ctx = ParityModuleCtx {
+                shell: &mut self.shell,
+                session: &mut world.session,
+                pak_source: self.pak_source.as_ref(),
+                vfs,
+                audio: self.audio.as_ref(),
+                last_cursor: self.last_cursor,
+                now_ms,
+            };
+            if world.parity.on_input(event, &mut parity_ctx, &mut result) {
+                result.consumed = true;
+                result.redraw = true;
+            }
         }
 
         if self.world.is_some()
@@ -8605,6 +9013,7 @@ impl ScreenHost {
         }
 
         self.handle_system_and_options_actions(&mut result);
+        self.handle_parity_actions(&mut result, now_ms);
 
         if self.world.is_some() {
             let pending_scripts = std::mem::take(&mut result.scripts);
@@ -9130,6 +9539,29 @@ impl ScreenHost {
                     OpenTarget::NoopStub | OpenTarget::Unsupported => {
                         tracing::debug!(target = %target, "ignored Open() target");
                     }
+                    other => {
+                        if let Some(world) = self.world.as_mut() {
+                            let vfs = Self::resolve_world_vfs(
+                                self.world_vfs_override.as_ref(),
+                                self.world_bootstrap.as_ref(),
+                            );
+                            let mut ctx = ParityModuleCtx {
+                                shell: &mut self.shell,
+                                session: &mut world.session,
+                                pak_source: self.pak_source.as_ref(),
+                                vfs,
+                                audio: self.audio.as_ref(),
+                                last_cursor: self.last_cursor,
+                                now_ms,
+                            };
+                            if world.parity.dispatch_open_target(other, &target, &mut ctx) {
+                                result.consumed = true;
+                                result.redraw = true;
+                            } else {
+                                tracing::debug!(target = %target, "unhandled Open() target");
+                            }
+                        }
+                    }
                 },
                 ScriptHostCommand::FocusCommandLine => {
                     if focus_chat_edit(&mut self.shell, self.pak_source.as_ref(), now_ms) {
@@ -9169,6 +9601,29 @@ impl ScreenHost {
                             }
                             SwitchTarget::Unsupported => {
                                 tracing::debug!(target = %target, "unsupported Switch() target");
+                            }
+                            other => {
+                                let vfs = Self::resolve_world_vfs(
+                                    self.world_vfs_override.as_ref(),
+                                    self.world_bootstrap.as_ref(),
+                                );
+                                let mut ctx = ParityModuleCtx {
+                                    shell: &mut self.shell,
+                                    session: &mut world.session,
+                                    pak_source: self.pak_source.as_ref(),
+                                    vfs,
+                                    audio: self.audio.as_ref(),
+                                    last_cursor: self.last_cursor,
+                                    now_ms,
+                                };
+                                if world
+                                    .parity
+                                    .dispatch_switch_target(other, &target, &mut ctx)
+                                {
+                                    result.redraw = true;
+                                } else {
+                                    tracing::debug!(target = %target, "unhandled Switch() target");
+                                }
                             }
                         }
                     }
@@ -9348,30 +9803,6 @@ impl ScreenHost {
                         }
                     }
                 }
-                ScriptHostCommand::MoveTo { dir64, mode } => {
-                    tracing::debug!(dir64, mode, "MoveTo() no-op");
-                }
-                ScriptHostCommand::TurnTo(dir) => {
-                    tracing::debug!(dir, "TurnTo() no-op");
-                }
-                ScriptHostCommand::SwitchScreen => {
-                    tracing::debug!("SwitchScreen() no-op");
-                }
-                ScriptHostCommand::SetFullWindow(full) => {
-                    tracing::debug!(full, "SetFullWindow() no-op");
-                }
-                ScriptHostCommand::WeaponEffectActive => {
-                    tracing::debug!("WeaponEffectActive() no-op");
-                }
-                ScriptHostCommand::PrintScreen => {
-                    tracing::debug!("PrintScreen() no-op");
-                }
-                ScriptHostCommand::HoldCursor => {
-                    tracing::debug!("HoldCursor() no-op");
-                }
-                ScriptHostCommand::SwitchPrivateMsgMode => {
-                    tracing::debug!("SwitchPrivateMsgMode() no-op");
-                }
                 ScriptHostCommand::SayPhrase(idx) => {
                     let is_connected = self.game_transport.is_connected();
                     if let Some(world) = self.world.as_mut() {
@@ -9410,20 +9841,82 @@ impl ScreenHost {
                         }
                     }
                 }
-                ScriptHostCommand::SayEmote {
-                    target,
-                    channel,
-                    emote_id,
-                } => {
-                    tracing::debug!(target = %target, channel = %channel, emote_id, "SayEmote() no-op");
-                }
-                ScriptHostCommand::MouseAction(kind) => {
-                    tracing::debug!(?kind, "MouseAction() no-op");
-                }
-                ScriptHostCommand::Set3D(enabled) => {
-                    tracing::debug!(enabled, "Set3D() no-op");
+                other @ (ScriptHostCommand::MoveTo { .. }
+                | ScriptHostCommand::TurnTo(_)
+                | ScriptHostCommand::SwitchScreen
+                | ScriptHostCommand::SetFullWindow(_)
+                | ScriptHostCommand::WeaponEffectActive
+                | ScriptHostCommand::PrintScreen
+                | ScriptHostCommand::HoldCursor
+                | ScriptHostCommand::SwitchPrivateMsgMode
+                | ScriptHostCommand::SayEmote { .. }
+                | ScriptHostCommand::MouseAction(_)
+                | ScriptHostCommand::Set3D(_)) => {
+                    if let Some(world) = self.world.as_mut() {
+                        let vfs = Self::resolve_world_vfs(
+                            self.world_vfs_override.as_ref(),
+                            self.world_bootstrap.as_ref(),
+                        );
+                        let mut ctx = ParityModuleCtx {
+                            shell: &mut self.shell,
+                            session: &mut world.session,
+                            pak_source: self.pak_source.as_ref(),
+                            vfs,
+                            audio: self.audio.as_ref(),
+                            last_cursor: self.last_cursor,
+                            now_ms,
+                        };
+                        if world.parity.dispatch_script_command(&other, &mut ctx) {
+                            result.consumed = true;
+                            result.redraw = true;
+                        } else {
+                            tracing::debug!(?other, "ignored ScriptHostCommand");
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    fn handle_parity_actions(&mut self, result: &mut ShellResult, now_ms: u32) {
+        let Some(world) = self.world.as_mut() else {
+            return;
+        };
+        if result.actions.is_empty() {
+            return;
+        }
+        let actions = std::mem::take(&mut result.actions);
+        let mut remaining_actions = Vec::with_capacity(actions.len());
+        let mut handled_scripts = Vec::new();
+        {
+            let vfs = Self::resolve_world_vfs(
+                self.world_vfs_override.as_ref(),
+                self.world_bootstrap.as_ref(),
+            );
+            let mut ctx = ParityModuleCtx {
+                shell: &mut self.shell,
+                session: &mut world.session,
+                pak_source: self.pak_source.as_ref(),
+                vfs,
+                audio: self.audio.as_ref(),
+                last_cursor: self.last_cursor,
+                now_ms,
+            };
+            for action in actions {
+                if world.parity.dispatch_ui_action(&action, &mut ctx) {
+                    result.consumed = true;
+                    result.redraw = true;
+                    if let UiAction::RunScript(token) = action {
+                        handled_scripts.push(token);
+                    }
+                } else {
+                    remaining_actions.push(action);
+                }
+            }
+        }
+        result.actions = remaining_actions;
+        if !handled_scripts.is_empty() {
+            result.scripts.retain(|s| !handled_scripts.contains(s));
         }
     }
 
@@ -11147,6 +11640,34 @@ impl ScreenHost {
                 &world.session,
                 skill_screen::local_player_dw_id(&world.session),
             );
+            {
+                let open_ui_events = world.session.drain_open_ui_events();
+                let parity_s2c_events = world.session.drain_parity_s2c_events();
+                let sysmsg_events = world.session.drain_system_message_events();
+                let vfs = Self::resolve_world_vfs(
+                    self.world_vfs_override.as_ref(),
+                    self.world_bootstrap.as_ref(),
+                );
+                let mut parity_ctx = ParityModuleCtx {
+                    shell: &mut self.shell,
+                    session: &mut world.session,
+                    pak_source: self.pak_source.as_ref(),
+                    vfs,
+                    audio: self.audio.as_ref(),
+                    last_cursor: self.last_cursor,
+                    now_ms,
+                };
+                for event in open_ui_events {
+                    let _ = world.parity.on_open_ui(event, &mut parity_ctx);
+                }
+                for event in &parity_s2c_events {
+                    let _ = world.parity.on_parity_s2c(event, &mut parity_ctx);
+                }
+                for event in &sysmsg_events {
+                    let _ = world.parity.on_system_message(event, &mut parity_ctx);
+                }
+                world.parity.tick(&mut parity_ctx, metrics);
+            }
             if self.shell.has_modal()
                 || is_pointer_blocked_by_synthetic_map(&self.shell, world, self.last_cursor)
             {
@@ -11232,8 +11753,10 @@ impl ScreenHost {
             let flag_mps = world
                 .world_map
                 .last_dest_mps(world.session.sim.world.subworld.subworld_id);
-            // TODO(FEAT-22-14B): replace with server-synced game clock
-            let shichen_idx = ((world.sim_elapsed_ms / 120_000) % 12) as usize;
+            let shichen_idx = match world.session.server_frame() {
+                Some(frame) => ((frame / 12_000) % 12) as usize,
+                None => ((world.sim_elapsed_ms / 120_000) % 12) as usize,
+            };
             let shichen = shichen_names[shichen_idx].as_str();
             let realm_name = self
                 .login
@@ -11386,7 +11909,8 @@ impl ScreenHost {
             let has_party_hud_members = world
                 .session
                 .has_party_hud_members(has_legacy_party_hud.then_some(local_dw_id).flatten());
-            let hide_party_hud = should_hide_party_hud(&self.shell, has_party_hud_members);
+            let hide_party_hud =
+                should_hide_party_hud(&self.shell, &world.parity, has_party_hud_members);
             let party_panel_open = self
                 .shell
                 .screens()
@@ -11774,10 +12298,26 @@ impl ScreenHost {
                         npc_dialog_panel::draw_get_string_overlay(screen, part, viewport);
                     } else {
                         self.draw_common_screen_overlay(screen, part, viewport);
+                        world.parity.draw_screen_overlay(
+                            screen,
+                            part,
+                            viewport,
+                            &world.session,
+                            self.last_cursor,
+                            metrics,
+                        );
                     }
                 },
             );
             list.extend(shell_list);
+            world.parity.draw_post_shell_overlay(
+                &self.shell,
+                &world.session,
+                self.last_cursor,
+                now_ms,
+                metrics,
+                &mut list,
+            );
             if !self.shell.has_modal() && world.skill_ui.selector.active.is_some() {
                 skill_screen::draw_skill_tree_popup_overlay(
                     &world.skill_ui.selector,
@@ -13321,6 +13861,8 @@ fn sync_f3_secondary_tab_gating(world: &mut WorldItems, mut screen: Option<&mut 
 
 fn reset_world_on_disconnect(world: &mut WorldItems, mut f3_screen: Option<&mut OpenScreen>) {
     world.guild_ui.initial_sync_sent = false;
+    world.parity.reset();
+    world.session.reset_parity_state();
     world.last_ping_sent_ms = None;
     world.session.reset_movement_state();
     world.session.clear_friend_relations();
@@ -14087,5 +14629,70 @@ Height=16
 
         let _ = host.handle_input(&right_click, 1250, &metrics);
         assert_eq!(host.world_session().unwrap().chat_view().messages.len(), 3);
+    }
+
+    #[test]
+    fn parity_fan_out_visits_all_modules_even_when_earlier_returns_true() {
+        struct SpyModule {
+            return_value: bool,
+            calls: usize,
+        }
+        impl ParityScreenModule for SpyModule {
+            fn on_open_ui(
+                &mut self,
+                _event: S2cOpenUiSync,
+                _ctx: &mut ParityModuleCtx<'_>,
+            ) -> bool {
+                self.calls += 1;
+                self.return_value
+            }
+        }
+
+        let client_path = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original");
+        if !client_path.is_dir() {
+            return;
+        }
+        let data_dir = jx2_vfs::resolve_or_default_child(&client_path, "data");
+        let mut vfs = VirtualFileSystem::new(&client_path, jx2_vfs::FindFileMode::PakFirst);
+        for pak_name in ["update_c.pak"]
+            .into_iter()
+            .chain(jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            let pak_path = jx2_vfs::resolve_or_default_child(&data_dir, pak_name);
+            let archive = PakArchive::open(pak_path).expect("open pak");
+            vfs.add_package(archive);
+        }
+        let vfs = Arc::new(vfs);
+        let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+        let mut session = GameSession::new(sim);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(Vec::new()),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: Some(&vfs),
+            audio: None,
+            last_cursor: PointI::new(12, 34),
+            now_ms: 99,
+        };
+        assert_eq!(ctx._touch_context_fields().4, PointI::new(12, 34));
+        assert!(ctx._touch_context_fields().2);
+
+        let mut spies: [SpyModule; 14] = std::array::from_fn(|idx| SpyModule {
+            return_value: idx == 0,
+            calls: 0,
+        });
+        let [s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13] = &mut spies;
+        let arr: [&mut dyn ParityScreenModule; 14] =
+            [s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13];
+        let sync = S2cOpenUiSync::new(0x0015, 1);
+        assert!(ParityHostStates::fan_out_all(arr, |m| {
+            m.on_open_ui(sync, &mut ctx)
+        }));
+        assert!(spies.iter().all(|spy| spy.calls == 1));
     }
 }

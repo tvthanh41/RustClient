@@ -156,6 +156,25 @@ pub enum OpenTarget {
     GuildManager,
     WorldMap,
     RegionalMap,
+    Enhance,
+    Crafting,
+    IbShop,
+    Meridian,
+    LeftPearl,
+    ParadeItem,
+    Collection,
+    Friends,
+    Mail,
+    Battlefield,
+    Arena,
+    Bounty,
+    Help,
+    Alerts,
+    Chat,
+    Stall,
+    Trade,
+    Storage,
+    GmConsole,
     NoopStub, // "Fairy", "neigua" (0x0064bfe7)
     Unsupported,
 }
@@ -166,10 +185,15 @@ pub enum SwitchTarget {
     Run,
     Sit,
     Horse,
+    Pk,
     TradeAutoReject,
     ShowPlayerName,
     ShowPlayerLife,
-    Unsupported, // pk (U-22-34C-1), unknown targets
+    ShowPlayerMana,
+    ShowPlayerNumber,
+    SwitchAssist,
+    Combat,
+    Unsupported, // unknown targets
 }
 
 const OPEN_TARGET_TABLE: &[(&str, OpenTarget)] = &[
@@ -181,11 +205,128 @@ const OPEN_TARGET_TABLE: &[(&str, OpenTarget)] = &[
     ("leftskill", OpenTarget::LeftSkill),
     ("rightskill", OpenTarget::RightSkill),
     ("tasknote", OpenTarget::TaskNoteF11),
+    ("task", OpenTarget::TaskNoteF11),
     ("team", OpenTarget::TeamParty),
+    ("teaminfo", OpenTarget::TeamParty),
     ("tongmanager", OpenTarget::GuildManager),
+    ("tong", OpenTarget::GuildManager),
     ("worldmap", OpenTarget::WorldMap),
     ("scenemap", OpenTarget::RegionalMap),
     ("map", OpenTarget::RegionalMap),
+    ("enhance", OpenTarget::Enhance),
+    ("itemenhance", OpenTarget::Enhance),
+    ("enhance2", OpenTarget::Enhance),
+    ("enhanceitem2", OpenTarget::Enhance),
+    ("commonenhanceitem", OpenTarget::Enhance),
+    ("equipevolution", OpenTarget::Enhance),
+    ("equiprecycle", OpenTarget::Enhance),
+    ("equrate", OpenTarget::Enhance),
+    ("stoneepurate", OpenTarget::Enhance),
+    ("stuffepurate", OpenTarget::Enhance),
+    ("lingshi", OpenTarget::Enhance),
+    ("ling_shi", OpenTarget::Enhance),
+    ("beset", OpenTarget::Enhance),
+    ("compose", OpenTarget::Enhance),
+    ("crafting", OpenTarget::Crafting),
+    ("lifeskill", OpenTarget::Crafting),
+    ("lifeskillui", OpenTarget::Crafting),
+    ("bagua", OpenTarget::Crafting),
+    ("swordcollector", OpenTarget::Crafting),
+    ("siling", OpenTarget::Crafting),
+    ("ibshop", OpenTarget::IbShop),
+    ("ib", OpenTarget::IbShop),
+    ("shop", OpenTarget::IbShop),
+    ("equipshop", OpenTarget::IbShop),
+    ("newshop", OpenTarget::IbShop),
+    ("treasure", OpenTarget::IbShop),
+    ("gacha", OpenTarget::IbShop),
+    ("luckybox", OpenTarget::IbShop),
+    ("meridian", OpenTarget::Meridian),
+    ("jingmai", OpenTarget::Meridian),
+    ("bookpractice", OpenTarget::Meridian),
+    ("bookcompose", OpenTarget::Meridian),
+    ("miji", OpenTarget::Meridian),
+    ("fair", OpenTarget::Meridian),
+    ("leftpearl", OpenTarget::LeftPearl),
+    ("leftpearlbag", OpenTarget::LeftPearl),
+    ("pearl", OpenTarget::LeftPearl),
+    ("paradeitem", OpenTarget::ParadeItem),
+    ("parade", OpenTarget::ParadeItem),
+    ("viewequip", OpenTarget::ParadeItem),
+    ("equipinspect", OpenTarget::ParadeItem),
+    ("charm", OpenTarget::ParadeItem),
+    ("collection", OpenTarget::Collection),
+    ("collectionbook", OpenTarget::Collection),
+    ("tujian", OpenTarget::Collection),
+    ("illustrated", OpenTarget::Collection),
+    ("seriesplate", OpenTarget::Collection),
+    ("petbook", OpenTarget::Collection),
+    ("friends", OpenTarget::Friends),
+    ("friend", OpenTarget::Friends),
+    ("relation", OpenTarget::Friends),
+    ("social", OpenTarget::Friends),
+    ("masterprentice", OpenTarget::Friends),
+    ("shitu", OpenTarget::Friends),
+    ("tongcreate", OpenTarget::Friends),
+    ("mail", OpenTarget::Mail),
+    ("mailbox", OpenTarget::Mail),
+    ("post", OpenTarget::Mail),
+    ("battlefield", OpenTarget::Battlefield),
+    ("battle", OpenTarget::Battlefield),
+    ("topscore", OpenTarget::Battlefield),
+    ("songjin", OpenTarget::Battlefield),
+    ("wlzb", OpenTarget::Battlefield),
+    ("chess", OpenTarget::Battlefield),
+    ("pvp", OpenTarget::Battlefield),
+    ("arena", OpenTarget::Arena),
+    ("gest", OpenTarget::Arena),
+    ("gestconvention", OpenTarget::Arena),
+    ("rank", OpenTarget::Arena),
+    ("biwu", OpenTarget::Arena),
+    ("3v3", OpenTarget::Arena),
+    ("xvxrank", OpenTarget::Arena),
+    ("nvnhall", OpenTarget::Arena),
+    ("nvnroom", OpenTarget::Arena),
+    ("fightteam", OpenTarget::Arena),
+    ("bounty", OpenTarget::Bounty),
+    ("randomtask", OpenTarget::Bounty),
+    ("tongtask", OpenTarget::Bounty),
+    ("yunbiao", OpenTarget::Bounty),
+    ("dailyguide", OpenTarget::Bounty),
+    ("monthlygoals", OpenTarget::Bounty),
+    ("newtaskinfo", OpenTarget::Bounty),
+    ("taskface", OpenTarget::Bounty),
+    ("taskcancel", OpenTarget::Bounty),
+    ("help", OpenTarget::Help),
+    ("helper", OpenTarget::Help),
+    ("faq", OpenTarget::Help),
+    ("newplayer", OpenTarget::Help),
+    ("cdkey", OpenTarget::Help),
+    ("activecode", OpenTarget::Help),
+    ("equipguide", OpenTarget::Help),
+    ("alerts", OpenTarget::Alerts),
+    ("notice", OpenTarget::Alerts),
+    ("countdown", OpenTarget::Alerts),
+    ("antiaddiction", OpenTarget::Alerts),
+    ("newsmessage", OpenTarget::Alerts),
+    ("largemsg", OpenTarget::Alerts),
+    ("sysnotice", OpenTarget::Alerts),
+    ("pop", OpenTarget::Alerts),
+    ("messagebox", OpenTarget::Alerts),
+    ("chatroom", OpenTarget::Chat),
+    ("chat", OpenTarget::Chat),
+    ("stall", OpenTarget::Stall),
+    ("playersale", OpenTarget::Stall),
+    ("trade", OpenTarget::Trade),
+    ("playertrade", OpenTarget::Trade),
+    ("store", OpenTarget::Storage),
+    ("storage", OpenTarget::Storage),
+    ("storebox", OpenTarget::Storage),
+    ("storebox2", OpenTarget::Storage),
+    ("box", OpenTarget::Storage),
+    ("jbzbox", OpenTarget::Storage),
+    ("gm", OpenTarget::GmConsole),
+    ("gmconsole", OpenTarget::GmConsole),
     ("fairy", OpenTarget::NoopStub),
     ("neigua", OpenTarget::NoopStub),
 ];
@@ -194,9 +335,14 @@ const SWITCH_TARGET_TABLE: &[(&str, SwitchTarget)] = &[
     ("run", SwitchTarget::Run),
     ("sit", SwitchTarget::Sit),
     ("horse", SwitchTarget::Horse),
+    ("pk", SwitchTarget::Pk),
     ("trade", SwitchTarget::TradeAutoReject),
     ("showplayername", SwitchTarget::ShowPlayerName),
     ("showplayerlife", SwitchTarget::ShowPlayerLife),
+    ("showplayermana", SwitchTarget::ShowPlayerMana),
+    ("showplayernumber", SwitchTarget::ShowPlayerNumber),
+    ("switch", SwitchTarget::SwitchAssist),
+    ("combat", SwitchTarget::Combat),
 ];
 
 /// Translates `(KeyCode, Modifiers)` to `KShortcutKeyCentre`'s packed `ShortcutKey` (`0x00644c25`).
@@ -354,21 +500,26 @@ pub enum SlashCommandOutcome {
     FallthroughToChat,
 }
 
-const AUTO_USAGE_BANNER: &str = "Usage: /auto hp <0..99> | /auto target on|off | /auto off";
-const AUTO_MP_UNAVAILABLE_BANNER: &str = "Auto MP unavailable (blocked on U-18-2 mana sync)";
+const AUTO_USAGE_BANNER: &str =
+    "Usage: /auto hp <0..99> | /auto mp <0..99> | /auto target on|off | /auto off";
 
 fn handle_auto_command(parts: &[&str], cfg: &mut AutomationConfig) -> String {
+    let refresh_enabled = |cfg: &AutomationConfig| {
+        cfg.hp_threshold_pct > 0 || cfg.mp_threshold_pct > 0 || cfg.auto_target_hostile
+    };
+
     match parts {
         [_, sub] if sub.eq_ignore_ascii_case("off") => {
             cfg.enabled = false;
             cfg.hp_threshold_pct = 0;
+            cfg.mp_threshold_pct = 0;
             cfg.auto_target_hostile = false;
             "Auto QoL disabled".to_owned()
         }
         [_, sub, val] if sub.eq_ignore_ascii_case("hp") => match val.parse::<u8>() {
             Ok(n) if n <= 99 => {
                 cfg.hp_threshold_pct = n;
-                cfg.enabled = cfg.hp_threshold_pct > 0 || cfg.auto_target_hostile;
+                cfg.enabled = refresh_enabled(cfg);
                 if n == 0 {
                     "Auto HP disabled".to_owned()
                 } else {
@@ -377,20 +528,31 @@ fn handle_auto_command(parts: &[&str], cfg: &mut AutomationConfig) -> String {
             }
             _ => AUTO_USAGE_BANNER.to_owned(),
         },
+        [_, sub, val] if sub.eq_ignore_ascii_case("mp") => match val.parse::<u8>() {
+            Ok(n) if n <= 99 => {
+                cfg.mp_threshold_pct = n;
+                cfg.enabled = refresh_enabled(cfg);
+                if n == 0 {
+                    "Auto MP disabled".to_owned()
+                } else {
+                    format!("Auto MP set to {n}%")
+                }
+            }
+            _ => AUTO_USAGE_BANNER.to_owned(),
+        },
         [_, sub, val] if sub.eq_ignore_ascii_case("target") => {
             if val.eq_ignore_ascii_case("on") {
                 cfg.auto_target_hostile = true;
-                cfg.enabled = cfg.hp_threshold_pct > 0 || cfg.auto_target_hostile;
+                cfg.enabled = refresh_enabled(cfg);
                 "Auto target enabled".to_owned()
             } else if val.eq_ignore_ascii_case("off") {
                 cfg.auto_target_hostile = false;
-                cfg.enabled = cfg.hp_threshold_pct > 0 || cfg.auto_target_hostile;
+                cfg.enabled = refresh_enabled(cfg);
                 "Auto target disabled".to_owned()
             } else {
                 AUTO_USAGE_BANNER.to_owned()
             }
         }
-        [_, sub, ..] if sub.eq_ignore_ascii_case("mp") => AUTO_MP_UNAVAILABLE_BANNER.to_owned(),
         _ => AUTO_USAGE_BANNER.to_owned(),
     }
 }

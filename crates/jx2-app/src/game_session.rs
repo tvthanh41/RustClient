@@ -28,20 +28,29 @@ use jx2_nav::{
     ReconcileKind, VisualPositionReconciler, WorldPathEdgeKind, WorldPathGraph,
 };
 use jx2_protocol::{
-    encode_item_lock_password_slot, route_to_faction, C2sBoxOperation, C2sCatchLifeSkill,
-    C2sCommonInputNumber, C2sCommonInputString, C2sExchangeMoney, C2sExtendChat, C2sItemLockOp,
-    C2sMasterPrentice, C2sNewTongHandler, C2sNotify, C2sNotifyBig, C2sNotifyEnvelope,
-    C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sPlayerAddProperty, C2sPlayerBuyCmd,
-    C2sPlayerMoveItem, C2sRandomTaskCallBack, C2sRepairItem, C2sSellItem, C2sSeparateItem,
+    encode_item_lock_password_slot, route_to_faction, C2sActCdkGetAward, C2sActiveCode,
+    C2sBaGuaSuit, C2sBoxOperation, C2sCatchLifeSkill, C2sCleanEnhance2Room, C2sCollectionOper,
+    C2sCommonInputNumber, C2sCommonInputString, C2sComposeSilingMountBegin,
+    C2sComposeSilingMountCancel, C2sCountDownChoice, C2sDisassembleLeftPearl, C2sExchangeMoney,
+    C2sExtendChat, C2sGestConventionOperation, C2sGestConventionRankOp, C2sIdentifyItem,
+    C2sIdentifyLeftPearl, C2sInteractiveApply, C2sInteractiveClean, C2sInteractiveReply,
+    C2sItemBeset, C2sItemCompose, C2sItemEnhance2, C2sItemLockOp, C2sLingShiCompose,
+    C2sMailOperation, C2sMasterPrentice, C2sNewTongHandler, C2sNotify, C2sNotifyBig,
+    C2sNotifyEnvelope, C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sOnNotifyString, C2sPkCommand,
+    C2sPlayerAddProperty, C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sPlayerSelectResult,
+    C2sQuenchLeftPearl, C2sRandomTaskCallBack, C2sRepairItem, C2sSellItem, C2sSeparateItem,
     C2sStallBuy, C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall,
-    C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync,
-    C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem, ClientPacket,
-    ItemGridCoord, MasterPrenticeNode, MasterPrenticePendingEntry, NpcCommandKind,
-    PlayerShowChatDialogView, S2cChatChannel, S2cFriendRelationSync, S2cIdentifyItemSync,
-    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync,
-    S2cLifeSkillSync, S2cMasterPrenticeSync, S2cNewTongHandler, S2cOpenUiSync, S2cPlayerShowChat,
-    S2cQuickBarSync, S2cTaskProgressPacked, S2cTaskProgressText, S2cTeamSyncEvent, ServerPacket,
-    WireAttackTarget,
+    C2sStoneEpurate, C2sStuffEpurate, C2sSwordCollectorClean, C2sSwordCollectorUpgrade, C2sTeamCmd,
+    C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem,
+    C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem, C2sViewEquip, ClientPacket, ItemGridCoord,
+    MasterPrenticeNode, MasterPrenticePendingEntry, NpcCommandKind, PlayerShowChatDialogView,
+    S2cAntiAddictionSync, S2cAttributeSetSync, S2cChatChannel, S2cFriendRelationSync,
+    S2cGTaskNotify, S2cIdentifyItemSync, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved,
+    S2cItemRemove, S2cItemSync, S2cLifeSkillSync, S2cMasterPrenticeSync, S2cNewTongHandler,
+    S2cNotifyBig, S2cNpcBattleStateSync, S2cOpenUiSync, S2cPlayerFactionSync,
+    S2cPlayerSaveBlobSync, S2cPlayerShowChat, S2cQuickBarSync, S2cServerGateMessageSync,
+    S2cSubsystemDataSync, S2cTaskProgressPacked, S2cTaskProgressText, S2cTeamSyncEvent,
+    S2cTongBaseRefresh, S2cUiNoticeSync, ServerPacket, WireAttackTarget,
 };
 use jx2_render::coords::{IsometricCamera, ScreenCoord, WorldMpsCoord};
 pub use jx2_world::LocalStatAllocationState;
@@ -543,6 +552,196 @@ pub struct TcpFrameSummary {
     pub unconsumed_bytes: usize,
 }
 
+/// Formatted `S2C 0x66` (`SystemMessageParam`) notification queued for UI listeners.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemMessageEvent {
+    pub param: i16,
+    pub text: String,
+}
+
+/// Decoded Stage 1 S2C packets routed from [`GameSession`] to UI/parity modules.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ParityS2cEvent {
+    PlayerFactionSync(S2cPlayerFactionSync),
+    NpcBattleStateSync(S2cNpcBattleStateSync),
+    NotifyBig(S2cNotifyBig),
+    AttributeSetSync(S2cAttributeSetSync),
+    TongBaseRefresh(S2cTongBaseRefresh),
+    ServerGateMessageSync(S2cServerGateMessageSync),
+    AntiAddictionSync(S2cAntiAddictionSync),
+    PlayerSaveBlobSync(Box<S2cPlayerSaveBlobSync>),
+    SubsystemDataSync(S2cSubsystemDataSync),
+    UiNoticeSync(S2cUiNoticeSync),
+    GTaskNotify(S2cGTaskNotify),
+}
+
+/// Extension hooks exposing server clock state, parity S2C queues, and Stage 1 C2S senders.
+pub trait GameSessionParityExt {
+    fn server_frame(&self) -> Option<u32>;
+    fn server_tick(&self) -> Option<u32>;
+    fn queue_client_packet(&mut self, packet: ClientPacket);
+    fn drain_system_message_events(&mut self) -> Vec<SystemMessageEvent>;
+    fn drain_open_ui_events(&mut self) -> Vec<S2cOpenUiSync>;
+    fn drain_parity_s2c_events(&mut self) -> Vec<ParityS2cEvent>;
+    fn reset_parity_state(&mut self);
+
+    fn send_item_beset(&mut self, pkt: C2sItemBeset) {
+        self.queue_client_packet(ClientPacket::ItemBeset(pkt));
+    }
+    fn send_identify_item(&mut self, pkt: C2sIdentifyItem) {
+        self.queue_client_packet(ClientPacket::IdentifyItem(pkt));
+    }
+    fn send_item_compose(&mut self, pkt: C2sItemCompose) {
+        self.queue_client_packet(ClientPacket::ItemCompose(pkt));
+    }
+    fn send_item_enhance2(&mut self, pkt: C2sItemEnhance2) {
+        self.queue_client_packet(ClientPacket::ItemEnhance2(pkt));
+    }
+    fn send_clean_enhance2_room(&mut self, pkt: C2sCleanEnhance2Room) {
+        self.queue_client_packet(ClientPacket::CleanEnhance2Room(pkt));
+    }
+    fn send_stone_epurate(&mut self, pkt: C2sStoneEpurate) {
+        self.queue_client_packet(ClientPacket::StoneEpurate(pkt));
+    }
+    fn send_stuff_epurate(&mut self, pkt: C2sStuffEpurate) {
+        self.queue_client_packet(ClientPacket::StuffEpurate(pkt));
+    }
+    fn send_view_equip(&mut self, pkt: C2sViewEquip) {
+        self.queue_client_packet(ClientPacket::ViewEquip(pkt));
+    }
+    fn send_interactive_apply(&mut self, pkt: C2sInteractiveApply) {
+        self.queue_client_packet(ClientPacket::InteractiveApply(pkt));
+    }
+    fn send_interactive_reply(&mut self, pkt: C2sInteractiveReply) {
+        self.queue_client_packet(ClientPacket::InteractiveReply(pkt));
+    }
+    fn send_interactive_clean(&mut self, pkt: C2sInteractiveClean) {
+        self.queue_client_packet(ClientPacket::InteractiveClean(pkt));
+    }
+    fn send_ling_shi_compose(&mut self, pkt: C2sLingShiCompose) {
+        self.queue_client_packet(ClientPacket::LingShiCompose(Box::new(pkt)));
+    }
+    fn send_count_down_choice(&mut self, pkt: C2sCountDownChoice) {
+        self.queue_client_packet(ClientPacket::CountDownChoice(pkt));
+    }
+    fn send_ba_gua_suit(&mut self, pkt: C2sBaGuaSuit) {
+        self.queue_client_packet(ClientPacket::BaGuaSuit(Box::new(pkt)));
+    }
+    fn send_sword_collector_upgrade(&mut self, pkt: C2sSwordCollectorUpgrade) {
+        self.queue_client_packet(ClientPacket::SwordCollectorUpgrade(pkt));
+    }
+    fn send_sword_collector_clean(&mut self, pkt: C2sSwordCollectorClean) {
+        self.queue_client_packet(ClientPacket::SwordCollectorClean(pkt));
+    }
+    fn send_gest_convention_operation(&mut self, pkt: C2sGestConventionOperation) {
+        self.queue_client_packet(ClientPacket::GestConventionOperation(pkt));
+    }
+    fn send_gest_convention_rank_op(&mut self, pkt: C2sGestConventionRankOp) {
+        self.queue_client_packet(ClientPacket::GestConventionRankOp(pkt));
+    }
+    fn send_compose_siling_mount_begin(&mut self, pkt: C2sComposeSilingMountBegin) {
+        self.queue_client_packet(ClientPacket::ComposeSilingMountBegin(pkt));
+    }
+    fn send_compose_siling_mount_cancel(&mut self, pkt: C2sComposeSilingMountCancel) {
+        self.queue_client_packet(ClientPacket::ComposeSilingMountCancel(pkt));
+    }
+    fn send_collection_oper(&mut self, pkt: C2sCollectionOper) {
+        self.queue_client_packet(ClientPacket::CollectionOper(Box::new(pkt)));
+    }
+    fn send_mail_operation(&mut self, pkt: C2sMailOperation) {
+        self.queue_client_packet(ClientPacket::MailOperation(Box::new(pkt)));
+    }
+    fn send_identify_left_pearl(&mut self, pkt: C2sIdentifyLeftPearl) {
+        self.queue_client_packet(ClientPacket::IdentifyLeftPearl(pkt));
+    }
+    fn send_quench_left_pearl(&mut self, pkt: C2sQuenchLeftPearl) {
+        self.queue_client_packet(ClientPacket::QuenchLeftPearl(pkt));
+    }
+    fn send_disassemble_left_pearl(&mut self, pkt: C2sDisassembleLeftPearl) {
+        self.queue_client_packet(ClientPacket::DisassembleLeftPearl(pkt));
+    }
+    fn send_act_cdk_get_award(&mut self, pkt: C2sActCdkGetAward) {
+        self.queue_client_packet(ClientPacket::ActCdkGetAward(pkt));
+    }
+    fn send_active_code(&mut self, pkt: C2sActiveCode) {
+        self.queue_client_packet(ClientPacket::ActiveCode(pkt));
+    }
+    fn send_pk_command(&mut self, pkt: C2sPkCommand) {
+        self.queue_client_packet(ClientPacket::Pk(pkt));
+    }
+    fn send_random_task_callback(&mut self, pkt: C2sRandomTaskCallBack) {
+        self.queue_client_packet(ClientPacket::RandomTaskCallBack(pkt));
+    }
+    fn send_catch_life_skill(&mut self, pkt: C2sCatchLifeSkill) {
+        self.queue_client_packet(ClientPacket::CatchLifeSkill(pkt));
+    }
+    fn send_on_notify_string(&mut self, pkt: C2sOnNotifyString) {
+        self.queue_client_packet(ClientPacket::OnNotifyString(pkt));
+    }
+    fn send_player_select_result(&mut self, pkt: C2sPlayerSelectResult) {
+        self.queue_client_packet(ClientPacket::PlayerSelectResult(pkt));
+    }
+    fn send_notify_envelope(&mut self, pkt: C2sNotifyEnvelope) {
+        self.queue_client_packet(ClientPacket::Notify(pkt));
+    }
+    fn send_new_tong_handler(&mut self, pkt: C2sNewTongHandler) {
+        self.queue_client_packet(ClientPacket::NewTongHandler(pkt));
+    }
+    fn send_item_lock_op(&mut self, pkt: C2sItemLockOp) {
+        self.queue_client_packet(ClientPacket::ItemLockOp(Box::new(pkt)));
+    }
+    fn send_master_prentice(&mut self, pkt: C2sMasterPrentice) {
+        self.queue_client_packet(ClientPacket::MasterPrentice(pkt));
+    }
+}
+
+impl GameSessionParityExt for GameSession {
+    fn server_frame(&self) -> Option<u32> {
+        self.server_frame
+    }
+
+    fn server_tick(&self) -> Option<u32> {
+        self.server_tick
+    }
+
+    fn queue_client_packet(&mut self, packet: ClientPacket) {
+        self.outbound_packets.push(packet);
+    }
+
+    fn drain_system_message_events(&mut self) -> Vec<SystemMessageEvent> {
+        self.system_message_events.drain(..).collect()
+    }
+
+    fn drain_open_ui_events(&mut self) -> Vec<S2cOpenUiSync> {
+        self.pending_open_ui.drain(..).collect()
+    }
+
+    fn drain_parity_s2c_events(&mut self) -> Vec<ParityS2cEvent> {
+        self.parity_s2c_events.drain(..).collect()
+    }
+
+    fn reset_parity_state(&mut self) {
+        self.server_tick = None;
+        self.server_frame = None;
+        self.system_message_events.clear();
+        self.pending_open_ui.clear();
+        self.parity_s2c_events.clear();
+    }
+}
+
+fn format_system_message_param(param: i16, raw_text: &str) -> String {
+    let cleaned = strip_color_tags(raw_text);
+    if cleaned.contains("%d") {
+        cleaned.replacen("%d", &param.to_string(), 1)
+    } else if cleaned.contains("%u") {
+        cleaned.replacen("%u", &(param as u16).to_string(), 1)
+    } else if cleaned.contains("%s") {
+        cleaned.replacen("%s", &param.to_string(), 1)
+    } else {
+        cleaned
+    }
+}
+
 /// Public client composition root pairing [`GameLoop`] with [`WorldSimulation`].
 pub struct GameSession {
     pub game_loop: GameLoop,
@@ -603,6 +802,11 @@ pub struct GameSession {
     last_automation_outcome: AutomationOutcome,
     sync_end_received: bool,
     last_sync_time_tick: Option<u32>,
+    server_tick: Option<u32>,
+    server_frame: Option<u32>,
+    system_message_events: VecDeque<SystemMessageEvent>,
+    pending_open_ui: VecDeque<S2cOpenUiSync>,
+    parity_s2c_events: VecDeque<ParityS2cEvent>,
     sit_requested: bool,
     mount_channel: Option<MountChannel>,
     warned_unknown_s2c: HashSet<u8>,
@@ -682,6 +886,11 @@ impl GameSession {
             last_automation_outcome: AutomationOutcome::default(),
             sync_end_received: false,
             last_sync_time_tick: None,
+            server_tick: None,
+            server_frame: None,
+            system_message_events: VecDeque::new(),
+            pending_open_ui: VecDeque::new(),
+            parity_s2c_events: VecDeque::new(),
             sit_requested: false,
             mount_channel: None,
             warned_unknown_s2c: HashSet::new(),
@@ -4518,11 +4727,18 @@ impl GameSession {
                     }));
                 true
             }
-            ServerPacket::SyncTime { client_tick, .. } => {
+            ServerPacket::SyncTime {
+                client_tick,
+                server_tick,
+            } => {
                 self.last_sync_time_tick = Some(*client_tick);
+                self.server_tick = Some(*server_tick);
                 true
             }
-            ServerPacket::SyncFrame { .. } => true,
+            ServerPacket::SyncFrame { frame } => {
+                self.server_frame = Some(*frame);
+                true
+            }
             ServerPacket::QuickBarSync(p) => {
                 self.handle_quickbar_sync(*p);
                 true
@@ -4934,6 +5150,7 @@ impl GameSession {
                         _ => {}
                     }
                 }
+                self.pending_open_ui.push_back(*p);
                 true
             }
             ServerPacket::LifeSkillSync(p) => {
@@ -5047,7 +5264,67 @@ impl GameSession {
             }
             ServerPacket::SystemMessageParam(p) => {
                 tracing::debug!(param = p.param, "S2C 0x66 system message");
-                self.chat.push_system_message(strip_color_tags(&p.text));
+                let text = format_system_message_param(p.param, &p.text);
+                self.chat.push_system_message(text.clone());
+                self.system_message_events.push_back(SystemMessageEvent {
+                    param: p.param,
+                    text,
+                });
+                true
+            }
+            ServerPacket::PlayerFactionSync(p) => {
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::PlayerFactionSync(*p));
+                true
+            }
+            ServerPacket::NpcBattleStateSync(p) => {
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::NpcBattleStateSync(*p));
+                true
+            }
+            ServerPacket::NotifyBig(p) => {
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::NotifyBig(*p));
+                true
+            }
+            ServerPacket::AttributeSetSync(p) => {
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::AttributeSetSync(*p));
+                true
+            }
+            ServerPacket::TongBaseRefresh(p) => {
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::TongBaseRefresh(*p));
+                true
+            }
+            ServerPacket::ServerGateMessageSync(p) => {
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::ServerGateMessageSync(p.as_ref().clone()));
+                true
+            }
+            ServerPacket::AntiAddictionSync(p) => {
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::AntiAddictionSync(*p));
+                true
+            }
+            ServerPacket::PlayerSaveBlobSync(p) => {
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::PlayerSaveBlobSync(p.clone()));
+                true
+            }
+            ServerPacket::SubsystemDataSync(p) => {
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::SubsystemDataSync(p.as_ref().clone()));
+                true
+            }
+            ServerPacket::UiNoticeSync(p) => {
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::UiNoticeSync(p.clone()));
+                true
+            }
+            ServerPacket::GTaskNotify(p) => {
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::GTaskNotify(*p));
                 true
             }
             ServerPacket::SystemMessageFormat2(p) => {
@@ -5186,6 +5463,7 @@ impl GameSession {
                     self.equip_shop.close_local();
                 }
                 self.buyer_stall.reset();
+                self.reset_parity_state();
                 self.clear_stall_packets();
                 self.clear_storage_packets();
                 self.clear_shop_packets();
