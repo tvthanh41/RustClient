@@ -151,3 +151,52 @@ fn cooldown_progress_uses_max_deadline_linked_skill_and_clear_skill_ids() {
     assert_eq!(cooldowns.cooldown_progress(465, 105, &mutex), 1.0);
     assert_eq!(cooldowns.remaining_ticks(50, 205, &mutex), 9);
 }
+
+#[test]
+fn equipment_cooldown_attr_0x16f_instant_reset_and_0x14d_to_0x152_aggregation() {
+    use jx2_combat::{
+        aggregate_equipment_cooldown_adjustments, should_instant_reset_cooldown,
+        CooldownEquipmentModifiers,
+    };
+
+    let mutex = SkillMutexTable::default();
+    let mut cooldowns = CombatCooldowns::default();
+
+    // attr 0x16f: chance in 1..=100 resets immediately when roll < chance.
+    assert!(!should_instant_reset_cooldown(0, 0));
+    assert!(!should_instant_reset_cooldown(101, 0));
+    assert!(should_instant_reset_cooldown(35, 34));
+    assert!(!should_instant_reset_cooldown(35, 35));
+
+    let mods_reset = CooldownEquipmentModifiers {
+        instant_reset_chance: 50,
+        ..Default::default()
+    };
+    assert!(cooldowns.record_cooldown_with_equipment(110, 0, 100, 5, 90, 0, 0, &mods_reset, 10));
+    assert_eq!(cooldowns.remaining_ticks(110, 100, &mutex), 0);
+    assert_eq!(cooldowns.action_deadline(110), Some(100));
+
+    // attr 0x14d..0x152: first matching skill_id subtracts signed low-16-bit delta.
+    let mut mods = CooldownEquipmentModifiers {
+        instant_reset_chance: 20,
+        global_pct_modifier: -10,
+        global_flat_reduction: 2,
+        style10_flat_reduction: 4,
+        skill_timing_adjust: 3,
+        ..Default::default()
+    };
+    // Slot 1 matches skill 110 with -12 ticks; slot 2 also matches 110 but must be ignored (first-match wins).
+    mods.skill_cd_reduction_slots[1] = (110_u32 << 16) | 12_u32;
+    mods.skill_cd_reduction_slots[2] = (110_u32 << 16) | 50_u32;
+    // Extension slot matches skill 110 with +5 ticks.
+    mods.skill_cd_extension_slots[0] = (110_u32 << 16) | 5_u32;
+
+    let (eff_pct, eff_flat) = aggregate_equipment_cooldown_adjustments(110, 10, 0, 0, &mods);
+    assert_eq!(eff_pct, -10);
+    // -3 (timing_adjust) - 12 (0x14d..0x152) + 5 (0x1ee..0x1f2) - 2 (0x96) - 4 (0x7c for style1==10) = -16
+    assert_eq!(eff_flat, -16);
+
+    // Base delay 100 * (100 - 10) / 100 = 90, + (-16) = 74 ticks after action_offset 5 -> deadline 179.
+    assert!(!cooldowns.record_cooldown_with_equipment(110, 10, 100, 5, 100, 0, 0, &mods, 25));
+    assert_eq!(cooldowns.remaining_ticks(110, 100, &mutex), 79);
+}

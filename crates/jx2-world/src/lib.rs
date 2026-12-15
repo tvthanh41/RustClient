@@ -27,8 +27,9 @@ mod visual_validation;
 pub mod world;
 
 pub use action_duration::{
-    resolve_action_duration, ticks_from_clip_metadata, ActionDurationSource, ActionDurationTable,
-    DurationPreparation, ResolvedActionDuration, NPC_DOING_STATE_COUNT, SIMULATION_TICK_MS,
+    resolve_action_duration, resolve_action_duration_with_ankylose_rate, scale_ankylose_frames,
+    ticks_from_clip_metadata, ActionDurationSource, ActionDurationTable, DurationPreparation,
+    ResolvedActionDuration, NPC_DOING_STATE_COUNT, SIMULATION_TICK_MS,
 };
 pub use attr_tables::{
     GlobalCombatFormulaConfig, LevelExpTable, PlayerTitleTable, SHOW_NICKNAME_TITLE_KEY,
@@ -71,7 +72,10 @@ pub use overhead_color::{
     HP_BAR_RED_ARGB, HP_BAR_YELLOW_ARGB, KIND13_FLAG_40000000_COLOR_ARGB, MAX_LEVEL_DIFF_COLORS,
     PLAYER_FLAG_8000_COLOR_ARGB, STALL_TEXT_COLOR_ARGB,
 };
-pub use pk::{LocalPkRelationView, LocalPkState, PkStateAuthority};
+pub use pk::{
+    build_enmity_pk_packet, build_exercise_pk_packet, build_pk_mode_packet, LocalPkRelationView,
+    LocalPkState, PkStateAuthority,
+};
 pub use player_effect::{
     unpack_effect_resource_id, LocalPlayerEffectState, NpcEffectTable, PlayerSleepTransition,
     MAX_NPC_EFFECT_ENTRIES, NPC_EFFECT_TABLE_PATH, PLAYER_FLAG_SLEEP, SLEEP_EFFECT_ID,

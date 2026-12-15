@@ -1096,9 +1096,34 @@ fn wrap_map_cell_coord(coord: &mut MapCellCoord) {
     coord.region.ry += reg_dy;
 }
 
+/// Secondary speed modifiers for `KSkill::GetScaledBurstOrAnkylose` (`0x0059ce90..0x0059d4f0`).
+/// See `docs/evidence/missile-wait-time-attack-speed-scaling.md` §2.3.
+// TODO(TASK-23-01B): populate SecondarySpeedModifiers from WorldEntity combat attrs & LocalSkillRoster.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SecondarySpeedModifiers {
+    /// `skill_id` for per-skill bonus scan (`attr[0x153..=0x157]`).
+    pub skill_id: u16,
+    /// `attr[0x97]`: slow debuff (`slow_bonus = max(0, -attr[0x97])` when `skill_speed_percent >= 0`).
+    pub attr_97_burst_slow: i32,
+    /// `attr[0x98]`: negative-percent slow (`slow_98 = max(0, -attr[0x98])` when `effective_type == 8`).
+    pub attr_98_ankylose_neg: i32,
+    /// `attr[0x93]`: speed modifier for negative burst percent when `effective_type == 8`.
+    pub attr_93_burst_neg: i32,
+    /// `attr[0xa2]`: ankylose speed bonus when `is_ankylose == true` and `skill_speed_percent >= 0`.
+    pub attr_a2_ankylose_speed: i32,
+    /// `attr[0x153..=0x157]` (5 packed slots): `(skill_id << 16) | (delta as u16)`.
+    pub per_skill_speed_slots: [u32; 5],
+    /// `(i16)0x0048bac0[+0x00]`: player book/item burst speed bonus (`S2cSkillModifierRecord::field_0`).
+    pub player_skill_speed_bonus: i32,
+    /// `(i16)0x0048bac0[+0x02]`: player book/item ankylose speed bonus (`S2cSkillModifierRecord::field_2`).
+    pub player_ankylose_speed_bonus: i32,
+    /// `[KNpc+0x3420]` weapon-skill type override (`0x0059d317..0x0059d343`); `None` uses normalized `skill_type`.
+    pub effective_skill_type_override: Option<i32>,
+}
+
 /// Computes speed-scaled burst or ankylose frame count (`KSkill::GetScaledBurstOrAnkylose`,
 /// `z_unpacked.exe 0x0059ce90..0x0059d4f0`, normalizing raw `skills.txt` `Type` via `0x0059ad42..0x0059ad77`).
-/// `skill_speed_percent` defaults to `100` (`0x0059b209..0x0059b273`); secondary modifiers (`U-22-92-1`) deferred.
+/// `skill_speed_percent` defaults to `100` (`0x0059b209..0x0059b273`).
 #[must_use]
 pub fn compute_scaled_burst_or_ankylose(
     base_time: i32,
@@ -1109,10 +1134,35 @@ pub fn compute_scaled_burst_or_ankylose(
     attack_speed: i32,
     cast_speed: i32,
 ) -> i32 {
+    compute_scaled_burst_or_ankylose_with_modifiers(
+        base_time,
+        skill_type,
+        style1,
+        is_ankylose,
+        skill_speed_percent,
+        attack_speed,
+        cast_speed,
+        &SecondarySpeedModifiers::default(),
+    )
+}
+
+/// Computes speed-scaled burst or ankylose frame count with secondary speed modifiers
+/// (`attr[0x93]/[0x97]/[0x98]/[0xa2]/[0x153..=0x157]` and `0x0048bac0`).
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn compute_scaled_burst_or_ankylose_with_modifiers(
+    base_time: i32,
+    skill_type: i32,
+    style1: i32,
+    is_ankylose: bool,
+    skill_speed_percent: i32,
+    attack_speed: i32,
+    cast_speed: i32,
+    mods: &SecondarySpeedModifiers,
+) -> i32 {
     if base_time <= 0 {
         return 0;
     }
-    // TODO(FEAT-22-92-U1): fold attr[0x97]/attr[0x98]/attr[0xa2]/attr[0x153..=0x157] & 0x0048bac0.
     let normalized_type = if skill_type == -1 {
         0
     } else {
@@ -1120,13 +1170,52 @@ pub fn compute_scaled_burst_or_ankylose(
     };
     let mut f_rate: f32 = if normalized_type == 0 {
         ((f64::from(attack_speed) / 100.0) * (f64::from(base_time) / 18.0)) as f32
-    } else if !is_ankylose && skill_speed_percent >= 0 {
-        (f64::from(skill_speed_percent.saturating_add(cast_speed)) / 100.0) as f32
-    } else if is_ankylose && skill_speed_percent >= 0 {
-        (f64::from(skill_speed_percent) / 100.0) as f32
+    } else if skill_speed_percent >= 0 {
+        let slow_bonus = if mods.attr_97_burst_slow < 0 {
+            mods.attr_97_burst_slow.saturating_neg()
+        } else {
+            0
+        };
+        let bonus = if !is_ankylose {
+            mods.player_skill_speed_bonus.saturating_add(cast_speed)
+        } else {
+            mods.player_ankylose_speed_bonus
+                .saturating_add(mods.attr_a2_ankylose_speed)
+        };
+        (f64::from(
+            skill_speed_percent
+                .saturating_add(slow_bonus)
+                .saturating_add(bonus),
+        ) / 100.0) as f32
     } else {
-        (f64::from(skill_speed_percent.saturating_neg()) / 100.0) as f32
+        let effective_type = mods
+            .effective_skill_type_override
+            .unwrap_or(normalized_type);
+        let slow_98 = if mods.attr_98_ankylose_neg < 0 {
+            mods.attr_98_ankylose_neg.saturating_neg()
+        } else {
+            0
+        };
+        let bonus = if effective_type == 8 {
+            if !is_ankylose {
+                slow_98.saturating_add(mods.attr_93_burst_neg)
+            } else {
+                slow_98
+            }
+        } else {
+            0
+        };
+        (f64::from(skill_speed_percent.saturating_neg().saturating_add(bonus)) / 100.0) as f32
     };
+    if !is_ankylose && mods.skill_id != 0 {
+        for &packed in &mods.per_skill_speed_slots {
+            if ((packed >> 16) & 0xffff) as u16 == mods.skill_id {
+                let delta = (packed & 0xffff) as i16;
+                f_rate = (f64::from(f_rate) + f64::from(delta) / 100.0) as f32;
+                break;
+            }
+        }
+    }
     if f64::from(f_rate) < 0.050_000_000_745_058_06 {
         f_rate = 0.05;
     }

@@ -974,3 +974,109 @@ fn compute_burst_speed_rate_and_scale_missile_wait_time_match_legacy_math() {
     assert_eq!(scale_missile_wait_time(0, 100), 0);
     assert_eq!(scale_missile_wait_time(12, 138), 8);
 }
+
+#[test]
+fn compute_scaled_burst_or_ankylose_folds_secondary_speed_modifiers() {
+    use jx2_combat::{compute_scaled_burst_or_ankylose_with_modifiers, SecondarySpeedModifiers};
+
+    // Burst with attr[0x97] < 0 (-25 => +25), player_skill_speed_bonus (+15), and attr[0x153] (+10).
+    // fRate = (100 + 25 + 15 + 0) / 100 + 0.10 = 1.50; ceil(18 / 1.50) = 12.
+    let mut mods = SecondarySpeedModifiers {
+        skill_id: 110,
+        attr_97_burst_slow: -25,
+        player_skill_speed_bonus: 15,
+        ..Default::default()
+    };
+    mods.per_skill_speed_slots[0] = (110_u32 << 16) | 10_u32;
+    assert_eq!(
+        compute_scaled_burst_or_ankylose_with_modifiers(18, 1, 0, false, 100, 100, 0, &mods),
+        12
+    );
+
+    // Ankylose with attr[0xa2] (+20), attr[0x97] < 0 (-15 => +15), and player_ankylose_speed_bonus (+15):
+    // fRate = (100 + 15 + 15 + 20) / 100 = 1.50; ceil(18 / 1.50) = 12 (attr[0x153] skipped when is_ankylose == true).
+    let mods_ankylose = SecondarySpeedModifiers {
+        skill_id: 110,
+        attr_97_burst_slow: -15,
+        attr_a2_ankylose_speed: 20,
+        player_ankylose_speed_bonus: 15,
+        per_skill_speed_slots: mods.per_skill_speed_slots,
+        ..Default::default()
+    };
+    assert_eq!(
+        compute_scaled_burst_or_ankylose_with_modifiers(
+            18,
+            1,
+            0,
+            true,
+            100,
+            100,
+            0,
+            &mods_ankylose
+        ),
+        12
+    );
+
+    // Negative skill_speed_percent gates attr[0x93]/attr[0x98] on effective_type == 8,
+    // and computes slow_98 = max(0, -attr[0x98]).
+    let mods_neg = SecondarySpeedModifiers {
+        attr_93_burst_neg: 60,
+        attr_98_ankylose_neg: -40,
+        ..Default::default()
+    };
+    // effective_type == 1 (!= 8): ignores attr[0x93] and attr[0x98] -> fRate = 1.00 -> 18.
+    assert_eq!(
+        compute_scaled_burst_or_ankylose_with_modifiers(18, 1, 0, false, -100, 100, 0, &mods_neg),
+        18
+    );
+    assert_eq!(
+        compute_scaled_burst_or_ankylose_with_modifiers(18, 1, 0, true, -100, 100, 0, &mods_neg),
+        18
+    );
+
+    // effective_type == 8:
+    // Burst: (-(-100) + slow_98(40) + attr[0x93](60)) / 100 = 2.00 -> ceil(18 / 2.00) = 9.
+    assert_eq!(
+        compute_scaled_burst_or_ankylose_with_modifiers(18, 8, 0, false, -100, 100, 0, &mods_neg),
+        9
+    );
+    // Ankylose: (-(-100) + slow_98(40)) / 100 = 1.40 -> ceil(18 / 1.40) = 13.
+    assert_eq!(
+        compute_scaled_burst_or_ankylose_with_modifiers(18, 8, 0, true, -100, 100, 0, &mods_neg),
+        13
+    );
+
+    // Positive attr[0x98] yields slow_98 = 0 even when effective_type == 8 (via override).
+    let mods_neg_pos98 = SecondarySpeedModifiers {
+        attr_93_burst_neg: 50,
+        attr_98_ankylose_neg: 100,
+        effective_skill_type_override: Some(8),
+        ..Default::default()
+    };
+    assert_eq!(
+        compute_scaled_burst_or_ankylose_with_modifiers(
+            18,
+            1,
+            0,
+            false,
+            -100,
+            100,
+            0,
+            &mods_neg_pos98
+        ),
+        12
+    );
+    assert_eq!(
+        compute_scaled_burst_or_ankylose_with_modifiers(
+            18,
+            1,
+            0,
+            true,
+            -100,
+            100,
+            0,
+            &mods_neg_pos98
+        ),
+        18
+    );
+}

@@ -188,6 +188,36 @@ pub fn resolve_action_duration(
     }
 }
 
+/// Scales a recovery/ankylose frame count by `[KNpc+0x3428]` (`ankylose_speed_rate`,
+/// `z_unpacked.exe 0x004a3aab..0x004a3b16`, `0x0059dba0`).
+///
+/// Rates `<= 0` or `== 100` leave `base_frames` unchanged; positive rates scale
+/// `base_frames * 100 / ankylose_speed_rate` with a floor of `1` for nonzero bases.
+// TODO(TASK-23-03A): wire scale_ankylose_frames / resolve_action_duration_with_ankylose_rate into WorldEntity::apply_command.
+#[must_use]
+pub fn scale_ankylose_frames(base_frames: u32, ankylose_speed_rate: i32) -> u32 {
+    if base_frames == 0 || ankylose_speed_rate <= 0 || ankylose_speed_rate == 100 {
+        return base_frames;
+    }
+    let scaled = (u64::from(base_frames) * 100) / (ankylose_speed_rate as u64);
+    u32::try_from(scaled.max(1)).unwrap_or(u32::MAX)
+}
+
+/// Resolves action duration and applies `ankylose_speed_rate` to non-explicit durations.
+#[must_use]
+pub fn resolve_action_duration_with_ankylose_rate(
+    table: &ActionDurationTable,
+    doing: NpcDoing,
+    explicit: Option<u16>,
+    ankylose_speed_rate: i32,
+) -> ResolvedActionDuration {
+    let mut resolved = resolve_action_duration(table, doing, explicit);
+    if explicit.is_none() {
+        resolved.frames = scale_ankylose_frames(resolved.frames, ankylose_speed_rate);
+    }
+    resolved
+}
+
 /// Outcome of preparing one entity's duration metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DurationPreparation {
@@ -304,5 +334,27 @@ mod tests {
         let fallback = resolve_action_duration(&table, NpcDoing::Death, None);
         assert_eq!(fallback.frames, u32::from(DEFAULT_UNLINKED_ACTION_FRAMES));
         assert!(fallback.is_fallback());
+    }
+
+    #[test]
+    fn ankylose_speed_rate_scales_non_explicit_durations() {
+        assert_eq!(scale_ankylose_frames(0, 200), 0);
+        assert_eq!(scale_ankylose_frames(24, 0), 24);
+        assert_eq!(scale_ankylose_frames(24, 100), 24);
+        assert_eq!(scale_ankylose_frames(24, 200), 12);
+        assert_eq!(scale_ankylose_frames(24, 50), 48);
+        assert_eq!(scale_ankylose_frames(1, 500), 1);
+
+        let table = ActionDurationTable::from_clips(&[meta(LogicalAction::Attack1, 8, 160.0, 100)]);
+        assert_eq!(
+            resolve_action_duration_with_ankylose_rate(&table, NpcDoing::Cast, None, 200).frames,
+            12
+        );
+        // Explicit wire durations bypass ankylose_speed_rate scaling.
+        assert_eq!(
+            resolve_action_duration_with_ankylose_rate(&table, NpcDoing::Cast, Some(30), 200)
+                .frames,
+            30
+        );
     }
 }

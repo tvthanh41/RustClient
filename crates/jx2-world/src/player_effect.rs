@@ -24,6 +24,10 @@ pub const NPC_EFFECT_TABLE_PATH: &str = r"\settings\npcres\角色特效.txt";
 /// Maximum entries loaded by `0x0047e132` (`cmp [eax+0x5400], 0x100`).
 pub const MAX_NPC_EFFECT_ENTRIES: usize = 256;
 
+/// Clear-side `KNpc+0x3914` (`0x004eed00`) 2-tick `SendCommand` debounce window (`0x0049ec22`).
+/// See `docs/evidence/npc-duration-and-cooldown-audit.md`.
+pub const SEND_COMMAND_DEBOUNCE_TICKS: u64 = 2;
+
 /// Outcome of one idempotent sleep-bit transition (`0x004e4665..0x004e46dc`, `0x004e4f79..0x004e4ff0`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerSleepTransition {
@@ -39,8 +43,7 @@ pub enum PlayerSleepTransition {
 /// `sleep_effect_active` is consumed by `WorldRenderBridge::collect_scene`
 /// (`RenderFrame::local_sleep_effect_active`).
 /// Clear-side `KNpc+0x3914` (`0x004eed00`) is a 2-tick `SendCommand` debounce stamp
-/// (`0x0049ec22`, `docs/evidence/npc-duration-and-cooldown-audit.md`), not a visual field;
-/// optional debounce wiring is tracked under `TODO(FEAT-13-COMBAT)`.
+/// (`0x0049ec22`, `docs/evidence/npc-duration-and-cooldown-audit.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LocalPlayerEffectState {
     #[default]
@@ -51,6 +54,8 @@ pub enum LocalPlayerEffectState {
         sleep_effect_active: bool,
         sleep_attach_count: u64,
         sleep_detach_count: u64,
+        // TODO(TASK-23-03A): wire last_debounce_tick, apply_sleep_bit_at, and is_command_debounced into sync/SendCommand.
+        last_debounce_tick: Option<u64>,
     },
 }
 
@@ -63,6 +68,7 @@ impl LocalPlayerEffectState {
             sleep_effect_active: false,
             sleep_attach_count: 0,
             sleep_detach_count: 0,
+            last_debounce_tick: None,
         }
     }
 
@@ -97,10 +103,63 @@ impl LocalPlayerEffectState {
         }
     }
 
+    /// Returns active packed `.3e` resource IDs attached to the local player state.
+    // TODO(TASK-23-03A): consume active_effect_resource_ids and load_transition_effect_3e in world/render sync.
+    #[must_use]
+    pub fn active_effect_resource_ids(&self) -> Vec<u32> {
+        if self.sleep_active() {
+            vec![SLEEP_EFFECT_RESOURCE_ID]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Stamps `KNpc+0x3914` (`0x004eed00`, `0x0049ee0d`) with `now_tick` for 2-tick command debounce.
+    pub fn stamp_command_debounce(&mut self, now_tick: u64) {
+        if let Self::Owned {
+            last_debounce_tick, ..
+        } = self
+        {
+            *last_debounce_tick = Some(now_tick);
+        }
+    }
+
+    /// Returns `true` when `now_tick - last_debounce_tick < 2` (`0x0049ec22`).
+    #[must_use]
+    pub fn is_command_debounced(&self, now_tick: u64) -> bool {
+        match self {
+            Self::Owned {
+                last_debounce_tick: Some(stamp),
+                ..
+            } => now_tick.saturating_sub(*stamp) < SEND_COMMAND_DEBOUNCE_TICKS,
+            _ => false,
+        }
+    }
+
     pub fn apply_sleep_bit(
         &mut self,
         expected_owner_dw_id: u32,
         incoming: bool,
+    ) -> PlayerSleepTransition {
+        self.apply_sleep_bit_inner(expected_owner_dw_id, incoming, None)
+    }
+
+    /// Applies the sleep bit and stamps `last_debounce_tick` on clear (`0x004eed00`).
+    // TODO(TASK-23-03A): replace WorldState::apply_sleep_bit call with apply_sleep_bit_at(now_tick).
+    pub fn apply_sleep_bit_at(
+        &mut self,
+        expected_owner_dw_id: u32,
+        incoming: bool,
+        now_tick: u64,
+    ) -> PlayerSleepTransition {
+        self.apply_sleep_bit_inner(expected_owner_dw_id, incoming, Some(now_tick))
+    }
+
+    fn apply_sleep_bit_inner(
+        &mut self,
+        expected_owner_dw_id: u32,
+        incoming: bool,
+        now_tick: Option<u64>,
     ) -> PlayerSleepTransition {
         let Self::Owned {
             owner_dw_id,
@@ -108,6 +167,7 @@ impl LocalPlayerEffectState {
             sleep_effect_active,
             sleep_attach_count,
             sleep_detach_count,
+            last_debounce_tick,
         } = self
         else {
             return PlayerSleepTransition::Unchanged;
@@ -129,6 +189,9 @@ impl LocalPlayerEffectState {
                 *player_flags_668c &= !PLAYER_FLAG_SLEEP;
                 *sleep_effect_active = false;
                 *sleep_detach_count += 1;
+                if let Some(tick) = now_tick {
+                    *last_debounce_tick = Some(tick);
+                }
                 PlayerSleepTransition::Detached {
                     resource_id: SLEEP_EFFECT_RESOURCE_ID,
                 }
@@ -213,5 +276,54 @@ impl NpcEffectTable {
         let bytes = read_vfs_gbk(vfs, path)?;
         let effect = Effect3eFile::parse(&bytes)?;
         Ok((path.to_string(), effect))
+    }
+
+    /// Resolves and loads the `.3e` effect for a [`PlayerSleepTransition::Attached`] trigger.
+    pub fn load_transition_effect_3e(
+        &self,
+        vfs: &VirtualFileSystem,
+        transition: PlayerSleepTransition,
+    ) -> Result<Option<(String, Effect3eFile)>, WorldError> {
+        match transition {
+            PlayerSleepTransition::Attached { resource_id } => {
+                self.load_effect_3e(vfs, resource_id).map(Some)
+            }
+            PlayerSleepTransition::Detached { .. } | PlayerSleepTransition::Unchanged => Ok(None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sleep_clear_stamps_two_tick_command_debounce_and_triggers_resource_id() {
+        let mut state = LocalPlayerEffectState::new_clear(42);
+        assert!(state.active_effect_resource_ids().is_empty());
+        assert!(!state.is_command_debounced(10));
+
+        assert_eq!(
+            state.apply_sleep_bit_at(42, true, 10),
+            PlayerSleepTransition::Attached {
+                resource_id: SLEEP_EFFECT_RESOURCE_ID,
+            }
+        );
+        assert_eq!(
+            state.active_effect_resource_ids(),
+            vec![SLEEP_EFFECT_RESOURCE_ID]
+        );
+        assert!(!state.is_command_debounced(10));
+
+        assert_eq!(
+            state.apply_sleep_bit_at(42, false, 15),
+            PlayerSleepTransition::Detached {
+                resource_id: SLEEP_EFFECT_RESOURCE_ID,
+            }
+        );
+        assert!(state.active_effect_resource_ids().is_empty());
+        assert!(state.is_command_debounced(15));
+        assert!(state.is_command_debounced(16));
+        assert!(!state.is_command_debounced(17));
     }
 }

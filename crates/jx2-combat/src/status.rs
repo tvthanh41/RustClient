@@ -20,6 +20,37 @@ pub struct ActiveStatusEntry {
     pub payload: CombatStatusPayload,
 }
 
+impl ActiveStatusEntry {
+    /// Returns `word_7` carried by `0x81` (`Param`) or `0x82` (`Tail`), or `None` for `0x4d` (`None`).
+    // TODO(TASK-23-01B): consume ActiveStatusEntry payload accessors and LocalStatusTable::payload in status/UI consumers.
+    #[must_use]
+    pub const fn word_7(&self) -> Option<u16> {
+        match self.payload {
+            CombatStatusPayload::None => None,
+            CombatStatusPayload::Param { word_7, .. }
+            | CombatStatusPayload::Tail { word_7, .. } => Some(word_7),
+        }
+    }
+
+    /// Returns `word_9` carried by `0x81` (`Param`), if present.
+    #[must_use]
+    pub const fn word_9(&self) -> Option<u16> {
+        match self.payload {
+            CombatStatusPayload::Param { word_9, .. } => Some(word_9),
+            CombatStatusPayload::None | CombatStatusPayload::Tail { .. } => None,
+        }
+    }
+
+    /// Returns the 32-byte tail carried by `0x82` (`Tail`), if present.
+    #[must_use]
+    pub const fn tail_bytes(&self) -> Option<&[u8; 32]> {
+        match &self.payload {
+            CombatStatusPayload::Tail { bytes, .. } => Some(bytes),
+            CombatStatusPayload::None | CombatStatusPayload::Param { .. } => None,
+        }
+    }
+}
+
 /// Applies local status sync and the verified death preservation rule. Legacy anchor: 0x00421e80.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalStatusTable {
@@ -126,6 +157,18 @@ impl LocalStatusTable {
         let idx = usize::from(status_id);
         if idx <= MAX_LOCAL_STATUS_ID && self.active[idx] {
             Some(self.deadlines[idx])
+        } else {
+            None
+        }
+    }
+
+    /// Returns the stored `CombatStatusPayload` (`0x81` `word_7`/`word_9` or `0x82` `word_7`/`tail`)
+    /// when `status_id` is active.
+    #[must_use]
+    pub fn payload(&self, status_id: u16) -> Option<CombatStatusPayload> {
+        let idx = usize::from(status_id);
+        if idx <= MAX_LOCAL_STATUS_ID && self.active[idx] {
+            Some(self.payloads[idx])
         } else {
             None
         }
@@ -249,5 +292,51 @@ mod tests {
         table.apply_death_preservation(0);
         assert!(!table.is_active(0x96));
         assert!(!table.is_active(0x97));
+    }
+
+    #[test]
+    fn payload_accessors_expose_param_word_7_word_9_and_tail_bytes() {
+        let mut table = LocalStatusTable::default();
+        let tail = [0x5au8; 32];
+        table.apply_update(
+            &status_msg(
+                10,
+                true,
+                36,
+                CombatStatusPayload::Param {
+                    word_7: 0x1234,
+                    word_9: 0x5678,
+                },
+            ),
+            100,
+        );
+        table.apply_update(
+            &status_msg(
+                11,
+                true,
+                36,
+                CombatStatusPayload::Tail {
+                    word_7: 0x9abc,
+                    bytes: tail,
+                },
+            ),
+            100,
+        );
+
+        assert_eq!(
+            table.payload(10),
+            Some(CombatStatusPayload::Param {
+                word_7: 0x1234,
+                word_9: 0x5678,
+            })
+        );
+        let snap = table.active_snapshot(100);
+        assert_eq!(snap.len(), 2);
+        assert_eq!(snap[0].word_7(), Some(0x1234));
+        assert_eq!(snap[0].word_9(), Some(0x5678));
+        assert_eq!(snap[0].tail_bytes(), None);
+        assert_eq!(snap[1].word_7(), Some(0x9abc));
+        assert_eq!(snap[1].word_9(), None);
+        assert_eq!(snap[1].tail_bytes(), Some(&tail));
     }
 }

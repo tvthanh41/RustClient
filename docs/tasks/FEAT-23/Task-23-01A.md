@@ -1,6 +1,6 @@
 # TASK-23-01A: [SUBAGENT-01] Wire PK protocol (`0x2b`/`0x3a`), modifier attrs & equipment cooldown/speed reductions
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-23)
 - **Branch:** feat/FEAT-23-full-legacy-parity
 - **Estimate:** 3h — stop and re-plan before exceeding 5h
@@ -37,11 +37,11 @@ Expect: cooldown and missile speed scaling tests pass.
 - `crates/jx2-protocol/**`, `crates/jx2-app/**`, `crates/jx2-world/src/sync.rs`, `crates/jx2-world/src/entity.rs`, `crates/jx2-screens/src/host.rs`.
 
 ## Done when
-- [ ] `C2S 0x2b` PK mode/spar/enmity packet builder has active production caller via `pk.rs` & `S2C 0x3a sub 2`/spar target ID are stored
-- [ ] `TODO(FEAT-13-04-EQUIP)` and `TODO(FEAT-22-92-U1)` removed with unit tests verifying `0x16f`, `0x14d..0x152`, and `0x97/0x98/0xa2/0x153..0x157`
-- [ ] Scoped tests pass: `cargo test -p jx2-combat --lib`, `cargo test -p jx2-combat --test combat_cooldown_tests --test missile_engine_tests`, `cargo test -p jx2-world --test world_pk_sync_tests --test world_action_duration_tests --test combat_status_sync_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-combat -p jx2-world --lib --test combat_cooldown_tests --test missile_engine_tests --test world_pk_sync_tests -- -D warnings` and `cargo fmt -p jx2-combat -p jx2-world -- --check`
-- [ ] Sweep: `TODO(FEAT-13-04-EQUIP)` and `TODO(FEAT-22-92-U1)` in `crates/` return 0 hits
+- [x] `C2S 0x2b` PK mode/spar/enmity packet builder has active production caller via `pk.rs` & `S2C 0x3a sub 2`/spar target ID are stored
+- [x] `TODO(FEAT-13-04-EQUIP)` and `TODO(FEAT-22-92-U1)` removed with unit tests verifying `0x16f`, `0x14d..0x152`, and `0x97/0x98/0xa2/0x153..0x157`
+- [x] Scoped tests pass: `cargo test -p jx2-combat --lib`, `cargo test -p jx2-combat --test combat_cooldown_tests --test missile_engine_tests`, `cargo test -p jx2-world --test world_pk_sync_tests --test world_action_duration_tests --test combat_status_sync_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-combat -p jx2-world --lib --test combat_cooldown_tests --test missile_engine_tests --test world_pk_sync_tests -- -D warnings` and `cargo fmt -p jx2-combat -p jx2-world -- --check`
+- [x] Sweep: `TODO(FEAT-13-04-EQUIP)` and `TODO(FEAT-22-92-U1)` in `crates/` return 0 hits
 
 ## Log (one line per work session, maximum 5)
-- (Planned)
+- 2026-12-15: Completed via Swarm (`exec-4` `gemini-4-hydrogen-medium`, escalated `fix-4-1` `gemini-4-hydrogen-high`, `review-4-2` `gemini-4-neon-high` APPROVED).

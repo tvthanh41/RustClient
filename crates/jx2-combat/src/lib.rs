@@ -8,7 +8,10 @@ pub mod roster;
 pub mod status;
 pub mod validator;
 
-pub use cooldown::{CombatCooldowns, SkillMutexTable};
+pub use cooldown::{
+    aggregate_equipment_cooldown_adjustments, should_instant_reset_cooldown, CombatCooldowns,
+    CooldownEquipmentModifiers, SkillMutexTable,
+};
 /// Exposes missile data to the combat simulation and presentation consumers. Legacy anchor: 0x0045caf0.
 pub use data::missile_def::{MissileDef, MissileResDef, MissileTable};
 pub use data::{
@@ -25,9 +28,10 @@ pub use feedback::{
     OVERHEAD_RING_CAPACITY,
 };
 pub use missile::{
-    compute_burst_speed_rate, compute_scaled_burst_or_ankylose, scale_missile_wait_time,
-    ActiveMissile, MissileChainedSkillEvent, MissileEngine, MissileKey, MissileOccupancyQuery,
-    MissilePhase, MissilePhaseSfxEvent, MissilePierceHitEvent, MissileSpawnParams,
+    compute_burst_speed_rate, compute_scaled_burst_or_ankylose,
+    compute_scaled_burst_or_ankylose_with_modifiers, scale_missile_wait_time, ActiveMissile,
+    MissileChainedSkillEvent, MissileEngine, MissileKey, MissileOccupancyQuery, MissilePhase,
+    MissilePhaseSfxEvent, MissilePierceHitEvent, MissileSpawnParams, SecondarySpeedModifiers,
     SkillMissileOverrides,
 };
 pub use quickbar::{

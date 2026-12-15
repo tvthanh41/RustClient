@@ -2,7 +2,7 @@
 
 - **Feature Spec:** [`docs/features/FEAT-23-FULL-LEGACY-PARITY-REMEDIATION.md`](../../features/FEAT-23-FULL-LEGACY-PARITY-REMEDIATION.md)
 - **Branch:** `feat/FEAT-23-full-legacy-parity`
-- **Aggregate Counts:** Total: `15` | Completed: `3` | In Progress: `0` | Planned: `12`
+- **Aggregate Counts:** Total: `15` | Completed: `4` | In Progress: `0` | Planned: `11`
 
 ## Execution Queue & Task Status
 
@@ -11,7 +11,7 @@
 | [TASK-23-00A](Task-23-00A.md) | `SUBAGENT-00` | `P0` | Implement missing S2C and C2S wire codecs in `jx2-protocol` | `High` | `[x]` Completed | — |
 | [TASK-23-00B](Task-23-00B.md) | `SUBAGENT-00` | `P0` | Complete `jx2-ui` widget behaviors, layout engine & loader parity | `High` | `[x]` Completed | — |
 | [TASK-23-00C](Task-23-00C.md) | `SUBAGENT-00` | `P0` | Wire Stage 1 extension hooks in `game_session.rs`, `host.rs` & `script_bridge.rs` | `High` | `[x]` Completed | [TASK-23-00A](Task-23-00A.md), [TASK-23-00B](Task-23-00B.md) |
-| [TASK-23-01A](Task-23-01A.md) | `SUBAGENT-01` | `P1` | Wire PK protocol (`0x2b`/`0x3a`), modifier attrs & equipment cooldown/speed reductions | `Medium` | `[ ]` Planned | [TASK-23-00C](Task-23-00C.md) |
+| [TASK-23-01A](Task-23-01A.md) | `SUBAGENT-01` | `P1` | Wire PK protocol (`0x2b`/`0x3a`), modifier attrs & equipment cooldown/speed reductions | `Medium` | `[x]` Completed | [TASK-23-00C](Task-23-00C.md) |
 | [TASK-23-01B](Task-23-01B.md) | `SUBAGENT-01` | `P1` | Complete cast validation, skill chaining, procedural scripts & F5/QuickBar UI | `High` | `[ ]` Planned | [TASK-23-01A](Task-23-01A.md) |
 | [TASK-23-02A](Task-23-02A.md) | `SUBAGENT-02` | `P1` | Complete `0x31` item fields, stack split, item lock ops, storage sort & shop/trade/stall gaps | `High` | `[ ]` Planned | [TASK-23-00C](Task-23-00C.md) |
 | [TASK-23-02B](Task-23-02B.md) | `SUBAGENT-02` | `P1` | Implement Enhancement, Bagua/Gem Socketing, Crafting, IBShop & `C2S 0x51` | `High` | `[ ]` Planned | [TASK-23-02A](Task-23-02A.md) |

@@ -76,6 +76,71 @@ impl SkillMutexTable {
     }
 }
 
+/// Equipment and attribute cooldown modifiers (`z_unpacked.exe 0x0051a80a..0x0051aa9d`).
+// TODO(TASK-23-01B): wire CooldownEquipmentModifiers and record_cooldown_with_equipment into combat cast cooldown recording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CooldownEquipmentModifiers {
+    /// `attr[0x16f]` (`S2C 0x34` tag `0x62`): `1..=100` percent chance of instant cooldown reset.
+    pub instant_reset_chance: i32,
+    /// `attr[0x14d..=0x152]` (6 packed slots): `(skill_id << 16) | (delta as u16)`.
+    pub skill_cd_reduction_slots: [u32; 6],
+    /// `attr[0x1ee..=0x1f2]` (5 packed slots): `(skill_id << 16) | (delta as u16)`.
+    pub skill_cd_extension_slots: [u32; 5],
+    /// `attr[0x3c]`: global percentage cooldown modifier.
+    pub global_pct_modifier: i32,
+    /// `attr[0x96]`: global flat cooldown reduction.
+    pub global_flat_reduction: i32,
+    /// `attr[0x7c]`: flat cooldown reduction for `Style1 == 10` skills.
+    pub style10_flat_reduction: i32,
+    /// `S2cSkillModifierRecord::timing_adjust` (`0x0048bac0` `+0xa`).
+    pub skill_timing_adjust: i16,
+}
+
+/// Evaluates `attr 0x16f` (`0x0051a820..0x0051a83d`): returns `true` when `1..=100` and `roll < chance`.
+#[must_use]
+pub const fn should_instant_reset_cooldown(chance: i32, roll_0_to_99: u32) -> bool {
+    chance > 0 && chance <= 100 && roll_0_to_99 < chance as u32
+}
+
+/// Aggregates `0x0048bac0`, `attr 0x14d..=0x152`, `attr 0x1ee..=0x1f2`, `attr 0x96`, `attr 0x7c`,
+/// and `attr 0x3c` into `(effective_pct_modifier, effective_flat_adjust)` (`0x0051a8cd..0x0051aa1b`).
+#[must_use]
+pub fn aggregate_equipment_cooldown_adjustments(
+    skill_id: u16,
+    skill_style1: i32,
+    pct_modifier: i32,
+    flat_adjust: i32,
+    mods: &CooldownEquipmentModifiers,
+) -> (i32, i32) {
+    let mut eff_flat = flat_adjust.saturating_sub(i32::from(mods.skill_timing_adjust));
+
+    for &packed in &mods.skill_cd_reduction_slots {
+        let slot_skill = ((packed >> 16) & 0xffff) as u16;
+        if slot_skill == skill_id {
+            let delta = (packed & 0xffff) as i16;
+            eff_flat = eff_flat.saturating_sub(i32::from(delta));
+            break;
+        }
+    }
+
+    for &packed in &mods.skill_cd_extension_slots {
+        let slot_skill = ((packed >> 16) & 0xffff) as u16;
+        if slot_skill == skill_id {
+            let delta = (packed & 0xffff) as i16;
+            eff_flat = eff_flat.saturating_add(i32::from(delta));
+            break;
+        }
+    }
+
+    eff_flat = eff_flat.saturating_sub(mods.global_flat_reduction);
+    if skill_style1 == 10 {
+        eff_flat = eff_flat.saturating_sub(mods.style10_flat_reduction);
+    }
+
+    let eff_pct = pct_modifier.saturating_add(mods.global_pct_modifier);
+    (eff_pct, eff_flat)
+}
+
 /// Tracks readiness deadlines in world ticks and derives the remaining cooldown.
 ///
 /// Legacy anchors: `0x0051a7b0` (deadline writers) and `0x0051af10` (readiness query).
@@ -93,8 +158,6 @@ impl CombatCooldowns {
     /// - `action = now_tick + action_offset`
     /// - `delay = max(0, trunc(base_delay * (100 + pct_modifier) / 100) + flat_adjust)`
     /// - `cooldown = action + delay`
-    // TODO(FEAT-13-04-EQUIP): `pct_modifier` and `flat_adjust` are currently supplied by the caller;
-    // wire `attr 0x16f` instant-reset and `attr 0x14d..0x152` equipment scan once equipment attrs are integrated.
     pub fn record_cooldown(
         &mut self,
         skill_id: u16,
@@ -114,6 +177,45 @@ impl CombatCooldowns {
         self.action_deadlines.insert(skill_id, action_deadline);
         self.cooldown_deadlines.insert(skill_id, cooldown_deadline);
         self.cooldown_durations.insert(skill_id, total_duration);
+    }
+
+    /// Records cooldown deadlines with `attr 0x16f` instant-reset and `attr 0x14d..0x152`
+    /// equipment aggregation (`0x0051a80a..0x0051aa9d`). Returns `true` if instant-reset fired.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_cooldown_with_equipment(
+        &mut self,
+        skill_id: u16,
+        skill_style1: i32,
+        now_tick: u64,
+        action_offset: u32,
+        base_delay: i32,
+        pct_modifier: i32,
+        flat_adjust: i32,
+        mods: &CooldownEquipmentModifiers,
+        reset_roll_0_to_99: u32,
+    ) -> bool {
+        if should_instant_reset_cooldown(mods.instant_reset_chance, reset_roll_0_to_99) {
+            self.action_deadlines.insert(skill_id, now_tick);
+            self.cooldown_deadlines.insert(skill_id, now_tick);
+            self.cooldown_durations.insert(skill_id, 0);
+            return true;
+        }
+        let (eff_pct, eff_flat) = aggregate_equipment_cooldown_adjustments(
+            skill_id,
+            skill_style1,
+            pct_modifier,
+            flat_adjust,
+            mods,
+        );
+        self.record_cooldown(
+            skill_id,
+            now_tick,
+            action_offset,
+            base_delay,
+            eff_pct,
+            eff_flat,
+        );
+        false
     }
 
     /// Returns the recorded action deadline (`+0x260`) for `skill_id`, if any.

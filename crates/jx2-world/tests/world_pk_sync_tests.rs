@@ -378,3 +378,82 @@ fn pk_sync_0x3a_tracks_enmity_exercise_and_lifecycle() {
         }
     );
 }
+
+#[test]
+fn pk_sync_0x3a_sub2_invite_sub4_spar_target_and_c2s_0x2b_builders() {
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    let mut sync = WorldSyncHandler::new();
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    deliver_wire(&mut dispatcher, &mut sync, &mut world, &sync_world(1), 0);
+    deliver_wire(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        &player_normal(301),
+        1,
+    );
+
+    deliver_wire(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        &S2cPlayerPkSync::invite_spar(0, 8842),
+        2,
+    );
+    assert_eq!(
+        world.local_pk_state().pending_spar_invite_npc_id(),
+        Some(8842)
+    );
+    assert_eq!(
+        world.local_pk_relation_view(),
+        LocalPkRelationView::Authoritative {
+            enmity_state: 0,
+            enmity_target_id: 0,
+            exercise_active: false,
+        }
+    );
+
+    deliver_wire(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        &S2cPlayerPkSync::exercise(true, 9915, None),
+        3,
+    );
+    assert_eq!(world.local_pk_state().spar_target_id(), Some(9915));
+
+    // Deactivating exercise clears spar_target_id (`[pk+0x40] = 0`, `0x0053cd90..0x0053cdab`).
+    deliver_wire(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        &S2cPlayerPkSync::exercise(false, 9915, None),
+        4,
+    );
+    assert_eq!(world.local_pk_state().spar_target_id(), Some(0));
+    assert_eq!(
+        world.local_pk_relation_view(),
+        LocalPkRelationView::Authoritative {
+            enmity_state: 0,
+            enmity_target_id: 0,
+            exercise_active: false,
+        }
+    );
+
+    let mode_pkt = jx2_world::build_pk_mode_packet(1, 2);
+    assert_eq!(
+        mode_pkt,
+        jx2_protocol::combat::C2sPkCommand::switch_mode(1, 2)
+    );
+    let enmity_pkt = jx2_world::build_enmity_pk_packet(42, true);
+    assert_eq!(
+        enmity_pkt,
+        jx2_protocol::combat::C2sPkCommand::apply_enmity(42, true)
+    );
+    let spar_pkt = jx2_world::build_exercise_pk_packet(8842, 0);
+    assert_eq!(
+        spar_pkt,
+        jx2_protocol::combat::C2sPkCommand::exercise(8842, 0)
+    );
+}
