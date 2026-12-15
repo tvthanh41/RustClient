@@ -1080,3 +1080,204 @@ fn compute_scaled_burst_or_ankylose_folds_secondary_speed_modifiers() {
         18
     );
 }
+
+#[test]
+fn missle_stop_when_move_relative_pos_damage_range_and_damage_num_limit() {
+    use jx2_combat::{
+        LocalSkillRoster, SecondarySpeedModifiers, SkillCombatRow, SkillLevelData,
+        SkillMissileOverrides,
+    };
+    use jx2_protocol::S2cSkillModifierRecord;
+    use jx2_render::coords::map_to_mps;
+
+    let mut grid = ObstacleGrid::with_bounds(MapRegionRect::new(0, 0, 2, 2));
+    for rx in 0..=2 {
+        for ry in 0..=2 {
+            grid.insert_raw_region(
+                RegionCoord::new(rx, ry),
+                [[0u8; REGION_CELL_HEIGHT as usize]; REGION_CELL_WIDTH as usize],
+            );
+        }
+    }
+
+    let mut engine = MissileEngine::new();
+    let mut def = make_def(99, 0, 0);
+    def.lifetime = 20;
+    def.damage_range_w = 3;
+    def.damage_range_h = 3;
+    def.damage_num_limit = 2;
+
+    // 1. MissleStopWhenMove != 0 && MoveType == 0 vanishes when launcher moves.
+    let row_stop = SkillCombatRow {
+        move_type: 0,
+        missle_stop_when_move: true,
+        missle_relative_pos_type: 2,
+        ..SkillCombatRow::default()
+    };
+    let ov = SkillMissileOverrides::from_level_data(Some(&SkillLevelData {
+        skill_id: 500,
+        level: 1,
+        missile_attribs: vec![
+            ("missle_damage_range_w".into(), 5),
+            ("missle_damage_range_h".into(), 3),
+        ],
+        ..Default::default()
+    }));
+    let origin = mps_to_map(WorldMpsCoord::new_2d(100, 100));
+    let k1 = engine.spawn_with_skill(
+        &def,
+        MissileSpawnParams {
+            skill_id: 500,
+            launcher_dw_id: 42,
+            initial_launcher_mps: (100, 100),
+            spatial: origin,
+            ..Default::default()
+        },
+        &row_stop,
+        &ov,
+    );
+    assert_eq!(engine.damage_footprint_cells(k1).len(), 15); // 5 x 3
+    assert_eq!(engine.apply_damage_budget(k1, &[1, 2, 3]), &[1, 2]);
+    assert!(!engine.can_apply_damage(k1));
+    assert!(!engine.record_damage_hit(k1));
+
+    // Launcher stationary -> stays in Fly.
+    engine.step_tick(1, Some(&grid), None, |id| (id == 42).then_some((100, 100)));
+    assert_eq!(engine.get(k1).unwrap().phase, MissilePhase::Fly);
+    // Launcher moves -> transitions to Vanish on that tick.
+    engine.step_tick(2, Some(&grid), None, |id| (id == 42).then_some((132, 100)));
+    assert_eq!(engine.get(k1).unwrap().phase, MissilePhase::Vanish);
+
+    // 2. MissleStopWhenMove != 0 && MoveType != 0 (follow_launcher) stays alive AND relative_pos_type == 2 tracks launcher.
+    let row_follow = SkillCombatRow {
+        move_type: 1,
+        missle_stop_when_move: true,
+        missle_relative_pos_type: 2,
+        ..SkillCombatRow::default()
+    };
+    let k2 = engine.spawn_with_skill(
+        &def,
+        MissileSpawnParams {
+            skill_id: 501,
+            launcher_dw_id: 42,
+            initial_launcher_mps: (100, 100),
+            spatial: origin,
+            follow_launcher: row_follow.follow_launcher(),
+            ..Default::default()
+        },
+        &row_follow,
+        &SkillMissileOverrides::default(),
+    );
+    engine.step_tick(3, Some(&grid), None, |id| (id == 42).then_some((164, 164)));
+    let m2 = engine.get(k2).unwrap();
+    assert_eq!(m2.phase, MissilePhase::Fly);
+    let mps2 = map_to_mps(&m2.spatial);
+    assert_eq!((mps2.x, mps2.y), (164, 164));
+
+    // 3. SecondarySpeedModifiers::from_roster consumes LocalSkillRoster field_0 & field_2.
+    let mut roster = LocalSkillRoster::default();
+    roster.apply_modifier(S2cSkillModifierRecord {
+        skill_id: 500,
+        field_0: 15,
+        timing_adjust: 0,
+        field_4: 0,
+        field_6: 0,
+        field_2: 20,
+        completion_byte: 0,
+        field_c: 0,
+    });
+    let from_r = SecondarySpeedModifiers::from_roster(&roster, 500);
+    assert_eq!(from_r.player_skill_speed_bonus, 15);
+    assert_eq!(from_r.player_ankylose_speed_bonus, 20);
+}
+
+#[test]
+fn zero_speed_relative_pos_tracks_launcher_and_s2c_sync_applies_damage_range_and_rel_pos() {
+    use jx2_combat::{SkillCombatRow, SkillLevelData, SkillMissileOverrides};
+    use jx2_render::coords::map_to_mps;
+
+    let mut engine = MissileEngine::new();
+    let mut def_zero = make_def(12, 0, 1);
+    def_zero.speed = 0;
+    def_zero.lifetime = 10;
+
+    // 1. move_kind == 1, speed == 0, missle_relative_pos_type == 2 still calls resolve_relative_origin_mps.
+    let row_rel2 = SkillCombatRow {
+        missle_relative_pos_type: 2,
+        ..SkillCombatRow::default()
+    };
+    let k_rel2 = engine.spawn_with_skill(
+        &def_zero,
+        MissileSpawnParams {
+            launcher_dw_id: 77,
+            spatial: mps_to_map(WorldMpsCoord::new_2d(100, 100)),
+            ..Default::default()
+        },
+        &row_rel2,
+        &SkillMissileOverrides::default(),
+    );
+    // missle_relative_pos_type == 0 with speed == 0 stays at initial position.
+    let row_rel0 = SkillCombatRow {
+        missle_relative_pos_type: 0,
+        ..SkillCombatRow::default()
+    };
+    let k_rel0 = engine.spawn_with_skill(
+        &def_zero,
+        MissileSpawnParams {
+            launcher_dw_id: 77,
+            spatial: mps_to_map(WorldMpsCoord::new_2d(100, 100)),
+            ..Default::default()
+        },
+        &row_rel0,
+        &SkillMissileOverrides::default(),
+    );
+
+    engine.step_tick(1, None, None, |id| (id == 77).then_some((250, 300)));
+    let m_rel2 = map_to_mps(&engine.get(k_rel2).unwrap().spatial);
+    assert_eq!((m_rel2.x, m_rel2.y), (250, 300));
+    let m_rel0 = map_to_mps(&engine.get(k_rel0).unwrap().spatial);
+    assert_eq!((m_rel0.x, m_rel0.y), (100, 100));
+
+    // 2. apply_s2c_sync applies damage_range_w/h overrides & missle_relative_pos_type,
+    // while keeping missle_stop_when_move guarded when initial_launcher_mps is unknown.
+    let missiles_tsv = concat!(
+        "ID\tName\tType\tLifeTime\tHeight\tSpeed\tZSpeed\tZAcceleration\t",
+        "CollidRangeW\tCollidRangeH\tDamageRangeW\tDamageRangeH\tParam1\tParam2\t",
+        "AutoExplode\tMoveKind\tDamageNumLimit\n",
+        "20\tSyncRel\t0\t15\t60\t0\t0\t0\t1\t1\t1\t1\t0\t0\t1\t1\t-1\n",
+    );
+    let res_tsv = "ID\tFlySFX\tCollisionSFX\tVanishSFX\tFlySound\tCollisionSound\tVanishSound\n";
+    let missiles = MissileTable::parse(missiles_tsv.as_bytes(), res_tsv.as_bytes()).unwrap();
+    let skills_tsv = concat!(
+        "ID\tType\tMaxLevel\tMaxExpandLevel\tUseRange\tBurstTime\tMissleID\tMissleWaitTime\tMissleNum\tMisslesForm\tMissleStopWhenMove\tMissleRelativePosType\n",
+        "200\t1\t10\t10\t300\t10\t20\t0\t1\t0\t1\t2\n",
+    );
+    let skills = SkillTable::parse(skills_tsv.as_bytes());
+    let overrides = SkillMissileOverrides::from_level_data(Some(&SkillLevelData {
+        skill_id: 200,
+        level: 1,
+        missile_attribs: vec![
+            ("missle_damage_range_w".into(), 5),
+            ("missle_damage_range_h".into(), 3),
+        ],
+        ..Default::default()
+    }));
+    let sync = S2cMissileSync {
+        phase: MissileSyncPhase::Fly,
+        skill_level: 1,
+        skill_id: 200,
+        mps_x: 250,
+        mps_y: 300,
+        missile_id: 9001,
+        launcher_dw_id: 77,
+    };
+    let k_sync = engine
+        .apply_s2c_sync(&sync, &missiles, &skills, true, 0, &overrides, 10)
+        .expect("apply_s2c_sync");
+    let m_sync = engine.get(k_sync).unwrap();
+    assert_eq!(m_sync.damage_range_w, 5);
+    assert_eq!(m_sync.damage_range_h, 3);
+    assert_eq!(m_sync.missle_relative_pos_type, 2);
+    assert!(!m_sync.missle_stop_when_move);
+    assert_eq!(engine.damage_footprint_cells(k_sync).len(), 15);
+}

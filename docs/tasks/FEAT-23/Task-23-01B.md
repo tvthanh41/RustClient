@@ -1,6 +1,6 @@
 # TASK-23-01B: [SUBAGENT-01] Complete cast validation, skill chaining, procedural scripts & F5/QuickBar UI
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-23)
 - **Branch:** feat/FEAT-23-full-legacy-parity
 - **Estimate:** 4h — stop and re-plan before exceeding 6h
@@ -38,12 +38,12 @@ Expect: F5, QuickBar expand/lock, and BookAppendix tests pass, 0 failed.
 - `crates/jx2-world/src/world.rs` (owned by `SUBAGENT-03`), `crates/jx2-screens/src/host.rs`, `crates/jx2-ui/**`.
 
 ## Done when
-- [ ] Procedural `GetSkillLevelData` scripts, `target_type == 3` traps, reagent/resource costs, and `NextSkillID`/`SubSkill1..2ID` resolve in `jx2-combat`
-- [ ] F5 `BGBtn_10`/`11`, QuickBar `BtnMainExpand`/`SubBar`/`BarLock`, and `KUiBookAppendix` work interactively in `skill_screen.rs`
-- [ ] Test `skill_screen_parity_tests` passes in `crates/jx2-screens/tests/skill_screen_parity_tests.rs`
-- [ ] Scoped tests pass: `cargo test -p jx2-combat --lib`, `cargo test -p jx2-combat --test combat_validator_tests --test skill_level_parser_tests`, `cargo test -p jx2-screens --test skill_screen_parity_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-combat -p jx2-screens --lib --test combat_validator_tests --test skill_level_parser_tests --test skill_screen_parity_tests -- -D warnings` and `cargo fmt -p jx2-combat -p jx2-screens -- --check`
-- [ ] Sweep: `UnsupportedSkillScript` no longer fails on valid PAK skill scripts
+- [x] Procedural `GetSkillLevelData` scripts, `target_type == 3` traps, reagent/resource costs, and `NextSkillID`/`SubSkill1..2ID` resolve in `jx2-combat`
+- [x] F5 `BGBtn_10`/`11`, QuickBar `BtnMainExpand`/`SubBar`/`BarLock`, and `KUiBookAppendix` work interactively in `skill_screen.rs`
+- [x] Test `skill_screen_parity_tests` passes in `crates/jx2-screens/tests/skill_screen_parity_tests.rs`
+- [x] Scoped tests pass: `cargo test -p jx2-combat --lib`, `cargo test -p jx2-combat --test combat_validator_tests --test skill_level_parser_tests`, `cargo test -p jx2-screens --test skill_screen_parity_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-combat -p jx2-screens --lib --test combat_validator_tests --test skill_level_parser_tests --test skill_screen_parity_tests -- -D warnings` and `cargo fmt -p jx2-combat -p jx2-screens -- --check`
+- [x] Sweep: `UnsupportedSkillScript` no longer fails on valid PAK skill scripts
 
 ## Log (one line per work session, maximum 5)
-- (Planned)
+- 2026-12-15: Completed via Swarm (`exec-5-r` / `fix-5-1` `gemini-4-hydrogen-high`, `review-5-2` `gemini-4-neon-high` APPROVED).

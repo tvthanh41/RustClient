@@ -59,7 +59,7 @@ impl LocalSkillRoster {
         self.modifiers.get(&skill_id).map_or(0, |m| m.timing_adjust)
     }
 
-    // TODO(TASK-23-01B): consume LocalSkillRoster modifier accessors in combat speed/cooldown/completion wiring.
+    // TODO(FEAT-23-STAGE2): consume remaining LocalSkillRoster modifier accessors in world.rs speed/cooldown/completion wiring.
     #[must_use]
     pub fn field_0(&self, skill_id: u16) -> u16 {
         self.modifiers.get(&skill_id).map_or(0, |m| m.field_0)

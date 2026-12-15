@@ -12,7 +12,8 @@ use jx2_render::coords::{
 use jx2_render::map_data::ObstacleKind;
 use slotmap::SlotMap;
 
-use crate::data::{MissileDef, MissileTable, SkillLevelData, SkillTable};
+use crate::data::{MissileDef, MissileTable, SkillCombatRow, SkillLevelData, SkillTable};
+use crate::LocalSkillRoster;
 
 const CELL_FIXED_SCALE: i32 = CELL_MPS_SIZE * SUBCELL_FIXED_SCALE;
 const SUBSTEP_MPS: i32 = 10;
@@ -77,6 +78,8 @@ pub struct SkillMissileOverrides {
     pub z_acceleration_override: Option<i32>,
     pub collid_range_w_override: Option<i32>,
     pub collid_range_h_override: Option<i32>,
+    pub damage_range_w_override: Option<i32>,
+    pub damage_range_h_override: Option<i32>,
     pub param1_override: Option<i32>,
     pub param2_override: Option<i32>,
     pub move_kind_override: Option<i32>,
@@ -109,6 +112,8 @@ impl SkillMissileOverrides {
             z_acceleration_override: attr("missle_z_acceleration"),
             collid_range_w_override: attr("missle_collide_range_w"),
             collid_range_h_override: attr("missle_collide_range_h"),
+            damage_range_w_override: attr("missle_damage_range_w"),
+            damage_range_h_override: attr("missle_damage_range_h"),
             param1_override: attr("missle_param1"),
             param2_override: attr("missle_param2"),
             move_kind_override: attr("missle_move_kind"),
@@ -162,6 +167,10 @@ pub struct ActiveMissile {
     pub auto_explode: bool,
     pub collid_range_w: u16,
     pub collid_range_h: u16,
+    pub damage_range_w: u16,
+    pub damage_range_h: u16,
+    pub damage_num_limit: i32,
+    pub damage_hit_count: i32,
     pub valid_object: u32,
     pub vanish_after_collide: bool,
     pub damage_interval: i32,
@@ -170,8 +179,13 @@ pub struct ActiveMissile {
     pub onfly_skill_id: u16,
     pub onfly_interval: i32,
     pub missle_reference_frame: i32,
+    pub missle_relative_pos_type: i32,
     pub follow_launcher: bool,
+    pub missle_stop_when_move: bool,
     pub initial_launcher_mps: (i32, i32),
+    pub origin_mps: (i32, i32),
+    pub rel_offset_x_fixed: i32,
+    pub rel_offset_y_fixed: i32,
     pub launcher_mounted: bool,
     pub last_damage_tick: Option<i32>,
     pub chain_depth: u8,
@@ -430,6 +444,9 @@ impl MissileEngine {
                 .max(0),
         )
         .unwrap_or(u16::MAX);
+        let damage_range_w = u16::try_from(def.damage_range_w.max(0)).unwrap_or(u16::MAX);
+        let damage_range_h = u16::try_from(def.damage_range_h.max(0)).unwrap_or(u16::MAX);
+        let spawn_mps = map_to_mps(&params.spatial);
 
         let mut missile = ActiveMissile {
             net_id,
@@ -457,6 +474,10 @@ impl MissileEngine {
             auto_explode: def.auto_explode != 0,
             collid_range_w,
             collid_range_h,
+            damage_range_w,
+            damage_range_h,
+            damage_num_limit: def.damage_num_limit,
+            damage_hit_count: 0,
             valid_object,
             vanish_after_collide: params.vanish_after_collide.unwrap_or(true),
             damage_interval: params.damage_interval.max(0),
@@ -465,8 +486,13 @@ impl MissileEngine {
             onfly_skill_id: params.onfly_skill_id,
             onfly_interval: params.onfly_interval.max(0),
             missle_reference_frame: params.missle_reference_frame,
+            missle_relative_pos_type: 0,
             follow_launcher: params.follow_launcher,
+            missle_stop_when_move: false,
             initial_launcher_mps: params.initial_launcher_mps,
+            origin_mps: (spawn_mps.x, spawn_mps.y),
+            rel_offset_x_fixed: 0,
+            rel_offset_y_fixed: 0,
             launcher_mounted: params.launcher_mounted,
             last_damage_tick: None,
             chain_depth: params.chain_depth,
@@ -486,6 +512,129 @@ impl MissileEngine {
             self.by_linked_npc_id.insert(id, key);
         }
         key
+    }
+
+    /// Spawns a missile and applies [`SkillCombatRow`] attributes (`MoveType`, `MissleStopWhenMove`,
+    /// `MissleRelativePosType`) and `SkillMissileOverrides` (`damage_range_w/h`) without altering [`MissileSpawnParams`].
+    pub fn spawn_with_skill(
+        &mut self,
+        def: &MissileDef,
+        params: MissileSpawnParams,
+        row: &SkillCombatRow,
+        overrides: &SkillMissileOverrides,
+    ) -> MissileKey {
+        let key = self.spawn(def, params);
+        self.apply_skill_attrs(key, row, Some(overrides));
+        key
+    }
+
+    /// Applies [`SkillCombatRow`] and optional [`SkillMissileOverrides`] onto an existing missile.
+    pub fn apply_skill_attrs(
+        &mut self,
+        key: MissileKey,
+        row: &SkillCombatRow,
+        overrides: Option<&SkillMissileOverrides>,
+    ) -> bool {
+        let Some(missile) = self.slots.get_mut(key) else {
+            return false;
+        };
+        missile.follow_launcher = missile.follow_launcher || row.follow_launcher();
+        missile.missle_stop_when_move = row.missle_stop_when_move;
+        missile.missle_relative_pos_type = row.missle_relative_pos_type;
+        if let Some(ov) = overrides {
+            if let Some(w) = ov.damage_range_w_override {
+                missile.damage_range_w = u16::try_from(w.max(0)).unwrap_or(u16::MAX);
+            }
+            if let Some(h) = ov.damage_range_h_override {
+                missile.damage_range_h = u16::try_from(h.max(0)).unwrap_or(u16::MAX);
+            }
+        }
+        true
+    }
+
+    /// Sets `missle_stop_when_move` (`KSkill::GetAttr(0x20)`) on an active missile.
+    pub fn set_stop_when_move(&mut self, key: MissileKey, stop_when_move: bool) -> bool {
+        let Some(missile) = self.slots.get_mut(key) else {
+            return false;
+        };
+        missile.missle_stop_when_move = stop_when_move;
+        true
+    }
+
+    /// Sets `missle_relative_pos_type` (`KSkill::GetAttr(0x21)`) on an active missile.
+    pub fn set_relative_pos_type(&mut self, key: MissileKey, relative_pos_type: i32) -> bool {
+        let Some(missile) = self.slots.get_mut(key) else {
+            return false;
+        };
+        missile.missle_relative_pos_type = relative_pos_type;
+        true
+    }
+
+    /// Returns whether `key` still has remaining hit budget under `damage_num_limit`.
+    #[must_use]
+    pub fn can_apply_damage(&self, key: MissileKey) -> bool {
+        let Some(missile) = self.slots.get(key) else {
+            return false;
+        };
+        missile.damage_num_limit < 0 || missile.damage_hit_count < missile.damage_num_limit
+    }
+
+    /// Records one damage hit against `damage_num_limit`, returning `false` when exhausted.
+    pub fn record_damage_hit(&mut self, key: MissileKey) -> bool {
+        let Some(missile) = self.slots.get_mut(key) else {
+            return false;
+        };
+        if missile.damage_num_limit >= 0 && missile.damage_hit_count >= missile.damage_num_limit {
+            return false;
+        }
+        missile.damage_hit_count = missile.damage_hit_count.saturating_add(1);
+        true
+    }
+
+    /// Caps a target slice by the remaining `damage_num_limit` budget and advances `damage_hit_count`.
+    pub fn apply_damage_budget<'a, T>(&mut self, key: MissileKey, targets: &'a [T]) -> &'a [T] {
+        let Some(missile) = self.slots.get_mut(key) else {
+            return &[];
+        };
+        let allowed = if missile.damage_num_limit < 0 {
+            targets.len()
+        } else {
+            let rem = (missile.damage_num_limit - missile.damage_hit_count).max(0) as usize;
+            targets.len().min(rem)
+        };
+        missile.damage_hit_count = missile
+            .damage_hit_count
+            .saturating_add(i32::try_from(allowed).unwrap_or(i32::MAX));
+        &targets[..allowed]
+    }
+
+    /// Computes the rectangular damage footprint cells around `key` using `damage_range_w` × `damage_range_h`
+    /// (`[x - w/2 .. x + (w + w%2)/2)` × `[y - h/2 .. y + (h + h%2)/2)`, `0x005e960a`).
+    #[must_use]
+    pub fn damage_footprint_cells(&self, key: MissileKey) -> Vec<MapCellCoord> {
+        let Some(missile) = self.slots.get(key) else {
+            return Vec::new();
+        };
+        let w = i32::from(missile.damage_range_w);
+        let h = i32::from(missile.damage_range_h);
+        if w <= 0 || h <= 0 {
+            return Vec::new();
+        }
+        let x_start = -(w / 2);
+        let x_end = (w + (w & 1)) / 2;
+        let y_start = -(h / 2);
+        let y_end = (h + (h & 1)) / 2;
+        let mut cells = Vec::with_capacity((w * h) as usize);
+        for dx in x_start..x_end {
+            for dy in y_start..y_end {
+                let mut cell = missile.spatial;
+                cell.cell_x += dx;
+                cell.cell_y += dy;
+                wrap_map_cell_coord(&mut cell);
+                cells.push(cell);
+            }
+        }
+        cells
     }
 
     /// Applies an incoming `S2C 0x2b` missile phase synchronization packet.
@@ -574,6 +723,14 @@ impl MissileEngine {
         );
 
         if let Some(missile) = self.slots.get_mut(key) {
+            missile.missle_relative_pos_type = combat_row.missle_relative_pos_type;
+            if let Some(w) = overrides.damage_range_w_override {
+                missile.damage_range_w = u16::try_from(w.max(0)).unwrap_or(u16::MAX);
+            }
+            if let Some(h) = overrides.damage_range_h_override {
+                missile.damage_range_h = u16::try_from(h.max(0)).unwrap_or(u16::MAX);
+            }
+            // Keep `missle_stop_when_move` disabled when `initial_launcher_mps` is unknown on S2C sync.
             if missile.phase != target_phase {
                 transition_missile_phase(
                     missile,
@@ -659,6 +816,24 @@ impl MissileEngine {
                         return true;
                     }
 
+                    // KMissle::OnFly (`0x005e8622..0x005e86c7`): vanish if MissleStopWhenMove != 0 && MoveType == 0
+                    // and launcher is missing or moved from initial_launcher_mps.
+                    if missile.missle_stop_when_move && !missile.follow_launcher {
+                        let launcher_moved_or_missing = missile.launcher_dw_id == 0
+                            || target_mps_fn(missile.launcher_dw_id)
+                                != Some(missile.initial_launcher_mps);
+                        if launcher_moved_or_missing {
+                            transition_missile_phase(
+                                missile,
+                                MissilePhase::Vanish,
+                                loop_rate,
+                                events,
+                                chained_events,
+                            );
+                            return true;
+                        }
+                    }
+
                     if missile.z_speed != 0 {
                         missile.height = (missile.height + i32::from(missile.z_speed)).max(0);
                         missile.z_speed = missile.z_speed.wrapping_sub(missile.z_acceleration);
@@ -692,6 +867,7 @@ impl MissileEngine {
                                 SUBSTEP_MPS,
                                 grid,
                                 occ,
+                                Some(&target_mps_fn),
                                 events,
                                 chained_events,
                                 pierce_hits,
@@ -713,6 +889,7 @@ impl MissileEngine {
                                 rem_step,
                                 grid,
                                 occ,
+                                Some(&target_mps_fn),
                                 events,
                                 chained_events,
                                 pierce_hits,
@@ -727,6 +904,14 @@ impl MissileEngine {
                             }
                         }
                     } else {
+                        if let Some((ox, oy)) =
+                            resolve_relative_origin_mps(missile, Some(&target_mps_fn))
+                        {
+                            missile.spatial = mps_to_map(WorldMpsCoord::new_2d(
+                                ox + (missile.rel_offset_x_fixed >> 10),
+                                oy + (missile.rel_offset_y_fixed >> 10),
+                            ));
+                        }
                         match check_current_cell(missile, grid, occ) {
                             CellCheckOutcome::Clear => {}
                             CellCheckOutcome::Transition(hit_phase) => {
@@ -932,6 +1117,9 @@ fn emit_pierce_collision(
     chained_events: &mut Vec<MissileChainedSkillEvent>,
     pierce_hits: &mut Vec<MissilePierceHitEvent>,
 ) {
+    if missile.damage_num_limit >= 0 && missile.damage_hit_count >= missile.damage_num_limit {
+        return;
+    }
     let interval = missile.damage_interval.max(1);
     if missile
         .last_damage_tick
@@ -940,6 +1128,7 @@ fn emit_pierce_collision(
         return;
     }
     missile.last_damage_tick = Some(missile.age);
+    missile.damage_hit_count = missile.damage_hit_count.saturating_add(1);
     pierce_hits.push(MissilePierceHitEvent {
         skill_id: missile.skill_id,
         launcher_dw_id: missile.launcher_dw_id,
@@ -991,13 +1180,34 @@ fn terminal_hit_phase(auto_explode: bool) -> MissilePhase {
     }
 }
 
+/// Resolves dynamic origin MPS for `MissleRelativePosType` `1..=4` (`0x005e9da0`).
+fn resolve_relative_origin_mps(
+    missile: &ActiveMissile,
+    entity_mps_fn: Option<&dyn Fn(u32) -> Option<(i32, i32)>>,
+) -> Option<(i32, i32)> {
+    match missile.missle_relative_pos_type {
+        1 | 3 => Some(missile.origin_mps),
+        2 => (missile.launcher_dw_id != 0)
+            .then(|| entity_mps_fn.and_then(|f| f(missile.launcher_dw_id)))
+            .flatten()
+            .or(Some(missile.origin_mps)),
+        4 => missile
+            .target_dw_id
+            .and_then(|tid| entity_mps_fn.and_then(|f| f(tid)))
+            .or(Some(missile.origin_mps)),
+        _ => None,
+    }
+}
+
 /// Checks current cell against terrain/unloaded/occupancy (`0x005e8b80`),
 /// then advances by `step_mps` when positive and rejects unloaded destinations (`0x005e9a70`).
+#[allow(clippy::too_many_arguments)]
 fn check_and_step(
     missile: &mut ActiveMissile,
     step_mps: i32,
     grid: Option<&ObstacleGrid>,
     occ: Option<&dyn MissileOccupancyQuery>,
+    entity_mps_fn: Option<&dyn Fn(u32) -> Option<(i32, i32)>>,
     events: &mut Vec<MissilePhaseSfxEvent>,
     chained_events: &mut Vec<MissileChainedSkillEvent>,
     pierce_hits: &mut Vec<MissilePierceHitEvent>,
@@ -1010,14 +1220,27 @@ fn check_and_step(
         }
     }
 
-    if step_mps <= 0 {
+    if step_mps <= 0 && missile.missle_relative_pos_type == 0 {
         return None;
     }
 
-    let mut next_spatial = missile.spatial;
-    next_spatial.dx_fixed += dir64_cos_q10(missile.dir) * step_mps;
-    next_spatial.dy_fixed += dir64_sin_q10(missile.dir) * step_mps;
-    wrap_map_cell_coord(&mut next_spatial);
+    let clamped_step = step_mps.max(0);
+    let cos_step = dir64_cos_q10(missile.dir) * clamped_step;
+    let sin_step = dir64_sin_q10(missile.dir) * clamped_step;
+    let next_spatial = if let Some((ox, oy)) = resolve_relative_origin_mps(missile, entity_mps_fn) {
+        missile.rel_offset_x_fixed += cos_step;
+        missile.rel_offset_y_fixed += sin_step;
+        mps_to_map(WorldMpsCoord::new_2d(
+            ox + (missile.rel_offset_x_fixed >> 10),
+            oy + (missile.rel_offset_y_fixed >> 10),
+        ))
+    } else {
+        let mut s = missile.spatial;
+        s.dx_fixed += cos_step;
+        s.dy_fixed += sin_step;
+        wrap_map_cell_coord(&mut s);
+        s
+    };
 
     if let Some(grid) = grid {
         if matches!(
@@ -1098,7 +1321,7 @@ fn wrap_map_cell_coord(coord: &mut MapCellCoord) {
 
 /// Secondary speed modifiers for `KSkill::GetScaledBurstOrAnkylose` (`0x0059ce90..0x0059d4f0`).
 /// See `docs/evidence/missile-wait-time-attack-speed-scaling.md` §2.3.
-// TODO(TASK-23-01B): populate SecondarySpeedModifiers from WorldEntity combat attrs & LocalSkillRoster.
+// TODO(FEAT-23-STAGE2): populate SecondarySpeedModifiers from WorldEntity combat attrs in world.rs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SecondarySpeedModifiers {
     /// `skill_id` for per-skill bonus scan (`attr[0x153..=0x157]`).
@@ -1119,6 +1342,19 @@ pub struct SecondarySpeedModifiers {
     pub player_ankylose_speed_bonus: i32,
     /// `[KNpc+0x3420]` weapon-skill type override (`0x0059d317..0x0059d343`); `None` uses normalized `skill_type`.
     pub effective_skill_type_override: Option<i32>,
+}
+
+impl SecondarySpeedModifiers {
+    /// Populates `player_skill_speed_bonus` and `player_ankylose_speed_bonus` from [`LocalSkillRoster`].
+    #[must_use]
+    pub fn from_roster(roster: &LocalSkillRoster, skill_id: u16) -> Self {
+        Self {
+            skill_id,
+            player_skill_speed_bonus: i32::from(roster.field_0(skill_id) as i16),
+            player_ankylose_speed_bonus: i32::from(roster.field_2(skill_id) as i16),
+            ..Self::default()
+        }
+    }
 }
 
 /// Computes speed-scaled burst or ankylose frame count (`KSkill::GetScaledBurstOrAnkylose`,

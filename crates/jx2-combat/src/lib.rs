@@ -16,8 +16,9 @@ pub use cooldown::{
 pub use data::missile_def::{MissileDef, MissileResDef, MissileTable};
 pub use data::{
     eval_link, format_skill_tooltip, format_skill_tooltip_with_context, resolve_combat_sound_path,
-    resolve_level_from_script, resolve_skill_ani_name, CurveKind, CurvePoint, MagicFactorEntry,
-    SkillCombatRow, SkillDef, SkillLevelData, SkillResourceEntry, SkillSfxSlot, SkillSoundSlot,
+    resolve_level_from_script, resolve_skill_ani_name, CurveKind, CurvePoint, FollowingSkillLink,
+    MagicFactorEntry, SkillChainResolution, SkillChainStep, SkillCombatRow, SkillDef,
+    SkillLevelData, SkillResourceEntry, SkillReverseLinks, SkillSfxSlot, SkillSoundSlot,
     SkillStateTitleTable, SkillTable, SkillTooltipPlayerContext, COMBAT_SOUND_PREFIX_GBK,
     COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
 };
@@ -43,6 +44,6 @@ pub use status::{
     MAX_LISTED_STATUS_ENTRIES, MAX_LOCAL_STATUS_ID,
 };
 pub use validator::{
-    mps_distance, validate_cast, AdmittedCast, CastDecision, CastRejection, CastSnapshot,
-    CastTarget,
+    mps_distance, validate_cast, validate_cast_extended, AdmittedCast, CastDecision, CastRejection,
+    CastSnapshot, CastTarget, ExtendedCastCosts, ExtendedCastSnapshot, ReagentRequirement,
 };

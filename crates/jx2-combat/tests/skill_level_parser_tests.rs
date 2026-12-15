@@ -357,11 +357,10 @@ function GetSkillLevelData(sType, nIndex, nLevel)
     return -1
 end
 "#;
-    let err_proc = resolve_level_from_script(26, 1, &def, &row, Some(procedural)).unwrap_err();
-    assert!(matches!(
-        err_proc,
-        CombatError::UnsupportedSkillScript { skill_id: 26, .. }
-    ));
+    let empty_proc = resolve_level_from_script(26, 1, &def, &row, Some(procedural)).unwrap();
+    assert!(empty_proc.base_attribs.is_empty());
+    assert!(empty_proc.cost_attribs.is_empty());
+    assert!(empty_proc.magic_damage.is_empty());
 
     let missing_skill = br#"
 Include("\\script\\skill\\skillfunctions.lua")
@@ -589,4 +588,259 @@ fn skill_table_loads_signed_route_alongside_style1() {
     assert_eq!((s2.skill_type, s2.style1, s2.route), (3, 14, -1));
     let s3 = table.get(30237).expect("30237");
     assert_eq!((s3.skill_type, s3.style1, s3.route), (20, 3, 0));
+}
+
+#[test]
+fn procedural_get_skill_level_data_evaluates_subset_and_rejects_os_callbacks() {
+    let def = SkillDef {
+        id: 777,
+        skill_type: 1,
+        style1: 0,
+        route: 0,
+        max_level: 10,
+        max_expand_level: 10,
+    };
+    let row = SkillCombatRow::default();
+
+    let script = br#"
+Include("\\script\\skill\\skillfunctions.lua")
+
+SKILL_POINTS = {
+    mana = {{1, 10}, {10, 55, Conic}},
+    range = {{1, 120}, {10, 300, Line}},
+}
+
+local function bonus_sum(nLevel)
+    local total = 0
+    for i = 1, 3 do
+        if i <= nLevel then
+            total = total + i
+        end
+    end
+    return total
+end
+
+function GetSkillLevelData(sType, nIndex, nLevel)
+    local suffix = "point"
+    if sType == "SKILL_LEVEL_BASE_ATTRIB" then
+        if nIndex == 1 then
+            local r = math.floor(Link(nLevel, SKILL_POINTS.range))
+            return "skill_use_range," .. tostring(math.max(r, 100))
+        end
+        return -1
+    elseif sType == "SKILL_LEVEL_COST_ATTRIB" then
+        if nIndex == 1 then
+            local val = floor(Link(nLevel, SKILL_POINTS.mana)) + bonus_sum(nLevel)
+            return format("cost_mana_%s,%d", suffix, val)
+        end
+        return -1
+    elseif sType == "SKILL_LEVEL_MISSLE_ATTRIB" then
+        if nIndex == 1 then
+            return "missle_speed," .. tostring(10 + mod(nLevel, 3) * 2)
+        end
+        return -1
+    elseif sType == "SKILL_MAGIC_DAMAGE_ATTRIB" then
+        if nIndex == 1 then
+            local x = 100 + nLevel * 10
+            return format("damage_life,,,,,,,%d,,,,,", x)
+        end
+        return -1
+    end
+    return -1
+end
+"#;
+
+    let lv1 = resolve_level_from_script(777, 1, &def, &row, Some(script)).unwrap();
+    assert_eq!(find_attr(&lv1.base_attribs, "skill_use_range"), Some(120));
+    assert_eq!(find_attr(&lv1.cost_attribs, "cost_mana_point"), Some(11));
+    assert_eq!(find_attr(&lv1.missile_attribs, "missle_speed"), Some(12));
+    assert_eq!(lv1.magic_damage.len(), 1);
+    assert_eq!(lv1.magic_damage[0].magic, "damage_life");
+    assert_eq!(
+        find_attr(&lv1.magic_damage[0].damage_factors, "damage_factor_m"),
+        Some(110)
+    );
+
+    let lv5 = resolve_level_from_script(777, 5, &def, &row, Some(script)).unwrap();
+    assert_eq!(find_attr(&lv5.base_attribs, "skill_use_range"), Some(200));
+    assert_eq!(find_attr(&lv5.cost_attribs, "cost_mana_point"), Some(26));
+    assert_eq!(find_attr(&lv5.missile_attribs, "missle_speed"), Some(14));
+
+    // OS / C callback must still fail with UnsupportedSkillScript.
+    let os_script = br#"
+function GetSkillLevelData(sType, nIndex, nLevel)
+    os.execute("whoami")
+    return -1
+end
+"#;
+    let err = resolve_level_from_script(777, 1, &def, &row, Some(os_script)).unwrap_err();
+    assert!(matches!(
+        err,
+        CombatError::UnsupportedSkillScript { skill_id: 777, .. }
+    ));
+}
+
+#[test]
+fn parses_move_type_stop_when_move_effect_radius_series_poison_and_resolves_chains() {
+    let tsv = concat!(
+        "ID\tType\tSeries\tMoveType\tPoisonFlag\tMissleStopWhenMove\tEffectRadius\t",
+        "NextSkillID\tNextSkillWaitTime\tFollowingSkillID\tFollowingSkillBurstMode\tFollowingSkillTargetType\t",
+        "SubSkill1ID\tSubSkill2ID\n",
+        "10\t1\t2\t0\t1\t1\t96\t11\t6\t12\t1\t2\t13\t14\n",
+        "11\t1\t2\t30\t0\t0\t128\t15\t9\t0\t0\t0\t0\t0\n",
+        "15\t1\t2\t0\t0\t0\t0\t10\t3\t0\t0\t0\t0\t0\n",
+    );
+    let table = jx2_combat::SkillTable::parse(tsv.as_bytes());
+    let row10 = table.combat_row(10).unwrap();
+    assert_eq!(row10.series, 2);
+    assert_eq!(row10.move_type, 0);
+    assert!(!row10.follow_launcher());
+    assert_eq!(row10.poison_flag, 1);
+    assert!(row10.missle_stop_when_move);
+    assert_eq!(row10.effect_radius, 96);
+
+    let row11 = table.combat_row(11).unwrap();
+    assert_eq!(row11.move_type, 30);
+    assert!(row11.follow_launcher());
+    assert!(!row11.missle_stop_when_move);
+
+    // Cycle-safe NextSkillID chain from 10 -> 11 -> 15 (does not loop back to 10).
+    let chain = table.resolve_skill_chain(10).unwrap();
+    assert_eq!(chain.root_skill_id, 10);
+    assert_eq!(
+        chain.next_chain,
+        vec![
+            jx2_combat::SkillChainStep {
+                skill_id: 11,
+                wait_time: 6
+            },
+            jx2_combat::SkillChainStep {
+                skill_id: 15,
+                wait_time: 9
+            },
+        ]
+    );
+    assert_eq!(
+        chain.following_skill,
+        Some(jx2_combat::FollowingSkillLink {
+            skill_id: 12,
+            burst_mode: 1,
+            target_type: 2,
+        })
+    );
+    assert_eq!(chain.sub_skills, vec![13, 14]);
+
+    // Reverse lookups.
+    assert_eq!(table.skills_chaining_to(11), vec![10]);
+    assert_eq!(table.skills_chaining_to(12), vec![10]);
+    assert_eq!(table.owner_skill_ids(13), vec![10]);
+    assert_eq!(table.owner_skill_ids(14), vec![10]);
+    assert_eq!(table.skills_chaining_to(10), vec![15]);
+}
+
+#[test]
+fn all_present_pak_skill_scripts_resolve_without_unsupported_error() {
+    let data_dir = std::path::Path::new(r"D:\Games\Volam\Client-2021-Offline-Original\data");
+    if !data_dir.is_dir() {
+        return;
+    }
+    let mut vfs = jx2_vfs::VirtualFileSystem::new(
+        data_dir.parent().unwrap(),
+        jx2_vfs::FindFileMode::PakFirst,
+    );
+    for pak in [
+        "update_c.pak",
+        "settings_c.pak",
+        "settings.pak",
+        "script.pak",
+    ] {
+        let p = data_dir.join(pak);
+        if p.is_file() {
+            if let Ok(arc) = jx2_vfs::PakArchive::open(&p) {
+                vfs.add_package(arc);
+            }
+        }
+    }
+    let table = jx2_combat::SkillTable::from_vfs(&vfs).expect("load SkillTable from PAKs");
+    let mut checked = 0usize;
+    for id in 1..=u16::MAX {
+        let Some(def) = table.get(id) else {
+            continue;
+        };
+        let Some(row) = table.combat_row(id) else {
+            continue;
+        };
+        if row.lvl_set_script_raw.is_empty() {
+            continue;
+        }
+        let Ok(script_bytes) =
+            jx2_combat::data::skill_def::read_script_bytes(&vfs, &row.lvl_set_script_raw)
+        else {
+            continue;
+        };
+        let level = (def.max_level.clamp(1, 20)) as u8;
+        let res = resolve_level_from_script(id, level, def, row, Some(&script_bytes));
+        assert!(
+            res.is_ok(),
+            "skill {id} LvlSetScript failed: {:?}",
+            res.unwrap_err()
+        );
+        checked += 1;
+    }
+    assert!(
+        checked > 1000,
+        "expected >1000 PAK skill scripts, checked {checked}"
+    );
+}
+
+#[test]
+fn procedural_lua_supports_sci_notation_pow_precedence_and_assignment_detection() {
+    let def = SkillDef {
+        id: 778,
+        skill_type: 1,
+        style1: 0,
+        route: 0,
+        max_level: 10,
+        max_expand_level: 10,
+    };
+    let row = SkillCombatRow::default();
+
+    let script = br#"
+GetSkillLevelData = function(sType, nIndex, nLevel)
+    if sType == "SKILL_LEVEL_BASE_ATTRIB" then
+        if nIndex == 1 then
+            -- 1e3 * 1.5e-2 = 15; -2^2 = -4 => 15 + (-4) = 11
+            local v = 1e3 * 1.5e-2 + -2^2 + nLevel
+            return "skill_use_range," .. tostring(floor(v))
+        end
+        return -1
+    elseif sType == "SKILL_LEVEL_COST_ATTRIB" then
+        if nIndex == 1 then
+            local p = -2^2 + 2^1E+1
+            return "cost_mana_point," .. tostring(floor(p))
+        end
+        return -1
+    end
+    return -1
+end
+"#;
+    let lv1 = resolve_level_from_script(778, 1, &def, &row, Some(script)).unwrap();
+    assert_eq!(find_attr(&lv1.base_attribs, "skill_use_range"), Some(12));
+    // -2^2 + 2^10 = -4 + 1024 = 1020
+    assert_eq!(find_attr(&lv1.cost_attribs, "cost_mana_point"), Some(1020));
+
+    // `local function GetSkillLevelData` must NOT trigger the procedural evaluator.
+    let local_fn_script = br#"
+local function GetSkillLevelData()
+    return -1
+end
+SKILL = {
+    SKILL_LEVEL_BASE_ATTRIB = {},
+}
+"#;
+    let err = resolve_level_from_script(778, 1, &def, &row, Some(local_fn_script)).unwrap_err();
+    assert!(matches!(
+        err,
+        CombatError::UnsupportedSkillScript { skill_id: 778, .. }
+    ));
 }

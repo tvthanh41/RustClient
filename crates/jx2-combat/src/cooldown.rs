@@ -77,7 +77,7 @@ impl SkillMutexTable {
 }
 
 /// Equipment and attribute cooldown modifiers (`z_unpacked.exe 0x0051a80a..0x0051aa9d`).
-// TODO(TASK-23-01B): wire CooldownEquipmentModifiers and record_cooldown_with_equipment into combat cast cooldown recording.
+// TODO(FEAT-23-STAGE2): wire CooldownEquipmentModifiers and record_cooldown_with_equipment into world.rs cast cooldown recording.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CooldownEquipmentModifiers {
     /// `attr[0x16f]` (`S2C 0x34` tag `0x62`): `1..=100` percent chance of instant cooldown reset.

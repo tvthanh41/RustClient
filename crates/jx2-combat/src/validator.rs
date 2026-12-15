@@ -1,4 +1,4 @@
-use crate::{CombatCooldowns, LocalSkillRoster, SkillMutexTable, SkillTable};
+use crate::{CombatCooldowns, LocalSkillRoster, SkillLevelData, SkillMutexTable, SkillTable};
 
 /// Distinguishes an NPC identity from a ground point in MPS coordinates. Legacy anchor: `0x00596ba0`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +43,41 @@ pub enum CastRejection {
     WeaponBroken,
     ForbiddenInCity,
     UnsupportedSkillStyle,
+    RequiresTrapTarget,
+    TrapLimitReached {
+        max_traps: u32,
+    },
+    InsufficientGas {
+        required: i32,
+        available: i32,
+    },
+    InsufficientSpirit {
+        required: i32,
+        available: i32,
+    },
+    InsufficientMomentum {
+        required: i32,
+        available: i32,
+    },
+    InsufficientLingli {
+        required: i32,
+        available: i32,
+    },
+    InsufficientTianzi {
+        required: i32,
+        available: i32,
+    },
+    InsufficientLoveDegree {
+        required: i32,
+        available: i32,
+    },
+    InsufficientReagent {
+        item_id: u32,
+        required: i32,
+        available: i32,
+    },
+    MissingThrownWeapon,
+    MissingAmmo,
 }
 
 impl CastRejection {
@@ -64,6 +99,17 @@ impl CastRejection {
             Self::InsufficientLife { .. } => Some("Sinh lực còn lại không đủ!"),
             Self::InsufficientStamina { .. } => Some("Thể lực hiện tại không đủ!"),
             Self::RequiresEntityTarget => Some("Chỉ có thể sử dụng võ công này với người!"),
+            Self::RequiresTrapTarget => Some("Chỉ có thể sử dụng võ công này với Bẫy!"),
+            Self::TrapLimitReached { .. } => Some("Số lượng bẫy đã đạt giới hạn!"),
+            Self::InsufficientGas { .. } => Some("Tử khí hiện tại vẫn chưa đủ!"),
+            Self::InsufficientSpirit { .. } => Some("Tinh lực hiện tại không đủ!"),
+            Self::InsufficientMomentum { .. } => Some("Sát khí hiện tại không đủ!"),
+            Self::InsufficientLingli { .. } => Some("Linh lực hiện tại không đủ!"),
+            Self::InsufficientTianzi { .. } => Some("Thiên tư hiện tại không đủ!"),
+            Self::InsufficientLoveDegree { .. } => Some("Điểm thân mật hiện tại không đủ!"),
+            Self::InsufficientReagent { .. } => Some("Vật phẩm tiêu hao trên người không đủ!"),
+            Self::MissingThrownWeapon => Some("Chưa trang bị ám khí!"),
+            Self::MissingAmmo => Some("Chưa trang bị cung tiễn!"),
             Self::UnknownSkill
             | Self::InvalidLevel
             | Self::SkillNotLearned
@@ -331,6 +377,9 @@ pub fn validate_cast(
                 }
             }
         }
+        3 if !matches!(normalized_target, CastTarget::GroundMps { .. }) => {
+            return CastDecision::Rejected(CastRejection::RequiresTrapTarget);
+        }
         _ => {}
     }
 
@@ -383,4 +432,269 @@ pub fn validate_cast(
         target: normalized_target,
         distance_mps,
     })
+}
+
+/// Reagent requirement parsed from `cost_usable_id_*`, `cost_goods_id`, or `cost_other_id_*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReagentRequirement {
+    pub item_id: u32,
+    pub required: i32,
+    /// Legacy detail type for equipped ammo/thrown checks (`11` = thrown weapon, `15` = arrow).
+    pub equip_detail_type: Option<u16>,
+}
+
+/// Extended non-mana and reagent cost parameters (`KSkill::CheckCost`, `0x005958e0`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ExtendedCastCosts {
+    pub mana_percent: i32,
+    pub gas_point: i32,
+    pub gas_percent: i32,
+    pub spirit: i32,
+    pub momentum: i32,
+    pub lingli: i32,
+    pub tianzi: i32,
+    pub love_degree: i32,
+    pub reagents: Vec<ReagentRequirement>,
+}
+
+impl ExtendedCastCosts {
+    /// Extracts extended cost attributes from resolved [`SkillLevelData`].
+    #[must_use]
+    pub fn from_level_data(level_data: &SkillLevelData, is_pk: bool) -> Self {
+        let attr = |key: &str| level_data.attr_value(key).unwrap_or(0);
+        let mana_percent = if is_pk {
+            level_data
+                .attr_value("cost_mana_percent_pk")
+                .filter(|&v| v >= 0)
+                .unwrap_or_else(|| attr("cost_mana_percent"))
+        } else {
+            attr("cost_mana_percent")
+        };
+
+        let mut reagents = Vec::new();
+        for idx in 1..=5 {
+            let id = attr(&format!("cost_usable_id_{idx}"));
+            let num = attr(&format!("cost_usable_num_{idx}"));
+            if id > 0 && num > 0 {
+                let raw_u32 = id as u32;
+                let genre = (raw_u32 >> 16) & 0xffff;
+                let detail = (raw_u32 & 0xffff) as u16;
+                let equip_detail_type = if (genre == 1 || genre == 0) && matches!(detail, 11 | 15) {
+                    Some(detail)
+                } else {
+                    None
+                };
+                reagents.push(ReagentRequirement {
+                    item_id: raw_u32,
+                    required: num,
+                    equip_detail_type,
+                });
+            }
+        }
+        let goods_id = attr("cost_goods_id");
+        let goods_num = attr("cost_goods_num");
+        if goods_id > 0 && goods_num > 0 {
+            reagents.push(ReagentRequirement {
+                item_id: goods_id as u32,
+                required: goods_num,
+                equip_detail_type: None,
+            });
+        }
+        for idx in 1..=4 {
+            let id = attr(&format!("cost_other_id_{idx}"));
+            let num = attr(&format!("cost_other_num_{idx}"));
+            if id > 0 && num > 0 {
+                reagents.push(ReagentRequirement {
+                    item_id: id as u32,
+                    required: num,
+                    equip_detail_type: None,
+                });
+            }
+        }
+
+        Self {
+            mana_percent,
+            gas_point: attr("cost_gas_point"),
+            gas_percent: attr("cost_gas_percent"),
+            spirit: attr("cost_spirit"),
+            momentum: attr("cost_momentum"),
+            lingli: attr("cost_lingli_point"),
+            tianzi: attr("cost_tianzi"),
+            love_degree: attr("cost_love_degree"),
+            reagents,
+        }
+    }
+}
+
+/// Additive extended snapshot keeping [`CastSnapshot`] fields unchanged for external callers.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ExtendedCastSnapshot {
+    pub base: CastSnapshot,
+    pub costs: ExtendedCastCosts,
+    pub actor_max_mana: Option<i32>,
+    pub actor_gas: Option<i32>,
+    pub actor_max_gas: Option<i32>,
+    pub actor_spirit: Option<i32>,
+    pub actor_momentum: Option<i32>,
+    pub actor_lingli: Option<i32>,
+    pub actor_tianzi: Option<i32>,
+    pub actor_love_degree: Option<i32>,
+    pub available_reagents: Vec<(u32, i32)>,
+    pub has_thrown_weapon: Option<bool>,
+    pub has_ammo: Option<bool>,
+    pub active_trap_count: u32,
+    pub max_trap_count: Option<u32>,
+}
+
+fn check_pool_cost(
+    required: i32,
+    available: Option<i32>,
+    mk_err: impl FnOnce(i32, i32) -> CastRejection,
+) -> Result<(), CastRejection> {
+    if required > 0 {
+        if let Some(avail) = available {
+            if avail < required {
+                return Err(mk_err(required, avail));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Validates a cast request including percentage mana, gas/spirit/momentum/lingli/tianzi/love_degree,
+/// item reagents, and trap target/capacity checks.
+#[must_use]
+pub fn validate_cast_extended(
+    skills: &SkillTable,
+    roster: &LocalSkillRoster,
+    cooldowns: &CombatCooldowns,
+    mutex: &SkillMutexTable,
+    snap: &ExtendedCastSnapshot,
+) -> CastDecision {
+    let mut base = snap.base;
+    if snap.costs.mana_percent > 0 {
+        if let Some(max_mana) = snap.actor_max_mana {
+            let pct_cost = (i64::from(max_mana) * i64::from(snap.costs.mana_percent) / 100) as i32;
+            base.mana_cost = base.mana_cost.saturating_add(pct_cost).max(1);
+        }
+    }
+
+    let admitted = match validate_cast(skills, roster, cooldowns, mutex, &base) {
+        CastDecision::Admitted(admitted) => admitted,
+        rejected => return rejected,
+    };
+
+    let gas_pct_cost = if snap.costs.gas_percent > 0 {
+        snap.actor_max_gas.map_or(0, |m| {
+            (i64::from(m) * i64::from(snap.costs.gas_percent) / 100) as i32
+        })
+    } else {
+        0
+    };
+    let req_gas = snap.costs.gas_point.saturating_add(gas_pct_cost);
+    if let Err(rej) = check_pool_cost(req_gas, snap.actor_gas, |required, available| {
+        CastRejection::InsufficientGas {
+            required,
+            available,
+        }
+    }) {
+        return CastDecision::Rejected(rej);
+    }
+    if let Err(rej) = check_pool_cost(
+        snap.costs.spirit,
+        snap.actor_spirit,
+        |required, available| CastRejection::InsufficientSpirit {
+            required,
+            available,
+        },
+    ) {
+        return CastDecision::Rejected(rej);
+    }
+    if let Err(rej) = check_pool_cost(
+        snap.costs.momentum,
+        snap.actor_momentum,
+        |required, available| CastRejection::InsufficientMomentum {
+            required,
+            available,
+        },
+    ) {
+        return CastDecision::Rejected(rej);
+    }
+    if let Err(rej) = check_pool_cost(
+        snap.costs.lingli,
+        snap.actor_lingli,
+        |required, available| CastRejection::InsufficientLingli {
+            required,
+            available,
+        },
+    ) {
+        return CastDecision::Rejected(rej);
+    }
+    if let Err(rej) = check_pool_cost(
+        snap.costs.tianzi,
+        snap.actor_tianzi,
+        |required, available| CastRejection::InsufficientTianzi {
+            required,
+            available,
+        },
+    ) {
+        return CastDecision::Rejected(rej);
+    }
+    if let Err(rej) = check_pool_cost(
+        snap.costs.love_degree,
+        snap.actor_love_degree,
+        |required, available| CastRejection::InsufficientLoveDegree {
+            required,
+            available,
+        },
+    ) {
+        return CastDecision::Rejected(rej);
+    }
+
+    for req in &snap.costs.reagents {
+        if req.required <= 0 {
+            continue;
+        }
+        let available: i32 = snap
+            .available_reagents
+            .iter()
+            .filter(|(id, _)| *id == req.item_id)
+            .map(|(_, count)| *count)
+            .sum();
+        match req.equip_detail_type {
+            Some(11) => {
+                if snap.has_thrown_weapon == Some(false)
+                    || (snap.has_thrown_weapon.is_none() && available < req.required)
+                {
+                    return CastDecision::Rejected(CastRejection::MissingThrownWeapon);
+                }
+            }
+            Some(15) => {
+                if snap.has_ammo == Some(false)
+                    || (snap.has_ammo.is_none() && available < req.required)
+                {
+                    return CastDecision::Rejected(CastRejection::MissingAmmo);
+                }
+            }
+            _ => {
+                if available < req.required {
+                    return CastDecision::Rejected(CastRejection::InsufficientReagent {
+                        item_id: req.item_id,
+                        required: req.required,
+                        available,
+                    });
+                }
+            }
+        }
+    }
+
+    if base.target_type == 3 {
+        if let Some(max_traps) = snap.max_trap_count {
+            if snap.active_trap_count >= max_traps {
+                return CastDecision::Rejected(CastRejection::TrapLimitReached { max_traps });
+            }
+        }
+    }
+
+    CastDecision::Admitted(admitted)
 }

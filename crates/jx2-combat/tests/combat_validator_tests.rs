@@ -783,3 +783,295 @@ fn enforces_life_and_stamina_costs_and_legacy_messages() {
     );
     assert_eq!(CastRejection::TargetNotFound.legacy_message(), None);
 }
+
+#[test]
+fn enforces_trap_target_type_3_and_extended_resource_and_reagent_costs() {
+    use jx2_combat::{
+        validate_cast_extended, ExtendedCastCosts, ExtendedCastSnapshot, ReagentRequirement,
+        SkillLevelData,
+    };
+
+    let ctx = TestContext::new();
+
+    // TargetType == 3 (Trap) rejects Entity target and admits GroundMps.
+    let trap_entity = CastSnapshot {
+        target_type: 3,
+        target: CastTarget::Entity(42),
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&trap_entity),
+        CastDecision::Rejected(CastRejection::RequiresTrapTarget)
+    );
+    assert_eq!(
+        CastRejection::RequiresTrapTarget.legacy_message(),
+        Some("Chỉ có thể sử dụng võ công này với Bẫy!")
+    );
+
+    let trap_ground = CastSnapshot {
+        target_type: 3,
+        target: CastTarget::GroundMps { x: 1100, y: 2100 },
+        target_mps: None,
+        target_alive: false,
+        relation_allows_attack: false,
+        ..base_entity_snapshot()
+    };
+    assert!(matches!(
+        ctx.validate(&trap_ground),
+        CastDecision::Admitted(_)
+    ));
+
+    // Extended costs extracted from SkillLevelData.
+    let level_data = SkillLevelData {
+        skill_id: 26,
+        level: 5,
+        cost_attribs: vec![
+            ("cost_mana_percent".into(), 10),
+            ("cost_gas_point".into(), 5),
+            ("cost_spirit".into(), 15),
+            ("cost_momentum".into(), 2),
+            ("cost_lingli_point".into(), 20),
+            ("cost_tianzi".into(), 3),
+            ("cost_love_degree".into(), 4),
+            ("cost_goods_id".into(), 9001),
+            ("cost_goods_num".into(), 2),
+            ("cost_usable_id_1".into(), (1 << 16) | 11),
+            ("cost_usable_num_1".into(), 1),
+        ],
+        ..Default::default()
+    };
+    let costs = ExtendedCastCosts::from_level_data(&level_data, false);
+    assert_eq!(costs.mana_percent, 10);
+    assert_eq!(costs.gas_point, 5);
+    assert_eq!(costs.reagents.len(), 2);
+
+    let ok_snap = ExtendedCastSnapshot {
+        base: CastSnapshot {
+            actor_mana: Some(40),
+            mana_cost: 20,
+            ..trap_ground
+        },
+        costs,
+        actor_max_mana: Some(200), // 10% = 20 -> total mana_cost = 40
+        actor_gas: Some(5),
+        actor_spirit: Some(15),
+        actor_momentum: Some(2),
+        actor_lingli: Some(20),
+        actor_tianzi: Some(3),
+        actor_love_degree: Some(4),
+        available_reagents: vec![(9001, 2)],
+        has_thrown_weapon: Some(true),
+        has_ammo: Some(true),
+        active_trap_count: 1,
+        max_trap_count: Some(2),
+        ..Default::default()
+    };
+    assert!(matches!(
+        validate_cast_extended(
+            &ctx.skills,
+            &ctx.roster,
+            &ctx.cooldowns,
+            &ctx.mutex,
+            &ok_snap
+        ),
+        CastDecision::Admitted(_)
+    ));
+
+    // Percentage mana pushes total cost above actor_mana.
+    let mut low_pct_mana = ok_snap.clone();
+    low_pct_mana.base.actor_mana = Some(39);
+    assert_eq!(
+        validate_cast_extended(
+            &ctx.skills,
+            &ctx.roster,
+            &ctx.cooldowns,
+            &ctx.mutex,
+            &low_pct_mana
+        ),
+        CastDecision::Rejected(CastRejection::InsufficientMana {
+            required: 40,
+            available: 39,
+        })
+    );
+
+    // Check gas, spirit, momentum, lingli, tianzi, love_degree, reagents, thrown, ammo, trap limit.
+    let mut low_gas = ok_snap.clone();
+    low_gas.actor_gas = Some(4);
+    assert_eq!(
+        validate_cast_extended(
+            &ctx.skills,
+            &ctx.roster,
+            &ctx.cooldowns,
+            &ctx.mutex,
+            &low_gas
+        ),
+        CastDecision::Rejected(CastRejection::InsufficientGas {
+            required: 5,
+            available: 4,
+        })
+    );
+
+    let mut low_spirit = ok_snap.clone();
+    low_spirit.actor_spirit = Some(14);
+    assert!(matches!(
+        validate_cast_extended(
+            &ctx.skills,
+            &ctx.roster,
+            &ctx.cooldowns,
+            &ctx.mutex,
+            &low_spirit
+        ),
+        CastDecision::Rejected(CastRejection::InsufficientSpirit { .. })
+    ));
+
+    let mut low_momentum = ok_snap.clone();
+    low_momentum.actor_momentum = Some(1);
+    assert!(matches!(
+        validate_cast_extended(
+            &ctx.skills,
+            &ctx.roster,
+            &ctx.cooldowns,
+            &ctx.mutex,
+            &low_momentum
+        ),
+        CastDecision::Rejected(CastRejection::InsufficientMomentum { .. })
+    ));
+
+    let mut low_lingli = ok_snap.clone();
+    low_lingli.actor_lingli = Some(19);
+    assert!(matches!(
+        validate_cast_extended(
+            &ctx.skills,
+            &ctx.roster,
+            &ctx.cooldowns,
+            &ctx.mutex,
+            &low_lingli
+        ),
+        CastDecision::Rejected(CastRejection::InsufficientLingli { .. })
+    ));
+
+    let mut low_tianzi = ok_snap.clone();
+    low_tianzi.actor_tianzi = Some(2);
+    assert!(matches!(
+        validate_cast_extended(
+            &ctx.skills,
+            &ctx.roster,
+            &ctx.cooldowns,
+            &ctx.mutex,
+            &low_tianzi
+        ),
+        CastDecision::Rejected(CastRejection::InsufficientTianzi { .. })
+    ));
+
+    let mut low_love = ok_snap.clone();
+    low_love.actor_love_degree = Some(3);
+    assert!(matches!(
+        validate_cast_extended(
+            &ctx.skills,
+            &ctx.roster,
+            &ctx.cooldowns,
+            &ctx.mutex,
+            &low_love
+        ),
+        CastDecision::Rejected(CastRejection::InsufficientLoveDegree { .. })
+    ));
+
+    let mut missing_thrown = ok_snap.clone();
+    missing_thrown.has_thrown_weapon = Some(false);
+    assert_eq!(
+        validate_cast_extended(
+            &ctx.skills,
+            &ctx.roster,
+            &ctx.cooldowns,
+            &ctx.mutex,
+            &missing_thrown
+        ),
+        CastDecision::Rejected(CastRejection::MissingThrownWeapon)
+    );
+
+    let mut missing_reagent = ok_snap.clone();
+    missing_reagent.available_reagents = vec![(9001, 1)];
+    assert_eq!(
+        validate_cast_extended(
+            &ctx.skills,
+            &ctx.roster,
+            &ctx.cooldowns,
+            &ctx.mutex,
+            &missing_reagent
+        ),
+        CastDecision::Rejected(CastRejection::InsufficientReagent {
+            item_id: 9001,
+            required: 2,
+            available: 1,
+        })
+    );
+
+    let mut trap_cap = ok_snap.clone();
+    trap_cap.active_trap_count = 2;
+    assert_eq!(
+        validate_cast_extended(
+            &ctx.skills,
+            &ctx.roster,
+            &ctx.cooldowns,
+            &ctx.mutex,
+            &trap_cap
+        ),
+        CastDecision::Rejected(CastRejection::TrapLimitReached { max_traps: 2 })
+    );
+
+    let mut missing_ammo = ok_snap;
+    missing_ammo.costs.reagents = vec![ReagentRequirement {
+        item_id: (1 << 16) | 15,
+        required: 1,
+        equip_detail_type: Some(15),
+    }];
+    missing_ammo.has_ammo = Some(false);
+    assert_eq!(
+        validate_cast_extended(
+            &ctx.skills,
+            &ctx.roster,
+            &ctx.cooldowns,
+            &ctx.mutex,
+            &missing_ammo
+        ),
+        CastDecision::Rejected(CastRejection::MissingAmmo)
+    );
+}
+
+#[test]
+fn pk_mode_zero_cost_mana_percent_pk_overrides_pve_mana_percent() {
+    use jx2_combat::{ExtendedCastCosts, SkillLevelData};
+
+    let data = SkillLevelData {
+        skill_id: 26,
+        level: 5,
+        cost_attribs: vec![
+            ("cost_mana_percent".to_string(), 25),
+            ("cost_mana_percent_pk".to_string(), 0),
+        ],
+        ..SkillLevelData::default()
+    };
+
+    assert_eq!(
+        ExtendedCastCosts::from_level_data(&data, false).mana_percent,
+        25
+    );
+    assert_eq!(
+        ExtendedCastCosts::from_level_data(&data, true).mana_percent,
+        0
+    );
+
+    let neg_pk_data = SkillLevelData {
+        skill_id: 26,
+        level: 5,
+        cost_attribs: vec![
+            ("cost_mana_percent".to_string(), 30),
+            ("cost_mana_percent_pk".to_string(), -1),
+        ],
+        ..SkillLevelData::default()
+    };
+    assert_eq!(
+        ExtendedCastCosts::from_level_data(&neg_pk_data, true).mana_percent,
+        30
+    );
+}

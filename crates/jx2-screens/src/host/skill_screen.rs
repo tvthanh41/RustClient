@@ -2,7 +2,7 @@ use std::num::NonZeroU16;
 use std::sync::Arc;
 
 use jx2_app::GameSession;
-use jx2_combat::format_skill_tooltip_with_context;
+use jx2_combat::{format_skill_tooltip_with_context, SkillTable};
 use jx2_item::ItemTemplate;
 use jx2_text::layout::{layout, LayoutOptions, TextMeasurer, WrapMode};
 use jx2_text::{RichText, TextContext};
@@ -29,6 +29,9 @@ pub const LEGACY_QUICKBAR_HASH: u32 = 0xf6ac_8088;
 pub const LEGACY_SKILL_BAR_HASH: u32 = 0xbf32_c1af;
 pub const LEGACY_SKILL_TREE_POPUP_HASH: u32 = 0x49ed_0636;
 pub const LEGACY_SELECT_SKILL_LEVEL_HASH: u32 = 0xbf24_03f6;
+/// Hash of `\ui\第三版\m秘笈附页.ini` (`KUiBookAppendix`).
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
+pub(crate) const LEGACY_BOOK_APPENDIX_HASH: u32 = 0xe462_7a9b;
 
 const SKILL_BAR_CHILD_SECTIONS: [&str; 5] = [
     "ImediaRightSkill",
@@ -39,6 +42,10 @@ const SKILL_BAR_CHILD_SECTIONS: [&str; 5] = [
 ];
 
 pub(crate) const SCRIPT_F5_CLOSE: &str = "SkillF5Close()";
+pub(crate) const SCRIPT_F5_HELP: &str = "Open(\"help\")";
+pub(crate) const SCRIPT_F5_BGBTN_10: &str = "SkillF5BgBtn10()";
+pub(crate) const SCRIPT_F5_BGBTN_11: &str = "SkillF5BgBtn11()";
+pub(crate) const SCRIPT_F5_LIVE_CRAFT: &str = "Open(\"crafting\")";
 pub const SCRIPT_F5_TABS: [&str; 4] = ["SkillF5Tab0", "SkillF5Tab1", "SkillF5Tab2", "SkillF5Tab3"];
 pub const SCRIPT_F5_LIVE_FORWARD: &str = "SkillF5LiveForward()";
 pub const SCRIPT_F5_LIVE_BACK: &str = "SkillF5LiveBack()";
@@ -52,8 +59,25 @@ const F5_TAB_TITLES: [&str; 4] = ["Võ công", "Kỹ năng sống", "Mật tịc
 pub(crate) const SCRIPT_LEVEL_PICKER_CLOSE: &str = "SkillLevelPickerClose()";
 pub(crate) const SCRIPT_QB_PREV_PAGE: &str = "QuickBarPrevPage()";
 pub(crate) const SCRIPT_QB_NEXT_PAGE: &str = "QuickBarNextPage()";
+pub(crate) const SCRIPT_QB_EXPAND: &str = "QuickBarToggleExpand()";
+pub(crate) const SCRIPT_QB_LOCK: &str = "QuickBarLock()";
+pub(crate) const SCRIPT_QB_UNLOCK: &str = "QuickBarUnlock()";
 pub(crate) const SCRIPT_SKILLBAR_LEFT: &str = "Open([[leftskill]])";
 pub(crate) const SCRIPT_SKILLBAR_RIGHT: &str = "Open([[rightskill]])";
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
+pub(crate) const SCRIPT_BOOK_APPENDIX_CLOSE: &str = "BookAppendixClose()";
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
+pub(crate) const SCRIPT_BOOK_APPENDIX_ADD_POINT: &str = "BookAppendixAddPoint()";
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
+pub(crate) const SCRIPT_BOOK_APPENDIX_EXCHANGE_POINT: &str = "BookAppendixExchangePoint()";
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
+pub(crate) const SCRIPT_BOOK_APPENDIX_AUTO_READ: &str = "BookAppendixAutoRead()";
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
+pub(crate) const SCRIPT_BOOK_APPENDIX_SPEED_PREFIX: &str = "BookAppendixSpeed";
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
+pub(crate) const SCRIPT_BOOK_APPENDIX_SELECT_PREFIX: &str = "BookAppendixSelectSlot";
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
+pub(crate) const SCRIPT_BOOK_APPENDIX_SELECT_NEW: &str = "BookAppendixSelectNew()";
 
 const SKILL_TREE_COLS_PER_ROW: usize = 6;
 const DEFAULT_SKILL_TREE_LEFT_POS: (i32, i32) = (740, 400);
@@ -291,14 +315,166 @@ fn apply_pad_header_text(doc: &mut LayoutDoc, pad: &LayoutDoc, pad_main: Option<
     }
 }
 
+fn is_resolution_variant_section(doc: &LayoutDoc, sec: &jx2_ui::WidgetDef) -> bool {
+    if sec.type_declared || sec.parent.is_some() {
+        return false;
+    }
+    let Some((base, suffix)) = sec.name.rsplit_once('_') else {
+        return false;
+    };
+    if !matches!(suffix, "01" | "02" | "03") {
+        return false;
+    }
+    find_section_ci(doc, base)
+        .is_some_and(|idx| doc.sections[idx].get_bool("AutoAglin") == Some(true))
+}
+
+fn quickbar_subbar_target_pos(
+    main_abs_y: i32,
+    main_h: i32,
+    bar_interval_y: Option<i32>,
+    bar_offset_up: Option<&[i32]>,
+    sub_local: RectI,
+) -> Option<(i32, i32)> {
+    if bar_interval_y.is_none() && bar_offset_up.is_none() {
+        return None;
+    }
+    let left = bar_offset_up
+        .and_then(|v| v.first().copied())
+        .unwrap_or(sub_local.x);
+    let sub_h = sub_local.height.max(36);
+    let row_step = bar_interval_y.unwrap_or(sub_h).max(sub_h);
+    let top = if main_abs_y <= 300 {
+        main_h.max(sub_h)
+    } else {
+        -row_step
+    };
+    Some((left, top))
+}
+
+fn sync_quickbar_subbar_geometry(screen: &mut OpenScreen) {
+    let Some(sub_id) = screen.tree.find("SubBar") else {
+        return;
+    };
+    let Some(main_w) = screen.tree.widget(screen.root) else {
+        return;
+    };
+    let Some(sub_w) = screen.tree.widget(sub_id) else {
+        return;
+    };
+    let bar_interval_y = main_w.props.get_i32("BarIntervalY");
+    let bar_offset_up = main_w.props.get_csv("BarOffset_Up");
+    let Some((left, top)) = quickbar_subbar_target_pos(
+        main_w.absolute.y,
+        main_w.local.height,
+        bar_interval_y,
+        bar_offset_up.as_deref(),
+        sub_w.local,
+    ) else {
+        return;
+    };
+    let target = RectI::new(left, top, sub_w.local.width, sub_w.local.height);
+    if sub_w.local != target {
+        screen.tree.set_local_rect(sub_id, target);
+    }
+}
+
 /// Normalizes a legacy QuickBar (`0xf6ac8088`) layout document.
 pub fn prepare_legacy_quickbar_layout(layout: &LayoutDoc) -> LayoutDoc {
     let mut doc = layout.clone();
     doc.hash = LEGACY_QUICKBAR_HASH;
-    if let Some(main_idx) = find_section_ci(&doc, "Main").or(doc.root) {
-        reparent_unlinked_in_doc(&mut doc, main_idx);
-        doc.root = Some(main_idx);
+    let Some(main_idx) = find_section_ci(&doc, "Main").or(doc.root) else {
+        return doc;
+    };
+    let main_name = Arc::clone(&doc.sections[main_idx].name);
+    let sub_idx = find_section_ci(&doc, "SubBar");
+
+    for idx in 0..doc.sections.len() {
+        if idx == main_idx || is_resolution_variant_section(&doc, &doc.sections[idx]) {
+            continue;
+        }
+        let sec = &mut doc.sections[idx];
+        if sec.parent.is_some() {
+            continue;
+        }
+        let is_subbar_child = sub_idx.is_some()
+            && [
+                "SubBarImg",
+                "BarPageNum",
+                "BarBox_0",
+                "BarSpecialNum_0",
+                "BarLock",
+                "BarUnlock",
+            ]
+            .iter()
+            .any(|name| sec.name.eq_ignore_ascii_case(name));
+        if is_subbar_child {
+            let s_idx = sub_idx.unwrap();
+            let sub_name = Arc::clone(&doc.sections[s_idx].name);
+            let sec = &mut doc.sections[idx];
+            sec.parent = Some(Arc::clone(&sub_name));
+            sec.parent_index = Some(s_idx);
+            sec.implicit_parent = false;
+            sec.explicit
+                .insert("._Parent", RawValue::text(sub_name.as_ref()));
+            if let Some(resolved) = sec.resolved.as_mut() {
+                resolved.insert("._Parent", RawValue::text(sub_name.as_ref()));
+            }
+        } else {
+            sec.parent = Some(Arc::clone(&main_name));
+            sec.parent_index = Some(main_idx);
+            sec.implicit_parent = false;
+            sec.explicit
+                .insert("._Parent", RawValue::text(main_name.as_ref()));
+            if let Some(resolved) = sec.resolved.as_mut() {
+                resolved.insert("._Parent", RawValue::text(main_name.as_ref()));
+            }
+        }
     }
+
+    if let Some(s_idx) = sub_idx {
+        let main_sec = &doc.sections[main_idx];
+        let main_top = main_sec.get_i32("Top").unwrap_or(554);
+        let main_h = main_sec
+            .get_i32("Height")
+            .or_else(|| main_sec.get_i32("Heigh"))
+            .unwrap_or(44);
+        let bar_interval_y = main_sec.get_i32("BarIntervalY");
+        let bar_offset_up = main_sec.get_csv("BarOffset_Up");
+        let sub_sec = &doc.sections[s_idx];
+        let sub_local = RectI::new(
+            sub_sec.get_i32("Left").unwrap_or(0),
+            sub_sec.get_i32("Top").unwrap_or(0),
+            sub_sec.get_i32("Width").unwrap_or(350),
+            sub_sec
+                .get_i32("Height")
+                .or_else(|| sub_sec.get_i32("Heigh"))
+                .unwrap_or(44),
+        );
+        if sub_local.y >= 0 {
+            if let Some((left, top)) = quickbar_subbar_target_pos(
+                main_top,
+                main_h,
+                bar_interval_y,
+                bar_offset_up.as_deref(),
+                sub_local,
+            ) {
+                let sub_sec = &mut doc.sections[s_idx];
+                sub_sec
+                    .explicit
+                    .insert("Left", RawValue::text(left.to_string()));
+                sub_sec
+                    .explicit
+                    .insert("Top", RawValue::text(top.to_string()));
+                if let Some(resolved) = sub_sec.resolved.as_mut() {
+                    resolved.insert("Left", RawValue::text(left.to_string()));
+                    resolved.insert("Top", RawValue::text(top.to_string()));
+                }
+            }
+        }
+    }
+
+    doc.root = Some(main_idx);
     doc
 }
 
@@ -427,12 +603,6 @@ pub(crate) fn bind_legacy_f5_widgets(
         WndClass::WndButton,
         Some(SCRIPT_F5_CLOSE),
     );
-    set_widget_class_and_script(screen, "BtnHelp", WndClass::WndButton, None);
-    if let Some(id) = screen.tree.find("BtnHelp") {
-        if let Some(w) = screen.tree.widget_mut(id) {
-            w.flags.insert(WidgetFlags::DISABLED);
-        }
-    }
     for (i, script) in SCRIPT_F5_TABS.iter().enumerate() {
         let name = format!("BtnInfoPad_{i}");
         set_widget_class_and_script(screen, &name, WndClass::WndLabeledBtn, Some(script));
@@ -448,8 +618,6 @@ pub(crate) fn bind_legacy_f5_widgets(
             w.props.insert("$Text", RawValue::text(F5_TAB_TITLES[0]));
         }
     }
-    set_widget_class_and_script(screen, "BGBtn_10", WndClass::WndButton, None);
-    set_widget_class_and_script(screen, "BGBtn_11", WndClass::WndButton, None);
 
     let skill_box_ids: Vec<WidgetId> = screen
         .tree
@@ -500,6 +668,14 @@ pub(crate) fn bind_legacy_f5_widgets(
 
     strip_missing_sprites(screen, sprite_exists);
     for (btn_name, script) in [
+        ("BtnHelp", SCRIPT_F5_HELP),
+        ("BGBtn_10", SCRIPT_F5_BGBTN_10),
+        ("BGBtn_11", SCRIPT_F5_BGBTN_11),
+        ("TabPage_1_btnBaseSkill1", SCRIPT_F5_LIVE_CRAFT),
+        ("TabPage_1_btnSkill1", SCRIPT_F5_LIVE_CRAFT),
+        ("TabPage_1_btnSkill2", SCRIPT_F5_LIVE_CRAFT),
+        ("TabPage_1_btnSkill3", SCRIPT_F5_LIVE_CRAFT),
+        ("TabPage_1_btnSkill4", SCRIPT_F5_LIVE_CRAFT),
         ("TabPage_1_btnForward", SCRIPT_F5_LIVE_FORWARD),
         ("TabPage_1_btnBack", SCRIPT_F5_LIVE_BACK),
         ("TabPage_2_BtnAddPoint", SCRIPT_F5_BOOK_ADD_POINT),
@@ -514,6 +690,7 @@ pub(crate) fn bind_legacy_f5_widgets(
             if let Some(w) = screen.tree.widget_mut(id) {
                 w.flags.remove(WidgetFlags::HIDDEN);
                 w.flags.remove(WidgetFlags::DISABLED);
+                w.flags.insert(WidgetFlags::INTERACTIVE);
             }
         }
     }
@@ -646,13 +823,6 @@ pub fn bind_legacy_quickbar_widgets(
         WndClass::WndButton,
         Some(SCRIPT_QB_NEXT_PAGE),
     );
-    set_widget_class_and_script(screen, "BtnMainExpand", WndClass::WndButton, None);
-    if let Some(id) = screen.tree.find("BtnMainExpand") {
-        if let Some(w) = screen.tree.widget_mut(id) {
-            w.flags.insert(WidgetFlags::DISABLED);
-        }
-    }
-
     for hidden in [
         "SubBar",
         "SubBarImg",
@@ -672,6 +842,35 @@ pub fn bind_legacy_quickbar_widgets(
     }
 
     strip_missing_sprites(screen, sprite_exists);
+    set_widget_class_and_script(
+        screen,
+        "BtnMainExpand",
+        WndClass::WndButton,
+        Some(SCRIPT_QB_EXPAND),
+    );
+    if let Some(id) = screen.tree.find("BtnMainExpand") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.remove(WidgetFlags::HIDDEN | WidgetFlags::DISABLED);
+            w.flags.insert(WidgetFlags::INTERACTIVE);
+        }
+        screen.set_button_checked(id, false);
+    }
+    set_widget_class_and_script(screen, "BarLock", WndClass::WndButton, Some(SCRIPT_QB_LOCK));
+    set_widget_class_and_script(
+        screen,
+        "BarUnlock",
+        WndClass::WndButton,
+        Some(SCRIPT_QB_UNLOCK),
+    );
+    for lock_btn in ["BarLock", "BarUnlock"] {
+        if let Some(id) = screen.tree.find(lock_btn) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.remove(WidgetFlags::INTERACTIVE);
+                w.flags.insert(WidgetFlags::HIDDEN);
+            }
+        }
+    }
+    sync_quickbar_subbar_geometry(screen);
 }
 
 // See docs/evidence/minimap-radar-and-world-hud-assembly.md Addendum §4.
@@ -936,6 +1135,10 @@ pub(crate) struct SkillUiState {
     pub level_picker: Option<SkillLevelPickerState>,
     pub info_target: Option<(u32, u16)>,
     pub quickbar_page: u8,
+    #[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire QuickBar expand toggle into host.rs
+    pub quickbar_expanded: bool,
+    #[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire QuickBar lock toggle into host.rs
+    pub quickbar_locked: bool,
     pub active_f5_route: Option<u8>,
     pub active_tab: u8,
     pub live_skill_page: usize,
@@ -944,6 +1147,230 @@ pub(crate) struct SkillUiState {
     pub learn_mode: bool,
     pub hovered_skill: Option<SkillHoverTarget>,
     pub hovered_book_appendix: Option<BookAppendixHoverTarget>,
+}
+
+/// Resolved owning skill and `0x4A58_3524` (`F5_INFO_HASH`) learning details for `BGBtn_10` / `BGBtn_11`.
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire F5 BGBtn click handler into host.rs
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct F5BgBtnInfo {
+    pub btn_name: String,
+    pub skill_id: u16,
+    pub owner_skill_ids: Vec<u16>,
+    pub title: String,
+    pub details: Option<String>,
+}
+
+/// Resolves an F5 `BGBtn_*` button (e.g. `"BGBtn_10"`, `"BGBtn_11"`) to its owning `SkillBox_*`
+/// `SkillId`s and `SkillTable::learning_details(skill_id)` for the `F5_INFO_HASH` panel.
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire F5 BGBtn click handler into host.rs
+pub(crate) fn resolve_f5_bg_btn_info(
+    screen: &OpenScreen,
+    skills: &SkillTable,
+    btn_name: &str,
+) -> Option<F5BgBtnInfo> {
+    if screen.hash != LEGACY_F5_FRAME_HASH || screen.tree.find(btn_name).is_none() {
+        return None;
+    }
+    let mut matches: Vec<(usize, u16)> = screen
+        .tree
+        .arena()
+        .iter()
+        .filter_map(|w| {
+            let suffix = w.name.strip_prefix("SkillBox_")?;
+            let box_idx = suffix.parse::<usize>().unwrap_or(usize::MAX);
+            let bg_btn = w
+                .props
+                .get_bytes("BGBtn")
+                .map(|b| String::from_utf8_lossy(b).trim().to_string())?;
+            if !bg_btn.eq_ignore_ascii_case(btn_name) {
+                return None;
+            }
+            let skill_id = w
+                .props
+                .get_i32("SkillId")
+                .and_then(|v| u16::try_from(v).ok())
+                .filter(|&id| id > 0)?;
+            Some((box_idx, skill_id))
+        })
+        .collect();
+    if matches.is_empty() {
+        if let Some(idx_str) = btn_name.strip_prefix("BGBtn_") {
+            let box_name = format!("SkillBox_{idx_str}");
+            if let Some(skill_id) = screen
+                .tree
+                .find(&box_name)
+                .and_then(|id| screen.tree.widget(id))
+                .and_then(|w| w.props.get_i32("SkillId"))
+                .and_then(|v| u16::try_from(v).ok())
+                .filter(|&id| id > 0)
+            {
+                matches.push((idx_str.parse::<usize>().unwrap_or(0), skill_id));
+            }
+        }
+    }
+    matches.sort_by_key(|&(idx, sid)| (idx, sid));
+    let owner_skill_ids: Vec<u16> = matches.into_iter().map(|(_, sid)| sid).collect();
+    let skill_id = *owner_skill_ids.first()?;
+    let title = skills
+        .display_name(skill_id)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("SKILL {skill_id}"));
+    let details = skills.learning_details(skill_id).map(str::to_owned);
+    Some(F5BgBtnInfo {
+        btn_name: btn_name.to_owned(),
+        skill_id,
+        owner_skill_ids,
+        title,
+        details,
+    })
+}
+
+/// Resolved crafting screen target and live-skill entry for F5 Tab 1 recipe buttons.
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire Tab 1 crafting opener into host.rs
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LiveSkillRecipeOpen {
+    pub widget_name: String,
+    pub target_screen: &'static str,
+    pub skill_type: Option<u8>,
+    pub skill_id: Option<u8>,
+    pub level: Option<u8>,
+}
+
+/// Resolves F5 Tab 1 `TabPage_1_btnBaseSkill1` or `TabPage_1_btnSkill1..4` to the `"crafting"`
+/// recipe screen and optional active `LifeSkillEntry` on `live_skill_page`.
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire Tab 1 crafting opener into host.rs
+pub(crate) fn resolve_live_skill_recipe_open(
+    session: &GameSession,
+    live_skill_page: usize,
+    widget_name: &str,
+) -> Option<LiveSkillRecipeOpen> {
+    let normalized = widget_name
+        .strip_prefix("TabPage_1_")
+        .unwrap_or(widget_name);
+    let entries = session.life_skills();
+    let total_pages = entries.len().div_ceil(4).max(1);
+    let page = live_skill_page.min(total_pages.saturating_sub(1));
+    let entry = if normalized.eq_ignore_ascii_case("btnBaseSkill1") {
+        entries.first()
+    } else {
+        let slot_str = normalized.strip_prefix("btnSkill")?;
+        let slot_idx = slot_str.parse::<usize>().ok()?.checked_sub(1)?;
+        if slot_idx >= 4 {
+            return None;
+        }
+        entries.get(page * 4 + slot_idx)
+    };
+    Some(LiveSkillRecipeOpen {
+        widget_name: widget_name.to_owned(),
+        target_screen: "crafting",
+        skill_type: entry.map(|e| e.skill_type),
+        skill_id: entry.map(|e| e.skill_id),
+        level: entry.map(|e| e.level),
+    })
+}
+
+/// Synchronizes QuickBar (`0xf6ac8088`) expand/collapse and `BarLock`/`BarUnlock` widget states.
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire QuickBar expand/lock dispatch into host.rs
+pub(crate) fn sync_legacy_quickbar_state(screen: &mut OpenScreen, expanded: bool, locked: bool) {
+    if screen.hash != LEGACY_QUICKBAR_HASH {
+        return;
+    }
+    sync_quickbar_subbar_geometry(screen);
+    if let Some(id) = screen.tree.find("BtnMainExpand") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.remove(WidgetFlags::HIDDEN | WidgetFlags::DISABLED);
+            w.flags.insert(WidgetFlags::INTERACTIVE);
+        }
+        screen.set_button_checked(id, expanded);
+    }
+    for name in ["SubBar", "SubBarImg", "BarPageNum"] {
+        if let Some(id) = screen.tree.find(name) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.set(WidgetFlags::HIDDEN, !expanded);
+                if name == "SubBar" {
+                    w.flags.set(WidgetFlags::INTERACTIVE, expanded);
+                    w.flags.remove(WidgetFlags::DUMMY);
+                }
+            }
+        }
+    }
+    for template_only in ["BarBox_0", "BarSpecialNum_0"] {
+        hide_widget_by_name(screen, template_only);
+    }
+    let show_lock = expanded && !locked;
+    let show_unlock = expanded && locked;
+    for (name, visible) in [("BarLock", show_lock), ("BarUnlock", show_unlock)] {
+        if let Some(id) = screen.tree.find(name) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.set(WidgetFlags::HIDDEN, !visible);
+                w.flags.set(WidgetFlags::DISABLED, !visible);
+                w.flags.set(WidgetFlags::INTERACTIVE, visible);
+            }
+        }
+    }
+}
+
+/// Toggles QuickBar sub-bar expansion and updates widget visibility/check state.
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire QuickBar expand toggle into host.rs
+pub(crate) fn toggle_legacy_quickbar_expand(
+    state: &mut SkillUiState,
+    screen: &mut OpenScreen,
+) -> bool {
+    state.quickbar_expanded = !state.quickbar_expanded;
+    sync_legacy_quickbar_state(screen, state.quickbar_expanded, state.quickbar_locked);
+    state.quickbar_expanded
+}
+
+/// Updates QuickBar lock state and swaps `BarLock` / `BarUnlock` visibility when expanded.
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire QuickBar lock toggle into host.rs
+pub(crate) fn set_legacy_quickbar_locked(
+    state: &mut SkillUiState,
+    screen: &mut OpenScreen,
+    locked: bool,
+) -> bool {
+    state.quickbar_locked = locked;
+    sync_legacy_quickbar_state(screen, state.quickbar_expanded, state.quickbar_locked);
+    state.quickbar_locked
+}
+
+/// Returns the 8 QuickBar expanded sub-bar slot rectangles when `SubBar` is visible.
+pub(crate) fn legacy_quickbar_subbar_slot_rects(
+    screen: &OpenScreen,
+    _viewport: (i32, i32),
+) -> Option<[RectI; 8]> {
+    if screen.hash != LEGACY_QUICKBAR_HASH {
+        return None;
+    }
+    let main_w = screen.tree.widget(screen.root)?;
+    let sub_id = screen.tree.find("SubBar")?;
+    let sub_w = screen.tree.widget(sub_id)?;
+    if main_w.flags.contains(WidgetFlags::HIDDEN) || sub_w.flags.contains(WidgetFlags::HIDDEN) {
+        return None;
+    }
+    let interval_x = sub_w
+        .props
+        .get_i32("BoxIntervalX")
+        .or_else(|| main_w.props.get_i32("BoxIntervalX"))
+        .unwrap_or(42);
+    let base = screen
+        .tree
+        .find("BarBox_0")
+        .and_then(|id| screen.tree.widget(id))
+        .map(|w| {
+            // `BarBox_0` in `0xf6ac8088` has `Left=-1` relative to `SubBar`; clamp to subbar bounds.
+            let x = w.absolute.x.max(sub_w.absolute.x);
+            let y = w.absolute.y.max(sub_w.absolute.y);
+            RectI::new(x, y, w.absolute.width.max(36), w.absolute.height.max(36))
+        })
+        .unwrap_or_else(|| RectI::new(sub_w.absolute.x, sub_w.absolute.y, 36, 36));
+    Some(std::array::from_fn(|col| {
+        RectI::new(
+            base.x + (col as i32) * interval_x,
+            base.y,
+            base.width,
+            base.height,
+        )
+    }))
 }
 
 /// Switches the active legacy F5 tab (`0..=3`), toggling `BtnInfoPad_0..3` check states,
@@ -3145,30 +3572,31 @@ pub(crate) fn draw_quickbar_hud(viewport: (i32, i32), session: &GameSession) -> 
     list
 }
 
-pub(crate) fn draw_legacy_quickbar_overlay(
+struct QuickBarRowSpec<'a> {
+    page: u8,
+    rects: [RectI; 8],
+    base_box_name: &'a str,
+    special_num_name: &'a str,
+    page_num_name: &'a str,
+    clip_rect: RectI,
+    show_hotkeys: bool,
+}
+
+fn draw_quickbar_row(
     screen: &OpenScreen,
     part: &mut DrawList,
-    viewport: (i32, i32),
+    viewport_rect: RectI,
     session: &GameSession,
-    page: u8,
+    spec: QuickBarRowSpec<'_>,
 ) {
-    let Some(rects) = legacy_quickbar_slot_rects(screen, viewport) else {
-        return;
-    };
-    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
-    let main_clip = screen
-        .tree
-        .widget(screen.root)
-        .map(|w| w.absolute.intersect(&viewport_rect))
-        .unwrap_or(viewport_rect);
     let special_spec = {
         let base_box = screen
             .tree
-            .find("MainBox_0")
+            .find(spec.base_box_name)
             .and_then(|id| screen.tree.widget(id));
         let sn = screen
             .tree
-            .find("SpecialNum_0")
+            .find(spec.special_num_name)
             .and_then(|id| screen.tree.widget(id));
         match (base_box, sn) {
             (Some(b), Some(s)) => {
@@ -3193,8 +3621,8 @@ pub(crate) fn draw_legacy_quickbar_overlay(
             _ => (5, 27, 13, 12, [130, 202, 156], 2),
         }
     };
-    let clipped = rects.map(|rect| rect.intersect(&viewport_rect));
-    let views = session.quickbar_page_views(page);
+    let clipped = spec.rects.map(|rect| rect.intersect(&viewport_rect));
+    let views = session.quickbar_page_views(spec.page);
 
     let mut stack_counts = [None; 8];
     let mut skill_levels = [None; 8];
@@ -3206,7 +3634,7 @@ pub(crate) fn draw_legacy_quickbar_overlay(
             continue;
         }
         let col = usize::from(view.col);
-        let Some(&rect) = rects.get(col) else {
+        let Some(&rect) = spec.rects.get(col) else {
             continue;
         };
         let Some(&scissor) = clipped.get(col) else {
@@ -3287,24 +3715,26 @@ pub(crate) fn draw_legacy_quickbar_overlay(
         }
     }
 
-    for (col, (&rect, &scissor)) in rects.iter().zip(clipped.iter()).enumerate() {
+    for (col, (&rect, &scissor)) in spec.rects.iter().zip(clipped.iter()).enumerate() {
         if scissor.is_empty() {
             continue;
         }
-        part.items.push(DrawItem::Text(UiTextCmd {
-            widget: screen.root,
-            text: Arc::from((col + 1).to_string()),
-            font: 11,
-            color: [170, 170, 170],
-            border: Some([0, 0, 0]),
-            rect: RectI::new(rect.x + 2, rect.y + 1, rect.width - 2, 12),
-            h_align: 0,
-            v_align: 0,
-            multiline: false,
-            row_space: 0,
-            scissor,
-        }));
-        part.stats.texts += 1;
+        if spec.show_hotkeys {
+            part.items.push(DrawItem::Text(UiTextCmd {
+                widget: screen.root,
+                text: Arc::from((col + 1).to_string()),
+                font: 11,
+                color: [170, 170, 170],
+                border: Some([0, 0, 0]),
+                rect: RectI::new(rect.x + 2, rect.y + 1, rect.width - 2, 12),
+                h_align: 0,
+                v_align: 0,
+                multiline: false,
+                row_space: 0,
+                scissor,
+            }));
+            part.stats.texts += 1;
+        }
         if let Some(qty) = stack_counts[col] {
             part.items.push(DrawItem::Text(UiTextCmd {
                 widget: screen.root,
@@ -3324,7 +3754,7 @@ pub(crate) fn draw_legacy_quickbar_overlay(
         if let Some(chosen_level) = skill_levels[col] {
             let (dx, dy, w, h, color, h_align) = special_spec;
             let special_rect = RectI::new(rect.x + dx, rect.y + dy, w, h);
-            let special_scissor = special_rect.intersect(&main_clip);
+            let special_scissor = special_rect.intersect(&spec.clip_rect);
             if !special_scissor.is_empty() {
                 part.items.push(DrawItem::Text(UiTextCmd {
                     widget: screen.root,
@@ -3344,7 +3774,7 @@ pub(crate) fn draw_legacy_quickbar_overlay(
         }
     }
 
-    if let Some(page_id) = screen.tree.find("MainPageNum") {
+    if let Some(page_id) = screen.tree.find(spec.page_num_name) {
         if let Some(w) = screen.tree.widget(page_id) {
             if !w.flags.contains(WidgetFlags::HIDDEN) {
                 let page_rect = RectI::new(
@@ -3357,7 +3787,7 @@ pub(crate) fn draw_legacy_quickbar_overlay(
                 if !scissor.is_empty() {
                     part.items.push(DrawItem::Text(UiTextCmd {
                         widget: page_id,
-                        text: Arc::from((page + 1).to_string()),
+                        text: Arc::from((spec.page + 1).to_string()),
                         font: 11,
                         color: [255, 255, 255],
                         border: Some([0, 0, 0]),
@@ -3369,6 +3799,424 @@ pub(crate) fn draw_legacy_quickbar_overlay(
                         scissor,
                     }));
                     part.stats.texts += 1;
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn draw_legacy_quickbar_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    session: &GameSession,
+    page: u8,
+) {
+    let Some(rects) = legacy_quickbar_slot_rects(screen, viewport) else {
+        return;
+    };
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let main_clip = screen
+        .tree
+        .widget(screen.root)
+        .map(|w| w.absolute.intersect(&viewport_rect))
+        .unwrap_or(viewport_rect);
+    draw_quickbar_row(
+        screen,
+        part,
+        viewport_rect,
+        session,
+        QuickBarRowSpec {
+            page,
+            rects,
+            base_box_name: "MainBox_0",
+            special_num_name: "SpecialNum_0",
+            page_num_name: "MainPageNum",
+            clip_rect: main_clip,
+            show_hotkeys: true,
+        },
+    );
+
+    if let Some(sub_rects) = legacy_quickbar_subbar_slot_rects(screen, viewport) {
+        let sub_clip = screen
+            .tree
+            .find("SubBar")
+            .and_then(|id| screen.tree.widget(id))
+            .map(|w| w.absolute.intersect(&viewport_rect))
+            .unwrap_or(viewport_rect);
+        for (&rect, clipped) in sub_rects
+            .iter()
+            .zip(sub_rects.map(|r| r.intersect(&viewport_rect)))
+        {
+            if !clipped.is_empty() {
+                append_solid_box(
+                    part,
+                    screen.root,
+                    rect,
+                    [20, 24, 34, 180],
+                    [90, 102, 124, 220],
+                    clipped,
+                );
+            }
+        }
+        draw_quickbar_row(
+            screen,
+            part,
+            viewport_rect,
+            session,
+            QuickBarRowSpec {
+                page: (page + 1) % 3,
+                rects: sub_rects,
+                base_box_name: "BarBox_0",
+                special_num_name: "BarSpecialNum_0",
+                page_num_name: "BarPageNum",
+                clip_rect: sub_clip,
+                show_hotkeys: false,
+            },
+        );
+    }
+}
+
+/// Normalizes standalone `KUiBookAppendix` (`\ui\第三版\m秘笈附页.ini`, `0xe462_7a9b`) layout.
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
+pub(crate) fn prepare_legacy_book_appendix_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_BOOK_APPENDIX_HASH;
+    for meta in ["Settings", "Data"] {
+        if let Some(idx) = find_section_ci(&doc, meta) {
+            let sec = &mut doc.sections[idx];
+            sec.explicit.insert("Hide", RawValue::text("1"));
+            if let Some(resolved) = sec.resolved.as_mut() {
+                resolved.insert("Hide", RawValue::text("1"));
+            }
+        }
+    }
+    if let Some(main_idx) = find_section_ci(&doc, "Main").or(doc.root) {
+        reparent_unlinked_in_doc(&mut doc, main_idx);
+        doc.root = Some(main_idx);
+    }
+    doc
+}
+
+/// Interactive UI state for standalone `KUiBookAppendix` (`0xe462_7a9b`).
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct BookAppendixUiState {
+    pub selected_slot: Option<usize>,
+    pub selected_speed: u8,
+    pub auto_read_enabled: bool,
+    pub practice_points: u16,
+    pub max_practice_points: u16,
+    pub jingli: u32,
+    pub max_jingli: u32,
+}
+
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
+fn enable_widget_button(screen: &mut OpenScreen, name: &str, script: &str) {
+    let target_class = screen
+        .tree
+        .find(name)
+        .and_then(|id| screen.tree.widget(id))
+        .map(|w| match w.class {
+            WndClass::WndLabeledBtn | WndClass::WndLabeledButton => w.class.clone(),
+            _ => WndClass::WndButton,
+        })
+        .unwrap_or(WndClass::WndButton);
+    set_widget_class_and_script(screen, name, target_class, Some(script));
+    if let Some(id) = screen.tree.find(name) {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.remove(WidgetFlags::HIDDEN | WidgetFlags::DISABLED);
+            w.flags.insert(WidgetFlags::INTERACTIVE);
+        }
+    }
+}
+
+/// Binds standalone `KUiBookAppendix` (`0xe462_7a9b`) buttons, slots, and placeholder texts.
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
+pub(crate) fn bind_legacy_book_appendix_widgets(
+    screen: &mut OpenScreen,
+    sprite_exists: impl FnMut(u32) -> bool,
+) {
+    if screen.hash != LEGACY_BOOK_APPENDIX_HASH {
+        return;
+    }
+    if let Some(main_id) = screen.tree.find("Main").or(Some(screen.root)) {
+        if let Some(w) = screen.tree.widget_mut(main_id) {
+            w.flags.remove(WidgetFlags::DUMMY);
+            w.flags.insert(WidgetFlags::INTERACTIVE);
+        }
+    }
+    for meta in ["Settings", "Data"] {
+        hide_widget_by_name(screen, meta);
+    }
+
+    strip_missing_sprites(screen, sprite_exists);
+
+    enable_widget_button(screen, "BtnClose", SCRIPT_BOOK_APPENDIX_CLOSE);
+    enable_widget_button(screen, "BtnAddPoint", SCRIPT_BOOK_APPENDIX_ADD_POINT);
+    enable_widget_button(
+        screen,
+        "BtnExchangePoint",
+        SCRIPT_BOOK_APPENDIX_EXCHANGE_POINT,
+    );
+    enable_widget_button(screen, "BtnAutoRead", SCRIPT_BOOK_APPENDIX_AUTO_READ);
+    for i in 0..4u8 {
+        let btn_name = format!("BtnSpeed_{i}");
+        let script = format!("{SCRIPT_BOOK_APPENDIX_SPEED_PREFIX}{i}()");
+        enable_widget_button(screen, &btn_name, &script);
+        if let Some(id) = screen.tree.find(&btn_name) {
+            screen.set_button_checked(id, i == 0);
+        }
+    }
+    for i in 0..8usize {
+        let name = format!("ImgKeyBack_{i}");
+        let script = format!("{SCRIPT_BOOK_APPENDIX_SELECT_PREFIX}{i}()");
+        enable_widget_button(screen, &name, &script);
+    }
+    set_widget_class_and_script(
+        screen,
+        "ImgKeyBack_New",
+        WndClass::WndButton,
+        Some(SCRIPT_BOOK_APPENDIX_SELECT_NEW),
+    );
+
+    let clear_ids: Vec<WidgetId> = screen
+        .tree
+        .arena()
+        .iter()
+        .filter(|w| {
+            w.name.eq_ignore_ascii_case("TxtPractice")
+                || w.name.eq_ignore_ascii_case("TxtProgress")
+                || w.name.starts_with("TxtDescrib_")
+                || w.props.get_bytes("$Text").is_some_and(|raw| {
+                    let s = String::from_utf8_lossy(raw);
+                    s.contains("%d") || s.contains("%s") || s.trim() == "999" || s.contains("999/")
+                })
+        })
+        .map(|w| w.id)
+        .collect();
+    for id in clear_ids {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.props.insert("$Text", RawValue::text(""));
+            w.props.insert("$PrefixText", RawValue::text(""));
+        }
+    }
+}
+
+/// Applies a `KUiBookAppendix` button/slot script action to `state` and `screen` check states.
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
+pub(crate) fn handle_book_appendix_script(
+    state: &mut BookAppendixUiState,
+    screen: &mut OpenScreen,
+    script: &str,
+) -> bool {
+    let trimmed = script.trim();
+    if trimmed == SCRIPT_BOOK_APPENDIX_ADD_POINT {
+        if state.max_practice_points == 0 || state.practice_points < state.max_practice_points {
+            state.practice_points = state.practice_points.saturating_add(1);
+        }
+        return true;
+    }
+    if trimmed == SCRIPT_BOOK_APPENDIX_EXCHANGE_POINT {
+        if state.jingli > 0 {
+            state.jingli = state.jingli.saturating_sub(1);
+            state.practice_points = state.practice_points.saturating_add(1);
+        }
+        return true;
+    }
+    if trimmed == SCRIPT_BOOK_APPENDIX_AUTO_READ {
+        state.auto_read_enabled = !state.auto_read_enabled;
+        if let Some(id) = screen.tree.find("BtnAutoRead") {
+            screen.set_button_checked(id, state.auto_read_enabled);
+        }
+        return true;
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix(SCRIPT_BOOK_APPENDIX_SPEED_PREFIX)
+        .and_then(|s| s.strip_suffix("()"))
+    {
+        if let Ok(speed) = rest.parse::<u8>() {
+            if speed < 4 {
+                state.selected_speed = speed;
+                for i in 0..4u8 {
+                    if let Some(id) = screen.tree.find(&format!("BtnSpeed_{i}")) {
+                        screen.set_button_checked(id, i == speed);
+                    }
+                }
+                return true;
+            }
+        }
+    }
+    if trimmed == SCRIPT_BOOK_APPENDIX_SELECT_NEW {
+        state.selected_slot = Some(8);
+        return true;
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix(SCRIPT_BOOK_APPENDIX_SELECT_PREFIX)
+        .and_then(|s| s.strip_suffix("()"))
+    {
+        if let Ok(slot) = rest.parse::<usize>() {
+            if slot < 8 {
+                state.selected_slot = Some(slot);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Renders standalone `KUiBookAppendix` (`0xe462_7a9b`) progress, practice counts, and appendix slots.
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
+pub(crate) fn draw_legacy_book_appendix_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    state: &BookAppendixUiState,
+    session: &GameSession,
+) {
+    if screen.hash != LEGACY_BOOK_APPENDIX_HASH {
+        return;
+    }
+    let Some(root) = screen.tree.widget(screen.root) else {
+        return;
+    };
+    if root.flags.contains(WidgetFlags::HIDDEN) {
+        return;
+    }
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let panel_clip = root
+        .absolute
+        .intersect(&root.clip)
+        .intersect(&viewport_rect);
+    if panel_clip.is_empty() {
+        return;
+    }
+
+    let emit_widget_text = |part: &mut DrawList, name: &str, text: String, h_align: u8| {
+        let Some(wid) = screen.tree.find(name) else {
+            return;
+        };
+        if !is_widget_tree_visible(&screen.tree, wid) {
+            return;
+        }
+        let Some(w) = screen.tree.widget(wid) else {
+            return;
+        };
+        let rect = RectI::new(
+            w.absolute.x,
+            w.absolute.y,
+            w.absolute.width.max(40),
+            w.absolute.height.max(14),
+        );
+        let scissor = rect.intersect(&panel_clip);
+        if scissor.is_empty() {
+            return;
+        }
+        part.items.push(DrawItem::Text(UiTextCmd {
+            widget: wid,
+            text: Arc::from(text.as_str()),
+            font: 12,
+            color: [236, 240, 248],
+            border: Some([0, 0, 0]),
+            rect,
+            h_align,
+            v_align: 1,
+            multiline: false,
+            row_space: 0,
+            scissor,
+        }));
+        part.stats.texts += 1;
+    };
+
+    emit_widget_text(
+        part,
+        "TxtPractice",
+        format!("{}/{}", state.practice_points, state.max_practice_points),
+        1,
+    );
+    emit_widget_text(
+        part,
+        "TxtProgress",
+        format!("{}/{}", state.jingli, state.max_jingli),
+        1,
+    );
+
+    if let Some(bar_id) = screen.tree.find("prcJingli") {
+        if let Some(bar) = screen.tree.widget(bar_id) {
+            let scissor = bar.absolute.intersect(&panel_clip);
+            if !scissor.is_empty() {
+                append_solid_box(
+                    part,
+                    bar_id,
+                    bar.absolute,
+                    [28, 34, 46, 220],
+                    [92, 106, 132, 255],
+                    scissor,
+                );
+                let ratio = if state.max_jingli > 0 {
+                    (state.jingli as f32 / state.max_jingli as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let fill_w = ((bar.absolute.width as f32) * ratio).round() as i32;
+                if fill_w > 0 {
+                    let fill_rect = RectI::new(
+                        bar.absolute.x,
+                        bar.absolute.y,
+                        fill_w.min(bar.absolute.width),
+                        bar.absolute.height,
+                    );
+                    let fill_scissor = fill_rect.intersect(&scissor);
+                    if !fill_scissor.is_empty() {
+                        part.items.push(DrawItem::Quad(UiQuad {
+                            widget: bar_id,
+                            key: SpriteKey::SOLID,
+                            dst: fill_rect,
+                            tint: [72, 176, 128, 255],
+                            scissor: fill_scissor,
+                            stretch: true,
+                            src: None,
+                        }));
+                        part.stats.quads += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(view) = session.equipped_book_view(11) {
+        for i in 0..8usize {
+            let Some(appendix) = view.appendices.get(i) else {
+                continue;
+            };
+            if !appendix.description.trim().is_empty() {
+                emit_widget_text(
+                    part,
+                    &format!("TxtDescrib_{i}"),
+                    appendix.description.clone(),
+                    0,
+                );
+            }
+        }
+    }
+    if let Some(selected) = state.selected_slot {
+        let slot_name = if selected >= 8 {
+            "ImgKeyBack_New".to_owned()
+        } else {
+            format!("ImgKeyBack_{selected}")
+        };
+        if let Some(wid) = screen.tree.find(&slot_name) {
+            if let Some(w) = screen.tree.widget(wid) {
+                let scissor = w.absolute.intersect(&panel_clip);
+                if !scissor.is_empty() {
+                    append_solid_box(
+                        part,
+                        wid,
+                        w.absolute,
+                        [0, 0, 0, 0],
+                        [245, 208, 96, 255],
+                        scissor,
+                    );
                 }
             }
         }
@@ -4271,5 +5119,633 @@ mod tests {
         let lines = wrap_sub_book_article_lines("Alpha$Beta Gamma Delta$", 12, 60, &metrics);
         assert_eq!(lines[0], "Alpha");
         assert!(lines.len() >= 3, "long segment must wrap: {lines:?}");
+    }
+
+    fn real_client_session() -> Option<GameSession> {
+        let client_path = std::path::Path::new(r"D:\Games\Volam\Client-2021-Offline-Original");
+        if !client_path.is_dir() {
+            return None;
+        }
+        let data_dir = jx2_vfs::resolve_or_default_child(client_path, "data");
+        let mut vfs = VirtualFileSystem::new(client_path, jx2_vfs::FindFileMode::PakFirst);
+        for pak_name in ["update_c.pak"]
+            .into_iter()
+            .chain(jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            let archive =
+                jx2_vfs::PakArchive::open(jx2_vfs::resolve_or_default_child(&data_dir, pak_name))
+                    .ok()?;
+            vfs.add_package(archive);
+        }
+        let sim = jx2_world::WorldSimulation::new(Arc::new(vfs)).ok()?;
+        Some(GameSession::new(sim))
+    }
+
+    #[test]
+    fn f5_bg_btn_and_live_skill_recipe_helpers_resolve_real_widgets() {
+        let f5_doc = parse_layout(
+            b"[Main]\n._WndType=WndImage\nLeft=0\nTop=0\nWidth=400\nHeight=300\n\
+[SkillBox_10]\n._WndType=WndObjectBox\n._Parent=Main\nLeft=10\nTop=10\nWidth=36\nHeight=36\nSkillId=113\nBGBtn=BGBtn_10\n\
+[BGBtn_10]\n._WndType=WndButton\n._Parent=Main\nLeft=8\nTop=8\nWidth=40\nHeight=40\n\
+[SkillBox_11]\n._WndType=WndObjectBox\n._Parent=Main\nLeft=60\nTop=10\nWidth=36\nHeight=36\nSkillId=2328\nBGBtn=BGBtn_11\n\
+[SkillBox_12]\n._WndType=WndObjectBox\n._Parent=Main\nLeft=100\nTop=10\nWidth=36\nHeight=36\nSkillId=2329\nBGBtn=BGBtn_11\n\
+[BGBtn_11]\n._WndType=WndButton\n._Parent=Main\nLeft=58\nTop=8\nWidth=80\nHeight=40\n",
+            LEGACY_F5_FRAME_HASH,
+        );
+        let mut shell = make_shell(vec![f5_doc], (800, 600));
+        assert!(shell.open(LEGACY_F5_FRAME_HASH), "open F5");
+        let f5_mut = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .unwrap();
+        bind_legacy_f5_widgets(f5_mut, |_| false);
+
+        let skills =
+            SkillTable::parse(b"SkillName\tSkillId\nSkillA\t113\nSkillB\t2328\nSkillC\t2329\n");
+        let f5_screen = shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+            .unwrap();
+        let bg10 = resolve_f5_bg_btn_info(f5_screen, &skills, "BGBtn_10").expect("bg10");
+        assert_eq!(bg10.skill_id, 113);
+        assert_eq!(bg10.owner_skill_ids, vec![113]);
+        let bg11 = resolve_f5_bg_btn_info(f5_screen, &skills, "BGBtn_11").expect("bg11");
+        assert_eq!(bg11.skill_id, 2328);
+        assert_eq!(bg11.owner_skill_ids, vec![2328, 2329]);
+
+        let Some(mut session) = real_client_session() else {
+            return;
+        };
+        let mut dispatcher = jx2_protocol::ProtocolDispatcher::new();
+        let frame = dispatcher
+            .encode_s2c(&jx2_protocol::ServerPacket::LifeSkillSync(
+                jx2_protocol::S2cLifeSkillSync {
+                    skill_type: 2,
+                    skill_id: 42,
+                    level: 5,
+                    max_level: 10,
+                    exp: 80,
+                    flag: 1,
+                },
+            ))
+            .unwrap()
+            .to_vec();
+        assert!(session.feed_network_frame(&frame));
+        let r0 = resolve_live_skill_recipe_open(&session, 0, "TabPage_1_btnBaseSkill1").unwrap();
+        assert_eq!(r0.target_screen, "crafting");
+        assert_eq!(r0.skill_id, Some(42));
+        let r1 = resolve_live_skill_recipe_open(&session, 0, "TabPage_1_btnSkill1").unwrap();
+        assert_eq!(r1.target_screen, "crafting");
+        assert_eq!(r1.skill_id, Some(42));
+        assert!(resolve_live_skill_recipe_open(&session, 0, "OtherWidget").is_none());
+    }
+
+    #[test]
+    fn quickbar_expand_and_lock_helpers_update_subbar_and_draw_state() {
+        let qb_raw = parse_layout(
+            b"[Main]\n._WndType=WndImage\nLeft=0\nTop=540\nWidth=420\nHeight=48\nBoxIntervalX=42\n\
+[BtnMainExpand]\n._WndType=WndButton\n._Parent=Main\nLeft=382\nTop=12\nWidth=15\nHeight=15\n\
+[MainBox_0]\n._WndType=WndObjectBox\n._Parent=Main\nLeft=50\nTop=4\nWidth=36\nHeight=36\n\
+[SubBar]\n._WndType=WndImage\n._Parent=Main\nLeft=36\nTop=-44\nWidth=350\nHeight=44\n\
+[SubBarImg]\n._WndType=WndImage\n._Parent=SubBar\nLeft=0\nTop=0\nWidth=350\nHeight=44\n\
+[BarPageNum]\n._WndType=WndText\n._Parent=SubBar\nLeft=4\nTop=4\nWidth=20\nHeight=12\n\
+[BarBox_0]\n._WndType=WndObjectBox\n._Parent=SubBar\nLeft=0\nTop=0\nWidth=36\nHeight=36\n\
+[BarSpecialNum_0]\n._WndType=WndText\n._Parent=SubBar\nLeft=25\nTop=30\nWidth=13\nHeight=12\n\
+[BarLock]\n._WndType=WndButton\n._Parent=SubBar\nLeft=333\nTop=0\nWidth=21\nHeight=21\n\
+[BarUnlock]\n._WndType=WndButton\n._Parent=SubBar\nLeft=333\nTop=0\nWidth=21\nHeight=21\n",
+            LEGACY_QUICKBAR_HASH,
+        );
+        let mut shell = make_shell(vec![prepare_legacy_quickbar_layout(&qb_raw)], (800, 600));
+        assert!(shell.open(LEGACY_QUICKBAR_HASH), "open qb");
+        let qb_mut = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_QUICKBAR_HASH)
+            .unwrap();
+        bind_legacy_quickbar_widgets(qb_mut, |_| false);
+
+        let mut state = SkillUiState::default();
+        {
+            let screen = shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_QUICKBAR_HASH)
+                .unwrap();
+            assert!(legacy_quickbar_subbar_slot_rects(screen, (800, 600)).is_none());
+        }
+
+        let expanded = {
+            let screen = shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == LEGACY_QUICKBAR_HASH)
+                .unwrap();
+            toggle_legacy_quickbar_expand(&mut state, screen)
+        };
+        assert!(expanded);
+        {
+            let screen = shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_QUICKBAR_HASH)
+                .unwrap();
+            assert!(legacy_quickbar_subbar_slot_rects(screen, (800, 600)).is_some());
+            let lock_w = screen
+                .tree
+                .widget(screen.tree.find("BarLock").unwrap())
+                .unwrap();
+            let unlock_w = screen
+                .tree
+                .widget(screen.tree.find("BarUnlock").unwrap())
+                .unwrap();
+            assert!(!lock_w.flags.contains(WidgetFlags::HIDDEN));
+            assert!(unlock_w.flags.contains(WidgetFlags::HIDDEN));
+        }
+
+        {
+            let screen = shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == LEGACY_QUICKBAR_HASH)
+                .unwrap();
+            set_legacy_quickbar_locked(&mut state, screen, true);
+        }
+        let screen = shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_QUICKBAR_HASH)
+            .unwrap();
+        let lock_w = screen
+            .tree
+            .widget(screen.tree.find("BarLock").unwrap())
+            .unwrap();
+        let unlock_w = screen
+            .tree
+            .widget(screen.tree.find("BarUnlock").unwrap())
+            .unwrap();
+        assert!(lock_w.flags.contains(WidgetFlags::HIDDEN));
+        assert!(!unlock_w.flags.contains(WidgetFlags::HIDDEN));
+
+        if let Some(session) = real_client_session() {
+            let mut dl = DrawList::default();
+            draw_legacy_quickbar_overlay(screen, &mut dl, (800, 600), &session, 0);
+            assert!(dl.stats.quads >= 8, "expanded subbar emits slot boxes");
+        }
+    }
+
+    #[test]
+    fn book_appendix_standalone_layout_scripts_and_overlay_work() {
+        let raw = parse_layout(
+            b"[Main]\n._WndType=WndImage\nLeft=100\nTop=80\nWidth=440\nHeight=333\n\
+[Settings]\nFoo=1\n[Data]\nBar=2\n\
+[ImgKeyBack_0]\n._WndType=WndImage\n._Parent=Main\nLeft=16\nTop=20\nWidth=40\nHeight=40\n\
+[TxtDescrib_0]\n._WndType=WndText\n._Parent=Main\nLeft=64\nTop=24\nWidth=200\nHeight=16\n\
+[TxtPractice]\n._WndType=WndText\n._Parent=Main\nLeft=20\nTop=180\nWidth=100\nHeight=16\n$Text=999/999\n\
+[TxtProgress]\n._WndType=WndText\n._Parent=Main\nLeft=140\nTop=180\nWidth=100\nHeight=16\n$Text=%d/%d\n\
+[prcJingli]\n._WndType=WndImage\n._Parent=Main\nLeft=20\nTop=200\nWidth=200\nHeight=12\n\
+[BtnAddPoint]\n._WndType=WndButton\n._Parent=Main\nLeft=240\nTop=180\nWidth=60\nHeight=20\n\
+[BtnExchangePoint]\n._WndType=WndButton\n._Parent=Main\nLeft=310\nTop=180\nWidth=60\nHeight=20\n\
+[BtnSpeed_0]\n._WndType=WndButton\n._Parent=Main\nLeft=20\nTop=230\nWidth=40\nHeight=20\n\
+[BtnSpeed_1]\n._WndType=WndButton\n._Parent=Main\nLeft=70\nTop=230\nWidth=40\nHeight=20\n\
+[BtnAutoRead]\n._WndType=WndButton\n._Parent=Main\nLeft=20\nTop=260\nWidth=60\nHeight=20\n",
+            LEGACY_BOOK_APPENDIX_HASH,
+        );
+        let mut shell = make_shell(vec![prepare_legacy_book_appendix_layout(&raw)], (800, 600));
+        assert!(shell.open(LEGACY_BOOK_APPENDIX_HASH), "open appendix");
+        let screen = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_BOOK_APPENDIX_HASH)
+            .unwrap();
+        bind_legacy_book_appendix_widgets(screen, |_| false);
+
+        let mut state = BookAppendixUiState {
+            max_practice_points: 10,
+            jingli: 5,
+            max_jingli: 10,
+            ..Default::default()
+        };
+        assert!(screen
+            .tree
+            .widget(screen.tree.find("Settings").unwrap())
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+        assert!(handle_book_appendix_script(
+            &mut state,
+            screen,
+            SCRIPT_BOOK_APPENDIX_ADD_POINT
+        ));
+        assert_eq!(state.practice_points, 1);
+        assert!(handle_book_appendix_script(
+            &mut state,
+            screen,
+            SCRIPT_BOOK_APPENDIX_EXCHANGE_POINT
+        ));
+        assert_eq!((state.practice_points, state.jingli), (2, 4));
+        assert!(handle_book_appendix_script(
+            &mut state,
+            screen,
+            "BookAppendixSpeed1()"
+        ));
+        assert_eq!(state.selected_speed, 1);
+        assert!(handle_book_appendix_script(
+            &mut state,
+            screen,
+            SCRIPT_BOOK_APPENDIX_AUTO_READ
+        ));
+        assert!(state.auto_read_enabled);
+        assert!(handle_book_appendix_script(
+            &mut state,
+            screen,
+            "BookAppendixSelectSlot0()"
+        ));
+        assert_eq!(state.selected_slot, Some(0));
+
+        if let Some(session) = real_client_session() {
+            let mut dl = DrawList::default();
+            draw_legacy_book_appendix_overlay(screen, &mut dl, (800, 600), &state, &session);
+            assert!(dl.stats.texts >= 2);
+            assert!(dl.stats.quads >= 1);
+        }
+    }
+
+    fn real_ui_archives() -> Option<Vec<jx2_vfs::PakArchive>> {
+        let data_dir = std::path::Path::new(r"D:\Games\Volam\Client-2021-Offline-Original\data");
+        if !data_dir.is_dir() {
+            return None;
+        }
+        Some(vec![
+            jx2_vfs::PakArchive::open(data_dir.join("shiina.pak")).ok()?,
+            jx2_vfs::PakArchive::open(data_dir.join("update_c.pak")).ok()?,
+            jx2_vfs::PakArchive::open(data_dir.join("ui.pak")).ok()?,
+        ])
+    }
+
+    fn click_widget_center(
+        shell: &mut DawnUiShell,
+        hash: u32,
+        widget_name: &str,
+    ) -> Vec<jx2_ui::UiAction> {
+        let rect = {
+            let screen = shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == hash)
+                .unwrap_or_else(|| panic!("missing screen 0x{hash:08x}"));
+            let id = screen
+                .tree
+                .find(widget_name)
+                .unwrap_or_else(|| panic!("missing widget {widget_name}"));
+            screen.tree.widget(id).unwrap().absolute
+        };
+        let pos = PointI::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        let _ = shell.handle(
+            &jx2_ui::UiEvent::MouseDown {
+                pos,
+                button: jx2_ui::MouseButton::Left,
+            },
+            100,
+        );
+        shell
+            .handle(
+                &jx2_ui::UiEvent::MouseUp {
+                    pos,
+                    button: jx2_ui::MouseButton::Left,
+                },
+                110,
+            )
+            .actions
+    }
+
+    #[test]
+    fn real_pak_quickbar_expand_lock_and_non_overlapping_subbar_bounds() {
+        let Some(archives) = real_ui_archives() else {
+            return;
+        };
+        let loader = LayoutLoader::from_archive_hashes(&[LEGACY_QUICKBAR_HASH], &archives).unwrap();
+        let qb_doc = prepare_legacy_quickbar_layout(loader.by_hash(LEGACY_QUICKBAR_HASH).unwrap());
+        let mut shell = make_shell(vec![qb_doc], (800, 600));
+        assert!(shell.open(LEGACY_QUICKBAR_HASH));
+        {
+            let qb_mut = shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == LEGACY_QUICKBAR_HASH)
+                .unwrap();
+            bind_legacy_quickbar_widgets(qb_mut, |_| false);
+        }
+
+        let mut state = SkillUiState::default();
+        assert_eq!(
+            click_widget_center(&mut shell, LEGACY_QUICKBAR_HASH, "BtnMainExpand"),
+            vec![jx2_ui::UiAction::RunScript(SCRIPT_QB_EXPAND.to_owned())]
+        );
+        {
+            let qb_mut = shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == LEGACY_QUICKBAR_HASH)
+                .unwrap();
+            assert!(toggle_legacy_quickbar_expand(&mut state, qb_mut));
+        }
+
+        {
+            let screen = shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_QUICKBAR_HASH)
+                .unwrap();
+            let main_rect = screen.tree.widget(screen.root).unwrap().absolute;
+            let expand_rect = screen
+                .tree
+                .widget(screen.tree.find("BtnMainExpand").unwrap())
+                .unwrap()
+                .absolute;
+            let sub_rect = screen
+                .tree
+                .widget(screen.tree.find("SubBar").unwrap())
+                .unwrap()
+                .absolute;
+            let lock_rect = screen
+                .tree
+                .widget(screen.tree.find("BarLock").unwrap())
+                .unwrap()
+                .absolute;
+            let page_rect = screen
+                .tree
+                .widget(screen.tree.find("BarPageNum").unwrap())
+                .unwrap()
+                .absolute;
+            let main_slots = legacy_quickbar_slot_rects(screen, (800, 600)).unwrap();
+            let sub_slots = legacy_quickbar_subbar_slot_rects(screen, (800, 600)).unwrap();
+
+            assert!(
+                sub_rect.y + sub_rect.height <= main_rect.y,
+                "SubBar {sub_rect:?} must sit strictly above Main {main_rect:?}"
+            );
+            assert!(
+                sub_rect.intersect(&main_rect).is_empty(),
+                "SubBar must not overlap Main"
+            );
+            assert!(
+                sub_rect.intersect(&expand_rect).is_empty(),
+                "SubBar must not overlap BtnMainExpand {expand_rect:?}"
+            );
+            assert!(
+                lock_rect.intersect(&main_rect).is_empty()
+                    && lock_rect.intersect(&expand_rect).is_empty(),
+                "BarLock {lock_rect:?} must not overlap Main or BtnMainExpand"
+            );
+            assert!(
+                page_rect.intersect(&main_rect).is_empty(),
+                "BarPageNum {page_rect:?} must not overlap Main"
+            );
+            for (col, (&m, &s)) in main_slots.iter().zip(sub_slots.iter()).enumerate() {
+                assert!(
+                    s.y + s.height <= m.y && s.intersect(&m).is_empty(),
+                    "subbar col {col} {s:?} overlaps main col {m:?}"
+                );
+                assert!(
+                    s.intersect(&expand_rect).is_empty() && s.intersect(&lock_rect).is_empty(),
+                    "subbar col {col} {s:?} overlaps BtnMainExpand/BarLock"
+                );
+            }
+        }
+
+        assert_eq!(
+            click_widget_center(&mut shell, LEGACY_QUICKBAR_HASH, "BarLock"),
+            vec![jx2_ui::UiAction::RunScript(SCRIPT_QB_LOCK.to_owned())]
+        );
+        {
+            let qb_mut = shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == LEGACY_QUICKBAR_HASH)
+                .unwrap();
+            assert!(set_legacy_quickbar_locked(&mut state, qb_mut, true));
+            assert!(qb_mut
+                .tree
+                .widget(qb_mut.tree.find("BarLock").unwrap())
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN));
+            assert!(!qb_mut
+                .tree
+                .widget(qb_mut.tree.find("BarUnlock").unwrap())
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN));
+        }
+        assert_eq!(
+            click_widget_center(&mut shell, LEGACY_QUICKBAR_HASH, "BarUnlock"),
+            vec![jx2_ui::UiAction::RunScript(SCRIPT_QB_UNLOCK.to_owned())]
+        );
+
+        if let Some(session) = real_client_session() {
+            let screen = shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_QUICKBAR_HASH)
+                .unwrap();
+            let mut dl = DrawList::default();
+            draw_legacy_quickbar_overlay(screen, &mut dl, (800, 600), &session, 0);
+            assert!(dl.stats.quads >= 8, "expanded subbar emits slot boxes");
+        }
+    }
+
+    #[test]
+    fn real_pak_book_appendix_bind_script_and_overlay_preserve_controls() {
+        let Some(archives) = real_ui_archives() else {
+            return;
+        };
+        let loader =
+            LayoutLoader::from_archive_hashes(&[LEGACY_BOOK_APPENDIX_HASH], &archives).unwrap();
+        let doc =
+            prepare_legacy_book_appendix_layout(loader.by_hash(LEGACY_BOOK_APPENDIX_HASH).unwrap());
+        let mut shell = make_shell(vec![doc], (800, 600));
+        assert!(shell.open(LEGACY_BOOK_APPENDIX_HASH));
+        {
+            let screen = shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == LEGACY_BOOK_APPENDIX_HASH)
+                .unwrap();
+            bind_legacy_book_appendix_widgets(screen, |_| true);
+
+            for btn in ["BtnAddPoint", "BtnExchangePoint"] {
+                let w = screen.tree.widget(screen.tree.find(btn).unwrap()).unwrap();
+                assert_eq!(
+                    w.class,
+                    WndClass::WndLabeledBtn,
+                    "{btn} must preserve WndLabeledBtn"
+                );
+                assert!(!w.flags.contains(WidgetFlags::HIDDEN));
+                assert!(w.flags.contains(WidgetFlags::INTERACTIVE));
+            }
+            let new_slot = screen
+                .tree
+                .widget(screen.tree.find("ImgKeyBack_New").unwrap())
+                .unwrap();
+            assert!(
+                new_slot.flags.contains(WidgetFlags::HIDDEN),
+                "ImgKeyBack_New must remain hidden when Hide=1"
+            );
+
+            for txt_name in ["TxtPractice", "TxtProgress", "TxtDescrib_0", "TxtDescrib_1"] {
+                let w = screen
+                    .tree
+                    .widget(screen.tree.find(txt_name).unwrap())
+                    .unwrap();
+                assert_eq!(w.props.get_text("$Text").as_deref().unwrap_or(""), "");
+                assert_eq!(w.props.get_text("$PrefixText").as_deref().unwrap_or(""), "");
+            }
+        }
+
+        let mut state = BookAppendixUiState {
+            max_practice_points: 10,
+            jingli: 5,
+            max_jingli: 10,
+            ..Default::default()
+        };
+        for (widget_name, expected_script) in [
+            ("BtnAddPoint", SCRIPT_BOOK_APPENDIX_ADD_POINT),
+            ("BtnExchangePoint", SCRIPT_BOOK_APPENDIX_EXCHANGE_POINT),
+            ("BtnAutoRead", SCRIPT_BOOK_APPENDIX_AUTO_READ),
+            ("BtnSpeed_1", "BookAppendixSpeed1()"),
+            ("ImgKeyBack_0", "BookAppendixSelectSlot0()"),
+        ] {
+            let actions = click_widget_center(&mut shell, LEGACY_BOOK_APPENDIX_HASH, widget_name);
+            assert_eq!(
+                actions,
+                vec![jx2_ui::UiAction::RunScript(expected_script.to_owned())],
+                "{widget_name} click action"
+            );
+            let screen = shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == LEGACY_BOOK_APPENDIX_HASH)
+                .unwrap();
+            assert!(handle_book_appendix_script(
+                &mut state,
+                screen,
+                expected_script
+            ));
+        }
+        assert_eq!(state.practice_points, 2);
+        assert_eq!(state.jingli, 4);
+        assert!(state.auto_read_enabled);
+        assert_eq!(state.selected_speed, 1);
+        assert_eq!(state.selected_slot, Some(0));
+
+        if let Some(session) = real_client_session() {
+            let screen = shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_BOOK_APPENDIX_HASH)
+                .unwrap();
+            let root_rect = screen.tree.widget(screen.root).unwrap().absolute;
+            let mut dl = DrawList::default();
+            draw_legacy_book_appendix_overlay(screen, &mut dl, (800, 600), &state, &session);
+            let has_opaque_root_cover = dl.items.iter().any(|item| {
+                matches!(
+                    item,
+                    DrawItem::Quad(q)
+                        if q.dst == root_rect && q.key == SpriteKey::SOLID && q.tint[3] > 200
+                )
+            });
+            assert!(
+                !has_opaque_root_cover,
+                "draw_legacy_book_appendix_overlay must not paint opaque box over root.absolute"
+            );
+            assert!(
+                dl.items.iter().any(|item| matches!(
+                    item,
+                    DrawItem::Text(t) if &*t.text == "2/10"
+                )),
+                "TxtPractice must emit 2/10"
+            );
+            assert!(dl.stats.texts >= 1);
+            assert!(dl.stats.quads >= 1);
+        }
+    }
+
+    #[test]
+    fn real_pak_f5_bg_btn_10_11_resolve_from_real_f5_layout() {
+        let Some(archives) = real_ui_archives() else {
+            return;
+        };
+        let Some(session) = real_client_session() else {
+            return;
+        };
+        let mut hashes = vec![
+            LEGACY_F5_FRAME_HASH,
+            LEGACY_F5_LIVE_SKILL_HASH,
+            LEGACY_F5_BOOK_HASH,
+            0xedd1_0ced,
+        ];
+        hashes.extend_from_slice(&jx2_combat::SKILL_BRANCH_HASHES);
+        let loader = LayoutLoader::from_archive_hashes(&hashes, &archives).unwrap();
+
+        let mut saw_bg10 = false;
+        let mut saw_bg11 = false;
+        for &branch_hash in &jx2_combat::SKILL_BRANCH_HASHES {
+            if branch_hash == LEGACY_F5_NO_ROUTE_HASH {
+                continue;
+            }
+            let Some(pad) = loader.by_hash(branch_hash) else {
+                continue;
+            };
+            let composed = compose_legacy_f5_layout_with_tabs(
+                loader.by_hash(LEGACY_F5_FRAME_HASH).unwrap(),
+                pad,
+                loader.by_hash(0xedd1_0ced),
+                [
+                    loader.by_hash(LEGACY_F5_LIVE_SKILL_HASH),
+                    loader.by_hash(LEGACY_F5_BOOK_HASH),
+                    loader.by_hash(LEGACY_F5_BOOK_HASH),
+                ],
+            );
+            let mut shell = make_shell(vec![composed], (800, 600));
+            assert!(shell.open(LEGACY_F5_FRAME_HASH));
+            {
+                let f5_mut = shell
+                    .screens_mut()
+                    .iter_mut()
+                    .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+                    .unwrap();
+                bind_legacy_f5_widgets(f5_mut, |_| true);
+            }
+            let f5_screen = shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_F5_FRAME_HASH)
+                .unwrap();
+            if f5_screen.tree.find("BGBtn_10").is_some() {
+                if let Some(info) =
+                    resolve_f5_bg_btn_info(f5_screen, &session.sim.world.skills, "BGBtn_10")
+                {
+                    assert!(!info.owner_skill_ids.is_empty());
+                    saw_bg10 = true;
+                }
+            }
+            if f5_screen.tree.find("BGBtn_11").is_some() {
+                if let Some(info) =
+                    resolve_f5_bg_btn_info(f5_screen, &session.sim.world.skills, "BGBtn_11")
+                {
+                    assert!(!info.owner_skill_ids.is_empty());
+                    saw_bg11 = true;
+                }
+            }
+            if saw_bg10 && saw_bg11 {
+                break;
+            }
+        }
+        assert!(
+            saw_bg10 && saw_bg11,
+            "expected real PAK routes to resolve both BGBtn_10 ({saw_bg10}) and BGBtn_11 ({saw_bg11})"
+        );
     }
 }

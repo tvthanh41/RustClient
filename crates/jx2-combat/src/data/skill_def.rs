@@ -91,16 +91,26 @@ pub struct SkillCombatRow {
     pub following_skill_target_type: i32,
     pub sub_skill1_id: u16,
     pub sub_skill2_id: u16,
+    /// Col 8 (`Series`): five-elements affinity (`skills.txt`).
+    pub series: i32,
+    /// Col 17 (`MoveType`, `KSkill::GetAttr(9)`): non-zero shifts missiles with launcher delta (`0x005e817e`).
+    pub move_type: i32,
     pub weapon_limit: i32,
     pub horse_limit: u8,
     pub cast_in_city: bool,
     pub cast_in_left_key: bool,
+    /// Col 32 (`PoisonFlag`): poison handling mode (`skills.txt`).
+    pub poison_flag: i32,
+    /// Col 40 (`MissleStopWhenMove`, `KSkill::GetAttr(0x20)`): vanish if launcher moves when `MoveType == 0` (`0x005e8622`).
+    pub missle_stop_when_move: bool,
     /// Col 12 (`DamageType`): 0=Outer, 1=Inner, 2=Fixed (`0x004a9f10`).
     pub damage_type: i32,
     /// Col 13 (`TargetType`): 0=Entity, 1=Ground, 2=EntityOrGround, 3=Trap (`0x0059819c`).
     pub target_type: i32,
     /// Col 40 (`ValidObject`): target bitmask (`0x00465bfe`).
     pub valid_object: u32,
+    /// Col 43 (`EffectRadius`): area effect radius in MPS (`skills.txt`).
+    pub effect_radius: i32,
     /// Col 45 (`AnkyloseTime`): post-release recovery frames (`0x004a3e96`).
     pub ankylose_time: i32,
     /// Col 46 (`AnkyloseSpeed`): post-release movement speed in MPS/tick (`skills.txt`).
@@ -130,19 +140,65 @@ impl Default for SkillCombatRow {
             following_skill_target_type: 0,
             sub_skill1_id: 0,
             sub_skill2_id: 0,
+            series: 0,
+            move_type: 0,
             weapon_limit: -1,
             horse_limit: 0,
             cast_in_city: true,
             cast_in_left_key: false,
+            poison_flag: 0,
+            missle_stop_when_move: false,
             damage_type: 0,
             target_type: 2,
             valid_object: 0,
+            effect_radius: 0,
             ankylose_time: 0,
             ankylose_speed: 0,
             lvl_set_script_raw: Vec::new(),
             default_attribs: Vec::new(),
         }
     }
+}
+
+impl SkillCombatRow {
+    /// Returns `true` when `MoveType != 0` (`KSkill::GetAttr(9)` in `0x005e817e`).
+    #[must_use]
+    pub const fn follow_launcher(&self) -> bool {
+        self.move_type != 0
+    }
+}
+
+/// One step in a `NextSkillID` chain resolved from [`SkillTable`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SkillChainStep {
+    pub skill_id: u16,
+    pub wait_time: i32,
+}
+
+/// Following skill link metadata (`FollowingSkillID` / `BurstMode` / `TargetType`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FollowingSkillLink {
+    pub skill_id: u16,
+    pub burst_mode: i32,
+    pub target_type: i32,
+}
+
+/// Resolved `NextSkillID`, `FollowingSkillID`, and `SubSkill1..2ID` graph for one root skill.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillChainResolution {
+    pub root_skill_id: u16,
+    pub next_chain: Vec<SkillChainStep>,
+    pub following_skill: Option<FollowingSkillLink>,
+    pub sub_skills: Vec<u16>,
+}
+
+/// Reverse parent skill references targeting a given skill ID.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SkillReverseLinks {
+    pub next_from: Vec<u16>,
+    pub following_from: Vec<u16>,
+    pub sub_skill_of: Vec<u16>,
+    pub resource_owner_ids: Vec<u16>,
 }
 
 /// Legacy skill `.3e` SFX slot parsed from `skill_res.txt` (`0x00462e80..0x004631bc`, `0x004673c0`).
@@ -273,13 +329,18 @@ struct HeaderColumns {
     following_skill_target_type: Option<usize>,
     sub_skill1_id: Option<usize>,
     sub_skill2_id: Option<usize>,
+    series: Option<usize>,
+    move_type: Option<usize>,
     weapon_limit: Option<usize>,
     horse_limit: Option<usize>,
     cast_in_city: Option<usize>,
     cast_in_left_key: Option<usize>,
+    poison_flag: Option<usize>,
+    missle_stop_when_move: Option<usize>,
     damage_type: Option<usize>,
     target_type: Option<usize>,
     valid_object: Option<usize>,
+    effect_radius: Option<usize>,
     ankylose_time: Option<usize>,
     ankylose_speed: Option<usize>,
     lvl_set_script: Option<usize>,
@@ -314,13 +375,18 @@ impl HeaderColumns {
         let mut following_skill_target_type = None;
         let mut sub_skill1_id = None;
         let mut sub_skill2_id = None;
+        let mut series = None;
+        let mut move_type = None;
         let mut weapon_limit = None;
         let mut horse_limit = None;
         let mut cast_in_city = None;
         let mut cast_in_left_key = None;
+        let mut poison_flag = None;
+        let mut missle_stop_when_move = None;
         let mut damage_type = None;
         let mut target_type = None;
         let mut valid_object = None;
+        let mut effect_radius = None;
         let mut ankylose_time = None;
         let mut ankylose_speed = None;
         let mut lvl_set_script = None;
@@ -356,13 +422,18 @@ impl HeaderColumns {
                 "FollowingSkillTargetType" => following_skill_target_type = Some(idx),
                 "SubSkill1ID" => sub_skill1_id = Some(idx),
                 "SubSkill2ID" => sub_skill2_id = Some(idx),
+                "Series" => series = Some(idx),
+                "MoveType" => move_type = Some(idx),
                 "WeaponLimit" => weapon_limit = Some(idx),
                 "HorseLimit" => horse_limit = Some(idx),
                 "CastInCity" => cast_in_city = Some(idx),
                 "CastInLeftKey" => cast_in_left_key = Some(idx),
+                "PoisonFlag" => poison_flag = Some(idx),
+                "MissleStopWhenMove" => missle_stop_when_move = Some(idx),
                 "DamageType" => damage_type = Some(idx),
                 "TargetType" => target_type = Some(idx),
                 "ValidObject" => valid_object = Some(idx),
+                "EffectRadius" => effect_radius = Some(idx),
                 "AnkyloseTime" => ankylose_time = Some(idx),
                 "AnkyloseSpeed" => ankylose_speed = Some(idx),
                 "LvlSetScript" => lvl_set_script = Some(idx),
@@ -410,13 +481,18 @@ impl HeaderColumns {
             following_skill_target_type,
             sub_skill1_id,
             sub_skill2_id,
+            series,
+            move_type,
             weapon_limit,
             horse_limit,
             cast_in_city,
             cast_in_left_key,
+            poison_flag,
+            missle_stop_when_move,
             damage_type,
             target_type,
             valid_object,
+            effect_radius,
             ankylose_time,
             ankylose_speed,
             lvl_set_script,
@@ -681,10 +757,20 @@ impl SkillTable {
                     sub_skill2_id: cols.sub_skill2_id.map_or(0, |idx| {
                         u16::try_from(parse_cell_i32(&cells, idx, 0)).unwrap_or(0)
                     }),
+                    series: cols.series.map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
+                    move_type: cols
+                        .move_type
+                        .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
                     weapon_limit,
                     horse_limit,
                     cast_in_city,
                     cast_in_left_key,
+                    poison_flag: cols
+                        .poison_flag
+                        .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
+                    missle_stop_when_move: cols
+                        .missle_stop_when_move
+                        .is_some_and(|idx| parse_cell_i32(&cells, idx, 0) != 0),
                     damage_type: cols
                         .damage_type
                         .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
@@ -694,6 +780,9 @@ impl SkillTable {
                     valid_object: cols
                         .valid_object
                         .map_or(0, |idx| parse_cell_u32(&cells, idx, 0)),
+                    effect_radius: cols
+                        .effect_radius
+                        .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
                     ankylose_time: cols
                         .ankylose_time
                         .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
@@ -742,6 +831,114 @@ impl SkillTable {
     #[must_use]
     pub fn combat_row(&self, id: u16) -> Option<&SkillCombatRow> {
         self.combat_rows.get(&id)
+    }
+
+    /// Walks the `NextSkillID` chain starting from `root_skill_id` with cycle protection.
+    #[must_use]
+    pub fn resolve_next_skill_chain(&self, root_skill_id: u16) -> Vec<SkillChainStep> {
+        let mut steps = Vec::new();
+        let mut visited = HashSet::new();
+        visited.insert(root_skill_id);
+        let mut cur_id = root_skill_id;
+        while let Some(row) = self.combat_rows.get(&cur_id) {
+            let next_id = row.next_skill_id;
+            if next_id == 0 || !visited.insert(next_id) {
+                break;
+            }
+            steps.push(SkillChainStep {
+                skill_id: next_id,
+                wait_time: row.next_skill_wait_time,
+            });
+            cur_id = next_id;
+        }
+        steps
+    }
+
+    /// Returns non-zero `SubSkill1ID` / `SubSkill2ID` entries declared on `skill_id`.
+    #[must_use]
+    pub fn resolve_sub_skills(&self, skill_id: u16) -> Vec<u16> {
+        let Some(row) = self.combat_rows.get(&skill_id) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for sub_id in [row.sub_skill1_id, row.sub_skill2_id] {
+            if sub_id != 0 && !out.contains(&sub_id) {
+                out.push(sub_id);
+            }
+        }
+        out
+    }
+
+    /// Resolves `NextSkillID`, `FollowingSkillID`, and `SubSkill1..2ID` links for `root_skill_id`.
+    #[must_use]
+    pub fn resolve_skill_chain(&self, root_skill_id: u16) -> Option<SkillChainResolution> {
+        let row = self.combat_rows.get(&root_skill_id)?;
+        let following_skill = (row.following_skill_id != 0).then_some(FollowingSkillLink {
+            skill_id: row.following_skill_id,
+            burst_mode: row.following_skill_burst_mode,
+            target_type: row.following_skill_target_type,
+        });
+        Some(SkillChainResolution {
+            root_skill_id,
+            next_chain: self.resolve_next_skill_chain(root_skill_id),
+            following_skill,
+            sub_skills: self.resolve_sub_skills(root_skill_id),
+        })
+    }
+
+    /// Finds all skills in the table that reference `target_skill_id` via `NextSkillID`,
+    /// `FollowingSkillID`, `SubSkill1..2ID`, or `skill_res.txt` `SubSkillOwnerID`.
+    #[must_use]
+    pub fn reverse_chain_links(&self, target_skill_id: u16) -> SkillReverseLinks {
+        let mut links = SkillReverseLinks::default();
+        if target_skill_id == 0 {
+            return links;
+        }
+        for (&src_id, row) in &self.combat_rows {
+            if row.next_skill_id == target_skill_id {
+                links.next_from.push(src_id);
+            }
+            if row.following_skill_id == target_skill_id {
+                links.following_from.push(src_id);
+            }
+            if row.sub_skill1_id == target_skill_id || row.sub_skill2_id == target_skill_id {
+                links.sub_skill_of.push(src_id);
+            }
+        }
+        if let Some(entry) = self.resource_entries.get(&target_skill_id) {
+            if entry.sub_skill_owner_id != 0 {
+                links.resource_owner_ids.push(entry.sub_skill_owner_id);
+            }
+        }
+        links.next_from.sort_unstable();
+        links.following_from.sort_unstable();
+        links.sub_skill_of.sort_unstable();
+        links.resource_owner_ids.sort_unstable();
+        links
+    }
+
+    /// Returns sorted deduplicated skill IDs that chain into `target_skill_id` via `NextSkillID`,
+    /// `FollowingSkillID`, or `SubSkill1..2ID`.
+    #[must_use]
+    pub fn skills_chaining_to(&self, target_skill_id: u16) -> Vec<u16> {
+        let links = self.reverse_chain_links(target_skill_id);
+        let mut all = links.next_from;
+        all.extend(links.following_from);
+        all.extend(links.sub_skill_of);
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
+    /// Returns sorted deduplicated owner skill IDs for a sub-skill (`SubSkill1..2ID` + `SubSkillOwnerID`).
+    #[must_use]
+    pub fn owner_skill_ids(&self, sub_skill_id: u16) -> Vec<u16> {
+        let links = self.reverse_chain_links(sub_skill_id);
+        let mut owners = links.sub_skill_of;
+        owners.extend(links.resource_owner_ids);
+        owners.sort_unstable();
+        owners.dedup();
+        owners
     }
 
     /// Returns the localized `skills.txt` display name for `skill_id` (`0x0046c3a4..0x0046c420`).
