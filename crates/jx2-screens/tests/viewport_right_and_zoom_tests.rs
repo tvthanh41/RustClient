@@ -3,6 +3,7 @@ mod economy_legacy_common;
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use economy_legacy_common::{enter_legacy_economy_world, feed_world_s2c, legacy_data_dir};
 use jx2_app::input::{InputEvent, MouseButton};
@@ -251,22 +252,25 @@ fn selected_dw_id(host: &ScreenHost) -> Option<u32> {
     world.get(key).map(|e| e.dw_id)
 }
 
-fn ctrl_right_click_at(
+fn modified_right_click_at(
     host: &mut ScreenHost,
+    modifier: Option<WinitKeyCode>,
     x: f64,
     y: f64,
     now_ms: u32,
     metrics: &FixedMetrics,
 ) -> jx2_ui::ShellResult {
     let device_id = DeviceId::dummy();
-    let _ = host.handle_keyboard_input(
-        PhysicalKey::Code(WinitKeyCode::ControlLeft),
-        ElementState::Pressed,
-        false,
-        None,
-        now_ms,
-        metrics,
-    );
+    if let Some(key) = modifier {
+        let _ = host.handle_keyboard_input(
+            PhysicalKey::Code(key),
+            ElementState::Pressed,
+            false,
+            None,
+            now_ms,
+            metrics,
+        );
+    }
     let _ = host.handle_window_event(
         &WindowEvent::CursorMoved {
             device_id,
@@ -293,15 +297,37 @@ fn ctrl_right_click_at(
         now_ms + 3,
         metrics,
     );
-    let _ = host.handle_keyboard_input(
-        PhysicalKey::Code(WinitKeyCode::ControlLeft),
-        ElementState::Released,
-        false,
-        None,
-        now_ms + 4,
-        metrics,
-    );
+    if let Some(key) = modifier {
+        let _ = host.handle_keyboard_input(
+            PhysicalKey::Code(key),
+            ElementState::Released,
+            false,
+            None,
+            now_ms + 4,
+            metrics,
+        );
+    }
     res
+}
+
+fn ctrl_right_click_at(
+    host: &mut ScreenHost,
+    x: f64,
+    y: f64,
+    now_ms: u32,
+    metrics: &FixedMetrics,
+) -> jx2_ui::ShellResult {
+    modified_right_click_at(host, Some(WinitKeyCode::ControlLeft), x, y, now_ms, metrics)
+}
+
+fn shift_right_click_at(
+    host: &mut ScreenHost,
+    x: f64,
+    y: f64,
+    now_ms: u32,
+    metrics: &FixedMetrics,
+) -> jx2_ui::ShellResult {
+    modified_right_click_at(host, Some(WinitKeyCode::ShiftLeft), x, y, now_ms, metrics)
 }
 
 fn has_player_social_menu_drawn(host: &ScreenHost, now_ms: u32, metrics: &FixedMetrics) -> bool {
@@ -975,5 +1001,99 @@ fn right_click_inside_legacy_chat_room_list_casts_right_skill_while_scroll_and_i
     assert!(
         h.host.shell().has_focused_edit(),
         "clicking InputEdit must still focus chat input"
+    );
+}
+
+#[test]
+fn shift_right_click_repeats_attack_while_plain_right_click_is_single_shot() {
+    let metrics = FixedMetrics { per_char: 7 };
+    let cam = camera_at_local();
+    let mut host = world_host(None);
+    let mob_id = 3215;
+    let mob_mps = (LOCAL_MPS.0 + 40, LOCAL_MPS.1 + 20);
+    spawn_npc(&mut host, mob_id, 0, 2, "ShiftTestMob", mob_mps);
+    let mob_pt = cam.world_to_screen(WorldMpsCoord::new(mob_mps.0, mob_mps.1, 0));
+    let click_x = f64::from(mob_pt.x);
+    let click_y = f64::from(mob_pt.y - 20.0);
+
+    // 1. Plain right-click routes to MouseForce1 (single-shot, no repeat).
+    let plain_res = modified_right_click_at(&mut host, None, click_x, click_y, 100, &metrics);
+    assert!(plain_res.consumed);
+    assert!(plain_res.redraw);
+    assert_eq!(selected_dw_id(&host), Some(mob_id));
+    let plain_outbound = host.world_session_mut().unwrap().drain_outbound_packets();
+    let plain_attack = plain_outbound
+        .iter()
+        .find_map(|p| match p {
+            ClientPacket::NpcCommandSync(cmd) => cmd.decode_attack(),
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            panic!("plain right-click must emit initial Attack, got {plain_outbound:?}")
+        });
+    assert_eq!(plain_attack.skill_id, SKILL_NORMAL_ATTACK);
+    assert_eq!(plain_attack.target, WireAttackTarget::EntityId(mob_id));
+
+    let mut now = Instant::now();
+    let tick_dt = Duration::from_millis(56);
+    {
+        let session = host.world_session_mut().unwrap();
+        for _ in 0..45 {
+            now += tick_dt;
+            let _ = session.update_simulated(tick_dt, now, &cam);
+            let packets = session.drain_outbound_packets();
+            assert!(
+                !packets.iter().any(|p| matches!(
+                    p,
+                    ClientPacket::NpcCommandSync(cmd) if cmd.decode_attack().is_some()
+                )),
+                "plain right-click through ScreenHost must not auto-repeat"
+            );
+        }
+    }
+
+    // 2. Shift+right-click routes to MouseForce1Continue (retains auto-attack and repeats).
+    let shift_res = shift_right_click_at(&mut host, click_x, click_y, 200, &metrics);
+    assert!(shift_res.consumed);
+    assert!(shift_res.redraw);
+    assert_eq!(selected_dw_id(&host), Some(mob_id));
+    let shift_outbound = host.world_session_mut().unwrap().drain_outbound_packets();
+    let shift_attack = shift_outbound
+        .iter()
+        .find_map(|p| match p {
+            ClientPacket::NpcCommandSync(cmd) => cmd.decode_attack(),
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            panic!("Shift+right-click must emit initial Attack, got {shift_outbound:?}")
+        });
+    assert_eq!(shift_attack.skill_id, SKILL_NORMAL_ATTACK);
+    assert_eq!(shift_attack.target, WireAttackTarget::EntityId(mob_id));
+
+    let mut repeated = false;
+    {
+        let session = host.world_session_mut().unwrap();
+        for _ in 0..45 {
+            now += tick_dt;
+            let _ = session.update_simulated(tick_dt, now, &cam);
+            let packets = session.drain_outbound_packets();
+            if packets.iter().any(|p| {
+                matches!(
+                    p,
+                    ClientPacket::NpcCommandSync(cmd)
+                        if cmd.decode_attack().is_some_and(|a| {
+                            a.skill_id == SKILL_NORMAL_ATTACK
+                                && a.target == WireAttackTarget::EntityId(mob_id)
+                        })
+                )
+            }) {
+                repeated = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        repeated,
+        "Shift+right-click through ScreenHost must auto-repeat without extra clicks"
     );
 }

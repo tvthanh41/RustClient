@@ -8365,8 +8365,13 @@ impl ScreenHost {
                             if let Some(dw_id) = picked {
                                 let _ = world.session.sim.world.select_entity_by_dw_id(dw_id);
                             }
+                            let action = if modifiers.shift {
+                                CombatAction::MouseForce1Continue { logical: *logical }
+                            } else {
+                                CombatAction::MouseForce1 { logical: *logical }
+                            };
                             let outcome = world.session.handle_combat_action(
-                                CombatAction::MouseForce1 { logical: *logical },
+                                action,
                                 &world.camera,
                                 picked,
                                 None,

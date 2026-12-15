@@ -1,6 +1,6 @@
 # TASK-22-98B: Implement Left-Click Continuous Auto-Attack & Shift+Right-Click `m_bContinueAttack` Parity
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
@@ -71,3 +71,5 @@ In `crates/jx2-app/tests/combat_input_routing_tests.rs`:
 - `cargo clippy -p jx2-app -p jx2-screens --tests -- -D warnings` passes cleanly.
 
 ## Log
+
+- `2026-12-15`: Completed `TASK-22-98B` (`exec-2` `gemini-4-neon-medium`, `fix-2-1` `gemini-4-neon-high`, `review-2-2` `gemini-4-neon-high` APPROVED). Implemented left-click continuous auto-attack & Shift+right-click `m_bContinueAttack` parity across `jx2-screens` and `jx2-app`, preserving stagger/transient-block retention and voluntary cancellation boundaries; verified with `combat_input_routing_tests` (10/10), `viewport_right_and_zoom_tests` (11/11), and `jx2-ui` build check.

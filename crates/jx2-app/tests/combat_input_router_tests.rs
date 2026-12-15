@@ -152,6 +152,16 @@ fn mouse_buttons_route_and_ui_consumed_blocks_all_actions() {
             logical: (300.0, 400.0)
         })
     );
+    let shift = Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        router.route(&right_down, shift, false),
+        Some(CombatAction::MouseForce1Continue {
+            logical: (300.0, 400.0)
+        })
+    );
 
     assert_eq!(router.route(&left_down, none, true), None);
     assert_eq!(router.route(&right_down, none, true), None);

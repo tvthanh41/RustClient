@@ -393,6 +393,8 @@ struct PendingChaseAttack {
     target_dw_id: u32,
     skill_id: u16,
     range_mps: i32,
+    continue_attack: bool,
+    chasing: bool,
 }
 
 /// Pending F5 skill UI action requested by `S2C 0x32` sub `0x07` (`ui_id == 1`).
@@ -2246,6 +2248,7 @@ impl GameSession {
         }
 
         if local_move_blocked {
+            self.pending_chase_attack = None;
             return Err("local player movement is currently blocked".to_owned());
         }
 
@@ -2671,13 +2674,14 @@ impl GameSession {
             .world
             .get(local_key)
             .ok_or_else(|| "local player entity not found".to_owned())?;
-        if local_entity.doing.blocks_client_move()
+        let move_blocked = local_entity.doing.blocks_client_move()
             || local_entity.immobilize_root
-            || (local_entity.attr_c2 & 1) != 0
-        {
+            || (local_entity.attr_c2 & 1) != 0;
+        let local_dw_id = local_entity.dw_id;
+        if move_blocked {
+            self.pending_chase_attack = None;
             return Err("local player movement is currently blocked".to_owned());
         }
-        let local_dw_id = local_entity.dw_id;
         let current_map_id = u16::try_from(self.sim.world.subworld.subworld_id)
             .map_err(|_| "current map ID out of u16 range".to_owned())?;
 
@@ -3790,6 +3794,7 @@ impl GameSession {
         }
         self.sit_requested = !self.sit_requested;
         self.mount_channel = None;
+        self.pending_chase_attack = None;
         self.queue_immed_command(if self.sit_requested {
             IMMED_CMD_SIT
         } else {
@@ -3822,6 +3827,7 @@ impl GameSession {
         }
         let in_city_or_peace = (actor.entity_flags & 0x8) != 0;
         let max_ticks = if riding || in_city_or_peace { 1 } else { 90 };
+        self.pending_chase_attack = None;
         self.queue_immed_command(if riding {
             IMMED_CMD_DISMOUNT
         } else {
@@ -4176,7 +4182,7 @@ impl GameSession {
         }
     }
 
-    /// Uses `left_skill` for `MouseAction` and `right_skill` for `MouseForce1`. Legacy anchor: 0x0040c925.
+    /// Uses `left_skill` for `MouseAction` and `right_skill` for `MouseForce1` / `MouseForce1Continue`. Legacy anchor: 0x0040c925.
     pub fn handle_combat_action(
         &mut self,
         action: crate::CombatAction,
@@ -4209,12 +4215,15 @@ impl GameSession {
                     CombatInputOutcome::None
                 }
             }
-            crate::CombatAction::MouseForce1 { logical } => {
+            crate::CombatAction::MouseForce1 { logical }
+            | crate::CombatAction::MouseForce1Continue { logical } => {
+                let continue_attack =
+                    matches!(action, crate::CombatAction::MouseForce1Continue { .. });
                 let Some((skill_id, _)) = self.right_skill else {
                     return CombatInputOutcome::None;
                 };
                 if let Some(target_dw_id) = cursor_target_dw_id {
-                    self.cast_targeted_or_chase(skill_id, target_dw_id)
+                    self.cast_targeted_or_chase(skill_id, target_dw_id, continue_attack)
                 } else {
                     self.pending_chase_attack = None;
                     let actor_z = self
@@ -4240,8 +4249,9 @@ impl GameSession {
                     let Some((skill_id, _)) = self.left_skill else {
                         return CombatInputOutcome::None;
                     };
-                    self.cast_targeted_or_chase(skill_id, target_dw_id)
+                    self.cast_targeted_or_chase(skill_id, target_dw_id, true)
                 } else {
+                    self.pending_chase_attack = None;
                     CombatInputOutcome::Moved(
                         self.request_click_move(camera, ScreenCoord::new(logical.0, logical.1)),
                     )
@@ -6280,6 +6290,9 @@ impl GameSession {
         let world = camera.screen_to_world(screen, map_z);
         let dest_mps = (world.x, world.y);
 
+        // Ground-click cancels target lock even while Attack/Cast blocks immediate movement (`0x0040c649`).
+        self.pending_chase_attack = None;
+
         // Blocking gates (VA 0x0049d35b..0x0049d4a6) must precede auto-move cancellation (0x0049d678).
         if doing.blocks_client_move() || immobilize_root || (attr_c2 & 1) != 0 {
             tracing::info!(
@@ -6337,6 +6350,7 @@ impl GameSession {
         else {
             return Ok(false);
         };
+        self.pending_chase_attack = None;
         if doing.blocks_client_move() || immobilize_root || (attr_c2 & 1) != 0 {
             return Ok(false);
         }
@@ -7043,27 +7057,146 @@ impl GameSession {
         }
     }
 
-    fn cast_targeted_or_chase(&mut self, skill_id: u16, target_dw_id: u32) -> CombatInputOutcome {
-        let decision = self.request_cast(skill_id, CastTarget::Entity(target_dw_id));
-        if let CastDecision::Rejected(CastRejection::OutOfRange { max_range_mps, .. }) = decision {
-            self.pending_talk_npc_id = None;
-            self.pending_pickup_obj_id = None;
-            if self.auto_move.is_active() || self.has_active_cross_map_plan() {
-                self.cancel_automove();
-            }
-            self.pending_chase_attack = Some(PendingChaseAttack {
-                target_dw_id,
-                skill_id,
-                range_mps: max_range_mps.max(1),
-            });
-            let _ = self.check_pending_chase_attack();
-            return CombatInputOutcome::Moved(true);
-        }
-        self.pending_chase_attack = None;
-        CombatInputOutcome::Cast(decision)
+    fn is_target_hostile(
+        &self,
+        local_key: jx2_world::EntityKey,
+        target_key: jx2_world::EntityKey,
+    ) -> bool {
+        let relation_ctx = RelationContext {
+            viewer_peace: Some(false),
+            target_peace: Some(false),
+            team_shortcut: None,
+        };
+        matches!(
+            self.sim
+                .world
+                .evaluate_relation(Some(local_key), Some(target_key), &relation_ctx),
+            RelationOutcome::Raw(RelationRaw(0x8))
+        )
     }
 
-    // See docs/evidence/right-click-cast-target-clamp-and-fsm-gates.md (§4, 0x0058fd00..0x0058ffdb, 0x00510820).
+    fn is_target_dw_id_hostile(&self, target_dw_id: u32) -> bool {
+        let Some(local_key) = self.sim.world.local_player else {
+            return false;
+        };
+        let Some(target_key) = self.sim.world.get_by_dw_id(target_dw_id) else {
+            return false;
+        };
+        self.is_target_hostile(local_key, target_key)
+    }
+
+    fn is_transient_attack_block(doing: NpcDoing) -> bool {
+        matches!(
+            doing,
+            NpcDoing::Attack
+                | NpcDoing::Cast
+                | NpcDoing::Hurt
+                | NpcDoing::Hurt2
+                | NpcDoing::Knockdown
+                | NpcDoing::GetUp
+                | NpcDoing::KnockBack
+                | NpcDoing::Drag
+                | NpcDoing::Jump
+        )
+    }
+
+    fn is_local_transiently_blocked_for_attack(&self) -> bool {
+        self.sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .is_some_and(|entity| Self::is_transient_attack_block(entity.doing))
+    }
+
+    // See docs/evidence/left-click-auto-attack-and-burst-time-gate.md (§2, `KNpc::SetActiveSkill` / `KNpc::DoAttack`).
+    fn cast_targeted_or_chase(
+        &mut self,
+        skill_id: u16,
+        target_dw_id: u32,
+        continue_attack: bool,
+    ) -> CombatInputOutcome {
+        let (decision, range_mps) =
+            self.request_cast_inner(skill_id, CastTarget::Entity(target_dw_id), false);
+        let is_leap = self
+            .sim
+            .world
+            .skills
+            .get(skill_id)
+            .is_some_and(|def| matches!(def.skill_type, 7 | 14));
+        let retain_continue =
+            continue_attack && !is_leap && self.is_target_dw_id_hostile(target_dw_id);
+        match decision {
+            CastDecision::Rejected(CastRejection::OutOfRange { max_range_mps, .. }) => {
+                self.pending_talk_npc_id = None;
+                self.pending_pickup_obj_id = None;
+                if self.auto_move.is_active() || self.has_active_cross_map_plan() {
+                    self.cancel_automove();
+                }
+                self.pending_chase_attack = Some(PendingChaseAttack {
+                    target_dw_id,
+                    skill_id,
+                    range_mps: max_range_mps.max(1),
+                    continue_attack: retain_continue,
+                    chasing: true,
+                });
+                let _ = self.check_pending_chase_attack();
+                CombatInputOutcome::Moved(true)
+            }
+            CastDecision::Admitted(_) => {
+                if retain_continue {
+                    self.pending_chase_attack = Some(PendingChaseAttack {
+                        target_dw_id,
+                        skill_id,
+                        range_mps: range_mps.max(1),
+                        continue_attack: true,
+                        chasing: false,
+                    });
+                } else {
+                    self.pending_chase_attack = None;
+                }
+                CombatInputOutcome::Cast(decision)
+            }
+            CastDecision::Rejected(CastRejection::OnCooldown { .. }) if retain_continue => {
+                self.pending_talk_npc_id = None;
+                self.pending_pickup_obj_id = None;
+                if self.auto_move.is_active() || self.has_active_cross_map_plan() {
+                    self.cancel_automove();
+                }
+                self.pending_chase_attack = Some(PendingChaseAttack {
+                    target_dw_id,
+                    skill_id,
+                    range_mps: range_mps.max(1),
+                    continue_attack: true,
+                    chasing: false,
+                });
+                CombatInputOutcome::Cast(decision)
+            }
+            CastDecision::Rejected(CastRejection::ActorUnavailable)
+                if retain_continue && self.is_local_transiently_blocked_for_attack() =>
+            {
+                self.pending_talk_npc_id = None;
+                self.pending_pickup_obj_id = None;
+                if self.auto_move.is_active() || self.has_active_cross_map_plan() {
+                    self.cancel_automove();
+                }
+                self.pending_chase_attack = Some(PendingChaseAttack {
+                    target_dw_id,
+                    skill_id,
+                    range_mps: range_mps.max(1),
+                    continue_attack: true,
+                    chasing: false,
+                });
+                CombatInputOutcome::Cast(decision)
+            }
+            _ => {
+                self.pending_chase_attack = None;
+                CombatInputOutcome::Cast(decision)
+            }
+        }
+    }
+
+    // See docs/evidence/right-click-cast-target-clamp-and-fsm-gates.md (§4, 0x0058fd00..0x0058ffdb, 0x00510820)
+    // and docs/evidence/left-click-auto-attack-and-burst-time-gate.md (§2).
     fn check_pending_chase_attack(&mut self) -> bool {
         let Some(chase) = self.pending_chase_attack else {
             return false;
@@ -7081,6 +7214,7 @@ impl GameSession {
             return false;
         }
         let local_pos = local_entity.mps_pos();
+        let local_doing = local_entity.doing;
 
         let Some(target_key) = self.sim.world.get_by_dw_id(chase.target_dw_id) else {
             self.pending_chase_attack = None;
@@ -7094,29 +7228,76 @@ impl GameSession {
             self.pending_chase_attack = None;
             return false;
         }
+        if chase.continue_attack && !self.is_target_hostile(local_key, target_key) {
+            self.pending_chase_attack = None;
+            return false;
+        }
         let target_pos = target_entity.mps_pos();
 
         let dx = i64::from(local_pos.x) - i64::from(target_pos.x);
         let dy = i64::from(local_pos.y) - i64::from(target_pos.y);
         let dist_sq = dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy));
+        let range_sq = i64::from(chase.range_mps).saturating_mul(i64::from(chase.range_mps));
         let approach_range = if chase.range_mps <= 40 {
             chase.range_mps
         } else {
             ((chase.range_mps * 2) / 3).max(40).min(chase.range_mps)
         };
         let approach_sq = i64::from(approach_range).saturating_mul(i64::from(approach_range));
+        let need_move = if chase.chasing {
+            dist_sq > approach_sq
+        } else {
+            dist_sq > range_sq
+        };
 
-        if dist_sq > approach_sq {
+        if need_move {
+            if !chase.chasing {
+                if let Some(pending) = self.pending_chase_attack.as_mut() {
+                    pending.chasing = true;
+                }
+            }
             let _ = self.issue_move_command((target_pos.x, target_pos.y), false);
             true
         } else {
+            if chase.chasing {
+                if let Some(pending) = self.pending_chase_attack.as_mut() {
+                    pending.chasing = false;
+                }
+            }
             self.sim.world.halt_walk_run(local_key);
-            match self.request_cast(chase.skill_id, CastTarget::Entity(chase.target_dw_id)) {
-                CastDecision::Rejected(
-                    CastRejection::OnCooldown { .. }
-                    | CastRejection::ActorUnavailable
-                    | CastRejection::OutOfRange { .. },
-                ) => true,
+            let (decision, updated_range) = self.request_cast_inner(
+                chase.skill_id,
+                CastTarget::Entity(chase.target_dw_id),
+                true,
+            );
+            match decision {
+                CastDecision::Admitted(_) => {
+                    if chase.continue_attack {
+                        self.pending_chase_attack = Some(PendingChaseAttack {
+                            range_mps: updated_range.max(1),
+                            chasing: false,
+                            ..chase
+                        });
+                    } else {
+                        self.pending_chase_attack = None;
+                    }
+                    true
+                }
+                CastDecision::Rejected(CastRejection::OutOfRange { max_range_mps, .. }) => {
+                    self.pending_chase_attack = Some(PendingChaseAttack {
+                        range_mps: max_range_mps.max(1),
+                        chasing: true,
+                        ..chase
+                    });
+                    let _ = self.issue_move_command((target_pos.x, target_pos.y), false);
+                    true
+                }
+                CastDecision::Rejected(CastRejection::OnCooldown { .. }) => true,
+                CastDecision::Rejected(CastRejection::ActorUnavailable)
+                    if Self::is_transient_attack_block(local_doing) =>
+                {
+                    true
+                }
                 _ => {
                     self.pending_chase_attack = None;
                     true
@@ -7173,11 +7354,15 @@ impl GameSession {
     /// Checks a request using the current world entity, target and skill state. Legacy anchor: 0x004a2f00.
     #[must_use]
     pub fn check_cast(&self, skill_id: u16, target: CastTarget) -> CastDecision {
+        self.check_cast_with_range(skill_id, target).0
+    }
+
+    fn check_cast_with_range(&self, skill_id: u16, target: CastTarget) -> (CastDecision, i32) {
         let Some(local_key) = self.sim.world.local_player else {
-            return CastDecision::Rejected(CastRejection::ActorUnavailable);
+            return (CastDecision::Rejected(CastRejection::ActorUnavailable), 0);
         };
         let Some(actor) = self.sim.world.get(local_key) else {
-            return CastDecision::Rejected(CastRejection::ActorUnavailable);
+            return (CastDecision::Rejected(CastRejection::ActorUnavailable), 0);
         };
         let actor_alive = !matches!(actor.doing, NpcDoing::Death | NpcDoing::Corpse);
         let actor_pos = actor.mps_pos();
@@ -7374,18 +7559,28 @@ impl GameSession {
             current_tick: self.sim.loop_rate,
         };
 
-        validate_cast(
+        let decision = validate_cast(
             &self.sim.world.skills,
             &effective_roster,
             &self.sim.world.cooldowns,
             &self.sim.world.skill_mutex,
             &snap,
-        )
+        );
+        (decision, max_range_mps.max(1))
     }
 
     /// Queues one attack after validating the local request. Legacy anchor: 0x004a086a.
     pub fn request_cast(&mut self, skill_id: u16, target: CastTarget) -> CastDecision {
-        let decision = self.check_cast(skill_id, target);
+        self.request_cast_inner(skill_id, target, false).0
+    }
+
+    fn request_cast_inner(
+        &mut self,
+        skill_id: u16,
+        target: CastTarget,
+        preserve_pending_chase: bool,
+    ) -> (CastDecision, i32) {
+        let (decision, max_range_mps) = self.check_cast_with_range(skill_id, target);
         if let CastDecision::Admitted(admitted) = decision {
             let wire_target = match admitted.target {
                 CastTarget::Entity(id) => WireAttackTarget::EntityId(id),
@@ -7467,7 +7662,10 @@ impl GameSession {
                 self.resolve_skill_cast_interval(admitted.skill_id, admitted.skill_level);
 
             let Some(local_key) = self.sim.world.local_player else {
-                return CastDecision::Rejected(CastRejection::ActorUnavailable);
+                return (
+                    CastDecision::Rejected(CastRejection::ActorUnavailable),
+                    max_range_mps,
+                );
             };
             let caster_mps = self
                 .sim
@@ -7509,11 +7707,16 @@ impl GameSession {
             };
             // Gate packet emission on FSM acceptance (`0x004a086a`).
             if !matches!(self.sim.world.send_command(local_key, cmd), Ok(true)) {
-                return CastDecision::Rejected(CastRejection::ActorUnavailable);
+                return (
+                    CastDecision::Rejected(CastRejection::ActorUnavailable),
+                    max_range_mps,
+                );
             }
 
             self.mount_channel = None;
-            self.pending_chase_attack = None;
+            if !preserve_pending_chase {
+                self.pending_chase_attack = None;
+            }
             if self.auto_move.is_active() || self.has_active_cross_map_plan() {
                 self.cancel_automove();
             }
@@ -7562,7 +7765,7 @@ impl GameSession {
             self.outbound_packets
                 .push(ClientPacket::NpcCommandSync(pkt));
         }
-        decision
+        (decision, max_range_mps)
     }
 
     fn team_sync_snapshot(&self) -> TeamSyncSnapshot {

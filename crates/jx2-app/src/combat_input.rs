@@ -22,6 +22,7 @@ pub enum CombatAction {
     ShortcutUseItemByPage { slot: u8, page: u8 },
     MouseAction { logical: (f32, f32) },
     MouseForce1 { logical: (f32, f32) },
+    MouseForce1Continue { logical: (f32, f32) },
     OpenScreen(u8),
 }
 
@@ -246,7 +247,13 @@ impl CombatInputRouter {
             InputEvent::MouseDown {
                 button: MouseButton::Right,
                 logical,
-            } => Some(CombatAction::MouseForce1 { logical: *logical }),
+            } => {
+                if modifiers.shift {
+                    Some(CombatAction::MouseForce1Continue { logical: *logical })
+                } else {
+                    Some(CombatAction::MouseForce1 { logical: *logical })
+                }
+            }
             _ => None,
         }
     }

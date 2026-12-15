@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 199 | 198 | 0 | 1 |
+| 199 | 199 | 0 | 0 |
 
 | Task | Severity | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -206,4 +206,4 @@
 | [TASK-22-97A](Task-22-97A.md) | `HIGH` | Parse `\maps\<folder>.ini` `[Main] MapLTRegionIndex` and cache minimap origin in `WorldMapRuntime` | `[Complexity: Low]` (`Neon - Low`) | `[x]` Completed | [TASK-22-14A](Task-22-14A.md), [TASK-22-86C](Task-22-86C.md) |
 | [TASK-22-97B](Task-22-97B.md) | `HIGH` | Align compact & regional minimap origin, edge clamping, entity dots & click projection (`MapLTRegionIndex`) | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-97A](Task-22-97A.md) |
 | [TASK-22-98A](Task-22-98A.md) | `CRITICAL` | Fix basic-attack / empty `BurstTime` rapid-click exploit (`base_burst_time` fallback) & remove release-frame cooldown truncation | `[Complexity: Low]` (`Neon - Low`) | `[x]` Completed | [TASK-22-92B](Task-22-92B.md) |
-| [TASK-22-98B](Task-22-98B.md) | `HIGH` | Implement left-click continuous auto-attack & Shift+right-click `m_bContinueAttack` (`KNpc+0x34cc`) parity | `[Complexity: Medium]` (`Neon - Medium`) | `[ ]` Planned | [TASK-22-98A](Task-22-98A.md) |
+| [TASK-22-98B](Task-22-98B.md) | `HIGH` | Implement left-click continuous auto-attack & Shift+right-click `m_bContinueAttack` (`KNpc+0x34cc`) parity | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-22-98A](Task-22-98A.md) |
