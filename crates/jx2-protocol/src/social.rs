@@ -2346,6 +2346,574 @@ impl DecodePacket for S2cMasterPrenticeSync {
     }
 }
 
+/// Server-to-client extended notification (`S2C 0x55`, Fixed 25 B).
+/// Legacy anchor: `z_unpacked.exe 0x004ec6b0 -> 0x00558950 -> 0x00602b50`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cNotifyBig {
+    pub data_16: [u8; 16],
+    pub param1: u32,
+    pub param2: u16,
+    pub reserved_17: [u8; 2],
+}
+
+impl S2cNotifyBig {
+    pub const OPCODE: u8 = S2cOpcode::NotifyBig as u8;
+    pub const PACKET_SIZE: usize = 25;
+}
+
+impl GamePacket for S2cNotifyBig {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cNotifyBig {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_fixed_array(self.data_16);
+        writer.write_u32_le(self.param1);
+        writer.write_u16_le(self.param2);
+        writer.write_fixed_array(self.reserved_17);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cNotifyBig {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownS2cOpcode(op));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        Ok(Self {
+            data_16: reader.read_fixed_array::<16>()?,
+            param1: reader.read_u32_le()?,
+            param2: reader.read_u16_le()?,
+            reserved_17: reader.read_fixed_array::<2>()?,
+        })
+    }
+}
+
+/// Server gate / queue status notification (`S2C 0x80`, VariableU32AtOffset1, min 6 B).
+/// Legacy anchor: `z_unpacked.exe 0x004e40c0` (dispatches `CDC 0x81`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum S2cServerGateMessageSync {
+    /// `sub_cmd = 0` (`>= 27` B): 17-byte prefix, `u8 b1`, `u8 b2`, `u16 w3`, plus optional trailing bytes.
+    Sub0 {
+        prefix_17: [u8; 17],
+        b1: u8,
+        b2: u8,
+        w3: u16,
+        tail: Vec<u8>,
+    },
+    /// `sub_cmd = 1` (`>= 7` B): `+0x06 u8 value`.
+    Sub1 { value: u8, tail: Vec<u8> },
+    /// `sub_cmd = 2` (`>= 7` B): `+0x06 u8 value`.
+    Sub2 { value: u8, tail: Vec<u8> },
+    /// `sub_cmd = 3` (`>= 7` B): `+0x06 u8 value` (observed live: `80 06 00 00 00 03 ff`).
+    Sub3 { value: u8, tail: Vec<u8> },
+    /// Any other `sub_cmd: i8`.
+    Unknown { sub_cmd: i8, payload: Vec<u8> },
+}
+
+impl S2cServerGateMessageSync {
+    pub const OPCODE: u8 = S2cOpcode::ServerGateMessageSync as u8;
+    pub const MIN_PACKET_SIZE: usize = 6;
+    pub const MAX_PACKET_SIZE: usize = 4096;
+}
+
+impl GamePacket for S2cServerGateMessageSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cServerGateMessageSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        let body_len = match self {
+            Self::Sub0 { tail, .. } => 22 + tail.len(),
+            Self::Sub1 { tail, .. } | Self::Sub2 { tail, .. } | Self::Sub3 { tail, .. } => {
+                2 + tail.len()
+            }
+            Self::Unknown { payload, .. } => 1 + payload.len(),
+        };
+        writer.write_s2c_variable_u32_header(
+            Self::OPCODE,
+            5 + body_len,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        match self {
+            Self::Sub0 {
+                prefix_17,
+                b1,
+                b2,
+                w3,
+                tail,
+            } => {
+                writer.write_u8(0);
+                writer.write_fixed_array(*prefix_17);
+                writer.write_u8(*b1);
+                writer.write_u8(*b2);
+                writer.write_u16_le(*w3);
+                writer.write_bytes(tail);
+            }
+            Self::Sub1 { value, tail } => {
+                writer.write_u8(1);
+                writer.write_u8(*value);
+                writer.write_bytes(tail);
+            }
+            Self::Sub2 { value, tail } => {
+                writer.write_u8(2);
+                writer.write_u8(*value);
+                writer.write_bytes(tail);
+            }
+            Self::Sub3 { value, tail } => {
+                writer.write_u8(3);
+                writer.write_u8(*value);
+                writer.write_bytes(tail);
+            }
+            Self::Unknown { sub_cmd, payload } => {
+                writer.write_u8(*sub_cmd as u8);
+                writer.write_bytes(payload);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cServerGateMessageSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let total_len = read_s2c_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::MIN_PACKET_SIZE,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        let sub_cmd = reader.read_i8()?;
+        match sub_cmd {
+            0 => {
+                if total_len < 27 {
+                    return Err(ProtocolError::LengthMismatch {
+                        opcode: Self::OPCODE,
+                        expected: 27,
+                        actual: total_len,
+                    });
+                }
+                let prefix_17 = reader.read_fixed_array::<17>()?;
+                let b1 = reader.read_u8()?;
+                let b2 = reader.read_u8()?;
+                let w3 = reader.read_u16_le()?;
+                let tail = reader.read_bytes(reader.remaining())?.to_vec();
+                Ok(Self::Sub0 {
+                    prefix_17,
+                    b1,
+                    b2,
+                    w3,
+                    tail,
+                })
+            }
+            1..=3 => {
+                if total_len < 7 {
+                    return Err(ProtocolError::LengthMismatch {
+                        opcode: Self::OPCODE,
+                        expected: 7,
+                        actual: total_len,
+                    });
+                }
+                let value = reader.read_u8()?;
+                let tail = reader.read_bytes(reader.remaining())?.to_vec();
+                Ok(match sub_cmd {
+                    1 => Self::Sub1 { value, tail },
+                    2 => Self::Sub2 { value, tail },
+                    _ => Self::Sub3 { value, tail },
+                })
+            }
+            other => Ok(Self::Unknown {
+                sub_cmd: other,
+                payload: reader.read_bytes(reader.remaining())?.to_vec(),
+            }),
+        }
+    }
+}
+
+/// Interactive action request (`C2S 0x3d`, Fixed 6 B).
+/// Legacy anchor: `z_unpacked.exe 0x00511169`, `SO2GameSvrD 0x00669e22`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sInteractiveApply {
+    pub kind: i8,
+    pub target_id: u32,
+}
+
+impl C2sInteractiveApply {
+    pub const OPCODE: u8 = C2sOpcode::InteractiveApply as u8;
+    pub const PACKET_SIZE: usize = 6;
+}
+
+impl GamePacket for C2sInteractiveApply {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sInteractiveApply {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.kind as u8);
+        writer.write_u32_le(self.target_id);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sInteractiveApply {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownC2sOpcode(op));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        Ok(Self {
+            kind: reader.read_i8()?,
+            target_id: reader.read_u32_le()?,
+        })
+    }
+}
+
+/// Interactive action reply (`C2S 0x3e`, Fixed 6 B).
+/// Legacy anchor: `z_unpacked.exe 0x00511254`, `SO2GameSvrD 0x00669e90`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sInteractiveReply {
+    pub reply: u8,
+    pub target_id: u32,
+}
+
+impl C2sInteractiveReply {
+    pub const OPCODE: u8 = C2sOpcode::InteractiveReply as u8;
+    pub const PACKET_SIZE: usize = 6;
+}
+
+impl GamePacket for C2sInteractiveReply {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sInteractiveReply {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.reply);
+        writer.write_u32_le(self.target_id);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sInteractiveReply {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownC2sOpcode(op));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        Ok(Self {
+            reply: reader.read_u8()?,
+            target_id: reader.read_u32_le()?,
+        })
+    }
+}
+
+/// Clear interactive partner state (`C2S 0x3f`, Fixed 1 B).
+/// Legacy anchor: `z_unpacked.exe 0x005116e7`, `SO2GameSvrD 0x00669efe`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct C2sInteractiveClean;
+
+impl C2sInteractiveClean {
+    pub const OPCODE: u8 = C2sOpcode::InteractiveClean as u8;
+    pub const PACKET_SIZE: usize = 1;
+}
+
+impl GamePacket for C2sInteractiveClean {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sInteractiveClean {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sInteractiveClean {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownC2sOpcode(op));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        Ok(Self)
+    }
+}
+
+/// Mail subsystem operation (`C2S 0x69`, VariableU16/u32 at `+0x01`, `total_len = wLength + 1`).
+/// Legacy anchor: `z_unpacked.exe 0x0050c6a0..0x0050cc15`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum C2sMailOperation {
+    /// `sub_cmd = 0` (`0x0050c6a0`): `wLength = 7 + data.len()`, `[+0x06..+0x06+n]`, 2 trailing pad bytes.
+    SendRaw { data: Vec<u8> },
+    /// `sub_cmd = 4 | 6 | 7 | 9` (`0x0050c7e0..0x0050cb10`): `wLength = 50` (51 B total),
+    /// `char[32] target_name`, `u32 param1`, `u32 param2`.
+    Action {
+        sub_cmd: u8,
+        target_name: String,
+        param1: u32,
+        param2: u32,
+    },
+    /// Any other `sub_cmd`.
+    Unknown { sub_cmd: u8, payload: Vec<u8> },
+}
+
+impl C2sMailOperation {
+    pub const OPCODE: u8 = C2sOpcode::MailOperation as u8;
+    pub const MIN_PACKET_SIZE: usize = 6;
+    pub const MAX_PACKET_SIZE: usize = 4096;
+}
+
+impl GamePacket for C2sMailOperation {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sMailOperation {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        match self {
+            Self::SendRaw { data } => {
+                let total_len = 8 + data.len();
+                if total_len > Self::MAX_PACKET_SIZE {
+                    return Err(ProtocolError::PacketTooLarge {
+                        actual: total_len,
+                        max: Self::MAX_PACKET_SIZE,
+                    });
+                }
+                writer.write_u8(Self::OPCODE);
+                writer.write_u32_le((total_len - 1) as u32);
+                writer.write_u8(0);
+                writer.write_bytes(data);
+                writer.write_fixed_array([0u8; 2]);
+            }
+            Self::Action {
+                sub_cmd,
+                target_name,
+                param1,
+                param2,
+            } => {
+                if !matches!(*sub_cmd, 4 | 6 | 7 | 9) {
+                    return Err(ProtocolError::InvalidSubOpcode {
+                        opcode: Self::OPCODE,
+                        sub_opcode: *sub_cmd,
+                    });
+                }
+                writer.write_u8(Self::OPCODE);
+                writer.write_u32_le(0x32);
+                writer.write_u8(*sub_cmd);
+                writer.write_fixed_tcvn3_str(target_name, 32);
+                writer.write_u32_le(*param1);
+                writer.write_u32_le(*param2);
+                writer.write_fixed_array([0u8; 5]);
+            }
+            Self::Unknown { sub_cmd, payload } => {
+                let total_len = 6 + payload.len();
+                if total_len > Self::MAX_PACKET_SIZE {
+                    return Err(ProtocolError::PacketTooLarge {
+                        actual: total_len,
+                        max: Self::MAX_PACKET_SIZE,
+                    });
+                }
+                writer.write_u8(Self::OPCODE);
+                writer.write_u32_le((total_len - 1) as u32);
+                writer.write_u8(*sub_cmd);
+                writer.write_bytes(payload);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sMailOperation {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let total_len = read_c2s_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::MIN_PACKET_SIZE,
+            Self::MAX_PACKET_SIZE,
+        )?;
+        let sub_cmd = reader.read_u8()?;
+        match sub_cmd {
+            0 => {
+                if total_len < 8 {
+                    return Err(ProtocolError::LengthMismatch {
+                        opcode: Self::OPCODE,
+                        expected: 8,
+                        actual: total_len,
+                    });
+                }
+                let data = reader.read_bytes(total_len - 8)?.to_vec();
+                let _pad = reader.read_fixed_array::<2>()?;
+                Ok(Self::SendRaw { data })
+            }
+            4 | 6 | 7 | 9 => {
+                if total_len != 51 {
+                    return Err(ProtocolError::LengthMismatch {
+                        opcode: Self::OPCODE,
+                        expected: 51,
+                        actual: total_len,
+                    });
+                }
+                let target_name = reader.read_fixed_tcvn3_str(32)?;
+                let param1 = reader.read_u32_le()?;
+                let param2 = reader.read_u32_le()?;
+                let _pad = reader.read_fixed_array::<5>()?;
+                Ok(Self::Action {
+                    sub_cmd,
+                    target_name,
+                    param1,
+                    param2,
+                })
+            }
+            other => Ok(Self::Unknown {
+                sub_cmd: other,
+                payload: reader.read_bytes(reader.remaining())?.to_vec(),
+            }),
+        }
+    }
+}
+
+/// Activity CDK award claim (`C2S 0x6e`, Fixed 5 B). Legacy anchor: `z_unpacked.exe 0x0050d3c0`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sActCdkGetAward {
+    pub param: u32,
+}
+
+impl C2sActCdkGetAward {
+    pub const OPCODE: u8 = C2sOpcode::ActCdkGetAward as u8;
+    pub const PACKET_SIZE: usize = 5;
+}
+
+impl GamePacket for C2sActCdkGetAward {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sActCdkGetAward {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.param);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sActCdkGetAward {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownC2sOpcode(op));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        Ok(Self {
+            param: reader.read_u32_le()?,
+        })
+    }
+}
+
+/// Activation code submission (`C2S 0x6f`, Fixed 33 B). Legacy anchor: `z_unpacked.exe 0x0050d440`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct C2sActiveCode {
+    pub code: String,
+}
+
+impl C2sActiveCode {
+    pub const OPCODE: u8 = C2sOpcode::ActiveCode as u8;
+    pub const PACKET_SIZE: usize = 33;
+}
+
+impl GamePacket for C2sActiveCode {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sActiveCode {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_fixed_tcvn3_str(&self.code, 32);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sActiveCode {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownC2sOpcode(op));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        Ok(Self {
+            code: reader.read_fixed_tcvn3_str(32)?,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

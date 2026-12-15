@@ -527,7 +527,7 @@ fn c2s_0x48_all_5_guild_actions_and_chat_roundtrip() {
     }
 
     // Unmapped/deferred C2S 0x48 sub-commands stay RawUnknown.
-    for deferred_sub in [0x11u8, 0x16, 0x17] {
+    for deferred_sub in [0x00u8, 0x20] {
         let unmapped = build_c2s_0x48(deferred_sub, &[]);
         assert!(matches!(
             dispatcher.decode_c2s(&unmapped).expect("raw unknown"),

@@ -273,3 +273,155 @@ impl DecodePacket for C2sRandomTaskCallBack {
         Ok(Self { task_id, param1 })
     }
 }
+
+/// Quest-log notification (`S2C 0x33` sub `0x17`, Fixed 10 B).
+/// See `docs/evidence/quest-log-screen-contract.md` (§2, U-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cGTaskNotify {
+    pub param_a: u8,
+    pub param_b: u8,
+    pub param_c: u16,
+    pub param_d: u32,
+}
+
+impl S2cGTaskNotify {
+    pub const OPCODE: u8 = S2cOpcode::PlayerAttrSyncLong as u8;
+    pub const SUB_TYPE: u8 = 0x17;
+    pub const PACKET_SIZE: usize = 10;
+
+    #[inline]
+    pub fn from_attr2(p: &crate::player::S2cPlayerAttr2Sync) -> Self {
+        let v1 = p.val1 as u32;
+        Self {
+            param_a: (v1 & 0xff) as u8,
+            param_b: ((v1 >> 8) & 0xff) as u8,
+            param_c: ((v1 >> 16) & 0xffff) as u16,
+            param_d: p.val2 as u32,
+        }
+    }
+}
+
+impl GamePacket for S2cGTaskNotify {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cGTaskNotify {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(Self::SUB_TYPE);
+        writer.write_u8(self.param_a);
+        writer.write_u8(self.param_b);
+        writer.write_u16_le(self.param_c);
+        writer.write_u32_le(self.param_d);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cGTaskNotify {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownS2cOpcode(op));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        let sub_type = reader.read_u8()?;
+        if sub_type != Self::SUB_TYPE {
+            return Err(ProtocolError::InvalidSubOpcode {
+                opcode: Self::OPCODE,
+                sub_opcode: sub_type,
+            });
+        }
+        Ok(Self {
+            param_a: reader.read_u8()?,
+            param_b: reader.read_u8()?,
+            param_c: reader.read_u16_le()?,
+            param_d: reader.read_u32_le()?,
+        })
+    }
+}
+
+/// Client subsystem bulk entry sync (`S2C 0x9b`, VariableU32AtOffset1, min 7 B).
+/// Legacy anchor: `z_unpacked.exe 0x004ee030 -> 0x0051d6a0` (`entry_count` x 68 B records).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cSubsystemDataSync {
+    pub subsystem_id: u8,
+    pub entry_count: u8,
+    pub entries: Vec<[u8; 68]>,
+    /// Trailing bytes present on live frames (e.g. `enter_world_frame3.bin` 9B frames with `entry_count = 0`).
+    pub tail: Vec<u8>,
+}
+
+impl S2cSubsystemDataSync {
+    pub const OPCODE: u8 = S2cOpcode::SubsystemDataSync as u8;
+    pub const HEADER_SIZE: usize = 7;
+    pub const ENTRY_SIZE: usize = 68;
+    pub const MAX_PACKET_SIZE: usize = 8192;
+}
+
+impl GamePacket for S2cSubsystemDataSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cSubsystemDataSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        if self.entry_count as usize != self.entries.len() {
+            return Err(ProtocolError::InvalidField(
+                "S2cSubsystemDataSync::entry_count must match entries.len()",
+            ));
+        }
+        let total_len = Self::HEADER_SIZE + self.entries.len() * Self::ENTRY_SIZE + self.tail.len();
+        writer.write_s2c_variable_u32_header(
+            Self::OPCODE,
+            total_len,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        writer.write_u8(self.subsystem_id);
+        writer.write_u8(self.entry_count);
+        for entry in &self.entries {
+            writer.write_fixed_array(*entry);
+        }
+        writer.write_bytes(&self.tail);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cSubsystemDataSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let total_len = read_s2c_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::HEADER_SIZE,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        let subsystem_id = reader.read_u8()?;
+        let entry_count = reader.read_u8()?;
+        let payload_len = total_len - Self::HEADER_SIZE;
+        let max_decode = (entry_count as usize)
+            .min(100)
+            .min(payload_len / Self::ENTRY_SIZE);
+        let mut entries = Vec::with_capacity(max_decode);
+        for _ in 0..max_decode {
+            entries.push(reader.read_fixed_array::<68>()?);
+        }
+        let tail = reader.read_bytes(reader.remaining())?.to_vec();
+        Ok(Self {
+            subsystem_id,
+            entry_count,
+            entries,
+            tail,
+        })
+    }
+}

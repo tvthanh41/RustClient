@@ -465,3 +465,105 @@ impl DecodePacket for S2cDoScript {
         Ok(Self { script })
     }
 }
+
+/// UI notice / banner sync (`S2C 0x9d`, Fixed 41 B).
+/// Legacy anchor: `z_unpacked.exe 0x004ee0c0` (`char[32]` text + `param1` + `param2` -> `CDC 0xae`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cUiNoticeSync {
+    pub text: String,
+    pub param1: u32,
+    pub param2: u32,
+}
+
+impl S2cUiNoticeSync {
+    pub const OPCODE: u8 = S2cOpcode::UiNoticeSync as u8;
+    pub const PACKET_SIZE: usize = 41;
+}
+
+impl GamePacket for S2cUiNoticeSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cUiNoticeSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_fixed_tcvn3_str(&self.text, 32);
+        writer.write_u32_le(self.param1);
+        writer.write_u32_le(self.param2);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cUiNoticeSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownS2cOpcode(op));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        Ok(Self {
+            text: reader.read_fixed_tcvn3_str(32)?,
+            param1: reader.read_u32_le()?,
+            param2: reader.read_u32_le()?,
+        })
+    }
+}
+
+/// Countdown dialog choice (`C2S 0x53`, Fixed 6 B). Legacy anchor: `z_unpacked.exe 0x0041b164`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sCountDownChoice {
+    pub choice: u8,
+    pub param: u32,
+}
+
+impl C2sCountDownChoice {
+    pub const OPCODE: u8 = C2sOpcode::CountDownChoice as u8;
+    pub const PACKET_SIZE: usize = 6;
+}
+
+impl GamePacket for C2sCountDownChoice {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sCountDownChoice {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.choice);
+        writer.write_u32_le(self.param);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sCountDownChoice {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownC2sOpcode(op));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        Ok(Self {
+            choice: reader.read_u8()?,
+            param: reader.read_u32_le()?,
+        })
+    }
+}

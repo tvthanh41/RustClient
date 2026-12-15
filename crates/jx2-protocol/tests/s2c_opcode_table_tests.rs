@@ -171,11 +171,11 @@ fn table_only_s2c_opcodes_validate_and_dispatch_as_raw_unknown() {
     for &(op, len) in &[
         (0x30u8, 7usize),
         (0x3c, 23),
-        (0x4c, 6),
         (0x4e, 6),
-        (0x78, 1),
-        (0x92, 1028),
-        (0x9d, 41),
+        (0x52, 6),
+        (0x54, 9),
+        (0x56, 1),
+        (0x5f, 7),
         (0xac, 101),
     ] {
         assert_eq!(s2c_spec_for_opcode(op), Some(PacketLengthSpec::Fixed(len)));
@@ -192,8 +192,8 @@ fn table_only_s2c_opcodes_validate_and_dispatch_as_raw_unknown() {
         }
     }
 
-    // Variable table-only opcodes (e.g. 0x9b, 0x80) use u32 wLength at +0x01 (+1)
-    for &op in &[0x80u8, 0x9b] {
+    // Variable table-only opcodes (e.g. 0x3f, 0x6f) use u32 wLength at +0x01 (+1)
+    for &op in &[0x3fu8, 0x6f] {
         let mut raw = vec![0u8; 9];
         raw[0] = op;
         raw[1..5].copy_from_slice(&8u32.to_le_bytes());

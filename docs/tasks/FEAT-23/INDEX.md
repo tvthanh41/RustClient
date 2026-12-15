@@ -2,13 +2,13 @@
 
 - **Feature Spec:** [`docs/features/FEAT-23-FULL-LEGACY-PARITY-REMEDIATION.md`](../../features/FEAT-23-FULL-LEGACY-PARITY-REMEDIATION.md)
 - **Branch:** `feat/FEAT-23-full-legacy-parity`
-- **Aggregate Counts:** Total: `15` | Completed: `0` | In Progress: `0` | Planned: `15`
+- **Aggregate Counts:** Total: `15` | Completed: `1` | In Progress: `0` | Planned: `14`
 
 ## Execution Queue & Task Status
 
 | Task ID | Workstream | Priority | Title | Complexity | Status | Depends On |
 | :--- | :--- | :---: | :--- | :---: | :---: | :--- |
-| [TASK-23-00A](Task-23-00A.md) | `SUBAGENT-00` | `P0` | Implement missing S2C and C2S wire codecs in `jx2-protocol` | `High` | `[ ]` Planned | — |
+| [TASK-23-00A](Task-23-00A.md) | `SUBAGENT-00` | `P0` | Implement missing S2C and C2S wire codecs in `jx2-protocol` | `High` | `[x]` Completed | — |
 | [TASK-23-00B](Task-23-00B.md) | `SUBAGENT-00` | `P0` | Complete `jx2-ui` widget behaviors, layout engine & loader parity | `High` | `[ ]` Planned | — |
 | [TASK-23-00C](Task-23-00C.md) | `SUBAGENT-00` | `P0` | Wire Stage 1 extension hooks in `game_session.rs`, `host.rs` & `script_bridge.rs` | `High` | `[ ]` Planned | [TASK-23-00A](Task-23-00A.md), [TASK-23-00B](Task-23-00B.md) |
 | [TASK-23-01A](Task-23-01A.md) | `SUBAGENT-01` | `P1` | Wire PK protocol (`0x2b`/`0x3a`), modifier attrs & equipment cooldown/speed reductions | `Medium` | `[ ]` Planned | [TASK-23-00C](Task-23-00C.md) |

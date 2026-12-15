@@ -38,14 +38,15 @@ fn test_unknown_c2s_and_s2c_opcodes() {
         Err(ProtocolError::UnknownC2sOpcode(0x21))
     );
     assert_eq!(C2sOpcode::try_from(0x22), Ok(C2sOpcode::SyncEnd));
-    assert_eq!(
-        C2sOpcode::try_from(0x2f),
-        Err(ProtocolError::UnknownC2sOpcode(0x2f))
-    );
-    assert_eq!(
-        C2sOpcode::try_from(0x70),
-        Err(ProtocolError::UnknownC2sOpcode(0x70))
-    );
+    assert_eq!(C2sOpcode::try_from(0x2f), Ok(C2sOpcode::Unverified0x2f));
+    assert_eq!(C2sOpcode::try_from(0x4e), Ok(C2sOpcode::Unverified0x4e));
+    assert_eq!(C2sOpcode::try_from(0x4f), Ok(C2sOpcode::Unverified0x4f));
+    assert_eq!(C2sOpcode::try_from(0x56), Ok(C2sOpcode::Unverified0x56));
+    assert_eq!(C2sOpcode::try_from(0x5d), Ok(C2sOpcode::Unverified0x5d));
+    assert_eq!(C2sOpcode::try_from(0x5e), Ok(C2sOpcode::Unverified0x5e));
+    assert_eq!(C2sOpcode::try_from(0x70), Ok(C2sOpcode::Unverified0x70));
+    assert_eq!(C2sOpcode::try_from(0x72), Ok(C2sOpcode::Unverified0x72));
+    assert_eq!(C2sOpcode::try_from(0x73), Ok(C2sOpcode::Unverified0x73));
     assert_eq!(
         C2sOpcode::try_from(0xff),
         Err(ProtocolError::UnknownC2sOpcode(0xff))
@@ -683,7 +684,20 @@ fn test_runtime_g_nprotocolsize_fixed_values() {
     assert_eq!(C2sOpcode::AgentRequire.length_spec(), any_var);
     assert_eq!(C2sOpcode::FightTeamNotify.length_spec(), any_var);
     assert_eq!(C2sOpcode::WantedBossHandler.length_spec(), any_var);
-    assert_eq!(C2sOpcode::DisassembleLeftPearl.length_spec(), any_var);
+    assert_eq!(
+        C2sOpcode::MailOperation.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 6,
+            max_size: 4096,
+        }
+    );
+    assert_eq!(
+        C2sOpcode::DisassembleLeftPearl.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 10,
+            max_size: 4096,
+        }
+    );
 }
 
 #[test]

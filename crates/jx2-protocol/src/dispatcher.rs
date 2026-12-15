@@ -2,7 +2,7 @@ use bytes::Bytes;
 
 use crate::chat::{
     C2sExtendChat, C2sNewTongHandler, C2sTongChatSend, S2cChatChannel, S2cDynChannelSync,
-    S2cNewTongHandler,
+    S2cNewTongHandler, S2cTongBaseRefresh,
 };
 use crate::codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 use crate::combat::{
@@ -10,27 +10,32 @@ use crate::combat::{
     S2cMissileStateSync, S2cMissileSync, S2cPlayerPkSync, S2cSkillModifierRecord,
 };
 use crate::dialog::{
-    C2sCommonInputNumber, C2sCommonInputString, S2cCommonInputPrompt, S2cCountDownDialog,
-    S2cDoScript,
+    C2sCommonInputNumber, C2sCommonInputString, C2sCountDownChoice, S2cCommonInputPrompt,
+    S2cCountDownDialog, S2cDoScript, S2cUiNoticeSync,
 };
 use crate::error::ProtocolError;
 use crate::item::{
-    C2sBoxOperation, C2sCatchLifeSkill, C2sExchangeMoney, C2sItemLockOp, C2sPlayerBuyCmd,
-    C2sPlayerMoveItem, C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sStallBuy, C2sStallMarkPrice,
-    C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall, C2sTradeApplyStart, C2sTradeCmd,
-    C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem, C2sTradeReplyStart, C2sTradeStateChange,
-    C2sUseItem, S2cBagSilverSync, S2cBookPracticeSync, S2cBoxOperationSync, S2cExchangeMoney,
-    S2cIdentifyItemSync, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoveRejected,
-    S2cItemMoved, S2cItemRemove, S2cItemSessionReset, S2cItemSync, S2cLifeSkillLearnSync,
-    S2cLifeSkillNotifySync, S2cLifeSkillRecipeAdd, S2cLifeSkillRecipeRemove, S2cLifeSkillSync,
-    S2cLifeSkillUpdateSync, S2cOpenSaleSync, S2cOpenStoreBoxSync, S2cOpenUiSync, S2cQuickBarSync,
-    S2cStallAdvSync, S2cStallRestoreSync, S2cStorageSilverSync, S2cSystemMessageId,
-    S2cTradeApplySync, S2cTradeMoneySync, S2cTradeStartSync, S2cTradeStateSync,
+    C2sBaGuaSuit, C2sBoxOperation, C2sCatchLifeSkill, C2sCleanEnhance2Room, C2sCollectionOper,
+    C2sComposeSilingMountBegin, C2sComposeSilingMountCancel, C2sDisassembleLeftPearl,
+    C2sExchangeMoney, C2sIdentifyItem, C2sIdentifyLeftPearl, C2sItemBeset, C2sItemCompose,
+    C2sItemEnhance2, C2sItemLockOp, C2sLingShiCompose, C2sPlayerBuyCmd, C2sPlayerMoveItem,
+    C2sQuenchLeftPearl, C2sRepairItem, C2sSellItem, C2sSeparateItem, C2sStallBuy,
+    C2sStallMarkPrice, C2sStallSetSellAdv, C2sStallSetSellState, C2sStallViewStall,
+    C2sStoneEpurate, C2sStuffEpurate, C2sSwordCollectorClean, C2sSwordCollectorUpgrade,
+    C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem,
+    C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem, S2cBagSilverSync, S2cBookPracticeSync,
+    S2cBoxOperationSync, S2cExchangeMoney, S2cIdentifyItemSync, S2cItemCountSync,
+    S2cItemDurabilitySync, S2cItemMoveRejected, S2cItemMoved, S2cItemRemove, S2cItemSessionReset,
+    S2cItemSync, S2cLifeSkillLearnSync, S2cLifeSkillNotifySync, S2cLifeSkillRecipeAdd,
+    S2cLifeSkillRecipeRemove, S2cLifeSkillSync, S2cLifeSkillUpdateSync, S2cOpenSaleSync,
+    S2cOpenStoreBoxSync, S2cOpenUiSync, S2cQuickBarSync, S2cStallAdvSync, S2cStallRestoreSync,
+    S2cStorageSilverSync, S2cSystemMessageId, S2cTradeApplySync, S2cTradeMoneySync,
+    S2cTradeStartSync, S2cTradeStateSync,
 };
 use crate::npc::{
     C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, S2cCustomCampPairSync,
-    S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync,
-    S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
+    S2cNpcBattleStateSync, S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync,
+    S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
     S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync, S2cSyncWorld,
 };
 use crate::obj::{S2cObjAddSync, S2cObjRemove, S2cObjSyncData, S2cObjSyncState};
@@ -38,17 +43,21 @@ use crate::opcode::{
     s2c_protocol_size, validate_c2s_frame, validate_s2c_frame, C2sOpcode, S2cOpcode,
 };
 use crate::player::{
-    C2sPlayerAddProperty, C2sSetMoodPhrase, S2cNpcNicknameSync, S2cPlayerAttr2Sync,
-    S2cPlayerAttrSync, S2cPlayerCharmSync, S2cPlayerNormalSync, S2cPlayerRebornSync,
+    C2sGestConventionOperation, C2sGestConventionRankOp, C2sPlayerAddProperty, C2sSetMoodPhrase,
+    C2sViewEquip, S2cAntiAddictionSync, S2cAttributeSetSync, S2cNpcNicknameSync,
+    S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerCharmSync, S2cPlayerFactionSync,
+    S2cPlayerNormalSync, S2cPlayerRebornSync, S2cPlayerSaveBlobSync,
 };
 use crate::quest::{
-    C2sRandomTaskCallBack, S2cGTaskStateSync, S2cSyncTaskValue, S2cTaskProgressPacked,
-    S2cTaskProgressText,
+    C2sRandomTaskCallBack, S2cGTaskNotify, S2cGTaskStateSync, S2cSubsystemDataSync,
+    S2cSyncTaskValue, S2cTaskProgressPacked, S2cTaskProgressText,
 };
 use crate::social::{
-    C2sMasterPrentice, C2sNotifyEnvelope, C2sOnNotifyString, C2sPlayerSelectResult, C2sTeamCmd,
-    S2cFriendRelationSync, S2cMasterPrenticeSync, S2cPlayerShowChat, S2cSystemMessageFormat2,
-    S2cSystemMessageParam, S2cSystemMessageText, S2cTeamSync,
+    C2sActCdkGetAward, C2sActiveCode, C2sInteractiveApply, C2sInteractiveClean,
+    C2sInteractiveReply, C2sMailOperation, C2sMasterPrentice, C2sNotifyEnvelope, C2sOnNotifyString,
+    C2sPlayerSelectResult, C2sTeamCmd, S2cFriendRelationSync, S2cMasterPrenticeSync, S2cNotifyBig,
+    S2cPlayerShowChat, S2cServerGateMessageSync, S2cSystemMessageFormat2, S2cSystemMessageParam,
+    S2cSystemMessageText, S2cTeamSync,
 };
 
 /// Thống kê lưu lượng điều phối gói tin mạng
@@ -163,6 +172,17 @@ pub enum ServerPacket {
     NpcNicknameSync(S2cNpcNicknameSync),
     PlayerRebornSync(Box<S2cPlayerRebornSync>),
     PlayerCharmSync(S2cPlayerCharmSync),
+    PlayerFactionSync(S2cPlayerFactionSync),
+    NpcBattleStateSync(S2cNpcBattleStateSync),
+    NotifyBig(S2cNotifyBig),
+    AttributeSetSync(S2cAttributeSetSync),
+    TongBaseRefresh(S2cTongBaseRefresh),
+    ServerGateMessageSync(Box<S2cServerGateMessageSync>),
+    AntiAddictionSync(S2cAntiAddictionSync),
+    PlayerSaveBlobSync(Box<S2cPlayerSaveBlobSync>),
+    SubsystemDataSync(Box<S2cSubsystemDataSync>),
+    UiNoticeSync(S2cUiNoticeSync),
+    GTaskNotify(S2cGTaskNotify),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -255,6 +275,17 @@ impl ServerPacket {
             Self::NpcNicknameSync(p) => p.opcode(),
             Self::PlayerRebornSync(p) => p.opcode(),
             Self::PlayerCharmSync(p) => p.opcode(),
+            Self::PlayerFactionSync(p) => p.opcode(),
+            Self::NpcBattleStateSync(p) => p.opcode(),
+            Self::NotifyBig(p) => p.opcode(),
+            Self::AttributeSetSync(p) => p.opcode(),
+            Self::TongBaseRefresh(p) => p.opcode(),
+            Self::ServerGateMessageSync(p) => p.opcode(),
+            Self::AntiAddictionSync(p) => p.opcode(),
+            Self::PlayerSaveBlobSync(p) => p.opcode(),
+            Self::SubsystemDataSync(p) => p.opcode(),
+            Self::UiNoticeSync(p) => p.opcode(),
+            Self::GTaskNotify(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -371,6 +402,17 @@ impl EncodePacket for ServerPacket {
             Self::NpcNicknameSync(p) => p.encode(writer),
             Self::PlayerRebornSync(p) => p.encode(writer),
             Self::PlayerCharmSync(p) => p.encode(writer),
+            Self::PlayerFactionSync(p) => p.encode(writer),
+            Self::NpcBattleStateSync(p) => p.encode(writer),
+            Self::NotifyBig(p) => p.encode(writer),
+            Self::AttributeSetSync(p) => p.encode(writer),
+            Self::TongBaseRefresh(p) => p.encode(writer),
+            Self::ServerGateMessageSync(p) => p.encode(writer),
+            Self::AntiAddictionSync(p) => p.encode(writer),
+            Self::PlayerSaveBlobSync(p) => p.encode(writer),
+            Self::SubsystemDataSync(p) => p.encode(writer),
+            Self::UiNoticeSync(p) => p.encode(writer),
+            Self::GTaskNotify(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -421,6 +463,33 @@ pub enum ClientPacket {
     SetMoodPhrase(C2sSetMoodPhrase),
     MasterPrentice(C2sMasterPrentice),
     OnNotifyString(C2sOnNotifyString),
+    ItemBeset(C2sItemBeset),
+    IdentifyItem(C2sIdentifyItem),
+    ItemCompose(C2sItemCompose),
+    ItemEnhance2(C2sItemEnhance2),
+    CleanEnhance2Room(C2sCleanEnhance2Room),
+    StoneEpurate(C2sStoneEpurate),
+    StuffEpurate(C2sStuffEpurate),
+    ViewEquip(C2sViewEquip),
+    InteractiveApply(C2sInteractiveApply),
+    InteractiveReply(C2sInteractiveReply),
+    InteractiveClean(C2sInteractiveClean),
+    LingShiCompose(Box<C2sLingShiCompose>),
+    CountDownChoice(C2sCountDownChoice),
+    BaGuaSuit(Box<C2sBaGuaSuit>),
+    SwordCollectorUpgrade(C2sSwordCollectorUpgrade),
+    SwordCollectorClean(C2sSwordCollectorClean),
+    GestConventionOperation(C2sGestConventionOperation),
+    GestConventionRankOp(C2sGestConventionRankOp),
+    ComposeSilingMountBegin(C2sComposeSilingMountBegin),
+    ComposeSilingMountCancel(C2sComposeSilingMountCancel),
+    CollectionOper(Box<C2sCollectionOper>),
+    MailOperation(Box<C2sMailOperation>),
+    IdentifyLeftPearl(C2sIdentifyLeftPearl),
+    QuenchLeftPearl(C2sQuenchLeftPearl),
+    DisassembleLeftPearl(C2sDisassembleLeftPearl),
+    ActCdkGetAward(C2sActCdkGetAward),
+    ActiveCode(C2sActiveCode),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -468,6 +537,33 @@ impl ClientPacket {
             Self::SetMoodPhrase(p) => p.opcode(),
             Self::MasterPrentice(p) => p.opcode(),
             Self::OnNotifyString(p) => p.opcode(),
+            Self::ItemBeset(p) => p.opcode(),
+            Self::IdentifyItem(p) => p.opcode(),
+            Self::ItemCompose(p) => p.opcode(),
+            Self::ItemEnhance2(p) => p.opcode(),
+            Self::CleanEnhance2Room(p) => p.opcode(),
+            Self::StoneEpurate(p) => p.opcode(),
+            Self::StuffEpurate(p) => p.opcode(),
+            Self::ViewEquip(p) => p.opcode(),
+            Self::InteractiveApply(p) => p.opcode(),
+            Self::InteractiveReply(p) => p.opcode(),
+            Self::InteractiveClean(p) => p.opcode(),
+            Self::LingShiCompose(p) => p.opcode(),
+            Self::CountDownChoice(p) => p.opcode(),
+            Self::BaGuaSuit(p) => p.opcode(),
+            Self::SwordCollectorUpgrade(p) => p.opcode(),
+            Self::SwordCollectorClean(p) => p.opcode(),
+            Self::GestConventionOperation(p) => p.opcode(),
+            Self::GestConventionRankOp(p) => p.opcode(),
+            Self::ComposeSilingMountBegin(p) => p.opcode(),
+            Self::ComposeSilingMountCancel(p) => p.opcode(),
+            Self::CollectionOper(p) => p.opcode(),
+            Self::MailOperation(p) => p.opcode(),
+            Self::IdentifyLeftPearl(p) => p.opcode(),
+            Self::QuenchLeftPearl(p) => p.opcode(),
+            Self::DisassembleLeftPearl(p) => p.opcode(),
+            Self::ActCdkGetAward(p) => p.opcode(),
+            Self::ActiveCode(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -519,6 +615,33 @@ impl EncodePacket for ClientPacket {
             Self::SetMoodPhrase(p) => p.encode(writer),
             Self::MasterPrentice(p) => p.encode(writer),
             Self::OnNotifyString(p) => p.encode(writer),
+            Self::ItemBeset(p) => p.encode(writer),
+            Self::IdentifyItem(p) => p.encode(writer),
+            Self::ItemCompose(p) => p.encode(writer),
+            Self::ItemEnhance2(p) => p.encode(writer),
+            Self::CleanEnhance2Room(p) => p.encode(writer),
+            Self::StoneEpurate(p) => p.encode(writer),
+            Self::StuffEpurate(p) => p.encode(writer),
+            Self::ViewEquip(p) => p.encode(writer),
+            Self::InteractiveApply(p) => p.encode(writer),
+            Self::InteractiveReply(p) => p.encode(writer),
+            Self::InteractiveClean(p) => p.encode(writer),
+            Self::LingShiCompose(p) => p.encode(writer),
+            Self::CountDownChoice(p) => p.encode(writer),
+            Self::BaGuaSuit(p) => p.encode(writer),
+            Self::SwordCollectorUpgrade(p) => p.encode(writer),
+            Self::SwordCollectorClean(p) => p.encode(writer),
+            Self::GestConventionOperation(p) => p.encode(writer),
+            Self::GestConventionRankOp(p) => p.encode(writer),
+            Self::ComposeSilingMountBegin(p) => p.encode(writer),
+            Self::ComposeSilingMountCancel(p) => p.encode(writer),
+            Self::CollectionOper(p) => p.encode(writer),
+            Self::MailOperation(p) => p.encode(writer),
+            Self::IdentifyLeftPearl(p) => p.encode(writer),
+            Self::QuenchLeftPearl(p) => p.encode(writer),
+            Self::DisassembleLeftPearl(p) => p.encode(writer),
+            Self::ActCdkGetAward(p) => p.encode(writer),
+            Self::ActiveCode(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -636,6 +759,8 @@ impl ProtocolDispatcher {
                     ServerPacket::ItemMoved(S2cItemMoved::from_packed(p.val1 as u32, p.val2 as u32))
                 } else if p.sub_type == S2cGTaskStateSync::SUB_TYPE {
                     ServerPacket::GTaskStateSync(S2cGTaskStateSync::from_attr2(&p))
+                } else if p.sub_type == S2cGTaskNotify::SUB_TYPE {
+                    ServerPacket::GTaskNotify(S2cGTaskNotify::from_attr2(&p))
                 } else {
                     ServerPacket::PlayerAttr2Sync(p)
                 }
@@ -815,6 +940,33 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::PlayerCharmSync) => {
                 S2cPlayerCharmSync::decode(&mut reader).map(ServerPacket::PlayerCharmSync)
             }
+            Ok(S2cOpcode::PlayerFactionSync) => {
+                S2cPlayerFactionSync::decode(&mut reader).map(ServerPacket::PlayerFactionSync)
+            }
+            Ok(S2cOpcode::NpcBattleStateSync) => {
+                S2cNpcBattleStateSync::decode(&mut reader).map(ServerPacket::NpcBattleStateSync)
+            }
+            Ok(S2cOpcode::NotifyBig) => {
+                S2cNotifyBig::decode(&mut reader).map(ServerPacket::NotifyBig)
+            }
+            Ok(S2cOpcode::Unverified0x70) => {
+                S2cAttributeSetSync::decode(&mut reader).map(ServerPacket::AttributeSetSync)
+            }
+            Ok(S2cOpcode::TongBaseRefresh) => {
+                S2cTongBaseRefresh::decode(&mut reader).map(ServerPacket::TongBaseRefresh)
+            }
+            Ok(S2cOpcode::ServerGateMessageSync) => S2cServerGateMessageSync::decode(&mut reader)
+                .map(|p| ServerPacket::ServerGateMessageSync(Box::new(p))),
+            Ok(S2cOpcode::AntiAddictionSync) => {
+                S2cAntiAddictionSync::decode(&mut reader).map(ServerPacket::AntiAddictionSync)
+            }
+            Ok(S2cOpcode::PlayerSaveBlobSync) => S2cPlayerSaveBlobSync::decode(&mut reader)
+                .map(|p| ServerPacket::PlayerSaveBlobSync(Box::new(p))),
+            Ok(S2cOpcode::SubsystemDataSync) => S2cSubsystemDataSync::decode(&mut reader)
+                .map(|p| ServerPacket::SubsystemDataSync(Box::new(p))),
+            Ok(S2cOpcode::UiNoticeSync) => {
+                S2cUiNoticeSync::decode(&mut reader).map(ServerPacket::UiNoticeSync)
+            }
             Ok(_) => {
                 // Opcode đã đăng ký trong bảng S2cOpcode nhưng chưa có parser cụ thể
                 self.stats.unknown_s2c_opcodes += 1;
@@ -965,21 +1117,7 @@ impl ProtocolDispatcher {
                 C2sTongChatSend::decode(&mut reader).map(ClientPacket::TongChatSend)
             }
             Ok(C2sOpcode::NewTongHandler)
-                if matches!(
-                    raw.get(5).copied(),
-                    Some(
-                        C2sNewTongHandler::QUERY_MEMBER_LIST_SUB
-                            | C2sNewTongHandler::QUERY_RULE_SUB
-                            | C2sNewTongHandler::QUERY_NOTICE_SUB
-                            | C2sNewTongHandler::FETCH_RELAY_LIST_SUB
-                            | C2sNewTongHandler::KICK_MEMBER_SUB
-                            | C2sNewTongHandler::LEAVE_GUILD_SUB
-                            | C2sNewTongHandler::UPDATE_RULE_SUB
-                            | C2sNewTongHandler::POST_NOTICE_SUB
-                            | C2sNewTongHandler::REFRESH_BASE_INFO_SUB
-                            | C2sNewTongHandler::QUERY_ALL_EVENTS_SUB
-                    )
-                ) =>
+                if matches!(raw.get(5).copied(), Some(0x01..=0x11 | 0x13..=0x1f)) =>
             {
                 C2sNewTongHandler::decode(&mut reader).map(ClientPacket::NewTongHandler)
             }
@@ -1003,6 +1141,86 @@ impl ProtocolDispatcher {
             }
             Ok(C2sOpcode::OnNotifyString) => {
                 C2sOnNotifyString::decode(&mut reader).map(ClientPacket::OnNotifyString)
+            }
+            Ok(C2sOpcode::ItemBeset) => {
+                C2sItemBeset::decode(&mut reader).map(ClientPacket::ItemBeset)
+            }
+            Ok(C2sOpcode::IdentifyItem) => {
+                C2sIdentifyItem::decode(&mut reader).map(ClientPacket::IdentifyItem)
+            }
+            Ok(C2sOpcode::ItemCompose) => {
+                C2sItemCompose::decode(&mut reader).map(ClientPacket::ItemCompose)
+            }
+            Ok(C2sOpcode::ItemEnhance2) => {
+                C2sItemEnhance2::decode(&mut reader).map(ClientPacket::ItemEnhance2)
+            }
+            Ok(C2sOpcode::CleanEnhance2Room) => {
+                C2sCleanEnhance2Room::decode(&mut reader).map(ClientPacket::CleanEnhance2Room)
+            }
+            Ok(C2sOpcode::StoneEpurate) => {
+                C2sStoneEpurate::decode(&mut reader).map(ClientPacket::StoneEpurate)
+            }
+            Ok(C2sOpcode::StuffEpurate) => {
+                C2sStuffEpurate::decode(&mut reader).map(ClientPacket::StuffEpurate)
+            }
+            Ok(C2sOpcode::ViewEquip) => {
+                C2sViewEquip::decode(&mut reader).map(ClientPacket::ViewEquip)
+            }
+            Ok(C2sOpcode::InteractiveApply) => {
+                C2sInteractiveApply::decode(&mut reader).map(ClientPacket::InteractiveApply)
+            }
+            Ok(C2sOpcode::InteractiveReply) => {
+                C2sInteractiveReply::decode(&mut reader).map(ClientPacket::InteractiveReply)
+            }
+            Ok(C2sOpcode::InteractiveClean) => {
+                C2sInteractiveClean::decode(&mut reader).map(ClientPacket::InteractiveClean)
+            }
+            Ok(C2sOpcode::LingShiCompose) => C2sLingShiCompose::decode(&mut reader)
+                .map(|p| ClientPacket::LingShiCompose(Box::new(p))),
+            Ok(C2sOpcode::CountDownChoice) => {
+                C2sCountDownChoice::decode(&mut reader).map(ClientPacket::CountDownChoice)
+            }
+            Ok(C2sOpcode::BaGuaSuit) => {
+                C2sBaGuaSuit::decode(&mut reader).map(|p| ClientPacket::BaGuaSuit(Box::new(p)))
+            }
+            Ok(C2sOpcode::SwordCollectorUpgrade) => C2sSwordCollectorUpgrade::decode(&mut reader)
+                .map(ClientPacket::SwordCollectorUpgrade),
+            Ok(C2sOpcode::SwordCollectorClean) => {
+                C2sSwordCollectorClean::decode(&mut reader).map(ClientPacket::SwordCollectorClean)
+            }
+            Ok(C2sOpcode::GestConventionOperation) => {
+                C2sGestConventionOperation::decode(&mut reader)
+                    .map(ClientPacket::GestConventionOperation)
+            }
+            Ok(C2sOpcode::GestConventionRankOp) => {
+                C2sGestConventionRankOp::decode(&mut reader).map(ClientPacket::GestConventionRankOp)
+            }
+            Ok(C2sOpcode::ComposeSilingMountBegin) => {
+                C2sComposeSilingMountBegin::decode(&mut reader)
+                    .map(ClientPacket::ComposeSilingMountBegin)
+            }
+            Ok(C2sOpcode::ComposeSilingMountCancel) => {
+                C2sComposeSilingMountCancel::decode(&mut reader)
+                    .map(ClientPacket::ComposeSilingMountCancel)
+            }
+            Ok(C2sOpcode::CollectionOper) => C2sCollectionOper::decode(&mut reader)
+                .map(|p| ClientPacket::CollectionOper(Box::new(p))),
+            Ok(C2sOpcode::MailOperation) => C2sMailOperation::decode(&mut reader)
+                .map(|p| ClientPacket::MailOperation(Box::new(p))),
+            Ok(C2sOpcode::IdentifyLeftPearl) => {
+                C2sIdentifyLeftPearl::decode(&mut reader).map(ClientPacket::IdentifyLeftPearl)
+            }
+            Ok(C2sOpcode::QuenchLeftPearl) => {
+                C2sQuenchLeftPearl::decode(&mut reader).map(ClientPacket::QuenchLeftPearl)
+            }
+            Ok(C2sOpcode::DisassembleLeftPearl) => {
+                C2sDisassembleLeftPearl::decode(&mut reader).map(ClientPacket::DisassembleLeftPearl)
+            }
+            Ok(C2sOpcode::ActCdkGetAward) => {
+                C2sActCdkGetAward::decode(&mut reader).map(ClientPacket::ActCdkGetAward)
+            }
+            Ok(C2sOpcode::ActiveCode) => {
+                C2sActiveCode::decode(&mut reader).map(ClientPacket::ActiveCode)
             }
             Ok(_) => {
                 self.stats.unknown_c2s_opcodes += 1;

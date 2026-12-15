@@ -410,6 +410,228 @@ impl S2cPlayerPkSync {
     pub const fn new(sub_cmd: u8, payload: Vec<u8>) -> Self {
         Self { sub_cmd, payload }
     }
+
+    /// Parses `self.sub_cmd` + `self.payload` into a typed PK sub-command.
+    pub fn parse_sub_cmd(&self) -> Result<S2cPlayerPkSubCmd, ProtocolError> {
+        S2cPlayerPkSubCmd::parse(self.sub_cmd, &self.payload)
+    }
+
+    /// Encodes a typed PK sub-command into an [`S2cPlayerPkSync`] envelope.
+    pub fn from_sub_cmd(sub: &S2cPlayerPkSubCmd) -> Self {
+        let (sub_cmd, payload) = sub.to_payload();
+        Self { sub_cmd, payload }
+    }
+
+    /// Constructs `sub_cmd = 1` (PK normal-mode state).
+    pub fn normal_mode(primary_mode: u8, secondary_mode: u8) -> Self {
+        Self::from_sub_cmd(&S2cPlayerPkSubCmd::NormalMode {
+            primary_mode,
+            secondary_mode,
+        })
+    }
+
+    /// Constructs `sub_cmd = 2` (spar invite prompt).
+    pub fn invite_spar(reserved_06: u8, challenger_npc_id: u32) -> Self {
+        Self::from_sub_cmd(&S2cPlayerPkSubCmd::InviteSpar {
+            reserved_06,
+            challenger_npc_id,
+        })
+    }
+
+    /// Constructs `sub_cmd = 3` (enmity / kill-list sync).
+    pub fn enmity(mode: u8, target_id: u32, target_name: Option<String>) -> Self {
+        Self::from_sub_cmd(&S2cPlayerPkSubCmd::Enmity {
+            mode,
+            target_id,
+            target_name,
+        })
+    }
+
+    /// Constructs `sub_cmd = 4` (exercise / spar session sync).
+    pub fn exercise(active: bool, spar_target_id: u32, target_name: Option<String>) -> Self {
+        Self::from_sub_cmd(&S2cPlayerPkSubCmd::Exercise {
+            active,
+            spar_target_id,
+            target_name,
+        })
+    }
+
+    /// Constructs `sub_cmd = 5` (PK value sync).
+    pub fn pk_value(raw_pk_value: u8) -> Self {
+        Self::from_sub_cmd(&S2cPlayerPkSubCmd::PkValue { raw_pk_value })
+    }
+}
+
+/// Typed `S2C 0x3a` (`PlayerPkSync`) sub-commands (`sub_cmd 1..=5`).
+/// See `docs/evidence/kobj-mana-pk-runtime-sync.md` §4 and `z_unpacked.exe` `0x004eb0d0..0x0053cdc0`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum S2cPlayerPkSubCmd {
+    /// `sub_cmd = 1` (`0x0053c070`): `+0x06` packed nibble modes (`low = primary`, `high = secondary`).
+    NormalMode {
+        primary_mode: u8,
+        secondary_mode: u8,
+    },
+    /// `sub_cmd = 2` (`0x0053c520`): `+0x06` reserved byte, `+0x07` challenger NPC ID (spar invite).
+    InviteSpar {
+        reserved_06: u8,
+        challenger_npc_id: u32,
+    },
+    /// `sub_cmd = 3` (`0x0053c960`): `+0x06` mode (`0|1|2`), `+0x07` target NPC ID, optional `+0x0b` NUL-terminated TCVN3 name.
+    Enmity {
+        mode: u8,
+        target_id: u32,
+        target_name: Option<String>,
+    },
+    /// `sub_cmd = 4` (`0x0053cd40`): `+0x06` active flag, `+0x07` spar target NPC ID, optional `+0x0b` NUL-terminated TCVN3 name.
+    Exercise {
+        active: bool,
+        spar_target_id: u32,
+        target_name: Option<String>,
+    },
+    /// `sub_cmd = 5` (`0x0053cdc0`): `+0x06` raw PK value byte.
+    PkValue { raw_pk_value: u8 },
+    /// Preserves any unverified `sub_cmd` outside `1..=5`.
+    Unknown { sub_cmd: u8, payload: Vec<u8> },
+}
+
+impl S2cPlayerPkSubCmd {
+    /// Parses `S2cPlayerPkSync` sub-command payload (`raw[6..]`).
+    pub fn parse(sub_cmd: u8, payload: &[u8]) -> Result<Self, ProtocolError> {
+        let mut r = PacketReader::new(payload);
+        match sub_cmd {
+            1 => {
+                if payload.len() != 1 {
+                    return Err(ProtocolError::LengthMismatch {
+                        opcode: S2cPlayerPkSync::OPCODE,
+                        expected: 1,
+                        actual: payload.len(),
+                    });
+                }
+                let byte = r.read_u8()?;
+                Ok(Self::NormalMode {
+                    primary_mode: byte & 0x0f,
+                    secondary_mode: byte >> 4,
+                })
+            }
+            2 => {
+                if payload.len() != 5 {
+                    return Err(ProtocolError::LengthMismatch {
+                        opcode: S2cPlayerPkSync::OPCODE,
+                        expected: 5,
+                        actual: payload.len(),
+                    });
+                }
+                let reserved_06 = r.read_u8()?;
+                let challenger_npc_id = r.read_u32_le()?;
+                Ok(Self::InviteSpar {
+                    reserved_06,
+                    challenger_npc_id,
+                })
+            }
+            3 => {
+                let mode = r.read_u8()?;
+                let target_id = r.read_u32_le()?;
+                let target_name = if r.remaining() > 0 {
+                    Some(r.read_fixed_tcvn3_str(r.remaining())?)
+                } else {
+                    None
+                };
+                Ok(Self::Enmity {
+                    mode,
+                    target_id,
+                    target_name,
+                })
+            }
+            4 => {
+                let active = r.read_u8()? != 0;
+                let spar_target_id = r.read_u32_le()?;
+                let target_name = if r.remaining() > 0 {
+                    Some(r.read_fixed_tcvn3_str(r.remaining())?)
+                } else {
+                    None
+                };
+                Ok(Self::Exercise {
+                    active,
+                    spar_target_id,
+                    target_name,
+                })
+            }
+            5 => {
+                if payload.len() != 1 {
+                    return Err(ProtocolError::LengthMismatch {
+                        opcode: S2cPlayerPkSync::OPCODE,
+                        expected: 1,
+                        actual: payload.len(),
+                    });
+                }
+                let raw_pk_value = r.read_u8()?;
+                Ok(Self::PkValue { raw_pk_value })
+            }
+            _ => Ok(Self::Unknown {
+                sub_cmd,
+                payload: payload.to_vec(),
+            }),
+        }
+    }
+
+    /// Serializes this typed variant into `(sub_cmd, payload)`.
+    pub fn to_payload(&self) -> (u8, Vec<u8>) {
+        match self {
+            Self::NormalMode {
+                primary_mode,
+                secondary_mode,
+            } => (
+                1,
+                vec![(primary_mode & 0x0f) | ((secondary_mode & 0x0f) << 4)],
+            ),
+            Self::InviteSpar {
+                reserved_06,
+                challenger_npc_id,
+            } => {
+                let mut out = Vec::with_capacity(5);
+                out.push(*reserved_06);
+                out.extend_from_slice(&challenger_npc_id.to_le_bytes());
+                (2, out)
+            }
+            Self::Enmity {
+                mode,
+                target_id,
+                target_name,
+            } => {
+                let mut out =
+                    Vec::with_capacity(5 + target_name.as_ref().map_or(0, |s| s.len() + 1));
+                out.push(*mode);
+                out.extend_from_slice(&target_id.to_le_bytes());
+                if let Some(name) = target_name {
+                    out.extend_from_slice(&jx2_data::utf8_to_tcvn3(name));
+                    out.push(0);
+                }
+                (3, out)
+            }
+            Self::Exercise {
+                active,
+                spar_target_id,
+                target_name,
+            } => {
+                let mut out =
+                    Vec::with_capacity(5 + target_name.as_ref().map_or(0, |s| s.len() + 1));
+                out.push(u8::from(*active));
+                out.extend_from_slice(&spar_target_id.to_le_bytes());
+                if let Some(name) = target_name {
+                    out.extend_from_slice(&jx2_data::utf8_to_tcvn3(name));
+                    out.push(0);
+                }
+                (4, out)
+            }
+            Self::PkValue { raw_pk_value } => (5, vec![*raw_pk_value]),
+            Self::Unknown { sub_cmd, payload } => (*sub_cmd, payload.clone()),
+        }
+    }
+
+    /// Converts this typed variant into [`S2cPlayerPkSync`].
+    pub fn into_sync(self) -> S2cPlayerPkSync {
+        S2cPlayerPkSync::from_sub_cmd(&self)
+    }
 }
 
 impl GamePacket for S2cPlayerPkSync {

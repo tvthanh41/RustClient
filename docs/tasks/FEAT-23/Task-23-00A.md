@@ -1,6 +1,6 @@
 # TASK-23-00A: [SUBAGENT-00] Implement missing S2C and C2S wire codecs in `jx2-protocol`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-23)
 - **Branch:** feat/FEAT-23-full-legacy-parity
 - **Estimate:** 4h — stop and re-plan before exceeding 6h
@@ -44,12 +44,12 @@ Expect: all parity roundtrip tests pass, 0 failed.
 - `crates/jx2-app/**`, `crates/jx2-world/**`, `crates/jx2-ui/**`, `crates/jx2-screens/**` (handled in `TASK-23-00C` and Stage 1).
 
 ## Done when
-- [ ] Live-dropped S2C opcodes `0x41, 0x4c, 0x55, 0x70, 0x78, 0x80, 0x8d, 0x92, 0x9b, 0x9d` decode to typed `ServerPacket` variants (production caller: `ProtocolDispatcher::decode_s2c`)
-- [ ] Missing C2S codecs (`0x2c..0x33, 0x3a, 0x3d..0x3f, 0x4b, 0x50, 0x53, 0x58..0x5c, 0x61..0x64, 0x68..0x6f`) encode cleanly via `ProtocolDispatcher::encode_c2s`
-- [ ] Test `parity_protocol_tests` passes in `crates/jx2-protocol/tests/parity_protocol_tests.rs`
-- [ ] Scoped tests pass: `cargo test -p jx2-protocol --lib`, `cargo test -p jx2-protocol --test parity_protocol_tests`, `cargo test -p jx2-protocol --test s2c_opcode_table_tests`, `cargo test -p jx2-protocol --test dispatcher_integration_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-protocol --lib --test parity_protocol_tests --test s2c_opcode_table_tests --test dispatcher_integration_tests -- -D warnings`, `cargo check -p jx2-app -p jx2-world`, and `cargo fmt -p jx2-protocol -- --check`
-- [ ] No field/state is written without documentation or consumer (`U-23-PROTO-*` marked if still pending Stage 1)
+- [x] Live-dropped S2C opcodes `0x41, 0x4c, 0x55, 0x70, 0x78, 0x80, 0x8d, 0x92, 0x9b, 0x9d` decode to typed `ServerPacket` variants (production caller: `ProtocolDispatcher::decode_s2c`)
+- [x] Missing C2S codecs (`0x2c..0x33, 0x3a, 0x3d..0x3f, 0x4b, 0x50, 0x53, 0x58..0x5c, 0x61..0x64, 0x68..0x6f`) encode cleanly via `ProtocolDispatcher::encode_c2s`
+- [x] Test `parity_protocol_tests` passes in `crates/jx2-protocol/tests/parity_protocol_tests.rs`
+- [x] Scoped tests pass: `cargo test -p jx2-protocol --lib`, `cargo test -p jx2-protocol --test parity_protocol_tests`, `cargo test -p jx2-protocol --test s2c_opcode_table_tests`, `cargo test -p jx2-protocol --test dispatcher_integration_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-protocol --lib --test parity_protocol_tests --test s2c_opcode_table_tests --test dispatcher_integration_tests -- -D warnings`, `cargo check -p jx2-app -p jx2-world`, and `cargo fmt -p jx2-protocol -- --check`
+- [x] No field/state is written without documentation or consumer (`U-23-PROTO-*` marked if still pending Stage 1)
 
 ## Log (one line per work session, maximum 5)
-- (Planned)
+- 2026-12-15: Completed via Swarm (`exec-1-r` / `fix-1-1` `gemini-4-hydrogen-high`, `review-1-2` `gemini-4-neon-high` APPROVED).

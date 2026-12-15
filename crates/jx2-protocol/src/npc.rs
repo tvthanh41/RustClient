@@ -1721,3 +1721,47 @@ impl DecodePacket for C2sNpcRequest {
         Self::new(id)
     }
 }
+
+/// NPC battle-state sync (`S2C 0x4c`, Fixed 6 B).
+/// Legacy anchor: `z_unpacked.exe 0x004e2760` (`state` 0|1 updates `npc+0xe64` or MRU `0x9be694`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cNpcBattleStateSync {
+    pub npc_id: u32,
+    pub state: u8,
+}
+
+impl S2cNpcBattleStateSync {
+    pub const OPCODE: u8 = S2cOpcode::NpcBattleStateSync as u8;
+    pub const PACKET_SIZE: usize = 6;
+
+    #[inline]
+    pub const fn new(npc_id: u32, state: u8) -> Self {
+        Self { npc_id, state }
+    }
+}
+
+impl GamePacket for S2cNpcBattleStateSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cNpcBattleStateSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.npc_id);
+        writer.write_u8(self.state);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cNpcBattleStateSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_s2c_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
+        Ok(Self {
+            npc_id: reader.read_u32_le()?,
+            state: reader.read_u8()?,
+        })
+    }
+}

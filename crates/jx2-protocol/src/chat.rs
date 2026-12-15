@@ -1447,6 +1447,33 @@ impl DecodePacket for C2sTongChatSend {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct C2sTongCreatePayload {
+    pub tong_name: String,
+    pub faction_or_title: String,
+    pub declaration: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct C2sTongSub0bPayload {
+    pub name_a: String,
+    pub name_b: String,
+    pub str_a: String,
+    pub str_b: String,
+    pub param1: u32,
+    pub param2: u32,
+    pub param3: u32,
+    pub param4: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct C2sTongSub1cPayload {
+    pub str_a: String,
+    pub str_b: String,
+    pub param1: u32,
+    pub param2: u32,
+}
+
 /// Client-to-server guild handler actions and read queries (`C2S_NewTongHandler`, `0x48`).
 ///
 /// Covers guild actions and read queries alongside `C2sTongChatSend` (`0x12`).
@@ -1477,20 +1504,94 @@ pub enum C2sNewTongHandler {
     },
     RefreshBaseInfo,
     QueryAllEvents,
+    CreateTong(Box<C2sTongCreatePayload>),
+    Sub02 {
+        param1: u16,
+        param2: u16,
+    },
+    Sub07 {
+        param: u32,
+    },
+    Sub08 {
+        param1: u32,
+        param2: u32,
+    },
+    Sub0b(Box<C2sTongSub0bPayload>),
+    Sub0c {
+        target_name: String,
+        param: u32,
+    },
+    Sub0f {
+        target_name: String,
+        param: u32,
+    },
+    Sub10,
+    Sub11,
+    QueryBaseByHash {
+        tong_hash: u32,
+    },
+    Sub14 {
+        entries: Vec<(u8, u32)>,
+    },
+    Sub15 {
+        entries: Vec<(u8, u32)>,
+    },
+    Sub16 {
+        entries: Vec<(u8, u32)>,
+    },
+    Sub17 {
+        entries: Vec<(u8, u32)>,
+    },
+    Sub18 {
+        flag: u8,
+        param: u32,
+    },
+    Sub19 {
+        param1: u16,
+        param2: u16,
+    },
+    Sub1a {
+        param: u32,
+    },
+    Sub1c(Box<C2sTongSub1cPayload>),
+    Sub1e,
+    Sub1f {
+        param: u32,
+    },
 }
 
 impl C2sNewTongHandler {
     pub const OPCODE: u8 = C2sOpcode::NewTongHandler as u8;
+    pub const CREATE_TONG_SUB: u8 = 0x01;
+    pub const SUB_02: u8 = 0x02;
     pub const QUERY_MEMBER_LIST_SUB: u8 = 0x03;
     pub const QUERY_RULE_SUB: u8 = 0x04;
     pub const QUERY_NOTICE_SUB: u8 = 0x05;
     pub const FETCH_RELAY_LIST_SUB: u8 = 0x06;
+    pub const SUB_07: u8 = 0x07;
+    pub const SUB_08: u8 = 0x08;
     pub const KICK_MEMBER_SUB: u8 = 0x09;
     pub const LEAVE_GUILD_SUB: u8 = 0x0a;
+    pub const SUB_0B: u8 = 0x0b;
+    pub const SUB_0C: u8 = 0x0c;
     pub const UPDATE_RULE_SUB: u8 = 0x0d;
     pub const POST_NOTICE_SUB: u8 = 0x0e;
+    pub const SUB_0F: u8 = 0x0f;
+    pub const SUB_10: u8 = 0x10;
+    pub const SUB_11: u8 = 0x11;
+    pub const QUERY_BASE_BY_HASH_SUB: u8 = 0x13;
+    pub const SUB_14: u8 = 0x14;
+    pub const SUB_15: u8 = 0x15;
+    pub const SUB_16: u8 = 0x16;
+    pub const SUB_17: u8 = 0x17;
+    pub const SUB_18: u8 = 0x18;
+    pub const SUB_19: u8 = 0x19;
+    pub const SUB_1A: u8 = 0x1a;
     pub const REFRESH_BASE_INFO_SUB: u8 = 0x1b;
+    pub const SUB_1C: u8 = 0x1c;
     pub const QUERY_ALL_EVENTS_SUB: u8 = 0x1d;
+    pub const SUB_1E: u8 = 0x1e;
+    pub const SUB_1F: u8 = 0x1f;
     pub const MIN_SIZE: usize = 6;
     pub const MAX_SIZE: usize = 65536;
 }
@@ -1566,6 +1667,96 @@ impl EncodePacket for C2sNewTongHandler {
                 Self::QUERY_ALL_EVENTS_SUB,
                 Self::MAX_SIZE,
             ),
+            Self::CreateTong(payload) => {
+                write_tong_c2s_header(writer, Self::CREATE_TONG_SUB, 199)?;
+                writer.write_fixed_tcvn3_str(&payload.tong_name, 32);
+                writer.write_fixed_tcvn3_str(&payload.faction_or_title, 32);
+                writer.write_fixed_tcvn3_str(&payload.declaration, 129);
+                Ok(())
+            }
+            Self::Sub02 { param1, param2 } => {
+                write_tong_c2s_header(writer, Self::SUB_02, 10)?;
+                writer.write_u16_le(*param1);
+                writer.write_u16_le(*param2);
+                Ok(())
+            }
+            Self::Sub07 { param } => {
+                write_tong_c2s_header(writer, Self::SUB_07, 10)?;
+                writer.write_u32_le(*param);
+                Ok(())
+            }
+            Self::Sub08 { param1, param2 } => {
+                write_tong_c2s_header(writer, Self::SUB_08, 14)?;
+                writer.write_u32_le(*param1);
+                writer.write_u32_le(*param2);
+                Ok(())
+            }
+            Self::Sub0b(payload) => {
+                write_tong_c2s_header(writer, Self::SUB_0B, 150)?;
+                writer.write_fixed_tcvn3_str(&payload.name_a, 32);
+                writer.write_fixed_tcvn3_str(&payload.name_b, 32);
+                writer.write_fixed_tcvn3_str(&payload.str_a, 32);
+                writer.write_fixed_tcvn3_str(&payload.str_b, 32);
+                writer.write_u32_le(payload.param1);
+                writer.write_u32_le(payload.param2);
+                writer.write_u32_le(payload.param3);
+                writer.write_u32_le(payload.param4);
+                Ok(())
+            }
+            Self::Sub0c { target_name, param } => {
+                write_tong_c2s_header(writer, Self::SUB_0C, 42)?;
+                writer.write_fixed_tcvn3_str(target_name, 32);
+                writer.write_u32_le(*param);
+                Ok(())
+            }
+            Self::Sub0f { target_name, param } => {
+                write_tong_c2s_header(writer, Self::SUB_0F, 42)?;
+                writer.write_fixed_tcvn3_str(target_name, 32);
+                writer.write_u32_le(*param);
+                Ok(())
+            }
+            Self::Sub10 => encode_empty_sub(writer, Self::OPCODE, Self::SUB_10, Self::MAX_SIZE),
+            Self::Sub11 => encode_empty_sub(writer, Self::OPCODE, Self::SUB_11, Self::MAX_SIZE),
+            Self::QueryBaseByHash { tong_hash } => {
+                write_tong_c2s_header(writer, Self::QUERY_BASE_BY_HASH_SUB, 10)?;
+                writer.write_u32_le(*tong_hash);
+                Ok(())
+            }
+            Self::Sub14 { entries } => encode_tong_entries(writer, Self::SUB_14, entries),
+            Self::Sub15 { entries } => encode_tong_entries(writer, Self::SUB_15, entries),
+            Self::Sub16 { entries } => encode_tong_entries(writer, Self::SUB_16, entries),
+            Self::Sub17 { entries } => encode_tong_entries(writer, Self::SUB_17, entries),
+            Self::Sub18 { flag, param } => {
+                write_tong_c2s_header(writer, Self::SUB_18, 11)?;
+                writer.write_u8(*flag);
+                writer.write_u32_le(*param);
+                Ok(())
+            }
+            Self::Sub19 { param1, param2 } => {
+                write_tong_c2s_header(writer, Self::SUB_19, 10)?;
+                writer.write_u16_le(*param1);
+                writer.write_u16_le(*param2);
+                Ok(())
+            }
+            Self::Sub1a { param } => {
+                write_tong_c2s_header(writer, Self::SUB_1A, 10)?;
+                writer.write_u32_le(*param);
+                Ok(())
+            }
+            Self::Sub1c(payload) => {
+                write_tong_c2s_header(writer, Self::SUB_1C, 78)?;
+                writer.write_fixed_tcvn3_str(&payload.str_a, 32);
+                writer.write_fixed_tcvn3_str(&payload.str_b, 32);
+                writer.write_u32_le(payload.param1);
+                writer.write_u32_le(payload.param2);
+                Ok(())
+            }
+            Self::Sub1e => encode_empty_sub(writer, Self::OPCODE, Self::SUB_1E, Self::MAX_SIZE),
+            Self::Sub1f { param } => {
+                write_tong_c2s_header(writer, Self::SUB_1F, 10)?;
+                writer.write_u32_le(*param);
+                Ok(())
+            }
         }
     }
 }
@@ -1633,10 +1824,228 @@ impl DecodePacket for C2sNewTongHandler {
                 check_exact_len(Self::OPCODE, 6, total_len)?;
                 Ok(Self::QueryAllEvents)
             }
+            Self::CREATE_TONG_SUB => {
+                check_exact_len(Self::OPCODE, 199, total_len)?;
+                Ok(Self::CreateTong(Box::new(C2sTongCreatePayload {
+                    tong_name: reader.read_fixed_tcvn3_str(32)?,
+                    faction_or_title: reader.read_fixed_tcvn3_str(32)?,
+                    declaration: reader.read_fixed_tcvn3_str(129)?,
+                })))
+            }
+            Self::SUB_02 => {
+                check_exact_len(Self::OPCODE, 10, total_len)?;
+                Ok(Self::Sub02 {
+                    param1: reader.read_u16_le()?,
+                    param2: reader.read_u16_le()?,
+                })
+            }
+            Self::SUB_07 => {
+                check_exact_len(Self::OPCODE, 10, total_len)?;
+                Ok(Self::Sub07 {
+                    param: reader.read_u32_le()?,
+                })
+            }
+            Self::SUB_08 => {
+                check_exact_len(Self::OPCODE, 14, total_len)?;
+                Ok(Self::Sub08 {
+                    param1: reader.read_u32_le()?,
+                    param2: reader.read_u32_le()?,
+                })
+            }
+            Self::SUB_0B => {
+                check_exact_len(Self::OPCODE, 150, total_len)?;
+                Ok(Self::Sub0b(Box::new(C2sTongSub0bPayload {
+                    name_a: reader.read_fixed_tcvn3_str(32)?,
+                    name_b: reader.read_fixed_tcvn3_str(32)?,
+                    str_a: reader.read_fixed_tcvn3_str(32)?,
+                    str_b: reader.read_fixed_tcvn3_str(32)?,
+                    param1: reader.read_u32_le()?,
+                    param2: reader.read_u32_le()?,
+                    param3: reader.read_u32_le()?,
+                    param4: reader.read_u32_le()?,
+                })))
+            }
+            Self::SUB_0C => {
+                check_exact_len(Self::OPCODE, 42, total_len)?;
+                Ok(Self::Sub0c {
+                    target_name: reader.read_fixed_tcvn3_str(32)?,
+                    param: reader.read_u32_le()?,
+                })
+            }
+            Self::SUB_0F => {
+                check_exact_len(Self::OPCODE, 42, total_len)?;
+                Ok(Self::Sub0f {
+                    target_name: reader.read_fixed_tcvn3_str(32)?,
+                    param: reader.read_u32_le()?,
+                })
+            }
+            Self::SUB_10 => {
+                check_exact_len(Self::OPCODE, 6, total_len)?;
+                Ok(Self::Sub10)
+            }
+            Self::SUB_11 => {
+                check_exact_len(Self::OPCODE, 6, total_len)?;
+                Ok(Self::Sub11)
+            }
+            Self::QUERY_BASE_BY_HASH_SUB => {
+                check_exact_len(Self::OPCODE, 10, total_len)?;
+                Ok(Self::QueryBaseByHash {
+                    tong_hash: reader.read_u32_le()?,
+                })
+            }
+            Self::SUB_14 => Ok(Self::Sub14 {
+                entries: decode_tong_entries(reader, total_len)?,
+            }),
+            Self::SUB_15 => Ok(Self::Sub15 {
+                entries: decode_tong_entries(reader, total_len)?,
+            }),
+            Self::SUB_16 => Ok(Self::Sub16 {
+                entries: decode_tong_entries(reader, total_len)?,
+            }),
+            Self::SUB_17 => Ok(Self::Sub17 {
+                entries: decode_tong_entries(reader, total_len)?,
+            }),
+            Self::SUB_18 => {
+                check_exact_len(Self::OPCODE, 11, total_len)?;
+                Ok(Self::Sub18 {
+                    flag: reader.read_u8()?,
+                    param: reader.read_u32_le()?,
+                })
+            }
+            Self::SUB_19 => {
+                check_exact_len(Self::OPCODE, 10, total_len)?;
+                Ok(Self::Sub19 {
+                    param1: reader.read_u16_le()?,
+                    param2: reader.read_u16_le()?,
+                })
+            }
+            Self::SUB_1A => {
+                check_exact_len(Self::OPCODE, 10, total_len)?;
+                Ok(Self::Sub1a {
+                    param: reader.read_u32_le()?,
+                })
+            }
+            Self::SUB_1C => {
+                check_exact_len(Self::OPCODE, 78, total_len)?;
+                Ok(Self::Sub1c(Box::new(C2sTongSub1cPayload {
+                    str_a: reader.read_fixed_tcvn3_str(32)?,
+                    str_b: reader.read_fixed_tcvn3_str(32)?,
+                    param1: reader.read_u32_le()?,
+                    param2: reader.read_u32_le()?,
+                })))
+            }
+            Self::SUB_1E => {
+                check_exact_len(Self::OPCODE, 6, total_len)?;
+                Ok(Self::Sub1e)
+            }
+            Self::SUB_1F => {
+                check_exact_len(Self::OPCODE, 10, total_len)?;
+                Ok(Self::Sub1f {
+                    param: reader.read_u32_le()?,
+                })
+            }
             invalid => Err(ProtocolError::InvalidSubOpcode {
                 opcode: Self::OPCODE,
                 sub_opcode: invalid,
             }),
         }
+    }
+}
+
+fn write_tong_c2s_header(
+    writer: &mut PacketWriter,
+    sub_opcode: u8,
+    total_len: usize,
+) -> Result<(), ProtocolError> {
+    writer.write_s2c_variable_u32_header(
+        C2sNewTongHandler::OPCODE,
+        total_len,
+        Some(C2sNewTongHandler::MAX_SIZE),
+    )?;
+    writer.write_u8(sub_opcode);
+    Ok(())
+}
+
+fn encode_tong_entries(
+    writer: &mut PacketWriter,
+    sub_opcode: u8,
+    entries: &[(u8, u32)],
+) -> Result<(), ProtocolError> {
+    if entries.is_empty() || entries.len() > 2 {
+        return Err(ProtocolError::LengthMismatch {
+            opcode: C2sNewTongHandler::OPCODE,
+            expected: 12,
+            actual: 7 + entries.len() * 5,
+        });
+    }
+    write_tong_c2s_header(writer, sub_opcode, 7 + entries.len() * 5)?;
+    writer.write_u8(entries.len() as u8);
+    for &(kind, value) in entries {
+        writer.write_u8(kind);
+        writer.write_u32_le(value);
+    }
+    Ok(())
+}
+
+fn decode_tong_entries(
+    reader: &mut PacketReader<'_>,
+    total_len: usize,
+) -> Result<Vec<(u8, u32)>, ProtocolError> {
+    check_min_len(C2sNewTongHandler::OPCODE, 7, total_len)?;
+    let count = reader.read_u8()? as usize;
+    if count == 0 || count > 2 {
+        return Err(ProtocolError::LengthMismatch {
+            opcode: C2sNewTongHandler::OPCODE,
+            expected: 12,
+            actual: total_len,
+        });
+    }
+    check_exact_len(C2sNewTongHandler::OPCODE, 7 + count * 5, total_len)?;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        out.push((reader.read_u8()?, reader.read_u32_le()?));
+    }
+    Ok(out)
+}
+
+/// Signals client UI to refresh guild/tong base state (`S2C 0x78`, Fixed 1 B).
+/// Legacy anchor: `z_unpacked.exe 0x004e2940`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct S2cTongBaseRefresh;
+
+impl S2cTongBaseRefresh {
+    pub const OPCODE: u8 = S2cOpcode::TongBaseRefresh as u8;
+    pub const PACKET_SIZE: usize = 1;
+}
+
+impl GamePacket for S2cTongBaseRefresh {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cTongBaseRefresh {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cTongBaseRefresh {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownS2cOpcode(op));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        Ok(Self)
     }
 }

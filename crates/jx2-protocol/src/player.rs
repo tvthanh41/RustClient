@@ -940,3 +940,402 @@ impl DecodePacket for S2cPlayerCharmSync {
         Ok(Self { head, charm, tail })
     }
 }
+
+/// Player faction sync (`S2C 0x41`, Fixed 2 B). Legacy anchor: `z_unpacked.exe 0x004eb3c0 -> 0x004abf00`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cPlayerFactionSync {
+    pub faction: u8,
+}
+
+impl S2cPlayerFactionSync {
+    pub const OPCODE: u8 = S2cOpcode::PlayerFactionSync as u8;
+    pub const PACKET_SIZE: usize = 2;
+
+    #[inline]
+    pub const fn new(faction: u8) -> Self {
+        Self { faction }
+    }
+}
+
+impl GamePacket for S2cPlayerFactionSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cPlayerFactionSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.faction);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cPlayerFactionSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownS2cOpcode(op));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        Ok(Self {
+            faction: reader.read_u8()?,
+        })
+    }
+}
+
+/// NPC/Player attribute table setter (`S2C 0x70`, Fixed 13 B).
+/// Legacy anchor: `z_unpacked.exe 0x004eab70 -> KAttrTable::Set(attr_id, value, 0)` on `npc+0x2f4`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cAttributeSetSync {
+    pub npc_id: u32,
+    pub attr_id: u32,
+    pub value: i32,
+}
+
+impl S2cAttributeSetSync {
+    pub const OPCODE: u8 = S2cOpcode::Unverified0x70 as u8;
+    pub const PACKET_SIZE: usize = 13;
+
+    #[inline]
+    pub const fn new(npc_id: u32, attr_id: u32, value: i32) -> Self {
+        Self {
+            npc_id,
+            attr_id,
+            value,
+        }
+    }
+}
+
+impl GamePacket for S2cAttributeSetSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cAttributeSetSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.npc_id);
+        writer.write_u32_le(self.attr_id);
+        writer.write_i32_le(self.value);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cAttributeSetSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownS2cOpcode(op));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        Ok(Self {
+            npc_id: reader.read_u32_le()?,
+            attr_id: reader.read_u32_le()?,
+            value: reader.read_i32_le()?,
+        })
+    }
+}
+
+/// Anti-addiction / fatigue playtime sync (`S2C 0x8d`, Fixed 13 B).
+/// Legacy anchor: `z_unpacked.exe 0x004ed6d0 -> 0x005a6d50` (`player+0x65f0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cAntiAddictionSync {
+    pub kind: u32,
+    pub value_lo: u32,
+    pub value_hi: u32,
+}
+
+impl S2cAntiAddictionSync {
+    pub const OPCODE: u8 = S2cOpcode::AntiAddictionSync as u8;
+    pub const PACKET_SIZE: usize = 13;
+
+    #[inline]
+    pub const fn new(kind: u32, value_lo: u32, value_hi: u32) -> Self {
+        Self {
+            kind,
+            value_lo,
+            value_hi,
+        }
+    }
+}
+
+impl GamePacket for S2cAntiAddictionSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cAntiAddictionSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.kind);
+        writer.write_u32_le(self.value_lo);
+        writer.write_u32_le(self.value_hi);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cAntiAddictionSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownS2cOpcode(op));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        Ok(Self {
+            kind: reader.read_u32_le()?,
+            value_lo: reader.read_u32_le()?,
+            value_hi: reader.read_u32_le()?,
+        })
+    }
+}
+
+/// Player persistent save-blob slice (`S2C 0x92`, Fixed 1028 B).
+/// Legacy anchor: `z_unpacked.exe 0x004ed8e0 -> 0x005cb900` (`player+0x13658 + cat*0x400`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cPlayerSaveBlobSync {
+    pub category: u8,
+    pub data_len: i16,
+    /// Full 1024-byte wire buffer (live servers emit stack padding past `data_len`).
+    pub data: [u8; 1024],
+}
+
+impl S2cPlayerSaveBlobSync {
+    pub const OPCODE: u8 = S2cOpcode::PlayerSaveBlobSync as u8;
+    pub const PACKET_SIZE: usize = 1028;
+
+    #[inline]
+    pub const fn new(category: u8, data_len: i16, data: [u8; 1024]) -> Self {
+        Self {
+            category,
+            data_len,
+            data,
+        }
+    }
+
+    /// Returns the valid slice `[..data_len.clamp(0, 1024)]` matching client bounds clamping.
+    #[inline]
+    pub fn active_slice(&self) -> &[u8] {
+        let len = self.data_len.clamp(0, 1024) as usize;
+        &self.data[..len]
+    }
+}
+
+impl GamePacket for S2cPlayerSaveBlobSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cPlayerSaveBlobSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.category);
+        writer.write_i16_le(self.data_len);
+        writer.write_fixed_array(self.data);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cPlayerSaveBlobSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownS2cOpcode(op));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        let category = reader.read_u8()?;
+        let data_len = reader.read_i16_le()?;
+        let data = reader.read_fixed_array::<1024>()?;
+        Ok(Self {
+            category,
+            data_len,
+            data,
+        })
+    }
+}
+
+/// View another player's equipment (`C2S 0x3a`, Fixed 5 B).
+/// Legacy anchor: `z_unpacked.exe 0x0051f440`, `SO2GameSvrD 0x00669ca4`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sViewEquip {
+    pub target_npc_id: u32,
+}
+
+impl C2sViewEquip {
+    pub const OPCODE: u8 = C2sOpcode::ViewEquip as u8;
+    pub const PACKET_SIZE: usize = 5;
+}
+
+impl GamePacket for C2sViewEquip {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sViewEquip {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.target_npc_id);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sViewEquip {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let op = reader.read_u8()?;
+        if op != Self::OPCODE {
+            return Err(ProtocolError::UnknownC2sOpcode(op));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        Ok(Self {
+            target_npc_id: reader.read_u32_le()?,
+        })
+    }
+}
+
+/// Gest convention operation (`C2S 0x5b`, Fixed 6 B). Legacy anchor: `z_unpacked.exe 0x0050c030`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sGestConventionOperation {
+    pub op: u8,
+    pub param: u32,
+}
+
+impl C2sGestConventionOperation {
+    pub const OPCODE: u8 = C2sOpcode::GestConventionOperation as u8;
+    pub const PACKET_SIZE: usize = 6;
+}
+
+impl GamePacket for C2sGestConventionOperation {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sGestConventionOperation {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.op);
+        writer.write_u32_le(self.param);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sGestConventionOperation {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let op_byte = reader.read_u8()?;
+        if op_byte != Self::OPCODE {
+            return Err(ProtocolError::UnknownC2sOpcode(op_byte));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        Ok(Self {
+            op: reader.read_u8()?,
+            param: reader.read_u32_le()?,
+        })
+    }
+}
+
+/// Gest convention rank operation (`C2S 0x5c`, Fixed 10 B). Legacy anchor: `z_unpacked.exe 0x005234b2`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sGestConventionRankOp {
+    pub op: u8,
+    pub param1: u16,
+    pub param2: u16,
+    pub param3: u32,
+}
+
+impl C2sGestConventionRankOp {
+    pub const OPCODE: u8 = C2sOpcode::GestConventionRankOp as u8;
+    pub const PACKET_SIZE: usize = 10;
+}
+
+impl GamePacket for C2sGestConventionRankOp {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sGestConventionRankOp {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.op);
+        writer.write_u16_le(self.param1);
+        writer.write_u16_le(self.param2);
+        writer.write_u32_le(self.param3);
+        Ok(())
+    }
+}
+
+impl DecodePacket for C2sGestConventionRankOp {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let op_byte = reader.read_u8()?;
+        if op_byte != Self::OPCODE {
+            return Err(ProtocolError::UnknownC2sOpcode(op_byte));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        Ok(Self {
+            op: reader.read_u8()?,
+            param1: reader.read_u16_le()?,
+            param2: reader.read_u16_le()?,
+            param3: reader.read_u32_le()?,
+        })
+    }
+}

@@ -102,3 +102,20 @@ Additional `RawUnknown` S2C slots in `S2cOpcode`: `0x61(-1)`, `0x63(-1)`, `0x68(
 
 - **`U-23-PROTO-1`:** Exact field structs inside the 53 uncaptured S2C opcodes and 9 uncaptured C2S opcodes require Ghidra/pcap disassembly of each `KProtocolProcess` handler VA beyond `0x41, 0x4c, 0x55, 0x70, 0x78, 0x80, 0x8d, 0x92, 0x9b, 0x9d` before `Task-23-00A` writes wire codecs for any opcode not yet captured live.
 - **`U-23-PROTO-2`:** Exact C2S friend/relation/marriage opcodes (whether multiplexed over `0x71`/`0x4b` or dedicated `0x4e`/`0x72`/`0x73`) must be confirmed from `z_unpacked.exe` before wiring `KUiChatCentre` mutations (`Task-23-04A`).
+
+---
+
+## Addendum 2026-12-15 — `TASK-23-00A` Disassembly & Codec Implementation Notes
+
+1. **Added `S2cOpcode` & `C2sOpcode` Table Coverage (`opcode.rs`):**
+   - Registered the 7 missing `S2cOpcode` variants (`0x4c NpcBattleStateSync`, `0x78 TongBaseRefresh`, `0x80 ServerGateMessageSync`, `0x8d AntiAddictionSync`, `0x92 PlayerSaveBlobSync`, `0x9b SubsystemDataSync`, `0x9d UiNoticeSync`) matching `G_N_S2C_PROTOCOL_SIZE`.
+   - Registered the 9 missing `C2sOpcode` placeholder variants (`Unverified0x2f`, `Unverified0x4e`, `Unverified0x4f`, `Unverified0x56`, `Unverified0x5d`, `Unverified0x5e`, `Unverified0x70`, `Unverified0x72`, `Unverified0x73`) matching `G_N_PROTOCOL_SIZE` (`-1` except `0x4f=9`, `0x5d=1`, `0x5e=33`), dispatching as `ClientPacket::RawUnknown`.
+2. **Verified S2C Codecs Implemented:**
+   - `0x3a` (`S2cPlayerPkSync`): preserved `pub sub_cmd: u8` + `pub payload: Vec<u8>` and added typed `S2cPlayerPkSubCmd` (`sub_cmd 1..=5`), verifying `sub_cmd = 2` at `z_unpacked.exe 0x0053c520` (`+0x06 reserved:u8, +0x07 challenger_npc_id:u32 LE`).
+   - `0x41` (`S2cPlayerFactionSync`, `0x004eb3c0`, 2 B), `0x4c` (`S2cNpcBattleStateSync`, `0x004e2760`, 6 B), `0x55` (`S2cNotifyBig`, `0x004ec6b0`, 25 B), `0x70` (`S2cAttributeSetSync`, `0x004eab70`, 13 B), `0x78` (`S2cTongBaseRefresh`, `0x004e2940`, 1 B), `0x80` (`S2cServerGateMessageSync`, `0x004e40c0`, sub `0..=3`), `0x8d` (`S2cAntiAddictionSync`, `0x004ed6d0`, 13 B), `0x92` (`S2cPlayerSaveBlobSync`, `0x004ed8e0`, 1028 B), `0x9b` (`S2cSubsystemDataSync`, `0x004ee030 -> 0x0051d6a0`, `entry_count x 68 B` + tail), `0x9d` (`S2cUiNoticeSync`, `0x004ee0c0`, 41 B), and `0x33/0x17` (`S2cGTaskNotify`, 10 B).
+   - Live `enter_world_frame1.bin` (`5x PlayerSaveBlobSync`) and `enter_world_frame3.bin` (`0x4c, 0x78, 0x80/3, 0x9b, 0x9d`) now decode with `unknown_s2c_opcodes == 0` and round-trip byte-for-byte.
+3. **Verified C2S Codecs & `C2S 0x48` Tong Sub-Commands Implemented:**
+   - Implemented typed codecs for `0x2c..=0x2e, 0x30..=0x33, 0x3a, 0x3d..=0x3f, 0x50, 0x53, 0x58..=0x5c, 0x61..=0x62, 0x64, 0x69, 0x6b..=0x6f` from `z_unpacked.exe` client builders (`0x00507de0..0x005d80c0`). Excluded `0x2f` and `0x4b` (blocked by `U-2` in `chat-screen-contract.md`).
+   - Added the 20 verified `C2S 0x48` Tong sub-commands (`0x01, 0x02, 0x07, 0x08, 0x0b, 0x0c, 0x0f..=0x11, 0x13..=0x1a, 0x1c, 0x1e, 0x1f`) verified in `z_unpacked.exe 0x00559420..0x0055aa15`; boxed the 3 large multi-string variants (`CreateTong`, `Sub0b`, `Sub1c`) so `size_of::<ClientPacket>() <= 64` bytes.
+4. **Remaining Unknowns (`U-23-PROTO-3`):**
+   - **`U-23-PROTO-3`:** Standalone top-level `C2S 0x68` (`FightTeamNotify`) and `C2S 0x6a` (`WantedBossHandler`) were not observed in `z_unpacked.exe 0x00508300..0x0050d500` (`0x005086c0` and `0x0050d120` instead emit `[0x26, 0x68]` and `[0x26, 0x6a]` under `C2S 0x26` `Notify`). Top-level `0x68` and `0x6a` remain `ClientPacket::RawUnknown` until server-side `SO2GameSvrD` dispatch handlers are disassembled. `S2C 0x3e` stays at its 6 decoded sub-cmds (`0x00, 0x01, 0x04, 0x09, 0x0a, 0x0c`), and `S2C 0x62` / `S2C 0x7f` non-UI sub-cmds remain `UnknownSub` / `IncrementalUpdate` / `Control` until consuming feature tasks verify them (`U-23-PROTO-1`).

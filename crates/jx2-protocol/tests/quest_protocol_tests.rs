@@ -1,6 +1,6 @@
 use jx2_protocol::{
     validate_c2s_frame, validate_s2c_frame, C2sNotify, C2sNotifyEnvelope, C2sRandomTaskCallBack,
-    ClientPacket, ProtocolDispatcher, ProtocolError, S2cGTaskStateSync, S2cOpcode,
+    ClientPacket, ProtocolDispatcher, ProtocolError, S2cGTaskNotify, S2cGTaskStateSync, S2cOpcode,
     S2cSyncTaskValue, S2cTaskProgressPacked, S2cTaskProgressText, ServerPacket,
 };
 
@@ -54,8 +54,20 @@ fn gtask_state_sync_splits_packed_fields() {
     let encoded = dispatcher.encode_s2c(&packet).expect("encode 0x33/0x18");
     assert_eq!(encoded.as_ref(), &frame);
 
-    let other_sub = [0x33, 0x17, 1, 2, 3, 0, 4, 0, 0, 0];
-    let other_packet = dispatcher.decode_s2c(&other_sub).expect("decode 0x33/0x17");
+    let gtask_sub = [0x33, 0x17, 1, 2, 3, 0, 4, 0, 0, 0];
+    let gtask_packet = dispatcher.decode_s2c(&gtask_sub).expect("decode 0x33/0x17");
+    assert_eq!(
+        gtask_packet,
+        ServerPacket::GTaskNotify(S2cGTaskNotify {
+            param_a: 1,
+            param_b: 2,
+            param_c: 3,
+            param_d: 4,
+        })
+    );
+
+    let other_sub = [0x33, 0x19, 1, 2, 3, 0, 4, 0, 0, 0];
+    let other_packet = dispatcher.decode_s2c(&other_sub).expect("decode 0x33/0x19");
     assert!(matches!(other_packet, ServerPacket::PlayerAttr2Sync(_)));
 }
 
