@@ -87,6 +87,8 @@ pub struct SkillCombatRow {
     pub next_skill_id: u16,
     pub next_skill_wait_time: i32,
     pub following_skill_id: u16,
+    pub following_skill_burst_mode: i32,
+    pub following_skill_target_type: i32,
     pub sub_skill1_id: u16,
     pub sub_skill2_id: u16,
     pub weapon_limit: i32,
@@ -124,6 +126,8 @@ impl Default for SkillCombatRow {
             next_skill_id: 0,
             next_skill_wait_time: 0,
             following_skill_id: 0,
+            following_skill_burst_mode: 0,
+            following_skill_target_type: 0,
             sub_skill1_id: 0,
             sub_skill2_id: 0,
             weapon_limit: -1,
@@ -265,6 +269,8 @@ struct HeaderColumns {
     next_skill_id: Option<usize>,
     next_skill_wait_time: Option<usize>,
     following_skill_id: Option<usize>,
+    following_skill_burst_mode: Option<usize>,
+    following_skill_target_type: Option<usize>,
     sub_skill1_id: Option<usize>,
     sub_skill2_id: Option<usize>,
     weapon_limit: Option<usize>,
@@ -304,6 +310,8 @@ impl HeaderColumns {
         let mut next_skill_id = None;
         let mut next_skill_wait_time = None;
         let mut following_skill_id = None;
+        let mut following_skill_burst_mode = None;
+        let mut following_skill_target_type = None;
         let mut sub_skill1_id = None;
         let mut sub_skill2_id = None;
         let mut weapon_limit = None;
@@ -344,6 +352,8 @@ impl HeaderColumns {
                 "NextSkillID" => next_skill_id = Some(idx),
                 "NextSkillWaitTime" => next_skill_wait_time = Some(idx),
                 "FollowingSkillID" => following_skill_id = Some(idx),
+                "FollowingSkillBurstMode" => following_skill_burst_mode = Some(idx),
+                "FollowingSkillTargetType" => following_skill_target_type = Some(idx),
                 "SubSkill1ID" => sub_skill1_id = Some(idx),
                 "SubSkill2ID" => sub_skill2_id = Some(idx),
                 "WeaponLimit" => weapon_limit = Some(idx),
@@ -396,6 +406,8 @@ impl HeaderColumns {
             next_skill_id,
             next_skill_wait_time,
             following_skill_id,
+            following_skill_burst_mode,
+            following_skill_target_type,
             sub_skill1_id,
             sub_skill2_id,
             weapon_limit,
@@ -657,6 +669,12 @@ impl SkillTable {
                     following_skill_id: cols.following_skill_id.map_or(0, |idx| {
                         u16::try_from(parse_cell_i32(&cells, idx, 0)).unwrap_or(0)
                     }),
+                    following_skill_burst_mode: cols
+                        .following_skill_burst_mode
+                        .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
+                    following_skill_target_type: cols
+                        .following_skill_target_type
+                        .map_or(0, |idx| parse_cell_i32(&cells, idx, 0)),
                     sub_skill1_id: cols.sub_skill1_id.map_or(0, |idx| {
                         u16::try_from(parse_cell_i32(&cells, idx, 0)).unwrap_or(0)
                     }),
@@ -1506,5 +1524,30 @@ mod tests {
         let row112 = minimal.combat_row(112).expect("skill 112 combat row");
         assert_eq!(row112.missle_reference_frame, 0);
         assert_eq!(row112.sub_skill1_id, 0);
+    }
+
+    #[test]
+    fn parses_following_skill_chain_columns_with_zero_defaults() {
+        let tsv = concat!(
+            "ID\tType\tFollowingSkillID\tFollowingSkillBurstMode\tFollowingSkillTargetType\n",
+            "30235\t20\t993\t1\t2\n",
+            "30236\t20\t\t\t\n",
+        );
+        let table = SkillTable::parse(tsv.as_bytes());
+        let row30235 = table.combat_row(30235).expect("skill 30235 combat row");
+        assert_eq!(row30235.following_skill_id, 993);
+        assert_eq!(row30235.following_skill_burst_mode, 1);
+        assert_eq!(row30235.following_skill_target_type, 2);
+
+        let row30236 = table.combat_row(30236).expect("skill 30236 combat row");
+        assert_eq!(row30236.following_skill_id, 0);
+        assert_eq!(row30236.following_skill_burst_mode, 0);
+        assert_eq!(row30236.following_skill_target_type, 0);
+
+        let minimal = SkillTable::parse(b"ID\tType\n30237\t20\n");
+        let row30237 = minimal.combat_row(30237).expect("skill 30237 combat row");
+        assert_eq!(row30237.following_skill_id, 0);
+        assert_eq!(row30237.following_skill_burst_mode, 0);
+        assert_eq!(row30237.following_skill_target_type, 0);
     }
 }

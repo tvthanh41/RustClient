@@ -900,9 +900,13 @@ fn compute_scaled_burst_or_ankylose_matches_legacy_branches_and_gates() {
         compute_scaled_burst_or_ankylose(18, 1, 0, true, 150, 100, 40),
         12
     );
-    // Negative skill_speed_percent falls back to f_rate = 1.0 (unscaled).
+    // Negative skill_speed_percent negates without cast_speed (-1 -> 0.01 clamped to 0.05 -> 360; -100 -> 1.0 -> 18).
     assert_eq!(
         compute_scaled_burst_or_ankylose(18, 1, 0, false, -1, 100, 40),
+        360
+    );
+    assert_eq!(
+        compute_scaled_burst_or_ankylose(18, 1, 0, false, -100, 100, 40),
         18
     );
 

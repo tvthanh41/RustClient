@@ -7108,6 +7108,84 @@ impl GameSession {
             .is_some_and(|entity| Self::is_transient_attack_block(entity.doing))
     }
 
+    fn is_target_type1_live_hostile(&self, skill_id: u16, target_dw_id: u32) -> bool {
+        let Some(combat_row) = self.sim.world.skills.combat_row(skill_id) else {
+            return false;
+        };
+        if combat_row.target_type != 1 {
+            return false;
+        }
+        let Some(skill_def) = self.sim.world.skills.get(skill_id) else {
+            return false;
+        };
+        if skill_def.skill_type == 8 {
+            return false;
+        }
+        let Some(local_key) = self.sim.world.local_player else {
+            return false;
+        };
+        let Some(target_key) = self.sim.world.get_by_dw_id(target_dw_id) else {
+            return false;
+        };
+        let Some(target_entity) = self.sim.world.get(target_key) else {
+            return false;
+        };
+        if matches!(target_entity.doing, NpcDoing::Death | NpcDoing::Corpse) {
+            return false;
+        }
+        self.is_target_hostile(local_key, target_key)
+    }
+
+    fn resolve_skill_raw_max_range_mps(&self, skill_id: u16) -> i32 {
+        let actor_alive = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .is_some_and(|actor| !matches!(actor.doing, NpcDoing::Death | NpcDoing::Corpse));
+        let equipped_weapon_detail_type = self
+            .equipment_view()
+            .and_then(|view| view.equipped(EquipmentSlot::new(2)))
+            .map(|placed| u16::from(placed.item.key.detail));
+        let effective_roster = self.effective_skill_roster();
+        self.resolve_skill_level_and_range(
+            skill_id,
+            actor_alive,
+            equipped_weapon_detail_type,
+            &effective_roster,
+        )
+        .3
+    }
+
+    fn entity_distance_mps(&self, target_dw_id: u32) -> Option<i32> {
+        let local_key = self.sim.world.local_player?;
+        let actor = self.sim.world.get(local_key)?;
+        let target_key = self.sim.world.get_by_dw_id(target_dw_id)?;
+        let target_entity = self.sim.world.get(target_key)?;
+        let actor_pos = actor.mps_pos();
+        let target_pos = target_entity.mps_pos();
+        Some(jx2_combat::mps_distance(
+            (actor_pos.x, actor_pos.y),
+            (target_pos.x, target_pos.y),
+        ))
+    }
+
+    fn target_type1_hostile_out_of_range(
+        &self,
+        skill_id: u16,
+        target_dw_id: u32,
+    ) -> Option<(i32, i32)> {
+        if !self.is_target_type1_live_hostile(skill_id, target_dw_id) {
+            return None;
+        }
+        let max_range_mps = self.resolve_skill_raw_max_range_mps(skill_id);
+        if max_range_mps <= 0 {
+            return None;
+        }
+        let distance_mps = self.entity_distance_mps(target_dw_id)?;
+        (distance_mps > max_range_mps).then_some((distance_mps, max_range_mps))
+    }
+
     // See docs/evidence/left-click-auto-attack-and-burst-time-gate.md (§2, `KNpc::SetActiveSkill` / `KNpc::DoAttack`).
     fn cast_targeted_or_chase(
         &mut self,
@@ -7115,8 +7193,24 @@ impl GameSession {
         target_dw_id: u32,
         continue_attack: bool,
     ) -> CombatInputOutcome {
-        let (decision, range_mps) =
-            self.request_cast_inner(skill_id, CastTarget::Entity(target_dw_id), false);
+        let (decision, range_mps) = if let Some((distance_mps, raw_range_mps)) =
+            self.target_type1_hostile_out_of_range(skill_id, target_dw_id)
+        {
+            let (precheck, range_mps) =
+                self.check_cast_with_range(skill_id, CastTarget::Entity(target_dw_id));
+            match precheck {
+                CastDecision::Admitted(_) => (
+                    CastDecision::Rejected(CastRejection::OutOfRange {
+                        distance_mps,
+                        max_range_mps: raw_range_mps,
+                    }),
+                    range_mps,
+                ),
+                other => (other, range_mps),
+            }
+        } else {
+            self.request_cast_inner(skill_id, CastTarget::Entity(target_dw_id), false)
+        };
         let is_leap = self
             .sim
             .world
@@ -7264,6 +7358,17 @@ impl GameSession {
                     pending.chasing = false;
                 }
             }
+            if let Some((_, max_range_mps)) =
+                self.target_type1_hostile_out_of_range(chase.skill_id, chase.target_dw_id)
+            {
+                self.pending_chase_attack = Some(PendingChaseAttack {
+                    range_mps: max_range_mps.max(1),
+                    chasing: true,
+                    ..chase
+                });
+                let _ = self.issue_move_command((target_pos.x, target_pos.y), false);
+                return true;
+            }
             self.sim.world.halt_walk_run(local_key);
             let (decision, updated_range) = self.request_cast_inner(
                 chase.skill_id,
@@ -7357,21 +7462,13 @@ impl GameSession {
         self.check_cast_with_range(skill_id, target).0
     }
 
-    fn check_cast_with_range(&self, skill_id: u16, target: CastTarget) -> (CastDecision, i32) {
-        let Some(local_key) = self.sim.world.local_player else {
-            return (CastDecision::Rejected(CastRejection::ActorUnavailable), 0);
-        };
-        let Some(actor) = self.sim.world.get(local_key) else {
-            return (CastDecision::Rejected(CastRejection::ActorUnavailable), 0);
-        };
-        let actor_alive = !matches!(actor.doing, NpcDoing::Death | NpcDoing::Corpse);
-        let actor_pos = actor.mps_pos();
-
-        let equipped_weapon = self
-            .equipment_view()
-            .and_then(|view| view.equipped(EquipmentSlot::new(2)));
-        let equipped_weapon_detail_type =
-            equipped_weapon.map(|placed| u16::from(placed.item.key.detail));
+    fn resolve_skill_level_and_range(
+        &self,
+        skill_id: u16,
+        actor_alive: bool,
+        equipped_weapon_detail_type: Option<u16>,
+        effective_roster: &jx2_combat::LocalSkillRoster,
+    ) -> (u8, bool, Option<jx2_combat::SkillLevelData>, i32) {
         let is_default_normal_attack = skill_id
             == self
                 .sim
@@ -7382,7 +7479,6 @@ impl GameSession {
         // Pass level 1 when unlearned so validate_cast reports SkillNotLearned (except the active
         // weapon's default normal attack, which is castable at level 1 without being in local_skills).
         // Map base_level > u8::MAX to 0 so is_valid_skill_level rejects instead of clamping to 255.
-        let effective_roster = self.effective_skill_roster();
         let learned_level = effective_roster.base_level(skill_id);
         let chosen_level = [self.right_skill, self.left_skill]
             .into_iter()
@@ -7408,70 +7504,89 @@ impl GameSession {
 
         let combat_row = self.sim.world.skills.combat_row(skill_id);
         let fallback_range = combat_row.map_or(0, |row| row.use_range);
-        let fallback_cast_in_city = combat_row.is_none_or(|row| row.cast_in_city);
-        let target_type = combat_row.map_or(2, |row| row.target_type);
-        let fallback_valid_object = combat_row.map_or(0, |row| row.valid_object);
-        let horse_limit = combat_row.map_or(0, |row| row.horse_limit);
-        let weapon_limit = combat_row.map_or(-1, |row| row.weapon_limit);
         let level_valid = self
             .sim
             .world
             .skills
             .is_valid_skill_level(skill_id, skill_level);
-        let vitals = actor.vital_sync;
         // Skip VFS script I/O when validate_cast will reject before range/cost evaluation.
-        let (max_range_mps, cast_in_city, valid_object, mana_cost, life_cost, stamina_cost) =
-            if actor_alive
-                && skill_def.is_some()
-                && level_valid
-                && (learned_level.is_some() || (is_default_normal_attack && skill_level == 1))
-                && skill_supported
-            {
-                match self.sim.resolve_skill_level(skill_id, skill_level) {
-                    Some(Ok(data)) => {
-                        let mana = resolve_percent_cost(
-                            data.cost_mana(),
-                            data.attr_value("cost_mana_percent").unwrap_or(0),
-                            vitals.max_mana,
-                        );
-                        let life = resolve_percent_cost(
-                            data.attr_value("cost_life_point").unwrap_or(0),
-                            data.attr_value("cost_life_percent").unwrap_or(0),
-                            vitals.max_life,
-                        );
-                        let stamina = data.attr_value("cost_stamina_point").unwrap_or(0).max(0);
-                        let valid_object = data
-                            .attr_value("skill_valid_object")
-                            .and_then(|v| u32::try_from(v).ok())
-                            .unwrap_or(fallback_valid_object);
-                        (
-                            data.attr_value("skill_use_range").unwrap_or(fallback_range),
-                            data.attr_value("skill_cast_in_city")
-                                .map_or(fallback_cast_in_city, |v| v != 0),
-                            valid_object,
-                            mana,
-                            life,
-                            stamina,
-                        )
-                    }
-                    _ => (
-                        fallback_range,
-                        fallback_cast_in_city,
-                        fallback_valid_object,
-                        0,
-                        0,
-                        0,
-                    ),
-                }
-            } else {
+        let level_data = if actor_alive
+            && skill_def.is_some()
+            && level_valid
+            && (learned_level.is_some() || (is_default_normal_attack && skill_level == 1))
+            && skill_supported
+        {
+            self.sim
+                .resolve_skill_level(skill_id, skill_level)
+                .and_then(Result::ok)
+        } else {
+            None
+        };
+        let max_range_mps = level_data
+            .as_ref()
+            .and_then(|data| data.attr_value("skill_use_range"))
+            .unwrap_or(fallback_range);
+        (skill_level, skill_supported, level_data, max_range_mps)
+    }
+
+    fn check_cast_with_range(&self, skill_id: u16, target: CastTarget) -> (CastDecision, i32) {
+        let Some(local_key) = self.sim.world.local_player else {
+            return (CastDecision::Rejected(CastRejection::ActorUnavailable), 0);
+        };
+        let Some(actor) = self.sim.world.get(local_key) else {
+            return (CastDecision::Rejected(CastRejection::ActorUnavailable), 0);
+        };
+        let actor_alive = !matches!(actor.doing, NpcDoing::Death | NpcDoing::Corpse);
+        let actor_pos = actor.mps_pos();
+
+        let equipped_weapon = self
+            .equipment_view()
+            .and_then(|view| view.equipped(EquipmentSlot::new(2)));
+        let equipped_weapon_detail_type =
+            equipped_weapon.map(|placed| u16::from(placed.item.key.detail));
+        let effective_roster = self.effective_skill_roster();
+        let (skill_level, skill_supported, level_data, max_range_mps) = self
+            .resolve_skill_level_and_range(
+                skill_id,
+                actor_alive,
+                equipped_weapon_detail_type,
+                &effective_roster,
+            );
+
+        let combat_row = self.sim.world.skills.combat_row(skill_id);
+        let fallback_cast_in_city = combat_row.is_none_or(|row| row.cast_in_city);
+        let target_type = combat_row.map_or(2, |row| row.target_type);
+        let fallback_valid_object = combat_row.map_or(0, |row| row.valid_object);
+        let horse_limit = combat_row.map_or(0, |row| row.horse_limit);
+        let weapon_limit = combat_row.map_or(-1, |row| row.weapon_limit);
+        let vitals = actor.vital_sync;
+        let (cast_in_city, valid_object, mana_cost, life_cost, stamina_cost) =
+            if let Some(data) = level_data.as_ref() {
+                let mana = resolve_percent_cost(
+                    data.cost_mana(),
+                    data.attr_value("cost_mana_percent").unwrap_or(0),
+                    vitals.max_mana,
+                );
+                let life = resolve_percent_cost(
+                    data.attr_value("cost_life_point").unwrap_or(0),
+                    data.attr_value("cost_life_percent").unwrap_or(0),
+                    vitals.max_life,
+                );
+                let stamina = data.attr_value("cost_stamina_point").unwrap_or(0).max(0);
+                let valid_object = data
+                    .attr_value("skill_valid_object")
+                    .and_then(|v| u32::try_from(v).ok())
+                    .unwrap_or(fallback_valid_object);
                 (
-                    fallback_range,
-                    fallback_cast_in_city,
-                    fallback_valid_object,
-                    0,
-                    0,
-                    0,
+                    data.attr_value("skill_cast_in_city")
+                        .map_or(fallback_cast_in_city, |v| v != 0),
+                    valid_object,
+                    mana,
+                    life,
+                    stamina,
                 )
+            } else {
+                (fallback_cast_in_city, fallback_valid_object, 0, 0, 0)
             };
 
         let actor_is_riding = actor.equipment.is_riding || (actor.entity_flags & 0x2 != 0);
@@ -7566,7 +7681,7 @@ impl GameSession {
             &self.sim.world.skill_mutex,
             &snap,
         );
-        (decision, max_range_mps.max(1))
+        (decision, max_range_mps)
     }
 
     /// Queues one attack after validating the local request. Legacy anchor: 0x004a086a.
@@ -7582,9 +7697,23 @@ impl GameSession {
     ) -> (CastDecision, i32) {
         let (decision, max_range_mps) = self.check_cast_with_range(skill_id, target);
         if let CastDecision::Admitted(admitted) = decision {
-            let wire_target = match admitted.target {
-                CastTarget::Entity(id) => WireAttackTarget::EntityId(id),
-                CastTarget::GroundMps { x, y } => WireAttackTarget::GroundMps { x, y },
+            let in_raw_range = |id: u32| {
+                max_range_mps <= 0
+                    || self
+                        .entity_distance_mps(id)
+                        .is_some_and(|dist| dist <= max_range_mps)
+            };
+            let wire_target = match target {
+                CastTarget::Entity(id)
+                    if self.is_target_type1_live_hostile(admitted.skill_id, id)
+                        && in_raw_range(id) =>
+                {
+                    WireAttackTarget::EntityId(id)
+                }
+                _ => match admitted.target {
+                    CastTarget::Entity(id) => WireAttackTarget::EntityId(id),
+                    CastTarget::GroundMps { x, y } => WireAttackTarget::GroundMps { x, y },
+                },
             };
             let combat_row = self.sim.world.skills.combat_row(admitted.skill_id);
             let skill_def = self.sim.world.skills.get(admitted.skill_id);
@@ -7609,10 +7738,12 @@ impl GameSession {
             let burst_speed_pct = level_data
                 .as_ref()
                 .and_then(|d| d.attr_value("skill_burst_speed_percent"))
+                .or_else(|| combat_row.map(|r| r.burst_speed).filter(|&v| v != 0))
                 .unwrap_or(100);
             let ankylose_speed_pct = level_data
                 .as_ref()
                 .and_then(|d| d.attr_value("skill_ankylose_speed_percent"))
+                .or_else(|| combat_row.map(|r| r.ankylose_speed).filter(|&v| v != 0))
                 .unwrap_or(100);
 
             let (attack_speed_raw, cast_speed) = self

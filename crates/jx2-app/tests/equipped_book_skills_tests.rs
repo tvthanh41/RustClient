@@ -666,13 +666,7 @@ fn book_skill_cast_and_cooldown() {
     assert_eq!(attack.cmd_kind, NpcCommandKind::Attack);
     assert_eq!(attack.skill_id, 30235);
     assert_eq!(attack.skill_level, 6);
-    assert_eq!(
-        attack.target,
-        WireAttackTarget::GroundMps {
-            x: target_pos.0,
-            y: target_pos.1,
-        }
-    );
+    assert_eq!(attack.target, WireAttackTarget::EntityId(HOSTILE_NPC_ID));
 
     // 2. Immediate recast while actor is back in Stand -> rejected OnCooldown, no second packet.
     let local_key = session.sim.world.local_player.expect("local player");

@@ -1647,3 +1647,163 @@ fn toggle_mount_and_blocked_move_or_talk_cancel_pending_auto_attack_lock() {
         );
     }
 }
+
+#[test]
+fn target_type1_hostile_right_click_chases_and_preserves_entity_id_while_ground_click_clamps() {
+    let (mut session, camera) = setup_session();
+    let skill_id = 30235;
+    session.sim.world.skills = jx2_world::SkillTable::parse(
+        b"ID\tName\tType\tStyle1\tTargetType\tUseRange\tBurstTime\tBurstSpeed\tMaxLevel\tMaxExpandLevel\tCastInCity\n\
+          30235\tRushFixture\t20\t2\t1\t600\t54\t-100\t10\t10\t1\n",
+    );
+    session
+        .sim
+        .world
+        .local_skills
+        .apply_learned_level(skill_id, 1);
+    assert!(session.select_right_skill(skill_id, Some(1)));
+
+    let far_id = HOSTILE_NEAR_ID + 77;
+    assert!(feed_packet(
+        &mut session.sim,
+        &npc_sync_packet(far_id, (ACTIVE_MPS.0 + 750, ACTIVE_MPS.1), 0, 2)
+    ));
+
+    // 1. Out-of-range (750 > 600) hostile right-click enters PendingChaseAttack and emits MoveTo.
+    let outcome = session.handle_combat_action(
+        CombatAction::MouseForce1 {
+            logical: (640.0, 360.0),
+        },
+        &camera,
+        Some(far_id),
+        None,
+    );
+    assert_eq!(outcome, CombatInputOutcome::Moved(true));
+    let packets = session.drain_outbound_packets();
+    assert!(
+        packets.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd)
+                if cmd.cmd_kind == jx2_protocol::npc::NpcCommandKind::MoveTo
+        )),
+        "expected MoveTo (Walk/Run) packet when out-of-range TargetType=1 hostile is clicked"
+    );
+    assert!(
+        !packets.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd) if cmd.decode_attack().is_some()
+        )),
+        "must not clamp and fire into empty ground while out of range"
+    );
+
+    // 2. Once moved within <= 600 MPS, chasing transitions into attack with WireAttackTarget::EntityId.
+    assert!(feed_packet(
+        &mut session.sim,
+        &npc_sync_packet(far_id, (ACTIVE_MPS.0 + 350, ACTIVE_MPS.1), 0, 2)
+    ));
+    let mut now = Instant::now();
+    let tick_dt = Duration::from_millis(56);
+    now += tick_dt;
+    let _ = session.update_simulated(tick_dt, now, &camera);
+    let packets = session.drain_outbound_packets();
+    let attack = packets
+        .iter()
+        .find_map(|p| match p {
+            ClientPacket::NpcCommandSync(cmd) => cmd.decode_attack(),
+            _ => None,
+        })
+        .expect("expected C2sNpcCommandSync::attack once within UseRange");
+    assert_eq!(attack.skill_id, skill_id);
+    assert_eq!(attack.target, WireAttackTarget::EntityId(far_id));
+
+    // Advance past burst/cooldown and test direct ground right-click beyond 600 MPS still clamps.
+    for _ in 0..60 {
+        now += tick_dt;
+        let _ = session.update_simulated(tick_dt, now, &camera);
+    }
+    let _ = session.drain_outbound_packets();
+
+    let local_key = session.sim.world.local_player.expect("local player");
+    let actor_pos = session.sim.world.get(local_key).expect("local").mps_pos();
+    let ground_screen = camera.world_to_screen(jx2_render::coords::WorldMpsCoord::new_2d(
+        actor_pos.x + 750,
+        actor_pos.y,
+    ));
+    let ground_outcome = session.handle_combat_action(
+        CombatAction::MouseForce1 {
+            logical: (ground_screen.x, ground_screen.y),
+        },
+        &camera,
+        None,
+        None,
+    );
+    match ground_outcome {
+        CombatInputOutcome::Cast(CastDecision::Admitted(admitted)) => {
+            assert_eq!(admitted.skill_id, skill_id);
+            assert_eq!(admitted.distance_mps, 600);
+            assert_eq!(
+                admitted.target,
+                CastTarget::GroundMps {
+                    x: actor_pos.x + 600,
+                    y: actor_pos.y,
+                }
+            );
+        }
+        other => panic!("expected admitted clamped ground cast, got {other:?}"),
+    }
+    let packets = session.drain_outbound_packets();
+    let ground_attack = packets
+        .iter()
+        .find_map(|p| match p {
+            ClientPacket::NpcCommandSync(cmd) => cmd.decode_attack(),
+            _ => None,
+        })
+        .expect("expected C2sNpcCommandSync::attack for ground click");
+    assert_eq!(
+        ground_attack.target,
+        WireAttackTarget::GroundMps {
+            x: actor_pos.x + 600,
+            y: actor_pos.y,
+        }
+    );
+
+    // 3. Direct request_cast on an out-of-range TargetType=1 hostile clamps on wire instead of emitting EntityId.
+    for _ in 0..60 {
+        now += tick_dt;
+        let _ = session.update_simulated(tick_dt, now, &camera);
+    }
+    let _ = session.drain_outbound_packets();
+    assert!(feed_packet(
+        &mut session.sim,
+        &npc_sync_packet(far_id, (actor_pos.x + 750, actor_pos.y), 0, 2)
+    ));
+    let direct_decision = session.request_cast(skill_id, CastTarget::Entity(far_id));
+    match direct_decision {
+        CastDecision::Admitted(admitted) => {
+            assert_eq!(admitted.distance_mps, 600);
+            assert_eq!(
+                admitted.target,
+                CastTarget::GroundMps {
+                    x: actor_pos.x + 600,
+                    y: actor_pos.y,
+                }
+            );
+        }
+        other => panic!("expected admitted clamped cast, got {other:?}"),
+    }
+    let direct_packets = session.drain_outbound_packets();
+    let direct_attack = direct_packets
+        .iter()
+        .find_map(|p| match p {
+            ClientPacket::NpcCommandSync(cmd) => cmd.decode_attack(),
+            _ => None,
+        })
+        .expect("expected C2sNpcCommandSync::attack for direct out-of-range request_cast");
+    assert_eq!(
+        direct_attack.target,
+        WireAttackTarget::GroundMps {
+            x: actor_pos.x + 600,
+            y: actor_pos.y,
+        }
+    );
+}

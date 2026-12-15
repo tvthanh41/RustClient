@@ -29,5 +29,5 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-19/INDEX.md`](FEAT-19/INDEX.md) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 1 | 0 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
 | **FEAT-21** | Live World Runtime Integration (Playable Client Assembly) | 24 | 24 | 0 | 0 | [`docs/tasks/FEAT-21/INDEX.md`](FEAT-21/INDEX.md) |
-| **FEAT-22** | Live Client Playability & Legacy Parity Remediation | 202 | 199 | 0 | 3 | [`docs/tasks/FEAT-22/INDEX.md`](FEAT-22/INDEX.md) |
-| **TOTAL** | **22 Major Subsystems** | **640** | **637** | **0** | **3** | |
+| **FEAT-22** | Live Client Playability & Legacy Parity Remediation | 202 | 200 | 0 | 2 | [`docs/tasks/FEAT-22/INDEX.md`](FEAT-22/INDEX.md) |
+| **TOTAL** | **22 Major Subsystems** | **640** | **638** | **0** | **2** | |

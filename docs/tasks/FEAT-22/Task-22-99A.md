@@ -1,6 +1,6 @@
 # TASK-22-99A: Parse `FollowingSkill*` Columns, Fix `BurstSpeed` Scaling, and Preserve `TargetType == 1` Hostile Chase & Wire Target
 
-- **Status:** `[ ]` Planned
+- **Status:** `[x]` Completed
 - **Origin:** Planned (FEAT-22)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 1.5h — stop and re-plan before exceeding 2.5h
@@ -75,4 +75,4 @@ Match `OperationRequest(2)` (`0x0040c7a4..0x0040c862`) + chase loop (`0x0058fd00
 
 ## Log
 
-- *(Pending implementation)*
+- `2026-12-15`: Completed via `auto-task-runner` (`exec-1` Hydrogen-Medium, `fix-1-1` Hydrogen-High, `review-1-2` Neon-High). Scoped tests, clippy, and fmt passed.

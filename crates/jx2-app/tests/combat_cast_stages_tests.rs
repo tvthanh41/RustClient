@@ -956,6 +956,12 @@ fn nonzero_ankylose_skill_enters_cast_recovery_blocks_overlap_and_returns_to_sta
         &npc_sync_packet(HOSTILE_NEAR_ID, near_pos, 0, 2)
     ));
 
+    let def_330 = session
+        .sim
+        .world
+        .skills
+        .get(330)
+        .expect("skill 330 def must exist");
     let row_330 = session
         .sim
         .world
@@ -963,8 +969,36 @@ fn nonzero_ankylose_skill_enters_cast_recovery_blocks_overlap_and_returns_to_sta
         .combat_row(330)
         .expect("skill 330 must exist");
     assert!(row_330.ankylose_time > 0);
-    let expected_release = row_330.burst_time.max(1) as u32;
-    let ankylose_frames = row_330.ankylose_time.max(0) as u32;
+    let burst_speed_pct = if row_330.burst_speed != 0 {
+        row_330.burst_speed
+    } else {
+        100
+    };
+    let ankylose_speed_pct = if row_330.ankylose_speed != 0 {
+        row_330.ankylose_speed
+    } else {
+        100
+    };
+    let expected_release = jx2_combat::compute_scaled_burst_or_ankylose(
+        row_330.burst_time,
+        def_330.skill_type,
+        def_330.style1,
+        false,
+        burst_speed_pct,
+        100,
+        0,
+    )
+    .max(1) as u32;
+    let ankylose_frames = jx2_combat::compute_scaled_burst_or_ankylose(
+        row_330.ankylose_time.max(0),
+        def_330.skill_type,
+        def_330.style1,
+        true,
+        ankylose_speed_pct,
+        100,
+        0,
+    )
+    .max(0) as u32;
 
     let decision = session.request_cast(330, CastTarget::Entity(HOSTILE_NEAR_ID));
     assert!(
@@ -1414,4 +1448,74 @@ fn ankylose_boundary_blocks_recast_after_release_frame_until_total_frames() {
         "expected cast Admitted at T+18, got {decision2:?}"
     );
     assert_eq!(session.drain_outbound_packets().len(), 1);
+}
+
+#[test]
+fn combat_row_negative_and_positive_burst_speed_scale_active_cast_frames() {
+    let mut session = setup_session();
+    session.sim.world.skills = jx2_world::SkillTable::parse(
+        b"ID\tName\tType\tStyle1\tTargetType\tUseRange\tBurstTime\tBurstSpeed\tMaxLevel\tMaxExpandLevel\tCastInCity\n\
+          30235\tRush30235\t20\t2\t1\t600\t54\t-100\t10\t10\t1\n\
+          993\tFollow993\t1\t2\t1\t96\t18\t200\t10\t10\t1\n",
+    );
+    session.sim.world.local_skills.apply_learned_level(30235, 1);
+    session.sim.world.local_skills.apply_learned_level(993, 1);
+
+    assert!(feed_packet(
+        &mut session.sim,
+        &npc_sync_packet(HOSTILE_NEAR_ID, ACTIVE_MPS, 0, 2)
+    ));
+
+    let local_key = session
+        .sim
+        .world
+        .local_player
+        .expect("local player must exist");
+    session
+        .sim
+        .world
+        .get_mut(local_key)
+        .expect("local entity")
+        .stat_sync
+        .combat_attrs
+        .cast_speed = 50;
+
+    // 1. Skill 30235 with BurstSpeed = -100 ignores cast_speed = 50 -> total_frames = 54.
+    let d1 = session.request_cast(30235, CastTarget::Entity(HOSTILE_NEAR_ID));
+    assert!(matches!(d1, CastDecision::Admitted(_)), "got {d1:?}");
+    let cast1 = session
+        .sim
+        .world
+        .get(local_key)
+        .expect("local entity")
+        .active_cast
+        .expect("active_cast 30235");
+    assert_eq!(cast1.total_frames, 54);
+    assert_eq!(
+        session.sim.world.get(local_key).unwrap().burst_speed_rate,
+        100
+    );
+
+    // Clear active cast and reset cast_speed = 0 for skill 993 (BurstSpeed = 200).
+    let mut now = Instant::now();
+    let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
+    for _ in 0..56 {
+        now += TICK_DURATION;
+        let _ = session.update_simulated(TICK_DURATION, now, &camera);
+    }
+    session
+        .sim
+        .world
+        .get_mut(local_key)
+        .expect("local entity")
+        .stat_sync
+        .combat_attrs
+        .cast_speed = 0;
+
+    let d2 = session.request_cast(993, CastTarget::Entity(HOSTILE_NEAR_ID));
+    assert!(matches!(d2, CastDecision::Admitted(_)), "got {d2:?}");
+    let entity = session.sim.world.get(local_key).expect("local entity");
+    let cast2 = entity.active_cast.expect("active_cast 993");
+    assert_eq!(cast2.total_frames, 9);
+    assert_eq!(entity.burst_speed_rate, 200);
 }

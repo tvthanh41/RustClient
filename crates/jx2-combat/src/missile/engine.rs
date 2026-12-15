@@ -1125,7 +1125,7 @@ pub fn compute_scaled_burst_or_ankylose(
     } else if is_ankylose && skill_speed_percent >= 0 {
         (f64::from(skill_speed_percent) / 100.0) as f32
     } else {
-        1.0
+        (f64::from(skill_speed_percent.saturating_neg()) / 100.0) as f32
     };
     if f64::from(f_rate) < 0.050_000_000_745_058_06 {
         f_rate = 0.05;
@@ -1348,5 +1348,21 @@ mod tests {
         engine.clear();
         assert!(engine.slots.is_empty());
         assert!(engine.by_linked_npc_id.is_empty());
+    }
+
+    #[test]
+    fn negative_burst_speed_negates_without_cast_speed_and_positive_scales() {
+        assert_eq!(
+            compute_scaled_burst_or_ankylose(54, 20, 2, false, -100, 100, 50),
+            54
+        );
+        assert_eq!(
+            compute_scaled_burst_or_ankylose(54, 20, 2, false, -200, 100, 50),
+            27
+        );
+        assert_eq!(
+            compute_scaled_burst_or_ankylose(18, 1, 2, false, 200, 100, 0),
+            9
+        );
     }
 }
