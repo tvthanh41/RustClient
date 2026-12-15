@@ -68,3 +68,16 @@
    - `shell/loader.rs:58-61`: `LayoutLoader::from_pak` drops `typed == 0` archive entries.
    - `render/sprites.rs:62`: `PakSpriteSource::PAK_NAMES` omits `shiina.pak`, `update.pak`, `update_c.pak`.
    - `shell/mod.rs:1352-1353`: dynamic tooltip on `WndObjectMatrix` deferred (`TODO(FEAT-14)`).
+
+---
+
+## Addendum (2026-12-15) — `KWndImage` `Trans` Semantics in `z_unpacked.exe`
+
+- **Binary:** `z_unpacked.exe` — 19,681,280 bytes — SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`
+- **Confidence:** observed (`objdump -d` across `KWndImage::Init` `0x00690f06..0x00690f8e`, `KWndImage::PtInWindow` `0x00691230..0x0069129d`, and `KWndImage::PaintWindow` `0x00691370..0x00691469`)
+- **Reproduce:** `objdump -d --start-address=0x00690ee0 --stop-address=0x00690f90 z_unpacked.exe` and `objdump -d --start-address=0x00691230 --stop-address=0x00691480 z_unpacked.exe`
+- **Findings:**
+  1. `KWndImage::Init` reads `"Trans"` (`VA 0x0088fe68`, default `0`) at `0x00690f14..0x00690f35`: when `Trans != 0`, it sets bit `0x1` (`orl $0x1, 0x4(%esi)`) on `m_Style`; when `Trans == 0`, it clears bit `0x1`.
+  2. `KWndImage::Init` initializes `m_Image.Color.Color_b.a` (`[esi+0xdf]`) to `0xff` (`255`, opaque) at `0x00690f87` whenever `ImgType != 1`, and `KWndImage::PaintWindow` passes `m_Image` (`0xc4(%ebx)`) to `g_pRepresentShell->DrawPrimitives` (`vtable +0x50`) without modulating alpha by `Trans`.
+  3. `KWndImage::PtInWindow` tests bit `0x1` of `m_Style` (`0x00691266: test $0x1, %cl`) and, when set (`Trans != 0`), delegates to `g_pRepresentShell` `vtable +0x40` (`0x00691283`) for pixel-alpha hit-testing.
+  4. **Conclusion:** `Trans=0` and `Trans=1` both render fully opaque (`alpha = 255`); `Trans != 0` enables pixel-alpha hit-testing (`ImageSpec::trans`), while `Trans in 2..=255` (or explicit `Alpha`) maps to `[255, 255, 255, a]` in `tint_of`.

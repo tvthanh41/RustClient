@@ -47,9 +47,13 @@ pub enum Behavior {
 /// Hành vi của một lớp widget.
 pub fn behavior_for(class: &WndClass) -> Behavior {
     match class {
-        WndClass::WndImage | WndClass::WndImageBg | WndClass::WndImageEffect => Behavior::Image,
+        WndClass::WndImage
+        | WndClass::WndImageBg
+        | WndClass::WndImageEffect
+        | WndClass::WndValueImage
+        | WndClass::WndShadow => Behavior::Image,
         WndClass::WndMovingImage => Behavior::MovingImage,
-        WndClass::WndText => Behavior::Text,
+        WndClass::WndText | WndClass::WndFadeOutText => Behavior::Text,
         WndClass::WndRichText | WndClass::RichTextBox => Behavior::RichText,
         WndClass::WndPrefixText => Behavior::PrefixText,
         WndClass::WndButton
@@ -61,14 +65,22 @@ pub fn behavior_for(class: &WndClass) -> Behavior {
         WndClass::WndEdit => Behavior::Edit,
         WndClass::WndScrollBar => Behavior::ScrollBar,
         WndClass::WndScrollPanel => Behavior::ScrollPanel,
-        WndClass::WndList | WndClass::WndList2 | WndClass::WndList3 => Behavior::List,
+        WndClass::WndList
+        | WndClass::WndList2
+        | WndClass::WndList3
+        | WndClass::WndDropDownList
+        | WndClass::WndPopupButtonList
+        | WndClass::WndPopupButtonMenu
+        | WndClass::WndTreeList
+        | WndClass::WndTreeItem
+        | WndClass::WndScrollTreeList => Behavior::List,
         WndClass::WndObjectBox | WndClass::WndObjectMatrix | WndClass::WndRoomMatrix => {
             Behavior::ObjectGrid
         }
         WndClass::WndPageSet => Behavior::PageSet,
         WndClass::WndPage => Behavior::Page,
         WndClass::Jigsaw | WndClass::Jigsaw2 => Behavior::Jigsaw,
-        WndClass::WndProcess => Behavior::Progress,
+        WndClass::WndProcess | WndClass::WndProcessShadowMask => Behavior::Progress,
         WndClass::WndNpcView => Behavior::ModelView,
         WndClass::WndWindow | WndClass::Unknown(_) => Behavior::Window,
     }
@@ -86,7 +98,9 @@ pub fn is_sprite_class(class: &WndClass) -> bool {
             | Behavior::ScrollBar
             | Behavior::Page
             | Behavior::Jigsaw
-    )
+            | Behavior::Progress
+            | Behavior::ModelView
+    ) || matches!(class, WndClass::WndDropDownList)
 }
 
 /// Lớp nút (dùng khung theo trạng thái `Up`/`Over`/`Down`/`DisableFrame`).

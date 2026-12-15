@@ -28,12 +28,15 @@ use jx2_vfs::hash_bytes;
 
 use crate::geometry::RectI;
 use crate::layout::WndClass;
-use crate::tree::{UiTree, WidgetFlags, WidgetId};
+use crate::tree::{UiTree, WidgetFlags, WidgetId, WidgetState};
 use crate::widgets::button::button_spec;
 use crate::widgets::edit::EditOverlay;
-use crate::widgets::image::{self, image_spec, moving_frame_at, moving_image_spec};
+use crate::widgets::image::{self, image_spec, moving_frame_at, moving_image_spec, tint_of};
 use crate::widgets::jigsaw::jigsaw_spec;
-use crate::widgets::registry::{is_button_class, is_sprite_class};
+use crate::widgets::menus::tree_list_spec;
+use crate::widgets::progress::{progress_spec, progress_state_from_props};
+use crate::widgets::registry::{behavior_for, is_button_class, is_sprite_class, Behavior};
+use crate::widgets::rich_text::rich_text_spec;
 use crate::widgets::text::text_spec;
 
 /// Khoá một khung sprite: mã băm đường dẫn + chỉ số khung.
@@ -405,9 +408,32 @@ pub fn append_list_rows(
     v_align: u8,
     scissor: RectI,
 ) {
+    append_list_rows_into(
+        &mut list.items,
+        &mut list.stats,
+        widget,
+        rows,
+        font,
+        h_align,
+        v_align,
+        scissor,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_list_rows_into(
+    items: &mut Vec<DrawItem>,
+    stats: &mut DrawStats,
+    widget: WidgetId,
+    rows: &[crate::widgets::list::ListRow],
+    font: u16,
+    h_align: u8,
+    v_align: u8,
+    scissor: RectI,
+) {
     for row in rows {
         if let Some(background) = row.background {
-            list.items.push(DrawItem::Quad(UiQuad {
+            items.push(DrawItem::Quad(UiQuad {
                 widget,
                 key: SpriteKey::SOLID,
                 dst: row.rect,
@@ -416,9 +442,9 @@ pub fn append_list_rows(
                 stretch: true,
                 src: None,
             }));
-            list.stats.quads += 1;
+            stats.quads += 1;
         }
-        list.items.push(DrawItem::Text(UiTextCmd {
+        items.push(DrawItem::Text(UiTextCmd {
             widget,
             text: std::sync::Arc::from(row.text.as_str()),
             font,
@@ -431,7 +457,7 @@ pub fn append_list_rows(
             row_space: 0,
             scissor,
         }));
-        list.stats.texts += 1;
+        stats.texts += 1;
     }
 }
 
@@ -512,11 +538,31 @@ pub fn append_solid_box(
     border: [u8; 4],
     scissor: RectI,
 ) {
+    append_solid_box_into(
+        &mut list.items,
+        &mut list.stats,
+        widget,
+        rect,
+        background,
+        border,
+        scissor,
+    );
+}
+
+fn append_solid_box_into(
+    items: &mut Vec<DrawItem>,
+    stats: &mut DrawStats,
+    widget: WidgetId,
+    rect: RectI,
+    background: [u8; 4],
+    border: [u8; 4],
+    scissor: RectI,
+) {
     if rect.is_empty() {
         return;
     }
     let mut push = |dst: RectI, tint: [u8; 4]| {
-        list.items.push(DrawItem::Quad(UiQuad {
+        items.push(DrawItem::Quad(UiQuad {
             widget,
             key: SpriteKey::SOLID,
             dst,
@@ -525,7 +571,7 @@ pub fn append_solid_box(
             stretch: true,
             src: None,
         }));
-        list.stats.quads += 1;
+        stats.quads += 1;
     };
     // Nền.
     push(rect, background);
@@ -646,7 +692,15 @@ pub fn collect_sprite_keys(tree: &UiTree) -> Vec<SpriteKey> {
             continue;
         }
         keys.push(SpriteKey::from_path_bytes(path, 0));
-        for key in ["Frame", "Up", "Down", "Over", "OverFrame", "DisableFrame"] {
+        for key in [
+            "Frame",
+            "Value",
+            "Up",
+            "Down",
+            "Over",
+            "OverFrame",
+            "DisableFrame",
+        ] {
             if let Some(frame) = widget.props.get_i32(key) {
                 if frame >= 0 {
                     keys.push(SpriteKey::from_path_bytes(path, image::clamp_frame(frame)));
@@ -729,49 +783,445 @@ fn emit_widget(
         return;
     };
     let scissor = widget.clip;
+    let behavior = behavior_for(&widget.class);
 
-    // 1. Sprite: ưu tiên chuỗi động `_ImageNN`, rồi `Jigsaw2` (có `Segment`), cuối
-    //    cùng là ảnh tĩnh `Image`.
-    //
-    // Lưu ý dữ liệu thật: section dùng `_ImageNN` **không** khai báo
-    // `._WndType=WndMovingImage` (ví dụ `[PetViewBgs]` hoàn toàn không có `._WndType`
-    // ⇒ `WndWindow`), nên phải dò `_ImageNN` trước thay vì chỉ dựa vào lớp.
+    // 1. Behavior::Progress (`WndProcess`, `WndProcessShadowMask`)
+    if behavior == Behavior::Progress {
+        if let Some(spec) = progress_spec(widget) {
+            if !widget.absolute.is_empty() {
+                let state = tree
+                    .progress_state(id)
+                    .cloned()
+                    .unwrap_or_else(|| progress_state_from_props(widget));
+                let ratio = state.ratio();
+                let fill_w = ((widget.absolute.width as f32) * ratio).round() as i32;
+                if fill_w > 0 {
+                    let fill_rect = RectI::new(
+                        widget.absolute.x,
+                        widget.absolute.y,
+                        fill_w,
+                        widget.absolute.height,
+                    );
+                    let fill_scissor = scissor.intersect(&fill_rect);
+                    if let Some(img) = spec.image {
+                        items.push(DrawItem::Quad(UiQuad {
+                            widget: id,
+                            key: img.key,
+                            dst: widget.absolute,
+                            tint: img.tint,
+                            scissor: fill_scissor,
+                            stretch: img.stretch,
+                            src: None,
+                        }));
+                        stats.quads += 1;
+                    } else {
+                        items.push(DrawItem::Quad(UiQuad {
+                            widget: id,
+                            key: SpriteKey::SOLID,
+                            dst: fill_rect,
+                            tint: state.color.unwrap_or(spec.color),
+                            scissor: fill_scissor,
+                            stretch: true,
+                            src: None,
+                        }));
+                        stats.quads += 1;
+                    }
+                }
+                if spec.shadow_mask && ratio < 1.0 {
+                    let rem_w = (widget.absolute.width - fill_w).max(0);
+                    if rem_w > 0 {
+                        let rem_rect = RectI::new(
+                            widget.absolute.x + fill_w,
+                            widget.absolute.y,
+                            rem_w,
+                            widget.absolute.height,
+                        );
+                        items.push(DrawItem::Quad(UiQuad {
+                            widget: id,
+                            key: SpriteKey::SOLID,
+                            dst: rem_rect,
+                            tint: [0, 0, 0, 140],
+                            scissor: scissor.intersect(&rem_rect),
+                            stretch: true,
+                            src: None,
+                        }));
+                        stats.quads += 1;
+                    }
+                }
+                if spec.show_label {
+                    if let Some(label) = state.label.as_deref().filter(|s| !s.trim().is_empty()) {
+                        items.push(DrawItem::Text(UiTextCmd {
+                            widget: id,
+                            text: Arc::from(label),
+                            font: spec.font,
+                            color: spec.text_color,
+                            border: None,
+                            rect: widget.absolute,
+                            h_align: 1,
+                            v_align: 1,
+                            multiline: false,
+                            row_space: 0,
+                            scissor,
+                        }));
+                        stats.texts += 1;
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    // 2. Sprite: ưu tiên chuỗi động `_ImageNN`, rồi `Jigsaw`/`Jigsaw2` (9-slice hoặc Segment),
+    //    cuối cùng là ảnh tĩnh `Image` (và `WndShadow` fallback).
     if is_sprite_class(&widget.class) {
-        let quad = if let Some(spec) = moving_image_spec(widget) {
-            moving_frame_at(&spec, elapsed_ms)
-                .map(|key| (key, spec.offset, spec.stretch, [255u8, 255, 255, 255], None))
+        if let Some(spec) = moving_image_spec(widget) {
+            if let Some(key) = moving_frame_at(&spec, elapsed_ms) {
+                let dst = widget.absolute.translate(spec.offset.0, spec.offset.1);
+                items.push(DrawItem::Quad(UiQuad {
+                    widget: id,
+                    key,
+                    dst,
+                    tint: tint_of(widget),
+                    scissor,
+                    stretch: spec.stretch,
+                    src: None,
+                }));
+                stats.quads += 1;
+            }
         } else if let Some(spec) = jigsaw_spec(widget) {
-            // `Jigsaw2` vẽ **một vùng con** của sprite: phải giữ `Segment` trong
-            // `src`, nếu không khung `470×400` của `0x2B542C79 [Main]` sẽ bị vẽ toàn
-            // bộ ảnh gốc.
-            Some((
-                spec.key,
-                (0, 0),
-                spec.stretch,
-                [255u8, 255, 255, 255],
-                spec.segment,
-            ))
-        } else {
-            image_spec(widget).map(|spec| (spec.key, (0, 0), spec.stretch, spec.tint, None))
-        };
-        if let Some((key, offset, stretch, tint, src)) = quad {
-            let dst = widget.absolute.translate(offset.0, offset.1);
+            let tint = tint_of(widget);
+            let resolved = tree
+                .sprite_size(spec.key.hash)
+                .map(|(w, h)| (u32::from(w), u32::from(h)));
+            let slices = if let Some(img_size) = resolved {
+                spec.nine_slice_quads(widget.absolute, img_size)
+            } else if spec.anchor.0 > 0 || spec.anchor.1 > 0 {
+                let inferred = match spec.segment {
+                    Some(seg) => (
+                        (seg.x + seg.width + spec.anchor.0.max(0)).max(1) as u32,
+                        (seg.y + seg.height + spec.anchor.1.max(0)).max(1) as u32,
+                    ),
+                    None => (
+                        widget.absolute.width.max(spec.anchor.0 * 2 + 1) as u32,
+                        widget.absolute.height.max(spec.anchor.1 * 2 + 1) as u32,
+                    ),
+                };
+                spec.nine_slice_quads(widget.absolute, inferred)
+            } else {
+                Vec::new()
+            };
+
+            if !slices.is_empty() {
+                for (dst, src) in slices {
+                    items.push(DrawItem::Quad(UiQuad {
+                        widget: id,
+                        key: spec.key,
+                        dst,
+                        tint,
+                        scissor,
+                        stretch: true,
+                        src: Some(src),
+                    }));
+                    stats.quads += 1;
+                }
+            } else {
+                items.push(DrawItem::Quad(UiQuad {
+                    widget: id,
+                    key: spec.key,
+                    dst: widget.absolute,
+                    tint,
+                    scissor,
+                    stretch: spec.stretch,
+                    src: spec.segment,
+                }));
+                stats.quads += 1;
+            }
+        } else if let Some(mut spec) = image_spec(widget) {
+            if matches!(widget.class, WndClass::WndFlashLabeledButton)
+                && (widget.props.get_bool("Flash").unwrap_or(false)
+                    || widget.props.get_i32("_FlashSpeed").is_some())
+                && widget.state == WidgetState::Normal
+                && !widget.flags.contains(WidgetFlags::DISABLED)
+            {
+                let speed = widget
+                    .props
+                    .get_i32("_FlashSpeed")
+                    .filter(|v| *v > 0)
+                    .unwrap_or(500) as u32;
+                if (elapsed_ms / speed) % 2 == 1 {
+                    if let Some(over) = widget
+                        .props
+                        .get_i32("Over")
+                        .or_else(|| widget.props.get_i32("OverFrame"))
+                        .filter(|f| *f >= 0)
+                    {
+                        spec.key.frame = image::clamp_frame(over);
+                    }
+                }
+            }
             items.push(DrawItem::Quad(UiQuad {
                 widget: id,
-                key,
-                dst,
-                tint,
+                key: spec.key,
+                dst: widget.absolute,
+                tint: spec.tint,
                 scissor,
-                stretch,
-                src,
+                stretch: spec.stretch,
+                src: None,
+            }));
+            stats.quads += 1;
+        } else if matches!(widget.class, WndClass::WndShadow) && !widget.absolute.is_empty() {
+            let rgb = widget.props.get_color("Color").unwrap_or([0, 0, 0]);
+            let alpha = widget
+                .props
+                .get_i32("Alpha")
+                .or_else(|| {
+                    widget
+                        .props
+                        .get_i32("Trans")
+                        .filter(|t| (2..=255).contains(t))
+                })
+                .map(|a| a.clamp(0, 255) as u8)
+                .unwrap_or(128);
+            items.push(DrawItem::Quad(UiQuad {
+                widget: id,
+                key: SpriteKey::SOLID,
+                dst: widget.absolute,
+                tint: [rgb[0], rgb[1], rgb[2], alpha],
+                scissor,
+                stretch: true,
+                src: None,
             }));
             stats.quads += 1;
         }
     }
 
-    // 2. Chữ: nút dùng `button_spec` (màu theo trạng thái + `LabelYOffset`),
-    //    các lớp khác dùng `text_spec`. Khung rỗng (`Width=0`/`Height=0`) thì bỏ:
-    //    layout chữ cần bề rộng thật, khác với sprite (dùng kích thước frame).
+    // 3. Behavior::ModelView (`WndNpcView`)
+    if behavior == Behavior::ModelView && !widget.absolute.is_empty() {
+        if let Some(state) = tree.model_view_state(id) {
+            if let Some(tex) = state.texture {
+                items.push(DrawItem::ExternalQuad {
+                    widget: id,
+                    texture: tex,
+                    dst: widget.absolute,
+                    uv: [0.0, 0.0, 1.0, 1.0],
+                    tint: [255, 255, 255, 255],
+                    scissor,
+                });
+                stats.quads += 1;
+            } else if image_spec(widget).is_none() {
+                items.push(DrawItem::Quad(UiQuad {
+                    widget: id,
+                    key: SpriteKey::SOLID,
+                    dst: widget.absolute,
+                    tint: [24, 28, 36, 180],
+                    scissor,
+                    stretch: true,
+                    src: None,
+                }));
+                stats.quads += 1;
+            }
+        }
+        return;
+    }
+
+    // 4. List / DropDownList / PopupButtonMenu / TreeList runtime models
+    if matches!(
+        widget.class,
+        WndClass::WndList | WndClass::WndList2 | WndClass::WndList3
+    ) && !widget.absolute.is_empty()
+    {
+        if let Some(model) = tree.list_model(id) {
+            let rows = model.visible_rows(widget.absolute);
+            append_list_rows_into(
+                items,
+                stats,
+                id,
+                &rows,
+                model.spec.font,
+                0,
+                0,
+                scissor.intersect(&widget.absolute),
+            );
+        }
+        return;
+    }
+
+    if matches!(widget.class, WndClass::WndDropDownList) && !widget.absolute.is_empty() {
+        if let Some(model) = tree.drop_down_list(id) {
+            if image_spec(widget).is_none() {
+                items.push(DrawItem::Quad(UiQuad {
+                    widget: id,
+                    key: SpriteKey::SOLID,
+                    dst: widget.absolute,
+                    tint: model.spec.bg_color,
+                    scissor,
+                    stretch: true,
+                    src: None,
+                }));
+                stats.quads += 1;
+            }
+            if let Some(label) = model.selected_text() {
+                items.push(DrawItem::Text(UiTextCmd {
+                    widget: id,
+                    text: Arc::from(label),
+                    font: model.spec.font,
+                    color: model.spec.color,
+                    border: model.spec.border,
+                    rect: widget.absolute,
+                    h_align: 0,
+                    v_align: 1,
+                    multiline: false,
+                    row_space: 0,
+                    scissor: scissor.intersect(&widget.absolute),
+                }));
+                stats.texts += 1;
+            }
+            if model.expanded && !model.items.is_empty() {
+                let popup = model.popup_rect(widget.absolute);
+                let popup_scissor = popup;
+                append_solid_box_into(
+                    items,
+                    stats,
+                    id,
+                    popup,
+                    model.spec.bg_color,
+                    [130, 140, 160, 255],
+                    popup_scissor,
+                );
+                let row_h = model.spec.row_height.max(1);
+                for (idx, item) in model.items.iter().enumerate() {
+                    let row_rect =
+                        RectI::new(popup.x, popup.y + (idx as i32) * row_h, popup.width, row_h);
+                    let selected = model.selected == Some(idx);
+                    if selected {
+                        if let Some(bg) = model.spec.sel_bg {
+                            items.push(DrawItem::Quad(UiQuad {
+                                widget: id,
+                                key: SpriteKey::SOLID,
+                                dst: row_rect,
+                                tint: [bg[0], bg[1], bg[2], 210],
+                                scissor: popup_scissor,
+                                stretch: true,
+                                src: None,
+                            }));
+                            stats.quads += 1;
+                        }
+                    }
+                    items.push(DrawItem::Text(UiTextCmd {
+                        widget: id,
+                        text: Arc::from(item.as_str()),
+                        font: model.spec.font,
+                        color: if selected {
+                            model.spec.sel_color
+                        } else {
+                            model.spec.color
+                        },
+                        border: model.spec.border,
+                        rect: row_rect,
+                        h_align: 0,
+                        v_align: 1,
+                        multiline: false,
+                        row_space: 0,
+                        scissor: popup_scissor,
+                    }));
+                    stats.texts += 1;
+                }
+            }
+        }
+        return;
+    }
+
+    if matches!(
+        widget.class,
+        WndClass::WndPopupButtonMenu | WndClass::WndPopupButtonList
+    ) && widget.absolute.width > 0
+    {
+        if let Some(model) = tree.popup_button_menu(id) {
+            if model.open && !model.items.is_empty() {
+                let menu_rect = model.menu_rect(widget.absolute);
+                append_solid_box_into(
+                    items,
+                    stats,
+                    id,
+                    menu_rect,
+                    model.spec.bg_color,
+                    model.spec.border_color,
+                    menu_rect,
+                );
+                for (idx, item) in model.items.iter().enumerate() {
+                    let row_rect = model.item_rect(widget.absolute, idx);
+                    let color = if !item.enabled {
+                        model.spec.disabled_color
+                    } else if model.hovered == Some(idx) {
+                        model.spec.hover_color
+                    } else {
+                        model.spec.color
+                    };
+                    items.push(DrawItem::Text(UiTextCmd {
+                        widget: id,
+                        text: Arc::from(item.label.as_str()),
+                        font: model.spec.font,
+                        color,
+                        border: model.spec.text_border,
+                        rect: row_rect,
+                        h_align: 0,
+                        v_align: 1,
+                        multiline: false,
+                        row_space: 0,
+                        scissor: menu_rect,
+                    }));
+                    stats.texts += 1;
+                }
+            }
+        }
+        return;
+    }
+
+    if matches!(
+        widget.class,
+        WndClass::WndTreeList | WndClass::WndScrollTreeList | WndClass::WndTreeItem
+    ) && !widget.absolute.is_empty()
+    {
+        if let Some(model) = tree.tree_list(id) {
+            let rows = model.visible_rows(widget.absolute);
+            append_list_rows_into(
+                items,
+                stats,
+                id,
+                &rows,
+                model.spec.font,
+                0,
+                0,
+                scissor.intersect(&widget.absolute),
+            );
+            return;
+        }
+        if matches!(widget.class, WndClass::WndTreeItem) {
+            if let (Some(spec), Some(text)) =
+                (tree_list_spec(widget), widget.props.get_text("$Text"))
+            {
+                if !text.trim().is_empty() {
+                    items.push(DrawItem::Text(UiTextCmd {
+                        widget: id,
+                        text: Arc::from(text.as_ref()),
+                        font: spec.font,
+                        color: spec.color,
+                        border: spec.border,
+                        rect: widget.absolute,
+                        h_align: 0,
+                        v_align: 1,
+                        multiline: false,
+                        row_space: 0,
+                        scissor,
+                    }));
+                    stats.texts += 1;
+                }
+            }
+        }
+        return;
+    }
+
+    // 5. Chữ: nút dùng `button_spec`, rich-text dùng `rich_text_spec`, còn lại dùng `text_spec`.
     if is_button_class(&widget.class) {
         if let Some(button) = button_spec(widget) {
             if let Some(label) = button.label {
@@ -785,7 +1235,9 @@ fn emit_widget(
                 if !rect.is_empty() {
                     let (text, label_scissor) = if matches!(
                         widget.class,
-                        WndClass::WndLabeledBtn | WndClass::WndLabeledButton
+                        WndClass::WndLabeledBtn
+                            | WndClass::WndLabeledButton
+                            | WndClass::WndFlashLabeledButton
                     ) {
                         let cell = usize::from(label.font / 2).max(1);
                         let limit = usize::try_from(widget.absolute.width).unwrap_or(0) / cell;
@@ -817,6 +1269,26 @@ fn emit_widget(
                     }));
                     stats.texts += 1;
                 }
+            }
+        }
+    } else if behavior == Behavior::RichText {
+        if let (Some(rich), Some(style)) = (rich_text_spec(widget), text_spec(widget)) {
+            if !widget.absolute.is_empty() {
+                let rect = widget.absolute.translate(-rich.scroll.0, -rich.scroll.1);
+                items.push(DrawItem::Text(UiTextCmd {
+                    widget: id,
+                    text: Arc::clone(&rich.raw),
+                    font: style.font,
+                    color: style.color,
+                    border: style.border,
+                    rect,
+                    h_align: style.h_align,
+                    v_align: style.v_align,
+                    multiline: style.multiline,
+                    row_space: style.row_space,
+                    scissor: scissor.intersect(&widget.absolute),
+                }));
+                stats.texts += 1;
             }
         }
     } else if let Some(spec) = text_spec(widget) {

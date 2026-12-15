@@ -308,6 +308,26 @@ pub enum WndClass {
     WndProcess,
     /// Khung xoay mô hình NPC.
     WndNpcView,
+    /// Danh sách thả xuống.
+    WndDropDownList,
+    /// Danh sách nút popup.
+    WndPopupButtonList,
+    /// Menu nút popup.
+    WndPopupButtonMenu,
+    /// Danh sách dạng cây.
+    WndTreeList,
+    /// Mục trong danh sách cây.
+    WndTreeItem,
+    /// Danh sách dạng cây có cuộn.
+    WndScrollTreeList,
+    /// Mặt nạ bóng thanh tiến trình.
+    WndProcessShadowMask,
+    /// Ảnh theo giá trị khung.
+    WndValueImage,
+    /// Bóng đổ.
+    WndShadow,
+    /// Chữ mờ dần.
+    WndFadeOutText,
     /// Mảnh ghép.
     Jigsaw,
     /// Mảnh ghép biến thể 2 (có `Segment`).
@@ -350,6 +370,16 @@ impl WndClass {
             "wndpageset" => Self::WndPageSet,
             "wndprocess" => Self::WndProcess,
             "wndnpcview" => Self::WndNpcView,
+            "wnddropdownlist" => Self::WndDropDownList,
+            "wndpopupbuttonlist" => Self::WndPopupButtonList,
+            "wndpopupbuttonmenu" => Self::WndPopupButtonMenu,
+            "wndtreelist" => Self::WndTreeList,
+            "wndtreeitem" => Self::WndTreeItem,
+            "wndscrolltreelist" => Self::WndScrollTreeList,
+            "wndprocessshadowmask" => Self::WndProcessShadowMask,
+            "wndvalueimage" => Self::WndValueImage,
+            "wndshadow" => Self::WndShadow,
+            "wndfadeouttext" => Self::WndFadeOutText,
             "jigsaw" => Self::Jigsaw,
             "jigsaw2" => Self::Jigsaw2,
             "richtextbox" => Self::RichTextBox,
@@ -387,6 +417,16 @@ impl WndClass {
             Self::WndPageSet => "WndPageSet",
             Self::WndProcess => "WndProcess",
             Self::WndNpcView => "WndNpcView",
+            Self::WndDropDownList => "WndDropDownList",
+            Self::WndPopupButtonList => "WndPopupButtonList",
+            Self::WndPopupButtonMenu => "WndPopupButtonMenu",
+            Self::WndTreeList => "WndTreeList",
+            Self::WndTreeItem => "WndTreeItem",
+            Self::WndScrollTreeList => "WndScrollTreeList",
+            Self::WndProcessShadowMask => "WndProcessShadowMask",
+            Self::WndValueImage => "WndValueImage",
+            Self::WndShadow => "WndShadow",
+            Self::WndFadeOutText => "WndFadeOutText",
             Self::Jigsaw => "Jigsaw",
             Self::Jigsaw2 => "Jigsaw2",
             Self::RichTextBox => "RichTextBox",

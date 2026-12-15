@@ -575,6 +575,39 @@ impl ScrollInteraction {
                 }
             }
         }
+        for binding in &self.bindings {
+            if binding.target == binding.bar {
+                continue;
+            }
+            let Some(model) = self.models.get(&binding.bar) else {
+                continue;
+            };
+            if tree
+                .widget(binding.target)
+                .is_some_and(|w| w.class == crate::layout::WndClass::WndScrollPanel)
+            {
+                let offset = match model.axis {
+                    ScrollAxis::Vertical => (0, model.pos),
+                    ScrollAxis::Horizontal => (model.pos, 0),
+                };
+                if tree.scroll_offset(binding.target) != offset {
+                    tree.set_scroll_offset(binding.target, offset);
+                    changed = true;
+                }
+            }
+            if let Some(list) = tree.list_model_mut(binding.target) {
+                if list.scroll.pos != model.pos {
+                    list.scroll.set_pos(model.pos);
+                    changed = true;
+                }
+            }
+            if let Some(tree_list) = tree.tree_list_mut(binding.target) {
+                if tree_list.scroll.pos != model.pos {
+                    tree_list.scroll.set_pos(model.pos);
+                    changed = true;
+                }
+            }
+        }
         if changed {
             tree.reflow();
         }

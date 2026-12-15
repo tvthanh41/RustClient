@@ -33,6 +33,10 @@ pub struct ListSpec {
     pub multiline: bool,
     /// Độ rộng các cột (`MaxRoleNameSpaceLength`, `MaxLevelSpaceLength`, …).
     pub column_widths: Vec<i32>,
+    /// Number of columns (`NumColumn`, default `1`).
+    pub num_column: usize,
+    /// Fill columns top-to-bottom before advancing right (`ColumnFirst`, default `false`).
+    pub column_first: bool,
 }
 
 impl Default for ListSpec {
@@ -49,6 +53,8 @@ impl Default for ListSpec {
             row_space: 0,
             multiline: false,
             column_widths: Vec::new(),
+            num_column: 1,
+            column_first: false,
         }
     }
 }
@@ -106,7 +112,39 @@ pub fn list_spec(widget: &crate::tree::Widget) -> Option<ListSpec> {
             .unwrap_or(0),
         multiline: widget.props.get_bool("MultiLine").unwrap_or(false),
         column_widths,
+        num_column: widget
+            .props
+            .get_i32("NumColumn")
+            .map(|v| v.max(1) as usize)
+            .unwrap_or(1),
+        column_first: widget.props.get_bool("ColumnFirst").unwrap_or(false),
     })
+}
+
+/// Shared cell rectangle calculation matching `grid_cell_rect` (`crates/jx2-screens/src/login.rs:617`).
+pub fn grid_cell_rect(
+    bounds: crate::geometry::RectI,
+    index: usize,
+    total: usize,
+    num_cols: usize,
+    column_first: bool,
+    row_height: i32,
+) -> crate::geometry::RectI {
+    let cols = num_cols.max(1);
+    let row_h = row_height.max(1);
+    let col_w = (bounds.width / cols as i32).max(1);
+    let (col, row) = if column_first {
+        let rows_per_col = total.div_ceil(cols).max(1);
+        (index / rows_per_col, index % rows_per_col)
+    } else {
+        (index % cols, index / cols)
+    };
+    crate::geometry::RectI::new(
+        bounds.x + (col as i32) * col_w,
+        bounds.y + (row as i32) * row_h,
+        col_w,
+        row_h,
+    )
 }
 
 /// Một dòng đã sẵn sàng để vẽ.
@@ -173,7 +211,8 @@ impl ListModel {
     pub fn new(spec: ListSpec, items: Vec<String>, height: i32) -> Self {
         let row_height = spec.row_height().max(1);
         let page = (height / row_height).max(1);
-        let max = items.len() as i32;
+        let cols = spec.num_column.max(1);
+        let max = items.len().div_ceil(cols) as i32;
         let mut scroll = ScrollModel::new(0, max, page, (0, height.max(1)), ScrollAxis::Vertical);
         scroll.clamp_pos();
         Self {
@@ -198,7 +237,8 @@ impl ListModel {
     /// Cập nhật lại phạm vi cuộn khi số dòng thay đổi.
     pub fn refresh_range(&mut self, height: i32) {
         let row_height = self.spec.row_height().max(1);
-        self.scroll.max = self.items.len() as i32;
+        let cols = self.spec.num_column.max(1);
+        self.scroll.max = self.items.len().div_ceil(cols) as i32;
         self.scroll.page = (height / row_height).max(1);
         self.scroll.slide = (0, height.max(1));
         self.scroll.clamp_pos();
@@ -231,12 +271,18 @@ impl ListModel {
 
     /// Cuộn để dòng `index` nằm trong vùng nhìn.
     pub fn scroll_to(&mut self, index: usize) {
-        let index = index as i32;
+        let cols = self.spec.num_column.max(1);
+        let row = if self.spec.column_first {
+            let rows_per_col = self.items.len().div_ceil(cols).max(1);
+            index % rows_per_col
+        } else {
+            index / cols
+        } as i32;
         let page = self.scroll.page.max(1);
-        if index < self.scroll.pos {
-            self.scroll.set_pos(index);
-        } else if index >= self.scroll.pos + page {
-            self.scroll.set_pos(index - page + 1);
+        if row < self.scroll.pos {
+            self.scroll.set_pos(row);
+        } else if row >= self.scroll.pos + page {
+            self.scroll.set_pos(row - page + 1);
         }
     }
 
@@ -254,45 +300,63 @@ impl ListModel {
     /// Dựng các dòng **đang nhìn thấy** (tối đa `page + 1`), bắt đầu từ `rect.y`.
     pub fn visible_rows(&self, rect: crate::geometry::RectI) -> Vec<ListRow> {
         let row_height = self.spec.row_height().max(1);
-        let mut rows = Vec::new();
-        let first = self.scroll.pos.max(0) as usize;
+        let cols = self.spec.num_column.max(1);
         let count = self.items.len();
+        if count == 0 {
+            return Vec::new();
+        }
+        let mut rows = Vec::new();
+        let first_row = self.scroll.pos.max(0) as usize;
         let max_rows = (rect.height / row_height).max(1) as usize + 1;
+        let rows_per_col = count.div_ceil(cols).max(1);
 
         for offset in 0..max_rows {
-            let index = first + offset;
-            if index >= count {
+            let grid_row = first_row + offset;
+            if grid_row >= rows_per_col {
                 break;
             }
             let y = rect.y + (offset as i32) * row_height;
             if y >= rect.y + rect.height {
                 break;
             }
-            let selected = self.selected == Some(index);
-            let highlighted = self.highlight == Some(index);
-            let color = if highlighted {
-                self.spec.highlight_color.unwrap_or(self.spec.sel_color)
-            } else if selected {
-                self.spec.sel_color
-            } else {
-                self.spec.color
-            };
-            rows.push(ListRow {
-                index,
-                text: self.items[index].clone(),
-                rect: crate::geometry::RectI::new(rect.x, y, rect.width, row_height),
-                color,
-                border: if selected {
-                    self.spec.sel_border.or(self.spec.border)
+            for col in 0..cols {
+                let index = if self.spec.column_first {
+                    col * rows_per_col + grid_row
                 } else {
-                    self.spec.border
-                },
-                background: if selected {
-                    self.spec.sel_item_bg
+                    grid_row * cols + col
+                };
+                if index >= count {
+                    continue;
+                }
+                let cell =
+                    grid_cell_rect(rect, index, count, cols, self.spec.column_first, row_height);
+                let cell_rect = crate::geometry::RectI::new(cell.x, y, cell.width, row_height);
+                let selected = self.selected == Some(index);
+                let highlighted = self.highlight == Some(index);
+                let color = if highlighted {
+                    self.spec.highlight_color.unwrap_or(self.spec.sel_color)
+                } else if selected {
+                    self.spec.sel_color
                 } else {
-                    None
-                },
-            });
+                    self.spec.color
+                };
+                rows.push(ListRow {
+                    index,
+                    text: self.items[index].clone(),
+                    rect: cell_rect,
+                    color,
+                    border: if selected {
+                        self.spec.sel_border.or(self.spec.border)
+                    } else {
+                        self.spec.border
+                    },
+                    background: if selected {
+                        self.spec.sel_item_bg
+                    } else {
+                        None
+                    },
+                });
+            }
         }
         rows
     }

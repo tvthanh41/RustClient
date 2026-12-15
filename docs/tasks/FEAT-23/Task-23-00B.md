@@ -1,6 +1,6 @@
 # TASK-23-00B: [SUBAGENT-00] Complete `jx2-ui` widget behaviors, layout engine & loader parity
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-23)
 - **Branch:** feat/FEAT-23-full-legacy-parity
 - **Estimate:** 5h — stop and re-plan before exceeding 7h
@@ -46,12 +46,12 @@ Expect: all shell & widget parity tests pass, 0 failed.
 - `crates/jx2-screens/**`, `crates/jx2-app/**`, `crates/jx2-world/**`.
 
 ## Done when
-- [ ] `WndProcess`, `WndPageSet`, `WndList`, `WndScrollPanel`, `WndRichText`, `WndDropDownList`, `WndPopupButtonMenu`, `WndTreeList`, `Trans`, `Jigsaw` 9-slice, and `Dock` Measure emit/handle in `DawnUiShell` & `draw_list.rs`
-- [ ] `TODO(FEAT-10-13)` removed from `layout/engine.rs` with passing measure tests
-- [ ] Test `parity_widgets_tests` passes in `crates/jx2-ui/tests/parity_widgets_tests.rs`
-- [ ] Scoped tests pass: `cargo test -p jx2-ui --lib`, `cargo test -p jx2-ui --test parity_widgets_tests --test dock_measure_tests --test draw_list_tests --test shell_tests --test layout_real_data_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-ui --lib --test parity_widgets_tests --test dock_measure_tests --test draw_list_tests --test shell_tests -- -D warnings`, `cargo check -p jx2-screens`, and `cargo fmt -p jx2-ui -- --check`
-- [ ] Sweep: `TODO(FEAT-10-13)` in `crates/` returns 0 hits
+- [x] `WndProcess`, `WndPageSet`, `WndList`, `WndScrollPanel`, `WndRichText`, `WndDropDownList`, `WndPopupButtonMenu`, `WndTreeList`, `Trans`, `Jigsaw` 9-slice, and `Dock` Measure emit/handle in `DawnUiShell` & `draw_list.rs`
+- [x] `TODO(FEAT-10-13)` removed from `layout/engine.rs` with passing measure tests
+- [x] Test `parity_widgets_tests` passes in `crates/jx2-ui/tests/parity_widgets_tests.rs`
+- [x] Scoped tests pass: `cargo test -p jx2-ui --lib`, `cargo test -p jx2-ui --test parity_widgets_tests --test dock_measure_tests --test draw_list_tests --test shell_tests --test layout_real_data_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-ui --lib --test parity_widgets_tests --test dock_measure_tests --test draw_list_tests --test shell_tests -- -D warnings`, `cargo check -p jx2-screens`, and `cargo fmt -p jx2-ui -- --check`
+- [x] Sweep: `TODO(FEAT-10-13)` in `crates/` returns 0 hits
 
 ## Log (one line per work session, maximum 5)
-- (Planned)
+- 2026-12-15: Completed via Swarm (`exec-2-r` / `fix-2-1b` `gemini-4-hydrogen-high`, `review-2-2` `gemini-4-neon-high` APPROVED).

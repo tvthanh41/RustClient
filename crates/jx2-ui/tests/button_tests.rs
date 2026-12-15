@@ -312,6 +312,7 @@ fn real_buttons_frame_never_panics_and_uses_declared_keys() {
                     stretch: false,
                     tint: [255, 255, 255, 255],
                     penetrable: false,
+                    trans: false,
                 };
                 checked += 1;
             }

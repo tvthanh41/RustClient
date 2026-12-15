@@ -15,7 +15,7 @@
 //! - Lọc `Nearest` để giữ nét pixel-art; blend alpha chuẩn.
 //!
 //! ## Đã biết
-//! - `Trans` (U12) chưa có ngữ nghĩa đã chốt ⇒ tint luôn trắng đục.
+//! - Quad tint applies per-widget alpha from `Alpha` / `Trans` (`2..=255`) via `tint_of`.
 //! - Sprite định dạng DDS (`is_dds_spr`) chưa hỗ trợ (cần texture ngoài) — ghi vào
 //!   [`RenderStats::quads_missing`].
 //! - Khung không lọt atlas sprite cũng bị đếm là `quads_missing`.

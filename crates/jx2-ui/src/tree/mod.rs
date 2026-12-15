@@ -24,6 +24,10 @@ use std::sync::Arc;
 use crate::event::{DispatchResult, UiEvent, WindowDrag};
 use crate::geometry::{PointI, RectI};
 use crate::layout::{LayoutDoc, LayoutWarning, WidgetDef, WndClass};
+use crate::widgets::{
+    DropDownListModel, ListModel, ModelViewState, PopupButtonMenuModel, ProgressState,
+    TreeListModel,
+};
 
 pub use arena::{Widget, WidgetArena, WidgetFlags, WidgetId, WidgetState};
 
@@ -62,6 +66,14 @@ pub struct UiTree {
     pub(crate) last_viewport: Option<crate::layout::engine::LayoutViewport>,
     pub(crate) exact_width_overrides: bool,
     pub(crate) position_variant: Option<usize>,
+    pub(crate) scroll_offsets: HashMap<WidgetId, (i32, i32)>,
+    pub(crate) sprite_sizes: HashMap<u32, (u16, u16)>,
+    pub(crate) progress_states: HashMap<WidgetId, ProgressState>,
+    pub(crate) model_view_states: HashMap<WidgetId, ModelViewState>,
+    pub(crate) list_models: HashMap<WidgetId, ListModel>,
+    pub(crate) drop_down_lists: HashMap<WidgetId, DropDownListModel>,
+    pub(crate) popup_menus: HashMap<WidgetId, PopupButtonMenuModel>,
+    pub(crate) tree_lists: HashMap<WidgetId, TreeListModel>,
 }
 
 impl UiTree {
@@ -143,6 +155,14 @@ impl UiTree {
             last_viewport: None,
             exact_width_overrides,
             position_variant: None,
+            scroll_offsets: HashMap::new(),
+            sprite_sizes: HashMap::new(),
+            progress_states: HashMap::new(),
+            model_view_states: HashMap::new(),
+            list_models: HashMap::new(),
+            drop_down_lists: HashMap::new(),
+            popup_menus: HashMap::new(),
+            tree_lists: HashMap::new(),
         };
         tree.reflow();
         tree.normalize_scroll_parents();
@@ -537,7 +557,7 @@ impl UiTree {
     pub fn reflow(&mut self) {
         let roots = self.roots.clone();
         for root in roots {
-            self.compute_geometry(root, None, RectI::default(), false, 0);
+            self.compute_geometry(root, None, RectI::UNBOUNDED, 0);
         }
     }
 
@@ -546,26 +566,34 @@ impl UiTree {
         let Some(widget) = self.arena.get(id) else {
             return;
         };
-        let (parent_abs, parent_clip, parent_clips) = match widget.parent {
+        let (parent_origin, parent_clip) = match widget.parent {
             Some(parent) => match self.arena.get(parent) {
-                Some(parent_widget) => (
-                    Some(parent_widget.absolute),
-                    parent_widget.clip,
-                    parent_widget.flags.contains(WidgetFlags::CLIPS_CHILDREN),
-                ),
-                None => (None, RectI::default(), false),
+                Some(parent_widget) => {
+                    let origin = if parent_widget.class == WndClass::WndScrollPanel {
+                        let (sx, sy) = self.scroll_offset(parent);
+                        parent_widget.absolute.translate(-sx, -sy)
+                    } else {
+                        parent_widget.absolute
+                    };
+                    let child_clip = if parent_widget.flags.contains(WidgetFlags::CLIPS_CHILDREN) {
+                        parent_widget.clip.intersect(&parent_widget.absolute)
+                    } else {
+                        parent_widget.clip
+                    };
+                    (Some(origin), child_clip)
+                }
+                None => (None, RectI::UNBOUNDED),
             },
-            None => (None, RectI::default(), false),
+            None => (None, RectI::UNBOUNDED),
         };
-        self.compute_geometry(id, parent_abs, parent_clip, parent_clips, 0);
+        self.compute_geometry(id, parent_origin, parent_clip, 0);
     }
 
     fn compute_geometry(
         &mut self,
         id: WidgetId,
-        parent_abs: Option<RectI>,
-        parent_clip: RectI,
-        parent_clips: bool,
+        parent_origin: Option<RectI>,
+        inherited_clip: RectI,
         depth: usize,
     ) {
         if depth > 128 {
@@ -575,31 +603,34 @@ impl UiTree {
             return;
         };
 
-        let absolute = match parent_abs {
-            Some(parent) => widget.local.translate(parent.x, parent.y),
+        let absolute = match parent_origin {
+            Some(origin) => widget.local.translate(origin.x, origin.y),
             None => widget.local,
         };
-        let clip = match parent_abs {
-            // Gốc: **không** cắt theo khung cửa sổ. Quy ước Task-10-02 là "clip chỉ do
-            // lớp scroll/list/rich-text", nên màn hình chỉ tự cắt khi chính nó khai
-            // báo `CLIPS_CHILDREN`; còn lại dùng `UNBOUNDED` để sprite không co giãn
-            // lớn hơn khung và trang trí `Left=-13` vẫn được vẽ.
+        let clips_children = widget.flags.contains(WidgetFlags::CLIPS_CHILDREN);
+        let clip = match parent_origin {
+            // Roots only self-clip when they declare `CLIPS_CHILDREN`; otherwise `UNBOUNDED`
+            // so overflow decorations (`Left=-13`) remain visible.
             None => {
-                if widget.flags.contains(WidgetFlags::CLIPS_CHILDREN) {
+                if clips_children {
                     absolute
                 } else {
                     RectI::UNBOUNDED
                 }
             }
-            Some(parent) => {
-                if parent_clips {
-                    parent_clip.intersect(&parent)
-                } else {
-                    parent_clip
-                }
-            }
+            Some(_) => inherited_clip,
         };
-        let clips_children = widget.flags.contains(WidgetFlags::CLIPS_CHILDREN);
+        let child_clip = if clips_children {
+            clip.intersect(&absolute)
+        } else {
+            clip
+        };
+        let child_origin = if widget.class == WndClass::WndScrollPanel {
+            let (sx, sy) = self.scroll_offset(id);
+            absolute.translate(-sx, -sy)
+        } else {
+            absolute
+        };
         let first_child = widget.first_child;
 
         if let Some(widget) = self.arena.get_mut(id) {
@@ -610,9 +641,102 @@ impl UiTree {
         let mut child = first_child;
         while let Some(child_id) = child {
             let next = self.arena.get(child_id).and_then(|w| w.next_sibling);
-            self.compute_geometry(child_id, Some(absolute), clip, clips_children, depth + 1);
+            self.compute_geometry(child_id, Some(child_origin), child_clip, depth + 1);
             child = next;
         }
+    }
+
+    /// Sets the scroll offset `(x, y)` for a `WndScrollPanel` and reflows its subtree on CPU.
+    pub fn set_scroll_offset(&mut self, id: WidgetId, offset: (i32, i32)) {
+        if offset == (0, 0) {
+            self.scroll_offsets.remove(&id);
+        } else {
+            self.scroll_offsets.insert(id, offset);
+        }
+        self.reflow_subtree(id);
+    }
+
+    /// Returns the active scroll offset `(x, y)` for a widget (default `(0, 0)`).
+    pub fn scroll_offset(&self, id: WidgetId) -> (i32, i32) {
+        self.scroll_offsets.get(&id).copied().unwrap_or((0, 0))
+    }
+
+    /// Records a resolved natural sprite size `(width, height)` for `hash`.
+    pub fn set_sprite_size(&mut self, hash: u32, size: (u16, u16)) {
+        self.sprite_sizes.insert(hash, size);
+    }
+
+    /// Returns cached natural sprite `(width, height)` for `hash`, if resolved.
+    pub fn sprite_size(&self, hash: u32) -> Option<(u16, u16)> {
+        self.sprite_sizes.get(&hash).copied()
+    }
+
+    pub fn set_progress_state(&mut self, id: WidgetId, state: ProgressState) {
+        self.progress_states.insert(id, state);
+    }
+
+    pub fn progress_state(&self, id: WidgetId) -> Option<&ProgressState> {
+        self.progress_states.get(&id)
+    }
+
+    pub fn set_model_view_state(&mut self, id: WidgetId, state: ModelViewState) {
+        self.model_view_states.insert(id, state);
+    }
+
+    pub fn model_view_state(&self, id: WidgetId) -> Option<&ModelViewState> {
+        self.model_view_states.get(&id)
+    }
+
+    pub fn model_view_state_mut(&mut self, id: WidgetId) -> Option<&mut ModelViewState> {
+        self.model_view_states.get_mut(&id)
+    }
+
+    pub fn set_list_model(&mut self, id: WidgetId, model: ListModel) {
+        self.list_models.insert(id, model);
+    }
+
+    pub fn list_model(&self, id: WidgetId) -> Option<&ListModel> {
+        self.list_models.get(&id)
+    }
+
+    pub fn list_model_mut(&mut self, id: WidgetId) -> Option<&mut ListModel> {
+        self.list_models.get_mut(&id)
+    }
+
+    pub fn set_drop_down_list(&mut self, id: WidgetId, model: DropDownListModel) {
+        self.drop_down_lists.insert(id, model);
+    }
+
+    pub fn drop_down_list(&self, id: WidgetId) -> Option<&DropDownListModel> {
+        self.drop_down_lists.get(&id)
+    }
+
+    pub fn drop_down_list_mut(&mut self, id: WidgetId) -> Option<&mut DropDownListModel> {
+        self.drop_down_lists.get_mut(&id)
+    }
+
+    pub fn set_popup_button_menu(&mut self, id: WidgetId, model: PopupButtonMenuModel) {
+        self.popup_menus.insert(id, model);
+    }
+
+    pub fn popup_button_menu(&self, id: WidgetId) -> Option<&PopupButtonMenuModel> {
+        self.popup_menus.get(&id)
+    }
+
+    pub fn popup_button_menu_mut(&mut self, id: WidgetId) -> Option<&mut PopupButtonMenuModel> {
+        self.popup_menus.get_mut(&id)
+    }
+
+    pub fn set_tree_list(&mut self, id: WidgetId, model: TreeListModel) {
+        self.tree_lists.insert(id, model);
+    }
+
+    pub fn tree_list(&self, id: WidgetId) -> Option<&TreeListModel> {
+        self.tree_lists.get(&id)
+    }
+
+    pub fn tree_list_mut(&mut self, id: WidgetId) -> Option<&mut TreeListModel> {
+        self.tree_lists.get_mut(&id)
     }
 
     /// Di chuyển widget (toạ độ tương đối) và tính lại nhánh.
@@ -706,12 +830,27 @@ impl UiTree {
                 continue;
             };
             let local = widget.local;
-            if local.width > 0 && local.height > 0 {
+            let is_jigsaw = jigsaw_spec(widget).is_some();
+            if !is_jigsaw && local.width > 0 && local.height > 0 {
                 continue;
             }
             let Some(spec) = image_spec(widget) else {
                 continue;
             };
+            let natural = if let Some(cached) = self.sprite_sizes.get(&spec.key.hash).copied() {
+                Some(cached)
+            } else if let Some(size) = dims.canvas_size(spec.key.hash) {
+                self.sprite_sizes.insert(spec.key.hash, size);
+                Some(size)
+            } else {
+                None
+            };
+            let Some((natural_width, natural_height)) = natural else {
+                continue;
+            };
+            if local.width > 0 && local.height > 0 {
+                continue;
+            }
             // `Jigsaw2` có `Segment` ⇒ khung khai báo quyết định, không theo `.spr`.
             if jigsaw_spec(widget)
                 .map(|jigsaw| jigsaw.segment.is_some())
@@ -719,9 +858,6 @@ impl UiTree {
             {
                 continue;
             }
-            let Some((natural_width, natural_height)) = dims.canvas_size(spec.key.hash) else {
-                continue;
-            };
             let width = if local.width <= 0 {
                 i32::from(natural_width)
             } else {
@@ -1057,6 +1193,13 @@ impl UiTree {
                 child = next;
             }
             if let Some(removed_widget) = self.arena.remove(current) {
+                self.scroll_offsets.remove(&current);
+                self.progress_states.remove(&current);
+                self.model_view_states.remove(&current);
+                self.list_models.remove(&current);
+                self.drop_down_lists.remove(&current);
+                self.popup_menus.remove(&current);
+                self.tree_lists.remove(&current);
                 let lowered = removed_widget.name.to_ascii_lowercase();
                 if self.name_index.get(&lowered) == Some(&current) {
                     self.name_index.remove(&lowered);
@@ -1256,13 +1399,25 @@ impl<'a> Iterator for Children<'a> {
 }
 
 fn local_rect(def: &WidgetDef) -> RectI {
-    let left = def.get_i32("Left").unwrap_or(0);
-    let top = def.get_i32("Top").unwrap_or(0);
-    let width = def.get_i32("Width").unwrap_or(0);
+    let pos = def.get_csv("Pos");
+    let size = def.get_csv("Size");
+    let left = def
+        .get_i32("Left")
+        .or_else(|| pos.as_ref().and_then(|v| v.first().copied()))
+        .unwrap_or(0);
+    let top = def
+        .get_i32("Top")
+        .or_else(|| pos.as_ref().and_then(|v| v.get(1).copied()))
+        .unwrap_or(0);
+    let width = def
+        .get_i32("Width")
+        .or_else(|| size.as_ref().and_then(|v| v.first().copied()))
+        .unwrap_or(0);
     // Dữ liệu thật có khoá gõ sai `Heigh` (31 lần) — chấp nhận làm phương án dự phòng.
     let height = def
         .get_i32("Height")
         .or_else(|| def.get_i32("Heigh"))
+        .or_else(|| size.as_ref().and_then(|v| v.get(1).copied()))
         .unwrap_or(0);
     RectI::new(left, top, width, height)
 }
@@ -1352,6 +1507,8 @@ fn class_clips(class: &WndClass) -> bool {
             | WndClass::WndList
             | WndClass::WndList2
             | WndClass::WndList3
+            | WndClass::WndTreeList
+            | WndClass::WndScrollTreeList
             | WndClass::WndPage
             | WndClass::WndPageSet
     )

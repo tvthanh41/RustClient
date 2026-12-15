@@ -12,8 +12,11 @@ pub mod edit;
 pub mod image;
 pub mod jigsaw;
 pub mod list;
+pub mod menus;
+pub mod model_view;
 pub mod object_matrix;
 pub mod page_set;
+pub mod progress;
 pub mod quickbar;
 pub mod registry;
 pub mod rich_text;
@@ -31,17 +34,25 @@ pub use edit::{
     EditText, EditType, FixedMetrics, TextMetrics, CARET_BLINK_MS, PASSWORD_MASK,
 };
 pub use image::{
-    frame_for_state, image_spec, moving_frame_at, moving_image_spec, ImageSpec, MovingImageSpec,
+    frame_for_state, image_spec, moving_frame_at, moving_image_spec, tint_of, ImageSpec,
+    MovingImageSpec,
 };
 pub use jigsaw::{jigsaw_spec, parse_segment, JigsawSpec};
-pub use list::{list_spec, ListModel, ListRow, ListSource, ListSpec};
+pub use list::{grid_cell_rect, list_spec, ListModel, ListRow, ListSource, ListSpec};
+pub use menus::{
+    drop_down_list_spec, popup_button_menu_spec, tree_list_spec, DropDownListModel,
+    DropDownListSpec, PopupButtonMenuModel, PopupButtonMenuSpec, PopupMenuItem, TreeListModel,
+    TreeListSpec, TreeNode,
+};
+pub use model_view::{model_view_spec, ModelViewSpec, ModelViewState};
 pub use object_matrix::{matrix_cells, matrix_spec, MatrixCell, MatrixGeometry, MatrixSpec};
 pub use page_set::{page_spec, PageSetModel, PageSpec};
+pub use progress::{progress_spec, progress_state_from_props, ProgressSpec, ProgressState};
 pub use quickbar::QuickBarHudModel;
 pub use registry::{
     behavior_for, is_button_class, is_interactive_class, is_sprite_class, Behavior,
 };
-pub use rich_text::{rich_text_spec, RichSpec};
+pub use rich_text::{link_target_script, rich_text_spec, RichSpec};
 pub use scroll::{
     scroll_bar_spec, scroll_panel_spec, ScrollAxis, ScrollBarSpec, ScrollModel, ScrollPanelSpec,
     DEFAULT_WHEEL_DELTA, MIN_THUMB_LEN,

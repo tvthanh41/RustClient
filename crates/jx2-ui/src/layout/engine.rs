@@ -397,6 +397,40 @@ pub fn measure_node(tree: &mut UiTree, id: WidgetId, available: (i32, i32)) -> (
 
     let widget = tree.widget(id).unwrap();
     let mut desired = (widget.local.width, widget.local.height);
+    let has_content_children = measured_children.iter().any(|&(child, _)| {
+        tree.widget(child)
+            .is_some_and(|cw| !cw.flags.contains(WidgetFlags::DATA_SECTION))
+    });
+
+    if !has_content_children {
+        if desired.1 == 0 && widget.image_path().is_none() {
+            if let Some(spec) = crate::widgets::text::text_spec(widget) {
+                desired.1 = i32::from(spec.font) + spec.row_space.max(0);
+            }
+        }
+        if matches!(
+            widget.class,
+            crate::layout::WndClass::Jigsaw | crate::layout::WndClass::Jigsaw2
+        ) && (desired.0 == 0 || desired.1 == 0)
+        {
+            let seg = widget
+                .props
+                .get_text("Segment")
+                .and_then(|t| crate::widgets::jigsaw::parse_segment(&t));
+            let ax = widget.props.get_i32("AnchorX").unwrap_or(0).max(0);
+            let ay = widget.props.get_i32("AnchorY").unwrap_or(0).max(0);
+            let (fallback_w, fallback_h) = match seg {
+                Some(s) => (s.width, s.height),
+                None => (ax.saturating_mul(2), ay.saturating_mul(2)),
+            };
+            if desired.0 == 0 && fallback_w > 0 {
+                desired.0 = fallback_w;
+            }
+            if desired.1 == 0 && fallback_h > 0 {
+                desired.1 = fallback_h;
+            }
+        }
+    }
 
     match config.mode {
         LayoutMode::Stack => {
@@ -607,17 +641,7 @@ fn layout_children(tree: &mut UiTree, parent: WidgetId, config: &LayoutConfig, s
     }
 }
 
-/// Xếp con trong panel `LayOut_Type=Dock`.
-///
-/// Ngữ nghĩa hiện tại bám WPF ở phần **chia chỗ** (`Dock` + `LastChildFill`) nhưng **chưa**
-/// có bước `Measure`: widget con không khai báo `Height`/`Width` (ví dụ `0x6890F23A
-/// [RankList_jigsawBkg]`, `0x8EFD473E [Main]`) nhận `child_size` bằng 0 nên bị dồn về một
-/// dòng, kéo theo cả nhánh cao/rộng 0.
-///
-/// `// TODO(FEAT-10-13): cài bước Measure (DesiredSize từ nội dung: con + Segment/9-slice`
-/// `// + sprite) trước Arrange, rồi cộng golden test cho 3 layout Dock thật`
-/// `// (0x6890F23A, 0x8EFD473E, 0x342936AC) để không hồi quy 218 layout còn lại.`
-/// `// Theo dõi: docs/tasks/FEAT-10/INDEX.md (Task-10-13, B8 của Task-10-12 §8).`
+/// Arranges children inside a `LayOut_Type=Dock` container after the bottom-up Measure pass.
 fn dock_children(tree: &mut UiTree, children: &[WidgetId], config: &LayoutConfig, content: RectI) {
     let mut remaining = content;
 

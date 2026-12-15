@@ -86,6 +86,78 @@ impl JigsawSpec {
             (segment.y + segment.height) as f32 / h,
         ])
     }
+
+    /// Computes 9-slice `(dst, src)` quad pairs for `dst` given natural sprite `img_size = (w, h)`.
+    ///
+    /// Returns an empty vector when `dst` or `img_size` is degenerate or yields no 9-slice borders.
+    pub fn nine_slice_quads(&self, dst: RectI, img_size: (u32, u32)) -> Vec<(RectI, RectI)> {
+        let (iw, ih) = (img_size.0 as i32, img_size.1 as i32);
+        if dst.width <= 0 || dst.height <= 0 || iw <= 0 || ih <= 0 {
+            return Vec::new();
+        }
+        let (l, r_edge, t, b_edge) = match self.segment {
+            Some(seg) => {
+                let l = seg.x.clamp(0, iw);
+                let t = seg.y.clamp(0, ih);
+                let r_edge = (seg.x.saturating_add(seg.width)).clamp(l, iw);
+                let b_edge = (seg.y.saturating_add(seg.height)).clamp(t, ih);
+                let has_borders = l > 0 || r_edge < iw || t > 0 || b_edge < ih;
+                if !has_borders || r_edge <= l || b_edge <= t {
+                    return Vec::new();
+                }
+                (l, r_edge, t, b_edge)
+            }
+            None => {
+                let ax = self.anchor.0.max(0);
+                let ay = self.anchor.1.max(0);
+                if (ax == 0 && ay == 0) || ax.saturating_mul(2) >= iw || ay.saturating_mul(2) >= ih
+                {
+                    return Vec::new();
+                }
+                (ax, iw - ax, ay, ih - ay)
+            }
+        };
+
+        let cols = split_slice_axis(dst.x, dst.width, iw, l, r_edge);
+        let rows = split_slice_axis(dst.y, dst.height, ih, t, b_edge);
+        let mut quads = Vec::with_capacity(cols.len() * rows.len());
+        for &(dy, dh, sy, sh) in &rows {
+            for &(dx, dw, sx, sw) in &cols {
+                quads.push((RectI::new(dx, dy, dw, dh), RectI::new(sx, sy, sw, sh)));
+            }
+        }
+        quads
+    }
+}
+
+fn split_slice_axis(
+    start: i32,
+    dst_len: i32,
+    img_len: i32,
+    left: i32,
+    right_edge: i32,
+) -> Vec<(i32, i32, i32, i32)> {
+    let right = (img_len - right_edge).max(0);
+    let center_src = (right_edge - left).max(0);
+    let mut dst_left = left.max(0);
+    let mut dst_right = right;
+    if dst_left + dst_right > dst_len {
+        let total = dst_left + dst_right;
+        dst_left = (dst_left * dst_len) / total.max(1);
+        dst_right = dst_len - dst_left;
+    }
+    let dst_center = (dst_len - dst_left - dst_right).max(0);
+    let mut out = Vec::with_capacity(3);
+    if dst_left > 0 && left > 0 {
+        out.push((start, dst_left, 0, left));
+    }
+    if dst_center > 0 && center_src > 0 {
+        out.push((start + dst_left, dst_center, left, center_src));
+    }
+    if dst_right > 0 && right > 0 {
+        out.push((start + dst_left + dst_center, dst_right, right_edge, right));
+    }
+    out
 }
 
 #[cfg(test)]

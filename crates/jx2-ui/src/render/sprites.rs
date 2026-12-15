@@ -60,8 +60,11 @@ pub struct PakSpriteSource {
 }
 
 impl PakSpriteSource {
-    /// Tên các gói cần nạp, theo thứ tự ưu tiên.
-    pub const PAK_NAMES: [&'static str; 5] = [
+    /// Tên các gói cần nạp, theo thứ tự ưu tiên (EopiVip/patch order first).
+    pub const PAK_NAMES: [&'static str; 8] = [
+        "shiina.pak",
+        "update.pak",
+        "update_c.pak",
         "uimage.pak",
         "image.pak",
         "spr.pak",

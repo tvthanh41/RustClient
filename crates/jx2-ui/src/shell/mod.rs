@@ -40,17 +40,25 @@ use crate::error::UiError;
 use crate::event::{MouseButton, UiAction, UiEvent};
 use crate::geometry::{PointI, RectI};
 use crate::interaction::ButtonInteraction;
-use crate::layout::LayoutDoc;
+use crate::layout::{LayoutDoc, WndClass};
 use crate::render::draw_list::{
     append_edit_overlay, append_matrix_cells, append_scroll_thumb, append_tooltip,
     build_draw_list_at, DrawList,
 };
 use crate::render::SpriteDimensions;
-use crate::tree::{UiTree, WidgetId};
+use crate::tree::{UiTree, WidgetFlags, WidgetId};
 use crate::widgets::clipboard::ClipboardSink;
 use crate::widgets::edit::{EditInteraction, FixedMetrics, TextMetrics};
+use crate::widgets::page_set::PageSetModel;
+use crate::widgets::registry::{behavior_for, Behavior};
+use crate::widgets::rich_text::{link_target_script, rich_text_spec};
 use crate::widgets::scroll::{thumb_button, ScrollInteraction};
+use crate::widgets::text::text_spec;
 use crate::widgets::tooltip::{measure_tooltip_size, place_tooltip, tip_text, TooltipManager};
+use crate::widgets::{
+    DropDownListModel, ListModel, ModelViewState, PopupButtonMenuModel, ProgressState,
+    TreeListModel,
+};
 use cursor::CursorKind;
 use loader::LayoutLoader;
 use modal::ScreenId;
@@ -74,6 +82,17 @@ pub enum ScreenLayer {
     Normal,
     /// Modal barrier layer blocking input to all screens below it.
     Modal,
+}
+
+/// Optional dynamic tooltip resolver queried per hovered widget and cursor position.
+pub type DynamicTooltipFn = Box<dyn Fn(&OpenScreen, WidgetId, PointI) -> Option<String>>;
+
+/// Binds a [`PageSetModel`] to its ordered page [`WidgetId`]s inside an [`OpenScreen`].
+#[derive(Debug, Clone)]
+pub struct PageSetBinding {
+    pub widget: WidgetId,
+    pub model: PageSetModel,
+    pub page_widgets: Vec<WidgetId>,
 }
 
 /// Một màn hình đã dựng cây, kèm **trạng thái tương tác riêng của nó**.
@@ -102,6 +121,8 @@ pub struct OpenScreen {
     pub(crate) edits: EditInteraction,
     /// Bindings cuộn của **màn hình này**.
     pub(crate) scrolls: ScrollInteraction,
+    /// Registered page-set bindings toggled on [`UiAction::PageChanged`].
+    pub(crate) page_sets: Vec<PageSetBinding>,
     /// Caret có hiện ở lượt `tick` trước (để phát hiện đảo pha).
     caret_visible: bool,
 }
@@ -178,6 +199,93 @@ impl OpenScreen {
         self.scrolls
             .set_range(&mut self.tree, bar, (min, max), page, pos, dimensions);
     }
+
+    /// Registers a `PageSetModel` for `set_widget` with ordered child `page_widgets` and syncs visibility.
+    pub fn register_page_set(
+        &mut self,
+        set_widget: WidgetId,
+        page_widgets: Vec<WidgetId>,
+    ) -> usize {
+        let mut model = PageSetModel::new();
+        for (idx, _) in page_widgets.iter().enumerate() {
+            model.add_page(idx as u32);
+        }
+        self.page_sets.push(PageSetBinding {
+            widget: set_widget,
+            model,
+            page_widgets,
+        });
+        self.sync_page_sets();
+        self.page_sets.len() - 1
+    }
+
+    /// Registered page-set bindings on this screen.
+    pub fn page_sets(&self) -> &[PageSetBinding] {
+        &self.page_sets
+    }
+
+    /// Activates page `index` on the first registered page set (or matching `set_widget`) and syncs `HIDDEN`.
+    pub fn activate_page(&mut self, index: usize) -> Option<UiAction> {
+        let mut emitted = None;
+        for binding in &mut self.page_sets {
+            if let Some(action) = binding.model.activate(index) {
+                emitted = Some(action);
+                break;
+            }
+        }
+        if emitted.is_some() {
+            self.sync_page_sets();
+        }
+        emitted
+    }
+
+    /// Synchronizes `WidgetFlags::HIDDEN` for all registered page sets on this screen.
+    pub fn sync_page_sets(&mut self) -> bool {
+        let mut changed = false;
+        for binding in &self.page_sets {
+            for (idx, &wid) in binding.page_widgets.iter().enumerate() {
+                let hide = !binding.model.is_visible(idx);
+                if let Some(w) = self.tree.widget_mut(wid) {
+                    if w.flags.contains(WidgetFlags::HIDDEN) != hide {
+                        w.flags.set(WidgetFlags::HIDDEN, hide);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            self.tree.reflow();
+        }
+        changed
+    }
+
+    pub fn set_scroll_offset(&mut self, id: WidgetId, offset: (i32, i32)) {
+        self.tree.set_scroll_offset(id, offset);
+    }
+
+    pub fn set_progress(&mut self, id: WidgetId, state: ProgressState) {
+        self.tree.set_progress_state(id, state);
+    }
+
+    pub fn set_model_view(&mut self, id: WidgetId, state: ModelViewState) {
+        self.tree.set_model_view_state(id, state);
+    }
+
+    pub fn set_list_model(&mut self, id: WidgetId, model: ListModel) {
+        self.tree.set_list_model(id, model);
+    }
+
+    pub fn set_drop_down_list(&mut self, id: WidgetId, model: DropDownListModel) {
+        self.tree.set_drop_down_list(id, model);
+    }
+
+    pub fn set_popup_button_menu(&mut self, id: WidgetId, model: PopupButtonMenuModel) {
+        self.tree.set_popup_button_menu(id, model);
+    }
+
+    pub fn set_tree_list(&mut self, id: WidgetId, model: TreeListModel) {
+        self.tree.set_tree_list(id, model);
+    }
 }
 
 /// Kết quả xử lý sự kiện của shell.
@@ -229,6 +337,8 @@ pub struct DawnUiShell {
     frames: u64,
     /// Monotonic revision bumped on screen open/close/reload or layout mutation.
     tree_revision: u64,
+    /// Optional dynamic tooltip resolver queried by `tip_target` and `draw_list_with_overlays`.
+    dynamic_tip: Option<DynamicTooltipFn>,
 }
 
 impl std::fmt::Debug for DawnUiShell {
@@ -263,7 +373,13 @@ impl DawnUiShell {
             last_now_ms: 0,
             frames: 0,
             tree_revision: 0,
+            dynamic_tip: None,
         }
+    }
+
+    /// Sets an optional dynamic tooltip resolver (default `None`) queried for hovered widgets.
+    pub fn set_dynamic_tooltip_resolver(&mut self, resolver: Option<DynamicTooltipFn>) {
+        self.dynamic_tip = resolver;
     }
 
     /// Attach a UI sound-effect sink for button hover/click events.
@@ -622,7 +738,9 @@ impl DawnUiShell {
         screen.buttons = ButtonInteraction::new();
         screen.edits = EditInteraction::new();
         screen.scrolls = scrolls;
+        screen.page_sets = collect_page_sets(&screen.tree);
         screen.caret_visible = false;
+        screen.sync_page_sets();
         self.sync_screen_scrolls(index, false);
         self.tree_revision += 1;
         self.refresh_cursor();
@@ -668,7 +786,8 @@ impl DawnUiShell {
 
         let id = ScreenId(self.next_screen_id);
         self.next_screen_id += 1;
-        let open = OpenScreen {
+        let page_sets = collect_page_sets(&tree);
+        let mut open = OpenScreen {
             id,
             root,
             hash: doc.hash,
@@ -679,8 +798,10 @@ impl DawnUiShell {
             buttons: ButtonInteraction::new(),
             edits: EditInteraction::new(),
             scrolls,
+            page_sets,
             caret_visible: false,
         };
+        open.sync_page_sets();
         let index = match layer {
             ScreenLayer::Hud => {
                 let insert_at = self.first_non_hud_index();
@@ -829,79 +950,125 @@ impl DawnUiShell {
                 || screen.tree.captured().is_some()
                 || screen.buttons.pressed().is_some();
 
-            // 1. Cây: capture/bubble + kéo cửa sổ `Moveable=1`.
-            let dispatched = screen.tree.dispatch(event);
-            if dispatched.target.is_some() || screen.tree.is_dragging() {
-                result.redraw = true;
-            }
-            if dispatched.consumed
-                || point.is_some_and(|pos| screen.tree.hit_test(pos).is_some())
-                || (had_pointer_capture
-                    && matches!(
-                        event,
-                        UiEvent::MouseMove { .. } | UiEvent::MouseUp { .. } | UiEvent::Wheel { .. }
-                    ))
-            {
-                result.consumed = true;
-            }
-
-            // 2. Cuộn trước để widget khác không nuốt sự kiện của thumb.
-            if let Some(point) = point {
-                let scroll = screen.scrolls.handle(&screen.tree, event, point);
-                result.redraw |= scroll.changed;
-                if scroll.changed {
-                    result.consumed = true;
-                    scroll_sync = Some(index);
+            // Check visible/enabled open dropdown popups & popup menus before tree/buttons so
+            // hovering or clicking an open popup never leaks to an underlying WndButton.
+            let popup_consumed = match (event, point) {
+                (UiEvent::MouseMove { .. }, Some(pos)) if !had_pointer_capture => {
+                    handle_open_popups_on_move(screen, pos, &mut result)
                 }
-            }
+                (
+                    UiEvent::MouseDown {
+                        button: MouseButton::Left,
+                        ..
+                    },
+                    Some(pos),
+                ) => handle_open_popups_on_click(screen, pos, &mut result),
+                _ => false,
+            };
 
-            // 3. Ô nhập (focus/gõ/commit).
-            let edit = screen.edits.handle(
-                &mut screen.tree,
-                event,
-                now_ms,
-                metrics,
-                self.clipboard.as_mut(),
-            );
-            let edit_acted = !edit.actions.is_empty();
-            result.redraw |= edit.changed;
-            result.actions.extend(edit.actions);
-            if matches!(
-                event,
-                UiEvent::Key { .. } | UiEvent::TextInput(_) | UiEvent::ImePreedit { .. }
-            ) && (had_edit_focus
-                || edit.changed
-                || edit_acted
-                || screen.edits.focused().is_some())
-            {
+            if popup_consumed {
                 result.consumed = true;
-            }
+                if matches!(event, UiEvent::MouseDown { .. }) {
+                    if screen.edits.focused().is_some() {
+                        if let Some(action) = screen.edits.blur(&mut screen.tree) {
+                            result.actions.push(action);
+                        }
+                        result.redraw = true;
+                    }
+                } else {
+                    if screen.tree.clear_hover() {
+                        result.redraw = true;
+                    }
+                    if screen.buttons.clear_hover(&mut screen.tree) {
+                        result.redraw = true;
+                    }
+                }
+            } else {
+                // 1. Cây: capture/bubble + kéo cửa sổ `Moveable=1`.
+                let dispatched = screen.tree.dispatch(event);
+                if dispatched.target.is_some() || screen.tree.is_dragging() {
+                    result.redraw = true;
+                }
+                if dispatched.consumed
+                    || point.is_some_and(|pos| {
+                        screen.tree.hit_test(pos).is_some() || screen_has_open_popup_at(screen, pos)
+                    })
+                    || (had_pointer_capture
+                        && matches!(
+                            event,
+                            UiEvent::MouseMove { .. }
+                                | UiEvent::MouseUp { .. }
+                                | UiEvent::Wheel { .. }
+                        ))
+                {
+                    result.consumed = true;
+                }
 
-            // 4. Nút.
-            //
-            // B7b: khi ô nhập đang focus, chỉ **chặn click** (`MouseDown`/`MouseUp`),
-            // vẫn để `MouseMove` chạy để `ButtonInteraction::hovered` đồng bộ với
-            // `WidgetState::Hover` của `UiTree` — nếu chặn cả MouseMove thì nút sáng
-            // khung `OverFrame` trong khi máy trạng thái nút không biết gì.
-            let edit_focused = screen.edits.focused().is_some();
-            let click_blocked_by_edit = edit_focused
-                && matches!(event, UiEvent::MouseDown { .. } | UiEvent::MouseUp { .. });
-            if !click_blocked_by_edit {
-                let buttons =
-                    screen
-                        .buttons
-                        .handle(&mut screen.tree, event, now_ms, &mut *self.sfx);
-                result.redraw |= buttons.redraw;
-                result.actions.extend(buttons.actions);
+                // 2. Cuộn trước để widget khác không nuốt sự kiện của thumb.
+                if let Some(point) = point {
+                    let scroll = screen.scrolls.handle(&screen.tree, event, point);
+                    result.redraw |= scroll.changed;
+                    if scroll.changed {
+                        result.consumed = true;
+                        scroll_sync = Some(index);
+                    }
+                }
+
+                // 3. Ô nhập (focus/gõ/commit).
+                let edit = screen.edits.handle(
+                    &mut screen.tree,
+                    event,
+                    now_ms,
+                    metrics,
+                    self.clipboard.as_mut(),
+                );
+                let edit_acted = !edit.actions.is_empty();
+                result.redraw |= edit.changed;
+                result.actions.extend(edit.actions);
+                if matches!(
+                    event,
+                    UiEvent::Key { .. } | UiEvent::TextInput(_) | UiEvent::ImePreedit { .. }
+                ) && (had_edit_focus
+                    || edit.changed
+                    || edit_acted
+                    || screen.edits.focused().is_some())
+                {
+                    result.consumed = true;
+                }
+
+                // 4. Nút.
+                //
+                // B7b: khi ô nhập đang focus, chỉ **chặn click** (`MouseDown`/`MouseUp`),
+                // vẫn để `MouseMove` chạy để `ButtonInteraction::hovered` đồng bộ với
+                // `WidgetState::Hover` của `UiTree` — nếu chặn cả MouseMove thì nút sáng
+                // khung `OverFrame` trong khi máy trạng thái nút không biết gì.
+                let edit_focused = screen.edits.focused().is_some();
+                let click_blocked_by_edit = edit_focused
+                    && matches!(event, UiEvent::MouseDown { .. } | UiEvent::MouseUp { .. });
+                if !click_blocked_by_edit {
+                    let buttons =
+                        screen
+                            .buttons
+                            .handle(&mut screen.tree, event, now_ms, &mut *self.sfx);
+                    result.redraw |= buttons.redraw;
+                    result.actions.extend(buttons.actions);
+                }
+
+                // 4b. Interactive models: dropdown headers, lists, tree lists, rich-text links.
+                if let Some(pos) = point {
+                    handle_widget_models(screen, event, pos, metrics, &mut result);
+                }
             }
 
             // 5. Tooltip: chỉ theo dõi khi không đang giữ chuột/kéo.
             let last_cursor = self.last_cursor;
-            let tip = if screen.buttons.pressed().is_none()
+            let tip = if !popup_consumed
+                && screen.buttons.pressed().is_none()
                 && !screen.tree.is_dragging()
                 && !screen.scrolls.is_dragging()
             {
-                tip_target(screen, point, last_cursor).map(|widget| (screen.id, widget))
+                tip_target(screen, point, last_cursor, self.dynamic_tip.as_ref())
+                    .map(|widget| (screen.id, widget))
             } else {
                 None
             };
@@ -921,6 +1088,9 @@ impl DawnUiShell {
                     if screen.buttons.clear_hover(&mut screen.tree) {
                         result.redraw = true;
                     }
+                    if clear_popup_menu_hover(screen) {
+                        result.redraw = true;
+                    }
                 }
             }
         } else if matches!(event, UiEvent::MouseMove { .. }) {
@@ -930,6 +1100,9 @@ impl DawnUiShell {
                     result.redraw = true;
                 }
                 if screen.buttons.clear_hover(&mut screen.tree) {
+                    result.redraw = true;
+                }
+                if clear_popup_menu_hover(screen) {
                     result.redraw = true;
                 }
             }
@@ -1090,7 +1263,15 @@ impl DawnUiShell {
         if let Some((screen_id, widget_id)) = self.tooltips.visible(now_ms) {
             if let Some(screen) = self.screens.iter().find(|screen| screen.id == screen_id) {
                 if let Some(widget) = screen.tree.widget(widget_id) {
-                    if let Some(tip) = tip_text(widget) {
+                    let cursor = self.last_cursor.unwrap_or_default();
+                    let tip = self
+                        .dynamic_tip
+                        .as_ref()
+                        .and_then(|resolver| resolver(screen, widget_id, cursor))
+                        .filter(|text| !text.trim().is_empty())
+                        .map(std::sync::Arc::<str>::from)
+                        .or_else(|| tip_text(widget));
+                    if let Some(tip) = tip {
                         // Đo bằng **đúng** `metrics` như doc comment của hàm này cam kết,
                         // và bóc thẻ rich-text trước khi đo (B6).
                         let font = widget
@@ -1101,7 +1282,6 @@ impl DawnUiShell {
                         let (width, height) = measure_tooltip_size(&tip, font, metrics);
                         let viewport =
                             RectI::new(0, 0, self.viewport.0.max(1), self.viewport.1.max(1));
-                        let cursor = self.last_cursor.unwrap_or_default();
                         let rect = place_tooltip(cursor, (width, height), viewport);
                         append_tooltip(&mut list, widget_id, rect, tip, font, [235, 235, 235]);
                     }
@@ -1208,9 +1388,10 @@ impl DawnUiShell {
     /// Màn hình dưới con trỏ (trên → dưới, dừng ở mốc modal).
     fn screen_at(&self, point: PointI) -> Option<usize> {
         let floor = self.input_floor();
-        (floor..self.screens.len())
-            .rev()
-            .find(|index| self.screens[*index].tree.hit_test(point).is_some())
+        (floor..self.screens.len()).rev().find(|index| {
+            let screen = &self.screens[*index];
+            screen.tree.hit_test(point).is_some() || screen_has_open_popup_at(screen, point)
+        })
     }
 
     /// Chọn màn hình đích cho một sự kiện.
@@ -1308,8 +1489,8 @@ impl DawnUiShell {
         EscOutcome::Closed(screen.hash)
     }
 
-    /// Định tuyến `UiAction` phát ra từ control (mở màn hình, xếp script).
-    fn route_actions(&mut self, result: &mut ShellResult) {
+    /// Routes emitted [`UiAction`] values across open screens and scripts.
+    pub fn route_actions(&mut self, result: &mut ShellResult) {
         for action in result.actions.clone() {
             match action {
                 // Màn hình mở bằng script là **non-modal**: modal do người gọi
@@ -1325,7 +1506,286 @@ impl DawnUiShell {
                     self.scripts.push_back(script.clone());
                     result.scripts.push(script);
                 }
+                UiAction::PageChanged(page_index) => {
+                    let mut changed = false;
+                    for screen in self.screens.iter_mut().rev() {
+                        let mut matched_screen = false;
+                        for binding in &mut screen.page_sets {
+                            if page_index < binding.page_widgets.len() {
+                                matched_screen = true;
+                                if binding.model.activate(page_index).is_some() {
+                                    changed = true;
+                                }
+                            }
+                        }
+                        if matched_screen {
+                            if screen.sync_page_sets() {
+                                changed = true;
+                            }
+                            break;
+                        }
+                    }
+                    if changed {
+                        self.tree_revision += 1;
+                        result.redraw = true;
+                    }
+                }
                 _ => {}
+            }
+        }
+    }
+}
+
+fn collect_page_sets(tree: &UiTree) -> Vec<PageSetBinding> {
+    let mut bindings = Vec::new();
+    for widget in tree.arena().iter() {
+        if widget.class != WndClass::WndPageSet {
+            continue;
+        }
+        let page_widgets: Vec<WidgetId> = tree
+            .children(widget.id)
+            .filter(|c| c.class == WndClass::WndPage)
+            .map(|c| c.id)
+            .collect();
+        if page_widgets.is_empty() {
+            continue;
+        }
+        let mut model = PageSetModel::new();
+        for (idx, _) in page_widgets.iter().enumerate() {
+            model.add_page(idx as u32);
+        }
+        bindings.push(PageSetBinding {
+            widget: widget.id,
+            model,
+            page_widgets,
+        });
+    }
+    bindings
+}
+
+fn is_widget_model_ready(tree: &UiTree, id: WidgetId) -> bool {
+    let Some(w) = tree.widget(id) else {
+        return false;
+    };
+    tree.is_visible(id) && !w.flags.contains(WidgetFlags::DISABLED) && !w.clip.is_empty()
+}
+
+fn screen_has_open_popup_at(screen: &OpenScreen, point: PointI) -> bool {
+    screen.tree.arena().iter().any(|w| {
+        if !is_widget_model_ready(&screen.tree, w.id) {
+            return false;
+        }
+        if let Some(dd) = screen.tree.drop_down_list(w.id) {
+            if dd.expanded && !dd.items.is_empty() && dd.popup_rect(w.absolute).contains(point) {
+                return true;
+            }
+        }
+        if let Some(menu) = screen.tree.popup_button_menu(w.id) {
+            if menu.open && !menu.items.is_empty() && menu.menu_rect(w.absolute).contains(point) {
+                return true;
+            }
+        }
+        false
+    })
+}
+
+fn clear_popup_menu_hover(screen: &mut OpenScreen) -> bool {
+    let menu_ids: Vec<WidgetId> = screen
+        .tree
+        .arena()
+        .iter()
+        .filter_map(|w| {
+            screen
+                .tree
+                .popup_button_menu(w.id)
+                .filter(|m| m.hovered.is_some())
+                .map(|_| w.id)
+        })
+        .collect();
+    let mut changed = false;
+    for id in menu_ids {
+        if let Some(menu) = screen.tree.popup_button_menu_mut(id) {
+            if menu.hovered.take().is_some() {
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+fn handle_open_popups_on_move(
+    screen: &mut OpenScreen,
+    pos: PointI,
+    result: &mut ShellResult,
+) -> bool {
+    let menu_ids: Vec<(WidgetId, bool, RectI)> = screen
+        .tree
+        .arena()
+        .iter()
+        .filter_map(|w| {
+            screen
+                .tree
+                .popup_button_menu(w.id)
+                .filter(|m| m.open)
+                .map(|_| (w.id, is_widget_model_ready(&screen.tree, w.id), w.absolute))
+        })
+        .collect();
+    for (id, ready, bounds) in menu_ids {
+        if let Some(menu) = screen.tree.popup_button_menu_mut(id) {
+            let next = if ready {
+                menu.hit_test(bounds, pos)
+            } else {
+                None
+            };
+            if menu.hovered != next {
+                menu.hovered = next;
+                result.redraw = true;
+            }
+        }
+    }
+    screen_has_open_popup_at(screen, pos)
+}
+
+fn handle_open_popups_on_click(
+    screen: &mut OpenScreen,
+    pos: PointI,
+    result: &mut ShellResult,
+) -> bool {
+    let popup_ids: Vec<(WidgetId, RectI)> = screen
+        .tree
+        .arena()
+        .iter()
+        .filter_map(|w| {
+            if !is_widget_model_ready(&screen.tree, w.id) {
+                return None;
+            }
+            let is_open_dd = screen
+                .tree
+                .drop_down_list(w.id)
+                .is_some_and(|dd| dd.expanded && !dd.items.is_empty());
+            let is_open_menu = screen
+                .tree
+                .popup_button_menu(w.id)
+                .is_some_and(|m| m.open && !m.items.is_empty());
+            (is_open_dd || is_open_menu).then_some((w.id, w.absolute))
+        })
+        .collect();
+
+    for (id, bounds) in popup_ids.into_iter().rev() {
+        if let Some(dd) = screen.tree.drop_down_list_mut(id) {
+            if dd.expanded && dd.select_at(bounds, pos).is_some() {
+                result.redraw = true;
+                result.consumed = true;
+                return true;
+            }
+        }
+        if let Some(menu) = screen.tree.popup_button_menu_mut(id) {
+            if menu.open {
+                if let Some(idx) = menu.hit_test(bounds, pos) {
+                    if let Some(item) = menu.items.get(idx) {
+                        if item.enabled {
+                            if let Some(action) = &item.action {
+                                result.actions.push(UiAction::RunScript(action.clone()));
+                            }
+                        }
+                    }
+                    result.redraw = true;
+                    result.consumed = true;
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn handle_widget_models(
+    screen: &mut OpenScreen,
+    event: &UiEvent,
+    pos: PointI,
+    metrics: &dyn TextMetrics,
+    result: &mut ShellResult,
+) {
+    if let UiEvent::MouseDown {
+        button: MouseButton::Left,
+        ..
+    } = event
+    {
+        // 1. Dropdown headers (collapsed or clicking header to collapse), after open popups/buttons.
+        if screen.buttons.pressed().is_none() {
+            let dropdown_ids: Vec<(WidgetId, RectI, RectI)> = screen
+                .tree
+                .arena()
+                .iter()
+                .filter_map(|w| {
+                    if !is_widget_model_ready(&screen.tree, w.id) {
+                        return None;
+                    }
+                    screen
+                        .tree
+                        .drop_down_list(w.id)
+                        .map(|_| (w.id, w.absolute, w.clip))
+                })
+                .collect();
+            for (id, bounds, clip) in dropdown_ids.into_iter().rev() {
+                if clip.contains(pos) && bounds.contains(pos) {
+                    if let Some(dd) = screen.tree.drop_down_list_mut(id) {
+                        dd.toggle();
+                        result.redraw = true;
+                        result.consumed = true;
+                        return;
+                    }
+                }
+            }
+        }
+
+        // 2. Lists & TreeLists & RichText interactive links via hit_test.
+        if let Some(hit) = screen.tree.hit_test(pos) {
+            let Some((class, bounds)) = screen
+                .tree
+                .widget(hit)
+                .map(|w| (w.class.clone(), w.absolute))
+            else {
+                return;
+            };
+            if let Some(list) = screen.tree.list_model_mut(hit) {
+                if let Some(row) = list
+                    .visible_rows(bounds)
+                    .into_iter()
+                    .find(|r| r.rect.contains(pos))
+                {
+                    list.select(row.index);
+                    result.redraw = true;
+                    result.consumed = true;
+                    return;
+                }
+            }
+            if let Some(tree_list) = screen.tree.tree_list_mut(hit) {
+                if let Some(row) = tree_list
+                    .visible_rows(bounds)
+                    .into_iter()
+                    .find(|r| r.rect.contains(pos))
+                {
+                    tree_list.select(row.index);
+                    tree_list.toggle_expand(row.index, bounds.height);
+                    result.redraw = true;
+                    result.consumed = true;
+                    return;
+                }
+            }
+            if behavior_for(&class) == Behavior::RichText {
+                if let Some(widget) = screen.tree.widget(hit) {
+                    if let (Some(rich), Some(style)) = (rich_text_spec(widget), text_spec(widget)) {
+                        if let Some(target) =
+                            rich.link_at(bounds, style.font, style.row_space, metrics, pos)
+                        {
+                            result
+                                .actions
+                                .push(UiAction::RunScript(link_target_script(target)));
+                            result.consumed = true;
+                        }
+                    }
+                }
             }
         }
     }
@@ -1342,24 +1802,25 @@ fn event_point(event: &UiEvent) -> Option<PointI> {
     }
 }
 
-/// Widget dưới con trỏ có `$Tip` không rỗng (nếu có).
-///
-/// Ưu tiên widget tương tác đang hover (nút), sau đó tới widget bất kỳ dưới con trỏ —
-/// `ui.pak` có **252** section `$Tip=` không thuộc họ button (`WndImage`, `WndWindow`,
-/// `WndObjectMatrix`, `WndText`…), nên chỉ xét `button_spec().tip` sẽ bỏ sót toàn bộ
-/// nhóm này (Task-10-12 B6).
-///
-/// `// TODO(FEAT-14): tooltip động của ô vật phẩm (WndObjectMatrix) lấy dữ liệu`
-/// `// từ runtime (tên vật phẩm), không có trong ui.pak — cần API của FEAT-14.`
+/// Widget under cursor with either a dynamic tooltip or non-empty `$Tip` property.
 fn tip_target(
     screen: &OpenScreen,
     point: Option<PointI>,
     last_cursor: Option<PointI>,
+    dynamic_tip: Option<&DynamicTooltipFn>,
 ) -> Option<WidgetId> {
+    let cursor = point.or(last_cursor);
+    if let (Some(resolver), Some(pt)) = (dynamic_tip, cursor) {
+        if let Some(hit) = screen.tree.hit_test(pt) {
+            if resolver(screen, hit, pt).is_some_and(|text| !text.trim().is_empty()) {
+                return Some(hit);
+            }
+        }
+    }
     if let Some(hovered) = screen.buttons.hovered_with_tip(&screen.tree) {
         return Some(hovered);
     }
-    let point = point.or(last_cursor)?;
+    let point = cursor?;
     let has_tip = |id: &WidgetId| {
         screen
             .tree
@@ -1535,5 +1996,55 @@ mod tests {
 
         assert_eq!(recorded.borrow().hovers(), 1);
         assert_eq!(recorded.borrow().clicks(), 1);
+    }
+
+    #[test]
+    fn route_actions_toggles_registered_pages_on_page_changed() {
+        let layout = crate::parse_layout(
+            b"[Main]\nWidth=200\nHeight=120\n\
+              [Tabs]\n._WndType=WndPageSet\n._Parent=Main\nWidth=200\nHeight=100\n\
+              [P0]\n._WndType=WndPage\n._Parent=Tabs\nWidth=200\nHeight=100\n\
+              [P1]\n._WndType=WndPage\n._Parent=Tabs\nWidth=200\nHeight=100\n",
+            0x5151,
+        );
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![layout]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(0x5151));
+        let p0 = shell.screens()[0].tree.find("P0").unwrap();
+        let p1 = shell.screens()[0].tree.find("P1").unwrap();
+        assert!(!shell.screens()[0]
+            .tree
+            .widget(p0)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+        assert!(shell.screens()[0]
+            .tree
+            .widget(p1)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+
+        let mut res = ShellResult {
+            actions: vec![UiAction::PageChanged(1)],
+            ..ShellResult::default()
+        };
+        shell.route_actions(&mut res);
+        assert!(res.redraw);
+        assert!(shell.screens()[0]
+            .tree
+            .widget(p0)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+        assert!(!shell.screens()[0]
+            .tree
+            .widget(p1)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
     }
 }

@@ -163,11 +163,15 @@ pub use render::{
 };
 pub use script_action::{parse_script, ScriptAction};
 pub use shell::{
-    cursor::CursorKind, loader::LayoutLoader, modal::ScreenId, DawnUiShell, OpenScreen,
-    ScreenLayer, ShellResult, DEFAULT_CHAR_WIDTH,
+    cursor::CursorKind, loader::LayoutLoader, modal::ScreenId, DawnUiShell, DynamicTooltipFn,
+    OpenScreen, PageSetBinding, ScreenLayer, ShellResult, DEFAULT_CHAR_WIDTH,
 };
 pub use tree::{ReparentFrame, UiTree, Widget, WidgetArena, WidgetFlags, WidgetId, WidgetState};
 pub use widgets::{
-    behavior_for, button_spec, image_spec, moving_image_spec, rich_text_spec, text_spec, Behavior,
-    ButtonSpec, ButtonVisual, QuickBarHudModel, TooltipManager,
+    behavior_for, button_spec, drop_down_list_spec, grid_cell_rect, image_spec, list_spec,
+    model_view_spec, moving_image_spec, popup_button_menu_spec, progress_spec, rich_text_spec,
+    text_spec, tree_list_spec, Behavior, ButtonSpec, ButtonVisual, DropDownListModel,
+    DropDownListSpec, ListModel, ListRow, ListSpec, ModelViewSpec, ModelViewState,
+    PopupButtonMenuModel, PopupButtonMenuSpec, PopupMenuItem, ProgressSpec, ProgressState,
+    QuickBarHudModel, TooltipManager, TreeListModel, TreeListSpec, TreeNode,
 };

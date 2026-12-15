@@ -20,10 +20,12 @@ pub struct ImageSpec {
     pub key: SpriteKey,
     /// `Strentch=1` — kéo giãn theo khung.
     pub stretch: bool,
-    /// Màu nhân (RGBA). Hiện luôn trắng đục vì `Trans` chưa chốt (U12).
+    /// Multiplicative RGBA tint (`Trans=0/1` => opaque `255`, `Trans in 2..=255` or `Alpha` => `a`).
     pub tint: [u8; 4],
     /// `Penetrable=1` — nhận click xuyên qua.
     pub penetrable: bool,
+    /// `Trans != 0` — enables pixel-alpha hit-testing (`KWndImage::PtInWindow`).
+    pub trans: bool,
 }
 
 /// Một khung trong chuỗi hoạt hình.
@@ -108,13 +110,22 @@ pub fn frame_for_state(widget: &Widget) -> u16 {
     widget.props.get_i32("Frame").map(clamp_frame).unwrap_or(0)
 }
 
-/// Màu nhân cho ảnh.
-///
-/// `Trans` (U12) **chưa chốt** ngữ nghĩa nên luôn trả trắng đục để không làm sai màu
-/// so với sprite gốc.
-fn tint_of(widget: &Widget) -> [u8; 4] {
-    let _ = widget.props.get_i32("Trans");
-    [255, 255, 255, 255]
+/// Multiplicative RGBA tint matching `KWndImage::Init`/`PaintWindow` (`z_unpacked.exe` `0x00690f14..0x00690f87`):
+/// `Trans=0` and `Trans=1` remain opaque `[255, 255, 255, 255]`; `Trans` in `2..=255` or explicit `Alpha` sets alpha.
+/// See `docs/evidence/parity-audit-ui-screens-and-widgets.md` Addendum (2026-12-15).
+pub fn tint_of(widget: &Widget) -> [u8; 4] {
+    let alpha = if let Some(a) = widget.props.get_i32("Alpha") {
+        a.clamp(0, 255) as u8
+    } else if let Some(trans) = widget.props.get_i32("Trans") {
+        if (2..=255).contains(&trans) {
+            trans as u8
+        } else {
+            255
+        }
+    } else {
+        255
+    };
+    [255, 255, 255, alpha]
 }
 
 /// Đọc cờ co giãn — `KWndImage::Init` đọc `"Stretch"` trước rồi tới `"Strentch"`
@@ -134,11 +145,22 @@ pub fn image_spec(widget: &Widget) -> Option<ImageSpec> {
     if path.is_empty() {
         return None;
     }
+    let frame = if matches!(widget.class, crate::layout::WndClass::WndValueImage) {
+        widget
+            .props
+            .get_i32("Value")
+            .or_else(|| widget.props.get_i32("Frame"))
+            .map(clamp_frame)
+            .unwrap_or(frame_for_state(widget))
+    } else {
+        frame_for_state(widget)
+    };
     Some(ImageSpec {
-        key: SpriteKey::from_path_bytes(path, frame_for_state(widget)),
+        key: SpriteKey::from_path_bytes(path, frame),
         stretch: stretch_of(widget),
         tint: tint_of(widget),
         penetrable: widget.flags.contains(WidgetFlags::PENETRABLE),
+        trans: widget.props.get_i32("Trans").unwrap_or(0) != 0,
     })
 }
 

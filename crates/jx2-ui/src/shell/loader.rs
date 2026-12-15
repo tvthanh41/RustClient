@@ -48,6 +48,16 @@ impl LayoutLoader {
 
     /// Nạp toàn bộ layout có section `._WndType` từ `ui.pak`.
     pub fn from_pak(pak: &PakArchive) -> Self {
+        Self::from_pak_filtered(pak, false)
+    }
+
+    /// Loads all INI layout entries from `pak`, including untyped (`typed == 0`) layouts
+    /// whose section list is non-empty.
+    pub fn from_pak_with_untyped(pak: &PakArchive) -> Self {
+        Self::from_pak_filtered(pak, true)
+    }
+
+    fn from_pak_filtered(pak: &PakArchive, include_untyped: bool) -> Self {
         let mut loader = Self::default();
         for entry in pak.entries() {
             let Ok(bytes) = pak.read_entry(entry) else {
@@ -55,7 +65,12 @@ impl LayoutLoader {
                 continue;
             };
             let doc = parse_layout(&bytes, entry.hash);
-            if doc.stats().typed == 0 {
+            let keep = if include_untyped {
+                !doc.sections.is_empty()
+            } else {
+                doc.stats().typed > 0
+            };
+            if !keep {
                 loader.skipped += 1;
                 continue;
             }
