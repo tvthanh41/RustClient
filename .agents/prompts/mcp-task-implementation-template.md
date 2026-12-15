@@ -91,13 +91,14 @@ REVERSE ENGINEERING:
 EXECUTION RULES (mandatory — these replace the project's agent rules file you cannot see):
 1. Run autonomously to completion — do not pause for confirmation unless a STOP condition triggers.
 2. Execute ONLY this ticket. Honor its "Do NOT touch" list. Never invent semantics, refactor untouched code, or alter wire/struct layouts outside the spec.
-3. STOP & return `STATUS: NEEDS_CLARIFICATION` with precise questions (never guess) if: any ticket STOP condition triggers, an anchor snippet doesn't match the code, a dependency task is unfinished, or behavior depends on an open unknown (`U-n`) or ambiguity.
-4. Quality bar: every new `pub fn`/field has a real production caller (not only tests); no write-only state; no duplicate synced state (single source of truth); seam tests assert real observable values (no assertion that would still pass if the implementation were deleted) and go in the subject's test file (or the new file the ticket names if it exceeds ~1,500 lines); English comments explain *why* only (1 line default; cite legacy quirks as `// See docs/evidence/<file>.md`; no task narratives or commented-out code; deferred work only as `// TODO({{FEATURE_ID}}-YY[-ZZ])` with a tracked task; update/delete nearby comments your change makes wrong).
-5. Windows shell & invariant sweep: use PowerShell `;` (not `&&`) and `git grep -n` or `Select-String` (`rg` may be unavailable). When fixing an identifier/key/wiring bug, state the invariant, search the whole repo, and fix every instance.
-6. Scoped verification (satisfy every box in `{{TASK_FILE}}`'s "Done when" section; run fresh after final edits; NEVER run `--workspace` or `--all-targets`):
+3. Workspace & path boundary: work strictly inside D:\Games\Volam\RustClient. Do NOT access, read, search, run commands against, or cite unrelated external directories (in particular, NEVER access D:\Games\Volam\Dev2021\Client2021 or anything under D:\Games\Volam\Dev2021\ — that folder is unrelated to this repository). The ONLY allowed external read-only references (strictly when required by the ticket/tests or RE block) are the canonical client directory D:\Games\Volam\Client-2021-Offline-Original and the canonical unpacked binary C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe.
+4. STOP & return `STATUS: NEEDS_CLARIFICATION` with precise questions (never guess) if: any ticket STOP condition triggers, an anchor snippet doesn't match the code, a dependency task is unfinished, or behavior depends on an open unknown (`U-n`) or ambiguity.
+5. Quality bar: every new `pub fn`/field has a real production caller (not only tests); no write-only state; no duplicate synced state (single source of truth); seam tests assert real observable values (no assertion that would still pass if the implementation were deleted) and go in the subject's test file (or the new file the ticket names if it exceeds ~1,500 lines); English comments explain *why* only (1 line default; cite legacy quirks as `// See docs/evidence/<file>.md`; no task narratives or commented-out code; deferred work only as `// TODO({{FEATURE_ID}}-YY[-ZZ])` with a tracked task; update/delete nearby comments your change makes wrong).
+6. Windows shell & invariant sweep: use PowerShell `;` (not `&&`) and `git grep -n` or `Select-String` (`rg` may be unavailable). When fixing an identifier/key/wiring bug, state the invariant, search the whole repo, and fix every instance.
+7. Scoped verification (satisfy every box in `{{TASK_FILE}}`'s "Done when" section; run fresh after final edits; NEVER run `--workspace` or `--all-targets`):
 {{VERIFICATION_COMMANDS}}
    - Add `cargo check -p <dependent>` (and affected `--test` targets) if you changed a public API.
-7. Bookkeeping: append exactly 1 line to `## Log` in `{{TASK_FILE}}`:
+8. Bookkeeping: append exactly 1 line to `## Log` in `{{TASK_FILE}}`:
    `- {{DATE}}: {{MODEL_NAME}} — <what you did; tests N passed; clippy/fmt clean>` (max 5 Log lines; no commit hash, the Coordinator commits).
    Do NOT tick "Done when" boxes, edit `INDEX.md`/`MASTER_TASK_INDEX.md`/`docs/tasks/FEAT-*/RE-FINDINGS.md`, or run `git add/commit/push/checkout/merge`.
 
@@ -137,12 +138,13 @@ REVIEW ISSUES TO FIX (all of them, highest severity first):
 EXECUTION RULES (mandatory):
 1. Run autonomously to completion — do not pause for confirmation unless a STOP condition triggers.
 2. Fix ONLY the listed issues within the ticket's scope; honor its "Do NOT touch" list and STOP conditions. If an issue contradicts the ticket/evidence or requires guessing, do not fix it — return `STATUS: NEEDS_CLARIFICATION` and explain.
-3. Windows shell & invariant sweep: use PowerShell `;` (not `&&`) and `git grep -n` or `Select-String` (`rg` may be unavailable). For any identifier/key/wiring/invariant bug, state the invariant, search the whole repo, and fix every instance — not only the reported line.
-4. Tests & comments: assert observable values at the seam the issue lives on; every fixed bug needs a test that fails without the fix (never weaken or delete an existing assertion to make it pass). English comments explain *why* only (1 line; update/delete comments your fix makes wrong; deferred work only as `// TODO({{FEATURE_ID}}-YY[-ZZ])`).
-5. Scoped verification (re-run fresh after final edits; NEVER run `--workspace` or `--all-targets`):
+3. Workspace & path boundary: work strictly inside D:\Games\Volam\RustClient. Do NOT access, read, search, run commands against, or cite unrelated external directories (in particular, NEVER access D:\Games\Volam\Dev2021\Client2021 or anything under D:\Games\Volam\Dev2021\ — that folder is unrelated to this repository). The ONLY allowed external read-only references (strictly when required by the ticket/tests or RE block) are the canonical client directory D:\Games\Volam\Client-2021-Offline-Original and the canonical unpacked binary C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe.
+4. Windows shell & invariant sweep: use PowerShell `;` (not `&&`) and `git grep -n` or `Select-String` (`rg` may be unavailable). For any identifier/key/wiring/invariant bug, state the invariant, search the whole repo, and fix every instance — not only the reported line.
+5. Tests & comments: assert observable values at the seam the issue lives on; every fixed bug needs a test that fails without the fix (never weaken or delete an existing assertion to make it pass). English comments explain *why* only (1 line; update/delete comments your fix makes wrong; deferred work only as `// TODO({{FEATURE_ID}}-YY[-ZZ])`).
+6. Scoped verification (re-run fresh after final edits; NEVER run `--workspace` or `--all-targets`):
 {{VERIFICATION_COMMANDS}}
    - Add any sibling/downstream target touched by the fixes (`cargo check -p <dependent>` if a public API changed).
-6. Bookkeeping: append 1 line to `## Log` in `{{TASK_FILE}}`:
+7. Bookkeeping: append 1 line to `## Log` in `{{TASK_FILE}}`:
    `- {{DATE}}: {{MODEL_NAME}} — fix iteration {{FIX_ITERATION}}: <issues fixed>; tests N passed` (if Log already has 5 lines, replace the oldest of your own lines instead).
    Do NOT tick "Done when" boxes, edit `INDEX.md`/`MASTER_TASK_INDEX.md`/`docs/tasks/FEAT-*/RE-FINDINGS.md`, or run `git add/commit/push/checkout/merge`.
 
