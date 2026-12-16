@@ -2,7 +2,13 @@ use std::sync::Arc;
 
 use jx2_app::GameSession;
 use jx2_render::{IsometricCamera, WorldMpsCoord};
-use jx2_social::{PartyActionRequest, PartyRoleState};
+pub(crate) use jx2_social::party_action_for_target;
+#[allow(unused_imports)]
+use jx2_social::{
+    build_extended_player_social_packet, extended_player_social_actions,
+    ExtendedPlayerSocialAction, PartyActionRequest, LABEL_INSPECT_STALL, LABEL_PARTY, LABEL_TRADE,
+    LABEL_WHISPER,
+};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{DrawItem, DrawList, PointI, RectI, SpriteKey, UiQuad, UiTextCmd, WidgetId};
 use jx2_world::{
@@ -19,11 +25,6 @@ const MENU_WIDTH: i32 = 128;
 const MENU_PADDING: i32 = 4;
 const MENU_HEADER_HEIGHT: i32 = 20;
 const MENU_ROW_HEIGHT: i32 = 22;
-
-const LABEL_WHISPER: &str = "Mật";
-const LABEL_PARTY: &str = "Tổ đội";
-const LABEL_TRADE: &str = "Giao dịch";
-const LABEL_INSPECT_STALL: &str = "Xem sạp";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PlayerSocialMenuState {
@@ -42,17 +43,29 @@ pub(crate) enum PlayerSocialAction {
     InspectStall(u32),
 }
 
-#[must_use]
-pub(crate) fn party_action_for_target(
-    role: PartyRoleState,
-    target_dw_id: u32,
-) -> Option<PartyActionRequest> {
-    match role {
-        PartyRoleState::Leader => Some(PartyActionRequest::InvitePlayer { target_dw_id }),
-        PartyRoleState::Closed => Some(PartyActionRequest::ApplyJoin {
-            leader_dw_id: target_dw_id,
-        }),
-        PartyRoleState::Member | PartyRoleState::Unavailable => None,
+/// Extended 11-action right-click player context menu state (`KUiPlayerBar` / `Mouse_Menu`).
+// TODO(FEAT-23-STAGE2): merge into `host.rs` (`4786`, `8749`) once `PlayerSocialMenuState` cutover is approved.
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExtendedPlayerSocialMenuState {
+    pub target_dw_id: u32,
+    pub target_name: String,
+    pub anchor: PointI,
+    pub can_inspect_stall: bool,
+    pub party_action: Option<PartyActionRequest>,
+}
+
+#[allow(dead_code)]
+impl ExtendedPlayerSocialMenuState {
+    #[must_use]
+    pub(crate) fn from_base(base: &PlayerSocialMenuState) -> Self {
+        Self {
+            target_dw_id: base.target_dw_id,
+            target_name: base.target_name.clone(),
+            anchor: base.anchor,
+            can_inspect_stall: base.can_inspect_stall,
+            party_action: base.party_action,
+        }
     }
 }
 
@@ -173,38 +186,23 @@ pub(crate) fn pick_world_other_player(
     best.map(|(dw_id, name, can_inspect_stall, _)| (dw_id, name, can_inspect_stall))
 }
 
-struct MenuLayout {
+struct MenuLayout<A> {
     panel: RectI,
     header: RectI,
-    rows: Vec<(&'static str, PlayerSocialAction, RectI)>,
+    rows: Vec<(&'static str, A, RectI)>,
 }
 
-fn menu_layout(state: &PlayerSocialMenuState, viewport: (i32, i32)) -> MenuLayout {
-    let mut actions: Vec<(&'static str, PlayerSocialAction)> = Vec::with_capacity(4);
-    actions.push((
-        LABEL_WHISPER,
-        PlayerSocialAction::Whisper(state.target_name.clone()),
-    ));
-    if let Some(req) = state.party_action {
-        actions.push((LABEL_PARTY, PlayerSocialAction::Party(req)));
-    }
-    actions.push((
-        LABEL_TRADE,
-        PlayerSocialAction::InviteTrade(state.target_dw_id),
-    ));
-    if state.can_inspect_stall {
-        actions.push((
-            LABEL_INSPECT_STALL,
-            PlayerSocialAction::InspectStall(state.target_dw_id),
-        ));
-    }
-
+fn build_menu_layout<A>(
+    anchor: PointI,
+    viewport: (i32, i32),
+    actions: Vec<(&'static str, A)>,
+) -> MenuLayout<A> {
     let total_height =
         MENU_PADDING * 2 + MENU_HEADER_HEIGHT + (actions.len() as i32) * MENU_ROW_HEIGHT;
     let vw = viewport.0.max(1);
     let vh = viewport.1.max(1);
-    let x = state.anchor.x.clamp(0, (vw - MENU_WIDTH).max(0));
-    let y = state.anchor.y.clamp(0, (vh - total_height).max(0));
+    let x = anchor.x.clamp(0, (vw - MENU_WIDTH).max(0));
+    let y = anchor.y.clamp(0, (vh - total_height).max(0));
     let panel = RectI::new(x, y, MENU_WIDTH, total_height);
     let inner_x = panel.x + MENU_PADDING;
     let inner_w = panel.width - MENU_PADDING * 2;
@@ -228,13 +226,52 @@ fn menu_layout(state: &PlayerSocialMenuState, viewport: (i32, i32)) -> MenuLayou
     }
 }
 
-pub(crate) fn draw_player_social_menu(
+fn menu_layout(
+    state: &PlayerSocialMenuState,
+    viewport: (i32, i32),
+) -> MenuLayout<PlayerSocialAction> {
+    let mut actions: Vec<(&'static str, PlayerSocialAction)> = Vec::with_capacity(4);
+    actions.push((
+        LABEL_WHISPER,
+        PlayerSocialAction::Whisper(state.target_name.clone()),
+    ));
+    if let Some(req) = state.party_action {
+        actions.push((LABEL_PARTY, PlayerSocialAction::Party(req)));
+    }
+    actions.push((
+        LABEL_TRADE,
+        PlayerSocialAction::InviteTrade(state.target_dw_id),
+    ));
+    if state.can_inspect_stall {
+        actions.push((
+            LABEL_INSPECT_STALL,
+            PlayerSocialAction::InspectStall(state.target_dw_id),
+        ));
+    }
+    build_menu_layout(state.anchor, viewport, actions)
+}
+
+#[allow(dead_code)]
+fn extended_menu_layout(
+    state: &ExtendedPlayerSocialMenuState,
+    viewport: (i32, i32),
+) -> MenuLayout<ExtendedPlayerSocialAction> {
+    let actions = extended_player_social_actions(
+        state.target_dw_id,
+        &state.target_name,
+        state.party_action,
+        state.can_inspect_stall,
+    );
+    build_menu_layout(state.anchor, viewport, actions)
+}
+
+fn draw_menu_layout<A>(
     list: &mut DrawList,
     viewport: (i32, i32),
-    state: &PlayerSocialMenuState,
+    target_name: &str,
+    layout: MenuLayout<A>,
 ) {
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
-    let layout = menu_layout(state, viewport);
     let panel_clip = layout.panel.intersect(&viewport_rect);
     if panel_clip.is_empty() {
         return;
@@ -250,10 +287,10 @@ pub(crate) fn draw_player_social_menu(
     );
 
     let header_clip = layout.header.intersect(&panel_clip);
-    if !header_clip.is_empty() && !state.target_name.is_empty() {
+    if !header_clip.is_empty() && !target_name.is_empty() {
         list.items.push(DrawItem::Text(UiTextCmd {
             widget: PLAYER_SOCIAL_MENU_DRAW_TAG,
-            text: Arc::from(state.target_name.as_str()),
+            text: Arc::from(target_name),
             font: 12,
             color: [255, 224, 128],
             border: Some([16, 12, 8]),
@@ -304,6 +341,19 @@ pub(crate) fn draw_player_social_menu(
     }
 }
 
+pub(crate) fn draw_player_social_menu(
+    list: &mut DrawList,
+    viewport: (i32, i32),
+    state: &PlayerSocialMenuState,
+) {
+    draw_menu_layout(
+        list,
+        viewport,
+        &state.target_name,
+        menu_layout(state, viewport),
+    );
+}
+
 #[must_use]
 pub(crate) fn hit_player_social_menu(
     state: &PlayerSocialMenuState,
@@ -317,9 +367,44 @@ pub(crate) fn hit_player_social_menu(
         .find_map(|(_, action, row_rect)| row_rect.contains(cursor).then_some(action))
 }
 
+// TODO(FEAT-23-STAGE2): wire extended 11-action menu into `host.rs`.
+#[allow(dead_code)]
+pub(crate) fn draw_extended_player_social_menu(
+    list: &mut DrawList,
+    viewport: (i32, i32),
+    state: &ExtendedPlayerSocialMenuState,
+) {
+    draw_menu_layout(
+        list,
+        viewport,
+        &state.target_name,
+        extended_menu_layout(state, viewport),
+    );
+}
+
+// TODO(FEAT-23-STAGE2): wire extended 11-action menu hit-test into `host.rs`.
+#[allow(dead_code)]
+#[must_use]
+pub(crate) fn hit_extended_player_social_menu(
+    state: &ExtendedPlayerSocialMenuState,
+    viewport: (i32, i32),
+    cursor: PointI,
+) -> Option<ExtendedPlayerSocialAction> {
+    let layout = extended_menu_layout(state, viewport);
+    layout
+        .rows
+        .into_iter()
+        .find_map(|(_, action, row_rect)| row_rect.contains(cursor).then_some(action))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jx2_protocol::{C2sNewTongHandler, C2sPkCommand, C2sViewEquip, ClientPacket};
+    use jx2_social::{
+        PartyRoleState, LABEL_ADD_FRIEND, LABEL_BLACKLIST, LABEL_CANCEL, LABEL_COPY_NAME,
+        LABEL_DUEL, LABEL_FOLLOW, LABEL_GUILD_INVITE, LABEL_VIEW_EQUIP,
+    };
 
     #[test]
     fn party_action_follows_role_contract() {
@@ -392,5 +477,116 @@ mod tests {
         assert!(labels.contains(&LABEL_TRADE));
         assert!(!labels.contains(&LABEL_PARTY));
         assert!(!labels.contains(&LABEL_INSPECT_STALL));
+    }
+
+    #[test]
+    fn extended_11_action_menu_draws_hits_and_builds_packets() {
+        let base = PlayerSocialMenuState {
+            target_dw_id: 777,
+            target_name: "KiemKhach".to_owned(),
+            anchor: PointI::new(790, 590),
+            can_inspect_stall: false,
+            party_action: Some(PartyActionRequest::InvitePlayer { target_dw_id: 777 }),
+        };
+        let ext = ExtendedPlayerSocialMenuState::from_base(&base);
+        let mut dl = DrawList::default();
+        draw_extended_player_social_menu(&mut dl, (800, 600), &ext);
+
+        let expected = [
+            (
+                LABEL_WHISPER,
+                ExtendedPlayerSocialAction::Whisper("KiemKhach".into()),
+            ),
+            (
+                LABEL_PARTY,
+                ExtendedPlayerSocialAction::InviteParty(PartyActionRequest::InvitePlayer {
+                    target_dw_id: 777,
+                }),
+            ),
+            (LABEL_TRADE, ExtendedPlayerSocialAction::Trade(777)),
+            (LABEL_FOLLOW, ExtendedPlayerSocialAction::Follow(777)),
+            (
+                LABEL_ADD_FRIEND,
+                ExtendedPlayerSocialAction::AddFriend("KiemKhach".into()),
+            ),
+            (LABEL_VIEW_EQUIP, ExtendedPlayerSocialAction::ViewEquip(777)),
+            (
+                LABEL_GUILD_INVITE,
+                ExtendedPlayerSocialAction::GuildInvite(777),
+            ),
+            (LABEL_DUEL, ExtendedPlayerSocialAction::Duel(777)),
+            (
+                LABEL_BLACKLIST,
+                ExtendedPlayerSocialAction::Blacklist("KiemKhach".into()),
+            ),
+            (
+                LABEL_COPY_NAME,
+                ExtendedPlayerSocialAction::CopyName("KiemKhach".into()),
+            ),
+            (LABEL_CANCEL, ExtendedPlayerSocialAction::Cancel),
+        ];
+        assert_eq!(expected.len(), 11);
+        for (label, expected_action) in expected {
+            let cmd = dl
+                .texts()
+                .find(|t| t.widget == PLAYER_SOCIAL_MENU_DRAW_TAG && t.text.as_ref() == label)
+                .unwrap_or_else(|| panic!("missing extended menu label {label}"));
+            assert_eq!(
+                hit_extended_player_social_menu(&ext, (800, 600), cmd.rect.center()),
+                Some(expected_action)
+            );
+        }
+
+        let friend_pkt = build_extended_player_social_packet(
+            &ExtendedPlayerSocialAction::AddFriend("KiemKhach".into()),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(matches!(
+            friend_pkt,
+            ClientPacket::RawUnknown { opcode: 0x72, .. }
+        ));
+
+        let equip_pkt =
+            build_extended_player_social_packet(&ExtendedPlayerSocialAction::ViewEquip(777))
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            equip_pkt,
+            ClientPacket::ViewEquip(C2sViewEquip { target_npc_id: 777 })
+        );
+
+        let guild_pkt =
+            build_extended_player_social_packet(&ExtendedPlayerSocialAction::GuildInvite(777))
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            guild_pkt,
+            ClientPacket::NewTongHandler(C2sNewTongHandler::Sub07 { param: 777 })
+        );
+
+        let duel_pkt = build_extended_player_social_packet(&ExtendedPlayerSocialAction::Duel(777))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            duel_pkt,
+            ClientPacket::Pk(C2sPkCommand::apply_enmity(777, true))
+        );
+
+        assert_eq!(
+            build_extended_player_social_packet(&ExtendedPlayerSocialAction::Cancel).unwrap(),
+            None
+        );
+
+        // Member / Unavailable (`party_action: None`) must not fabricate InviteParty.
+        let non_leader = ExtendedPlayerSocialMenuState {
+            party_action: None,
+            ..ext
+        };
+        let mut non_leader_dl = DrawList::default();
+        draw_extended_player_social_menu(&mut non_leader_dl, (800, 600), &non_leader);
+        assert!(!non_leader_dl
+            .texts()
+            .any(|t| t.widget == PLAYER_SOCIAL_MENU_DRAW_TAG && t.text.as_ref() == LABEL_PARTY));
     }
 }

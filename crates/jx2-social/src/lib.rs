@@ -1,10 +1,23 @@
-//! Authoritative social state owner (FEAT-17): chat ([`ChatStore`], [`ChatPanelView`]), transient party prompts/views ([`PartySocialState`], [`PartyPanelView`]), and guild telemetry/notices/actions ([`GuildStore`], [`GuildPanelView`]).
+//! Authoritative social state owner (FEAT-17 / FEAT-23): chat ([`ChatStore`], [`ChatPanelView`]),
+//! transient party prompts/views ([`PartySocialState`], [`PartyPanelView`]), guild telemetry/notices/actions
+//! ([`GuildStore`], [`GuildPanelView`]), friends/relations ([`FriendListStore`], [`FriendPanelView`]),
+//! and mailbox state ([`MailStore`], [`MailPanelView`]).
 
+mod friends;
 mod grammar;
 mod guild;
+mod mail;
 mod party;
+mod player_menu;
 mod store;
 mod view;
+
+pub use friends::{
+    build_add_friend_relation_packet, build_friend_group_batch_packet,
+    build_friend_sync_request_packet, FriendListStore, FRIEND_C2S_SUB_ADD_RELATION,
+    FRIEND_C2S_SUB_GROUP_BATCH, FRIEND_C2S_SUB_SYNC_REQUEST, FRIEND_RELATION_C2S_OPCODE,
+    MAX_FRIEND_NAME_TCVN3_BYTES, SPOUSE_GROUP_NAME,
+};
 
 pub use grammar::{
     format_item_link, parse_chat_input, parse_chat_rich_spans, ChatRichSpan, ChatTabFilter,
@@ -18,9 +31,26 @@ pub use guild::{
     MAX_RECENT_GUILD_EVENTS,
 };
 
+pub use mail::{
+    MailStore, S2cDeleteMailResult, S2cMailBody, S2cMailEvent, S2cMailList, S2cMailListEntry,
+    S2cMailSendResult, S2cNewMailAnnounce, S2cTakeOutAttachmentResult, MAIL_C2S_SUB_DELETE_ONE,
+    MAIL_C2S_SUB_REQUEST_LIST, MAIL_C2S_SUB_REQUEST_ONE, MAIL_C2S_SUB_SEND,
+    MAIL_C2S_SUB_TAKE_ATTACHMENT, MAIL_S2C_SUB_DELETE_MAIL_RESULT, MAIL_S2C_SUB_MAIL_BODY,
+    MAIL_S2C_SUB_MAIL_LIST, MAIL_S2C_SUB_NEW_MAIL_ANNOUNCE, MAIL_S2C_SUB_SEND_RESULT,
+    MAIL_S2C_SUB_TAKE_ATTACHMENT_RESULT, MAX_MAIL_CONTENT_TCVN3_BYTES,
+    MAX_MAIL_RECIPIENT_TCVN3_BYTES, MAX_MAIL_TITLE_TCVN3_BYTES,
+};
+
 pub use party::{
     NearbyPlayerView, PartyActionError, PartyActionRequest, PartyFeedbackNotice, PartyMemberView,
     PartyNoticeKind, PartyPanelView, PartyRoleState, PartySocialState, PendingPartyPrompt,
+};
+
+pub use player_menu::{
+    build_extended_player_social_packet, extended_player_social_actions, party_action_for_target,
+    visible_window_range, ExtendedPlayerSocialAction, LABEL_ADD_FRIEND, LABEL_BLACKLIST,
+    LABEL_CANCEL, LABEL_COPY_NAME, LABEL_DUEL, LABEL_FOLLOW, LABEL_GUILD_INVITE,
+    LABEL_INSPECT_STALL, LABEL_PARTY, LABEL_TRADE, LABEL_VIEW_EQUIP, LABEL_WHISPER,
 };
 
 pub use store::{
@@ -30,5 +60,7 @@ pub use store::{
 };
 pub use view::{
     ChatChannelInfo, ChatChannelKind, ChatMessageSource, ChatPanelView, ChatSendError,
-    ChatSendRequest, DeliveredChatMessage,
+    ChatSendRequest, DeliveredChatMessage, FriendActionError, FriendActionRequest, FriendGroupView,
+    FriendMemberView, FriendPanelView, MailActionError, MailActionRequest, MailAttachmentItemView,
+    MailBodyView, MailBoxKind, MailPanelView, MailSummaryView, RelationKind, SocialSummaryView,
 };

@@ -5,9 +5,11 @@ use jx2_protocol::{
     S2cNewTongHandler,
 };
 
+use crate::friends::FriendListStore;
+use crate::mail::MailStore;
 use crate::view::{
     ChatChannelInfo, ChatChannelKind, ChatMessageSource, ChatPanelView, ChatSendError,
-    ChatSendRequest, DeliveredChatMessage,
+    ChatSendRequest, DeliveredChatMessage, SocialSummaryView,
 };
 
 // See docs/evidence/chat-screen-contract.md §4.1–§4.3.
@@ -105,6 +107,36 @@ impl ChatStore {
             messages: self.messages.iter().cloned().collect(),
             recent_whispers: self.recent_whispers.iter().cloned().collect(),
         }
+    }
+
+    /// Projects an aggregate social summary combining chat channels, relation counts, and mailbox counts.
+    #[must_use]
+    pub fn social_summary(&self, friends: &FriendListStore, mail: &MailStore) -> SocialSummaryView {
+        let mail_view = mail.view();
+        SocialSummaryView {
+            subscribed_channels: self.channels.len(),
+            online_friends: friends.online_count(),
+            total_relations: friends.total_relation_count(),
+            blacklist_count: friends.blacklist().len(),
+            unread_mails: mail_view.unread_count,
+            inbox_count: mail_view.inbox.len(),
+            outbox_count: mail_view.outbox.len(),
+        }
+    }
+
+    /// Applies an inbound `S2C 0x3d` chat packet while dropping whispers from locally blacklisted senders.
+    pub fn apply_chat_channel_with_blacklist(
+        &mut self,
+        pkt: &S2cChatChannel,
+        friends: &FriendListStore,
+    ) -> bool {
+        if let S2cChatChannel::Whisper { sender, .. } = pkt {
+            if friends.is_blacklisted(sender) {
+                return false;
+            }
+        }
+        self.apply_chat_channel(pkt);
+        true
     }
 
     pub fn apply_chat_channel(&mut self, pkt: &S2cChatChannel) {

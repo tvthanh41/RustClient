@@ -1,6 +1,6 @@
 # TASK-23-04A: [SUBAGENT-04] Implement Friends (`KUiChatCentre`), Mail (`KUiPostOffice*`) & full Player Context Menu
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-23)
 - **Branch:** feat/FEAT-23-full-legacy-parity
 - **Estimate:** 4h — stop and re-plan before exceeding 6h
@@ -37,11 +37,11 @@ Expect: all friends, mail, and context menu tests pass, 0 failed.
 - `crates/jx2-screens/src/host.rs`, `crates/jx2-app/src/game_session.rs`, `crates/jx2-protocol/**`.
 
 ## Done when
-- [ ] `KUiChatCentre` (`F6`), `KUiPostOffice*` mail system, and 11-action Player Context Menu are wired via `jx2-social` & `host/{friends,mail,player_interact}.rs`
-- [ ] Test `friends_mail_parity_tests` passes in `crates/jx2-social/tests/friends_mail_parity_tests.rs`
-- [ ] Scoped tests pass: `cargo test -p jx2-social --lib`, `cargo test -p jx2-social --test friends_mail_parity_tests`, `cargo test -p jx2-screens --lib`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-social -p jx2-screens --lib -- -D warnings` and `cargo fmt -p jx2-social -p jx2-screens -- --check`
-- [ ] Sweep: `PlayerSocialMenuState` covers all 11 actions cleanly
+- [x] `KUiChatCentre` (`F6`), `KUiPostOffice*` mail system, and 11-action Player Context Menu are wired via `jx2-social` & `host/{friends,mail,player_interact}.rs`
+- [x] Test `friends_mail_parity_tests` passes in `crates/jx2-social/tests/friends_mail_parity_tests.rs`
+- [x] Scoped tests pass: `cargo test -p jx2-social --lib`, `cargo test -p jx2-social --test friends_mail_parity_tests`, `cargo test -p jx2-screens --lib`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-social -p jx2-screens --lib -- -D warnings` and `cargo fmt -p jx2-social -p jx2-screens -- --check`
+- [x] Sweep: `PlayerSocialMenuState` covers all 11 actions cleanly
 
 ## Log (one line per work session, maximum 5)
-- (Planned)
+- 2026-12-16: Completed via Swarm (`exec-10-r` / `fix-10-1` `gemini-4-hydrogen-high`, `review-10-2` `gemini-4-neon-high` APPROVED).
