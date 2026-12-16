@@ -782,11 +782,11 @@ fn guild_hud_chip_toggles_panel_and_esc_closes_before_system_menu() {
     let metrics = FixedMetrics { per_char: 8 };
 
     // Verify no unverified keyboard hotkey opens GUILD_PANEL_HASH (U-7).
+    // Note: F6 is bound to Open([[friend]]) in script_bridge.rs.
     for key in [
         KeyCode::KeyG,
         KeyCode::KeyT,
         KeyCode::KeyO,
-        KeyCode::F6,
         KeyCode::F7,
         KeyCode::F8,
         KeyCode::F9,
@@ -1070,7 +1070,7 @@ fn all_five_admitted_guild_controls_queue_exact_c2s_0x48_frames() {
 fn unsupported_controls_and_disconnected_clicks_show_feedback_with_zero_packets() {
     let metrics = FixedMetrics { per_char: 8 };
 
-    // Part A: Disconnected host -> Refresh gives disconnected banner; Create still gives Unsupported immediately.
+    // Part A: Disconnected host -> Refresh and Create submit give Disconnected banner with 0 packets.
     {
         let vfs = item_vfs();
         let mut host = world_host(&vfs);
@@ -1084,13 +1084,15 @@ fn unsupported_controls_and_disconnected_clicks_show_feedback_with_zero_packets(
             .any(|t| t.text.as_ref().contains("Disconnected") && t.color == [255, 140, 120]));
 
         click_text_button(&mut host, "Create", 20, &metrics);
-        let dl_unsup = host.draw_list(25, &metrics);
-        assert!(
-            dl_unsup
-                .texts()
-                .any(|t| t.text.as_ref() == "Unsupported action: Create"
-                    && t.color == [255, 140, 120])
-        );
+        let dl_create = host.draw_list(25, &metrics);
+        assert!(dl_create
+            .texts()
+            .any(|t| t.text.as_ref() == "KUiTongCreateSheet — Create Guild"));
+        click_text_button(&mut host, "Create Tong", 30, &metrics);
+        let dl_submit = host.draw_list(35, &metrics);
+        assert!(dl_submit
+            .texts()
+            .any(|t| t.text.as_ref().contains("Disconnected") && t.color == [255, 140, 120]));
         assert!(host
             .world_session_mut()
             .unwrap()
@@ -1098,7 +1100,8 @@ fn unsupported_controls_and_disconnected_clicks_show_feedback_with_zero_packets(
             .is_empty());
     }
 
-    // Part B: Connected host in guild -> Dismiss, Create, Treasury, MemberList show feedback with zero packets.
+    // Part B: Connected host in guild -> Dismiss shows safe banner, sub-overlays open/close locally,
+    // and MemberList/EventHistory emit verified query packets.
     let mut harness = ConnectedWorldHarness::spawn();
     harness.send_s2c_raw_and_wait(
         encode_s2c(&player_normal_sync_packet(1001, HERO_A_NAME)),
@@ -1111,25 +1114,60 @@ fn unsupported_controls_and_disconnected_clicks_show_feedback_with_zero_packets(
     );
     assert!(harness.host.toggle_guild_panel());
 
-    for label in [
-        "Dismiss",
-        "Create",
-        "Appoint",
-        "Treasury",
-        "Totem",
-        "MemberList",
-        "EventHistory",
+    click_text_button(&mut harness.host, "Dismiss", harness.now_ms + 10, &metrics);
+    let dl_dismiss = harness.host.draw_list(harness.now_ms + 15, &metrics);
+    assert!(dl_dismiss.texts().any(|t| {
+        t.text.as_ref() == "Dismiss guild is disabled on server (0x11 NO-OP)"
+            && t.color == [255, 140, 120]
+    }));
+    harness.assert_no_outbound();
+
+    for (label, overlay_title) in [
+        ("Create", "KUiTongCreateSheet — Create Guild"),
+        ("Appoint", "KUiTongAssignBox — Appoint Duty"),
+        ("Treasury", "KUiTongSalary — Treasury Transfer"),
+        ("Totem", "UiTongTotem — Totem Controls"),
     ] {
         click_text_button(&mut harness.host, label, harness.now_ms + 10, &metrics);
-        let expected = format!("Unsupported action: {label}");
-        let dl = harness.host.draw_list(harness.now_ms + 15, &metrics);
+        let dl_open = harness.host.draw_list(harness.now_ms + 15, &metrics);
         assert!(
-            dl.texts()
-                .any(|t| t.text.as_ref() == expected && t.color == [255, 140, 120]),
-            "missing unsupported banner {expected:?}"
+            dl_open.texts().any(|t| t.text.as_ref() == overlay_title),
+            "missing sub-overlay title {overlay_title:?} for {label:?}"
+        );
+        harness.assert_no_outbound();
+
+        click_text_button(&mut harness.host, "Close", harness.now_ms + 20, &metrics);
+        let dl_closed = harness.host.draw_list(harness.now_ms + 25, &metrics);
+        assert!(
+            !dl_closed.texts().any(|t| t.text.as_ref() == overlay_title),
+            "sub-overlay {overlay_title:?} did not close"
         );
         harness.assert_no_outbound();
     }
+
+    click_text_button(
+        &mut harness.host,
+        "MemberList",
+        harness.now_ms + 10,
+        &metrics,
+    );
+    for _ in 0..6 {
+        let pkt = harness.pump_outbound();
+        assert_eq!(pkt[0], 0x48);
+        assert_eq!(pkt[5], 0x03);
+    }
+    harness.assert_no_outbound();
+
+    click_text_button(
+        &mut harness.host,
+        "EventHistory",
+        harness.now_ms + 10,
+        &metrics,
+    );
+    let ev_pkt = harness.pump_outbound();
+    assert_eq!(ev_pkt[0], 0x48);
+    assert_eq!(ev_pkt[5], 0x1d);
+    harness.assert_no_outbound();
 
     // Empty kick input also fails locally with zero outbound packets.
     click_text_button(&mut harness.host, "Kick", harness.now_ms + 20, &metrics);

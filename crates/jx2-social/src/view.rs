@@ -101,6 +101,12 @@ pub enum ChatSendError {
     GmPrefixRequired,
     GmPrefixForbidden,
     ChannelReadOnly,
+    FilteredText,
+    ChannelBanned,
+    InsufficientLevel { required: u32 },
+    InsufficientMoney { required: u32 },
+    InsufficientMana { required_percent: u8 },
+    InsufficientStamina { required_percent: u8 },
 }
 
 /// Legacy `S2C 0x3e` / `C2S 0x72` social relation category (`docs/evidence/f3-pet-master-marriage-protocols.md` §3).

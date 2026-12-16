@@ -6,6 +6,7 @@ use jx2_protocol::{
 };
 
 use crate::friends::FriendListStore;
+use crate::grammar::ChatSentFilter;
 use crate::mail::MailStore;
 use crate::view::{
     ChatChannelInfo, ChatChannelKind, ChatMessageSource, ChatPanelView, ChatSendError,
@@ -23,12 +24,102 @@ pub const STANDARD_MAX_BYTES: usize = 255;
 pub const DYN_CHANNEL_MAX_BYTES: usize = C2sExtendChat::MAX_SIZE - 11;
 pub const DEFAULT_MAX_HISTORY: usize = 200;
 pub const DEFAULT_SEND_INTERVAL_MS: u32 = 1000;
+pub const CHAT_COST_INI_PATH: &str = r"\settings\player\chat_cost.ini";
 
 const TARGET_MAX_BYTES: usize = 31;
 const MAX_RECENT_WHISPERS: usize = 10;
 
+/// One cost tier entry `[0]..=[4]` from `\settings\player\chat_cost.ini`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ChatCostTier {
+    pub level: u32,
+    pub money: u32,
+    pub mana_percent: u8,
+    pub stamina_percent: u8,
+}
+
+/// Parsed `\settings\player\chat_cost.ini` table.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChatCostTable {
+    tiers: BTreeMap<u8, ChatCostTier>,
+}
+
+impl ChatCostTable {
+    #[must_use]
+    pub fn parse(bytes: &[u8]) -> Self {
+        let mut tiers: BTreeMap<u8, ChatCostTier> = BTreeMap::new();
+        let mut current_tier: Option<u8> = None;
+
+        for raw_line in bytes.split(|&b| b == b'\n') {
+            let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+            let decoded = jx2_data::tcvn3_to_utf8(line);
+            let no_comment = decoded.split("//").next().unwrap_or("").trim();
+            if no_comment.is_empty() {
+                continue;
+            }
+            if let Some(sec) = no_comment
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+            {
+                current_tier = sec.trim().parse::<u8>().ok();
+                if let Some(id) = current_tier {
+                    tiers.entry(id).or_default();
+                }
+                continue;
+            }
+            let Some(tier_id) = current_tier else {
+                continue;
+            };
+            let Some((key, val)) = no_comment.split_once('=') else {
+                continue;
+            };
+            let key = key.trim();
+            let val = val.trim();
+            let entry = tiers.entry(tier_id).or_default();
+            if key.eq_ignore_ascii_case("Level") {
+                if let Ok(v) = val.parse::<u32>() {
+                    entry.level = v;
+                }
+            } else if key.eq_ignore_ascii_case("Money") {
+                if let Ok(v) = val.parse::<u32>() {
+                    entry.money = v;
+                }
+            } else if key.eq_ignore_ascii_case("ManaPercent") {
+                if let Ok(v) = val.parse::<u8>() {
+                    entry.mana_percent = v;
+                }
+            } else if key.eq_ignore_ascii_case("StaminaPercent") {
+                if let Ok(v) = val.parse::<u8>() {
+                    entry.stamina_percent = v;
+                }
+            }
+        }
+
+        Self { tiers }
+    }
+
+    #[must_use]
+    pub fn tier(&self, cost: u8) -> Option<ChatCostTier> {
+        self.tiers.get(&cost).copied()
+    }
+
+    #[must_use]
+    pub fn tiers(&self) -> &BTreeMap<u8, ChatCostTier> {
+        &self.tiers
+    }
+}
+
+/// Player vital snapshot checked against [`ChatCostTable`] tiers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ChatPlayerVitals {
+    pub level: u32,
+    pub money: u32,
+    pub mana_percent: u8,
+    pub stamina_percent: u8,
+}
+
 /// Authoritative owner of subscribed chat channels, delivered history, and send validation.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ChatStore {
     channels: BTreeMap<u32, ChatChannelInfo>,
     messages: VecDeque<DeliveredChatMessage>,
@@ -37,20 +128,9 @@ pub struct ChatStore {
     revision: u64,
     last_sent_ms: HashMap<u32, u32>,
     local_player_name: Option<String>,
-}
-
-impl Default for ChatStore {
-    fn default() -> Self {
-        Self {
-            channels: BTreeMap::new(),
-            messages: VecDeque::new(),
-            recent_whispers: VecDeque::new(),
-            next_seq: 1,
-            revision: 0,
-            last_sent_ms: HashMap::new(),
-            local_player_name: None,
-        }
-    }
+    sent_filter: ChatSentFilter,
+    cost_table: ChatCostTable,
+    banned_channels: Vec<String>,
 }
 
 impl ChatStore {
@@ -71,6 +151,87 @@ impl ChatStore {
 
     pub fn set_local_player_name(&mut self, name: Option<String>) {
         self.local_player_name = name;
+    }
+
+    pub fn set_sent_filter(&mut self, filter: ChatSentFilter) {
+        self.sent_filter = filter;
+    }
+
+    pub fn load_sent_filter(&mut self, bytes: &[u8]) {
+        self.sent_filter = ChatSentFilter::parse(bytes);
+    }
+
+    #[must_use]
+    pub fn sent_filter(&self) -> &ChatSentFilter {
+        &self.sent_filter
+    }
+
+    pub fn set_cost_table(&mut self, table: ChatCostTable) {
+        self.cost_table = table;
+    }
+
+    pub fn load_cost_table(&mut self, bytes: &[u8]) {
+        self.cost_table = ChatCostTable::parse(bytes);
+    }
+
+    #[must_use]
+    pub fn cost_table(&self) -> &ChatCostTable {
+        &self.cost_table
+    }
+
+    pub fn ban_channel(&mut self, channel: &str) {
+        let trimmed = channel.trim();
+        if trimmed.is_empty()
+            || self
+                .banned_channels
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case(trimmed))
+        {
+            return;
+        }
+        self.banned_channels.push(trimmed.to_owned());
+    }
+
+    pub fn unban_channel(&mut self, channel: &str) {
+        let trimmed = channel.trim();
+        self.banned_channels
+            .retain(|c| !c.eq_ignore_ascii_case(trimmed));
+    }
+
+    pub fn set_banned_channels(&mut self, channels: &[String]) {
+        self.banned_channels.clear();
+        for ch in channels {
+            self.ban_channel(ch);
+        }
+    }
+
+    #[must_use]
+    pub fn banned_channels(&self) -> &[String] {
+        &self.banned_channels
+    }
+
+    #[must_use]
+    pub fn is_channel_banned(&self, channel_name: &str, kind: ChatChannelKind) -> bool {
+        self.banned_channels.iter().any(|ban| {
+            let b = ban.trim();
+            if b.eq_ignore_ascii_case(channel_name.trim()) {
+                return true;
+            }
+            match kind {
+                ChatChannelKind::Team => b.eq_ignore_ascii_case("Team") || b == "Tổ",
+                ChatChannelKind::Faction => b.eq_ignore_ascii_case("Faction") || b == "Môn phái",
+                ChatChannelKind::Tong => b.eq_ignore_ascii_case("Tong") || b == "Bang hội",
+                ChatChannelKind::Nearby => {
+                    b.eq_ignore_ascii_case("Nearby") || b == "Cận" || b == "Gần"
+                }
+                ChatChannelKind::World => b.eq_ignore_ascii_case("World") || b == "Thế giới",
+                ChatChannelKind::City => b.eq_ignore_ascii_case("City") || b == "Thành",
+                ChatChannelKind::Gm => b.eq_ignore_ascii_case("GM"),
+                ChatChannelKind::TongUnion => b.eq_ignore_ascii_case("TongUnion"),
+                ChatChannelKind::Dynamic => b.eq_ignore_ascii_case("Dynamic"),
+                ChatChannelKind::Other => false,
+            }
+        })
     }
 
     #[must_use]
@@ -318,6 +479,41 @@ impl ChatStore {
         }
     }
 
+    pub fn prepare_send_with_cost(
+        &mut self,
+        req: &ChatSendRequest,
+        now_ms: u32,
+        vitals: Option<ChatPlayerVitals>,
+    ) -> Result<ClientPacket, ChatSendError> {
+        if let (ChatSendRequest::Channel { channel_id, .. }, Some(vitals)) = (req, vitals) {
+            if let Some(entry) = self.channels.get(channel_id) {
+                if let Some(tier) = self.cost_table.tier(entry.cost) {
+                    if vitals.level < tier.level {
+                        return Err(ChatSendError::InsufficientLevel {
+                            required: tier.level,
+                        });
+                    }
+                    if vitals.money < tier.money {
+                        return Err(ChatSendError::InsufficientMoney {
+                            required: tier.money,
+                        });
+                    }
+                    if vitals.mana_percent < tier.mana_percent {
+                        return Err(ChatSendError::InsufficientMana {
+                            required_percent: tier.mana_percent,
+                        });
+                    }
+                    if vitals.stamina_percent < tier.stamina_percent {
+                        return Err(ChatSendError::InsufficientStamina {
+                            required_percent: tier.stamina_percent,
+                        });
+                    }
+                }
+            }
+        }
+        self.prepare_send(req, now_ms)
+    }
+
     pub fn prepare_send(
         &mut self,
         req: &ChatSendRequest,
@@ -336,6 +532,12 @@ impl ChatStore {
                     .get(channel_id)
                     .ok_or(ChatSendError::ChannelNotSubscribed)?
                     .clone();
+                if self.is_channel_banned(&entry.name, entry.kind) {
+                    return Err(ChatSendError::ChannelBanned);
+                }
+                if self.sent_filter.matches(text) {
+                    return Err(ChatSendError::FilteredText);
+                }
                 validate_channel_policy(entry.kind, text)?;
                 let encoded = jx2_data::utf8_to_tcvn3(text);
                 let (max_bytes, packet) = if *channel_id == TONG_CHANNEL_ID {
@@ -379,6 +581,16 @@ impl ChatStore {
             ChatSendRequest::Whisper { target, text } => {
                 if text.trim().is_empty() {
                     return Err(ChatSendError::EmptyMessage);
+                }
+                if self
+                    .banned_channels
+                    .iter()
+                    .any(|b| b.eq_ignore_ascii_case("Whisper") || b.eq_ignore_ascii_case("Mật"))
+                {
+                    return Err(ChatSendError::ChannelBanned);
+                }
+                if self.sent_filter.matches(text) {
+                    return Err(ChatSendError::FilteredText);
                 }
                 let trimmed_target = target.trim();
                 let encoded_target = jx2_data::utf8_to_tcvn3(trimmed_target);

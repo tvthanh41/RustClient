@@ -1,11 +1,104 @@
 use std::collections::{BTreeMap, VecDeque};
 
-use jx2_protocol::{C2sNewTongHandler, S2cNewTongHandler};
+use jx2_protocol::{
+    C2sNewTongHandler, C2sTongCreatePayload, C2sTongSub0bPayload, C2sTongSub1cPayload,
+    S2cNewTongHandler,
+};
 
 pub const MAX_RECENT_GUILD_EVENTS: usize = 20;
 pub const MAX_GUILD_MEMBER_NAME_TCVN3_BYTES: usize = 31;
 pub const MAX_GUILD_TEXT_TCVN3_BYTES: usize = 128;
+pub const MAX_GUILD_DECLARATION_TCVN3_BYTES: usize = 128;
+pub const MAX_GUILD_TREASURY_SILVER_COPPER: u32 = 5_000_000;
 pub const GUILD_REFRESH_COOLDOWN_MS: u64 = 60_000;
+pub const TONG_TOTEM_PATH: &str = r"\settings\tongsetting\tongtotem.txt";
+
+/// One totem definition row parsed from `\settings\tongsetting\tongtotem.txt`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TongTotemEntry {
+    pub id: u32,
+    pub name: String,
+    pub shop_level: u32,
+    pub templete: String,
+    pub offset_x: i32,
+    pub offset_y: i32,
+    pub scale: u32,
+    pub cash_cost_per_week: u32,
+}
+
+/// Parses `\settings\tongsetting\tongtotem.txt` TSV bytes (TCVN3 -> UTF-8).
+#[must_use]
+pub fn parse_tong_totem_tsv(bytes: &[u8]) -> Vec<TongTotemEntry> {
+    let mut entries = Vec::new();
+    let mut header_seen = false;
+    let mut col_idx = [0usize, 1, 2, 3, 4, 5, 6, 7];
+
+    for raw_line in bytes.split(|&b| b == b'\n') {
+        let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+        if line.iter().all(|b| b.is_ascii_whitespace()) {
+            continue;
+        }
+        let cols: Vec<String> = line
+            .split(|&b| b == b'\t')
+            .map(|c| jx2_data::tcvn3_to_utf8(c.trim_ascii()).trim().to_owned())
+            .collect();
+        if !header_seen {
+            header_seen = true;
+            if cols
+                .first()
+                .is_some_and(|first| first.eq_ignore_ascii_case("ID"))
+            {
+                let find_col = |name: &str, default: usize| -> usize {
+                    cols.iter()
+                        .position(|c| c.eq_ignore_ascii_case(name))
+                        .unwrap_or(default)
+                };
+                col_idx = [
+                    find_col("ID", 0),
+                    find_col("Name", 1),
+                    find_col("ShopLevel", 2),
+                    find_col("Templete", 3),
+                    find_col("OffsetX", 4),
+                    find_col("OffsetY", 5),
+                    find_col("Scale", 6),
+                    find_col("CashCostPerWeek", 7),
+                ];
+                continue;
+            }
+        }
+
+        let get_col = |idx: usize| cols.get(idx).map(String::as_str).unwrap_or("");
+        let Ok(id) = get_col(col_idx[0]).parse::<u32>() else {
+            continue;
+        };
+        let name = get_col(col_idx[1]).to_owned();
+        let shop_level = get_col(col_idx[2]).parse::<u32>().unwrap_or(0);
+        let templete = get_col(col_idx[3]).to_owned();
+        let offset_x = get_col(col_idx[4]).parse::<i32>().unwrap_or(0);
+        let offset_y = get_col(col_idx[5]).parse::<i32>().unwrap_or(0);
+        let scale = get_col(col_idx[6]).parse::<u32>().unwrap_or(100);
+        let cash_cost_per_week = get_col(col_idx[7]).parse::<u32>().unwrap_or(0);
+        entries.push(TongTotemEntry {
+            id,
+            name,
+            shop_level,
+            templete,
+            offset_x,
+            offset_y,
+            scale,
+            cash_cost_per_week,
+        });
+    }
+    entries
+}
+
+/// Per-member roster metadata stored in `GuildStore` side-map to keep `GuildMemberView` ABI stable.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GuildMemberMetadata {
+    pub join_time: u32,
+    pub salary_or_score: u32,
+    pub last_logout_or_id: u32,
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum GuildMemberSortKey {
@@ -100,6 +193,87 @@ pub enum GuildActionRequest {
     PostNotice {
         text: String,
     },
+    CreateTong {
+        tong_name: String,
+        faction_or_title: String,
+        declaration: String,
+    },
+    QueryTongInfoList {
+        start_index: u16,
+        count: u16,
+    },
+    FetchRelayList {
+        list_kind: u8,
+        list_id: u32,
+    },
+    ApplyAddTong {
+        target_player_id: u32,
+    },
+    AgreeAddTong {
+        applicant_id: u32,
+        accept: bool,
+    },
+    AppointMember {
+        name_a: String,
+        name_b: String,
+        old_title: String,
+        new_title: String,
+        duty: u32,
+        prev_duty: u32,
+        // TODO(FEAT-23-STAGE2): U-5 right bitmasks default until CTongRightTable disassembled.
+        right_mask_a: u32,
+        right_mask_b: u32,
+    },
+    MasterDemise {
+        target_name: String,
+        param: u32,
+    },
+    SetDutyAgent {
+        target_name: String,
+        duty: u32,
+    },
+    RemoveDutyAgent,
+    /// Server NO-OP stub `0x11`: always rejected as `GuildActionError::Unsupported`.
+    DismissTong,
+    QueryBaseByHash {
+        tong_hash: u32,
+    },
+    PutResToTong {
+        entries: Vec<(u8, u32)>,
+    },
+    GetResFromTong {
+        entries: Vec<(u8, u32)>,
+    },
+    /// Server NO-OP stub `0x16`: always rejected as `GuildActionError::Unsupported`.
+    TransResTongToCity {
+        entries: Vec<(u8, u32)>,
+    },
+    /// Server NO-OP stub `0x17`: always rejected as `GuildActionError::Unsupported`.
+    TransResCityToTong {
+        entries: Vec<(u8, u32)>,
+    },
+    QueryCompList {
+        flag: u8,
+        param: u32,
+    },
+    QueryCityList {
+        start_index: u16,
+        count: u16,
+    },
+    ViewTongInfo {
+        tong_id: u32,
+    },
+    ModifyMemberTitle {
+        member_name: String,
+        new_title: String,
+        // TODO(FEAT-23-STAGE2): U-5 Sub1c param1/param2 flags.
+        param1: u32,
+        param2: u32,
+    },
+    QueryTotemMaterial,
+    TotemButtonClick {
+        btn_id: u32,
+    },
     Unsupported {
         label: &'static str,
     },
@@ -110,8 +284,12 @@ pub enum GuildActionRequest {
 pub enum GuildActionError {
     Disconnected,
     NotInGuild,
+    AlreadyInGuild,
     EmptyInput,
     InputTooLong,
+    InvalidTarget,
+    InvalidAmount,
+    InvalidDuty,
     RefreshCooldown { retry_after_ms: u64 },
     Unsupported(&'static str),
 }
@@ -132,6 +310,23 @@ pub struct GuildStore {
     rank: Option<u8>,
     cash: Option<u32>,
     personal_liveness: Option<u32>,
+    role_slot_index: Option<u32>,
+    member_right_flags: Option<u32>,
+    duty_rank: Option<u32>,
+    manage_status_flags: Option<u32>,
+    header_meta: BTreeMap<u8, [u8; 9]>,
+    post_meta: Option<[u8; 4]>,
+    member_metadata: BTreeMap<String, GuildMemberMetadata>,
+    totem_id: Option<u32>,
+    totem_param: Option<u32>,
+    totem_materials: Option<[u32; 5]>,
+    totem_catalog: Vec<TongTotemEntry>,
+    last_approve_register: Option<(u8, String)>,
+    last_master_demise: Option<String>,
+    duty_agent_removed_count: u32,
+    pending_relay_lists: Vec<(u8, u32)>,
+    unknown_sub_counts: BTreeMap<u8, usize>,
+    last_unknown_sub: Option<(u8, usize)>,
     rule_text: String,
     notice_text: String,
     roster_by_rank: BTreeMap<u8, Vec<GuildMemberView>>,
@@ -164,6 +359,101 @@ impl GuildStore {
     #[must_use]
     pub fn personal_liveness(&self) -> Option<u32> {
         self.personal_liveness
+    }
+
+    #[must_use]
+    pub fn role_slot_index(&self) -> Option<u32> {
+        self.role_slot_index
+    }
+
+    #[must_use]
+    pub fn member_right_flags(&self) -> Option<u32> {
+        self.member_right_flags
+    }
+
+    #[must_use]
+    pub fn duty_rank(&self) -> Option<u32> {
+        self.duty_rank
+    }
+
+    #[must_use]
+    pub fn manage_status_flags(&self) -> Option<u32> {
+        self.manage_status_flags
+    }
+
+    #[must_use]
+    pub fn header_meta(&self, rank_kind: u8) -> Option<[u8; 9]> {
+        self.header_meta.get(&rank_kind).copied()
+    }
+
+    #[must_use]
+    pub fn post_meta(&self) -> Option<[u8; 4]> {
+        self.post_meta
+    }
+
+    #[must_use]
+    pub fn member_metadata(&self, name: &str) -> Option<GuildMemberMetadata> {
+        self.member_metadata.get(name).copied()
+    }
+
+    #[must_use]
+    pub fn totem_id(&self) -> Option<u32> {
+        self.totem_id
+    }
+
+    #[must_use]
+    pub fn totem_param(&self) -> Option<u32> {
+        self.totem_param
+    }
+
+    #[must_use]
+    pub fn totem_materials(&self) -> Option<[u32; 5]> {
+        self.totem_materials
+    }
+
+    pub fn set_totem_catalog(&mut self, entries: Vec<TongTotemEntry>) {
+        self.totem_catalog = entries;
+    }
+
+    #[must_use]
+    pub fn totem_catalog(&self) -> &[TongTotemEntry] {
+        &self.totem_catalog
+    }
+
+    #[must_use]
+    pub fn last_approve_register(&self) -> Option<(u8, &str)> {
+        self.last_approve_register
+            .as_ref()
+            .map(|(res, name)| (*res, name.as_str()))
+    }
+
+    #[must_use]
+    pub fn last_master_demise(&self) -> Option<&str> {
+        self.last_master_demise.as_deref()
+    }
+
+    #[must_use]
+    pub fn duty_agent_removed_count(&self) -> u32 {
+        self.duty_agent_removed_count
+    }
+
+    #[must_use]
+    pub fn pending_relay_lists(&self) -> &[(u8, u32)] {
+        &self.pending_relay_lists
+    }
+
+    pub fn take_pending_relay_lists(&mut self) -> Vec<(u8, u32)> {
+        std::mem::take(&mut self.pending_relay_lists)
+    }
+
+    #[must_use]
+    pub fn unknown_sub_counts(&self) -> &BTreeMap<u8, usize> {
+        &self.unknown_sub_counts
+    }
+
+    #[must_use]
+    pub fn last_unknown_sub(&self) -> Option<(u8, usize)> {
+        self.last_unknown_sub
     }
 
     #[must_use]
@@ -229,6 +519,10 @@ impl GuildStore {
                 self.level = Some(info.level());
                 self.cash = Some(info.cash());
                 self.personal_liveness = Some(info.personal_liveness());
+                self.role_slot_index = Some(info.role_slot_index());
+                self.member_right_flags = Some(info.member_right_flags());
+                self.duty_rank = Some(info.duty_rank());
+                self.manage_status_flags = Some(info.manage_status_flags());
                 GuildMembershipEffect::ApplyBaseInfo
             }
             S2cNewTongHandler::LevelUp { level } => {
@@ -322,20 +616,33 @@ impl GuildStore {
                 }
             }
             S2cNewTongHandler::MemberList {
-                rank_kind, members, ..
+                rank_kind,
+                header_meta,
+                members,
             } => {
                 if (1..=6).contains(rank_kind) {
+                    self.header_meta.insert(*rank_kind, *header_meta);
                     let mapped = members
                         .iter()
-                        .map(|m| GuildMemberView {
-                            rank_kind: *rank_kind,
-                            name: m.name.clone(),
-                            title: m.title.clone(),
-                            sex_or_route: m.sex_or_route,
-                            online: m.online,
-                            level: m.level,
-                            weekly_liveness: m.weekly_liveness,
-                            contribution: m.contribution,
+                        .map(|m| {
+                            self.member_metadata.insert(
+                                m.name.clone(),
+                                GuildMemberMetadata {
+                                    join_time: m.join_time,
+                                    salary_or_score: m.salary_or_score,
+                                    last_logout_or_id: m.last_logout_or_id,
+                                },
+                            );
+                            GuildMemberView {
+                                rank_kind: *rank_kind,
+                                name: m.name.clone(),
+                                title: m.title.clone(),
+                                sex_or_route: m.sex_or_route,
+                                online: m.online,
+                                level: m.level,
+                                weekly_liveness: m.weekly_liveness,
+                                contribution: m.contribution,
+                            }
                         })
                         .collect();
                     self.roster_by_rank.insert(*rank_kind, mapped);
@@ -346,10 +653,17 @@ impl GuildStore {
                 self.rule_text = text.clone();
                 GuildMembershipEffect::None
             }
-            S2cNewTongHandler::PostNoticeText { has_post, text, .. } => {
+            S2cNewTongHandler::PostNoticeText {
+                has_post,
+                post_meta,
+                text,
+                ..
+            } => {
                 if *has_post {
+                    self.post_meta = Some(*post_meta);
                     self.notice_text = text.clone();
                 } else {
+                    self.post_meta = None;
                     self.notice_text.clear();
                 }
                 GuildMembershipEffect::None
@@ -380,19 +694,106 @@ impl GuildStore {
                 }
                 GuildMembershipEffect::None
             }
-            S2cNewTongHandler::ChatArrival { .. }
-            | S2cNewTongHandler::RelayListReady { .. }
-            | S2cNewTongHandler::UnknownSub { .. } => GuildMembershipEffect::None,
+            S2cNewTongHandler::RelayListReady { list_kind, list_id } => {
+                // TODO(FEAT-23-STAGE2): wire list_kind 10/11 directory pull in game_session.rs.
+                if !self.pending_relay_lists.contains(&(*list_kind, *list_id)) {
+                    self.pending_relay_lists.push((*list_kind, *list_id));
+                }
+                GuildMembershipEffect::None
+            }
+            S2cNewTongHandler::UnknownSub { sub_cmd, payload } => {
+                self.apply_verified_unknown_sub(*sub_cmd, payload);
+                GuildMembershipEffect::None
+            }
+            S2cNewTongHandler::ChatArrival { .. } => GuildMembershipEffect::None,
         }
     }
 
-    /// Clears guild telemetry, roster, boards, cooldown, and event history while preserving `last_notice`.
+    fn apply_verified_unknown_sub(&mut self, sub_cmd: u8, payload: &[u8]) {
+        match (sub_cmd, payload.len()) {
+            // 0x0a: r2sApproveRegister (39 B total: u8 result, char[32] name).
+            (0x0a, 33) => {
+                let result = payload[0];
+                let name = decode_fixed_tcvn3(&payload[1..33]);
+                self.last_approve_register = Some((result, name.clone()));
+                self.last_notice = Some(GuildNotice {
+                    kind: if result != 0 {
+                        GuildNoticeKind::Ack
+                    } else {
+                        GuildNoticeKind::Error
+                    },
+                    text: if result != 0 {
+                        format!("Approved guild registration: {name}")
+                    } else {
+                        format!("Guild registration rejected: {name}")
+                    },
+                });
+            }
+            // 0x0e: r2sMasterDemise (38 B total: char[32] name).
+            (0x0e, 32) => {
+                let name = decode_fixed_tcvn3(&payload[..32]);
+                self.last_master_demise = Some(name.clone());
+                self.last_notice = Some(GuildNotice {
+                    kind: GuildNoticeKind::Ack,
+                    text: format!("Guild master demised to: {name}"),
+                });
+            }
+            // 0x18: r2sRemoveDutyAgent (6 B total: empty body).
+            (0x18, 0) => {
+                self.duty_agent_removed_count = self.duty_agent_removed_count.saturating_add(1);
+                self.last_notice = Some(GuildNotice {
+                    kind: GuildNoticeKind::Ack,
+                    text: "Guild duty agent removed".to_string(),
+                });
+            }
+            // 0x30: r2sTotem (14 B total: u32 totem_id, u32 totem_param).
+            (0x30, 8) => {
+                self.totem_id = Some(u32::from_le_bytes([
+                    payload[0], payload[1], payload[2], payload[3],
+                ]));
+                self.totem_param = Some(u32::from_le_bytes([
+                    payload[4], payload[5], payload[6], payload[7],
+                ]));
+            }
+            // 0x36: r2sTotemMaterial (26 B total: [u32; 5]).
+            (0x36, 20) => {
+                let mut mats = [0u32; 5];
+                for (i, &chunk) in payload.as_chunks::<4>().0.iter().enumerate() {
+                    mats[i] = u32::from_le_bytes(chunk);
+                }
+                self.totem_materials = Some(mats);
+            }
+            // Remaining ~28 unverified S2C 0x62 subs (U-23-PROTO-1): record count without fabricating schemas.
+            _ => {
+                *self.unknown_sub_counts.entry(sub_cmd).or_default() += 1;
+                self.last_unknown_sub = Some((sub_cmd, payload.len()));
+            }
+        }
+    }
+
+    /// Clears guild telemetry, roster, boards, cooldown, and event history while preserving `last_notice` and static `totem_catalog`.
     pub fn clear_telemetry(&mut self) {
         self.level = None;
         self.population = None;
         self.rank = None;
         self.cash = None;
         self.personal_liveness = None;
+        self.role_slot_index = None;
+        self.member_right_flags = None;
+        self.duty_rank = None;
+        self.manage_status_flags = None;
+        self.header_meta.clear();
+        self.post_meta = None;
+        self.member_metadata.clear();
+        self.totem_id = None;
+        self.totem_param = None;
+        self.totem_materials = None;
+        self.last_approve_register = None;
+        self.last_master_demise = None;
+        self.duty_agent_removed_count = 0;
+        self.pending_relay_lists.clear();
+        self.unknown_sub_counts.clear();
+        self.last_unknown_sub = None;
         self.rule_text.clear();
         self.notice_text.clear();
         self.roster_by_rank.clear();
@@ -491,6 +892,204 @@ pub fn validate_guild_action_packets(
             let trimmed = trim_and_validate_tcvn3(&text, MAX_GUILD_TEXT_TCVN3_BYTES)?;
             Ok(vec![C2sNewTongHandler::PostNotice { text: trimmed }])
         }
+        GuildActionRequest::CreateTong {
+            tong_name,
+            faction_or_title,
+            declaration,
+        } => {
+            if in_guild {
+                return Err(GuildActionError::AlreadyInGuild);
+            }
+            let tong_name = trim_and_validate_tcvn3(&tong_name, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES)?;
+            let faction_or_title =
+                validate_optional_tcvn3(&faction_or_title, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES)?;
+            let declaration =
+                validate_optional_tcvn3(&declaration, MAX_GUILD_DECLARATION_TCVN3_BYTES)?;
+            Ok(vec![C2sNewTongHandler::CreateTong(Box::new(
+                C2sTongCreatePayload {
+                    tong_name,
+                    faction_or_title,
+                    declaration,
+                },
+            ))])
+        }
+        GuildActionRequest::QueryTongInfoList { start_index, count } => {
+            Ok(vec![C2sNewTongHandler::Sub02 {
+                param1: start_index,
+                param2: count,
+            }])
+        }
+        GuildActionRequest::FetchRelayList { list_kind, list_id } => {
+            Ok(vec![C2sNewTongHandler::FetchRelayList {
+                list_kind,
+                list_id,
+            }])
+        }
+        GuildActionRequest::ApplyAddTong { target_player_id } => {
+            if in_guild {
+                return Err(GuildActionError::AlreadyInGuild);
+            }
+            if target_player_id == 0 {
+                return Err(GuildActionError::InvalidTarget);
+            }
+            Ok(vec![C2sNewTongHandler::Sub07 {
+                param: target_player_id,
+            }])
+        }
+        GuildActionRequest::AgreeAddTong {
+            applicant_id,
+            accept,
+        } => {
+            if !in_guild {
+                return Err(GuildActionError::NotInGuild);
+            }
+            if applicant_id == 0 {
+                return Err(GuildActionError::InvalidTarget);
+            }
+            Ok(vec![C2sNewTongHandler::Sub08 {
+                param1: applicant_id,
+                param2: u32::from(accept),
+            }])
+        }
+        GuildActionRequest::AppointMember {
+            name_a,
+            name_b,
+            old_title,
+            new_title,
+            duty,
+            prev_duty,
+            right_mask_a,
+            right_mask_b,
+        } => {
+            if !in_guild {
+                return Err(GuildActionError::NotInGuild);
+            }
+            if !(1..=6).contains(&duty) {
+                return Err(GuildActionError::InvalidDuty);
+            }
+            let name_a = trim_and_validate_tcvn3(&name_a, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES)?;
+            let name_b = validate_optional_tcvn3(&name_b, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES)?;
+            let old_title = validate_optional_tcvn3(&old_title, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES)?;
+            let new_title = validate_optional_tcvn3(&new_title, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES)?;
+            Ok(vec![C2sNewTongHandler::Sub0b(Box::new(
+                C2sTongSub0bPayload {
+                    name_a,
+                    name_b,
+                    str_a: old_title,
+                    str_b: new_title,
+                    param1: duty,
+                    param2: prev_duty,
+                    param3: right_mask_a,
+                    param4: right_mask_b,
+                },
+            ))])
+        }
+        GuildActionRequest::MasterDemise { target_name, param } => {
+            if !in_guild {
+                return Err(GuildActionError::NotInGuild);
+            }
+            let target_name =
+                trim_and_validate_tcvn3(&target_name, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES)?;
+            Ok(vec![C2sNewTongHandler::Sub0c { target_name, param }])
+        }
+        GuildActionRequest::SetDutyAgent { target_name, duty } => {
+            if !in_guild {
+                return Err(GuildActionError::NotInGuild);
+            }
+            if !(1..=6).contains(&duty) {
+                return Err(GuildActionError::InvalidDuty);
+            }
+            let target_name =
+                trim_and_validate_tcvn3(&target_name, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES)?;
+            Ok(vec![C2sNewTongHandler::Sub0f {
+                target_name,
+                param: duty,
+            }])
+        }
+        GuildActionRequest::RemoveDutyAgent => {
+            if !in_guild {
+                return Err(GuildActionError::NotInGuild);
+            }
+            Ok(vec![C2sNewTongHandler::Sub10])
+        }
+        GuildActionRequest::DismissTong => Err(GuildActionError::Unsupported("DismissTong")),
+        GuildActionRequest::QueryBaseByHash { tong_hash } => {
+            if tong_hash == 0 {
+                return Err(GuildActionError::InvalidTarget);
+            }
+            Ok(vec![C2sNewTongHandler::QueryBaseByHash { tong_hash }])
+        }
+        GuildActionRequest::PutResToTong { entries } => {
+            if !in_guild {
+                return Err(GuildActionError::NotInGuild);
+            }
+            validate_treasury_entries(&entries)?;
+            Ok(vec![C2sNewTongHandler::Sub14 { entries }])
+        }
+        GuildActionRequest::GetResFromTong { entries } => {
+            if !in_guild {
+                return Err(GuildActionError::NotInGuild);
+            }
+            validate_treasury_entries(&entries)?;
+            Ok(vec![C2sNewTongHandler::Sub15 { entries }])
+        }
+        GuildActionRequest::TransResTongToCity { .. } => {
+            Err(GuildActionError::Unsupported("TransResTongToCity"))
+        }
+        GuildActionRequest::TransResCityToTong { .. } => {
+            Err(GuildActionError::Unsupported("TransResCityToTong"))
+        }
+        GuildActionRequest::QueryCompList { flag, param } => {
+            Ok(vec![C2sNewTongHandler::Sub18 { flag, param }])
+        }
+        GuildActionRequest::QueryCityList { start_index, count } => {
+            Ok(vec![C2sNewTongHandler::Sub19 {
+                param1: start_index,
+                param2: count,
+            }])
+        }
+        GuildActionRequest::ViewTongInfo { tong_id } => {
+            if tong_id == 0 {
+                return Err(GuildActionError::InvalidTarget);
+            }
+            Ok(vec![C2sNewTongHandler::Sub1a { param: tong_id }])
+        }
+        GuildActionRequest::ModifyMemberTitle {
+            member_name,
+            new_title,
+            param1,
+            param2,
+        } => {
+            if !in_guild {
+                return Err(GuildActionError::NotInGuild);
+            }
+            let member_name =
+                trim_and_validate_tcvn3(&member_name, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES)?;
+            let new_title = trim_and_validate_tcvn3(&new_title, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES)?;
+            Ok(vec![C2sNewTongHandler::Sub1c(Box::new(
+                C2sTongSub1cPayload {
+                    str_a: member_name,
+                    str_b: new_title,
+                    param1,
+                    param2,
+                },
+            ))])
+        }
+        GuildActionRequest::QueryTotemMaterial => {
+            if !in_guild {
+                return Err(GuildActionError::NotInGuild);
+            }
+            Ok(vec![C2sNewTongHandler::Sub1e])
+        }
+        GuildActionRequest::TotemButtonClick { btn_id } => {
+            if !in_guild {
+                return Err(GuildActionError::NotInGuild);
+            }
+            if btn_id > 7 {
+                return Err(GuildActionError::InvalidTarget);
+            }
+            Ok(vec![C2sNewTongHandler::Sub1f { param: btn_id }])
+        }
     }
 }
 
@@ -545,4 +1144,29 @@ fn trim_and_validate_tcvn3(input: &str, max_bytes: usize) -> Result<String, Guil
         return Err(GuildActionError::InputTooLong);
     }
     Ok(trimmed.to_string())
+}
+
+fn validate_optional_tcvn3(input: &str, max_bytes: usize) -> Result<String, GuildActionError> {
+    let trimmed = input.trim();
+    if jx2_data::utf8_to_tcvn3(trimmed).len() > max_bytes {
+        return Err(GuildActionError::InputTooLong);
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_treasury_entries(entries: &[(u8, u32)]) -> Result<(), GuildActionError> {
+    if entries.is_empty() || entries.len() > 2 {
+        return Err(GuildActionError::InvalidAmount);
+    }
+    for &(kind, amount) in entries {
+        if amount == 0 || (kind == 1 && amount > MAX_GUILD_TREASURY_SILVER_COPPER) {
+            return Err(GuildActionError::InvalidAmount);
+        }
+    }
+    Ok(())
+}
+
+fn decode_fixed_tcvn3(raw: &[u8]) -> String {
+    let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+    jx2_data::tcvn3_to_utf8(&raw[..end]).trim().to_owned()
 }

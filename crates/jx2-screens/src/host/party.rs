@@ -282,6 +282,30 @@ pub(crate) struct PartyUiState {
     pub selected_member_dw_id: Option<u32>,
     pub selected_nearby_dw_id: Option<u32>,
     pub status_banner: Option<String>,
+    // TODO(FEAT-23-STAGE2): wire KUiTeamOverview click-menu & handle_party_scroll into host.rs.
+    pub nearby_scroll: usize,
+    pub help_open: bool,
+    #[allow(dead_code)]
+    pub hud_menu_member_dw_id: Option<u32>,
+    #[allow(dead_code)]
+    pub hud_menu_member_name: Option<String>,
+    #[allow(dead_code)]
+    pub hud_menu_anchor: Option<PointI>,
+}
+
+/// Click menu action dispatched from `KUiTeamOverview` (`0x0fd376e4`) context menu.
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire into host.rs KUiTeamOverview click dispatch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PartyHudMenuAction {
+    Opened,
+    Whisper(String),
+    Target(u32),
+    InviteTrade(u32),
+    InspectStall(u32),
+    KickMember(u32),
+    TransferLeader(u32),
+    LeaveParty,
+    Close,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1394,6 +1418,12 @@ fn legacy_list_rows<'a, T>(
         .collect()
 }
 
+fn clamped_nearby_scroll(view: &PartyPanelView, ui: &PartyUiState) -> (usize, usize) {
+    let max_nearby_scroll = view.nearby_players.len().saturating_sub(MAX_VISIBLE_NEARBY);
+    let nearby_start = ui.nearby_scroll.min(max_nearby_scroll);
+    (max_nearby_scroll, nearby_start)
+}
+
 fn draw_legacy_party_overlay(
     screen: &OpenScreen,
     part: &mut DrawList,
@@ -1470,8 +1500,9 @@ fn draw_legacy_party_overlay(
         "ListNearby",
         RectI::new(root_rect.x + 23, root_rect.y + 58, 98, 222),
     );
+    let (_, nearby_start) = clamped_nearby_scroll(view, ui);
     for row in legacy_list_rows(
-        &view.nearby_players,
+        &view.nearby_players[nearby_start..],
         nearby_list,
         panel_clip,
         17,
@@ -1495,6 +1526,41 @@ fn draw_legacy_party_overlay(
             row.rect,
             row.scissor,
         );
+    }
+
+    if ui.help_open {
+        let (help_rect, help_clip) = clipped_rect(root_rect, panel_clip, 18, 60, 248, 92);
+        if !help_clip.is_empty() {
+            append_solid_box(
+                part,
+                screen.root,
+                help_rect,
+                [22, 28, 42, 242],
+                [180, 156, 72, 255],
+                help_clip,
+            );
+            for (idx, line) in [
+                "Party Help (P):",
+                "- Select nearby -> Apply / Invite",
+                "- ScrollUp/Down scrolls nearby",
+                "- TeamHUD: Click=Whisper, Ctrl=Target",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let (lr, lc) = clipped_rect(
+                    help_rect,
+                    help_clip,
+                    8,
+                    8 + (idx as i32) * 18,
+                    help_rect.width - 16,
+                    16,
+                );
+                if !lc.is_empty() {
+                    push_text(part, screen.root, Arc::from(line), [236, 240, 248], lr, lc);
+                }
+            }
+        }
     }
 
     if let Some(prompt) = legacy_active_prompt(root_rect, panel_clip, view) {
@@ -1712,8 +1778,9 @@ pub(crate) fn draw_party_overlay(
             );
         }
     } else {
+        let (_, nearby_start) = clamped_nearby_scroll(view, ui);
         for row in list_row_rects(
-            &view.nearby_players,
+            &view.nearby_players[nearby_start..],
             MAX_VISIBLE_NEARBY,
             NEARBY_X_OFFSET,
             NEARBY_WIDTH,
@@ -1885,8 +1952,9 @@ fn handle_legacy_party_click(
         "ListNearby",
         RectI::new(root_rect.x + 23, root_rect.y + 58, 98, 222),
     );
+    let (max_nearby_scroll, nearby_start) = clamped_nearby_scroll(view, ui);
     if let Some(row) = legacy_list_rows(
-        &view.nearby_players,
+        &view.nearby_players[nearby_start..],
         nearby_list,
         panel_clip,
         17,
@@ -1897,6 +1965,34 @@ fn handle_legacy_party_click(
     {
         ui.selected_nearby_dw_id = Some(row.item.dw_id);
         ui.status_banner = None;
+        return Some(PartyClickOutcome::Consumed);
+    }
+
+    if legacy_widget_hits(screen, panel_clip, "ScrollUp", cursor) {
+        ui.nearby_scroll = nearby_start.saturating_sub(1);
+        return Some(PartyClickOutcome::Consumed);
+    }
+    if legacy_widget_hits(screen, panel_clip, "ScrollDown", cursor) {
+        ui.nearby_scroll = nearby_start.saturating_add(1).min(max_nearby_scroll);
+        return Some(PartyClickOutcome::Consumed);
+    }
+    if legacy_widget_hits(screen, panel_clip, "ScrollNearby_Btn", cursor) {
+        if let Some(btn_rect) = screen
+            .tree
+            .find("ScrollNearby_Btn")
+            .and_then(|id| screen.tree.widget(id))
+            .map(|w| w.absolute)
+        {
+            if cursor.y <= btn_rect.center().y {
+                ui.nearby_scroll = nearby_start.saturating_sub(1);
+            } else {
+                ui.nearby_scroll = nearby_start.saturating_add(1).min(max_nearby_scroll);
+            }
+        }
+        return Some(PartyClickOutcome::Consumed);
+    }
+    if legacy_widget_hits(screen, panel_clip, "BtnHelp", cursor) {
+        ui.help_open = !ui.help_open;
         return Some(PartyClickOutcome::Consumed);
     }
 
@@ -2031,8 +2127,9 @@ pub(crate) fn handle_party_click(
         return Some(PartyClickOutcome::Consumed);
     }
 
+    let (_, nearby_start) = clamped_nearby_scroll(view, ui);
     if let Some(row) = list_row_rects(
-        &view.nearby_players,
+        &view.nearby_players[nearby_start..],
         MAX_VISIBLE_NEARBY,
         NEARBY_X_OFFSET,
         NEARBY_WIDTH,
@@ -2076,9 +2173,208 @@ pub(crate) fn handle_party_click(
     }
 }
 
+/// Applies mouse-wheel scrollback on the nearby players list when the Party panel is topmost.
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): hook into host.rs scroll dispatch.
+pub(crate) fn handle_party_scroll(
+    shell: &DawnUiShell,
+    view: &PartyPanelView,
+    cursor: PointI,
+    delta_y: f32,
+    ui: &mut PartyUiState,
+) -> bool {
+    if shell.has_modal() || delta_y == 0.0 {
+        return false;
+    }
+    let Some(screen) = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|screen| screen.tree.hit_test(cursor).is_some())
+    else {
+        return false;
+    };
+    if !is_party_panel_hash(screen.hash) || !shell.accepts_input(screen.id) {
+        return false;
+    }
+    let max_scroll = view.nearby_players.len().saturating_sub(MAX_VISIBLE_NEARBY);
+    let prev = ui.nearby_scroll.min(max_scroll);
+    let steps = delta_y.round() as i32;
+    if steps == 0 {
+        return false;
+    }
+    ui.nearby_scroll = if steps > 0 {
+        prev.saturating_sub(steps as usize)
+    } else {
+        prev.saturating_add((-steps) as usize).min(max_scroll)
+    };
+    ui.nearby_scroll != prev
+}
+
+/// Opens the `KUiTeamOverview` (`0x0fd376e4`) click menu for `member` anchored at `anchor`.
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): hook into host.rs KUiTeamOverview click dispatch.
+pub(crate) fn open_party_hud_menu(ui: &mut PartyUiState, member: &PartyMemberView, anchor: PointI) {
+    ui.hud_menu_member_dw_id = Some(member.dw_id);
+    ui.hud_menu_member_name = Some(member.name.clone());
+    ui.hud_menu_anchor = Some(anchor);
+}
+
+#[allow(dead_code)]
+fn party_hud_menu_items(
+    view: &PartyPanelView,
+    member_dw_id: u32,
+    member_name: &str,
+) -> Vec<(&'static str, PartyHudMenuAction)> {
+    let mut items = vec![
+        (
+            "Whisper",
+            PartyHudMenuAction::Whisper(member_name.to_owned()),
+        ),
+        ("Target", PartyHudMenuAction::Target(member_dw_id)),
+        ("Trade", PartyHudMenuAction::InviteTrade(member_dw_id)),
+        (
+            "Inspect Stall",
+            PartyHudMenuAction::InspectStall(member_dw_id),
+        ),
+    ];
+    if view.role == PartyRoleState::Leader {
+        items.push((
+            "Appoint Leader",
+            PartyHudMenuAction::TransferLeader(member_dw_id),
+        ));
+        items.push(("Kick", PartyHudMenuAction::KickMember(member_dw_id)));
+    } else if view.role == PartyRoleState::Member {
+        items.push(("Leave Party", PartyHudMenuAction::LeaveParty));
+    }
+    items.push(("Close", PartyHudMenuAction::Close));
+    items
+}
+
+#[allow(dead_code)]
+fn party_hud_menu_rects(
+    viewport: (i32, i32),
+    anchor: PointI,
+    item_count: usize,
+) -> Option<(RectI, RectI, Vec<RectI>)> {
+    if item_count == 0 {
+        return None;
+    }
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let w = 116;
+    let row_h = 18;
+    let h = (item_count as i32) * row_h + 8;
+    let x = anchor.x.min(viewport_rect.width - w).max(0);
+    let y = anchor.y.min(viewport_rect.height - h).max(0);
+    let menu_rect = RectI::new(x, y, w, h);
+    let menu_clip = menu_rect.intersect(&viewport_rect);
+    if menu_clip.is_empty() {
+        return None;
+    }
+    let rows = (0..item_count)
+        .map(|i| {
+            RectI::new(
+                menu_rect.x + 4,
+                menu_rect.y + 4 + (i as i32) * row_h,
+                w - 8,
+                row_h,
+            )
+        })
+        .collect();
+    Some((menu_rect, menu_clip, rows))
+}
+
+/// Draws the `KUiTeamOverview` context menu when opened on [`PartyUiState`].
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): hook into host.rs overlay draw.
+pub(crate) fn draw_party_hud_menu_overlay(
+    shell: &DawnUiShell,
+    list: &mut DrawList,
+    viewport: (i32, i32),
+    view: &PartyPanelView,
+    ui: &PartyUiState,
+) {
+    if shell.has_modal() {
+        return;
+    }
+    let (Some(dw_id), Some(name), Some(anchor)) = (
+        ui.hud_menu_member_dw_id,
+        ui.hud_menu_member_name.as_deref(),
+        ui.hud_menu_anchor,
+    ) else {
+        return;
+    };
+    let items = party_hud_menu_items(view, dw_id, name);
+    let Some((menu_rect, menu_clip, rows)) = party_hud_menu_rects(viewport, anchor, items.len())
+    else {
+        return;
+    };
+    append_solid_box(
+        list,
+        PARTY_HUD_TOOLTIP_DRAW_TAG,
+        menu_rect,
+        [20, 24, 34, 240],
+        [180, 156, 72, 255],
+        menu_clip,
+    );
+    for ((label, _), row_rect) in items.into_iter().zip(rows) {
+        let scissor = row_rect.intersect(&menu_clip);
+        if !scissor.is_empty() {
+            push_text(
+                list,
+                PARTY_HUD_TOOLTIP_DRAW_TAG,
+                Arc::from(label),
+                [240, 244, 250],
+                row_rect,
+                scissor,
+            );
+        }
+    }
+}
+
+/// Handles clicks inside the `KUiTeamOverview` context menu or opens it for a hit teammate card.
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): hook into host.rs KUiTeamOverview click dispatch.
+pub(crate) fn handle_party_hud_menu_click(
+    shell: &DawnUiShell,
+    view: &PartyPanelView,
+    members: &[PartyMemberView],
+    local_dw_id: Option<u32>,
+    cursor: PointI,
+    ui: &mut PartyUiState,
+) -> Option<PartyHudMenuAction> {
+    if let (Some(dw_id), Some(name), Some(anchor)) = (
+        ui.hud_menu_member_dw_id,
+        ui.hud_menu_member_name.clone(),
+        ui.hud_menu_anchor,
+    ) {
+        let items = party_hud_menu_items(view, dw_id, &name);
+        if let Some((_, menu_clip, rows)) =
+            party_hud_menu_rects(shell.viewport(), anchor, items.len())
+        {
+            if menu_clip.contains(cursor) {
+                for ((_, action), row_rect) in items.into_iter().zip(rows) {
+                    if row_rect.intersect(&menu_clip).contains(cursor) {
+                        ui.hud_menu_member_dw_id = None;
+                        ui.hud_menu_member_name = None;
+                        ui.hud_menu_anchor = None;
+                        return Some(action);
+                    }
+                }
+            }
+        }
+        ui.hud_menu_member_dw_id = None;
+        ui.hud_menu_member_name = None;
+        ui.hud_menu_anchor = None;
+        return Some(PartyHudMenuAction::Close);
+    }
+
+    let member = hit_party_hud_member(shell, members, local_dw_id, cursor)?;
+    open_party_hud_menu(ui, &member, cursor);
+    Some(PartyHudMenuAction::Opened)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::team_vital_fill_width;
+    use super::*;
+    use jx2_ui::widgets::MemoryClipboard;
+    use jx2_ui::LayoutLoader;
 
     #[test]
     fn team_vital_fill_width_matches_legacy_paint_bar_math() {
@@ -2087,5 +2383,203 @@ mod tests {
         assert_eq!(team_vital_fill_width(10, 58), 38);
         assert_eq!(team_vital_fill_width(15, 58), 58);
         assert_eq!(team_vital_fill_width(99, 58), 58);
+    }
+
+    #[test]
+    fn party_hud_menu_opens_draws_and_dispatches_leader_actions() {
+        let hud_doc = prepare_legacy_party_hud_layout(&parse_layout(
+            b"[Main]\n._WndType=WndWindow\nLeft=5\nTop=36\nWidth=126\nHeight=228\n[imgRole1]\n._WndType=WndImage\n._Parent=Main\nLeft=0\nTop=6\nWidth=97\nHeight=26\n",
+            LEGACY_PARTY_HUD_HASH,
+        ));
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![hud_doc]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open_full(LEGACY_PARTY_HUD_HASH, false, false));
+
+        let member = PartyMemberView {
+            slot: 1,
+            dw_id: 2002,
+            name: "MateTwo".to_owned(),
+            is_leader: false,
+            online: true,
+            camp: 1,
+            attr: 0,
+            route: 3,
+            blood_step: 10,
+            mana_step: 8,
+            level: Some(60),
+            map_id: 100,
+            pos_x: 10,
+            pos_y: 20,
+        };
+        let view = PartyPanelView {
+            role: PartyRoleState::Leader,
+            leader_id: 1001,
+            loot_mode: 0,
+            members: vec![member.clone()],
+            nearby_players: Vec::new(),
+            pending_invites: Vec::new(),
+            pending_applies: Vec::new(),
+            reject_invites: false,
+            team_flag_0x40: false,
+            last_notice: None,
+        };
+        let mut ui = PartyUiState::default();
+        assert_eq!(
+            handle_party_hud_menu_click(
+                &shell,
+                &view,
+                &view.members,
+                Some(1001),
+                PointI::new(20, 50),
+                &mut ui,
+            ),
+            Some(PartyHudMenuAction::Opened)
+        );
+        assert_eq!(ui.hud_menu_member_dw_id, Some(2002));
+
+        let mut list = DrawList::default();
+        draw_party_hud_menu_overlay(&shell, &mut list, (800, 600), &view, &ui);
+        let kick_cmd = list
+            .texts()
+            .find(|t| t.text.as_ref() == "Kick")
+            .expect("Leader menu must show Kick");
+        assert_eq!(
+            handle_party_hud_menu_click(
+                &shell,
+                &view,
+                &view.members,
+                Some(1001),
+                kick_cmd.rect.center(),
+                &mut ui,
+            ),
+            Some(PartyHudMenuAction::KickMember(2002))
+        );
+        assert_eq!(ui.hud_menu_member_dw_id, None);
+    }
+
+    #[test]
+    fn legacy_party_scroll_buttons_and_btn_help_update_state() {
+        let party_doc = prepare_legacy_party_layout(&parse_layout(
+            b"[Main]\n._WndType=WndWindow\nLeft=1\nTop=55\nWidth=285\nHeight=386\n\
+[ListNearby]\n._WndType=WndText\n._Parent=Main\nLeft=23\nTop=58\nWidth=98\nHeight=222\n\
+[ScrollUp]\n._WndType=WndButton\n._Parent=Main\nLeft=125\nTop=58\nWidth=16\nHeight=16\n\
+[ScrollDown]\n._WndType=WndButton\n._Parent=Main\nLeft=125\nTop=264\nWidth=16\nHeight=16\n\
+[ScrollNearby_Btn]\n._WndType=WndButton\n._Parent=Main\nLeft=125\nTop=80\nWidth=16\nHeight=40\n\
+[BtnHelp]\n._WndType=WndButton\n._Parent=Main\nLeft=250\nTop=8\nWidth=20\nHeight=20\n",
+            LEGACY_PARTY_PANEL_HASH,
+        ));
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![party_doc]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_PARTY_PANEL_HASH));
+        if let Some(screen) = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_PARTY_PANEL_HASH)
+        {
+            bind_legacy_party_widgets(screen, |_| true);
+        }
+
+        let nearby_players = (0..12)
+            .map(|i| jx2_social::NearbyPlayerView {
+                dw_id: 500 + i,
+                name: format!("Nearby{i:02}"),
+            })
+            .collect();
+        let view = PartyPanelView {
+            role: PartyRoleState::Closed,
+            nearby_players,
+            ..Default::default()
+        };
+        let mut ui = PartyUiState::default();
+
+        // ScrollDown increments nearby_scroll and scrolls ListNearby window.
+        assert_eq!(
+            handle_party_click(&shell, &view, PointI::new(134, 327), &mut ui),
+            Some(PartyClickOutcome::Consumed)
+        );
+        assert_eq!(ui.nearby_scroll, 1);
+
+        // ScrollUp decrements nearby_scroll back to 0.
+        assert_eq!(
+            handle_party_click(&shell, &view, PointI::new(134, 121), &mut ui),
+            Some(PartyClickOutcome::Consumed)
+        );
+        assert_eq!(ui.nearby_scroll, 0);
+
+        // Clicking lower half of ScrollNearby_Btn advances scroll.
+        assert_eq!(
+            handle_party_click(&shell, &view, PointI::new(134, 165), &mut ui),
+            Some(PartyClickOutcome::Consumed)
+        );
+        assert_eq!(ui.nearby_scroll, 1);
+
+        // BtnHelp toggles help_open.
+        assert_eq!(
+            handle_party_click(&shell, &view, PointI::new(261, 73), &mut ui),
+            Some(PartyClickOutcome::Consumed)
+        );
+        assert!(ui.help_open);
+
+        // Clamped ScrollUp when ui.nearby_scroll > max_nearby_scroll steps down from max_nearby_scroll.
+        ui.nearby_scroll = 99;
+        assert_eq!(
+            handle_party_click(&shell, &view, PointI::new(134, 121), &mut ui),
+            Some(PartyClickOutcome::Consumed)
+        );
+        assert_eq!(
+            ui.nearby_scroll,
+            view.nearby_players
+                .len()
+                .saturating_sub(MAX_VISIBLE_NEARBY)
+                .saturating_sub(1)
+        );
+    }
+
+    #[test]
+    fn synthetic_party_nearby_scroll_clamps_draw_and_click_selection() {
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![party_panel_layout()]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(PARTY_PANEL_HASH));
+        let nearby_players = (0..10)
+            .map(|i| jx2_social::NearbyPlayerView {
+                dw_id: 700 + i,
+                name: format!("SynNearby{i:02}"),
+            })
+            .collect();
+        let view = PartyPanelView {
+            role: PartyRoleState::Closed,
+            nearby_players,
+            ..Default::default()
+        };
+        let mut ui = PartyUiState {
+            nearby_scroll: 99,
+            ..Default::default()
+        };
+        let screen = shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == PARTY_PANEL_HASH)
+            .unwrap();
+        let mut list = DrawList::default();
+        draw_party_overlay(screen, &mut list, (800, 600), &view, &ui);
+        let expected_first = &view.nearby_players[10 - MAX_VISIBLE_NEARBY];
+        let first_row = list
+            .texts()
+            .find(|t| t.text.as_ref() == expected_first.name)
+            .expect("clamped nearby scroll must render shifted first visible row");
+        assert_eq!(
+            handle_party_click(&shell, &view, first_row.rect.center(), &mut ui),
+            Some(PartyClickOutcome::Consumed)
+        );
+        assert_eq!(ui.selected_nearby_dw_id, Some(expected_first.dw_id));
     }
 }

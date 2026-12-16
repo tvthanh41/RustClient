@@ -7,6 +7,92 @@ use crate::view::{
 const TARGET_MAX_BYTES: usize = 31;
 const ITEM_OPEN_PREFIX: &str = "<item=";
 const ITEM_CLOSE_TAG: &str = "</item>";
+pub const CHAT_SENT_FILTER_PATH: &str = r"\settings\chatsentfilter.txt";
+
+/// One profanity/pattern rule loaded from `\settings\chatsentfilter.txt`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatFilterRule {
+    pub exact: bool,
+    pub pattern: String,
+}
+
+/// Outbound chat filter parsed from `\settings\chatsentfilter.txt` (`@+` substring, `=` exact).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChatSentFilter {
+    rules: Vec<ChatFilterRule>,
+}
+
+impl ChatSentFilter {
+    #[must_use]
+    pub fn parse(bytes: &[u8]) -> Self {
+        let mut rules = Vec::new();
+        for raw_line in bytes.split(|&b| b == b'\n') {
+            let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+            let decoded = jx2_data::tcvn3_to_utf8(line);
+            let trimmed = decoded.trim();
+            if trimmed.is_empty() || trimmed.starts_with("//") {
+                continue;
+            }
+            if let Some(pat) = trimmed.strip_prefix("@+") {
+                let unescaped = pat.replace(r"\.", ".").trim().to_lowercase();
+                if !unescaped.is_empty() {
+                    rules.push(ChatFilterRule {
+                        exact: false,
+                        pattern: unescaped,
+                    });
+                }
+            } else if let Some(pat) = trimmed.strip_prefix('=') {
+                let exact_pat = pat.trim();
+                if !exact_pat.is_empty() {
+                    rules.push(ChatFilterRule {
+                        exact: true,
+                        pattern: exact_pat.to_owned(),
+                    });
+                }
+            } else {
+                let unescaped = trimmed.replace(r"\.", ".").to_lowercase();
+                if !unescaped.is_empty() {
+                    rules.push(ChatFilterRule {
+                        exact: false,
+                        pattern: unescaped,
+                    });
+                }
+            }
+        }
+        Self { rules }
+    }
+
+    #[must_use]
+    pub fn matches(&self, text: &str) -> bool {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let lower = trimmed.to_lowercase();
+        self.rules.iter().any(|rule| {
+            if rule.exact {
+                trimmed == rule.pattern
+            } else {
+                lower.contains(&rule.pattern)
+            }
+        })
+    }
+
+    #[must_use]
+    pub fn rules(&self) -> &[ChatFilterRule] {
+        &self.rules
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.rules.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.rules.is_empty()
+    }
+}
 
 /// Legacy 5-tab chat filter (`0x181bce67` `[ChatTab]`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

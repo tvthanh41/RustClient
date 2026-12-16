@@ -1,4 +1,8 @@
+use std::collections::BTreeMap;
+
 use jx2_protocol::S2cTeamSyncEvent;
+
+pub const DEFAULT_PARTY_PROMPT_TTL_MS: u64 = 60_000;
 
 /// Read-only view of one occupied party roster slot, projected from `WorldState.local_team`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,11 +107,24 @@ pub enum PartyActionError {
     InvalidLootMode,
 }
 
+/// Cached `S2C 0x39 sub 13` (`MemberAttrSync`) overrides stored in `PartySocialState`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PartyMemberAttrOverride {
+    pub online: bool,
+    pub camp: u8,
+    pub attr: u8,
+    pub route: u8,
+    pub name: String,
+}
+
 /// Transient party UI prompts and toggle reflections (single source of truth for roster is `WorldState.local_team`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PartySocialState {
     pending_invites: Vec<PendingPartyPrompt>,
     pending_applies: Vec<PendingPartyPrompt>,
+    invite_received_at_ms: BTreeMap<u32, u64>,
+    apply_received_at_ms: BTreeMap<u32, u64>,
+    member_attr_overrides: BTreeMap<u32, PartyMemberAttrOverride>,
     last_notice: Option<PartyFeedbackNotice>,
     reject_invites: bool,
     team_flag_0x40: bool,
@@ -147,12 +164,82 @@ impl PartySocialState {
         self.team_flag_0x40 = enabled;
     }
 
+    #[must_use]
+    pub fn member_attr_override(&self, dw_id: u32) -> Option<&PartyMemberAttrOverride> {
+        self.member_attr_overrides.get(&dw_id)
+    }
+
+    // TODO(FEAT-23-STAGE2): apply in game_session.rs::party_view() and handle sub 13 online/name in jx2-world/src/team.rs.
+    pub fn apply_member_attr_overrides(&self, members: &mut [PartyMemberView]) {
+        for member in members {
+            if let Some(ov) = self.member_attr_overrides.get(&member.dw_id) {
+                member.online = ov.online;
+                member.camp = ov.camp;
+                member.attr = ov.attr;
+                member.route = ov.route;
+                if !ov.name.is_empty() {
+                    member.name = ov.name.clone();
+                }
+            }
+        }
+    }
+
     /// Updates transient prompts and feedback notices from a decoded `S2C 0x39` event.
     pub fn on_team_sync_event(&mut self, ev: &S2cTeamSyncEvent, local_dw_id: u32) {
+        self.apply_team_sync_event(ev, local_dw_id, None);
+    }
+
+    /// Updates transient prompts and feedback notices at `now_ms` so stale prompts can expire.
+    pub fn on_team_sync_event_at(&mut self, ev: &S2cTeamSyncEvent, local_dw_id: u32, now_ms: u64) {
+        self.apply_team_sync_event(ev, local_dw_id, Some(now_ms));
+    }
+
+    /// Expires stale pending invites and join applications older than [`DEFAULT_PARTY_PROMPT_TTL_MS`].
+    pub fn expire_stale_prompts(&mut self, now_ms: u64) -> usize {
+        self.expire_stale_prompts_with_ttl(now_ms, DEFAULT_PARTY_PROMPT_TTL_MS)
+    }
+
+    /// Expires stale pending invites and join applications older than `ttl_ms`.
+    pub fn expire_stale_prompts_with_ttl(&mut self, now_ms: u64, ttl_ms: u64) -> usize {
+        let mut expired = 0usize;
+        let inv_times = &self.invite_received_at_ms;
+        let before_inv = self.pending_invites.len();
+        self.pending_invites.retain(|p| {
+            inv_times
+                .get(&p.dw_id)
+                .is_none_or(|&t| now_ms.saturating_sub(t) < ttl_ms)
+        });
+        expired += before_inv.saturating_sub(self.pending_invites.len());
+        self.invite_received_at_ms
+            .retain(|dw_id, _| self.pending_invites.iter().any(|p| p.dw_id == *dw_id));
+
+        let app_times = &self.apply_received_at_ms;
+        let before_app = self.pending_applies.len();
+        self.pending_applies.retain(|p| {
+            app_times
+                .get(&p.dw_id)
+                .is_none_or(|&t| now_ms.saturating_sub(t) < ttl_ms)
+        });
+        expired += before_app.saturating_sub(self.pending_applies.len());
+        self.apply_received_at_ms
+            .retain(|dw_id, _| self.pending_applies.iter().any(|p| p.dw_id == *dw_id));
+
+        expired
+    }
+
+    fn apply_team_sync_event(
+        &mut self,
+        ev: &S2cTeamSyncEvent,
+        local_dw_id: u32,
+        now_ms: Option<u64>,
+    ) {
         match ev {
             S2cTeamSyncEvent::CreateTeam => {
                 self.pending_invites.clear();
                 self.pending_applies.clear();
+                self.invite_received_at_ms.clear();
+                self.apply_received_at_ms.clear();
+                self.member_attr_overrides.clear();
                 self.last_notice = Some(PartyFeedbackNotice {
                     kind: PartyNoticeKind::Info,
                     text: "Party created.".to_owned(),
@@ -161,6 +248,9 @@ impl PartySocialState {
             S2cTeamSyncEvent::DisbandTeam => {
                 self.pending_invites.clear();
                 self.pending_applies.clear();
+                self.invite_received_at_ms.clear();
+                self.apply_received_at_ms.clear();
+                self.member_attr_overrides.clear();
                 self.last_notice = Some(PartyFeedbackNotice {
                     kind: PartyNoticeKind::Info,
                     text: "Party disbanded.".to_owned(),
@@ -175,6 +265,9 @@ impl PartySocialState {
                 }
                 let display = display_name_or_id(inviter_name, *inviter_dw_id);
                 upsert_prompt(&mut self.pending_invites, *inviter_dw_id, display.clone());
+                if let Some(ts) = now_ms {
+                    self.invite_received_at_ms.insert(*inviter_dw_id, ts);
+                }
                 self.last_notice = Some(PartyFeedbackNotice {
                     kind: PartyNoticeKind::Info,
                     text: format!("{display} invited you to join a party."),
@@ -184,8 +277,11 @@ impl PartySocialState {
                 leader_id, members, ..
             } => {
                 self.pending_invites.clear();
+                self.invite_received_at_ms.clear();
+                self.member_attr_overrides.clear();
                 if *leader_id != local_dw_id {
                     self.pending_applies.clear();
+                    self.apply_received_at_ms.clear();
                 } else {
                     for member in members {
                         self.consume_apply(member.dw_id);
@@ -216,6 +312,9 @@ impl PartySocialState {
                 }
                 let display = display_name_or_id(applicant_name, *applicant_dw_id);
                 upsert_prompt(&mut self.pending_applies, *applicant_dw_id, display.clone());
+                if let Some(ts) = now_ms {
+                    self.apply_received_at_ms.insert(*applicant_dw_id, ts);
+                }
                 self.last_notice = Some(PartyFeedbackNotice {
                     kind: PartyNoticeKind::Info,
                     text: format!("{display} requested to join your party."),
@@ -247,6 +346,7 @@ impl PartySocialState {
             } => {
                 if *new_leader_dw_id != local_dw_id {
                     self.pending_applies.clear();
+                    self.apply_received_at_ms.clear();
                 }
                 let display = display_name_or_id(new_leader_name, *new_leader_dw_id);
                 self.last_notice = Some(PartyFeedbackNotice {
@@ -263,31 +363,63 @@ impl PartySocialState {
             S2cTeamSyncEvent::AddMember { member_dw_id, .. } => {
                 self.consume_apply(*member_dw_id);
                 self.consume_invite(*member_dw_id);
+                self.member_attr_overrides.remove(member_dw_id);
             }
             S2cTeamSyncEvent::RemoveMember { member_dw_id, .. } => {
                 if *member_dw_id == local_dw_id {
                     self.pending_applies.clear();
+                    self.apply_received_at_ms.clear();
+                    self.member_attr_overrides.clear();
+                } else {
+                    self.member_attr_overrides.remove(member_dw_id);
                 }
             }
-            S2cTeamSyncEvent::MemberPosSync { .. } | S2cTeamSyncEvent::MemberAttrSync { .. } => {}
+            S2cTeamSyncEvent::MemberAttrSync {
+                member_dw_id,
+                online,
+                camp,
+                attr,
+                route,
+                name,
+            } => {
+                if *member_dw_id != 0 {
+                    self.member_attr_overrides.insert(
+                        *member_dw_id,
+                        PartyMemberAttrOverride {
+                            online: *online,
+                            camp: *camp,
+                            attr: *attr,
+                            route: *route,
+                            name: name.clone(),
+                        },
+                    );
+                }
+            }
+            S2cTeamSyncEvent::MemberPosSync { .. } => {}
         }
     }
 
     pub fn consume_invite(&mut self, dw_id: u32) {
         self.pending_invites.retain(|p| p.dw_id != dw_id);
+        self.invite_received_at_ms.remove(&dw_id);
     }
 
     pub fn consume_apply(&mut self, dw_id: u32) {
         self.pending_applies.retain(|p| p.dw_id != dw_id);
+        self.apply_received_at_ms.remove(&dw_id);
     }
 
     pub fn clear_applies(&mut self) {
         self.pending_applies.clear();
+        self.apply_received_at_ms.clear();
     }
 
     pub fn reset(&mut self) {
         self.pending_invites.clear();
         self.pending_applies.clear();
+        self.invite_received_at_ms.clear();
+        self.apply_received_at_ms.clear();
+        self.member_attr_overrides.clear();
         self.last_notice = None;
         self.reject_invites = false;
         self.team_flag_0x40 = false;

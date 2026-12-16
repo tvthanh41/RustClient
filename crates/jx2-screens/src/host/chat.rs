@@ -36,6 +36,21 @@ pub(crate) const SCRIPT_CHAT_TOGGLE_F4: &str = "ChatToggleF4()";
 pub(crate) const SCRIPT_CHAT_TOGGLE_F5: &str = "ChatToggleF5()";
 pub(crate) const SCRIPT_CHAT_TOGGLE_F11: &str = "ChatToggleF11()";
 pub(crate) const SCRIPT_CHAT_OPEN_SYSTEM_MENU: &str = "ChatOpenSystemMenu()";
+pub(crate) const SCRIPT_CHAT_TOGGLE_SIZE: &str = "ChatToggleSize()";
+pub(crate) const SCRIPT_CHAT_SCROLL_THUMB: &str = "ChatScrollThumb()";
+pub(crate) const SCRIPT_CHAT_TOGGLE_EMOTES: &str = "ChatToggleEmotes()";
+pub(crate) const SCRIPT_CHAT_TOGGLE_MOTIONS: &str = "ChatToggleMotions()";
+pub(crate) const SCRIPT_CHAT_TOGGLE_FIGHT_MODE: &str = "ChatToggleFightMode()";
+pub(crate) const SCRIPT_CHAT_TOGGLE_MOTION_STATE: &str = "ChatToggleMotionState()";
+pub(crate) const SCRIPT_CHAT_TOGGLE_FRIENDS: &str = "ChatToggleFriends()";
+pub(crate) const SCRIPT_CHAT_TOGGLE_MERIDIAN: &str = "ChatToggleMeridian()";
+
+pub(crate) const CHAT_FACE_EMOTES: [&str; 12] = [
+    "/smile", "/laugh", "/cry", "/angry", "/shy", "/cool", "/sleep", "/love", "/wink", "/bye",
+    "/clap", "/ok",
+];
+pub(crate) const CHAT_ACTION_MOTIONS: [&str; 6] =
+    ["/bow", "/wave", "/sit", "/dance", "/cheer", "/salute"];
 
 pub const NEWS_MARQUEE_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 6);
 pub const ITEM_LINK_TOOLTIP_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 7);
@@ -216,21 +231,20 @@ pub(crate) fn bind_legacy_chat_widgets(
     set_widget_button(screen, "BtnSkill", Some(SCRIPT_CHAT_TOGGLE_F5));
     set_widget_button(screen, "BtnRenWu", Some(SCRIPT_CHAT_TOGGLE_F11));
     set_widget_button(screen, "BtnXiTong", Some(SCRIPT_CHAT_OPEN_SYSTEM_MENU));
-    for btn in [
-        "SizeBtn",
-        "ChatRoom_Scroll_Btn",
-        "BtnBiaoQing",
-        "BtnZhiTiDongZhuo",
-        "BtnFightMode_Normal",
-        "BtnMotionState_Run",
+    for (btn, script) in [
+        ("SizeBtn", SCRIPT_CHAT_TOGGLE_SIZE),
+        ("ChatRoom_Scroll_Btn", SCRIPT_CHAT_SCROLL_THUMB),
+        ("BtnBiaoQing", SCRIPT_CHAT_TOGGLE_EMOTES),
+        ("BtnZhiTiDongZhuo", SCRIPT_CHAT_TOGGLE_MOTIONS),
+        ("BtnFightMode_Normal", SCRIPT_CHAT_TOGGLE_FIGHT_MODE),
+        ("BtnMotionState_Run", SCRIPT_CHAT_TOGGLE_MOTION_STATE),
+        ("BtnHaoYou", SCRIPT_CHAT_TOGGLE_FRIENDS),
+        ("BtnMeridian", SCRIPT_CHAT_TOGGLE_MERIDIAN),
     ] {
-        set_widget_button(screen, btn, None);
-    }
-    for btn in ["BtnHaoYou", "BtnMeridian"] {
-        set_widget_button(screen, btn, None);
+        set_widget_button(screen, btn, Some(script));
         if let Some(id) = screen.tree.find(btn) {
             if let Some(w) = screen.tree.widget_mut(id) {
-                w.flags.insert(WidgetFlags::DISABLED);
+                w.flags.remove(WidgetFlags::DISABLED);
             }
         }
     }
@@ -275,6 +289,28 @@ pub(crate) struct ChatUiState {
     pub active_item_link_tooltip: Option<(PointI, Vec<TooltipLine>)>,
     pub(crate) cycle_whisper_index: Option<usize>,
     pub(crate) last_cycled_whisper_prefix: Option<String>,
+    // TODO(FEAT-23-STAGE2): hook SizeBtn/KUiFaceSelector/BtnHaoYou/BtnMeridian into host.rs & game_session.rs.
+    pub expanded_log: bool,
+    pub face_selector_open: bool,
+    pub action_menu_open: bool,
+    #[allow(dead_code)]
+    pub fight_mode_menu_open: bool,
+    #[allow(dead_code)]
+    pub motion_run: bool,
+    #[allow(dead_code)]
+    pub fight_mode_pk: bool,
+    pub selected_emote: Option<String>,
+}
+
+/// Outcome produced by [`handle_chat_script_action`] or [`handle_chat_overlay_click`].
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): consumed by host.rs script/click dispatch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ChatButtonAction {
+    OpenTarget(&'static str),
+    InsertText(String),
+    ToggleMotionRun(bool),
+    ToggleFightMode(bool),
+    Consumed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -410,7 +446,77 @@ impl ChatUiState {
             ChatSendError::GmPrefixRequired => "SEND FAILED: GM REQUIRES ? OR [GM]".to_string(),
             ChatSendError::GmPrefixForbidden => "SEND FAILED: ?GM ONLY ON GM CHANNEL".to_string(),
             ChatSendError::ChannelReadOnly => "SEND FAILED: CHANNEL IS READ-ONLY".to_string(),
+            ChatSendError::FilteredText => {
+                "SEND FAILED: MESSAGE CONTAINS FILTERED WORDS".to_string()
+            }
+            ChatSendError::ChannelBanned => "SEND FAILED: CHANNEL IS MUTED/BANNED".to_string(),
+            ChatSendError::InsufficientLevel { required } => {
+                format!("SEND FAILED: REQUIRES LEVEL {required}")
+            }
+            ChatSendError::InsufficientMoney { required } => {
+                format!("SEND FAILED: REQUIRES {required} COPPER")
+            }
+            ChatSendError::InsufficientMana { required_percent } => {
+                format!("SEND FAILED: REQUIRES {required_percent}% MANA")
+            }
+            ChatSendError::InsufficientStamina { required_percent } => {
+                format!("SEND FAILED: REQUIRES {required_percent}% STAMINA")
+            }
         }
+    }
+}
+
+/// Dispatches script tokens from the 8 PlayerBar / Chat toolbar buttons.
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): hook into host.rs script dispatch.
+pub(crate) fn handle_chat_script_action(
+    token: &str,
+    ui: &mut ChatUiState,
+    view: &ChatPanelView,
+) -> Option<ChatButtonAction> {
+    match token {
+        SCRIPT_CHAT_TOGGLE_SIZE => {
+            ui.expanded_log = !ui.expanded_log;
+            Some(ChatButtonAction::Consumed)
+        }
+        SCRIPT_CHAT_SCROLL_THUMB => {
+            let limit = visible_line_limit_expanded(ui.status_banner.is_some(), ui.expanded_log);
+            let total = filtered_message_count(view, ui.active_tab);
+            let max_scroll = total.saturating_sub(limit);
+            ui.scroll_offset = if ui.scroll_offset >= max_scroll {
+                0
+            } else {
+                (ui.scroll_offset + 1).min(max_scroll)
+            };
+            Some(ChatButtonAction::Consumed)
+        }
+        SCRIPT_CHAT_TOGGLE_EMOTES => {
+            ui.face_selector_open = !ui.face_selector_open;
+            if ui.face_selector_open {
+                ui.action_menu_open = false;
+                ui.fight_mode_menu_open = false;
+            }
+            Some(ChatButtonAction::Consumed)
+        }
+        SCRIPT_CHAT_TOGGLE_MOTIONS => {
+            ui.action_menu_open = !ui.action_menu_open;
+            if ui.action_menu_open {
+                ui.face_selector_open = false;
+                ui.fight_mode_menu_open = false;
+            }
+            Some(ChatButtonAction::Consumed)
+        }
+        SCRIPT_CHAT_TOGGLE_FIGHT_MODE => {
+            ui.fight_mode_pk = !ui.fight_mode_pk;
+            ui.fight_mode_menu_open = false;
+            Some(ChatButtonAction::ToggleFightMode(ui.fight_mode_pk))
+        }
+        SCRIPT_CHAT_TOGGLE_MOTION_STATE => {
+            ui.motion_run = !ui.motion_run;
+            Some(ChatButtonAction::ToggleMotionRun(ui.motion_run))
+        }
+        SCRIPT_CHAT_TOGGLE_FRIENDS => Some(ChatButtonAction::OpenTarget("friend")),
+        SCRIPT_CHAT_TOGGLE_MERIDIAN => Some(ChatButtonAction::OpenTarget("meridian")),
+        _ => None,
     }
 }
 
@@ -593,13 +699,14 @@ fn visible_filtered_messages<'a>(
     active_tab: ChatTabFilter,
     scroll_offset: usize,
     has_banner: bool,
+    expanded: bool,
 ) -> Vec<&'a DeliveredChatMessage> {
     let filtered: Vec<&'a DeliveredChatMessage> = view
         .messages
         .iter()
         .filter(|msg| active_tab.matches(msg, &view.channels))
         .collect();
-    let visible_limit = visible_line_limit(has_banner);
+    let visible_limit = visible_line_limit_expanded(has_banner, expanded);
     let total = filtered.len();
     let max_scroll = total.saturating_sub(visible_limit);
     let clamped_scroll = scroll_offset.min(max_scroll);
@@ -936,6 +1043,7 @@ pub(crate) fn draw_chat_overlay(
         ui.active_tab,
         ui.scroll_offset,
         ui.status_banner.is_some(),
+        ui.expanded_log,
     );
     let (log_x, log_y, log_w) = chat_log_bounds(is_legacy, root.absolute);
     for (row_idx, msg) in visible_messages.iter().enumerate() {
@@ -1083,6 +1191,156 @@ pub(crate) fn draw_chat_overlay(
             );
         }
     }
+
+    draw_chat_picker_overlay(screen, part, root.absolute, panel_clip, ui);
+}
+
+fn chat_picker_items(ui: &ChatUiState) -> Option<(&'static str, &'static [&'static str])> {
+    if ui.face_selector_open {
+        Some(("KUiFaceSelector", &CHAT_FACE_EMOTES))
+    } else if ui.action_menu_open {
+        Some(("Motions", &CHAT_ACTION_MOTIONS))
+    } else {
+        None
+    }
+}
+
+struct ChatPickerLayout {
+    box_rect: RectI,
+    box_clip: RectI,
+    cells: Vec<(usize, RectI, RectI)>,
+}
+
+fn chat_picker_cell_rects(
+    root: RectI,
+    panel_clip: RectI,
+    count: usize,
+) -> Option<ChatPickerLayout> {
+    if count == 0 {
+        return None;
+    }
+    let cols = 4usize;
+    let rows = count.div_ceil(cols);
+    let cell_w = 56;
+    let cell_h = 20;
+    let pad = 6;
+    let w = (cols as i32) * cell_w + pad * 2;
+    let h = 20 + (rows as i32) * cell_h + pad * 2;
+    let x = root.x + 18;
+    let y = (root.y + 8)
+        .min(root.y + root.height - h - 24)
+        .max(root.y + 4);
+    let box_rect = RectI::new(x, y, w, h);
+    let box_clip = box_rect.intersect(&panel_clip);
+    if box_clip.is_empty() {
+        return None;
+    }
+    let mut cells = Vec::with_capacity(count);
+    for idx in 0..count {
+        let col = (idx % cols) as i32;
+        let row = (idx / cols) as i32;
+        let rect = RectI::new(
+            box_rect.x + pad + col * cell_w,
+            box_rect.y + 20 + pad + row * cell_h,
+            cell_w - 4,
+            cell_h - 2,
+        );
+        let scissor = rect.intersect(&box_clip);
+        if !scissor.is_empty() {
+            cells.push((idx, rect, scissor));
+        }
+    }
+    Some(ChatPickerLayout {
+        box_rect,
+        box_clip,
+        cells,
+    })
+}
+
+fn draw_chat_picker_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    root: RectI,
+    panel_clip: RectI,
+    ui: &ChatUiState,
+) {
+    let Some((title, items)) = chat_picker_items(ui) else {
+        return;
+    };
+    let Some(layout) = chat_picker_cell_rects(root, panel_clip, items.len()) else {
+        return;
+    };
+    let (box_rect, box_clip, cells) = (layout.box_rect, layout.box_clip, layout.cells);
+    append_solid_box(
+        part,
+        screen.root,
+        box_rect,
+        [20, 26, 38, 240],
+        [180, 160, 88, 255],
+        box_clip,
+    );
+    let title_rect = RectI::new(box_rect.x + 6, box_rect.y + 2, box_rect.width - 12, 16);
+    let title_clip = title_rect.intersect(&box_clip);
+    if !title_clip.is_empty() {
+        push_text(
+            part,
+            screen.root,
+            Arc::from(title),
+            [255, 224, 128],
+            title_rect,
+            title_clip,
+        );
+    }
+    for (idx, rect, scissor) in cells {
+        let label = items[idx];
+        let highlighted = ui.selected_emote.as_deref() == Some(label);
+        let (fill, border) = if highlighted {
+            ([56, 72, 98, 240], [200, 186, 96, 255])
+        } else {
+            ([32, 40, 56, 230], [92, 108, 134, 255])
+        };
+        append_solid_box(part, screen.root, rect, fill, border, scissor);
+        push_text(
+            part,
+            screen.root,
+            Arc::from(label),
+            [240, 244, 248],
+            rect,
+            scissor,
+        );
+    }
+}
+
+/// Handles clicks inside the `KUiFaceSelector` / motion picker overlay on the chat panel.
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): hook into host.rs click dispatch.
+pub(crate) fn handle_chat_overlay_click(
+    shell: &DawnUiShell,
+    cursor: PointI,
+    ui: &mut ChatUiState,
+) -> Option<ChatButtonAction> {
+    let (_, items) = chat_picker_items(ui)?;
+    let screen = unblocked_chat_screen(shell, cursor)?;
+    let root = screen.tree.widget(screen.root)?;
+    let viewport = shell.viewport();
+    let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+    let panel_clip = root
+        .absolute
+        .intersect(&root.clip)
+        .intersect(&viewport_rect);
+    let layout = chat_picker_cell_rects(root.absolute, panel_clip, items.len())?;
+    if !layout.box_clip.contains(cursor) {
+        return None;
+    }
+    for (idx, _, scissor) in layout.cells {
+        if scissor.contains(cursor) {
+            let chosen = items[idx].to_owned();
+            ui.selected_emote = Some(chosen.clone());
+            ui.face_selector_open = false;
+            ui.action_menu_open = false;
+            return Some(ChatButtonAction::InsertText(chosen));
+        }
+    }
+    Some(ChatButtonAction::Consumed)
 }
 
 fn guild_toggle_chip_rect(
@@ -1174,10 +1432,19 @@ fn is_chat_scroll_target(shell: &DawnUiShell, cursor: PointI) -> bool {
 }
 
 pub(crate) fn visible_line_limit(has_banner: bool) -> usize {
-    if has_banner {
-        MAX_VISIBLE_LINES - 1
+    visible_line_limit_expanded(has_banner, false)
+}
+
+pub(crate) fn visible_line_limit_expanded(has_banner: bool, expanded: bool) -> usize {
+    let base = if expanded {
+        MAX_VISIBLE_LINES + 4
     } else {
         MAX_VISIBLE_LINES
+    };
+    if has_banner {
+        base - 1
+    } else {
+        base
     }
 }
 
@@ -1247,7 +1514,7 @@ pub(crate) fn hit_chat_message_interaction(
 
     let is_legacy = screen.hash == LEGACY_CHAT_PANEL_HASH;
     let (log_x, log_y, log_w) = chat_log_bounds(is_legacy, root.absolute);
-    let visible = visible_filtered_messages(view, active_tab, scroll_offset, has_banner);
+    let visible = visible_filtered_messages(view, active_tab, scroll_offset, has_banner, false);
     for (row_idx, msg) in visible.iter().enumerate() {
         let row_rect = RectI::new(
             log_x,
@@ -1519,5 +1786,121 @@ mod tests {
         );
         assert_eq!(ui.cycle_channel(&view, 1), None);
         assert_eq!(ui.cycle_channel(&view, -1), None);
+    }
+
+    #[test]
+    fn eight_playerbar_buttons_and_face_selector_overlay_work() {
+        let view = ChatPanelView {
+            channels: Vec::new(),
+            messages: (0..12)
+                .map(|idx| DeliveredChatMessage {
+                    seq: idx as u64,
+                    source: ChatMessageSource::System,
+                    text: format!("line-{idx}"),
+                })
+                .collect(),
+            recent_whispers: Vec::new(),
+        };
+        let mut ui = ChatUiState::default();
+
+        assert_eq!(
+            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_SIZE, &mut ui, &view),
+            Some(ChatButtonAction::Consumed)
+        );
+        assert!(ui.expanded_log);
+        assert_eq!(
+            handle_chat_script_action(SCRIPT_CHAT_SCROLL_THUMB, &mut ui, &view),
+            Some(ChatButtonAction::Consumed)
+        );
+        assert_eq!(ui.scroll_offset, 1);
+        assert_eq!(
+            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_MOTIONS, &mut ui, &view),
+            Some(ChatButtonAction::Consumed)
+        );
+        assert!(ui.action_menu_open);
+        assert_eq!(
+            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_EMOTES, &mut ui, &view),
+            Some(ChatButtonAction::Consumed)
+        );
+        assert!(ui.face_selector_open);
+        assert!(!ui.action_menu_open);
+        assert_eq!(
+            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_FIGHT_MODE, &mut ui, &view),
+            Some(ChatButtonAction::ToggleFightMode(true))
+        );
+        assert_eq!(
+            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_MOTION_STATE, &mut ui, &view),
+            Some(ChatButtonAction::ToggleMotionRun(true))
+        );
+        assert_eq!(
+            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_FRIENDS, &mut ui, &view),
+            Some(ChatButtonAction::OpenTarget("friend"))
+        );
+        assert_eq!(
+            handle_chat_script_action(SCRIPT_CHAT_TOGGLE_MERIDIAN, &mut ui, &view),
+            Some(ChatButtonAction::OpenTarget("meridian"))
+        );
+
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![chat_panel_layout()]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(CHAT_PANEL_HASH));
+        let screen = shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == CHAT_PANEL_HASH)
+            .expect("chat screen");
+        let mut draw = DrawList::default();
+        draw_chat_overlay(
+            screen,
+            &mut draw,
+            (800, 600),
+            &view,
+            &ui,
+            &jx2_ui::widgets::FixedMetrics { per_char: 8 },
+        );
+        let emote_cmd = draw
+            .texts()
+            .find(|t| t.text.as_ref() == CHAT_FACE_EMOTES[0])
+            .expect("KUiFaceSelector must render first emote");
+        let click_pos = emote_cmd.rect.center();
+        assert_eq!(
+            handle_chat_overlay_click(&shell, click_pos, &mut ui),
+            Some(ChatButtonAction::InsertText(CHAT_FACE_EMOTES[0].to_owned()))
+        );
+        assert!(!ui.face_selector_open);
+        assert_eq!(ui.selected_emote.as_deref(), Some(CHAT_FACE_EMOTES[0]));
+
+        // Clicking inside box_clip outside cells consumes click without closing or falling through.
+        ui.face_selector_open = true;
+        let screen = shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == CHAT_PANEL_HASH)
+            .expect("chat screen");
+        let root = screen.tree.widget(screen.root).unwrap().absolute;
+        let layout = chat_picker_cell_rects(root, root, CHAT_FACE_EMOTES.len()).unwrap();
+        let header_pos = PointI::new(layout.box_clip.x + 10, layout.box_clip.y + 4);
+        assert_eq!(
+            handle_chat_overlay_click(&shell, header_pos, &mut ui),
+            Some(ChatButtonAction::Consumed)
+        );
+        assert!(ui.face_selector_open);
+
+        // When earlier cells are clipped out, surviving cell retains its original item index.
+        let clipped_panel = RectI::new(
+            layout.box_rect.x + 6 + 56 * 2,
+            layout.box_rect.y + 20 + 6 + 20,
+            layout.box_rect.width,
+            layout.box_rect.height,
+        );
+        let clipped_layout =
+            chat_picker_cell_rects(root, clipped_panel, CHAT_FACE_EMOTES.len()).unwrap();
+        assert!(!clipped_layout.cells.is_empty());
+        let (first_visible_idx, _, _) = clipped_layout.cells[0];
+        assert!(first_visible_idx > 0);
+        assert_eq!(first_visible_idx, 6);
     }
 }

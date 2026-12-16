@@ -1299,7 +1299,7 @@ fn legacy_guild_roster_tab1_online_sort_whisper_cooldown_and_tab3_events() {
         .texts()
         .any(|t| t.text.as_ref() == COOLDOWN_HINT));
 
-    // Server-stubbed button Tab1/BtnTongTitle stays disabled and emits 0 packets.
+    // Enabled Tab1/BtnTongTitle opens the Title sub-overlay without emitting packets, and Close dismisses it.
     click_widget(
         &mut h.host,
         LEGACY_GUILD_PANEL_HASH,
@@ -1310,11 +1310,51 @@ fn legacy_guild_roster_tab1_online_sort_whisper_cooldown_and_tab3_events() {
     h.now_ms += 16;
     h.host.tick(h.now_ms);
     assert!(h.c2s_rx.try_recv().is_err());
-    assert!(h
-        .host
-        .draw_list(h.now_ms, &metrics)
+    let dl_title = h.host.draw_list(h.now_ms, &metrics);
+    assert!(
+        dl_title
+            .texts()
+            .any(|t| t.text.as_ref() == "KUiTongAssignTitle — Member Title"),
+        "Tab1/BtnTongTitle must open GuildSubOverlay::Title"
+    );
+    assert!(
+        !dl_title.texts().any(|t| t.text.as_ref() == "Set Agent"),
+        "GuildSubOverlay::Title must not expose Set Agent button"
+    );
+    let close_center = dl_title
         .texts()
-        .any(|t| t.text.as_ref() == "Unsupported action: Title"));
+        .find(|t| t.text.as_ref() == "Close")
+        .expect("Close button on Title sub-overlay")
+        .rect
+        .center();
+    let close_pos = (close_center.x as f32, close_center.y as f32);
+    h.now_ms += 16;
+    let _ = h.host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical: close_pos,
+        },
+        h.now_ms,
+        &metrics,
+    );
+    let _ = h.host.handle_input(
+        &InputEvent::MouseUp {
+            button: MouseButton::Left,
+            logical: close_pos,
+        },
+        h.now_ms + 5,
+        &metrics,
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(h.c2s_rx.try_recv().is_err());
+    assert!(
+        !h.host
+            .draw_list(h.now_ms, &metrics)
+            .texts()
+            .any(|t| t.text.as_ref() == "KUiTongAssignTitle — Member Title"),
+        "Close must dismiss GuildSubOverlay::Title"
+    );
 
     // Switch to Tab3 (Events): shows all 20 events and "Làm mới nhật ký" emits QueryAllEvents.
     click_widget(

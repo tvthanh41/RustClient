@@ -774,19 +774,23 @@ fn legacy_player_bar_shortcuts_toggle_f3_f4_f5_f11_and_system_menu() {
         .iter()
         .find(|s| s.hash == LEGACY_CHAT_PANEL_HASH)
         .expect("LEGACY_CHAT_PANEL_HASH mounted");
-    for disabled_btn in ["BtnHaoYou", "BtnMeridian"] {
+    for (enabled_btn, expected_script) in [
+        ("BtnHaoYou", "ChatToggleFriends()"),
+        ("BtnMeridian", "ChatToggleMeridian()"),
+    ] {
         let id = chat_screen
             .tree
-            .find(disabled_btn)
-            .unwrap_or_else(|| panic!("{disabled_btn} missing on LEGACY_CHAT_PANEL_HASH"));
+            .find(enabled_btn)
+            .unwrap_or_else(|| panic!("{enabled_btn} missing on LEGACY_CHAT_PANEL_HASH"));
         let w = chat_screen.tree.widget(id).unwrap();
         assert!(
-            w.flags.contains(WidgetFlags::DISABLED),
-            "{disabled_btn} must remain DISABLED"
+            !w.flags.contains(WidgetFlags::DISABLED),
+            "{enabled_btn} must be enabled (not DISABLED)"
         );
-        assert!(
-            w.props.get("Script").is_none(),
-            "{disabled_btn} must have no Script bound"
+        assert_eq!(
+            w.props.get_text("Script").as_deref(),
+            Some(expected_script),
+            "{enabled_btn} must bind {expected_script}"
         );
     }
 }

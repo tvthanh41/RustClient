@@ -1,6 +1,6 @@
 # TASK-23-04B: [SUBAGENT-04] Complete Guild (`0x62`/`0x48`/Totem), Chat Filter/Emote/Menus & Party HUD
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-23)
 - **Branch:** feat/FEAT-23-full-legacy-parity
 - **Estimate:** 4h — stop and re-plan before exceeding 6h
@@ -38,11 +38,11 @@ Expect: guild, chat, and party parity tests pass, 0 failed.
 - `crates/jx2-screens/src/host.rs`, `crates/jx2-app/src/game_session.rs`, `crates/jx2-protocol/**`.
 
 ## Done when
-- [ ] All 13 disabled guild buttons + Guild Create, 8 chat/playerbar buttons + filter/ban, and party scroll/HP bars are active
-- [ ] Test `guild_chat_party_parity_tests` passes in `crates/jx2-social/tests/guild_chat_party_parity_tests.rs`
-- [ ] Scoped tests pass: `cargo test -p jx2-social --lib`, `cargo test -p jx2-social --test guild_chat_party_parity_tests --test chat_store_tests`, `cargo test -p jx2-app --test guild_session_tests --test party_session_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-social -p jx2-screens --lib -- -D warnings` and `cargo fmt -p jx2-social -p jx2-screens -- --check`
-- [ ] Sweep: `LEGACY_UNSUPPORTED_GUILD_BUTTONS` in `host/guild.rs` is empty or removed
+- [x] All 13 disabled guild buttons + Guild Create, 8 chat/playerbar buttons + filter/ban, and party scroll/HP bars are active
+- [x] Test `guild_chat_party_parity_tests` passes in `crates/jx2-social/tests/guild_chat_party_parity_tests.rs`
+- [x] Scoped tests pass: `cargo test -p jx2-social --lib`, `cargo test -p jx2-social --test guild_chat_party_parity_tests --test chat_store_tests`, `cargo test -p jx2-app --test guild_session_tests --test party_session_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-social -p jx2-screens --lib -- -D warnings` and `cargo fmt -p jx2-social -p jx2-screens -- --check`
+- [x] Sweep: `LEGACY_UNSUPPORTED_GUILD_BUTTONS` in `host/guild.rs` is empty or removed
 
 ## Log (one line per work session, maximum 5)
-- (Planned)
+- 2026-12-16: Completed via Swarm (`exec-11-r` / `fix-11-2` `gemini-4-hydrogen-high`, `review-11-3` `gemini-4-neon-high` APPROVED).

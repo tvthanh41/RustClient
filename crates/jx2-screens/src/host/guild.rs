@@ -167,20 +167,20 @@ fn find_section_ci(doc: &LayoutDoc, name: &str) -> Option<usize> {
         .position(|s| s.name.eq_ignore_ascii_case(name))
 }
 
-const LEGACY_UNSUPPORTED_GUILD_BUTTONS: [(&str, &str); 13] = [
-    ("Tab0/BtnTongAgent", "Appoint"),
-    ("Tab0/BtnTongDemise", "Demise"),
-    ("Tab0/BtnTongMemberRemove", "Dismiss"),
-    ("Tab1/BtnTongTitle", "Title"),
-    ("Tab1/BtnOperation", "Operation"),
-    ("Tab2/BtnUpdateLimit", "Permissions"),
-    ("Tab3/BtnChangeTotem", "Totem"),
-    ("Tab3/BtnShop", "Treasury"),
-    ("Tab3/btnHandinMaterial_0", "TotemMaterial"),
-    ("Tab3/btnHandinMaterial_1", "TotemMaterial"),
-    ("Tab3/btnHandinMaterial_2", "TotemMaterial"),
-    ("Tab3/btnHandinMaterial_3", "TotemMaterial"),
-    ("Tab3/btnHandinMaterial_4", "TotemMaterial"),
+const LEGACY_ENABLED_EXTRA_GUILD_BUTTONS: [&str; 13] = [
+    "Tab0/BtnTongAgent",
+    "Tab0/BtnTongDemise",
+    "Tab0/BtnTongMemberRemove",
+    "Tab1/BtnTongTitle",
+    "Tab1/BtnOperation",
+    "Tab2/BtnUpdateLimit",
+    "Tab3/BtnChangeTotem",
+    "Tab3/BtnShop",
+    "Tab3/btnHandinMaterial_0",
+    "Tab3/btnHandinMaterial_1",
+    "Tab3/btnHandinMaterial_2",
+    "Tab3/btnHandinMaterial_3",
+    "Tab3/btnHandinMaterial_4",
 ];
 
 fn set_widget_edit(screen: &mut OpenScreen, name: &str, max_len: &str) {
@@ -313,13 +313,8 @@ pub(crate) fn bind_legacy_guild_widgets(
         }
         screen.set_button_checked(id, false);
     }
-    for (btn, _) in LEGACY_UNSUPPORTED_GUILD_BUTTONS {
+    for btn in LEGACY_ENABLED_EXTRA_GUILD_BUTTONS {
         set_widget_button(screen, btn, None);
-        if let Some(id) = screen.tree.find(btn) {
-            if let Some(w) = screen.tree.widget_mut(id) {
-                w.flags.insert(WidgetFlags::DISABLED);
-            }
-        }
     }
     for placeholder in [
         "Tab0/TxtTongMemberObj_1",
@@ -490,6 +485,20 @@ pub(crate) fn sync_legacy_online_checkbox(shell: &mut DawnUiShell, online_only: 
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum GuildSubOverlay {
+    #[default]
+    None,
+    Create,
+    Appoint,
+    Demise,
+    Title,
+    Operation,
+    Permissions,
+    Salary,
+    Totem,
+}
+
 #[derive(Debug)]
 pub(crate) struct GuildUiState {
     pub active_tab: GuildMainTab,
@@ -500,6 +509,18 @@ pub(crate) struct GuildUiState {
     pub event_scroll: usize,
     pub initial_sync_sent: bool,
     pub status_banner: Option<String>,
+    // TODO(FEAT-23-STAGE2): wire sub-overlay text editing & VFS tongtotem.txt projection in game_session.rs/host.rs.
+    pub active_overlay: GuildSubOverlay,
+    pub draft_tong_name: String,
+    pub draft_faction_or_title: String,
+    pub draft_declaration: String,
+    pub draft_target_name: String,
+    pub draft_title: String,
+    pub draft_duty: u32,
+    pub draft_right_mask: u32,
+    pub draft_amount: u32,
+    pub draft_treasury_withdraw: bool,
+    pub draft_totem_btn_id: u32,
 }
 
 impl Default for GuildUiState {
@@ -513,6 +534,17 @@ impl Default for GuildUiState {
             event_scroll: 0,
             initial_sync_sent: false,
             status_banner: None,
+            active_overlay: GuildSubOverlay::None,
+            draft_tong_name: String::new(),
+            draft_faction_or_title: String::new(),
+            draft_declaration: String::new(),
+            draft_target_name: String::new(),
+            draft_title: String::new(),
+            draft_duty: 3,
+            draft_right_mask: 0,
+            draft_amount: 1000,
+            draft_treasury_withdraw: false,
+            draft_totem_btn_id: 0,
         }
     }
 }
@@ -551,7 +583,16 @@ enum GuildButtonTarget {
     Kick,
     UpdateRule,
     PostNotice,
-    Disabled(&'static str),
+    OpenOverlay(GuildSubOverlay),
+    CloseOverlay,
+    DismissNonDestructive,
+    SubmitOverlayAction,
+    OverlaySecondaryAction,
+    OverlaySetDutyAgent,
+    OverlayStepDuty(i32),
+    OverlayToggleTreasuryMode,
+    OverlayStepAmount(i32),
+    OverlaySelectTotemBtn(u32),
 }
 
 struct GuildButton {
@@ -567,8 +608,12 @@ pub(crate) fn format_guild_error(err: GuildActionError) -> String {
     match err {
         GuildActionError::Disconnected => "Disconnected: cannot send guild command".to_owned(),
         GuildActionError::NotInGuild => "Not currently in a guild".to_owned(),
+        GuildActionError::AlreadyInGuild => "Already in a guild".to_owned(),
         GuildActionError::EmptyInput => "Input cannot be empty".to_owned(),
         GuildActionError::InputTooLong => "Input exceeds maximum guild text length".to_owned(),
+        GuildActionError::InvalidTarget => "Invalid guild target".to_owned(),
+        GuildActionError::InvalidAmount => "Invalid treasury amount (1..=5,000,000)".to_owned(),
+        GuildActionError::InvalidDuty => "Invalid guild duty rank (1..=6)".to_owned(),
         GuildActionError::RefreshCooldown { .. } => {
             "Không thể làm mới nhiều lần, xin đợi 1 phút!".to_owned()
         }
@@ -761,10 +806,7 @@ fn legacy_tab3_buttons(root: RectI, panel_clip: RectI, in_guild: bool) -> Vec<Gu
 }
 
 fn draw_button_box(part: &mut DrawList, root_widget: WidgetId, btn: &GuildButton) {
-    let is_disabled = matches!(btn.target, GuildButtonTarget::Disabled(_));
-    let (fill, border, text_color) = if is_disabled {
-        ([26, 30, 38, 200], [64, 70, 82, 220], [130, 138, 150])
-    } else if btn.highlighted {
+    let (fill, border, text_color) = if btn.highlighted {
         ([46, 56, 74, 240], [200, 186, 96, 255], ACTIVE_TAB_COLOR)
     } else {
         ([32, 42, 58, 230], [100, 114, 136, 255], [236, 240, 244])
@@ -778,6 +820,563 @@ fn draw_button_box(part: &mut DrawList, root_widget: WidgetId, btn: &GuildButton
         btn.rect,
         btn.scissor,
     );
+}
+
+fn guild_sub_overlay_box(root: RectI, panel_clip: RectI) -> Option<(RectI, RectI)> {
+    let w = (root.width - 64).clamp(240, 380);
+    let h = (root.height - 96).clamp(150, 200);
+    let x = (root.width - w) / 2;
+    let y = (root.height - h) / 2;
+    let (rect, scissor) = clipped_rect(root, panel_clip, x, y, w, h);
+    (!scissor.is_empty()).then_some((rect, scissor))
+}
+
+fn guild_sub_overlay_buttons(
+    overlay_rect: RectI,
+    overlay_clip: RectI,
+    ui: &GuildUiState,
+) -> Vec<GuildButton> {
+    let mut buttons = Vec::new();
+    let y_mid = overlay_rect.height - 62;
+    let y_bot = overlay_rect.height - 32;
+    match ui.active_overlay {
+        GuildSubOverlay::None => {}
+        GuildSubOverlay::Create => {
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (14, y_bot, 112, 22),
+                "Create Tong",
+                GuildButtonTarget::SubmitOverlayAction,
+                true,
+            );
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (overlay_rect.width - 98, y_bot, 84, 22),
+                "Close",
+                GuildButtonTarget::CloseOverlay,
+                false,
+            );
+        }
+        GuildSubOverlay::Appoint | GuildSubOverlay::Permissions => {
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (14, y_mid, 72, 22),
+                "Duty -",
+                GuildButtonTarget::OverlayStepDuty(-1),
+                false,
+            );
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (92, y_mid, 72, 22),
+                "Duty +",
+                GuildButtonTarget::OverlayStepDuty(1),
+                false,
+            );
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (172, y_mid, 112, 22),
+                "Remove Agent",
+                GuildButtonTarget::OverlaySecondaryAction,
+                false,
+            );
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (14, y_bot, 112, 22),
+                "Confirm",
+                GuildButtonTarget::SubmitOverlayAction,
+                true,
+            );
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (134, y_bot, 112, 22),
+                "Set Agent",
+                GuildButtonTarget::OverlaySetDutyAgent,
+                false,
+            );
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (overlay_rect.width - 98, y_bot, 84, 22),
+                "Close",
+                GuildButtonTarget::CloseOverlay,
+                false,
+            );
+        }
+        GuildSubOverlay::Demise | GuildSubOverlay::Title => {
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (14, y_bot, 112, 22),
+                "Confirm",
+                GuildButtonTarget::SubmitOverlayAction,
+                true,
+            );
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (overlay_rect.width - 98, y_bot, 84, 22),
+                "Close",
+                GuildButtonTarget::CloseOverlay,
+                false,
+            );
+        }
+        GuildSubOverlay::Operation => {
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (14, y_mid, 108, 22),
+                "Tong List",
+                GuildButtonTarget::SubmitOverlayAction,
+                true,
+            );
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (128, y_mid, 108, 22),
+                "City List",
+                GuildButtonTarget::OverlaySecondaryAction,
+                false,
+            );
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (overlay_rect.width - 98, y_bot, 84, 22),
+                "Close",
+                GuildButtonTarget::CloseOverlay,
+                false,
+            );
+        }
+        GuildSubOverlay::Salary => {
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (14, y_mid, 96, 22),
+                if ui.draft_treasury_withdraw {
+                    "Mode: Get"
+                } else {
+                    "Mode: Put"
+                },
+                GuildButtonTarget::OverlayToggleTreasuryMode,
+                true,
+            );
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (116, y_mid, 72, 22),
+                "-1000",
+                GuildButtonTarget::OverlayStepAmount(-1000),
+                false,
+            );
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (194, y_mid, 72, 22),
+                "+1000",
+                GuildButtonTarget::OverlayStepAmount(1000),
+                false,
+            );
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (14, y_bot, 112, 22),
+                "Transfer",
+                GuildButtonTarget::SubmitOverlayAction,
+                true,
+            );
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (overlay_rect.width - 98, y_bot, 84, 22),
+                "Close",
+                GuildButtonTarget::CloseOverlay,
+                false,
+            );
+        }
+        GuildSubOverlay::Totem => {
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (14, y_mid, 78, 22),
+                "Change",
+                GuildButtonTarget::OverlaySelectTotemBtn(0),
+                ui.draft_totem_btn_id == 0,
+            );
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (98, y_mid, 78, 22),
+                "Shop",
+                GuildButtonTarget::OverlaySelectTotemBtn(1),
+                ui.draft_totem_btn_id == 1,
+            );
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (182, y_mid, 92, 22),
+                "Hand-in 1",
+                GuildButtonTarget::OverlaySelectTotemBtn(3),
+                ui.draft_totem_btn_id == 3,
+            );
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (14, y_bot, 108, 22),
+                "Trigger Totem",
+                GuildButtonTarget::SubmitOverlayAction,
+                true,
+            );
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (128, y_bot, 96, 22),
+                "Materials",
+                GuildButtonTarget::OverlaySecondaryAction,
+                false,
+            );
+            push_button(
+                &mut buttons,
+                overlay_rect,
+                overlay_clip,
+                (overlay_rect.width - 88, y_bot, 74, 22),
+                "Close",
+                GuildButtonTarget::CloseOverlay,
+                false,
+            );
+        }
+    }
+    buttons
+}
+
+fn resolve_overlay_target(screen: &OpenScreen, ui: &GuildUiState) -> String {
+    let draft = ui.draft_target_name.trim();
+    if !draft.is_empty() {
+        draft.to_owned()
+    } else {
+        read_trimmed_edit(screen, guild_kick_input_name(screen.hash))
+    }
+}
+
+fn resolve_overlay_tong_name(screen: &OpenScreen, ui: &GuildUiState) -> String {
+    let draft = ui.draft_tong_name.trim();
+    if !draft.is_empty() {
+        draft.to_owned()
+    } else {
+        read_trimmed_edit(screen, guild_notice_input_name(screen.hash))
+    }
+}
+
+fn resolve_overlay_title(screen: &OpenScreen, ui: &GuildUiState) -> String {
+    let draft = ui.draft_title.trim();
+    if !draft.is_empty() {
+        draft.to_owned()
+    } else {
+        read_trimmed_edit(screen, guild_rule_input_name(screen.hash))
+    }
+}
+
+fn display_or_empty(value: &str) -> &str {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        "(empty)"
+    } else {
+        trimmed
+    }
+}
+
+fn draw_guild_sub_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    root_rect: RectI,
+    panel_clip: RectI,
+    ui: &GuildUiState,
+) {
+    if ui.active_overlay == GuildSubOverlay::None {
+        return;
+    }
+    let Some((overlay_rect, overlay_clip)) = guild_sub_overlay_box(root_rect, panel_clip) else {
+        return;
+    };
+    append_solid_box(
+        part,
+        screen.root,
+        overlay_rect,
+        [24, 30, 44, 245],
+        [188, 170, 96, 255],
+        overlay_clip,
+    );
+    let (title, body) = match ui.active_overlay {
+        GuildSubOverlay::None => return,
+        GuildSubOverlay::Create => {
+            let tong_name = resolve_overlay_tong_name(screen, ui);
+            (
+                "KUiTongCreateSheet — Create Guild",
+                format!(
+                    "Name: {} | Faction: {}",
+                    display_or_empty(&tong_name),
+                    display_or_empty(&ui.draft_faction_or_title),
+                ),
+            )
+        }
+        GuildSubOverlay::Appoint => {
+            let target = resolve_overlay_target(screen, ui);
+            (
+                "KUiTongAssignBox — Appoint Duty",
+                format!(
+                    "Target: {} | Duty: {}",
+                    display_or_empty(&target),
+                    ui.draft_duty.clamp(1, 6),
+                ),
+            )
+        }
+        GuildSubOverlay::Demise => {
+            let target = resolve_overlay_target(screen, ui);
+            (
+                "KUiTongAssignBox — Master Demise",
+                format!("Target: {}", display_or_empty(&target)),
+            )
+        }
+        GuildSubOverlay::Title => {
+            let target = resolve_overlay_target(screen, ui);
+            let member_title = resolve_overlay_title(screen, ui);
+            (
+                "KUiTongAssignTitle — Member Title",
+                format!(
+                    "Member: {} | Title: {}",
+                    display_or_empty(&target),
+                    display_or_empty(&member_title),
+                ),
+            )
+        }
+        GuildSubOverlay::Operation => (
+            "KUiTongManage — Directory & City",
+            "Query guild list (0x02) or city ownership list (0x19)".to_owned(),
+        ),
+        GuildSubOverlay::Permissions => (
+            "KUiTongManagePad — Permissions",
+            format!(
+                "Duty: {} | RightMask: 0x{:08x}",
+                ui.draft_duty.clamp(1, 6),
+                ui.draft_right_mask,
+            ),
+        ),
+        GuildSubOverlay::Salary => (
+            "KUiTongSalary — Treasury Transfer",
+            format!(
+                "{} {} copper (cap 5,000,000)",
+                if ui.draft_treasury_withdraw {
+                    "Withdraw"
+                } else {
+                    "Deposit"
+                },
+                ui.draft_amount.clamp(1, 5_000_000),
+            ),
+        ),
+        GuildSubOverlay::Totem => (
+            "UiTongTotem — Totem Controls",
+            format!(
+                "Selected Totem BtnID: {} (0=Change, 1=Shop, 3..=7=Mat)",
+                ui.draft_totem_btn_id,
+            ),
+        ),
+    };
+    let (title_rect, title_clip) = clipped_rect(
+        overlay_rect,
+        overlay_clip,
+        12,
+        10,
+        overlay_rect.width - 24,
+        18,
+    );
+    if !title_clip.is_empty() {
+        push_text(
+            part,
+            screen.root,
+            Arc::from(title),
+            [255, 224, 128],
+            title_rect,
+            title_clip,
+        );
+    }
+    let (body_rect, body_clip) = clipped_rect(
+        overlay_rect,
+        overlay_clip,
+        12,
+        38,
+        overlay_rect.width - 24,
+        36,
+    );
+    if !body_clip.is_empty() {
+        push_text(
+            part,
+            screen.root,
+            Arc::from(body.as_str()),
+            [220, 232, 240],
+            body_rect,
+            body_clip,
+        );
+    }
+    for btn in guild_sub_overlay_buttons(overlay_rect, overlay_clip, ui) {
+        draw_button_box(part, screen.root, &btn);
+    }
+}
+
+fn handle_guild_sub_overlay_click(
+    screen: &OpenScreen,
+    root_rect: RectI,
+    panel_clip: RectI,
+    cursor: PointI,
+    ui: &mut GuildUiState,
+) -> Option<GuildClickOutcome> {
+    if ui.active_overlay == GuildSubOverlay::None {
+        return None;
+    }
+    let (overlay_rect, overlay_clip) = guild_sub_overlay_box(root_rect, panel_clip)?;
+    if !overlay_clip.contains(cursor) {
+        return None;
+    }
+    let Some(btn) = guild_sub_overlay_buttons(overlay_rect, overlay_clip, ui)
+        .into_iter()
+        .find(|b| b.scissor.contains(cursor))
+    else {
+        return Some(GuildClickOutcome::Consumed);
+    };
+    match btn.target {
+        GuildButtonTarget::CloseOverlay => {
+            ui.active_overlay = GuildSubOverlay::None;
+            Some(GuildClickOutcome::Consumed)
+        }
+        GuildButtonTarget::OverlayStepDuty(delta) => {
+            let cur = ui.draft_duty.clamp(1, 6) as i32;
+            ui.draft_duty = (cur + delta).clamp(1, 6) as u32;
+            Some(GuildClickOutcome::Consumed)
+        }
+        GuildButtonTarget::OverlayToggleTreasuryMode => {
+            ui.draft_treasury_withdraw = !ui.draft_treasury_withdraw;
+            Some(GuildClickOutcome::Consumed)
+        }
+        GuildButtonTarget::OverlayStepAmount(delta) => {
+            let cur = ui.draft_amount as i64;
+            ui.draft_amount = (cur + i64::from(delta)).clamp(1, 5_000_000) as u32;
+            Some(GuildClickOutcome::Consumed)
+        }
+        GuildButtonTarget::OverlaySelectTotemBtn(id) => {
+            ui.draft_totem_btn_id = id;
+            Some(GuildClickOutcome::Consumed)
+        }
+        GuildButtonTarget::OverlaySecondaryAction => {
+            let req = match ui.active_overlay {
+                GuildSubOverlay::Appoint | GuildSubOverlay::Permissions => {
+                    GuildActionRequest::RemoveDutyAgent
+                }
+                GuildSubOverlay::Operation => GuildActionRequest::QueryCityList {
+                    start_index: 0,
+                    count: 20,
+                },
+                GuildSubOverlay::Totem => GuildActionRequest::QueryTotemMaterial,
+                _ => return Some(GuildClickOutcome::Consumed),
+            };
+            ui.active_overlay = GuildSubOverlay::None;
+            Some(GuildClickOutcome::Action(req))
+        }
+        GuildButtonTarget::OverlaySetDutyAgent => {
+            let req = match ui.active_overlay {
+                GuildSubOverlay::Appoint | GuildSubOverlay::Permissions => {
+                    GuildActionRequest::SetDutyAgent {
+                        target_name: resolve_overlay_target(screen, ui),
+                        duty: ui.draft_duty.clamp(1, 6),
+                    }
+                }
+                _ => return Some(GuildClickOutcome::Consumed),
+            };
+            ui.active_overlay = GuildSubOverlay::None;
+            Some(GuildClickOutcome::Action(req))
+        }
+        GuildButtonTarget::SubmitOverlayAction => {
+            let target = resolve_overlay_target(screen, ui);
+            let req = match ui.active_overlay {
+                GuildSubOverlay::Create => GuildActionRequest::CreateTong {
+                    tong_name: resolve_overlay_tong_name(screen, ui),
+                    faction_or_title: ui.draft_faction_or_title.clone(),
+                    declaration: ui.draft_declaration.clone(),
+                },
+                GuildSubOverlay::Appoint | GuildSubOverlay::Permissions => {
+                    GuildActionRequest::AppointMember {
+                        name_a: target.clone(),
+                        name_b: target,
+                        old_title: String::new(),
+                        new_title: ui.draft_title.clone(),
+                        duty: ui.draft_duty.clamp(1, 6),
+                        prev_duty: 1,
+                        right_mask_a: ui.draft_right_mask,
+                        right_mask_b: ui.draft_right_mask,
+                    }
+                }
+                GuildSubOverlay::Demise => GuildActionRequest::MasterDemise {
+                    target_name: target,
+                    param: 0,
+                },
+                GuildSubOverlay::Title => GuildActionRequest::ModifyMemberTitle {
+                    member_name: target,
+                    new_title: resolve_overlay_title(screen, ui),
+                    param1: 0,
+                    param2: 0,
+                },
+                GuildSubOverlay::Operation => GuildActionRequest::QueryTongInfoList {
+                    start_index: 0,
+                    count: 20,
+                },
+                GuildSubOverlay::Salary => {
+                    let amount = ui.draft_amount.clamp(1, 5_000_000);
+                    if ui.draft_treasury_withdraw {
+                        GuildActionRequest::GetResFromTong {
+                            entries: vec![(1, amount)],
+                        }
+                    } else {
+                        GuildActionRequest::PutResToTong {
+                            entries: vec![(1, amount)],
+                        }
+                    }
+                }
+                GuildSubOverlay::Totem => GuildActionRequest::TotemButtonClick {
+                    btn_id: ui.draft_totem_btn_id.min(7),
+                },
+                GuildSubOverlay::None => return Some(GuildClickOutcome::Consumed),
+            };
+            ui.active_overlay = GuildSubOverlay::None;
+            Some(GuildClickOutcome::Action(req))
+        }
+        _ => Some(GuildClickOutcome::Consumed),
+    }
 }
 
 fn guild_buttons(
@@ -823,8 +1422,8 @@ fn guild_buttons(
                     panel_clip,
                     (198, BTN_ROW1_Y_OFFSET, 86, BTN_HEIGHT),
                     "Create",
-                    GuildButtonTarget::Disabled("Create"),
-                    false,
+                    GuildButtonTarget::OpenOverlay(GuildSubOverlay::Create),
+                    ui.active_overlay == GuildSubOverlay::Create,
                 );
             } else {
                 push_button(
@@ -878,33 +1477,69 @@ fn guild_buttons(
                     GuildButtonTarget::Leave,
                     false,
                 );
-                for (x, label) in [
-                    (106, "Dismiss"),
-                    (198, "Create"),
-                    (290, "Appoint"),
-                    (382, "Treasury"),
-                ] {
-                    push_button(
-                        &mut buttons,
-                        root,
-                        panel_clip,
-                        (x, BTN_ROW1_Y_OFFSET, 86, BTN_HEIGHT),
-                        label,
-                        GuildButtonTarget::Disabled(label),
-                        false,
-                    );
-                }
-                for (x, label) in [(12, "Totem"), (136, "MemberList"), (260, "EventHistory")] {
-                    push_button(
-                        &mut buttons,
-                        root,
-                        panel_clip,
-                        (x, BTN_ROW2_Y_OFFSET, 118, BTN_HEIGHT),
-                        label,
-                        GuildButtonTarget::Disabled(label),
-                        false,
-                    );
-                }
+                push_button(
+                    &mut buttons,
+                    root,
+                    panel_clip,
+                    (106, BTN_ROW1_Y_OFFSET, 86, BTN_HEIGHT),
+                    "Dismiss",
+                    GuildButtonTarget::DismissNonDestructive,
+                    false,
+                );
+                push_button(
+                    &mut buttons,
+                    root,
+                    panel_clip,
+                    (198, BTN_ROW1_Y_OFFSET, 86, BTN_HEIGHT),
+                    "Create",
+                    GuildButtonTarget::OpenOverlay(GuildSubOverlay::Create),
+                    ui.active_overlay == GuildSubOverlay::Create,
+                );
+                push_button(
+                    &mut buttons,
+                    root,
+                    panel_clip,
+                    (290, BTN_ROW1_Y_OFFSET, 86, BTN_HEIGHT),
+                    "Appoint",
+                    GuildButtonTarget::OpenOverlay(GuildSubOverlay::Appoint),
+                    ui.active_overlay == GuildSubOverlay::Appoint,
+                );
+                push_button(
+                    &mut buttons,
+                    root,
+                    panel_clip,
+                    (382, BTN_ROW1_Y_OFFSET, 86, BTN_HEIGHT),
+                    "Treasury",
+                    GuildButtonTarget::OpenOverlay(GuildSubOverlay::Salary),
+                    ui.active_overlay == GuildSubOverlay::Salary,
+                );
+                push_button(
+                    &mut buttons,
+                    root,
+                    panel_clip,
+                    (12, BTN_ROW2_Y_OFFSET, 118, BTN_HEIGHT),
+                    "Totem",
+                    GuildButtonTarget::OpenOverlay(GuildSubOverlay::Totem),
+                    ui.active_overlay == GuildSubOverlay::Totem,
+                );
+                push_button(
+                    &mut buttons,
+                    root,
+                    panel_clip,
+                    (136, BTN_ROW2_Y_OFFSET, 118, BTN_HEIGHT),
+                    "MemberList",
+                    GuildButtonTarget::RefreshRoster,
+                    false,
+                );
+                push_button(
+                    &mut buttons,
+                    root,
+                    panel_clip,
+                    (260, BTN_ROW2_Y_OFFSET, 118, BTN_HEIGHT),
+                    "EventHistory",
+                    GuildButtonTarget::RefreshEvents,
+                    false,
+                );
             }
         }
         GuildMainTab::Members => {
@@ -1188,6 +1823,19 @@ fn draw_legacy_guild_overlay(
                     rect,
                     scissor,
                 );
+            }
+            let mut create_btns = Vec::new();
+            push_button(
+                &mut create_btns,
+                root_rect,
+                panel_clip,
+                (24, 126, 96, 22),
+                "Create",
+                GuildButtonTarget::OpenOverlay(GuildSubOverlay::Create),
+                ui.active_overlay == GuildSubOverlay::Create,
+            );
+            for btn in create_btns {
+                draw_button_box(part, screen.root, &btn);
             }
             last_notice.as_ref()
         }
@@ -1479,6 +2127,7 @@ fn draw_legacy_guild_overlay(
             );
         }
     }
+    draw_guild_sub_overlay(screen, part, root_rect, panel_clip, ui);
 }
 
 /// Draws the Guild panel backdrop, tabs, identity/telemetry fields, roster/boards/events, controls, and feedback.
@@ -1984,6 +2633,7 @@ pub(crate) fn draw_guild_overlay(
             );
         }
     }
+    draw_guild_sub_overlay(screen, part, root.absolute, panel_clip, ui);
 }
 
 fn read_trimmed_edit(screen: &OpenScreen, widget_name: &str) -> String {
@@ -2034,12 +2684,33 @@ fn handle_legacy_guild_click(
     cursor: PointI,
     ui: &mut GuildUiState,
 ) -> Option<GuildClickOutcome> {
+    if let Some(outcome) = handle_guild_sub_overlay_click(screen, root_rect, panel_clip, cursor, ui)
+    {
+        return Some(outcome);
+    }
     if legacy_guild_widget_hits(screen, panel_clip, "Tab1/BtnRefresh", cursor, true) {
         let req = match view {
             GuildPanelView::MemberSummary { .. } => GuildActionRequest::QueryRosterAllRanks,
             GuildPanelView::NotInGuild { .. } => GuildActionRequest::RefreshBaseInfo,
         };
         return Some(GuildClickOutcome::Action(req));
+    }
+    if matches!(view, GuildPanelView::NotInGuild { .. }) {
+        let mut create_btns = Vec::new();
+        push_button(
+            &mut create_btns,
+            root_rect,
+            panel_clip,
+            (24, 126, 96, 22),
+            "Create",
+            GuildButtonTarget::OpenOverlay(GuildSubOverlay::Create),
+            false,
+        );
+        if create_btns.into_iter().any(|b| b.scissor.contains(cursor)) {
+            ui.active_overlay = GuildSubOverlay::Create;
+            ui.status_banner = None;
+            return Some(GuildClickOutcome::Consumed);
+        }
     }
     let GuildPanelView::MemberSummary {
         members,
@@ -2128,11 +2799,51 @@ fn handle_legacy_guild_click(
             text: read_trimmed_edit(screen, LEGACY_GUILD_RULE_INPUT),
         }));
     }
-    for (name, label) in LEGACY_UNSUPPORTED_GUILD_BUTTONS {
-        if legacy_guild_widget_hits(screen, panel_clip, name, cursor, false) {
-            return Some(GuildClickOutcome::Action(GuildActionRequest::Unsupported {
-                label,
-            }));
+    if legacy_guild_widget_hits(screen, panel_clip, "Tab0/BtnTongAgent", cursor, true) {
+        ui.active_overlay = GuildSubOverlay::Appoint;
+        ui.status_banner = None;
+        return Some(GuildClickOutcome::Consumed);
+    }
+    if legacy_guild_widget_hits(screen, panel_clip, "Tab0/BtnTongDemise", cursor, true) {
+        ui.active_overlay = GuildSubOverlay::Demise;
+        ui.status_banner = None;
+        return Some(GuildClickOutcome::Consumed);
+    }
+    if legacy_guild_widget_hits(screen, panel_clip, "Tab0/BtnTongMemberRemove", cursor, true) {
+        ui.status_banner = Some("Dismiss guild is disabled on server (0x11 NO-OP)".to_owned());
+        return Some(GuildClickOutcome::Consumed);
+    }
+    if legacy_guild_widget_hits(screen, panel_clip, "Tab1/BtnTongTitle", cursor, true) {
+        ui.active_overlay = GuildSubOverlay::Title;
+        ui.status_banner = None;
+        return Some(GuildClickOutcome::Consumed);
+    }
+    if legacy_guild_widget_hits(screen, panel_clip, "Tab1/BtnOperation", cursor, true) {
+        ui.active_overlay = GuildSubOverlay::Operation;
+        ui.status_banner = None;
+        return Some(GuildClickOutcome::Consumed);
+    }
+    if legacy_guild_widget_hits(screen, panel_clip, "Tab2/BtnUpdateLimit", cursor, true) {
+        ui.active_overlay = GuildSubOverlay::Permissions;
+        ui.status_banner = None;
+        return Some(GuildClickOutcome::Consumed);
+    }
+    if legacy_guild_widget_hits(screen, panel_clip, "Tab3/BtnChangeTotem", cursor, true) {
+        return Some(GuildClickOutcome::Action(
+            GuildActionRequest::TotemButtonClick { btn_id: 0 },
+        ));
+    }
+    if legacy_guild_widget_hits(screen, panel_clip, "Tab3/BtnShop", cursor, true) {
+        return Some(GuildClickOutcome::Action(
+            GuildActionRequest::TotemButtonClick { btn_id: 1 },
+        ));
+    }
+    for idx in 0..5u32 {
+        let name = format!("Tab3/btnHandinMaterial_{idx}");
+        if legacy_guild_widget_hits(screen, panel_clip, &name, cursor, true) {
+            return Some(GuildClickOutcome::Action(
+                GuildActionRequest::TotemButtonClick { btn_id: 3 + idx },
+            ));
         }
     }
     None
@@ -2175,6 +2886,12 @@ pub(crate) fn handle_guild_click(
         return handle_legacy_guild_click(screen, root.absolute, panel_clip, view, cursor, ui);
     }
 
+    if let Some(outcome) =
+        handle_guild_sub_overlay_click(screen, root.absolute, panel_clip, cursor, ui)
+    {
+        return Some(outcome);
+    }
+
     if let Some(btn) = guild_buttons(root.absolute, panel_clip, view, ui)
         .into_iter()
         .find(|b| b.scissor.contains(cursor))
@@ -2182,6 +2899,7 @@ pub(crate) fn handle_guild_click(
         return match btn.target {
             GuildButtonTarget::SelectTab(tab) => {
                 ui.active_tab = tab;
+                ui.active_overlay = GuildSubOverlay::None;
                 ui.status_banner = None;
                 Some(GuildClickOutcome::Consumed)
             }
@@ -2238,11 +2956,27 @@ pub(crate) fn handle_guild_click(
                     text: read_trimmed_edit(screen, GUILD_NOTICE_INPUT),
                 }))
             }
-            GuildButtonTarget::Disabled(label) => {
-                Some(GuildClickOutcome::Action(GuildActionRequest::Unsupported {
-                    label,
-                }))
+            GuildButtonTarget::OpenOverlay(overlay) => {
+                ui.active_overlay = overlay;
+                ui.status_banner = None;
+                Some(GuildClickOutcome::Consumed)
             }
+            GuildButtonTarget::CloseOverlay => {
+                ui.active_overlay = GuildSubOverlay::None;
+                Some(GuildClickOutcome::Consumed)
+            }
+            GuildButtonTarget::DismissNonDestructive => {
+                ui.status_banner =
+                    Some("Dismiss guild is disabled on server (0x11 NO-OP)".to_owned());
+                Some(GuildClickOutcome::Consumed)
+            }
+            GuildButtonTarget::SubmitOverlayAction
+            | GuildButtonTarget::OverlaySecondaryAction
+            | GuildButtonTarget::OverlaySetDutyAgent
+            | GuildButtonTarget::OverlayStepDuty(_)
+            | GuildButtonTarget::OverlayToggleTreasuryMode
+            | GuildButtonTarget::OverlayStepAmount(_)
+            | GuildButtonTarget::OverlaySelectTotemBtn(_) => Some(GuildClickOutcome::Consumed),
         };
     }
 
@@ -2331,5 +3065,190 @@ pub(crate) fn handle_guild_scroll(
             ui.event_scroll != prev
         }
         GuildMainTab::Overview | GuildMainTab::Manage => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jx2_ui::widgets::MemoryClipboard;
+    use jx2_ui::LayoutLoader;
+
+    fn sample_member_summary() -> GuildPanelView {
+        GuildPanelView::MemberSummary {
+            tong_name: "TestGuild".to_owned(),
+            tong_title: "Leader".to_owned(),
+            tong_name_id: 0x1234,
+            tong_figure: 1,
+            tong_flag: 0,
+            level: Some(3),
+            population: Some(12),
+            rank: Some(1),
+            cash: Some(50000),
+            personal_liveness: Some(100),
+            rule_text: "Rule".to_owned(),
+            notice_text: "Notice".to_owned(),
+            members: Vec::new(),
+            online_member_count: 1,
+            recent_events: Vec::new(),
+            last_notice: None,
+        }
+    }
+
+    #[test]
+    fn synthetic_guild_sub_overlays_dispatch_create_appoint_salary_totem_and_safe_dismiss() {
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![guild_panel_layout()]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(GUILD_PANEL_HASH));
+        let mut ui = GuildUiState::default();
+
+        // NotInGuild: "Create" opens Create overlay and submits CreateTong.
+        let not_in_guild = GuildPanelView::NotInGuild { last_notice: None };
+        let screen = shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == GUILD_PANEL_HASH)
+            .unwrap();
+        let mut dl = DrawList::default();
+        draw_guild_overlay(screen, &mut dl, (800, 600), &not_in_guild, &ui);
+        let create_btn = dl
+            .texts()
+            .find(|t| t.text.as_ref() == "Create")
+            .unwrap()
+            .rect
+            .center();
+        assert_eq!(
+            handle_guild_click(&shell, &not_in_guild, create_btn, &mut ui),
+            Some(GuildClickOutcome::Consumed)
+        );
+        assert_eq!(ui.active_overlay, GuildSubOverlay::Create);
+        ui.draft_tong_name = "DragonClan".to_owned();
+        let mut dl_create = DrawList::default();
+        draw_guild_overlay(screen, &mut dl_create, (800, 600), &not_in_guild, &ui);
+        let confirm_create = dl_create
+            .texts()
+            .find(|t| t.text.as_ref() == "Create Tong")
+            .unwrap()
+            .rect
+            .center();
+        assert_eq!(
+            handle_guild_click(&shell, &not_in_guild, confirm_create, &mut ui),
+            Some(GuildClickOutcome::Action(GuildActionRequest::CreateTong {
+                tong_name: "DragonClan".to_owned(),
+                faction_or_title: String::new(),
+                declaration: String::new(),
+            }))
+        );
+
+        // MemberSummary: Dismiss gives non-destructive banner (no 0x11), Treasury submits PutResToTong.
+        let member_view = sample_member_summary();
+        let mut dl_mem = DrawList::default();
+        draw_guild_overlay(screen, &mut dl_mem, (800, 600), &member_view, &ui);
+        let dismiss_pos = dl_mem
+            .texts()
+            .find(|t| t.text.as_ref() == "Dismiss")
+            .unwrap()
+            .rect
+            .center();
+        assert_eq!(
+            handle_guild_click(&shell, &member_view, dismiss_pos, &mut ui),
+            Some(GuildClickOutcome::Consumed)
+        );
+        assert!(ui.status_banner.as_deref().unwrap_or("").contains("0x11"));
+
+        let treasury_pos = dl_mem
+            .texts()
+            .find(|t| t.text.as_ref() == "Treasury")
+            .unwrap()
+            .rect
+            .center();
+        assert_eq!(
+            handle_guild_click(&shell, &member_view, treasury_pos, &mut ui),
+            Some(GuildClickOutcome::Consumed)
+        );
+        assert_eq!(ui.active_overlay, GuildSubOverlay::Salary);
+        let mut dl_sal = DrawList::default();
+        draw_guild_overlay(screen, &mut dl_sal, (800, 600), &member_view, &ui);
+        let transfer_pos = dl_sal
+            .texts()
+            .find(|t| t.text.as_ref() == "Transfer")
+            .unwrap()
+            .rect
+            .center();
+        assert_eq!(
+            handle_guild_click(&shell, &member_view, transfer_pos, &mut ui),
+            Some(GuildClickOutcome::Action(
+                GuildActionRequest::PutResToTong {
+                    entries: vec![(1, 1000)],
+                }
+            ))
+        );
+    }
+
+    #[test]
+    fn sub_overlay_blocks_click_through_shows_actual_text_and_dispatches_set_duty_agent() {
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![guild_panel_layout()]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(GUILD_PANEL_HASH));
+        let mut ui = GuildUiState {
+            active_overlay: GuildSubOverlay::Create,
+            ..Default::default()
+        };
+        let not_in_guild = GuildPanelView::NotInGuild { last_notice: None };
+        let screen = shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == GUILD_PANEL_HASH)
+            .unwrap();
+        let root_rect = screen.tree.widget(screen.root).unwrap().absolute;
+
+        // Empty Create drafts display "(empty)" rather than fake defaults.
+        let mut dl_empty = DrawList::default();
+        draw_guild_overlay(screen, &mut dl_empty, (800, 600), &not_in_guild, &ui);
+        assert!(dl_empty
+            .texts()
+            .any(|t| t.text.as_ref() == "Name: (empty) | Faction: (empty)"));
+
+        // Clicking inside overlay_clip outside any button consumes click without closing or falling through.
+        let (overlay_rect, _) = guild_sub_overlay_box(root_rect, root_rect).unwrap();
+        let dead_point = PointI::new(overlay_rect.x + 16, overlay_rect.y + 16);
+        assert_eq!(
+            handle_guild_click(&shell, &not_in_guild, dead_point, &mut ui),
+            Some(GuildClickOutcome::Consumed)
+        );
+        assert_eq!(ui.active_overlay, GuildSubOverlay::Create);
+
+        // Appoint overlay shows actual target/duty and wires SetDutyAgent (0x0f).
+        let member_view = sample_member_summary();
+        ui.active_overlay = GuildSubOverlay::Appoint;
+        ui.draft_target_name = "ViceLeader".to_owned();
+        ui.draft_duty = 2;
+        let mut dl_appoint = DrawList::default();
+        draw_guild_overlay(screen, &mut dl_appoint, (800, 600), &member_view, &ui);
+        assert!(dl_appoint
+            .texts()
+            .any(|t| t.text.as_ref() == "Target: ViceLeader | Duty: 2"));
+        let set_agent_pos = dl_appoint
+            .texts()
+            .find(|t| t.text.as_ref() == "Set Agent")
+            .expect("Set Agent button on Appoint overlay")
+            .rect
+            .center();
+        assert_eq!(
+            handle_guild_click(&shell, &member_view, set_agent_pos, &mut ui),
+            Some(GuildClickOutcome::Action(
+                GuildActionRequest::SetDutyAgent {
+                    target_name: "ViceLeader".to_owned(),
+                    duty: 2,
+                }
+            ))
+        );
+        assert_eq!(ui.active_overlay, GuildSubOverlay::None);
     }
 }
