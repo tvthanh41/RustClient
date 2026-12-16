@@ -396,4 +396,15 @@ See [`docs/evidence/kwnd-widget-framework-and-layout-parity.md`](kwnd-widget-fra
 6. **Already-resolved audit items & remaining gap:** `Dock` measure pass (`TASK-10-13`), CSV `Pos`/`Size`, `PAK_NAMES`, `Jigsaw` 9-slice, `WndRichText`, and `PageChanged` are already resolved; `KWndImage::PtInWindow` (`0x00691230..0x0069129d`) pixel-alpha hit-test for `Trans != 0` remains unwired (`ImageSpec::trans` has 0 prod readers).
 7. **Output tasks:** `TASK-10-15`, `TASK-10-16`, `TASK-10-17`, `TASK-10-18` (`FEAT-10`).
 
+---
+
+## Addendum (2026-12-16) — R-05A U-GAP-3 Hash Recovery & Synthetic Overlay Audit
+
+See [`docs/evidence/legacy-pak-ui-replacement-and-hash-recovery.md`](legacy-pak-ui-replacement-and-hash-recovery.md) for full 15-PAK hash, RTTI, and source anchors.
+
+1. **`U-GAP-3` closed (hash recovery & double-negation):** All `7` fabricated sequential hashes in `alerts.rs`/`help.rs` resolve to real shipped PAK INIs: `0x710a3301` -> `0x2be1a9ab` (`\ui\第三版\负重警报.ini`, `ui.pak`, already tasked `TASK-15-29`), `0x710a3302` -> `0xc406d7c3` (`\ui\第三版\修理警报.ini`, `ui.pak`, `TASK-15-29`), `0x710a3303` -> `0x99104a54` (`\ui\第三版\提示3.ini`, `shiina.pak`, plus `KUiFollowInfo2` `0xd89bd846` `提示2小.ini` & `KUiFollowInfoRepair` `0xc77207d1` `修理提示.ini`), `0x710a3304` -> `0x9d3133c1` (`\ui\第三版\倒计时.ini`, `ui.pak`), `0x5d9210a1` -> `0xba1949a7` (`简单帮助界面.ini`), `0x5d9210a2` -> `0xf8f517a8` (`详细帮助界面.ini`), `0x6b214401` -> `0x97e470c1` (`离线托管.ini`), plus `KUiCdkeyActivity` `0x7cb7808d` (`cdkey.ini`). All `8` NVN/Killer/DiceWeaveBingo hashes (`arena.rs`: `0x0ac7fe49`, `0x90c79dbc`, `0x49f4c93f`, `0x886639f0`, plus `nvnroomlist.ini` `0x67fe82c4`; `bounty.rs`: `0x347ad87a`, `0x83b1ce10`, `0x3b321436`, `0xc8874358`) are confirmed genuinely absent across all `15` shipped PAKs and loose `ui/` (RE Rule 8 double-negation).
+2. **Hash collision found:** `npc_dialog_panel.rs:21` `COUNTDOWN_DIALOG_HASH` and `equip_shop_panel.rs:18` `EQUIP_SHOP_PANEL_HASH` both use `0x4A58_352B`; fixed in `TASK-15-34`.
+3. **14-module overlay & seam partition:** All `14` `ParityScreenModule`s paint synthetic overlays; `alerts.rs`/`help.rs` lack `load_layouts()`; `crafting.rs:206` passes `BAGUA_COMPOSE_PANEL_HASH` twice instead of `0x14f2_0c20`; `left_pearl.rs` never opens `0x17b7_46ac`; `mail.rs` never mounts `InBox`/`OutBox`/`MailList`/`Mail` and gates `set_compose_draft` to `#[cfg(test)]`. Already tasked: `ib_shop.rs` (`TASK-15-26`), `parade_item.rs` `selected_entity` (`TASK-15-27`), `help.rs` swallow (`TASK-15-27`/`TASK-15-33`), `alerts.rs` carry/repair (`TASK-15-29`) & countdown state (`TASK-15-32`).
+4. **Output tasks:** `TASK-15-34`, `TASK-15-35`, `TASK-15-36`, `TASK-15-37` (`FEAT-15`).
+
 
