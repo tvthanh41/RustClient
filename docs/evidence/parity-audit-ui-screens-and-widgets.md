@@ -81,3 +81,8 @@
   2. `KWndImage::Init` initializes `m_Image.Color.Color_b.a` (`[esi+0xdf]`) to `0xff` (`255`, opaque) at `0x00690f87` whenever `ImgType != 1`, and `KWndImage::PaintWindow` passes `m_Image` (`0xc4(%ebx)`) to `g_pRepresentShell->DrawPrimitives` (`vtable +0x50`) without modulating alpha by `Trans`.
   3. `KWndImage::PtInWindow` tests bit `0x1` of `m_Style` (`0x00691266: test $0x1, %cl`) and, when set (`Trans != 0`), delegates to `g_pRepresentShell` `vtable +0x40` (`0x00691283`) for pixel-alpha hit-testing.
   4. **Conclusion:** `Trans=0` and `Trans=1` both render fully opaque (`alpha = 255`); `Trans != 0` enables pixel-alpha hit-testing (`ImageSpec::trans`), while `Trans in 2..=255` (or explicit `Alpha`) maps to `[255, 255, 255, a]` in `tint_of`.
+
+## Addendum (2026-12-16) — `R-01` IBShop Screen Reclassification
+
+- **Domain 3 (`IBShop`) correction:** `KUiPersonInfo` (`z_unpacked.exe` VT `0x0089eec4`, `LoadScheme` `0x0078abd0`) loads `"XvX-各种排名.ini"` (`0x0089eea0`) and belongs to **Domain 6 (PvP / XvX Ranking)**, not Domain 3 (IBShop). See [`docs/evidence/ibshop-end-to-end-parity.md`](ibshop-end-to-end-parity.md) §3 and §4.2 for the verified 7-window IBShop inventory and PAK hashes (`0xafbd6ec0`, `0x7049267f`, `0xe5a4fab7`, `0x17d567eb`, `0xe497f5d8`, `0x0af7e814`, `0x8a8b42ee`).
+

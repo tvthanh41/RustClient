@@ -2,13 +2,13 @@
 
 - **Source Catalog:** [`docs/evidence/client-feature-gap-and-parity-catalog.md`](../../evidence/client-feature-gap-and-parity-catalog.md)
 - **Process:** [`docs/06_RESEARCH_TASK_FRAMEWORK.md`](../../06_RESEARCH_TASK_FRAMEWORK.md)
-- **Aggregate Counts:** Total: `25` | Completed: `0` | Closed (Invalidated/Resolved): `0` | In Progress: `0` | Planned: `25`
+- **Aggregate Counts:** Total: `25` | Completed: `1` | Closed (Invalidated/Resolved): `0` | In Progress: `0` | Planned: `24`
 
 ## Research Queue & Status
 
 | Research ID | Priority | Title | Owned Unknowns | Target Feature(s) | Status | Depends On |
 | :--- | :---: | :--- | :--- | :--- | :---: | :--- |
-| [R-01](R-01.md) | `P0` | IBShop ("Ngự Các") End-to-End Parity | `U-GAP-1` | `FEAT-15`, `FEAT-05`, `FEAT-14` | `[ ]` Planned | — |
+| [R-01](R-01.md) | `P0` | IBShop ("Ngự Các") End-to-End Parity | `U-GAP-1` | `FEAT-15`, `FEAT-05`, `FEAT-14` | `[x]` Completed | — |
 | [R-02](R-02.md) | `P0` | Missing World-Entry Persistent HUDs, `KUiInteractiveBar` & `KUiRoleStatus` | `U-GAP-3` | `FEAT-15`, `FEAT-21` | `[ ]` Planned | — |
 | [R-03](R-03.md) | `P0` | Server-Driven UI & Multiplexed S2C Dispatch (`0x7a`, `0x28`, `0x32/0x07`, `0x7c`, `0x33`, `0x34`) | `U-GAP-2` | `FEAT-05`, `FEAT-16`, `FEAT-15` | `[ ]` Planned | — |
 | [R-04](R-04.md) | `P0` | Core UI & Session Stage-2 Integration Closure Sweep | — | `FEAT-15`, `FEAT-14`, `FEAT-13` | `[ ]` Planned | — |

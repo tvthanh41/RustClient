@@ -321,3 +321,21 @@ Unreferenced in `crates/**/src/**/*.rs`:
 - **`U-GAP-6` (Native Rendering & VFX Contracts):** `represent3.dll`/`z_unpacked.exe` draw contracts for `.blade`, `DecorateModelInfo.ini`, `shadow_*.ini` (`rotation`/`shadow_type`/non-TGA), `weather.ini` particle/lightning parameters, `color_adjustment.ini`, and `.3e` multi-particle tracks / Type-6 material binding. Owned by `R-15`.
 - **`U-GAP-7` (Rich-Text Sprite & Click Payloads):** Mapping of `<pic=N>`/`<embedpic=N>`/`0x06` indices to sprite atlases and the exact wire/client payload emitted when clicking `<item=...>`, `<url=...>`, and `<actionpoint=...>`. Owned by `R-16`.
 - **`U-GAP-8` (Security, Cipher & Client Lua Reach):** Bishop SRD/Dynamic Password/AntiPlug (`C2S 0x49`) packet formats, `KingsoftCipher` Mode `1..3` handshake semantics (`rainbow.dll`), and which subset of the `208` unregistered `KLuaScript` bindings are actually invoked by shipped client `.lua` scripts. Owned by `R-17`/`R-18`.
+
+---
+
+## Addendum (2026-12-16) — `R-01` IBShop Findings & Corrections
+
+See [`docs/evidence/ibshop-end-to-end-parity.md`](ibshop-end-to-end-parity.md) for full binary/PAK anchors.
+
+1. **`U-GAP-1` resolved (protocol & limits):**
+   - Legacy client (`z_unpacked.exe`) does **not** load `ib.txt`/`ibsort.ini` locally (`0x00484850` has 0 callers). Instead it fetches IBShop sorts via **`C2S 0x26 sub 0x23`** -> **`S2C 0x74`** (`Unverified0x74`, `0x004e3e80`) and page items via **`C2S 0x26 sub 0x21`** -> **`S2C 0x71`** (`Unverified0x71`, `0x004e3e40`). Server-triggered open uses **`S2C 0x32 sub 0x24`** (`0x004e8545 -> CDC 0x72`).
+   - **`C2S 0x55 sub 0x00`** (`[0x55, 0x00, u8 sort, u8 page, u16 pos_le, u32 expected_price_le]`): `param2` is `expected_price` (`== WantItem1Count`), **not** quantity; client sends one packet per unit (`0x006703f1..0x00670449`).
+   - **`WantItem1Type == 10`** (159/159 rows in shipped `ib.txt`) is **Account Gold Coin (`IB Xu`)**, synced via **`S2C 0x34` tags `0x59` (lo16) / `0x5a` (hi16)** (`KPlayer+0x65e4` client, `+0x6828` server) — not bag item `(2,1,198)`. `S2C 0x34` tags `0x5b`/`0x5c` sync `CollectionCoin` (`+0x682c`).
+   - `TimeLimit` is days (`* 86400`s); `DayLimit` (`YYYY,MM,DD`) requires `DayLimit > now + 1800`s.
+   - Two narrow follow-ups remain recorded in `ibshop-end-to-end-parity.md` §6: `U-IB-1` (Yinpiao client wire sync, 0/159 shipped rows affected) and `U-IB-2` (3D try-on renderer internals, owned by `R-15B`).
+2. **`KUiPersonInfo` misclassified in §7 `R-01` & §8 `U-GAP-3`:** `KUiPersonInfo` (`VT 0x0089eec4`, `0x0078abd0`) loads `"XvX-各种排名.ini"` (XvX PvP Ranking), **not** an IBShop sub-window.
+3. **IBShop PAK hashes verified (`U-GAP-3` partial closure):** `IB_主界面按钮.ini` (`0xafbd6ec0`), `IB_信息分页.ini` (`0x7049267f`), `IB_导航.ini` (`0xe5a4fab7`), `IB_其他类型.ini` (`0x17d567eb`), `IB_试衣间.ini` (`0xe497f5d8`), `IB_交易结果.ini` (`0x0af7e814`), and `IB_碎银.ini` (`0x8a8b42ee`) are all present in `data/*.pak`.
+4. **`vip_card.txt` scope correction:** `KVipCardConfig` (`KPlayer+0x151a8`, task `0xca4` = `3236`) is evaluated by `KActivityCondition::Check` (`0x00429460` -> Lua `ActCheckCondition` `0x0057fe20`), separate from `KUiIbFrame` VIP display (`KPlayerTask 0xc3f`/`0xc40`).
+5. **Crate-path corrections for §5.1 / `R-01`:** `shop.rs:1194-1199` lives in `crates/jx2-app/src/shop.rs`; `shop_catalog.rs:420,504` lives in `crates/jx2-item/src/shop_catalog.rs`; `script_bridge.rs:239` wrongly maps `"equipshop"` to `OpenTarget::IbShop` (`Open([[EquipShop]], ...)` opens `KUiEquipShop`, `R-08B`).
+

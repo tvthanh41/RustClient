@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 15 | 15 | 0 | 0 |
+| 17 | 15 | 0 | 2 |
 
 | Task | Title | Complexity | Status | Depends on |
 | --- | --- | :---: | --- | --- |
@@ -21,3 +21,5 @@
 | [TASK-14-07-03](Task-14-07-03.md) | Implement ItemScreenController::draw_list and tooltip rendering | High | [x] Completed | 14-05-02, 14-07-02 |
 | [TASK-14-08-01](Task-14-08-01.md) | Mirror S2C 0x34 damage tags and expose local_character_damage | Medium | [x] Completed | 14-06-02 |
 | [TASK-14-08-02](Task-14-08-02.md) | Render F3 CharacterStats outer/inner damage and verify lifecycle | Medium | [x] Completed | 14-07-03, 14-08-01 |
+| [TASK-14-09](Task-14-09.md) | Sync IBShop balances (S2C 0x34 0x59..0x5c), dynamic catalog (S2C 0x74/0x71), limits, and per-unit checkout | High | [ ] Planned | [TASK-05-14](../FEAT-05/Task-05-14.md) |
+| [TASK-14-10](Task-14-10.md) | Wire vip_card.txt (KVipCardConfig) active-card evaluation (KPlayerTask 0xca4) and ActCheckCondition consumer | Medium | [ ] Planned | — |

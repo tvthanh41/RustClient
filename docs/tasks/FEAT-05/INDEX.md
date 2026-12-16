@@ -29,3 +29,7 @@
 ### Phase 6: Pre-Game / Bishop Gateway
 - [x] [`Task-05-13.md`](./Task-05-13.md) — Bishop pre-game hoàn tất: framing 4 byte, login `0x20`, role list `0x21`, create role `0x21`, enter world `0x23`, handoff game server 6666 (login `0x21` → initial sync `0x22`), example `live_login` chạy được; `KNewProtocolProcess` audit xong (server-only, không cần client code). Delete role không cần (client không cho xoá).
 
+### Phase 7: Post-FEAT-23 Parity Remediation
+- [ ] [`Task-05-14.md`](./Task-05-14.md) — Add IBShop wire codecs (`C2S 0x55/0x00`, `C2S 0x26/0x21,0x23`, `S2C 0x71`, `S2C 0x74`, `S2C 0x32/0x24`).
+
+

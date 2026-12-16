@@ -5,7 +5,7 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 - Open the feature's `INDEX.md` to find a task, then read its `Task-XX-YY[-ZZ].md` directly.
 - Requirements, bug evidence, review verdicts, and validation results belong in task documents or linked source reviews.
 - When tasks are created or their statuses change, update the affected feature counts and project totals only. Do not append task results, review summaries, or count-change histories. Leave this file unchanged when counts/statuses do not change.
-- Active parity research tasks are tracked separately in [`docs/tasks/RESEARCH/INDEX.md`](RESEARCH/INDEX.md) (`25` planned, excluded from the 23-feature implementation totals below).
+- Active parity research tasks are tracked separately in [`docs/tasks/RESEARCH/INDEX.md`](RESEARCH/INDEX.md) (`1` completed, `24` planned, excluded from the 23-feature implementation totals below).
 
 | Feature ID | Subsystem Name | Total Tasks | Completed | In Progress | Planned | Specification Directory |
 | :---: | :--- | :---: | :---: | :---: | :---: | :--- |
@@ -13,7 +13,7 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-02** | Window Initialization & Game Loop | 3 | 3 | 0 | 0 | [`docs/tasks/FEAT-02/INDEX.md`](FEAT-02/INDEX.md) |
 | **FEAT-03** | Config Parsers & TSV/INI Tables | 3 | 3 | 0 | 0 | [`docs/tasks/FEAT-03/INDEX.md`](FEAT-03/INDEX.md) |
 | **FEAT-04** | TCP Network Transport & Sessions | 6 | 6 | 0 | 0 | [`docs/tasks/FEAT-04/INDEX.md`](FEAT-04/INDEX.md) |
-| **FEAT-05** | Protocol Codecs & Message Dispatcher | 13 | 13 | 0 | 0 | [`docs/tasks/FEAT-05/INDEX.md`](FEAT-05/INDEX.md) |
+| **FEAT-05** | Protocol Codecs & Message Dispatcher | 14 | 13 | 0 | 1 | [`docs/tasks/FEAT-05/INDEX.md`](FEAT-05/INDEX.md) |
 | **FEAT-06** | 2.5D Isometric Map & WGPU Render | 7 | 7 | 0 | 0 | [`docs/tasks/FEAT-06/INDEX.md`](FEAT-06/INDEX.md) |
 | **FEAT-07** | 2D Sprites & 3D Character Paperdoll | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-07/INDEX.md`](FEAT-07/INDEX.md) |
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
@@ -22,8 +22,8 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-11** | World Entity Simulation & State Machine | 110 | 110 | 0 | 0 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 19 | 19 | 0 | 0 | [`docs/tasks/FEAT-12/INDEX.md`](FEAT-12/INDEX.md) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 43 | 43 | 0 | 0 | [`docs/tasks/FEAT-13/INDEX.md`](FEAT-13/INDEX.md) |
-| **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 15 | 15 | 0 | 0 | [`docs/tasks/FEAT-14/INDEX.md`](FEAT-14/INDEX.md) |
-| **FEAT-15** | KUi UI Screens | 96 | 96 | 0 | 0 | [`docs/tasks/FEAT-15/INDEX.md`](FEAT-15/INDEX.md) |
+| **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 17 | 15 | 0 | 2 | [`docs/tasks/FEAT-14/INDEX.md`](FEAT-14/INDEX.md) |
+| **FEAT-15** | KUi UI Screens | 98 | 96 | 0 | 2 | [`docs/tasks/FEAT-15/INDEX.md`](FEAT-15/INDEX.md) |
 | **FEAT-16** | NPC Dialogs, Merchant Shops & Quests | 20 | 20 | 0 | 0 | [`docs/tasks/FEAT-16/INDEX.md`](FEAT-16/INDEX.md) |
 | **FEAT-17** | Chat Channels, Guilds, Parties & Trading | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-17/INDEX.md`](FEAT-17/INDEX.md) |
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 15 | 15 | 0 | 0 | [`docs/tasks/FEAT-18/INDEX.md`](FEAT-18/INDEX.md) |
@@ -32,4 +32,4 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-21** | Live World Runtime Integration (Playable Client Assembly) | 24 | 24 | 0 | 0 | [`docs/tasks/FEAT-21/INDEX.md`](FEAT-21/INDEX.md) |
 | **FEAT-22** | Live Client Playability & Legacy Parity Remediation | 202 | 202 | 0 | 0 | [`docs/tasks/FEAT-22/INDEX.md`](FEAT-22/INDEX.md) |
 | **FEAT-23** | Full Legacy Parity & Missing Subsystems Remediation | 15 | 15 | 0 | 0 | [`docs/tasks/FEAT-23/INDEX.md`](FEAT-23/INDEX.md) |
-| **TOTAL** | **23 Major Subsystems** | **655** | **655** | **0** | **0** | |
+| **TOTAL** | **23 Major Subsystems** | **660** | **655** | **0** | **5** | |
