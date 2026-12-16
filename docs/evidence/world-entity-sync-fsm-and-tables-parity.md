@@ -1,0 +1,162 @@
+# Evidence: World Entity Sync (`0x23..0x27`), `NpcDoing 13..=28`, Remote `KPlayer` & NPC/Obj Table Parity
+
+- **Binary:** `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` — 19,681,280 bytes — SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`; `D:\Games\Volam\Client-2021-Offline-Original\data\*.pak` (`settings.pak`, `settings_c.pak`, `shiina.pak`, `update_c.pak`); workspace HEAD `dcde8fe`.
+- **Date:** `2026-12-16`
+- **Confidence:** `observed` (disassembly of `z_unpacked.exe`, PAK extraction via UCL NRV2B-8, and Rust source inspection).
+- **Reproduce:** `objdump -d -M intel` on `0x004e2a90..0x004e3b00` (`0x23/0x24`), `0x004e47b0..0x004e5310` (`0x25/0x26/0x27`), `0x0049d170..0x0049eb70` (`SendClientCommand`), `0x0049f6b0..0x0049f9a4` (`ProcessCommand`), `0x004a0e00..0x004a25e8` (`KNpc::Paint`), `0x005b2e70..0x005b3b10` (`KNpcTemplate::Init`), `0x005f4430..0x005f4800` (`KObjData::Load`), `0x004e6040..0x004e6130` & `0x00507d70` (`S2C 0x2d`), `0x005eaa80` (`KObj::SetState`), `0x004ec8c0` (`S2C 0x58`), plus `g_FileNameHash` scan across all 15 PAKs and loose client files.
+- **Used by:** `R-10`, `TASK-11-08`, `TASK-11-09`, `TASK-12-06`.
+
+---
+
+## 1. `crates/jx2-world/src/*.rs` `TODO(...)` Census (Claim 1 — Partially Confirmed)
+
+Raw scan (`Select-String -Path crates/jx2-world/src/*.rs -Pattern "TODO\("`): **`46` matching lines / `48` `TODO(...)` tokens** (`visual_action.rs:11` carries `3` tokens).
+
+| Category | Lines / tokens | Locations | Disposition |
+| :--- | :---: | :--- | :--- |
+| Stale / already wired | `4` lines | `action_duration.rs:196`; `player_effect.rs:57,148` (`TODO(TASK-23-03A)`); `entity.rs:204` (`player_word_ee` already read at `crates/jx2-screens/src/host/role_status_hud.rs:253`) | Remove stale markers in `TASK-11-08` |
+| Stale leap marker | `1` line | `world.rs:3176` (`TODO(FEAT-13-07-LEAP)`) — 3-phase leap already wired at `entity.rs:260` (`compute_leap_trajectory`) and `sync.rs:2035-2053` | Remove stale marker in `TASK-11-08` |
+| Already tasked by `R-09` | `2` lines | `pk.rs:108,270` (`TODO(TASK-23-01B)`) | Owned by `TASK-13-23` (`R-09`) |
+| Out of scope (`R-15A`) | `1` line | `player_effect.rs:107` (`.3e` rendering) | Deferred to `R-15A` |
+| Remote `KPlayer` (`TODO(FEAT-11-06-51)`) | `6` lines | `relation.rs:431`, `sync.rs:252,255`, `team.rs:7`, `visibility.rs:125,144` | Owned by `TASK-11-08` |
+| Remaining FEAT-11 markers | `12` lines | `entity.rs:518,522`; `sync.rs:41,206,1110,1117,1438,1504,1517,1786`; `world.rs:1034,1064` (`sync.rs:1504` `FEAT-11-05F` Run sync and `sync.rs:1517` `FEAT-11-05D` alive resync are owned by `TASK-11-08`) | Keep tracked; two closed by `TASK-11-08` |
+| Remaining FEAT-13/14/12 markers | `20` lines | `action_duration.rs:9`; `entity.rs:195,198,201,209,211,213,503,508,511,519,532,538,545`; `fsm.rs:12`; `sync.rs:205,2545,2580`; `visual_action.rs:11,12` | Keep tracked under FEAT-13/14/12 |
+
+**Remote `KPlayer` (`S2C 0x58`):** `0x004ec8c0` is registered in the S2C dispatch table at `0x004e1b13` (`[edx+0x160]`) and allocates a `KPlayer` in `g_PlayerSet` (`0x009be464`) for remote player sync. `relation.rs`, `team.rs`, and `visibility.rs` currently treat remote `KPlayer` counterparts as `Unavailable` and return `ConservativeUnknown` / `Unavailable`.
+
+---
+
+## 2. `S2C 0x23..0x27` Field & Handler Parity (Claim 2 — Partially Confirmed with RE Corrections)
+
+### 2.1 `S2C 0x23` (`0x004e2a90..0x004e3046`)
+
+| Field | Legacy target / behavior | Verdict |
+| :--- | :--- | :--- |
+| `raw_0b` (`+0x0b`) | Unread wire byte (padding) | **Refuted** (not a gap) |
+| `stat_fd` (`+0xfd`), `stat_105` (`+0x105`) | Legacy double-writes into `KNpc+0x38d4` / `KNpc+0x38d8`; later `stat_101`/`stat_109` overwrite the same slots (`stat_d4`/`stat_d8`) | **Refuted** (legacy overwrite/padding, not gaps) |
+| `player_word_ee` (`+0xee`) | Already read at `crates/jx2-screens/src/host/role_status_hud.rs:253` (`i32::from(... as i16)`) | **Refuted** (already read) |
+| `field_2f` (`+0x2f i16`) | -> `KNpc+0x38b0`, `8` `.text` xrefs | **Confirmed unread** |
+| `field_33` (`+0x33 i16`) | -> `KNpc+0x38c4`, `2` `.text` xrefs | **Confirmed unread** |
+| `feature_flags` (`+0xec u16`) | Bits `0,1,2,4,5,6,7` -> `0x9be5f9/fa/fb/fd/60a/610/614` (all with live `.text` readers) | **Confirmed unread** |
+| `stat_f9` (`+0xf9 u32`) | -> `KNpc+0x38cc`, `4` xrefs | **Confirmed unread** |
+| `stat_d4` / `stat_d8` (`stat_101`/`stat_109`) | -> `KNpc+0x38d4/+0x38d8`, `6`/`5` xrefs | **Confirmed unread** |
+
+### 2.2 `S2C 0x24` (`0x004e3050..0x004e3b00`)
+
+| Region / field | Legacy handler behavior | Verdict |
+| :--- | :--- | :--- |
+| `stats_3d_41[0]` (`+0x3d u8`) | `SetAttribute(0x99)` (`0x4e327e`) | Confirmed unread |
+| `stats_3d_41[1]` (`+0x3e u8`) | `SetAttribute(0x9a)` (`0x4e329b`) | Confirmed unread |
+| `stats_3d_41[2..4]` (`+0x3f..+0x40 i16`) | `SetAttribute(0x2d)` (`0x4e32b8`) | Confirmed unread |
+| `stats_3d_41[4]` (`+0x41 u8`) | `SetAttribute(0x9f)` (`0x4e3593`) | Confirmed unread |
+| `aux_flags_57_5d[2]` / `[3..7]` (`+0x59 i8`, `+0x5a u32`) | `KNpcRes::0x4fb870(i8, u32 == local_id ? 0 : u32)` (`0x4e35b3..0x4e35ed`), writes `KNpcRes+0x2428` | Confirmed unread |
+| `tong_banner_raw` (`+0x76 u32`) | For `NpcKind::Player` (`+0x108 == 5`): `genre = (raw >> 16) as u8`, `detail = (raw & 0xffff) as u16` -> `KTitleManager::0x5b20f0(genre, detail)` (`0x4e384e..0x4e389e`) copies title string `+0x0a` into `KNpc+0x118` (`active_title`) | Confirmed unread |
+| `command_params[0..5]` (`+0x43..+0x53`) | `0x4e3662..0x4e36fc` forwards all `5` params to `KNpc::SendCommand` (`0x49ebd0`) when `g_DoingToCmd[doing] == 3` (`0x875200`), else `[0..3]` + `0, 0` | Confirmed partial (only 3 forwarded) |
+| `slots_19_21` (`0x4e32dd..0x4e3425`) | Rust `equipment_from_raw` already maps `[0..5]`; refinements: `flags_3a & 0x1000` passed to `0x4a9820`/`0x4a9930` for head/body/bottom (`+0x19/+0x1b` slot 0, `+0x1d/+0x1f` slot 1, `+0x28/+0x2a` slot 2); weapon `+0x21` passed unmasked with `byte[+0x27]` (`KNpc+0x2da`) to `0x4a99f0`; horse `+0x23` masks `(val & 0xf800)` | Partially mapped; refinements confirmed |
+
+### 2.3 `S2C 0x25` (`0x004e47b0..0x004e50d6`)
+
+| Field / behavior | Legacy behavior | Verdict |
+| :--- | :--- | :--- |
+| `flags2 >> 5` | `0x4e48dd..0x4e48f6` only reads bit `0` and `(flags2 >> 1) & 0x0f` | **Refuted** (no consumer) |
+| `doing_hint > 2` | `0x4e4ab7..0x4e4acd` only handles `1` and `2`, default no-op | **Refuted** (no consumer) |
+| Alive mismatch (`flags1 & 0x10`) | `0x4e4a29..0x4e4aa4`: `local_alive = !IsDoing(5) && !IsDoing(6)`; mismatch sends `SendCommand(9)` (`Revive`) if `server_alive != 0`, else `SendCommand(8, force=1)` (`Death`) | **Confirmed gap** (Rust only increments `unhandled_subcommands`) |
+| Large non-local delta `51..=200` MPS | Legacy dispatches `SendCommand(2)` (`m_Doing == 1` unifies Walk/Run via `run_mode` flag `0x100`) | **Confirmed mismatch** (Rust hardcodes `Walk`; must respect `entity.run_mode`) |
+
+### 2.4 `S2C 0x26` (`0x004e50e0..0x004e526a`, `KNpc::ProcessCommand` `0x0049f6b0`, jump table `0x0049f9a4`, `OnDoing` `0x008733f8`)
+
+- **Speculative KnockBack/Drag trajectory claim refuted:** `cmd 0x15` (`0x4a53a0 -> doing 22`, `OnDoing[22] 0x4a6700 -> DoStand`); `cmd 0x16` (`0x4a53d0 -> doing 23`, calls `KSkillManager::GetSkill(param_x, 1, 1, 0)` `0x46ce80`, `OnDoing[23] 0x4a6720 -> ret` no-op); `cmd 0x17` (`0x4a54b0 -> doing 24`, `OnDoing[24] 0x4a6730 -> DoStand`). Neither `cmd 0x16` nor `cmd 0x17` computes a displacement trajectory. The Rust bug at `world.rs:3064-3097` is requiring `target_mps` on `doing 22/23/24` (resetting to `Stand` when absent) and immediately resetting `doing 23` to `Stand`.
+- **Local-player whitelist** (`0x4e512c..0x4e51db`): `{0x01, 0x05, 0x06, 0x07, 0x0a, 0x0b, 0x0e, 0x11, 0x12, 0x15, 0x16, 0x17, 0x18, 0x19}`; `cmd 0x03 | 0x19` forward `param4/param5` (`skill_params`).
+
+| `cmd` | `SetDoing` | `param_x / param_y / param_z` usage |
+| :---: | :---: | :--- |
+| `0x0e` | `13` (`SpecialSkill`) | none |
+| `0x0f` | `17` (`RunAttack`) | `[x, y]` |
+| `0x11` | `19` (`JumpAttack`) | `[x, y, z]` |
+| `0x13` | `20` (`Revive`) | `[x, y, z]` |
+| `0x14` | `21` (`Stall`) | `[x, z]` |
+| `0x15` | `22` (`MovePos`) | none |
+| `0x16` | `23` (`KnockBack`) | `[x]` (skill id to `GetSkill(param_x, 1, 1, 0)` `0x46ce80`) |
+| `0x17` | `24` (`Drag`) | `[x, p4]` |
+| `0x1a` | `25` (`Special4`) | `[x, y]` |
+| `0x1b` | `28` (`Pet`) | `[x, y]` |
+| `0x1d` | `26` (`None2`) | `[x]` |
+| `0x1e` | `27` (`RunAttackMagic`) | none |
+
+### 2.5 `S2C 0x27` (`0x004e5270 -> KNpc::SendClientCommand` `0x0049d170`, jump table `0x0049eb70`, `cmd_state 1..=20`)
+
+- `param3` (`[ebp-0x20]`) is read only by `cmd_state == 0x14` (`0x49e280`/`0x49e28f`: `skill_id = param3 & 0xffff`, `skill_level = param3 >> 16`) and the epilogue `0x49eb2f`.
+
+| `cmd_state` | VA | Legacy behavior |
+| :---: | :--- | :--- |
+| `2` | `0x49d35b` | 14-state gate + `0x4a40f0` (ignores `param2`/`active_cast`) |
+| `7` | `0x49d7b9` | `KNpcRes::0x4f9340` overhead bubble |
+| `8` | `0x49d7de` | Burst hit when `doing in {7,8}` and `active_skill == param1` |
+| `0x0a` | `0x49da77` | `0x4a56e0` idle (`doing 12`) |
+| `0x10` | `0x49e139` | `SetFlag(2)` |
+| `0x11` | `0x49e151` | Type-25 skill validate `0x5958e0` |
+| `0x12` | `0x49dbd3` | One-shot `.3e`/`0x550140` + SFX `0x45d780` |
+| `0x13` | `0x49d690` | `0x4ad010(0)` + `0x4acdd0` (`doing 27`) |
+| `0x14` | `0x49e279` | Client skill/missile cast using `param3` & target `(param1, param2)` |
+
+---
+
+## 3. `NpcDoing 13..=28` `KNpc::Paint` Mapping (`0x004a2574`) & Per-Skill `.ani` (Claim 3 — Confirmed)
+
+| `doing` | `KNpc::Paint` branch | Legacy action / clip resolution | Rust current (`fsm.rs:121-161`, `render_bridge.rs:2216-2224`) |
+| :---: | :--- | :--- | :--- |
+| `13` `SpecialSkill` | `0x004a1697` | `0x463760` per-skill `.ani` | `Attack1` fallback; per-skill wired |
+| `14` `Special1` | `0x004a1753` | `0x463760` per-skill `.ani` | `CritAttack` fallback; per-skill wired |
+| `15` `Special2` | `0x004a17b1` | `0x463760` per-skill `.ani` | `CritAttack` fallback; per-skill wired |
+| `16` `Special3` | `0x004a17c9` | `0x463760` per-skill `.ani` | `CritAttack` fallback; per-skill wired |
+| `17` `RunAttack` | `0x004a16f5` | `0x463760` per-skill `.ani` | `Attack1`; **per-skill missing in `render_bridge.rs:2216-2224`** |
+| `18` `ManyAttack` | `0x004a21c0` | flag-only `0x4a21c0` | `Attack2` |
+| `19` `JumpAttack` | `0x004a20e0` | `0x004fb690` | `CritAttack` |
+| `20` `Revive` | `0x004a1567` | `0x46ce80 + 0x4ae9a0` | `GetUp` |
+| `21` `Stall` | `0x004a112f` | looping `0x4ae9a0` | `NormalStand` |
+| `22` `MovePos` | `0x004a1567` | `0x46ce80 + 0x4ae9a0` | `GetUp` |
+| `23` `KnockBack` | `0x004a15fc` | `0x46ce80 + 0x4ae9a0` | `Knockback` |
+| `24` `Drag` | `0x004a15fc` | `0x46ce80 + 0x4ae9a0` | `Knockback` |
+| `25` `Special4` | `0x004a2139` | looping `0x4ae9a0` | `CritAttack` |
+| `26` `None2` | `0x004a21c0` | flag-only `0x4a21c0` | `Attack2` |
+| `27` `RunAttackMagic` | `0x004a16f5` | `0x463760` per-skill `.ani` | `Attack1`; **per-skill missing in `render_bridge.rs:2216-2224`** |
+| `28` `Pet` | `0x004a2156` | `0x463760` per-skill `.ani` | `NormalStand`; **per-skill missing in `render_bridge.rs:2216-2224`** |
+
+---
+
+## 4. `npcs.txt` 53-Column Census & `ai_drop_configs` (Claim 4 — Confirmed with Client-vs-Server Split)
+
+- `settings_c.pak:\settings\npcs.txt` (`g_FileNameHash` `0x38ebcb17`, 635,528 B, 3,893 lines, 53 data cols `0..=52`); `KNpcTemplate::Init` (`0x005b2e70..0x005b3b10`) reads all 53 (`0x01..=0x35`).
+- Rust `crates/jx2-world/src/template.rs:66-125` parses 14 cols; `ai_drop_configs` / `combat_config` has `0` production callers.
+
+| Group | Columns (0-based) | Consumer side |
+| :--- | :--- | :--- |
+| Parsed by Rust today | `0,1,2,3,4,5,6,7,8,10,11,23,24,38` (14) | Client template fields / reaction budgets |
+| Client-relevant missing | `9`; `12..=22`; `39` `Level`; `42` `AttackInterval`; `43` `Boss`; `44` `TurnWhenTalk`; `45` `RecoverLife`; `46` `BossCfg` | Client (`TASK-11-09`) |
+| Server-only AI/drop/exp/script | `25..=38` (minus `38` drop count), `40..=41`, `47..=52` (AI, drop table paths, exp/reward, scripts) | Server-side; retire `ai_drop_configs`/`combat_config` |
+
+---
+
+## 5. `object.txt` 11-Column Schema, `KObj` Consumers & `S2C 0x2d` (`0x004e6040 -> 0x00507d70`) (Claim 5 — Confirmed)
+
+- `\settings\object.txt` (`g_FileNameHash` `0xae71ff87`, `settings_c.pak`, 8,263 B, 95 lines, 12 cols); `\settings\obj\objdata.txt` absent from all 15 PAKs.
+- `KObjData::Load` (`0x005f4430..0x005f4760`) reads 0-based cols `0..=10` (1-based `1..=11`): `Name, Kind, Obstacle, LifeTime, Layer, Height, Scale, Mesh, Mtl, Image/SFX, Sound`; skips 0-based col `11` (`Script`).
+- `KObj::SetState` (`0x005eaa80`): writes `+0x30`, dispatches `kind == 1` (`0 -> 0x5eab60`, `1 -> 0x5eab20`), `kind == 7` (`0 -> 0x5eabc0`, `1 -> 0x5eab90`), `kind == 9` (`state == 1` copies `+0x34 -> +0x38`). `param0` formats `"%d%s"` when `kind == 3 && param0 > 0` (`0x004e5f7b`).
+- `S2C 0x2d` (`0x004e6040`): on unknown `obj_id`, inserts a `(0, 0)` stub via `ClientAdd` (`0x004f2280`) **and** sends the 6-byte `C2S 0x26/0x08` (`[0x26, 0x08, obj_id_le32]`) via `0x00507d70`.
+
+---
+
+## 6. Unreferenced NPC/Obj Config Tables Census (Claim 6 — Partially Confirmed; 7 Present / 3 Rule-8 Absent)
+
+| Virtual path | `g_FileNameHash` | PAK presence (out bytes) | Size / lines | `.rdata` VA | Loader / startup call-site VA | Schema summary | Disposition |
+| :--- | :---: | :--- | :--- | :---: | :---: | :--- | :--- |
+| `\settings\npcres\冒血相关.txt` | `0x0866e1c4` | `settings.pak` (2,306), `shiina.pak` (2,306) | 2,306 B / 191 | `0x00867380` (`0x008673b8`) | `0x0047ed04` / `0x0047ed4d` | INI sections (`[EXP_ADD]` etc.: `Time=27`, `Speed=1`, `AccStartTime`, `AccTime`, `Acc`, `Dir`, `HOffset`) | Client-active PAK table to wire (`TASK-11-09`) |
+| `\settings\npcres\动作编号表.txt` | `0x062c0b4f` | `settings.pak` (5,187), `shiina.pak` (5,185), `update_c.pak` (5,187) | 5,187 B / 212 | `0x00866d88` (`0x00866ea0`) | `0x0047ba3f` -> `0x51f100` (`KNameList::Init`) | TSV 2 cols (`Action`, canonical action name) | Client-active PAK table to wire (`TASK-11-09`) |
+| `\settings\npcres\变身后动作表.txt` | `0x6a75b284` | `settings.pak` (3,182), `shiina.pak` (3,180) | 3,182 B / 180 | `0x00866ec0` | `0x0047d01c` | TSV 2 cols (`主角动作名称`, `怪物动作对应`) | Client-active PAK table to wire (`TASK-11-09`) |
+| `\settings\npcres\图形常用动画名称.txt` | `0x72c79b6d` | `settings.pak` (2,814), `shiina.pak` (2,812), `update_c.pak` (2,814) | 2,814 B / 226 | `0x00866da8` | `0x0047ba5a` -> `0x51f100` (`KNameList::Init`) | TSV 1 col (`Action`) | Client-active PAK table to wire (`TASK-11-09`) |
+| `\settings\npcres\摆摊模型级别表.txt` | `0x50ddecad` | `settings.pak` (2,078), `shiina.pak` (2,076) | 2,078 B / 8 | `0x00866f8c` | `0x0047d63b` | TSV 13 cols (`Level` + 4 body types × `*_mesh/*_mtl/*_ani`) | Client-active PAK table to wire (`TASK-11-09`) |
+| `\settings\npc_wuxing.txt` | `0xf3e15536` | `settings.pak` (16,927), `settings_c.pak` (16,927), `shiina.pak` (16,927) | 16,927 B / 345 | `0x00872da0` | `0x004926ce` -> `0x5b2e70` (`KNpcTemplate::Init`) | TSV 11 cols (name + 5 attack + 5 defense five-element `%` modifiers) | Client-active PAK table to wire (`TASK-11-09`) |
+| `\settings\npc\npc_settings.ini` | `0x5f5b326b` | `shiina.pak` only (517) | 517 B / 24 | `0x00872f20` | `0x00492c99` | INI `[Recover]`/`[MoveRule]`/`[Pick]` loaded into `KNpcSet+0x1277e4..+0x1277fc` | Server-only AI config; no client runtime consumer |
+| `\settings\npcres\动作特效表.txt` | `0xe940cca2` | Absent from all 15 PAKs + loose disk | — | `0x00866c30` | `0x0047388b` | — (loader exists, file absent) | Rule-8 double-negation absent |
+| `\settings\obj\money_obj.txt` | `0x4e83b7eb` | Absent from all 15 PAKs + loose disk | — | `0x00875464` | `0x004f204d` | — (loader exists, file absent) | Rule-8 double-negation absent |
+| `\settings\obj\obj_name_color.ini` | `0x95c38bd1` | Absent from all 15 PAKs + loose disk | — | `0x00875480` | `0x004f2084` | — (fallback `0x008f9494` palette) | Rule-8 double-negation absent; fallback already matched in Rust `obj.rs:120` |

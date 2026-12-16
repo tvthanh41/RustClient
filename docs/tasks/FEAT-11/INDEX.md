@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 110 | 110 | 0 | 0 |
+| 112 | 110 | 0 | 2 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -21,6 +21,8 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-05](Task-11-05.md) | Network entity synchronization | [x] Completed |
 | [TASK-11-06](Task-11-06.md) | Entity visual bridge (parent plan) | [x] Completed |
 | [TASK-11-07](Task-11-07.md) | Simulation tick and application integration (parent plan) | [x] Completed |
+| [TASK-11-08](Task-11-08.md) | S2C 0x23..0x27 unread fields, remote KPlayer 0x58 & stale TODOs | [ ] Planned |
+| [TASK-11-09](Task-11-09.md) | NpcDoing 13..=28 KNpc::Paint parity, npcs.txt columns & 6 active NPC tables | [ ] Planned |
 
 ## Task-11-04 sub-tasks
 
