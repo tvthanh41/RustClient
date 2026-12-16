@@ -6,8 +6,8 @@
 > - **Báo cáo RE đầy đủ (bắt buộc đọc trước khi code):** [`RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Crate đích:** `crates/jx2-ui` (mới) — phụ thuộc `jx2-vfs`, `jx2-data`, `jx2-text`, `jx2-render`, `jx2-app`, `jx2-audio`
 > - **Branch tính năng (chỉ tạo sau khi User duyệt):** `feat/FEAT-10-widget-framework`
-> - **Trạng thái tổng:** `14/18 task` — **Task-10-01..10-14 hoàn thành 100%** (2026-11-09); bao gồm hoàn thiện Measure Pass & Chuẩn hoá phân cấp Dock (B8), sửa lỗi `DummyWnd` và Render Demo thành công 3 giao diện F3, F4, F5.
-> - **Aggregate Counts:** Total: 18 | Completed: 14 | In Progress: 0 | Planned: 4
+> - **Trạng thái tổng:** `14/19 task` — **Task-10-01..10-14 hoàn thành 100%** (2026-11-09); bao gồm hoàn thiện Measure Pass & Chuẩn hoá phân cấp Dock (B8), sửa lỗi `DummyWnd` và Render Demo thành công 3 giao diện F3, F4, F5.
+> - **Aggregate Counts:** Total: 19 | Completed: 14 | In Progress: 0 | Planned: 5
 
 ---
 
@@ -33,7 +33,8 @@
 | **Task-10-16** | `[ ] Planned` | 4 — Parity (`R-05B`) | **Defer Popup Rendering Above Siblings & Overlays with Viewport Clamp/Flip (DropDownList & PopupButtonMenu)** (`Origin: R-05B`, [Task-10-16.md](Task-10-16.md)) | Medium | Task-10-15 | Post-overlay popup draw pass + shared viewport clamp/flip for draw & hit-test |
 | **Task-10-17** | `[ ] Planned` | 4 — Parity (`R-05B`) | **KMouseOver Tooltip Parity (400 ms Delay, Word-Wrap, Rich-Text Colors & Cell-Aware WndObjectMatrix Dynamic Resolver)** (`Origin: R-05B`, [Task-10-17.md](Task-10-17.md)) | Medium | Task-10-16 | `400 ms` `HOVER_DEFAULT`; `MIN=156/MAX=300` word-wrap; preserve rich-text colors; cell-aware dynamic resolver |
 | **Task-10-18** | `[ ] Planned` | 4 — Parity (`R-05B`) | **Register Missing 2D WndClass Variants, WndJigsaw/Single & LayoutLoader Untyped-Layout Parity** (`Origin: R-05B`, [Task-10-18.md](Task-10-18.md)) | Medium | Task-10-15 | `"WndJigsaw"` alias; 13 pure-2D `WndClass` variants; untyped `[Main]` layout detection in loaders |
-| **TỔNG** | **14/18** | | | **72.0** | | Total: 18 \| Completed: 14 \| In Progress: 0 \| Planned: 4 |
+| **Task-10-19** | `[ ] Planned` | 4 — Parity (`R-15B`) | **Register KWndModel, KWndModel_Dice & KWndEffect 3D UI Widget Classes and Unified ModelView/EffectView ExternalQuad Specs** (`Origin: R-15B`, [Task-10-19.md](Task-10-19.md)) | Medium | Task-10-18 | Register `KWndModel`/`KWndModel_Dice`/`KWndEffect` classes + `ModelView`/`EffectView` `ExternalQuad` specs via `DawnUiShell::set_model_view`/`set_effect_view` |
+| **TỔNG** | **14/19** | | | **72.0** | | Total: 19 \| Completed: 14 \| In Progress: 0 \| Planned: 5 |
 
 > **Ghi chú lệch kế hoạch:** tài liệu FEAT-10 gốc ước lượng 6 task/30 h. Sau nghiên cứu thực địa (RE-FINDINGS), khối lượng tăng lên **10 task/49 h** vì phải bổ sung: layout engine (`Dock/Stack/Canvas`), render pipeline UI, ScrollBar/List, ObjectMatrix/Drag-Drop tách riêng, và Shell/loader. Đây là **điều chỉnh có bằng chứng**, không phải mở rộng tùy tiện.
 

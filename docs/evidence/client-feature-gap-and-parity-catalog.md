@@ -602,3 +602,25 @@ See [`docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md`
    - **Shadows:** `\image\player\Texture\Shadow.png` (`0x5952fa62`, 4,005 B PNG) IS present in `image.pak` & `shiina.pak`, and all 5 `shadow_{s,m,l,xl,long}.ini` point to it; `ensure_shadow_texture` (`world_renderer.rs:1776-1780`) rejects `.png` (`.tga`-only), forcing 100% radial blob fallback.
    - **`DecorateEffectInfo.ini` (`0xfddb46aa`):** Present at 255 KB (`settings.pak`), 304 KB (`update_c.pak`), and **388 KB (`shiina.pak`)**; loaded in `z_unpacked.exe` with 0 hits in `crates/`.
 4. **Output tasks:** `TASK-06-08` (`FEAT-06`), `TASK-07-10` (`FEAT-07`).
+
+---
+
+## Addendum (2026-12-16) — R-15B Validation Corrections & Final U-GAP-6 Closure
+
+See [`docs/evidence/cosmetics-dds-spr-and-3d-ui-preview-contract.md`](cosmetics-dds-spr-and-3d-ui-preview-contract.md) for full binary/PAK/source anchors.
+
+1. **`U-GAP-6` is now 100% RESOLVED across `R-15A` + `R-15B` (and `U-2` resolved):**
+   - `R-15B` closes the final cosmetics/DDS/3D-UI-preview slice of `U-GAP-6`.
+   - `U-2` (`3d-skinning-material-and-player-equip-sync.md` §6 `S2C 0x34` tag `0x0b` / `extra_slots` rendering) is resolved: `extra_slots[0..6]` map to `Cap_%d`, `Cloth_%d`, `Foot_%d` in `DecorateEffectInfo.ini` (`0xfddb46aa`).
+2. **Claim 6 refutation & `portrait.ini` absence:**
+   - All 16 hero body-part tables (`{标准男,魁梧男,性感女,娇小女}主角{头部,躯体,下身,坐骑}.txt`) are **already dynamically loaded** by `NpcResRegistry::load_from_vfs` (`npcres.rs:703-728`) via `人物类型.txt`; the catalog's "unreferenced" flag was a string-grep false positive.
+   - `\settings\portrait.ini` (`0x650416`, caller `0x622f46`) is **absent from all 15 shipped 2021 PAKs** (`0` hits) and `crates/`; it requires an optional parser with graceful fallback.
+3. **Claim 3 schema corrections:**
+   - `packed_23` (`WorldEntity::decoded_mantle`, `0x49a3c0 -> 0x49ab70 -> 0x4fb590`) is **NOT a cloth mantle mesh** — it resolves **Weapon Effect Active** from `\settings\weaponeffect\weapon_effect_active_info.txt` (`0x5c150e`) and attaches the `.3e` effect to `KNpcRes+0xe64`.
+   - `equipment.extra_slots[0..6]` (`S2C 0x24` / `S2C 0x34` tag `0x0b`, `0x4a9a60 -> 0x4fb180 -> 0x5f19d0`) are **NOT a cloak** — they store `3 x 2` decorative `.3e` effect slots formatted via `0x8fb000..0x8fb040` as **`Cap_%d`, `Cloth_%d`, `Foot_%d`** in `\settings\npcres\DecorateEffectInfo.ini` (`0xfddb46aa`).
+   - `WorldState::mount_aura` (`S2C 0x24` `+0xc3..+0xc7`) resolves via `0x8fb060` as **`Horse_%d`** in `\settings\npcres\DecorateEffectInfo.ini`.
+   - Wings (`翅膀`) have `0` dedicated binary subsystem hits in `z_unpacked.exe` and `represent3.dll` (data-driven via `DecorateEffectInfo.ini` / `DecorateModelInfo.ini` slots).
+4. **Claim 1/2 DDS `.spr` corpus census:**
+   - `decode_dds` (`crates/jx2-render/src/spr.rs:658-778`), `external_dds_path` (`:570-599`), and `decode_external_dds_frame` (`:602-649`) have `0` external production callers; all 4 production `.spr` decode sites reject/fail `is_dds_spr()`.
+   - Shipped 2021 PAK census across 8 archives (`ui`, `uimage`, `spr`, `image`, `resource`, `maps`, `update_c`, `shiina`) sampled **`4,355` classic `.spr` (`bNewSpr == 0`)**, **`0` DDS `.spr` (`bNewSpr != 0`)**, and **`0` standalone `.dds` files**. A unified `decode_frame_with_vfs` seam closes the 4 rejection sites cleanly.
+5. **Output tasks:** `TASK-07-11` (`FEAT-07`), `TASK-10-19` (`FEAT-10`), `TASK-15-46` (`FEAT-15`).

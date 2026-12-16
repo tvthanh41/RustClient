@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 117 | 96 | 0 | 21 |
+| 118 | 96 | 0 | 22 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -123,3 +123,4 @@
 | [TASK-15-43](Task-15-43.md) | Wire PAK-Backed Guild/Tong Sub-Screens & UiTongTotem, Party Scroll, 11-Action Player Menu, Master-Prentice Refresh & Incoming Interactive Prompt (`Origin: R-12B`) | [ ] Planned | [TASK-15-42](Task-15-42.md), [TASK-17-13](../FEAT-17/Task-17-13.md), [TASK-17-14](../FEAT-17/Task-17-14.md) |
 | [TASK-15-44](Task-15-44.md) | Wire F11 KUiTaskCan & SCRIPT_QUEST_* Controls, NPC Talk Portrait Binding, DiceWeave/Bounty/Roll Payloads & Pop/LargeMsg Consumers (`Origin: R-13`) | [ ] Planned | [TASK-05-19](../FEAT-05/Task-05-19.md), [TASK-05-20](../FEAT-05/Task-05-20.md), [TASK-15-31](Task-15-31.md), [TASK-15-37](Task-15-37.md), [TASK-16-07](../FEAT-16/Task-16-07.md), [TASK-16-09](../FEAT-16/Task-16-09.md) |
 | [TASK-15-45](Task-15-45.md) | Wire WorldSearchCatalog & WorldMapSearchState, Regional map_links/map_traffic Overlays, Minimap Controls & PAK-Backed KUiInputPos (0xbbf575a6) (`Origin: R-14`) | [ ] Planned | [TASK-12-07](../FEAT-12/Task-12-07.md) |
+| [TASK-15-46](Task-15-46.md) | Upgrade RolePreviewRenderer (Full Gear/Cosmetics/Live F3 Equip/Shared Renderer) and Wire KUiIbPreview, F3 Tab 2 PetView, KWndNpcView, KWndModel/Dice & KWndEffect (`Origin: R-15B`) | [ ] Planned | [TASK-07-11](../FEAT-07/Task-07-11.md), [TASK-10-19](../FEAT-10/Task-10-19.md), [TASK-15-26](Task-15-26.md), [TASK-15-41](Task-15-41.md) |
