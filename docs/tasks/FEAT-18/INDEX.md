@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 17 | 15 | 0 | 2 |
+| 19 | 15 | 0 | 4 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -25,3 +25,5 @@
 | [TASK-18-02-01](Task-18-02-01.md) | Batch Low fidelity fixes — Lua 4.0 `tinsert`/`tremove` `t.n` sync and `/auto` full-width space normalization | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | — |
 | [TASK-18-09](Task-18-09.md) | Wire SwitchTarget::Pk (F9/Ctrl+H) & Consolidate pk.rs Spar/Enmity/PK-Mode Builders (`Origin: R-09`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | — |
 | [TASK-18-10](Task-18-10.md) | Wire Auto-Buff & Auto-Pickup Evaluators into GameSession::step_automation and /auto Command Toggles (`Origin: R-13`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | — |
+| [TASK-18-11](Task-18-11.md) | Harden Lua 4.0 runtime, add client-closure KLuaScript bindings, and complete KeyCode/VK mapping (`Origin: R-17`) | `[Complexity: High]` (`Hydrogen - High`) | `[ ]` Planned | [TASK-18-02-01](Task-18-02-01.md) |
+| [TASK-18-12](Task-18-12.md) | Wire ShortcutRuntime world/UI state, mouse shortcuts, remaining OpenTarget/SwitchTarget & ScriptHostCommand handlers in ScreenHost (`Origin: R-17`) | `[Complexity: High]` (`Hydrogen - High`) | `[ ]` Planned | [TASK-18-11](Task-18-11.md) |
