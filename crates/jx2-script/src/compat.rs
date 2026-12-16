@@ -86,9 +86,75 @@ end
 closefile = function(...)
     return nil
 end
+
+do
+    local next_tag = 100
+    local tag_mts = {}
+    local tag_methods = {}
+    local event_to_mm = {
+        index = "__index",
+        gettable = "__index",
+        settable = "__newindex",
+        newindex = "__newindex",
+        add = "__add",
+        sub = "__sub",
+        mul = "__mul",
+        div = "__div",
+        pow = "__pow",
+        unm = "__unm",
+        concat = "__concat",
+        lt = "__lt",
+        le = "__le",
+        eq = "__eq",
+        ["function"] = "__call",
+    }
+    newtag = function()
+        next_tag = next_tag + 1
+        local t = next_tag
+        tag_mts[t] = { __lua4_tag = t }
+        tag_methods[t] = {}
+        return t
+    end
+    settag = function(tbl, t)
+        if type(tbl) == "table" and tag_mts[t] ~= nil then
+            setmetatable(tbl, tag_mts[t])
+        end
+        return tbl
+    end
+    settagmethod = function(t, event, method)
+        local methods = tag_methods[t]
+        local mt = tag_mts[t]
+        if methods == nil or mt == nil then
+            return nil
+        end
+        local prev = methods[event]
+        methods[event] = method
+        local mm = event_to_mm[event]
+        if mm ~= nil then
+            mt[mm] = method
+        end
+        return prev
+    end
+    gettagmethod = function(t, event)
+        local methods = tag_methods[t]
+        if methods == nil then
+            return nil
+        end
+        return methods[event]
+    end
+    tag = function(val)
+        if type(val) == "table" then
+            local mt = getmetatable(val)
+            if type(mt) == "table" and mt.__lua4_tag ~= nil then
+                return mt.__lua4_tag
+            end
+        end
+        return type(val)
+    end
+end
 "#;
 
-/// Normalizes legacy Lua 4.0 syntax (`for k, v in tbl do`, implicit vararg `arg`, `%upvalue` guard)
+/// Normalizes legacy Lua 4.0 syntax (`for k, v in tbl do`, implicit vararg `arg`, `%upvalue` -> lexical)
 /// at the byte level so raw TCVN3/GBK bytes (`0x80..=0xFF`) in string literals pass through verbatim.
 /// See docs/evidence/lua-vm-and-script-bindings.md §3.4, §4 (`U-18-1`), and Addendum (2026-12-05).
 pub fn normalize_lua4_bytes(raw: &[u8]) -> Result<Vec<u8>, ScriptError> {
@@ -106,7 +172,8 @@ pub fn normalize_lua4_chunk(source: &str) -> Result<String, ScriptError> {
 
 /// Installs Lua 4.0 global stdlib shims (`getn`, `tinsert`, `tremove`, `sort`, `strfind`,
 /// `strlen`, `strsub`, `strlower`, `strupper`, `format`, `gsub`, `abs`, `floor`, `ceil`,
-/// `mod`, `random`, and sandboxed no-op `openfile`/`write`/`closefile`).
+/// `mod`, `random`, `newtag`, `settag`, `settagmethod`, `gettagmethod`, `tag`, and
+/// sandboxed no-op `openfile`/`write`/`closefile`).
 /// See docs/evidence/lua-vm-and-script-bindings.md §3.4.
 pub fn install_lua4_globals(lua: &Lua) -> Result<(), ScriptError> {
     lua.load(LUA4_GLOBALS_PREAMBLE)
@@ -142,6 +209,12 @@ impl<'a> Scanner<'a> {
 
             if is_ascii_whitespace(b) {
                 let next = skip_whitespace(self.raw, pos, end);
+                if self.raw[pos..next]
+                    .iter()
+                    .any(|&c| c == b'\n' || c == b'\r')
+                {
+                    prev_is_expr_value = false;
+                }
                 self.out.extend_from_slice(&self.raw[pos..next]);
                 pos = next;
                 continue;
@@ -149,6 +222,12 @@ impl<'a> Scanner<'a> {
 
             if b == b'-' && pos + 1 < end && self.raw[pos + 1] == b'-' {
                 let next = consume_comment(self.raw, pos, end);
+                if self.raw[pos..next]
+                    .iter()
+                    .any(|&c| c == b'\n' || c == b'\r')
+                {
+                    prev_is_expr_value = false;
+                }
                 self.out.extend_from_slice(&self.raw[pos..next]);
                 pos = next;
                 continue;
@@ -174,7 +253,9 @@ impl<'a> Scanner<'a> {
 
             if b == b'%' {
                 if !prev_is_expr_value && pos + 1 < end && is_ident_start(self.raw[pos + 1]) {
-                    return Err(ScriptError::UnsupportedLua4Upvalue { offset: pos });
+                    // Strip Lua 4.0 '%' upvalue prefix so Lua 5.4 resolves it as a lexical upvalue.
+                    pos += 1;
+                    continue;
                 }
                 self.out.push(b);
                 pos += 1;

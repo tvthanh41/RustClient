@@ -1,5 +1,7 @@
-use std::cell::{Ref, RefCell};
+use std::cell::{Ref, RefCell, RefMut};
+use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use jx2_vfs::VirtualFileSystem;
 use mlua::{MultiValue, Table, Value};
@@ -11,13 +13,200 @@ use crate::vm::ScriptVm;
 
 const AUTOEXEC_VFS_PATH: &str = "\\Ui\\autoexec.lua";
 
-/// Pairs `ScriptVm` with `ShortcutRegistry` and registers `0x008fbce8` Lua globals.
+/// Emote macro entry registered via `SetEmote`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmoteBinding {
+    pub key: String,
+    pub command: String,
+    pub message: String,
+    pub extra: Option<String>,
+    pub flag: i32,
+}
+
+/// Sound effect invocation recorded via `PlaySFX`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayedSfxEvent {
+    pub sfx_id: i32,
+    pub param1: i32,
+    pub param2: i32,
+    pub loop_flag: bool,
+    pub name: Option<String>,
+}
+
+/// Runtime UI/chat configuration state mutated by `0x008fbce8` `ScriptAuto` globals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeUiState {
+    pub recent_player_name: String,
+    pub current_channel_name: String,
+    pub chat_font_size: i32,
+    pub channel_text_colors: BTreeMap<String, (String, String)>,
+    pub me_text_color: Option<(String, String)>,
+    pub friend_text_color: Option<(String, String)>,
+    pub stranger_text_color: Option<(String, String)>,
+    pub emotes: BTreeMap<String, EmoteBinding>,
+    pub window_visibility: BTreeMap<String, bool>,
+    pub top_score_shown_count: u32,
+}
+
+impl Default for RuntimeUiState {
+    fn default() -> Self {
+        Self {
+            recent_player_name: String::new(),
+            current_channel_name: String::new(),
+            chat_font_size: 12,
+            channel_text_colors: BTreeMap::new(),
+            me_text_color: None,
+            friend_text_color: None,
+            stranger_text_color: None,
+            emotes: BTreeMap::new(),
+            window_visibility: BTreeMap::new(),
+            top_score_shown_count: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct TabFileData {
+    rows: Vec<Vec<String>>,
+    col_count: usize,
+}
+
+impl TabFileData {
+    fn parse(bytes: &[u8]) -> Self {
+        let mut rows = Vec::new();
+        let mut col_count = 0usize;
+        for raw_line in bytes.split(|&b| b == b'\n') {
+            let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+            if line.is_empty() {
+                continue;
+            }
+            let cols: Vec<String> = line
+                .split(|&b| b == b'\t')
+                .map(lua_bytes_to_string)
+                .collect();
+            col_count = col_count.max(cols.len());
+            rows.push(cols);
+        }
+        Self { rows, col_count }
+    }
+
+    fn get(&self, row_1based: i32, col: &TabColLookup) -> Option<&str> {
+        let row_idx = usize::try_from(row_1based.checked_sub(1)?).ok()?;
+        let row = self.rows.get(row_idx)?;
+        let col_idx = match col {
+            TabColLookup::Index(idx_1based) => usize::try_from(idx_1based.checked_sub(1)?).ok()?,
+            TabColLookup::Name(name) => {
+                let header = self.rows.first()?;
+                header
+                    .iter()
+                    .position(|h| h == name)
+                    .or_else(|| header.iter().position(|h| h.eq_ignore_ascii_case(name)))?
+            }
+        };
+        row.get(col_idx).map(String::as_str)
+    }
+}
+
+enum TabColLookup {
+    Index(i32),
+    Name(String),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct IniFileData {
+    sections: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+impl IniFileData {
+    fn parse(bytes: &[u8]) -> Self {
+        let mut sections: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+        let mut current = String::new();
+        let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+        for raw_line in bytes.split(|&b| b == b'\n') {
+            let line = lua_bytes_to_string(raw_line.strip_suffix(b"\r").unwrap_or(raw_line));
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with(';') || trimmed.starts_with('#') {
+                continue;
+            }
+            if let Some(sec) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                current = sec.trim().to_ascii_lowercase();
+                sections.entry(current.clone()).or_default();
+                continue;
+            }
+            if let Some((k, v)) = trimmed.split_once('=') {
+                sections
+                    .entry(current.clone())
+                    .or_default()
+                    .insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
+            }
+        }
+        Self { sections }
+    }
+
+    fn get(&self, section: &str, key: &str) -> Option<&str> {
+        self.sections
+            .get(&section.trim().to_ascii_lowercase())
+            .and_then(|sec| sec.get(&key.trim().to_ascii_lowercase()))
+            .map(String::as_str)
+    }
+}
+
+/// World/VFS state owned by [`ShortcutRuntime`] for `KLuaScript` globals (`TabFile_*`, `IniFile_*`,
+/// `Say`, `Talk`, `GetPos`, `PlaySFX`, `AddLocalNews`).
+#[derive(Debug, Default)]
+pub struct LuaScriptWorldState {
+    vfs: Option<Arc<VirtualFileSystem>>,
+    registered_tab_bytes: BTreeMap<String, Vec<u8>>,
+    registered_ini_bytes: BTreeMap<String, Vec<u8>>,
+    tab_files: BTreeMap<String, TabFileData>,
+    ini_files: BTreeMap<String, IniFileData>,
+    pub player_pos: (i32, i32, i32),
+    pub say_log: Vec<String>,
+    pub talk_log: Vec<Vec<String>>,
+    pub local_news: Vec<String>,
+    pub played_sfx: Vec<PlayedSfxEvent>,
+}
+
+impl LuaScriptWorldState {
+    pub fn tab_file_row_count(&self, key: &str) -> Option<usize> {
+        self.tab_files
+            .get(&normalize_resource_key(key))
+            .map(|t| t.rows.len())
+    }
+
+    pub fn ini_file_value(&self, key: &str, section: &str, entry: &str) -> Option<&str> {
+        self.ini_files
+            .get(&normalize_resource_key(key))
+            .and_then(|ini| ini.get(section, entry))
+    }
+
+    fn resolve_bytes(&self, path: &str, is_ini: bool) -> Option<Vec<u8>> {
+        if !crate::vm::is_safe_vfs_path(path) {
+            return None;
+        }
+        let norm = normalize_resource_key(path);
+        let registered = if is_ini {
+            self.registered_ini_bytes.get(&norm)
+        } else {
+            self.registered_tab_bytes.get(&norm)
+        };
+        if let Some(bytes) = registered {
+            return Some(bytes.clone());
+        }
+        let vfs = self.vfs.as_ref()?;
+        vfs.read_file(path).ok()
+    }
+}
+
+/// Pairs `ScriptVm` with `ShortcutRegistry` and registers `0x008fbce8` + `0x008fa040` Lua globals.
 /// Intentionally exposed `public API for FEAT-18` (consumed by `jx2-screens` in TASK-18-06/07/08).
 /// See `docs/evidence/shortcut-key-centre-and-esc.md` §1–§3 and Addendum (2026-12-05).
 pub struct ShortcutRuntime {
     vm: ScriptVm,
     registry: Rc<RefCell<ShortcutRegistry>>,
     outbox: Rc<RefCell<Vec<ScriptHostCommand>>>,
+    ui_state: Rc<RefCell<RuntimeUiState>>,
+    world_state: Rc<RefCell<LuaScriptWorldState>>,
 }
 
 impl ShortcutRuntime {
@@ -26,21 +215,89 @@ impl ShortcutRuntime {
         let vm = ScriptVm::new()?;
         let registry = Rc::new(RefCell::new(ShortcutRegistry::new()));
         let outbox = Rc::new(RefCell::new(Vec::new()));
+        let ui_state = Rc::new(RefCell::new(RuntimeUiState::default()));
+        let world_state = Rc::new(RefCell::new(LuaScriptWorldState::default()));
 
         let globals = vm.lua().globals();
         register_registry_mutators(vm.lua(), &globals, &registry)?;
         register_host_emitters(vm.lua(), &globals, &outbox)?;
-        register_script_auto_compat(vm.lua(), &globals)?;
+        register_script_auto_compat(vm.lua(), &globals, &ui_state, &outbox)?;
+        register_kluascript_globals(vm.lua(), &globals, &world_state, &outbox)?;
 
         Ok(Self {
             vm,
             registry,
             outbox,
+            ui_state,
+            world_state,
         })
     }
 
     pub fn registry(&self) -> Ref<'_, ShortcutRegistry> {
         self.registry.borrow()
+    }
+
+    pub fn ui_state(&self) -> Ref<'_, RuntimeUiState> {
+        self.ui_state.borrow()
+    }
+
+    pub fn ui_state_mut(&mut self) -> RefMut<'_, RuntimeUiState> {
+        self.ui_state.borrow_mut()
+    }
+
+    pub fn world_state(&self) -> Ref<'_, LuaScriptWorldState> {
+        self.world_state.borrow()
+    }
+
+    pub fn world_state_mut(&mut self) -> RefMut<'_, LuaScriptWorldState> {
+        self.world_state.borrow_mut()
+    }
+
+    pub fn set_recent_player_name(&mut self, name: impl Into<String>) {
+        self.ui_state.borrow_mut().recent_player_name = name.into();
+    }
+
+    pub fn set_current_channel_name(&mut self, channel: impl Into<String>) {
+        self.ui_state.borrow_mut().current_channel_name = channel.into();
+    }
+
+    pub fn set_player_pos(&mut self, x: i32, y: i32, map_id: i32) {
+        self.world_state.borrow_mut().player_pos = (x, y, map_id);
+    }
+
+    pub fn bind_vfs(&mut self, vfs: Arc<VirtualFileSystem>) {
+        self.world_state.borrow_mut().vfs = Some(vfs);
+    }
+
+    pub fn unbind_vfs(&mut self) {
+        self.world_state.borrow_mut().vfs = None;
+    }
+
+    pub fn register_tab_file_bytes(&mut self, path: &str, bytes: &[u8]) {
+        self.world_state
+            .borrow_mut()
+            .registered_tab_bytes
+            .insert(normalize_resource_key(path), bytes.to_vec());
+    }
+
+    pub fn register_ini_file_bytes(&mut self, path: &str, bytes: &[u8]) {
+        self.world_state
+            .borrow_mut()
+            .registered_ini_bytes
+            .insert(normalize_resource_key(path), bytes.to_vec());
+    }
+
+    pub fn load_vfs_script(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        path: &str,
+    ) -> Result<Vec<ScriptHostCommand>, ScriptError> {
+        self.outbox.borrow_mut().clear();
+        if let Err(err) = self.vm.load_vfs_script(vfs, path) {
+            self.outbox.borrow_mut().clear();
+            return Err(err);
+        }
+        Ok(std::mem::take(&mut *self.outbox.borrow_mut()))
     }
 
     pub fn load_autoexec_from_vfs(&mut self, vfs: &VirtualFileSystem) -> Result<(), ScriptError> {
@@ -481,25 +738,453 @@ fn register_value_emitters<T: 'static>(
     Ok(())
 }
 
-fn register_script_auto_compat(lua: &mlua::Lua, globals: &Table) -> Result<(), ScriptError> {
-    for name in ["GetRecentPlayerName", "GetCurrentChannelName"] {
-        globals.set(name, lua.create_function(|_, _: MultiValue| Ok(""))?)?;
+fn register_script_auto_compat(
+    lua: &mlua::Lua,
+    globals: &Table,
+    ui_state: &Rc<RefCell<RuntimeUiState>>,
+    outbox: &Rc<RefCell<Vec<ScriptHostCommand>>>,
+) -> Result<(), ScriptError> {
+    let st = Rc::clone(ui_state);
+    globals.set(
+        "GetRecentPlayerName",
+        lua.create_function(move |_, _: MultiValue| Ok(st.borrow().recent_player_name.clone()))?,
+    )?;
+
+    let st = Rc::clone(ui_state);
+    globals.set(
+        "GetCurrentChannelName",
+        lua.create_function(move |_, _: MultiValue| Ok(st.borrow().current_channel_name.clone()))?,
+    )?;
+
+    let st = Rc::clone(ui_state);
+    globals.set(
+        "SetEmote",
+        lua.create_function(move |_, args: MultiValue| {
+            let Some(key) = args.front().and_then(value_to_expr_string) else {
+                return Ok(());
+            };
+            let command = args.get(1).and_then(value_to_string).unwrap_or_default();
+            let message = args.get(2).and_then(value_to_string).unwrap_or_default();
+            let extra = args.get(3).and_then(value_to_string);
+            let flag = args.get(4).and_then(value_to_i32).unwrap_or(-1);
+            st.borrow_mut().emotes.insert(
+                key.clone(),
+                EmoteBinding {
+                    key,
+                    command,
+                    message,
+                    extra,
+                    flag,
+                },
+            );
+            Ok(())
+        })?,
+    )?;
+
+    let st = Rc::clone(ui_state);
+    globals.set(
+        "ShowWindow",
+        lua.create_function(move |_, args: MultiValue| {
+            if let (Some(name), Some(visible)) = (
+                args.front().and_then(value_to_string),
+                args.get(1).and_then(value_to_bool),
+            ) {
+                st.borrow_mut().window_visibility.insert(name, visible);
+            }
+            Ok(())
+        })?,
+    )?;
+
+    let st = Rc::clone(ui_state);
+    globals.set(
+        "SetChatFontSize",
+        lua.create_function(move |_, args: MultiValue| {
+            if let Some(size) = args.front().and_then(value_to_i32) {
+                st.borrow_mut().chat_font_size = size.clamp(8, 32);
+            }
+            Ok(())
+        })?,
+    )?;
+
+    let st = Rc::clone(ui_state);
+    globals.set(
+        "SetChannelTextColor",
+        lua.create_function(move |_, args: MultiValue| {
+            if let Some(channel) = args.front().and_then(value_to_string) {
+                if let Some((fg, border)) = parse_text_color_pair(&args, 1) {
+                    st.borrow_mut()
+                        .channel_text_colors
+                        .insert(channel, (fg, border));
+                }
+            }
+            Ok(())
+        })?,
+    )?;
+
+    for (name, selector) in [
+        ("SetMeTextColor", TextColorTarget::Me),
+        ("SetFriendTextColor", TextColorTarget::Friend),
+        ("SetStrangerTextColor", TextColorTarget::Stranger),
+    ] {
+        let st = Rc::clone(ui_state);
+        globals.set(
+            name,
+            lua.create_function(move |_, args: MultiValue| {
+                if let Some(pair) = parse_text_color_pair(&args, 0) {
+                    let mut state = st.borrow_mut();
+                    match selector {
+                        TextColorTarget::Me => state.me_text_color = Some(pair),
+                        TextColorTarget::Friend => state.friend_text_color = Some(pair),
+                        TextColorTarget::Stranger => state.stranger_text_color = Some(pair),
+                    }
+                }
+                Ok(())
+            })?,
+        )?;
     }
 
-    for name in [
-        "SetEmote",
-        "ShowWindow",
-        "SetChatFontSize",
-        "SetChannelTextColor",
-        "SetMeTextColor",
-        "SetFriendTextColor",
-        "SetStrangerTextColor",
+    let st = Rc::clone(ui_state);
+    let ob = Rc::clone(outbox);
+    globals.set(
         "ShowTopScore",
-    ] {
-        globals.set(name, lua.create_function(|_, _: MultiValue| Ok(()))?)?;
-    }
+        lua.create_function(move |_, _: MultiValue| {
+            let mut state = st.borrow_mut();
+            state.top_score_shown_count = state.top_score_shown_count.saturating_add(1);
+            ob.borrow_mut().push(ScriptHostCommand::OpenWindow {
+                target: "topscore".to_owned(),
+            });
+            Ok(())
+        })?,
+    )?;
 
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum TextColorTarget {
+    Me,
+    Friend,
+    Stranger,
+}
+
+fn parse_text_color_pair(args: &MultiValue, start: usize) -> Option<(String, String)> {
+    let a = args.get(start).and_then(value_to_expr_string)?;
+    let b = args.get(start + 1).and_then(value_to_expr_string);
+    let c = args.get(start + 2).and_then(value_to_expr_string);
+    match (b, c) {
+        (Some(b), Some(c)) => Some((format!("{a},{b},{c}"), "0,0,0".to_owned())),
+        (Some(b), None) => Some((a, b)),
+        (None, _) => Some((a, "0,0,0".to_owned())),
+    }
+}
+
+fn register_kluascript_globals(
+    lua: &mlua::Lua,
+    globals: &Table,
+    world_state: &Rc<RefCell<LuaScriptWorldState>>,
+    outbox: &Rc<RefCell<Vec<ScriptHostCommand>>>,
+) -> Result<(), ScriptError> {
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "TabFile_Load",
+        lua.create_function(move |_, args: MultiValue| {
+            let Some(path) = args.front().and_then(value_to_string) else {
+                return Ok(0i32);
+            };
+            let alias = args
+                .get(1)
+                .and_then(value_to_string)
+                .filter(|s| !s.is_empty());
+            let mut state = ws.borrow_mut();
+            let Some(bytes) = state.resolve_bytes(&path, false) else {
+                return Ok(0i32);
+            };
+            let parsed = TabFileData::parse(&bytes);
+            if let Some(alias_key) = alias {
+                state
+                    .tab_files
+                    .insert(normalize_resource_key(&alias_key), parsed.clone());
+            }
+            state
+                .tab_files
+                .insert(normalize_resource_key(&path), parsed);
+            Ok(1i32)
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "TabFile_Unload",
+        lua.create_function(move |_, args: MultiValue| {
+            let Some(key) = args.front().and_then(value_to_string) else {
+                return Ok(0i32);
+            };
+            let removed = ws
+                .borrow_mut()
+                .tab_files
+                .remove(&normalize_resource_key(&key))
+                .is_some();
+            Ok(i32::from(removed))
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "TabFile_GetRowCount",
+        lua.create_function(move |_, args: MultiValue| {
+            let Some(key) = args.front().and_then(value_to_string) else {
+                return Ok(0i32);
+            };
+            let count = ws
+                .borrow()
+                .tab_files
+                .get(&normalize_resource_key(&key))
+                .map_or(0, |t| t.rows.len() as i32);
+            Ok(count)
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "TabFile_GetColCount",
+        lua.create_function(move |_, args: MultiValue| {
+            let Some(key) = args.front().and_then(value_to_string) else {
+                return Ok(0i32);
+            };
+            let count = ws
+                .borrow()
+                .tab_files
+                .get(&normalize_resource_key(&key))
+                .map_or(0, |t| t.col_count as i32);
+            Ok(count)
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "TabFile_GetData",
+        lua.create_function(move |_, args: MultiValue| {
+            if args.len() < 3 {
+                return Ok(String::new());
+            }
+            let Some(key) = args.front().and_then(value_to_string) else {
+                return Ok(String::new());
+            };
+            let Some(row) = args.get(1).and_then(value_to_i32) else {
+                return Ok(String::new());
+            };
+            let col_lookup = match args.get(2) {
+                Some(v) if value_to_i32(v).is_some() => {
+                    TabColLookup::Index(value_to_i32(v).unwrap_or(0))
+                }
+                Some(v) => match value_to_string(v) {
+                    Some(name) => TabColLookup::Name(name),
+                    None => return Ok(String::new()),
+                },
+                None => return Ok(String::new()),
+            };
+            let default_val = args
+                .get(3)
+                .and_then(value_to_expr_string)
+                .unwrap_or_default();
+            let is_number = args.get(4).and_then(value_to_i32).unwrap_or(0) == 1;
+
+            let state = ws.borrow();
+            let Some(tab) = state.tab_files.get(&normalize_resource_key(&key)) else {
+                return Ok(default_val);
+            };
+            let val = tab
+                .get(row, &col_lookup)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(default_val.as_str());
+            if is_number {
+                let trimmed = val.trim();
+                Ok(if trimmed.is_empty() {
+                    "0".to_owned()
+                } else {
+                    trimmed.to_owned()
+                })
+            } else {
+                Ok(val.to_owned())
+            }
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "IniFile_Load",
+        lua.create_function(move |_, args: MultiValue| {
+            let Some(path) = args.front().and_then(value_to_string) else {
+                return Ok(0i32);
+            };
+            let alias = args
+                .get(1)
+                .and_then(value_to_string)
+                .filter(|s| !s.is_empty());
+            let mut state = ws.borrow_mut();
+            let Some(bytes) = state.resolve_bytes(&path, true) else {
+                return Ok(0i32);
+            };
+            let parsed = IniFileData::parse(&bytes);
+            if let Some(alias_key) = alias {
+                state
+                    .ini_files
+                    .insert(normalize_resource_key(&alias_key), parsed.clone());
+            }
+            state
+                .ini_files
+                .insert(normalize_resource_key(&path), parsed);
+            Ok(1i32)
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "IniFile_Unload",
+        lua.create_function(move |_, args: MultiValue| {
+            let Some(key) = args.front().and_then(value_to_string) else {
+                return Ok(0i32);
+            };
+            let removed = ws
+                .borrow_mut()
+                .ini_files
+                .remove(&normalize_resource_key(&key))
+                .is_some();
+            Ok(i32::from(removed))
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "IniFile_GetData",
+        lua.create_function(move |_, args: MultiValue| {
+            if args.len() < 3 {
+                return Ok(String::new());
+            }
+            let (Some(key), Some(section), Some(entry)) = (
+                args.front().and_then(value_to_string),
+                args.get(1).and_then(value_to_string),
+                args.get(2).and_then(value_to_string),
+            ) else {
+                return Ok(String::new());
+            };
+            let default_val = args
+                .get(3)
+                .and_then(value_to_expr_string)
+                .unwrap_or_default();
+            let state = ws.borrow();
+            let val = state
+                .ini_files
+                .get(&normalize_resource_key(&key))
+                .and_then(|ini| ini.get(&section, &entry))
+                .unwrap_or(default_val.as_str());
+            Ok(val.to_owned())
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "Say",
+        lua.create_function(move |_, args: MultiValue| {
+            let msg = if args.len() >= 2 && value_to_i32(&args[0]).is_some() {
+                args.get(1).and_then(value_to_expr_string)
+            } else {
+                args.front().and_then(value_to_expr_string)
+            };
+            if let Some(text) = msg {
+                ws.borrow_mut().say_log.push(text);
+            }
+            Ok(())
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "Talk",
+        lua.create_function(move |_, args: MultiValue| {
+            let mut entries = Vec::new();
+            if let Some(count) = args.front().and_then(value_to_i32) {
+                let take_n = usize::try_from(count.max(0)).unwrap_or(0);
+                for val in args.iter().skip(1).take(take_n) {
+                    if let Some(s) = value_to_expr_string(val) {
+                        entries.push(s);
+                    }
+                }
+            } else {
+                for val in args.iter() {
+                    if let Some(s) = value_to_expr_string(val) {
+                        entries.push(s);
+                    }
+                }
+            }
+            if !entries.is_empty() {
+                ws.borrow_mut().talk_log.push(entries);
+            }
+            Ok(())
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "GetPos",
+        lua.create_function(move |_, _: MultiValue| Ok(ws.borrow().player_pos))?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "PlaySFX",
+        lua.create_function(move |_, args: MultiValue| {
+            let sfx_id = args.front().and_then(value_to_i32).unwrap_or(0);
+            let param1 = args.get(1).and_then(value_to_i32).unwrap_or(0);
+            let param2 = args.get(2).and_then(value_to_i32).unwrap_or(0);
+            let loop_flag = args.get(3).and_then(value_to_bool).unwrap_or(false);
+            let name = args.front().and_then(value_to_string);
+            ws.borrow_mut().played_sfx.push(PlayedSfxEvent {
+                sfx_id,
+                param1,
+                param2,
+                loop_flag,
+                name,
+            });
+            Ok(0i32)
+        })?,
+    )?;
+
+    let ob = Rc::clone(outbox);
+    globals.set(
+        "OpenUi",
+        lua.create_function(move |_, args: MultiValue| {
+            if let Some(target) = args.front().and_then(value_to_string) {
+                ob.borrow_mut()
+                    .push(ScriptHostCommand::OpenWindow { target });
+            }
+            Ok(())
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "AddLocalNews",
+        lua.create_function(move |_, args: MultiValue| {
+            if let Some(news) = args.front().and_then(value_to_expr_string) {
+                ws.borrow_mut().local_news.push(news);
+            }
+            Ok(())
+        })?,
+    )?;
+
+    Ok(())
+}
+
+fn normalize_resource_key(path: &str) -> String {
+    let mut s = path.trim().replace('/', "\\").to_ascii_lowercase();
+    while s.contains("\\\\") {
+        s = s.replace("\\\\", "\\");
+    }
+    if !s.starts_with('\\') {
+        s.insert(0, '\\');
+    }
+    s
 }
 
 fn parse_optional_key(spec: &str) -> Result<Option<ShortcutKey>, ()> {

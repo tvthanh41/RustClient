@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use jx2_script::{normalize_lua4_bytes, normalize_lua4_chunk, ScriptError, ScriptVm};
+use jx2_script::{normalize_lua4_bytes, normalize_lua4_chunk, ScriptVm};
 use jx2_vfs::{FindFileMode, VfsConfig, VirtualFileSystem};
 use mlua::Value;
 
@@ -206,7 +206,7 @@ fn lua4_global_stdlib_shims_and_sandboxed_io_noops_work() {
 }
 
 #[test]
-fn modulo_allowed_format_strings_ignored_and_upvalue_rejected() {
+fn modulo_allowed_format_strings_ignored_and_upvalue_transpiled() {
     let vm = ScriptVm::new().expect("default VM should initialize");
     vm.exec_chunk(
         "modulo_and_format",
@@ -224,53 +224,43 @@ fn modulo_allowed_format_strings_ignored_and_upvalue_rejected() {
     )
     .expect("modulo and % inside strings/comments must execute cleanly");
 
-    let err = vm
-        .exec_chunk("upvalue_err", b"function f() return %x end")
-        .expect_err("Lua 4.0 %upvalue must be rejected");
-    assert!(
-        matches!(err, ScriptError::UnsupportedLua4Upvalue { offset: 20 }),
-        "expected UnsupportedLua4Upvalue at offset 20, got {err:?}"
-    );
+    vm.exec_chunk(
+        "upvalue_exec",
+        br#"
+            local x = 41
+            function f() return %x + 1 end
+            assert(f() == 42)
 
-    let err_anon = vm
-        .exec_chunk("upvalue_first_stmt_anon", b"local f = function() %cb() end")
-        .expect_err("Lua 4.0 %upvalue as first statement of anonymous function must be rejected");
-    assert!(
-        matches!(err_anon, ScriptError::UnsupportedLua4Upvalue { offset: 21 }),
-        "expected UnsupportedLua4Upvalue at offset 21, got {err_anon:?}"
-    );
+            local called = 0
+            local cb = function(delta) called = called + (delta or 1) end
+            local inv = function() %cb() end
+            inv()
+            assert(called == 1)
 
-    let err_params = vm
-        .exec_chunk(
-            "upvalue_first_stmt_params",
-            b"local f = function(k, v) %tbl[k] = v end",
-        )
-        .expect_err("Lua 4.0 %upvalue as first statement of non-vararg function must be rejected");
-    assert!(
-        matches!(
-            err_params,
-            ScriptError::UnsupportedLua4Upvalue { offset: 25 }
-        ),
-        "expected UnsupportedLua4Upvalue at offset 25, got {err_params:?}"
-    );
+            local tbl = {}
+            local setter = function(k, v) %tbl[k] = v end
+            setter("key", 99)
+            assert(tbl["key"] == 99)
 
-    let err_method = vm
-        .exec_chunk(
-            "upvalue_first_stmt_method",
-            b"function M:apply(x) %cb(x) end",
-        )
-        .expect_err("Lua 4.0 %upvalue as first statement of method must be rejected");
-    assert!(
-        matches!(
-            err_method,
-            ScriptError::UnsupportedLua4Upvalue { offset: 20 }
-        ),
-        "expected UnsupportedLua4Upvalue at offset 20, got {err_method:?}"
-    );
+            local M = {}
+            function M:apply(v) %cb(v) end
+            M:apply(4)
+            assert(called == 5)
+        "#,
+    )
+    .expect("transpiled Lua 4.0 %upvalue syntax must execute as lexical upvalues");
 
     let norm_non_vararg = normalize_lua4_chunk("function(a, b) return a % b end")
         .expect("non-vararg function with modulo should normalize");
     assert_eq!(norm_non_vararg, "function(a, b) return a % b end");
+
+    // Multi-line %upvalue without semicolons must reset prev_is_expr_value across newlines,
+    // while preserving `a\n% b` modulo when whitespace follows `%`.
+    vm.exec_chunk(
+        "multiline_upvalue",
+        b"local acc = 10\r\nlocal bump = function(n)\r\n    local y = 2\r\n    %acc = %acc + y + n\r\n    --[[ multi-line\n    comment ]] %acc = %acc + 1\r\n    local rem = y\n% 2\r\n    assert(rem == 0)\r\nend\r\nbump(5)\r\nassert(acc == 18)",
+    )
+    .expect("multi-line %upvalue after statements and comments without ';' must execute");
 }
 
 #[test]
@@ -295,8 +285,14 @@ fn raw_single_byte_tcvn3_literals_preserve_exact_bytes_and_vfs_include_normalize
         "entry.lua",
         b"Include(\"\\\\inc.lua\")\nINC_SUM = sum_var(4, 5, 6)",
     );
-    dir.write_bytes("bad_inc.lua", b"function bad() return %up end");
-    dir.write_bytes("entry_bad.lua", b"Include(\"\\\\bad_inc.lua\")");
+    dir.write_bytes(
+        "up_inc.lua",
+        b"local up = 77\nfunction get_up() return %up end",
+    );
+    dir.write_bytes(
+        "entry_up.lua",
+        b"Include(\"\\\\up_inc.lua\")\nINC_UP = get_up()",
+    );
 
     let vfs = VirtualFileSystem::init(VfsConfig {
         root_dir: dir.path.clone(),
@@ -314,13 +310,14 @@ fn raw_single_byte_tcvn3_literals_preserve_exact_bytes_and_vfs_include_normalize
         .expect("INC_SUM should be set");
     assert_eq!(inc_sum, 15);
 
-    let inc_err = vm
-        .load_vfs_script(&vfs, "\\entry_bad.lua")
-        .expect_err("VFS Include with %upvalue must return UnsupportedLua4Upvalue");
-    assert!(
-        matches!(inc_err, ScriptError::UnsupportedLua4Upvalue { .. }),
-        "expected UnsupportedLua4Upvalue from nested Include, got {inc_err:?}"
-    );
+    vm.load_vfs_script(&vfs, "\\entry_up.lua")
+        .expect("VFS Include with %upvalue must transpile and execute");
+    let inc_up: i64 = vm
+        .lua()
+        .globals()
+        .get("INC_UP")
+        .expect("INC_UP should be set");
+    assert_eq!(inc_up, 77);
 
     let include_after: Value = vm
         .lua()

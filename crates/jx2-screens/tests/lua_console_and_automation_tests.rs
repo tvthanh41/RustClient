@@ -493,6 +493,8 @@ fn auto_hp_tick_queues_use_item_and_records_outcome_mp_rejected_and_off_stops() 
         Some(AutomationOutcome {
             used_potion_item_id: Some(potion_item_id),
             selected_target_dw_id: None,
+            cast_buff_skill_id: None,
+            picked_obj_id: None,
         }),
         "ScreenHost::tick(600) must capture AutomationOutcome from GameSession"
     );

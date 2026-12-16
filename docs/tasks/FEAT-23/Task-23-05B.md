@@ -1,6 +1,6 @@
 # TASK-23-05B: [SUBAGENT-05] Implement PvP/Battlefield/Arena/Bounty UIs & complete `jx2-script` Lua VM/bindings
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-23)
 - **Branch:** feat/FEAT-23-full-legacy-parity
 - **Estimate:** 5h — stop and re-plan before exceeding 7h
@@ -38,12 +38,12 @@ Expect: all Lua 4.0, host command, and PvP/bounty UI tests pass, 0 failed.
 - `crates/jx2-screens/src/{host.rs,script_bridge.rs}`, `crates/jx2-app/src/game_session.rs`, `crates/jx2-protocol/**`.
 
 ## Done when
-- [ ] Lua 4.0 `%upvalue`/tag methods, `runtime.rs` 10 stubs, `TabFile_*`/`IniFile_*`, and 11 `ScriptHostCommand` handlers execute end-to-end
-- [ ] `host/{battlefield,arena,bounty}.rs` screens load, project state, and emit `C2S 0x5b/0x5c/0x68/0x6a/0x52`
-- [ ] Test `lua_parity_tests` passes in `crates/jx2-script/tests/lua_parity_tests.rs`
-- [ ] Scoped tests pass: `cargo test -p jx2-script --lib`, `cargo test -p jx2-script --test lua_parity_tests --test vm_compat_tests --test shortcut_runtime_tests`, `cargo test -p jx2-screens --lib`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-script -p jx2-app -p jx2-screens --lib -- -D warnings` and `cargo fmt -p jx2-script -p jx2-app -p jx2-screens -- --check`
-- [ ] Sweep: `UnsupportedLua4Upvalue` no longer blocks `ktabfile.lua`
+- [x] Lua 4.0 `%upvalue`/tag methods, `runtime.rs` 10 stubs, `TabFile_*`/`IniFile_*`, and 11 `ScriptHostCommand` handlers execute end-to-end
+- [x] `host/{battlefield,arena,bounty}.rs` screens load, project state, and emit `C2S 0x5b/0x5c/0x68/0x6a/0x52`
+- [x] Test `lua_parity_tests` passes in `crates/jx2-script/tests/lua_parity_tests.rs`
+- [x] Scoped tests pass: `cargo test -p jx2-script --lib`, `cargo test -p jx2-script --test lua_parity_tests --test vm_compat_tests --test shortcut_runtime_tests`, `cargo test -p jx2-screens --lib`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-script -p jx2-app -p jx2-screens --lib -- -D warnings` and `cargo fmt -p jx2-script -p jx2-app -p jx2-screens -- --check`
+- [x] Sweep: `UnsupportedLua4Upvalue` no longer blocks `ktabfile.lua`
 
 ## Log (one line per work session, maximum 5)
-- (Planned)
+- 2026-12-16: Completed via Swarm (`exec-13-r` / `fix-13-2` `gemini-4-hydrogen-high`, `review-13-3` `gemini-4-neon-high` APPROVED).

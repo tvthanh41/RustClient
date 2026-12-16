@@ -8,7 +8,9 @@ pub mod vm;
 pub use actions::{MouseBindingKind, ScriptHostCommand};
 pub use compat::{install_lua4_globals, normalize_lua4_bytes, normalize_lua4_chunk};
 pub use error::ScriptError;
-pub use runtime::ShortcutRuntime;
+pub use runtime::{
+    EmoteBinding, LuaScriptWorldState, PlayedSfxEvent, RuntimeUiState, ShortcutRuntime,
+};
 pub use shortcut::{
     parse_script_auto_ini, parse_script_auto_ini_bytes, CommandSetting, FunctionAlias,
     ScriptAutoBytesSection, ScriptAutoSection, ShortcutKey, ShortcutRegistry,

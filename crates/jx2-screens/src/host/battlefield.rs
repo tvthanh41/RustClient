@@ -1,6 +1,899 @@
-//! Song-Jin battlefield scoreboard and faction battle HUD state (`FEAT-23`).
+//! Song-Jin battlefield scoreboard, PvP, and TopScore UI state (`FEAT-23`).
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
+use jx2_combat::CastTarget;
+use jx2_protocol::{
+    C2sNotifyEnvelope, C2sNpcCommandSync, C2sPkCommand, ClientPacket, NpcCommandKind, S2cOpenUiSync,
+};
+use jx2_script::{MouseBindingKind, ScriptHostCommand};
+use jx2_ui::render::PakSpriteSource;
+use jx2_ui::widgets::TextMetrics;
+use jx2_ui::{parse_layout, DrawList, LayoutDoc, OpenScreen, PointI, UiAction};
+use jx2_vfs::PakArchive;
+use jx2_world::{dir64_cos_q10, dir64_sin_q10, NpcCommand};
+
+use crate::host::enhance::prepare_legacy_parity_doc;
+use crate::host::meridian::push_overlay_text;
+use crate::host::trade::set_text_prop;
+use crate::host::{ParityModuleCtx, ParityScreenModule};
+use crate::minimap::{set_widget_button, strip_missing_sprites};
+use crate::role_select::{panel_clip_rect, prepend_panel_background};
+use crate::script_bridge::OpenTarget;
+
+pub const LEGACY_BATTLE_INFO_FRAME_HASH: u32 = 0x9e10_4c32; // \ui\第三版\主界面-战场-公用底图.ini
+pub const LEGACY_BATTLE_RANK_INFO_HASH: u32 = 0xb549_79da; // \ui\第三版\战场排名.ini
+pub const LEGACY_BATTLE_PLAYER_INFO_HASH: u32 = 0xfa9f_9d33; // \ui\第三版\战场个人信息.ini
+pub const LEGACY_TOP_SCORE_HASH: u32 = 0x7866_f90c; // \ui\第三版\topscore.ini
+pub const LEGACY_PVP_HASH: u32 = 0x4740_1c31; // \ui\第三版\pvp.ini
+
+pub(crate) const BATTLEFIELD_PANEL_HASH: u32 = 0x4A58_3720;
+
+const SCRIPT_BATTLE_CLOSE: &str = "__jx2_battle_close()";
+const SCRIPT_BATTLE_TAB_PREFIX: &str = "__jx2_battle_tab:";
+const SCRIPT_BATTLE_REFRESH: &str = "__jx2_battle_refresh()";
+const SCRIPT_BATTLE_TOGGLE_PK: &str = "__jx2_battle_toggle_pk()";
+
+const BATTLEFIELD_PANEL_INI: &[u8] = b"\
+[Main]\n._WndType=WndWindow\nLeft=140\nTop=48\nWidth=520\nHeight=420\n\
+[WndTitle]\n._WndType=WndText\n._Parent=Main\nLeft=16\nTop=10\nWidth=260\nHeight=22\nFont=14\nColor=255,232,160\n$Text=BATTLEFIELD & TOP SCORE\n\
+[BtnClose]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=452\nTop=8\nWidth=56\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Close\n\
+[BtnInfo]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=16\nTop=40\nWidth=84\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Battle\n\
+[BtnRank]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=108\nTop=40\nWidth=84\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Rankings\n\
+[BtnPlayer]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=200\nTop=40\nWidth=92\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Personal\n\
+[BtnTopScore]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=300\nTop=40\nWidth=92\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=TopScore\n\
+[BtnPvp]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=400\nTop=40\nWidth=84\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=PvP\n\
+[BtnRefresh]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=16\nTop=382\nWidth=112\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Refresh\n\
+[BtnTogglePk]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=140\nTop=382\nWidth=112\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Cycle PK\n";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum BattlefieldTab {
+    #[default]
+    Info,
+    Rank,
+    Player,
+    TopScore,
+    Pvp,
+}
+
+impl BattlefieldTab {
+    fn from_index(idx: usize) -> Self {
+        match idx {
+            1 => Self::Rank,
+            2 => Self::Player,
+            3 => Self::TopScore,
+            4 => Self::Pvp,
+            _ => Self::Info,
+        }
+    }
+
+    fn from_raw_target(raw: &str) -> Self {
+        let lower = raw.trim().to_ascii_lowercase();
+        match lower.as_str() {
+            "topscore" => Self::TopScore,
+            "pvp" => Self::Pvp,
+            "wlzb" | "chess" => Self::Rank,
+            _ => Self::Info,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Info => "Battlefield Info",
+            Self::Rank => "Battlefield Rank",
+            Self::Player => "Player Battle Stats",
+            Self::TopScore => "Top Score",
+            Self::Pvp => "PvP Status",
+        }
+    }
+
+    fn legacy_hash(self) -> u32 {
+        match self {
+            Self::Info => LEGACY_BATTLE_INFO_FRAME_HASH,
+            Self::Rank => LEGACY_BATTLE_RANK_INFO_HASH,
+            Self::Player => LEGACY_BATTLE_PLAYER_INFO_HASH,
+            Self::TopScore => LEGACY_TOP_SCORE_HASH,
+            Self::Pvp => LEGACY_PVP_HASH,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BattleRankRow {
+    pub rank: u16,
+    pub name: String,
+    pub faction: String,
+    pub kills: u32,
+    pub score: u32,
+}
 
 #[derive(Debug, Default)]
-pub(crate) struct BattlefieldUiState;
+pub(crate) struct BattlefieldUiState {
+    active_tab: BattlefieldTab,
+    faction_id: u8,
+    battle_state: u8,
+    battle_npc_id: u32,
+    our_camp_score: u32,
+    enemy_camp_score: u32,
+    player_score: i32,
+    player_kills: u32,
+    pk_mode: u8,
+    ranks: Vec<BattleRankRow>,
+    status_banner: Option<String>,
+    // Client-local state for script commands handled here.
+    last_move_dir64: Option<u8>,
+    last_turn_dir64: Option<u8>,
+    active_mouse_binding: Option<MouseBindingKind>,
+    weapon_effect_active: bool,
+}
 
-impl crate::host::ParityScreenModule for BattlefieldUiState {}
+impl BattlefieldUiState {
+    fn is_own_screen_hash(hash: u32) -> bool {
+        matches!(
+            hash,
+            LEGACY_BATTLE_INFO_FRAME_HASH
+                | LEGACY_BATTLE_RANK_INFO_HASH
+                | LEGACY_BATTLE_PLAYER_INFO_HASH
+                | LEGACY_TOP_SCORE_HASH
+                | LEGACY_PVP_HASH
+                | BATTLEFIELD_PANEL_HASH
+        )
+    }
+
+    fn close_screens(&self, shell: &mut jx2_ui::DawnUiShell) {
+        let ids: Vec<_> = shell
+            .screens()
+            .iter()
+            .filter(|s| Self::is_own_screen_hash(s.hash))
+            .map(|s| s.id)
+            .collect();
+        for id in ids {
+            let _ = shell.close(id);
+        }
+    }
+
+    fn open_active_tab(&mut self, ctx: &mut ParityModuleCtx<'_>) {
+        self.close_screens(ctx.shell);
+        if let Some(open_hash) = crate::host::open_preferred_world_screen(
+            ctx.shell,
+            ctx.pak_source,
+            ctx.audio,
+            self.active_tab.legacy_hash(),
+            BATTLEFIELD_PANEL_HASH,
+            false,
+        ) {
+            if let Some(screen) = ctx
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == open_hash)
+            {
+                self.bind_battlefield_widgets(screen, ctx.pak_source);
+                self.sync_widget_labels(screen);
+            }
+        }
+    }
+
+    fn bind_battlefield_widgets(
+        &self,
+        screen: &mut OpenScreen,
+        pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    ) {
+        for close_name in ["BtnClose", "btnClose", "Close", "CloseBtn"] {
+            if screen.tree.find(close_name).is_some() {
+                set_widget_button(screen, close_name, Some(SCRIPT_BATTLE_CLOSE));
+            }
+        }
+        for (name, tab_idx) in [
+            ("BtnInfo", 0),
+            ("BtnRank", 1),
+            ("BtnPlayer", 2),
+            ("BtnTopScore", 3),
+            ("BtnPvp", 4),
+        ] {
+            if screen.tree.find(name).is_some() {
+                set_widget_button(
+                    screen,
+                    name,
+                    Some(&format!("{SCRIPT_BATTLE_TAB_PREFIX}{tab_idx}")),
+                );
+            }
+        }
+        if screen.tree.find("BtnRefresh").is_some() {
+            set_widget_button(screen, "BtnRefresh", Some(SCRIPT_BATTLE_REFRESH));
+        }
+        if screen.tree.find("BtnTogglePk").is_some() {
+            set_widget_button(screen, "BtnTogglePk", Some(SCRIPT_BATTLE_TOGGLE_PK));
+        }
+        strip_missing_sprites(screen, |hash| {
+            crate::host::sprite_exists_in_pak(pak_source, hash)
+        });
+    }
+
+    fn sync_widget_labels(&self, screen: &mut OpenScreen) {
+        set_text_prop(screen, "WndTitle", self.active_tab.label());
+    }
+
+    fn execute_move_to(&mut self, dir64: u8, mode: i32, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        let d = dir64 & 63;
+        let Some(local_key) = ctx.session.sim.world.local_player else {
+            self.last_move_dir64 = Some(d);
+            return true;
+        };
+        let Some(ent) = ctx.session.sim.world.get(local_key) else {
+            self.last_move_dir64 = Some(d);
+            return true;
+        };
+        if ent.doing.blocks_client_move() || ent.immobilize_root || (ent.attr_c2 & 1) != 0 {
+            return true;
+        }
+        self.last_move_dir64 = Some(d);
+        let cur = ent.mps_pos();
+        let step_mps = if mode == 0 { 128 } else { 64 };
+        let dx = (dir64_cos_q10(d) * step_mps) >> 10;
+        let dy = (dir64_sin_q10(d) * step_mps) >> 10;
+        let target_x = cur.x.saturating_add(dx);
+        let target_y = cur.y.saturating_add(dy);
+        let run_mode = ent.run_mode;
+        let cmd = if run_mode {
+            NpcCommand::Run {
+                target_mps_x: target_x,
+                target_mps_y: target_y,
+            }
+        } else {
+            NpcCommand::Walk {
+                target_mps_x: target_x,
+                target_mps_y: target_y,
+            }
+        };
+        let _ = ctx.session.sim.world.send_command(local_key, cmd);
+        let subworld_id = (ctx.session.sim.world.subworld.subworld_id & 0xFFFF) as i32;
+        ctx.session
+            .queue_client_packet(ClientPacket::NpcCommandSync(C2sNpcCommandSync::new(
+                NpcCommandKind::MoveTo,
+                target_x,
+                target_y,
+                subworld_id,
+                0,
+                0,
+            )));
+        true
+    }
+
+    fn execute_turn_to(&mut self, dir64: u8, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        if let Some(local_key) = ctx.session.sim.world.local_player {
+            if let Some(ent) = ctx.session.sim.world.get_mut(local_key) {
+                // Legacy TurnTo(0)/TurnTo(1) steps CCW/CW (`z_unpacked.exe 0x00642b20`).
+                let next_dir = match dir64 {
+                    0 => ent.dir.wrapping_sub(2) & 63,
+                    1 => ent.dir.wrapping_add(2) & 63,
+                    other => other & 63,
+                };
+                ent.dir = next_dir;
+                self.last_turn_dir64 = Some(next_dir);
+                return true;
+            }
+        }
+        self.last_turn_dir64 = Some(dir64 & 63);
+        true
+    }
+
+    fn execute_mouse_action(
+        &mut self,
+        kind: MouseBindingKind,
+        ctx: &mut ParityModuleCtx<'_>,
+    ) -> bool {
+        self.active_mouse_binding = Some(kind);
+        match kind {
+            MouseBindingKind::Action | MouseBindingKind::Force0 | MouseBindingKind::Force1 => {
+                if let Some(sel_key) = ctx.session.sim.world.selected_entity() {
+                    if let Some(target_dw_id) = ctx.session.sim.world.get(sel_key).map(|e| e.dw_id)
+                    {
+                        if let Some((skill_id, _)) = ctx.session.selected_right_skill() {
+                            let _ = ctx
+                                .session
+                                .request_cast(skill_id, CastTarget::Entity(target_dw_id));
+                        }
+                    }
+                }
+            }
+            MouseBindingKind::MoveTo
+            | MouseBindingKind::Menu
+            | MouseBindingKind::EmoteMenu
+            | MouseBindingKind::Say => {}
+        }
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_tab(&self) -> BattlefieldTab {
+        self.active_tab
+    }
+
+    #[cfg(test)]
+    pub(crate) fn weapon_effect_active(&self) -> bool {
+        self.weapon_effect_active
+    }
+
+    #[cfg(test)]
+    pub(crate) fn last_move_dir64(&self) -> Option<u8> {
+        self.last_move_dir64
+    }
+
+    #[cfg(test)]
+    pub(crate) fn last_turn_dir64(&self) -> Option<u8> {
+        self.last_turn_dir64
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_mouse_binding(&self) -> Option<MouseBindingKind> {
+        self.active_mouse_binding
+    }
+}
+
+impl ParityScreenModule for BattlefieldUiState {
+    fn default_layouts(&self, docs: &mut Vec<LayoutDoc>) {
+        docs.push(parse_layout(BATTLEFIELD_PANEL_INI, BATTLEFIELD_PANEL_HASH));
+    }
+
+    fn load_layouts(&self, archives: &[PakArchive], docs: &mut Vec<LayoutDoc>) {
+        for hash in [
+            LEGACY_BATTLE_INFO_FRAME_HASH,
+            LEGACY_BATTLE_RANK_INFO_HASH,
+            LEGACY_BATTLE_PLAYER_INFO_HASH,
+            LEGACY_TOP_SCORE_HASH,
+            LEGACY_PVP_HASH,
+        ] {
+            if let Some(archive) = archives.iter().find(|pak| pak.contains_hash(hash)) {
+                if let Ok(doc) = jx2_ui::load_layout_from_pak(archive, hash) {
+                    docs.push(prepare_legacy_parity_doc(&doc, hash));
+                }
+            }
+        }
+    }
+
+    fn bind_widgets(
+        &self,
+        screen: &mut OpenScreen,
+        pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    ) {
+        if Self::is_own_screen_hash(screen.hash) {
+            self.bind_battlefield_widgets(screen, pak_source);
+        }
+    }
+
+    fn hides_party_hud(&self, screen: &OpenScreen) -> bool {
+        Self::is_own_screen_hash(screen.hash)
+    }
+
+    fn handle_open_target(
+        &mut self,
+        target: OpenTarget,
+        raw_target: &str,
+        ctx: &mut ParityModuleCtx<'_>,
+    ) -> bool {
+        if target != OpenTarget::Battlefield {
+            return false;
+        }
+        let requested_tab = BattlefieldTab::from_raw_target(raw_target);
+        let already_open = ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| Self::is_own_screen_hash(s.hash));
+        if already_open && self.active_tab == requested_tab {
+            self.close_screens(ctx.shell);
+            return true;
+        }
+        self.active_tab = requested_tab;
+        self.open_active_tab(ctx);
+        true
+    }
+
+    fn handle_script_command(
+        &mut self,
+        cmd: &ScriptHostCommand,
+        ctx: &mut ParityModuleCtx<'_>,
+    ) -> bool {
+        match cmd {
+            ScriptHostCommand::MoveTo { dir64, mode } => self.execute_move_to(*dir64, *mode, ctx),
+            ScriptHostCommand::TurnTo(dir64) => self.execute_turn_to(*dir64, ctx),
+            ScriptHostCommand::MouseAction(kind) => self.execute_mouse_action(*kind, ctx),
+            ScriptHostCommand::WeaponEffectActive => {
+                // TODO(FEAT-23-STAGE2): forward weapon-effect visibility toggle to render pipeline.
+                self.weapon_effect_active = !self.weapon_effect_active;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn handle_ui_action(&mut self, action: &UiAction, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        let UiAction::RunScript(script) = action else {
+            return false;
+        };
+        if let Some(idx_str) = script.strip_prefix(SCRIPT_BATTLE_TAB_PREFIX) {
+            if let Ok(idx) = idx_str.trim().parse::<usize>() {
+                self.active_tab = BattlefieldTab::from_index(idx);
+                self.open_active_tab(ctx);
+                return true;
+            }
+        }
+        match script.as_str() {
+            SCRIPT_BATTLE_CLOSE => {
+                self.close_screens(ctx.shell);
+                true
+            }
+            SCRIPT_BATTLE_REFRESH => {
+                ctx.session
+                    .send_notify_envelope(C2sNotifyEnvelope::standard(0x50, 0));
+                self.status_banner = Some("Requested battlefield score refresh".to_owned());
+                true
+            }
+            SCRIPT_BATTLE_TOGGLE_PK => {
+                self.pk_mode = (self.pk_mode + 1) % 3;
+                ctx.session
+                    .send_pk_command(C2sPkCommand::switch_mode(self.pk_mode, 0));
+                self.status_banner = Some(format!("PK mode switched to {}", self.pk_mode));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn on_open_ui(&mut self, event: S2cOpenUiSync, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        if event.ui_id == 0x0018 {
+            self.active_tab = BattlefieldTab::Info;
+            self.open_active_tab(ctx);
+            return true;
+        }
+        false
+    }
+
+    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, _ctx: &mut ParityModuleCtx<'_>) -> bool {
+        match event {
+            ParityS2cEvent::NpcBattleStateSync(pkt) => {
+                self.battle_npc_id = pkt.npc_id;
+                self.battle_state = pkt.state;
+                self.status_banner =
+                    Some(format!("Battle state={} (npc={})", pkt.state, pkt.npc_id));
+                true
+            }
+            ParityS2cEvent::PlayerFactionSync(pkt) => {
+                self.faction_id = pkt.faction;
+                true
+            }
+            ParityS2cEvent::AttributeSetSync(pkt) if pkt.attr_id == 0x62 => {
+                self.player_score = pkt.value;
+                true
+            }
+            ParityS2cEvent::SubsystemDataSync(pkt) if pkt.subsystem_id == 0x05 => {
+                if pkt.tail.len() >= 8 {
+                    self.our_camp_score =
+                        u32::from_le_bytes([pkt.tail[0], pkt.tail[1], pkt.tail[2], pkt.tail[3]]);
+                    self.enemy_camp_score =
+                        u32::from_le_bytes([pkt.tail[4], pkt.tail[5], pkt.tail[6], pkt.tail[7]]);
+                    if pkt.tail.len() >= 12 {
+                        self.player_kills = u32::from_le_bytes([
+                            pkt.tail[8],
+                            pkt.tail[9],
+                            pkt.tail[10],
+                            pkt.tail[11],
+                        ]);
+                    }
+                } else {
+                    self.our_camp_score = u32::from(pkt.entry_count);
+                }
+                if !pkt.entries.is_empty() {
+                    self.ranks = pkt
+                        .entries
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, entry)| {
+                            let name_end = entry[0..32].iter().position(|&b| b == 0).unwrap_or(32);
+                            let faction_end =
+                                entry[32..48].iter().position(|&b| b == 0).unwrap_or(16);
+                            BattleRankRow {
+                                rank: (idx + 1) as u16,
+                                name: String::from_utf8_lossy(&entry[0..name_end]).into_owned(),
+                                faction: String::from_utf8_lossy(&entry[32..32 + faction_end])
+                                    .into_owned(),
+                                kills: u32::from_le_bytes([
+                                    entry[48], entry[49], entry[50], entry[51],
+                                ]),
+                                score: u32::from_le_bytes([
+                                    entry[52], entry[53], entry[54], entry[55],
+                                ]),
+                            }
+                        })
+                        .collect();
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn tick(&mut self, ctx: &mut ParityModuleCtx<'_>, _metrics: &dyn TextMetrics) {
+        if let Some(screen) = ctx
+            .shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| Self::is_own_screen_hash(s.hash))
+        {
+            self.sync_widget_labels(screen);
+        }
+    }
+
+    fn draw_screen_overlay(
+        &self,
+        screen: &OpenScreen,
+        part: &mut DrawList,
+        viewport: (i32, i32),
+        _session: &GameSession,
+        _last_cursor: PointI,
+        _metrics: &dyn TextMetrics,
+    ) {
+        if !Self::is_own_screen_hash(screen.hash) {
+            return;
+        }
+        prepend_panel_background(
+            screen,
+            part,
+            viewport,
+            [24, 20, 26, 240],
+            [184, 146, 120, 255],
+        );
+        let Some((panel_rect, clip)) = panel_clip_rect(screen, viewport) else {
+            return;
+        };
+        let x = panel_rect.x + 18;
+        let w = (panel_rect.width - 36).max(120);
+        push_overlay_text(
+            part,
+            screen,
+            clip,
+            jx2_ui::RectI::new(x, panel_rect.y + 74, w, 20),
+            &format!(
+                "Tab: {} | Faction: {} | BattleState: {} (NPC: {}) | PK: {}",
+                self.active_tab.label(),
+                self.faction_id,
+                self.battle_state,
+                self.battle_npc_id,
+                self.pk_mode
+            ),
+            [255, 226, 150],
+        );
+        push_overlay_text(
+            part,
+            screen,
+            clip,
+            jx2_ui::RectI::new(x, panel_rect.y + 98, w, 20),
+            &format!(
+                "Camp Score: {} vs {} | Player Score: {} | Kills: {}",
+                self.our_camp_score, self.enemy_camp_score, self.player_score, self.player_kills
+            ),
+            [215, 228, 245],
+        );
+        for (i, row) in self.ranks.iter().take(8).enumerate() {
+            let line = format!(
+                "#{} {} [{}] - Kills: {} Score: {}",
+                row.rank, row.name, row.faction, row.kills, row.score
+            );
+            push_overlay_text(
+                part,
+                screen,
+                clip,
+                jx2_ui::RectI::new(x, panel_rect.y + 128 + (i as i32) * 22, w, 20),
+                &line,
+                [230, 235, 240],
+            );
+        }
+        if let Some(banner) = self.status_banner.as_deref() {
+            push_overlay_text(
+                part,
+                screen,
+                clip,
+                jx2_ui::RectI::new(x, panel_rect.y + panel_rect.height - 62, w, 18),
+                banner,
+                [180, 240, 190],
+            );
+        }
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jx2_protocol::{S2cAttributeSetSync, S2cNpcBattleStateSync, S2cPlayerFactionSync};
+    use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
+    use jx2_ui::{DawnUiShell, LayoutLoader};
+    use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+    use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    fn test_session() -> Option<GameSession> {
+        let client_path = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original");
+        if !client_path.is_dir() {
+            return None;
+        }
+        let data_dir = client_path.join("data");
+        let mut vfs = VirtualFileSystem::new(&client_path, FindFileMode::PakFirst);
+        for pak_name in ["update_c.pak"]
+            .into_iter()
+            .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            let pak_path = data_dir.join(pak_name);
+            vfs.add_package(PakArchive::open(pak_path).ok()?);
+        }
+        let sim = WorldSimulation::new(Arc::new(vfs)).ok()?;
+        Some(GameSession::new(sim))
+    }
+
+    #[test]
+    fn target_tab_mapping_and_layout_parsing_work() {
+        assert_eq!(
+            BattlefieldTab::from_raw_target("topscore"),
+            BattlefieldTab::TopScore
+        );
+        assert_eq!(BattlefieldTab::from_raw_target("pvp"), BattlefieldTab::Pvp);
+        assert_eq!(
+            BattlefieldTab::from_raw_target("wlzb"),
+            BattlefieldTab::Rank
+        );
+        assert_eq!(
+            BattlefieldTab::from_raw_target("battlefield"),
+            BattlefieldTab::Info
+        );
+
+        let mut docs = Vec::new();
+        BattlefieldUiState::default().default_layouts(&mut docs);
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0].hash, BATTLEFIELD_PANEL_HASH);
+    }
+
+    #[test]
+    fn battlefield_screen_actions_s2c_and_script_commands_work() {
+        let Some(mut session) = test_session() else {
+            return;
+        };
+        let mut state = BattlefieldUiState::default();
+        let mut docs = Vec::new();
+        state.default_layouts(&mut docs);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: None,
+            audio: None,
+            last_cursor: PointI::default(),
+            now_ms: 10,
+        };
+
+        assert!(state.handle_open_target(OpenTarget::Battlefield, "topscore", &mut ctx));
+        assert_eq!(state.active_tab(), BattlefieldTab::TopScore);
+        assert!(ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == BATTLEFIELD_PANEL_HASH));
+
+        assert!(state.handle_ui_action(
+            &UiAction::RunScript(SCRIPT_BATTLE_TOGGLE_PK.to_owned()),
+            &mut ctx
+        ));
+        let pkts = ctx.session.drain_outbound_packets();
+        assert!(pkts.iter().any(|p| matches!(p, ClientPacket::Pk(_))));
+
+        assert!(state.on_parity_s2c(
+            &ParityS2cEvent::NpcBattleStateSync(S2cNpcBattleStateSync::new(700, 2)),
+            &mut ctx
+        ));
+        assert!(state.on_parity_s2c(
+            &ParityS2cEvent::PlayerFactionSync(S2cPlayerFactionSync::new(3)),
+            &mut ctx
+        ));
+        assert!(state.on_parity_s2c(
+            &ParityS2cEvent::AttributeSetSync(S2cAttributeSetSync::new(1, 0x62, 1500)),
+            &mut ctx
+        ));
+        let mut rank_entry = [0u8; 68];
+        rank_entry[0..5].copy_from_slice(b"HeroA");
+        rank_entry[32..36].copy_from_slice(b"Song");
+        rank_entry[48..52].copy_from_slice(&12u32.to_le_bytes());
+        rank_entry[52..56].copy_from_slice(&2400u32.to_le_bytes());
+        let mut tail = Vec::new();
+        tail.extend_from_slice(&500u32.to_le_bytes());
+        tail.extend_from_slice(&350u32.to_le_bytes());
+        tail.extend_from_slice(&12u32.to_le_bytes());
+        assert!(state.on_parity_s2c(
+            &ParityS2cEvent::SubsystemDataSync(jx2_protocol::S2cSubsystemDataSync {
+                subsystem_id: 0x05,
+                entry_count: 1,
+                entries: vec![rank_entry],
+                tail,
+            }),
+            &mut ctx
+        ));
+        assert_eq!(state.our_camp_score, 500);
+        assert_eq!(state.enemy_camp_score, 350);
+        assert_eq!(state.player_kills, 12);
+        assert_eq!(state.ranks.len(), 1);
+        assert_eq!(state.ranks[0].name, "HeroA");
+
+        assert!(state
+            .handle_script_command(&ScriptHostCommand::MoveTo { dir64: 16, mode: 0 }, &mut ctx));
+        assert_eq!(state.last_move_dir64(), Some(16));
+        assert!(state.handle_script_command(&ScriptHostCommand::TurnTo(1), &mut ctx));
+        assert_eq!(state.last_turn_dir64(), Some(1));
+        assert!(state.handle_script_command(
+            &ScriptHostCommand::MouseAction(MouseBindingKind::Force1),
+            &mut ctx
+        ));
+        assert_eq!(state.active_mouse_binding(), Some(MouseBindingKind::Force1));
+        assert!(state.handle_script_command(&ScriptHostCommand::WeaponEffectActive, &mut ctx));
+        assert!(state.weapon_effect_active());
+
+        let metrics = FixedMetrics { per_char: 7 };
+        let mut draw_list = DrawList::default();
+        if let Some(screen) = ctx.shell.screens().first() {
+            state.draw_screen_overlay(
+                screen,
+                &mut draw_list,
+                (800, 600),
+                ctx.session,
+                PointI::default(),
+                &metrics,
+            );
+        }
+        assert!(draw_list.stats.texts > 0);
+    }
+
+    #[test]
+    fn execute_move_to_blocks_death_and_immobilized_local_player() {
+        let Some(mut session) = test_session() else {
+            return;
+        };
+        let mut dispatcher = jx2_protocol::ProtocolDispatcher::new();
+        let region = jx2_render::RegionCoord::new(67, 77);
+        let sync_world = dispatcher
+            .encode_s2c(&jx2_protocol::ServerPacket::SyncWorld(
+                jx2_protocol::S2cSyncWorld {
+                    subworld_id: 200,
+                    region_id: region.region_id(),
+                    weather: 0,
+                    reserved: [0; 4],
+                },
+            ))
+            .unwrap()
+            .to_vec();
+        assert!(session.feed_network_frame(&sync_world));
+        let player_sync = dispatcher
+            .encode_s2c(&jx2_protocol::ServerPacket::PlayerNormalSync(Box::new(
+                jx2_protocol::player::S2cPlayerNormalSync {
+                    player_id: 42,
+                    sex: 0,
+                    figure: 1,
+                    level: 20,
+                    camp: 1,
+                    raw_0b: 0,
+                    aux_0c: 0,
+                    exp_low: 0,
+                    exp_high: 0,
+                    stat_15: 0,
+                    stat_17: 0,
+                    stat_19: 0,
+                    stat_1b: 0,
+                    stat_1d: 0,
+                    field_1f: 100,
+                    life: 100,
+                    field_27: 100,
+                    mana: 100,
+                    field_2f: 0,
+                    attr_11_raw: 0,
+                    field_33: 0,
+                    map_x: region.rx * 512 + 256,
+                    map_y: region.ry * 1024 + 512,
+                    state_flags: 0x0001,
+                    bag_silver: 0,
+                    storage_silver: 0,
+                    tong_name: String::new(),
+                    tong_title: String::new(),
+                    tong_field: 0,
+                    tong_flag: 0,
+                    stall_name: String::new(),
+                    name: "Mover".to_owned(),
+                    secondary_name: String::new(),
+                    feature_flags: 0,
+                    anti_addiction: jx2_protocol::player::AntiAddictionState::default(),
+                    stat_101: 0,
+                    stat_105: 0,
+                    stat_109: 0,
+                    player_word_ee: 0,
+                    stat_f9: 0,
+                    stat_fd: 0,
+                    tong_name_id: 0,
+                },
+            )))
+            .unwrap()
+            .to_vec();
+        assert!(session.feed_network_frame(&player_sync));
+        let _ = session.drain_outbound_packets();
+
+        let mut state = BattlefieldUiState::default();
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(Vec::new()),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+
+        let local_key = session
+            .sim
+            .world
+            .local_player
+            .expect("local player spawned");
+        {
+            let ent = session.sim.world.get_mut(local_key).unwrap();
+            ent.doing = jx2_world::NpcDoing::Death;
+        }
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: None,
+            audio: None,
+            last_cursor: PointI::default(),
+            now_ms: 20,
+        };
+        assert!(
+            state.handle_script_command(&ScriptHostCommand::MoveTo { dir64: 8, mode: 0 }, &mut ctx)
+        );
+        assert_eq!(state.last_move_dir64(), None);
+        assert!(ctx.session.drain_outbound_packets().is_empty());
+
+        {
+            let ent = ctx.session.sim.world.get_mut(local_key).unwrap();
+            ent.doing = jx2_world::NpcDoing::Stand;
+            ent.immobilize_root = true;
+        }
+        assert!(state
+            .handle_script_command(&ScriptHostCommand::MoveTo { dir64: 10, mode: 0 }, &mut ctx));
+        assert_eq!(state.last_move_dir64(), None);
+        assert!(ctx.session.drain_outbound_packets().is_empty());
+
+        {
+            let ent = ctx.session.sim.world.get_mut(local_key).unwrap();
+            ent.immobilize_root = false;
+            ent.attr_c2 = 1;
+        }
+        assert!(state
+            .handle_script_command(&ScriptHostCommand::MoveTo { dir64: 12, mode: 0 }, &mut ctx));
+        assert_eq!(state.last_move_dir64(), None);
+        assert!(ctx.session.drain_outbound_packets().is_empty());
+
+        {
+            let ent = ctx.session.sim.world.get_mut(local_key).unwrap();
+            ent.attr_c2 = 0;
+        }
+        assert!(state
+            .handle_script_command(&ScriptHostCommand::MoveTo { dir64: 14, mode: 0 }, &mut ctx));
+        assert_eq!(state.last_move_dir64(), Some(14));
+        assert!(ctx
+            .session
+            .drain_outbound_packets()
+            .iter()
+            .any(|p| matches!(p, ClientPacket::NpcCommandSync(_))));
+    }
+}

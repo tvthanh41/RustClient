@@ -10,6 +10,12 @@ use crate::error::ScriptError;
 
 const INSTRUCTION_HOOK_INTERVAL: u32 = 1_000;
 
+pub(crate) fn is_safe_vfs_path(path: &str) -> bool {
+    !path.contains('\0')
+        && !path.contains(':')
+        && !path.split(['/', '\\']).any(|seg| seg.trim() == "..")
+}
+
 /// Sandboxed client Lua VM mirroring `KLuaScript` (`Engine.dll` `0x100274f0`) with VFS `Include`
 /// (`z_unpacked.exe` `0x0057b1c0`) and client no-op `Import` (`0x0057b070`).
 /// Intentionally exposed `public API for FEAT-18` (consumed by TASK-18-02 and TASK-18-04).
@@ -102,6 +108,12 @@ impl ScriptVm {
                     return Err(wrap_script_error(ScriptError::IncludeDepthExceeded {
                         path: include_path,
                         max_depth: Self::MAX_INCLUDE_DEPTH,
+                    }));
+                }
+                if !is_safe_vfs_path(&include_path) {
+                    return Err(wrap_script_error(ScriptError::Vfs {
+                        path: include_path,
+                        source: jx2_vfs::VfsError::FileNotFound("unsafe relative path".to_owned()),
                     }));
                 }
                 depth.set(next_depth);

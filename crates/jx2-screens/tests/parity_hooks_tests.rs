@@ -795,3 +795,93 @@ fn screen_host_drains_parity_queues_resets_on_disconnect_and_routes_hotkeys() {
     );
     assert!(f9_res.consumed && f9_res.redraw);
 }
+
+#[test]
+fn screen_host_arena_0x68_wire_lengths_and_escape_close_via_shell() {
+    use jx2_app::input::{InputEvent, MouseButton};
+    use jx2_ui::widgets::MemoryClipboard;
+    use jx2_ui::{DawnUiShell, LayoutLoader};
+
+    let vfs = real_vfs();
+    let mut session = setup_session(100, 100);
+    assert!(feed_s2c(
+        &mut session,
+        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(0x0019, 0)),
+    ));
+
+    let shell = DawnUiShell::new(
+        LayoutLoader::from_docs(jx2_screens::host::world_item_layouts()),
+        (800, 600),
+        Box::new(MemoryClipboard::default()),
+    );
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.set_world_vfs(Arc::clone(&vfs));
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach world items");
+
+    host.tick(16);
+    let metrics = FixedMetrics { per_char: 7 };
+    let initial_screens = host.shell().screens().len();
+    assert!(initial_screens >= 1, "expected Arena screen opened on top");
+
+    let click_widget = |host: &mut ScreenHost, name: &str, ts: u32| {
+        let top = host.shell().screens().last().expect("top screen");
+        let id = top.tree.find(name).expect("widget exists");
+        let rect = top.tree.widget(id).expect("widget").absolute;
+        let pt = (
+            (rect.x + rect.width / 2) as f32,
+            (rect.y + rect.height / 2) as f32,
+        );
+        let _ = host.handle_input(
+            &InputEvent::MouseDown {
+                button: MouseButton::Left,
+                logical: pt,
+            },
+            ts,
+            &metrics,
+        );
+        let _ = host.handle_input(
+            &InputEvent::MouseUp {
+                button: MouseButton::Left,
+                logical: pt,
+            },
+            ts + 4,
+            &metrics,
+        );
+    };
+
+    click_widget(&mut host, "BtnCreateTeam", 32);
+    click_widget(&mut host, "BtnJoinTeam", 48);
+
+    let pkts = host
+        .world_session_mut()
+        .expect("world session")
+        .drain_outbound_packets();
+    let mut dispatcher = ProtocolDispatcher::new();
+    let create_pkt = pkts
+        .iter()
+        .find(|p| matches!(p, ClientPacket::RawUnknown { opcode: 0x68, payload } if payload.get(4) == Some(&0x01)))
+        .expect("0x68/0x01 emitted from ScreenHost");
+    let create_wire = dispatcher.encode_c2s(create_pkt).expect("encode 0x68/0x01");
+    assert_eq!(create_wire.len(), 1 + 0x2f);
+    assert_eq!(&create_wire[1..5], &0x2fu32.to_le_bytes());
+
+    let join_pkt = pkts
+        .iter()
+        .find(|p| matches!(p, ClientPacket::RawUnknown { opcode: 0x68, payload } if payload.get(4) == Some(&0x02)))
+        .expect("0x68/0x02 emitted from ScreenHost");
+    let join_wire = dispatcher.encode_c2s(join_pkt).expect("encode 0x68/0x02");
+    assert_eq!(join_wire.len(), 1 + 0x31);
+    assert_eq!(&join_wire[1..5], &0x31u32.to_le_bytes());
+
+    let esc_res = host.handle_keyboard_input(
+        PhysicalKey::Code(WinitKeyCode::Escape),
+        ElementState::Pressed,
+        false,
+        None,
+        64,
+        &metrics,
+    );
+    assert!(esc_res.consumed && esc_res.redraw);
+    assert_eq!(host.shell().screens().len(), initial_screens - 1);
+}

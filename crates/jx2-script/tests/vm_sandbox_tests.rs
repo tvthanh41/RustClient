@@ -215,3 +215,56 @@ fn vfs_include_runs_nested_raw_bytes_and_rejects_cyclic_include() {
         "Include must be restored to nil even after Include error"
     );
 }
+
+#[test]
+fn vfs_include_rejects_traversal_whitespace_drive_prefix_and_nul() {
+    let dir = TempVfsDir::new("vfs_include_traversal");
+    dir.write_bytes("escape.lua", b"ESCAPED = true");
+    let vfs_root = dir.path.join("root");
+    fs::create_dir_all(&vfs_root).expect("vfs root dir");
+
+    let mut cases: Vec<(&str, Vec<u8>)> = vec![
+        ("dotdot.lua", b"Include(\"..\\\\escape.lua\")".to_vec()),
+        ("ws_dotdot.lua", b"Include(\" .. \\\\escape.lua\")".to_vec()),
+        (
+            "slash_ws_dotdot.lua",
+            b"Include(\" /.. /escape.lua\")".to_vec(),
+        ),
+        (
+            "drive_prefix.lua",
+            b"Include(\"C:\\\\escape.lua\")".to_vec(),
+        ),
+        ("drive_rel.lua", b"Include(\"C:escape.lua\")".to_vec()),
+    ];
+    let mut nul_script = b"Include(\"nested\\0".to_vec();
+    nul_script.extend_from_slice(b".lua\")");
+    cases.push(("nul_byte.lua", nul_script));
+
+    for (name, bytes) in &cases {
+        fs::write(vfs_root.join(name), bytes).expect("write test script");
+    }
+
+    let vfs = VirtualFileSystem::init(VfsConfig {
+        root_dir: vfs_root,
+        package_ini_name: "package.ini".to_string(),
+        find_mode: FindFileMode::DiskFirst,
+    })
+    .expect("VFS init should succeed");
+
+    let vm = ScriptVm::new().expect("default VM should initialize");
+    for (name, _) in &cases {
+        let path = format!("\\{name}");
+        let err = vm
+            .load_vfs_script(&vfs, &path)
+            .expect_err(&format!("Include in {name} must be rejected"));
+        assert!(
+            matches!(err, ScriptError::Vfs { .. }),
+            "expected Vfs error for {name}, got {err:?}"
+        );
+        let escaped: Value = vm.lua().globals().get("ESCAPED").unwrap();
+        assert!(
+            matches!(escaped, Value::Nil),
+            "{name} must not execute escape.lua"
+        );
+    }
+}
