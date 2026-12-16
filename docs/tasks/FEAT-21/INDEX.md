@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 24 | 24 | 0 | 0 |
+| 25 | 24 | 0 | 1 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -32,3 +32,4 @@
 | [TASK-21-13-02](Task-21-13-02.md) | Continue left-hold ground movement during `ScreenHost::tick` when cursor is stationary | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-21-12-01](Task-21-12-01.md), [TASK-21-13-01](Task-21-13-01.md) |
 | [TASK-21-16-01](Task-21-16-01.md) | Render active `RenderFrame.missiles` sprites/billboards in `WorldGpuRenderer` | `[Complexity: High]` (`Neon - High`) | `[x]` Completed | [TASK-21-16](Task-21-16.md) |
 | [TASK-21-16-02](Task-21-16-02.md) | Reset `TerrainTextureAtlas` on map transitions and `clear_map_cache` in `WorldGpuRenderer` | `[Complexity: Medium]` (`Neon - Medium`) | `[x]` Completed | [TASK-21-16-01](Task-21-16-01.md) |
+| [TASK-21-19](Task-21-19.md) | Add live Tinh Lực (`Energy`), client-side player follow, carry-weight, and equipped-durability HUD projections in `jx2-app` | `[Complexity: Medium]` | `[ ]` Planned | — |

@@ -339,3 +339,19 @@ See [`docs/evidence/ibshop-end-to-end-parity.md`](ibshop-end-to-end-parity.md) f
 4. **`vip_card.txt` scope correction:** `KVipCardConfig` (`KPlayer+0x151a8`, task `0xca4` = `3236`) is evaluated by `KActivityCondition::Check` (`0x00429460` -> Lua `ActCheckCondition` `0x0057fe20`), separate from `KUiIbFrame` VIP display (`KPlayerTask 0xc3f`/`0xc40`).
 5. **Crate-path corrections for §5.1 / `R-01`:** `shop.rs:1194-1199` lives in `crates/jx2-app/src/shop.rs`; `shop_catalog.rs:420,504` lives in `crates/jx2-item/src/shop_catalog.rs`; `script_bridge.rs:239` wrongly maps `"equipshop"` to `OpenTarget::IbShop` (`Open([[EquipShop]], ...)` opens `KUiEquipShop`, `R-08B`).
 
+---
+
+## Addendum (2026-12-16) — `R-02` World-Entry HUDs, `KUiInteractiveBar` & `KUiRoleStatus` Corrections
+
+See [`docs/evidence/world-entry-huds-and-status-bar-parity.md`](world-entry-huds-and-status-bar-parity.md) for full binary/PAK anchors.
+
+1. **World-entry HUD count is 18, not 17 (§2):** `z_unpacked.exe 0x00623338..0x0062338d` also calls **`0x00623374 -> 0x00638090` (`KUiSysMsgCentre`, `VT 0x0088a83c`, `\ui\第三版\系统消息.ini` `0x10a1c4b0`)** — the persistent floating system notification & invite icon queue (which dispatches `KUiFollowInfo*` confirmation boxes, not follow banners). Conversely, **`KUiRoleButton` (`VT 0x0088e624`) is not a standalone HUD**: it is the embedded `BtnRoleInfo` widget inside `KUiPlayerBar`, swapping its sprite from `\ui\Common\role_resource.ini` (`0x9080eb56`) `[RoleButton]` `ButtonName0..3`. Because `host.rs:11473` spawns composed `KUiMsgCentrePad`+`KUiPlayerBar` alongside the 8 HUDs at `host.rs:1637-1658`, Rust spawns **9 screens covering 10/18** legacy world-entry HUDs, omitting **8** (`KUiComposeProgress`, `KUiAntiEnthrallment`, `KUiSysMsgCentre`, `KUiNewsMessage`, `KUiEquipmentRepairAlert`, `KUiCarryAlert`, `KUiIbMainButton`, `KUiNoticeFuncZone`) plus `KUiRoleButton` portrait swapping.
+2. **`U-GAP-3` HUD INI slice 100% resolved (§6.1, §8):** All 7 missing HUD INIs and 100% of their `.spr` assets exist in `data/*.pak`: `KUiComposeProgress` (`0x0d8efa20`), `KUiAntiEnthrallment` (`0x36ef9c50`), `KUiNewsMessage` (`0xffdaff4f` + `DefaultMessage.ini` `0x50fdb2f3`), `KUiEquipmentRepairAlert` (`0xc406d7c3`, replacing fabricated `0x710a3302`), `KUiCarryAlert` (`0x2be1a9ab`, replacing fabricated `0x710a3301`), `KUiNoticeFuncZone` (`0xd0b47632`), and `KUiSysMsgCentre` (`0x10a1c4b0`).
+3. **`KUiInteractiveBar` corrections (§5.2):**
+   - `ImgEnergyProcess` (`0xd8056635`, `18` frames) represents **Tinh Lực / Life-Skill Energy (`精力`)**, **not** Stamina (`体力`). Driven by `S2C 0x50` `SyncTaskValue` **`0x0c44`** (`max = val & 0xffff`, `cur = val >> 16`) and `S2C 0x32` **`attr_id = 0x44`** (recovery countdown ticks at 18 TPS).
+   - `BntJiaoHu8` is **absent** from `KUiInteractiveBar`'s 14-button table (`0x008fcde8..0x008fce20`) and has `DummyWnd=1` at `(19,15)` beneath `BntStateChess` in `update_c.pak` (`0xf9a4d907`); `BtnEnergy` click is intentionally a no-op (`0x00676950`).
+4. **`KUiRoleStatus` corrections (§5.2):**
+   - `BtnRank` and `Ico-Exp` are **not** hardcoded in live sync (`role_status_hud.rs:223-244` updates both every tick, and `BtnRank` reading `player_word_ee` matches legacy `0x0067e9eb -> 0x00414bf8 -> 0x004e2df3`). However, `BtnRank` uses `"0"` instead of `"?"` when `<= 0` and lacks width right-align and `KUiStrengthRank` click toggle; `Ico-Exp` wrongly formats `"{exp_pct}%"` instead of **banked level-up count `"%d"`** (`0x0067db76..0x0067dcab`); and `ExpTxt` omits `"(%.2f%%)"`.
+   - `LifeOuterWoundTxt`/`LifeInnerWoundTxt` (dead INI sections) and `HealthExp`/`CustomStateDesc` (string-config sections) are **correctly hidden** in Rust; `VirtualWnd` (`0x0067da70 -> 0x0067e2c0` bar-text overlay toggle), `Ico-Life/Mana/Sta` sliding/blinking (`<= 0.20`), and buff hover tooltips (`0x0067de80..0x0067e274`) are the true `KUiRoleStatus` parity gaps.
+
+
