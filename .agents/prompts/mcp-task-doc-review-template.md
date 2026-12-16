@@ -54,7 +54,7 @@ evidence, edits/splits the task doc(s) (plus downstream task links, `INDEX.md`, 
 | `{{RELEVANT_FILES}}` | Production + test files named in the task's `Pre-flight`/`Steps`/`Do NOT touch` (paths only) | Task doc `Steps` / `Files` |
 | `{{REFERENCE_DOCS}}` | Extra reference-doc sentence (see quick picks below), or delete the line | Quick picks below |
 | `{{DATE}}` | Today, `YYYY-MM-DD` (needed only if `[OPTIONAL: RE]` is kept, for evidence addendum headings) | — |
-| `{{CLARIFICATIONS}}` | Template A rerun only: numbered Q→A pairs answering prior `QUESTIONS` | Coordinator / user reply |
+| `{{CLARIFICATIONS}}` | Rerun only: numbered Q→A pairs answering prior `QUESTIONS`, or itemized follow-up audit issues to fix | Coordinator / auditor / user reply |
 
 **`{{REFERENCE_DOCS}}` quick picks** (paths + descriptions only, never pasted contents):
 
@@ -93,8 +93,8 @@ READ FIRST (batch independent reads in parallel):
 7. Live Rust files referenced by the task: {{RELEVANT_FILES}}
 {{REFERENCE_DOCS}}
 
-[OPTIONAL: CLARIFICATIONS — keep only when rerunning after NEEDS_CLARIFICATION]
-CLARIFICATIONS (answered from project specs/user — treat as authoritative):
+[OPTIONAL: CLARIFICATIONS — keep only when rerunning after NEEDS_CLARIFICATION or audit follow-up]
+CLARIFICATIONS / FOLLOW-UP CORRECTIONS (authoritative — apply to the current task doc):
 {{CLARIFICATIONS}}
 [/OPTIONAL]
 
@@ -223,6 +223,11 @@ READ FIRST (batch independent reads in parallel):
 6. Cited evidence (read ONLY the cited sections): {{EVIDENCE_FILES}}
 7. Live Rust files referenced by the tasks: {{RELEVANT_FILES}}
 {{REFERENCE_DOCS}}
+
+[OPTIONAL: CLARIFICATIONS — keep only when rerunning after NEEDS_CLARIFICATION or audit follow-up]
+CLARIFICATIONS / FOLLOW-UP CORRECTIONS (authoritative — apply to the current task doc(s)):
+{{CLARIFICATIONS}}
+[/OPTIONAL]
 
 [OPTIONAL: RE — keep only if any task cites VAs/binary behavior that needs spot-checking]
 REVERSE ENGINEERING (read-only verification):
