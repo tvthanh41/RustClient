@@ -539,3 +539,20 @@ See [`docs/evidence/social-friends-mail-chat-and-emotes-parity.md`](social-frien
 3. **`ChatChannelKind::City` nuance:** `chat_cost.ini [2]` defines City send cost (`Level=20, ManaPercent=20`) while `0x181bce67` disables City via `SendMsgInterval = 1_000_000_000` (config-gated read-only).
 4. **`U-GAP-5` social messaging slice resolved:** `S2C 0xa6` subs `1,2,3,5,8,10` (`0x004ed9d0`, jt `0x004edb30`; subs `4,6,7,9` are C2S-only no-ops), `C2S 0x69` `sub 0` (`0x00456ee0` `0x78`-byte attachment serializer) + `subs 4,6,7,9`; Mail INI controls in `邮件系统-收件箱.ini` (`0x4e3316fa`), `邮件系统-发件箱.ini` (`0x88156f48`), `邮件系统-单封邮件.ini` (`0x04fe6191`); reachability via Lua `Open("MailBox")` (`0x008fbba0[0x26]`).
 5. **Output tasks:** `TASK-17-12` (`FEAT-17`), `TASK-15-42` (`FEAT-15`).
+
+---
+
+## Addendum (2026-12-16) — R-12B Validation & U-GAP-5 (Guild/Marriage) Closure
+
+See [`docs/evidence/guild-tong-city-melee-salary-contract.md`](guild-tong-city-melee-salary-contract.md) and [`docs/evidence/party-marriage-master-interaction-contract.md`](party-marriage-master-interaction-contract.md) for full binary/PAK/source anchors.
+
+1. **`U-GAP-5` fully closed (Guild/Marriage final slice):**
+   - **Marriage:** only 1 read-only RTTI class exists (`KUiMarriageInfo`, F3 Tab 4 `主界面-玩家信息分页-婚姻.ini`); `0` `KUiWed*`/`KUiDivorce*`/`离婚`/`婚礼` strings in `z_unpacked.exe` (RE Rule 8). Propose (`求婚`/`被求婚`) uses interactive action `C2S 0x3d..0x3f`/`S2C 0x52..0x54`; Ceremony & Divorce are server NPC Lua dialogs (`S2C 0x28`/NpcSay) — no dedicated Marriage C2S opcode or UI screen exists.
+   - **Guild:** `\settings\tongsetting\tongtotem.txt` (`0xef4d02bb`, 457 B, 8 cols, 10 rows `1..=10`) matches `parse_tong_totem_tsv` 100%; `C2S 0x48` `0x0b` (`AppointMember`, 150 B `4×32 B + 4×u32`), `0x1c` (`ModifyMemberTitle`, 78 B `2×32 B + 2×u32`), and `0x14`/`0x15` (`Put/GetResToTong`, `count:u8` + 5-byte `{res_type:u8, amount:u32}` entries) verified (`U-5`/`U-6` resolved).
+2. **Corrections:**
+   - `KUiJbz` (`vt 0x890a90`, `\ui\第三版\jbz.ini` `0xa6b25939`, 3,960 B) is **Tụ Bảo Trai** (IBShop treasure draw: `btnStartFree`/`btnStartIB`/`btnStartIB10`, `"Số lần dùng Thiên Kiều Lệnh"`), NOT a Guild/Tong screen.
+   - 4 Guild INIs (`城市管理界面.ini` `KUiCityManager`, `帮会发钱界面.ini` `KUiTongSalary`, `帮会职位任命.ini` `KUiTongAssignBox`, `帮会指派称号.ini` `KUiTongAssignTitle`) are absent from all 15 PAKs + loose disk (RE Rule 8 double-negation); the remaining 7 Tong screens + `UiTongTotem` are present in `ui.pak`.
+   - `KUiTongBox` has `0` RTTI hits in `z_unpacked.exe`; guild storage (`ROOM_GUILD_BOX = 19`) reuses the storage container UI/flow.
+   - `DismissTong` (`0x11`) & `TransRes*` (`0x16`/`0x17`) are confirmed 20 B server NO-OP stubs (`SO2GameSvrD` `leave; ret`); rejecting them matches the 2021 server.
+   - Party `BtnHelp`/`ScrollUp`/`ScrollDown`/`ScrollNearby_Btn` (`host/party.rs:151-156`) having `script = None` is NOT a defect — they are live-wired via `legacy_widget_hits` (`:1971-1994`); `KUiTeamOverview::WndProc` (`0x0067d460..0x0067d570`) only handles LeftClick whisper (`0x68a160`/`0x675880`) and Ctrl+LeftClick (`0x67d150`), with no legacy right-click context menu.
+3. **Output tasks:** `TASK-17-13`, `TASK-17-14` (`FEAT-17`), `TASK-15-43` (`FEAT-15`).

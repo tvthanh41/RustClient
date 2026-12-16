@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 114 | 96 | 0 | 18 |
+| 115 | 96 | 0 | 19 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -120,3 +120,4 @@
 | [TASK-15-40](Task-15-40.md) | Replace `EquipShop` Synthetic Overlay with Native `\ui\第三版\黑店.ini` Matrix & Implement `KUiOfflineTrade` (`OpenUiSync 0x0f`, `提交物品框_小.ini`) (`Origin: R-08B`) | [ ] Planned | [TASK-05-15](../FEAT-05/Task-05-15.md), [TASK-15-31](Task-15-31.md), [TASK-15-34](Task-15-34.md), [TASK-15-39](Task-15-39.md) |
 | [TASK-15-41](Task-15-41.md) | Implement legacy progression screens (`KUiMomentum`, `KUiFair*`, `KUiCharm*`, `KUiPetBook`/`Compose`), fix routing, and bind Meridian/LeftPearl/Collection to R-11 state (`Origin: R-11`) | [ ] Planned | [TASK-11-10](../FEAT-11/Task-11-10.md), [TASK-14-16](../FEAT-14/Task-14-16.md), [TASK-15-36](Task-15-36.md) |
 | [TASK-15-42](Task-15-42.md) | Wire Friends/Mail UI, Chat HUD Buttons & PAK-Backed Emote/Motion Pickers (`Origin: R-12A`) | [ ] Planned | [TASK-15-31](Task-15-31.md), [TASK-15-35](Task-15-35.md), [TASK-15-41](Task-15-41.md), [TASK-17-12](../FEAT-17/Task-17-12.md), [TASK-18-09](../FEAT-18/Task-18-09.md) |
+| [TASK-15-43](Task-15-43.md) | Wire PAK-Backed Guild/Tong Sub-Screens & UiTongTotem, Party Scroll, 11-Action Player Menu, Master-Prentice Refresh & Incoming Interactive Prompt (`Origin: R-12B`) | [ ] Planned | [TASK-15-42](Task-15-42.md), [TASK-17-13](../FEAT-17/Task-17-13.md), [TASK-17-14](../FEAT-17/Task-17-14.md) |
