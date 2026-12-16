@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 16 | 15 | 0 | 1 |
+| 17 | 15 | 0 | 2 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -24,3 +24,4 @@
 | [TASK-18-08-02](Task-18-08-02.md) | Wire `SayPhrase` chat dispatch and eliminate orphaned `last_automation_outcome` state in `ScreenHost` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-18-07-02](Task-18-07-02.md), [TASK-18-08-01](Task-18-08-01.md) |
 | [TASK-18-02-01](Task-18-02-01.md) | Batch Low fidelity fixes — Lua 4.0 `tinsert`/`tremove` `t.n` sync and `/auto` full-width space normalization | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | — |
 | [TASK-18-09](Task-18-09.md) | Wire SwitchTarget::Pk (F9/Ctrl+H) & Consolidate pk.rs Spar/Enmity/PK-Mode Builders (`Origin: R-09`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | — |
+| [TASK-18-10](Task-18-10.md) | Wire Auto-Buff & Auto-Pickup Evaluators into GameSession::step_automation and /auto Command Toggles (`Origin: R-13`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | — |

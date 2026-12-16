@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 22 | 20 | 0 | 2 |
+| 23 | 20 | 0 | 3 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -30,3 +30,4 @@
 | [TASK-16-02-04](Task-16-02-04.md) | Purge queued `C2S 0x55/0x03` `KUiEquipShop` exchange packets in `clear_shop_packets` | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | [TASK-16-02-02](Task-16-02-02.md) |
 | [TASK-16-07](Task-16-07.md) | Wire S2C 0x28 Talk callback, msg_type 5..=8 audio/DoScript Lua dispatch & S2C 0x7a BattleReport routing (`Origin: R-03`) | `[Complexity: Medium]` (`Neon`) | [ ] Planned | [TASK-05-15](../FEAT-05/Task-05-15.md) |
 | [TASK-16-08](Task-16-08.md) | Wire Merchant Coin Purchases (`validate_buy_with_coin`), Live Repair Price Estimation & `JudgeBtn` (`C2S 0x2d` IdentifyItem) (`Origin: R-08B`) | `[Complexity: Medium]` (`Neon`) | [ ] Planned | [TASK-16-07](Task-16-07.md), [TASK-05-20](../FEAT-05/Task-05-20.md) |
+| [TASK-16-09](Task-16-09.md) | Wire QuestTriggerTables, 14-Type gtask_condition Evaluator, Checked Task-Value Mutation, Extended Say (C2S 0x65) & Activity/Pop/LargeMsg Tables (`Origin: R-13`) | `[Complexity: High]` (`Neon`) | [ ] Planned | [TASK-05-20](../FEAT-05/Task-05-20.md), [TASK-16-07](Task-16-07.md) |

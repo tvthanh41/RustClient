@@ -6,7 +6,7 @@
 - **Date:** 2026-11-29
 - **Confidence:** **Observed** for all x86/x86-64 instructions, VAs, wire layouts, `g_nProtocolSize` entries, RTTI/vtable mappings, `KPlayerTask` bounds/indices, `GetGameData`/`CoreDataChanged` IDs, and Rust workspace source scans. **Derived** for the Rust read-only projection boundary and downstream slice boundaries. **Unobserved** items are explicitly gated as `U-1` through `U-6`.
 - **Reproduce:** Run the verification commands in [Section 8](#8-reproduction-commands) from the workspace root in PowerShell.
-- **Used by:** [TASK-15-15](../tasks/FEAT-15/Task-15-15.md)
+- **Used by:** [TASK-15-15](../tasks/FEAT-15/Task-15-15.md), R-13, TASK-16-09, TASK-15-44
 
 ---
 

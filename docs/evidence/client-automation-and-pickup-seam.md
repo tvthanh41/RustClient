@@ -4,7 +4,7 @@
 - **Date:** 2026-12-05
 - **Confidence:** observed for multi-encoding binary scans, `PickNearest` -> `C2S 0x26/0x03` disassembly, and current Rust crate APIs; derived for server-protocol anti-bot risk rules and FEAT-18 task reconciliation.
 - **Reproduce:** Python multi-encoding byte scan (ASCII + UTF-16LE + GBK + TCVN3) + `objdump -p` across `z_unpacked.exe` and all 28 binaries in `Client-2021-Offline-Original`; `C:\msys64\ucrt64\bin\objdump.EXE -d -M intel --start-address=0x00641170 --stop-address=0x00641198` and `--start-address=0x0040bb63 --stop-address=0x0040bc25` and `--start-address=0x0059001a --stop-address=0x00590160 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`.
-- **Used by:** [TASK-18-05](../tasks/FEAT-18/Task-18-05.md), [TASK-18-08](../tasks/FEAT-18/Task-18-08.md)
+- **Used by:** [TASK-18-05](../tasks/FEAT-18/Task-18-05.md), [TASK-18-08](../tasks/FEAT-18/Task-18-08.md), R-13, TASK-18-10
 
 ## 1. Legacy Client Automation Census Across All 29 Binaries (Q5)
 

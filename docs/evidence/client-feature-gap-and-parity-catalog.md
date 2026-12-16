@@ -556,3 +556,15 @@ See [`docs/evidence/guild-tong-city-melee-salary-contract.md`](guild-tong-city-m
    - `DismissTong` (`0x11`) & `TransRes*` (`0x16`/`0x17`) are confirmed 20 B server NO-OP stubs (`SO2GameSvrD` `leave; ret`); rejecting them matches the 2021 server.
    - Party `BtnHelp`/`ScrollUp`/`ScrollDown`/`ScrollNearby_Btn` (`host/party.rs:151-156`) having `script = None` is NOT a defect — they are live-wired via `legacy_widget_hits` (`:1971-1994`); `KUiTeamOverview::WndProc` (`0x0067d460..0x0067d570`) only handles LeftClick whisper (`0x68a160`/`0x675880`) and Ctrl+LeftClick (`0x67d150`), with no legacy right-click context menu.
 3. **Output tasks:** `TASK-17-13`, `TASK-17-14` (`FEAT-17`), `TASK-15-43` (`FEAT-15`).
+
+---
+
+## Addendum (2026-12-16) — R-13 Validation Corrections
+
+See [`docs/evidence/quest-triggers-and-bounty-automation-contract.md`](quest-triggers-and-bounty-automation-contract.md) for full binary/PAK/source anchors.
+
+1. **`TaskEventEntry::can_share` refuted as client gap (§5.7):** `task_event.txt` and `CanShare` have 0 hits in `z_unpacked.exe` (server/legacy table only; no client quest-sharing UI or consumer). `GTaskDialogEntry` is partially live: `gtask_description` (`catalog.rs:918-931`) and `gtask_matches_progress` (`store.rs:563-566`) read `description` and `get_talk.first()` in production; only `finish_talk` (`catalog.rs:90`) and `get_talk[1..]` are unread.
+2. **Path correction — `large_msg_info.txt` (§4.5):** Canonical path is `\settings\datacfg\large_msg_info.txt` (`0x0d9c3283`, 9,242 B, 11 lines, loader `0x00447030`, caller `0x0040456d`); `\settings\large_msg_info.txt` (`0x74f128f2`) is absent from all PAKs. All 4 listed config tables (`task_main.txt` `0xff7b5864`, `activity_interface_condition.txt` `0x605164bc`, `pop_family.txt` `0x204ae9fc` + `pop_data.txt` `0xd942d96c`, `large_msg_info.txt` `0x0d9c3283`) are verified present in `z_unpacked.exe` and `data/*.pak`.
+3. **Already-tasked overlaps:** `TASK-15-31` (`R-03`), `TASK-15-32` (`R-03`), `TASK-15-34` (`R-05A`), `TASK-15-37` (`R-05A`), `TASK-16-07` (`R-03`), `TASK-05-19` (`R-06B`), and `TASK-05-20` (`R-06B`) already own `OpenUiSync`/`YunBiao`, countdown state, `KUiCountDown` `0x9d3133c1`, synthetic overlay removal on 4 present INIs, `S2C 0x28`/`0x7c` dispatch, and raw `C2S 0x6a`/`0x52`/`0x65` codecs.
+4. **Auto-skill rotation & anti-autoplay:** Auto-skill rotation is refuted as a legacy client parity gap (`client-automation-and-pickup-seam.md` §1: 29-binary census found 0 built-in auto-attack/skill-rotation bot; `Open("neigua")` `0x0064bfe7` is a dead stub; `autovl2.exe` is external). Anti-autoplay (`C2S 0x49` / `KUiAntiPlug` / `f反外挂.ini`) is owned by `R-18A`.
+5. **Output tasks:** `TASK-16-09` (`FEAT-16`), `TASK-18-10` (`FEAT-18`), `TASK-15-44` (`FEAT-15`).

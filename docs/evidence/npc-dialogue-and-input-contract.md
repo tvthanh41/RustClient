@@ -11,7 +11,7 @@
 - **Date:** 2026-12-04
 - **Confidence:** `observed` for all RTTI descriptors, vtables, VAs, S2C/C2S wire layouts, PAK hashes, INI sections, and Lua lines; `derived` for Rust `jx2-protocol` / `jx2-app` / `jx2-screens` seam mapping
 - **Reproduce:** See §6 PowerShell + `objdump` + Python PAK verification commands
-- **Used by:** TASK-16-01, TASK-16-01-01, TASK-16-01-02, TASK-16-01-03, TASK-16-02-01, TASK-16-03-01, TASK-16-05, TASK-16-06-02
+- **Used by:** TASK-16-01, TASK-16-01-01, TASK-16-01-02, TASK-16-01-03, TASK-16-02-01, TASK-16-03-01, TASK-16-05, TASK-16-06-02, R-13, TASK-16-09, TASK-15-44
 
 ---
 
