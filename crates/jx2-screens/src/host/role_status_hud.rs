@@ -192,7 +192,6 @@ pub fn bind_legacy_role_status_widgets(screen: &mut OpenScreen) {
         }
     }
 
-    // TODO(FEAT-22-15A): wire player rank once synced
     set_widget_label(screen, "BtnRank", "0");
 }
 
@@ -221,16 +220,49 @@ pub fn sync_role_status_hud(screen: &mut OpenScreen, session: &GameSession) {
     let _ = write!(buf, "{sta}/{max_sta}");
     set_widget_text(screen, "StaminaTxt", buf.as_str());
 
+    let rank = local_player_rank(session);
+    if rank > 0 {
+        buf.clear();
+        let _ = write!(buf, "{rank}");
+        set_widget_label(screen, "BtnRank", buf.as_str());
+    } else {
+        set_widget_label(screen, "BtnRank", "0");
+    }
+
     let (level, exp) = session.local_experience().unwrap_or((0, 0));
     buf.clear();
     let _ = write!(buf, "{level}");
     set_widget_label(screen, "BtnLevel", buf.as_str());
 
-    // TODO(FEAT-22-15A): wire next_level_exp table for %
+    let (exp_pct, _) = exp_progress(session);
     buf.clear();
     let _ = write!(buf, "{exp}");
     set_widget_text(screen, "ExpTxt", buf.as_str());
-    set_widget_label(screen, "Ico-Exp", "0%");
+    buf.clear();
+    let _ = write!(buf, "{exp_pct}%");
+    set_widget_label(screen, "Ico-Exp", buf.as_str());
+}
+
+fn local_player_rank(session: &GameSession) -> i32 {
+    session
+        .sim
+        .world
+        .local_player
+        .and_then(|key| session.sim.world.get(key))
+        .map_or(0, |e| {
+            i32::from(e.player_normal_sync_mirror.player_word_ee as i16)
+        })
+}
+
+fn exp_progress(session: &GameSession) -> (u8, f32) {
+    let (_, exp) = session.local_experience().unwrap_or((0, 0));
+    let Some(next_exp) = session.local_next_level_exp().filter(|&n| n > 0) else {
+        return (0, 0.0);
+    };
+    let next_u128 = next_exp as u128;
+    let pct = ((u128::from(exp) * 100) / next_u128).min(100) as u8;
+    let ratio = (exp as f64 / next_exp as f64).clamp(0.0, 1.0) as f32;
+    (pct, ratio)
 }
 
 fn fill_ratio(cur: i32, max: i32) -> f32 {
@@ -362,8 +394,7 @@ pub fn draw_legacy_role_status_overlay(
                 i32::from(vitals.max_stamina.unwrap_or(0)),
             ),
         ),
-        // TODO(FEAT-22-15A): wire next_level_exp table for %
-        ("Exp", 0.0_f32),
+        ("Exp", exp_progress(session).1),
     ];
 
     let mut overlay = DrawList::default();

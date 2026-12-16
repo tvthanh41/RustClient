@@ -2277,14 +2277,35 @@ fn legacy_scr03_04_05_bindings_interactions_and_screenshot_gate() {
         "BtnExBag must open 0x0fd2045a extension bag"
     );
     {
+        let expected_weight_text = {
+            let session = host.world_session().unwrap();
+            let cat = session.item_catalog().unwrap();
+            let view = session.inventory().unwrap().room_view(ROOM_BAG).unwrap();
+            let mut seen = std::collections::HashSet::new();
+            let mut total: i64 = 0;
+            for placed in view.cells.iter().flatten() {
+                if !seen.insert(placed.item.id) {
+                    continue;
+                }
+                let unit = i64::from(
+                    cat.get(placed.item.key)
+                        .and_then(|t| t.weight())
+                        .unwrap_or(0)
+                        .max(0),
+                );
+                let qty = i64::from(placed.item.quantity().map_or(1, |q| q.get()));
+                total += unit * qty;
+            }
+            format!("{total}/?")
+        };
         let draw_ext = host.draw_list(now_ms, &metrics);
         let weight_count = draw_ext
             .texts()
-            .filter(|t| t.text.as_ref() == "2/60")
+            .filter(|t| t.text.as_ref() == expected_weight_text)
             .count();
         assert_eq!(
             weight_count, 1,
-            "TxtWeight must only draw on primary 0x4b7593bb, not on extension bag 0x0fd2045a"
+            "TxtWeight ({expected_weight_text}) must only draw on primary 0x4b7593bb, not on extension bag 0x0fd2045a"
         );
         assert!(
             !draw_ext.texts().any(|t| t.text.starts_with("Free:")),

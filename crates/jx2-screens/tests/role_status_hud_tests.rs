@@ -807,7 +807,7 @@ fn role_status_vitals_binding_and_half_hp_mask_quad() {
         assert_eq!(prop_text("StaminaTxt", "$Text").as_deref(), Some("60/100"));
         assert_eq!(prop_text("BtnLevel", "$Label").as_deref(), Some("55"));
         assert_eq!(prop_text("ExpTxt", "$Text").as_deref(), Some("123456"));
-        assert_eq!(prop_text("Ico-Exp", "$Label").as_deref(), Some("0%"));
+        assert_eq!(prop_text("Ico-Exp", "$Label").as_deref(), Some("9%"));
 
         let life_id = screen.tree.find("Life").unwrap();
         let life_rect = screen.tree.widget(life_id).unwrap().absolute;
@@ -853,8 +853,12 @@ fn role_status_vitals_binding_and_half_hp_mask_quad() {
     assert_eq!(mana_mask.dst.width, 70);
     let (_, sta_mask) = find_mask(sta_id).expect("60% Sta mask quad on [Sta]");
     assert_eq!(sta_mask.dst.width, 40);
-    let (_, exp_mask) = find_mask(exp_id).expect("0% Exp mask quad on [Exp]");
-    assert_eq!(exp_mask.dst.width, 120);
+    let (_, exp_mask) = find_mask(exp_id).expect("9% Exp mask quad on [Exp]");
+    assert!(
+        exp_mask.dst.width > 0 && exp_mask.dst.width < 120,
+        "non-zero Exp ratio must reduce the dark remainder mask below full 120px width, got {}",
+        exp_mask.dst.width
+    );
 
     let life_txt_idx = draw
         .items
@@ -1343,7 +1347,7 @@ Left=600\r\nTop=0\r\nWidth=150\r\nHeight=170\r\n\
     assert_eq!(sta_1.as_ref(), "60/100");
     assert_eq!(lvl_1.as_ref(), "42");
     assert_eq!(exp_1.as_ref(), "98765");
-    assert_eq!(ico_1.as_ref(), "0%");
+    assert_eq!(ico_1.as_ref(), "60%");
 
     let mm_pos_1 = get_prop_arc(&host, LEGACY_MINIMAP_HASH, "txtScenePos", "$Text");
     let mm_flag_1 = get_prop_arc(&host, LEGACY_MINIMAP_HASH, "txtFlagPos", "$Text");
@@ -1449,7 +1453,7 @@ Left=600\r\nTop=0\r\nWidth=150\r\nHeight=170\r\n\
     );
     assert_eq!(
         get_prop_arc(&reopened, LEGACY_ROLE_STATUS_HASH, "Ico-Exp", "$Label").as_ref(),
-        "0%"
+        "60%"
     );
     assert!(
         regional_time_hidden(&reopened),

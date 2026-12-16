@@ -1,6 +1,6 @@
 # TASK-23-03B: [SUBAGENT-03] Wire F3 tabs/buttons, Pets, Meridian, LeftPearl, Parade, Collection & RoleStatus HUD
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-23)
 - **Branch:** feat/FEAT-23-full-legacy-parity
 - **Estimate:** 5h — stop and re-plan before exceeding 7h
@@ -38,12 +38,12 @@ Expect: all Meridian, LeftPearl, Parade, Collection, Pet, and RoleStatus tests p
 - `crates/jx2-ui/src/` outside `item_screen.rs`, `crates/jx2-screens/src/host.rs`, `crates/jx2-protocol/**`.
 
 ## Done when
-- [ ] F3 Tab 0 buttons, Tab 1 Title select, Tab 2 Pet controls, Tab 3 Master/Prentice edits, and `KUiRoleStatus` rank/EXP% are live
-- [ ] `KUiMeridian`, `KUiLeftPearl*`, `KUiParadeItem`, `KUiCollection*` open and bind cleanly; `LOW-22-04` and `TODO(FEAT-22-15A)` resolved
-- [ ] Test `character_progression_parity_tests` passes in `crates/jx2-screens/tests/character_progression_parity_tests.rs`
-- [ ] Scoped tests pass: `cargo test -p jx2-ui --test item_screen_geometry_tests`, `cargo test -p jx2-screens --test character_progression_parity_tests`, `cargo test -p jx2-screens --lib`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-ui -p jx2-screens --lib --test character_progression_parity_tests -- -D warnings` and `cargo fmt -p jx2-ui -p jx2-screens -- --check`
-- [ ] Sweep: `TODO(FEAT-22-15A)` in `crates/` returns 0 hits
+- [x] F3 Tab 0 buttons, Tab 1 Title select, Tab 2 Pet controls, Tab 3 Master/Prentice edits, and `KUiRoleStatus` rank/EXP% are live
+- [x] `KUiMeridian`, `KUiLeftPearl*`, `KUiParadeItem`, `KUiCollection*` open and bind cleanly; `LOW-22-04` and `TODO(FEAT-22-15A)` resolved
+- [x] Test `character_progression_parity_tests` passes in `crates/jx2-screens/tests/character_progression_parity_tests.rs`
+- [x] Scoped tests pass: `cargo test -p jx2-ui --test item_screen_geometry_tests`, `cargo test -p jx2-screens --test character_progression_parity_tests`, `cargo test -p jx2-screens --lib`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-ui -p jx2-screens --lib --test character_progression_parity_tests -- -D warnings` and `cargo fmt -p jx2-ui -p jx2-screens -- --check`
+- [x] Sweep: `TODO(FEAT-22-15A)` in `crates/` returns 0 hits
 
 ## Log (one line per work session, maximum 5)
-- (Planned)
+- 2026-12-16: Completed via Swarm (`exec-9-r` / `fix-9-1` `gemini-4-hydrogen-high`, `review-9-2` `gemini-4-neon-high` APPROVED).

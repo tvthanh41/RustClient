@@ -66,6 +66,14 @@ pub const SCRIPT_F3_TURN_LEFT: &str = "__jx2_f3_turn_left";
 pub const SCRIPT_F3_TURN_RIGHT: &str = "__jx2_f3_turn_right";
 pub const SCRIPT_F3_TOGGLE_COAT: &str = "__jx2_f3_toggle_coat";
 pub const SCRIPT_F3_TITLE_DROPDOWN: &str = "__jx2_f3_title_dropdown";
+pub const SCRIPT_F3_LEVEL_UP: &str = "__jx2_f3_level_up";
+pub const SCRIPT_F3_LEVEL_UP_FAIR: &str = "__jx2_f3_level_up_fair";
+pub const SCRIPT_F3_OPEN_LEFT_PEARL: &str = "__jx2_f3_open_left_pearl";
+pub const SCRIPT_F3_OPEN_ATTR2: &str = "__jx2_f3_open_attr2";
+pub const SCRIPT_F3_CLOSE_ATTR2: &str = "__jx2_f3_close_attr2";
+pub const SCRIPT_F3_PET_ACTION_PREFIX: &str = "__jx2_f3_pet_action:";
+pub const SCRIPT_F3_MP_CREATE_TASK: &str = "__jx2_f3_mp_create_task";
+pub const SCRIPT_F3_MP_CHANGE_WORDS: &str = "__jx2_f3_mp_change_words";
 const SCRIPT_F3_TABS: [&str; 5] = [
     SCRIPT_F3_TAB_0,
     SCRIPT_F3_TAB_1,
@@ -249,6 +257,7 @@ pub fn compose_legacy_f3_layout(
     let equip_pad_local = find_section_ci(equip, "EquipPad");
     let page_book_local = find_section_ci(equip, "PageBook");
     let attr_pad_local = find_section_ci(equip, "AttributePad");
+    let attr_pad2_local = find_section_ci(equip, "AttributePad2");
 
     let equip_main_left = equip_main_local
         .and_then(|i| equip.sections[i].explicit.get_i32("Left"))
@@ -257,14 +266,30 @@ pub fn compose_legacy_f3_layout(
         .and_then(|i| equip.sections[i].explicit.get_i32("Top"))
         .unwrap_or(0);
 
+    let is_lifted_equip_btn = |name: &str| {
+        name.eq_ignore_ascii_case("LevelUpBtn")
+            || name.eq_ignore_ascii_case("LevelUpFairBtn")
+            || name.eq_ignore_ascii_case("btnLeftPearl")
+    };
+    let is_attr_pad_child = |name: &str| {
+        name.eq_ignore_ascii_case("AttributePad2")
+            || name.eq_ignore_ascii_case("btnOpenAttr2")
+            || name.eq_ignore_ascii_case("btnCloseAttr2")
+    };
+
     for (i, sec) in equip.sections.iter().enumerate() {
         let mut cloned = sec.clone();
-        if Some(i) == attr_pad_local {
-            // Keep `AttributePad` parented to `MainHead` so window drag and resize move both together.
+        if Some(i) == attr_pad_local
+            || (is_lifted_equip_btn(&cloned.name)
+                && (cloned.parent_index == equip_main_local || cloned.parent_index.is_none()))
+        {
+            // Keep `AttributePad` and lifted Tab 0 buttons parented to `MainHead` so window drag moves them
+            // and lifted buttons hit-test above `AttributePad` even in `update_c` expanded layouts.
             let attr_left = cloned.explicit.get_i32("Left").unwrap_or(0);
             let attr_top = cloned.explicit.get_i32("Top").unwrap_or(0);
             let rel_left = equip_main_left + attr_left;
             let rel_top = equip_main_top + attr_top;
+            cloned.parent = Some(doc.sections[frame_head].name.clone());
             cloned.parent_index = Some(frame_head);
             cloned.implicit_parent = false;
             cloned
@@ -276,6 +301,27 @@ pub fn compose_legacy_f3_layout(
             if let Some(resolved) = cloned.resolved.as_mut() {
                 resolved.insert("Left", RawValue::text(rel_left.to_string()));
                 resolved.insert("Top", RawValue::text(rel_top.to_string()));
+            }
+        } else if is_attr_pad_child(&cloned.name)
+            && (cloned.parent_index == equip_main_local || cloned.parent_index.is_none())
+        {
+            // Anchor AttributePad2 and its open/close toggle buttons relative to AttributePad.
+            let target_parent = attr_pad_local.or(equip_main_local);
+            if let Some(p) = target_parent {
+                let pname = equip.sections[p].name.clone();
+                cloned.parent = Some(pname);
+                cloned.parent_index = Some(offset + p);
+                cloned.implicit_parent = false;
+            }
+        } else if cloned.name.eq_ignore_ascii_case("TextAttrs2")
+            && (cloned.parent_index == equip_main_local || cloned.parent_index.is_none())
+        {
+            let target_parent = attr_pad2_local.or(attr_pad_local).or(equip_main_local);
+            if let Some(p) = target_parent {
+                let pname = equip.sections[p].name.clone();
+                cloned.parent = Some(pname);
+                cloned.parent_index = Some(offset + p);
+                cloned.implicit_parent = false;
             }
         } else if Some(i) == equip_main_local {
             cloned.parent_index = Some(frame_head);
@@ -369,6 +415,11 @@ pub fn compose_legacy_f3_layout(
     let is_top_frame_btn = |name: &str| {
         name.eq_ignore_ascii_case("BtnClose")
             || name.eq_ignore_ascii_case("BtnHelp")
+            || name.eq_ignore_ascii_case("LevelUpBtn")
+            || name.eq_ignore_ascii_case("LevelUpFairBtn")
+            || name.eq_ignore_ascii_case("btnLeftPearl")
+            || name.eq_ignore_ascii_case("btnOpenAttr2")
+            || name.eq_ignore_ascii_case("btnCloseAttr2")
             || name
                 .get(..11)
                 .is_some_and(|prefix| prefix.eq_ignore_ascii_case("BtnInfoPad_"))
@@ -461,6 +512,39 @@ fn hide_widget_by_name(screen: &mut OpenScreen, name: &str) {
             w.flags.insert(WidgetFlags::HIDDEN);
             w.flags.remove(WidgetFlags::INTERACTIVE);
         }
+    }
+}
+
+fn enable_widget_flags(screen: &mut OpenScreen, name: &str) {
+    if let Some(id) = screen.tree.find(name) {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.remove(
+                WidgetFlags::HIDDEN
+                    | WidgetFlags::DISABLED
+                    | WidgetFlags::DUMMY
+                    | WidgetFlags::PENETRABLE,
+            );
+            w.flags.insert(WidgetFlags::INTERACTIVE);
+        }
+    }
+}
+
+fn set_f3_attr2_open(screen: &mut OpenScreen, tab0_active: bool, open: bool) {
+    let show_pad2 = tab0_active && open;
+    if show_pad2 {
+        enable_widget_flags(screen, "AttributePad2");
+    } else {
+        hide_widget_by_name(screen, "AttributePad2");
+    }
+    if tab0_active && !open {
+        enable_widget_flags(screen, "btnOpenAttr2");
+    } else {
+        hide_widget_by_name(screen, "btnOpenAttr2");
+    }
+    if show_pad2 {
+        enable_widget_flags(screen, "btnCloseAttr2");
+    } else {
+        hide_widget_by_name(screen, "btnCloseAttr2");
     }
 }
 
@@ -601,6 +685,14 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
     }
     for (name, short_label) in [("BtnInfoPad_3", "Sư đồ"), ("BtnInfoPad_4", "Kết hôn")] {
         if let Some(id) = screen.tree.find(name) {
+            let current_rect = screen.tree.widget(id).map(|w| w.local);
+            if let Some(rect) = current_rect {
+                if rect.width < 75 {
+                    screen
+                        .tree
+                        .set_local_rect(id, RectI::new(rect.x, rect.y, 75, rect.height));
+                }
+            }
             if let Some(w) = screen.tree.widget_mut(id) {
                 if w.props.get_text("$Tip").is_none_or(|t| t.trim().is_empty()) {
                     if let Some(old_label) = w.props.get_text("$Label").map(|s| s.into_owned()) {
@@ -608,6 +700,9 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
                     }
                 }
                 w.props.insert("$Label", RawValue::text(short_label));
+                w.props.insert("Font", RawValue::text("12"));
+                w.props.insert("HAlign", RawValue::text("1"));
+                w.props.insert("LabelXOffset", RawValue::text("0"));
             }
         }
     }
@@ -702,9 +797,23 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
         hide_widget_by_name(screen, hidden_tab1);
     }
 
-    for name in ["LevelUpBtn", "LevelUpFairBtn", "btnLeftPearl"] {
-        set_widget_class_and_script(screen, name, WndClass::WndLabeledBtn, None);
+    for (name, script) in [
+        ("LevelUpBtn", SCRIPT_F3_LEVEL_UP),
+        ("LevelUpFairBtn", SCRIPT_F3_LEVEL_UP_FAIR),
+        ("btnLeftPearl", SCRIPT_F3_OPEN_LEFT_PEARL),
+    ] {
+        set_widget_class_and_script(screen, name, WndClass::WndLabeledBtn, Some(script));
+        enable_widget_flags(screen, name);
     }
+    for (name, script) in [
+        ("btnOpenAttr2", SCRIPT_F3_OPEN_ATTR2),
+        ("btnCloseAttr2", SCRIPT_F3_CLOSE_ATTR2),
+    ] {
+        if screen.tree.find(name).is_some() {
+            set_widget_class_and_script(screen, name, WndClass::WndButton, Some(script));
+        }
+    }
+    set_f3_attr2_open(screen, true, false);
     set_widget_class_and_script(
         screen,
         "Bntzouzuang",
@@ -757,12 +866,20 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
         "txtBothWounding",
         "PetView",
         "TextAttrs",
+        "TextAttrs2",
         "TxtCurLevelExp",
         "TxtNextLevelExp",
         "BtnForceUnlock",
         "BtnItemUnlocking",
     ] {
         hide_widget_by_name(screen, hidden);
+    }
+    if let Some(id) = screen.tree.find("TextAttrs2") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.class = WndClass::WndText;
+            w.props.insert("$PrefixText", RawValue::text(""));
+            w.props.insert("$Text", RawValue::text(""));
+        }
     }
 
     for hidden_tab2 in [
@@ -792,8 +909,14 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
             }
         }
     }
-    for hidden_tab3 in ["TabPage_3_BtnCreateTask", "TabPage_3_BtnConfirmChangeWords"] {
-        hide_widget_by_name(screen, hidden_tab3);
+    set_widget_class_and_script(screen, "TabPage_3_EditMasterWords", WndClass::WndEdit, None);
+    enable_widget_flags(screen, "TabPage_3_EditMasterWords");
+    for (btn_name, script) in [
+        ("TabPage_3_BtnCreateTask", SCRIPT_F3_MP_CREATE_TASK),
+        ("TabPage_3_BtnConfirmChangeWords", SCRIPT_F3_MP_CHANGE_WORDS),
+    ] {
+        set_widget_class_and_script(screen, btn_name, WndClass::WndLabeledBtn, Some(script));
+        enable_widget_flags(screen, btn_name);
     }
     set_widget_class_and_script(screen, "TabPage_3_BtnHelp", WndClass::WndLabeledBtn, None);
     if let Some(id) = screen.tree.find("TabPage_3_BtnHelp") {
@@ -858,6 +981,7 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
             w.flags.remove(WidgetFlags::INTERACTIVE);
         }
     }
+    set_f3_attr2_open(screen, true, false);
 }
 
 /// Binds native `KWnd*` widget classes and scripts on a legacy F4 inventory/extension screen.
@@ -1257,6 +1381,7 @@ pub struct ItemScreenController {
     pending_stat_action: StatAllocationAction,
     shift_bulk_input: String,
     title_dropdown_open: bool,
+    selected_f3_pet_slot: Option<usize>,
 }
 
 impl ItemScreenController {
@@ -1274,6 +1399,7 @@ impl ItemScreenController {
             pending_stat_action: StatAllocationAction::None,
             shift_bulk_input: String::new(),
             title_dropdown_open: false,
+            selected_f3_pet_slot: None,
         }
     }
 
@@ -1339,6 +1465,7 @@ impl ItemScreenController {
         if tab != 0 {
             self.stat_draft.shift_bulk_stat = None;
             self.shift_bulk_input.clear();
+            hide_widget_by_name(screen, "AttributePad2");
         }
         if tab != 1 {
             self.set_title_dropdown_open(screen, false);
@@ -1362,13 +1489,26 @@ impl ItemScreenController {
             self.f3_marriage_enabled,
         );
         let show_tab0 = tab == 0;
-        for name in ["Main", "AttributePad"] {
+        let attr2_open = show_tab0
+            && screen
+                .tree
+                .find("AttributePad2")
+                .and_then(|id| screen.tree.widget(id))
+                .is_some_and(|w| !w.flags.contains(WidgetFlags::HIDDEN));
+        for name in [
+            "Main",
+            "AttributePad",
+            "LevelUpBtn",
+            "LevelUpFairBtn",
+            "btnLeftPearl",
+        ] {
             if let Some(id) = screen.tree.find(name) {
                 if let Some(w) = screen.tree.widget_mut(id) {
                     w.flags.set(WidgetFlags::HIDDEN, !show_tab0);
                 }
             }
         }
+        set_f3_attr2_open(screen, show_tab0, attr2_open);
         for idx in (0..=12).chain(17..=28) {
             let name = format!("Obj_{idx}");
             if let Some(id) = screen.tree.find(&name) {
@@ -1675,6 +1815,36 @@ impl ItemScreenController {
             None => ShellResult::default(),
         };
 
+        if result
+            .scripts
+            .iter()
+            .any(|s| s == SCRIPT_F3_OPEN_ATTR2 || s == SCRIPT_F3_CLOSE_ATTR2)
+        {
+            let mut open_attr2 = None;
+            result.scripts.retain(|s| {
+                if s == SCRIPT_F3_OPEN_ATTR2 {
+                    open_attr2 = Some(true);
+                    false
+                } else if s == SCRIPT_F3_CLOSE_ATTR2 {
+                    open_attr2 = Some(false);
+                    false
+                } else {
+                    true
+                }
+            });
+            if let Some(show) = open_attr2 {
+                if let Some(screen) = shell
+                    .screens_mut()
+                    .iter_mut()
+                    .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+                {
+                    set_f3_attr2_open(screen, self.active_f3_tab == 0, show);
+                }
+                result.consumed = true;
+                result.redraw = true;
+            }
+        }
+
         if matches!(
             input.event,
             InputEvent::KeyDown { .. } | InputEvent::KeyUp { .. }
@@ -1719,7 +1889,9 @@ impl ItemScreenController {
                 button: MouseButton::Left,
                 ..
             } => {
-                if self.handle_f3_stat_click(shell, session, pointer, input.modifiers) {
+                if self.handle_f3_stat_click(shell, session, pointer, input.modifiers)
+                    || self.handle_f3_tab2_pet_click(shell, session, pointer, &mut result)
+                {
                     self.active_press = None;
                     result.consumed = true;
                     result.redraw = true;
@@ -1895,14 +2067,34 @@ impl ItemScreenController {
 
         if screen.hash == LEGACY_F4_INVENTORY_HASH {
             let denom = session.silver_ledger().bag_denomination();
-            let used_cells = usize::from(view.width) * usize::from(view.height) - view.free_cells();
-            let total_cells = usize::from(view.width) * usize::from(view.height);
+            let mut seen_ids = std::collections::HashSet::new();
+            let mut carry_weight: i64 = 0;
+            for placed in view.cells.iter().flatten() {
+                if !seen_ids.insert(placed.item.id) {
+                    continue;
+                }
+                let unit_weight = catalog
+                    .and_then(|c| c.get(placed.item.key))
+                    .and_then(|t| t.weight())
+                    .unwrap_or(0)
+                    .max(0);
+                let qty = i64::from(placed.item.quantity().map_or(1, |q| q.get()));
+                carry_weight += i64::from(unit_weight) * qty;
+            }
+            let low_yin_piao = session.quest_store().task_value(14);
             let fields = [
                 (
                     "TxtWeight",
-                    format!("{used_cells}/{total_cells}"),
+                    // TODO(FEAT-23-STAGE2): append max carry cap once S2C 0x33/0x04 cap sync lands.
+                    format!("{carry_weight}/?"),
                     [190, 190, 190],
                     0u8,
+                ),
+                (
+                    "txtLowYinPiao",
+                    low_yin_piao.to_string(),
+                    [255, 255, 255],
+                    2u8,
                 ),
                 ("TxtGold", denom.gold.to_string(), [255, 188, 0], 2u8),
                 ("TxtSilver", denom.silver.to_string(), [255, 255, 255], 2u8),
@@ -1978,7 +2170,7 @@ impl ItemScreenController {
                 return;
             }
             if self.active_f3_tab == 2 {
-                append_f3_tab2_pet_info(screen, part, session);
+                append_f3_tab2_pet_info(screen, part, session, self.selected_f3_pet_slot);
                 return;
             }
             if self.active_f3_tab == 3 {
@@ -4394,13 +4586,136 @@ fn push_tab2_text(
     part.stats.texts += 1;
 }
 
-fn append_f3_tab2_pet_info(screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
+impl ItemScreenController {
+    /// Returns the currently selected F3 Tab 2 pet slot, if any.
+    pub fn selected_f3_pet_slot(&self) -> Option<usize> {
+        self.selected_f3_pet_slot
+    }
+
+    fn handle_f3_tab2_pet_click(
+        &mut self,
+        shell: &DawnUiShell,
+        session: &GameSession,
+        pointer: PointI,
+        result: &mut ShellResult,
+    ) -> bool {
+        if self.active_f3_tab != 2 {
+            return false;
+        }
+        let Some(screen) = topmost_item_screen(shell, pointer) else {
+            return false;
+        };
+        if screen.hash != LEGACY_F3_FRAME_HASH {
+            return false;
+        }
+        let Some(page) = screen
+            .tree
+            .find("TabPage_2")
+            .and_then(|id| screen.tree.widget(id))
+        else {
+            return false;
+        };
+        if page.flags.contains(WidgetFlags::HIDDEN) {
+            return false;
+        }
+        let page_clip = page.absolute.intersect(&page.clip);
+        let roster = session.pet_summary();
+
+        if let Some(list_pet) = screen
+            .tree
+            .find("TabPage_2_listPet")
+            .and_then(|id| screen.tree.widget(id))
+        {
+            let list_clip = list_pet.absolute.intersect(&page_clip);
+            if !list_pet.flags.contains(WidgetFlags::HIDDEN)
+                && list_clip.contains(pointer)
+                && !roster.pets.is_empty()
+            {
+                let row_stride = f3_tab2_pet_list_row_stride(list_pet);
+                let idx = ((pointer.y - list_pet.absolute.y) / row_stride).max(0) as usize;
+                if let Some(pet) = roster.pets.get(idx) {
+                    self.selected_f3_pet_slot = Some(pet.slot);
+                    return true;
+                }
+            }
+        }
+
+        for (btn_idx, _, rect) in f3_tab2_pet_button_rects(screen) {
+            let hit = rect.intersect(&page_clip);
+            if hit.contains(pointer) {
+                let target_slot = self
+                    .selected_f3_pet_slot
+                    .filter(|slot| roster.pets.iter().any(|p| p.slot == *slot))
+                    .or_else(|| roster.active_pet().map(|p| p.slot))
+                    .or_else(|| roster.pets.first().map(|p| p.slot));
+                let slot_token = target_slot.map_or_else(|| "none".to_string(), |s| s.to_string());
+                result.actions.push(crate::UiAction::RunScript(format!(
+                    "{SCRIPT_F3_PET_ACTION_PREFIX}{btn_idx}:{slot_token}"
+                )));
+                return true;
+            }
+        }
+
+        false
+    }
+}
+
+fn f3_tab2_pet_list_row_stride(list_pet: &crate::tree::Widget) -> i32 {
+    let font = list_pet
+        .props
+        .get_i32("Font")
+        .map(|f| f.clamp(1, 200))
+        .unwrap_or(14);
+    (font + 4) + 2
+}
+
+/// Computes the 7 F3 Tab 2 (`KUiPlayerPetPad`) action button hit/draw rects in screen space.
+pub fn f3_tab2_pet_button_rects(screen: &OpenScreen) -> Vec<(usize, String, RectI)> {
+    let Some(btns) = screen
+        .tree
+        .find("TabPage_2_btnButtons")
+        .and_then(|id| screen.tree.widget(id))
+    else {
+        return Vec::new();
+    };
+    let btn_w = btns.local.width.max(67);
+    let btn_h = btns.local.height.max(21);
+    let h_dist = btns.props.get_i32("_HDist").unwrap_or(10);
+    let v_dist = btns.props.get_i32("_VDist").unwrap_or(8);
+    let base_x = btns.absolute.x;
+    let base_y = btns.absolute.y;
+
+    let mut out = Vec::with_capacity(7);
+    for i in 0..7usize {
+        let Some(label) = btns.props.get_text(&format!("_Label{i:02}")) else {
+            continue;
+        };
+        let i_i32 = i as i32;
+        let (x, y) = if i_i32 < 4 {
+            (base_x, base_y - i_i32 * (btn_h + v_dist))
+        } else {
+            (base_x - (i_i32 - 3) * (btn_w + h_dist), base_y)
+        };
+        out.push((i, label.trim().to_string(), RectI::new(x, y, btn_w, btn_h)));
+    }
+    out
+}
+
+fn append_f3_tab2_pet_info(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    session: &GameSession,
+    selected_slot: Option<usize>,
+) {
     const DEFAULT_LABEL_COLOR: [u8; 3] = [130, 202, 156];
     const DEFAULT_VALUE_COLOR: [u8; 3] = [255, 255, 255];
-    const DISABLED_BTN_COLOR: [u8; 3] = [160, 160, 160];
+    const ACTIVE_BTN_COLOR: [u8; 3] = [235, 224, 196];
 
     let roster = session.pet_summary();
-    let display_pet = roster.active_pet().or_else(|| roster.pets.first());
+    let display_pet = selected_slot
+        .and_then(|slot| roster.pets.iter().find(|p| p.slot == slot))
+        .or_else(|| roster.active_pet())
+        .or_else(|| roster.pets.first());
 
     let Some(page_id) = screen.tree.find("TabPage_2") else {
         return;
@@ -4634,11 +4949,13 @@ fn append_f3_tab2_pet_info(screen: &OpenScreen, part: &mut DrawList, session: &G
                     },
                 );
             } else {
-                let row_h = i32::from(font) + 4;
+                let row_h = f3_tab2_pet_list_row_stride(list_pet) - 2;
                 let row_stride = row_h + 2;
                 let value_color = [255, 255, 255];
+                let selected_slot = display_pet.map(|p| p.slot);
                 for (row_idx, pet) in roster.pets.iter().enumerate() {
                     let y = list_pet.absolute.y + (row_idx as i32) * row_stride;
+                    let is_selected = selected_slot == Some(pet.slot);
                     let status_col = if pet.active {
                         "Xuất chiến"
                     } else {
@@ -4664,7 +4981,13 @@ fn append_f3_tab2_pet_info(screen: &OpenScreen, part: &mut DrawList, session: &G
                             list_clip,
                             Tab2TextStyle {
                                 font,
-                                color: if pet.active { color } else { value_color },
+                                color: if is_selected {
+                                    [255, 215, 112]
+                                } else if pet.active {
+                                    color
+                                } else {
+                                    value_color
+                                },
                                 border,
                                 h_align: 0,
                                 v_align: 0,
@@ -4687,33 +5010,16 @@ fn append_f3_tab2_pet_info(screen: &OpenScreen, part: &mut DrawList, session: &G
             .map(|f| f.clamp(1, 200) as u16)
             .unwrap_or(12);
         let border = btns.props.get_color("BorderColor");
-        let btn_w = btns.local.width.max(67);
-        let btn_h = btns.local.height.max(21);
-        let h_dist = btns.props.get_i32("_HDist").unwrap_or(10);
-        let v_dist = btns.props.get_i32("_VDist").unwrap_or(8);
-
-        let base_x = btns.absolute.x;
-        let base_y = btns.absolute.y;
-
-        for i in 0..7 {
-            let Some(label) = btns.props.get_text(&format!("_Label{i:02}")) else {
-                continue;
-            };
-            let (x, y) = if i < 4 {
-                (base_x, base_y - i * (btn_h + v_dist))
-            } else {
-                (base_x - (i - 3) * (btn_w + h_dist), base_y)
-            };
-            let rect = RectI::new(x, y, btn_w, btn_h);
+        for (_, label, rect) in f3_tab2_pet_button_rects(screen) {
             push_tab2_text(
                 part,
                 page_id,
-                label.trim().to_string(),
+                label,
                 rect,
                 page_clip,
                 Tab2TextStyle {
                     font,
-                    color: DISABLED_BTN_COLOR,
+                    color: ACTIVE_BTN_COLOR,
                     border,
                     h_align: 1,
                     v_align: 1,
@@ -4747,15 +5053,37 @@ fn append_f3_tab3_master_prentice_info(
         return;
     }
 
-    let bound_names = [
-        "TabPage_3_EditMasterWords",
-        "TabPage_3_txtTaskInfo",
-        "TabPage_3_txtTaskContent",
-        "TabPage_3_txtTaskAward",
-        "TabPage_3_txtTaskAwardEx",
-        "TabPage_3_txtMasterPoint",
-        "TabPage_3_txtMoral",
-    ];
+    let edit_words_custom = screen
+        .tree
+        .find("TabPage_3_EditMasterWords")
+        .is_some_and(|words_id| {
+            screen.edits.focused() == Some(words_id)
+                || screen
+                    .tree
+                    .widget(words_id)
+                    .and_then(|w| w.props.get_text("$Text"))
+                    .is_some_and(|t| !t.is_empty())
+        });
+    let bound_names: &[&str] = if edit_words_custom {
+        &[
+            "TabPage_3_txtTaskInfo",
+            "TabPage_3_txtTaskContent",
+            "TabPage_3_txtTaskAward",
+            "TabPage_3_txtTaskAwardEx",
+            "TabPage_3_txtMasterPoint",
+            "TabPage_3_txtMoral",
+        ]
+    } else {
+        &[
+            "TabPage_3_EditMasterWords",
+            "TabPage_3_txtTaskInfo",
+            "TabPage_3_txtTaskContent",
+            "TabPage_3_txtTaskAward",
+            "TabPage_3_txtTaskAwardEx",
+            "TabPage_3_txtMasterPoint",
+            "TabPage_3_txtMoral",
+        ]
+    };
     let bound_ids: Vec<WidgetId> = bound_names
         .iter()
         .filter_map(|name| screen.tree.find(name))
@@ -4772,7 +5100,7 @@ fn append_f3_tab3_master_prentice_info(
         part.stats.texts = part.stats.texts.saturating_sub(removed_texts);
     }
 
-    if !view.words.is_empty() {
+    if !edit_words_custom && !view.words.is_empty() {
         if let Some(words_id) = screen.tree.find("TabPage_3_EditMasterWords") {
             if let Some(w) = screen.tree.widget(words_id) {
                 if !w.flags.contains(WidgetFlags::HIDDEN) {

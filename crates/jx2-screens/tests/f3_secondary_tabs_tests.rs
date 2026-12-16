@@ -1055,14 +1055,15 @@ fn f3_tabs_0_to_4_sanitized_with_real_pak_and_synced_player() {
             .iter()
             .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
             .unwrap();
-        for hidden_btn in ["TabPage_3_BtnCreateTask", "TabPage_3_BtnConfirmChangeWords"] {
+        for active_btn in ["TabPage_3_BtnCreateTask", "TabPage_3_BtnConfirmChangeWords"] {
+            let btn_w = f3.tree.widget(f3.tree.find(active_btn).unwrap()).unwrap();
             assert!(
-                f3.tree
-                    .widget(f3.tree.find(hidden_btn).unwrap())
-                    .unwrap()
-                    .flags
-                    .contains(WidgetFlags::HIDDEN),
-                "{hidden_btn} must be hidden"
+                !btn_w.flags.contains(WidgetFlags::HIDDEN),
+                "{active_btn} must be visible"
+            );
+            assert!(
+                btn_w.flags.contains(WidgetFlags::INTERACTIVE),
+                "{active_btn} must be interactive"
             );
         }
         let help_btn = f3
