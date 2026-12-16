@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 9 | 9 | 0 | 0 |
+| 10 | 9 | 0 | 1 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -17,3 +17,4 @@
 | [TASK-19-07](Task-19-07.md) | Add GitHub Actions cross-platform build, verification, and packaging CI matrix | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-19-06](Task-19-06.md) |
 | [TASK-19-06-01](Task-19-06-01.md) | Fail `jx2-xtask verify-install` when any listed on-disk PAK is corrupted | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-19-06](Task-19-06.md) |
 | [TASK-19-07-01](Task-19-07-01.md) | Fix `main.rs` PAK-dir precedence, `install_side_by_side` empty-target check, and CI `jx2-xtask` bin tests | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-19-06-01](Task-19-06-01.md), [TASK-19-07](Task-19-07.md) |
+| [TASK-19-08](Task-19-08.md) | Add macOS `.app` bundle (`Info.plist`) and Linux `.desktop`/AppDir packaging targets to `jx2-xtask` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-19-07-01](Task-19-07-01.md) |

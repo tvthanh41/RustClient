@@ -78,3 +78,13 @@ On-disk casing in `D:\Games\Volam\Client-2021-Offline-Original\data\`: **all 15 
 
 - **Single source of truth for package INI resolution:** `PACKAGE_INI_CANDIDATES` (`["EopiVip.ini", "EoPiVIP.ini", "package.ini"]`) and `resolve_package_ini` live once in `jx2-vfs` (`TASK-19-01`) and are reused by both `jx2-screens` (`InstallRoot`, `TASK-19-02`) and `jx2-xtask` (`verify-install`, `TASK-19-06`).
 - **`settings/connectings.ini` parsing details:** `TASK-19-02` reads the loose disk file via `InstallRoot::connectings_ini_path()` using `std::fs::read` + `String::from_utf8_lossy` (safe against legacy non-UTF-8 bytes in titles) rather than adding an extra VFS mount, and tolerates sparse/mismatched `Count=` values (observed in `Client-2021-Offline-Original/settings/connectings.ini`, which declares `[Region_0] Count=2` while only defining `0_Title` and `0_Address`).
+
+---
+
+## Addendum (2026-12-16) — R-18B Shiina.dll DiskFirst Default (`0x100c3f3f`) & Package INI Precedence
+
+See [`docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md`](vfs-precedence-config-persistence-ime-and-packaging.md) §2–§3 for full anchors.
+
+- Legacy `Shiina.dll` `g_OpenFile` (`0x100c3e20` / `0x100c3f10`; lookup block `0x100c3f3f..0x100c3f77`) reads `.bss` `ds:0x101fbcdc` (`g_nFindFileMode`, default `0`) -> search order `[1 (Disk), 2 (Pak)]` (`DiskFirst`); `z_unpacked.exe` never calls `g_SetFindFileMode`. Rust `main.rs:494` (`load_world_bootstrap`) hardcodes `FindFileMode::PakFirst`, which overrides `VfsConfig::default()` (`DiskFirst`).
+- Shipped package INIs list 16 numeric slots each (`EopiVip.ini`: `0=shiina.pak` .. `4=update_c2.pak` .. `15=UpdateP_c.pak`; `package.ini`: `0=thuong1.pak` .. `15=eopi.pak`). `host.rs:2215-2242` (`LEGACY_CLIENT_PAKS`, 9 PAKs) and `sprites.rs:64-73` (`PakSpriteSource::PAK_NAMES`, 8 PAKs in conflicting order) ignore both INIs; `TASK-01-05` wires package-INI PAK resolution.
+- `vfs.rs:326-343` (`read_file_by_hash`/`contains_hash`) ignores loose disk files, and `vfs.rs:371-385` (`resolve_case_insensitive_child`) skips non-UTF-8 GBK directory entries on Unix (the 6 non-ASCII files in `settings/npcres/` noted in §3 are affected).

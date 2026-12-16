@@ -6,7 +6,7 @@
 > - **Tên Feature:** Hệ Thống Tệp Ảo (VFS) & Quản Lý Gói Dữ Liệu PAK
 > - **Tài liệu tham chiếu cấp cao:** [`docs/features/FEAT-01-VFS-AND-PAK.md`](../../features/FEAT-01-VFS-AND-PAK.md)
 > - **Crate đích:** `crates/jx2-vfs`
-> - **Tổng thời lượng ước tính:** `15.5 giờ (4 tasks)`
+> - **Tổng thời lượng ước tính:** `19.5 giờ (5 tasks)`
 
 ---
 
@@ -18,6 +18,7 @@
 | **TASK-01-02** | Phase 1 | Cài đặt bộ giải nén Bitstream Decompressor (UCL NRV2B / aPLib) | 4.5h | P0 | `[x] Completed` | [Task-01-02.md](Task-01-02.md) |
 | **TASK-01-03** | Phase 2 | Xây dựng Parser đọc Header & Index Table của file .PAK | 4.0h | P0 | `[x] Completed` | [Task-01-03.md](Task-01-03.md) |
 | **TASK-01-04** | Phase 3 | Tích hợp VFS hoàn chỉnh, đọc `package.ini` & cơ chế ghi đè | 4.5h | P0 | `[x] Completed` | [Task-01-04.md](Task-01-04.md) |
+| **TASK-01-05** | Phase 4 | VFS DiskFirst Mount Parity, EopiVip.ini/package.ini PAK Resolution, Loose-Disk Hash Lookup & Unix GBK Filename Matching | 4.0h | P2 | `[ ] Planned` | [Task-01-05.md](Task-01-05.md) |
 
 ---
 

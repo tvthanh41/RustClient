@@ -7,7 +7,7 @@
 > - **Tài liệu tham chiếu cấp cao:** [`docs/features/FEAT-03-CONFIG-AND-DATA.md`](../../features/FEAT-03-CONFIG-AND-DATA.md)
 > - **Module gốc Kingsoft:** `engine.dll` / `Shiina.dll` (`KIniFile`, `KTabFile`, `ITabFile`)
 > - **Crate đích:** `crates/jx2-data`
-> - **Tổng thời lượng ước tính:** `12.0 giờ (3 tasks)`
+> - **Tổng thời lượng ước tính:** `16.0 giờ (4 tasks)`
 
 ---
 
@@ -18,6 +18,7 @@
 | **TASK-03-01** | Phase 1 | Cài đặt bộ phân tích `IniDocument` hoàn chỉnh theo chuẩn Kingsoft (`KIniFile`) | 3.5h | P0 | `[x] Completed` | [Task-03-01.md](Task-03-01.md) |
 | **TASK-03-02** | Phase 2 | Xây dựng bộ phân tích `TabDocument` hiệu năng cao (`KTabFile` - Flat Zero-Copy) | 4.0h | P0 | `[x] Completed` | [Task-03-02.md](Task-03-02.md) |
 | **TASK-03-03** | Phase 3 | Tích hợp Pipeline nạp VFS, tự động chuyển đổi Encoding & Bộ đệm Table Cache | 4.5h | P0 | `[x] Completed` | [Task-03-03.md](Task-03-03.md) |
+| **TASK-03-04** | Phase 4 | Lossless Case/Order-Preserving config.ini Serializer & Legacy uiCommon.ini / Per-Role UiConfig.ini Persistence | 4.0h | P2 | `[ ] Planned` | [Task-03-04.md](Task-03-04.md) |
 
 ---
 

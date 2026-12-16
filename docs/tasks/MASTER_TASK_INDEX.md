@@ -5,13 +5,13 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 - Open the feature's `INDEX.md` to find a task, then read its `Task-XX-YY[-ZZ].md` directly.
 - Requirements, bug evidence, review verdicts, and validation results belong in task documents or linked source reviews.
 - When tasks are created or their statuses change, update the affected feature counts and project totals only. Do not append task results, review summaries, or count-change histories. Leave this file unchanged when counts/statuses do not change.
-- Active parity research tasks are tracked separately in [`docs/tasks/RESEARCH/INDEX.md`](RESEARCH/INDEX.md) (`24` completed, `1` planned, excluded from the 23-feature implementation totals below).
+- Active parity research tasks are tracked separately in [`docs/tasks/RESEARCH/INDEX.md`](RESEARCH/INDEX.md) (`25` completed, `0` planned, excluded from the 23-feature implementation totals below).
 
 | Feature ID | Subsystem Name | Total Tasks | Completed | In Progress | Planned | Specification Directory |
 | :---: | :--- | :---: | :---: | :---: | :---: | :--- |
-| **FEAT-01** | Virtual File System & PAK Archives | 4 | 4 | 0 | 0 | [`docs/tasks/FEAT-01/INDEX.md`](FEAT-01/INDEX.md) |
-| **FEAT-02** | Window Initialization & Game Loop | 3 | 3 | 0 | 0 | [`docs/tasks/FEAT-02/INDEX.md`](FEAT-02/INDEX.md) |
-| **FEAT-03** | Config Parsers & TSV/INI Tables | 3 | 3 | 0 | 0 | [`docs/tasks/FEAT-03/INDEX.md`](FEAT-03/INDEX.md) |
+| **FEAT-01** | Virtual File System & PAK Archives | 5 | 4 | 0 | 1 | [`docs/tasks/FEAT-01/INDEX.md`](FEAT-01/INDEX.md) |
+| **FEAT-02** | Window Initialization & Game Loop | 4 | 3 | 0 | 1 | [`docs/tasks/FEAT-02/INDEX.md`](FEAT-02/INDEX.md) |
+| **FEAT-03** | Config Parsers & TSV/INI Tables | 4 | 3 | 0 | 1 | [`docs/tasks/FEAT-03/INDEX.md`](FEAT-03/INDEX.md) |
 | **FEAT-04** | TCP Network Transport & Sessions | 7 | 6 | 0 | 1 | [`docs/tasks/FEAT-04/INDEX.md`](FEAT-04/INDEX.md) |
 | **FEAT-05** | Protocol Codecs & Message Dispatcher | 21 | 13 | 0 | 8 | [`docs/tasks/FEAT-05/INDEX.md`](FEAT-05/INDEX.md) |
 | **FEAT-06** | 2.5D Isometric Map & WGPU Render | 8 | 7 | 0 | 1 | [`docs/tasks/FEAT-06/INDEX.md`](FEAT-06/INDEX.md) |
@@ -27,9 +27,9 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-16** | NPC Dialogs, Merchant Shops & Quests | 23 | 20 | 0 | 3 | [`docs/tasks/FEAT-16/INDEX.md`](FEAT-16/INDEX.md) |
 | **FEAT-17** | Chat Channels, Guilds, Parties & Trading | 18 | 14 | 0 | 4 | [`docs/tasks/FEAT-17/INDEX.md`](FEAT-17/INDEX.md) |
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 19 | 15 | 0 | 4 | [`docs/tasks/FEAT-18/INDEX.md`](FEAT-18/INDEX.md) |
-| **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-19/INDEX.md`](FEAT-19/INDEX.md) |
+| **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 10 | 9 | 0 | 1 | [`docs/tasks/FEAT-19/INDEX.md`](FEAT-19/INDEX.md) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 1 | 0 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
 | **FEAT-21** | Live World Runtime Integration (Playable Client Assembly) | 25 | 24 | 0 | 1 | [`docs/tasks/FEAT-21/INDEX.md`](FEAT-21/INDEX.md) |
 | **FEAT-22** | Live Client Playability & Legacy Parity Remediation | 202 | 202 | 0 | 0 | [`docs/tasks/FEAT-22/INDEX.md`](FEAT-22/INDEX.md) |
 | **FEAT-23** | Full Legacy Parity & Missing Subsystems Remediation | 15 | 15 | 0 | 0 | [`docs/tasks/FEAT-23/INDEX.md`](FEAT-23/INDEX.md) |
-| **TOTAL** | **23 Major Subsystems** | **728** | **655** | **0** | **73** | |
+| **TOTAL** | **23 Major Subsystems** | **732** | **655** | **0** | **77** | |
