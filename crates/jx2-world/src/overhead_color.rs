@@ -277,6 +277,16 @@ impl NameColorPalette {
         }
     }
 
+    /// Resolves selected non-combat/dialoger NPC target color (`[NPC] TARGET`, `0x0047eaf0`).
+    #[must_use]
+    pub fn npc_target_color(&self) -> u32 {
+        if self.npc_target != 0 {
+            self.npc_target
+        } else {
+            self.npc_default
+        }
+    }
+
     /// Resolves combat NPC nameplate color by `target.level - viewer.level` (`VA 0x0047eb40`).
     #[must_use]
     pub fn npc_level_diff_color(&self, diff: i32) -> u32 {
@@ -393,7 +403,13 @@ impl NameColorPalette {
                     self.npc_default
                 }
             }
-            _ => self.npc_default,
+            _ => {
+                if self.npc_target != 0 && world.selected_entity() == Some(target_key) {
+                    self.npc_target
+                } else {
+                    self.npc_default
+                }
+            }
         }
     }
 }

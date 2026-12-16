@@ -1,16 +1,16 @@
 //! # jx2-audio
 //!
-//! Phân hệ âm thanh của client Võ Lâm Truyền Kỳ 2 (bản Rust) — `FEAT-09`.
+//! Audio subsystem for the Rust JX2 client (`FEAT-09`).
 //!
-//! Tái tạo interface gốc `ISoundShell` của `sound.dll` (`CreateSoundShell`), thay DirectSound 8
-//! bằng `kira`/`cpal` đa nền tảng:
+//! Reimplements legacy `sound.dll` (`CreateSoundShell` / `ISoundShell`) on top of
+//! cross-platform `kira`/`cpal`, replacing DirectSound 8:
 //!
-//! - **Nhạc nền (BGM)**: giải mã MP3/WAV trực tiếp từ byte trong PAK, phát lặp, đổi âm lượng.
-//! - **Hiệu ứng (SFX)**: kho âm thanh preload, cache LRU, giới hạn 3 voice/tên + 32 toàn cục.
-//! - **Trộn âm**: bus Master/Music/SFX/Ambient, thang 0..100 (Task-09-03).
-//! - **Không gian hoá 2D**: pan + suy giảm theo khoảng cách (Task-09-04).
+//! - **Background Music (BGM)**: streams/decodes MP3/WAV from PAK bytes with looping and volume control.
+//! - **Sound Effects (SFX)**: preloaded sound bank with LRU cache and voice limits (3 per clip + 32 global).
+//! - **Mixing**: 4-bus mixer (`Master`/`Music`/`SFX`/`Ambient`), 0..100 UI scale (Task-09-03).
+//! - **2D Spatialization**: listener-relative stereo panning and distance attenuation (Task-09-04).
 //!
-//! ## Ví dụ
+//! ## Example
 //!
 //! ```no_run
 //! use std::sync::Arc;
@@ -32,12 +32,13 @@
 //! # }
 //! ```
 //!
-//! ## Nguyên tắc thiết kế
+//! ## Design Principles
 //!
-//! 1. **Không panic** vì lỗi âm thanh: mọi API trả [`AudioError`].
-//! 2. **Không phụ thuộc thiết bị**: toàn bộ logic test được qua `kira::backend::MockBackend`.
-//! 3. **Không phụ thuộc `kira`**: mọi lời gọi nằm sau [`AudioBackend`].
+//! 1. **Never panic** on audio failures: all fallible APIs return [`AudioError`].
+//! 2. **Device-independent tests**: all logic can run against `kira::backend::MockBackend`.
+//! 3. **Backend isolation**: all `kira` usage stays behind [`AudioBackend`].
 
+pub mod ambient;
 pub mod backend;
 pub mod bank;
 pub mod bgm;
@@ -52,6 +53,7 @@ pub mod sfx;
 pub mod spatial;
 pub mod voice;
 
+pub use ambient::{WeatherAudioEntry, WeatherAudioTable, WEATHER_INI_PATH};
 pub use backend::{
     gain_to_decibels, instant_tween, AudioBackend, KiraAudio, MusicOptions, SfxParams,
     SfxVoiceState, MUSIC_SLOTS,
@@ -80,20 +82,20 @@ pub use sfx::{
 pub use spatial::{Listener, Rolloff, SpatialConfig, SpatialGain};
 pub use voice::{AcquireOutcome, VoiceLimiter};
 
-/// Tên facade theo thiết kế `Task-09-04` — cùng một kiểu với [`AudioEngine`].
+/// Compatibility alias per `Task-09-04` design — same type as [`AudioEngine`].
 pub type AudioSystem = AudioEngine;
 
 use std::sync::Arc;
 
 use jx2_vfs::VirtualFileSystem;
 
-/// Hạn mức mặc định của cache SFX (clip).
+/// Default capacity of the SFX clip cache.
 pub const DEFAULT_BANK_CAPACITY: usize = 128;
 
-/// Facade âm thanh cho game client.
+/// Main audio facade for the game client.
 ///
-/// Sở hữu **một** backend duy nhất (chia sẻ cho nhạc nền và hiệu ứng), VFS, trình phát nhạc,
-/// bộ phát hiệu ứng, **mixer 4 bus** và (tuỳ chọn) bộ lưu cấu hình.
+/// Owns a single shared [`AudioBackend`] (used for BGM, SFX, and ambient), a VFS handle,
+/// [`MusicPlayer`], [`SfxPlayer`], the **4-bus [`Mixer`]**, and an optional [`ConfigStore`].
 pub struct AudioEngine {
     backend: Box<dyn AudioBackend>,
     vfs: Arc<VirtualFileSystem>,
@@ -104,37 +106,40 @@ pub struct AudioEngine {
     listener: Listener,
     spatial: SpatialConfig,
     music_table: Option<MusicTable>,
+    ambient_hash: Option<u32>,
+    ambient_bus_gain: f32,
 }
 
 impl AudioEngine {
-    /// Mở thiết bị âm thanh thật (WASAPI/ALSA/CoreAudio).
+    /// Opens the system audio playback device (WASAPI/ALSA/CoreAudio).
     ///
-    /// # Lỗi
-    /// [`AudioError::DeviceUnavailable`] khi máy không có thiết bị âm thanh.
+    /// # Errors
+    /// Returns [`AudioError::DeviceUnavailable`] when no audio device is available.
     pub fn new(vfs: Arc<VirtualFileSystem>) -> Result<Self, AudioError> {
         let backend = KiraAudio::<kira::backend::DefaultBackend>::new_device()?;
         Self::with_backend(vfs, Box::new(backend))
     }
 
-    /// Backend mock: không phát ra loa, dùng cho test/CI.
+    /// Creates a headless mock engine (silent) for unit and CI tests.
     ///
-    /// # Lỗi
-    /// Gần như không bao giờ lỗi (chỉ khi `kira` từ chối cấu hình).
+    /// # Errors
+    /// Fails only if `kira` rejects the mock backend settings.
     pub fn mock(vfs: Arc<VirtualFileSystem>) -> Result<Self, AudioError> {
         let backend = KiraAudio::<kira::backend::mock::MockBackend>::new_mock(48_000)?;
         Self::with_backend(vfs, Box::new(backend))
     }
 
-    /// Tạo engine trên một backend bất kỳ.
+    /// Creates an engine backed by a custom [`AudioBackend`].
     ///
-    /// # Lỗi
-    /// Hiện không trả lỗi; giữ `Result` để API ổn định khi backend cần khởi tạo lười.
+    /// # Errors
+    /// Reserved for future lazy backend initialization errors.
     pub fn with_backend(
         vfs: Arc<VirtualFileSystem>,
         backend: Box<dyn AudioBackend>,
     ) -> Result<Self, AudioError> {
         let bank = SoundBank::new(Arc::clone(&vfs), DEFAULT_BANK_CAPACITY);
         let mixer = Mixer::new(MixerConfig::default());
+        let ambient_bus_gain = mixer.effective(Bus::Ambient);
         Ok(Self {
             backend,
             vfs,
@@ -145,13 +150,15 @@ impl AudioEngine {
             listener: Listener::default(),
             spatial: SpatialConfig::default(),
             music_table: None,
+            ambient_hash: None,
+            ambient_bus_gain,
         })
     }
 
-    /// Bật lưu/đọc cấu hình âm lượng tại `root\UserData\audio.ini` và áp dụng ngay.
+    /// Enables loading/saving volume settings at `root\UserData\audio.ini` and applies them immediately.
     ///
-    /// # Lỗi
-    /// Không lỗi khi tệp thiếu/hỏng (dùng mặc định); chỉ log cảnh báo.
+    /// # Errors
+    /// Falls back to defaults with a warning log if the file is missing or malformed.
     pub fn with_config_root(
         mut self,
         root: impl AsRef<std::path::Path>,
@@ -164,48 +171,48 @@ impl AudioEngine {
         Ok(self)
     }
 
-    /// Mixer (chỉ đọc).
+    /// Read-only mixer accessor.
     #[must_use]
     pub fn mixer(&self) -> &Mixer {
         &self.mixer
     }
 
-    /// Cấu hình âm lượng hiện tại.
+    /// Current volume/mute mixer configuration.
     #[must_use]
     pub fn mixer_config(&self) -> MixerConfig {
         *self.mixer.config()
     }
 
-    /// Đặt âm lượng một bus (0..=100, thang UI gốc).
+    /// Sets volume for a bus (`0..=100`, matching legacy UI slider scale).
     pub fn set_volume(&mut self, bus: Bus, value: u8) {
         self.mixer.set(bus, value);
         self.apply_mixer_gains();
         self.mark_config_dirty();
     }
 
-    /// Âm lượng đang đặt của một bus (0..=100).
+    /// Current configured volume for a bus (`0..=100`).
     #[must_use]
     pub fn volume(&self, bus: Bus) -> u8 {
         self.mixer.config().volume(bus)
     }
 
-    /// Bật/tắt tiếng một bus.
+    /// Mutes or unmutes a bus.
     pub fn set_muted(&mut self, bus: Bus, muted: bool) {
         self.mixer.set_muted(bus, muted);
         self.apply_mixer_gains();
         self.mark_config_dirty();
     }
 
-    /// Bus có đang tắt tiếng không.
+    /// Returns whether a bus is muted.
     #[must_use]
     pub fn is_muted(&self, bus: Bus) -> bool {
         self.mixer.config().muted(bus)
     }
 
-    /// Ghi cấu hình ngay (gọi khi thoát game). `Ok(false)` nếu không có gì để ghi.
+    /// Flushes dirty audio config immediately (call on client exit). Returns `Ok(false)` if clean.
     ///
-    /// # Lỗi
-    /// Lỗi I/O khi ghi tệp.
+    /// # Errors
+    /// Returns an I/O error if writing the config file fails.
     pub fn save_config(&mut self) -> std::io::Result<bool> {
         match &mut self.config_store {
             Some(store) if store.is_dirty() => {
@@ -216,64 +223,64 @@ impl AudioEngine {
         }
     }
 
-    /// VFS đang dùng.
+    /// Active VFS handle.
     #[must_use]
     pub fn vfs(&self) -> &Arc<VirtualFileSystem> {
         &self.vfs
     }
 
-    /// Backend bên dưới (chỉnh sửa).
+    /// Mutable access to the underlying backend.
     pub fn backend_mut(&mut self) -> &mut dyn AudioBackend {
         self.backend.as_mut()
     }
 
-    /// Trình phát nhạc nền (chỉ đọc).
+    /// Read-only music player accessor.
     #[must_use]
     pub fn music(&self) -> &MusicPlayer {
         &self.music
     }
 
-    /// Bộ phát hiệu ứng (chỉ đọc).
+    /// Read-only SFX player accessor.
     #[must_use]
     pub fn sfx(&self) -> &SfxPlayer {
         &self.sfx
     }
 
-    /// Bộ phát hiệu ứng (chỉnh sửa).
+    /// Mutable SFX player accessor.
     pub fn sfx_mut(&mut self) -> &mut SfxPlayer {
         &mut self.sfx
     }
 
-    /// Kho âm thanh (chỉ đọc).
+    /// Read-only sound bank accessor.
     #[must_use]
     pub fn bank(&self) -> &SoundBank {
         self.sfx.bank()
     }
 
-    /// Đọc + giải mã một tệp âm thanh từ VFS (không phát).
+    /// Reads and decodes an audio file from VFS without playing it.
     ///
-    /// # Lỗi
-    /// [`AudioError::NotFound`] / [`AudioError::Decode`] / [`AudioError::Vfs`].
+    /// # Errors
+    /// Returns [`AudioError::NotFound`], [`AudioError::Decode`], or [`AudioError::Vfs`].
     pub fn load(&self, virtual_path: &str) -> Result<DecodedAudio, AudioError> {
         MusicPlayer::load_from_vfs(&self.vfs, virtual_path)
     }
 
     // ------------------------------------------------------------------
-    // Nhạc nền
+    // Background Music
     // ------------------------------------------------------------------
 
-    /// Phát nhạc nền, mặc định **lặp vô hạn** (giống `KMusic::Play` của bản gốc).
+    /// Plays BGM with infinite looping (matching legacy `KMusic::Play`).
     ///
-    /// # Lỗi
-    /// Như [`AudioEngine::load`] và [`AudioError::Playback`].
+    /// # Errors
+    /// Same as [`AudioEngine::load`] and [`AudioError::Playback`].
     pub fn play_music(&mut self, virtual_path: &str) -> Result<(), AudioError> {
         self.play_music_looped(virtual_path, true)
     }
 
-    /// Phát nhạc nền với cờ lặp tuỳ chọn.
+    /// Plays BGM with explicit looping control.
     ///
-    /// # Lỗi
-    /// Như [`AudioEngine::play_music`].
+    /// # Errors
+    /// Same as [`AudioEngine::play_music`].
     pub fn play_music_looped(
         &mut self,
         virtual_path: &str,
@@ -283,10 +290,10 @@ impl AudioEngine {
             .play_from_vfs(&self.vfs, self.backend.as_mut(), virtual_path, looping)
     }
 
-    /// Chuyển nhạc nền bằng **crossfade** (mặc định 1,5 s nếu dùng [`DEFAULT_CROSSFADE`]).
+    /// Crossfades to a new BGM track (default 1.5s when using [`DEFAULT_CROSSFADE`]).
     ///
-    /// # Lỗi
-    /// Như [`AudioEngine::play_music`].
+    /// # Errors
+    /// Same as [`AudioEngine::play_music`].
     pub fn crossfade_music(
         &mut self,
         virtual_path: &str,
@@ -323,40 +330,40 @@ impl AudioEngine {
         self.music.current_track_hash()
     }
 
-    /// Dừng nhạc nền.
+    /// Stops BGM playback.
     pub fn stop_music(&mut self) {
         self.music.stop(self.backend.as_mut());
     }
 
-    /// Tạm dừng nhạc nền.
+    /// Pauses BGM playback.
     pub fn pause_music(&mut self) {
         self.music.pause(self.backend.as_mut());
     }
 
-    /// Tiếp tục phát nhạc nền.
+    /// Resumes BGM playback.
     pub fn resume_music(&mut self) {
         self.music.resume(self.backend.as_mut());
     }
 
-    /// Nhạc nền có đang phát không.
+    /// Returns whether BGM is currently playing.
     #[must_use]
     pub fn is_music_playing(&self) -> bool {
         self.music.is_playing(self.backend.as_ref())
     }
 
-    /// Đặt âm lượng kênh nhạc nền theo gain tuyến tính `0.0..=1.0` (tương thích API cũ).
+    /// Sets BGM volume using linear gain `0.0..=1.0` (compatibility API).
     ///
-    /// Quy đổi sang thang 0..100 của UI gốc rồi đi qua [`Mixer`].
+    /// Converts to the `0..100` slider scale and routes through [`Mixer`].
     pub fn set_music_volume(&mut self, gain: f32) {
         self.set_volume(Bus::Music, gain_to_slider(gain));
     }
 
-    /// Đặt âm lượng tổng theo gain tuyến tính `0.0..=1.0` (tương thích API cũ).
+    /// Sets master volume using linear gain `0.0..=1.0` (compatibility API).
     pub fn set_master_volume(&mut self, gain: f32) {
         self.set_volume(Bus::Master, gain_to_slider(gain));
     }
 
-    /// Cập nhật mỗi frame: tiến ramp mixer, crossfade, áp bus gain, ghi cấu hình (debounce).
+    /// Advances per-frame state: mixer ramps, crossfade, bus gains, and debounced config writes.
     pub fn update(&mut self, dt: std::time::Duration) {
         self.mixer.update(dt);
         self.apply_mixer_gains();
@@ -368,12 +375,66 @@ impl AudioEngine {
         }
     }
 
-    /// Áp gain hiệu dụng của mixer xuống các kênh.
+    /// Pushes effective mixer bus gains down to the active channels.
     fn apply_mixer_gains(&mut self) {
         let music_gain = self.mixer.effective(Bus::Music);
         self.music.set_bus_gain(self.backend.as_mut(), music_gain);
         let sfx_gain = self.mixer.effective(Bus::Sfx);
         self.sfx.set_bus_gain(self.backend.as_mut(), sfx_gain);
+        let ambient_gain = self.mixer.effective(Bus::Ambient);
+        self.ambient_bus_gain = ambient_gain;
+        self.backend.set_ambient_gain(ambient_gain);
+    }
+
+    // ------------------------------------------------------------------
+    // Ambient Audio (Bus::Ambient)
+    // ------------------------------------------------------------------
+
+    /// Plays a looping ambient sound from a virtual path on `Bus::Ambient`.
+    pub fn play_ambient(&mut self, virtual_path: &str) -> Result<(), AudioError> {
+        let hash = jx2_vfs::hash_virtual_path(virtual_path);
+        if self.ambient_hash == Some(hash) && self.backend.is_ambient_playing() {
+            return Ok(());
+        }
+        let audio = MusicPlayer::load_from_vfs(&self.vfs, virtual_path)?;
+        let gain = self.mixer.effective(Bus::Ambient);
+        self.ambient_bus_gain = gain;
+        self.backend.play_ambient_loop(audio, gain)?;
+        self.ambient_hash = Some(hash);
+        Ok(())
+    }
+
+    /// Plays a looping ambient sound from raw GBK path bytes on `Bus::Ambient`.
+    pub fn play_ambient_raw(&mut self, raw_path: &[u8]) -> Result<(), AudioError> {
+        let norm = bgm::normalize_raw_path(raw_path);
+        let hash = jx2_vfs::hash_bytes(&norm);
+        if self.ambient_hash == Some(hash) && self.backend.is_ambient_playing() {
+            return Ok(());
+        }
+        let audio = MusicPlayer::load_from_vfs_raw(&self.vfs, raw_path)?;
+        let gain = self.mixer.effective(Bus::Ambient);
+        self.ambient_bus_gain = gain;
+        self.backend.play_ambient_loop(audio, gain)?;
+        self.ambient_hash = Some(hash);
+        Ok(())
+    }
+
+    /// Stops the active ambient loop.
+    pub fn stop_ambient(&mut self) {
+        self.ambient_hash = None;
+        self.backend.stop_ambient_loop();
+    }
+
+    /// Returns whether an ambient loop is currently playing.
+    #[must_use]
+    pub fn is_ambient_playing(&self) -> bool {
+        self.backend.is_ambient_playing()
+    }
+
+    /// Current effective linear gain of `Bus::Ambient`.
+    #[must_use]
+    pub fn ambient_bus_gain(&self) -> f32 {
+        self.ambient_bus_gain
     }
 
     fn mark_config_dirty(&mut self) {
@@ -384,22 +445,22 @@ impl AudioEngine {
     }
 
     // ------------------------------------------------------------------
-    // Hiệu ứng
+    // Sound Effects
     // ------------------------------------------------------------------
 
-    /// Phát hiệu ứng với gain 1.0, pan giữa, không lặp.
+    /// Plays an SFX clip at full gain, centered pan, non-looping.
     ///
-    /// # Lỗi
-    /// Như [`SfxPlayer::play`].
+    /// # Errors
+    /// Same as [`SfxPlayer::play`].
     pub fn play_sfx(&mut self, virtual_path: &str) -> Result<PlayOutcome, AudioError> {
         self.sfx
             .play(self.backend.as_mut(), virtual_path, SfxParams::default())
     }
 
-    /// Phát hiệu ứng với tham số tuỳ chỉnh.
+    /// Plays an SFX clip with explicit parameters.
     ///
-    /// # Lỗi
-    /// Như [`SfxPlayer::play`].
+    /// # Errors
+    /// Same as [`SfxPlayer::play`].
     pub fn play_sfx_with(
         &mut self,
         virtual_path: &str,
@@ -408,72 +469,72 @@ impl AudioEngine {
         self.sfx.play(self.backend.as_mut(), virtual_path, params)
     }
 
-    /// Phát hiệu ứng bằng **byte gốc** của đường dẫn (tên CJK/GBK trong `sound_list.txt`).
+    /// Plays an SFX clip using **raw bytes** of the path (CJK/GBK names in `sound_list.txt`).
     ///
-    /// # Lỗi
-    /// Như [`SfxPlayer::play_raw`].
+    /// # Errors
+    /// Same as [`SfxPlayer::play_raw`].
     pub fn play_sfx_raw(&mut self, raw_name: &[u8]) -> Result<PlayOutcome, AudioError> {
         self.sfx
             .play_raw(self.backend.as_mut(), raw_name, SfxParams::default())
     }
 
-    /// Dừng mọi voice của một tên bằng byte gốc.
+    /// Stops all voices matching a raw GBK path.
     pub fn stop_sfx_raw(&mut self, raw_name: &[u8]) {
         self.sfx.stop_raw(self.backend.as_mut(), raw_name);
     }
 
-    /// Dừng mọi voice của một tên hiệu ứng.
+    /// Stops all voices matching a virtual path.
     pub fn stop_sfx(&mut self, virtual_path: &str) {
         self.sfx.stop(self.backend.as_mut(), virtual_path);
     }
 
-    /// Đổi gain của các voice **đang phát** mang tên này.
+    /// Updates gain for all **currently playing** voices matching this virtual path.
     pub fn set_sfx_gain(&mut self, virtual_path: &str, gain: f32) {
         self.sfx.set_gain(self.backend.as_mut(), virtual_path, gain);
     }
 
-    /// Dừng toàn bộ hiệu ứng.
+    /// Stops all playing SFX voices.
     pub fn stop_all_sfx(&mut self) {
         self.sfx.stop_all(self.backend.as_mut());
     }
 
-    /// Có voice nào của tên này đang phát không.
+    /// Returns whether any voice for this virtual path is currently playing.
     pub fn is_sfx_playing(&mut self, virtual_path: &str) -> bool {
         self.sfx.is_playing(self.backend.as_mut(), virtual_path)
     }
 
     // ------------------------------------------------------------------
-    // Không gian hoá 2D (Task-09-04)
+    // 2D Spatialization (Task-09-04)
     // ------------------------------------------------------------------
 
-    /// Đặt vị trí người nghe (nhân vật chính / tâm camera).
+    /// Sets the listener position (local player / camera focus).
     pub fn set_listener(&mut self, x: f32, y: f32) {
         self.listener = Listener::new(x, y);
     }
 
-    /// Vị trí người nghe hiện tại.
+    /// Current listener position.
     #[must_use]
     pub fn listener(&self) -> Listener {
         self.listener
     }
 
-    /// Cấu hình không gian hoá.
+    /// Current spatial attenuation configuration.
     #[must_use]
     pub fn spatial_config(&self) -> &SpatialConfig {
         &self.spatial
     }
 
-    /// Đặt cấu hình không gian hoá.
+    /// Updates spatial attenuation configuration.
     pub fn set_spatial_config(&mut self, config: SpatialConfig) {
         self.spatial = config;
     }
 
-    /// Phát hiệu ứng tại toạ độ thế giới (pan + suy giảm theo người nghe).
+    /// Plays an SFX clip at a world coordinate (stereo pan + distance attenuation).
     ///
-    /// Trả [`PlayOutcome::SkippedOutOfRange`] nếu ngoài tầm nghe — **không** cấp voice.
+    /// Returns [`PlayOutcome::SkippedOutOfRange`] if culled beyond listener range without allocating a voice.
     ///
-    /// # Lỗi
-    /// Như [`SfxPlayer::play`].
+    /// # Errors
+    /// Same as [`SfxPlayer::play`].
     pub fn play_sfx_at(
         &mut self,
         virtual_path: &str,
@@ -495,10 +556,10 @@ impl AudioEngine {
         )
     }
 
-    /// Như [`AudioEngine::play_sfx_at`] nhưng dùng **byte gốc** của đường dẫn (tên GBK).
+    /// Same as [`AudioEngine::play_sfx_at`], using **raw GBK bytes** for the path.
     ///
-    /// # Lỗi
-    /// Như [`SfxPlayer::play_raw`].
+    /// # Errors
+    /// Same as [`SfxPlayer::play_raw`].
     pub fn play_sfx_at_raw(
         &mut self,
         raw_name: &[u8],
@@ -534,13 +595,13 @@ impl AudioEngine {
     }
 
     // ------------------------------------------------------------------
-    // Bảng map → nhạc (Task-09-04)
+    // Map -> Music Table (Task-09-04)
     // ------------------------------------------------------------------
 
-    /// Bảng `map → nhạc`, nạp lười từ `\settings\music_list.ini`.
+    /// Lazily loaded `map -> music` table from `\settings\music_list.ini`.
     ///
-    /// # Lỗi
-    /// [`AudioError::NotFound`] nếu thiếu tệp; lỗi VFS khác nếu PAK hỏng.
+    /// # Errors
+    /// Returns [`AudioError::NotFound`] if missing, or a VFS error if a PAK is corrupt.
     pub fn music_table(&mut self) -> Result<&MusicTable, AudioError> {
         if self.music_table.is_none() {
             self.music_table = Some(MusicTable::from_vfs(&self.vfs)?);
@@ -548,16 +609,16 @@ impl AudioEngine {
         Ok(self
             .music_table
             .as_ref()
-            .expect("music_table vừa được nạp ở trên"))
+            .expect("music_table populated above"))
     }
 
-    /// Phát nhạc nền tương ứng bản đồ (crossfade nếu đang có nhạc khác).
+    /// Plays the BGM track mapped to `map_id` (crossfading if another track is playing).
     ///
-    /// Trả `None` nếu bản đồ không có trong `[MAP]` — **không** đổi nhạc đang phát.
-    /// Nếu bản đồ đã phát đúng bài đó thì **không khởi động lại**.
+    /// Returns `Ok(None)` without changing playback if `map_id` is absent from `[MAP]`.
+    /// Does not restart playback if the mapped track is already playing.
     ///
-    /// # Lỗi
-    /// Như [`AudioEngine::music_table`] và [`AudioEngine::play_music`].
+    /// # Errors
+    /// Same as [`AudioEngine::music_table`] and [`AudioEngine::play_music`].
     pub fn play_music_for_map(&mut self, map_id: u32) -> Result<Option<String>, AudioError> {
         let (raw_path, display_path, hash) = {
             let table = self.music_table()?;
@@ -579,7 +640,7 @@ impl AudioEngine {
         Ok(Some(display_path))
     }
 
-    /// Nạp trước một danh sách tên hiệu ứng.
+    /// Preloads a list of SFX clip paths.
     pub fn preload_sounds<'a>(
         &mut self,
         names: impl IntoIterator<Item = &'a str>,
@@ -587,15 +648,15 @@ impl AudioEngine {
         self.sfx.bank_mut().preload(names)
     }
 
-    /// Nạp trước toàn bộ bảng `\settings\sound_list.txt` (`[Ui]` + `[Game]`).
+    /// Preloads all `[Ui]` and `[Game]` entries from `\settings\sound_list.txt`.
     ///
-    /// # Lỗi
-    /// [`AudioError::NotFound`] nếu thiếu tệp cấu hình.
+    /// # Errors
+    /// Returns [`AudioError::NotFound`] if the config file is missing.
     pub fn preload_sound_list(&mut self) -> Result<(usize, PreloadReport), AudioError> {
         self.sfx.preload_sound_list(&["Ui", "Game"])
     }
 
-    /// Đẩy một bước render — chỉ cần cho test với backend mock.
+    /// Advances one render tick — required for tests using the mock backend.
     pub fn tick(&mut self) {
         self.backend.tick();
     }
@@ -603,14 +664,14 @@ impl AudioEngine {
 
 impl Drop for AudioEngine {
     fn drop(&mut self) {
-        // Ghi nốt cấu hình còn treo (không panic nếu lỗi).
+        // Flush any pending dirty config on drop without panicking on error.
         if let Some(store) = self.config_store.as_mut() {
             let _ = store.flush();
         }
     }
 }
 
-/// Đổi gain tuyến tính `0..1` về thang 0..100 của UI gốc (dùng cho API tương thích).
+/// Converts linear gain `0..1` to the `0..100` UI slider scale (for legacy compatibility APIs).
 fn gain_to_slider(gain: f32) -> u8 {
     (gain.clamp(0.0, 1.0) * 100.0).round() as u8
 }

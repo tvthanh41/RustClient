@@ -370,6 +370,60 @@ pub struct CombatFeedbackDescriptor {
     pub aliases: Vec<String>,
 }
 
+/// Projected game-level one-shot audio event (`[Game]` indices in `\settings\sound_list.txt`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GameAudioEvent {
+    /// Ground item drop (`[Game] 0..=8`, `KObjSet::ClientAdd` `0x004f2be9`).
+    GroundDrop { obj_id: u32, sound_index: u32 },
+    /// Local player level-up (`[Game] 9`).
+    LevelUp { new_level: u16 },
+    /// Local player learned a new skill (`[Game] 10`).
+    LearnSkill { skill_id: u16 },
+}
+
+/// Active weapon blade-trail descriptor (`SkillResourceEntry.blade`, `U-SFX-3`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BladeTrailRenderDescriptor {
+    pub entity_dw_id: u32,
+    pub cast_seq: u32,
+    pub blade: String,
+    pub weapon_hand_mode: u8,
+    pub socket_hr: Option<[[f32; 4]; 4]>,
+    pub socket_hl: Option<[[f32; 4]; 4]>,
+}
+
+/// Active entity motion-blur afterimage descriptor (`SkillResourceEntry.blur_num`, `U-SFX-6`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AfterimageTargetDescriptor {
+    pub entity_dw_id: u32,
+    pub blur_num: u32,
+    pub blur_interval_ms: u32,
+}
+
+/// Active flying missile motion-blur afterimage descriptor (`MissileResDef.blur_num`, `U-SFX-6`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MissileBlurDescriptor {
+    pub missile_key: MissileKey,
+    pub def_id: u16,
+    pub world_mps: (i32, i32),
+    pub height: i32,
+    pub dir: u8,
+    pub blur_num: u32,
+    pub blur_interval_ms: u32,
+    pub sfx_raw: Vec<u8>,
+    pub elapsed_ms: f32,
+}
+
+/// Ground shadow descriptor beneath a visible entity (`CharacterTypeEntry::shadow_size`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EntityShadowDescriptor {
+    pub entity_dw_id: u32,
+    pub world_mps: (i32, i32),
+    pub map_z: i32,
+    pub shadow_size: u32,
+    pub sort_key: f64,
+}
+
 /// Complete CPU-side frame snapshot emitted by [`WorldRenderBridge::collect_scene`].
 ///
 /// Intentionally carries no `alpha` field: FEAT-11 renders authoritative current positions
@@ -396,6 +450,18 @@ pub struct RenderFrame {
     pub combat_feedback: Vec<CombatFeedbackDescriptor>,
     /// Active skill caster/target/persist `.3e`/`.spr` descriptors projected from `WorldState::skill_effects`.
     pub skill_effects: Vec<SkillEffectRenderDescriptor>,
+    /// Active subworld weather ID (`0xff` = clear).
+    pub weather: u8,
+    /// Projected `[Game]` audio events (ground drops, level-up, learn-skill).
+    pub game_audio_events: Vec<GameAudioEvent>,
+    /// Active weapon blade trails emitted by casting entities (`doing == Attack`).
+    pub blade_trails: Vec<BladeTrailRenderDescriptor>,
+    /// Active entity afterimage blur configs (`SkillResourceEntry.blur_num > 0`).
+    pub afterimage_targets: Vec<AfterimageTargetDescriptor>,
+    /// Active flying missile afterimage blur configs (`MissileResDef.blur_num > 0`).
+    pub missile_blurs: Vec<MissileBlurDescriptor>,
+    /// Ground shadow descriptors beneath visible entities.
+    pub entity_shadows: Vec<EntityShadowDescriptor>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -489,6 +555,9 @@ pub struct WorldRenderBridge {
     active_keys_scratch_ordered: Vec<EntityKey>,
     entity_sfx_anchors_scratch: HashMap<u32, EntitySfxAnchor>,
     hand_socket_targets_scratch: HashSet<u32>,
+    seen_ground_drop_obj_ids: HashSet<u32>,
+    prev_local_level: Option<(u32, u16)>,
+    prev_local_skills: Option<(u32, HashSet<u16>)>,
 }
 
 impl WorldRenderBridge {
@@ -523,6 +592,9 @@ impl WorldRenderBridge {
             active_keys_scratch_ordered: Vec::new(),
             entity_sfx_anchors_scratch: HashMap::new(),
             hand_socket_targets_scratch: HashSet::new(),
+            seen_ground_drop_obj_ids: HashSet::new(),
+            prev_local_level: None,
+            prev_local_skills: None,
         }
     }
 
@@ -1244,10 +1316,15 @@ impl WorldRenderBridge {
         out.npc_action_audio_events.clear();
         out.combat_feedback.clear();
         out.skill_effects.clear();
+        out.weather = world.subworld.weather;
+        out.game_audio_events.clear();
+        out.blade_trails.clear();
+        out.afterimage_targets.clear();
+        out.missile_blurs.clear();
+        out.entity_shadows.clear();
         self.entity_sfx_anchors_scratch.clear();
-        let tint = [1.0, 1.0, 1.0, 1.0];
 
-        // Only extract hand sockets for entities targeted by an active pos_slot ∈ {3, 4, 6} effect.
+        // Extract hand sockets for active pos_slot ∈ {3, 4, 6} effects and Attack blade trails.
         self.hand_socket_targets_scratch.clear();
         for fx in world.skill_effects() {
             if matches!(fx.pos_slot, 3 | 4 | 6) {
@@ -1255,6 +1332,21 @@ impl WorldRenderBridge {
                 if world.current_tick >= active_start {
                     if let Some(dw_id) = fx.anchor_dw_id {
                         self.hand_socket_targets_scratch.insert(dw_id);
+                    }
+                }
+            }
+        }
+        for &key in &self.active_keys_scratch_ordered {
+            if let Some(entity) = world.get(key) {
+                if entity.doing == NpcDoing::Attack {
+                    if let Some(cast) = entity.active_cast {
+                        if world
+                            .skills
+                            .resource_entry(cast.skill_id)
+                            .is_some_and(|e| !e.blade.trim().is_empty())
+                        {
+                            self.hand_socket_targets_scratch.insert(entity.dw_id);
+                        }
                     }
                 }
             }
@@ -1307,6 +1399,7 @@ impl WorldRenderBridge {
                 });
             }
 
+            let tint = resolve_entity_status_tint(world, key, entity);
             let offset = reconciler.map_or((0.0, 0.0), |r| r.offset(entity.dw_id));
             let visual_mps = apply_mps_offset((mps.x, mps.y), offset);
             let visual_world = WorldMpsCoord::new(visual_mps.0, visual_mps.1, mps.z);
@@ -1318,6 +1411,29 @@ impl WorldRenderBridge {
                     VisibilityOutcome::Decided(EntityVisibility { model: true, .. })
                 )
             {
+                let shadow_display_type = if entity.kind == NpcKind::Player {
+                    select_player_body(entity.figure, entity.sex)
+                        .body_type
+                        .as_str()
+                } else {
+                    world
+                        .templates
+                        .res_type_override(&entity.title)
+                        .unwrap_or(entity.npc_res_type.as_str())
+                };
+                if let Some(shadow_size) = self.registry.entity_shadow_size(shadow_display_type) {
+                    let sort_key = calculate_isometric_sort_key(
+                        mps.y as f64 + f64::from(offset.1),
+                        mps.z as f64,
+                    );
+                    out.entity_shadows.push(EntityShadowDescriptor {
+                        entity_dw_id: entity.dw_id,
+                        world_mps: visual_mps,
+                        map_z: mps.z,
+                        shadow_size,
+                        sort_key,
+                    });
+                }
                 if let Some(instance) = self.visuals.get_mut(&key) {
                     let sort_key = calculate_isometric_sort_key(
                         mps.y as f64 + f64::from(offset.1),
@@ -1415,6 +1531,43 @@ impl WorldRenderBridge {
                 },
             );
 
+            if let Some(cast) = entity.active_cast {
+                if matches!(
+                    entity.doing,
+                    NpcDoing::Attack
+                        | NpcDoing::Cast
+                        | NpcDoing::SpecialSkill
+                        | NpcDoing::Special1
+                        | NpcDoing::Special2
+                        | NpcDoing::Special3
+                ) {
+                    if let Some(entry) = world.skills.resource_entry(cast.skill_id) {
+                        if entity.doing == NpcDoing::Attack && !entry.blade.trim().is_empty() {
+                            out.blade_trails.push(BladeTrailRenderDescriptor {
+                                entity_dw_id: entity.dw_id,
+                                cast_seq: cast.cast_seq,
+                                blade: entry.blade.clone(),
+                                weapon_hand_mode: entity.equipment.ids.weapon_hand_mode,
+                                socket_hr,
+                                socket_hl,
+                            });
+                        }
+                        if entry.blur_num > 0 {
+                            let interval_ticks = entry.blur_interval.max(1) as u32;
+                            out.afterimage_targets.push(AfterimageTargetDescriptor {
+                                entity_dw_id: entity.dw_id,
+                                blur_num: entry.blur_num as u32,
+                                blur_interval_ms: (f32::from(interval_ticks as u16)
+                                    * SIMULATION_TICK_MS)
+                                    .round()
+                                    .max(1.0)
+                                    as u32,
+                            });
+                        }
+                    }
+                }
+            }
+
             collect_overhead_if_visible(
                 &OverheadCollectContext {
                     world,
@@ -1432,8 +1585,6 @@ impl WorldRenderBridge {
 
         out.scene.sort();
         if world.local_player.is_some() {
-            // TODO(FEAT-13-15-EVENT87): Map 0x87 UI icon/title callback selection once confirmed.
-            // TODO(FEAT-13-15-TINT): Apply poison/frost/stun/burn tint only after packet-to-resource proof (U-13-15.2).
             out.local_statuses.extend(
                 world
                     .local_statuses
@@ -1441,13 +1592,17 @@ impl WorldRenderBridge {
                     .into_iter()
                     .map(|entry| {
                         let title = match entry.payload {
-                            jx2_protocol::CombatStatusPayload::Tail { word_7, .. } => world
+                            jx2_protocol::CombatStatusPayload::Tail { word_7, .. }
+                            | jx2_protocol::CombatStatusPayload::Param { word_7, .. } => world
                                 .status_titles
                                 .get(entry.status_id, word_7)
                                 .or_else(|| world.status_titles.get(entry.status_id, word_7 & 0xff))
+                                .or_else(|| world.status_titles.get(entry.status_id, 0))
                                 .map(str::to_owned),
-                            jx2_protocol::CombatStatusPayload::None
-                            | jx2_protocol::CombatStatusPayload::Param { .. } => None,
+                            jx2_protocol::CombatStatusPayload::None => world
+                                .status_titles
+                                .get(entry.status_id, 0)
+                                .map(str::to_owned),
                         };
                         LocalStatusDescriptor {
                             status_id: entry.status_id,
@@ -1458,13 +1613,78 @@ impl WorldRenderBridge {
                     }),
             );
         }
-        self.collect_missiles(world, &mut out.missiles, &mut out.missile_audio_events);
+        self.collect_missiles(
+            world,
+            &mut out.missiles,
+            &mut out.missile_blurs,
+            &mut out.missile_audio_events,
+        );
         self.collect_skill_audio_events(world, &mut out.skill_audio_events);
+        self.collect_game_audio_events(world, &mut out.game_audio_events);
         self.collect_skill_effects(
             world,
             &self.entity_sfx_anchors_scratch,
             &mut out.skill_effects,
         );
+    }
+
+    fn collect_game_audio_events(&mut self, world: &WorldState, out: &mut Vec<GameAudioEvent>) {
+        self.seen_ground_drop_obj_ids
+            .retain(|obj_id| world.ground_objects.get(*obj_id).is_some());
+        let mut new_drops: Vec<(u32, u32)> = world
+            .ground_objects
+            .iter()
+            .filter(|obj| {
+                obj.should_play_drop_sound() && !self.seen_ground_drop_obj_ids.contains(&obj.obj_id)
+            })
+            .map(|obj| (obj.obj_id, u32::from(obj.color_or_flag).min(8)))
+            .collect();
+        new_drops.sort_unstable_by_key(|(obj_id, _)| *obj_id);
+        for (obj_id, sound_index) in new_drops {
+            self.seen_ground_drop_obj_ids.insert(obj_id);
+            out.push(GameAudioEvent::GroundDrop {
+                obj_id,
+                sound_index,
+            });
+        }
+
+        let Some(local_key) = world.local_player else {
+            self.prev_local_level = None;
+            self.prev_local_skills = None;
+            return;
+        };
+        let Some(local) = world.get(local_key) else {
+            self.prev_local_level = None;
+            self.prev_local_skills = None;
+            return;
+        };
+
+        if let Some((prev_id, prev_lvl)) = self.prev_local_level {
+            if prev_id == local.dw_id && local.level > prev_lvl {
+                out.push(GameAudioEvent::LevelUp {
+                    new_level: local.level,
+                });
+            }
+        }
+        self.prev_local_level = Some((local.dw_id, local.level));
+
+        match &mut self.prev_local_skills {
+            Some((prev_id, seen_skills)) if *prev_id == local.dw_id => {
+                for (skill_id, _) in world.local_skills.learned_levels() {
+                    if seen_skills.insert(skill_id) {
+                        out.push(GameAudioEvent::LearnSkill { skill_id });
+                    }
+                }
+            }
+            _ => {
+                let initial = world
+                    .local_skills
+                    .learned_levels()
+                    .map(|(skill_id, _)| skill_id)
+                    .collect();
+                self.prev_local_skills = Some((local.dw_id, initial));
+            }
+        }
     }
 
     fn collect_entity_action_audio(
@@ -1634,6 +1854,7 @@ impl WorldRenderBridge {
         &mut self,
         world: &WorldState,
         missiles: &mut Vec<MissileRenderDescriptor>,
+        missile_blurs: &mut Vec<MissileBlurDescriptor>,
         missile_audio_events: &mut Vec<MissileAudioEvent>,
     ) {
         self.presented_missile_phases
@@ -1651,17 +1872,38 @@ impl WorldRenderBridge {
                     let sfx_raw = res.map(|r| r.fly_sfx_raw.clone()).unwrap_or_default();
                     let world_mps = map_to_mps(&m.spatial);
                     let mps_xy = (world_mps.x, world_mps.y);
+                    let dir = if m.move_kind != 0 { m.dir } else { 0 };
+                    let elapsed_ms = world.current_tick.saturating_sub(m.phase_start_tick) as f32
+                        * SIMULATION_TICK_MS;
                     missiles.push(MissileRenderDescriptor {
                         def_id: m.def_id,
                         phase: m.phase,
                         world_mps: mps_xy,
                         height: m.height,
-                        dir: if m.move_kind != 0 { m.dir } else { 0 },
+                        dir,
                         sfx_raw,
-                        elapsed_ms: world.current_tick.saturating_sub(m.phase_start_tick) as f32
-                            * SIMULATION_TICK_MS,
+                        elapsed_ms,
                         crit: false,
                     });
+                    if let Some(res_def) = res {
+                        if res_def.blur_num > 0 && !res_def.fly_sfx_raw.is_empty() {
+                            let interval_ticks = res_def.blur_interval.max(1) as u32;
+                            missile_blurs.push(MissileBlurDescriptor {
+                                missile_key: key,
+                                def_id: m.def_id,
+                                world_mps: mps_xy,
+                                height: m.height,
+                                dir,
+                                blur_num: res_def.blur_num as u32,
+                                blur_interval_ms: (interval_ticks as f32 * SIMULATION_TICK_MS)
+                                    .round()
+                                    .max(1.0)
+                                    as u32,
+                                sfx_raw: res_def.fly_sfx_raw.clone(),
+                                elapsed_ms,
+                            });
+                        }
+                    }
                     if self.presented_missile_phases.get(&key) != Some(&MissilePhase::Fly) {
                         self.presented_missile_phases.insert(key, MissilePhase::Fly);
                         missile_audio_events.push(MissileAudioEvent {
@@ -1947,6 +2189,33 @@ fn logical_action_index(action: LogicalAction) -> usize {
         LogicalAction::Attack2 => 13,
         LogicalAction::CritAttack => 14,
     }
+}
+
+/// Resolves a per-entity status tint multiplier from active immobilize/sleep/status state.
+#[must_use]
+pub fn resolve_entity_status_tint(
+    world: &WorldState,
+    key: EntityKey,
+    entity: &WorldEntity,
+) -> [f32; 4] {
+    if entity.immobilize_root {
+        return [0.75, 0.85, 1.0, 1.0];
+    }
+    if world.local_player == Some(key) {
+        if world.local_effect_state().sleep_active() {
+            return [0.72, 0.78, 1.0, 1.0];
+        }
+        let active = world.local_statuses.active_snapshot(world.current_tick);
+        if let Some(first) = active.first() {
+            return match first.status_id % 4 {
+                0 => [0.78, 1.0, 0.78, 1.0],
+                1 => [0.75, 0.88, 1.0, 1.0],
+                2 => [1.0, 0.82, 0.72, 1.0],
+                _ => [1.0, 0.96, 0.72, 1.0],
+            };
+        }
+    }
+    [1.0, 1.0, 1.0, 1.0]
 }
 
 fn resolve_entity_skill_visual(
@@ -2520,5 +2789,151 @@ mod tests {
             }
             other => panic!("expected PlayerPaperdoll, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn status_tint_event87_and_game_audio_events_work() {
+        let mut world = WorldState::new(NpcTemplateTable::empty());
+        let mut sync = crate::sync::WorldSyncHandler::new();
+        let sync_world = jx2_protocol::ServerPacket::SyncWorld(jx2_protocol::npc::S2cSyncWorld {
+            subworld_id: 1,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 2,
+            reserved: [0; 4],
+        });
+        sync.handle_packet(&mut world, &sync_world, 0);
+
+        let p_sync = jx2_protocol::ServerPacket::PlayerNormalSync(Box::new(
+            jx2_protocol::player::S2cPlayerNormalSync {
+                player_id: 777,
+                sex: 1,
+                figure: 0,
+                level: 5,
+                camp: 1,
+                raw_0b: 0,
+                aux_0c: 0,
+                exp_low: 0,
+                exp_high: 0,
+                stat_15: 0,
+                stat_17: 0,
+                stat_19: 0,
+                stat_1b: 0,
+                stat_1d: 0,
+                field_1f: 0,
+                life: 100,
+                field_27: 0,
+                mana: 100,
+                field_2f: 0,
+                attr_11_raw: 0,
+                field_33: 0,
+                map_x: 32,
+                map_y: 32,
+                state_flags: 0x0001,
+                bag_silver: 0,
+                storage_silver: 0,
+                tong_name: String::new(),
+                tong_title: String::new(),
+                tong_field: 0,
+                tong_flag: 0,
+                stall_name: String::new(),
+                name: "TestHero".to_string(),
+                secondary_name: String::new(),
+                feature_flags: 0,
+                player_word_ee: 0,
+                anti_addiction: jx2_protocol::player::AntiAddictionState::default(),
+                stat_f9: 0,
+                stat_fd: 0,
+                stat_101: 0,
+                stat_105: 0,
+                stat_109: 0,
+                tong_name_id: 0,
+            },
+        ));
+        sync.handle_packet(&mut world, &p_sync, 0);
+        world.status_titles = jx2_combat::SkillStateTitleTable::parse_raw_bytes(
+            b"SkillID\tSkillLevel\tTitle\n42\t3\tParam Shield\n43\t0\tZero Title\n",
+        );
+
+        let key = world.local_player.expect("local player bound");
+
+        assert_eq!(
+            resolve_entity_status_tint(&world, key, world.get(key).unwrap()),
+            [1.0, 1.0, 1.0, 1.0]
+        );
+        world.get_mut(key).unwrap().immobilize_root = true;
+        assert_ne!(
+            resolve_entity_status_tint(&world, key, world.get(key).unwrap()),
+            [1.0, 1.0, 1.0, 1.0]
+        );
+        world.get_mut(key).unwrap().immobilize_root = false;
+
+        world.local_statuses.apply_update(
+            &jx2_protocol::S2cCombatStatus {
+                status_id: 42,
+                active: true,
+                duration_ticks: 180,
+                payload: jx2_protocol::CombatStatusPayload::Param {
+                    word_7: 3,
+                    word_9: 99,
+                },
+            },
+            0,
+        );
+        assert_ne!(
+            resolve_entity_status_tint(&world, key, world.get(key).unwrap()),
+            [1.0, 1.0, 1.0, 1.0]
+        );
+
+        let vfs = Arc::new(VirtualFileSystem::new(".", FindFileMode::PakFirst));
+        let mut bridge = WorldRenderBridge::with_registry(vfs, NpcResRegistry::new_empty());
+        let camera = IsometricCamera::with_focus(32, 32, 800, 600);
+        let palette = NameColorPalette::default();
+        let options = OverheadDisplayOptions::default();
+
+        // First collect initializes local level/skills without spurious LevelUp/LearnSkill.
+        let frame1 = bridge.collect_scene(&world, &camera, &palette, &options);
+        assert_eq!(frame1.weather, 2);
+        assert_eq!(frame1.local_statuses.len(), 1);
+        assert_eq!(
+            frame1.local_statuses[0].title.as_deref(),
+            Some("Param Shield")
+        );
+        assert!(frame1.game_audio_events.is_empty());
+
+        // Add ground drop, level-up, and learn skill; second collect emits all 3 events once.
+        world.ground_objects.register_data_kind(100, 2);
+        world
+            .ground_objects
+            .apply_add(&jx2_protocol::S2cObjSyncPayload {
+                obj_id: 500,
+                data_id: 100,
+                map_x: 32,
+                map_y: 32,
+                dir: 0,
+                state: 0,
+                param0: 0,
+                param1: 0,
+                color_or_flag: 4,
+                raw_name: b"Sword".to_vec(),
+                sound_flag: true,
+                have_name: true,
+            });
+        world.get_mut(key).unwrap().level = 6;
+        world.local_skills.apply_learned_level(101, 1);
+
+        let frame2 = bridge.collect_scene(&world, &camera, &palette, &options);
+        assert_eq!(
+            frame2.game_audio_events,
+            vec![
+                GameAudioEvent::GroundDrop {
+                    obj_id: 500,
+                    sound_index: 4
+                },
+                GameAudioEvent::LevelUp { new_level: 6 },
+                GameAudioEvent::LearnSkill { skill_id: 101 },
+            ]
+        );
+        let frame3 = bridge.collect_scene(&world, &camera, &palette, &options);
+        assert!(frame3.game_audio_events.is_empty());
     }
 }

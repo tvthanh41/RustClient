@@ -1,6 +1,6 @@
 # TASK-23-06A: [SUBAGENT-06] Wire BladeTrail, AfterimageTrail, PointLights, StatusTints, Day/Night, Weather, Shadows & Ambient Audio
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-23)
 - **Branch:** feat/FEAT-23-full-legacy-parity
 - **Estimate:** 5h — stop and re-plan before exceeding 7h
@@ -37,11 +37,11 @@ Expect: audio and world render bridge tests pass, 0 failed.
 - `crates/jx2-combat/**`, `crates/jx2-world/src/{entity.rs,sync.rs,world.rs}`, `crates/jx2-screens/src/host.rs`.
 
 ## Done when
-- [ ] `BladeTrail`, `AfterimageTrail`, missile point lights, status tints, `[TIMEAMBIENT]` day/night cycle, `SubWorld.weather`, ground shadows, and `Bus::Ambient` are active in `world_renderer.rs` & `audio_director.rs`
-- [ ] `TODO(FEAT-13-15-TINT)` and `TODO(FEAT-13-15-EVENT87)` removed from `render_bridge.rs`
-- [ ] Scoped tests pass: `cargo test -p jx2-render --lib`, `cargo test -p jx2-render --test fx_tests --test shader_parity_tests --test scene_pipeline_tests`, `cargo test -p jx2-audio --test audio_system_tests --test mixer_tests`, `cargo test -p jx2-world --test combat_status_render_tests --test world_audio_events_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-render -p jx2-audio -p jx2-screens --lib -- -D warnings` and `cargo fmt -p jx2-render -p jx2-audio -p jx2-screens -- --check`
-- [ ] Sweep: `TODO(FEAT-13-15-TINT)` and `hour_of_day = 12.0` hardcodes in `jx2-render`/`jx2-screens` return 0 hits
+- [x] `BladeTrail`, `AfterimageTrail`, missile point lights, status tints, `[TIMEAMBIENT]` day/night cycle, `SubWorld.weather`, ground shadows, and `Bus::Ambient` are active in `world_renderer.rs` & `audio_director.rs`
+- [x] `TODO(FEAT-13-15-TINT)` and `TODO(FEAT-13-15-EVENT87)` removed from `render_bridge.rs`
+- [x] Scoped tests pass: `cargo test -p jx2-render --lib`, `cargo test -p jx2-render --test fx_tests --test shader_parity_tests --test scene_pipeline_tests`, `cargo test -p jx2-audio --test audio_system_tests --test mixer_tests`, `cargo test -p jx2-world --test combat_status_render_tests --test world_audio_events_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-render -p jx2-audio -p jx2-screens --lib -- -D warnings` and `cargo fmt -p jx2-render -p jx2-audio -p jx2-screens -- --check`
+- [x] Sweep: `TODO(FEAT-13-15-TINT)` and `hour_of_day = 12.0` hardcodes in `jx2-render`/`jx2-screens` return 0 hits
 
 ## Log (one line per work session, maximum 5)
-- (Planned)
+- 2026-12-16: Completed via Swarm (`exec-14-r` / `fix-14-1` `gemini-4-hydrogen-high`, `review-14-2` `gemini-4-neon-high` APPROVED).

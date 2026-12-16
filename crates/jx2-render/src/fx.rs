@@ -578,6 +578,45 @@ pub fn catmull_rom_midpoint(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3], p3: [f32; 
     ]
 }
 
+/// VFS prefix for `.blade` files (`z_unpacked.exe 0x00865288`).
+pub const BLADE_DIR_PREFIX: &str = r"\image\effect\blade\blade\";
+/// VFS prefix for blade `.ani` files (`z_unpacked.exe 0x008652a4`).
+pub const BLADE_ANI_DIR_PREFIX: &str = r"\image\effect\blade\ani\";
+/// VFS prefix for blade `.mtl` files (`z_unpacked.exe 0x008652c0`).
+pub const BLADE_MTL_DIR_PREFIX: &str = r"\image\effect\blade\mtl\";
+/// VFS path for weather particle/audio definitions (`z_unpacked.exe 0x004e0910`).
+pub const WEATHER_INI_PATH: &str = r"\settings\weather\weather.ini";
+
+fn resolve_blade_prefixed_path(raw: &str, prefix: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with('\\') || trimmed.starts_with('/') {
+        Some(trimmed.replace('/', "\\"))
+    } else {
+        Some(format!("{prefix}{}", trimmed.replace('/', "\\")))
+    }
+}
+
+/// Resolves a `SkillResourceEntry.blade` cell into its full VFS path under `\image\effect\blade\blade\`.
+#[must_use]
+pub fn resolve_blade_path(raw: &str) -> Option<String> {
+    resolve_blade_prefixed_path(raw, BLADE_DIR_PREFIX)
+}
+
+/// Resolves a `SkillResourceEntry.blade_ani` cell into its full VFS path under `\image\effect\blade\ani\`.
+#[must_use]
+pub fn resolve_blade_ani_path(raw: &str) -> Option<String> {
+    resolve_blade_prefixed_path(raw, BLADE_ANI_DIR_PREFIX)
+}
+
+/// Resolves a `SkillResourceEntry.blade_mtl` cell into its full VFS path under `\image\effect\blade\mtl\`.
+#[must_use]
+pub fn resolve_blade_mtl_path(raw: &str) -> Option<String> {
+    resolve_blade_prefixed_path(raw, BLADE_MTL_DIR_PREFIX)
+}
+
 /// Configuration settings for a weapon blade trail (`.blade`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct BladeTrailConfig {
@@ -968,6 +1007,140 @@ impl<T: Clone> AfterimageTrail<T> {
     }
 }
 
+/// Parsed `[Weather{:03}]` entry from `\settings\weather\weather.ini`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WeatherConfig {
+    pub weather_id: u8,
+    pub life_time_min: f32,
+    pub life_time_max: f32,
+    pub particle_num: u32,
+    pub down_speed: f32,
+    pub wind_speed: f32,
+    pub flare_time: f32,
+    pub len_rate: f32,
+}
+
+impl Default for WeatherConfig {
+    fn default() -> Self {
+        Self {
+            weather_id: 0xff,
+            life_time_min: 1000.0,
+            life_time_max: 2000.0,
+            particle_num: 0,
+            down_speed: 350.0,
+            wind_speed: -80.0,
+            flare_time: 0.0,
+            len_rate: 1.0,
+        }
+    }
+}
+
+/// Table of `[Weather{:03}]` definitions parsed from `\settings\weather\weather.ini`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WeatherTable {
+    entries: std::collections::HashMap<u8, WeatherConfig>,
+}
+
+impl WeatherTable {
+    /// Parses `\settings\weather\weather.ini` bytes (`[Weather000]`..`[Weather254]`).
+    pub fn parse_ini(bytes: &[u8]) -> Self {
+        let text = decode_gbk_text(bytes);
+        let mut entries = std::collections::HashMap::new();
+        let mut current_id: Option<u8> = None;
+
+        for raw_line in text.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with(';') || line.starts_with("//") {
+                continue;
+            }
+            if line.starts_with('[') {
+                current_id = None;
+                if let Some(close) = line.find(']') {
+                    let sec = line[1..close].trim();
+                    if let Some(suffix) = sec
+                        .strip_prefix("Weather")
+                        .or_else(|| sec.strip_prefix("weather"))
+                        .or_else(|| sec.strip_prefix("WEATHER"))
+                    {
+                        if let Ok(id) = suffix.trim().parse::<u8>() {
+                            if id < 0xff {
+                                current_id = Some(id);
+                                entries.entry(id).or_insert_with(|| WeatherConfig {
+                                    weather_id: id,
+                                    ..WeatherConfig::default()
+                                });
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            let Some(id) = current_id else {
+                continue;
+            };
+            let Some((raw_key, raw_val)) = line.split_once('=') else {
+                continue;
+            };
+            let key = raw_key.trim();
+            let val = raw_val
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .split("//")
+                .next()
+                .unwrap_or("")
+                .trim();
+            let Some(cfg) = entries.get_mut(&id) else {
+                continue;
+            };
+            if key.eq_ignore_ascii_case("LifeTimeMin") {
+                if let Ok(v) = val.parse::<f32>() {
+                    cfg.life_time_min = v;
+                }
+            } else if key.eq_ignore_ascii_case("LifeTimeMax") {
+                if let Ok(v) = val.parse::<f32>() {
+                    cfg.life_time_max = v;
+                }
+            } else if key.eq_ignore_ascii_case("LifeTime") {
+                if let Ok(v) = val.parse::<f32>() {
+                    cfg.life_time_min = v;
+                    cfg.life_time_max = v;
+                }
+            } else if key.eq_ignore_ascii_case("ParticleNum") {
+                if let Ok(v) = val.parse::<u32>() {
+                    cfg.particle_num = v;
+                }
+            } else if key.eq_ignore_ascii_case("DownSpeed") {
+                if let Ok(v) = val.parse::<f32>() {
+                    cfg.down_speed = v;
+                }
+            } else if key.eq_ignore_ascii_case("WindSpeed") {
+                if let Ok(v) = val.parse::<f32>() {
+                    cfg.wind_speed = v;
+                }
+            } else if key.eq_ignore_ascii_case("FlareTime") {
+                if let Ok(v) = val.parse::<f32>() {
+                    cfg.flare_time = v;
+                }
+            } else if key.eq_ignore_ascii_case("LenRate") {
+                if let Ok(v) = val.parse::<f32>() {
+                    cfg.len_rate = v;
+                }
+            }
+        }
+
+        Self { entries }
+    }
+
+    #[must_use]
+    pub fn get(&self, weather_id: u8) -> Option<&WeatherConfig> {
+        if weather_id == 0xff {
+            return None;
+        }
+        self.entries.get(&weather_id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1151,5 +1324,32 @@ mod tests {
         assert_eq!(parsed.emitters[1].tex_loop, 2);
         assert_eq!(parsed.emitters[1].blend_mode(), BlendMode::Additive);
         assert!(!parsed.emitters[1].depth_test_enabled());
+    }
+
+    #[test]
+    fn test_blade_paths_and_weather_ini_parse() {
+        assert_eq!(
+            resolve_blade_path("sword01.blade").as_deref(),
+            Some(r"\image\effect\blade\blade\sword01.blade")
+        );
+        assert_eq!(
+            resolve_blade_ani_path("sword01.ani").as_deref(),
+            Some(r"\image\effect\blade\ani\sword01.ani")
+        );
+        assert_eq!(
+            resolve_blade_mtl_path("sword01.mtl").as_deref(),
+            Some(r"\image\effect\blade\mtl\sword01.mtl")
+        );
+        assert_eq!(resolve_blade_path("   "), None);
+
+        let ini = b"[Weather000]\nParticleNum=0\n[Weather001]\nLifeTimeMin=500\nLifeTimeMax=1200\nParticleNum=180\nDownSpeed=420.5\nWindSpeed=-95.0\nFlareTime=1500\nLenRate=1.5\n";
+        let table = WeatherTable::parse_ini(ini);
+        assert!(table.get(0xff).is_none());
+        assert_eq!(table.get(0).unwrap().particle_num, 0);
+        let w1 = table.get(1).expect("Weather001");
+        assert_eq!(w1.particle_num, 180);
+        assert!((w1.down_speed - 420.5).abs() < 1e-4);
+        assert!((w1.wind_speed - (-95.0)).abs() < 1e-4);
+        assert!((w1.len_rate - 1.5).abs() < 1e-4);
     }
 }

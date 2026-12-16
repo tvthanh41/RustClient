@@ -1,20 +1,20 @@
-//! Backend âm thanh — bọc `kira` sau một trait để gameplay **không phụ thuộc thư viện**.
+//! Audio backend — wraps `kira` behind a trait so gameplay stays **backend-agnostic**.
 //!
-//! Ánh xạ với interface gốc `ISoundShell` (`docs/tasks/FEAT-09/RE-FINDINGS.md` §3.1):
+//! Mapping to the legacy `ISoundShell` interface (`docs/tasks/FEAT-09/RE-FINDINGS.md` §3.1):
 //!
-//! | Gốc (`sound.dll`) | Rust |
+//! | Legacy (`sound.dll`) | Rust |
 //! | :--- | :--- |
-//! | `PlayMusic(file, loop)` (slot 7) | [`AudioBackend::play_music`] |
+//! | `PlayMusic(file, loop)` (slot 7) | [`AudioBackend::play_music_slot`] |
 //! | `StopMusic()` (slot 8) | [`AudioBackend::stop_music`] |
-//! | `SetMusicVolume(v)` (slot 9) | [`AudioBackend::set_music_volume`] |
+//! | `SetMusicVolume(v)` (slot 9) | [`AudioBackend::set_music_slot_gain`] |
 //! | `IsMusicPlaying()` (slot 10) | [`AudioBackend::is_music_playing`] |
 //! | `PlaySfx(name, pan, volume, loop)` (slot 2) | [`AudioBackend::play_sfx`] |
 //! | `StopSfx(name)` (slot 3) | [`AudioBackend::stop_sfx`] |
 //! | `SetSfxVolume(name, v)` (slot 4) | [`AudioBackend::set_sfx_gain`] |
 //! | `StopAllSfx()` (slot 6) | [`AudioBackend::stop_all_sfx`] |
 //!
-//! Backend mặc định là `kira` + `cpal` (WASAPI/ALSA/CoreAudio). Backend `MockBackend`
-//! cho phép test **không cần thiết bị âm thanh** (CI/headless).
+//! Default backend is `kira` + `cpal` (WASAPI/ALSA/CoreAudio). `MockBackend` allows
+//! headless/CI testing **without an audio device**.
 
 use std::{sync::Arc, time::Duration};
 
@@ -30,15 +30,15 @@ use kira::{
 
 use crate::{bank::SoundClip, decode::DecodedAudio, error::AudioError};
 
-/// Ngưỡng im lặng của `kira` (`Decibels::SILENCE = -60 dB`).
+/// Silence threshold for `kira` (`Decibels::SILENCE = -60 dB`).
 const MIN_DECIBELS: f32 = -60.0;
 
-/// Tham số phát nhạc nền.
+/// Options for BGM playback.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MusicOptions {
-    /// Lặp vô hạn — mặc định đúng như bản gốc (`KMusic::Play` gọi `Play(0,0,1)`).
+    /// Loop infinitely — matches legacy `KMusic::Play` calling `Play(0, 0, 1)`.
     pub looping: bool,
-    /// Gain tuyến tính `0.0..=1.0`.
+    /// Linear gain in `0.0..=1.0`.
     pub volume: f32,
 }
 
@@ -51,14 +51,14 @@ impl Default for MusicOptions {
     }
 }
 
-/// Tham số phát một hiệu ứng (ánh xạ tham số của `ISoundShell::PlaySfx`).
+/// Parameters for one SFX playback (mapped from `ISoundShell::PlaySfx`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SfxParams {
-    /// Gain tuyến tính `0.0..=1.0`. `0.0` ⇒ **không phát** (giống `volume <= -10000` bản gốc).
+    /// Linear gain `0.0..=1.0`. `0.0` skips playback (matching legacy `volume <= -10000`).
     pub gain: f32,
-    /// Vị trí stereo `-1.0` (trái) … `+1.0` (phải) — tương ứng `pan -10000..10000`.
+    /// Stereo pan `-1.0` (left) .. `+1.0` (right), corresponding to `pan -10000..10000`.
     pub pan: f32,
-    /// Lặp vô hạn (dùng cho ambience).
+    /// Loop infinitely (used for ambient/persistent loops).
     pub looping: bool,
 }
 
@@ -72,18 +72,18 @@ impl Default for SfxParams {
     }
 }
 
-/// Trạng thái một voice SFX đang phát (do backend báo lên).
+/// State of an active SFX voice reported by the backend.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SfxVoiceState {
-    /// Định danh voice do backend cấp.
+    /// Backend-assigned voice identifier.
     pub id: u32,
-    /// Tên clip (dùng để đối chiếu `is_playing`/`stop`).
+    /// Clip name (used for `is_playing`/`stop` lookups).
     pub name: Arc<str>,
-    /// Gain hiện tại (để chọn nạn nhân khi steal).
+    /// Current linear gain (used to select voice-stealing victims).
     pub gain: f32,
 }
 
-/// Tween "áp dụng ngay" (thời lượng 0 — `kira` xử lý riêng trường hợp này).
+/// Immediate tween (zero duration — `kira` handles this as an instant change).
 #[must_use]
 pub fn instant_tween() -> Tween {
     Tween {
@@ -93,10 +93,10 @@ pub fn instant_tween() -> Tween {
     }
 }
 
-/// Đổi gain tuyến tính `0.0..=1.0` sang decibel, kẹp tại ngưỡng im lặng của `kira`.
+/// Converts linear gain `0.0..=1.0` to decibels, clamped at `kira`'s silence threshold.
 ///
-/// Liên hệ với bản gốc: `DirectSound` dùng đơn vị 1/100 dB trong `-10000..0`;
-/// `-10000` (im lặng) tương ứng `Decibels::SILENCE` (-60 dB) của `kira`.
+/// Legacy `DirectSound` uses 1/100 dB units in `-10000..0`; `-10000` (silence) maps to
+/// `Decibels::SILENCE` (-60 dB) in `kira`.
 #[must_use]
 pub fn gain_to_decibels(gain: f32) -> Decibels {
     let g = gain.clamp(0.0, 1.0);
@@ -106,59 +106,73 @@ pub fn gain_to_decibels(gain: f32) -> Decibels {
     Decibels((20.0 * g.log10()).max(MIN_DECIBELS))
 }
 
-/// Giao diện backend âm thanh.
+/// Audio backend interface.
 ///
-/// Mọi lời gọi `kira` đều nằm sau trait này: nếu thư viện đổi API, chỉ sửa file này.
+/// All `kira` calls stay behind this trait so backend API changes stay isolated to this module.
 pub trait AudioBackend {
-    // ----- Nhạc nền (theo slot để hỗ trợ crossfade) -----
-    /// Phát nhạc vào một slot (0 hoặc 1), thay thế nội dung slot đó nếu có.
+    // ----- Background Music (slotted for crossfade) -----
+    /// Plays BGM in a slot (`0` or `1`), replacing any previous track in that slot.
     fn play_music_slot(
         &mut self,
         slot: usize,
         audio: DecodedAudio,
         opts: MusicOptions,
     ) -> Result<(), AudioError>;
-    /// Dừng một slot.
+    /// Stops a music slot.
     fn stop_music_slot(&mut self, slot: usize);
-    /// Tạm dừng một slot.
+    /// Pauses a music slot.
     fn pause_music_slot(&mut self, slot: usize);
-    /// Tiếp tục một slot.
+    /// Resumes a music slot.
     fn resume_music_slot(&mut self, slot: usize);
-    /// Đặt gain (fade) cho một slot — `0.0..=1.0`.
+    /// Sets linear gain (`0.0..=1.0`) for a music slot (used for fades).
     fn set_music_slot_gain(&mut self, slot: usize, gain: f32);
-    /// Slot có đang phát không.
+    /// Returns whether a music slot is currently playing.
     fn is_music_slot_playing(&self, slot: usize) -> bool;
-    /// Có slot nào đang phát không.
+    /// Returns whether any music slot is currently playing.
     fn is_music_playing(&self) -> bool;
-    /// Dừng toàn bộ nhạc nền.
+    /// Stops all BGM playback.
     fn stop_music(&mut self);
 
-    // ----- Hiệu ứng -----
-    /// Phát một hiệu ứng, trả về id voice do backend cấp.
+    // ----- Sound Effects -----
+    /// Plays an SFX clip and returns its backend-assigned voice ID.
     fn play_sfx(&mut self, clip: &SoundClip, params: SfxParams) -> Result<u32, AudioError>;
-    /// Dừng một voice theo id.
+    /// Stops an active SFX voice by ID.
     fn stop_sfx(&mut self, id: u32);
-    /// Đổi gain của một voice **đang phát**.
+    /// Updates linear gain on an active SFX voice.
     fn set_sfx_gain(&mut self, id: u32, gain: f32);
-    /// Dừng toàn bộ hiệu ứng.
+    /// Stops all active SFX voices.
     fn stop_all_sfx(&mut self);
-    /// Liệt kê các voice còn phát (bỏ các voice đã kết thúc).
+    /// Lists active SFX voices (pruning any finished voices).
     fn active_sfx_voices(&mut self) -> Vec<SfxVoiceState>;
 
-    // ----- Chung -----
-    /// Đặt âm lượng tổng (main track).
+    // ----- Ambient -----
+    /// Plays a looping ambient track on `Bus::Ambient`.
+    fn play_ambient_loop(&mut self, _audio: DecodedAudio, _gain: f32) -> Result<(), AudioError> {
+        Ok(())
+    }
+    /// Stops the active ambient loop.
+    fn stop_ambient_loop(&mut self) {}
+    /// Sets linear gain (`0.0..=1.0`) on the active ambient loop.
+    fn set_ambient_gain(&mut self, _gain: f32) {}
+    /// Returns whether an ambient loop is currently playing.
+    fn is_ambient_playing(&self) -> bool {
+        false
+    }
+
+    // ----- General -----
+    /// Sets main-track master volume (`0.0..=1.0`).
     fn set_master_volume(&mut self, gain: f32);
-    /// Chỉ backend không có thiết bị thật (mock/CI) cần: đẩy một bước render.
+    /// Advances one render tick on headless/mock backends without a hardware device.
     fn tick(&mut self) {}
 }
 
-/// Số slot nhạc nền (đủ cho crossfade: bài cũ + bài mới).
+/// Number of BGM slots (two slots support crossfades between old and new tracks).
 pub const MUSIC_SLOTS: usize = 2;
 
-/// Một voice SFX do `kira` quản lý.
+/// SFX voice managed by `kira`.
 ///
-/// Mỗi voice có **track riêng** (`TrackHandle`) để có thể đổi gain khi đang phát —
-/// `kira 0.12` không có `StaticSoundHandle::set_volume`, chỉ track mới có.
+/// Each voice owns a dedicated `TrackHandle` so gain can be updated while playing
+/// (`kira 0.12` exposes `set_volume` on tracks rather than `StaticSoundHandle`).
 struct KiraVoice {
     id: u32,
     name: Arc<str>,
@@ -168,17 +182,19 @@ struct KiraVoice {
     handle: StaticSoundHandle,
 }
 
-/// Một slot nhạc nền (mỗi slot có track riêng để crossfade bằng gain).
+/// Slotted BGM voice (each slot owns a track for independent crossfade gain).
 struct MusicVoice {
     track: TrackHandle,
     handle: StaticSoundHandle,
 }
 
-/// Phần lõi dùng chung cho mọi backend `kira`.
+/// Shared `kira` core across real-device and mock backends.
 pub struct KiraAudio<B: Backend> {
     manager: AudioManager<B>,
     music_track: TrackHandle,
     music_voices: [Option<MusicVoice>; MUSIC_SLOTS],
+    ambient_track: TrackHandle,
+    ambient_voice: Option<MusicVoice>,
     sfx_track: TrackHandle,
     voices: Vec<KiraVoice>,
     next_voice_id: u32,
@@ -193,21 +209,26 @@ impl<B: Backend> KiraAudio<B> {
             .map_err(|err| AudioError::DeviceUnavailable(format!("{err:?}")))?;
         let music_track = manager
             .add_sub_track(TrackBuilder::new())
-            .map_err(|_| AudioError::Playback("hết capacity cho track nhạc nền".to_string()))?;
+            .map_err(|_| AudioError::Playback("music sub-track capacity exhausted".to_string()))?;
+        let ambient_track = manager.add_sub_track(TrackBuilder::new()).map_err(|_| {
+            AudioError::Playback("ambient sub-track capacity exhausted".to_string())
+        })?;
         let sfx_track = manager
             .add_sub_track(TrackBuilder::new())
-            .map_err(|_| AudioError::Playback("hết capacity cho track SFX".to_string()))?;
+            .map_err(|_| AudioError::Playback("SFX sub-track capacity exhausted".to_string()))?;
         Ok(Self {
             manager,
             music_track,
             music_voices: std::array::from_fn(|_| None),
+            ambient_track,
+            ambient_voice: None,
             sfx_track,
             voices: Vec::new(),
             next_voice_id: 1,
         })
     }
 
-    // ----- Nhạc nền (theo slot, phục vụ crossfade) -----
+    // ----- Background Music (slotted for crossfade) -----
 
     fn play_music_slot_impl(
         &mut self,
@@ -216,22 +237,20 @@ impl<B: Backend> KiraAudio<B> {
         opts: MusicOptions,
     ) -> Result<(), AudioError> {
         if slot >= MUSIC_SLOTS {
-            return Err(AudioError::Playback(format!(
-                "slot nhạc không hợp lệ: {slot}"
-            )));
+            return Err(AudioError::Playback(format!("invalid music slot: {slot}")));
         }
         self.stop_music_slot_impl(slot);
 
-        // Track riêng cho slot ⇒ đổi gain được trong lúc crossfade.
+        // Per-slot sub-track enables independent gain updates during crossfade.
         let mut track = self
             .music_track
             .add_sub_track(TrackBuilder::new())
-            .map_err(|_| AudioError::Playback("hết capacity cho slot nhạc".to_string()))?;
+            .map_err(|_| AudioError::Playback("music slot track capacity exhausted".to_string()))?;
         track.set_volume(gain_to_decibels(opts.volume), instant_tween());
 
         let mut data = audio.sound;
         if opts.looping {
-            // Bản gốc gọi `Play(0, 0, 1)` ⇒ buffer lặp vô hạn.
+            // Legacy `Play(0, 0, 1)` loops infinitely.
             data = data.loop_region(0.0..);
         }
 
@@ -244,7 +263,7 @@ impl<B: Backend> KiraAudio<B> {
 
     fn stop_music_slot_impl(&mut self, slot: usize) {
         if slot < MUSIC_SLOTS {
-            // Bỏ voice ⇒ track bị drop ⇒ âm thanh dừng.
+            // Dropping the voice drops its TrackHandle and stops audio output.
             self.music_voices[slot] = None;
         }
     }
@@ -291,16 +310,54 @@ impl<B: Backend> KiraAudio<B> {
         }
     }
 
-    // ----- Hiệu ứng -----
+    // ----- Ambient -----
+
+    fn play_ambient_loop_impl(&mut self, audio: DecodedAudio, gain: f32) -> Result<(), AudioError> {
+        self.ambient_voice = None;
+        let mut track = self
+            .ambient_track
+            .add_sub_track(TrackBuilder::new())
+            .map_err(|_| AudioError::Playback("ambient track capacity exhausted".to_string()))?;
+        track.set_volume(gain_to_decibels(gain), instant_tween());
+        let data = audio.sound.loop_region(0.0..);
+        let handle = track
+            .play(data)
+            .map_err(|err| AudioError::Playback(err.to_string()))?;
+        self.ambient_voice = Some(MusicVoice { track, handle });
+        Ok(())
+    }
+
+    fn stop_ambient_loop_impl(&mut self) {
+        self.ambient_voice = None;
+    }
+
+    fn set_ambient_gain_impl(&mut self, gain: f32) {
+        if let Some(voice) = self.ambient_voice.as_mut() {
+            voice
+                .track
+                .set_volume(gain_to_decibels(gain), instant_tween());
+        }
+    }
+
+    fn is_ambient_playing_impl(&self) -> bool {
+        self.ambient_voice.as_ref().is_some_and(|voice| {
+            matches!(
+                voice.handle.state(),
+                PlaybackState::Playing | PlaybackState::Resuming
+            )
+        })
+    }
+
+    // ----- Sound Effects -----
 
     fn play_sfx_impl(&mut self, clip: &SoundClip, params: SfxParams) -> Result<u32, AudioError> {
         self.prune_voices();
 
-        // Track riêng cho từng voice ⇒ đổi được gain khi đang phát.
+        // Dedicated sub-track per voice enables live gain updates while playing.
         let mut track = self
             .sfx_track
             .add_sub_track(TrackBuilder::new())
-            .map_err(|_| AudioError::Playback("hết capacity cho voice SFX".to_string()))?;
+            .map_err(|_| AudioError::Playback("SFX voice track capacity exhausted".to_string()))?;
 
         let gain = params.gain.clamp(0.0, 1.0);
         track.set_volume(gain_to_decibels(gain), instant_tween());
@@ -328,7 +385,7 @@ impl<B: Backend> KiraAudio<B> {
     }
 
     fn stop_sfx_impl(&mut self, id: u32) {
-        // Bỏ voice khỏi danh sách ⇒ `TrackHandle` bị drop ⇒ track và âm thanh của nó bị gỡ.
+        // Removing the voice drops its TrackHandle and stops its audio.
         self.voices.retain(|voice| voice.id != id);
     }
 
@@ -363,7 +420,7 @@ impl<B: Backend> KiraAudio<B> {
             .retain(|voice| !matches!(voice.handle.state(), PlaybackState::Stopped));
     }
 
-    // ----- Chung -----
+    // ----- General -----
 
     fn set_master_volume_impl(&mut self, gain: f32) {
         self.manager
@@ -373,17 +430,17 @@ impl<B: Backend> KiraAudio<B> {
 }
 
 impl KiraAudio<DefaultBackend> {
-    /// Mở thiết bị âm thanh mặc định của hệ điều hành.
+    /// Opens the default OS audio playback device.
     ///
-    /// # Lỗi
-    /// [`AudioError::DeviceUnavailable`] khi không có thiết bị (CI/headless) hoặc driver lỗi.
+    /// # Errors
+    /// Returns [`AudioError::DeviceUnavailable`] when no audio device is present (CI/headless) or driver initialization fails.
     pub fn new_device() -> Result<Self, AudioError> {
         Self::from_settings(AudioManagerSettings::<DefaultBackend>::default())
     }
 }
 
 impl KiraAudio<MockBackend> {
-    /// Backend không phát ra loa — dùng cho test/CI. `sample_rate` càng nhỏ thì render càng nhanh.
+    /// Headless mock backend (no audio hardware output) for unit/CI tests; lower `sample_rate` renders faster.
     pub fn new_mock(sample_rate: u32) -> Result<Self, AudioError> {
         let settings = AudioManagerSettings::<MockBackend> {
             backend_settings: MockBackendSettings { sample_rate },
@@ -392,7 +449,7 @@ impl KiraAudio<MockBackend> {
         Self::from_settings(settings)
     }
 
-    /// Đẩy một bước render (xử lý lệnh + trộn) để trạng thái phát được cập nhật.
+    /// Advances one render step (flushes commands and mixes samples) so playback state updates.
     pub fn drive(&mut self) {
         self.manager.backend_mut().on_start_processing();
         self.manager.backend_mut().process();
@@ -443,6 +500,18 @@ impl AudioBackend for KiraAudio<DefaultBackend> {
     }
     fn active_sfx_voices(&mut self) -> Vec<SfxVoiceState> {
         self.active_sfx_voices_impl()
+    }
+    fn play_ambient_loop(&mut self, audio: DecodedAudio, gain: f32) -> Result<(), AudioError> {
+        self.play_ambient_loop_impl(audio, gain)
+    }
+    fn stop_ambient_loop(&mut self) {
+        self.stop_ambient_loop_impl();
+    }
+    fn set_ambient_gain(&mut self, gain: f32) {
+        self.set_ambient_gain_impl(gain);
+    }
+    fn is_ambient_playing(&self) -> bool {
+        self.is_ambient_playing_impl()
     }
     fn set_master_volume(&mut self, gain: f32) {
         self.set_master_volume_impl(gain);
@@ -496,6 +565,18 @@ impl AudioBackend for KiraAudio<MockBackend> {
     }
     fn active_sfx_voices(&mut self) -> Vec<SfxVoiceState> {
         self.active_sfx_voices_impl()
+    }
+    fn play_ambient_loop(&mut self, audio: DecodedAudio, gain: f32) -> Result<(), AudioError> {
+        self.play_ambient_loop_impl(audio, gain)
+    }
+    fn stop_ambient_loop(&mut self) {
+        self.stop_ambient_loop_impl();
+    }
+    fn set_ambient_gain(&mut self, gain: f32) {
+        self.set_ambient_gain_impl(gain);
+    }
+    fn is_ambient_playing(&self) -> bool {
+        self.is_ambient_playing_impl()
     }
     fn set_master_volume(&mut self, gain: f32) {
         self.set_master_volume_impl(gain);

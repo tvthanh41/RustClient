@@ -16,6 +16,16 @@ struct SceneUniforms {
     diffuse_color: vec4<f32>,
 };
 
+struct GpuPointLight {
+    pos_radius: vec4<f32>,
+    color_intensity: vec4<f32>,
+};
+
+struct PointLightsUniform {
+    count: vec4<u32>,
+    lights: array<GpuPointLight, 8>,
+};
+
 struct ModelUniforms {
     world_transform: mat4x4<f32>,
     tint_color: vec4<f32>,
@@ -27,6 +37,9 @@ struct ModelUniforms {
 
 @group(0) @binding(0)
 var<uniform> scene: SceneUniforms;
+
+@group(0) @binding(1)
+var<uniform> point_lights: PointLightsUniform;
 
 @group(1) @binding(0)
 var<uniform> model_uniforms: ModelUniforms;
@@ -53,6 +66,7 @@ struct VertexOutput {
     @location(0) world_normal: vec3<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) tint: vec4<f32>,
+    @location(3) world_pos: vec3<f32>,
 };
 
 fn skin_matrix(idx: u32) -> mat4x4<f32> {
@@ -117,8 +131,24 @@ fn vs_main(model: VertexInput) -> VertexOutput {
     out.world_normal = world_normal;
     out.uv = model.uv;
     out.tint = model_uniforms.tint_color;
+    out.world_pos = world_pos.xyz;
 
     return out;
+}
+
+fn accumulate_point_lights(world_pos: vec3<f32>) -> vec3<f32> {
+    var accum = vec3<f32>(0.0);
+    let n = min(point_lights.count.x, 8u);
+    for (var i = 0u; i < n; i = i + 1u) {
+        let light = point_lights.lights[i];
+        let radius = light.pos_radius.w;
+        if (radius > 0.0) {
+            let d = distance(world_pos, light.pos_radius.xyz);
+            let att = clamp(1.0 - d / radius, 0.0, 1.0);
+            accum += light.color_intensity.rgb * light.color_intensity.w * (att * att);
+        }
+    }
+    return accum;
 }
 
 @fragment
@@ -127,8 +157,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Directional lighting calculation: max(N . -L, 0.0)
     let n_dot_l = max(dot(in.world_normal, -scene.light_dir.xyz), 0.0);
+    let point_light = accumulate_point_lights(in.world_pos);
     // represent3.dll .rdata 0x101180d0: min oD0, r0, c0.x
-    let lighting = min(scene.ambient_color.rgb + scene.diffuse_color.rgb * n_dot_l, vec3<f32>(1.0));
+    let lighting = min(scene.ambient_color.rgb + scene.diffuse_color.rgb * n_dot_l + point_light, vec3<f32>(1.0));
 
     let final_rgb = tex_color.rgb * lighting * in.tint.rgb;
     let final_a = tex_color.a * in.tint.a;
@@ -146,8 +177,9 @@ fn fs_alpha_test(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     let n_dot_l = max(dot(in.world_normal, -scene.light_dir.xyz), 0.0);
+    let point_light = accumulate_point_lights(in.world_pos);
     // represent3.dll .rdata 0x101180d0: min oD0, r0, c0.x
-    let lighting = min(scene.ambient_color.rgb + scene.diffuse_color.rgb * n_dot_l, vec3<f32>(1.0));
+    let lighting = min(scene.ambient_color.rgb + scene.diffuse_color.rgb * n_dot_l + point_light, vec3<f32>(1.0));
 
     let final_rgb = tex_color.rgb * lighting * in.tint.rgb;
     let final_a = tex_color.a * in.tint.a;

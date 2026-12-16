@@ -1440,3 +1440,139 @@ fn headless_tuy_quyen_112_fly_skips_yellow_square_and_vanish_308_a2_renders_unti
 
     world_renderer.clear_map_cache();
 }
+
+#[test]
+fn headless_render_world_prunes_entity_and_missile_afterimages_when_has_vfx_turns_false() {
+    use jx2_combat::MissileKey;
+    use jx2_render::{
+        BlendMode, D3dMaterial, MaterialFile, MaterialSubset, MaterialSubsetFlags, MeshFile,
+        MeshId, MeshSubset, MeshVertex, SceneItem, SceneLayer, SceneMeshItem, SkeletalPose,
+        TextureWrapMode, MAT4_IDENTITY,
+    };
+    use jx2_world::{AfterimageTargetDescriptor, MissileBlurDescriptor};
+
+    let Some(vfs) = base_client_vfs() else {
+        eprintln!("Skipping test: {} not found", REAL_CLIENT_DIR);
+        return;
+    };
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let ctx = GraphicsContext::new_headless(128, 128, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let (target_tex, target_view) = create_offscreen_target(&ctx, 128, 128);
+    let mut world_renderer = WorldGpuRenderer::new(&ctx, (128, 128));
+    let mut camera = IsometricCamera::new(128, 128);
+    camera.look_at(500, 500, Some(5500));
+
+    let vtx = |x: f32, y: f32| MeshVertex {
+        position: [x, y, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        uv: [0.0, 0.0],
+        bone_indices: [0; 4],
+        bone_weights: [0.0; 4],
+    };
+    let quad = Arc::new(MeshFile {
+        id: MeshId::next(),
+        vertices: vec![
+            vtx(480.0, 400.0),
+            vtx(520.0, 400.0),
+            vtx(520.0, 440.0),
+            vtx(480.0, 440.0),
+        ],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        subsets: vec![MeshSubset {
+            material_id: 0,
+            index_start: 0,
+            index_count: 6,
+        }],
+        bones: Vec::new(),
+        sockets: Vec::new(),
+        max_blend_weights_per_vertex: 0,
+    });
+    let mtl = Arc::new(MaterialFile {
+        subsets: vec![MaterialSubset {
+            material: D3dMaterial::default(),
+            flags: MaterialSubsetFlags(0),
+            stages: Vec::new(),
+        }],
+    });
+
+    // Frame 1: entity with .mtl + afterimage target + missile blur -> populates afterimage trails.
+    let mut frame1 = RenderFrame::default();
+    frame1.scene.push(
+        SceneLayer::WorldEntity,
+        500.0,
+        42,
+        SceneItem::Mesh(SceneMeshItem {
+            mesh: quad,
+            pose: SkeletalPose {
+                bone_palette: Vec::new(),
+                socket_matrices: Vec::new(),
+            },
+            morph_overrides: Vec::new(),
+            material: Some(mtl),
+            texture_hash: None,
+            subset_texture_hashes: Arc::from([None]),
+            world_transform: MAT4_IDENTITY,
+            blend_mode: BlendMode::Opaque,
+            tint: [1.0, 1.0, 1.0, 1.0],
+            depth_test: true,
+            unlit: true,
+            wrap_mode: TextureWrapMode::Repeat,
+        }),
+    );
+    frame1.afterimage_targets.push(AfterimageTargetDescriptor {
+        entity_dw_id: 42,
+        blur_num: 3,
+        blur_interval_ms: 50,
+    });
+    frame1.missile_blurs.push(MissileBlurDescriptor {
+        missile_key: MissileKey::default(),
+        def_id: 1,
+        world_mps: (500, 420),
+        height: 0,
+        dir: 0,
+        blur_num: 3,
+        blur_interval_ms: 50,
+        sfx_raw: Vec::new(),
+        elapsed_ms: 0.0,
+    });
+
+    let inputs1 = WorldRenderInputs {
+        map_generation: 1,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&frame1),
+        vfs: Some(&vfs),
+        sim: &sim,
+        local_pos_mps: None,
+        local_attacking: false,
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs1, 100);
+    let px1 = readback_rgba8(&ctx, &target_tex, 128, 128);
+    let clear_px = [
+        (CLEAR_COLOR.r * 255.0).round() as u8,
+        (CLEAR_COLOR.g * 255.0).round() as u8,
+        (CLEAR_COLOR.b * 255.0).round() as u8,
+        255u8,
+    ];
+    assert!(
+        px1.as_chunks::<4>().0.iter().any(|&px| px != clear_px),
+        "frame 1 must render entity/missile afterimages"
+    );
+
+    // Frame 2: cast & missile end (`frame2` has no active VFX fields at all).
+    // `has_vfx` must still run pruning so `entity_afterimages` & `missile_afterimages` clear.
+    let frame2 = RenderFrame::default();
+    let inputs2 = WorldRenderInputs {
+        render_frame: Some(&frame2),
+        ..inputs1
+    };
+    world_renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs2, 132);
+    let px2 = readback_rgba8(&ctx, &target_tex, 128, 128);
+    assert!(
+        px2.as_chunks::<4>().0.iter().all(|&px| px == clear_px),
+        "frame 2 must prune all afterimages and leave only clear pixels when VFX end"
+    );
+
+    world_renderer.clear_map_cache();
+}

@@ -4,8 +4,9 @@
 //! to load textures for characters, monsters, weapons, and accessories.
 //!
 //! Supports:
-//! - Uncompressed True-Color (TGA Type 2, BGR 24-bit / BGRA 32-bit).
-//! - Run-Length Encoded (RLE) True-Color (TGA Type 10, BGR 24-bit / BGRA 32-bit).
+//! - Uncompressed & RLE Color-Mapped (TGA Types 1 and 9, 8/16-bit palette indices).
+//! - Uncompressed & RLE True-Color (TGA Types 2 and 10, BGR 24-bit / BGRA 32-bit).
+//! - Uncompressed & RLE Grayscale (TGA Types 3 and 11, 8-bit / 16-bit gray+alpha).
 //! - Top-down and bottom-up vertical orientations.
 //! - Conversion to standard tightly packed 32-bit RGBA8 (`[R, G, B, A]`).
 
@@ -39,19 +40,19 @@ pub fn decode_tga(bytes: &[u8]) -> Result<DecodedImage, RenderError> {
     let colormap_type = bytes[1];
     let image_type = bytes[2];
 
-    // Only True-color uncompressed (2) and RLE (10) are supported
-    if image_type != 2 && image_type != 10 {
+    if !matches!(image_type, 1 | 2 | 3 | 9 | 10 | 11) {
         return Err(RenderError::UnsupportedTextureFormat(format!(
-            "Unsupported TGA image type: {} (only 2 and 10 supported)",
-            image_type
+            "Unsupported TGA image type: {image_type}"
         )));
     }
 
-    if colormap_type != 0 {
-        return Err(RenderError::UnsupportedTextureFormat(
-            "Colormapped TGA is not supported".to_string(),
-        ));
-    }
+    let is_paletted = matches!(image_type, 1 | 9);
+    let is_grayscale = matches!(image_type, 3 | 11);
+    let is_rle = matches!(image_type, 9..=11);
+
+    let cm_first_entry = u16::from_le_bytes([bytes[3], bytes[4]]) as usize;
+    let cm_length = u16::from_le_bytes([bytes[5], bytes[6]]) as usize;
+    let cm_entry_bpp = bytes[7];
 
     let width = u16::from_le_bytes([bytes[12], bytes[13]]) as u32;
     let height = u16::from_le_bytes([bytes[14], bytes[15]]) as u32;
@@ -66,17 +67,51 @@ pub fn decode_tga(bytes: &[u8]) -> Result<DecodedImage, RenderError> {
         });
     }
 
-    if bpp != 24 && bpp != 32 {
+    if is_paletted {
+        if colormap_type != 1 || cm_length == 0 {
+            return Err(RenderError::CorruptedTexture(
+                "Paletted TGA missing color map".to_string(),
+            ));
+        }
+        if !matches!(bpp, 8 | 16) {
+            return Err(RenderError::UnsupportedTextureFormat(format!(
+                "Unsupported paletted TGA index depth: {bpp} bpp"
+            )));
+        }
+        if !matches!(cm_entry_bpp, 15 | 16 | 24 | 32) {
+            return Err(RenderError::UnsupportedTextureFormat(format!(
+                "Unsupported TGA palette entry depth: {cm_entry_bpp} bpp"
+            )));
+        }
+    } else if is_grayscale {
+        if !matches!(bpp, 8 | 16) {
+            return Err(RenderError::UnsupportedTextureFormat(format!(
+                "Unsupported grayscale TGA bit depth: {bpp} bpp"
+            )));
+        }
+    } else if !matches!(bpp, 24 | 32) {
         return Err(RenderError::UnsupportedTextureFormat(format!(
-            "Unsupported TGA bit depth: {} bpp (only 24 and 32 supported)",
-            bpp
+            "Unsupported TGA bit depth: {bpp} bpp (only 24 and 32 supported)"
         )));
     }
 
     let is_top_down = (descriptor & 0x20) != 0;
     let bytes_per_pixel = (bpp / 8) as usize;
+    let cm_bytes_per_entry = if colormap_type != 0 && cm_length > 0 {
+        usize::from(cm_entry_bpp).div_ceil(8)
+    } else {
+        0
+    };
+    let cm_total_bytes = cm_length
+        .checked_mul(cm_bytes_per_entry)
+        .ok_or_else(|| RenderError::CorruptedTexture("TGA colormap size overflow".to_string()))?;
 
-    let data_offset = TGA_HEADER_SIZE + id_length;
+    let cm_offset = TGA_HEADER_SIZE
+        .checked_add(id_length)
+        .ok_or_else(|| RenderError::CorruptedTexture("TGA ID offset overflow".to_string()))?;
+    let data_offset = cm_offset
+        .checked_add(cm_total_bytes)
+        .ok_or_else(|| RenderError::CorruptedTexture("TGA data offset overflow".to_string()))?;
     if data_offset > bytes.len() {
         return Err(RenderError::CorruptedTexture(format!(
             "TGA data offset {} exceeds buffer size {}",
@@ -85,15 +120,44 @@ pub fn decode_tga(bytes: &[u8]) -> Result<DecodedImage, RenderError> {
         )));
     }
 
+    let palette: Vec<[u8; 4]> = if is_paletted {
+        let cm_bytes = &bytes[cm_offset..data_offset];
+        (0..cm_length)
+            .map(|i| decode_tga_color(&cm_bytes[i * cm_bytes_per_entry..], cm_entry_bpp))
+            .collect()
+    } else {
+        Vec::new()
+    };
+
     let pixel_data = &bytes[data_offset..];
     let total_pixels = (width as usize)
         .checked_mul(height as usize)
         .ok_or_else(|| RenderError::CorruptedTexture("TGA pixel count overflow".to_string()))?;
 
     let mut raw_pixels = Vec::with_capacity(total_pixels * 4);
+    let decode_one = |src: &[u8]| -> Result<[u8; 4], RenderError> {
+        if is_paletted {
+            let idx = if bytes_per_pixel == 1 {
+                usize::from(src[0])
+            } else {
+                usize::from(u16::from_le_bytes([src[0], src[1]]))
+            };
+            let rel = idx.checked_sub(cm_first_entry).ok_or_else(|| {
+                RenderError::CorruptedTexture(format!("TGA palette index {idx} below first entry"))
+            })?;
+            palette.get(rel).copied().ok_or_else(|| {
+                RenderError::CorruptedTexture(format!("TGA palette index {idx} out of range"))
+            })
+        } else if is_grayscale {
+            let g = src[0];
+            let a = if bytes_per_pixel == 2 { src[1] } else { 255 };
+            Ok([g, g, g, a])
+        } else {
+            Ok(decode_tga_color(src, bpp))
+        }
+    };
 
-    if image_type == 2 {
-        // Uncompressed
+    if !is_rle {
         let expected_bytes = total_pixels * bytes_per_pixel;
         if pixel_data.len() < expected_bytes {
             return Err(RenderError::CorruptedTexture(format!(
@@ -102,58 +166,33 @@ pub fn decode_tga(bytes: &[u8]) -> Result<DecodedImage, RenderError> {
                 expected_bytes
             )));
         }
-
         for i in 0..total_pixels {
-            let offset = i * bytes_per_pixel;
-            let b = pixel_data[offset];
-            let g = pixel_data[offset + 1];
-            let r = pixel_data[offset + 2];
-            let a = if bytes_per_pixel == 4 {
-                pixel_data[offset + 3]
-            } else {
-                255
-            };
-            raw_pixels.push(r);
-            raw_pixels.push(g);
-            raw_pixels.push(b);
-            raw_pixels.push(a);
+            let px = decode_one(&pixel_data[i * bytes_per_pixel..])?;
+            raw_pixels.extend_from_slice(&px);
         }
     } else {
-        // RLE Compressed (Type 10)
-        let mut cursor = 0;
+        let mut cursor = 0usize;
         while raw_pixels.len() < total_pixels * 4 && cursor < pixel_data.len() {
             let header = pixel_data[cursor];
             cursor += 1;
-            let count = ((header & 0x7F) as usize) + 1;
-            let is_rle = (header & 0x80) != 0;
+            let count = usize::from(header & 0x7F) + 1;
+            let packet_is_rle = (header & 0x80) != 0;
 
-            if is_rle {
+            if packet_is_rle {
                 if cursor + bytes_per_pixel > pixel_data.len() {
                     return Err(RenderError::CorruptedTexture(
                         "Truncated RLE packet in TGA".to_string(),
                     ));
                 }
-                let b = pixel_data[cursor];
-                let g = pixel_data[cursor + 1];
-                let r = pixel_data[cursor + 2];
-                let a = if bytes_per_pixel == 4 {
-                    pixel_data[cursor + 3]
-                } else {
-                    255
-                };
+                let px = decode_one(&pixel_data[cursor..])?;
                 cursor += bytes_per_pixel;
-
                 for _ in 0..count {
                     if raw_pixels.len() >= total_pixels * 4 {
                         break;
                     }
-                    raw_pixels.push(r);
-                    raw_pixels.push(g);
-                    raw_pixels.push(b);
-                    raw_pixels.push(a);
+                    raw_pixels.extend_from_slice(&px);
                 }
             } else {
-                // Raw packet
                 let raw_bytes_needed = count * bytes_per_pixel;
                 if cursor + raw_bytes_needed > pixel_data.len() {
                     return Err(RenderError::CorruptedTexture(
@@ -164,20 +203,9 @@ pub fn decode_tga(bytes: &[u8]) -> Result<DecodedImage, RenderError> {
                     if raw_pixels.len() >= total_pixels * 4 {
                         break;
                     }
-                    let b = pixel_data[cursor];
-                    let g = pixel_data[cursor + 1];
-                    let r = pixel_data[cursor + 2];
-                    let a = if bytes_per_pixel == 4 {
-                        pixel_data[cursor + 3]
-                    } else {
-                        255
-                    };
+                    let px = decode_one(&pixel_data[cursor..])?;
                     cursor += bytes_per_pixel;
-
-                    raw_pixels.push(r);
-                    raw_pixels.push(g);
-                    raw_pixels.push(b);
-                    raw_pixels.push(a);
+                    raw_pixels.extend_from_slice(&px);
                 }
             }
         }
@@ -211,6 +239,32 @@ pub fn decode_tga(bytes: &[u8]) -> Result<DecodedImage, RenderError> {
         height,
         rgba: final_rgba,
     })
+}
+
+#[inline]
+fn decode_tga_color(src: &[u8], bpp: u8) -> [u8; 4] {
+    match bpp {
+        15 | 16 => {
+            let v = u16::from_le_bytes([src[0], src[1]]);
+            let r5 = ((v >> 10) & 0x1f) as u8;
+            let g5 = ((v >> 5) & 0x1f) as u8;
+            let b5 = (v & 0x1f) as u8;
+            let a = if bpp == 16 && (v & 0x8000) == 0 {
+                0
+            } else {
+                255
+            };
+            [
+                (r5 << 3) | (r5 >> 2),
+                (g5 << 3) | (g5 >> 2),
+                (b5 << 3) | (b5 >> 2),
+                a,
+            ]
+        }
+        24 => [src[2], src[1], src[0], 255],
+        32 => [src[2], src[1], src[0], src[3]],
+        _ => [0, 0, 0, 255],
+    }
 }
 
 #[cfg(test)]
@@ -292,5 +346,47 @@ mod tests {
         }
         // 1 Green pixel with alpha 100
         assert_eq!(&img.rgba[12..16], &[0, 255, 0, 100]);
+    }
+
+    #[test]
+    fn test_paletted_and_grayscale_tga_types() {
+        // Type 1: uncompressed paletted (2x1, 24bpp palette)
+        let mut tga1 = vec![
+            0, 1, 1, // id=0, colormap=1, type=1
+            0, 0, 2, 0, 24, // first=0, len=2, entry_bpp=24
+            0, 0, 0, 0, 2, 0, 1, 0, 8, 0x20, // w=2, h=1, bpp=8, top-down
+        ];
+        tga1.extend_from_slice(&[0, 0, 255, 0, 255, 0]); // palette: Red, Green (BGR)
+        tga1.extend_from_slice(&[0, 1]);
+        let img1 = decode_tga(&tga1).expect("type 1 paletted");
+        assert_eq!(&img1.rgba, &[255, 0, 0, 255, 0, 255, 0, 255]);
+
+        // Type 9: RLE paletted (3x1, 32bpp palette)
+        let mut tga9 = vec![0, 1, 9, 0, 0, 2, 0, 32, 0, 0, 0, 0, 3, 0, 1, 0, 8, 0x20];
+        tga9.extend_from_slice(&[255, 0, 0, 128, 0, 0, 255, 255]); // Blue(128), Red(255)
+        tga9.extend_from_slice(&[0x81, 0, 0x00, 1]); // 2x idx 0, 1x idx 1
+        let img9 = decode_tga(&tga9).expect("type 9 RLE paletted");
+        assert_eq!(
+            &img9.rgba,
+            &[0, 0, 255, 128, 0, 0, 255, 128, 255, 0, 0, 255]
+        );
+
+        // Type 3: uncompressed 8-bit grayscale
+        let tga3 = [
+            0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 8, 0x20, 40, 200,
+        ];
+        let img3 = decode_tga(&tga3).expect("type 3 grayscale");
+        assert_eq!(&img3.rgba, &[40, 40, 40, 255, 200, 200, 200, 255]);
+
+        // Type 11: RLE 16-bit grayscale+alpha
+        let tga11 = [
+            0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 1, 0, 16, 0x20, 0x81, 100, 180, 0x00, 50,
+            255,
+        ];
+        let img11 = decode_tga(&tga11).expect("type 11 RLE grayscale");
+        assert_eq!(
+            &img11.rgba,
+            &[100, 100, 100, 180, 100, 100, 100, 180, 50, 50, 50, 255]
+        );
     }
 }

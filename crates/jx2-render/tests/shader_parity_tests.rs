@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use jx2_render::{
-    clear_color_target, BlendMode, EntityRenderPipeline, EntityTextureCache, GraphicsContext,
-    IsometricCamera, MeshFile, MeshSubset, MeshVertex, Model3D, RenderConfig, SceneLayer,
-    SceneQueue, SkeletalPose, SkinnedSceneUniforms, SpriteQuad, MAT4_IDENTITY,
+    clear_color_target, BlendMode, EntityRenderPipeline, EntityTextureCache, GpuPointLight,
+    GraphicsContext, IsometricCamera, MeshFile, MeshSubset, MeshVertex, Model3D, RenderConfig,
+    SceneLayer, SceneQueue, SkeletalPose, SkinnedSceneUniforms, SpriteQuad, MAT4_IDENTITY,
     Z_ELEVATION_SCREEN_FACTOR,
 };
 
@@ -1290,4 +1290,97 @@ fn test_skinned_mesh_lighting_clamps_at_one_in_opaque_and_alpha_test() {
             "{blend_mode:?} shadowed lighting must scale by 0.7 (~(144, 122, 110)), got {px_shadow:?}"
         );
     }
+}
+
+#[test]
+fn test_skinned_mesh_dynamic_point_lights_illuminate_with_radial_falloff() {
+    let ctx = match GraphicsContext::new_headless(64, 64, RenderConfig::default()) {
+        Ok(ctx) => ctx,
+        Err(e) => {
+            eprintln!("Skipping headless point light test: {e}");
+            return;
+        }
+    };
+    let target_view = ctx
+        .offscreen_view
+        .as_ref()
+        .expect("headless context must have offscreen_view");
+    let depth_view = create_depth_24_plus(ctx.device(), 64, 64);
+
+    let mut pipeline = EntityRenderPipeline::new(
+        ctx.device(),
+        ctx.texture_format,
+        Some(wgpu::TextureFormat::Depth24Plus),
+    );
+    let mut tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
+    let tex_key = 9001u32;
+    tex_cache.upload_rgba8(
+        ctx.device(),
+        ctx.queue(),
+        tex_key,
+        1,
+        1,
+        &[255, 255, 255, 255],
+    );
+
+    let mesh = make_ndc_rect_mesh(-0.8, -0.8, 0.8, 0.8, 0.25, [0.0, 0.0, 1.0]);
+    let model = Model3D::new(mesh, None, None).with_texture_hash(Some(tex_key));
+    let mut scene = SceneQueue::new();
+    scene.push_model(
+        SceneLayer::WorldEntity,
+        10.0,
+        1,
+        &model,
+        BlendMode::Opaque,
+        [1.0; 4],
+    );
+
+    let dark_scene = SkinnedSceneUniforms {
+        view_proj: MAT4_IDENTITY,
+        light_dir: [0.0, 0.0, -1.0, 0.0],
+        ambient_color: [0.0, 0.0, 0.0, 1.0],
+        diffuse_color: [0.0, 0.0, 0.0, 1.0],
+    };
+
+    // Without point lights, unlit dark scene renders black at center.
+    clear_color_target(ctx.device(), ctx.queue(), target_view, wgpu::Color::BLACK);
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (64, 64),
+        &dark_scene,
+        &tex_cache,
+        &scene,
+        &[],
+    );
+    let dark_px = pixel_at(&readback_offscreen_rgba8(&ctx), 64, 32, 32);
+    assert_eq!(dark_px, [0, 0, 0, 255]);
+
+    // With a red point light centered at (0, 0, 0.25), center pixel illuminates brightly.
+    pipeline.set_point_lights(
+        ctx.queue(),
+        &[GpuPointLight {
+            pos_radius: [0.0, 0.0, 0.25, 2.0],
+            color_intensity: [1.0, 0.2, 0.1, 1.0],
+        }],
+    );
+    clear_color_target(ctx.device(), ctx.queue(), target_view, wgpu::Color::BLACK);
+    pipeline.render_scene_queue(
+        ctx.device(),
+        ctx.queue(),
+        target_view,
+        Some(&depth_view),
+        (64, 64),
+        &dark_scene,
+        &tex_cache,
+        &scene,
+        &[],
+    );
+    let lit_px = pixel_at(&readback_offscreen_rgba8(&ctx), 64, 32, 32);
+    assert!(
+        lit_px[0] > 200 && lit_px[1] < 80 && lit_px[2] < 50,
+        "point light must illuminate center pixel red, got {lit_px:?}"
+    );
 }

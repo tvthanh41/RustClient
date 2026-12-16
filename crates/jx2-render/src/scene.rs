@@ -594,7 +594,7 @@ impl WorldMapScene {
         });
 
         let time_ambient = time_table.unwrap_or_default();
-        let hour_of_day = 12.0f32; // Default to noon (full daylight)
+        let hour_of_day = TimeAmbientTable::DEFAULT_HOUR_OF_DAY;
 
         let atlas_size = ctx
             .map(|c| c.device().limits().max_texture_dimension_2d.min(8192))
@@ -636,6 +636,16 @@ impl WorldMapScene {
         queue: Option<&wgpu::Queue>,
     ) -> Result<usize, RenderError> {
         sync_region_textures_to_atlas_opt(&self.grid, vfs, &mut self.atlas, queue)
+    }
+
+    /// Updates `hour_of_day` from the authoritative simulation tick (`0` retains `DEFAULT_HOUR_OF_DAY`).
+    #[inline]
+    pub fn set_hour_from_tick(&mut self, current_tick: u64) {
+        self.hour_of_day = if current_tick == 0 {
+            TimeAmbientTable::DEFAULT_HOUR_OF_DAY
+        } else {
+            TimeAmbientTable::hour_of_day_from_tick(current_tick)
+        };
     }
 
     /// Picks a screen coordinate and queries terrain walkable state.

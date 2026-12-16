@@ -362,6 +362,207 @@ pub struct WeaponEntry {
     pub right_ani: Option<String>,
 }
 
+/// Virtual path to `\settings\npcres\DecorateModelInfo.ini` (`z_unpacked.exe 0x004732d0`).
+pub const DECORATE_MODEL_INFO_INI_PATH: &str = r"\settings\npcres\DecorateModelInfo.ini";
+
+/// Maps 1-based `CharacterTypeEntry::shadow_size` (`1..=5`) to its `shadow_*.ini` VFS path.
+#[must_use]
+pub const fn shadow_ini_path_for_size(shadow_size: u32) -> Option<&'static str> {
+    match shadow_size {
+        1 => Some(r"\settings\npcres\shadow_s.ini"),
+        2 => Some(r"\settings\npcres\shadow_m.ini"),
+        3 => Some(r"\settings\npcres\shadow_l.ini"),
+        4 => Some(r"\settings\npcres\shadow_xl.ini"),
+        5 => Some(r"\settings\npcres\shadow_long.ini"),
+        _ => None,
+    }
+}
+
+/// Parsed `[Board]` + `[FileNames]` entity ground-shadow config (`shadow_*.ini`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShadowConfig {
+    pub shadow_type: u32,
+    pub size: f32,
+    pub rotation: f32,
+    /// ARGB bytes `[A, R, G, B]`.
+    pub color: [u8; 4],
+    pub file_name: String,
+}
+
+impl ShadowConfig {
+    /// Legacy default ground-shadow geometry/color per `shadow_size` (`1..=5`).
+    #[must_use]
+    pub fn default_for_size(shadow_size: u32) -> Option<Self> {
+        let size = match shadow_size {
+            1 => 25.0,
+            2 => 50.0,
+            3 => 100.0,
+            4 => 150.0,
+            5 => 80.0,
+            _ => return None,
+        };
+        Some(Self {
+            shadow_type: 1,
+            size,
+            rotation: 0.0,
+            color: [128, 0, 0, 0],
+            file_name: r"\image\player\Texture\Shadow.png".to_string(),
+        })
+    }
+
+    /// Parses a `shadow_*.ini` file (`[Board]` + `[FileNames]`).
+    pub fn parse_ini(bytes: &[u8], shadow_size: u32) -> Self {
+        let mut cfg = Self::default_for_size(shadow_size).unwrap_or(Self {
+            shadow_type: 1,
+            size: 50.0,
+            rotation: 0.0,
+            color: [128, 0, 0, 0],
+            file_name: r"\image\player\Texture\Shadow.png".to_string(),
+        });
+        let text = decode_gbk_text(bytes);
+        let mut section = String::new();
+
+        for raw_line in text.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with(';') || line.starts_with("//") {
+                continue;
+            }
+            if line.starts_with('[') {
+                if let Some(close) = line.find(']') {
+                    section = line[1..close].trim().to_ascii_lowercase();
+                }
+                continue;
+            }
+            let Some((raw_k, raw_v)) = line.split_once('=') else {
+                continue;
+            };
+            let key = raw_k.trim();
+            let val = raw_v
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .split("//")
+                .next()
+                .unwrap_or("")
+                .trim();
+
+            if section == "board" {
+                if key.eq_ignore_ascii_case("Type") {
+                    if let Ok(v) = val.parse::<u32>() {
+                        cfg.shadow_type = v;
+                    }
+                } else if key.eq_ignore_ascii_case("Size") {
+                    if let Ok(v) = val.parse::<f32>() {
+                        if v.is_finite() && v > 0.0 {
+                            cfg.size = v;
+                        }
+                    }
+                } else if key.eq_ignore_ascii_case("Rotation") {
+                    if let Ok(v) = val.parse::<f32>() {
+                        if v.is_finite() {
+                            cfg.rotation = v;
+                        }
+                    }
+                } else if key.eq_ignore_ascii_case("Color") {
+                    let parts: Vec<u8> = val
+                        .split(',')
+                        .filter_map(|p| p.trim().parse::<u8>().ok())
+                        .collect();
+                    if parts.len() >= 4 {
+                        cfg.color = [parts[0], parts[1], parts[2], parts[3]];
+                    } else if parts.len() == 3 {
+                        cfg.color = [255, parts[0], parts[1], parts[2]];
+                    }
+                }
+            } else if section == "filenames"
+                && key.eq_ignore_ascii_case("FileName0")
+                && !val.is_empty()
+            {
+                cfg.file_name = val.to_string();
+            }
+        }
+        cfg
+    }
+}
+
+/// Optional decorate-model entry parsed from `\settings\npcres\DecorateModelInfo.ini`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecorateModelEntry {
+    pub section_name: String,
+    pub trans: [f32; 9],
+    pub slot_name: String,
+    pub mesh_name: String,
+    pub mtl_name: String,
+    pub ani_name: String,
+}
+
+/// Parses `\settings\npcres\DecorateModelInfo.ini` (accepts both legacy `SoltName` and `SlotName`).
+#[must_use]
+pub fn parse_decorate_model_info_ini(bytes: &[u8]) -> HashMap<String, DecorateModelEntry> {
+    let text = decode_gbk_text(bytes);
+    let mut out = HashMap::new();
+    let mut current: Option<DecorateModelEntry> = None;
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with(';') || line.starts_with("//") {
+            continue;
+        }
+        if line.starts_with('[') {
+            if let Some(prev) = current.take() {
+                if !prev.section_name.is_empty() {
+                    out.insert(prev.section_name.clone(), prev);
+                }
+            }
+            if let Some(close) = line.find(']') {
+                let sec = line[1..close].trim();
+                if !sec.is_empty() {
+                    current = Some(DecorateModelEntry {
+                        section_name: sec.to_string(),
+                        trans: [0.0; 9],
+                        slot_name: String::new(),
+                        mesh_name: String::new(),
+                        mtl_name: String::new(),
+                        ani_name: String::new(),
+                    });
+                }
+            }
+            continue;
+        }
+        let Some(entry) = current.as_mut() else {
+            continue;
+        };
+        let Some((raw_k, raw_v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = raw_k.trim();
+        let val = raw_v.trim();
+        if key.eq_ignore_ascii_case("Trans") {
+            for (i, part) in val.split(',').take(9).enumerate() {
+                if let Ok(v) = part.trim().parse::<f32>() {
+                    entry.trans[i] = v;
+                }
+            }
+        } else if key.eq_ignore_ascii_case("SoltName") || key.eq_ignore_ascii_case("SlotName") {
+            entry.slot_name = val.to_string();
+        } else if key.eq_ignore_ascii_case("MeshName") {
+            entry.mesh_name = val.to_string();
+        } else if key.eq_ignore_ascii_case("MtlName") {
+            entry.mtl_name = val.to_string();
+        } else if key.eq_ignore_ascii_case("AniName") {
+            entry.ani_name = val.to_string();
+        }
+    }
+
+    if let Some(prev) = current.take() {
+        if !prev.section_name.is_empty() {
+            out.insert(prev.section_name.clone(), prev);
+        }
+    }
+
+    out
+}
+
 /// Central registry managing all character and NPC display resources.
 #[derive(Debug, Clone, Default)]
 pub struct NpcResRegistry {
@@ -393,6 +594,10 @@ pub struct NpcResRegistry {
     pub unmounted_actions: HashMap<(String, String), String>,
     /// `有坐骑行为关联表.txt`: key = `(weapon_type, action_name)`, value = `action_ani_name`.
     pub mounted_actions: HashMap<(String, String), String>,
+    /// Parsed `shadow_*.ini` configs keyed by `1..=5` (`shadow_size`).
+    pub shadows: HashMap<u32, ShadowConfig>,
+    /// Optional `DecorateModelInfo.ini` entries keyed by section name.
+    pub decorate_models: HashMap<String, DecorateModelEntry>,
 }
 
 enum SlotRow {
@@ -522,7 +727,41 @@ impl NpcResRegistry {
             }
         }
 
+        // 9. Optional ground shadow configs (shadow_s/m/l/xl/long.ini) and DecorateModelInfo.ini
+        for shadow_size in 1..=5u32 {
+            if let Some(path) = shadow_ini_path_for_size(shadow_size) {
+                let cfg = read_vfs_gbk(vfs, path)
+                    .map(|bytes| ShadowConfig::parse_ini(&bytes, shadow_size))
+                    .ok()
+                    .or_else(|| ShadowConfig::default_for_size(shadow_size));
+                if let Some(cfg) = cfg {
+                    registry.shadows.insert(shadow_size, cfg);
+                }
+            }
+        }
+        if let Ok(bytes) = read_vfs_gbk(vfs, DECORATE_MODEL_INFO_INI_PATH) {
+            registry.decorate_models = parse_decorate_model_info_ini(&bytes);
+        }
+
         Ok(registry)
+    }
+
+    /// Resolves the `ShadowConfig` for a 1-based `shadow_size` (`1..=5`), falling back to legacy defaults.
+    #[must_use]
+    pub fn shadow_config_for(&self, shadow_size: u32) -> Option<ShadowConfig> {
+        self.shadows
+            .get(&shadow_size)
+            .cloned()
+            .or_else(|| ShadowConfig::default_for_size(shadow_size))
+    }
+
+    /// Resolves the configured `shadow_size` (`1..=5`) for `display_type` from `人物类型.txt`.
+    #[must_use]
+    pub fn entity_shadow_size(&self, display_type: &str) -> Option<u32> {
+        self.character_types
+            .get(display_type)
+            .map(|e| e.shadow_size)
+            .filter(|&sz| (1..=5).contains(&sz))
     }
 
     /// Resolves resources for a normal NPC or monster.
@@ -1901,5 +2140,34 @@ mod tests {
             None,
         );
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn shadow_ini_and_decorate_model_info_parse() {
+        assert_eq!(
+            shadow_ini_path_for_size(1),
+            Some(r"\settings\npcres\shadow_s.ini")
+        );
+        assert_eq!(
+            shadow_ini_path_for_size(5),
+            Some(r"\settings\npcres\shadow_long.ini")
+        );
+        assert_eq!(shadow_ini_path_for_size(0), None);
+
+        let shadow_ini =
+            b"[Board]\nType=1\nSize=75.0\nRotation=0.5\nColor=160,10,20,30\n[FileNames]\nFileName0=\\image\\player\\Texture\\Shadow.png\n";
+        let cfg = ShadowConfig::parse_ini(shadow_ini, 2);
+        assert_eq!(cfg.shadow_type, 1);
+        assert!((cfg.size - 75.0).abs() < 1e-4);
+        assert!((cfg.rotation - 0.5).abs() < 1e-4);
+        assert_eq!(cfg.color, [160, 10, 20, 30]);
+        assert_eq!(cfg.file_name, r"\image\player\Texture\Shadow.png");
+
+        let deco_ini = b"[TestDeco]\nTrans=1,2,3,4,5,6,7,8,9\nSoltName=S_HR\nMeshName=a.mesh\nMtlName=a.mtl\nAniName=a.ani\n[AltDeco]\nSlotName=S_HL\n";
+        let decos = parse_decorate_model_info_ini(deco_ini);
+        let td = decos.get("TestDeco").expect("TestDeco");
+        assert_eq!(td.slot_name, "S_HR");
+        assert_eq!(td.trans, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]);
+        assert_eq!(decos.get("AltDeco").unwrap().slot_name, "S_HL");
     }
 }

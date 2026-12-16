@@ -176,3 +176,28 @@ fn volume_values_are_clamped() {
     audio.set_volume(Bus::Sfx, 0);
     assert_eq!(audio.volume(Bus::Sfx), 0);
 }
+
+#[test]
+fn ambient_bus_drives_ambient_playback_and_gain() {
+    let Some(mut audio) = engine_with_data() else {
+        return;
+    };
+    audio.set_volume(Bus::Master, 100);
+    audio.set_volume(Bus::Ambient, 50);
+    audio.update(Duration::from_millis(200));
+    assert!((audio.ambient_bus_gain() - 0.25).abs() < 1e-4);
+
+    audio
+        .play_ambient(r"\sound\sound_i001.wav")
+        .expect("play ambient");
+    audio.update(Duration::from_millis(32));
+    assert!(audio.is_ambient_playing());
+
+    audio.set_muted(Bus::Ambient, true);
+    audio.update(Duration::from_millis(200));
+    assert!((audio.ambient_bus_gain() - 0.0).abs() < 1e-6);
+
+    audio.stop_ambient();
+    audio.update(Duration::from_millis(32));
+    assert!(!audio.is_ambient_playing());
+}

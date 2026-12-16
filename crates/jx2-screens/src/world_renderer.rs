@@ -9,20 +9,24 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use std::sync::Arc;
 use std::time::Duration;
 
-use jx2_combat::MissilePhase;
+use jx2_combat::{MissileKey, MissilePhase};
 use jx2_render::{
     apply_opacity_mask_if_opaque, calculate_isometric_sort_key, decode_gbk_text, decode_tga,
-    hash_gbk_path, mat4_mul, read_vfs_gbk, sync_region_textures_to_atlas, AnimationSetFile,
-    BlendMode, CameraUniform, Effect3eFile, EffectKeyTracks, EntityPipelineCacheStats,
-    EntityRenderPipeline, EntityTextureCache, GraphicsContext, IsometricCamera, MeshFile, MeshId,
-    MeshSubset, MeshVertex, Model3D, SceneItem, SceneLayer, SceneQueue, SkeletalPose,
-    SkinnedSceneUniforms, SprFile, SpriteQuad, TerrainBatchBuilder, TerrainDecodeWorker,
-    TerrainRenderer, TerrainTextureAtlas, TimeAmbientTable, WorldMpsCoord, DEFAULT_TICK_MS,
-    Z_ELEVATION_SCREEN_FACTOR,
+    hash_gbk_path, map_to_mps, mat4_mul, read_vfs_gbk, resolve_blade_path,
+    sync_region_textures_to_atlas, AfterimageTrail, AnimationSetFile, BladeRibbonVertex,
+    BladeTrail, BladeTrailConfig, BlendMode, CameraUniform, Effect3eFile, EffectKeyTracks,
+    EntityPipelineCacheStats, EntityRenderPipeline, EntityTextureCache, GpuPointLight,
+    GraphicsContext, IsometricCamera, MeshFile, MeshId, MeshSubset, MeshVertex, Model3D, SceneItem,
+    SceneLayer, SceneMeshItem, SceneQueue, ShadowConfig, SkeletalPose, SkinnedSceneUniforms,
+    SprFile, SpriteQuad, TerrainBatchBuilder, TerrainDecodeWorker, TerrainRenderer,
+    TerrainTextureAtlas, TimeAmbientTable, WeatherConfig, WeatherTable, WorldMpsCoord,
+    DEFAULT_TICK_MS, MAX_POINT_LIGHTS, WEATHER_INI_PATH, Z_ELEVATION_SCREEN_FACTOR,
 };
 use jx2_vfs::VirtualFileSystem;
 use jx2_world::{
-    dir64_to_yaw_radians, MissileRenderDescriptor, RenderFrame, SkillEffectRenderDescriptor,
+    dir64_to_yaw_radians, AfterimageTargetDescriptor, BladeTrailRenderDescriptor,
+    EntityShadowDescriptor, MissileBlurDescriptor, MissileRenderDescriptor, RenderFrame,
+    SkillEffectRenderDescriptor, WorldState,
 };
 
 use crate::host::WorldRenderInputs;
@@ -39,6 +43,16 @@ pub const DEFAULT_ENTITY_TEX_LOAD_BUDGET_PER_FRAME: usize = 8;
 // Offset above 32-bit entity dw_ids so additive missiles sort after entities at equal depth.
 const MISSILE_ENTITY_ID_BASE: u64 = 1 << 40;
 const SKILL_EFFECT_ENTITY_ID_BASE: u64 = 2 << 40;
+const SHADOW_ENTITY_ID_BASE: u64 = 3 << 40;
+const WEATHER_ENTITY_ID_BASE: u64 = 4 << 40;
+const SHADOW_TEX_KEY_BASE: u32 = 0x7E00_0000;
+const WEATHER_TEX_KEY: u32 = 0x7E00_0100;
+const MISSILE_BLUR_FALLBACK_TEX_KEY: u32 = 0x7E00_0200;
+
+struct ActiveBladeTrailState {
+    cast_seq: u32,
+    trail: BladeTrail,
+}
 
 #[derive(Debug, Clone, Copy)]
 struct CachedSprFrame {
@@ -200,6 +214,15 @@ pub struct WorldGpuRenderer {
     unit_cylinder_cache: HashMap<(u32, i16, i16), Arc<MeshFile>>,
     type6_model_cache: LruCacheMap<(u32, u32), Model3D>,
     vfx_scene: SceneQueue,
+    time_ambient: Option<TimeAmbientTable>,
+    weather_table: Option<WeatherTable>,
+    shadow_configs: HashMap<u32, ShadowConfig>,
+    weather_tex_uploaded: bool,
+    blade_config_cache: LruCacheMap<u32, BladeTrailConfig>,
+    active_blade_trails: HashMap<(u32, u8), ActiveBladeTrailState>,
+    trail_vertices_scratch: Vec<BladeRibbonVertex>,
+    entity_afterimages: HashMap<u32, AfterimageTrail<Vec<SceneMeshItem>>>,
+    missile_afterimages: HashMap<MissileKey, AfterimageTrail<MissileBlurDescriptor>>,
 }
 
 impl WorldGpuRenderer {
@@ -259,6 +282,15 @@ impl WorldGpuRenderer {
             unit_cylinder_cache: HashMap::new(),
             type6_model_cache: LruCacheMap::new(VFX_CACHE_CAP),
             vfx_scene: SceneQueue::new(),
+            time_ambient: None,
+            weather_table: None,
+            shadow_configs: HashMap::new(),
+            weather_tex_uploaded: false,
+            blade_config_cache: LruCacheMap::new(VFX_CACHE_CAP),
+            active_blade_trails: HashMap::new(),
+            trail_vertices_scratch: Vec::new(),
+            entity_afterimages: HashMap::new(),
+            missile_afterimages: HashMap::new(),
         }
     }
 
@@ -371,6 +403,10 @@ impl WorldGpuRenderer {
         self.uploaded_map_id = None;
         self.uploaded_map_generation = 0;
         self.missing_textures.clear();
+        self.active_blade_trails.clear();
+        self.trail_vertices_scratch.clear();
+        self.entity_afterimages.clear();
+        self.missile_afterimages.clear();
         self.frame_counter = self.frame_counter.wrapping_add(1);
         self.tex_cache.touch_frame(self.frame_counter);
         self.prune_map_caches();
@@ -387,15 +423,17 @@ impl WorldGpuRenderer {
         target_view: &wgpu::TextureView,
         clear_color: wgpu::Color,
         inputs: &WorldRenderInputs<'_>,
-        _now_ms: u32,
+        now_ms: u32,
     ) {
         self.frame_counter = self.frame_counter.wrapping_add(1);
         self.tex_cache.touch_frame(self.frame_counter);
         let mut target_cleared = false;
 
+        let hour_of_day = resolve_world_hour_of_day(inputs.sim.world.current_tick);
+        let time_ambient = self.get_or_load_time_ambient(inputs.vfs);
         let ambient = inputs
             .region_grid
-            .map(|grid| TimeAmbientTable::default().sample_ambient_color(12.0, grid.wor()));
+            .map(|grid| time_ambient.sample_ambient_color(hour_of_day, grid.wor()));
 
         if let (Some(grid), Some(vfs)) = (inputs.region_grid, inputs.vfs) {
             let map_changed = self.uploaded_map_id != Some(grid.map_id());
@@ -591,6 +629,10 @@ impl WorldGpuRenderer {
                 }
             }
 
+            let point_lights = gather_missile_point_lights(&inputs.sim.world);
+            self.entity_pipeline
+                .set_point_lights(ctx.queue(), &point_lights);
+
             let (ambient_color, diffuse_color) = world_entity_lighting(ambient);
             let scene_uniforms = SkinnedSceneUniforms {
                 view_proj: inputs
@@ -601,15 +643,55 @@ impl WorldGpuRenderer {
                 diffuse_color,
             };
 
-            let has_vfx = !frame.missiles.is_empty() || !frame.skill_effects.is_empty();
+            self.update_blade_trails(inputs.vfs, &frame.blade_trails, now_ms);
+            let weather_cfg = self.resolve_weather_config(inputs.vfs, frame.weather);
+
+            let has_vfx = !frame.missiles.is_empty()
+                || !frame.skill_effects.is_empty()
+                || !frame.afterimage_targets.is_empty()
+                || !self.entity_afterimages.is_empty()
+                || !frame.missile_blurs.is_empty()
+                || !self.missile_afterimages.is_empty()
+                || (!frame.entity_shadows.is_empty() && !frame.scene.is_empty())
+                || weather_cfg.is_some();
             if has_vfx {
                 let mut vfx_scene = std::mem::take(&mut self.vfx_scene);
                 vfx_scene.clear();
+                if !frame.entity_shadows.is_empty() && !frame.scene.is_empty() {
+                    self.append_entity_shadows(
+                        ctx,
+                        inputs.camera,
+                        inputs.vfs,
+                        &frame.entity_shadows,
+                        &mut vfx_scene,
+                    );
+                }
+                if !frame.afterimage_targets.is_empty() || !self.entity_afterimages.is_empty() {
+                    self.append_entity_afterimages(
+                        &frame.scene,
+                        &frame.afterimage_targets,
+                        now_ms,
+                        &mut vfx_scene,
+                    );
+                }
+                if !frame.missile_blurs.is_empty() || !self.missile_afterimages.is_empty() {
+                    self.append_missile_afterimages(
+                        ctx,
+                        inputs.camera,
+                        inputs.vfs,
+                        &frame.missile_blurs,
+                        now_ms,
+                        &mut vfx_scene,
+                    );
+                }
                 if !frame.missiles.is_empty() {
                     self.append_missile_sprites(ctx, inputs, &frame.missiles, &mut vfx_scene);
                 }
                 if !frame.skill_effects.is_empty() {
                     self.append_skill_effects(ctx, inputs, &frame.skill_effects, &mut vfx_scene);
+                }
+                if let Some(cfg) = weather_cfg {
+                    self.append_weather_particles(ctx, inputs.camera, &cfg, now_ms, &mut vfx_scene);
                 }
                 self.vfx_scene = vfx_scene;
             } else {
@@ -634,7 +716,7 @@ impl WorldGpuRenderer {
                     &scene_uniforms,
                     &self.tex_cache,
                     &scenes,
-                    &[],
+                    &self.trail_vertices_scratch,
                 );
             } else {
                 self.entity_pipeline.record_scene_queue(
@@ -648,7 +730,7 @@ impl WorldGpuRenderer {
                     &scene_uniforms,
                     &self.tex_cache,
                     &frame.scene,
-                    &[],
+                    &self.trail_vertices_scratch,
                 );
             }
             target_cleared = true;
@@ -894,25 +976,7 @@ impl WorldGpuRenderer {
         }
 
         if raw_ends_with_ascii_ci(path, b".3e") {
-            let raw_hash = jx2_vfs::hash_bytes(path);
-            if raw_hash == 0 || self.missing_textures.contains(&raw_hash) {
-                return None;
-            }
-            let effect =
-                if let Some(cached) = self.effect_3e_cache.get(&raw_hash, self.frame_counter) {
-                    Arc::clone(cached)
-                } else {
-                    let parsed = read_raw_vfs_bytes(vfs, path, raw_hash)
-                        .and_then(|bytes| Effect3eFile::parse(&bytes).ok());
-                    let Some(parsed) = parsed else {
-                        self.note_missing_texture(raw_hash, ".3e missing or parse failed");
-                        return None;
-                    };
-                    let arc = Arc::new(parsed);
-                    self.effect_3e_cache
-                        .insert(raw_hash, Arc::clone(&arc), self.frame_counter);
-                    arc
-                };
+            let effect = self.resolve_3e_effect(vfs, path)?;
 
             if !looping && effect.duration_ms > 0 && elapsed_ms > effect.duration_ms as f32 {
                 return Some(0);
@@ -1253,6 +1317,30 @@ impl WorldGpuRenderer {
         None
     }
 
+    fn resolve_3e_effect(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        path: &[u8],
+    ) -> Option<Arc<Effect3eFile>> {
+        let raw_hash = jx2_vfs::hash_bytes(path);
+        if raw_hash == 0 || self.missing_textures.contains(&raw_hash) {
+            return None;
+        }
+        if let Some(cached) = self.effect_3e_cache.get(&raw_hash, self.frame_counter) {
+            return Some(Arc::clone(cached));
+        }
+        let parsed = read_raw_vfs_bytes(vfs, path, raw_hash)
+            .and_then(|bytes| Effect3eFile::parse(&bytes).ok());
+        let Some(parsed) = parsed else {
+            self.note_missing_texture(raw_hash, ".3e missing or parse failed");
+            return None;
+        };
+        let arc = Arc::new(parsed);
+        self.effect_3e_cache
+            .insert(raw_hash, Arc::clone(&arc), self.frame_counter);
+        Some(arc)
+    }
+
     fn resolve_spr_frame_raw(
         &mut self,
         ctx: &GraphicsContext,
@@ -1524,6 +1612,570 @@ impl WorldGpuRenderer {
             morph_overrides: Vec::new(),
         })
     }
+
+    fn get_or_load_time_ambient(
+        &mut self,
+        vfs: Option<&Arc<VirtualFileSystem>>,
+    ) -> TimeAmbientTable {
+        if let Some(cached) = self.time_ambient {
+            return cached;
+        }
+        let Some(vfs) = vfs else {
+            return TimeAmbientTable::default();
+        };
+        let table = vfs
+            .read(r"\config.ini")
+            .or_else(|_| vfs.read("config.ini"))
+            .map(|bytes| TimeAmbientTable::from_ini_bytes(&bytes))
+            .unwrap_or_default();
+        self.time_ambient = Some(table);
+        table
+    }
+
+    fn resolve_weather_config(
+        &mut self,
+        vfs: Option<&Arc<VirtualFileSystem>>,
+        weather_id: u8,
+    ) -> Option<WeatherConfig> {
+        if weather_id == 0xff {
+            return None;
+        }
+        if self.weather_table.is_none() {
+            if let Some(vfs) = vfs {
+                if let Ok(bytes) = read_vfs_gbk(vfs, WEATHER_INI_PATH) {
+                    self.weather_table = Some(WeatherTable::parse_ini(&bytes));
+                }
+            }
+        }
+        let cfg = self.weather_table.as_ref()?.get(weather_id)?.clone();
+        (cfg.particle_num > 0).then_some(cfg)
+    }
+
+    fn update_blade_trails(
+        &mut self,
+        vfs: Option<&Arc<VirtualFileSystem>>,
+        descs: &[BladeTrailRenderDescriptor],
+        now_ms: u32,
+    ) {
+        self.trail_vertices_scratch.clear();
+        if descs.is_empty() && self.active_blade_trails.is_empty() {
+            return;
+        }
+        let now_f32 = now_ms as f32;
+        for desc in descs {
+            let config = self.resolve_blade_config(vfs, &desc.blade);
+            let slots: [(u8, Option<[[f32; 4]; 4]>); 2] = match desc.weapon_hand_mode {
+                1 => [(1, desc.socket_hl), (0, None)],
+                2 => [(0, desc.socket_hr), (1, desc.socket_hl)],
+                _ => [(0, desc.socket_hr), (1, None)],
+            };
+            for (slot, sock_opt) in slots {
+                let Some(sock) = sock_opt else {
+                    continue;
+                };
+                let key = (desc.entity_dw_id, slot);
+                let entry =
+                    self.active_blade_trails
+                        .entry(key)
+                        .or_insert_with(|| ActiveBladeTrailState {
+                            cast_seq: desc.cast_seq,
+                            trail: BladeTrail::new(config.clone()),
+                        });
+                if entry.cast_seq != desc.cast_seq {
+                    entry.cast_seq = desc.cast_seq;
+                    entry.trail.clear();
+                    entry.trail.config = config.clone();
+                }
+                let base_pos = [sock[3][0], sock[3][1], sock[3][2]];
+                let tip_pos = [
+                    sock[3][0] + sock[0][0] * 75.0,
+                    sock[3][1] + sock[0][1] * 75.0,
+                    sock[3][2] + sock[0][2] * 75.0,
+                ];
+                entry.trail.push_sample(tip_pos, base_pos, now_f32);
+            }
+        }
+
+        self.active_blade_trails.retain(|_, state| {
+            state.trail.update(now_f32);
+            !state.trail.samples().is_empty()
+        });
+        for state in self.active_blade_trails.values() {
+            let verts = state.trail.generate_ribbon_mesh(now_f32);
+            self.trail_vertices_scratch.extend(verts);
+        }
+    }
+
+    fn resolve_blade_config(
+        &mut self,
+        vfs: Option<&Arc<VirtualFileSystem>>,
+        blade_raw: &str,
+    ) -> BladeTrailConfig {
+        let Some(vpath) = resolve_blade_path(blade_raw) else {
+            return BladeTrailConfig::default();
+        };
+        let hash = hash_gbk_path(&vpath);
+        if let Some(cached) = self.blade_config_cache.get(&hash, self.frame_counter) {
+            return cached.clone();
+        }
+        let cfg = vfs
+            .and_then(|fs| read_vfs_gbk(fs, &vpath).ok())
+            .and_then(|bytes| BladeTrailConfig::parse_ini(&bytes).ok())
+            .unwrap_or_default();
+        self.blade_config_cache
+            .insert(hash, cfg.clone(), self.frame_counter);
+        cfg
+    }
+
+    fn append_entity_shadows(
+        &mut self,
+        ctx: &GraphicsContext,
+        camera: &IsometricCamera,
+        vfs: Option<&Arc<VirtualFileSystem>>,
+        shadows: &[EntityShadowDescriptor],
+        scene: &mut SceneQueue,
+    ) {
+        let zoom_scale = camera.zoom_scale().max(0.01);
+        for sh in shadows {
+            let Some((cfg, tex_key)) = self.ensure_shadow_texture(ctx, vfs, sh.shadow_size) else {
+                continue;
+            };
+            let screen = camera.world_to_screen(WorldMpsCoord::new(
+                sh.world_mps.0,
+                sh.world_mps.1,
+                sh.map_z,
+            ));
+            let w = cfg.size * zoom_scale;
+            let h = cfg.size * 0.5 * zoom_scale;
+            let color = [
+                f32::from(cfg.color[1]) / 255.0,
+                f32::from(cfg.color[2]) / 255.0,
+                f32::from(cfg.color[3]) / 255.0,
+                f32::from(cfg.color[0]) / 255.0,
+            ];
+            let depth_z = camera.project_isometric_depth(
+                sh.world_mps.1 as f32,
+                sh.map_z as f32,
+                ISOMETRIC_DEPTH_RANGE,
+            );
+            push_centered_sprite_quad(
+                scene,
+                SceneLayer::Ground,
+                sh.sort_key,
+                SHADOW_ENTITY_ID_BASE | u64::from(sh.entity_dw_id),
+                screen.x,
+                screen.y,
+                w,
+                h,
+                color,
+                tex_key,
+                BlendMode::AlphaBlend,
+                true,
+                depth_z,
+            );
+        }
+    }
+
+    fn ensure_shadow_texture(
+        &mut self,
+        ctx: &GraphicsContext,
+        vfs: Option<&Arc<VirtualFileSystem>>,
+        shadow_size: u32,
+    ) -> Option<(ShadowConfig, u32)> {
+        if let std::collections::hash_map::Entry::Vacant(e) = self.shadow_configs.entry(shadow_size)
+        {
+            let path = jx2_render::shadow_ini_path_for_size(shadow_size)?;
+            let cfg = vfs
+                .and_then(|fs| read_vfs_gbk(fs, path).ok())
+                .map(|bytes| ShadowConfig::parse_ini(&bytes, shadow_size))
+                .or_else(|| ShadowConfig::default_for_size(shadow_size))?;
+            e.insert(cfg);
+        }
+        let cfg = self.shadow_configs.get(&shadow_size)?.clone();
+        let tex_key = SHADOW_TEX_KEY_BASE | shadow_size;
+        if self.tex_cache.get_view(tex_key).is_none() {
+            let custom_tga = vfs
+                .filter(|_| cfg.file_name.to_ascii_lowercase().ends_with(".tga"))
+                .and_then(|fs| read_vfs_gbk(fs, &cfg.file_name).ok())
+                .and_then(|bytes| decode_tga(&bytes).ok())
+                .filter(|img| img.width > 0 && img.height > 0 && !img.rgba.is_empty());
+            if let Some(img) = custom_tga {
+                self.tex_cache.upload_rgba8(
+                    ctx.device(),
+                    ctx.queue(),
+                    tex_key,
+                    img.width,
+                    img.height,
+                    &img.rgba,
+                );
+            } else {
+                const DIM: u32 = 32;
+                let rgba = build_radial_shadow_rgba8(DIM);
+                self.tex_cache
+                    .upload_rgba8(ctx.device(), ctx.queue(), tex_key, DIM, DIM, &rgba);
+            }
+        }
+        Some((cfg, tex_key))
+    }
+
+    fn append_entity_afterimages(
+        &mut self,
+        main_scene: &SceneQueue,
+        targets: &[AfterimageTargetDescriptor],
+        now_ms: u32,
+        vfx_scene: &mut SceneQueue,
+    ) {
+        let active_ids: HashSet<u32> = targets.iter().map(|t| t.entity_dw_id).collect();
+        self.entity_afterimages
+            .retain(|dw_id, _| active_ids.contains(dw_id));
+
+        let now_f32 = now_ms as f32;
+        for target in targets {
+            let entity_id_u64 = u64::from(target.entity_dw_id);
+            let meshes: Vec<SceneMeshItem> = main_scene
+                .items()
+                .iter()
+                .filter(|entry| entry.entity_id == entity_id_u64)
+                .filter_map(|entry| match &entry.item {
+                    SceneItem::Mesh(m) => Some(m.clone()),
+                    SceneItem::Sprite(_) => None,
+                })
+                .collect();
+            let trail = self
+                .entity_afterimages
+                .entry(target.entity_dw_id)
+                .or_insert_with(|| {
+                    AfterimageTrail::new(target.blur_num as usize, target.blur_interval_ms as f32)
+                });
+            trail.max_snapshots = (target.blur_num as usize).max(1);
+            trail.interval_ms = (target.blur_interval_ms as f32).max(1.0);
+            if !meshes.is_empty() {
+                trail.push_snapshot(meshes, now_f32);
+            }
+            let lifetime_ms = (trail.max_snapshots as f32) * trail.interval_ms * 1.5;
+            trail.update(now_f32, lifetime_ms);
+
+            for (snapshot_meshes, alpha) in trail.iter_with_alpha() {
+                for mesh in snapshot_meshes {
+                    let mut ghost = mesh.clone();
+                    // Clear .mtl so ghost meshes never override translucent AlphaBlend with Opaque.
+                    ghost.material = None;
+                    ghost.blend_mode = BlendMode::AlphaBlend;
+                    ghost.tint = [1.0, 1.0, 1.0, alpha];
+                    let sort_key = calculate_isometric_sort_key(
+                        f64::from(ghost.world_transform[3][1]) - 0.5,
+                        f64::from(ghost.world_transform[3][2]),
+                    );
+                    vfx_scene.push(
+                        SceneLayer::WorldEntity,
+                        sort_key,
+                        entity_id_u64,
+                        SceneItem::Mesh(ghost),
+                    );
+                }
+            }
+        }
+    }
+
+    fn resolve_missile_afterimage_texture(
+        &mut self,
+        ctx: &GraphicsContext,
+        vfs: Option<&Arc<VirtualFileSystem>>,
+        sfx_raw: &[u8],
+        elapsed_ms: f32,
+    ) -> (u32, f32, f32) {
+        if let Some((vfs, resolved_path)) =
+            vfs.and_then(|fs| resolve_sfx_virtual_path(sfx_raw, false).map(|p| (fs, p)))
+        {
+            let path = resolved_path.as_slice();
+            if raw_ends_with_ascii_ci(path, b".spr") {
+                let spr_hash = jx2_vfs::hash_bytes(path);
+                if spr_hash != 0 {
+                    if let Some(frame) =
+                        self.resolve_spr_frame_raw(ctx, vfs, spr_hash, path, elapsed_ms)
+                    {
+                        return (
+                            frame.tex_key,
+                            frame.width.max(MIN_MISSILE_SPRITE_DIM_PX),
+                            frame.height.max(MIN_MISSILE_SPRITE_DIM_PX),
+                        );
+                    }
+                }
+            } else if raw_ends_with_ascii_ci(path, b".3e") {
+                if let Some(effect) = self.resolve_3e_effect(vfs, path) {
+                    for emitter in &effect.emitters {
+                        let Some(spr_path) = emitter
+                            .spr_path
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|p| !p.is_empty())
+                        else {
+                            continue;
+                        };
+                        let spr_hash = hash_gbk_path(spr_path);
+                        if spr_hash == 0 {
+                            continue;
+                        }
+                        if let Some(frame) = self.resolve_spr_frame_gbk(
+                            ctx,
+                            vfs,
+                            spr_hash,
+                            spr_path,
+                            elapsed_ms,
+                            emitter.tex_fps,
+                            emitter.tex_loop,
+                            effect.duration_ms,
+                        ) {
+                            let w =
+                                if emitter.base_size[0].is_finite() && emitter.base_size[0] > 0.0 {
+                                    emitter.base_size[0]
+                                } else {
+                                    frame.width.max(MIN_MISSILE_SPRITE_DIM_PX)
+                                };
+                            let h =
+                                if emitter.base_size[1].is_finite() && emitter.base_size[1] > 0.0 {
+                                    emitter.base_size[1]
+                                } else {
+                                    frame.height.max(MIN_MISSILE_SPRITE_DIM_PX)
+                                };
+                            return (frame.tex_key, w, h);
+                        }
+                    }
+                }
+            }
+        }
+
+        if self
+            .tex_cache
+            .get_view(MISSILE_BLUR_FALLBACK_TEX_KEY)
+            .is_none()
+        {
+            const DIM: u32 = 32;
+            let rgba = build_radial_shadow_rgba8(DIM);
+            self.tex_cache.upload_rgba8(
+                ctx.device(),
+                ctx.queue(),
+                MISSILE_BLUR_FALLBACK_TEX_KEY,
+                DIM,
+                DIM,
+                &rgba,
+            );
+        }
+        (
+            MISSILE_BLUR_FALLBACK_TEX_KEY,
+            MIN_MISSILE_SPRITE_DIM_PX,
+            MIN_MISSILE_SPRITE_DIM_PX,
+        )
+    }
+
+    fn append_missile_afterimages(
+        &mut self,
+        ctx: &GraphicsContext,
+        camera: &IsometricCamera,
+        vfs: Option<&Arc<VirtualFileSystem>>,
+        blurs: &[MissileBlurDescriptor],
+        now_ms: u32,
+        vfx_scene: &mut SceneQueue,
+    ) {
+        let mut trails = std::mem::take(&mut self.missile_afterimages);
+        let active_keys: HashSet<MissileKey> = blurs.iter().map(|b| b.missile_key).collect();
+        trails.retain(|key, _| active_keys.contains(key));
+
+        let now_f32 = now_ms as f32;
+        let zoom_scale = camera.zoom_scale().max(0.01);
+        for blur in blurs {
+            let trail = trails.entry(blur.missile_key).or_insert_with(|| {
+                AfterimageTrail::new(blur.blur_num as usize, blur.blur_interval_ms as f32)
+            });
+            trail.max_snapshots = (blur.blur_num as usize).max(1);
+            trail.interval_ms = (blur.blur_interval_ms as f32).max(1.0);
+            trail.push_snapshot(blur.clone(), now_f32);
+            let lifetime_ms = (trail.max_snapshots as f32) * trail.interval_ms * 1.5;
+            trail.update(now_f32, lifetime_ms);
+
+            let entity_id = MISSILE_ENTITY_ID_BASE | u64::from(blur.def_id);
+            for (snap, alpha) in trail.iter_with_alpha() {
+                let (tex_key, base_w, base_h) = self.resolve_missile_afterimage_texture(
+                    ctx,
+                    vfs,
+                    &snap.sfx_raw,
+                    snap.elapsed_ms,
+                );
+                let screen = camera.world_to_screen(WorldMpsCoord::new(
+                    snap.world_mps.0,
+                    snap.world_mps.1,
+                    snap.height,
+                ));
+                let w = base_w * 0.75 * zoom_scale;
+                let h = base_h * 0.75 * zoom_scale;
+                let sort_key = calculate_isometric_sort_key(
+                    f64::from(snap.world_mps.1) - 0.5,
+                    f64::from(snap.height),
+                );
+                let depth_z = camera.project_isometric_depth(
+                    snap.world_mps.1 as f32,
+                    snap.height as f32,
+                    ISOMETRIC_DEPTH_RANGE,
+                );
+                push_centered_sprite_quad(
+                    vfx_scene,
+                    SceneLayer::WorldEntity,
+                    sort_key,
+                    entity_id,
+                    screen.x,
+                    screen.y,
+                    w,
+                    h,
+                    [1.0, 1.0, 1.0, alpha],
+                    tex_key,
+                    BlendMode::AlphaBlend,
+                    true,
+                    depth_z,
+                );
+            }
+        }
+        self.missile_afterimages = trails;
+    }
+
+    fn append_weather_particles(
+        &mut self,
+        ctx: &GraphicsContext,
+        camera: &IsometricCamera,
+        cfg: &WeatherConfig,
+        now_ms: u32,
+        vfx_scene: &mut SceneQueue,
+    ) {
+        if !self.weather_tex_uploaded || self.tex_cache.get_view(WEATHER_TEX_KEY).is_none() {
+            let rgba = [255u8; 2 * 8 * 4];
+            self.tex_cache
+                .upload_rgba8(ctx.device(), ctx.queue(), WEATHER_TEX_KEY, 2, 8, &rgba);
+            self.weather_tex_uploaded = true;
+        }
+        let vp_w = camera.viewport_width.max(1) as f32;
+        let vp_h = camera.viewport_height.max(1) as f32;
+        let count = cfg.particle_num.min(256);
+        let t_sec = now_ms as f32 * 0.001;
+        let down_speed = cfg.down_speed.abs().max(40.0);
+        let wind_speed = cfg.wind_speed;
+        let streak_h = (6.0 * cfg.len_rate.clamp(0.5, 4.0)).max(3.0);
+        let streak_w = 2.0;
+
+        for i in 0..count {
+            let seed = i.wrapping_mul(2654435761);
+            let x0 = (seed & 0xffff) as f32 / 65535.0 * vp_w;
+            let y0 = ((seed >> 16) & 0xffff) as f32 / 65535.0 * vp_h;
+            let sx = (x0 + wind_speed * t_sec).rem_euclid(vp_w);
+            let sy = (y0 + down_speed * t_sec).rem_euclid(vp_h);
+            push_centered_sprite_quad(
+                vfx_scene,
+                SceneLayer::SkyOverlay,
+                f64::from(i),
+                WEATHER_ENTITY_ID_BASE | u64::from(i),
+                sx,
+                sy,
+                streak_w,
+                streak_h,
+                [0.82, 0.90, 1.0, 0.55],
+                WEATHER_TEX_KEY,
+                BlendMode::AlphaBlend,
+                false,
+                0.0,
+            );
+        }
+    }
+}
+
+#[inline]
+pub fn resolve_world_hour_of_day(current_tick: u64) -> f32 {
+    if current_tick == 0 {
+        TimeAmbientTable::DEFAULT_HOUR_OF_DAY
+    } else {
+        TimeAmbientTable::hour_of_day_from_tick(current_tick)
+    }
+}
+
+fn gather_missile_point_lights(world: &WorldState) -> Vec<GpuPointLight> {
+    let mut lights = Vec::new();
+    for (_, m) in world.missiles.iter() {
+        if m.phase != MissilePhase::Fly {
+            continue;
+        }
+        let Some(res) = world.missile_table.get_res(m.def_id) else {
+            continue;
+        };
+        if res.light_radius <= 0 {
+            continue;
+        }
+        let mps = map_to_mps(&m.spatial);
+        let rgb = parse_missile_light_color(&res.light_color_raw);
+        lights.push(GpuPointLight {
+            pos_radius: [
+                mps.x as f32,
+                mps.y as f32,
+                m.height as f32,
+                res.light_radius as f32,
+            ],
+            color_intensity: [rgb[0], rgb[1], rgb[2], 1.0],
+        });
+        if lights.len() >= MAX_POINT_LIGHTS {
+            break;
+        }
+    }
+    lights
+}
+
+fn parse_missile_light_color(raw: &[u8]) -> [f32; 3] {
+    let text = String::from_utf8_lossy(raw);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return [1.0, 0.9, 0.7];
+    }
+    if let Some(hex) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        if let Ok(argb) = u32::from_str_radix(hex, 16) {
+            return [
+                f32::from(((argb >> 16) & 0xff) as u8) / 255.0,
+                f32::from(((argb >> 8) & 0xff) as u8) / 255.0,
+                f32::from((argb & 0xff) as u8) / 255.0,
+            ];
+        }
+    }
+    let parts: Vec<f32> = trimmed
+        .split(',')
+        .filter_map(|p| p.trim().parse::<u8>().ok())
+        .map(|v| f32::from(v) / 255.0)
+        .collect();
+    if parts.len() >= 3 {
+        return [parts[0], parts[1], parts[2]];
+    }
+    if let Ok(argb) = trimmed.parse::<u32>() {
+        if argb != 0 {
+            return [
+                f32::from(((argb >> 16) & 0xff) as u8) / 255.0,
+                f32::from(((argb >> 8) & 0xff) as u8) / 255.0,
+                f32::from((argb & 0xff) as u8) / 255.0,
+            ];
+        }
+    }
+    [1.0, 0.9, 0.7]
+}
+
+fn build_radial_shadow_rgba8(dim: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity((dim * dim * 4) as usize);
+    let half = (dim as f32 - 1.0) * 0.5;
+    for y in 0..dim {
+        let dy = (y as f32 - half) / half.max(1.0);
+        for x in 0..dim {
+            let dx = (x as f32 - half) / half.max(1.0);
+            let dist = (dx * dx + dy * dy).sqrt();
+            let alpha = (1.0 - dist).clamp(0.0, 1.0);
+            let a_u8 = (alpha * alpha * 255.0).round() as u8;
+            out.extend_from_slice(&[255, 255, 255, a_u8]);
+        }
+    }
+    out
 }
 
 struct EvaluatedType6Mesh {
@@ -2061,7 +2713,7 @@ pub(crate) fn world_entity_lighting(ambient: Option<[f32; 4]>) -> ([f32; 4], [f3
 
 #[cfg(test)]
 mod tests {
-    use super::{world_entity_lighting, LruCacheMap};
+    use super::{world_entity_lighting, GraphicsContext, LruCacheMap};
 
     #[test]
     fn lru_cache_map_evicts_oldest_frame_and_respects_hit_refresh() {
@@ -2142,5 +2794,469 @@ mod tests {
             world_entity_lighting(Some([1.5, -0.2, 0.8, 1.0])),
             ([1.0, 0.0, 0.8, 1.0], [0.0, 0.0, 0.0, 1.0])
         );
+    }
+
+    #[test]
+    fn resolve_world_hour_and_point_light_color_helpers_work() {
+        assert!((super::resolve_world_hour_of_day(0) - 12.0).abs() < 1e-6);
+        assert!((super::resolve_world_hour_of_day(36_000) - 6.0).abs() < 1e-6);
+        assert!((super::resolve_world_hour_of_day(144_000) - 0.0).abs() < 1e-6);
+
+        let hex_rgb = super::parse_missile_light_color(b"0xFF804020");
+        assert!((hex_rgb[0] - 128.0 / 255.0).abs() < 1e-4);
+        assert!((hex_rgb[1] - 64.0 / 255.0).abs() < 1e-4);
+        assert!((hex_rgb[2] - 32.0 / 255.0).abs() < 1e-4);
+
+        let csv_rgb = super::parse_missile_light_color(b"255,0,128");
+        assert!((csv_rgb[0] - 1.0).abs() < 1e-4);
+        assert!((csv_rgb[1] - 0.0).abs() < 1e-4);
+        assert!((csv_rgb[2] - 128.0 / 255.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn append_entity_afterimages_renders_translucent_alphablend_and_prunes_on_cast_end() {
+        use jx2_render::{
+            D3dMaterial, MaterialFile, MaterialSubset, MaterialSubsetFlags, MeshId, RenderConfig,
+            TextureWrapMode,
+        };
+
+        let Ok(ctx) = GraphicsContext::new_headless(64, 64, RenderConfig::default()) else {
+            return;
+        };
+        let mut renderer = super::WorldGpuRenderer::new(&ctx, (64, 64));
+
+        let tex_hash = 0x1234_5678u32;
+        let red_rgba = [255u8, 20, 20, 255].repeat(4 * 4);
+        renderer
+            .tex_cache
+            .upload_rgba8(ctx.device(), ctx.queue(), tex_hash, 4, 4, &red_rgba);
+
+        let quad = std::sync::Arc::new(super::make_static_mesh(
+            MeshId::next(),
+            vec![
+                super::static_vertex([470.0, 390.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0]),
+                super::static_vertex([530.0, 390.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0]),
+                super::static_vertex([530.0, 450.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0]),
+                super::static_vertex([470.0, 450.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0]),
+            ],
+            vec![0, 1, 2, 0, 2, 3],
+        ));
+        let opaque_mtl = std::sync::Arc::new(MaterialFile {
+            subsets: vec![MaterialSubset {
+                material: D3dMaterial::default(),
+                flags: MaterialSubsetFlags(0),
+                stages: Vec::new(),
+            }],
+        });
+
+        let mut main_scene = super::SceneQueue::new();
+        main_scene.push(
+            super::SceneLayer::WorldEntity,
+            500.0,
+            42,
+            super::SceneItem::Mesh(super::SceneMeshItem {
+                mesh: quad,
+                pose: super::empty_pose(),
+                morph_overrides: Vec::new(),
+                material: Some(opaque_mtl),
+                texture_hash: Some(tex_hash),
+                subset_texture_hashes: std::sync::Arc::from([Some(tex_hash)]),
+                world_transform: jx2_render::MAT4_IDENTITY,
+                blend_mode: super::BlendMode::Opaque,
+                tint: [1.0, 1.0, 1.0, 1.0],
+                depth_test: true,
+                unlit: true,
+                wrap_mode: TextureWrapMode::Repeat,
+            }),
+        );
+
+        let targets = [super::AfterimageTargetDescriptor {
+            entity_dw_id: 42,
+            blur_num: 3,
+            blur_interval_ms: 50,
+        }];
+        let mut vfx_scene = super::SceneQueue::new();
+        renderer.append_entity_afterimages(&main_scene, &targets, 100, &mut vfx_scene);
+
+        assert_eq!(renderer.entity_afterimages.len(), 1);
+        assert_eq!(vfx_scene.items().len(), 1);
+        let super::SceneItem::Mesh(ghost) = &vfx_scene.items()[0].item else {
+            panic!("expected ghost SceneItem::Mesh");
+        };
+        assert!(
+            ghost.material.is_none(),
+            "ghost mesh must strip .mtl so subsets cannot force Opaque over AlphaBlend"
+        );
+        assert_eq!(ghost.blend_mode, super::BlendMode::AlphaBlend);
+        assert_eq!(ghost.subset_texture_hashes.as_ref(), &[Some(tex_hash)]);
+        assert!(ghost.tint[3] > 0.0 && ghost.tint[3] < 1.0);
+
+        let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
+            label: Some("afterimage_test_target"),
+            size: wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: ctx.texture_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let bg = wgpu::Color {
+            r: 0.05,
+            g: 0.10,
+            b: 0.60,
+            a: 1.0,
+        };
+        let mut camera = super::IsometricCamera::new(64, 64);
+        camera.look_at(500, 500, Some(5500));
+        let uniforms = super::SkinnedSceneUniforms {
+            view_proj: camera.build_isometric_view_proj(super::ISOMETRIC_DEPTH_RANGE),
+            ..Default::default()
+        };
+        let mut clear_and_draw_enc =
+            ctx.device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("afterimage_test_encoder"),
+                });
+        renderer.entity_pipeline.record_scene_queue(
+            ctx.device(),
+            ctx.queue(),
+            &mut clear_and_draw_enc,
+            &view,
+            Some(&renderer.depth_view),
+            wgpu::LoadOp::Clear(bg),
+            (64, 64),
+            &uniforms,
+            &renderer.tex_cache,
+            &vfx_scene,
+            &[],
+        );
+        ctx.queue()
+            .submit(std::iter::once(clear_and_draw_enc.finish()));
+
+        let staging = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some("afterimage_test_readback"),
+            size: 256 * 64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = ctx
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(256),
+                    rows_per_image: Some(64),
+                },
+            },
+            wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+        );
+        ctx.queue().submit(std::iter::once(enc.finish()));
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = ctx.device().poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
+        rx.recv().unwrap().unwrap();
+        let mapped = slice.get_mapped_range().unwrap();
+        let center_idx = 32 * 256 + 32 * 4;
+        let px = [
+            mapped[center_idx],
+            mapped[center_idx + 1],
+            mapped[center_idx + 2],
+            mapped[center_idx + 3],
+        ];
+        drop(mapped);
+        staging.unmap();
+
+        assert!(
+            px[0] > 30 && px[0] < 230 && px[2] > 20,
+            "afterimage must blend translucently over blue background (not opaque red), got {px:?}"
+        );
+
+        let mut pruned_vfx = super::SceneQueue::new();
+        renderer.append_entity_afterimages(&main_scene, &[], 200, &mut pruned_vfx);
+        assert!(
+            renderer.entity_afterimages.is_empty(),
+            "afterimages must prune when cast ends"
+        );
+        assert!(pruned_vfx.is_empty());
+    }
+
+    #[test]
+    fn append_missile_afterimages_resolves_spr_and_radial_fallback_and_prunes() {
+        use jx2_combat::MissileKey;
+        use jx2_render::{RenderConfig, SPR_MAGIC};
+        use jx2_vfs::{FindFileMode, VirtualFileSystem};
+
+        let Ok(ctx) = GraphicsContext::new_headless(64, 64, RenderConfig::default()) else {
+            return;
+        };
+        let mut renderer = super::WorldGpuRenderer::new(&ctx, (64, 64));
+        let mut camera = super::IsometricCamera::new(64, 64);
+        camera.look_at(500, 500, Some(5500));
+
+        let temp_dir =
+            std::env::temp_dir().join(format!("jx2_missile_blur_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(temp_dir.join("spr/missile")).expect("create spr dir");
+
+        let mut spr = Vec::new();
+        spr.extend_from_slice(&SPR_MAGIC);
+        spr.extend_from_slice(&4u16.to_le_bytes());
+        spr.extend_from_slice(&4u16.to_le_bytes());
+        spr.extend_from_slice(&0u16.to_le_bytes());
+        spr.extend_from_slice(&0u16.to_le_bytes());
+        spr.extend_from_slice(&1u16.to_le_bytes());
+        spr.extend_from_slice(&256u16.to_le_bytes());
+        spr.extend_from_slice(&1u16.to_le_bytes());
+        spr.extend_from_slice(&1u16.to_le_bytes());
+        spr.extend_from_slice(&[0u8; 12]);
+        let mut palette = vec![0u8; 256 * 3];
+        palette[3] = 250;
+        palette[4] = 180;
+        palette[5] = 40;
+        spr.extend_from_slice(&palette);
+        let mut frame_data = Vec::new();
+        frame_data.extend_from_slice(&4u16.to_le_bytes());
+        frame_data.extend_from_slice(&4u16.to_le_bytes());
+        frame_data.extend_from_slice(&0i16.to_le_bytes());
+        frame_data.extend_from_slice(&0i16.to_le_bytes());
+        for _ in 0..4 {
+            frame_data.extend_from_slice(&[4, 255, 1, 1, 1, 1]);
+        }
+        spr.extend_from_slice(&0u32.to_le_bytes());
+        spr.extend_from_slice(&(frame_data.len() as u32).to_le_bytes());
+        spr.extend_from_slice(&frame_data);
+        std::fs::write(temp_dir.join("spr/missile/blur.spr"), &spr).expect("write blur.spr");
+
+        let vfs = std::sync::Arc::new(VirtualFileSystem::new(&temp_dir, FindFileMode::DiskFirst));
+        let expected_spr_hash = jx2_vfs::hash_bytes(br"\spr\missile\blur.spr");
+
+        let blurs = [
+            super::MissileBlurDescriptor {
+                missile_key: MissileKey::default(),
+                def_id: 1,
+                world_mps: (500, 500),
+                height: 0,
+                dir: 0,
+                blur_num: 2,
+                blur_interval_ms: 40,
+                sfx_raw: br"\spr\missile\blur.spr".to_vec(),
+                elapsed_ms: 0.0,
+            },
+            super::MissileBlurDescriptor {
+                missile_key: unsafe { std::mem::transmute::<u64, MissileKey>(1u64 << 32 | 2) },
+                def_id: 2,
+                world_mps: (510, 500),
+                height: 0,
+                dir: 0,
+                blur_num: 2,
+                blur_interval_ms: 40,
+                sfx_raw: br"\spr\missile\missing.spr".to_vec(),
+                elapsed_ms: 0.0,
+            },
+        ];
+
+        let mut vfx_scene = super::SceneQueue::new();
+        renderer.append_missile_afterimages(&ctx, &camera, Some(&vfs), &blurs, 100, &mut vfx_scene);
+        assert_eq!(renderer.missile_afterimages.len(), 2);
+        assert_eq!(vfx_scene.items().len(), 2);
+
+        let tex_ids: Vec<u64> = vfx_scene
+            .items()
+            .iter()
+            .filter_map(|e| match &e.item {
+                super::SceneItem::Sprite(s) => {
+                    assert_eq!(s.blend_mode, super::BlendMode::AlphaBlend);
+                    assert_ne!(s.texture_id, 0, "missile blur must never use texture_id 0");
+                    Some(s.texture_id)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(tex_ids.contains(&u64::from(expected_spr_hash)));
+        assert!(tex_ids.contains(&u64::from(super::MISSILE_BLUR_FALLBACK_TEX_KEY)));
+
+        let mut empty_vfx = super::SceneQueue::new();
+        renderer.append_missile_afterimages(&ctx, &camera, Some(&vfs), &[], 200, &mut empty_vfx);
+        assert!(renderer.missile_afterimages.is_empty());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn update_blade_trails_tracks_sockets_resets_on_cast_seq_and_expires() {
+        use jx2_render::RenderConfig;
+
+        let Ok(ctx) = GraphicsContext::new_headless(32, 32, RenderConfig::default()) else {
+            return;
+        };
+        let mut renderer = super::WorldGpuRenderer::new(&ctx, (32, 32));
+
+        let make_sock = |x: f32| -> [[f32; 4]; 4] {
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [x, 500.0, 0.0, 1.0],
+            ]
+        };
+
+        let desc1 = [super::BladeTrailRenderDescriptor {
+            entity_dw_id: 7,
+            cast_seq: 1,
+            blade: String::new(),
+            weapon_hand_mode: 2,
+            socket_hr: Some(make_sock(500.0)),
+            socket_hl: Some(make_sock(490.0)),
+        }];
+        renderer.update_blade_trails(None, &desc1, 100);
+        assert_eq!(renderer.active_blade_trails.len(), 2);
+
+        let desc2 = [super::BladeTrailRenderDescriptor {
+            entity_dw_id: 7,
+            cast_seq: 1,
+            blade: String::new(),
+            weapon_hand_mode: 2,
+            socket_hr: Some(make_sock(520.0)),
+            socket_hl: Some(make_sock(510.0)),
+        }];
+        renderer.update_blade_trails(None, &desc2, 130);
+        assert!(
+            !renderer.trail_vertices_scratch.is_empty(),
+            "two samples must generate ribbon triangles"
+        );
+
+        // New cast_seq clears prior samples for that key until a second sample arrives.
+        let desc_new_cast = [super::BladeTrailRenderDescriptor {
+            entity_dw_id: 7,
+            cast_seq: 2,
+            blade: String::new(),
+            weapon_hand_mode: 0,
+            socket_hr: Some(make_sock(540.0)),
+            socket_hl: None,
+        }];
+        renderer.update_blade_trails(None, &desc_new_cast, 160);
+        assert_eq!(renderer.active_blade_trails[&(7, 0)].cast_seq, 2);
+        assert_eq!(
+            renderer.active_blade_trails[&(7, 0)].trail.samples().len(),
+            1
+        );
+
+        // Advancing past default 200ms lifetime prunes all expired blade trails.
+        renderer.update_blade_trails(None, &[], 500);
+        assert!(renderer.active_blade_trails.is_empty());
+        assert!(renderer.trail_vertices_scratch.is_empty());
+    }
+
+    #[test]
+    fn append_entity_shadows_emits_ground_alphablend_quads_and_uploads_texture() {
+        use jx2_render::RenderConfig;
+
+        let Ok(ctx) = GraphicsContext::new_headless(64, 64, RenderConfig::default()) else {
+            return;
+        };
+        let mut renderer = super::WorldGpuRenderer::new(&ctx, (64, 64));
+        let mut camera = super::IsometricCamera::new(64, 64);
+        camera.look_at(500, 500, Some(5500));
+
+        let shadows = [
+            super::EntityShadowDescriptor {
+                entity_dw_id: 11,
+                world_mps: (500, 500),
+                map_z: 0,
+                shadow_size: 1,
+                sort_key: 500.0,
+            },
+            super::EntityShadowDescriptor {
+                entity_dw_id: 12,
+                world_mps: (520, 510),
+                map_z: 0,
+                shadow_size: 2,
+                sort_key: 510.0,
+            },
+        ];
+        let mut vfx_scene = super::SceneQueue::new();
+        renderer.append_entity_shadows(&ctx, &camera, None, &shadows, &mut vfx_scene);
+
+        assert_eq!(vfx_scene.items().len(), 2);
+        for (item, sh) in vfx_scene.items().iter().zip(shadows.iter()) {
+            assert_eq!(item.layer, super::SceneLayer::Ground);
+            let super::SceneItem::Sprite(s) = &item.item else {
+                panic!("expected shadow sprite item");
+            };
+            assert_eq!(s.blend_mode, super::BlendMode::AlphaBlend);
+            let expected_key = super::SHADOW_TEX_KEY_BASE | sh.shadow_size;
+            assert_eq!(s.texture_id, u64::from(expected_key));
+            assert!(renderer.tex_cache.get_view(expected_key).is_some());
+        }
+    }
+
+    #[test]
+    fn append_weather_particles_emits_sky_overlay_streaks_and_advances_over_time() {
+        use jx2_render::RenderConfig;
+
+        let Ok(ctx) = GraphicsContext::new_headless(128, 128, RenderConfig::default()) else {
+            return;
+        };
+        let mut renderer = super::WorldGpuRenderer::new(&ctx, (128, 128));
+        let camera = super::IsometricCamera::new(128, 128);
+        let cfg = super::WeatherConfig {
+            particle_num: 10,
+            down_speed: 120.0,
+            wind_speed: 40.0,
+            len_rate: 2.0,
+            ..Default::default()
+        };
+
+        let mut scene_t0 = super::SceneQueue::new();
+        renderer.append_weather_particles(&ctx, &camera, &cfg, 0, &mut scene_t0);
+        assert!(renderer.weather_tex_uploaded);
+        assert!(renderer
+            .tex_cache
+            .get_view(super::WEATHER_TEX_KEY)
+            .is_some());
+        assert_eq!(scene_t0.items().len(), 10);
+
+        let mut scene_t1 = super::SceneQueue::new();
+        renderer.append_weather_particles(&ctx, &camera, &cfg, 250, &mut scene_t1);
+        assert_eq!(scene_t1.items().len(), 10);
+
+        let first_t0 = match &scene_t0.items()[0].item {
+            super::SceneItem::Sprite(s) => {
+                assert_eq!(s.blend_mode, super::BlendMode::AlphaBlend);
+                assert_eq!(s.texture_id, u64::from(super::WEATHER_TEX_KEY));
+                (s.quad.x0, s.quad.y0)
+            }
+            _ => panic!("expected weather sprite"),
+        };
+        let first_t1 = match &scene_t1.items()[0].item {
+            super::SceneItem::Sprite(s) => (s.quad.x0, s.quad.y0),
+            _ => panic!("expected weather sprite"),
+        };
+        assert_ne!(first_t0, first_t1, "weather streaks must move over time");
     }
 }

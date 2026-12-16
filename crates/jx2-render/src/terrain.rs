@@ -58,6 +58,20 @@ impl Default for TimeAmbientTable {
 }
 
 impl TimeAmbientTable {
+    /// Default daytime hour (noon) used when no simulation tick clock has advanced yet.
+    pub const DEFAULT_HOUR_OF_DAY: f32 = 12.0;
+    /// Legacy 24-hour day cycle in simulation ticks (`144,000` ticks = `1,440` minutes at `100` ticks/min).
+    pub const TICKS_PER_GAME_DAY: u64 = 144_000;
+    /// Simulation ticks per in-game hour (`6,000` ticks).
+    pub const TICKS_PER_GAME_HOUR: f32 = 6000.0;
+
+    /// Converts an authoritative world simulation tick into an hour of day `[0.0 .. 24.0)`.
+    #[inline]
+    #[must_use]
+    pub fn hour_of_day_from_tick(current_tick: u64) -> f32 {
+        ((current_tick % Self::TICKS_PER_GAME_DAY) as f32) / Self::TICKS_PER_GAME_HOUR
+    }
+
     /// Parses the `[TIMEAMBIENT]` section from raw INI bytes (such as `config.ini`).
     pub fn from_ini_bytes(bytes: &[u8]) -> Self {
         let mut table = Self::default();

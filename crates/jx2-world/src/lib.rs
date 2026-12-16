@@ -103,9 +103,11 @@ pub use relation::{
     RELATION_RAW_PLAYER_CAMP_ZERO, RELATION_RAW_SELF, RELATION_RAW_TARGET_DOING_5_6,
 };
 pub use render_bridge::{
-    CombatFeedbackDescriptor, EntityVisualInstance, EntityVisualModel, FailedVisualEntry,
-    LocalStatusDescriptor, MissileAudioEvent, MissileRenderDescriptor, NpcActionAudioEvent,
-    RenderFrame, SkillAudioEvent, SkillEffectRenderDescriptor, VisualRequestKey, WorldRenderBridge,
+    resolve_entity_status_tint, AfterimageTargetDescriptor, BladeTrailRenderDescriptor,
+    CombatFeedbackDescriptor, EntityShadowDescriptor, EntityVisualInstance, EntityVisualModel,
+    FailedVisualEntry, GameAudioEvent, LocalStatusDescriptor, MissileAudioEvent,
+    MissileBlurDescriptor, MissileRenderDescriptor, NpcActionAudioEvent, RenderFrame,
+    SkillAudioEvent, SkillEffectRenderDescriptor, VisualRequestKey, WorldRenderBridge,
     DEFAULT_NPC_SCALE_PCT, DEFAULT_PLAYER_SCALE_PCT, DEFAULT_VISUAL_LOAD_BUDGET_PER_SNAPSHOT,
     MAX_VISUAL_LOAD_ATTEMPTS,
 };

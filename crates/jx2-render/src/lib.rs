@@ -41,16 +41,19 @@ pub use coords::{
 pub use entity_pipeline::{
     build_preview_ortho_view_proj, build_preview_view_proj, build_preview_world_transform,
     resolve_material_slot, resolve_subset_blend_mode, EntityPipelineCacheStats,
-    EntityRenderPipeline, EntityTextureCache, GpuSkinnedVertex, GpuSpriteVertex, MeshGpuCache,
-    ModelUniforms, SkinnedSceneUniforms, DEFAULT_MESH_GPU_CACHE_CAPACITY, MAX_BONES_PER_PALETTE,
+    EntityRenderPipeline, EntityTextureCache, GpuPointLight, GpuSkinnedVertex, GpuSpriteVertex,
+    MeshGpuCache, ModelUniforms, PointLightsUniform, SkinnedSceneUniforms,
+    DEFAULT_MESH_GPU_CACHE_CAPACITY, MAX_BONES_PER_PALETTE, MAX_POINT_LIGHTS,
     SKINNED_MESH_SHADER_WGSL, SPRITE_SHADER_WGSL,
 };
 pub use error::RenderError;
 pub use fx::{
-    catmull_rom_midpoint, AfterimageSnapshot, AfterimageTrail, BladeBinaryFile, BladeBinaryFrame,
-    BladeRibbonVertex, BladeSample, BladeTrail, BladeTrailConfig, Effect3eFile, EffectEmitterDef,
-    EffectKeyTracks, BLADE_BINARY_MAGIC, EFFECT_3E_MAGIC_3DE, EFFECT_3E_MAGIC_A3DE,
-    EXTENDED_3E_HEADER_SIZE, MIN_3E_HEADER_SIZE,
+    catmull_rom_midpoint, resolve_blade_ani_path, resolve_blade_mtl_path, resolve_blade_path,
+    AfterimageSnapshot, AfterimageTrail, BladeBinaryFile, BladeBinaryFrame, BladeRibbonVertex,
+    BladeSample, BladeTrail, BladeTrailConfig, Effect3eFile, EffectEmitterDef, EffectKeyTracks,
+    WeatherConfig, WeatherTable, BLADE_ANI_DIR_PREFIX, BLADE_BINARY_MAGIC, BLADE_DIR_PREFIX,
+    BLADE_MTL_DIR_PREFIX, EFFECT_3E_MAGIC_3DE, EFFECT_3E_MAGIC_A3DE, EXTENDED_3E_HEADER_SIZE,
+    MIN_3E_HEADER_SIZE, WEATHER_INI_PATH,
 };
 pub use map_data::{
     decode_raw_obstacle_at_subcell, BuildinObjectRef, GroundObjectRef, GroundTileRef, MapList,
@@ -70,10 +73,12 @@ pub use model::{
     SocketAttachment, MAT4_IDENTITY,
 };
 pub use npcres::{
-    decode_gbk_text, hash_gbk_path, read_vfs_gbk, CharacterBodyType, CharacterTypeEntry,
+    decode_gbk_text, hash_gbk_path, parse_decorate_model_info_ini, read_vfs_gbk,
+    shadow_ini_path_for_size, CharacterBodyType, CharacterTypeEntry, DecorateModelEntry,
     LogicalAction, NormalNpcEntry, NormalNpcMountEntry, NormalNpcMountRef, NormalNpcResolvedRes,
     NormalNpcWeaponRef, NpcResRegistry, PartMeshRef, PlayerActionResolvedRes, PlayerEquipmentIds,
-    PlayerEquipmentQuery, PlayerPaperdollResolvedRes, PlayerPartKind, PlayerWeaponRes, WeaponEntry,
+    PlayerEquipmentQuery, PlayerPaperdollResolvedRes, PlayerPartKind, PlayerWeaponRes,
+    ShadowConfig, WeaponEntry, DECORATE_MODEL_INFO_INI_PATH,
 };
 pub use region_grid::{ActiveRegionGrid, RegionUpdateDiff, DEFAULT_GRID_CACHE_CAPACITY};
 pub use scene::{
@@ -85,8 +90,8 @@ pub use scene_queue::{
     SceneLayer, SceneMeshItem, SceneQueue, SceneSortItem, SceneSpriteItem, TextureWrapMode,
 };
 pub use spr::{
-    DecodedSprFrame, SprDdsFrameMeta, SprFile, SprFrameHeader, SprFrameOffset, SprHeader,
-    SprPaletteColor, SPR_MAGIC,
+    decode_dds, DecodedSprFrame, SprDdsFrameMeta, SprFile, SprFrameHeader, SprFrameOffset,
+    SprHeader, SprPaletteColor, DDS_HEADER_SIZE, DDS_MAGIC, SPR_MAGIC,
 };
 pub use spr_anim::{
     ClipRect, PlaybackMode, SpriteAnchorMode, SpriteAnimator, SpriteQuad, SpriteQuadOptions,

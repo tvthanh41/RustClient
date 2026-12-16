@@ -5,11 +5,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jx2_audio::{NpcActionSoundTable, PlayOutcome, SoundListTable, TitleMusicConfig};
+use jx2_audio::{
+    NpcActionSoundTable, PlayOutcome, SoundListTable, TitleMusicConfig, WeatherAudioTable,
+};
 use jx2_combat::resolve_combat_sound_path;
 use jx2_ui::audio::{SfxName, SfxSink};
 use jx2_vfs::{hash_bytes, VirtualFileSystem};
-use jx2_world::render_bridge::{MissileAudioEvent, NpcActionAudioEvent, SkillAudioEvent};
+use jx2_world::render_bridge::{
+    GameAudioEvent, MissileAudioEvent, NpcActionAudioEvent, SkillAudioEvent,
+};
 
 use crate::options::SharedAudioEngine;
 
@@ -36,9 +40,11 @@ pub struct WorldAudioDirector {
     sound_list: Arc<SoundListTable>,
     title_music: TitleMusicConfig,
     npc_sounds: NpcActionSoundTable,
+    weather_audio: WeatherAudioTable,
     active_persist_loops: HashMap<(u32, u16), Vec<u8>>,
     active_npc_loops: HashMap<u32, Vec<u8>>,
     active_map_id: Option<u32>,
+    active_weather_id: Option<u8>,
     in_title_mode: bool,
 }
 
@@ -55,22 +61,29 @@ impl WorldAudioDirector {
         let npc_sounds = vfs
             .and_then(|fs| NpcActionSoundTable::load_from_vfs(fs).ok())
             .unwrap_or_default();
+        let weather_audio = vfs
+            .and_then(|fs| WeatherAudioTable::load_from_vfs(fs).ok())
+            .unwrap_or_default();
 
         Self {
             audio,
             sound_list: Arc::new(sound_list),
             title_music,
             npc_sounds,
+            weather_audio,
             active_persist_loops: HashMap::new(),
             active_npc_loops: HashMap::new(),
             active_map_id: None,
+            active_weather_id: None,
             in_title_mode: false,
         }
     }
 
-    /// Enter title/login/role-select BGM mode and reset the active world map.
+    /// Enter title/login/role-select BGM mode and reset the active world map and weather ambient.
     pub fn enter_title_screen(&mut self) {
         self.active_map_id = None;
+        self.active_weather_id = None;
+        self.audio.borrow_mut().stop_ambient();
         if self.in_title_mode && self.audio.borrow().is_music_playing() {
             return;
         }
@@ -98,6 +111,39 @@ impl WorldAudioDirector {
     pub fn play_game_sfx(&self, index: u32) {
         if let Some(raw) = self.sound_list.game_raw(index) {
             let _ = self.audio.borrow_mut().play_sfx_raw(raw);
+        }
+    }
+
+    /// Update ambient weather loop on `Bus::Ambient` from `\settings\weather\weather.ini`.
+    // TODO(FEAT-23-STAGE2): wire host.rs frame dispatch to invoke on_weather_changed(frame.weather) and play_game_audio_events(&frame.game_audio_events).
+    pub fn on_weather_changed(&mut self, weather_id: u8) {
+        if self.active_weather_id == Some(weather_id) {
+            return;
+        }
+        self.active_weather_id = Some(weather_id);
+        if weather_id == 0xff {
+            self.audio.borrow_mut().stop_ambient();
+            return;
+        }
+        if let Some(entry) = self.weather_audio.get(weather_id) {
+            if !entry.rain_sound.is_empty() {
+                let _ = self.audio.borrow_mut().play_ambient_raw(&entry.rain_sound);
+                return;
+            }
+        }
+        self.audio.borrow_mut().stop_ambient();
+    }
+
+    /// Play projected `[Game]` audio events (ground drops `0..=8`, level-up `9`, learn-skill `10`).
+    pub fn play_game_audio_events(&self, events: &[GameAudioEvent]) {
+        for event in events {
+            match event {
+                GameAudioEvent::GroundDrop { sound_index, .. } => {
+                    self.play_game_sfx(*sound_index);
+                }
+                GameAudioEvent::LevelUp { .. } => self.play_game_sfx(9),
+                GameAudioEvent::LearnSkill { .. } => self.play_game_sfx(10),
+            }
         }
     }
 
@@ -790,5 +836,67 @@ mod tests {
             director.tick(Duration::from_millis(16), Some((0.0, 0.0)));
         }
         assert_eq!(audio.borrow().sfx().active_voices(), 0);
+    }
+
+    #[test]
+    fn weather_ambient_and_game_audio_events_drive_director() {
+        let tmp = TempDir::new("weather_and_game_sfx");
+        let wav = make_test_wav_bytes();
+        let pak_path = tmp.path().join("weather_audio.pak");
+        write_test_pak(
+            &pak_path,
+            vec![
+                (
+                    hash_bytes(b"\\settings\\weather\\weather.ini"),
+                    b"[Weather001]\nRainSound=\\Sound\\weather\\rain.wav\n".to_vec(),
+                ),
+                (
+                    hash_bytes(b"\\settings\\sound_list.txt"),
+                    b"[Game]\n0=\\Sound\\drop0.wav\n9=\\Sound\\levelup.wav\n10=\\Sound\\learnskill.wav\n"
+                        .to_vec(),
+                ),
+                (NPC_ACTION_SOUND_TABLE_HASH, make_npc_action_table_bytes()),
+                (hash_bytes(b"\\Sound\\weather\\rain.wav"), wav.clone()),
+                (hash_bytes(b"\\Sound\\drop0.wav"), wav.clone()),
+                (hash_bytes(b"\\Sound\\levelup.wav"), wav.clone()),
+                (hash_bytes(b"\\Sound\\learnskill.wav"), wav),
+            ],
+        );
+        let mut vfs2 = VirtualFileSystem::new(tmp.path(), FindFileMode::PakFirst);
+        vfs2.load_package(&pak_path).expect("load weather test pak");
+        let vfs2 = Arc::new(vfs2);
+        let audio2 = Rc::new(RefCell::new(
+            AudioEngine::mock(Arc::clone(&vfs2)).expect("mock audio"),
+        ));
+        let mut director = WorldAudioDirector::new(Rc::clone(&audio2), Some(&vfs2));
+
+        director.on_weather_changed(1);
+        director.tick(Duration::from_millis(32), None);
+        assert!(audio2.borrow().is_ambient_playing());
+
+        director.on_weather_changed(0xff);
+        director.tick(Duration::from_millis(32), None);
+        assert!(!audio2.borrow().is_ambient_playing());
+
+        director.on_weather_changed(1);
+        director.tick(Duration::from_millis(32), None);
+        assert!(audio2.borrow().is_ambient_playing());
+        director.enter_title_screen();
+        director.tick(Duration::from_millis(32), None);
+        assert!(!audio2.borrow().is_ambient_playing());
+        assert_eq!(director.active_weather_id, None);
+        director.on_weather_changed(1);
+        director.tick(Duration::from_millis(32), None);
+        assert!(audio2.borrow().is_ambient_playing());
+
+        director.play_game_audio_events(&[
+            GameAudioEvent::GroundDrop {
+                obj_id: 1,
+                sound_index: 0,
+            },
+            GameAudioEvent::LevelUp { new_level: 2 },
+            GameAudioEvent::LearnSkill { skill_id: 10 },
+        ]);
+        assert_eq!(audio2.borrow().sfx().active_voices(), 3);
     }
 }

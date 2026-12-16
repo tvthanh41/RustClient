@@ -565,6 +565,298 @@ impl SprFile {
         }
         Ok(frames)
     }
+
+    /// Resolves the external `.dds` virtual path for `frame_idx` of a DDS-atlas `.spr`.
+    pub fn external_dds_path(
+        &self,
+        base_spr_path: &str,
+        frame_idx: usize,
+    ) -> Result<String, RenderError> {
+        if !self.is_dds_spr() {
+            return Err(RenderError::UnsupportedSprFormat(
+                "Only DDS sprites reference external .dds textures".to_string(),
+            ));
+        }
+        let meta = self
+            .dds_frames
+            .get(frame_idx)
+            .ok_or(RenderError::SprFrameIndexOutOfBounds {
+                index: frame_idx,
+                count: self.dds_frames.len(),
+            })?;
+        let stem = if base_spr_path.len() >= 4
+            && base_spr_path[base_spr_path.len() - 4..].eq_ignore_ascii_case(".spr")
+        {
+            &base_spr_path[..base_spr_path.len() - 4]
+        } else {
+            base_spr_path
+        };
+        if meta.dds_index == 0 {
+            Ok(format!("{stem}.dds"))
+        } else {
+            Ok(format!("{stem}_{}.dds", meta.dds_index))
+        }
+    }
+
+    /// Decodes `frame_idx` of a DDS-atlas `.spr` from externally loaded `.dds` file bytes.
+    pub fn decode_external_dds_frame(
+        &self,
+        frame_idx: usize,
+        dds_bytes: &[u8],
+    ) -> Result<DecodedSprFrame, RenderError> {
+        if !self.is_dds_spr() {
+            return Err(RenderError::UnsupportedSprFormat(
+                "Sprite is not a DDS-atlas .spr".to_string(),
+            ));
+        }
+        let meta = self
+            .dds_frames
+            .get(frame_idx)
+            .ok_or(RenderError::SprFrameIndexOutOfBounds {
+                index: frame_idx,
+                count: self.dds_frames.len(),
+            })?;
+        let img = decode_dds(dds_bytes)?;
+        let out_w = if meta.width > 0 {
+            u32::from(meta.width).min(img.width)
+        } else {
+            img.width
+        };
+        let out_h = if meta.height > 0 {
+            u32::from(meta.height).min(img.height)
+        } else {
+            img.height
+        };
+        let rgba = if out_w == img.width && out_h == img.height {
+            img.rgba
+        } else {
+            let mut cropped = vec![0u8; (out_w as usize) * (out_h as usize) * 4];
+            let src_stride = (img.width as usize) * 4;
+            let dst_stride = (out_w as usize) * 4;
+            for y in 0..out_h as usize {
+                cropped[y * dst_stride..(y + 1) * dst_stride]
+                    .copy_from_slice(&img.rgba[y * src_stride..y * src_stride + dst_stride]);
+            }
+            cropped
+        };
+        Ok(DecodedSprFrame {
+            width: out_w as u16,
+            height: out_h as u16,
+            offset_x: meta.offset_x,
+            offset_y: meta.offset_y,
+            rgba,
+        })
+    }
+}
+
+/// 4-byte DDS file signature (`"DDS "`).
+pub const DDS_MAGIC: [u8; 4] = *b"DDS ";
+/// Standard DirectDraw Surface header size (4-byte magic + 124-byte `DDS_HEADER`).
+pub const DDS_HEADER_SIZE: usize = 128;
+
+/// Decodes a DirectDraw Surface (`.dds`) buffer (DXT1/DXT3/DXT5 and uncompressed RGB/BGR/RGBA/BGRA) into RGBA8.
+pub fn decode_dds(bytes: &[u8]) -> Result<crate::tga::DecodedImage, RenderError> {
+    if bytes.len() < DDS_HEADER_SIZE || bytes[0..4] != DDS_MAGIC {
+        return Err(RenderError::UnsupportedTextureFormat(
+            "Invalid DDS header or magic".to_string(),
+        ));
+    }
+    let header_size = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+    if header_size != 124 {
+        return Err(RenderError::CorruptedTexture(format!(
+            "Unexpected DDS_HEADER dwSize: {header_size}"
+        )));
+    }
+    let height = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
+    let width = u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    if width == 0 || height == 0 {
+        return Ok(crate::tga::DecodedImage {
+            width,
+            height,
+            rgba: Vec::new(),
+        });
+    }
+
+    let pf_size = u32::from_le_bytes([bytes[76], bytes[77], bytes[78], bytes[79]]);
+    if pf_size != 32 {
+        return Err(RenderError::CorruptedTexture(format!(
+            "Unexpected DDS_PIXELFORMAT dwSize: {pf_size}"
+        )));
+    }
+    let pf_flags = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]);
+    let four_cc = &bytes[84..88];
+    let rgb_bit_count = u32::from_le_bytes([bytes[88], bytes[89], bytes[90], bytes[91]]);
+    let r_mask = u32::from_le_bytes([bytes[92], bytes[93], bytes[94], bytes[95]]);
+    let a_mask = u32::from_le_bytes([bytes[104], bytes[105], bytes[106], bytes[107]]);
+    let payload = &bytes[DDS_HEADER_SIZE..];
+
+    let total_pixels = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or_else(|| RenderError::CorruptedTexture("DDS pixel count overflow".to_string()))?;
+    let mut rgba = vec![0u8; total_pixels * 4];
+
+    const DDPF_FOURCC: u32 = 0x4;
+    const DDPF_RGB: u32 = 0x40;
+
+    if (pf_flags & DDPF_FOURCC) != 0 {
+        let blocks_w = (width as usize).div_ceil(4);
+        let blocks_h = (height as usize).div_ceil(4);
+        let block_bytes = match four_cc {
+            b"DXT1" => 8usize,
+            b"DXT3" | b"DXT5" => 16usize,
+            _ => {
+                return Err(RenderError::UnsupportedTextureFormat(format!(
+                    "Unsupported DDS FourCC: {:?}",
+                    String::from_utf8_lossy(four_cc)
+                )));
+            }
+        };
+        let expected = blocks_w * blocks_h * block_bytes;
+        if payload.len() < expected {
+            return Err(RenderError::CorruptedTexture(format!(
+                "Truncated DDS payload: got {} bytes, expected {expected}",
+                payload.len()
+            )));
+        }
+
+        for by in 0..blocks_h {
+            for bx in 0..blocks_w {
+                let block = &payload[(by * blocks_w + bx) * block_bytes..];
+                let texels = match four_cc {
+                    b"DXT1" => decode_dxt1_block(block, true),
+                    b"DXT3" => decode_dxt3_block(block),
+                    b"DXT5" => decode_dxt5_block(block),
+                    _ => unreachable!(),
+                };
+                for py in 0..4usize {
+                    let y = by * 4 + py;
+                    if y >= height as usize {
+                        continue;
+                    }
+                    for px in 0..4usize {
+                        let x = bx * 4 + px;
+                        if x >= width as usize {
+                            continue;
+                        }
+                        let dst = (y * width as usize + x) * 4;
+                        rgba[dst..dst + 4].copy_from_slice(&texels[py * 4 + px]);
+                    }
+                }
+            }
+        }
+    } else if (pf_flags & DDPF_RGB) != 0 && matches!(rgb_bit_count, 24 | 32) {
+        let bpp = (rgb_bit_count / 8) as usize;
+        let expected = total_pixels * bpp;
+        if payload.len() < expected {
+            return Err(RenderError::CorruptedTexture(format!(
+                "Truncated uncompressed DDS payload: got {} bytes, expected {expected}",
+                payload.len()
+            )));
+        }
+        let is_rgba_order = r_mask == 0x0000_00FF;
+        for i in 0..total_pixels {
+            let src = &payload[i * bpp..];
+            let (r, g, b) = if is_rgba_order {
+                (src[0], src[1], src[2])
+            } else {
+                (src[2], src[1], src[0])
+            };
+            let a = if bpp == 4 && a_mask != 0 { src[3] } else { 255 };
+            rgba[i * 4..i * 4 + 4].copy_from_slice(&[r, g, b, a]);
+        }
+    } else {
+        return Err(RenderError::UnsupportedTextureFormat(format!(
+            "Unsupported DDS pixel format flags={pf_flags:#x}, bpp={rgb_bit_count}"
+        )));
+    }
+
+    Ok(crate::tga::DecodedImage {
+        width,
+        height,
+        rgba,
+    })
+}
+
+#[inline]
+fn rgb565_to_rgb8(c: u16) -> [u8; 3] {
+    let r5 = ((c >> 11) & 0x1f) as u8;
+    let g6 = ((c >> 5) & 0x3f) as u8;
+    let b5 = (c & 0x1f) as u8;
+    [
+        (r5 << 3) | (r5 >> 2),
+        (g6 << 2) | (g6 >> 4),
+        (b5 << 3) | (b5 >> 2),
+    ]
+}
+
+fn decode_dxt1_block(block: &[u8], allow_punchthrough: bool) -> [[u8; 4]; 16] {
+    let c0_raw = u16::from_le_bytes([block[0], block[1]]);
+    let c1_raw = u16::from_le_bytes([block[2], block[3]]);
+    let c0 = rgb565_to_rgb8(c0_raw);
+    let c1 = rgb565_to_rgb8(c1_raw);
+    let mut palette = [[0u8; 4]; 4];
+    palette[0] = [c0[0], c0[1], c0[2], 255];
+    palette[1] = [c1[0], c1[1], c1[2], 255];
+    if !allow_punchthrough || c0_raw > c1_raw {
+        for ch in 0..3 {
+            palette[2][ch] = ((2 * u16::from(c0[ch]) + u16::from(c1[ch])) / 3) as u8;
+            palette[3][ch] = ((u16::from(c0[ch]) + 2 * u16::from(c1[ch])) / 3) as u8;
+        }
+        palette[2][3] = 255;
+        palette[3][3] = 255;
+    } else {
+        for ch in 0..3 {
+            palette[2][ch] = ((u16::from(c0[ch]) + u16::from(c1[ch])) / 2) as u8;
+        }
+        palette[2][3] = 255;
+        palette[3] = [0, 0, 0, 0];
+    }
+    let indices = u32::from_le_bytes([block[4], block[5], block[6], block[7]]);
+    let mut out = [[0u8; 4]; 16];
+    for (i, px) in out.iter_mut().enumerate() {
+        let idx = ((indices >> (i * 2)) & 0x3) as usize;
+        *px = palette[idx];
+    }
+    out
+}
+
+fn decode_dxt3_block(block: &[u8]) -> [[u8; 4]; 16] {
+    let mut out = decode_dxt1_block(&block[8..16], false);
+    for (i, px) in out.iter_mut().enumerate() {
+        let byte = block[i / 2];
+        let a4 = if i % 2 == 0 { byte & 0x0f } else { byte >> 4 };
+        px[3] = (a4 << 4) | a4;
+    }
+    out
+}
+
+fn decode_dxt5_block(block: &[u8]) -> [[u8; 4]; 16] {
+    let mut out = decode_dxt1_block(&block[8..16], false);
+    let a0 = block[0];
+    let a1 = block[1];
+    let mut alphas = [0u8; 8];
+    alphas[0] = a0;
+    alphas[1] = a1;
+    if a0 > a1 {
+        for i in 1..=6usize {
+            alphas[i + 1] = (((7 - i) * usize::from(a0) + i * usize::from(a1)) / 7) as u8;
+        }
+    } else {
+        for i in 1..=4usize {
+            alphas[i + 1] = (((5 - i) * usize::from(a0) + i * usize::from(a1)) / 5) as u8;
+        }
+        alphas[6] = 0;
+        alphas[7] = 255;
+    }
+    let mut bits: u64 = 0;
+    for (i, &b) in block[2..8].iter().enumerate() {
+        bits |= u64::from(b) << (i * 8);
+    }
+    for (i, px) in out.iter_mut().enumerate() {
+        let idx = ((bits >> (i * 3)) & 0x7) as usize;
+        px[3] = alphas[idx];
+    }
+    out
 }
 
 #[cfg(test)]
@@ -766,5 +1058,74 @@ mod tests {
             spr.decode_frame(0),
             Err(RenderError::UnsupportedSprFormat(_))
         ));
+
+        assert_eq!(
+            spr.external_dds_path(r"\spr\fx\test.spr", 0).unwrap(),
+            r"\spr\fx\test.dds"
+        );
+        assert_eq!(
+            spr.external_dds_path(r"\spr\fx\test.spr", 1).unwrap(),
+            r"\spr\fx\test_1.dds"
+        );
+    }
+
+    fn build_dds_header(
+        w: u32,
+        h: u32,
+        flags: u32,
+        four_cc: [u8; 4],
+        bpp: u32,
+        r_mask: u32,
+        a_mask: u32,
+    ) -> Vec<u8> {
+        let mut out = vec![0u8; DDS_HEADER_SIZE];
+        out[0..4].copy_from_slice(&DDS_MAGIC);
+        out[4..8].copy_from_slice(&124u32.to_le_bytes());
+        out[12..16].copy_from_slice(&h.to_le_bytes());
+        out[16..20].copy_from_slice(&w.to_le_bytes());
+        out[76..80].copy_from_slice(&32u32.to_le_bytes());
+        out[80..84].copy_from_slice(&flags.to_le_bytes());
+        out[84..88].copy_from_slice(&four_cc);
+        out[88..92].copy_from_slice(&bpp.to_le_bytes());
+        out[92..96].copy_from_slice(&r_mask.to_le_bytes());
+        out[104..108].copy_from_slice(&a_mask.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn test_decode_dds_dxt1_dxt3_dxt5_and_uncompressed() {
+        // DXT1 4x4 solid red (c0 = 0xF800, c1 = 0x0000, all indices = 0)
+        let mut dxt1 = build_dds_header(4, 4, 0x4, *b"DXT1", 0, 0, 0);
+        dxt1.extend_from_slice(&0xF800u16.to_le_bytes());
+        dxt1.extend_from_slice(&0u16.to_le_bytes());
+        dxt1.extend_from_slice(&0u32.to_le_bytes());
+        let img1 = decode_dds(&dxt1).expect("decode DXT1");
+        assert_eq!(img1.width, 4);
+        assert_eq!(img1.height, 4);
+        assert_eq!(&img1.rgba[0..4], &[255, 0, 0, 255]);
+
+        // DXT3 4x4 green with explicit 4-bit alpha 0x8 -> 0x88
+        let mut dxt3 = build_dds_header(4, 4, 0x4, *b"DXT3", 0, 0, 0);
+        dxt3.extend_from_slice(&[0x88; 8]);
+        dxt3.extend_from_slice(&0x07E0u16.to_le_bytes());
+        dxt3.extend_from_slice(&0u16.to_le_bytes());
+        dxt3.extend_from_slice(&0u32.to_le_bytes());
+        let img3 = decode_dds(&dxt3).expect("decode DXT3");
+        assert_eq!(&img3.rgba[0..4], &[0, 255, 0, 0x88]);
+
+        // DXT5 4x4 blue with alpha0 = 200, index = 0
+        let mut dxt5 = build_dds_header(4, 4, 0x4, *b"DXT5", 0, 0, 0);
+        dxt5.extend_from_slice(&[200, 100, 0, 0, 0, 0, 0, 0]);
+        dxt5.extend_from_slice(&0x001Fu16.to_le_bytes());
+        dxt5.extend_from_slice(&0u16.to_le_bytes());
+        dxt5.extend_from_slice(&0u32.to_le_bytes());
+        let img5 = decode_dds(&dxt5).expect("decode DXT5");
+        assert_eq!(&img5.rgba[0..4], &[0, 0, 255, 200]);
+
+        // Uncompressed 32-bit BGRA 2x1
+        let mut bgra = build_dds_header(2, 1, 0x41, [0; 4], 32, 0x00FF_0000, 0xFF00_0000);
+        bgra.extend_from_slice(&[10, 20, 30, 250, 40, 50, 60, 128]);
+        let img_bgra = decode_dds(&bgra).expect("decode BGRA DDS");
+        assert_eq!(&img_bgra.rgba, &[30, 20, 10, 250, 60, 50, 40, 128]);
     }
 }

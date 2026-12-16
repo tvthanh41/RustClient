@@ -655,6 +655,59 @@ impl GpuSkinnedVertex {
     }
 }
 
+/// Maximum number of dynamic point lights supported in `skinned_mesh.wgsl` (`@group(0) @binding(1)`).
+pub const MAX_POINT_LIGHTS: usize = 8;
+
+/// Single dynamic point light entry passed inside [`PointLightsUniform`].
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuPointLight {
+    /// World-space position `[x, y, z]` and attenuation radius `[w]`.
+    pub pos_radius: [f32; 4],
+    /// Linear RGB color `[r, g, b]` and intensity multiplier `[w]`.
+    pub color_intensity: [f32; 4],
+}
+
+impl Default for GpuPointLight {
+    fn default() -> Self {
+        Self {
+            pos_radius: [0.0; 4],
+            color_intensity: [0.0, 0.0, 0.0, 1.0],
+        }
+    }
+}
+
+/// Dynamic point-light array uniform bound at `@group(0) @binding(1)` in `skinned_mesh.wgsl`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct PointLightsUniform {
+    /// Active light count in `count[0]` (`0..=8`), padded to 16 bytes for WGSL std140.
+    pub count: [u32; 4],
+    /// Fixed array of up to 8 dynamic point lights.
+    pub lights: [GpuPointLight; MAX_POINT_LIGHTS],
+}
+
+impl Default for PointLightsUniform {
+    fn default() -> Self {
+        Self {
+            count: [0; 4],
+            lights: [GpuPointLight::default(); MAX_POINT_LIGHTS],
+        }
+    }
+}
+
+impl PointLightsUniform {
+    /// Builds a uniform payload from up to [`MAX_POINT_LIGHTS`] active point lights.
+    #[must_use]
+    pub fn from_lights(lights: &[GpuPointLight]) -> Self {
+        let mut out = Self::default();
+        let active = lights.len().min(MAX_POINT_LIGHTS);
+        out.count[0] = active as u32;
+        out.lights[..active].copy_from_slice(&lights[..active]);
+        out
+    }
+}
+
 /// Global scene uniforms passed to `skinned_mesh.wgsl` at `@group(0) @binding(0)`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -745,6 +798,7 @@ pub struct EntityRenderPipeline {
 
     /// Persistent scene-level uniform buffers and group-0 BindGroups.
     scene_buffer: wgpu::Buffer,
+    point_lights_buffer: wgpu::Buffer,
     scene_bind_group: wgpu::BindGroup,
     unlit_scene_buffer: wgpu::Buffer,
     unlit_scene_bind_group: wgpu::BindGroup,
@@ -838,20 +892,32 @@ impl EntityRenderPipeline {
                 ],
             });
 
-        // 3. Skinned Mesh Bind Group Layout 0 (Scene Uniforms)
+        // 3. Skinned Mesh Bind Group Layout 0 (Scene Uniforms + Point Lights)
         let scene_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("jx2_skinned_scene_bind_group_layout"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
                     },
-                    count: None,
-                }],
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
             });
 
         // 4. Skinned Mesh Bind Group Layout 1 (Model Uniforms, Bone Palette, Texture, Sampler)
@@ -1133,18 +1199,30 @@ impl EntityRenderPipeline {
         let cached_slab_generations = (model_slab.generation, bone_storage.generation);
 
         let default_scene = SkinnedSceneUniforms::default();
+        let default_lights = PointLightsUniform::default();
         let scene_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("jx2_skinned_scene_uniform_buf"),
             contents: bytemuck::bytes_of(&default_scene),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
+        let point_lights_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("jx2_skinned_point_lights_uniform_buf"),
+            contents: bytemuck::bytes_of(&default_lights),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
         let scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("jx2_skinned_scene_bg"),
             layout: &scene_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: scene_buffer.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: scene_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: point_lights_buffer.as_entire_binding(),
+                },
+            ],
         });
 
         let unlit_scene_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1152,13 +1230,25 @@ impl EntityRenderPipeline {
             contents: bytemuck::bytes_of(&default_scene),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
+        let unlit_point_lights_buffer =
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("jx2_skinned_unlit_point_lights_uniform_buf"),
+                contents: bytemuck::bytes_of(&default_lights),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
         let unlit_scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("jx2_skinned_unlit_scene_bg"),
             layout: &scene_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: unlit_scene_buffer.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: unlit_scene_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: unlit_point_lights_buffer.as_entire_binding(),
+                },
+            ],
         });
 
         let default_camera = CameraUniform {
@@ -1212,6 +1302,7 @@ impl EntityRenderPipeline {
             cached_slab_generations,
             model_bind_group_creates: 0,
             scene_buffer,
+            point_lights_buffer,
             scene_bind_group,
             unlit_scene_buffer,
             unlit_scene_bind_group,
@@ -1241,6 +1332,18 @@ impl EntityRenderPipeline {
             last_frame_vb_binds: 0,
             last_frame_ib_binds: 0,
         }
+    }
+
+    /// Updates dynamic point lights (`@group(0) @binding(1)`) for lit skinned/static meshes.
+    pub fn set_point_lights(&self, queue: &wgpu::Queue, lights: &[GpuPointLight]) {
+        let uniform = PointLightsUniform::from_lights(lights);
+        queue.write_buffer(&self.point_lights_buffer, 0, bytemuck::bytes_of(&uniform));
+    }
+
+    /// Clears dynamic point lights (`count = 0`).
+    pub fn clear_point_lights(&self, queue: &wgpu::Queue) {
+        let uniform = PointLightsUniform::default();
+        queue.write_buffer(&self.point_lights_buffer, 0, bytemuck::bytes_of(&uniform));
     }
 
     /// Returns a snapshot of internal GPU cache, uniform slab, and sprite batch metrics.
@@ -2471,11 +2574,15 @@ impl EntityRenderPipeline {
                     .flatten()
                     .or(inputs.fallback_hash);
                 let effective_tex_key = tex_hash.filter(|&h| tex_cache.get_view(h).is_some());
-                let blend_mode = inputs
-                    .material
-                    .and_then(|m| m.subsets.get(mat_idx))
-                    .map(resolve_subset_blend_mode)
-                    .unwrap_or(inputs.fallback_blend);
+                let blend_mode = if inputs.fallback_blend == BlendMode::AlphaBlend {
+                    BlendMode::AlphaBlend
+                } else {
+                    inputs
+                        .material
+                        .and_then(|m| m.subsets.get(mat_idx))
+                        .map(resolve_subset_blend_mode)
+                        .unwrap_or(inputs.fallback_blend)
+                };
                 out.push(SubsetDraw {
                     index_start,
                     index_count,
@@ -3218,5 +3325,77 @@ mod tests {
                 expected_screen.y
             );
         }
+    }
+
+    #[test]
+    fn push_subset_draws_honors_alpha_blend_override_over_opaque_material() {
+        use crate::material::{D3dMaterial, MaterialFile, MaterialSubset, MaterialSubsetFlags};
+        use crate::mesh::{MeshId, MeshSubset, MeshVertex};
+
+        let mesh = MeshFile {
+            id: MeshId(1),
+            vertices: vec![
+                MeshVertex {
+                    position: [0.0, 0.0, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    uv: [0.0, 0.0],
+                    bone_indices: [0; 4],
+                    bone_weights: [0.0; 4],
+                },
+                MeshVertex {
+                    position: [1.0, 0.0, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    uv: [1.0, 0.0],
+                    bone_indices: [0; 4],
+                    bone_weights: [0.0; 4],
+                },
+                MeshVertex {
+                    position: [0.0, 1.0, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    uv: [0.0, 1.0],
+                    bone_indices: [0; 4],
+                    bone_weights: [0.0; 4],
+                },
+            ],
+            indices: vec![0, 1, 2],
+            subsets: vec![MeshSubset {
+                material_id: 0,
+                index_start: 0,
+                index_count: 3,
+            }],
+            bones: Vec::new(),
+            sockets: Vec::new(),
+            max_blend_weights_per_vertex: 0,
+        };
+        let material = MaterialFile {
+            subsets: vec![MaterialSubset {
+                material: D3dMaterial::default(),
+                flags: MaterialSubsetFlags(0),
+                stages: Vec::new(),
+            }],
+        };
+        let ctx = match crate::GraphicsContext::new_headless(32, 32, crate::RenderConfig::default())
+        {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        let tex_cache = EntityTextureCache::new(ctx.device(), ctx.queue());
+        let mut out = Vec::new();
+        let (_start, _end) = EntityRenderPipeline::push_subset_draws(
+            &mut out,
+            &tex_cache,
+            SubsetDrawInputs {
+                mesh: &mesh,
+                material: Some(&material),
+                subset_texture_hashes: &[None],
+                fallback_hash: None,
+                fallback_blend: BlendMode::AlphaBlend,
+                model_offset: 0,
+                wrap_mode: TextureWrapMode::Repeat,
+            },
+        );
+        drop(ctx);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].blend_mode, BlendMode::AlphaBlend);
     }
 }
