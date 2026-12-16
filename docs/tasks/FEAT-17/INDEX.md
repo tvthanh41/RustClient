@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 15 | 14 | 0 | 1 |
+| 16 | 14 | 0 | 2 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -23,3 +23,4 @@
 | [TASK-17-10-01](Task-17-10-01.md) | Inspect stalling players on world `LeftClick` character-body hits | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-17-03-01](Task-17-03-01.md) |
 | [TASK-17-06-01](Task-17-06-01.md) | Render Party HUD tooltip topmost and align player body picking with reconciler offset | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-17-10-01](Task-17-10-01.md) |
 | [TASK-17-11](Task-17-11.md) | Wire Trade Yinpiao Extra Currency, Carry Fields, `BtnHelp` & Stall Message Controls (`BtnViewMessage`/`BtnLeftMessage`) (`Origin: R-08B`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | [ ] Planned | [TASK-14-11](../FEAT-14/Task-14-11.md), [TASK-15-34](Task-15-34.md) |
+| [TASK-17-12](Task-17-12.md) | Unify Friends/Blacklist State, Wire S2C 0xa6 / C2S 0x69 Mail, Chat Policies & Emote Tables (`Origin: R-12A`) | `[Complexity: High]` (`Neon - High`) | [ ] Planned | [TASK-05-18](../FEAT-05/Task-05-18.md), [TASK-05-19](../FEAT-05/Task-05-19.md) |

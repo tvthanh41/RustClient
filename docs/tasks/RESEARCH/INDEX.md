@@ -2,7 +2,7 @@
 
 - **Source Catalog:** [`docs/evidence/client-feature-gap-and-parity-catalog.md`](../../evidence/client-feature-gap-and-parity-catalog.md)
 - **Process:** [`docs/06_RESEARCH_TASK_FRAMEWORK.md`](../../06_RESEARCH_TASK_FRAMEWORK.md)
-- **Aggregate Counts:** Total: `25` | Completed: `14` | Closed (Invalidated/Resolved): `0` | In Progress: `0` | Planned: `11`
+- **Aggregate Counts:** Total: `25` | Completed: `15` | Closed (Invalidated/Resolved): `0` | In Progress: `0` | Planned: `10`
 
 ## Research Queue & Status
 
@@ -22,7 +22,7 @@
 | [R-09](R-09.md) | `P1` | Combat Modifiers, Extended Cast Costs, Skill Chaining, Traps, PK & Procedural Lua | — | `FEAT-13`, `FEAT-18` | `[x]` Completed | — |
 | [R-10](R-10.md) | `P1` | World Entity Sync (`0x23..0x27`), `NpcDoing 13..=28`, Remote `KPlayer` & Tables | — | `FEAT-11`, `FEAT-12` | `[x]` Completed | — |
 | [R-11](R-11.md) | `P1` | Character Progression Systems (Pet, Meridian, Fair, LeftPearl, Momentum, Collection, Charm, Gu) | `U-GAP-5` | `FEAT-11`, `FEAT-14`, `FEAT-15` | `[x]` Completed | R-06A |
-| [R-12A](R-12A.md) | `P1` | Friends, Blacklist, Mail & Chat Systems | `U-GAP-5` | `FEAT-17`, `FEAT-15` | `[ ]` Planned | R-06A, R-06B |
+| [R-12A](R-12A.md) | `P1` | Friends, Blacklist, Mail & Chat Systems | `U-GAP-5` | `FEAT-17`, `FEAT-15` | `[x]` Completed | R-06A, R-06B |
 | [R-12B](R-12B.md) | `P1` | Guild (Tong), Party, Marriage & Master-Prentice Systems | `U-GAP-5` | `FEAT-17`, `FEAT-15` | `[ ]` Planned | R-06A, R-06B |
 | [R-13](R-13.md) | `P1` | Quests, Triggers, Dialogs, Bounty/Guides/Dice & Client Automation | — | `FEAT-16`, `FEAT-18`, `FEAT-15` | `[ ]` Planned | — |
 | [R-14](R-14.md) | `P1` | Map Search, Regional Links, Minimap Controls, Dynamic Obstacles & Pathfinding | — | `FEAT-12`, `FEAT-15` | `[ ]` Planned | — |
