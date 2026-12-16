@@ -335,3 +335,9 @@ $s = 'D:\Games\Volam\Dev2021\GameServer2021\SO2GameSvrD_unpacked.bin'
    - Actual unsellable gating lives in `KBuySell::Sell` (`0x006fda1c..0x006fda45`) via `KItem::CanOperate(item, 1, 0, 0)` (`0x0074df46` -> jump table `0x013e81f0[1] = 0x0074dfa9`, checking item restriction bitflags such as `0x10` / `0x20000`).
    - When `[item+0x62c] == 0` and template `max_dur` (`[rbp-0x7c]`) `<= 0`, `0x0074def2` sets price to `0`; when `max_dur > 0`, `0x0074de64..0x0074def0` applies overflow-safe durability scaling (`if base_price / 5 > max_dur { (base_price / max_dur) * cur_dur } else { (base_price * cur_dur) / max_dur }`) before dividing by `1` (if `([item+0x624] & 1) != 0`) or `2`.
 3. **`KUiExtendBox` INI note (`U-1`, `observed`):** `z_unpacked.exe` references `"扩展箱子.ini"` (`0x00893d40`), whose `\ui\第三版\扩展箱子.ini` hash (`0x80590a1c`) is absent from `ui.pak` / `update_c.pak` (further confirming `KUiExtendBox` is unused in this client build).
+
+## Addendum (2026-12-16) — `S2C 0x7a` (`BattleReportSync`) vs `S2C 0x28/08` (`SendScript2Client`) Correction
+
+1. **Line 309 protocol correction (`observed`):** `SO2GameSvrD 0x006505a2` (`S2C 0x7a`) emits `_PlayerBattleRankS` (`0x01476880`) via `0x00a2c976` as binary **`BattleReportSync`** (client `0x004e3fa0 -> CDC 0x7c -> 0x0063491e -> KUiBattle 0x006c4210(1) -> 0x0072c880`), **not** `DoScript` / `EquipShop` open.
+2. **Actual `EquipShop` trigger path (`observed`):** `script\equip_shop\equip_shop_head.lua:89,93` calls `SendScript2Client("Open([[EquipShop]], ...)")`, which routes through **`S2C 0x28 msg_type == 8`** (`0x004e543c -> CDC 0x8d -> 0x00634f14 -> KShortcutKeyCentre::ExcuteScript 0x00644770 -> Lua Open 0x0064b250` table `0x008fbba0` index `0x2e: "EquipShop"` -> `KUiEquipShop::OpenWindow 0x006652a0`).
+3. See [`server-driven-ui-and-s2c-multiplexers.md`](server-driven-ui-and-s2c-multiplexers.md) §1 for full proof and the 70-entry Lua `Open(...)` table.

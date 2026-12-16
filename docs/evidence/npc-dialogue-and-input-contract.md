@@ -123,3 +123,11 @@ Get-FileHash -Algorithm SHA256 $z, $s, `
    - `+0x06..+0x0a`: `u32` (copied to `[page+0x484]`), **`+0x0a`: `u8 b_str_id`** (NOT `+0x0c`), **`+0x0b`: `u8 page_count`**, **`+0x0c`: `u8 b_callback_flag`** (sets `[page+0x482] = 1` when `== 1`), `+0x0e..`: pipe-separated pages.
 3. **`F5` `learnskill` authoritative skill sync opcode (§4, `observed`):**
    - `LearnSkill(id)` / `LevelUpSkill(id)` sync learned skill levels via **`S2C 0x32` subtype `0x03`** (`Fixed(6)`, `0x004e7c16`; see [`combat-learned-skill-sync.md`](combat-learned-skill-sync.md) Addendum), **NOT `S2C 0x40`**.
+
+## Addendum (2026-12-16) — `Talk` `b_callback`, `Say` `str_id`, and `KUiCountDown` Semantics
+
+See [`docs/evidence/server-driven-ui-and-s2c-multiplexers.md`](server-driven-ui-and-s2c-multiplexers.md) §2 & §6 for full anchors.
+
+1. **`S2C 0x28` `Talk` `b_callback == 1` (`observed`):** `0x004be830` stores `[+0x482] = 1` and `[+0x484] = dw_param` (`+0x06..+0x0a`). Closing `KUiInformation2` (`0x00650900`) calls `OperationRequest(0x14, dw_param, 0)` -> `0x00419044` -> `0x004bf1e0`, emitting 10-byte `C2S 0x55` (`sub_opcode = 0x01`, `param1 = 0`, `param2 = dw_param`). `b_str_id != 0` resolves text via `0x00457b40`.
+2. **`S2C 0x28` `Say` `b_str_id != 0` (`observed`):** `0x004bebe0` (`0x004bed4f`) reads `u32 str_id` at `+0x0e..+0x12` (resolved via `0x00457b40`), followed by pipe-separated options starting at `+0x12`.
+3. **`S2C 0x7c` `KUiCountDown` (`0x00655600..0x00656780`, `倒计时.ini`) (`observed`):** `duration_or_flag` (`+0x05 u16`) is in **seconds** (`[+0x918]`, ticked via `_time64` at `0x006558c0..0x00655954`). On expiry, `KUiCountDown` closes locally (`0x006555c0(0)`) **without** sending `C2S 0x53` (contradicting the current `npc_dialog.rs:267-277` timeout auto-submit). `FirstBtn` (`+0x430`) sends `choice = 1`; `BtnClose` (`+0x6a4`) sends `choice = 0` via `OperationRequest(0x87)` (`0x0041b164`) -> 6-byte `C2S 0x53` `[0x53, choice:u8, callback_id:u32 LE]`, guarded by one-shot `[+0xb30]`.

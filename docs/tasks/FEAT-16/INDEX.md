@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 20 | 20 | 0 | 0 |
+| 21 | 20 | 0 | 1 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -28,3 +28,4 @@
 | [TASK-16-05-01](Task-16-05-01.md) | Align `npc_dialog_screen_tests::test_8` occlusion check with `KUiMsgSel` `WL_TOPMOST` layering | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | [TASK-16-05](Task-16-05.md) |
 | [TASK-16-02-03](Task-16-02-03.md) | Hide legacy Party HUD while `KUiEquipShop` is open | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | [TASK-16-02-02](Task-16-02-02.md) |
 | [TASK-16-02-04](Task-16-02-04.md) | Purge queued `C2S 0x55/0x03` `KUiEquipShop` exchange packets in `clear_shop_packets` | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | [TASK-16-02-02](Task-16-02-02.md) |
+| [TASK-16-07](Task-16-07.md) | Wire S2C 0x28 Talk callback, msg_type 5..=8 audio/DoScript Lua dispatch & S2C 0x7a BattleReport routing (`Origin: R-03`) | `[Complexity: Medium]` (`Neon`) | [ ] Planned | [TASK-05-15](../FEAT-05/Task-05-15.md) |

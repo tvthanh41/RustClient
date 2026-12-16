@@ -91,3 +91,10 @@ Frame `\ui\第三版\秘笈.ini` (`0xe6150d9f`, `ui.pak`, `3,526` B, relative to
 - **D4 (`crates/jx2-screens/src/host/skill_screen.rs` `draw_legacy_f5_book_tab`):** Never draws `ImgKey_0..2`, `TxtDescrib_0..2`, `ObjSkill`, or `ListArticle`; never wires `BtnUp`/`BtnDown`/`Scroll` or `TxtDescrib` hover tooltips; renders `book_level / 100` in `TxtProgress`/`Progress` instead of `cur_practice / next_level_practice`.
 - **`U-BK-1`:** Source of player bonus `0x18a` (`state_add_book_attribute_value`) in `GameSession` / `WorldState` (defaults safely to `0` when absent; owned by future status/equip attribute pass).
 - **`U-BK-2`:** Sync tag for player unspent practice points (`GetGameData(0)+0xb0` for `TxtPractice`; keep existing book-practice fallback until mapped).
+
+## Addendum (2026-12-16) — `U-BK-1` Closed (`S2C 0x34` Tag `0x70` -> `attr 0x18a`)
+
+See [`docs/evidence/server-driven-ui-and-s2c-multiplexers.md`](server-driven-ui-and-s2c-multiplexers.md) §5 for full `S2C 0x34` tag resolution.
+
+1. **`U-BK-1` resolved (`observed`):** `S2C 0x34` tag `0x70` (`z_unpacked.exe` `0x0050a1be`) writes `attr 0x18a` on the player and fires `CDC(0x53, 0xb/0x9, 0)`. `0x00421fc0` (`state_add_book_attribute_value`) is `GetAttr(int)`. `crates/jx2-world/src/sync.rs:875` already populates `entity_attr(_, 0x18a)`.
+2. **Wiring contract (`TASK-05-15`):** `crates/jx2-app/src/game_session.rs:1145` replaces `const BONUS_0X18A: i32 = 0` with `self.world.entity_attr(local_npc, 0x18a).unwrap_or(0)`, and updates the `U-BK-1` comment at `crates/jx2-ui/src/item_screen.rs:3025`.

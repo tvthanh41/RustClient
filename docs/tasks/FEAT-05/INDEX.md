@@ -31,5 +31,6 @@
 
 ### Phase 7: Post-FEAT-23 Parity Remediation
 - [ ] [`Task-05-14.md`](./Task-05-14.md) — Add IBShop wire codecs (`C2S 0x55/0x00`, `C2S 0x26/0x21,0x23`, `S2C 0x71`, `S2C 0x74`, `S2C 0x32/0x24`).
+- [ ] [`Task-05-15.md`](./Task-05-15.md) — Authoritative `OpenUiSync` IDs (`0x00..=0x15`), `S2C 0x28` binary `str_id`/`dw_param`, `S2C 0x7a` `BattleReportSync`, `S2C 0x34` tags + `U-BK-1` (`Origin: R-03`).
 
 
