@@ -22,7 +22,7 @@
   objdump -d -M intel --start-address=0x00658630 --stop-address=0x00658760 $exe
   objdump -d -M intel --start-address=0x10002d80 --stop-address=0x10003140 $snd
   ```
-- **Used by:** `R-16B`, `TASK-09-05`, `TASK-15-47`
+- **Used by:** `R-16B`, `TASK-09-05`, `TASK-15-47-01`, `TASK-15-47-02`, `TASK-15-47-03`
 
 ---
 
