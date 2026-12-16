@@ -420,4 +420,24 @@ See [`docs/evidence/s2c-opcode-and-opaque-tail-parity.md`](s2c-opcode-and-opaque
 5. **Opaque-tail verdicts (`0x4c, 0x55, 0x80, 0x87, 0x92, 0x9b, 0x9d, 0xa4`):** `0x4c`, `0x9d`, and `0xa4` have 0 opaque bytes (fully typed); `0x87` (`65` B) and `0x92` (`1028` B) have **intentionally opaque tails** (`0x87` copies only 2 B and ignores 62 B; `0x92` `memcpy`s a `0x400`-clamped 1024 B block verbatim); `0x9b` is `count < 100` of 68 B `(name: [u8; 66], kind: u16)` records; `0x80` dispatches UI `sub_cmd 0..=3`; `0x55` forwards to `PIP_CHILD` anti-cheat IPC.
 6. **Output tasks:** `TASK-05-16`, `TASK-05-17`, `TASK-05-18` (`FEAT-05`).
 
+---
+
+## Addendum (2026-12-16) — R-06B C2S Opcode & Action Sub-Table Corrections
+
+See [`docs/evidence/c2s-opcode-and-action-subtable-parity.md`](c2s-opcode-and-action-subtable-parity.md) for full binary/source anchors.
+
+1. **`U-GAP-4` 100% CLOSED (`R-06A` S2C + `R-06B` C2S):** `20/84` C2S `RawUnknown` confirmed (`1` pre-game `0x21`, `1` Out-of-Scope `0x49 GamePlugAnti` -> `R-18A`, `9` named no-codec `0x47, 0x4b, 0x52, 0x5f, 0x60, 0x66, 0x67, 0x68, 0x6a`, and `9` `Unverified*`). Complete 84-slot `SO2GameSvrD` `KProtocolProcess` table recovered (`71` handlers + `13` NULL slots).
+2. **`U-23-PROTO-1..3` resolved:**
+   - **`U-23-PROTO-1`:** `0x4f` is active 9 B gateway/network ping-echo of `S2C 0x73` (`z_unpacked.exe 0x004e41f0..0x004e4265`); `0x72` is active Friend/Relation Relay protocol (`VarU32`); remaining `7` slots (`0x2f, 0x4e, 0x56, 0x5d, 0x5e, 0x70, 0x73`) are `NULL` in server `KProtocolProcess` with `0` top-level client builders -> `UnusedNullSlot`.
+   - **Framing bug:** `opcode.rs:357,361,365,373,393` wrongly declare `0x66, 0x67, 0x68, 0x6a, 0x72` as `VariableU16AtOffset1`; both binaries prove **`VariableU32AtOffset1`**.
+   - **`U-23-PROTO-2`:** `C2S 0x72` typed `C2sFriendRelation` (`VariableU32AtOffset1`) with subs `0x00, 0x01, 0x02, 0x03, 0x08, 0x0d` (`friends.rs:375-467` emits `0x02/0x03/0x08` as `RawUnknown`).
+   - **`U-23-PROTO-3`:** Both `[0x26, 0x68]`/`[0x26, 0x6a]` (`0x005086c0`/`0x0050d120`) **and** top-level `C2S 0x68` (`0x0043df00..0x0043eb65`, 11 builders, 17 subs) / top-level `C2S 0x6a` (`0x00559360`, 20 B, 6 subs) exist independently.
+3. **Sub-table corrections:**
+   - **`C2S 0x26` (`0x006648f8`):** `111` slots (`0x00..=0x6e`: `107` active + `4` no-op `0x09,0x0a,0x0b,0x13`); Rust maps `28` (all called — **`0` orphaned**, refuting `parity-audit-protocol-and-opcodes.md` §5.2), plus `2` owned by `TASK-05-14` (`0x21, 0x23`), leaving `77` active unmapped.
+   - **`C2S 0x48` (`0x0082f906`):** all `31/31` sub-command codecs ALREADY exist (`30` `C2sNewTongHandler` + `0x12` `C2sTongChatSend`, refuting "missing 20"); remaining gap is `18` `SubXX` placeholder names + `3` `Unsupported` returns (`guild.rs:1015,1036,1039` -> `R-12B`).
+   - **`C2S 0x55` (`0x00663e8e`):** `10` active cases (`0x00` `TASK-05-14`, `0x01`/`0x03` mapped, `7` unmapped -> `TASK-05-20`).
+   - **`C2S 0x57` (`0x0066b164`):** `15` cases (`0x06`/`0x0e` named/called, `13` unnamed/unwired -> `TASK-05-20`; UI -> `R-12B`).
+   - **`C2S 0x54` (`0x0066aaa6`):** `8` active ops + `7` default no-ops; all 8 defined in `C2sItemLockOp`, only `0x01`/`0x06` emitted (UI -> `R-08B`).
+4. **Output tasks:** `TASK-05-19`, `TASK-05-20`, `TASK-05-21` (`FEAT-05`).
+
 

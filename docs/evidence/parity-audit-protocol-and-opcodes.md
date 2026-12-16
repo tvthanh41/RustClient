@@ -132,3 +132,14 @@ Additional `RawUnknown` S2C slots in `S2cOpcode`: `0x61(-1)`, `0x63(-1)`, `0x68(
 2. **`S2C 0x9d` (`0x004ee0c0 -> CDC 0xae` at `0x0063573d`):** stores a 32-byte string (`0x00a64eae`), two dwords, and a 1-byte flag (`ds:0x00b8f4f8`); opens no alert dialog.
 3. **`S2C 0x80` (`0x004e40c0 -> CDC 0x81` at `0x00634c57`):** updates non-modal timer gauge `KUiTimeGuage` (`0x00655690`/`0x00657730`, vtable `0x0088c9b4`), not a modal alert dialog.
 4. **`S2C 0x55` (`0x004ec6b0 -> 0x00558950 -> 0x00602b50`):** invokes `CreateProcessA` (`"PIP_CHILD"` at `0x00888878`), not a UI alert dialog.
+
+---
+
+## Addendum (2026-12-16) — U-23-PROTO-1/2/3 Closure (R-06B)
+
+See [`docs/evidence/c2s-opcode-and-action-subtable-parity.md`](c2s-opcode-and-action-subtable-parity.md) for full binary/source anchors (`SO2GameSvrD` `KProtocolProcess` ctor `0x00663124..0x00663a70`: `71` handlers + `13` NULL slots; `z_unpacked.exe` builders).
+
+1. **`U-23-PROTO-1` closed:** `0x4f` is active 9 B gateway/network ping-echo of `S2C 0x73` (`z_unpacked.exe 0x004e41f0..0x004e4265`); `0x72` is active Friend/Relation Relay protocol (`VarU32`, `z_unpacked.exe 0x00418e7c`, `0x00418fa8`, `0x0041983c`); the remaining `7` C2S slots (`0x2f, 0x4e, 0x56, 0x5d, 0x5e, 0x70, 0x73`) are `NULL` in `SO2GameSvrD` `KProtocolProcess` with `0` top-level `SendPackToServer` builders in `z_unpacked.exe` (`0x00507d00` is `[0x26, 0x2f]`, not top-level `0x2f`) -> `UnusedNullSlot`. Framing fix: `opcode.rs:357,361,365,373,393` wrongly declared `0x66, 0x67, 0x68, 0x6a, 0x72` as `VariableU16AtOffset1`; both binaries prove `VariableU32AtOffset1`.
+2. **`U-23-PROTO-2` closed:** `C2S 0x72` is a typed `C2sFriendRelation` (`VariableU32AtOffset1`) carrying subs `0x00, 0x01, 0x02, 0x03, 0x08, 0x0d` (production `friends.rs:375-467` emits `0x02/0x03/0x08` as `RawUnknown`; UI/domain handoff -> `R-12A`).
+3. **`U-23-PROTO-3` closed:** Both `[0x26, 0x68]`/`[0x26, 0x6a]` (`0x005086c0`/`0x0050d120`, 6 B -> server `0x0066582b`/`0x00667e7b`) **and** top-level `C2S 0x68` (`0x0043df00..0x0043eb65`, 11 builders -> server `0x0066c09c -> 0x00c9ec4e`, `VarU32`, 17 subs `0x00..=0x10`) / top-level `C2S 0x6a` (`0x00559360`, 20 B -> server `0x0066a264 -> 0x00de8a5c`, `VarU32`, 6 subs `0x00..=0x05`) exist independently.
+4. **Orphan & sub-table corrections (§5.2):** `C2S 0x26` (`0x006648f8`) has `111` slots (`107` active + `4` no-op `0x09,0x0a,0x0b,0x13`); the previously noted orphaned mapped sub-commands (`0x0d, 0x33, 0x3f..=0x42, 0x67`) all have live production callers (`0` of `28` orphaned), leaving `77` active unmapped (`+2` `TASK-05-14`: `0x21, 0x23`). `C2S 0x48` (`0x0082f906`) already has `31/31` codecs (`30` `C2sNewTongHandler` + `0x12` `C2sTongChatSend`); remaining gap is `18` `SubXX` names + `3` `Unsupported` returns (`guild.rs:1015,1036,1039`). Output tasks: `TASK-05-19`, `TASK-05-20`, `TASK-05-21`.

@@ -35,5 +35,8 @@
 - [ ] [`Task-05-16.md`](./Task-05-16.md) — Rename `S2C 0x70` (`AttributeSetSync`), fix `S2C 0x31` field labels (`+0x2b/+0x2d`, `+0x37`, `+0x54`, `+0x61..`), and type 8 opaque-tail S2C opcodes (`0x4c, 0x55, 0x80, 0x87, 0x92, 0x9b, 0x9d, 0xa4`) (`Origin: R-06A`).
 - [ ] [`Task-05-17.md`](./Task-05-17.md) — `S2C 0x62` full 54-subcommand protocol parity (`21` typed / `5` raw-parsed / `5` no-op / `23` active unhandled) and `0x08` `RelayListReady` `list_kind 10/11` (`Origin: R-06A`).
 - [ ] [`Task-05-18.md`](./Task-05-18.md) — Remaining 58 untasked S2C opcodes (`53` absent + `5` `Unverified*`) and `0xa6` Mail wire codec (`S2cMailEvent`, handoff `R-12A`) (`Origin: R-06A`).
+- [ ] [`Task-05-19.md`](./Task-05-19.md) — C2S `VarU32` framing fixes (`0x66/0x67/0x68/0x6a/0x72`), `0x4f`/`0x72` renames (`PingEcho`/`FriendRelation`), 9 named no-codec C2S codecs (`0x47, 0x4b, 0x52, 0x5f, 0x60, 0x66, 0x67, 0x68, 0x6a`) & `friends.rs`/`arena.rs`/`bounty.rs` `RawUnknown` migration (`Origin: R-06B`).
+- [ ] [`Task-05-20.md`](./Task-05-20.md) — C2S `0x55` (`0x02, 0x04..=0x09`), `0x57` (`0x00..=0x0e`) & `0x48` sub-command naming and orphan wrapper cleanup (`Origin: R-06B`).
+- [ ] [`Task-05-21.md`](./Task-05-21.md) — C2S `0x26` complete 111-subcommand registry & typed builders (`0x00..=0x6e`) (`Origin: R-06B`).
 
 
