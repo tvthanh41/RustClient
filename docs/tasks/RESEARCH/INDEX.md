@@ -2,7 +2,7 @@
 
 - **Source Catalog:** [`docs/evidence/client-feature-gap-and-parity-catalog.md`](../../evidence/client-feature-gap-and-parity-catalog.md)
 - **Process:** [`docs/06_RESEARCH_TASK_FRAMEWORK.md`](../../06_RESEARCH_TASK_FRAMEWORK.md)
-- **Aggregate Counts:** Total: `25` | Completed: `23` | Closed (Invalidated/Resolved): `0` | In Progress: `0` | Planned: `2`
+- **Aggregate Counts:** Total: `25` | Completed: `24` | Closed (Invalidated/Resolved): `0` | In Progress: `0` | Planned: `1`
 
 ## Research Queue & Status
 
@@ -31,5 +31,5 @@
 | [R-16A](R-16A.md) | `P1` | Typography, Rich-Text Sprites, Clickable Links & CJK/GBK Fallback | `U-GAP-7` | `FEAT-08`, `FEAT-10` | `[x]` Completed | — |
 | [R-16B](R-16B.md) | `P1` | Audio Director, Weather/Game Events, Volume Attenuation & Positional SFX | — | `FEAT-09`, `FEAT-15` | `[x]` Completed | — |
 | [R-17](R-17.md) | `P1` | Lua 4.0 VM, `KLuaScript` Bindings, Shortcuts & `ScriptHostCommand` | `U-GAP-8` | `FEAT-18` | `[x]` Completed | — |
-| [R-18A](R-18A.md) | `P2` | Startup/Video Screens, Auth Security (2FA/AntiPlug), Cipher Modes & Network Resilience | `U-GAP-8` | `FEAT-04`, `FEAT-15`, `FEAT-02` | `[ ]` Planned | — |
+| [R-18A](R-18A.md) | `P2` | Startup/Video Screens, Auth Security (2FA/AntiPlug), Cipher Modes & Network Resilience | `U-GAP-8` | `FEAT-04`, `FEAT-15`, `FEAT-02` | `[x]` Completed | — |
 | [R-18B](R-18B.md) | `P2` | VFS Precedence, `UiConfig.ini` / `config.ini` Persistence, IME & Cross-Platform Packaging | — | `FEAT-01`, `FEAT-02`, `FEAT-03`, `FEAT-19` | `[ ]` Planned | — |
