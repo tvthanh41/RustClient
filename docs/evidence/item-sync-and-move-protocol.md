@@ -45,3 +45,12 @@ Multi-byte fields below are little-endian. Opcode direction is part of the contr
   - **Stack merge (`C2S 0x25` with `src.room == 0 || dst.room == 0`):** emits `S2C 0x32/0x01` + `S2C 0x3b` (+ `S2C 0x31` if partial overflow) (+ `S2C 0x32/0x16`).
   - **Session reset (`KItemList::ClearAll` `0x004fe870`):** **`S2C 0x32` subtype `0x20`** (`0x004e84f6`, logout/role-select) and **fresh-login `S2C 0x23`** (`0x004e2a90` when `PlayerSet` is empty). Same-role map-change `S2C 0x23` preserves items.
 - **Reproduce:** `objdump -d -M intel` on `0x004ead20..0x004eae26`, `0x0048a2d0..0x0048a3fe`, `0x004e6610..0x004e6d75`, `0x004e2380..0x004e251c`, `0x004e84f6..0x004e8530`, `0x004e9fed..0x004ea223`, `0x004eb200..0x004eb390` (`z_unpacked.exe`) and `0x0064b422..0x0064be10`, `0x00669f4e..0x00669fde`, `0x00766ffa..0x00768105`, `0x0076ba4a..0x0076bf29`, `0x00770c46..0x00770cb6` (`SO2GameSvrD_unpacked.bin`).
+
+## Addendum (2026-12-16) — S2C 0x31 +0x37/+0x54/+0x61 Field Verification
+
+Static RE of `z_unpacked.exe` `KProtocolProcess::s2cSyncItem` (`0x004e6450`) and its callees:
+
+- **`+0x37` (`padding_37`) is a live boolean flag:** Passed to `0x0052ee20(&item, pkt[0x37])`; if nonzero, calls `0x004b3a00(item, 0x4888a6ff)`; if zero, calls `0x004b3a00(item, 0)`. Value is stored at `[item+0xc18]`.
+- **`+0x54` (`u32`) is timeout/expiration:** Passed directly to `0x004b3a00(item, DWORD [pkt+0x54])`, stored at `[item+0xc18]`.
+- **`+0x61..` (`custom_tail`, length `pkt_len - 0x60`) formats into `[item+0xbe8]`:** Passed to `0x004b39b0(item, pkt+0x61, len)`, which formats non-empty strings into `[item+0xbe8]` via `ds:0x85f168` (`0x873658`). `generator_param` (`+0x38..+0x54`) and `extra_param` (`+0x58..+0x5e`) remain raw arrays with no separate field-level consumer found in `0x004e6450`.
+- **Reproduce:** `objdump -d -M intel --start-address=0x004e6450 --stop-address=0x004e6e00 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (plus `0x0052ee20..0x0052ef00`, `0x004b3a00..0x004b3a80`, `0x004b39b0..0x004b3a00`). Full context: [`s2c-opcode-and-opaque-tail-parity.md`](s2c-opcode-and-opaque-tail-parity.md) §1 Claim 3.

@@ -407,4 +407,17 @@ See [`docs/evidence/legacy-pak-ui-replacement-and-hash-recovery.md`](legacy-pak-
 3. **14-module overlay & seam partition:** All `14` `ParityScreenModule`s paint synthetic overlays; `alerts.rs`/`help.rs` lack `load_layouts()`; `crafting.rs:206` passes `BAGUA_COMPOSE_PANEL_HASH` twice instead of `0x14f2_0c20`; `left_pearl.rs` never opens `0x17b7_46ac`; `mail.rs` never mounts `InBox`/`OutBox`/`MailList`/`Mail` and gates `set_compose_draft` to `#[cfg(test)]`. Already tasked: `ib_shop.rs` (`TASK-15-26`), `parade_item.rs` `selected_entity` (`TASK-15-27`), `help.rs` swallow (`TASK-15-27`/`TASK-15-33`), `alerts.rs` carry/repair (`TASK-15-29`) & countdown state (`TASK-15-32`).
 4. **Output tasks:** `TASK-15-34`, `TASK-15-35`, `TASK-15-36`, `TASK-15-37` (`FEAT-15`).
 
+---
+
+## Addendum (2026-12-16) — R-06A S2C Opcode & Opaque-Tail Parity Corrections
+
+See [`docs/evidence/s2c-opcode-and-opaque-tail-parity.md`](s2c-opcode-and-opaque-tail-parity.md) for full binary/source anchors.
+
+1. **`U-GAP-4` S2C slice closed (`R-06A`; C2S slice remains open for `R-06B`):** `60/141` S2C `RawUnknown` confirmed (`53` absent + `7` `Unverified*`; `0x70` already decoded). `0x71`/`0x74` overlap with `TASK-05-14` (`R-01`), leaving **58 untasked S2C opcodes**: `5` untasked `Unverified*` (`0x61, 0x63, 0x68, 0x72, 0x73`) + `53` absent (`47` active handlers, `1` binary no-op `0x6b`, `2` NULL-slot special-case handlers `0x3c`/`0x8a`, `3` unused NULL slots `0x3f`/`0x5a`/`0x6f`).
+2. **`S2C 0x62` typed count corrected `20 -> 21`:** `CTongRetProcessor` (`0x005a1fb0..0x005a3172`) registers exactly **54** sub-commands (`0x01..=0x36`): `21` typed in `chat.rs:622-715` (catalog off-by-1 "20" corrected), `5` raw-parsed in `guild.rs:712-772`, `5` binary-verified empty no-ops (`0x04, 0x13, 0x21, 0x22, 0x23`), and `23` active unhandled. `0x08` `RelayListReady` `list_kind 10/11` confirmed unwired (`game_session.rs:5072-5073`, `guild.rs:698`).
+3. **`S2C 0x70` consumption refutation:** Variant is still named `S2cOpcode::Unverified0x70` (`opcode.rs:710`), but "only `attr_id == 0x62` consumed" is refuted: `crates/jx2-world/src/sync.rs:593-612` (`on_attribute_set_sync`) already stores every `(npc_id, attr_id, value)` into `world.set_entity_attr` and explicitly handles `0xa2`, `0xa8`, and `0x177`.
+4. **`S2C 0x31` field-label inversion + `+0x37/+0x54/+0x61` verified:** `handle_item_sync` (`game_session.rs:5945`) reading `cur_durability` (wire `+0x29`) as stack count for `genre != 0` uses the correct wire offset; the defect is mislabeled fields at `item.rs:70-71` (`+0x2b`/`+0x2d` named `stack_count`/`max_stack_count` instead of `lingqi`/`max_lingqi`, or hi/lo suit ID when `flags & 0x10000`). Static RE of `0x004e6450` proves `+0x37` is a live boolean flag via `0x0052ee20` -> `0x004b3a00(item, 0x4888a6ff)` (`[item+0xc18]`), `+0x54` is `u32` timeout/expiration via `0x004b3a00` (`[item+0xc18]`), and `+0x61..` is `custom_tail` via `0x004b39b0` -> `[item+0xbe8]`.
+5. **Opaque-tail verdicts (`0x4c, 0x55, 0x80, 0x87, 0x92, 0x9b, 0x9d, 0xa4`):** `0x4c`, `0x9d`, and `0xa4` have 0 opaque bytes (fully typed); `0x87` (`65` B) and `0x92` (`1028` B) have **intentionally opaque tails** (`0x87` copies only 2 B and ignores 62 B; `0x92` `memcpy`s a `0x400`-clamped 1024 B block verbatim); `0x9b` is `count < 100` of 68 B `(name: [u8; 66], kind: u16)` records; `0x80` dispatches UI `sub_cmd 0..=3`; `0x55` forwards to `PIP_CHILD` anti-cheat IPC.
+6. **Output tasks:** `TASK-05-16`, `TASK-05-17`, `TASK-05-18` (`FEAT-05`).
+
 

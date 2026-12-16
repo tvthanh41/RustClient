@@ -32,5 +32,8 @@
 ### Phase 7: Post-FEAT-23 Parity Remediation
 - [ ] [`Task-05-14.md`](./Task-05-14.md) — Add IBShop wire codecs (`C2S 0x55/0x00`, `C2S 0x26/0x21,0x23`, `S2C 0x71`, `S2C 0x74`, `S2C 0x32/0x24`).
 - [ ] [`Task-05-15.md`](./Task-05-15.md) — Authoritative `OpenUiSync` IDs (`0x00..=0x15`), `S2C 0x28` binary `str_id`/`dw_param`, `S2C 0x7a` `BattleReportSync`, `S2C 0x34` tags + `U-BK-1` (`Origin: R-03`).
+- [ ] [`Task-05-16.md`](./Task-05-16.md) — Rename `S2C 0x70` (`AttributeSetSync`), fix `S2C 0x31` field labels (`+0x2b/+0x2d`, `+0x37`, `+0x54`, `+0x61..`), and type 8 opaque-tail S2C opcodes (`0x4c, 0x55, 0x80, 0x87, 0x92, 0x9b, 0x9d, 0xa4`) (`Origin: R-06A`).
+- [ ] [`Task-05-17.md`](./Task-05-17.md) — `S2C 0x62` full 54-subcommand protocol parity (`21` typed / `5` raw-parsed / `5` no-op / `23` active unhandled) and `0x08` `RelayListReady` `list_kind 10/11` (`Origin: R-06A`).
+- [ ] [`Task-05-18.md`](./Task-05-18.md) — Remaining 58 untasked S2C opcodes (`53` absent + `5` `Unverified*`) and `0xa6` Mail wire codec (`S2cMailEvent`, handoff `R-12A`) (`Origin: R-06A`).
 
 
