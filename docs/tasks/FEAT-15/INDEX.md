@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 104 | 96 | 0 | 8 |
+| 105 | 96 | 0 | 9 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -110,3 +110,4 @@
 | [TASK-15-30](Task-15-30.md) | Spawn PAK-backed KUiNewsMessage (0xffdaff4f), add KUiSysMsgCentre (0x10a1c4b0) icon queue, and wire KUiRoleButton portrait swap on KUiPlayerBar | [ ] Planned | [TASK-15-29](Task-15-29.md) |
 | [TASK-15-31](Task-15-31.md) | Authoritative OpenUiSync (`0x32/0x07`) & DoScript screen routing (remove fabricated `0x0018..0x001a` / `1001..1003`) (`Origin: R-03`) | [ ] Planned | [TASK-05-15](../FEAT-05/Task-05-15.md), [TASK-16-07](../FEAT-16/Task-16-07.md) |
 | [TASK-15-32](Task-15-32.md) | Unify S2C 0x7c KUiCountDown on NpcDialogState (seconds unit, FirstBtn=1/BtnClose=0, silent timeout) (`Origin: R-03`) | [ ] Planned | [TASK-15-31](Task-15-31.md) |
+| [TASK-15-33](Task-15-33.md) | Close Options, Login/Realm Paging, ConnectInfo & RoleSelect Stage-2 Integration Debt (`Origin: R-04`) | [ ] Planned | [TASK-15-31](Task-15-31.md) |

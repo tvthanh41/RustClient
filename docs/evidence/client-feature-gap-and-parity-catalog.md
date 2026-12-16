@@ -369,4 +369,17 @@ See [`docs/evidence/server-driven-ui-and-s2c-multiplexers.md`](server-driven-ui-
    - **`S2C 0x7c` `KUiCountDown`:** `duration_or_flag` is in **seconds** (`_time64`); expiry closes locally (`0x006555c0(0)`) **without** `C2S 0x53`; `FirstBtn` = `choice 1`, `BtnClose` = `choice 0` via `OperationRequest(0x87)` (`0x0041b164`) -> 6-byte `C2S 0x53`, guarded by one-shot `[+0xb30]`.
 2. **Output tasks:** `TASK-05-15`, `TASK-16-07`, `TASK-15-31`, `TASK-15-32`.
 
+---
+
+## Addendum (2026-12-16) — `R-04` Core UI & Session Stage-2 Integration Closure Corrections
+
+See [`docs/evidence/core-ui-stage2-integration-closure.md`](core-ui-stage2-integration-closure.md) for full binary/source anchors.
+
+1. **Crate-path correction (§5.2, §6.2):** F3/F4 `item_screen.rs` lives in **`crates/jx2-ui/src/item_screen.rs`**, not `crates/jx2-screens/src/item_screen.rs` (which does not exist).
+2. **F4 carry cap source correction (§5.2):** The max carry cap (`item_screen.rs:2088`, currently `"{carry_weight}/?"`) comes from local player **`attr[0x17]`** (`S2C 0x34` tag `0x40`, already synced at `crates/jx2-world/src/sync.rs:841`), **not** `S2C 0x33/0x04`. `TASK-21-19` and `TASK-14-11` share this accessor.
+3. **`KUiConnectInfo` widget scope (§5.2):** Legacy `KUiConnectInfo` (`0x00659a40..0x0065b2b0`) has only `ContinueBtn` (`0x0065a89c`) and `BtnActive` (`0x0065a8ca`) dispatching to `0x0065af50`/`0x0065a5a0`/`0x006599f0`/`ShellExecute` (`0x0065b0bb`). `WebBtn` and `ActiveCountUrl` have **0 hits** in `z_unpacked.exe` (ASCII + UTF-16LE verified); `BtnUnlock` (`0x008926bc`) belongs to item protection (`R-08B`), not `KUiConnectInfo`.
+4. **`KUiNewPlayer` has no city/appearance controls (§5.2):** `KUiNewPlayer` (`0x0065bfb0..0x0065cd00`, `0xa88348cf`) has no City/Appearance widgets and `C2S 0x21` sends `[0x21, body_type, 0, 0, name..., 0]`; `set_create_city`/`set_create_appearance` in `role_select.rs` are non-legacy dead scaffolding to prune.
+5. **`host.rs` / `game_session.rs` Stage-2 marker correction (§6.2, `R-04` Claim 7):** `0` direct `TODO(FEAT-23-STAGE2)` or `#[allow(dead_code)]` markers exist in `host.rs` or `game_session.rs`. All `129` workspace `TODO(FEAT-23-STAGE2)` markers are partitioned: `32` `R-04`-owned (`options.rs` 1, `login.rs` 2, `connect_info.rs` 1, `role_select.rs` 4, `skill_screen.rs` 23, `item_screen.rs` 1), `11` already tasked by `R-01..R-03`, and `86` owned by `R-05A..R-18B`.
+6. **Output tasks:** `TASK-15-33` (FEAT-15), `TASK-13-20` (FEAT-13), `TASK-14-11` (FEAT-14).
+
 

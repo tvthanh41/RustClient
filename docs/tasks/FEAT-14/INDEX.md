@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 17 | 15 | 0 | 2 |
+| 18 | 15 | 0 | 3 |
 
 | Task | Title | Complexity | Status | Depends on |
 | --- | --- | :---: | --- | --- |
@@ -23,3 +23,4 @@
 | [TASK-14-08-02](Task-14-08-02.md) | Render F3 CharacterStats outer/inner damage and verify lifecycle | Medium | [x] Completed | 14-07-03, 14-08-01 |
 | [TASK-14-09](Task-14-09.md) | Sync IBShop balances (S2C 0x34 0x59..0x5c), dynamic catalog (S2C 0x74/0x71), limits, and per-unit checkout | High | [ ] Planned | [TASK-05-14](../FEAT-05/Task-05-14.md) |
 | [TASK-14-10](Task-14-10.md) | Wire vip_card.txt (KVipCardConfig) active-card evaluation (KPlayerTask 0xca4) and ActCheckCondition consumer | Medium | [ ] Planned | — |
+| [TASK-14-11](Task-14-11.md) | Wire F3/F4 BtnHelp, F4 Max Carry Cap (attr 0x17) & F4 Ext-Bag (0x0fd2045a) Paging (`Origin: R-04`) | Medium | [ ] Planned | [TASK-15-33](../FEAT-15/Task-15-33.md), [TASK-21-19](../FEAT-21/Task-21-19.md) |

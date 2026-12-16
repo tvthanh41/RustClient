@@ -5,7 +5,7 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 - Open the feature's `INDEX.md` to find a task, then read its `Task-XX-YY[-ZZ].md` directly.
 - Requirements, bug evidence, review verdicts, and validation results belong in task documents or linked source reviews.
 - When tasks are created or their statuses change, update the affected feature counts and project totals only. Do not append task results, review summaries, or count-change histories. Leave this file unchanged when counts/statuses do not change.
-- Active parity research tasks are tracked separately in [`docs/tasks/RESEARCH/INDEX.md`](RESEARCH/INDEX.md) (`3` completed, `22` planned, excluded from the 23-feature implementation totals below).
+- Active parity research tasks are tracked separately in [`docs/tasks/RESEARCH/INDEX.md`](RESEARCH/INDEX.md) (`4` completed, `21` planned, excluded from the 23-feature implementation totals below).
 
 | Feature ID | Subsystem Name | Total Tasks | Completed | In Progress | Planned | Specification Directory |
 | :---: | :--- | :---: | :---: | :---: | :---: | :--- |
@@ -21,9 +21,9 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) |
 | **FEAT-11** | World Entity Simulation & State Machine | 110 | 110 | 0 | 0 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 19 | 19 | 0 | 0 | [`docs/tasks/FEAT-12/INDEX.md`](FEAT-12/INDEX.md) |
-| **FEAT-13** | Combat, Martial Arts Skills & Missiles | 43 | 43 | 0 | 0 | [`docs/tasks/FEAT-13/INDEX.md`](FEAT-13/INDEX.md) |
-| **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 17 | 15 | 0 | 2 | [`docs/tasks/FEAT-14/INDEX.md`](FEAT-14/INDEX.md) |
-| **FEAT-15** | KUi UI Screens | 104 | 96 | 0 | 8 | [`docs/tasks/FEAT-15/INDEX.md`](FEAT-15/INDEX.md) |
+| **FEAT-13** | Combat, Martial Arts Skills & Missiles | 44 | 43 | 0 | 1 | [`docs/tasks/FEAT-13/INDEX.md`](FEAT-13/INDEX.md) |
+| **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 18 | 15 | 0 | 3 | [`docs/tasks/FEAT-14/INDEX.md`](FEAT-14/INDEX.md) |
+| **FEAT-15** | KUi UI Screens | 105 | 96 | 0 | 9 | [`docs/tasks/FEAT-15/INDEX.md`](FEAT-15/INDEX.md) |
 | **FEAT-16** | NPC Dialogs, Merchant Shops & Quests | 21 | 20 | 0 | 1 | [`docs/tasks/FEAT-16/INDEX.md`](FEAT-16/INDEX.md) |
 | **FEAT-17** | Chat Channels, Guilds, Parties & Trading | 14 | 14 | 0 | 0 | [`docs/tasks/FEAT-17/INDEX.md`](FEAT-17/INDEX.md) |
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 15 | 15 | 0 | 0 | [`docs/tasks/FEAT-18/INDEX.md`](FEAT-18/INDEX.md) |
@@ -32,4 +32,4 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-21** | Live World Runtime Integration (Playable Client Assembly) | 25 | 24 | 0 | 1 | [`docs/tasks/FEAT-21/INDEX.md`](FEAT-21/INDEX.md) |
 | **FEAT-22** | Live Client Playability & Legacy Parity Remediation | 202 | 202 | 0 | 0 | [`docs/tasks/FEAT-22/INDEX.md`](FEAT-22/INDEX.md) |
 | **FEAT-23** | Full Legacy Parity & Missing Subsystems Remediation | 15 | 15 | 0 | 0 | [`docs/tasks/FEAT-23/INDEX.md`](FEAT-23/INDEX.md) |
-| **TOTAL** | **23 Major Subsystems** | **669** | **655** | **0** | **14** | |
+| **TOTAL** | **23 Major Subsystems** | **672** | **655** | **0** | **17** | |

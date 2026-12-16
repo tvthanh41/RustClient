@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 43 | 43 | 0 | 0 |
+| 44 | 43 | 0 | 1 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -33,6 +33,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 | [TASK-13-17](Task-13-17.md) | Route mouse and hotkey actions into cast admission (parent plan) | TASK-13-15, TASK-13-16 | [x] Completed |
 | [TASK-13-18](Task-13-18.md) | Load selected combat assets in the original archive profile (parent plan) | TASK-13-15 | [x] Completed |
 | [TASK-13-19](Task-13-19.md) | Verify the combat loop through the session entry points | TASK-13-17, TASK-13-18 | [x] Completed |
+| [TASK-13-20](Task-13-20.md) | Wire F5 Skill/LiveSkill/QuickBar Expand-Lock & Standalone KUiBookAppendix (0xe4627a9b) (`Origin: R-04`) | [TASK-15-33](../FEAT-15/Task-15-33.md) | [ ] Planned |
 
 ## Task-13-02 sub-tasks
 
