@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 15 | 15 | 0 | 0 |
+| 16 | 15 | 0 | 1 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -23,3 +23,4 @@
 | [TASK-18-07-02](Task-18-07-02.md) | Unify world Escape dismissal in `ScreenHost::trigger_system_escape` for Lua `Open("system")` | `[Complexity: High]` (`Hydrogen - High`) | `[x]` Completed | [TASK-18-07-01](Task-18-07-01.md) |
 | [TASK-18-08-02](Task-18-08-02.md) | Wire `SayPhrase` chat dispatch and eliminate orphaned `last_automation_outcome` state in `ScreenHost` | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-18-07-02](Task-18-07-02.md), [TASK-18-08-01](Task-18-08-01.md) |
 | [TASK-18-02-01](Task-18-02-01.md) | Batch Low fidelity fixes — Lua 4.0 `tinsert`/`tremove` `t.n` sync and `/auto` full-width space normalization | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | — |
+| [TASK-18-09](Task-18-09.md) | Wire SwitchTarget::Pk (F9/Ctrl+H) & Consolidate pk.rs Spar/Enmity/PK-Mode Builders (`Origin: R-09`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | — |
