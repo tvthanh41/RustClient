@@ -2,7 +2,7 @@
 
 - **Source Catalog:** [`docs/evidence/client-feature-gap-and-parity-catalog.md`](../../evidence/client-feature-gap-and-parity-catalog.md)
 - **Process:** [`docs/06_RESEARCH_TASK_FRAMEWORK.md`](../../06_RESEARCH_TASK_FRAMEWORK.md)
-- **Aggregate Counts:** Total: `25` | Completed: `4` | Closed (Invalidated/Resolved): `0` | In Progress: `0` | Planned: `21`
+- **Aggregate Counts:** Total: `25` | Completed: `5` | Closed (Invalidated/Resolved): `0` | In Progress: `0` | Planned: `20`
 
 ## Research Queue & Status
 
@@ -13,7 +13,7 @@
 | [R-03](R-03.md) | `P0` | Server-Driven UI & Multiplexed S2C Dispatch (`0x7a`, `0x28`, `0x32/0x07`, `0x7c`, `0x33`, `0x34`) | `U-GAP-2` | `FEAT-05`, `FEAT-16`, `FEAT-15` | `[x]` Completed | — |
 | [R-04](R-04.md) | `P0` | Core UI & Session Stage-2 Integration Closure Sweep | — | `FEAT-15`, `FEAT-14`, `FEAT-13` | `[x]` Completed | — |
 | [R-05A](R-05A.md) | `P0` | Legacy PAK UI Replacement for 14 Synthetic Screens & Missing PAK Hashes | `U-GAP-3` | `FEAT-15` | `[ ]` Planned | R-05B |
-| [R-05B](R-05B.md) | `P0` | `jx2-ui` `KWnd*` Widget Framework, Scroll/Popup/Tooltip & Layout Engine Parity | — | `FEAT-10` | `[ ]` Planned | — |
+| [R-05B](R-05B.md) | `P0` | `jx2-ui` `KWnd*` Widget Framework, Scroll/Popup/Tooltip & Layout Engine Parity | — | `FEAT-10` | `[x]` Completed | — |
 | [R-06A](R-06A.md) | `P0` | Remaining S2C Opcodes, Opaque Tails & Multiplexed Sub-Tables | `U-GAP-4` | `FEAT-05` | `[ ]` Planned | — |
 | [R-06B](R-06B.md) | `P0` | Remaining C2S Opcodes, Action Sub-Tables & Orphaned Senders | `U-GAP-4` | `FEAT-05` | `[ ]` Planned | — |
 | [R-07](R-07.md) | `P1` | Enhancement, Bagua/LingShi, Gem, EquipFeed/Evolution, Suit & WeaponEffect | — | `FEAT-14`, `FEAT-15` | `[ ]` Planned | — |
