@@ -5,7 +5,7 @@
 - **Date:** 2026-12-05
 - **Confidence:** observed (`z_unpacked.exe` disassembly + extracted PAK files); derived only in §7 Rust seam summary
 - **Reproduce:** `C:\msys64\ucrt64\bin\objdump.exe -d --start-address=0x00676f30 --stop-address=0x0067744b "C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe"`
-- **Used by:** [Task-17-01](../tasks/FEAT-17/Task-17-01.md), [Task-17-02](../tasks/FEAT-17/Task-17-02.md), [Task-17-03](../tasks/FEAT-17/Task-17-03.md), [Task-17-04](../tasks/FEAT-17/Task-17-04.md)
+- **Used by:** [Task-17-01](../tasks/FEAT-17/Task-17-01.md), [Task-17-02](../tasks/FEAT-17/Task-17-02.md), [Task-17-03](../tasks/FEAT-17/Task-17-03.md), [Task-17-04](../tasks/FEAT-17/Task-17-04.md), R-16A, TASK-10-20
 
 ---
 

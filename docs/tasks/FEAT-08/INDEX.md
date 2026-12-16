@@ -59,6 +59,13 @@ Nghiên cứu trực tiếp trên **Client 2021** (`D:\Games\Volam\Client-2021-O
 | **Task-08-08** | `[x]` | **CJK: Phương Án D+ (0 dependency) + Cổng Cắm `FallbackFont`** | `CompositeFont` + `NoFallbackFont`: CJK **trống** nhưng `advance = cell`, `FontReport` đếm/mẫu + log 1 dòng; cổng cắm `FallbackFont` chứng minh bằng fake impl; **không đổi `Cargo.toml`**. **Hoàn thành 2026-11-07: 7 test.** | [`Task-08-08.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-08.md) |
 | **Task-08-09** | `[x]` | **Hiển Thị Thẻ Phím (`<F3>`, `<F5>`, `<PageUp>`) Dạng "Key Cap"** | `KeyHint` span giữ nhãn làm text để layout cấp advance; renderer vẽ **1 nền + 4 viền** quanh cụm nhãn (padding 2 px); `KeyHintStyle` cấu hình được. **Hoàn thành 2026-11-07: 2 test mới, demo trang 3 hiển thị `[F3]`/`[F5]`.** | [`Task-08-09.md`](file:///d:/Games/Volam/RustClient/docs/tasks/FEAT-08/Task-08-09.md) |
 
+### Phase 6: Parity (`R-16A`)
+| Task ID | Status | Title | One-Line Summary | Task Document |
+| :--- | :---: | :--- | :--- | :--- |
+| **Task-08-10** | `[ ]` | **Add VFS Font Loading, EmbeddedPic Layout Reservations, DBCS GBK Encoded-Text Mode, Color Stack Support & Dynamic FallbackFont Glyph Rendering** (`Origin: R-16A`) | Load `FONT_HASHES` through `Vfs`, reserve `LaidOutInlinePic` `(width, height)` via `InlinePicMetrics` (`0 px` on missing index), add `CharSetMode::{Tcvn3, Gbk}` and a backwards-compatible color stack (`U-10-17-1`), and add dynamic Unicode fallback glyph caching + system TTF `FallbackFont` wired into `CompositeFont`. | [`Task-08-10.md`](./Task-08-10.md) |
+
+- **Aggregate Counts (2026-12-16):** Total: 10 | Completed: 9 | In Progress: 0 | Planned: 1
+
 ---
 
 ## Thứ Tự Thực Thi & Phụ Thuộc
