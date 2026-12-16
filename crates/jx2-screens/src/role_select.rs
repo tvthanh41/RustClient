@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use jx2_protocol::bishop::{
-    route_name, BishopCreateRoleRequest, BishopRoleEntry, BISHOP_MAX_ROLES, BISHOP_ROLE_ENTRY_SIZE,
-    BISHOP_ROLE_NAME_SIZE,
+    route_name, route_to_faction, BishopCreateRoleRequest, BishopRoleEntry, BISHOP_MAX_ROLES,
+    BISHOP_ROLE_ENTRY_SIZE, BISHOP_ROLE_NAME_SIZE,
 };
 use jx2_ui::layout::{RawValue, WndClass};
 use jx2_ui::render::append_solid_box;
@@ -44,6 +44,43 @@ pub(crate) const SCRIPT_ROLE_BODY_2: &str = "RoleBody2()";
 pub(crate) const SCRIPT_ROLE_BODY_3: &str = "RoleBody3()";
 pub(crate) const SCRIPT_ROLE_TURN_LEFT: &str = "RoleTurnLeft()";
 pub(crate) const SCRIPT_ROLE_TURN_RIGHT: &str = "RoleTurnRight()";
+pub(crate) const SCRIPT_ROLE_TRANSFER: &str = "RoleTransfer()";
+pub(crate) const SCRIPT_ROLE_VIRTUAL_CLICK: &str = "RoleVirtualClick()";
+
+const DOUBLE_CLICK_MS: u32 = 400;
+
+const FACTION_BG_PATHS: [&str; 11] = [
+    r"\UImage\门派背景图\小白.jpg",
+    r"\UImage\门派背景图\少林.jpg",
+    r"\UImage\门派背景图\武当.jpg",
+    r"\UImage\门派背景图\峨嵋.jpg",
+    r"\UImage\门派背景图\丐帮.jpg",
+    r"\UImage\门派背景图\唐门.jpg",
+    r"\UImage\门派背景图\杨门.jpg",
+    r"\UImage\门派背景图\五毒.jpg",
+    r"\UImage\门派背景图\昆仑.jpg",
+    r"\UImage\门派背景图\明教.jpg",
+    r"\UImage\门派背景图\翠烟.jpg",
+];
+
+const BODY_TYPE_TOOLTIPS: [&str; 4] = [
+    "Nam tiêu chuẩn: Thân hình cân đối, phù hợp mọi môn phái.",
+    "Nam khôi ngô: Thể chất cường tráng, uy mãnh oai phong.",
+    "Nữ kiều diễm: Dáng vẻ thanh tú, linh hoạt uyển chuyển.",
+    "Nữ khả ái: Dáng người nhỏ nhắn, nhanh nhẹn đáng yêu.",
+];
+
+/// Returns the legacy `.jpg` faction background path for `route`.
+/// Maps `route` via canonical `jx2_protocol::bishop::route_to_faction` (`z_unpacked.exe 0x008fc978`).
+#[must_use]
+pub const fn faction_bg_path(route: u8) -> &'static str {
+    let faction = route_to_faction(route) as usize;
+    if faction < FACTION_BG_PATHS.len() {
+        FACTION_BG_PATHS[faction]
+    } else {
+        FACTION_BG_PATHS[0]
+    }
+}
 
 const ROW_OFFSET_X: i32 = 16;
 const ROW_OFFSET_Y: i32 = 44;
@@ -238,7 +275,11 @@ pub struct RoleSelectScreen {
     roles: Vec<BishopRoleEntry>,
     selected_name: Option<String>,
     scroll_offset: usize,
+    hovered_slot: Option<usize>,
+    last_virtual_click_ms: Option<u32>,
     body_type: usize,
+    selected_city: u8,
+    selected_appearance: u8,
     pending_enter: bool,
     pending_delete: bool,
     status: String,
@@ -343,6 +384,87 @@ impl RoleSelectScreen {
 
     pub fn set_body_type(&mut self, body_type: usize) {
         self.body_type = body_type.min(3);
+    }
+
+    // TODO(FEAT-23-STAGE2): wire city/appearance buttons in host.rs to RoleSelectScreen::set_create_city/set_create_appearance.
+    pub fn set_create_city(&mut self, city: u8) {
+        self.selected_city = city;
+    }
+
+    // TODO(FEAT-23-STAGE2): wire appearance selector in host.rs.
+    pub fn set_create_appearance(&mut self, appearance: u8) {
+        self.selected_appearance = appearance;
+    }
+
+    pub fn create_params(&self) -> [u8; 3] {
+        [
+            self.body_type(),
+            self.selected_city,
+            self.selected_appearance,
+        ]
+    }
+
+    // TODO(FEAT-23-STAGE2): dispatch SCRIPT_ROLE_VIRTUAL_CLICK in host.rs through handle_virtual_btn_click.
+    /// Records a click on `VirtualBtn`; returns `true` on double-click within `DOUBLE_CLICK_MS`.
+    pub fn handle_virtual_btn_click(&mut self, now_ms: u32) -> bool {
+        if let Some(prev_ms) = self.last_virtual_click_ms {
+            if now_ms.wrapping_sub(prev_ms) <= DOUBLE_CLICK_MS {
+                self.last_virtual_click_ms = None;
+                return true;
+            }
+        }
+        self.last_virtual_click_ms = Some(now_ms);
+        false
+    }
+
+    // TODO(FEAT-23-STAGE2): invoke update_hover from host.rs MouseMove handling on role select.
+    /// Updates `ImgHover` position over `Player0..2` for `pos`.
+    pub fn update_hover(&mut self, screen: &mut OpenScreen, pos: PointI) -> Option<usize> {
+        let mut hovered = None;
+        for slot in 0..ROLE_PAGE_SIZE {
+            if self.roles.get(self.scroll_offset + slot).is_none() {
+                continue;
+            }
+            if let Some(pid) = screen.tree.find(&format!("Player{slot}")) {
+                if let Some(w) = screen.tree.widget(pid) {
+                    if w.absolute.contains(pos) {
+                        hovered = Some(slot);
+                        break;
+                    }
+                }
+            }
+        }
+        self.hovered_slot = hovered;
+        if let Some(hover_id) = screen.tree.find("ImgHover") {
+            let player_rect = hovered
+                .and_then(|slot| screen.tree.find(&format!("Player{slot}")))
+                .and_then(|pid| screen.tree.widget(pid))
+                .map(|w| w.local);
+            let mut moved = false;
+            if let Some(widget) = screen.tree.widget_mut(hover_id) {
+                match player_rect {
+                    Some(rect) => {
+                        widget.local = rect;
+                        widget.flags.set(WidgetFlags::HIDDEN, false);
+                        moved = true;
+                    }
+                    None => widget.flags.set(WidgetFlags::HIDDEN, true),
+                }
+            }
+            if moved {
+                screen.tree.reflow();
+            }
+        }
+        hovered
+    }
+
+    // TODO(FEAT-23-STAGE2): wire SCRIPT_ROLE_TRANSFER in host.rs to RoleSelectScreen::request_transfer.
+    pub fn request_transfer(&mut self) -> bool {
+        if self.selected_role().is_none() || self.pending_enter || self.pending_delete {
+            return false;
+        }
+        self.status = "ROLE TRANSFER NOT AVAILABLE".into();
+        true
     }
 
     pub fn selected_deletable_role(&self) -> Option<String> {
@@ -463,7 +585,7 @@ impl RoleSelectScreen {
         {
             return Err(self.create_status.clone());
         }
-        if let Err(err) = BishopCreateRoleRequest::with_params(name, [self.body_type(), 0, 0]) {
+        if let Err(err) = BishopCreateRoleRequest::with_params(name, self.create_params()) {
             let msg = err.to_string();
             self.create_status = msg.clone();
             return Err(msg);
@@ -604,6 +726,23 @@ impl RoleSelectScreen {
                     .set(WidgetFlags::HIDDEN, !selected_pending_delete);
             }
         }
+        if let Some(id) = screen.tree.find("ImgBg") {
+            if let Some(role) = self.selected_role() {
+                if let Some(widget) = screen.tree.widget_mut(id) {
+                    let path = faction_bg_path(role.route());
+                    let value = match jx2_text::utf8_to_gbk(path) {
+                        Some(gbk) => RawValue::raw(gbk),
+                        None => RawValue::text(path),
+                    };
+                    widget.props.insert("Image", value);
+                }
+            }
+        }
+        if let Some(id) = screen.tree.find("Transfer") {
+            if let Some(widget) = screen.tree.widget_mut(id) {
+                widget.flags.set(WidgetFlags::DISABLED, enter_disabled);
+            }
+        }
         if let Some(sel_id) = screen.tree.find("ImgSelected") {
             let player_rect = selected_slot
                 .and_then(|slot| screen.tree.find(&format!("Player{slot}")))
@@ -644,6 +783,19 @@ impl RoleSelectScreen {
         {
             if let Some(id) = screen.tree.find(name) {
                 screen.set_button_checked(id, self.body_type == idx);
+                if let Some(widget) = screen.tree.widget_mut(id) {
+                    widget
+                        .props
+                        .insert("$Tip", RawValue::text(BODY_TYPE_TOOLTIPS[idx]));
+                }
+            }
+        }
+        if let Some(id) = screen.tree.find("OnSelBgImg") {
+            if let Some(widget) = screen.tree.widget_mut(id) {
+                widget.props.insert(
+                    "$Tip",
+                    RawValue::text(BODY_TYPE_TOOLTIPS[self.body_type.min(3)]),
+                );
             }
         }
         for name in ["CreateBtn", "BackBtn", "OK", "Cancel"] {
@@ -907,7 +1059,21 @@ pub(crate) fn bind_legacy_role_select_widgets(screen: &mut OpenScreen) {
         Some(SCRIPT_ROLE_CREATE_OPEN),
     );
     bind_legacy_widget(screen, "Del", WndClass::WndButton, Some(SCRIPT_ROLE_DELETE));
-    bind_legacy_widget(screen, "Transfer", WndClass::WndButton, None);
+    bind_legacy_widget(
+        screen,
+        "Transfer",
+        WndClass::WndButton,
+        Some(SCRIPT_ROLE_TRANSFER),
+    );
+    // Bind VirtualBtn to double-click tracking token instead of SCRIPT_ROLE_ENTER so a single click never enters the world.
+    // TODO(FEAT-23-STAGE2): handle SCRIPT_ROLE_VIRTUAL_CLICK in host.rs via RoleSelectScreen::handle_virtual_btn_click.
+    bind_legacy_widget(
+        screen,
+        "VirtualBtn",
+        WndClass::WndButton,
+        Some(SCRIPT_ROLE_VIRTUAL_CLICK),
+    );
+    bind_legacy_widget(screen, "ImgBg", WndClass::WndImage, None);
     bind_legacy_widget(
         screen,
         "btnTurnLeft",
@@ -966,5 +1132,57 @@ pub(crate) fn bind_legacy_create_role_widgets(screen: &mut OpenScreen) {
         "btnYHXY",
     ] {
         hide_legacy_widget(screen, hidden_name);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jx2_ui::widgets::MemoryClipboard;
+    use jx2_ui::{DawnUiShell, LayoutLoader};
+
+    #[test]
+    fn virtual_btn_binds_double_click_script_and_img_bg_uses_gbk() {
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![parse_layout(
+                b"[SelRole]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=800\nHeight=600\n\
+                  [ImgBg]\n._WndType=WndImage\n._Parent=SelRole\nLeft=0\nTop=0\nWidth=800\nHeight=600\n\
+                  [VirtualBtn]\n._WndType=WndButton\n._Parent=SelRole\nLeft=10\nTop=10\nWidth=100\nHeight=100\n",
+                LEGACY_ROLE_SELECT_HASH,
+            )]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_ROLE_SELECT_HASH));
+        let screen = &mut shell.screens_mut()[0];
+        bind_legacy_role_select_widgets(screen);
+        let vbtn_id = screen.tree.find("VirtualBtn").expect("VirtualBtn");
+        assert_eq!(
+            screen
+                .tree
+                .widget(vbtn_id)
+                .unwrap()
+                .props
+                .get_text("Script")
+                .as_deref(),
+            Some(SCRIPT_ROLE_VIRTUAL_CLICK)
+        );
+        assert_ne!(SCRIPT_ROLE_VIRTUAL_CLICK, SCRIPT_ROLE_ENTER);
+
+        let mut role_sel = RoleSelectScreen::new();
+        let mut raw = [0u8; BISHOP_ROLE_ENTRY_SIZE];
+        raw[..4].copy_from_slice(b"Hero");
+        raw[0x22] = 5;
+        role_sel.set_roles(vec![BishopRoleEntry {
+            name: *b"Hero\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
+            raw,
+        }]);
+        role_sel.sync_widgets(screen);
+        let bg_id = screen.tree.find("ImgBg").expect("ImgBg");
+        let expected_gbk = jx2_text::utf8_to_gbk(faction_bg_path(5)).expect("gbk");
+        assert_eq!(
+            screen.tree.widget(bg_id).unwrap().props.get("Image"),
+            Some(&RawValue::raw(expected_gbk))
+        );
     }
 }

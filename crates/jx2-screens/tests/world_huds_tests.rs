@@ -1119,25 +1119,26 @@ fn real_pak_world_entry_opens_system_status_and_hides_gather_progress() {
             "{child_name} must be reparented to WndMain"
         );
     }
-    for disabled_btn in [
+    for enabled_btn in [
         "BntJiaoHu3",
         "BntJiaoHu5",
         "BntJiaoHu6",
+        "BntJiaoHu8",
         "BntJiaoHu9",
         "BntJiaoHu10",
     ] {
         let id = bar_screen
             .tree
-            .find(disabled_btn)
-            .unwrap_or_else(|| panic!("{disabled_btn} missing"));
+            .find(enabled_btn)
+            .unwrap_or_else(|| panic!("{enabled_btn} missing"));
+        let w = bar_screen.tree.widget(id).unwrap();
         assert!(
-            bar_screen
-                .tree
-                .widget(id)
-                .unwrap()
-                .flags
-                .contains(WidgetFlags::DISABLED),
-            "{disabled_btn} must be marked DISABLED"
+            !w.flags.contains(WidgetFlags::DISABLED),
+            "{enabled_btn} must be enabled"
+        );
+        assert!(
+            w.props.get_text("Script").is_some(),
+            "{enabled_btn} must have a bound Script"
         );
     }
 
@@ -1511,12 +1512,14 @@ fn interactive_bar_reparents_strips_metadata_preserves_variants_and_toggles_visi
         "BntJiaoHu3",
         "BntJiaoHu5",
         "BntJiaoHu6",
+        "BntJiaoHu8",
         "BntJiaoHu9",
         "BntJiaoHu10",
     ] {
         let w = screen.tree.widget(screen.tree.find(name).unwrap()).unwrap();
-        assert!(w.flags.contains(WidgetFlags::DISABLED));
-        assert!(!w.flags.contains(WidgetFlags::INTERACTIVE));
+        assert!(!w.flags.contains(WidgetFlags::DISABLED));
+        assert!(w.flags.contains(WidgetFlags::INTERACTIVE));
+        assert!(w.props.get_text("Script").is_some());
     }
 
     // Exercise hit-testing on WndMain after DummyWnd -> PENETRABLE conversion.

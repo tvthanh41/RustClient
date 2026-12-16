@@ -7,7 +7,7 @@ use jx2_ui::tree::WidgetFlags;
 use jx2_ui::{DrawItem, DrawList, OpenScreen, RectI, UiTextCmd};
 use jx2_vfs::PakArchive;
 
-use crate::login::{bind_legacy_widget, hide_legacy_widget};
+use crate::login::bind_legacy_widget;
 
 pub const LEGACY_CONNECT_INFO_HASH: u32 = 0x83a1_ad7d;
 pub const LEGACY_UI_SETTING_INI_HASH: u32 = 0x6fca_a162;
@@ -15,6 +15,10 @@ pub const SCRIPT_CONNECT_INFO_CONFIRM: &str = "__jx2_connect_info_confirm";
 pub const SCRIPT_CONNECT_INFO_CANCEL: &str = "__jx2_connect_info_cancel";
 pub const SCRIPT_CONNECT_INFO_DEL_ROLE: &str = "__jx2_connect_info_del_role";
 pub const SCRIPT_CONNECT_INFO_CANCEL_DEL_ROLE: &str = "__jx2_connect_info_cancel_del_role";
+pub const SCRIPT_CONNECT_INFO_UNLOCK: &str = "__jx2_connect_info_unlock";
+pub const SCRIPT_CONNECT_INFO_ACTIVE: &str = "__jx2_connect_info_active";
+pub const SCRIPT_CONNECT_INFO_CONTINUE: &str = "__jx2_connect_info_continue";
+pub const SCRIPT_CONNECT_INFO_WEB: &str = "__jx2_connect_info_web";
 
 const DEFAULT_MESSAGE_RECT: RectI = RectI::new(234, 293, 338, 18);
 const DEFAULT_MESSAGE_FONT: u16 = 14;
@@ -156,6 +160,11 @@ pub enum ConnectInfoStage {
         message: String,
         return_to: ConnectReturnTarget,
     },
+    // TODO(FEAT-23-STAGE2): construct AccountAction on Bishop account-lock/activation errors and handle SCRIPT_CONNECT_INFO_* in host.rs.
+    AccountAction {
+        message: String,
+        url: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -226,7 +235,8 @@ impl ConnectInfoModal {
             ConnectInfoStage::EnteringWorld => self.strings.get(11),
             ConnectInfoStage::ConfirmDeleteRole { .. } => self.strings.get(13),
             ConnectInfoStage::DeletingRole { .. } => self.strings.get(9),
-            ConnectInfoStage::Error { message, .. } => message.as_str(),
+            ConnectInfoStage::Error { message, .. }
+            | ConnectInfoStage::AccountAction { message, .. } => message.as_str(),
         }
     }
 
@@ -397,8 +407,47 @@ pub fn bind_legacy_connect_info_widgets(screen: &mut OpenScreen, stage: &Connect
     if screen.hash != LEGACY_CONNECT_INFO_HASH {
         return;
     }
+    let account_action_url = match stage {
+        ConnectInfoStage::AccountAction { url, .. } => Some(url.as_str()),
+        _ => None,
+    };
+    let show_account_actions = account_action_url.is_some();
+    bind_legacy_widget(screen, "ActiveCountUrl", WndClass::WndText, None);
+    bind_legacy_widget(
+        screen,
+        "BtnUnlock",
+        WndClass::WndButton,
+        Some(SCRIPT_CONNECT_INFO_UNLOCK),
+    );
+    bind_legacy_widget(
+        screen,
+        "BtnActive",
+        WndClass::WndButton,
+        Some(SCRIPT_CONNECT_INFO_ACTIVE),
+    );
+    bind_legacy_widget(
+        screen,
+        "ContinueBtn",
+        WndClass::WndButton,
+        Some(SCRIPT_CONNECT_INFO_CONTINUE),
+    );
+    bind_legacy_widget(
+        screen,
+        "WebBtn",
+        WndClass::WndButton,
+        Some(SCRIPT_CONNECT_INFO_WEB),
+    );
     for name in ALWAYS_HIDDEN_WIDGETS {
-        hide_legacy_widget(screen, name);
+        let interactive = *name != "ActiveCountUrl";
+        set_legacy_widget_visible(screen, name, show_account_actions, interactive);
+    }
+    if let Some(id) = screen.tree.find("ActiveCountUrl") {
+        if let Some(widget) = screen.tree.widget_mut(id) {
+            widget.props.insert(
+                "$Text",
+                RawValue::text(account_action_url.unwrap_or_default()),
+            );
+        }
     }
 
     bind_legacy_widget(
@@ -463,6 +512,7 @@ pub fn bind_legacy_connect_info_widgets(screen: &mut OpenScreen, stage: &Connect
         | ConnectInfoStage::DeletingRole { .. }
         | ConnectInfoStage::Hidden => (false, false),
         ConnectInfoStage::Error { .. } => (true, false),
+        ConnectInfoStage::AccountAction { .. } => (false, false),
     };
     set_legacy_widget_visible(screen, "ConfirmBtn", show_confirm, true);
     set_legacy_widget_visible(screen, "CancelBtn", show_cancel, true);

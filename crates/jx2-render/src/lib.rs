@@ -60,8 +60,9 @@ pub use map_data::{
     MapListEntry, ObstacleKind, ObstacleShape, RegionData, TrapCell, WorFile,
 };
 pub use material::{
-    apply_opacity_mask_if_opaque, candidate_texture_virtual_paths, extract_filename,
-    resolve_texture_virtual_path, D3dMaterial, MaterialFile, MaterialSubset, MaterialSubsetFlags,
+    apply_opacity_mask_if_opaque, candidate_texture_virtual_paths, decode_subset_texture_rgba,
+    extract_filename, resolve_subset_texture_paths, resolve_texture_virtual_path,
+    subset_texture_cache_key, D3dMaterial, MaterialFile, MaterialSubset, MaterialSubsetFlags,
     MaterialTextureStage, MIN_MTL_HEADER_SIZE, MTL_MAGIC,
 };
 pub use mesh::{

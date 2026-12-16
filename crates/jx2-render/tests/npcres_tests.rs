@@ -1415,3 +1415,112 @@ fn real_pak_stature_heights_match_character_types_and_special_mounts() {
         130
     );
 }
+
+#[test]
+fn parse_normal_npc_mounts_and_mount_column_from_tab_document() {
+    let npcs_tsv = concat!(
+        "Npc显示类型\t模型\t贴图\t动画\t插槽1\t武器名称1\t插槽2\t武器名称2\t坐骑\n",
+        "骑兵\tsoldier.mesh\tsoldier.mtl\tsoldier.ani\t\t\t\t\thorse01\n",
+        "未知坐骑兵\tsoldier.mesh\tsoldier.mtl\tsoldier.ani\t\t\t\t\tunknown_horse\n",
+    );
+    let mounts_tsv = concat!(
+        "horse\tmesh\tmtl\tani\n",
+        "horse01\t\\image\\player\\RD_HORSE_001.mesh\t..\\RD_HORSE_001a.mtl\t\\image\\player\\RD_HORSE\\\n",
+        "horse01\t\\image\\player\\RD_HORSE_DUP.mesh\t..\\RD_HORSE_DUP.mtl\t\\image\\player\\RD_HORSE_DUP\\\n",
+    );
+
+    let mut registry = NpcResRegistry::new_empty();
+    for disp in ["骑兵", "未知坐骑兵"] {
+        registry.character_types.insert(
+            disp.to_string(),
+            CharacterTypeEntry {
+                display_type: disp.to_string(),
+                is_player: false,
+                base_dir: r"\image\npc\cavalry".to_string(),
+                shadow_size: 2,
+                height: 180.0,
+                scale: 100.0,
+                head_table: String::new(),
+                body_table: String::new(),
+                leg_table: String::new(),
+                mount_table: String::new(),
+                body_action_dir: String::new(),
+                mount_action_dir: String::new(),
+            },
+        );
+    }
+    registry
+        .basic_actions
+        .insert("普通站立".to_string(), "站立01".to_string());
+    registry
+        .mounted_basic_actions
+        .insert("普通站立".to_string(), "骑马空手站立".to_string());
+
+    let npcs_tab = jx2_data::TabDocument::parse(npcs_tsv).expect("parse normal npcs tab");
+    let mounts_tab = jx2_data::TabDocument::parse(mounts_tsv).expect("parse normal npc mounts tab");
+    registry.parse_normal_npcs(&npcs_tab);
+    registry.parse_normal_npc_mounts(&mounts_tab);
+
+    // First-row-wins on duplicate horse name.
+    assert_eq!(
+        registry.normal_npc_mounts["horse01"].mesh_path,
+        r"\image\player\RD_HORSE_001.mesh"
+    );
+
+    let mounted = registry
+        .resolve_normal_npc("骑兵", LogicalAction::NormalStand)
+        .expect("resolve mounted npc");
+    assert_eq!(
+        mounted.mount.as_ref().map(|m| m.mesh_path.as_str()),
+        Some(r"\image\player\RD_HORSE_001.mesh")
+    );
+    assert_eq!(mounted.clip_name, "骑马空手站立");
+
+    // Unknown horse falls back to unmounted pose without failing resolution.
+    let fallback = registry
+        .resolve_normal_npc("未知坐骑兵", LogicalAction::NormalStand)
+        .expect("resolve unknown-mount npc");
+    assert_eq!(fallback.mount, None);
+    assert_eq!(fallback.clip_name, "站立01");
+}
+
+#[test]
+fn parse_weapons_first_row_wins_on_duplicate_names() {
+    let tsv = concat!(
+        "Weapon\t左手模型文件\t左手贴图文件\t左手动作\t右手模型文件\t右手贴图文件\t右手动作\n",
+        "长剑\t\t\t\tfirst.mesh\tfirst.mtl\tfirst.ani\n",
+        "长剑\t\t\t\tsecond.mesh\tsecond.mtl\tsecond.ani\n",
+    );
+    let tab = jx2_data::TabDocument::parse(tsv).expect("parse weapons tab");
+    let mut registry = NpcResRegistry::new_empty();
+    registry.parse_weapons(&tab);
+
+    let weapon = registry.weapons.get("长剑").expect("长剑 present");
+    assert_eq!(weapon.right_mesh.as_deref(), Some("first.mesh"));
+    assert_eq!(weapon.right_mtl.as_deref(), Some("first.mtl"));
+}
+
+#[test]
+fn real_pak_normal_npc_mounts_populated_from_shiina() {
+    let client_path = Path::new(REAL_CLIENT_DIR);
+    if !client_path.exists() {
+        eprintln!("Skipping real client test: client folder not found");
+        return;
+    }
+
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in ["shiina.pak", "settings_c.pak", "settings.pak", "image.pak"] {
+        let p = data_dir.join(pak_name);
+        if p.exists() {
+            let archive = PakArchive::open(&p).expect("Open PAK archive");
+            vfs.add_package(archive);
+        }
+    }
+
+    let registry = NpcResRegistry::load_from_vfs(&vfs).expect("Load NpcResRegistry from VFS");
+    assert!(
+        !registry.normal_npc_mounts.is_empty(),
+        "expected normal_npc_mounts populated from shiina.pak"
+    );
+}

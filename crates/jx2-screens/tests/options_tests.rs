@@ -675,7 +675,7 @@ Top=60\n\
 Width=100\n\
 Height=24\n\
 \n\
-[BtnMusicDown]\n\
+[BtnSoundDown]\n\
 ._WndType=WndButton\n\
 ._Parent=Main\n\
 Left=120\n\
@@ -740,7 +740,7 @@ $Label=Default\n\
     let _ = click_widget(
         &mut host,
         LEGACY_OPTIONS_HASH,
-        "BtnMusicDown",
+        "BtnSoundDown",
         &mut next_ts,
         &metrics,
     );

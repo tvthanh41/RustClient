@@ -8,13 +8,13 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use jx2_render::material::{apply_opacity_mask_if_opaque, candidate_texture_virtual_paths};
-use jx2_render::tga::DecodedImage;
+use jx2_render::material::{
+    decode_subset_texture_rgba, resolve_subset_texture_paths, subset_texture_cache_key,
+};
 use jx2_render::{
-    build_preview_ortho_view_proj, build_preview_world_transform, decode_gbk_text, decode_tga,
-    hash_gbk_path, read_vfs_gbk, AnimationSetFile, EntityRenderPipeline, EntityTextureCache,
-    MaterialFile, MaterialSubset, MeshFile, Model3D, NpcResRegistry, PlayerPartKind,
-    SkinnedSceneUniforms,
+    build_preview_ortho_view_proj, build_preview_world_transform, decode_gbk_text, hash_gbk_path,
+    read_vfs_gbk, AnimationSetFile, EntityRenderPipeline, EntityTextureCache, MaterialFile,
+    MaterialSubset, MeshFile, Model3D, NpcResRegistry, PlayerPartKind, SkinnedSceneUniforms,
 };
 use jx2_vfs::VirtualFileSystem;
 
@@ -722,101 +722,29 @@ impl RolePreviewRenderer {
         mtl_path: &str,
         subset: &MaterialSubset,
     ) -> Option<u32> {
-        let diffuse_stage = subset.primary_texture_stage()?;
-        let opacity_stage = subset.stages.iter().find(|s| {
-            !s.texture_filename.is_empty()
-                && s.map_type.to_ascii_uppercase().ends_with("MAP_OPACITY")
-        });
-
-        let diffuse_candidates = candidate_texture_virtual_paths(mtl_path, diffuse_stage);
-        let separate_opacity_candidates = opacity_stage
-            .filter(|op| {
-                !op.texture_filename
-                    .eq_ignore_ascii_case(&diffuse_stage.texture_filename)
-            })
-            .map(|op| candidate_texture_virtual_paths(mtl_path, op));
-
-        if let Some(opacity_candidates) = &separate_opacity_candidates {
-            for d_path in &diffuse_candidates {
-                for o_path in opacity_candidates {
-                    if !o_path.eq_ignore_ascii_case(d_path) {
-                        let combined_hash = hash_gbk_path(&format!("{d_path}|{o_path}"));
-                        if self.tex_cache.get_view(combined_hash).is_some() {
-                            return Some(combined_hash);
-                        }
-                    }
-                }
-            }
-        } else {
-            for d_path in &diffuse_candidates {
-                let tex_hash = hash_gbk_path(d_path);
-                if self.tex_cache.get_view(tex_hash).is_some() {
-                    return Some(tex_hash);
-                }
-            }
+        let (diffuse_path, opacity_path) = resolve_subset_texture_paths(vfs, mtl_path, subset)?;
+        let tex_hash = subset_texture_cache_key(&diffuse_path, opacity_path.as_deref());
+        if self.tex_cache.get_view(tex_hash).is_some() {
+            return Some(tex_hash);
         }
-
-        let (diffuse_path, mut diffuse_img) = self.load_first_tga(vfs, &diffuse_candidates)?;
-        if let Some(opacity_candidates) = &separate_opacity_candidates {
-            if let Some((opacity_path, opacity_img)) = self.load_first_tga(vfs, opacity_candidates)
-            {
-                if !opacity_path.eq_ignore_ascii_case(&diffuse_path) {
-                    let combined_hash = hash_gbk_path(&format!("{diffuse_path}|{opacity_path}"));
-                    if self.tex_cache.get_view(combined_hash).is_none() {
-                        apply_opacity_mask_if_opaque(
-                            &mut diffuse_img.rgba,
-                            (diffuse_img.width, diffuse_img.height),
-                            &opacity_img.rgba,
-                            (opacity_img.width, opacity_img.height),
-                        );
-                        self.tex_cache.upload_rgba8_with_mips(
-                            device,
-                            queue,
-                            combined_hash,
-                            diffuse_img.width,
-                            diffuse_img.height,
-                            &diffuse_img.rgba,
-                        );
-                    }
-                    return Some(combined_hash);
-                }
-            }
+        if self.missing_textures.contains(&tex_hash) {
+            return None;
         }
-
-        let tex_hash = hash_gbk_path(&diffuse_path);
-        if self.tex_cache.get_view(tex_hash).is_none() {
-            self.tex_cache.upload_rgba8_with_mips(
-                device,
-                queue,
-                tex_hash,
-                diffuse_img.width,
-                diffuse_img.height,
-                &diffuse_img.rgba,
-            );
-        }
+        let Some(diffuse_img) =
+            decode_subset_texture_rgba(vfs, &diffuse_path, opacity_path.as_deref())
+        else {
+            self.missing_textures.insert(tex_hash);
+            return None;
+        };
+        self.tex_cache.upload_rgba8_with_mips(
+            device,
+            queue,
+            tex_hash,
+            diffuse_img.width,
+            diffuse_img.height,
+            &diffuse_img.rgba,
+        );
         Some(tex_hash)
-    }
-
-    fn load_first_tga(
-        &mut self,
-        vfs: &VirtualFileSystem,
-        candidates: &[String],
-    ) -> Option<(String, DecodedImage)> {
-        for candidate_path in candidates {
-            let path_hash = hash_gbk_path(candidate_path);
-            if self.missing_textures.contains(&path_hash) {
-                continue;
-            }
-            if let Some(img) = read_vfs_gbk(vfs, candidate_path)
-                .ok()
-                .and_then(|bytes| decode_tga(&bytes).ok())
-                .filter(|img| img.width > 0 && img.height > 0 && !img.rgba.is_empty())
-            {
-                return Some((candidate_path.clone(), img));
-            }
-            self.missing_textures.insert(path_hash);
-        }
-        None
     }
 }
 

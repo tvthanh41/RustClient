@@ -1,6 +1,6 @@
 # TASK-23-06B: [SUBAGENT-06] Complete Options, InteractiveBar, Help/Alerts/Login UX & `LOW-22-01/02/05/06`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-23)
 - **Branch:** feat/FEAT-23-full-legacy-parity
 - **Estimate:** 4h — stop and re-plan before exceeding 6h
@@ -38,12 +38,12 @@ Expect: InteractiveBar, Options, Help, and Alert HUD tests pass, 0 failed.
 - `crates/jx2-world/src/visual_resources.rs` (owned by `SUBAGENT-03`), `crates/jx2-screens/src/host.rs`, `crates/jx2-app/src/game_session.rs`.
 
 ## Done when
-- [ ] `KUiOptions` toggles & split Music/SFX sliders, `KUiInteractiveBar` all 10 buttons + `ImgEnergyProcess`, `KUiHelper`/`Trusteeship`/`Alerts`/`Keyboard`, and `LOW-22-01/02/05/06` are resolved
-- [ ] `TODO(FEAT-22-17B)` removed cleanly from `host/world_huds.rs`
-- [ ] Test `system_huds_parity_tests` passes in `crates/jx2-screens/tests/system_huds_parity_tests.rs`
-- [ ] Scoped tests pass: `cargo test -p jx2-screens --lib`, `cargo test -p jx2-screens --test system_huds_parity_tests`, `cargo test -p jx2-render --test npcres_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-screens -p jx2-render --lib --test system_huds_parity_tests --test npcres_tests -- -D warnings` and `cargo fmt -p jx2-screens -p jx2-render -- --check`
-- [ ] Sweep: `TODO(FEAT-22-17B)` in `crates/` returns 0 hits
+- [x] `KUiOptions` toggles & split Music/SFX sliders, `KUiInteractiveBar` all 10 buttons + `ImgEnergyProcess`, `KUiHelper`/`Trusteeship`/`Alerts`/`Keyboard`, and `LOW-22-01/02/05/06` are resolved
+- [x] `TODO(FEAT-22-17B)` removed cleanly from `host/world_huds.rs`
+- [x] Test `system_huds_parity_tests` passes in `crates/jx2-screens/tests/system_huds_parity_tests.rs`
+- [x] Scoped tests pass: `cargo test -p jx2-screens --lib`, `cargo test -p jx2-screens --test system_huds_parity_tests`, `cargo test -p jx2-render --test npcres_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-screens -p jx2-render --lib --test system_huds_parity_tests --test npcres_tests -- -D warnings` and `cargo fmt -p jx2-screens -p jx2-render -- --check`
+- [x] Sweep: `TODO(FEAT-22-17B)` in `crates/` returns 0 hits
 
 ## Log (one line per work session, maximum 5)
-- (Planned)
+- 2026-12-16: Completed via Swarm (`exec-15` `gemini-4-hydrogen-medium`, escalated `fix-15-1`/`fix-15-2` `gemini-4-hydrogen-high`, `review-15-3` `gemini-4-neon-high` APPROVED).

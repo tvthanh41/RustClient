@@ -36,6 +36,7 @@ pub(crate) const SCRIPT_REALM_CONFIRM: &str = "RealmConfirm()";
 pub(crate) const SCRIPT_REALM_CANCEL: &str = "RealmCancel()";
 pub(crate) const SCRIPT_TOGGLE_REMEMBER: &str = "ToggleRemember()";
 pub(crate) const SCRIPT_TOGGLE_MINI_KEYBOARD: &str = "ToggleMiniKeyboard()";
+pub const MAX_RECENT_REALMS: usize = 7;
 
 const LOGIN_INI: &[u8] = b"\
 [Main]\n\
@@ -171,6 +172,8 @@ pub struct LoginScreen {
     catalog: RealmCatalog,
     selected_region: usize,
     selected_server: usize,
+    server_scroll_offset: usize,
+    recent_realms: Vec<(usize, usize)>,
     last_realm_click: Option<(RealmClickTarget, u32)>,
     pending: bool,
     remember_account: bool,
@@ -192,12 +195,26 @@ impl LoginScreen {
         }
         if screen.hash == LEGACY_LOGIN_HASH {
             let items: Vec<String> = self
-                .active_servers()
+                .recent_realms
                 .iter()
-                .map(|r| r.name.clone())
+                .filter_map(|&(r_idx, s_idx)| {
+                    self.catalog
+                        .regions
+                        .get(r_idx)
+                        .and_then(|reg| reg.servers.get(s_idx))
+                        .map(|s| s.name.clone())
+                })
+                .take(MAX_RECENT_REALMS)
                 .collect();
-            let selected = (!items.is_empty()).then_some(self.selected_server);
+            let selected = self
+                .recent_realms
+                .iter()
+                .position(|&(r, s)| r == self.selected_region && s == self.selected_server)
+                .filter(|&idx| idx < items.len());
             draw_legacy_list(screen, part, "LastSelList", &items, selected, true);
+            if self.mini_keyboard {
+                draw_mini_keyboard_overlay(part, viewport);
+            }
             return;
         }
         if has_legacy_sprite(screen) {
@@ -226,12 +243,15 @@ impl LoginScreen {
         let region_sel = (!regions.is_empty()).then_some(self.selected_region);
         draw_legacy_list(screen, part, "RegionList", &regions, region_sel, false);
 
-        let servers: Vec<String> = self
-            .active_servers()
+        let all_servers = self.active_servers();
+        let scroll_offset =
+            realm_scroll_offset(screen, self.server_scroll_offset, all_servers.len());
+        let servers: Vec<String> = all_servers[scroll_offset..]
             .iter()
             .map(|r| r.name.clone())
             .collect();
-        let server_sel = (!servers.is_empty()).then_some(self.selected_server);
+        let server_sel = (!servers.is_empty() && self.selected_server >= scroll_offset)
+            .then_some(self.selected_server - scroll_offset);
         draw_legacy_list(screen, part, "ServerList", &servers, server_sel, true);
 
         let top_servers: Vec<String> = self
@@ -293,10 +313,42 @@ impl LoginScreen {
                     .map(|r_idx| (r_idx, 0))
                     .unwrap_or((0, 0))
             });
+        let mut recent_realms: Vec<(usize, usize)> = Vec::with_capacity(MAX_RECENT_REALMS);
+        if let Some(path) = config_path.as_ref().filter(|p| p.exists()) {
+            let cfg = AppConfig::from_file_or_default(path);
+            for slot in 0..MAX_RECENT_REALMS {
+                let key = format!("last_sel_{slot}");
+                if let Some(id) = cfg.get_extra_value("login", &key) {
+                    if let Some(pos) =
+                        catalog.regions.iter().enumerate().find_map(|(r_idx, reg)| {
+                            reg.servers
+                                .iter()
+                                .position(|s| s.id == id)
+                                .map(|s_idx| (r_idx, s_idx))
+                        })
+                    {
+                        if !recent_realms.contains(&pos) {
+                            recent_realms.push(pos);
+                        }
+                    }
+                }
+            }
+        }
+        if !recent_realms.contains(&(selected_region, selected_server))
+            && catalog
+                .regions
+                .get(selected_region)
+                .is_some_and(|r| selected_server < r.servers.len())
+        {
+            recent_realms.insert(0, (selected_region, selected_server));
+            recent_realms.truncate(MAX_RECENT_REALMS);
+        }
         Self {
             catalog,
             selected_region,
             selected_server,
+            server_scroll_offset: 0,
+            recent_realms,
             last_realm_click: None,
             pending: false,
             remember_account,
@@ -339,11 +391,44 @@ impl LoginScreen {
 
     pub fn toggle_mini_keyboard(&mut self) {
         self.mini_keyboard = !self.mini_keyboard;
-        self.status = if self.mini_keyboard {
-            "VIRTUAL KEYBOARD NOT SUPPORTED".into()
-        } else {
-            String::new()
-        };
+        if self.status == "VIRTUAL KEYBOARD NOT SUPPORTED" {
+            self.status.clear();
+        }
+    }
+
+    pub fn is_mini_keyboard_open(&self) -> bool {
+        self.mini_keyboard
+    }
+
+    pub fn status(&self) -> &str {
+        &self.status
+    }
+
+    pub fn recent_realm_entries(&self) -> Vec<&RealmEntry> {
+        self.recent_realms
+            .iter()
+            .filter_map(|&(r_idx, s_idx)| {
+                self.catalog
+                    .regions
+                    .get(r_idx)
+                    .and_then(|reg| reg.servers.get(s_idx))
+            })
+            .take(MAX_RECENT_REALMS)
+            .collect()
+    }
+
+    fn record_recent_realm(&mut self, region: usize, server: usize) {
+        if !self
+            .catalog
+            .regions
+            .get(region)
+            .is_some_and(|r| server < r.servers.len())
+        {
+            return;
+        }
+        self.recent_realms.retain(|&pair| pair != (region, server));
+        self.recent_realms.insert(0, (region, server));
+        self.recent_realms.truncate(MAX_RECENT_REALMS);
     }
 
     pub fn select_realm_at(
@@ -359,13 +444,15 @@ impl LoginScreen {
         match screen.hash {
             LEGACY_LOGIN_HASH => {
                 self.last_realm_click = None;
-                let count = self.active_servers().len();
+                let count = self.recent_realms.len().min(MAX_RECENT_REALMS);
                 if let Some(index) = hit_test_legacy_list(screen, "LastSelList", count, pos) {
-                    self.selected_server = index;
-                    RealmClickOutcome::Selected
-                } else {
-                    RealmClickOutcome::None
+                    if let Some(&(r_idx, s_idx)) = self.recent_realms.get(index) {
+                        self.selected_region = r_idx;
+                        self.selected_server = s_idx;
+                        return RealmClickOutcome::Selected;
+                    }
                 }
+                RealmClickOutcome::None
             }
             LEGACY_REALM_SELECT_HASH => {
                 if let Some(region_idx) =
@@ -373,13 +460,50 @@ impl LoginScreen {
                 {
                     self.selected_region = region_idx;
                     self.selected_server = 0;
+                    self.server_scroll_offset = 0;
+                    self.record_recent_realm(self.selected_region, self.selected_server);
                     self.last_realm_click = None;
                     return RealmClickOutcome::Selected;
                 }
-                if let Some(server_idx) =
-                    hit_test_legacy_list(screen, "ServerList", self.active_servers().len(), pos)
+                if let Some(scroll_id) = screen.tree.find("Scroll") {
+                    if let Some(scroll_w) = screen.tree.widget(scroll_id) {
+                        if !is_effectively_hidden(screen, scroll_id)
+                            && !scroll_w.absolute.is_empty()
+                            && scroll_w.absolute.contains(pos)
+                        {
+                            let page_size = server_list_page_size(screen);
+                            let thumb_rect = screen
+                                .tree
+                                .find("Scroll_Btn")
+                                .and_then(|bid| screen.tree.widget(bid))
+                                .map(|bw| bw.absolute);
+                            if let Some(thumb) = thumb_rect.filter(|r| !r.is_empty()) {
+                                if pos.y < thumb.y {
+                                    self.page_realms(-1, page_size);
+                                } else if pos.y >= thumb.y + thumb.height {
+                                    self.page_realms(1, page_size);
+                                } else if let Some(model) = screen.scrolls().model(scroll_id) {
+                                    self.server_scroll_offset = model.pos.max(0) as usize;
+                                }
+                            } else if let Some(model) = screen.scrolls().model(scroll_id) {
+                                self.server_scroll_offset = model.pos.max(0) as usize;
+                            }
+                            self.last_realm_click = None;
+                            return RealmClickOutcome::Selected;
+                        }
+                    }
+                }
+                let servers_len = self.active_servers().len();
+                let scroll_offset =
+                    realm_scroll_offset(screen, self.server_scroll_offset, servers_len);
+                let visible_servers = servers_len.saturating_sub(scroll_offset);
+                if let Some(vis_idx) =
+                    hit_test_legacy_list(screen, "ServerList", visible_servers, pos)
                 {
+                    let server_idx = scroll_offset + vis_idx;
+                    self.server_scroll_offset = scroll_offset;
                     self.selected_server = server_idx;
+                    self.record_recent_realm(self.selected_region, self.selected_server);
                     return self.record_confirmable_click(
                         RealmClickTarget::Server(self.selected_region, server_idx),
                         now_ms,
@@ -397,6 +521,7 @@ impl LoginScreen {
                         if valid {
                             self.selected_region = top.region_index;
                             self.selected_server = top.server_index;
+                            self.record_recent_realm(self.selected_region, self.selected_server);
                             return self.record_confirmable_click(
                                 RealmClickTarget::NewServer(top_idx),
                                 now_ms,
@@ -497,6 +622,13 @@ impl LoginScreen {
                 widget.props.insert("$Text", RawValue::text(region_name));
             }
         }
+        if let Some(scroll_id) = screen.tree.find("Scroll") {
+            let total = self.active_servers().len();
+            let page = server_list_page_size(screen);
+            let max_offset = total.saturating_sub(page);
+            let pos = self.server_scroll_offset.min(max_offset);
+            screen.set_scroll_range(scroll_id, 0, total as i32, page as i32, pos as i32, None);
+        }
     }
 
     pub fn step_realm(&mut self, delta: isize) {
@@ -505,7 +637,18 @@ impl LoginScreen {
         if !self.pending && servers_len > 0 {
             let len = servers_len as isize;
             self.selected_server = (self.selected_server as isize + delta).rem_euclid(len) as usize;
+            self.record_recent_realm(self.selected_region, self.selected_server);
         }
+    }
+
+    // TODO(FEAT-23-STAGE2): bind BtnNextPage/BtnPreviousPage in host.rs to page_realms.
+    pub fn page_realms(&mut self, page_delta: isize, page_size: usize) {
+        let page = page_size.max(1);
+        let step = (page as isize) * page_delta;
+        self.step_realm(step);
+        let max_offset = self.active_servers().len().saturating_sub(page);
+        self.server_scroll_offset =
+            (self.server_scroll_offset as isize + step).clamp(0, max_offset as isize) as usize;
     }
 
     pub fn try_submit_attempt(&mut self, screen: &mut OpenScreen) -> SubmitAttempt {
@@ -540,6 +683,7 @@ impl LoginScreen {
         let Some(realm) = self.selected_realm().cloned() else {
             return SubmitAttempt::Ignored;
         };
+        self.record_recent_realm(self.selected_region, self.selected_server);
         self.saved_account = if self.remember_account {
             Some(account.clone())
         } else {
@@ -548,6 +692,21 @@ impl LoginScreen {
         if let Some(path) = self.config_path.as_ref() {
             let mut cfg = AppConfig::from_file_or_default(path);
             cfg.set_extra_value("login", "last_realm_id", &realm.id);
+            for (slot, &(r_idx, s_idx)) in self
+                .recent_realms
+                .iter()
+                .take(MAX_RECENT_REALMS)
+                .enumerate()
+            {
+                if let Some(entry) = self
+                    .catalog
+                    .regions
+                    .get(r_idx)
+                    .and_then(|reg| reg.servers.get(s_idx))
+                {
+                    cfg.set_extra_value("login", &format!("last_sel_{slot}"), &entry.id);
+                }
+            }
             cfg.set_extra_value(
                 "login",
                 "remember_account",
@@ -579,11 +738,48 @@ impl LoginScreen {
     pub fn on_auth_failed(&mut self, message: &str) {
         self.pending = false;
         self.last_realm_click = None;
-        self.status = message.to_string();
+        let trimmed = message.trim();
+        self.status = if trimmed.is_empty() {
+            String::new()
+        } else if trimmed == "DISCONNECTED:" {
+            "DISCONNECTED".into()
+        } else {
+            message.to_string()
+        };
     }
 
     pub fn on_auth_verified(&mut self) {
         self.status = "AUTHENTICATED".into();
+    }
+}
+
+fn server_list_page_size(screen: &OpenScreen) -> usize {
+    let Some(list_id) = screen.tree.find("ServerList") else {
+        return 1;
+    };
+    let Some(widget) = screen.tree.widget(list_id) else {
+        return 1;
+    };
+    let Some(spec) = list_spec(widget) else {
+        return 1;
+    };
+    let row_h = spec.row_height().max(1);
+    let rows = (widget.absolute.height / row_h).max(1) as usize;
+    let (num_cols, _) = grid_layout_props(widget);
+    (rows * num_cols).max(1)
+}
+
+fn realm_scroll_offset(screen: &OpenScreen, fallback: usize, total: usize) -> usize {
+    let raw = screen
+        .tree
+        .find("Scroll")
+        .and_then(|id| screen.scrolls().model(id))
+        .map(|m| m.pos.max(0) as usize)
+        .unwrap_or(fallback);
+    if total == 0 {
+        0
+    } else {
+        raw.min(total - 1)
     }
 }
 
@@ -915,6 +1111,8 @@ pub(crate) fn bind_legacy_realm_select_widgets(screen: &mut OpenScreen) {
     for name in ["RegionList", "NewList", "ServerList"] {
         bind_legacy_widget(screen, name, WndClass::WndList, None);
     }
+    bind_legacy_widget(screen, "Scroll", WndClass::WndScrollBar, None);
+    bind_legacy_widget(screen, "Scroll_Btn", WndClass::WndButton, None);
     bind_legacy_widget(
         screen,
         "Login",
@@ -939,4 +1137,203 @@ pub(crate) fn bind_legacy_realm_select_widgets(screen: &mut OpenScreen) {
         WndClass::WndLabeledBtn,
         Some(SCRIPT_REALM_PREV),
     );
+}
+
+const MINI_KEYBOARD_ROWS: [&str; 4] = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm<-X"];
+
+fn mini_keyboard_rect(viewport: (i32, i32)) -> RectI {
+    let w = 300;
+    let h = 140;
+    let x = (viewport.0 - w).max(0) / 2;
+    let y = (viewport.1 - h - 40).max(0);
+    RectI::new(x, y, w, h)
+}
+
+fn draw_mini_keyboard_overlay(part: &mut DrawList, viewport: (i32, i32)) {
+    let bounds = mini_keyboard_rect(viewport);
+    let root_id = WidgetId::new(0, 0);
+    let scissor = RectI::new(0, 0, viewport.0.max(0), viewport.1.max(0));
+    part.items.push(DrawItem::Quad(UiQuad {
+        widget: root_id,
+        key: jx2_ui::SpriteKey::SOLID,
+        dst: bounds,
+        tint: [22, 26, 36, 235],
+        scissor,
+        stretch: true,
+        src: None,
+    }));
+    part.stats.quads += 1;
+    let key_w = 26;
+    let key_h = 26;
+    let gap = 3;
+    for (row_idx, row) in MINI_KEYBOARD_ROWS.iter().enumerate() {
+        let y = bounds.y + 10 + (row_idx as i32) * (key_h + gap);
+        for (col_idx, ch) in row.chars().enumerate() {
+            let x = bounds.x + 10 + (col_idx as i32) * (key_w + gap);
+            part.items.push(DrawItem::Quad(UiQuad {
+                widget: root_id,
+                key: jx2_ui::SpriteKey::SOLID,
+                dst: RectI::new(x, y, key_w, key_h),
+                tint: [58, 66, 86, 255],
+                scissor,
+                stretch: true,
+                src: None,
+            }));
+            part.stats.quads += 1;
+            let label = match ch {
+                '<' => "BS".to_string(),
+                '-' => "CLR".to_string(),
+                'X' => "OK".to_string(),
+                other => other.to_string(),
+            };
+            part.items.push(DrawItem::Text(jx2_ui::UiTextCmd {
+                widget: root_id,
+                rect: RectI::new(x, y + 6, key_w, key_h),
+                text: label.into(),
+                font: 12,
+                color: [235, 240, 248],
+                border: None,
+                h_align: 1,
+                v_align: 1,
+                multiline: false,
+                row_space: 0,
+                scissor,
+            }));
+            part.stats.texts += 1;
+        }
+    }
+}
+
+impl LoginScreen {
+    // TODO(FEAT-23-STAGE2): forward Left MouseDown in host.rs to handle_mini_keyboard_click when mini_keyboard is open.
+    /// Handles a mouse click on the `KUiKeyboard` virtual keyboard overlay.
+    /// Returns `true` if the click fell inside the keyboard panel.
+    pub fn handle_mini_keyboard_click(
+        &mut self,
+        screen: &mut OpenScreen,
+        viewport: (i32, i32),
+        pos: PointI,
+    ) -> bool {
+        if !self.mini_keyboard {
+            return false;
+        }
+        let bounds = mini_keyboard_rect(viewport);
+        if pos.x < bounds.x
+            || pos.y < bounds.y
+            || pos.x >= bounds.x + bounds.width
+            || pos.y >= bounds.y + bounds.height
+        {
+            return false;
+        }
+        let key_w = 26;
+        let key_h = 26;
+        let gap = 3;
+        for (row_idx, row) in MINI_KEYBOARD_ROWS.iter().enumerate() {
+            let y = bounds.y + 10 + (row_idx as i32) * (key_h + gap);
+            for (col_idx, ch) in row.chars().enumerate() {
+                let x = bounds.x + 10 + (col_idx as i32) * (key_w + gap);
+                if pos.x >= x && pos.x < x + key_w && pos.y >= y && pos.y < y + key_h {
+                    match ch {
+                        'X' => self.mini_keyboard = false,
+                        '<' => {
+                            if let Some(id) = screen
+                                .tree
+                                .find("Password")
+                                .or_else(|| screen.tree.find("PasswordEdit"))
+                            {
+                                let mut cur = screen.edit_value(id);
+                                cur.pop();
+                                screen.set_edit_text(id, &cur);
+                            }
+                        }
+                        '-' => {
+                            if let Some(id) = screen
+                                .tree
+                                .find("Password")
+                                .or_else(|| screen.tree.find("PasswordEdit"))
+                            {
+                                screen.clear_edit(id);
+                            }
+                        }
+                        key_char => {
+                            if let Some(id) = screen
+                                .tree
+                                .find("Password")
+                                .or_else(|| screen.tree.find("PasswordEdit"))
+                            {
+                                let mut cur = screen.edit_value(id);
+                                cur.push(key_char);
+                                screen.set_edit_text(id, &cur);
+                            }
+                        }
+                    }
+                    return true;
+                }
+            }
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jx2_ui::widgets::MemoryClipboard;
+    use jx2_ui::{DawnUiShell, LayoutLoader};
+
+    #[test]
+    fn mini_keyboard_overlay_updates_draw_stats_and_realm_scroll_syncs() {
+        let mut part = DrawList::default();
+        draw_mini_keyboard_overlay(&mut part, (800, 600));
+        assert_eq!(part.stats.quads, 1 + 39);
+        assert_eq!(part.stats.texts, 39);
+
+        let servers: Vec<RealmEntry> = (0..10)
+            .map(|i| RealmEntry {
+                id: format!("r{i}"),
+                name: format!("Realm {i}"),
+                addr: "127.0.0.1:5000".parse().unwrap(),
+            })
+            .collect();
+        let catalog = RealmCatalog {
+            regions: vec![RealmRegion {
+                index: 0,
+                name: "Region 0".into(),
+                servers,
+            }],
+            top_servers: Vec::new(),
+        };
+        let mut login = LoginScreen::with_catalog(catalog, None);
+        let doc = parse_layout(
+            b"[Main]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=800\nHeight=600\n\
+              [SelRegionText]\n._WndType=WndText\n._Parent=Main\nLeft=10\nTop=10\nWidth=100\nHeight=20\n\
+              [RegionList]\n._WndType=WndList\n._Parent=Main\nLeft=10\nTop=40\nWidth=150\nHeight=100\nRowHeight=20\n\
+              [ServerList]\n._WndType=WndList\n._Parent=Main\nLeft=200\nTop=40\nWidth=150\nHeight=60\nRowHeight=20\n\
+              [NewList]\n._WndType=WndList\n._Parent=Main\nLeft=400\nTop=40\nWidth=150\nHeight=60\nRowHeight=20\n\
+              [Scroll]\n._WndType=WndScrollBar\n._Parent=Main\nLeft=355\nTop=40\nWidth=16\nHeight=60\nSlideBegin=0\nSlideEnd=60\n\
+              [Scroll_Btn]\n._WndType=WndButton\n._Parent=Scroll\nLeft=0\nTop=0\nWidth=16\nHeight=12\n",
+            LEGACY_REALM_SELECT_HASH,
+        );
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![doc]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_REALM_SELECT_HASH));
+        let screen = &mut shell.screens_mut()[0];
+        bind_legacy_realm_select_widgets(screen);
+        login.page_realms(1, 3);
+        login.sync_realm_select_widgets(screen);
+        let scroll_id = screen.tree.find("Scroll").expect("Scroll");
+        assert_eq!(screen.scrolls().model(scroll_id).unwrap().pos, 3);
+
+        let mut overlay = DrawList::default();
+        login.draw_realm_select_overlay(screen, &mut overlay);
+        assert!(overlay.texts().any(|t| t.text.as_ref() == "Realm 3"));
+        assert!(!overlay.texts().any(|t| t.text.as_ref() == "Realm 0"));
+
+        let clicked = login.select_realm_at(screen, PointI::new(210, 45), 100);
+        assert_eq!(clicked, RealmClickOutcome::Selected);
+        assert_eq!(login.selected_server_index(), 3);
+    }
 }

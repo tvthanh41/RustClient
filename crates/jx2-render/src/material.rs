@@ -471,3 +471,70 @@ pub fn resolve_texture_virtual_path(
         .next()
         .unwrap_or_else(|| stage.texture_filename.clone())
 }
+
+/// Computes the canonical cache key for a material subset's diffuse + optional opacity texture pair.
+#[must_use]
+pub fn subset_texture_cache_key(diffuse_path: &str, opacity_path: Option<&str>) -> u32 {
+    match opacity_path {
+        Some(op) if !op.eq_ignore_ascii_case(diffuse_path) => {
+            crate::npcres::hash_gbk_path(&format!("{diffuse_path}|{op}"))
+        }
+        _ => crate::npcres::hash_gbk_path(diffuse_path),
+    }
+}
+
+/// Resolves `(diffuse_path, opacity_path)` for a material subset against `vfs`.
+#[must_use]
+pub fn resolve_subset_texture_paths(
+    vfs: &jx2_vfs::VirtualFileSystem,
+    mtl_path: &str,
+    subset: &MaterialSubset,
+) -> Option<(String, Option<String>)> {
+    let diffuse_stage = subset.primary_texture_stage()?;
+    let diffuse_path = candidate_texture_virtual_paths(mtl_path, diffuse_stage)
+        .into_iter()
+        .find(|p| crate::npcres::vfs_gbk_exists(vfs, p))?;
+    let opacity_path = subset.stages.iter().find_map(|s| {
+        if s.texture_filename.is_empty()
+            || !s.map_type.to_ascii_uppercase().ends_with("MAP_OPACITY")
+            || s.texture_filename
+                .eq_ignore_ascii_case(&diffuse_stage.texture_filename)
+        {
+            return None;
+        }
+        candidate_texture_virtual_paths(mtl_path, s)
+            .into_iter()
+            .find(|p| {
+                !p.eq_ignore_ascii_case(&diffuse_path) && crate::npcres::vfs_gbk_exists(vfs, p)
+            })
+    });
+    Some((diffuse_path, opacity_path))
+}
+
+/// Decodes a subset's diffuse TGA and applies its optional opacity mask TGA when opaque.
+#[must_use]
+pub fn decode_subset_texture_rgba(
+    vfs: &jx2_vfs::VirtualFileSystem,
+    diffuse_path: &str,
+    opacity_path: Option<&str>,
+) -> Option<crate::DecodedImage> {
+    let diffuse_bytes = crate::npcres::read_vfs_gbk(vfs, diffuse_path).ok()?;
+    let mut diffuse_img = crate::decode_tga(&diffuse_bytes).ok()?;
+    if diffuse_img.width == 0 || diffuse_img.height == 0 || diffuse_img.rgba.is_empty() {
+        return None;
+    }
+    if let Some(opacity_path) = opacity_path {
+        if let Some(opacity_img) = crate::npcres::read_vfs_gbk(vfs, opacity_path)
+            .ok()
+            .and_then(|bytes| crate::decode_tga(&bytes).ok())
+        {
+            apply_opacity_mask_if_opaque(
+                &mut diffuse_img.rgba,
+                (diffuse_img.width, diffuse_img.height),
+                &opacity_img.rgba,
+                (opacity_img.width, opacity_img.height),
+            );
+        }
+    }
+    Some(diffuse_img)
+}

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use jx2_combat::{MissileKey, MissilePhase};
 use jx2_render::{
-    apply_opacity_mask_if_opaque, calculate_isometric_sort_key, decode_gbk_text, decode_tga,
+    calculate_isometric_sort_key, decode_gbk_text, decode_subset_texture_rgba, decode_tga,
     hash_gbk_path, map_to_mps, mat4_mul, read_vfs_gbk, resolve_blade_path,
     sync_region_textures_to_atlas, AfterimageTrail, AnimationSetFile, BladeRibbonVertex,
     BladeTrail, BladeTrailConfig, BlendMode, CameraUniform, Effect3eFile, EffectKeyTracks,
@@ -585,28 +585,7 @@ impl WorldGpuRenderer {
                             .sim
                             .resolved_texture_source(hash)
                             .and_then(|(diffuse_path, opacity_path)| {
-                                let diffuse_bytes = read_vfs_gbk(vfs, diffuse_path).ok()?;
-                                let mut diffuse_img = decode_tga(&diffuse_bytes).ok()?;
-                                if diffuse_img.width == 0
-                                    || diffuse_img.height == 0
-                                    || diffuse_img.rgba.is_empty()
-                                {
-                                    return None;
-                                }
-                                if let Some(opacity_path) = opacity_path {
-                                    if let Some(opacity_img) = read_vfs_gbk(vfs, opacity_path)
-                                        .ok()
-                                        .and_then(|bytes| decode_tga(&bytes).ok())
-                                    {
-                                        apply_opacity_mask_if_opaque(
-                                            &mut diffuse_img.rgba,
-                                            (diffuse_img.width, diffuse_img.height),
-                                            &opacity_img.rgba,
-                                            (opacity_img.width, opacity_img.height),
-                                        );
-                                    }
-                                }
-                                Some(diffuse_img)
+                                decode_subset_texture_rgba(vfs, diffuse_path, opacity_path)
                             })
                             .is_some_and(|img| {
                                 self.tex_cache.upload_rgba8_with_mips(

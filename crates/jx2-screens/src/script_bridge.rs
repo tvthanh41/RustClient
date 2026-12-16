@@ -301,6 +301,7 @@ const OPEN_TARGET_TABLE: &[(&str, OpenTarget)] = &[
     ("helper", OpenTarget::Help),
     ("faq", OpenTarget::Help),
     ("newplayer", OpenTarget::Help),
+    ("trusteeship", OpenTarget::Help),
     ("cdkey", OpenTarget::Help),
     ("activecode", OpenTarget::Help),
     ("equipguide", OpenTarget::Help),

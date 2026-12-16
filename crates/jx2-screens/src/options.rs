@@ -3,8 +3,9 @@ use std::path::PathBuf;
 use jx2_app::config::{AppConfig, WindowMode, LEGACY_RESOLUTIONS, RESOLUTION_1024X768};
 use jx2_audio::{AudioEngine, Bus, DEFAULT_RAMP};
 use jx2_ui::layout::{RawValue, WndClass};
+use jx2_ui::render::append_solid_box;
 use jx2_ui::tree::WidgetFlags;
-use jx2_ui::{parse_layout, DrawList, LayoutDoc, OpenScreen};
+use jx2_ui::{parse_layout, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiTextCmd};
 
 use crate::login::bind_legacy_widget;
 use crate::role_select::{has_legacy_sprite, prepend_panel_background};
@@ -29,6 +30,16 @@ pub const SCRIPT_OPT_APPLY: &str = "OptApply()";
 pub const SCRIPT_OPT_CANCEL: &str = "OptCancel()";
 pub const SCRIPT_OPT_RES_NEXT: &str = "OptResNext()";
 pub const SCRIPT_OPT_DEFAULT: &str = "OptDefault()";
+pub const SCRIPT_OPT_MUSIC_DEC: &str = "OptMusicDec()";
+pub const SCRIPT_OPT_MUSIC_INC: &str = "OptMusicInc()";
+pub const SCRIPT_OPT_TOGGLE_HIDE_NEAR: &str = "OptToggleHideNear()";
+pub const SCRIPT_OPT_TOGGLE_EXCHANGE: &str = "OptToggleExchange()";
+pub const SCRIPT_OPT_TOGGLE_LIGHT: &str = "OptToggleLight()";
+pub const SCRIPT_OPT_TOGGLE_OUTFITS: &str = "OptToggleOutfits()";
+pub const SCRIPT_OPT_TOGGLE_ENHANCE: &str = "OptToggleEnhance()";
+pub const SCRIPT_OPT_TOGGLE_GAME_HELP: &str = "OptToggleGameHelp()";
+pub const SCRIPT_OPT_HELP: &str = "Open([[help]])";
+pub const SCRIPT_SYS_TRUSTEESHIP: &str = "Open([[trusteeship]])";
 
 const OPTIONS_INI: &[u8] = b"\
 [Main]\n\
@@ -194,6 +205,13 @@ pub trait SettingsSink {
     fn window_mode(&self) -> WindowMode;
     fn resolution(&self) -> (u32, u32);
     fn master_volume(&self) -> u8;
+    fn music_volume(&self) -> u8 {
+        self.master_volume()
+    }
+    fn sfx_volume(&self) -> u8 {
+        self.master_volume()
+    }
+    fn apply_audio_buses(&mut self, _music_volume: u8, _sfx_volume: u8) {}
     fn apply_and_save(
         &mut self,
         mode: WindowMode,
@@ -240,6 +258,22 @@ impl<F: FnMut(WindowMode, (u32, u32))> SettingsSink for LiveSettingsSink<F> {
 
     fn master_volume(&self) -> u8 {
         self.audio.borrow().volume(Bus::Master)
+    }
+
+    fn music_volume(&self) -> u8 {
+        self.audio.borrow().volume(Bus::Music)
+    }
+
+    fn sfx_volume(&self) -> u8 {
+        self.audio.borrow().volume(Bus::Sfx)
+    }
+
+    fn apply_audio_buses(&mut self, music_volume: u8, sfx_volume: u8) {
+        let mut audio = self.audio.borrow_mut();
+        audio.set_volume(Bus::Music, music_volume.min(100));
+        audio.set_volume(Bus::Sfx, sfx_volume.min(100));
+        audio.update(DEFAULT_RAMP);
+        let _ = audio.save_config();
     }
 
     fn apply_and_save(
@@ -304,7 +338,17 @@ pub struct OptionsScreen {
     draft_mode: WindowMode,
     draft_resolution: (u32, u32),
     resolutions: Vec<(u32, u32)>,
+    resolution_dropdown_open: bool,
     draft_volume: u8,
+    draft_music_volume: u8,
+    draft_sfx_volume: u8,
+    pub hide_near_player: bool,
+    pub allow_exchange: bool,
+    pub light_switch: bool,
+    pub show_outfits: bool,
+    pub show_enhance: bool,
+    pub game_help: bool,
+    pub show_help: bool,
     status: String,
 }
 
@@ -314,7 +358,17 @@ impl Default for OptionsScreen {
             draft_mode: WindowMode::Windowed,
             draft_resolution: RESOLUTION_1024X768,
             resolutions: LEGACY_RESOLUTIONS.to_vec(),
+            resolution_dropdown_open: false,
             draft_volume: 100,
+            draft_music_volume: 100,
+            draft_sfx_volume: 100,
+            hide_near_player: false,
+            allow_exchange: true,
+            light_switch: true,
+            show_outfits: true,
+            show_enhance: true,
+            game_help: true,
+            show_help: false,
             status: String::new(),
         }
     }
@@ -327,13 +381,18 @@ impl OptionsScreen {
                 self.draft_mode = s.window_mode();
                 self.draft_resolution = s.resolution();
                 self.draft_volume = s.master_volume().min(100);
+                self.draft_music_volume = s.music_volume().min(100);
+                self.draft_sfx_volume = s.sfx_volume().min(100);
             }
             None => {
                 self.draft_mode = WindowMode::Windowed;
                 self.draft_resolution = RESOLUTION_1024X768;
                 self.draft_volume = 100;
+                self.draft_music_volume = 100;
+                self.draft_sfx_volume = 100;
             }
         }
+        self.resolution_dropdown_open = false;
         self.status.clear();
     }
 
@@ -374,6 +433,66 @@ impl OptionsScreen {
         self.draft_mode = WindowMode::Windowed;
         self.draft_resolution = RESOLUTION_1024X768;
         self.draft_volume = 100;
+        self.draft_music_volume = 100;
+        self.draft_sfx_volume = 100;
+    }
+
+    pub fn toggle_resolution_dropdown(&mut self) {
+        self.resolution_dropdown_open = !self.resolution_dropdown_open;
+    }
+
+    pub fn is_resolution_dropdown_open(&self) -> bool {
+        self.resolution_dropdown_open
+    }
+
+    pub fn select_resolution_index(&mut self, idx: usize) -> bool {
+        if let Some(&res) = self.resolutions.get(idx) {
+            self.draft_resolution = res;
+            self.resolution_dropdown_open = false;
+            return true;
+        }
+        false
+    }
+
+    pub fn resolutions(&self) -> &[(u32, u32)] {
+        &self.resolutions
+    }
+
+    pub fn music_volume(&self) -> u8 {
+        self.draft_music_volume
+    }
+
+    pub fn sfx_volume(&self) -> u8 {
+        self.draft_sfx_volume
+    }
+
+    pub fn adjust_music_volume(&mut self, delta: i16) {
+        self.draft_music_volume = i16::from(self.draft_music_volume)
+            .saturating_add(delta)
+            .clamp(0, 100) as u8;
+    }
+
+    pub fn adjust_sfx_volume(&mut self, delta: i16) {
+        self.draft_sfx_volume = i16::from(self.draft_sfx_volume)
+            .saturating_add(delta)
+            .clamp(0, 100) as u8;
+    }
+
+    // TODO(FEAT-23-STAGE2): forward options toggle/music scripts in host.rs to handle_script_token.
+    pub fn handle_script_token(&mut self, token: &str) -> bool {
+        match token {
+            SCRIPT_OPT_MUSIC_DEC => self.adjust_music_volume(-10),
+            SCRIPT_OPT_MUSIC_INC => self.adjust_music_volume(10),
+            SCRIPT_OPT_TOGGLE_HIDE_NEAR => self.hide_near_player = !self.hide_near_player,
+            SCRIPT_OPT_TOGGLE_EXCHANGE => self.allow_exchange = !self.allow_exchange,
+            SCRIPT_OPT_TOGGLE_LIGHT => self.light_switch = !self.light_switch,
+            SCRIPT_OPT_TOGGLE_OUTFITS => self.show_outfits = !self.show_outfits,
+            SCRIPT_OPT_TOGGLE_ENHANCE => self.show_enhance = !self.show_enhance,
+            SCRIPT_OPT_TOGGLE_GAME_HELP => self.game_help = !self.game_help,
+            SCRIPT_OPT_HELP => self.show_help = !self.show_help,
+            _ => return false,
+        }
+        true
     }
 
     pub fn adjust_volume(&mut self, delta: i16) {
@@ -383,7 +502,11 @@ impl OptionsScreen {
     }
 
     pub(crate) fn sync_volume_from_scrolls(&mut self, screen: &OpenScreen) -> bool {
-        for bar_name in ["ScrollMusic", "ScrollSound"] {
+        let mut changed = false;
+        for (bar_name, vol_ref) in [
+            ("ScrollMusic", &mut self.draft_music_volume),
+            ("ScrollSound", &mut self.draft_sfx_volume),
+        ] {
             let Some(bar_id) = screen.tree.find(bar_name) else {
                 continue;
             };
@@ -395,14 +518,14 @@ impl OptionsScreen {
                 continue;
             }
             let span = max_pos - model.min;
-            let expected_pos = model.min + (i32::from(self.draft_volume) * span + 50) / 100;
+            let expected_pos = model.min + (i32::from(*vol_ref) * span + 50) / 100;
             if model.pos != expected_pos {
                 let rel = model.pos - model.min;
-                self.draft_volume = ((rel * 100 + span / 2) / span).clamp(0, 100) as u8;
-                return true;
+                *vol_ref = ((rel * 100 + span / 2) / span).clamp(0, 100) as u8;
+                changed = true;
             }
         }
-        false
+        changed
     }
 
     pub fn discard(&mut self) {
@@ -416,6 +539,7 @@ impl OptionsScreen {
         };
         match s.apply_and_save(self.draft_mode, self.draft_resolution, self.draft_volume) {
             Ok(()) => {
+                s.apply_audio_buses(self.draft_music_volume, self.draft_sfx_volume);
                 self.status.clear();
                 true
             }
@@ -460,18 +584,78 @@ impl OptionsScreen {
         if let Some(id) = screen.tree.find("BtnFullScreenMode") {
             screen.set_button_checked(id, !is_windowed);
         }
-        for bar_name in ["ScrollMusic", "ScrollSound"] {
+        for (bar_name, vol) in [
+            ("ScrollMusic", self.draft_music_volume),
+            ("ScrollSound", self.draft_sfx_volume),
+        ] {
             let Some(bar_id) = screen.tree.find(bar_name) else {
                 continue;
             };
             let target_pos = screen.scrolls().model(bar_id).map(|model| {
                 let span = (model.max_pos() - model.min).max(0);
-                model.min + (i32::from(self.draft_volume) * span + 50) / 100
+                model.min + (i32::from(vol) * span + 50) / 100
             });
             if let Some(pos) = target_pos {
                 screen.set_scroll_pos(bar_id, pos, None);
             }
         }
+        for (name, checked) in [
+            ("BtnHideNearPlayer", self.hide_near_player),
+            ("BtnAllowExchange", self.allow_exchange),
+            ("BtnLightSwitch", self.light_switch),
+            ("BtnShowOutfits", self.show_outfits),
+            ("BtnShowEnhance", self.show_enhance),
+            ("BtnGameHelp", self.game_help),
+            ("BtnHelp", self.show_help),
+        ] {
+            if let Some(id) = screen.tree.find(name) {
+                screen.set_button_checked(id, checked);
+            }
+        }
+    }
+
+    fn resolution_dropdown_item_rects(&self, screen: &OpenScreen) -> Vec<RectI> {
+        if !self.resolution_dropdown_open || self.resolutions.is_empty() {
+            return Vec::new();
+        }
+        let anchor_id = screen
+            .tree
+            .find("BtnResolution")
+            .or_else(|| screen.tree.find("ResNextBtn"))
+            .or_else(|| screen.tree.find("ResLabel"))
+            .unwrap_or(screen.root);
+        let anchor_rect = screen
+            .tree
+            .widget(anchor_id)
+            .map(|w| w.absolute)
+            .unwrap_or_else(|| RectI::new(220, 140, 160, 24));
+        let item_w = anchor_rect.width.max(120);
+        let item_h = 22;
+        let base_y = anchor_rect.y + anchor_rect.height + 2;
+        (0..self.resolutions.len())
+            .map(|idx| {
+                RectI::new(
+                    anchor_rect.x,
+                    base_y + (idx as i32) * item_h,
+                    item_w,
+                    item_h,
+                )
+            })
+            .collect()
+    }
+
+    // TODO(FEAT-23-STAGE2): route Options pointer clicks in host.rs through handle_resolution_dropdown_click.
+    pub fn handle_resolution_dropdown_click(&mut self, screen: &OpenScreen, pos: PointI) -> bool {
+        if !self.resolution_dropdown_open {
+            return false;
+        }
+        let rects = self.resolution_dropdown_item_rects(screen);
+        for (idx, rect) in rects.into_iter().enumerate() {
+            if rect.contains(pos) {
+                return self.select_resolution_index(idx);
+            }
+        }
+        false
     }
 
     pub(crate) fn draw_overlay(
@@ -480,16 +664,45 @@ impl OptionsScreen {
         part: &mut DrawList,
         viewport: (i32, i32),
     ) {
-        if has_legacy_sprite(screen) {
-            return;
+        if !has_legacy_sprite(screen) {
+            let _ = prepend_panel_background(
+                screen,
+                part,
+                viewport,
+                [20, 24, 34, 240],
+                [120, 130, 150, 255],
+            );
         }
-        let _ = prepend_panel_background(
-            screen,
-            part,
-            viewport,
-            [20, 24, 34, 240],
-            [120, 130, 150, 255],
-        );
+        if self.resolution_dropdown_open {
+            let rects = self.resolution_dropdown_item_rects(screen);
+            let scissor = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+            for (idx, rect) in rects.into_iter().enumerate() {
+                let Some(&(w, h)) = self.resolutions.get(idx) else {
+                    continue;
+                };
+                let is_selected = (w, h) == self.draft_resolution;
+                let (fill, border, color) = if is_selected {
+                    ([56, 86, 132, 245], [255, 216, 128, 255], [255, 240, 192])
+                } else {
+                    ([24, 28, 40, 240], [100, 112, 136, 255], [230, 236, 246])
+                };
+                append_solid_box(part, screen.root, rect, fill, border, scissor);
+                part.items.push(DrawItem::Text(UiTextCmd {
+                    widget: screen.root,
+                    text: std::sync::Arc::from(format!("{w}x{h}")),
+                    font: 12,
+                    color,
+                    border: None,
+                    rect,
+                    h_align: 1,
+                    v_align: 1,
+                    multiline: false,
+                    row_space: 0,
+                    scissor,
+                }));
+                part.stats.texts += 1;
+            }
+        }
     }
 }
 
@@ -518,12 +731,12 @@ pub(crate) fn bind_legacy_system_menu_widgets(screen: &mut OpenScreen) {
         WndClass::WndLabeledBtn,
         Some("ExitToSelGame()"),
     );
-    bind_legacy_widget(screen, "Trusteeship", WndClass::WndLabeledBtn, None);
-    if let Some(id) = screen.tree.find("Trusteeship") {
-        if let Some(widget) = screen.tree.widget_mut(id) {
-            widget.flags.set(WidgetFlags::DISABLED, true);
-        }
-    }
+    bind_legacy_widget(
+        screen,
+        "Trusteeship",
+        WndClass::WndLabeledBtn,
+        Some(SCRIPT_SYS_TRUSTEESHIP),
+    );
     bind_legacy_widget(
         screen,
         "ExitGame",
@@ -576,12 +789,30 @@ pub(crate) fn bind_legacy_options_widgets(screen: &mut OpenScreen) {
         WndClass::WndButton,
         Some(SCRIPT_OPT_MODE_BORDERLESS),
     );
-    for name in ["BtnMusicDown", "BtnSoundDown"] {
-        bind_legacy_widget(screen, name, WndClass::WndButton, Some(SCRIPT_OPT_VOL_DEC));
-    }
-    for name in ["BtnMusicUp", "BtnSoundUp"] {
-        bind_legacy_widget(screen, name, WndClass::WndButton, Some(SCRIPT_OPT_VOL_INC));
-    }
+    bind_legacy_widget(
+        screen,
+        "BtnMusicDown",
+        WndClass::WndButton,
+        Some(SCRIPT_OPT_MUSIC_DEC),
+    );
+    bind_legacy_widget(
+        screen,
+        "BtnMusicUp",
+        WndClass::WndButton,
+        Some(SCRIPT_OPT_MUSIC_INC),
+    );
+    bind_legacy_widget(
+        screen,
+        "BtnSoundDown",
+        WndClass::WndButton,
+        Some(SCRIPT_OPT_VOL_DEC),
+    );
+    bind_legacy_widget(
+        screen,
+        "BtnSoundUp",
+        WndClass::WndButton,
+        Some(SCRIPT_OPT_VOL_INC),
+    );
     bind_legacy_widget(
         screen,
         "BtnOk",
@@ -614,20 +845,123 @@ pub(crate) fn bind_legacy_options_widgets(screen: &mut OpenScreen) {
         WndClass::WndLabeledBtn,
         Some(SCRIPT_OPT_DEFAULT),
     );
-    // U-10: unbacked gameplay/graphics/help controls remain disabled until OptionsScreen models them.
-    for name in [
-        "BtnHideNearPlayer",
-        "BtnAllowExchange",
-        "BtnLightSwitch",
-        "BtnShowOutfits",
-        "BtnShowEnhance",
-        "BtnGameHelp",
-        "BtnHelp",
+    for (name, script) in [
+        ("BtnHideNearPlayer", SCRIPT_OPT_TOGGLE_HIDE_NEAR),
+        ("BtnAllowExchange", SCRIPT_OPT_TOGGLE_EXCHANGE),
+        ("BtnLightSwitch", SCRIPT_OPT_TOGGLE_LIGHT),
+        ("BtnShowOutfits", SCRIPT_OPT_TOGGLE_OUTFITS),
+        ("BtnShowEnhance", SCRIPT_OPT_TOGGLE_ENHANCE),
+        ("BtnGameHelp", SCRIPT_OPT_TOGGLE_GAME_HELP),
+        ("BtnHelp", SCRIPT_OPT_HELP),
     ] {
+        bind_legacy_widget(screen, name, WndClass::WndButton, Some(script));
         if let Some(id) = screen.tree.find(name) {
             if let Some(widget) = screen.tree.widget_mut(id) {
-                widget.flags.set(WidgetFlags::DISABLED, true);
+                widget.flags.remove(WidgetFlags::DISABLED);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jx2_ui::widgets::MemoryClipboard;
+    use jx2_ui::{DawnUiShell, LayoutLoader};
+
+    #[test]
+    fn resolution_dropdown_renders_and_handles_clicks() {
+        let mut opts = OptionsScreen::default();
+        let doc = parse_layout(
+            b"[Main]\n._WndType=WndWindow\nLeft=100\nTop=100\nWidth=360\nHeight=260\n\
+              [BtnResolution]\n._WndType=WndPureTextBtn\n._Parent=Main\nLeft=20\nTop=60\nWidth=160\nHeight=24\nImage=\\Ui\\dummy.spr\n",
+            LEGACY_OPTIONS_HASH,
+        );
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![doc]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_OPTIONS_HASH));
+        let screen = &shell.screens()[0];
+
+        opts.toggle_resolution_dropdown();
+        let mut draw = DrawList::default();
+        opts.draw_overlay(screen, &mut draw, (800, 600));
+        assert!(
+            draw.texts().any(|t| t.text.as_ref() == "800x600"),
+            "dropdown must render resolution entries even with legacy sprites"
+        );
+        assert!(draw.stats.quads > 0 && draw.stats.texts > 0);
+
+        let first_rect = opts.resolution_dropdown_item_rects(screen)[0];
+        let click_pos = PointI::new(first_rect.x + 10, first_rect.y + 10);
+        assert!(opts.handle_resolution_dropdown_click(screen, click_pos));
+        assert!(!opts.is_resolution_dropdown_open());
+        assert_eq!(opts.resolutions()[0], (800, 600));
+    }
+
+    #[test]
+    fn sync_volume_from_scrolls_leaves_master_independent() {
+        let doc = parse_layout(
+            b"[Main]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=300\nHeight=200\n\
+              [ScrollMusic]\n._WndType=WndScrollBar\n._Parent=Main\nLeft=10\nTop=20\nWidth=100\nHeight=16\nMin=0\nMax=100\nPageSize=1\n\
+              [ScrollSound]\n._WndType=WndScrollBar\n._Parent=Main\nLeft=10\nTop=50\nWidth=100\nHeight=16\nMin=0\nMax=100\nPageSize=1\n",
+            LEGACY_OPTIONS_HASH,
+        );
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![doc]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_OPTIONS_HASH));
+        let screen = &mut shell.screens_mut()[0];
+        bind_legacy_options_widgets(screen);
+        let sound_id = screen.tree.find("ScrollSound").expect("ScrollSound");
+        screen.set_scroll_range(sound_id, 0, 100, 1, 25, None);
+
+        let mut opts = OptionsScreen::default();
+        opts.adjust_volume(-20);
+        assert!(opts.sync_volume_from_scrolls(screen));
+        assert_eq!(opts.sfx_volume(), 25);
+        assert_eq!(opts.draft_volume, 80);
+    }
+
+    #[test]
+    fn legacy_options_binds_music_and_help_scripts() {
+        let doc = parse_layout(
+            b"[Main]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=400\nHeight=300\n\
+              [BtnMusicDown]\n._WndType=WndButton\n._Parent=Main\nLeft=10\nTop=10\nWidth=20\nHeight=20\n\
+              [BtnMusicUp]\n._WndType=WndButton\n._Parent=Main\nLeft=40\nTop=10\nWidth=20\nHeight=20\n\
+              [BtnGameHelp]\n._WndType=WndButton\n._Parent=Main\nLeft=70\nTop=10\nWidth=20\nHeight=20\n\
+              [BtnHelp]\n._WndType=WndButton\n._Parent=Main\nLeft=100\nTop=10\nWidth=20\nHeight=20\n",
+            LEGACY_OPTIONS_HASH,
+        );
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![doc]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_OPTIONS_HASH));
+        let screen = &mut shell.screens_mut()[0];
+        bind_legacy_options_widgets(screen);
+        for (name, expected) in [
+            ("BtnMusicDown", SCRIPT_OPT_MUSIC_DEC),
+            ("BtnMusicUp", SCRIPT_OPT_MUSIC_INC),
+            ("BtnGameHelp", SCRIPT_OPT_TOGGLE_GAME_HELP),
+            ("BtnHelp", SCRIPT_OPT_HELP),
+        ] {
+            let id = screen.tree.find(name).expect(name);
+            assert_eq!(
+                screen
+                    .tree
+                    .widget(id)
+                    .expect("widget")
+                    .props
+                    .get_text("Script")
+                    .as_deref(),
+                Some(expected)
+            );
         }
     }
 }

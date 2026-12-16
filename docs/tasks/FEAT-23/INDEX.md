@@ -2,7 +2,7 @@
 
 - **Feature Spec:** [`docs/features/FEAT-23-FULL-LEGACY-PARITY-REMEDIATION.md`](../../features/FEAT-23-FULL-LEGACY-PARITY-REMEDIATION.md)
 - **Branch:** `feat/FEAT-23-full-legacy-parity`
-- **Aggregate Counts:** Total: `15` | Completed: `14` | In Progress: `0` | Planned: `1`
+- **Aggregate Counts:** Total: `15` | Completed: `15` | In Progress: `0` | Planned: `0`
 
 ## Execution Queue & Task Status
 
@@ -22,7 +22,7 @@
 | [TASK-23-05A](Task-23-05A.md) | `SUBAGENT-05` | `P1` | Complete Quests (F11 tree/TaskCan/Triggers), `0x7c`/`0x7a` Dialogs & Map Search | `High` | `[x]` Completed | [TASK-23-00C](Task-23-00C.md) |
 | [TASK-23-05B](Task-23-05B.md) | `SUBAGENT-05` | `P1` | Implement PvP/Battlefield/Arena/Bounty UIs & complete `jx2-script` Lua VM/bindings | `High` | `[x]` Completed | [TASK-23-05A](Task-23-05A.md) |
 | [TASK-23-06A](Task-23-06A.md) | `SUBAGENT-06` | `P1` | Wire BladeTrail, AfterimageTrail, PointLights, StatusTints, Day/Night, Weather, Shadows & Ambient Audio | `High` | `[x]` Completed | [TASK-23-00C](Task-23-00C.md) |
-| [TASK-23-06B](Task-23-06B.md) | `SUBAGENT-06` | `P2` | Complete Options, InteractiveBar, Help/Alerts/Login UX & `LOW-22-01/02/05/06` | `Medium` | `[ ]` Planned | [TASK-23-06A](Task-23-06A.md) |
+| [TASK-23-06B](Task-23-06B.md) | `SUBAGENT-06` | `P2` | Complete Options, InteractiveBar, Help/Alerts/Login UX & `LOW-22-01/02/05/06` | `Medium` | `[x]` Completed | [TASK-23-06A](Task-23-06A.md) |
 
 ## Exclusive File Ownership Quick-Reference (Zero Collision)
 

@@ -1991,7 +1991,7 @@ pub fn hash_gbk_path(path: &str) -> u32 {
 }
 
 /// Checks whether a virtual path exists on disk or via GBK hash in PAK packages.
-fn vfs_gbk_exists(vfs: &VirtualFileSystem, virtual_path: &str) -> bool {
+pub(crate) fn vfs_gbk_exists(vfs: &VirtualFileSystem, virtual_path: &str) -> bool {
     let normalized = normalize_virtual_path(virtual_path);
     vfs.contains_hash(hash_gbk_path(&normalized)) || vfs.exists(&normalized)
 }
