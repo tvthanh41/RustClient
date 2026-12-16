@@ -121,3 +121,15 @@
 - **Confidence:** `observed` (`z_unpacked.exe` at `0x0065867f`, `ui.pak`, and `jx2_vfs::hash_bytes`)
 - **Correction to §2.1 (`L77`):** The `[JustLaunched]` INI file at hash `0x7a1d_b3e6` (`ui.pak` offset `287955`, `1,808` B) is **`\ui\杂烩.ini`** (`b"\\ui\\\xd4\xd3\xbb\xe2.ini"`), NOT `\ui\ui3\提示.ini` (`jx2_vfs::hash_bytes` of `\ui\ui3\提示.ini` is `0x8df7_bf5a`, absent from client PAKs).
 - `z_unpacked.exe` at `0x0065867f` passes VA `0x0088a6f0` (`\ui\杂烩.ini`) directly to `ds:0x85f198` (`Shiina.dll!g_OpenIniFile`) and reads `[JustLaunched]` `TitleMusicCount` / `TitleMusic_%d`. `TitleMusicConfig::load_from_vfs` must hash `b"\\ui\\\xd4\xd3\xbb\xe2.ini"` directly (`0x7a1d_b3e6`).
+
+---
+
+## Addendum (2026-12-16) — R-16B UI Hover/Click Slot Clarification & TitleMusic Random Selection
+
+- **Confidence:** `observed` (`z_unpacked.exe` `0x71a0e7..0x71a0f9`, `0x64e4a0`, `0x00ba3080`, `0x6586d3..0x65875c`, and workspace audit)
+- **UI Hover/Click slot clarification (`§2.1`):**
+  - `[Ui] 2 = \Sound\sound_i002.wav` is the **button hover** SFX, not click: `KWndButton` at `z_unpacked.exe:0x71a0e7..0x71a0f9` checks `NoOverSound` (`[esi+0x194] & 0x8 == 0`) and calls `UiSoundPlay(2)` (`0x64e4a0`).
+  - `[Ui] 0 = \Sound\sound_i001.wav` is the primary **UI click/action** SFX (`UiSoundPlay(0)`, 100+ UI call sites); `[Ui] 1 = \Sound\sound_i014.wav` is open-window/enter-screen (`UiSoundPlay(1)`).
+  - Rust currently swaps these slots (`crates/jx2-screens/src/audio_director.rs:22, 355-360`: `Click -> [Ui] 2`, `Hover -> no-op`); `TASK-15-47` corrects `Hover -> [Ui] 2` and `Click -> [Ui] 0`.
+- **TitleMusic random selection (`§2.1`):** `z_unpacked.exe:0x658680..0x658760` reads `\ui\杂烩.ini` (`0x7a1db3e6`) `[JustLaunched]` `TitleMusicCount` (`2`), computes `rand() % TitleMusicCount` (`0x6586d3..0x6586e9`), formats `TitleMusic_%d`, stops current music (`+0x20`), and calls `ISoundShell::PlayMusic(path, /*loop=*/1)` rather than always playing track 0 (`TASK-15-47`). Shipped `\settings\music_list.ini` `[MAP]` has `0` multi-ID rows (`MusicTable::parse` single `u32` per map matches shipped data).
+- **Full R-16B evidence:** [`audio-director-bus-and-positional-sfx.md`](audio-director-bus-and-positional-sfx.md) (covers Claims 1–7, `KWeatherRain` stripped audio, legacy 2-slider `KUiOptions`, 2D-only `5000`/`2000` MPS spatial math, `TASK-09-05`, `TASK-15-47`).

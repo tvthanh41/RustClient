@@ -21,8 +21,9 @@
 | **TASK-09-02** | Phase 1 | Kho SFX `SoundBank` + cache LRU + giới hạn voice (3/tên) + phát tức thì | 5.0h | P2 | `[x] Completed` | [Task-09-02.md](Task-09-02.md) |
 | **TASK-09-03** | Phase 2 | Bộ trộn Mixer (Master/Music/SFX/Ambient) + thang 0..100 + fade/crossfade + lưu cấu hình | 4.5h | P2 | `[x] Completed` | [Task-09-03.md](Task-09-03.md) |
 | **TASK-09-04** | Phase 3 | Không gian hoá 2D (pan + suy giảm theo khoảng cách) + bảng map→nhạc + `AudioSystem` facade | 4.0h | P2 | `[x] Completed` | [Task-09-04.md](Task-09-04.md) |
+| **TASK-09-05** | Phase 4 | Positional SFX legacy calibration & live looping voice pan/volume updates | 3.0h | P1 | `[ ] Planned` | [Task-09-05.md](Task-09-05.md) |
 
-**Tổng:** 4 task · 18.5 giờ (≈ 4 session 5h) · **4/4 hoàn thành** (2026-11-07).
+**Total:** 5 tasks · 21.5 hours · **4/5 completed (1 planned)**.
 
 > **Trạng thái (2026-11-07):** FEAT-09 **đã hoàn tất và merge vào `main`** (merge commit `8b3465d`).
 > `kira 0.12.6`; giải mã **876/876** entry `sound.pak`; nhạc nền + crossfade 2 slot; SFX preload **30/30**
