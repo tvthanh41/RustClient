@@ -22,6 +22,7 @@
    | **Review a task's output** | [`docs/03_REVIEW_PROCESS.md`](file:///d:/Games/Volam/RustClient/docs/03_REVIEW_PROCESS.md) |
    | **Review a feature** | [`docs/04_FEATURE_REVIEW_PROCESS.md`](file:///d:/Games/Volam/RustClient/docs/04_FEATURE_REVIEW_PROCESS.md) |
    | **Create tasks (planning)** | [`docs/05_TASK_CREATION.md`](file:///d:/Games/Volam/RustClient/docs/05_TASK_CREATION.md) |
+   | **Execute a research task** | [`docs/06_RESEARCH_TASK_FRAMEWORK.md`](file:///d:/Games/Volam/RustClient/docs/06_RESEARCH_TASK_FRAMEWORK.md) + the research task document itself |
 
    Beyond your process document, read only what it directs you to (the feature doc, the task's evidence files, the Quality Gate section it cites). Reading everything is a defect: it poisons context with rules written for other roles.
 2. **Step 2:** Read the corresponding high-level feature doc at [`docs/features/FEAT-XX-*.md`](file:///d:/Games/Volam/RustClient/docs/features/), as your process document directs.

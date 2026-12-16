@@ -9,6 +9,7 @@ only process document a Worker needs.
 | Review one task's output | [`03_REVIEW_PROCESS.md`](03_REVIEW_PROCESS.md) |
 | Review a whole feature | [`04_FEATURE_REVIEW_PROCESS.md`](04_FEATURE_REVIEW_PROCESS.md) |
 | Create task documents | [`05_TASK_CREATION.md`](05_TASK_CREATION.md) |
+| Execute a research task | [`06_RESEARCH_TASK_FRAMEWORK.md`](06_RESEARCH_TASK_FRAMEWORK.md) |
 
 ---
 

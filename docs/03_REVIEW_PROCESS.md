@@ -7,6 +7,8 @@ only when your job is to review a task's output.**
   [`04_FEATURE_REVIEW_PROCESS.md`](04_FEATURE_REVIEW_PROCESS.md).
 - Implementing a task? Use
   [`02_TASK_EXECUTION_FRAMEWORK.md`](02_TASK_EXECUTION_FRAMEWORK.md).
+- Executing a research task? Use
+  [`06_RESEARCH_TASK_FRAMEWORK.md`](06_RESEARCH_TASK_FRAMEWORK.md).
 
 ---
 

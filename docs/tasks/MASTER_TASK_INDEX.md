@@ -5,6 +5,7 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 - Open the feature's `INDEX.md` to find a task, then read its `Task-XX-YY[-ZZ].md` directly.
 - Requirements, bug evidence, review verdicts, and validation results belong in task documents or linked source reviews.
 - When tasks are created or their statuses change, update the affected feature counts and project totals only. Do not append task results, review summaries, or count-change histories. Leave this file unchanged when counts/statuses do not change.
+- Active parity research tasks are tracked separately in [`docs/tasks/RESEARCH/INDEX.md`](RESEARCH/INDEX.md) (`25` planned, excluded from the 23-feature implementation totals below).
 
 | Feature ID | Subsystem Name | Total Tasks | Completed | In Progress | Planned | Specification Directory |
 | :---: | :--- | :---: | :---: | :---: | :---: | :--- |

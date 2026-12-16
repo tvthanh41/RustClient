@@ -11,6 +11,7 @@ Other agent roles do not read this document:
 | Implement a task | [`02_TASK_EXECUTION_FRAMEWORK.md`](02_TASK_EXECUTION_FRAMEWORK.md) + your task document |
 | Review one task's output | [`03_REVIEW_PROCESS.md`](03_REVIEW_PROCESS.md) |
 | Review a whole feature | [`04_FEATURE_REVIEW_PROCESS.md`](04_FEATURE_REVIEW_PROCESS.md) |
+| Execute a research task | [`06_RESEARCH_TASK_FRAMEWORK.md`](06_RESEARCH_TASK_FRAMEWORK.md) |
 
 ---
 

@@ -1,0 +1,323 @@
+# Evidence: Client Feature Gap & Discrepancy Catalog (Post-FEAT-23)
+
+- **Binary:** `z_unpacked.exe` — 19,681,280 bytes — SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e` (paired with `D:\Games\Volam\Client-2021-Offline-Original\data\*.pak` — 15 PAKs, 124,422 unique entries — and workspace HEAD `5d01fb7` on `feat/FEAT-23-full-legacy-parity`)
+- **Date:** 2026-12-16
+- **Confidence:** observed (PE RTTI / world-entry `objdump` disassembly + 15-PAK hash verification + exhaustive source audit across all 18 Rust crates; individual deeper mechanics marked as `U-GAP-*` for follow-up research)
+- **Reproduce:**
+  - World-entry HUD census: `objdump -d -M intel --start-address=0x00623310 --stop-address=0x006233c5 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (follow `call 0x7aa768` -> ctor -> RTTI vtable).
+  - PAK hash verification: scan `const LEGACY_*_HASH` in `crates/jx2-screens/src/**` against all 15 `PACK`/`KAPK`/`EOPI` archives in `D:\Games\Volam\Client-2021-Offline-Original\data\*.pak`.
+  - Settings diff: extract literal `\settings\*.{txt,ini,tab,cfg}` strings from `z_unpacked.exe` (255 paths) and diff against `crates/**/src/**/*.rs` (203 referenced; 90 missing).
+  - Workspace marker & parity audit: scan `crates/**/src/**/*.rs` for `TODO(FEAT-23-STAGE2)`, `#[allow(dead_code)]`, `ParityScreenModule`, `ServerPacket::RawUnknown`, `ClientPacket::RawUnknown`, and `OpenTarget`/`SwitchTarget`.
+- **Used by:** [docs/tasks/RESEARCH/INDEX.md](../tasks/RESEARCH/INDEX.md) (`R-01` through `R-18B`, 25 research tasks)
+
+---
+
+## 1. Executive Summary & 5 Systemic Root Causes
+
+Even after FEAT-23 (`655/655` tasks marked completed at HEAD `5d01fb7`), the client remains far from legacy feature parity. The gap is **not** isolated missing widgets—it is systemic across world HUD spawning, UI rendering, live reachability, S2C/C2S wiring, settings tables, Lua bindings, and rendering/text/audio fidelity.
+
+### Headline Metrics
+- **World-entry persistent HUDs:** Legacy `z_unpacked.exe` spawns **17 `OpenWindow` KUi HUD classes** at `0x00623338..0x0062338d`; Rust `host.rs:1637-1658` spawns only **8** (`QuickBar`, `SkillBar`, `Minimap`, `PartyHud`, `RoleStatus`, `SystemStatus`, `GatherProgress`, `InteractiveBar`). **`KUiIbMainButton` ("Ngự Các" / Imperial Bureau) and 8 other persistent HUDs are never spawned.**
+- **FEAT-23 `ParityScreenModule` screens (`14/14`):** Every single module in `crates/jx2-screens/src/host/` paints synthetic dark boxes/text over legacy layouts (`prepend_panel_background` / `append_solid_box` / `push_overlay_text`) instead of wiring real PAK widgets. **5 of 14 are completely unreachable in live play** (`ib_shop`, `enhance`, `mail`, `bounty` sub-screens, `collection` except via F3 Pet tab).
+- **Fabricated / missing PAK hashes:** Of `131` `LEGACY_*_HASH` constants in `jx2-screens`, **`15` are absent from all 15 PAKs** (`7` fabricated sequential placeholders in `alerts.rs`/`help.rs`, `8` absent NVN/Killer/Dice hashes in `arena.rs`/`bounty.rs`), plus `2` intentional synthetic prompt clones (`0x6c932e88`, `0x6c932e87`).
+- **Stage-2 integration debt / dead code:** Workspace scan finds **`227` markers across `38` files** (`jx2-screens: 140`, `jx2-world: 46`, `jx2-app: 14`, `jx2-combat: 9`, `jx2-protocol: 8`, `jx2-social: 8`, `jx2-audio: 1`, `jx2-ui: 1`), dominated by `TODO(FEAT-23-STAGE2)` and `#[allow(dead_code)]` helpers written in FEAT-23 but never called from `host.rs` or `game_session.rs`.
+- **Protocol coverage:** **`60/141` S2C** opcodes and **`20/84` C2S** opcodes still dispatch as `RawUnknown`; many decoded packets/sub-opcodes are dropped or opaque (`S2C 0x7a`, `0x28 5..=8`, `0x32/0x07`, `0x34`, `0x3e`, `0x62`, `0x7c`, `0x7f`, `0x31`, `0xa6`, `C2S 0x26/0x55/0x57/0x68/0x6a/0x49`).
+- **Config tables:** **`90/255` literal `\settings\*` paths** in `z_unpacked.exe` are unreferenced in Rust source; `EnhanceCatalog` loads `33` tables but reads `1`; `CraftCatalog` loads `12` but reads `1`.
+- **UI widget framework:** Out of `57` legacy `KWnd*` RTTI classes, **`14`** are wired, **`16`** are declared-but-orphaned/incomplete, and **`21`** are unimplemented.
+- **Lua scripting:** **`67/275`** legacy `KLuaScript` bindings registered (`208` missing); `ShortcutRuntime` VFS/world/UI state is never bound in `host.rs`, leaving `14` core globals + `9` `ScriptAuto` compat globals as live no-ops.
+
+### 5 Systemic Root Causes
+1. **Missing World-Entry HUD Spawning:** `host.rs` only opens 8 persistent HUDs, omitting `KUiIbMainButton`, `KUiPlayerBar`+`KUiRoleButton`, `KUiAntiEnthrallment`, `KUiNewsMessage`, `KUiNoticeFuncZone`, `KUiMsgCentrePad`, `KUiComposeProgress`, `KUiEquipmentRepairAlert`, and `KUiCarryAlert`.
+2. **Synthetic Debug-Overlay UI + Unreachable Triggers:** All 14 FEAT-23 parity screens draw text/boxes over PAK layouts, use synthetic button names, and/or have no live trigger (hotkey, HUD button, `on_open_ui`, or NPC dialog). `ib_shop.rs` even opens `LEGACY_IB_OTHER_TYPE_HASH` instead of `LEGACY_IB_FRAME_HASH`.
+3. **Stage-2 Integration Debt (Orphaned Helpers):** FEAT-23 added rich logic modules (`jx2-item`, `jx2-combat`, `jx2-social`, `jx2-quest`, `jx2-app`, `jx2-screens`) without wiring them into `host.rs`, `game_session.rs`, or `world.rs` (`TODO(FEAT-23-STAGE2)`).
+4. **Protocol, Config, Widget & Lua Coverage Ceilings:** `60` S2C / `20` C2S `RawUnknown`, `90` unreferenced settings tables, `21` unimplemented `KWnd*` classes, `208` missing `KLuaScript` bindings, and `5` unhandled `SwitchTarget`s (including F9/Ctrl+H PK) / `6` unhandled `OpenTarget`s.
+5. **Placeholder / Incorrect Visual, Text, Audio & Options Wiring:** Blade trails, weather, shadows, `DecorateModelInfo`, DDS `.spr`, mantle/wing/aura, `<pic=N>` emotes, clickable item links, `AudioDirector::on_weather_changed`/`play_game_audio_events`, `adjust_volume` double attenuation, and `OptionsScreen` toggles are unwired, stubbed, or visibly wrong.
+
+---
+
+## 2. World-Entry Persistent HUD Audit (`z_unpacked.exe 0x00623338..0x0062338d` vs `host.rs:1637-1658`)
+
+Observed via `objdump` on `0x00623338..0x0062338d` (following `call 0x7aa768` -> ctor -> RTTI vtable):
+
+| Call VA | Ctor VA | Legacy `KUi*` Class(es) | Legacy Role | RustClient Status |
+| :--- | :--- | :--- | :--- | :--- |
+| `0x00682080` | `0x00681930` | `KUiMiniMap` | Minimap HUD (`0xa1b1d57c`) | Spawned (`host.rs:1643`); pan/flag/despos orphaned |
+| `0x0067f940` | `0x0067eb60` | `KUiRoleStatus`, `KUiRoleStatusVirtualWnd` | Character status HUD (`0x96211aae`) | Spawned (`host.rs:1645`); wounds/exp/rank/buff tooltips missing |
+| `0x0067fa10` | `0x0067ea60` | `KUiRoleStatus`, `KUiRoleStatusVirtualWnd`, `KUiSystemStatus` | System status HUD (`0x3c92c2b5`) | Spawned (`host.rs:1646`); realm title only |
+| `0x0067d980` | `0x0067d890` | `KUiTeamOverview` | Party HUD (`0x0fd376e4`) | Spawned (`host.rs:1644`); click-menu/scroll orphaned |
+| `0x0067c850` | `0x0067c5b0` | `KUiGatherProgress` | Gather progress HUD (`0xcef6b2cb`) | Spawned (`host.rs:1647`) |
+| `0x0067c470` | `0x0067c140` | `KUiComposeProgress` | Craft/Compose progress HUD | **Missing** (no spawn, no layout) |
+| `0x0067bdb0` | `0x0067b950` | `KUiSkillBar` | Left/Right skill slot bar (`0xbf32c1af`) | Spawned (`host.rs:1642`); `txtCurBooks` hidden |
+| `0x00669d80` | `0x00667d10` | `KUiMsgCentrePad` | Message centre / HUD chat pad | **Missing** as separate HUD (chat panel composed separately at `host.rs:1461`) |
+| `0x00677ec0` | `0x00676180` | `KUiPlayerBar`, `KUiRoleButton` | Player status/role bar (`0x0c294e41` composed with chat) | Partially composed (`host.rs:1461`); `KUiRoleButton` missing |
+| `0x0067b4c0` | `0x0067a720` | `KUiQuickBar` | QuickBar (`0xf6ac8088`) | Spawned (`host.rs:1641`); expand/lock buttons orphaned |
+| `0x00678ff0` | `0x00678d50` | `KUiAntiEnthrallment` | Anti-addiction icon badges (`防沉迷系统界面.ini`) | **Missing** (spawned/hidden in `alerts.rs` only as synthetic panel) |
+| `0x00675790` | `0x00673b60` | `KUiInteractiveBar` | Collapsible social/interaction bar (`0xf9a4d907`) | Spawned (`host.rs:1648`); `BntJiaoHu8/10` broken, 3 buttons mismapped |
+| `0x00672550` | `0x00671ed0` | `KUiNewsMessage` | Marquee/news HUD | **Missing** (news queue exists in `game_session.rs`, no HUD screen) |
+| `0x00671370` | `0x00671140` | `KUiEquipmentRepairAlert` | Equipment durability repair alert HUD | **Missing** (synthetic `alerts.rs` only, fabricated hash `0x710a3302`) |
+| `0x00670f50` | `0x00670d90` | `KUiCarryAlert` | Carry-weight / overweight alert HUD | **Missing** (synthetic `alerts.rs` only, fabricated hash `0x710a3301`) |
+| `0x0066d490` | `0x0066c4b0` | `KUiIbMainButton` | **IBShop ("Ngự Các") main HUD button (`0xafbd6ec0`)** | **Missing** — never opened anywhere in `host.rs`; `ib_shop.rs` unreachable |
+| `0x0066bbb0` | `0x0066b510` | `KUiNoticeFuncZone` | System notice / function zone HUD | **Missing** |
+
+---
+
+## 3. Audit Matrix of All 14 FEAT-23 `ParityScreenModule` Implementations
+
+Cross-cutting defect: all 14 modules unconditionally draw `prepend_panel_background` + `append_solid_box` / `push_overlay_text` in `draw_screen_overlay`, obscuring legacy PAK widgets and bypassing native list/grid/edit controls.
+
+| Module (`crates/jx2-screens/src/host/`) | Legacy PAK Hash Status | UI Rendering Fidelity | Live Gameplay Reachability | Wire Protocol / S2C Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **`alerts.rs`** | **4 fabricated sequential hashes** (`0x710a3301..04`, `TODO(FEAT-23-STAGE2)`); 100% synthetic `ALERTS_PANEL_INI` | Painted text/box only (`454-545`); duplicates real `LEGACY_COUNTDOWN_DIALOG_HASH` | Auto-opens on `S2cCountDownDialog`; `BntJiaoHu6`; provisional `ui_id 1002/1003` | `C2sCountDownChoice` typed; Carry/Repair/CancelFollow/Follow local-only (no C2S) |
+| **`arena.rs`** | 18 real hashes (`25-42`) | Synthetic fallback buttons (`203-243`) + painted overlay (`540-577`) | Hotkeys `K` / `Ctrl+K`; `on_open_ui 0x0019`; no HUD button (chat buttons hidden) | `0x5b`/`0x5c` typed; FightTeam `C2S 0x68` emits **`RawUnknown` zero-filled bodies** (`263-294`); `SetFullWindow`/`Set3D`/`SwitchScreen`/`HoldCursor`/`PrintScreen` local-only stubs (`391-416`) |
+| **`battlefield.rs`** | 5 real hashes (`26-30`) | Synthetic fallback buttons + painted overlay (`542-603`) | Hotkey `B`; `BntJiaoHu9`; `on_open_ui 0x0018`; `ShowTopScore()` unhandled; chat buttons hidden | `BtnRefresh`/`BtnTogglePk` typed; `TurnTo` local; `MouseAction` `MoveTo/Menu/EmoteMenu/Say` no-ops; `WeaponEffectActive` local stub |
+| **`bounty.rs`** | 8 real hashes (`24-31`) | Synthetic fallback buttons + painted overlay (`517-552`) | **`on_open_ui 0x001a` only (DailyGuide)**; Killer/MonthlyGoals/Dice **unreachable** | WantedBoss (`0x6a`) & RollAItem (`0x52`) emit **`RawUnknown`** (`222-269`); `SwitchPrivateMsgMode` local stub |
+| **`collection.rs`** | 3 real hashes (`29-31`) | PAK layout loaded/composed, but painted overlay + synthetic `< Prev`/`Next >`/`Collect` boxes (`877-973`) | No hotkey/HUD/`on_open_ui`; only via F3 Tab 2 Pet Book action (`653-658`) | `C2sCollectionOper` (`0x64`) typed, but `sub_cmd` hardcoded `0` & `tail_32` zeroed |
+| **`crafting.rs`** | 6 real hashes (`32-37`); `BaguaCompose` passes `(HASH, HASH)` never loading PAK (`206`); `LifeSkillIcon` unused | Painted overlay (`544-623`); no recipe/material widgets | `BntJiaoHu8` & F5 LifeSkill buttons all open `ComposeItem` (`402-408`); **`NewGather`, `BaguaCompose`, `SwordCollector`, `ComposeMount` unreachable** | Typed sends (`0x2e`, `0x51`, `0x58`, `0x59/0x5a`, `0x61/0x62`) with hardcoded params (`params: [0; 4]`); `BtnStopGather` local-only |
+| **`enhance.rs`** | 9 real hashes (`31-39`) | Painted overlay (`825-953`); no item drag-drop slots (cycles bag blindly) | **Completely unreachable** (no hotkey, HUD, `on_open_ui`, or NPC trigger) | Typed sends (`0x26` subs, `0x30`, `0x31`, `0x2c`, `0x32`, `0x33`, `0x50`, `0x58`), but `EnhanceItem2 { param: 1 }` and `StuffEpurate { param1: 1, 0, 0 }` hardcoded |
+| **`friends.rs`** | 1 real hash (`0x701d2957`) | Painted overlay over `MemberList` (`612-739`); no row select/edit/group UI | `F6` & `BntJiaoHu3`; `Chat` `BtnHaoYou` (`SCRIPT_CHAT_TOGGLE_FRIENDS`) **unhandled in `host.rs`** | `prepare_action` emits `C2S 0x72` as `RawUnknown`; **`on_parity_s2c` NOT implemented (`251`)** -> live `S2C 0x3e` never populates `FriendListStore` |
+| **`help.rs`** | **3 fabricated sequential hashes** (`0x5d9210a1`, `0x5d9210a2`, `0x6b214401`, `TODO(FEAT-23-STAGE2)`); 100% synthetic `HELP_PANEL_INI` | Painted overlay with 4 hardcoded topics (`378-454`) | `F1`/`/Help`/`/bz`; ESC Trusteeship; F5 `BtnHelp`; `on_open_ui 1001` provisional. **`BntJiaoHu10` & Options `BtnHelp` swallowed by `host.rs:10959` into `OptionsScreen::show_help`** | CD-Key typed (`0x6e`, `0x6f`); Trusteeship toggle local-only |
+| **`ib_shop.rs`** | 5 real hashes (`27-31`); opens `IB_OTHER_TYPE` instead of `IB_FRAME`, never opens `IB_NAV`/`IB_PREVIEW` | Painted overlay (`527-615`) | **Completely unreachable** (`KUiIbMainButton` never opened; no hotkey/`on_open_ui`; `Open("equipshop")` rejected at `358`) | Checkout sends `C2S 0x55 sub 0x00` via `send_notify_envelope` (unverified); no `on_parity_s2c` |
+| **`left_pearl.rs`** | 3 real hashes (`24-26`); `LEFT_PEARL_FILTER` never opened | Painted overlay (`410-504`); no slot grid/drag-drop | F3 Tab 0 `btnLeftPearl` (`item_screen.rs:803`); no hotkey/`on_open_ui`; `Bag`/`Filter` unreachable | Typed sends `0x6b`/`0x6c`/`0x6d`; pearl catalog rules minimal/unverified |
+| **`mail.rs`** | 5 real hashes (`28-32`); only opens `POST_OFFICE_FRAME`, never sub-panels | Painted overlay (`492-638`); **no compose input widgets** (fields only set in tests/Reply) | **Completely unreachable** (no hotkey, HUD, or `on_open_ui`) | Outbound `C2S 0x69` via `SendRaw` unverified, no attachments/postage; **`on_parity_s2c` NOT implemented (`169`)** & `S2C 0xa6` missing from `S2cOpcode` |
+| **`meridian.rs`** | 1 real hash (`0xe044acb4`) | Painted overlay (`835-935`) + painted boxes on F3 (`787-830`); no acupoint node graph | Hotkey `J` & F3 `LevelUpFairBtn`; `Chat` `BtnMeridian` (`SCRIPT_CHAT_TOGGLE_MERIDIAN`) **unhandled in `host.rs`** | **Meridian panel sends 0 C2S packets** (`BtnTypeNext`/`BtnNodeNext` local-only); only piggybacks F3/Pet/MP callbacks |
+| **`parade_item.rs`** | 1 real hash (`0x69000935`) | Painted overlay (`301-369`); never renders equipment icons/tooltips or model preview; `eft`/`left` only change yaw step | `BntJiaoHu5` (`Open([[viewequip]])`); not in right-click menu | `C2sViewEquip` (`0x3a`) typed, but **ignores `selected_entity()`** and always inspects `remote_player_ids().first()` (`79-84`) |
+
+---
+
+## 4. Completely Missing Features (0% Implemented)
+
+### 4.1 Economy & Items
+- **Auction House (`auctionpad.ini`)**: 0% (no protocol, domain state, or UI; only a VFS hash test at `jx2-vfs/tests/hash_tests.rs:38`).
+- **Offline Trade / Offline Stall (`KUiOfflineTrade`)**: 0% across all crates.
+- **EquipFeed (Equipment Feeding)**: 0% (`\settings\item\equip_feed\*.txt` 8 tables unreferenced).
+- **Dedicated EquipEvolution**: 0% (`equip_evolution.txt` unreferenced; routed as alias to generic `EnhanceItem` at `host/enhance.rs:404`).
+- **Mail Item Attachments / Postage / COD / Return Mail**: 0% in `build_send_mail` (`jx2-social/src/mail.rs:465-516`); `C2sMailOperation` covers only subs `0, 4, 6, 7, 9`.
+- **Yinpiao / Special Trade Currency Server Sync**: 0% (`trade.rs:340-390, 502-520` local-only orphaned; `U-1`).
+- **VIP Card Runtime Effects (`\settings\vip_card.txt`)**: loaded in `IbShopCatalog::vip_cards` (`shop_catalog.rs:420, 504`), 0 production callers.
+
+### 4.2 UI Screens & HUDs
+- **Unimplemented `KUi*` screens** (from 249 RTTI classes; 186 were missing in pre-FEAT-23 audit, and FEAT-23 only covered subsets via synthetic modules):
+  - **IBShop sub-windows**: `KUiIbPreview` (try-on 3D preview), `KUiNavigationPad`, `KUiResultPad`, `KUiSilverPad`, `KUiPersonInfo`, plus `IB_交易结果.ini` / `IB_碎银.ini`.
+  - **Guild / City**: `KUiCityManager`, `KUiTongMelee`, `KUiTongSalary`, `KUiTongCreateSheet`, `KUiTongCreateConfirm`, `KUiTongAssignBox`, `KUiTongAssignTitle`, `KUiTongAttributes`, `KUiTongMember`, `KUiTongGetString`, `KUiTongUpdateTitleName`, `KUiJbz`.
+  - **Progression / Activities**: `KUiCharmFrame`/`Main`/`Page`/`Rank`, `KUiFair`/`KUiFairHelp`, `KUiStateChess` (HUD `BntStateChess`), `KUiYunBiao`, `KUiFyjh`, `KUiOtherPlane`, `KUiPopFrame`/`KUiPopPage`, `KUiRegAward`/`KUiRegDialog`, `KUi3EElf`/`KUiSprElf`, `KUiCdkeyActivity`, `KUiLuckyBox`, `KUiMissionAward`.
+  - **Bag / Lock / Security**: `KUiExtendBox`, `KUiForceUnlock`, `KUiInputDynamicPassword`, `KUiTradeConfirmSeparate`, `KUiOfflineTrade`, `KUiEquipShopList`.
+  - **System / Startup / HUD Aux**: `KUiNoticeFuncZone`, `KUiRoleButton`, `KUiLogo`, `KUiPlayVideo`, `KUiLoading`, `KUiAntiPlug`, `KUiAntiEnthrallment` (real badges), `KUiTrusteeship`, `KUiKeyboard`/`KUiKeyboardButton`, `KUiInformation2`/`KUiInformation3`/`KUiInformationTimeCount`, `KUiMessageBox`, `KUiMidDlgMsgWnd`, `KUiLargeMsg`, `KUiFloatMsgWnd`, `KUiSysMsgCentre`, `KUiCarryAlert`, `KUiEquipmentRepairAlert`, `KUiCountDown` (real PAK layout), `KUiFollowCountDown`, `KUiTimeGuage`, `KUiFollowInfo*`, `KUiInputPos`, `KUiInteractiveBox`, `KUiQuickSubBar`, `KUiRoleStatusVirtualWnd`, `KUiWorldmapButton`, `KUiFlashButton`, `KUiAnchor`, `KUiMask`, `KUiInit`, `KUiHealthGame`, `KUiGetMoneyWndEdit32`, `KUiNumberWndEdit32`, `KUiSetNewPasswordWndEdit32`.
+
+### 4.3 Social & Progression
+- **Interactive Marriage**: read-only `MarriageInfoView` only; 0% propose/ceremony/divorce actions or C2S packets.
+- **Emotes & Interactive Player Actions**: 0% emote picker/sprite/code parser (`情绪互动动作表.txt` unreferenced) and 0% UI for `C2S 0x3d..0x3f` interactive actions (`send_interactive_*` orphaned).
+- **Voice Chat**: 0% capture/codec/protocol/UI.
+- **Pet Full Lifecycle**: no S2C pet roster/stat/book/feed/level-up/compose state machine or client AI; `\settings\item\{pet_feed,pet_feed_interactive,pet_level_up,pet_settings.ini}` and `\settings\player\pet\pet_{book_consume_speed,compose_rate,compose_rate_level}.txt` unreferenced.
+- **Gu System (`Cổ`)**: `gu_setting.ini`, `gu_matrix_title.txt` unreferenced; no state/protocol.
+- **Momentum (`Sát khí`)**: exists only as unwired checks in `jx2-combat/src/validator.rs:58,520,614`; no state storage or S2C sync.
+- **Guild Storage (`ROOM_GUILD_BOX = 19`) / Guild Melee / CityManager / Salary Payout**: no dedicated actions, state, or S2C decoders.
+- **Server-Synced Blacklist**: 100% client-local `Vec<String>` (`jx2-social/src/friends.rs:197-236`), no persistence or wire sync.
+
+### 4.4 Rendering, Typography, Audio & Platform
+- **3D UI Preview Widgets**: `KUiIbPreview`, F3 Tab 2 `PetView` 3D model, `KWndNpcView`, `KWndModel`, `KWndModel_Dice`.
+- **CJK / Non-TCVN3 Fallback Font**: only `NoFallbackFont` exists (`jx2-text/src/font/fallback.rs:35-50`); `jx2-render/src/text/renderer.rs:260-267` maps only TCVN3 bytes.
+- **Environment / Post-FX**: `color_adjustment.ini` color grading, water reflections/animation, skybox/cloud layer, distance fog, camera rotation/smooth zoom, mesh/texture LOD, map-transition fade/loading overlay.
+- **Startup / Video Screens**: `KUiLogo`, `KUiPlayVideo`, `KUiLoading` absent; `main.rs` boots directly to Login.
+- **Auth Security & Network Resilience**: no Bishop Dynamic Password / Matrix Card / SRD (2FA) flow, no Anti-Plug / Anti-Bot (`C2S 0x49`), no Bishop/GameServer auto-reconnect, no DNS hostname support in `connectings.ini` (`install_root.rs:236-273`).
+- **Config Persistence**: `UiConfig.ini` unimplemented (`combat_input.rs:116` hardcoded defaults); window positions/chat filters/Options toggles not persisted.
+- **Platform / Packaging**: no macOS `.app` bundle/Info.plist/signing, no Linux `.desktop`/AppImage/archive packaging (`jx2-xtask/src/lib.rs:160-208`); no `WindowEvent::Ime` handling in `main.rs`/`host.rs` for Vietnamese Telex/VNI or CJK input.
+
+### 4.5 Unreferenced `\settings\*` Config Corpus (`90/255` Literal Paths)
+Unreferenced in `crates/**/src/**/*.rs`:
+- **Equip Feed (8)**: `item\equip_feed\{common_enhance_ef_feed,common_enhance_ef_reset_grow,common_enhance_ef_reset_unlock,equip_evolution,equip_feed_attr_group,equip_feed_exp,equip_feed_grow,equip_feed_unlock}.txt`.
+- **Pet & Gu (7)**: `item\{pet_feed,pet_feed_interactive,pet_level_up,pet_settings.ini,gu_matrix_title,gu_setting.ini}`, `player\pet\{pet_book_consume_speed,pet_compose_rate,pet_compose_rate_level}.txt`.
+- **Item Rules & Display (12)**: `item\{abrade_rate.ini,addendasfx,book_appendix,fu_info,item_attr_match,item_effect,item_extend_display,item_inhesion_attr,item_knife_stone,item_setting.ini,itemattr_ext,itemvalue,surface}.txt`, `missle_res.txt`.
+- **Progression / Rank / Activities (10)**: `fair.txt`, `fair_star.txt`, `player\{charm_level,charm_rank,faction_bounce,life_level_inc,muti_exp_info,reputation,reputationlevellimit,route_uniform,xvx_rank}.txt`, `online\{cdkey_activity,invite}.txt`, `online\monthly_goals\task_main.txt`, `activity_interface\activity_interface_condition.txt`, `pop\{pop_data,pop_family}.txt`, `datacfg\large_msg_info.txt`.
+- **NPC / NPCRes (24)**: `npc\npc_settings.ini`, `npc_wuxing.txt`, `npcres\{decorateeffectinfo.ini,冒血相关.txt,动作特效表.txt,动作编号表.txt,变身后动作表.txt,图形常用动画名称.txt,情绪互动动作表.txt,摆摊模型级别表.txt}` and the 16 `{标准,魁梧,性感,娇小}女主角/男主角{头部,躯体,下身,坐骑}.txt` body-part tables.
+- **System / Object / UI (5)**: `color_adjustment.ini`, `game_setting.ini`, `portrait.ini`, `obj\money_obj.txt`, `obj\obj_name_color.ini`.
+
+---
+
+## 5. Implemented-but-Incorrect, Partial, or Orphaned Features (10 Research Domains)
+
+### 5.1 IBShop ("Ngự Các"), Economy, Merchant/Repair, Trade, Stall, Storage & Item Progression
+- **IBShop (`host/ib_shop.rs`)**: `KUiIbMainButton` (`0xafbd6ec0`) is never spawned; `ib_shop.rs` opens `LEGACY_IB_OTHER_TYPE_HASH` (`0x17d567eb`) instead of `LEGACY_IB_FRAME_HASH` (`0x7049267f`), never opens `IB_NAV`/`IB_PREVIEW`, draws painted overlay, has no `on_parity_s2c`, and rejects `Open("equipshop")` (`358`). Checkout `C2S 0x55 sub 0x00` is hand-built (`shop.rs:1194-1199`) and unverified against server; `C2S 0x55` subs `0x02, 0x04..=0x09` unmapped.
+- **Enhancement / Bagua / Gem / Suit / WeaponEffect**: `EnhanceCatalog` (`jx2-item/src/enhance.rs:506-540`) loads **33 tables**; only `equip_enhance` is read (`host/enhance.rs:886`). **32 tables have 0 production callers** (lucky/armory/cut_block/pet_sword, all 10 Bagua/LingShi/Epurate/TwinDiagram, all 6 Gem/CommonEnhance/AttrTransform, suit bonuses, `magic_desc`, all 6 WeaponEffect tables). `ItemAttributeTables` (`attributes.rs:68-162`) loads 6 armor/accessory enhance tables + `magicdesc.ini`, but `equip_enhancement()` and `magic_desc()` have 0 callers. `ItemTooltipAttributes` decodes `expire_time`/`bagua_suit_id` with 0 `jx2-ui` callers.
+- **Crafting**: `CraftCatalog` (`craft.rs:140-154`) loads 12 tables; `host/crafting.rs:141-147, 470` only reads `recipes` and first `gather_skills` key. Remaining 10 tables unwired.
+- **Merchant Shop / Repair / Coin / EquipShop**:
+  - `GameSession::shop_buy` rejects `entry.coin > 0` with `ShopError::CoinCurrencyUnsupported` (`shop.rs:491-492`), while `validate_buy_with_coin` (`shop.rs:505`) has 0 prod callers.
+  - Repair modal shows hardcoded `"0"` (`host/shop.rs:380`, `TODO(FEAT-23-STAGE2)`); `JudgeBtn`/`BtnHelp` disabled; sell modal disables quantity steppers.
+  - `EquipShop` (`equip_shop_panel.rs:259-366`) uses painted overlay geometry instead of native item matrix.
+- **Trade / Stall / Storage / F4 Split & Lock**:
+  - Trade: Yinpiao hidden/disabled (`host/trade.rs:488, 1367`); `BtnHelp` disabled; carry fields hidden.
+  - Stall: `BtnViewMessage`/`BtnLeftMessage`/`BtnHelp` disabled; partial-stack purchase hides qty steppers (`host/stall.rs:309-346`).
+  - Storage/F4: `BtnSeparate`/`BtnSortOut`/`BtnHelp` disabled (`host/storage.rs:274-277`); `KUiTradeConfirmSeparate` (`host/storage.rs:1846-1999`) and `KUiItemLockOp` (`host/item_protection.rs:512-718`) are entirely orphaned (`#[allow(dead_code)]`). F4 ext-bag (`0x0fd2045a`, `item_screen.rs:1088-1100`) has `BtnPrevPage`/`BtnNextPage`/`BtnSeparateItem`/`BtnHelp` bound with `script = None`.
+  - `ItemPermissionContext::from_item` (`permissions.rs:278-320`) leaves `player_state_ae`, `item_flag_c00`, `can_split` as `None`; `EquipRecycleTable` never passed into tooltips.
+
+### 5.2 Persistent HUDs, Core UI Screens & `jx2-ui` Widget Framework
+- **`KUiInteractiveBar` (`host/world_huds.rs`)**:
+  - `BntJiaoHu8` (`k快捷采集按钮.spr`) is mismapped to `Open([[crafting]])` (`24,53`) -> opens `ComposeItem` instead of `NewGather`.
+  - `BntJiaoHu10` (`b帮助按钮.spr`) emits `Open([[help]])` (`26,55`), swallowed by `host.rs:10959, 10993, 11005-11006` into `OptionsScreen::show_help` and never reaching `HelpUiState`.
+  - `BntJiaoHu3` opens Friends list instead of AddFriend on selected target; `BntJiaoHu5` inspects lowest `dw_id` remote player instead of selected entity; `BntJiaoHu6` opens synthetic follow banner (no follow command).
+  - Legacy buttons `BtnJXDailyGuide`, `BntStateChess`, `BtnEnergy` (`kui-legacy-skin-widget-bindings.md:498,510,597`) are unbound; `ImgEnergyProcess` hardcoded `100` (`world_huds.rs:271`) and `energy_pct_from_session`/`sync_interactive_bar_energy_from_session` are orphaned (`275,292`).
+- **`KUiRoleStatus` (`host/role_status_hud.rs`)**: `LifeOuterWoundTxt`, `LifeInnerWoundTxt`, `HealthExp`, `CustomStateDesc`, `VirtualWnd` hidden (`17-27, 182-184`); buff/status icons (`453-518`) lack hover tooltips (`status.title`/`status.payload` unread); `BtnLevel`/`BtnRank`/`Ico-Exp` unbound; `BtnRank` hardcoded `"0"`, `Ico-Exp` `"0%"`.
+- **F3 (`item_screen.rs:673-961`)**: `BtnHelp`/`TabPage_3_BtnHelp` disabled; `BtnInfoPad_5` hidden; `BtnForceUnlock`/`BtnItemUnlocking`, `AddAttrBtns`/`DecAttrBtns`, `RoleImg`/`ChangeModelView`/`SelfImage`/`RoleDetail`/`PageBook`/`ImgBook`/`BookTxt`/`txt*Wounding`/`PetView` hidden; Tab 1 `Brother`/`FightTeam`/`Mate*`/`TitleList_Scroll` hidden; Tab 2 `PetViewBg`/`ImgPetLocks`/`imgSkillBacks`/`btnButtons`/`AttrTxts`/`txtPetTitle` hidden; Tab 4 read-only.
+- **F4 (`item_screen.rs:1042-1062, 2088`)**: `BtnSeparateItem`/`BtnHelp` disabled; currency/page/lock info widgets hidden; max carry cap not appended (`TODO(FEAT-23-STAGE2)`).
+- **F5 & QuickBar (`host/skill_screen.rs`)**: `BGBtn_10`/`BGBtn_11` (`672-673`) and QuickBar `BtnMainExpand`/`BarLock`/`BarUnlock` (`845-872`) bound to scripts **unhandled in `host.rs`**; orphaned helpers `F5BgBtnInfo`, `quickbar_expanded/locked`, `sync_legacy_quickbar_state`, `toggle_legacy_quickbar_expand`, `set_legacy_quickbar_locked`, `LiveSkillRecipeOpen`; standalone `KUiBookAppendix` (`0xe4627a9b`) 100% orphaned.
+- **Chat (`host/chat.rs`)**: 8 bound buttons **unhandled in `host.rs`** (`234-250`, `TODO(FEAT-23-STAGE2)`): `SizeBtn`, `ChatRoom_Scroll_Btn`, `BtnBiaoQing`, `BtnZhiTiDongZhuo`, `BtnFightMode_Normal`, `BtnMotionState_Run`, `BtnHaoYou` (Friends), `BtnMeridian`. Hidden HUD controls include `TabButton`, `BtnBattleGround`, `BtnFightMode_*`, `BtnListCombatState*`, `BtnList3V3Info`, `BtnListMotionState*`.
+- **Guild & Party (`host/guild.rs`, `host/party.rs`)**: Guild `GuildSubOverlay` (`512`) lacks text editing & `tongtotem.txt` projection; Party `BtnHelp`/`ScrollUp`/`ScrollDown`/`ScrollNearby_Btn` have `script = None` (`151-156`); `handle_party_scroll` & `KUiTeamOverview` click-menu orphaned (`285-297, 2174-2333`).
+- **Options (`options.rs`)**: 7 write-only toggles (`hide_near_player`, `allow_exchange`, `light_switch`, `show_outfits`, `show_enhance`, `game_help`, `show_help`, `345-351, 485-491, 602-614`) never read by renderer/host or persisted; `BtnHelp` swallowed; resolution dropdown `handle_resolution_dropdown_click` (`648`) orphaned.
+- **Login / ConnectInfo / RoleSelect**: `login.rs` `BtnNextPage`/`BtnPreviousPage` step `±1` instead of `page_realms` (`644`); `handle_mini_keyboard_click` (`1208`) never called; `connect_info.rs` `AccountAction` (`163`) & unlock/active/continue/web scripts unhandled; `role_select.rs` `SCRIPT_ROLE_TRANSFER` (`474`), `set_create_city`, `set_create_appearance`, `update_hover` orphaned.
+- **`jx2-ui` Widget Framework**:
+  - `16/57` declared-but-orphaned/incomplete: `KWndProcess`, `KWndProcessShadowMask`, `KWndNpcView`, `KWndList`/`2`/`3`, `KWndDropDownList`, `KWndPopupButtonMenu`/`List`, `KWndTreeList`/`KWndScrollTreeList`/`KWndTreeItem`, `KWndPageSet`/`KWndPage`, `KWndValueImage`, `KWndShadow` (0 callers in `jx2-screens`); `KWndScrollPanel` wheel/drag never routed (`shell/mod.rs`); `KWndFadeOutText` aliased to plain text with no alpha (`UiTextCmd.color` is `[u8; 3]`); `KWndImageEffect` & `KWndHelpButton` aliased to plain image/button.
+  - `21/57` completely unimplemented: `KWndButtonList`, `KWndStackList`, `KWndListTong`, `KWndMessageListBox`, `KWndMsgPeeker`, `KWndShadowMaskValueImage`, `KWndPicFrameShadow`, `KWndEffect`, `KWndShowAnimate`, `KWndPrefixText32`, `KWndImage_Piece`, `KWndInvisibleBoundaryImage`, `KWndModel`, `KWndModel_Dice`, `KWndChessBoard`, `KWndChessInfo`, `KWndHelpCenterData`, `KWndDefaultHelpResponder`, `KWndIE`, `KWndTypeManager`, `KWndJigsawSingle`.
+  - Rendering/shell bugs: DDS `.spr` returns `None` (`render/sprites.rs:214-217`); inline popup z-order/clipping bug (`draw_list.rs:1079-1178`); `set_dynamic_tooltip_resolver` 0 callers (`shell/mod.rs:88`); single `ALPHA_BLENDING` pipeline (`render/renderer.rs:306-310`); tooltip delay `500 ms` unverified & no word-wrap (`widgets/tooltip.rs:3, 127-141`); `LayoutLoader::from_pak` still skips `typed == 0` by default (`loader.rs:50-76`).
+
+### 5.3 Network Protocol (`S2C`/`C2S` Opcodes, Multiplexers & Server-Driven UI)
+- **Coverage**: `60/141` S2C still `RawUnknown` (53 absent: `0x30, 0x3c, 0x3f, 0x49, 0x4e, 0x52..0x54, 0x56..0x58, 0x5a, 0x5c, 0x5f, 0x6b, 0x6f, 0x77, 0x79, 0x7b, 0x7d, 0x83..0x86, 0x8a..0x8c, 0x8e..0x91, 0x93..0x97, 0x99..0x9a, 0x9c, 0x9e..0xa3, 0xa5..0xac` [incl. `0xa6` Mail]; 7 `Unverified*`: `0x61, 0x63, 0x68, 0x71..0x74`; `0x70` decoded as `AttributeSetSync` but still named `Unverified0x70`). `20/84` C2S `RawUnknown` (1 absent `0x21`; 9 `Unverified*`: `0x2f, 0x4e, 0x4f, 0x56, 0x5d, 0x5e, 0x70, 0x72, 0x73`; 10 named no-codec: `0x47, 0x49, 0x4b, 0x52, 0x5f, 0x60, 0x66, 0x67, 0x68, 0x6a`).
+- **Server-Driven UI & Multiplexers**:
+  - `S2C 0x7a` (`DoScript`, `game_session.rs:4925-4935`): only parses `Open("EquipShop", ...)`; `parse_do_script_command` (`news_and_sysmsg.rs:240`) orphaned (`TODO(FEAT-23-STAGE2)`).
+  - `S2C 0x28` (`PlayerShowChat`): `Talk` `b_str_id`/`b_callback` ignored; `msg_type 5..=8` dropped/orphaned (`news_and_sysmsg.rs:185`).
+  - `S2C 0x32` (`PlayerAttrSyncShort`): only 13 `attr_id`s handled; `OpenUiSync` (`0x32/0x07`) uses provisional `ui_id`s (`1001` help, `1002/1003` alerts) alongside verified `0x0018..0x001a`.
+  - `S2C 0x33`: only 4 subtypes handled (`0x00, 0x16, 0x17, 0x18`).
+  - `S2C 0x34`: ~75 tags handled; `0x0c, 0x0d, 0x1b, 0x2d, 0x2e, 0x7e, 0x7f` unmapped; tags `0x41,0x46,0x47,0x59..0x61,0x69,0x80,0x81` stored under synthetic `0x1_0000+tag` with 0 consumers; `0x18a` `TODO(U-BK-1)`.
+  - `S2C 0x3e`: 6 subs (`0x00,0x01,0x04,0x09,0x0a,0x0c`), others `UnknownSub`; only updates `GameSession.relations`, never `FriendListStore`.
+  - `S2C 0x62`: 20 typed + 5 raw-parsed subs; ~28 subs `UnknownSub`; `0x08` `list_kind 10/11` unwired; `S2C 0x78` (`TongBaseRefresh`) orphaned.
+  - `S2C 0x7f`: `Control` (`0x18`) and `UnknownSub` ignored.
+  - `S2C 0x7c`: `tick_countdown`, `remaining_ms`, `confirm_countdown_choice`, `cancel_countdown_local` orphaned (`npc_dialog.rs:258-295`); `host/alerts.rs` bypasses `NpcDialogState`.
+  - `S2C 0x31`: `padding_37`, `generator_param`, `extra_param`, `custom_tail` opaque; `handle_item_sync:5945` reads `cur_durability` as stack count for `genre != 0`, ignoring `pkt.stack_count`/`max_stack_count`; `expire_time`/`luck`/`random_seed` not projected.
+  - `S2C 0x70`: only `attr_id == 0x62` consumed (`battlefield.rs:468`).
+  - `S2C 0x87`/`0xa4`/`0x92`/`0x9b`/`0x9d`/`0x80`/`0x55`/`0x4c`: opaque tails/prefixes (`0x87` 62 B tail, `0xa4` `head[12..20]`, `0x92` 1024 B blob with only categories `1..5` consumed, `0x9b` 68 B entries, `0x55` `TODO(FEAT-11-04A)`).
+  - `C2S 0x26`: ~90+ of 111 sub-opcodes unmapped; `C2S 0x55`: subs `0x02, 0x04..=0x09` unmapped (`0x00` hand-built); `C2S 0x57`: only `0x0e` & `0x06` called, subs `0x00..0x05, 0x07..0x0d` unwired; `C2S 0x68`/`0x6a`/`0x49`/`0x52`/`0x66`/`0x67` emit `RawUnknown`; `C2S 0x72` built as `RawUnknown` (`jx2-social/src/friends.rs:375-466`); orphaned `GameSessionParityExt` senders `0x2d, 0x3d..0x3f, 0x65, 0x48, 0x54`.
+
+### 5.4 Combat, Skills, Missiles, Buffs & PK
+- **Orphaned Stage-2 wiring**:
+  - `CooldownEquipmentModifiers`, `record_cooldown_with_equipment` (`jx2-combat/src/cooldown.rs:80-219`): 0 prod callers (`world.rs:2688,2982` pass `0`).
+  - `SecondarySpeedModifiers`, `compute_scaled_burst_or_ankylose_with_modifiers` (`missile/engine.rs:1324-1450`): 0 prod callers.
+  - `LocalSkillRoster` extra fields (`roster.rs:62-95`), `ActiveStatusEntry` payload (`status.rs:25-52,168-175`): 0 prod callers.
+  - `validate_cast_extended` (`validator.rs:439-700`): 0 prod callers (`game_session.rs:7955` calls legacy `validate_cast`), leaving non-mana costs (`mana_percent`, `gas_*`, `spirit`, `momentum`, `lingli`, `tianzi`, `love_degree`), reagents, and traps unchecked; `target_type == 3` trap state/tracking absent.
+  - `SkillTable::resolve_next_skill_chain`/`resolve_sub_skills` (`skill_def.rs:838-942`): 0 prod callers; `NextSkillID`/`SubSkill1..2ID` never executed.
+  - `pk.rs` spar/enmity/pk-mode builders (`pk.rs:108-136,270-286`): 0 prod callers; `SwitchTarget::Pk` (F9/Ctrl+H) is a silent no-op.
+- **Procedural Lua `GetSkillLevelData` (`skill_level.rs:344-466,942-2945`)**: custom `ProcVm` ignores `Include` (`2685` silent `Nil`), lacks `%upvalue`, `:` method calls, Lua 4.0 `for k,v in tbl`, and standard string/table/math builtins.
+- **Status visuals & tooltips**: `resolve_entity_status_tint` (`render_bridge.rs:2196-2208`) only handles `immobilize_root` + local `sleep_active`; `role_status_hud.rs:453-518` ignores `status.title`/`status.payload`; `skill_tooltip.rs:477-482` returns hardcoded `"0"` for `&ss_` tokens.
+- **Skipped config / VFX**: `skill_adjust.txt` unparsed; `FollowingSkillBurstMode` supports only `0|1` (`world.rs:2710`); `active_local_effect_resource_ids`/`loaded_local_effect_3e_path` (`world.rs:2109-2115`) never rendered; `blade`/`blur` TODOs (`U-SFX-3`, `U-SFX-6`).
+
+### 5.5 World Entities, FSM, Sync & Character Progression
+- **`46` `TODO(...)` markers in `jx2-world/src/*.rs`** spanning `FEAT-11`, `FEAT-12`, `FEAT-13`, `FEAT-14` (timestamp cache, aux death helpers, remote `KPlayer` counterparts `FEAT-11-06-51`, login teleport fidelity, `0x25` Run/direct resync, `0x23`/`0x24`/`0x25` unread fields, `min_flags` camp flags, detached subworld producer, skill-parameterized timings, buff purge, leap durations, attr/equip consumers).
+- **Ignored S2C fields**:
+  - `0x23`: `raw_0b`, `field_2f`, `field_33`, `stat_fd`, `stat_105`; `PlayerNormalSyncMirror` `feature_flags`/`player_word_ee`/`stat_f9`/`stat_d4`/`stat_d8` unread.
+  - `0x24`: `stats_3d_41` ignored; `aux_flags_57_5d[2..7]` ignored; `tong_banner_raw` genre/detail not applied to `active_title`; `command_params[3..5]` ignored; `slots_19_21` item-type mapping unverified (`TODO(FEAT-11-05A)`).
+  - `0x25`: `flags2 >> 5` unread; `doing_hint`/`hint_value` cases beyond 1/2 unread; alive mismatch `flags1 & 0x10` not resynced; large non-local delta uses `Walk`.
+  - `0x26`: `0x16 KnockBack` & `0x17 Drag` set `doing` without displacement/trajectory; `0x0f, 0x11, 0x13..0x15, 0x1a, 0x1b, 0x1d, 0x1e` discard `param_x/y/z`.
+  - `0x27`: `param3` unread; `cmd_state 7, 8, 0x0a, 0x10..=0x12, 0x14` dumped to `0x2_0007..0x2_0014` with 0 consumers; `cmd_state 2` ignores `param2`/`active_cast`.
+- **`NpcDoing 13..=28` (`fsm.rs:121-161`)**: collapsed onto coarse `LogicalAction`s (`Attack1`/`Attack2`/`CritAttack`/`NormalStand`/`GetUp`/`Knockback`); `render_bridge.rs:2216-2224` only resolves per-skill `.ani` for `Attack|Cast|SpecialSkill|Special1..3`.
+- **`npcs.txt` (`template.rs:66-125`)**: AES-256-CBC wired, but only 14 of 53 columns parsed (skips run/jump speed, stature, level, exp, ranges, skills, resistances, drop table paths); `ai_drop_configs` has no client consumer.
+- **`KObj` (`obj.rs:133-147,209-280`)**: `dir`/`state`/`param0`/`param1` stored but unused; `object.txt`/`objdata.txt` parses only hash + kind prefix (skips sprite/model/sound/light/bar/script); `0x2d` creates stub at `(0,0)`.
+- **Progression gaps**: no Pet S2C state; Meridian/Fair only read `0x92` byte 0 / task fallback; Collection has `0x64` send but no S2C/container; Momentum has no state/S2C; `S2C 0x87`/`0xa4`/`0x92` opaque tails unread.
+
+### 5.6 Social Systems (Friends, Mail, Guild, Party, Marriage, Master-Prentice, Chat)
+- **Friends/Blacklist**: split-brain `GameSession.relations` vs `FriendListStore`; `C2S 0x72` untyped `RawUnknown`; `Blacklist` local-only and `ChatStore::apply_chat_channel_filtered` (`store.rs:288-292`) has 0 prod callers so blocked whispers aren't dropped.
+- **Mail**: `S2C 0xa6` missing (`RawUnknown`); `S2cMailEvent` in `jx2-social/src/mail.rs` has 0 callers; `C2S 0x69` `SendRaw` unverified; no attachments/postage.
+- **Guild/Tong**: `tongtotem.txt` (`parse_tong_totem_tsv`) 0 callers; `AppointMember` `right_mask_a/b` & `ModifyMemberTitle` `Sub1c` params unverified (`guild.rs:223, 269`); `list_kind 10/11` unwired (`698`); ~28 `S2C 0x62` subs unknown (`766`); `DismissTong`/`TransRes*` rejected as unsupported/no-ops (`236-254, 1015-1040`); `S2C 0x78` orphaned.
+- **Party**: `apply_member_attr_overrides` (`party.rs:172-185`) orphaned; `on_team_sync_event_at`/`expire_stale_prompts` 0 callers (stale invites never expire); `handle_party_scroll` & `KUiTeamOverview` click-menu orphaned; right-click `player_interact.rs` 11-action menu orphaned (live menu still 4 actions, `229-252`).
+- **Master-Prentice**: only `0x57/0x0e`, `0x57/0x06`, `0x26/0x33` wired; remaining 13 `C2S 0x57` subs unnamed/unwired; `S2C 0x7f` `Control`/`UnknownSub` ignored.
+- **Chat**: `load_sent_filter` (`chatsentfilter.txt`) & `load_cost_table` (`chatcost.ini`) + `prepare_send_with_cost` all 0 prod callers (`store.rs:43-110,160-173`); `ChatChannelKind::City` read-only (`673`); `C2S 0x4b` `DynChannelMsg` no encoder; emotes & voice chat 0%.
+
+### 5.7 Quests, Dialogs, Triggers & Automation
+- **Quests**: `QuestTriggerTables` (`trigger.rs:257-450`, 5 `\settings\trigger\*.txt`) 0 prod callers; `QuestStore::project_acceptable_quests` (`store.rs:263-329`) / `KUiTaskCan` 0 prod callers & only checks `cond.kind == "Lv"`; `set_task_value_checked`, `clear_by_period`, `apply_recycle_version` 0 prod callers; `GTaskDialogEntry`/`TaskEventEntry::can_share` unused; F11 `SCRIPT_QUEST_*` & `KUiTaskCan` rendering orphaned (`host/quest_log.rs:26-37,320-379`).
+- **Dialogs (`npc_dialog.rs`)**: `open_talk_with_portrait` (`205`), `remaining_ms` (`258`), `tick_countdown` (`266`), `confirm_countdown_choice` (`280`), `cancel_countdown_local` (`291`), `build_random_task_callback` (`299`) all orphaned; `open_say_extended` (`C2S 0x65`) 0 prod callers; `KUiCountDown` real layout (`0x9d3133c1`, `npc_dialog_panel.rs:33-50,260-312,979-1049`) orphaned.
+- **Automation (`automation.rs`)**: `evaluate_auto_buff` (`85-102`) and `evaluate_auto_pickup` (`104-134`) `TODO(FEAT-23-STAGE2)` unwired from `GameSession::step_automation` (`game_session.rs:1520`); no auto-skill rotation / anti-autoplay handling.
+
+### 5.8 Maps, Minimap, World Map, Search & Navigation
+- **Search & Links**: `WorldSearchCatalog` (`jx2-nav/src/search.rs:54-314` for `map_search.ini`, `npc_search.ini`, `map_traffic.ini`) 100% orphaned; `WorldMapSearchState` & `sync_world_map_search_widgets` (`world_map.rs:476-525`) `TODO(FEAT-23-STAGE2)`; `MapTrafficEntry` 0 consumers; regional `map_links.ini` sections (`parse_regional_map_links_ini`, `world_map.rs:338-345`) test-only (`host.rs:3731` parses `[0]` only).
+- **Minimap / Regional Map controls**: `MinimapControlState` & `btnFlag`/`btnDesPos`/`btnPandMap` (`minimap.rs:15-32,562-564`) and regional arrows/`KUiInputPos` (`world_map.rs:23-32,109-115,154,337,438-447`) all `TODO(FEAT-23-STAGE2)` orphaned/unhandled in `host.rs`.
+- **Navigation**: `ObstacleGrid::set_dynamic_obstacle`/`clear_dynamic_obstacle` (`obstacle.rs:460-490`) 0 prod callers; `AStarPathfinder::is_walkable_cached` (`astar.rs:313-327`) ignores sub-cell triangles & dynamic entity occupancy; `ExtractedMap::parse` (`extracted_map.rs:24`) skips trailing hierarchical region graph.
+
+### 5.9 3D Rendering, VFX, Cosmetics, Typography & Audio
+- **`BladeTrail` (`entity_pipeline.rs:2626-2675`, `world_renderer.rs:1668-1673`)**: flat cyan `[0.4,0.85,1.0,0.85]`, discards per-vertex color alpha, untextured (`effective_tex_key: None`), lit (`unlit: false`), allocates VB/IB every frame, hardcoded `75.0` tip offset; `BladeBinaryFile`/`resolve_blade_*` (`fx.rs:610-618,689-744`) orphaned.
+- **`DecorateModelInfo.ini` (`npcres.rs:366,490-564`)**: parsed but never read (no weapon glow/aura/decorate models).
+- **DDS `.spr`**: `decode_dds` (`spr.rs:570-720`) 0 prod callers; `world_renderer.rs:1337,1366`, `jx2-ui/src/render/sprites.rs:214-217`, and `scene.rs:59-73` reject/fail DDS `.spr`.
+- **Shadows (`world_renderer.rs:1709-1798`)**: flat 2D ellipse; only loads `.tga` (`.png`/`.spr` fallback to radial blob); `ShadowConfig::rotation`/`shadow_type` unused (`npcres.rs:384-386`).
+- **Weather (`world_renderer.rs:2019-2064`)**: up to 256 flat white rain streaks only; ignores weather kind (snow/petals/fog), `life_time_*`, `flare_time` lightning.
+- **Day/Night (`world_renderer.rs:2068-2072`, `scene.rs:643-649`)**: unsynced local tick offset; `WorldMapScene::set_hour_from_tick` still jumps noon->midnight at tick 0->1 (`5d01fb7` missed it).
+- **`PointLights`**: 3D meshes only; absent on terrain (`terrain.wgsl:6-59`) and 2D sprites; ignores `dynamic_light` & `light_switch`.
+- **`AfterimageTrail` (`world_renderer.rs:1800-2017`)**: entity ghosts strip `ghost.material = None` (`1841`); missile blur only samples first `.3e` emitter `.spr` or radial blob.
+- **`.3e` VFX**: types `1..=6` only; no true multi-particle velocity/gravity/lifetime/emission simulation (Track 3 reused as scale, Track 5 pivot only); Type-6 passes `material: None` (`1557`).
+- **Cosmetics & Previews**: `decoded_mantle`/cloak/wings/`mount_aura_*` decoded but never rendered; `RolePreviewRenderer` (`role_preview.rs:247-261,531-594`) supports only Head/Body/Leg (no weapon/mount/mantle/wing/VFX), ignores `role_detail_height`/`scale`/`model_pos_*`, duplicates `NpcResRegistry` (`main.rs:62-63`).
+- **Typography (`jx2-text` + `jx2-render/src/text`)**: `<pic=N>`/`<embedpic=N>`/`0x06` parsed as `EmbeddedPic` but reserves `0 px` and emits nothing (`layout.rs:225-226`); `<item=...>`/`<url=...>`/`<actionpoint=...>` `SpanKind::Link` has 0 UI hit-test/tooltip/click callers; `<color=R,G,B>`/`<bclr=R,G,B>` numeric RGB unsupported & no color stack (`parser.rs:195-211`); `FONT_HASHES` loaded from `font.pak` directly (`font/mod.rs:23,87-112`); GBK double-byte encoded strings unsupported (`encoded.rs:76-78`); no drop-shadow offset style.
+- **Audio (`jx2-audio`, `audio_director.rs`, `options.rs`)**: `on_weather_changed` & `play_game_audio_events` (`audio_director.rs:118-148`) **never invoked** from `host.rs:11585-11587` (`TODO(FEAT-23-STAGE2)`); `flare_sounds` unused; `options.rs:497-502` `adjust_volume` sets both `Bus::Master` and `Bus::Sfx` -> double quadratic attenuation `(v/100)^4`; no `Bus::Ambient` slider; static 2D pan (no Z/3D, looping SFX never update); `SfxName::Hover` no-op (`360`); title screen plays `tracks().first()` only (`91`).
+
+### 5.10 Lua VM, Shortcuts, Network/VFS & Config Persistence
+- **Lua (`jx2-script`, `script_bridge.rs`, `host.rs`)**: `67/275` `KLuaScript` bindings registered (`51/111` UI `0x008fbce8`, `16/127` core `0x008fa040`, `0/37` other 5 tables). `ShortcutRuntime` VFS/player_pos/recent/current_channel/world_state/ui_state/load_vfs_script **never wired in `host.rs`**, making 14 core globals (`TabFile_*`, `IniFile_*`, `Say`, `Talk`, `GetPos`, `PlaySFX`, `AddLocalNews`) and 9 `ScriptAuto` globals no-ops. Lua 4.0 compat: `%upvalue` lexical-ref vs snapshot mismatch (`compat.rs:254-264`), missing `foreach`/`foreachi`/`dostring`/`call`/`str*`/math/date, primitive `tag()` returns type string, `gettable`/`index` & `settable`/`newindex` overwrite same metamethod, blocking client `.lua` scripts (`gmscript.lua`, `mail.lua`, `collection.lua`, `ktabfile.lua`, `globalfunctions.lua`).
+- **Shortcuts & `ScriptHostCommand`**: `OpenTarget` 6 unhandled (`Chat`, `Stall`, `Trade`, `Storage`, `GmConsole`, `equipshop`); `SwitchTarget` 5 unhandled (`Pk`, `ShowPlayerMana`, `ShowPlayerNumber`, `SwitchAssist`, `Combat`) — zero modules implement `handle_switch_target`; `ScriptHostCommand` stubs for `SetFullWindow`/`Set3D`/`SwitchScreen`/`HoldCursor`/`PrintScreen` (`arena.rs:391-416`), `WeaponEffectActive` (`battlefield.rs:404`), `SwitchPrivateMsgMode` (`bounty.rs:405`), `MouseAction` (`battlefield.rs:283-308`); `key_event_to_shortcut` drops `PrintScreen`/`BracketLeft`/`Right`/`Backslash`/`Quote`/`F13..F24`/`NumpadDecimal`/mouse buttons (`script_bridge.rs:447-460`).
+- **Network (`jx2-net`, `bishop_session.rs`, `install_root.rs`)**: `handshake.rs:126-132,167-173` rejects `Mode != 0` despite `Mode1..3` in `crypto.rs`; heartbeat `TimedOut` leaks reader/writer tasks (`session.rs:385-389`); no Bishop heartbeat/reconnect; `enable_identify_only` hardcoded (`bishop_session.rs:570`).
+- **VFS & Config (`main.rs`, `host.rs`, `config.rs`, `vfs.rs`)**: `main.rs:494` mounts `PakFirst` instead of `DiskFirst`; `open_legacy_sprite_source` (`host.rs:2215-2241`) hardcodes PAK order ignoring `EopiVip.ini`/`package.ini`; `read_file_by_hash` ignores loose files; `resolve_case_insensitive_child` skips non-UTF8 GBK names on Linux; `AppConfig::to_ini_string` lowercases keys in `HashMap` order & drops unknown `[Client]` keys (`config.rs:135-273`); `vsync` never read; `PrintScreen`/`cap_path` stubbed.
+
+---
+
+## 6. Verified PAK Hash Gaps & `TODO(FEAT-23-STAGE2)` File Heatmap
+
+### 6.1 `LEGACY_*_HASH` Constants Absent from All 15 PAKs (`15` Total)
+- **7 Fabricated Sequential Placeholders (`TODO(FEAT-23-STAGE2)`):**
+  - `alerts.rs:21-25`: `LEGACY_CARRY_ALERT_HASH = 0x710a_3301`, `LEGACY_EQUIP_REPAIR_ALERT_HASH = 0x710a_3302`, `LEGACY_FOLLOW_INFO_HASH = 0x710a_3303`, `LEGACY_COUNTDOWN_HASH = 0x710a_3304`.
+  - `help.rs:19-22`: `LEGACY_HELPER_HASH = 0x5d92_10a1`, `LEGACY_HELPER2_HASH = 0x5d92_10a2`, `LEGACY_TRUSTEESHIP_HASH = 0x6b21_4401`.
+- **8 Absent from All 15 PAKs:**
+  - `arena.rs`: `LEGACY_NVN_HALL_HASH = 0x0ac7_fe49`, `LEGACY_NVN_CREATE_ROOM_HASH = 0x90c7_9dbc`, `LEGACY_NVN_INPUT_ROOM_HASH = 0x49f4_c93f`, `LEGACY_NVN_ROOM_HASH = 0x8866_39f0`.
+  - `bounty.rs`: `LEGACY_KILLER_ALL_TASK_HASH = 0x347a_d87a`, `LEGACY_KILLER_CREATE_TASK_HASH = 0x83b1_ce10`, `LEGACY_KILLER_OWN_TASK_HASH = 0x3b32_1436`, `LEGACY_DICE_WEAVE_BINGO_HASH = 0xc887_4358`.
+- **2 Intentional Synthetic Prompt Clones Absent from PAKs:** `npc_dialog_panel.rs:LEGACY_NPC_TALK_INFO_HASH = 0x6c93_2e88`, `trade.rs:LEGACY_TRADE_INVITE_HASH = 0x6c93_2e87` (both derived from `LEGACY_PROMPT_HASH`).
+
+### 6.2 `TODO(FEAT-23-STAGE2)` / `#[allow(dead_code)]` Hotspots (`227` Total Markers)
+| File | `TODO(FEAT-23-STAGE2)` | `#[allow(dead_code)]` | Primary Orphaned Areas |
+| :--- | ---: | ---: | :--- |
+| `jx2-screens/src/host/skill_screen.rs` | 23 | 23 | `BGBtn_10/11`, QuickBar expand/lock, `KUiBookAppendix`, `LiveSkillRecipeOpen` |
+| `jx2-screens/src/host/storage.rs` | 2 | 13 | `KUiTradeConfirmSeparate`, sort/split, storage helpers |
+| `jx2-screens/src/world_map.rs` | 11 | 11 | `WorldMapSearchState`, regional links, `KUiInputPos`, arrow pan |
+| `jx2-screens/src/npc_dialog_panel.rs` | 9 | 9 | `KUiCountDown` real layout, talk portrait |
+| `jx2-screens/src/host/quest_log.rs` | 9 | 9 | `KUiTaskCan`, F11 scroll/help scripts |
+| `jx2-screens/src/host/item_protection.rs` | 1 | 10 | `KUiItemLockOp` ext modal + ops `0x02/0x03/0x04/0x0b` |
+| `jx2-screens/src/host/party.rs` | 6 | 10 | `KUiTeamOverview` click menu, scroll |
+| `jx2-screens/src/host/chat.rs` | 4 | 6 | 8 unhandled HUD/chat buttons |
+| `jx2-screens/src/minimap.rs` | 5 | 5 | `MinimapControlState` pan/flag/despos |
+| `jx2-screens/src/host/player_interact.rs` | 3 | 5 | 11-action right-click menu |
+| `jx2-screens/src/host/world_huds.rs` | 2 | 2 | `ImgEnergyProcess` live stamina sync |
+| `jx2-screens/src/host/{arena,bounty,battlefield,alerts,help}.rs` | 13 | 0 | `ScriptHostCommand` stubs, `RawUnknown` `0x68`/`0x6a`/`0x52`, provisional `ui_id`s |
+| `jx2-screens/src/host/{crafting,enhance,ib_shop,friends,mail,meridian,collection,left_pearl,parade_item,guild,shop,trade,alerts,role_status_hud}.rs` | 17 | 0 | Missing S2C routing, unreachable panels, hardcoded packet params |
+| `jx2-screens/src/{login,connect_info,role_select,options,audio_director}.rs` | 9 | 0 | Mini-keyboard, realm paging, transfer/appearance, resolution dropdown, weather/game audio |
+| `jx2-app/src/{automation,news_and_sysmsg,npc_dialog}.rs` | 12 | 8 | Auto-buff/pickup, `S2C 0x7a`/`0x28`, countdown tick/confirm, talk portrait |
+| `jx2-combat/src/{cooldown,missile/engine,roster,status}.rs` | 4 | 0 | Equipment CD/speed modifiers, roster/status payload consumers |
+| `jx2-social/src/{friends,guild,mail,party}.rs` | 8 | 0 | `C2S 0x72` typing, Tong flags/list kinds, Mail S2C, party attr overrides |
+| `jx2-world/src/*.rs` | 6 | 0 | `pk.rs` spar/enmity + 40 legacy `TODO(FEAT-11..14)` markers |
+| `jx2-ui/src/{item_screen.rs,layout/engine.rs,shell/mod.rs}` | 3 | 0 | F4 carry cap, layout/tooltip hooks |
+
+---
+
+## 7. Prioritized Candidate Areas for Follow-Up Deep Research (`R-01` .. `R-18`)
+
+| ID | Research Area | Scope / Starting Evidence |
+| :--- | :--- | :--- |
+| **R-01** | **IBShop ("Ngự Các") End-to-End Parity** | `KUiIbMainButton` (`0x66d490`/`0x66c4b0`), `KUiIbFrame`/`OtherType`/`Nav`/`Preview`/`ResultPad`/`SilverPad`/`PersonInfo`, `IB_*.ini`, `ib.txt`/`ibsort.ini`, real checkout C2S (`0x55` sub `0x00`) & S2C responses. |
+| **R-02** | **Missing World-Entry Persistent HUDs & `KUiInteractiveBar`** | 8 missing HUDs from §2 (`KUiComposeProgress`, `KUiPlayerBar`+`KUiRoleButton`, `KUiAntiEnthrallment`, `KUiNewsMessage`, `KUiNoticeFuncZone`, `KUiMsgCentrePad`, `KUiCarryAlert`, `KUiEquipmentRepairAlert`); fix `BntJiaoHu3/5/6/8/10`, `BtnJXDailyGuide`, `BntStateChess`, `BtnEnergy`, `ImgEnergyProcess`; `KUiRoleStatus` wounds/exp/buff tooltips. |
+| **R-03** | **Server-Driven UI & Multiplexed Dispatch** | `S2C 0x7a` DoScript, `S2C 0x28` `msg_type 5..=8` & Talk portrait/callback, `S2C 0x32/0x07` `OpenUiSync` authoritative `ui_id` table, `S2C 0x7c` countdown tick/confirm/cancel, `S2C 0x33` subtypes, `S2C 0x34` unmapped/synthetic tags. |
+| **R-04** | **FEAT-23 Stage-2 Integration Closure Sweep** | Wire all `TODO(FEAT-23-STAGE2)` / `#[allow(dead_code)]` orphans in `host.rs`, `game_session.rs`, `world.rs`, `options.rs`, `minimap.rs`, `world_map.rs`, `quest_log.rs`, `npc_dialog.rs`, `automation.rs`, `audio_director.rs`, `player_interact.rs`. |
+| **R-05** | **Legacy PAK UI Replacement for 14 Synthetic Screens + `KWnd*` Framework** | Replace painted debug overlays across all 14 `ParityScreenModule`s with real PAK widgets; recover real hashes for 7 fabricated (`alerts.rs`/`help.rs`) & 8 missing (`arena.rs`/`bounty.rs`) layouts; implement/wire remaining `37/57` `KWnd*` classes, scroll wheel/drag, popup z-order, tooltips, DDS `.spr` UI. |
+| **R-06** | **Remaining S2C/C2S Opcodes & Multiplexer Sub-Tables** | `60` S2C / `20` C2S `RawUnknown` incl. `S2C 0xa6` Mail, `C2S 0x72` FriendRelation, `C2S 0x68`/`0x6a`/`0x49`/`0x52`/`0x66`/`0x67`, `S2C 0x62` ~28 Tong subs, `C2S 0x26` ~90 subs, `C2S 0x55` subs `0x02/0x04..0x09`, `C2S 0x57` subs `0x00..0x0d`, `S2C 0x31` item fields. |
+| **R-07** | **Enhancement, Bagua/LingShi, Gem, EquipFeed/Evolution, Suit & WeaponEffect** | Wire `32/33` unwired `EnhanceCatalog` tables, 6 armor enhance tables, `magicdesc.ini`, `suit_*`, `weapon_effect`/`weaponeffect/*`, `equip_feed/*`, `equip_evolution.txt`, `attrtransform.txt`, `equip_recycle*`, `EnhanceItem2`/`StuffEpurate`/`BaguaSuit` params. |
+| **R-08** | **Life Skills, Crafting, Gather & Economy Systems** | Wire `11/12` unwired `CraftCatalog` tables, `NewGather`/`BaguaCompose`/`SwordCollector`/`ComposeMount`, `KUiComposeProgress`, coin/Yinpiao validation (`validate_buy_with_coin`), repair cost, F4 split/lock/ext-bag, stall partial-stack/messages, EquipShop native matrix, Auction House, Offline Trade/Stall. |
+| **R-09** | **Combat Modifiers, Extended Cast Costs, Skill Chaining, Traps, PK & Procedural Lua** | Wire `CooldownEquipmentModifiers`, `SecondarySpeedModifiers`, `validate_cast_extended` (reagents/non-mana/traps), `NextSkillID`/`SubSkill1..2ID`, `pk.rs` spar/enmity/F9 `SwitchTarget::Pk`, unify `ProcVm` (`Include`/Lua 4.0) with `ScriptVm`, `skill_adjust.txt`, status tints & tooltips (`&ss_`). |
+| **R-10** | **World Entity Sync, `NpcDoing 13..=28`, Remote `KPlayer` & Tables** | Resolve `0x23`/`0x24`/`0x25`/`0x26`/`0x27`/`0x34` ignored fields (`KnockBack`/`Drag` displacement, `stats_3d_41`, `flags2>>5`), remote `KPlayer` counterparts (`FEAT-11-06-51`), `NpcDoing` per-skill `.ani`, remaining `npcs.txt` 39 cols, `object.txt` full columns, `KObj` states. |
+| **R-11** | **Character Progression Systems** | Pet full lifecycle (S2C roster/AI/feed/level/book/compose + 9 pet tables), Meridian acupoint graph + C2S, Fair dedicated system, LeftPearl catalog/room 24, Momentum (`Sát khí`) sync, Collection S2C/state, Charm (`KUiCharm*`), Gu (`gu_setting.ini`), Reborn/Title tails. |
+| **R-12** | **Social Systems (Friends, Mail, Guild, Party, Marriage, Master-Prentice, Chat)** | Fix Friends split-brain & `0x72` typing, server Blacklist + `apply_chat_channel_filtered`, Mail `S2C 0xa6` + attachments/postage, Guild `tongtotem.txt`/`right_mask`/`list_kind 10/11`/CityManager/Melee/Salary/Storage, Party attr overrides/TTL/scroll/click menu, interactive Marriage, remaining `0x57` Master-Prentice subs, Chat filter/cost/City/emotes/voice. |
+| **R-13** | **Quests, Triggers, Bounty/Guides/Dice & Client Automation** | Wire `QuestTriggerTables` (5 trigger files), `project_acceptable_quests`/`KUiTaskCan` & full `gtask_condition.txt`, period/recycle task resets, quest sharing/dialogs, Bounty Killer/MonthlyGoals/Dice triggers, `automation.rs` auto-buff/pickup/anti-autoplay. |
+| **R-14** | **Map Search, Regional Links, Dynamic Obstacles & Pathfinding** | Wire `WorldSearchCatalog` (`map_search.ini`, `npc_search.ini`, `map_traffic.ini`), `WorldMapSearchState`, `KUiInputPos`, regional `map_links.ini`, `MinimapControlState`, regional arrow pan, `ObstacleGrid` dynamic barriers, `AStarPathfinder` sub-cell triangles & occupancy, `ExtractedMap` region graph. |
+| **R-15** | **3D Rendering, VFX, Cosmetics & 3D UI Previews** | Re-do `BladeTrail` (texture/alpha/unlit/persistent buffers/`BladeBinaryFile`), `DecorateModelInfo.ini`, DDS `.spr`, `shadow_*.ini` `.png`/`.spr`/rotation/type, `weather.ini` types/lightning, `TimeAmbientTable` server sync & `scene.rs:643` fix, `PointLights` on terrain/sprites, `.3e` multi-particle & Type-6 `.mtl`, mantle/cloak/wing/aura, `RolePreviewRenderer` full gear + `KUiIbPreview`/`PetView`/`KWndModel`/`KWndNpcView`, `color_adjustment.ini`/water/sky/fog/LOD/camera. |
+| **R-16** | **Typography, Rich-Text & Audio** | `<pic=N>`/`<embedpic=N>` sprite rendering, `<item=...>`/`<url=...>`/`<actionpoint=...>` click hit-testing & tooltips, `<color=R,G,B>` & color stack, GBK encoded strings, VFS font loading, CJK fallback rasterizer, drop-shadow; wire `AudioDirector::on_weather_changed`/`play_game_audio_events`, thunder `flare_sounds`, fix `options.rs` `adjust_volume` `(v/100)^4` bug, `Bus::Ambient`, 3D/dynamic looping pan, hover SFX, BGM playlist. |
+| **R-17** | **Lua 4.0 VM, `KLuaScript` Bindings, Shortcuts & `ScriptHostCommand`** | Wire `ShortcutRuntime` VFS/world/UI state in `host.rs`; register/verify high-value missing `KLuaScript` functions from the `208` gap so client `.lua` scripts execute; implement remaining `OpenTarget` (6) / `SwitchTarget` (5 incl. `Pk` F9/Ctrl+H); implement `ScriptHostCommand` stubs; fix keycode mapping (`PrintScreen`/brackets/quotes/F13..24/mouse); Lua 4.0 `%upvalue`/tag-method/stdlib fixes. |
+| **R-18** | **Startup/Video, Auth Security, VFS Precedence, `UiConfig.ini` & Cross-Platform/IME** | `KUiLogo`/`KUiPlayVideo`/`KUiLoading`; Bishop SRD/2FA/Dynamic Password & AntiPlug (`C2S 0x49`); `jx2-net` Cipher Modes `1..3`, heartbeat timeout leak, reconnect/backoff, DNS hostnames; VFS `DiskFirst` + `EopiVip.ini`/`package.ini` + loose files + non-UTF8 Linux; `UiConfig.ini` & `config.ini` preservation (`vsync`, unknown keys, `PrintScreen`); `WindowEvent::Ime`; macOS `.app`/Linux packaging. |
+
+---
+
+## 8. Open Unknowns (`U-GAP-1` .. `U-GAP-8`)
+
+- **`U-GAP-1` (IBShop / "Ngự Các" Wire & Server Flow):** Exact server opcode(s) and payloads for IBShop catalog sync, checkout (`C2S 0x55 sub 0x00` vs another sub/opcode), balance/result responses (`IB_交易结果.ini`, `IB_碎银.ini`), and item-limit handling (`TimeLimit`/`DayLimit`). Owned by `R-01`.
+- **`U-GAP-2` (Server-Driven UI & Multiplexed Tables):** Authoritative `S2cOpenUiSync` (`0x32/0x07`) `ui_id` table (confirming provisional `1001..1003`), full `S2C 0x7a` DoScript command set, `S2C 0x28` `msg_type 5..=8` semantics, and `S2C 0x34` unmapped tags (`0x0c,0x0d,0x1b,0x2d,0x2e,0x7e,0x7f`). Owned by `R-03`.
+- **`U-GAP-3` (Missing/Fabricated UI Layout Hashes):** Exact PAK paths & real 32-bit hashes for the 8 absent NVN/Killer/Dice INIs (`arena.rs`, `bounty.rs`) and real INI names/hashes for `KUiHelper`, `KUiHelper2`, `KUiTrusteeship`, `KUiCarryAlert`, `KUiEquipmentRepairAlert`, `KUiCountDown`, `KUiComposeProgress`, `KUiNoticeFuncZone`, `KUiIbPreview`/`ResultPad`/`SilverPad`/`PersonInfo`. Owned by `R-02`/`R-05`.
+- **`U-GAP-4` (Remaining Protocol Schemas):** Exact S2C/C2S field layouts for `S2C 0xa6` (Mail), `C2S 0x72` (FriendRelation sub-table), `S2C 0x62` ~28 Tong subs, `C2S 0x68`/`0x6a`/`0x49`/`0x52`/`0x66`/`0x67`, `C2S 0x26` ~90 subs, `C2S 0x55` subs `0x02,0x04..0x09`, `C2S 0x57` subs `0x00..0x0d`, and `S2C 0x31` raw item blobs. Owned by `R-06`.
+- **`U-GAP-5` (Progression & Social S2C Schemas):** Server sync packets for Pet roster/stats/book/feed/level/compose, Meridian acupoints & Fair, Momentum (`Sát khí`), Collection, Charm, interactive Marriage, Guild City/Melee/Salary/Totem, and `S2C 0x92`/`0x9b` internal sub-schemas. Owned by `R-11`/`R-12`.
+- **`U-GAP-6` (Native Rendering & VFX Contracts):** `represent3.dll`/`z_unpacked.exe` draw contracts for `.blade`, `DecorateModelInfo.ini`, `shadow_*.ini` (`rotation`/`shadow_type`/non-TGA), `weather.ini` particle/lightning parameters, `color_adjustment.ini`, and `.3e` multi-particle tracks / Type-6 material binding. Owned by `R-15`.
+- **`U-GAP-7` (Rich-Text Sprite & Click Payloads):** Mapping of `<pic=N>`/`<embedpic=N>`/`0x06` indices to sprite atlases and the exact wire/client payload emitted when clicking `<item=...>`, `<url=...>`, and `<actionpoint=...>`. Owned by `R-16`.
+- **`U-GAP-8` (Security, Cipher & Client Lua Reach):** Bishop SRD/Dynamic Password/AntiPlug (`C2S 0x49`) packet formats, `KingsoftCipher` Mode `1..3` handshake semantics (`rainbow.dll`), and which subset of the `208` unregistered `KLuaScript` bindings are actually invoked by shipped client `.lua` scripts. Owned by `R-17`/`R-18`.

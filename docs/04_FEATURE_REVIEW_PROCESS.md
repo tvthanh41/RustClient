@@ -3,6 +3,7 @@
 How a **whole feature** is reviewed. **Read this document only when your job
 is to review a feature.** Reviewing one task's output is a different job with
 a different document: [`03_REVIEW_PROCESS.md`](03_REVIEW_PROCESS.md).
+Executing a research task instead? Use [`06_RESEARCH_TASK_FRAMEWORK.md`](06_RESEARCH_TASK_FRAMEWORK.md).
 
 ---
 
