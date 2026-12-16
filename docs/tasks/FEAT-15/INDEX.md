@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 111 | 96 | 0 | 15 |
+| 112 | 96 | 0 | 16 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -117,3 +117,4 @@
 | [TASK-15-37](Task-15-37.md) | Replace synthetic overlays & fallback buttons on `arena.rs`, `battlefield.rs` & `bounty.rs` for present PAK layouts (`Origin: R-05A`) | [ ] Planned | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-15-31](Task-15-31.md) |
 | [TASK-15-38](Task-15-38.md) | Wire `EnhanceUiState` Reachability (`OpenUiSync`/`DoScript`), Fix `EnhanceItem2`/`StuffEpurate`/`EquipEvolution` Packets, Catalog Consumers & `WeaponEffectActive` (`Origin: R-07`) | [ ] Planned | [TASK-05-15](../FEAT-05/Task-05-15.md), [TASK-05-20](../FEAT-05/Task-05-20.md), [TASK-15-31](Task-15-31.md), [TASK-15-36](Task-15-36.md), [TASK-16-07](../FEAT-16/Task-16-07.md), [TASK-14-13](../FEAT-14/Task-14-13.md) |
 | [TASK-15-39](Task-15-39.md) | Wire Crafting/Gather Reachability (`OpenUiSync 0x0c/0x10`, `NewGather`, `BaguaCompose`, `SwordCollector`, `ComposeMount`), Live `CraftCatalog` Consumers, `C2sBaGuaSuit::Sub2` Params & `BtnStopGather` Cancel (`Origin: R-08A`) | [ ] Planned | [TASK-05-15](../FEAT-05/Task-05-15.md), [TASK-13-20](../FEAT-13/Task-13-20.md), [TASK-14-14](../FEAT-14/Task-14-14.md), [TASK-15-27](Task-15-27.md), [TASK-15-29](Task-15-29.md), [TASK-15-31](Task-15-31.md), [TASK-15-36](Task-15-36.md), [TASK-15-38](Task-15-38.md), [TASK-16-07](../FEAT-16/Task-16-07.md) |
+| [TASK-15-40](Task-15-40.md) | Replace `EquipShop` Synthetic Overlay with Native `\ui\第三版\黑店.ini` Matrix & Implement `KUiOfflineTrade` (`OpenUiSync 0x0f`, `提交物品框_小.ini`) (`Origin: R-08B`) | [ ] Planned | [TASK-05-15](../FEAT-05/Task-05-15.md), [TASK-15-31](Task-15-31.md), [TASK-15-34](Task-15-34.md), [TASK-15-39](Task-15-39.md) |

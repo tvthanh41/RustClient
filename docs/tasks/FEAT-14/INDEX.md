@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 21 | 15 | 0 | 6 |
+| 22 | 15 | 0 | 7 |
 
 | Task | Title | Complexity | Status | Depends on |
 | --- | --- | :---: | --- | --- |
@@ -27,3 +27,4 @@
 | [TASK-14-12](Task-14-12.md) | Unify `EnhanceCatalog`/`ItemAttributeTables`, Wire `equip_enhancement`/`magic_desc` & Tooltip Metadata (`expire_time`/`bagua_suit_id`/`EquipRecycleTable`) (`Origin: R-07`) | Medium | [ ] Planned | [TASK-14-11](Task-14-11.md) |
 | [TASK-14-13](Task-14-13.md) | Load `equip_feed` (8 Tables) & `\settings\item\*` Display/Rule (12 Tables) Catalogs in `jx2-item` (`Origin: R-07`) | High | [ ] Planned | [TASK-14-12](Task-14-12.md) |
 | [TASK-14-14](Task-14-14.md) | Wire All 10 Unwired `CraftCatalog` Tables & Crafting/Gather/Bagua Domain Logic in `jx2-item` (`Origin: R-08A`) | Medium | [ ] Planned | [TASK-14-13](Task-14-13.md) |
+| [TASK-14-15](Task-14-15.md) | Wire Storage Split (`KUiTradeConfirmSeparate`), F4 `BtnSeparateItem`, `KUiItemLockOp` (`C2S 0x54` Ops `0x02..0x0b`) & Permission Fields (`player_state_ae`/`item_flag_c00`) (`Origin: R-08B`) | High | [ ] Planned | [TASK-14-11](Task-14-11.md), [TASK-14-12](Task-14-12.md) |

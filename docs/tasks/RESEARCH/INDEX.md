@@ -2,7 +2,7 @@
 
 - **Source Catalog:** [`docs/evidence/client-feature-gap-and-parity-catalog.md`](../../evidence/client-feature-gap-and-parity-catalog.md)
 - **Process:** [`docs/06_RESEARCH_TASK_FRAMEWORK.md`](../../06_RESEARCH_TASK_FRAMEWORK.md)
-- **Aggregate Counts:** Total: `25` | Completed: `10` | Closed (Invalidated/Resolved): `0` | In Progress: `0` | Planned: `15`
+- **Aggregate Counts:** Total: `25` | Completed: `11` | Closed (Invalidated/Resolved): `0` | In Progress: `0` | Planned: `14`
 
 ## Research Queue & Status
 
@@ -18,7 +18,7 @@
 | [R-06B](R-06B.md) | `P0` | Remaining C2S Opcodes, Action Sub-Tables & Orphaned Senders | `U-GAP-4` | `FEAT-05` | `[x]` Completed | — |
 | [R-07](R-07.md) | `P1` | Enhancement, Bagua/LingShi, Gem, EquipFeed/Evolution, Suit & WeaponEffect | — | `FEAT-14`, `FEAT-15` | `[x]` Completed | — |
 | [R-08A](R-08A.md) | `P1` | Life Skills, Crafting & Gathering Systems | — | `FEAT-14`, `FEAT-15`, `FEAT-16` | `[x]` Completed | — |
-| [R-08B](R-08B.md) | `P1` | Merchant Shop, Repair, Trade, Stall, Storage, Auction & Offline Trade | — | `FEAT-14`, `FEAT-15`, `FEAT-16`, `FEAT-17` | `[ ]` Planned | — |
+| [R-08B](R-08B.md) | `P1` | Merchant Shop, Repair, Trade, Stall, Storage, Auction & Offline Trade | — | `FEAT-14`, `FEAT-15`, `FEAT-16`, `FEAT-17` | `[x]` Completed | — |
 | [R-09](R-09.md) | `P1` | Combat Modifiers, Extended Cast Costs, Skill Chaining, Traps, PK & Procedural Lua | — | `FEAT-13`, `FEAT-18` | `[ ]` Planned | — |
 | [R-10](R-10.md) | `P1` | World Entity Sync (`0x23..0x27`), `NpcDoing 13..=28`, Remote `KPlayer` & Tables | — | `FEAT-11`, `FEAT-12` | `[ ]` Planned | — |
 | [R-11](R-11.md) | `P1` | Character Progression Systems (Pet, Meridian, Fair, LeftPearl, Momentum, Collection, Charm, Gu) | `U-GAP-5` | `FEAT-11`, `FEAT-14`, `FEAT-15` | `[ ]` Planned | R-06A |

@@ -1,0 +1,140 @@
+# Evidence: Economy Shop, Trade, Stall, Storage & Offline Trade Parity
+
+- **Binary:** `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` — 19,681,280 bytes — SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`; `SO2GameSvrD_unpacked.bin` — SHA-256 `ca9fb6ec6fd71f004840f4d5ca6d68518dc3796bb737e5621044ad6c3a9ae224`
+- **Date:** 2026-12-16
+- **Confidence:** observed (PE RTTI / `objdump` disassembly of `z_unpacked.exe` and `SO2GameSvrD_unpacked.bin`, 15-PAK hash verification, and exhaustive Rust workspace source audit); derived/inferred where explicitly noted.
+- **Reproduce:**
+  - Disassemble client anchors: `objdump -d -M intel --start-address=0x006fb51a --stop-address=0x006fb560 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
+  - Repair cost / setting anchors: `objdump -d -M intel --start-address=0x00874970 --stop-address=0x00874994 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` and `objdump -d -M intel --start-address=0x0074d6dc --stop-address=0x0074da99 SO2GameSvrD_unpacked.bin`
+  - Permission field anchors: `objdump -d -M intel --start-address=0x004b438e --stop-address=0x004b43b5 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
+  - Offline trade anchors: RTTI `.?AVKUiOfflineTrade@@` at `0x008fd820`, `CDC 0x8c` at `0x00634ed0`, `OpenWindow 0x006b9a10`, `CloseWindow 0x006b8b50`, layout `\ui\第三版\提交物品框_小.ini` at `0x008920bc`, `OperationRequest(0x37, ...)` at `0x006b8bae`/`0x006b91cb`/`0x006b92ac`/`0x006b9a8a`, server `KPlayerOfflineTrade::dwOfflineTradeScriptID` at `0x00432023`, Lua `ListOfflineTradeItem`/`AddOfflineTradeItem`/`GetOfflineTradeItem`/`Want2AddOfflineTradeItem` at `0x01363f01..0x0154d112`
+  - Auction Rule 8 double-negation scan: ASCII + UTF-16LE scan of all 28 binaries in `D:\Games\Volam\Client-2021-Offline-Original\*.{exe,dll}`, `z_unpacked.exe`, and `SO2GameSvrD_unpacked.bin` for `auction`, `auctionpad`, `KUiAuction`
+  - Workspace audit: `rg` over `crates/**` for `validate_buy_with_coin`, `estimate_repair_price`, `send_identify_item`, `KUiTradeConfirmSeparate`, `KUiItemLockOp`, `pending_repair_cost_copper`, `KUiOfflineTrade`, `auctionpad`
+- **Used by:** `R-08B`, `TASK-14-15`, `TASK-15-40`, `TASK-16-08`, `TASK-17-11`
+
+---
+
+## 1. Claim Validation Matrix (All 9 Claims from `R-08B`)
+
+### Claim 1 — `shop_buy` coin rejection & `validate_buy_with_coin` orphaned
+
+- **Verdict:** **Confirmed**
+- **Observed source anchors:**
+  - `GameSession::shop_buy` (`crates/jx2-app/src/game_session.rs:2309-2321`) calls `MerchantShopState::validate_buy` (`crates/jx2-app/src/shop.rs:476-501`).
+  - `validate_buy` rejects `entry.coin > 0` at `crates/jx2-app/src/shop.rs:491-493` with `ShopError::CoinCurrencyUnsupported`.
+  - `MerchantShopState::validate_buy_with_coin` (`crates/jx2-app/src/shop.rs:505-537`) and `count_default_bag_coins` (`crates/jx2-app/src/shop.rs:1054`) have **0** production callers.
+  - UI guards block coin buys at `crates/jx2-screens/src/host/shop.rs:505, 1527-1556`.
+- **Cross-task boundary:** Routed to `TASK-16-08` (`FEAT-16`).
+
+### Claim 2 — Repair modal `"0"`, `JudgeBtn`/`BtnHelp`, sell steppers
+
+- **Verdict:** **Partially Confirmed**
+- **Observed source anchors:**
+  - Repair modal renders `""` (empty strings, **not** `"0"`) at `crates/jx2-screens/src/host/shop.rs:374-384` (with fallback `"--"` at `:1260-1266`) because `crates/jx2-screens/src/host.rs:4966-4989` never populates `pending_repair_cost_copper`.
+  - `estimate_repair_price` (`crates/jx2-app/src/shop.rs:116`) and `estimate_item_repair_price` (`:174`) already implement `KItem::GetRepairPrice` (`SO2GameSvrD 0x0074d6dc..0x0074da99`, `item_setting.ini` `DestroyRepair`/`Repair`/`NoDecRepair` at `z_unpacked.exe 0x00874970..0x00874994`) with **0** production callers.
+  - `JudgeBtn` (`z_unpacked.exe 0x006fb51a`) and `BtnHelp` are disabled at `crates/jx2-screens/src/host/shop.rs:246-249`.
+  - `C2sIdentifyItem` (`C2S 0x2d`, `SO2GameSvrD 0x00669582`) and `GameSessionParityExt::send_identify_item` (`crates/jx2-app/src/game_session.rs:591`) are orphaned (**0** production callers), even though `S2cIdentifyItemSync` (`S2C 0x43`) is already handled (`game_session.rs:5198, 6113`).
+  - Sell modal steppers (`BtnIncrease`/`BtnDecrease`, `crates/jx2-screens/src/host/shop.rs:284-285`) are **intentionally disabled** because `C2S 0x26/0x04` (`[0x26, 0x04, u32 item_id]`) has no count field (`docs/evidence/storage-merchant-screen-contract.md:155`).
+- **Cross-task boundary:** Routed to `TASK-16-08` (`FEAT-16`); sell steppers remain disabled.
+
+### Claim 3 — `EquipShop` painted overlay geometry
+
+- **Verdict:** **Confirmed**
+- **Observed source anchors:**
+  - `crates/jx2-screens/src/equip_shop_panel.rs:259-366, 533-769` computes hardcoded `PanelGeometry` rects and paints synthetic rows/buttons via `append_solid_box` / `push_text` instead of binding native PAK widgets from `\ui\第三版\黑店.ini` (`0x6d50_8f6f`).
+  - `TASK-15-34` (`R-05A`) fixes only the `0x4A58_352B` hash collision in `crates/jx2-screens/src/npc_dialog_panel.rs`, not `equip_shop_panel.rs`.
+- **Cross-task boundary:** Routed to `TASK-15-40` (`FEAT-15`).
+
+### Claim 4 — Trade Yinpiao, orphaned helpers, `BtnHelp`, carry fields
+
+- **Verdict:** **Confirmed**
+- **Observed source anchors:**
+  - `crates/jx2-screens/src/host/trade.rs:30-37, 395-409, 487-504, 1350-1369` hides all 6 Yinpiao widgets (`YinPiaoTrade` `z_unpacked.exe 0x008634d8..0x00896280`), hides 4 carry fields (`TxtOtherCarryLabel`, `TxtOtherCarry`, `TxtSelfCarryLabel`, `TxtSelfCarry`), and disables `BtnHelp`.
+  - All 7 extra-currency helpers in `crates/jx2-app/src/trade.rs:341-397, 502-521` (`set_extra_currency_balances`, `set_extra_offer`, `set_self_high_yinpiao`, `set_self_low_yinpiao`, `set_self_special_currency`, `on_partner_high_yinpiao_changed`, `on_partner_low_yinpiao_changed`, `on_partner_special_currency_changed`) have **0** production callers.
+- **Cross-task boundary:** Routed to `TASK-17-11` (`FEAT-17`).
+
+### Claim 5 — Stall disabled buttons & partial-stack steppers
+
+- **Verdict:** **Confirmed (with wire nuance)**
+- **Observed source anchors:**
+  - `crates/jx2-screens/src/host/stall.rs:278-281` disables `BtnViewMessage`/`BtnHelp` (`z_unpacked.exe 0x006e2a31`).
+  - `crates/jx2-screens/src/host/stall.rs:296-299` disables `BtnLeftMessage`/`BtnHelp` (`0x006e3407`).
+  - `crates/jx2-screens/src/host/stall.rs:309-346` hides count steppers on price/buy modals — `C2S 0x45` `StallBuy` is fixed 13 bytes `[0x45, seller_dw_id:u32, item_id:u32, expected_price:u32]` with no count field (`docs/evidence/trade-stall-screen-contract.md:182`), so hiding partial-stack steppers matches the wire contract.
+- **Cross-task boundary:** Message/help buttons routed to `TASK-17-11` (`FEAT-17`); steppers remain hidden.
+
+### Claim 6 — Storage disabled buttons, orphaned `KUiTradeConfirmSeparate` & `KUiItemLockOp`, F4 ext-bag
+
+- **Verdict:** **Confirmed (with `TASK-14-11` boundary)**
+- **Observed source anchors:**
+  - `crates/jx2-screens/src/host/storage.rs:274-277` disables `BtnSeparate`/`BtnSortOut`/`BtnHelp` (`TODO(FEAT-23-STAGE2)` at `:277`).
+  - `KUiTradeConfirmSeparate` (`crates/jx2-screens/src/host/storage.rs:1846-2073`, 13 `#[allow(dead_code)]` markers) and `KUiItemLockOp` (`crates/jx2-screens/src/host/item_protection.rs:512-761`, 10 `#[allow(dead_code)]` markers; `C2S 0x54` ops `0x02/0x03/0x04/0x0b` dead, `0x0d/0x0e` 0 callers) have **0** production callers.
+  - `crates/jx2-ui/src/item_screen.rs:839-840, 872-873, 1166-1169` disables lock/force-unlock controls (`BtnForceUnlock`, `BtnItemUnlocking`, `BtnLock`, `BtnViewLockItem`, `BtnConfirmUnlock`).
+  - F4 `BtnHelp` and Ext-Bag `BtnPrevPage`/`BtnNextPage`/`BtnHelp` are already tasked in `TASK-14-11` (`R-04`); `BtnSeparateItem` (`item_screen.rs:1042, 1088`), Storage, and `KUiItemLockOp` belong to `R-08B`.
+- **Cross-task boundary:** Routed to `TASK-14-15` (`FEAT-14`).
+
+### Claim 7 — `ItemPermissionContext::from_item` & `EquipRecycleTable`
+
+- **Verdict:** **Confirmed (partially covered by `TASK-14-12`)**
+- **Observed source anchors:**
+  - `TASK-14-12` (`R-07`) wires `EquipRecycleTable` (`can_split`) into tooltips (`crates/jx2-ui/src/item_screen.rs:3428`), but `GameSession` lacks `equip_recycle_table` ownership and `player_state_ae` (`[player+0xae]`) + `item_flag_c00` (`[item+0xc00]`, verified at `z_unpacked.exe 0x004b438e..0x004b43b5`) remain unmapped in `ItemPermissionContext::from_item` (`crates/jx2-item/src/permissions.rs:278-293`).
+- **Cross-task boundary:** Routed to `TASK-14-15` (`FEAT-14`).
+
+### Claim 8 — Auction House / `auctionpad.ini`
+
+- **Verdict:** **REFUTED AS A LEGACY PARITY GAP (RE Rule 8 Double-Negation Verified)**
+- **Observed evidence:**
+  - Scanning ALL 28 client binaries in `D:\Games\Volam\Client-2021-Offline-Original\*.{exe,dll}` (both ASCII and UTF-16LE), `z_unpacked.exe`, and `SO2GameSvrD_unpacked.bin` yields **0 hits** for `auction` / `auctionpad` / `KUiAuction`.
+  - `\ui\ui3_800\auctionpad.ini` (`0x0937_E586`) at `crates/jx2-vfs/tests/hash_tests.rs:38` is a synthetic hash test fixture alongside non-existent `\ui\ui3_800\*.ini` paths.
+  - JX2 2021 ships **no Auction House** — **zero implementation tasks created** for Claim 8.
+
+### Claim 9 — Offline Trade / `KUiOfflineTrade`
+
+- **Verdict:** **Confirmed**
+- **Observed evidence:**
+  - **0 hits** in `crates/**`.
+  - **100% live in both legacy binaries:**
+    - `z_unpacked.exe` RTTI `.?AVKUiOfflineTrade@@` (`0x008fd820`), opened by `S2cOpenUiSync 0x0f` -> `CDC 0x8c` (`0x00634ed0` -> `OpenWindow 0x006b9a10` / `CloseWindow 0x006b8b50`).
+    - Loads layout **`\ui\第三版\提交物品框_小.ini`** (`0x008920bc`; widgets `ItemBox`, `BtnConfirm`, `BtnLock`, `BtnUnLock`, `BtnPrevPage`, `BtnNextPage`, `BtnClose`, `BtnHelp`, `TxtPageIndex`, `TxtTitle`).
+    - Emits `OperationRequest(0x37, item_id_or_0, sub: 0=close/init | 1=add | 2=remove)` (`0x006b8bae`, `0x006b91cb`, `0x006b92ac`, `0x006b9a8a`).
+    - Backed on `SO2GameSvrD` by `KPlayerOfflineTrade::dwOfflineTradeScriptID` (`0x00432023`) and Lua `ListOfflineTradeItem` / `AddOfflineTradeItem` / `GetOfflineTradeItem` / `Want2AddOfflineTradeItem` (`0x01363f01..0x0154d112`).
+- **Cross-task boundary:** Routed to `TASK-15-40` (`FEAT-15`).
+
+---
+
+## 2. Verified Binary Anchors & Cross-Task Ownership Boundaries
+
+### 2.1 Verified Binary Anchors
+
+| Area | Binary | Anchor VA / Offset | Meaning |
+| :--- | :--- | :--- | :--- |
+| Repair price | `SO2GameSvrD_unpacked.bin` | `0x0074d6dc..0x0074da99` | `KItem::GetRepairPrice` |
+| Repair settings | `z_unpacked.exe` | `0x00874970..0x00874994` | `item_setting.ini` `DestroyRepair` / `Repair` / `NoDecRepair` |
+| Shop `JudgeBtn` | `z_unpacked.exe` | `0x006fb51a` | Identify button handler (`C2S 0x2d`) |
+| Identify server | `SO2GameSvrD_unpacked.bin` | `0x00669582` | `C2S 0x2d` `IdentifyItem` handler -> `S2C 0x43` |
+| Item permission fields | `z_unpacked.exe` | `0x004b438e..0x004b43b5` | `[player+0xae]` (`player_state_ae`) & `[item+0xc00]` (`item_flag_c00`) checks |
+| Trade Yinpiao | `z_unpacked.exe` | `0x008634d8..0x00896280` | `YinPiaoTrade` widgets/strings in `KUiTrade` |
+| Stall manage buttons | `z_unpacked.exe` | `0x006e2a31` | `BtnViewMessage` / `BtnHelp` (`KUiStallManage`) |
+| Stall buyer buttons | `z_unpacked.exe` | `0x006e3407` | `BtnLeftMessage` / `BtnHelp` (`KUiStall`) |
+| `EquipShop` layout | `ui.pak` | `0x6d50_8f6f` | `\ui\第三版\黑店.ini` |
+| `KUiOfflineTrade` RTTI | `z_unpacked.exe` | `0x008fd820` | `.?AVKUiOfflineTrade@@` |
+| `KUiOfflineTrade` CDC | `z_unpacked.exe` | `0x00634ed0` | `S2cOpenUiSync 0x0f` -> `CDC 0x8c` |
+| `KUiOfflineTrade` open/close | `z_unpacked.exe` | `0x006b9a10` / `0x006b8b50` | `OpenWindow` / `CloseWindow` |
+| `KUiOfflineTrade` layout | `z_unpacked.exe` | `0x008920bc` | `\ui\第三版\提交物品框_小.ini` |
+| `KUiOfflineTrade` ops | `z_unpacked.exe` | `0x006b8bae`, `0x006b91cb`, `0x006b92ac`, `0x006b9a8a` | `OperationRequest(0x37, item_id_or_0, sub: 0=close/init, 1=add, 2=remove)` |
+| Offline trade server | `SO2GameSvrD_unpacked.bin` | `0x00432023` | `KPlayerOfflineTrade::dwOfflineTradeScriptID` |
+| Offline trade Lua | `SO2GameSvrD_unpacked.bin` | `0x01363f01..0x0154d112` | `ListOfflineTradeItem` / `AddOfflineTradeItem` / `GetOfflineTradeItem` / `Want2AddOfflineTradeItem` |
+| Auction House absence | All 28 client DLLs/EXEs + `z_unpacked.exe` + `SO2GameSvrD_unpacked.bin` | N/A (0 hits ASCII + UTF-16LE) | No `auction` / `auctionpad` / `KUiAuction` |
+
+### 2.2 Cross-Task Ownership Boundaries
+
+- **Already tasked elsewhere:**
+  - `TASK-14-11` (`R-04`): F4 `BtnHelp` & Ext-Bag `BtnPrevPage`/`BtnNextPage`/`BtnHelp`.
+  - `TASK-14-12` (`R-07`): `EquipRecycleTable` / `can_split` tooltip plumbing.
+  - `TASK-15-34` (`R-05A`): `0x4A58_352B` hash collision in `npc_dialog_panel.rs` (not `equip_shop_panel.rs`).
+  - `TASK-16-07` (`R-03`): `0x008fbba0` `Open(...)` parsing / `S2C 0x28/08` DoScript routing.
+- **New tasks created by `R-08B`:**
+  - `TASK-14-15` (`FEAT-14`): Wire Storage split (`KUiTradeConfirmSeparate`), F4 `BtnSeparateItem`, `KUiItemLockOp` (`C2S 0x54` ops `0x02..0x0b`), and permission fields (`player_state_ae` / `item_flag_c00`).
+  - `TASK-15-40` (`FEAT-15`): Replace `EquipShop` synthetic overlay with native `\ui\第三版\黑店.ini` matrix & implement `KUiOfflineTrade` (`OpenUiSync 0x0f`, `提交物品框_小.ini`).
+  - `TASK-16-08` (`FEAT-16`): Wire merchant coin purchases (`validate_buy_with_coin`), live repair price estimation & `JudgeBtn` (`C2S 0x2d` IdentifyItem).
+  - `TASK-17-11` (`FEAT-17`): Wire Trade Yinpiao extra currency, carry fields, `BtnHelp` & stall message controls (`BtnViewMessage`/`BtnLeftMessage`).
+- **Refuted:** Auction House (`auctionpad.ini`) -> no task.
