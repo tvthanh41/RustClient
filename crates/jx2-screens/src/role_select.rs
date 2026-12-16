@@ -47,6 +47,20 @@ pub(crate) const SCRIPT_ROLE_TURN_RIGHT: &str = "RoleTurnRight()";
 pub(crate) const SCRIPT_ROLE_TRANSFER: &str = "RoleTransfer()";
 pub(crate) const SCRIPT_ROLE_VIRTUAL_CLICK: &str = "RoleVirtualClick()";
 
+/// Computes an aspect-preserving cover rect centered inside `viewport` (`m_ImgBg::PaintWindow`, `0x0074bfe0`).
+pub(crate) fn compute_cover_rect(viewport: (i32, i32), img_w: i32, img_h: i32) -> RectI {
+    let vw = viewport.0.max(1);
+    let vh = viewport.1.max(1);
+    let iw = img_w.max(1) as f32;
+    let ih = img_h.max(1) as f32;
+    let scale = (vw as f32 / iw).max(vh as f32 / ih);
+    let draw_w = (iw * scale).round().max(1.0) as i32;
+    let draw_h = (ih * scale).round().max(1.0) as i32;
+    let draw_x = (vw - draw_w) / 2;
+    let draw_y = (vh - draw_h) / 2;
+    RectI::new(draw_x, draw_y, draw_w, draw_h)
+}
+
 const DOUBLE_CLICK_MS: u32 = 400;
 
 const FACTION_BG_PATHS: [&str; 11] = [
@@ -404,7 +418,6 @@ impl RoleSelectScreen {
         ]
     }
 
-    // TODO(FEAT-23-STAGE2): dispatch SCRIPT_ROLE_VIRTUAL_CLICK in host.rs through handle_virtual_btn_click.
     /// Records a click on `VirtualBtn`; returns `true` on double-click within `DOUBLE_CLICK_MS`.
     pub fn handle_virtual_btn_click(&mut self, now_ms: u32) -> bool {
         if let Some(prev_ms) = self.last_virtual_click_ms {
@@ -727,14 +740,24 @@ impl RoleSelectScreen {
             }
         }
         if let Some(id) = screen.tree.find("ImgBg") {
-            if let Some(role) = self.selected_role() {
-                if let Some(widget) = screen.tree.widget_mut(id) {
-                    let path = faction_bg_path(role.route());
-                    let value = match jx2_text::utf8_to_gbk(path) {
-                        Some(gbk) => RawValue::raw(gbk),
-                        None => RawValue::text(path),
-                    };
-                    widget.props.insert("Image", value);
+            let role_route = self.selected_role().map(|role| role.route());
+            if let Some(widget) = screen.tree.widget_mut(id) {
+                widget.flags.set(WidgetFlags::PENETRABLE, true);
+                widget.flags.set(WidgetFlags::INTERACTIVE, false);
+                match role_route {
+                    Some(route) => {
+                        let path = faction_bg_path(route);
+                        let value = match jx2_text::utf8_to_gbk(path) {
+                            Some(gbk) => RawValue::raw(gbk),
+                            None => RawValue::text(path),
+                        };
+                        widget.props.insert("Image", value);
+                        widget.props.insert("Stretch", RawValue::text("1"));
+                        widget.flags.set(WidgetFlags::HIDDEN, false);
+                    }
+                    None => {
+                        widget.flags.set(WidgetFlags::HIDDEN, true);
+                    }
                 }
             }
         }
@@ -955,6 +978,10 @@ pub(crate) fn has_legacy_sprite(screen: &OpenScreen) -> bool {
 }
 
 fn reparent_roots_under(screen: &mut OpenScreen, root_name: &str) {
+    reparent_roots_under_except(screen, root_name, &[]);
+}
+
+fn reparent_roots_under_except(screen: &mut OpenScreen, root_name: &str, exclude: &[&str]) {
     let Some(root_id) = screen.tree.find(root_name) else {
         return;
     };
@@ -963,7 +990,13 @@ fn reparent_roots_under(screen: &mut OpenScreen, root_name: &str) {
         .roots()
         .iter()
         .copied()
-        .filter(|&id| id != root_id)
+        .filter(|&id| {
+            id != root_id
+                && !screen
+                    .tree
+                    .widget(id)
+                    .is_some_and(|w| exclude.iter().any(|name| w.name.eq_ignore_ascii_case(name)))
+        })
         .collect();
     let mut changed = false;
     for child in siblings {
@@ -983,7 +1016,7 @@ pub(crate) fn bind_legacy_role_select_widgets(screen: &mut OpenScreen) {
     if screen.hash != LEGACY_ROLE_SELECT_HASH {
         return;
     }
-    reparent_roots_under(screen, "SelRole");
+    reparent_roots_under_except(screen, "SelRole", &["ImgBg"]);
     for (slot, script) in [
         (0, SCRIPT_ROLE_SLOT_0),
         (1, SCRIPT_ROLE_SLOT_1),
@@ -1066,7 +1099,6 @@ pub(crate) fn bind_legacy_role_select_widgets(screen: &mut OpenScreen) {
         Some(SCRIPT_ROLE_TRANSFER),
     );
     // Bind VirtualBtn to double-click tracking token instead of SCRIPT_ROLE_ENTER so a single click never enters the world.
-    // TODO(FEAT-23-STAGE2): handle SCRIPT_ROLE_VIRTUAL_CLICK in host.rs via RoleSelectScreen::handle_virtual_btn_click.
     bind_legacy_widget(
         screen,
         "VirtualBtn",
@@ -1074,6 +1106,14 @@ pub(crate) fn bind_legacy_role_select_widgets(screen: &mut OpenScreen) {
         Some(SCRIPT_ROLE_VIRTUAL_CLICK),
     );
     bind_legacy_widget(screen, "ImgBg", WndClass::WndImage, None);
+    if let Some(id) = screen.tree.find("ImgBg") {
+        if let Some(widget) = screen.tree.widget_mut(id) {
+            widget.flags.set(WidgetFlags::PENETRABLE, true);
+            widget.flags.set(WidgetFlags::INTERACTIVE, false);
+            widget.flags.set(WidgetFlags::HIDDEN, true);
+            widget.props.insert("Stretch", RawValue::text("1"));
+        }
+    }
     bind_legacy_widget(
         screen,
         "btnTurnLeft",
@@ -1145,12 +1185,12 @@ mod tests {
     fn virtual_btn_binds_double_click_script_and_img_bg_uses_gbk() {
         let mut shell = DawnUiShell::new(
             LayoutLoader::from_docs(vec![parse_layout(
-                b"[SelRole]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=800\nHeight=600\n\
-                  [ImgBg]\n._WndType=WndImage\n._Parent=SelRole\nLeft=0\nTop=0\nWidth=800\nHeight=600\n\
+                b"[SelRole]\n._WndType=WndWindow\nLeft=224\nTop=166\nWidth=800\nHeight=1024\n\
+                  [ImgBg]\n._WndType=WndImage\nLeft=0\nTop=0\nWidth=1280\nHeight=800\nImageWidth=1280\nImageHeight=800\n\
                   [VirtualBtn]\n._WndType=WndButton\n._Parent=SelRole\nLeft=10\nTop=10\nWidth=100\nHeight=100\n",
                 LEGACY_ROLE_SELECT_HASH,
             )]),
-            (800, 600),
+            (1024, 768),
             Box::new(MemoryClipboard::default()),
         );
         assert!(shell.open(LEGACY_ROLE_SELECT_HASH));
@@ -1169,7 +1209,24 @@ mod tests {
         );
         assert_ne!(SCRIPT_ROLE_VIRTUAL_CLICK, SCRIPT_ROLE_ENTER);
 
+        let bg_id = screen.tree.find("ImgBg").expect("ImgBg");
+        let bg_before = screen.tree.widget(bg_id).unwrap();
+        assert_eq!(
+            bg_before.parent, None,
+            "ImgBg must stay independent of SelRole"
+        );
+        assert!(bg_before.flags.contains(WidgetFlags::PENETRABLE));
+        assert!(bg_before.flags.contains(WidgetFlags::HIDDEN));
+
         let mut role_sel = RoleSelectScreen::new();
+        role_sel.sync_widgets(screen);
+        assert!(screen
+            .tree
+            .widget(bg_id)
+            .unwrap()
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+
         let mut raw = [0u8; BISHOP_ROLE_ENTRY_SIZE];
         raw[..4].copy_from_slice(b"Hero");
         raw[0x22] = 5;
@@ -1178,11 +1235,26 @@ mod tests {
             raw,
         }]);
         role_sel.sync_widgets(screen);
-        let bg_id = screen.tree.find("ImgBg").expect("ImgBg");
+        let bg_after = screen.tree.widget(bg_id).unwrap();
         let expected_gbk = jx2_text::utf8_to_gbk(faction_bg_path(5)).expect("gbk");
+        assert!(!bg_after.flags.contains(WidgetFlags::HIDDEN));
         assert_eq!(
-            screen.tree.widget(bg_id).unwrap().props.get("Image"),
+            bg_after.props.get("Image"),
             Some(&RawValue::raw(expected_gbk))
+        );
+        assert_eq!(bg_after.props.get_text("Stretch").as_deref(), Some("1"));
+        assert_eq!(bg_after.absolute, RectI::new(0, 0, 1280, 800));
+    }
+
+    #[test]
+    fn compute_cover_rect_scales_and_centers_aspect_preserving() {
+        assert_eq!(
+            compute_cover_rect((1024, 768), 1280, 800),
+            RectI::new(-102, 0, 1229, 768)
+        );
+        assert_eq!(
+            compute_cover_rect((1920, 1080), 1280, 800),
+            RectI::new(0, -60, 1920, 1200)
         );
     }
 }

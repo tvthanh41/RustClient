@@ -182,3 +182,20 @@ Source functions: `KLogin::ProcessRoleList` (`0x00629970..0x00629a5f`, header `0
    - **2A (`crates/jx2-screens/src/role_preview.rs` `RolePreviewRenderer::render_to_view`):** Uses 45° perspective (`build_preview_view_proj([0,200,-400], [0,130,0])`) with scaled mesh (`×1.8`/`×1.9`), whose visible Y span is `[-38..+298]` while scaled mesh heights reach `333..382`. Thus `ndc_y(head) = +1.30..+1.49 > 1.0`, clipping the head on `KUiSelPlayer`, `KUiNewPlayer`, AND F3 `158×280` paperdoll.
    - **2B (`crates/jx2-screens/src/host.rs` `compute_role_preview_viewport`):** Treats `ModelPos.Top` as the top-down center of a `256×384*(H/600)` box instead of bottom-anchored `feet_y = H - (ModelPos.Top - 130.0)` and ignores `ModelPos.Scale`. At `1024×768`, `viewport_y = 24.2`, placing `ManNormal`/`ManStrong` at `head_y = -49.7..-96.8 .. feet_y = 447.3` (`181 px` too high, head cut off).
 5. **Target orthographic constants:** unscaled mesh (`scale = 1.0`), `PREVIEW_FRAME_CENTER_Y = 100.0` (`look_at = [0, 100, 0]`, `eye = [0, 170, -400]`), `PREVIEW_ORTHO_WORLD_HEIGHT = 250.0`, `PREVIEW_ORTHO_WORLD_WIDTH = 180.0`, `LEGACY_CAMERA_LOOK_AT_Y = 130.0`, `PREVIEW_FEET_FRAC_FROM_TOP = (1.0 - (-100.0 * (400.0 / hypot(400.0, 70.0)) / 125.0)) * 0.5 ≈ 0.8940`. At `250.0` world height, `ndc_y(feet) = -0.7880` and `ndc_y(ManStrong head 201) = +0.7959`, fitting both `KUiSelPlayer`/`KUiNewPlayer` and F3 `158×280` (`ortho_w = 141.1 > 140.4`) with zero clipping.
+
+---
+
+## Addendum (2026-12-16) — `KUiSelPlayer::PaintWindow` Z-Order & `m_ImgBg` Screen-Space Cover Rect (`z_unpacked.exe`)
+
+- **Confidence:** `observed` (`objdump -d -M intel` on `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`, SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`).
+- **Reproduce:** `objdump -d -M intel --start-address=0x0065d280 --stop-address=0x0065d37e z_unpacked.exe`; `--start-address=0x0074bf30 --stop-address=0x0074c0b0 z_unpacked.exe`.
+1. **`m_ImgBg` (`KUiSelPlayer+0x2c8`, vtable `0x0088cf0c`) is NOT a child of `SelRole`:**
+   - `AddChild` is never called on `m_ImgBg`, so its rect is in full-screen coordinates and is never offset by `[SelRole]` (`Left_1024=224, Top_1024=166`, etc.).
+2. **`m_ImgBg::Init` (`0x0074bf30..0x0074bf94`) & `m_ImgBg::PaintWindow` (`0x0074bfe0..0x0074c0ab`):**
+   - `Init` sets `stretch = 1` (`[esi+0x18c] = 1`) and reads `ImageWidth` (`+0x194`) and `ImageHeight` (`+0x198`).
+   - `PaintWindow` queries viewport dimensions (`0x6386d0`), computes an aspect-preserving cover rect centered in the viewport using `ImageWidth`/`ImageHeight`, and draws stretched to fill the screen.
+3. **`KUiSelPlayer::PaintWindow` (`0x0065d280..0x0065d37c`) Z-order:**
+   1. `m_ImgBg->PaintWindow()` (`0x65d283..0x65d293`) — faction `.jpg` backdrop (`bg` layer)
+   2. `KWndImage::PaintWindow(this)` (`0x65d295..0x65d297`) — `SelRole` frame
+   3. 3D character model (`DrawPrimitives` `0xc`, `0x65d29c..0x65d339`) and ground ring (`0xd`, `0x65d33f..0x65d37c`)
+   4. Child controls of `SelRole` (`Player0..2`, `Ok`, `Cancel`, `New`, `Del`, etc.) — `fg` layer.

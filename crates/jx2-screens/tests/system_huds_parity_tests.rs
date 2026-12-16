@@ -174,6 +174,24 @@ fn help_and_alerts_modules_open_and_close_via_s2c_open_ui() {
 
     assert!(feed_s2c(
         host.world_session_mut().expect("session"),
+        &ServerPacket::AntiAddictionSync(S2cAntiAddictionSync::new(0, 175, u32::MAX)),
+    ));
+    assert!(feed_s2c(
+        host.world_session_mut().expect("session"),
+        &ServerPacket::UiNoticeSync(S2cUiNoticeSync {
+            text: "Bao tri may chu".into(),
+            param1: 1,
+            param2: 2,
+        }),
+    ));
+    host.tick(24);
+    assert!(
+        !host.shell().screens().iter().any(|s| s.hash == 0x4A58_3732),
+        "Routine AntiAddictionSync / UiNoticeSync must NOT auto-open AlertsUiState panel"
+    );
+
+    assert!(feed_s2c(
+        host.world_session_mut().expect("session"),
         &ServerPacket::OpenUiSync(S2cOpenUiSync {
             ui_id: 1002,
             param: 0,
@@ -185,18 +203,6 @@ fn help_and_alerts_modules_open_and_close_via_s2c_open_ui() {
         "AlertsUiState panel must open on OpenUiSync 1002"
     );
 
-    assert!(feed_s2c(
-        host.world_session_mut().expect("session"),
-        &ServerPacket::AntiAddictionSync(S2cAntiAddictionSync::new(2, 120, 0)),
-    ));
-    assert!(feed_s2c(
-        host.world_session_mut().expect("session"),
-        &ServerPacket::UiNoticeSync(S2cUiNoticeSync {
-            text: "Bao tri may chu".into(),
-            param1: 1,
-            param2: 2,
-        }),
-    ));
     assert!(feed_s2c(
         host.world_session_mut().expect("session"),
         &ServerPacket::CountDownDialog(S2cCountDownDialog::new(5, 777, "Ready?", vec![])),

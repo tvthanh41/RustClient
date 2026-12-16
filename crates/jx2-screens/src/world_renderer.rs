@@ -2066,11 +2066,9 @@ impl WorldGpuRenderer {
 
 #[inline]
 pub fn resolve_world_hour_of_day(current_tick: u64) -> f32 {
-    if current_tick == 0 {
-        TimeAmbientTable::DEFAULT_HOUR_OF_DAY
-    } else {
-        TimeAmbientTable::hour_of_day_from_tick(current_tick)
-    }
+    TimeAmbientTable::hour_of_day_from_tick(
+        current_tick.wrapping_add(TimeAmbientTable::TICKS_PER_GAME_DAY / 2),
+    )
 }
 
 fn gather_missile_point_lights(world: &WorldState) -> Vec<GpuPointLight> {
@@ -2778,8 +2776,11 @@ mod tests {
     #[test]
     fn resolve_world_hour_and_point_light_color_helpers_work() {
         assert!((super::resolve_world_hour_of_day(0) - 12.0).abs() < 1e-6);
-        assert!((super::resolve_world_hour_of_day(36_000) - 6.0).abs() < 1e-6);
-        assert!((super::resolve_world_hour_of_day(144_000) - 0.0).abs() < 1e-6);
+        let tick1_hour = super::resolve_world_hour_of_day(1);
+        assert!(tick1_hour > 12.0 && tick1_hour < 12.01);
+        assert!((super::resolve_world_hour_of_day(36_000) - 18.0).abs() < 1e-6);
+        assert!((super::resolve_world_hour_of_day(72_000) - 0.0).abs() < 1e-6);
+        assert!((super::resolve_world_hour_of_day(144_000) - 12.0).abs() < 1e-6);
 
         let hex_rgb = super::parse_missile_light_color(b"0xFF804020");
         assert!((hex_rgb[0] - 128.0 / 255.0).abs() < 1e-4);

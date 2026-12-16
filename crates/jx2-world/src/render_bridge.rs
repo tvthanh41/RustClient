@@ -2201,19 +2201,8 @@ pub fn resolve_entity_status_tint(
     if entity.immobilize_root {
         return [0.75, 0.85, 1.0, 1.0];
     }
-    if world.local_player == Some(key) {
-        if world.local_effect_state().sleep_active() {
-            return [0.72, 0.78, 1.0, 1.0];
-        }
-        let active = world.local_statuses.active_snapshot(world.current_tick);
-        if let Some(first) = active.first() {
-            return match first.status_id % 4 {
-                0 => [0.78, 1.0, 0.78, 1.0],
-                1 => [0.75, 0.88, 1.0, 1.0],
-                2 => [1.0, 0.82, 0.72, 1.0],
-                _ => [1.0, 0.96, 0.72, 1.0],
-            };
-        }
+    if world.local_player == Some(key) && world.local_effect_state().sleep_active() {
+        return [0.72, 0.78, 1.0, 1.0];
     }
     [1.0, 1.0, 1.0, 1.0]
 }
@@ -2879,7 +2868,7 @@ mod tests {
             },
             0,
         );
-        assert_ne!(
+        assert_eq!(
             resolve_entity_status_tint(&world, key, world.get(key).unwrap()),
             [1.0, 1.0, 1.0, 1.0]
         );

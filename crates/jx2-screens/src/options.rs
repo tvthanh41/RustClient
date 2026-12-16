@@ -478,7 +478,6 @@ impl OptionsScreen {
             .clamp(0, 100) as u8;
     }
 
-    // TODO(FEAT-23-STAGE2): forward options toggle/music scripts in host.rs to handle_script_token.
     pub fn handle_script_token(&mut self, token: &str) -> bool {
         match token {
             SCRIPT_OPT_MUSIC_DEC => self.adjust_music_volume(-10),
@@ -499,6 +498,7 @@ impl OptionsScreen {
         self.draft_volume = i16::from(self.draft_volume)
             .saturating_add(delta)
             .clamp(0, 100) as u8;
+        self.draft_sfx_volume = self.draft_volume;
     }
 
     pub(crate) fn sync_volume_from_scrolls(&mut self, screen: &OpenScreen) -> bool {

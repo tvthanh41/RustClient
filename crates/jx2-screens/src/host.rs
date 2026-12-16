@@ -58,8 +58,11 @@ use crate::options::{
     bind_legacy_options_widgets, bind_legacy_system_menu_widgets, is_options_hash,
     is_system_menu_hash, options_layout, OptionsScreen, SettingsSink, SharedAudioEngine,
     LEGACY_OPTIONS_HASH, LEGACY_SYSTEM_MENU_HASH, OPTIONS_SCREEN_HASH, SCRIPT_OPT_APPLY,
-    SCRIPT_OPT_CANCEL, SCRIPT_OPT_DEFAULT, SCRIPT_OPT_MODE_BORDERLESS, SCRIPT_OPT_MODE_WINDOWED,
-    SCRIPT_OPT_RES_NEXT, SCRIPT_OPT_VOL_DEC, SCRIPT_OPT_VOL_INC,
+    SCRIPT_OPT_CANCEL, SCRIPT_OPT_DEFAULT, SCRIPT_OPT_HELP, SCRIPT_OPT_MODE_BORDERLESS,
+    SCRIPT_OPT_MODE_WINDOWED, SCRIPT_OPT_MUSIC_DEC, SCRIPT_OPT_MUSIC_INC, SCRIPT_OPT_RES_NEXT,
+    SCRIPT_OPT_TOGGLE_ENHANCE, SCRIPT_OPT_TOGGLE_EXCHANGE, SCRIPT_OPT_TOGGLE_GAME_HELP,
+    SCRIPT_OPT_TOGGLE_HIDE_NEAR, SCRIPT_OPT_TOGGLE_LIGHT, SCRIPT_OPT_TOGGLE_OUTFITS,
+    SCRIPT_OPT_VOL_DEC, SCRIPT_OPT_VOL_INC,
 };
 use crate::role_preview::{
     RolePreviewState, RolePreviewTarget, DEFAULT_PREVIEW_TURN_STEP_RAD, DEFAULT_PREVIEW_YAW_RAD,
@@ -67,14 +70,15 @@ use crate::role_preview::{
     PREVIEW_ORTHO_WORLD_WIDTH,
 };
 use crate::role_select::{
-    bind_legacy_create_role_widgets, bind_legacy_role_select_widgets, create_role_layout,
-    has_legacy_sprite, is_create_role_hash, is_role_select_hash, panel_clip_rect,
-    prepend_panel_background, role_select_layout, RoleSelectScreen, CREATE_ROLE_HASH,
-    LEGACY_CREATE_ROLE_HASH, LEGACY_ROLE_SELECT_HASH, ROLE_SELECT_HASH, SCRIPT_ROLE_BODY_0,
-    SCRIPT_ROLE_BODY_1, SCRIPT_ROLE_BODY_2, SCRIPT_ROLE_BODY_3, SCRIPT_ROLE_CREATE_BACK,
-    SCRIPT_ROLE_CREATE_OPEN, SCRIPT_ROLE_CREATE_SUBMIT, SCRIPT_ROLE_DELETE, SCRIPT_ROLE_ENTER,
-    SCRIPT_ROLE_SCROLL_DOWN, SCRIPT_ROLE_SCROLL_UP, SCRIPT_ROLE_SELECT_CANCEL, SCRIPT_ROLE_SLOT_0,
-    SCRIPT_ROLE_SLOT_1, SCRIPT_ROLE_SLOT_2, SCRIPT_ROLE_TURN_LEFT, SCRIPT_ROLE_TURN_RIGHT,
+    bind_legacy_create_role_widgets, bind_legacy_role_select_widgets, compute_cover_rect,
+    create_role_layout, has_legacy_sprite, is_create_role_hash, is_role_select_hash,
+    panel_clip_rect, prepend_panel_background, role_select_layout, RoleSelectScreen,
+    CREATE_ROLE_HASH, LEGACY_CREATE_ROLE_HASH, LEGACY_ROLE_SELECT_HASH, ROLE_SELECT_HASH,
+    SCRIPT_ROLE_BODY_0, SCRIPT_ROLE_BODY_1, SCRIPT_ROLE_BODY_2, SCRIPT_ROLE_BODY_3,
+    SCRIPT_ROLE_CREATE_BACK, SCRIPT_ROLE_CREATE_OPEN, SCRIPT_ROLE_CREATE_SUBMIT,
+    SCRIPT_ROLE_DELETE, SCRIPT_ROLE_ENTER, SCRIPT_ROLE_SCROLL_DOWN, SCRIPT_ROLE_SCROLL_UP,
+    SCRIPT_ROLE_SELECT_CANCEL, SCRIPT_ROLE_SLOT_0, SCRIPT_ROLE_SLOT_1, SCRIPT_ROLE_SLOT_2,
+    SCRIPT_ROLE_TURN_LEFT, SCRIPT_ROLE_TURN_RIGHT, SCRIPT_ROLE_VIRTUAL_CLICK,
 };
 use crate::script_bridge::{
     classify_open_target, classify_switch_target, init_world_shortcuts, key_event_to_shortcut,
@@ -5303,6 +5307,7 @@ impl ScreenHost {
                 let mut realm_confirm = false;
                 let mut realm_cancel = false;
                 let mut role_enter = false;
+                let mut role_virtual_click = false;
                 let mut role_create_open = false;
                 let mut role_create_back = false;
                 let mut role_create_submit = false;
@@ -5339,6 +5344,9 @@ impl ScreenHost {
                             realm_cancel = true;
                         }
                         UiAction::RunScript(s) if s == SCRIPT_ROLE_ENTER => role_enter = true,
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_VIRTUAL_CLICK => {
+                            role_virtual_click = true;
+                        }
                         UiAction::RunScript(s) if s == SCRIPT_ROLE_CREATE_OPEN => {
                             role_create_open = true;
                         }
@@ -5406,6 +5414,7 @@ impl ScreenHost {
                             | SCRIPT_REALM_CONFIRM
                             | SCRIPT_REALM_CANCEL
                             | SCRIPT_ROLE_ENTER
+                            | SCRIPT_ROLE_VIRTUAL_CLICK
                             | SCRIPT_ROLE_CREATE_OPEN
                             | SCRIPT_ROLE_CREATE_BACK
                             | SCRIPT_ROLE_CREATE_SUBMIT
@@ -5892,6 +5901,10 @@ impl ScreenHost {
                     }
                     result.consumed = true;
                     result.redraw = true;
+                }
+
+                if role_virtual_click && login.role_select.handle_virtual_btn_click(now_ms) {
+                    role_enter = true;
                 }
 
                 if role_enter {
@@ -10935,6 +10948,15 @@ impl ScreenHost {
                         | SCRIPT_OPT_MODE_BORDERLESS
                         | SCRIPT_OPT_VOL_DEC
                         | SCRIPT_OPT_VOL_INC
+                        | SCRIPT_OPT_MUSIC_DEC
+                        | SCRIPT_OPT_MUSIC_INC
+                        | SCRIPT_OPT_TOGGLE_HIDE_NEAR
+                        | SCRIPT_OPT_TOGGLE_EXCHANGE
+                        | SCRIPT_OPT_TOGGLE_LIGHT
+                        | SCRIPT_OPT_TOGGLE_OUTFITS
+                        | SCRIPT_OPT_TOGGLE_ENHANCE
+                        | SCRIPT_OPT_TOGGLE_GAME_HELP
+                        | SCRIPT_OPT_HELP
                         | SCRIPT_OPT_RES_NEXT
                         | SCRIPT_OPT_DEFAULT
                         | SCRIPT_OPT_APPLY
@@ -10960,6 +10982,15 @@ impl ScreenHost {
                     | SCRIPT_OPT_MODE_BORDERLESS
                     | SCRIPT_OPT_VOL_DEC
                     | SCRIPT_OPT_VOL_INC
+                    | SCRIPT_OPT_MUSIC_DEC
+                    | SCRIPT_OPT_MUSIC_INC
+                    | SCRIPT_OPT_TOGGLE_HIDE_NEAR
+                    | SCRIPT_OPT_TOGGLE_EXCHANGE
+                    | SCRIPT_OPT_TOGGLE_LIGHT
+                    | SCRIPT_OPT_TOGGLE_OUTFITS
+                    | SCRIPT_OPT_TOGGLE_ENHANCE
+                    | SCRIPT_OPT_TOGGLE_GAME_HELP
+                    | SCRIPT_OPT_HELP
                     | SCRIPT_OPT_RES_NEXT
                     | SCRIPT_OPT_DEFAULT
                     | SCRIPT_OPT_APPLY
@@ -11056,7 +11087,11 @@ impl ScreenHost {
                         result.closed = self.shell.close(id);
                     }
                 }
-                _ => {}
+                other => {
+                    if self.options.handle_script_token(other) {
+                        self.sync_options_widgets();
+                    }
+                }
             }
         }
     }
@@ -12530,6 +12565,39 @@ impl ScreenHost {
                 }
                 if screen.hash == LEGACY_LOGIN_BG_HASH {
                     bg.extend(std::mem::take(part));
+                } else if screen.hash == LEGACY_ROLE_SELECT_HASH {
+                    if let Some(img_bg_id) = screen.tree.find("ImgBg") {
+                        let (img_w, img_h) = screen
+                            .tree
+                            .widget(img_bg_id)
+                            .map(|w| {
+                                (
+                                    w.props.get_i32("ImageWidth").unwrap_or(1280).max(1),
+                                    w.props.get_i32("ImageHeight").unwrap_or(800).max(1),
+                                )
+                            })
+                            .unwrap_or((1280, 800));
+                        let cover_dst = compute_cover_rect(viewport, img_w, img_h);
+                        let vp_scissor = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
+                        let show_bg = !is_screen_root_hidden(screen);
+                        let mut kept = Vec::with_capacity(part.items.len());
+                        for item in std::mem::take(&mut part.items) {
+                            match item {
+                                DrawItem::Quad(mut q) if q.widget == img_bg_id => {
+                                    part.stats.quads = part.stats.quads.saturating_sub(1);
+                                    if show_bg {
+                                        q.dst = cover_dst;
+                                        q.scissor = vp_scissor;
+                                        q.stretch = true;
+                                        bg.items.push(DrawItem::Quad(q));
+                                        bg.stats.quads += 1;
+                                    }
+                                }
+                                other => kept.push(other),
+                            }
+                        }
+                        part.items = kept;
+                    }
                 }
             });
         (bg, fg)
@@ -14694,5 +14762,86 @@ Height=16
             m.on_open_ui(sync, &mut ctx)
         }));
         assert!(spies.iter().all(|spy| spy.calls == 1));
+    }
+
+    #[test]
+    fn draw_login_layers_routes_role_select_img_bg_to_bg_cover_rect() {
+        use jx2_protocol::bishop::{BishopRoleEntry, BISHOP_ROLE_ENTRY_SIZE};
+        use jx2_ui::widgets::FixedMetrics;
+
+        let login_bg_doc = parse_layout(
+            b"[Login3]\n._WndType=WndImage\nLeft=0\nTop=0\nWidth=1024\nHeight=768\n\
+              Image=\\UImage\\login3.jpg\n",
+            LEGACY_LOGIN_BG_HASH,
+        );
+        let role_sel_doc = parse_layout(
+            b"[SelRole]\n._WndType=WndWindow\nLeft=224\nTop=166\nWidth=800\nHeight=1024\n\
+              Image=\\UImage\\frame.spr\n\
+              [ImgBg]\n._WndType=WndImage\nLeft=0\nTop=0\nWidth=1280\nHeight=800\n\
+              ImageWidth=1280\nImageHeight=800\n",
+            LEGACY_ROLE_SELECT_HASH,
+        );
+
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![login_bg_doc, role_sel_doc]),
+            (1024, 768),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open_full(LEGACY_LOGIN_BG_HASH, false, false));
+        assert!(shell.open_full(LEGACY_ROLE_SELECT_HASH, false, false));
+        for screen in shell.screens_mut() {
+            bind_legacy_screen_widgets(screen);
+        }
+
+        let mut role_select = RoleSelectScreen::new();
+        let mut raw = [0u8; BISHOP_ROLE_ENTRY_SIZE];
+        raw[..4].copy_from_slice(b"Hero");
+        raw[0x22] = 5;
+        role_select.set_roles(vec![BishopRoleEntry {
+            name: *b"Hero\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
+            raw,
+        }]);
+        let img_bg_id;
+        {
+            let role_screen = shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == LEGACY_ROLE_SELECT_HASH)
+                .expect("role_screen");
+            role_select.sync_widgets(role_screen);
+            img_bg_id = role_screen.tree.find("ImgBg").expect("ImgBg");
+        }
+
+        let mut host = ScreenHost::new((1024, 768), shell);
+        let metrics = FixedMetrics { per_char: 8 };
+        let (bg, fg) = host.draw_login_layers(0, &metrics);
+
+        let bg_img_quads: Vec<_> = bg.quads().filter(|q| q.widget == img_bg_id).collect();
+        assert_eq!(bg_img_quads.len(), 1);
+        assert_eq!(bg_img_quads[0].dst, RectI::new(-102, 0, 1229, 768));
+        assert_eq!(bg_img_quads[0].scissor, RectI::new(0, 0, 1024, 768));
+        assert!(bg_img_quads[0].stretch);
+        assert_eq!(fg.quads().filter(|q| q.widget == img_bg_id).count(), 0);
+
+        {
+            let role_screen = host
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == LEGACY_ROLE_SELECT_HASH)
+                .expect("role_screen");
+            if let Some(root) = role_screen.tree.widget_mut(role_screen.root) {
+                root.flags.set(WidgetFlags::HIDDEN, true);
+            }
+        }
+        let (bg_hidden, fg_hidden) = host.draw_login_layers(0, &metrics);
+        assert_eq!(
+            bg_hidden.quads().filter(|q| q.widget == img_bg_id).count(),
+            0
+        );
+        assert_eq!(
+            fg_hidden.quads().filter(|q| q.widget == img_bg_id).count(),
+            0
+        );
     }
 }

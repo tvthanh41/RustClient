@@ -325,18 +325,14 @@ impl ParityScreenModule for AlertsUiState {
         }
     }
 
-    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, ctx: &mut ParityModuleCtx<'_>) -> bool {
+    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, _ctx: &mut ParityModuleCtx<'_>) -> bool {
         match event {
+            // `z_unpacked.exe`: S2C 0x8d (`0x004ed6d0 -> 0x005a6d50`) only stores `(kind, lo, hi)` on the
+            // local player; `KUiAntiEnthrallment::Breathe` (`0x00678b00`) never opens a modal dialog.
             ParityS2cEvent::AntiAddictionSync(p) => {
-                self.active_kind = AlertKind::AntiAddiction;
                 self.anti_addiction_kind = p.kind;
                 self.anti_addiction_value_lo = p.value_lo;
                 self.anti_addiction_value_hi = p.value_hi;
-                self.message = format!(
-                    "Chống nghiện (kind={}, lo={}, hi={})",
-                    p.kind, p.value_lo, p.value_hi
-                );
-                self.open_panel(ctx);
                 true
             }
             ParityS2cEvent::NotifyBig(p) => {
@@ -347,46 +343,49 @@ impl ParityScreenModule for AlertsUiState {
                     .unwrap_or(p.data_16.len());
                 let raw_text = tcvn3_to_utf8(&p.data_16[..nul_pos]);
                 let trimmed = raw_text.trim();
-                self.active_kind = AlertKind::Notice;
-                self.message = if trimmed.is_empty() {
-                    format!("Thông báo lớn (p1={}, p2={})", p.param1, p.param2)
-                } else {
-                    format!("{trimmed} ({}/{})", p.param1, p.param2)
-                };
-                self.open_panel(ctx);
+                if self.active_countdown_callback.is_none() {
+                    self.active_kind = AlertKind::Notice;
+                    self.message = if trimmed.is_empty() {
+                        format!("Thông báo lớn (p1={}, p2={})", p.param1, p.param2)
+                    } else {
+                        format!("{trimmed} ({}/{})", p.param1, p.param2)
+                    };
+                }
                 true
             }
             ParityS2cEvent::ServerGateMessageSync(p) => {
-                self.active_kind = AlertKind::Notice;
-                self.message = match p {
-                    S2cServerGateMessageSync::Sub0 { b1, b2, w3, .. } => {
-                        format!("Thông báo cổng máy chủ (sub=0, b1={b1}, b2={b2}, w3={w3})")
-                    }
-                    S2cServerGateMessageSync::Sub1 { value, .. } => {
-                        format!("Thông báo cổng máy chủ (sub=1, value={value})")
-                    }
-                    S2cServerGateMessageSync::Sub2 { value, .. } => {
-                        format!("Thông báo cổng máy chủ (sub=2, value={value})")
-                    }
-                    S2cServerGateMessageSync::Sub3 { value, .. } => {
-                        format!("Thông báo cổng máy chủ (sub=3, value={value})")
-                    }
-                    S2cServerGateMessageSync::Unknown { sub_cmd, .. } => {
-                        format!("Thông báo cổng máy chủ (sub={sub_cmd})")
-                    }
-                };
-                self.open_panel(ctx);
+                if self.active_countdown_callback.is_none() {
+                    self.active_kind = AlertKind::Notice;
+                    self.message = match p {
+                        S2cServerGateMessageSync::Sub0 { b1, b2, w3, .. } => {
+                            format!("Thông báo cổng máy chủ (sub=0, b1={b1}, b2={b2}, w3={w3})")
+                        }
+                        S2cServerGateMessageSync::Sub1 { value, .. } => {
+                            format!("Thông báo cổng máy chủ (sub=1, value={value})")
+                        }
+                        S2cServerGateMessageSync::Sub2 { value, .. } => {
+                            format!("Thông báo cổng máy chủ (sub=2, value={value})")
+                        }
+                        S2cServerGateMessageSync::Sub3 { value, .. } => {
+                            format!("Thông báo cổng máy chủ (sub=3, value={value})")
+                        }
+                        S2cServerGateMessageSync::Unknown { sub_cmd, .. } => {
+                            format!("Thông báo cổng máy chủ (sub={sub_cmd})")
+                        }
+                    };
+                }
                 true
             }
             ParityS2cEvent::UiNoticeSync(p) => {
-                let trimmed = p.text.trim();
-                self.active_kind = AlertKind::Notice;
-                self.message = if trimmed.is_empty() {
-                    format!("Thông báo UI ({}/{})", p.param1, p.param2)
-                } else {
-                    trimmed.to_owned()
-                };
-                self.open_panel(ctx);
+                if self.active_countdown_callback.is_none() {
+                    let trimmed = p.text.trim();
+                    self.active_kind = AlertKind::Notice;
+                    self.message = if trimmed.is_empty() {
+                        format!("Thông báo UI ({}/{})", p.param1, p.param2)
+                    } else {
+                        trimmed.to_owned()
+                    };
+                }
                 true
             }
             _ => false,
@@ -673,13 +672,37 @@ mod tests {
         ));
         assert_eq!(state.follow_target_id, Some(4242));
         assert_eq!(state.follow_target_name, "BachHiep");
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ALERTS_CLOSE.into()), &mut ctx));
+        assert!(!ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
+
+        assert!(state.on_parity_s2c(
+            &ParityS2cEvent::AntiAddictionSync(S2cAntiAddictionSync::new(0, 175, u32::MAX)),
+            &mut ctx
+        ));
+        assert_eq!(state.anti_addiction_kind, 0);
+        assert_eq!(state.anti_addiction_value_lo, 175);
+        assert_eq!(state.anti_addiction_value_hi, u32::MAX);
+        assert!(!ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
 
         assert!(state.on_parity_s2c(
             &ParityS2cEvent::AntiAddictionSync(S2cAntiAddictionSync::new(2, 180, 0)),
             &mut ctx
         ));
-        assert_eq!(state.active_kind, AlertKind::AntiAddiction);
+        assert_eq!(state.anti_addiction_kind, 2);
         assert_eq!(state.anti_addiction_value_lo, 180);
+        assert!(!ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
 
         assert!(state.on_parity_s2c(
             &ParityS2cEvent::NotifyBig(S2cNotifyBig {
@@ -692,6 +715,11 @@ mod tests {
         ));
         assert_eq!(state.active_kind, AlertKind::Notice);
         assert!(state.message.contains("BigNotice"));
+        assert!(!ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
 
         assert!(state.on_parity_s2c(
             &ParityS2cEvent::ServerGateMessageSync(S2cServerGateMessageSync::Sub1 {
@@ -701,6 +729,11 @@ mod tests {
             &mut ctx
         ));
         assert!(state.message.contains("value=9"));
+        assert!(!ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
 
         assert!(state.on_parity_s2c(
             &ParityS2cEvent::UiNoticeSync(S2cUiNoticeSync {
@@ -711,6 +744,11 @@ mod tests {
             &mut ctx
         ));
         assert_eq!(state.message, "Maintenance");
+        assert!(!ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
 
         let mut dispatcher = ProtocolDispatcher::new();
         let pkt = dispatcher
@@ -773,6 +811,17 @@ mod tests {
         assert_eq!(state.active_kind, AlertKind::Notice);
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ALERTS_CLOSE.into()), &mut ctx));
         assert!(ctx.session.drain_outbound_packets().is_empty());
+
+        // Routine S2C 0x8d after closing must NOT reopen the panel.
+        assert!(state.on_parity_s2c(
+            &ParityS2cEvent::AntiAddictionSync(S2cAntiAddictionSync::new(0, 175, u32::MAX)),
+            &mut ctx
+        ));
+        assert!(!ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
 
         // A new callback_id opens normally and supersedes the handled callback.
         let pkt2 = dispatcher

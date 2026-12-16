@@ -119,3 +119,16 @@ Additional `RawUnknown` S2C slots in `S2cOpcode`: `0x61(-1)`, `0x63(-1)`, `0x68(
    - Added the 20 verified `C2S 0x48` Tong sub-commands (`0x01, 0x02, 0x07, 0x08, 0x0b, 0x0c, 0x0f..=0x11, 0x13..=0x1a, 0x1c, 0x1e, 0x1f`) verified in `z_unpacked.exe 0x00559420..0x0055aa15`; boxed the 3 large multi-string variants (`CreateTong`, `Sub0b`, `Sub1c`) so `size_of::<ClientPacket>() <= 64` bytes.
 4. **Remaining Unknowns (`U-23-PROTO-3`):**
    - **`U-23-PROTO-3`:** Standalone top-level `C2S 0x68` (`FightTeamNotify`) and `C2S 0x6a` (`WantedBossHandler`) were not observed in `z_unpacked.exe 0x00508300..0x0050d500` (`0x005086c0` and `0x0050d120` instead emit `[0x26, 0x68]` and `[0x26, 0x6a]` under `C2S 0x26` `Notify`). Top-level `0x68` and `0x6a` remain `ClientPacket::RawUnknown` until server-side `SO2GameSvrD` dispatch handlers are disassembled. `S2C 0x3e` stays at its 6 decoded sub-cmds (`0x00, 0x01, 0x04, 0x09, 0x0a, 0x0c`), and `S2C 0x62` / `S2C 0x7f` non-UI sub-cmds remain `UnknownSub` / `IncrementalUpdate` / `Control` until consuming feature tasks verify them (`U-23-PROTO-1`).
+
+---
+
+## Addendum (2026-12-16) — `S2C 0x8d / 0x9d / 0x80 / 0x55` UI Behavior (`z_unpacked.exe`, observed)
+
+- **Confidence:** `observed` (`objdump -d -M intel` on `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`, SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`).
+- **Reproduce:** `objdump -d -M intel --start-address=0x005a6d50 --stop-address=0x005a6df0 z_unpacked.exe`; `--start-address=0x00678b00 --stop-address=0x00679050 z_unpacked.exe`.
+1. **`S2C 0x8d` (`0x004ed6d0 -> 0x005a6d50`) & `KUiAntiEnthrallment` (vtable `0x0088eb04`, INI `防沉迷系统界面.ini`):**
+   - `0x005a6d50` only stores `(kind, value_lo, value_hi)` into `local_player+0x65f0..0x65f8` without calling `g_CoreDataChanged` (`0x0040a900`) or opening any dialog.
+   - `KUiAntiEnthrallment` is a non-modal HUD icon group (`BtnStatusNormal`, `BtnStatusTired`, `BtnStatusForbid`) created once at world start (`0x0062336a -> 0x00678ff0`). `KUiAntiEnthrallment::Breathe` (`0x00678b00..0x00678c5f`) polls `KCoreShell::GetGameData(0x1b)` (`0x0040fb29`): when `kind == 0` (`0x00678b2b`), all 3 icon buttons remain hidden; when `kind != 0`, it toggles one status badge (`< 3h`, `3h..5h`, `>= 5h`).
+2. **`S2C 0x9d` (`0x004ee0c0 -> CDC 0xae` at `0x0063573d`):** stores a 32-byte string (`0x00a64eae`), two dwords, and a 1-byte flag (`ds:0x00b8f4f8`); opens no alert dialog.
+3. **`S2C 0x80` (`0x004e40c0 -> CDC 0x81` at `0x00634c57`):** updates non-modal timer gauge `KUiTimeGuage` (`0x00655690`/`0x00657730`, vtable `0x0088c9b4`), not a modal alert dialog.
+4. **`S2C 0x55` (`0x004ec6b0 -> 0x00558950 -> 0x00602b50`):** invokes `CreateProcessA` (`"PIP_CHILD"` at `0x00888878`), not a UI alert dialog.
