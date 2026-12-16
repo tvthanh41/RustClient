@@ -2,7 +2,7 @@
 
 - **Source Catalog:** [`docs/evidence/client-feature-gap-and-parity-catalog.md`](../../evidence/client-feature-gap-and-parity-catalog.md)
 - **Process:** [`docs/06_RESEARCH_TASK_FRAMEWORK.md`](../../06_RESEARCH_TASK_FRAMEWORK.md)
-- **Aggregate Counts:** Total: `25` | Completed: `18` | Closed (Invalidated/Resolved): `0` | In Progress: `0` | Planned: `7`
+- **Aggregate Counts:** Total: `25` | Completed: `19` | Closed (Invalidated/Resolved): `0` | In Progress: `0` | Planned: `6`
 
 ## Research Queue & Status
 
@@ -26,7 +26,7 @@
 | [R-12B](R-12B.md) | `P1` | Guild (Tong), Party, Marriage & Master-Prentice Systems | `U-GAP-5` | `FEAT-17`, `FEAT-15` | `[x]` Completed | R-06A, R-06B |
 | [R-13](R-13.md) | `P1` | Quests, Triggers, Dialogs, Bounty/Guides/Dice & Client Automation | — | `FEAT-16`, `FEAT-18`, `FEAT-15` | `[x]` Completed | — |
 | [R-14](R-14.md) | `P1` | Map Search, Regional Links, Minimap Controls, Dynamic Obstacles & Pathfinding | — | `FEAT-12`, `FEAT-15` | `[x]` Completed | — |
-| [R-15A](R-15A.md) | `P1` | Combat VFX, Trails, Lighting, Shadows, Weather & Environment Rendering | `U-GAP-6` | `FEAT-06`, `FEAT-07` | `[ ]` Planned | — |
+| [R-15A](R-15A.md) | `P1` | Combat VFX, Trails, Lighting, Shadows, Weather & Environment Rendering | `U-GAP-6` | `FEAT-06`, `FEAT-07` | `[x]` Completed | — |
 | [R-15B](R-15B.md) | `P2` | Cosmetics, DDS `.spr` Pipeline & 3D UI Preview Widgets | `U-GAP-6` | `FEAT-07`, `FEAT-10`, `FEAT-15` | `[ ]` Planned | — |
 | [R-16A](R-16A.md) | `P1` | Typography, Rich-Text Sprites, Clickable Links & CJK/GBK Fallback | `U-GAP-7` | `FEAT-08`, `FEAT-10` | `[ ]` Planned | — |
 | [R-16B](R-16B.md) | `P1` | Audio Director, Weather/Game Events, Volume Attenuation & Positional SFX | — | `FEAT-09`, `FEAT-15` | `[ ]` Planned | — |

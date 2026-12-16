@@ -11,7 +11,7 @@
   - `objdump -d -M intel --start-address=0x10004510 --stop-address=0x10004640 D:\Games\Volam\Client-2021-Offline-Original\represent3.dll`
   - `objdump -d -M intel --start-address=0x10002720 --stop-address=0x10002790 D:\Games\Volam\Client-2021-Offline-Original\represent3.dll`
   - `objdump -d -M intel --start-address=0x0045d680 --stop-address=0x0045d770 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`
-- **Used by:** TASK-22-74 through TASK-22-83
+- **Used by:** TASK-22-74 through TASK-22-83, R-15A, TASK-06-08, TASK-07-10
 
 ---
 
