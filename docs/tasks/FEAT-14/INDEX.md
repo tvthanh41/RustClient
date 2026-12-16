@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 22 | 15 | 0 | 7 |
+| 23 | 15 | 0 | 8 |
 
 | Task | Title | Complexity | Status | Depends on |
 | --- | --- | :---: | --- | --- |
@@ -28,3 +28,4 @@
 | [TASK-14-13](Task-14-13.md) | Load `equip_feed` (8 Tables) & `\settings\item\*` Display/Rule (12 Tables) Catalogs in `jx2-item` (`Origin: R-07`) | High | [ ] Planned | [TASK-14-12](Task-14-12.md) |
 | [TASK-14-14](Task-14-14.md) | Wire All 10 Unwired `CraftCatalog` Tables & Crafting/Gather/Bagua Domain Logic in `jx2-item` (`Origin: R-08A`) | Medium | [ ] Planned | [TASK-14-13](Task-14-13.md) |
 | [TASK-14-15](Task-14-15.md) | Wire Storage Split (`KUiTradeConfirmSeparate`), F4 `BtnSeparateItem`, `KUiItemLockOp` (`C2S 0x54` Ops `0x02..0x0b`) & Permission Fields (`player_state_ae`/`item_flag_c00`) (`Origin: R-08B`) | High | [ ] Planned | [TASK-14-11](Task-14-11.md), [TASK-14-12](Task-14-12.md) |
+| [TASK-14-16](Task-14-16.md) | Load & wire 22 progression config catalogs (7 Pet, 2 Gu, 6 LeftPearl, 7 Progression/Rank) in `jx2-item`/`jx2-world` (`Origin: R-11`) | Medium | [ ] Planned | — |

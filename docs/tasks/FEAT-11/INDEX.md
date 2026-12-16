@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 112 | 110 | 0 | 2 |
+| 113 | 110 | 0 | 3 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -23,6 +23,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-11-07](Task-11-07.md) | Simulation tick and application integration (parent plan) | [x] Completed |
 | [TASK-11-08](Task-11-08.md) | S2C 0x23..0x27 unread fields, remote KPlayer 0x58 & stale TODOs | [ ] Planned |
 | [TASK-11-09](Task-11-09.md) | NpcDoing 13..=28 KNpc::Paint parity, npcs.txt columns & 6 active NPC tables | [ ] Planned |
+| [TASK-11-10](Task-11-10.md) | Momentum, Meridian, Fair, Collection & Charm progression sync and domain state (`Origin: R-11`) | [ ] Planned |
 
 ## Task-11-04 sub-tasks
 
