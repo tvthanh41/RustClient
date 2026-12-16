@@ -441,3 +441,16 @@ See [`docs/evidence/c2s-opcode-and-action-subtable-parity.md`](c2s-opcode-and-ac
 4. **Output tasks:** `TASK-05-19`, `TASK-05-20`, `TASK-05-21` (`FEAT-05`).
 
 
+
+---
+
+## Addendum (2026-12-16) — R-07 Enhance, Bagua/LingShi, Gem & EquipFeed Corrections
+
+See [`docs/evidence/enhance-bagua-gem-equipfeed-parity.md`](enhance-bagua-gem-equipfeed-parity.md) for full binary/PAK/source anchors.
+
+1. **`EnhanceCatalog` loads 38 VFS files into 33 struct fields (Claim 2 correction):** Production code reads only **2 methods / 8 files / 3 fields** — `enhance_step` (`equip_enhance`, 7 `*_enhance.txt` files, called at unreachable `host/enhance.rs:886`) and `gem_by_key` (`\settings\item\gem\item_gem.txt`, `gems` + `gems_by_key`, called at `host/enhance.rs:295`). The remaining **30 files / 30 struct fields** plus helper methods `enhance_step_by_kind` and `suit_name` have **0** production callers.
+2. **`ItemAttributeTables` duplicate parsing & `ResolvedItemAttributes` (Claims 3–4 corrections):** `ItemAttributeTables` duplicates VFS parsing of `\settings\magicdesc.ini` and all 7 `*_enhance.txt` tables; `equip_enhancement()` and `magic_desc()` have **0** production callers. The struct holding `expire_time`/`has_expire_flag`/`bagua_suit_id` is `ResolvedItemAttributes` (`crates/jx2-item/src/attributes.rs:471-490`), **not** `ItemTooltipAttributes`, and all three fields have **0** production readers. `EquipRecycleTable` has **0** callers outside unreachable `host/enhance.rs:127,167,452`; tooltip entrypoints (`item_screen.rs:3428`, `host.rs:6982`) still pass `permission_ctx: None`.
+3. **`WeaponEffectActive` anchor & legacy contract (Claim 1 correction):** Anchor moved from `host.rs:9364` to `host.rs:9861` (`ScriptHostCommand::WeaponEffectActive` at `:9857-9889`) -> `crates/jx2-screens/src/host/battlefield.rs:404-408` (local bool toggle only; `weapon_effect_active()` at `:316` has 0 production callers). Legacy `z_unpacked.exe 0x00644280` (Lua table `0x008fc010`) queries the equipped weapon via `GetGameData(0x18)` (`[esp+0x40]`), checks `OperationRequest(0x39, weapon_id, 5, 0)` and `OperationRequest(0x3a, weapon_id, 0, 0)`, then sends `OperationRequest(0x37, weapon_id, !active, 0)`.
+4. **`equip_evolution.txt` location & `surface.txt` exclusion (Claim 5 correction):** `equip_evolution.txt` lives inside `\settings\item\equip_feed\` — there are **8** `equip_feed` tables total (not 8 + 1), plus **12** unreferenced `\settings\item\*` display/rule tables. `surface.txt` (`0x008744c4`) is intentionally excluded per `TASK-14-01-02` (`crates/jx2-item/src/catalog.rs:279`).
+5. **Catalog §4.5 false positives:** `missle_res.txt` **IS** loaded (`crates/jx2-combat/src/data/missile_def.rs:9,216`) and `coin.txt` **IS** loaded (`crates/jx2-item/src/shop_catalog.rs:25,436`).
+6. **Output tasks:** `TASK-14-12`, `TASK-14-13` (`FEAT-14`), `TASK-15-38` (`FEAT-15`).

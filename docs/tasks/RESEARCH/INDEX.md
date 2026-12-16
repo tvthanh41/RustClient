@@ -2,7 +2,7 @@
 
 - **Source Catalog:** [`docs/evidence/client-feature-gap-and-parity-catalog.md`](../../evidence/client-feature-gap-and-parity-catalog.md)
 - **Process:** [`docs/06_RESEARCH_TASK_FRAMEWORK.md`](../../06_RESEARCH_TASK_FRAMEWORK.md)
-- **Aggregate Counts:** Total: `25` | Completed: `8` | Closed (Invalidated/Resolved): `0` | In Progress: `0` | Planned: `17`
+- **Aggregate Counts:** Total: `25` | Completed: `9` | Closed (Invalidated/Resolved): `0` | In Progress: `0` | Planned: `16`
 
 ## Research Queue & Status
 
@@ -16,7 +16,7 @@
 | [R-05B](R-05B.md) | `P0` | `jx2-ui` `KWnd*` Widget Framework, Scroll/Popup/Tooltip & Layout Engine Parity | — | `FEAT-10` | `[x]` Completed | — |
 | [R-06A](R-06A.md) | `P0` | Remaining S2C Opcodes, Opaque Tails & Multiplexed Sub-Tables | `U-GAP-4` | `FEAT-05` | `[x]` Completed | — |
 | [R-06B](R-06B.md) | `P0` | Remaining C2S Opcodes, Action Sub-Tables & Orphaned Senders | `U-GAP-4` | `FEAT-05` | `[x]` Completed | — |
-| [R-07](R-07.md) | `P1` | Enhancement, Bagua/LingShi, Gem, EquipFeed/Evolution, Suit & WeaponEffect | — | `FEAT-14`, `FEAT-15` | `[ ]` Planned | — |
+| [R-07](R-07.md) | `P1` | Enhancement, Bagua/LingShi, Gem, EquipFeed/Evolution, Suit & WeaponEffect | — | `FEAT-14`, `FEAT-15` | `[x]` Completed | — |
 | [R-08A](R-08A.md) | `P1` | Life Skills, Crafting & Gathering Systems | — | `FEAT-14`, `FEAT-15`, `FEAT-16` | `[ ]` Planned | — |
 | [R-08B](R-08B.md) | `P1` | Merchant Shop, Repair, Trade, Stall, Storage, Auction & Offline Trade | — | `FEAT-14`, `FEAT-15`, `FEAT-16`, `FEAT-17` | `[ ]` Planned | — |
 | [R-09](R-09.md) | `P1` | Combat Modifiers, Extended Cast Costs, Skill Chaining, Traps, PK & Procedural Lua | — | `FEAT-13`, `FEAT-18` | `[ ]` Planned | — |

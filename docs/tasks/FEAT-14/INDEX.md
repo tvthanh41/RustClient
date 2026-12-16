@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 18 | 15 | 0 | 3 |
+| 20 | 15 | 0 | 5 |
 
 | Task | Title | Complexity | Status | Depends on |
 | --- | --- | :---: | --- | --- |
@@ -24,3 +24,5 @@
 | [TASK-14-09](Task-14-09.md) | Sync IBShop balances (S2C 0x34 0x59..0x5c), dynamic catalog (S2C 0x74/0x71), limits, and per-unit checkout | High | [ ] Planned | [TASK-05-14](../FEAT-05/Task-05-14.md) |
 | [TASK-14-10](Task-14-10.md) | Wire vip_card.txt (KVipCardConfig) active-card evaluation (KPlayerTask 0xca4) and ActCheckCondition consumer | Medium | [ ] Planned | — |
 | [TASK-14-11](Task-14-11.md) | Wire F3/F4 BtnHelp, F4 Max Carry Cap (attr 0x17) & F4 Ext-Bag (0x0fd2045a) Paging (`Origin: R-04`) | Medium | [ ] Planned | [TASK-15-33](../FEAT-15/Task-15-33.md), [TASK-21-19](../FEAT-21/Task-21-19.md) |
+| [TASK-14-12](Task-14-12.md) | Unify `EnhanceCatalog`/`ItemAttributeTables`, Wire `equip_enhancement`/`magic_desc` & Tooltip Metadata (`expire_time`/`bagua_suit_id`/`EquipRecycleTable`) (`Origin: R-07`) | Medium | [ ] Planned | [TASK-14-11](Task-14-11.md) |
+| [TASK-14-13](Task-14-13.md) | Load `equip_feed` (8 Tables) & `\settings\item\*` Display/Rule (12 Tables) Catalogs in `jx2-item` (`Origin: R-07`) | High | [ ] Planned | [TASK-14-12](Task-14-12.md) |
