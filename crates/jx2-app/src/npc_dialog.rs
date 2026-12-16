@@ -1,6 +1,7 @@
 use jx2_protocol::{
-    C2sCommonInputString, C2sNotifyBig, C2sNotifyEnvelope, C2sPlayerSelectResult, ClientPacket,
-    S2cCommonInputPrompt, S2cCountDownDialog,
+    C2sCommonInputString, C2sCountDownChoice, C2sNotifyBig, C2sNotifyEnvelope,
+    C2sPlayerSelectResult, C2sRandomTaskCallBack, ClientPacket, S2cCommonInputPrompt,
+    S2cCountDownDialog,
 };
 
 /// Maximum Euclidean MPS distance (`0 <= dist < 0x400`) to initiate `C2S 0x23 cmd = 4` (`Talk`).
@@ -122,6 +123,8 @@ enum ActiveNpcDialog {
         reply_mode: SayReplyMode,
     },
     Talk {
+        speaker_npc_id: Option<u32>,
+        portrait_spr: Option<String>,
         pages: Vec<String>,
         page_index: usize,
     },
@@ -133,6 +136,7 @@ pub struct NpcDialogState {
     active: Option<ActiveNpcDialog>,
     last_talk_npc_id: Option<u32>,
     countdown: Option<CountDownDialogView>,
+    countdown_elapsed_ms: u64,
 }
 
 impl NpcDialogState {
@@ -194,13 +198,42 @@ impl NpcDialogState {
 
     /// Opens a sequential `Talk` page dialogue (`S2C 0x28` `msg_type = 0`).
     pub fn open_talk(&mut self, pages: Vec<String>) {
+        self.open_talk_with_portrait(None, None, pages);
+    }
+
+    /// Opens a sequential `Talk` page dialogue (`KUiInformation`) with optional speaker portrait.
+    #[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire speaker NPC & portrait SPR from GameSession::feed_network_frame
+    pub fn open_talk_with_portrait(
+        &mut self,
+        speaker_npc_id: Option<u32>,
+        portrait_spr: Option<String>,
+        pages: Vec<String>,
+    ) {
         if pages.is_empty() {
             self.active = None;
         } else {
             self.active = Some(ActiveNpcDialog::Talk {
+                speaker_npc_id,
+                portrait_spr,
                 pages,
                 page_index: 0,
             });
+        }
+    }
+
+    #[must_use]
+    pub fn talk_portrait_spr(&self) -> Option<&str> {
+        match self.active.as_ref() {
+            Some(ActiveNpcDialog::Talk { portrait_spr, .. }) => portrait_spr.as_deref(),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn talk_speaker_npc_id(&self) -> Option<u32> {
+        match self.active.as_ref() {
+            Some(ActiveNpcDialog::Talk { speaker_npc_id, .. }) => *speaker_npc_id,
+            _ => None,
         }
     }
 
@@ -212,11 +245,60 @@ impl NpcDialogState {
             question: pkt.question.clone(),
             options: pkt.options.clone(),
         });
+        self.countdown_elapsed_ms = 0;
     }
 
     #[must_use]
     pub fn countdown_view(&self) -> Option<&CountDownDialogView> {
         self.countdown.as_ref()
+    }
+
+    /// Returns remaining milliseconds for an active `S2C 0x7c` countdown dialog.
+    #[must_use]
+    #[allow(dead_code)] // TODO(FEAT-23-STAGE2): surface remaining_ms in GameSession / ScreenHost
+    pub fn remaining_ms(&self) -> Option<u64> {
+        let view = self.countdown.as_ref()?;
+        let total_ms = u64::from(view.duration_or_flag).saturating_mul(1000);
+        Some(total_ms.saturating_sub(self.countdown_elapsed_ms))
+    }
+
+    /// Advances the active countdown timer and auto-submits choice `0` (`BtnClose`/timeout) on expiry.
+    #[allow(dead_code)] // TODO(FEAT-23-STAGE2): drive from GameSession::tick
+    pub fn tick_countdown(&mut self, dt_ms: u64) -> Option<ClientPacket> {
+        let total_ms = u64::from(self.countdown.as_ref()?.duration_or_flag).saturating_mul(1000);
+        if total_ms == 0 {
+            return None;
+        }
+        self.countdown_elapsed_ms = self.countdown_elapsed_ms.saturating_add(dt_ms);
+        if self.countdown_elapsed_ms >= total_ms {
+            return self.confirm_countdown_choice(0);
+        }
+        None
+    }
+
+    /// Confirms an option (`1` = `FirstBtn`, `0` = `BtnClose`/timeout) on `S2C 0x7c`, emitting `C2S 0x53`.
+    #[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire into GameSession::select_countdown_choice
+    pub fn confirm_countdown_choice(&mut self, choice: u8) -> Option<ClientPacket> {
+        let view = self.countdown.take()?;
+        self.countdown_elapsed_ms = 0;
+        Some(ClientPacket::CountDownChoice(C2sCountDownChoice {
+            choice,
+            param: view.callback_id,
+        }))
+    }
+
+    /// Cancels an active countdown dialog locally with zero C2S bytes.
+    #[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire into GameSession::cancel_dialog_local
+    pub fn cancel_countdown_local(&mut self) {
+        self.countdown = None;
+        self.countdown_elapsed_ms = 0;
+    }
+
+    /// Builds `C2S 0x4a` (`RandomTaskCallBack`, Fixed 9 B) for repeatable task prompt callbacks.
+    #[must_use]
+    #[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire into GameSession random task prompt reply
+    pub fn build_random_task_callback(task_id: u32, param1: u32) -> ClientPacket {
+        ClientPacket::RandomTaskCallBack(C2sRandomTaskCallBack::new(task_id, param1))
     }
 
     #[must_use]
@@ -238,7 +320,9 @@ impl NpcDialogState {
                 selected_index: *selected_index,
                 scroll_row: *scroll_row,
             }),
-            ActiveNpcDialog::Talk { pages, page_index } => Some(ActiveNpcDialogView::Talk {
+            ActiveNpcDialog::Talk {
+                pages, page_index, ..
+            } => Some(ActiveNpcDialogView::Talk {
                 pages: pages.clone(),
                 page_index: *page_index,
             }),
@@ -323,7 +407,9 @@ impl NpcDialogState {
     /// Returns `true` if another page remains open, `false` if closed or not in `Talk`.
     pub fn advance_talk(&mut self) -> bool {
         let should_close = match self.active.as_mut() {
-            Some(ActiveNpcDialog::Talk { pages, page_index }) => {
+            Some(ActiveNpcDialog::Talk {
+                pages, page_index, ..
+            }) => {
                 if *page_index + 1 < pages.len() {
                     *page_index += 1;
                     return true;
@@ -342,12 +428,97 @@ impl NpcDialogState {
     pub fn close_local(&mut self) {
         self.active = None;
         self.countdown = None;
+        self.countdown_elapsed_ms = 0;
     }
 
     /// Clears all dialogue state including `last_talk_npc_id` (on map change, death, or role reset).
     pub fn clear_all(&mut self) {
         self.active = None;
         self.countdown = None;
+        self.countdown_elapsed_ms = 0;
         self.last_talk_npc_id = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn countdown_timer_expiry_choice_and_local_cancel() {
+        let mut state = NpcDialogState::default();
+        let pkt = S2cCountDownDialog::new(
+            5,
+            0x1234_5678,
+            "Accept challenge (%d)?",
+            vec!["Yes".to_string(), "No".to_string()],
+        );
+        state.on_countdown_dialog(&pkt);
+        assert_eq!(state.remaining_ms(), Some(5_000));
+
+        assert_eq!(state.tick_countdown(2_000), None);
+        assert_eq!(state.remaining_ms(), Some(3_000));
+
+        // Expiry emits choice = 0 (timeout/BtnClose).
+        let timeout_pkt = state.tick_countdown(3_000).expect("timeout emits C2S 0x53");
+        assert_eq!(
+            timeout_pkt,
+            ClientPacket::CountDownChoice(C2sCountDownChoice {
+                choice: 0,
+                param: 0x1234_5678,
+            })
+        );
+        assert!(state.countdown_view().is_none());
+        assert_eq!(state.remaining_ms(), None);
+
+        // Explicit choice = 1 (FirstBtn).
+        state.on_countdown_dialog(&pkt);
+        let choice_pkt = state
+            .confirm_countdown_choice(1)
+            .expect("confirm emits C2S 0x53");
+        assert_eq!(
+            choice_pkt,
+            ClientPacket::CountDownChoice(C2sCountDownChoice {
+                choice: 1,
+                param: 0x1234_5678,
+            })
+        );
+        assert!(state.countdown_view().is_none());
+
+        // Local cancel clears with 0 packets.
+        state.on_countdown_dialog(&pkt);
+        state.cancel_countdown_local();
+        assert!(state.countdown_view().is_none());
+    }
+
+    #[test]
+    fn talk_with_portrait_preserves_view_and_random_task_callback() {
+        let mut state = NpcDialogState::default();
+        state.open_talk_with_portrait(
+            Some(99),
+            Some(r"\spr\ui3\portrait\elder.spr".to_string()),
+            vec!["Page 1".to_string(), "Page 2".to_string()],
+        );
+        assert_eq!(state.talk_speaker_npc_id(), Some(99));
+        assert_eq!(
+            state.talk_portrait_spr(),
+            Some(r"\spr\ui3\portrait\elder.spr")
+        );
+        assert_eq!(
+            state.view(),
+            Some(ActiveNpcDialogView::Talk {
+                pages: vec!["Page 1".to_string(), "Page 2".to_string()],
+                page_index: 0,
+            })
+        );
+        assert!(state.advance_talk());
+        assert!(!state.advance_talk());
+        assert_eq!(state.talk_portrait_spr(), None);
+
+        let cb = NpcDialogState::build_random_task_callback(42, 7);
+        assert_eq!(
+            cb,
+            ClientPacket::RandomTaskCallBack(C2sRandomTaskCallBack::new(42, 7))
+        );
     }
 }

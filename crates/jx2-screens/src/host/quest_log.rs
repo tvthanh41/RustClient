@@ -1,9 +1,13 @@
 use std::sync::Arc;
 
+use crate::host::trade::{set_text_prop, set_widget_visible};
 use crate::minimap::{
     hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
 };
-use jx2_quest::{QuestActionPoint, QuestEntryView, QuestFamily, QuestLogView, QuestStatus};
+use jx2_quest::{
+    AcceptableQuestView, QuestActionPoint, QuestEntryView, QuestFamily, QuestLogView, QuestStatus,
+    QuestTaskCanView,
+};
 use jx2_ui::render::append_solid_box;
 use jx2_ui::{
     parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI,
@@ -19,6 +23,18 @@ pub const LEGACY_TASK_CANCEL_HASH: u32 = 0x425c_3f5d;
 pub(crate) const SCRIPT_QUEST_CLOSE: &str = "QuestLogClose()";
 pub(crate) const SCRIPT_QUEST_SCROLL_UP: &str = "QuestLogScrollUp()";
 pub(crate) const SCRIPT_QUEST_SCROLL_DOWN: &str = "QuestLogScrollDown()";
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire F11 help/detail/index scroll scripts into ScreenHost.
+pub(crate) const SCRIPT_QUEST_HELP: &str = "QuestLogHelp()";
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire F11 help/detail/index scroll scripts into ScreenHost.
+pub(crate) const SCRIPT_QUEST_DETAIL_SCROLL_UP: &str = "QuestDetailScrollUp()";
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire F11 help/detail/index scroll scripts into ScreenHost.
+pub(crate) const SCRIPT_QUEST_DETAIL_SCROLL_DOWN: &str = "QuestDetailScrollDown()";
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire F11 help/detail/index scroll scripts into ScreenHost.
+pub(crate) const SCRIPT_QUEST_SCROLL_INDEX: &str = "QuestScrollIndex()";
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire F11 help/detail/index scroll scripts into ScreenHost.
+pub(crate) const SCRIPT_QUEST_LIST_SCROLL: &str = "QuestListScroll()";
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire F11 help/detail/index scroll scripts into ScreenHost.
+pub(crate) const SCRIPT_QUEST_STEP_SCROLL: &str = "QuestStepScroll()";
 pub(crate) const SCRIPT_QUEST_CANCEL_CONFIRM: &str = "QuestCancelConfirm()";
 pub(crate) const SCRIPT_QUEST_CANCEL_DISMISS: &str = "QuestCancelDismiss()";
 
@@ -253,15 +269,15 @@ pub(crate) fn bind_legacy_quest_log_widgets(
     set_widget_button(screen, "BtnClose", Some(SCRIPT_QUEST_CLOSE));
     set_widget_button(screen, "BtnScrollUp1", Some(SCRIPT_QUEST_SCROLL_UP));
     set_widget_button(screen, "BtnScrollDown1", Some(SCRIPT_QUEST_SCROLL_DOWN));
-    for btn in [
-        "BtnHelp",
-        "BtnScrollUp2",
-        "BtnScrollDown2",
-        "ListIndex_Scroll_Btn",
-        "ListTaskStep_Scroll_Btn",
-        "ScrollIndex_Btn",
+    for (btn, script) in [
+        ("BtnHelp", SCRIPT_QUEST_HELP),
+        ("BtnScrollUp2", SCRIPT_QUEST_DETAIL_SCROLL_UP),
+        ("BtnScrollDown2", SCRIPT_QUEST_DETAIL_SCROLL_DOWN),
+        ("ListIndex_Scroll_Btn", SCRIPT_QUEST_LIST_SCROLL),
+        ("ListTaskStep_Scroll_Btn", SCRIPT_QUEST_STEP_SCROLL),
+        ("ScrollIndex_Btn", SCRIPT_QUEST_SCROLL_INDEX),
     ] {
-        set_widget_button(screen, btn, None);
+        set_widget_button(screen, btn, Some(script));
     }
     if let Some(id) = screen.tree.find("TxtTitle") {
         if let Some(w) = screen.tree.widget_mut(id) {
@@ -296,6 +312,76 @@ pub(crate) struct QuestLogUiState {
     pub scroll_offset: usize,
     pub selected: Option<(QuestFamily, u32)>,
     pub pending_cancel_task_id: Option<u16>,
+    pub detail_scroll_offset: usize,
+    pub show_help: bool,
+    pub show_acceptable_tab: bool,
+}
+
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire F11 help, KUiTaskCan tab, and detail scroll into ScreenHost.
+impl QuestLogUiState {
+    pub(crate) fn toggle_help(&mut self) {
+        self.show_help = !self.show_help;
+    }
+
+    pub(crate) fn toggle_acceptable_tab(&mut self) {
+        self.show_acceptable_tab = !self.show_acceptable_tab;
+    }
+
+    pub(crate) fn step_detail_scroll(&mut self, down: bool, max_offset: usize) {
+        if down {
+            self.detail_scroll_offset = (self.detail_scroll_offset + 1).min(max_offset);
+        } else {
+            self.detail_scroll_offset = self.detail_scroll_offset.saturating_sub(1);
+        }
+    }
+
+    pub(crate) fn reset_detail_scroll(&mut self) {
+        self.detail_scroll_offset = 0;
+    }
+}
+
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire KUiTaskCan widget synchronization and row projection in ScreenHost.
+pub(crate) fn sync_task_can_widgets(screen: &mut OpenScreen, can_view: &QuestTaskCanView) {
+    if screen.hash != LEGACY_F11_QUEST_FRAME_HASH {
+        return;
+    }
+    let has_acceptable = !can_view.can_receive.is_empty();
+    let has_unacceptable = !can_view.cannot_receive.is_empty();
+    set_widget_visible(screen, "TxtCanBeReceivedTip", true);
+    set_widget_visible(screen, "TxtNoCanBeReceivedTask", !has_acceptable);
+    set_widget_visible(screen, "TxtCanNotBeReceivedTip", true);
+    set_widget_visible(screen, "TxtNoCanNotBeReceivedTask", !has_unacceptable);
+    set_widget_visible(screen, "TxtLevelLimitTip", true);
+    set_widget_visible(screen, "ScrollIndex", true);
+
+    set_text_prop(
+        screen,
+        "TxtCanBeReceivedTip",
+        &format!("Acceptable ({})", can_view.can_receive.len()),
+    );
+    set_text_prop(
+        screen,
+        "TxtCanNotBeReceivedTip",
+        &format!("Unavailable ({})", can_view.cannot_receive.len()),
+    );
+    if !has_acceptable {
+        set_text_prop(screen, "TxtNoCanBeReceivedTask", "No acceptable quests");
+    }
+    if !has_unacceptable {
+        set_text_prop(
+            screen,
+            "TxtNoCanNotBeReceivedTask",
+            "No level-locked quests",
+        );
+    }
+}
+
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): render KUiTaskCan acceptable/unacceptable rows in ScreenHost.
+pub(crate) fn build_task_can_rows(can_view: &QuestTaskCanView) -> Vec<AcceptableQuestView> {
+    let mut rows = Vec::with_capacity(can_view.can_receive.len() + can_view.cannot_receive.len());
+    rows.extend(can_view.can_receive.iter().cloned());
+    rows.extend(can_view.cannot_receive.iter().cloned());
+    rows
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -617,7 +703,13 @@ pub(crate) fn draw_quest_log_overlay(
         return;
     };
 
-    let layout = build_detail_layout(entry, detail_area, root.absolute, viewport_rect);
+    let layout = build_detail_layout_with_scroll(
+        entry,
+        detail_area,
+        root.absolute,
+        viewport_rect,
+        ui.detail_scroll_offset,
+    );
     for line in layout.lines {
         if !line.scissor.is_empty() {
             push_text(
@@ -689,14 +781,28 @@ struct DetailLayout {
     cancel_button: Option<(RectI, RectI, u16)>,
 }
 
+#[cfg(test)]
 fn build_detail_layout(
     entry: &QuestEntryView,
     detail_area: RectI,
     root_abs: RectI,
     viewport_rect: RectI,
 ) -> DetailLayout {
+    build_detail_layout_with_scroll(entry, detail_area, root_abs, viewport_rect, 0)
+}
+
+fn build_detail_layout_with_scroll(
+    entry: &QuestEntryView,
+    detail_area: RectI,
+    root_abs: RectI,
+    viewport_rect: RectI,
+    detail_scroll_offset: usize,
+) -> DetailLayout {
     let mut lines = Vec::with_capacity(8);
-    let mut y = detail_area.y;
+    let scroll_px = i32::try_from(detail_scroll_offset)
+        .unwrap_or(i32::MAX / DETAIL_ROW_HEIGHT)
+        .saturating_mul(DETAIL_ROW_HEIGHT);
+    let mut y = detail_area.y.saturating_sub(scroll_px);
     let clip_bounds = detail_area.intersect(&root_abs).intersect(&viewport_rect);
     let clip = |r: RectI| r.intersect(&clip_bounds);
 
@@ -870,7 +976,13 @@ pub(crate) fn hit_quest_detail_action(
     let (_, detail_area) = quest_log_areas(screen, root.absolute);
     let viewport = shell.viewport();
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
-    let layout = build_detail_layout(entry, detail_area, root.absolute, viewport_rect);
+    let layout = build_detail_layout_with_scroll(
+        entry,
+        detail_area,
+        root.absolute,
+        viewport_rect,
+        ui.detail_scroll_offset,
+    );
     if let Some((_, scissor, _, ap)) = layout.action_point_button {
         if scissor.contains(cursor) {
             return Some((screen.id, QuestDetailAction::NavigateActionPoint(ap)));
@@ -1103,5 +1215,90 @@ mod tests {
             format_task_cancel_prompt(Some("Xác định hủy bỏ nhiệm vụ [%s] chứ?"), None),
             "Xác định hủy bỏ nhiệm vụ [QUEST] chứ?"
         );
+    }
+
+    #[test]
+    fn legacy_quest_log_binds_help_detail_scroll_and_task_can_controls() {
+        let mut frame = parse_layout(
+            b"[Main]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=500\nHeight=400\n\
+              [TxtTitle]\n._WndType=WndText\n._Parent=Main\n\
+              [ListIndex]\n._WndType=WndList\n._Parent=Main\n\
+              [BtnClose]\n._WndType=WndButton\n._Parent=Main\n\
+              [BtnScrollUp1]\n._WndType=WndButton\n._Parent=Main\n\
+              [BtnScrollDown1]\n._WndType=WndButton\n._Parent=Main\n\
+              [BtnHelp]\n._WndType=WndButton\n._Parent=Main\n\
+              [BtnScrollUp2]\n._WndType=WndButton\n._Parent=Main\n\
+              [BtnScrollDown2]\n._WndType=WndButton\n._Parent=Main\n\
+              [ScrollIndex_Btn]\n._WndType=WndButton\n._Parent=Main\n\
+              [TxtCanBeReceivedTip]\n._WndType=WndText\n._Parent=Main\n\
+              [TxtNoCanBeReceivedTask]\n._WndType=WndText\n._Parent=Main\n\
+              [TxtCanNotBeReceivedTip]\n._WndType=WndText\n._Parent=Main\n\
+              [TxtNoCanNotBeReceivedTask]\n._WndType=WndText\n._Parent=Main\n\
+              [TxtLevelLimitTip]\n._WndType=WndText\n._Parent=Main\n\
+              [ScrollIndex]\n._WndType=WndScrollBar\n._Parent=Main\n",
+            LEGACY_F11_QUEST_FRAME_HASH,
+        );
+        frame.hash = LEGACY_F11_QUEST_FRAME_HASH;
+        let mut shell = DawnUiShell::new(
+            jx2_ui::LayoutLoader::from_docs(vec![frame]),
+            (800, 600),
+            Box::new(jx2_ui::widgets::MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_F11_QUEST_FRAME_HASH));
+        let screen = &mut shell.screens_mut()[0];
+        bind_legacy_quest_log_widgets(screen, |_| true);
+
+        for (name, expected_script) in [
+            ("BtnHelp", SCRIPT_QUEST_HELP),
+            ("BtnScrollUp2", SCRIPT_QUEST_DETAIL_SCROLL_UP),
+            ("BtnScrollDown2", SCRIPT_QUEST_DETAIL_SCROLL_DOWN),
+            ("ScrollIndex_Btn", SCRIPT_QUEST_SCROLL_INDEX),
+        ] {
+            let id = screen.tree.find(name).unwrap();
+            assert_eq!(
+                screen
+                    .tree
+                    .widget(id)
+                    .and_then(|w| w.props.get_text("Script"))
+                    .as_deref(),
+                Some(expected_script)
+            );
+        }
+
+        let can_view = QuestTaskCanView {
+            categories: vec![],
+            can_receive: vec![AcceptableQuestView {
+                task_id: 10,
+                mother_id: 1,
+                name: "Starter Task".to_string(),
+                from_npc: "Village Elder".to_string(),
+                to_npc: "Village Elder".to_string(),
+                level: 1,
+                target: "Speak with Elder".to_string(),
+                description: "Starter task description".to_string(),
+                prize_text: "100 EXP".to_string(),
+                action_point: None,
+                can_accept: true,
+                level_blocked: false,
+            }],
+            cannot_receive: vec![],
+        };
+        sync_task_can_widgets(screen, &can_view);
+        assert_eq!(build_task_can_rows(&can_view).len(), 1);
+        let tip_id = screen.tree.find("TxtCanBeReceivedTip").unwrap();
+        let tip = screen.tree.widget(tip_id).unwrap();
+        assert!(!tip.flags.contains(WidgetFlags::HIDDEN));
+        assert_eq!(
+            tip.props.get_text("$Text").as_deref(),
+            Some("Acceptable (1)")
+        );
+
+        let mut ui = QuestLogUiState::default();
+        ui.toggle_help();
+        assert!(ui.show_help);
+        ui.step_detail_scroll(true, 3);
+        assert_eq!(ui.detail_scroll_offset, 1);
+        ui.reset_detail_scroll();
+        assert_eq!(ui.detail_scroll_offset, 0);
     }
 }

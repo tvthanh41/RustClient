@@ -1,9 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jx2_data::{load_tab_bytes_from_vfs, tcvn3_to_utf8, DataError, TabDocument};
 use jx2_vfs::Vfs;
 
-use crate::view::QuestActionPoint;
+use crate::view::{QuestActionPoint, QuestCategoryNodeView};
 
 // See docs/evidence/quest-markers-and-crossmap-seam.md §1 and Addendum (2026-12-04).
 pub const MAIN_EVENT_DESC_PATH: &str = r"\ui\Common\task\MainEventDesc.txt";
@@ -16,6 +16,10 @@ pub const GTASK_CONDITION_PATH: &str = r"\settings\gtask\gtask_condition.txt";
 pub const GTASK_PRIZE_PATH: &str = r"\settings\gtask\gtask_prize.txt";
 pub const TASKID_STATUS_PATH: &str = r"\settings\player\taskid_status.txt";
 pub const TASK_INFO_PATH: &str = r"\settings\task\task_info.txt";
+pub const TASK_EVENT_PATH: &str = r"\settings\task\task_event.txt";
+pub const RANDOM_TASK_KILL_PATH: &str = r"\settings\task\random\task_kill.txt";
+pub const RANDOM_TASK_COLL_PATH: &str = r"\settings\task\random\task_coll.txt";
+pub const RANDOM_TASK_TALK_PATH: &str = r"\settings\task\random\task_talk.txt";
 
 #[derive(Debug, thiserror::Error)]
 pub enum QuestCatalogError {
@@ -198,19 +202,58 @@ pub struct TaskInfoEntry {
     pub task_info: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskEventEntry {
+    pub event_id: u32,
+    pub can_share: bool,
+    pub event_text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum RandomTaskKind {
+    Talk = 1,
+    Collect = 2,
+    Kill = 3,
+}
+
+impl RandomTaskKind {
+    #[must_use]
+    pub const fn from_type_id(type_id: i32) -> Option<Self> {
+        match type_id {
+            1 => Some(Self::Talk),
+            2 => Some(Self::Collect),
+            3 => Some(Self::Kill),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RandomTaskEntry {
+    pub kind: RandomTaskKind,
+    pub task_id: u32,
+    pub title: String,
+    pub task_text: String,
+    pub event_id: Option<u32>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct QuestCatalog {
     pub(crate) main_events: BTreeMap<u16, MainEventDef>,
     main_event_descs: BTreeMap<u16, String>,
+    explicit_finish_events: BTreeSet<u16>,
     pub(crate) sub_events: BTreeMap<u32, SubEventEntry>,
-    f11_left: BTreeMap<u32, F11CategoryNode>,
-    f11_right: BTreeMap<u16, F11TaskDetail>,
-    gtask_main: BTreeMap<u16, GTaskMainEntry>,
+    pub(crate) f11_left: BTreeMap<u32, F11CategoryNode>,
+    pub(crate) f11_right: BTreeMap<u16, F11TaskDetail>,
+    pub(crate) gtask_main: BTreeMap<u16, GTaskMainEntry>,
     gtask_dialog: BTreeMap<u16, GTaskDialogEntry>,
     gtask_condition: BTreeMap<u32, GTaskConditionEntry>,
     gtask_prize: BTreeMap<u32, GTaskPrizeEntry>,
     task_id_status: BTreeMap<u16, TaskIdStatusEntry>,
     task_infos: Vec<TaskInfoEntry>,
+    task_events: BTreeMap<u32, TaskEventEntry>,
+    random_tasks: BTreeMap<(u8, u32), RandomTaskEntry>,
 }
 
 impl QuestCatalog {
@@ -246,10 +289,27 @@ impl QuestCatalog {
         if let Some(bytes) = load_optional_tab(vfs, TASK_INFO_PATH)? {
             catalog.parse_task_info_bytes(&bytes);
         }
+        if let Some(bytes) = load_optional_tab(vfs, TASK_EVENT_PATH)? {
+            catalog.parse_task_event_bytes(&bytes);
+        }
+        if let Some(bytes) = load_optional_tab(vfs, RANDOM_TASK_KILL_PATH)? {
+            catalog.parse_random_task_kill_bytes(&bytes);
+        }
+        if let Some(bytes) = load_optional_tab(vfs, RANDOM_TASK_COLL_PATH)? {
+            catalog.parse_random_task_coll_bytes(&bytes);
+        }
+        if let Some(bytes) = load_optional_tab(vfs, RANDOM_TASK_TALK_PATH)? {
+            catalog.parse_random_task_talk_bytes(&bytes);
+        }
         Ok(catalog)
     }
 
     pub fn insert_main_event(&mut self, event_id: u16, def: MainEventDef) {
+        if def.finish_step > 0 {
+            self.explicit_finish_events.insert(event_id);
+        } else {
+            self.explicit_finish_events.remove(&event_id);
+        }
         self.main_events.insert(event_id, def);
     }
 
@@ -281,21 +341,29 @@ impl QuestCatalog {
             };
             let title = trimmed_cell(&doc, row, "EventName");
             let desc = trimmed_cell(&doc, row, "EventDesc");
+            let explicit_finish = doc.get_int_by_name(row, "FinishStep").filter(|&v| v > 0);
+            if explicit_finish.is_some() {
+                self.explicit_finish_events.insert(event_id);
+            }
             self.main_events
                 .entry(event_id)
                 .and_modify(|e| {
                     if !title.is_empty() {
                         e.title.clone_from(&title);
                     }
+                    if let Some(step) = explicit_finish {
+                        e.finish_step = step;
+                    }
                 })
                 .or_insert(MainEventDef {
                     title,
-                    finish_step: 0,
+                    finish_step: explicit_finish.unwrap_or(0),
                 });
             if !desc.is_empty() {
                 self.main_event_descs.insert(event_id, desc);
             }
         }
+        self.resolve_main_event_finish_steps();
     }
 
     pub fn parse_sub_event_desc_bytes(&mut self, bytes: &[u8]) {
@@ -582,6 +650,88 @@ impl QuestCatalog {
                 task_info: trimmed_cell(&doc, row, "TaskInfo"),
             });
         }
+        self.resolve_main_event_finish_steps();
+    }
+
+    fn resolve_main_event_finish_steps(&mut self) {
+        for (&event_id, def) in &mut self.main_events {
+            if self.explicit_finish_events.contains(&event_id) {
+                continue;
+            }
+            if let Some(max_step) = self
+                .task_infos
+                .iter()
+                .filter(|entry| entry.task_id == event_id && entry.task_value > 0)
+                .map(|entry| entry.task_value)
+                .max()
+            {
+                def.finish_step = def.finish_step.max(max_step);
+            }
+        }
+    }
+
+    pub fn parse_task_event_bytes(&mut self, bytes: &[u8]) {
+        let Ok(doc) = parse_tcvn3_tab(bytes) else {
+            return;
+        };
+        for row in 0..doc.row_count() {
+            let Some(event_id) = doc
+                .get_int_by_name(row, "EventID")
+                .and_then(|v| u32::try_from(v).ok())
+            else {
+                continue;
+            };
+            self.task_events.insert(
+                event_id,
+                TaskEventEntry {
+                    event_id,
+                    can_share: doc.get_int_default(row, "CanShare", 0) != 0,
+                    event_text: trimmed_cell(&doc, row, "EventText"),
+                },
+            );
+        }
+    }
+
+    pub fn parse_random_task_kill_bytes(&mut self, bytes: &[u8]) {
+        self.parse_random_task_table(bytes, RandomTaskKind::Kill, "KillNpc");
+    }
+
+    pub fn parse_random_task_coll_bytes(&mut self, bytes: &[u8]) {
+        self.parse_random_task_table(bytes, RandomTaskKind::Collect, "GoodsName");
+    }
+
+    pub fn parse_random_task_talk_bytes(&mut self, bytes: &[u8]) {
+        self.parse_random_task_table(bytes, RandomTaskKind::Talk, "TalkNpc");
+    }
+
+    fn parse_random_task_table(&mut self, bytes: &[u8], kind: RandomTaskKind, title_col: &str) {
+        let Ok(doc) = parse_tcvn3_tab(bytes) else {
+            return;
+        };
+        for row in 0..doc.row_count() {
+            let Some(task_id) = doc
+                .get_int_by_name(row, "TaskID")
+                .and_then(|v| u32::try_from(v).ok())
+            else {
+                continue;
+            };
+            let title = trimmed_cell(&doc, row, title_col);
+            let task_text = trimmed_cell(&doc, row, "TaskText");
+            let event_id = doc
+                .get_int_by_name(row, "EventID")
+                .and_then(|v| u32::try_from(v).ok())
+                .filter(|&id| id > 0);
+            self.random_tasks.insert(
+                (kind as u8, task_id),
+                RandomTaskEntry {
+                    kind,
+                    task_id,
+                    title,
+                    task_text,
+                    event_id,
+                },
+            );
+        }
     }
 
     #[must_use]
@@ -692,6 +842,78 @@ impl QuestCatalog {
     }
 
     #[must_use]
+    pub fn task_event(&self, event_id: u32) -> Option<&TaskEventEntry> {
+        self.task_events.get(&event_id)
+    }
+
+    #[must_use]
+    pub fn task_event_count(&self) -> usize {
+        self.task_events.len()
+    }
+
+    #[must_use]
+    pub fn random_task(&self, kind: RandomTaskKind, task_id: u32) -> Option<&RandomTaskEntry> {
+        self.random_tasks.get(&(kind as u8, task_id))
+    }
+
+    #[must_use]
+    pub fn random_task_count(&self) -> usize {
+        self.random_tasks.len()
+    }
+
+    /// Builds the hierarchical `F11_left.txt` category tree rooted at `Mother == 0`.
+    #[must_use]
+    pub fn f11_left_tree(&self) -> Vec<QuestCategoryNodeView> {
+        let mut by_mother: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for (&id, node) in &self.f11_left {
+            let mother = if node.mother_id == id || !self.f11_left.contains_key(&node.mother_id) {
+                0
+            } else {
+                node.mother_id
+            };
+            by_mother.entry(mother).or_default().push(id);
+        }
+        let mut visited = BTreeSet::new();
+        let mut roots = Vec::new();
+        if let Some(root_ids) = by_mother.get(&0) {
+            for &id in root_ids {
+                if let Some(node) = self.build_f11_tree_node(id, &by_mother, &mut visited) {
+                    roots.push(node);
+                }
+            }
+        }
+        roots
+    }
+
+    fn build_f11_tree_node(
+        &self,
+        id: u32,
+        by_mother: &BTreeMap<u32, Vec<u32>>,
+        visited: &mut BTreeSet<u32>,
+    ) -> Option<QuestCategoryNodeView> {
+        if !visited.insert(id) {
+            return None;
+        }
+        let raw = self.f11_left.get(&id)?;
+        let mut children = Vec::new();
+        if let Some(child_ids) = by_mother.get(&id) {
+            for &child_id in child_ids {
+                if let Some(child) = self.build_f11_tree_node(child_id, by_mother, visited) {
+                    children.push(child);
+                }
+            }
+        }
+        Some(QuestCategoryNodeView {
+            id: raw.id,
+            name: raw.name.clone(),
+            mother_id: raw.mother_id,
+            value: raw.value.clone(),
+            remark: raw.remark.clone(),
+            children,
+        })
+    }
+
+    #[must_use]
     pub fn gtask_description(&self, task_id: u16) -> String {
         if let Some(dialog) = self.gtask_dialog.get(&task_id) {
             if !dialog.description.is_empty() {
@@ -795,7 +1017,10 @@ pub fn parse_action_points(text: &str) -> Vec<QuestActionPoint> {
     points
 }
 
-fn load_optional_tab(vfs: &Vfs, path: &'static str) -> Result<Option<Vec<u8>>, QuestCatalogError> {
+pub(crate) fn load_optional_tab(
+    vfs: &Vfs,
+    path: &'static str,
+) -> Result<Option<Vec<u8>>, QuestCatalogError> {
     match load_tab_bytes_from_vfs(vfs, path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(DataError::FileNotFound(_)) => Ok(None),
@@ -803,19 +1028,19 @@ fn load_optional_tab(vfs: &Vfs, path: &'static str) -> Result<Option<Vec<u8>>, Q
     }
 }
 
-fn decode_tcvn3_or_utf8(bytes: &[u8]) -> String {
+pub(crate) fn decode_tcvn3_or_utf8(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(utf8) => utf8.to_string(),
         Err(_) => tcvn3_to_utf8(bytes),
     }
 }
 
-fn parse_tcvn3_tab(bytes: &[u8]) -> Result<TabDocument, DataError> {
+pub(crate) fn parse_tcvn3_tab(bytes: &[u8]) -> Result<TabDocument, DataError> {
     let text = decode_tcvn3_or_utf8(bytes);
     TabDocument::parse(&text)
 }
 
-fn trimmed_cell(doc: &TabDocument, row: usize, col: &str) -> String {
+pub(crate) fn trimmed_cell(doc: &TabDocument, row: usize, col: &str) -> String {
     doc.get_str_by_name(row, col)
         .map(str::trim)
         .unwrap_or_default()

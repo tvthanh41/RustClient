@@ -1,6 +1,6 @@
 use jx2_quest::{
     MainEventDef, QuestCatalog, QuestEntryView, QuestFamily, QuestStatus, QuestStepProgress,
-    QuestStore,
+    QuestStore, TaskClearPeriod, TaskWriteResult,
 };
 
 fn base_entry(
@@ -149,7 +149,7 @@ fn repeatable_respects_capacity() {
             QuestFamily::Repeatable,
             337,
             Some(337),
-            "REPEATABLE 1",
+            "Nhiệm vụ tuần hoàn #1",
             QuestStatus::Active,
             None,
         )]
@@ -166,7 +166,7 @@ fn repeatable_respects_capacity() {
                 QuestFamily::Repeatable,
                 341,
                 Some(341),
-                "REPEATABLE 2",
+                "Nhiệm vụ tuần hoàn #2",
                 QuestStatus::Active,
                 None,
             ),
@@ -174,7 +174,7 @@ fn repeatable_respects_capacity() {
                 QuestFamily::Repeatable,
                 345,
                 Some(345),
-                "REPEATABLE 3",
+                "Nhiệm vụ tuần hoàn #3",
                 QuestStatus::Active,
                 None,
             ),
@@ -264,4 +264,177 @@ fn gtask_live_progress_is_isolated_and_pruned_on_deactivate() {
         .expect("re-accepted GTask 2");
     assert_eq!(gtask2.status, QuestStatus::Active);
     assert!(gtask2.live_progress.is_empty());
+}
+
+#[test]
+fn repeatable_resolves_catalog_metadata_and_hint() {
+    let mut catalog = QuestCatalog::default();
+    catalog.parse_task_event_bytes(
+        b"EventID\tCanShare\tEventText\r\n\
+          3\t1\tColliding Event 3\r\n\
+          201\t1\tRabbit Hunt Event\r\n",
+    );
+    catalog.parse_random_task_kill_bytes(
+        b"TaskID\tKillNpc\tKillNum\tValue\tEventID\tMapID\tTaskText\r\n\
+          ID\tName\tNum\tVal\tEvt\tMap\tDesc\r\n\
+          1\t10 Wild Rabbits\t10\t500\t201\t304\tDefeat 10 wild rabbits outside town.\r\n\
+          2\t\t5\t200\t\t304\t\r\n",
+    );
+    catalog.parse_task_info_bytes(
+        b"Index\tLevel\tTaskID\tTaskValue\tTaskInfo\r\n\
+          1\t10\t337\t3\tTalk to Bao Xiaotian after hunting.\r\n",
+    );
+
+    let mut store = QuestStore::default();
+    store.set_task_value(300, 3);
+    store.set_task_value(337, 3); // type = Kill
+    store.set_task_value(338, 1); // task_id = 1
+    store.set_task_value(341, 201); // event_id fallback when no random task matches
+    store.set_task_value(345, 3); // type = Kill
+    store.set_task_value(346, 2); // task_id = 2 with no event_id must not collide with EventID=3
+
+    let view = store.project(&catalog);
+    assert_eq!(view.entries.len(), 3);
+    assert_eq!(view.entries[0].title, "10 Wild Rabbits");
+    assert_eq!(
+        view.entries[0].description,
+        "Defeat 10 wild rabbits outside town."
+    );
+    assert_eq!(view.entries[0].hint, "Talk to Bao Xiaotian after hunting.");
+    assert_eq!(view.entries[1].title, "Rabbit Hunt Event");
+    assert_eq!(view.entries[1].description, "Rabbit Hunt Event");
+    assert_eq!(view.entries[2].title, "Nhiệm vụ tuần hoàn #3");
+    assert_eq!(view.entries[2].description, "");
+}
+
+#[test]
+fn main_event_finish_step_zero_remains_in_progress_until_resolved() {
+    let mut catalog = QuestCatalog::default();
+    catalog.parse_main_event_desc_bytes(
+        b"EventID\tEventName\tEventDesc\r\n\
+          10\tZero Finish Event\tDesc\r\n",
+    );
+    let mut store = QuestStore::default();
+    store.set_task_value(10, 2);
+    assert_eq!(
+        store.project(&catalog).entries[0].status,
+        QuestStatus::InProgress
+    );
+
+    // Loading task_info resolves finish_step = 4 without overwriting explicit finish_step.
+    catalog.parse_task_info_bytes(
+        b"Index\tLevel\tTaskID\tTaskValue\tTaskInfo\r\n\
+          1\t1\t10\t2\tStep 2\r\n\
+          2\t1\t10\t4\tStep 4\r\n",
+    );
+    assert_eq!(catalog.main_event(10).unwrap().finish_step, 4);
+    assert_eq!(
+        store.project(&catalog).entries[0].status,
+        QuestStatus::InProgress
+    );
+    store.set_task_value(10, 4);
+    assert_eq!(
+        store.project(&catalog).entries[0].status,
+        QuestStatus::Completed
+    );
+}
+
+#[test]
+fn task_id_status_checks_access_client_modify_clear_and_recycle() {
+    let mut catalog = QuestCatalog::default();
+    catalog.parse_taskid_status_bytes(
+        b"TaskId\tRecycleVersion\tAccessCode\tClientModify\tClearFlag\t_belong_system\t_remark\r\n\
+          100\t0\t7\t0\t1\tdaily\tServer only daily\r\n\
+          101\t3\t7\t1\t2\tweekly\tClient allowed weekly\r\n\
+          102\t5\t0\t0\t3\tmonthly\tMonthly recycle v5\r\n",
+    );
+
+    let mut store = QuestStore::default();
+    assert_eq!(
+        store.set_task_value_checked(&catalog, 0x1_0000, 1, 0, false),
+        TaskWriteResult::OutOfRange
+    );
+    assert_eq!(
+        store.set_task_value_checked(&catalog, 100, 5, 99, false),
+        TaskWriteResult::AccessDenied
+    );
+    assert_eq!(
+        store.set_task_value_checked(&catalog, 100, 5, 7, true),
+        TaskWriteResult::ClientModifyForbidden
+    );
+    assert_eq!(
+        store.set_task_value_checked(&catalog, 100, 5, 7, false),
+        TaskWriteResult::Applied {
+            sync_to_server: false
+        }
+    );
+    assert_eq!(
+        store.set_task_value_checked(&catalog, 101, 9, 7, true),
+        TaskWriteResult::Applied {
+            sync_to_server: true
+        }
+    );
+    assert_eq!(
+        store.set_task_value_checked(&catalog, 102, 11, 0, false),
+        TaskWriteResult::Applied {
+            sync_to_server: false
+        }
+    );
+
+    assert_eq!(store.clear_by_period(&catalog, TaskClearPeriod::Daily), 1);
+    assert_eq!(store.task_value(100), 0);
+    assert_eq!(store.task_value(101), 9);
+
+    assert_eq!(store.apply_recycle_version(&catalog, 3), 1);
+    assert_eq!(store.task_value(101), 9);
+    assert_eq!(store.task_value(102), 0);
+
+    assert_eq!(store.clear_by_period(&catalog, TaskClearPeriod::Weekly), 1);
+    assert_eq!(store.task_value(101), 0);
+
+    assert_eq!(
+        store.set_task_value_checked(&catalog, 102, 11, 0, false),
+        TaskWriteResult::Applied {
+            sync_to_server: false
+        }
+    );
+    assert_eq!(store.clear_by_period(&catalog, TaskClearPeriod::Monthly), 1);
+    assert_eq!(store.task_value(102), 0);
+}
+
+#[test]
+fn project_acceptable_quests_splits_by_level_and_builds_f11_tree() {
+    let mut catalog = QuestCatalog::default();
+    catalog.parse_f11_left_bytes(
+        b"ID\tName\tMother\tChildren\tValue\t\tRemark\r\n\
+          1\tMain Story\t0\t\t\t\tRoot\r\n\
+          2\tBeginner\t1\t\t\t\tChild\r\n",
+    );
+    catalog.parse_f11_right_bytes(
+        b"Task_ID\tMotherID\tTask_Target\tTask_Describe\tPrize_ID\tLevel\tTop\tValue2\tRemark\r\n\
+          10\t2\tTalk to Elder\tLevel 10 task\t\t10\t0\t\t\r\n\
+          11\t2\tSlay Boss\tLevel 50 task\t\t50\t0\t\t\r\n",
+    );
+    catalog.parse_gtask_main_bytes(
+        b"Task_Name\tTask_ID\tFrom_NPC\tTo_NPC\r\n\
+          Intro\t10\tElder\tElder\r\n\
+          Challenge\t11\tGeneral\tGeneral\r\n",
+    );
+
+    let mut store = QuestStore::default();
+    let low = store.project_acceptable_quests(&catalog, 20);
+    assert_eq!(low.categories.len(), 1);
+    assert_eq!(low.categories[0].children.len(), 1);
+    assert_eq!(low.can_receive.len(), 1);
+    assert_eq!(low.can_receive[0].task_id, 10);
+    assert_eq!(low.cannot_receive.len(), 1);
+    assert_eq!(low.cannot_receive[0].task_id, 11);
+    assert!(low.cannot_receive[0].level_blocked);
+
+    // Accepting 10 removes it from acceptable list.
+    store.set_gtask_state(0, 10, 1);
+    let after_accept = store.project_acceptable_quests(&catalog, 60);
+    assert_eq!(after_accept.can_receive.len(), 1);
+    assert_eq!(after_accept.can_receive[0].task_id, 11);
+    assert!(after_accept.cannot_receive.is_empty());
 }

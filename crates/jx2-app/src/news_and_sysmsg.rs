@@ -166,6 +166,113 @@ impl NewsMarqueeState {
     }
 }
 
+/// Side-effect classification for `S2C 0x28` (`S2cPlayerShowChat`) `msg_type 5..=8`
+/// (`z_unpacked.exe 0x004e5390..0x004e547c`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShowChatSideEffect {
+    /// `msg_type == 5`: legacy no-op jump target (`0x004e5452`).
+    Noop,
+    /// `msg_type == 6`: `PlayMusic(path, loop_flag)` (`flag1 != 0`, raw path).
+    PlayMusic { path: String, loop_flag: bool },
+    /// `msg_type == 7`: `PlaySound(path)` (raw path).
+    PlaySound { path: String },
+    /// `msg_type == 8`: `CoreDataChanged(0x8d, text, 0)` UI notice.
+    CoreNoticeCdc8d { text: String },
+}
+
+/// Classifies `S2C 0x28` `msg_type 5..=8` into typed client side effects.
+#[must_use]
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): route from GameSession::feed_network_frame S2C 0x28 5..=8
+pub fn classify_show_chat_side_effect(
+    msg_type: u8,
+    flag1: u8,
+    raw_msg: &str,
+) -> Option<ShowChatSideEffect> {
+    let raw_cstr = raw_msg.split('\0').next().unwrap_or("");
+    match msg_type {
+        5 => Some(ShowChatSideEffect::Noop),
+        6 => Some(ShowChatSideEffect::PlayMusic {
+            path: raw_cstr.to_string(),
+            loop_flag: flag1 != 0,
+        }),
+        7 => Some(ShowChatSideEffect::PlaySound {
+            path: raw_cstr.to_string(),
+        }),
+        8 => Some(ShowChatSideEffect::CoreNoticeCdc8d {
+            text: strip_color_tags(raw_cstr),
+        }),
+        _ => None,
+    }
+}
+
+/// Classified client action decoded from `S2C 0x7a` (`S2cDoScript`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DoScriptAction {
+    OpenEquipShop { shop_id: u32, title: String },
+    OpenWindow { target: String },
+    CloseWindow { target: String },
+    PlaySound { sound_id: String },
+    SystemMessage { text: String },
+    RunScript { script: String },
+}
+
+fn extract_single_call_arg(trimmed: &str, fn_name: &str) -> Option<String> {
+    let prefix = trimmed.get(..fn_name.len())?;
+    if !prefix.eq_ignore_ascii_case(fn_name) {
+        return None;
+    }
+    let rest = trimmed[fn_name.len()..].trim_start();
+    let inner = rest.strip_prefix('(')?.strip_suffix(')')?.trim();
+    if let Some(s) = inner.strip_prefix("[[").and_then(|v| v.strip_suffix("]]")) {
+        return Some(s.to_string());
+    }
+    if let Some(s) = inner.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+        return Some(s.to_string());
+    }
+    if let Some(s) = inner.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) {
+        return Some(s.to_string());
+    }
+    (!inner.is_empty()).then(|| inner.to_string())
+}
+
+/// Parses `S2C 0x7a DoScript` Lua command payloads into typed host actions.
+#[must_use]
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): dispatch non-EquipShop actions from GameSession::feed_network_frame
+pub fn parse_do_script_command(script: &str) -> Option<DoScriptAction> {
+    let trimmed = script.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some((shop_id, title)) = crate::shop::parse_equip_shop_open_script(trimmed) {
+        return Some(DoScriptAction::OpenEquipShop { shop_id, title });
+    }
+    let no_semi = trimmed.strip_suffix(';').unwrap_or(trimmed).trim();
+    if let Some(target) = extract_single_call_arg(no_semi, "Open")
+        .or_else(|| extract_single_call_arg(no_semi, "OpenWindow"))
+    {
+        return Some(DoScriptAction::OpenWindow { target });
+    }
+    if let Some(target) = extract_single_call_arg(no_semi, "Close")
+        .or_else(|| extract_single_call_arg(no_semi, "CloseWindow"))
+    {
+        return Some(DoScriptAction::CloseWindow { target });
+    }
+    if let Some(sound_id) = extract_single_call_arg(no_semi, "PlaySound")
+        .or_else(|| extract_single_call_arg(no_semi, "PlayMusic"))
+    {
+        return Some(DoScriptAction::PlaySound { sound_id });
+    }
+    if let Some(text) = extract_single_call_arg(no_semi, "SystemMessage")
+        .or_else(|| extract_single_call_arg(no_semi, "Msg2Player"))
+        .or_else(|| extract_single_call_arg(no_semi, "AddLocalNews"))
+    {
+        return Some(DoScriptAction::SystemMessage { text });
+    }
+    Some(DoScriptAction::RunScript {
+        script: trimmed.to_string(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,5 +314,82 @@ mod tests {
         );
         marquee.reset();
         assert_eq!(marquee.view(10_100), None);
+    }
+
+    #[test]
+    fn show_chat_side_effect_classifies_types_5_to_8() {
+        assert_eq!(
+            classify_show_chat_side_effect(5, 0, "ignored"),
+            Some(ShowChatSideEffect::Noop)
+        );
+        assert_eq!(
+            classify_show_chat_side_effect(6, 1, "\\music\\<color>bgm.mp3\0"),
+            Some(ShowChatSideEffect::PlayMusic {
+                path: r"\music\<color>bgm.mp3".to_string(),
+                loop_flag: true,
+            })
+        );
+        assert_eq!(
+            classify_show_chat_side_effect(6, 0, "\\music\\once.mp3\0"),
+            Some(ShowChatSideEffect::PlayMusic {
+                path: r"\music\once.mp3".to_string(),
+                loop_flag: false,
+            })
+        );
+        assert_eq!(
+            classify_show_chat_side_effect(7, 0, "\\sound\\<color>click.wav\0"),
+            Some(ShowChatSideEffect::PlaySound {
+                path: r"\sound\<color>click.wav".to_string(),
+            })
+        );
+        assert_eq!(
+            classify_show_chat_side_effect(8, 0, "<color=red>Alert</color>\0"),
+            Some(ShowChatSideEffect::CoreNoticeCdc8d {
+                text: "Alert".to_string(),
+            })
+        );
+        assert_eq!(classify_show_chat_side_effect(1, 0, "say"), None);
+    }
+
+    #[test]
+    fn parse_do_script_command_routes_equip_shop_open_close_sound_msg_and_fallback() {
+        assert_eq!(
+            parse_do_script_command(r#"Open("EquipShop", 42, "Badge Shop");"#),
+            Some(DoScriptAction::OpenEquipShop {
+                shop_id: 42,
+                title: "Badge Shop".to_string(),
+            })
+        );
+        assert_eq!(
+            parse_do_script_command("Open([[tasknote]])"),
+            Some(DoScriptAction::OpenWindow {
+                target: "tasknote".to_string(),
+            })
+        );
+        assert_eq!(
+            parse_do_script_command("Close([[tasknote]]);"),
+            Some(DoScriptAction::CloseWindow {
+                target: "tasknote".to_string(),
+            })
+        );
+        assert_eq!(
+            parse_do_script_command(r#"PlaySound("12")"#),
+            Some(DoScriptAction::PlaySound {
+                sound_id: "12".to_string(),
+            })
+        );
+        assert_eq!(
+            parse_do_script_command(r#"Msg2Player("Quest updated")"#),
+            Some(DoScriptAction::SystemMessage {
+                text: "Quest updated".to_string(),
+            })
+        );
+        assert_eq!(
+            parse_do_script_command("CustomFunc(1, 2)"),
+            Some(DoScriptAction::RunScript {
+                script: "CustomFunc(1, 2)".to_string(),
+            })
+        );
+        assert_eq!(parse_do_script_command("   "), None);
     }
 }

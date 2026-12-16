@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use jx2_data::load_tab_from_vfs;
 use jx2_nav::{
     cell_to_mps_center, AStarPathfinder, AutoMoveAction, AutoMoveController, AutoMoveState,
-    CellCoord, CrossMapAdvance, CrossMapPlan, MapRegionRect, ObstacleGrid, PathLimitDecision,
-    PlayerTravelContext, WorldPathEdgeKind, WorldPathGraph, WORLD_PATH_INFO_PATH,
-    WORLD_PATH_LIMITS_PATH,
+    CellCoord, CrossMapAdvance, CrossMapPlan, MapRegionRect, MapTrafficKind, ObstacleGrid,
+    PathLimitDecision, PlayerTravelContext, WorldPathEdgeKind, WorldPathGraph, WorldSearchCatalog,
+    WORLD_PATH_INFO_PATH, WORLD_PATH_LIMITS_PATH,
 };
 use jx2_render::coords::{RegionCoord, REGION_CELL_HEIGHT, REGION_CELL_WIDTH};
 use jx2_vfs::{hash_file_name, FindFileMode, Vfs};
@@ -529,4 +529,86 @@ fn automove_controller_tracks_and_advances_cross_map_plan() {
     );
     assert_eq!(ctrl.state(), AutoMoveState::Idle);
     assert!(ctrl.cross_map_plan().is_none());
+}
+
+#[test]
+fn world_search_catalog_parses_map_npc_and_traffic_inis_and_queries() {
+    let mut catalog = WorldSearchCatalog::default();
+    catalog.parse_map_search_bytes(
+        b"[Main]\r\n\
+          1id=100\r\n\
+          1cn=Tuy\xEAn Ch\xE2u\r\n\
+          1py=qz\r\n\
+          2id=300\r\n\
+          2cn=Th\xE0nh \xC4\x90\xF4\r\n\
+          2py=cd\r\n",
+    );
+    catalog.parse_npc_search_bytes(
+        b"[100]\r\n\
+          1cn=D\xC3\xA3 T\xE1\xBA\xA9u\r\n\
+          1py=ys\r\n\
+          1pos=1447,2800\r\n\
+          [300]\r\n\
+          1cn=Weapon Merchant\r\n\
+          1py=wqdlb\r\n\
+          1pos=1386,3002\r\n",
+    );
+    catalog.parse_map_traffic_bytes(
+        b"[300]\r\n\
+          1_Type=0\r\n\
+          1_Point=227,228\r\n\
+          1_TargetPoint=500,500\r\n\
+          1_Index=301\r\n\
+          2_Type=1\r\n\
+          2_Point=227,223\r\n\
+          2_Content=West Chengdu\r\n",
+    );
+
+    assert_eq!(catalog.map_count(), 2);
+    assert_eq!(catalog.npc_count(), 2);
+    assert_eq!(catalog.traffic_count(), 2);
+
+    assert_eq!(catalog.search_maps("cd").len(), 1);
+    assert_eq!(catalog.search_maps("cd")[0].map_id, 300);
+    assert_eq!(catalog.map_by_id(100).unwrap().pinyin, "qz");
+
+    assert_eq!(catalog.search_npcs(Some(100), "ys").len(), 1);
+    assert_eq!(catalog.search_npcs(Some(100), "ys")[0].cell, (1447, 2800));
+    assert_eq!(catalog.search_npcs(None, "merchant").len(), 1);
+
+    let traffic = catalog.traffic_for_map(300);
+    assert_eq!(traffic.len(), 2);
+    assert_eq!(
+        traffic[0].kind,
+        MapTrafficKind::Portal {
+            target_point: (500, 500),
+            target_map_id: 301,
+        }
+    );
+    assert_eq!(
+        traffic[1].kind,
+        MapTrafficKind::Label {
+            content: "West Chengdu".to_string(),
+        }
+    );
+}
+
+#[test]
+fn real_settings_pak_loads_search_and_traffic_configs() {
+    let dir = PathBuf::from(REAL_DATA_DIR);
+    let mut vfs = Vfs::new(&dir, FindFileMode::PakFirst);
+    for pak in ["update_c.pak", "settings_c.pak", "settings.pak"] {
+        let p = dir.join(pak);
+        if p.exists() {
+            let _ = vfs.load_package(&p);
+        }
+    }
+    if !dir.join("settings.pak").exists() && !dir.join("settings_c.pak").exists() {
+        return;
+    }
+    let catalog = WorldSearchCatalog::from_vfs(&vfs).expect("WorldSearchCatalog::from_vfs");
+    assert!(
+        catalog.map_count() > 0 || catalog.npc_count() > 0 || catalog.traffic_count() > 0,
+        "expected at least one real search/traffic table from settings PAKs"
+    );
 }

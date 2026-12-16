@@ -8,6 +8,7 @@ pub mod extracted_map;
 pub mod find_path;
 pub mod obstacle;
 pub mod reconciler;
+pub mod search;
 pub mod smoother;
 pub mod trig;
 pub mod world_path;
@@ -29,6 +30,10 @@ pub use reconciler::{
     ReconcileConfig, ReconcileEvent, ReconcileKind, VisualPositionReconciler,
     DEFAULT_RECONCILE_HALF_LIFE_MS, DEFAULT_RECONCILE_MAX_OFFSET_MPS,
     DEFAULT_RECONCILE_SNAP_EPSILON_MPS,
+};
+pub use search::{
+    MapSearchEntry, MapTrafficEntry, MapTrafficKind, NpcSearchEntry, WorldSearchCatalog,
+    MAP_SEARCH_PATH, MAP_TRAFFIC_PATH, NPC_SEARCH_PATH,
 };
 pub use smoother::{
     cell_to_mps_center, dda_line_of_sight, mps_to_grid_cell, smooth_path_los, LOS_LOOKAHEAD_STEPS,

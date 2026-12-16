@@ -1,8 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::catalog::QuestCatalog;
+use crate::catalog::{QuestCatalog, RandomTaskKind};
 use crate::view::{
-    QuestEntryView, QuestFamily, QuestLogView, QuestStatus, QuestStepProgress, QuestTargetProgress,
+    AcceptableQuestView, QuestEntryView, QuestFamily, QuestLogView, QuestStatus, QuestStepProgress,
+    QuestTargetProgress, QuestTaskCanView,
 };
 
 // See docs/evidence/quest-log-screen-contract.md §4 and quest-markers-and-crossmap-seam.md §1.
@@ -18,6 +19,22 @@ const GTASK_SLOT_MIN: u32 = 1;
 const GTASK_SLOT_MAX: u32 = 1023;
 const GTASK_FINISHED_MAX_ID: u16 = 0x4d8;
 const GTASK_FINISHED_BASE_SLOT: u16 = 3008;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskWriteResult {
+    Applied { sync_to_server: bool },
+    OutOfRange,
+    AccessDenied,
+    ClientModifyForbidden,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum TaskClearPeriod {
+    Daily = 1,
+    Weekly = 2,
+    Monthly = 3,
+}
 
 #[derive(Debug, Clone)]
 struct LiveProgressEntry {
@@ -45,6 +62,80 @@ impl QuestStore {
         } else {
             self.task_values.insert(key, value);
         }
+    }
+
+    /// Enforces `\settings\player\taskid_status.txt` `AccessCode` and `ClientModify` rules.
+    pub fn set_task_value_checked(
+        &mut self,
+        catalog: &QuestCatalog,
+        task_id: u32,
+        value: i32,
+        access_code: i32,
+        is_client_request: bool,
+    ) -> TaskWriteResult {
+        if task_id >= TASK_VALUE_SLOTS {
+            return TaskWriteResult::OutOfRange;
+        }
+        let key = task_id as u16;
+        match catalog.task_id_status(key) {
+            Some(status) => {
+                if status.access_code != access_code {
+                    return TaskWriteResult::AccessDenied;
+                }
+                if is_client_request && status.client_modify == 0 {
+                    return TaskWriteResult::ClientModifyForbidden;
+                }
+            }
+            None => {
+                if access_code != 0 {
+                    return TaskWriteResult::AccessDenied;
+                }
+                if is_client_request {
+                    return TaskWriteResult::ClientModifyForbidden;
+                }
+            }
+        }
+        self.set_task_value(task_id, value);
+        TaskWriteResult::Applied {
+            sync_to_server: is_client_request,
+        }
+    }
+
+    /// Clears all non-zero task values whose `taskid_status.txt` `ClearFlag` matches `period`.
+    pub fn clear_by_period(&mut self, catalog: &QuestCatalog, period: TaskClearPeriod) -> usize {
+        let target_flag = period as i32;
+        let to_clear: Vec<u16> = self
+            .task_values
+            .keys()
+            .copied()
+            .filter(|&id| {
+                catalog
+                    .task_id_status(id)
+                    .is_some_and(|status| status.clear_flag == target_flag)
+            })
+            .collect();
+        for id in &to_clear {
+            self.task_values.remove(id);
+        }
+        to_clear.len()
+    }
+
+    /// Clears all non-zero task values whose `RecycleVersion` exceeds `current_version`.
+    pub fn apply_recycle_version(&mut self, catalog: &QuestCatalog, current_version: i32) -> usize {
+        let to_clear: Vec<u16> = self
+            .task_values
+            .keys()
+            .copied()
+            .filter(|&id| {
+                catalog.task_id_status(id).is_some_and(|status| {
+                    status.recycle_version > 0 && status.recycle_version > current_version
+                })
+            })
+            .collect();
+        for id in &to_clear {
+            self.task_values.remove(id);
+        }
+        to_clear.len()
     }
 
     #[must_use]
@@ -163,8 +254,78 @@ impl QuestStore {
         self.push_gtask_entries(catalog, &mut entries);
         self.push_main_event_entries(catalog, &mut entries);
         self.push_sub_event_entries(catalog, &mut entries);
-        self.push_repeatable_entries(&mut entries);
+        self.push_repeatable_entries(catalog, &mut entries);
         QuestLogView { entries }
+    }
+
+    /// Projects the `F11_left` category tree and `KUiTaskCan` acceptable / level-blocked quests.
+    #[must_use]
+    pub fn project_acceptable_quests(
+        &self,
+        catalog: &QuestCatalog,
+        player_level: i32,
+    ) -> QuestTaskCanView {
+        let categories = catalog.f11_left_tree();
+        let mut can_receive = Vec::new();
+        let mut cannot_receive = Vec::new();
+
+        let mut task_ids: BTreeSet<u16> = catalog.f11_right.keys().copied().collect();
+        task_ids.extend(catalog.gtask_main.keys().copied());
+
+        for task_id in task_ids {
+            if self.is_gtask_active(task_id) || self.is_gtask_finished(task_id) {
+                continue;
+            }
+            let detail = catalog.f11_right(task_id);
+            let main = catalog.gtask_main(task_id);
+            let mut required_level = detail.map(|d| d.level).unwrap_or(0);
+            if let Some(m) = main {
+                for cond_id in &m.ex_conditions {
+                    if let Some(cond) = catalog.gtask_condition(*cond_id) {
+                        if cond.kind.eq_ignore_ascii_case("Lv") {
+                            if let Ok(lv) = cond.values[0].trim().parse::<i32>() {
+                                required_level = required_level.max(lv);
+                            }
+                        }
+                    }
+                }
+            }
+            let level_blocked = required_level > 0 && player_level < required_level;
+            let name = main
+                .filter(|m| !m.name.is_empty())
+                .map(|m| m.name.clone())
+                .or_else(|| {
+                    catalog
+                        .f11_left(detail.map(|d| d.mother_id).unwrap_or(0))
+                        .map(|n| n.name.clone())
+                })
+                .unwrap_or_else(|| format!("GTask #{task_id}"));
+            let entry = AcceptableQuestView {
+                task_id,
+                mother_id: detail.map(|d| d.mother_id).unwrap_or(0),
+                name,
+                from_npc: main.map(|m| m.from_npc.clone()).unwrap_or_default(),
+                to_npc: main.map(|m| m.to_npc.clone()).unwrap_or_default(),
+                level: required_level,
+                target: detail.map(|d| d.target.clone()).unwrap_or_default(),
+                description: catalog.gtask_description(task_id),
+                prize_text: catalog.gtask_prize_summary(task_id),
+                action_point: detail.and_then(|d| d.action_points.first().cloned()),
+                can_accept: !level_blocked,
+                level_blocked,
+            };
+            if entry.can_accept {
+                can_receive.push(entry);
+            } else {
+                cannot_receive.push(entry);
+            }
+        }
+
+        QuestTaskCanView {
+            categories,
+            can_receive,
+            cannot_receive,
+        }
     }
 
     fn push_gtask_entries(&self, catalog: &QuestCatalog, entries: &mut Vec<QuestEntryView>) {
@@ -222,7 +383,7 @@ impl QuestStore {
             let Some(def) = catalog.main_events.get(&id) else {
                 continue;
             };
-            let status = if v == def.finish_step {
+            let status = if def.finish_step > 0 && v == def.finish_step {
                 QuestStatus::Completed
             } else {
                 QuestStatus::InProgress
@@ -296,7 +457,7 @@ impl QuestStore {
         }
     }
 
-    fn push_repeatable_entries(&self, entries: &mut Vec<QuestEntryView>) {
+    fn push_repeatable_entries(&self, catalog: &QuestCatalog, entries: &mut Vec<QuestEntryView>) {
         let capacity = self.task_value(REPEATABLE_COUNT_ID).max(0) as usize
             + usize::from(self.task_value(0x159) != 0);
         let mut emitted = 0usize;
@@ -304,16 +465,53 @@ impl QuestStore {
             if emitted >= capacity {
                 break;
             }
-            if self.task_value(base) == 0 {
+            let val0 = self.task_value(base);
+            if val0 == 0 {
                 continue;
             }
+            let val1 = self.task_value(base + 1);
+            let random_match = RandomTaskKind::from_type_id(val0).and_then(|kind| {
+                u32::try_from(val1)
+                    .ok()
+                    .and_then(|id| catalog.random_task(kind, id))
+            });
+            let event_match = match random_match {
+                Some(r) => r.event_id.and_then(|id| catalog.task_event(id)),
+                None => u32::try_from(val0)
+                    .ok()
+                    .and_then(|id| catalog.task_event(id)),
+            };
+
+            let title = random_match
+                .filter(|r| !r.title.is_empty())
+                .map(|r| r.title.clone())
+                .or_else(|| {
+                    event_match
+                        .filter(|e| !e.event_text.is_empty())
+                        .map(|e| e.event_text.clone())
+                })
+                .unwrap_or_else(|| format!("Nhiệm vụ tuần hoàn #{}", n + 1));
+            let description = random_match
+                .filter(|r| !r.task_text.is_empty())
+                .map(|r| r.task_text.clone())
+                .or_else(|| {
+                    event_match
+                        .filter(|e| !e.event_text.is_empty())
+                        .map(|e| e.event_text.clone())
+                })
+                .unwrap_or_default();
+            let hint = catalog
+                .task_info(base, val0)
+                .map(|entry| entry.task_info.clone())
+                .unwrap_or_default();
+
             entries.push(QuestEntryView {
                 family: QuestFamily::Repeatable,
                 quest_id: u32::from(base),
                 task_value_id: Some(base),
-                title: format!("REPEATABLE {}", n + 1),
-                description: String::new(),
-                hint: String::new(),
+                title,
+                description,
+                hint,
                 prize_text: String::new(),
                 action_point: None,
                 can_cancel: false,

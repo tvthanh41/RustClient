@@ -54,3 +54,39 @@ pub struct QuestEntryView {
 pub struct QuestLogView {
     pub entries: Vec<QuestEntryView>,
 }
+
+/// Tree node built from `\ui\Common\task\F11_left.txt` (`Mother == 0` roots).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuestCategoryNodeView {
+    pub id: u32,
+    pub name: String,
+    pub mother_id: u32,
+    pub value: String,
+    pub remark: String,
+    pub children: Vec<QuestCategoryNodeView>,
+}
+
+/// Acceptable / unavailable GTask entry projected for `KUiTaskCan` (`F11_right` + `gtask_main`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcceptableQuestView {
+    pub task_id: u16,
+    pub mother_id: u32,
+    pub name: String,
+    pub from_npc: String,
+    pub to_npc: String,
+    pub level: i32,
+    pub target: String,
+    pub description: String,
+    pub prize_text: String,
+    pub action_point: Option<QuestActionPoint>,
+    pub can_accept: bool,
+    pub level_blocked: bool,
+}
+
+/// Combined `KUiTaskCan` projection partitioned into acceptable vs level-blocked/locked quests.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuestTaskCanView {
+    pub categories: Vec<QuestCategoryNodeView>,
+    pub can_receive: Vec<AcceptableQuestView>,
+    pub cannot_receive: Vec<AcceptableQuestView>,
+}

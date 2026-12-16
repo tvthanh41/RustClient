@@ -1,6 +1,6 @@
 # TASK-23-05A: [SUBAGENT-05] Complete Quests (F11 tree/TaskCan/Triggers), `0x7c`/`0x7a` Dialogs & Map Search
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-23)
 - **Branch:** feat/FEAT-23-full-legacy-parity
 - **Estimate:** 4h — stop and re-plan before exceeding 6h
@@ -37,10 +37,10 @@ Expect: map, dialog, and quest tests pass, 0 failed.
 - `crates/jx2-screens/src/host.rs`, `crates/jx2-app/src/game_session.rs`, `crates/jx2-protocol/**`.
 
 ## Done when
-- [ ] `F11_left.txt` tree, `MainEvent` `finish_step`, repeatable task names, `KUiTaskCan`, `S2C 0x7c`/`C2S 0x53`, and Map/NPC search + panning are active
-- [ ] Scoped tests pass: `cargo test -p jx2-quest --lib`, `cargo test -p jx2-quest --test quest_catalog_tests --test quest_store_tests`, `cargo test -p jx2-nav --lib`, `cargo test -p jx2-app --test npc_dialog_session_tests --test quest_state_projection_tests`, `cargo test -p jx2-screens --test world_map_tests --test world_map_runtime_tests`
-- [ ] Scoped lint & format clean: `cargo clippy -p jx2-quest -p jx2-nav -p jx2-app -p jx2-screens --lib -- -D warnings` and `cargo fmt -p jx2-quest -p jx2-nav -p jx2-app -p jx2-screens -- --check`
-- [ ] Sweep: `"REPEATABLE "` stub formatting in `jx2-quest/src/store.rs` removed
+- [x] `F11_left.txt` tree, `MainEvent` `finish_step`, repeatable task names, `KUiTaskCan`, `S2C 0x7c`/`C2S 0x53`, and Map/NPC search + panning are active
+- [x] Scoped tests pass: `cargo test -p jx2-quest --lib`, `cargo test -p jx2-quest --test quest_catalog_tests --test quest_store_tests`, `cargo test -p jx2-nav --lib`, `cargo test -p jx2-app --test npc_dialog_session_tests --test quest_state_projection_tests`, `cargo test -p jx2-screens --test world_map_tests --test world_map_runtime_tests`
+- [x] Scoped lint & format clean: `cargo clippy -p jx2-quest -p jx2-nav -p jx2-app -p jx2-screens --lib -- -D warnings` and `cargo fmt -p jx2-quest -p jx2-nav -p jx2-app -p jx2-screens -- --check`
+- [x] Sweep: `"REPEATABLE "` stub formatting in `jx2-quest/src/store.rs` removed
 
 ## Log (one line per work session, maximum 5)
-- (Planned)
+- 2026-12-16: Completed via Swarm (`exec-12-r` / `fix-12-1` `gemini-4-hydrogen-high`, `review-12-2` `gemini-4-neon-high` APPROVED).

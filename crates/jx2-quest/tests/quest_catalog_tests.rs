@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use jx2_quest::{
     parse_action_points, ClientTriggerTable, GTaskConditionEntry, NpcQuestMarker,
     PlayerTriggerContext, QuestActionPoint, QuestCatalog, QuestFamily, QuestStore,
-    QUEST_MARKER_ACCEPT_SFX_ID, QUEST_MARKER_TURN_IN_SFX_ID,
+    QuestTriggerTables, RandomTaskKind, QUEST_MARKER_ACCEPT_SFX_ID, QUEST_MARKER_TURN_IN_SFX_ID,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 
@@ -459,4 +459,105 @@ fn real_pak_archives_load_all_quest_tables_and_triggers() {
         Some(NpcQuestMarker::Accept),
         "Vietnamese TCVN3 settings.pak client_trigger.txt must match Dã Tẩu"
     );
+
+    let trigger_tables = QuestTriggerTables::from_vfs(&vfs)
+        .expect("QuestTriggerTables::from_vfs must handle optional/present tables cleanly");
+    let _ = trigger_tables.len();
+    assert!(!catalog.f11_left_tree().is_empty(), "F11_left tree roots");
+}
+
+#[test]
+fn main_event_finish_step_precedence_and_non_overwrite() {
+    let mut catalog = QuestCatalog::default();
+    catalog.parse_task_info_bytes(
+        b"Index\tLevel\tTaskID\tTaskValue\tTaskInfo\r\n\
+          1\t1\t20\t2\tStep 2\r\n\
+          2\t1\t20\t7\tStep 7\r\n\
+          3\t1\t21\t9\tStep 9\r\n",
+    );
+    catalog.parse_main_event_desc_bytes(
+        b"EventID\tEventName\tEventDesc\tFinishStep\r\n\
+          20\tInferred Event\tDesc\t\r\n\
+          21\tExplicit Event\tDesc\t4\r\n\
+          22\tZero Event\tDesc\t0\r\n",
+    );
+    assert_eq!(catalog.main_event(20).unwrap().finish_step, 7);
+    assert_eq!(catalog.main_event(21).unwrap().finish_step, 4);
+    assert_eq!(catalog.main_event(22).unwrap().finish_step, 0);
+
+    // Calling parse_task_info_bytes afterwards must raise inferred finish_step on 20
+    // and populate 22, without overwriting explicit FinishStep=4 on 21.
+    catalog.parse_task_info_bytes(
+        b"Index\tLevel\tTaskID\tTaskValue\tTaskInfo\r\n\
+          4\t1\t20\t12\tStep 12\r\n\
+          5\t1\t21\t15\tStep 15\r\n\
+          6\t1\t22\t6\tStep 6\r\n",
+    );
+    assert_eq!(catalog.main_event(20).unwrap().finish_step, 12);
+    assert_eq!(catalog.main_event(21).unwrap().finish_step, 4);
+    assert_eq!(catalog.main_event(22).unwrap().finish_step, 6);
+}
+
+#[test]
+fn random_task_tables_and_quest_trigger_tables_parse_and_match() {
+    let mut catalog = QuestCatalog::default();
+    catalog.parse_random_task_talk_bytes(
+        b"TaskID\tTalkNpc\tTalkMap\tTaskText\r\n\
+          id\tnpc\tmap\tdesc\r\n\
+          5\tVillage Elder\t300\tSpeak to the Village Elder.\r\n",
+    );
+    catalog.parse_random_task_coll_bytes(
+        b"TaskID\tGoodsName\tGenre\tDetail\tParticular\tNum\tMapID\tValue\tTaskText\r\n\
+          id\tname\tg\td\tp\tnum\tmap\tval\tdesc\r\n\
+          8\t5 Corn Cakes\t1\t1\t1\t5\t\t100\tBring 5 Corn Cakes.\r\n",
+    );
+    assert_eq!(
+        catalog.random_task(RandomTaskKind::Talk, 5).unwrap().title,
+        "Village Elder"
+    );
+    assert_eq!(
+        catalog
+            .random_task(RandomTaskKind::Collect, 8)
+            .unwrap()
+            .title,
+        "5 Corn Cakes"
+    );
+
+    let mut triggers = QuestTriggerTables::default();
+    triggers.parse_command_bytes(
+        b"ID\tCommandType\tTargetMap\tTargetDisplayName\tScriptFile\tScriptFunc\r\n\
+          1\t0\t300\tMartial Instructor\t\\script\\a.lua\tfn_a\r\n",
+    );
+    triggers.parse_kill_bytes(
+        b"ID\tEventType\tTriggerType\tTargetName\tTargetMap\tTotalCount\tScriptFile\tScriptFunc\r\n\
+          2\t0\t1\tBandit\t300\t10\t\\script\\b.lua\tfn_b\r\n\
+          3\t0\t1\t\t\t1\t\\script\\c.lua\tfn_c\r\n",
+    );
+    triggers.parse_log_bytes(
+        b"ID\tTriggerType\tScriptFile\tScriptFunc\r\n\
+          201\t1\t\\script\\log.lua\tLeave_Game\r\n",
+    );
+    triggers.parse_rect_bytes(
+        b"ID\tTriggerType\tTargetMap\tRectLeftTopX\tRectLeftTopY\tRectRightBottomX\tRectRightBottomY\tScriptFile\tScriptFunc\r\n\
+          10\t0\t201\t100\t200\t150\t250\t\\script\\rect.lua\tfn_rect\r\n",
+    );
+    triggers.parse_time_bytes(
+        b"ID\tTriggerType\tTotalCount\tScriptFile\tScriptFunc\r\n\
+          50\t0\t56\t\\script\\time.lua\tOnTimer\r\n",
+    );
+
+    assert_eq!(triggers.len(), 6);
+    assert_eq!(triggers.command_trigger(1).unwrap().script_func, "fn_a");
+    assert_eq!(
+        triggers
+            .matching_command_triggers(300, "martial instructor")
+            .len(),
+        1
+    );
+    assert_eq!(triggers.matching_kill_triggers(300, "Bandit").len(), 2);
+    assert_eq!(triggers.matching_kill_triggers(400, "Wolf").len(), 1);
+    assert_eq!(triggers.matching_rect_triggers(201, 125, 225).len(), 1);
+    assert!(triggers.matching_rect_triggers(201, 160, 225).is_empty());
+    assert_eq!(triggers.log_triggers_by_type(1).len(), 1);
+    assert_eq!(triggers.time_trigger(50).unwrap().total_count, 56);
 }

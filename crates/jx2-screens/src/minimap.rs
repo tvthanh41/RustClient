@@ -12,6 +12,56 @@ pub const LEGACY_MINIMAP_HASH: u32 = 0xa1b1_d57c;
 pub const LEGACY_TIME_SETTING_INI_HASH: u32 = 0x16b2_be43;
 pub(crate) const SCRIPT_MINIMAP_LARGE: &str = "MinimapLarge()";
 pub(crate) const SCRIPT_WORLD_MAP_OPEN: &str = "WorldMapOpen()";
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire minimap flag/despos/pan script handlers in ScreenHost.
+pub(crate) const SCRIPT_MINIMAP_FLAG: &str = "MinimapToggleFlag()";
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire minimap flag/despos/pan script handlers in ScreenHost.
+pub(crate) const SCRIPT_MINIMAP_DES_POS: &str = "MinimapToggleDesPos()";
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire minimap flag/despos/pan script handlers in ScreenHost.
+pub(crate) const SCRIPT_MINIMAP_PAN: &str = "MinimapTogglePan()";
+
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): store MinimapControlState on ScreenHost and apply pan/flag offsets.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct MinimapControlState {
+    pub pan_offset_px: (i32, i32),
+    pub flag_mode: bool,
+    pub pan_enabled: bool,
+    pub des_pos_input_open: bool,
+    pub flag_mps: Option<(i32, i32)>,
+}
+
+#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire MinimapControlState transitions into ScreenHost.
+impl MinimapControlState {
+    pub(crate) fn toggle_flag_mode(&mut self) -> bool {
+        self.flag_mode = !self.flag_mode;
+        self.flag_mode
+    }
+
+    pub(crate) fn toggle_pan(&mut self) -> bool {
+        self.pan_enabled = !self.pan_enabled;
+        if !self.pan_enabled {
+            self.pan_offset_px = (0, 0);
+        }
+        self.pan_enabled
+    }
+
+    pub(crate) fn toggle_des_pos(&mut self) -> bool {
+        self.des_pos_input_open = !self.des_pos_input_open;
+        self.des_pos_input_open
+    }
+
+    pub(crate) fn step_pan(&mut self, dx: i32, dy: i32) {
+        self.pan_offset_px.0 = self.pan_offset_px.0.saturating_add(dx);
+        self.pan_offset_px.1 = self.pan_offset_px.1.saturating_add(dy);
+    }
+
+    pub(crate) fn reset_pan(&mut self) {
+        self.pan_offset_px = (0, 0);
+    }
+
+    pub(crate) fn set_flag_mps(&mut self, mps: Option<(i32, i32)>) {
+        self.flag_mps = mps;
+    }
+}
 
 const DEFAULT_SHICHEN_NAMES: [&str; 12] = [
     "Tý", "Sửu", "Dần", "Mão", "Thìn", "Tỵ", "Ngọ", "Mùi", "Thân", "Dậu", "Tuất", "Hợi",
@@ -508,8 +558,12 @@ pub(crate) fn bind_legacy_minimap_widgets(
     }
     set_widget_button(screen, "btnLargeMap", Some(SCRIPT_MINIMAP_LARGE));
     set_widget_button(screen, "btnWorldMap", Some(SCRIPT_WORLD_MAP_OPEN));
-    for btn in ["btnFlag", "btnDesPos", "btnPandMap"] {
-        set_widget_button(screen, btn, None);
+    for (btn, script) in [
+        ("btnFlag", SCRIPT_MINIMAP_FLAG),
+        ("btnDesPos", SCRIPT_MINIMAP_DES_POS),
+        ("btnPandMap", SCRIPT_MINIMAP_PAN),
+    ] {
+        set_widget_button(screen, btn, Some(script));
     }
     hide_exact_case_widgets(screen, "BtnFlag");
     for hidden in ["ImgPosBar", "ImgHideBtnBar", "btnExpandMap", "Arrow"] {
@@ -1002,5 +1056,53 @@ mod tests {
             minimap_jpg_mps_bounds(Some((96, 92)), Some(&wor), (576, 0)),
             None
         );
+    }
+
+    #[test]
+    fn legacy_minimap_binds_flag_des_pos_and_pan_scripts() {
+        let doc = jx2_ui::parse_layout(
+            b"[wndMain]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=200\nHeight=200\n\
+              [btnLargeMap]\n._WndType=WndButton\n._Parent=wndMain\n\
+              [btnWorldMap]\n._WndType=WndButton\n._Parent=wndMain\n\
+              [btnFlag]\n._WndType=WndButton\n._Parent=wndMain\n\
+              [btnDesPos]\n._WndType=WndButton\n._Parent=wndMain\n\
+              [btnPandMap]\n._WndType=WndButton\n._Parent=wndMain\n",
+            LEGACY_MINIMAP_HASH,
+        );
+        let doc = prepare_legacy_minimap_layout(&doc);
+        let mut shell = jx2_ui::DawnUiShell::new(
+            jx2_ui::LayoutLoader::from_docs(vec![doc]),
+            (800, 600),
+            Box::new(jx2_ui::widgets::MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_MINIMAP_HASH));
+        let screen = &mut shell.screens_mut()[0];
+        bind_legacy_minimap_widgets(screen, |_| true);
+
+        for (name, script) in [
+            ("btnFlag", SCRIPT_MINIMAP_FLAG),
+            ("btnDesPos", SCRIPT_MINIMAP_DES_POS),
+            ("btnPandMap", SCRIPT_MINIMAP_PAN),
+        ] {
+            let id = screen.tree.find(name).unwrap();
+            assert_eq!(
+                screen
+                    .tree
+                    .widget(id)
+                    .and_then(|w| w.props.get_text("Script"))
+                    .as_deref(),
+                Some(script)
+            );
+        }
+
+        let mut state = MinimapControlState::default();
+        assert!(state.toggle_flag_mode());
+        state.set_flag_mps(Some((1024, 2048)));
+        assert!(state.toggle_des_pos());
+        assert!(state.toggle_pan());
+        state.step_pan(16, -32);
+        assert_eq!(state.pan_offset_px, (16, -32));
+        assert!(!state.toggle_pan());
+        assert_eq!(state.pan_offset_px, (0, 0));
     }
 }
