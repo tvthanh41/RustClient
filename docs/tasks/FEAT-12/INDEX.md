@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 20 | 19 | 0 | 1 |
+| 21 | 19 | 0 | 2 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -20,6 +20,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-12-04](Task-12-04.md) | Wire click-to-move input, C2S 0x24/0x23 emission, and local prediction (parent plan) | TASK-12-02, TASK-12-03 | [x] Completed |
 | [TASK-12-05](Task-12-05.md) | Implement smooth visual position reconciliation and E2E seam tests (parent plan) | TASK-12-04 | [x] Completed |
 | [TASK-12-06](Task-12-06.md) | Full `object.txt` schema, `KObj` state/label consumers & `S2C 0x2d` unknown-object request | None | [ ] Planned |
+| [TASK-12-07](Task-12-07.md) | Parse ExtractedMap Region Graph & Cell Weights, Wire A* Hierarchical Routing, Add Typed MapTrafficKind::Sprite & Wire KObj Dynamic Obstacles | TASK-12-06 | [ ] Planned |
 
 ## Task-12-01 sub-tasks
 

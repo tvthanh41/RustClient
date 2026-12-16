@@ -15,7 +15,7 @@
   objdump -d -M intel --start-address=0x005f75b5 --stop-address=0x005f76a7 $exe
   objdump -d -M intel --start-address=0x005f8020 --stop-address=0x005f816d $exe
   ```
-- **Used by:** [TASK-22-64A](../tasks/FEAT-22/Task-22-64A.md), [TASK-22-64B](../tasks/FEAT-22/Task-22-64B.md), [TASK-22-64C](../tasks/FEAT-22/Task-22-64C.md)
+- **Used by:** [TASK-22-64A](../tasks/FEAT-22/Task-22-64A.md), [TASK-22-64B](../tasks/FEAT-22/Task-22-64B.md), [TASK-22-64C](../tasks/FEAT-22/Task-22-64C.md), R-14, TASK-12-07, TASK-15-45
 
 ---
 

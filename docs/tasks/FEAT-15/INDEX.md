@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 116 | 96 | 0 | 20 |
+| 117 | 96 | 0 | 21 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -122,3 +122,4 @@
 | [TASK-15-42](Task-15-42.md) | Wire Friends/Mail UI, Chat HUD Buttons & PAK-Backed Emote/Motion Pickers (`Origin: R-12A`) | [ ] Planned | [TASK-15-31](Task-15-31.md), [TASK-15-35](Task-15-35.md), [TASK-15-41](Task-15-41.md), [TASK-17-12](../FEAT-17/Task-17-12.md), [TASK-18-09](../FEAT-18/Task-18-09.md) |
 | [TASK-15-43](Task-15-43.md) | Wire PAK-Backed Guild/Tong Sub-Screens & UiTongTotem, Party Scroll, 11-Action Player Menu, Master-Prentice Refresh & Incoming Interactive Prompt (`Origin: R-12B`) | [ ] Planned | [TASK-15-42](Task-15-42.md), [TASK-17-13](../FEAT-17/Task-17-13.md), [TASK-17-14](../FEAT-17/Task-17-14.md) |
 | [TASK-15-44](Task-15-44.md) | Wire F11 KUiTaskCan & SCRIPT_QUEST_* Controls, NPC Talk Portrait Binding, DiceWeave/Bounty/Roll Payloads & Pop/LargeMsg Consumers (`Origin: R-13`) | [ ] Planned | [TASK-05-19](../FEAT-05/Task-05-19.md), [TASK-05-20](../FEAT-05/Task-05-20.md), [TASK-15-31](Task-15-31.md), [TASK-15-37](Task-15-37.md), [TASK-16-07](../FEAT-16/Task-16-07.md), [TASK-16-09](../FEAT-16/Task-16-09.md) |
+| [TASK-15-45](Task-15-45.md) | Wire WorldSearchCatalog & WorldMapSearchState, Regional map_links/map_traffic Overlays, Minimap Controls & PAK-Backed KUiInputPos (0xbbf575a6) (`Origin: R-14`) | [ ] Planned | [TASK-12-07](../FEAT-12/Task-12-07.md) |
