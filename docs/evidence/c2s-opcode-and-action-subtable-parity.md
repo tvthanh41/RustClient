@@ -23,7 +23,7 @@
   & $obj -d -M intel --start-address=0x0066c09c --stop-address=0x0066c106 $s  # C2S 0x68 -> 0x00c9ec4e
   & $obj -d -M intel --start-address=0x0066a264 --stop-address=0x0066a328 $s  # C2S 0x6a -> 0x00de8a5c
   ```
-- **Used by:** `R-06B`, `TASK-05-19-01`, `TASK-05-19-02`, `TASK-05-19-03`, `TASK-05-20-01`, `TASK-05-20-02`, `TASK-05-20-03`, `TASK-05-21`
+- **Used by:** `R-06B`, `TASK-05-19-01`, `TASK-05-19-02`, `TASK-05-19-03`, `TASK-05-20-01`, `TASK-05-20-02`, `TASK-05-20-03`, `TASK-05-21-01`, `TASK-05-21-02`
 
 ---
 
