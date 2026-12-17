@@ -37,7 +37,7 @@
   & $obj -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x00a2c976 --stop-address=0x00a2cb00 $s  # _PlayerBattleRankS emitter
   & $obj -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x01476880 --stop-address=0x014768a0 $s  # "_PlayerBattleRankS" string
   ```
-- **Used by:** `R-03`, `TASK-05-15-01`, `TASK-05-15-02`, `TASK-05-15-03`, `TASK-05-15-04`, `TASK-16-07-01`, `TASK-16-07-02`, `TASK-16-07-03`, `TASK-15-31`, `TASK-15-32`
+- **Used by:** `R-03`, `TASK-05-15-01`, `TASK-05-15-02`, `TASK-05-15-03`, `TASK-05-15-04`, `TASK-16-07-01`, `TASK-16-07-02`, `TASK-16-07-03`, `TASK-15-31-01`, `TASK-15-31-02`, `TASK-15-32`
 
 ---
 
