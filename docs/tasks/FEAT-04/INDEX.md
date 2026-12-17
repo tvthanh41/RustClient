@@ -17,7 +17,8 @@
 | **TASK-04-04** | Xây dựng cơ chế bắt tay bảo mật Handshake & Ping Heartbeat | 4.0h | P0 | `[x]` | [`Task-04-04.md`](Task-04-04.md) |
 | **TASK-04-05** | Xây dựng Client TCP bất đồng bộ bằng Tokio và NetworkSession | 4.5h | P0 | `[x]` | [`Task-04-05.md`](Task-04-05.md) |
 | **TASK-04-06** | Khắc phục toàn diện các lỗi nhị phân P0, P1, P2 trong FEAT-04 (jx2-net) | 4.5h | P0 | `[x]` | [`Task-04-06.md`](Task-04-06.md) |
-| **TASK-04-07** | Fix NetworkSession Heartbeat/Drop Task Leaks, Add DNS ToSocketAddrs Connect & Add Bishop 2FA (0x8a/0x5d/0x5e) + AntiPlug (C2S 0x49) Protocol Codecs | 4.0h | P2 | `[ ]` | [`Task-04-07.md`](Task-04-07.md) |
+| **TASK-04-07-01** | Fix NetworkSession Heartbeat TimedOut & Drop Task Leaks, Add DNS connect_host, and Document handshake.rs Mode != 0 Parity | 2.0h | P2 | `[ ]` | [`Task-04-07-01.md`](Task-04-07-01.md) |
+| **TASK-04-07-02** | Add Bishop 2FA (S2C 0x8a, C2S 0x5d/0x5e) and AntiPlug (C2S 0x49) Protocol Codecs | 2.0h | P2 | `[ ]` | [`Task-04-07-02.md`](Task-04-07-02.md) |
 
-**Tổng thời lượng ước tính:** ~29.0 giờ (7 sessions).
+**Tổng thời lượng ước tính:** ~29.0 giờ (8 sessions).
 

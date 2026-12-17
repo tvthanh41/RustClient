@@ -690,7 +690,7 @@ See [`docs/evidence/startup-auth-cipher-and-network-resilience.md`](startup-auth
 6. **Claim 6 Partially Confirmed:** `enable_identify_only` is hardcoded at `bishop_session.rs:570` and `game_transport.rs:256`, but legacy `rainbow.dll:0x100037ee` also hardcodes `IdentifyMode = 1` (`0x1000a779`: client-to-server `IdentifyCode` generator `0x10009280`, `verify = NULL`) on `CSocketClient::WaitForCipher`; exact 2021 repack parity.
 7. **Claim 7 Confirmed:** `install_root.rs:236-273, 496-497, 584` (`RealmEntry.addr: SocketAddr`), `BishopSession`, and `NetworkSession::connect` reject DNS hostnames (`0` `ToSocketAddrs` uses in `crates/`); legacy `rainbow.dll` imports `WS2_32.dll` ordinal 52 (`gethostbyname`, `6` xrefs `0x100087a4..0x10015ee8`) alongside ordinal 11 (`inet_addr`).
 8. **`U-GAP-8` is 100% CLOSED across `R-17` (Lua slice) + `R-18A` (Auth/Cipher slice).**
-9. **Output tasks:** `TASK-04-07` (`FEAT-04`), `TASK-15-48` (`FEAT-15`). Evidence: [`startup-auth-cipher-and-network-resilience.md`](startup-auth-cipher-and-network-resilience.md).
+9. **Output tasks:** `TASK-04-07-01`, `TASK-04-07-02` (`FEAT-04`), `TASK-15-48` (`FEAT-15`). Evidence: [`startup-auth-cipher-and-network-resilience.md`](startup-auth-cipher-and-network-resilience.md).
 
 ---
 
