@@ -16,7 +16,7 @@
   - PAK `\settings\game_setting.ini` (`settings_c.pak` / `shiina.pak`) — `141` bytes
 - **Confidence:** Observed — `Shiina.dll` `0x100c3e20..0x100c3f77` and `z_unpacked.exe` `0x641fa0` / `0x714530..0x714640` disassembly, shipped 2021 INI files, and `0`-hit sweeps across `z_unpacked.exe`, `represent3.dll`, and `crates/`. Derived — Rust seam audit (`main.rs`, `host.rs`, `sprites.rs`, `vfs.rs`, `config.rs`, `options.rs`, `login.rs`, `input.rs`, `context.rs`, `arena.rs`, `xtask/lib.rs`).
 - **Reproduce:** See §10.
-- **Used by:** [R-18B](../tasks/RESEARCH/R-18B.md), [TASK-01-05](../tasks/FEAT-01/Task-01-05.md), [TASK-03-04](../tasks/FEAT-03/Task-03-04.md), [TASK-02-04](../tasks/FEAT-02/Task-02-04.md), [TASK-19-08](../tasks/FEAT-19/Task-19-08.md)
+- **Used by:** [R-18B](../tasks/RESEARCH/R-18B.md), [TASK-01-05-01](../tasks/FEAT-01/Task-01-05-01.md), [TASK-01-05-02](../tasks/FEAT-01/Task-01-05-02.md), [TASK-01-05-03](../tasks/FEAT-01/Task-01-05-03.md), [TASK-03-04-01](../tasks/FEAT-03/Task-03-04-01.md), [TASK-03-04-02](../tasks/FEAT-03/Task-03-04-02.md), [TASK-03-04-03](../tasks/FEAT-03/Task-03-04-03.md), [TASK-03-04-04](../tasks/FEAT-03/Task-03-04-04.md), [TASK-03-04-05](../tasks/FEAT-03/Task-03-04-05.md), [TASK-02-04](../tasks/FEAT-02/Task-02-04.md), [TASK-19-08](../tasks/FEAT-19/Task-19-08.md)
 
 ---
 
@@ -193,6 +193,7 @@ All 8 sections observed across role folders:
 
 - **Counter-evidence for Claim 5:** legacy `UiConfig.ini` does NOT persist arbitrary window positions or chat filters. Real persistence targets are `UserData/uiCommon.ini` (`[Login]`, `[Options]`) and per-role `UserData/<role_dir>/UiConfig.ini` (`[Main]`, `[Player]`, `[QuickBar]`, `[ScriptAuto]`, plus `[ShortSkill]`, `[AutoMove]`, `[IbLastPay]`, `[UIMaster]`).
 - **Rust state:** `crates/jx2-app/src/combat_input.rs:116` (`ShortcutProfile::sampled_default`) is documented as the sampled `UiConfig.ini` shortcut profile; `host.rs:3736` passes `ShortcutProfile::new()`. `[ScriptAuto]` is persisted to `UserData/shortcuts.ini` (`host.rs:3738,3870`, `main.rs:327`) and audio to `UserData/audio.ini` (`jx2-audio/src/config.rs:7`), not to per-role `UiConfig.ini`. `OptionsScreen` toggles (`options.rs:347-353`: `hide_near_player`, `allow_exchange`, `light_switch`, `show_outfits`, `show_enhance`, `game_help`, `show_help`) are not persisted. `LoginScreen` persists `[login]` keys into `config.ini` (`login.rs:694-719`), not `uiCommon.ini`.
+- **Addendum (2026-12-17):** `host.rs:3736` intentionally stays `CombatInputRouter::new(ShortcutProfile::new())` per commit `5cd3809`. In live code, `host.rs:5190` runs `ItemScreenController::handle_input` (`crates/jx2-ui/src/item_screen.rs:1848-1885`) before `host.rs:6292`'s `ShortcutRuntime` (`world.shortcuts.trigger_key`), and `item_screen.rs:1852` handles `CombatAction::OpenScreen(3 | 4)` without focused-edit, modal, or `[ScriptAuto]` checks (`EditInteraction::handle_key` in `crates/jx2-ui/src/widgets/edit.rs:764` does not consume `F3`/`F4`). Switching to `sampled_default()` breaks `world_hotkeys_toggle_screens_display_flags_and_respect_focused_edit` and creates two sources of truth for F3/F4; `ShortcutRuntime` must remain the single source of truth.
 
 ### 4.4 `VSync` (Claim 7)
 
@@ -261,8 +262,14 @@ MaxMissileCount=50000
 
 | Task | Feature | Claims Addressed | Scope |
 | :--- | :--- | :--- | :--- |
-| [TASK-01-05](../tasks/FEAT-01/Task-01-05.md) | FEAT-01 | 1, 2, 3, 4 | `DiskFirst` mount in `load_world_bootstrap`; public package-INI PAK resolution (`EopiVip.ini`/`package.ini`) wired into `open_legacy_sprite_source` and `PakSpriteSource`; loose-disk hash index for `read_file_by_hash`/`contains_hash`; Unix GBK filename matching in `resolve_case_insensitive_child`. |
-| [TASK-03-04](../tasks/FEAT-03/Task-03-04.md) | FEAT-03 | 5, 6 | Lossless case/order-preserving `AppConfig` extra sections (preserving unknown `[Client]` keys); `UiCommonConfig` (`UserData/uiCommon.ini`) and per-role `RoleUiConfig` (`UserData/<role_dir>/UiConfig.ini`) atomic persistence; unify `[ScriptAuto]` with `UiConfig.ini` + `shortcuts.ini` fallback. |
+| [TASK-01-05-01](../tasks/FEAT-01/Task-01-05-01.md) | FEAT-01 | 2, 4 | Public `parse_package_ini_content` + `resolve_pak_paths_from_ini` in `jx2-vfs`; Unix GBK filename matching in `resolve_case_insensitive_child` (`encoding_rs`). |
+| [TASK-01-05-02](../tasks/FEAT-01/Task-01-05-02.md) | FEAT-01 | 3 | Lazy loose-disk hash index (`OnceLock<HashMap<u32, PathBuf>>`) for `read_file_by_hash` / `contains_hash` honoring `DiskFirst`/`PakFirst`. |
+| [TASK-01-05-03](../tasks/FEAT-01/Task-01-05-03.md) | FEAT-01 | 1, 2 | `DiskFirst` mount in `load_world_bootstrap`; wire `resolve_pak_paths_from_ini` into `PakSpriteSource::from_data_dir` (remove `PAK_NAMES`) and `open_legacy_sprite_source`. |
+| [TASK-03-04-01](../tasks/FEAT-03/Task-03-04-01.md) | FEAT-03 | 6 | Lossless case/order-preserving `AppConfig` INI parser/serializer preserving unknown `[Client]` keys (`CanOpenUrlWhenExit`). |
+| [TASK-03-04-02](../tasks/FEAT-03/Task-03-04-02.md) | FEAT-03 | 5 | `UiCommonConfig` (`UserData/uiCommon.ini`) and `RoleUiConfig` (`UserData/<role_dir>/UiConfig.ini`) atomic INI persistence in `jx2-app`. |
+| [TASK-03-04-03](../tasks/FEAT-03/Task-03-04-03.md) | FEAT-03 | 5 | Wire `UserData/uiCommon.ini` `[Options]` (`option_00..option_06`) persistence into `InstallRoot`, `OptionsScreen`, `ScreenHost`, and `main.rs`. |
+| [TASK-03-04-04](../tasks/FEAT-03/Task-03-04-04.md) | FEAT-03 | 5 | Wire `UserData/uiCommon.ini` `[Login]` recent-server slot persistence into `LoginScreen` and `ScreenHost`. |
+| [TASK-03-04-05](../tasks/FEAT-03/Task-03-04-05.md) | FEAT-03 | 5 | Wire per-role `UiConfig.ini` `[ScriptAuto]` persistence (with `shortcuts.ini` fallback) in `ScreenHost`. |
 | [TASK-02-04](../tasks/FEAT-02/Task-02-04.md) | FEAT-02 | 7, 8, 10 | Wire `winit` runtime IME activation (`set_ime_allowed`/`set_ime_cursor_area`/`set_ime_purpose`/`Ime::Disabled`); parse/wire `VSync` config into `RenderConfig` + `select_present_mode`; implement `PrintScreen`/`CapPath` screenshot capture (`%Y-%m-%d_%H-%M-%S`, `.jpg` q80 / `.png`). |
 | [TASK-19-08](../tasks/FEAT-19/Task-19-08.md) | FEAT-19 | 11 | Add macOS `.app` (`Info.plist`) and Linux `AppDir` (`.desktop` + `AppRun`) staging to `jx2-xtask::package_release` and CI artifact upload. |
 

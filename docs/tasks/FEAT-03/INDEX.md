@@ -7,7 +7,7 @@
 > - **Tài liệu tham chiếu cấp cao:** [`docs/features/FEAT-03-CONFIG-AND-DATA.md`](../../features/FEAT-03-CONFIG-AND-DATA.md)
 > - **Module gốc Kingsoft:** `engine.dll` / `Shiina.dll` (`KIniFile`, `KTabFile`, `ITabFile`)
 > - **Crate đích:** `crates/jx2-data`
-> - **Tổng thời lượng ước tính:** `16.0 giờ (4 tasks)`
+> - **Tổng thời lượng ước tính:** `18.0 giờ (8 tasks)`
 
 ---
 
@@ -18,7 +18,11 @@
 | **TASK-03-01** | Phase 1 | Cài đặt bộ phân tích `IniDocument` hoàn chỉnh theo chuẩn Kingsoft (`KIniFile`) | 3.5h | P0 | `[x] Completed` | [Task-03-01.md](Task-03-01.md) |
 | **TASK-03-02** | Phase 2 | Xây dựng bộ phân tích `TabDocument` hiệu năng cao (`KTabFile` - Flat Zero-Copy) | 4.0h | P0 | `[x] Completed` | [Task-03-02.md](Task-03-02.md) |
 | **TASK-03-03** | Phase 3 | Tích hợp Pipeline nạp VFS, tự động chuyển đổi Encoding & Bộ đệm Table Cache | 4.5h | P0 | `[x] Completed` | [Task-03-03.md](Task-03-03.md) |
-| **TASK-03-04** | Phase 4 | Lossless Case/Order-Preserving config.ini Serializer & Legacy uiCommon.ini / Per-Role UiConfig.ini Persistence | 4.0h | P2 | `[ ] Planned` | [Task-03-04.md](Task-03-04.md) |
+| **TASK-03-04-01** | Phase 4 | Make `AppConfig` INI Parsing & Serialization Lossless (Case/Order-Preserving + Unknown `[Client]` Keys) | 1.0h | P2 | `[ ] Planned` | [Task-03-04-01.md](Task-03-04-01.md) |
+| **TASK-03-04-02** | Phase 4 | Implement `UiCommonConfig` (`uiCommon.ini`) & `RoleUiConfig` (`UiConfig.ini`) Atomic Persistence in `jx2-app` | 1.5h | P2 | `[ ] Planned` | [Task-03-04-02.md](Task-03-04-02.md) |
+| **TASK-03-04-03** | Phase 4 | Wire `UserData/uiCommon.ini` `[Options]` Persistence into `InstallRoot`, `OptionsScreen`, `ScreenHost` & `main.rs` | 1.0h | P2 | `[ ] Planned` | [Task-03-04-03.md](Task-03-04-03.md) |
+| **TASK-03-04-04** | Phase 4 | Wire `UserData/uiCommon.ini` `[Login]` Recent-Server Persistence into `LoginScreen` & `ScreenHost` | 1.0h | P2 | `[ ] Planned` | [Task-03-04-04.md](Task-03-04-04.md) |
+| **TASK-03-04-05** | Phase 4 | Wire Per-Role `UiConfig.ini` `[ScriptAuto]` Persistence in `ScreenHost` | 1.5h | P2 | `[ ] Planned` | [Task-03-04-05.md](Task-03-04-05.md) |
 
 ---
 
