@@ -37,7 +37,7 @@
   & $obj -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x00a2c976 --stop-address=0x00a2cb00 $s  # _PlayerBattleRankS emitter
   & $obj -D -b binary -m i386:x86-64 -M intel --adjust-vma=0x400000 --start-address=0x01476880 --stop-address=0x014768a0 $s  # "_PlayerBattleRankS" string
   ```
-- **Used by:** `R-03`, `TASK-05-15`, `TASK-16-07`, `TASK-15-31`, `TASK-15-32`
+- **Used by:** `R-03`, `TASK-05-15-01`, `TASK-05-15-02`, `TASK-05-15-03`, `TASK-05-15-04`, `TASK-16-07`, `TASK-15-31`, `TASK-15-32`
 
 ---
 
@@ -217,3 +217,16 @@
    - **Expiry closes locally** (`0x006555c0(0)`) **without sending `C2S 0x53`** (current `npc_dialog.rs:267-277` wrongly emits choice `0` on timeout).
    - **`FirstBtn` (`+0x430`) sends `choice = 1`; `BtnClose` (`+0x6a4`) sends `choice = 0`** via `OperationRequest(0x87)` (`0x0041b164`) -> 6-byte `C2S 0x53` `[0x53, choice:u8, callback_id:u32 LE]`, guarded by one-shot `[+0xb30]`.
 3. **Rust seam:** `NpcDialogState` (`crates/jx2-app/src/npc_dialog.rs:258-295`) is the single source of truth (`TASK-15-32`); `host/alerts.rs` must stop duplicating countdown state and inverting choices (`FirstBtn`/`BtnClose`).
+
+---
+
+## Addendum (2026-12-17)
+
+1. **`KNpc::0x4a9a60` (`S2C 0x34` tags `0x0b`, `0x0c`, `0x0d`) exact slot indices (`observed`, `z_unpacked.exe` `0x004a9a60..0x004a9b00`, `0x00508b1b..0x00508bf3`):**
+   - `arg0 = 0` (tag `0x0b`, `0x00508b43`): writes `[npc + clamped_slot*2 + 0x2e0]` -> `EntityEquipment::extra_slots[clamped_slot]` (`0..=1`).
+   - `arg0 = 1` (tag `0x0c`, `0x00508b8d`): writes `[npc + clamped_slot*2 + 0x2e4]` -> `EntityEquipment::extra_slots[2 + clamped_slot]` (`2..=3`, correcting §5 table note `0/1`).
+   - `arg0 = 2` (tag `0x0d`, `0x00508bd7`): writes `[npc + clamped_slot*2 + 0x2e8]` -> `EntityEquipment::extra_slots[4 + clamped_slot]` (`4..=5`, correcting §5 table note `2/3`).
+   - In all three cases, `slot = ((value >> 12) & 0xf) as usize`, `clamped_slot = if slot >= 2 { 0 } else { slot }` (`0x004a9a84..0x004a9a8a`), and the stored 16-bit value is `value & 0x0fff`.
+2. **`S2C 0x28` `Talk` (`0x004be830`) vs `Say` (`0x004bebe0`) `b_str_id != 0` encoding (`observed`, `z_unpacked.exe` `0x004be97c..0x004be99b`, `0x004bea91..0x004beab0`, `0x004bed4f..0x004bedbe`):**
+   - `Talk` (`msg_type == 0`): splits the NUL-terminated string at `+0x0e..` on `'|'` (`0x7c`) and, when `b_str_id != 0`, converts each page token with `atoi` (`call DWORD PTR ds:0x85f718`) before passing the integer ID to `0x00457b40`.
+   - `Say` (`msg_type == 1`): when `b_str_id != 0`, reads a raw 4-byte LE `u32 str_id` directly at `+0x0e..+0x12` (`mov ecx, DWORD PTR [eax+0xe]` at `0x004bed63`), then reads pipe-separated options starting at `+0x12` (`add eax, 0x12` at `0x004bedb3`).
