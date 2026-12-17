@@ -16,7 +16,7 @@
   objdump -d -M intel --start-address=0x005e3f84 --stop-address=0x005e4b50 $exe
   objdump -d -M intel --start-address=0x006d76f5 --stop-address=0x006d7902 $exe
   ```
-- **Used by:** `R-15A`, `TASK-06-08`, `TASK-07-10`
+- **Used by:** `R-15A`, `TASK-06-08-01`, `TASK-06-08-02`, `TASK-06-08-03`, `TASK-06-08-04`, `TASK-07-10`
 
 ---
 
@@ -176,7 +176,10 @@
 
 | Task | Feature | Scope | Dependencies |
 | :--- | :--- | :--- | :--- |
-| [`TASK-06-08`](../tasks/FEAT-06/Task-06-08.md) | `FEAT-06` | S2C 0x60 server-frame day/night sync (`0x4e0890`), `set_hour_from_tick` fix, dynamic light config gate, rain/snow weather & lightning flash (`KWeatherRain`/`KWeatherSnow`), `KUiLoading` map-transition overlay (`0x6d76f5..0x6d7902`) | `TASK-15-33` |
+| [`TASK-06-08-01`](../tasks/FEAT-06/Task-06-08-01.md) | `FEAT-06` | S2C 0x60 server-frame day/night sync (`0x4e0890`) & `WorldMapScene::set_hour_from_tick` fix (`U-22-AMBIENT-1`) | `TASK-15-33-01` |
+| [`TASK-06-08-02`](../tasks/FEAT-06/Task-06-08-02.md) | `FEAT-06` | Gate 3D mesh `PointLights` on `RenderConfig::dynamic_light && OptionsRuntimeToggles::light_switch` (`U-VFX-2`) | `TASK-15-33-01`, `TASK-06-08-01` |
+| [`TASK-06-08-03`](../tasks/FEAT-06/Task-06-08-03.md) | `FEAT-06` | `WeatherTable` & `WorldGpuRenderer` `KWeatherRain` (`LifeTimeMin/Max`, `LenRate`, `FlareTime` flash) & `KWeatherSnow` | `TASK-06-08-02` |
+| [`TASK-06-08-04`](../tasks/FEAT-06/Task-06-08-04.md) | `FEAT-06` | `KUiLoading` map-transition loading overlay state in `ScreenHost` (`0x6d76f5..0x6d7902`) | `TASK-06-08-01` |
 | [`TASK-07-10`](../tasks/FEAT-07/Task-07-10.md) | `FEAT-07` | `BladeBinaryFile::parse` `+0x08`/`+0x0c` fix & `BladeTrail` unlit double-sided `BladeMtl` rendering, `DecorateModelInfo`/`DecorateEffectInfo` attachments, `Shadow.png` (`.png`/`.tga`/`.spr`) decoding & rotation/type, `color_adjustment.ini` status tinting, `AfterimageTrail` material preservation & multi-emitter blur, `.3e` track field renames | None |
 
 - **Out of scope:** Cosmetics / DDS `.spr` / 3D UI preview widgets (`R-15B`), weather/thunder audio (`R-16B`), `OptionsScreen` toggle persistence (`R-04` / `R-18B`).

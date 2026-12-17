@@ -20,5 +20,8 @@
 - [x] [`Task-06-07.md`](./Task-06-07.md) — Tích hợp `CameraController`, tương tác Click chuột trên bản đồ (`Screen -> World -> Region/Cell/Obstacle`), facade `WorldMapScene` và kiểm thử tích hợp toàn trình `jx2-render`.
 
 ### Phase 5: Legacy Parity Remediation (`R-15A`)
-- [ ] [`Task-06-08.md`](./Task-06-08.md) — Wire S2C 0x60 server-frame day/night sync, dynamic light config gate, rain/snow weather & lightning flash, and `KUiLoading` map transition overlay (`Origin: R-15A`, `Depends on: TASK-15-33-01`).
+- [ ] [`Task-06-08-01.md`](./Task-06-08-01.md) — Fix `WorldMapScene::set_hour_from_tick` & wire S2C 0x60 server-frame day/night sync (`Origin: R-15A`, `[Complexity: Medium]`, `Depends on: TASK-15-33-01`).
+- [ ] [`Task-06-08-02.md`](./Task-06-08-02.md) — Gate 3D mesh `PointLights` on `RenderConfig::dynamic_light && OptionsRuntimeToggles::light_switch` (`Origin: R-15A`, `[Complexity: Medium]`, `Depends on: TASK-15-33-01, TASK-06-08-01`).
+- [ ] [`Task-06-08-03.md`](./Task-06-08-03.md) — Extend `WeatherTable` & `WorldGpuRenderer` for `KWeatherRain` (`LifeTimeMin/Max`, `LenRate`, `FlareTime` flash) and `KWeatherSnow` (`Origin: R-15A`, `[Complexity: Medium]`, `Depends on: TASK-06-08-02`).
+- [ ] [`Task-06-08-04.md`](./Task-06-08-04.md) — Add `KUiLoading` map-transition loading overlay state (`0xf1a6_1d4b`) in `ScreenHost` (`Origin: R-15A`, `[Complexity: Medium]`, `Depends on: TASK-06-08-01`).
 
