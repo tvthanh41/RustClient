@@ -10,7 +10,7 @@
   - Client C2S/S2C & CoreShell: `objdump -D -M intel -b binary -m i386 --adjust-vma=0x400000 --start-address=0x5083d0 --stop-address=0x508495 z_unpacked.exe`; `--start-address=0x4e3e40 --stop-address=0x4e3eb8`; `--start-address=0x486af0 --stop-address=0x4870e0`; `--start-address=0x509c72 --stop-address=0x509e27`
   - Client UI: `--start-address=0x66c0c0 --stop-address=0x670900` (`KUiIbMainButton` / `KUiIbFrame`); `--start-address=0x755000 --stop-address=0x759e00` (`KUiResultPad` / `KUiIbOtherTypePad` / `KUiSilverPad` / `KUiNavigationPad`); `--start-address=0x6bec00 --stop-address=0x6bf600` (`KUiIbPreview`); `--start-address=0x78abd0 --stop-address=0x78ac60` (`KUiPersonInfo` refutation)
   - Server IBShop & currency: `objdump -D -M intel -b binary -m i386:x86-64 --adjust-vma=0x400000 --start-address=0x97a55c --stop-address=0x97ad4a SO2GameSvrD_unpacked.bin`; `--start-address=0x97ad4a --stop-address=0x97b400`; `--start-address=0x663f6e --stop-address=0x664100`; `--start-address=0x666012 --stop-address=0x666072`; `--start-address=0x53107e --stop-address=0x5311c0`
-- **Used by:** TASK-05-14, TASK-14-09, TASK-14-10, TASK-15-25, TASK-15-26
+- **Used by:** TASK-05-14-01, TASK-05-14-02, TASK-05-14-03, TASK-14-09, TASK-14-10, TASK-15-25, TASK-15-26
 
 ---
 
@@ -175,3 +175,15 @@ All 7 IBShop INIs are present in `data/*.pak` (`g_FileNameHash` verified byte-ex
 
 - **`U-IB-1` (Client-Side Yinpiao Wire Sync for `KPlayer+0x6684`/`+0x6688`):** Static `.text` scan of `z_unpacked.exe` found 0 S2C writers to `KPlayer+0x6684` (Little Yinpiao) and `KPlayer+0x6688` (Big Yinpiao) outside zero-init (`0x00488ca8`, `0x004897d1`) and `KPlayer::AddYinpiao` (`0x0048ae80`), whose sole caller `0x00495aa0` has 0 callers; meanwhile `SO2GameSvrD` maintains Yinpiao at `[player+0x871e8..+0x871f4]` and 0/159 shipped `ib.txt` rows use `WantItemType == 8 | 9`. **Hypothesis:** Yinpiao balance sync was removed or replaced by server-side/Lua dialog messaging in the 2021 repack, or uses an unverified `S2C 0x92`/`0x9b` blob. **Verification plan:** Capture a live GameServer session on an account with non-zero Little/Big Yinpiao while opening `KUiSilverPad` (Sort `0`) and inspect incoming S2C frames (`R-06A`).
 - **`U-IB-2` (`KUiIbPreview` 3D Try-On Renderer Internals):** `IB_试衣间.ini` (`0xe497f5d8`) layout and rotation/close widgets are resolved in §3, while multi-part cosmetic/weapon/mount/aura rendering inside `RolePreviewRenderer` is explicitly out of scope for `R-01` and owned by **`R-15B`**.
+
+---
+
+## Addendum (2026-12-17)
+
+Verified directly on canonical `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`) via `objdump -D -M intel -b binary -m i386 --adjust-vma=0x400000 --start-address=0x486ce0 --stop-address=0x4870e0 z_unpacked.exe` (`S2C 0x71` parser `0x00486ce0..0x004870dc`):
+
+- **Record loop & switch (`0x486d12..0x486d92`):** Record cursor starts at `pkt+0x09` (`0x486d12`) and iterates `pkt[6]` (`record_count`) times, switching on `rec[2] - 3` (`0..=7`, i.e., record types `3..=10`) via jump table `0x4870dc`; unknown record types jump directly to `0x4870ba`.
+- **Type `3` header minimum span (`0x486df0..0x486e2e`):** Reads NUL-terminated `name` starting at `rec+0x13` (`0x486df0`), calls `strlen` (`0x7aa300` at `0x486e03`), reads NUL-terminated `desc` at `rec + strlen(name) + 0x14` (`0x486e0e`), and reads `u8 flag_b` at `rec+0x04` (`0x486e1e`) and `u8 label_type` at `rec+0x03` (`0x486e26`). The minimum client-read Type `3` record length is therefore **`0x15`** (`0x13` header bytes + 2 NUL terminators).
+- **Strict `rec[0]` cursor advance (`0x4870ba..0x4870c3`):** Every loop iteration advances the record pointer strictly by `rec[0]` (`movzx ecx, BYTE PTR [eax]; add ecx, [ebp-0x14]`), so `SO2GameSvrD`'s `rec_len = 0x1d + strlen(name) + strlen(desc)` trailing padding in Type `3` records (§2.1) is naturally tolerated.
+- **Type `6` item component (`0x486f65..0x486fe0`):** Reads `u8 genre` (`+0x03`), `u8 detail` (`+0x04`), `u16 particular` (`+0x05`), `u32 count` (`+0x07`), `u32 param` (`+0x0b`), `u32 time_limit` (`+0x0f`), `u32 exp_mul` (`+0x14`), and `u32 jinjuan_mul` (`+0x18..+0x1c`), confirming exact `0x1c`-byte record span.
+- **Type `7..=10` currency component (`0x48709f..0x4870a9`):** Reads `u32 count` at `rec+0x07..+0x0b` (`mov ecx, [eax+0x7]`) inside the `0x1c`-byte server records.
