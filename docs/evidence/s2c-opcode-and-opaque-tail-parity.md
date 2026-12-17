@@ -27,7 +27,7 @@
   & $obj -d -M intel --start-address=0x004ee0c0 --stop-address=0x004ee130 $z  # S2C 0x9d
   & $obj -d -M intel --start-address=0x004ee390 --stop-address=0x004ee440 $z  # S2C 0xa4 -> 0x53d2d0
   ```
-- **Used by:** `R-06A`, `TASK-05-16`, `TASK-05-17`, `TASK-05-18`
+- **Used by:** `R-06A`, `TASK-05-16-01`, `TASK-05-16-02`, `TASK-05-16-03`, `TASK-05-17`, `TASK-05-18`
 
 ---
 
