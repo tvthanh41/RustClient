@@ -27,7 +27,7 @@
   & $obj -d -M intel --start-address=0x004ee0c0 --stop-address=0x004ee130 $z  # S2C 0x9d
   & $obj -d -M intel --start-address=0x004ee390 --stop-address=0x004ee440 $z  # S2C 0xa4 -> 0x53d2d0
   ```
-- **Used by:** `R-06A`, `TASK-05-16-01`, `TASK-05-16-02`, `TASK-05-16-03`, `TASK-05-17`, `TASK-05-18`
+- **Used by:** `R-06A`, `TASK-05-16-01`, `TASK-05-16-02`, `TASK-05-16-03`, `TASK-05-17-01`, `TASK-05-17-02`, `TASK-05-17-03`, `TASK-05-17-04`, `TASK-05-18`
 
 ---
 
@@ -239,3 +239,45 @@ All handler VAs and `G_N_S2C_PROTOCOL_SIZE` entries observed in `z_unpacked.exe`
 | Mail state/UI consumers (`0xa6` `S2cMailEvent`) | `R-12A` | Domain state & UI parity |
 | Guild/party `0x62` domain state consumers | `R-12B` | Domain state & UI parity |
 | Domain consumers of newly typed S2C packets | `R-07..R-18B` | Per-domain state/UI wiring |
+
+---
+
+## Addendum (2026-12-17) — `S2C 0x62` Wire Layouts for `ActiveUnhandled-23` & `BinaryNoOp-5`
+
+Disassembly of all 23 `ActiveUnhandled-23` handlers (`0x005a3610..0x005a5b20`), their callees (`0x005a5bd0..0x005a5f80`, `0x00603290..0x00603320`, `0x005a87c0`), and all 5 `BinaryNoOp-5` handlers in `z_unpacked.exe` (`SHA-256 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`) establishes exact client-read wire layouts (all frames use the 6-byte `VariableU32AtOffset1` header: `+0x00 0x62`, `+0x01..+0x05 wLen`, `+0x05 sub_cmd`):
+
+### `BinaryNoOp-5` (`0x04, 0x13, 0x21, 0x22, 0x23`)
+
+- `0x04` (`0x005a3960`), `0x13` (`0x005a46b0`), `0x22` (`0x005a4ef0`), `0x23` (`0x005a3980`): ignore packet body and immediately `ret 4`.
+- `0x21` (`0x005a4ed0`): reads `BYTE [pkt+6]` into an unused local `[ebp-0xc]` and `ret 4`.
+- All 5 are losslessly represented as `S2cNewTongHandler::BinaryNoOp { sub_cmd: u8, payload: Vec<u8> }` (`total_len = 6 + payload.len()`).
+
+### `ActiveUnhandled-23` Wire Layouts (Observed in `z_unpacked.exe`)
+
+Shared helper sizes verified by `rep movsd`/`movsb` and struct offsets: `0x5a5ee0` copies `0x17*4 + 1 = 93` B (`tong_info: [u8; 93]`); `0x5a5d10` / `0x5a5d80` copy `0xb*4 = 44` B (`duty_entry: [u8; 44]`, `0x2c` stride in `0x03` loop at `0x5a385c`); `0x5a5bd0` copies `3*4 = 12` B (`[u32; 3]`); `0x5a5e50` / `0x5a5d60` / `0x6032c0` / `0x6032e0` copy 32-byte `char[32]` strings; `0x603290` copies `0x51*4 = 324` B; `0x603300` copies `0x39*4 = 228` B.
+
+| Sub | Handler VA | Total Len (B) | Exact Wire Body (`+0x06..`) | CDC / Notes |
+| :---: | :--- | :--- | :--- | :--- |
+| `0x02` | `0x005a3610` | `101 + count*44` | `+0x06` `tong_info: [u8; 93]` (`0x5a5ee0`), `+0x63` `count: u16_le`, `+0x65` `duties: [u8; 44] * count` (`0x5a5d10`) | CDC `0x28` ×2 |
+| `0x03` | `0x005a3740` | `146 + count*44` | `+0x06` `reason: u8`, `+0x07` `header_triad: [u32; 3]` (`0x5a5bd0`), `+0x13` `tong_info: [u8; 93]` (`0x5a5ee0`), `+0x70` `extra_name: char[32]` (`0x5a5e50`), `+0x90` `count: u16_le`, `+0x92` `duties: [u8; 44] * count` (`0x2c` stride) | Switches `reason` `2/3/4` |
+| `0x09` | `0x005a3ed0` | `101 + count*44` | Identical to `0x02`: `+0x06` `[u8; 93]`, `+0x63` `count: u16_le`, `+0x65` `[u8; 44] * count` | CDC `0x28` |
+| `0x0d` | `0x005a4110` | `42` | `+0x06` `param: u32_le`, `+0x0a` `name: char[32]` | CDC `0x60`, `0x28` |
+| `0x10` | `0x005a41b0` | `51` | `+0x06` `duty_entry: [u8; 44]` (`0x5a5d80`), `+0x32` `action: u8` (switch `1..=4`) | CDC `0x60`, `0x28` |
+| `0x12` | `0x005a4690` | `6` | Empty body | CDC `0x58` |
+| `0x14` | `0x005a4710` | `38` | `+0x06` `name: char[32]` (`0x6032c0` & `0x5a5d60`) | — |
+| `0x17` | `0x005a4880` | `38` | `+0x06` `title: char[32]` (`0x5a5e50`) | — |
+| `0x19` | `0x005a4920` | `50` | `+0x06` `duty_entry: [u8; 44]` (`0x5a5d10`; `+0x26` is `duty_id` at entry `+0x20`) | — |
+| `0x1a` | `0x005a4990` | `42` | `+0x06` `duty_id: u32_le`, `+0x0a` `title: char[32]` (`0x5a87c0`) | — |
+| `0x1d` | `0x005a4d50` | `6` | Empty body (calls `0x5a5e80`) | — |
+| `0x1e` | `0x005a4da0` | `334` | `+0x06` `param: u32_le`, `+0x0a` `data: [u8; 324]` (`0x603290`; `+0x4a` passed to `0x5a5d60`) | — |
+| `0x1f` | `0x005a4e10` | `238` | `+0x06` `param: u32_le`, `+0x0a` `data: [u8; 228]` (`0x603300`) | — |
+| `0x20` | `0x005a4e40` | `38` | `+0x06` `name: char[32]` (`0x6032e0`) | CDC `0x60`, `0x28` |
+| `0x24` | `0x005a4090` | `6` | Empty body | CDC `0x60`, `0x28` |
+| `0x25` | `0x005a5920` | `175 + count*32` | `+0x06` `param: u32_le`, `+0x0a` `text_a: char[129]`, `+0x8b` `text_b: char[32]`, `+0xab` `count: u32_le`, `+0xaf` `entries: char[32] * count` | CDC `0x59` |
+| `0x26` | `0x005a4f10` | `46` | `+0x06` `param1: u32_le`, `+0x0a` `name: char[32]`, `+0x2a` `param2: u32_le` | CDC `0x5a` |
+| `0x27` | `0x005a5a10` | `42` | `+0x06` `name: char[32]`, `+0x26` `param: u32_le` | CDC `0x28` |
+| `0x29` | `0x005a56e0` | `70` | `+0x06` `name_a: char[32]`, `+0x26` `name_b: char[32]` | CDC `0x28` |
+| `0x2b` | `0x005a4a00` | `6` | Empty body | CDC `0x60`, `0x28` |
+| `0x2c` | `0x005a4aa0` | `6` | Empty body | CDC `0x60`, `0x28` |
+| `0x2d` | `0x005a4b50` | `41` | `+0x06` `name: char[32]`, `+0x26` `flags: [u8; 3]` | CDC `0x65` |
+| `0x33` | `0x005a53d0` | `10` | `+0x06` `param: u32_le` | CDC `0x69` |
