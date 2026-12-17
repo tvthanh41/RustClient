@@ -102,7 +102,7 @@
 | [TASK-15-24-25](Task-15-24-25.md) | Return to Login screen and tear down world shell on ExitToSelGame | [x] Completed | [TASK-15-24-02](Task-15-24-02.md), [TASK-15-12-02](Task-15-12-02.md) |
 | [TASK-15-24-26](Task-15-24-26.md) | Wire legacy KUiPlayerBar bottom HUD shortcuts for F3, F4, F5, F11, and System Menu | [x] Completed | [TASK-15-24-25](Task-15-24-25.md) |
 | [TASK-15-24-27](Task-15-24-27.md) | Hide Party HUD when Trade, F5 Skills, F11 Quest Log, or World Map is open | [x] Completed | [TASK-15-24-26](Task-15-24-26.md) |
-| [TASK-15-25](Task-15-25.md) | Spawn KUiIbMainButton (0xafbd6ec0) on world entry with CanOpenIbShop gating and fix Open("equipshop") routing | [ ] Planned | [TASK-14-09](../FEAT-14/Task-14-09.md) |
+| [TASK-15-25](Task-15-25.md) | Spawn KUiIbMainButton (0xafbd6ec0) on world entry with CanOpenIbShop gating and fix Open("equipshop") routing | [ ] Planned | [TASK-14-09-03](../FEAT-14/Task-14-09-03.md) |
 | [TASK-15-26](Task-15-26.md) | Replace synthetic IBShop overlay with legacy KUiIbFrame (0x7049267f) and child pads (Nav, OtherType, Silver, Result, Preview shell) | [ ] Planned | [TASK-15-25](Task-15-25.md) |
 | [TASK-15-27-01](Task-15-27-01.md) | Fix KUiInteractiveBar 14-button layout, visibility (BntJiaoHu/BntJiaoHu8/BntJiaoHu9), BtnJXDailyGuide/BntStateChess bindings, and BntJiaoHu10 Help collision | [ ] Planned | — |
 | [TASK-15-27-02](Task-15-27-02.md) | Fix KUiInteractiveBar target-player dispatch (BntJiaoHu3 AddFriend, BntJiaoHu5 ViewEquip, BntJiaoHu6 Follow) | [ ] Planned | [TASK-15-27-01](Task-15-27-01.md), [TASK-21-19-02](../FEAT-21/Task-21-19-02.md) |
