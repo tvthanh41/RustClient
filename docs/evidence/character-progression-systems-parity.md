@@ -4,7 +4,7 @@
 - **Date:** `2026-12-16`
 - **Confidence:** `observed` (disassembly of `z_unpacked.exe`, RTTI vtable/INI recovery, PAK hash scans across all 15 PAKs, and Rust source inspection).
 - **Reproduce:** `objdump -d -M intel` on `KCoreShell` (`vtbl 0x00860d84`: `GetGameData 0x0040eb70 / jt 0x004146f4`, `OperationRequest 0x00417780 / jt 0x0041ca88`, `vtbl+0x50 0x0041e560 / jt 0x00421668`), `S2C 0x34` tag `0x32` (`0x004e7cf6 -> KPlayerMomentum::SetMomentum 0x005aa600 -> CDC 0x0f @ 0x00632f45 -> KUiMomentum::OpenWindow 0x0070a620`), `KPlayerMeridian` (`0x0051da00..0x0051e0b0`), `KPlayerCollection` (`S2C 0x92 0x005cb820..0x005cba50`, `C2S 0x64 0x00507f80..0x00508160`), `S2C 0xa4` (`KPlayerCharm 0x0053d2d0 -> 0x0053cf60/0x0053d060/0x0053d120 -> CDC 0xc0`), `KFairManager` (`0x005b10f0`), `C2S 0x26` (`0x0050bd80`), `C2S 0x55` (`0x0050bdf0`), plus `g_FileNameHash` scan across all 15 PAKs.
-- **Used by:** `R-11`, `TASK-11-10`, `TASK-14-16`, `TASK-15-41`.
+- **Used by:** `R-11`, `TASK-11-10-01`, `TASK-11-10-02`, `TASK-11-10-03`, `TASK-14-16`, `TASK-15-41`.
 
 ---
 
@@ -121,3 +121,10 @@ Already read as row-count-only by `LeftPearlCatalog::load_from_vfs` (`crates/jx2
 | 4 | `\settings\item\left_pearl\left_pearl_quenchmaxnum.txt` | `max_quench_by_level` map | Parse level-indexed quench caps |
 | 5 | `\settings\item\left_pearl\left_pearl_disassembly.txt` | `disassembly_rows` only | Parse disassembly rules / outputs |
 | 6 | `\settings\item\left_pearl\left_pearl_disassembly_whitelist.txt` | `whitelist` ID set | Parse whitelist rules |
+
+---
+
+## Addendum (2026-12-17) — Momentum Opcode & Charm Clamping Verification
+
+1. **Momentum wire opcode (`S2C 0x32` sub `0x32`, not `S2C 0x34` tag `0x32`):** The VAs cited in §1/§1.1 (`0x004e78d6 -> 0x004e965c -> 0x004e7cf6`, `u32` at `+0x02`) belong to **`KProtocolProcess[0x32]`** (`0x004e7850`, `S2cPlayerAttrSync`, fixed 6 bytes `[0x32, attr_id: u8, value: i32]` with jump table `0x004e9594`: `0x004e9594 + 4 * 0x32 = 0x004e965c -> 0x004e7cf6`; cross-referenced in `combat-learned-skill-sync.md` and `ibshop-end-to-end-parity.md`). `S2C 0x34` (`S2cNpcTagValueSync`, `0x004eab50 -> 0x005087b0`, jump table `0x50a644`) carries `u16` pairs where tag `0x32` is already a confirmed base-stat slot (`0x2f..=0x33`).
+2. **Charm signed clamping (`S2C 0xa4`):** `0x0053d2d0 -> 0x0053cf60/0x0053d060/0x0053d120` reads signed `i32` little-endian values and clamps negative values to `0` (`clamp(0, 0x05f5_e0ff)` for categories/total; `clamp(0, 9_999)` for rank), matching existing `crates/jx2-world/tests/network_sync_tests.rs` (`-5i32 -> 0`).
