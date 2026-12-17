@@ -33,7 +33,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 | [TASK-13-17](Task-13-17.md) | Route mouse and hotkey actions into cast admission (parent plan) | TASK-13-15, TASK-13-16 | [x] Completed |
 | [TASK-13-18](Task-13-18.md) | Load selected combat assets in the original archive profile (parent plan) | TASK-13-15 | [x] Completed |
 | [TASK-13-19](Task-13-19.md) | Verify the combat loop through the session entry points | TASK-13-17, TASK-13-18 | [x] Completed |
-| [TASK-13-20](Task-13-20.md) | Wire F5 Skill/LiveSkill/QuickBar Expand-Lock & Standalone KUiBookAppendix (0xe4627a9b) (`Origin: R-04`) | [TASK-15-33](../FEAT-15/Task-15-33.md) | [ ] Planned |
+| [TASK-13-20](Task-13-20.md) | Wire F5 Skill/LiveSkill/QuickBar Expand-Lock & Standalone KUiBookAppendix (0xe4627a9b) (`Origin: R-04`) | [TASK-15-33-03](../FEAT-15/Task-15-33-03.md) | [ ] Planned |
 | [TASK-13-21](Task-13-21.md) | Wire Equipment Cooldown, Secondary Speed Modifiers & Roster/Status Payload Readers (`Origin: R-09`) | — | [ ] Planned |
 | [TASK-13-22](Task-13-22.md) | Wire Extended Cast Validation, Trap Targeting (-2), Skill Chaining & BurstMode Interrupt (`Origin: R-09`) | — | [ ] Planned |
 | [TASK-13-23](Task-13-23.md) | Unify ProcVm onto ScriptVm, Parse skill_adjust.txt, Resolve &ss_ Tokens & Status Tints (`Origin: R-09`) | — | [ ] Planned |

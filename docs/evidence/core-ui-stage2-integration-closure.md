@@ -19,7 +19,7 @@
   & $obj -d -M intel --start-address=0x007068e0 --stop-address=0x00706958 $z  # KUiPlayerInfoFrame F3 tabs
   & $obj -d -M intel --start-address=0x006ff005 --stop-address=0x006ff058 $z  # KUiExBag paging
   ```
-- **Used by:** `R-04`, `TASK-15-33`, `TASK-13-20`, `TASK-14-11`
+- **Used by:** `R-04`, `TASK-15-33-01`, `TASK-15-33-02`, `TASK-15-33-03`, `TASK-13-20`, `TASK-14-11`
 
 ---
 

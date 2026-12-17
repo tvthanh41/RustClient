@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 123 | 96 | 0 | 27 |
+| 125 | 96 | 0 | 29 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -111,8 +111,10 @@
 | [TASK-15-31-01](Task-15-31-01.md) | Wire `DoScriptAction::OpenWindow` drain & migrate `bounty`/`help`/`alerts` off fabricated `OpenUiSync` IDs (`0x001a`, `1001..=1003`) (`Origin: R-03`) | [ ] Planned | [TASK-16-07-02](../FEAT-16/Task-16-07-02.md), [TASK-16-07-03](../FEAT-16/Task-16-07-03.md) |
 | [TASK-15-31-02](Task-15-31-02.md) | Enforce authoritative `OpenUiSync` (`0x00..=0x15`) bounds & migrate `battlefield`/`arena` off fabricated `0x0018..=0x0019` (`Origin: R-03`) | [ ] Planned | [TASK-05-15-01](../FEAT-05/Task-05-15-01.md), [TASK-15-31-01](Task-15-31-01.md) |
 | [TASK-15-32](Task-15-32.md) | Unify S2C 0x7c KUiCountDown on NpcDialogState (seconds unit, FirstBtn=1/BtnClose=0, silent timeout) (`Origin: R-03`) | [ ] Planned | [TASK-15-31-02](Task-15-31-02.md) |
-| [TASK-15-33](Task-15-33.md) | Close Options, Login/Realm Paging, ConnectInfo & RoleSelect Stage-2 Integration Debt (`Origin: R-04`) | [ ] Planned | [TASK-15-31-02](Task-15-31-02.md) |
-| [TASK-15-34](Task-15-34.md) | Replace synthetic `alerts.rs` (`KUiCountDown` `0x9d3133c1`, `KUiFollowInfo*`) & `help.rs` (`KUiHelper/2/Trusteeship/Cdkey`) with real shipped PAK layouts (`Origin: R-05A`) | [ ] Planned | [TASK-10-15-02](../FEAT-10/Task-10-15-02.md), [TASK-10-15-03](../FEAT-10/Task-10-15-03.md), [TASK-15-29](Task-15-29.md), [TASK-15-32](Task-15-32.md), [TASK-15-33](Task-15-33.md) |
+| [TASK-15-33-01](Task-15-33-01.md) | Close `KUiOptions` Stage-2 Integration Debt (`OptionsRuntimeToggles`, `BtnHelp`, Resolution Dropdown) (`Origin: R-04`) | [ ] Planned | [TASK-15-31-02](Task-15-31-02.md) |
+| [TASK-15-33-02](Task-15-33-02.md) | Wire `KUiSelServer` Realm Paging, `KUiLogin` Mini-Keyboard Clicks & `KUiSelPlayer`/`KUiNewPlayer` Stage-2 Debt (`Origin: R-04`) | [ ] Planned | [TASK-15-33-01](Task-15-33-01.md) |
+| [TASK-15-33-03](Task-15-33-03.md) | Wire `KUiConnectInfo` `AccountAction` (`0x0a`/`0x0b`) and `SCRIPT_CONNECT_INFO_*` Handlers (`Origin: R-04`) | [ ] Planned | [TASK-15-33-02](Task-15-33-02.md) |
+| [TASK-15-34](Task-15-34.md) | Replace synthetic `alerts.rs` (`KUiCountDown` `0x9d3133c1`, `KUiFollowInfo*`) & `help.rs` (`KUiHelper/2/Trusteeship/Cdkey`) with real shipped PAK layouts (`Origin: R-05A`) | [ ] Planned | [TASK-10-15-02](../FEAT-10/Task-10-15-02.md), [TASK-10-15-03](../FEAT-10/Task-10-15-03.md), [TASK-15-29](Task-15-29.md), [TASK-15-32](Task-15-32.md), [TASK-15-33-01](Task-15-33-01.md) |
 | [TASK-15-35](Task-15-35.md) | Replace synthetic overlays on `parade_item.rs`, `friends.rs` & `mail.rs` with real PAK widgets (equip slots, `MemberList` & `OutBox` `WndEdit`) (`Origin: R-05A`) | [ ] Planned | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-10-17](../FEAT-10/Task-10-17.md), [TASK-15-27](Task-15-27.md) |
 | [TASK-15-36](Task-15-36.md) | Replace synthetic overlays on `crafting.rs`, `enhance.rs`, `collection.rs`, `left_pearl.rs` & `meridian.rs` with real PAK widgets (`Origin: R-05A`) | [ ] Planned | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-10-17](../FEAT-10/Task-10-17.md) |
 | [TASK-15-37](Task-15-37.md) | Replace synthetic overlays & fallback buttons on `arena.rs`, `battlefield.rs` & `bounty.rs` for present PAK layouts (`Origin: R-05A`) | [ ] Planned | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-15-31-02](Task-15-31-02.md) |
