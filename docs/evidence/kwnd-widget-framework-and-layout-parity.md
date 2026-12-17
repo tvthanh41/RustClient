@@ -8,7 +8,7 @@
   - Disassembly proofs: `objdump -d -M intel --start-address=<va_start> --stop-address=<va_stop> C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (VAs in §1–§4); inspect `represent3.dll` 2D UI `D3DRS_DESTBLEND` state usage (§5).
   - PAK & loader audit: parse all `491` `ui.pak` entries against `LayoutLoader::from_pak` (`crates/jx2-ui/src/shell/loader.rs:50-81`) and `load_all_layouts_from_pak` (`crates/jx2-ui/src/layout/loader.rs:28-44`).
   - Source census: scan `crates/jx2-ui/src/{layout/model.rs,widgets/registry.rs,widgets/scroll.rs,widgets/tooltip.rs,widgets/menus.rs,render/draw_list.rs,render/renderer.rs,shell/mod.rs,shell/loader.rs}` and `crates/jx2-screens/src/**`.
-- **Used by:** R-05B, TASK-10-15, TASK-10-16, TASK-10-17, TASK-10-18
+- **Used by:** R-05B, TASK-10-15-01, TASK-10-15-02, TASK-10-15-03, TASK-10-15-04, TASK-10-16, TASK-10-17, TASK-10-18
 
 ---
 
