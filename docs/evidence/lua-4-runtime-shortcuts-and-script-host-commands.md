@@ -14,7 +14,7 @@
   - `objdump -d -M intel --start-address=0x00577890 --stop-address=0x00577E80 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (bit/byte helpers)
   - `objdump -d -M intel --start-address=0x00641630 --stop-address=0x00644520 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (`Switch`, `PrintScreen`, `HoldCursor`, `SetFullWindow`, `SwitchScreen`, `CL_GetWorldPos`, `ReloadUI`, `UpdateWindow`, `Chat`)
   - Dump `TLua_Funcs` tables at `0x008f9dc8`, `0x008f9dd8`, `0x008f9e60`, `0x008f9ed8`, `0x008f9f18`, `0x008fa040`, `0x008fbce8` (8-byte `{ name_va, fn_va }` pairs); scan `script.pak` + `update_c.pak` + `ui.pak` decompressed Lua/INI text against the `270` unique legacy names.
-- **Used by:** [R-17](../tasks/RESEARCH/R-17.md), [TASK-18-11](../tasks/FEAT-18/Task-18-11.md), [TASK-18-12](../tasks/FEAT-18/Task-18-12.md)
+- **Used by:** [R-17](../tasks/RESEARCH/R-17.md), [TASK-18-11-01](../tasks/FEAT-18/Task-18-11-01.md), [TASK-18-11-02](../tasks/FEAT-18/Task-18-11-02.md), [TASK-18-11-03](../tasks/FEAT-18/Task-18-11-03.md), [TASK-18-12](../tasks/FEAT-18/Task-18-12.md)
 
 ## Claim-by-Claim Verdict Summary
 

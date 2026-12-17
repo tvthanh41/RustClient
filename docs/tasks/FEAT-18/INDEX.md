@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 19 | 15 | 0 | 4 |
+| 21 | 15 | 0 | 6 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -25,5 +25,7 @@
 | [TASK-18-02-01](Task-18-02-01.md) | Batch Low fidelity fixes — Lua 4.0 `tinsert`/`tremove` `t.n` sync and `/auto` full-width space normalization | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | — |
 | [TASK-18-09](Task-18-09.md) | Wire SwitchTarget::Pk (F9/Ctrl+H) & Consolidate pk.rs Spar/Enmity/PK-Mode Builders (`Origin: R-09`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | — |
 | [TASK-18-10](Task-18-10.md) | Wire Auto-Buff & Auto-Pickup Evaluators into GameSession::step_automation and /auto Command Toggles (`Origin: R-13`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | — |
-| [TASK-18-11](Task-18-11.md) | Harden Lua 4.0 runtime, add client-closure KLuaScript bindings, and complete KeyCode/VK mapping (`Origin: R-17`) | `[Complexity: High]` (`Hydrogen - High`) | `[ ]` Planned | [TASK-18-02-01](Task-18-02-01.md) |
-| [TASK-18-12](Task-18-12.md) | Wire ShortcutRuntime world/UI state, mouse shortcuts, remaining OpenTarget/SwitchTarget & ScriptHostCommand handlers in ScreenHost (`Origin: R-17`) | `[Complexity: High]` (`Hydrogen - High`) | `[ ]` Planned | [TASK-18-11](Task-18-11.md) |
+| [TASK-18-11-01](Task-18-11-01.md) | Harden Lua 4.0 compatibility layer (`%upvalue` snapshots, stdlib, numeric `tag()`, tag dispatch, bound-VFS `Include`) (`Origin: R-17`) | `[Complexity: High]` (`Hydrogen - High`) | `[ ]` Planned | [TASK-18-02-01](Task-18-02-01.md) |
+| [TASK-18-11-02](Task-18-11-02.md) | Register 20 client-closure `KLuaScript` bindings and add `OpenWindow` trailing arguments (`Origin: R-17`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-18-11-01](Task-18-11-01.md) |
+| [TASK-18-11-03](Task-18-11-03.md) | Complete `NAMED_VKS` (`0xDB..=0xDE`) and `KeyCode` (`PrintScreen`, `NumpadDecimal`, `F13..=F24`) mappings (`Origin: R-17`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | — |
+| [TASK-18-12](Task-18-12.md) | Wire ShortcutRuntime world/UI state, mouse shortcuts, remaining OpenTarget/SwitchTarget & ScriptHostCommand handlers in ScreenHost (`Origin: R-17`) | `[Complexity: High]` (`Hydrogen - High`) | `[ ]` Planned | [TASK-18-11-02](Task-18-11-02.md), [TASK-18-11-03](Task-18-11-03.md) |
