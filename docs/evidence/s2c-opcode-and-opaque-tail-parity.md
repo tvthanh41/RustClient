@@ -27,7 +27,7 @@
   & $obj -d -M intel --start-address=0x004ee0c0 --stop-address=0x004ee130 $z  # S2C 0x9d
   & $obj -d -M intel --start-address=0x004ee390 --stop-address=0x004ee440 $z  # S2C 0xa4 -> 0x53d2d0
   ```
-- **Used by:** `R-06A`, `TASK-05-16-01`, `TASK-05-16-02`, `TASK-05-16-03`, `TASK-05-17-01`, `TASK-05-17-02`, `TASK-05-17-03`, `TASK-05-17-04`, `TASK-05-18`
+- **Used by:** `R-06A`, `TASK-05-16-01`, `TASK-05-16-02`, `TASK-05-16-03`, `TASK-05-17-01`, `TASK-05-17-02`, `TASK-05-17-03`, `TASK-05-17-04`, `TASK-05-18-01`, `TASK-05-18-02`, `TASK-05-18-03`
 
 ---
 
@@ -281,3 +281,19 @@ Shared helper sizes verified by `rep movsd`/`movsb` and struct offsets: `0x5a5ee
 | `0x2c` | `0x005a4aa0` | `6` | Empty body | CDC `0x60`, `0x28` |
 | `0x2d` | `0x005a4b50` | `41` | `+0x06` `name: char[32]`, `+0x26` `flags: [u8; 3]` | CDC `0x65` |
 | `0x33` | `0x005a53d0` | `10` | `+0x06` `param: u32_le` | CDC `0x69` |
+
+---
+
+## Addendum (2026-12-17) — `S2C 0xa6` Mail Wire Layout Verification (`0x004ed9d0..0x004edb58`)
+
+Disassembly of `KProtocolProcess` handler `0x004ed9d0..0x004edb58` (jump table `0x004edb30`, `sub_cmd = BYTE [pkt+5]` in `1..=10`) and wrapper callees `0x00455900`, `0x00455b40`, `0x00455ba0` in `z_unpacked.exe` (`SHA-256 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`) establishes the exact `S2C 0xa6` (`VariableU32AtOffset1`, `[0xa6, wLen:u32_le, sub_cmd:u8]`) wire layouts:
+
+| `sub_cmd` | Jump Target -> Callee | Total Len (B) | Exact Wire Body (`+0x06..`) | Notes |
+| :---: | :--- | :--- | :--- | :--- |
+| `1` | `0x4edaee -> 0x455930` | `50` | `+0x06` `char[32]` recipient, `+0x26` `u32`, `+0x2a` `u32`, `+0x2e` `u32` | `SendResult` (`vtbl+0x1c`) |
+| `2` | `0x4eda5a -> 0x455900` | `>= 6` | Raw buffer pointer `pkt+0x06` forwarded to `vtbl+0x20` | `MailBodyRaw` (matches `mail.rs:18`; `social-friends-mail-chat-and-emotes-parity.md` §2.1 swapped `sub 2`/`sub 5` labels) |
+| `3` | `0x4eda11 -> 0x455b40` | `>= 10` | `+0x06` `u32` + `+0x0a` NUL-terminated string passed with `pkt+0x06` to `vtbl+0x2c` | `MailListRaw` |
+| `5` | `0x4eda2d -> 0x455ba0` | `>= 7` | `+0x06` single NUL-terminated `std::string` (`ds:0x85f54c`) passed to `vtbl+0x40` | `NewMailAnnounce` (matches `mail.rs:20`) |
+| `8` | `0x4eda76 -> 0x455f20` | `50` | `+0x06` `char[32]` item_or_sender, `+0x26` `u32`, `+0x2a` `u32`, `+0x2e` `u32` | `TakeOutAttachmentResult` (`vtbl+0x48`) |
+| `10` | `0x4edab2 -> 0x4560a0` | `50` | `+0x06` `char[32]` info, `+0x26` `u32`, `+0x2a` `u32`, `+0x2e` `u32` | `DeleteMailResult` (`vtbl+0x34`) |
+| `4, 6, 7, 9` (or `0` / `>10`) | `0x4edb2a` (`ret 8`) | `>= 6` | Ignored | Client no-op (C2S-only ops) |
