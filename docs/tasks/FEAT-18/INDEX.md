@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 21 | 15 | 0 | 6 |
+| 24 | 15 | 0 | 9 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -28,4 +28,7 @@
 | [TASK-18-11-01](Task-18-11-01.md) | Harden Lua 4.0 compatibility layer (`%upvalue` snapshots, stdlib, numeric `tag()`, tag dispatch, bound-VFS `Include`) (`Origin: R-17`) | `[Complexity: High]` (`Hydrogen - High`) | `[ ]` Planned | [TASK-18-02-01](Task-18-02-01.md) |
 | [TASK-18-11-02](Task-18-11-02.md) | Register 20 client-closure `KLuaScript` bindings and add `OpenWindow` trailing arguments (`Origin: R-17`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-18-11-01](Task-18-11-01.md) |
 | [TASK-18-11-03](Task-18-11-03.md) | Complete `NAMED_VKS` (`0xDB..=0xDE`) and `KeyCode` (`PrintScreen`, `NumpadDecimal`, `F13..=F24`) mappings (`Origin: R-17`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | — |
-| [TASK-18-12](Task-18-12.md) | Wire ShortcutRuntime world/UI state, mouse shortcuts, remaining OpenTarget/SwitchTarget & ScriptHostCommand handlers in ScreenHost (`Origin: R-17`) | `[Complexity: High]` (`Hydrogen - High`) | `[ ]` Planned | [TASK-18-11-02](Task-18-11-02.md), [TASK-18-11-03](Task-18-11-03.md) |
+| [TASK-18-12-01](Task-18-12-01.md) | Wire `ShortcutRuntime` VFS binding, world/UI state sync, `SayEmote` & `Open("help", arg)` in `ScreenHost` (`Origin: R-17`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-18-11-02](Task-18-11-02.md) |
+| [TASK-18-12-02](Task-18-12-02.md) | Handle remaining unowned `OpenTarget` (5) & `SwitchTarget` (4) variants and `SwitchToggle` `mode` in `ScreenHost` (`Origin: R-17`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-18-12-01](Task-18-12-01.md) |
+| [TASK-18-12-03](Task-18-12-03.md) | Wire unowned `ScriptHostCommand` handlers (`SetFullWindow`, `SwitchScreen`, `HoldCursor`, `PrintScreen`, `Set3D`, `SwitchPrivateMsgMode`, `MouseAction`) in `ScreenHost` & `main.rs` (`Origin: R-17`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-18-12-02](Task-18-12-02.md) |
+| [TASK-18-12-04](Task-18-12-04.md) | Complete `key_event_to_shortcut`, add `mouse_event_to_shortcut` & world-viewport mouse shortcut dispatch in `ScreenHost` (`Origin: R-17`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-18-11-03](Task-18-11-03.md), [TASK-18-12-03](Task-18-12-03.md) |
