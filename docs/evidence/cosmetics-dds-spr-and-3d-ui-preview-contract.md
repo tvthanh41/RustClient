@@ -85,8 +85,8 @@ All decoded fields (`WorldEntity::decoded_mantle`, `equipment.extra_slots`, `Wor
 | Rust Field / Concept | Legacy VA Chain | Exact Legacy Semantics | Data Table / Slots |
 | :--- | :--- | :--- | :--- |
 | `packed_23` / `WorldEntity::decoded_mantle` | `0x49a3c0 -> 0x49ab70 -> 0x4fb590` | **NOT a cloth mantle mesh.** Resolves **Weapon Effect Active** and attaches the `.3e` effect to `KNpcRes+0xe64` (`0x4fb590`). | `\settings\weaponeffect\weapon_effect_active_info.txt` (`0x5c150e`: `WeaponDetailType`, `ActiveAniOnHorse`, `ActiveAniNotOnHorse`, `ActiveSoundDelay`, `ActiveEffectDelay`, table at `0xb8aef0`). |
-| `equipment.extra_slots[0..6]` (`S2C 0x24` / `S2C 0x34` tag `0x0b`) | `0x4a9a60 -> 0x4fb180 -> 0x5f19d0` | **NOT a cloak.** Stores `3 x 2` decorative `.3e` effect slots (`kind = 0..2`, `slot = 0..1`), formatted via `0x8fb000..0x8fb040` as **`Cap_%d`, `Cloth_%d`, `Foot_%d`**. Resolves `U-2`. | `\settings\npcres\DecorateEffectInfo.ini` (`0xfddb46aa`, parsed by `TASK-07-10`). |
-| `WorldState::mount_aura` (`S2C 0x24` `+0xc3..+0xc7`) | `0x8fb060` | Mount aura decorative `.3e` effect slot formatted as **`Horse_%d`**. | `\settings\npcres\DecorateEffectInfo.ini` (`0xfddb46aa`, parsed by `TASK-07-10`). |
+| `equipment.extra_slots[0..6]` (`S2C 0x24` / `S2C 0x34` tag `0x0b`) | `0x4a9a60 -> 0x4fb180 -> 0x5f19d0` | **NOT a cloak.** Stores `3 x 2` decorative `.3e` effect slots (`kind = 0..2`, `slot = 0..1`), formatted via `0x8fb000..0x8fb040` as **`Cap_%d`, `Cloth_%d`, `Foot_%d`**. Resolves `U-2`. | `\settings\npcres\DecorateEffectInfo.ini` (`0xfddb46aa`, parsed by `TASK-07-10-03`). |
+| `WorldState::mount_aura` (`S2C 0x24` `+0xc3..+0xc7`) | `0x8fb060` | Mount aura decorative `.3e` effect slot formatted as **`Horse_%d`**. | `\settings\npcres\DecorateEffectInfo.ini` (`0xfddb46aa`, parsed by `TASK-07-10-03`). |
 | Wings (`翅膀`) | `0` hits in `z_unpacked.exe` and `represent3.dll` | **No separate wing subsystem.** Any wing visual is data-driven via `DecorateEffectInfo.ini` / `DecorateModelInfo.ini` slots. | — |
 
 ---

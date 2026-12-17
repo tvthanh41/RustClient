@@ -601,7 +601,7 @@ See [`docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md`
    - **`BladeBinaryFile::parse` (`fx.rs:695`):** Header offset bug caught against `represent3.dll 0x100130b0..0x100131f2` (`blade_media_t::load`): `num_frames` is at `+0x08` (not `+0x1c`) and `data_offset` is at `+0x0c`, with `0x94` (148 B) stride (`+0x00` frame time/flag, `+0x28` tip, `+0x34` base).
    - **Shadows:** `\image\player\Texture\Shadow.png` (`0x5952fa62`, 4,005 B PNG) IS present in `image.pak` & `shiina.pak`, and all 5 `shadow_{s,m,l,xl,long}.ini` point to it; `ensure_shadow_texture` (`world_renderer.rs:1776-1780`) rejects `.png` (`.tga`-only), forcing 100% radial blob fallback.
    - **`DecorateEffectInfo.ini` (`0xfddb46aa`):** Present at 255 KB (`settings.pak`), 304 KB (`update_c.pak`), and **388 KB (`shiina.pak`)**; loaded in `z_unpacked.exe` with 0 hits in `crates/`.
-4. **Output tasks:** `TASK-06-08-01..04` (`FEAT-06`), `TASK-07-10` (`FEAT-07`).
+4. **Output tasks:** `TASK-06-08-01..04` (`FEAT-06`), `TASK-07-10-01..05` (`FEAT-07`).
 
 ---
 

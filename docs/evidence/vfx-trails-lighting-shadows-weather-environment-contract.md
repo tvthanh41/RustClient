@@ -16,7 +16,7 @@
   objdump -d -M intel --start-address=0x005e3f84 --stop-address=0x005e4b50 $exe
   objdump -d -M intel --start-address=0x006d76f5 --stop-address=0x006d7902 $exe
   ```
-- **Used by:** `R-15A`, `TASK-06-08-01`, `TASK-06-08-02`, `TASK-06-08-03`, `TASK-06-08-04`, `TASK-07-10`
+- **Used by:** `R-15A`, `TASK-06-08-01`, `TASK-06-08-02`, `TASK-06-08-03`, `TASK-06-08-04`, `TASK-07-10-01`, `TASK-07-10-02`, `TASK-07-10-03`, `TASK-07-10-04`, `TASK-07-10-05`
 
 ---
 
@@ -180,6 +180,10 @@
 | [`TASK-06-08-02`](../tasks/FEAT-06/Task-06-08-02.md) | `FEAT-06` | Gate 3D mesh `PointLights` on `RenderConfig::dynamic_light && OptionsRuntimeToggles::light_switch` (`U-VFX-2`) | `TASK-15-33-01`, `TASK-06-08-01` |
 | [`TASK-06-08-03`](../tasks/FEAT-06/Task-06-08-03.md) | `FEAT-06` | `WeatherTable` & `WorldGpuRenderer` `KWeatherRain` (`LifeTimeMin/Max`, `LenRate`, `FlareTime` flash) & `KWeatherSnow` | `TASK-06-08-02` |
 | [`TASK-06-08-04`](../tasks/FEAT-06/Task-06-08-04.md) | `FEAT-06` | `KUiLoading` map-transition loading overlay state in `ScreenHost` (`0x6d76f5..0x6d7902`) | `TASK-06-08-01` |
-| [`TASK-07-10`](../tasks/FEAT-07/Task-07-10.md) | `FEAT-07` | `BladeBinaryFile::parse` `+0x08`/`+0x0c` fix & `BladeTrail` unlit double-sided `BladeMtl` rendering, `DecorateModelInfo`/`DecorateEffectInfo` attachments, `Shadow.png` (`.png`/`.tga`/`.spr`) decoding & rotation/type, `color_adjustment.ini` status tinting, `AfterimageTrail` material preservation & multi-emitter blur, `.3e` track field renames | None |
+| [`TASK-07-10-01`](../tasks/FEAT-07/Task-07-10-01.md) | `FEAT-07` | `BladeBinaryFile::parse` `+0x08`/`+0x0c` header offset fix (`0x100130b0..0x100131f2`) & `.3e` `EffectKeyTracks` field renames (`rotation_y_*`/`scale_xyz_*`/`visibility_*`/`rotation_pivot_*`) | None |
+| [`TASK-07-10-02`](../tasks/FEAT-07/Task-07-10-02.md) | `FEAT-07` | `BladeTrail` persistent growable vertex buffer, `blade_trail.wgsl` unlit double-sided alpha/screen-blend pipelines, `BladeMtl` texture loading & `.blade` frame sampling | `TASK-07-10-01` |
+| [`TASK-07-10-03`](../tasks/FEAT-07/Task-07-10-03.md) | `FEAT-07` | `DecorateEffectInfo.ini` (`0xfddb46aa`) parser & `DecorateModelInfo`/`DecorateEffectInfo` socket-attachment transforms and render seams | `TASK-07-10-02` |
+| [`TASK-07-10-04`](../tasks/FEAT-07/Task-07-10-04.md) | `FEAT-07` | Runtime `decode_png` for `Shadow.png` (`.png`/`.tga`/`.spr`) & unified `NpcResRegistry::shadow_config_for` → `EntityShadowDescriptor` (`ShadowConfig` rotation/type) | `TASK-07-10-03` |
+| [`TASK-07-10-05`](../tasks/FEAT-07/Task-07-10-05.md) | `FEAT-07` | `color_adjustment.ini` (`0x915953a5`, `/ 256.0`) status RGB tinting & `AfterimageTrail` `ghost.material` preservation / multi-emitter `.3e` blur parity | `TASK-07-10-04` |
 
 - **Out of scope:** Cosmetics / DDS `.spr` / 3D UI preview widgets (`R-15B`), weather/thunder audio (`R-16B`), `OptionsScreen` toggle persistence (`R-04` / `R-18B`).
