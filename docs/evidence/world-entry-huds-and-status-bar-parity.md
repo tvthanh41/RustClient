@@ -6,7 +6,7 @@
 - **Date:** 2026-12-16
 - **Confidence:** **observed** for all VAs, RTTI, PAK hashes, INI sections, SPR headers, and Rust source anchors; **derived** for Rust-to-legacy gap mapping
 - **Reproduce:** `objdump -d -M intel --start-address=0x623338 --stop-address=0x623392 z_unpacked.exe` (world-entry HUD census), `0x673b60..0x675be0` (`KUiInteractiveBar`), `0x67da70..0x680100` (`KUiRoleStatus`), `0x636980..0x638120` (`KUiSysMsgCentre`), `0x40eb70` / `0x40ae60` / `0x414990` (`KCoreShell` VT `0x00860d84`), `0x5a6b90..0x5a6df0` (`KEnergy` / `KAntiEnthrallment`); Kingsoft `g_FileName2Id` (`crates/jx2-vfs/src/hash.rs`) over `data/*.pak`
-- **Used by:** `TASK-21-19`, `TASK-15-27`, `TASK-15-28`, `TASK-15-29`, `TASK-15-30`
+- **Used by:** `TASK-21-19-01`, `TASK-21-19-02`, `TASK-15-27`, `TASK-15-28`, `TASK-15-29`, `TASK-15-30`
 
 ---
 
@@ -197,3 +197,19 @@ All 7 missing HUD INIs, `DefaultMessage.ini`, and 100% of referenced `.spr` file
 
 - **`U-HUD-1` (`KUiNoticeFuncZone` `Btn3V3` `OperationRequest(0xc6)` countdown wire source):** `Btn3V3` draws a `mm:ss` timer via `OperationRequest(0xc6)` (`0x0066b670`), whose backing 3v3 arena server packet is part of the unverified `S2C`/`C2S` arena protocol (`R-06A`/`R-06B`). **Impact:** `TASK-15-29` implements map-ID gating (`8000 | 6068`) and toggle dispatch for `Btn3V3` and leaves the `mm:ss` countdown label anchored to `TODO(FEAT-15-29)` / `U-HUD-1` until `R-06A` resolves the arena timer packet.
 - **`U-GAP-3` remaining non-HUD slice:** The 8 absent NVN/Killer/Dice INIs (`arena.rs`, `bounty.rs`) and `KUiHelper`/`KUiHelper2`/`KUiTrusteeship`/`KUiCountDown` remain owned by `R-05A`.
+
+---
+
+## Addendum (2026-12-17)
+
+Exact `z_unpacked.exe` disassembly checks (`objdump -d -M intel`, SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`) pinning two sub-contracts for `TASK-21-19-01` and `TASK-21-19-02`:
+
+1. **Equipped durability filters (`GetGameData 0x35`, `0x00411340..0x00411540`):**
+   - `0x004113eb`: calls `GetGenre` (`0x004b3820`) and skips items where `genre != 0`.
+   - `0x004113fa..0x00411412`: skips `detail == 0x6b` (`107`) or `detail == 0x70` (`112`).
+   - `0x0041141a..0x00411436`: the two indestructible/exempt helpers are `0x004b40a0` (`genre == 0 && (0x71..=0x75)`, armory/coats) and `0x004b40f0` (`genre == 0 && (0x77..=0x79)`), not a bitflag.
+   - `0x004114c5`: tracks the minimum percentage with strict `<` (`jge skip`) over slots `0..36`, so equal minimum percentages retain the lower slot index.
+2. **Client-side player follow threshold (`OperationRequest 0x10` `0x0040b28f` & `KNpc` follow loop `0x0058fcde..0x0058fe8f`):**
+   - `0x0040b314..0x0040b31e` sets NPC flag `0x20000` alongside `[local+0xbb4] = target_dwID` and `[local+0xbb8] = target_idx` after confirming target `kind == 5` (`NpcKind::Player`).
+   - When flag `0x20000` is active (`0x0058fdc1`), `0x0058fe06..0x0058fe28` checks Euclidean MPS distance `dist > 0x46` (**`70` MPS**) for non-kind-6 targets (players have `kind == 5`) before computing the step via `0x00510820` and issuing `SendCommand` (`0x0049ebd0`).
+   - `0x0058fd23`/`0x0058fd3a`: clears/stops when the target entity is missing or its `dwID` no longer matches `[local+0xbb4]`.
