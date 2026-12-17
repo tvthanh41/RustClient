@@ -14,7 +14,7 @@
   objdump -d -M intel --start-address=0x10001000 --stop-address=0x10002000 $rep
   objdump -d -M intel --start-address=0x10117400 --stop-address=0x10117980 $rep
   ```
-- **Used by:** `R-16A`, `TASK-08-10`, `TASK-10-20`
+- **Used by:** `R-16A`, `TASK-08-10-01`, `TASK-08-10-02`, `TASK-08-10-03`, `TASK-08-10-04`, `TASK-08-10-05`, `TASK-10-20`
 
 ---
 

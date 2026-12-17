@@ -14,7 +14,7 @@
   - `objdump -d -M intel --start-address=0x00689f90 --stop-address=0x00689fe3 z_unpacked.exe`
   - `objdump -d -M intel --start-address=0x0068a33b --stop-address=0x0068a36d z_unpacked.exe`
   - `objdump -d -M intel --start-address=0x0068b398 --stop-address=0x0068b3f5 z_unpacked.exe`
-- **Used by:** TASK-22-91, R-16A, TASK-08-10
+- **Used by:** TASK-22-91, R-16A, TASK-08-10-01, TASK-08-10-04
 
 ## 1. Legacy ASF RLE Decoder (`represent3.dll` `0x1000c130..0x1000c210`)
 
