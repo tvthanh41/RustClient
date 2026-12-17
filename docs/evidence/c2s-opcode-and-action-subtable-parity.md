@@ -23,7 +23,7 @@
   & $obj -d -M intel --start-address=0x0066c09c --stop-address=0x0066c106 $s  # C2S 0x68 -> 0x00c9ec4e
   & $obj -d -M intel --start-address=0x0066a264 --stop-address=0x0066a328 $s  # C2S 0x6a -> 0x00de8a5c
   ```
-- **Used by:** `R-06B`, `TASK-05-19`, `TASK-05-20`, `TASK-05-21`
+- **Used by:** `R-06B`, `TASK-05-19-01`, `TASK-05-19-02`, `TASK-05-19-03`, `TASK-05-20`, `TASK-05-21`
 
 ---
 
@@ -272,3 +272,15 @@ All server VAs observed in `SO2GameSvrD_unpacked.bin` `KProtocolProcess` ctor (`
 | `C2S 0x48` / `0x57` / `0x3d..=0x3f` UI/domain | `R-12B` | Guild `3` `Unsupported` domain state, Master-Prentice UI, Interactive UI |
 | `C2S 0x65` / `0x68` / `0x6a` / `0x52` UI/domain | `R-13` | `PlayerSelectResult` dialog, FightTeam Create/Join payload fields, Bounty/WantedBoss, RollAItem UI |
 | `C2S 0x2d` (`IdentifyItem`) UI | `R-08A` | Life-skill / item identification UI trigger |
+
+---
+
+## Addendum (2026-12-17)
+
+Direct `objdump -d -M intel` verification on canonical `z_unpacked.exe` (`SHA-256 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`) clarifies exact byte layouts for `C2S 0x4f` and `C2S 0x72` subs `0x00, 0x01, 0x0d`:
+
+- **`C2S 0x4f` (`PingEcho`, `0x004e41f0..0x004e4265`):** Copies 9 bytes from the incoming `S2C 0x73` buffer (`[ecx+0..+9]`), overwrites byte `0` with `0x4f` (`4e4219: mov byte ptr [ebp-0x10], 0x4f`), and sends `0x9` bytes (`4e422f: mov dword ptr [ebp-0x14], 0x9`). Exact 9-byte wire layout is `[0x4f, payload: [u8; 8]]` (corrects the 10-byte prose typo in §1 Claim 1).
+- **`C2S 0x72` (`FriendRelation`, `VariableU32AtOffset1`):**
+  - `sub 0x00` (`0x00418e7c..0x00418efd`): `[0x72, wLen:u32_le(11 + name_len), 0x00, param:u32_le(0), name_len:u8, name[name_len], 0x00]` (total `12 + name_len` B; `+0x05 = 0x00`, `+0x06..+0x0a = 0u32`, `+0x0a = strlen(name)`, `+0x0b.. = memcpy(name, len + 1)`).
+  - `sub 0x01` (`0x00418fa8..0x0041902f`): `[0x72, wLen:u32_le(11 + name_len), 0x01, reply_flag:u32_le, name_len:u8, name[name_len], 0x00]` (total `12 + name_len` B; `+0x06..+0x0a = (arg != 0 ? 1 : 2)` via `neg eax; sbb eax, eax; add eax, 2`).
+  - `sub 0x0d` (`0x0041983c..0x0041988f`): `[0x72, wLen:u32_le(6), 0x0d, flag:u8(0|1)]` (total `7` B; `419859: mov dword ptr [ebp-0x1394], 0x7`, `+0x05 = 0x0d`, `+0x06 = setne dl`).
