@@ -4,7 +4,7 @@
 - **Date:** `2026-12-16`
 - **Confidence:** `observed` (disassembly of `z_unpacked.exe`, PAK extraction via UCL NRV2B-8, and Rust source inspection).
 - **Reproduce:** `objdump -d -M intel` on `0x004e2a90..0x004e3b00` (`0x23/0x24`), `0x004e47b0..0x004e5310` (`0x25/0x26/0x27`), `0x0049d170..0x0049eb70` (`SendClientCommand`), `0x0049f6b0..0x0049f9a4` (`ProcessCommand`), `0x004a0e00..0x004a25e8` (`KNpc::Paint`), `0x005b2e70..0x005b3b10` (`KNpcTemplate::Init`), `0x005f4430..0x005f4800` (`KObjData::Load`), `0x004e6040..0x004e6130` & `0x00507d70` (`S2C 0x2d`), `0x005eaa80` (`KObj::SetState`), `0x004ec8c0` (`S2C 0x58`), plus `g_FileNameHash` scan across all 15 PAKs and loose client files.
-- **Used by:** `R-10`, `TASK-11-08`, `TASK-11-09`, `TASK-12-06`.
+- **Used by:** `R-10`, `TASK-11-08-01`, `TASK-11-08-02`, `TASK-11-08-03`, `TASK-11-08-04`, `TASK-11-09`, `TASK-12-06`.
 
 ---
 
@@ -160,3 +160,26 @@ Raw scan (`Select-String -Path crates/jx2-world/src/*.rs -Pattern "TODO\("`): **
 | `\settings\npcres\动作特效表.txt` | `0xe940cca2` | Absent from all 15 PAKs + loose disk | — | `0x00866c30` | `0x0047388b` | — (loader exists, file absent) | Rule-8 double-negation absent |
 | `\settings\obj\money_obj.txt` | `0x4e83b7eb` | Absent from all 15 PAKs + loose disk | — | `0x00875464` | `0x004f204d` | — (loader exists, file absent) | Rule-8 double-negation absent |
 | `\settings\obj\obj_name_color.ini` | `0x95c38bd1` | Absent from all 15 PAKs + loose disk | — | `0x00875480` | `0x004f2084` | — (fallback `0x008f9494` palette) | Rule-8 double-negation absent; fallback already matched in Rust `obj.rs:120` |
+
+---
+
+## Addendum (2026-12-17)
+
+Read-only `objdump -d -M intel` spot-checks on canonical `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`) pinning exact branch predicates for `TASK-11-08-01..04`:
+
+1. **`S2C 0x25` alive mismatch (`0x004e4872..0x004e4883`, `0x004e4a29..0x004e4aa4`):**
+   - `server_alive = ((flags1 >> 4) & 1) > 0`; `local_alive = !IsDoing(5) && !IsDoing(6)`.
+   - On `server_alive != local_alive`: `server_alive != 0` calls `SendCommand(9, 0, ...)` (`0x004e4a80`, jump-table entry `0x0049f893 -> 0x004a3f30`, which sets `KNpc+0xc3a = 100` at `0x004a3fc2` and `SetDoing(6)` / `Corpse` at `0x004a3fc9`); `server_alive == 0` calls `SendCommand(8, force=1)` (`0x004e4a9a`, `Death`).
+2. **`S2C 0x27` `cmd_state == 2` 14-state gate (`0x0049d35b..0x0049d4a6`):**
+   - Early-returns (blocks `OnSpecialSkill` `0x004a40f0`) if `IsDoing(state)` is non-zero for any of the 14 blocked states: `{2 (Walk), 5 (Death), 7 (Attack), 8 (Cast), 9 (Hurt), 10 (Knockdown), 11 (GetUp), 13 (SpecialSkill), 14 (Special1), 15 (Special2), 16 (Special3), 17 (RunAttack), 21 (Stall), 27 (RunAttackMagic)}`.
+   - Also early-returns if `(attr(0xc2) & 1) != 0` (`0x0049d46d..0x0049d486`) or `(attr(0xa8) >> 6) == 2` (`0x0049d488..0x0049d4a4`).
+3. **`S2C 0x27` `cmd_state == 0x0a` (`0x0049da77..0x0049daaf`), `0x10` (`0x0049e139..0x0049e14c`), `8`, `0x11`, `0x14`:**
+   - `cmd_state == 0x0a` calls `0x004a56e0` (`doing 12`) only when `IsDoing(0)` (`NpcDoing::None`) is true and the command queue (`+0x359c`, `0x004ae770`) is empty.
+   - `cmd_state == 0x10` checks `[ebp-0x14] != 0` (`KPlayer*` counterpart pointer, **not** `param2` at `[ebp-0x18]`) and calls `0x00422620(0x2)` (`HasFlag(0x2)` on `KNpc+0x3598`) with the return value discarded — **not** `SetFlag(0x2)` on `KNpc+0xf0` (`SetFlag` is `0x0048ef80(mask, bool)`). Effective no-op on entity state once the `0x2_0010` sink is removed.
+   - `cmd_state == 8` skips local-player burst when `param2 == 1 && flag != 0`.
+   - `cmd_state == 0x11` gates on `param2 > 0`, `HasSkill` (for the local player), and `skill_type == 25`.
+   - `cmd_state == 0x14` treats `param1 == -1` as an entity target (`EntityId(param2 as u32)`) and otherwise as ground MPS `(param1, param2)`.
+4. **`S2C 0x58` remote `KPlayer` sync (`0x004ec8c0..0x004ecb55`, `g_nProtocolSize[0x58]` at `0x008f76ec`):**
+   - Fixed length: `0x4d` = **77 bytes**.
+   - Wire layout: `+0x00 u8 opcode (0x58)`, `+0x01 u32 dw_id`, `+0x05 i32 field_05` (`+0x4c`), `+0x09 i32 field_09` (`+0x54`), `+0x0d i32 mps_x`, `+0x11 i32 mps_y`, `+0x15..+0x25 [u8; 16] reserved`, `+0x25 u32 has_extra`, `+0x29 u32 extra_id` (`+0x10c` via `0x004ef770`), `+0x2d..+0x4d [u8; 32]` NUL-terminated string (`+0x110`). `extra_id` (`+0x29`) and `name` (`+0x2d`) are read **only** when `has_extra != 0` (`0x004ec9fa..0x004eca39`).
+   - Allocates a `KPlayer` slot (`> 0`) in `g_PlayerSet` (`0x009be464`) via `0x00496fd0`/`0x00497220`, and when `KPlayer+0xf4 <= 0` spawns a `kind = 5` `KNpc`, sets `KNpc+0xf0` bits `0x200` (`0x004ecb15`) and `0x2` (`0x004ecb24`), and stores the `KNpc` index into `KPlayer+0xf4`.
