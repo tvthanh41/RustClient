@@ -19,7 +19,7 @@
   & $obj -d -M intel --start-address=0x007068e0 --stop-address=0x00706958 $z  # KUiPlayerInfoFrame F3 tabs
   & $obj -d -M intel --start-address=0x006ff005 --stop-address=0x006ff058 $z  # KUiExBag paging
   ```
-- **Used by:** `R-04`, `TASK-15-33-01`, `TASK-15-33-02`, `TASK-15-33-03`, `TASK-13-20`, `TASK-14-11`
+- **Used by:** `R-04`, `TASK-15-33-01`, `TASK-15-33-02`, `TASK-15-33-03`, `TASK-13-20-01`, `TASK-13-20-02`, `TASK-13-20-03`, `TASK-14-11`
 
 ---
 
@@ -190,3 +190,15 @@
 | `crates/jx2-screens/src/host/shop.rs` | 1 | `R-08B` |
 | `crates/jx2-screens/src/audio_director.rs` | 1 | `R-16B` |
 | `crates/jx2-screens/src/host/battlefield.rs` | 1 | `R-07` / `R-15A` |
+
+---
+
+## Addendum (2026-12-18)
+
+**Confidence:** `observed` (`z_unpacked.exe` SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`, `objdump -d -M intel`).
+
+- **`KUiBookAppendix` (`0xe4627a9b`, `m秘笈附页.ini`) trigger lifecycle inside `KUiSkillTree`:**
+  - `KUiBookAppendix::OpenWindow` (`0x007058d0`, allocating `0x3650` bytes and calling `0x00705640 -> 0x007050c0` with `"m秘笈附页.ini"` at `0x00896534`) has a single caller: `KUiSkillTree::Initialize` at `0x00705aba`. The instance pointer is stored at `KUiSkillTree+0xcd1c` (`0x00705abf`), attached via `AddChild` (`0x00705ad1`), and hidden initially (`[edx+0x34]` at `0x00705aeb`).
+  - `KUiSkillTree::SwitchPage(int nPage)` (`0x007048b0..0x007048ef`) compares `nPage == 2` (`0x007048c3`, F5 Tab 2 `KUiBook`): on Tab 2 it calls `Show()` (`[eax+0x30]` at `0x007048d5`) and refreshes `[eax+0x04]` (`0x007048ed`); on Tabs `0`, `1`, or `3` it calls `Hide()` (`[eax+0x34]` at `0x007048ea`).
+  - `KUiSkillTree::CloseWindow(bool bDestroy)` (`0x00705560..0x00705596`) closes `KUiBookAppendix` (`call 0x00705060` at `0x00705578`) whenever F5 closes.
+  - There is no standalone `BtnAppendix` / `BtnBookAppendix` button in `0xe6150d9f` (`\ui\第三版\秘笈.ini`); visibility is driven by F5 Tab 2 switching and F5 closing.
