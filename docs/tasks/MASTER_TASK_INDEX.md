@@ -15,7 +15,7 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-04** | TCP Network Transport & Sessions | 8 | 6 | 0 | 2 | [`docs/tasks/FEAT-04/INDEX.md`](FEAT-04/INDEX.md) |
 | **FEAT-05** | Protocol Codecs & Message Dispatcher | 38 | 13 | 0 | 25 | [`docs/tasks/FEAT-05/INDEX.md`](FEAT-05/INDEX.md) |
 | **FEAT-06** | 2.5D Isometric Map & WGPU Render | 11 | 7 | 0 | 4 | [`docs/tasks/FEAT-06/INDEX.md`](FEAT-06/INDEX.md) |
-| **FEAT-07** | 2D Sprites & 3D Character Paperdoll | 15 | 9 | 0 | 6 | [`docs/tasks/FEAT-07/INDEX.md`](FEAT-07/INDEX.md) |
+| **FEAT-07** | 2D Sprites & 3D Character Paperdoll | 18 | 9 | 0 | 9 | [`docs/tasks/FEAT-07/INDEX.md`](FEAT-07/INDEX.md) |
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 14 | 9 | 0 | 5 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 5 | 4 | 0 | 1 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 25 | 14 | 0 | 11 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) |
@@ -32,4 +32,4 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-21** | Live World Runtime Integration (Playable Client Assembly) | 26 | 24 | 0 | 2 | [`docs/tasks/FEAT-21/INDEX.md`](FEAT-21/INDEX.md) |
 | **FEAT-22** | Live Client Playability & Legacy Parity Remediation | 202 | 202 | 0 | 0 | [`docs/tasks/FEAT-22/INDEX.md`](FEAT-22/INDEX.md) |
 | **FEAT-23** | Full Legacy Parity & Missing Subsystems Remediation | 15 | 15 | 0 | 0 | [`docs/tasks/FEAT-23/INDEX.md`](FEAT-23/INDEX.md) |
-| **TOTAL** | **23 Major Subsystems** | **796** | **655** | **0** | **141** | |
+| **TOTAL** | **23 Major Subsystems** | **799** | **655** | **0** | **144** | |

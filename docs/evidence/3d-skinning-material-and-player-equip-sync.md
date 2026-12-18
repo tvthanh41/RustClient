@@ -10,7 +10,7 @@
   - `objdump -d -M intel --start-address=0x005087b0 --stop-address=0x00508b60 z_unpacked.exe`
   - `objdump -d -M intel --start-address=0x004e325a --stop-address=0x004e346c z_unpacked.exe`
   - `objdump -d -M intel --start-address=0x005f0970 --stop-address=0x005f0d35 z_unpacked.exe`
-- **Used by:** TASK-22-32A, TASK-22-32B, TASK-22-33A, TASK-22-33B, R-15B, TASK-07-11
+- **Used by:** TASK-22-32A, TASK-22-32B, TASK-22-33A, TASK-22-33B, R-15B, TASK-07-11-03
 
 Live symptoms (playtest 2026-12-09): character-select preview shows a huge red/white ribbon shooting from the hip, blocky hair buns, semi-transparent legs, grey neck; in-world the local player shows the default starter paperdoll, two giant sabers, and a vertical spike from the head.
 

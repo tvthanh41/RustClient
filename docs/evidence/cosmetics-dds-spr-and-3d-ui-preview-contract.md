@@ -13,7 +13,7 @@
   objdump -d -M intel --start-address=0x00763be0 --stop-address=0x00764760 $exe
   objdump -d -M intel --start-address=0x00761d8b --stop-address=0x00761ef0 $exe
   ```
-- **Used by:** `R-15B`, `TASK-07-11`, `TASK-10-19`, `TASK-15-46`
+- **Used by:** `R-15B`, `TASK-07-11-01`, `TASK-07-11-02`, `TASK-07-11-03`, `TASK-07-11-04`, `TASK-10-19`, `TASK-15-46`
 
 ---
 
@@ -141,6 +141,6 @@ All decoded fields (`WorldEntity::decoded_mantle`, `equipment.extra_slots`, `Wor
 
 | Task | Feature | Scope |
 | :--- | :--- | :--- |
-| [`TASK-07-11`](../tasks/FEAT-07/Task-07-11.md) | `FEAT-07` | Unified `SprFile::decode_frame_with_vfs` + 4 rejection sites; `weapon_effect_active_info.txt` (`packed_23`) + `Cap/Cloth/Foot/Horse` `DecorateEffectInfo` wiring; shared `Arc<NpcResRegistry>`; optional `portrait.ini`. |
+| [`TASK-07-11-01`](../tasks/FEAT-07/Task-07-11-01.md) .. [`TASK-07-11-04`](../tasks/FEAT-07/Task-07-11-04.md) | `FEAT-07` | Unified `SprFile::decode_frame_with_vfs` + 4 rejection sites (`01`); `weapon_effect_active_info.txt` + optional `portrait.ini` (`02`); `packed_23` + `Cap/Cloth/Foot/Horse` `DecorateEffectInfo` wiring (`03`); shared `Arc<NpcResRegistry>` (`04`). |
 | [`TASK-10-19`](../tasks/FEAT-10/Task-10-19.md) | `FEAT-10` | Register `KWndModel`, `KWndModel_Dice`, `KWndEffect` classes + `ModelView`/`EffectView` `ExternalQuad` specs via `DawnUiShell::set_model_view`/`set_effect_view`. |
 | [`TASK-15-46`](../tasks/FEAT-15/Task-15-46.md) | `FEAT-15` | Upgrade `RolePreviewRenderer` (full gear/cosmetics/live F3 equip/shared renderer) and wire `KUiIbPreview`, F3 Tab 2 `PetView`, `KWndNpcView`, `KWndModel`/`Dice`, `KWndEffect`. |
