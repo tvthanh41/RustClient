@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 23 | 19 | 0 | 4 |
+| 25 | 19 | 0 | 6 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -19,7 +19,6 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-12-03](Task-12-03.md) | Implement 8-dir A* pathfinder, DDA smoothing, and AutoMoveController (parent plan) | TASK-12-01 | [x] Completed |
 | [TASK-12-04](Task-12-04.md) | Wire click-to-move input, C2S 0x24/0x23 emission, and local prediction (parent plan) | TASK-12-02, TASK-12-03 | [x] Completed |
 | [TASK-12-05](Task-12-05.md) | Implement smooth visual position reconciliation and E2E seam tests (parent plan) | TASK-12-04 | [x] Completed |
-| [TASK-12-07](Task-12-07.md) | Parse ExtractedMap Region Graph & Cell Weights, Wire A* Hierarchical Routing, Add Typed MapTrafficKind::Sprite & Wire KObj Dynamic Obstacles | TASK-12-06-01 | [ ] Planned |
 
 ## Task-12-01 sub-tasks
 
@@ -67,3 +66,11 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-12-06-01](Task-12-06-01.md) | Parse Full 11-Column `object.txt` Schema & Implement `GroundObject` State/Label Core | None | [ ] Planned |
 | [TASK-12-06-02](Task-12-06-02.md) | Wire `GroundObject` Render Descriptors & Formatted Overhead Labels | TASK-12-06-01 | [ ] Planned |
 | [TASK-12-06-03](Task-12-06-03.md) | Add `C2sObjStateRequest` (`0x26/0x08`) & Wire Unknown `S2C 0x2d` Recovery | TASK-12-06-01 | [ ] Planned |
+
+## Task-12-07 sub-tasks
+
+| Task | Title | Depends on | Status |
+| :--- | :--- | :--- | :--- |
+| [TASK-12-07-01](Task-12-07-01.md) | Parse ExtractedMap Region Graph & Cell Weights and Add Typed MapTrafficKind::Sprite | None | [ ] Planned |
+| [TASK-12-07-02](Task-12-07-02.md) | Store ExtractedMap Routing Data on ObstacleGrid and Wire Hierarchical Cell-Weight A* | TASK-12-07-01 | [ ] Planned |
+| [TASK-12-07-03](Task-12-07-03.md) | Add ObstacleGrid Dynamic Overlay Layer and Wire Live KObj Dynamic Obstacles | TASK-12-06-01, TASK-12-07-02 | [ ] Planned |

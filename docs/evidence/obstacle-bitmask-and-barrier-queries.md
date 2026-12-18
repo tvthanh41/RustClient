@@ -4,7 +4,7 @@
 - **Date:** 2026-11-26
 - **Confidence:** `observed` (x86 disassembly of `z_unpacked.exe` and decompressed `Region_C.dat` PAK histograms across 651 regions in Maps 100 & 200)
 - **Reproduce:** `objdump -d -M intel --start-address=0x005e14a0 --stop-address=0x005e17e0 C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe` and `objdump -d -M intel --start-address=0x00553980 --stop-address=0x005540fb C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe`
-- **Used by:** TASK-12-01, TASK-12-02, TASK-12-03, R-14, TASK-12-07
+- **Used by:** TASK-12-01, TASK-12-02, TASK-12-03, R-14, TASK-12-07-03
 
 ---
 

@@ -4,7 +4,7 @@
 - **Date:** 2026-11-26
 - **Confidence:** `observed` (x86 disassembly of `z_unpacked.exe` plus decompressed `Extracted_Map_100.map`, `WorldPathInfo.txt`, and `WorldPathLimits.txt` from `Client-2021-Offline-Original\data\*.pak`)
 - **Reproduce:** `objdump -d -M intel --start-address=0x00505ea0 --stop-address=0x00506ed0 C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe` and `objdump -d -M intel --start-address=0x005f5d20 --stop-address=0x005f87a0 C:/Users/Thanh/AppData/Local/Temp/z_unpacked.exe`
-- **Used by:** TASK-12-03, TASK-12-04, R-14, TASK-12-07
+- **Used by:** TASK-12-03, TASK-12-04, R-14, TASK-12-07-01, TASK-12-07-02
 
 ---
 

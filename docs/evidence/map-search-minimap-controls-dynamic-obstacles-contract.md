@@ -4,7 +4,7 @@
 - **Sources:** `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (`19,681,280` bytes, SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`), `D:\Games\Volam\Client-2021-Offline-Original\data\*.pak` (`settings.pak`, `settings_c.pak`, `shiina.pak`, `update_c.pak`, `ui.pak`, `maps.pak`), RustClient workspace @ `fb3cf64` (`feat/FEAT-23-full-legacy-parity`)
 - **Confidence:** `observed` (disassembly of `z_unpacked.exe`, PAK hash/size/section verification, and Rust workspace source scans); `derived` for task boundary assignments
 - **Reproduce:** See §10 PowerShell + `objdump` + PAK verification commands
-- **Used by:** `R-14`, `TASK-12-07`, `TASK-15-45`
+- **Used by:** `R-14`, `TASK-12-07-01`, `TASK-12-07-02`, `TASK-12-07-03`, `TASK-15-45`
 
 ---
 
@@ -146,3 +146,12 @@ objdump -d -M intel --start-address=0x005ae4a0 --stop-address=0x005ae9e0 $exe
 objdump -d -M intel --start-address=0x005f7610 --stop-address=0x005f8550 $exe
 objdump -d -M intel --start-address=0x005f8f10 --stop-address=0x005f9890 $exe
 ```
+
+---
+
+## Addendum (2026-12-18)
+
+Direct `objdump` verification on canonical `z_unpacked.exe` (`83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`) for `TASK-12-07` decomposition:
+
+1. **`KRegion::AddObj` (`0x005ae603..0x005ae741`) & `0x005e1720` dynamic obstacle guard:** `0x005ae603` checks `cmp DWORD PTR [obj+0x218], 0; jle skip` before calling `KSubWorld::SetDynamicObstacle` (`0x004e06c0 -> 0x005e1720`). `0x005e1729..0x005e1735` validates `0 <= kind < 6` and writes `kind + 0x10` (`0x005e1784`). Therefore live `KObj` dynamic obstacles apply strictly for `m_nObstacle` in `1..=5` (`ObstacleKind::from_raw`).
+2. **`KAutoMove` hierarchical routing (`0x005f77a1..0x005f7ae7`):** `0x005f77d3..0x005f77fd` computes `is_long = ((start_x - goal_x)^2 + (start_y - goal_y)^2) > 200` in map-local grid cells; `0x005f7886..0x005f78c6` resolves `centroid(next_reg - 1)` via `0x005f97f0` in map-local grid cells (subtracted directly from `start_x`/`start_y` at `0x005f78c6..0x005f78db`), overrides target to `(goal_x, goal_y)` when `start_reg == next_reg` (`0x005f78a9..0x005f78c6`), and stops the regional hop once a popped node enters `next_reg` (`0x005f7ac2..0x005f7ae7`).
