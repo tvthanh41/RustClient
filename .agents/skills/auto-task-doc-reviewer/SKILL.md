@@ -1,13 +1,13 @@
 ---
 name: auto-task-doc-reviewer
-description: Autonomously reviews, clarifies, and splits planned task documents (`docs/tasks/FEAT-XX/Task-XX-YY[-ZZ].md`) using `gemini-web-bridge` MCP (`Neon`) for Task Doc Review/Hardening/Splitting and `swarm` (`Neon - High`) for Requirement Clarification and Doc-Diff Auditing. Prompts are generated from the single template `.agents/prompts/mcp-task-doc-review-template.md` so every resulting ticket is clear, accurate against live `crates/`, and one-pass executable by entry-level models (Hydrogen, DeepSeek Flash V4.1). Trigger when the user asks to review, harden, clarify, or split task docs (e.g., "review task doc 14-14", "review planned tasks in FEAT-14", or invokes `auto-task-doc-reviewer`).
+description: Autonomously reviews, clarifies, and splits planned task documents (`docs/tasks/FEAT-XX/Task-XX-YY[-ZZ].md`) using `gemini-web-bridge` MCP (`Neon`) for Task Doc Review/Hardening/Splitting and `swarm` (`gemini-pro-orchestrator-neon`) for Requirement Clarification and Doc-Diff Auditing. Prompts are generated from the single template `.agents/prompts/mcp-task-doc-review-template.md` so every resulting ticket is clear, accurate against live `crates/`, and one-pass executable by entry-level models (Hydrogen, DeepSeek Flash V4.1). Trigger when the user asks to review, harden, clarify, or split task docs (e.g., "review task doc 14-14", "review planned tasks in FEAT-14", or invokes `auto-task-doc-reviewer`).
 ---
 
 # Autonomous Task Doc Reviewer (MCP Reviewer + Swarm Auditor Protocol)
 
 When the user requests to review, harden, clarify, or split one or more planned task documents (e.g., `14-14`, `14-12..14-15`, or all planned tasks in `FEAT-14`) with `auto-task-doc-reviewer`, act strictly as the **Coordinator**. Do not perform deep task-doc audits, rewrites, or splits directly in the main conversation thread. Instead:
 - **Task Doc Review / Clarify / Split (MCP Reviewer):** Submit tasks to the **`gemini-web-bridge`** MCP server (`submit_task` + `get_task_status`), with prompts generated from the **MCP Prompt Template** below.
-- **Clarification & Diff Audit (`swarm`):** Orchestrate with **`swarm`** (`Neon - High`), keeping the same dual-backend hygiene as `auto-task-runner-v2`.
+- **Clarification & Diff Audit (`swarm`):** Orchestrate with **`swarm`** (`gemini-pro-orchestrator-neon`), keeping the same dual-backend hygiene as `auto-task-runner-v2`.
 
 > **Important:** Do **NOT** use `invoke_subagent` for this skill. Always use `gemini-web-bridge` for Task Doc Review/Updates/Splits and `swarm` for Clarification/Diff Auditing.
 
@@ -22,14 +22,14 @@ Before reviewing any task doc, run the following startup sequence:
 
 2. **Verify `swarm` (Clarifier & Diff Auditor):**
    - Call `swarm(action="title", title="Auto Task Doc Reviewer: <target>")`.
-   - Call `swarm(action="models", all=true)` and resolve **Neon - High** (exact match for Neon High).
-   - If `Neon - High` cannot be unambiguously matched, **STOP** and ask the user.
+   - Call `swarm(action="models", all=true)` and resolve **gemini-pro-orchestrator-neon** (exact match for `gemini-pro-orchestrator-neon`).
+   - If `gemini-pro-orchestrator-neon` cannot be unambiguously matched, **STOP** and ask the user.
 
 3. **Load the MCP prompt template:**
    - Read [`.agents/prompts/mcp-task-doc-review-template.md`](../../prompts/mcp-task-doc-review-template.md) once. If the file is missing or lacks **Template A — Review, Clarify & Split One Task Doc** / **Template B — Review, Clarify & Split a Batch of Task Docs**, **STOP** and report to the user.
 
 4. **Summary & Git Branch Safety Check:**
-   - Print a 1-line summary of the verified mappings (e.g., `MCP Doc Reviewer: <Neon> | Swarm Clarifier/Auditor: <Neon - High>`).
+   - Print a 1-line summary of the verified mappings (e.g., `MCP Doc Reviewer: <Neon> | Swarm Clarifier/Auditor: <gemini-pro-orchestrator-neon>`).
    - Run `git branch --show-current` and `git status --short`. Never commit directly on `main` (per `AGENTS.md`). If currently on `main`, **STOP** and ask the user whether to create/switch to a feature branch (e.g., `feat/FEAT-XX-<feature-name>`) before reviewing/editing task docs. Note any pre-existing unrelated dirty files so they are never staged.
 
 ## Task Discovery & Execution Hygiene
@@ -50,7 +50,7 @@ Before reviewing any task doc, run the following startup sequence:
 
 ## Model Routing
 
-Every MCP task doc review / revision run (Step 1 Review, Step 2 post-clarification rerun, Step 4 audit-fix rerun) runs on `<Neon>`. Never assign Hydrogen or Carbon to the MCP reviewer. Every `swarm` worker (Clarifier and Diff Auditor) runs on `<Neon - High>`.
+Every MCP task doc review / revision run (Step 1 Review, Step 2 post-clarification rerun, Step 4 audit-fix rerun) runs on `<Neon>`. Never assign Hydrogen or Carbon to the MCP reviewer. Every `swarm` worker (Clarifier and Diff Auditor) runs on `<gemini-pro-orchestrator-neon>`.
 
 ## MCP Prompt Template (Single Source)
 
@@ -97,16 +97,16 @@ For each queued task doc `<n>` (or batch `<n>`), execute the following state mac
   - `STATUS: UPDATED` or `STATUS: SPLIT` → proceed to **Step 3**.
   - `STATUS: FAILED` → report error/notes to the user and **STOP**.
 
-### Step 2: Spec Clarification (`swarm` `Neon - High`) — *Conditional*
+### Step 2: Spec Clarification (`swarm` `gemini-pro-orchestrator-neon`) — *Conditional*
 - **Trigger:** MCP reviewer returns `STATUS: NEEDS_CLARIFICATION`.
-- **Action:** Spawn `swarm(action="add", name="doc-clarify-<n>", model=<Neon - High>, workspace="inherit", brief=...)`.
+- **Action:** Spawn `swarm(action="add", name="doc-clarify-<n>", model=gemini-pro-orchestrator-neon, workspace="inherit", brief=...)`.
 - **Brief Payload:** The MCP reviewer's `QUESTIONS` + file paths to the task doc, feature spec (`docs/features/FEAT-XX-*.md`), cited evidence files, and relevant Rust files.
 - **Instruction to Clarifier:** Read-only (do **not** edit files). Answer every question concisely and strictly from project specifications, evidence files, and live `crates/` code; reply to `@coordinator`. If any question cannot be answered without guessing legacy behavior or user intent, state so explicitly.
 - **Cleanup & Resume:** Call `swarm(action="kill", name="doc-clarify-<n>")`. If any question remains unanswerable from project specs/evidence/code, **STOP** and ask the user. Otherwise resubmit `submit_task` on `<Neon>` using the same template as Step 1 with `[OPTIONAL: CLARIFICATIONS]` filled with the verified Q→A pairs, and poll until completion.
 
-### Step 3: Entry-Level Readiness & Diff Audit (`swarm` `Neon - High`) — *Conditional*
+### Step 3: Entry-Level Readiness & Diff Audit (`swarm` `gemini-pro-orchestrator-neon`) — *Conditional*
 - **Trigger:** MCP reviewer returns `STATUS: UPDATED` or `STATUS: SPLIT`. Track audit iteration `<i>` starting at `1`.
-- **Action:** Spawn `swarm(action="add", name="doc-audit-<n>-<i>", model=<Neon - High>, workspace="inherit", brief=...)`.
+- **Action:** Spawn `swarm(action="add", name="doc-audit-<n>-<i>", model=gemini-pro-orchestrator-neon, workspace="inherit", brief=...)`.
 - **Brief Payload:** Target task ID(s), `DECISION`, `COMPLEXITY_RECOMMENDATION`, `MODIFIED_FILES`, `CREATED_TASKS`, `REMOVED_FILES`, `ISSUES_FOUND_AND_FIXED`, `CHECKS`, and pointers to `docs/05_TASK_CREATION.md`, `docs/02_TASK_EXECUTION_FRAMEWORK.md` §6, and `docs/ENGINEERING_QUALITY_GATE.md` §2 & §8.
 - **Instruction to Auditor:** Read-only (do **not** modify any files). Inspect `git status --short`, `git diff`, and every modified/created task doc to verify:
   1. **Doc-only hygiene:** zero `.rs` files, `Cargo.toml`, `docs/features/*.md`, or frozen `RE-FINDINGS.md`/`GHIDRA-FINDINGS.md` were touched.
@@ -116,7 +116,7 @@ For each queued task doc `<n>` (or batch `<n>`), execute the following state mac
   Reply to `@coordinator` with strictly `STATUS: APPROVED` or `STATUS: CHANGES_REQUESTED`. When returning `STATUS: CHANGES_REQUESTED`, include `MAX_SEVERITY: CRITICAL | HIGH | MEDIUM | LOW` and an itemized list of defects tagged by severity (`[CRITICAL]`, `[HIGH]`, `[MEDIUM]`, or `[LOW]`).
 - **Cleanup:** Once the verdict is received, call `swarm(action="kill", name="doc-audit-<n>-<i>")`.
 
-### Step 4: Doc Fix Loop (MCP Reviewer <-> `swarm` `Neon - High` auditor) — *Conditional*
+### Step 4: Doc Fix Loop (MCP Reviewer <-> `swarm` `gemini-pro-orchestrator-neon` auditor) — *Conditional*
 - **Trigger:** Auditor returns `STATUS: CHANGES_REQUESTED`.
 - **Model:** Always `<Neon>`, for every revision iteration and every `MAX_SEVERITY` (no escalation).
 - **Guardrail:** Enforce a strict limit of **3 revision iterations** (`<i> = 1..3`) per task/batch. If still `STATUS: CHANGES_REQUESTED` after the 3rd revision's audit, **halt execution immediately** and report the unresolved issues to the user.
@@ -141,5 +141,5 @@ For each queued task doc `<n>` (or batch `<n>`), execute the following state mac
      - `SPLIT`: `git commit -m "docs(FEAT-XX): split TASK-XX-YY into atomic sub-tasks for entry-level execution"`
      - Batch: `git commit -m "docs(FEAT-XX): review and harden planned task docs (<ids>)"`
   4. Never run `git push` or `git merge` into `main` without explicit user consent.
-  5. Output a concise 1–2 line progress update naming the commit short SHA, verdict (`UPDATED` / `SPLIT`), resulting task ID(s) + Complexity, and exact models used (e.g., `✓ Split TASK-14-14 -> TASK-14-14-01..02 (<short-sha>) [MCP Reviewer: <Neon> | Swarm Auditor: <Neon - High>]`).
+  5. Output a concise 1–2 line progress update naming the commit short SHA, verdict (`UPDATED` / `SPLIT`), resulting task ID(s) + Complexity, and exact models used (e.g., `✓ Split TASK-14-14 -> TASK-14-14-01..02 (<short-sha>) [MCP Reviewer: <Neon> | Swarm Auditor: <gemini-pro-orchestrator-neon>]`).
   6. If this task was split, re-read any downstream queued task's updated `Depends on` line before proceeding. Continue immediately to the next queued task until all requested tasks are finished, then present a concise final summary table (Original Task | Verdict | Resulting Task(s) & Complexity | Commit) to the user.
