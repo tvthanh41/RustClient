@@ -24,7 +24,7 @@
 | [TASK-14-09-01](Task-14-09-01.md) | Sync IBShop Account Gold Coin & CollectionCoin (`S2C 0x34` `0x59..=0x5c`) in `jx2-world` | Medium | [ ] Planned | — |
 | [TASK-14-09-02](Task-14-09-02.md) | Parse IBShop `TimeLimit`, `DayLimit`, & multipliers and add purchase-gate helpers in `jx2-item` | Medium | [ ] Planned | — |
 | [TASK-14-09-03](Task-14-09-03.md) | Sync dynamic IBShop catalog (`S2C 0x74`/`0x71`/`0x32/0x24`), currencies, & per-unit checkout in `jx2-app` | Medium | [ ] Planned | [TASK-05-14-03](../FEAT-05/Task-05-14-03.md), [TASK-14-09-01](Task-14-09-01.md), [TASK-14-09-02](Task-14-09-02.md) |
-| [TASK-14-10](Task-14-10.md) | Wire vip_card.txt (KVipCardConfig) active-card evaluation (KPlayerTask 0xca4) and ActCheckCondition consumer | Medium | [ ] Planned | — |
+| [TASK-14-10](Task-14-10.md) | Wire vip_card.txt (KVipCardConfig) active-card evaluation (KPlayerTask 0xca4/0xca5/0xd28) and ActCheckCondition consumer | Medium | [ ] Planned | [TASK-14-09-03](Task-14-09-03.md) |
 | [TASK-14-11](Task-14-11.md) | Wire F3/F4 BtnHelp, F4 Max Carry Cap (attr 0x17) & F4 Ext-Bag (0x0fd2045a) Paging (`Origin: R-04`) | Medium | [ ] Planned | [TASK-15-33-01](../FEAT-15/Task-15-33-01.md), [TASK-21-19-01](../FEAT-21/Task-21-19-01.md) |
 | [TASK-14-12](Task-14-12.md) | Unify `EnhanceCatalog`/`ItemAttributeTables`, Wire `equip_enhancement`/`magic_desc` & Tooltip Metadata (`expire_time`/`bagua_suit_id`/`EquipRecycleTable`) (`Origin: R-07`) | Medium | [ ] Planned | [TASK-14-11](Task-14-11.md) |
 | [TASK-14-13](Task-14-13.md) | Load `equip_feed` (8 Tables) & `\settings\item\*` Display/Rule (12 Tables) Catalogs in `jx2-item` (`Origin: R-07`) | High | [ ] Planned | [TASK-14-12](Task-14-12.md) |

@@ -193,3 +193,15 @@ Verified directly on canonical `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe
 - **`txtLockRemainTime` formatting (`0x0066f4b3..0x0066f55e`):** Reads `secs = CoreShell->GetGameData(0x12, 0x339, 0)` (task `0x339` = `825`) and `plus = CoreShell->GetGameData(0x12, 0x33b, 0)` (task `0x33b` = `827`), splits `secs` into `h = secs / 3600`, `m = (secs % 3600) / 60`, `s = secs % 60`, and formats with `"+%02d:%02d:%02d"` (`VA 0x0088e38c`) when `plus != 0` or `"%02d:%02d:%02d"` (`VA 0x0088c988`) when `plus == 0`, then writes to `txtLockRemainTime` (`[this+0x818]`).
 - **`CanOpenIbShop` tick gate & auto-close (`0x0066f563..0x0066f5b3`):** Calls `CanOpenIbShop()` (`0x0066c0c0`); when non-zero, enables `BtnOpen` (`[this+0x194]`); when zero, disables `BtnOpen` and calls `KUiIbFrame::CloseWindow(0)` (`0x0066ede0`).
 - **`BtnLockStore` click (`0x0066c1a0..0x0066c260`):** Toggles the `BtnLockStore` checkbox (`[this+0x3c0]`) and queries `CoreShell->vtable+0x44` to open the storage-lock/password prompt when locked or trigger lock when unlocked with a password set.
+
+---
+
+## Addendum (2026-12-18)
+
+Verified directly on canonical `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`) via `objdump -D -M intel -b binary -m i386 --adjust-vma=0x400000 --start-address=0x4441a0 --stop-address=0x444380 z_unpacked.exe` and `--start-address=0x429600 --stop-address=0x429665`:
+
+- **VIP card ID getter (`0x00444310..0x00444335`):** Reads `KPlayerTask` **`0x0ca4` (`3236`)** (`push 0xca4; call 0x48bb70`) — this is the player's **active VIP card ID** (`VipCardEntry::id`, `1..=12`), not the activation timestamp.
+- **VIP card activation timestamp getter (`0x00444340..0x00444365`):** Reads `KPlayerTask` **`0x0ca5` (`3237`)** (`push 0xca5; call 0x48bb70`) — this is the **activation Unix timestamp** (seconds).
+- **Active `vip_card.txt` check (`0x004441a0..0x0044427e`, arg `card_id`):** Checks non-null player pointer (`[ecx] != 0`) and system switch `0xd` (`0x49b500(0xd) -> 0x49b630 != 0`). When `card_id == 0` (as called from `KActivityCondition::Check` at `0x00429611: push 0x0`), calls `0x00444310` (task `0x0ca4`) and looks up `KVipCardConfig::Find(id)` (`0x00444100`). Rejects (`return 0`) if missing or `card->switch (+0x4) != 1`. When `card_id != 0`, returns `1` once existence and `switch == 1` pass. When `card_id == 0`, calls `0x00444340` (task `0x0ca5`), rejects if `activate_time <= 0`, reads `now = time(0)` (`0x00444370`), and returns `1` iff `now - activate_time < card->duration_days (+0x94) * 24 * 3600` (`imul edx, 0x18; imul edx, 0xe10; cmp eax, edx; jl`).
+- **Monthly VIP card check (`0x00444290..0x00444301`):** Reads `KPlayerTask` **`0x0d28` (`3368`)** (`push 0xd28; call 0x48bb70`), converts `now = time(0)` via `0x00444f50` (`localtime_s`) to `(tm_year + 1900) * 100 + (tm_mon + 1)` (`YYYYMM`, e.g., `202612`), and returns `1` iff `task(0x0d28) == YYYYMM`.
+- **`KActivityCondition::Check` (`0x00429611..0x00429656`):** Evaluates `0x004441a0(0) || 0x00444290()` (active `vip_card.txt` card via `0x0ca4` + `0x0ca5`, OR monthly VIP card `0x0d28 == YYYYMM`).
