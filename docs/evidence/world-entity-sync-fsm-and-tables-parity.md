@@ -4,7 +4,7 @@
 - **Date:** `2026-12-16`
 - **Confidence:** `observed` (disassembly of `z_unpacked.exe`, PAK extraction via UCL NRV2B-8, and Rust source inspection).
 - **Reproduce:** `objdump -d -M intel` on `0x004e2a90..0x004e3b00` (`0x23/0x24`), `0x004e47b0..0x004e5310` (`0x25/0x26/0x27`), `0x0049d170..0x0049eb70` (`SendClientCommand`), `0x0049f6b0..0x0049f9a4` (`ProcessCommand`), `0x004a0e00..0x004a25e8` (`KNpc::Paint`), `0x005b2e70..0x005b3b10` (`KNpcTemplate::Init`), `0x005f4430..0x005f4800` (`KObjData::Load`), `0x004e6040..0x004e6130` & `0x00507d70` (`S2C 0x2d`), `0x005eaa80` (`KObj::SetState`), `0x004ec8c0` (`S2C 0x58`), plus `g_FileNameHash` scan across all 15 PAKs and loose client files.
-- **Used by:** `R-10`, `TASK-11-08-01`, `TASK-11-08-02`, `TASK-11-08-03`, `TASK-11-08-04`, `TASK-11-09-01`, `TASK-11-09-02`, `TASK-11-09-03`, `TASK-12-06`.
+- **Used by:** `R-10`, `TASK-11-08-01`, `TASK-11-08-02`, `TASK-11-08-03`, `TASK-11-08-04`, `TASK-11-09-01`, `TASK-11-09-02`, `TASK-11-09-03`, `TASK-12-06-01`, `TASK-12-06-02`, `TASK-12-06-03`.
 
 ---
 
@@ -206,3 +206,8 @@ Read-only `objdump -d -M intel` on canonical `C:\Users\Thanh\AppData\Local\Temp\
    - `\settings\npcres\图形常用动画名称.txt` (`0x72c79b6d`): 225 lines (1 header + 224 data rows, 221 unique keys, 3 duplicates: `空手闪避`, `双持匕首骑马站立`, `攻击01`), GBK, TSV 1 col (`Action`).
    - `\settings\npcres\摆摊模型级别表.txt` (`0x50ddecad`): 7 lines (1 header + 6 data rows `Level 0..=5`), GBK, TSV 13 cols (`Level`, `std_man_{mesh,mtl,ani}`, `sup_man_{mesh,mtl,ani}`, `sex_girl_{mesh,mtl,ani}`, `cute_girl_{mesh,mtl,ani}`).
    - `\settings\npc_wuxing.txt` (`0xf3e15536`): 344 lines (1 header + 343 data rows), **TCVN3-encoded** col 0 (`Tên mô phỏng`, matching `npcs.txt` template names such as `Cọc gỗ`, `STR_G_MAN_STD`) + 5 attack `%` (`Công-Kim..Thổ`) + 5 defense `%` (`Phòng-Kim..Thổ`), empty cells default to `0`.
+4. **`KObjData::Load`, `KObj::SetState`, `KObj::SetDir` & `SendObjStateRequest` (`TASK-12-06-01..03`):**
+   - `KObjData::Load` (`0x005f4430..0x005f4769`): 0-based cols `2..=6` (`Obstacle`, `LifeTime`, `Layer` stored as `u8`, `Height`, `Scale`) use `GetInteger` with defaults `0, 0, 0, 0, 100` (`0x005f4647: push 0x64` — `Scale` defaults to `100`, not `0`); cols `7..=10` (`Mesh`, `Mtl`, `Image/SFX`, `Sound`) use `GetString(..., "", 0x50)`; col `11` (`Script`) is skipped.
+   - `KObjSet::ClientAdd` (`0x004f29a0..0x004f2ad6`): copies `ObjData` `LifeTime -> KObj+0x34`, `Layer -> +0x1f8`, `Height -> +0x1fc`, `Scale -> +0x1b0`, `Obstacle -> +0x218`, `Mesh -> +0x70`, `Mtl -> +0xc0`, `Sound -> +0x160`; calls `KObj::SetDir` (`0x005eabf0`, normalizing `dir < 0 || dir >= 64` to `0` at `+0x2c`).
+   - `KObj::SetState(nState, nPlaySound)` (`0x005eaa80..0x005eabe5`): writes `KObj+0x30 = nState`; `kind == 1` (`Box`): `0 -> 0x5eab60` clears `+0x38 = 0`, `1 -> 0x5eab20` copies `m_nLifeTime (+0x34) -> +0x38`; `kind == 7` (`Door`): `0 -> 0x5eabc0` / `1 -> 0x5eab90` (updates `+0x30` only, no `+0x38` mutation); `kind == 9` (`Prop`): `state == 1` copies `m_nLifeTime (+0x34) -> +0x38` (not `param0`/`param1`); `0x005eb520` is an empty `ret` no-op in `z_unpacked.exe`; `S2C 0x2d` (`0x004e6085`) calls `SetState(state, 0)`.
+   - `SendObjStateRequest` (`0x00507d70..0x00507dd1`): emits 6-byte `[0x26, 0x08, obj_id_le32]` without rejecting `obj_id == 0`; `S2C 0x2d` (`0x004e610f..0x004e6124`) calls `0x00507d70` whenever `ClientAdd` (`0x004f2280`) returns a non-zero slot for an unknown `obj_id`.

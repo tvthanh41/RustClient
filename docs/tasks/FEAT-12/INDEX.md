@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 21 | 19 | 0 | 2 |
+| 23 | 19 | 0 | 4 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -19,8 +19,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-12-03](Task-12-03.md) | Implement 8-dir A* pathfinder, DDA smoothing, and AutoMoveController (parent plan) | TASK-12-01 | [x] Completed |
 | [TASK-12-04](Task-12-04.md) | Wire click-to-move input, C2S 0x24/0x23 emission, and local prediction (parent plan) | TASK-12-02, TASK-12-03 | [x] Completed |
 | [TASK-12-05](Task-12-05.md) | Implement smooth visual position reconciliation and E2E seam tests (parent plan) | TASK-12-04 | [x] Completed |
-| [TASK-12-06](Task-12-06.md) | Full `object.txt` schema, `KObj` state/label consumers & `S2C 0x2d` unknown-object request | None | [ ] Planned |
-| [TASK-12-07](Task-12-07.md) | Parse ExtractedMap Region Graph & Cell Weights, Wire A* Hierarchical Routing, Add Typed MapTrafficKind::Sprite & Wire KObj Dynamic Obstacles | TASK-12-06 | [ ] Planned |
+| [TASK-12-07](Task-12-07.md) | Parse ExtractedMap Region Graph & Cell Weights, Wire A* Hierarchical Routing, Add Typed MapTrafficKind::Sprite & Wire KObj Dynamic Obstacles | TASK-12-06-01 | [ ] Planned |
 
 ## Task-12-01 sub-tasks
 
@@ -60,3 +59,11 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | [TASK-12-05-01](Task-12-05-01.md) | Implement VisualPositionReconciler in jx2-nav | TASK-12-04 | [x] Completed |
 | [TASK-12-05-02](Task-12-05-02.md) | Emit ReconcileEvent in WorldSyncHandler and apply visual offsets in WorldRenderBridge | TASK-12-05-01 | [x] Completed |
 | [TASK-12-05-03](Task-12-05-03.md) | Wire VisualPositionReconciler into GameSession and add end-to-end movement seam tests | TASK-12-05-02 | [x] Completed |
+
+## Task-12-06 sub-tasks
+
+| Task | Title | Depends on | Status |
+| :--- | :--- | :--- | :--- |
+| [TASK-12-06-01](Task-12-06-01.md) | Parse Full 11-Column `object.txt` Schema & Implement `GroundObject` State/Label Core | None | [ ] Planned |
+| [TASK-12-06-02](Task-12-06-02.md) | Wire `GroundObject` Render Descriptors & Formatted Overhead Labels | TASK-12-06-01 | [ ] Planned |
+| [TASK-12-06-03](Task-12-06-03.md) | Add `C2sObjStateRequest` (`0x26/0x08`) & Wire Unknown `S2C 0x2d` Recovery | TASK-12-06-01 | [ ] Planned |
