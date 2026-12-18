@@ -16,7 +16,7 @@
   - PAK `\settings\game_setting.ini` (`settings_c.pak` / `shiina.pak`) — `141` bytes
 - **Confidence:** Observed — `Shiina.dll` `0x100c3e20..0x100c3f77` and `z_unpacked.exe` `0x641fa0` / `0x714530..0x714640` disassembly, shipped 2021 INI files, and `0`-hit sweeps across `z_unpacked.exe`, `represent3.dll`, and `crates/`. Derived — Rust seam audit (`main.rs`, `host.rs`, `sprites.rs`, `vfs.rs`, `config.rs`, `options.rs`, `login.rs`, `input.rs`, `context.rs`, `arena.rs`, `xtask/lib.rs`).
 - **Reproduce:** See §10.
-- **Used by:** [R-18B](../tasks/RESEARCH/R-18B.md), [TASK-01-05-01](../tasks/FEAT-01/Task-01-05-01.md), [TASK-01-05-02](../tasks/FEAT-01/Task-01-05-02.md), [TASK-01-05-03](../tasks/FEAT-01/Task-01-05-03.md), [TASK-03-04-01](../tasks/FEAT-03/Task-03-04-01.md), [TASK-03-04-02](../tasks/FEAT-03/Task-03-04-02.md), [TASK-03-04-03](../tasks/FEAT-03/Task-03-04-03.md), [TASK-03-04-04](../tasks/FEAT-03/Task-03-04-04.md), [TASK-03-04-05](../tasks/FEAT-03/Task-03-04-05.md), [TASK-02-04](../tasks/FEAT-02/Task-02-04.md), [TASK-19-08](../tasks/FEAT-19/Task-19-08.md)
+- **Used by:** [R-18B](../tasks/RESEARCH/R-18B.md), [TASK-01-05-01](../tasks/FEAT-01/Task-01-05-01.md), [TASK-01-05-02](../tasks/FEAT-01/Task-01-05-02.md), [TASK-01-05-03](../tasks/FEAT-01/Task-01-05-03.md), [TASK-03-04-01](../tasks/FEAT-03/Task-03-04-01.md), [TASK-03-04-02](../tasks/FEAT-03/Task-03-04-02.md), [TASK-03-04-03](../tasks/FEAT-03/Task-03-04-03.md), [TASK-03-04-04](../tasks/FEAT-03/Task-03-04-04.md), [TASK-03-04-05](../tasks/FEAT-03/Task-03-04-05.md), [TASK-02-04-01](../tasks/FEAT-02/Task-02-04-01.md), [TASK-02-04-02](../tasks/FEAT-02/Task-02-04-02.md), [TASK-02-04-03](../tasks/FEAT-02/Task-02-04-03.md), [TASK-19-08](../tasks/FEAT-19/Task-19-08.md)
 
 ---
 
@@ -270,7 +270,9 @@ MaxMissileCount=50000
 | [TASK-03-04-03](../tasks/FEAT-03/Task-03-04-03.md) | FEAT-03 | 5 | Wire `UserData/uiCommon.ini` `[Options]` (`option_00..option_06`) persistence into `InstallRoot`, `OptionsScreen`, `ScreenHost`, and `main.rs`. |
 | [TASK-03-04-04](../tasks/FEAT-03/Task-03-04-04.md) | FEAT-03 | 5 | Wire `UserData/uiCommon.ini` `[Login]` recent-server slot persistence into `LoginScreen` and `ScreenHost`. |
 | [TASK-03-04-05](../tasks/FEAT-03/Task-03-04-05.md) | FEAT-03 | 5 | Wire per-role `UiConfig.ini` `[ScriptAuto]` persistence (with `shortcuts.ini` fallback) in `ScreenHost`. |
-| [TASK-02-04](../tasks/FEAT-02/Task-02-04.md) | FEAT-02 | 7, 8, 10 | Wire `winit` runtime IME activation (`set_ime_allowed`/`set_ime_cursor_area`/`set_ime_purpose`/`Ime::Disabled`); parse/wire `VSync` config into `RenderConfig` + `select_present_mode`; implement `PrintScreen`/`CapPath` screenshot capture (`%Y-%m-%d_%H-%M-%S`, `.jpg` q80 / `.png`). |
+| [TASK-02-04-01](../tasks/FEAT-02/Task-02-04-01.md) | FEAT-02 | 10 | Wire `winit` runtime IME activation (`set_ime_allowed`/`set_ime_purpose`/`set_ime_cursor_area`) and clear stale preedit on `Ime::Disabled`. |
+| [TASK-02-04-02](../tasks/FEAT-02/Task-02-04-02.md) | FEAT-02 | 7 | Parse/serialize `[Client]` `VSync` in `AppConfig` and wire `RenderConfig::vsync` into `select_present_mode` via `main.rs`. |
+| [TASK-02-04-03](../tasks/FEAT-02/Task-02-04-03.md) | FEAT-02 | 8 | Enable `COPY_SRC` surface readback on `GraphicsContext` and implement `PrintScreen`/`CapPath` PNG screenshot capture (`%Y-%m-%d_%H-%M-%S.png`). |
 | [TASK-19-08](../tasks/FEAT-19/Task-19-08.md) | FEAT-19 | 11 | Add macOS `.app` (`Info.plist`) and Linux `AppDir` (`.desktop` + `AppRun`) staging to `jx2-xtask::package_release` and CI artifact upload. |
 
 ---
