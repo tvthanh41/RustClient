@@ -6,8 +6,8 @@
 > - **Báo cáo RE đầy đủ (bắt buộc đọc trước khi code):** [`RE-FINDINGS.md`](RE-FINDINGS.md)
 > - **Crate đích:** `crates/jx2-ui` (mới) — phụ thuộc `jx2-vfs`, `jx2-data`, `jx2-text`, `jx2-render`, `jx2-app`, `jx2-audio`
 > - **Branch tính năng (chỉ tạo sau khi User duyệt):** `feat/FEAT-10-widget-framework`
-> - **Trạng thái tổng:** `14/26 task` — **Task-10-01..10-14 hoàn thành 100%** (2026-11-09); bao gồm hoàn thiện Measure Pass & Chuẩn hoá phân cấp Dock (B8), sửa lỗi `DummyWnd` và Render Demo thành công 3 giao diện F3, F4, F5.
-> - **Aggregate Counts:** Total: 26 | Completed: 14 | In Progress: 0 | Planned: 12
+> - **Trạng thái tổng:** `14/28 task` — **Task-10-01..10-14 hoàn thành 100%** (2026-11-09); bao gồm hoàn thiện Measure Pass & Chuẩn hoá phân cấp Dock (B8), sửa lỗi `DummyWnd` và Render Demo thành công 3 giao diện F3, F4, F5.
+> - **Aggregate Counts:** Total: 28 | Completed: 14 | In Progress: 0 | Planned: 14
 
 ---
 
@@ -40,8 +40,10 @@
 | **Task-10-18-02** | `[ ] Planned` | 4 — Parity (`R-05B`) | **Wire Untyped [Main] Layout Detection (is_untyped_layout) into PAK Loaders** (`Origin: R-05B`, [Task-10-18-02.md](Task-10-18-02.md)) | Medium | Task-10-17-02 | `is_untyped_layout` wired in `load_all_layouts_from_pak` & `LayoutLoader::from_pak_filtered`; 221-typed baseline preserved |
 | **Task-10-19-01** | `[ ] Planned` | 4 — Parity (`R-15B`) | **Register KWndModel, KWndModel_Dice & KWndEffect Widget Classes and ModelViewSpec/EffectViewSpec Parsers** (`Origin: R-15B`, [Task-10-19-01.md](Task-10-19-01.md)) | Medium | Task-10-18-01 | Register `WndModel`/`WndModelDice`/`WndEffect` + `Behavior::EffectView`; `ModelViewSpec` (`0x764660`/`0x763be0` `RollAni_%d`) & `EffectViewSpec` (`0x761d8b`) |
 | **Task-10-19-02** | `[ ] Planned` | 4 — Parity (`R-15B`) | **Wire EffectViewState in UiTree/OpenScreen and Emit DrawItem::ExternalQuad for ModelView & EffectView** (`Origin: R-15B`, [Task-10-19-02.md](Task-10-19-02.md)) | Medium | Task-10-19-01 | `UiTree::effect_view_states` + `remove_subtree` cleanup; `OpenScreen::set_effect_view`; `Behavior::EffectView` `ExternalQuad` emission |
-| **Task-10-20** | `[ ] Planned` | 4 — Parity (`R-16A`) | **Wire InlinePic Atlas (`\ui\表情大全.ini`) Rendering & Accurate Wrapped Rich-Text Link Hit-Testing and Dispatch (`<item>`, `<URL>`, `<ActionPoint>`)** (`Origin: R-16A`, [Task-10-20.md](Task-10-20.md)) | High | Task-08-10-02, Task-10-17-02 | `InlinePicAtlas` `0x02a39b43` `Count=159` + `UiQuad`; wrapped `link_at` + hover; `ActionPoint`/`Open([[url]])`/`<item=g,d,p>` dispatch |
-| **TỔNG** | **14/26** | | | **72.0** | | Total: 26 \| Completed: 14 \| In Progress: 0 \| Planned: 12 |
+| **Task-10-20-01** | `[ ] Planned` | 4 — Parity (`R-16A`) | **Add `InlinePicAtlas` (`\ui\表情大全.ini`) and Wire `LaidOutInlinePic` `UiQuad` Emission & Renderer Layout** (`Origin: R-16A`, [Task-10-20-01.md](Task-10-20-01.md)) | Medium | Task-08-10-02, Task-10-19-02 | `InlinePicAtlas` `0x02a39b43` (0-based `[Face1..Count]`, GBK `spr_gbk`), `build_draw_list_with_inline_pics` `UiQuad`, `UiRenderer::set_inline_pic_sizes` |
+| **Task-10-20-02** | `[ ] Planned` | 4 — Parity (`R-16A`) | **Upgrade `RichSpec::link_at` to Wrapped Layout Hit-Testing, Hover Feedback & Legacy `link_target_script`** (`Origin: R-16A`, [Task-10-20-02.md](Task-10-20-02.md)) | Medium | Task-10-20-01, Task-10-17-02 | `RichSpec::link_hit_at` via `layout_with_inline_pics`; `OpenScreen::hovered_rich_link` hand cursor & tooltip; `ActionPoint('...')`/`Open([[url]])`/`InspectItem(g,d,p)` |
+| **Task-10-20-03** | `[ ] Planned` | 4 — Parity (`R-16A`) | **Dispatch Rich-Text Link Clicks (`Open([[...]])`, `ActionPoint`, `InspectItem`) in `jx2-screens`** (`Origin: R-16A`, [Task-10-20-03.md](Task-10-20-03.md)) | Medium | Task-10-20-02 | `parse_rich_text_link_script` + `ScreenHost::dispatch_rich_text_link_script` -> `classify_open_target`, `navigate_to_quest_action_point`, `draw_item_link_tooltip` |
+| **TỔNG** | **14/28** | | | **72.0** | | Total: 28 \| Completed: 14 \| In Progress: 0 \| Planned: 14 |
 
 > **Ghi chú lệch kế hoạch:** tài liệu FEAT-10 gốc ước lượng 6 task/30 h. Sau nghiên cứu thực địa (RE-FINDINGS), khối lượng tăng lên **10 task/49 h** vì phải bổ sung: layout engine (`Dock/Stack/Canvas`), render pipeline UI, ScrollBar/List, ObjectMatrix/Drag-Drop tách riêng, và Shell/loader. Đây là **điều chỉnh có bằng chứng**, không phải mở rộng tùy tiện.
 

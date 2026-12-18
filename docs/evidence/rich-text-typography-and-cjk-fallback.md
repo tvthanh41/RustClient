@@ -14,7 +14,7 @@
   objdump -d -M intel --start-address=0x10001000 --stop-address=0x10002000 $rep
   objdump -d -M intel --start-address=0x10117400 --stop-address=0x10117980 $rep
   ```
-- **Used by:** `R-16A`, `TASK-08-10-01`, `TASK-08-10-02`, `TASK-08-10-03`, `TASK-08-10-04`, `TASK-08-10-05`, `TASK-10-20`
+- **Used by:** `R-16A`, `TASK-08-10-01`, `TASK-08-10-02`, `TASK-08-10-03`, `TASK-08-10-04`, `TASK-08-10-05`, `TASK-10-20-01`, `TASK-10-20-02`, `TASK-10-20-03`
 
 ---
 
@@ -132,3 +132,13 @@ String/format anchors in `z_unpacked.exe`: `%d<pic=60>`, `%d<pic=61>`, `%d<pic=6
 | Inline-pic atlas `\ui\表情大全.ini` (`0x02a39b43`, `Count=159`) not loaded/rendered | `z_unpacked.exe` `KInlinePicSink` `0x627220`/`0x6260e0`/`0x626500`; `jx2-ui/src/render/{draw_list.rs,renderer.rs}` | `TASK-10-20` (`FEAT-10`) |
 | `RichSpec::link_at` naive single-line walk; `link_target_script` dead-end | `crates/jx2-ui/src/widgets/rich_text.rs:44-91`; `shell/mod.rs:1776-1789` | `TASK-10-20` (`FEAT-10`) |
 | Link dispatch for `<ActionPoint>`, `<URL>`, `<item=g,d,p>` | `z_unpacked.exe` `0x7450cf`/`0x74519e`/`0x89ac18`; `game_session.rs:2942`; `script_bridge.rs:476-482`; `host/chat.rs:1588` | `TASK-10-20` (`FEAT-10`) |
+
+---
+
+## Addendum (2026-12-18)
+
+Direct disassembly of `KInlinePicSink::Init` (`z_unpacked.exe 0x00627220..0x0062739b`, `objdump -d -M intel`) confirms 0-based static vector indexing:
+- `[List] Count` is clamped to `<= 0x1000` (`0x62727c..0x627289`).
+- Loop counter `i` starts at `0` (`0x62728d: xor eax, eax`), formats `"Face%d"` with `i + 1` (`0x6272a0: lea edi, [eax+0x1]`), breaks early if `Spr=` is absent (`0x6272df`), reads `Frame=` with default `-1` (`0x6272f1: push 0xffffffff`), and appends to the static vector at `this+0x8` (`0x62737a..0x62737d`).
+- Therefore `[Face1]` occupies static index `0`, `[Face61]` occupies index `60`, `[Face62]` occupies index `61`, etc., matching `KInlinePicSink::DrawPic` (`0x6260f3..0x626148`: `index < 0x1000` indexes `this+0x8[index]`; `index >= 0x1000` indexes `this+0x38[index - 0x1000]`).
+- Task mapping note: §10's three `TASK-10-20` rows split 1-to-1 into `TASK-10-20-01` (inline-pic atlas & `UiQuad`/renderer layout), `TASK-10-20-02` (`RichSpec::link_hit_at`, hover feedback & legacy `link_target_script`), and `TASK-10-20-03` (`jx2-screens` link dispatch).
