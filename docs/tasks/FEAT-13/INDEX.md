@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 54 | 43 | 0 | 11 |
+| 56 | 43 | 0 | 13 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -43,7 +43,9 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 | [TASK-13-22-03](Task-13-22-03.md) | Implement `FollowingSkillBurstMode == 1` Early Command-Interrupt Snap (`Origin: R-09`, `[Complexity: Medium]`) | [TASK-13-22-02](Task-13-22-02.md) | [ ] Planned |
 | [TASK-13-22-04](Task-13-22-04.md) | Wire `NextSkillID` Combo Chain (`skill_type == 13`) in `WorldState` & `GameSession` (`Origin: R-09`, `[Complexity: Medium]`) | [TASK-13-22-03](Task-13-22-03.md) | [ ] Planned |
 | [TASK-13-22-05](Task-13-22-05.md) | Wire `SubSkill1ID`/`SubSkill2ID` Cast-Release Resolution in `WorldState` (`Origin: R-09`, `[Complexity: Medium]`) | [TASK-13-22-04](Task-13-22-04.md) | [ ] Planned |
-| [TASK-13-23](Task-13-23.md) | Unify ProcVm onto ScriptVm, Parse skill_adjust.txt, Resolve &ss_ Tokens & Status Tints (`Origin: R-09`) | — | [ ] Planned |
+| [TASK-13-23-01](Task-13-23-01.md) | Unify Procedural `GetSkillLevelData` onto `jx2-script::ScriptVm` & Retire `ProcVm` (`Origin: R-09`, `[Complexity: Medium]`) | None | [ ] Planned |
+| [TASK-13-23-02](Task-13-23-02.md) | Parse `special_state_config.txt` & Resolve `&ss_` Tooltip Tokens (`Origin: R-09`, `[Complexity: Medium]`) | [TASK-13-23-01](Task-13-23-01.md) | [ ] Planned |
+| [TASK-13-23-03](Task-13-23-03.md) | Parse `skill_adjust.txt` & Expose `SkillAdjustTable` on `SkillTable` (`Origin: R-09`, `[Complexity: Medium]`) | [TASK-13-23-02](Task-13-23-02.md) | [ ] Planned |
 
 ## Task-13-02 sub-tasks
 
