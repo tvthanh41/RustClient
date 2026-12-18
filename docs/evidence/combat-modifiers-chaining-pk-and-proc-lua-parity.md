@@ -17,7 +17,7 @@
   - `objdump -d -M intel --start-address=0x004a7468 --stop-address=0x004a75fa C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (`GetParam(0x16)`/`GetParam(0x17)` sub-skills)
   - `objdump -d -M intel --start-address=0x004a7a60 --stop-address=0x004a7b50 C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (`GetParam(0x12)` `NextSkillID`)
   - Workspace audit: `rg` over `crates/**` for `CooldownEquipmentModifiers`, `record_cooldown_with_equipment`, `SecondarySpeedModifiers`, `compute_scaled_burst_or_ankylose_with_modifiers`, `ActiveStatusEntry`, `LocalSkillRoster`, `validate_cast_extended`, `resolve_next_skill_chain`, `resolve_sub_skills`, `SwitchTarget::Pk`, `ProcVm`, `resolve_entity_status_tint`, `&ss_`, `skill_adjust.txt`, `FollowingSkillBurstMode`, `active_local_effect_resource_ids`
-- **Used by:** `R-09`, `TASK-13-21`, `TASK-13-22`, `TASK-13-23`, `TASK-18-09`
+- **Used by:** `R-09`, `TASK-13-21-01`, `TASK-13-21-02`, `TASK-13-22`, `TASK-13-23`, `TASK-18-09`
 
 ---
 
@@ -147,3 +147,13 @@
 
 - Extend `crates/jx2-world/src/render_bridge.rs:2196-2208` beyond `immobilize_root` + local `sleep_active` using active status IDs/payload.
 - Respect `R-15A` ownership for `.3e` VFX overlays and `R-02` ownership for `KUiRoleStatus` buff tooltips.
+
+---
+
+## Addendum (2026-12-18)
+
+Direct `objdump -d -M intel --start-address=0x0051a8dd --stop-address=0x0051aa25` verification on canonical `z_unpacked.exe` (`SHA-256 83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`) clarifies three §2 / Claim 3 details:
+
+1. **Packed cooldown slot loops (`0x0051a8e9..0x0051a9bb`):** The first loop iterates `attr[0x14d..=0x152]` (`6` slots) and **subtracts** the signed low-16-bit delta (`sub edx, ecx` at `0x0051a94b`). The second loop iterates `attr[0x1ee..=0x1f2]` (**`5`** slots, not 6) and **adds** the signed low-16-bit delta (`add ecx, [ebp+0x14]` at `0x0051a9b3`). `crates/jx2-combat/src/cooldown.rs` (`skill_cd_reduction_slots: [u32; 6]`, `skill_cd_extension_slots: [u32; 5]`) already matches the binary.
+2. **`attr[0x7c]` gate (`0x0051a9d8..0x0051a9ee`):** Calls `KSkill::GetParam(4)` (`Style1 == 10`, `[skill+0x1c]`), not `skill.type == 10`. `crates/jx2-combat/src/cooldown.rs` (`skill_style1 == 10`) already matches the binary.
+3. **Claim 3 consumer boundaries:** `LocalSkillRoster::field_0` and `field_2` are consumed by `SecondarySpeedModifiers::from_roster`, and `ActiveStatusEntry::word_7()` is consumed by `render_bridge.rs` status-title lookup (`TASK-13-21-02`). Remaining `S2C 0x6e` fields (`field_4`, `attack_completion_adjust`, `completion_byte`, `field_c`) remain `U-1` (`combat-learned-skill-sync.md`); `ActiveStatusEntry::word_9()`, `tail_bytes()`, and `LocalStatusTable::payload()` have no verified consumer outside `TASK-13-23` (status tints) and `R-02` (`KUiRoleStatus` buff tooltips).
