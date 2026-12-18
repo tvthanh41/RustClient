@@ -4,7 +4,7 @@
 - **Date:** `2026-12-16`
 - **Confidence:** `observed` (disassembly of `z_unpacked.exe`, PAK extraction via UCL NRV2B-8, and Rust source inspection).
 - **Reproduce:** `objdump -d -M intel` on `0x004e2a90..0x004e3b00` (`0x23/0x24`), `0x004e47b0..0x004e5310` (`0x25/0x26/0x27`), `0x0049d170..0x0049eb70` (`SendClientCommand`), `0x0049f6b0..0x0049f9a4` (`ProcessCommand`), `0x004a0e00..0x004a25e8` (`KNpc::Paint`), `0x005b2e70..0x005b3b10` (`KNpcTemplate::Init`), `0x005f4430..0x005f4800` (`KObjData::Load`), `0x004e6040..0x004e6130` & `0x00507d70` (`S2C 0x2d`), `0x005eaa80` (`KObj::SetState`), `0x004ec8c0` (`S2C 0x58`), plus `g_FileNameHash` scan across all 15 PAKs and loose client files.
-- **Used by:** `R-10`, `TASK-11-08-01`, `TASK-11-08-02`, `TASK-11-08-03`, `TASK-11-08-04`, `TASK-11-09`, `TASK-12-06`.
+- **Used by:** `R-10`, `TASK-11-08-01`, `TASK-11-08-02`, `TASK-11-08-03`, `TASK-11-08-04`, `TASK-11-09-01`, `TASK-11-09-02`, `TASK-11-09-03`, `TASK-12-06`.
 
 ---
 
@@ -183,3 +183,26 @@ Read-only `objdump -d -M intel` spot-checks on canonical `C:\Users\Thanh\AppData
    - Fixed length: `0x4d` = **77 bytes**.
    - Wire layout: `+0x00 u8 opcode (0x58)`, `+0x01 u32 dw_id`, `+0x05 i32 field_05` (`+0x4c`), `+0x09 i32 field_09` (`+0x54`), `+0x0d i32 mps_x`, `+0x11 i32 mps_y`, `+0x15..+0x25 [u8; 16] reserved`, `+0x25 u32 has_extra`, `+0x29 u32 extra_id` (`+0x10c` via `0x004ef770`), `+0x2d..+0x4d [u8; 32]` NUL-terminated string (`+0x110`). `extra_id` (`+0x29`) and `name` (`+0x2d`) are read **only** when `has_extra != 0` (`0x004ec9fa..0x004eca39`).
    - Allocates a `KPlayer` slot (`> 0`) in `g_PlayerSet` (`0x009be464`) via `0x00496fd0`/`0x00497220`, and when `KPlayer+0xf4 <= 0` spawns a `kind = 5` `KNpc`, sets `KNpc+0xf0` bits `0x200` (`0x004ecb15`) and `0x2` (`0x004ecb24`), and stores the `KNpc` index into `KPlayer+0xf4`.
+
+---
+
+## Addendum (2026-12-18)
+
+Read-only `objdump -d -M intel` on canonical `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`) and direct PAK extraction from `D:\Games\Volam\Client-2021-Offline-Original\data\{settings_c.pak,settings.pak}` pinning exact schemas and branch contracts for `TASK-11-09-01..03`:
+
+1. **`KNpc::Paint` (`0x004a112f`, `0x004a1567..0x004a174e`, `0x004a2139..0x004a21c4`):**
+   - `20 Revive` & `22 MovePos` (`0x004a1567`): call `KNpcRes::0x4ae9a0(1)` (looping = `true`), then `KSkillManager::GetSkill(KNpc+0x33a4, KNpc+0x33a8 & 0xffff, 1, 0)` (`0x46ce80`); if non-null, call vtable `+0x14` (`GetActionName(4, buf, 0)`) into `[ebp-0x7c]`.
+   - `23 KnockBack` & `24 Drag` (`0x004a15fc`): call `KSkillManager::GetSkill(KNpc+0x33a4, 1, 1, 0)` (`0x46ce80`) and `KNpcRes::0x4ae9a0(1)` (looping = `true`); if non-null, call vtable `+0x14` (`GetActionName(4, buf, 0)`) into `[ebp-0x7c]`.
+   - `13 SpecialSkill` (`0x004a1697`), `17 RunAttack` & `27 RunAttackMagic` (`0x004a16f5`), and `28 Pet` (`0x004a2156`, gated on `KNpc+0x108 == 5` i.e. `NpcKind::Player`): call `KNpcRes::0x4ae9a0(0)` (looping = `false`) and `0x463760` per-skill `.ani` resolver.
+   - `21 Stall` (`0x004a112f`) and `25 Special4` (`0x004a2139`): identical 20-byte blocks calling `KNpcRes::0x4ae9a0(1)` (looping = `true`) and setting `[ebp-0xd] = 1`, `[ebp-0x7d] = 1`.
+   - `18 ManyAttack` & `26 None2` (`0x004a21c0`): flag-only `[ebp-0xd] = 1` (no `0x4ae9a0`, no `0x463760`).
+2. **`settings_c.pak:\settings\npcs.txt` (`0x38ebcb17`, 3,894 raw lines, 3,882 data rows, 53 data cols `0..=52`):**
+   - Client-relevant columns (0-based): `9` `revive_time` (TCVN3 header `Thời gian phục hồi (số liệu)`, `i32`); `12` `attack_rating` (GBK `命中值`, `i32`); `13` `crit_unused` (`i32`); `14` `defense` (`i32`); `15` `phys_attack_range` (`"min;max"` string parsed via `0x005b332f -> 0x4064c0`); `16` `magic_attack_range` (`"min;max"` string parsed via `0x005b337e -> 0x4064c0`); `17` `agility_unused` (`i32`); `18` `physical_defense` (`i32`); `19` `physical_resist_pct` (`i32`); `20` `magic_defense` (`i32`); `21` `magic_resist_pct` (`i32`); `22` `attack_radius` (`i32`); `39` `level` (TCVN3 `Cấp`, `u16`); `42` `attack_interval` (`u16`); `43` `boss_flag` (`Boss?`, `u8`); `44` `turn_when_talk` (`bool`, empty defaults `true`, `"0"` => `false`); `45` `recover_life` (`bool`, empty defaults `true`, `"0"` => `false`); `46` `boss_cfg` (`BossCfg`, GBK string).
+   - Verified real rows: template `4` (`Cọc gỗ`): `revive_time=720`, `attack_rating=70`, `level=1`, `attack_interval=36`, `boss_flag=0`; template `71` (`Võ Tòng`): `level=60`, `attack_interval=21`, `boss_flag=2`, `turn_when_talk=true`, `recover_life=true`, `boss_cfg="\\settings\\npc\\boss_setting\\武松.ini"`; template `1404` (`lanhua_viet`): `level=95`, `attack_interval=27`, `boss_flag=1`, `turn_when_talk=false`, `recover_life=true`, `boss_cfg="\\settings\\npc\\boss_setting\\lanhua_viet.ini"`.
+3. **Six client-active PAK tables (`settings.pak`) exact non-trailing line counts, encodings & duplicates:**
+   - `\settings\npcres\冒血相关.txt` (`0x0866e1c4`): 191 lines, 11 INI sections (`EXP_ADD`, `RESTORE_LIFE`, `RESTORE_MANA`, `DAMAGE_PVN`, `DAMAGE_PVN_S`, `DODGE_PVN`, `DAMAGE_NVP`, `DODGE_NVP`, `RESIST_PVN`, `RESIST_NVP`, `SKILL_WORD`); `[EXP_ADD]` has `Time=27`, `Speed=1`, `AccStartTime=0`, `AccTime=0`, `Acc=0`, `Dir=1`, `HOffset=-50`, `XOffset=0`, `AlphaStartTime=0`, `AlphaTime=0`, `Alpha=240`.
+   - `\settings\npcres\动作编号表.txt` (`0x062c0b4f`): 211 non-empty lines (1 header + 210 data rows, 208 unique keys, 2 duplicates: `空手闪避`, `双持匕首骑马站立`), GBK, TSV 2 cols.
+   - `\settings\npcres\变身后动作表.txt` (`0x6a75b284`): 179 lines (1 header + 178 data rows, 177 unique keys, 1 duplicate: `死亡`), GBK, TSV 2 cols (`主角动作名称` -> `怪物动作对应`, e.g. `战斗站立` -> `站立01`).
+   - `\settings\npcres\图形常用动画名称.txt` (`0x72c79b6d`): 225 lines (1 header + 224 data rows, 221 unique keys, 3 duplicates: `空手闪避`, `双持匕首骑马站立`, `攻击01`), GBK, TSV 1 col (`Action`).
+   - `\settings\npcres\摆摊模型级别表.txt` (`0x50ddecad`): 7 lines (1 header + 6 data rows `Level 0..=5`), GBK, TSV 13 cols (`Level`, `std_man_{mesh,mtl,ani}`, `sup_man_{mesh,mtl,ani}`, `sex_girl_{mesh,mtl,ani}`, `cute_girl_{mesh,mtl,ani}`).
+   - `\settings\npc_wuxing.txt` (`0xf3e15536`): 344 lines (1 header + 343 data rows), **TCVN3-encoded** col 0 (`Tên mô phỏng`, matching `npcs.txt` template names such as `Cọc gỗ`, `STR_G_MAN_STD`) + 5 attack `%` (`Công-Kim..Thổ`) + 5 defense `%` (`Phòng-Kim..Thổ`), empty cells default to `0`.
