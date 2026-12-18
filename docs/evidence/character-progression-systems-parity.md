@@ -4,7 +4,7 @@
 - **Date:** `2026-12-16`
 - **Confidence:** `observed` (disassembly of `z_unpacked.exe`, RTTI vtable/INI recovery, PAK hash scans across all 15 PAKs, and Rust source inspection).
 - **Reproduce:** `objdump -d -M intel` on `KCoreShell` (`vtbl 0x00860d84`: `GetGameData 0x0040eb70 / jt 0x004146f4`, `OperationRequest 0x00417780 / jt 0x0041ca88`, `vtbl+0x50 0x0041e560 / jt 0x00421668`), `S2C 0x34` tag `0x32` (`0x004e7cf6 -> KPlayerMomentum::SetMomentum 0x005aa600 -> CDC 0x0f @ 0x00632f45 -> KUiMomentum::OpenWindow 0x0070a620`), `KPlayerMeridian` (`0x0051da00..0x0051e0b0`), `KPlayerCollection` (`S2C 0x92 0x005cb820..0x005cba50`, `C2S 0x64 0x00507f80..0x00508160`), `S2C 0xa4` (`KPlayerCharm 0x0053d2d0 -> 0x0053cf60/0x0053d060/0x0053d120 -> CDC 0xc0`), `KFairManager` (`0x005b10f0`), `C2S 0x26` (`0x0050bd80`), `C2S 0x55` (`0x0050bdf0`), plus `g_FileNameHash` scan across all 15 PAKs.
-- **Used by:** `R-11`, `TASK-11-10-01`, `TASK-11-10-02`, `TASK-11-10-03`, `TASK-14-16`, `TASK-15-41`.
+- **Used by:** `R-11`, `TASK-11-10-01`, `TASK-11-10-02`, `TASK-11-10-03`, `TASK-14-16-01`, `TASK-14-16-02`, `TASK-14-16-03`, `TASK-14-16-04`, `TASK-15-41`.
 
 ---
 
@@ -128,3 +128,26 @@ Already read as row-count-only by `LeftPearlCatalog::load_from_vfs` (`crates/jx2
 
 1. **Momentum wire opcode (`S2C 0x32` sub `0x32`, not `S2C 0x34` tag `0x32`):** The VAs cited in §1/§1.1 (`0x004e78d6 -> 0x004e965c -> 0x004e7cf6`, `u32` at `+0x02`) belong to **`KProtocolProcess[0x32]`** (`0x004e7850`, `S2cPlayerAttrSync`, fixed 6 bytes `[0x32, attr_id: u8, value: i32]` with jump table `0x004e9594`: `0x004e9594 + 4 * 0x32 = 0x004e965c -> 0x004e7cf6`; cross-referenced in `combat-learned-skill-sync.md` and `ibshop-end-to-end-parity.md`). `S2C 0x34` (`S2cNpcTagValueSync`, `0x004eab50 -> 0x005087b0`, jump table `0x50a644`) carries `u16` pairs where tag `0x32` is already a confirmed base-stat slot (`0x2f..=0x33`).
 2. **Charm signed clamping (`S2C 0xa4`):** `0x0053d2d0 -> 0x0053cf60/0x0053d060/0x0053d120` reads signed `i32` little-endian values and clamps negative values to `0` (`clamp(0, 0x05f5_e0ff)` for categories/total; `clamp(0, 9_999)` for rank), matching existing `crates/jx2-world/tests/network_sync_tests.rs` (`-5i32 -> 0`).
+
+---
+
+## Addendum (2026-12-18) — Verified 22-Table PAK Schemas, AES Encryption & Empty-Cell Quirks
+
+Inspection of the 22 progression config tables in `D:\Games\Volam\Client-2021-Offline-Original\data\{update_c,settings_c,settings,shiina}.pak` established the following schema and packaging details for `TASK-14-16-01..04`:
+
+1. **LeftPearl AES encryption & PAK precedence (`\settings\item\left_pearl\*.txt`):**
+   - 5 of 6 tables (`left_pearl_suit.txt`, `left_pearl_quench.txt`, `left_pearl_quenchmaxnum.txt`, `left_pearl_disassembly.txt`, `left_pearl_disassembly_whitelist.txt`) are AES-256-CBC encrypted via `xx_config.ini` in `update_c.pak`; only `left_pearl_attr.txt` (`0xd4e507fb`) is plaintext.
+   - `settings_c.pak` and `settings.pak` contain a plaintext copy of `left_pearl_disassembly_whitelist.txt` while `xx_config.ini` flags its path for AES decryption, so `update_c.pak` must be mounted first (ahead of `settings_c.pak` and `settings.pak`) for `jx2_data::load_tab_bytes_from_vfs` to decrypt it cleanly.
+2. **LeftPearl composite values, extended columns & wildcards:**
+   - `left_pearl_attr.txt` (`0xd4e507fb`): 45/102 data rows (360 level cells) contain non-`i32` composite values in `Value1..Value8` — `attr_id = 25, 26` use pipe-delimited triples (e.g., `920|930|1000`, `1060|1070|500`) and `attr_id = 60..=102` use semicolon-delimited pairs (e.g., `10;10`, `50000;20000`, `100;40`, `20;10`). Parsers must preserve these values losslessly as strings.
+   - `left_pearl_suit.txt`: cols `0..=8` store `SuitID`, `Name` (TCVN3), `Permutation` (comma-separated with trailing comma), `SuitLv`, `ColorTag`, `AttrID1`, `AttrLv1`, `AttrID2`, `AttrLv2`; cols `9..54` (`AttrID3_*`/`AttrLv3_*`/`AttrID4`/`AttrLv4`, populated on 75/200 rows) are extended bonus columns outside the base suit lookup.
+   - `left_pearl_quench.txt`: 8 tier triplets `(MoneyNeed, ItemNeed "g;d;p;count", SuccessRate)` where partially populated tiers may leave individual numeric cells blank (default `0`).
+   - `left_pearl_disassembly_whitelist.txt`: col `2` (`Particular`) includes `-1` wildcard rows (e.g., `0 | 122 | -1`) matching any particular ID for `(genre, detail)`.
+3. **Pet & Gu header, empty-cell & archive quirks:**
+   - `pet_feed_interactive.txt` (`0x9de42b4f`): all 4 data rows (`ID = 0..=3`) have empty `""` cells in col `5` (`EffectWaitTime`) and col `7` (`SoundWaitTime`); empty numeric cells default to `0`.
+   - `pet_compose_rate.txt` (`0xecd29c89`) and `pet_compose_rate_level.txt` (`0xffc70afe`): both have **2** header rows (column names + `10000based` scale row).
+   - `gu_matrix_title.txt` (`0x171518ca`): present only in `settings.pak` (absent from `update_c.pak`, `settings_c.pak`, and `shiina.pak`).
+4. **Progression/Rank header & empty-cell quirks:**
+   - `reputation.txt` (`0x6d556177`): **0 header rows** — every non-empty line at 0-based index `rank` (`0..=15`) is a TCVN3 rank title.
+   - `reputationlevellimit.txt` (`0x2f31d345`): 24/99 data rows have empty cap cells — levels `76..=80` leave col `2` (`MaxFactionReputation`) blank, and levels `81..=99` leave both col `1` (`MaxReputation`) and col `2` (`MaxFactionReputation`) blank.
+5. **TCVN3 raw-byte splitting:** Vietnamese string columns in these TSV tables use TCVN3 bytes (`0x80..=0xFF`); split raw `load_tab_bytes_from_vfs` `&[u8]` on `b'\n'` and `b'\t'` before decoding text cells with `tcvn3_to_utf8` (never run `String::from_utf8_lossy` on the whole buffer).
