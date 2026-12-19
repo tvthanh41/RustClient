@@ -4,6 +4,14 @@ How a task is **implemented**. **Read this document only when your job is
 to implement a task** — together with the task document itself. It is the
 only process document a Worker needs.
 
+**Focus on the task document.** Every task document is secured before
+execution by the task-doc review process
+([auto-task-doc-reviewer](../.agents/skills/auto-task-doc-reviewer/SKILL.md)),
+which hardens its requirements, anchors, and scoped checks against the
+live codebase. Follow the task document's steps literally; linked
+evidence files may be read as optional context when helpful, but are not
+required. Nothing else is needed.
+
 | Your job | Read instead |
 | :--- | :--- |
 | Review one task's output | [`03_REVIEW_PROCESS.md`](03_REVIEW_PROCESS.md) |
@@ -26,46 +34,44 @@ FEAT-XX (feature)  ->  TASK-XX-YY (task)  ->  TASK-XX-YY-ZZ (remediation sub-tas
 
 ## 2. Worker Rules
 
-1. **Execute the ticket, only the ticket.** Follow its Steps in order.
-   Do not invent semantics, refactor untouched code, or change wire/struct
-   layouts outside the spec.
+1. **Follow the task document, step by step.** The task document is the
+   single source of truth and is already self-contained. Read it and its
+   `Steps`; consult linked evidence only if useful (never required), and
+   do not read other process or feature documents unless the task doc
+   explicitly directs you. Do not invent semantics, refactor untouched
+   code, or change wire/struct layouts outside the spec.
 2. **Honor STOP conditions.** If one triggers — a hash mismatch, a snippet
    that does not match its anchor symbol, a needed behavior that is an
    open unknown — stop and report. Guessing is the one unforgivable error.
 3. **Honor `Do NOT touch`.** Those files and behaviors belong to other
    tasks, even if they look wrong. Note them in your report instead.
-4. **Gates before done (scoped verification).** A task is done only when
-   every box in its `Done when` is true, with **scoped** verification
-   commands run fresh on the affected crates, modules, and test targets
-   only (unit tests `--lib`, affected `--test <target>` suites including
-   sibling targets covering touched modules, affected downstream
-   `cargo check`/`--test` when a public API changes, scoped `cargo clippy`,
-   and `cargo fmt -p <crate> -- --check` — exact rules in
-   [`ENGINEERING_QUALITY_GATE.md`](ENGINEERING_QUALITY_GATE.md) §8). Do
-   **not** run `cargo test --workspace` or
-   `cargo clippy --workspace --all-targets` on routine per-task runs
-   (even if an older task doc still lists them); full workspace
-   verification runs at the feature review / pre-merge gate. Record the
-   commands and pass counts in the task's `Log` (one line).
+4. **Satisfy `Done when`.** A task is done only when every box in its
+   `Done when` checklist is true and the verification commands written
+   there pass fresh. Record the commands and pass counts in the task's
+   `Log` (one line). Run only the checks the task document specifies — do
+   not expand a routine task to `cargo test --workspace` or
+   `cargo clippy --workspace --all-targets` unless the ticket itself
+   requires workspace-wide infrastructure.
 5. **One task, then stop.** After finishing a task, stop and ask for user
    approval before starting the next one (AGENTS.md Step 5). Never merge
    anything yourself.
 6. **Branch discipline.** Work on the branch named in the ticket, created
    from `main`. Never commit directly on `main`.
 
-The quality bar behind these rules — the five DoD questions, invariant
-scanning, forbidden test patterns — lives in
-[`ENGINEERING_QUALITY_GATE.md`](ENGINEERING_QUALITY_GATE.md). The ticket's
-`Done when` checklist is written so that satisfying it satisfies the gate;
-consult the gate itself only when a ticket is ambiguous.
+The quality gate (`ENGINEERING_QUALITY_GATE.md`) and live-codebase checks
+are already folded into each hardened task document's `Steps` and
+`Done when` before execution. Following the task document is enough —
+there is no separate gate document to consult.
 
 ## 3. Plan Gate (Architect)
 
 After task documents for a feature are created
-([`05_TASK_CREATION.md`](05_TASK_CREATION.md)), the Architect stops and
-presents the plan — task sequence, target files, serialization
-constraints, open unknowns — and waits for explicit user approval before
-any implementation begins.
+([`05_TASK_CREATION.md`](05_TASK_CREATION.md)), they are secured by the
+task-doc review process
+([auto-task-doc-reviewer](../.agents/skills/auto-task-doc-reviewer/SKILL.md)).
+The Architect then stops and presents the plan — task sequence, target
+files, serialization constraints, open unknowns — and waits for explicit
+user approval before any implementation begins.
 
 ---
 
@@ -81,7 +87,8 @@ any implementation begins.
 
 - A task closes when the feature `INDEX.md` marks it `[x] Completed`
   after a task review ([`03_REVIEW_PROCESS.md`](03_REVIEW_PROCESS.md))
-  verified its `Done when` boxes and gates.
+  verified that the worker followed the task document and satisfied its
+  `Done when` boxes (review verdict `PASSED`).
 - While remediation sub-tasks are open, the parent task's status reads
   `[x] Completed (remediation open: Task-XX-YY-ZZ…)`.
 - A feature closes only via the feature review
