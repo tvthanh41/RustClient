@@ -18,6 +18,7 @@ Use for a single planned task doc and for resuming that review after clarificati
 | `{{CLARIFICATIONS}}` | Verified answers to the current review questions. Keep the optional block only when resuming after clarification. | Clarifier / user reply |
 | `{{BINARY_EVIDENCE}}` | Insert the binary evidence fragment when cited binary details need spot-checking. Otherwise remove this line. | Task evidence |
 | `{{FEATURE_NUM}}` | Two-digit number, e.g. `14` | Same |
+| `{{FINAL_CHECKS}}` | Shared acceptance checks | Skill § Shared acceptance checks |
 
 ## Prompt
 
@@ -65,7 +66,7 @@ Check 1 — Live Codebase Reality, Upstream Contracts & Anti-Misleading Audit:
 - Eliminate EVERY misleading statement: contradictions between `Goal`/`Steps`/`Do NOT touch`/`Done when`, false "already wired" / "caller exists" claims (name the downstream consumer task ID explicitly), or hidden work (`pub use` re-exports, `Cargo.toml` deps, enum match arms).
 
 Check 2 — Compile-Safe Rust, Clippy `--lib` & Shipped PAK/INI Ground Truth:
-- Verify every literal Rust snippet compiles mentally against live signatures and passes `cargo clippy -p <crate> --lib --test <target>... -- -D warnings`:
+- Check literal Rust against live signatures and the specified `cargo clippy -p <crate> --lib --test <target>... -- -D warnings` targets. Distinguish static inspection from executed checks.
   - External `crates/<crate>/tests/*.rs` can only call `pub` items re-exported from the crate/module (never private or un-re-exported `pub(crate)` items).
   - `--lib` compiles WITHOUT `cfg(test)`: any helper, field, or top-level `use` import used only inside `#[cfg(test)] mod tests` or a later task fails clippy (`dead_code`/`unused_imports`). Move test-only imports into `mod tests`, wire production callers, or drop unread fields.
 - When the task touches UI or PAK layouts (`{{PAK_INI_PATHS}}` or `crates/jx2-ui` / `crates/jx2-screens`), verify against the real decompressed shipped PAK INIs under `D:\Games\Volam\Client-2021-Offline-Original`:
@@ -100,6 +101,8 @@ Check 5 — Quality Gate, `Done when`, Complexity & Template Compliance:
 - `Done when` must answer all 5 DoD questions (`docs/ENGINEERING_QUALITY_GATE.md` §2) and use **scoped verification ONLY** (`docs/ENGINEERING_QUALITY_GATE.md` §8): exact `--lib` and `--test <target>` names verified under `crates/<crate>/tests/`, scoped `cargo clippy -p <crate> --lib --test <target>... -- -D warnings` (+ `cargo check -p <dependent>` on public API changes), and `cargo fmt -p <crate> -- --check`. Replace any `--workspace` or `--all-targets`.
 
 Check 6 — Self-Verification & Hygiene:
+After all edits and splits, apply these checks to the final text of every resulting slice, including unchanged snippets. Correct failures in this call and recheck affected contracts before READY, UPDATED or SPLIT. Surface unresolved decisions under QUESTIONS. Omit a separate audit narrative.
+{{FINAL_CHECKS}}
 - Confirm every file path, symbol name, test target name, and `Depends on` ID exists (`git grep -n` / directory listing).
 - Verify exact line count of each resulting primary task doc and exact index arithmetic if edited.
 - Run `git status --short` and `git diff --stat`: confirm ZERO `.rs`, `Cargo.toml`, `docs/features/*.md`, or frozen `RE-FINDINGS.md`/`GHIDRA-FINDINGS.md` files were modified, and NO git commits were created.

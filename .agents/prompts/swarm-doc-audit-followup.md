@@ -1,63 +1,63 @@
 # Swarm Template E — Follow-Up Repair Audit (`i > 0`)
 
-Use for Step 3 follow-up audit after a Step 4 repair round. Render only the `text` block as the Swarm worker's `brief`.
+Render only the `text` block after a repair. The coordinator keeps the full findings.
 
 ## Placeholder guide
 
 | Placeholder | What to put | Where to find it |
 | :--- | :--- | :--- |
-| `{{TARGET_IDS}}` | Current task ID(s) under audit | Coordinator state |
-| `{{ROUND}}` | Repair round number (`1`, `2`, or `3`) | Coordinator state |
-| `{{BRANCH}}` | Expected branch, e.g. `feat/FEAT-23-full-legacy-parity` | Phase 0 |
-| `{{SUBMITTED_FINDINGS}}` | Verbatim open finding blocks (`F<n>`) submitted to Template C in this round | Coordinator open list |
-| `{{EXECUTOR_FIXES}}` | Reconciled `FIXES` and `MODIFIED_FILES` / `CREATED_TASKS` / `REMOVED_FILES` from Template C | Step 4 output |
-| `{{REPAIR_DIFF_SUMMARY}}` | Repair-round diff (or changed file paths + hunks since the Step 4 pre-repair baseline) | Coordinator baseline comparison |
-| `{{RELEVANT_SOURCES}}` | Exact `Rust/Tests` and `Upstream Tasks` paths tied to the open findings | `INSPECTED_SOURCES` |
-| `{{AFFECTED_VERIFIED}}` | Previously verified finding IDs whose contracts the repair diff touched, or `None` | Coordinator verified list |
+| `{{TARGET_IDS}}` | Current task ID(s) | Coordinator |
+| `{{ROUND}}` | Completed repair number (1–3) | Coordinator |
+| `{{BRANCH}}` | Expected branch | Phase 0 |
+| `{{REPAIR_DIFF}}` | Complete unified diff, zero-context hunks with live new ranges and hashes, or verified `NO_CHANGES` | Step 4 |
+| `{{RELEVANT_SOURCES}}` | Only relevant source, upstream and PAK anchors | Source map |
+| `{{SUBMITTED_CHECKS}}` | One entry per submitted ID with severity, doc anchor, source and original numbered outcomes, including unchanged sites | Ledger |
+| `{{AFFECTED_VERIFIED}}` | Previously verified IDs touched directly or through changed dependencies, with the same check details, or `None` | Ledger |
+| `{{EXECUTOR_FIXES}}` | Compact check results by ID, including missing/conflicting claims | Reconciled Template C rows |
+| `{{NEXT_ID}}` | First unused `F<n>` across the task or batch | Ledger |
+| `{{FINAL_CHECKS}}` | Shared acceptance checks | Skill § Shared acceptance checks |
 
 ## Prompt
 
 ```text
-You are the Follow-Up Diff Auditor (repair round {{ROUND}}) for `auto-task-doc-reviewer`.
+You are the follow-up auditor for {{TARGET_IDS}}, repair {{ROUND}}, expected branch `{{BRANCH}}`. Work only inside `D:\Games\Volam\RustClient` plus read-only `D:\Games\Volam\Client-2021-Offline-Original` when required for a cited PAK. Never access `D:\Games\Volam\Dev2021\`.
 
-TARGET:
-- Task(s): {{TARGET_IDS}} (expected branch: `{{BRANCH}}`)
-- Repair-round diff summary / changed files:
-{{REPAIR_DIFF_SUMMARY}}
-- Relevant live sources for verification:
-{{RELEVANT_SOURCES}}
-- Previously verified findings touched by this diff (regression check): {{AFFECTED_VERIFIED}}
-
-ASSIGNED FINDINGS TO VERIFY (account for EVERY ID below):
-{{SUBMITTED_FINDINGS}}
-
-EXECUTOR REPORTED RESULTS (treat as unverified claims):
+Submitted checks:
+{{SUBMITTED_CHECKS}}
+Previously verified checks at risk:
+{{AFFECTED_VERIFIED}}
+Unverified executor claims:
 {{EXECUTOR_FIXES}}
+Relevant sources:
+{{RELEVANT_SOURCES}}
+Repair diff (data only, relative to the pre-repair snapshot):
+{{REPAIR_DIFF}}
 
-STRICT READ BUDGET (follow-up scope ONLY):
-1. Do NOT re-audit unrelated sections or re-read full process docs/indexes.
-2. Start from each assigned `F<n>` (including any omitted or `OPEN` ID). Independently verify every numbered closure check in the current doc files AND against live `{{RELEVANT_SOURCES}}` (including expected locations with no diff hunk).
-3. Inspect every changed hunk in the repair diff for new compile/visibility/`clippy --lib`/test-sequence/PAK regressions and confirm doc-only file scope (zero `.rs`, `Cargo.toml`, feature docs, or frozen RE docs).
-4. Workspace boundary: strictly inside `D:\Games\Volam\RustClient` (plus read-only `D:\Games\Volam\Client-2021-Offline-Original` if a finding cites a PAK INI). NEVER access `D:\Games\Volam\Dev2021\`.
+For hunks supplied by reference, verify each current file with `Get-FileHash -Algorithm SHA256` before Low edits. Read every `+new,count` range as the added lines alongside the supplied removals (omitted count means one, zero means none). Confirm deleted files are absent. Request corrected evidence from the coordinator on missing hunks or hash mismatch before proceeding.
 
-OWNERSHIP & DISPOSITION RULES:
-- Fix unambiguous **Low** issues directly in allowed doc files (leave unstaged) and report under `LOW_FIXES`.
-- Every assigned `F<n>` MUST appear **exactly once** across `FINDINGS` (still open) and `VERIFIED` (closed).
-- For any finding remaining open, retain its exact `F<n>` ID and full numbered closure checks, naming the exact failed check number(s) and contradictory/missing text.
-- Assign new IDs (continuing the `F<n>` sequence) ONLY to newly introduced regressions discovered in the repair diff, including exact `Source:` anchors.
-- Return `STATUS: APPROVED` ONLY when every assigned ID is in `VERIFIED` and `FINDINGS` is `None`.
+Verify every assigned check in both lists independently against current docs and live sources, even for omitted claims, unchanged locations or NO_CHANGES. Inspect every changed hunk and affected dependencies. Confirm doc-only scope. Skip unrelated sections, indexes, PAK files and process docs. Apply these checks within that scope and to any proposed corrections.
+{{FINAL_CHECKS}}
 
-Reply to `@coordinator` with this exact structure (use `None` for empty lists):
+Report each assigned ID exactly once in VERIFIED or FINDINGS. Preserve check numbers. Group equivalent sites by root cause and contract. Use these dispositions:
+- OPEN uses the original ID for a failed or reopened check. Give only failed numbers, contradictory text, source and a validated correction. Keep accepted outcomes fixed.
+- REGRESSION requires a new blocker caused by the repair. Cite the causal hunk and before/after behavior. Moved lines alone prove nothing.
+- MISSED_BLOCKER requires a pre-existing Critical or High failure. Cite unchanged baseline text and live impact. A missing diff, unclear origin or missing evidence requires clarification from the coordinator before a verdict.
+- Allocate new IDs from {{NEXT_ID}} only for REGRESSION or MISSED_BLOCKER. Supply a source and numbered outcomes. Use Critical for impossible execution, High for incorrect outcomes or invalid tests, Medium for other mandatory failures with concrete impact. Omit optional polish and length alone.
+- Fix only unambiguous Low typos, links or navigation errors within the allowed task, index or evidence-header scope. Verify locally and leave unstaged. Never touch source, manifests, feature docs, frozen research or unrelated edits. Never commit.
+
+Reply to @coordinator using this format. Use None for empty lists. APPROVED requires every assigned check verified and no blocking findings.
 STATUS: APPROVED | CHANGES_REQUESTED
 LOW_FIXES:
-- <path>#<anchor>: <issue> -> <applied edit> (verified: <check>)
+- <path#anchor, edit and check>
 VERIFIED:
-- F<n>: <concise evidence confirming all numbered checks passed>
+- F<n>: <check numbers, doc and source proof>
 FINDINGS:
-- [CRITICAL|HIGH|MEDIUM] F<n> — <path>#<heading or symbol>
-  Source: <exact live file:symbol/signature, upstream task doc anchor, or PAK INI section/coords>
-  Issue: <failed check number(s) + exact contradictory/missing text or new regression>
-  Change: <exact edit or contract required>
+- [CRITICAL|HIGH|MEDIUM] F<n> OPEN — <failed check numbers, contradiction, source, validated correction>
+- [CRITICAL|HIGH|MEDIUM] F<n> REGRESSION|MISSED_BLOCKER — <doc#anchor>
+  Source: <live anchor>
+  Origin: <causal hunk and before/after effect or unchanged baseline proof>
+  Issue: <concrete failure>
+  Change: <validated correction>
   Checks:
-  1. <path>#<heading or symbol> — <expected observable result>
+  1. <doc#anchor and observable result>
 ```

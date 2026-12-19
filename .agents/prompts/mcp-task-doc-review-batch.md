@@ -16,6 +16,7 @@ Use for an explicitly requested batch of 2–4 tightly coupled planned tasks in 
 | `{{CLARIFICATIONS}}` | Verified answers to the current review questions. Keep the optional block only when resuming after clarification. | Clarifier / user reply |
 | `{{BINARY_EVIDENCE}}` | Insert the binary evidence fragment when cited binary details need spot-checking. Otherwise remove this line. | Task evidence |
 | `{{FEATURE_NUM}}` | Two-digit number, e.g. `14` | Same |
+| `{{FINAL_CHECKS}}` | Shared acceptance checks | Skill § Shared acceptance checks |
 
 ## Prompt
 
@@ -66,6 +67,9 @@ AUDIT & HARDENING RULES (apply ALL 6 checks to every listed task, plus cross-tas
    - Documentation review & hardening ONLY: never edit `.rs`, `Cargo.toml`, `docs/features/*.md`, or frozen `RE-FINDINGS.md`/`GHIDRA-FINDINGS.md`. Never run `git add/commit/push/checkout/merge`.
    - Workspace & path boundary: strictly inside `D:\Games\Volam\RustClient`. NEVER access `D:\Games\Volam\Dev2021\Client2021` or anything under `D:\Games\Volam\Dev2021\`. Only allowed external read-only refs (strictly when required) are `D:\Games\Volam\Client-2021-Offline-Original` and `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`.
    - Windows PowerShell (`;` not `&&`, `git grep -n`/`Select-String`). English only. Verify `git status --short`, symbol anchors, test target names, primary doc line counts, and index arithmetic before finishing.
+
+After all edits and splits, apply these checks in dependency order to every final slice, including unchanged snippets. Verify consumers against the final upstream contracts. Correct failures in this call and recheck affected contracts before READY, UPDATED or SPLIT. Surface unresolved decisions under QUESTIONS. Omit a separate audit narrative.
+{{FINAL_CHECKS}}
 
 End your final response with this exact structured block (use ONLY the allowed `STATUS` enum values — never `SUCCESS` or `DONE`):
 STATUS: READY | UPDATED | SPLIT | NEEDS_CLARIFICATION | FAILED

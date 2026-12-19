@@ -11,7 +11,8 @@ Use for Medium, High, or Critical findings from a diff audit. Apply the requeste
 | `{{RELEVANT_FILES}}` | live Rust production & test files in `crates/` referenced by the affected task docs (from `INSPECTED_SOURCES`) | Step 1 / Auditor |
 | `{{UPSTREAM_TASK_DOCS}}` | relative paths of unmerged `[ ] Planned` tasks in `Depends on`, or `None` | Step 1 / Task doc |
 | `{{AUDIT_FINDINGS}}` | verbatim atomic finding blocks (`F1`, `F2`, …) including `Source:` anchors and numbered closure checks, in Critical, High, Medium order | Auditor |
-| `{{FIX_REFERENCES}}` | additional verified answers or user clarifications keyed by finding ID, or `None` | Clarifier / user reply |
+| `{{FIX_REFERENCES}}` | Verified answers, failed check numbers, prior ineffective edits and accepted checks at risk, keyed by ID, or `None` | Coordinator ledger / clarifier |
+| `{{FINAL_CHECKS}}` | Shared acceptance checks | Skill § Shared acceptance checks |
 
 ## Prompt
 
@@ -28,16 +29,17 @@ TARGET:
 OPEN FINDINGS TO REPAIR:
 {{AUDIT_FINDINGS}}
 
-ADDITIONAL VERIFIED ANSWERS / REFERENCES:
+VERIFIED ANSWERS, PRIOR ATTEMPTS AND ACCEPTED CHECKS AT RISK (corrected guidance supersedes earlier suggested edits):
 {{FIX_REFERENCES}}
 
 REPAIR RULES:
-1. Account for every submitted finding ID (`F<n>`). Work in Critical, High, Medium order, grouping edits that touch the same contract. Preserve already-accepted content and auditor Low fixes.
-2. Live Signature & Compile Proof (MANDATORY): before writing or editing ANY literal Rust block, verify every called method signature, return type (`bool` vs `Result`/`Option`), visibility (`pub` / `pub(crate)`), import (`--lib` vs `#[cfg(test)] mod tests`), and PAK INI widget name/class/coord directly against `{{RELEVANT_FILES}}`, `{{UPSTREAM_TASK_DOCS}}`, and the finding's `Source:` anchor. Never guess a signature or return type.
-3. Ripple & Inline-Test Check (MANDATORY on structural edits): whenever a fix removes/renames a field or struct, changes a method signature/visibility, or alters runtime state/tab side effects, run `git grep -n` across `{{RELEVANT_FILES}}` to locate EVERY affected call-site and trace every existing inline `#[cfg(test)]` and integration test in the touched files. Update all affected steps (and sibling split docs if needed) so the entire slice compiles and passes `--lib`, `--test`, and `clippy --lib -- -D warnings` cleanly.
+1. Resolve every submitted ID, grouping edits by contract in Critical, High, Medium order. Validate the suggested edit against the required outcome and live sources. If it fails, use a supported alternative that satisfies the same checks. Preserve accepted behavior and auditor Low fixes. Never repeat an ineffective edit.
+2. Before editing, verify signatures, visibility, imports and UI contracts against the listed live files, upstream tasks and `Source:` anchors. Check production `--lib` separately from test builds.
+3. Ripple & Inline-Test Check (MANDATORY on structural edits): whenever a fix removes/renames a field or struct, changes a method signature/visibility, or alters runtime state/tab side effects, run `git grep -n` across affected sources and `Select-String` on untracked split docs to locate EVERY affected call-site and trace every existing inline `#[cfg(test)]` and integration test in the touched files. Update all affected steps (and sibling split docs if needed) so the entire slice compiles and passes `--lib`, `--test`, and `clippy --lib -- -D warnings` cleanly.
 4. Conciseness & Split Rule: apply focused edits that satisfy every numbered closure check. When adding literal Rust blocks, trim redundant prose that merely restates the code block to stay near the ~150-line target. If a single task still cannot carry compilable contracts cleanly within ~180–200 lines, split it per `docs/02_TASK_EXECUTION_FRAMEWORK.md` §6.2 and update cross-references/indexes.
-5. Closure Evidence: re-read the final edited text at every check location. Mark a finding `APPLIED` ONLY when every numbered check is satisfied AND backed by live source proof (exact `crates/...:symbol` signature/visibility or PAK INI section). A partial, unverifiable, or blocked repair stays `OPEN` (name remaining check numbers and reason).
-6. Unresolved Decisions: if a required decision cannot be verified from `{{RELEVANT_FILES}}`, `{{UPSTREAM_TASK_DOCS}}`, or cited evidence, keep that finding `OPEN` and put the exact question under `QUESTIONS` keyed by finding ID. Continue independent repairs in this call; never infer missing behavior.
+5. After combining all edits, re-read every numbered check location, including unchanged sites. Apply the following checks to all modified snippets and affected contracts, including previously accepted ones. Correct regressions in this call and recheck. Mark `APPLIED` only when every numbered check has live proof. Partial or unverified work stays `OPEN`.
+{{FINAL_CHECKS}}
+6. Unresolved Decisions: if a required decision cannot be verified from the listed sources or cited evidence, keep that finding `OPEN` and put the exact question under `QUESTIONS` keyed by finding ID. Continue independent repairs in this call; never infer missing behavior.
 7. Hygiene & Boundaries:
    - Use PowerShell (`;` not `&&`) and English only. Keep edits uncommitted and limited to required documentation.
    - Do NOT edit `.rs` files, `Cargo.toml`, `docs/features/*.md`, or frozen `RE-FINDINGS.md`/`GHIDRA-FINDINGS.md`. Never stage, commit, push, switch branches, or merge.
@@ -45,7 +47,7 @@ REPAIR RULES:
 
 Before responding, compare the submitted IDs with `FIXES`: include exactly one row per submitted ID (even if no edit was needed) and no extra IDs. Report only files changed in this call. Use `NEEDS_CLARIFICATION` if an `OPEN` finding has a blocking question; otherwise `SPLIT` if this call split a task, `UPDATED` for a finished repair attempt (including partial/no-edit), or `FAILED` if the repair could not run.
 
-End your final response with this exact structured block:
+Return only this block. Group check numbers sharing proof and omit repeated finding text. Use static evidence honestly.
 STATUS: UPDATED | SPLIT | NEEDS_CLARIFICATION | FAILED
 MODIFIED_FILES:
 - <relative path or "None">
@@ -56,7 +58,7 @@ REMOVED_FILES:
 LINE_COUNTS:
 - <relative path of each modified/created primary task doc>: <N> lines (or "None")
 FIXES:
-- <finding ID>: <APPLIED | OPEN> — <APPLIED: for each numbered check, doc path#anchor + live source proof (crates/...:symbol or INI section) + ripple check | OPEN: remaining check numbers and reason>
+- F<n>: <APPLIED | OPEN> — <check numbers → doc#anchor + source:symbol or INI section + observed result> | ripple: <result or N/A> | remaining: <numbers and reason or None>
 QUESTIONS:
 - <finding ID>: <specific unresolved question> (or a single `- None` when there are no questions)
 NOTES: <failure detail if FAILED, otherwise "None">
