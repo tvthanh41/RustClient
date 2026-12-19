@@ -35,11 +35,18 @@ Other agent roles do not read this document:
    wire/types → core state/logic → handler integration → seam tests.
 2. **Sequence shared files.** If two tasks edit the same file, order them in
    `Depends on` and say so; never issue them as parallel work.
-3. **Every task must be executable by an entry-level model in one pass:**
-   all decisions are already made in the ticket, all code contracts are
-   literal, and every unknown is either resolved by linked evidence or
-   recorded as a `U-n` STOP condition. If you cannot write it that way,
-   the task is too big — split it.
+3. **Every new task document must be a standalone execution specification.**
+   An entry-level model such as Hydrogen, Helium, or DeepSeek V4.1 Flash must
+   be able to implement and verify the task in one pass using the task document
+   as its only source of task-specific instructions, with access to the
+   repository and the named tools and fixtures. State the prerequisites, exact
+   files and symbols, ordered changes, literal code contracts, required behavior
+   and edge cases, and verification commands with expected results. Resolve
+   decisions needed for the planned steps before handoff. State the STOP
+   conditions, including any `U-n` and its owning task if it could block a step.
+   Include the minimum facts from evidence needed to execute each step and cite
+   their source for traceability. If the instructions cannot fit in one
+   cohesive task, split it.
 4. **Size cap: ~150 lines per task document.** If it grows past that, the
    overflow is almost always evidence or history — move evidence to
    `docs/evidence/`, and let git carry history.
@@ -69,7 +76,7 @@ Do not copy the format from older task documents; they predate it.
 - **Branch:** feat/FEAT-XX-<name>
 - **Estimate:** <X>h — stop and re-plan before exceeding <Y>h
 - **Depends on:** TASK-XX-YY (must be Completed) | None
-- **Evidence:** [docs/evidence/<file>.md](../../evidence/<file>.md) — rows/sections used: <…>
+- **Evidence:** [docs/evidence/<file>.md](../../evidence/<file>.md) — cite the rows or sections behind the requirements stated in this task
 
 ## Goal
 <2 sentences maximum: what changes, and why. No history, no verdicts.>
@@ -81,7 +88,7 @@ Do not copy the format from older task documents; they predate it.
 
 ## Pre-flight
 1. `git status` clean; on the branch above.
-2. <Hash / version / fixture check, with the expected value.>
+2. <Required tool or fixture, its path or setup, and the exact check and expected result.>
 
 ## Steps
 ### Step 1 — `crates/<crate>/src/<file>.rs`, symbol `<fn_or_struct>`
@@ -143,8 +150,13 @@ Expect: <n passed, 0 failed — or the exact observable result>
 
 ## 4. After Creating Tasks
 
-1. Add one row per task to `docs/tasks/FEAT-XX/INDEX.md` (status
+1. Check each draft as if the implementer received only the task document and
+   access to the repository and named tools and fixtures. Confirm they can
+   identify what to change, perform every step, verify completion, and recognize
+   when to stop without opening another specification, reading review history,
+   or asking for clarification. Fill any gaps before adding the task to the index.
+2. Add one row per task to `docs/tasks/FEAT-XX/INDEX.md` (status
    `[ ] Planned`) and update the counts in `docs/tasks/MASTER_TASK_INDEX.md`
    — counts and navigation only, per AGENTS.md ownership rules.
-2. Present the task list (IDs, titles, order, dependencies) at the plan
+3. Present the task list (IDs, titles, order, dependencies) at the plan
    gate and stop. Implementation begins only after user approval.

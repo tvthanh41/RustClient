@@ -1,15 +1,15 @@
 ---
 name: auto-task-doc-reviewer
-description: Autonomously reviews, clarifies, and splits planned task documents (`docs/tasks/FEAT-XX/Task-XX-YY[-ZZ].md`) using `gemini-web-bridge` MCP (`Neon`) for Task Doc Review/Hardening/Splitting and `swarm` (`gemini-pro-orchestrator-neon`) for Requirement Clarification and Doc-Diff Auditing. Prompts are generated from the single template `.agents/prompts/mcp-task-doc-review-template.md` so every resulting ticket is clear, accurate against live `crates/`, and one-pass executable by entry-level models (Hydrogen, DeepSeek Flash V4.1). Trigger when the user asks to review, harden, clarify, or split task docs (e.g., "review task doc 14-14", "review planned tasks in FEAT-14", or invokes `auto-task-doc-reviewer`).
+description: Autonomously reviews, clarifies, and splits planned task documents (`docs/tasks/FEAT-XX/Task-XX-YY[-ZZ].md`) using `gemini-web-bridge` MCP (`Neon`) for Task Doc Review/Hardening/Splitting and `swarm` (`gemini-pro-orchestrator-neon`) for Requirement Clarification and Doc-Diff Auditing. Loads the prompt for the active review or repair phase so every resulting ticket is clear, accurate against live `crates/`, and one-pass executable by entry-level models (Hydrogen, DeepSeek Flash V4.1). Trigger when the user asks to review, harden, clarify, or split task docs (e.g., "review task doc 14-14", "review planned tasks in FEAT-14", or invokes `auto-task-doc-reviewer`).
 ---
 
 # Autonomous Task Doc Reviewer (MCP Reviewer + Swarm Auditor Protocol)
 
 When the user requests to review, harden, clarify, or split one or more planned task documents (e.g., `14-14`, `14-12..14-15`, or all planned tasks in `FEAT-14`) with `auto-task-doc-reviewer`, act strictly as the **Coordinator**. Do not perform deep task-doc audits, rewrites, or splits directly in the main conversation thread. Instead:
-- **Task Doc Review / Clarify / Split (MCP Reviewer):** Submit tasks to the **`gemini-web-bridge`** MCP server (`submit_task` + `get_task_status`), with prompts generated from the **MCP Prompt Template** below.
-- **Clarification & Diff Audit (`swarm`):** Orchestrate with **`swarm`** (`gemini-pro-orchestrator-neon`), keeping the same dual-backend hygiene as `auto-task-runner-v2`.
+- **Task Doc Review / Clarify / Split (MCP Reviewer):** Submit tasks to the **`gemini-web-bridge`** MCP server (`submit_task` + `get_task_status`), with prompts generated from the **MCP Prompt Files** section.
+- **Clarification, Diff Audit & Low Fixes (`swarm`):** Orchestrate with **`swarm`** (`gemini-pro-orchestrator-neon`). The auditor applies Low fixes directly and returns Medium-or-higher findings to the Coordinator for executor repair.
 
-> **Important:** Do **NOT** use `invoke_subagent` for this skill. Always use `gemini-web-bridge` for Task Doc Review/Updates/Splits and `swarm` for Clarification/Diff Auditing.
+> **Important:** Use `gemini-web-bridge` for the initial review, splits, and executor repairs. Use `swarm` for clarification and diff audits, including Low fixes.
 
 ## Phase 0: Dual-Backend Init & Model Verification (MANDATORY)
 
@@ -25,10 +25,7 @@ Before reviewing any task doc, run the following startup sequence:
    - Call `swarm(action="models", all=true)` and resolve **gemini-pro-orchestrator-neon** (exact match for `gemini-pro-orchestrator-neon`).
    - If `gemini-pro-orchestrator-neon` cannot be unambiguously matched, **STOP** and ask the user.
 
-3. **Load the MCP prompt template:**
-   - Read [`.agents/prompts/mcp-task-doc-review-template.md`](../../prompts/mcp-task-doc-review-template.md) once. If the file is missing or lacks **Template A — Review, Clarify & Split One Task Doc** / **Template B — Review, Clarify & Split a Batch of Task Docs**, **STOP** and report to the user.
-
-4. **Summary & Git Branch Safety Check:**
+3. **Summary & Git Branch Safety Check:**
    - Print a 1-line summary of the verified mappings (e.g., `MCP Doc Reviewer: <Neon> | Swarm Clarifier/Auditor: <gemini-pro-orchestrator-neon>`).
    - Run `git branch --show-current` and `git status --short`. Never commit directly on `main` (per `AGENTS.md`). If currently on `main`, **STOP** and ask the user whether to create/switch to a feature branch (e.g., `feat/FEAT-XX-<feature-name>`) before reviewing/editing task docs. Note any pre-existing unrelated dirty files so they are never staged.
 
@@ -52,31 +49,26 @@ Before reviewing any task doc, run the following startup sequence:
 
 Every MCP task doc review / revision run (Step 1 Review, Step 2 post-clarification rerun, Step 4 audit-fix rerun) runs on `<Neon>`. Never assign Hydrogen or Carbon to the MCP reviewer. Every `swarm` worker (Clarifier and Diff Auditor) runs on `<gemini-pro-orchestrator-neon>`.
 
-## MCP Prompt Template (Single Source)
+## MCP Prompt Files
 
-Every `submit_task` prompt (Step 1 Review, Step 2 post-clarification rerun, Step 4 audit-fix rerun) **MUST** be generated from:
+1. **Load the prompt for the current MCP call.** Select the file after task discovery and reuse it when the same phase recurs. Startup, Swarm clarification, and diff auditing need no MCP prompt files. If a file required for the current call is missing or lacks its `text` block, **STOP** and report that file.
 
-> **[`.agents/prompts/mcp-task-doc-review-template.md`](../../prompts/mcp-task-doc-review-template.md)**
-
-The template is the only home of the doc-reviewer prompt wording, its 6-check entry-level readiness rubric, split rules, and structured output block. Do not restate or improvise prompt text in this skill or in the main thread.
-
-1. **Select the template:**
-
-   | Step | Template | Optional blocks |
+   | Current work | File to read | Inputs |
    | :--- | :--- | :--- |
-   | Step 1 — Initial review | **Template A** (default, 1 task) or **Template B** (explicit 2–4 task batch) | Delete `CLARIFICATIONS`. Keep `RE` (and set `{{REFERENCE_DOCS}}` to `docs/REVERSE_ENGINEERING_WORKFLOW.md`) ONLY when the task doc cites VAs/`z_unpacked.exe`/DLL offsets that need spot-checking; otherwise delete both. |
-   | Step 2 — Resubmit after clarification | Same template as Step 1 | Keep `CLARIFICATIONS`, filled with the clarifier's verified Q→A pairs. `RE` as in Step 1. |
-   | Step 4 — Fix diff-audit issues | Same template as Step 1 | Keep `CLARIFICATIONS`, filled with `AUDIT ISSUES TO FIX (iteration <i> of 3 — apply to the current uncommitted doc edits):` + the auditor's itemized issues verbatim. `RE` as in Step 1. |
+   | Step 1 — Review one task | [Template A](../../prompts/mcp-task-doc-review-single.md) | Task paths and cited references. Omit `CLARIFICATIONS` for the initial call. |
+   | Step 1 — Review an explicitly requested batch of 2–4 tasks | [Template B](../../prompts/mcp-task-doc-review-batch.md) | Tasks in dependency order and cited references. Omit `CLARIFICATIONS` for the initial call. |
+   | Step 2 — Resume initial review after clarification | Reuse the selected A or B file | Fill `CLARIFICATIONS` with verified answers and remove the block markers. |
+   | Step 4 — Repair open audit findings | [Template C](../../prompts/mcp-task-doc-review-repair.md) | Open Medium, High, and Critical findings verbatim, affected paths, exact references, and any verified answers. |
 
-2. **Fill every `{{PLACEHOLDER}}`** per the template's *Placeholder guide*, taking values from the task document (`TASK_ID`, `TASK_TITLE`, `TASK_FILE`, `FEATURE_ID`, `FEATURE_NUM`, `BRANCH`, `EVIDENCE_FILES`, `RELEVANT_FILES`, and `DATE` if `RE` is kept).
-3. **Token optimization:** pass file paths only, never pasted file contents.
-4. **Pre-submit check:** the generated prompt starts with `@Gemini Local Workspace`, names the project folder `D:\Games\Volam\RustClient`, preserves the workspace & path boundary rule forbidding `D:\Games\Volam\Dev2021\Client2021` (and any folder under `D:\Games\Volam\Dev2021\`), ends with the template's structured output block unchanged, and contains no leftover `{{` or `[OPTIONAL` markers. If a placeholder cannot be filled from the task document, **STOP** and ask the user.
-5. **Parsing `final_result`:** read `STATUS`, `DECISION`, `COMPLEXITY_RECOMMENDATION`, `MODIFIED_FILES`, `CREATED_TASKS`, `REMOVED_FILES`, `ISSUES_FOUND_AND_FIXED`, `CHECKS`, `QUESTIONS`, and `NOTES` (plus `PER_TASK_VERDICT` for Template B) from the output block.
+2. **Render only the selected file's `text` block.** Fill its placeholders using the guide in that file. For A or B, read the [binary evidence fragment](../../prompts/mcp-task-doc-review-binary-evidence.md) only when a cited VA, binary behavior, or DLL offset needs spot-checking. Insert its `text` block at `{{BINARY_EVIDENCE}}` and fill `{{DATE}}` from the current date. Otherwise remove the `{{BINARY_EVIDENCE}}` line.
+3. **Token optimization:** pass paths and exact findings. Include a short replacement snippet when needed to make a fix explicit.
+4. **Pre-submit check:** the generated prompt starts with `@Gemini Local Workspace`, names the project folder `D:\Games\Volam\RustClient`, preserves the workspace & path boundary rule forbidding `D:\Games\Volam\Dev2021\Client2021` (and any folder under `D:\Games\Volam\Dev2021\`), ends with the template's structured output block unchanged, and contains no leftover `{{` or `[OPTIONAL` markers. If a required value remains unknown, **STOP** and ask the user.
+5. **Parsing `final_result`:** read the fields defined by the selected template. For Template C, match each `FIXES` entry to its finding ID and verify it in the executor's diff. Carry forward the original verdict and routing metadata, updating either when a repair explicitly changes it.
 6. **Responsibility split (enforced by the template):** the MCP reviewer audits against live `crates/` + cited evidence, edits/splits the task doc(s) (plus downstream task links, `INDEX.md`, and `MASTER_TASK_INDEX.md` when split or metadata changed), touches documentation files ONLY, and runs NO mutating git commands. The Coordinator handles clarification, swarm diff auditing, and git commits (Steps 2–5).
 7. **Workspace & path restriction (enforced before and inside every MCP prompt):**
    - Every prompt submitted via `gemini-web-bridge` MUST explicitly forbid accessing, reading, searching, or citing unrelated external directories outside `D:\Games\Volam\RustClient` — specifically forbidding `D:\Games\Volam\Dev2021\Client2021` and any folder under `D:\Games\Volam\Dev2021\`.
-   - Only `D:\Games\Volam\RustClient` is in scope, plus — strictly when required by cited evidence or the `RE` block — the canonical client data directory `D:\Games\Volam\Client-2021-Offline-Original` and the canonical unpacked binary `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`.
-   - The Coordinator must NEVER pass paths under `D:\Games\Volam\Dev2021\` in `{{EVIDENCE_FILES}}`, `{{RELEVANT_FILES}}`, or `{{CLARIFICATIONS}}`. If a task doc itself cites such a path, report it to the user or instruct removal in `CLARIFICATIONS` without ever reading `Dev2021`.
+   - Only `D:\Games\Volam\RustClient` is in scope, plus — strictly when required by cited evidence or the binary evidence fragment — the canonical client data directory `D:\Games\Volam\Client-2021-Offline-Original` and the canonical unpacked binary `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`.
+   - The Coordinator must NEVER pass paths under `D:\Games\Volam\Dev2021\` as places to inspect. If a task doc cites such a path, report it to the user or instruct the executor to remove the out-of-scope reference without reading it.
 
 ## Task Doc Review Loop
 
@@ -89,7 +81,7 @@ For each queued task doc `<n>` (or batch `<n>`), execute the following state mac
   - `wait`: `false`
   - `strict_model`: `true`
   - `close_tab_on_complete`: `true`
-  - `prompt`: **Template A** (or **Template B** for explicit 2–4 task batches), filled per **MCP Prompt Template** above (`CLARIFICATIONS` block deleted).
+  - `prompt`: **Template A** (or **Template B** for explicit 2–4 task batches), filled per **MCP Prompt Files** above (`CLARIFICATIONS` block deleted).
 - **Poll:** Poll `get_task_status` until `completed` or `failed`, then parse `final_result`.
 - **Branching on `STATUS`:**
   - `STATUS: READY` → verify `git status --short` shows no unexpected edits, skip to **Step 5 (Ready path)**.
@@ -102,38 +94,34 @@ For each queued task doc `<n>` (or batch `<n>`), execute the following state mac
 - **Action:** Spawn `swarm(action="add", name="doc-clarify-<n>", model=gemini-pro-orchestrator-neon, workspace="inherit", brief=...)`.
 - **Brief Payload:** The MCP reviewer's `QUESTIONS` + file paths to the task doc, feature spec (`docs/features/FEAT-XX-*.md`), cited evidence files, and relevant Rust files.
 - **Instruction to Clarifier:** Read-only (do **not** edit files). Answer every question concisely and strictly from project specifications, evidence files, and live `crates/` code; reply to `@coordinator`. If any question cannot be answered without guessing legacy behavior or user intent, state so explicitly.
-- **Cleanup & Resume:** Call `swarm(action="kill", name="doc-clarify-<n>")`. If any question remains unanswerable from project specs/evidence/code, **STOP** and ask the user. Otherwise resubmit `submit_task` on `<Neon>` using the same template as Step 1 with `[OPTIONAL: CLARIFICATIONS]` filled with the verified Q→A pairs, and poll until completion.
+- **Cleanup & Resume:** Call `swarm(action="kill", name="doc-clarify-<n>")`. If any question remains unanswerable from project specs/evidence/code, **STOP** and ask the user. Otherwise resubmit `submit_task` on `<Neon>` using the same template as Step 1 with `[OPTIONAL: CLARIFICATIONS]` filled with the verified Q→A pairs, and route the result using Step 1's status handling.
 
 ### Step 3: Entry-Level Readiness & Diff Audit (`swarm` `gemini-pro-orchestrator-neon`) — *Conditional*
-- **Trigger:** MCP reviewer returns `STATUS: UPDATED` or `STATUS: SPLIT`. Track audit iteration `<i>` starting at `1`.
+- **Trigger:** The MCP reviewer or executor returns `STATUS: UPDATED` or `STATUS: SPLIT`. Use audit index `<i> = 0` for the initial audit and the repair number for follow-ups.
 - **Action:** Spawn `swarm(action="add", name="doc-audit-<n>-<i>", model=gemini-pro-orchestrator-neon, workspace="inherit", brief=...)`.
-- **Brief Payload:** Target task ID(s), `DECISION`, `COMPLEXITY_RECOMMENDATION`, `MODIFIED_FILES`, `CREATED_TASKS`, `REMOVED_FILES`, `ISSUES_FOUND_AND_FIXED`, `CHECKS`, and pointers to `docs/05_TASK_CREATION.md`, `docs/02_TASK_EXECUTION_FRAMEWORK.md` §6, and `docs/ENGINEERING_QUALITY_GATE.md` §2 & §8.
-- **Instruction to Auditor:** Read-only (do **not** modify any files). Inspect `git status --short`, `git diff`, and every modified/created task doc to verify:
-  1. **Doc-only hygiene:** zero `.rs` files, `Cargo.toml`, `docs/features/*.md`, or frozen `RE-FINDINGS.md`/`GHIDRA-FINDINGS.md` were touched.
-  2. **Entry-level readiness (Hydrogen / DeepSeek Flash V4.1):** every Step has exact file paths, verified live symbol anchors (not line-only anchors), literal Rust code blocks, explicit edge cases, concrete observable test assertions, and working Windows PowerShell checks — zero vague prose or misleading `Done when`/caller/sweep claims.
-  3. **Template, scope & scoped verification:** exact `docs/05_TASK_CREATION.md` §3 template, ~150-line target cap, accurate `Complexity` routing (`Medium` only when genuinely entry-level safe), and scoped verification commands ONLY (no `--workspace` or `--all-targets`; verified `--test <target>` names).
-  4. **Split integrity (if `SPLIT`):** valid 3-part naming (`Task-XX-YY-ZZ.md`, never 4 numeric groups), independently buildable/testable slices, shared files strictly serialized via `Depends on` + `Do NOT touch`, all `docs/` cross-references updated (`git grep -n "<OLD_ID>" docs/`), and exact arithmetic in `docs/tasks/FEAT-XX/INDEX.md` and `docs/tasks/MASTER_TASK_INDEX.md`.
-  Reply to `@coordinator` with strictly `STATUS: APPROVED` or `STATUS: CHANGES_REQUESTED`. When returning `STATUS: CHANGES_REQUESTED`, include `MAX_SEVERITY: CRITICAL | HIGH | MEDIUM | LOW` and an itemized list of defects tagged by severity (`[CRITICAL]`, `[HIGH]`, `[MEDIUM]`, or `[LOW]`).
-- **Cleanup:** Once the verdict is received, call `swarm(action="kill", name="doc-audit-<n>-<i>")`.
+- **Initial audit (`<i> = 0`):** Pass target IDs, current file paths and changes (including created and removed docs), the MCP verdict and checks, and the applicable process references. Verify the following across the affected task documents:
+  1. **Doc-only hygiene:** inspect working tree status for changes from this review outside the allowed documentation scope. Rust files, `Cargo.toml`, feature docs, and frozen `RE-FINDINGS.md` or `GHIDRA-FINDINGS.md` are out of scope.
+  2. **Standalone entry-level readiness:** Hydrogen, Helium, or DeepSeek V4.1 Flash can execute from the task doc alone. Verify exact paths and live symbol anchors, literal code contracts, edge cases, observable checks, and PowerShell commands.
+  3. **Template, scope & scoped verification:** verify `docs/05_TASK_CREATION.md` §3, task size, complexity routing, and exact affected test targets per `docs/ENGINEERING_QUALITY_GATE.md` §2 and §8.
+  4. **Split integrity (if `SPLIT`):** verify naming per `docs/02_TASK_EXECUTION_FRAMEWORK.md` §6, independently verifiable slices, shared-file ordering, downstream references, and index counts.
+- **Follow-up audit (`<i> > 0`):** Pass the diff against the snapshot immediately before the executor's repair, the open finding IDs and requested changes, and the executor's per-finding results. Review only the changed hunks and the minimal adjacent context or directly affected references needed to verify those hunks. Verify each requested fix and flag regressions introduced by the repair. Keep any finding open if the change does not resolve it. Skip unchanged sections and previously accepted checks. Check that the repair touched only allowed paths.
+- **Severity and ownership:** A Low issue is local and unambiguous, with no change to the required behavior, scope, dependencies, or verification contract. Fix Low issues directly in the task documentation during the audit, verify each edit locally, and report the changes under `LOW_FIXES`. Leave edits unstaged for the Coordinator. Only unresolved Medium, High, or Critical issues justify `STATUS: CHANGES_REQUESTED`. Use `STATUS: APPROVED` when none remain, including an audit that required only Low fixes.
+- **Feedback to `@coordinator`:** Return `STATUS`, `LOW_FIXES` (or `None`), and `FINDINGS` (or `None`). For each Low fix, state the location, issue, applied change, and check. For each open finding use `- [MEDIUM|HIGH|CRITICAL] <stable ID> — <path>#<heading or symbol> — Issue: <specific defect and effect> — Change: <exact edit or expected outcome>`. Retain the ID for any finding that remains open. State the requested replacement or expected observable value where known.
+- **Cleanup:** Verify that Low fixes match the reported edits and stay within review scope, then call `swarm(action="kill", name="doc-audit-<n>-<i>")`. Advance on approval without another review round.
 
-### Step 4: Doc Fix Loop (MCP Reviewer <-> `swarm` `gemini-pro-orchestrator-neon` auditor) — *Conditional*
-- **Trigger:** Auditor returns `STATUS: CHANGES_REQUESTED`.
-- **Model:** Always `<Neon>`, for every revision iteration and every `MAX_SEVERITY` (no escalation).
-- **Guardrail:** Enforce a strict limit of **3 revision iterations** (`<i> = 1..3`) per task/batch. If still `STATUS: CHANGES_REQUESTED` after the 3rd revision's audit, **halt execution immediately** and report the unresolved issues to the user.
-- **Action:** Call `submit_task` on `gemini-web-bridge` with:
-  - `model`: `<Neon>`
-  - `wait`: `false`
-  - `strict_model`: `true`
-  - `close_tab_on_complete`: `true`
-  - `prompt`: Same template as Step 1 (**Template A** or **Template B**) with `[OPTIONAL: CLARIFICATIONS]` kept and filled with `AUDIT ISSUES TO FIX (iteration <i> of 3 — apply to the current uncommitted doc edits):` followed verbatim by the auditor's itemized issues.
-- **Poll & Re-Audit:** Poll `get_task_status` until completion, parse `final_result`, and loop back to **Step 3** (`<i> + 1`).
+### Step 4: Targeted Doc Repair (MCP Executor) — *Conditional*
+- **Trigger:** Step 3 returns `STATUS: CHANGES_REQUESTED` with at least one open Medium, High, or Critical finding. Surface those finding lines directly in the progress update and pass them verbatim to the executor.
+- **Guardrail:** Allow up to three executor repair rounds per task or batch. If the third follow-up audit still has open findings, report their issue, required change, and location to the user and stop before commit.
+- **Baseline:** Immediately before submitting the repair, after the auditor's Low fixes, record working tree status and snapshot the exact contents of already-dirty documents relevant to the repair, including untracked docs. After the repair, compare against that snapshot and record new or removed paths. For previously clean tracked files, use their tracked version as the baseline. Treat new documents as full additions. Preserve the original review edits and unrelated user changes.
+- **Action:** Submit **Template C** with `<Neon>`, `wait: false`, `strict_model: true`, and `close_tab_on_complete: true`.
+- **Result routing:** Poll and parse the repair result. On `UPDATED` or `SPLIT`, use the repair-only diff for Step 3. On `NEEDS_CLARIFICATION`, use Step 2's read-only clarification procedure for only the named findings and resume Template C with the remaining findings and verified answers against the same baseline. On `FAILED`, report the failure and stop. Keep each repair round numbered across its clarification and follow-up audit.
 
 ### Step 5: Commit Changes & Advance (Coordinator)
 - **Trigger:** Step 1 returned `STATUS: READY`, OR Step 3 auditor returned `STATUS: APPROVED`.
 - **Ready path (`STATUS: READY`):**
   1. Confirm `git status --short` shows no new edits for this task.
   2. Output a concise 1-line progress update (e.g., `✓ Ready TASK-XX-YY (no changes) [MCP Reviewer: <Neon>]`) and advance to the next task.
-- **Updated / Split path (`STATUS: APPROVED`):**
+- **Updated / Split path (`STATUS: APPROVED`):** If a split materially changes the plan, present it for confirmation before committing.
   1. Verify the current branch is **not** `main` (`git branch --show-current`).
   2. Inspect `git status --short` and stage **only** the task doc, index, cross-referenced doc, and evidence-header/addendum files modified, created, or removed for this review (`git add -- <paths>` — avoid blindly staging unrelated dirty files; confirm zero `.rs` or `Cargo.toml` files are staged).
   3. Commit using Conventional Commits in English:
