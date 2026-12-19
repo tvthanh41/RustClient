@@ -8,7 +8,7 @@
   - RE Rule 8 double-negation: confirm exact GBK path literals in `z_unpacked.exe` (ASCII + UTF-16LE + GBK scan), verify their computed `g_FileNameHash`, and confirm `0` matches across all `15` shipped PAKs (`124,422` entries) and loose `ui/`.
   - RTTI/vtable anchors: inspect `.\?AVKUi*@@` type descriptors and vtables in `z_unpacked.exe` (e.g., `KUiFollowInfo` `vt=0x0088c434`, `KUiCountDown` `vt=0x0088c7a4`, `KUiHelper` `vt=0x0088d74c`, `KUiHelper2` `vt=0x0089574c`, `KUiTrusteeship` `vt=0x00892e04`, `KUiCdkeyActivity` `vt=0x008902d8`).
   - Source scan: inspect `crates/jx2-screens/src/host/{alerts,arena,battlefield,bounty,collection,crafting,enhance,friends,help,ib_shop,left_pearl,mail,meridian,parade_item}.rs`, `crates/jx2-screens/src/npc_dialog_panel.rs`, and `crates/jx2-screens/src/equip_shop_panel.rs`.
-- **Used by:** R-05A, TASK-15-34, TASK-15-35, TASK-15-36, TASK-15-37
+- **Used by:** R-05A, TASK-15-34, TASK-15-35-01, TASK-15-35-02, TASK-15-35-03, TASK-15-36, TASK-15-37
 
 ---
 
