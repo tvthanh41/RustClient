@@ -4,7 +4,7 @@
 - **Date:** `2026-12-16`
 - **Confidence:** `observed` (disassembly of `z_unpacked.exe`, PAK extraction via UCL NRV2B-8, all-binary Voice Chat Rule 1 + Rule 8 scan, and Rust source inspection).
 - **Reproduce:** `objdump -d -M intel` on `S2C 0xa6` (`0x004ed9d0..0x004edb58`, jt `0x004edb30`, callees `0x00455900..0x00456140`), `C2S 0x69` (`0x0050c6a0..0x0050cc15`, serializer `0x00456ee0..0x00457140`), Blacklist (`0x00630620..0x00630730`, `ChannelMessageArrival 0x00630730 @ 0x00630875`, `MSNMessageArrival 0x006308f0 @ 0x00630963`, `std::set` at `0x00b99cf8`), plus multi-encoding (`ASCII`/`GBK`/`UTF-16LE`) scan across all client binaries and PAK extraction.
-- **Used by:** `R-12A`, `TASK-17-12`, `TASK-15-42`.
+- **Used by:** `R-12A`, `TASK-17-12-01..03`, `TASK-15-42`.
 
 ---
 

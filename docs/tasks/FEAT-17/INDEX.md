@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 18 | 14 | 0 | 4 |
+| 20 | 14 | 0 | 6 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -23,6 +23,8 @@
 | [TASK-17-10-01](Task-17-10-01.md) | Inspect stalling players on world `LeftClick` character-body hits | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-17-03-01](Task-17-03-01.md) |
 | [TASK-17-06-01](Task-17-06-01.md) | Render Party HUD tooltip topmost and align player body picking with reconciler offset | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-17-10-01](Task-17-10-01.md) |
 | [TASK-17-11](Task-17-11.md) | Wire Trade Yinpiao Extra Currency, Carry Fields, `BtnHelp` & Stall Message Controls (`BtnViewMessage`/`BtnLeftMessage`) (`Origin: R-08B`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | [ ] Planned | [TASK-14-11-02](../FEAT-14/Task-14-11-02.md), [TASK-15-34](Task-15-34.md) |
-| [TASK-17-12](Task-17-12.md) | Unify Friends/Blacklist State, Wire S2C 0xa6 / C2S 0x69 Mail, Chat Policies & Emote Tables (`Origin: R-12A`) | `[Complexity: High]` (`Neon - High`) | [ ] Planned | [TASK-05-18-03](../FEAT-05/Task-05-18-03.md), [TASK-05-19-03](../FEAT-05/Task-05-19-03.md) |
+| [TASK-17-12-01](Task-17-12-01.md) | Unify `GameSession` `FriendListStore`, Expand Blacklist Filtering & Persist Blacklist INI (`Origin: R-12A`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | [ ] Planned | [TASK-05-19-03](../FEAT-05/Task-05-19-03.md) |
+| [TASK-17-12-02](Task-17-12-02.md) | Wire `GameSession` `MailStore` (`S2C 0xa6`), Chat Filter/Cost/Interval/Ban Policies & Vitals Gate (`Origin: R-12A`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | [ ] Planned | [TASK-05-18-03](../FEAT-05/Task-05-18-03.md), [TASK-17-12-01](Task-17-12-01.md) |
+| [TASK-17-12-03](Task-17-12-03.md) | Parse Emote & Gesture PAK Tables (`EmoteCatalog`) & Wire into `GameSession` (`Origin: R-12A`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | [ ] Planned | [TASK-17-12-02](Task-17-12-02.md) |
 | [TASK-17-13](Task-17-13.md) | Wire Guild Totem Catalog, S2C 0x78 Refresh, list_kind 10/11, Guild Write Codecs & ROOM_GUILD_BOX = 19 (`Origin: R-12B`) | `[Complexity: High]` (`Neon - High`) | [ ] Planned | [TASK-05-17-04](../FEAT-05/Task-05-17-04.md), [TASK-05-20-02](../FEAT-05/Task-05-20-02.md), [TASK-05-20-03](../FEAT-05/Task-05-20-03.md) |
-| [TASK-17-14](Task-17-14.md) | Wire Party Sync/Overrides, Master-Prentice S2C 0x7f Control & C2S 0x57, Interactive Player Actions S2C 0x52..0x54/0x7d & Player Menu AddFriend Typing (`Origin: R-12B`) | `[Complexity: High]` (`Neon - High`) | [ ] Planned | [TASK-05-19-03](../FEAT-05/Task-05-19-03.md), [TASK-05-20-01](../FEAT-05/Task-05-20-01.md), [TASK-05-20-02](../FEAT-05/Task-05-20-02.md), [TASK-05-20-03](../FEAT-05/Task-05-20-03.md), [TASK-17-12](Task-17-12.md) |
+| [TASK-17-14](Task-17-14.md) | Wire Party Sync/Overrides, Master-Prentice S2C 0x7f Control & C2S 0x57, Interactive Player Actions S2C 0x52..0x54/0x7d & Player Menu AddFriend Typing (`Origin: R-12B`) | `[Complexity: High]` (`Neon - High`) | [ ] Planned | [TASK-05-19-03](../FEAT-05/Task-05-19-03.md), [TASK-05-20-01](../FEAT-05/Task-05-20-01.md), [TASK-05-20-02](../FEAT-05/Task-05-20-02.md), [TASK-05-20-03](../FEAT-05/Task-05-20-03.md), [TASK-17-12-01](Task-17-12-01.md) |
