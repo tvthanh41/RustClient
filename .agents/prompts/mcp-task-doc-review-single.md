@@ -13,6 +13,8 @@ Use for a single planned task doc and for resuming that review after clarificati
 | `{{FEATURE_ID}}` | e.g. `FEAT-14` | Task doc header / folder |
 | `{{EVIDENCE_FILES}}` | `docs/evidence/<file>.md §…` as listed in the task header(s), or `None` | Task doc `Evidence:` line |
 | `{{RELEVANT_FILES}}` | Production + test files named in the task's `Pre-flight`/`Steps`/`Do NOT touch` (paths only) | Task doc `Steps` / `Files` |
+| `{{UPSTREAM_TASK_DOCS}}` | Relative paths of unmerged `[ ] Planned` tasks in `Depends on` (e.g. `docs/tasks/FEAT-14/Task-14-09-03.md`), or `None` | Task doc `Depends on:` + `INDEX.md` |
+| `{{PAK_INI_PATHS}}` | Shipped PAK/INI names or hashes to inspect under `D:\Games\Volam\Client-2021-Offline-Original` when touching UI/PAK layouts, or `None` | Task doc / evidence |
 | `{{CLARIFICATIONS}}` | Verified answers to the current review questions. Keep the optional block only when resuming after clarification. | Clarifier / user reply |
 | `{{BINARY_EVIDENCE}}` | Insert the binary evidence fragment when cited binary details need spot-checking. Otherwise remove this line. | Task evidence |
 | `{{FEATURE_NUM}}` | Two-digit number, e.g. `14` | Same |
@@ -31,17 +33,19 @@ TARGET:
 
 CONTEXT:
 - Rust rebuild of the legacy Kingsoft "Vo Lam Truyen Ky 2" (JX2) game client; Cargo workspace under `crates/`.
-- Entry-level executors fail when a task doc contains: (a) vague verbs ("wire", "handle", "expose", "mirror") without literal Rust signatures/bodies/types/imports, (b) stale line numbers or mismatched symbol/field names vs live `crates/`, (c) misleading `Done when` / sweep / caller claims (e.g., asserting a future downstream task's consumer already exists), (d) unpinned edge cases or implicit `Cargo.toml` edits, (e) invalid/broad verification commands (`--workspace`, `--all-targets`, wrong test target name), or (f) oversized multi-layer/multi-concern scope.
-- Your job: audit `{{TASK_FILE}}` against the LIVE codebase and cited evidence. If it is already clear and right-sized, leave it untouched (`READY`). If anything is unclear, incomplete, stale, or misleading, fix and harden `{{TASK_FILE}}` directly (`UPDATED`). If its scope is too large for an entry-level model, split it into smaller atomic tasks and update all indexes/references (`SPLIT`).
+- Entry-level executors fail when a task doc contains: (a) vague verbs ("wire", "handle", "expose", "mirror") without compilable literal Rust signatures/bodies/types/imports, (b) stale line numbers or mismatched symbol/field/visibility names vs live `crates/` or unmerged upstream `Depends on` tasks, (c) unverified PAK/INI widget names, classes, coordinates, or z-order, (d) `clippy --lib -- -D warnings` `dead_code`/`unused_imports` traps or broken existing inline `#[cfg(test)]` tests, (e) misleading `Done when` / sweep / caller claims, or (f) oversized multi-layer/multi-concern scope.
+- Your job: audit `{{TASK_FILE}}` against the LIVE codebase, upstream planned `Depends on` task docs, cited evidence, and shipped PAK INIs (if applicable). Leave it untouched if already ready (`READY`), fix and harden it directly (`UPDATED`), or split it into smaller atomic tasks and update all indexes/cross-references (`SPLIT`).
 
-READ FIRST (batch independent reads in parallel):
+READ FIRST (batch independent reads in parallel — read ONLY listed sections):
 1. `{{TASK_FILE}}` — the task doc under review.
-2. `docs/05_TASK_CREATION.md` — mandatory decomposition rules (§2), THE single task template (§3), and index rules (§4).
+2. `docs/05_TASK_CREATION.md` §2–§3 only — decomposition rules and THE single task template.
 3. `docs/02_TASK_EXECUTION_FRAMEWORK.md` §6 only — task/sub-task naming & ID allocation rules.
 4. `docs/ENGINEERING_QUALITY_GATE.md` §2 (5 DoD questions) and §8 (scoped verification policy).
 5. `docs/tasks/{{FEATURE_ID}}/INDEX.md` — sibling task IDs, dependencies, Complexity column, and index layout.
 6. Cited evidence (read ONLY the cited sections): {{EVIDENCE_FILES}}
-7. Live Rust files referenced by the task: {{RELEVANT_FILES}}
+7. Live Rust production & test files referenced by the task: {{RELEVANT_FILES}}
+8. Upstream unmerged `Depends on` planned task docs (for exact APIs/state ownership): {{UPSTREAM_TASK_DOCS}}
+9. Shipped PAK/INI files to verify (if not `None`): {{PAK_INI_PATHS}}
 
 [OPTIONAL: CLARIFICATIONS — keep only when rerunning after NEEDS_CLARIFICATION]
 CLARIFICATIONS (authoritative answers for the current task doc):
@@ -50,84 +54,81 @@ CLARIFICATIONS (authoritative answers for the current task doc):
 
 {{BINARY_EVIDENCE}}
 
-AUDIT & HARDENING CHECKLIST (execute ALL 6 checks against the LIVE codebase & evidence):
+AUDIT & HARDENING CHECKLIST (execute ALL 6 checks against LIVE code, upstream tasks, & evidence):
 
-Check 1 — Live Codebase Reality & Anti-Misleading Audit:
-- Inspect EVERY cited production file, test file, struct, enum, field name, tuple index, visibility, method signature, re-export, and `Cargo.toml` dependency in `crates/`.
-- Fix every mismatch, stale symbol, or stale line number. Anchor every step by exact symbol name (`impl Foo`, `fn bar`, `pub struct Baz`); `~line N` is allowed only as a secondary hint, never the sole anchor.
-- Verify `Depends on`: confirm prerequisite tasks/APIs are either already merged in `crates/` or explicitly listed in `Depends on` + `STOP`.
+Check 1 — Live Codebase Reality, Upstream Contracts & Anti-Misleading Audit:
+- Inspect EVERY cited production file, test file, struct, enum, field name, tuple index, visibility, method signature, return type (`bool` vs `Result`/`Option`), re-export, and `Cargo.toml` dependency in `crates/`.
+- Cross-check unmerged `Depends on` tasks (`{{UPSTREAM_TASK_DOCS}}`) so this task uses their exact exported methods and single source of truth (never duplicate state or invent methods not declared in live `crates/` or upstream tasks).
+- Fix every mismatch, stale symbol, or stale line number. Anchor every step by exact symbol name (`impl Foo`, `fn bar`, `pub struct Baz`); `~line N` is allowed only as a secondary hint.
+- Whenever a step removes, renames, or changes behavior/side effects of a field, struct, or method, `git grep -n` ALL call-sites and trace existing inline `#[cfg(test)]` tests in touched files so every call-site and existing test update is explicitly specified.
 - Verify target test file line counts (`docs/05_TASK_CREATION.md` §2.7): if the target test file already exceeds ~1,500 lines (or adding the task's tests would push it past ~1,500 lines), name a NEW test file (and shared `<subject>_common/mod.rs` if needed).
-- Eliminate EVERY misleading statement:
-  - Contradictions between `Goal`, `Steps`, `Do NOT touch`, and `Done when`.
-  - False "already wired" or "caller exists" claims (if the production consumer lives in a later task `TASK-AA-BB`, say so explicitly — e.g. `production consumer: TASK-AA-BB; exercised in unit tests here` — and never write a sweep assertion that expects `TASK-AA-BB` callers to exist before `TASK-AA-BB` runs!).
-  - Hidden work not listed in `Steps` (e.g., missing `pub use` re-export, missing `Cargo.toml` dep, missing enum arm in a `match`).
+- Eliminate EVERY misleading statement: contradictions between `Goal`/`Steps`/`Do NOT touch`/`Done when`, false "already wired" / "caller exists" claims (name the downstream consumer task ID explicitly), or hidden work (`pub use` re-exports, `Cargo.toml` deps, enum match arms).
 
-Check 2 — Entry-Level Executability Bar (Hydrogen & DeepSeek Flash V4.1):
-- Verify that an entry-level model can execute and verify each Step in one pass using the task doc as its only source of task-specific instructions. State required facts in the task itself and cite evidence for traceability.
-- Replace every vague instruction ("expose typed lookups", "add validation", "mirror fields", "add tests") with:
-  - Exact file path + exact anchor symbol + exact edit action (add / replace / update / re-export).
-  - Literal Rust code blocks (exact signatures, derives, visibility, `#[must_use]`, field/variant names, return types, imports/re-exports, and concise 1-line *why* comments citing `// See docs/evidence/<file>.md`).
-  - Explicit edge-case contracts: ordering/tie-breaking (e.g., unsorted slices vs sorted lookup), empty/zero/out-of-range inputs, exact error variants, encoding rules (TCVN3/GBK/UTF-8), and ownership/borrowing details.
-  - Concrete test specifications: exact test function names, exact target test file, concrete inputs/fixtures (real VFS/PAK vs synthetic), and exact assertions on observable values (never tautological/fake assertions that would still pass if the implementation were deleted).
-  - Working per-step `Run:` and `Expect:` checks (Windows PowerShell syntax, verified Cargo package and `--test <target>` names).
+Check 2 — Compile-Safe Rust, Clippy `--lib` & Shipped PAK/INI Ground Truth:
+- Verify every literal Rust snippet compiles mentally against live signatures and passes `cargo clippy -p <crate> --lib --test <target>... -- -D warnings`:
+  - External `crates/<crate>/tests/*.rs` can only call `pub` items re-exported from the crate/module (never private or un-re-exported `pub(crate)` items).
+  - `--lib` compiles WITHOUT `cfg(test)`: any helper, field, or top-level `use` import used only inside `#[cfg(test)] mod tests` or a later task fails clippy (`dead_code`/`unused_imports`). Move test-only imports into `mod tests`, wire production callers, or drop unread fields.
+- When the task touches UI or PAK layouts (`{{PAK_INI_PATHS}}` or `crates/jx2-ui` / `crates/jx2-screens`), verify against the real decompressed shipped PAK INIs under `D:\Games\Volam\Client-2021-Offline-Original`:
+  - Exact widget section names (never invent widgets or confuse config sections with widget sections).
+  - Exact `_WndType` and rendering rules (`WndEdit` vs `WndText`; untyped sections default to `WndWindow` which emits zero `DrawItem::Text` and must be promoted to `WndText`; `WndLabeledBtn` reads `$Label`, not `$Text`; non-widget config/backdrop sections must be hidden).
+  - Real `Left`/`Top`/size coordinates, frame-relative offsets for child pads, z-order / `move_to_top` click-to-raise behavior, overlapping widget occlusion, and `SmartEsc` close lifecycle.
+- Replace every vague instruction ("wire", "handle", "expose", "mirror", "add tests") with exact file path + symbol anchor + literal Rust code blocks, explicit edge-case contracts, exact test function names/files/preconditions/observable assertions, and working PowerShell `Run:`/`Expect:` checks.
 
-Check 3 — Evidence Fidelity & Anti-Guessing:
-- Cross-check wire layouts, opcodes, VAs, table paths/columns, and constants in the task doc against the cited `docs/evidence/` sections.
-- NEVER invent or guess legacy behavior to make a step look concrete. If clarifying an ambiguity requires unverified protocol/binary/domain rules absent from both evidence and live code (and not resolvable by a binary evidence spot-check when in scope), either guard it with an explicit `U-n` `STOP` condition (if owned by another task) or STOP and return `STATUS: NEEDS_CLARIFICATION` with exact questions.
-- Keep task docs thin (~150 lines max per `docs/05_TASK_CREATION.md` §2.4): link evidence sections, never paste VA tables, assembly dumps, or history prose.
+Check 3 — Evidence Fidelity, Anti-Guessing & Thinness:
+- Cross-check wire layouts, opcodes, VAs, table paths/columns, and constants against cited `docs/evidence/` sections.
+- NEVER invent or guess legacy behavior. Guard unowned unknowns with an explicit `U-n` `STOP` condition, or STOP and return `STATUS: NEEDS_CLARIFICATION` with exact questions.
+- Keep task docs concise (~150 lines target per `docs/05_TASK_CREATION.md` §2.4): link evidence instead of pasting VA tables/history, and trim redundant prose that merely restates the literal Rust blocks below it. Never omit required compilable contracts to save lines — split the task instead if it still exceeds ~180 lines after trimming redundant prose.
 
 Check 4 — Scope Assessment & Split Criteria (`docs/05_TASK_CREATION.md` §2):
 - **Split the task if ANY of these trigger:**
   1. Touches `> 4` production files or spans `> 2` crates with non-trivial logic in each.
-  2. Spans multiple architectural layers that should be sequenced (e.g., wire/types → core state/logic → session/handler wiring → UI/rendering → seam tests) where each layer has substantial work.
-  3. Bundles 2+ loosely coupled behaviors, subsystems, tables, or UI flows that can be delivered and verified independently.
-  4. Cannot be written with full literal code contracts + concrete tests within `~150–180` lines (or `> 4–5` substantial Steps) without compressing steps back into vague prose.
-  5. Mixes high-judgment RE/architecture changes with routine implementation (split out the clean `Complexity: Medium` slice(s) from the `Complexity: High` slice).
+  2. Spans multiple architectural layers that should be sequenced (wire/types → core state/logic → session/handler wiring → UI/rendering → seam tests).
+  3. Bundles 2+ loosely coupled behaviors, subsystems, tables, or UI flows verifiable independently.
+  4. Cannot hold full compilable literal Rust contracts + concrete tests within ~150–180 lines (after trimming redundant prose) or needs `> 4–5` substantial Steps.
+  5. Mixes high-judgment RE/architecture changes with routine implementation.
 - **Mandatory Split Procedure (follow EVERY step when splitting):**
   1. **Naming (`docs/02_TASK_EXECUTION_FRAMEWORK.md` §6.2 — max 3 numeric groups, NEVER a 4th):**
-     - If `{{TASK_ID}}` is a 2-part planned task (`TASK-XX-YY`, file `Task-XX-YY.md`, status `[ ] Planned`, no completed log/history): create `docs/tasks/{{FEATURE_ID}}/Task-{{FEATURE_NUM}}-YY-01.md`, `Task-{{FEATURE_NUM}}-YY-02.md`, … (using the next free zero-padded `ZZ` in the `XX-YY` family if any sub-tasks already exist) and delete the superseded `{{TASK_FILE}}`.
-     - If `{{TASK_ID}}` is already a 3-part sub-task (`TASK-XX-YY-ZZ`): keep `{{TASK_FILE}}` narrowed to slice 1, and create new sibling files using the next free zero-padded `ZZ` in the same `XX-YY` family (NEVER `XX-YY-ZZ-01`).
-  2. **Cohesive, green-at-every-step slices:** each resulting task must compile cleanly and pass its own scoped tests independently. Strictly serialize any shared files via `Depends on`, add matching `STOP` conditions, and list sibling slices' scopes in `Do NOT touch`.
-  3. **Harden every split task** to the full Check 1–5 entry-level bar (literal code contracts, `~150` lines max, exact §3 template, accurate `Complexity`).
-  4. **Update all cross-references:** run `git grep -n "{{TASK_ID}}" docs/` and update every downstream task's `Depends on`, `Do NOT touch`, or `Done when` (and `INDEX.md` `Depends on` cells) to point to the exact new sub-task ID(s) it actually depends on. If a cited `docs/evidence/*.md` header `Used by:` lists `{{TASK_ID}}`, update that header line only (never rewrite evidence body text).
-  5. **Update indexes (navigation & counts ONLY — no prose/history):**
-     - Update `docs/tasks/{{FEATURE_ID}}/INDEX.md`: replace the superseded planned row (or append new sibling rows for a 3-part split), keeping exact table formatting, and recompute `Total` and `Planned`.
-     - Update ONLY the `{{FEATURE_ID}}` row and `TOTAL` row of `docs/tasks/MASTER_TASK_INDEX.md` with exact arithmetic. Change nothing else in that file.
+     - 2-part planned task (`TASK-XX-YY`, `[ ] Planned`, no history): create `docs/tasks/{{FEATURE_ID}}/Task-{{FEATURE_NUM}}-YY-01.md`, `-02.md`, … (next free `ZZ` in the `XX-YY` family) and delete the superseded `{{TASK_FILE}}`.
+     - 3-part sub-task (`TASK-XX-YY-ZZ`): narrow `{{TASK_FILE}}` to slice 1 and create new siblings using the next free `ZZ` in the same `XX-YY` family (NEVER `XX-YY-ZZ-01`).
+  2. **Cohesive, green-at-every-step slices:** each slice compiles and passes its own scoped tests/clippy independently. Serialize shared files via `Depends on` + `STOP` + `Do NOT touch`.
+  3. **Harden every split task** to the full Check 1–5 bar.
+  4. **Update all cross-references:** run `git grep -n "{{TASK_ID}}" docs/` and update every downstream task's `Depends on`/`Do NOT touch`/`Done when`, `INDEX.md` `Depends on` cells, `docs/evidence/README.md` navigation rows (if referencing `{{TASK_ID}}`), and `Used by:` header lines in cited `docs/evidence/*.md` (never rewrite evidence body text).
+  5. **Update indexes (navigation & counts ONLY):** update `docs/tasks/{{FEATURE_ID}}/INDEX.md` and ONLY the `{{FEATURE_ID}}` + `TOTAL` rows in `docs/tasks/MASTER_TASK_INDEX.md` with exact arithmetic.
 
 Check 5 — Quality Gate, `Done when`, Complexity & Template Compliance:
-- Verify every resulting task doc matches `docs/05_TASK_CREATION.md` §3 verbatim, including `- **Complexity:** [Complexity: Medium]` or `[Complexity: High]` (append `— do not assign to Hydrogen` only if RE or deep cross-crate judgment remains unavoidable) and `- **Branch:** {{BRANCH}}`.
-- Verify `Done when` answers all 5 DoD questions (`docs/ENGINEERING_QUALITY_GATE.md` §2): concrete observable values, named production caller (or explicit downstream consumer task ID), named seam test + file, valid sweep check (that passes immediately after this task completes), and no unread/write-only state.
-- Verify `Done when` uses **scoped verification ONLY** (`docs/ENGINEERING_QUALITY_GATE.md` §8):
-  - `cargo test -p <crate> --lib` and/or `cargo nextest run -p <crate> --test <target>` (explicitly naming primary + every sibling affected `--test <target>`).
-  - Scoped `cargo clippy -p <crate> --lib --test <target>... -- -D warnings` (plus `cargo check -p <dependent>` if a public API changes).
-  - `cargo fmt -p <crate> -- --check`.
-  - **Replace** any `--workspace` or `--all-targets` command in routine tasks with exact scoped targets (verify every `--test <target>` filename exists under `crates/<crate>/tests/`).
+- Match `docs/05_TASK_CREATION.md` §3 verbatim, including `- **Complexity:** [Complexity: Medium]` or `[Complexity: High]` (append `— do not assign to Hydrogen` only if RE or deep cross-crate judgment remains unavoidable) and `- **Branch:** {{BRANCH}}`.
+- `Done when` must answer all 5 DoD questions (`docs/ENGINEERING_QUALITY_GATE.md` §2) and use **scoped verification ONLY** (`docs/ENGINEERING_QUALITY_GATE.md` §8): exact `--lib` and `--test <target>` names verified under `crates/<crate>/tests/`, scoped `cargo clippy -p <crate> --lib --test <target>... -- -D warnings` (+ `cargo check -p <dependent>` on public API changes), and `cargo fmt -p <crate> -- --check`. Replace any `--workspace` or `--all-targets`.
 
 Check 6 — Self-Verification & Hygiene:
-- Confirm every file path, symbol name, test target name, and `Depends on` task ID in the final task doc(s) exists (via `git grep -n` / directory listing).
-- If `INDEX.md` or `MASTER_TASK_INDEX.md` was edited, double-check all counts and links.
-- Run `git status --short` and `git diff --stat`: confirm ZERO Rust files (`.rs`), `Cargo.toml`, feature docs (`docs/features/*.md`), or frozen `RE-FINDINGS.md`/`GHIDRA-FINDINGS.md` were modified, and NO git commits were created.
+- Confirm every file path, symbol name, test target name, and `Depends on` ID exists (`git grep -n` / directory listing).
+- Verify exact line count of each resulting primary task doc and exact index arithmetic if edited.
+- Run `git status --short` and `git diff --stat`: confirm ZERO `.rs`, `Cargo.toml`, `docs/features/*.md`, or frozen `RE-FINDINGS.md`/`GHIDRA-FINDINGS.md` files were modified, and NO git commits were created.
 
-EXECUTION RULES (mandatory — these replace the project's agent rules file you cannot see):
-1. Run autonomously to completion — do not pause for confirmation unless a genuine spec gap triggers `STATUS: NEEDS_CLARIFICATION`.
-2. Documentation review & hardening ONLY: do NOT edit any Rust source/test files, `Cargo.toml`, `docs/features/*.md`, or frozen `docs/tasks/FEAT-*/RE-FINDINGS.md` / `GHIDRA-FINDINGS.md`. Never run `git add/commit/push/checkout/merge`.
-3. Workspace & path boundary: work strictly inside D:\Games\Volam\RustClient. Do NOT access, read, search, run commands against, or cite unrelated external directories (in particular, NEVER access D:\Games\Volam\Dev2021\Client2021 or anything under D:\Games\Volam\Dev2021\ — that folder is unrelated to this repository). The ONLY allowed external read-only references (strictly when required by cited evidence or the RE block) are the canonical client directory D:\Games\Volam\Client-2021-Offline-Original and the canonical unpacked binary C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe.
-4. Windows shell: use PowerShell `;` (not `&&`) and `git grep -n` or `Select-String` (`rg` may be unavailable).
-5. English only: write all task doc prose and embedded Rust comments in English (keep legacy game terms/resource paths verbatim). Code comments in literal snippets explain *why* only (1 line default; cite evidence as `// See docs/evidence/<file>.md`; no task narratives or commented-out code; deferred work only as `// TODO({{FEATURE_ID}}-YY[-ZZ])`).
-6. Update `docs/tasks/{{FEATURE_ID}}/INDEX.md` if you split the task OR if you changed its title, `Complexity`, or `Depends on`. Leave `MASTER_TASK_INDEX.md` untouched unless total/planned counts changed.
+EXECUTION RULES (mandatory):
+1. Run autonomously to completion — pause only on a genuine spec gap (`STATUS: NEEDS_CLARIFICATION`).
+2. Documentation review & hardening ONLY: never edit `.rs`, `Cargo.toml`, `docs/features/*.md`, or frozen `RE-FINDINGS.md`/`GHIDRA-FINDINGS.md`. Never run `git add/commit/push/checkout/merge`.
+3. Workspace & path boundary: work strictly inside `D:\Games\Volam\RustClient`. NEVER access, read, search, or cite `D:\Games\Volam\Dev2021\Client2021` or anything under `D:\Games\Volam\Dev2021\`. The ONLY allowed external read-only references (strictly when required) are `D:\Games\Volam\Client-2021-Offline-Original` and `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`.
+4. Windows shell: use PowerShell `;` (not `&&`) and `git grep -n` or `Select-String`.
+5. English only: write all task doc prose and embedded Rust comments in English (keep legacy game terms/resource paths verbatim). Code comments explain *why* only (1 line default; cite `// See docs/evidence/<file>.md`; no task narratives or commented-out code; deferred work only as `// TODO({{FEATURE_ID}}-YY[-ZZ])`).
+6. Update `docs/tasks/{{FEATURE_ID}}/INDEX.md` if you split the task OR changed its title, `Complexity`, or `Depends on`. Leave `MASTER_TASK_INDEX.md` untouched unless total/planned counts changed.
 
-End your final response with this exact structured block:
+End your final response with this exact structured block (use ONLY the allowed `STATUS` enum values — never `SUCCESS` or `DONE`):
 STATUS: READY | UPDATED | SPLIT | NEEDS_CLARIFICATION | FAILED
-DECISION: KEEP_AS_IS | CLARIFIED_IN_PLACE | SPLIT_INTO_<N>_TASKS | BLOCKED
 COMPLEXITY_RECOMMENDATION: <Medium | High | High (do not assign to Hydrogen) — or per-subtask list if SPLIT>
-MODIFIED_FILES:
-- <relative path from D:\Games\Volam\RustClient, or "None">
-CREATED_TASKS:
-- <TASK-XX-YY-ZZ: title [Complexity: ...] (Depends on: ...) — or "None">
+PRIMARY_TASK_DOCS:
+- <relative path of each created/updated primary task doc> (<N> lines) — or "None"
+CROSS_REF_AND_INDEX_FILES:
+- <relative path of each modified index, sibling task, or evidence-header/README file — or "None">
 REMOVED_FILES:
 - <relative path of superseded planned task file if deleted during split, or "None">
+CREATED_TASKS:
+- <TASK-XX-YY-ZZ: title [Complexity: ...] (Depends on: ...) — or "None">
+INSPECTED_SOURCES:
+- Rust/Tests: <comma-separated relative paths in crates/, or "None">
+- Upstream Tasks: <comma-separated relative paths of unmerged Depends on docs, or "None">
+- PAK/Evidence: <comma-separated PAK INI names/hashes and evidence §sections, or "None">
 ISSUES_FOUND_AND_FIXED:
-- [CLARITY|MISLEADING|ANCHOR|SCOPE|VERIFICATION|DEPENDENCY|EVIDENCE] <what was wrong and how it was fixed — or "None">
+- [CLARITY|MISLEADING|ANCHOR|SCOPE|VERIFICATION|DEPENDENCY|EVIDENCE|PAK|CLIPPY] <1-line summary — or "None">
 CHECKS:
 - <read-only verification command/check run>: <PASS | FAIL> (<1-line proof>)
 QUESTIONS:
