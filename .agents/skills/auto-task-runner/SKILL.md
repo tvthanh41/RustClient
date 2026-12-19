@@ -1,6 +1,6 @@
 ---
 name: auto-task-runner
-description: Autonomously executes a module's tasks and sub-tasks using isolated Swarm workers pinned to exact models. Each task's declared `Complexity` field selects the worker model (Medium -> Hydrogen - Medium, High -> Hydrogen - High, "do not assign to Hydrogen" -> Neon - High); Neon - High also performs requirement clarification and code review, with immediate escalation from Hydrogen - Medium to Hydrogen - High on medium/high/critical review findings. Guarantees exact model routing and minimizes token consumption. Trigger when the user asks to complete or run tasks for a specific item or module (e.g., "run item 11-07").
+description: Autonomously executes a module's tasks and sub-tasks using isolated Swarm workers pinned to exact models. Each task's declared `Complexity` field selects the worker model (Medium -> Helium - Medium, High -> Helium - High, "do not assign to Helium" -> Neon - High); Neon - High also performs requirement clarification and code review, with immediate escalation from Helium - Medium to Helium - High on medium/high/critical review findings. Guarantees exact model routing and minimizes token consumption. Trigger when the user asks to complete or run tasks for a specific item or module (e.g., "run item 11-07").
 ---
 
 # Autonomous Task Runner (Swarm Exact-Model Protocol)
@@ -19,9 +19,9 @@ Before spawning any worker, run the following startup sequence:
 
 | Logical Role | Target Model | Responsibilities |
 | :--- | :--- | :--- |
-| **Neon - High** | Exact match for Neon (High) | Step 1 (Implementation of tasks marked "do not assign to Hydrogen"), Step 2 (Clarification), Step 3 (Code Review), Step 4 (Fixes for Neon-assigned tasks) |
-| **Hydrogen - High** | Exact match for Hydrogen (High) | Step 1 (High-complexity Implementation), Step 4 (High-complexity Fixes, plus immediate escalation on any `MEDIUM`/`HIGH`/`CRITICAL` review issue) |
-| **Hydrogen - Medium** | Exact match for Hydrogen (Medium) | Step 1 (Medium-complexity Implementation), Step 4 (`LOW`-severity Fixes only, until escalated) |
+| **Neon - High** | Exact match for Neon (High) | Step 1 (Implementation of tasks marked "do not assign to Helium"), Step 2 (Clarification), Step 3 (Code Review), Step 4 (Fixes for Neon-assigned tasks) |
+| **Helium - High** | Exact match for Helium (High) | Step 1 (High-complexity Implementation), Step 4 (High-complexity Fixes, plus immediate escalation on any `MEDIUM`/`HIGH`/`CRITICAL` review issue) |
+| **Helium - Medium** | Exact match for Helium (Medium) | Step 1 (Medium-complexity Implementation), Step 4 (`LOW`-severity Fixes only, until escalated) |
 
 4. **Strict Model Fail-Safe:**
    - If **any** of the 3 target models/thinking levels cannot be unambiguously matched in the `swarm(action="models", all=true)` output, **STOP immediately**.
@@ -58,9 +58,9 @@ Every task document declares its complexity in its header (`- **Complexity:** ..
 
 | Declared `Complexity` field | Assigned worker model |
 | :--- | :--- |
-| `[Complexity: Medium]` | `<Hydrogen - Medium>` |
-| `[Complexity: High]` | `<Hydrogen - High>` |
-| Contains `do not assign to Hydrogen` (e.g., `[RE — Neon High] *(Evidence / binary RE only; do not assign to Hydrogen)*`) | `<Neon - High>` |
+| `[Complexity: Medium]` | `<Helium - Medium>` |
+| `[Complexity: High]` | `<Helium - High>` |
+| Contains `do not assign to Helium` (e.g., `[RE — Neon High] *(Evidence / binary RE only; do not assign to Helium)*`) | `<Neon - High>` |
 
 - **Fail-Safe:** If a sub-task has no `Complexity` field, or its value matches none of the rows above, **STOP** and ask the user which model to assign. Never guess or assess complexity yourself.
 - The assigned model is the sub-task's **worker model** for Steps 1, 2 (resumed executor), and 4, subject to the escalation rules in Step 4.
@@ -93,12 +93,12 @@ For each pending sub-task `<n>`, execute the following state machine:
 ### Step 4: Bug Fix Loop (assigned worker model <-> `Neon - High` reviewer)
 - **Trigger:** Reviewer returns `STATUS: CHANGES_REQUESTED`.
 - **Fix Model:** By default, fixes use the sub-task's assigned worker model:
-  - `Neon - High` tasks: always fixed by `<Neon - High>` (never reassigned to Hydrogen; no escalation applies).
-  - `Hydrogen - High` tasks: always fixed by `<Hydrogen - High>`.
-  - `Hydrogen - Medium` tasks: fixed by `<Hydrogen - Medium>` unless escalated per the rules below.
-- **Escalation Rules (`Hydrogen - Medium` tasks only):**
-  - **Immediate Severity Escalation:** If a review of `<Hydrogen - Medium>` work produces **any** finding with severity `MEDIUM`, `HIGH`, or `CRITICAL` (`MAX_SEVERITY` is `MEDIUM`, `HIGH`, or `CRITICAL`), immediately switch bug fixing to `<Hydrogen - High>` on that fix iteration (including `<i> = 1`) — do **not** wait for `<Hydrogen - Medium>` to attempt and fail the first fix. Once escalated, keep `<Hydrogen - High>` for all remaining fix iterations on that sub-task.
-  - **Repeated-Failure Escalation:** If `<Hydrogen - Medium>` only receives `LOW`-severity findings and fails review twice on the same sub-task, automatically escalate the 3rd fix attempt (`<i> = 3`) to `<Hydrogen - High>`.
+  - `Neon - High` tasks: always fixed by `<Neon - High>` (never reassigned to Helium; no escalation applies).
+  - `Helium - High` tasks: always fixed by `<Helium - High>`.
+  - `Helium - Medium` tasks: fixed by `<Helium - Medium>` unless escalated per the rules below.
+- **Escalation Rules (`Helium - Medium` tasks only):**
+  - **Immediate Severity Escalation:** If a review of `<Helium - Medium>` work produces **any** finding with severity `MEDIUM`, `HIGH`, or `CRITICAL` (`MAX_SEVERITY` is `MEDIUM`, `HIGH`, or `CRITICAL`), immediately switch bug fixing to `<Helium - High>` on that fix iteration (including `<i> = 1`) — do **not** wait for `<Helium - Medium>` to attempt and fail the first fix. Once escalated, keep `<Helium - High>` for all remaining fix iterations on that sub-task.
+  - **Repeated-Failure Escalation:** If `<Helium - Medium>` only receives `LOW`-severity findings and fails review twice on the same sub-task, automatically escalate the 3rd fix attempt (`<i> = 3`) to `<Helium - High>`.
 - **Guardrail:** Enforce a strict limit of **3 fix iterations** (`<i> = 1..3`) per sub-task. If the sub-task still receives `STATUS: CHANGES_REQUESTED` after the 3rd fix attempt's review, **halt execution immediately** and report the unresolved issues to the user for manual intervention.
 - **Action:** Spawn `swarm(action="add", name="fix-<n>-<i>", model=<fix model>, workspace="inherit", brief=...)` with the sub-task acceptance criteria, modified file paths, and the reviewer's itemized bug list. Instruct it to apply fixes, re-run **scoped** verification checks on the affected crates/modules/test targets only (no `cargo test --workspace`), and reply to `@coordinator` with `STATUS: COMPLETED`.
 - **Cleanup & Re-Review:** Once it replies, call `swarm(action="kill", name="fix-<n>-<i>")` and loop back to **Step 3** (`<i> + 1`).
