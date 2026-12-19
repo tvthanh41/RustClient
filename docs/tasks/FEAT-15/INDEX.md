@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 128 | 96 | 0 | 32 |
+| 129 | 96 | 0 | 33 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -108,8 +108,9 @@
 | [TASK-15-27-01](Task-15-27-01.md) | Fix KUiInteractiveBar 14-button layout, visibility (BntJiaoHu/BntJiaoHu8/BntJiaoHu9), BtnJXDailyGuide/BntStateChess bindings, and BntJiaoHu10 Help collision | [ ] Planned | — |
 | [TASK-15-27-02](Task-15-27-02.md) | Fix KUiInteractiveBar target-player dispatch (BntJiaoHu3 AddFriend, BntJiaoHu5 ViewEquip, BntJiaoHu6 Follow) | [ ] Planned | [TASK-15-27-01](Task-15-27-01.md), [TASK-21-19-02](../FEAT-21/Task-21-19-02.md) |
 | [TASK-15-27-03](Task-15-27-03.md) | Render live 18-frame Tinh Lực (ImgEnergyProcess) and recovery timer on KUiInteractiveBar | [ ] Planned | [TASK-15-27-02](Task-15-27-02.md), [TASK-21-19-01](../FEAT-21/Task-21-19-01.md) |
-| [TASK-15-28](Task-15-28.md) | Close KUiRoleStatus legacy parity gaps (VirtualWnd toggle, Ico-Exp banked levels, BtnRank, bar markers, and buff hover tooltips) | [ ] Planned | [TASK-15-27-03](Task-15-27-03.md) |
-| [TASK-15-29](Task-15-29.md) | Load and spawn PAK-backed KUiComposeProgress, KUiAntiEnthrallment, KUiEquipmentRepairAlert, KUiCarryAlert, and KUiNoticeFuncZone HUDs on world entry | [ ] Planned | [TASK-15-25](Task-15-25.md), [TASK-15-28](Task-15-28.md), [TASK-21-19-01](../FEAT-21/Task-21-19-01.md) |
+| [TASK-15-28-01](Task-15-28-01.md) | Fix KUiRoleStatus Ico-Exp banked levels, ExpTxt percentage, BtnRank, and Ico-* bar markers | [ ] Planned | [TASK-15-27-03](Task-15-27-03.md) |
+| [TASK-15-28-02](Task-15-28-02.md) | Wire KUiRoleStatus VirtualWnd bar-text toggle and bar/buff hover tooltips | [ ] Planned | [TASK-15-28-01](Task-15-28-01.md) |
+| [TASK-15-29](Task-15-29.md) | Load and spawn PAK-backed KUiComposeProgress, KUiAntiEnthrallment, KUiEquipmentRepairAlert, KUiCarryAlert, and KUiNoticeFuncZone HUDs on world entry | [ ] Planned | [TASK-15-25](Task-15-25.md), [TASK-15-28-02](Task-15-28-02.md), [TASK-21-19-01](../FEAT-21/Task-21-19-01.md) |
 | [TASK-15-30](Task-15-30.md) | Spawn PAK-backed KUiNewsMessage (0xffdaff4f), add KUiSysMsgCentre (0x10a1c4b0) icon queue, and wire KUiRoleButton portrait swap on KUiPlayerBar | [ ] Planned | [TASK-15-29](Task-15-29.md) |
 | [TASK-15-31-01](Task-15-31-01.md) | Wire `DoScriptAction::OpenWindow` drain & migrate `bounty`/`help`/`alerts` off fabricated `OpenUiSync` IDs (`0x001a`, `1001..=1003`) (`Origin: R-03`) | [ ] Planned | [TASK-16-07-02](../FEAT-16/Task-16-07-02.md), [TASK-16-07-03](../FEAT-16/Task-16-07-03.md) |
 | [TASK-15-31-02](Task-15-31-02.md) | Enforce authoritative `OpenUiSync` (`0x00..=0x15`) bounds & migrate `battlefield`/`arena` off fabricated `0x0018..=0x0019` (`Origin: R-03`) | [ ] Planned | [TASK-05-15-01](../FEAT-05/Task-05-15-01.md), [TASK-15-31-01](Task-15-31-01.md) |
