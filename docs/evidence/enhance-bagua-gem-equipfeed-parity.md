@@ -4,7 +4,7 @@
 - **Date:** 2026-12-16
 - **Confidence:** `observed` (binary VAs, `.rdata` string anchors, Rust source anchors, `rg` caller counts) / `derived` (server packet field layouts, intended runtime consumers) / `inferred` (table schema intent pending `TASK-14-13`)
 - **Reproduce:** `objdump -d -M intel --start-address=0x... --stop-address=0x... C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`; `objdump -d -M intel --start-address=0x... --stop-address=0x... SO2GameSvrD_unpacked.bin`; `rg -n "EnhanceCatalog|ItemAttributeTables|EquipRecycleTable|WeaponEffectActive|expire_time|bagua_suit_id|equip_feed|item_knife_stone|surface\.txt" crates/`
-- **Used by:** R-07, TASK-14-12, TASK-14-13, TASK-15-38
+- **Used by:** R-07, TASK-14-12-01, TASK-14-12-02, TASK-14-13, TASK-15-38
 
 ---
 

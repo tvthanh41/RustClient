@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 29 | 15 | 0 | 14 |
+| 30 | 15 | 0 | 15 |
 
 | Task | Title | Complexity | Status | Depends on |
 | --- | --- | :---: | --- | --- |
@@ -27,10 +27,11 @@
 | [TASK-14-10](Task-14-10.md) | Wire vip_card.txt (KVipCardConfig) active-card evaluation (KPlayerTask 0xca4/0xca5/0xd28) and ActCheckCondition consumer | Medium | [ ] Planned | [TASK-14-09-03](Task-14-09-03.md) |
 | [TASK-14-11-01](Task-14-11-01.md) | Enable F3/F4 `BtnHelp` and Wire F4 `TxtWeight` Max Carry Cap (`attr[0x17]`) (`Origin: R-04`) | Medium | [ ] Planned | [TASK-15-33-01](../FEAT-15/Task-15-33-01.md), [TASK-21-19-01](../FEAT-21/Task-21-19-01.md) |
 | [TASK-14-11-02](Task-14-11-02.md) | Wire F4 Ext-Bag (`0x0fd2045a`) Paging (`BtnPrevPage`, `BtnNextPage`, `TxtPageIndex`) (`Origin: R-04`) | Medium | [ ] Planned | [TASK-14-11-01](Task-14-11-01.md) |
-| [TASK-14-12](Task-14-12.md) | Unify `EnhanceCatalog`/`ItemAttributeTables`, Wire `equip_enhancement`/`magic_desc` & Tooltip Metadata (`expire_time`/`bagua_suit_id`/`EquipRecycleTable`) (`Origin: R-07`) | Medium | [ ] Planned | [TASK-14-11-02](Task-14-11-02.md) |
-| [TASK-14-13](Task-14-13.md) | Load `equip_feed` (8 Tables) & `\settings\item\*` Display/Rule (12 Tables) Catalogs in `jx2-item` (`Origin: R-07`) | High | [ ] Planned | [TASK-14-12](Task-14-12.md) |
+| [TASK-14-12-01](Task-14-12-01.md) | Unify `EnhanceCatalog`/`ItemAttributeTables` VFS Loaders & Add `EquipRecycleTable::from_vfs_optional` in `jx2-item` (`Origin: R-07`) | Medium | [ ] Planned | — |
+| [TASK-14-12-02](Task-14-12-02.md) | Wire `EquipRecycleTable`/`EnhanceCatalog` into `GameSession` & Tooltip Metadata (`can_split`, `expire_time`, `bagua_suit_id`) (`Origin: R-07`) | Medium | [ ] Planned | [TASK-14-11-02](Task-14-11-02.md), [TASK-14-12-01](Task-14-12-01.md) |
+| [TASK-14-13](Task-14-13.md) | Load `equip_feed` (8 Tables) & `\settings\item\*` Display/Rule (12 Tables) Catalogs in `jx2-item` (`Origin: R-07`) | High | [ ] Planned | [TASK-14-12-01](Task-14-12-01.md) |
 | [TASK-14-14](Task-14-14.md) | Wire All 10 Unwired `CraftCatalog` Tables & Crafting/Gather/Bagua Domain Logic in `jx2-item` (`Origin: R-08A`) | Medium | [ ] Planned | [TASK-14-13](Task-14-13.md) |
-| [TASK-14-15](Task-14-15.md) | Wire Storage Split (`KUiTradeConfirmSeparate`), F4 `BtnSeparateItem`, `KUiItemLockOp` (`C2S 0x54` Ops `0x02..0x0b`) & Permission Fields (`player_state_ae`/`item_flag_c00`) (`Origin: R-08B`) | High | [ ] Planned | [TASK-14-11-02](Task-14-11-02.md), [TASK-14-12](Task-14-12.md) |
+| [TASK-14-15](Task-14-15.md) | Wire Storage Split (`KUiTradeConfirmSeparate`), F4 `BtnSeparateItem`, `KUiItemLockOp` (`C2S 0x54` Ops `0x02..0x0b`) & Permission Fields (`player_state_ae`/`item_flag_c00`) (`Origin: R-08B`) | High | [ ] Planned | [TASK-14-11-02](Task-14-11-02.md), [TASK-14-12-02](Task-14-12-02.md) |
 | [TASK-14-16-01](Task-14-16-01.md) | Load Pet (7 tables) & Gu (2 tables) config catalogs in `jx2-item` (`Origin: R-11`) | Medium | [ ] Planned | — |
 | [TASK-14-16-02](Task-14-16-02.md) | Load LeftPearl 6-table rule catalog (AES/TSV) in `jx2-item` (`Origin: R-11`) | Medium | [ ] Planned | [TASK-14-16-01](Task-14-16-01.md) |
 | [TASK-14-16-03](Task-14-16-03.md) | Load Progression/Rank (7 tables) & aggregate `ProgressionCatalog` in `jx2-item` (`Origin: R-11`) | Medium | [ ] Planned | [TASK-14-16-02](Task-14-16-02.md) |
