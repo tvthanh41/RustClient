@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 127 | 96 | 0 | 31 |
+| 128 | 96 | 0 | 32 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -103,7 +103,8 @@
 | [TASK-15-24-26](Task-15-24-26.md) | Wire legacy KUiPlayerBar bottom HUD shortcuts for F3, F4, F5, F11, and System Menu | [x] Completed | [TASK-15-24-25](Task-15-24-25.md) |
 | [TASK-15-24-27](Task-15-24-27.md) | Hide Party HUD when Trade, F5 Skills, F11 Quest Log, or World Map is open | [x] Completed | [TASK-15-24-26](Task-15-24-26.md) |
 | [TASK-15-25](Task-15-25.md) | Spawn KUiIbMainButton (0xafbd6ec0) on world entry with CanOpenIbShop gating and fix Open("equipshop") routing | [ ] Planned | [TASK-14-09-03](../FEAT-14/Task-14-09-03.md) |
-| [TASK-15-26](Task-15-26.md) | Replace synthetic IBShop overlay with legacy KUiIbFrame (0x7049267f) and child pads (Nav, OtherType, Silver, Result, Preview shell) | [ ] Planned | [TASK-15-25](Task-15-25.md) |
+| [TASK-15-26-01](Task-15-26-01.md) | Mount legacy KUiIbFrame (0x7049267f) with [MainHead] normalization and child-pad switching (Nav, Silver, OtherType, Result, Preview shell) | [ ] Planned | [TASK-15-25](Task-15-25.md) |
+| [TASK-15-26-02](Task-15-26-02.md) | Bind live IBShop PAK widgets, on_parity_s2c (S2C 0x74/0x71), VIP/balances, Cart & [IbLastPay] persistence, and remove synthetic overlay | [ ] Planned | [TASK-15-26-01](Task-15-26-01.md) |
 | [TASK-15-27-01](Task-15-27-01.md) | Fix KUiInteractiveBar 14-button layout, visibility (BntJiaoHu/BntJiaoHu8/BntJiaoHu9), BtnJXDailyGuide/BntStateChess bindings, and BntJiaoHu10 Help collision | [ ] Planned | — |
 | [TASK-15-27-02](Task-15-27-02.md) | Fix KUiInteractiveBar target-player dispatch (BntJiaoHu3 AddFriend, BntJiaoHu5 ViewEquip, BntJiaoHu6 Follow) | [ ] Planned | [TASK-15-27-01](Task-15-27-01.md), [TASK-21-19-02](../FEAT-21/Task-21-19-02.md) |
 | [TASK-15-27-03](Task-15-27-03.md) | Render live 18-frame Tinh Lực (ImgEnergyProcess) and recovery timer on KUiInteractiveBar | [ ] Planned | [TASK-15-27-02](Task-15-27-02.md), [TASK-21-19-01](../FEAT-21/Task-21-19-01.md) |
@@ -128,7 +129,7 @@
 | [TASK-15-43](Task-15-43.md) | Wire PAK-Backed Guild/Tong Sub-Screens & UiTongTotem, Party Scroll, 11-Action Player Menu, Master-Prentice Refresh & Incoming Interactive Prompt (`Origin: R-12B`) | [ ] Planned | [TASK-15-42](Task-15-42.md), [TASK-17-13](../FEAT-17/Task-17-13.md), [TASK-17-14](../FEAT-17/Task-17-14.md) |
 | [TASK-15-44](Task-15-44.md) | Wire F11 KUiTaskCan & SCRIPT_QUEST_* Controls, NPC Talk Portrait Binding, DiceWeave/Bounty/Roll Payloads & Pop/LargeMsg Consumers (`Origin: R-13`) | [ ] Planned | [TASK-05-19-03](../FEAT-05/Task-05-19-03.md), [TASK-05-20-01](../FEAT-05/Task-05-20-01.md), [TASK-15-31-02](Task-15-31-02.md), [TASK-15-37](Task-15-37.md), [TASK-16-07-01](../FEAT-16/Task-16-07-01.md), [TASK-16-09](../FEAT-16/Task-16-09.md) |
 | [TASK-15-45](Task-15-45.md) | Wire WorldSearchCatalog & WorldMapSearchState, Regional map_links/map_traffic Overlays, Minimap Controls & PAK-Backed KUiInputPos (0xbbf575a6) (`Origin: R-14`) | [ ] Planned | [TASK-12-07-01](../FEAT-12/Task-12-07-01.md) |
-| [TASK-15-46](Task-15-46.md) | Upgrade RolePreviewRenderer (Full Gear/Cosmetics/Live F3 Equip/Shared Renderer) and Wire KUiIbPreview, F3 Tab 2 PetView, KWndNpcView, KWndModel/Dice & KWndEffect (`Origin: R-15B`) | [ ] Planned | [TASK-07-11-02](../FEAT-07/Task-07-11-02.md), [TASK-07-11-03](../FEAT-07/Task-07-11-03.md), [TASK-07-11-04](../FEAT-07/Task-07-11-04.md), [TASK-10-19-01](../FEAT-10/Task-10-19-01.md), [TASK-10-19-02](../FEAT-10/Task-10-19-02.md), [TASK-15-26](Task-15-26.md), [TASK-15-41](Task-15-41.md) |
+| [TASK-15-46](Task-15-46.md) | Upgrade RolePreviewRenderer (Full Gear/Cosmetics/Live F3 Equip/Shared Renderer) and Wire KUiIbPreview, F3 Tab 2 PetView, KWndNpcView, KWndModel/Dice & KWndEffect (`Origin: R-15B`) | [ ] Planned | [TASK-07-11-02](../FEAT-07/Task-07-11-02.md), [TASK-07-11-03](../FEAT-07/Task-07-11-03.md), [TASK-07-11-04](../FEAT-07/Task-07-11-04.md), [TASK-10-19-01](../FEAT-10/Task-10-19-01.md), [TASK-10-19-02](../FEAT-10/Task-10-19-02.md), [TASK-15-26-02](Task-15-26-02.md), [TASK-15-41](Task-15-41.md) |
 | [TASK-15-47-01](Task-15-47-01.md) | Decouple Options Master/SFX Buses, Rewire Legacy Sound Buttons & Add Ambient Controls (`Origin: R-16B`) | [ ] Planned | — |
 | [TASK-15-47-02](Task-15-47-02.md) | Wire Weather/Game Audio Events, Thunder Flares, UI Hover/Click Slots & Multi-Track Title BGM (`Origin: R-16B`) | [ ] Planned | [TASK-15-47-01](Task-15-47-01.md) |
 | [TASK-15-47-03](Task-15-47-03.md) | Track Live Looping Voice IDs in `WorldAudioDirector` for Per-Voice Position Updates and Stops (`Origin: R-16B`) | [ ] Planned | [TASK-09-05](../FEAT-09/Task-09-05.md), [TASK-15-47-02](Task-15-47-02.md) |

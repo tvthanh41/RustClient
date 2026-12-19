@@ -10,7 +10,7 @@
   - Client C2S/S2C & CoreShell: `objdump -D -M intel -b binary -m i386 --adjust-vma=0x400000 --start-address=0x5083d0 --stop-address=0x508495 z_unpacked.exe`; `--start-address=0x4e3e40 --stop-address=0x4e3eb8`; `--start-address=0x486af0 --stop-address=0x4870e0`; `--start-address=0x509c72 --stop-address=0x509e27`
   - Client UI: `--start-address=0x66c0c0 --stop-address=0x670900` (`KUiIbMainButton` / `KUiIbFrame`); `--start-address=0x755000 --stop-address=0x759e00` (`KUiResultPad` / `KUiIbOtherTypePad` / `KUiSilverPad` / `KUiNavigationPad`); `--start-address=0x6bec00 --stop-address=0x6bf600` (`KUiIbPreview`); `--start-address=0x78abd0 --stop-address=0x78ac60` (`KUiPersonInfo` refutation)
   - Server IBShop & currency: `objdump -D -M intel -b binary -m i386:x86-64 --adjust-vma=0x400000 --start-address=0x97a55c --stop-address=0x97ad4a SO2GameSvrD_unpacked.bin`; `--start-address=0x97ad4a --stop-address=0x97b400`; `--start-address=0x663f6e --stop-address=0x664100`; `--start-address=0x666012 --stop-address=0x666072`; `--start-address=0x53107e --stop-address=0x5311c0`
-- **Used by:** TASK-05-14-01, TASK-05-14-02, TASK-05-14-03, TASK-14-09, TASK-14-10, TASK-15-25, TASK-15-26
+- **Used by:** TASK-05-14-01, TASK-05-14-02, TASK-05-14-03, TASK-14-09, TASK-14-10, TASK-15-25, TASK-15-26-01, TASK-15-26-02
 
 ---
 
