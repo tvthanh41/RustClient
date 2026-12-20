@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 31 | 15 | 0 | 16 |
+| 32 | 15 | 0 | 17 |
 
 | Task | Title | Complexity | Status | Depends on |
 | --- | --- | :---: | --- | --- |
@@ -32,7 +32,8 @@
 | [TASK-14-13-01](Task-14-13-01.md) | Load `EquipFeedCatalog` (8 `equip_feed/*.txt` Tables) in `jx2-item` (`Origin: R-07`) | Medium | [ ] Planned | [TASK-14-12-01](Task-14-12-01.md) |
 | [TASK-14-13-02](Task-14-13-02.md) | Load `ItemRuleTables` (12 `\settings\item\*` Display/Rule Tables) in `jx2-item` (`Origin: R-07`) | Medium | [ ] Planned | [TASK-14-13-01](Task-14-13-01.md) |
 | [TASK-14-14](Task-14-14.md) | Wire All 10 Unwired `CraftCatalog` Tables & Crafting/Gather/Bagua Domain Logic in `jx2-item` (`Origin: R-08A`) | Medium | [ ] Planned | [TASK-14-13-02](Task-14-13-02.md) |
-| [TASK-14-15](Task-14-15.md) | Wire Storage Split (`KUiTradeConfirmSeparate`), F4 `BtnSeparateItem`, `KUiItemLockOp` (`C2S 0x54` Ops `0x02..0x0b`) & Permission Fields (`player_state_ae`/`item_flag_c00`) (`Origin: R-08B`) | High | [ ] Planned | [TASK-14-11-02](Task-14-11-02.md), [TASK-14-12-02](Task-14-12-02.md) |
+| [TASK-14-15-01](Task-14-15-01.md) | Wire Storage & F4/Ext-Bag Stack Split (`KUiTradeConfirmSeparate`), Storage `BtnHelp` & `BtnSortOut` Gate (`Origin: R-08B`) | High | [ ] Planned | [TASK-14-11-02](Task-14-11-02.md), [TASK-14-12-02](Task-14-12-02.md) |
+| [TASK-14-15-02](Task-14-15-02.md) | Wire F3/F4 Lock Controls & `KUiItemLockOp` Extended Modal (`C2S 0x54` Ops `0x02/0x03/0x04/0x0b`) (`Origin: R-08B`) | High | [ ] Planned | [TASK-14-15-01](Task-14-15-01.md) |
 | [TASK-14-16-01](Task-14-16-01.md) | Load Pet (7 tables) & Gu (2 tables) config catalogs in `jx2-item` (`Origin: R-11`) | Medium | [ ] Planned | — |
 | [TASK-14-16-02](Task-14-16-02.md) | Load LeftPearl 6-table rule catalog (AES/TSV) in `jx2-item` (`Origin: R-11`) | Medium | [ ] Planned | [TASK-14-16-01](Task-14-16-01.md) |
 | [TASK-14-16-03](Task-14-16-03.md) | Load Progression/Rank (7 tables) & aggregate `ProgressionCatalog` in `jx2-item` (`Origin: R-11`) | Medium | [ ] Planned | [TASK-14-16-02](Task-14-16-02.md) |
