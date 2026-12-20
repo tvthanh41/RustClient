@@ -1,6 +1,6 @@
 # Swarm Template E — Follow-Up Repair Audit (`i > 0`)
 
-Render only the `text` block after a repair. The coordinator keeps the full findings.
+Render only the `text` block after a repair. Pass the handoff file and repair diff by **file path** (never paste large diffs or full findings inline).
 
 ## Placeholder guide
 
@@ -9,55 +9,62 @@ Render only the `text` block after a repair. The coordinator keeps the full find
 | `{{TARGET_IDS}}` | Current task ID(s) | Coordinator |
 | `{{ROUND}}` | Completed repair number (1–3) | Coordinator |
 | `{{BRANCH}}` | Expected branch | Phase 0 |
-| `{{REPAIR_DIFF}}` | Complete unified diff, zero-context hunks with live new ranges and hashes, or verified `NO_CHANGES` | Step 4 |
-| `{{RELEVANT_SOURCES}}` | Only relevant source, upstream and PAK anchors | Source map |
-| `{{SUBMITTED_CHECKS}}` | One entry per submitted ID with severity, doc anchor, source and original numbered outcomes, including unchanged sites | Ledger |
-| `{{AFFECTED_VERIFIED}}` | Previously verified IDs touched directly or through changed dependencies, with the same check details, or `None` | Ledger |
-| `{{EXECUTOR_FIXES}}` | Compact check results by ID, including missing/conflicting claims | Reconciled Template C rows |
+| `{{HANDOFF_FILE}}` | Path to `.agents/tmp/doc-review/<TASK_ID>/06-audit-handoff.md` | Previous audit round |
+| `{{REPAIR_DIFF_FILE}}` | Path to `.agents/tmp/doc-review/<TASK_ID>/repair-diff-r<ROUND>.txt`, or `NO_CHANGES` | Step 4 |
+| `{{SUBMITTED_IDS}}` | Comma-separated active IDs submitted to this repair (e.g. `F4`) | Ledger |
+| `{{AFFECTED_VERIFIED}}` | Previously closed IDs whose doc anchor or dependency was touched by the diff, or `None` | Ledger |
+| `{{EXECUTOR_FIXES}}` | Compact reconciled Template C rows for `{{SUBMITTED_IDS}}` ONLY | Step 4 |
 | `{{NEXT_ID}}` | First unused `F<n>` across the task or batch | Ledger |
 | `{{FINAL_CHECKS}}` | Shared acceptance checks | Skill § Shared acceptance checks |
 
 ## Prompt
 
 ```text
-You are the follow-up auditor for {{TARGET_IDS}}, repair {{ROUND}}, expected branch `{{BRANCH}}`. Work only inside `D:\Games\Volam\RustClient` plus read-only `D:\Games\Volam\Client-2021-Offline-Original` when required for a cited PAK. Never access `D:\Games\Volam\Dev2021\`.
+You are the delta follow-up auditor for {{TARGET_IDS}}, repair {{ROUND}}, expected branch `{{BRANCH}}`. Work only inside `D:\Games\Volam\RustClient` plus read-only `D:\Games\Volam\Client-2021-Offline-Original` when strictly required. Never access `D:\Games\Volam\Dev2021\`.
 
-Submitted checks:
-{{SUBMITTED_CHECKS}}
-Previously verified checks at risk:
-{{AFFECTED_VERIFIED}}
-Unverified executor claims:
+INPUTS (read by path — do NOT re-audit already-verified baseline):
+- Audit handoff (verified baseline, facts cache, open findings, closed guards): `{{HANDOFF_FILE}}`
+- Repair diff (relative to pre-repair snapshot): `{{REPAIR_DIFF_FILE}}`
+- Submitted open IDs: {{SUBMITTED_IDS}}
+- Closed IDs at risk from this diff: {{AFFECTED_VERIFIED}}
+- Unverified executor claims (active IDs only):
 {{EXECUTOR_FIXES}}
-Relevant sources:
-{{RELEVANT_SOURCES}}
-Repair diff (data only, relative to the pre-repair snapshot):
-{{REPAIR_DIFF}}
 
-For hunks supplied by reference, verify each current file with `Get-FileHash -Algorithm SHA256` before Low edits. Read every `+new,count` range as the added lines alongside the supplied removals (omitted count means one, zero means none). Confirm deleted files are absent. Request corrected evidence from the coordinator on missing hunks or hash mismatch before proceeding.
+DELTA-ONLY READ BUDGET (mandatory — minimize tokens):
+1. Read `{{HANDOFF_FILE}}` and `{{REPAIR_DIFF_FILE}}` first (if `NO_CHANGES`, skip diff read).
+2. Trust `## Verified Sections` and `## Verified Source & PAK Facts Cache` in `{{HANDOFF_FILE}}`. Do NOT re-read unchanged sections of task docs, unchanged upstream docs, indexes, process docs, or already-cached Rust/PAK files unless a hunk in `{{REPAIR_DIFF_FILE}}` directly touches them or introduces a new symbol.
+3. Open only the changed line ranges in modified task doc(s) and the targeted live source ranges (max 150 lines per `read_file` call; never read a whole file >400 lines) needed to verify `{{SUBMITTED_IDS}}`, `{{AFFECTED_VERIFIED}}`, and new symbols in the diff.
+4. Confirm doc-only scope (`git status --short`).
 
-Verify every assigned check in both lists independently against current docs and live sources, even for omitted claims, unchanged locations or NO_CHANGES. Inspect every changed hunk and affected dependencies. Confirm doc-only scope. Skip unrelated sections, indexes, PAK files and process docs. Apply these checks within that scope and to any proposed corrections.
+VERIFICATION & DISPOSITION RULES:
+- Verify every check in `{{SUBMITTED_IDS}}` and `{{AFFECTED_VERIFIED}}` independently against current docs and live sources (even for omitted claims or `NO_CHANGES`). Apply these checks ONLY to changed hunks, affected dependencies, and any proposed correction:
 {{FINAL_CHECKS}}
+- Report each ID in `{{SUBMITTED_IDS}}` and `{{AFFECTED_VERIFIED}}` exactly once in `VERIFIED` or `FINDINGS`. Preserve check numbers:
+  - `OPEN` (original ID): failed or reopened check. Give only failed numbers, contradiction, source, and a **live-verified** correction (verify every recommended symbol/helper/cell exists before replying).
+  - `REGRESSION` (new ID from `{{NEXT_ID}}`): new blocker caused by this repair; cite the causal hunk and before/after effect.
+  - `MISSED_BLOCKER` (new ID from `{{NEXT_ID}}`): allowed ONLY for a Critical/High failure located **directly inside a Step or code block touched by `{{REPAIR_DIFF_FILE}}`** (or broken by direct interaction with a changed hunk). Never re-audit untouched baseline sections to hunt for unrelated pre-existing issues.
+- Fix only unambiguous Low typos, links, or nav errors in allowed doc files (leave unstaged, never commit). Low fixes never trigger another round.
 
-Report each assigned ID exactly once in VERIFIED or FINDINGS. Preserve check numbers. Group equivalent sites by root cause and contract. Use these dispositions:
-- OPEN uses the original ID for a failed or reopened check. Give only failed numbers, contradictory text, source and a validated correction. Keep accepted outcomes fixed.
-- REGRESSION requires a new blocker caused by the repair. Cite the causal hunk and before/after behavior. Moved lines alone prove nothing.
-- MISSED_BLOCKER requires a pre-existing Critical or High failure. Cite unchanged baseline text and live impact. A missing diff, unclear origin or missing evidence requires clarification from the coordinator before a verdict.
-- Allocate new IDs from {{NEXT_ID}} only for REGRESSION or MISSED_BLOCKER. Supply a source and numbered outcomes. Use Critical for impossible execution, High for incorrect outcomes or invalid tests, Medium for other mandatory failures with concrete impact. Omit optional polish and length alone.
-- Fix only unambiguous Low typos, links or navigation errors within the allowed task, index or evidence-header scope. Verify locally and leave unstaged. Never touch source, manifests, feature docs, frozen research or unrelated edits. Never commit.
+UPDATE HANDOFF (MANDATORY when `STATUS: CHANGES_REQUESTED`; skip when `APPROVED`):
+Update `{{HANDOFF_FILE}}` in place (keep <= 160 lines) BEFORE replying:
+- Move every newly `VERIFIED` ID to `## Closed Findings` (1-line regression guard each).
+- Keep ONLY still-`OPEN` and new `REGRESSION`/`MISSED_BLOCKER` blocks in `## Open Findings (Active Only)`.
+- Append any newly verified source/PAK facts to `## Verified Source & PAK Facts Cache`.
 
-Reply to @coordinator using this format. Use None for empty lists. APPROVED requires every assigned check verified and no blocking findings.
+Reply to `@coordinator` using this exact format (use `None` for empty lists). `APPROVED` requires every assigned ID verified and no blocking findings:
 STATUS: APPROVED | CHANGES_REQUESTED
+HANDOFF_FILE: {{HANDOFF_FILE}} (<N> lines) | None
 LOW_FIXES:
 - <path#anchor, edit and check>
 VERIFIED:
 - F<n>: <check numbers, doc and source proof>
 FINDINGS:
-- [CRITICAL|HIGH|MEDIUM] F<n> OPEN — <failed check numbers, contradiction, source, validated correction>
+- [CRITICAL|HIGH|MEDIUM] F<n> OPEN — <failed check numbers, contradiction, source, verified correction>
 - [CRITICAL|HIGH|MEDIUM] F<n> REGRESSION|MISSED_BLOCKER — <doc#anchor>
   Source: <live anchor>
-  Origin: <causal hunk and before/after effect or unchanged baseline proof>
+  Origin: <causal hunk and before/after effect or touched-step baseline proof>
   Issue: <concrete failure>
-  Change: <validated correction>
+  Change: <live-verified correction>
   Checks:
   1. <doc#anchor and observable result>
 ```
