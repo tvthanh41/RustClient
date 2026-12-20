@@ -21,3 +21,6 @@ Cargo.lock
 
 # Local test VM SSH credentials (never commit)
 /.vm-credentials.local
+
+# Staged task-doc review handoff files (auto-task-doc-reviewer)
+/.agents/tmp/

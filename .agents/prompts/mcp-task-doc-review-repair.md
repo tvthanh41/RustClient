@@ -8,9 +8,9 @@ Use for Medium, High, or Critical findings from a diff audit. Apply the requeste
 | :--- | :--- | :--- |
 | `{{BRANCH}}` | Expected target branch in task headers, e.g. `feat/FEAT-23-full-legacy-parity` | Task doc `Branch:` line |
 | `{{AFFECTED_DOCS}}` | current relative paths of the primary task docs and linked docs affected by the submitted findings | Auditor / working tree |
-| `{{RELEVANT_FILES}}` | live Rust production & test files in `crates/` referenced by the affected task docs (from `INSPECTED_SOURCES`) | Step 1 / Auditor |
+| `{{RELEVANT_FILES}}` | live Rust production & test files in `crates/` referenced by the affected task docs (from `INSPECTED_SOURCES`). In the staged pipeline: `the Read map in .agents/tmp/doc-review/<TASK_ID>/01-facts.md (read ranges only, max 150 lines per read)` | Step 1 / Auditor |
 | `{{UPSTREAM_TASK_DOCS}}` | relative paths of unmerged `[ ] Planned` tasks in `Depends on`, or `None` | Step 1 / Task doc |
-| `{{AUDIT_FINDINGS}}` | verbatim atomic finding blocks (`F1`, `F2`, …) including `Source:` anchors and numbered closure checks, in Critical, High, Medium order | Auditor |
+| `{{AUDIT_FINDINGS}}` | verbatim atomic finding blocks (`F1`, `F2`, …) including `Source:` anchors and numbered closure checks, in Critical, High, Medium order. For staged Stage 5 findings, write instead: `Read and repair every finding block in <05-verify file paths> (IDs: <list>)` | Auditor / Stage 5 |
 | `{{FIX_REFERENCES}}` | Verified answers, failed check numbers, prior ineffective edits and accepted checks at risk, keyed by ID, or `None` | Coordinator ledger / clarifier |
 | `{{FINAL_CHECKS}}` | Shared acceptance checks | Skill § Shared acceptance checks |
 

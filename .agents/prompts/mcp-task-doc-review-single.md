@@ -1,6 +1,6 @@
 # Template A — Review, Clarify & Split One Task Doc
 
-Use for a single planned task doc and for resuming that review after clarification.
+**Legacy single-shot.** Use only when the user explicitly asks for single-shot or legacy review. The default is the staged pipeline (`mcp-doc-stage-*.md`). Use for a single planned task doc and for resuming that review after clarification.
 
 ## Placeholder guide
 

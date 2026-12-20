@@ -1,6 +1,6 @@
 ---
 name: auto-task-doc-reviewer
-description: Autonomously reviews, clarifies, and splits planned task documents (`docs/tasks/FEAT-XX/Task-XX-YY[-ZZ].md`) using `gemini-web-bridge` MCP (`Neon`) for Task Doc Review/Hardening/Splitting and `swarm` (`gemini-pro-orchestrator-neon`) for Requirement Clarification and Doc-Diff Auditing. Loads the prompt for the active review, audit, or repair phase so every resulting ticket is clear, accurate against live `crates/`, upstream planned tasks, and shipped PAK INIs, and one-pass executable by entry-level models (Hydrogen, DeepSeek Flash V4.1). Trigger when the user asks to review, harden, clarify, or split task docs (e.g., "review task doc 14-14", "review planned tasks in FEAT-14", or invokes `auto-task-doc-reviewer`).
+description: Autonomously reviews, clarifies, and splits planned task documents (`docs/tasks/FEAT-XX/Task-XX-YY[-ZZ].md`) using a staged `gemini-web-bridge` MCP (`Neon`) pipeline (fact check -> plan -> per-slice draft -> cross-refs -> fresh-context verify, each stage a small call whose output file feeds the next) and, in full mode, `swarm` (`gemini-pro-orchestrator-neon`) for Requirement Clarification and Doc-Diff Auditing. Loads the prompt for the active review, audit, or repair phase so every resulting ticket is clear, accurate against live `crates/`, upstream planned tasks, and shipped PAK INIs, and one-pass executable by entry-level models (Hydrogen, DeepSeek Flash V4.1). Trigger when the user asks to review, harden, clarify, or split task docs (e.g., "review task doc 14-14", "review planned tasks in FEAT-14", or invokes `auto-task-doc-reviewer`).
 ---
 
 # Autonomous Task Doc Reviewer (MCP Reviewer + Swarm Auditor Protocol)
@@ -11,6 +11,17 @@ When the user requests to review, harden, clarify, or split one or more planned 
 
 > **Important:** Use `gemini-web-bridge` for the initial review, splits, and executor repairs. Use `swarm` for clarification and diff audits, including Low fixes.
 
+## Run Modes
+
+| Mode | Trigger | Runs |
+| :--- | :--- | :--- |
+| `full` (default) | No mode named | Step 1 staged MCP pipeline -> Step 2 swarm clarification if needed -> Steps 3–4 swarm audit/repair loop -> Step 5 commit |
+| `mcp-only` | User says "mcp only", "mcp-only", "skip review/audit", "no swarm" | Step 1 staged MCP pipeline (including its internal verify/fix loop) -> Step 5 commit. Skip swarm entirely: no Phase 0 swarm check, no Step 2 clarifier (ask the user instead), no Steps 3–4. |
+
+In `mcp-only`, commit per task with the suffix ` (MCP-only, not swarm-audited)` unless the user says "no commit". Never commit a task with unresolved Stage 5 blockers. Leave it uncommitted, report it, and stop the queue so later diffs do not mix.
+
+Why staged: one large prompt that lists every source file (for example 1.2 MB of Rust for one UI task) fills the MCP context and degrades every check. Each stage reads only a small, named set of inputs and writes a file under `.agents/tmp/doc-review/<TASK_ID>/` (gitignored). The next session reads that file instead of re-deriving it.
+
 ## Phase 0: Dual-Backend Init & Model Verification (MANDATORY)
 
 Before reviewing any task doc, run the following startup sequence:
@@ -20,7 +31,7 @@ Before reviewing any task doc, run the following startup sequence:
    - Call `list_models` (server: `gemini-web-bridge`) to inspect `available_models` and resolve **Neon:** exact match for `Neon` (e.g., `4 Neon`). Neon is the only MCP reviewer model; never use Hydrogen or Carbon (entry-level models are the *target consumers* of the hardened task docs, not the reviewers).
    - **Strict Fail-Safe:** If `Neon` cannot be unambiguously matched in `available_models`, **STOP** and ask the user which exact model name to use. Never guess, substitute another model, or omit `model`.
 
-2. **Verify `swarm` (Clarifier & Diff Auditor):**
+2. **Verify `swarm` (Clarifier & Diff Auditor) — `full` mode only; skip in `mcp-only`:**
    - Call `swarm(action="title", title="Auto Task Doc Reviewer: <target>")`.
    - Call `swarm(action="models", all=true)` and resolve **gemini-pro-orchestrator-neon** (exact match for `gemini-pro-orchestrator-neon`).
    - If `gemini-pro-orchestrator-neon` cannot be unambiguously matched, **STOP** and ask the user.
@@ -36,7 +47,7 @@ Before reviewing any task doc, run the following startup sequence:
    - Filter to `[ ] Planned` task docs (skip `[x] Completed` tasks unless the user explicitly asked to inspect them).
    - For each target task, note: (a) cited `Evidence:` sections, (b) referenced `crates/` files, (c) any unmerged `[ ] Planned` upstream tasks in `Depends on` (`{{UPSTREAM_TASK_DOCS}}`), and (d) any UI/PAK INI names or hashes (`{{PAK_INI_PATHS}}`).
    - Order the queue in dependency order (`Depends on` topological order) and process sequentially using counter `<n>` (`1, 2, 3...`).
-   - **Single vs. Batch policy:** Default to **Template A** (one task doc per MCP call) for deepest live-codebase verification and clean per-task commits. Use **Template B** only when the user explicitly requests batch review of a small chain (2–4 tightly coupled planned tasks in one feature).
+   - **Pipeline policy:** Every task runs the staged pipeline (Step 1), one task at a time, in dependency order. Do not batch tasks into one MCP call. The legacy single-shot Templates A and B are used only when the user explicitly asks for "single-shot" or "legacy" review.
 2. **Swarm Hygiene (Clarifier & Diff Auditor):**
    - Always pass `workspace: "inherit"`, never pass `fork`, and use valid names (`doc-clarify-<n>`, `doc-audit-<n>-<i>`).
    - Reconcile the reply and resolve disputed checks with the same worker before `swarm(action="kill", name=...)`.
@@ -66,20 +77,29 @@ Insert the following block once at `{{FINAL_CHECKS}}` in Templates A–E. The ac
 
    | Current work | Backend | File to read | Key inputs |
    | :--- | :--- | :--- | :--- |
-   | Step 1 — Review one task | MCP (`Neon`) | [Template A](../../prompts/mcp-task-doc-review-single.md) | Task paths, cited evidence, `crates/` files, unmerged `Depends on` docs, PAK INIs (if UI). Omit `CLARIFICATIONS` initially. |
-   | Step 1 — Review an explicit 2–4 task batch | MCP (`Neon`) | [Template B](../../prompts/mcp-task-doc-review-batch.md) | Tasks in dependency order + same context inputs. Omit `CLARIFICATIONS` initially. |
-   | Step 2 — Resume review after clarification | MCP (`Neon`) | Reuse A or B | Fill `CLARIFICATIONS` with verified answers and remove `[OPTIONAL ...]` markers. |
+   | Step 1 — Stage 0 manifest | Coordinator (local) | [build-manifest.ps1](scripts/build-manifest.ps1) | `powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/auto-task-doc-reviewer/scripts/build-manifest.ps1 -TaskFile <task path>` |
+   | All staged MCP prompts | — | [Shared stage rules](../../prompts/mcp-doc-stage-common.md) | Insert at `{{STAGE_RULES}}`; fill `TASK_ID`, `STAGE_NAME`, `WORK_DIR` |
+   | Step 1 — Stage 1 fact check | MCP (`Neon`) | [Stage 1](../../prompts/mcp-doc-stage-1-facts.md) | Task path, work dir, `CLARIFICATIONS` |
+   | Step 1 — Stage 1b PAK facts (UI only) | MCP (`Neon`) | [Stage 1b](../../prompts/mcp-doc-stage-1b-pak.md) | Task path, work dir, PAK INI names/hashes |
+   | Step 1 — Stage 2 verdict & plan | MCP (`Neon`) | [Stage 2](../../prompts/mcp-doc-stage-2-plan.md) | Feature/branch, `PAK_FILE`, `CLARIFICATIONS` |
+   | Step 1 — Stage 3 draft (per slice) | MCP (`Neon`) | [Stage 3](../../prompts/mcp-doc-stage-3-draft.md) | Slice ID/path, drafted sibling docs, `PAK_FILE` |
+   | Step 1 — Stage 4 cross-refs & indexes | MCP (`Neon`) | [Stage 4](../../prompts/mcp-doc-stage-4-xref.md) | Drafted slice lines, `REMOVE_ORIGINAL` |
+   | Step 1 — Stage 5 verify (per slice) | MCP (`Neon`) | [Stage 5](../../prompts/mcp-doc-stage-5-verify.md) | Slice path, dependency docs, `ID_PREFIX` |
+   | Step 1 — Stage 5 fix round | MCP (`Neon`) | [Template C](../../prompts/mcp-task-doc-review-repair.md) | Findings by file reference, read map as `RELEVANT_FILES` |
+   | Legacy single-shot (explicit request only) | MCP (`Neon`) | [Template A](../../prompts/mcp-task-doc-review-single.md) / [Template B](../../prompts/mcp-task-doc-review-batch.md) | See each template's guide |
+   | Step 2 — Resume after clarification | MCP (`Neon`) | Reuse the stage that asked | Fill `CLARIFICATIONS` with verified answers |
    | Step 3 — Initial diff audit (`i = 0`) | Swarm | [Template D](../../prompts/swarm-doc-audit-initial.md) | `PRIMARY_TASK_DOCS` (full read), `CROSS_REF_AND_INDEX_FILES` (`git diff` only), `INSPECTED_SOURCES`, `PREEXISTING_DIRTY`. |
    | Step 3 — Follow-up repair audit (`i > 0`) | Swarm | [Template E](../../prompts/swarm-doc-audit-followup.md) | Unified repair diff, submitted checks, verified checks at risk, compact claims, relevant sources and next unused ID. |
    | Step 4 — Repair open audit findings | MCP (`Neon`) | [Template C](../../prompts/mcp-task-doc-review-repair.md) | Verbatim atomic `F<n>` finding blocks (with `Source:` anchors & closure checks) in severity order, `AFFECTED_DOCS`, `RELEVANT_FILES`, `UPSTREAM_TASK_DOCS`, `FIX_REFERENCES`. |
 
-2. **Render only the selected file's `text` block.** Expand `{{FINAL_CHECKS}}` from Shared acceptance checks, then fill the remaining placeholders using the file's guide. For A or B, read the [binary evidence fragment](../../prompts/mcp-task-doc-review-binary-evidence.md) only when a cited VA, binary behavior, or DLL offset needs spot-checking; insert its `text` block at `{{BINARY_EVIDENCE}}` and fill `{{DATE}}`, otherwise remove the `{{BINARY_EVIDENCE}}` line.
+2. **Render only the selected file's `text` block.** Expand `{{STAGE_RULES}}` (staged prompts) and `{{FINAL_CHECKS}}` from Shared acceptance checks, then fill the remaining placeholders using the file's guide. Pass stage files by path; never paste their contents into a prompt. For A or B, read the [binary evidence fragment](../../prompts/mcp-task-doc-review-binary-evidence.md) only when a cited VA, binary behavior, or DLL offset needs spot-checking; insert its `text` block at `{{BINARY_EVIDENCE}}` and fill `{{DATE}}`, otherwise remove the `{{BINARY_EVIDENCE}}` line.
 3. **Token budget:** Keep full findings once in the task ledger. Omit `ISSUES_FOUND_AND_FIXED` from audits. Send D the source map and E only the scoped inputs above. Avoid duplicating source lists, narratives or complete executor replies.
 4. **Pre-submit check:**
-   - Every MCP prompt starts with `@Gemini Local Workspace`, names `D:\Games\Volam\RustClient`, forbids `D:\Games\Volam\Dev2021\Client2021` (and any folder under `D:\Games\Volam\Dev2021\`), ends with the template's structured output block unchanged, and has no leftover `{{` or `[OPTIONAL` markers.
+   - Every MCP prompt starts with `@Gemini Local Workspace` (staged prompts get it from `{{STAGE_RULES}}`), names `D:\Games\Volam\RustClient`, forbids `D:\Games\Volam\Dev2021\Client2021` (and any folder under `D:\Games\Volam\Dev2021\`), ends with the template's structured output block unchanged, and has no leftover `{{` or `[OPTIONAL` markers.
    - Every Swarm audit prompt uses Template D or E with no leftover `{{` markers.
    - If a required value remains unknown, **STOP** and ask the user.
 5. **Parsing `final_result`:**
+   - **Stages 1–5:** Parse only the reply block. Confirm each OUTPUTS file exists and has its required headings (`Select-String -Pattern '^#|^STATUS|^VERDICT'`). Never read stage files in full in the coordinator. A missing or empty stage file counts as `FAILED` for that stage.
    - **Templates A & B:** Validate `STATUS` strictly against `READY | UPDATED | SPLIT | NEEDS_CLARIFICATION | FAILED` (if the worker emits a non-standard token like `SUCCESS`, infer `SPLIT` if `CREATED_TASKS` is non-empty, else `UPDATED` if files changed, and note the formatting drift). Capture `PRIMARY_TASK_DOCS`, `CROSS_REF_AND_INDEX_FILES`, `REMOVED_FILES`, `CREATED_TASKS`, `INSPECTED_SOURCES`, and `COMPLEXITY_RECOMMENDATION` in memory for Steps 3–5.
    - **Template C:** Reconcile `FIXES` by submitted ID (accept `-` or `*`). Missing, duplicate, `OPEN` or incomplete rows stay open for independent audit. `APPLIED` requires every numbered check mapped to a doc anchor, live source, observed result and ripple disposition. Flag unknown IDs. Treat complete claims as unverified. Update task paths and sources after a split.
 6. **Responsibility split:** the MCP reviewer/repairer edits/splits task docs (plus cross-references, `docs/evidence/README.md` nav rows, `Used by:` headers, `INDEX.md`, and `MASTER_TASK_INDEX.md` when needed), touches documentation files ONLY, and runs NO mutating git commands. The Coordinator handles clarification, templated Swarm diff audits, and git commits (Steps 2–5).
@@ -92,25 +112,42 @@ Insert the following block once at `{{FINAL_CHECKS}}` in Templates A–E. The ac
 
 For each queued task or explicit batch, start one ledger at `i = 0` (initial audit). Count completed repair attempts separately from audit calls, polling and worker launches. Preserve the ledger across retries, splits and clarification. For each root cause and contract retain one stable ID, original finding, numbered outcomes, latest disposition, failed attempts per check and ineffective edits. Reopening a verified check preserves its history.
 
-### Step 1: Review, Clarify & Split (MCP Reviewer)
-- **Model Routing:** Always `<Neon>`.
-- **Action:** Call `submit_task` on `gemini-web-bridge` with `model: <Neon>`, `wait: false`, `strict_model: true`, `close_tab_on_complete: true`, and `prompt` rendered from **Template A** (or **Template B** for explicit 2–4 task batches), including `{{UPSTREAM_TASK_DOCS}}` and `{{PAK_INI_PATHS}}` (`CLARIFICATIONS` block deleted).
-- **Poll:** Follow MCP Polling & Approval Hygiene and parse `final_result` on completion.
-- **Branching on `STATUS`:**
-  - `STATUS: READY` → verify `git status --short` shows no unexpected edits, skip to **Step 5 (Ready path)**.
-  - `STATUS: NEEDS_CLARIFICATION` → proceed to **Step 2**.
-  - `STATUS: UPDATED` or `STATUS: SPLIT` → proceed to **Step 3** (`i = 0`).
-  - `STATUS: FAILED` → report error/notes to the user and **STOP**.
+### Step 1: Staged MCP Review (Stages 0–5)
+- **Model Routing:** Every MCP stage runs on `<Neon>` with `wait: false`, `strict_model: true`, `close_tab_on_complete: true`. Every stage is a fresh tab, so all handoff goes through files in `WORK_DIR = .agents/tmp/doc-review/<TASK_ID>/`.
+- **Coordinator token rules:** Keep only each stage's reply block. Never read stage files in full, and never paste source, findings or stage files into prompts; pass paths. Do not re-read the task's source files yourself.
+- **Stage 0 — Manifest (local, no MCP):** Run `build-manifest.ps1 -TaskFile <task path>`. Its stdout gives `TASK_ID`, `UI_TASK`, `UPSTREAM_TASK_DOCS` and the manifest path. Stop if the script fails. Record `git status --short --untracked-files=all` as the task's pre-pipeline baseline.
+- **Stage 1 — Facts** (+ **Stage 1b — PAK facts** in parallel when `UI_TASK: yes`). Any `NEEDS_CLARIFICATION` goes to Step 2. `FAILED` -> STOP. Confirm the scope: only files in `WORK_DIR` changed.
+- **Stage 2 — Plan:**
+  - `READY` -> confirm no tracked edits, then Step 5 (Ready path).
+  - `NEEDS_CLARIFICATION` -> Step 2, then rerun Stage 2 with `CLARIFICATIONS`.
+  - `UPDATE` / `SPLIT` -> continue. Confirm the scope: only files in `WORK_DIR` changed. Keep `SLICES` and `DRAFT_ORDER` in the ledger.
+- **Stage 3 — Draft:** One call per slice in `DRAFT_ORDER`. Start a slice once every slice it depends on is `DRAFTED`; independent slices may run together (max 4 tabs, check `available_slots`). Pass drafted dependency docs as `SIBLING_DOCS`. After each call, confirm only `SLICE_PATH` changed. `NEEDS_CLARIFICATION` -> Step 2, then rerun that slice. A plan defect reported by Stage 3 -> rerun Stage 2 once with the question answered, then STOP if it repeats.
+- **Stage 4 — Cross-refs & indexes:** Run only if the plan lists cross-reference edits or index arithmetic. Confirm changed files match `MODIFIED_FILES`/`REMOVED_FILES` and that `GREP_CHECK` is clean or explained.
+- **Stage 5 — Verify:** One call per slice (parallel, max 4), each with a unique `ID_PREFIX` (`V<slice#><round letter>-`).
+  - All `PASS` -> pipeline done.
+  - Otherwise run a **fix round**: one Template C call with every open finding by file reference (`AUDIT_FINDINGS`), the read map as `RELEVANT_FILES`, affected slice paths as `AFFECTED_DOCS`, and failed checks or ineffective edits from earlier rounds in `FIX_REFERENCES`. Then re-run Stage 5 only on the slices the fix modified.
+  - Allow at most **2 fix rounds**. Stop the loop early if the same finding survives two fixes or a fix repeats an ineffective edit.
+- **Pipeline result (handoff to later steps):**
+  - `PRIMARY_TASK_DOCS` = Stage 3 `DOC` lines.
+  - `CROSS_REF_AND_INDEX_FILES` / `REMOVED_FILES` = Stage 4.
+  - `CREATED_TASKS` = Stage 2 `SLICES`.
+  - `INSPECTED_SOURCES` = `Read map in <WORK_DIR>/01-facts.md` (+ `01b-pak.md`).
+  - `COMPLEXITY_RECOMMENDATION` = Stage 3 values.
+  - Verdict: `UPDATED` or `SPLIT`.
+- **Branching:**
+  - `full` mode: go to Step 3 (`i = 0`). Remaining Stage 5 findings stay open in the ledger, and Template D audits them independently.
+  - `mcp-only` mode: if blockers remain after the fix rounds, report IDs, anchors and attempts, leave the changes uncommitted, and STOP the queue. Otherwise go to Step 5.
+- **Legacy single-shot (explicit request only):** Submit Template A/B as before. `READY` -> Step 5. `NEEDS_CLARIFICATION` -> Step 2. `UPDATED`/`SPLIT` -> Step 3 (`full`) or Step 5 (`mcp-only`). `FAILED` -> STOP.
 
 ### Step 2: Spec Clarification (`swarm` `gemini-pro-orchestrator-neon`) — *Conditional*
-- **Trigger:** MCP reviewer returns `STATUS: NEEDS_CLARIFICATION`.
+- **Trigger:** An MCP stage returns `STATUS: NEEDS_CLARIFICATION`. In `mcp-only` mode, do not spawn a clarifier: show the questions to the user, wait for answers, and resume the asking stage with them in `CLARIFICATIONS`.
 - **Action:** Spawn `swarm(action="add", name="doc-clarify-<n>", model=gemini-pro-orchestrator-neon, workspace="inherit", brief=...)`.
 - **Brief Payload:** The MCP reviewer's `QUESTIONS` + exact paths to the task doc, feature spec (`docs/features/FEAT-XX-*.md`), cited evidence sections, upstream `Depends on` task docs, and relevant Rust files.
 - **Instruction to Clarifier:** Read-only (do **not** edit files). Answer every question concisely and strictly from project specifications, evidence files, and live `crates/` code; reply to `@coordinator`. If any question cannot be answered without guessing legacy behavior or user intent, state so explicitly.
-- **Cleanup & Resume:** Call `swarm(action="kill", name="doc-clarify-<n>")`. Stop and ask the user for unanswerable questions or a repeated question without new evidence. For initial review, resume A/B with verified `CLARIFICATIONS` and route through Step 1. Carry prior answers forward. For repairs, resume only as specified in Step 4.
+- **Cleanup & Resume:** Call `swarm(action="kill", name="doc-clarify-<n>")`. Stop and ask the user for unanswerable questions or a repeated question without new evidence. For initial review, resume the stage that asked (or A/B in legacy mode) with verified `CLARIFICATIONS`, and carry those answers into every later stage. Carry prior answers forward. For repairs, resume only as specified in Step 4.
 
 ### Step 3: Entry-Level Readiness & Diff Audit (`swarm` `gemini-pro-orchestrator-neon`) — *Conditional*
-- **Trigger:** Step 1 returns `STATUS: UPDATED` or `STATUS: SPLIT` (`i = 0`), or Step 4 finishes a repair round (`i = 1, 2, 3`).
+- **Trigger (`full` mode only; skipped in `mcp-only`):** Step 1 returns `STATUS: UPDATED` or `STATUS: SPLIT` (`i = 0`), or Step 4 finishes a repair round (`i = 1, 2, 3`).
 - **Action:** Spawn `swarm(action="add", name="doc-audit-<n>-<i>", model=gemini-pro-orchestrator-neon, workspace="inherit", brief=...)` using:
   - **Initial audit (`i = 0`):** Render **Template D** (`swarm-doc-audit-initial.md`) with `PRIMARY_TASK_DOCS`, `CROSS_REF_AND_INDEX_FILES`, `REMOVED_FILES`, `INSPECTED_SOURCES`, and `PREEXISTING_DIRTY` from Step 1 / Phase 0. Do **not** improvise ad-hoc briefs or paste `ISSUES_FOUND_AND_FIXED`.
   - **Follow-up audit (`i > 0`):** Render **Template E** with `REPAIR_DIFF`, `SUBMITTED_CHECKS`, `AFFECTED_VERIFIED`, `EXECUTOR_FIXES`, `RELEVANT_SOURCES` and `NEXT_ID` from the ledger and Step 4. Preserve every numbered outcome and source anchor. Omit original issue/change narratives.
@@ -120,7 +157,7 @@ For each queued task or explicit batch, start one ledger at `i = 0` (initial aud
   - Validate new IDs against the snapshot. `REGRESSION` needs a causal hunk. `MISSED_BLOCKER` needs pre-existing Critical/High impact. Supply exact baseline excerpts on request. Ask the same auditor to resolve missing proof, duplicate IDs, bundled defects or conflicting verdicts. Stop before commit if unresolved.
   - Release the auditor. Advance to Step 5 only on `APPROVED` with no open blockers. Otherwise apply Step 4's guardrail before submitting anything.
 
-### Step 4: Targeted Doc Repair (MCP Executor) — *Conditional*
+### Step 4: Targeted Doc Repair (MCP Executor) — *Conditional, `full` mode only*
 - **Trigger:** Report the open blocking IDs. Apply the guardrail before submitting all remaining blockers together in Critical, High, Medium order. Preserve their original `Source:` anchors and numbered checks. Put corrected guidance, failed numbers, ineffective edits and relevant verified constraints in `FIX_REFERENCES` by ID.
 - **Guardrail:** Allow two routine repairs. Stop if the same check fails two targeted repairs or the proposed correction repeats an ineffective edit. After audit `i = 2`, permit a third repair only if every remaining blocker was newly demonstrated at that audit and has a materially different, source-backed correction. After `i = 3` always stop if any blocker remains. On escalation, report IDs, locations, failed outcomes, attempted edits, contradictory evidence and the decision needed. Never commit or reset counters to continue.
 - **Baseline:** After Low fixes and before each repair, record `git status --short --untracked-files=all` and preserve exact pre-repair content for every dirty or untracked document in scope. Record the clean baseline revision for other paths. Exclude unrelated changes. Keep snapshots in coordinator memory or private scratch. Never ask workers to read outside their allowed paths.
@@ -131,7 +168,8 @@ For each queued task or explicit batch, start one ledger at `i = 0` (initial aud
 - **Follow-up:** For a completed attempt (including partial, no-edit or invalid status after scope checks), increment `i` once and run Step 3 on the cumulative diff. Include all originally submitted IDs and any verified checks whose anchors or dependencies changed.
 
 ### Step 5: Commit Changes & Advance (Coordinator)
-- **Trigger:** Step 1 returned `STATUS: READY`, or Step 3 confirmed `STATUS: APPROVED` and an empty open list.
+- **Trigger:** Step 1 returned `STATUS: READY`; or Step 3 confirmed `STATUS: APPROVED` with an empty open list; or (`mcp-only`) the Step 1 pipeline finished with every Stage 5 slice `PASS`. In `mcp-only`, append ` (MCP-only, not swarm-audited)` to the commit message and the progress line, and use `[MCP Reviewer: <Neon>]` only.
+- **Workspace cleanup:** After the commit or Ready path, delete `.agents/tmp/doc-review/<TASK_ID>/` unless the user asked to keep stage files. Keep it when the queue stops on blockers, so the user can inspect it.
 - **Context:** After a successful Ready or commit path, carry only task IDs, verdict, complexity, commit if any, dependency changes and pending queue state into the next task. Keep branch and pre-existing change safeguards. Drop completed ledgers, snapshots and raw replies from active handoffs.
 - **Ready path (`STATUS: READY`):**
   1. Confirm `git status --short` shows no new edits for this task.

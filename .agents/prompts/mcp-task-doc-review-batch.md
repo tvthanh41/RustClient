@@ -1,6 +1,6 @@
 # Template B — Review, Clarify & Split a Batch of Task Docs
 
-Use for an explicitly requested batch of 2–4 tightly coupled planned tasks in dependency order and for resuming that batch after clarification.
+**Legacy single-shot.** Use only when the user explicitly asks for single-shot or legacy batch review. The default is the staged pipeline, run per task. Use for an explicitly requested batch of 2–4 tightly coupled planned tasks in dependency order and for resuming that batch after clarification.
 
 ## Placeholder guide
 
