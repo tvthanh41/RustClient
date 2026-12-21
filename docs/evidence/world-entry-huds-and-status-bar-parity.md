@@ -6,7 +6,7 @@
 - **Date:** 2026-12-16
 - **Confidence:** **observed** for all VAs, RTTI, PAK hashes, INI sections, SPR headers, and Rust source anchors; **derived** for Rust-to-legacy gap mapping
 - **Reproduce:** `objdump -d -M intel --start-address=0x623338 --stop-address=0x623392 z_unpacked.exe` (world-entry HUD census), `0x673b60..0x675be0` (`KUiInteractiveBar`), `0x67da70..0x680100` (`KUiRoleStatus`), `0x636980..0x638120` (`KUiSysMsgCentre`), `0x40eb70` / `0x40ae60` / `0x414990` (`KCoreShell` VT `0x00860d84`), `0x5a6b90..0x5a6df0` (`KEnergy` / `KAntiEnthrallment`); Kingsoft `g_FileName2Id` (`crates/jx2-vfs/src/hash.rs`) over `data/*.pak`
-- **Used by:** `TASK-21-19-01`, `TASK-21-19-02`, `TASK-15-27`, `TASK-15-28-01`, `TASK-15-28-02`, `TASK-15-29-01`, `TASK-15-29-02`, `TASK-15-30`
+- **Used by:** `TASK-21-19-01`, `TASK-21-19-02`, `TASK-15-27`, `TASK-15-28-01`, `TASK-15-28-02`, `TASK-15-29-01`, `TASK-15-29-02`, `TASK-15-30-01`, `TASK-15-30-02`, `TASK-15-30-03`
 
 ---
 
