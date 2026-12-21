@@ -39,8 +39,8 @@ VERIFIED SOURCE MAP (use these exact targets instead of broad repo scans):
 
 STRICT READ BUDGET (minimize tokens):
 1. Run `git status --short` and `git diff --stat` once.
-2. Read the listed primary docs in full, plus `{{WORK_DIR}}/01-facts.md`, `{{WORK_DIR}}/01b-pak.md` (if present), and `{{STAGE5_FILES}}` (if not `None`). Use `01-facts.md` / `01b-pak.md` as your baseline instead of re-running PAK extraction scripts; spot-check raw PAK files only if a claim is missing or contradictory.
-3. For Rust/test files, read targeted symbol ranges only (max 150 lines per `read_file` call; never read a whole file >400 lines). Never re-read a range you already hold.
+2. Read the listed primary docs in full, plus `{{WORK_DIR}}/01-facts.md`, `{{WORK_DIR}}/01b-pak.md` (if present), and `{{STAGE5_FILES}}` (if not `None`). Use `01-facts.md`, `01b-pak.md`, and `## Verified Anchors` in `{{STAGE5_FILES}}` as your verified baseline for basic signatures, imports, test targets, and PAK rects — do NOT re-verify every already-anchored symbol or re-run PAK extraction scripts unless a claim is missing, ambiguous, or contradictory.
+3. Spend your live `read_file` budget on **high-risk seams**: edge-case control flow/borrows, test fixture ordering & intermediate states, UI/PAK cell occlusion & z-order, ripple into live tests and unmerged `Depends on` upstream task docs, and any Step lacking an exact `path:line` anchor in `{{STAGE5_FILES}}`. Read targeted symbol ranges only (max 150 lines per `read_file` call; never read a whole file >400 lines; use `git grep -n` for repo searches). Never re-read a range you already hold.
 4. Inspect cross-references and index arithmetic via `git diff -- <path>` only. Do NOT read process docs (`docs/05_TASK_CREATION.md`, `docs/02_TASK_EXECUTION_FRAMEWORK.md`, `docs/ENGINEERING_QUALITY_GATE.md`) in full — all active checks are below.
 5. Workspace boundary: strictly inside `D:\Games\Volam\RustClient` (plus read-only `D:\Games\Volam\Client-2021-Offline-Original` for PAK INI verification when needed). NEVER access `D:\Games\Volam\Dev2021\`.
 

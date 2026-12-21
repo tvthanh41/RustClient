@@ -123,8 +123,8 @@ For each queued task or explicit batch, start one ledger at `i = 0` (initial aud
   - `UPDATE` / `SPLIT` -> continue. Confirm the scope: only files in `WORK_DIR` changed. Keep `SLICES` and `DRAFT_ORDER` in the ledger.
 - **Stage 3 — Draft:** One call per slice in `DRAFT_ORDER`. Start a slice once every slice it depends on is `DRAFTED`; independent slices may run together (max 4 tabs, check `available_slots`). Pass drafted dependency docs as `SIBLING_DOCS`. After each call, confirm only `SLICE_PATH` changed. `NEEDS_CLARIFICATION` -> Step 2, then rerun that slice. A plan defect reported by Stage 3 -> rerun Stage 2 once with the question answered, then STOP if it repeats.
 - **Stage 4 — Cross-refs & indexes:** Run only if the plan lists cross-reference edits or index arithmetic. Confirm changed files match `MODIFIED_FILES`/`REMOVED_FILES` and that `GREP_CHECK` is clean or explained.
-- **Stage 5 — Verify:** One call per slice (parallel, max 4), each with a unique `ID_PREFIX` (`V<slice#><round letter>-`).
-  - All `PASS` -> pipeline done.
+- **Stage 5 — Verify:** One call per slice (parallel, max 4), each with a unique `ID_PREFIX` (`V<slice#><round letter>-`). Every `05-verify-*.md` records `## Verified Anchors` (even on `PASS`) so Step 3 (`i = 0`) can focus on high-risk seams instead of re-verifying basic signatures.
+  - All `PASS` -> pipeline done. Pass the latest `05-verify-*.md` path per slice as `STAGE5_FILES` to Step 3 (`i = 0`).
   - Otherwise run a **fix round**: one Template C call with every open finding by file reference (`AUDIT_FINDINGS`), the read map as `RELEVANT_FILES`, affected slice paths as `AFFECTED_DOCS`, and failed checks or ineffective edits from earlier rounds in `FIX_REFERENCES`. Then re-run Stage 5 only on the slices the fix modified.
   - Allow at most **2 fix rounds**. Stop the loop early if the same finding survives two fixes or a fix repeats an ineffective edit.
 - **Pipeline result (handoff to later steps):**

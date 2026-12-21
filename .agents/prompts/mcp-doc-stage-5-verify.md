@@ -36,9 +36,11 @@ CHECKS (simulate execution; do not rewrite the doc):
 
 SEVERITY: Block only demonstrated failures. CRITICAL = cannot execute or compile. HIGH = wrong outcome or invalid test. MEDIUM = another mandatory gap with concrete impact. Omit polish, style and length-only remarks. Give each root cause one ID with separately numbered observable checks.
 
-05-verify file FORMAT (exactly this, findings sorted by severity; "None" if clean):
+05-verify file FORMAT (exactly this; include `## Verified Anchors` even when `STATUS: PASS` so downstream audit does not re-verify basic signatures/targets):
 STATUS: PASS | FINDINGS
-FINDINGS:
+## Verified Anchors (max 30 lines — exact proof for downstream audit)
+- <Step or heading>: <path:line> — <verified symbol/signature, visibility, test target, or PAK rect/overlap>
+## Findings (sorted by severity; "None" if clean)
 - [CRITICAL|HIGH|MEDIUM] {{ID_PREFIX}}F<n> — {{SLICE_PATH}}#<heading or symbol>
   Source: <live path:line signature, dependency doc#step, or PAK row>
   Issue: <defect and its compile/runtime/test effect>
