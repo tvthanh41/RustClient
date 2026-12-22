@@ -340,7 +340,10 @@ impl WorldSyncHandler {
                 );
             }
             ServerPacket::ObjAddSync(p) => world.ground_objects.apply_add(&p.0),
-            ServerPacket::ObjSyncState(p) => world.ground_objects.apply_state(p),
+            // TODO(FEAT-12-06-03): queue C2sObjStateRequest when apply_state returns false.
+            ServerPacket::ObjSyncState(p) => {
+                let _ = world.ground_objects.apply_state(p);
+            }
             ServerPacket::ObjSyncData(p) => world.ground_objects.apply_refresh(&p.0),
             ServerPacket::ObjRemove(p) => {
                 world.ground_objects.remove(p.obj_id);

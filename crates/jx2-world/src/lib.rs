@@ -66,7 +66,8 @@ pub use nameplate::{
     STALL_TEXT_Z_GAP,
 };
 pub use obj::{
-    GroundObject, GroundObjectTable, ObjDataKindTable, OBJ_DATA_TABLE_PATH, OBJ_NAME_COLOR_PALETTE,
+    GroundObject, GroundObjectTable, ObjDataEntry, ObjDataKindTable, ObjVisualMetrics,
+    OBJ_DATA_TABLE_PATH, OBJ_NAME_COLOR_PALETTE,
 };
 pub use overhead_color::{
     resolve_hp_bar_colors, HpBarColors, NameColorPalette, CHARACTER_NAME_COLOR_INI_PATH,

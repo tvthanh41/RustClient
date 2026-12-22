@@ -57,11 +57,86 @@ fn decode_obj_name(raw_name: &[u8]) -> String {
     decode_auto(&raw_name[..nul_pos]).0
 }
 
-/// Lookup table mapping `KObj` `data_id` (`hash_bytes(col0) as i32`) to legacy object kind (`0..=10`).
-/// See `docs/evidence/kobj-mana-pk-runtime-sync.md` Addendum (2026-12-06).
+fn decode_trimmed_field(bytes: &[u8]) -> String {
+    let trimmed = trim_ascii_bytes(bytes);
+    if trimmed.is_empty() {
+        String::new()
+    } else {
+        decode_auto(trimmed).0
+    }
+}
+
+fn parse_i32_or(bytes: &[u8], default: i32) -> i32 {
+    std::str::from_utf8(trim_ascii_bytes(bytes))
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(default)
+}
+
+/// One `\settings\object.txt` row (`KObjData::Load` `0x005f4430..0x005f4769`, cols `0..=10`;
+/// col `6` `Scale` defaults to `100`; col `11` `Script` skipped). See docs/evidence/world-entity-sync-fsm-and-tables-parity.md.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjDataEntry {
+    pub data_id: i32,
+    pub name: String,         // col 0
+    pub kind: u8,             // col 1
+    pub obstacle: i32,        // col 2 (default 0)
+    pub lifetime: i32,        // col 3 (default 0)
+    pub layer: i32,           // col 4 (default 0)
+    pub height: i32,          // col 5 (default 0)
+    pub scale: i32,           // col 6 (default 100, `0x005f4647: push 0x64`)
+    pub mesh: String,         // col 7
+    pub mtl: String,          // col 8
+    pub image_or_sfx: String, // col 9
+    pub sound: String,        // col 10
+}
+
+impl Default for ObjDataEntry {
+    fn default() -> Self {
+        Self {
+            data_id: 0,
+            name: String::new(),
+            kind: 0,
+            obstacle: 0,
+            lifetime: 0,
+            layer: 0,
+            height: 0,
+            scale: 100,
+            mesh: String::new(),
+            mtl: String::new(),
+            image_or_sfx: String::new(),
+            sound: String::new(),
+        }
+    }
+}
+
+/// Render and obstacle metrics resolved from `ObjDataEntry` (`0x004f29a0..0x004f2ad6`).
+/// Consumed by `WorldRenderBridge` (`TASK-12-06-02`) and dynamic obstacles (`TASK-12-07-03`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObjVisualMetrics {
+    pub obstacle: i32,
+    pub layer: i32,
+    pub height: i32,
+    pub scale: i32,
+}
+
+impl Default for ObjVisualMetrics {
+    fn default() -> Self {
+        Self {
+            obstacle: 0,
+            layer: 0,
+            height: 0,
+            scale: 100,
+        }
+    }
+}
+
+/// Lookup table mapping `KObj` `data_id` (`hash_bytes(col0) as i32`) to its parsed
+/// `\settings\object.txt` row (`KObjData::Load` `0x005f4430..0x005f4769`, cols `0..=10`).
+/// See `docs/evidence/world-entity-sync-fsm-and-tables-parity.md`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ObjDataKindTable {
-    kinds: HashMap<i32, u8>,
+    entries: HashMap<i32, ObjDataEntry>,
 }
 
 impl ObjDataKindTable {
@@ -85,10 +160,22 @@ impl ObjDataKindTable {
                 continue;
             }
             let data_id = hash_bytes(col0_trimmed) as i32;
-            let col1_trimmed = trim_ascii_bytes(cols.next().unwrap_or(b""));
-            let kind = kind_from_prefix(col1_trimmed);
+            let entry = ObjDataEntry {
+                data_id,
+                name: decode_trimmed_field(col0_trimmed),
+                kind: kind_from_prefix(trim_ascii_bytes(cols.next().unwrap_or(b""))),
+                obstacle: parse_i32_or(cols.next().unwrap_or(b""), 0),
+                lifetime: parse_i32_or(cols.next().unwrap_or(b""), 0),
+                layer: parse_i32_or(cols.next().unwrap_or(b""), 0),
+                height: parse_i32_or(cols.next().unwrap_or(b""), 0),
+                scale: parse_i32_or(cols.next().unwrap_or(b""), 100),
+                mesh: decode_trimmed_field(cols.next().unwrap_or(b"")),
+                mtl: decode_trimmed_field(cols.next().unwrap_or(b"")),
+                image_or_sfx: decode_trimmed_field(cols.next().unwrap_or(b"")),
+                sound: decode_trimmed_field(cols.next().unwrap_or(b"")),
+            };
             // Match legacy `std::map::insert` (`0x005f48b0`), which keeps the first entry on duplicate keys.
-            table.kinds.entry(data_id).or_insert(kind);
+            table.entries.entry(data_id).or_insert(entry);
         }
         table
     }
@@ -106,12 +193,24 @@ impl ObjDataKindTable {
     }
 
     pub fn register(&mut self, data_id: i32, kind: u8) {
-        self.kinds.insert(data_id, kind);
+        self.entries.insert(
+            data_id,
+            ObjDataEntry {
+                data_id,
+                kind,
+                ..ObjDataEntry::default()
+            },
+        );
     }
 
     #[must_use]
     pub fn kind_for(&self, data_id: i32) -> u8 {
-        self.kinds.get(&data_id).copied().unwrap_or(0)
+        self.entries.get(&data_id).map_or(0, |e| e.kind)
+    }
+
+    #[must_use]
+    pub fn entry_for(&self, data_id: i32) -> Option<&ObjDataEntry> {
+        self.entries.get(&data_id)
     }
 }
 
@@ -144,9 +243,40 @@ pub struct GroundObject {
     pub name: String,
     pub sound_flag: bool,
     pub have_name: bool,
+    pub lifetime: i32,
+    pub lifetime_remaining: i32,
 }
 
 impl GroundObject {
+    /// Normalized 64-direction facing (`KObj::SetDir` `0x005eabf0`: `>= 64` resets to `0`).
+    #[must_use]
+    pub const fn normalized_dir(&self) -> u8 {
+        if self.dir < 64 {
+            self.dir
+        } else {
+            0
+        }
+    }
+
+    /// Floating label: `"%d%s"` when `kind == 3 && param0 > 0` (`0x004e5f7b`), else `self.name`.
+    #[must_use]
+    pub fn formatted_label(&self) -> String {
+        if self.kind == 3 && self.param0 > 0 {
+            format!("{}{}", self.param0, self.name)
+        } else {
+            self.name.clone()
+        }
+    }
+
+    /// Applies `KObj::SetState` (`0x005eaa80`) kind `1`/`7`/`9` transitions (`0x005eab20..0x005eabe5`).
+    pub fn apply_state_transition(&mut self, state: u8) {
+        self.state = state;
+        match (self.kind, state) {
+            (1, 0) => self.lifetime_remaining = 0,
+            (1, 1) | (9, 1) => self.lifetime_remaining = self.lifetime,
+            _ => {}
+        }
+    }
     /// Returns `true` for pickable drops (`Item = 2`, `Money = 3`, `0x00510dcd`).
     #[must_use]
     pub fn is_pickable(&self) -> bool {
@@ -211,7 +341,9 @@ impl GroundObjectTable {
         if self.objects.contains_key(&pkt.obj_id) {
             return;
         }
-        let kind = self.kinds.kind_for(pkt.data_id);
+        let entry = self.kinds.entry_for(pkt.data_id);
+        let kind = entry.map_or(0, |e| e.kind);
+        let lifetime = entry.map_or(0, |e| e.lifetime);
         self.objects.insert(
             pkt.obj_id,
             GroundObject {
@@ -228,16 +360,18 @@ impl GroundObjectTable {
                 name: decode_obj_name(&pkt.raw_name),
                 sound_flag: pkt.sound_flag,
                 have_name: pkt.have_name,
+                lifetime,
+                lifetime_remaining: 0,
             },
         );
     }
 
-    /// `S2C 0x2d` (`ObjSyncState`): updates an existing object's state, or inserts a provisional
-    /// `kind = 0` stub if absent (`0x004e607c`).
-    pub fn apply_state(&mut self, pkt: &S2cObjSyncState) {
+    /// `S2C 0x2d` (`ObjSyncState`): updates an existing object's state and returns `true`,
+    /// or inserts a provisional `kind = 0` stub and returns `false` if absent (`0x004e607c`).
+    pub fn apply_state(&mut self, pkt: &S2cObjSyncState) -> bool {
         if let Some(obj) = self.objects.get_mut(&pkt.obj_id) {
-            obj.state = pkt.state;
-            return;
+            obj.apply_state_transition(pkt.state);
+            return true;
         }
         self.objects.insert(
             pkt.obj_id,
@@ -255,8 +389,11 @@ impl GroundObjectTable {
                 name: String::new(),
                 sound_flag: false,
                 have_name: false,
+                lifetime: 0,
+                lifetime_remaining: 0,
             },
         );
+        false
     }
 
     /// `S2C 0x2e` (`ObjSyncData`): refreshes an existing object only (`0x004e617f`).
@@ -264,8 +401,10 @@ impl GroundObjectTable {
         let Some(obj) = self.objects.get_mut(&pkt.obj_id) else {
             return;
         };
+        let entry = self.kinds.entry_for(pkt.data_id);
         obj.data_id = pkt.data_id;
-        obj.kind = self.kinds.kind_for(pkt.data_id);
+        obj.kind = entry.map_or(0, |e| e.kind);
+        obj.lifetime = entry.map_or(0, |e| e.lifetime);
         obj.mps_x = pkt.map_x;
         obj.mps_y = pkt.map_y;
         // `0x2e` (`ClientRefresh`) does not pass `dir`; preserve the initial `0x2c` value.
@@ -276,6 +415,23 @@ impl GroundObjectTable {
         obj.name = decode_obj_name(&pkt.raw_name);
         obj.sound_flag = pkt.sound_flag;
         obj.have_name = pkt.have_name;
+    }
+
+    #[must_use]
+    pub fn entry_for(&self, data_id: i32) -> Option<&ObjDataEntry> {
+        self.kinds.entry_for(data_id)
+    }
+
+    #[must_use]
+    pub fn visual_metrics_for(&self, obj: &GroundObject) -> ObjVisualMetrics {
+        self.kinds
+            .entry_for(obj.data_id)
+            .map_or_else(ObjVisualMetrics::default, |e| ObjVisualMetrics {
+                obstacle: e.obstacle,
+                layer: e.layer,
+                height: e.height,
+                scale: e.scale,
+            })
     }
 
     /// `S2C 0x2f` (`ObjRemove`): removes an object by `obj_id`, returning `true` if it existed.

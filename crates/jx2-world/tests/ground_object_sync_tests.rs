@@ -10,8 +10,8 @@ use jx2_protocol::{
 };
 use jx2_vfs::{hash_bytes, hash_file_name, FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
-    NpcTemplateTable, ObjDataKindTable, RegionCoord, WorldState, WorldSyncHandler,
-    OBJ_DATA_TABLE_PATH,
+    NpcTemplateTable, ObjDataKindTable, ObjVisualMetrics, RegionCoord, WorldState,
+    WorldSyncHandler, OBJ_DATA_TABLE_PATH,
 };
 
 static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -702,4 +702,213 @@ fn ground_object_consumes_sound_flag_have_name_and_color_palette() {
         .unwrap()
         .should_play_drop_sound());
     assert!(world.ground_objects.take_pending_drop_sounds().is_empty());
+}
+
+#[test]
+fn obj_data_table_parses_all_11_columns_scale_default_100_and_skips_script() {
+    let raw = concat!(
+        "Name\tKind\tObstacle\tLifeTime\tLayer\tHeight\tScale\tMesh\tMtl\tImage/SFX\tSound\tScript\r\n",
+        "ChestA\tBox\t1\t90\t2\t15\t\tchest.mesh\tchest.mtl\tchest.3e\tchest.wav\t\\script\\ignored.lua\r\n",
+        "PropB\tProp\t0\t120\t3\t25\t125\tprop.mesh\tprop.mtl\tprop.3e\tprop.wav\t\\script\\ignored2.lua\r\n",
+        "ChestA\tDoor\t9\t999\t9\t99\t200\tother.mesh\tother.mtl\tother.3e\tother.wav\t\\script\\dup.lua\r\n",
+    );
+
+    let table = ObjDataKindTable::parse(raw.as_bytes());
+    let chest_id = hash_bytes(b"ChestA") as i32;
+    let prop_id = hash_bytes(b"PropB") as i32;
+
+    let chest = table.entry_for(chest_id).expect("ChestA entry");
+    assert_eq!(chest.data_id, chest_id);
+    assert_eq!(chest.name, "ChestA");
+    assert_eq!(chest.kind, 1);
+    assert_eq!(chest.obstacle, 1);
+    assert_eq!(chest.lifetime, 90);
+    assert_eq!(chest.layer, 2);
+    assert_eq!(chest.height, 15);
+    assert_eq!(chest.scale, 100);
+    assert_eq!(chest.mesh, "chest.mesh");
+    assert_eq!(chest.mtl, "chest.mtl");
+    assert_eq!(chest.image_or_sfx, "chest.3e");
+    assert_eq!(chest.sound, "chest.wav");
+
+    let prop = table.entry_for(prop_id).expect("PropB entry");
+    assert_eq!(prop.data_id, prop_id);
+    assert_eq!(prop.name, "PropB");
+    assert_eq!(prop.kind, 9);
+    assert_eq!(prop.obstacle, 0);
+    assert_eq!(prop.lifetime, 120);
+    assert_eq!(prop.layer, 3);
+    assert_eq!(prop.height, 25);
+    assert_eq!(prop.scale, 125);
+    assert_eq!(prop.mesh, "prop.mesh");
+    assert_eq!(prop.mtl, "prop.mtl");
+    assert_eq!(prop.image_or_sfx, "prop.3e");
+    assert_eq!(prop.sound, "prop.wav");
+}
+
+#[test]
+fn real_pak_object_txt_parses_11_columns_with_non_zero_scale_defaults() {
+    let Some(client_dir) = resolve_real_client_dir() else {
+        return;
+    };
+    let settings_c_pak = client_dir.join("data").join("settings_c.pak");
+    if !settings_c_pak.exists() {
+        return;
+    }
+
+    let mut vfs = VirtualFileSystem::new(&client_dir, FindFileMode::PakFirst);
+    let archive = PakArchive::open(&settings_c_pak).expect("open settings_c.pak");
+    vfs.add_package(archive);
+
+    let raw = load_tab_bytes_from_vfs(&vfs, OBJ_DATA_TABLE_PATH)
+        .expect(r"\settings\object.txt must exist in settings_c.pak");
+    let table = ObjDataKindTable::load_from_vfs(&vfs);
+
+    let mut checked = 0usize;
+    for line in raw.split(|&b| b == b'\n').skip(1) {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let col0 = line
+            .split(|&b| b == b'\t')
+            .next()
+            .unwrap_or(b"")
+            .trim_ascii();
+        if col0.is_empty() {
+            continue;
+        }
+        let data_id = hash_bytes(col0) as i32;
+        let entry = table
+            .entry_for(data_id)
+            .expect("every non-empty row must exist in ObjDataKindTable");
+        assert!(!entry.name.is_empty(), "entry name must be non-empty");
+        assert!(entry.scale > 0, "entry {} must have scale > 0", entry.name);
+        checked += 1;
+    }
+    assert!(checked > 0, "expected non-empty rows in object.txt");
+}
+
+#[test]
+fn ground_object_formatted_label_and_normalized_dir_match_legacy() {
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    world.ground_objects.register_data_kind(1, 3); // Money
+    world.ground_objects.register_data_kind(2, 2); // Item
+
+    let mut money_with_amount = make_payload(10, 1, 1000, 1000, 63, 0, b"Luong");
+    money_with_amount.param0 = 500;
+    world.ground_objects.apply_add(&money_with_amount);
+
+    let mut money_zero = make_payload(11, 1, 1010, 1000, 64, 0, b"Luong");
+    money_zero.param0 = 0;
+    world.ground_objects.apply_add(&money_zero);
+
+    let mut item_with_param = make_payload(12, 2, 1020, 1000, 65, 0, b"DropSword");
+    item_with_param.param0 = 500;
+    world.ground_objects.apply_add(&item_with_param);
+
+    let obj10 = world.ground_objects.get(10).unwrap();
+    assert_eq!(obj10.formatted_label(), "500Luong");
+    assert_eq!(obj10.normalized_dir(), 63);
+
+    let obj11 = world.ground_objects.get(11).unwrap();
+    assert_eq!(obj11.formatted_label(), "Luong");
+    assert_eq!(obj11.normalized_dir(), 0);
+
+    let obj12 = world.ground_objects.get(12).unwrap();
+    assert_eq!(obj12.formatted_label(), "DropSword");
+    assert_eq!(obj12.normalized_dir(), 0);
+}
+
+#[test]
+fn ground_object_apply_state_transitions_and_unknown_return_flag() {
+    let raw = concat!(
+        "Name\tKind\tObstacle\tLifeTime\tLayer\tHeight\tScale\tMesh\tMtl\tImage/SFX\tSound\tScript\r\n",
+        "BoxA\tBox\t1\t45\t2\t10\t110\t\t\t\t\t\r\n",
+        "DoorA\tDoor\t1\t60\t3\t20\t\t\t\t\t\t\r\n",
+        "PropA\tProp\t0\t30\t4\t5\t95\t\t\t\t\t\r\n",
+    );
+    let table = ObjDataKindTable::parse(raw.as_bytes());
+    let box_id = hash_bytes(b"BoxA") as i32;
+    let door_id = hash_bytes(b"DoorA") as i32;
+    let prop_id = hash_bytes(b"PropA") as i32;
+
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    world.ground_objects.set_kind_table(table);
+
+    world
+        .ground_objects
+        .apply_add(&make_payload(1, box_id, 1000, 1000, 0, 0, b"BoxA"));
+    world
+        .ground_objects
+        .apply_add(&make_payload(2, door_id, 1010, 1000, 0, 0, b"DoorA"));
+    world
+        .ground_objects
+        .apply_add(&make_payload(3, prop_id, 1020, 1000, 0, 0, b"PropA"));
+
+    let box_obj = world.ground_objects.get(1).unwrap();
+    assert_eq!(
+        world.ground_objects.visual_metrics_for(box_obj),
+        ObjVisualMetrics {
+            obstacle: 1,
+            layer: 2,
+            height: 10,
+            scale: 110,
+        }
+    );
+
+    // Box: state 1 loads lifetime, state 0 clears lifetime_remaining.
+    assert!(world.ground_objects.apply_state(&S2cObjSyncState {
+        state: 1,
+        obj_id: 1
+    }));
+    assert_eq!(world.ground_objects.get(1).unwrap().state, 1);
+    assert_eq!(world.ground_objects.get(1).unwrap().lifetime_remaining, 45);
+    assert!(world.ground_objects.apply_state(&S2cObjSyncState {
+        state: 0,
+        obj_id: 1
+    }));
+    assert_eq!(world.ground_objects.get(1).unwrap().state, 0);
+    assert_eq!(world.ground_objects.get(1).unwrap().lifetime_remaining, 0);
+
+    // Door: state 1/0 updates state only, leaving lifetime_remaining == 0.
+    assert!(world.ground_objects.apply_state(&S2cObjSyncState {
+        state: 1,
+        obj_id: 2
+    }));
+    assert_eq!(world.ground_objects.get(2).unwrap().state, 1);
+    assert_eq!(world.ground_objects.get(2).unwrap().lifetime_remaining, 0);
+    assert!(world.ground_objects.apply_state(&S2cObjSyncState {
+        state: 0,
+        obj_id: 2
+    }));
+    assert_eq!(world.ground_objects.get(2).unwrap().state, 0);
+    assert_eq!(world.ground_objects.get(2).unwrap().lifetime_remaining, 0);
+
+    // Prop: state 1 loads lifetime, state 0 preserves it.
+    assert!(world.ground_objects.apply_state(&S2cObjSyncState {
+        state: 1,
+        obj_id: 3
+    }));
+    assert_eq!(world.ground_objects.get(3).unwrap().state, 1);
+    assert_eq!(world.ground_objects.get(3).unwrap().lifetime_remaining, 30);
+    assert!(world.ground_objects.apply_state(&S2cObjSyncState {
+        state: 0,
+        obj_id: 3
+    }));
+    assert_eq!(world.ground_objects.get(3).unwrap().state, 0);
+    assert_eq!(world.ground_objects.get(3).unwrap().lifetime_remaining, 30);
+
+    // Unknown obj_id inserts (0, 0) stub and returns false.
+    assert!(!world.ground_objects.apply_state(&S2cObjSyncState {
+        state: 4,
+        obj_id: 999,
+    }));
+    let stub = world.ground_objects.get(999).expect("stub inserted");
+    assert_eq!(stub.data_id, 0);
+    assert_eq!(stub.kind, 0);
+    assert_eq!(stub.state, 4);
+    assert_eq!(stub.lifetime, 0);
+    assert_eq!(stub.lifetime_remaining, 0);
+    assert_eq!(
+        world.ground_objects.visual_metrics_for(stub),
+        ObjVisualMetrics::default()
+    );
 }
