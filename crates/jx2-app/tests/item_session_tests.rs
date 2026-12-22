@@ -5,15 +5,16 @@ use std::sync::Arc;
 use jx2_app::{GameSession, ItemSessionSetupError};
 use jx2_combat::QuickBarSlotEntry;
 use jx2_item::{
-    default_profile_rooms, EquipRequirements, EquipmentSlot, InventoryLocation, ItemKey, RoomSpec,
-    EQUIP_SLOT_COUNT, ROOM_BAG, ROOM_EQUIP, ROOM_HAND, ROOM_STORAGE, ROOM_SWAP_SCRATCH,
+    default_profile_rooms, resolve_book_appendices, EquipRequirements, EquipmentSlot,
+    InventoryLocation, ItemKey, RoomSpec, EQUIP_SLOT_COUNT, ROOM_BAG, ROOM_EQUIP, ROOM_HAND,
+    ROOM_STORAGE, ROOM_SWAP_SCRATCH,
 };
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerAttrSync, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sPlayerMoveItem, C2sSeparateItem, C2sUseItem, ClientPacket, ItemGridCoord,
     ProtocolDispatcher, S2cIdentifyItemSync, S2cItemCountSync, S2cItemDurabilitySync,
     S2cItemMoveRejected, S2cItemMoved, S2cItemRemove, S2cItemSessionReset, S2cItemSync,
-    S2cQuickBarSync, S2cSyncWorld, ServerPacket,
+    S2cNpcTagValueSync, S2cQuickBarSync, S2cSyncWorld, ServerPacket,
 };
 use jx2_render::RegionCoord;
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -1313,4 +1314,90 @@ fn equipped_book_view_and_s2c_0x43_identify_update() {
     assert_eq!(&weapon_details.fields[0x09..0x0f], &[1, 2, 3, 4, 5, 6]);
     assert_eq!(&weapon_details.fields[0x0f..0x15], &[7, 8, 9, 10, 11, 12]);
     assert_ne!(weapon_details.fields[0x15] & 0x01, 0);
+}
+
+#[test]
+fn equipped_book_view_applies_s2c_0x34_tag_0x70_attr_0x18a_bonus() {
+    let vfs = item_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let mut session = GameSession::new(sim);
+    session
+        .configure_items(&vfs, &default_profile_rooms(), &all_equipment_slots())
+        .expect("configure_items should succeed");
+
+    // Equip Main Book (0, 0x6b, 1) in slot 11 (0x0b) with 4 socketed yếu quyết (particulars 1..=4).
+    let coord = ItemGridCoord::new(ROOM_EQUIP, 0, 11);
+    let mut book_pkt = S2cItemSync::new(8201, 0, 0x6b, 1, 42, 5, coord);
+    book_pkt.magic_level = [
+        u16::from_le_bytes([80, 75]),
+        u16::from_le_bytes([60, 50]),
+        u16::from_le_bytes([4, 3]),
+    ];
+    book_pkt.max_durability = 1;
+    book_pkt.cur_durability = 2;
+    book_pkt.stack_count = 3;
+    book_pkt.max_stack_count = 4;
+    feed_s2c(
+        &mut session,
+        &ServerPacket::ItemSync(Box::new(book_pkt.clone())),
+    );
+
+    let book_item = session
+        .inventory()
+        .unwrap()
+        .item(8201)
+        .unwrap()
+        .item
+        .clone();
+    let catalog = session.item_catalog().unwrap();
+    let appendices = session.book_appendix_catalog().unwrap();
+    let expected_zero = resolve_book_appendices(&book_item, catalog, appendices, 0);
+    let expected_plus_20 = resolve_book_appendices(&book_item, catalog, appendices, 20);
+    assert_eq!(expected_zero.len(), 4);
+    assert_ne!(
+        expected_plus_20, expected_zero,
+        "bonus_0x18a=20 must change appendix output"
+    );
+
+    // Edge case 1: local player absent -> bonus defaults to 0.
+    assert!(session.sim.world.local_player.is_none());
+    assert_eq!(
+        session.equipped_book_view(0x0b).unwrap().appendices,
+        expected_zero
+    );
+
+    // Edge case 2: local player present, attr 0x18a unset -> bonus defaults to 0.
+    let local_dw_id = 9101u32;
+    feed_s2c(
+        &mut session,
+        &sync_world_packet(100, RegionCoord::new(3, 3)),
+    );
+    feed_s2c(&mut session, &local_player_sync_packet(local_dw_id));
+    // PlayerNormalSync resets pre-login inventory on owner_dw_id None -> Some(local_dw_id).
+    feed_s2c(&mut session, &ServerPacket::ItemSync(Box::new(book_pkt)));
+    let local_key = session
+        .sim
+        .world
+        .local_player
+        .expect("local player spawned");
+    assert_eq!(session.sim.world.entity_attr(local_key, 0x18a), None);
+    let view_before = session
+        .equipped_book_view(0x0b)
+        .expect("equipped main book view");
+    assert_eq!(view_before.appendices, expected_zero);
+
+    // S2C 0x34 tag 0x70 -> attr 0x18a = 20 -> equipped_book_view applies bonus_0x18a = 20.
+    feed_s2c(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: local_dw_id,
+            pairs: vec![(0x70, 20)],
+        }),
+    );
+    assert_eq!(session.sim.world.entity_attr(local_key, 0x18a), Some(20));
+    let view_after = session
+        .equipped_book_view(0x0b)
+        .expect("updated main book view");
+    assert_eq!(view_after.appendices, expected_plus_20);
+    assert_ne!(view_after.appendices, view_before.appendices);
 }

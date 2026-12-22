@@ -3022,7 +3022,8 @@ pub struct ItemTooltipInput<'a> {
     pub permission_ctx: Option<ItemPermissionContext>,
     pub skill_name: Option<&'a dyn Fn(u16) -> Option<&'a str>>,
     pub panel_price: Option<i32>,
-    /// Equipped-only book affinity bonus (`U-BK-1`, `[player+0x18a]`); `None` while unmapped.
+    /// Equipped-only book affinity bonus from `S2C 0x34` tag `0x70` (`0x0050a1be`) -> `attr 0x18a`.
+    /// See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §5.
     pub book_affinity_bonus: Option<i32>,
 }
 

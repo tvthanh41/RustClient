@@ -1142,13 +1142,19 @@ impl GameSession {
         let sub_book_article = tpl
             .and_then(jx2_item::ItemTemplate::sub_book_article)
             .map(str::to_owned);
-        // TODO(U-BK-1): wire player bonus `0x18a` (`state_add_book_attribute_value`, `0x00421fc0`) once mapped.
-        const BONUS_0X18A: i32 = 0;
+        // S2C 0x34 tag 0x70 (0x0050a1be) writes attr 0x18a (state_add_book_attribute_value).
+        // See docs/evidence/server-driven-ui-and-s2c-multiplexers.md §5.
+        let bonus_0x18a = self
+            .sim
+            .world
+            .local_player
+            .and_then(|local_npc| self.sim.world.entity_attr(local_npc, 0x18a))
+            .unwrap_or(0);
         let appendices = resolve_book_appendices(
             &placed.item,
             &items.catalog,
             &items.book_appendices,
-            BONUS_0X18A,
+            bonus_0x18a,
         );
         Some(EquippedBookView {
             name,
