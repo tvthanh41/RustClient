@@ -177,12 +177,12 @@ fn test_variable_u16_validation_formula() {
     // expected_total_len = wLength + 1
     // Total buffer size must match expected_total_len!
 
-    // Test C2S_GamePlugAnti (0x49, VariableU16AtOffset1 { min_size: 3, max_size: 256 })
+    // Test C2S_Unverified0x4e (0x4e, VariableU16AtOffset1 { min_size: 3, max_size: 65535 })
     // Note: C2S_SetMoodPhrase (0x46) was fixed to VariableU32AtOffset1 { min_size: 6, max_size: 37 }
     // per z_unpacked.exe 0x0050b650 / SO2GameSvrD 0x0066a186.
     // Suppose payload total_len = 50. Then wLength = 49 (0x0031).
     let mut packet = vec![0u8; 50];
-    packet[0] = 0x49;
+    packet[0] = 0x4e;
     let w_len: u16 = 49;
     packet[1..3].copy_from_slice(&w_len.to_le_bytes());
 
@@ -191,7 +191,7 @@ fn test_variable_u16_validation_formula() {
 
     // Header incomplete (< 3 bytes)
     assert_eq!(
-        validate_c2s_frame(&[0x49, 0x10]),
+        validate_c2s_frame(&[0x4e, 0x10]),
         Err(ProtocolError::UnexpectedEof {
             expected: 3,
             actual: 2
@@ -200,7 +200,7 @@ fn test_variable_u16_validation_formula() {
 
     // Mismatched total len
     let mut bad_packet = vec![0u8; 40];
-    bad_packet[0] = 0x49;
+    bad_packet[0] = 0x4e;
     let w_len_large: u16 = 80;
     bad_packet[1..3].copy_from_slice(&w_len_large.to_le_bytes());
     // total_len = 81, actual = 40
@@ -210,6 +210,28 @@ fn test_variable_u16_validation_formula() {
             expected: 81,
             actual: 40
         })
+    );
+
+    // Verify C2S_GamePlugAnti (0x49, exact 8-byte VariableU16AtOffset1 with wLength = 7)
+    assert_eq!(
+        C2sOpcode::GamePlugAnti.length_spec(),
+        PacketLengthSpec::VariableU16AtOffset1 {
+            min_size: 8,
+            max_size: 8,
+        }
+    );
+    assert_eq!(validate_c2s_frame(&[0x49, 7, 0, 0, 0, 0, 1, 0]), Ok(8));
+    assert_eq!(
+        validate_c2s_frame(&[0x49, 6, 0, 0, 0, 0, 0]),
+        Err(ProtocolError::LengthMismatch {
+            opcode: 0x49,
+            expected: 8,
+            actual: 7,
+        })
+    );
+    assert_eq!(
+        validate_c2s_frame(&[0x49, 8, 0, 0, 0, 0, 0, 0, 0]),
+        Err(ProtocolError::PacketTooLarge { actual: 9, max: 8 })
     );
 
     // Verify C2S_SetMoodPhrase (0x46, VariableU32AtOffset1 { min_size: 6, max_size: 37 })

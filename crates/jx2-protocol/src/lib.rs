@@ -22,12 +22,15 @@ pub mod quest;
 pub mod social;
 
 pub use bishop::{
-    route_name, route_to_faction, BishopCreateRoleRequest, BishopCreateRoleResult,
-    BishopDeleteRoleRequest, BishopDeleteRoleResult, BishopEnterGameInfo, BishopEnterGameRequest,
-    BishopHeader, BishopLoginRequest, BishopRoleEntry, BishopRoleList, BishopVerifyResult,
+    encode_dynamic_password_resend, encode_dynamic_password_submit, route_name, route_to_faction,
+    BishopCreateRoleRequest, BishopCreateRoleResult, BishopDeleteRoleRequest,
+    BishopDeleteRoleResult, BishopDynamicPasswordChallenge, BishopEnterGameInfo,
+    BishopEnterGameRequest, BishopHeader, BishopLoginRequest, BishopRoleEntry, BishopRoleList,
+    BishopVerifyResult, BISHOP_C2S_DYNAMIC_PASSWORD_RESEND, BISHOP_C2S_DYNAMIC_PASSWORD_SUBMIT,
     BISHOP_CREATE_ROLE_HEADER_SIZE, BISHOP_CREATE_ROLE_RESULT_SIZE,
     BISHOP_DEFAULT_GAME_SERVER_VERSION, BISHOP_DELETE_ROLE_BODY_SIZE,
-    BISHOP_DELETE_ROLE_RESULT_SIZE, BISHOP_GAME_SERVER_PORT, BISHOP_LOGIN_BODY_LENGTH,
+    BISHOP_DELETE_ROLE_RESULT_SIZE, BISHOP_DYNAMIC_PASSWORD_CHALLENGE_SIZE,
+    BISHOP_DYNAMIC_PASSWORD_SUBMIT_SIZE, BISHOP_GAME_SERVER_PORT, BISHOP_LOGIN_BODY_LENGTH,
     BISHOP_LOGIN_ERR_ACCOUNT, BISHOP_LOGIN_ERR_ACCOUNT_NOT_FOUND, BISHOP_LOGIN_ERR_ACCOUNT_STATE,
     BISHOP_LOGIN_ERR_BISHOP_VERSION, BISHOP_LOGIN_ERR_BLACKLIST,
     BISHOP_LOGIN_ERR_GAME_VERSION_UNKNOWN, BISHOP_LOGIN_PACKET_SIZE, BISHOP_LOGIN_REQUEST_FLAG,
@@ -35,7 +38,8 @@ pub use bishop::{
     BISHOP_OPCODE_CREATE_ROLE_RESULT, BISHOP_OPCODE_DELETE_ROLE, BISHOP_OPCODE_ENTER_GAME,
     BISHOP_OPCODE_LOGIN, BISHOP_OPCODE_ROLE_LIST, BISHOP_PLAYER_PORT, BISHOP_PROTOCOL_VERSION,
     BISHOP_ROLE_ENTRY_SIZE, BISHOP_ROLE_FLAG_FROZEN, BISHOP_ROLE_FLAG_PENDING_DELETE,
-    BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE, ROUTE_NAMES_VI,
+    BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE, BISHOP_S2C_DYNAMIC_PASSWORD,
+    ROUTE_NAMES_VI,
 };
 pub use chat::{
     C2sExtendChat, C2sNewTongHandler, C2sTongChatSend, C2sTongCreatePayload, C2sTongSub0bPayload,
