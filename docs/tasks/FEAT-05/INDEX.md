@@ -30,7 +30,7 @@
 - [x] [`Task-05-13.md`](./Task-05-13.md) — Bishop pre-game hoàn tất: framing 4 byte, login `0x20`, role list `0x21`, create role `0x21`, enter world `0x23`, handoff game server 6666 (login `0x21` → initial sync `0x22`), example `live_login` chạy được; `KNewProtocolProcess` audit xong (server-only, không cần client code). Delete role không cần (client không cho xoá).
 
 ### Phase 7: Post-FEAT-23 Parity Remediation
-- [ ] [`Task-05-14-01.md`](./Task-05-14-01.md) — Add IBShop C2S builders (`C2S 0x26/0x21,0x23`, `C2S 0x55/0x00`) and rename `S2cOpcode` `0x71`/`0x74` (`Complexity: Medium`).
+- [x] [`Task-05-14-01.md`](./Task-05-14-01.md) — Add IBShop C2S builders (`C2S 0x26/0x21,0x23`, `C2S 0x55/0x00`) and rename `S2cOpcode` `0x71`/`0x74` (`Complexity: Medium`).
 - [ ] [`Task-05-14-02.md`](./Task-05-14-02.md) — Add `S2cIbShopSortListSync` (`S2C 0x74`) and `S2cOpenIbShopSync` (`S2C 0x32/0x24`) codecs & dispatcher wiring (`Complexity: Medium`; Depends on: `TASK-05-14-01`).
 - [ ] [`Task-05-14-03.md`](./Task-05-14-03.md) — Add `S2cIbShopPageSync` (`S2C 0x71`) wire codec & dispatcher wiring (`Complexity: Medium`; Depends on: `TASK-05-14-02`).
 - [ ] [`Task-05-15-01.md`](./Task-05-15-01.md) — Add authoritative `S2cOpenUiSync` IDs (`0x00..=0x15`) and `S2cBattleReportSync` (`S2C 0x7a`) codec (`Complexity: Medium`; Depends on: `TASK-05-14-03`; `Origin: R-03`).

@@ -13,7 +13,7 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-02** | Window Initialization & Game Loop | 6 | 5 | 0 | 1 | [`docs/tasks/FEAT-02/INDEX.md`](FEAT-02/INDEX.md) |
 | **FEAT-03** | Config Parsers & TSV/INI Tables | 8 | 4 | 0 | 4 | [`docs/tasks/FEAT-03/INDEX.md`](FEAT-03/INDEX.md) |
 | **FEAT-04** | TCP Network Transport & Sessions | 8 | 7 | 0 | 1 | [`docs/tasks/FEAT-04/INDEX.md`](FEAT-04/INDEX.md) |
-| **FEAT-05** | Protocol Codecs & Message Dispatcher | 38 | 13 | 0 | 25 | [`docs/tasks/FEAT-05/INDEX.md`](FEAT-05/INDEX.md) |
+| **FEAT-05** | Protocol Codecs & Message Dispatcher | 38 | 14 | 0 | 24 | [`docs/tasks/FEAT-05/INDEX.md`](FEAT-05/INDEX.md) |
 | **FEAT-06** | 2.5D Isometric Map & WGPU Render | 11 | 7 | 0 | 4 | [`docs/tasks/FEAT-06/INDEX.md`](FEAT-06/INDEX.md) |
 | **FEAT-07** | 2D Sprites & 3D Character Paperdoll | 18 | 9 | 0 | 9 | [`docs/tasks/FEAT-07/INDEX.md`](FEAT-07/INDEX.md) |
 | **FEAT-08** | Typography, TCVN3 & Rich-Text | 14 | 9 | 0 | 5 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
@@ -32,4 +32,4 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-21** | Live World Runtime Integration (Playable Client Assembly) | 26 | 24 | 0 | 2 | [`docs/tasks/FEAT-21/INDEX.md`](FEAT-21/INDEX.md) |
 | **FEAT-22** | Live Client Playability & Legacy Parity Remediation | 202 | 202 | 0 | 0 | [`docs/tasks/FEAT-22/INDEX.md`](FEAT-22/INDEX.md) |
 | **FEAT-23** | Full Legacy Parity & Missing Subsystems Remediation | 15 | 15 | 0 | 0 | [`docs/tasks/FEAT-23/INDEX.md`](FEAT-23/INDEX.md) |
-| **TOTAL** | **23 Major Subsystems** | **846** | **663** | **0** | **183** | |
+| **TOTAL** | **23 Major Subsystems** | **846** | **664** | **0** | **182** | |

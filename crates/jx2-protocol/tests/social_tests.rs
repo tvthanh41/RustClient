@@ -1,5 +1,5 @@
 use jx2_protocol::{
-    C2sMasterPrentice, C2sNotify, C2sNotifyEnvelope, C2sOnNotifyString, C2sOpcode,
+    C2sMasterPrentice, C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sOnNotifyString, C2sOpcode,
     C2sPlayerSelectResult, C2sTeamCmd, ClientPacket, DecodePacket, EncodePacket, GamePacket,
     MasterPrenticeChild, MasterPrenticeMapEntry, MasterPrenticeNode, MasterPrenticePendingEntry,
     PacketReader, PacketWriter, ProtocolDispatcher, ProtocolError, S2cFriendRelationGroup,
@@ -857,4 +857,37 @@ fn test_c2s_master_prentice_negative_cases() {
             })
         );
     }
+}
+
+#[test]
+fn test_ib_shop_c2s_builders_wire_bytes() {
+    let mut w = PacketWriter::new();
+    let sorts = C2sNotify::ib_shop_request_sorts();
+    sorts.encode(&mut w).unwrap();
+    assert_eq!(w.as_slice(), &[0x26, 0x23, 0x00, 0x00, 0x00, 0x00]);
+    assert_eq!(
+        C2sNotify::decode(&mut PacketReader::new(w.as_slice())).unwrap(),
+        sorts
+    );
+
+    let mut w = PacketWriter::new();
+    let page = C2sNotify::ib_shop_request_page(2, 5);
+    page.encode(&mut w).unwrap();
+    assert_eq!(w.as_slice(), &[0x26, 0x21, 0x02, 0x05, 0x00, 0x00]);
+    assert_eq!(
+        C2sNotify::decode(&mut PacketReader::new(w.as_slice())).unwrap(),
+        page
+    );
+
+    let mut w = PacketWriter::new();
+    let buy = C2sNotifyBig::ib_shop_buy(1, 3, 0x0102, 250);
+    buy.encode(&mut w).unwrap();
+    assert_eq!(
+        w.as_slice(),
+        &[0x55, 0x00, 0x01, 0x03, 0x02, 0x01, 0xfa, 0x00, 0x00, 0x00]
+    );
+    assert_eq!(
+        C2sNotifyBig::decode(&mut PacketReader::new(w.as_slice())).unwrap(),
+        buy
+    );
 }

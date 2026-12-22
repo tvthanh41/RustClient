@@ -848,6 +848,8 @@ impl C2sNotify {
     pub const SUB_PET_AUXILIARY: u8 = 0x41;
     pub const SUB_PET_CALL: u8 = 0x42;
     pub const SUB_PET_LOCK: u8 = 0x67;
+    pub const SUB_IB_SHOP_REQUEST_PAGE: u8 = 0x21;
+    pub const SUB_IB_SHOP_REQUEST_SORTS: u8 = 0x23;
 
     #[inline]
     pub const fn new(sub_opcode: u8, param: u32) -> Self {
@@ -940,6 +942,25 @@ impl C2sNotify {
     pub const fn pet_lock(slot: u32) -> Self {
         Self::new(Self::SUB_PET_LOCK, slot)
     }
+
+    /// Requests one IBShop catalog page (`C2S 0x26` sub `0x21`, 6 bytes).
+    /// See `docs/evidence/ibshop-end-to-end-parity.md` §2.1 (`0x00508440`).
+    #[must_use]
+    #[inline]
+    pub const fn ib_shop_request_page(sort: u8, page: u8) -> Self {
+        Self::new(
+            Self::SUB_IB_SHOP_REQUEST_PAGE,
+            ((page as u32) << 8) | (sort as u32),
+        )
+    }
+
+    /// Requests the IBShop category/sort list (`C2S 0x26` sub `0x23`, 6 bytes).
+    /// See `docs/evidence/ibshop-end-to-end-parity.md` §2.1 (`0x00486ad0`).
+    #[must_use]
+    #[inline]
+    pub const fn ib_shop_request_sorts() -> Self {
+        Self::new(Self::SUB_IB_SHOP_REQUEST_SORTS, 0)
+    }
 }
 
 impl GamePacket for C2sNotify {
@@ -1011,6 +1032,8 @@ impl C2sNotifyBig {
     pub const EQUIP_SHOP_MAX_GOOD_ID: u32 = 0x000f_ffff;
     /// Sub-opcode for `KUiEquipShop` token exchange purchase (`C2S 0x55` sub `0x03`).
     pub const SUB_EQUIP_SHOP_EXCHANGE: u8 = 0x03;
+    /// Sub-opcode for IBShop single-unit checkout (`C2S 0x55` sub `0x00`).
+    pub const SUB_IB_SHOP_BUY: u8 = 0x00;
 
     /// Builds a validated `KUiEquipShop` exchange request (`C2S 0x55` sub `0x03`, `10` bytes).
     ///
@@ -1040,6 +1063,16 @@ impl C2sNotifyBig {
         let param1 = ((shop_id & 0x0fff) << 20) | (good_id & 0x000f_ffff);
         let param2 = ((count as u32) << 16) | (exchange_id as u32);
         Ok(Self::new(Self::SUB_EQUIP_SHOP_EXCHANGE, param1, param2))
+    }
+
+    /// Builds one IBShop single-unit buy request (`C2S 0x55` sub `0x00`, 10 bytes).
+    /// `expected_price` must match server `WantItem1Count` (not quantity).
+    /// See `docs/evidence/ibshop-end-to-end-parity.md` §2.2 (`0x005083d0`).
+    #[must_use]
+    #[inline]
+    pub const fn ib_shop_buy(sort: u8, page: u8, pos: u16, expected_price: u32) -> Self {
+        let param1 = ((pos as u32) << 16) | ((page as u32) << 8) | (sort as u32);
+        Self::new(Self::SUB_IB_SHOP_BUY, param1, expected_price)
     }
 }
 

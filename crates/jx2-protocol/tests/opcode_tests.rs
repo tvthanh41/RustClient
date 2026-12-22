@@ -488,7 +488,7 @@ fn test_opcode_specs() {
         PacketLengthSpec::Fixed(13)
     );
     assert_eq!(
-        S2cOpcode::Unverified0x71.length_spec(),
+        S2cOpcode::IbShopPageSync.length_spec(),
         PacketLengthSpec::VariableU32AtOffset1 {
             min_size: 9,
             max_size: 4096
@@ -503,7 +503,7 @@ fn test_opcode_specs() {
         PacketLengthSpec::Fixed(9)
     );
     assert_eq!(
-        S2cOpcode::Unverified0x74.length_spec(),
+        S2cOpcode::IbShopSortListSync.length_spec(),
         PacketLengthSpec::VariableU32AtOffset1 {
             min_size: 6,
             max_size: 4096
@@ -885,15 +885,18 @@ fn object_missile_frames_are_tracked_not_misdecoded() {
 fn test_s2c_unverified_0x70_0x74_corrections() {
     // TASK-11-04-02: 0x70..=0x74 map to neutral variants (z_unpacked.exe 0x008F774C..0x008F775C).
     assert_eq!(S2cOpcode::try_from(0x70), Ok(S2cOpcode::Unverified0x70));
-    assert_eq!(S2cOpcode::try_from(0x71), Ok(S2cOpcode::Unverified0x71));
+    assert_eq!(S2cOpcode::try_from(0x71), Ok(S2cOpcode::IbShopPageSync));
     assert_eq!(S2cOpcode::try_from(0x72), Ok(S2cOpcode::Unverified0x72));
     assert_eq!(S2cOpcode::try_from(0x73), Ok(S2cOpcode::Unverified0x73));
-    assert_eq!(S2cOpcode::try_from(0x74), Ok(S2cOpcode::Unverified0x74));
+    assert_eq!(S2cOpcode::try_from(0x74), Ok(S2cOpcode::IbShopSortListSync));
     assert_eq!(S2cOpcode::Unverified0x70.name(), "S2C_Unverified0x70");
-    assert_eq!(S2cOpcode::Unverified0x71.name(), "S2C_Unverified0x71");
+    assert_eq!(S2cOpcode::IbShopPageSync.name(), "S2C_IbShopPageSync");
     assert_eq!(S2cOpcode::Unverified0x72.name(), "S2C_Unverified0x72");
     assert_eq!(S2cOpcode::Unverified0x73.name(), "S2C_Unverified0x73");
-    assert_eq!(S2cOpcode::Unverified0x74.name(), "S2C_Unverified0x74");
+    assert_eq!(
+        S2cOpcode::IbShopSortListSync.name(),
+        "S2C_IbShopSortListSync"
+    );
 
     // Fixed sizes from the size table.
     assert_eq!(validate_s2c_frame(&[0x70u8; 13]), Ok(13));

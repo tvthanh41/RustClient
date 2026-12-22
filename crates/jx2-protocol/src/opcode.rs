@@ -709,10 +709,10 @@ pub enum S2cOpcode {
     // TASK-11-04-02: corrected from unverified PlayerExp/Life/Mana names; sizes from
     // z_unpacked.exe S2C table (0x008F774C/50/54/58/5C) and handlers below. No gameplay names.
     Unverified0x70 = 0x70,
-    Unverified0x71 = 0x71,
+    IbShopPageSync = 0x71,
     Unverified0x72 = 0x72,
     Unverified0x73 = 0x73,
-    Unverified0x74 = 0x74,
+    IbShopSortListSync = 0x74,
     MissileRemove = 0x75,
     MissileStateSync = 0x76,
     TongBaseRefresh = 0x78,
@@ -883,7 +883,7 @@ impl S2cOpcode {
             Self::Unverified0x70 => PacketLengthSpec::Fixed(13),
             // TASK-11-04-02: 0x71 variable (size VA 0x008F7750 = -1; S2C framer u32 at +0x01 +1 at
             // 0x0040eb35..0x0040eb3b; handler 0x004e3e40 reads +0x07/+0x08, payload from +0x09).
-            Self::Unverified0x71 => PacketLengthSpec::VariableU32AtOffset1 {
+            Self::IbShopPageSync => PacketLengthSpec::VariableU32AtOffset1 {
                 min_size: 9,
                 max_size: 4096,
             },
@@ -893,7 +893,7 @@ impl S2cOpcode {
             Self::Unverified0x73 => PacketLengthSpec::Fixed(9),
             // TASK-11-04-02: 0x74 variable (size VA 0x008F775C = -1; same framer rule; handler
             // 0x004e3e80 reads +0x05, payload from +0x06).
-            Self::Unverified0x74 => PacketLengthSpec::VariableU32AtOffset1 {
+            Self::IbShopSortListSync => PacketLengthSpec::VariableU32AtOffset1 {
                 min_size: 6,
                 max_size: 4096,
             },
@@ -1011,10 +1011,10 @@ impl S2cOpcode {
             Self::NpcMinSync => "S2C_NpcMinSync",
             Self::SkillModifierSync => "S2C_SkillModifierSync",
             Self::Unverified0x70 => "S2C_Unverified0x70",
-            Self::Unverified0x71 => "S2C_Unverified0x71",
+            Self::IbShopPageSync => "S2C_IbShopPageSync",
             Self::Unverified0x72 => "S2C_Unverified0x72",
             Self::Unverified0x73 => "S2C_Unverified0x73",
-            Self::Unverified0x74 => "S2C_Unverified0x74",
+            Self::IbShopSortListSync => "S2C_IbShopSortListSync",
             Self::MissileRemove => "S2C_MissileRemove",
             Self::MissileStateSync => "S2C_MissileStateSync",
             Self::TongBaseRefresh => "S2C_TongBaseRefresh",
@@ -1108,10 +1108,10 @@ impl TryFrom<u8> for S2cOpcode {
             0x6d => Ok(Self::NpcMinSync),
             0x6e => Ok(Self::SkillModifierSync),
             0x70 => Ok(Self::Unverified0x70),
-            0x71 => Ok(Self::Unverified0x71),
+            0x71 => Ok(Self::IbShopPageSync),
             0x72 => Ok(Self::Unverified0x72),
             0x73 => Ok(Self::Unverified0x73),
-            0x74 => Ok(Self::Unverified0x74),
+            0x74 => Ok(Self::IbShopSortListSync),
             0x75 => Ok(Self::MissileRemove),
             0x76 => Ok(Self::MissileStateSync),
             0x78 => Ok(Self::TongBaseRefresh),
