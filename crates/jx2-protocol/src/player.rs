@@ -457,6 +457,24 @@ pub struct S2cPlayerAttrSync {
 impl S2cPlayerAttrSync {
     pub const SUB_ADD_TITLE: u8 = 0x0f;
     pub const SUB_REMOVE_TITLE: u8 = 0x10;
+    /// Subtype for local Momentum (`Sát khí`) sync (`0x004e78d6 -> 0x004e965c -> 0x004e7cf6`).
+    /// See docs/evidence/character-progression-systems-parity.md (Addendum 2026-12-17).
+    pub const SUB_MOMENTUM: u8 = 0x32;
+
+    /// Returns the local Momentum value when `attr_id == SUB_MOMENTUM` (`S2C 0x32` sub `0x32`),
+    /// clamping negative values to `0` (`SetMomentum` `0x005aa633..0x005aa640`).
+    #[must_use]
+    pub const fn momentum_value(&self) -> Option<u32> {
+        if self.attr_id == Self::SUB_MOMENTUM {
+            Some(if self.value <= 0 {
+                0
+            } else {
+                self.value as u32
+            })
+        } else {
+            None
+        }
+    }
 
     /// Builds `S2C 0x32` sub `0x0f` (add owned title `(genre, detail)`).
     #[must_use]
@@ -900,6 +918,11 @@ pub struct S2cPlayerCharmSync {
 impl S2cPlayerCharmSync {
     pub const OPCODE: u8 = S2cOpcode::PlayerCharmSync as u8;
     pub const PACKET_SIZE: usize = 29;
+    /// Maximum clamped score for category and total charm (`0x05f5_e0ff`).
+    /// See docs/evidence/character-progression-systems-parity.md.
+    pub const MAX_CHARM_SCORE: u32 = 0x05f5_e0ff;
+    /// Maximum clamped charm rank/level (`9_999`).
+    pub const MAX_CHARM_RANK: u32 = 9_999;
 
     #[must_use]
     pub const fn new(charm: i32) -> Self {
@@ -908,6 +931,41 @@ impl S2cPlayerCharmSync {
             charm,
             tail: [0u8; 4],
         }
+    }
+
+    /// Five category scores (`+0x01..+0x14`, signed `i32_le`), each clamped to `0..=99_999_999`.
+    #[must_use]
+    pub fn categories(&self) -> [u32; 5] {
+        let mut out = [0u32; 5];
+        for (i, dst) in out.iter_mut().enumerate() {
+            let off = i * 4;
+            let raw = i32::from_le_bytes([
+                self.head[off],
+                self.head[off + 1],
+                self.head[off + 2],
+                self.head[off + 3],
+            ]);
+            *dst = raw.clamp(0, Self::MAX_CHARM_SCORE as i32) as u32;
+        }
+        out
+    }
+
+    /// Total charm (`+0x15`, signed `i32_le`), clamped to `0..=99_999_999`.
+    #[must_use]
+    pub const fn total(&self) -> u32 {
+        if self.charm <= 0 {
+            0
+        } else if (self.charm as u32) > Self::MAX_CHARM_SCORE {
+            Self::MAX_CHARM_SCORE
+        } else {
+            self.charm as u32
+        }
+    }
+
+    /// Charm rank/level (`+0x19`, signed `i32_le`), clamped to `0..=9_999`.
+    #[must_use]
+    pub fn rank(&self) -> u32 {
+        i32::from_le_bytes(self.tail).clamp(0, Self::MAX_CHARM_RANK as i32) as u32
     }
 }
 

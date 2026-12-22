@@ -3811,6 +3811,72 @@ pub struct C2sCollectionOper {
 impl C2sCollectionOper {
     pub const OPCODE: u8 = C2sOpcode::CollectionOper as u8;
     pub const PACKET_SIZE: usize = 40;
+    /// See docs/evidence/character-progression-systems-parity.md (§1.1).
+    pub const SUB_COLLECT: u8 = 0x00;
+    pub const SUB_WITHDRAW: u8 = 0x01;
+    pub const SUB_EXHIBIT: u8 = 0x02;
+    pub const SUB_RENAME: u8 = 0x03;
+
+    #[must_use]
+    pub fn collect(mode: u8, target_id: u32, extra_flag: u8, tail_12: Option<[u8; 12]>) -> Self {
+        let mut tail_32 = [0u8; 32];
+        if mode == 1 {
+            if let Some(tail) = tail_12 {
+                tail_32[..12].copy_from_slice(&tail);
+            }
+        }
+        Self {
+            sub_cmd: Self::SUB_COLLECT,
+            mode,
+            target_id,
+            extra_flag,
+            tail_32,
+        }
+    }
+
+    #[must_use]
+    pub fn withdraw(mode: u8, target_id: u32, tail_12: Option<[u8; 12]>) -> Self {
+        let mut tail_32 = [0u8; 32];
+        if mode == 1 {
+            if let Some(tail) = tail_12 {
+                tail_32[..12].copy_from_slice(&tail);
+            }
+        }
+        Self {
+            sub_cmd: Self::SUB_WITHDRAW,
+            mode,
+            target_id,
+            extra_flag: 0,
+            tail_32,
+        }
+    }
+
+    #[must_use]
+    pub fn exhibit(mode: u8, target_id: u32) -> Self {
+        Self {
+            sub_cmd: Self::SUB_EXHIBIT,
+            mode,
+            target_id,
+            extra_flag: 0,
+            tail_32: [0u8; 32],
+        }
+    }
+
+    #[must_use]
+    pub fn rename(mode: u8, target_id: u32, name: &str) -> Self {
+        let mut tail_32 = [0u8; 32];
+        let bytes = name.as_bytes();
+        let copy_len = bytes.len().min(31);
+        tail_32[..copy_len].copy_from_slice(&bytes[..copy_len]);
+        tail_32[31] = 0;
+        Self {
+            sub_cmd: Self::SUB_RENAME,
+            mode,
+            target_id,
+            extra_flag: 0,
+            tail_32,
+        }
+    }
 }
 
 impl GamePacket for C2sCollectionOper {

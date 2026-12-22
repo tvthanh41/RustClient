@@ -850,6 +850,10 @@ impl C2sNotify {
     pub const SUB_PET_LOCK: u8 = 0x67;
     pub const SUB_IB_SHOP_REQUEST_PAGE: u8 = 0x21;
     pub const SUB_IB_SHOP_REQUEST_SORTS: u8 = 0x23;
+    /// Charm UI action (`C2S 0x26` sub `0x33`, `0x0041ba11`). See docs/evidence/character-progression-systems-parity.md.
+    pub const SUB_CHARM_ACTION: u8 = 0x33;
+    /// Meridian node action (`C2S 0x26` sub `0x65`, `0x00413350`). See docs/evidence/character-progression-systems-parity.md.
+    pub const SUB_MERIDIAN_NODE_ACTION: u8 = 0x65;
 
     #[inline]
     pub const fn new(sub_opcode: u8, param: u32) -> Self {
@@ -1009,6 +1013,8 @@ pub struct C2sNotifyBig {
 impl C2sNotifyBig {
     pub const OPCODE: u8 = C2sOpcode::NotifyBig as u8;
     pub const PACKET_SIZE: usize = 10;
+    /// Fair action (`C2S 0x55` sub `0x06`, `0x0041c836`). See docs/evidence/character-progression-systems-parity.md.
+    pub const SUB_FAIR_ACTION: u8 = 0x06;
 
     #[inline]
     pub const fn new(sub_opcode: u8, param1: u32, param2: u32) -> Self {
