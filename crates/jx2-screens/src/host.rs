@@ -12666,6 +12666,13 @@ impl ScreenHost {
         &self.shell
     }
 
+    /// Returns the focused edit's absolute rect and password flag for OS IME placement.
+    /// See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §7.
+    #[must_use]
+    pub fn ime_state(&self) -> Option<(RectI, bool)> {
+        self.shell.ime_state()
+    }
+
     pub fn drain_scripts(&mut self) -> Vec<String> {
         self.shell.drain_scripts()
     }

@@ -335,7 +335,14 @@ impl InputPipeline {
                     self.event_queue.push_back(ev.clone());
                     Some(ev)
                 }
-                _ => None,
+                Ime::Disabled => {
+                    // Clear stale preedit composition when the OS disables IME.
+                    // See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §7.
+                    let ev = InputEvent::ImePreedit(String::new(), None);
+                    self.event_queue.push_back(ev.clone());
+                    Some(ev)
+                }
+                Ime::Enabled => None,
             },
 
             _ => None,

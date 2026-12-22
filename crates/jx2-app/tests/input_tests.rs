@@ -215,3 +215,25 @@ fn test_ime_vietnamese_input() {
     let events: Vec<InputEvent> = pipeline.drain_events().collect();
     assert_eq!(events.len(), 2);
 }
+
+#[test]
+fn ime_disabled_clears_preedit() {
+    let mut pipeline = InputPipeline::new(VirtualCanvas::default(), 800, 600);
+
+    let _ = pipeline.handle_window_event(&WindowEvent::Ime(Ime::Preedit(
+        "Võ".to_string(),
+        Some((2, 2)),
+    )));
+    let disabled = pipeline.handle_window_event(&WindowEvent::Ime(Ime::Disabled));
+    let enabled = pipeline.handle_window_event(&WindowEvent::Ime(Ime::Enabled));
+
+    assert_eq!(disabled, Some(InputEvent::ImePreedit(String::new(), None)));
+    assert_eq!(enabled, None);
+    assert_eq!(
+        pipeline.drain_events().collect::<Vec<_>>(),
+        vec![
+            InputEvent::ImePreedit("Võ".to_string(), Some((2, 2))),
+            InputEvent::ImePreedit(String::new(), None),
+        ]
+    );
+}

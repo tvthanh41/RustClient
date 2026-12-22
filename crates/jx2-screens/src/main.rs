@@ -30,13 +30,14 @@ use jx2_ui::render::{
     collect_sprite_keys, DrawItem, FontMetrics, PakSpriteSource, SpriteKey, UiRenderer,
     UiSpriteAtlas, DEFAULT_ATLAS_SIZE,
 };
-use jx2_ui::{DrawList, UiError, F3_PAPERDOLL_TEXTURE_ID};
+use jx2_ui::{DrawList, RectI, UiError, F3_PAPERDOLL_TEXTURE_ID};
 use jx2_vfs::{hash_virtual_path, FindFileMode, Vfs, VfsConfig};
 use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
-use winit::window::WindowId;
+use winit::window::{ImePurpose, WindowId};
 
 const CLEAR_COLOR: wgpu::Color = wgpu::Color {
     r: 0.04,
@@ -71,6 +72,7 @@ struct ActiveWindow {
     frame_telemetry: FrameTelemetry,
     surface_size: (u32, u32),
     modifiers: ModifiersState,
+    last_ime_state: Option<(RectI, bool)>,
 }
 
 enum FrameDrawLists {
@@ -277,6 +279,7 @@ impl ScreenApp {
             frame_telemetry: FrameTelemetry::new(now),
             surface_size,
             modifiers: ModifiersState::empty(),
+            last_ime_state: None,
         })
     }
 
@@ -475,6 +478,34 @@ impl ActiveWindow {
                 .remove_external_texture(F3_PAPERDOLL_TEXTURE_ID);
         }
     }
+
+    /// Syncs winit IME activation, purpose, and cursor area with the focused UI edit.
+    /// See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §7.
+    fn sync_ime(&mut self) {
+        let next = self.host.ime_state();
+        if next == self.last_ime_state {
+            return;
+        }
+        let win = self.window.borrow();
+        match next {
+            Some((rect, is_password)) => {
+                win.set_ime_allowed(!is_password);
+                win.set_ime_purpose(if is_password {
+                    ImePurpose::Password
+                } else {
+                    ImePurpose::Normal
+                });
+                win.set_ime_cursor_area(
+                    LogicalPosition::new(rect.x as f64, (rect.y + rect.height) as f64),
+                    LogicalSize::new(rect.width.max(1) as f64, rect.height.max(1) as f64),
+                );
+            }
+            None => {
+                win.set_ime_allowed(false);
+            }
+        }
+        self.last_ime_state = next;
+    }
 }
 
 fn resolve_legacy_sprite_dir(
@@ -599,6 +630,8 @@ impl ApplicationHandler for ScreenApp {
                 let metrics = FontMetrics::new(&active.fonts);
                 let t_tick = Instant::now();
                 active.host.tick_with(now_ms, &metrics);
+                active.sync_ime();
+                let metrics = FontMetrics::new(&active.fonts);
                 if let Some(outcome) = active.host.take_last_automation_outcome() {
                     tracing::debug!(
                         used_potion = ?outcome.used_potion_item_id,
@@ -831,6 +864,7 @@ impl ApplicationHandler for ScreenApp {
                 let now_ms = elapsed_ms(active.started_at);
                 let metrics = FontMetrics::new(&active.fonts);
                 let result = active.host.handle_window_event(&event, now_ms, &metrics);
+                active.sync_ime();
                 if active.host.exit_requested() {
                     event_loop.exit();
                     return;
