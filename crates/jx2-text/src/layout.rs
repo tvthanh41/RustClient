@@ -11,7 +11,7 @@
 //! Layout làm việc trên **Unicode `char`** (sau khi giải mã bảng mã); việc ánh xạ
 //! char → glyph `ASF` do [`crate::font::AsfMeasurer`] đảm nhiệm.
 
-use crate::rich_text::RichText;
+use crate::rich_text::{RichText, SpanKind};
 
 /// Đơn vị đo độ rộng ký tự.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -153,11 +153,38 @@ pub struct LaidOutGlyph {
     pub span_index: usize,
 }
 
+/// Resolves natural `.spr` canvas `(width, height)` for `SpanKind::EmbeddedPic { index }`.
+/// See docs/evidence/rich-text-typography-and-cjk-fallback.md §3.1 (`KInlinePicSink 0x6260e0`/`0x626500`).
+pub trait InlinePicMetrics {
+    /// Returns `(width, height)` in pixels, or `None` for missing/out-of-range indices (`0 px` no-op).
+    fn pic_size(&self, index: u16) -> Option<(f32, f32)>;
+}
+
+struct NoInlinePics;
+
+impl InlinePicMetrics for NoInlinePics {
+    fn pic_size(&self, _index: u16) -> Option<(f32, f32)> {
+        None
+    }
+}
+
+/// A positioned inline picture emitted from `SpanKind::EmbeddedPic`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LaidOutInlinePic {
+    pub span_index: usize,
+    pub index: u16,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
 /// Một dòng đã dàn.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LayoutLine {
     /// Các glyph theo thứ tự.
     pub glyphs: Vec<LaidOutGlyph>,
+    pub inline_pics: Vec<LaidOutInlinePic>,
     /// Bề rộng dòng (px).
     pub width: f32,
     /// Tọa độ y của dòng.
@@ -199,8 +226,13 @@ impl TextLayout {
 
 const EPS: f32 = 0.001;
 
-struct PendingGlyph {
-    code: u32,
+enum PendingKind {
+    Glyph { code: u32 },
+    InlinePic { index: u16, height: f32 },
+}
+
+struct PendingItem {
+    kind: PendingKind,
     span_index: usize,
     advance: f32,
     /// Đơn vị gốc Kingsoft (ASCII = 1, byte ≥ 0x80 = 2).
@@ -211,18 +243,103 @@ struct PendingGlyph {
 /// Dàn trang một [`RichText`].
 #[must_use]
 pub fn layout(rich: &RichText, measurer: &dyn TextMeasurer, options: &LayoutOptions) -> TextLayout {
+    layout_with_inline_pics(rich, measurer, options, &NoInlinePics)
+}
+
+/// Lays out a [`RichText`] while reserving space for `SpanKind::EmbeddedPic` via `inline_pics`.
+#[must_use]
+pub fn layout_with_inline_pics(
+    rich: &RichText,
+    measurer: &dyn TextMeasurer,
+    options: &LayoutOptions,
+    inline_pics: &dyn InlinePicMetrics,
+) -> TextLayout {
     let line_height = measurer.line_height() + options.row_space.max(0.0);
     // Đơn vị Kingsoft: 1 đơn vị = font_size / 2 pixel.
     let font_size = measurer.line_height().max(1.0);
     let units_per_px = 2.0 / font_size;
 
     let mut lines: Vec<LayoutLine> = Vec::new();
-    let mut current: Vec<PendingGlyph> = Vec::new();
+    let mut current: Vec<PendingItem> = Vec::new();
     let mut line_width = 0.0f32;
     let mut line_units = 0.0f32;
     let mut missing = 0u32;
 
+    let wrap_line_if_needed = |current: &mut Vec<PendingItem>,
+                               lines: &mut Vec<LayoutLine>,
+                               line_width: &mut f32,
+                               line_units: &mut f32,
+                               advance: f32,
+                               units: f32,
+                               allow_break: bool| {
+        if !options.word_wrap || !allow_break {
+            return;
+        }
+        let Some(max_width) = options.max_width else {
+            return;
+        };
+        let over = match options.wrap_mode {
+            WrapMode::Pixels => *line_width + advance > max_width + EPS,
+            WrapMode::KingsoftUnits => *line_units + units > max_width * units_per_px + EPS,
+        };
+        if !over {
+            return;
+        }
+        let mut split_at = last_break(current).unwrap_or(current.len());
+        // Không để dấu cấm (`! ) , : ; > ?`) đứng đầu dòng:
+        // kéo nó về dòng hiện tại (chấp nhận tràn nhẹ).
+        if split_at < current.len() {
+            if let PendingKind::Glyph { code } = current[split_at].kind {
+                if let Some(next) = char::from_u32(code) {
+                    if is_forbidden_at_line_head(next) {
+                        split_at += 1;
+                    }
+                }
+            }
+        }
+        let rest = current.split_off(split_at);
+        let mut finished = std::mem::take(current);
+        trim_trailing_spaces(&mut finished);
+        let finished_width = width_of(&finished);
+        lines.push(finalize_line(finished, finished_width, line_height));
+        *current = rest;
+        *line_width = width_of(current);
+        *line_units = units_of(current);
+    };
+
     for (span_index, span) in rich.spans.iter().enumerate() {
+        if let SpanKind::EmbeddedPic { index } = span.kind {
+            if let Some((w, h)) = inline_pics.pic_size(index) {
+                if w > 0.0 && h > 0.0 {
+                    let advance = w;
+                    let pic_height = h;
+                    let units = (w * units_per_px).max(1.0);
+                    wrap_line_if_needed(
+                        &mut current,
+                        &mut lines,
+                        &mut line_width,
+                        &mut line_units,
+                        advance,
+                        units,
+                        true,
+                    );
+                    current.push(PendingItem {
+                        kind: PendingKind::InlinePic {
+                            index,
+                            height: pic_height,
+                        },
+                        span_index,
+                        advance,
+                        units,
+                        break_after: true,
+                    });
+                    line_width += advance;
+                    line_units += units;
+                }
+            }
+            continue;
+        }
+
         for ch in span.text.chars() {
             let code = ch as u32;
             if ch == '\n' {
@@ -242,42 +359,21 @@ pub fn layout(rich: &RichText, measurer: &dyn TextMeasurer, options: &LayoutOpti
             let advance = measurer.advance(code).max(0.0);
             let units = if code < 0x80 { 1.0 } else { 2.0 };
 
-            if options.word_wrap {
-                if let Some(max_width) = options.max_width {
-                    let over = match options.wrap_mode {
-                        WrapMode::Pixels => line_width + advance > max_width + EPS,
-                        WrapMode::KingsoftUnits => {
-                            line_units + units > max_width * units_per_px + EPS
-                        }
-                    };
-                    // Bản gốc không để các dấu `! ) , : ; > ?` đứng đầu dòng:
-                    // nếu ký tự kế tiếp thuộc nhóm này thì cho phép tràn nhẹ.
-                    if over && !is_forbidden_at_line_head(ch) {
-                        let mut split_at = last_break(&current).unwrap_or(current.len());
-                        // Không để dấu cấm (`! ) , : ; > ?`) đứng đầu dòng:
-                        // kéo nó về dòng hiện tại (chấp nhận tràn nhẹ).
-                        if split_at < current.len() {
-                            if let Some(next) = char::from_u32(current[split_at].code) {
-                                if is_forbidden_at_line_head(next) {
-                                    split_at += 1;
-                                }
-                            }
-                        }
-                        let rest = current.split_off(split_at);
-                        let mut finished = std::mem::take(&mut current);
-                        trim_trailing_spaces(&mut finished);
-                        let finished_width = width_of(&finished);
-                        lines.push(finalize_line(finished, finished_width, line_height));
-                        current = rest;
-                        line_width = width_of(&current);
-                        line_units = units_of(&current);
-                    }
-                }
-            }
+            // Bản gốc không để các dấu `! ) , : ; > ?` đứng đầu dòng:
+            // nếu ký tự kế tiếp thuộc nhóm này thì cho phép tràn nhẹ.
+            wrap_line_if_needed(
+                &mut current,
+                &mut lines,
+                &mut line_width,
+                &mut line_units,
+                advance,
+                units,
+                !is_forbidden_at_line_head(ch),
+            );
 
             let break_after = ch == ' ' || is_cjk(ch);
-            current.push(PendingGlyph {
-                code,
+            current.push(PendingItem {
+                kind: PendingKind::Glyph { code },
                 span_index,
                 advance,
                 units,
@@ -311,28 +407,33 @@ pub fn layout(rich: &RichText, measurer: &dyn TextMeasurer, options: &LayoutOpti
         .max_width
         .unwrap_or_else(|| lines.iter().map(|l| l.width).fold(0.0f32, f32::max));
     let align = effective_align(options);
-    let block_height = lines.len() as f32 * line_height;
+    let block_height: f32 = lines.iter().map(|l| l.height).sum();
     let y_offset = match (options.v_align, options.box_height) {
         (VAlign::Middle, Some(box_height)) => ((box_height - block_height) / 2.0).max(0.0),
         _ => 0.0,
     };
 
-    for (index, line) in lines.iter_mut().enumerate() {
+    let mut cursor_y = y_offset;
+    for line in &mut lines {
         let offset = match align {
             HAlign::Left => 0.0,
             HAlign::Center => ((container - line.width) / 2.0).max(0.0),
             HAlign::Right => (container - line.width).max(0.0),
         };
-        line.y = y_offset + index as f32 * line_height;
-        line.height = line_height;
+        line.y = cursor_y;
+        cursor_y += line.height;
         for glyph in &mut line.glyphs {
             glyph.x += offset;
             glyph.y = line.y;
         }
+        for pic in &mut line.inline_pics {
+            pic.x += offset;
+            pic.y = line.y;
+        }
     }
 
     let width = lines.iter().map(|l| l.width).fold(0.0f32, f32::max);
-    let height = lines.len() as f32 * line_height;
+    let height = block_height;
 
     TextLayout {
         lines,
@@ -354,24 +455,45 @@ pub fn measure(
     (result.width, result.height)
 }
 
-fn finalize_line(glyphs: Vec<PendingGlyph>, width: f32, line_height: f32) -> LayoutLine {
+fn finalize_line(items: Vec<PendingItem>, width: f32, base_line_height: f32) -> LayoutLine {
+    let height = items
+        .iter()
+        .fold(base_line_height, |acc, it| match it.kind {
+            PendingKind::InlinePic { height, .. } => acc.max(height),
+            _ => acc,
+        });
+    let mut glyphs = Vec::new();
+    let mut inline_pics = Vec::new();
+    let mut cursor = 0.0f32;
+    for item in items {
+        let x = cursor;
+        cursor += item.advance;
+        match item.kind {
+            PendingKind::Glyph { code } => glyphs.push(LaidOutGlyph {
+                code,
+                x,
+                y: 0.0,
+                span_index: item.span_index,
+            }),
+            PendingKind::InlinePic {
+                index,
+                height: pic_height,
+            } => inline_pics.push(LaidOutInlinePic {
+                span_index: item.span_index,
+                index,
+                x,
+                y: 0.0,
+                width: item.advance,
+                height: pic_height,
+            }),
+        }
+    }
     LayoutLine {
-        glyphs: glyphs
-            .into_iter()
-            .scan(0.0f32, |cursor, glyph| {
-                let x = *cursor;
-                *cursor += glyph.advance;
-                Some(LaidOutGlyph {
-                    code: glyph.code,
-                    x,
-                    y: 0.0,
-                    span_index: glyph.span_index,
-                })
-            })
-            .collect(),
+        glyphs,
+        inline_pics,
         width,
         y: 0.0,
-        height: line_height,
+        height,
     }
 }
 
@@ -383,24 +505,27 @@ fn effective_align(options: &LayoutOptions) -> HAlign {
     }
 }
 
-fn width_of(glyphs: &[PendingGlyph]) -> f32 {
-    glyphs.iter().map(|g| g.advance).sum()
+fn width_of(items: &[PendingItem]) -> f32 {
+    items.iter().map(|it| it.advance).sum()
 }
 
-fn units_of(glyphs: &[PendingGlyph]) -> f32 {
-    glyphs.iter().map(|g| g.units).sum()
+fn units_of(items: &[PendingItem]) -> f32 {
+    items.iter().map(|it| it.units).sum()
 }
 
-fn trim_trailing_spaces(glyphs: &mut Vec<PendingGlyph>) {
-    while glyphs.last().is_some_and(|g| g.code == b' ' as u32) {
-        glyphs.pop();
+fn trim_trailing_spaces(items: &mut Vec<PendingItem>) {
+    while items
+        .last()
+        .is_some_and(|it| matches!(it.kind, PendingKind::Glyph { code } if code == b' ' as u32))
+    {
+        items.pop();
     }
 }
 
-fn last_break(glyphs: &[PendingGlyph]) -> Option<usize> {
-    glyphs
+fn last_break(items: &[PendingItem]) -> Option<usize> {
+    items
         .iter()
-        .rposition(|g| g.break_after)
+        .rposition(|it| it.break_after)
         .map(|index| index + 1)
 }
 

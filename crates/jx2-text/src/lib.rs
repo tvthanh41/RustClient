@@ -42,9 +42,9 @@ pub use font::{
     FontSet, GlyphBitmap, MissingGlyphPolicy, NoFallbackFont, FONT_HASHES,
 };
 pub use layout::{
-    is_forbidden_at_line_head, layout, measure, AdvanceMode, HAlign, LaidOutGlyph, LayoutLine,
-    LayoutOptions, TextJustification, TextLayout, TextMeasurer, VAlign, WrapMode, ELLIPSIS_TEXT,
-    FORBIDDEN_AT_LINE_HEAD,
+    is_forbidden_at_line_head, layout, layout_with_inline_pics, measure, AdvanceMode, HAlign,
+    InlinePicMetrics, LaidOutGlyph, LaidOutInlinePic, LayoutLine, LayoutOptions, TextJustification,
+    TextLayout, TextMeasurer, VAlign, WrapMode, ELLIPSIS_TEXT, FORBIDDEN_AT_LINE_HEAD,
 };
 pub use rich_text::palette::{Rgba8, TextPalette, KINGSOFT_PALETTE};
 pub use rich_text::{

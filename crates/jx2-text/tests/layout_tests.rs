@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 
 use jx2_text::{
-    layout, measure, AdvanceMode, AsfMeasurer, FontSet, HAlign, LayoutOptions, RichText,
-    TextContext, TextJustification, TextMeasurer, VAlign,
+    layout, layout_with_inline_pics, measure, AdvanceMode, AsfMeasurer, FontSet, HAlign,
+    InlinePicMetrics, LaidOutInlinePic, LayoutOptions, RichText, TextContext, TextJustification,
+    TextMeasurer, VAlign,
 };
 
 // ---------------------------------------------------------------------------
@@ -458,4 +459,71 @@ fn ac_punctuation_stays_off_line_head() {
     assert_eq!(jx2_text::ELLIPSIS_TEXT, "..");
     assert!(jx2_text::is_forbidden_at_line_head(','));
     assert!(!jx2_text::is_forbidden_at_line_head('A'));
+}
+
+struct FakePics;
+
+impl InlinePicMetrics for FakePics {
+    fn pic_size(&self, index: u16) -> Option<(f32, f32)> {
+        match index {
+            61 => Some((24.0, 24.0)),
+            _ => None,
+        }
+    }
+}
+
+#[test]
+fn embedded_pic_layout_reserves_spr_size_and_zero_on_missing() {
+    let text = rich("A<pic=61>B<pic=999>");
+    let result = layout_with_inline_pics(&text, &Fake, &LayoutOptions::default(), &FakePics);
+    assert_eq!(result.lines.len(), 1);
+    assert_eq!(result.lines[0].width, 34.0);
+    assert_eq!(result.lines[0].height, 24.0);
+    assert_eq!(result.height, 24.0);
+    assert_eq!(result.lines[0].inline_pics.len(), 1);
+    assert_eq!(
+        result.lines[0].inline_pics[0],
+        LaidOutInlinePic {
+            span_index: 1,
+            index: 61,
+            x: 5.0,
+            y: 0.0,
+            width: 24.0,
+            height: 24.0,
+        }
+    );
+    let b = result.lines[0]
+        .glyphs
+        .iter()
+        .find(|g| g.code == b'B' as u32)
+        .expect("glyph B");
+    assert_eq!(b.x, 29.0);
+
+    let default_layout = layout(&text, &Fake, &LayoutOptions::default());
+    assert!(default_layout.lines[0].inline_pics.is_empty());
+    assert_eq!(default_layout.lines[0].width, 10.0);
+}
+
+#[test]
+fn embedded_pic_layout_wraps_and_aligns_with_tall_line_height() {
+    let text = rich("WW<pic=61><enter>W");
+    let options = LayoutOptions {
+        max_width: Some(30.0),
+        h_align: HAlign::Center,
+        ..LayoutOptions::default()
+    };
+    let result = layout_with_inline_pics(&text, &Fake, &options, &FakePics);
+    assert_eq!(result.lines.len(), 3);
+    assert_eq!(result.lines[0].height, 10.0);
+    assert_eq!(result.lines[0].y, 0.0);
+    assert_eq!(result.lines[0].glyphs.len(), 2);
+    assert_eq!(result.lines[1].inline_pics.len(), 1);
+    assert_eq!(result.lines[1].height, 24.0);
+    assert_eq!(result.lines[1].y, 10.0);
+    assert_eq!(result.lines[1].inline_pics[0].x, 3.0);
+    assert_eq!(result.lines[1].inline_pics[0].y, 10.0);
+    assert_eq!(result.lines[2].height, 10.0);
+    assert_eq!(result.lines[2].y, 34.0);
+    assert_eq!(result.lines[2].glyphs.len(), 1);
+    assert_eq!(result.height, 44.0);
 }
