@@ -214,9 +214,7 @@ impl ButtonInteraction {
             return result;
         }
 
-        if let Some(script) = &spec.script {
-            push_script_actions(script, &mut result.actions);
-        }
+        push_button_actions(&spec, &mut result.actions);
         sfx.play(&SfxName::Click);
         result.clicked = Some(id);
         self.hold = Some((id, now_ms.saturating_add(spec.hold_interval_ms)));
@@ -313,9 +311,7 @@ impl ButtonInteraction {
             result.redraw = true;
         }
 
-        if let Some(script) = &spec.script {
-            push_script_actions(script, &mut result.actions);
-        }
+        push_button_actions(&spec, &mut result.actions);
         sfx.play(&SfxName::Click);
         result.clicked = Some(id);
     }
@@ -357,6 +353,20 @@ fn push_script_actions(script: &ScriptAction, actions: &mut Vec<UiAction>) {
         ScriptAction::OpenScreen { name, .. } => actions.push(UiAction::OpenScreen(name.clone())),
         ScriptAction::Run(raw) => actions.push(UiAction::RunScript(raw.clone())),
         ScriptAction::Invalid(_) => {}
+    }
+}
+
+fn push_button_actions(spec: &crate::widgets::ButtonSpec, actions: &mut Vec<UiAction>) {
+    let before = actions.len();
+    if let Some(script) = &spec.script {
+        push_script_actions(script, actions);
+    }
+    // KWndHelpButton stores raw "Script" at [+0x22c] even when Open(...) syntax is malformed.
+    // See docs/evidence/kwnd-widget-framework-and-layout-parity.md (§2.4).
+    if actions.len() == before {
+        if let Some(raw) = &spec.help_script {
+            actions.push(UiAction::RunScript(raw.to_string()));
+        }
     }
 }
 

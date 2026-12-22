@@ -70,6 +70,9 @@ pub struct ButtonSpec {
     pub script: Option<ScriptAction>,
     /// Chuỗi `Script=` gốc (để chuyển tiếp khi cần).
     pub script_raw: Option<Arc<str>>,
+    /// Dedicated `KWndHelpButton` `"Script"` value (`0x0074f7b0` `[+0x22c]`), `None` for other button classes.
+    /// See docs/evidence/kwnd-widget-framework-and-layout-parity.md (§2.4).
+    pub help_script: Option<Arc<str>>,
     /// `IgnoreClick=1` — vẫn hover nhưng không phát click.
     pub ignore_click: bool,
     /// `NoOverSound=1` — không phát âm thanh hover.
@@ -190,11 +193,17 @@ pub fn button_spec(widget: &Widget) -> Option<ButtonSpec> {
         })
     });
 
-    let script_raw = widget
+    let script_raw: Option<Arc<str>> = widget
         .props
         .get_text("Script")
-        .filter(|text| !text.trim().is_empty());
-    let script = script_raw.as_ref().map(|raw| parse_script(raw));
+        .filter(|text| !text.trim().is_empty())
+        .map(|raw| Arc::from(raw.as_ref()));
+    let script = script_raw.as_deref().map(parse_script);
+    let help_script = if matches!(widget.class, crate::layout::WndClass::WndHelpButton) {
+        script_raw.clone()
+    } else {
+        None
+    };
 
     Some(ButtonSpec {
         visual,
@@ -207,7 +216,8 @@ pub fn button_spec(widget: &Widget) -> Option<ButtonSpec> {
             .filter(|text| !text.trim().is_empty())
             .map(|text| Arc::from(text.as_ref())),
         script,
-        script_raw: script_raw.map(|raw| Arc::from(raw.as_ref())),
+        script_raw,
+        help_script,
         ignore_click: widget.flags.contains(WidgetFlags::IGNORE_CLICK)
             || widget.props.get_bool("IgnoreClick").unwrap_or(false),
         no_over_sound: widget.props.get_bool("NoOverSound").unwrap_or(false),

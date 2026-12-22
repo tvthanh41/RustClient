@@ -525,3 +525,57 @@ fn click_emits_custom_sound_only_if_configured() {
     assert_eq!(sfx.clicks(), 1);
     assert!(sfx.count(&SfxName::Hover) <= 1);
 }
+
+#[test]
+fn help_button_populates_help_script_and_dispatches_action() {
+    let mut valid_tree = tree_from(
+        "[Main]\nWidth=200\nHeight=100\n\
+         [Help]\n._WndType=WndHelpButton\n._Parent=Main\nLeft=10\nTop=10\nWidth=60\nHeight=24\n\
+         Script=Open(\"help\", \"Topic\")\n",
+    );
+    let help_id = valid_tree.find("Help").unwrap();
+    let spec = button_spec(valid_tree.widget(help_id).unwrap()).unwrap();
+    assert_eq!(
+        spec.help_script.as_deref(),
+        Some(r#"Open("help", "Topic")"#)
+    );
+    let mut interaction = ButtonInteraction::new();
+    assert_eq!(
+        click(&mut valid_tree, &mut interaction, "Help"),
+        vec![UiAction::OpenScreen("help".to_string())]
+    );
+
+    let mut malformed_tree = tree_from(
+        "[Main]\nWidth=200\nHeight=100\n\
+         [Help]\n._WndType=WndHelpButton\n._Parent=Main\nLeft=10\nTop=10\nWidth=60\nHeight=24\n\
+         Script=Open(\"unclosed\nSendHoldMsg=1\nSendMsgInterval=100\n",
+    );
+    let mut interaction = ButtonInteraction::new();
+    assert_eq!(
+        click(&mut malformed_tree, &mut interaction, "Help"),
+        vec![UiAction::RunScript(r#"Open("unclosed"#.to_string())]
+    );
+    let mut sfx = RecordingSfx::default();
+    let pos = center(&malformed_tree, "Help");
+    interaction.handle(&mut malformed_tree, &down(pos), 0, &mut sfx);
+    let held = interaction.tick(&mut malformed_tree, 150, &mut sfx);
+    assert_eq!(
+        held.actions,
+        vec![UiAction::RunScript(r#"Open("unclosed"#.to_string())]
+    );
+
+    let mut plain_tree = tree_from(
+        "[Main]\nWidth=200\nHeight=100\n\
+         [Plain]\n._WndType=WndButton\n._Parent=Main\nLeft=10\nTop=10\nWidth=60\nHeight=24\n\
+         Script=Open(\"unclosed\n",
+    );
+    let plain_id = plain_tree.find("Plain").unwrap();
+    assert_eq!(
+        button_spec(plain_tree.widget(plain_id).unwrap())
+            .unwrap()
+            .help_script,
+        None
+    );
+    let mut interaction = ButtonInteraction::new();
+    assert!(click(&mut plain_tree, &mut interaction, "Plain").is_empty());
+}
