@@ -612,6 +612,28 @@ pub struct WorldEntity {
     pub active_title: Option<(u8, u16)>,
     /// Legacy [KNpc+0x3424] (m_nBurstSpeedRate, 100 = 1.0x). See docs/evidence/missile-wait-time-attack-speed-scaling.md §2.2.
     pub burst_speed_rate: i32,
+    /// `[npc+0x35e0]::0x51a6a0(0, v & 0x7ff, v >> 11)` from `S2C 0x34` tag `0x41`.
+    /// See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §5.
+    /// TODO(FEAT-05-15-03): downstream `[npc+0x35e0]` consumer.
+    pub npc_35e0_params: (u16, u16, u16),
+    /// `KPlayer+0x1519c` (`GetGameData` idx `0x00`) merged from `S2C 0x34` tags `0x46` (hi16) / `0x47` (lo16).
+    /// TODO(FEAT-05-15-03): downstream `GetGameData(0x00)` consumer.
+    pub player_data_1519c: u32,
+    /// `KPlayer+0x6668` (`GetGameData` idx `0x01`) merged from `S2C 0x34` tags `0x5f` (hi16) / `0x60` (lo16).
+    /// TODO(FEAT-05-15-03): downstream `GetGameData(0x01)` consumer.
+    pub player_data_6668: u32,
+    /// `KPlayer+0x6674` (`GetGameData` idx `0x11`) from `S2C 0x34` tag `0x61`.
+    /// TODO(FEAT-05-15-03): downstream `GetGameData(0x11)` consumer.
+    pub player_data_6674: u32,
+    /// `KPlayer+0x200` from `S2C 0x34` tag `0x69`.
+    /// TODO(FEAT-05-15-03): downstream `KPlayer+0x200` consumer.
+    pub player_field_200: i32,
+    /// `KNpc+0x3a1c` boolean flag (`v > 0`) from `S2C 0x34` tag `0x80`.
+    /// TODO(FEAT-05-15-03): downstream `KNpc+0x3a1c` consumer.
+    pub npc_flag_3a1c: bool,
+    /// `KNpc+0x3a20` (`GetGameData` idx `0x2b`) from `S2C 0x34` tag `0x81`.
+    /// TODO(FEAT-05-15-03): downstream `GetGameData(0x2b)` consumer.
+    pub npc_field_3a20: i32,
 }
 
 impl WorldEntity {

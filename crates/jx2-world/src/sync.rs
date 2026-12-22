@@ -808,6 +808,19 @@ impl WorldSyncHandler {
                     let clamped_slot = if slot >= 2 { 0 } else { slot };
                     entity.equipment.extra_slots[clamped_slot] = value & 0x0fff;
                 }
+                // `0x00508b64 -> 0x004a9a60(1, slot, val)` (`[npc+0x2e4 + slot*2]`, slots 2..=3).
+                // See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §5 & Addendum (2026-12-17).
+                0x0c => {
+                    let slot = usize::from((value >> 12) & 0xf);
+                    let clamped_slot = if slot >= 2 { 0 } else { slot };
+                    entity.equipment.extra_slots[2 + clamped_slot] = value & 0x0fff;
+                }
+                // `0x00508bae -> 0x004a9a60(2, slot, val)` (`[npc+0x2e8 + slot*2]`, slots 4..=5).
+                0x0d => {
+                    let slot = usize::from((value >> 12) & 0xf);
+                    let clamped_slot = if slot >= 2 { 0 } else { slot };
+                    entity.equipment.extra_slots[4 + clamped_slot] = value & 0x0fff;
+                }
                 0x21 => {
                     entity.current_camp = (value & 0xff) as u8;
                     entity.camp = ((value >> 8) & 0xff) as u8;
@@ -835,6 +848,13 @@ impl WorldSyncHandler {
                 0x6e => entity.equipment.packed_23 = value,
                 0x6f => entity.equipment.param_25 = value as i16,
                 0x71 => entity.hidden_by_state_flag = (value as i16) > 0,
+                // See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §5.
+                0x1b => {
+                    attr_writes.push((0x04, i32::from((value as i16) >> 8)));
+                    attr_writes.push((0x03, i32::from(value & 0xff)));
+                }
+                0x2d => attr_writes.push((0x50, i32::from(value as i16))),
+                0x2e => attr_writes.push((0xc3, i32::from(value as i16))),
                 0x20 => attr_writes.push((0x67, i32::from(value as i16))),
                 0x39 => attr_writes.push((0x2a, i32::from(value as i16))),
                 0x3a => attr_writes.push((0x30, i32::from(value as i16))),
@@ -874,12 +894,31 @@ impl WorldSyncHandler {
                 0x6b => attr_writes.push((0x98, i32::from(value as i16))),
                 0x70 => attr_writes.push((0x18a, i32::from(value as i16))),
                 0x88 => attr_writes.push((0x10e, i32::from(value as i16))),
-                0x41 | 0x80 | 0x81 => {
+                // See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §5.
+                0x41 => entity.npc_35e0_params = (0, value & 0x07ff, value >> 11),
+                0x46 if is_local => {
+                    entity.player_data_1519c =
+                        (u32::from(value) << 16) | (entity.player_data_1519c & 0x0000_ffff);
+                }
+                0x47 if is_local => {
+                    entity.player_data_1519c =
+                        (entity.player_data_1519c & 0xffff_0000) | u32::from(value);
+                }
+                0x59..=0x5c if is_local => {
                     attr_writes.push((0x1_0000 + u32::from(tag), i32::from(value as i16)));
                 }
-                0x46 | 0x47 | 0x59..=0x5c | 0x5f..=0x61 | 0x69 if is_local => {
-                    attr_writes.push((0x1_0000 + u32::from(tag), i32::from(value as i16)));
+                0x5f if is_local => {
+                    entity.player_data_6668 =
+                        (u32::from(value) << 16) | (entity.player_data_6668 & 0x0000_ffff);
                 }
+                0x60 if is_local => {
+                    entity.player_data_6668 =
+                        (entity.player_data_6668 & 0xffff_0000) | u32::from(value);
+                }
+                0x61 if is_local => entity.player_data_6674 = u32::from(value),
+                0x69 if is_local => entity.player_field_200 = i32::from(value as i16),
+                0x80 => entity.npc_flag_3a1c = value > 0,
+                0x81 => entity.npc_field_3a20 = i32::from(value as i16),
                 0x7e | 0x7f => {}
                 _ => {}
             }
@@ -1087,6 +1126,13 @@ impl WorldSyncHandler {
             owned_titles: Vec::new(),
             active_title: None,
             burst_speed_rate: 100,
+            npc_35e0_params: (0, 0, 0),
+            player_data_1519c: 0,
+            player_data_6668: 0,
+            player_data_6674: 0,
+            player_field_200: 0,
+            npc_flag_3a1c: false,
+            npc_field_3a20: 0,
         };
         // Apply state flags word (bit 0x1 overrides sex byte).
         apply_player_state_flags(&mut entity, p.state_flags);
@@ -2406,6 +2452,13 @@ impl WorldSyncHandler {
             owned_titles: Vec::new(),
             active_title: None,
             burst_speed_rate: 100,
+            npc_35e0_params: (0, 0, 0),
+            player_data_1519c: 0,
+            player_data_6668: 0,
+            player_data_6674: 0,
+            player_field_200: 0,
+            npc_flag_3a1c: false,
+            npc_field_3a20: 0,
         };
 
         match world.spawn_entity(entity) {

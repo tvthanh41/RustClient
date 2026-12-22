@@ -94,6 +94,13 @@ fn spawn_test_entity(world: &mut WorldState, dw_id: u32, is_local: bool) -> Enti
         owned_titles: Vec::new(),
         active_title: None,
         burst_speed_rate: 100,
+        npc_35e0_params: (0, 0, 0),
+        player_data_1519c: 0,
+        player_data_6668: 0,
+        player_data_6674: 0,
+        player_field_200: 0,
+        npc_flag_3a1c: false,
+        npc_field_3a20: 0,
     };
     let key = world.spawn_entity(entity).expect("spawn test entity");
     if is_local {
