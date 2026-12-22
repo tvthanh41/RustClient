@@ -21,7 +21,7 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-10** | DawnUI Widget Framework (57 controls) | 28 | 16 | 0 | 12 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) |
 | **FEAT-11** | World Entity Simulation & State Machine | 120 | 112 | 0 | 8 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 25 | 21 | 0 | 4 | [`docs/tasks/FEAT-12/INDEX.md`](FEAT-12/INDEX.md) |
-| **FEAT-13** | Combat, Martial Arts Skills & Missiles | 56 | 43 | 0 | 13 | [`docs/tasks/FEAT-13/INDEX.md`](FEAT-13/INDEX.md) |
+| **FEAT-13** | Combat, Martial Arts Skills & Missiles | 56 | 44 | 0 | 12 | [`docs/tasks/FEAT-13/INDEX.md`](FEAT-13/INDEX.md) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 32 | 15 | 0 | 17 | [`docs/tasks/FEAT-14/INDEX.md`](FEAT-14/INDEX.md) |
 | **FEAT-15** | KUi UI Screens | 147 | 96 | 0 | 51 | [`docs/tasks/FEAT-15/INDEX.md`](FEAT-15/INDEX.md) |
 | **FEAT-16** | NPC Dialogs, Merchant Shops & Quests | 25 | 20 | 0 | 5 | [`docs/tasks/FEAT-16/INDEX.md`](FEAT-16/INDEX.md) |
@@ -32,4 +32,4 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-21** | Live World Runtime Integration (Playable Client Assembly) | 26 | 24 | 0 | 2 | [`docs/tasks/FEAT-21/INDEX.md`](FEAT-21/INDEX.md) |
 | **FEAT-22** | Live Client Playability & Legacy Parity Remediation | 202 | 202 | 0 | 0 | [`docs/tasks/FEAT-22/INDEX.md`](FEAT-22/INDEX.md) |
 | **FEAT-23** | Full Legacy Parity & Missing Subsystems Remediation | 15 | 15 | 0 | 0 | [`docs/tasks/FEAT-23/INDEX.md`](FEAT-23/INDEX.md) |
-| **TOTAL** | **23 Major Subsystems** | **846** | **675** | **0** | **171** | |
+| **TOTAL** | **23 Major Subsystems** | **846** | **676** | **0** | **170** | |

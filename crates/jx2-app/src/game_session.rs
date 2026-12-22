@@ -4545,15 +4545,11 @@ impl GameSession {
                                         ));
                                     let delay_ticks =
                                         self.resolve_skill_cast_interval(skill_id, level);
-                                    let timing_adjust =
-                                        self.sim.world.local_skills.timing_adjust(skill_id) as i32;
-                                    self.sim.world.cooldowns.record_cooldown(
+                                    self.sim.world.record_local_skill_cooldown(
                                         skill_id,
                                         now_tick,
                                         0,
                                         delay_ticks,
-                                        0,
-                                        timing_adjust,
                                     );
                                 }
                             }
@@ -5296,6 +5292,9 @@ impl GameSession {
             ServerPacket::AttributeSetSync(p) => {
                 self.parity_s2c_events
                     .push_back(ParityS2cEvent::AttributeSetSync(*p));
+                // Forward S2C 0x70 into WorldSync::on_attribute_set_sync so packed 32-bit
+                // cooldown/speed slots reach WorldState::entity_attrs.
+                let _ = self.sim.apply_decoded_server_packet(&packet);
                 true
             }
             ServerPacket::TongBaseRefresh(p) => {
@@ -8172,20 +8171,16 @@ impl GameSession {
             // on `Special3` completion (`0x004a63fd`), not on entry (`0x004a3b73`).
             let defer_leap_cooldown = matches!(skill_type, Some(7)) && leap_speed > 0;
             if !defer_leap_cooldown {
-                let timing_adjust =
-                    self.sim.world.local_skills.timing_adjust(admitted.skill_id) as i32;
                 let action_offset = if matches!(skill_type, Some(17 | 20)) {
                     0
                 } else {
                     total_frames
                 };
-                self.sim.world.cooldowns.record_cooldown(
+                self.sim.world.record_local_skill_cooldown(
                     admitted.skill_id,
                     self.sim.loop_rate,
                     action_offset,
                     cooldown_delay_ticks,
-                    0,
-                    timing_adjust,
                 );
             }
 

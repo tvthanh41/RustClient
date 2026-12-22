@@ -433,6 +433,7 @@ pub struct WorldState {
     loaded_local_effect_3e: Option<String>,
     vfs: Option<Arc<VirtualFileSystem>>,
     skill_level_cache: HashMap<(u16, u8), Option<jx2_combat::SkillLevelData>>,
+    cooldown_rng_state: u32,
     global_feature_flags: [bool; 7],
 }
 
@@ -492,6 +493,7 @@ impl WorldState {
             loaded_local_effect_3e: None,
             vfs: None,
             skill_level_cache: HashMap::new(),
+            cooldown_rng_state: 0x1357_9bdf,
             global_feature_flags: [false; 7],
         }
     }
@@ -2162,6 +2164,89 @@ impl WorldState {
             .and_then(|map| map.get(&attr_id).copied())
     }
 
+    /// Builds [`jx2_combat::CooldownEquipmentModifiers`] for the local player from
+    /// `S2C 0x70`/`0x34` entity attributes and `S2C 0x6e` `local_skills` (`0x0051a80a..0x0051aa1b`).
+    // See docs/evidence/combat-modifiers-chaining-pk-and-proc-lua-parity.md §2, Addendum (2026-12-18).
+    #[must_use]
+    pub fn cooldown_equipment_modifiers(
+        &self,
+        skill_id: u16,
+    ) -> jx2_combat::CooldownEquipmentModifiers {
+        let attr = |id: u32| {
+            self.local_player
+                .and_then(|key| self.entity_attr(key, id))
+                .unwrap_or(0)
+        };
+        jx2_combat::CooldownEquipmentModifiers {
+            instant_reset_chance: attr(0x16f),
+            skill_cd_reduction_slots: [
+                attr(0x14d) as u32,
+                attr(0x14e) as u32,
+                attr(0x14f) as u32,
+                attr(0x150) as u32,
+                attr(0x151) as u32,
+                attr(0x152) as u32,
+            ],
+            skill_cd_extension_slots: [
+                attr(0x1ee) as u32,
+                attr(0x1ef) as u32,
+                attr(0x1f0) as u32,
+                attr(0x1f1) as u32,
+                attr(0x1f2) as u32,
+            ],
+            global_pct_modifier: attr(0x3c),
+            global_flat_reduction: attr(0x96),
+            style10_flat_reduction: attr(0x7c),
+            skill_timing_adjust: self.local_skills.timing_adjust(skill_id),
+        }
+    }
+
+    /// Records a local skill cooldown with equipment modifiers and an explicit `0..100` reset roll.
+    pub fn record_local_skill_cooldown_with_roll(
+        &mut self,
+        skill_id: u16,
+        now_tick: u64,
+        action_offset: u32,
+        base_delay: i32,
+        reset_roll_0_to_99: u32,
+    ) -> bool {
+        let skill_style1 = self.skills.get(skill_id).map_or(0, |def| def.style1);
+        let mods = self.cooldown_equipment_modifiers(skill_id);
+        self.cooldowns.record_cooldown_with_equipment(
+            skill_id,
+            skill_style1,
+            now_tick,
+            action_offset,
+            base_delay,
+            0,
+            0,
+            &mods,
+            reset_roll_0_to_99,
+        )
+    }
+
+    /// Records a local skill cooldown with equipment modifiers (`0x0051a80a..0x0051aa9d`).
+    pub fn record_local_skill_cooldown(
+        &mut self,
+        skill_id: u16,
+        now_tick: u64,
+        action_offset: u32,
+        base_delay: i32,
+    ) -> bool {
+        self.cooldown_rng_state = self
+            .cooldown_rng_state
+            .wrapping_mul(1_664_525)
+            .wrapping_add(1_013_904_223);
+        let roll = self.cooldown_rng_state % 100;
+        self.record_local_skill_cooldown_with_roll(
+            skill_id,
+            now_tick,
+            action_offset,
+            base_delay,
+            roll,
+        )
+    }
+
     /// Updates the 7 global feature flags latched from `S2C 0x23 +0xec`.
     pub fn set_global_feature_flags(&mut self, word: u16) {
         self.global_feature_flags = decode_feature_flags(word);
@@ -2736,14 +2821,11 @@ impl WorldState {
         };
         if Some(key) == self.local_player {
             if let Some(cast) = local_cast {
-                let timing_adjust = self.local_skills.timing_adjust(cast.skill_id) as i32;
-                self.cooldowns.record_cooldown(
+                self.record_local_skill_cooldown(
                     cast.skill_id,
                     self.current_tick,
                     cast.total_frames.saturating_sub(cast.release_frame),
                     cast.cooldown_delay_ticks,
-                    0,
-                    timing_adjust,
                 );
             }
         }
@@ -3031,13 +3113,11 @@ impl WorldState {
                 if cur_frame >= total_frames {
                     if leap.skill_type == 7 && Some(key) == self.local_player {
                         if let Some(cast) = active_cast {
-                            self.cooldowns.record_cooldown(
+                            self.record_local_skill_cooldown(
                                 leap.skill_id,
                                 self.current_tick,
                                 0,
                                 cast.cooldown_delay_ticks,
-                                0,
-                                self.local_skills.timing_adjust(leap.skill_id) as i32,
                             );
                         }
                     }
