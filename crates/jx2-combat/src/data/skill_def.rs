@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use jx2_vfs::{FindFileMode, VirtualFileSystem};
 
-use crate::data::skill_level::{resolve_level_from_script, SkillLevelData};
+use crate::data::skill_level::{
+    resolve_level_from_script, resolve_level_from_script_with_vfs, SkillLevelData,
+};
 use crate::error::CombatError;
 
 const MAX_DEFAULT_ATTRIBS: usize = 20;
@@ -1083,7 +1085,14 @@ impl SkillTable {
                 reason: "missing LvlSetScript".into(),
             }
         })?;
-        resolve_level_from_script(skill_id, level, def, row, Some(&script_bytes))
+        resolve_level_from_script_with_vfs(
+            skill_id,
+            level,
+            def,
+            row,
+            Some(&script_bytes),
+            Some(vfs),
+        )
     }
 }
 

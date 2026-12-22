@@ -87,10 +87,10 @@ impl ScriptVm {
     /// Execute raw script bytes directly without UTF-8 re-encoding so TCVN3/GBK bytes (`0x80..=0xFF`)
     /// are preserved verbatim.
     pub fn exec_chunk(&self, name: &str, raw_bytes: &[u8]) -> Result<(), ScriptError> {
-        let normalized = crate::compat::normalize_lua4_bytes(raw_bytes)?;
         if let Some(vfs) = self.bound_vfs.borrow().clone() {
-            return self.exec_normalized_with_vfs(vfs.as_ref(), name, &normalized);
+            return self.exec_bytes_with_vfs(Some(vfs.as_ref()), name, raw_bytes);
         }
+        let normalized = crate::compat::normalize_lua4_bytes(raw_bytes)?;
         self.prepare_run();
         let _hook_guard = HookGuard(&self.lua);
         self.lua
@@ -106,22 +106,27 @@ impl ScriptVm {
             path: path.to_string(),
             source,
         })?;
-        let normalized = crate::compat::normalize_lua4_bytes(&bytes)?;
-        self.exec_normalized_with_vfs(vfs, path, &normalized)
+        self.exec_bytes_with_vfs(Some(vfs), path, &bytes)
     }
 
-    fn exec_normalized_with_vfs(
+    /// Execute raw Lua 4.0/5.4 bytes with optional VFS-backed `Include(path)` (`MAX_INCLUDE_DEPTH = 16`).
+    /// When `vfs` is `None`, `Include` returns `0` so caller-installed fallback globals apply.
+    /// See docs/evidence/combat-modifiers-chaining-pk-and-proc-lua-parity.md §6.
+    pub fn exec_bytes_with_vfs(
         &self,
-        vfs: &VirtualFileSystem,
+        vfs: Option<&VirtualFileSystem>,
         name: &str,
-        normalized: &[u8],
+        raw_bytes: &[u8],
     ) -> Result<(), ScriptError> {
+        let normalized = crate::compat::normalize_lua4_bytes(raw_bytes)?;
         self.prepare_run();
         let _hook_guard = HookGuard(&self.lua);
         let depth = Cell::new(0usize);
-
         let scope_result = self.lua.scope(|scope| {
             let include_fn = scope.create_function(|lua, include_path: String| {
+                let Some(vfs) = vfs else {
+                    return Ok(0i32);
+                };
                 let next_depth = depth.get() + 1;
                 if next_depth > Self::MAX_INCLUDE_DEPTH {
                     return Err(wrap_script_error(ScriptError::IncludeDepthExceeded {
@@ -137,7 +142,6 @@ impl ScriptVm {
                 }
                 depth.set(next_depth);
                 let _depth_guard = DepthGuard(&depth);
-
                 let nested_bytes = vfs.read_file(&include_path).map_err(|source| {
                     wrap_script_error(ScriptError::Vfs {
                         path: include_path.clone(),
@@ -148,15 +152,24 @@ impl ScriptVm {
                     .map_err(wrap_script_error)?;
                 lua.load(normalized_nested.as_slice())
                     .set_name(&include_path)
-                    .exec()
+                    .exec()?;
+                Ok(1i32)
             })?;
-
             self.lua.globals().set("Include", include_fn)?;
-            self.lua.load(normalized).set_name(name).exec()
+            self.lua.load(normalized.as_slice()).set_name(name).exec()
         });
-
         let _ = self.lua.globals().set("Include", Value::Nil);
         scope_result.map_err(|err| self.map_lua_error(err))
+    }
+
+    /// Runs a closure against the underlying `mlua::Lua` state under this VM's instruction hook.
+    pub fn with_instruction_limit<T, F>(&self, f: F) -> Result<T, ScriptError>
+    where
+        F: FnOnce(&Lua) -> mlua::Result<T>,
+    {
+        self.prepare_run();
+        let _hook_guard = HookGuard(&self.lua);
+        f(&self.lua).map_err(|err| self.map_lua_error(err))
     }
 
     fn prepare_run(&self) {

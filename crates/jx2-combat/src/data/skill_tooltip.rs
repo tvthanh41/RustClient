@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use jx2_vfs::VirtualFileSystem;
 
 use crate::data::skill_def::{read_script_bytes, SkillCombatRow, SkillTable};
-use crate::data::skill_level::{resolve_level_from_script, MagicFactorEntry, SkillLevelData};
+use crate::data::skill_level::{
+    resolve_level_from_script, resolve_level_from_script_with_vfs, MagicFactorEntry, SkillLevelData,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UnpackKind {
@@ -289,9 +291,14 @@ fn resolve_skill_level(
     if !row.lvl_set_script_raw.is_empty() {
         if let Some(vfs) = vfs {
             if let Ok(script_bytes) = read_script_bytes(vfs, &row.lvl_set_script_raw) {
-                if let Ok(data) =
-                    resolve_level_from_script(skill_id, level, def, row, Some(&script_bytes))
-                {
+                if let Ok(data) = resolve_level_from_script_with_vfs(
+                    skill_id,
+                    level,
+                    def,
+                    row,
+                    Some(&script_bytes),
+                    Some(vfs),
+                ) {
                     return Some(data);
                 }
             }

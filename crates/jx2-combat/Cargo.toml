@@ -14,3 +14,4 @@ jx2-data = { path = "../jx2-data" }
 jx2-protocol = { path = "../jx2-protocol" }
 jx2-render = { path = "../jx2-render" }
 jx2-nav = { path = "../jx2-nav" }
+jx2-script = { path = "../jx2-script" }

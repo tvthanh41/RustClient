@@ -12,7 +12,8 @@ pub use skill_def::{
     SKILL_BRANCH_HASHES,
 };
 pub use skill_level::{
-    eval_link, resolve_level_from_script, CurveKind, CurvePoint, MagicFactorEntry, SkillLevelData,
+    eval_link, resolve_level_from_script, resolve_level_from_script_with_vfs, CurveKind,
+    CurvePoint, MagicFactorEntry, SkillLevelData,
 };
 pub use skill_state_title::SkillStateTitleTable;
 pub use skill_tooltip::{

@@ -844,3 +844,112 @@ SKILL = {
         CombatError::UnsupportedSkillScript { skill_id: 778, .. }
     ));
 }
+
+#[test]
+fn procedural_script_includes_skillfunctions_via_vfs_and_supports_lua4_syntax() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let temp_root = std::env::temp_dir().join(format!("jx2_proc_vfs_{unique}"));
+    let sf_dir = temp_root.join("script").join("skill");
+    std::fs::create_dir_all(&sf_dir).unwrap();
+    std::fs::write(
+        sf_dir.join("skillfunctions.lua"),
+        br#"
+function CalcScale(base, lvl)
+    return base * lvl
+end
+"#,
+    )
+    .unwrap();
+
+    let vfs = jx2_vfs::VirtualFileSystem::new(&temp_root, jx2_vfs::FindFileMode::DiskFirst);
+    let def = SkillDef {
+        id: 779,
+        skill_type: 1,
+        style1: 0,
+        route: 0,
+        max_level: 10,
+        max_expand_level: 10,
+    };
+    let row = SkillCombatRow::default();
+    let script = br#"
+Include("\\script\\skill\\skillfunctions.lua")
+
+local function make_adder(bias)
+    return function(x)
+        return x + %bias
+    end
+end
+
+local Counter = { base = 10 }
+function Counter:total(tbl)
+    local sum = self.base
+    for k, v in tbl do
+        sum = sum + v
+    end
+    return sum
+end
+
+function GetSkillLevelData(sType, nIndex, nLevel)
+    if sType == "SKILL_LEVEL_BASE_ATTRIB" and nIndex == 1 then
+        local add5 = make_adder(5)
+        local r = add5(CalcScale(20, nLevel))
+        return "skill_use_range," .. tostring(r)
+    elseif sType == "SKILL_LEVEL_COST_ATTRIB" and nIndex == 1 then
+        local c = Counter:total({ a = 3, b = nLevel * 2 })
+        return "cost_mana_point," .. tostring(c)
+    end
+    return -1
+end
+"#;
+
+    let res = jx2_combat::resolve_level_from_script_with_vfs(
+        779,
+        3,
+        &def,
+        &row,
+        Some(script),
+        Some(&vfs),
+    )
+    .expect("procedural script with VFS Include and Lua 4.0 syntax should succeed");
+    let _ = std::fs::remove_dir_all(&temp_root);
+
+    assert_eq!(find_attr(&res.base_attribs, "skill_use_range"), Some(65));
+    assert_eq!(find_attr(&res.cost_attribs, "cost_mana_point"), Some(19));
+}
+
+#[test]
+fn procedural_script_uses_fallback_link_line_conic_when_vfs_is_none() {
+    let def = SkillDef {
+        id: 780,
+        skill_type: 1,
+        style1: 0,
+        route: 0,
+        max_level: 10,
+        max_expand_level: 10,
+    };
+    let row = SkillCombatRow::default();
+    let script = br#"
+Include("\\script\\skill\\skillfunctions.lua")
+
+function GetSkillLevelData(sType, nIndex, nLevel)
+    if sType == "SKILL_LEVEL_BASE_ATTRIB" and nIndex == 1 then
+        local r = floor(Link(nLevel, {{1, 10}, {5, 50}}))
+        local clamped = min(max(r, 1), 100)
+        return Param2String("skill_use_range", clamped)
+    elseif sType == "SKILL_LEVEL_COST_ATTRIB" and nIndex == 1 then
+        local c = floor(Conic(nLevel, 1, 10, 5, 34))
+        return Param2String("cost_mana_point", c)
+    end
+    return -1
+end
+"#;
+
+    let res =
+        jx2_combat::resolve_level_from_script_with_vfs(780, 3, &def, &row, Some(script), None)
+            .expect("procedural script should use fallback globals when VFS is None");
+    assert_eq!(find_attr(&res.base_attribs, "skill_use_range"), Some(30));
+    assert_eq!(find_attr(&res.cost_attribs, "cost_mana_point"), Some(18));
+}
