@@ -18,6 +18,9 @@ pub struct RenderConfig {
     pub max_batched_quad_count: usize,
     /// Dynamic ambient lighting system enabled (`DynamicLight=1`).
     pub dynamic_light: bool,
+    /// Synchronize swapchain presentation with display refresh (`VSync=1`, default `true`).
+    /// See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §4.4.
+    pub vsync: bool,
 }
 
 impl Default for RenderConfig {
@@ -26,6 +29,7 @@ impl Default for RenderConfig {
             prerender_ground: true,
             max_batched_quad_count: 4096,
             dynamic_light: true,
+            vsync: true,
         }
     }
 }
@@ -36,6 +40,7 @@ impl RenderConfig {
         let mut prerender_ground = true;
         let mut max_batched_quad_count = 4096;
         let mut dynamic_light = true;
+        let mut vsync = true;
         let mut in_client_section = false;
 
         for raw_line in bytes.split(|&b| b == b'\n') {
@@ -78,6 +83,13 @@ impl RenderConfig {
                 if let Ok(s) = std::str::from_utf8(val) {
                     dynamic_light = s.trim() != "0";
                 }
+            } else if key.eq_ignore_ascii_case(b"VSync") {
+                if let Ok(s) = std::str::from_utf8(val) {
+                    vsync = !matches!(
+                        s.trim().to_ascii_lowercase().as_str(),
+                        "0" | "false" | "no" | "off"
+                    );
+                }
             }
         }
 
@@ -85,6 +97,7 @@ impl RenderConfig {
             prerender_ground,
             max_batched_quad_count,
             dynamic_light,
+            vsync,
         }
     }
 }
@@ -165,7 +178,7 @@ impl GraphicsContext {
                     .unwrap_or(surface_caps.formats[0])
             });
 
-        let present_mode = select_present_mode(&surface_caps.present_modes);
+        let present_mode = select_present_mode(&surface_caps.present_modes, config.vsync);
 
         let surface_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -417,13 +430,20 @@ impl GraphicsContext {
     }
 }
 
-/// Prefers `PresentMode::Mailbox` when supported to avoid FIFO's 60->30 FPS VSync cliff.
+/// Selects Mailbox/AutoVsync when VSync is enabled, or Immediate/AutoNoVsync when disabled.
+/// See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §4.4.
 #[inline]
-fn select_present_mode(present_modes: &[wgpu::PresentMode]) -> wgpu::PresentMode {
-    if present_modes.contains(&wgpu::PresentMode::Mailbox) {
-        wgpu::PresentMode::Mailbox
+fn select_present_mode(present_modes: &[wgpu::PresentMode], vsync: bool) -> wgpu::PresentMode {
+    if vsync {
+        if present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            wgpu::PresentMode::Mailbox
+        } else {
+            wgpu::PresentMode::AutoVsync
+        }
+    } else if present_modes.contains(&wgpu::PresentMode::Immediate) {
+        wgpu::PresentMode::Immediate
     } else {
-        wgpu::PresentMode::AutoVsync
+        wgpu::PresentMode::AutoNoVsync
     }
 }
 
@@ -552,21 +572,77 @@ mod tests {
     #[test]
     fn test_select_present_mode_prefers_mailbox_and_falls_back_to_auto_vsync() {
         assert_eq!(
-            select_present_mode(&[
-                wgpu::PresentMode::Fifo,
-                wgpu::PresentMode::Mailbox,
-                wgpu::PresentMode::Immediate,
-            ]),
+            select_present_mode(
+                &[
+                    wgpu::PresentMode::Fifo,
+                    wgpu::PresentMode::Mailbox,
+                    wgpu::PresentMode::Immediate,
+                ],
+                true,
+            ),
             wgpu::PresentMode::Mailbox
         );
         assert_eq!(
-            select_present_mode(&[wgpu::PresentMode::Mailbox]),
+            select_present_mode(&[wgpu::PresentMode::Mailbox], true),
             wgpu::PresentMode::Mailbox
         );
         assert_eq!(
-            select_present_mode(&[wgpu::PresentMode::Fifo, wgpu::PresentMode::Immediate]),
+            select_present_mode(
+                &[wgpu::PresentMode::Fifo, wgpu::PresentMode::Immediate],
+                true,
+            ),
             wgpu::PresentMode::AutoVsync
         );
-        assert_eq!(select_present_mode(&[]), wgpu::PresentMode::AutoVsync);
+        assert_eq!(select_present_mode(&[], true), wgpu::PresentMode::AutoVsync);
+    }
+
+    #[test]
+    fn select_present_mode_honors_vsync() {
+        assert_eq!(
+            select_present_mode(
+                &[
+                    wgpu::PresentMode::Fifo,
+                    wgpu::PresentMode::Mailbox,
+                    wgpu::PresentMode::Immediate,
+                ],
+                true,
+            ),
+            wgpu::PresentMode::Mailbox
+        );
+        assert_eq!(
+            select_present_mode(
+                &[wgpu::PresentMode::Fifo, wgpu::PresentMode::Immediate],
+                true,
+            ),
+            wgpu::PresentMode::AutoVsync
+        );
+        assert_eq!(select_present_mode(&[], true), wgpu::PresentMode::AutoVsync);
+
+        assert_eq!(
+            select_present_mode(
+                &[
+                    wgpu::PresentMode::Fifo,
+                    wgpu::PresentMode::Mailbox,
+                    wgpu::PresentMode::Immediate,
+                ],
+                false,
+            ),
+            wgpu::PresentMode::Immediate
+        );
+        assert_eq!(
+            select_present_mode(
+                &[wgpu::PresentMode::Fifo, wgpu::PresentMode::Mailbox],
+                false,
+            ),
+            wgpu::PresentMode::AutoNoVsync
+        );
+        assert_eq!(
+            select_present_mode(&[], false),
+            wgpu::PresentMode::AutoNoVsync
+        );
+
+        assert!(!RenderConfig::from_ini_bytes(b"[Client]\nVSync=0\n").vsync);
+        assert!(RenderConfig::from_ini_bytes(b"[Client]\nVSync=1\n").vsync);
+        assert!(RenderConfig::from_ini_bytes(b"[Client]\nWidth=1024\n").vsync);
     }
 }
