@@ -29,7 +29,8 @@ pub use pak::{
     PAK_HEADER_SIZE, PAK_INDEX_ENTRY_SIZE,
 };
 pub use vfs::{
-    resolve_case_insensitive_child, resolve_case_insensitive_rel_path, resolve_or_default_child,
-    resolve_package_ini, FindFileMode, VfsConfig, VirtualFileSystem, PACKAGE_INI_CANDIDATES,
+    parse_package_ini_content, resolve_case_insensitive_child, resolve_case_insensitive_rel_path,
+    resolve_or_default_child, resolve_package_ini, resolve_pak_paths_from_ini, FindFileMode,
+    VfsConfig, VirtualFileSystem, PACKAGE_INI_CANDIDATES,
 };
 pub type Vfs = VirtualFileSystem;

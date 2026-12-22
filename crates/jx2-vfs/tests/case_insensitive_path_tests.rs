@@ -160,3 +160,58 @@ fn resolve_package_ini_prefers_eopivip_and_returns_actual_filename() {
     let temp_empty = TempDirGuard::new("ini_empty");
     assert_eq!(resolve_package_ini(temp_empty.path()), None);
 }
+
+#[test]
+fn package_ini_slot_order_resolves_existing_paks() {
+    let temp = TempDirGuard::new("pak_slot_order");
+    let data_dir = temp.path().join("Data");
+    fs::create_dir_all(&data_dir).expect("create Data dir");
+    for name in ["SHIINA.PAK", "Font.pak", "updatep_c.pak"] {
+        fs::write(data_dir.join(name), b"pak").expect("write pak stub");
+    }
+    fs::write(
+        temp.path().join("EopiVip.ini"),
+        "[Package]\nPath=\\data\n15=UpdateP_c.pak\n2=missing.pak\n0=shiina.pak\n1=font.pak\n",
+    )
+    .expect("write EopiVip.ini");
+
+    let resolved = jx2_vfs::resolve_pak_paths_from_ini(temp.path());
+    let names: Vec<_> = resolved
+        .iter()
+        .filter_map(|p| p.file_name().and_then(|n| n.to_str()))
+        .collect();
+    assert_eq!(names, vec!["SHIINA.PAK", "Font.pak", "updatep_c.pak"]);
+
+    let empty = TempDirGuard::new("pak_slot_empty");
+    assert!(jx2_vfs::resolve_pak_paths_from_ini(empty.path()).is_empty());
+
+    let bad_dir = TempDirGuard::new("pak_slot_bad_dir");
+    fs::write(
+        bad_dir.path().join("EopiVip.ini"),
+        "[Package]\nPath=\\nonexistent\n0=shiina.pak\n",
+    )
+    .expect("write bad EopiVip.ini");
+    assert!(jx2_vfs::resolve_pak_paths_from_ini(bad_dir.path()).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn resolve_case_insensitive_child_matches_gbk_filename_on_unix() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let temp = TempDirGuard::new("gbk_child");
+    let (cow, _, had_errors) = encoding_rs::GBK.encode("武器图形类型表.txt");
+    assert!(!had_errors);
+    let gbk_path = temp.path().join(OsString::from_vec(cow.into_owned()));
+    fs::write(&gbk_path, b"gbk").expect("write gbk filename");
+
+    assert_eq!(
+        jx2_vfs::resolve_case_insensitive_child(temp.path(), "武器图形类型表.txt"),
+        Some(gbk_path)
+    );
+    assert_eq!(
+        jx2_vfs::resolve_case_insensitive_child(temp.path(), "missing.txt"),
+        None
+    );
+}

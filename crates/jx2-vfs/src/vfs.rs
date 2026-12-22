@@ -365,20 +365,39 @@ impl VirtualFileSystem {
 
 pub const PACKAGE_INI_CANDIDATES: [&str; 3] = ["EopiVip.ini", "EoPiVIP.ini", "package.ini"];
 
+fn decode_entry_name(os_name: &std::ffi::OsStr) -> Option<String> {
+    if let Some(s) = os_name.to_str() {
+        return Some(s.to_string());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let (cow, _, _) = encoding_rs::GBK.decode(os_name.as_bytes());
+        Some(cow.into_owned())
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
 /// Resolves a single child entry under `dir` matching `name` ASCII-case-insensitively,
 /// preferring an exact-case match and returning the true on-disk entry casing.
-/// See docs/evidence/client-startup-and-install-layout.md §3.
+/// Decodes non-UTF-8 GBK directory entries on Unix.
+/// See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §3.2.
 pub fn resolve_case_insensitive_child(dir: &Path, name: &str) -> Option<PathBuf> {
     let entries = fs::read_dir(dir).ok()?;
     let mut ci_match = None;
     for entry in entries.flatten() {
-        if let Ok(entry_name) = entry.file_name().into_string() {
-            if entry_name == name {
-                return Some(entry.path());
-            }
-            if ci_match.is_none() && entry_name.eq_ignore_ascii_case(name) {
-                ci_match = Some(entry.path());
-            }
+        let file_name = entry.file_name();
+        let Some(entry_name) = decode_entry_name(&file_name) else {
+            continue;
+        };
+        if entry_name == name {
+            return Some(entry.path());
+        }
+        if ci_match.is_none() && entry_name.eq_ignore_ascii_case(name) {
+            ci_match = Some(entry.path());
         }
     }
     ci_match
@@ -418,10 +437,36 @@ pub fn resolve_package_ini(root_dir: &Path) -> Option<(PathBuf, String)> {
     None
 }
 
+/// Resolves existing PAK archive paths listed in the highest-precedence package INI
+/// (`EopiVip.ini` / `package.ini`) under `root_dir`, sorted in numeric slot order.
+/// See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §2.2.
+pub fn resolve_pak_paths_from_ini(root_dir: &Path) -> Vec<PathBuf> {
+    let Some((ini_path, _)) = resolve_package_ini(root_dir) else {
+        return Vec::new();
+    };
+    let Ok(content) = fs::read_to_string(&ini_path) else {
+        return Vec::new();
+    };
+    let (data_path, pak_files) = parse_package_ini_content(&content);
+    let data_dir = if data_path.trim().is_empty() {
+        root_dir.to_path_buf()
+    } else {
+        match resolve_case_insensitive_rel_path(root_dir, &data_path).filter(|p| p.is_dir()) {
+            Some(dir) => dir,
+            None => return Vec::new(),
+        }
+    };
+    pak_files
+        .into_iter()
+        .filter_map(|name| resolve_case_insensitive_rel_path(&data_dir, &name))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
 /// Phân tích nội dung tệp `package.ini`.
 ///
 /// Trả về `(data_path_relative, sorted_pak_filenames)`.
-fn parse_package_ini_content(content: &str) -> (String, Vec<String>) {
+pub fn parse_package_ini_content(content: &str) -> (String, Vec<String>) {
     let mut data_path = String::new();
     let mut slots: Vec<(u32, String)> = Vec::new();
     let mut in_package_section = false;

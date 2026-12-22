@@ -9,6 +9,7 @@ description = "Virtual File System & PAK Archive Manager for JX2 Client"
 [dependencies]
 memmap2 = "0.9"
 thiserror = "2.0"
+encoding_rs = "0.8"
 
 [dev-dependencies]
 

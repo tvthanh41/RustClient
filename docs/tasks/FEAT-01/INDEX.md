@@ -18,7 +18,7 @@
 | **TASK-01-02** | Phase 1 | Cài đặt bộ giải nén Bitstream Decompressor (UCL NRV2B / aPLib) | 4.5h | P0 | `[x] Completed` | [Task-01-02.md](Task-01-02.md) |
 | **TASK-01-03** | Phase 2 | Xây dựng Parser đọc Header & Index Table của file .PAK | 4.0h | P0 | `[x] Completed` | [Task-01-03.md](Task-01-03.md) |
 | **TASK-01-04** | Phase 3 | Tích hợp VFS hoàn chỉnh, đọc `package.ini` & cơ chế ghi đè | 4.5h | P0 | `[x] Completed` | [Task-01-04.md](Task-01-04.md) |
-| **TASK-01-05-01** | Phase 4 | Expose package-INI PAK path resolution and Unix GBK filename decoding in jx2-vfs | 1.5h | P2 | `[ ] Planned` | [Task-01-05-01.md](Task-01-05-01.md) |
+| **TASK-01-05-01** | Phase 4 | Expose package-INI PAK path resolution and Unix GBK filename decoding in jx2-vfs | 1.5h | P2 | `[x] Completed` | [Task-01-05-01.md](Task-01-05-01.md) |
 | **TASK-01-05-02** | Phase 4 | Add lazy loose-disk hash index for read_file_by_hash and contains_hash in jx2-vfs | 1.5h | P2 | `[ ] Planned` | [Task-01-05-02.md](Task-01-05-02.md) |
 | **TASK-01-05-03** | Phase 4 | Wire DiskFirst VFS mount in main.rs and package-INI PAK resolution into sprite sources | 1.5h | P2 | `[ ] Planned` | [Task-01-05-03.md](Task-01-05-03.md) |
 
