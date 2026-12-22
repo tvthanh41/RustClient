@@ -2224,15 +2224,31 @@ pub const LEGACY_CLIENT_PAKS: [&str; 9] = [
     "spr.pak",
 ];
 
+/// Resolves legacy sprite PAK paths from `EopiVip.ini`/`package.ini` in numeric slot order,
+/// falling back to `LEGACY_CLIENT_PAKS` when no package INI exists.
+/// See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §2.2.
+fn resolve_legacy_sprite_pak_paths(data_dir: &Path) -> Vec<PathBuf> {
+    let mut paths = jx2_vfs::resolve_pak_paths_from_ini(data_dir);
+    if paths.is_empty() {
+        if let Some(parent) = data_dir.parent() {
+            paths = jx2_vfs::resolve_pak_paths_from_ini(parent);
+        }
+    }
+    if !paths.is_empty() {
+        return paths;
+    }
+    LEGACY_CLIENT_PAKS
+        .iter()
+        .filter_map(|name| jx2_vfs::resolve_case_insensitive_child(data_dir, name))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
 /// Open the ordered legacy PAK sprite/layout source from a client `data/` directory.
 pub fn open_legacy_sprite_source(
     data_dir: &Path,
 ) -> Result<Option<Rc<RefCell<PakSpriteSource>>>, SpriteError> {
-    let paths: Vec<PathBuf> = LEGACY_CLIENT_PAKS
-        .iter()
-        .filter_map(|name| jx2_vfs::resolve_case_insensitive_child(data_dir, name))
-        .filter(|path| path.is_file())
-        .collect();
+    let paths = resolve_legacy_sprite_pak_paths(data_dir);
     if paths.is_empty() {
         return Ok(None);
     }

@@ -558,10 +558,33 @@ fn page_changed_action_toggles_registered_page_visibility_and_dynamic_tip_render
 
 #[test]
 fn pak_order_and_untyped_loader_match_spec() {
-    assert_eq!(
-        &PakSpriteSource::PAK_NAMES[..3],
-        &["shiina.pak", "update.pak", "update_c.pak"]
-    );
+    let tmp = std::env::temp_dir().join(format!("jx2_ui_pak_order_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let data_dir = tmp.join("data");
+    std::fs::create_dir_all(&data_dir).expect("create data dir");
+    std::fs::write(
+        tmp.join("EopiVip.ini"),
+        "[Package]\nPath=\\data\n2=update.pak\n0=shiina.pak\n15=UpdateP_c.pak\n",
+    )
+    .expect("write EopiVip.ini");
+    let mut empty_pak = Vec::with_capacity(jx2_vfs::PAK_HEADER_SIZE);
+    empty_pak.extend_from_slice(&jx2_vfs::MAGIC_PACK.to_le_bytes());
+    empty_pak.extend_from_slice(&0u32.to_le_bytes());
+    empty_pak.extend_from_slice(&(jx2_vfs::PAK_HEADER_SIZE as u32).to_le_bytes());
+    empty_pak.extend_from_slice(&(jx2_vfs::PAK_HEADER_SIZE as u32).to_le_bytes());
+    empty_pak.extend_from_slice(&[0u8; 16]);
+    for name in ["shiina.pak", "update.pak", "UpdateP_c.pak"] {
+        std::fs::write(data_dir.join(name), &empty_pak).expect("write minimal pak");
+    }
+    let source = PakSpriteSource::from_data_dir(&data_dir).expect("from_data_dir");
+    let names: Vec<_> = source
+        .archives()
+        .iter()
+        .filter_map(|a| a.source_name())
+        .collect();
+    assert_eq!(names, vec!["shiina.pak", "update.pak", "UpdateP_c.pak"]);
+    drop(source);
+    let _ = std::fs::remove_dir_all(&tmp);
 
     let Some(pak) = open_ui_pak() else { return };
     let typed_only = LayoutLoader::from_pak(&pak);

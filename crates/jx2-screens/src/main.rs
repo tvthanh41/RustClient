@@ -488,10 +488,11 @@ fn resolve_legacy_sprite_dir(
 
 fn load_world_bootstrap(install_root: &InstallRoot) -> Option<WorldBootstrap> {
     let (root_dir, package_ini_name) = install_root.package_ini()?;
+    // See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §2.1.
     let vfs = Vfs::init(VfsConfig {
         root_dir,
         package_ini_name,
-        find_mode: FindFileMode::PakFirst,
+        find_mode: FindFileMode::DiskFirst,
     })
     .ok()?;
     let vfs = Arc::new(vfs);
@@ -1013,6 +1014,52 @@ mod tests {
             "expected settings.pak in mounted packages, got {names:?}"
         );
         assert!(bootstrap.tables.is_some());
+    }
+
+    fn write_minimal_pak(path: &Path, virtual_path: &str, payload: &[u8]) {
+        let (hash, u_size) = (hash_virtual_path(virtual_path), payload.len() as u32);
+        let data_offset = jx2_vfs::PAK_HEADER_SIZE as u32;
+        let index_offset = data_offset + u_size;
+        let mut buf = Vec::new();
+        for w in [jx2_vfs::MAGIC_PACK, 1, index_offset, data_offset, 0] {
+            buf.extend_from_slice(&w.to_le_bytes());
+        }
+        buf.extend_from_slice(&[0u8; 12]);
+        buf.extend_from_slice(payload);
+        for w in [hash, data_offset, u_size, u_size] {
+            buf.extend_from_slice(&w.to_le_bytes());
+        }
+        fs::write(path, buf).expect("write minimal pak");
+    }
+
+    #[test]
+    fn load_world_bootstrap_mounts_vfs_in_disk_first_mode() {
+        let temp = TempDirGuard::new("disk_first_bootstrap");
+        fs::create_dir_all(temp.path.join("data")).expect("create data dir");
+        fs::create_dir_all(temp.path.join("settings")).expect("create settings dir");
+        fs::write(
+            temp.path.join("EopiVip.ini"),
+            "[Package]\nPath=\\data\n0=ui.pak\n",
+        )
+        .expect("write EopiVip.ini");
+        write_minimal_pak(
+            &temp.path.join("data/ui.pak"),
+            r"\settings\disk_override.txt",
+            b"PAK",
+        );
+        fs::write(temp.path.join("settings/disk_override.txt"), b"DISK").expect("write disk file");
+
+        let install_root =
+            InstallRoot::resolve(Some(temp.path.clone()), None, None, temp.path.clone());
+        let bootstrap = load_world_bootstrap(&install_root).expect("bootstrap");
+        assert_eq!(bootstrap.vfs.find_mode(), FindFileMode::DiskFirst);
+        assert_eq!(
+            bootstrap
+                .vfs
+                .read_file("settings/disk_override.txt")
+                .unwrap(),
+            b"DISK"
+        );
     }
 
     #[test]

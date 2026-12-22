@@ -82,6 +82,31 @@ fn open_legacy_sprite_source_matches_mixed_case_paks() {
 }
 
 #[test]
+fn package_ini_pak_resolution_follows_slot_order_and_case() {
+    let temp = TempDirGuard::new("package_ini_order");
+    let data_dir = temp.path().join("Data");
+    fs::create_dir_all(&data_dir).expect("create Data dir");
+    fs::write(
+        temp.path().join("EopiVip.ini"),
+        "[Package]\nPath=\\data\n15=updatep_c.pak\n0=ui.pak\n",
+    )
+    .expect("write EopiVip.ini");
+    write_minimal_pak(&data_dir.join("UI.PAK"), r"\ui\a.txt", b"a");
+    write_minimal_pak(&data_dir.join("UpdateP_c.pak"), r"\ui\b.txt", b"b");
+
+    let source = open_legacy_sprite_source(&data_dir)
+        .expect("open")
+        .expect("some");
+    let borrowed = source.borrow();
+    let names: Vec<_> = borrowed
+        .archives()
+        .iter()
+        .map(|a| a.source_name())
+        .collect();
+    assert_eq!(names, vec![Some("UI.PAK"), Some("UpdateP_c.pak")]);
+}
+
+#[test]
 fn jx2_client_binary_rejects_unknown_cli_flag_cleanly() {
     let temp = TempDirGuard::new("unknown_cli_flag");
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_jx2-client"))

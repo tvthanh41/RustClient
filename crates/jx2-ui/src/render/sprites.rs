@@ -60,33 +60,17 @@ pub struct PakSpriteSource {
 }
 
 impl PakSpriteSource {
-    /// Tên các gói cần nạp, theo thứ tự ưu tiên (EopiVip/patch order first).
-    pub const PAK_NAMES: [&'static str; 8] = [
-        "shiina.pak",
-        "update.pak",
-        "update_c.pak",
-        "uimage.pak",
-        "image.pak",
-        "spr.pak",
-        "ui.pak",
-        "resource.pak",
-    ];
-
-    /// Nạp các gói có mặt trong thư mục `data`.
-    ///
-    /// # Lỗi
-    /// Chỉ trả lỗi khi một gói **tồn tại** nhưng không mở được; gói thiếu thì bỏ qua.
+    /// Loads PAK archives listed in `EopiVip.ini`/`package.ini` under `data_dir` or its
+    /// parent directory in numeric slot order.
+    /// See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §2.2.
     pub fn from_data_dir(data_dir: &Path) -> Result<Self, SpriteError> {
-        let mut paks = Vec::new();
-        for name in Self::PAK_NAMES {
-            let Some(path) =
-                jx2_vfs::resolve_case_insensitive_child(data_dir, name).filter(|p| p.is_file())
-            else {
-                continue;
-            };
-            paks.push(Self::open_archive(&path)?);
+        let mut paths = jx2_vfs::resolve_pak_paths_from_ini(data_dir);
+        if paths.is_empty() {
+            if let Some(parent) = data_dir.parent() {
+                paths = jx2_vfs::resolve_pak_paths_from_ini(parent);
+            }
         }
-        Ok(Self::new(paks))
+        Self::from_pak_paths(&paths)
     }
 
     /// Open explicitly supplied archives in descending priority order.
