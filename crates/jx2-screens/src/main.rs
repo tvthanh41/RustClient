@@ -193,6 +193,12 @@ impl ScreenApp {
             config.title = "Archive Layout Preview".into();
         }
         let paint_fps = config.paint_fps;
+        let render_config = RenderConfig {
+            prerender_ground: config.prerender_ground,
+            max_batched_quad_count: RenderConfig::default().max_batched_quad_count,
+            dynamic_light: config.dynamic_light,
+            vsync: config.vsync,
+        };
         let window = Rc::new(RefCell::new(AppWindow::create(event_loop, config.clone())?));
         let (size, raw_window) = {
             let win = window.borrow();
@@ -227,7 +233,7 @@ impl ScreenApp {
                 load_runtime_fonts(font_dir.as_deref())?,
             )
         };
-        let context = GraphicsContext::new_windowed(raw_window, RenderConfig::default())?;
+        let context = GraphicsContext::new_windowed(raw_window, render_config)?;
         if let Some(info) = WindowGraphicsInfo::from_context(&context, paint_fps) {
             info.log_window_graphics_config();
         }

@@ -218,3 +218,20 @@ remember_account=0
         Some("1")
     );
 }
+
+#[test]
+fn vsync_roundtrip_and_default_true() {
+    assert!(AppConfig::parse_ini_str("[Client]\nWidth=1024\n").vsync);
+
+    let cfg = AppConfig::parse_ini_str("[Client]\nVSync=0\n");
+    assert!(!cfg.vsync);
+    let serialized = cfg.to_ini_string();
+    assert_eq!(serialized.matches("VSync=").count(), 1);
+    assert!(serialized.contains("VSync=0\n"));
+    let reparsed = AppConfig::parse_ini_str(&serialized);
+    assert!(!reparsed.vsync);
+
+    let cfg_on = AppConfig::parse_ini_str("[Client]\nVSync=1\n");
+    assert!(cfg_on.vsync);
+    assert!(cfg_on.to_ini_string().contains("VSync=1\n"));
+}

@@ -223,6 +223,12 @@ impl AppConfig {
             }
         }
 
+        // Non-legacy Rust setting; defaults to true when absent.
+        // See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §4.4.
+        if let Some(val) = lookup_extra(&sections, "Client", "vsync") {
+            config.vsync = parse_bool(val, true);
+        }
+
         config.extra_sections = sections;
 
         config
@@ -251,6 +257,7 @@ impl AppConfig {
         ));
         out.push_str(&format!("CapPath={}\n", self.cap_path));
         out.push_str(&format!("Represent={}\n", self.represent));
+        out.push_str(&format!("VSync={}\n", if self.vsync { 1 } else { 0 }));
         if let Some((_, client_kvs)) = self
             .extra_sections
             .iter()
@@ -297,7 +304,7 @@ impl AppConfig {
     }
 }
 
-const KNOWN_CLIENT_KEYS: [&str; 8] = [
+const KNOWN_CLIENT_KEYS: [&str; 9] = [
     "fullscreen",
     "paintfps",
     "width",
@@ -306,6 +313,7 @@ const KNOWN_CLIENT_KEYS: [&str; 8] = [
     "dynamiclight",
     "cappath",
     "represent",
+    "vsync",
 ];
 
 fn lookup_extra<'a>(
