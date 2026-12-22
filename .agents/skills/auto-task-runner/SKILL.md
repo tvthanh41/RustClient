@@ -1,6 +1,6 @@
 ---
 name: auto-task-runner
-description: Autonomously executes a module's tasks and sub-tasks using isolated Swarm workers pinned to exact models. Each task's declared `Complexity` field selects the worker model (Medium -> Helium - Medium, High -> Helium - High, "do not assign to Helium" -> Neon - High); Neon - High also performs requirement clarification and code review, with immediate escalation from Helium - Medium to Helium - High on medium/high/critical review findings. Guarantees exact model routing and minimizes token consumption. Trigger when the user asks to complete or run tasks for a specific item or module (e.g., "run item 11-07").
+description: Autonomously executes a module's tasks and sub-tasks using isolated Swarm workers pinned to exact models. Each task's declared `Complexity` field selects the worker model (Medium -> Helium - Medium, High -> Helium - High, "do not assign to Helium" -> gemini-pro-orchestrator-neon); `gemini-pro-orchestrator-neon` also performs requirement clarification and code review (Full Review on i=1, Git-snapshot Delta Re-Review on i>=2 via `.agents/prompts/swarm-worker-templates.md`), with severity gating (LOW nits do not trigger fix loops) and immediate escalation from Helium - Medium to Helium - High on any blocking review finding. Trigger when the user asks to complete or run tasks for a specific item or module (e.g., "run item 11-07").
 ---
 
 # Autonomous Task Runner (Swarm Exact-Model Protocol)
@@ -19,16 +19,17 @@ Before spawning any worker, run the following startup sequence:
 
 | Logical Role | Target Model | Responsibilities |
 | :--- | :--- | :--- |
-| **Neon - High** | Exact match for Neon (High) | Step 1 (Implementation of tasks marked "do not assign to Helium"), Step 2 (Clarification), Step 3 (Code Review), Step 4 (Fixes for Neon-assigned tasks) |
-| **Helium - High** | Exact match for Helium (High) | Step 1 (High-complexity Implementation), Step 4 (High-complexity Fixes, plus immediate escalation on any `MEDIUM`/`HIGH`/`CRITICAL` review issue) |
-| **Helium - Medium** | Exact match for Helium (Medium) | Step 1 (Medium-complexity Implementation), Step 4 (`LOW`-severity Fixes only, until escalated) |
+| **gemini-pro-orchestrator-neon** | Exact match for `gemini-pro-orchestrator-neon` | Step 1 (Implementation of tasks marked "do not assign to Helium"), Step 2 (Clarification), Step 3 (Code Review), Step 4 (Fixes for Neon-assigned tasks) |
+| **Helium - High** | Exact match for Helium (High) | Step 1 (High-complexity Implementation), Step 4 (High-complexity Fixes, plus immediate escalation for any blocking finding on `Helium - Medium` tasks) |
+| **Helium - Medium** | Exact match for Helium (Medium) | Step 1 (Medium-complexity Implementation) |
 
 4. **Strict Model Fail-Safe:**
    - If **any** of the 3 target models/thinking levels cannot be unambiguously matched in the `swarm(action="models", all=true)` output, **STOP immediately**.
    - Show the user the exact list of models returned by `swarm(action="models", all=true)` and ask which exact model name to map to each role.
    - **Never** omit `model`, never silently fall back to your own conversation model, and never guess a model name that is not in the returned list.
-5. Once all 3 roles are resolved, print a 1-line summary of the verified mapping to the user before starting task execution.
-6. **Git Branch Safety Check:** Run `git branch --show-current`. Never commit directly on `main` (per `AGENTS.md`). If currently on `main`, **STOP** and ask the user whether to create/switch to a feature branch (e.g., `feat/FEAT-XX-<feature-name>`) before running any tasks.
+5. **Load Swarm Prompt Templates:** Read [`.agents/prompts/swarm-worker-templates.md`](../../prompts/swarm-worker-templates.md) once. If missing or lacking **Template C**, **Template D1**, or **Template D2**, **STOP** and report to the user.
+6. Once all 3 roles are resolved, print a 1-line summary of the verified mapping to the user before starting task execution.
+7. **Git Branch Safety Check:** Run `git branch --show-current`. Never commit directly on `main` (per `AGENTS.md`). If currently on `main`, **STOP** and ask the user whether to create/switch to a feature branch (e.g., `feat/FEAT-XX-<feature-name>`) before running any tasks.
 
 ## Swarm Execution & Hygiene Rules
 
@@ -39,15 +40,20 @@ Before spawning any worker, run the following startup sequence:
    - Keep worker `name` strictly valid: **lowercase, starting with a letter/digit, only `a-z`, `0-9`, `-`, `_`, max 24 characters**, and never `all`, `coordinator`, or `coordinator-*`. Use a sequential sub-task counter `<n>` (`1, 2, 3...`) and iteration `<i>` (`1, 2, 3`):
      - Implement: `exec-<n>` (or `exec-<n>-r` after clarification)
      - Clarify: `clarify-<n>`
-     - Review: `review-<n>-<i>`
-     - Fix: `fix-<n>-<i>`
+     - Review: `review-<n>` (kept alive for stateful Delta Re-Review `i >= 2`, or `review-<n>-<i>` if spawning fresh workers)
+     - Fix: `fix-<n>-<i>` (or `fix-<n>-<i>-r` after Step 4 clarification)
 2. **Board Payload Hygiene:**
    - Swarm briefs are public on the board, so keep every `brief` compact: pass only the sub-task ID/description, relevant file paths, acceptance criteria, and required output tag. Never paste full conversation histories or large file dumps.
    - Instruct every worker to reply concisely to `@coordinator` using the exact required status tag.
    - After spawning a worker, stop calling tools and wait reactively for its message — never poll `swarm(action="status")` in a loop.
 3. **Worker Cleanup (`swarm(action="kill", ...)`):**
-   - Immediately `kill` each worker as soon as its reply is received and processed, so finished workers do not linger or accumulate context across sub-tasks.
-4. **Task Discovery:**
+   - **Executors, Clarifiers, Fixers (`exec-*`, `clarify-*`, `fix-*`):** Immediately `kill` as soon as the reply is received and processed.
+   - **Reviewer (`review-<n>`):** Prefer keeping `review-<n>` alive across fix iterations so `i >= 2` runs as a stateful Delta Re-Review without re-reading the task doc; `kill` immediately on `STATUS: APPROVED` or when the 3-iteration guardrail halts execution. (If spawning fresh `review-<n>-<i>`, kill the previous reviewer and keep `[OPTIONAL: FRESH_WORKER_HEADER]` in Template D2.)
+4. **Workspace & Path Boundary (MANDATORY in every worker brief):**
+   - Every worker MUST work strictly inside `D:\Games\Volam\RustClient`. Explicitly forbid accessing, reading, searching, running commands against, or citing `D:\Games\Volam\Dev2021\Client2021` or anything under `D:\Games\Volam\Dev2021\`.
+   - The ONLY allowed external read-only references (strictly when cited by the task or evidence) are `D:\Games\Volam\Client-2021-Offline-Original` and `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`.
+   - Never pass paths under `D:\Games\Volam\Dev2021\` in any brief. If a task document cites such a path, **STOP** and report to the user.
+5. **Task Discovery:**
    - Locate and read the task documents for the requested item (e.g., `docs/tasks/FEAT-XX/INDEX.md` and the owning `Task-XX-YY*.md` files).
    - Identify all pending sub-tasks (unfinished rows in `INDEX.md` and/or incomplete `[ ]` items in the task document).
    - Process them sequentially, one sub-task at a time, using counter `<n>` (`1, 2, 3...`).
@@ -60,10 +66,18 @@ Every task document declares its complexity in its header (`- **Complexity:** ..
 | :--- | :--- |
 | `[Complexity: Medium]` | `<Helium - Medium>` |
 | `[Complexity: High]` | `<Helium - High>` |
-| Contains `do not assign to Helium` (e.g., `[RE — Neon High] *(Evidence / binary RE only; do not assign to Helium)*`) | `<Neon - High>` |
+| Contains `do not assign to Helium` (e.g., `[RE — Neon High] *(Evidence / binary RE only; do not assign to Helium)*`) | `<gemini-pro-orchestrator-neon>` |
 
 - **Fail-Safe:** If a sub-task has no `Complexity` field, or its value matches none of the rows above, **STOP** and ask the user which model to assign. Never guess or assess complexity yourself.
 - The assigned model is the sub-task's **worker model** for Steps 1, 2 (resumed executor), and 4, subject to the escalation rules in Step 4.
+
+## Swarm Prompt Templates (Single Source for Clarifier & Reviewer)
+
+Every Clarifier and Reviewer brief (Step 2 Clarifier, Step 3 Full Review `i = 1`, Step 3 Delta Re-Review `i >= 2`) **MUST** be generated from:
+
+> **[`.agents/prompts/swarm-worker-templates.md`](../../prompts/swarm-worker-templates.md)**
+
+Do not improvise clarifier or reviewer instructions in prose; fill all placeholders per its *Placeholder guide* and remove unused `[OPTIONAL: ...]` blocks before sending.
 
 ## Sub-Task Execution Loop
 
@@ -72,36 +86,56 @@ For each pending sub-task `<n>`, execute the following state machine:
 ### Step 1: Implementation (assigned worker model)
 - **Model Routing:** Use the worker model resolved from the task's declared `Complexity` (see **Model Routing by Declared Complexity**).
 - **Action:** Spawn `swarm(action="add", name="exec-<n>", model=<assigned model>, workspace="inherit", brief=...)`.
-- **Brief Payload:** Sub-task details, acceptance criteria, relevant source file paths, and pointer to `docs/02_TASK_EXECUTION_FRAMEWORK.md` (if present in the repo).
-- **Instruction to Executor:** Implement the sub-task cleanly and run **scoped** verification checks only (per `docs/ENGINEERING_QUALITY_GATE.md` §8): unit tests (`cargo test -p <crate> --lib`), affected integration test targets (`cargo test -p <crate> --test <target>`) for every modified module/subject (including sibling targets covering touched modules and affected downstream crates if a public API changed), scoped `cargo clippy -p <crate> --lib --test <target>... -- -D warnings`, and `cargo fmt -p <crate> -- --check`. Do **not** run `cargo test --workspace` or `cargo clippy --workspace --all-targets` (even if an older task doc lists them, unless the ticket explicitly touches workspace-wide infrastructure). If any requirement is ambiguous or missing, stop immediately without guessing and reply to `@coordinator` with a structured list of questions tagged `STATUS: NEEDS_CLARIFICATION`. Otherwise, complete the changes and reply to `@coordinator` with `STATUS: COMPLETED`, modified file paths, and verification results.
-- **Cleanup:** Once the worker replies, call `swarm(action="kill", name="exec-<n>")`.
+- **Brief Payload:** `<task_file_path>`, concise 1–2 line scope, relevant source/test file paths, cited `docs/evidence/` sections (paths only), pointer to `docs/02_TASK_EXECUTION_FRAMEWORK.md` (if present), and the workspace/path boundary rule forbidding `D:\Games\Volam\Dev2021\`.
+- **Instruction to Executor:**
+  - Follow `<task_file_path>` `Steps` in order; honor its `Do NOT touch` list and STOP conditions. Never refactor untouched code.
+  - Run **scoped** verification checks only (per `docs/ENGINEERING_QUALITY_GATE.md` §8): unit tests (`cargo test -p <crate> --lib`), affected integration test targets (`cargo test -p <crate> --test <target>`), scoped `cargo clippy -p <crate> --lib --test <target>... -- -D warnings`, `cargo fmt -p <crate> -- --check`, and `cargo check -p <dependent>` if a public API changed. Never run `cargo test --workspace` or `cargo clippy --workspace --all-targets`.
+  - **Bookkeeping boundary:** Append exactly 1 line to `## Log` in `<task_file_path>` (`- YYYY-MM-DD: <model> — <what you did; tests N passed; clippy/fmt clean>`). Do **NOT** tick `Done when` boxes, edit `INDEX.md` / `MASTER_TASK_INDEX.md` / `RE-FINDINGS.md`, or run `git add/commit/push/checkout/merge` — those are Coordinator duties.
+  - If any requirement is ambiguous or a STOP condition triggers, stop without guessing and reply to `@coordinator` with `STATUS: NEEDS_CLARIFICATION` and a numbered `QUESTIONS:` list.
+  - Otherwise reply to `@coordinator` with `STATUS: COMPLETED`, `MODIFIED_FILES:` (relative paths), `VERIFICATION:` (command -> PASS/FAIL + 1-line summary), and `NOTES:`.
+- **Cleanup:** Once the worker replies, call `swarm(action="kill", name="exec-<n>")`. Record `MODIFIED_FILES` as the sub-task's running union of modified files.
 
-### Step 2: Requirement Clarification (`Neon - High`) — *Conditional*
-- **Trigger:** Executor returns `STATUS: NEEDS_CLARIFICATION`.
-- **Action:** Spawn `swarm(action="add", name="clarify-<n>", model=<Neon - High>, workspace="inherit", brief=...)`.
-- **Brief Payload:** The executor's specific questions + file paths to the relevant feature spec, evidence files, or architecture docs.
-- **Instruction to Clarifier:** Read-only (do **not** edit files). Answer the questions concisely based strictly on the project specifications and reply to `@coordinator`. If the specifications cannot answer a question, say so explicitly instead of guessing.
-- **Cleanup & Resume:** Call `swarm(action="kill", name="clarify-<n>")`. If any question remains unanswerable from the specifications, **STOP** and ask the user. Otherwise spawn a **fresh** executor `swarm(action="add", name="exec-<n>-r", model=<assigned model>, workspace="inherit", brief=...)` with the original sub-task payload plus Neon's answers to complete Step 1, and `kill` it upon completion.
+### Step 2: Requirement Clarification (`gemini-pro-orchestrator-neon`) — *Conditional*
+- **Trigger:** Executor or Fixer returns `STATUS: NEEDS_CLARIFICATION` (from either Step 1 or Step 4).
+- **Action:** Spawn `swarm(action="add", name="clarify-<n>", model=<gemini-pro-orchestrator-neon>, workspace="inherit", brief=...)` using **Template C — Requirement Clarifier** from `.agents/prompts/swarm-worker-templates.md`.
+- **Cleanup & Resume:** Call `swarm(action="kill", name="clarify-<n>")` immediately after parsing the reply.
+  - If `STATUS` is `PARTIAL` or `UNANSWERABLE` (any question cannot be answered from specs), **STOP** and ask the user.
+  - Otherwise, store/append the Q→A pairs as the sub-task's active `CLARIFICATIONS` (reused for both Step 1 resumption and any later Step 4 fix runs) and spawn a fresh worker to resume the interrupted step with `CLARIFICATIONS` included:
+    - From Step 1: `exec-<n>-r` on `<assigned model>`.
+    - From Step 4: `fix-<n>-<i>-r` on `<fix model>` **without incrementing `<i>`**.
 
-### Step 3: Code Review (`Neon - High`)
-- **Trigger:** Executor (or fix worker) returns `STATUS: COMPLETED`. Track review iteration `<i>` starting at `1`.
-- **Action:** Spawn `swarm(action="add", name="review-<n>-<i>", model=<Neon - High>, workspace="inherit", brief=...)`. The reviewer is always a fresh worker, even when the executor was also `Neon - High`.
-- **Brief Payload:** Sub-task acceptance criteria, list of modified files, executor's verification output, and pointer to `docs/03_REVIEW_PROCESS.md` & `docs/ENGINEERING_QUALITY_GATE.md` (if present in the repo).
-- **Instruction to Reviewer:** Read-only (do **not** modify source files). Inspect `git diff` and the modified files for bugs, edge cases, missing callers/wiring, adherence to acceptance criteria, and **verification scope completeness** (confirm every modified module, sibling test target, and downstream public-API consumer was tested; do **not** run `cargo test --workspace`). Reply to `@coordinator` with strictly `STATUS: APPROVED` or `STATUS: CHANGES_REQUESTED`. When returning `STATUS: CHANGES_REQUESTED`, include `MAX_SEVERITY: CRITICAL | HIGH | MEDIUM | LOW` and an itemized list of issues/bugs with each item tagged by severity (`[CRITICAL]`, `[HIGH]`, `[MEDIUM]`, or `[LOW]`).
-- **Cleanup:** Once the verdict is received, call `swarm(action="kill", name="review-<n>-<i>")`.
+### Step 3: Code Review (`gemini-pro-orchestrator-neon` — Full on `i = 1`, Delta on `i >= 2`)
+- **Trigger:** Executor (or Fixer) returns `STATUS: COMPLETED`. Track review iteration `<i>` starting at `1`.
+- **Iteration `i = 1` (Full Review — Template D1):**
+  - Spawn `swarm(action="add", name="review-<n>", model=<gemini-pro-orchestrator-neon>, workspace="inherit", brief=...)` filled from **Template D1 — Full Code Review** in `.agents/prompts/swarm-worker-templates.md` (include `CLARIFICATIONS` if Step 2 ran).
+  - Always a fresh worker, even when the executor was also `gemini-pro-orchestrator-neon`.
+  - Follows `docs/03_REVIEW_PROCESS.md` §2 (pre-commit adaptation): review against `<task_file_path>` only — do **not** point the reviewer at `docs/ENGINEERING_QUALITY_GATE.md` or evidence files.
+  - **Severity Gating:** Only `CRITICAL`, `HIGH`, or `MEDIUM` defects return `STATUS: CHANGES_REQUESTED` with stable `[ISS-N]` IDs, `<path>:<line>`, and `Pass when:` criteria. `LOW` doc/comment-only nits are recorded under `ADVISORY_NOTES` with `STATUS: APPROVED` (never trigger a fix loop for `LOW` nits).
+- **Iteration `i >= 2` (Delta Re-Review — Template D2):**
+  - **Do NOT re-read the entire task or full `git diff` from scratch.**
+  - Send **Template D2 — Delta Re-Review** (with `{{SNAPSHOT_REV}}`, `{{FIX_MODIFIED_FILES}}`, `{{OPEN_ISSUES}}`, `{{FIX_NOTES}}`, and latest `{{VERIFICATION_SUMMARY}}`) as a follow-up to the existing `review-<n>` worker (delete `[OPTIONAL: FRESH_WORKER_HEADER]`). If a fresh worker `review-<n>-<i>` must be spawned, keep `[OPTIONAL: FRESH_WORKER_HEADER]`.
+  - Reviewer checks ONLY closure of open `ISS-*` items and `CRITICAL`/`HIGH` regressions in `git diff {{SNAPSHOT_REV}}` (anti-nitpick lock prevents new `LOW`/`MEDIUM` nits on untouched code).
+- **Cleanup:**
+  - If `STATUS: APPROVED`: immediately `swarm(action="kill", name="review-<n>")` (or `review-<n>-<i>`) and proceed to **Step 5**.
+  - If `STATUS: CHANGES_REQUESTED`: keep `review-<n>` alive (for stateful `i + 1` follow-up) unless the 3-iteration guardrail in Step 4 triggers, in which case kill it before halting.
 
-### Step 4: Bug Fix Loop (assigned worker model <-> `Neon - High` reviewer)
-- **Trigger:** Reviewer returns `STATUS: CHANGES_REQUESTED`.
-- **Fix Model:** By default, fixes use the sub-task's assigned worker model:
-  - `Neon - High` tasks: always fixed by `<Neon - High>` (never reassigned to Helium; no escalation applies).
+### Step 4: Bug Fix Loop (assigned/escalated worker model <-> `gemini-pro-orchestrator-neon` reviewer)
+- **Trigger:** Reviewer returns `STATUS: CHANGES_REQUESTED` (only possible for `MEDIUM`, `HIGH`, or `CRITICAL` findings under Severity Gating).
+- **Fix Model & Escalation:**
+  - `gemini-pro-orchestrator-neon` tasks: always fixed by `<gemini-pro-orchestrator-neon>` (never reassigned to Helium).
   - `Helium - High` tasks: always fixed by `<Helium - High>`.
-  - `Helium - Medium` tasks: fixed by `<Helium - Medium>` unless escalated per the rules below.
-- **Escalation Rules (`Helium - Medium` tasks only):**
-  - **Immediate Severity Escalation:** If a review of `<Helium - Medium>` work produces **any** finding with severity `MEDIUM`, `HIGH`, or `CRITICAL` (`MAX_SEVERITY` is `MEDIUM`, `HIGH`, or `CRITICAL`), immediately switch bug fixing to `<Helium - High>` on that fix iteration (including `<i> = 1`) — do **not** wait for `<Helium - Medium>` to attempt and fail the first fix. Once escalated, keep `<Helium - High>` for all remaining fix iterations on that sub-task.
-  - **Repeated-Failure Escalation:** If `<Helium - Medium>` only receives `LOW`-severity findings and fails review twice on the same sub-task, automatically escalate the 3rd fix attempt (`<i> = 3`) to `<Helium - High>`.
-- **Guardrail:** Enforce a strict limit of **3 fix iterations** (`<i> = 1..3`) per sub-task. If the sub-task still receives `STATUS: CHANGES_REQUESTED` after the 3rd fix attempt's review, **halt execution immediately** and report the unresolved issues to the user for manual intervention.
-- **Action:** Spawn `swarm(action="add", name="fix-<n>-<i>", model=<fix model>, workspace="inherit", brief=...)` with the sub-task acceptance criteria, modified file paths, and the reviewer's itemized bug list. Instruct it to apply fixes, re-run **scoped** verification checks on the affected crates/modules/test targets only (no `cargo test --workspace`), and reply to `@coordinator` with `STATUS: COMPLETED`.
-- **Cleanup & Re-Review:** Once it replies, call `swarm(action="kill", name="fix-<n>-<i>")` and loop back to **Step 3** (`<i> + 1`).
+  - `Helium - Medium` tasks: **escalate immediately to `<Helium - High>`** on the first fix iteration (`<i> = 1`) and keep `<Helium - High>` for all remaining fix iterations on that sub-task (since `LOW` findings do not enter Step 4, every blocking review finding is `MEDIUM`/`HIGH`/`CRITICAL`).
+- **Guardrail:** Enforce a strict limit of **3 fix iterations** (`<i> = 1..3`) per sub-task. If the sub-task still receives `STATUS: CHANGES_REQUESTED` after the 3rd fix attempt's review (`review i = 4`), kill the active reviewer, **halt execution immediately**, and report the unresolved `ISS-*` items to the user for manual intervention.
+- **Git Snapshot (MANDATORY before spawning `fix-<n>-<i>`):**
+  - If the working tree has new untracked files from Step 1 or a prior fix, mark them intent-to-add first: `git add -N <untracked_files>`.
+  - Capture the pre-fix tree without modifying the working tree or stash list: `$SNAPSHOT_REV = git stash create` (fall back to `HEAD` if clean). Save `$SNAPSHOT_REV` for Step 3 (`i + 1`).
+- **Action:** Spawn `swarm(action="add", name="fix-<n>-<i>", model=<fix model>, workspace="inherit", brief=...)` with:
+  - `<task_file_path>`, active `CLARIFICATIONS` (if Step 2 ran), the union of `MODIFIED_FILES`, the reviewer's verbatim `ISSUES` list (`[ISS-N][SEVERITY] <path>:<line> — ... | Pass when: ...`), and the `Dev2021` workspace boundary rule.
+  - **Scoped Fix & Bookkeeping Instructions:** Inspect ONLY the affected files/lines cited in `ISSUES` (e.g., `git diff -- <affected_files>`) rather than dumping the full `git diff`; fix only the listed issues; honor `Do NOT touch`; re-run **scoped** verification checks only (no `--workspace`); append 1 fix line to `## Log` (replacing the oldest own line if Log already has 5 lines); never tick `Done when`, edit `INDEX.md`, or run git commits.
+  - If a review issue contradicts `<task_file_path>` or requires guessing, return `STATUS: NEEDS_CLARIFICATION` with `QUESTIONS:`. Otherwise reply with `STATUS: COMPLETED`, `MODIFIED_FILES:` (files touched in this fix), `VERIFICATION:`, and `NOTES:` (`[ISS-1]: FIXED | NOT FIXED (<reason>)`).
+- **Cleanup & Route:** Immediately `swarm(action="kill", name="fix-<n>-<i>")`:
+  - If `STATUS: NEEDS_CLARIFICATION`: route to **Step 2 (Clarifier)** without incrementing `<i>`.
+  - If `STATUS: COMPLETED`: update the sub-task's union of modified files, record this run's `FIX_MODIFIED_FILES`, `NOTES`, and `VERIFICATION`, and loop back to **Step 3** (`<i> + 1`, Delta Re-Review using `$SNAPSHOT_REV`).
 
 ### Step 5: Update Task Tracking (Coordinator)
 - **Trigger:** Reviewer returns `STATUS: APPROVED`.
@@ -118,4 +152,4 @@ For each pending sub-task `<n>`, execute the following state machine:
      - `git commit -m "feat(FEAT-XX): <concise sub-task summary>"` (or `fix(FEAT-XX): ...` for bug-fix tasks).
   4. Never run `git push` or `git merge` into `main` without explicit user consent.
   5. Output a concise 1–2 line progress update in the main thread naming the commit short SHA and exact models used (e.g., `✓ Completed <sub-task> (<short-sha>) [Executor: <exact-model> | Reviewer: <exact-model>]`).
-  6. Proceed immediately to the next pending sub-task until the entire requested item is finished, then present a final completion summary to the user.
+  6. Proceed immediately to the next pending sub-task until the entire requested item is finished, then present a final completion summary to the user. *(Invoking `auto-task-runner` is an explicit user override of `AGENTS.md`'s per-task pause; the Feature Completion Gate before merge to `main` remains mandatory.)*

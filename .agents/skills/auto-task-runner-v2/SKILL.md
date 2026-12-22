@@ -1,13 +1,13 @@
 ---
 name: auto-task-runner-v2
-description: Autonomously executes a module's tasks and sub-tasks using `gemini-web-bridge` MCP tasks for Implementation and Bug Fixes (every MCP task runs on Neon, regardless of complexity or review severity) and `swarm` Neon - High workers for Requirement Clarification and Code Review (Full Review on i=1, Git-snapshot Delta Re-Review on i>=2). Executor prompts come from `.agents/prompts/mcp-task-implementation-template.md` and swarm worker briefs from `.agents/prompts/swarm-worker-templates.md`. Trigger when the user asks to complete or run tasks for a specific item or module using v2 / MCP executors.
+description: Autonomously executes a module's tasks and sub-tasks using `gemini-web-bridge` MCP tasks for Implementation and Bug Fixes (every MCP task runs on Neon, regardless of complexity or review severity) and `swarm` gemini-pro-orchestrator-neon workers for Requirement Clarification and Code Review (Full Review on i=1, Git-snapshot Delta Re-Review on i>=2). Executor prompts come from `.agents/prompts/mcp-task-implementation-template.md` and swarm worker briefs from `.agents/prompts/swarm-worker-templates.md`. Trigger when the user asks to complete or run tasks for a specific item or module using v2 / MCP executors.
 ---
 
 # Autonomous Task Runner v2 (MCP Executor + Swarm Reviewer Protocol)
 
 When the user requests to complete the tasks and sub-tasks of a target item or module (e.g., `11-07`) with `auto-task-runner-v2`, act strictly as the **Coordinator**. Do not write implementation code or perform deep code reviews directly in the main conversation thread. Instead:
 - **Implement & Fix steps (Executors):** Submit tasks to the **`gemini-web-bridge`** MCP server (`submit_task` + `get_task_status`), with prompts generated from the **MCP Prompt Template** below.
-- **Clarification & Code Review steps:** Orchestrate with **`swarm`** (`Neon - High`), using standardized briefs from [`.agents/prompts/swarm-worker-templates.md`](../../prompts/swarm-worker-templates.md) (Full Review on `i = 1`, incremental Delta Re-Review via Git snapshot on `i >= 2`).
+- **Clarification & Code Review steps:** Orchestrate with **`swarm`** (`gemini-pro-orchestrator-neon`), using standardized briefs from [`.agents/prompts/swarm-worker-templates.md`](../../prompts/swarm-worker-templates.md) (Full Review on `i = 1`, incremental Delta Re-Review via Git snapshot on `i >= 2`).
 
 > **Important:** Do **NOT** use `invoke_subagent` for this skill. Always use `gemini-web-bridge` for Executors and `swarm` for Clarification/Review.
 
@@ -22,15 +22,15 @@ Before running any sub-task, run the following startup sequence:
 
 2. **Verify `swarm` (Clarifier & Reviewer):**
    - Call `swarm(action="title", title="Auto Task Runner v2: <item>")`.
-   - Call `swarm(action="models", all=true)` and resolve **Neon - High** (exact match for Neon High).
-   - If `Neon - High` cannot be unambiguously matched, **STOP** and ask the user.
+   - Call `swarm(action="models", all=true)` and resolve **gemini-pro-orchestrator-neon** (exact match for `gemini-pro-orchestrator-neon`).
+   - If `gemini-pro-orchestrator-neon` cannot be unambiguously matched, **STOP** and ask the user.
 
 3. **Load both prompt template files:**
    - Read [`.agents/prompts/mcp-task-implementation-template.md`](../../prompts/mcp-task-implementation-template.md) once. If missing or lacking **Template A — Implement** / **Template B — Fix review issues**, **STOP** and report to the user.
    - Read [`.agents/prompts/swarm-worker-templates.md`](../../prompts/swarm-worker-templates.md) once. If missing or lacking **Template C**, **Template D1**, or **Template D2**, **STOP** and report to the user.
 
 4. **Summary & Git Branch Safety Check:**
-   - Print a 1-line summary of the verified mappings (e.g., `MCP Executor: <Neon> | Swarm Reviewer/Clarifier: <Neon - High>`).
+   - Print a 1-line summary of the verified mappings (e.g., `MCP Executor: <Neon> | Swarm Reviewer/Clarifier: <gemini-pro-orchestrator-neon>`).
    - Run `git branch --show-current`. Never commit directly on `main` (per `AGENTS.md`). If currently on `main`, **STOP** and ask the user whether to create/switch to a feature branch (e.g., `feat/FEAT-XX-<feature-name>`) before running any tasks.
 
 ## Task Discovery & Execution Hygiene
@@ -116,17 +116,17 @@ For each pending sub-task `<n>`, execute the following state machine:
   - `prompt`: **Template A — Implement**, filled per **MCP Prompt Template** above (`CLARIFICATIONS` block deleted).
 - **Poll:** Poll `get_task_status` until `completed` or `failed`, then parse `final_result`.
 
-### Step 2: Requirement Clarification (`swarm` `Neon - High`) — *Conditional*
+### Step 2: Requirement Clarification (`swarm` `gemini-pro-orchestrator-neon`) — *Conditional*
 - **Trigger:** MCP executor returns `STATUS: NEEDS_CLARIFICATION` (from either Step 1 or Step 4).
-- **Action:** Spawn `swarm(action="add", name="clarify-<n>", model=<Neon - High>, workspace="inherit", brief=...)` using **Template C — Requirement Clarifier** from `.agents/prompts/swarm-worker-templates.md`.
+- **Action:** Spawn `swarm(action="add", name="clarify-<n>", model=<gemini-pro-orchestrator-neon>, workspace="inherit", brief=...)` using **Template C — Requirement Clarifier** from `.agents/prompts/swarm-worker-templates.md`.
 - **Cleanup & Resume:** Call `swarm(action="kill", name="clarify-<n>")` immediately after parsing the reply.
   - If `STATUS` is `PARTIAL` or `UNANSWERABLE` (any question cannot be answered from specs), **STOP** and ask the user.
   - Otherwise, store/append the Q→A pairs as the sub-task's active `CLARIFICATIONS` (reused for both Step 1 resubmission and any later Step 4 fix runs) and resubmit the interrupted MCP step on `<Neon>` with `CLARIFICATIONS` populated (Step 1 uses **Template A**; Step 4 uses **Template B** without incrementing the fix counter `<i>`).
 
-### Step 3: Code Review (`swarm` `Neon - High` — Full on `i = 1`, Delta on `i >= 2`)
+### Step 3: Code Review (`swarm` `gemini-pro-orchestrator-neon` — Full on `i = 1`, Delta on `i >= 2`)
 - **Trigger:** MCP executor returns `STATUS: COMPLETED`. Track review iteration `<i>` starting at `1`.
 - **Iteration `i = 1` (Full Review — Template D1):**
-  - Spawn `swarm(action="add", name="review-<n>", model=<Neon - High>, workspace="inherit", brief=...)` filled from **Template D1 — Full Code Review** in `.agents/prompts/swarm-worker-templates.md` (include `CLARIFICATIONS` if Step 2 ran).
+  - Spawn `swarm(action="add", name="review-<n>", model=<gemini-pro-orchestrator-neon>, workspace="inherit", brief=...)` filled from **Template D1 — Full Code Review** in `.agents/prompts/swarm-worker-templates.md` (include `CLARIFICATIONS` if Step 2 ran).
   - Follows `docs/03_REVIEW_PROCESS.md` §2 (pre-commit adaptation): review against `{{TASK_FILE}}` only — do **not** point the reviewer at `docs/ENGINEERING_QUALITY_GATE.md` or evidence files.
   - **Severity Gating:** Only `CRITICAL`, `HIGH`, or `MEDIUM` defects return `STATUS: CHANGES_REQUESTED` with stable `[ISS-N]` IDs, `<path>:<line>`, and `Pass when:` criteria. `LOW` doc/comment-only nits are recorded in `ADVISORY_NOTES` with `STATUS: APPROVED`.
 - **Iteration `i >= 2` (Delta Re-Review — Template D2):**
@@ -137,7 +137,7 @@ For each pending sub-task `<n>`, execute the following state machine:
   - If `STATUS: APPROVED`: immediately `swarm(action="kill", name="review-<n>")` (or `review-<n>-<i>`) and proceed to **Step 5**.
   - If `STATUS: CHANGES_REQUESTED`: keep `review-<n>` alive (for stateful `i + 1` follow-up) unless the 3-iteration guardrail in Step 4 triggers, in which case kill it before halting.
 
-### Step 4: Bug Fix Loop (MCP Executor <-> `swarm` `Neon - High` reviewer)
+### Step 4: Bug Fix Loop (MCP Executor <-> `swarm` `gemini-pro-orchestrator-neon` reviewer)
 - **Trigger:** Reviewer returns `STATUS: CHANGES_REQUESTED`.
 - **Model:** Always `<Neon>`, for every fix iteration and every `MAX_SEVERITY` (no escalation).
 - **Guardrail:** Enforce a strict limit of **3 fix iterations** (`<i> = 1..3`) per sub-task. If the sub-task still receives `STATUS: CHANGES_REQUESTED` after the 3rd fix attempt's review (`review i = 4`), kill the active reviewer, **halt execution immediately**, and report the unresolved `ISS-*` items to the user for manual intervention.

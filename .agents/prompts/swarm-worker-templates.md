@@ -1,7 +1,7 @@
 # Swarm Worker Prompt Templates — Clarifier, Full Review & Delta Re-Review
 
-Single source of truth for `swarm` (`Neon - High`) worker briefs orchestrated by
-`.agents/skills/auto-task-runner-v2/SKILL.md`.
+Single source of truth for `swarm` (`gemini-pro-orchestrator-neon`) worker briefs orchestrated by
+`.agents/skills/auto-task-runner/SKILL.md` and `.agents/skills/auto-task-runner-v2/SKILL.md`.
 
 Standardizing these briefs ensures:
 - Consistent read-only boundaries (including the `Dev2021` path ban).
