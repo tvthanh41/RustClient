@@ -4,7 +4,7 @@
 - **Date:** 2026-12-16
 - **Confidence:** `observed` (binary VAs, `.rdata`/PAK hashes, packet builders, Rust source anchors, `rg` caller counts) / `derived` (server handler wire layouts, intended runtime consumers) / `inferred` (UI consumer wiring pending `TASK-15-39`)
 - **Reproduce:** `objdump -d -M intel --start-address=0x... --stop-address=0x... C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`; `objdump -d -M intel --start-address=0x... --stop-address=0x... SO2GameSvrD_unpacked.bin`; `rg -n "CraftCatalog|C2sBaGuaSuit|C2sItemCompose|C2sCatchLifeSkill|C2sSwordCollector|C2sComposeSilingMount|LEGACY_LIFE_SKILL_ICON_HASH|BntJiaoHu8|gathering_active" crates/`
-- **Used by:** R-08A, TASK-14-14, TASK-15-39
+- **Used by:** R-08A, TASK-14-14, TASK-15-39-01, TASK-15-39-02, TASK-15-39-03
 
 ---
 
