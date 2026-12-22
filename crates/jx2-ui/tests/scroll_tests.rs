@@ -6,9 +6,14 @@ use common::{open_ui_pak, tree_from};
 use jx2_ui::render::build_draw_list;
 use jx2_ui::widgets::list::{list_spec, ListModel, ListSpec};
 use jx2_ui::widgets::scroll::{
-    scroll_bar_spec, scroll_panel_spec, ScrollAxis, ScrollModel, DEFAULT_WHEEL_DELTA,
+    scroll_bar_spec, scroll_panel_spec, scroll_target_for, ScrollAxis, ScrollModel,
+    DEFAULT_WHEEL_DELTA,
 };
-use jx2_ui::{load_all_layouts_from_pak, RectI, UiTree};
+use jx2_ui::widgets::MemoryClipboard;
+use jx2_ui::{
+    load_all_layouts_from_pak, parse_layout, DawnUiShell, LayoutLoader, PointI, RectI, UiEvent,
+    UiTree,
+};
 
 fn model(min: i32, max: i32, page: i32, slide: (i32, i32)) -> ScrollModel {
     ScrollModel::new(min, max, page, slide, ScrollAxis::Vertical)
@@ -260,4 +265,109 @@ fn scroll_thumb_is_drawn_with_solid_key() {
     let quad = draw_list.quads().last().expect("phải có quad thumb");
     assert_eq!(quad.key, jx2_ui::SpriteKey::SOLID);
     assert!(quad.dst.height > 0 && quad.dst.height <= rect.height);
+}
+
+#[test]
+fn scroll_target_for_auto_binds_parent_suffix_and_overlapping_sibling() {
+    let mut tree = tree_from(
+        "[Main]\nWidth=400\nHeight=400\n\
+         [Panel]\n._WndType=WndScrollPanel\n._Parent=Main\nLeft=0\nTop=0\nWidth=200\nHeight=200\n\
+         [PanelBar]\n._WndType=WndScrollBar\n._Parent=Panel\nLeft=180\nTop=0\nWidth=20\nHeight=200\n\
+         [Items]\n._WndType=WndList\n._Parent=Main\nLeft=210\nTop=0\nWidth=150\nHeight=100\n\
+         [Items_Scroll]\n._WndType=WndScrollBar\n._Parent=Main\nLeft=370\nTop=0\nWidth=16\nHeight=100\n\
+         [Tree]\n._WndType=WndScrollTreeList\n._Parent=Main\nLeft=0\nTop=220\nWidth=200\nHeight=150\n\
+         [OverlayBar]\n._WndType=WndScrollBar\n._Parent=Main\nLeft=180\nTop=220\nWidth=20\nHeight=150\n\
+         [Plain]\n._WndType=WndWindow\n._Parent=Main\nLeft=250\nTop=220\nWidth=100\nHeight=100\n\
+         [OrphanBar]\n._WndType=WndScrollBar\n._Parent=Plain\nLeft=80\nTop=0\nWidth=16\nHeight=100\n",
+    );
+    let root = tree.root().unwrap();
+    tree.set_local_rect(root, RectI::new(0, 0, 400, 400));
+    tree.apply_layout(jx2_ui::LayoutViewport::new(400, 400));
+
+    let panel = tree.find("Panel").unwrap();
+    let panel_bar = tree.find("PanelBar").unwrap();
+    assert_eq!(scroll_target_for(&tree, panel_bar), Some(panel));
+
+    let items = tree.find("Items").unwrap();
+    let items_bar = tree.find("Items_Scroll").unwrap();
+    assert_eq!(scroll_target_for(&tree, items_bar), Some(items));
+
+    let tree_list = tree.find("Tree").unwrap();
+    let overlay_bar = tree.find("OverlayBar").unwrap();
+    assert_eq!(scroll_target_for(&tree, overlay_bar), Some(tree_list));
+
+    let orphan_bar = tree.find("OrphanBar").unwrap();
+    assert_eq!(scroll_target_for(&tree, orphan_bar), None);
+}
+
+#[test]
+fn scroll_panel_wheel_uses_wheel_delta_and_auto_binds() {
+    let doc = parse_layout(
+        b"[Main]\nWidth=400\nHeight=300\n\
+          [Panel]\n._WndType=WndScrollPanel\n._Parent=Main\nLeft=10\nTop=10\nWidth=180\nHeight=200\nWheelDelta=240\n\
+          [PanelBar]\n._WndType=WndScrollBar\n._Parent=Panel\nLeft=160\nTop=0\nWidth=16\nHeight=200\n\
+          Min=0\nMax=20\nPageSize=5\nSlideBegin=0\nSlideEnd=100\n\
+          [UnboundPanel]\n._WndType=WndScrollPanel\n._Parent=Main\nLeft=210\nTop=10\nWidth=180\nHeight=200\nWheelDelta=240\n",
+        0xCAFE_0001,
+    );
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(vec![doc]),
+        (800, 600),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open(0xCAFE_0001));
+
+    let (panel, bar, unbound_panel, panel_center, unbound_center) = {
+        let screen = &shell.screens()[0];
+        let panel = screen.tree.find("Panel").unwrap();
+        let bar = screen.tree.find("PanelBar").unwrap();
+        let unbound_panel = screen.tree.find("UnboundPanel").unwrap();
+        assert_eq!(screen.scrolls().target_of(bar), Some(panel));
+        let pr = screen.tree.widget(panel).unwrap().absolute;
+        let ur = screen.tree.widget(unbound_panel).unwrap().absolute;
+        (
+            panel,
+            bar,
+            unbound_panel,
+            PointI::new(pr.x + pr.width / 2, pr.y + pr.height / 2),
+            PointI::new(ur.x + ur.width / 2, ur.y + ur.height / 2),
+        )
+    };
+    let _ = bar;
+
+    shell.handle(
+        &UiEvent::Wheel {
+            pos: panel_center,
+            delta: -120,
+        },
+        0,
+    );
+    assert_eq!(shell.screens()[0].tree.scroll_offset(panel), (0, 2));
+
+    shell.handle(
+        &UiEvent::Wheel {
+            pos: unbound_center,
+            delta: -120,
+        },
+        1,
+    );
+    assert_eq!(shell.screens()[0].tree.scroll_offset(unbound_panel), (0, 2));
+
+    shell.handle(
+        &UiEvent::Wheel {
+            pos: unbound_center,
+            delta: 120,
+        },
+        2,
+    );
+    assert_eq!(shell.screens()[0].tree.scroll_offset(unbound_panel), (0, 0));
+
+    shell.handle(
+        &UiEvent::Wheel {
+            pos: unbound_center,
+            delta: 120,
+        },
+        3,
+    );
+    assert_eq!(shell.screens()[0].tree.scroll_offset(unbound_panel), (0, 0));
 }

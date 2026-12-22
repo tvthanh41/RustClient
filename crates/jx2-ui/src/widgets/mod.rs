@@ -54,8 +54,8 @@ pub use registry::{
 };
 pub use rich_text::{link_target_script, rich_text_spec, RichSpec};
 pub use scroll::{
-    scroll_bar_spec, scroll_panel_spec, ScrollAxis, ScrollBarSpec, ScrollModel, ScrollPanelSpec,
-    DEFAULT_WHEEL_DELTA, MIN_THUMB_LEN,
+    scroll_bar_spec, scroll_panel_spec, scroll_target_for, ScrollAxis, ScrollBarSpec, ScrollModel,
+    ScrollPanelSpec, DEFAULT_WHEEL_DELTA, MIN_THUMB_LEN,
 };
 pub use text::{apply_max_len, apply_password, text_spec, TextSpec};
 pub use tooltip::{place_tooltip, TooltipManager, DEFAULT_TOOLTIP_DELAY_MS};

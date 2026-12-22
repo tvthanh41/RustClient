@@ -1023,6 +1023,16 @@ impl DawnUiShell {
                 // 2. Cuộn trước để widget khác không nuốt sự kiện của thumb.
                 if let Some(point) = point {
                     let scroll = screen.scrolls.handle(&screen.tree, event, point);
+                    for &(target, pos) in &scroll.scrolled {
+                        if screen.scrolls.bar_of(target).is_none()
+                            && screen
+                                .tree
+                                .widget(target)
+                                .is_some_and(|w| w.class == WndClass::WndScrollPanel)
+                        {
+                            screen.tree.set_scroll_offset(target, (0, pos));
+                        }
+                    }
                     result.redraw |= scroll.changed;
                     if scroll.changed {
                         result.consumed = true;

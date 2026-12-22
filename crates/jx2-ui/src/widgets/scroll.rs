@@ -398,6 +398,55 @@ struct ThumbDrag {
     grab: i32,
 }
 
+fn is_scroll_target_class(class: &crate::layout::WndClass) -> bool {
+    matches!(
+        class,
+        crate::layout::WndClass::WndScrollPanel
+            | crate::layout::WndClass::WndList
+            | crate::layout::WndClass::WndList2
+            | crate::layout::WndClass::WndList3
+            | crate::layout::WndClass::WndTreeList
+            | crate::layout::WndClass::WndScrollTreeList
+    )
+}
+
+/// Resolves the scrollable content widget controlled by `bar` (parent, `<prefix>_Scroll`/`_ScrollBar`, or overlapping sibling).
+/// See docs/evidence/kwnd-widget-framework-and-layout-parity.md (§2.1).
+pub fn scroll_target_for(tree: &UiTree, bar: WidgetId) -> Option<WidgetId> {
+    let bar_widget = tree.widget(bar)?;
+    if let Some(parent_id) = bar_widget.parent {
+        if tree
+            .widget(parent_id)
+            .is_some_and(|w| is_scroll_target_class(&w.class))
+        {
+            return Some(parent_id);
+        }
+    }
+    let lower = bar_widget.name.to_ascii_lowercase();
+    for suffix in ["_scrollbar", "_scroll"] {
+        if let Some(prefix_len) = lower.strip_suffix(suffix).map(str::len) {
+            if let Some(id) = tree.find(&bar_widget.name[..prefix_len]) {
+                if id != bar
+                    && tree
+                        .widget(id)
+                        .is_some_and(|w| is_scroll_target_class(&w.class))
+                {
+                    return Some(id);
+                }
+            }
+        }
+    }
+    tree.arena()
+        .iter()
+        .find(|w| {
+            w.id != bar
+                && w.parent == bar_widget.parent
+                && is_scroll_target_class(&w.class)
+                && !w.absolute.intersect(&bar_widget.absolute).is_empty()
+        })
+        .map(|w| w.id)
+}
+
 /// Tương tác cuộn: kéo thumb, bấm rãnh, lăn chuột.
 #[derive(Debug, Default)]
 pub struct ScrollInteraction {
@@ -446,7 +495,8 @@ impl ScrollInteraction {
             if let Some((_, pos)) = previous.iter().find(|(id, _)| *id == bar) {
                 model.set_pos(*pos);
             }
-            self.bindings.push(ScrollBinding { bar, target: bar });
+            let target = scroll_target_for(tree, bar).unwrap_or(bar);
+            self.bindings.push(ScrollBinding { bar, target });
             self.models.insert(bar, model);
         }
     }
@@ -781,7 +831,7 @@ impl ScrollInteraction {
                 }
             }
             UiEvent::Wheel { .. } => {
-                let notches = match event {
+                let notches: i32 = match event {
                     UiEvent::Wheel { delta, .. } => {
                         if *delta > 0 {
                             -1
@@ -823,11 +873,42 @@ impl ScrollInteraction {
                 if let Some(bar) = bar {
                     let target = self.target_of(bar);
                     if let Some(model) = self.models.get_mut(&bar) {
-                        model.scroll_wheel(notches);
+                        // Legacy KWndScrollPanel::WndProc (0x00796f50, WM_MOUSEWHEEL 0x20a -> 0x00796d80).
+                        // See docs/evidence/kwnd-widget-framework-and-layout-parity.md (§2.1).
+                        let panel_step = target
+                            .filter(|id| *id != bar)
+                            .and_then(|id| tree.widget(id))
+                            .and_then(scroll_panel_spec)
+                            .map(|spec| (spec.wheel_delta / DEFAULT_WHEEL_DELTA).max(1));
+                        match panel_step {
+                            Some(step) => {
+                                model.scroll_by(notches.saturating_mul(step));
+                            }
+                            None => {
+                                model.scroll_wheel(notches);
+                            }
+                        }
                         result.changed = true;
                         if let Some(target) = target {
                             result.scrolled.push((target, model.pos));
                         }
+                    }
+                } else {
+                    let mut current = tree
+                        .hit_test_interactive(point)
+                        .or_else(|| tree.hit_test(point));
+                    while let Some(id) = current {
+                        if let Some(spec) = tree.widget(id).and_then(scroll_panel_spec) {
+                            let step = (spec.wheel_delta / DEFAULT_WHEEL_DELTA).max(1);
+                            let (_, cur_y) = tree.scroll_offset(id);
+                            let next_y = cur_y.saturating_add(notches.saturating_mul(step)).max(0);
+                            if next_y != cur_y {
+                                result.changed = true;
+                                result.scrolled.push((id, next_y));
+                            }
+                            break;
+                        }
+                        current = tree.widget(id).and_then(|w| w.parent);
                     }
                 }
             }
