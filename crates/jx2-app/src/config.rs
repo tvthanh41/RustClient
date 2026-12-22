@@ -3,7 +3,6 @@
 //! Provides parsing and serialization for client display settings, graphics parameters,
 //! and arbitrary INI sections with safe fallbacks and validation.
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use tracing::{debug, warn};
@@ -76,8 +75,9 @@ pub struct AppConfig {
     pub represent: u32,
     /// Whether VSync should be enabled (if target_fps is 0 or matches display).
     pub vsync: bool,
-    /// Raw key-value pairs grouped by section name for any custom INI sections.
-    pub extra_sections: HashMap<String, HashMap<String, String>>,
+    /// Ordered, case-preserving INI sections: `(section_name, [(key, value), ...])`.
+    /// See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §4.1.
+    pub extra_sections: Vec<(String, Vec<(String, String)>)>,
 }
 
 impl Default for AppConfig {
@@ -93,7 +93,7 @@ impl Default for AppConfig {
             cap_path: "screenshot".to_string(),
             represent: 3,
             vsync: true,
-            extra_sections: HashMap::new(),
+            extra_sections: Vec::new(),
         }
     }
 }
@@ -133,7 +133,7 @@ impl AppConfig {
 
     /// Parses an INI formatted string into `AppConfig`.
     pub fn parse_ini_str(ini_text: &str) -> Self {
-        let mut sections: HashMap<String, HashMap<String, String>> = HashMap::new();
+        let mut sections: Vec<(String, Vec<(String, String)>)> = Vec::new();
         let mut current_section = String::new();
 
         for line in ini_text.lines() {
@@ -153,19 +153,23 @@ impl AppConfig {
 
             // Check for section header [SectionName]
             if line.starts_with('[') && line.ends_with(']') && line.len() >= 2 {
-                current_section = line[1..line.len() - 1].trim().to_ascii_lowercase();
+                current_section = line[1..line.len() - 1].trim().to_string();
+                if !current_section.is_empty()
+                    && !sections
+                        .iter()
+                        .any(|(sec, _)| sec.eq_ignore_ascii_case(&current_section))
+                {
+                    sections.push((current_section.clone(), Vec::new()));
+                }
                 continue;
             }
 
             // Parse key=value
             if let Some(eq_idx) = line.find('=') {
-                let key = line[..eq_idx].trim().to_ascii_lowercase();
+                let key = line[..eq_idx].trim();
                 let val = line[eq_idx + 1..].trim().to_string();
-                if !key.is_empty() {
-                    sections
-                        .entry(current_section.clone())
-                        .or_default()
-                        .insert(key, val);
+                if !key.is_empty() && !current_section.is_empty() {
+                    upsert_extra(&mut sections, &current_section, key, val);
                 }
             }
         }
@@ -173,62 +177,52 @@ impl AppConfig {
         let mut config = Self::default();
 
         // Extract settings from the [Client] section (case-insensitive)
-        if let Some(client_sec) = sections.get("client") {
-            // FullScreen
-            if let Some(fs_val) = client_sec.get("fullscreen") {
-                config.mode = match fs_val.trim() {
-                    "1" | "true" | "yes" => WindowMode::ExclusiveFullscreen,
-                    "2" | "borderless" => WindowMode::Borderless,
-                    _ => WindowMode::Windowed,
-                };
-            }
+        if let Some(fs_val) = lookup_extra(&sections, "Client", "fullscreen") {
+            config.mode = match fs_val.trim() {
+                "1" | "true" | "yes" => WindowMode::ExclusiveFullscreen,
+                "2" | "borderless" => WindowMode::Borderless,
+                _ => WindowMode::Windowed,
+            };
+        }
 
-            // PaintFps
-            if let Some(fps_val) = client_sec.get("paintfps") {
-                if let Ok(fps) = fps_val.trim().parse::<u32>() {
-                    // 0 means uncapped; otherwise clamp to [15, 360]
-                    config.paint_fps = if fps == 0 { 0 } else { fps.clamp(15, 360) };
-                }
-            }
-
-            // Width & Height (if specified)
-            if let Some(w_val) = client_sec.get("width") {
-                if let Ok(w) = w_val.trim().parse::<u32>() {
-                    config.width = w.clamp(MIN_WIDTH, MAX_WIDTH);
-                }
-            }
-            if let Some(h_val) = client_sec.get("height") {
-                if let Ok(h) = h_val.trim().parse::<u32>() {
-                    config.height = h.clamp(MIN_HEIGHT, MAX_HEIGHT);
-                }
-            }
-
-            // PrerenderGround
-            if let Some(val) = client_sec.get("prerenderground") {
-                config.prerender_ground = parse_bool(val, true);
-            }
-
-            // DynamicLight
-            if let Some(val) = client_sec.get("dynamiclight") {
-                config.dynamic_light = parse_bool(val, true);
-            }
-
-            // CapPath
-            if let Some(val) = client_sec.get("cappath") {
-                if !val.trim().is_empty() {
-                    config.cap_path = val.trim().to_string();
-                }
-            }
-
-            // Represent
-            if let Some(val) = client_sec.get("represent") {
-                if let Ok(r) = val.trim().parse::<u32>() {
-                    config.represent = r;
-                }
+        if let Some(fps_val) = lookup_extra(&sections, "Client", "paintfps") {
+            if let Ok(fps) = fps_val.trim().parse::<u32>() {
+                // 0 means uncapped; otherwise clamp to [15, 360]
+                config.paint_fps = if fps == 0 { 0 } else { fps.clamp(15, 360) };
             }
         }
 
-        // Store any remaining sections
+        if let Some(w_val) = lookup_extra(&sections, "Client", "width") {
+            if let Ok(w) = w_val.trim().parse::<u32>() {
+                config.width = w.clamp(MIN_WIDTH, MAX_WIDTH);
+            }
+        }
+        if let Some(h_val) = lookup_extra(&sections, "Client", "height") {
+            if let Ok(h) = h_val.trim().parse::<u32>() {
+                config.height = h.clamp(MIN_HEIGHT, MAX_HEIGHT);
+            }
+        }
+
+        if let Some(val) = lookup_extra(&sections, "Client", "prerenderground") {
+            config.prerender_ground = parse_bool(val, true);
+        }
+
+        if let Some(val) = lookup_extra(&sections, "Client", "dynamiclight") {
+            config.dynamic_light = parse_bool(val, true);
+        }
+
+        if let Some(val) = lookup_extra(&sections, "Client", "cappath") {
+            if !val.trim().is_empty() {
+                config.cap_path = val.trim().to_string();
+            }
+        }
+
+        if let Some(val) = lookup_extra(&sections, "Client", "represent") {
+            if let Ok(r) = val.trim().parse::<u32>() {
+                config.represent = r;
+            }
+        }
+
         config.extra_sections = sections;
 
         config
@@ -257,10 +251,24 @@ impl AppConfig {
         ));
         out.push_str(&format!("CapPath={}\n", self.cap_path));
         out.push_str(&format!("Represent={}\n", self.represent));
+        if let Some((_, client_kvs)) = self
+            .extra_sections
+            .iter()
+            .find(|(sec, _)| sec.eq_ignore_ascii_case("client"))
+        {
+            for (k, v) in client_kvs {
+                if !KNOWN_CLIENT_KEYS
+                    .iter()
+                    .any(|known| k.eq_ignore_ascii_case(known))
+                {
+                    out.push_str(&format!("{}={}\n", k, v));
+                }
+            }
+        }
 
         // Append any extra sections
         for (sec_name, kvs) in &self.extra_sections {
-            if sec_name.eq_ignore_ascii_case("client") {
+            if sec_name.is_empty() || sec_name.eq_ignore_ascii_case("client") {
                 continue;
             }
             out.push_str(&format!("\n[{}]\n", sec_name));
@@ -280,20 +288,58 @@ impl AppConfig {
 
     /// Looks up a value from an arbitrary section by section and key names.
     pub fn get_extra_value(&self, section: &str, key: &str) -> Option<&str> {
-        let sec_lower = section.to_ascii_lowercase();
-        let key_lower = key.to_ascii_lowercase();
-        self.extra_sections
-            .get(&sec_lower)
-            .and_then(|kvs| kvs.get(&key_lower))
-            .map(|s| s.as_str())
+        lookup_extra(&self.extra_sections, section, key)
     }
 
-    /// Inserts or updates a value in an arbitrary section, normalizing names to ASCII lowercase.
+    /// Inserts or updates a value in an arbitrary section, matching names case-insensitively while preserving stored casing.
     pub fn set_extra_value(&mut self, section: &str, key: &str, value: impl Into<String>) {
-        self.extra_sections
-            .entry(section.to_ascii_lowercase())
-            .or_default()
-            .insert(key.to_ascii_lowercase(), value.into());
+        upsert_extra(&mut self.extra_sections, section, key, value.into());
+    }
+}
+
+const KNOWN_CLIENT_KEYS: [&str; 8] = [
+    "fullscreen",
+    "paintfps",
+    "width",
+    "height",
+    "prerenderground",
+    "dynamiclight",
+    "cappath",
+    "represent",
+];
+
+fn lookup_extra<'a>(
+    sections: &'a [(String, Vec<(String, String)>)],
+    section: &str,
+    key: &str,
+) -> Option<&'a str> {
+    sections
+        .iter()
+        .find(|(sec, _)| sec.eq_ignore_ascii_case(section))
+        .and_then(|(_, kvs)| {
+            kvs.iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                .map(|(_, v)| v.as_str())
+        })
+}
+
+fn upsert_extra(
+    sections: &mut Vec<(String, Vec<(String, String)>)>,
+    section: &str,
+    key: &str,
+    value: String,
+) {
+    if let Some((_, kvs)) = sections
+        .iter_mut()
+        .find(|(sec, _)| sec.eq_ignore_ascii_case(section))
+    {
+        if let Some((_, existing)) = kvs.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(key)) {
+            *existing = value;
+        } else {
+            kvs.push((key.to_string(), value));
+        }
+    } else {
+        sections.push((section.to_string(), vec![(key.to_string(), value)]));
     }
 }
 

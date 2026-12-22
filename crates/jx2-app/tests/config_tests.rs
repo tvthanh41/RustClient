@@ -149,3 +149,72 @@ fn legacy_resolutions_match_options_ini() {
         [(800, 600), (1024, 768), (1280, 960), (1920, 1080)]
     );
 }
+
+#[test]
+fn config_ini_roundtrip_preserves_section_casing_order_and_unknown_client_keys() {
+    let fixture = "\
+[Client]
+FullScreen=0
+PaintFps=100
+Width=1024
+Height=768
+PrerenderGround=1
+DynamicLight=1
+CapPath=screenshot
+Represent=3
+CanOpenUrlWhenExit=1
+
+[Server]
+gameservport=32489
+ErrorReportAddress=https://example.invalid
+
+[TimeAmbient]
+midnight=0,120,150,180
+noon=0,255,255,255
+
+[Dumper]
+GameName=Jx2Test
+
+[Login]
+remember_account=0
+";
+
+    let mut cfg = AppConfig::parse_ini_str(fixture);
+    cfg.set_extra_value("dumper", "gamename", "Jx2Updated");
+    assert_eq!(
+        cfg.get_extra_value("Dumper", "GameName"),
+        Some("Jx2Updated")
+    );
+
+    let serialized = cfg.to_ini_string();
+    let pos = |needle: &str| {
+        serialized
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing `{needle}` in:\n{serialized}"))
+    };
+
+    let client_pos = pos("[Client]");
+    let server_pos = pos("[Server]");
+    let time_pos = pos("[TimeAmbient]");
+    let dumper_pos = pos("[Dumper]");
+    let login_pos = pos("[Login]");
+    assert!(client_pos < server_pos);
+    assert!(server_pos < time_pos);
+    assert!(time_pos < dumper_pos);
+    assert!(dumper_pos < login_pos);
+
+    let can_open_pos = pos("CanOpenUrlWhenExit=1");
+    assert!(can_open_pos > client_pos && can_open_pos < server_pos);
+    assert_eq!(serialized.matches("Represent=").count(), 1);
+    assert_eq!(serialized.matches("GameName=").count(), 1);
+    assert!(pos("gameservport=32489") < pos("ErrorReportAddress=https://example.invalid"));
+    assert!(serialized.contains("ErrorReportAddress=https://example.invalid"));
+    assert!(serialized.contains("GameName=Jx2Updated"));
+
+    let reparsed = AppConfig::parse_ini_str(&serialized);
+    assert_eq!(reparsed.to_ini_string(), serialized);
+    assert_eq!(
+        reparsed.get_extra_value("Client", "CanOpenUrlWhenExit"),
+        Some("1")
+    );
+}

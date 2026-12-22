@@ -18,7 +18,7 @@
 | **TASK-03-01** | Phase 1 | Cài đặt bộ phân tích `IniDocument` hoàn chỉnh theo chuẩn Kingsoft (`KIniFile`) | 3.5h | P0 | `[x] Completed` | [Task-03-01.md](Task-03-01.md) |
 | **TASK-03-02** | Phase 2 | Xây dựng bộ phân tích `TabDocument` hiệu năng cao (`KTabFile` - Flat Zero-Copy) | 4.0h | P0 | `[x] Completed` | [Task-03-02.md](Task-03-02.md) |
 | **TASK-03-03** | Phase 3 | Tích hợp Pipeline nạp VFS, tự động chuyển đổi Encoding & Bộ đệm Table Cache | 4.5h | P0 | `[x] Completed` | [Task-03-03.md](Task-03-03.md) |
-| **TASK-03-04-01** | Phase 4 | Make `AppConfig` INI Parsing & Serialization Lossless (Case/Order-Preserving + Unknown `[Client]` Keys) | 1.0h | P2 | `[ ] Planned` | [Task-03-04-01.md](Task-03-04-01.md) |
+| **TASK-03-04-01** | Phase 4 | Make `AppConfig` INI Parsing & Serialization Lossless (Case/Order-Preserving + Unknown `[Client]` Keys) | 1.0h | P2 | `[x] Completed` | [Task-03-04-01.md](Task-03-04-01.md) |
 | **TASK-03-04-02** | Phase 4 | Implement `UiCommonConfig` (`uiCommon.ini`) & `RoleUiConfig` (`UiConfig.ini`) Atomic Persistence in `jx2-app` | 1.5h | P2 | `[ ] Planned` | [Task-03-04-02.md](Task-03-04-02.md) |
 | **TASK-03-04-03** | Phase 4 | Wire `UserData/uiCommon.ini` `[Options]` Persistence into `InstallRoot`, `OptionsScreen`, `ScreenHost` & `main.rs` | 1.0h | P2 | `[ ] Planned` | [Task-03-04-03.md](Task-03-04-03.md) |
 | **TASK-03-04-04** | Phase 4 | Wire `UserData/uiCommon.ini` `[Login]` Recent-Server Persistence into `LoginScreen` & `ScreenHost` | 1.0h | P2 | `[ ] Planned` | [Task-03-04-04.md](Task-03-04-04.md) |
