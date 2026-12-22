@@ -658,3 +658,32 @@ fn open_screen_set_edit_text_and_blur_edit_clamp_and_clear_preedit() {
     );
     assert!(!shell.has_focused_edit());
 }
+
+#[test]
+fn shell_ime_state_tracks_focus_rect_and_password_flag() {
+    let ini = "[Main]\nWidth=300\nHeight=120\n\
+         [Input]\n._WndType=WndEdit\n._Parent=Main\nLeft=20\nTop=20\nWidth=200\nHeight=20\n$Text=\n\
+         [Secret]\n._WndType=WndEdit\n._Parent=Main\nLeft=20\nTop=60\nWidth=200\nHeight=20\nPassword=1\n$Text=\n";
+    let doc = jx2_ui::parse_layout(ini.as_bytes(), 0x1234_5678);
+    let loader = jx2_ui::shell::loader::LayoutLoader::from_docs(vec![doc]);
+    let mut shell =
+        jx2_ui::DawnUiShell::new(loader, (1280, 720), Box::new(MemoryClipboard::default()));
+    assert!(shell.open(0x1234_5678));
+
+    let normal_id = shell.screens()[0].tree.find("Input").unwrap();
+    let password_id = shell.screens()[0].tree.find("Secret").unwrap();
+
+    assert_eq!(shell.ime_state(), None);
+
+    assert!(shell.screens_mut()[0].focus_edit(normal_id, 0));
+    assert_eq!(
+        shell.ime_state(),
+        Some((RectI::new(20, 20, 200, 20), false))
+    );
+
+    assert!(shell.screens_mut()[0].focus_edit(password_id, 0));
+    assert_eq!(shell.ime_state(), Some((RectI::new(20, 60, 200, 20), true)));
+
+    let _ = shell.screens_mut()[0].blur_edit();
+    assert_eq!(shell.ime_state(), None);
+}

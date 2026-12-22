@@ -549,6 +549,22 @@ impl DawnUiShell {
             .any(|screen| screen.edits.focused().is_some())
     }
 
+    /// Returns the focused edit's absolute rect and password flag for OS IME placement.
+    /// See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §7.
+    #[must_use]
+    pub fn ime_state(&self) -> Option<(RectI, bool)> {
+        for screen in self.screens.iter().rev() {
+            let Some(id) = screen.edits.focused() else {
+                continue;
+            };
+            let Some(widget) = screen.tree.widget(id) else {
+                continue;
+            };
+            return Some((widget.absolute, screen.edits.state().is_password()));
+        }
+        None
+    }
+
     /// Returns `true` if any open screen currently has an active IME preedit composition.
     pub fn has_active_ime_preedit(&self) -> bool {
         self.screens

@@ -17,7 +17,7 @@
 | **TASK-02-01** | Phase 1 | Cấu hình khởi tạo cửa sổ & Phân tích `config.ini` | 3.5h | P0 | `[x] Completed` | [Task-02-01.md](Task-02-01.md) |
 | **TASK-02-02** | Phase 2 | Cài đặt Dual-Rate Game Loop (18 TPS Fixed + Variable Render) | 4.5h | P0 | `[x] Completed` | [Task-02-02.md](Task-02-02.md) |
 | **TASK-02-03** | Phase 3 | Bộ thu thập & chuẩn hóa sự kiện ngoại vi (Input Pipeline) | 4.0h | P0 | `[x] Completed` | [Task-02-03.md](Task-02-03.md) |
-| **TASK-02-04-01** | Phase 4 | Wire winit Runtime IME Activation (`set_ime_allowed`, `set_ime_cursor_area`, `Ime::Disabled`) | 1.5h | P2 | `[ ] Planned` | [Task-02-04-01.md](Task-02-04-01.md) |
+| **TASK-02-04-01** | Phase 4 | Wire winit Runtime IME Activation (`set_ime_allowed`, `set_ime_cursor_area`, `Ime::Disabled`) | 1.5h | P2 | `[x] Completed` | [Task-02-04-01.md](Task-02-04-01.md) |
 | **TASK-02-04-02** | Phase 4 | Wire `config.ini` `VSync` Present-Mode Config (`AppConfig`, `RenderConfig`, `main.rs`) | 1.0h | P2 | `[ ] Planned` | [Task-02-04-02.md](Task-02-04-02.md) |
 | **TASK-02-04-03** | Phase 4 | Wire `PrintScreen` / `CapPath` Surface Readback & PNG Screenshot Capture | 1.5h | P2 | `[ ] Planned` | [Task-02-04-03.md](Task-02-04-03.md) |
 

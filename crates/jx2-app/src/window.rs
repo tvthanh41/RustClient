@@ -4,9 +4,9 @@
 
 use std::sync::Arc;
 use tracing::info;
-use winit::dpi::{LogicalSize, PhysicalSize};
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event_loop::ActiveEventLoop;
-use winit::window::{Fullscreen, Window, WindowAttributes, WindowId};
+use winit::window::{Fullscreen, ImePurpose, Window, WindowAttributes, WindowId};
 
 use crate::config::{AppConfig, WindowMode, MAX_HEIGHT, MAX_WIDTH, MIN_HEIGHT, MIN_WIDTH};
 use crate::error::AppError;
@@ -111,6 +111,22 @@ impl AppWindow {
     /// Requests a redraw of the window contents.
     pub fn request_redraw(&self) {
         self.inner.request_redraw();
+    }
+
+    /// Enables or disables OS IME composition events for this window.
+    /// See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §7.
+    pub fn set_ime_allowed(&self, allowed: bool) {
+        self.inner.set_ime_allowed(allowed);
+    }
+
+    /// Sets the OS IME purpose (`Normal` or `Password`) for the active edit field.
+    pub fn set_ime_purpose(&self, purpose: ImePurpose) {
+        self.inner.set_ime_purpose(purpose);
+    }
+
+    /// Positions the OS IME candidate window at the given logical area.
+    pub fn set_ime_cursor_area(&self, position: LogicalPosition<f64>, size: LogicalSize<f64>) {
+        self.inner.set_ime_cursor_area(position, size);
     }
 
     /// Toggles between Windowed and Fullscreen modes.
