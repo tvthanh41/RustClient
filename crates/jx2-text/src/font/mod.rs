@@ -9,7 +9,7 @@ pub mod fallback;
 
 use std::path::Path;
 
-use jx2_vfs::PakArchive;
+use jx2_vfs::{PakArchive, Vfs};
 
 use crate::error::TextError;
 use crate::layout::{AdvanceMode, TextMeasurer};
@@ -91,6 +91,22 @@ impl FontSet {
                 .read_file_by_hash(hash)
                 .map_err(|err| TextError::AssetSource {
                     message: format!("font.pak entry 0x{hash:08X}: {err}"),
+                })?;
+            fonts.push(AsfFont::parse(&bytes, mode)?);
+        }
+        fonts.sort_by_key(|font| font.header().cell_height);
+        Ok(Self { fonts })
+    }
+
+    /// Loads all legacy ASF fonts (`FONT_HASHES`) through VFS PAK priority order.
+    /// See docs/evidence/rich-text-typography-and-cjk-fallback.md §6.
+    pub fn load_from_vfs(vfs: &Vfs, mode: AsfAlphaMode) -> Result<Self, TextError> {
+        let mut fonts = Vec::with_capacity(FONT_HASHES.len());
+        for hash in FONT_HASHES {
+            let bytes = vfs
+                .read_file_by_hash(hash)
+                .map_err(|err| TextError::AssetSource {
+                    message: format!("VFS font hash 0x{hash:08X}: {err}"),
                 })?;
             fonts.push(AsfFont::parse(&bytes, mode)?);
         }

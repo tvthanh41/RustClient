@@ -228,3 +228,85 @@ fn file_log_keeps_game_info_and_drops_gpu_info_noise() {
     assert!(!content.contains("noisy"));
     assert!(content.contains("loud"));
 }
+
+fn build_synthetic_asf(cell: u16) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"ASF\0");
+    bytes.extend_from_slice(&4u32.to_le_bytes()); // data_size
+    bytes.extend_from_slice(&1u32.to_le_bytes()); // glyph_count
+    bytes.extend_from_slice(&cell.to_le_bytes());
+    bytes.extend_from_slice(&cell.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes()); // offset[0]
+    bytes.resize(bytes.len() + 4, 0);
+    bytes
+}
+
+fn build_font_pak_bytes(entries: &[(u32, u16)]) -> Vec<u8> {
+    let mut sorted: Vec<_> = entries
+        .iter()
+        .map(|&(h, c)| (h, build_synthetic_asf(c)))
+        .collect();
+    sorted.sort_by_key(|(hash, _)| *hash);
+    let data_offset = PAK_HEADER_SIZE as u32;
+    let mut payloads = Vec::new();
+    let mut index = Vec::with_capacity(sorted.len());
+    for (hash, data) in sorted {
+        let offset = data_offset + payloads.len() as u32;
+        let size = data.len() as u32;
+        payloads.extend_from_slice(&data);
+        index.push((hash, offset, size));
+    }
+    let index_offset = data_offset + payloads.len() as u32;
+    let mut buf = Vec::with_capacity(index_offset as usize + index.len() * 16);
+    buf.extend_from_slice(&MAGIC_PACK.to_le_bytes());
+    buf.extend_from_slice(&(index.len() as u32).to_le_bytes());
+    buf.extend_from_slice(&index_offset.to_le_bytes());
+    buf.extend_from_slice(&data_offset.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.extend_from_slice(&[0u8; 12]);
+    buf.extend_from_slice(&payloads);
+    for (hash, offset, size) in index {
+        buf.extend_from_slice(&hash.to_le_bytes());
+        buf.extend_from_slice(&offset.to_le_bytes());
+        buf.extend_from_slice(&size.to_le_bytes());
+        buf.extend_from_slice(&size.to_le_bytes());
+    }
+    buf
+}
+
+#[test]
+fn load_runtime_fonts_from_vfs_prefers_vfs_and_falls_back_to_startup_fonts() {
+    let hashes = jx2_text::font::FONT_HASHES;
+    let pak_bytes = build_font_pak_bytes(&[(hashes[0], 16), (hashes[1], 12), (hashes[2], 14)]);
+    let pak = jx2_vfs::PakArchive::from_bytes(pak_bytes).expect("valid font pak");
+    let mut populated_vfs = jx2_vfs::Vfs::new(".", jx2_vfs::FindFileMode::PakFirst);
+    populated_vfs.add_package(pak);
+
+    let loaded = jx2_screens::host::load_runtime_fonts_from_vfs(Some(&populated_vfs), None)
+        .expect("load runtime fonts from populated vfs");
+    let heights: Vec<u16> = loaded
+        .fonts()
+        .iter()
+        .map(|f| f.header().cell_height)
+        .collect();
+    assert_eq!(heights, vec![12, 14, 16]);
+
+    let empty_vfs = jx2_vfs::Vfs::new(".", jx2_vfs::FindFileMode::PakFirst);
+    let fallback_empty = jx2_screens::host::load_runtime_fonts_from_vfs(Some(&empty_vfs), None)
+        .expect("fallback from empty vfs");
+    let fallback_empty_heights: Vec<u16> = fallback_empty
+        .fonts()
+        .iter()
+        .map(|f| f.header().cell_height)
+        .collect();
+    assert_eq!(fallback_empty_heights, vec![12]);
+
+    let fallback_none =
+        jx2_screens::host::load_runtime_fonts_from_vfs(None, None).expect("fallback from none");
+    let fallback_none_heights: Vec<u16> = fallback_none
+        .fonts()
+        .iter()
+        .map(|f| f.header().cell_height)
+        .collect();
+    assert_eq!(fallback_none_heights, vec![12]);
+}

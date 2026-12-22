@@ -19,7 +19,8 @@ use jx2_screens::frame_telemetry::{
     FrameKind, FrameStageDurations, FrameTelemetry, WindowGraphicsInfo,
 };
 use jx2_screens::host::{
-    load_runtime_fonts, open_legacy_sprite_source, ScreenHost, WorldBootstrap,
+    load_runtime_fonts, load_runtime_fonts_from_vfs, open_legacy_sprite_source, ScreenHost,
+    WorldBootstrap,
 };
 use jx2_screens::install_root::{load_login_catalog, InstallRoot};
 use jx2_screens::options::LiveSettingsSink;
@@ -227,11 +228,11 @@ impl ScreenApp {
                 candidate_source,
                 install_root,
             )?;
-            (
-                host,
-                sprite_source,
-                load_runtime_fonts(font_dir.as_deref())?,
-            )
+            let runtime_fonts = load_runtime_fonts_from_vfs(
+                host.world_vfs().map(Arc::as_ref),
+                font_dir.as_deref(),
+            )?;
+            (host, sprite_source, runtime_fonts)
         };
         let context = GraphicsContext::new_windowed(raw_window, render_config)?;
         if let Some(info) = WindowGraphicsInfo::from_context(&context, paint_fps) {

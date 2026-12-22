@@ -510,3 +510,80 @@ fn rle_3_plus_5_bit_class_and_length_boundaries() {
         );
     }
 }
+
+fn build_pak_bytes(mut entries: Vec<(u32, Vec<u8>)>) -> Vec<u8> {
+    entries.sort_by_key(|(hash, _)| *hash);
+    let data_offset = jx2_vfs::PAK_HEADER_SIZE as u32;
+    let mut payloads = Vec::new();
+    let mut index = Vec::with_capacity(entries.len());
+    for (hash, data) in entries {
+        let offset = data_offset + payloads.len() as u32;
+        let size = data.len() as u32;
+        payloads.extend_from_slice(&data);
+        index.push((hash, offset, size));
+    }
+    let index_offset = data_offset + payloads.len() as u32;
+    let mut buf = Vec::with_capacity(index_offset as usize + index.len() * 16);
+    buf.extend_from_slice(&jx2_vfs::MAGIC_PACK.to_le_bytes());
+    buf.extend_from_slice(&(index.len() as u32).to_le_bytes());
+    buf.extend_from_slice(&index_offset.to_le_bytes());
+    buf.extend_from_slice(&data_offset.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.extend_from_slice(&[0u8; 12]);
+    buf.extend_from_slice(&payloads);
+    for (hash, offset, size) in index {
+        buf.extend_from_slice(&hash.to_le_bytes());
+        buf.extend_from_slice(&offset.to_le_bytes());
+        buf.extend_from_slice(&size.to_le_bytes());
+        buf.extend_from_slice(&size.to_le_bytes());
+    }
+    buf
+}
+
+#[test]
+fn load_from_vfs_reads_font_hashes_in_pak_priority_order() {
+    let hashes = jx2_text::font::FONT_HASHES;
+    let high_pak = jx2_vfs::PakArchive::from_bytes(build_pak_bytes(vec![
+        (hashes[0], build_asf(&[0], 4, 16)),
+        (hashes[1], build_asf(&[0], 4, 12)),
+        (hashes[2], build_asf(&[0], 4, 14)),
+    ]))
+    .expect("valid high-priority pak");
+    let low_pak = jx2_vfs::PakArchive::from_bytes(build_pak_bytes(vec![
+        (hashes[0], build_asf(&[0], 4, 10)),
+        (hashes[1], build_asf(&[0], 4, 10)),
+        (hashes[2], build_asf(&[0], 4, 10)),
+    ]))
+    .expect("valid low-priority pak");
+
+    let mut vfs = jx2_vfs::Vfs::new(".", jx2_vfs::FindFileMode::PakFirst);
+    vfs.add_package(high_pak);
+    vfs.add_package(low_pak);
+
+    let set = FontSet::load_from_vfs(&vfs, AsfAlphaMode::Exact).expect("load fonts from vfs");
+    let heights: Vec<u16> = set.fonts().iter().map(|f| f.header().cell_height).collect();
+    assert_eq!(heights, vec![12, 14, 16]);
+
+    let empty_vfs = jx2_vfs::Vfs::new(".", jx2_vfs::FindFileMode::PakFirst);
+    assert!(matches!(
+        FontSet::load_from_vfs(&empty_vfs, AsfAlphaMode::Exact),
+        Err(TextError::AssetSource { .. })
+    ));
+
+    if let Some(dir) = client_data_dir() {
+        if let Some(font_pak) = jx2_vfs::resolve_case_insensitive_child(&dir, "font.pak") {
+            let mut real_vfs = jx2_vfs::Vfs::new(&dir, jx2_vfs::FindFileMode::PakFirst);
+            real_vfs
+                .load_package(&font_pak)
+                .expect("load real font.pak");
+            let real_set =
+                FontSet::load_from_vfs(&real_vfs, AsfAlphaMode::Exact).expect("load real fonts");
+            let real_heights: Vec<u16> = real_set
+                .fonts()
+                .iter()
+                .map(|f| f.header().cell_height)
+                .collect();
+            assert_eq!(real_heights, vec![12, 14, 16]);
+        }
+    }
+}

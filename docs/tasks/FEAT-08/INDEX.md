@@ -62,13 +62,13 @@ Nghiên cứu trực tiếp trên **Client 2021** (`D:\Games\Volam\Client-2021-O
 ### Phase 6: Parity (`R-16A`)
 | Task ID | Status | Title | Complexity | Depends on | Task Document |
 | :--- | :---: | :--- | :---: | :--- | :--- |
-| **Task-08-10-01** | `[ ]` | **Load `FONT_HASHES` Through `jx2_vfs::Vfs` and Wire Runtime Font Loading** (`Origin: R-16A`) | Medium | None | [`Task-08-10-01.md`](./Task-08-10-01.md) |
+| **Task-08-10-01** | `[x]` | **Load `FONT_HASHES` Through `jx2_vfs::Vfs` and Wire Runtime Font Loading** (`Origin: R-16A`) | Medium | None | [`Task-08-10-01.md`](./Task-08-10-01.md) |
 | **Task-08-10-02** | `[ ]` | **Add `InlinePicMetrics` and `LaidOutInlinePic` Layout Reservations for `SpanKind::EmbeddedPic`** (`Origin: R-16A`) | Medium | None | [`Task-08-10-02.md`](./Task-08-10-02.md) |
 | **Task-08-10-03** | `[ ]` | **Add `CharSetMode::{Tcvn3, Gbk}` Encoded-Text Decoding and Backwards-Compatible Color/Background Stacks** (`Origin: R-16A`) | Medium | Task-08-10-02 | [`Task-08-10-03.md`](./Task-08-10-03.md) |
 | **Task-08-10-04** | `[ ]` | **Add `FallbackFont::glyph_at_height`, `SystemFallbackFont` (`ab_glyph`), and `FontSet::composite_with_fallback`** (`Origin: R-16A`) | Medium | Task-08-10-01, Task-08-10-03 | [`Task-08-10-04.md`](./Task-08-10-04.md) |
 | **Task-08-10-05** | `[ ]` | **Add Dynamic Unicode Fallback Glyph Caching in `GlyphAtlas` and `TextRenderer`** (`Origin: R-16A`) | Medium | Task-08-10-04 | [`Task-08-10-05.md`](./Task-08-10-05.md) |
 
-- **Aggregate Counts (2026-12-17):** Total: 14 | Completed: 9 | In Progress: 0 | Planned: 5
+- **Aggregate Counts (2026-12-17):** Total: 14 | Completed: 10 | In Progress: 0 | Planned: 4
 
 ---
 

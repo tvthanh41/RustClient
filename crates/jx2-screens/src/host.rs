@@ -3278,6 +3278,10 @@ impl ScreenHost {
         )
     }
 
+    pub fn world_vfs(&self) -> Option<&Arc<Vfs>> {
+        self.active_world_vfs()
+    }
+
     pub fn set_settings_sink(&mut self, sink: Box<dyn SettingsSink>) {
         self.settings = Some(sink);
     }
@@ -12982,15 +12986,32 @@ fn glyph_rows(code: u8) -> Option<[u8; 7]> {
 
 pub fn load_runtime_fonts(data_dir: Option<&Path>) -> Result<FontSet, TextError> {
     if let Some(dir) = data_dir {
-        let archive = dir.join("font.pak");
-        let present = archive.try_exists().map_err(|err| TextError::AssetSource {
-            message: format!("{}: {err}", archive.display()),
-        })?;
-        if present {
-            return FontSet::load_from_dir(dir, AsfAlphaMode::Exact);
+        if let Some(archive) =
+            jx2_vfs::resolve_case_insensitive_child(dir, "font.pak").filter(|p| p.is_file())
+        {
+            let mut vfs = Vfs::new(dir, jx2_vfs::FindFileMode::PakFirst);
+            vfs.load_package(&archive)
+                .map_err(|err| TextError::AssetSource {
+                    message: format!("{}: {err}", archive.display()),
+                })?;
+            return FontSet::load_from_vfs(&vfs, AsfAlphaMode::Exact);
         }
     }
     startup_fonts()
+}
+
+/// Loads runtime fonts through the active VFS first, falling back to `load_runtime_fonts`.
+/// See docs/evidence/rich-text-typography-and-cjk-fallback.md §6.
+pub fn load_runtime_fonts_from_vfs(
+    vfs: Option<&Vfs>,
+    data_dir: Option<&Path>,
+) -> Result<FontSet, TextError> {
+    if let Some(vfs) = vfs {
+        if let Ok(fonts) = FontSet::load_from_vfs(vfs, AsfAlphaMode::Exact) {
+            return Ok(fonts);
+        }
+    }
+    load_runtime_fonts(data_dir)
 }
 
 pub fn startup_fonts() -> Result<FontSet, TextError> {
