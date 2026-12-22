@@ -484,3 +484,91 @@ fn cast_request_uses_attack_command_and_inbound_uses_same_target_kind() {
     assert_eq!(remote.last_skill_level, 4);
     assert_eq!(remote.last_attack_target, None);
 }
+
+#[test]
+fn trap_target_cast_resolves_ground_object_and_emits_cursor_token() {
+    use jx2_combat::{SkillCombatRow, SkillDef};
+    use jx2_protocol::obj::S2cObjSyncPayload;
+
+    let mut session = setup_session();
+    let skill_id = 60064u16;
+    session.sim.world.skills.insert(SkillDef {
+        id: skill_id,
+        skill_type: 1,
+        style1: 0,
+        route: 0,
+        max_level: 10,
+        max_expand_level: 10,
+    });
+    session.sim.world.skills.insert_combat_row(
+        skill_id,
+        SkillCombatRow {
+            target_type: 3,
+            weapon_limit: -1,
+            use_range: 300,
+            cast_in_city: true,
+            ..SkillCombatRow::default()
+        },
+    );
+    session
+        .sim
+        .world
+        .local_skills
+        .apply_learned_level(skill_id, 1);
+
+    session
+        .sim
+        .world
+        .ground_objects
+        .apply_add(&S2cObjSyncPayload {
+            dir: 0,
+            obj_id: 77,
+            data_id: 1,
+            map_x: ACTIVE_MPS.0 + 32,
+            map_y: ACTIVE_MPS.1,
+            param1: 0,
+            param0: 0,
+            state: 0,
+            color_or_flag: 0,
+            sound_flag: false,
+            have_name: false,
+            raw_name: Vec::new(),
+        });
+
+    assert_eq!(
+        session.request_cast(
+            skill_id,
+            CastTarget::GroundMps {
+                x: ACTIVE_MPS.0 + 32,
+                y: ACTIVE_MPS.1,
+            },
+        ),
+        CastDecision::Rejected(CastRejection::RequiresTrapTarget)
+    );
+    assert!(session.drain_outbound_packets().is_empty());
+
+    assert_eq!(
+        session.request_cast(skill_id, CastTarget::Trap(999)),
+        CastDecision::Rejected(CastRejection::TargetNotFound)
+    );
+    assert!(session.drain_outbound_packets().is_empty());
+
+    let decision = session.request_cast(skill_id, CastTarget::Trap(77));
+    match decision {
+        CastDecision::Admitted(admitted) => {
+            assert_eq!(admitted.target, CastTarget::Trap(77));
+        }
+        other => panic!("expected Admitted, got {other:?}"),
+    }
+    let packets = session.drain_outbound_packets();
+    assert_eq!(packets.len(), 1);
+    match &packets[0] {
+        ClientPacket::NpcCommandSync(cmd) => {
+            assert_eq!(cmd.param_x, -2);
+            assert_eq!(cmd.param_y, 77);
+            let decoded = cmd.decode_attack().expect("must decode as attack");
+            assert_eq!(decoded.target, WireAttackTarget::CursorToken(77));
+        }
+        other => panic!("expected ClientPacket::NpcCommandSync, got {other:?}"),
+    }
+}

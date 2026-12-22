@@ -1,9 +1,11 @@
 use crate::{CombatCooldowns, LocalSkillRoster, SkillLevelData, SkillMutexTable, SkillTable};
 
-/// Distinguishes an NPC identity from a ground point in MPS coordinates. Legacy anchor: `0x00596ba0`.
+/// Distinguishes an NPC, trap/ground-object (`nParamX == -2`), or ground MPS point.
+/// See docs/evidence/combat-modifiers-chaining-pk-and-proc-lua-parity.md (§3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CastTarget {
     Entity(u32),
+    Trap(i32),
     GroundMps { x: i32, y: i32 },
 }
 
@@ -44,9 +46,6 @@ pub enum CastRejection {
     ForbiddenInCity,
     UnsupportedSkillStyle,
     RequiresTrapTarget,
-    TrapLimitReached {
-        max_traps: u32,
-    },
     InsufficientGas {
         required: i32,
         available: i32,
@@ -100,7 +99,6 @@ impl CastRejection {
             Self::InsufficientStamina { .. } => Some("Thể lực hiện tại không đủ!"),
             Self::RequiresEntityTarget => Some("Chỉ có thể sử dụng võ công này với người!"),
             Self::RequiresTrapTarget => Some("Chỉ có thể sử dụng võ công này với Bẫy!"),
-            Self::TrapLimitReached { .. } => Some("Số lượng bẫy đã đạt giới hạn!"),
             Self::InsufficientGas { .. } => Some("Tử khí hiện tại vẫn chưa đủ!"),
             Self::InsufficientSpirit { .. } => Some("Tinh lực hiện tại không đủ!"),
             Self::InsufficientMomentum { .. } => Some("Sát khí hiện tại không đủ!"),
@@ -326,7 +324,7 @@ pub fn validate_cast(
     // Normalize target mode before relation/range checks (`0x0059819c..0x0059860a`).
     match snap.target_type {
         0 => match normalized_target {
-            CastTarget::GroundMps { .. } => {
+            CastTarget::GroundMps { .. } | CastTarget::Trap(_) => {
                 if (snap.valid_object & 0x2) != 0 {
                     if let Some(self_id) = snap.actor_dw_id {
                         normalized_target = CastTarget::Entity(self_id);
@@ -353,15 +351,21 @@ pub fn validate_cast(
                 }
             }
         },
-        1 => {
-            if let CastTarget::Entity(_) = normalized_target {
+        1 => match normalized_target {
+            CastTarget::Entity(_) => {
                 if target_alive {
                     if let Some((tx, ty)) = target_mps {
                         normalized_target = CastTarget::GroundMps { x: tx, y: ty };
                     }
                 }
             }
-        }
+            CastTarget::Trap(_) => {
+                if let Some((tx, ty)) = target_mps {
+                    normalized_target = CastTarget::GroundMps { x: tx, y: ty };
+                }
+            }
+            CastTarget::GroundMps { .. } => {}
+        },
         2 => {
             if let CastTarget::Entity(_) = normalized_target {
                 if target_mps.is_some()
@@ -377,7 +381,7 @@ pub fn validate_cast(
                 }
             }
         }
-        3 if !matches!(normalized_target, CastTarget::GroundMps { .. }) => {
+        3 if !matches!(normalized_target, CastTarget::Trap(_)) => {
             return CastDecision::Rejected(CastRejection::RequiresTrapTarget);
         }
         _ => {}
@@ -394,6 +398,12 @@ pub fn validate_cast(
             if !relation_allows_attack {
                 return CastDecision::Rejected(CastRejection::DisallowedRelation);
             }
+            pos
+        }
+        CastTarget::Trap(_) => {
+            let Some(pos) = target_mps else {
+                return CastDecision::Rejected(CastRejection::TargetNotFound);
+            };
             pos
         }
         CastTarget::GroundMps { x, y } => (x, y),
@@ -415,7 +425,7 @@ pub fn validate_cast(
             };
             distance_mps = snap.max_range_mps;
         }
-        CastTarget::Entity(_) | CastTarget::GroundMps { .. }
+        CastTarget::Entity(_) | CastTarget::Trap(_) | CastTarget::GroundMps { .. }
             if distance_mps > snap.max_range_mps =>
         {
             return CastDecision::Rejected(CastRejection::OutOfRange {
@@ -542,8 +552,6 @@ pub struct ExtendedCastSnapshot {
     pub available_reagents: Vec<(u32, i32)>,
     pub has_thrown_weapon: Option<bool>,
     pub has_ammo: Option<bool>,
-    pub active_trap_count: u32,
-    pub max_trap_count: Option<u32>,
 }
 
 fn check_pool_cost(
@@ -562,7 +570,7 @@ fn check_pool_cost(
 }
 
 /// Validates a cast request including percentage mana, gas/spirit/momentum/lingli/tianzi/love_degree,
-/// item reagents, and trap target/capacity checks.
+/// and item/ammo/thrown-weapon reagent checks.
 #[must_use]
 pub fn validate_cast_extended(
     skills: &SkillTable,
@@ -684,14 +692,6 @@ pub fn validate_cast_extended(
                         available,
                     });
                 }
-            }
-        }
-    }
-
-    if base.target_type == 3 {
-        if let Some(max_traps) = snap.max_trap_count {
-            if snap.active_trap_count >= max_traps {
-                return CastDecision::Rejected(CastRejection::TrapLimitReached { max_traps });
             }
         }
     }

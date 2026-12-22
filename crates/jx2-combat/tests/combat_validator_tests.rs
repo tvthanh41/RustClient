@@ -793,7 +793,7 @@ fn enforces_trap_target_type_3_and_extended_resource_and_reagent_costs() {
 
     let ctx = TestContext::new();
 
-    // TargetType == 3 (Trap) rejects Entity target and admits GroundMps.
+    // TargetType == 3 (Trap) rejects Entity and GroundMps targets and admits Trap(id).
     let trap_entity = CastSnapshot {
         target_type: 3,
         target: CastTarget::Entity(42),
@@ -803,11 +803,6 @@ fn enforces_trap_target_type_3_and_extended_resource_and_reagent_costs() {
         ctx.validate(&trap_entity),
         CastDecision::Rejected(CastRejection::RequiresTrapTarget)
     );
-    assert_eq!(
-        CastRejection::RequiresTrapTarget.legacy_message(),
-        Some("Chỉ có thể sử dụng võ công này với Bẫy!")
-    );
-
     let trap_ground = CastSnapshot {
         target_type: 3,
         target: CastTarget::GroundMps { x: 1100, y: 2100 },
@@ -816,10 +811,28 @@ fn enforces_trap_target_type_3_and_extended_resource_and_reagent_costs() {
         relation_allows_attack: false,
         ..base_entity_snapshot()
     };
-    assert!(matches!(
+    assert_eq!(
         ctx.validate(&trap_ground),
-        CastDecision::Admitted(_)
-    ));
+        CastDecision::Rejected(CastRejection::RequiresTrapTarget)
+    );
+    assert_eq!(
+        CastRejection::RequiresTrapTarget.legacy_message(),
+        Some("Chỉ có thể sử dụng võ công này với Bẫy!")
+    );
+
+    let trap_target = CastSnapshot {
+        target_type: 3,
+        target: CastTarget::Trap(7),
+        target_mps: Some((1100, 2100)),
+        target_alive: false,
+        relation_allows_attack: false,
+        ..base_entity_snapshot()
+    };
+    let admitted = match ctx.validate(&trap_target) {
+        CastDecision::Admitted(admitted) => admitted,
+        other => panic!("expected Admitted, got {other:?}"),
+    };
+    assert_eq!(admitted.target, CastTarget::Trap(7));
 
     // Extended costs extracted from SkillLevelData.
     let level_data = SkillLevelData {
@@ -849,7 +862,7 @@ fn enforces_trap_target_type_3_and_extended_resource_and_reagent_costs() {
         base: CastSnapshot {
             actor_mana: Some(40),
             mana_cost: 20,
-            ..trap_ground
+            ..trap_target
         },
         costs,
         actor_max_mana: Some(200), // 10% = 20 -> total mana_cost = 40
@@ -862,8 +875,6 @@ fn enforces_trap_target_type_3_and_extended_resource_and_reagent_costs() {
         available_reagents: vec![(9001, 2)],
         has_thrown_weapon: Some(true),
         has_ammo: Some(true),
-        active_trap_count: 1,
-        max_trap_count: Some(2),
         ..Default::default()
     };
     assert!(matches!(
@@ -894,7 +905,7 @@ fn enforces_trap_target_type_3_and_extended_resource_and_reagent_costs() {
         })
     );
 
-    // Check gas, spirit, momentum, lingli, tianzi, love_degree, reagents, thrown, ammo, trap limit.
+    // Check gas, spirit, momentum, lingli, tianzi, love_degree, reagents, thrown, ammo.
     let mut low_gas = ok_snap.clone();
     low_gas.actor_gas = Some(4);
     assert_eq!(
@@ -1006,19 +1017,6 @@ fn enforces_trap_target_type_3_and_extended_resource_and_reagent_costs() {
         })
     );
 
-    let mut trap_cap = ok_snap.clone();
-    trap_cap.active_trap_count = 2;
-    assert_eq!(
-        validate_cast_extended(
-            &ctx.skills,
-            &ctx.roster,
-            &ctx.cooldowns,
-            &ctx.mutex,
-            &trap_cap
-        ),
-        CastDecision::Rejected(CastRejection::TrapLimitReached { max_traps: 2 })
-    );
-
     let mut missing_ammo = ok_snap;
     missing_ammo.costs.reagents = vec![ReagentRequirement {
         item_id: (1 << 16) | 15,
@@ -1073,5 +1071,77 @@ fn pk_mode_zero_cost_mana_percent_pk_overrides_pve_mana_percent() {
     assert_eq!(
         ExtendedCastCosts::from_level_data(&neg_pk_data, true).mana_percent,
         30
+    );
+}
+
+#[test]
+fn target_type_3_trap_rejects_missing_or_out_of_range_and_admits_in_range() {
+    let ctx = TestContext::new();
+
+    let missing = CastSnapshot {
+        target_type: 3,
+        target: CastTarget::Trap(9),
+        target_mps: None,
+        max_range_mps: 300,
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&missing),
+        CastDecision::Rejected(CastRejection::TargetNotFound)
+    );
+
+    let out_of_range = CastSnapshot {
+        target_type: 3,
+        target: CastTarget::Trap(9),
+        target_mps: Some((1400, 2000)),
+        max_range_mps: 300,
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&out_of_range),
+        CastDecision::Rejected(CastRejection::OutOfRange {
+            distance_mps: 400,
+            max_range_mps: 300,
+        })
+    );
+
+    let in_range = CastSnapshot {
+        target_type: 3,
+        target: CastTarget::Trap(9),
+        target_mps: Some((1300, 2000)),
+        max_range_mps: 300,
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&in_range),
+        CastDecision::Admitted(AdmittedCast {
+            skill_id: 26,
+            skill_level: 5,
+            target: CastTarget::Trap(9),
+            distance_mps: 300,
+        })
+    );
+}
+
+#[test]
+fn target_type_1_rewrites_trap_target_to_ground_mps() {
+    let ctx = TestContext::new();
+
+    let snap = CastSnapshot {
+        target_type: 1,
+        target: CastTarget::Trap(9),
+        target_mps: Some((1050, 2050)),
+        target_alive: false,
+        max_range_mps: 300,
+        ..base_entity_snapshot()
+    };
+    assert_eq!(
+        ctx.validate(&snap),
+        CastDecision::Admitted(AdmittedCast {
+            skill_id: 26,
+            skill_level: 5,
+            target: CastTarget::GroundMps { x: 1050, y: 2050 },
+            distance_mps: mps_distance((1000, 2000), (1050, 2050)),
+        })
     );
 }

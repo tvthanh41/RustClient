@@ -7923,6 +7923,13 @@ impl GameSession {
                     (None, false, false)
                 }
             }
+            CastTarget::Trap(trap_id) => {
+                let pos = u32::try_from(trap_id)
+                    .ok()
+                    .and_then(|obj_id| self.sim.world.ground_objects.get(obj_id))
+                    .map(|obj| (obj.mps_x, obj.mps_y));
+                (pos, pos.is_some(), true)
+            }
             CastTarget::GroundMps { .. } => (None, false, false),
         };
 
@@ -7995,6 +8002,7 @@ impl GameSession {
                 }
                 _ => match admitted.target {
                     CastTarget::Entity(id) => WireAttackTarget::EntityId(id),
+                    CastTarget::Trap(id) => WireAttackTarget::CursorToken(id),
                     CastTarget::GroundMps { x, y } => WireAttackTarget::GroundMps { x, y },
                 },
             };
