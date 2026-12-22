@@ -4,6 +4,8 @@ use crate::error::ScriptError;
 
 const VARARG_PREAMBLE: &[u8] = b" local arg = {...}; arg.n = select('#', ...);";
 
+// Also installs `foreach`, `foreachi`, `dostring`, `unpack`, `call`, `strbyte`, `strchar`, `strrep`, math shims,
+// `PI`, `getglobal`/`setglobal`/`globals`, safe UTC `date`/`clock`, numeric `tag()`, and decoupled tag methods.
 const LUA4_GLOBALS_PREAMBLE: &str = r#"
 getn = function(t)
     if type(t.n) == "number" then
@@ -87,6 +89,21 @@ closefile = function(...)
     return nil
 end
 
+foreach = function(t, f) for k, v in pairs(t) do local r = f(k, v); if r ~= nil then return r end end end
+foreachi = function(t, f) local n = getn(t); for i = 1, n do local r = f(i, t[i]); if r ~= nil then return r end end end
+dostring = function(s) local fn, err = load(s, "dostring", "t", _ENV); if not fn then error(err) end; return fn() end
+unpack = function(t, i, j) if i == nil then i = 1 end; if j == nil then j = t.n or #t end; return table.unpack(t, i, j) end
+call = function(f, ...) if select('#', ...) == 1 and type((...)) == "table" then return f(unpack((...))) end; return f(...) end
+strbyte = string.byte; strchar = string.char; strrep = string.rep
+sin = math.sin; cos = math.cos; tan = math.tan; asin = math.asin; acos = math.acos; atan = math.atan
+atan2 = function(y, x) return math.atan(y, x) end
+sqrt = math.sqrt; log = math.log; log10 = math.log10 or function(x) return math.log(x, 10) end
+exp = math.exp; deg = math.deg; rad = math.rad; min = math.min; max = math.max; randomseed = math.randomseed; PI = math.pi
+local __lua4_globals = _ENV
+getglobal = function(n) return __lua4_globals[n] end
+setglobal = function(n, v) __lua4_globals[n] = v end
+globals = function() return __lua4_globals end
+
 do
     local next_tag = 100
     local tag_mts = {}
@@ -129,9 +146,31 @@ do
         end
         local prev = methods[event]
         methods[event] = method
-        local mm = event_to_mm[event]
-        if mm ~= nil then
-            mt[mm] = method
+        if event == "gettable" or event == "index" then
+            if methods.gettable ~= nil or methods.index ~= nil then
+                mt.__index = mt.__index or function(tbl, key)
+                    local m = tag_methods[t]
+                    local fn = m.gettable or m.index
+                    if fn then return fn(tbl, key) end
+                end
+            else
+                mt.__index = nil
+            end
+        elseif event == "settable" or event == "newindex" then
+            if methods.settable ~= nil or methods.newindex ~= nil then
+                mt.__newindex = mt.__newindex or function(tbl, key, val)
+                    local m = tag_methods[t]
+                    local fn = m.settable or m.newindex
+                    if fn then return fn(tbl, key, val) end
+                end
+            else
+                mt.__newindex = nil
+            end
+        else
+            local mm = event_to_mm[event]
+            if mm ~= nil then
+                mt[mm] = method
+            end
         end
         return prev
     end
@@ -143,20 +182,31 @@ do
         return methods[event]
     end
     tag = function(val)
-        if type(val) == "table" then
+        local tp = type(val)
+        if tp == "table" then
             local mt = getmetatable(val)
             if type(mt) == "table" and mt.__lua4_tag ~= nil then
                 return mt.__lua4_tag
             end
+            return 3
+        elseif tp == "nil" then
+            return 0
+        elseif tp == "number" or tp == "boolean" then
+            return 1
+        elseif tp == "string" then
+            return 2
+        elseif tp == "function" then
+            return 4
+        else
+            return 5
         end
-        return type(val)
     end
 end
 "#;
 
-/// Normalizes legacy Lua 4.0 syntax (`for k, v in tbl do`, implicit vararg `arg`, `%upvalue` -> lexical)
+/// Normalizes legacy Lua 4.0 syntax (`for k, v in tbl do`, implicit vararg `arg`, creation-time `%upvalue` snapshots)
 /// at the byte level so raw TCVN3/GBK bytes (`0x80..=0xFF`) in string literals pass through verbatim.
-/// See docs/evidence/lua-vm-and-script-bindings.md §3.4, §4 (`U-18-1`), and Addendum (2026-12-05).
+/// See docs/evidence/lua-vm-and-script-bindings.md §3.4, §4 (`U-18-1`), and docs/evidence/lua-4-runtime-shortcuts-and-script-host-commands.md §4.
 pub fn normalize_lua4_bytes(raw: &[u8]) -> Result<Vec<u8>, ScriptError> {
     let mut scanner = Scanner::new(raw);
     scanner.scan_range(0, raw.len(), false)?;
@@ -170,21 +220,88 @@ pub fn normalize_lua4_chunk(source: &str) -> Result<String, ScriptError> {
         .map_err(|err| ScriptError::Lua(mlua::Error::RuntimeError(err.to_string())))
 }
 
-/// Installs Lua 4.0 global stdlib shims (`getn`, `tinsert`, `tremove`, `sort`, `strfind`,
-/// `strlen`, `strsub`, `strlower`, `strupper`, `format`, `gsub`, `abs`, `floor`, `ceil`,
-/// `mod`, `random`, `newtag`, `settag`, `settagmethod`, `gettagmethod`, `tag`, and
-/// sandboxed no-op `openfile`/`write`/`closefile`).
-/// See docs/evidence/lua-vm-and-script-bindings.md §3.4.
+/// Installs Lua 4.0 global stdlib shims, numeric `tag()`, decoupled tag methods, safe UTC `date`/`clock`,
+/// and sandboxed no-op `openfile`/`write`/`closefile`.
+/// See docs/evidence/lua-vm-and-script-bindings.md §3.4 and docs/evidence/lua-4-runtime-shortcuts-and-script-host-commands.md §4.
 pub fn install_lua4_globals(lua: &Lua) -> Result<(), ScriptError> {
     lua.load(LUA4_GLOBALS_PREAMBLE)
         .set_name("jx2_lua4_globals")
         .exec()?;
+
+    let globals = lua.globals();
+    let start_instant = std::time::Instant::now();
+    globals.set(
+        "clock",
+        lua.create_function(move |_, ()| Ok(start_instant.elapsed().as_secs_f64()))?,
+    )?;
+    globals.set(
+        "date",
+        lua.create_function(|_, (fmt, ts): (Option<String>, Option<i64>)| {
+            let secs = ts.unwrap_or_else(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0)
+            });
+            let format_str = fmt.as_deref().unwrap_or("%Y-%m-%d %H:%M:%S");
+            Ok(format_utc_timestamp(format_str, secs))
+        })?,
+    )?;
     Ok(())
+}
+
+fn format_utc_timestamp(fmt: &str, unix_secs: i64) -> String {
+    let days = unix_secs.div_euclid(86_400);
+    let secs_of_day = unix_secs.rem_euclid(86_400);
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+    let wday = (days + 4).rem_euclid(7);
+
+    // Howard Hinnant civil_from_days (proleptic Gregorian calendar, UTC).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    if month <= 2 {
+        year += 1;
+    }
+
+    let mut out = String::with_capacity(fmt.len() + 16);
+    let mut chars = fmt.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '%' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('Y') => out.push_str(&format!("{year:04}")),
+            Some('m') => out.push_str(&format!("{month:02}")),
+            Some('d') => out.push_str(&format!("{day:02}")),
+            Some('H') => out.push_str(&format!("{hour:02}")),
+            Some('M') => out.push_str(&format!("{minute:02}")),
+            Some('S') => out.push_str(&format!("{second:02}")),
+            Some('w') => out.push_str(&format!("{wday}")),
+            Some('%') => out.push('%'),
+            Some(other) => {
+                out.push('%');
+                out.push(other);
+            }
+            None => out.push('%'),
+        }
+    }
+    out
 }
 
 struct Scanner<'a> {
     raw: &'a [u8],
     out: Vec<u8>,
+    enclosing_captures: Vec<Vec<Vec<u8>>>,
 }
 
 impl<'a> Scanner<'a> {
@@ -192,7 +309,102 @@ impl<'a> Scanner<'a> {
         Self {
             raw,
             out: Vec::with_capacity(raw.len() + raw.len() / 16),
+            enclosing_captures: Vec::new(),
         }
+    }
+
+    fn emit_function_with_snapshots(
+        &mut self,
+        decl_start: usize,
+        hdr: FunctionHeader,
+        is_local: bool,
+        end: usize,
+    ) -> Result<Option<usize>, ScriptError> {
+        let Some((body_end, end_kw_end)) = find_matching_end(self.raw, hdr.close_end, end) else {
+            return Ok(None);
+        };
+
+        let saved_out =
+            std::mem::replace(&mut self.out, Vec::with_capacity(body_end - hdr.close_end));
+        self.enclosing_captures.push(Vec::new());
+        let scan_res = self.scan_range(hdr.close_end, body_end, false);
+        let direct_captures = self.enclosing_captures.pop().unwrap_or_default();
+        let body_out = std::mem::replace(&mut self.out, saved_out);
+        scan_res?;
+
+        if direct_captures.is_empty() {
+            self.out
+                .extend_from_slice(&self.raw[decl_start..hdr.close_end]);
+            if hdr.is_vararg {
+                self.out.extend_from_slice(VARARG_PREAMBLE);
+            }
+            self.out.extend_from_slice(&body_out);
+            self.out.extend_from_slice(&self.raw[body_end..end_kw_end]);
+            return Ok(Some(end_kw_end));
+        }
+
+        if is_local {
+            let (ns, ne) = hdr.name_span.expect("local function must have a name");
+            let name = &self.raw[ns..ne];
+            self.out.extend_from_slice(b"local ");
+            self.out.extend_from_slice(name);
+            self.out.extend_from_slice(b"; ");
+            self.out.extend_from_slice(name);
+            self.out.extend_from_slice(b" = ");
+        } else if let Some((ns, ne)) = hdr.name_span {
+            self.out.extend_from_slice(&self.raw[ns..ne]);
+            if let Some((ms, me)) = hdr.method_span {
+                self.out.push(b'.');
+                self.out.extend_from_slice(&self.raw[ms..me]);
+            }
+            self.out.extend_from_slice(b" = ");
+        }
+
+        self.out.extend_from_slice(b"(function(");
+        for (idx, cap) in direct_captures.iter().enumerate() {
+            if idx > 0 {
+                self.out.extend_from_slice(b", ");
+            }
+            self.out.extend_from_slice(b"__lua4_up_");
+            self.out.extend_from_slice(cap);
+        }
+        self.out.extend_from_slice(b") return function(");
+
+        let (ps, pe) = hdr.params_span;
+        if hdr.method_span.is_some() {
+            let params_empty = skip_ws_and_comments(self.raw, ps, pe) == pe;
+            self.out.extend_from_slice(b"self");
+            if !params_empty {
+                self.out.extend_from_slice(b", ");
+                self.out.extend_from_slice(&self.raw[ps..pe]);
+            }
+        } else {
+            self.out.extend_from_slice(&self.raw[ps..pe]);
+        }
+        self.out.push(b')');
+        if hdr.is_vararg {
+            self.out.extend_from_slice(VARARG_PREAMBLE);
+        }
+        self.out.extend_from_slice(&body_out);
+        self.out.extend_from_slice(&self.raw[body_end..end_kw_end]);
+        self.out.extend_from_slice(b" end)(");
+
+        for (idx, cap) in direct_captures.iter().enumerate() {
+            if idx > 0 {
+                self.out.extend_from_slice(b", ");
+            }
+            let captured_enclosing = self
+                .enclosing_captures
+                .iter()
+                .any(|frame| frame.iter().any(|existing| existing == cap));
+            if captured_enclosing {
+                self.out.extend_from_slice(b"__lua4_up_");
+            }
+            self.out.extend_from_slice(cap);
+        }
+        self.out.push(b')');
+
+        Ok(Some(end_kw_end))
     }
 
     fn scan_range(
@@ -209,12 +421,6 @@ impl<'a> Scanner<'a> {
 
             if is_ascii_whitespace(b) {
                 let next = skip_whitespace(self.raw, pos, end);
-                if self.raw[pos..next]
-                    .iter()
-                    .any(|&c| c == b'\n' || c == b'\r')
-                {
-                    prev_is_expr_value = false;
-                }
                 self.out.extend_from_slice(&self.raw[pos..next]);
                 pos = next;
                 continue;
@@ -222,12 +428,6 @@ impl<'a> Scanner<'a> {
 
             if b == b'-' && pos + 1 < end && self.raw[pos + 1] == b'-' {
                 let next = consume_comment(self.raw, pos, end);
-                if self.raw[pos..next]
-                    .iter()
-                    .any(|&c| c == b'\n' || c == b'\r')
-                {
-                    prev_is_expr_value = false;
-                }
                 self.out.extend_from_slice(&self.raw[pos..next]);
                 pos = next;
                 continue;
@@ -253,8 +453,18 @@ impl<'a> Scanner<'a> {
 
             if b == b'%' {
                 if !prev_is_expr_value && pos + 1 < end && is_ident_start(self.raw[pos + 1]) {
-                    // Strip Lua 4.0 '%' upvalue prefix so Lua 5.4 resolves it as a lexical upvalue.
-                    pos += 1;
+                    let ident_end = consume_ident(self.raw, pos + 1, end);
+                    let ident = &self.raw[pos + 1..ident_end];
+                    // Snapshot Lua 4.0 '%upvalue' via enclosing wrapper parameter instead of mutable ref.
+                    if let Some(frame) = self.enclosing_captures.last_mut() {
+                        if !frame.iter().any(|existing| existing.as_slice() == ident) {
+                            frame.push(ident.to_vec());
+                        }
+                        self.out.extend_from_slice(b"__lua4_up_");
+                    }
+                    self.out.extend_from_slice(ident);
+                    pos = ident_end;
+                    prev_is_expr_value = true;
                     continue;
                 }
                 self.out.push(b);
@@ -286,10 +496,54 @@ impl<'a> Scanner<'a> {
                     continue;
                 }
 
+                if ident == b"local" {
+                    let after_ws = skip_ws_and_comments(self.raw, ident_end, end);
+                    if after_ws < end && is_ident_start(self.raw[after_ws]) {
+                        let kw_end = consume_ident(self.raw, after_ws, end);
+                        if &self.raw[after_ws..kw_end] == b"function" {
+                            if let Some(hdr) = try_parse_function_header(self.raw, kw_end, end) {
+                                let valid_local_name = hdr.method_span.is_none()
+                                    && hdr
+                                        .name_span
+                                        .is_some_and(|(ns, ne)| !self.raw[ns..ne].contains(&b'.'));
+                                if valid_local_name {
+                                    let is_vararg = hdr.is_vararg;
+                                    let close_end = hdr.close_end;
+                                    if let Some(next_pos) =
+                                        self.emit_function_with_snapshots(pos, hdr, true, end)?
+                                    {
+                                        pos = next_pos;
+                                        prev_is_expr_value = false;
+                                        continue;
+                                    }
+                                    self.out.extend_from_slice(&self.raw[pos..close_end]);
+                                    if is_vararg {
+                                        self.out.extend_from_slice(VARARG_PREAMBLE);
+                                    }
+                                    pos = close_end;
+                                    prev_is_expr_value = false;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                    self.out.extend_from_slice(ident);
+                    pos = ident_end;
+                    prev_is_expr_value = false;
+                    continue;
+                }
+
                 if ident == b"function" {
-                    if let Some((close_end, is_vararg)) =
-                        try_parse_function_header(self.raw, ident_end, end)
-                    {
+                    if let Some(hdr) = try_parse_function_header(self.raw, ident_end, end) {
+                        let is_vararg = hdr.is_vararg;
+                        let close_end = hdr.close_end;
+                        if let Some(next_pos) =
+                            self.emit_function_with_snapshots(pos, hdr, false, end)?
+                        {
+                            pos = next_pos;
+                            prev_is_expr_value = false;
+                            continue;
+                        }
                         self.out.extend_from_slice(&self.raw[pos..close_end]);
                         if is_vararg {
                             self.out.extend_from_slice(VARARG_PREAMBLE);
@@ -487,17 +741,76 @@ fn starts_with_known_iterator(expr: &[u8]) -> bool {
     false
 }
 
-fn try_parse_function_header(raw: &[u8], after_func: usize, end: usize) -> Option<(usize, bool)> {
+struct FunctionHeader {
+    name_span: Option<(usize, usize)>,
+    method_span: Option<(usize, usize)>,
+    params_span: (usize, usize),
+    close_end: usize,
+    is_vararg: bool,
+}
+
+fn find_matching_end(raw: &[u8], body_start: usize, end: usize) -> Option<(usize, usize)> {
+    let mut p = body_start;
+    let mut depth = 1usize;
+
+    while p < end {
+        let b = raw[p];
+        if is_ascii_whitespace(b) {
+            p = skip_whitespace(raw, p, end);
+            continue;
+        }
+        if b == b'-' && p + 1 < end && raw[p + 1] == b'-' {
+            p = consume_comment(raw, p, end);
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            p = consume_short_string(raw, p, end);
+            continue;
+        }
+        if b == b'[' {
+            if let Some((eq_count, long_body_start)) = match_long_bracket_open(raw, p, end) {
+                p = consume_long_bracket_body(raw, long_body_start, end, eq_count);
+                continue;
+            }
+        }
+        if is_ident_start(b) {
+            let id_end = consume_ident(raw, p, end);
+            let ident = &raw[p..id_end];
+            if matches!(ident, b"function" | b"if" | b"do") {
+                depth += 1;
+            } else if ident == b"end" {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((p, id_end));
+                }
+            }
+            p = id_end;
+            continue;
+        }
+        if b.is_ascii_digit() || (b == b'.' && p + 1 < end && raw[p + 1].is_ascii_digit()) {
+            p = consume_number(raw, p, end);
+            continue;
+        }
+        p += 1;
+    }
+
+    None
+}
+
+fn try_parse_function_header(raw: &[u8], after_func: usize, end: usize) -> Option<FunctionHeader> {
     let mut p = skip_ws_and_comments(raw, after_func, end);
+    let mut name_span: Option<(usize, usize)> = None;
+    let mut method_span: Option<(usize, usize)> = None;
 
     if p < end && is_ident_start(raw[p]) {
-        p = consume_ident(raw, p, end);
+        let name_start = p;
+        let mut name_end = consume_ident(raw, p, end);
         loop {
-            let q = skip_ws_and_comments(raw, p, end);
+            let q = skip_ws_and_comments(raw, name_end, end);
             if q < end && raw[q] == b'.' {
                 let next_id = skip_ws_and_comments(raw, q + 1, end);
                 if next_id < end && is_ident_start(raw[next_id]) {
-                    p = consume_ident(raw, next_id, end);
+                    name_end = consume_ident(raw, next_id, end);
                     continue;
                 }
                 return None;
@@ -505,11 +818,14 @@ fn try_parse_function_header(raw: &[u8], after_func: usize, end: usize) -> Optio
             p = q;
             break;
         }
+        name_span = Some((name_start, name_end));
+
         if p < end && raw[p] == b':' {
-            let method_id = skip_ws_and_comments(raw, p + 1, end);
-            if method_id < end && is_ident_start(raw[method_id]) {
-                p = consume_ident(raw, method_id, end);
-                p = skip_ws_and_comments(raw, p, end);
+            let method_start = skip_ws_and_comments(raw, p + 1, end);
+            if method_start < end && is_ident_start(raw[method_start]) {
+                let method_end = consume_ident(raw, method_start, end);
+                method_span = Some((method_start, method_end));
+                p = skip_ws_and_comments(raw, method_end, end);
             } else {
                 return None;
             }
@@ -519,7 +835,8 @@ fn try_parse_function_header(raw: &[u8], after_func: usize, end: usize) -> Optio
     if p >= end || raw[p] != b'(' {
         return None;
     }
-    p += 1;
+    let params_start = p + 1;
+    p = params_start;
 
     let mut last_was_vararg = false;
     while p < end {
@@ -528,7 +845,13 @@ fn try_parse_function_header(raw: &[u8], after_func: usize, end: usize) -> Optio
             return None;
         }
         if raw[p] == b')' {
-            return Some((p + 1, last_was_vararg));
+            return Some(FunctionHeader {
+                name_span,
+                method_span,
+                params_span: (params_start, p),
+                close_end: p + 1,
+                is_vararg: last_was_vararg,
+            });
         }
         if p + 2 < end && &raw[p..p + 3] == b"..." {
             last_was_vararg = true;

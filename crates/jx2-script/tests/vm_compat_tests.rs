@@ -254,13 +254,195 @@ fn modulo_allowed_format_strings_ignored_and_upvalue_transpiled() {
         .expect("non-vararg function with modulo should normalize");
     assert_eq!(norm_non_vararg, "function(a, b) return a % b end");
 
-    // Multi-line %upvalue without semicolons must reset prev_is_expr_value across newlines,
-    // while preserving `a\n% b` modulo when whitespace follows `%`.
+    // Creation-time %upvalue snapshots, nested/local/method captures, and multiline modulo.
     vm.exec_chunk(
-        "multiline_upvalue",
-        b"local acc = 10\r\nlocal bump = function(n)\r\n    local y = 2\r\n    %acc = %acc + y + n\r\n    --[[ multi-line\n    comment ]] %acc = %acc + 1\r\n    local rem = y\n% 2\r\n    assert(rem == 0)\r\nend\r\nbump(5)\r\nassert(acc == 18)",
+        "upvalue_snapshots_and_multiline_modulo",
+        br#"
+            local x = 10
+            local snap = function() return %x end
+            x = 99
+            assert(snap() == 10)
+
+            local fns = {}
+            for i = 1, 3 do
+                fns[i] = function() return %i end
+            end
+            assert(fns[1]() == 1 and fns[2]() == 2 and fns[3]() == 3)
+
+            local outer_val = 5
+            local outer_capturing = function()
+                local first = %outer_val
+                local inner = function() return %outer_val + 1 end
+                return first, inner
+            end
+            outer_val = 50
+            local fv, inner_cap = outer_capturing()
+            assert(fv == 5 and inner_cap() == 6)
+
+            local non_cap_val = 7
+            local outer_non_capturing = function()
+                local inner = function() return %non_cap_val end
+                return inner
+            end
+            local inner_non_cap = outer_non_capturing()
+            non_cap_val = 70
+            assert(inner_non_cap() == 7)
+
+            local base = 20
+            local function local_fn(delta)
+                return %base + delta
+            end
+            base = 200
+            assert(local_fn(3) == 23)
+
+            local Obj = {}
+            local tag_num = 12
+            function Obj:read()
+                return %tag_num
+            end
+            tag_num = 999
+            assert(Obj:read() == 12)
+
+            local a, b = 17, 5
+            local mod_fn = function()
+                local r1 = %a % b
+                local r2 = %a % %b
+                return r1, r2
+            end
+            local r1, r2 = mod_fn()
+            assert(r1 == 2 and r2 == 2)
+
+            local m1 = a
+%b
+            assert(m1 == 2)
+            local m2 = a -- note
+%b
+            assert(m2 == 2)
+        "#,
     )
-    .expect("multi-line %upvalue after statements and comments without ';' must execute");
+    .expect("Lua 4.0 %upvalue snapshots and multiline modulo must execute cleanly");
+}
+
+#[test]
+fn lua4_stdlib_date_clock_numeric_tag_and_decoupled_tag_methods() {
+    let vm = ScriptVm::new().expect("default VM should initialize");
+    let ud = vm
+        .lua()
+        .create_any_userdata(())
+        .expect("userdata creation should succeed");
+    vm.lua()
+        .globals()
+        .set("__test_ud", ud)
+        .expect("set __test_ud global");
+
+    vm.exec_chunk(
+        "lua4_stdlib_and_tags",
+        br#"
+            assert(os == nil)
+
+            local map_sum = 0
+            foreach({ a = 2, b = 3 }, function(k, v) map_sum = map_sum + v end)
+            assert(map_sum == 5)
+            local found = foreach({ a = 10, b = 20 }, function(k, v) if v == 20 then return k end end)
+            assert(found == "b")
+
+            local seq = { n = 3, 4, 5, 6 }
+            local seq_sum = 0
+            foreachi(seq, function(i, v) seq_sum = seq_sum + i * v end)
+            assert(seq_sum == (1 * 4 + 2 * 5 + 3 * 6))
+            local stop_i = foreachi(seq, function(i, v) if v == 5 then return i end end)
+            assert(stop_i == 2)
+
+            assert(dostring("return 6 * 7") == 42)
+            local u1, u2, u3 = unpack({ 10, 20, 30 })
+            assert(u1 == 10 and u2 == 20 and u3 == 30)
+            local u_sub1, u_sub2 = unpack({ 10, 20, 30, 40 }, 2, 3)
+            assert(u_sub1 == 20 and u_sub2 == 30)
+            local u_n1, u_n2 = unpack({ n = 2, "x", "y", "z" })
+            assert(u_n1 == "x" and u_n2 == "y")
+
+            local function add3(p, q, r) return p + q + r end
+            assert(call(add3, { 1, 2, 3 }) == 6)
+            assert(call(add3, 4, 5, 6) == 15)
+
+            assert(strbyte("A") == 65)
+            assert(strchar(65, 66) == "AB")
+            assert(strrep("ha", 3) == "hahaha")
+
+            assert(abs(sin(0)) < 1e-9)
+            assert(abs(cos(0) - 1) < 1e-9)
+            assert(abs(tan(0)) < 1e-9)
+            assert(abs(asin(0)) < 1e-9)
+            assert(abs(acos(1)) < 1e-9)
+            assert(abs(atan(0)) < 1e-9)
+            assert(abs(atan2(1, 1) - PI / 4) < 1e-9)
+            assert(sqrt(16) == 4)
+            assert(abs(log(exp(1)) - 1) < 1e-9)
+            assert(abs(log10(100) - 2) < 1e-9)
+            assert(abs(deg(rad(90)) - 90) < 1e-9)
+            assert(min(3, 1, 2) == 1)
+            assert(max(3, 1, 2) == 3)
+            randomseed(1234)
+            assert(type(random(1, 100)) == "number")
+
+            setglobal("__jx2_dyn_global", 123)
+            assert(getglobal("__jx2_dyn_global") == 123)
+            assert(globals()["__jx2_dyn_global"] == 123)
+
+            assert(date("%Y-%m-%d", 0) == "1970-01-01")
+            assert(date("%H:%M:%S %w %%", 0) == "00:00:00 4 %")
+            assert(strlen(date()) == 19)
+            assert(clock() >= 0)
+
+            assert(tag(nil) == 0)
+            assert(tag(42) == 1)
+            assert(tag(true) == 1)
+            assert(tag("hi") == 2)
+            assert(tag({}) == 3)
+            assert(tag(function() end) == 4)
+            assert(tag(__test_ud) == 5)
+
+            local custom = newtag()
+            local o = settag({}, custom)
+            assert(tag(o) == custom)
+
+            local gt = function(tbl, k) return "gt:" .. k end
+            local ix = function(tbl, k) return "ix:" .. k end
+            settagmethod(custom, "index", ix)
+            assert(gettagmethod(custom, "index") == ix)
+            assert(gettagmethod(custom, "gettable") == nil)
+            assert(o.foo == "ix:foo")
+            settagmethod(custom, "gettable", gt)
+            assert(gettagmethod(custom, "index") == ix)
+            assert(gettagmethod(custom, "gettable") == gt)
+            assert(o.foo == "gt:foo")
+            settagmethod(custom, "gettable", nil)
+            assert(o.foo == "ix:foo")
+            settagmethod(custom, "index", nil)
+            assert(o.foo == nil)
+
+            local log_set = {}
+            local st = function(tbl, k, v) %log_set.last = "st:" .. k .. "=" .. v end
+            local ni = function(tbl, k, v) %log_set.last = "ni:" .. k .. "=" .. v end
+            settagmethod(custom, "newindex", ni)
+            assert(gettagmethod(custom, "newindex") == ni)
+            assert(gettagmethod(custom, "settable") == nil)
+            o.bar = 1
+            assert(log_set.last == "ni:bar=1")
+            settagmethod(custom, "settable", st)
+            assert(gettagmethod(custom, "newindex") == ni)
+            assert(gettagmethod(custom, "settable") == st)
+            o.bar = 2
+            assert(log_set.last == "st:bar=2")
+            settagmethod(custom, "settable", nil)
+            o.bar = 3
+            assert(log_set.last == "ni:bar=3")
+            settagmethod(custom, "newindex", nil)
+            o.bar = 4
+            assert(o.bar == 4 and log_set.last == "ni:bar=3")
+        "#,
+    )
+    .expect("Lua 4.0 stdlib, date/clock, numeric tag(), and decoupled tag methods should pass");
 }
 
 #[test]
