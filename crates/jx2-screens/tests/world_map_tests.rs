@@ -748,7 +748,7 @@ fn build_region_c_bytes(blocked_cells: &[(usize, usize, i32)]) -> Vec<u8> {
 fn build_open_extracted_map_bytes(bounds: MapRegionRect) -> Vec<u8> {
     let (width, height) = bounds.grid_dimensions().expect("valid bounds");
     let total_cells = (width as usize) * (height as usize);
-    let mut out = Vec::with_capacity(20 + total_cells * 2);
+    let mut out = Vec::with_capacity(20 + total_cells * 2 + 6);
     out.extend_from_slice(&0i32.to_le_bytes());
     out.extend_from_slice(&bounds.left.to_le_bytes());
     out.extend_from_slice(&bounds.top.to_le_bytes());
@@ -757,6 +757,8 @@ fn build_open_extracted_map_bytes(bounds: MapRegionRect) -> Vec<u8> {
     for _ in 0..total_cells {
         out.extend_from_slice(&0i16.to_le_bytes());
     }
+    out.extend_from_slice(&0i16.to_le_bytes());
+    out.extend_from_slice(&0i32.to_le_bytes());
     out
 }
 

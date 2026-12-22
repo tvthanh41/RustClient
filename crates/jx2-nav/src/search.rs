@@ -34,6 +34,11 @@ pub enum MapTrafficKind {
     Label {
         content: String,
     },
+    /// `_Type = 2` `.spr` marker on minimap/world map (`0x00681dcc`, `0x00710aec`).
+    /// See docs/evidence/map-search-minimap-controls-dynamic-obstacles-contract.md.
+    Sprite {
+        path: String,
+    },
     Other {
         kind: i32,
         target_point: Option<(i32, i32)>,
@@ -232,6 +237,7 @@ impl WorldSearchCatalog {
                     1 => MapTrafficKind::Label {
                         content: item.content,
                     },
+                    2 => MapTrafficKind::Sprite { path: item.content },
                     _ => MapTrafficKind::Other {
                         kind: kind_id,
                         target_point: item.target_point,

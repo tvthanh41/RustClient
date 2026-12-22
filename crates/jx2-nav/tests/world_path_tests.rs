@@ -561,12 +561,15 @@ fn world_search_catalog_parses_map_npc_and_traffic_inis_and_queries() {
           1_Index=301\r\n\
           2_Type=1\r\n\
           2_Point=227,223\r\n\
-          2_Content=West Chengdu\r\n",
+          2_Content=West Chengdu\r\n\
+          3_Type=2\r\n\
+          3_Point=230,240\r\n\
+          3_Content=\\spr\\Ui3\\map\\flag.spr\r\n",
     );
 
     assert_eq!(catalog.map_count(), 2);
     assert_eq!(catalog.npc_count(), 2);
-    assert_eq!(catalog.traffic_count(), 2);
+    assert_eq!(catalog.traffic_count(), 3);
 
     assert_eq!(catalog.search_maps("cd").len(), 1);
     assert_eq!(catalog.search_maps("cd")[0].map_id, 300);
@@ -577,7 +580,7 @@ fn world_search_catalog_parses_map_npc_and_traffic_inis_and_queries() {
     assert_eq!(catalog.search_npcs(None, "merchant").len(), 1);
 
     let traffic = catalog.traffic_for_map(300);
-    assert_eq!(traffic.len(), 2);
+    assert_eq!(traffic.len(), 3);
     assert_eq!(
         traffic[0].kind,
         MapTrafficKind::Portal {
@@ -589,6 +592,12 @@ fn world_search_catalog_parses_map_npc_and_traffic_inis_and_queries() {
         traffic[1].kind,
         MapTrafficKind::Label {
             content: "West Chengdu".to_string(),
+        }
+    );
+    assert_eq!(
+        traffic[2].kind,
+        MapTrafficKind::Sprite {
+            path: r"\spr\Ui3\map\flag.spr".to_string(),
         }
     );
 }
@@ -611,4 +620,11 @@ fn real_settings_pak_loads_search_and_traffic_configs() {
         catalog.map_count() > 0 || catalog.npc_count() > 0 || catalog.traffic_count() > 0,
         "expected at least one real search/traffic table from settings PAKs"
     );
+    if catalog.traffic_count() > 0 {
+        let sprite_count = (0..=u16::MAX)
+            .flat_map(|id| catalog.traffic_for_map(id))
+            .filter(|e| matches!(e.kind, MapTrafficKind::Sprite { .. }))
+            .count();
+        assert!(sprite_count > 0, "expected _Type=2 sprite traffic entries");
+    }
 }

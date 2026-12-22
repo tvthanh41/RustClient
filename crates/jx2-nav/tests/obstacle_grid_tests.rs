@@ -537,6 +537,25 @@ fn encode_extracted_map(
     bytes
 }
 
+fn encode_region_graph(xs: &[i16], ys: &[i16], next_hop: &[i16]) -> Vec<u8> {
+    assert_eq!(xs.len(), ys.len());
+    let n = xs.len();
+    assert_eq!(next_hop.len(), n * n);
+    let mut out = Vec::with_capacity(2 + n * 4 + 4 + next_hop.len() * 2);
+    out.extend_from_slice(&(n as i16).to_le_bytes());
+    for &x in xs {
+        out.extend_from_slice(&x.to_le_bytes());
+    }
+    for &y in ys {
+        out.extend_from_slice(&y.to_le_bytes());
+    }
+    out.extend_from_slice(&(n as i32).to_le_bytes());
+    for &h in next_hop {
+        out.extend_from_slice(&h.to_le_bytes());
+    }
+    out
+}
+
 #[test]
 fn test_extracted_map_parse_column_major_rle_and_errors() {
     // 2x1 regions -> width = 32, height = 32, total_cells = 1024.
@@ -550,7 +569,8 @@ fn test_extracted_map_parse_column_major_rle_and_errors() {
     // - walkable (17,1) with val = 0x0020
     // - skip remaining 1024 - 546 = 478 blocked cells
     let tokens = [-3i16, 0, -28, -512, 0x0015, 0x0020, -478];
-    let bytes = encode_extracted_map(7, bounds, &tokens, &[0xDE, 0xAD, 0xBE, 0xEF]);
+    let graph = encode_region_graph(&[17, 17], &[0, 1], &[0, 1, 0, 1]);
+    let bytes = encode_extracted_map(7, bounds, &tokens, &graph);
 
     let parsed = ExtractedMap::parse(&bytes).expect("valid RLE extracted map should parse");
     assert_eq!(parsed.budget_scale, 7);
@@ -567,6 +587,23 @@ fn test_extracted_map_parse_column_major_rle_and_errors() {
     assert!(parsed.walkable[17 * h + 1]); // (gx=17, gy=1)
     assert!(!parsed.walkable[17 * h + 2]);
     assert_eq!(parsed.walkable.iter().filter(|&&w| w).count(), 3);
+    assert_eq!(parsed.cell_region_id(17, 0), 1);
+    assert_eq!(parsed.cell_weight(17, 0), 0x25);
+    assert_eq!(parsed.cell_region_id(17, 1), 2);
+    assert_eq!(parsed.cell_weight(17, 1), 0x20);
+    assert_eq!(parsed.next_hop_region(1, 2), Some(2));
+    assert_eq!(parsed.region_centroid(2), Some((17, 1)));
+
+    let mut with_extra_byte = bytes.clone();
+    with_extra_byte.push(0xFF);
+    assert!(matches!(
+        ExtractedMap::parse(&with_extra_byte),
+        Err(NavError::InvalidExtractedMap(_))
+    ));
+    assert!(matches!(
+        ExtractedMap::parse(&bytes[..bytes.len() - 1]),
+        Err(NavError::InvalidExtractedMap(_))
+    ));
 
     // Header shorter than 20 bytes -> InvalidExtractedMap
     assert!(matches!(
@@ -599,7 +636,7 @@ fn test_obstacle_grid_from_extracted_map_and_overlay_region() {
     let bounds = MapRegionRect::new(10, 20, 11, 20);
     // Mark (gx=0, gy=3) in region (10,20) and (gx=17, gy=0) -> region (11,20) local (1,0) walkable.
     let tokens = [-3i16, 0, -28, -512, 1, -479];
-    let bytes = encode_extracted_map(1, bounds, &tokens, &[]);
+    let bytes = encode_extracted_map(1, bounds, &tokens, &encode_region_graph(&[], &[], &[]));
     let extracted = ExtractedMap::parse(&bytes).expect("parse extracted map");
 
     let mut grid = ObstacleGrid::from_extracted_map(&extracted);
@@ -775,6 +812,47 @@ fn test_real_asset_extracted_map_parse_and_fullmap_astar() {
                 res.expansions > 0,
                 "expected A* to expand nodes, got 0 expansions"
             );
+        }
+    }
+}
+
+#[test]
+fn test_real_asset_extracted_map_region_graph_five_maps() {
+    if !Path::new(MAPS_PAK_PATH).exists() {
+        eprintln!("Skipping real-asset test: {MAPS_PAK_PATH} not found");
+        return;
+    }
+
+    let pak = PakArchive::open(MAPS_PAK_PATH).expect("open maps.pak");
+    for (map_id, expected_nodes) in [
+        (100u32, 88usize),
+        (150, 33),
+        (200, 86),
+        (300, 71),
+        (350, 57),
+    ] {
+        let path = format!(r"\maps\extracted_maps\Extracted_Map_{map_id}.map");
+        let raw = pak
+            .read_file(&path)
+            .unwrap_or_else(|e| panic!("read {path}: {e}"));
+        let parsed = ExtractedMap::parse(&raw).unwrap_or_else(|e| panic!("parse {path}: {e}"));
+        assert_eq!(parsed.region_count(), expected_nodes, "map {map_id}");
+        assert_eq!(
+            parsed.next_hop.len(),
+            expected_nodes * expected_nodes,
+            "map {map_id}"
+        );
+        assert!(parsed.region_centroid(1).is_some(), "map {map_id}");
+        for gx in 0..parsed.width {
+            for gy in 0..parsed.height {
+                let idx = parsed.cell_index(gx, gy).unwrap();
+                let w = parsed.cell_weight(gx, gy);
+                if parsed.walkable[idx] {
+                    assert!((0x20..=0x2f).contains(&w), "map {map_id} ({gx},{gy}) w={w}");
+                } else {
+                    assert_eq!(w, 0, "map {map_id} ({gx},{gy}) blocked weight");
+                }
+            }
         }
     }
 }
