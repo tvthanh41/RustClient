@@ -999,6 +999,7 @@ impl WorldSyncHandler {
                     apply_player_fields(entity, p);
                     world.bind_local_player_counterpart(key, p.player_id);
                     world.set_local_pk_value(p.player_id, p.aux_0c as i8);
+                    apply_player_normal_world_attrs(world, key, p);
                     self.stats.updated += 1;
                     self.apply_login_position(world, key, p);
                     return;
@@ -1021,6 +1022,7 @@ impl WorldSyncHandler {
                 if let Some(entity) = world.get_mut(key) {
                     apply_player_fields(entity, p);
                 }
+                apply_player_normal_world_attrs(world, key, p);
                 self.stats.updated += 1;
                 self.apply_login_position(world, key, p);
             }
@@ -1141,6 +1143,7 @@ impl WorldSyncHandler {
             Ok(key) => {
                 world.bind_local_player_counterpart(key, p.player_id);
                 world.set_local_pk_value(p.player_id, p.aux_0c as i8);
+                apply_player_normal_world_attrs(world, key, p);
                 self.stats.spawned += 1;
                 self.apply_login_position(world, key, p);
             }
@@ -1281,6 +1284,14 @@ impl WorldSyncHandler {
             entity.tong_flag = p.tong_flag;
             // `KNpc+0x1d8 == -1` custom text title mode when `(genre, detail) == (0xff, 0xffff)`.
             entity.custom_text_title_enabled = (p.tong_banner_raw & 0x00ff_ffff) == 0x00ff_ffff;
+            let masked = p.tong_banner_raw & 0x00ff_ffff;
+            entity.active_title = if masked == 0 {
+                None
+            } else if entity.custom_text_title_enabled {
+                Some((0xff, 0xffff))
+            } else {
+                Some((((masked >> 16) & 0xff) as u8, (masked & 0xffff) as u16))
+            };
         } else {
             entity.equipment.extra_slots = p.equipment.extra_slots;
             entity.tong_figure = 0;
@@ -1310,9 +1321,15 @@ impl WorldSyncHandler {
         }
 
         // State byte maps to initial SendCommand id (`0x004e3662..0x004e36f7`).
-        let mut initial_local_walk_attack: Option<DecodedAttackCommand> = None;
+        let mut initial_attack_cmd: Option<DecodedAttackCommand> = None;
         entity.initial_command_id = 0;
-        entity.initial_command_params = p.command_params;
+        entity.initial_command_params = [
+            p.command_params[0],
+            p.command_params[1],
+            p.command_params[2],
+            0,
+            0,
+        ];
         if let Some(command_id) = initial_doing_from_state_byte(p.state_byte) {
             entity.initial_command_id = command_id as u8;
             if command_id == 5 && p.command_params[0] == -1 {
@@ -1343,11 +1360,50 @@ impl WorldSyncHandler {
                     entity.last_skill_id = skill_id;
                     entity.last_skill_level = skill_level;
                     entity.last_attack_target = Some(decoded.target);
-                    initial_local_walk_attack = Some(decoded);
+                    initial_attack_cmd = Some(decoded);
                 } else {
                     entity.doing = NpcDoing::Stand;
                     entity.total_frames = 0;
                 }
+            } else if command_id == 3 {
+                entity.initial_command_params = p.command_params;
+                entity.doing = NpcDoing::Attack;
+                entity.cur_frame = 0;
+                entity.target_mps = None;
+                entity.active_cast = None;
+                entity.leap = None;
+                entity.rush = None;
+                entity.total_frames = resolve_npc_normal_initial_total_frames(
+                    entity,
+                    templates,
+                    command_id,
+                    NpcDoing::Attack,
+                    p.command_params[1],
+                );
+                let x = p.command_params[0];
+                let y = p.command_params[1];
+                let z = p.command_params[2] as u32;
+                let skill_id = (z & 0xffff) as u16;
+                let skill_level = ((z >> 16) & 0xff) as u8;
+                let target = if x == -1 {
+                    WireAttackTarget::EntityId(y as u32)
+                } else if x == -2 {
+                    WireAttackTarget::CursorToken(y)
+                } else {
+                    WireAttackTarget::GroundMps { x, y }
+                };
+                let decoded = DecodedAttackCommand {
+                    cmd_kind: NpcCommandKind::Attack,
+                    skill_id,
+                    skill_level,
+                    target,
+                    param4: p.command_params[3],
+                    param5: p.command_params[4],
+                };
+                entity.last_skill_id = skill_id;
+                entity.last_skill_level = skill_level;
+                entity.last_attack_target = Some(target);
+                initial_attack_cmd = Some(decoded);
             } else {
                 match doing_from_command_id(command_id) {
                     Some(doing) => {
@@ -1398,7 +1454,7 @@ impl WorldSyncHandler {
         if is_dead_or_corpse {
             world.clear_entity_persist_effects(p.id);
         }
-        if let Some(decoded) = initial_local_walk_attack {
+        if let Some(decoded) = initial_attack_cmd {
             apply_attack_cast_state(world, key, &decoded);
         }
         world.set_mount_aura(
@@ -1407,6 +1463,28 @@ impl WorldSyncHandler {
             p.mount_aura_flag_c4 != 0,
             p.mount_aura_word_c5,
         );
+        world.set_entity_attr(key, 0x99, i32::from(p.stats_3d_41[0]));
+        world.set_entity_attr(key, 0x9a, i32::from(p.stats_3d_41[1]));
+        let attr_2d = i16::from_le_bytes([p.stats_3d_41[2], p.stats_3d_41[3]]);
+        world.set_entity_attr(key, 0x2d, i32::from(attr_2d));
+        world.set_entity_attr(key, 0x9f, i32::from(p.stats_3d_41[4]));
+        let aux_i8 = p.aux_flags_57_5d[2] as i8;
+        let raw_u32 = u32::from_le_bytes([
+            p.aux_flags_57_5d[3],
+            p.aux_flags_57_5d[4],
+            p.aux_flags_57_5d[5],
+            p.aux_flags_57_5d[6],
+        ]);
+        let local_dw = world
+            .local_player
+            .and_then(|k| world.get(k))
+            .map(|e| e.dw_id);
+        let aux_u32 = if local_dw == Some(raw_u32) {
+            0
+        } else {
+            raw_u32
+        };
+        world.set_npc_res_aux(key, aux_i8, aux_u32);
 
         // Owner-list back-patch for Player kind (only fills unresolved master keys).
         if p.kind == 5 {
@@ -2633,6 +2711,20 @@ fn apply_player_state_flags(entity: &mut WorldEntity, flags: u16) {
         // Bit 0x1000 alternate part-slot selector (KNpc+0x3a18, 0x005f1cc0, U-8-3, TODO(FEAT-14-EQUIP)).
         entity.hidden_by_state_flag = flags & 0x1000 != 0;
     }
+}
+
+fn apply_player_normal_world_attrs(
+    world: &mut WorldState,
+    key: EntityKey,
+    p: &S2cPlayerNormalSync,
+) {
+    // See docs/evidence/world-entity-sync-fsm-and-tables-parity.md §2.1.
+    world.set_entity_attr(key, 0x38b0, i32::from(p.field_2f as i16));
+    world.set_entity_attr(key, 0x38c4, i32::from(p.field_33 as i16));
+    world.set_entity_attr(key, 0x38cc, p.stat_f9 as i32);
+    world.set_entity_attr(key, 0x38d4, p.stat_101 as i32);
+    world.set_entity_attr(key, 0x38d8, p.stat_109 as i32);
+    world.set_global_feature_flags(p.feature_flags);
 }
 
 /// Copies decoded player sync fields onto an existing local entity.

@@ -37,6 +37,24 @@ const MAX_MISSILE_CHAIN_DEPTH: u8 = 4;
 /// Maximum recursive depth for `FollowingSkillID` cast chains (`KNpc::OnAttack` `0x004a691d`).
 const MAX_FOLLOWING_CHAIN_DEPTH: u8 = 4;
 
+/// Bit masks for the 7 global feature flags latched from `S2C 0x23 +0xec`
+/// (`ds:0x9be5f9/fa/fb/fd/60a/610/614`). See docs/evidence/world-entity-sync-fsm-and-tables-parity.md.
+pub const FEATURE_FLAG_MASKS: [u16; 7] = [0x01, 0x02, 0x04, 0x10, 0x20, 0x40, 0x80];
+
+/// Decodes the 7 client-latched global feature flags from `S2C 0x23 +0xec`.
+#[must_use]
+pub const fn decode_feature_flags(word: u16) -> [bool; 7] {
+    [
+        word & 0x01 != 0,
+        word & 0x02 != 0,
+        word & 0x04 != 0,
+        word & 0x10 != 0,
+        word & 0x20 != 0,
+        word & 0x40 != 0,
+        word & 0x80 != 0,
+    ]
+}
+
 /// Origin of a position change, which selects the handover semantics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PositionSource {
@@ -415,6 +433,7 @@ pub struct WorldState {
     loaded_local_effect_3e: Option<String>,
     vfs: Option<Arc<VirtualFileSystem>>,
     skill_level_cache: HashMap<(u16, u8), Option<jx2_combat::SkillLevelData>>,
+    global_feature_flags: [bool; 7],
 }
 
 impl WorldState {
@@ -473,6 +492,7 @@ impl WorldState {
             loaded_local_effect_3e: None,
             vfs: None,
             skill_level_cache: HashMap::new(),
+            global_feature_flags: [false; 7],
         }
     }
 
@@ -2140,6 +2160,31 @@ impl WorldState {
         self.entity_attrs
             .get(&key)
             .and_then(|map| map.get(&attr_id).copied())
+    }
+
+    /// Updates the 7 global feature flags latched from `S2C 0x23 +0xec`.
+    pub fn set_global_feature_flags(&mut self, word: u16) {
+        self.global_feature_flags = decode_feature_flags(word);
+    }
+
+    /// Returns the 7 global feature flags latched from `S2C 0x23 +0xec` (public API for FEAT-13/15).
+    #[must_use]
+    pub fn global_feature_flags(&self) -> [bool; 7] {
+        self.global_feature_flags
+    }
+
+    /// Stores `KNpcRes::0x4fb870` aux parameters (`0x24 +0x59..+0x5d`) in entity attrs `0x10_2428`/`0x10_2429`.
+    pub fn set_npc_res_aux(&mut self, key: EntityKey, aux_i8: i8, aux_u32: u32) {
+        self.set_entity_attr(key, 0x10_2428, i32::from(aux_i8));
+        self.set_entity_attr(key, 0x10_2429, aux_u32 as i32);
+    }
+
+    /// Returns `(aux_i8, aux_u32)` stored by `set_npc_res_aux`, if present.
+    #[must_use]
+    pub fn npc_res_aux(&self, key: EntityKey) -> Option<(i8, u32)> {
+        let a = self.entity_attr(key, 0x10_2428)? as i8;
+        let b = self.entity_attr(key, 0x10_2429)? as u32;
+        Some((a, b))
     }
 
     /// Inserts an effect ID into `[KNpc+0xac0]` (`S2C 0x34` tag `0x6c`).

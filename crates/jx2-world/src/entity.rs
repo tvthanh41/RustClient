@@ -201,7 +201,6 @@ pub struct PlayerNormalSyncMirror {
     /// `TODO(FEAT-13-COMBAT)`: global feature-flag consumer (`ds:0x9be5f9..0x9be614`).
     pub feature_flags: u16,
     /// Player state word (`[player+0x6660]`).
-    /// `TODO(FEAT-13-COMBAT)`: player state-word consumer.
     pub player_word_ee: u16,
     /// Anti-addiction / playtime fatigue block (`S2C 0x23 +0xf0..+0xf9`).
     /// See `docs/evidence/trade-stall-screen-contract.md` §2.1.

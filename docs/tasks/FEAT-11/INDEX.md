@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 120 | 110 | 0 | 10 |
+| 120 | 111 | 0 | 9 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -149,7 +149,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 
 | Task | Title | Status |
 | :--- | :--- | :--- |
-| [TASK-11-08-01](Task-11-08-01.md) | Wire `S2C 0x23`/`0x24` unread fields (attrs, feature flags, aux, title, 5-param attack) & remove `entity.rs` stale TODO | [ ] Planned |
+| [TASK-11-08-01](Task-11-08-01.md) | Wire `S2C 0x23`/`0x24` unread fields (attrs, feature flags, aux, title, 5-param attack) & remove `entity.rs` stale TODO | [x] Completed |
 | [TASK-11-08-02](Task-11-08-02.md) | Wire `S2C 0x25` alive/run_mode resync, `S2C 0x26` params, `doing 22/23/24` FSM & stale TODOs | [ ] Planned |
 | [TASK-11-08-03](Task-11-08-03.md) | Wire `S2C 0x27` `cmd_state` live handlers (`2, 7, 8, 0x0a, 0x10..=0x14`) | [ ] Planned |
 | [TASK-11-08-04](Task-11-08-04.md) | Wire `S2C 0x58` `NpcPlayerSync` (`S2cNpcPlayerSync`) codec, remote `KPlayer` counterparts & resolve `TODO(FEAT-11-06-51)` | [ ] Planned |
