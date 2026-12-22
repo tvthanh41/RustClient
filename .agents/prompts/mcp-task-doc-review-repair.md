@@ -8,10 +8,10 @@ Use for Medium, High, or Critical findings from a diff audit. Apply the requeste
 | :--- | :--- | :--- |
 | `{{BRANCH}}` | Expected target branch in task headers, e.g. `feat/FEAT-23-full-legacy-parity` | Task doc `Branch:` line |
 | `{{AFFECTED_DOCS}}` | current relative paths of the primary task docs and linked docs affected by the submitted findings | Auditor / working tree |
-| `{{RELEVANT_FILES}}` | `Read map in .agents/tmp/doc-review/<TASK_ID>/01-facts.md` (+ `01b-pak.md` if UI) and `## Verified Source & PAK Facts Cache` in `06-audit-handoff.md` (read ranges only, max 150 lines/read) | Step 1 / Handoff |
+| `{{RELEVANT_FILES}}` | `Read map in .agents/tmp/doc-review/<TASK_ID>/01-facts.md` (includes `## PAK/INI Facts` if UI) and `## Verified Source & PAK Facts Cache` in `06-audit-handoff.md` (read ranges only, max 150 lines/read) | Step 1 / Handoff |
 | `{{UPSTREAM_TASK_DOCS}}` | relative paths of unmerged `[ ] Planned` tasks in `Depends on`, or `None` | Step 1 / Task doc |
-| `{{AUDIT_FINDINGS}}` | By file reference (never paste full blocks inline when a file exists): for Step 4 write `Read ## Open Findings and ## Closed Findings in .agents/tmp/doc-review/<TASK_ID>/06-audit-handoff.md (active IDs: <list>)`; for Stage 5 write `Read every finding block in <05-verify file paths> (IDs: <list>)` | Handoff / Stage 5 |
-| `{{FIX_REFERENCES}}` | Verified clarifications, failed check numbers, and prior ineffective edits for **ACTIVE OPEN IDs ONLY** (never include closed Stage 5 `V*` or already-verified Swarm IDs), or `None` | Coordinator ledger / clarifier |
+| `{{AUDIT_FINDINGS}}` | By file reference (never paste full blocks inline when a file exists): for Step 4 write `Read ## Open Findings and ## Closed Findings in .agents/tmp/doc-review/<TASK_ID>/06-audit-handoff.md (active IDs: <list>)`; for Stage 3 write `Read every finding block in .agents/tmp/doc-review/<TASK_ID>/05-verify.md (IDs: <list>)` | Handoff / Stage 3 |
+| `{{FIX_REFERENCES}}` | Verified clarifications, failed check numbers, and prior ineffective edits for **ACTIVE OPEN IDs ONLY** (never include closed Stage 3 `V*` or already-verified Swarm IDs), or `None` | Coordinator ledger / clarifier |
 | `{{FINAL_CHECKS}}` | Shared acceptance checks | Skill § Shared acceptance checks |
 
 ## Prompt
@@ -33,7 +33,7 @@ PRIOR FAILED ATTEMPTS & CLARIFICATIONS (active IDs only; supersedes earlier sugg
 {{FIX_REFERENCES}}
 
 CONTEXT BUDGET (mandatory — a bloated context produces wrong answers):
-1. Read the findings file and affected task doc(s) first. Use `01-facts.md`, `01b-pak.md`, and `06-audit-handoff.md` caches before opening raw source files.
+1. Read the findings file and affected task doc(s) first. Use `01-facts.md` (including `## PAK/INI Facts` if UI) and `06-audit-handoff.md` caches before opening raw source files.
 2. Never read a whole file longer than 400 lines. Read at most 150 lines per `read_file` call, centered on the symbol you need. Never re-read a range you already hold.
 3. No recursive directory listings. Never call `list_downstream_mcp_tools` on `rea`.
 

@@ -1,12 +1,12 @@
 # Staged Review — Shared Stage Rules (`{{STAGE_RULES}}`)
 
-Insert this `text` block at `{{STAGE_RULES}}` at the top of every staged MCP prompt (Stages 1–5). Fill `{{TASK_ID}}`, `{{STAGE_NAME}}` and `{{WORK_DIR}}` (`.agents/tmp/doc-review/<TASK_ID>`).
+Insert this `text` block at `{{STAGE_RULES}}` at the top of every staged MCP prompt (Stage 1 Facts+Plan, Stage 2 Draft, Stage 3 Unified Verify). Fill `{{TASK_ID}}`, `{{STAGE_NAME}}` and `{{WORK_DIR}}` (`.agents/tmp/doc-review/<TASK_ID>`).
 
 ```text
 @Gemini Local Workspace
 
 PROJECT: D:\Games\Volam\RustClient — pass `workspace_path: "D:\\Games\\Volam\\RustClient"` on every tool call. Do not switch branches. Never run `git add/commit/push/checkout/merge/reset/stash/restore`.
-STAGE: {{STAGE_NAME}} of the staged task-doc review for {{TASK_ID}}. Earlier stages ran in separate sessions. Their results exist ONLY in the files listed under INPUTS (stage work dir: `{{WORK_DIR}}`). Do this stage's work only; later stages do the rest.
+STAGE: {{STAGE_NAME}} of the staged task-doc review for {{TASK_ID}}. Earlier stages ran in separate sessions; their results exist ONLY in `{{WORK_DIR}}` files listed under INPUTS. Do this stage's work only.
 
 CONTEXT BUDGET (mandatory — a bloated context produces wrong answers):
 1. Open only the files and line ranges listed under INPUTS. Find anything else with `search_code` or `codegraph_explore`, then read only the returned range.

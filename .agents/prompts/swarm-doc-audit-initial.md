@@ -10,11 +10,11 @@ Use for Step 3 initial audit after Step 1 (`UPDATED` or `SPLIT`). Render only th
 | `{{MCP_STATUS}}` | `UPDATED` or `SPLIT` | Step 1 output |
 | `{{BRANCH}}` | Expected branch, e.g. `feat/FEAT-23-full-legacy-parity` | Phase 0 / Task doc |
 | `{{WORK_DIR}}` | Stage work dir `.agents/tmp/doc-review/<TASK_ID>` (where `06-audit-handoff.md` will be written on `CHANGES_REQUESTED`) | Step 1 Stage 0 |
-| `{{STAGE5_FILES}}` | Paths to Stage 5 verify files (`{{WORK_DIR}}/05-verify-*.md`), or `None` in legacy mode | Step 1 Stage 5 |
+| `{{VERIFY_FILE}}` | Path to Stage 3 unified verify file (`{{WORK_DIR}}/05-verify.md`), or `None` in legacy mode | Step 1 Stage 3 |
 | `{{PRIMARY_TASK_DOCS}}` | Bullet list of created/updated primary task docs (with line counts) to read in FULL | Step 1 `PRIMARY_TASK_DOCS` |
 | `{{CROSS_REF_AND_INDEX_FILES}}` | Bullet list of modified index/sibling/evidence-header files to inspect via `git diff` ONLY, or `None` | Step 1 `CROSS_REF_AND_INDEX_FILES` |
 | `{{REMOVED_FILES}}` | Deleted superseded planned task doc(s), or `None` | Step 1 `REMOVED_FILES` |
-| `{{INSPECTED_SOURCES}}` | Exact `Rust/Tests`, `Upstream Tasks`, and `PAK/Evidence` paths (or `01-facts.md` / `01b-pak.md` paths) from Step 1 | Step 1 `INSPECTED_SOURCES` |
+| `{{INSPECTED_SOURCES}}` | Exact `Rust/Tests`, `Upstream Tasks`, and `PAK/Evidence` paths (or `01-facts.md` path, which includes `## PAK/INI Facts` if UI) from Step 1 | Step 1 `INSPECTED_SOURCES` |
 | `{{PREEXISTING_DIRTY}}` | Pre-existing unrelated dirty files noted in Phase 0 (do not flag as out-of-scope), or `None` | Phase 0 |
 | `{{FINAL_CHECKS}}` | Shared acceptance checks | Skill § Shared acceptance checks |
 
@@ -26,7 +26,7 @@ You are the Entry-Level Readiness & Diff Auditor (initial audit `i = 0`) for `au
 TARGET:
 - Task(s): {{TARGET_IDS}} (MCP verdict: `{{MCP_STATUS}}`; expected branch: `{{BRANCH}}`)
 - Work dir (handoff target): `{{WORK_DIR}}`
-- Stage 5 verify outputs: {{STAGE5_FILES}}
+- Stage 3 unified verify output: {{VERIFY_FILE}}
 - Primary task docs (READ IN FULL):
 {{PRIMARY_TASK_DOCS}}
 - Cross-ref / index / evidence-header files (INSPECT VIA `git diff -- <path>` ONLY — do NOT read these files in full):
@@ -39,8 +39,8 @@ VERIFIED SOURCE MAP (use these exact targets instead of broad repo scans):
 
 STRICT READ BUDGET (minimize tokens):
 1. Run `git status --short` and `git diff --stat` once.
-2. Read the listed primary docs in full, plus `{{WORK_DIR}}/01-facts.md`, `{{WORK_DIR}}/01b-pak.md` (if present), and `{{STAGE5_FILES}}` (if not `None`). Use `01-facts.md`, `01b-pak.md`, and `## Verified Anchors` in `{{STAGE5_FILES}}` as your verified baseline for basic signatures, imports, test targets, and PAK rects — do NOT re-verify every already-anchored symbol or re-run PAK extraction scripts unless a claim is missing, ambiguous, or contradictory.
-3. Spend your live `read_file` budget on **high-risk seams**: edge-case control flow/borrows, test fixture ordering & intermediate states, UI/PAK cell occlusion & z-order, ripple into live tests and unmerged `Depends on` upstream task docs, and any Step lacking an exact `path:line` anchor in `{{STAGE5_FILES}}`. Read targeted symbol ranges only (max 150 lines per `read_file` call; never read a whole file >400 lines; use `git grep -n` for repo searches). Never re-read a range you already hold.
+2. Read the listed primary docs in full, plus `{{WORK_DIR}}/01-facts.md` (includes `## PAK/INI Facts` if UI) and `{{VERIFY_FILE}}` (if not `None`). Use `01-facts.md` and `## Verified Anchors` in `{{VERIFY_FILE}}` as your verified baseline for basic signatures, imports, test targets, and PAK rects — do NOT re-verify every already-anchored symbol or re-run PAK extraction scripts unless a claim is missing, ambiguous, or contradictory.
+3. Spend your live `read_file` budget on **high-risk seams**: edge-case control flow/borrows, test fixture ordering & intermediate states, UI/PAK cell occlusion & z-order, ripple into live tests and unmerged `Depends on` upstream task docs, and any Step lacking an exact `path:line` anchor in `{{VERIFY_FILE}}`. Read targeted symbol ranges only (max 150 lines per `read_file` call; never read a whole file >400 lines; use `git grep -n` for repo searches). Never re-read a range you already hold.
 4. Inspect cross-references and index arithmetic via `git diff -- <path>` only. Do NOT read process docs (`docs/05_TASK_CREATION.md`, `docs/02_TASK_EXECUTION_FRAMEWORK.md`, `docs/ENGINEERING_QUALITY_GATE.md`) in full — all active checks are below.
 5. Workspace boundary: strictly inside `D:\Games\Volam\RustClient` (plus read-only `D:\Games\Volam\Client-2021-Offline-Original` for PAK INI verification when needed). NEVER access `D:\Games\Volam\Dev2021\`.
 
@@ -49,7 +49,7 @@ AUDIT CHECKS:
 2. Compile-safe entry-level readiness (Hydrogen / DeepSeek Flash V4.1):
    - Every Step has exact file path, live symbol anchor, and compilable literal Rust code verified against live `crates/` and unmerged `Upstream Tasks` (signatures, `bool` vs `Result`/`Option`, `pub`/`pub(crate)` visibility for external `tests/`, and `clippy --lib -- -D warnings` `dead_code`/`unused_imports` traps).
    - Every removed/renamed field or behavior change (including hit-test guards, layout bindings, or API changes) accounts for ALL call-sites and affected tests in BOTH live `crates/` AND unmerged `Depends on` upstream task docs.
-   - If UI/PAK layouts are touched, verify real shipped PAK INI widget names, `_WndType` (`WndEdit` vs `WndText` vs untyped `WndWindow` vs `WndLabeledBtn` `$Label`), hidden config/backdrop sections, child-pad offsets, z-order/`move_to_top`/occlusion (check every test cell against all overlapping sibling widgets in `01b-pak.md`), and `SmartEsc` lifecycle.
+   - If UI/PAK layouts are touched, verify real shipped PAK INI widget names, `_WndType` (`WndEdit` vs `WndText` vs untyped `WndWindow` vs `WndLabeledBtn` `$Label`), hidden config/backdrop sections, child-pad offsets, z-order/`move_to_top`/occlusion (check every test cell against all overlapping sibling widgets in `01-facts.md` `## PAK/INI Facts`), and `SmartEsc` lifecycle.
    - Verify Windows PowerShell checks and apply these checks to every final slice, including inherited snippets and proposed fixes.
 {{FINAL_CHECKS}}
 3. Template, scope & scoped verification:
@@ -67,7 +67,7 @@ HANDOFF DOCUMENT (MANDATORY when `STATUS: CHANGES_REQUESTED`; skip when `APPROVE
 Write `{{WORK_DIR}}/06-audit-handoff.md` (max 160 lines) BEFORE replying to `@coordinator` so follow-up repair and audit rounds do NOT re-read already-verified files:
 - `# Audit Handoff — {{TARGET_IDS}}`
 - `## Verified Sections (DO NOT RE-AUDIT unless repair diff touches them)`: bullet list of `<doc>#<section>: <verified contract summary>` for every passing section.
-- `## Verified Source & PAK Facts Cache`: compact bullet list of `<path:line or PAK hash#section>: <exact verified signature, helper name, or widget rect/overlap fact>` discovered beyond `01-facts.md`/`01b-pak.md`.
+- `## Verified Source & PAK Facts Cache`: compact bullet list of `<path:line or PAK hash#section>: <exact verified signature, helper name, or widget rect/overlap fact>` discovered beyond `01-facts.md`.
 - `## Open Findings (Active Only)`: verbatim `F<n>` finding blocks from your reply.
 - `## Closed Findings (Regression Guards — 1 line each)`: `- None`
 
