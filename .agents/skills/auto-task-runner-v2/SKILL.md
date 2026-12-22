@@ -1,13 +1,13 @@
 ---
 name: auto-task-runner-v2
-description: Autonomously executes a module's tasks and sub-tasks using `gemini-web-bridge` MCP tasks for Implementation and Bug Fixes (every MCP task runs on Neon, regardless of complexity or review severity) and `swarm` Neon - High workers for Requirement Clarification and Code Review. Executor prompts are generated from the single template `.agents/prompts/mcp-task-implementation-template.md` with a strict structured output block. Trigger when the user asks to complete or run tasks for a specific item or module using v2 / MCP executors.
+description: Autonomously executes a module's tasks and sub-tasks using `gemini-web-bridge` MCP tasks for Implementation and Bug Fixes (every MCP task runs on Neon, regardless of complexity or review severity) and `swarm` Neon - High workers for Requirement Clarification and Code Review (Full Review on i=1, Git-snapshot Delta Re-Review on i>=2). Executor prompts come from `.agents/prompts/mcp-task-implementation-template.md` and swarm worker briefs from `.agents/prompts/swarm-worker-templates.md`. Trigger when the user asks to complete or run tasks for a specific item or module using v2 / MCP executors.
 ---
 
 # Autonomous Task Runner v2 (MCP Executor + Swarm Reviewer Protocol)
 
 When the user requests to complete the tasks and sub-tasks of a target item or module (e.g., `11-07`) with `auto-task-runner-v2`, act strictly as the **Coordinator**. Do not write implementation code or perform deep code reviews directly in the main conversation thread. Instead:
 - **Implement & Fix steps (Executors):** Submit tasks to the **`gemini-web-bridge`** MCP server (`submit_task` + `get_task_status`), with prompts generated from the **MCP Prompt Template** below.
-- **Clarification & Code Review steps:** Orchestrate with **`swarm`** (`Neon - High`), keeping the exact same protocol as `auto-task-runner`.
+- **Clarification & Code Review steps:** Orchestrate with **`swarm`** (`Neon - High`), using standardized briefs from [`.agents/prompts/swarm-worker-templates.md`](../../prompts/swarm-worker-templates.md) (Full Review on `i = 1`, incremental Delta Re-Review via Git snapshot on `i >= 2`).
 
 > **Important:** Do **NOT** use `invoke_subagent` for this skill. Always use `gemini-web-bridge` for Executors and `swarm` for Clarification/Review.
 
@@ -25,8 +25,9 @@ Before running any sub-task, run the following startup sequence:
    - Call `swarm(action="models", all=true)` and resolve **Neon - High** (exact match for Neon High).
    - If `Neon - High` cannot be unambiguously matched, **STOP** and ask the user.
 
-3. **Load the MCP prompt template:**
-   - Read [`.agents/prompts/mcp-task-implementation-template.md`](../../prompts/mcp-task-implementation-template.md) once. If the file is missing or lacks **Template A — Implement** / **Template B — Fix review issues**, **STOP** and report to the user.
+3. **Load both prompt template files:**
+   - Read [`.agents/prompts/mcp-task-implementation-template.md`](../../prompts/mcp-task-implementation-template.md) once. If missing or lacking **Template A — Implement** / **Template B — Fix review issues**, **STOP** and report to the user.
+   - Read [`.agents/prompts/swarm-worker-templates.md`](../../prompts/swarm-worker-templates.md) once. If missing or lacking **Template C**, **Template D1**, or **Template D2**, **STOP** and report to the user.
 
 4. **Summary & Git Branch Safety Check:**
    - Print a 1-line summary of the verified mappings (e.g., `MCP Executor: <Neon> | Swarm Reviewer/Clarifier: <Neon - High>`).
@@ -39,8 +40,9 @@ Before running any sub-task, run the following startup sequence:
    - Identify all pending sub-tasks (unfinished rows in `INDEX.md` and/or incomplete `[ ]` items in the task document).
    - Process them sequentially, one sub-task at a time, using counter `<n>` (`1, 2, 3...`).
 2. **Swarm Hygiene (Clarifier & Reviewer):**
-   - Always pass `workspace: "inherit"`, never pass `fork`, and use valid names (`clarify-<n>`, `review-<n>-<i>`).
-   - Immediately `swarm(action="kill", name=...)` as soon as the worker's reply is processed.
+   - Always pass `workspace: "inherit"`, never pass `fork`, and use valid names (`clarify-<n>`, `review-<n>` — or `review-<n>-<i>` if spawning fresh workers).
+   - **Clarifier (`clarify-<n>`):** Immediately `swarm(action="kill", name="clarify-<n>")` as soon as the reply is processed.
+   - **Reviewer (`review-<n>`):** Prefer keeping the same `review-<n>` worker alive across fix iterations so `i >= 2` runs as a stateful Delta Re-Review without re-reading the task doc; call `swarm(action="kill", name="review-<n>")` immediately once `STATUS: APPROVED` is received or the 3-iteration guardrail halts execution. (If a fresh worker `review-<n>-<i>` must be spawned for `i >= 2`, kill the previous worker and keep `[OPTIONAL: FRESH_WORKER_HEADER]` in Template D2.)
 3. **MCP Polling & Approval Hygiene (`gemini-web-bridge`):**
    - Always submit with `wait: false`, `strict_model: true`, and `close_tab_on_complete: true` (to avoid leaving stale Chrome tabs open).
    - Poll `get_task_status(task_id=..., since_revision=..., wait_ms=30000)`, updating `since_revision` to `next_revision` after each poll until `status` is `"completed"` or `"failed"`.
@@ -65,7 +67,7 @@ The template is the only home of the executor prompt wording, its worker rules, 
    | :--- | :--- | :--- |
    | Step 1 — Implement | **Template A — Implement** | Delete `CLARIFICATIONS`. Keep `RE` only when `docs/REVERSE_ENGINEERING_WORKFLOW.md` is selected in **Additional Reference Docs** below; otherwise delete it. |
    | Step 2 — Resubmit after clarification | **Template A — Implement** | Keep `CLARIFICATIONS`, filled with the clarifier's Q→A pairs. `RE` as in Step 1. |
-   | Step 4 — Fix review issues | **Template B — Fix review issues** | — |
+   | Step 4 — Fix review issues | **Template B — Fix review issues** | Keep `CLARIFICATIONS` if Step 2 ran earlier for this sub-task; otherwise delete it. |
 
 2. **Fill every `{{PLACEHOLDER}}`** per the template's *Placeholder guide*, taking values from the sub-task's task document (title, `Goal`, `Branch`, `Evidence`, `Steps`/`Files`, `Done when`) and, for Step 4, from the reviewer's verdict and previous executor results. Set `{{REFERENCE_DOCS}}` to the sentence built per **Additional Reference Docs** below, or delete that line if no doc matches.
 3. **Token optimization:** pass paths, never pasted file contents; keep `{{SCOPE}}` to 1–2 lines; `{{VERIFICATION_COMMANDS}}` lists only the scoped commands from the task's `Done when` (per `docs/ENGINEERING_QUALITY_GATE.md` §8 — never `cargo test --workspace` or `cargo clippy --workspace --all-targets` on routine sub-tasks).
@@ -83,7 +85,7 @@ Before Step 1 of each sub-task, classify the sub-task from its task document (ti
 
 | Doc | Include when the sub-task... | Description to place in the prompt (verbatim) |
 | :--- | :--- | :--- |
-| `docs/ENGINEERING_QUALITY_GATE.md` | changes production code or tests (default for every implementation/fix run that touches code) | `Definition of Done (5 questions), wiring proof, invariant scanning, single source of truth, forbidden fake-test patterns, seam bugs, and §8 scoped verification policy.` |
+| `docs/ENGINEERING_QUALITY_GATE.md` | changes production code or tests (default for every implementation/fix run that touches code) | `Definition of Done (5 questions), wiring proof, invariant scanning, single source of truth, forbidden fake-test patterns, seam bugs, and §8 scoped verification policy (consult only if a rule in EXECUTION RULES #5 is ambiguous or for seam-test patterns).` |
 | `docs/REVERSE_ENGINEERING_WORKFLOW.md` | requires reverse engineering of legacy binaries/packets/data files, or creates/amends a `docs/evidence/` file from binary analysis (RE tag, mentions `z_unpacked.exe`, `Shiina.dll`, `Engine.dll`, Ghidra, Frida, offsets, etc.) | `Mandatory RE protocol: binary inventory, canonical z_unpacked.exe, packing-evidence rules, multi-encoding (ASCII/UTF-16LE/GBK) scans, and the negative-result rule (never conclude "does not exist" without it).` |
 | `docs/03_REVIEW_PROCESS.md` | is itself a review/audit of another completed task's output | `How to review one task's output: what to check, finding triage, no standalone review documents, and how to log the pass or the opened remediation tasks.` |
 | `docs/04_FEATURE_REVIEW_PROCESS.md` | is a whole-feature review/audit (e.g., pre-merge feature audit) | `How to audit a whole feature: required inputs, audit passes, the feature review record output, and closure before the merge decision.` |
@@ -91,6 +93,14 @@ Before Step 1 of each sub-task, classify the sub-task from its task document (ti
 
 - **Prompt format:** render the selection as one sentence substituted for `{{REFERENCE_DOCS}}`: `Additional reference docs (read only the sections you need): <path> — <description>; <path> — <description>.`
 - **Selection rules:** never include a doc whose condition does not match (per `AGENTS.md`, reading process docs written for other roles is a defect). Review and task-creation sub-tasks usually combine `03`/`04` with `05`. If no doc matches, delete the `{{REFERENCE_DOCS}}` line entirely.
+
+## Swarm Prompt Templates (Single Source)
+
+Every `swarm` worker brief (Step 2 Clarifier, Step 3 Full Review `i = 1`, Step 3 Delta Re-Review `i >= 2`) **MUST** be generated from:
+
+> **[`.agents/prompts/swarm-worker-templates.md`](../../prompts/swarm-worker-templates.md)**
+
+Do not improvise reviewer or clarifier instructions in prose; fill all placeholders per its *Placeholder guide* and remove unused `[OPTIONAL: ...]` blocks before sending.
 
 ## Sub-Task Execution Loop
 
@@ -107,30 +117,42 @@ For each pending sub-task `<n>`, execute the following state machine:
 - **Poll:** Poll `get_task_status` until `completed` or `failed`, then parse `final_result`.
 
 ### Step 2: Requirement Clarification (`swarm` `Neon - High`) — *Conditional*
-- **Trigger:** MCP executor returns `STATUS: NEEDS_CLARIFICATION`.
-- **Action:** Spawn `swarm(action="add", name="clarify-<n>", model=<Neon - High>, workspace="inherit", brief=...)`.
-- **Brief Payload:** The executor's specific questions + file paths to the relevant feature spec, evidence files, or architecture docs.
-- **Instruction to Clarifier:** Read-only (do **not** edit files). Answer the questions concisely based strictly on the project specifications and reply to `@coordinator`. If the specifications cannot answer a question, say so explicitly instead of guessing.
-- **Cleanup & Resume:** Call `swarm(action="kill", name="clarify-<n>")`. If any question remains unanswerable from the specifications, **STOP** and ask the user. Otherwise submit a fresh MCP `submit_task` (same `<Neon>` model and the same `wait` / `strict_model` / `close_tab_on_complete` values) whose `prompt` is **Template A — Implement** filled exactly as in Step 1 (same `{{REFERENCE_DOCS}}`), with the `CLARIFICATIONS` block kept and filled with Neon's Q→A pairs, and poll until completion.
+- **Trigger:** MCP executor returns `STATUS: NEEDS_CLARIFICATION` (from either Step 1 or Step 4).
+- **Action:** Spawn `swarm(action="add", name="clarify-<n>", model=<Neon - High>, workspace="inherit", brief=...)` using **Template C — Requirement Clarifier** from `.agents/prompts/swarm-worker-templates.md`.
+- **Cleanup & Resume:** Call `swarm(action="kill", name="clarify-<n>")` immediately after parsing the reply.
+  - If `STATUS` is `PARTIAL` or `UNANSWERABLE` (any question cannot be answered from specs), **STOP** and ask the user.
+  - Otherwise, store/append the Q→A pairs as the sub-task's active `CLARIFICATIONS` (reused for both Step 1 resubmission and any later Step 4 fix runs) and resubmit the interrupted MCP step on `<Neon>` with `CLARIFICATIONS` populated (Step 1 uses **Template A**; Step 4 uses **Template B** without incrementing the fix counter `<i>`).
 
-### Step 3: Code Review (`swarm` `Neon - High`)
-- **Trigger:** MCP executor (or fix task) returns `STATUS: COMPLETED`. Track review iteration `<i>` starting at `1`.
-- **Action:** Spawn `swarm(action="add", name="review-<n>-<i>", model=<Neon - High>, workspace="inherit", brief=...)`.
-- **Brief Payload:** `<task_file_path>`, sub-task acceptance criteria, `MODIFIED_FILES` from the executor, `VERIFICATION` output, any `NOT FIXED` lines from a previous fix run's `NOTES`, and pointer to `docs/03_REVIEW_PROCESS.md` & `docs/ENGINEERING_QUALITY_GATE.md` (if present in the repo).
-- **Instruction to Reviewer:** Read-only (do **not** modify source files). Inspect `git diff` and the modified files for bugs, edge cases, missing callers/wiring, adherence to acceptance criteria, and **verification scope completeness** (confirm every modified module, sibling test target, and downstream public-API consumer was tested; do **not** run `cargo test --workspace`). Also confirm the `Log` section of the task doc (`<task_file_path>`) is updated and accurate. Reply to `@coordinator` with strictly `STATUS: APPROVED` or `STATUS: CHANGES_REQUESTED`. When returning `STATUS: CHANGES_REQUESTED`, include `MAX_SEVERITY: CRITICAL | HIGH | MEDIUM | LOW` and an itemized list of issues/bugs with each item tagged by severity (`[CRITICAL]`, `[HIGH]`, `[MEDIUM]`, or `[LOW]`).
-- **Cleanup:** Once the verdict is received, call `swarm(action="kill", name="review-<n>-<i>")`.
+### Step 3: Code Review (`swarm` `Neon - High` — Full on `i = 1`, Delta on `i >= 2`)
+- **Trigger:** MCP executor returns `STATUS: COMPLETED`. Track review iteration `<i>` starting at `1`.
+- **Iteration `i = 1` (Full Review — Template D1):**
+  - Spawn `swarm(action="add", name="review-<n>", model=<Neon - High>, workspace="inherit", brief=...)` filled from **Template D1 — Full Code Review** in `.agents/prompts/swarm-worker-templates.md` (include `CLARIFICATIONS` if Step 2 ran).
+  - Follows `docs/03_REVIEW_PROCESS.md` §2 (pre-commit adaptation): review against `{{TASK_FILE}}` only — do **not** point the reviewer at `docs/ENGINEERING_QUALITY_GATE.md` or evidence files.
+  - **Severity Gating:** Only `CRITICAL`, `HIGH`, or `MEDIUM` defects return `STATUS: CHANGES_REQUESTED` with stable `[ISS-N]` IDs, `<path>:<line>`, and `Pass when:` criteria. `LOW` doc/comment-only nits are recorded in `ADVISORY_NOTES` with `STATUS: APPROVED`.
+- **Iteration `i >= 2` (Delta Re-Review — Template D2):**
+  - **Do NOT re-read the entire task or full `git diff` from scratch.**
+  - Send **Template D2 — Delta Re-Review** (with `{{SNAPSHOT_REV}}`, `{{FIX_MODIFIED_FILES}}`, `{{OPEN_ISSUES}}`, `{{FIX_NOTES}}`, and latest `{{VERIFICATION_SUMMARY}}`) as a follow-up to the existing `review-<n>` worker (delete `[OPTIONAL: FRESH_WORKER_HEADER]`). If a fresh worker `review-<n>-<i>` must be spawned, keep `[OPTIONAL: FRESH_WORKER_HEADER]`.
+  - Reviewer checks ONLY closure of open `ISS-*` items and `CRITICAL`/`HIGH` regressions in `git diff {{SNAPSHOT_REV}}` (anti-nitpick lock prevents new `LOW`/`MEDIUM` nits on untouched code).
+- **Cleanup:**
+  - If `STATUS: APPROVED`: immediately `swarm(action="kill", name="review-<n>")` (or `review-<n>-<i>`) and proceed to **Step 5**.
+  - If `STATUS: CHANGES_REQUESTED`: keep `review-<n>` alive (for stateful `i + 1` follow-up) unless the 3-iteration guardrail in Step 4 triggers, in which case kill it before halting.
 
 ### Step 4: Bug Fix Loop (MCP Executor <-> `swarm` `Neon - High` reviewer)
 - **Trigger:** Reviewer returns `STATUS: CHANGES_REQUESTED`.
 - **Model:** Always `<Neon>`, for every fix iteration and every `MAX_SEVERITY` (no escalation).
-- **Guardrail:** Enforce a strict limit of **3 fix iterations** (`<i> = 1..3`) per sub-task. If the sub-task still receives `STATUS: CHANGES_REQUESTED` after the 3rd fix attempt's review, **halt execution immediately** and report the unresolved issues to the user for manual intervention.
+- **Guardrail:** Enforce a strict limit of **3 fix iterations** (`<i> = 1..3`) per sub-task. If the sub-task still receives `STATUS: CHANGES_REQUESTED` after the 3rd fix attempt's review (`review i = 4`), kill the active reviewer, **halt execution immediately**, and report the unresolved `ISS-*` items to the user for manual intervention.
+- **Git Snapshot (MANDATORY before every Step 4 submit):**
+  - If the working tree has new untracked files from Step 1 or a prior fix, mark them intent-to-add first: `git add -N <untracked_files>`.
+  - Capture the pre-fix tree without modifying the working tree or stash list: `$SNAPSHOT_REV = git stash create` (if empty because nothing is dirty, fall back to `HEAD`). Save `$SNAPSHOT_REV` for Step 3 (`i + 1`).
 - **Action:** Call `submit_task` on `gemini-web-bridge` with:
   - `model`: `<Neon>`
   - `wait`: `false`
   - `strict_model`: `true`
   - `close_tab_on_complete`: `true`
-  - `prompt`: **Template B — Fix review issues**, filled per **MCP Prompt Template** above, with `{{REVIEW_ISSUES}}` = the reviewer's itemized list with severity tags (verbatim), `{{MODIFIED_FILES}}` = the union of `MODIFIED_FILES` from all previous executor runs on this sub-task, and `{{FIX_ITERATION}}` = `<i>`.
-- **Poll & Re-Review:** Poll `get_task_status` until completion, parse `final_result`, and loop back to **Step 3** (`<i> + 1`).
+  - `prompt`: **Template B — Fix review issues**, filled per **MCP Prompt Template** above, with `{{REVIEW_ISSUES}}` = the reviewer's open `ISSUES` list (`[ISS-N][SEVERITY] ... | Pass when: ...`, verbatim), `{{MODIFIED_FILES}}` = the union of `MODIFIED_FILES` across all prior executor runs on this sub-task, `{{FIX_ITERATION}}` = `<i>`, and `CLARIFICATIONS` kept if Step 2 ran earlier for this sub-task.
+- **Poll & Route:** Poll `get_task_status` until completion and parse `final_result`:
+  - If `STATUS: NEEDS_CLARIFICATION`: route to **Step 2 (Clarifier)** without incrementing `<i>`.
+  - If `STATUS: COMPLETED`: update the union of modified files, record this run's `FIX_MODIFIED_FILES`, `NOTES`, and `VERIFICATION`, and loop back to **Step 3** (`<i> + 1`, Delta Re-Review using `$SNAPSHOT_REV`).
 
 ### Step 5: Update Task Tracking (Coordinator)
 - **Trigger:** Reviewer returns `STATUS: APPROVED`.
@@ -147,4 +169,4 @@ For each pending sub-task `<n>`, execute the following state machine:
      - `git commit -m "feat(FEAT-XX): <concise sub-task summary>"` (or `fix(FEAT-XX): ...` for bug-fix tasks).
   4. Never run `git push` or `git merge` into `main` without explicit user consent.
   5. Output a concise 1–2 line progress update in the main thread naming the commit short SHA and exact models used (e.g., `✓ Completed <sub-task> (<short-sha>) [Executor: <mcp-model> | Reviewer: <swarm-model>]`).
-  6. Proceed immediately to the next pending sub-task until the entire requested item is finished, then present a final completion summary to the user.
+  6. Proceed immediately to the next pending sub-task until the entire requested item is finished, then present a final completion summary to the user. *(Invoking `auto-task-runner-v2` is an explicit user override of `AGENTS.md`'s per-task pause; the Feature Completion Gate before merge to `main` remains mandatory.)*

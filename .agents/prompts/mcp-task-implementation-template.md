@@ -15,15 +15,7 @@ does the review, ticks `Done when`, updates `INDEX.md`/`MASTER_TASK_INDEX.md`, a
 2. Replace every `{{PLACEHOLDER}}` using the **Placeholder guide**.
 3. Keep or delete the `[OPTIONAL: …]` blocks (delete the markers too).
 4. Check that no `{{` or `[OPTIONAL` is left in the prompt.
-5. Submit with `wait: false`, `strict_model: true`, `close_tab_on_complete: true`, and the model
-   from the task's `Complexity` line:
-
-   | Task `Complexity` | Model |
-   | :--- | :--- |
-   | `[Complexity: Medium]` | `<Hydrogen>` |
-   | `[Complexity: High]` | `<Neon>` |
-   | contains `do not assign to Hydrogen` | `<Neon>` |
-   | Fix run with `MAX_SEVERITY` HIGH/CRITICAL | escalate one level: Hydrogen → Neon → Carbon (or stay Neon) |
+5. Submit with `wait: false`, `strict_model: true`, `close_tab_on_complete: true`, and `<Neon>` (per `auto-task-runner-v2/SKILL.md`, every MCP executor run uses `<Neon>` regardless of the task's `Complexity` field or review severity; never use Hydrogen or Carbon).
 
 ## Placeholder guide
 
@@ -40,16 +32,16 @@ does the review, ticks `Done when`, updates `INDEX.md`/`MASTER_TASK_INDEX.md`, a
 | `{{VERIFICATION_COMMANDS}}` | Bullet list (`- \`cmd\``) of scoped commands & sweep checks from `Done when` (crate `--lib`, each `--test <target>`, scoped clippy, `cargo fmt -p`, downstream `cargo check`, grep sweeps) | Task doc `Done when` |
 | `{{REFERENCE_DOCS}}` | The reference-doc sentence built per the skill's **Additional Reference Docs** table (see below), or delete the line | `auto-task-runner-v2/SKILL.md` |
 | `{{DATE}}` | Today, `YYYY-MM-DD` (for the Log line) | — |
-| `{{MODEL_NAME}}` | Exact MCP model name assigned to this run (e.g. `4 Hydrogen`, `4 Neon`) | Phase 0 model resolution |
-| `{{CLARIFICATIONS}}` | Template A rerun only: numbered Q→A pairs from the clarifier | Clarifier reply |
-| `{{REVIEW_ISSUES}}` | Template B only: itemized issues with `[SEVERITY]` tags, verbatim from the reviewer | Reviewer reply |
-| `{{MODIFIED_FILES}}` | Template B only: `MODIFIED_FILES` from the previous executor run | Previous `final_result` |
+| `{{MODEL_NAME}}` | Exact MCP model name assigned to this run (e.g. `4 Neon`) | Phase 0 model resolution |
+| `{{CLARIFICATIONS}}` | Template A rerun & Template B (when Step 2 ran): numbered Q→A pairs from the clarifier | Clarifier reply |
+| `{{REVIEW_ISSUES}}` | Template B only: itemized issues with `[ISS-N][SEVERITY]` tags and `Pass when:` criteria, verbatim from the reviewer | Reviewer reply |
+| `{{MODIFIED_FILES}}` | Template B only: union of relative file paths modified by previous executor runs on this sub-task | Coordinator tracking |
 | `{{FIX_ITERATION}}` | Template B only: `1`, `2`, or `3` (max 3) | Your counter |
 
 **`{{REFERENCE_DOCS}}` quick picks** (paths + descriptions only, never pasted contents):
 
 - Any task touching code/tests (default):
-  `Additional reference docs (read only the sections you need): docs/ENGINEERING_QUALITY_GATE.md — Definition of Done (5 questions), wiring proof, invariant scanning, single source of truth, forbidden fake-test patterns, seam bugs, and §8 scoped verification policy.`
+  `Additional reference docs (read only the sections you need): docs/ENGINEERING_QUALITY_GATE.md — Definition of Done (5 questions), wiring proof, invariant scanning, single source of truth, forbidden fake-test patterns, seam bugs, and §8 scoped verification policy (consult only if a rule in EXECUTION RULES #5 is ambiguous or for seam-test patterns).`
 - Task also needs RE (tag `[RE — …]`, mentions VAs/`z_unpacked.exe`/Ghidra/Frida): append
   `; docs/REVERSE_ENGINEERING_WORKFLOW.md — Mandatory RE protocol: binary inventory, canonical z_unpacked.exe, packing-evidence rules, multi-encoding (ASCII/UTF-16LE/GBK) scans, and the negative-result rule (never conclude "does not exist" without it).`
   and keep the `[OPTIONAL: RE]` block.
@@ -62,7 +54,7 @@ does the review, ticks `Done when`, updates `INDEX.md`/`MASTER_TASK_INDEX.md`, a
 @Gemini Local Workspace
 
 TARGET:
-- Project: D:\Games\Volam\RustClient (pass `workspace_path: "D:\\Games\\Volam\\RustClient"` on every tool call)
+- Project: D:\Games\Volam\RustClient (call `set_workspace` once first, or pass `workspace_path: "D:\\Games\\Volam\\RustClient"` on tool calls)
 - Branch: `{{BRANCH}}` (verify via `git branch --show-current`; never switch branches or touch `main`)
 - Task: {{TASK_ID}} — {{TASK_TITLE}}
 
@@ -121,16 +113,21 @@ NOTES: <1-2 line summary, including any "Do NOT touch" issues you noticed but le
 @Gemini Local Workspace
 
 TARGET:
-- Project: D:\Games\Volam\RustClient (pass `workspace_path: "D:\\Games\\Volam\\RustClient"` on every tool call)
+- Project: D:\Games\Volam\RustClient (call `set_workspace` once first, or pass `workspace_path: "D:\\Games\\Volam\\RustClient"` on tool calls)
 - Branch: `{{BRANCH}}` (verify via `git branch --show-current`; never switch branches or touch `main`)
 - Task: Fix review issues for {{TASK_ID}} — {{TASK_TITLE}} (fix iteration {{FIX_ITERATION}} of 3)
 
 CONTEXT:
 - Rust rebuild of the legacy Kingsoft "Vo Lam Truyen Ky 2" (JX2) game client; Cargo workspace under `crates/`.
-- Previous implementation is uncommitted in the working tree; inspect it with `git diff` and `git status`.
+- Previous implementation is uncommitted in the working tree; inspect ONLY the affected files/lines cited in REVIEW ISSUES (e.g., `git diff -- <affected_files>`) — do not dump the full `git diff` unless needed.
 - Ticket (spec): `{{TASK_FILE}}` | Evidence: {{EVIDENCE_FILES}}
-- Files modified by previous run: {{MODIFIED_FILES}}
+- Files modified by previous runs: {{MODIFIED_FILES}}
 {{REFERENCE_DOCS}}
+
+[OPTIONAL: CLARIFICATIONS — keep only if Step 2 ran for this sub-task]
+CLARIFICATIONS (binding decisions from Step 2 — treat as part of the ticket):
+{{CLARIFICATIONS}}
+[/OPTIONAL]
 
 REVIEW ISSUES TO FIX (all of them, highest severity first):
 {{REVIEW_ISSUES}}
@@ -156,5 +153,5 @@ VERIFICATION:
 - <command run>: <PASS | FAIL> (<short 1-line summary, e.g. "42 passed, 0 failed">)
 QUESTIONS:
 - <question 1 (only if STATUS: NEEDS_CLARIFICATION, otherwise "None")>
-NOTES: <one line per review issue: "<issue id/summary>: FIXED | NOT FIXED (<reason>)">
+NOTES: <one line per review issue: "[ISS-1]: FIXED | NOT FIXED (<reason>)">
 ```
