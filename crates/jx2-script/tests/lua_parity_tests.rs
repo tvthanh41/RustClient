@@ -317,3 +317,28 @@ fn tabfile_and_inifile_load_reject_path_traversal_drive_prefix_and_nul() {
     )
     .expect("unsafe TabFile_Load / IniFile_Load paths must all return 0");
 }
+
+#[test]
+fn bound_vfs_include_executes_inside_exec_script_and_clears_on_unbind() {
+    let dir = TempVfsDir::new("bound_vfs_include");
+    dir.write_bytes("inc.lua", b"INC_VAL = 42\n");
+
+    let vfs = Arc::new(
+        VirtualFileSystem::init(VfsConfig {
+            root_dir: dir.path.clone(),
+            package_ini_name: "package.ini".to_owned(),
+            find_mode: FindFileMode::DiskFirst,
+        })
+        .expect("VFS init"),
+    );
+
+    let mut rt = ShortcutRuntime::new().expect("runtime init");
+    rt.bind_vfs(vfs);
+    assert!(rt
+        .exec_script("Include('\\\\inc.lua'); assert(INC_VAL == 42)")
+        .is_ok());
+
+    rt.unbind_vfs();
+    assert!(rt.exec_script("assert(Include == nil)").is_ok());
+    assert!(rt.exec_script("Include('\\\\inc.lua')").is_err());
+}

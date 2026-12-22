@@ -266,10 +266,12 @@ impl ShortcutRuntime {
     }
 
     pub fn bind_vfs(&mut self, vfs: Arc<VirtualFileSystem>) {
+        self.vm.set_bound_vfs(Some(Arc::clone(&vfs)));
         self.world_state.borrow_mut().vfs = Some(vfs);
     }
 
     pub fn unbind_vfs(&mut self) {
+        self.vm.set_bound_vfs(None);
         self.world_state.borrow_mut().vfs = None;
     }
 

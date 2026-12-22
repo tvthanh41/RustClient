@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -26,6 +26,7 @@ pub struct ScriptVm {
     max_instructions: u32,
     instr_count: Arc<AtomicU32>,
     instr_exceeded: Arc<AtomicBool>,
+    bound_vfs: RefCell<Option<Arc<VirtualFileSystem>>>,
 }
 
 impl ScriptVm {
@@ -68,7 +69,14 @@ impl ScriptVm {
             max_instructions,
             instr_count: Arc::new(AtomicU32::new(0)),
             instr_exceeded: Arc::new(AtomicBool::new(false)),
+            bound_vfs: RefCell::new(None),
         })
+    }
+
+    /// Bind or clear the VFS used by `Include(path)` during `exec_chunk` and `ShortcutRuntime::exec_script`.
+    /// See docs/evidence/lua-4-runtime-shortcuts-and-script-host-commands.md §4.
+    pub fn set_bound_vfs(&self, vfs: Option<Arc<VirtualFileSystem>>) {
+        *self.bound_vfs.borrow_mut() = vfs;
     }
 
     /// Borrow the underlying `mlua::Lua` state.
@@ -80,6 +88,9 @@ impl ScriptVm {
     /// are preserved verbatim.
     pub fn exec_chunk(&self, name: &str, raw_bytes: &[u8]) -> Result<(), ScriptError> {
         let normalized = crate::compat::normalize_lua4_bytes(raw_bytes)?;
+        if let Some(vfs) = self.bound_vfs.borrow().clone() {
+            return self.exec_normalized_with_vfs(vfs.as_ref(), name, &normalized);
+        }
         self.prepare_run();
         let _hook_guard = HookGuard(&self.lua);
         self.lua
@@ -96,7 +107,15 @@ impl ScriptVm {
             source,
         })?;
         let normalized = crate::compat::normalize_lua4_bytes(&bytes)?;
+        self.exec_normalized_with_vfs(vfs, path, &normalized)
+    }
 
+    fn exec_normalized_with_vfs(
+        &self,
+        vfs: &VirtualFileSystem,
+        name: &str,
+        normalized: &[u8],
+    ) -> Result<(), ScriptError> {
         self.prepare_run();
         let _hook_guard = HookGuard(&self.lua);
         let depth = Cell::new(0usize);
@@ -133,7 +152,7 @@ impl ScriptVm {
             })?;
 
             self.lua.globals().set("Include", include_fn)?;
-            self.lua.load(normalized.as_slice()).set_name(path).exec()
+            self.lua.load(normalized).set_name(name).exec()
         });
 
         let _ = self.lua.globals().set("Include", Value::Nil);
