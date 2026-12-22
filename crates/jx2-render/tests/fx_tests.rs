@@ -46,9 +46,9 @@ fn test_ac1_real_client_3e_effects_parsing() {
     let spr = emitter0.spr_path.as_ref().unwrap();
     assert!(spr.contains("SPR"), "SPR path must contain 'SPR': {}", spr);
     assert_eq!(emitter0.tracks.pos_times.len(), 4);
-    assert_eq!(emitter0.tracks.scale_times.len(), 3);
+    assert_eq!(emitter0.tracks.rotation_y_times.len(), 3);
     assert_eq!(emitter0.tracks.color_times.len(), 4);
-    assert_eq!(emitter0.tracks.alpha_times.len(), 1);
+    assert_eq!(emitter0.tracks.visibility_times.len(), 1);
 
     // 2. Check 技能招式发.3e (hash 0x2c1fbc11)
     let hash_cast = 0x2c1fbc11;
@@ -59,7 +59,7 @@ fn test_ac1_real_client_3e_effects_parsing() {
     assert_eq!(fx_cast.emitters.len(), 1);
     assert_eq!(fx_cast.duration_ms, 195);
     assert_eq!(fx_cast.emitters[0].tracks.color_times.len(), 5);
-    assert_eq!(fx_cast.emitters[0].tracks.velocity_times.len(), 3);
+    assert_eq!(fx_cast.emitters[0].tracks.scale_xyz_times.len(), 3);
 
     // 3. Check 技能招式被.3e (hash 0x40b358da)
     let hash_hit = 0x40b358da;
@@ -88,12 +88,15 @@ fn test_ac2_blade_trail_parsing_and_catmull_rom() {
     assert_eq!(config.lifetime_ms, 300.0);
     assert_eq!(config.texture_path, r"\image\effect\sfx\blade01.spr");
 
-    // 2. Binary Format parsing
+    // 2. Binary Format parsing (+0x08 num_frames, +0x0c data_offset = 0x20, stride 0x94)
     let mut bin = Vec::new();
     bin.extend_from_slice(&BLADE_BINARY_MAGIC.to_le_bytes());
-    bin.extend_from_slice(&[0u8; 24]);
-    bin.extend_from_slice(&1u32.to_le_bytes()); // 1 frame
-    let mut frame = [0u8; 148];
+    bin.extend_from_slice(&[0u8; 4]);
+    bin.extend_from_slice(&1u32.to_le_bytes()); // num_frames at +0x08
+    bin.extend_from_slice(&0x20u32.to_le_bytes()); // data_offset at +0x0c
+    bin.extend_from_slice(&[0u8; 16]);
+    let mut frame = [0u8; 0x94];
+    frame[0x00..0x04].copy_from_slice(&77u32.to_le_bytes());
     frame[0x28..0x2c].copy_from_slice(&100.0f32.to_le_bytes());
     frame[0x2c..0x30].copy_from_slice(&200.0f32.to_le_bytes());
     frame[0x30..0x34].copy_from_slice(&300.0f32.to_le_bytes());
@@ -104,6 +107,7 @@ fn test_ac2_blade_trail_parsing_and_catmull_rom() {
 
     let bin_file = BladeBinaryFile::parse(&bin).expect("Parse binary blade");
     assert_eq!(bin_file.frames.len(), 1);
+    assert_eq!(bin_file.frames[0].time_or_flag, 77);
     assert_eq!(bin_file.frames[0].tip, [100.0, 200.0, 300.0]);
     assert_eq!(bin_file.frames[0].base, [10.0, 20.0, 30.0]);
 
@@ -135,6 +139,16 @@ fn test_ac2_blade_trail_parsing_and_catmull_rom() {
         assert!(v.uv[1] >= 0.0 && v.uv[1] <= 1.0);
         assert!(v.color[3] >= 0.0 && v.color[3] <= 1.0);
     }
+}
+
+#[test]
+fn blade_binary_rejects_legacy_0x1c_header_layout() {
+    let mut buf = Vec::new();
+    buf.extend_from_slice(&BLADE_BINARY_MAGIC.to_le_bytes());
+    buf.extend_from_slice(&[0u8; 24]); // +0x08..+0x10 are zero (data_offset = 0)
+    buf.extend_from_slice(&1u32.to_le_bytes()); // legacy num_frames at +0x1c
+    buf.extend_from_slice(&[0u8; 0x94]);
+    assert!(BladeBinaryFile::parse(&buf).is_err());
 }
 
 #[test]

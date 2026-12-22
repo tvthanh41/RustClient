@@ -1004,14 +1004,14 @@ impl WorldGpuRenderer {
                     emitter.base_offset[2] + pos_delta[2],
                 ];
                 let rot_y = sample_scalar_track(
-                    &emitter.tracks.scale_times,
-                    &emitter.tracks.scale_values,
+                    &emitter.tracks.rotation_y_times,
+                    &emitter.tracks.rotation_y_values,
                     track_time_ms,
                     0.0,
                 );
                 let scale_xyz = sample_vec3_track(
-                    &emitter.tracks.velocity_times,
-                    &emitter.tracks.velocity_values,
+                    &emitter.tracks.scale_xyz_times,
+                    &emitter.tracks.scale_xyz_values,
                     track_time_ms,
                     [1.0, 1.0, 1.0],
                 );
@@ -1098,8 +1098,8 @@ impl WorldGpuRenderer {
                             0.0
                         };
                         let pivot = sample_vec3_track(
-                            &emitter.tracks.param_times,
-                            &emitter.tracks.param_values,
+                            &emitter.tracks.rotation_pivot_times,
+                            &emitter.tracks.rotation_pivot_values,
                             track_time_ms,
                             [0.0, 0.0, 0.0],
                         );
@@ -2569,7 +2569,10 @@ fn evaluate_emitter_color(tracks: &EffectKeyTracks, color_bias: i8, t_ms: f32) -
         )
     };
 
-    let alpha_len = tracks.alpha_times.len().min(tracks.alpha_values.len());
+    let alpha_len = tracks
+        .visibility_times
+        .len()
+        .min(tracks.visibility_values.len());
     let base_a = if has_nonzero_color_alpha {
         color_a
     } else {
@@ -2579,8 +2582,8 @@ fn evaluate_emitter_color(tracks: &EffectKeyTracks, color_bias: i8, t_ms: f32) -
         base_a
     } else {
         // Track 4 is a step-function boolean (`u32 != 0`, no interpolation).
-        let idx = find_step_keyframe_index(&tracks.alpha_times, alpha_len, t_ms);
-        if tracks.alpha_values[idx].to_bits() != 0 {
+        let idx = find_step_keyframe_index(&tracks.visibility_times, alpha_len, t_ms);
+        if tracks.visibility_values[idx].to_bits() != 0 {
             base_a.clamp(0.0, 1.0)
         } else {
             0.0

@@ -34,25 +34,25 @@ pub struct EffectKeyTracks {
     pub pos_times: Vec<u32>,
     pub pos_values: Vec<[f32; 3]>,
 
-    /// Track 1: Scale keys `(timestamp_ms, scale)`.
-    pub scale_times: Vec<u32>,
-    pub scale_values: Vec<f32>,
+    /// Track 1: Y-rotation keys `(timestamp_ms, radians)`.
+    pub rotation_y_times: Vec<u32>,
+    pub rotation_y_values: Vec<f32>,
 
     /// Track 2: Color keys `(timestamp_ms, [b, g, r, a])`.
     pub color_times: Vec<u32>,
     pub color_values: Vec<[u8; 4]>,
 
-    /// Track 3: Velocity / direction keys `(timestamp_ms, [vx, vy, vz])`.
-    pub velocity_times: Vec<u32>,
-    pub velocity_values: Vec<[f32; 3]>,
+    /// Track 3: 3D scale keys `(timestamp_ms, [sx, sy, sz])`.
+    pub scale_xyz_times: Vec<u32>,
+    pub scale_xyz_values: Vec<[f32; 3]>,
 
-    /// Track 4: Alpha transparency keys `(timestamp_ms, alpha)`.
-    pub alpha_times: Vec<u32>,
-    pub alpha_values: Vec<f32>,
+    /// Track 4: Step visibility keys `(timestamp_ms, non-zero = visible)`.
+    pub visibility_times: Vec<u32>,
+    pub visibility_values: Vec<f32>,
 
-    /// Track 5: Particle simulation parameters `(timestamp_ms, [p0, p1, p2])`.
-    pub param_times: Vec<u32>,
-    pub param_values: Vec<[f32; 3]>,
+    /// Track 5: Rotation pivot keys for emitter types `1, 2` `(timestamp_ms, [px, py, pz])`.
+    pub rotation_pivot_times: Vec<u32>,
+    pub rotation_pivot_values: Vec<[f32; 3]>,
 }
 
 /// Definition of an individual emitter within a `.3e` effect file.
@@ -312,27 +312,27 @@ impl Effect3eFile {
                 offset += 4;
             }
 
-            // Track 1: Scale keys (k1 * 4B values + k1 * 4B times = k1 * 8B)
-            let mut scale_values = Vec::with_capacity(k1);
+            // Track 1: Y-rotation keys (k1 * 4B values + k1 * 4B times = k1 * 8B)
+            let mut rotation_y_values = Vec::with_capacity(k1);
             for _ in 0..k1 {
                 if offset + 4 > bytes.len() {
                     return Err(RenderError::CorruptedEffect(
-                        "EOF in track 1 scale values".into(),
+                        "EOF in track 1 rotation_y values".into(),
                     ));
                 }
-                scale_values.push(f32::from_le_bytes(
+                rotation_y_values.push(f32::from_le_bytes(
                     bytes[offset..offset + 4].try_into().unwrap(),
                 ));
                 offset += 4;
             }
-            let mut scale_times = Vec::with_capacity(k1);
+            let mut rotation_y_times = Vec::with_capacity(k1);
             for _ in 0..k1 {
                 if offset + 4 > bytes.len() {
                     return Err(RenderError::CorruptedEffect(
-                        "EOF in track 1 scale times".into(),
+                        "EOF in track 1 rotation_y times".into(),
                     ));
                 }
-                scale_times.push(u32::from_le_bytes(
+                rotation_y_times.push(u32::from_le_bytes(
                     bytes[offset..offset + 4].try_into().unwrap(),
                 ));
                 offset += 4;
@@ -367,81 +367,81 @@ impl Effect3eFile {
                 offset += 4;
             }
 
-            // Track 3: Velocity/Direction keys (k3 * 12B values + k3 * 4B times = k3 * 16B)
-            let mut velocity_values = Vec::with_capacity(k3);
+            // Track 3: 3D scale keys (k3 * 12B values + k3 * 4B times = k3 * 16B)
+            let mut scale_xyz_values = Vec::with_capacity(k3);
             for _ in 0..k3 {
                 if offset + 12 > bytes.len() {
                     return Err(RenderError::CorruptedEffect(
-                        "EOF in track 3 velocity values".into(),
+                        "EOF in track 3 scale_xyz values".into(),
                     ));
                 }
-                let vx = f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
-                let vy = f32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap());
-                let vz = f32::from_le_bytes(bytes[offset + 8..offset + 12].try_into().unwrap());
-                velocity_values.push([vx, vy, vz]);
+                let sx = f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+                let sy = f32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap());
+                let sz = f32::from_le_bytes(bytes[offset + 8..offset + 12].try_into().unwrap());
+                scale_xyz_values.push([sx, sy, sz]);
                 offset += 12;
             }
-            let mut velocity_times = Vec::with_capacity(k3);
+            let mut scale_xyz_times = Vec::with_capacity(k3);
             for _ in 0..k3 {
                 if offset + 4 > bytes.len() {
                     return Err(RenderError::CorruptedEffect(
-                        "EOF in track 3 velocity times".into(),
+                        "EOF in track 3 scale_xyz times".into(),
                     ));
                 }
-                velocity_times.push(u32::from_le_bytes(
+                scale_xyz_times.push(u32::from_le_bytes(
                     bytes[offset..offset + 4].try_into().unwrap(),
                 ));
                 offset += 4;
             }
 
-            // Track 4: Alpha keys (k4 * 4B values + k4 * 4B times = k4 * 8B)
-            let mut alpha_values = Vec::with_capacity(k4);
+            // Track 4: Step visibility keys (k4 * 4B values + k4 * 4B times = k4 * 8B)
+            let mut visibility_values = Vec::with_capacity(k4);
             for _ in 0..k4 {
                 if offset + 4 > bytes.len() {
                     return Err(RenderError::CorruptedEffect(
-                        "EOF in track 4 alpha values".into(),
+                        "EOF in track 4 visibility values".into(),
                     ));
                 }
-                alpha_values.push(f32::from_le_bytes(
+                visibility_values.push(f32::from_le_bytes(
                     bytes[offset..offset + 4].try_into().unwrap(),
                 ));
                 offset += 4;
             }
-            let mut alpha_times = Vec::with_capacity(k4);
+            let mut visibility_times = Vec::with_capacity(k4);
             for _ in 0..k4 {
                 if offset + 4 > bytes.len() {
                     return Err(RenderError::CorruptedEffect(
-                        "EOF in track 4 alpha times".into(),
+                        "EOF in track 4 visibility times".into(),
                     ));
                 }
-                alpha_times.push(u32::from_le_bytes(
+                visibility_times.push(u32::from_le_bytes(
                     bytes[offset..offset + 4].try_into().unwrap(),
                 ));
                 offset += 4;
             }
 
-            // Track 5: Parameter keys (k5 * 12B values + k5 * 4B times = k5 * 16B)
-            let mut param_values = Vec::with_capacity(k5);
+            // Track 5: Rotation pivot keys (k5 * 12B values + k5 * 4B times = k5 * 16B)
+            let mut rotation_pivot_values = Vec::with_capacity(k5);
             for _ in 0..k5 {
                 if offset + 12 > bytes.len() {
                     return Err(RenderError::CorruptedEffect(
-                        "EOF in track 5 param values".into(),
+                        "EOF in track 5 rotation_pivot values".into(),
                     ));
                 }
                 let p0 = f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
                 let p1 = f32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap());
                 let p2 = f32::from_le_bytes(bytes[offset + 8..offset + 12].try_into().unwrap());
-                param_values.push([p0, p1, p2]);
+                rotation_pivot_values.push([p0, p1, p2]);
                 offset += 12;
             }
-            let mut param_times = Vec::with_capacity(k5);
+            let mut rotation_pivot_times = Vec::with_capacity(k5);
             for _ in 0..k5 {
                 if offset + 4 > bytes.len() {
                     return Err(RenderError::CorruptedEffect(
-                        "EOF in track 5 param times".into(),
+                        "EOF in track 5 rotation_pivot times".into(),
                     ));
                 }
-                param_times.push(u32::from_le_bytes(
+                rotation_pivot_times.push(u32::from_le_bytes(
                     bytes[offset..offset + 4].try_into().unwrap(),
                 ));
                 offset += 4;
@@ -450,16 +450,16 @@ impl Effect3eFile {
             let tracks = EffectKeyTracks {
                 pos_times,
                 pos_values,
-                scale_times,
-                scale_values,
+                rotation_y_times,
+                rotation_y_values,
                 color_times,
                 color_values,
-                velocity_times,
-                velocity_values,
-                alpha_times,
-                alpha_values,
-                param_times,
-                param_values,
+                scale_xyz_times,
+                scale_xyz_values,
+                visibility_times,
+                visibility_values,
+                rotation_pivot_times,
+                rotation_pivot_values,
             };
 
             emitters.push(EffectEmitterDef {
@@ -677,9 +677,11 @@ impl BladeTrailConfig {
     }
 }
 
-/// Parsed binary format `.blade` file (`0x78965434`).
+/// Parsed binary format `.blade` frame (`represent3.dll 0x100130b0..0x100131f2`, stride `0x94`).
+/// See docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md §3.2.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BladeBinaryFrame {
+    pub time_or_flag: u32,
     pub tip: [f32; 3],
     pub base: [f32; 3],
 }
@@ -691,16 +693,19 @@ pub struct BladeBinaryFile {
 }
 
 impl BladeBinaryFile {
-    /// Parses binary `.blade` file bytes.
+    /// Parses binary `.blade` bytes (`+0x00` magic, `+0x08` num_frames, `+0x0c` data_offset, stride `0x94`).
+    /// See docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md §3.2.
     pub fn parse(bytes: &[u8]) -> Result<Self, RenderError> {
-        if bytes.len() < 0x20 {
+        const HEADER_MIN: usize = 0x10;
+        const FRAME_STRIDE: usize = 0x94;
+        if bytes.len() < HEADER_MIN {
             return Err(RenderError::InvalidBladeFormat(format!(
                 "Blade binary file too short: {} bytes",
                 bytes.len()
             )));
         }
 
-        let magic = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
+        let magic = u32::from_le_bytes(bytes[0x00..0x04].try_into().unwrap());
         if magic != BLADE_BINARY_MAGIC {
             return Err(RenderError::InvalidBladeFormat(format!(
                 "Invalid blade magic: 0x{:08x} (expected 0x{:08x})",
@@ -708,37 +713,48 @@ impl BladeBinaryFile {
             )));
         }
 
-        let num_frames = u32::from_le_bytes(bytes[0x1c..0x20].try_into().unwrap()) as usize;
-        let mut offset = 0x20;
-        let mut frames = Vec::with_capacity(num_frames);
-
-        for i in 0..num_frames {
-            if offset + 148 > bytes.len() {
-                return Err(RenderError::InvalidBladeFormat(format!(
-                    "EOF in blade frame {} at offset {}",
-                    i, offset
-                )));
-            }
-
-            let tip_x = f32::from_le_bytes(bytes[offset + 0x28..offset + 0x2c].try_into().unwrap());
-            let tip_y = f32::from_le_bytes(bytes[offset + 0x2c..offset + 0x30].try_into().unwrap());
-            let tip_z = f32::from_le_bytes(bytes[offset + 0x30..offset + 0x34].try_into().unwrap());
-
-            let base_x =
-                f32::from_le_bytes(bytes[offset + 0x34..offset + 0x38].try_into().unwrap());
-            let base_y =
-                f32::from_le_bytes(bytes[offset + 0x38..offset + 0x3c].try_into().unwrap());
-            let base_z =
-                f32::from_le_bytes(bytes[offset + 0x3c..offset + 0x40].try_into().unwrap());
-
-            frames.push(BladeBinaryFrame {
-                tip: [tip_x, tip_y, tip_z],
-                base: [base_x, base_y, base_z],
-            });
-
-            offset += 148;
+        let num_frames = u32::from_le_bytes(bytes[0x08..0x0c].try_into().unwrap()) as usize;
+        let data_offset = u32::from_le_bytes(bytes[0x0c..0x10].try_into().unwrap()) as usize;
+        if data_offset < HEADER_MIN || data_offset > bytes.len() {
+            return Err(RenderError::InvalidBladeFormat(format!(
+                "Invalid blade data_offset: 0x{:x} (len {})",
+                data_offset,
+                bytes.len()
+            )));
+        }
+        let needed = num_frames
+            .checked_mul(FRAME_STRIDE)
+            .and_then(|n| data_offset.checked_add(n))
+            .ok_or_else(|| RenderError::InvalidBladeFormat("Blade frame table overflow".into()))?;
+        if needed > bytes.len() {
+            return Err(RenderError::InvalidBladeFormat(format!(
+                "EOF in blade frame table: need {} bytes, have {}",
+                needed,
+                bytes.len()
+            )));
         }
 
+        let mut offset = data_offset;
+        let mut frames = Vec::with_capacity(num_frames);
+        for _ in 0..num_frames {
+            let time_or_flag = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+            let tip = [
+                f32::from_le_bytes(bytes[offset + 0x28..offset + 0x2c].try_into().unwrap()),
+                f32::from_le_bytes(bytes[offset + 0x2c..offset + 0x30].try_into().unwrap()),
+                f32::from_le_bytes(bytes[offset + 0x30..offset + 0x34].try_into().unwrap()),
+            ];
+            let base = [
+                f32::from_le_bytes(bytes[offset + 0x34..offset + 0x38].try_into().unwrap()),
+                f32::from_le_bytes(bytes[offset + 0x38..offset + 0x3c].try_into().unwrap()),
+                f32::from_le_bytes(bytes[offset + 0x3c..offset + 0x40].try_into().unwrap()),
+            ];
+            frames.push(BladeBinaryFrame {
+                time_or_flag,
+                tip,
+                base,
+            });
+            offset += FRAME_STRIDE;
+        }
         Ok(Self { frames })
     }
 }
@@ -1179,13 +1195,18 @@ mod tests {
         let mut bytes = Vec::new();
         // 0x00..0x04: magic
         bytes.extend_from_slice(&BLADE_BINARY_MAGIC.to_le_bytes());
-        // 0x04..0x1c: 24 bytes padding
-        bytes.extend_from_slice(&[0u8; 24]);
-        // 0x1c..0x20: num_frames = 2
+        // 0x04..0x08: reserved
+        bytes.extend_from_slice(&[0u8; 4]);
+        // 0x08..0x0c: num_frames = 2
         bytes.extend_from_slice(&2u32.to_le_bytes());
+        // 0x0c..0x10: data_offset = 0x20
+        bytes.extend_from_slice(&0x20u32.to_le_bytes());
+        // 0x10..0x20: 16 bytes header padding
+        bytes.extend_from_slice(&[0u8; 16]);
 
-        // Frame 0: 148 bytes
-        let mut frame0 = [0u8; 148];
+        // Frame 0: 0x94 (148) bytes
+        let mut frame0 = [0u8; 0x94];
+        frame0[0x00..0x04].copy_from_slice(&123u32.to_le_bytes());
         frame0[0x28..0x2c].copy_from_slice(&10.0f32.to_le_bytes());
         frame0[0x2c..0x30].copy_from_slice(&20.0f32.to_le_bytes());
         frame0[0x30..0x34].copy_from_slice(&30.0f32.to_le_bytes());
@@ -1194,8 +1215,9 @@ mod tests {
         frame0[0x3c..0x40].copy_from_slice(&3.0f32.to_le_bytes());
         bytes.extend_from_slice(&frame0);
 
-        // Frame 1: 148 bytes
-        let mut frame1 = [0u8; 148];
+        // Frame 1: 0x94 (148) bytes
+        let mut frame1 = [0u8; 0x94];
+        frame1[0x00..0x04].copy_from_slice(&456u32.to_le_bytes());
         frame1[0x28..0x2c].copy_from_slice(&50.0f32.to_le_bytes());
         frame1[0x2c..0x30].copy_from_slice(&60.0f32.to_le_bytes());
         frame1[0x30..0x34].copy_from_slice(&70.0f32.to_le_bytes());
@@ -1203,8 +1225,10 @@ mod tests {
 
         let binary = BladeBinaryFile::parse(&bytes).expect("Parse synthetic blade binary");
         assert_eq!(binary.frames.len(), 2);
+        assert_eq!(binary.frames[0].time_or_flag, 123);
         assert_eq!(binary.frames[0].tip, [10.0, 20.0, 30.0]);
         assert_eq!(binary.frames[0].base, [1.0, 2.0, 3.0]);
+        assert_eq!(binary.frames[1].time_or_flag, 456);
         assert_eq!(binary.frames[1].tip, [50.0, 60.0, 70.0]);
     }
 
