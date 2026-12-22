@@ -7,11 +7,13 @@
 //! - Cơ chế tìm kiếm ưu tiên đĩa `DiskFirst` hoặc ưu tiên gói `PakFirst`.
 //! - Ánh xạ đường dẫn đa nền tảng (Windows, Linux, macOS) và an toàn đa luồng (`Send + Sync`).
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::error::VfsError;
-use crate::hash::hash_virtual_path;
+use crate::hash::{hash_bytes, hash_virtual_path, normalize_virtual_path};
 use crate::pak::PakArchive;
 
 /// Chế độ tìm kiếm tệp ảo của VFS (tương đương `g_nFindFileMode`).
@@ -54,6 +56,7 @@ pub struct VirtualFileSystem {
     root_dir: PathBuf,
     packages: Vec<PakArchive>,
     find_mode: FindFileMode,
+    disk_hash_index: OnceLock<HashMap<u32, PathBuf>>,
 }
 
 impl Default for VirtualFileSystem {
@@ -78,6 +81,7 @@ impl VirtualFileSystem {
             root_dir: config.root_dir.clone(),
             packages: Vec::new(),
             find_mode: config.find_mode,
+            disk_hash_index: OnceLock::new(),
         };
 
         if let Some(ini_path) =
@@ -100,12 +104,14 @@ impl VirtualFileSystem {
             root_dir: root_dir.as_ref().to_path_buf(),
             packages: Vec::new(),
             find_mode,
+            disk_hash_index: OnceLock::new(),
         }
     }
 
     /// Thiết lập thư mục gốc của VFS.
     pub fn set_root_dir<P: AsRef<Path>>(&mut self, root_dir: P) {
         self.root_dir = root_dir.as_ref().to_path_buf();
+        self.disk_hash_index = OnceLock::new();
     }
 
     /// Đọc và nạp danh sách các file PAK từ `package.ini`.
@@ -322,24 +328,54 @@ impl VirtualFileSystem {
         false
     }
 
-    /// Đọc tệp ảo trực tiếp theo mã băm 32-bit từ các gói PAK.
+    /// Reads a virtual file by 32-bit Kingsoft path hash, honoring `DiskFirst`/`PakFirst`.
+    /// See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §3.1.
     pub fn read_file_by_hash(&self, hash: u32) -> Result<Vec<u8>, VfsError> {
+        match self.find_mode {
+            FindFileMode::DiskFirst => self
+                .try_read_hash_from_disk(hash)
+                .map_or_else(|| self.read_hash_from_packages(hash), Ok),
+            FindFileMode::PakFirst => self.read_hash_from_packages(hash).or_else(|_| {
+                self.try_read_hash_from_disk(hash)
+                    .ok_or_else(|| VfsError::FileNotFound(format!("Mã băm: 0x{:08X}", hash)))
+            }),
+        }
+    }
+
+    /// Checks whether a 32-bit virtual path hash exists on disk or in loaded PAK archives.
+    /// See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §3.1.
+    pub fn contains_hash(&self, hash: u32) -> bool {
+        match self.find_mode {
+            FindFileMode::DiskFirst => {
+                self.disk_hash_index().contains_key(&hash)
+                    || self.packages.iter().any(|a| a.contains_hash(hash))
+            }
+            FindFileMode::PakFirst => {
+                self.packages.iter().any(|a| a.contains_hash(hash))
+                    || self.disk_hash_index().contains_key(&hash)
+            }
+        }
+    }
+
+    fn disk_hash_index(&self) -> &HashMap<u32, PathBuf> {
+        self.disk_hash_index.get_or_init(|| {
+            let mut index = HashMap::new();
+            walk_disk_hash_index(&self.root_dir, "", &mut index);
+            index
+        })
+    }
+
+    fn try_read_hash_from_disk(&self, hash: u32) -> Option<Vec<u8>> {
+        fs::read(self.disk_hash_index().get(&hash)?).ok()
+    }
+
+    fn read_hash_from_packages(&self, hash: u32) -> Result<Vec<u8>, VfsError> {
         for archive in &self.packages {
             if let Some(entry) = archive.find_entry(hash) {
                 return archive.read_entry(entry);
             }
         }
         Err(VfsError::FileNotFound(format!("Mã băm: 0x{:08X}", hash)))
-    }
-
-    /// Kiểm tra mã băm có tồn tại trong các gói PAK hay không.
-    pub fn contains_hash(&self, hash: u32) -> bool {
-        for archive in &self.packages {
-            if archive.contains_hash(hash) {
-                return true;
-            }
-        }
-        false
     }
 
     /// Lấy kích thước tệp thật trong các gói PAK.
@@ -360,6 +396,53 @@ impl VirtualFileSystem {
             return None;
         }
         resolve_case_insensitive_rel_path(&self.root_dir, clean_path).filter(|p| p.is_file())
+    }
+}
+
+fn is_skipped_index_dir(name: &str) -> bool {
+    ["data", "userdata", "logs"]
+        .iter()
+        .any(|d| name.eq_ignore_ascii_case(d))
+}
+
+fn is_skipped_index_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("pak") || e.eq_ignore_ascii_case("tmp"))
+}
+
+fn walk_disk_hash_index(dir: &Path, rel_prefix: &str, index: &mut HashMap<u32, PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        let Some(name) = decode_entry_name(&entry.file_name()) else {
+            continue;
+        };
+        let rel = if rel_prefix.is_empty() {
+            name
+        } else {
+            format!("{rel_prefix}/{name}")
+        };
+        let path = entry.path();
+        if ft.is_dir() {
+            if rel_prefix.is_empty() && is_skipped_index_dir(&rel) {
+                continue;
+            }
+            walk_disk_hash_index(&path, &rel, index);
+        } else if ft.is_file() && !is_skipped_index_file(&path) {
+            let norm = normalize_virtual_path(&rel);
+            index
+                .entry(hash_virtual_path(&rel))
+                .or_insert_with(|| path.clone());
+            if !norm.is_ascii() {
+                let (gbk, _, _) = encoding_rs::GBK.encode(&norm);
+                index.entry(hash_bytes(&gbk)).or_insert(path);
+            }
+        }
     }
 }
 

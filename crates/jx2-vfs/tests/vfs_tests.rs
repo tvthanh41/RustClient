@@ -153,3 +153,96 @@ fn test_non_existent_file_returns_not_found() {
     let res = vfs.read_file("settings/this_file_does_not_exist_at_all.ini");
     assert!(res.is_err());
 }
+
+#[test]
+fn read_file_by_hash_honors_disk_first_and_pak_first() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let temp_dir = std::env::temp_dir().join(format!(
+        "jx2_vfs_hash_index_test_{}_{}",
+        std::process::id(),
+        nonce
+    ));
+    let empty_temp_dir = std::env::temp_dir().join(format!(
+        "jx2_vfs_hash_index_empty_{}_{}",
+        std::process::id(),
+        nonce
+    ));
+    let _ = fs::remove_dir_all(&temp_dir);
+    let _ = fs::remove_dir_all(&empty_temp_dir);
+
+    fs::create_dir_all(temp_dir.join("settings")).unwrap();
+    fs::create_dir_all(temp_dir.join("data")).unwrap();
+    fs::create_dir_all(&empty_temp_dir).unwrap();
+
+    fs::write(
+        temp_dir.join("settings/override_hash.txt"),
+        b"DATA_FROM_DISK",
+    )
+    .unwrap();
+    fs::write(temp_dir.join("settings/disk_only.txt"), b"DISK_ONLY").unwrap();
+    fs::write(temp_dir.join("settings/武器.txt"), b"GBK_DISK").unwrap();
+    fs::write(temp_dir.join("data/ignored.txt"), b"IGNORED_DIR").unwrap();
+    fs::write(temp_dir.join("settings/ignored.tmp"), b"IGNORED_TMP").unwrap();
+
+    let hash_override = jx2_vfs::hash_virtual_path(r"\settings\override_hash.txt");
+    let hash_disk_only = jx2_vfs::hash_virtual_path(r"\settings\disk_only.txt");
+    let hash_ignored_dir = jx2_vfs::hash_virtual_path(r"\data\ignored.txt");
+    let hash_ignored_tmp = jx2_vfs::hash_virtual_path(r"\settings\ignored.tmp");
+
+    let pak_data = b"DATA_FROM_PAK";
+    let u_size = pak_data.len() as u32;
+    let data_offset = PAK_HEADER_SIZE as u32;
+    let index_offset = data_offset + u_size;
+
+    let mut buf = Vec::new();
+    buf.extend_from_slice(&MAGIC_PACK.to_le_bytes());
+    buf.extend_from_slice(&1u32.to_le_bytes());
+    buf.extend_from_slice(&index_offset.to_le_bytes());
+    buf.extend_from_slice(&data_offset.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.extend_from_slice(&[0u8; 12]);
+    buf.extend_from_slice(pak_data);
+    buf.extend_from_slice(&hash_override.to_le_bytes());
+    buf.extend_from_slice(&data_offset.to_le_bytes());
+    buf.extend_from_slice(&u_size.to_le_bytes());
+    buf.extend_from_slice(&u_size.to_le_bytes());
+
+    let archive = PakArchive::from_bytes(buf).unwrap();
+
+    let mut vfs = VirtualFileSystem::new(&temp_dir, FindFileMode::DiskFirst);
+    vfs.add_package(archive);
+
+    assert_eq!(
+        vfs.read_file_by_hash(hash_override).unwrap(),
+        b"DATA_FROM_DISK"
+    );
+    assert!(vfs.contains_hash(hash_override));
+    assert_eq!(vfs.read_file_by_hash(hash_disk_only).unwrap(), b"DISK_ONLY");
+    assert!(vfs.contains_hash(hash_disk_only));
+
+    let norm_gbk = jx2_vfs::normalize_virtual_path(r"\settings\武器.txt");
+    let (gbk_bytes, _, _) = encoding_rs::GBK.encode(&norm_gbk);
+    let gbk_hash = jx2_vfs::hash_bytes(&gbk_bytes);
+    assert_ne!(gbk_hash, jx2_vfs::hash_virtual_path(r"\settings\武器.txt"));
+    assert!(vfs.contains_hash(gbk_hash));
+    assert_eq!(vfs.read_file_by_hash(gbk_hash).unwrap(), b"GBK_DISK");
+
+    assert!(!vfs.contains_hash(hash_ignored_dir));
+    assert!(!vfs.contains_hash(hash_ignored_tmp));
+
+    vfs.set_find_mode(FindFileMode::PakFirst);
+    assert_eq!(
+        vfs.read_file_by_hash(hash_override).unwrap(),
+        b"DATA_FROM_PAK"
+    );
+    assert_eq!(vfs.read_file_by_hash(hash_disk_only).unwrap(), b"DISK_ONLY");
+
+    vfs.set_root_dir(&empty_temp_dir);
+    assert!(!vfs.contains_hash(hash_disk_only));
+
+    let _ = fs::remove_dir_all(&temp_dir);
+    let _ = fs::remove_dir_all(&empty_temp_dir);
+}
