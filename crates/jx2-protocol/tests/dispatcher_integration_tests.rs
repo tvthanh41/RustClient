@@ -988,3 +988,61 @@ fn test_dispatcher_storage_merchant_back_to_back_stream_and_c2s() {
         assert_eq!(dispatcher.decode_c2s(&encoded).unwrap(), pkt);
     }
 }
+
+#[test]
+fn test_c2s_game_plug_anti_roundtrip_and_validation() {
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    for answer_index in 1u8..=8 {
+        let pkt = ClientPacket::C2sGamePlugAnti {
+            param0: 0x0abc,
+            answer_index,
+            param2: 0x1234,
+        };
+        let encoded = dispatcher.encode_c2s(&pkt).unwrap();
+        let expected_word = (0x0abcu32 << 20) | (u32::from(answer_index) << 16) | 0x1234;
+        let mut expected = vec![0x49, 7, 0, 0];
+        expected.extend_from_slice(&expected_word.to_le_bytes());
+        assert_eq!(encoded, expected);
+        assert_eq!(dispatcher.decode_c2s(&encoded).unwrap(), pkt);
+    }
+
+    assert!(dispatcher
+        .encode_c2s(&ClientPacket::C2sGamePlugAnti {
+            param0: 0,
+            answer_index: 0,
+            param2: 0,
+        })
+        .is_err());
+    assert!(dispatcher
+        .encode_c2s(&ClientPacket::C2sGamePlugAnti {
+            param0: 0,
+            answer_index: 9,
+            param2: 0,
+        })
+        .is_err());
+    assert!(dispatcher
+        .encode_c2s(&ClientPacket::C2sGamePlugAnti {
+            param0: 0x1000,
+            answer_index: 1,
+            param2: 0,
+        })
+        .is_err());
+
+    // Wrong wLength
+    let bad_len = [0x49, 6, 0, 0, 0, 0, 1, 0];
+    assert!(dispatcher.decode_c2s(&bad_len).is_err());
+
+    // Non-zero align pad
+    let bad_pad = [0x49, 7, 0, 1, 0, 0, 1, 0];
+    assert!(dispatcher.decode_c2s(&bad_pad).is_err());
+
+    // Out-of-range answer_index (0 and 9)
+    let word_0 = 0x0000_0000u32.to_le_bytes();
+    let bad_ans_0 = [0x49, 7, 0, 0, word_0[0], word_0[1], word_0[2], word_0[3]];
+    assert!(dispatcher.decode_c2s(&bad_ans_0).is_err());
+
+    let word_9 = (9u32 << 16).to_le_bytes();
+    let bad_ans_9 = [0x49, 7, 0, 0, word_9[0], word_9[1], word_9[2], word_9[3]];
+    assert!(dispatcher.decode_c2s(&bad_ans_9).is_err());
+}

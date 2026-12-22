@@ -301,9 +301,10 @@ impl C2sOpcode {
                 min_size: 6,
                 max_size: 65536,
             },
+            // z_unpacked.exe 0x0050bba0..0x0050bbf6: exact 8-byte packet (wLength = 7).
             Self::GamePlugAnti => PacketLengthSpec::VariableU16AtOffset1 {
-                min_size: 3,
-                max_size: 256,
+                min_size: 8,
+                max_size: 8,
             },
             Self::RandomTaskCallBack => PacketLengthSpec::Fixed(9),
             // u32 wLength at +0x01 with upper 16 bits 0 (SO2GameSvrD 0x0067b892 / 0x0087ee82 / 0x00832bee).

@@ -80,6 +80,22 @@ pub const BISHOP_DELETE_ROLE_RESULT_SIZE: usize = 39;
 /// `C2S` enter game / select role.
 pub const BISHOP_OPCODE_ENTER_GAME: u8 = 0x23;
 
+/// Bishop `S2C 0x8a` dynamic-password 2FA challenge (`z_unpacked.exe 0x622e26 -> 0x639ca0`).
+/// See docs/evidence/startup-auth-cipher-and-network-resilience.md §2.1.
+pub const BISHOP_S2C_DYNAMIC_PASSWORD: u8 = 0x8a;
+
+/// Bishop `C2S 0x5d` dynamic-password resend request (1 byte).
+pub const BISHOP_C2S_DYNAMIC_PASSWORD_RESEND: u8 = 0x5d;
+
+/// Bishop `C2S 0x5e` dynamic-password submit request (33 bytes).
+pub const BISHOP_C2S_DYNAMIC_PASSWORD_SUBMIT: u8 = 0x5e;
+
+/// Fixed wire size of `S2C 0x8a` dynamic-password challenge.
+pub const BISHOP_DYNAMIC_PASSWORD_CHALLENGE_SIZE: usize = 10;
+
+/// Fixed wire size of `C2S 0x5e` dynamic-password submit packet.
+pub const BISHOP_DYNAMIC_PASSWORD_SUBMIT_SIZE: usize = 33;
+
 /// Phiên bản giao thức Bishop mà server 2021 chấp nhận (`ReadLoginInfoFromPlayer` check `== 2`).
 pub const BISHOP_PROTOCOL_VERSION: u32 = 2;
 
@@ -827,6 +843,68 @@ impl BishopRoleList {
     }
 }
 
+/// Decoded `S2C 0x8a` Bishop dynamic-password challenge (`10` bytes).
+/// See docs/evidence/startup-auth-cipher-and-network-resilience.md §2.1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BishopDynamicPasswordChallenge {
+    pub show_last_error: bool,
+    pub try_times_left: u8,
+    pub series: String,
+}
+
+impl BishopDynamicPasswordChallenge {
+    /// Decodes an exact 10-byte `S2C 0x8a` challenge payload.
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        if bytes.len() != BISHOP_DYNAMIC_PASSWORD_CHALLENGE_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: bytes
+                    .first()
+                    .copied()
+                    .unwrap_or(BISHOP_S2C_DYNAMIC_PASSWORD),
+                expected: BISHOP_DYNAMIC_PASSWORD_CHALLENGE_SIZE,
+                actual: bytes.len(),
+            });
+        }
+        if bytes[0] != BISHOP_S2C_DYNAMIC_PASSWORD {
+            return Err(ProtocolError::InvalidField(
+                "bishop dynamic password opcode",
+            ));
+        }
+        let series_slice = &bytes[7..10];
+        let end = series_slice
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(series_slice.len());
+        let series = String::from_utf8_lossy(&series_slice[..end]).into_owned();
+        Ok(Self {
+            show_last_error: bytes[1] != 0,
+            try_times_left: bytes[2],
+            series,
+        })
+    }
+}
+
+/// Encodes `C2S 0x5e` dynamic-password submit (`33` bytes: `[0x5e, "{series}{input}" zero-padded to 32 B]`).
+/// See docs/evidence/startup-auth-cipher-and-network-resilience.md §2.1.
+pub fn encode_dynamic_password_submit(
+    series: &str,
+    input: &str,
+) -> [u8; BISHOP_DYNAMIC_PASSWORD_SUBMIT_SIZE] {
+    let mut buf = [0u8; BISHOP_DYNAMIC_PASSWORD_SUBMIT_SIZE];
+    buf[0] = BISHOP_C2S_DYNAMIC_PASSWORD_SUBMIT;
+    let combined = format!("{series}{input}");
+    let raw = combined.as_bytes();
+    let copy_len = raw.len().min(BISHOP_DYNAMIC_PASSWORD_SUBMIT_SIZE - 1);
+    buf[1..1 + copy_len].copy_from_slice(&raw[..copy_len]);
+    buf
+}
+
+/// Encodes `C2S 0x5d` dynamic-password resend (`1` byte: `[0x5d]`).
+/// See docs/evidence/startup-auth-cipher-and-network-resilience.md §2.1.
+pub const fn encode_dynamic_password_resend() -> [u8; 1] {
+    [BISHOP_C2S_DYNAMIC_PASSWORD_RESEND]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1099,5 +1177,73 @@ mod tests {
         let mut wrong_op = ok_body;
         wrong_op[0] = 0x21;
         assert!(BishopDeleteRoleResult::decode(&wrong_op).is_err());
+    }
+
+    #[test]
+    fn dynamic_password_challenge_decodes_10b_and_rejects_bad_framing() {
+        let valid_nul = [BISHOP_S2C_DYNAMIC_PASSWORD, 1, 3, 0, 0, 0, 0, b'1', b'2', 0];
+        let decoded = BishopDynamicPasswordChallenge::decode(&valid_nul).unwrap();
+        assert!(decoded.show_last_error);
+        assert_eq!(decoded.try_times_left, 3);
+        assert_eq!(decoded.series, "12");
+
+        let valid_full = [
+            BISHOP_S2C_DYNAMIC_PASSWORD,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            b'A',
+            b'B',
+            b'C',
+        ];
+        let decoded_full = BishopDynamicPasswordChallenge::decode(&valid_full).unwrap();
+        assert!(!decoded_full.show_last_error);
+        assert_eq!(decoded_full.try_times_left, 0);
+        assert_eq!(decoded_full.series, "ABC");
+
+        assert_eq!(
+            BishopDynamicPasswordChallenge::decode(&valid_nul[..9]),
+            Err(ProtocolError::LengthMismatch {
+                opcode: BISHOP_S2C_DYNAMIC_PASSWORD,
+                expected: 10,
+                actual: 9,
+            })
+        );
+        let too_long = [0x8au8; 11];
+        assert_eq!(
+            BishopDynamicPasswordChallenge::decode(&too_long),
+            Err(ProtocolError::LengthMismatch {
+                opcode: BISHOP_S2C_DYNAMIC_PASSWORD,
+                expected: 10,
+                actual: 11,
+            })
+        );
+        let mut wrong_op = valid_nul;
+        wrong_op[0] = 0x8b;
+        assert!(matches!(
+            BishopDynamicPasswordChallenge::decode(&wrong_op),
+            Err(ProtocolError::InvalidField(_))
+        ));
+    }
+
+    #[test]
+    fn dynamic_password_submit_and_resend_encode_exact_wire_bytes() {
+        let pkt = encode_dynamic_password_submit("12", "3456");
+        assert_eq!(pkt.len(), BISHOP_DYNAMIC_PASSWORD_SUBMIT_SIZE);
+        assert_eq!(pkt[0], BISHOP_C2S_DYNAMIC_PASSWORD_SUBMIT);
+        assert_eq!(&pkt[1..7], b"123456");
+        assert!(pkt[7..33].iter().all(|&b| b == 0));
+
+        let long_series = "S".repeat(20);
+        let long_input = "9".repeat(25);
+        let truncated = encode_dynamic_password_submit(&long_series, &long_input);
+        assert_eq!(truncated[0], BISHOP_C2S_DYNAMIC_PASSWORD_SUBMIT);
+        assert_eq!(&truncated[1..21], long_series.as_bytes());
+        assert_eq!(&truncated[21..33], &long_input.as_bytes()[..12]);
+
+        assert_eq!(encode_dynamic_password_resend(), [0x5d]);
     }
 }

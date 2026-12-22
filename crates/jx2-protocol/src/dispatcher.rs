@@ -490,6 +490,13 @@ pub enum ClientPacket {
     DisassembleLeftPearl(C2sDisassembleLeftPearl),
     ActCdkGetAward(C2sActCdkGetAward),
     ActiveCode(C2sActiveCode),
+    /// `C2S 0x49` AntiPlug answer (`z_unpacked.exe 0x0050bba0..0x0050bbf6`).
+    /// See docs/evidence/startup-auth-cipher-and-network-resilience.md §2.3.
+    C2sGamePlugAnti {
+        param0: u16,
+        answer_index: u8,
+        param2: u16,
+    },
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -564,6 +571,7 @@ impl ClientPacket {
             Self::DisassembleLeftPearl(p) => p.opcode(),
             Self::ActCdkGetAward(p) => p.opcode(),
             Self::ActiveCode(p) => p.opcode(),
+            Self::C2sGamePlugAnti { .. } => C2sOpcode::GamePlugAnti as u8,
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -642,6 +650,26 @@ impl EncodePacket for ClientPacket {
             Self::DisassembleLeftPearl(p) => p.encode(writer),
             Self::ActCdkGetAward(p) => p.encode(writer),
             Self::ActiveCode(p) => p.encode(writer),
+            Self::C2sGamePlugAnti {
+                param0,
+                answer_index,
+                param2,
+            } => {
+                if !(1..=8).contains(answer_index) {
+                    return Err(ProtocolError::InvalidField("game plug anti answer_index"));
+                }
+                if *param0 > 0x0fff {
+                    return Err(ProtocolError::InvalidField("game plug anti param0"));
+                }
+                let word = (u32::from(*param0) << 20)
+                    | (u32::from(*answer_index) << 16)
+                    | u32::from(*param2);
+                writer.write_u8(C2sOpcode::GamePlugAnti as u8);
+                writer.write_u16_le(7);
+                writer.write_u8(0);
+                writer.write_u32_le(word);
+                Ok(())
+            }
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -1132,6 +1160,29 @@ impl ProtocolDispatcher {
             }
             Ok(C2sOpcode::RandomTaskCallBack) => {
                 C2sRandomTaskCallBack::decode(&mut reader).map(ClientPacket::RandomTaskCallBack)
+            }
+            Ok(C2sOpcode::GamePlugAnti) => {
+                let _opcode = reader.read_u8()?;
+                let w_len = reader.read_u16_le()?;
+                let pad = reader.read_u8()?;
+                if w_len != 7 || pad != 0 {
+                    Err(ProtocolError::InvalidField("game plug anti framing"))
+                } else {
+                    let word = reader.read_u32_le()?;
+                    // Bit layout: [31..20]=param0 (12b), [19..16]=answer_index (4b, 1..=8), [15..0]=param2 (16b).
+                    let answer_index = ((word >> 16) & 0x0f) as u8;
+                    if !(1..=8).contains(&answer_index) {
+                        Err(ProtocolError::InvalidField("game plug anti answer_index"))
+                    } else {
+                        let param0 = ((word >> 20) & 0x0fff) as u16;
+                        let param2 = (word & 0xffff) as u16;
+                        Ok(ClientPacket::C2sGamePlugAnti {
+                            param0,
+                            answer_index,
+                            param2,
+                        })
+                    }
+                }
             }
             Ok(C2sOpcode::SetMoodPhrase) => {
                 C2sSetMoodPhrase::decode(&mut reader).map(ClientPacket::SetMoodPhrase)
