@@ -552,3 +552,57 @@ fn startup_fonts_includes_realm_chevron_glyphs() {
     assert!(metrics.advance("<", 12) > 0);
     assert!(metrics.advance(">", 12) > 0);
 }
+
+#[test]
+fn login_submit_persists_recent_servers_to_ui_common_ini() {
+    use jx2_app::user_settings::UiCommonConfig;
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "jx2_login_uicommon_{}_{}",
+        std::process::id(),
+        Instant::now().elapsed().as_nanos()
+    ));
+    std::fs::create_dir_all(&tmp_dir).expect("create temp dir");
+    let config_path = tmp_dir.join("config.ini");
+    let ui_common_path = tmp_dir.join("uiCommon.ini");
+    std::fs::write(&ui_common_path, "[Options]\noption_01=1\noption_10=1\n").unwrap();
+
+    let realms = vec![
+        RealmEntry {
+            id: "r1".into(),
+            name: "Shiina Eopi".into(),
+            addr: "127.0.0.1:1".parse().unwrap(),
+        },
+        RealmEntry {
+            id: "r2".into(),
+            name: "Backup Realm".into(),
+            addr: "127.0.0.1:2".parse().unwrap(),
+        },
+    ];
+    let fonts = startup_fonts().expect("startup_fonts");
+    let metrics = FontMetrics::new(&fonts);
+    let mut host = ScreenHost::with_login((800, 600), realms, Some(config_path)).unwrap();
+    host.set_ui_common_ini_path(ui_common_path.clone());
+
+    let _ = click_at(&mut host, 400.0, 241.0, 20, &metrics);
+    type_text(&mut host, "thanh", 25, &metrics);
+    let _ = click_at(&mut host, 400.0, 281.0, 30, &metrics);
+    type_text(&mut host, "secret123", 35, &metrics);
+    let _ = click_at(&mut host, 306.0, 328.0, 40, &metrics);
+    host.disconnect_active_sessions();
+
+    let saved = UiCommonConfig::load(&ui_common_path).expect("reload uiCommon.ini");
+    assert_eq!(saved.get_login("LastSelRegion0"), Some("0"));
+    assert_eq!(saved.get_login("LastSelServer0"), Some("0"));
+    assert_eq!(saved.get_login("LastSelName0"), Some("Shiina Eopi"));
+    for slot in [1, 6] {
+        assert_eq!(saved.get_login(&format!("LastSelRegion{slot}")), Some("-1"));
+        assert_eq!(saved.get_login(&format!("LastSelServer{slot}")), Some("-1"));
+        assert_eq!(saved.get_login(&format!("LastSelName{slot}")), Some(""));
+    }
+    assert_eq!(saved.get_login("SelServerRegion"), Some("0"));
+    assert_eq!(saved.get_login("LastGameServer"), Some("Shiina Eopi"));
+    assert_eq!((saved.option(1), saved.option(10)), (1, 1));
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

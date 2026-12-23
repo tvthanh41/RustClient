@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use jx2_app::config::AppConfig;
+use jx2_app::user_settings::UiCommonConfig;
 use jx2_ui::layout::{RawValue, WndClass};
 use jx2_ui::render::append_list_rows;
 use jx2_ui::tree::{Widget, WidgetFlags};
@@ -181,6 +182,7 @@ pub struct LoginScreen {
     mini_keyboard: bool,
     status: String,
     config_path: Option<PathBuf>,
+    ui_common_path: Option<PathBuf>,
 }
 
 impl LoginScreen {
@@ -356,7 +358,12 @@ impl LoginScreen {
             mini_keyboard: false,
             status: String::new(),
             config_path,
+            ui_common_path: None,
         }
+    }
+
+    pub fn set_ui_common_path(&mut self, path: PathBuf) {
+        self.ui_common_path = Some(path);
     }
 
     pub fn catalog(&self) -> &RealmCatalog {
@@ -718,6 +725,32 @@ impl LoginScreen {
                 self.saved_account.as_deref().unwrap_or(""),
             );
             let _ = cfg.save_to_file(path);
+        }
+        // Persist legacy [Login] recent-server slots while preserving [Options].
+        // See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §4.2.
+        if let Some(path) = self.ui_common_path.as_deref() {
+            let mut ui_common = UiCommonConfig::load_or_default(path);
+            for slot in 0..MAX_RECENT_REALMS {
+                if let Some(&(r_idx, s_idx)) = self.recent_realms.get(slot) {
+                    if let Some(entry) = self
+                        .catalog
+                        .regions
+                        .get(r_idx)
+                        .and_then(|reg| reg.servers.get(s_idx))
+                    {
+                        ui_common.set_login(&format!("LastSelRegion{slot}"), r_idx.to_string());
+                        ui_common.set_login(&format!("LastSelServer{slot}"), s_idx.to_string());
+                        ui_common.set_login(&format!("LastSelName{slot}"), &entry.name);
+                        continue;
+                    }
+                }
+                ui_common.set_login(&format!("LastSelRegion{slot}"), "-1");
+                ui_common.set_login(&format!("LastSelServer{slot}"), "-1");
+                ui_common.set_login(&format!("LastSelName{slot}"), "");
+            }
+            ui_common.set_login("SelServerRegion", self.selected_region.to_string());
+            ui_common.set_login("LastGameServer", &realm.name);
+            let _ = ui_common.save_atomic(path);
         }
 
         self.pending = true;
