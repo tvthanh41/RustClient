@@ -1234,3 +1234,84 @@ fn switch_target_pk_hotkeys_and_explicit_mode_queue_c2s_pk_switch_mode() {
         vec![ClientPacket::Pk(C2sPkCommand::switch_mode(0, 0))]
     );
 }
+
+#[test]
+fn role_ui_config_script_auto_saves_and_falls_back_to_shortcuts_ini() {
+    use jx2_app::user_settings::RoleUiConfig;
+
+    let vfs = item_vfs();
+    let metrics = FixedMetrics { per_char: 8 };
+    let temp = TempDirGuard::new("jx2_role_ui_config");
+    let ui_config_path = temp.path.join("UiConfig.ini");
+    let shortcuts_path = temp.path.join("shortcuts.ini");
+    let build_host = |role_path: &std::path::Path, fallback_path: &std::path::Path| {
+        let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+        let shell = DawnUiShell::new(
+            LayoutLoader::from_docs(world_item_layouts()),
+            (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut h = ScreenHost::new(VIEWPORT, shell);
+        h.set_role_ui_config_path(role_path.to_path_buf());
+        h.set_shortcut_ini_path(fallback_path.to_path_buf());
+        h.attach_world_items(GameSession::new(sim), &vfs, None)
+            .expect("attach");
+        h
+    };
+
+    // 1. Fallback path (UiConfig.ini has empty/inapplicable [ScriptAuto] -> Ok(false) -> falls back to shortcuts.ini)
+    std::fs::write(
+        &shortcuts_path,
+        b"[ScriptAuto]\nVersion=5\n0=AddCommand(\"F12\", \"\", \"Open([[items]])\")\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &ui_config_path,
+        b"[Main]\nScheme=TestScheme\n\n[Player]\nShowLife=8\nShowName=16\nPK=0,0\nLeftSkillId=1886\nLeftSkillLevel=7\n\n[ScriptAuto]\nVersion=1\n\n[ShortSkill]\nShortcutSkill_0=99\n",
+    )
+    .unwrap();
+    let mut host = build_host(&ui_config_path, &shortcuts_path);
+    assert_eq!(
+        press_key(&mut host, KeyCode::F12, 10, &metrics).opened,
+        Some(F4_INVENTORY_HASH)
+    );
+
+    // 2. Save + preserve path
+    assert!(host
+        .apply_shortcut_ini(
+            "[ScriptAuto]\nVersion=5\n0=AddCommand(\"F11\", \"\", \"Open([[items]])\")\n"
+        )
+        .unwrap());
+    assert!(host.save_shortcut_ini().expect("save_shortcut_ini"));
+    let saved = RoleUiConfig::load(&ui_config_path).expect("reload UiConfig.ini");
+    assert_eq!(
+        (saved.scheme.as_str(), saved.left_skill_id),
+        ("TestScheme", 1886)
+    );
+    assert!(saved
+        .extra_sections_raw
+        .windows(b"ShortcutSkill_0=99".len())
+        .any(|w| w == b"ShortcutSkill_0=99"));
+    assert!(saved
+        .script_auto_raw
+        .windows(b"F11".len())
+        .any(|w| w == b"F11"));
+
+    // 3. Priority path (UiConfig.ini F11 overrides shortcuts.ini F12) + 4. Disconnect flush path (Step 2.6)
+    let mut host2 = build_host(&ui_config_path, &shortcuts_path);
+    assert_eq!(
+        press_key(&mut host2, KeyCode::F11, 20, &metrics).opened,
+        Some(F4_INVENTORY_HASH)
+    );
+    assert!(host2
+        .apply_shortcut_ini(
+            "[ScriptAuto]\nVersion=5\n0=AddCommand(\"F10\", \"\", \"Open([[items]])\")\n"
+        )
+        .unwrap());
+    host2.disconnect_active_sessions();
+    let flushed = RoleUiConfig::load(&ui_config_path).expect("reload after disconnect");
+    assert!(flushed
+        .script_auto_raw
+        .windows(b"F10".len())
+        .any(|w| w == b"F10"));
+}

@@ -91,6 +91,7 @@ use crate::world_picking::{self, WorldHoverTarget};
 use jx2_app::config::WindowMode;
 use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
+use jx2_app::user_settings::RoleUiConfig;
 use jx2_app::{
     ActiveNpcDialogView, AutomationOutcome, BuyerStallStage, CombatAction, CombatInputOutcome,
     CombatInputRouter, CommonInputView, GameSession, GameSessionParityExt, ItemSessionSetupError,
@@ -3107,6 +3108,7 @@ pub struct ScreenHost {
     shichen_names: Option<[String; 12]>,
     legacy_f5_assets: Option<LegacyF5Assets>,
     shortcut_ini_path: Option<PathBuf>,
+    role_ui_config_path: Option<PathBuf>,
     exit_requested: bool,
 }
 
@@ -3133,6 +3135,7 @@ impl ScreenHost {
             shichen_names: None,
             legacy_f5_assets: None,
             shortcut_ini_path: None,
+            role_ui_config_path: None,
             exit_requested: false,
         }
     }
@@ -3313,8 +3316,11 @@ impl ScreenHost {
     }
 
     pub fn disconnect_active_sessions(&mut self) {
-        if let (Some(path), Some(world)) = (self.shortcut_ini_path.as_deref(), self.world.as_ref())
-        {
+        let active_path = self
+            .role_ui_config_path
+            .as_deref()
+            .or(self.shortcut_ini_path.as_deref());
+        if let (Some(path), Some(world)) = (active_path, self.world.as_ref()) {
             let changed = world.shortcuts_modified
                 || world.initial_shortcut_bytes.as_deref().is_some_and(|init| {
                     world.shortcuts.export_script_auto_ini_bytes().as_slice() != init
@@ -3759,31 +3765,58 @@ impl ScreenHost {
         let controller = ItemScreenController::new(ROOM_BAG);
         let router = CombatInputRouter::new(ShortcutProfile::new());
         let mut shortcuts = init_world_shortcuts(vfs);
-        if let Some(path) = self.shortcut_ini_path.as_deref() {
-            match std::fs::read(path) {
-                Ok(raw_bytes) => {
-                    if let Err(err) = shortcuts.apply_script_auto_ini_bytes(&raw_bytes) {
-                        tracing::warn!(
-                            error = %err,
-                            path = %path.display(),
-                            "failed to apply shortcut INI overrides"
-                        );
+        let mut loaded_role_script_auto = false;
+        if let Some(path) = self.role_ui_config_path.as_deref() {
+            match RoleUiConfig::load(path) {
+                Ok(role_cfg) if !role_cfg.script_auto_raw.is_empty() => {
+                    match shortcuts.apply_script_auto_ini_bytes(&role_cfg.script_auto_raw) {
+                        Ok(applied) => loaded_role_script_auto = applied,
+                        Err(err) => {
+                            tracing::warn!(
+                                error = %err,
+                                path = %path.display(),
+                                "failed to apply UiConfig.ini [ScriptAuto]"
+                            );
+                        }
                     }
                 }
+                Ok(_) => {}
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
                 Err(err) => {
                     tracing::warn!(
                         error = %err,
                         path = %path.display(),
-                        "failed to read shortcut INI"
+                        "failed to read UiConfig.ini"
                     );
                 }
             }
         }
-        let initial_shortcut_bytes = self
-            .shortcut_ini_path
-            .is_some()
-            .then(|| shortcuts.export_script_auto_ini_bytes());
+        if !loaded_role_script_auto {
+            if let Some(path) = self.shortcut_ini_path.as_deref() {
+                match std::fs::read(path) {
+                    Ok(raw_bytes) => {
+                        if let Err(err) = shortcuts.apply_script_auto_ini_bytes(&raw_bytes) {
+                            tracing::warn!(
+                                error = %err,
+                                path = %path.display(),
+                                "failed to apply shortcut INI overrides"
+                            );
+                        }
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => {
+                        tracing::warn!(
+                            error = %err,
+                            path = %path.display(),
+                            "failed to read shortcut INI"
+                        );
+                    }
+                }
+            }
+        }
+        let initial_shortcut_bytes = (self.role_ui_config_path.is_some()
+            || self.shortcut_ini_path.is_some())
+        .then(|| shortcuts.export_script_auto_ini_bytes());
         let protect_ui = item_protection::F4ProtectionUiState::for_session(
             &session,
             skill_screen::local_player_dw_id(&session),
@@ -3862,6 +3895,11 @@ impl ScreenHost {
         self.shortcut_ini_path = Some(path);
     }
 
+    /// Sets the per-role `UserData/<role_dir>/UiConfig.ini` path for `[ScriptAuto]` persistence (public API for FEAT-03).
+    pub fn set_role_ui_config_path(&mut self, path: PathBuf) {
+        self.role_ui_config_path = Some(path);
+    }
+
     pub fn set_ui_common_ini_path(&mut self, path: PathBuf) {
         self.options.set_ui_common_ini_path(path.clone());
         if let Some(login) = self.login.as_mut() {
@@ -3898,10 +3936,21 @@ impl ScreenHost {
 
     /// Persist `[ScriptAuto]` atomically (`.tmp` + rename), preserving non-`[ScriptAuto]` sections verbatim.
     pub fn save_shortcut_ini(&self) -> std::io::Result<bool> {
-        let Some(path) = self.shortcut_ini_path.as_deref() else {
+        let Some(script_auto_bytes) = self.export_shortcut_ini_bytes() else {
             return Ok(false);
         };
-        let Some(script_auto_bytes) = self.export_shortcut_ini_bytes() else {
+        if let Some(path) = self.role_ui_config_path.as_deref() {
+            let role_cfg = match RoleUiConfig::load(path) {
+                Ok(cfg) => cfg,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => RoleUiConfig::default(),
+                Err(err) => return Err(err),
+            };
+            role_cfg
+                .with_script_auto(script_auto_bytes)
+                .save_atomic(path)?;
+            return Ok(true);
+        }
+        let Some(path) = self.shortcut_ini_path.as_deref() else {
             return Ok(false);
         };
         let payload = match std::fs::read(path) {
