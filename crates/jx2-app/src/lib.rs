@@ -34,8 +34,9 @@ pub use game_session::{
 pub use jx2_protocol::{route_name, ROUTE_NAMES_VI};
 pub use jx2_world::LocalCombatAttributes;
 pub use news_and_sysmsg::{
-    classify_show_chat_side_effect, format_sysmsg, parse_do_script_command, strip_color_tags,
-    DoScriptAction, NewsMarqueeState, NewsMarqueeView, ShowChatSideEffect, StringResourceTable,
+    classify_show_chat_side_effect, format_sysmsg, is_known_lua_open_target,
+    parse_do_script_command, strip_color_tags, DoScriptAction, NewsMarqueeState, NewsMarqueeView,
+    ShowChatSideEffect, StringResourceTable, LUA_OPEN_TARGETS,
 };
 pub use npc_dialog::{
     is_within_npc_talk_range, ActiveNpcDialogView, CommonInputView, CountDownDialogView,

@@ -166,23 +166,22 @@ impl NewsMarqueeState {
     }
 }
 
-/// Side-effect classification for `S2C 0x28` (`S2cPlayerShowChat`) `msg_type 5..=8`
-/// (`z_unpacked.exe 0x004e5390..0x004e547c`).
+/// Side-effect classification for `S2C 0x28` (`S2cPlayerShowChat`) `msg_type 5..=8`.
+/// See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §2 (`0x004e5390..0x004e547c`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShowChatSideEffect {
     /// `msg_type == 5`: legacy no-op jump target (`0x004e5452`).
     Noop,
-    /// `msg_type == 6`: `PlayMusic(path, loop_flag)` (`flag1 != 0`, raw path).
-    PlayMusic { path: String, loop_flag: bool },
+    /// `msg_type == 6`: `PlayMusic(path, looped)` (`flag1 != 0`, raw path).
+    PlayMusic { path: String, looped: bool },
     /// `msg_type == 7`: `PlaySound(path)` (raw path).
     PlaySound { path: String },
-    /// `msg_type == 8`: `CoreDataChanged(0x8d, text, 0)` UI notice.
-    CoreNoticeCdc8d { text: String },
+    /// `msg_type == 8`: `CDC(0x8d)` -> `KShortcutKeyCentre::ExcuteScript` (`0x00644770`).
+    DoScript(String),
 }
 
 /// Classifies `S2C 0x28` `msg_type 5..=8` into typed client side effects.
 #[must_use]
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): route from GameSession::feed_network_frame S2C 0x28 5..=8
 pub fn classify_show_chat_side_effect(
     msg_type: u8,
     flag1: u8,
@@ -193,19 +192,102 @@ pub fn classify_show_chat_side_effect(
         5 => Some(ShowChatSideEffect::Noop),
         6 => Some(ShowChatSideEffect::PlayMusic {
             path: raw_cstr.to_string(),
-            loop_flag: flag1 != 0,
+            looped: flag1 != 0,
         }),
         7 => Some(ShowChatSideEffect::PlaySound {
             path: raw_cstr.to_string(),
         }),
-        8 => Some(ShowChatSideEffect::CoreNoticeCdc8d {
-            text: strip_color_tags(raw_cstr),
-        }),
+        8 => Some(ShowChatSideEffect::DoScript(strip_color_tags(raw_cstr))),
         _ => None,
     }
 }
 
-/// Classified client action decoded from `S2C 0x7a` (`S2cDoScript`).
+/// Authoritative 70-slot Lua `Open(...)` target table (`z_unpacked.exe 0x008fbba0`, `0x00..=0x45`).
+/// Slots `0x0d` and `0x0e` are empty in legacy. See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §1.
+pub const LUA_OPEN_TARGETS: [&str; 70] = [
+    "team",
+    "map",
+    "status",
+    "Items",
+    "skills",
+    "system",
+    "friend",
+    "help",
+    "tasknote",
+    "leftskill",
+    "rightskill",
+    "commandline",
+    "options",
+    "",
+    "",
+    "chatroom",
+    "newsmessage",
+    "tongcreate",
+    "tongmanager",
+    "beset",
+    "portrait",
+    "DiceWeave",
+    "equrate",
+    "UiTip",
+    "lifeskill",
+    "compose",
+    "DynamicPass",
+    "WorldMap",
+    "SceneMap",
+    "Fairy",
+    "neigua",
+    "topscore",
+    "SeriesPlate",
+    "BookCompose",
+    "CommonEnhanceItem",
+    "NewTaskInfo",
+    "currency",
+    "Collection",
+    "MailBox",
+    "Dumplings",
+    "WLZB",
+    "YunBiao",
+    "nvnHall",
+    "DailyGuide",
+    "EquipGuide",
+    "MessageBox",
+    "EquipShop",
+    "meridian",
+    "TaskFace",
+    "TaskCancel",
+    "LargeMsg",
+    "PetBook",
+    "EquipEvolution",
+    "ma",
+    "3v3",
+    "XvxRank",
+    "nvnRoom",
+    "SysNotice",
+    "chess",
+    "luckybox",
+    "EquipRecycle",
+    "pop",
+    "pvp",
+    "JbzBox",
+    "Charm",
+    "FightTeam",
+    "Fair",
+    "EnhanceItem2",
+    "LeftPearlBag",
+    "MonthlyGoals",
+];
+
+/// Returns `true` iff `name` matches one of the 68 non-empty legacy `0x008fbba0` `Open(...)` targets.
+#[must_use]
+pub fn is_known_lua_open_target(name: &str) -> bool {
+    !name.is_empty()
+        && LUA_OPEN_TARGETS
+            .iter()
+            .any(|&entry| !entry.is_empty() && entry.eq_ignore_ascii_case(name))
+}
+
+/// Classified client action decoded from `S2C 0x28` `msg_type == 8` (`CDC 0x8d` -> `ExcuteScript`).
+/// See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §1–§2.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DoScriptAction {
     OpenEquipShop { shop_id: u32, title: String },
@@ -213,31 +295,72 @@ pub enum DoScriptAction {
     CloseWindow { target: String },
     PlaySound { sound_id: String },
     SystemMessage { text: String },
+    Url(String),
+    Add3EElf,
+    SyncClear,
     RunScript { script: String },
 }
 
-fn extract_single_call_arg(trimmed: &str, fn_name: &str) -> Option<String> {
+fn is_call_stmt(trimmed: &str, fn_name: &str) -> bool {
+    let Some(prefix) = trimmed.get(..fn_name.len()) else {
+        return false;
+    };
+    if !prefix.eq_ignore_ascii_case(fn_name) {
+        return false;
+    }
+    let rest = trimmed[fn_name.len()..].trim();
+    rest.starts_with('(') && rest.ends_with(')')
+}
+
+fn extract_first_call_arg(trimmed: &str, fn_name: &str) -> Option<String> {
     let prefix = trimmed.get(..fn_name.len())?;
     if !prefix.eq_ignore_ascii_case(fn_name) {
         return None;
     }
-    let rest = trimmed[fn_name.len()..].trim_start();
+    let rest = trimmed[fn_name.len()..].trim();
+    if let Some(after_open) = rest.strip_prefix("[[") {
+        let end = after_open.find("]]")?;
+        return after_open[end + 2..]
+            .trim()
+            .is_empty()
+            .then(|| after_open[..end].to_string());
+    }
     let inner = rest.strip_prefix('(')?.strip_suffix(')')?.trim();
-    if let Some(s) = inner.strip_prefix("[[").and_then(|v| v.strip_suffix("]]")) {
-        return Some(s.to_string());
+    if inner.is_empty() {
+        return None;
     }
-    if let Some(s) = inner.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
-        return Some(s.to_string());
+    if let Some(after) = inner.strip_prefix("[[") {
+        let end = after.find("]]")?;
+        let tail = after[end + 2..].trim_start();
+        return (tail.is_empty() || tail.starts_with(',')).then(|| after[..end].to_string());
     }
-    if let Some(s) = inner.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) {
-        return Some(s.to_string());
+    if let Some(quote) = inner.chars().next().filter(|&c| c == '"' || c == '\'') {
+        let after = &inner[1..];
+        let mut escaped = false;
+        for (idx, ch) in after.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if ch == quote {
+                let tail = after[idx + 1..].trim_start();
+                return (tail.is_empty() || tail.starts_with(','))
+                    .then(|| after[..idx].to_string());
+            }
+        }
+        return None;
     }
-    (!inner.is_empty()).then(|| inner.to_string())
+    let first = inner.split(',').next().unwrap_or("").trim();
+    (!first.is_empty()).then(|| first.to_string())
 }
 
-/// Parses `S2C 0x7a DoScript` Lua command payloads into typed host actions.
+/// Parses `S2C 0x28` `msg_type == 8` (`CDC 0x8d` -> `ExcuteScript`) Lua command payloads.
+/// See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §1–§2.
 #[must_use]
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): dispatch non-EquipShop actions from GameSession::feed_network_frame
 pub fn parse_do_script_command(script: &str) -> Option<DoScriptAction> {
     let trimmed = script.trim();
     if trimmed.is_empty() {
@@ -247,24 +370,38 @@ pub fn parse_do_script_command(script: &str) -> Option<DoScriptAction> {
         return Some(DoScriptAction::OpenEquipShop { shop_id, title });
     }
     let no_semi = trimmed.strip_suffix(';').unwrap_or(trimmed).trim();
-    if let Some(target) = extract_single_call_arg(no_semi, "Open")
-        .or_else(|| extract_single_call_arg(no_semi, "OpenWindow"))
+    if let Some(target) = extract_first_call_arg(no_semi, "Open")
+        .or_else(|| extract_first_call_arg(no_semi, "OpenWindow"))
     {
         return Some(DoScriptAction::OpenWindow { target });
     }
-    if let Some(target) = extract_single_call_arg(no_semi, "Close")
-        .or_else(|| extract_single_call_arg(no_semi, "CloseWindow"))
+    if let Some(inner) = extract_first_call_arg(no_semi, "format") {
+        if let Some(url) = extract_first_call_arg(inner.trim(), "URL") {
+            return Some(DoScriptAction::Url(url));
+        }
+    }
+    if let Some(url) = extract_first_call_arg(no_semi, "URL") {
+        return Some(DoScriptAction::Url(url));
+    }
+    if is_call_stmt(no_semi, "Add3EElf") {
+        return Some(DoScriptAction::Add3EElf);
+    }
+    if is_call_stmt(no_semi, "SyncClear") {
+        return Some(DoScriptAction::SyncClear);
+    }
+    if let Some(target) = extract_first_call_arg(no_semi, "Close")
+        .or_else(|| extract_first_call_arg(no_semi, "CloseWindow"))
     {
         return Some(DoScriptAction::CloseWindow { target });
     }
-    if let Some(sound_id) = extract_single_call_arg(no_semi, "PlaySound")
-        .or_else(|| extract_single_call_arg(no_semi, "PlayMusic"))
+    if let Some(sound_id) = extract_first_call_arg(no_semi, "PlaySound")
+        .or_else(|| extract_first_call_arg(no_semi, "PlayMusic"))
     {
         return Some(DoScriptAction::PlaySound { sound_id });
     }
-    if let Some(text) = extract_single_call_arg(no_semi, "SystemMessage")
-        .or_else(|| extract_single_call_arg(no_semi, "Msg2Player"))
-        .or_else(|| extract_single_call_arg(no_semi, "AddLocalNews"))
+    if let Some(text) = extract_first_call_arg(no_semi, "SystemMessage")
+        .or_else(|| extract_first_call_arg(no_semi, "Msg2Player"))
+        .or_else(|| extract_first_call_arg(no_semi, "AddLocalNews"))
     {
         return Some(DoScriptAction::SystemMessage { text });
     }
@@ -326,14 +463,14 @@ mod tests {
             classify_show_chat_side_effect(6, 1, "\\music\\<color>bgm.mp3\0"),
             Some(ShowChatSideEffect::PlayMusic {
                 path: r"\music\<color>bgm.mp3".to_string(),
-                loop_flag: true,
+                looped: true,
             })
         );
         assert_eq!(
             classify_show_chat_side_effect(6, 0, "\\music\\once.mp3\0"),
             Some(ShowChatSideEffect::PlayMusic {
                 path: r"\music\once.mp3".to_string(),
-                loop_flag: false,
+                looped: false,
             })
         );
         assert_eq!(
@@ -344,11 +481,102 @@ mod tests {
         );
         assert_eq!(
             classify_show_chat_side_effect(8, 0, "<color=red>Alert</color>\0"),
-            Some(ShowChatSideEffect::CoreNoticeCdc8d {
-                text: "Alert".to_string(),
-            })
+            Some(ShowChatSideEffect::DoScript("Alert".to_string()))
         );
         assert_eq!(classify_show_chat_side_effect(1, 0, "say"), None);
+    }
+
+    #[test]
+    fn lua_open_targets_table_and_extended_doscript_forms() {
+        assert_eq!(LUA_OPEN_TARGETS.len(), 70);
+        assert!(LUA_OPEN_TARGETS[0x0d].is_empty());
+        assert!(LUA_OPEN_TARGETS[0x0e].is_empty());
+        assert_eq!(LUA_OPEN_TARGETS[0x07], "help");
+        assert_eq!(LUA_OPEN_TARGETS[0x29], "YunBiao");
+        assert_eq!(LUA_OPEN_TARGETS[0x2e], "EquipShop");
+
+        let mut non_empty = 0;
+        for &name in &LUA_OPEN_TARGETS {
+            if name.is_empty() {
+                continue;
+            }
+            non_empty += 1;
+            assert!(is_known_lua_open_target(name));
+            for script in [
+                format!("Open[[{name}]]"),
+                format!("Open([[{name}]])"),
+                format!("Open(\"{name}\", 1)"),
+            ] {
+                let expected = if name.eq_ignore_ascii_case("EquipShop")
+                    && script == "Open(\"EquipShop\", 1)"
+                {
+                    DoScriptAction::OpenEquipShop {
+                        shop_id: 1,
+                        title: String::new(),
+                    }
+                } else {
+                    DoScriptAction::OpenWindow {
+                        target: name.to_string(),
+                    }
+                };
+                assert_eq!(
+                    parse_do_script_command(&script),
+                    Some(expected),
+                    "failed for script: {script}"
+                );
+            }
+        }
+        assert_eq!(non_empty, 68);
+        assert!(!is_known_lua_open_target(""));
+        assert!(!is_known_lua_open_target("NotATarget"));
+
+        assert_eq!(
+            parse_do_script_command("Open([[EquipShop]], 42, [[Badge]])"),
+            Some(DoScriptAction::OpenEquipShop {
+                shop_id: 42,
+                title: "Badge".to_string(),
+            })
+        );
+        assert_eq!(
+            parse_do_script_command(r#"Msg2Player("Hello, world")"#),
+            Some(DoScriptAction::SystemMessage {
+                text: "Hello, world".to_string(),
+            })
+        );
+        assert_eq!(
+            parse_do_script_command(r#"Open("help", "extra")"#),
+            Some(DoScriptAction::OpenWindow {
+                target: "help".to_string(),
+            })
+        );
+        assert_eq!(
+            parse_do_script_command("Open([[help]], [[extra]])"),
+            Some(DoScriptAction::OpenWindow {
+                target: "help".to_string(),
+            })
+        );
+        assert_eq!(
+            parse_do_script_command("Open[[help]]garbage"),
+            Some(DoScriptAction::RunScript {
+                script: "Open[[help]]garbage".to_string(),
+            })
+        );
+        assert_eq!(
+            parse_do_script_command(r#"URL("https://jx2.example")"#),
+            Some(DoScriptAction::Url("https://jx2.example".to_string()))
+        );
+        assert_eq!(
+            parse_do_script_command(r#"format("URL([[https://jx2.example]])")"#),
+            Some(DoScriptAction::Url("https://jx2.example".to_string()))
+        );
+        assert_eq!(
+            parse_do_script_command("Add3EElf(1)"),
+            Some(DoScriptAction::Add3EElf)
+        );
+        assert_eq!(
+            parse_do_script_command("SyncClear()"),
+            Some(DoScriptAction::SyncClear)
+        );
     }
 
     #[test]
