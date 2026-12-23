@@ -611,6 +611,12 @@ pub struct WorldEntity {
     pub active_title: Option<(u8, u16)>,
     /// Legacy [KNpc+0x3424] (m_nBurstSpeedRate, 100 = 1.0x). See docs/evidence/missile-wait-time-attack-speed-scaling.md §2.2.
     pub burst_speed_rate: i32,
+    /// Account Gold Coin (`IB Xu`, `KPlayer+0x65e4`) merged from `S2C 0x34` tags `0x59` (lo16, `0x00509c72`) and `0x5a` (hi16, `0x00509cd2`).
+    /// See `docs/evidence/ibshop-end-to-end-parity.md` §2.3 (consumed by `TASK-14-09-03`).
+    pub ib_gold_coin: u32,
+    /// `CollectionCoin` (`Get/SetCollectionCoin`, `0x0048ad70`/`0x0048ad90`) merged from `S2C 0x34` tags `0x5b` (lo16, `0x00509d35`) and `0x5c` (hi16, `0x00509daf`).
+    /// See `docs/evidence/ibshop-end-to-end-parity.md` §2.3 (public library API for `TASK-14-09-03`).
+    pub collection_coin: u32,
     /// `[npc+0x35e0]::0x51a6a0(0, v & 0x7ff, v >> 11)` from `S2C 0x34` tag `0x41`.
     /// See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §5.
     /// TODO(FEAT-05-15-03): downstream `[npc+0x35e0]` consumer.

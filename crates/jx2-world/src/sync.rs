@@ -907,8 +907,23 @@ impl WorldSyncHandler {
                     entity.player_data_1519c =
                         (entity.player_data_1519c & 0xffff_0000) | u32::from(value);
                 }
-                0x59..=0x5c if is_local => {
-                    attr_writes.push((0x1_0000 + u32::from(tag), i32::from(value as i16)));
+                // `KPlayer+0x65e4` Account Gold Coin (`0x00509c72` lo16 / `0x00509cd2` hi16).
+                // See `docs/evidence/ibshop-end-to-end-parity.md` §2.3.
+                0x59 if is_local => {
+                    entity.ib_gold_coin = (entity.ib_gold_coin & 0xffff_0000) | u32::from(value);
+                }
+                0x5a if is_local => {
+                    entity.ib_gold_coin =
+                        (entity.ib_gold_coin & 0x0000_ffff) | (u32::from(value) << 16);
+                }
+                // `CollectionCoin` (`0x00509d35` lo16 / `0x00509daf` hi16).
+                0x5b if is_local => {
+                    entity.collection_coin =
+                        (entity.collection_coin & 0xffff_0000) | u32::from(value);
+                }
+                0x5c if is_local => {
+                    entity.collection_coin =
+                        (entity.collection_coin & 0x0000_ffff) | (u32::from(value) << 16);
                 }
                 0x5f if is_local => {
                     entity.player_data_6668 =
@@ -1131,6 +1146,8 @@ impl WorldSyncHandler {
             owned_titles: Vec::new(),
             active_title: None,
             burst_speed_rate: 100,
+            ib_gold_coin: 0,
+            collection_coin: 0,
             npc_35e0_params: (0, 0, 0),
             player_data_1519c: 0,
             player_data_6668: 0,
@@ -2533,6 +2550,8 @@ impl WorldSyncHandler {
             owned_titles: Vec::new(),
             active_title: None,
             burst_speed_rate: 100,
+            ib_gold_coin: 0,
+            collection_coin: 0,
             npc_35e0_params: (0, 0, 0),
             player_data_1519c: 0,
             player_data_6668: 0,

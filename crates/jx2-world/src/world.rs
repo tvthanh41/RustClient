@@ -1208,6 +1208,8 @@ impl WorldState {
             owned_titles: Vec::new(),
             active_title: None,
             burst_speed_rate: 100,
+            ib_gold_coin: 0,
+            collection_coin: 0,
             npc_35e0_params: (0, 0, 0),
             player_data_1519c: 0,
             player_data_6668: 0,
@@ -2346,6 +2348,24 @@ impl WorldState {
     #[must_use]
     pub fn local_faction(&self) -> Option<u8> {
         self.local_faction
+    }
+
+    /// Local player Account Gold Coin (`IB Xu`, `KPlayer+0x65e4`) synced by `S2C 0x34` tags `0x59`/`0x5a`.
+    /// See `docs/evidence/ibshop-end-to-end-parity.md` §2.3 (public library API for `TASK-14-09-03`).
+    #[must_use]
+    pub fn local_ib_gold_coin(&self) -> u32 {
+        self.local_player
+            .and_then(|key| self.entities.get(key))
+            .map_or(0, |entity| entity.ib_gold_coin)
+    }
+
+    /// Local player `CollectionCoin` (`0x0048ad70`) synced by `S2C 0x34` tags `0x5b`/`0x5c`.
+    /// See `docs/evidence/ibshop-end-to-end-parity.md` §2.3 (public library API for `TASK-14-09-03`).
+    #[must_use]
+    pub fn local_collection_coin(&self) -> u32 {
+        self.local_player
+            .and_then(|key| self.entities.get(key))
+            .map_or(0, |entity| entity.collection_coin)
     }
 
     /// Stores a variable-length save blob for `category` synced by `S2C 0x92`.
@@ -4282,6 +4302,8 @@ mod tests {
             owned_titles: Vec::new(),
             active_title: None,
             burst_speed_rate: 100,
+            ib_gold_coin: 0,
+            collection_coin: 0,
             npc_35e0_params: (0, 0, 0),
             player_data_1519c: 0,
             player_data_6668: 0,

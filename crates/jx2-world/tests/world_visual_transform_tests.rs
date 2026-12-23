@@ -131,6 +131,8 @@ fn synthetic_entity(dw_id: u32, spatial: MapCellCoord) -> WorldEntity {
         owned_titles: Vec::new(),
         active_title: None,
         burst_speed_rate: 100,
+        ib_gold_coin: 0,
+        collection_coin: 0,
         npc_35e0_params: (0, 0, 0),
         player_data_1519c: 0,
         player_data_6668: 0,
