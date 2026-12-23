@@ -1,11 +1,12 @@
 # MCP Prompt Templates — auto-task-runner-v5 (Implement, Fix, Clarify, Review)
 
-Single source of truth for every `gemini-web-bridge` `submit_task` prompt sent by
+Single source of truth for every `gemini-web-bridge` `submit_task` prompt sent (by a disposable transport sub-agent, per `auto-task-runner-v5`) by
 `.agents/skills/auto-task-runner-v5/SKILL.md`. The MCP Gemini Web agent does not load
 `AGENTS.md`, rules, or skills, and every `submit_task` runs in a **fresh tab with no
 memory of previous runs** — the Coordinator carries all state (`CLARIFICATIONS`,
 `MODIFIED_FILES`, `OPEN_ISSUES`, `{{SNAPSHOT_REV}}`, `{{VERIFICATION_SUMMARY}}`)
-explicitly between prompts.
+explicitly between prompts. The transport sub-agent submits the filled prompt
+**verbatim** and returns only the structured block; it adds no text of its own.
 
 ## Gemini Web cost/performance rules (apply to every template)
 
@@ -34,9 +35,11 @@ explicitly between prompts.
    **D1 — Full Review**, **D2 — Delta Re-Review**.
 2. Replace every `{{PLACEHOLDER}}` per the guide below; keep/delete `[OPTIONAL: …]`
    blocks (delete the markers too); verify no `{{` or `[OPTIONAL` remains.
-3. Submit with `wait: false`, `strict_model: true`, `close_tab_on_complete: true`,
+3. Instruct the transport sub-agent to submit it **verbatim** with `wait: false`, `strict_model: true`, `close_tab_on_complete: true`,
    `approval_mode: "auto_approve"`, `auto_retry: 1`, and the `model` +
-   `thinking_level` pair from the skill's routing table.
+   `thinking_level` pair from the skill's routing table (see the skill's **Transport
+   Brief** — the sub-agent changes nothing, decides nothing, and returns only the
+   structured block).
 
 ## Placeholder guide
 
