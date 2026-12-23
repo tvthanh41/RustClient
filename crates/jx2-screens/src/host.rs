@@ -3863,7 +3863,10 @@ impl ScreenHost {
     }
 
     pub fn set_ui_common_ini_path(&mut self, path: PathBuf) {
-        self.options.set_ui_common_ini_path(path);
+        self.options.set_ui_common_ini_path(path.clone());
+        if let Some(login) = self.login.as_mut() {
+            login.screen.set_ui_common_path(path);
+        }
     }
 
     pub fn apply_shortcut_ini_bytes(&mut self, raw_bytes: &[u8]) -> Result<bool, ScriptError> {
