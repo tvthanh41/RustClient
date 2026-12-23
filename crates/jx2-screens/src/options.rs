@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use jx2_app::config::{AppConfig, WindowMode, LEGACY_RESOLUTIONS, RESOLUTION_1024X768};
+use jx2_app::user_settings::UiCommonConfig;
 use jx2_audio::{AudioEngine, Bus, DEFAULT_RAMP};
 use jx2_ui::layout::{RawValue, WndClass};
 use jx2_ui::render::append_solid_box;
@@ -406,6 +407,7 @@ pub struct OptionsScreen {
     pub show_enhance: bool,
     pub game_help: bool,
     pub show_help: bool,
+    ui_common_ini_path: Option<PathBuf>,
     status: String,
 }
 
@@ -427,6 +429,7 @@ impl Default for OptionsScreen {
             show_enhance: true,
             game_help: true,
             show_help: false,
+            ui_common_ini_path: None,
             status: String::new(),
         }
     }
@@ -452,8 +455,32 @@ impl OptionsScreen {
                 self.draft_ambient_volume = 100;
             }
         }
+        self.load_toggles_from_ui_common();
         self.resolution_dropdown_open = false;
         self.status.clear();
+    }
+
+    fn load_toggles_from_ui_common(&mut self) {
+        let Some(path) = self.ui_common_ini_path.as_deref() else {
+            return;
+        };
+        if !path.is_file() {
+            return;
+        }
+        if let Ok(cfg) = UiCommonConfig::load(path) {
+            self.hide_near_player = cfg.option(0) != 0;
+            self.allow_exchange = cfg.option(1) != 0;
+            self.light_switch = cfg.option(2) != 0;
+            self.show_outfits = cfg.option(3) != 0;
+            self.show_enhance = cfg.option(4) != 0;
+            self.game_help = cfg.option(5) != 0;
+            self.show_help = cfg.option(6) != 0;
+        }
+    }
+
+    pub fn set_ui_common_ini_path(&mut self, path: PathBuf) {
+        self.ui_common_ini_path = Some(path);
+        self.load_toggles_from_ui_common();
     }
 
     pub fn set_mode(&mut self, mode: WindowMode) {
@@ -620,6 +647,27 @@ impl OptionsScreen {
         match s.apply_and_save(self.draft_mode, self.draft_resolution, self.draft_volume) {
             Ok(()) => {
                 s.apply_audio_buses(self.draft_music_volume, self.draft_sfx_volume);
+                if let Some(path) = self.ui_common_ini_path.as_deref() {
+                    let mut ui_common = UiCommonConfig::load_or_default(path);
+                    for (idx, flag) in [
+                        self.hide_near_player,
+                        self.allow_exchange,
+                        self.light_switch,
+                        self.show_outfits,
+                        self.show_enhance,
+                        self.game_help,
+                        self.show_help,
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        ui_common.set_option(idx, u8::from(flag));
+                    }
+                    if let Err(err) = ui_common.save_atomic(path) {
+                        self.status = format!("SAVE FAILED: {err}");
+                        return false;
+                    }
+                }
                 s.apply_ambient_bus(self.draft_ambient_volume);
                 self.status.clear();
                 true

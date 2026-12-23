@@ -3862,6 +3862,10 @@ impl ScreenHost {
         self.shortcut_ini_path = Some(path);
     }
 
+    pub fn set_ui_common_ini_path(&mut self, path: PathBuf) {
+        self.options.set_ui_common_ini_path(path);
+    }
+
     pub fn apply_shortcut_ini_bytes(&mut self, raw_bytes: &[u8]) -> Result<bool, ScriptError> {
         let Some(world) = self.world.as_mut() else {
             return Ok(false);
@@ -10996,6 +11000,15 @@ impl ScreenHost {
             self.options.discard();
         }
 
+        let options_open = self.shell.screens().iter().any(|s| is_options_hash(s.hash));
+        let is_options_help_open = |action: &UiAction| match action {
+            UiAction::OpenScreen(name) if options_open => name
+                .strip_prefix("[[")
+                .and_then(|s| s.strip_suffix("]]"))
+                .unwrap_or(name)
+                .eq_ignore_ascii_case("help"),
+            _ => false,
+        };
         let mut tokens = Vec::new();
         for action in &result.actions {
             if let UiAction::RunScript(s) = action {
@@ -11029,6 +11042,9 @@ impl ScreenHost {
                 ) {
                     tokens.push(s.clone());
                 }
+            } else if is_options_help_open(action) {
+                // `jx2-ui` parses `Open([[help]])` into `UiAction::OpenScreen("[[help]]")`.
+                tokens.push(SCRIPT_OPT_HELP.to_string());
             }
         }
 
@@ -11066,9 +11082,10 @@ impl ScreenHost {
                     | SCRIPT_CLOSE_SYSTEM_MENU
             )
         };
-        result
-            .actions
-            .retain(|action| !matches!(action, UiAction::RunScript(s) if is_handled(s)));
+        result.actions.retain(|action| match action {
+            UiAction::RunScript(s) => !is_handled(s),
+            other => !is_options_help_open(other),
+        });
         result.scripts.retain(|s| !is_handled(s));
         result.consumed = true;
         result.redraw = true;
