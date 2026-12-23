@@ -335,6 +335,7 @@ impl ScreenApp {
         ));
         host.set_audio_engine(Rc::clone(&audio), Some(&audio_vfs));
         host.set_shortcut_ini_path(install_root.shortcuts_ini_path());
+        host.set_ui_common_ini_path(install_root.ui_common_ini_path());
         let win_ref = Rc::clone(window);
         host.set_settings_sink(Box::new(LiveSettingsSink::new(
             config,

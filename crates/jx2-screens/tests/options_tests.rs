@@ -956,3 +956,109 @@ $Label=OK\n\
     assert_eq!(audio.borrow().volume(Bus::Music), 70);
     assert_eq!(audio.borrow().volume(Bus::Sfx), 45);
 }
+
+#[test]
+fn options_apply_persists_toggles_to_ui_common_ini() {
+    use jx2_app::user_settings::UiCommonConfig;
+    use jx2_screens::options::OptionsScreen;
+
+    let tmp = TempDir::new("ui_common_options");
+    let config_path = tmp.path().join("config.ini");
+    fs::write(
+        &config_path,
+        "[Client]\nFullScreen=0\nWidth=800\nHeight=600\n",
+    )
+    .unwrap();
+    let ui_common_path = tmp.path().join("uiCommon.ini");
+    fs::write(
+        &ui_common_path,
+        "[Login]\nLastGameServer=Shiina Eopi\n\n[Options]\noption_00=0\noption_01=0\noption_02=0\noption_03=0\noption_04=0\noption_05=0\noption_06=0\noption_07=1\noption_08=1\noption_09=0\noption_10=1\n",
+    )
+    .unwrap();
+
+    let vfs = mock_vfs(tmp.path());
+    let audio = AudioEngine::mock(Arc::clone(&vfs))
+        .unwrap()
+        .with_config_root(tmp.path())
+        .unwrap();
+    let config = AppConfig::from_file(&config_path).unwrap();
+    let sink = LiveSettingsSink::new(config, config_path, Rc::new(RefCell::new(audio)), |_, _| {});
+
+    let sys_menu_ini = b"[Main]\n._WndType=WndWindow\nLeft=100\nTop=100\nWidth=200\nHeight=200\n\n[Options]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=10\nTop=10\nWidth=100\nHeight=28\n$Label=Options\n";
+    let legacy_opt_ini = b"[Main]\n._WndType=WndWindow\nLeft=100\nTop=80\nWidth=320\nHeight=240\n\n[BtnHideNearPlayer]\n._WndType=WndButton\n._Parent=Main\nLeft=10\nTop=10\nWidth=80\nHeight=24\n\n[BtnLightSwitch]\n._WndType=WndButton\n._Parent=Main\nLeft=10\nTop=40\nWidth=80\nHeight=24\n\n[BtnHelp]\n._WndType=WndButton\n._Parent=Main\nLeft=10\nTop=70\nWidth=80\nHeight=24\n\n[BtnOk]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=10\nTop=110\nWidth=100\nHeight=28\n$Label=OK\n";
+    let shell = DawnUiShell::new(
+        LayoutLoader::from_docs(vec![
+            parse_layout(sys_menu_ini, LEGACY_SYSTEM_MENU_HASH),
+            parse_layout(legacy_opt_ini, LEGACY_OPTIONS_HASH),
+        ]),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.set_settings_sink(Box::new(sink));
+    host.set_ui_common_ini_path(ui_common_path.clone());
+
+    let metrics = FixedMetrics { per_char: 8 };
+    let mut now = 10u32;
+    let mut next_ts = || {
+        now += 10;
+        now
+    };
+    assert_eq!(
+        host.handle_input(&esc_down(), next_ts(), &metrics).opened,
+        Some(LEGACY_SYSTEM_MENU_HASH)
+    );
+    assert_eq!(
+        click_widget(
+            &mut host,
+            LEGACY_SYSTEM_MENU_HASH,
+            "Options",
+            &mut next_ts,
+            &metrics
+        )
+        .opened,
+        Some(LEGACY_OPTIONS_HASH)
+    );
+    for btn in ["BtnHideNearPlayer", "BtnLightSwitch", "BtnHelp", "BtnOk"] {
+        let _ = click_widget(&mut host, LEGACY_OPTIONS_HASH, btn, &mut next_ts, &metrics);
+    }
+
+    let saved = UiCommonConfig::load(&ui_common_path).unwrap();
+    assert_eq!(
+        [
+            saved.option(0),
+            saved.option(1),
+            saved.option(2),
+            saved.option(3),
+            saved.option(4),
+            saved.option(5),
+            saved.option(6)
+        ],
+        [1, 0, 1, 0, 0, 0, 1]
+    );
+    assert_eq!(
+        [
+            saved.option(7),
+            saved.option(8),
+            saved.option(9),
+            saved.option(10)
+        ],
+        [1, 1, 0, 1]
+    );
+    assert_eq!(saved.get_login("LastGameServer"), Some("Shiina Eopi"));
+
+    let mut fresh = OptionsScreen::default();
+    fresh.set_ui_common_ini_path(ui_common_path);
+    fresh.open_from(None);
+    assert!(
+        (
+            fresh.hide_near_player,
+            fresh.allow_exchange,
+            fresh.light_switch,
+            fresh.show_outfits,
+            fresh.show_enhance,
+            fresh.game_help,
+            fresh.show_help
+        ) == (true, false, true, false, false, false, true)
+    );
+}

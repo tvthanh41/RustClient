@@ -124,6 +124,12 @@ impl InstallRoot {
         resolve_or_default_child(&self.user_data_dir(), "shortcuts.ini")
     }
 
+    /// Resolves `UserData/uiCommon.ini` case-insensitively (or defaults to `UserData/uiCommon.ini`).
+    /// See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §4.2.
+    pub fn ui_common_ini_path(&self) -> PathBuf {
+        resolve_or_default_child(&self.user_data_dir(), "uiCommon.ini")
+    }
+
     pub fn logs_dir(&self) -> PathBuf {
         resolve_or_default_child(&self.root_dir, "logs")
     }
