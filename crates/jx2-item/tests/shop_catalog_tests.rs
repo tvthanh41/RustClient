@@ -1,6 +1,9 @@
 use std::path::Path;
 
-use jx2_item::{parse_buysell_cell, ItemKey, ShopCatalog, ShopCatalogError};
+use jx2_item::{
+    parse_buysell_cell, parse_ib_day_limit_epoch, IbShopCatalog, ItemKey, ShopCatalog,
+    ShopCatalogError, DEFAULT_COIN_ITEM_KEY, IB_SHOP_DAY_LIMIT_BUFFER_SECS,
+};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
@@ -181,4 +184,82 @@ fn synthetic_buysell_and_goods_enforce_cell_offset_level_skip_and_coin_price_zer
         Err(ShopCatalogError::Table { .. })
     ));
     let _ = std::fs::remove_dir_all(&empty_dir);
+}
+
+#[test]
+fn ib_shop_day_limit_parser_and_boundary_purchase_gate() {
+    assert_eq!(parse_ib_day_limit_epoch("1970,01,01"), Some(0));
+    assert_eq!(parse_ib_day_limit_epoch("2024,02,29"), Some(1_709_164_800));
+    assert_eq!(parse_ib_day_limit_epoch("2026,12,31"), Some(1_798_675_200));
+    assert_eq!(parse_ib_day_limit_epoch("2025,02,29"), None);
+    assert_eq!(parse_ib_day_limit_epoch("0"), None);
+    assert_eq!(parse_ib_day_limit_epoch(""), None);
+    assert_eq!(parse_ib_day_limit_epoch("2026,13,01"), None);
+    assert_eq!(parse_ib_day_limit_epoch("2026,01,01,00"), None);
+
+    let dl = 1_798_675_200;
+    let ib_tsv = concat!(
+        "Sort\tPage\tX\tY\tDescription\tInformation\tGiveItem1Type\tGiveItem1Genre\tGiveItem1Detail\tGiveItem1Particular\tGiveItem1Count\tWantItem1Type\tWantItem1Count\tTimeLimit\tDayLimit\tExpMulriple\tJinJuanMulriple\r\n",
+        "1\t0\t1\t1\tLimited\tInfo\t6\t2\t1\t10\t1\t10\t50\t0\t2026,12,31\t0\t0\r\n",
+        "1\t0\t2\t1\tPermanent\tInfo\t6\t2\t1\t11\t1\t10\t50\t0\t0\t0\t0\r\n",
+    );
+    let catalog = IbShopCatalog::from_bytes(ib_tsv.as_bytes(), None, None, None)
+        .expect("parse synthetic ib.txt");
+    let limited = &catalog.items[0];
+    let permanent = &catalog.items[1];
+
+    assert_eq!(limited.day_limit_epoch, Some(dl));
+    assert!(limited.is_purchasable_at(dl - IB_SHOP_DAY_LIMIT_BUFFER_SECS - 1));
+    assert!(!limited.is_purchasable_at(dl - IB_SHOP_DAY_LIMIT_BUFFER_SECS));
+    assert!(!limited.is_purchasable_at(dl - IB_SHOP_DAY_LIMIT_BUFFER_SECS + 1));
+
+    assert_eq!(permanent.day_limit_epoch, None);
+    assert!(permanent.is_purchasable_at(dl));
+}
+
+#[test]
+fn ib_shop_effective_expiry_and_multipliers_parse_from_tsv() {
+    let ib_tsv = concat!(
+        "Sort\tPage\tX\tY\tDescription\tInformation\tGiveItem1Type\tGiveItem1Genre\tGiveItem1Detail\tGiveItem1Particular\tGiveItem1Count\tWantItem1Type\tWantItem1Count\tTimeLimit\tDayLimit\tExpMulriple\tJinJuanMulriple\r\n",
+        "1\t0\t1\t1\tPerm\tInfo\t6\t2\t1\t10\t1\t10\t50\t0\t0\t2\t3\r\n",
+        "1\t0\t2\t1\tRelOnly\tInfo\t6\t2\t1\t11\t1\t10\t50\t7\t0\t2\t3\r\n",
+        "1\t0\t3\t1\tDayOnly\tInfo\t6\t2\t1\t12\t1\t10\t50\t0\t2026,12,31\t2\t3\r\n",
+        "1\t0\t4\t1\tBoth\tInfo\t6\t2\t1\t13\t1\t10\t50\t7\t2026,12,31\t2\t3\r\n",
+    );
+    let catalog = IbShopCatalog::from_bytes(ib_tsv.as_bytes(), None, None, None)
+        .expect("parse synthetic ib.txt");
+    assert_eq!(catalog.items.len(), 4);
+
+    let dl = 1_798_675_200;
+    let now_early = dl - 10 * 86_400; // rel (dl - 3d) < dl
+    let now_late = dl - 2 * 86_400; // dl < rel (dl + 5d)
+
+    for item in &catalog.items {
+        assert_eq!(item.exp_multiple, 2);
+        assert_eq!(item.jinjuan_multiple, 3);
+    }
+
+    assert_eq!(catalog.items[0].effective_expiry_epoch(now_early), None);
+    assert_eq!(
+        catalog.items[1].effective_expiry_epoch(now_early),
+        Some(now_early + 7 * 86_400)
+    );
+    assert_eq!(catalog.items[2].effective_expiry_epoch(now_early), Some(dl));
+    assert_eq!(
+        catalog.items[3].effective_expiry_epoch(now_early),
+        Some(now_early + 7 * 86_400)
+    );
+    assert_eq!(catalog.items[3].effective_expiry_epoch(now_late), Some(dl));
+}
+
+#[test]
+fn real_ib_shop_catalog_loads_159_rows_with_want_type_10() {
+    let vfs = real_client_vfs();
+    let catalog = IbShopCatalog::from_vfs(&vfs).expect("load real ib.txt from VFS");
+    assert_eq!(catalog.items.len(), 159);
+    assert_eq!(catalog.coin_key, DEFAULT_COIN_ITEM_KEY);
+    assert!(
+        catalog.items.iter().all(|item| item.want_type == 10),
+        "expected every shipped ib.txt row to have want_type == 10"
+    );
 }

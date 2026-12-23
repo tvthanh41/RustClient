@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 32 | 16 | 0 | 16 |
+| 32 | 17 | 0 | 15 |
 
 | Task | Title | Complexity | Status | Depends on |
 | --- | --- | :---: | --- | --- |
@@ -22,7 +22,7 @@
 | [TASK-14-08-01](Task-14-08-01.md) | Mirror S2C 0x34 damage tags and expose local_character_damage | Medium | [x] Completed | 14-06-02 |
 | [TASK-14-08-02](Task-14-08-02.md) | Render F3 CharacterStats outer/inner damage and verify lifecycle | Medium | [x] Completed | 14-07-03, 14-08-01 |
 | [TASK-14-09-01](Task-14-09-01.md) | Sync IBShop Account Gold Coin & CollectionCoin (`S2C 0x34` `0x59..=0x5c`) in `jx2-world` | Medium | [x] Completed | — |
-| [TASK-14-09-02](Task-14-09-02.md) | Parse IBShop `TimeLimit`, `DayLimit`, & multipliers and add purchase-gate helpers in `jx2-item` | Medium | [ ] Planned | — |
+| [TASK-14-09-02](Task-14-09-02.md) | Parse IBShop `TimeLimit`, `DayLimit`, & multipliers and add purchase-gate helpers in `jx2-item` | Medium | [x] Completed | — |
 | [TASK-14-09-03](Task-14-09-03.md) | Sync dynamic IBShop catalog (`S2C 0x74`/`0x71`/`0x32/0x24`), currencies, & per-unit checkout in `jx2-app` | Medium | [ ] Planned | [TASK-05-14-03](../FEAT-05/Task-05-14-03.md), [TASK-14-09-01](Task-14-09-01.md), [TASK-14-09-02](Task-14-09-02.md) |
 | [TASK-14-10](Task-14-10.md) | Wire vip_card.txt (KVipCardConfig) active-card evaluation (KPlayerTask 0xca4/0xca5/0xd28) and ActCheckCondition consumer | Medium | [ ] Planned | [TASK-14-09-03](Task-14-09-03.md) |
 | [TASK-14-11-01](Task-14-11-01.md) | Enable F3/F4 `BtnHelp` and Wire F4 `TxtWeight` Max Carry Cap (`attr[0x17]`) (`Origin: R-04`) | Medium | [ ] Planned | [TASK-15-33-01](../FEAT-15/Task-15-33-01.md), [TASK-21-19-01](../FEAT-21/Task-21-19-01.md) |

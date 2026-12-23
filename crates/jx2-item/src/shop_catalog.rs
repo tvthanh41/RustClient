@@ -31,6 +31,10 @@ pub const DEFAULT_COIN_ITEM_KEY: ItemKey = ItemKey {
     particular: 198,
 };
 
+/// Safety buffer before `DayLimit` (`0x708` = 30 minutes) enforced by `SO2GameSvrD` (`0x0097af42..0x0097afa8`).
+/// See `docs/evidence/ibshop-end-to-end-parity.md` §2.4.
+pub const IB_SHOP_DAY_LIMIT_BUFFER_SECS: i64 = 1_800;
+
 /// Errors returned when loading or parsing `\settings\buysell.txt` and `\settings\goods.txt`.
 #[derive(Debug, thiserror::Error)]
 pub enum ShopCatalogError {
@@ -395,8 +399,75 @@ pub struct IbShopItem {
     pub want_type: u8,
     pub want_item: Option<ItemKey>,
     pub want_count: u32,
-    pub time_limit: u32,
-    pub day_limit: u32,
+    /// Relative item duration in days (`TimeLimit` column; multiplied by `86_400` seconds on grant).
+    pub time_limit_days: u32,
+    /// Absolute expiry cutoff parsed from `DayLimit` (`"YYYY,MM,DD"` -> `00:00:00` UTC epoch seconds; `None` if absent/0).
+    pub day_limit_epoch: Option<i64>,
+    /// Experience multiplier (`ExpMulriple` column / `S2C 0x71` Type 6 `+0x14`).
+    pub exp_multiple: u32,
+    /// JinJuan multiplier (`JinJuanMulriple` column / `S2C 0x71` Type 6 `+0x18`).
+    pub jinjuan_multiple: u32,
+}
+
+/// Parses an `ib.txt` `DayLimit` date (`"YYYY,MM,DD"`) into `00:00:00` UTC Unix epoch seconds.
+/// Returns `None` for empty, `"0"`, or malformed/out-of-range calendar dates (`SO2GameSvrD 0x00977626`).
+#[must_use]
+pub fn parse_ib_day_limit_epoch(raw: &str) -> Option<i64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "0" {
+        return None;
+    }
+    let mut parts = trimmed.split(',');
+    let year: i64 = parts.next()?.trim().parse().ok()?;
+    let month: u32 = parts.next()?.trim().parse().ok()?;
+    let day: u32 = parts.next()?.trim().parse().ok()?;
+    if parts.next().is_some() || year < 1970 || !(1..=12).contains(&month) {
+        return None;
+    }
+    let is_leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if day == 0 || day > max_day {
+        return None;
+    }
+    // Howard Hinnant civil-from-date days since 1970-01-01 (no external date crate).
+    let y = year - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let m = i64::from(month);
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    days.checked_mul(86_400)
+}
+
+impl IbShopItem {
+    /// Returns `true` if the item passes `SO2GameSvrD`'s `DayLimit > now + 1800` purchase gate (`0x0097af42..0x0097afa8`).
+    /// See `docs/evidence/ibshop-end-to-end-parity.md` §2.4 (public library API for `TASK-14-09-03`).
+    #[must_use]
+    pub fn is_purchasable_at(&self, unix_now_secs: i64) -> bool {
+        self.day_limit_epoch
+            .is_none_or(|dl| dl > unix_now_secs.saturating_add(IB_SHOP_DAY_LIMIT_BUFFER_SECS))
+    }
+
+    /// Computes granted item expiry (`SO2GameSvrD 0x009791e4..0x009792ab`): `min(now + time_limit_days * 86400, day_limit_epoch)` when both are active, or `None` if permanent.
+    #[must_use]
+    pub fn effective_expiry_epoch(&self, unix_now_secs: i64) -> Option<i64> {
+        let rel = (self.time_limit_days > 0).then(|| {
+            unix_now_secs.saturating_add(i64::from(self.time_limit_days).saturating_mul(86_400))
+        });
+        match (rel, self.day_limit_epoch) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
 }
 
 /// One VIP card row parsed from `\settings\vip_card.txt`.
@@ -678,8 +749,10 @@ fn parse_ib_items(bytes: &[u8]) -> Vec<IbShopItem> {
                 .unwrap_or(0),
             want_item,
             want_count: get_u32("WantItem1Count").unwrap_or(0),
-            time_limit: get_u32("TimeLimit").unwrap_or(0),
-            day_limit: get_u32("DayLimit").unwrap_or(0),
+            time_limit_days: get_u32("TimeLimit").unwrap_or(0),
+            day_limit_epoch: parse_ib_day_limit_epoch(&get_str("DayLimit")),
+            exp_multiple: get_u32("ExpMulriple").unwrap_or(0),
+            jinjuan_multiple: get_u32("JinJuanMulriple").unwrap_or(0),
         });
     }
     items
