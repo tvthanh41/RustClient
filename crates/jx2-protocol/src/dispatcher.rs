@@ -14,7 +14,7 @@ use crate::dialog::{
     S2cCountDownDialog, S2cDoScript, S2cUiNoticeSync,
 };
 use crate::error::ProtocolError;
-use crate::ib_shop::{S2cIbShopSortListSync, S2cOpenIbShopSync};
+use crate::ib_shop::{S2cIbShopPageSync, S2cIbShopSortListSync, S2cOpenIbShopSync};
 use crate::item::{
     C2sBaGuaSuit, C2sBoxOperation, C2sCatchLifeSkill, C2sCleanEnhance2Room, C2sCollectionOper,
     C2sComposeSilingMountBegin, C2sComposeSilingMountCancel, C2sDisassembleLeftPearl,
@@ -186,6 +186,7 @@ pub enum ServerPacket {
     GTaskNotify(S2cGTaskNotify),
     IbShopSortListSync(S2cIbShopSortListSync),
     OpenIbShopSync(S2cOpenIbShopSync),
+    IbShopPageSync(S2cIbShopPageSync),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -291,6 +292,7 @@ impl ServerPacket {
             Self::GTaskNotify(p) => p.opcode(),
             Self::IbShopSortListSync(p) => p.opcode(),
             Self::OpenIbShopSync(p) => p.opcode(),
+            Self::IbShopPageSync(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -420,6 +422,7 @@ impl EncodePacket for ServerPacket {
             Self::GTaskNotify(p) => p.encode(writer),
             Self::IbShopSortListSync(p) => p.encode(writer),
             Self::OpenIbShopSync(p) => p.encode(writer),
+            Self::IbShopPageSync(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -1007,6 +1010,9 @@ impl ProtocolDispatcher {
             }
             Ok(S2cOpcode::IbShopSortListSync) => {
                 S2cIbShopSortListSync::decode(&mut reader).map(ServerPacket::IbShopSortListSync)
+            }
+            Ok(S2cOpcode::IbShopPageSync) => {
+                S2cIbShopPageSync::decode(&mut reader).map(ServerPacket::IbShopPageSync)
             }
             Ok(_) => {
                 // Opcode đã đăng ký trong bảng S2cOpcode nhưng chưa có parser cụ thể
