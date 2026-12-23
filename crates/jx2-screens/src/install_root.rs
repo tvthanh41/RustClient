@@ -130,6 +130,13 @@ impl InstallRoot {
         resolve_or_default_child(&self.user_data_dir(), "uiCommon.ini")
     }
 
+    /// Resolves `UserData/<role_dir>/UiConfig.ini` case-insensitively (public API for FEAT-03).
+    /// See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §4.3.
+    pub fn role_ui_config_path(&self, role_dir: &str) -> PathBuf {
+        let role_path = resolve_or_default_child(&self.user_data_dir(), role_dir);
+        resolve_or_default_child(&role_path, "UiConfig.ini")
+    }
+
     pub fn logs_dir(&self) -> PathBuf {
         resolve_or_default_child(&self.root_dir, "logs")
     }
