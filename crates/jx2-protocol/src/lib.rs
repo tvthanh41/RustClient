@@ -66,7 +66,10 @@ pub use game_login::{
     GameServerLoginRequest, GAME_LOGIN_BODY_SIZE, GAME_LOGIN_MAC_SIZE, GAME_LOGIN_OFFSET_MAC,
     GAME_LOGIN_OFFSET_PLAYER_INDEX, GAME_LOGIN_OFFSET_TOKEN, GAME_LOGIN_OPCODE,
 };
-pub use ib_shop::{S2cIbShopSortEntry, S2cIbShopSortListSync, S2cOpenIbShopSync};
+pub use ib_shop::{
+    IbShopWireComponent, S2cIbShopPageEntry, S2cIbShopPageSync, S2cIbShopSortEntry,
+    S2cIbShopSortListSync, S2cOpenIbShopSync,
+};
 pub use item::{
     box_password_md5_hex, encode_box_password_slot, encode_item_lock_password_slot, C2sBaGuaSuit,
     C2sBoxOperation, C2sCatchLifeSkill, C2sCleanEnhance2Room, C2sCollectionOper,

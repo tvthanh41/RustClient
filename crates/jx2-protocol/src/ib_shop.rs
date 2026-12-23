@@ -180,3 +180,255 @@ impl DecodePacket for S2cOpenIbShopSync {
         Ok(Self::new(reader.read_u32_le()?))
     }
 }
+
+/// Want/Give component inside `S2C 0x71` (`0x00486eb7..0x004870ba`; Type `6` item or `7..=10` currency).
+/// See docs/evidence/ibshop-end-to-end-parity.md §2.1 and Addendum (2026-12-17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IbShopWireComponent {
+    Item {
+        genre: u8,
+        detail: u8,
+        particular: u16,
+        count: u32,
+        param: u32,
+        time_limit: u32,
+        exp_mul: u32,
+        jinjuan_mul: u32,
+    },
+    Currency {
+        kind: u8,
+        count: u32,
+    },
+}
+
+/// One item slot decoded from `S2C 0x71` (starts at a Type `3` header record).
+/// See docs/evidence/ibshop-end-to-end-parity.md §2.1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cIbShopPageEntry {
+    pub label_type: u8,
+    pub flag_b: u8,
+    pub name: String,
+    pub desc: String,
+    pub wants: Vec<IbShopWireComponent>,
+    pub gives: Vec<IbShopWireComponent>,
+}
+
+/// IBShop page items sync (`S2C 0x71`, `VariableU32AtOffset1`, 9..=4096B; `0x00486ce0`).
+/// See docs/evidence/ibshop-end-to-end-parity.md §2.1 and Addendum (2026-12-17).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct S2cIbShopPageSync {
+    pub is_append: bool,
+    pub page: u8,
+    pub sort: u8,
+    pub entries: Vec<S2cIbShopPageEntry>,
+}
+
+impl S2cIbShopPageSync {
+    pub const OPCODE: u8 = S2cOpcode::IbShopPageSync as u8;
+    pub const MIN_SIZE: usize = 9;
+    pub const MAX_SIZE: usize = 4096;
+    pub const RECORD_TYPE_HEADER: u8 = 0x03;
+    pub const RECORD_TYPE_ITEM: u8 = 0x06;
+    /// Min Type 3 length (`0x13` header + 2 NULs); server `0x1d + len` padding skipped via `rec[0]`.
+    pub const HEADER_MIN_LEN: usize = 0x15;
+    pub const COMPONENT_RECORD_LEN: usize = 0x1c;
+}
+
+impl GamePacket for S2cIbShopPageSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+fn write_component_record(
+    writer: &mut PacketWriter,
+    is_want: u8,
+    comp: IbShopWireComponent,
+) -> Result<(), ProtocolError> {
+    match comp {
+        IbShopWireComponent::Item {
+            genre,
+            detail,
+            particular,
+            count,
+            param,
+            time_limit,
+            exp_mul,
+            jinjuan_mul,
+        } => {
+            writer.write_u8(S2cIbShopPageSync::COMPONENT_RECORD_LEN as u8);
+            writer.write_u8(is_want);
+            writer.write_u8(S2cIbShopPageSync::RECORD_TYPE_ITEM);
+            writer.write_u8(genre);
+            writer.write_u8(detail);
+            writer.write_u16_le(particular);
+            writer.write_u32_le(count);
+            writer.write_u32_le(param);
+            writer.write_u32_le(time_limit);
+            writer.write_u8(0);
+            writer.write_u32_le(exp_mul);
+            writer.write_u32_le(jinjuan_mul);
+            Ok(())
+        }
+        IbShopWireComponent::Currency { kind, count } => {
+            if !(7..=10).contains(&kind) {
+                return Err(ProtocolError::InvalidField(
+                    "S2C 0x71 currency kind must be 7..=10",
+                ));
+            }
+            writer.write_u8(S2cIbShopPageSync::COMPONENT_RECORD_LEN as u8);
+            writer.write_u8(is_want);
+            writer.write_u8(kind);
+            writer.write_fixed_array([0u8; 4]);
+            writer.write_u32_le(count);
+            writer.write_fixed_array([0u8; 17]);
+            Ok(())
+        }
+    }
+}
+
+impl EncodePacket for S2cIbShopPageSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        let (mut record_count, mut total_len, mut headers) = (
+            0usize,
+            Self::MIN_SIZE,
+            Vec::with_capacity(self.entries.len()),
+        );
+        for e in &self.entries {
+            let (name_b, desc_b) = (
+                jx2_data::utf8_to_tcvn3(&e.name),
+                jx2_data::utf8_to_tcvn3(&e.desc),
+            );
+            let hdr_len = u8::try_from(Self::HEADER_MIN_LEN + name_b.len() + desc_b.len())
+                .map_err(|_| ProtocolError::InvalidField("S2C 0x71 header rec_len exceeds 255"))?;
+            let comps = e.wants.len() + e.gives.len();
+            record_count += 1 + comps;
+            total_len += hdr_len as usize + comps * Self::COMPONENT_RECORD_LEN;
+            headers.push((hdr_len, name_b, desc_b));
+        }
+        let rec_count_u8 = u8::try_from(record_count)
+            .map_err(|_| ProtocolError::InvalidField("S2C 0x71 record_count exceeds 255"))?;
+        writer.write_s2c_variable_u32_header(Self::OPCODE, total_len, Some(Self::MAX_SIZE))?;
+        writer.write_u8(u8::from(self.is_append));
+        writer.write_u8(rec_count_u8);
+        writer.write_u8(self.page);
+        writer.write_u8(self.sort);
+        for (e, (hdr_len, name_b, desc_b)) in self.entries.iter().zip(headers) {
+            writer.write_u8(hdr_len);
+            writer.write_u8(0);
+            writer.write_u8(Self::RECORD_TYPE_HEADER);
+            writer.write_u8(e.label_type);
+            writer.write_u8(e.flag_b);
+            writer.write_fixed_array([0u8; 14]);
+            writer.write_bytes(&name_b);
+            writer.write_u8(0);
+            writer.write_bytes(&desc_b);
+            writer.write_u8(0);
+            for &w in &e.wants {
+                write_component_record(writer, 1, w)?;
+            }
+            for &g in &e.gives {
+                write_component_record(writer, 0, g)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cIbShopPageSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let _total = read_s2c_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::MIN_SIZE,
+            Some(Self::MAX_SIZE),
+        )?;
+        let (is_append, record_count, page, sort) = (
+            reader.read_u8()? != 0,
+            reader.read_u8()? as usize,
+            reader.read_u8()?,
+            reader.read_u8()?,
+        );
+        let mut entries: Vec<S2cIbShopPageEntry> = Vec::new();
+        for _ in 0..record_count {
+            let rec_len = reader.read_u8()? as usize;
+            if rec_len < 3 {
+                return Err(ProtocolError::InvalidField("S2C 0x71 record_len < 3"));
+            }
+            // body[i] == wire rec[i + 1]
+            let body = reader.read_bytes(rec_len - 1)?;
+            let (is_want, rec_type) = (body[0] != 0, body[1]);
+            match rec_type {
+                Self::RECORD_TYPE_HEADER => {
+                    if rec_len < Self::HEADER_MIN_LEN {
+                        return Err(ProtocolError::InvalidField(
+                            "S2C 0x71 Type 3 record_len < 0x15",
+                        ));
+                    }
+                    let (name, desc) = read_two_nul_strings(&body[0x12..])?;
+                    entries.push(S2cIbShopPageEntry {
+                        label_type: body[2],
+                        flag_b: body[3],
+                        name,
+                        desc,
+                        wants: Vec::new(),
+                        gives: Vec::new(),
+                    });
+                }
+                Self::RECORD_TYPE_ITEM => {
+                    if rec_len < Self::COMPONENT_RECORD_LEN {
+                        return Err(ProtocolError::InvalidField(
+                            "S2C 0x71 Type 6 record_len < 0x1c",
+                        ));
+                    }
+                    if let Some(cur) = entries.last_mut() {
+                        let u32_at = |o: usize| {
+                            u32::from_le_bytes([body[o], body[o + 1], body[o + 2], body[o + 3]])
+                        };
+                        let comp = IbShopWireComponent::Item {
+                            genre: body[2],
+                            detail: body[3],
+                            particular: u16::from_le_bytes([body[4], body[5]]),
+                            count: u32_at(6),
+                            param: u32_at(10),
+                            time_limit: u32_at(14),
+                            exp_mul: u32_at(19),
+                            jinjuan_mul: u32_at(23),
+                        };
+                        if is_want {
+                            cur.wants.push(comp);
+                        } else {
+                            cur.gives.push(comp);
+                        }
+                    }
+                }
+                7..=10 => {
+                    if rec_len < Self::COMPONENT_RECORD_LEN {
+                        return Err(ProtocolError::InvalidField(
+                            "S2C 0x71 currency record_len < 0x1c",
+                        ));
+                    }
+                    if let Some(cur) = entries.last_mut() {
+                        let comp = IbShopWireComponent::Currency {
+                            kind: rec_type,
+                            count: u32::from_le_bytes([body[6], body[7], body[8], body[9]]),
+                        };
+                        if is_want {
+                            cur.wants.push(comp);
+                        } else {
+                            cur.gives.push(comp);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(Self {
+            is_append,
+            page,
+            sort,
+            entries,
+        })
+    }
+}
