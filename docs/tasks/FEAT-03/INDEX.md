@@ -20,7 +20,7 @@
 | **TASK-03-03** | Phase 3 | Tích hợp Pipeline nạp VFS, tự động chuyển đổi Encoding & Bộ đệm Table Cache | 4.5h | P0 | `[x] Completed` | [Task-03-03.md](Task-03-03.md) |
 | **TASK-03-04-01** | Phase 4 | Make `AppConfig` INI Parsing & Serialization Lossless (Case/Order-Preserving + Unknown `[Client]` Keys) | 1.0h | P2 | `[x] Completed` | [Task-03-04-01.md](Task-03-04-01.md) |
 | **TASK-03-04-02** | Phase 4 | Implement `UiCommonConfig` (`uiCommon.ini`) & `RoleUiConfig` (`UiConfig.ini`) Atomic Persistence in `jx2-app` | 1.5h | P2 | `[x] Completed` | [Task-03-04-02.md](Task-03-04-02.md) |
-| **TASK-03-04-02-01** | Phase 4 | Harden `UiCommonConfig::parse_str` malformed-line handling & extend `RoleUiConfig` round-trip coverage | 0.5h | P2 | `[x] Completed` | [Task-03-04-02-01.md](Task-03-04-02-01.md) |
+| **TASK-03-04-06** | Phase 4 | Harden `UiCommonConfig::parse_str` malformed-line handling & extend `RoleUiConfig` round-trip coverage | 0.5h | P2 | `[x] Completed` | [Task-03-04-06.md](Task-03-04-06.md) |
 | **TASK-03-04-03** | Phase 4 | Wire `UserData/uiCommon.ini` `[Options]` Persistence into `InstallRoot`, `OptionsScreen`, `ScreenHost` & `main.rs` | 1.0h | P2 | `[ ] Planned` | [Task-03-04-03.md](Task-03-04-03.md) |
 | **TASK-03-04-04** | Phase 4 | Wire `UserData/uiCommon.ini` `[Login]` Recent-Server Persistence into `LoginScreen` & `ScreenHost` | 1.0h | P2 | `[ ] Planned` | [Task-03-04-04.md](Task-03-04-04.md) |
 | **TASK-03-04-05** | Phase 4 | Wire Per-Role `UiConfig.ini` `[ScriptAuto]` Persistence in `ScreenHost` | 1.5h | P2 | `[ ] Planned` | [Task-03-04-05.md](Task-03-04-05.md) |
