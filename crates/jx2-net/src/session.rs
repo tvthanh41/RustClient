@@ -133,6 +133,20 @@ pub struct SessionStats {
     pub smoothed_rtt_ms: AtomicU32,
 }
 
+// Closes the session and wakes background tasks when the last NetworkSession clone is dropped.
+struct SessionHandleGuard {
+    state: Arc<AtomicU8>,
+    shutdown_tx: broadcast::Sender<()>,
+}
+
+impl Drop for SessionHandleGuard {
+    fn drop(&mut self) {
+        self.state
+            .store(SessionState::Closed as u8, Ordering::Release);
+        let _ = self.shutdown_tx.send(());
+    }
+}
+
 /// Primary handle for interacting with an asynchronous game network session.
 ///
 /// Thread-safe (`Send + Sync + Clone`), allowing multiple gameplay systems
@@ -143,6 +157,7 @@ pub struct NetworkSession {
     state: Arc<AtomicU8>,
     stats: Arc<SessionStats>,
     shutdown_tx: broadcast::Sender<()>,
+    _handle_guard: Arc<SessionHandleGuard>,
 }
 
 impl NetworkSession {
@@ -155,6 +170,24 @@ impl NetworkSession {
     ) -> Result<(Self, mpsc::Receiver<SessionEvent>), SessionError> {
         let stream =
             match tokio::time::timeout(config.connect_timeout, TcpStream::connect(addr)).await {
+                Ok(res) => res?,
+                Err(_) => return Err(SessionError::ConnectTimeout(config.connect_timeout)),
+            };
+
+        Self::from_tcp_stream(stream, config).await
+    }
+
+    /// Connects to a remote host (DNS name or IP) and port, then performs security handshake negotiation.
+    /// See docs/evidence/startup-auth-cipher-and-network-resilience.md §3.
+    pub async fn connect_host(
+        host: &str,
+        port: u16,
+        config: SessionConfig,
+    ) -> Result<(Self, mpsc::Receiver<SessionEvent>), SessionError> {
+        let stream =
+            match tokio::time::timeout(config.connect_timeout, TcpStream::connect((host, port)))
+                .await
+            {
                 Ok(res) => res?,
                 Err(_) => return Err(SessionError::ConnectTimeout(config.connect_timeout)),
             };
@@ -213,11 +246,17 @@ impl NetworkSession {
             })
             .await;
 
+        let handle_guard = Arc::new(SessionHandleGuard {
+            state: Arc::clone(&state),
+            shutdown_tx: shutdown_tx.clone(),
+        });
+
         let session = Self {
             to_server_tx: to_server_tx.clone(),
             state: Arc::clone(&state),
             stats: Arc::clone(&stats),
             shutdown_tx: shutdown_tx.clone(),
+            _handle_guard: handle_guard,
         };
 
         // Shared thread-safe heartbeat and latency tracker
@@ -329,6 +368,7 @@ impl NetworkSession {
         let heartbeat_stats = Arc::clone(&stats);
         let heartbeat_event_tx = event_tx;
         let mut heartbeat_shutdown = shutdown_tx.subscribe();
+        let heartbeat_shutdown_tx = shutdown_tx.clone();
         let ping_interval = config.heartbeat.ping_interval;
         let heartbeat_to_server_tx = to_server_tx.clone();
 
@@ -384,7 +424,10 @@ impl NetworkSession {
 
                         match status {
                             HeartbeatStatus::TimedOut => {
+                                // Close state and enqueue TimedOut before waking reader/writer so Disconnected follows once.
+                                heartbeat_state.store(SessionState::Closed as u8, Ordering::Release);
                                 let _ = heartbeat_event_tx.send(SessionEvent::HeartbeatStatus(status)).await;
+                                let _ = heartbeat_shutdown_tx.send(());
                                 break;
                             }
                             HeartbeatStatus::HighLatency { .. } => {
@@ -456,14 +499,5 @@ impl NetworkSession {
     /// Returns the smoothed round-trip time in milliseconds.
     pub fn smoothed_rtt_ms(&self) -> u32 {
         self.stats.smoothed_rtt_ms.load(Ordering::Relaxed)
-    }
-}
-
-impl Drop for NetworkSession {
-    fn drop(&mut self) {
-        // If this is the last copy holding the session, ensure shutdown signal is broadcast
-        if Arc::strong_count(&self.state) <= 2 {
-            self.disconnect();
-        }
     }
 }

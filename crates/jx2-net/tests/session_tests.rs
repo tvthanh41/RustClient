@@ -3,8 +3,9 @@ use std::time::{Duration, Instant};
 use bytes::BytesMut;
 use jx2_net::{
     build_account_begin, build_easycrypt_account_begin, encode_frame, ksg_gen_identify_code,
-    ksg_verify_identify_code, FramerMode, HandshakeKind, KingsoftCipher, NetworkSession,
-    PacketFramer, SessionConfig, SessionError, SessionEvent, SessionState,
+    ksg_verify_identify_code, FramerMode, HandshakeKind, HeartbeatConfig, HeartbeatStatus,
+    KingsoftCipher, NetworkSession, PacketFramer, SessionConfig, SessionError, SessionEvent,
+    SessionState,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -433,4 +434,164 @@ async fn test_session_recognizes_9byte_synctime_pong() {
 
     session.disconnect();
     server_handle.await.unwrap();
+}
+
+#[tokio::test]
+async fn test_heartbeat_timeout_closes_session_and_stops_background_tasks() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let server_handle = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let handshake = build_account_begin(0x1111_1111, 0x2222_2222);
+        let frame = encode_frame(FramerMode::Standard, None, &handshake).unwrap();
+        socket.write_all(&frame).await.unwrap();
+        socket.flush().await.unwrap();
+
+        // Keep the socket open without replying; drain 1-2 encrypted pings until client EOF.
+        let mut buf = [0u8; 1024];
+        tokio::time::timeout(Duration::from_millis(500), async {
+            loop {
+                if socket.read(&mut buf).await.unwrap() == 0 {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("server did not observe EOF within 500ms after heartbeat timeout");
+    });
+
+    let config = SessionConfig {
+        heartbeat: HeartbeatConfig {
+            ping_interval: Duration::from_millis(25),
+            timeout_threshold: Duration::from_millis(60),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let (session, mut event_rx) = NetworkSession::connect(addr, config).await.unwrap();
+    assert!(matches!(
+        event_rx.recv().await,
+        Some(SessionEvent::Connected { .. })
+    ));
+
+    let timeout_event = tokio::time::timeout(Duration::from_millis(500), event_rx.recv())
+        .await
+        .expect("TimedOut event not received within 500ms");
+    assert_eq!(
+        timeout_event,
+        Some(SessionEvent::HeartbeatStatus(HeartbeatStatus::TimedOut))
+    );
+
+    let disconnect_event = tokio::time::timeout(Duration::from_millis(500), event_rx.recv())
+        .await
+        .expect("Disconnected event not received within 500ms");
+    assert_eq!(disconnect_event, Some(SessionEvent::Disconnected));
+    assert_eq!(session.state(), SessionState::Closed);
+
+    // Keep `session` alive until after EOF is verified so dropping it cannot mask a broken TimedOut shutdown.
+    server_handle.await.unwrap();
+    drop(session);
+}
+
+#[tokio::test]
+async fn test_drop_last_session_handle_shuts_down_tasks_while_clone_keeps_alive() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let server_handle = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let handshake = build_account_begin(0x3333_3333, 0x4444_4444);
+        let frame = encode_frame(FramerMode::Standard, None, &handshake).unwrap();
+        socket.write_all(&frame).await.unwrap();
+        socket.flush().await.unwrap();
+
+        let mut buf = [0u8; 1024];
+        tokio::time::timeout(Duration::from_millis(500), async {
+            loop {
+                if socket.read(&mut buf).await.unwrap() == 0 {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("server did not observe EOF within 500ms after dropping last session handle");
+    });
+
+    let (session, mut event_rx) = NetworkSession::connect(addr, SessionConfig::default())
+        .await
+        .unwrap();
+    assert!(matches!(
+        event_rx.recv().await,
+        Some(SessionEvent::Connected { .. })
+    ));
+
+    let session_clone = session.clone();
+    drop(session_clone);
+    assert!(session.is_connected());
+
+    drop(session);
+
+    let disconnect_event = tokio::time::timeout(Duration::from_millis(500), event_rx.recv())
+        .await
+        .expect("Disconnected event not received within 500ms");
+    assert_eq!(disconnect_event, Some(SessionEvent::Disconnected));
+    server_handle.await.unwrap();
+}
+
+#[tokio::test]
+async fn test_connect_host_resolves_localhost_and_handshakes() {
+    let listener = TcpListener::bind("localhost:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    let server_send_key = 0x9988_7766u32;
+    let server_recv_key = 0x5544_3322u32;
+
+    let server_handle = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let handshake = build_account_begin(server_recv_key, server_send_key);
+        let frame = encode_frame(FramerMode::Standard, None, &handshake).unwrap();
+        socket.write_all(&frame).await.unwrap();
+        socket.flush().await.unwrap();
+    });
+
+    let (session, mut event_rx) =
+        NetworkSession::connect_host("localhost", port, SessionConfig::default())
+            .await
+            .unwrap();
+
+    match event_rx.recv().await.unwrap() {
+        SessionEvent::Connected {
+            send_key,
+            recv_key,
+            kind,
+        } => {
+            assert_eq!(send_key, server_recv_key);
+            assert_eq!(recv_key, server_send_key);
+            assert_eq!(kind, HandshakeKind::AccountBegin);
+        }
+        other => panic!("Unexpected event: {:?}", other),
+    }
+    assert!(session.is_connected());
+
+    session.disconnect();
+    server_handle.await.unwrap();
+}
+
+#[tokio::test]
+async fn test_connect_host_rejects_unresolvable_host() {
+    let res = NetworkSession::connect_host(
+        "nonexistent.invalid",
+        1,
+        SessionConfig {
+            connect_timeout: Duration::from_millis(200),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert!(matches!(
+        res,
+        Err(SessionError::Io(_) | SessionError::ConnectTimeout(_))
+    ));
 }
