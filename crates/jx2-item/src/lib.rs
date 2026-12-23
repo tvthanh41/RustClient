@@ -7,6 +7,7 @@ mod equip_shop;
 mod equipment;
 mod inventory;
 mod permissions;
+pub mod pet_gu_catalog;
 mod shop_catalog;
 
 pub use attributes::{
@@ -73,6 +74,12 @@ pub use inventory::{
 pub use permissions::{
     evaluate_item_permissions, EquipRecycleTable, EquipRecycleTableError, ItemPermissionContext,
     ItemPermissionState, ItemPermissions, EQUIP_RECYCLE_ENHANCE_TAB_PATH, EQUIP_RECYCLE_TAB_PATH,
+};
+pub use pet_gu_catalog::{
+    GuCatalog, GuMatrixTitleRow, GuSetting, PetCatalog, PetFeedInteractiveRow, PetFeedRow,
+    PetLevelUpRow, PetSettings, GU_MATRIX_TITLE_PATH, GU_SETTING_PATH, PET_BOOK_CONSUME_SPEED_PATH,
+    PET_COMPOSE_RATE_LEVEL_PATH, PET_COMPOSE_RATE_PATH, PET_FEED_INTERACTIVE_PATH, PET_FEED_PATH,
+    PET_LEVEL_UP_PATH, PET_SETTINGS_PATH,
 };
 pub use shop_catalog::{
     parse_buysell_cell, parse_ib_day_limit_epoch, GoodsEntry, IbShopCatalog, IbShopItem,
