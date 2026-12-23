@@ -14,6 +14,7 @@ use crate::dialog::{
     S2cCountDownDialog, S2cDoScript, S2cUiNoticeSync,
 };
 use crate::error::ProtocolError;
+use crate::ib_shop::{S2cIbShopSortListSync, S2cOpenIbShopSync};
 use crate::item::{
     C2sBaGuaSuit, C2sBoxOperation, C2sCatchLifeSkill, C2sCleanEnhance2Room, C2sCollectionOper,
     C2sComposeSilingMountBegin, C2sComposeSilingMountCancel, C2sDisassembleLeftPearl,
@@ -183,6 +184,8 @@ pub enum ServerPacket {
     SubsystemDataSync(Box<S2cSubsystemDataSync>),
     UiNoticeSync(S2cUiNoticeSync),
     GTaskNotify(S2cGTaskNotify),
+    IbShopSortListSync(S2cIbShopSortListSync),
+    OpenIbShopSync(S2cOpenIbShopSync),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -286,6 +289,8 @@ impl ServerPacket {
             Self::SubsystemDataSync(p) => p.opcode(),
             Self::UiNoticeSync(p) => p.opcode(),
             Self::GTaskNotify(p) => p.opcode(),
+            Self::IbShopSortListSync(p) => p.opcode(),
+            Self::OpenIbShopSync(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -413,6 +418,8 @@ impl EncodePacket for ServerPacket {
             Self::SubsystemDataSync(p) => p.encode(writer),
             Self::UiNoticeSync(p) => p.encode(writer),
             Self::GTaskNotify(p) => p.encode(writer),
+            Self::IbShopSortListSync(p) => p.encode(writer),
+            Self::OpenIbShopSync(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -779,6 +786,9 @@ impl ProtocolDispatcher {
                         raw_value: p.value as u32,
                     }),
                     0x21 => ServerPacket::StorageSilverSync(S2cStorageSilverSync::new(p.value)),
+                    0x24 => {
+                        ServerPacket::OpenIbShopSync(S2cOpenIbShopSync::from_raw_value(p.value))
+                    }
                     _ => ServerPacket::PlayerAttrSync(p),
                 })
             }
@@ -994,6 +1004,9 @@ impl ProtocolDispatcher {
                 .map(|p| ServerPacket::SubsystemDataSync(Box::new(p))),
             Ok(S2cOpcode::UiNoticeSync) => {
                 S2cUiNoticeSync::decode(&mut reader).map(ServerPacket::UiNoticeSync)
+            }
+            Ok(S2cOpcode::IbShopSortListSync) => {
+                S2cIbShopSortListSync::decode(&mut reader).map(ServerPacket::IbShopSortListSync)
             }
             Ok(_) => {
                 // Opcode đã đăng ký trong bảng S2cOpcode nhưng chưa có parser cụ thể
