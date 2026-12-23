@@ -1,8 +1,9 @@
 use std::path::Path;
 
 use jx2_item::{
-    CraftCatalog, EnhanceActionMode, EnhanceCatalog, EquipEnhanceKind, IbShopCatalog,
-    ItemAttributeTables, ItemCatalog, ItemKey, DEFAULT_COIN_ITEM_KEY,
+    CraftCatalog, EnhanceActionMode, EnhanceCatalog, EquipEnhanceKind, EquipRecycleTable,
+    IbShopCatalog, ItemAttributeTables, ItemCatalog, ItemKey, WeaponEnhancementRow,
+    DEFAULT_COIN_ITEM_KEY,
 };
 use jx2_vfs::{FindFileMode, Vfs};
 
@@ -275,4 +276,141 @@ fn tsv_fixes_gbk_active_ani_lucky_comments_and_siling_silver_row() {
     );
 
     let _ = std::fs::remove_dir_all(&temp_root);
+}
+
+#[test]
+fn item_attribute_tables_and_enhance_catalog_agree_on_all_seven_kinds_and_magic_desc() {
+    let vfs = real_client_vfs();
+    let enhance = EnhanceCatalog::from_vfs(&vfs).expect("load EnhanceCatalog");
+    let attr_tables = ItemAttributeTables::from_vfs(&vfs).expect("load ItemAttributeTables");
+
+    for kind in [
+        EquipEnhanceKind::Weapon,
+        EquipEnhanceKind::Cap,
+        EquipEnhanceKind::Cloth,
+        EquipEnhanceKind::Shoe,
+        EquipEnhanceKind::Cape,
+        EquipEnhanceKind::Badge,
+        EquipEnhanceKind::Foot,
+    ] {
+        for level in 1..=15 {
+            let expected =
+                enhance
+                    .enhance_step_by_kind(kind, level)
+                    .map(|r| WeaponEnhancementRow {
+                        out_enhance: r.out_enhance,
+                        inter_enhance: r.inter_enhance,
+                    });
+            assert_eq!(
+                attr_tables.equip_enhancement(kind, level),
+                expected,
+                "mismatch for {kind:?} level {level}"
+            );
+        }
+    }
+    assert_eq!(
+        attr_tables.equip_enhancement(EquipEnhanceKind::Weapon, 0),
+        None
+    );
+    assert_eq!(
+        attr_tables.equip_enhancement(EquipEnhanceKind::Weapon, 16),
+        None
+    );
+
+    let temp_root = std::env::temp_dir().join(format!(
+        "jx2_parity_14_12_01_magicdesc_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_root);
+    let settings_dir = temp_root.join("settings");
+    let enhance_dir = settings_dir.join("item").join("enhance");
+    std::fs::create_dir_all(&enhance_dir).unwrap();
+    std::fs::write(
+        settings_dir.join("item").join("item_attribute.txt"),
+        "ID\tName\r\n1\tTest\r\n",
+    )
+    .unwrap();
+    std::fs::write(
+        enhance_dir.join("weapon_enhance.txt"),
+        "EnhanceNum\tOutEnhance\tInterEnhance\r\n1\t5\t7\r\n",
+    )
+    .unwrap();
+    std::fs::write(
+        settings_dir.join("magicdesc.ini"),
+        "[Main]\r\nstate_life_max=Max HP +/1\r\n",
+    )
+    .unwrap();
+
+    let syn_vfs = Vfs::new(&temp_root, FindFileMode::DiskFirst);
+    let syn_enhance = EnhanceCatalog::from_vfs(&syn_vfs).expect("load synthetic EnhanceCatalog");
+    let syn_attr =
+        ItemAttributeTables::from_vfs(&syn_vfs).expect("load synthetic ItemAttributeTables");
+    assert_eq!(
+        syn_attr.magic_desc().and_then(|m| m.get("state_life_max")),
+        Some("Max HP +/1")
+    );
+    assert_eq!(
+        syn_attr.magic_desc().and_then(|m| m.get("state_life_max")),
+        syn_enhance
+            .magic_desc
+            .as_ref()
+            .and_then(|m| m.get("state_life_max"))
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_root);
+}
+
+#[test]
+fn equip_recycle_table_from_vfs_optional_handles_absent_and_present_tables() {
+    let empty_root = std::env::temp_dir().join(format!(
+        "jx2_parity_14_12_01_recycle_empty_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&empty_root);
+    std::fs::create_dir_all(&empty_root).unwrap();
+    let empty_vfs = Vfs::new(&empty_root, FindFileMode::DiskFirst);
+    assert_eq!(
+        EquipRecycleTable::from_vfs_optional(&empty_vfs).expect("absent recycle table"),
+        None
+    );
+    let _ = std::fs::remove_dir_all(&empty_root);
+
+    let present_root = std::env::temp_dir().join(format!(
+        "jx2_parity_14_12_01_recycle_present_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&present_root);
+    let item_dir = present_root.join("settings").join("item");
+    std::fs::create_dir_all(&item_dir).unwrap();
+    std::fs::write(
+        item_dir.join("equip_recycle.txt"),
+        "ID\tTips\tnG\tnD\tnP\tEnhanceType\r\n\
+         Group\tTip\tG\tD\tP\tEnh\r\n\
+         #1\tWeapon\t0\t3\t30207\t1\r\n",
+    )
+    .unwrap();
+    std::fs::write(
+        item_dir.join("equip_recycle_enhance.txt"),
+        "EnhanceType\tEnhance\tgG1\r\n\
+         \tLv\tG\r\n\
+         1\t7\t2\r\n",
+    )
+    .unwrap();
+
+    let key = ItemKey {
+        genre: 0,
+        detail: 3,
+        particular: 30207,
+    };
+    let present_vfs = Vfs::new(&present_root, FindFileMode::DiskFirst);
+    let tbl = EquipRecycleTable::from_vfs_optional(&present_vfs)
+        .expect("present recycle table")
+        .expect("Some(table)");
+    assert!(tbl.can_recycle(key, 7));
+    assert!(!tbl.can_recycle(key, 15));
+    let _ = std::fs::remove_dir_all(&present_root);
+
+    let real_tbl = EquipRecycleTable::from_vfs_optional(&real_client_vfs())
+        .expect("real client recycle table");
+    assert!(real_tbl.is_some());
 }

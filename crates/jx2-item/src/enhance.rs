@@ -66,6 +66,28 @@ pub enum EnhanceCatalogError {
     Schema { path: &'static str, reason: String },
 }
 
+pub(crate) enum EnhanceTableLoadError {
+    Table {
+        path: &'static str,
+        source: DataError,
+    },
+    Schema {
+        path: &'static str,
+        row: Option<usize>,
+        column: &'static str,
+        reason: String,
+    },
+}
+
+impl From<EnhanceTableLoadError> for EnhanceCatalogError {
+    fn from(err: EnhanceTableLoadError) -> Self {
+        match err {
+            EnhanceTableLoadError::Table { path, source } => Self::Table { path, source },
+            EnhanceTableLoadError::Schema { path, reason, .. } => Self::Schema { path, reason },
+        }
+    }
+}
+
 /// Equipment enhancement category mapped to `\settings\item\enhance\*_enhance.txt`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EquipEnhanceKind {
@@ -554,10 +576,8 @@ impl EnhanceCatalog {
             EquipEnhanceKind::Badge,
             EquipEnhanceKind::Foot,
         ] {
-            if let Some(bytes) = load_optional(vfs, kind.table_path())? {
-                catalog
-                    .equip_enhance
-                    .insert(kind, parse_equip_enhance_table(&bytes, kind.table_path())?);
+            if let Some(rows) = load_equip_enhance_kind(vfs, kind, false)? {
+                catalog.equip_enhance.insert(kind, rows);
             }
         }
         if let Some(bytes) = load_optional(vfs, LUCKY_ENHANCE_TAB_PATH)? {
@@ -639,9 +659,11 @@ impl EnhanceCatalog {
         }
 
         // `\settings\magicdesc.ini` is explicitly optional when absent from client VFS.
-        if let Some(bytes) = load_optional(vfs, MAGICDESC_INI_PATH)? {
-            catalog.magic_desc = Some(MagicDescCatalog::from_ini_bytes(&bytes));
-        }
+        catalog.magic_desc =
+            load_optional_magic_desc(vfs).map_err(|source| EnhanceCatalogError::Table {
+                path: MAGICDESC_INI_PATH,
+                source,
+            })?;
 
         if let Some(bytes) = load_optional(vfs, ITEM_WEAPON_EFFECT_TAB_PATH)? {
             catalog.legacy_weapon_effects = parse_legacy_weapon_effects(&bytes);
@@ -697,6 +719,29 @@ fn load_optional(vfs: &Vfs, path: &'static str) -> Result<Option<Vec<u8>>, Enhan
         Ok(bytes) => Ok(Some(bytes)),
         Err(DataError::FileNotFound(_)) => Ok(None),
         Err(source) => Err(EnhanceCatalogError::Table { path, source }),
+    }
+}
+
+/// Single-source VFS loader for `*_enhance.txt` (`docs/evidence/enhance-bagua-gem-equipfeed-parity.md` §2).
+pub(crate) fn load_equip_enhance_kind(
+    vfs: &Vfs,
+    kind: EquipEnhanceKind,
+    strict: bool,
+) -> Result<Option<HashMap<u8, EnhanceStepRow>>, EnhanceTableLoadError> {
+    let path = kind.table_path();
+    match load_tab_bytes_from_vfs(vfs, path) {
+        Ok(bytes) => parse_equip_enhance_table_inner(&bytes, path, strict).map(Some),
+        Err(DataError::FileNotFound(_)) => Ok(None),
+        Err(source) => Err(EnhanceTableLoadError::Table { path, source }),
+    }
+}
+
+/// Single-source VFS loader for optional `\settings\magicdesc.ini` (`docs/evidence/enhance-bagua-gem-equipfeed-parity.md` §2).
+pub(crate) fn load_optional_magic_desc(vfs: &Vfs) -> Result<Option<MagicDescCatalog>, DataError> {
+    match load_tab_bytes_from_vfs(vfs, MAGICDESC_INI_PATH) {
+        Ok(bytes) => Ok(Some(MagicDescCatalog::from_ini_bytes(&bytes))),
+        Err(DataError::FileNotFound(_)) => Ok(None),
+        Err(source) => Err(source),
     }
 }
 
@@ -779,32 +824,111 @@ fn parse_material_req(
     })
 }
 
-fn parse_equip_enhance_table(
+fn strict_cell_i32(
+    row: &[&[u8]],
+    map: &HashMap<String, usize>,
+    path: &'static str,
+    row_idx: usize,
+    column: &'static str,
+) -> Result<i32, EnhanceTableLoadError> {
+    let Some(raw_bytes) = cell_opt(row, map, column) else {
+        return Err(EnhanceTableLoadError::Schema {
+            path,
+            row: Some(row_idx + 1),
+            column,
+            reason: "missing cell".to_owned(),
+        });
+    };
+    let raw = std::str::from_utf8(raw_bytes).map_err(|err| EnhanceTableLoadError::Schema {
+        path,
+        row: Some(row_idx + 1),
+        column,
+        reason: format!("invalid utf-8: {err}"),
+    })?;
+    if raw.is_empty() {
+        return Err(EnhanceTableLoadError::Schema {
+            path,
+            row: Some(row_idx + 1),
+            column,
+            reason: "empty cell".to_owned(),
+        });
+    }
+    raw.parse::<i32>()
+        .map_err(|err| EnhanceTableLoadError::Schema {
+            path,
+            row: Some(row_idx + 1),
+            column,
+            reason: format!("invalid integer '{raw}': {err}"),
+        })
+}
+
+fn parse_equip_enhance_table_inner(
     bytes: &[u8],
     path: &'static str,
-) -> Result<HashMap<u8, EnhanceStepRow>, EnhanceCatalogError> {
+    strict: bool,
+) -> Result<HashMap<u8, EnhanceStepRow>, EnhanceTableLoadError> {
     let mut rows = split_tsv_lines(bytes);
     let Some(header) = rows.next() else {
-        return Err(EnhanceCatalogError::Schema {
+        return Err(EnhanceTableLoadError::Schema {
             path,
+            row: None,
+            column: "EnhanceNum",
             reason: "empty table".to_owned(),
         });
     };
     let map = header_index_map(&header);
-    if !map.contains_key("EnhanceNum") {
-        return Err(EnhanceCatalogError::Schema {
+    if strict {
+        for column in ["EnhanceNum", "OutEnhance", "InterEnhance"] {
+            if !map.contains_key(column) {
+                return Err(EnhanceTableLoadError::Schema {
+                    path,
+                    row: None,
+                    column,
+                    reason: "missing column".to_owned(),
+                });
+            }
+        }
+    } else if !map.contains_key("EnhanceNum") {
+        return Err(EnhanceTableLoadError::Schema {
             path,
+            row: None,
+            column: "EnhanceNum",
             reason: "missing EnhanceNum column".to_owned(),
         });
     }
 
     let mut out = HashMap::new();
-    for row in rows {
-        let Some(level) = cell_u8(&row, &map, "EnhanceNum").filter(|&v| v >= 1) else {
-            continue;
+    for (row_idx, row) in rows.enumerate() {
+        let (level, out_enhance, inter_enhance) = if strict {
+            let level_raw = strict_cell_i32(&row, &map, path, row_idx, "EnhanceNum")?;
+            let level = u8::try_from(level_raw)
+                .ok()
+                .filter(|&v| v >= 1)
+                .ok_or_else(|| EnhanceTableLoadError::Schema {
+                    path,
+                    row: Some(row_idx + 1),
+                    column: "EnhanceNum",
+                    reason: format!("EnhanceNum {level_raw} outside 1..=255"),
+                })?;
+            let out_enhance = strict_cell_i32(&row, &map, path, row_idx, "OutEnhance")?;
+            let inter_enhance = strict_cell_i32(&row, &map, path, row_idx, "InterEnhance")?;
+            if out.contains_key(&level) {
+                return Err(EnhanceTableLoadError::Schema {
+                    path,
+                    row: Some(row_idx + 1),
+                    column: "EnhanceNum",
+                    reason: format!("duplicate EnhanceNum {level}"),
+                });
+            }
+            (level, out_enhance, inter_enhance)
+        } else {
+            let Some(level) = cell_u8(&row, &map, "EnhanceNum").filter(|&v| v >= 1) else {
+                continue;
+            };
+            let out_enhance = cell_i32(&row, &map, "OutEnhance").unwrap_or(0);
+            let inter_enhance = cell_i32(&row, &map, "InterEnhance").unwrap_or(0);
+            (level, out_enhance, inter_enhance)
         };
-        let out_enhance = cell_i32(&row, &map, "OutEnhance").unwrap_or(0);
-        let inter_enhance = cell_i32(&row, &map, "InterEnhance").unwrap_or(0);
         let success_odd_1 = cell_u16(&row, &map, "SucessOdd1").unwrap_or(0);
         let success_odd_2 = cell_u16(&row, &map, "SucessOdd2").unwrap_or(0);
         let material_1 = parse_material_req(

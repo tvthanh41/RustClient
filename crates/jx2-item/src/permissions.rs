@@ -69,6 +69,19 @@ impl EquipRecycleTable {
         Self::from_bytes(&recycle_bytes, enhance_bytes.as_deref())
     }
 
+    /// Loads `\settings\item\equip_recycle.txt` (and optional `equip_recycle_enhance.txt`) from VFS,
+    /// returning `Ok(None)` when `equip_recycle.txt` is absent (`docs/evidence/enhance-bagua-gem-equipfeed-parity.md` §1 Claim 4).
+    pub fn from_vfs_optional(vfs: &Vfs) -> Result<Option<Self>, EquipRecycleTableError> {
+        match Self::from_vfs(vfs) {
+            Ok(table) => Ok(Some(table)),
+            Err(EquipRecycleTableError::Table {
+                path,
+                source: DataError::FileNotFound(_),
+            }) if path == EQUIP_RECYCLE_TAB_PATH => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
     /// Parses raw TSV bytes for `equip_recycle.txt` and optional `equip_recycle_enhance.txt`.
     pub fn from_bytes(
         recycle_bytes: &[u8],
@@ -273,7 +286,8 @@ pub struct ItemPermissionContext {
 }
 
 impl ItemPermissionContext {
-    /// Extracts available runtime permission inputs from an item instance.
+    /// Extracts available runtime permission inputs from an item instance
+    /// (`docs/evidence/enhance-bagua-gem-equipfeed-parity.md` §1 Claim 4).
     #[must_use]
     pub fn from_item(item: &ItemInstance) -> Self {
         let item_flags = item.details.as_ref().map(|d| {
@@ -292,7 +306,8 @@ impl ItemPermissionContext {
         }
     }
 
-    /// Extracts runtime permission inputs from an item instance and optional `EquipRecycleTable`.
+    /// Extracts runtime permission inputs from an item instance and optional `EquipRecycleTable`
+    /// (`docs/evidence/enhance-bagua-gem-equipfeed-parity.md` §1 Claim 4).
     #[must_use]
     pub fn from_item_with_recycle_table(
         item: &ItemInstance,

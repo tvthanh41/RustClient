@@ -1,16 +1,14 @@
 use crate::catalog::{parse_c_atoi, parse_i32_pair_bytes};
 use crate::enhance::{
-    EquipEnhanceKind, MagicDescCatalog, BADGE_ENHANCE_TAB_PATH, CAPE_ENHANCE_TAB_PATH,
-    CAP_ENHANCE_TAB_PATH, CLOTH_ENHANCE_TAB_PATH, FOOT_ENHANCE_TAB_PATH, MAGICDESC_INI_PATH,
-    SHOE_ENHANCE_TAB_PATH,
+    load_equip_enhance_kind, load_optional_magic_desc, EnhanceStepRow, EnhanceTableLoadError,
+    EquipEnhanceKind, MagicDescCatalog, MAGICDESC_INI_PATH, WEAPON_ENHANCE_TAB_PATH,
 };
 use crate::{ItemInstance, ItemTemplate};
-use jx2_data::{load_tab_bytes_from_vfs, load_tab_from_vfs, tcvn3_to_utf8, DataError, TabDocument};
+use jx2_data::{load_tab_bytes_from_vfs, tcvn3_to_utf8, DataError};
 use jx2_vfs::Vfs;
 use std::collections::HashMap;
 
 const ITEM_ATTRIBUTE_TABLE_PATH: &str = r"\settings\item\item_attribute.txt";
-const WEAPON_ENHANCE_TABLE_PATH: &str = r"\settings\item\enhance\weapon_enhance.txt";
 const LEGACY_ENHANCE_CAP: u8 = 15;
 const SUB_EFFECT_COUNT: usize = 3;
 const SUB_EFFECT_COL_BASE: usize = 8;
@@ -72,9 +70,36 @@ pub struct ItemAttributeTables {
     magic_desc: Option<MagicDescCatalog>,
 }
 
+fn weapon_enhancement_row_from_step(step: &EnhanceStepRow) -> WeaponEnhancementRow {
+    WeaponEnhancementRow {
+        out_enhance: step.out_enhance,
+        inter_enhance: step.inter_enhance,
+    }
+}
+
+fn map_enhance_load_err(err: EnhanceTableLoadError) -> ItemAttributeTableError {
+    match err {
+        EnhanceTableLoadError::Table { path, source } => {
+            ItemAttributeTableError::Table { path, source }
+        }
+        EnhanceTableLoadError::Schema {
+            path,
+            row,
+            column,
+            reason,
+        } => ItemAttributeTableError::Schema {
+            path,
+            row,
+            column,
+            reason,
+        },
+    }
+}
+
 impl ItemAttributeTables {
     /// Loads item attribute and weapon enhancement tables from the selected VFS (0x0052be72, 0x00560e90).
-    /// Armor/accessory enhance tables and `\settings\magicdesc.ini` are loaded optionally when present.
+    /// Delegates all 7 `*_enhance.txt` tables and optional `\settings\magicdesc.ini` to `enhance.rs`
+    /// (`docs/evidence/enhance-bagua-gem-equipfeed-parity.md` §2).
     pub fn from_vfs(vfs: &Vfs) -> Result<Self, ItemAttributeTableError> {
         let item_attr_bytes =
             load_tab_bytes_from_vfs(vfs, ITEM_ATTRIBUTE_TABLE_PATH).map_err(|source| {
@@ -83,45 +108,43 @@ impl ItemAttributeTables {
                     source,
                 }
             })?;
-        let weapon_doc = load_tab_from_vfs(vfs, WEAPON_ENHANCE_TABLE_PATH).map_err(|source| {
-            ItemAttributeTableError::Table {
-                path: WEAPON_ENHANCE_TABLE_PATH,
-                source,
-            }
-        })?;
-
         let item_attributes = parse_item_attribute_table_bytes(&item_attr_bytes)?;
-        let weapon_enhance =
-            parse_weapon_enhance_table_for(&weapon_doc, WEAPON_ENHANCE_TABLE_PATH)?;
+
+        let weapon_enhance = load_equip_enhance_kind(vfs, EquipEnhanceKind::Weapon, true)
+            .map_err(map_enhance_load_err)?
+            .ok_or_else(|| ItemAttributeTableError::Table {
+                path: WEAPON_ENHANCE_TAB_PATH,
+                source: DataError::FileNotFound(WEAPON_ENHANCE_TAB_PATH.to_owned()),
+            })?
+            .into_iter()
+            .map(|(level, step)| (level, weapon_enhancement_row_from_step(&step)))
+            .collect();
 
         let mut armor_enhance = HashMap::new();
-        for (kind, path) in [
-            (EquipEnhanceKind::Cap, CAP_ENHANCE_TAB_PATH),
-            (EquipEnhanceKind::Cloth, CLOTH_ENHANCE_TAB_PATH),
-            (EquipEnhanceKind::Shoe, SHOE_ENHANCE_TAB_PATH),
-            (EquipEnhanceKind::Cape, CAPE_ENHANCE_TAB_PATH),
-            (EquipEnhanceKind::Badge, BADGE_ENHANCE_TAB_PATH),
-            (EquipEnhanceKind::Foot, FOOT_ENHANCE_TAB_PATH),
+        for kind in [
+            EquipEnhanceKind::Cap,
+            EquipEnhanceKind::Cloth,
+            EquipEnhanceKind::Shoe,
+            EquipEnhanceKind::Cape,
+            EquipEnhanceKind::Badge,
+            EquipEnhanceKind::Foot,
         ] {
-            match load_tab_from_vfs(vfs, path) {
-                Ok(doc) => {
-                    armor_enhance.insert(kind, parse_weapon_enhance_table_for(&doc, path)?);
-                }
-                Err(DataError::FileNotFound(_)) => {}
-                Err(source) => return Err(ItemAttributeTableError::Table { path, source }),
+            if let Some(steps) =
+                load_equip_enhance_kind(vfs, kind, true).map_err(map_enhance_load_err)?
+            {
+                let rows = steps
+                    .into_iter()
+                    .map(|(level, step)| (level, weapon_enhancement_row_from_step(&step)))
+                    .collect();
+                armor_enhance.insert(kind, rows);
             }
         }
 
-        let magic_desc = match load_tab_bytes_from_vfs(vfs, MAGICDESC_INI_PATH) {
-            Ok(bytes) => Some(MagicDescCatalog::from_ini_bytes(&bytes)),
-            Err(DataError::FileNotFound(_)) => None,
-            Err(source) => {
-                return Err(ItemAttributeTableError::Table {
-                    path: MAGICDESC_INI_PATH,
-                    source,
-                })
-            }
-        };
+        let magic_desc =
+            load_optional_magic_desc(vfs).map_err(|source| ItemAttributeTableError::Table {
+                path: MAGICDESC_INI_PATH,
+                source,
+            })?;
 
         Ok(Self {
             item_attributes,
@@ -280,99 +303,6 @@ fn parse_item_attribute_table_bytes(
     }
 
     Ok(entries)
-}
-
-fn require_column(
-    doc: &TabDocument,
-    path: &'static str,
-    column: &'static str,
-) -> Result<usize, ItemAttributeTableError> {
-    doc.find_column(column)
-        .ok_or_else(|| ItemAttributeTableError::Schema {
-            path,
-            row: None,
-            column,
-            reason: "missing column".to_string(),
-        })
-}
-
-fn parse_cell_i32(
-    doc: &TabDocument,
-    path: &'static str,
-    row_idx: usize,
-    col_idx: usize,
-    column: &'static str,
-) -> Result<i32, ItemAttributeTableError> {
-    let raw = doc
-        .get_str(row_idx, col_idx)
-        .map(str::trim)
-        .ok_or_else(|| ItemAttributeTableError::Schema {
-            path,
-            row: Some(row_idx + 1),
-            column,
-            reason: "missing cell".to_string(),
-        })?;
-    if raw.is_empty() {
-        return Err(ItemAttributeTableError::Schema {
-            path,
-            row: Some(row_idx + 1),
-            column,
-            reason: "empty cell".to_string(),
-        });
-    }
-    raw.parse::<i32>()
-        .map_err(|err| ItemAttributeTableError::Schema {
-            path,
-            row: Some(row_idx + 1),
-            column,
-            reason: format!("invalid integer '{raw}': {err}"),
-        })
-}
-
-fn parse_weapon_enhance_table_for(
-    doc: &TabDocument,
-    path: &'static str,
-) -> Result<HashMap<u8, WeaponEnhancementRow>, ItemAttributeTableError> {
-    let enhance_col = require_column(doc, path, "EnhanceNum")?;
-    let out_col = require_column(doc, path, "OutEnhance")?;
-    let inter_col = require_column(doc, path, "InterEnhance")?;
-
-    let mut rows = HashMap::with_capacity(doc.row_count());
-    for row_idx in 0..doc.row_count() {
-        let level_raw = parse_cell_i32(doc, path, row_idx, enhance_col, "EnhanceNum")?;
-        let level = u8::try_from(level_raw)
-            .ok()
-            .filter(|&v| v >= 1)
-            .ok_or_else(|| ItemAttributeTableError::Schema {
-                path,
-                row: Some(row_idx + 1),
-                column: "EnhanceNum",
-                reason: format!("EnhanceNum {level_raw} outside 1..=255"),
-            })?;
-
-        let out_enhance = parse_cell_i32(doc, path, row_idx, out_col, "OutEnhance")?;
-        let inter_enhance = parse_cell_i32(doc, path, row_idx, inter_col, "InterEnhance")?;
-
-        if rows
-            .insert(
-                level,
-                WeaponEnhancementRow {
-                    out_enhance,
-                    inter_enhance,
-                },
-            )
-            .is_some()
-        {
-            return Err(ItemAttributeTableError::Schema {
-                path,
-                row: Some(row_idx + 1),
-                column: "EnhanceNum",
-                reason: format!("duplicate EnhanceNum {level}"),
-            });
-        }
-    }
-
-    Ok(rows)
 }
 
 /// Evaluation context passed when resolving an item's attributes.
