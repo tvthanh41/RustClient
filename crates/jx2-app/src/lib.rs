@@ -18,7 +18,10 @@ pub mod trade;
 pub mod user_settings;
 pub mod window;
 
-pub use automation::{AutomationConfig, AutomationOutcome, MIN_POTION_COOLDOWN_MS};
+pub use automation::{
+    AutomationConfig, AutomationOutcome, MIN_BUFF_COOLDOWN_MS, MIN_PICKUP_COOLDOWN_MS,
+    MIN_POTION_COOLDOWN_MS,
+};
 pub use combat_input::{
     CombatAction, CombatInputRouter, ShortcutProfile, SkillShortcutBindings, SCREEN_ID_PARTY,
     SKILL_SHORTCUT_SLOTS,

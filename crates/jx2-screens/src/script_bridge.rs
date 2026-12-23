@@ -502,11 +502,15 @@ pub enum SlashCommandOutcome {
 }
 
 const AUTO_USAGE_BANNER: &str =
-    "Usage: /auto hp <0..99> | /auto mp <0..99> | /auto target on|off | /auto off";
+    "Usage: /auto hp <0..99> | /auto mp <0..99> | /auto target on|off | /auto buff <skill_id|off> | /auto pickup on|off | /auto off";
 
 fn handle_auto_command(parts: &[&str], cfg: &mut AutomationConfig) -> String {
     let refresh_enabled = |cfg: &AutomationConfig| {
-        cfg.hp_threshold_pct > 0 || cfg.mp_threshold_pct > 0 || cfg.auto_target_hostile
+        cfg.hp_threshold_pct > 0
+            || cfg.mp_threshold_pct > 0
+            || cfg.auto_target_hostile
+            || (cfg.auto_buff_enabled && cfg.auto_buff_skill_id > 0)
+            || cfg.auto_pickup_enabled
     };
 
     match parts {
@@ -515,6 +519,9 @@ fn handle_auto_command(parts: &[&str], cfg: &mut AutomationConfig) -> String {
             cfg.hp_threshold_pct = 0;
             cfg.mp_threshold_pct = 0;
             cfg.auto_target_hostile = false;
+            cfg.auto_buff_enabled = false;
+            cfg.auto_buff_skill_id = 0;
+            cfg.auto_pickup_enabled = false;
             "Auto QoL disabled".to_owned()
         }
         [_, sub, val] if sub.eq_ignore_ascii_case("hp") => match val.parse::<u8>() {
@@ -550,6 +557,34 @@ fn handle_auto_command(parts: &[&str], cfg: &mut AutomationConfig) -> String {
                 cfg.auto_target_hostile = false;
                 cfg.enabled = refresh_enabled(cfg);
                 "Auto target disabled".to_owned()
+            } else {
+                AUTO_USAGE_BANNER.to_owned()
+            }
+        }
+        [_, sub, val] if sub.eq_ignore_ascii_case("buff") => {
+            if val.eq_ignore_ascii_case("off") || val.parse::<u16>() == Ok(0) {
+                cfg.auto_buff_enabled = false;
+                cfg.auto_buff_skill_id = 0;
+                cfg.enabled = refresh_enabled(cfg);
+                "Auto buff disabled".to_owned()
+            } else if let Ok(skill_id) = val.parse::<u16>() {
+                cfg.auto_buff_enabled = true;
+                cfg.auto_buff_skill_id = skill_id;
+                cfg.enabled = refresh_enabled(cfg);
+                format!("Auto buff set to skill {skill_id}")
+            } else {
+                AUTO_USAGE_BANNER.to_owned()
+            }
+        }
+        [_, sub, val] if sub.eq_ignore_ascii_case("pickup") => {
+            if val.eq_ignore_ascii_case("on") {
+                cfg.auto_pickup_enabled = true;
+                cfg.enabled = refresh_enabled(cfg);
+                "Auto pickup enabled".to_owned()
+            } else if val.eq_ignore_ascii_case("off") {
+                cfg.auto_pickup_enabled = false;
+                cfg.enabled = refresh_enabled(cfg);
+                "Auto pickup disabled".to_owned()
             } else {
                 AUTO_USAGE_BANNER.to_owned()
             }

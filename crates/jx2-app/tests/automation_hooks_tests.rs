@@ -1,16 +1,22 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use jx2_app::{AutomationConfig, GameSession, TradeStage, MIN_POTION_COOLDOWN_MS};
-use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_BAG};
+use jx2_app::{
+    AutomationConfig, GameSession, TradeStage, MIN_BUFF_COOLDOWN_MS, MIN_PICKUP_COOLDOWN_MS,
+    MIN_POTION_COOLDOWN_MS,
+};
+use jx2_combat::{CastDecision, CastTarget};
+use jx2_item::{default_profile_rooms, EquipmentSlot, ItemKey, ROOM_BAG, ROOM_EQUIP};
 use jx2_protocol::npc::{
     NpcMinFlags, NpcNormalEquipRaw, PackedNpcPosition, S2cNpcDeathSync, S2cNpcMinSync,
     S2cNpcNormalSync,
 };
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
 use jx2_protocol::{
-    C2sUseItem, ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemRemove, S2cItemSync,
-    S2cQuickBarSync, S2cStallAdvSync, S2cSyncWorld, S2cTradeStartSync, ServerPacket,
+    C2sNotifyEnvelope, C2sUseItem, ClientPacket, CombatStatusPayload, ItemGridCoord,
+    ProtocolDispatcher, S2cCombatStatus, S2cItemRemove, S2cItemSync, S2cObjAddSync,
+    S2cObjSyncPayload, S2cQuickBarSync, S2cStallAdvSync, S2cSyncWorld, S2cTradeStartSync,
+    ServerPacket,
 };
 use jx2_render::RegionCoord;
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -110,7 +116,7 @@ fn setup_session() -> GameSession {
     let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
     let mut session = GameSession::new(sim);
     let rooms = default_profile_rooms();
-    let slots = vec![EquipmentSlot::new(0)];
+    let slots = vec![EquipmentSlot::new(0), EquipmentSlot::new(2)];
     session
         .configure_items(&vfs, &rooms, &slots)
         .expect("configure_items should succeed");
@@ -558,4 +564,288 @@ fn request_pick_nearest_obj_fails_closed_with_zero_packets() {
     session.automation_config_mut().enabled = true;
     assert!(!session.request_pick_nearest_obj());
     assert!(session.drain_outbound_packets().is_empty());
+}
+
+fn equip_weapon(session: &mut GameSession, item_id: u32) {
+    let pkt = S2cItemSync::new(item_id, 0, 0, 1, 1, 0, ItemGridCoord::new(ROOM_EQUIP, 0, 2));
+    feed_s2c(session, &ServerPacket::ItemSync(Box::new(pkt)));
+}
+
+fn obj_add_packet(obj_id: u32, data_id: i32, map_x: i32, map_y: i32) -> ServerPacket {
+    ServerPacket::ObjAddSync(Box::new(S2cObjAddSync(S2cObjSyncPayload {
+        dir: 0,
+        obj_id,
+        data_id,
+        map_x,
+        map_y,
+        param1: 0,
+        param0: 1,
+        state: 0,
+        color_or_flag: 0,
+        sound_flag: true,
+        have_name: true,
+        raw_name: b"DropItem".to_vec(),
+    })))
+}
+
+#[test]
+fn auto_buff_casts_when_inactive_respects_status_and_cooldown() {
+    let mut session = setup_session();
+    equip_weapon(&mut session, 9001);
+    session.sim.world.local_skills.apply_learned_level(105, 1);
+    session.sim.world.local_skills.apply_learned_level(44, 1);
+    let _ = session.drain_outbound_packets();
+
+    // (a) auto_buff_enabled == false blocks casting even when auto_buff_skill_id is set.
+    {
+        let cfg = session.automation_config_mut();
+        cfg.enabled = true;
+        cfg.auto_buff_enabled = false;
+        cfg.auto_buff_skill_id = 105;
+    }
+    session.advance_clock_ms(MIN_BUFF_COOLDOWN_MS);
+    assert!(session.drain_outbound_packets().is_empty());
+    assert!(session.take_automation_outcome().is_empty());
+
+    // (b) Hostile TargetType == 1 skill 44 is blocked by self-buff guard.
+    {
+        let cfg = session.automation_config_mut();
+        cfg.auto_buff_enabled = true;
+        cfg.auto_buff_skill_id = 44;
+    }
+    session.advance_clock_ms(MIN_BUFF_COOLDOWN_MS);
+    assert!(session.drain_outbound_packets().is_empty());
+    assert!(session.take_automation_outcome().is_empty());
+
+    // (c) Self-buff 105 casts once with cooldown clamped to MIN_BUFF_COOLDOWN_MS.
+    {
+        let cfg = session.automation_config_mut();
+        cfg.auto_buff_skill_id = 105;
+        cfg.auto_buff_cooldown_ms = 100;
+    }
+    session.advance_clock_ms(MIN_BUFF_COOLDOWN_MS);
+    let pkts = session.drain_outbound_packets();
+    assert_eq!(pkts.len(), 1);
+    assert!(matches!(pkts[0], ClientPacket::NpcCommandSync(_)));
+    assert_eq!(
+        session.take_automation_outcome().cast_buff_skill_id,
+        Some(105)
+    );
+
+    // (d) Clear attack doing & skill cooldown without advancing session_clock_ms;
+    // +500 ms (< MIN_BUFF_COOLDOWN_MS) is still suppressed by the automation cooldown guard.
+    session.step_ticks(1_200);
+    assert_eq!(
+        session.sim.world.cooldowns.remaining_ticks(
+            105,
+            session.sim.loop_rate,
+            &session.sim.world.skill_mutex
+        ),
+        0
+    );
+    assert!(matches!(
+        session.check_cast(105, CastTarget::Entity(LOCAL_PLAYER_ID)),
+        CastDecision::Admitted(_)
+    ));
+    session.advance_clock_ms(500);
+    assert!(session.drain_outbound_packets().is_empty());
+    assert!(session.take_automation_outcome().is_empty());
+
+    // (e) Active buff status suppresses casting even after cooldown elapses.
+    feed_s2c(
+        &mut session,
+        &ServerPacket::CombatStatus(S2cCombatStatus {
+            status_id: 105,
+            active: true,
+            duration_ticks: 180,
+            payload: CombatStatusPayload::None,
+        }),
+    );
+    session.advance_clock_ms(MIN_BUFF_COOLDOWN_MS);
+    assert!(session.drain_outbound_packets().is_empty());
+    assert!(session.take_automation_outcome().is_empty());
+
+    // (f) Clearing active buff status allows recasting 105.
+    feed_s2c(
+        &mut session,
+        &ServerPacket::CombatStatus(S2cCombatStatus {
+            status_id: 105,
+            active: false,
+            duration_ticks: 0,
+            payload: CombatStatusPayload::None,
+        }),
+    );
+    session.advance_clock_ms(MIN_BUFF_COOLDOWN_MS);
+    let pkts = session.drain_outbound_packets();
+    assert_eq!(pkts.len(), 1);
+    assert!(matches!(pkts[0], ClientPacket::NpcCommandSync(_)));
+    assert_eq!(
+        session.take_automation_outcome().cast_buff_skill_id,
+        Some(105)
+    );
+}
+
+#[test]
+fn auto_pickup_picks_nearest_drop_respects_cooldown_and_filters_non_pickable() {
+    let mut session = setup_session();
+    session.sim.world.ground_objects.register_data_kind(1001, 2);
+    session.sim.world.ground_objects.register_data_kind(1002, 0);
+
+    // Closer non-pickable object -> filtered out.
+    feed_s2c(
+        &mut session,
+        &obj_add_packet(10, 1002, LOCAL_MPS.0 + 10, LOCAL_MPS.1),
+    );
+    // Out-of-radius pickable object -> filtered out (radius = 400).
+    feed_s2c(
+        &mut session,
+        &obj_add_packet(20, 1001, LOCAL_MPS.0 + 500, LOCAL_MPS.1),
+    );
+    // Two pickable drops within radius and <= 200 MPS.
+    feed_s2c(
+        &mut session,
+        &obj_add_packet(30, 1001, LOCAL_MPS.0 + 150, LOCAL_MPS.1),
+    );
+    feed_s2c(
+        &mut session,
+        &obj_add_packet(40, 1001, LOCAL_MPS.0 + 60, LOCAL_MPS.1),
+    );
+    let _ = session.drain_outbound_packets();
+
+    // (a) Disabled auto_pickup_enabled emits 0 packets.
+    {
+        let cfg = session.automation_config_mut();
+        cfg.enabled = true;
+        cfg.auto_pickup_enabled = false;
+    }
+    session.advance_clock_ms(MIN_PICKUP_COOLDOWN_MS);
+    assert!(session.drain_outbound_packets().is_empty());
+    assert!(session.take_automation_outcome().is_empty());
+
+    // (b) Picks nearest pickable drop (40), clamping cooldown to MIN_PICKUP_COOLDOWN_MS.
+    {
+        let cfg = session.automation_config_mut();
+        cfg.auto_pickup_enabled = true;
+        cfg.auto_pickup_cooldown_ms = 100;
+    }
+    session.advance_clock_ms(MIN_PICKUP_COOLDOWN_MS);
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::Notify(C2sNotifyEnvelope::pick_obj(40))]
+    );
+    assert_eq!(session.take_automation_outcome().picked_obj_id, Some(40));
+
+    // (c) +200 ms (< MIN_PICKUP_COOLDOWN_MS) -> suppressed.
+    session.advance_clock_ms(200);
+    assert!(session.drain_outbound_packets().is_empty());
+    assert!(session.take_automation_outcome().is_empty());
+
+    // (d) +300 ms (total 500 ms) -> picks again.
+    session.advance_clock_ms(300);
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::Notify(C2sNotifyEnvelope::pick_obj(40))]
+    );
+    assert_eq!(session.take_automation_outcome().picked_obj_id, Some(40));
+
+    // (e) Busy guard: pending approach pickup blocks retargeting to a closer drop.
+    session.sim.world.ground_objects.clear();
+    feed_s2c(
+        &mut session,
+        &obj_add_packet(50, 1001, LOCAL_MPS.0 + 300, LOCAL_MPS.1),
+    );
+    session.advance_clock_ms(MIN_PICKUP_COOLDOWN_MS);
+    assert_eq!(session.take_automation_outcome().picked_obj_id, Some(50));
+    assert_eq!(session.pending_pickup_obj_id(), Some(50));
+    let _ = session.drain_outbound_packets();
+
+    feed_s2c(
+        &mut session,
+        &obj_add_packet(60, 1001, LOCAL_MPS.0, LOCAL_MPS.1),
+    );
+    session.advance_clock_ms(MIN_PICKUP_COOLDOWN_MS);
+    assert!(session.drain_outbound_packets().is_empty());
+    assert!(session.take_automation_outcome().is_empty());
+    assert_eq!(session.pending_pickup_obj_id(), Some(50));
+}
+
+#[test]
+fn auto_buff_and_pickup_suppressed_when_dead_stalling_trading_or_sorting() {
+    let seed = |session: &mut GameSession| {
+        equip_weapon(session, 9001);
+        session.sim.world.local_skills.apply_learned_level(105, 1);
+        session.sim.world.ground_objects.register_data_kind(1001, 2);
+        feed_s2c(session, &obj_add_packet(70, 1001, LOCAL_MPS.0, LOCAL_MPS.1));
+        let cfg = session.automation_config_mut();
+        cfg.enabled = true;
+        cfg.auto_buff_enabled = true;
+        cfg.auto_buff_skill_id = 105;
+        cfg.auto_pickup_enabled = true;
+    };
+
+    // 1. Dead local player.
+    let mut dead_session = setup_session();
+    seed(&mut dead_session);
+    set_local_life_and_stall(&mut dead_session, 20, 0);
+    feed_s2c(
+        &mut dead_session,
+        &ServerPacket::NpcDeathSync(S2cNpcDeathSync {
+            id: LOCAL_PLAYER_ID,
+            param: 0,
+        }),
+    );
+    let _ = dead_session.drain_outbound_packets();
+    dead_session.advance_clock_ms(MIN_BUFF_COOLDOWN_MS);
+    assert!(dead_session.drain_outbound_packets().is_empty());
+    assert!(dead_session.take_automation_outcome().is_empty());
+
+    // 2. Active stall.
+    let mut stall_session = setup_session();
+    seed(&mut stall_session);
+    stall_session.stall_open_manage();
+    let _ = stall_session.stall_set_banner("Shop");
+    feed_s2c(
+        &mut stall_session,
+        &ServerPacket::StallAdvSync(S2cStallAdvSync::new(LOCAL_PLAYER_ID, "Shop")),
+    );
+    set_local_life_and_stall(&mut stall_session, 20, 1);
+    let _ = stall_session.drain_outbound_packets();
+    stall_session.advance_clock_ms(MIN_BUFF_COOLDOWN_MS);
+    assert!(stall_session.drain_outbound_packets().is_empty());
+    assert!(stall_session.take_automation_outcome().is_empty());
+
+    // 3. Active trade.
+    let mut trade_session = setup_session();
+    seed(&mut trade_session);
+    set_local_life_and_stall(&mut trade_session, 20, 0);
+    feed_s2c(
+        &mut trade_session,
+        &ServerPacket::TradeStartSync(S2cTradeStartSync::new(40, 0x2002)),
+    );
+    let _ = trade_session.drain_outbound_packets();
+    trade_session.advance_clock_ms(MIN_BUFF_COOLDOWN_MS);
+    assert!(trade_session.drain_outbound_packets().is_empty());
+    assert!(trade_session.take_automation_outcome().is_empty());
+
+    // 4. Active bag sort.
+    let mut sort_session = setup_session();
+    seed(&mut sort_session);
+    set_local_life_and_stall(&mut sort_session, 20, 0);
+    add_bag_item(
+        &mut sort_session,
+        604,
+        ItemKey {
+            genre: 1,
+            detail: 0,
+            particular: 1,
+        },
+        2,
+        2,
+    );
+    assert!(sort_session.request_bag_sort());
+    assert!(sort_session.is_bag_sort_active());
+    let _ = sort_session.drain_outbound_packets();
+    sort_session.advance_clock_ms(MIN_BUFF_COOLDOWN_MS);
+    assert!(sort_session.drain_outbound_packets().is_empty());
+    assert!(sort_session.take_automation_outcome().is_empty());
 }

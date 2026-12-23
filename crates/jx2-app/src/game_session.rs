@@ -60,7 +60,10 @@ use jx2_world::{
     WorldEntity, WorldSimulation, MAX_TEAM_MEMBERS, NPC_FLAG_TEAM_CREATE_BLOCKED,
 };
 
-use crate::automation::{AutomationConfig, AutomationOutcome, MIN_POTION_COOLDOWN_MS};
+use crate::automation::{
+    evaluate_auto_buff, evaluate_auto_pickup, AutomationConfig, AutomationOutcome,
+    MIN_POTION_COOLDOWN_MS,
+};
 use crate::game_loop::{GameLoop, StepInfo};
 use crate::news_and_sysmsg::{
     format_sysmsg, strip_color_tags, NewsMarqueeState, NewsMarqueeView, StringResourceTable,
@@ -799,6 +802,8 @@ pub struct GameSession {
     automove_stuck_ticks: u32,
     automation_cfg: AutomationConfig,
     last_auto_potion_ms: Option<u64>,
+    last_auto_buff_ms: Option<u64>,
+    last_auto_pickup_ms: Option<u64>,
     last_automation_outcome: AutomationOutcome,
     sync_end_received: bool,
     last_sync_time_tick: Option<u32>,
@@ -883,6 +888,8 @@ impl GameSession {
             automove_stuck_ticks: 0,
             automation_cfg: AutomationConfig::default(),
             last_auto_potion_ms: None,
+            last_auto_buff_ms: None,
+            last_auto_pickup_ms: None,
             last_automation_outcome: AutomationOutcome::default(),
             sync_end_received: false,
             last_sync_time_tick: None,
@@ -1648,6 +1655,82 @@ impl GameSession {
                             self.last_automation_outcome.selected_target_dw_id = Some(best_dw_id);
                         }
                     }
+                }
+            }
+        }
+
+        // See docs/evidence/quest-triggers-and-bounty-automation-contract.md §6.
+        let Some((local_dw_id, local_mps)) = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))
+            .map(|ent| {
+                let pos = ent.mps_pos();
+                (ent.dw_id, (pos.x, pos.y))
+            })
+        else {
+            return;
+        };
+
+        let buff_active = self
+            .sim
+            .world
+            .local_statuses
+            .is_active(self.automation_cfg.auto_buff_skill_id);
+        if let Some(skill_id) = evaluate_auto_buff(
+            &self.automation_cfg,
+            self.session_clock_ms,
+            self.last_auto_buff_ms,
+            buff_active,
+            false,
+        ) {
+            // Gate on self-targetable non-leap skills so `TargetType == 1` hostile skills
+            // (rewritten to `GroundMps` in `validate_cast`) cannot emit attack spam.
+            let is_self_buff = self
+                .sim
+                .world
+                .skills
+                .combat_row(skill_id)
+                .is_some_and(|r| (r.valid_object & 0x2) != 0)
+                && self
+                    .sim
+                    .world
+                    .skills
+                    .get(skill_id)
+                    .is_some_and(|d| !matches!(d.skill_type, 7 | 14));
+            if is_self_buff
+                && matches!(
+                    self.request_cast(skill_id, CastTarget::Entity(local_dw_id)),
+                    CastDecision::Admitted(_)
+                )
+            {
+                self.last_auto_buff_ms = Some(self.session_clock_ms);
+                self.last_automation_outcome.cast_buff_skill_id = Some(skill_id);
+            }
+        }
+
+        if self.automation_cfg.auto_pickup_enabled && self.automation_cfg.auto_pickup_radius_mps > 0
+        {
+            let candidates: Vec<(u32, (i32, i32))> = self
+                .sim
+                .world
+                .ground_objects
+                .iter()
+                .filter(|obj| obj.is_pickable())
+                .map(|obj| (obj.obj_id, (obj.mps_x, obj.mps_y)))
+                .collect();
+            if let Some(obj_id) = evaluate_auto_pickup(
+                &self.automation_cfg,
+                self.session_clock_ms,
+                self.last_auto_pickup_ms,
+                local_mps,
+                &candidates,
+                self.pending_pickup_obj_id.is_some(),
+            ) {
+                if self.request_pick_obj(obj_id) {
+                    self.last_auto_pickup_ms = Some(self.session_clock_ms);
+                    self.last_automation_outcome.picked_obj_id = Some(obj_id);
                 }
             }
         }

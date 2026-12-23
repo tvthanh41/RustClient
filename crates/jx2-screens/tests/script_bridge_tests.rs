@@ -412,12 +412,99 @@ fn try_handle_slash_or_auto_command_covers_auto_aliases_and_fallthrough() {
         SlashCommandOutcome::Handled {
             commands: Vec::new(),
             banner: Some(
-                "Usage: /auto hp <0..99> | /auto mp <0..99> | /auto target on|off | /auto off"
+                "Usage: /auto hp <0..99> | /auto mp <0..99> | /auto target on|off | /auto buff <skill_id|off> | /auto pickup on|off | /auto off"
                     .to_owned()
             ),
         }
     );
 
+    assert_eq!(
+        try_handle_slash_or_auto_command("/auto buff 105", &mut shortcuts, &mut session),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some("Auto buff set to skill 105".to_owned()),
+        }
+    );
+    assert!(session.automation_config().enabled);
+    assert!(session.automation_config().auto_buff_enabled);
+    assert_eq!(session.automation_config().auto_buff_skill_id, 105);
+
+    assert_eq!(
+        try_handle_slash_or_auto_command("/auto buff 0", &mut shortcuts, &mut session),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some("Auto buff disabled".to_owned()),
+        }
+    );
+    assert!(!session.automation_config().enabled);
+    assert!(!session.automation_config().auto_buff_enabled);
+    assert_eq!(session.automation_config().auto_buff_skill_id, 0);
+
+    assert_eq!(
+        try_handle_slash_or_auto_command("/auto buff 105", &mut shortcuts, &mut session),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some("Auto buff set to skill 105".to_owned()),
+        }
+    );
+    assert_eq!(
+        try_handle_slash_or_auto_command("/auto buff off", &mut shortcuts, &mut session),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some("Auto buff disabled".to_owned()),
+        }
+    );
+    assert!(!session.automation_config().enabled);
+    assert!(!session.automation_config().auto_buff_enabled);
+    assert_eq!(session.automation_config().auto_buff_skill_id, 0);
+
+    assert_eq!(
+        try_handle_slash_or_auto_command("/auto buff bad", &mut shortcuts, &mut session),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some(
+                "Usage: /auto hp <0..99> | /auto mp <0..99> | /auto target on|off | /auto buff <skill_id|off> | /auto pickup on|off | /auto off"
+                    .to_owned()
+            ),
+        }
+    );
+
+    assert_eq!(
+        try_handle_slash_or_auto_command("/auto pickup on", &mut shortcuts, &mut session),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some("Auto pickup enabled".to_owned()),
+        }
+    );
+    assert!(session.automation_config().enabled);
+    assert!(session.automation_config().auto_pickup_enabled);
+
+    assert_eq!(
+        try_handle_slash_or_auto_command("/auto pickup off", &mut shortcuts, &mut session),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some("Auto pickup disabled".to_owned()),
+        }
+    );
+    assert!(!session.automation_config().enabled);
+    assert!(!session.automation_config().auto_pickup_enabled);
+
+    assert_eq!(
+        try_handle_slash_or_auto_command("/auto pickup bad", &mut shortcuts, &mut session),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some(
+                "Usage: /auto hp <0..99> | /auto mp <0..99> | /auto target on|off | /auto buff <skill_id|off> | /auto pickup on|off | /auto off"
+                    .to_owned()
+            ),
+        }
+    );
+
+    let _ = try_handle_slash_or_auto_command("/auto buff 105", &mut shortcuts, &mut session);
+    let _ = try_handle_slash_or_auto_command("/auto pickup on", &mut shortcuts, &mut session);
+    assert!(session.automation_config().enabled);
+    assert!(session.automation_config().auto_buff_enabled);
+    assert!(session.automation_config().auto_pickup_enabled);
     assert_eq!(
         try_handle_slash_or_auto_command("/auto off", &mut shortcuts, &mut session),
         SlashCommandOutcome::Handled {
@@ -425,6 +512,10 @@ fn try_handle_slash_or_auto_command_covers_auto_aliases_and_fallthrough() {
             banner: Some("Auto QoL disabled".to_owned()),
         }
     );
+    assert!(!session.automation_config().enabled);
+    assert!(!session.automation_config().auto_buff_enabled);
+    assert_eq!(session.automation_config().auto_buff_skill_id, 0);
+    assert!(!session.automation_config().auto_pickup_enabled);
 
     assert_eq!(
         try_handle_slash_or_auto_command("/auto\u{3000}hp\u{3000}40", &mut shortcuts, &mut session),
@@ -435,4 +526,31 @@ fn try_handle_slash_or_auto_command_covers_auto_aliases_and_fallthrough() {
     );
     assert!(session.automation_config().enabled);
     assert_eq!(session.automation_config().hp_threshold_pct, 40);
+
+    assert_eq!(
+        try_handle_slash_or_auto_command(
+            "/auto\u{3000}buff\u{3000}105",
+            &mut shortcuts,
+            &mut session
+        ),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some("Auto buff set to skill 105".to_owned()),
+        }
+    );
+    assert!(session.automation_config().auto_buff_enabled);
+    assert_eq!(session.automation_config().auto_buff_skill_id, 105);
+
+    assert_eq!(
+        try_handle_slash_or_auto_command(
+            "/auto\u{3000}pickup\u{3000}on",
+            &mut shortcuts,
+            &mut session
+        ),
+        SlashCommandOutcome::Handled {
+            commands: Vec::new(),
+            banner: Some("Auto pickup enabled".to_owned()),
+        }
+    );
+    assert!(session.automation_config().auto_pickup_enabled);
 }

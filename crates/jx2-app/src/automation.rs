@@ -1,8 +1,8 @@
 /// Minimum allowed interval between automatic `C2S 0x26/0x02` potion requests (anti-autoplay guard).
 pub const MIN_POTION_COOLDOWN_MS: u64 = 500;
-/// Minimum allowed interval between automatic buff skill casts (`TODO(FEAT-23-STAGE2)`).
+/// Minimum allowed interval between automatic buff skill casts (anti-autoplay guard).
 pub const MIN_BUFF_COOLDOWN_MS: u64 = 1_000;
-/// Minimum allowed interval between automatic ground-item pickup requests (`TODO(FEAT-23-STAGE2)`).
+/// Minimum allowed interval between automatic ground-item pickup requests (anti-autoplay guard).
 pub const MIN_PICKUP_COOLDOWN_MS: u64 = 500;
 
 /// Opt-in client QoL settings (`enabled = false` by default; legacy client has no built-in bot
@@ -82,7 +82,6 @@ impl AutomationOutcome {
     }
 }
 
-// TODO(FEAT-23-STAGE2): Wire into `game_session.rs:1520` `step_automation`.
 /// Pure evaluator returning the buff `skill_id` to cast when enabled, unblocked, inactive, and off cooldown.
 #[must_use]
 pub fn evaluate_auto_buff(
@@ -101,7 +100,6 @@ pub fn evaluate_auto_buff(
     ready.then_some(cfg.auto_buff_skill_id)
 }
 
-// TODO(FEAT-23-STAGE2): Wire into `game_session.rs:1520` `step_automation`.
 /// Pure evaluator selecting the nearest ground object ID within `auto_pickup_radius_mps`.
 #[must_use]
 pub fn evaluate_auto_pickup(
