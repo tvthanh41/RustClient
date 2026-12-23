@@ -18,8 +18,8 @@ use jx2_item::{
     EquipShopCatalog, EquipShopCatalogError, EquipSkillLookup, EquipmentSlot, EquipmentView,
     InventoryError, InventoryLocation, InventoryState, ItemCatalog, ItemCatalogError, ItemInstance,
     ItemKey, MijiSkillInfo, PlacementTarget, RawItemDetails, ResolvedBookAppendix, RoomSpec,
-    ShopCatalog, ShopCatalogError, SilverLedger, MAX_SILVER_COPPER, ROOM_BAG, ROOM_EQUIP,
-    ROOM_HAND, ROOM_STALL_BUY, ROOM_STALL_SELL, ROOM_STORAGE, ROOM_SWAP_SCRATCH,
+    ShopCatalog, ShopCatalogError, SilverLedger, EQUIP_SLOT_COUNT, MAX_SILVER_COPPER, ROOM_BAG,
+    ROOM_EQUIP, ROOM_HAND, ROOM_STALL_BUY, ROOM_STALL_SELL, ROOM_STORAGE, ROOM_SWAP_SCRATCH,
     ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
 };
 use jx2_nav::{
@@ -814,6 +814,7 @@ pub struct GameSession {
     parity_s2c_events: VecDeque<ParityS2cEvent>,
     sit_requested: bool,
     mount_channel: Option<MountChannel>,
+    energy_recover_ticks: u32,
     warned_unknown_s2c: HashSet<u8>,
 }
 
@@ -900,6 +901,7 @@ impl GameSession {
             parity_s2c_events: VecDeque::new(),
             sit_requested: false,
             mount_channel: None,
+            energy_recover_ticks: 0,
             warned_unknown_s2c: HashSet::new(),
         }
     }
@@ -4152,10 +4154,98 @@ impl GameSession {
         ))
     }
 
+    /// Returns `(cur_energy, max_energy, recover_ticks)` from `KPlayerTask 0x0c44` (`0x005a6bf0`)
+    /// and `S2C 0x32/0x44` (`0x005a6c40`), or `None` when `max_energy <= 0`.
+    #[must_use]
+    pub fn life_energy(&self) -> Option<(i32, i32, u32)> {
+        let raw = self.quest.task_value(0x0c44) as u32;
+        let max_energy = (raw & 0xffff) as i32;
+        if max_energy <= 0 {
+            return None;
+        }
+        let cur_energy = ((raw >> 16) & 0xffff) as i32;
+        Some((cur_energy, max_energy, self.energy_recover_ticks))
+    }
+
+    /// Returns local player's max carry weight from `attr[0x17]` (`S2C 0x34` tag `0x40`, `0x004fdd20`).
+    #[must_use]
+    pub fn max_carry_weight(&self) -> Option<i64> {
+        let local_key = self.sim.world.local_player?;
+        self.sim.world.entity_attr(local_key, 0x17).map(i64::from)
+    }
+
+    /// Returns bag carry weight ratio `0..=100+` (`GetGameData 0x36` `0x004115e2` -> `0x004fdd20`).
+    #[must_use]
+    pub fn carry_weight_pct(&self) -> Option<u32> {
+        let max_weight = self.max_carry_weight()?;
+        let mut cur_weight: u64 = 0;
+        if let Some(items) = self.items.as_ref() {
+            if let Some(view) = items.inventory.room_view(ROOM_BAG) {
+                let mut seen_ids = HashSet::new();
+                for placed in view.cells.iter().flatten() {
+                    if !seen_ids.insert(placed.item.id) {
+                        continue;
+                    }
+                    let unit_weight = items
+                        .catalog
+                        .get(placed.item.key)
+                        .and_then(|t| t.weight())
+                        .unwrap_or(0)
+                        .max(0) as u64;
+                    let qty = u64::from(placed.item.quantity().map_or(1, |q| q.get()));
+                    cur_weight = cur_weight.saturating_add(unit_weight.saturating_mul(qty));
+                }
+            }
+        }
+        if max_weight <= 0 {
+            return (cur_weight > 0).then_some(100);
+        }
+        let max_u64 = max_weight as u64;
+        Some(((cur_weight.saturating_mul(100_000) / max_u64) / 1000) as u32)
+    }
+
+    /// Returns `(min_durability_pct, item_name)` across damaged equipped slots (`GetGameData 0x35` `0x00411340`).
+    #[must_use]
+    pub fn min_equipped_durability_pct(&self) -> Option<(i32, String)> {
+        let items = self.items.as_ref()?;
+        let equip_view = self.equipment_view()?;
+        let mut best: Option<(i32, String)> = None;
+        // See docs/evidence/world-entry-huds-and-status-bar-parity.md (§3.3 + Addendum, 0x0041138c..0x004114f4).
+        for slot_idx in 0..EQUIP_SLOT_COUNT {
+            let Some(placed) = equip_view.equipped(EquipmentSlot::new(slot_idx as u8)) else {
+                continue;
+            };
+            let key = placed.item.key;
+            if key.genre != 0 || matches!(key.detail, 0x6b | 0x70 | 0x71..=0x75 | 0x77..=0x79) {
+                continue;
+            }
+            let Some(details) = placed.item.details.as_ref() else {
+                continue;
+            };
+            let max_dur = u16::from_le_bytes([details.fields[0x1a], details.fields[0x1b]]);
+            let cur_dur = u16::from_le_bytes([details.fields[0x1c], details.fields[0x1d]]);
+            if max_dur == 0 || cur_dur == max_dur {
+                continue;
+            }
+            let pct = i32::from(cur_dur) * 100 / i32::from(max_dur);
+            if best.as_ref().is_none_or(|(min_pct, _)| pct < *min_pct) {
+                let name = items
+                    .catalog
+                    .get(key)
+                    .map(|t| t.name().to_owned())
+                    .unwrap_or_default();
+                best = Some((pct, name));
+            }
+        }
+        best
+    }
+
     /// Advances simulation and session timers by one 18 TPS tick.
     pub fn step_tick(&mut self) {
         self.sim.step_ticks(1);
         self.advance_mount_channel_tick();
+        // See docs/evidence/world-entry-huds-and-status-bar-parity.md (§4.2, 0x005a6b90).
+        self.energy_recover_ticks = self.energy_recover_ticks.saturating_sub(1);
     }
 
     /// Advances simulation and session timers by `count` 18 TPS ticks.
@@ -4248,6 +4338,7 @@ impl GameSession {
         self.pending_chase_attack = None;
         self.sit_requested = false;
         self.mount_channel = None;
+        self.energy_recover_ticks = 0;
     }
 
     /// Returns the currently selected Right skill, if any.
@@ -4908,6 +4999,7 @@ impl GameSession {
             ServerPacket::SyncWorld(p) => {
                 let new_map_id = u16::try_from(p.subworld_id).ok();
                 self.mount_channel = None;
+                self.energy_recover_ticks = 0;
                 self.sit_requested = false;
                 self.pending_talk_npc_id = None;
                 self.pending_pickup_obj_id = None;
@@ -5485,6 +5577,11 @@ impl GameSession {
                         }
                     }
                 }
+                true
+            }
+            // See docs/evidence/world-entry-huds-and-status-bar-parity.md (§4.2, 0x004e928e -> 0x005a6c40).
+            ServerPacket::PlayerAttrSync(p) if p.attr_id == 0x44 => {
+                self.energy_recover_ticks = p.value.max(0) as u32;
                 true
             }
             _ => self.sim.apply_decoded_server_packet(&packet),
