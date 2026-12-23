@@ -32,6 +32,10 @@ pub const SCRIPT_OPT_RES_NEXT: &str = "OptResNext()";
 pub const SCRIPT_OPT_DEFAULT: &str = "OptDefault()";
 pub const SCRIPT_OPT_MUSIC_DEC: &str = "OptMusicDec()";
 pub const SCRIPT_OPT_MUSIC_INC: &str = "OptMusicInc()";
+pub const SCRIPT_OPT_SFX_DEC: &str = "OptSfxDec()";
+pub const SCRIPT_OPT_SFX_INC: &str = "OptSfxInc()";
+pub const SCRIPT_OPT_AMBIENT_DEC: &str = "OptAmbientDec()";
+pub const SCRIPT_OPT_AMBIENT_INC: &str = "OptAmbientInc()";
 pub const SCRIPT_OPT_TOGGLE_HIDE_NEAR: &str = "OptToggleHideNear()";
 pub const SCRIPT_OPT_TOGGLE_EXCHANGE: &str = "OptToggleExchange()";
 pub const SCRIPT_OPT_TOGGLE_LIGHT: &str = "OptToggleLight()";
@@ -47,7 +51,7 @@ const OPTIONS_INI: &[u8] = b"\
 Left=220\n\
 Top=140\n\
 Width=360\n\
-Height=300\n\
+Height=336\n\
 \n\
 [Title]\n\
 ._WndType=WndText\n\
@@ -134,11 +138,48 @@ OverColor=255,216,128\n\
 $Label=+10\n\
 Script=OptVolInc()\n\
 \n\
+[AmbientLabel]\n\
+._WndType=WndText\n\
+._Parent=Main\n\
+Left=16\n\
+Top=150\n\
+Width=200\n\
+Height=20\n\
+Font=12\n\
+Color=255,255,255\n\
+$Text=AMBIENT: 100\n\
+\n\
+[AmbientDownBtn]\n\
+._WndType=WndLabeledBtn\n\
+._Parent=Main\n\
+Left=224\n\
+Top=146\n\
+Width=44\n\
+Height=28\n\
+Font=12\n\
+Color=255,255,255\n\
+OverColor=255,216,128\n\
+$Label=-10\n\
+Script=OptAmbientDec()\n\
+\n\
+[AmbientUpBtn]\n\
+._WndType=WndLabeledBtn\n\
+._Parent=Main\n\
+Left=276\n\
+Top=146\n\
+Width=44\n\
+Height=28\n\
+Font=12\n\
+Color=255,255,255\n\
+OverColor=255,216,128\n\
+$Label=+10\n\
+Script=OptAmbientInc()\n\
+\n\
 [ResLabel]\n\
 ._WndType=WndText\n\
 ._Parent=Main\n\
 Left=16\n\
-Top=146\n\
+Top=182\n\
 Width=200\n\
 Height=20\n\
 Font=12\n\
@@ -149,7 +190,7 @@ $Text=RES: 1024x768\n\
 ._WndType=WndLabeledBtn\n\
 ._Parent=Main\n\
 Left=224\n\
-Top=142\n\
+Top=178\n\
 Width=96\n\
 Height=28\n\
 Font=12\n\
@@ -162,7 +203,7 @@ Script=OptResNext()\n\
 ._WndType=WndLabeledBtn\n\
 ._Parent=Main\n\
 Left=16\n\
-Top=194\n\
+Top=230\n\
 Width=140\n\
 Height=32\n\
 Font=12\n\
@@ -175,7 +216,7 @@ Script=OptApply()\n\
 ._WndType=WndLabeledBtn\n\
 ._Parent=Main\n\
 Left=172\n\
-Top=194\n\
+Top=230\n\
 Width=140\n\
 Height=32\n\
 Font=12\n\
@@ -188,7 +229,7 @@ Script=OptCancel()\n\
 ._WndType=WndText\n\
 ._Parent=Main\n\
 Left=16\n\
-Top=240\n\
+Top=276\n\
 Width=328\n\
 Height=24\n\
 Font=12\n\
@@ -211,7 +252,11 @@ pub trait SettingsSink {
     fn sfx_volume(&self) -> u8 {
         self.master_volume()
     }
+    fn ambient_volume(&self) -> u8 {
+        self.master_volume()
+    }
     fn apply_audio_buses(&mut self, _music_volume: u8, _sfx_volume: u8) {}
+    fn apply_ambient_bus(&mut self, _ambient_volume: u8) {}
     fn apply_and_save(
         &mut self,
         mode: WindowMode,
@@ -268,10 +313,21 @@ impl<F: FnMut(WindowMode, (u32, u32))> SettingsSink for LiveSettingsSink<F> {
         self.audio.borrow().volume(Bus::Sfx)
     }
 
+    fn ambient_volume(&self) -> u8 {
+        self.audio.borrow().volume(Bus::Ambient)
+    }
+
     fn apply_audio_buses(&mut self, music_volume: u8, sfx_volume: u8) {
         let mut audio = self.audio.borrow_mut();
         audio.set_volume(Bus::Music, music_volume.min(100));
         audio.set_volume(Bus::Sfx, sfx_volume.min(100));
+        audio.update(DEFAULT_RAMP);
+        let _ = audio.save_config();
+    }
+
+    fn apply_ambient_bus(&mut self, ambient_volume: u8) {
+        let mut audio = self.audio.borrow_mut();
+        audio.set_volume(Bus::Ambient, ambient_volume.min(100));
         audio.update(DEFAULT_RAMP);
         let _ = audio.save_config();
     }
@@ -342,6 +398,7 @@ pub struct OptionsScreen {
     draft_volume: u8,
     draft_music_volume: u8,
     draft_sfx_volume: u8,
+    draft_ambient_volume: u8,
     pub hide_near_player: bool,
     pub allow_exchange: bool,
     pub light_switch: bool,
@@ -362,6 +419,7 @@ impl Default for OptionsScreen {
             draft_volume: 100,
             draft_music_volume: 100,
             draft_sfx_volume: 100,
+            draft_ambient_volume: 100,
             hide_near_player: false,
             allow_exchange: true,
             light_switch: true,
@@ -383,6 +441,7 @@ impl OptionsScreen {
                 self.draft_volume = s.master_volume().min(100);
                 self.draft_music_volume = s.music_volume().min(100);
                 self.draft_sfx_volume = s.sfx_volume().min(100);
+                self.draft_ambient_volume = s.ambient_volume().min(100);
             }
             None => {
                 self.draft_mode = WindowMode::Windowed;
@@ -390,6 +449,7 @@ impl OptionsScreen {
                 self.draft_volume = 100;
                 self.draft_music_volume = 100;
                 self.draft_sfx_volume = 100;
+                self.draft_ambient_volume = 100;
             }
         }
         self.resolution_dropdown_open = false;
@@ -435,6 +495,7 @@ impl OptionsScreen {
         self.draft_volume = 100;
         self.draft_music_volume = 100;
         self.draft_sfx_volume = 100;
+        self.draft_ambient_volume = 100;
     }
 
     pub fn toggle_resolution_dropdown(&mut self) {
@@ -478,10 +539,29 @@ impl OptionsScreen {
             .clamp(0, 100) as u8;
     }
 
+    #[must_use]
+    pub fn ambient_volume(&self) -> u8 {
+        self.draft_ambient_volume
+    }
+
+    pub fn adjust_ambient_volume(&mut self, delta: i16) {
+        self.draft_ambient_volume = i16::from(self.draft_ambient_volume)
+            .saturating_add(delta)
+            .clamp(0, 100) as u8;
+    }
+
+    pub fn set_ambient_volume(&mut self, value: u8) {
+        self.draft_ambient_volume = value.min(100);
+    }
+
     pub fn handle_script_token(&mut self, token: &str) -> bool {
         match token {
             SCRIPT_OPT_MUSIC_DEC => self.adjust_music_volume(-10),
             SCRIPT_OPT_MUSIC_INC => self.adjust_music_volume(10),
+            SCRIPT_OPT_SFX_DEC => self.adjust_sfx_volume(-10),
+            SCRIPT_OPT_SFX_INC => self.adjust_sfx_volume(10),
+            SCRIPT_OPT_AMBIENT_DEC => self.adjust_ambient_volume(-10),
+            SCRIPT_OPT_AMBIENT_INC => self.adjust_ambient_volume(10),
             SCRIPT_OPT_TOGGLE_HIDE_NEAR => self.hide_near_player = !self.hide_near_player,
             SCRIPT_OPT_TOGGLE_EXCHANGE => self.allow_exchange = !self.allow_exchange,
             SCRIPT_OPT_TOGGLE_LIGHT => self.light_switch = !self.light_switch,
@@ -495,10 +575,10 @@ impl OptionsScreen {
     }
 
     pub fn adjust_volume(&mut self, delta: i16) {
+        // See docs/evidence/audio-director-bus-and-positional-sfx.md §2.4: keep Master independent of Sfx.
         self.draft_volume = i16::from(self.draft_volume)
             .saturating_add(delta)
             .clamp(0, 100) as u8;
-        self.draft_sfx_volume = self.draft_volume;
     }
 
     pub(crate) fn sync_volume_from_scrolls(&mut self, screen: &OpenScreen) -> bool {
@@ -540,6 +620,7 @@ impl OptionsScreen {
         match s.apply_and_save(self.draft_mode, self.draft_resolution, self.draft_volume) {
             Ok(()) => {
                 s.apply_audio_buses(self.draft_music_volume, self.draft_sfx_volume);
+                s.apply_ambient_bus(self.draft_ambient_volume);
                 self.status.clear();
                 true
             }
@@ -559,6 +640,11 @@ impl OptionsScreen {
         set_text(screen, "ModeLabel", mode_label);
         let vol_label = format!("VOLUME: {}", self.draft_volume);
         set_text(screen, "VolLabel", &vol_label);
+        set_text(
+            screen,
+            "AmbientLabel",
+            &format!("AMBIENT: {}", self.draft_ambient_volume),
+        );
         set_text(
             screen,
             "BtnResolution",
@@ -805,13 +891,13 @@ pub(crate) fn bind_legacy_options_widgets(screen: &mut OpenScreen) {
         screen,
         "BtnSoundDown",
         WndClass::WndButton,
-        Some(SCRIPT_OPT_VOL_DEC),
+        Some(SCRIPT_OPT_SFX_DEC),
     );
     bind_legacy_widget(
         screen,
         "BtnSoundUp",
         WndClass::WndButton,
-        Some(SCRIPT_OPT_VOL_INC),
+        Some(SCRIPT_OPT_SFX_INC),
     );
     bind_legacy_widget(
         screen,

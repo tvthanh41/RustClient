@@ -57,9 +57,10 @@ use crate::npc_dialog_panel;
 use crate::options::{
     bind_legacy_options_widgets, bind_legacy_system_menu_widgets, is_options_hash,
     is_system_menu_hash, options_layout, OptionsScreen, SettingsSink, SharedAudioEngine,
-    LEGACY_OPTIONS_HASH, LEGACY_SYSTEM_MENU_HASH, OPTIONS_SCREEN_HASH, SCRIPT_OPT_APPLY,
-    SCRIPT_OPT_CANCEL, SCRIPT_OPT_DEFAULT, SCRIPT_OPT_HELP, SCRIPT_OPT_MODE_BORDERLESS,
-    SCRIPT_OPT_MODE_WINDOWED, SCRIPT_OPT_MUSIC_DEC, SCRIPT_OPT_MUSIC_INC, SCRIPT_OPT_RES_NEXT,
+    LEGACY_OPTIONS_HASH, LEGACY_SYSTEM_MENU_HASH, OPTIONS_SCREEN_HASH, SCRIPT_OPT_AMBIENT_DEC,
+    SCRIPT_OPT_AMBIENT_INC, SCRIPT_OPT_APPLY, SCRIPT_OPT_CANCEL, SCRIPT_OPT_DEFAULT,
+    SCRIPT_OPT_HELP, SCRIPT_OPT_MODE_BORDERLESS, SCRIPT_OPT_MODE_WINDOWED, SCRIPT_OPT_MUSIC_DEC,
+    SCRIPT_OPT_MUSIC_INC, SCRIPT_OPT_RES_NEXT, SCRIPT_OPT_SFX_DEC, SCRIPT_OPT_SFX_INC,
     SCRIPT_OPT_TOGGLE_ENHANCE, SCRIPT_OPT_TOGGLE_EXCHANGE, SCRIPT_OPT_TOGGLE_GAME_HELP,
     SCRIPT_OPT_TOGGLE_HIDE_NEAR, SCRIPT_OPT_TOGGLE_LIGHT, SCRIPT_OPT_TOGGLE_OUTFITS,
     SCRIPT_OPT_VOL_DEC, SCRIPT_OPT_VOL_INC,
@@ -10986,6 +10987,10 @@ impl ScreenHost {
                         | SCRIPT_OPT_VOL_INC
                         | SCRIPT_OPT_MUSIC_DEC
                         | SCRIPT_OPT_MUSIC_INC
+                        | SCRIPT_OPT_SFX_DEC
+                        | SCRIPT_OPT_SFX_INC
+                        | SCRIPT_OPT_AMBIENT_DEC
+                        | SCRIPT_OPT_AMBIENT_INC
                         | SCRIPT_OPT_TOGGLE_HIDE_NEAR
                         | SCRIPT_OPT_TOGGLE_EXCHANGE
                         | SCRIPT_OPT_TOGGLE_LIGHT
@@ -11020,6 +11025,10 @@ impl ScreenHost {
                     | SCRIPT_OPT_VOL_INC
                     | SCRIPT_OPT_MUSIC_DEC
                     | SCRIPT_OPT_MUSIC_INC
+                    | SCRIPT_OPT_SFX_DEC
+                    | SCRIPT_OPT_SFX_INC
+                    | SCRIPT_OPT_AMBIENT_DEC
+                    | SCRIPT_OPT_AMBIENT_INC
                     | SCRIPT_OPT_TOGGLE_HIDE_NEAR
                     | SCRIPT_OPT_TOGGLE_EXCHANGE
                     | SCRIPT_OPT_TOGGLE_LIGHT

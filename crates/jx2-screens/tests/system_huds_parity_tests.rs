@@ -293,7 +293,9 @@ fn options_master_bus_is_independent_and_save_failure_skips_bus_mutation() {
     struct FailingBusSink {
         music: u8,
         sfx: u8,
+        ambient: u8,
         bus_calls: usize,
+        last_master: Option<u8>,
     }
     impl SettingsSink for FailingBusSink {
         fn window_mode(&self) -> jx2_app::config::WindowMode {
@@ -311,39 +313,88 @@ fn options_master_bus_is_independent_and_save_failure_skips_bus_mutation() {
         fn sfx_volume(&self) -> u8 {
             self.sfx
         }
+        fn ambient_volume(&self) -> u8 {
+            self.ambient
+        }
         fn apply_audio_buses(&mut self, music_volume: u8, sfx_volume: u8) {
             self.bus_calls += 1;
             self.music = music_volume;
             self.sfx = sfx_volume;
         }
+        fn apply_ambient_bus(&mut self, ambient_volume: u8) {
+            self.bus_calls += 1;
+            self.ambient = ambient_volume;
+        }
         fn apply_and_save(
             &mut self,
             _mode: jx2_app::config::WindowMode,
             _resolution: (u32, u32),
-            _master_volume: u8,
+            master_volume: u8,
         ) -> Result<(), String> {
+            self.last_master = Some(master_volume);
             Err("SAVE FAILED: mock".into())
         }
     }
 
     let mut sink = FailingBusSink {
         music: 70,
-        sfx: 60,
+        sfx: 55,
+        ambient: 60,
         bus_calls: 0,
+        last_master: None,
     };
     let mut opts = OptionsScreen::default();
     opts.open_from(Some(&sink));
     opts.adjust_volume(-20);
-    assert_eq!(opts.sfx_volume(), 60, "Master adjust must not alter Sfx");
+    assert_eq!(opts.sfx_volume(), 55, "Master adjust must not alter Sfx");
     assert_eq!(
         opts.music_volume(),
         70,
         "Master adjust must not alter Music"
     );
+    assert_eq!(
+        opts.ambient_volume(),
+        60,
+        "Master adjust must not alter Ambient"
+    );
     assert!(!opts.apply(Some(&mut sink)));
+    assert_eq!(sink.last_master, Some(60));
     assert_eq!(sink.bus_calls, 0);
     assert_eq!(sink.music, 70);
-    assert_eq!(sink.sfx, 60);
+    assert_eq!(sink.sfx, 55);
+    assert_eq!(sink.ambient, 60);
+
+    let vfs = Arc::new(VirtualFileSystem::new(
+        std::path::Path::new("."),
+        FindFileMode::PakFirst,
+    ));
+    let mut engine = AudioEngine::mock(vfs).expect("mock audio");
+    engine.set_volume(Bus::Master, 80);
+    engine.set_volume(Bus::Sfx, 55);
+    engine.set_volume(Bus::Ambient, 60);
+    engine.update(jx2_audio::DEFAULT_RAMP);
+    let audio = Rc::new(RefCell::new(engine));
+    let tmp = std::env::temp_dir().join("jx2_test_options_master_independent.ini");
+    let mut live_sink = LiveSettingsSink::new(
+        jx2_app::config::AppConfig::default(),
+        tmp.clone(),
+        Rc::clone(&audio),
+        |_, _| {},
+    );
+    opts.open_from(Some(&live_sink));
+    opts.adjust_volume(-20);
+    opts.set_ambient_volume(40);
+    assert!(opts.apply(Some(&mut live_sink)));
+    assert_eq!(audio.borrow().volume(Bus::Master), 60);
+    assert_eq!(audio.borrow().volume(Bus::Sfx), 55);
+    assert_eq!(audio.borrow().volume(Bus::Ambient), 40);
+    assert!(
+        (audio.borrow().mixer().effective(Bus::Sfx)
+            - jx2_audio::slider_to_gain(55) * jx2_audio::slider_to_gain(60))
+        .abs()
+            < 1e-5
+    );
+    let _ = std::fs::remove_file(&tmp);
 }
 
 #[test]

@@ -750,7 +750,7 @@ $Label=Default\n\
     );
     assert_eq!(
         widget_text(&host, LEGACY_OPTIONS_HASH, "VolLabel"),
-        "VOLUME: 50"
+        "VOLUME: 60"
     );
 
     let _ = click_widget(
@@ -772,4 +772,187 @@ $Label=Default\n\
         widget_text(&host, LEGACY_OPTIONS_HASH, "BtnResolution").contains("1024x768"),
         "BtnResolution must contain 1024x768 after reset"
     );
+}
+
+#[test]
+fn legacy_sound_buttons_and_ambient_fallback_adjust_independent_buses() {
+    let tmp = TempDir::new("legacy_sfx_ambient");
+    let config_path = tmp.path().join("config.ini");
+    fs::write(
+        &config_path,
+        "[Client]\nFullScreen=0\nWidth=800\nHeight=600\n",
+    )
+    .expect("write config.ini");
+
+    let vfs = mock_vfs(tmp.path());
+    let mut engine = AudioEngine::mock(Arc::clone(&vfs))
+        .expect("mock audio")
+        .with_config_root(tmp.path())
+        .expect("audio config root");
+    engine.set_volume(Bus::Master, 80);
+    engine.set_volume(Bus::Music, 70);
+    engine.set_volume(Bus::Sfx, 55);
+    engine.set_volume(Bus::Ambient, 60);
+    engine.save_config().expect("save audio.ini");
+    let audio = Rc::new(RefCell::new(engine));
+
+    let config = AppConfig::from_file(&config_path).expect("load config.ini");
+    let sink = LiveSettingsSink::new(
+        config.clone(),
+        config_path.clone(),
+        Rc::clone(&audio),
+        |_, _| {},
+    );
+
+    let sys_menu_ini = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=100\n\
+Top=100\n\
+Width=200\n\
+Height=200\n\
+\n\
+[Options]\n\
+._WndType=WndLabeledBtn\n\
+._Parent=Main\n\
+Left=10\n\
+Top=10\n\
+Width=100\n\
+Height=28\n\
+$Label=Options\n\
+";
+    let legacy_opt_ini = b"\
+[Main]\n\
+._WndType=WndWindow\n\
+Left=100\n\
+Top=80\n\
+Width=320\n\
+Height=240\n\
+\n\
+[BtnSoundDown]\n\
+._WndType=WndButton\n\
+._Parent=Main\n\
+Left=20\n\
+Top=60\n\
+Width=40\n\
+Height=24\n\
+\n\
+[BtnSoundUp]\n\
+._WndType=WndButton\n\
+._Parent=Main\n\
+Left=70\n\
+Top=60\n\
+Width=40\n\
+Height=24\n\
+\n\
+[BtnOk]\n\
+._WndType=WndLabeledBtn\n\
+._Parent=Main\n\
+Left=20\n\
+Top=120\n\
+Width=80\n\
+Height=28\n\
+$Label=OK\n\
+";
+
+    let shell = DawnUiShell::new(
+        LayoutLoader::from_docs(vec![
+            parse_layout(sys_menu_ini, LEGACY_SYSTEM_MENU_HASH),
+            parse_layout(legacy_opt_ini, LEGACY_OPTIONS_HASH),
+        ]),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    let mut legacy_host = ScreenHost::new(VIEWPORT, shell);
+    legacy_host.set_settings_sink(Box::new(sink));
+
+    let metrics = FixedMetrics { per_char: 8 };
+    let mut now = 10u32;
+    let mut next_ts = || {
+        now += 10;
+        now
+    };
+
+    let _ = legacy_host.handle_input(&esc_down(), next_ts(), &metrics);
+    let _ = click_widget(
+        &mut legacy_host,
+        LEGACY_SYSTEM_MENU_HASH,
+        "Options",
+        &mut next_ts,
+        &metrics,
+    );
+    let _ = click_widget(
+        &mut legacy_host,
+        LEGACY_OPTIONS_HASH,
+        "BtnSoundDown",
+        &mut next_ts,
+        &metrics,
+    );
+    let _ = click_widget(
+        &mut legacy_host,
+        LEGACY_OPTIONS_HASH,
+        "BtnSoundDown",
+        &mut next_ts,
+        &metrics,
+    );
+    let _ = click_widget(
+        &mut legacy_host,
+        LEGACY_OPTIONS_HASH,
+        "BtnSoundUp",
+        &mut next_ts,
+        &metrics,
+    );
+    let _ = click_widget(
+        &mut legacy_host,
+        LEGACY_OPTIONS_HASH,
+        "BtnOk",
+        &mut next_ts,
+        &metrics,
+    );
+    assert_eq!(audio.borrow().volume(Bus::Sfx), 45);
+    assert_eq!(audio.borrow().volume(Bus::Master), 80);
+    assert_eq!(audio.borrow().volume(Bus::Music), 70);
+    assert_eq!(audio.borrow().volume(Bus::Ambient), 60);
+
+    let fallback_sink = LiveSettingsSink::new(config, config_path, Rc::clone(&audio), |_, _| {});
+    let mut host = ScreenHost::new(VIEWPORT, startup_shell(VIEWPORT));
+    host.set_settings_sink(Box::new(fallback_sink));
+    let _ = host.handle_input(&esc_down(), next_ts(), &metrics);
+    let _ = host.handle_input(&esc_down(), next_ts(), &metrics);
+    let _ = click_widget(
+        &mut host,
+        SYSTEM_MENU_HASH,
+        "OptionsBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    let _ = click_widget(
+        &mut host,
+        OPTIONS_SCREEN_HASH,
+        "AmbientDownBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    let _ = click_widget(
+        &mut host,
+        OPTIONS_SCREEN_HASH,
+        "AmbientDownBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    assert_eq!(
+        widget_text(&host, OPTIONS_SCREEN_HASH, "AmbientLabel"),
+        "AMBIENT: 40"
+    );
+    let _ = click_widget(
+        &mut host,
+        OPTIONS_SCREEN_HASH,
+        "ApplyBtn",
+        &mut next_ts,
+        &metrics,
+    );
+    assert_eq!(audio.borrow().volume(Bus::Ambient), 40);
+    assert_eq!(audio.borrow().volume(Bus::Master), 80);
+    assert_eq!(audio.borrow().volume(Bus::Music), 70);
+    assert_eq!(audio.borrow().volume(Bus::Sfx), 45);
 }
