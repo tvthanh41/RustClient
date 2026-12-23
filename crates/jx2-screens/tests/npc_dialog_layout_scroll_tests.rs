@@ -48,6 +48,7 @@ fn open_card_dialog(host: &mut ScreenHost) {
             flag2: options.len() as u8,
             reserved: 0,
             msg,
+            raw_msg_bytes: Box::default(),
         }),
     );
     host.tick(10);

@@ -326,6 +326,7 @@ fn s2c_0x28_types_0_and_1_remain_exclusively_in_npc_dialog() {
         flag2: 2,
         reserved: 0,
         msg: "Chọn mục?|Mở tiệm|Đóng".to_string(),
+        raw_msg_bytes: Box::default(),
     }));
     assert!(session.feed_network_frame(&say));
     assert!(matches!(

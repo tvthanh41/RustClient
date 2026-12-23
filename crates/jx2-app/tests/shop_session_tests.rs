@@ -681,6 +681,7 @@ fn npc_say_open_sale_handoff_closes_npc_dialog_locally_and_repair_rejects_undama
         flag2: 1,
         reserved: 0,
         msg: "Welcome!|Open Shop|Leave".to_owned(),
+        raw_msg_bytes: Box::default(),
     };
     feed_s2c(&mut session, &ServerPacket::PlayerShowChat(say_pkt));
     assert!(session.npc_dialog_view().is_some());
@@ -703,6 +704,7 @@ fn npc_say_open_sale_handoff_closes_npc_dialog_locally_and_repair_rejects_undama
         flag2: 1,
         reserved: 0,
         msg: "Welcome again!|Open Shop|Leave".to_owned(),
+        raw_msg_bytes: Box::default(),
     };
     feed_s2c(&mut session, &ServerPacket::PlayerShowChat(say_pkt2));
     assert!(session.npc_dialog_view().is_some());
@@ -744,6 +746,7 @@ fn sync_world_and_role_switch_purge_queued_equip_shop_exchange_packets() {
             flag2: 1,
             reserved: 0,
             msg: "Token Merchant|Open|Leave".to_owned(),
+            raw_msg_bytes: Box::default(),
         };
         feed_s2c(session, &ServerPacket::PlayerShowChat(say_pkt));
         let say_reply = session

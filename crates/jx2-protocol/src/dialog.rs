@@ -7,20 +7,21 @@ use crate::opcode::{C2sOpcode, S2cOpcode};
 use crate::social::S2cPlayerShowChat;
 
 /// Structured NPC dialogue view extracted from `S2C 0x28` (`S2cPlayerShowChat`).
-///
-/// See `docs/evidence/npc-dialogue-and-input-contract.md` §3 and Addendum (2026-12-04).
+/// See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §2 & Addendum (2026-12-17).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlayerShowChatDialogView {
     /// `msg_type == 0`: sequential `Talk` pages (`KUiInformation2`, `0x004be830`).
     Talk {
         pages: Vec<String>,
+        str_ids: Vec<u32>,
+        dw_param: u32,
         b_str_id: u8,
         b_callback: u8,
     },
     /// `msg_type == 1`: branching `Say` dialogue (`KUiMsgSel`, `0x004bebe0`).
     Say {
         dialog_param: u32,
-        str_id: u8,
+        str_id: u32,
         question: String,
         options: Vec<String>,
     },
@@ -40,26 +41,71 @@ impl S2cPlayerShowChat {
                 if self.flag2 > 0 && pages.len() > self.flag2 as usize {
                     pages.truncate(self.flag2 as usize);
                 }
+                // Legacy `0x004be98c` parses each `b_str_id != 0` page token via `atoi` -> `0x00457b40`.
+                let str_ids = if self.flag1 != 0 {
+                    pages
+                        .iter()
+                        .map(|p| p.trim().parse::<i32>().unwrap_or(0) as u32)
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 Some(PlayerShowChatDialogView::Talk {
                     pages,
+                    str_ids,
+                    dw_param: self.color,
                     b_str_id: self.flag1,
                     b_callback: (self.reserved & 0x00ff) as u8,
                 })
             }
             1 => {
-                let mut parts = self.msg.split('|');
-                let question = parts.next().unwrap_or_default().to_owned();
-                let options: Vec<String> = if self.flag2 > 0 {
-                    parts.take(self.flag2 as usize).map(str::to_owned).collect()
+                if self.flag1 != 0 {
+                    // Legacy `0x004bed63`: LE `u32 str_id` at `+0x0e..+0x12`, pipe-separated options at `+0x12..`.
+                    let str_id = if self.raw_msg_bytes.len() >= 4 {
+                        u32::from_le_bytes([
+                            self.raw_msg_bytes[0],
+                            self.raw_msg_bytes[1],
+                            self.raw_msg_bytes[2],
+                            self.raw_msg_bytes[3],
+                        ])
+                    } else {
+                        0
+                    };
+                    let tail = &self.raw_msg_bytes[4.min(self.raw_msg_bytes.len())..];
+                    let trimmed = tail.strip_suffix(&[0]).unwrap_or(tail);
+                    let decoded_tail = jx2_data::tcvn3_to_utf8(trimmed);
+                    let options: Vec<String> = if decoded_tail.is_empty() {
+                        Vec::new()
+                    } else if self.flag2 > 0 {
+                        decoded_tail
+                            .split('|')
+                            .take(self.flag2 as usize)
+                            .map(str::to_owned)
+                            .collect()
+                    } else {
+                        decoded_tail.split('|').map(str::to_owned).collect()
+                    };
+                    Some(PlayerShowChatDialogView::Say {
+                        dialog_param: self.color,
+                        str_id,
+                        question: String::new(),
+                        options,
+                    })
                 } else {
-                    parts.map(str::to_owned).collect()
-                };
-                Some(PlayerShowChatDialogView::Say {
-                    dialog_param: self.color,
-                    str_id: self.flag1,
-                    question,
-                    options,
-                })
+                    let mut parts = self.msg.split('|');
+                    let question = parts.next().unwrap_or_default().to_owned();
+                    let options: Vec<String> = if self.flag2 > 0 {
+                        parts.take(self.flag2 as usize).map(str::to_owned).collect()
+                    } else {
+                        parts.map(str::to_owned).collect()
+                    };
+                    Some(PlayerShowChatDialogView::Say {
+                        dialog_param: self.color,
+                        str_id: 0,
+                        question,
+                        options,
+                    })
+                }
             }
             _ => None,
         }

@@ -324,6 +324,7 @@ fn s2c_doscript_opens_legacy_0x6d508f6f_renders_real_goods_and_emits_c2s_0x55_0x
         flag2: 1,
         reserved: 0,
         msg: "Merchant Greeting|Open Token Shop".to_owned(),
+        raw_msg_bytes: Box::default(),
     });
     assert!(host
         .world_session_mut()

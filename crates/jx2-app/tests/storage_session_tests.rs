@@ -733,6 +733,7 @@ fn npc_say_to_open_store_box_handoff_closes_dialog_and_opens_storage() {
             flag2: 2,
             reserved: 0,
             msg: "Warehouse|Open box|Leave".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
     );
     assert!(matches!(
@@ -761,6 +762,7 @@ fn npc_say_to_open_store_box_handoff_closes_dialog_and_opens_storage() {
             flag2: 2,
             reserved: 0,
             msg: "Warehouse|Open box|Leave".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
     );
     assert!(session.npc_dialog_view().is_some());
