@@ -1080,6 +1080,74 @@ impl C2sNotifyBig {
         let param1 = ((pos as u32) << 16) | ((page as u32) << 8) | (sort as u32);
         Self::new(Self::SUB_IB_SHOP_BUY, param1, expected_price)
     }
+
+    /// Active server case `C2S 0x55` sub `0x02` (`SO2GameSvrD 0x00664175`).
+    /// See `docs/evidence/c2s-opcode-and-action-subtable-parity.md`.
+    pub const SUB_NOTIFY_02: u8 = 0x02;
+    /// Active server case `C2S 0x55` sub `0x04` (`SO2GameSvrD 0x006643f1`).
+    /// See `docs/evidence/c2s-opcode-and-action-subtable-parity.md`.
+    pub const SUB_NOTIFY_04: u8 = 0x04;
+    /// Active server case `C2S 0x55` sub `0x05` (`SO2GameSvrD 0x00664424`).
+    /// See `docs/evidence/c2s-opcode-and-action-subtable-parity.md`.
+    pub const SUB_NOTIFY_05: u8 = 0x05;
+    /// Daily registration award (`C2S 0x55` sub `0x06`, `SO2GameSvrD 0x0066458e`, `daliy_reg_award.lua`).
+    /// See `docs/evidence/c2s-opcode-and-action-subtable-parity.md`.
+    pub const SUB_DAILY_REG_AWARD: u8 = 0x06;
+    /// Common Enhance (`C2S 0x55` sub `0x07`, `SO2GameSvrD 0x006646ea -> 0x00bb2684`).
+    /// See `docs/evidence/enhance-bagua-gem-equipfeed-parity.md`.
+    pub const SUB_COMMON_ENHANCE: u8 = 0x07;
+    /// Invite code award (`C2S 0x55` sub `0x08`, `SO2GameSvrD 0x00664765`, `ic_head.lua::GetInviteAward`).
+    /// See `docs/evidence/c2s-opcode-and-action-subtable-parity.md`.
+    pub const SUB_GET_INVITE_AWARD: u8 = 0x08;
+    /// Monthly goals task award (`C2S 0x55` sub `0x09`, `SO2GameSvrD 0x006647cb`, `mg_head.lua::mg_GetTaskAward`).
+    /// See `docs/evidence/c2s-opcode-and-action-subtable-parity.md`.
+    pub const SUB_MONTHLY_GOALS_TASK_AWARD: u8 = 0x09;
+
+    #[must_use]
+    #[inline]
+    pub const fn notify_sub02(param1: u32, param2: u32) -> Self {
+        Self::new(Self::SUB_NOTIFY_02, param1, param2)
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn notify_sub04(param1: u32, param2: u32) -> Self {
+        Self::new(Self::SUB_NOTIFY_04, param1, param2)
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn notify_sub05(param1: u32, param2: u32) -> Self {
+        Self::new(Self::SUB_NOTIFY_05, param1, param2)
+    }
+
+    /// Builds a daily registration award request (`C2S 0x55` sub `0x06`, `SO2GameSvrD 0x0066458e`).
+    #[must_use]
+    #[inline]
+    pub const fn daily_reg_award(param1: u32, param2: u32) -> Self {
+        Self::new(Self::SUB_DAILY_REG_AWARD, param1, param2)
+    }
+
+    /// Builds a Common Enhance request (`C2S 0x55` sub `0x07`, `SO2GameSvrD 0x006646ea -> 0x00bb2684`).
+    #[must_use]
+    #[inline]
+    pub const fn common_enhance(enhance_type: u32, param: u32) -> Self {
+        Self::new(Self::SUB_COMMON_ENHANCE, enhance_type, param)
+    }
+
+    /// Builds an invite-code award request (`C2S 0x55` sub `0x08`, `SO2GameSvrD 0x00664765`).
+    #[must_use]
+    #[inline]
+    pub const fn get_invite_award(param1: u32, param2: u32) -> Self {
+        Self::new(Self::SUB_GET_INVITE_AWARD, param1, param2)
+    }
+
+    /// Builds a monthly-goals task award request (`C2S 0x55` sub `0x09`, `SO2GameSvrD 0x006647cb`).
+    #[must_use]
+    #[inline]
+    pub const fn monthly_goals_task_award(param1: u32, param2: u32) -> Self {
+        Self::new(Self::SUB_MONTHLY_GOALS_TASK_AWARD, param1, param2)
+    }
 }
 
 impl GamePacket for C2sNotifyBig {
@@ -1509,6 +1577,149 @@ impl C2sMasterPrentice {
     pub fn change_words(words: impl Into<String>) -> Self {
         Self::ChangeWords {
             words: words.into(),
+        }
+    }
+
+    /// Relay op `0x00` (10 B, `WithU32`; `SO2GameSvrD 0x0066b164` -> `0xa840a0`/`0xa85dde`/`0xa84322`).
+    /// See `docs/evidence/c2s-opcode-and-action-subtable-parity.md`.
+    pub const SUB_RELAY_00: u8 = 0x00;
+    /// Relay op `0x01` (11 B, `WithU32AndU8`; `SO2GameSvrD 0x0066b164`).
+    pub const SUB_RELAY_01: u8 = 0x01;
+    /// Relay op `0x02` (38 B, `WithName`; `SO2GameSvrD 0x0066b164`).
+    pub const SUB_RELAY_02: u8 = 0x02;
+    /// Relay op `0x03` (6 B, `Command`; `SO2GameSvrD 0x0066b164`).
+    pub const SUB_RELAY_03: u8 = 0x03;
+    /// Relay op `0x04` (10 B, `WithU32`; `SO2GameSvrD 0x0066b164`).
+    pub const SUB_RELAY_04: u8 = 0x04;
+    /// Relay op `0x05` (6 B, `Command`; `SO2GameSvrD 0x0066b164`).
+    pub const SUB_RELAY_05: u8 = 0x05;
+    /// Master transfer (`\script\master_prentice\some_op.lua::_master_transfer`, 38 B, `SO2GameSvrD 0x0066b164`).
+    pub const SUB_MASTER_TRANSFER: u8 = 0x07;
+    /// Master lalala (`\script\master_prentice\some_op.lua::_master_lalala`, 38 B, `SO2GameSvrD 0x0066b164`).
+    pub const SUB_MASTER_LALALA: u8 = 0x08;
+    /// Prentice transfer (`\script\master_prentice\some_op.lua::_prentice_transfer`, 38 B, `SO2GameSvrD 0x0066b164`).
+    pub const SUB_PRENTICE_TRANSFER: u8 = 0x09;
+    /// Relay op `0x0a` (42 B, `WithNameAndU32`; `SO2GameSvrD 0x0066b164`).
+    pub const SUB_RELAY_0A: u8 = 0x0a;
+    /// Empty server no-op (`SO2GameSvrD 0x0066b56f`, 10 B, `WithU32`).
+    pub const SUB_SERVER_NO_OP: u8 = 0x0b;
+    /// Relay op `0x0c` (42 B, `WithNameAndU32`; `SO2GameSvrD 0x0066b164`).
+    pub const SUB_RELAY_0C: u8 = 0x0c;
+    /// Relay op `0x0d` (42 B, `WithNameAndU32`; `SO2GameSvrD 0x0066b164`).
+    pub const SUB_RELAY_0D: u8 = 0x0d;
+
+    #[must_use]
+    #[inline]
+    pub const fn relay_00(param: u32) -> Self {
+        Self::WithU32 {
+            sub_cmd: Self::SUB_RELAY_00,
+            param,
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn relay_01(param: u32, flag: u8) -> Self {
+        Self::WithU32AndU8 { param, flag }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn relay_02(name: impl Into<String>) -> Self {
+        Self::WithName {
+            sub_cmd: Self::SUB_RELAY_02,
+            name: name.into(),
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn relay_03() -> Self {
+        Self::Command {
+            sub_cmd: Self::SUB_RELAY_03,
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn relay_04(param: u32) -> Self {
+        Self::WithU32 {
+            sub_cmd: Self::SUB_RELAY_04,
+            param,
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn relay_05() -> Self {
+        Self::Command {
+            sub_cmd: Self::SUB_RELAY_05,
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn master_transfer(name: impl Into<String>) -> Self {
+        Self::WithName {
+            sub_cmd: Self::SUB_MASTER_TRANSFER,
+            name: name.into(),
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn master_lalala(name: impl Into<String>) -> Self {
+        Self::WithName {
+            sub_cmd: Self::SUB_MASTER_LALALA,
+            name: name.into(),
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn prentice_transfer(name: impl Into<String>) -> Self {
+        Self::WithName {
+            sub_cmd: Self::SUB_PRENTICE_TRANSFER,
+            name: name.into(),
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn relay_0a(name: impl Into<String>, param: u32) -> Self {
+        Self::WithNameAndU32 {
+            sub_cmd: Self::SUB_RELAY_0A,
+            name: name.into(),
+            param,
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn server_no_op(param: u32) -> Self {
+        Self::WithU32 {
+            sub_cmd: Self::SUB_SERVER_NO_OP,
+            param,
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn relay_0c(name: impl Into<String>, param: u32) -> Self {
+        Self::WithNameAndU32 {
+            sub_cmd: Self::SUB_RELAY_0C,
+            name: name.into(),
+            param,
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn relay_0d(name: impl Into<String>, param: u32) -> Self {
+        Self::WithNameAndU32 {
+            sub_cmd: Self::SUB_RELAY_0D,
+            name: name.into(),
+            param,
         }
     }
 
