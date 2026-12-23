@@ -1567,8 +1567,38 @@ impl S2cOpenUiSync {
     pub const OPCODE: u8 = S2cOpcode::PlayerAttrSyncShort as u8;
     pub const SUB_TYPE: u8 = 0x07;
     pub const PACKET_SIZE: usize = 6;
+    /// Authoritative `OpenUiSync` IDs (`z_unpacked.exe 0x004bf7a0`, jump table `0x004bf980`).
+    /// See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §3.
+    pub const UI_ID_INLAY: u16 = 0x0000;
     pub const UI_ID_SKILL: u16 = 0x0001;
+    pub const UI_ID_YAOSHI_COMPOSE: u16 = 0x0002;
+    pub const UI_ID_MATERIAL_EPURATE: u16 = 0x0003;
+    pub const UI_ID_ITEM_ENHANCE_0: u16 = 0x0004;
+    pub const UI_ID_MYSTIC_EXTRACT: u16 = 0x0005;
+    pub const UI_ID_BATTLEFIELD: u16 = 0x0006;
+    pub const UI_ID_ITEM_ENHANCE_1: u16 = 0x0007;
+    pub const UI_ID_ITEM_ENHANCE_2: u16 = 0x0008;
+    pub const UI_ID_BAGUA_DISPERSE: u16 = 0x0009;
+    pub const UI_ID_ARENA: u16 = 0x000a;
+    pub const UI_ID_LUCKY_ENHANCE: u16 = 0x000b;
+    pub const UI_ID_SWORD_COLLECTOR: u16 = 0x000c;
+    pub const UI_ID_NOOP_0D: u16 = 0x000d;
     pub const UI_ID_STALL: u16 = 0x000e;
+    pub const UI_ID_OFFLINE_TRADE: u16 = 0x000f;
+    pub const UI_ID_MOUNT_COMPOSE: u16 = 0x0010;
+    pub const UI_ID_NOOP_11: u16 = 0x0011;
+    pub const UI_ID_ITEM_ENHANCE_3: u16 = 0x0012;
+    pub const UI_ID_ITEM_ENHANCE_4: u16 = 0x0013;
+    pub const UI_ID_KNIFE_STONE: u16 = 0x0014;
+    pub const UI_ID_ITEM_ENHANCE_5: u16 = 0x0015;
+    pub const UI_ID_MAX: u16 = 0x0015;
+
+    /// Returns `true` iff `ui_id` is within the legacy jump table (`0x00..=0x15`).
+    #[inline]
+    #[must_use]
+    pub const fn is_authoritative_ui_id(ui_id: u16) -> bool {
+        ui_id <= Self::UI_ID_MAX
+    }
 
     #[inline]
     pub const fn new(ui_id: u16, param: u16) -> Self {

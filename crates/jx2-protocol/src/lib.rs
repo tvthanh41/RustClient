@@ -55,7 +55,7 @@ pub use combat::{
 };
 pub use dialog::{
     C2sCommonInputNumber, C2sCommonInputString, C2sCountDownChoice, PlayerShowChatDialogView,
-    S2cCommonInputPrompt, S2cCountDownDialog, S2cDoScript, S2cUiNoticeSync,
+    S2cBattleReportSync, S2cCommonInputPrompt, S2cCountDownDialog, S2cDoScript, S2cUiNoticeSync,
 };
 pub use dispatcher::{
     split_s2c_tcp_frame, ClientPacket, DispatchStats, ProtocolDispatcher, S2cBurstSplit,

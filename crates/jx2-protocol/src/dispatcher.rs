@@ -10,8 +10,8 @@ use crate::combat::{
     S2cMissileStateSync, S2cMissileSync, S2cPlayerPkSync, S2cSkillModifierRecord,
 };
 use crate::dialog::{
-    C2sCommonInputNumber, C2sCommonInputString, C2sCountDownChoice, S2cCommonInputPrompt,
-    S2cCountDownDialog, S2cDoScript, S2cUiNoticeSync,
+    C2sCommonInputNumber, C2sCommonInputString, C2sCountDownChoice, S2cBattleReportSync,
+    S2cCommonInputPrompt, S2cCountDownDialog, S2cDoScript, S2cUiNoticeSync,
 };
 use crate::error::ProtocolError;
 use crate::ib_shop::{S2cIbShopPageSync, S2cIbShopSortListSync, S2cOpenIbShopSync};
@@ -166,6 +166,7 @@ pub enum ServerPacket {
     TaskProgressPacked(S2cTaskProgressPacked),
     CommonInputPrompt(Box<S2cCommonInputPrompt>),
     DoScript(S2cDoScript),
+    BattleReportSync(S2cBattleReportSync),
     CountDownDialog(S2cCountDownDialog),
     SystemMessageText(S2cSystemMessageText),
     SystemMessageParam(S2cSystemMessageParam),
@@ -272,6 +273,7 @@ impl ServerPacket {
             Self::TaskProgressPacked(p) => p.opcode(),
             Self::CommonInputPrompt(p) => p.opcode(),
             Self::DoScript(p) => p.opcode(),
+            Self::BattleReportSync(p) => p.opcode(),
             Self::CountDownDialog(p) => p.opcode(),
             Self::SystemMessageText(p) => p.opcode(),
             Self::SystemMessageParam(p) => p.opcode(),
@@ -402,6 +404,7 @@ impl EncodePacket for ServerPacket {
             Self::TaskProgressPacked(p) => p.encode(writer),
             Self::CommonInputPrompt(p) => p.encode(writer),
             Self::DoScript(p) => p.encode(writer),
+            Self::BattleReportSync(p) => p.encode(writer),
             Self::CountDownDialog(p) => p.encode(writer),
             Self::SystemMessageText(p) => p.encode(writer),
             Self::SystemMessageParam(p) => p.encode(writer),
