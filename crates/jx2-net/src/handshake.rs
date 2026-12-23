@@ -124,6 +124,7 @@ fn parse_account_begin(packet: &[u8]) -> Result<HandshakeKeys, HandshakeError> {
     }
 
     let mode = packet[1];
+    // Legacy rainbow.dll rejects Mode != 0 on all 3 handshake paths; see docs/evidence/startup-auth-cipher-and-network-resilience.md §3.
     if mode != CIPHER_MODE_STREAM {
         return Err(HandshakeError::InvalidMode {
             expected: CIPHER_MODE_STREAM,
@@ -165,6 +166,7 @@ fn parse_easycrypt_account_begin(packet: &[u8]) -> Result<HandshakeKeys, Handsha
     }
 
     let mode = packet[1];
+    // Legacy rainbow.dll rejects Mode != 0 on all 3 handshake paths; see docs/evidence/startup-auth-cipher-and-network-resilience.md §3.
     if mode != CIPHER_MODE_STREAM {
         return Err(HandshakeError::InvalidMode {
             expected: CIPHER_MODE_STREAM,
