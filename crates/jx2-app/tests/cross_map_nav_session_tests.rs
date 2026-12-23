@@ -212,6 +212,7 @@ fn say_packet(dialog_param: u32, question: &str, options: &[&str]) -> ServerPack
         flag2: options.len() as u8,
         reserved: 0,
         msg,
+        raw_msg_bytes: Box::default(),
     })
 }
 

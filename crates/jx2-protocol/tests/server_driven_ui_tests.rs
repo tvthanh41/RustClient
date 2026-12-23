@@ -1,6 +1,7 @@
 use jx2_protocol::{
-    DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter, ProtocolDispatcher,
-    ProtocolError, S2cBattleReportSync, S2cOpenUiSync, ServerPacket,
+    DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter, PlayerShowChatDialogView,
+    ProtocolDispatcher, ProtocolError, S2cBattleReportSync, S2cOpenUiSync, S2cPlayerShowChat,
+    ServerPacket,
 };
 
 #[test]
@@ -101,6 +102,66 @@ fn battle_report_sync_0x7a_roundtrip_and_bounds() {
         Err(ProtocolError::PacketTooLarge {
             actual: 4097,
             max: 4096
+        })
+    );
+}
+
+#[test]
+fn show_chat_talk_dw_param_callback_and_str_ids() {
+    let plain = S2cPlayerShowChat::with_raw_bytes(0, 0x1234_5678, 0, 2, 0, b"A|B".to_vec());
+    assert_eq!(
+        plain.as_dialog_view(),
+        Some(PlayerShowChatDialogView::Talk {
+            pages: vec!["A".into(), "B".into()],
+            str_ids: Vec::new(),
+            dw_param: 0x1234_5678,
+            b_str_id: 0,
+            b_callback: 0,
+        })
+    );
+    let by_id =
+        S2cPlayerShowChat::with_raw_bytes(0, 0x1234_5678, 1, 2, 0x0001, b"1001|2002\0".to_vec());
+    assert_eq!(
+        by_id.as_dialog_view(),
+        Some(PlayerShowChatDialogView::Talk {
+            pages: vec!["1001".into(), "2002".into()],
+            str_ids: vec![1001, 2002],
+            dw_param: 0x1234_5678,
+            b_str_id: 1,
+            b_callback: 1,
+        })
+    );
+}
+
+#[test]
+fn show_chat_say_binary_str_id_roundtrip() {
+    let raw = [42u32.to_le_bytes().as_slice(), b"Opt A|Opt B|Extra\0"].concat();
+    let pkt = S2cPlayerShowChat::with_raw_bytes(1, 0x00aa_bbcc, 1, 2, 0, raw);
+    let mut disp = ProtocolDispatcher::new();
+    let wire = disp
+        .encode_s2c(&ServerPacket::PlayerShowChat(pkt.clone()))
+        .unwrap();
+    let ServerPacket::PlayerShowChat(dec) = disp.decode_s2c(&wire).unwrap() else {
+        panic!("expected PlayerShowChat")
+    };
+    assert_eq!(dec, pkt);
+    assert_eq!(
+        dec.as_dialog_view(),
+        Some(PlayerShowChatDialogView::Say {
+            dialog_param: 0x00aa_bbcc,
+            str_id: 42,
+            question: String::new(),
+            options: vec!["Opt A".into(), "Opt B".into()],
+        })
+    );
+    let short = S2cPlayerShowChat::with_raw_bytes(1, 0x11, 1, 2, 0, vec![0x2a, 0x00]);
+    assert_eq!(
+        short.as_dialog_view(),
+        Some(PlayerShowChatDialogView::Say {
+            dialog_param: 0x11,
+            str_id: 0,
+            question: String::new(),
+            options: Vec::new(),
         })
     );
 }

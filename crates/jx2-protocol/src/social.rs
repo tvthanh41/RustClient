@@ -26,6 +26,9 @@ pub struct S2cPlayerShowChat {
     pub flag2: u8,
     pub reserved: u16,
     pub msg: String,
+    /// Exact post-`+0x0e` wire payload before TCVN3 conversion (required for `Say` binary `str_id`;
+    /// `Box<[u8]>` keeps `ServerPacket <= 64` B). See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §2.
+    pub raw_msg_bytes: Box<[u8]>,
 }
 
 impl S2cPlayerShowChat {
@@ -35,13 +38,39 @@ impl S2cPlayerShowChat {
 
     #[inline]
     pub fn new(msg_type: u8, color: u32, msg: impl Into<String>) -> Self {
+        let msg = msg.into();
+        let mut raw_msg_bytes = jx2_data::utf8_to_tcvn3(&msg);
+        raw_msg_bytes.push(0);
         Self {
             msg_type,
             color,
             flag1: 0,
             flag2: 0,
             reserved: 0,
-            msg: msg.into(),
+            msg,
+            raw_msg_bytes: raw_msg_bytes.into_boxed_slice(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_raw_bytes(
+        msg_type: u8,
+        color: u32,
+        flag1: u8,
+        flag2: u8,
+        reserved: u16,
+        raw_msg_bytes: Vec<u8>,
+    ) -> Self {
+        let trimmed = raw_msg_bytes.strip_suffix(&[0]).unwrap_or(&raw_msg_bytes);
+        let msg = jx2_data::tcvn3_to_utf8(trimmed);
+        Self {
+            msg_type,
+            color,
+            flag1,
+            flag2,
+            reserved,
+            msg,
+            raw_msg_bytes: raw_msg_bytes.into_boxed_slice(),
         }
     }
 }
@@ -55,21 +84,27 @@ impl GamePacket for S2cPlayerShowChat {
 
 impl EncodePacket for S2cPlayerShowChat {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
-        let mut msg_bytes = jx2_data::utf8_to_tcvn3(&self.msg);
-        msg_bytes.push(0); // SO2GameSvrD @ 0x00652256: wLength = 14 + strlen; total_len = 15 + strlen
+        let fallback_bytes;
+        let msg_bytes: &[u8] = if !self.raw_msg_bytes.is_empty() {
+            &self.raw_msg_bytes
+        } else {
+            let mut encoded = jx2_data::utf8_to_tcvn3(&self.msg);
+            encoded.push(0); // SO2GameSvrD @ 0x00652256: wLength = 14 + strlen; total_len = 15 + strlen
+            fallback_bytes = encoded;
+            &fallback_bytes
+        };
         let total_len = Self::HEADER_SIZE + msg_bytes.len();
         writer.write_s2c_variable_u32_header(
             Self::OPCODE,
             total_len,
             Some(Self::MAX_PACKET_SIZE),
         )?;
-
         writer.write_u8(self.msg_type);
         writer.write_u32_le(self.color);
         writer.write_u8(self.flag1);
         writer.write_u8(self.flag2);
         writer.write_u16_le(self.reserved);
-        writer.write_bytes(&msg_bytes);
+        writer.write_bytes(msg_bytes);
         Ok(())
     }
 }
@@ -82,26 +117,19 @@ impl DecodePacket for S2cPlayerShowChat {
             Self::HEADER_SIZE,
             Some(Self::MAX_PACKET_SIZE),
         )?;
-
         let msg_type = reader.read_u8()?;
         let color = reader.read_u32_le()?;
         let flag1 = reader.read_u8()?;
         let flag2 = reader.read_u8()?;
         let reserved = reader.read_u16_le()?;
-
         let msg_len = total_len - Self::HEADER_SIZE;
-        let msg = if msg_len > 0 {
-            let raw_bytes = reader.read_bytes(msg_len)?;
-            let trimmed = if let Some((&0, rest)) = raw_bytes.split_last() {
-                rest
-            } else {
-                raw_bytes
-            };
-            jx2_data::tcvn3_to_utf8(trimmed)
+        let raw_msg_bytes: Box<[u8]> = if msg_len > 0 {
+            reader.read_bytes(msg_len)?.into()
         } else {
-            String::new()
+            Box::default()
         };
-
+        let trimmed = raw_msg_bytes.strip_suffix(&[0]).unwrap_or(&raw_msg_bytes);
+        let msg = jx2_data::tcvn3_to_utf8(trimmed);
         Ok(Self {
             msg_type,
             color,
@@ -109,6 +137,7 @@ impl DecodePacket for S2cPlayerShowChat {
             flag2,
             reserved,
             msg,
+            raw_msg_bytes,
         })
     }
 }

@@ -952,6 +952,7 @@ fn shop_screen_npc_say_handoff_sell_quote_and_undamaged_repair_guard() {
             flag2: 1,
             reserved: 0,
             msg: "Welcome!|Open Shop|Leave".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
         |s| s.npc_dialog_view().is_some(),
     );

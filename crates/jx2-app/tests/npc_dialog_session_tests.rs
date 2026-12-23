@@ -352,6 +352,7 @@ fn scenario_2_out_of_range_auto_approaches_and_emits_0x23_once_on_arrival() {
         flag2: 1,
         reserved: 0,
         msg: "Keep open|Ok".to_owned(),
+        raw_msg_bytes: Box::default(),
     };
     assert!(feed_session_packet(
         &mut session,
@@ -388,6 +389,7 @@ fn scenario_3_s2c_0x28_say_confirm_option_emits_c2s_0x55_sub_0x01() {
         flag2: 2,
         reserved: 0,
         msg: "Welcome traveler!|Open Shop|Leave|IgnoredExtra".to_owned(),
+        raw_msg_bytes: Box::default(),
     };
     assert!(feed_session_packet(
         &mut session,
@@ -502,6 +504,7 @@ fn scenario_5_s2c_0x28_multipage_talk_steps_pages_and_closes_silently() {
         flag2: 3,
         reserved: 0,
         msg: "Page 1|Page 2|Page 3|ExtraIgnored".to_owned(),
+        raw_msg_bytes: Box::default(),
     };
     assert!(feed_session_packet(
         &mut session,
@@ -643,6 +646,7 @@ fn scenario_7_local_close_manual_move_sync_world_and_death_emit_zero_dialog_pack
         flag2: 2,
         reserved: 0,
         msg: "Pick one|A|B".to_owned(),
+        raw_msg_bytes: Box::default(),
     };
     assert!(feed_session_packet(
         &mut session,
@@ -724,6 +728,7 @@ fn show_chat_type_8_is_consumed_without_opening_a_dialog() {
         flag2: 0,
         reserved: 0,
         msg: "Open('nvnHall', 0)".to_owned(),
+        raw_msg_bytes: Box::default(),
     };
     assert!(feed_session_packet(
         &mut session,

@@ -913,6 +913,7 @@ fn f5_learn_skill_confirm_roundtrip_updates_only_after_s2c_sync() {
             flag2: 2,
             reserved: 0,
             msg: "Learn?|Đồng ý|Bỏ qua".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
     );
     host.tick(30);
@@ -1067,6 +1068,7 @@ fn f5_learn_skill_confirm_roundtrip_updates_only_after_s2c_sync() {
             flag2: 2,
             reserved: 0,
             msg: "Upgrade?|Đồng ý|Bỏ qua".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
     );
     legacy_host.tick(20);
@@ -1126,6 +1128,7 @@ fn f5_learn_skill_decline_and_talk_rejection_leave_state_unchanged() {
             flag2: 2,
             reserved: 0,
             msg: "Upgrade?|Đồng ý|Bỏ qua".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
     );
     host.tick(30);
@@ -1192,6 +1195,7 @@ fn f5_learn_skill_decline_and_talk_rejection_leave_state_unchanged() {
             flag2: 1,
             reserved: 0,
             msg: "Chưa đủ điểm kinh nghiệm!".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
     );
     host.tick(60);

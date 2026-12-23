@@ -767,6 +767,7 @@ fn lua_open_system_dismisses_npc_dialog_and_player_menu_without_desync() {
             flag2: 2,
             reserved: 0,
             msg: "Greetings, hero!|Open Shop|Leave".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
     );
     host.tick(10);

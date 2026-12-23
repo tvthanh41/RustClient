@@ -1047,6 +1047,7 @@ fn npc_say_handoff_and_store_box_flags_gate_silver_withdrawal() {
             flag2: 1,
             reserved: 0,
             msg: "Warehouse|Open box|Leave".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
         |s| s.npc_dialog_view().is_some(),
     );
@@ -1072,6 +1073,7 @@ fn npc_say_handoff_and_store_box_flags_gate_silver_withdrawal() {
             flag2: 1,
             reserved: 0,
             msg: "Warehouse|Open box|Leave".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
         |s| s.npc_dialog_view().is_some(),
     );

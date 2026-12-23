@@ -42,6 +42,7 @@ fn test_player_show_chat_talk_and_say_views_plus_say_select() {
         flag2: 2,
         reserved: 0x1201,
         msg: "Page 1|Page 2|Ignored trailing".to_owned(),
+        raw_msg_bytes: b"Page 1|Page 2|Ignored trailing\0".as_slice().into(),
     };
     let mut dispatcher = ProtocolDispatcher::new();
     let talk_bytes = dispatcher
@@ -56,6 +57,8 @@ fn test_player_show_chat_talk_and_say_views_plus_say_select() {
         decoded_talk.as_dialog_view(),
         Some(PlayerShowChatDialogView::Talk {
             pages: vec!["Page 1".to_owned(), "Page 2".to_owned()],
+            str_ids: vec![0, 0],
+            dw_param: 0x0000_0001,
             b_str_id: 0x02,
             b_callback: 0x01,
         })
@@ -69,6 +72,7 @@ fn test_player_show_chat_talk_and_say_views_plus_say_select() {
         flag2: 2,
         reserved: 0,
         msg: "What do you want?|Option A|Option B|Extra".to_owned(),
+        raw_msg_bytes: Box::default(),
     };
     let say_bytes = dispatcher
         .encode_s2c(&ServerPacket::PlayerShowChat(say_pkt.clone()))

@@ -316,6 +316,7 @@ fn test_1_legacy_msg_sel_loads_main_561x194_and_renders_question_and_rows() {
             flag2: 2,
             reserved: 0,
             msg: "Greetings, hero!|Open Shop|Leave".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
     );
     host.tick(100);
@@ -396,6 +397,7 @@ fn test_2_world_npc_click_and_say_row_click_or_down_enter_emit_c2s_frames() {
             flag2: 2,
             reserved: 0,
             msg: "Choose action|Buy|Sell".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
     );
     host.tick(20);
@@ -434,6 +436,7 @@ fn test_2_world_npc_click_and_say_row_click_or_down_enter_emit_c2s_frames() {
             flag2: 2,
             reserved: 0,
             msg: "Again|First|Second".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
     );
     host.tick(40);
@@ -496,6 +499,7 @@ fn test_3_digit_keys_1_to_9_do_not_trigger_kui_msg_sel_options() {
             flag2: 3,
             reserved: 0,
             msg: "Select one|One|Two|Three".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
     );
     host.tick(10);
@@ -535,6 +539,7 @@ fn test_4_esc_closes_kui_msg_sel_with_zero_packets_and_no_system_menu() {
             flag2: 2,
             reserved: 0,
             msg: "Close test|Yes|No".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
     );
     host.tick(10);
@@ -586,6 +591,7 @@ fn test_5_kui_information2_advances_multi_page_talk_and_closes_silently() {
             flag2: 2,
             reserved: 0,
             msg: "Page One Story|Page Two Finale".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
     );
     host.tick(10);
@@ -803,6 +809,7 @@ fn test_8_non_exclusive_mounting_preserves_f4_f5_and_topmost_panel_occludes_msg_
             flag2: 2,
             reserved: 0,
             msg: "Keep panels open|Option A|Option B".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
     );
     host.tick(30);
@@ -929,6 +936,7 @@ fn test_8_non_exclusive_mounting_preserves_f4_f5_and_topmost_panel_occludes_msg_
             flag2: 1,
             reserved: 0,
             msg: "Non-exclusive talk notice".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
     );
     host.tick(90);
@@ -959,6 +967,7 @@ fn test_9_msg_sel_arrow_up_moves_selection_before_enter() {
             flag2: 3,
             reserved: 0,
             msg: "Pick middle|Zero|One|Two".to_owned(),
+            raw_msg_bytes: Box::default(),
         }),
     );
     host.tick(10);
