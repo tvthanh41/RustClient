@@ -15,6 +15,7 @@ pub mod stall;
 pub mod storage;
 pub mod timer;
 pub mod trade;
+pub mod user_settings;
 pub mod window;
 
 pub use automation::{AutomationConfig, AutomationOutcome, MIN_POTION_COOLDOWN_MS};
@@ -67,3 +68,4 @@ pub use trade::{
     TradeError, TradeItemEntry, TradeNotice, TradeNoticeKind, TradePanelView, TradeSessionState,
     TradeStage, TRADE_CONFIRM_COOLDOWN_MS, TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
 };
+pub use user_settings::{RoleUiConfig, UiCommonConfig};
