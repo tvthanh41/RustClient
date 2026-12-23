@@ -16,43 +16,35 @@ pub const SCRIPT_INTERACTIVE_EXPAND: &str = "InteractiveBarExpand()";
 pub const SCRIPT_INTERACTIVE_UNEXPAND: &str = "InteractiveBarUnexpand()";
 pub const SCRIPT_INTERACTIVE_TRADE: &str = "InteractiveBarTrade()";
 pub const SCRIPT_INTERACTIVE_PARTY: &str = "InteractiveBarParty()";
-pub const SCRIPT_INTERACTIVE_FRIEND: &str = "Open([[friend]])";
+pub const SCRIPT_INTERACTIVE_ADD_FRIEND: &str = "InteractiveBarAddFriend()";
 pub const SCRIPT_INTERACTIVE_STALL: &str = "InteractiveBarStall()";
 pub const SCRIPT_INTERACTIVE_VIEW_EQUIP: &str = "Open([[viewequip]])";
 pub const SCRIPT_INTERACTIVE_FOLLOW: &str = "InteractiveBarFollow()";
 pub const SCRIPT_INTERACTIVE_WHISPER: &str = "InteractiveBarWhisper()";
-pub const SCRIPT_INTERACTIVE_GATHER: &str = "Open([[crafting]])";
 pub const SCRIPT_INTERACTIVE_BATTLEFIELD: &str = "Open([[battlefield]])";
-pub const SCRIPT_INTERACTIVE_HELP: &str = "Open([[help]])";
+// Avoid colliding with options.rs SCRIPT_OPT_HELP ("Open([[help]])").
+pub const SCRIPT_INTERACTIVE_HELP: &str = "InteractiveBarHelp()";
+pub const SCRIPT_INTERACTIVE_DAILY_GUIDE: &str = "Open([[dailyguide]])";
+pub const SCRIPT_INTERACTIVE_STATE_CHESS: &str = "Open([[statechess]])";
 
 const DEFAULT_REALM_TITLE: &str = "VLTK2";
 const SYSTEM_STATUS_CHILD_SECTIONS: [&str; 1] = ["txtGameTitle"];
 const GATHER_PROGRESS_CHILD_SECTIONS: [&str; 2] = ["ProgressBar", "TxtDiscrib"];
 const INTERACTIVE_BAR_REPARENT_SECTIONS: [&str; 2] = ["BntJiaoHu", "ImgEnergyProcess"];
 const INTERACTIVE_BAR_STRIPPED_SECTIONS: [&str; 2] = ["UiConfig", "test"];
-const INTERACTIVE_BAR_ACTION_BUTTONS: [&str; 10] = [
-    "BntJiaoHu1",
-    "BntJiaoHu2",
-    "BntJiaoHu3",
-    "BntJiaoHu4",
-    "BntJiaoHu5",
-    "BntJiaoHu6",
-    "BntJiaoHu7",
-    "BntJiaoHu8",
-    "BntJiaoHu9",
-    "BntJiaoHu10",
-];
+// See docs/evidence/world-entry-huds-and-status-bar-parity.md §4.1.
+const INTERACTIVE_BAR_HIDDEN_WIDGETS: [&str; 2] = ["BntJiaoHu", "BntJiaoHu8"];
 const INTERACTIVE_BAR_BOUND_BUTTONS: [(&str, &str); 10] = [
     ("BntJiaoHu1", SCRIPT_INTERACTIVE_TRADE),
     ("BntJiaoHu2", SCRIPT_INTERACTIVE_PARTY),
-    ("BntJiaoHu3", SCRIPT_INTERACTIVE_FRIEND),
+    ("BntJiaoHu3", SCRIPT_INTERACTIVE_ADD_FRIEND),
     ("BntJiaoHu4", SCRIPT_INTERACTIVE_STALL),
     ("BntJiaoHu5", SCRIPT_INTERACTIVE_VIEW_EQUIP),
     ("BntJiaoHu6", SCRIPT_INTERACTIVE_FOLLOW),
     ("BntJiaoHu7", SCRIPT_INTERACTIVE_WHISPER),
-    ("BntJiaoHu8", SCRIPT_INTERACTIVE_GATHER),
-    ("BntJiaoHu9", SCRIPT_INTERACTIVE_BATTLEFIELD),
     ("BntJiaoHu10", SCRIPT_INTERACTIVE_HELP),
+    ("BtnJXDailyGuide", SCRIPT_INTERACTIVE_DAILY_GUIDE),
+    ("BntStateChess", SCRIPT_INTERACTIVE_STATE_CHESS),
 ];
 
 fn find_section_ci(doc: &LayoutDoc, name: &str) -> Option<usize> {
@@ -231,13 +223,8 @@ pub fn bind_legacy_interactive_bar_widgets(screen: &mut OpenScreen, expanded: bo
             root.flags.insert(WidgetFlags::PENETRABLE);
         }
     }
-    if let Some(bar_id) = screen.tree.find("BntJiaoHu") {
-        if let Some(bar) = screen.tree.widget_mut(bar_id) {
-            if bar.flags.contains(WidgetFlags::DUMMY) {
-                bar.flags.remove(WidgetFlags::DUMMY);
-                bar.flags.insert(WidgetFlags::PENETRABLE);
-            }
-        }
+    for name in INTERACTIVE_BAR_HIDDEN_WIDGETS {
+        hide_widget(screen, name);
     }
     for meta in INTERACTIVE_BAR_STRIPPED_SECTIONS {
         hide_widget(screen, meta);
@@ -245,13 +232,6 @@ pub fn bind_legacy_interactive_bar_widgets(screen: &mut OpenScreen, expanded: bo
     set_interactive_bar_toggle_button(screen, "BtnUnexpand", SCRIPT_INTERACTIVE_UNEXPAND, expanded);
     set_interactive_bar_toggle_button(screen, "BtnExpand", SCRIPT_INTERACTIVE_EXPAND, !expanded);
 
-    for btn in INTERACTIVE_BAR_ACTION_BUTTONS {
-        if let Some(id) = screen.tree.find(btn) {
-            if let Some(w) = screen.tree.widget_mut(id) {
-                w.flags.set(WidgetFlags::HIDDEN, !expanded);
-            }
-        }
-    }
     for (btn, script) in INTERACTIVE_BAR_BOUND_BUTTONS {
         set_widget_button(screen, btn, Some(script));
         if let Some(id) = screen.tree.find(btn) {
@@ -262,6 +242,8 @@ pub fn bind_legacy_interactive_bar_widgets(screen: &mut OpenScreen, expanded: bo
             }
         }
     }
+    // BntJiaoHu9 starts hidden on init (0x00674040(10, 1)) until battlefield state is active.
+    sync_interactive_bar_battlefield_button(screen, false, expanded);
     if let Some(energy_id) = screen.tree.find("ImgEnergyProcess") {
         if let Some(w) = screen.tree.widget_mut(energy_id) {
             w.class = WndClass::WndImage;
@@ -269,6 +251,25 @@ pub fn bind_legacy_interactive_bar_widgets(screen: &mut OpenScreen, expanded: bo
         }
     }
     sync_interactive_bar_energy(screen, 100);
+}
+
+pub fn sync_interactive_bar_battlefield_button(
+    screen: &mut OpenScreen,
+    battlefield_active: bool,
+    expanded: bool,
+) {
+    if screen.hash != LEGACY_INTERACTIVE_BAR_HASH {
+        return;
+    }
+    let visible = battlefield_active && expanded;
+    set_widget_button(screen, "BntJiaoHu9", Some(SCRIPT_INTERACTIVE_BATTLEFIELD));
+    if let Some(id) = screen.tree.find("BntJiaoHu9") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.remove(WidgetFlags::DISABLED | WidgetFlags::DUMMY);
+            w.flags.set(WidgetFlags::HIDDEN, !visible);
+            w.flags.set(WidgetFlags::INTERACTIVE, visible);
+        }
+    }
 }
 
 /// Computes the player stamina/energy percentage (`0..=100`) from [`GameSession`] vitals.
@@ -482,7 +483,6 @@ mod tests {
 
     #[test]
     fn interactive_bar_gather_targets_crafting_and_energy_updates_width_and_clip() {
-        assert_eq!(SCRIPT_INTERACTIVE_GATHER, "Open([[crafting]])");
         assert_eq!(classify_open_target("crafting"), OpenTarget::Crafting);
         assert_eq!(classify_open_target("trusteeship"), OpenTarget::Help);
 

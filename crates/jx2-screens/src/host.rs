@@ -188,10 +188,13 @@ pub use world_huds::{
     bind_legacy_gather_progress_widgets, bind_legacy_interactive_bar_widgets,
     bind_legacy_system_status_widgets, draw_gather_progress_overlay,
     prepare_legacy_gather_progress_layout, prepare_legacy_interactive_bar_layout,
-    prepare_legacy_system_status_layout, sync_system_status_hud, LEGACY_GATHER_PROGRESS_HASH,
-    LEGACY_INTERACTIVE_BAR_HASH, LEGACY_SYSTEM_STATUS_HASH, SCRIPT_INTERACTIVE_EXPAND,
-    SCRIPT_INTERACTIVE_PARTY, SCRIPT_INTERACTIVE_STALL, SCRIPT_INTERACTIVE_TRADE,
-    SCRIPT_INTERACTIVE_UNEXPAND, SCRIPT_INTERACTIVE_WHISPER,
+    prepare_legacy_system_status_layout, sync_interactive_bar_battlefield_button,
+    sync_system_status_hud, LEGACY_GATHER_PROGRESS_HASH, LEGACY_INTERACTIVE_BAR_HASH,
+    LEGACY_SYSTEM_STATUS_HASH, SCRIPT_INTERACTIVE_ADD_FRIEND, SCRIPT_INTERACTIVE_BATTLEFIELD,
+    SCRIPT_INTERACTIVE_DAILY_GUIDE, SCRIPT_INTERACTIVE_EXPAND, SCRIPT_INTERACTIVE_FOLLOW,
+    SCRIPT_INTERACTIVE_HELP, SCRIPT_INTERACTIVE_PARTY, SCRIPT_INTERACTIVE_STALL,
+    SCRIPT_INTERACTIVE_STATE_CHESS, SCRIPT_INTERACTIVE_TRADE, SCRIPT_INTERACTIVE_UNEXPAND,
+    SCRIPT_INTERACTIVE_VIEW_EQUIP, SCRIPT_INTERACTIVE_WHISPER,
 };
 
 pub const STARTUP_HASH: u32 = 0x4A58_3501;
@@ -10151,7 +10154,11 @@ impl ScreenHost {
         let is_skillbar_open = |action: &UiAction| match action {
             UiAction::OpenScreen(name) => matches!(
                 classify_open_target(strip_open_target(name)),
-                OpenTarget::LeftSkill | OpenTarget::RightSkill
+                OpenTarget::LeftSkill
+                    | OpenTarget::RightSkill
+                    | OpenTarget::Bounty
+                    | OpenTarget::Battlefield
+                    | OpenTarget::ParadeItem
             ),
             _ => false,
         };
@@ -10160,7 +10167,11 @@ impl ScreenHost {
                 let stripped = strip_open_target(name);
                 if matches!(
                     classify_open_target(stripped),
-                    OpenTarget::LeftSkill | OpenTarget::RightSkill
+                    OpenTarget::LeftSkill
+                        | OpenTarget::RightSkill
+                        | OpenTarget::Bounty
+                        | OpenTarget::Battlefield
+                        | OpenTarget::ParadeItem
                 ) {
                     pending_script_cmds.push(ScriptHostCommand::OpenWindow {
                         target: stripped.to_owned(),
@@ -10896,6 +10907,11 @@ impl ScreenHost {
                     {
                         world_huds::bind_legacy_interactive_bar_widgets(
                             screen,
+                            world.interactive_bar_expanded,
+                        );
+                        world_huds::sync_interactive_bar_battlefield_button(
+                            screen,
+                            world.parity.battlefield.is_battlefield_active(),
                             world.interactive_bar_expanded,
                         );
                     }
@@ -11841,6 +11857,12 @@ impl ScreenHost {
                         root.flags
                             .set(WidgetFlags::HIDDEN, gather_progress.is_none());
                     }
+                } else if screen.hash == world_huds::LEGACY_INTERACTIVE_BAR_HASH {
+                    world_huds::sync_interactive_bar_battlefield_button(
+                        screen,
+                        world.parity.battlefield.is_battlefield_active(),
+                        world.interactive_bar_expanded,
+                    );
                 }
             }
             if world.f3_preview.target.is_some() {

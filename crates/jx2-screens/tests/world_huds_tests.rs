@@ -251,6 +251,22 @@ Height=20\r\n\
 Left=200\r\n\
 Top=4\r\n\
 Width=20\r\n\
+Height=20\r\n\
+\r\n\
+[BtnJXDailyGuide]\r\n\
+._WndType=WndButton\r\n\
+._Parent=WndMain\r\n\
+Left=222\r\n\
+Top=4\r\n\
+Width=20\r\n\
+Height=20\r\n\
+\r\n\
+[BntStateChess]\r\n\
+._WndType=WndButton\r\n\
+._Parent=WndMain\r\n\
+Left=156\r\n\
+Top=4\r\n\
+Width=20\r\n\
 Height=20\r\n";
 
 fn legacy_data_dir() -> Option<PathBuf> {
@@ -1119,19 +1135,42 @@ fn real_pak_world_entry_opens_system_status_and_hides_gather_progress() {
             "{child_name} must be reparented to WndMain"
         );
     }
+    for hidden_widget in ["BntJiaoHu", "BntJiaoHu8", "BntJiaoHu9"] {
+        let id = bar_screen
+            .tree
+            .find(hidden_widget)
+            .unwrap_or_else(|| panic!("{hidden_widget} missing"));
+        let w = bar_screen.tree.widget(id).unwrap();
+        assert!(
+            w.flags.contains(WidgetFlags::HIDDEN),
+            "{hidden_widget} must start hidden"
+        );
+        assert!(
+            !w.flags.contains(WidgetFlags::INTERACTIVE),
+            "{hidden_widget} must start non-interactive"
+        );
+    }
     for enabled_btn in [
+        "BntJiaoHu1",
+        "BntJiaoHu2",
         "BntJiaoHu3",
+        "BntJiaoHu4",
         "BntJiaoHu5",
         "BntJiaoHu6",
-        "BntJiaoHu8",
-        "BntJiaoHu9",
+        "BntJiaoHu7",
         "BntJiaoHu10",
+        "BtnJXDailyGuide",
+        "BntStateChess",
     ] {
         let id = bar_screen
             .tree
             .find(enabled_btn)
             .unwrap_or_else(|| panic!("{enabled_btn} missing"));
         let w = bar_screen.tree.widget(id).unwrap();
+        assert!(
+            !w.flags.contains(WidgetFlags::HIDDEN),
+            "{enabled_btn} must be visible when expanded"
+        );
         assert!(
             !w.flags.contains(WidgetFlags::DISABLED),
             "{enabled_btn} must be enabled"
@@ -1508,15 +1547,28 @@ fn interactive_bar_reparents_strips_metadata_preserves_variants_and_toggles_visi
         assert_eq!(w.props.get_text("Script").as_deref(), Some(expected_script));
     }
 
+    for name in ["BntJiaoHu", "BntJiaoHu8", "BntJiaoHu9"] {
+        let w = screen.tree.widget(screen.tree.find(name).unwrap()).unwrap();
+        assert!(
+            w.flags.contains(WidgetFlags::HIDDEN),
+            "{name} must start hidden"
+        );
+        assert!(
+            !w.flags.contains(WidgetFlags::INTERACTIVE),
+            "{name} must start non-interactive"
+        );
+    }
+
     for name in [
         "BntJiaoHu3",
         "BntJiaoHu5",
         "BntJiaoHu6",
-        "BntJiaoHu8",
-        "BntJiaoHu9",
         "BntJiaoHu10",
+        "BtnJXDailyGuide",
+        "BntStateChess",
     ] {
         let w = screen.tree.widget(screen.tree.find(name).unwrap()).unwrap();
+        assert!(!w.flags.contains(WidgetFlags::HIDDEN));
         assert!(!w.flags.contains(WidgetFlags::DISABLED));
         assert!(w.flags.contains(WidgetFlags::INTERACTIVE));
         assert!(w.props.get_text("Script").is_some());
@@ -1580,12 +1632,21 @@ fn interactive_bar_reparents_strips_metadata_preserves_variants_and_toggles_visi
         .unwrap()
         .flags
         .contains(WidgetFlags::HIDDEN));
-    for idx in 1..=10 {
-        let name = format!("BntJiaoHu{idx}");
-        let w = screen
-            .tree
-            .widget(screen.tree.find(&name).unwrap())
-            .unwrap();
+    for name in [
+        "BntJiaoHu1",
+        "BntJiaoHu2",
+        "BntJiaoHu3",
+        "BntJiaoHu4",
+        "BntJiaoHu5",
+        "BntJiaoHu6",
+        "BntJiaoHu7",
+        "BntJiaoHu8",
+        "BntJiaoHu9",
+        "BntJiaoHu10",
+        "BtnJXDailyGuide",
+        "BntStateChess",
+    ] {
+        let w = screen.tree.widget(screen.tree.find(name).unwrap()).unwrap();
         assert!(
             w.flags.contains(WidgetFlags::HIDDEN),
             "{name} must be hidden when collapsed"

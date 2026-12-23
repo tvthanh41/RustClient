@@ -43,16 +43,18 @@ const INTERACTIVE_BAR_INI: &[u8] = b"\
 [ImgEnergyProcess]\n._WndType=WndImage\nLeft=4\nTop=32\nWidth=200\nHeight=6\nDummyWnd=1\n\
 [BtnExpand]\n._WndType=WndButton\n._Parent=WndMain\nLeft=237\nTop=-4\nWidth=16\nHeight=16\n\
 [BtnUnexpand]\n._WndType=WndButton\n._Parent=WndMain\nLeft=237\nTop=-4\nWidth=16\nHeight=16\n\
-[BntJiaoHu1]\n._WndType=WndButton\n._Parent=BntJiaoHu\nLeft=0\nTop=0\nWidth=22\nHeight=22\n\
-[BntJiaoHu2]\n._WndType=WndButton\n._Parent=BntJiaoHu\nLeft=24\nTop=0\nWidth=22\nHeight=22\n\
-[BntJiaoHu3]\n._WndType=WndButton\n._Parent=BntJiaoHu\nLeft=48\nTop=0\nWidth=22\nHeight=22\n\
-[BntJiaoHu4]\n._WndType=WndButton\n._Parent=BntJiaoHu\nLeft=72\nTop=0\nWidth=22\nHeight=22\n\
-[BntJiaoHu5]\n._WndType=WndButton\n._Parent=BntJiaoHu\nLeft=96\nTop=0\nWidth=22\nHeight=22\n\
-[BntJiaoHu6]\n._WndType=WndButton\n._Parent=BntJiaoHu\nLeft=120\nTop=0\nWidth=22\nHeight=22\n\
-[BntJiaoHu7]\n._WndType=WndButton\n._Parent=BntJiaoHu\nLeft=144\nTop=0\nWidth=22\nHeight=22\n\
-[BntJiaoHu8]\n._WndType=WndButton\n._Parent=BntJiaoHu\nLeft=168\nTop=0\nWidth=22\nHeight=22\nDummyWnd=1\n\
-[BntJiaoHu9]\n._WndType=WndButton\n._Parent=BntJiaoHu\nLeft=192\nTop=0\nWidth=22\nHeight=22\n\
-[BntJiaoHu10]\n._WndType=WndButton\n._Parent=BntJiaoHu\nLeft=216\nTop=0\nWidth=22\nHeight=22\n";
+[BntJiaoHu1]\n._WndType=WndButton\n._Parent=WndMain\nLeft=0\nTop=0\nWidth=22\nHeight=22\n\
+[BntJiaoHu2]\n._WndType=WndButton\n._Parent=WndMain\nLeft=24\nTop=0\nWidth=22\nHeight=22\n\
+[BntJiaoHu3]\n._WndType=WndButton\n._Parent=WndMain\nLeft=48\nTop=0\nWidth=22\nHeight=22\n\
+[BntJiaoHu4]\n._WndType=WndButton\n._Parent=WndMain\nLeft=72\nTop=0\nWidth=22\nHeight=22\n\
+[BntJiaoHu5]\n._WndType=WndButton\n._Parent=WndMain\nLeft=96\nTop=0\nWidth=22\nHeight=22\n\
+[BntJiaoHu6]\n._WndType=WndButton\n._Parent=WndMain\nLeft=120\nTop=0\nWidth=22\nHeight=22\n\
+[BntJiaoHu7]\n._WndType=WndButton\n._Parent=WndMain\nLeft=144\nTop=0\nWidth=22\nHeight=22\n\
+[BntJiaoHu8]\n._WndType=WndButton\n._Parent=WndMain\nLeft=168\nTop=0\nWidth=22\nHeight=22\nDummyWnd=1\n\
+[BntJiaoHu9]\n._WndType=WndButton\n._Parent=WndMain\nLeft=192\nTop=0\nWidth=22\nHeight=22\n\
+[BntJiaoHu10]\n._WndType=WndButton\n._Parent=WndMain\nLeft=216\nTop=0\nWidth=22\nHeight=22\n\
+[BtnJXDailyGuide]\n._WndType=WndButton\n._Parent=WndMain\nLeft=240\nTop=0\nWidth=22\nHeight=22\n\
+[BntStateChess]\n._WndType=WndButton\n._Parent=WndMain\nLeft=168\nTop=0\nWidth=22\nHeight=22\n";
 
 fn feed_s2c(session: &mut GameSession, packet: &ServerPacket) -> bool {
     let mut dispatcher = ProtocolDispatcher::new();
@@ -120,10 +122,37 @@ fn interactive_bar_binds_all_ten_buttons_and_clears_energy_dummy() {
         .expect("screen");
     bind_legacy_interactive_bar_widgets(screen, true);
 
-    for idx in 1..=10 {
-        let name = format!("BntJiaoHu{idx}");
-        let wid = screen.tree.find(&name).expect(&name);
+    for name in ["BntJiaoHu", "BntJiaoHu8", "BntJiaoHu9"] {
+        let wid = screen.tree.find(name).expect(name);
         let widget = screen.tree.widget(wid).expect("widget");
+        assert!(
+            widget.flags.contains(WidgetFlags::HIDDEN),
+            "{name} must be hidden on init"
+        );
+        assert!(
+            !widget.flags.contains(WidgetFlags::INTERACTIVE),
+            "{name} must not be interactive on init"
+        );
+    }
+
+    for name in [
+        "BntJiaoHu1",
+        "BntJiaoHu2",
+        "BntJiaoHu3",
+        "BntJiaoHu4",
+        "BntJiaoHu5",
+        "BntJiaoHu6",
+        "BntJiaoHu7",
+        "BntJiaoHu10",
+        "BtnJXDailyGuide",
+        "BntStateChess",
+    ] {
+        let wid = screen.tree.find(name).expect(name);
+        let widget = screen.tree.widget(wid).expect("widget");
+        assert!(
+            !widget.flags.contains(WidgetFlags::HIDDEN),
+            "{name} must be visible when expanded"
+        );
         assert!(
             !widget.flags.contains(WidgetFlags::DISABLED),
             "{name} must be enabled"

@@ -11,6 +11,7 @@ use jx2_ui::{parse_layout, DrawList, OpenScreen, PointI, UiAction, WidgetFlags};
 
 use crate::host::meridian::push_overlay_text;
 use crate::host::trade::set_text_prop;
+use crate::host::world_huds::SCRIPT_INTERACTIVE_HELP;
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::set_widget_button;
 use crate::role_select::prepend_panel_and_edit_backgrounds;
@@ -267,6 +268,9 @@ impl ParityScreenModule for HelpUiState {
                     return self.handle_open_target(OpenTarget::Help, &target, ctx);
                 }
                 match token.as_str() {
+                    SCRIPT_INTERACTIVE_HELP => {
+                        self.handle_open_target(OpenTarget::Help, "helper2", ctx)
+                    }
                     SCRIPT_HELP_CLOSE => {
                         self.close_screens(ctx.shell);
                         true

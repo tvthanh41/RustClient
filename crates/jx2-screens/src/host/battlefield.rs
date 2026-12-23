@@ -130,6 +130,10 @@ pub(crate) struct BattlefieldUiState {
 }
 
 impl BattlefieldUiState {
+    pub(crate) fn is_battlefield_active(&self) -> bool {
+        self.battle_state != 0
+    }
+
     fn is_own_screen_hash(hash: u32) -> bool {
         matches!(
             hash,

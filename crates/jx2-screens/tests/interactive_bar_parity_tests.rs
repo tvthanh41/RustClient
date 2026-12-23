@@ -1,0 +1,345 @@
+use std::sync::Arc;
+
+use jx2_app::GameSession;
+use jx2_protocol::{ProtocolDispatcher, S2cNpcBattleStateSync, S2cSyncWorld, ServerPacket};
+use jx2_screens::host::{
+    bind_legacy_interactive_bar_widgets, prepare_legacy_interactive_bar_layout, world_item_layouts,
+    ScreenHost, LEGACY_INTERACTIVE_BAR_HASH, SCRIPT_INTERACTIVE_DAILY_GUIDE,
+    SCRIPT_INTERACTIVE_HELP, SCRIPT_INTERACTIVE_STATE_CHESS,
+};
+use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
+use jx2_ui::{parse_layout, DawnUiShell, LayoutLoader, WidgetFlags};
+use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+
+const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+const VIEWPORT: (u32, u32) = (800, 600);
+
+const BOUNTY_PANEL_HASH: u32 = 0x4A58_3722;
+const LEGACY_DAILY_GUIDE_HASH: u32 = 0xe925_94e2;
+const HELP_PANEL_HASH: u32 = 0x4A58_3731;
+const LEGACY_HELPER2_HASH: u32 = 0x5d92_10a2;
+
+const INTERACTIVE_BAR_INI: &[u8] = b"\
+[WndMain]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=320\nHeight=48\nDummyWnd=1\n\
+[BntJiaoHu]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=280\nHeight=32\n\
+[BtnEnergy]\n._WndType=WndButton\n._Parent=WndMain\nLeft=0\nTop=32\nWidth=135\nHeight=16\n\
+[ImgEnergyProcess]\n._WndType=WndImage\n._Parent=WndMain\nLeft=0\nTop=32\nWidth=135\nHeight=16\n\
+[BtnExpand]\n._WndType=WndButton\n._Parent=WndMain\nLeft=296\nTop=4\nWidth=20\nHeight=20\n\
+[BtnUnexpand]\n._WndType=WndButton\n._Parent=WndMain\nLeft=296\nTop=4\nWidth=20\nHeight=20\n\
+[BntJiaoHu1]\n._WndType=WndButton\n._Parent=WndMain\nLeft=2\nTop=4\nWidth=20\nHeight=20\n\
+[BntJiaoHu2]\n._WndType=WndButton\n._Parent=WndMain\nLeft=24\nTop=4\nWidth=20\nHeight=20\n\
+[BntJiaoHu3]\n._WndType=WndButton\n._Parent=WndMain\nLeft=46\nTop=4\nWidth=20\nHeight=20\n\
+[BntJiaoHu4]\n._WndType=WndButton\n._Parent=WndMain\nLeft=68\nTop=4\nWidth=20\nHeight=20\n\
+[BntJiaoHu5]\n._WndType=WndButton\n._Parent=WndMain\nLeft=90\nTop=4\nWidth=20\nHeight=20\n\
+[BntJiaoHu6]\n._WndType=WndButton\n._Parent=WndMain\nLeft=112\nTop=4\nWidth=20\nHeight=20\n\
+[BntJiaoHu7]\n._WndType=WndButton\n._Parent=WndMain\nLeft=134\nTop=4\nWidth=20\nHeight=20\n\
+[BntJiaoHu8]\n._WndType=WndButton\n._Parent=WndMain\nLeft=156\nTop=4\nWidth=20\nHeight=20\nDummyWnd=1\n\
+[BntStateChess]\n._WndType=WndButton\n._Parent=WndMain\nLeft=156\nTop=4\nWidth=20\nHeight=20\n\
+[BntJiaoHu9]\n._WndType=WndButton\n._Parent=WndMain\nLeft=178\nTop=4\nWidth=20\nHeight=20\n\
+[BntJiaoHu10]\n._WndType=WndButton\n._Parent=WndMain\nLeft=200\nTop=4\nWidth=20\nHeight=20\n\
+[BtnJXDailyGuide]\n._WndType=WndButton\n._Parent=WndMain\nLeft=222\nTop=4\nWidth=20\nHeight=20\n";
+
+fn feed_s2c(session: &mut GameSession, packet: &ServerPacket) -> bool {
+    let mut dispatcher = ProtocolDispatcher::new();
+    let bytes = dispatcher
+        .encode_s2c(packet)
+        .expect("S2C packet must encode cleanly")
+        .to_vec();
+    session.feed_network_frame(&bytes)
+}
+
+fn test_host_with_interactive_bar() -> Option<ScreenHost> {
+    let client_path = std::path::Path::new(REAL_CLIENT_DIR);
+    if !client_path.exists() {
+        return None;
+    }
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in NPC_FIXTURE_ARCHIVE_PRECEDENCE {
+        let p = data_dir.join(pak_name);
+        if p.exists() {
+            if let Ok(archive) = PakArchive::open(&p) {
+                vfs.add_package(archive);
+            }
+        }
+    }
+    let vfs = Arc::new(vfs);
+    let mut bar_doc = parse_layout(INTERACTIVE_BAR_INI, LEGACY_INTERACTIVE_BAR_HASH);
+    prepare_legacy_interactive_bar_layout(&mut bar_doc);
+    let mut docs = world_item_layouts();
+    docs.push(bar_doc);
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open(LEGACY_INTERACTIVE_BAR_HASH));
+    {
+        let screen = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_INTERACTIVE_BAR_HASH)
+            .expect("interactive bar open");
+        bind_legacy_interactive_bar_widgets(screen, true);
+    }
+
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+    let mut session = GameSession::new(sim);
+    let _ = feed_s2c(
+        &mut session,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 1,
+            region_id: 0,
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    host.set_world_vfs(Arc::clone(&vfs));
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach world items");
+    Some(host)
+}
+
+fn click_widget(
+    host: &mut ScreenHost,
+    screen_hash: u32,
+    widget_name: &str,
+    now_ms: &mut u32,
+    metrics: &FixedMetrics,
+) {
+    let rect = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == screen_hash)
+        .and_then(|s| s.tree.find(widget_name).and_then(|id| s.tree.widget(id)))
+        .unwrap_or_else(|| panic!("widget {widget_name} on {screen_hash:#x}"))
+        .absolute;
+    let x = rect.x + rect.width / 2;
+    let y = rect.y + rect.height / 2;
+    for ev in [
+        jx2_app::input::InputEvent::MouseMove {
+            physical: (x as f64, y as f64),
+            logical: (x as f32, y as f32),
+        },
+        jx2_app::input::InputEvent::MouseDown {
+            button: jx2_app::input::MouseButton::Left,
+            logical: (x as f32, y as f32),
+        },
+        jx2_app::input::InputEvent::MouseUp {
+            button: jx2_app::input::MouseButton::Left,
+            logical: (x as f32, y as f32),
+        },
+    ] {
+        *now_ms += 10;
+        let _ = host.handle_input(&ev, *now_ms, metrics);
+    }
+}
+
+fn widget_flags(host: &ScreenHost, name: &str) -> WidgetFlags {
+    let bar = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_INTERACTIVE_BAR_HASH)
+        .expect("interactive bar open");
+    let id = bar
+        .tree
+        .find(name)
+        .unwrap_or_else(|| panic!("{name} missing"));
+    bar.tree.widget(id).expect("widget").flags
+}
+
+#[test]
+fn interactive_bar_hides_obsolete_buttons_and_binds_daily_guide_and_state_chess() {
+    let Some(mut host) = test_host_with_interactive_bar() else {
+        eprintln!("Skipping test: client folder not found");
+        return;
+    };
+    let bar = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_INTERACTIVE_BAR_HASH)
+        .expect("interactive bar");
+
+    for hidden_name in ["BntJiaoHu", "BntJiaoHu8"] {
+        let w = bar
+            .tree
+            .widget(bar.tree.find(hidden_name).expect(hidden_name))
+            .expect("widget");
+        assert!(
+            w.flags.contains(WidgetFlags::HIDDEN),
+            "{hidden_name} must be hidden"
+        );
+        assert!(
+            !w.flags.contains(WidgetFlags::INTERACTIVE),
+            "{hidden_name} must not be interactive"
+        );
+        assert_eq!(
+            w.props.get_text("Script"),
+            None,
+            "{hidden_name} must have no Script binding"
+        );
+    }
+
+    for (btn, expected_script) in [
+        ("BtnJXDailyGuide", SCRIPT_INTERACTIVE_DAILY_GUIDE),
+        ("BntStateChess", SCRIPT_INTERACTIVE_STATE_CHESS),
+        ("BntJiaoHu10", SCRIPT_INTERACTIVE_HELP),
+    ] {
+        let w = bar
+            .tree
+            .widget(bar.tree.find(btn).expect(btn))
+            .expect("widget");
+        assert!(
+            !w.flags.contains(WidgetFlags::HIDDEN),
+            "{btn} must be visible"
+        );
+        assert!(
+            !w.flags.contains(WidgetFlags::DISABLED),
+            "{btn} must be enabled"
+        );
+        assert!(
+            w.flags.contains(WidgetFlags::INTERACTIVE),
+            "{btn} must be interactive"
+        );
+        assert_eq!(w.props.get_text("Script").as_deref(), Some(expected_script));
+    }
+
+    let energy_btn = bar
+        .tree
+        .widget(bar.tree.find("BtnEnergy").expect("BtnEnergy"))
+        .expect("widget");
+    assert_eq!(
+        energy_btn.props.get_text("Script"),
+        None,
+        "BtnEnergy click must remain unbound"
+    );
+
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100u32;
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BtnJXDailyGuide",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == BOUNTY_PANEL_HASH || s.hash == LEGACY_DAILY_GUIDE_HASH),
+        "clicking BtnJXDailyGuide must open BountyUiState"
+    );
+}
+
+#[test]
+fn interactive_bar_gates_bnt_jiao_hu_9_on_battlefield_state_and_expanded() {
+    let Some(mut host) = test_host_with_interactive_bar() else {
+        eprintln!("Skipping test: client folder not found");
+        return;
+    };
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100u32;
+
+    let initial = widget_flags(&host, "BntJiaoHu9");
+    assert!(initial.contains(WidgetFlags::HIDDEN));
+    assert!(!initial.contains(WidgetFlags::INTERACTIVE));
+
+    assert!(feed_s2c(
+        host.world_session_mut().expect("session"),
+        &ServerPacket::NpcBattleStateSync(S2cNpcBattleStateSync::new(1, 1)),
+    ));
+    now_ms += 16;
+    host.tick(now_ms);
+    let active = widget_flags(&host, "BntJiaoHu9");
+    assert!(
+        !active.contains(WidgetFlags::HIDDEN) && active.contains(WidgetFlags::INTERACTIVE),
+        "BntJiaoHu9 must be visible and interactive when battlefield is active and bar is expanded"
+    );
+
+    // Collapse bar: BntJiaoHu9 must hide immediately before the next tick().
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BtnUnexpand",
+        &mut now_ms,
+        &metrics,
+    );
+    let collapsed = widget_flags(&host, "BntJiaoHu9");
+    assert!(
+        collapsed.contains(WidgetFlags::HIDDEN) && !collapsed.contains(WidgetFlags::INTERACTIVE),
+        "BntJiaoHu9 must hide when bar collapses"
+    );
+
+    // Re-expand bar: BntJiaoHu9 must reappear immediately before the next tick().
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BtnExpand",
+        &mut now_ms,
+        &metrics,
+    );
+    let reexpanded = widget_flags(&host, "BntJiaoHu9");
+    assert!(
+        !reexpanded.contains(WidgetFlags::HIDDEN) && reexpanded.contains(WidgetFlags::INTERACTIVE),
+        "BntJiaoHu9 must be visible immediately on re-expand while battlefield is active"
+    );
+
+    assert!(feed_s2c(
+        host.world_session_mut().expect("session"),
+        &ServerPacket::NpcBattleStateSync(S2cNpcBattleStateSync::new(1, 0)),
+    ));
+    now_ms += 16;
+    host.tick(now_ms);
+    let inactive = widget_flags(&host, "BntJiaoHu9");
+    assert!(
+        inactive.contains(WidgetFlags::HIDDEN) && !inactive.contains(WidgetFlags::INTERACTIVE),
+        "BntJiaoHu9 must hide again when battlefield state clears"
+    );
+}
+
+#[test]
+fn interactive_bar_bnt_jiao_hu_10_opens_help_without_options_swallow() {
+    let Some(mut host) = test_host_with_interactive_bar() else {
+        eprintln!("Skipping test: client folder not found");
+        return;
+    };
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100u32;
+
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BntJiaoHu10",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == HELP_PANEL_HASH || s.hash == LEGACY_HELPER2_HASH),
+        "clicking BntJiaoHu10 must open HelpUiState"
+    );
+
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BntJiaoHu10",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == HELP_PANEL_HASH || s.hash == LEGACY_HELPER2_HASH),
+        "clicking BntJiaoHu10 again must toggle HelpUiState closed"
+    );
+}
