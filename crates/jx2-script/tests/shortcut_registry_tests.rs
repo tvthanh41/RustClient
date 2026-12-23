@@ -41,6 +41,12 @@ fn key_parser_round_trips_and_rejects_invalid_specs() {
         ("/", 0x0000_00BFu32, "/"),
         ("Shift + +", 0x0001_00BBu32, "Shift + ="),
         ("Num+", 0x0000_006Bu32, "Num+"),
+        ("[", 0x0000_00DBu32, "["),
+        ("\\", 0x0000_00DCu32, "\\"),
+        ("]", 0x0000_00DDu32, "]"),
+        ("'", 0x0000_00DEu32, "'"),
+        ("Shift + [", 0x0001_00DBu32, "Shift + ["),
+        ("Ctrl + '", 0x0002_00DEu32, "Ctrl + '"),
     ];
 
     for (input, expected_raw, expected_canonical) in cases {

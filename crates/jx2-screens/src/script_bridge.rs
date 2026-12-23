@@ -456,6 +456,21 @@ pub fn key_event_to_shortcut(code: KeyCode, mods: Modifiers) -> Option<ShortcutK
         | KeyCode::BracketRight
         | KeyCode::Backslash
         | KeyCode::Quote
+        // TODO(FEAT-18-12-04): map PrintScreen, NumpadDecimal, and F13..=F24 in TASK-18-12-04
+        | KeyCode::PrintScreen
+        | KeyCode::NumpadDecimal
+        | KeyCode::F13
+        | KeyCode::F14
+        | KeyCode::F15
+        | KeyCode::F16
+        | KeyCode::F17
+        | KeyCode::F18
+        | KeyCode::F19
+        | KeyCode::F20
+        | KeyCode::F21
+        | KeyCode::F22
+        | KeyCode::F23
+        | KeyCode::F24
         | KeyCode::Other(_) => return None,
     };
 

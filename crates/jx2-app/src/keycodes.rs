@@ -18,6 +18,18 @@ pub enum KeyCode {
     F10,
     F11,
     F12,
+    F13,
+    F14,
+    F15,
+    F16,
+    F17,
+    F18,
+    F19,
+    F20,
+    F21,
+    F22,
+    F23,
+    F24,
 
     // Alphabet keys
     KeyA,
@@ -71,6 +83,7 @@ pub enum KeyCode {
     End,
     PageUp,
     PageDown,
+    PrintScreen,
 
     // Arrow keys
     ArrowUp,
@@ -104,6 +117,7 @@ pub enum KeyCode {
     NumpadSubtract,
     NumpadMultiply,
     NumpadDivide,
+    NumpadDecimal,
 
     // Miscellaneous punctuation
     Minus,
@@ -138,6 +152,18 @@ pub fn from_winit_key(key: PhysicalKey) -> KeyCode {
             WinitCode::F10 => KeyCode::F10,
             WinitCode::F11 => KeyCode::F11,
             WinitCode::F12 => KeyCode::F12,
+            WinitCode::F13 => KeyCode::F13,
+            WinitCode::F14 => KeyCode::F14,
+            WinitCode::F15 => KeyCode::F15,
+            WinitCode::F16 => KeyCode::F16,
+            WinitCode::F17 => KeyCode::F17,
+            WinitCode::F18 => KeyCode::F18,
+            WinitCode::F19 => KeyCode::F19,
+            WinitCode::F20 => KeyCode::F20,
+            WinitCode::F21 => KeyCode::F21,
+            WinitCode::F22 => KeyCode::F22,
+            WinitCode::F23 => KeyCode::F23,
+            WinitCode::F24 => KeyCode::F24,
 
             WinitCode::KeyA => KeyCode::KeyA,
             WinitCode::KeyB => KeyCode::KeyB,
@@ -188,6 +214,7 @@ pub fn from_winit_key(key: PhysicalKey) -> KeyCode {
             WinitCode::End => KeyCode::End,
             WinitCode::PageUp => KeyCode::PageUp,
             WinitCode::PageDown => KeyCode::PageDown,
+            WinitCode::PrintScreen => KeyCode::PrintScreen,
 
             WinitCode::ArrowUp => KeyCode::ArrowUp,
             WinitCode::ArrowDown => KeyCode::ArrowDown,
@@ -218,6 +245,7 @@ pub fn from_winit_key(key: PhysicalKey) -> KeyCode {
             WinitCode::NumpadSubtract => KeyCode::NumpadSubtract,
             WinitCode::NumpadMultiply => KeyCode::NumpadMultiply,
             WinitCode::NumpadDivide => KeyCode::NumpadDivide,
+            WinitCode::NumpadDecimal => KeyCode::NumpadDecimal,
 
             WinitCode::Minus => KeyCode::Minus,
             WinitCode::Equal => KeyCode::Equal,

@@ -41,6 +41,35 @@ fn test_jx2_hotkeys_mapping() {
 }
 
 #[test]
+fn test_printscreen_numpad_decimal_and_f13_to_f24_mapping() {
+    let cases = [
+        (WinitCode::PrintScreen, KeyCode::PrintScreen),
+        (WinitCode::NumpadDecimal, KeyCode::NumpadDecimal),
+        (WinitCode::F13, KeyCode::F13),
+        (WinitCode::F14, KeyCode::F14),
+        (WinitCode::F15, KeyCode::F15),
+        (WinitCode::F16, KeyCode::F16),
+        (WinitCode::F17, KeyCode::F17),
+        (WinitCode::F18, KeyCode::F18),
+        (WinitCode::F19, KeyCode::F19),
+        (WinitCode::F20, KeyCode::F20),
+        (WinitCode::F21, KeyCode::F21),
+        (WinitCode::F22, KeyCode::F22),
+        (WinitCode::F23, KeyCode::F23),
+        (WinitCode::F24, KeyCode::F24),
+    ];
+
+    for (winit_code, expected_code) in cases {
+        assert_eq!(
+            from_winit_key(PhysicalKey::Code(winit_code)),
+            expected_code,
+            "Mapping failed for {:?}",
+            winit_code
+        );
+    }
+}
+
+#[test]
 fn test_keyboard_pipeline_and_modifiers() {
     let mut pipeline = InputPipeline::new(VirtualCanvas::default(), 800, 600);
 

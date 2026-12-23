@@ -131,6 +131,11 @@ const NAMED_VKS: &[(u8, &str, Option<&str>)] = &[
     (0xBE, ".", None),
     (0xBF, "/", None),
     (0xC0, "`", None),
+    // OEM bracket/backslash/quote keys from legacy VK table (see docs/evidence/lua-4-runtime-shortcuts-and-script-host-commands.md §6).
+    (0xDB, "[", None),
+    (0xDC, "\\", None),
+    (0xDD, "]", None),
+    (0xDE, "'", None),
 ];
 
 fn parse_modifier(token: &str) -> Option<u16> {
