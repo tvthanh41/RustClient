@@ -9606,9 +9606,30 @@ impl ScreenHost {
                         result.redraw = true;
                     }
                 }
-                ScriptHostCommand::SwitchToggle { target, .. } => {
+                ScriptHostCommand::SwitchToggle { target, mode } => {
                     if let Some(world) = self.world.as_mut() {
                         match classify_switch_target(&target) {
+                            SwitchTarget::Pk => {
+                                // Legacy 0x006416f8: 1-arg (None or -1) toggles local pk_mode 0 <-> 1 (!cur);
+                                // 2-arg sends explicit mode via C2S 0x2b sub 0. See docs/evidence/combat-modifiers-chaining-pk-and-proc-lua-parity.md.
+                                let next_mode = match mode {
+                                    None | Some(-1) => {
+                                        let cur = world
+                                            .session
+                                            .sim
+                                            .world
+                                            .local_pk_state()
+                                            .normal_pk_mode()
+                                            .unwrap_or(0);
+                                        u8::from(cur == 0)
+                                    }
+                                    Some(explicit) => (explicit as u8) & 0x0f,
+                                };
+                                world
+                                    .session
+                                    .send_pk_command(jx2_world::build_pk_mode_packet(next_mode, 0));
+                                result.redraw = true;
+                            }
                             SwitchTarget::Run => {
                                 let _ = world.session.toggle_run_mode();
                                 result.redraw = true;

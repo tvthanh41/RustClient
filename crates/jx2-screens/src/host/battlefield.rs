@@ -6,7 +6,7 @@ use std::rc::Rc;
 use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
 use jx2_combat::CastTarget;
 use jx2_protocol::{
-    C2sNotifyEnvelope, C2sNpcCommandSync, C2sPkCommand, ClientPacket, NpcCommandKind, S2cOpenUiSync,
+    C2sNotifyEnvelope, C2sNpcCommandSync, ClientPacket, NpcCommandKind, S2cOpenUiSync,
 };
 use jx2_script::{MouseBindingKind, ScriptHostCommand};
 use jx2_ui::render::PakSpriteSource;
@@ -437,9 +437,18 @@ impl ParityScreenModule for BattlefieldUiState {
                 true
             }
             SCRIPT_BATTLE_TOGGLE_PK => {
-                self.pk_mode = (self.pk_mode + 1) % 3;
+                // Route through jx2_world::build_pk_mode_packet and read authoritative LocalPkState when bound.
+                // See docs/evidence/combat-modifiers-chaining-pk-and-proc-lua-parity.md.
+                let cur = ctx
+                    .session
+                    .sim
+                    .world
+                    .local_pk_state()
+                    .normal_pk_mode()
+                    .unwrap_or(self.pk_mode);
+                self.pk_mode = (cur + 1) % 3;
                 ctx.session
-                    .send_pk_command(C2sPkCommand::switch_mode(self.pk_mode, 0));
+                    .send_pk_command(jx2_world::build_pk_mode_packet(self.pk_mode, 0));
                 self.status_banner = Some(format!("PK mode switched to {}", self.pk_mode));
                 true
             }
@@ -536,7 +545,7 @@ impl ParityScreenModule for BattlefieldUiState {
         screen: &OpenScreen,
         part: &mut DrawList,
         viewport: (i32, i32),
-        _session: &GameSession,
+        session: &GameSession,
         _last_cursor: PointI,
         _metrics: &dyn TextMetrics,
     ) {
@@ -566,7 +575,12 @@ impl ParityScreenModule for BattlefieldUiState {
                 self.faction_id,
                 self.battle_state,
                 self.battle_npc_id,
-                self.pk_mode
+                session
+                    .sim
+                    .world
+                    .local_pk_state()
+                    .normal_pk_mode()
+                    .unwrap_or(self.pk_mode)
             ),
             [255, 226, 150],
         );
@@ -615,7 +629,10 @@ impl ParityScreenModule for BattlefieldUiState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jx2_protocol::{S2cAttributeSetSync, S2cNpcBattleStateSync, S2cPlayerFactionSync};
+    use jx2_protocol::{
+        C2sPkCommand, ProtocolDispatcher, S2cAttributeSetSync, S2cNpcBattleStateSync,
+        S2cPlayerFactionSync, S2cPlayerPkSync, S2cSyncWorld, ServerPacket,
+    };
     use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
     use jx2_ui::{DawnUiShell, LayoutLoader};
     use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -899,5 +916,134 @@ mod tests {
             .drain_outbound_packets()
             .iter()
             .any(|p| matches!(p, ClientPacket::NpcCommandSync(_))));
+    }
+
+    #[test]
+    fn battlefield_pk_toggle_uses_pk_builder_and_reads_local_pk_state() {
+        let Some(mut session) = test_session() else {
+            return;
+        };
+        let mut dispatcher = ProtocolDispatcher::new();
+        let region = jx2_render::RegionCoord::new(67, 77);
+        let sync_world = dispatcher
+            .encode_s2c(&ServerPacket::SyncWorld(S2cSyncWorld {
+                subworld_id: 200,
+                region_id: region.region_id(),
+                weather: 0,
+                reserved: [0; 4],
+            }))
+            .unwrap()
+            .to_vec();
+        assert!(session.feed_network_frame(&sync_world));
+        let player_sync = dispatcher
+            .encode_s2c(&ServerPacket::PlayerNormalSync(Box::new(
+                jx2_protocol::player::S2cPlayerNormalSync {
+                    player_id: 42,
+                    sex: 0,
+                    figure: 1,
+                    level: 20,
+                    camp: 1,
+                    raw_0b: 0,
+                    aux_0c: 0,
+                    exp_low: 0,
+                    exp_high: 0,
+                    stat_15: 0,
+                    stat_17: 0,
+                    stat_19: 0,
+                    stat_1b: 0,
+                    stat_1d: 0,
+                    field_1f: 100,
+                    life: 100,
+                    field_27: 100,
+                    mana: 100,
+                    field_2f: 0,
+                    attr_11_raw: 0,
+                    field_33: 0,
+                    map_x: region.rx * 512 + 256,
+                    map_y: region.ry * 1024 + 512,
+                    state_flags: 0x0001,
+                    bag_silver: 0,
+                    storage_silver: 0,
+                    tong_name: String::new(),
+                    tong_title: String::new(),
+                    tong_field: 0,
+                    tong_flag: 0,
+                    stall_name: String::new(),
+                    name: "BattlePk".to_owned(),
+                    secondary_name: String::new(),
+                    feature_flags: 0,
+                    anti_addiction: jx2_protocol::player::AntiAddictionState::default(),
+                    stat_101: 0,
+                    stat_105: 0,
+                    stat_109: 0,
+                    player_word_ee: 0,
+                    stat_f9: 0,
+                    stat_fd: 0,
+                    tong_name_id: 0,
+                },
+            )))
+            .unwrap()
+            .to_vec();
+        assert!(session.feed_network_frame(&player_sync));
+        let pk_sync = dispatcher
+            .encode_s2c(&ServerPacket::PlayerPkSync(S2cPlayerPkSync::normal_mode(
+                1, 0,
+            )))
+            .unwrap()
+            .to_vec();
+        assert!(session.feed_network_frame(&pk_sync));
+        let _ = session.drain_outbound_packets();
+
+        let mut state = BattlefieldUiState::default();
+        let mut docs = Vec::new();
+        state.default_layouts(&mut docs);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: None,
+            audio: None,
+            last_cursor: PointI::default(),
+            now_ms: 10,
+        };
+        assert!(state.handle_open_target(OpenTarget::Battlefield, "battlefield", &mut ctx));
+
+        let metrics = FixedMetrics { per_char: 7 };
+        let mut draw_list = DrawList::default();
+        let screen = ctx
+            .shell
+            .screens()
+            .first()
+            .expect("battlefield screen open");
+        state.draw_screen_overlay(
+            screen,
+            &mut draw_list,
+            (800, 600),
+            ctx.session,
+            PointI::default(),
+            &metrics,
+        );
+        assert!(draw_list.texts().any(|t| t.text.contains("PK: 1")));
+
+        assert!(state.handle_ui_action(
+            &UiAction::RunScript(SCRIPT_BATTLE_TOGGLE_PK.to_owned()),
+            &mut ctx
+        ));
+        let pkts = ctx.session.drain_outbound_packets();
+        let expected = ClientPacket::Pk(C2sPkCommand::SwitchMode {
+            reserved: 0,
+            pk_state: 2,
+            sub_flag: 0,
+        });
+        assert_eq!(pkts, vec![expected.clone()]);
+        assert_eq!(
+            dispatcher.encode_c2s(&expected).unwrap().as_ref(),
+            [0x2b, 0x06, 0x00, 0x00, 0x00, 0x00, 0x02]
+        );
     }
 }

@@ -105,7 +105,7 @@ impl LocalPkState {
         }
     }
 
-    // TODO(TASK-23-01B): wire pending_spar_invite_npc_id / clear_pending_spar_invite / spar_target_id into host PK UI.
+    // Public API awaiting KUiPK / spar-invite prompt UI.
     #[must_use]
     pub fn pending_spar_invite_npc_id(&self) -> Option<u32> {
         match self {
@@ -266,20 +266,21 @@ impl LocalPkState {
     }
 }
 
-/// Builds a `C2S 0x2B` normal PK mode switch command (`0x0053c250`).
-// TODO(TASK-23-01B): wire build_pk_mode_packet / build_enmity_pk_packet / build_exercise_pk_packet via host PK UI & GameSessionParityExt::send_pk_command (host.rs/game_session.rs are outside SUBAGENT-01).
+/// Builds a `C2S 0x2B` (`sub_cmd = 0`) normal PK mode switch command (`0x0053c250`).
 #[must_use]
 pub const fn build_pk_mode_packet(pk_state: u8, sub_flag: u8) -> C2sPkCommand {
     C2sPkCommand::switch_mode(pk_state, sub_flag)
 }
 
-/// Builds a `C2S 0x2B` enmity PK command (`0x0053c4c0`).
+/// Builds a `C2S 0x2B` (`sub_cmd = 2`) enmity PK command (`0x0053c4c0`).
+// Public API awaiting KUiPK / enmity UI (jx2-social does not depend on jx2-world).
 #[must_use]
 pub const fn build_enmity_pk_packet(target_npc_idx: i32, spar_flag: bool) -> C2sPkCommand {
     C2sPkCommand::apply_enmity(target_npc_idx, spar_flag)
 }
 
-/// Builds a `C2S 0x2B` exercise/spar PK command (`0x0053c640`).
+/// Builds a `C2S 0x2B` (`sub_cmd = 6`) exercise/spar PK command (`0x0053c640`).
+// Public API awaiting KUiPK / spar UI (jx2-social does not depend on jx2-world).
 #[must_use]
 pub const fn build_exercise_pk_packet(target_player: i32, param2: i32) -> C2sPkCommand {
     C2sPkCommand::exercise(target_player, param2)

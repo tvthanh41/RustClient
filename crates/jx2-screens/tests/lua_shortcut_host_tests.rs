@@ -9,8 +9,8 @@ use jx2_nav::{MapRegionRect, ObstacleGrid, WorldPathGraph};
 use jx2_protocol::npc::S2cSyncWorld;
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    C2sNpcImmedCommandSync, ClientPacket, ItemGridCoord, NpcCommandKind, ProtocolDispatcher,
-    S2cItemSync, S2cPlayerShowChat, ServerPacket,
+    C2sNpcImmedCommandSync, C2sPkCommand, ClientPacket, ItemGridCoord, NpcCommandKind,
+    ProtocolDispatcher, S2cItemSync, S2cPlayerPkSync, S2cPlayerShowChat, ServerPacket,
 };
 use jx2_render::{IsometricCamera, WorldMpsCoord};
 use jx2_screens::host::{world_item_layouts, ScreenHost, PLAYER_SOCIAL_MENU_DRAW_TAG};
@@ -887,7 +887,7 @@ fn lua_open_system_dismisses_npc_dialog_and_player_menu_without_desync() {
 
 #[test]
 fn switch_sit_and_horse_reach_session() {
-    assert_eq!(classify_switch_target("pk"), SwitchTarget::Unsupported);
+    assert_eq!(classify_switch_target("pk"), SwitchTarget::Pk);
 
     let vfs = item_vfs();
     let custom_doc = parse_layout(
@@ -1044,5 +1044,193 @@ fn switch_sit_and_horse_reach_session() {
                 param_z: 0,
             }),
         ]
+    );
+}
+
+#[test]
+fn switch_target_pk_hotkeys_and_explicit_mode_queue_c2s_pk_switch_mode() {
+    let vfs = item_vfs();
+    let custom_doc = parse_layout(
+        b"[Main]\n\
+          ._WndType=WndWindow\n\
+          Left=0\n\
+          Top=0\n\
+          Width=200\n\
+          Height=140\n\
+          \n\
+          [BtnPk2]\n\
+          ._WndType=WndButton\n\
+          ._Parent=Main\n\
+          Left=10\n\
+          Top=10\n\
+          Width=110\n\
+          Height=24\n\
+          Script=Switch([[pk]], 2)\n\
+          \n\
+          [BtnPk0]\n\
+          ._WndType=WndButton\n\
+          ._Parent=Main\n\
+          Left=10\n\
+          Top=46\n\
+          Width=110\n\
+          Height=24\n\
+          Script=Switch([[pk]], 0)\n\
+          \n\
+          [BtnPkToggle]\n\
+          ._WndType=WndButton\n\
+          ._Parent=Main\n\
+          Left=10\n\
+          Top=82\n\
+          Width=110\n\
+          Height=24\n\
+          Script=Switch([[pk]], -1)\n",
+        CUSTOM_SCRIPT_PANEL_HASH,
+    );
+    let mut host = world_host_with_extra(&vfs, Some(custom_doc));
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 100,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: 1001,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level: 40,
+            camp: 1,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 100,
+            life: 100,
+            field_27: 0,
+            mana: 0,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 128,
+            map_y: 128,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "Player1001".to_owned(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+    );
+    assert_eq!(
+        host.world_session()
+            .unwrap()
+            .sim
+            .world
+            .local_pk_state()
+            .normal_pk_mode(),
+        Some(0)
+    );
+    let _ = host.world_session_mut().unwrap().drain_outbound_packets();
+
+    let metrics = FixedMetrics { per_char: 8 };
+    let f9 = press_key(&mut host, KeyCode::F9, 10, &metrics);
+    assert!(f9.consumed);
+    let outbound = host.world_session_mut().unwrap().drain_outbound_packets();
+    let expected_on = ClientPacket::Pk(C2sPkCommand::switch_mode(1, 0));
+    assert_eq!(outbound, vec![expected_on.clone()]);
+    assert_eq!(
+        ProtocolDispatcher::new()
+            .encode_c2s(&expected_on)
+            .unwrap()
+            .as_ref(),
+        [0x2b, 0x06, 0x00, 0x00, 0x00, 0x00, 0x01]
+    );
+
+    feed_s2c(
+        &mut host,
+        &ServerPacket::PlayerPkSync(S2cPlayerPkSync::normal_mode(1, 0)),
+    );
+    let _ = host.world_session_mut().unwrap().drain_outbound_packets();
+
+    let _ = host.handle_keyboard_input(
+        PhysicalKey::Code(WinitKeyCode::ControlLeft),
+        ElementState::Pressed,
+        false,
+        None,
+        20,
+        &metrics,
+    );
+    let _ = host.handle_keyboard_input(
+        PhysicalKey::Code(WinitKeyCode::KeyH),
+        ElementState::Pressed,
+        false,
+        None,
+        21,
+        &metrics,
+    );
+    let _ = host.handle_keyboard_input(
+        PhysicalKey::Code(WinitKeyCode::KeyH),
+        ElementState::Released,
+        false,
+        None,
+        22,
+        &metrics,
+    );
+    let _ = host.handle_keyboard_input(
+        PhysicalKey::Code(WinitKeyCode::ControlLeft),
+        ElementState::Released,
+        false,
+        None,
+        23,
+        &metrics,
+    );
+    let ctrl_h_out = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert_eq!(
+        ctrl_h_out,
+        vec![ClientPacket::Pk(C2sPkCommand::switch_mode(0, 0))]
+    );
+
+    let r2 = click_at(&mut host, 60.0, 22.0, 30, &metrics);
+    assert!(r2.consumed);
+    assert_eq!(
+        host.world_session_mut().unwrap().drain_outbound_packets(),
+        vec![ClientPacket::Pk(C2sPkCommand::switch_mode(2, 0))]
+    );
+
+    let r0 = click_at(&mut host, 60.0, 58.0, 40, &metrics);
+    assert!(r0.consumed);
+    assert_eq!(
+        host.world_session_mut().unwrap().drain_outbound_packets(),
+        vec![ClientPacket::Pk(C2sPkCommand::switch_mode(0, 0))]
+    );
+
+    // Local PK state is still 1 from the S2C 0x3A sub 1 above (no local mutation on send).
+    let rt = click_at(&mut host, 60.0, 94.0, 50, &metrics);
+    assert!(rt.consumed);
+    assert_eq!(
+        host.world_session_mut().unwrap().drain_outbound_packets(),
+        vec![ClientPacket::Pk(C2sPkCommand::switch_mode(0, 0))]
     );
 }
