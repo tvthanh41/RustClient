@@ -466,6 +466,65 @@ impl DecodePacket for S2cDoScript {
     }
 }
 
+/// Battlefield rank/report binary sync (`S2C 0x7a`, `z_unpacked.exe 0x004e3fa0 -> CDC 0x7c -> KUiBattle`).
+/// See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cBattleReportSync {
+    pub payload: Vec<u8>,
+}
+
+impl S2cBattleReportSync {
+    pub const OPCODE: u8 = S2cOpcode::DoScript as u8;
+    pub const HEADER_SIZE: usize = 5;
+    pub const MIN_PACKET_SIZE: usize = 6;
+    pub const MAX_PACKET_SIZE: usize = 4096;
+
+    #[must_use]
+    pub fn new(payload: Vec<u8>) -> Self {
+        Self { payload }
+    }
+}
+
+impl GamePacket for S2cBattleReportSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cBattleReportSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        let total_len = Self::HEADER_SIZE + self.payload.len();
+        if total_len < Self::MIN_PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::MIN_PACKET_SIZE,
+                actual: total_len,
+            });
+        }
+        writer.write_s2c_variable_u32_header(
+            Self::OPCODE,
+            total_len,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        writer.write_bytes(&self.payload);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cBattleReportSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let total_len = read_s2c_variable_u32_header(
+            reader,
+            Self::OPCODE,
+            Self::MIN_PACKET_SIZE,
+            Some(Self::MAX_PACKET_SIZE),
+        )?;
+        let payload = reader.read_bytes(total_len - Self::HEADER_SIZE)?.to_vec();
+        Ok(Self { payload })
+    }
+}
+
 /// UI notice / banner sync (`S2C 0x9d`, Fixed 41 B).
 /// Legacy anchor: `z_unpacked.exe 0x004ee0c0` (`char[32]` text + `param1` + `param2` -> `CDC 0xae`).
 #[derive(Debug, Clone, PartialEq, Eq)]
