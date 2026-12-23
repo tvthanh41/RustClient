@@ -155,6 +155,9 @@ impl UiCommonConfig {
             let val = raw_val.trim();
             match section {
                 UiCommonSection::Login => {
+                    if key.is_empty() {
+                        continue;
+                    }
                     cfg.set_login(key, val);
                 }
                 UiCommonSection::Options => {
@@ -163,7 +166,10 @@ impl UiCommonConfig {
                         && key.len() == PREFIX.len() + 2
                         && key[..PREFIX.len()].eq_ignore_ascii_case(PREFIX)
                     {
-                        if let Ok(index) = key[PREFIX.len()..].parse::<usize>() {
+                        if let [tens @ b'0'..=b'9', ones @ b'0'..=b'9'] =
+                            &key.as_bytes()[PREFIX.len()..]
+                        {
+                            let index = usize::from(tens - b'0') * 10 + usize::from(ones - b'0');
                             cfg.set_option(index, u8::from(val != "0" && !val.is_empty()));
                         }
                     }
@@ -442,6 +448,15 @@ mod tests {
         );
         assert_eq!(loaded.get_login("lastgamEsErVeR"), Some("Shiina Eopi"));
 
+        let malformed = "[Login]\n=orphan\nValidKey=ok\n\n\
+                         [Options]\noption_+1=1\noption_ 1=1\noption_1x=1\noption_02=1\n";
+        let parsed_malformed = UiCommonConfig::parse_str(malformed);
+        assert_eq!(parsed_malformed.get_login(""), None);
+        assert_eq!(parsed_malformed.login.len(), 1);
+        assert_eq!(parsed_malformed.get_login("ValidKey"), Some("ok"));
+        assert_eq!(parsed_malformed.option(1), 0);
+        assert_eq!(parsed_malformed.option(2), 1);
+
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -456,7 +471,7 @@ mod tests {
         let mut raw_input = Vec::new();
         raw_input.extend_from_slice(
             b"[Main]\nScheme=Classic\n\n\
-              [Player]\nShowLife=8\nShowName=16\nPK=0,0\nRightSkillId=0\nRightSkillLevel=0\nLeftSkillId=1886\nLeftSkillLevel=7\n\n\
+              [Player]\nShowLife=8\nShowName=16\nPK=0,0\nRightSkillId=1234\nRightSkillLevel=5\nLeftSkillId=1886\nLeftSkillLevel=7\n\n\
               [QuickBar]\nCurLine=0\nbar1=1\nbar2=2\nbar3=3\n\n\
               [ScriptAuto]\nVersion=5\n0=Old(",
         );
@@ -470,6 +485,8 @@ mod tests {
         assert_eq!(parsed.show_life, 8);
         assert_eq!(parsed.show_name, 16);
         assert_eq!(parsed.pk, "0,0");
+        assert_eq!(parsed.right_skill_id, 1234);
+        assert_eq!(parsed.right_skill_level, 5);
         assert_eq!(parsed.left_skill_id, 1886);
         assert_eq!(parsed.left_skill_level, 7);
         assert_eq!(parsed.cur_line, 0);
@@ -493,6 +510,8 @@ mod tests {
         assert_eq!(reloaded.show_life, 8);
         assert_eq!(reloaded.show_name, 16);
         assert_eq!(reloaded.pk, "0,0");
+        assert_eq!(reloaded.right_skill_id, 1234);
+        assert_eq!(reloaded.right_skill_level, 5);
         assert_eq!(reloaded.left_skill_id, 1886);
         assert_eq!(reloaded.left_skill_level, 7);
         assert_eq!(reloaded.cur_line, 0);
@@ -501,6 +520,39 @@ mod tests {
         assert_eq!(reloaded.bar3, 3);
         assert_eq!(reloaded.script_auto_raw, replacement_script_auto);
         assert_eq!(reloaded.extra_sections_raw, expected_extra);
+
+        let mut overwritten = reloaded;
+        overwritten.bar2 = 42;
+        overwritten
+            .save_atomic(&path)
+            .expect("overwrite UiConfig.ini");
+        assert!(!tmp_path.exists(), "leftover .tmp file after overwrite");
+        let reloaded_after_overwrite =
+            RoleUiConfig::load(&path).expect("reload overwritten UiConfig.ini");
+        assert_eq!(reloaded_after_overwrite.bar2, 42);
+        assert_eq!(reloaded_after_overwrite.right_skill_id, 1234);
+        assert_eq!(reloaded_after_overwrite.right_skill_level, 5);
+
+        let mut bom_crlf = vec![0xEF, 0xBB, 0xBF];
+        for &b in &raw_input {
+            if b == b'\n' {
+                bom_crlf.push(b'\r');
+            }
+            bom_crlf.push(b);
+        }
+        let parsed_bom = RoleUiConfig::parse_bytes(&bom_crlf);
+        assert_eq!(parsed_bom.scheme, "Classic");
+        assert_eq!(parsed_bom.show_life, 8);
+        assert_eq!(parsed_bom.show_name, 16);
+        assert_eq!(parsed_bom.pk, "0,0");
+        assert_eq!(parsed_bom.right_skill_id, 1234);
+        assert_eq!(parsed_bom.right_skill_level, 5);
+        assert_eq!(parsed_bom.left_skill_id, 1886);
+        assert_eq!(parsed_bom.left_skill_level, 7);
+        assert_eq!(parsed_bom.cur_line, 0);
+        assert_eq!(parsed_bom.bar1, 1);
+        assert_eq!(parsed_bom.bar2, 2);
+        assert_eq!(parsed_bom.bar3, 3);
 
         let _ = fs::remove_dir_all(&dir);
     }
