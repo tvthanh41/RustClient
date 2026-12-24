@@ -4,7 +4,7 @@
 - **Sources:** `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (`19,681,280` bytes, SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`), `D:\Games\Volam\Client-2021-Offline-Original\data\*.pak` (`settings.pak`, `settings_c.pak`, `shiina.pak`, `update_c.pak`, `ui.pak`, `maps.pak`), RustClient workspace @ `fb3cf64` (`feat/FEAT-23-full-legacy-parity`)
 - **Confidence:** `observed` (disassembly of `z_unpacked.exe`, PAK hash/size/section verification, and Rust workspace source scans); `derived` for task boundary assignments
 - **Reproduce:** See §10 PowerShell + `objdump` + PAK verification commands
-- **Used by:** `R-14`, `TASK-12-07-01`, `TASK-12-07-02`, `TASK-12-07-03`, `TASK-15-45`
+- **Used by:** `R-14`, `TASK-12-07-01`, `TASK-12-07-02`, `TASK-12-07-03`, `TASK-15-45-01`, `TASK-15-45-02`, `TASK-15-45-03`
 
 ---
 
@@ -130,7 +130,7 @@
 ## 9. Output Task Boundary Assignments (Derived)
 
 - **`TASK-12-07` (`FEAT-12`, depends on `TASK-12-06`):** `ExtractedMap` cell weights/region IDs + trailing region graph (`0x5f9890`/`0x5f8f10`), A* O(1) reachability pre-check + `dx^2 + dy^2 > 200` centroid routing + legacy cell-weight edge costs (`0x5f82ef`/`0x5f8339`), typed `MapTrafficKind::Sprite`, and `KObj` dynamic obstacle wiring (`KRegion::AddObj`/`RemoveObj` + `overlay_region` preservation).
-- **`TASK-15-45` (`FEAT-15`, depends on `TASK-12-07`):** `WorldSearchCatalog::from_vfs` + all-118-section `map_links.ini`, `WorldMapSearchState`/`sync_world_map_search_widgets` + `0x711f02..0x711f41` click coordinate mapping, `MapTrafficEntry` & regional hotspot rendering/hit-testing + `KUiWorldmapButton` hover tooltips, `MinimapControlState` + 8 orphaned script handlers, and PAK-backed `KUiInputPos` (`0xbbf575a6`).
+- **`TASK-15-45-01..03` (`FEAT-15`, depends on `TASK-12-07-01`):** `WorldSearchCatalog::from_vfs` + all-118-section `map_links.ini`, `WorldMapSearchState`/`sync_world_map_search_widgets` + `0x711f02..0x711f41` click coordinate mapping, `MapTrafficEntry` & regional hotspot rendering/hit-testing + `KUiWorldmapButton` hover tooltips, `MinimapControlState` + 8 orphaned script handlers, and PAK-backed `KUiInputPos` (`0xbbf575a6`).
 
 ---
 
