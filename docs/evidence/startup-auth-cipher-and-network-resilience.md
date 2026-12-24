@@ -23,7 +23,7 @@
   - `objdump -d -M intel --start-address=0x10003580 --stop-address=0x10003840 D:\Games\Volam\Client-2021-Offline-Original\rainbow.dll` (`CSocketClient::WaitForCipher`)
   - `objdump -d -M intel --start-address=0x1000B140 --stop-address=0x1000B3C0 D:\Games\Volam\Client-2021-Offline-Original\rainbow.dll` (`ConnectSecurity` `ACCOUNT_BEGIN` / `EASYCRYPT_ACCOUNT_BEGIN`)
   - `objdump -p D:\Games\Volam\Client-2021-Offline-Original\rainbow.dll` (`WS2_32.dll` ordinal imports `11` `inet_addr`, `52` `gethostbyname`)
-- **Used by:** [R-18A](../tasks/RESEARCH/R-18A.md), [TASK-04-07-01](../tasks/FEAT-04/Task-04-07-01.md), [TASK-04-07-02](../tasks/FEAT-04/Task-04-07-02.md), [TASK-15-48](../tasks/FEAT-15/Task-15-48.md)
+- **Used by:** [R-18A](../tasks/RESEARCH/R-18A.md), [TASK-04-07-01](../tasks/FEAT-04/Task-04-07-01.md), [TASK-04-07-02](../tasks/FEAT-04/Task-04-07-02.md), [TASK-15-48-01](../tasks/FEAT-15/Task-15-48-01.md), [TASK-15-48-02](../tasks/FEAT-15/Task-15-48-02.md), [TASK-15-48-03](../tasks/FEAT-15/Task-15-48-03.md), [TASK-15-48-04](../tasks/FEAT-15/Task-15-48-04.md)
 
 ## Claim-by-Claim Verdict Summary
 
@@ -127,7 +127,7 @@
 | :--- | :--- | :--- |
 | `NetworkSession` heartbeat/Drop leaks & `connect_host` DNS | `TASK-04-07-01` (`FEAT-04`) | In scope |
 | Bishop 2FA (`0x8a`/`0x5d`/`0x5e`) & AntiPlug (`C2S 0x49`) codecs | `TASK-04-07-02` (`FEAT-04`) | In scope |
-| DNS `ServerEndpoint`, `KUiLogo`/`KUiLoading`, `KUiInputDynamicPassword`, `KUiAntiPlug`, GameServer timeout + disconnect modal | `TASK-15-48` (`FEAT-15`) | In scope |
+| DNS `ServerEndpoint` & `SessionSecurityMode` (`TASK-15-48-01`), `KUiLogo`/`KUiLoading` (`TASK-15-48-02`), `KUiInputDynamicPassword` & `KUiAntiPlug` (`TASK-15-48-03`), GameServer timeout + disconnect modal (`TASK-15-48-04`) | `TASK-15-48-01..04` (`FEAT-15`) | In scope |
 | `handshake.rs` `Mode != 0` rejection | Legacy parity (no task) | Keep as-is (`TASK-04-07-01` adds only a comment) |
 | `*_SRD` hidden widgets in `login.rs:1035-1049` | Legacy parity (no task) | Keep hidden |
 | `ConnectInfoStage::AccountAction`, realm paging, mini-keyboard | `TASK-15-33` (`R-04`) | Excluded |
@@ -140,4 +140,7 @@
 - [R-18A](../tasks/RESEARCH/R-18A.md) — research record (`U-GAP-8` Auth/Cipher slice resolved; `U-GAP-8` 100% closed across `R-17` + `R-18A`).
 - [TASK-04-07-01](../tasks/FEAT-04/Task-04-07-01.md) — `jx2-net` heartbeat/Drop task cleanup, `NetworkSession::connect_host` DNS connect, and `handshake.rs` `Mode != 0` parity comment.
 - [TASK-04-07-02](../tasks/FEAT-04/Task-04-07-02.md) — `jx2-protocol` Bishop 2FA (`0x8a`/`0x5d`/`0x5e`) & AntiPlug (`C2S 0x49`) protocol codecs.
-- [TASK-15-48](../tasks/FEAT-15/Task-15-48.md) — DNS endpoints (`connectings.ini`), `KUiLogo`/`KUiLoading`, Bishop 2FA (`KUiInputDynamicPassword`), AntiPlug (`KUiAntiPlug`), and GameServer timeout/disconnect resilience.
+- [TASK-15-48-01](../tasks/FEAT-15/Task-15-48-01.md) — DNS endpoints (`connectings.ini`) and `SessionSecurityMode`.
+- [TASK-15-48-02](../tasks/FEAT-15/Task-15-48-02.md) — `KUiLogo` boot splash and `KUiLoading` world-entry overlay.
+- [TASK-15-48-03](../tasks/FEAT-15/Task-15-48-03.md) — Bishop 2FA (`KUiInputDynamicPassword`) and AntiPlug (`KUiAntiPlug`).
+- [TASK-15-48-04](../tasks/FEAT-15/Task-15-48-04.md) — GameServer receive-idle timeout and disconnect resilience.
