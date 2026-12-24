@@ -555,7 +555,7 @@ See [`docs/evidence/guild-tong-city-melee-salary-contract.md`](guild-tong-city-m
    - `KUiTongBox` has `0` RTTI hits in `z_unpacked.exe`; guild storage (`ROOM_GUILD_BOX = 19`) reuses the storage container UI/flow.
    - `DismissTong` (`0x11`) & `TransRes*` (`0x16`/`0x17`) are confirmed 20 B server NO-OP stubs (`SO2GameSvrD` `leave; ret`); rejecting them matches the 2021 server.
    - Party `BtnHelp`/`ScrollUp`/`ScrollDown`/`ScrollNearby_Btn` (`host/party.rs:151-156`) having `script = None` is NOT a defect — they are live-wired via `legacy_widget_hits` (`:1971-1994`); `KUiTeamOverview::WndProc` (`0x0067d460..0x0067d570`) only handles LeftClick whisper (`0x68a160`/`0x675880`) and Ctrl+LeftClick (`0x67d150`), with no legacy right-click context menu.
-3. **Output tasks:** `TASK-17-13`, `TASK-17-14` (`FEAT-17`), `TASK-15-43` (`FEAT-15`).
+3. **Output tasks:** `TASK-17-13-01..02`, `TASK-17-14` (`FEAT-17`), `TASK-15-43` (`FEAT-15`).
 
 ---
 
