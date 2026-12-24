@@ -1,6 +1,6 @@
 # TASK-22-50A: Add F3 Tab 1 protocol codecs (`S2C 0x5e`/`0x87`/`0xa4`/`0x32`/`0x33`, `C2S 0x46` framing fix, `0x26/0x0d`), `title.txt` loader, and `U-3` Reborn sync
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, `U-F3T-1` & `U-3` resolution: missing F3 Tab 1 & reborn sync)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 3.5h — stop and re-plan before exceeding 5h

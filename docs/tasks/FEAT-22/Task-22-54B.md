@@ -1,6 +1,6 @@
 # TASK-22-54B: Fix `Effect3eFile` `+0x44` `.SPR` parsing across all 6 emitter types, resolve `\image\effect\sfx\` & comma-delimited SFX paths, and remove synthetic cyan `BladeTrail`
 
-- **Status:** [ ] Planned
+- **Status:** [x] Completed
 - **Origin:** Planned (FEAT-22, skill/missile placeholder square & cyan blade-trail remediation)
 - **Branch:** feat/FEAT-22-live-client-playability-remediation
 - **Estimate:** 2h — stop and re-plan before exceeding 3h
