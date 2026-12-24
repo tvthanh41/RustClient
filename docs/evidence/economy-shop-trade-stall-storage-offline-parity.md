@@ -10,7 +10,7 @@
   - Offline trade anchors: RTTI `.?AVKUiOfflineTrade@@` at `0x008fd820`, `CDC 0x8c` at `0x00634ed0`, `OpenWindow 0x006b9a10`, `CloseWindow 0x006b8b50`, layout `\ui\第三版\提交物品框_小.ini` at `0x008920bc`, `OperationRequest(0x37, ...)` at `0x006b8bae`/`0x006b91cb`/`0x006b92ac`/`0x006b9a8a`, server `KPlayerOfflineTrade::dwOfflineTradeScriptID` at `0x00432023`, Lua `ListOfflineTradeItem`/`AddOfflineTradeItem`/`GetOfflineTradeItem`/`Want2AddOfflineTradeItem` at `0x01363f01..0x0154d112`
   - Auction Rule 8 double-negation scan: ASCII + UTF-16LE scan of all 28 binaries in `D:\Games\Volam\Client-2021-Offline-Original\*.{exe,dll}`, `z_unpacked.exe`, and `SO2GameSvrD_unpacked.bin` for `auction`, `auctionpad`, `KUiAuction`
   - Workspace audit: `rg` over `crates/**` for `validate_buy_with_coin`, `estimate_repair_price`, `send_identify_item`, `KUiTradeConfirmSeparate`, `KUiItemLockOp`, `pending_repair_cost_copper`, `KUiOfflineTrade`, `auctionpad`
-- **Used by:** `R-08B`, `TASK-14-15-01`, `TASK-14-15-02`, `TASK-15-40`, `TASK-16-08`, `TASK-17-11`
+- **Used by:** `R-08B`, `TASK-14-15-01`, `TASK-14-15-02`, `TASK-15-40`, `TASK-16-08`, `TASK-17-11-01`, `TASK-17-11-02`
 
 ---
 
@@ -51,7 +51,7 @@
 - **Observed source anchors:**
   - `crates/jx2-screens/src/host/trade.rs:30-37, 395-409, 487-504, 1350-1369` hides all 6 Yinpiao widgets (`YinPiaoTrade` `z_unpacked.exe 0x008634d8..0x00896280`), hides 4 carry fields (`TxtOtherCarryLabel`, `TxtOtherCarry`, `TxtSelfCarryLabel`, `TxtSelfCarry`), and disables `BtnHelp`.
   - All 7 extra-currency helpers in `crates/jx2-app/src/trade.rs:341-397, 502-521` (`set_extra_currency_balances`, `set_extra_offer`, `set_self_high_yinpiao`, `set_self_low_yinpiao`, `set_self_special_currency`, `on_partner_high_yinpiao_changed`, `on_partner_low_yinpiao_changed`, `on_partner_special_currency_changed`) have **0** production callers.
-- **Cross-task boundary:** Routed to `TASK-17-11` (`FEAT-17`).
+- **Cross-task boundary:** Routed to `TASK-17-11-01` (`FEAT-17`).
 
 ### Claim 5 — Stall disabled buttons & partial-stack steppers
 
@@ -60,7 +60,7 @@
   - `crates/jx2-screens/src/host/stall.rs:278-281` disables `BtnViewMessage`/`BtnHelp` (`z_unpacked.exe 0x006e2a31`).
   - `crates/jx2-screens/src/host/stall.rs:296-299` disables `BtnLeftMessage`/`BtnHelp` (`0x006e3407`).
   - `crates/jx2-screens/src/host/stall.rs:309-346` hides count steppers on price/buy modals — `C2S 0x45` `StallBuy` is fixed 13 bytes `[0x45, seller_dw_id:u32, item_id:u32, expected_price:u32]` with no count field (`docs/evidence/trade-stall-screen-contract.md:182`), so hiding partial-stack steppers matches the wire contract.
-- **Cross-task boundary:** Message/help buttons routed to `TASK-17-11` (`FEAT-17`); steppers remain hidden.
+- **Cross-task boundary:** Message/help buttons routed to `TASK-17-11-02` (`FEAT-17`); steppers remain hidden.
 
 ### Claim 6 — Storage disabled buttons, orphaned `KUiTradeConfirmSeparate` & `KUiItemLockOp`, F4 ext-bag
 
@@ -136,5 +136,6 @@
   - `TASK-14-15` (`FEAT-14`): Wire Storage split (`KUiTradeConfirmSeparate`), F4 `BtnSeparateItem`, `KUiItemLockOp` (`C2S 0x54` ops `0x02..0x0b`), and permission fields (`player_state_ae` / `item_flag_c00`).
   - `TASK-15-40` (`FEAT-15`): Replace `EquipShop` synthetic overlay with native `\ui\第三版\黑店.ini` matrix & implement `KUiOfflineTrade` (`OpenUiSync 0x0f`, `提交物品框_小.ini`).
   - `TASK-16-08` (`FEAT-16`): Wire merchant coin purchases (`validate_buy_with_coin`), live repair price estimation & `JudgeBtn` (`C2S 0x2d` IdentifyItem).
-  - `TASK-17-11` (`FEAT-17`): Wire Trade Yinpiao extra currency, carry fields, `BtnHelp` & stall message controls (`BtnViewMessage`/`BtnLeftMessage`).
+  - `TASK-17-11-01` (`FEAT-17`): Wire Trade Yinpiao extra currency & `KUiTrade` `BtnHelp` (carry placeholders remain hidden).
+  - `TASK-17-11-02` (`FEAT-17`): Enable Stall message/help controls (`BtnViewMessage`/`BtnLeftMessage`/`BtnHelp`).
 - **Refuted:** Auction House (`auctionpad.ini`) -> no task.
