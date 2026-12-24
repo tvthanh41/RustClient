@@ -4,7 +4,7 @@
 - **Date:** `2026-12-16`
 - **Confidence:** `observed` (disassembly of `z_unpacked.exe`, RTTI vtable/INI recovery, PAK hash scans across all 15 PAKs, and Rust source inspection).
 - **Reproduce:** `objdump -d -M intel` on `KCoreShell` (`vtbl 0x00860d84`: `GetGameData 0x0040eb70 / jt 0x004146f4`, `OperationRequest 0x00417780 / jt 0x0041ca88`, `vtbl+0x50 0x0041e560 / jt 0x00421668`), `S2C 0x34` tag `0x32` (`0x004e7cf6 -> KPlayerMomentum::SetMomentum 0x005aa600 -> CDC 0x0f @ 0x00632f45 -> KUiMomentum::OpenWindow 0x0070a620`), `KPlayerMeridian` (`0x0051da00..0x0051e0b0`), `KPlayerCollection` (`S2C 0x92 0x005cb820..0x005cba50`, `C2S 0x64 0x00507f80..0x00508160`), `S2C 0xa4` (`KPlayerCharm 0x0053d2d0 -> 0x0053cf60/0x0053d060/0x0053d120 -> CDC 0xc0`), `KFairManager` (`0x005b10f0`), `C2S 0x26` (`0x0050bd80`), `C2S 0x55` (`0x0050bdf0`), plus `g_FileNameHash` scan across all 15 PAKs.
-- **Used by:** `R-11`, `TASK-11-10-01`, `TASK-11-10-02`, `TASK-11-10-03`, `TASK-14-16-01`, `TASK-14-16-02`, `TASK-14-16-03`, `TASK-14-16-04`, `TASK-15-41`.
+- **Used by:** `R-11`, `TASK-11-10-01`, `TASK-11-10-02`, `TASK-11-10-03`, `TASK-14-16-01`, `TASK-14-16-02`, `TASK-14-16-03`, `TASK-14-16-04`, `TASK-15-41-01`, `TASK-15-41-02`, `TASK-15-41-03`.
 
 ---
 
@@ -75,10 +75,10 @@ All 14 progression INIs verified present in `D:\Games\Volam\Client-2021-Offline-
 
 | Defect | Location | Legacy contract | Owner |
 | :--- | :--- | :--- | :--- |
-| `SCRIPT_CHAT_TOGGLE_MERIDIAN` / `BtnMeridian` unreachable | `crates/jx2-screens/src/host/chat.rs:46,242,471-518`; `handle_chat_script_action` has 0 callers in `host.rs` (`chat.rs:292,306,470` `TODO(FEAT-23-STAGE2)`) | Chat `BtnMeridian` opens `KUiMeridian` (`\ui\第三版\经脉界面.ini` `0xe044acb4`) | `TASK-15-41` |
-| `"fair"` routed to Meridian | `crates/jx2-screens/src/script_bridge.rs:249` (`("fair", OpenTarget::Meridian)`) | Fair opens `KUiFair` (`\ui\第三版\fair.ini` `0x8be35454`) | `TASK-15-41` |
-| `LevelUpFairBtn` routed to Meridian | `crates/jx2-screens/src/host/meridian.rs:586` (`SCRIPT_F3_LEVEL_UP_FAIR => self.handle_open_target(OpenTarget::Meridian, "Fair", ctx)`) | F3 `LevelUpFairBtn` opens `KUiFair` | `TASK-15-41` |
-| `"charm"` routed to `OpenTarget::ParadeItem` | `crates/jx2-screens/src/script_bridge.rs:257` (`("charm", OpenTarget::ParadeItem)`) | Charm opens `KUiCharmFrame` (`\ui\第三版\m魅力-框架.ini` `0xddac3226`) | `TASK-15-41` |
+| `SCRIPT_CHAT_TOGGLE_MERIDIAN` / `BtnMeridian` unreachable | `crates/jx2-screens/src/host/chat.rs:46,242,471-518`; `handle_chat_script_action` has 0 callers in `host.rs` (`chat.rs:292,306,470` `TODO(FEAT-23-STAGE2)`) | Chat `BtnMeridian` opens `KUiMeridian` (`\ui\第三版\经脉界面.ini` `0xe044acb4`) | `TASK-15-41-01` |
+| `"fair"` routed to Meridian | `crates/jx2-screens/src/script_bridge.rs:249` (`("fair", OpenTarget::Meridian)`) | Fair opens `KUiFair` (`\ui\第三版\fair.ini` `0x8be35454`) | `TASK-15-41-01` |
+| `LevelUpFairBtn` routed to Meridian | `crates/jx2-screens/src/host/meridian.rs:586` (`SCRIPT_F3_LEVEL_UP_FAIR => self.handle_open_target(OpenTarget::Meridian, "Fair", ctx)`) | F3 `LevelUpFairBtn` opens `KUiFair` | `TASK-15-41-01` |
+| `"charm"` routed to `OpenTarget::ParadeItem` | `crates/jx2-screens/src/script_bridge.rs:257` (`("charm", OpenTarget::ParadeItem)`) | Charm opens `KUiCharmFrame` (`\ui\第三版\m魅力-框架.ini` `0xddac3226`) | `TASK-15-41-01` |
 
 ---
 

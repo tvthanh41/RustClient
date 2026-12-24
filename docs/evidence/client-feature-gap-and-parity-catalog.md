@@ -524,7 +524,7 @@ See [`docs/evidence/character-progression-systems-parity.md`](character-progress
    - Pet roster S2C uses `KPlayerTask` (already implemented at `game_session.rs:3775`, 6 F3 C2S ops wired); Claim 1 lists 7 pet tables (catalog §4.5 counts 7 Pet + 2 Gu = 9); missing Pet UI is `KUiPetBook`/`KUiPetCompose`.
    - No `KUiGu*` RTTI screen exists in `z_unpacked.exe`; `gu_setting.ini` & `gu_matrix_title.txt` are loaded at startup (`0x00557390`, caller `0x004cd22d`).
    - `0x6890f23a` (`m魅力-排名.ini`) is `KUiCharmRank` (not `KUiCharmPage`, which is the abstract base class).
-3. **Output tasks:** `TASK-11-10` (`FEAT-11`), `TASK-14-16` (`FEAT-14`), `TASK-15-41` (`FEAT-15`).
+3. **Output tasks:** `TASK-11-10` (`FEAT-11`), `TASK-14-16` (`FEAT-14`), `TASK-15-41-01..03` (`FEAT-15`).
 
 ---
 
