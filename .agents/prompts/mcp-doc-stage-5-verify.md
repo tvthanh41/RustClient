@@ -31,7 +31,7 @@ OUTPUTS: `{{OUTPUT_FILE}}` (create or overwrite).
 CHECKS (simulate execution across ALL slices; do not rewrite the docs):
 1. Compile & Test Harness: every literal Rust block (production AND test snippets, including constructors and test helpers) against live and declared types, signatures, visibility, imports, and `use` paths. Check `--lib` (no `cfg(test)`) separately from test builds for `dead_code`/`unused_imports` and external `tests/` `pub` visibility.
 2. Cross-Slice & Upstream Contracts: verify later slices use earlier slices' exact declared APIs; verify every removed, renamed, or behavior-changed item updates all live AND upstream `Depends on` call-sites and tests.
-3. Tests & UI: apply the shared checks below. Verify every `--test` target exists or is created, and every UI test cell is unoccluded per `## PAK/INI Facts`.
+3. Tests & UI: apply the shared checks below. Verify every `--test` target exists or is created, every chosen test harness/constructor actually initializes all subsystems the test asserts (layouts, widget bindings, VFS/PAK mounts), and every UI test cell is unoccluded per `## PAK/INI Facts`.
 4. Hygiene: `Goal`, `Steps`, `Do NOT touch`, and `Done when` do not contradict each other; scoped verification only with valid PowerShell `Run:`/`Expect:`.
 {{FINAL_CHECKS}}
 
