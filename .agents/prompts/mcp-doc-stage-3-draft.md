@@ -1,6 +1,6 @@
 # Stage 2 — Draft One Slice (writes exactly one task doc)
 
-One call per slice in `DRAFT_ORDER`. For `UPDATE` the single slice is the original task file, edited in place. Independent slices whose dependencies are already drafted may run in parallel (max 4 tabs).
+One call per slice in `DRAFT_ORDER`, run strictly sequentially (one slice at a time). For `UPDATE` the single slice is the original task file, edited in place.
 
 ## Placeholder guide
 

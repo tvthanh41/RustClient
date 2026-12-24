@@ -84,7 +84,7 @@ PLAN_FILE: {{WORK_DIR}}/02-plan.md (<N> lines)
 COUNTS: ok=<n> stale=<n> missing=<n> new=<n> upstream=<n> unverifiable=<n>
 SLICES:
 - <TASK-ID> -> <path> [Complexity] (Depends on: ...) — or None if READY
-DRAFT_ORDER: <slice IDs in dependency order; use -> for dependent slices and || ONLY for slices with no mutual Depends on edge, or None>
+DRAFT_ORDER: <slice IDs in sequential dependency order, e.g. TASK-XX-YY-01 -> TASK-XX-YY-02, or None>
 XREF_FILES:
 - <path, or None>
 QUESTIONS:
