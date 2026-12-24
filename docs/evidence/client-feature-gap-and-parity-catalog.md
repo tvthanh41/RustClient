@@ -623,7 +623,7 @@ See [`docs/evidence/cosmetics-dds-spr-and-3d-ui-preview-contract.md`](cosmetics-
 4. **Claim 1/2 DDS `.spr` corpus census:**
    - `decode_dds` (`crates/jx2-render/src/spr.rs:658-778`), `external_dds_path` (`:570-599`), and `decode_external_dds_frame` (`:602-649`) have `0` external production callers; all 4 production `.spr` decode sites reject/fail `is_dds_spr()`.
    - Shipped 2021 PAK census across 8 archives (`ui`, `uimage`, `spr`, `image`, `resource`, `maps`, `update_c`, `shiina`) sampled **`4,355` classic `.spr` (`bNewSpr == 0`)**, **`0` DDS `.spr` (`bNewSpr != 0`)**, and **`0` standalone `.dds` files**. A unified `decode_frame_with_vfs` seam closes the 4 rejection sites cleanly.
-5. **Output tasks:** `TASK-07-11` (`FEAT-07`), `TASK-10-19` (`FEAT-10`), `TASK-15-46` (`FEAT-15`).
+5. **Output tasks:** `TASK-07-11` (`FEAT-07`), `TASK-10-19` (`FEAT-10`), `TASK-15-46-01..03` (`FEAT-15`).
 
 ---
 

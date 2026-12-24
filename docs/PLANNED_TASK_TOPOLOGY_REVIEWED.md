@@ -20,9 +20,9 @@ Reproduce: for each Planned file, `git log --diff-filter=A --follow -- <file>` (
 
 ## 2. Totals
 
-- Planned task docs (header `[ ] Planned`, excluding non-task reports such as `Task-08-07-report.md`): **155** (all match `MASTER_TASK_INDEX.md`)
-- Already reviewed: **146** (9 direct-harden + 135 by-split + 2 by-split/MCP-only)
-- Still needs doc review: **9** — [`docs/PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md`](PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md)
+- Planned task docs (header `[ ] Planned`, excluding non-task reports such as `Task-08-07-report.md`): **157** (all match `MASTER_TASK_INDEX.md`)
+- Already reviewed: **149** (9 direct-harden + 138 by-split + 2 by-split/MCP-only)
+- Still needs doc review: **8** — [`docs/PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md`](PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md)
 
 ### Per-feature summary
 
@@ -39,7 +39,7 @@ Reproduce: for each Planned file, `git log --diff-filter=A --follow -- <file>` (
 | FEAT-12 | 4 | 4 | 0 |
 | FEAT-13 | 10 | 10 | 0 |
 | FEAT-14 | 13 | 13 | 0 |
-| FEAT-15 | 56 | 51 | 5 |
+| FEAT-15 | 58 | 54 | 4 |
 | FEAT-16 | 4 | 2 | 2 |
 | FEAT-17 | 7 | 5 | 2 |
 | FEAT-18 | 5 | 5 | 0 |
@@ -77,17 +77,17 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | L4 | [TASK-05-17-04](tasks/FEAT-05/Task-05-17-04.md); [TASK-07-11-01](tasks/FEAT-07/Task-07-11-01.md); [TASK-07-11-02](tasks/FEAT-07/Task-07-11-02.md); [TASK-10-17-02](tasks/FEAT-10/Task-10-17-02.md); [TASK-11-09-02](tasks/FEAT-11/Task-11-09-02.md); [TASK-13-22-05](tasks/FEAT-13/Task-13-22-05.md); [TASK-15-28-02](tasks/FEAT-15/Task-15-28-02.md); [TASK-15-32](tasks/FEAT-15/Task-15-32.md); [TASK-15-33-01](tasks/FEAT-15/Task-15-33-01.md); [TASK-15-37-01](tasks/FEAT-15/Task-15-37-01.md); [TASK-15-37-02](tasks/FEAT-15/Task-15-37-02.md); [TASK-15-37-03](tasks/FEAT-15/Task-15-37-03.md); [TASK-18-12-04](tasks/FEAT-18/Task-18-12-04.md) |
 | L5 | [TASK-02-04-03](tasks/FEAT-02/Task-02-04-03.md); [TASK-05-18-01](tasks/FEAT-05/Task-05-18-01.md); [TASK-06-08-01](tasks/FEAT-06/Task-06-08-01.md); [TASK-07-11-03](tasks/FEAT-07/Task-07-11-03.md); [TASK-10-18-01](tasks/FEAT-10/Task-10-18-01.md); [TASK-10-18-02](tasks/FEAT-10/Task-10-18-02.md); [TASK-11-09-03](tasks/FEAT-11/Task-11-09-03.md); [TASK-14-11-01](tasks/FEAT-14/Task-14-11-01.md); [TASK-15-29-01](tasks/FEAT-15/Task-15-29-01.md); [TASK-15-33-02](tasks/FEAT-15/Task-15-33-02.md); [TASK-15-34-01](tasks/FEAT-15/Task-15-34-01.md); [TASK-15-35-01](tasks/FEAT-15/Task-15-35-01.md); [TASK-15-35-03](tasks/FEAT-15/Task-15-35-03.md); [TASK-15-36-01](tasks/FEAT-15/Task-15-36-01.md); [TASK-15-36-02](tasks/FEAT-15/Task-15-36-02.md) |
 | L6 | [TASK-05-18-02](tasks/FEAT-05/Task-05-18-02.md); [TASK-06-08-02](tasks/FEAT-06/Task-06-08-02.md); [TASK-06-08-04](tasks/FEAT-06/Task-06-08-04.md); [TASK-07-11-04](tasks/FEAT-07/Task-07-11-04.md); [TASK-10-19-01](tasks/FEAT-10/Task-10-19-01.md); [TASK-14-11-02](tasks/FEAT-14/Task-14-11-02.md); [TASK-15-29-02](tasks/FEAT-15/Task-15-29-02.md); [TASK-15-33-03](tasks/FEAT-15/Task-15-33-03.md); [TASK-15-34-02](tasks/FEAT-15/Task-15-34-02.md); [TASK-15-36-03](tasks/FEAT-15/Task-15-36-03.md); [TASK-15-38-01](tasks/FEAT-15/Task-15-38-01.md) |
-| L7 | [TASK-05-18-03](tasks/FEAT-05/Task-05-18-03.md); [TASK-06-08-03](tasks/FEAT-06/Task-06-08-03.md); [TASK-10-19-02](tasks/FEAT-10/Task-10-19-02.md); [TASK-13-20-01](tasks/FEAT-13/Task-13-20-01.md); [TASK-14-12-02](tasks/FEAT-14/Task-14-12-02.md); [TASK-15-30-01](tasks/FEAT-15/Task-15-30-01.md); [TASK-15-34-03](tasks/FEAT-15/Task-15-34-03.md); [TASK-15-36-04](tasks/FEAT-15/Task-15-36-04.md); [TASK-15-38-02](tasks/FEAT-15/Task-15-38-02.md); [TASK-15-48-02](tasks/FEAT-15/Task-15-48-02.md) |
+| L7 | [TASK-05-18-03](tasks/FEAT-05/Task-05-18-03.md); [TASK-06-08-03](tasks/FEAT-06/Task-06-08-03.md); [TASK-10-19-02](tasks/FEAT-10/Task-10-19-02.md); [TASK-13-20-01](tasks/FEAT-13/Task-13-20-01.md); [TASK-14-12-02](tasks/FEAT-14/Task-14-12-02.md); [TASK-15-30-01](tasks/FEAT-15/Task-15-30-01.md); [TASK-15-34-03](tasks/FEAT-15/Task-15-34-03.md); [TASK-15-36-04](tasks/FEAT-15/Task-15-36-04.md); [TASK-15-38-02](tasks/FEAT-15/Task-15-38-02.md); [TASK-15-46-01](tasks/FEAT-15/Task-15-46-01.md); [TASK-15-48-02](tasks/FEAT-15/Task-15-48-02.md) |
 | L8 | [TASK-05-19-01](tasks/FEAT-05/Task-05-19-01.md); [TASK-10-20-01](tasks/FEAT-10/Task-10-20-01.md); [TASK-13-20-02](tasks/FEAT-13/Task-13-20-02.md); [TASK-14-15-01](tasks/FEAT-14/Task-14-15-01.md); [TASK-15-30-02](tasks/FEAT-15/Task-15-30-02.md); [TASK-15-36-05](tasks/FEAT-15/Task-15-36-05.md); [TASK-15-38-03](tasks/FEAT-15/Task-15-38-03.md); [TASK-15-48-03](tasks/FEAT-15/Task-15-48-03.md); [TASK-17-11-01](tasks/FEAT-17/Task-17-11-01.md) |
 | L9 | [TASK-05-19-02](tasks/FEAT-05/Task-05-19-02.md); [TASK-10-20-02](tasks/FEAT-10/Task-10-20-02.md); [TASK-13-20-03](tasks/FEAT-13/Task-13-20-03.md); [TASK-14-15-02](tasks/FEAT-14/Task-14-15-02.md); [TASK-15-30-03](tasks/FEAT-15/Task-15-30-03.md); [TASK-15-39-01](tasks/FEAT-15/Task-15-39-01.md); [TASK-15-41-01](tasks/FEAT-15/Task-15-41-01.md); [TASK-15-48-04](tasks/FEAT-15/Task-15-48-04.md); [TASK-17-11-02](tasks/FEAT-17/Task-17-11-02.md) |
 | L10 | [TASK-05-19-03](tasks/FEAT-05/Task-05-19-03.md); [TASK-10-20-03](tasks/FEAT-10/Task-10-20-03.md); [TASK-15-39-02](tasks/FEAT-15/Task-15-39-02.md); [TASK-15-41-02](tasks/FEAT-15/Task-15-41-02.md) |
-| L11 | [TASK-05-20-02](tasks/FEAT-05/Task-05-20-02.md); [TASK-05-20-03](tasks/FEAT-05/Task-05-20-03.md); [TASK-15-39-03](tasks/FEAT-15/Task-15-39-03.md); [TASK-15-41-03](tasks/FEAT-15/Task-15-41-03.md); [TASK-15-46](tasks/FEAT-15/Task-15-46.md) **(needs review)**; [TASK-17-12-01](tasks/FEAT-17/Task-17-12-01.md) |
-| L12 | [TASK-15-40](tasks/FEAT-15/Task-15-40.md) **(needs review)**; [TASK-16-08](tasks/FEAT-16/Task-16-08.md) **(needs review)**; [TASK-16-09](tasks/FEAT-16/Task-16-09.md) **(needs review)**; [TASK-17-12-02](tasks/FEAT-17/Task-17-12-02.md); [TASK-17-13](tasks/FEAT-17/Task-17-13.md) **(needs review)**; [TASK-17-14](tasks/FEAT-17/Task-17-14.md) **(needs review)** |
+| L11 | [TASK-05-20-02](tasks/FEAT-05/Task-05-20-02.md); [TASK-05-20-03](tasks/FEAT-05/Task-05-20-03.md); [TASK-15-39-03](tasks/FEAT-15/Task-15-39-03.md); [TASK-15-41-03](tasks/FEAT-15/Task-15-41-03.md); [TASK-15-46-02](tasks/FEAT-15/Task-15-46-02.md); [TASK-17-12-01](tasks/FEAT-17/Task-17-12-01.md) |
+| L12 | [TASK-15-40](tasks/FEAT-15/Task-15-40.md) **(needs review)**; [TASK-15-46-03](tasks/FEAT-15/Task-15-46-03.md); [TASK-16-08](tasks/FEAT-16/Task-16-08.md) **(needs review)**; [TASK-16-09](tasks/FEAT-16/Task-16-09.md) **(needs review)**; [TASK-17-12-02](tasks/FEAT-17/Task-17-12-02.md); [TASK-17-13](tasks/FEAT-17/Task-17-13.md) **(needs review)**; [TASK-17-14](tasks/FEAT-17/Task-17-14.md) **(needs review)** |
 | L13 | [TASK-15-44](tasks/FEAT-15/Task-15-44.md) **(needs review)**; [TASK-17-12-03](tasks/FEAT-17/Task-17-12-03.md) |
 | L14 | [TASK-15-42](tasks/FEAT-15/Task-15-42.md) **(needs review)** |
 | L15 | [TASK-15-43](tasks/FEAT-15/Task-15-43.md) **(needs review)** |
 
-### Cross-feature Planned→Planned edges (67)
+### Cross-feature Planned→Planned edges (66)
 
 | Dependent (Planned) | Depends on (Planned) |
 |---|---|
@@ -137,11 +137,10 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | [TASK-15-44](tasks/FEAT-15/Task-15-44.md) | [TASK-05-19-03](tasks/FEAT-05/Task-05-19-03.md) |
 | [TASK-15-44](tasks/FEAT-15/Task-15-44.md) | [TASK-16-07-01](tasks/FEAT-16/Task-16-07-01.md) |
 | [TASK-15-44](tasks/FEAT-15/Task-15-44.md) | [TASK-16-09](tasks/FEAT-16/Task-16-09.md) |
-| [TASK-15-46](tasks/FEAT-15/Task-15-46.md) | [TASK-07-11-02](tasks/FEAT-07/Task-07-11-02.md) |
-| [TASK-15-46](tasks/FEAT-15/Task-15-46.md) | [TASK-07-11-03](tasks/FEAT-07/Task-07-11-03.md) |
-| [TASK-15-46](tasks/FEAT-15/Task-15-46.md) | [TASK-07-11-04](tasks/FEAT-07/Task-07-11-04.md) |
-| [TASK-15-46](tasks/FEAT-15/Task-15-46.md) | [TASK-10-19-01](tasks/FEAT-10/Task-10-19-01.md) |
-| [TASK-15-46](tasks/FEAT-15/Task-15-46.md) | [TASK-10-19-02](tasks/FEAT-10/Task-10-19-02.md) |
+| [TASK-15-46-01](tasks/FEAT-15/Task-15-46-01.md) | [TASK-07-11-02](tasks/FEAT-07/Task-07-11-02.md) |
+| [TASK-15-46-01](tasks/FEAT-15/Task-15-46-01.md) | [TASK-07-11-03](tasks/FEAT-07/Task-07-11-03.md) |
+| [TASK-15-46-01](tasks/FEAT-15/Task-15-46-01.md) | [TASK-07-11-04](tasks/FEAT-07/Task-07-11-04.md) |
+| [TASK-15-46-02](tasks/FEAT-15/Task-15-46-02.md) | [TASK-10-19-02](tasks/FEAT-10/Task-10-19-02.md) |
 | [TASK-15-47-03](tasks/FEAT-15/Task-15-47-03.md) | [TASK-09-05](tasks/FEAT-09/Task-09-05.md) |
 | [TASK-15-48-02](tasks/FEAT-15/Task-15-48-02.md) | [TASK-06-08-04](tasks/FEAT-06/Task-06-08-04.md) |
 | [TASK-16-08](tasks/FEAT-16/Task-16-08.md) | [TASK-05-20-03](tasks/FEAT-05/Task-05-20-03.md) |
@@ -299,7 +298,7 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | [TASK-14-16-03](tasks/FEAT-14/Task-14-16-03.md) — Load Progression/Rank (7 Tables) & Aggregate `ProgressionCatalog` in `jx2-item` | SPLIT | L1 | [TASK-14-16-02](tasks/FEAT-14/Task-14-16-02.md) | `ff4323f8` docs(FEAT-14): split TASK-14-16 into atomic sub-tasks for entry-level execution |
 | [TASK-14-16-04](tasks/FEAT-14/Task-14-16-04.md) — Wire `ProgressionCatalog` into `jx2-world` `WorldState` | SPLIT | L2 | [TASK-14-16-03](tasks/FEAT-14/Task-14-16-03.md) | `ff4323f8` docs(FEAT-14): split TASK-14-16 into atomic sub-tasks for entry-level execution |
 
-### FEAT-15 (51 reviewed)
+### FEAT-15 (54 reviewed)
 
 | Task | Class | Level | Depends on (Planned only shown as links) | Creation / review commit |
 |---|---|---:|---|---|
@@ -348,6 +347,9 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | [TASK-15-45-01](tasks/FEAT-15/Task-15-45-01.md) — Wire WorldSearchCatalog, All-118 map_links.ini Sections & WorldMapSearchState on KUiWorldmap | SPLIT | L0 | TASK-12-07-01 | `8eeca765` docs(FEAT-15): split TASK-15-45 into atomic sub-tasks for entry-level execution` |
 | [TASK-15-45-02](tasks/FEAT-15/Task-15-45-02.md) — Render & Hit-Test MapTrafficEntry, Regional map_links Hotspots & KUiWorldmapButton Tooltips | SPLIT | L1 | [TASK-15-45-01](tasks/FEAT-15/Task-15-45-01.md) | `8eeca765` docs(FEAT-15): split TASK-15-45 into atomic sub-tasks for entry-level execution` |
 | [TASK-15-45-03](tasks/FEAT-15/Task-15-45-03.md) — Wire MinimapControlState, 8 Orphaned Map Scripts & PAK-Backed KUiInputPos (0xbbf575a6) | SPLIT | L2 | [TASK-15-45-02](tasks/FEAT-15/Task-15-45-02.md) | `8eeca765` docs(FEAT-15): split TASK-15-45 into atomic sub-tasks for entry-level execution` |
+| [TASK-15-46-01](tasks/FEAT-15/Task-15-46-01.md) — Upgrade `RolePreviewRenderer` (Weapons, Mount, Cosmetics, `[3DEffect]`, `ActionSelected`) & Live F3 Tab 0 Equipment Sync | SPLIT | L7 | [TASK-07-11-02](tasks/FEAT-07/Task-07-11-02.md), [TASK-07-11-03](tasks/FEAT-07/Task-07-11-03.md), [TASK-07-11-04](tasks/FEAT-07/Task-07-11-04.md) | `pending` docs(FEAT-15): split TASK-15-46 into atomic sub-tasks for entry-level execution |
+| [TASK-15-46-02](tasks/FEAT-15/Task-15-46-02.md) — Migrate F3 Tab 0 to `KWndNpcView` (`set_model_view`) & Wire F3 Tab 2 `TabPage_2_PetView` 3D Preview | SPLIT | L11 | [TASK-10-19-02](tasks/FEAT-10/Task-10-19-02.md), [TASK-15-41-02](tasks/FEAT-15/Task-15-41-02.md), [TASK-15-46-01](tasks/FEAT-15/Task-15-46-01.md) | `pending` docs(FEAT-15): split TASK-15-46 into atomic sub-tasks for entry-level execution |
+| [TASK-15-46-03](tasks/FEAT-15/Task-15-46-03.md) — Wire `KUiIbPreview` (`0xe497f5d8`) 3D Try-On & Generic `KWndModel` / `KWndModel_Dice` / `KWndEffect` Preview Bindings | SPLIT | L12 | [TASK-15-26-02](tasks/FEAT-15/Task-15-26-02.md), [TASK-15-46-02](tasks/FEAT-15/Task-15-46-02.md) | `pending` docs(FEAT-15): split TASK-15-46 into atomic sub-tasks for entry-level execution |
 | [TASK-15-47-02](tasks/FEAT-15/Task-15-47-02.md) — Wire Weather/Game Audio Events, Thunder Flares, UI Hover/Click Slots & Multi-Track Title BGM | SPLIT | L0 | TASK-15-47-01 | `a4fdae67` docs(FEAT-15): split TASK-15-47 into atomic sub-tasks for entry-level execution |
 | [TASK-15-47-03](tasks/FEAT-15/Task-15-47-03.md) — Track Live Looping Voice IDs in `WorldAudioDirector` for Per-Voice Position Updates and Stops | SPLIT | L1 | [TASK-09-05](tasks/FEAT-09/Task-09-05.md), [TASK-15-47-02](tasks/FEAT-15/Task-15-47-02.md) | `a4fdae67` docs(FEAT-15): split TASK-15-47 into atomic sub-tasks for entry-level execution |
 | [TASK-15-48-01](tasks/FEAT-15/Task-15-48-01.md) — Wire DNS `ServerEndpoint` & `SessionSecurityMode` in Login Catalog, Bishop & GameServer Transport | SPLIT | L0 | TASK-04-07-01, TASK-04-07-02 | `b8a3716a` docs(FEAT-15): split TASK-15-48 into atomic sub-tasks for entry-level execution |
