@@ -40,6 +40,8 @@ WRITE RULES:
 
 SELF-CHECK (on the final text of `{{SLICE_PATH}}`; fix failures before replying):
 {{FINAL_CHECKS}}
+- Check literal Rust snippets against warn-by-default `clippy -D warnings` lints (e.g. `manual_range_contains`, `dead_code`, `unused_imports`).
+- Dry-run any `Pre-flight` zero-hit `git grep`/`Select-String` pattern against live `crates/` to confirm it does not match unrelated existing symbols.
 - Every path, symbol, constructor/helper, test target and `Depends on` ID exists in live code, in facts as NEW, or in an upstream or sibling doc.
 
 Reply with ONLY this block:

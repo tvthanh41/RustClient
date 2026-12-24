@@ -11,7 +11,7 @@ ONE call per task verifying ALL drafted slices together (so cross-slice API cont
 | `{{SLICE_PATHS}}` | All drafted slice doc paths for this task (comma- or bullet-separated) | Stage 2 `DOC` lines |
 | `{{UPSTREAM_DOCS}}` | Unmerged upstream `[ ] Planned` docs this task depends on, or `None` | Manifest |
 | `{{OUTPUT_FILE}}` | `{{WORK_DIR}}/05-verify.md` (or `05-verify-b.md` on `mcp-only` re-verify) | Coordinator |
-| `{{ID_PREFIX}}` | Unique prefix per round, e.g. `Va-` (or `Vb-` on `mcp-only` re-verify) | Coordinator |
+| `{{ID_PREFIX}}` | Unique prefix per round, e.g. `V1-` (or `V2-` on `mcp-only` re-verify) | Coordinator |
 | `{{FINAL_CHECKS}}` | Shared acceptance checks | Skill § Shared acceptance checks |
 
 ## Prompt

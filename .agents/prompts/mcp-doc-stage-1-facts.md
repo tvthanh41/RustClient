@@ -10,7 +10,7 @@ Combines live code/evidence fact-checking, shipped PAK/INI verification (when UI
 | `{{TASK_ID}}` / `{{TASK_FILE}}` | e.g. `TASK-15-36` / `docs/tasks/FEAT-15/Task-15-36.md` | Manifest `## Task` |
 | `{{WORK_DIR}}` | `.agents/tmp/doc-review/<TASK_ID>` | Stage 0 |
 | `{{FEATURE_ID}}` / `{{FEATURE_NUM}}` | e.g. `FEAT-15` / `15` | Task header |
-| `{{PAK_INI_PATHS}}` | Shipped INI names/hashes from task/evidence (when `UI_TASK: yes`), or `None` | Manifest `## UI / PAK` |
+| `{{PAK_INI_PATHS}}` | Shipped UI INI names/hashes or PAK data-table paths (`\settings\...\*.txt`/`.ini`/`.pak`) when `UI_TASK: yes` or `PAK_PATHS != None`, else `None` | Manifest `## UI / PAK` |
 | `{{CLARIFICATIONS}}` | Verified answers from a prior `NEEDS_CLARIFICATION`, or `None` | Clarifier / user |
 
 ## Prompt
@@ -34,7 +34,7 @@ OUTPUTS (write both in `{{WORK_DIR}}`; do NOT edit any tracked task/index/code f
 PART A — VERIFY FACTS (`01-facts.md`):
 1. Verify every checkable claim in `{{TASK_FILE}}`: file paths, symbols, exact signatures & return types (`bool` vs `Result`/`Option`), visibility/re-exports (external `tests/` can only reach `pub` items), imports, struct fields, enum variants, test targets & test-file sizes (flag >1,500 lines), test constructors/helpers, `Cargo.toml` deps, upstream APIs, evidence constants/opcodes, and "already wired" claims. Classify zero-hit tokens as `NEW`, `UPSTREAM` (cite doc#step), or `STALE`.
 2. For every item removed, renamed, or behavior-changed (including hit-test guards or layout bindings), list all call-sites (`git grep -n`) and every affected test in BOTH live `crates/` AND unmerged `Depends on` upstream task docs.
-3. If `{{PAK_INI_PATHS}}` != `None`, extract shipped widget sections using the repo tooling/method cited in evidence. Record touched widgets, parents, and EVERY sibling widget whose rect overlaps a touched widget or `ItemBox`/grid cell (with exact overlapped `(col, row)` coordinates). Note untyped = `WndWindow` (no `DrawItem::Text`), `WndLabeledBtn` reads `$Label`, config/backdrop != widget, child pads are frame-relative.
+3. If `{{PAK_INI_PATHS}}` != `None`, extract shipped PAK entries using the repo tooling/method cited in evidence. For **UI widget INIs**: record touched widgets, parents, and EVERY sibling widget whose rect overlaps a touched widget or `ItemBox`/grid cell (with exact overlapped `(col, row)` coordinates); note untyped = `WndWindow` (no `DrawItem::Text`), `WndLabeledBtn` reads `$Label`, config/backdrop != widget, child pads are frame-relative. For **non-UI PAK data tables** (`\settings\*.txt`/`.ini`/`.tab`): record archive source (`settings_c.pak` vs `update_c.pak`, AES encryption or stub shadowing), encoding/header row, key columns/matrix dimensions, and edge rows (e.g., `unuse` rows, fractional values, TCVN3/GBK headers).
 
 01-facts.md FORMAT:
 # Facts — {{TASK_ID}}
@@ -42,8 +42,9 @@ PART A — VERIFY FACTS (`01-facts.md`):
 | # | Kind | Doc anchor | Claim | Verdict (OK/STALE/MISSING/NEW/UPSTREAM/UNVERIFIABLE) | Live truth (path:line + <=2-line excerpt or upstream doc#step) |
 ## Call-sites and tests affected by changes
 - <symbol>: <path:line list> — <live & upstream test names>
-## PAK/INI Facts (omit or "None" if non-UI)
-| INI (hash) | Section | Kind | _WndType | Parent | Rect (L,T,W,H) | Text keys | Notes (z-order, exact overlapping siblings/cells) |
+## PAK/INI Facts (omit or "None" if neither UI nor PAK data tables apply)
+- UI widget INIs: `| INI (hash) | Section | Kind | _WndType | Parent | Rect (L,T,W,H) | Text keys | Notes (z-order, exact overlapping siblings/cells) |`
+- PAK data tables: `| Table path | Archive / AES | Encoding & header | Key columns / dims | Edge rows / notes |`
 ## Read map (the ONLY sources later stages may open; max 40 entries)
 - <path>:<start>-<end> — <symbol> — <why it matters>
 ## Unknowns
@@ -83,7 +84,7 @@ PLAN_FILE: {{WORK_DIR}}/02-plan.md (<N> lines)
 COUNTS: ok=<n> stale=<n> missing=<n> new=<n> upstream=<n> unverifiable=<n>
 SLICES:
 - <TASK-ID> -> <path> [Complexity] (Depends on: ...) — or None if READY
-DRAFT_ORDER: <slice IDs in dependency order; mark independent slices with ||, or None>
+DRAFT_ORDER: <slice IDs in dependency order; use -> for dependent slices and || ONLY for slices with no mutual Depends on edge, or None>
 XREF_FILES:
 - <path, or None>
 QUESTIONS:

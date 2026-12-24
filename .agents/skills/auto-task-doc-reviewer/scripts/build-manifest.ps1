@@ -192,11 +192,13 @@ $out.Add('- ZERO hits in crates/ (must be introduced by this task or an upstream
 
 # PAK / UI
 $hashes = [regex]::Matches($text, '0x[0-9a-fA-F]{4}_[0-9a-fA-F]{4}') | ForEach-Object { $_.Value.ToLower() } | Sort-Object -Unique
-$isUi = ($text -match 'jx2-ui|jx2-screens|\.ini\b|PAK') -or $hashes
+$pakPaths = [regex]::Matches($text, '(?:\\settings\\[^\s`"'',;)]+\.(?:txt|ini|tab)|[A-Za-z0-9_/-]+\.(?:pak|ini)\b)') | ForEach-Object { $_.Value } | Sort-Object -Unique
+$isUi = ($text -match 'jx2-ui|jx2-screens|\.ini\b|PAK') -or $hashes -or $pakPaths
 $out.Add("")
 $out.Add("## UI / PAK")
 $out.Add("- UI_TASK: $(if ($isUi) { 'yes' } else { 'no' })")
 $out.Add("- PAK hashes: $(if ($hashes) { $hashes -join ', ' } else { 'None' })")
+$out.Add("- PAK paths: $(if ($pakPaths) { $pakPaths -join ', ' } else { 'None' })")
 
 # Cross references
 $out.Add("")
@@ -209,5 +211,6 @@ $manifest = "$OutDir/00-manifest.md"
 Write-Output "MANIFEST: $manifest ($($out.Count) lines)"
 Write-Output "TASK_ID: $taskId"
 Write-Output "UI_TASK: $(if ($isUi) { 'yes' } else { 'no' })"
+Write-Output "PAK_PATHS: $(if ($pakPaths) { $pakPaths -join ', ' } else { 'None' })"
 Write-Output "UPSTREAM_TASK_DOCS: $(if ($upstream) { $upstream -join ', ' } else { 'None' })"
 Write-Output "UNRESOLVED_ZERO_HIT: $($newOrStale.Count)"
