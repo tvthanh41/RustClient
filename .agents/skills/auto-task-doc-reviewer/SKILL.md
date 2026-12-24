@@ -28,8 +28,8 @@ Before reviewing any task doc, run the following startup sequence:
 
 1. **Verify `gemini-web-bridge` MCP (Task Doc Reviewer):**
    - Call `bridge_status` (server: `gemini-web-bridge`). If `bridge.connected` is `false` or `available_slots < 1`, **STOP immediately** and report to the user.
-   - Call `list_models` (server: `gemini-web-bridge`) to inspect `available_models` and resolve **Neon:** exact match for `Neon` (e.g., `4 Neon`). Neon is the only MCP reviewer model; never use Hydrogen or Carbon (entry-level models are the *target consumers* of the hardened task docs, not the reviewers).
-   - **Strict Fail-Safe:** If `Neon` cannot be unambiguously matched in `available_models`, **STOP** and ask the user which exact model name to use. Never guess, substitute another model, or omit `model`.
+   - Call `list_models` (server: `gemini-web-bridge`) to inspect `available_models` and resolve **Neon:** exact match for `Neon` (e.g., `4 Neon`). Neon is the only MCP reviewer model; never use Hydrogen or Carbon (entry-level models are the *target consumers* of the hardened task docs, not the reviewers). Also confirm the bridge exposes the routing-table thinking levels (`medium`, `high`) for Neon (`thinking_level` is selected separately from `model`).
+   - **Strict Fail-Safe:** If `Neon` cannot be unambiguously matched in `available_models`, **STOP** and ask the user which exact model name to use. Never guess, substitute another model, or omit `model`. Likewise, if a required `thinking_level` is not exposed for Neon, **STOP** and ask the user — never omit `thinking_level` or silently fall back to a lower level.
 
 2. **Verify `swarm` (Clarifier & Diff Auditor) — `full` mode only; skip in `mcp-only`:**
    - Call `swarm(action="title", title="Auto Task Doc Reviewer: <target>")`.
@@ -37,7 +37,7 @@ Before reviewing any task doc, run the following startup sequence:
    - If `gemini-pro-orchestrator-neon` cannot be unambiguously matched, **STOP** and ask the user.
 
 3. **Summary & Git Branch Safety Check:**
-   - Print a 1-line summary of the verified mappings (e.g., `MCP Doc Reviewer: <Neon> | Swarm Clarifier/Auditor: <gemini-pro-orchestrator-neon>`).
+   - Print a 1-line summary of the verified mappings (e.g., `MCP Doc Reviewer: <Neon> (thinking levels per Model Routing) | Swarm Clarifier/Auditor: <gemini-pro-orchestrator-neon>`).
    - Run `git branch --show-current` and `git status --short`. Never commit directly on `main` (per `AGENTS.md`). If currently on `main`, **STOP** and ask the user whether to create/switch to a feature branch (e.g., `feat/FEAT-XX-<feature-name>`) before reviewing/editing task docs. Record any pre-existing unrelated dirty files (`{{PREEXISTING_DIRTY}}`) so they are never flagged or staged.
 
 ## Task Discovery & Execution Hygiene
@@ -52,7 +52,7 @@ Before reviewing any task doc, run the following startup sequence:
    - Always pass `workspace: "inherit"`, never pass `fork`, and use valid names (`doc-clarify-<n>`, `doc-audit-<n>-<i>`).
    - Reconcile the reply and resolve disputed checks with the same worker before `swarm(action="kill", name=...)`.
 3. **MCP Polling & Approval Hygiene (`gemini-web-bridge`):**
-   - Always submit with `wait: false`, `strict_model: true`, and `close_tab_on_complete: true` (to avoid leaving stale Chrome tabs open).
+   - Always submit with `wait: false`, `strict_model: true`, `close_tab_on_complete: true`, and the `thinking_level` routed for that stage in Model Routing (to avoid leaving stale Chrome tabs open). Never omit `thinking_level` or bump it preemptively beyond the routing table.
    - Poll `get_task_status(task_id=..., wait_ms=50000)` until terminal or awaiting approval. While running, retain only the latest state. Avoid repeated working-tree checks, status dumps and unchanged progress messages. Stop and report `cancelled`.
    - If `phase` becomes `"awaiting_approval"`, **pause polling**, show `pending_approval` to the user, and ask before calling `respond_to_approval`.
    - If `status` is `"failed"`, report `error` / `error_code` to the user and **STOP** (do not silently mark ready).
@@ -61,6 +61,23 @@ Before reviewing any task doc, run the following startup sequence:
 ## Model Routing
 
 Every MCP task doc review / revision run (Step 1 Review, Step 2 post-clarification rerun, Step 4 audit-fix rerun) runs on `<Neon>`. Never assign Hydrogen or Carbon to the MCP reviewer. Every `swarm` worker (Clarifier and Diff Auditor) runs on `<gemini-pro-orchestrator-neon>`.
+
+`thinking_level` is a separate `submit_task` parameter from `model` — pass the routed level on **every** MCP submission (it is not prompt text). The model never varies; only the level does:
+
+| MCP call | `thinking_level` | Why |
+| :--- | :--- | :--- |
+| Stage 1 — Facts, PAK & Plan | `high` | Verifies every claim, signature and call-site, PAK overlap geometry, and makes the READY/UPDATE/SPLIT verdict + slice design; errors here bind Stage 2 and cascade through the whole pipeline. |
+| Stage 2 — Draft (per slice) | `medium`; `high` if the slice `Complexity` is High, or on any rerun | Bounded transcription into one slice: the Stage 1 plan is binding and facts are pre-verified, Stage 3 + Swarm audit remain as safety nets, and up to 4 slices run in parallel. |
+| Stage 3 — Unified Verify (incl. `mcp-only` re-verify) | `high` | Fresh-context adversarial check across all slices (compile, borrows, test order, UI hit-testing, cross-slice contracts); a miss here costs a scarce Swarm repair round. |
+| Template C — Repair (Stage 3 fix round + Step 4 audit repair) | `high` (all rounds) | Repair attempts are capped by the Step 4 guardrail, so every attempt must count; findings are demonstrated blockers, often after an ineffective edit that must not be repeated. |
+| Legacy Templates A / B (single-shot / batch) | `high` | One tab performs Stage 1+2+3 (x2-4 tasks for B) with no staged safety net. |
+| Stage 0 manifest, local xref/index sync, Step 2 swarm clarifier, Step 3 swarm audits (Templates D/E) | — (no MCP tab) | Local steps need no submission; swarm workers take no `thinking_level` — their reasoning is pinned by the `gemini-pro-orchestrator-neon` model itself. |
+
+Rules:
+- Never omit `thinking_level`, never silently fall back to a lower level, and never submit with `strict_model: false` to paper over a missing model or level.
+- Stage 2's level is read from the slice's Stage 1 `Complexity` (Medium -> `medium`, High -> `high`); if it is missing or unrecognised, **STOP** and ask the user — never judge difficulty yourself.
+- Resume after clarification inherits the asking stage's level, except Stage 2 escalates `medium` -> `high` (the clarification itself is evidence the first attempt under-reasoned).
+- Progress/commit lines report the pair actually used (e.g., `Neon+high`, `Neon+medium`).
 
 ## Shared acceptance checks
 
@@ -112,7 +129,7 @@ Insert the following block once at `{{FINAL_CHECKS}}` in Templates A–E. The ac
 For each queued task or explicit batch, start one ledger at `i = 0` (initial audit). Count completed repair attempts separately from audit calls, polling and worker launches. Preserve the ledger across retries, splits and clarification. For each root cause and contract retain one stable ID, original finding, numbered outcomes, latest disposition, failed attempts per check and ineffective edits. Reopening a verified check preserves its history.
 
 ### Step 1: Staged MCP Review (Stages 0–3)
-- **Model Routing:** Every MCP stage runs on `<Neon>` with `wait: false`, `strict_model: true`, `close_tab_on_complete: true`. Every stage is a fresh tab, so all handoff goes through files in `WORK_DIR = .agents/tmp/doc-review/<TASK_ID>/`.
+- **Model Routing:** Every MCP stage runs on `<Neon>` with `wait: false`, `strict_model: true`, `close_tab_on_complete: true`, and the `thinking_level` routed in Model Routing (Stage 1/3: `high`; Stage 2 draft: per-slice `medium`/`high`). Every stage is a fresh tab, so all handoff goes through files in `WORK_DIR = .agents/tmp/doc-review/<TASK_ID>/`.
 - **Coordinator token rules:** Keep only each stage's reply block. Never read stage files in full (except reading the short `## Cross-reference edits` / `## Index arithmetic` sections of `02-plan.md` to apply local xref/index sync), and never paste source, findings or stage files into prompts; pass paths. Do not re-read the task's source files yourself.
 - **Stage 0 — Manifest (local, 0 MCP tabs):** Run `build-manifest.ps1 -TaskFile <task path>`. Its stdout gives `TASK_ID`, `UI_TASK`, `UPSTREAM_TASK_DOCS` and the manifest path. Stop if the script fails. Record `git status --short --untracked-files=all` as the task's pre-pipeline baseline.
 - **Stage 1 — Facts, PAK & Verdict Plan (1 MCP tab):** Uses `mcp-doc-stage-1-facts.md` (with `PAK_INI_PATHS` when `UI_TASK: yes`, else `None`). Produces BOTH `01-facts.md` (including `## PAK/INI Facts` if UI) and `02-plan.md` in one session so the worker never re-reads the same files. Confirm only files in `WORK_DIR` changed.
@@ -162,7 +179,7 @@ For each queued task or explicit batch, start one ledger at `i = 0` (initial aud
 - **Trigger:** Report the open blocking IDs. Apply the guardrail before submitting all remaining active blockers together in Critical, High, Medium order.
 - **Guardrail:** Allow two routine repairs. Stop if the same check fails two targeted repairs or the proposed correction repeats an ineffective edit. After audit `i = 2`, permit a third repair only if every remaining blocker was newly demonstrated at that audit and has a materially different, source-backed correction. After `i = 3` always stop if any blocker remains. On escalation, report IDs, locations, failed outcomes, attempted edits, contradictory evidence and the decision needed. Never commit or reset counters to continue.
 - **Baseline:** After Low fixes and before each repair, record `git status --short --untracked-files=all` and preserve exact pre-repair content for every dirty or untracked document in scope under `WORK_DIR/baseline-r<round>/`. Record the clean baseline revision for other paths. Exclude unrelated changes. Never ask workers to read outside their allowed paths.
-- **Action:** Submit Template C on `<Neon>` with the standard MCP flags. Pass `AUDIT_FINDINGS` by file reference (`Read ## Open Findings and ## Closed Findings in <WORK_DIR>/06-audit-handoff.md (active IDs: <list>)`), `RELEVANT_FILES` pointing to `01-facts.md` (includes `## PAK/INI Facts` if UI) and `06-audit-handoff.md` caches, `AFFECTED_DOCS`, `UPSTREAM_TASK_DOCS`, and `FIX_REFERENCES` containing **active open IDs only** (never include closed Stage 3 `V*` or already-verified Swarm IDs).
+- **Action:** Submit Template C on `<Neon>` at `thinking_level=high` (all repair rounds, per Model Routing) with the standard MCP flags. Pass `AUDIT_FINDINGS` by file reference (`Read ## Open Findings and ## Closed Findings in <WORK_DIR>/06-audit-handoff.md (active IDs: <list>)`), `RELEVANT_FILES` pointing to `01-facts.md` (includes `## PAK/INI Facts` if UI) and `06-audit-handoff.md` caches, `AFFECTED_DOCS`, `UPSTREAM_TASK_DOCS`, and `FIX_REFERENCES` containing **active open IDs only** (never include closed Stage 3 `V*` or already-verified Swarm IDs).
 - **Reconcile:** Follow the polling rules and reconcile `FIXES` per Prompt Files rule 5. Verify changed paths independently against the baseline, including changes to previously dirty files. Stop on `FAILED` or unexpected file scope. On `NEEDS_CLARIFICATION`, use Step 2 for valid blocking questions tied to submitted `OPEN` IDs. Resume C once for those IDs with verified answers in `FIX_REFERENCES`, keeping the same baseline, other results and repair number. Escalate unresolved decisions. With no valid question, audit the attempt with those IDs still open.
 - **Build `REPAIR_DIFF_FILE`:** Compare each in-scope document with its pre-repair baseline (including untracked docs and additions/deletions) via `git diff --no-index --unified=2 -- <before> <after>` (exit 1 means differences) and write the combined unified diff with relative paths to `WORK_DIR/repair-diff-r<round>.txt`. Use `NO_CHANGES` only after exact comparison. Pass the file path (`WORK_DIR/repair-diff-r<round>.txt`) to Template E — never paste the diff body inline into the Swarm brief. Stop on missing baseline or comparison failure.
 - **Follow-up:** For a completed attempt (including partial, no-edit or invalid status after scope checks), increment `i` once and run Step 3 on `WORK_DIR/repair-diff-r<round>.txt`. Include only `SUBMITTED_IDS` and any closed IDs (`AFFECTED_VERIFIED`) whose anchors or dependencies were touched by the diff.
