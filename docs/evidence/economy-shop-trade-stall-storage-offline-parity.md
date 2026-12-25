@@ -10,7 +10,7 @@
   - Offline trade anchors: RTTI `.?AVKUiOfflineTrade@@` at `0x008fd820`, `CDC 0x8c` at `0x00634ed0`, `OpenWindow 0x006b9a10`, `CloseWindow 0x006b8b50`, layout `\ui\第三版\提交物品框_小.ini` at `0x008920bc`, `OperationRequest(0x37, ...)` at `0x006b8bae`/`0x006b91cb`/`0x006b92ac`/`0x006b9a8a`, server `KPlayerOfflineTrade::dwOfflineTradeScriptID` at `0x00432023`, Lua `ListOfflineTradeItem`/`AddOfflineTradeItem`/`GetOfflineTradeItem`/`Want2AddOfflineTradeItem` at `0x01363f01..0x0154d112`
   - Auction Rule 8 double-negation scan: ASCII + UTF-16LE scan of all 28 binaries in `D:\Games\Volam\Client-2021-Offline-Original\*.{exe,dll}`, `z_unpacked.exe`, and `SO2GameSvrD_unpacked.bin` for `auction`, `auctionpad`, `KUiAuction`
   - Workspace audit: `rg` over `crates/**` for `validate_buy_with_coin`, `estimate_repair_price`, `send_identify_item`, `KUiTradeConfirmSeparate`, `KUiItemLockOp`, `pending_repair_cost_copper`, `KUiOfflineTrade`, `auctionpad`
-- **Used by:** `R-08B`, `TASK-14-15-01`, `TASK-14-15-02`, `TASK-15-40`, `TASK-16-08`, `TASK-17-11-01`, `TASK-17-11-02`
+- **Used by:** `R-08B`, `TASK-14-15-01`, `TASK-14-15-02`, `TASK-15-40-01`, `TASK-15-40-02`, `TASK-16-08`, `TASK-17-11-01`, `TASK-17-11-02`
 
 ---
 
@@ -43,7 +43,7 @@
 - **Observed source anchors:**
   - `crates/jx2-screens/src/equip_shop_panel.rs:259-366, 533-769` computes hardcoded `PanelGeometry` rects and paints synthetic rows/buttons via `append_solid_box` / `push_text` instead of binding native PAK widgets from `\ui\第三版\黑店.ini` (`0x6d50_8f6f`).
   - `TASK-15-34` (`R-05A`) fixes only the `0x4A58_352B` hash collision in `crates/jx2-screens/src/npc_dialog_panel.rs`, not `equip_shop_panel.rs`.
-- **Cross-task boundary:** Routed to `TASK-15-40` (`FEAT-15`).
+- **Cross-task boundary:** Routed to `TASK-15-40-01` (`FEAT-15`).
 
 ### Claim 4 — Trade Yinpiao, orphaned helpers, `BtnHelp`, carry fields
 
@@ -97,7 +97,7 @@
     - Loads layout **`\ui\第三版\提交物品框_小.ini`** (`0x008920bc`; widgets `ItemBox`, `BtnConfirm`, `BtnLock`, `BtnUnLock`, `BtnPrevPage`, `BtnNextPage`, `BtnClose`, `BtnHelp`, `TxtPageIndex`, `TxtTitle`).
     - Emits `OperationRequest(0x37, item_id_or_0, sub: 0=close/init | 1=add | 2=remove)` (`0x006b8bae`, `0x006b91cb`, `0x006b92ac`, `0x006b9a8a`).
     - Backed on `SO2GameSvrD` by `KPlayerOfflineTrade::dwOfflineTradeScriptID` (`0x00432023`) and Lua `ListOfflineTradeItem` / `AddOfflineTradeItem` / `GetOfflineTradeItem` / `Want2AddOfflineTradeItem` (`0x01363f01..0x0154d112`).
-- **Cross-task boundary:** Routed to `TASK-15-40` (`FEAT-15`).
+- **Cross-task boundary:** Routed to `TASK-15-40-02` (`FEAT-15`).
 
 ---
 
@@ -134,8 +134,23 @@
   - `TASK-16-07` (`R-03`): `0x008fbba0` `Open(...)` parsing / `S2C 0x28/08` DoScript routing.
 - **New tasks created by `R-08B`:**
   - `TASK-14-15` (`FEAT-14`): Wire Storage split (`KUiTradeConfirmSeparate`), F4 `BtnSeparateItem`, `KUiItemLockOp` (`C2S 0x54` ops `0x02..0x0b`), and permission fields (`player_state_ae` / `item_flag_c00`).
-  - `TASK-15-40` (`FEAT-15`): Replace `EquipShop` synthetic overlay with native `\ui\第三版\黑店.ini` matrix & implement `KUiOfflineTrade` (`OpenUiSync 0x0f`, `提交物品框_小.ini`).
+  - `TASK-15-40-01` (`FEAT-15`): Replace `EquipShop` synthetic overlay with native `\ui\第三版\黑店.ini` (`0x6d50_8f6f`) bindings.
+  - `TASK-15-40-02` (`FEAT-15`): Implement `KUiOfflineTrade` (`OpenUiSync 0x0f`, `提交物品框_小.ini` `0xdd76_7221`) & `C2S 0x26` (`0x39`/`0x3a`) wiring.
   - `TASK-16-08` (`FEAT-16`): Wire merchant coin purchases (`validate_buy_with_coin`), live repair price estimation & `JudgeBtn` (`C2S 0x2d` IdentifyItem).
   - `TASK-17-11-01` (`FEAT-17`): Wire Trade Yinpiao extra currency & `KUiTrade` `BtnHelp` (carry placeholders remain hidden).
   - `TASK-17-11-02` (`FEAT-17`): Enable Stall message/help controls (`BtnViewMessage`/`BtnLeftMessage`/`BtnHelp`).
 - **Refuted:** Auction House (`auctionpad.ini`) -> no task.
+
+---
+
+## Addendum (2026-12-25) — `TASK-15-40` PAK/INI & `KUiOfflineTrade` Wire Verification
+
+Direct verification against `D:\Games\Volam\Client-2021-Offline-Original\data\ui.pak` (via `pak_hash_audit` and NRV2B extraction) and `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (`objdump -d -M intel`) surfaced four factual corrections for Claim 3, Claim 9, and §2.1:
+
+1. **`KUiOfflineTrade` PAK hash vs string VA:** `0x008920bc` is the `z_unpacked.exe` VA of the relative filename `"提交物品框_小.ini"` (used by `KUiOfflineTrade::LoadScheme` at `0x006b932c` with `"%s\\%s"`), **not** a PAK hash (`pak_hash_audit` reports `0x008920bc missing`). The real `ui.pak` hash for `\ui\第三版\提交物品框_小.ini` is **`0xdd76_7221`** (`ui.pak`, offset `500973`, uncompressed `2879` bytes).
+2. **`OperationRequest(0x37, ...)` wire protocol & `sub` VA mapping:** `0x37` is client-internal `KCoreShell::OperationRequest` (`0x0040ae60` jump table `0x0040c394[(0x37-2)*4] -> 0x0040bf92`), **not** `C2S 0x37` (which is 3-byte `TradeGetItem`). On the wire, `0x0040bf92` calls `0x0050bd80` to send 6-byte **`C2S 0x26` (`Notify`)** `[0x26, sub_cmd: u8, dw_param: u32 LE]`:
+   - `sub = 0` (`uParam = 0`, `0x006b8bae`, `0x006b9a8a`): local-only reset (`player+0x11eac` via `0x4bac10` and `KItemList` room `0x13` via `0x500e00`); sends **no** C2S packet.
+   - `sub = 1` (`0x006b92ac`, not `0x006b91cb`): sends `C2S 0x26` sub-cmd **`0x39`** + `u32 item_id` (`0x0040bfdc`).
+   - `sub = 2` (`0x006b91cb`, not `0x006b92ac`): validates item (not already in offline-trade list, room 2 check) and sends `C2S 0x26` sub-cmd **`0x3a`** + `u32 item_id` (`0x0040c08c`).
+3. **`\ui\第三版\提交物品框_小.ini` (`0xdd76_7221`) full widget set & overlaps:** `LoadScheme` (`0x006b9320..0x006b9540`) loads **12 child widgets** plus `[Msg]` config strings (`Overflow`/`EmptySet`, not a widget): the 10 listed in Claim 9 plus `TxtPageIndexBkImg` (`WndImage`, `29,94,39,15`) and `StoreBoxLock` (`WndText`, `23,47,180,28`, declared after `ItemBox` and overlapping all 5 `ItemBox` cells `(0,0)..(4,0)` — must be hidden when unlocked). `BtnLock` and `BtnUnLock` share identical rect `(102,91,47,19)` (mutually exclusive). All 10 Claim 9 widgets omit `._WndType` in the INI (`WndWindow` default) and require explicit class binding; `BtnConfirm`/`BtnLock`/`BtnUnLock` read `$Label`.
+4. **`\ui\第三版\黑店.ini` (`0x6d50_8f6f`) widget names & controls:** Top-level widgets use camelCase (`txtTitle`, `btnClose`, `btnHelp`, `btnLimitRoute`, `txtLimitRoute`, `txtTips1`, `txtTips2`, `imgBkg`, `listData`). The INI has no `BtnPrevPage`/`BtnNextPage`/`BtnExchange`/`BtnDecrease`/`BtnIncrease`; it uses a scrollable `listData` (`listData_ElemInfo`, `listData_scrollList`, `listData_btnUp`, `listData_btnDown`, `listData_listExchangeMode` dropdown, double-click exchange). `[listData_Color]` and `[StringTable]` are config sections, not widgets.
