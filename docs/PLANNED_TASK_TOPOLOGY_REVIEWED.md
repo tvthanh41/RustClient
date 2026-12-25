@@ -1,7 +1,7 @@
 # Planned Task Topology — Already Reviewed Task Docs
 
 > **Scope:** every `[ ] Planned` task document under `docs/tasks/FEAT-*/` whose doc has already passed a task-doc review (the `auto-task-doc-reviewer` pipeline). Companion file: [`PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md`](PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md) — the Planned tasks still awaiting doc review, in dependency order.
-> **Generated:** 2026-12-24 from the live tree + git history on branch `docs/planned-task-topology` (refreshed after `TASK-16-08` split). Method: see §1.
+> **Generated:** 2026-12-24 from the live tree + git history on branch `docs/planned-task-topology` (refreshed after `TASK-16-09` split). Method: see §1.
 
 ## 1. How "already reviewed" was determined (reproducible)
 
@@ -10,9 +10,9 @@ No task doc carries an in-file `Reviewed:` field (0/150 Planned docs contain the
 | Class | Evidence in git history | Meaning | Count |
 |---|---|---|---:|
 | `REVIEWED_DIRECT` | a `clarify and harden TASK-XX for entry-level execution` commit names the task | Individually reviewed/hardened after creation (strongest evidence) | 9 |
-| `REVIEWED_SPLIT` | the file was **created** by a `docs(FEAT-XX): split TASK-<parent> into atomic sub-tasks…` commit | Reviewed as a slice of that split (staged facts→draft→verify pipeline, swarm-audited in `full` mode) | 147 |
+| `REVIEWED_SPLIT` | the file was **created** by a `docs(FEAT-XX): split TASK-<parent> into atomic sub-tasks…` commit | Reviewed as a slice of that split (staged facts→draft→verify pipeline, swarm-audited in `full` mode) | 149 |
 | `REVIEWED_SPLIT_MCPONLY` | split commit subject carries `(MCP-only, not swarm-audited)` | Reviewed by the MCP pipeline only; **no swarm diff audit** — re-audit recommended before execution | 2 |
-| `NEEDS_REVIEW` | created by a research/planning/`feat` commit, no harden/split commit ever named it | Not yet doc-reviewed → see companion file | 4 |
+| `NEEDS_REVIEW` | created by a research/planning/`feat` commit, no harden/split commit ever named it | Not yet doc-reviewed → see companion file | 3 |
 
 Reproduce: for each Planned file, `git log --diff-filter=A --follow -- <file>` (creation commit) and `git log --grep=<TASK-ID>` (harden commits naming it).
 
@@ -20,9 +20,9 @@ Reproduce: for each Planned file, `git log --diff-filter=A --follow -- <file>` (
 
 ## 2. Totals
 
-- Planned task docs (header `[ ] Planned`, excluding non-task reports such as `Task-08-07-report.md`): **162** (all match `MASTER_TASK_INDEX.md`)
-- Already reviewed: **158** (9 direct-harden + 147 by-split + 2 by-split/MCP-only)
-- Still needs doc review: **4** — [docs/PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md](PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md)
+- Planned task docs (header `[ ] Planned`, excluding non-task reports such as `Task-08-07-report.md`): **163** (all match `MASTER_TASK_INDEX.md`)
+- Already reviewed: **160** (9 direct-harden + 149 by-split + 2 by-split/MCP-only)
+- Still needs doc review: **3** — [docs/PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md](PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md)
 
 ### Per-feature summary
 
@@ -40,7 +40,7 @@ Reproduce: for each Planned file, `git log --diff-filter=A --follow -- <file>` (
 | FEAT-13 | 10 | 10 | 0 |
 | FEAT-14 | 13 | 13 | 0 |
 | FEAT-15 | 59 | 56 | 3 |
-| FEAT-16 | 5 | 4 | 1 |
+| FEAT-16 | 6 | 6 | 0 |
 | FEAT-17 | 10 | 10 | 0 |
 | FEAT-18 | 5 | 5 | 0 |
 | FEAT-19 | 1 | 1 | 0 |
@@ -55,7 +55,7 @@ flowchart LR
     FEAT05["FEAT-05 protocol<br/>17 reviewed"] --> FEAT17["FEAT-17 chat/guild/trading<br/>10 reviewed"]
     FEAT10["FEAT-10 DawnUI<br/>12 reviewed"] --> FEAT15["FEAT-15 UI screens<br/>56 reviewed · 3 needs-review"]
     FEAT14["FEAT-14 items<br/>13 reviewed"] --> FEAT15
-    FEAT16["FEAT-16 dialogs/quests<br/>4 reviewed · 1 needs-review"] --> FEAT15
+    FEAT16["FEAT-16 dialogs/quests<br/>6 reviewed · 0 needs-review"] --> FEAT15
     FEAT07["FEAT-07 sprites/paperdoll<br/>8 reviewed"] --> FEAT15
     FEAT11["FEAT-11 world sim<br/>8 reviewed"] --> FEAT15
     FEAT18["FEAT-18 Lua<br/>5 reviewed"] --> FEAT02["FEAT-02 loop<br/>1 reviewed"]
@@ -70,7 +70,7 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 
 | Level | Tasks |
 |---:|---|
-| L0 | [TASK-05-16-01](tasks/FEAT-05/Task-05-16-01.md); [TASK-05-16-02](tasks/FEAT-05/Task-05-16-02.md); [TASK-05-21-01](tasks/FEAT-05/Task-05-21-01.md); [TASK-07-10-02](tasks/FEAT-07/Task-07-10-02.md); [TASK-08-10-03](tasks/FEAT-08/Task-08-10-03.md); [TASK-09-05](tasks/FEAT-09/Task-09-05.md); [TASK-10-15-02](tasks/FEAT-10/Task-10-15-02.md); [TASK-11-08-02](tasks/FEAT-11/Task-11-08-02.md); [TASK-11-10-02](tasks/FEAT-11/Task-11-10-02.md); [TASK-12-06-02](tasks/FEAT-12/Task-12-06-02.md); [TASK-12-06-03](tasks/FEAT-12/Task-12-06-03.md); [TASK-12-07-02](tasks/FEAT-12/Task-12-07-02.md); [TASK-13-21-02](tasks/FEAT-13/Task-13-21-02.md); [TASK-13-23-02](tasks/FEAT-13/Task-13-23-02.md); [TASK-14-09-03](tasks/FEAT-14/Task-14-09-03.md); [TASK-14-13-01](tasks/FEAT-14/Task-14-13-01.md); [TASK-14-16-02](tasks/FEAT-14/Task-14-16-02.md); [TASK-15-38-04](tasks/FEAT-15/Task-15-38-04.md); [TASK-15-45-01](tasks/FEAT-15/Task-15-45-01.md); [TASK-15-47-02](tasks/FEAT-15/Task-15-47-02.md); [TASK-15-48-01](tasks/FEAT-15/Task-15-48-01.md); [TASK-16-07-01](tasks/FEAT-16/Task-16-07-01.md); [TASK-18-11-02](tasks/FEAT-18/Task-18-11-02.md); [TASK-19-08](tasks/FEAT-19/Task-19-08.md); [TASK-21-19-02](tasks/FEAT-21/Task-21-19-02.md) |
+| L0 | [TASK-05-16-01](tasks/FEAT-05/Task-05-16-01.md); [TASK-05-16-02](tasks/FEAT-05/Task-05-16-02.md); [TASK-05-21-01](tasks/FEAT-05/Task-05-21-01.md); [TASK-07-10-02](tasks/FEAT-07/Task-07-10-02.md); [TASK-08-10-03](tasks/FEAT-08/Task-08-10-03.md); [TASK-09-05](tasks/FEAT-09/Task-09-05.md); [TASK-10-15-02](tasks/FEAT-10/Task-10-15-02.md); [TASK-11-08-02](tasks/FEAT-11/Task-11-08-02.md); [TASK-11-10-02](tasks/FEAT-11/Task-11-10-02.md); [TASK-12-06-02](tasks/FEAT-12/Task-12-06-02.md); [TASK-12-06-03](tasks/FEAT-12/Task-12-06-03.md); [TASK-12-07-02](tasks/FEAT-12/Task-12-07-02.md); [TASK-13-21-02](tasks/FEAT-13/Task-13-21-02.md); [TASK-13-23-02](tasks/FEAT-13/Task-13-23-02.md); [TASK-14-09-03](tasks/FEAT-14/Task-14-09-03.md); [TASK-14-13-01](tasks/FEAT-14/Task-14-13-01.md); [TASK-14-16-02](tasks/FEAT-14/Task-14-16-02.md); [TASK-15-38-04](tasks/FEAT-15/Task-15-38-04.md); [TASK-15-45-01](tasks/FEAT-15/Task-15-45-01.md); [TASK-15-47-02](tasks/FEAT-15/Task-15-47-02.md); [TASK-15-48-01](tasks/FEAT-15/Task-15-48-01.md); [TASK-16-07-01](tasks/FEAT-16/Task-16-07-01.md); [TASK-16-09-01](tasks/FEAT-16/Task-16-09-01.md); [TASK-18-11-02](tasks/FEAT-18/Task-18-11-02.md); [TASK-19-08](tasks/FEAT-19/Task-19-08.md); [TASK-21-19-02](tasks/FEAT-21/Task-21-19-02.md) |
 | L1 | [TASK-05-16-03](tasks/FEAT-05/Task-05-16-03.md); [TASK-05-17-01](tasks/FEAT-05/Task-05-17-01.md); [TASK-05-21-02](tasks/FEAT-05/Task-05-21-02.md); [TASK-07-10-03](tasks/FEAT-07/Task-07-10-03.md); [TASK-08-10-04](tasks/FEAT-08/Task-08-10-04.md); [TASK-10-15-04](tasks/FEAT-10/Task-10-15-04.md); [TASK-11-08-03](tasks/FEAT-11/Task-11-08-03.md); [TASK-11-10-03](tasks/FEAT-11/Task-11-10-03.md); [TASK-12-07-03](tasks/FEAT-12/Task-12-07-03.md); [TASK-13-22-02](tasks/FEAT-13/Task-13-22-02.md); [TASK-13-23-03](tasks/FEAT-13/Task-13-23-03.md); [TASK-14-10](tasks/FEAT-14/Task-14-10.md); [TASK-14-13-02](tasks/FEAT-14/Task-14-13-02.md); [TASK-14-16-03](tasks/FEAT-14/Task-14-16-03.md); [TASK-15-25](tasks/FEAT-15/Task-15-25.md); [TASK-15-27-02](tasks/FEAT-15/Task-15-27-02.md); [TASK-15-45-02](tasks/FEAT-15/Task-15-45-02.md); [TASK-15-47-03](tasks/FEAT-15/Task-15-47-03.md); [TASK-16-07-03](tasks/FEAT-16/Task-16-07-03.md); [TASK-18-12-01](tasks/FEAT-18/Task-18-12-01.md) |
 | L2 | [TASK-05-17-02](tasks/FEAT-05/Task-05-17-02.md); [TASK-07-10-04](tasks/FEAT-07/Task-07-10-04.md); [TASK-08-10-05](tasks/FEAT-08/Task-08-10-05.md); [TASK-10-16](tasks/FEAT-10/Task-10-16.md); [TASK-11-08-04](tasks/FEAT-11/Task-11-08-04.md); [TASK-13-22-03](tasks/FEAT-13/Task-13-22-03.md); [TASK-14-14](tasks/FEAT-14/Task-14-14.md); [TASK-14-16-04](tasks/FEAT-14/Task-14-16-04.md); [TASK-15-26-01](tasks/FEAT-15/Task-15-26-01.md); [TASK-15-27-03](tasks/FEAT-15/Task-15-27-03.md); [TASK-15-31-01](tasks/FEAT-15/Task-15-31-01.md); [TASK-15-35-02](tasks/FEAT-15/Task-15-35-02.md); [TASK-15-45-03](tasks/FEAT-15/Task-15-45-03.md); [TASK-18-12-02](tasks/FEAT-18/Task-18-12-02.md) |
 | L3 | [TASK-05-17-03](tasks/FEAT-05/Task-05-17-03.md); [TASK-07-10-05](tasks/FEAT-07/Task-07-10-05.md); [TASK-10-17-01](tasks/FEAT-10/Task-10-17-01.md); [TASK-11-09-01](tasks/FEAT-11/Task-11-09-01.md); [TASK-13-22-04](tasks/FEAT-13/Task-13-22-04.md); [TASK-15-26-02](tasks/FEAT-15/Task-15-26-02.md); [TASK-15-28-01](tasks/FEAT-15/Task-15-28-01.md); [TASK-15-31-02](tasks/FEAT-15/Task-15-31-02.md); [TASK-18-12-03](tasks/FEAT-18/Task-18-12-03.md) |
@@ -82,7 +82,7 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | L9 | [TASK-05-19-02](tasks/FEAT-05/Task-05-19-02.md); [TASK-10-20-02](tasks/FEAT-10/Task-10-20-02.md); [TASK-13-20-03](tasks/FEAT-13/Task-13-20-03.md); [TASK-14-15-02](tasks/FEAT-14/Task-14-15-02.md); [TASK-15-30-03](tasks/FEAT-15/Task-15-30-03.md); [TASK-15-39-01](tasks/FEAT-15/Task-15-39-01.md); [TASK-15-41-01](tasks/FEAT-15/Task-15-41-01.md); [TASK-15-48-04](tasks/FEAT-15/Task-15-48-04.md); [TASK-17-11-02](tasks/FEAT-17/Task-17-11-02.md) |
 | L10 | [TASK-05-19-03](tasks/FEAT-05/Task-05-19-03.md); [TASK-10-20-03](tasks/FEAT-10/Task-10-20-03.md); [TASK-15-39-02](tasks/FEAT-15/Task-15-39-02.md); [TASK-15-41-02](tasks/FEAT-15/Task-15-41-02.md) |
 | L11 | [TASK-05-20-02](tasks/FEAT-05/Task-05-20-02.md); [TASK-05-20-03](tasks/FEAT-05/Task-05-20-03.md); [TASK-15-39-03](tasks/FEAT-15/Task-15-39-03.md); [TASK-15-41-03](tasks/FEAT-15/Task-15-41-03.md); [TASK-15-46-02](tasks/FEAT-15/Task-15-46-02.md); [TASK-17-12-01](tasks/FEAT-17/Task-17-12-01.md) |
-| L12 | [TASK-15-40-02](tasks/FEAT-15/Task-15-40-02.md); [TASK-15-46-03](tasks/FEAT-15/Task-15-46-03.md); [TASK-16-08-01](tasks/FEAT-16/Task-16-08-01.md); [TASK-16-09](tasks/FEAT-16/Task-16-09.md) **(needs review)**; [TASK-17-12-02](tasks/FEAT-17/Task-17-12-02.md); [TASK-17-13-01](tasks/FEAT-17/Task-17-13-01.md); [TASK-17-14-02](tasks/FEAT-17/Task-17-14-02.md) |
+| L12 | [TASK-15-40-02](tasks/FEAT-15/Task-15-40-02.md); [TASK-15-46-03](tasks/FEAT-15/Task-15-46-03.md); [TASK-16-08-01](tasks/FEAT-16/Task-16-08-01.md); [TASK-16-09-02](tasks/FEAT-16/Task-16-09-02.md); [TASK-17-12-02](tasks/FEAT-17/Task-17-12-02.md); [TASK-17-13-01](tasks/FEAT-17/Task-17-13-01.md); [TASK-17-14-02](tasks/FEAT-17/Task-17-14-02.md) |
 | L13 | [TASK-15-44](tasks/FEAT-15/Task-15-44.md) **(needs review)**; [TASK-16-08-02](tasks/FEAT-16/Task-16-08-02.md); [TASK-17-12-03](tasks/FEAT-17/Task-17-12-03.md); [TASK-17-13-02](tasks/FEAT-17/Task-17-13-02.md); [TASK-17-14-03](tasks/FEAT-17/Task-17-14-03.md) |
 | L14 | [TASK-15-42](tasks/FEAT-15/Task-15-42.md) **(needs review)** |
 | L15 | [TASK-15-43](tasks/FEAT-15/Task-15-43.md) **(needs review)** |
@@ -138,7 +138,7 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | [TASK-15-43](tasks/FEAT-15/Task-15-43.md) | [TASK-17-14-03](tasks/FEAT-17/Task-17-14-03.md) |
 | [TASK-15-44](tasks/FEAT-15/Task-15-44.md) | [TASK-05-19-03](tasks/FEAT-05/Task-05-19-03.md) |
 | [TASK-15-44](tasks/FEAT-15/Task-15-44.md) | [TASK-16-07-01](tasks/FEAT-16/Task-16-07-01.md) |
-| [TASK-15-44](tasks/FEAT-15/Task-15-44.md) | [TASK-16-09](tasks/FEAT-16/Task-16-09.md) |
+| [TASK-15-44](tasks/FEAT-15/Task-15-44.md) | [TASK-16-09-02](tasks/FEAT-16/Task-16-09-02.md) |
 | [TASK-15-46-01](tasks/FEAT-15/Task-15-46-01.md) | [TASK-07-11-02](tasks/FEAT-07/Task-07-11-02.md) |
 | [TASK-15-46-01](tasks/FEAT-15/Task-15-46-01.md) | [TASK-07-11-03](tasks/FEAT-07/Task-07-11-03.md) |
 | [TASK-15-46-01](tasks/FEAT-15/Task-15-46-01.md) | [TASK-07-11-04](tasks/FEAT-07/Task-07-11-04.md) |
@@ -147,7 +147,7 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | [TASK-15-48-02](tasks/FEAT-15/Task-15-48-02.md) | [TASK-06-08-04](tasks/FEAT-06/Task-06-08-04.md) |
 | [TASK-16-08-01](tasks/FEAT-16/Task-16-08-01.md) | [TASK-05-20-03](tasks/FEAT-05/Task-05-20-03.md) |
 | [TASK-16-08-02](tasks/FEAT-16/Task-16-08-02.md) | [TASK-05-20-03](tasks/FEAT-05/Task-05-20-03.md) |
-| [TASK-16-09](tasks/FEAT-16/Task-16-09.md) | [TASK-05-20-03](tasks/FEAT-05/Task-05-20-03.md) |
+| [TASK-16-09-02](tasks/FEAT-16/Task-16-09-02.md) | [TASK-05-20-03](tasks/FEAT-05/Task-05-20-03.md) |
 | [TASK-17-11-01](tasks/FEAT-17/Task-17-11-01.md) | [TASK-14-11-02](tasks/FEAT-14/Task-14-11-02.md) |
 | [TASK-17-11-01](tasks/FEAT-17/Task-17-11-01.md) | [TASK-15-34-03](tasks/FEAT-15/Task-15-34-03.md) |
 | [TASK-17-11-02](tasks/FEAT-17/Task-17-11-02.md) | [TASK-14-11-02](tasks/FEAT-14/Task-14-11-02.md) |
@@ -361,7 +361,7 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | [TASK-15-48-03](tasks/FEAT-15/Task-15-48-03.md) — Wire Bishop 2FA (`KUiInputDynamicPassword`) & AntiPlug (`KUiAntiPlug` -> `C2S 0x49`) | SPLIT | L8 | [TASK-15-48-02](tasks/FEAT-15/Task-15-48-02.md) | `b8a3716a` docs(FEAT-15): split TASK-15-48 into atomic sub-tasks for entry-level execution |
 | [TASK-15-48-04](tasks/FEAT-15/Task-15-48-04.md) — Add GameServer Receive-Idle Timeout & `KUiConnectInfo` World-Disconnect Modal | SPLIT | L9 | [TASK-15-48-03](tasks/FEAT-15/Task-15-48-03.md) | `b8a3716a` docs(FEAT-15): split TASK-15-48 into atomic sub-tasks for entry-level execution |
 
-### FEAT-16 (4 reviewed)
+### FEAT-16 (6 reviewed)
 
 | Task | Class | Level | Depends on (Planned only shown as links) | Creation / review commit |
 |---|---|---:|---|---|
@@ -369,6 +369,8 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | [TASK-16-07-03](tasks/FEAT-16/Task-16-07-03.md) — Wire S2C 0x28 msg_type 5..=8 Audio/DoScript Dispatch and Switch S2C 0x7a to BattleReportSync | SPLIT | L1 | TASK-05-15-01, TASK-05-15-02, [TASK-16-07-01](tasks/FEAT-16/Task-16-07-01.md), TASK-16-07-02 | `b6aaeb79` docs(FEAT-16): split TASK-16-07 into atomic sub-tasks for entry-level execution |
 | [TASK-16-08-01](tasks/FEAT-16/Task-16-08-01.md) — Wire Merchant Coin Purchases (`validate_buy_with_coin`) & Buy Modal Xu/Coin Toggle (`Origin: R-08B`) | SPLIT | L12 | [TASK-16-07-03](tasks/FEAT-16/Task-16-07-03.md), [TASK-05-20-03](tasks/FEAT-05/Task-05-20-03.md) | pending docs(FEAT-16): split TASK-16-08 into atomic sub-tasks for entry-level execution |
 | [TASK-16-08-02](tasks/FEAT-16/Task-16-08-02.md) — Wire Live Repair Price Estimation, `JudgeBtn` Identify Mode (`C2S 0x2d`) & Shop `BtnHelp` (`Origin: R-08B`) | SPLIT | L13 | [TASK-16-08-01](tasks/FEAT-16/Task-16-08-01.md), [TASK-05-20-03](tasks/FEAT-05/Task-05-20-03.md) | pending docs(FEAT-16): split TASK-16-08 into atomic sub-tasks for entry-level execution |
+| [TASK-16-09-01](tasks/FEAT-16/Task-16-09-01.md) — Add 14-Type gtask_condition Evaluator, Dialog Projections & 4 Quest/Activity Config Tables in `jx2-quest` (`Origin: R-13`) | SPLIT | L0 | — | pending docs(FEAT-16): split TASK-16-09 into atomic sub-tasks for entry-level execution |
+| [TASK-16-09-02](tasks/FEAT-16/Task-16-09-02.md) — Wire QuestTriggerTables, Acceptable Quests, Checked Task Values, Config Tables & Extended Say (`C2S 0x65`) in `GameSession` (`Origin: R-13`) | SPLIT | L12 | [TASK-16-09-01](tasks/FEAT-16/Task-16-09-01.md), [TASK-05-20-03](tasks/FEAT-05/Task-05-20-03.md), [TASK-16-07-01](tasks/FEAT-16/Task-16-07-01.md), [TASK-16-07-03](tasks/FEAT-16/Task-16-07-03.md) | pending docs(FEAT-16): split TASK-16-09 into atomic sub-tasks for entry-level execution |
 
 ### FEAT-17 (10 reviewed)
 
