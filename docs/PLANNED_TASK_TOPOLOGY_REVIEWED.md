@@ -1,7 +1,7 @@
 # Planned Task Topology — Already Reviewed Task Docs
 
 > **Scope:** every `[ ] Planned` task document under `docs/tasks/FEAT-*/` whose doc has already passed a task-doc review (the `auto-task-doc-reviewer` pipeline). Companion file: [`PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md`](PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md) — the Planned tasks still awaiting doc review, in dependency order.
-> **Generated:** 2026-12-24 from the live tree + git history on branch `docs/planned-task-topology`. Re-run the method below to refresh; do not hand-edit counts without re-checking.
+> **Generated:** 2026-12-24 from the live tree + git history on branch `docs/planned-task-topology` (refreshed after `TASK-17-14` split). Method: see §1.
 
 ## 1. How "already reviewed" was determined (reproducible)
 
@@ -9,10 +9,10 @@ No task doc carries an in-file `Reviewed:` field (0/150 Planned docs contain the
 
 | Class | Evidence in git history | Meaning | Count |
 |---|---|---|---:|
-| `REVIEWED_DIRECT` | a `docs(FEAT-XX): clarify and harden TASK-XX for entry-level execution` commit names the task | Individually reviewed/hardened after creation (strongest evidence) | 9 |
-| `REVIEWED_SPLIT` | the file was **created** by a `docs(FEAT-XX): split TASK-<parent> into atomic sub-tasks…` commit | Reviewed as a slice of that split (staged facts→draft→verify pipeline, swarm-audited in `full` mode) | 135 |
+| `REVIEWED_DIRECT` | a `clarify and harden TASK-XX for entry-level execution` commit names the task | Individually reviewed/hardened after creation (strongest evidence) | 9 |
+| `REVIEWED_SPLIT` | the file was **created** by a `docs(FEAT-XX): split TASK-<parent> into atomic sub-tasks…` commit | Reviewed as a slice of that split (staged facts→draft→verify pipeline, swarm-audited in `full` mode) | 143 |
 | `REVIEWED_SPLIT_MCPONLY` | split commit subject carries `(MCP-only, not swarm-audited)` | Reviewed by the MCP pipeline only; **no swarm diff audit** — re-audit recommended before execution | 2 |
-| `NEEDS_REVIEW` | created by a research/planning/`feat` commit, no harden/split commit ever named it | Not yet doc-reviewed → see companion file | 9 |
+| `NEEDS_REVIEW` | created by a research/planning/`feat` commit, no harden/split commit ever named it | Not yet doc-reviewed → see companion file | 6 |
 
 Reproduce: for each Planned file, `git log --diff-filter=A --follow -- <file>` (creation commit) and `git log --grep=<TASK-ID>` (harden commits naming it).
 
@@ -20,9 +20,9 @@ Reproduce: for each Planned file, `git log --diff-filter=A --follow -- <file>` (
 
 ## 2. Totals
 
-- Planned task docs (header `[ ] Planned`, excluding non-task reports such as `Task-08-07-report.md`): **158** (all match `MASTER_TASK_INDEX.md`)
-- Already reviewed: **151** (9 direct-harden + 140 by-split + 2 by-split/MCP-only)
-- Still needs doc review: **7** — [`docs/PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md`](PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md)
+- Planned task docs (header `[ ] Planned`, excluding non-task reports such as `Task-08-07-report.md`): **160** (all match `MASTER_TASK_INDEX.md`)
+- Already reviewed: **154** (9 direct-harden + 143 by-split + 2 by-split/MCP-only)
+- Still needs doc review: **6** — [docs/PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md](PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md)
 
 ### Per-feature summary
 
@@ -41,18 +41,18 @@ Reproduce: for each Planned file, `git log --diff-filter=A --follow -- <file>` (
 | FEAT-14 | 13 | 13 | 0 |
 | FEAT-15 | 58 | 54 | 4 |
 | FEAT-16 | 4 | 2 | 2 |
-| FEAT-17 | 8 | 7 | 1 |
+| FEAT-17 | 10 | 10 | 0 |
 | FEAT-18 | 5 | 5 | 0 |
 | FEAT-19 | 1 | 1 | 0 |
 | FEAT-21 | 1 | 1 | 0 |
 
 ## 3. Dependency topology (Planned subgraph)
 
-Edges are the `Depends on:` IDs. Dependencies on Completed tasks are treated as satisfied and do not create levels; only Planned→Planned edges order the queue. Result: **213 Planned→Planned edges, 0 dangling dependencies** (every `Depends on` ID resolves to an existing task file), longest chain **16 levels deep** (L0→L15).
+Edges are the `Depends on:` IDs. Dependencies on Completed tasks are treated as satisfied and do not create levels; only Planned→Planned edges order the queue. Result: **216 Planned→Planned edges, 0 dangling task-file references** (every linked task file exists), longest chain **16 levels deep** (L0→L15).
 
 ```mermaid
 flowchart LR
-    FEAT05["FEAT-05 protocol<br/>17 reviewed"] --> FEAT17["FEAT-17 chat/guild/trading<br/>7 reviewed · 1 needs-review"]
+    FEAT05["FEAT-05 protocol<br/>17 reviewed"] --> FEAT17["FEAT-17 chat/guild/trading<br/>10 reviewed"]
     FEAT10["FEAT-10 DawnUI<br/>12 reviewed"] --> FEAT15["FEAT-15 UI screens<br/>54 reviewed · 4 needs-review"]
     FEAT14["FEAT-14 items<br/>13 reviewed"] --> FEAT15
     FEAT16["FEAT-16 dialogs/quests<br/>2 reviewed · 2 needs-review"] --> FEAT15
@@ -77,17 +77,17 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | L4 | [TASK-05-17-04](tasks/FEAT-05/Task-05-17-04.md); [TASK-07-11-01](tasks/FEAT-07/Task-07-11-01.md); [TASK-07-11-02](tasks/FEAT-07/Task-07-11-02.md); [TASK-10-17-02](tasks/FEAT-10/Task-10-17-02.md); [TASK-11-09-02](tasks/FEAT-11/Task-11-09-02.md); [TASK-13-22-05](tasks/FEAT-13/Task-13-22-05.md); [TASK-15-28-02](tasks/FEAT-15/Task-15-28-02.md); [TASK-15-32](tasks/FEAT-15/Task-15-32.md); [TASK-15-33-01](tasks/FEAT-15/Task-15-33-01.md); [TASK-15-37-01](tasks/FEAT-15/Task-15-37-01.md); [TASK-15-37-02](tasks/FEAT-15/Task-15-37-02.md); [TASK-15-37-03](tasks/FEAT-15/Task-15-37-03.md); [TASK-18-12-04](tasks/FEAT-18/Task-18-12-04.md) |
 | L5 | [TASK-02-04-03](tasks/FEAT-02/Task-02-04-03.md); [TASK-05-18-01](tasks/FEAT-05/Task-05-18-01.md); [TASK-06-08-01](tasks/FEAT-06/Task-06-08-01.md); [TASK-07-11-03](tasks/FEAT-07/Task-07-11-03.md); [TASK-10-18-01](tasks/FEAT-10/Task-10-18-01.md); [TASK-10-18-02](tasks/FEAT-10/Task-10-18-02.md); [TASK-11-09-03](tasks/FEAT-11/Task-11-09-03.md); [TASK-14-11-01](tasks/FEAT-14/Task-14-11-01.md); [TASK-15-29-01](tasks/FEAT-15/Task-15-29-01.md); [TASK-15-33-02](tasks/FEAT-15/Task-15-33-02.md); [TASK-15-34-01](tasks/FEAT-15/Task-15-34-01.md); [TASK-15-35-01](tasks/FEAT-15/Task-15-35-01.md); [TASK-15-35-03](tasks/FEAT-15/Task-15-35-03.md); [TASK-15-36-01](tasks/FEAT-15/Task-15-36-01.md); [TASK-15-36-02](tasks/FEAT-15/Task-15-36-02.md) |
 | L6 | [TASK-05-18-02](tasks/FEAT-05/Task-05-18-02.md); [TASK-06-08-02](tasks/FEAT-06/Task-06-08-02.md); [TASK-06-08-04](tasks/FEAT-06/Task-06-08-04.md); [TASK-07-11-04](tasks/FEAT-07/Task-07-11-04.md); [TASK-10-19-01](tasks/FEAT-10/Task-10-19-01.md); [TASK-14-11-02](tasks/FEAT-14/Task-14-11-02.md); [TASK-15-29-02](tasks/FEAT-15/Task-15-29-02.md); [TASK-15-33-03](tasks/FEAT-15/Task-15-33-03.md); [TASK-15-34-02](tasks/FEAT-15/Task-15-34-02.md); [TASK-15-36-03](tasks/FEAT-15/Task-15-36-03.md); [TASK-15-38-01](tasks/FEAT-15/Task-15-38-01.md) |
-| L7 | [TASK-05-18-03](tasks/FEAT-05/Task-05-18-03.md); [TASK-06-08-03](tasks/FEAT-06/Task-06-08-03.md); [TASK-10-19-02](tasks/FEAT-10/Task-10-19-02.md); [TASK-13-20-01](tasks/FEAT-13/Task-13-20-01.md); [TASK-14-12-02](tasks/FEAT-14/Task-14-12-02.md); [TASK-15-30-01](tasks/FEAT-15/Task-15-30-01.md); [TASK-15-34-03](tasks/FEAT-15/Task-15-34-03.md); [TASK-15-36-04](tasks/FEAT-15/Task-15-36-04.md); [TASK-15-38-02](tasks/FEAT-15/Task-15-38-02.md); [TASK-15-46-01](tasks/FEAT-15/Task-15-46-01.md); [TASK-15-48-02](tasks/FEAT-15/Task-15-48-02.md) |
+| L7 | [TASK-05-18-03](tasks/FEAT-05/Task-05-18-03.md); [TASK-06-08-03](tasks/FEAT-06/Task-06-08-03.md); [TASK-10-19-02](tasks/FEAT-10/Task-10-19-02.md); [TASK-13-20-01](tasks/FEAT-13/Task-13-20-01.md); [TASK-14-12-02](tasks/FEAT-14/Task-14-12-02.md); [TASK-15-30-01](tasks/FEAT-15/Task-15-30-01.md); [TASK-15-34-03](tasks/FEAT-15/Task-15-34-03.md); [TASK-15-36-04](tasks/FEAT-15/Task-15-36-04.md); [TASK-15-38-02](tasks/FEAT-15/Task-15-38-02.md); [TASK-15-46-01](tasks/FEAT-15/Task-15-46-01.md); [TASK-15-48-02](tasks/FEAT-15/Task-15-48-02.md); [TASK-17-14-01](tasks/FEAT-17/Task-17-14-01.md) |
 | L8 | [TASK-05-19-01](tasks/FEAT-05/Task-05-19-01.md); [TASK-10-20-01](tasks/FEAT-10/Task-10-20-01.md); [TASK-13-20-02](tasks/FEAT-13/Task-13-20-02.md); [TASK-14-15-01](tasks/FEAT-14/Task-14-15-01.md); [TASK-15-30-02](tasks/FEAT-15/Task-15-30-02.md); [TASK-15-36-05](tasks/FEAT-15/Task-15-36-05.md); [TASK-15-38-03](tasks/FEAT-15/Task-15-38-03.md); [TASK-15-48-03](tasks/FEAT-15/Task-15-48-03.md); [TASK-17-11-01](tasks/FEAT-17/Task-17-11-01.md) |
 | L9 | [TASK-05-19-02](tasks/FEAT-05/Task-05-19-02.md); [TASK-10-20-02](tasks/FEAT-10/Task-10-20-02.md); [TASK-13-20-03](tasks/FEAT-13/Task-13-20-03.md); [TASK-14-15-02](tasks/FEAT-14/Task-14-15-02.md); [TASK-15-30-03](tasks/FEAT-15/Task-15-30-03.md); [TASK-15-39-01](tasks/FEAT-15/Task-15-39-01.md); [TASK-15-41-01](tasks/FEAT-15/Task-15-41-01.md); [TASK-15-48-04](tasks/FEAT-15/Task-15-48-04.md); [TASK-17-11-02](tasks/FEAT-17/Task-17-11-02.md) |
 | L10 | [TASK-05-19-03](tasks/FEAT-05/Task-05-19-03.md); [TASK-10-20-03](tasks/FEAT-10/Task-10-20-03.md); [TASK-15-39-02](tasks/FEAT-15/Task-15-39-02.md); [TASK-15-41-02](tasks/FEAT-15/Task-15-41-02.md) |
 | L11 | [TASK-05-20-02](tasks/FEAT-05/Task-05-20-02.md); [TASK-05-20-03](tasks/FEAT-05/Task-05-20-03.md); [TASK-15-39-03](tasks/FEAT-15/Task-15-39-03.md); [TASK-15-41-03](tasks/FEAT-15/Task-15-41-03.md); [TASK-15-46-02](tasks/FEAT-15/Task-15-46-02.md); [TASK-17-12-01](tasks/FEAT-17/Task-17-12-01.md) |
-| L12 | [TASK-15-40](tasks/FEAT-15/Task-15-40.md) **(needs review)**; [TASK-15-46-03](tasks/FEAT-15/Task-15-46-03.md); [TASK-16-08](tasks/FEAT-16/Task-16-08.md) **(needs review)**; [TASK-16-09](tasks/FEAT-16/Task-16-09.md) **(needs review)**; [TASK-17-12-02](tasks/FEAT-17/Task-17-12-02.md); [TASK-17-13-01](tasks/FEAT-17/Task-17-13-01.md); [TASK-17-14](tasks/FEAT-17/Task-17-14.md) **(needs review)** |
-| L13 | [TASK-15-44](tasks/FEAT-15/Task-15-44.md) **(needs review)**; [TASK-17-12-03](tasks/FEAT-17/Task-17-12-03.md); [TASK-17-13-02](tasks/FEAT-17/Task-17-13-02.md) |
+| L12 | [TASK-15-40](tasks/FEAT-15/Task-15-40.md) **(needs review)**; [TASK-15-46-03](tasks/FEAT-15/Task-15-46-03.md); [TASK-16-08](tasks/FEAT-16/Task-16-08.md) **(needs review)**; [TASK-16-09](tasks/FEAT-16/Task-16-09.md) **(needs review)**; [TASK-17-12-02](tasks/FEAT-17/Task-17-12-02.md); [TASK-17-13-01](tasks/FEAT-17/Task-17-13-01.md); [TASK-17-14-02](tasks/FEAT-17/Task-17-14-02.md) |
+| L13 | [TASK-15-44](tasks/FEAT-15/Task-15-44.md) **(needs review)**; [TASK-17-12-03](tasks/FEAT-17/Task-17-12-03.md); [TASK-17-13-02](tasks/FEAT-17/Task-17-13-02.md); [TASK-17-14-03](tasks/FEAT-17/Task-17-14-03.md) |
 | L14 | [TASK-15-42](tasks/FEAT-15/Task-15-42.md) **(needs review)** |
 | L15 | [TASK-15-43](tasks/FEAT-15/Task-15-43.md) **(needs review)** |
 
-### Cross-feature Planned→Planned edges (67)
+### Cross-feature Planned→Planned edges (68)
 
 | Dependent (Planned) | Depends on (Planned) |
 |---|---|
@@ -134,7 +134,8 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | [TASK-15-42](tasks/FEAT-15/Task-15-42.md) | [TASK-17-12-03](tasks/FEAT-17/Task-17-12-03.md) |
 | [TASK-15-43](tasks/FEAT-15/Task-15-43.md) | [TASK-17-13-01](tasks/FEAT-17/Task-17-13-01.md) |
 | [TASK-15-43](tasks/FEAT-15/Task-15-43.md) | [TASK-17-13-02](tasks/FEAT-17/Task-17-13-02.md) |
-| [TASK-15-43](tasks/FEAT-15/Task-15-43.md) | [TASK-17-14](tasks/FEAT-17/Task-17-14.md) |
+| [TASK-15-43](tasks/FEAT-15/Task-15-43.md) | [TASK-17-14-02](tasks/FEAT-17/Task-17-14-02.md) |
+| [TASK-15-43](tasks/FEAT-15/Task-15-43.md) | [TASK-17-14-03](tasks/FEAT-17/Task-17-14-03.md) |
 | [TASK-15-44](tasks/FEAT-15/Task-15-44.md) | [TASK-05-19-03](tasks/FEAT-05/Task-05-19-03.md) |
 | [TASK-15-44](tasks/FEAT-15/Task-15-44.md) | [TASK-16-07-01](tasks/FEAT-16/Task-16-07-01.md) |
 | [TASK-15-44](tasks/FEAT-15/Task-15-44.md) | [TASK-16-09](tasks/FEAT-16/Task-16-09.md) |
@@ -155,13 +156,12 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | [TASK-17-13-01](tasks/FEAT-17/Task-17-13-01.md) | [TASK-05-17-04](tasks/FEAT-05/Task-05-17-04.md) |
 | [TASK-17-13-01](tasks/FEAT-17/Task-17-13-01.md) | [TASK-05-20-02](tasks/FEAT-05/Task-05-20-02.md) |
 | [TASK-17-13-01](tasks/FEAT-17/Task-17-13-01.md) | [TASK-05-20-03](tasks/FEAT-05/Task-05-20-03.md) |
-| [TASK-17-14](tasks/FEAT-17/Task-17-14.md) | [TASK-05-19-03](tasks/FEAT-05/Task-05-19-03.md) |
-| [TASK-17-14](tasks/FEAT-17/Task-17-14.md) | [TASK-05-20-02](tasks/FEAT-05/Task-05-20-02.md) |
-| [TASK-17-14](tasks/FEAT-17/Task-17-14.md) | [TASK-05-20-03](tasks/FEAT-05/Task-05-20-03.md) |
+| [TASK-17-14-01](tasks/FEAT-17/Task-17-14-01.md) | [TASK-05-18-01](tasks/FEAT-05/Task-05-18-01.md) |
+| [TASK-17-14-01](tasks/FEAT-17/Task-17-14-01.md) | [TASK-05-18-02](tasks/FEAT-05/Task-05-18-02.md) |
+| [TASK-17-14-02](tasks/FEAT-17/Task-17-14-02.md) | [TASK-05-20-03](tasks/FEAT-05/Task-05-20-03.md) |
 
 
 ## 4. Reviewed tasks by feature
-
 
 ### FEAT-02 (1 reviewed)
 
@@ -303,14 +303,14 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 
 | Task | Class | Level | Depends on (Planned only shown as links) | Creation / review commit |
 |---|---|---:|---|---|
-| [TASK-15-25](tasks/FEAT-15/Task-15-25.md) — Spawn `KUiIbMainButton` (`0xafbd6ec0`) on world entry with `CanOpenIbShop` gating and fix `Open("equipshop")`  | DIRECT | L1 | [TASK-14-09-03](tasks/FEAT-14/Task-14-09-03.md) | `ccc79d853` docs(FEAT-15): clarify and harden TASK-15-25 for entry-level execution |
+| [TASK-15-25](tasks/FEAT-15/Task-15-25.md) — Spawn `KUiIbMainButton` (`0xafbd6ec0`) on world entry with `CanOpenIbShop` gating and fix `Open("equipshop")` | DIRECT | L1 | [TASK-14-09-03](tasks/FEAT-14/Task-14-09-03.md) | `ccc79d853` docs(FEAT-15): clarify and harden TASK-15-25 for entry-level execution |
 | [TASK-15-26-01](tasks/FEAT-15/Task-15-26-01.md) — Mount legacy `KUiIbFrame` (`0x7049267f`) with `[MainHead]` normalization and child-pad switching (`Nav`, `Silv | SPLIT | L2 | [TASK-15-25](tasks/FEAT-15/Task-15-25.md) | `9078d559` docs(FEAT-15): split TASK-15-26 into atomic sub-tasks for entry-level execution |
 | [TASK-15-26-02](tasks/FEAT-15/Task-15-26-02.md) — Bind live IBShop PAK widgets, `on_parity_s2c` (`S2C 0x74`/`0x71`), VIP/balances, Cart & `[IbLastPay]` persiste | SPLIT | L3 | [TASK-15-26-01](tasks/FEAT-15/Task-15-26-01.md) | `9078d559` docs(FEAT-15): split TASK-15-26 into atomic sub-tasks for entry-level execution |
 | [TASK-15-27-02](tasks/FEAT-15/Task-15-27-02.md) — Fix `KUiInteractiveBar` target-player dispatch (`BntJiaoHu3` AddFriend, `BntJiaoHu5` ViewEquip, `BntJiaoHu6` F | SPLIT | L1 | TASK-15-27-01, [TASK-21-19-02](tasks/FEAT-21/Task-21-19-02.md) | `c32fdfd9` docs(FEAT-15): split TASK-15-27 into atomic sub-tasks for entry-level execution |
 | [TASK-15-27-03](tasks/FEAT-15/Task-15-27-03.md) — Render live 18-frame Tinh Lực (`ImgEnergyProcess`) and recovery timer on `KUiInteractiveBar` | SPLIT | L2 | [TASK-15-27-02](tasks/FEAT-15/Task-15-27-02.md), TASK-21-19-01 | `c32fdfd9` docs(FEAT-15): split TASK-15-27 into atomic sub-tasks for entry-level execution |
 | [TASK-15-28-01](tasks/FEAT-15/Task-15-28-01.md) — Fix `KUiRoleStatus` `Ico-Exp` banked levels, `ExpTxt` percentage, `BtnRank`, and `Ico-*` bar markers | SPLIT | L3 | [TASK-15-27-03](tasks/FEAT-15/Task-15-27-03.md) | `a3ae9430` docs(FEAT-15): split TASK-15-28 into atomic sub-tasks for entry-level execution |
 | [TASK-15-28-02](tasks/FEAT-15/Task-15-28-02.md) — Wire `KUiRoleStatus` `VirtualWnd` bar-text toggle and bar/buff hover tooltips | SPLIT | L4 | [TASK-15-28-01](tasks/FEAT-15/Task-15-28-01.md) | `a3ae9430` docs(FEAT-15): split TASK-15-28 into atomic sub-tasks for entry-level execution |
-| [TASK-15-29-01](tasks/FEAT-15/Task-15-29-01.md) — Load and spawn PAK-backed `KUiAntiEnthrallment`, `KUiEquipmentRepairAlert`, and `KUiCarryAlert` HUDs on world  | SPLIT | L5 | [TASK-15-25](tasks/FEAT-15/Task-15-25.md), [TASK-15-28-02](tasks/FEAT-15/Task-15-28-02.md), TASK-21-19-01 | `d2bbee7d` docs(FEAT-15): split TASK-15-29 into atomic sub-tasks for entry-level execution |
+| [TASK-15-29-01](tasks/FEAT-15/Task-15-29-01.md) — Load and spawn PAK-backed `KUiAntiEnthrallment`, `KUiEquipmentRepairAlert`, and `KUiCarryAlert` HUDs on world | SPLIT | L5 | [TASK-15-25](tasks/FEAT-15/Task-15-25.md), [TASK-15-28-02](tasks/FEAT-15/Task-15-28-02.md), TASK-21-19-01 | `d2bbee7d` docs(FEAT-15): split TASK-15-29 into atomic sub-tasks for entry-level execution |
 | [TASK-15-29-02](tasks/FEAT-15/Task-15-29-02.md) — Load and spawn PAK-backed `KUiComposeProgress` and `KUiNoticeFuncZone` HUDs on world entry | SPLIT | L6 | [TASK-15-29-01](tasks/FEAT-15/Task-15-29-01.md) | `d2bbee7d` docs(FEAT-15): split TASK-15-29 into atomic sub-tasks for entry-level execution |
 | [TASK-15-30-01](tasks/FEAT-15/Task-15-30-01.md) — Spawn PAK-backed `KUiNewsMessage` (`0xffda_ff4f`) and replace synthetic `chat::draw_news_marquee` | SPLIT | L7 | [TASK-15-29-02](tasks/FEAT-15/Task-15-29-02.md) | `2d3bc481` docs(FEAT-15): split TASK-15-30 into atomic sub-tasks for entry-level execution |
 | [TASK-15-30-02](tasks/FEAT-15/Task-15-30-02.md) — Wire `KUiRoleButton` (`0x9080_eb56`) dynamic portrait swap on `KUiPlayerBar[BtnRoleInfo]` | SPLIT | L8 | [TASK-15-30-01](tasks/FEAT-15/Task-15-30-01.md) | `2d3bc481` docs(FEAT-15): split TASK-15-30 into atomic sub-tasks for entry-level execution |
@@ -322,7 +322,7 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | [TASK-15-33-02](tasks/FEAT-15/Task-15-33-02.md) — Wire `KUiSelServer` Realm Paging, `KUiLogin` Mini-Keyboard Clicks & `KUiSelPlayer`/`KUiNewPlayer` Stage-2 Debt | SPLIT | L5 | [TASK-15-33-01](tasks/FEAT-15/Task-15-33-01.md) | `096ef907` docs(FEAT-15): split TASK-15-33 into atomic sub-tasks for entry-level execution |
 | [TASK-15-33-03](tasks/FEAT-15/Task-15-33-03.md) — Wire `KUiConnectInfo` `AccountAction` (`0x0a`/`0x0b`) and `SCRIPT_CONNECT_INFO_*` Handlers | SPLIT | L6 | [TASK-15-33-02](tasks/FEAT-15/Task-15-33-02.md) | `096ef907` docs(FEAT-15): split TASK-15-33 into atomic sub-tasks for entry-level execution |
 | [TASK-15-34-01](tasks/FEAT-15/Task-15-34-01.md) — Fix `COUNTDOWN_DIALOG_HASH` Collision & Wire `KUiCountDown` (`0x9d31_33c1`) in `npc_dialog_panel.rs` and `host | SPLIT | L5 | [TASK-10-15-02](tasks/FEAT-10/Task-10-15-02.md), TASK-10-15-03, [TASK-15-32](tasks/FEAT-15/Task-15-32.md) | `653560ce` docs(FEAT-15): split TASK-15-34 into atomic sub-tasks for entry-level execution |
-| [TASK-15-34-02](tasks/FEAT-15/Task-15-34-02.md) — Replace Synthetic `alerts.rs` (`KUiFollowInfo*`) with Real Shipped PAK Layouts (`0x9910_4a54`, `0xd89b_d846`,  | SPLIT | L6 | [TASK-15-29-01](tasks/FEAT-15/Task-15-29-01.md), [TASK-15-32](tasks/FEAT-15/Task-15-32.md), [TASK-15-34-01](tasks/FEAT-15/Task-15-34-01.md) | `653560ce` docs(FEAT-15): split TASK-15-34 into atomic sub-tasks for entry-level execution |
+| [TASK-15-34-02](tasks/FEAT-15/Task-15-34-02.md) — Replace Synthetic `alerts.rs` (`KUiFollowInfo*`) with Real Shipped PAK Layouts (`0x9910_4a54`, `0xd89b_d846`, | SPLIT | L6 | [TASK-15-29-01](tasks/FEAT-15/Task-15-29-01.md), [TASK-15-32](tasks/FEAT-15/Task-15-32.md), [TASK-15-34-01](tasks/FEAT-15/Task-15-34-01.md) | `653560ce` docs(FEAT-15): split TASK-15-34 into atomic sub-tasks for entry-level execution |
 | [TASK-15-34-03](tasks/FEAT-15/Task-15-34-03.md) — Replace Synthetic `help.rs` (`KUiHelper/2/Trusteeship/Cdkey`) with Real Shipped PAK Layouts (`0xba19_49a7`, `0 | SPLIT | L7 | [TASK-15-33-01](tasks/FEAT-15/Task-15-33-01.md), [TASK-15-34-02](tasks/FEAT-15/Task-15-34-02.md) | `653560ce` docs(FEAT-15): split TASK-15-34 into atomic sub-tasks for entry-level execution |
 | [TASK-15-35-01](tasks/FEAT-15/Task-15-35-01.md) — Replace Synthetic Overlay on `parade_item.rs` with Real `0x6900_0935` `WndObjectBox` Equip Slots, Icons & Tool | SPLIT | L5 | [TASK-10-17-02](tasks/FEAT-10/Task-10-17-02.md), [TASK-15-27-02](tasks/FEAT-15/Task-15-27-02.md) | `eac1a7b3` docs(FEAT-15): split TASK-15-35 into atomic sub-tasks for entry-level execution |
 | [TASK-15-35-02](tasks/FEAT-15/Task-15-35-02.md) — Replace Synthetic Overlay on `friends.rs` with Native `0x701d_2957` `MemberList` `WndList` & `FriendScroll` `W | SPLIT | L2 | [TASK-15-27-02](tasks/FEAT-15/Task-15-27-02.md) | `eac1a7b3` docs(FEAT-15): split TASK-15-35 into atomic sub-tasks for entry-level execution |
@@ -354,7 +354,7 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | [TASK-15-47-02](tasks/FEAT-15/Task-15-47-02.md) — Wire Weather/Game Audio Events, Thunder Flares, UI Hover/Click Slots & Multi-Track Title BGM | SPLIT | L0 | TASK-15-47-01 | `a4fdae67` docs(FEAT-15): split TASK-15-47 into atomic sub-tasks for entry-level execution |
 | [TASK-15-47-03](tasks/FEAT-15/Task-15-47-03.md) — Track Live Looping Voice IDs in `WorldAudioDirector` for Per-Voice Position Updates and Stops | SPLIT | L1 | [TASK-09-05](tasks/FEAT-09/Task-09-05.md), [TASK-15-47-02](tasks/FEAT-15/Task-15-47-02.md) | `a4fdae67` docs(FEAT-15): split TASK-15-47 into atomic sub-tasks for entry-level execution |
 | [TASK-15-48-01](tasks/FEAT-15/Task-15-48-01.md) — Wire DNS `ServerEndpoint` & `SessionSecurityMode` in Login Catalog, Bishop & GameServer Transport | SPLIT | L0 | TASK-04-07-01, TASK-04-07-02 | `b8a3716a` docs(FEAT-15): split TASK-15-48 into atomic sub-tasks for entry-level execution |
-| [TASK-15-48-02](tasks/FEAT-15/Task-15-48-02.md) — Wire PAK-Backed `KUiLogo` Boot Splash & `KUiLoading` World-Entry Overlay | SPLIT | L7 | [TASK-15-48-01](tasks/FEAT-15/Task-15-48-01.md), [TASK-06-08-04](tasks/FEAT-06/Task-06-08-04.md) | `b8a3716a` docs(FEAT-15): split TASK-15-48 into atomic sub-tasks for entry-level execution |
+| [TASK-15-48-02](tasks/FEAT-15/Task-15-48-02.md) — Wire PAK-Backed `KUiLogo` Boot Splash & `KUiLoading` World-Entry Overlay | SPLIT | L7 | [TASK-06-08-04](tasks/FEAT-06/Task-06-08-04.md), [TASK-15-48-01](tasks/FEAT-15/Task-15-48-01.md) | `b8a3716a` docs(FEAT-15): split TASK-15-48 into atomic sub-tasks for entry-level execution |
 | [TASK-15-48-03](tasks/FEAT-15/Task-15-48-03.md) — Wire Bishop 2FA (`KUiInputDynamicPassword`) & AntiPlug (`KUiAntiPlug` -> `C2S 0x49`) | SPLIT | L8 | [TASK-15-48-02](tasks/FEAT-15/Task-15-48-02.md) | `b8a3716a` docs(FEAT-15): split TASK-15-48 into atomic sub-tasks for entry-level execution |
 | [TASK-15-48-04](tasks/FEAT-15/Task-15-48-04.md) — Add GameServer Receive-Idle Timeout & `KUiConnectInfo` World-Disconnect Modal | SPLIT | L9 | [TASK-15-48-03](tasks/FEAT-15/Task-15-48-03.md) | `b8a3716a` docs(FEAT-15): split TASK-15-48 into atomic sub-tasks for entry-level execution |
 
@@ -365,18 +365,20 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | [TASK-16-07-01](tasks/FEAT-16/Task-16-07-01.md) — Wire S2C 0x28 Talk Callback (C2S 0x55/0x01), str_ids/dw_param & Say str_id | SPLIT | L0 | TASK-05-15-02 | `b6aaeb79` docs(FEAT-16): split TASK-16-07 into atomic sub-tasks for entry-level execution |
 | [TASK-16-07-03](tasks/FEAT-16/Task-16-07-03.md) — Wire S2C 0x28 msg_type 5..=8 Audio/DoScript Dispatch and Switch S2C 0x7a to BattleReportSync | SPLIT | L1 | TASK-05-15-01, TASK-05-15-02, [TASK-16-07-01](tasks/FEAT-16/Task-16-07-01.md), TASK-16-07-02 | `b6aaeb79` docs(FEAT-16): split TASK-16-07 into atomic sub-tasks for entry-level execution |
 
-### FEAT-17 (7 reviewed)
+### FEAT-17 (10 reviewed)
 
 | Task | Class | Level | Depends on (Planned only shown as links) | Creation / review commit |
 |---|---|---:|---|---|
 | [TASK-17-11-01](tasks/FEAT-17/Task-17-11-01.md) — Wire Trade Yinpiao Extra-Currency Pipeline & `KUiTrade` (`0x69104ac6`) `BtnHelp` | SPLIT | L8 | [TASK-14-11-02](tasks/FEAT-14/Task-14-11-02.md), [TASK-15-34-03](tasks/FEAT-15/Task-15-34-03.md) | `952e7833` docs(FEAT-17): split TASK-17-11 into atomic sub-tasks for entry-level execution |
-| [TASK-17-11-02](tasks/FEAT-17/Task-17-11-02.md) — Enable `KUiStallManage` (`BtnViewMessage`/`BtnHelp`) & `KUiStall` (`BtnLeftMessage`/`BtnHelp`) Controls | SPLIT | L9 | [TASK-17-11-01](tasks/FEAT-17/Task-17-11-01.md) | `952e7833` docs(FEAT-17): split TASK-17-11 into atomic sub-tasks for entry-level execution |
+| [TASK-17-11-02](tasks/FEAT-17/Task-17-11-02.md) — Enable `KUiStallManage` (`BtnViewMessage`/`BtnHelp`) & `KUiStall` (`BtnLeftMessage`/`BtnHelp`) Controls | SPLIT | L9 | [TASK-14-11-02](tasks/FEAT-14/Task-14-11-02.md), [TASK-15-34-03](tasks/FEAT-15/Task-15-34-03.md), [TASK-17-11-01](tasks/FEAT-17/Task-17-11-01.md) | `952e7833` docs(FEAT-17): split TASK-17-11 into atomic sub-tasks for entry-level execution |
 | [TASK-17-12-01](tasks/FEAT-17/Task-17-12-01.md) — Unify `GameSession` `FriendListStore`, Expand Blacklist Filtering & Persist Blacklist INI (Origin: R-12A) | SPLIT | L11 | [TASK-05-19-03](tasks/FEAT-05/Task-05-19-03.md) | `5fbca750` docs(FEAT-17): split TASK-17-12 into atomic sub-tasks for entry-level execution |
 | [TASK-17-12-02](tasks/FEAT-17/Task-17-12-02.md) — Wire `GameSession` `MailStore` (`S2C 0xa6`), Chat Filter/Cost/Interval/Ban Policies & Vitals Gate (Origin: R-1 | SPLIT | L12 | [TASK-05-18-03](tasks/FEAT-05/Task-05-18-03.md), [TASK-17-12-01](tasks/FEAT-17/Task-17-12-01.md) | `5fbca750` docs(FEAT-17): split TASK-17-12 into atomic sub-tasks for entry-level execution |
 | [TASK-17-12-03](tasks/FEAT-17/Task-17-12-03.md) — Parse Emote & Gesture PAK Tables (`EmoteCatalog`) & Wire into `GameSession` (Origin: R-12A) | SPLIT | L13 | [TASK-17-12-02](tasks/FEAT-17/Task-17-12-02.md) | `5fbca750` docs(FEAT-17): split TASK-17-12 into atomic sub-tasks for entry-level execution |
 | [TASK-17-13-01](tasks/FEAT-17/Task-17-13-01.md) — Wire Guild Totem Catalog, `S2C 0x78` `TongBaseRefresh` & `C2S 0x48` Guild Action Alignment | SPLIT | L12 | [TASK-05-17-04](tasks/FEAT-05/Task-05-17-04.md), [TASK-05-20-02](tasks/FEAT-05/Task-05-20-02.md), [TASK-05-20-03](tasks/FEAT-05/Task-05-20-03.md) | `pending` docs(FEAT-17): split TASK-17-13 into atomic sub-tasks for entry-level execution |
 | [TASK-17-13-02](tasks/FEAT-17/Task-17-13-02.md) — Wire `ROOM_GUILD_BOX = 19` into `GameSession` Storage & Item Move Flow | SPLIT | L13 | [TASK-17-13-01](tasks/FEAT-17/Task-17-13-01.md) | `pending` docs(FEAT-17): split TASK-17-13 into atomic sub-tasks for entry-level execution |
-
+| [TASK-17-14-01](tasks/FEAT-17/Task-17-14-01.md) — Type S2C 0x52..0x54 & 0x7d Interactive Action Decoders in jx2-protocol (Origin: R-12B) | SPLIT | L7 | [TASK-05-18-01](tasks/FEAT-05/Task-05-18-01.md), [TASK-05-18-02](tasks/FEAT-05/Task-05-18-02.md) | pending docs(FEAT-17): split TASK-17-14 into atomic sub-tasks for entry-level execution |
+| [TASK-17-14-02](tasks/FEAT-17/Task-17-14-02.md) — Wire Party MemberAttrSync/Overrides, Prompt TTL Expiry, and Master-Prentice S2C 0x7f Control & C2S 0x57 Emitters (Origin: R-12B) | SPLIT | L12 | TASK-05-20-01, [TASK-05-20-03](tasks/FEAT-05/Task-05-20-03.md), [TASK-17-12-01](tasks/FEAT-17/Task-17-12-01.md) | pending docs(FEAT-17): split TASK-17-14 into atomic sub-tasks for entry-level execution |
+| [TASK-17-14-03](tasks/FEAT-17/Task-17-14-03.md) — Wire Interactive Player Action Handshake (S2C 0x52..0x54/0x7d, C2S 0x3d..0x3f) & ParityS2cEvents in GameSession (Origin: R-12B) | SPLIT | L13 | [TASK-17-14-01](tasks/FEAT-17/Task-17-14-01.md), [TASK-17-14-02](tasks/FEAT-17/Task-17-14-02.md) | pending docs(FEAT-17): split TASK-17-14 into atomic sub-tasks for entry-level execution |
 
 ### FEAT-18 (5 reviewed)
 
