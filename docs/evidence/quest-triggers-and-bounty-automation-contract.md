@@ -4,7 +4,7 @@
 - **Sources:** `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (`19,681,280` bytes, SHA-256 `83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`), `D:\Games\Volam\Client-2021-Offline-Original\data\*.pak` (`settings.pak`, `settings_c.pak`, `shiina.pak`, `update_c.pak`, `ui.pak`), RustClient workspace @ `479b778` (`feat/FEAT-23-full-legacy-parity`)
 - **Confidence:** `observed` (disassembly of `z_unpacked.exe`, PAK hash/row verification via `PACK`/`EOPI` + method `0x2000_0000` Kingsoft 8-bit UCL NRV2B, and Rust workspace source scans); `derived` for task boundary assignments
 - **Reproduce:** See §8 PowerShell + `objdump` + PAK verification commands
-- **Used by:** `R-13`, `TASK-16-09-01`, `TASK-16-09-02`, `TASK-18-10`, `TASK-15-44`
+- **Used by:** `R-13`, `TASK-16-09-01`, `TASK-16-09-02`, `TASK-18-10`, `TASK-15-44-01..04`
 
 ---
 
@@ -155,7 +155,7 @@
 | Anti-autoplay (`C2S 0x49` / `KUiAntiPlug`) | `R-18A` | — |
 | Quest triggers, 14-type `gtask_condition`, checked task values, 4 config tables, `C2S 0x65` extended `Say` | — | **`TASK-16-09-01`** (evaluator & config tables), **`TASK-16-09-02`** (triggers, checked values, `C2S 0x65` in `GameSession`) (`FEAT-16`) |
 | Auto-buff & auto-pickup wiring + `/auto` sub-toggles | — | **`TASK-18-10`** (`FEAT-18`) |
-| F11 `KUiTaskCan` & `SCRIPT_QUEST_*`, talk portrait binding, `"DiceWeave"`/bounty/roll payloads, `KUiPopFrame`/`KUiLargeMsg` | — | **`TASK-15-44`** (`FEAT-15`) |
+| F11 `KUiTaskCan` & `SCRIPT_QUEST_*`, talk portrait binding, `"DiceWeave"`/bounty/roll payloads, `KUiPopFrame`/`KUiLargeMsg` | — | **`TASK-15-44-01`** (F11 `KUiTaskCan`/`SCRIPT_QUEST_*`), **`TASK-15-44-02`** (talk portrait), **`TASK-15-44-03`** (`"DiceWeave"`/bounty/roll/monthly goals), **`TASK-15-44-04`** (`KUiPopFrame`/`KUiLargeMsg`) (`FEAT-15`) |
 
 ---
 
@@ -209,3 +209,10 @@ Live VFS verification against `D:\Games\Volam\Client-2021-Offline-Original` (`pa
 
 3. **Extended `Say` `C2S 0x65` wrapper re-verified live (§4.3):**
    - `objdump -d -M intel --start-address=0x004f6000 --stop-address=0x004f6045` + `0x0050cc20..0x0050cc70` on `z_unpacked.exe` (`83ba1862e3d9adc0651ed794b7f22f1baa4a55e207c362abce6e1ccb8ec5421e`) confirms `0x004f6028: call 0x50cc20` and `0x0050cc4c: mov BYTE PTR [ebp-0x38], 0x65`.
+
+4. **UI INI widget types, overlaps & `update_c.pak` shadowing for `TASK-15-44` (§2, §4.2, §5.3):**
+   - **F11 `KUiTaskCan` (`ui.pak` `0x617a4d01`, `3,976 B`, child page of `0x30cd8627` `任务记事.ini`):** All 5 `Txt*` widgets (`TxtCanBeReceivedTip`, `TxtNoCanBeReceivedTask`, `TxtCanNotBeReceivedTip`, `TxtNoCanNotBeReceivedTask`, `TxtLevelLimitTip`) share the identical template rect `(16, 37, 120, 12)` and overlap `TxtTitleTaskList` `(75, 38, 120, 12)` (`x=[75..136], y=[38..49]`); unhiding them in-place without dynamic Y-repositioning / hiding `TxtTitleTaskList` causes 5-way text collision. `ScrollIndex` `(113, 30, 9, 260)` is untyped (`WndWindow`) and overlaps `ListIndex` `(10, 56, 183, 270)` and `TxtTitleTaskList`. `BtnScrollUp1/Down1/Up2/Down2` and `ListTaskStep_Scroll_Btn` are untyped (`WndWindow`).
+   - **NPC talk portrait (`0x6c932e86` `提示.ini` `1,210 B` & `0x9e4a9744` `提示2.ini` `837 B`):** Both are selected from `update_c.pak` (shadowing `ui.pak` `1,185 B` / `812 B`). `[NpcPic]` `(0, -220, 220, 220)` is untyped (`WndWindow`, negative `Top=-220` above `[Main]`); `[ImgHead]` `WndWindow` `(10, -145, 180, 150)` overlaps `[NpcPic]` (`x=[10..190], y=[-145..0]`) and `[Main]` top 5px (`y=[0..5]`).
+   - **`KUiPopFrame` (`ui.pak` `0x3c63d8e0`, `2,635 B`):** `[bigBtn]`, `[bigTitle]`, `[popTitle]`, `[popValue]`, `[popBtnPrize]` omit `._WndType` (default `WndWindow`, no `DrawItem::Text` unless promoted); template row widgets `[bigTitle]`/`[popTitle]`/`[popValue]`/`[popProgressBack]`/`[popProgress]` overlap at `Top=58`; `[intTable]` and `[strTable]` are config sections, not widgets; `[popListScroll]` `(257, 38, 15, 300)` overlaps `[btnListScrollUp]` `(257, 25, 15, 15)` and `[btnListScrollDown]` `(257, 317, 15, 15)`.
+   - **`KUiLargeMsg` (`ui.pak` `0x75dd6f86`, `1,844 B`):** `[Main]`, `[m_MainBg]`, `[m_txtTitle]`, and `[m_msgDetailInfo]` `(10, 40, 300, 365)` (inside `[m_MainBg]` `(5, 25, 329, 390)`) omit `._WndType`; `[m_btnPreMsg]` `(85, 410, 67, 21)` and `[m_btnNextMsg]` `(188, 410, 67, 21)` are `WndButton` (not `WndLabeledBtn`) with `$Label=Tr­íc` / `$Label=Sau`.
+   - **`pop_family.txt` (`0x204ae9fc`, `settings_c.pak`, `60 B`, 3 lines, 2 data rows) & `pop_data.txt` (`0xd942d96c`, `settings_c.pak`, `212 B`, 8 lines, 7 data rows):** TCVN3-encoded; `pop_data.txt` `Rwxxxx` column is populated only on row 1 (`3281 b¾t ®Çu`), empty on rows 2–7. `large_msg_info.txt` (`0x0d9c3283`, `update_c.pak` `9,242 B`, 11 lines, 10 data rows) uses TCVN3 with `<enter/>` and `<color=green>...<color>` tags (standalone IDs `1`, `2`; linked chain `3 <-> 4 <-> ... <-> 10`).

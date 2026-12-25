@@ -567,7 +567,7 @@ See [`docs/evidence/quest-triggers-and-bounty-automation-contract.md`](quest-tri
 2. **Path correction — `large_msg_info.txt` (§4.5):** Canonical path is `\settings\datacfg\large_msg_info.txt` (`0x0d9c3283`, 9,242 B, 11 lines, loader `0x00447030`, caller `0x0040456d`); `\settings\large_msg_info.txt` (`0x74f128f2`) is absent from all PAKs. All 4 listed config tables (`task_main.txt` `0xff7b5864`, `activity_interface_condition.txt` `0x605164bc`, `pop_family.txt` `0x204ae9fc` + `pop_data.txt` `0xd942d96c`, `large_msg_info.txt` `0x0d9c3283`) are verified present in `z_unpacked.exe` and `data/*.pak`.
 3. **Already-tasked overlaps:** `TASK-15-31` (`R-03`), `TASK-15-32` (`R-03`), `TASK-15-34` (`R-05A`), `TASK-15-37` (`R-05A`), `TASK-16-07` (`R-03`), `TASK-05-19` (`R-06B`), and `TASK-05-20` (`R-06B`) already own `OpenUiSync`/`YunBiao`, countdown state, `KUiCountDown` `0x9d3133c1`, synthetic overlay removal on 4 present INIs, `S2C 0x28`/`0x7c` dispatch, and raw `C2S 0x6a`/`0x52`/`0x65` codecs.
 4. **Auto-skill rotation & anti-autoplay:** Auto-skill rotation is refuted as a legacy client parity gap (`client-automation-and-pickup-seam.md` §1: 29-binary census found 0 built-in auto-attack/skill-rotation bot; `Open("neigua")` `0x0064bfe7` is a dead stub; `autovl2.exe` is external). Anti-autoplay (`C2S 0x49` / `KUiAntiPlug` / `f反外挂.ini`) is owned by `R-18A`.
-5. **Output tasks:** `TASK-16-09` (`FEAT-16`), `TASK-18-10` (`FEAT-18`), `TASK-15-44` (`FEAT-15`).
+5. **Output tasks:** `TASK-16-09` (`FEAT-16`), `TASK-18-10` (`FEAT-18`), `TASK-15-44-01..04` (`FEAT-15`).
 
 ---
 
