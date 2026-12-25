@@ -1,7 +1,7 @@
 # Planned Task Topology — Task Docs Still Needing Review
 
 > **Scope:** every `[ ] Planned` task document under `docs/tasks/FEAT-*/` that has **not** yet passed a task-doc review. Companion file: [`PLANNED_TASK_TOPOLOGY_REVIEWED.md`](PLANNED_TASK_TOPOLOGY_REVIEWED.md) — the already-reviewed Planned tasks and the full dependency topology.
-> **Generated:** 2026-12-24 from the live tree + git history on branch `docs/planned-task-topology` (refreshed after `TASK-15-43` split). Method: see §1 of the companion file.
+> **Generated:** 2026-12-25 from the live tree + git history on branch `docs/task-doc-review-remaining` (all `169` Planned task docs reviewed; refreshed after final `TASK-15-43` split). Method: see §1 of the companion file.
 
 ## Queue summary
 
