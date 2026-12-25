@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 161 | 98 | 0 | 63 |
+| 163 | 98 | 0 | 65 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -149,7 +149,9 @@
 | [TASK-15-41-03](Task-15-41-03.md) | Bind `KUiMeridian`, `KUiLeftPearl*` & `KUiCollection*` to R-11 State/Actions and Remove Speculative `S2C 0x92`/`0x9b` Reads (`Origin: R-11`) | [ ] Planned | [TASK-14-16-04](../FEAT-14/Task-14-16-04.md), [TASK-15-36-03](Task-15-36-03.md), [TASK-15-36-04](Task-15-36-04.md), [TASK-15-36-05](Task-15-36-05.md), [TASK-15-41-02](Task-15-41-02.md) |
 | [TASK-15-42-01](Task-15-42-01.md) | Wire `FriendsUiState` (`S2C 0x3e`) & `MailUiState` (`S2C 0xa6`, `Open("MailBox")`, `KUiSysMsgCentre` Badge) onto `GameSession` (`Origin: R-12A`) | [ ] Planned | [TASK-15-30-03](Task-15-30-03.md), [TASK-15-31-02](Task-15-31-02.md), [TASK-15-35-02](Task-15-35-02.md), [TASK-15-35-03](Task-15-35-03.md), [TASK-15-41-01](Task-15-41-01.md), [TASK-17-12-01](../FEAT-17/Task-17-12-01.md), [TASK-17-12-02](../FEAT-17/Task-17-12-02.md) |
 | [TASK-15-42-02](Task-15-42-02.md) | Wire Remaining 6 Chat HUD Buttons, Hidden Dropdowns & PAK-Backed `KUiFaceSelector` (`0xd210_026c`), Gesture Popup (`0x5f81_df5e`) & Cancel-Interaction (`0xce71_3405`) (`Origin: R-12A`) | [ ] Planned | [TASK-15-41-01](Task-15-41-01.md), [TASK-15-42-01](Task-15-42-01.md), [TASK-17-12-03](../FEAT-17/Task-17-12-03.md), [TASK-18-09](../FEAT-18/Task-18-09.md) |
-| [TASK-15-43](Task-15-43.md) | Wire PAK-Backed Guild/Tong Sub-Screens & UiTongTotem, Party Scroll, 11-Action Player Menu, Master-Prentice Refresh & Incoming Interactive Prompt (`Origin: R-12B`) | [ ] Planned | [TASK-15-42-01](Task-15-42-01.md), [TASK-15-42-02](Task-15-42-02.md), [TASK-17-13-01](../FEAT-17/Task-17-13-01.md), [TASK-17-13-02](../FEAT-17/Task-17-13-02.md), [TASK-17-14-02](../FEAT-17/Task-17-14-02.md), [TASK-17-14-03](../FEAT-17/Task-17-14-03.md) |
+| [TASK-15-43-01](Task-15-43-01.md) | Wire PAK-Backed Tong Sub-Screens, `WndEdit` Inputs & `UiTongTotem` (`tongtotem.txt` / `S2C 0x78`) (`Origin: R-12B`) | [ ] Planned | [TASK-15-42-02](Task-15-42-02.md), [TASK-17-13-01](../FEAT-17/Task-17-13-01.md) |
+| [TASK-15-43-02](Task-15-43-02.md) | Wire Party Wheel Scroll (`handle_party_scroll`) & Activate 11-Action `ExtendedPlayerSocialMenuState` (`Origin: R-12B`) | [ ] Planned | [TASK-15-42-01](Task-15-42-01.md), [TASK-15-43-01](Task-15-43-01.md) |
+| [TASK-15-43-03](Task-15-43-03.md) | Wire Master-Prentice Routing & `CDC 0x80` Refresh and Incoming `S2C 0x52` Interactive Prompt (`Origin: R-12B`) | [ ] Planned | [TASK-15-43-02](Task-15-43-02.md), [TASK-17-14-02](../FEAT-17/Task-17-14-02.md), [TASK-17-14-03](../FEAT-17/Task-17-14-03.md) |
 | [TASK-15-44-01](Task-15-44-01.md) | Wire F11 KUiTaskCan (Non-Overlapping Layout) & All 6 SCRIPT_QUEST_* Controls (`Origin: R-13`) | [ ] Planned | [TASK-16-09-02](../FEAT-16/Task-16-09-02.md) |
 | [TASK-15-44-02](Task-15-44-02.md) | Wire NPC Talk Portrait [NpcPic]/[ImgHead] on `提示.ini` (`0x6c932e86`) & `提示2.ini` (`0x9e4a9744`) (`Origin: R-13`) | [ ] Planned | [TASK-15-44-01](Task-15-44-01.md), [TASK-16-07-01](../FEAT-16/Task-16-07-01.md), [TASK-16-09-02](../FEAT-16/Task-16-09-02.md) |
 | [TASK-15-44-03](Task-15-44-03.md) | Route DiceWeave, Promote BountyUiState Setters & Wire C2S 0x6a/0x52/0x55/0x09 + MonthlyGoals/Activity Tables (`Origin: R-13`) | [ ] Planned | [TASK-05-19-03](../FEAT-05/Task-05-19-03.md), [TASK-05-20-01](../FEAT-05/Task-05-20-01.md), [TASK-15-31-02](Task-15-31-02.md), [TASK-15-37-03](Task-15-37-03.md), [TASK-16-09-02](../FEAT-16/Task-16-09-02.md) |

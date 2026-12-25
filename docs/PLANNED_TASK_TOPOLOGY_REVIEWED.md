@@ -1,7 +1,7 @@
 # Planned Task Topology — Already Reviewed Task Docs
 
 > **Scope:** every `[ ] Planned` task document under `docs/tasks/FEAT-*/` whose doc has already passed a task-doc review (the `auto-task-doc-reviewer` pipeline). Companion file: [`PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md`](PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md) — the Planned tasks still awaiting doc review, in dependency order.
-> **Generated:** 2026-12-24 from the live tree + git history on branch `docs/planned-task-topology` (refreshed after `TASK-15-42` split). Method: see §1.
+> **Generated:** 2026-12-24 from the live tree + git history on branch `docs/planned-task-topology` (refreshed after `TASK-15-43` split). Method: see §1.
 
 ## 1. How "already reviewed" was determined (reproducible)
 
@@ -10,9 +10,9 @@ No task doc carries an in-file `Reviewed:` field (0/150 Planned docs contain the
 | Class | Evidence in git history | Meaning | Count |
 |---|---|---|---:|
 | `REVIEWED_DIRECT` | a `clarify and harden TASK-XX for entry-level execution` commit names the task | Individually reviewed/hardened after creation (strongest evidence) | 9 |
-| `REVIEWED_SPLIT` | the file was **created** by a `docs(FEAT-XX): split TASK-<parent> into atomic sub-tasks…` commit | Reviewed as a slice of that split (staged facts→draft→verify pipeline, swarm-audited in `full` mode) | 155 |
+| `REVIEWED_SPLIT` | the file was **created** by a `docs(FEAT-XX): split TASK-<parent> into atomic sub-tasks…` commit | Reviewed as a slice of that split (staged facts→draft→verify pipeline, swarm-audited in `full` mode) | 158 |
 | `REVIEWED_SPLIT_MCPONLY` | split commit subject carries `(MCP-only, not swarm-audited)` | Reviewed by the MCP pipeline only; **no swarm diff audit** — re-audit recommended before execution | 2 |
-| `NEEDS_REVIEW` | created by a research/planning/`feat` commit, no harden/split commit ever named it | Not yet doc-reviewed → see companion file | 1 |
+| `NEEDS_REVIEW` | created by a research/planning/`feat` commit, no harden/split commit ever named it | Not yet doc-reviewed → see companion file | 0 |
 
 Reproduce: for each Planned file, `git log --diff-filter=A --follow -- <file>` (creation commit) and `git log --grep=<TASK-ID>` (harden commits naming it).
 
@@ -20,9 +20,9 @@ Reproduce: for each Planned file, `git log --diff-filter=A --follow -- <file>` (
 
 ## 2. Totals
 
-- Planned task docs (header `[ ] Planned`, excluding non-task reports such as `Task-08-07-report.md`): **167** (all match `MASTER_TASK_INDEX.md`)
-- Already reviewed: **166** (9 direct-harden + 155 by-split + 2 by-split/MCP-only)
-- Still needs doc review: **1** — [docs/PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md](PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md)
+- Planned task docs (header `[ ] Planned`, excluding non-task reports such as `Task-08-07-report.md`): **169** (all match `MASTER_TASK_INDEX.md`)
+- Already reviewed: **169** (9 direct-harden + 158 by-split + 2 by-split/MCP-only)
+- Still needs doc review: **0** — [docs/PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md](PLANNED_TASK_TOPOLOGY_NEEDS_REVIEW.md)
 
 ### Per-feature summary
 
@@ -39,7 +39,7 @@ Reproduce: for each Planned file, `git log --diff-filter=A --follow -- <file>` (
 | FEAT-12 | 4 | 4 | 0 |
 | FEAT-13 | 10 | 10 | 0 |
 | FEAT-14 | 13 | 13 | 0 |
-| FEAT-15 | 63 | 62 | 1 |
+| FEAT-15 | 65 | 65 | 0 |
 | FEAT-16 | 6 | 6 | 0 |
 | FEAT-17 | 10 | 10 | 0 |
 | FEAT-18 | 5 | 5 | 0 |
@@ -48,12 +48,12 @@ Reproduce: for each Planned file, `git log --diff-filter=A --follow -- <file>` (
 
 ## 3. Dependency topology (Planned subgraph)
 
-Edges are the `Depends on:` IDs. Dependencies on Completed tasks are treated as satisfied and do not create levels; only Planned→Planned edges order the queue. Result: **230 Planned→Planned edges, 0 dangling task-file references** (every linked task file exists), longest chain **16 levels deep** (L0→L15).
+Edges are the `Depends on:` IDs. Dependencies on Completed tasks are treated as satisfied and do not create levels; only Planned→Planned edges order the queue. Result: **231 Planned→Planned edges, 0 dangling task-file references** (every linked task file exists), longest chain **18 levels deep** (L0→L17).
 
 ```mermaid
 flowchart LR
     FEAT05["FEAT-05 protocol<br/>17 reviewed"] --> FEAT17["FEAT-17 chat/guild/trading<br/>10 reviewed"]
-    FEAT10["FEAT-10 DawnUI<br/>12 reviewed"] --> FEAT15["FEAT-15 UI screens<br/>62 reviewed · 1 needs-review"]
+    FEAT10["FEAT-10 DawnUI<br/>12 reviewed"] --> FEAT15["FEAT-15 UI screens<br/>65 reviewed · 0 needs-review"]
     FEAT14["FEAT-14 items<br/>13 reviewed"] --> FEAT15
     FEAT16["FEAT-16 dialogs/quests<br/>6 reviewed · 0 needs-review"] --> FEAT15
     FEAT07["FEAT-07 sprites/paperdoll<br/>8 reviewed"] --> FEAT15
@@ -66,7 +66,7 @@ flowchart LR
 
 ### Execution levels (topological order within the Planned subgraph)
 
-Within a level, tasks are mutually independent (no Planned→Planned dependency between them) and can be taken in any order. *Reviewed* = in this file; *Needs review* = in the companion file — review those first, in the same level order.
+Within a level, tasks are mutually independent (no Planned→Planned dependency between them) and can be taken in any order. *Reviewed* = in this file.
 
 | Level | Tasks |
 |---:|---|
@@ -85,9 +85,11 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | L12 | [TASK-15-40-02](tasks/FEAT-15/Task-15-40-02.md); [TASK-15-46-03](tasks/FEAT-15/Task-15-46-03.md); [TASK-16-08-01](tasks/FEAT-16/Task-16-08-01.md); [TASK-16-09-02](tasks/FEAT-16/Task-16-09-02.md); [TASK-17-12-02](tasks/FEAT-17/Task-17-12-02.md); [TASK-17-13-01](tasks/FEAT-17/Task-17-13-01.md); [TASK-17-14-02](tasks/FEAT-17/Task-17-14-02.md) |
 | L13 | [TASK-15-42-01](tasks/FEAT-15/Task-15-42-01.md); [TASK-15-44-01](tasks/FEAT-15/Task-15-44-01.md); [TASK-15-44-03](tasks/FEAT-15/Task-15-44-03.md); [TASK-16-08-02](tasks/FEAT-16/Task-16-08-02.md); [TASK-17-12-03](tasks/FEAT-17/Task-17-12-03.md); [TASK-17-13-02](tasks/FEAT-17/Task-17-13-02.md); [TASK-17-14-03](tasks/FEAT-17/Task-17-14-03.md) |
 | L14 | [TASK-15-42-02](tasks/FEAT-15/Task-15-42-02.md); [TASK-15-44-02](tasks/FEAT-15/Task-15-44-02.md) |
-| L15 | [TASK-15-43](tasks/FEAT-15/Task-15-43.md) **(needs review)**; [TASK-15-44-04](tasks/FEAT-15/Task-15-44-04.md) |
+| L15 | [TASK-15-43-01](tasks/FEAT-15/Task-15-43-01.md); [TASK-15-44-04](tasks/FEAT-15/Task-15-44-04.md) |
+| L16 | [TASK-15-43-02](tasks/FEAT-15/Task-15-43-02.md) |
+| L17 | [TASK-15-43-03](tasks/FEAT-15/Task-15-43-03.md) |
 
-### Cross-feature Planned→Planned edges (72)
+### Cross-feature Planned→Planned edges (71)
 
 | Dependent (Planned) | Depends on (Planned) |
 |---|---|
@@ -132,10 +134,9 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | [TASK-15-42-01](tasks/FEAT-15/Task-15-42-01.md) | [TASK-17-12-01](tasks/FEAT-17/Task-17-12-01.md) |
 | [TASK-15-42-01](tasks/FEAT-15/Task-15-42-01.md) | [TASK-17-12-02](tasks/FEAT-17/Task-17-12-02.md) |
 | [TASK-15-42-02](tasks/FEAT-15/Task-15-42-02.md) | [TASK-17-12-03](tasks/FEAT-17/Task-17-12-03.md) |
-| [TASK-15-43](tasks/FEAT-15/Task-15-43.md) | [TASK-17-13-01](tasks/FEAT-17/Task-17-13-01.md) |
-| [TASK-15-43](tasks/FEAT-15/Task-15-43.md) | [TASK-17-13-02](tasks/FEAT-17/Task-17-13-02.md) |
-| [TASK-15-43](tasks/FEAT-15/Task-15-43.md) | [TASK-17-14-02](tasks/FEAT-17/Task-17-14-02.md) |
-| [TASK-15-43](tasks/FEAT-15/Task-15-43.md) | [TASK-17-14-03](tasks/FEAT-17/Task-17-14-03.md) |
+| [TASK-15-43-01](tasks/FEAT-15/Task-15-43-01.md) | [TASK-17-13-01](tasks/FEAT-17/Task-17-13-01.md) |
+| [TASK-15-43-03](tasks/FEAT-15/Task-15-43-03.md) | [TASK-17-14-02](tasks/FEAT-17/Task-17-14-02.md) |
+| [TASK-15-43-03](tasks/FEAT-15/Task-15-43-03.md) | [TASK-17-14-03](tasks/FEAT-17/Task-17-14-03.md) |
 | [TASK-15-44-01](tasks/FEAT-15/Task-15-44-01.md) | [TASK-16-09-02](tasks/FEAT-16/Task-16-09-02.md) |
 | [TASK-15-44-02](tasks/FEAT-15/Task-15-44-02.md) | [TASK-16-07-01](tasks/FEAT-16/Task-16-07-01.md) |
 | [TASK-15-44-02](tasks/FEAT-15/Task-15-44-02.md) | [TASK-16-09-02](tasks/FEAT-16/Task-16-09-02.md) |
@@ -302,7 +303,7 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | [TASK-14-16-03](tasks/FEAT-14/Task-14-16-03.md) — Load Progression/Rank (7 Tables) & Aggregate `ProgressionCatalog` in `jx2-item` | SPLIT | L1 | [TASK-14-16-02](tasks/FEAT-14/Task-14-16-02.md) | `ff4323f8` docs(FEAT-14): split TASK-14-16 into atomic sub-tasks for entry-level execution |
 | [TASK-14-16-04](tasks/FEAT-14/Task-14-16-04.md) — Wire `ProgressionCatalog` into `jx2-world` `WorldState` | SPLIT | L2 | [TASK-14-16-03](tasks/FEAT-14/Task-14-16-03.md) | `ff4323f8` docs(FEAT-14): split TASK-14-16 into atomic sub-tasks for entry-level execution |
 
-### FEAT-15 (62 reviewed)
+### FEAT-15 (65 reviewed)
 
 | Task | Class | Level | Depends on (Planned only shown as links) | Creation / review commit |
 |---|---|---:|---|---|
@@ -352,6 +353,9 @@ Within a level, tasks are mutually independent (no Planned→Planned dependency 
 | [TASK-15-41-03](tasks/FEAT-15/Task-15-41-03.md) — Bind `KUiMeridian`, `KUiLeftPearl*` & `KUiCollection*` to R-11 State/Actions and Remove Speculative `S2C 0x92`/`0x9b` Reads | SPLIT | L11 | [TASK-14-16-04](tasks/FEAT-14/Task-14-16-04.md), [TASK-15-36-03](tasks/FEAT-15/Task-15-36-03.md), [TASK-15-36-04](tasks/FEAT-15/Task-15-36-04.md), [TASK-15-36-05](tasks/FEAT-15/Task-15-36-05.md), [TASK-15-41-02](tasks/FEAT-15/Task-15-41-02.md) | `7b8c2f09` docs(FEAT-15): split TASK-15-41 into atomic sub-tasks for entry-level execution |
 | [TASK-15-42-01](tasks/FEAT-15/Task-15-42-01.md) — Wire `FriendsUiState` (`S2C 0x3e`) & `MailUiState` (`S2C 0xa6`, `Open("MailBox")`, `KUiSysMsgCentre` Badge) onto `G | SPLIT | L13 | [TASK-15-30-03](tasks/FEAT-15/Task-15-30-03.md), [TASK-15-31-02](tasks/FEAT-15/Task-15-31-02.md), [TASK-15-35-02](tasks/FEAT-15/Task-15-35-02.md), [TASK-15-35-03](tasks/FEAT-15/Task-15-35-03.md), [TASK-15-41-01](tasks/FEAT-15/Task-15-41-01.md), [TASK-17-12-01](tasks/FEAT-17/Task-17-12-01.md), [TASK-17-12-02](tasks/FEAT-17/Task-17-12-02.md) | pending docs(FEAT-15): split TASK-15-42 into atomic sub-tasks for entry-level execution |
 | [TASK-15-42-02](tasks/FEAT-15/Task-15-42-02.md) — Wire Remaining 6 Chat HUD Buttons, Hidden Dropdowns & PAK-Backed `KUiFaceSelector` (`0xd210_026c`), Gesture Popup ( | SPLIT | L14 | [TASK-15-41-01](tasks/FEAT-15/Task-15-41-01.md), [TASK-15-42-01](tasks/FEAT-15/Task-15-42-01.md), [TASK-17-12-03](tasks/FEAT-17/Task-17-12-03.md), TASK-18-09 | pending docs(FEAT-15): split TASK-15-42 into atomic sub-tasks for entry-level execution |
+| [TASK-15-43-01](tasks/FEAT-15/Task-15-43-01.md) — Wire PAK-Backed Tong Sub-Screens, `WndEdit` Inputs & `UiTongTotem` (`tongtotem.txt` / `S2C 0x78`) | SPLIT | L15 | [TASK-15-42-02](tasks/FEAT-15/Task-15-42-02.md), [TASK-17-13-01](tasks/FEAT-17/Task-17-13-01.md) | pending docs(FEAT-15): split TASK-15-43 into atomic sub-tasks for entry-level execution |
+| [TASK-15-43-02](tasks/FEAT-15/Task-15-43-02.md) — Wire Party Wheel Scroll (`handle_party_scroll`) & Activate 11-Action `ExtendedPlayerSocialMenuState` | SPLIT | L16 | [TASK-15-42-01](tasks/FEAT-15/Task-15-42-01.md), [TASK-15-43-01](tasks/FEAT-15/Task-15-43-01.md) | pending docs(FEAT-15): split TASK-15-43 into atomic sub-tasks for entry-level execution |
+| [TASK-15-43-03](tasks/FEAT-15/Task-15-43-03.md) — Wire Master-Prentice Routing & `CDC 0x80` Refresh and Incoming `S2C 0x52` Interactive Prompt | SPLIT | L17 | [TASK-15-43-02](tasks/FEAT-15/Task-15-43-02.md), [TASK-17-14-02](tasks/FEAT-17/Task-17-14-02.md), [TASK-17-14-03](tasks/FEAT-17/Task-17-14-03.md) | pending docs(FEAT-15): split TASK-15-43 into atomic sub-tasks for entry-level execution |
 | [TASK-15-44-01](tasks/FEAT-15/Task-15-44-01.md) — Wire F11 KUiTaskCan (Non-Overlapping Layout) & All 6 SCRIPT_QUEST_* Controls | SPLIT | L13 | [TASK-16-09-02](tasks/FEAT-16/Task-16-09-02.md) | pending docs(FEAT-15): split TASK-15-44 into atomic sub-tasks for entry-level execution |
 | [TASK-15-44-02](tasks/FEAT-15/Task-15-44-02.md) — Wire NPC Talk Portrait [NpcPic]/[ImgHead] on 提示.ini (0x6c932e86) & 提示2.ini (0x9e4a9744) | SPLIT | L14 | [TASK-15-44-01](tasks/FEAT-15/Task-15-44-01.md), [TASK-16-07-01](tasks/FEAT-16/Task-16-07-01.md), [TASK-16-09-02](tasks/FEAT-16/Task-16-09-02.md) | pending docs(FEAT-15): split TASK-15-44 into atomic sub-tasks for entry-level execution |
 | [TASK-15-44-03](tasks/FEAT-15/Task-15-44-03.md) — Route DiceWeave, Promote BountyUiState Setters & Wire C2S 0x6a/0x52/0x55/0x09 + MonthlyGoals/Activity Tables | SPLIT | L13 | [TASK-05-19-03](tasks/FEAT-05/Task-05-19-03.md), TASK-05-20-01, [TASK-15-31-02](tasks/FEAT-15/Task-15-31-02.md), [TASK-15-37-03](tasks/FEAT-15/Task-15-37-03.md), [TASK-16-09-02](tasks/FEAT-16/Task-16-09-02.md) | pending docs(FEAT-15): split TASK-15-44 into atomic sub-tasks for entry-level execution |
