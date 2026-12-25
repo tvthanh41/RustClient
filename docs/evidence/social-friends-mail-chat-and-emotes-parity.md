@@ -4,7 +4,7 @@
 - **Date:** `2026-12-16`
 - **Confidence:** `observed` (disassembly of `z_unpacked.exe`, PAK extraction via UCL NRV2B-8, all-binary Voice Chat Rule 1 + Rule 8 scan, and Rust source inspection).
 - **Reproduce:** `objdump -d -M intel` on `S2C 0xa6` (`0x004ed9d0..0x004edb58`, jt `0x004edb30`, callees `0x00455900..0x00456140`), `C2S 0x69` (`0x0050c6a0..0x0050cc15`, serializer `0x00456ee0..0x00457140`), Blacklist (`0x00630620..0x00630730`, `ChannelMessageArrival 0x00630730 @ 0x00630875`, `MSNMessageArrival 0x006308f0 @ 0x00630963`, `std::set` at `0x00b99cf8`), plus multi-encoding (`ASCII`/`GBK`/`UTF-16LE`) scan across all client binaries and PAK extraction.
-- **Used by:** `R-12A`, `TASK-17-12-01..03`, `TASK-15-42`.
+- **Used by:** `R-12A`, `TASK-17-12-01..03`, `TASK-15-42-01`, `TASK-15-42-02`.
 
 ---
 
@@ -25,9 +25,9 @@
 
 | Area | Observed state / legacy contract | Rust seam & owner |
 | :--- | :--- | :--- |
-| **Friends split-brain** | Two independent `S2C 0x3e` stores: `GameSession.relations` (`FriendRelationStore`, `game_session.rs:3648, 4951`) vs `FriendsUiState.store` (`FriendListStore`, `host/friends.rs:97, 251`, missing `on_parity_s2c`). `S2C 0x3e` updates only `GameSession.relations`; `FriendsUiState` stays empty on live sync. | `TASK-17-12` makes `GameSession` own `FriendListStore` as single source of truth and exposes `friend_view()` / `prepare_friend_action()`; `TASK-15-42` wires `FriendsUiState` (`on_parity_s2c` / view) to `GameSession`. |
+| **Friends split-brain** | Two independent `S2C 0x3e` stores: `GameSession.relations` (`FriendRelationStore`, `game_session.rs:3648, 4951`) vs `FriendsUiState.store` (`FriendListStore`, `host/friends.rs:97, 251`, missing `on_parity_s2c`). `S2C 0x3e` updates only `GameSession.relations`; `FriendsUiState` stays empty on live sync. | `TASK-17-12` makes `GameSession` own `FriendListStore` as single source of truth and exposes `friend_view()` / `prepare_friend_action()`; `TASK-15-42-01` wires `FriendsUiState` (`on_parity_s2c` / view) to `GameSession`. |
 | **`C2S 0x72` typing** | `jx2-social/src/friends.rs:375-467` emits `ClientPacket::RawUnknown` for subs `0x03` (`build_friend_sync_request_packet`), `0x08` (`build_add_friend_relation_packet`), and `0x02` (`build_friend_group_batch_packet`). Legacy framing is `VariableU32AtOffset1` (`wLength` u32 at `+0x01..+0x04`), subs `0x00, 0x01, 0x02, 0x03, 0x08, 0x0d`. | `R-06B` `TASK-05-19` owns `VariableU32AtOffset1` fix, rename `Unverified0x72 -> FriendRelation`, and typed `C2sFriendRelation` codec; `TASK-17-12` migrates `friends.rs` builders onto the typed variant. |
-| **Chat `BtnHaoYou`** | `BtnHaoYou` (`chat.rs:241`) bound to `SCRIPT_CHAT_TOGGLE_FRIENDS` (`ChatToggleFriends()`), handled by `handle_chat_script_action` (`chat.rs:471-521`) -> `ChatButtonAction::OpenTarget("friend")`; `handle_chat_script_action` has 0 callers in `host.rs` (`TODO(FEAT-23-STAGE2)` at `chat.rs:292,306,470`). | Shared script-dispatch hook with `TASK-15-41-01` (`BtnMeridian`/`BtnHaoYou`); `TASK-15-42` wires `FriendsUiState` / `OpenTarget::Friends` UI. |
+| **Chat `BtnHaoYou`** | `BtnHaoYou` (`chat.rs:241`) bound to `SCRIPT_CHAT_TOGGLE_FRIENDS` (`ChatToggleFriends()`), handled by `handle_chat_script_action` (`chat.rs:471-521`) -> `ChatButtonAction::OpenTarget("friend")`; `handle_chat_script_action` has 0 callers in `host.rs` (`TODO(FEAT-23-STAGE2)` at `chat.rs:292,306,470`). | Shared script-dispatch hook with `TASK-15-41-01` (`BtnMeridian`/`BtnHaoYou`); `TASK-15-42-01` wires `FriendsUiState` / `OpenTarget::Friends` UI. |
 | **Blacklist legacy scope** | `0x00630620..0x00630730` checks client-local `std::set<std::string>` at `0x00b99cf8` from BOTH `ChannelMessageArrival` (`0x00630730 @ 0x00630875`) AND `MSNMessageArrival` (`0x006308f0 @ 0x00630963`). No server wire sync; persisted client-locally per role. | `TASK-17-12` wires `ChatStore::apply_chat_channel_with_blacklist` (`store.rs:289-301`) into `GameSession` `ServerPacket::ChatChannel`, expands it to drop blacklisted `ChannelMessage` senders in addition to `Whisper`, and persists blacklist per role via local INI. |
 | **Rust blacklist status** | `FriendListStore` holds client-local `blacklist: Vec<String>` (`friends.rs:197-236`). Method is `ChatStore::apply_chat_channel_with_blacklist` (`store.rs:289-301`, NOT `apply_chat_channel_filtered`), has 0 production callers, and currently filters only `S2cChatChannel::Whisper`. | `TASK-17-12` (production caller: `GameSession` `ServerPacket::ChatChannel`). |
 
@@ -58,7 +58,7 @@ Framing: `VariableU32AtOffset1` (`VarU32` length at `+0x01..+0x04`, `sub_cmd` by
 | `邮件系统-收件箱.ini` | `0x4e3316fa` (`LEGACY_POST_OFFICE_INBOX_HASH`) | Exposes `btnClearMail`, `btnDelete`, `btnReplay`, `btnBounce`, `FilterList`. |
 | `邮件系统-发件箱.ini` | `0x88156f48` (`LEGACY_POST_OFFICE_OUTBOX_HASH`) | Exposes `FilterList`, `PlayerList`, `btnSend`. |
 | `邮件系统-单封邮件.ini` | `0x04fe6191` (`LEGACY_POST_OFFICE_MAIL_HASH`) | Compose body, attachments, and postage fields. |
-| Reachability | Lua `Open("MailBox")` (`0x008fbba0[0x26]`) | Omitted from `TASK-15-31` Step 6.2; `script_bridge.rs:272` already maps `"mailbox"` -> `OpenTarget::Mail`; `TASK-15-42` wires the route and `MailUiState` to `GameSession`. |
+| Reachability | Lua `Open("MailBox")` (`0x008fbba0[0x26]`) | Omitted from `TASK-15-31` Step 6.2; `script_bridge.rs:272` already maps `"mailbox"` -> `OpenTarget::Mail`; `TASK-15-42-01` wires the route and `MailUiState` to `GameSession`. |
 
 ---
 
@@ -68,13 +68,13 @@ Framing: `VariableU32AtOffset1` (`VarU32` length at `+0x01..+0x04`, `sub_cmd` by
 
 | Widget | Script | Legacy/current behavior & overlap |
 | :--- | :--- | :--- |
-| `SizeBtn` | `ChatToggleSize()` | Toggles `expanded_log`; unhandled in `host.rs` -> `TASK-15-42` |
-| `ChatRoom_Scroll_Btn` | `ChatScrollThumb()` | Cycles `scroll_offset`; unhandled in `host.rs` -> `TASK-15-42` |
-| `BtnBiaoQing` | `ChatToggleEmotes()` | Opens PAK-backed `KUiFaceSelector` (`0xd210026c`); unhandled -> `TASK-15-42` |
-| `BtnZhiTiDongZhuo` | `ChatToggleMotions()` | Opens PAK-backed `玩家交互动作界面.ini` (`0xce713405`); unhandled -> `TASK-15-42` |
-| `BtnFightMode_Normal` | `ChatToggleFightMode()` | Dispatches `SwitchTarget::Pk` -> overlap `TASK-18-09`; script hook in `TASK-15-42` |
-| `BtnMotionState_Run` | `ChatToggleMotionState()` | Dispatches `SwitchTarget::Run` (already in `host.rs:9588`); script hook in `TASK-15-42` |
-| `BtnHaoYou` | `ChatToggleFriends()` | `OpenTarget::Friends`; script dispatch shared with `TASK-15-41-01`, UI in `TASK-15-42` |
+| `SizeBtn` | `ChatToggleSize()` | Toggles `expanded_log`; unhandled in `host.rs` -> `TASK-15-42-02` |
+| `ChatRoom_Scroll_Btn` | `ChatScrollThumb()` | Cycles `scroll_offset`; unhandled in `host.rs` -> `TASK-15-42-02` |
+| `BtnBiaoQing` | `ChatToggleEmotes()` | Opens PAK-backed `KUiFaceSelector` (`0xd210026c`); unhandled -> `TASK-15-42-02` |
+| `BtnZhiTiDongZhuo` | `ChatToggleMotions()` | Opens PAK-backed `玩家交互动作界面.ini` (`0xce713405`); unhandled -> `TASK-15-42-02` |
+| `BtnFightMode_Normal` | `ChatToggleFightMode()` | Dispatches `SwitchTarget::Pk` -> overlap `TASK-18-09`; script hook in `TASK-15-42-02` |
+| `BtnMotionState_Run` | `ChatToggleMotionState()` | Dispatches `SwitchTarget::Run` (already in `host.rs:9588`); script hook in `TASK-15-42-02` |
+| `BtnHaoYou` | `ChatToggleFriends()` | `OpenTarget::Friends`; script dispatch shared with `TASK-15-41-01`, UI in `TASK-15-42-01` |
 | `BtnMeridian` | `ChatToggleMeridian()` | `OpenTarget::Meridian`; owned by `TASK-15-41-01` |
 
 Hidden controls (`chat.rs:251-276`): `TabButton`, `BtnBattleGround`, `BtnFightMode_Compare_1..3`, `BtnFightMode_Death`, `BtnFightMode_Tong`, `BtnListFightMode`, `BtnListFightMode_List`, `BtnListCombatState`, `BtnListCombatState_List`, `BtnListCombatState_Battle`, `BtnListCombatState_GestConvention`, `BtnList3V3Info`, `BtnListCombatState_pvp`, `BtnListMotionState`, `BtnListMotionState_List`, `BtnMotionState_Walk`, `BtnMotionState_Sit`, `WndMain_01..03`. (`SwitchTarget::Run`/`Sit` already wired in `host.rs:9588-9595`.)
@@ -106,9 +106,23 @@ Hidden controls (`chat.rs:251-276`): `TabButton`, `BtnBattleGround`, `BtnFightMo
 | `\ui\第三版\玩家交互动作界面.ini` | `0xce713405` | — | Player interactive motion UI layout |
 
 - `NeedOther=1` buttons dispatch `C2S 0x3d..0x3f` (`send_interactive_apply`/`send_interactive_reply`/`send_interactive_clean` in `game_session.rs:612-620`, currently 0 prod callers; target handshake UI coordinated with `R-12B`).
-- `TASK-17-12` loads all 4 tables (`EmoteCatalog`); `TASK-15-42` replaces the dead synthetic chat picker overlay with PAK-backed `KUiFaceSelector` (`0xd210026c`) and `玩家交互动作界面.ini` (`0xce713405`).
+- `TASK-17-12` loads all 4 tables (`EmoteCatalog`); `TASK-15-42-02` replaces the dead synthetic chat picker overlay with PAK-backed `KUiFaceSelector` (`0xd210026c`) and `玩家交互动作界面.ini` (`0xce713405`).
 
 ### 4.2 Voice Chat Refutation (RE Rule 1 + Rule 8)
 
 - **Verdict:** **Refuted** — `0` hits across `z_unpacked.exe` AND all client `.exe`/`.dll` files in `D:\Games\Volam\Client-2021-Offline-Original\` for `KUiVoice`, `DirectSoundCapture`, `waveInOpen`, `语音` (GBK + UTF-16LE), `麦克风` (GBK), `voicechat`.
 - Legacy JX2-2021 has no voice chat subsystem; zero tasks created for voice chat.
+
+---
+
+## Addendum (2026-12-25)
+
+Live PAK extraction (`cargo run -q -p jx2-vfs --bin pak_hash_audit -- "D:\Games\Volam\Client-2021-Offline-Original" ...` + UCL NRV2B-8 dump) and `objdump -d -M intel` on `z_unpacked.exe` (`0x6775c0..0x677680`, `0x70bc70..0x70bd30`) established two corrections to §3.1 and §4.1:
+
+1. **`\ui\第三版\玩家交互动作界面.ini` (`0xce713405`, `ui.pak` offset `541028`, 284 B) is a cancel-interaction button, NOT a motion picker layout.**
+   - Sections: `[Main]` `(380,500,36,36)` and `[btnClose]` `(0,0,36,36)` with `$Tip` (TCVN3) `"hiện đang trạng thái tương tác, hãy hủy trạng thái trước"`. Loaded at `0x70bca0` (`z_unpacked.exe`) as a floating cancel button (`C2S 0x3f` `send_interactive_clean`) while an interactive 2-player motion is active.
+   - `BtnZhiTiDongZhuo` does **not** open `0xce713405` as a picker grid. `KUiPlayerBar` (`0x6775eb`) loads `\ui\肢体动作大全.ini` (`0x5f81df5e`, `ui.pak`, 1,093 B, 25 `[Button0]..[Button24]` entries) directly to build a dynamic gesture popup menu.
+2. **`\settings\npcres\情绪互动动作表.txt` (`0x84453009`) is absent from `package.ini`-mounted archives.**
+   - `pak_hash_audit` against shipped `package.ini` returns `0x84453009 missing`. Linear scan of all `data/*.pak` shows `0x84453009` exists only in unmounted `settings.pak` (2,180 B, 60 data rows) and `shiina.pak` (2,178 B, 60 data rows). `EmoteCatalog` consumers must tolerate `emotion_actions` being empty when only `package.ini` archives are mounted.
+   - All other §4.1 emote tables (`0x02a39b43` `update_c.pak` 10,810 B shadowing `ui.pak` 10,639 B; `0x5f81df5e` `ui.pak` 1,093 B; `0xca5da844` `ui.pak` 26,504 B) and `KUiFaceSelector` (`0xd210026c`, `ui.pak`, 831 B: `[wndMain]` `290,432,277,106`, `ColumnCount=11, Row=4, BtnWidth=20, BtnHeight=20, IndentH=9, IndentV=7, Interval=4, ShowPicCount=84`, `[Obj]` `6,4,20,20`, paging buttons `[btnJianTouShang]` `223,76,26,26` and `[btnJianTouXia]` `245,76,26,26` overlapping by 4 px and over row 3 cols 9–10) are present and readable via `package.ini`.
+

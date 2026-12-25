@@ -16,7 +16,7 @@
 | 6 — 11-action player context menu orphaned while live menu has 4 actions | **Confirmed** | Live `host.rs:4778-4826` uses 4-action `PlayerSocialMenuState`; `ExtendedPlayerSocialMenuState` (`host/player_interact.rs:47-70, 254-266, 370-398` + `jx2-social/src/player_menu.rs:22-149`) is `#[allow(dead_code)]`; `player_menu.rs:131-133` `AddFriend` emits `RawUnknown` |
 | 7 — Interactive Marriage read-only; 0 propose/ceremony/divorce packets | **Partially Confirmed / `U-GAP-5` Marriage slice resolved** | Only 1 RTTI class (`KUiMarriageInfo`, F3 Tab 4 `主界面-玩家信息分页-婚姻.ini`, read-only); 0 `KUiWed*`/`KUiDivorce*`/`离婚`/`婚礼` strings in `z_unpacked.exe`. Propose (`求婚`/`被求婚`) is an interactive action (`C2S 0x3d..0x3f`/`S2C 0x52..0x54`); Ceremony & Divorce are server NPC Lua dialogs (`S2C 0x28`/NpcSay) |
 | 8 — Master-Prentice wires 3 actions; `S2C 0x7f` `Control`/`UnknownSub` ignored | **Confirmed** | `S2C 0x7f sub 0x18` (`0x0053e490`) dispatches `sub_op 0..=0x14` via `0x53e080`/`0x53e290`/`0x53e370` and emits `CDC 0x80` (`0x0053e4f3`); `MasterPrenticeState::apply_packet` (`game_session.rs:8684`) ignores `Control`/`UnknownSub` & several `IncrementalUpdate` kinds; `script_bridge.rs:268` routes `Open("masterprentice")` -> `OpenTarget::Friends` |
-| 9 — `C2S 0x3d..0x3f` interactive actions 0% UI; `情绪互动动作表.txt` unreferenced | **Partially Confirmed (coordinated with `R-12A`)** | `R-12A` (`TASK-17-12`, `TASK-15-42`) owns `情绪互动动作表.txt` + Chat `BtnZhiTiDongZhuo` picker; `R-12B` resolves incoming `S2C 0x52..0x54`/`0x7d` handshake paired with `C2S 0x3d..0x3f` |
+| 9 — `C2S 0x3d..0x3f` interactive actions 0% UI; `情绪互动动作表.txt` unreferenced | **Partially Confirmed (coordinated with `R-12A`)** | `R-12A` (`TASK-17-12`, `TASK-15-42-02`) owns `情绪互动动作表.txt` + Chat `BtnZhiTiDongZhuo` picker; `R-12B` resolves incoming `S2C 0x52..0x54`/`0x7d` handshake paired with `C2S 0x3d..0x3f` |
 
 ---
 
@@ -68,7 +68,7 @@
 
 ## 5. Interactive Player Actions `S2C 0x52..0x54`/`0x7d` & `C2S 0x3d..0x3f` (Claim 9 — Partially Confirmed, Coordinated with `R-12A`)
 
-- `R-12A` (`TASK-17-12`, `TASK-15-42`) already owns loading `情绪互动动作表.txt` & Chat `BtnZhiTiDongZhuo` picker.
+- `R-12A` (`TASK-17-12`, `TASK-15-42-02`) already owns loading `情绪互动动作表.txt` & Chat `BtnZhiTiDongZhuo` picker.
 - `R-12B` resolves the incoming S2C handshake:
 
 | S2C Opcode | Client VA / Size | Exact payload layout | Legacy effect / Rust gap |

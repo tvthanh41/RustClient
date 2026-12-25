@@ -538,7 +538,7 @@ See [`docs/evidence/social-friends-mail-chat-and-emotes-parity.md`](social-frien
    - Blacklist filter symbol is `ChatStore::apply_chat_channel_with_blacklist` (`store.rs:289-301`, NOT `apply_chat_channel_filtered`), and legacy `0x00630620` filters BOTH channel messages (`0x00630730 @ 0x00630875`) AND whispers (`0x006308f0 @ 0x00630963`).
 3. **`ChatChannelKind::City` nuance:** `chat_cost.ini [2]` defines City send cost (`Level=20, ManaPercent=20`) while `0x181bce67` disables City via `SendMsgInterval = 1_000_000_000` (config-gated read-only).
 4. **`U-GAP-5` social messaging slice resolved:** `S2C 0xa6` subs `1,2,3,5,8,10` (`0x004ed9d0`, jt `0x004edb30`; subs `4,6,7,9` are C2S-only no-ops), `C2S 0x69` `sub 0` (`0x00456ee0` `0x78`-byte attachment serializer) + `subs 4,6,7,9`; Mail INI controls in `邮件系统-收件箱.ini` (`0x4e3316fa`), `邮件系统-发件箱.ini` (`0x88156f48`), `邮件系统-单封邮件.ini` (`0x04fe6191`); reachability via Lua `Open("MailBox")` (`0x008fbba0[0x26]`).
-5. **Output tasks:** `TASK-17-12` (`FEAT-17`), `TASK-15-42` (`FEAT-15`).
+5. **Output tasks:** `TASK-17-12` (`FEAT-17`), `TASK-15-42-01..02` (`FEAT-15`).
 
 ---
 
