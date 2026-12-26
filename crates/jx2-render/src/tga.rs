@@ -241,6 +241,48 @@ pub fn decode_tga(bytes: &[u8]) -> Result<DecodedImage, RenderError> {
     })
 }
 
+/// Decodes PNG bytes into tightly-packed RGBA8 pixels (`DecodedImage`).
+/// Used for `\image\player\Texture\Shadow.png` (`0x5952fa62`).
+/// See docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md §3.4.
+pub fn decode_png(bytes: &[u8]) -> Result<DecodedImage, RenderError> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder
+        .read_info()
+        .map_err(|e| RenderError::UnsupportedTextureFormat(format!("PNG header error: {e}")))?;
+    let mut buf = vec![0u8; reader.output_buffer_size()];
+    let info = reader
+        .next_frame(&mut buf)
+        .map_err(|e| RenderError::UnsupportedTextureFormat(format!("PNG decode error: {e}")))?;
+    let raw = &buf[..info.buffer_size()];
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => raw.to_vec(),
+        png::ColorType::Rgb => raw
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|c| [c[0], c[1], c[2], 255])
+            .collect(),
+        png::ColorType::GrayscaleAlpha => raw
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|c| [c[0], c[0], c[0], c[1]])
+            .collect(),
+        png::ColorType::Grayscale => raw.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        other => {
+            return Err(RenderError::UnsupportedTextureFormat(format!(
+                "Unsupported PNG color type: {other:?}"
+            )));
+        }
+    };
+    Ok(DecodedImage {
+        width: info.width,
+        height: info.height,
+        rgba,
+    })
+}
+
 #[inline]
 fn decode_tga_color(src: &[u8], bpp: u8) -> [u8; 4] {
     match bpp {
@@ -388,5 +430,40 @@ mod tests {
             &img11.rgba,
             &[100, 100, 100, 180, 100, 100, 100, 180, 50, 50, 50, 255]
         );
+    }
+
+    #[test]
+    fn decode_png_decodes_rgba_rgb_and_rejects_corrupt() {
+        fn encode(width: u32, height: u32, color: png::ColorType, pixels: &[u8]) -> Vec<u8> {
+            let mut out = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut out, width, height);
+                encoder.set_color(color);
+                encoder.set_depth(png::BitDepth::Eight);
+                let mut writer = encoder.write_header().expect("png header");
+                writer.write_image_data(pixels).expect("png data");
+            }
+            out
+        }
+
+        let rgba_bytes = encode(
+            2,
+            1,
+            png::ColorType::Rgba,
+            &[10, 20, 30, 200, 255, 0, 128, 64],
+        );
+        let rgba_img = decode_png(&rgba_bytes).expect("decode RGBA PNG");
+        assert_eq!(rgba_img.width, 2);
+        assert_eq!(rgba_img.height, 1);
+        assert_eq!(rgba_img.rgba, vec![10, 20, 30, 200, 255, 0, 128, 64]);
+
+        let rgb_bytes = encode(2, 1, png::ColorType::Rgb, &[1, 2, 3, 250, 240, 230]);
+        let rgb_img = decode_png(&rgb_bytes).expect("decode RGB PNG");
+        assert_eq!(rgb_img.width, 2);
+        assert_eq!(rgb_img.height, 1);
+        assert_eq!(rgb_img.rgba, vec![1, 2, 3, 255, 250, 240, 230, 255]);
+
+        assert!(decode_png(b"not a png").is_err());
+        assert!(decode_png(&rgba_bytes[..16]).is_err());
     }
 }

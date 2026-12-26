@@ -246,7 +246,6 @@ pub struct WorldGpuRenderer {
     vfx_scene: SceneQueue,
     time_ambient: Option<TimeAmbientTable>,
     weather_table: Option<WeatherTable>,
-    shadow_configs: HashMap<u32, ShadowConfig>,
     weather_tex_uploaded: bool,
     blade_config_cache: LruCacheMap<u32, BladeTrailConfig>,
     blade_binary_cache: LruCacheMap<u32, Option<Arc<BladeBinaryFile>>>,
@@ -317,7 +316,6 @@ impl WorldGpuRenderer {
             vfx_scene: SceneQueue::new(),
             time_ambient: None,
             weather_table: None,
-            shadow_configs: HashMap::new(),
             weather_tex_uploaded: false,
             blade_config_cache: LruCacheMap::new(VFX_CACHE_CAP),
             blade_binary_cache: LruCacheMap::new(VFX_CACHE_CAP),
@@ -1970,42 +1968,70 @@ impl WorldGpuRenderer {
     ) {
         let zoom_scale = camera.zoom_scale().max(0.01);
         for sh in shadows {
-            let Some((cfg, tex_key)) = self.ensure_shadow_texture(ctx, vfs, sh.shadow_size) else {
+            let cfg = &sh.config;
+            if cfg.shadow_type == 0 {
                 continue;
-            };
-            let screen = camera.world_to_screen(WorldMpsCoord::new(
-                sh.world_mps.0,
-                sh.world_mps.1,
-                sh.map_z,
-            ));
-            let w = cfg.size * zoom_scale;
-            let h = cfg.size * 0.5 * zoom_scale;
+            }
+            let tex_key = self.ensure_shadow_texture(ctx, vfs, sh.shadow_size, cfg);
             let color = [
                 f32::from(cfg.color[1]) / 255.0,
                 f32::from(cfg.color[2]) / 255.0,
                 f32::from(cfg.color[3]) / 255.0,
                 f32::from(cfg.color[0]) / 255.0,
             ];
-            let depth_z = camera.project_isometric_depth(
-                sh.world_mps.1 as f32,
-                sh.map_z as f32,
-                ISOMETRIC_DEPTH_RANGE,
-            );
-            push_centered_sprite_quad(
-                scene,
-                SceneLayer::Ground,
-                sh.sort_key,
-                SHADOW_ENTITY_ID_BASE | u64::from(sh.entity_dw_id),
-                screen.x,
-                screen.y,
-                w,
-                h,
-                color,
-                tex_key,
-                BlendMode::AlphaBlend,
-                true,
-                depth_z,
-            );
+            let entity_id = SHADOW_ENTITY_ID_BASE | u64::from(sh.entity_dw_id);
+            if cfg.rotation.abs() > 1e-4 {
+                let world_transform = build_3e_world_transform_with_pivot(
+                    sh.world_mps,
+                    sh.map_z,
+                    0,
+                    [0.0; 3],
+                    cfg.rotation.to_radians(),
+                    FRAC_PI_2,
+                    [cfg.size * 0.5, cfg.size * 0.5, 1.0],
+                    [0.0; 3],
+                );
+                scene.push_vfx_mesh(
+                    SceneLayer::Ground,
+                    sh.sort_key,
+                    entity_id,
+                    Arc::clone(&self.unit_quad_mesh),
+                    empty_pose(),
+                    Some(tex_key),
+                    world_transform,
+                    BlendMode::AlphaBlend,
+                    color,
+                    true,
+                );
+            } else {
+                let screen = camera.world_to_screen(WorldMpsCoord::new(
+                    sh.world_mps.0,
+                    sh.world_mps.1,
+                    sh.map_z,
+                ));
+                let w = cfg.size * zoom_scale;
+                let h = cfg.size * 0.5 * zoom_scale;
+                let depth_z = camera.project_isometric_depth(
+                    sh.world_mps.1 as f32,
+                    sh.map_z as f32,
+                    ISOMETRIC_DEPTH_RANGE,
+                );
+                push_centered_sprite_quad(
+                    scene,
+                    SceneLayer::Ground,
+                    sh.sort_key,
+                    entity_id,
+                    screen.x,
+                    screen.y,
+                    w,
+                    h,
+                    color,
+                    tex_key,
+                    BlendMode::AlphaBlend,
+                    true,
+                    depth_z,
+                );
+            }
         }
     }
 
@@ -2014,33 +2040,42 @@ impl WorldGpuRenderer {
         ctx: &GraphicsContext,
         vfs: Option<&Arc<VirtualFileSystem>>,
         shadow_size: u32,
-    ) -> Option<(ShadowConfig, u32)> {
-        if let std::collections::hash_map::Entry::Vacant(e) = self.shadow_configs.entry(shadow_size)
+        cfg: &ShadowConfig,
+    ) -> u32 {
+        let default_path = ShadowConfig::default_for_size(shadow_size)
+            .map(|d| d.file_name)
+            .unwrap_or_default();
+        let tex_key = if cfg.file_name.trim().is_empty()
+            || cfg.file_name.eq_ignore_ascii_case(&default_path)
         {
-            let path = jx2_render::shadow_ini_path_for_size(shadow_size)?;
-            let cfg = vfs
-                .and_then(|fs| read_vfs_gbk(fs, path).ok())
-                .map(|bytes| ShadowConfig::parse_ini(&bytes, shadow_size))
-                .or_else(|| ShadowConfig::default_for_size(shadow_size))?;
-            e.insert(cfg);
-        }
-        let cfg = self.shadow_configs.get(&shadow_size)?.clone();
-        let tex_key = SHADOW_TEX_KEY_BASE | shadow_size;
+            SHADOW_TEX_KEY_BASE | shadow_size
+        } else {
+            SHADOW_TEX_KEY_BASE | (hash_gbk_path(&cfg.file_name) & 0x00FF_FFFF)
+        };
         if self.tex_cache.get_view(tex_key).is_none() {
-            let custom_tga = vfs
-                .filter(|_| cfg.file_name.to_ascii_lowercase().ends_with(".tga"))
+            let lower = cfg.file_name.to_ascii_lowercase();
+            let decoded: Option<(u32, u32, Vec<u8>)> = vfs
                 .and_then(|fs| read_vfs_gbk(fs, &cfg.file_name).ok())
-                .and_then(|bytes| decode_tga(&bytes).ok())
-                .filter(|img| img.width > 0 && img.height > 0 && !img.rgba.is_empty());
-            if let Some(img) = custom_tga {
-                self.tex_cache.upload_rgba8(
-                    ctx.device(),
-                    ctx.queue(),
-                    tex_key,
-                    img.width,
-                    img.height,
-                    &img.rgba,
-                );
+                .and_then(|bytes| {
+                    if lower.ends_with(".png") {
+                        jx2_render::decode_png(&bytes)
+                            .ok()
+                            .map(|i| (i.width, i.height, i.rgba))
+                    } else if lower.ends_with(".tga") {
+                        decode_tga(&bytes).ok().map(|i| (i.width, i.height, i.rgba))
+                    } else if lower.ends_with(".spr") {
+                        SprFile::parse(&bytes)
+                            .ok()
+                            .and_then(|s| s.decode_frame(0).ok())
+                            .map(|f| (u32::from(f.width), u32::from(f.height), f.rgba))
+                    } else {
+                        None
+                    }
+                })
+                .filter(|(w, h, rgba)| *w > 0 && *h > 0 && !rgba.is_empty());
+            if let Some((w, h, rgba)) = decoded {
+                self.tex_cache
+                    .upload_rgba8(ctx.device(), ctx.queue(), tex_key, w, h, &rgba);
             } else {
                 const DIM: u32 = 32;
                 let rgba = build_radial_shadow_rgba8(DIM);
@@ -2048,7 +2083,7 @@ impl WorldGpuRenderer {
                     .upload_rgba8(ctx.device(), ctx.queue(), tex_key, DIM, DIM, &rgba);
             }
         }
-        Some((cfg, tex_key))
+        tex_key
     }
 
     fn append_entity_afterimages(
@@ -3557,6 +3592,7 @@ mod tests {
                 map_z: 0,
                 shadow_size: 1,
                 sort_key: 500.0,
+                config: super::ShadowConfig::default_for_size(1).unwrap(),
             },
             super::EntityShadowDescriptor {
                 entity_dw_id: 12,
@@ -3564,6 +3600,7 @@ mod tests {
                 map_z: 0,
                 shadow_size: 2,
                 sort_key: 510.0,
+                config: super::ShadowConfig::default_for_size(2).unwrap(),
             },
         ];
         let mut vfx_scene = super::SceneQueue::new();
@@ -3580,6 +3617,177 @@ mod tests {
             assert_eq!(s.texture_id, u64::from(expected_key));
             assert!(renderer.tex_cache.get_view(expected_key).is_some());
         }
+    }
+
+    #[test]
+    fn ensure_shadow_texture_decodes_png_and_applies_rotation_and_type() {
+        use jx2_render::RenderConfig;
+        use jx2_vfs::{FindFileMode, VirtualFileSystem};
+
+        fn crc32(data: &[u8]) -> u32 {
+            let mut crc: u32 = 0xFFFF_FFFF;
+            for &b in data {
+                crc ^= u32::from(b);
+                for _ in 0..8 {
+                    let mask = (crc & 1).wrapping_neg();
+                    crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+                }
+            }
+            !crc
+        }
+
+        fn adler32(data: &[u8]) -> u32 {
+            let (mut s1, mut s2) = (1u32, 0u32);
+            for &b in data {
+                s1 = (s1 + u32::from(b)) % 65521;
+                s2 = (s2 + s1) % 65521;
+            }
+            (s2 << 16) | s1
+        }
+
+        fn push_chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            let mut body = Vec::with_capacity(4 + data.len());
+            body.extend_from_slice(tag);
+            body.extend_from_slice(data);
+            out.extend_from_slice(&body);
+            out.extend_from_slice(&crc32(&body).to_be_bytes());
+        }
+
+        fn encode_rgba_png_uncompressed(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+            let mut raw = Vec::with_capacity((width as usize * 4 + 1) * height as usize);
+            for row in rgba.chunks_exact(width as usize * 4) {
+                raw.push(0);
+                raw.extend_from_slice(row);
+            }
+            let len = raw.len() as u16;
+            let mut zlib = vec![0x78, 0x01, 0x01];
+            zlib.extend_from_slice(&len.to_le_bytes());
+            zlib.extend_from_slice(&(!len).to_le_bytes());
+            zlib.extend_from_slice(&raw);
+            zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+
+            let mut ihdr = Vec::with_capacity(13);
+            ihdr.extend_from_slice(&width.to_be_bytes());
+            ihdr.extend_from_slice(&height.to_be_bytes());
+            ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+
+            let mut png = vec![137, 80, 78, 71, 13, 10, 26, 10];
+            push_chunk(&mut png, b"IHDR", &ihdr);
+            push_chunk(&mut png, b"IDAT", &zlib);
+            push_chunk(&mut png, b"IEND", &[]);
+            png
+        }
+
+        let Ok(ctx) = GraphicsContext::new_headless(64, 64, RenderConfig::default()) else {
+            return;
+        };
+        let mut renderer = super::WorldGpuRenderer::new(&ctx, (64, 64));
+        let mut camera = super::IsometricCamera::new(64, 64);
+        camera.look_at(500, 500, Some(5500));
+
+        let pixels: Vec<u8> = (0..16u8)
+            .flat_map(|i| [i * 10, 128, 255 - i * 10, 200])
+            .collect();
+        let png_bytes = encode_rgba_png_uncompressed(4, 4, &pixels);
+        let decoded = jx2_render::decode_png(&png_bytes).expect("decode synthetic 4x4 PNG");
+        assert_eq!((decoded.width, decoded.height), (4, 4));
+        assert_eq!(decoded.rgba, pixels);
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "jx2_shadow_png_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let rel = temp_dir.join("image").join("player").join("Texture");
+        std::fs::create_dir_all(&rel).expect("create temp shadow dir");
+        std::fs::write(rel.join("CustomShadow.png"), &png_bytes).expect("write shadow png");
+        let vfs = std::sync::Arc::new(VirtualFileSystem::new(&temp_dir, FindFileMode::DiskFirst));
+
+        let custom_path = r"\image\player\Texture\CustomShadow.png".to_string();
+        let cfg_hidden = super::ShadowConfig {
+            shadow_type: 0,
+            size: 50.0,
+            rotation: 0.0,
+            color: [150, 0, 0, 0],
+            file_name: custom_path.clone(),
+        };
+        let cfg_sprite = super::ShadowConfig {
+            shadow_type: 1,
+            size: 50.0,
+            rotation: 0.0,
+            color: [150, 0, 0, 0],
+            file_name: custom_path.clone(),
+        };
+        let cfg_rotated = super::ShadowConfig {
+            shadow_type: 1,
+            size: 50.0,
+            rotation: 45.0,
+            color: [150, 0, 0, 0],
+            file_name: custom_path,
+        };
+
+        let expected_key = super::SHADOW_TEX_KEY_BASE
+            | (super::hash_gbk_path(&cfg_sprite.file_name) & 0x00FF_FFFF);
+        let tex_key = renderer.ensure_shadow_texture(&ctx, Some(&vfs), 2, &cfg_sprite);
+        assert_eq!(tex_key, expected_key);
+        let uploaded_size = renderer
+            .tex_cache
+            .get_view(tex_key)
+            .expect("uploaded shadow texture")
+            .texture()
+            .size();
+        assert_eq!(uploaded_size.width, 4);
+        assert_eq!(uploaded_size.height, 4);
+
+        let shadows = [
+            super::EntityShadowDescriptor {
+                entity_dw_id: 20,
+                world_mps: (500, 500),
+                map_z: 0,
+                shadow_size: 2,
+                sort_key: 500.0,
+                config: cfg_hidden,
+            },
+            super::EntityShadowDescriptor {
+                entity_dw_id: 21,
+                world_mps: (500, 500),
+                map_z: 0,
+                shadow_size: 2,
+                sort_key: 501.0,
+                config: cfg_sprite,
+            },
+            super::EntityShadowDescriptor {
+                entity_dw_id: 22,
+                world_mps: (500, 500),
+                map_z: 0,
+                shadow_size: 2,
+                sort_key: 502.0,
+                config: cfg_rotated,
+            },
+        ];
+
+        let mut scene = super::SceneQueue::new();
+        renderer.append_entity_shadows(&ctx, &camera, Some(&vfs), &shadows, &mut scene);
+        assert_eq!(scene.items().len(), 2, "shadow_type == 0 must emit 0 items");
+
+        let super::SceneItem::Sprite(sprite) = &scene.items()[0].item else {
+            panic!("expected SceneItem::Sprite for rotation == 0.0");
+        };
+        assert_eq!(sprite.texture_id, u64::from(expected_key));
+        assert_eq!(sprite.blend_mode, super::BlendMode::AlphaBlend);
+
+        let super::SceneItem::Mesh(mesh) = &scene.items()[1].item else {
+            panic!("expected SceneItem::Mesh for rotation == 45.0");
+        };
+        assert_eq!(mesh.texture_hash, Some(expected_key));
+        assert_eq!(mesh.blend_mode, super::BlendMode::AlphaBlend);
+        assert!(mesh.unlit);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
     #[test]
