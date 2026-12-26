@@ -13,13 +13,13 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-02** | Window Initialization & Game Loop | 6 | 5 | 0 | 1 | [`docs/tasks/FEAT-02/INDEX.md`](FEAT-02/INDEX.md) |
 | **FEAT-03** | Config Parsers & TSV/INI Tables | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-03/INDEX.md`](FEAT-03/INDEX.md) |
 | **FEAT-04** | TCP Network Transport & Sessions | 8 | 8 | 0 | 0 | [`docs/tasks/FEAT-04/INDEX.md`](FEAT-04/INDEX.md) |
-| **FEAT-05** | Protocol Codecs & Message Dispatcher | 38 | **24** | **0** | **14** | [`docs/tasks/FEAT-05/INDEX.md`](FEAT-05/INDEX.md) |
+| **FEAT-05** | Protocol Codecs & Message Dispatcher | 38 | 24 | 0 | 14 | [`docs/tasks/FEAT-05/INDEX.md`](FEAT-05/INDEX.md) |
 | **FEAT-06** | 2.5D Isometric Map & WGPU Render | 11 | 7 | 0 | 4 | [`docs/tasks/FEAT-06/INDEX.md`](FEAT-06/INDEX.md) |
-| **FEAT-07** | 2D Sprites & 3D Character Paperdoll | 18 | **11** | **0** | **7** | [`docs/tasks/FEAT-07/INDEX.md`](FEAT-07/INDEX.md) |
-| **FEAT-08** | Typography, TCVN3 & Rich-Text | 14 | **12** | **0** | **2** | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
-| **FEAT-09** | SFX Audio System & BGM Streamer | 5 | **5** | **0** | **0** | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
-| **FEAT-10** | DawnUI Widget Framework (57 controls) | 28 | **17** | **0** | **11** | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 120 | **114** | **0** | **6** | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) |
+| **FEAT-07** | 2D Sprites & 3D Character Paperdoll | 18 | 11 | 0 | 7 | [`docs/tasks/FEAT-07/INDEX.md`](FEAT-07/INDEX.md) |
+| **FEAT-08** | Typography, TCVN3 & Rich-Text | 14 | 12 | 0 | 2 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
+| **FEAT-09** | SFX Audio System & BGM Streamer | 5 | 5 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
+| **FEAT-10** | DawnUI Widget Framework (57 controls) | 28 | 17 | 0 | 11 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) |
+| **FEAT-11** | World Entity Simulation & State Machine | 120 | 114 | 0 | 6 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 25 | 21 | 0 | 4 | [`docs/tasks/FEAT-12/INDEX.md`](FEAT-12/INDEX.md) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 56 | 46 | 0 | 10 | [`docs/tasks/FEAT-13/INDEX.md`](FEAT-13/INDEX.md) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 32 | 19 | 0 | 13 | [`docs/tasks/FEAT-14/INDEX.md`](FEAT-14/INDEX.md) |
