@@ -104,13 +104,14 @@ pub use relation::{
     RELATION_RAW_PLAYER_CAMP_ZERO, RELATION_RAW_SELF, RELATION_RAW_TARGET_DOING_5_6,
 };
 pub use render_bridge::{
-    resolve_entity_status_tint, AfterimageTargetDescriptor, BladeTrailRenderDescriptor,
-    CombatFeedbackDescriptor, DecorateEffectRenderDescriptor, EntityShadowDescriptor,
-    EntityVisualInstance, EntityVisualModel, FailedVisualEntry, GameAudioEvent,
-    GroundObjectRenderDescriptor, LocalStatusDescriptor, MissileAudioEvent, MissileBlurDescriptor,
-    MissileRenderDescriptor, NpcActionAudioEvent, RenderFrame, SkillAudioEvent,
-    SkillEffectRenderDescriptor, VisualRequestKey, WorldRenderBridge, DEFAULT_NPC_SCALE_PCT,
-    DEFAULT_PLAYER_SCALE_PCT, DEFAULT_VISUAL_LOAD_BUDGET_PER_SNAPSHOT, MAX_VISUAL_LOAD_ATTEMPTS,
+    resolve_entity_status_tint, resolve_entity_status_tint_with_table, AfterimageTargetDescriptor,
+    BladeTrailRenderDescriptor, CombatFeedbackDescriptor, DecorateEffectRenderDescriptor,
+    EntityShadowDescriptor, EntityVisualInstance, EntityVisualModel, FailedVisualEntry,
+    GameAudioEvent, GroundObjectRenderDescriptor, LocalStatusDescriptor, MissileAudioEvent,
+    MissileBlurDescriptor, MissileRenderDescriptor, NpcActionAudioEvent, RenderFrame,
+    SkillAudioEvent, SkillEffectRenderDescriptor, VisualRequestKey, WorldRenderBridge,
+    DEFAULT_NPC_SCALE_PCT, DEFAULT_PLAYER_SCALE_PCT, DEFAULT_VISUAL_LOAD_BUDGET_PER_SNAPSHOT,
+    MAX_VISUAL_LOAD_ATTEMPTS,
 };
 pub use skill::{
     SkillCombatRow, SkillDef, SkillTable, COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
