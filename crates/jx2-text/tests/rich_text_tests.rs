@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use jx2_text::{
-    decode_mixed, LinkTarget, MixedPolicy, ParseWarning, Rgba8, RichText, Sex, SexText, SpanKind,
-    TagStats, TextContext, TextPalette, KINGSOFT_PALETTE,
+    decode_mixed, CharSetMode, LinkTarget, MixedPolicy, ParseWarning, Rgba8, RichText, Sex,
+    SexText, SpanKind, TagStats, TextContext, TextPalette, KINGSOFT_PALETTE,
 };
 use jx2_vfs::PakArchive;
 
@@ -587,4 +587,67 @@ fn ac2_tag_stats_match_raw_tag_counts() {
     assert_eq!(stats.enter, raw("<enter") as u32);
     assert_eq!(stats.sex, raw("<sex>") as u32);
     assert_eq!(stats.embedpic, (raw("<embedpic") + raw("<pic=")) as u32);
+}
+
+#[test]
+fn encoded_gbk_mode_decodes_double_byte_and_preserves_tcvn3_default() {
+    let bytes = [
+        0, 0, 0, 0, // 4-byte header
+        0x02, 255, 0, 0, // Red color
+        0xD6, 0xD0, // GBK "中"
+        0x05, // reset color
+        b'A',
+    ];
+    let context = ctx();
+
+    let gbk = RichText::parse_encoded_with_charset(&bytes, &context, CharSetMode::Gbk);
+    assert_eq!(gbk.plain_text(), "中A");
+    assert_eq!(gbk.spans.len(), 2);
+    assert_eq!(gbk.spans[0].text, "中");
+    assert_eq!(gbk.spans[0].style.color, Rgba8::rgb(255, 0, 0));
+    assert_eq!(gbk.spans[1].text, "A");
+    assert_eq!(gbk.spans[1].style.color, context.default_color);
+
+    let default_parsed = RichText::parse_encoded(&bytes, &context);
+    let tcvn3 = RichText::parse_encoded_with_charset(&bytes, &context, CharSetMode::Tcvn3);
+    assert_eq!(default_parsed, tcvn3);
+    assert_ne!(tcvn3.spans[0].text, "中");
+    assert_eq!(tcvn3.spans[0].text.chars().count(), 2);
+    assert_eq!(tcvn3.spans[1].text, "A");
+
+    let invalid_trail = [0, 0, 0, 0, 0x81, 0x7F];
+    let fallback = RichText::parse_encoded_with_charset(&invalid_trail, &context, CharSetMode::Gbk);
+    assert_eq!(fallback.plain_text().chars().count(), 2);
+}
+
+#[test]
+fn color_and_background_stacks_pop_nested_tags_and_reject_numeric_rgb() {
+    let context = ctx();
+    let red = Rgba8::rgb(255, 0, 0);
+    let blue = Rgba8::rgb(0, 0, 255);
+    let default = context.default_color;
+
+    let color_rich = RichText::parse(
+        "<color=Red>R<color=Blue>B<color>R2<color>D<color>D2",
+        &context,
+    );
+    let colors: Vec<Rgba8> = color_rich.spans.iter().map(|s| s.style.color).collect();
+    assert_eq!(colors, vec![red, blue, red, default, default]);
+
+    let bg_rich = RichText::parse("<bclr=Red>A<bclr=Blue>B<bclr>C<bclr>D", &context);
+    let bgs: Vec<Option<Rgba8>> = bg_rich.spans.iter().map(|s| s.style.background).collect();
+    assert_eq!(bgs, vec![Some(red), Some(blue), Some(red), None]);
+
+    let numeric_rgb = RichText::parse("<color=255,0,0>X<bclr=1,2,3>Y", &context);
+    assert_eq!(numeric_rgb.spans.len(), 2);
+    assert_eq!(numeric_rgb.spans[0].style.color, default);
+    assert_eq!(numeric_rgb.spans[1].style.background, None);
+    assert!(numeric_rgb.warnings.iter().any(|w| matches!(
+        w,
+        ParseWarning::UnknownColor { name } if name == "255,0,0"
+    )));
+    assert!(numeric_rgb.warnings.iter().any(|w| matches!(
+        w,
+        ParseWarning::UnknownColor { name } if name == "1,2,3"
+    )));
 }

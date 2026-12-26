@@ -23,8 +23,27 @@ use super::{
 /// Kích thước header của chuỗi encoded.
 pub const ENCODED_HEADER_LEN: usize = 4;
 
+/// Encoded-text character set mode matching `Shiina.dll LOC_SetLocalCharacterSet` (`0x100E2DA0`).
+/// See docs/evidence/rich-text-typography-and-cjk-fallback.md §7.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CharSetMode {
+    /// Single-byte TCVN3 (VN client default, `single_byte_char_set=1`).
+    #[default]
+    Tcvn3,
+    /// Double-byte GBK lead `0x81..=0xFE` + trail `0x40..=0xFE` (`!= 0x7F`).
+    Gbk,
+}
+
 /// Phân tích chuỗi encoded text.
 pub(crate) fn parse_encoded(bytes: &[u8], ctx: &TextContext) -> RichText {
+    parse_encoded_with_charset(bytes, ctx, CharSetMode::Tcvn3)
+}
+
+pub(crate) fn parse_encoded_with_charset(
+    bytes: &[u8],
+    ctx: &TextContext,
+    mode: CharSetMode,
+) -> RichText {
     let mut builder = Builder::new(ctx.default_color, ctx.default_background);
 
     if bytes.len() < ENCODED_HEADER_LEN {
@@ -43,6 +62,7 @@ pub(crate) fn parse_encoded(bytes: &[u8], ctx: &TextContext) -> RichText {
                     builder.warn(ParseWarning::TruncatedControl { at: index });
                     break;
                 }
+                builder.flush();
                 let color = Rgba8::rgb(bytes[index + 1], bytes[index + 2], bytes[index + 3]);
                 if byte == 0x02 {
                     builder.stats.color += 1;
@@ -69,11 +89,29 @@ pub(crate) fn parse_encoded(bytes: &[u8], ctx: &TextContext) -> RichText {
                 index += 1;
             }
             0x05 => {
+                builder.flush();
                 builder.stats.color_reset += 1;
                 builder.color = ctx.default_color;
                 index += 1;
             }
             other => {
+                if mode == CharSetMode::Gbk
+                    && (0x81..=0xFE).contains(&other)
+                    && index + 1 < bytes.len()
+                {
+                    let trail = bytes[index + 1];
+                    if (0x40..=0xFE).contains(&trail) && trail != 0x7F {
+                        if let Some(decoded) =
+                            crate::encoding::gbk::gbk_to_utf8(&bytes[index..index + 2])
+                        {
+                            for ch in decoded.chars() {
+                                builder.push_char(ch);
+                            }
+                            index += 2;
+                            continue;
+                        }
+                    }
+                }
                 builder.push_char(crate::encoding::tcvn3::tcvn3_byte_to_char(other));
                 index += 1;
             }

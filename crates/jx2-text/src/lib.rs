@@ -48,6 +48,6 @@ pub use layout::{
 };
 pub use rich_text::palette::{Rgba8, TextPalette, KINGSOFT_PALETTE};
 pub use rich_text::{
-    KeyHintStyle, LinkTarget, ParseWarning, RichText, Sex, SexText, SpanKind, TagStats,
-    TextContext, TextSpan, TextStyle, UnknownTagPolicy, KEY_HINT_PADDING,
+    CharSetMode, KeyHintStyle, LinkTarget, ParseWarning, RichText, Sex, SexText, SpanKind,
+    TagStats, TextContext, TextSpan, TextStyle, UnknownTagPolicy, KEY_HINT_PADDING,
 };
