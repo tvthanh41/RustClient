@@ -116,8 +116,9 @@ pub use quest::{
 pub use social::{
     C2sActCdkGetAward, C2sActiveCode, C2sInteractiveApply, C2sInteractiveClean,
     C2sInteractiveReply, C2sMailOperation, C2sMasterPrentice, C2sNotify, C2sNotifyBig,
-    C2sNotifyEnvelope, C2sOnNotifyString, C2sPlayerSelectResult, C2sTeamCmd, MasterPrenticeChild,
-    MasterPrenticeMapEntry, MasterPrenticeNode, MasterPrenticePendingEntry, S2cFriendRelationGroup,
+    C2sNotifyEnvelope, C2sNotifySubKind, C2sNotifySubOpcode, C2sOnNotifyString,
+    C2sPlayerSelectResult, C2sTeamCmd, MasterPrenticeChild, MasterPrenticeMapEntry,
+    MasterPrenticeNode, MasterPrenticePendingEntry, S2cFriendRelationGroup,
     S2cFriendRelationMember, S2cFriendRelationSync, S2cMasterPrenticeSync, S2cNotifyBig,
     S2cPlayerShowChat, S2cServerGateMessageSync, S2cSystemMessageFormat2, S2cSystemMessageParam,
     S2cSystemMessageText, S2cTeamMemberPos, S2cTeamSnapshotMember, S2cTeamSync, S2cTeamSyncEvent,
