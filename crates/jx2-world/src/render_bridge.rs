@@ -1630,15 +1630,14 @@ impl WorldRenderBridge {
                     .active_snapshot(world.current_tick)
                     .into_iter()
                     .map(|entry| {
-                        let title = match entry.payload {
-                            jx2_protocol::CombatStatusPayload::Tail { word_7, .. }
-                            | jx2_protocol::CombatStatusPayload::Param { word_7, .. } => world
+                        let title = match entry.word_7() {
+                            Some(word_7) => world
                                 .status_titles
                                 .get(entry.status_id, word_7)
                                 .or_else(|| world.status_titles.get(entry.status_id, word_7 & 0xff))
                                 .or_else(|| world.status_titles.get(entry.status_id, 0))
                                 .map(str::to_owned),
-                            jx2_protocol::CombatStatusPayload::None => world
+                            None => world
                                 .status_titles
                                 .get(entry.status_id, 0)
                                 .map(str::to_owned),

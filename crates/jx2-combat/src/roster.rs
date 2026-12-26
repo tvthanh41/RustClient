@@ -59,12 +59,12 @@ impl LocalSkillRoster {
         self.modifiers.get(&skill_id).map_or(0, |m| m.timing_adjust)
     }
 
-    // TODO(FEAT-23-STAGE2): consume remaining LocalSkillRoster modifier accessors in world.rs speed/cooldown/completion wiring.
     #[must_use]
     pub fn field_0(&self, skill_id: u16) -> u16 {
         self.modifiers.get(&skill_id).map_or(0, |m| m.field_0)
     }
 
+    // Remaining 0x6e accessors (field_4, attack_completion_adjust, completion_byte, field_c) are U-1 protocol-parity accessors; see docs/evidence/combat-learned-skill-sync.md.
     #[must_use]
     pub fn field_4(&self, skill_id: u16) -> u8 {
         self.modifiers.get(&skill_id).map_or(0, |m| m.field_4)

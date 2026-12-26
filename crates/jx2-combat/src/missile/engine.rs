@@ -1321,7 +1321,6 @@ fn wrap_map_cell_coord(coord: &mut MapCellCoord) {
 
 /// Secondary speed modifiers for `KSkill::GetScaledBurstOrAnkylose` (`0x0059ce90..0x0059d4f0`).
 /// See `docs/evidence/missile-wait-time-attack-speed-scaling.md` §2.3.
-// TODO(FEAT-23-STAGE2): populate SecondarySpeedModifiers from WorldEntity combat attrs in world.rs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SecondarySpeedModifiers {
     /// `skill_id` for per-skill bonus scan (`attr[0x153..=0x157]`).

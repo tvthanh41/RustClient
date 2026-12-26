@@ -22,7 +22,7 @@ pub struct ActiveStatusEntry {
 
 impl ActiveStatusEntry {
     /// Returns `word_7` carried by `0x81` (`Param`) or `0x82` (`Tail`), or `None` for `0x4d` (`None`).
-    // TODO(FEAT-23-STAGE2): consume ActiveStatusEntry payload accessors and LocalStatusTable::payload in status/UI consumers.
+    // TODO(FEAT-13-23): consume word_9, tail_bytes, and LocalStatusTable::payload in status tints / KUiRoleStatus tooltips (R-02).
     #[must_use]
     pub const fn word_7(&self) -> Option<u16> {
         match self.payload {

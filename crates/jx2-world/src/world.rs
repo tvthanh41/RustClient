@@ -2212,6 +2212,39 @@ impl WorldState {
             .and_then(|map| map.get(&attr_id).copied())
     }
 
+    /// Builds [`jx2_combat::SecondarySpeedModifiers`] for `key` and `skill_id` from
+    /// `LocalSkillRoster` (`field_0`/`field_2` for the local player) and `S2C 0x70`/`0x34`
+    /// entity attributes (`0x97`, `0x98`, `0x93`, `0xa2`, `0x153..=0x157`).
+    // See docs/evidence/missile-wait-time-attack-speed-scaling.md §2.3.
+    #[must_use]
+    pub fn secondary_speed_modifiers(
+        &self,
+        key: EntityKey,
+        skill_id: u16,
+    ) -> jx2_combat::SecondarySpeedModifiers {
+        let mut mods = if Some(key) == self.local_player {
+            jx2_combat::SecondarySpeedModifiers::from_roster(&self.local_skills, skill_id)
+        } else {
+            jx2_combat::SecondarySpeedModifiers {
+                skill_id,
+                ..Default::default()
+            }
+        };
+        let attr = |id: u32| self.entity_attr(key, id).unwrap_or(0);
+        mods.attr_97_burst_slow = attr(0x97);
+        mods.attr_98_ankylose_neg = attr(0x98);
+        mods.attr_93_burst_neg = attr(0x93);
+        mods.attr_a2_ankylose_speed = attr(0xa2);
+        mods.per_skill_speed_slots = [
+            attr(0x153) as u32,
+            attr(0x154) as u32,
+            attr(0x155) as u32,
+            attr(0x156) as u32,
+            attr(0x157) as u32,
+        ];
+        mods
+    }
+
     /// Builds [`jx2_combat::CooldownEquipmentModifiers`] for the local player from
     /// `S2C 0x70`/`0x34` entity attributes and `S2C 0x6e` `local_skills` (`0x0051a80a..0x0051aa1b`).
     // See docs/evidence/combat-modifiers-chaining-pk-and-proc-lua-parity.md §2, Addendum (2026-12-18).
@@ -3038,7 +3071,8 @@ impl WorldState {
         } else {
             100
         };
-        let scaled_burst = jx2_combat::compute_scaled_burst_or_ankylose(
+        let speed_mods = self.secondary_speed_modifiers(key, following_id);
+        let scaled_burst = jx2_combat::compute_scaled_burst_or_ankylose_with_modifiers(
             base_burst_time,
             follow_skill_type,
             follow_style1,
@@ -3046,9 +3080,10 @@ impl WorldState {
             burst_speed_pct,
             attack_speed,
             cast_speed,
+            &speed_mods,
         )
         .max(1);
-        let scaled_ankylose = jx2_combat::compute_scaled_burst_or_ankylose(
+        let scaled_ankylose = jx2_combat::compute_scaled_burst_or_ankylose_with_modifiers(
             base_ankylose_time,
             follow_skill_type,
             follow_style1,
@@ -3056,6 +3091,7 @@ impl WorldState {
             ankylose_speed_pct,
             attack_speed,
             cast_speed,
+            &speed_mods,
         )
         .max(0);
         let follow_burst_speed_rate =
