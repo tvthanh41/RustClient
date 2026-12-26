@@ -613,6 +613,32 @@ pub struct S2cTongEventEntry {
     pub message: String,
 }
 
+/// Payload for `S2C 0x62` sub `0x02` (`0x005a3610`) & `0x09` (`0x005a3ed0`): `101 + duties.len()*44` B.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cTongSummaryPayload {
+    pub tong_info: [u8; 93],
+    pub duties: Vec<[u8; 44]>,
+}
+
+/// Payload for `S2C 0x62` sub `0x03` (`0x005a3740`): `146 + duties.len()*44` B.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cTongFullInitPayload {
+    pub reason: u8,
+    pub header_triad: [u32; 3],
+    pub tong_info: [u8; 93],
+    pub extra_name: String,
+    pub duties: Vec<[u8; 44]>,
+}
+
+/// Payload for `S2C 0x62` sub `0x25` (`0x005a5920`, CDC `0x59`): `175 + entries.len()*32` B.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S2cTongSub25Payload {
+    pub param: u32,
+    pub text_a: String,       // fixed 129 B TCVN3
+    pub text_b: String,       // fixed 32 B TCVN3
+    pub entries: Vec<String>, // each fixed 32 B TCVN3
+}
+
 /// Server-to-client tong handler opcode (`S2C_NewTongHandler`, `0x62`).
 ///
 /// See `docs/evidence/chat-screen-contract.md` §4.2,
@@ -758,6 +784,33 @@ pub enum S2cNewTongHandler {
     Sub33Notice {
         param: u32,
     },
+    /// `0x02` (`z_unpacked.exe 0x005a3610`, `101 + count*44` B, CDC `0x28` ×2).
+    Sub02TongSync(Box<S2cTongSummaryPayload>),
+    /// `0x03` (`z_unpacked.exe 0x005a3740`, `146 + count*44` B).
+    Sub03TongInit(Box<S2cTongFullInitPayload>),
+    /// `0x09` (`z_unpacked.exe 0x005a3ed0`, `101 + count*44` B, CDC `0x28`).
+    Sub09TongSync(Box<S2cTongSummaryPayload>),
+    /// `0x10` (`z_unpacked.exe 0x005a41b0`, 51 B, CDC `0x60`/`0x28`).
+    Sub10DutyUpdate {
+        duty_entry: Box<[u8; 44]>,
+        action: u8,
+    },
+    /// `0x19` (`z_unpacked.exe 0x005a4920`, 50 B).
+    Sub19DutyEntry {
+        duty_entry: Box<[u8; 44]>,
+    },
+    /// `0x1e` (`z_unpacked.exe 0x005a4da0`, 334 B).
+    Sub1eData {
+        param: u32,
+        data: Box<[u8; 324]>,
+    },
+    /// `0x1f` (`z_unpacked.exe 0x005a4e10`, 238 B).
+    Sub1fData {
+        param: u32,
+        data: Box<[u8; 228]>,
+    },
+    /// `0x25` (`z_unpacked.exe 0x005a5920`, `175 + count*32` B, CDC `0x59`).
+    Sub25Info(Box<S2cTongSub25Payload>),
     /// Binary-verified no-ops (`0x04` `0x5a3960`, `0x13` `0x5a46b0`, `0x21` `0x5a4ed0`, `0x22` `0x5a4ef0`, `0x23` `0x5a3980`).
     BinaryNoOp {
         sub_cmd: u8,
@@ -812,6 +865,14 @@ impl S2cNewTongHandler {
     pub const SUB_2C: u8 = 0x2c;
     pub const SUB_2D: u8 = 0x2d;
     pub const SUB_33: u8 = 0x33;
+    pub const SUB_02: u8 = 0x02;
+    pub const SUB_03: u8 = 0x03;
+    pub const SUB_09: u8 = 0x09;
+    pub const SUB_10: u8 = 0x10;
+    pub const SUB_19: u8 = 0x19;
+    pub const SUB_1E: u8 = 0x1e;
+    pub const SUB_1F: u8 = 0x1f;
+    pub const SUB_25: u8 = 0x25;
     pub const BINARY_NOOP_SUBS: [u8; 5] = [0x04, 0x13, 0x21, 0x22, 0x23];
     pub const MIN_SIZE: usize = 6;
     pub const MAX_SIZE: usize = 8192;
@@ -1164,6 +1225,94 @@ impl EncodePacket for S2cNewTongHandler {
                 writer.write_u8(Self::SUB_2D);
                 writer.write_fixed_tcvn3_str(name, CHAR_NAME_LEN);
                 writer.write_fixed_array(*flags);
+            }
+            Self::Sub02TongSync(payload) => encode_tong_summary(writer, Self::SUB_02, payload)?,
+            Self::Sub09TongSync(payload) => encode_tong_summary(writer, Self::SUB_09, payload)?,
+            Self::Sub03TongInit(payload) => {
+                let total_len = payload
+                    .duties
+                    .len()
+                    .checked_mul(44)
+                    .and_then(|n| n.checked_add(146))
+                    .ok_or(ProtocolError::PacketTooLarge {
+                        actual: usize::MAX,
+                        max: Self::MAX_SIZE,
+                    })?;
+                let count = u16::try_from(payload.duties.len()).map_err(|_| {
+                    ProtocolError::PacketTooLarge {
+                        actual: total_len,
+                        max: Self::MAX_SIZE,
+                    }
+                })?;
+                writer.write_s2c_variable_u32_header(
+                    Self::OPCODE,
+                    total_len,
+                    Some(Self::MAX_SIZE),
+                )?;
+                writer.write_u8(Self::SUB_03);
+                writer.write_u8(payload.reason);
+                for &val in &payload.header_triad {
+                    writer.write_u32_le(val);
+                }
+                writer.write_fixed_array(payload.tong_info);
+                writer.write_fixed_tcvn3_str(&payload.extra_name, CHAR_NAME_LEN);
+                writer.write_u16_le(count);
+                for duty in &payload.duties {
+                    writer.write_fixed_array(*duty);
+                }
+            }
+            Self::Sub10DutyUpdate { duty_entry, action } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 51, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::SUB_10);
+                writer.write_fixed_array(**duty_entry);
+                writer.write_u8(*action);
+            }
+            Self::Sub19DutyEntry { duty_entry } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 50, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::SUB_19);
+                writer.write_fixed_array(**duty_entry);
+            }
+            Self::Sub1eData { param, data } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 334, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::SUB_1E);
+                writer.write_u32_le(*param);
+                writer.write_fixed_array(**data);
+            }
+            Self::Sub1fData { param, data } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 238, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::SUB_1F);
+                writer.write_u32_le(*param);
+                writer.write_fixed_array(**data);
+            }
+            Self::Sub25Info(payload) => {
+                let total_len = payload
+                    .entries
+                    .len()
+                    .checked_mul(CHAR_NAME_LEN)
+                    .and_then(|n| n.checked_add(175))
+                    .ok_or(ProtocolError::PacketTooLarge {
+                        actual: usize::MAX,
+                        max: Self::MAX_SIZE,
+                    })?;
+                let count = u32::try_from(payload.entries.len()).map_err(|_| {
+                    ProtocolError::PacketTooLarge {
+                        actual: total_len,
+                        max: Self::MAX_SIZE,
+                    }
+                })?;
+                writer.write_s2c_variable_u32_header(
+                    Self::OPCODE,
+                    total_len,
+                    Some(Self::MAX_SIZE),
+                )?;
+                writer.write_u8(Self::SUB_25);
+                writer.write_u32_le(payload.param);
+                writer.write_fixed_tcvn3_str(&payload.text_a, 129);
+                writer.write_fixed_tcvn3_str(&payload.text_b, CHAR_NAME_LEN);
+                writer.write_u32_le(count);
+                for entry in &payload.entries {
+                    writer.write_fixed_tcvn3_str(entry, CHAR_NAME_LEN);
+                }
             }
             Self::BinaryNoOp { sub_cmd, payload } => {
                 writer.write_s2c_variable_u32_header(
@@ -1522,6 +1671,91 @@ impl DecodePacket for S2cNewTongHandler {
                 Ok(Self::Sub33Notice {
                     param: reader.read_u32_le()?,
                 })
+            }
+            Self::SUB_02 => Ok(Self::Sub02TongSync(Box::new(decode_tong_summary(
+                reader, total_len,
+            )?))),
+            Self::SUB_09 => Ok(Self::Sub09TongSync(Box::new(decode_tong_summary(
+                reader, total_len,
+            )?))),
+            Self::SUB_03 => {
+                check_min_len(Self::OPCODE, 146, total_len)?;
+                let reason = reader.read_u8()?;
+                let header_triad = [
+                    reader.read_u32_le()?,
+                    reader.read_u32_le()?,
+                    reader.read_u32_le()?,
+                ];
+                let tong_info = reader.read_fixed_array::<93>()?;
+                let extra_name = reader.read_fixed_tcvn3_str(CHAR_NAME_LEN)?;
+                let count = reader.read_u16_le()? as usize;
+                let expected = count
+                    .checked_mul(44)
+                    .and_then(|n| n.checked_add(146))
+                    .ok_or(ProtocolError::PacketTooLarge {
+                        actual: usize::MAX,
+                        max: Self::MAX_SIZE,
+                    })?;
+                check_exact_len(Self::OPCODE, expected, total_len)?;
+                let mut duties = Vec::with_capacity(count);
+                for _ in 0..count {
+                    duties.push(reader.read_fixed_array::<44>()?);
+                }
+                Ok(Self::Sub03TongInit(Box::new(S2cTongFullInitPayload {
+                    reason,
+                    header_triad,
+                    tong_info,
+                    extra_name,
+                    duties,
+                })))
+            }
+            Self::SUB_10 => {
+                check_exact_len(Self::OPCODE, 51, total_len)?;
+                let duty_entry = Box::new(reader.read_fixed_array::<44>()?);
+                let action = reader.read_u8()?;
+                Ok(Self::Sub10DutyUpdate { duty_entry, action })
+            }
+            Self::SUB_19 => {
+                check_exact_len(Self::OPCODE, 50, total_len)?;
+                let duty_entry = Box::new(reader.read_fixed_array::<44>()?);
+                Ok(Self::Sub19DutyEntry { duty_entry })
+            }
+            Self::SUB_1E => {
+                check_exact_len(Self::OPCODE, 334, total_len)?;
+                let param = reader.read_u32_le()?;
+                let data = Box::new(reader.read_fixed_array::<324>()?);
+                Ok(Self::Sub1eData { param, data })
+            }
+            Self::SUB_1F => {
+                check_exact_len(Self::OPCODE, 238, total_len)?;
+                let param = reader.read_u32_le()?;
+                let data = Box::new(reader.read_fixed_array::<228>()?);
+                Ok(Self::Sub1fData { param, data })
+            }
+            Self::SUB_25 => {
+                check_min_len(Self::OPCODE, 175, total_len)?;
+                let param = reader.read_u32_le()?;
+                let text_a = reader.read_fixed_tcvn3_str(129)?;
+                let text_b = reader.read_fixed_tcvn3_str(CHAR_NAME_LEN)?;
+                let count = reader.read_u32_le()? as usize;
+                let expected = count
+                    .checked_mul(CHAR_NAME_LEN)
+                    .and_then(|n| n.checked_add(175))
+                    .ok_or(ProtocolError::PacketTooLarge {
+                        actual: usize::MAX,
+                        max: Self::MAX_SIZE,
+                    })?;
+                check_exact_len(Self::OPCODE, expected, total_len)?;
+                let mut entries = Vec::with_capacity(count);
+                for _ in 0..count {
+                    entries.push(reader.read_fixed_tcvn3_str(CHAR_NAME_LEN)?);
+                }
+                Ok(Self::Sub25Info(Box::new(S2cTongSub25Payload {
+                    param,
+                    text_a,
+                    text_b,
+                    entries,
+                })))
             }
             0x04 | 0x13 | 0x21 | 0x22 | 0x23 => Ok(Self::BinaryNoOp {
                 sub_cmd,
@@ -2296,6 +2530,60 @@ impl DecodePacket for C2sNewTongHandler {
             }),
         }
     }
+}
+
+fn encode_tong_summary(
+    writer: &mut PacketWriter,
+    sub_cmd: u8,
+    payload: &S2cTongSummaryPayload,
+) -> Result<(), ProtocolError> {
+    let total_len = payload
+        .duties
+        .len()
+        .checked_mul(44)
+        .and_then(|n| n.checked_add(101))
+        .ok_or(ProtocolError::PacketTooLarge {
+            actual: usize::MAX,
+            max: S2cNewTongHandler::MAX_SIZE,
+        })?;
+    let count = u16::try_from(payload.duties.len()).map_err(|_| ProtocolError::PacketTooLarge {
+        actual: total_len,
+        max: S2cNewTongHandler::MAX_SIZE,
+    })?;
+    writer.write_s2c_variable_u32_header(
+        S2cNewTongHandler::OPCODE,
+        total_len,
+        Some(S2cNewTongHandler::MAX_SIZE),
+    )?;
+    writer.write_u8(sub_cmd);
+    writer.write_fixed_array(payload.tong_info);
+    writer.write_u16_le(count);
+    for duty in &payload.duties {
+        writer.write_fixed_array(*duty);
+    }
+    Ok(())
+}
+
+fn decode_tong_summary(
+    reader: &mut PacketReader<'_>,
+    total_len: usize,
+) -> Result<S2cTongSummaryPayload, ProtocolError> {
+    check_min_len(S2cNewTongHandler::OPCODE, 101, total_len)?;
+    let tong_info = reader.read_fixed_array::<93>()?;
+    let count = reader.read_u16_le()? as usize;
+    let expected = count
+        .checked_mul(44)
+        .and_then(|n| n.checked_add(101))
+        .ok_or(ProtocolError::PacketTooLarge {
+            actual: usize::MAX,
+            max: S2cNewTongHandler::MAX_SIZE,
+        })?;
+    check_exact_len(S2cNewTongHandler::OPCODE, expected, total_len)?;
+    let mut duties = Vec::with_capacity(count);
+    for _ in 0..count {
+        duties.push(reader.read_fixed_array::<44>()?);
+    }
+    Ok(S2cTongSummaryPayload { tong_info, duties })
 }
 
 fn write_tong_c2s_header(

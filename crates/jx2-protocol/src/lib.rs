@@ -45,7 +45,8 @@ pub use bishop::{
 pub use chat::{
     C2sExtendChat, C2sNewTongHandler, C2sTongChatSend, C2sTongCreatePayload, C2sTongSub0bPayload,
     C2sTongSub1cPayload, S2cChatChannel, S2cDynChannelSync, S2cNewTongHandler, S2cTongBaseInfo,
-    S2cTongBaseRefresh, S2cTongEventEntry, S2cTongMemberEntry,
+    S2cTongBaseRefresh, S2cTongEventEntry, S2cTongFullInitPayload, S2cTongMemberEntry,
+    S2cTongSub25Payload, S2cTongSummaryPayload,
 };
 pub use codec::{DecodePacket, EncodePacket, GamePacket, PacketReader, PacketWriter};
 pub use combat::{

@@ -761,7 +761,15 @@ impl GuildStore {
             | S2cNewTongHandler::Sub2bNotice
             | S2cNewTongHandler::Sub2cNotice
             | S2cNewTongHandler::Sub2dNotice { .. }
-            | S2cNewTongHandler::Sub33Notice { .. } => GuildMembershipEffect::None,
+            | S2cNewTongHandler::Sub33Notice { .. }
+            | S2cNewTongHandler::Sub02TongSync(_)
+            | S2cNewTongHandler::Sub03TongInit(_)
+            | S2cNewTongHandler::Sub09TongSync(_)
+            | S2cNewTongHandler::Sub10DutyUpdate { .. }
+            | S2cNewTongHandler::Sub19DutyEntry { .. }
+            | S2cNewTongHandler::Sub1eData { .. }
+            | S2cNewTongHandler::Sub1fData { .. }
+            | S2cNewTongHandler::Sub25Info(_) => GuildMembershipEffect::None,
             S2cNewTongHandler::UnknownSub { sub_cmd, payload } => {
                 *self.unknown_sub_counts.entry(*sub_cmd).or_default() += 1;
                 self.last_unknown_sub = Some((*sub_cmd, payload.len()));
