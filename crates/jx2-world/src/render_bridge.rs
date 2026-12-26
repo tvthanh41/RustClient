@@ -12,10 +12,10 @@ use jx2_nav::VisualPositionReconciler;
 use jx2_render::coords::map_to_mps;
 use jx2_render::{
     calculate_isometric_sort_key, decorate_trans_matrix, mat4_mul, read_vfs_gbk, AnimationSetFile,
-    BlendMode, CharacterBodyType, DecorateModelEntry, IsometricCamera, LogicalAction, MaterialFile,
-    MeshFile, Model3D, NpcResRegistry, PaperdollCharacter, PlayerEquipmentIds, PoseEvalScratch,
-    SceneItem, SceneLayer, SceneMeshItem, SceneQueue, ShadowConfig, SkeletalPose, TextureWrapMode,
-    WorldMpsCoord,
+    BlendMode, CharacterBodyType, ColorAdjustmentTable, DecorateModelEntry, IsometricCamera,
+    LogicalAction, MaterialFile, MeshFile, Model3D, NpcResRegistry, PaperdollCharacter,
+    PlayerEquipmentIds, PoseEvalScratch, SceneItem, SceneLayer, SceneMeshItem, SceneQueue,
+    ShadowConfig, SkeletalPose, StatusTintKind, TextureWrapMode, WorldMpsCoord,
 };
 use jx2_vfs::VirtualFileSystem;
 
@@ -1561,7 +1561,12 @@ impl WorldRenderBridge {
                 });
             }
 
-            let tint = resolve_entity_status_tint(world, key, entity);
+            let tint = resolve_entity_status_tint_with_table(
+                world,
+                key,
+                entity,
+                &self.registry.color_adjustment,
+            );
             let offset = reconciler.map_or((0.0, 0.0), |r| r.offset(entity.dw_id));
             let visual_mps = apply_mps_offset((mps.x, mps.y), offset);
             let visual_world = WorldMpsCoord::new(visual_mps.0, visual_mps.1, mps.z);
@@ -2390,6 +2395,25 @@ fn logical_action_index(action: LogicalAction) -> usize {
     }
 }
 
+/// Resolves a per-entity status tint multiplier from active immobilize/sleep state using a color table.
+#[must_use]
+pub fn resolve_entity_status_tint_with_table(
+    world: &WorldState,
+    key: EntityKey,
+    entity: &WorldEntity,
+    table: &ColorAdjustmentTable,
+) -> [f32; 4] {
+    let rooted = entity.immobilize_root;
+    let sleeping = world.local_player == Some(key) && world.local_effect_state().sleep_active();
+    let kind = match (rooted, sleeping) {
+        (true, true) => StatusTintKind::OverLap,
+        (true, false) => StatusTintKind::Fetter,
+        (false, true) => StatusTintKind::Palsy,
+        (false, false) => StatusTintKind::None,
+    };
+    table.tint_rgba(kind)
+}
+
 /// Resolves a per-entity status tint multiplier from active immobilize/sleep/status state.
 #[must_use]
 pub fn resolve_entity_status_tint(
@@ -2397,13 +2421,7 @@ pub fn resolve_entity_status_tint(
     key: EntityKey,
     entity: &WorldEntity,
 ) -> [f32; 4] {
-    if entity.immobilize_root {
-        return [0.75, 0.85, 1.0, 1.0];
-    }
-    if world.local_player == Some(key) && world.local_effect_state().sleep_active() {
-        return [0.72, 0.78, 1.0, 1.0];
-    }
-    [1.0, 1.0, 1.0, 1.0]
+    resolve_entity_status_tint_with_table(world, key, entity, &ColorAdjustmentTable::default())
 }
 
 fn resolve_entity_skill_visual(
@@ -3123,5 +3141,97 @@ mod tests {
         );
         let frame3 = bridge.collect_scene(&world, &camera, &palette, &options);
         assert!(frame3.game_audio_events.is_empty());
+    }
+
+    #[test]
+    fn status_tint_uses_color_adjustment_table_for_fetter_palsy_and_overlap() {
+        let mut world = WorldState::new(NpcTemplateTable::empty());
+        let mut sync = crate::sync::WorldSyncHandler::new();
+        let sync_world = jx2_protocol::ServerPacket::SyncWorld(jx2_protocol::npc::S2cSyncWorld {
+            subworld_id: 1,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        });
+        sync.handle_packet(&mut world, &sync_world, 0);
+        let p_sync = jx2_protocol::ServerPacket::PlayerNormalSync(Box::new(
+            jx2_protocol::player::S2cPlayerNormalSync {
+                player_id: 7001,
+                sex: 1,
+                figure: 0,
+                level: 1,
+                camp: 1,
+                raw_0b: 0,
+                aux_0c: 0,
+                exp_low: 0,
+                exp_high: 0,
+                stat_15: 0,
+                stat_17: 0,
+                stat_19: 0,
+                stat_1b: 0,
+                stat_1d: 0,
+                field_1f: 0,
+                life: 100,
+                field_27: 0,
+                mana: 100,
+                field_2f: 0,
+                attr_11_raw: 0,
+                field_33: 0,
+                map_x: 32,
+                map_y: 32,
+                state_flags: 0x0001,
+                bag_silver: 0,
+                storage_silver: 0,
+                tong_name: String::new(),
+                tong_title: String::new(),
+                tong_field: 0,
+                tong_flag: 0,
+                stall_name: String::new(),
+                name: "TestHero".to_string(),
+                secondary_name: String::new(),
+                feature_flags: 0,
+                player_word_ee: 0,
+                anti_addiction: jx2_protocol::player::AntiAddictionState::default(),
+                stat_f9: 0,
+                stat_fd: 0,
+                stat_101: 0,
+                stat_105: 0,
+                stat_109: 0,
+                tong_name_id: 0,
+            },
+        ));
+        sync.handle_packet(&mut world, &p_sync, 0);
+        let key = world.local_player.expect("local player bound");
+
+        let table = ColorAdjustmentTable {
+            none: [1.0, 1.0, 1.0],
+            palsy: [0.1, 0.2, 0.3],
+            fetter: [0.4, 0.5, 0.6],
+            overlap: [0.7, 0.8, 0.9],
+            ..ColorAdjustmentTable::default()
+        };
+
+        assert_eq!(
+            resolve_entity_status_tint_with_table(&world, key, world.get(key).unwrap(), &table),
+            [1.0, 1.0, 1.0, 1.0]
+        );
+
+        world.get_mut(key).unwrap().immobilize_root = true;
+        assert_eq!(
+            resolve_entity_status_tint_with_table(&world, key, world.get(key).unwrap(), &table),
+            [0.4, 0.5, 0.6, 1.0]
+        );
+
+        world.apply_local_sleep_bit_at(7001, true, 1);
+        assert_eq!(
+            resolve_entity_status_tint_with_table(&world, key, world.get(key).unwrap(), &table),
+            [0.7, 0.8, 0.9, 1.0]
+        );
+
+        world.get_mut(key).unwrap().immobilize_root = false;
+        assert_eq!(
+            resolve_entity_status_tint_with_table(&world, key, world.get(key).unwrap(), &table),
+            [0.1, 0.2, 0.3, 1.0]
+        );
     }
 }

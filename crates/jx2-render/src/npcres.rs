@@ -563,6 +563,106 @@ pub fn parse_decorate_model_info_ini(bytes: &[u8]) -> HashMap<String, DecorateMo
     out
 }
 
+/// Virtual path to `\settings\color_adjustment.ini` (`0x915953a5`, loader `0x4044af`).
+/// See docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md §3.10.
+pub const COLOR_ADJUSTMENT_INI_PATH: &str = r"\settings\color_adjustment.ini";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StatusTintKind {
+    #[default]
+    None,
+    Palsy,
+    Fetter,
+    Poison,
+    MoveSlow,
+    AttackSlow,
+    OverLap,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColorAdjustmentTable {
+    pub none: [f32; 3],
+    pub palsy: [f32; 3],
+    pub fetter: [f32; 3],
+    pub poison: [f32; 3],
+    pub move_slow: [f32; 3],
+    pub attack_slow: [f32; 3],
+    pub overlap: [f32; 3],
+}
+
+impl Default for ColorAdjustmentTable {
+    fn default() -> Self {
+        Self {
+            none: [1.0, 1.0, 1.0],
+            palsy: [0.0, 0.5, 0.0],
+            fetter: [0.5, 0.5, 0.0],
+            poison: [0.0, 0.5, 0.0],
+            move_slow: [0.0, 0.0, 0.5],
+            attack_slow: [0.5, 0.0, 0.5],
+            overlap: [0.5, 0.5, 0.5],
+        }
+    }
+}
+
+impl ColorAdjustmentTable {
+    /// Parses `R,G,B` integers divided by `256.0` (clamped `[0.0, 1.0]`).
+    #[must_use]
+    pub fn parse_ini(bytes: &[u8]) -> Self {
+        let mut table = Self::default();
+        for raw_line in decode_gbk_text(bytes).lines() {
+            let line = raw_line.trim();
+            if line.is_empty()
+                || line.starts_with('[')
+                || line.starts_with(';')
+                || line.starts_with("//")
+            {
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let nums: Vec<f32> = v
+                .split(',')
+                .take(3)
+                .filter_map(|p| p.trim().parse::<f32>().ok())
+                .collect();
+            if nums.len() != 3 {
+                continue;
+            }
+            let rgb = [
+                (nums[0] / 256.0).clamp(0.0, 1.0),
+                (nums[1] / 256.0).clamp(0.0, 1.0),
+                (nums[2] / 256.0).clamp(0.0, 1.0),
+            ];
+            match k.trim().to_ascii_lowercase().as_str() {
+                "none" => table.none = rgb,
+                "palsy" => table.palsy = rgb,
+                "fetter" => table.fetter = rgb,
+                "poison" => table.poison = rgb,
+                "moveslow" => table.move_slow = rgb,
+                "attackslow" => table.attack_slow = rgb,
+                "overlap" => table.overlap = rgb,
+                _ => {}
+            }
+        }
+        table
+    }
+
+    #[must_use]
+    pub const fn tint_rgba(&self, kind: StatusTintKind) -> [f32; 4] {
+        let rgb = match kind {
+            StatusTintKind::None => self.none,
+            StatusTintKind::Palsy => self.palsy,
+            StatusTintKind::Fetter => self.fetter,
+            StatusTintKind::Poison => self.poison,
+            StatusTintKind::MoveSlow => self.move_slow,
+            StatusTintKind::AttackSlow => self.attack_slow,
+            StatusTintKind::OverLap => self.overlap,
+        };
+        [rgb[0], rgb[1], rgb[2], 1.0]
+    }
+}
+
 /// Virtual path to `\settings\npcres\DecorateEffectInfo.ini` (`0xfddb46aa`).
 /// See docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md §3.3.
 pub const DECORATE_EFFECT_INFO_INI_PATH: &str = r"\settings\npcres\DecorateEffectInfo.ini";
@@ -729,6 +829,8 @@ pub struct NpcResRegistry {
     pub decorate_models: HashMap<String, DecorateModelEntry>,
     /// Optional `DecorateEffectInfo.ini` entries keyed by section name.
     pub decorate_effects: HashMap<String, DecorateEffectEntry>,
+    /// Status-effect RGB tint table parsed from `\settings\color_adjustment.ini`.
+    pub color_adjustment: ColorAdjustmentTable,
 }
 
 enum SlotRow {
@@ -876,6 +978,9 @@ impl NpcResRegistry {
         if let Ok(bytes) = read_vfs_gbk(vfs, DECORATE_EFFECT_INFO_INI_PATH) {
             registry.decorate_effects = parse_decorate_effect_info_ini(&bytes);
         }
+        registry.color_adjustment = read_vfs_gbk(vfs, COLOR_ADJUSTMENT_INI_PATH)
+            .map(|bytes| ColorAdjustmentTable::parse_ini(&bytes))
+            .unwrap_or_default();
 
         Ok(registry)
     }

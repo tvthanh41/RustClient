@@ -2126,8 +2126,6 @@ impl WorldGpuRenderer {
             for (snapshot_meshes, alpha) in trail.iter_with_alpha() {
                 for mesh in snapshot_meshes {
                     let mut ghost = mesh.clone();
-                    // Clear .mtl so ghost meshes never override translucent AlphaBlend with Opaque.
-                    ghost.material = None;
                     ghost.blend_mode = BlendMode::AlphaBlend;
                     ghost.tint = [1.0, 1.0, 1.0, alpha];
                     let sort_key = calculate_isometric_sort_key(
@@ -2145,13 +2143,13 @@ impl WorldGpuRenderer {
         }
     }
 
-    fn resolve_missile_afterimage_texture(
+    fn resolve_missile_afterimage_layers(
         &mut self,
         ctx: &GraphicsContext,
         vfs: Option<&Arc<VirtualFileSystem>>,
         sfx_raw: &[u8],
         elapsed_ms: f32,
-    ) -> (u32, f32, f32) {
+    ) -> Vec<(u32, f32, f32, BlendMode)> {
         if let Some((vfs, resolved_path)) =
             vfs.and_then(|fs| resolve_sfx_virtual_path(sfx_raw, false).map(|p| (fs, p)))
         {
@@ -2162,15 +2160,17 @@ impl WorldGpuRenderer {
                     if let Some(frame) =
                         self.resolve_spr_frame_raw(ctx, vfs, spr_hash, path, elapsed_ms)
                     {
-                        return (
+                        return vec![(
                             frame.tex_key,
                             frame.width.max(MIN_MISSILE_SPRITE_DIM_PX),
                             frame.height.max(MIN_MISSILE_SPRITE_DIM_PX),
-                        );
+                            BlendMode::AlphaBlend,
+                        )];
                     }
                 }
             } else if raw_ends_with_ascii_ci(path, b".3e") {
                 if let Some(effect) = self.resolve_3e_effect(vfs, path) {
+                    let mut layers = Vec::new();
                     for emitter in &effect.emitters {
                         let Some(spr_path) = emitter
                             .spr_path
@@ -2206,8 +2206,11 @@ impl WorldGpuRenderer {
                                 } else {
                                     frame.height.max(MIN_MISSILE_SPRITE_DIM_PX)
                                 };
-                            return (frame.tex_key, w, h);
+                            layers.push((frame.tex_key, w, h, emitter.blend_mode()));
                         }
+                    }
+                    if !layers.is_empty() {
+                        return layers;
                     }
                 }
             }
@@ -2229,11 +2232,12 @@ impl WorldGpuRenderer {
                 &rgba,
             );
         }
-        (
+        vec![(
             MISSILE_BLUR_FALLBACK_TEX_KEY,
             MIN_MISSILE_SPRITE_DIM_PX,
             MIN_MISSILE_SPRITE_DIM_PX,
-        )
+            BlendMode::AlphaBlend,
+        )]
     }
 
     fn append_missile_afterimages(
@@ -2263,7 +2267,7 @@ impl WorldGpuRenderer {
 
             let entity_id = MISSILE_ENTITY_ID_BASE | u64::from(blur.def_id);
             for (snap, alpha) in trail.iter_with_alpha() {
-                let (tex_key, base_w, base_h) = self.resolve_missile_afterimage_texture(
+                let layers = self.resolve_missile_afterimage_layers(
                     ctx,
                     vfs,
                     &snap.sfx_raw,
@@ -2274,8 +2278,6 @@ impl WorldGpuRenderer {
                     snap.world_mps.1,
                     snap.height,
                 ));
-                let w = base_w * 0.75 * zoom_scale;
-                let h = base_h * 0.75 * zoom_scale;
                 let sort_key = calculate_isometric_sort_key(
                     f64::from(snap.world_mps.1) - 0.5,
                     f64::from(snap.height),
@@ -2285,21 +2287,25 @@ impl WorldGpuRenderer {
                     snap.height as f32,
                     ISOMETRIC_DEPTH_RANGE,
                 );
-                push_centered_sprite_quad(
-                    vfx_scene,
-                    SceneLayer::WorldEntity,
-                    sort_key,
-                    entity_id,
-                    screen.x,
-                    screen.y,
-                    w,
-                    h,
-                    [1.0, 1.0, 1.0, alpha],
-                    tex_key,
-                    BlendMode::AlphaBlend,
-                    true,
-                    depth_z,
-                );
+                for (tex_key, base_w, base_h, blend_mode) in layers {
+                    let w = base_w * 0.75 * zoom_scale;
+                    let h = base_h * 0.75 * zoom_scale;
+                    push_centered_sprite_quad(
+                        vfx_scene,
+                        SceneLayer::WorldEntity,
+                        sort_key,
+                        entity_id,
+                        screen.x,
+                        screen.y,
+                        w,
+                        h,
+                        [1.0, 1.0, 1.0, alpha],
+                        tex_key,
+                        blend_mode,
+                        true,
+                        depth_z,
+                    );
+                }
             }
         }
         self.missile_afterimages = trails;
@@ -3156,8 +3162,8 @@ mod tests {
             panic!("expected ghost SceneItem::Mesh");
         };
         assert!(
-            ghost.material.is_none(),
-            "ghost mesh must strip .mtl so subsets cannot force Opaque over AlphaBlend"
+            ghost.material.is_some(),
+            "ghost mesh must preserve .mtl while overriding opaque subsets via AlphaBlend"
         );
         assert_eq!(ghost.blend_mode, super::BlendMode::AlphaBlend);
         assert_eq!(ghost.subset_texture_hashes.as_ref(), &[Some(tex_hash)]);
@@ -3833,5 +3839,209 @@ mod tests {
             _ => panic!("expected weather sprite"),
         };
         assert_ne!(first_t0, first_t1, "weather streaks must move over time");
+    }
+
+    #[test]
+    fn append_entity_afterimages_preserves_ghost_material_with_alphablend() {
+        use jx2_render::{
+            D3dMaterial, MaterialFile, MaterialSubset, MaterialSubsetFlags, MeshId, RenderConfig,
+            TextureWrapMode,
+        };
+
+        let Ok(ctx) = GraphicsContext::new_headless(32, 32, RenderConfig::default()) else {
+            return;
+        };
+        let mut renderer = super::WorldGpuRenderer::new(&ctx, (32, 32));
+        let quad = std::sync::Arc::new(super::make_static_mesh(
+            MeshId::next(),
+            vec![
+                super::static_vertex([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0]),
+                super::static_vertex([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0]),
+                super::static_vertex([1.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0]),
+            ],
+            vec![0, 1, 2],
+        ));
+        let mtl = std::sync::Arc::new(MaterialFile {
+            subsets: vec![MaterialSubset {
+                material: D3dMaterial::default(),
+                flags: MaterialSubsetFlags(0),
+                stages: Vec::new(),
+            }],
+        });
+
+        let mut main_scene = super::SceneQueue::new();
+        main_scene.push(
+            super::SceneLayer::WorldEntity,
+            100.0,
+            77,
+            super::SceneItem::Mesh(super::SceneMeshItem {
+                mesh: quad,
+                pose: super::empty_pose(),
+                morph_overrides: Vec::new(),
+                material: Some(mtl),
+                texture_hash: Some(0xABCD),
+                subset_texture_hashes: std::sync::Arc::from([Some(0xABCD)]),
+                world_transform: jx2_render::MAT4_IDENTITY,
+                blend_mode: super::BlendMode::Opaque,
+                tint: [1.0, 1.0, 1.0, 1.0],
+                depth_test: true,
+                unlit: true,
+                wrap_mode: TextureWrapMode::Repeat,
+            }),
+        );
+
+        let targets = [super::AfterimageTargetDescriptor {
+            entity_dw_id: 77,
+            blur_num: 2,
+            blur_interval_ms: 40,
+        }];
+        let mut vfx_scene = super::SceneQueue::new();
+        renderer.append_entity_afterimages(&main_scene, &targets, 100, &mut vfx_scene);
+
+        assert_eq!(vfx_scene.items().len(), 1);
+        let super::SceneItem::Mesh(ghost) = &vfx_scene.items()[0].item else {
+            panic!("expected ghost SceneItem::Mesh");
+        };
+        assert!(ghost.material.is_some());
+        assert_eq!(ghost.blend_mode, super::BlendMode::AlphaBlend);
+    }
+
+    #[test]
+    fn append_missile_afterimages_samples_all_3e_emitters() {
+        use jx2_combat::MissileKey;
+        use jx2_render::{
+            Effect3eFile, EffectEmitterDef, EffectKeyTracks, RenderConfig, SPR_MAGIC,
+        };
+        use jx2_vfs::{FindFileMode, VirtualFileSystem};
+
+        let Ok(ctx) = GraphicsContext::new_headless(64, 64, RenderConfig::default()) else {
+            return;
+        };
+        let mut renderer = super::WorldGpuRenderer::new(&ctx, (64, 64));
+        let mut camera = super::IsometricCamera::new(64, 64);
+        camera.look_at(500, 500, Some(5500));
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "jx2_missile_3e_multi_emitter_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(temp_dir.join("spr/missile")).expect("create spr dir");
+
+        let write_spr = |name: &str, r: u8, g: u8, b: u8| {
+            let mut spr = Vec::new();
+            spr.extend_from_slice(&SPR_MAGIC);
+            spr.extend_from_slice(&4u16.to_le_bytes());
+            spr.extend_from_slice(&4u16.to_le_bytes());
+            spr.extend_from_slice(&0u16.to_le_bytes());
+            spr.extend_from_slice(&0u16.to_le_bytes());
+            spr.extend_from_slice(&1u16.to_le_bytes());
+            spr.extend_from_slice(&256u16.to_le_bytes());
+            spr.extend_from_slice(&1u16.to_le_bytes());
+            spr.extend_from_slice(&1u16.to_le_bytes());
+            spr.extend_from_slice(&[0u8; 12]);
+            let mut palette = vec![0u8; 256 * 3];
+            palette[3] = r;
+            palette[4] = g;
+            palette[5] = b;
+            spr.extend_from_slice(&palette);
+            let mut frame_data = Vec::new();
+            frame_data.extend_from_slice(&4u16.to_le_bytes());
+            frame_data.extend_from_slice(&4u16.to_le_bytes());
+            frame_data.extend_from_slice(&0i16.to_le_bytes());
+            frame_data.extend_from_slice(&0i16.to_le_bytes());
+            for _ in 0..4 {
+                frame_data.extend_from_slice(&[4, 255, 1, 1, 1, 1]);
+            }
+            spr.extend_from_slice(&0u32.to_le_bytes());
+            spr.extend_from_slice(&(frame_data.len() as u32).to_le_bytes());
+            spr.extend_from_slice(&frame_data);
+            std::fs::write(temp_dir.join("spr/missile").join(name), &spr).expect("write spr");
+        };
+
+        write_spr("em_a.spr", 255, 0, 0);
+        write_spr("em_b.spr", 0, 255, 0);
+
+        let effect_path = br"\effect\multi_blur.3e";
+        let effect_hash = jx2_vfs::hash_bytes(effect_path);
+        let effect = Effect3eFile {
+            version: 0,
+            duration_ms: 500,
+            frame_rate: 30.0,
+            emitters: vec![
+                EffectEmitterDef {
+                    emitter_type: 1,
+                    color_bias: 0,
+                    name: "a".to_string(),
+                    base_offset: [0.0; 3],
+                    base_size: [16.0, 16.0],
+                    base_height: 0.0,
+                    seg_u: 0,
+                    seg_v: 0,
+                    spr_path: Some(r"\spr\missile\em_a.spr".to_string()),
+                    flags: 0,
+                    tex_fps: 10.0,
+                    tex_loop: 1,
+                    mesh_path: None,
+                    ani_path: None,
+                    tracks: EffectKeyTracks::default(),
+                },
+                EffectEmitterDef {
+                    emitter_type: 1,
+                    color_bias: 0,
+                    name: "b".to_string(),
+                    base_offset: [0.0; 3],
+                    base_size: [20.0, 20.0],
+                    base_height: 0.0,
+                    seg_u: 0,
+                    seg_v: 0,
+                    spr_path: Some(r"\spr\missile\em_b.spr".to_string()),
+                    flags: 1 << 8,
+                    tex_fps: 10.0,
+                    tex_loop: 1,
+                    mesh_path: None,
+                    ani_path: None,
+                    tracks: EffectKeyTracks::default(),
+                },
+            ],
+        };
+        renderer.effect_3e_cache.insert(
+            effect_hash,
+            std::sync::Arc::new(effect),
+            renderer.frame_counter,
+        );
+
+        let vfs = std::sync::Arc::new(VirtualFileSystem::new(&temp_dir, FindFileMode::DiskFirst));
+        let blurs = [super::MissileBlurDescriptor {
+            missile_key: MissileKey::default(),
+            def_id: 9,
+            world_mps: (500, 500),
+            height: 0,
+            dir: 0,
+            blur_num: 1,
+            blur_interval_ms: 40,
+            sfx_raw: effect_path.to_vec(),
+            elapsed_ms: 0.0,
+        }];
+
+        let mut vfx_scene = super::SceneQueue::new();
+        renderer.append_missile_afterimages(&ctx, &camera, Some(&vfs), &blurs, 100, &mut vfx_scene);
+
+        let hash_a = u64::from(jx2_render::hash_gbk_path(r"\spr\missile\em_a.spr"));
+        let hash_b = u64::from(jx2_render::hash_gbk_path(r"\spr\missile\em_b.spr"));
+        assert_eq!(vfx_scene.items().len(), 2);
+
+        let emitted: Vec<(u64, super::BlendMode)> = vfx_scene
+            .items()
+            .iter()
+            .filter_map(|entry| match &entry.item {
+                super::SceneItem::Sprite(s) => Some((s.texture_id, s.blend_mode)),
+                _ => None,
+            })
+            .collect();
+        assert!(emitted.contains(&(hash_a, super::BlendMode::AlphaBlend)));
+        assert!(emitted.contains(&(hash_b, super::BlendMode::Additive)));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

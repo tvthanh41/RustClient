@@ -76,12 +76,12 @@ pub use model::{
 pub use npcres::{
     decode_gbk_text, decorate_trans_matrix, encode_gbk_bytes, hash_gbk_path,
     parse_decorate_effect_info_ini, parse_decorate_model_info_ini, read_vfs_gbk,
-    shadow_ini_path_for_size, CharacterBodyType, CharacterTypeEntry, DecorateEffectEntry,
-    DecorateModelEntry, LogicalAction, NormalNpcEntry, NormalNpcMountEntry, NormalNpcMountRef,
-    NormalNpcResolvedRes, NormalNpcWeaponRef, NpcResRegistry, PartMeshRef, PlayerActionResolvedRes,
-    PlayerEquipmentIds, PlayerEquipmentQuery, PlayerPaperdollResolvedRes, PlayerPartKind,
-    PlayerWeaponRes, ShadowConfig, WeaponEntry, DECORATE_EFFECT_INFO_INI_PATH,
-    DECORATE_MODEL_INFO_INI_PATH,
+    shadow_ini_path_for_size, CharacterBodyType, CharacterTypeEntry, ColorAdjustmentTable,
+    DecorateEffectEntry, DecorateModelEntry, LogicalAction, NormalNpcEntry, NormalNpcMountEntry,
+    NormalNpcMountRef, NormalNpcResolvedRes, NormalNpcWeaponRef, NpcResRegistry, PartMeshRef,
+    PlayerActionResolvedRes, PlayerEquipmentIds, PlayerEquipmentQuery, PlayerPaperdollResolvedRes,
+    PlayerPartKind, PlayerWeaponRes, ShadowConfig, StatusTintKind, WeaponEntry,
+    COLOR_ADJUSTMENT_INI_PATH, DECORATE_EFFECT_INFO_INI_PATH, DECORATE_MODEL_INFO_INI_PATH,
 };
 pub use region_grid::{ActiveRegionGrid, RegionUpdateDiff, DEFAULT_GRID_CACHE_CAPACITY};
 pub use scene::{
