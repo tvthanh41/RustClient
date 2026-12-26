@@ -6,12 +6,15 @@ use jx2_app::GameSession;
 use jx2_item::{
     default_profile_rooms, EquipmentSlot, ItemKey, EQUIP_SLOT_COUNT, ROOM_BAG, ROOM_EQUIP,
 };
+use jx2_protocol::npc::{
+    NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync,
+};
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerAttrSync, S2cPlayerNormalSync};
 use jx2_protocol::{
-    ItemGridCoord, ProtocolDispatcher, S2cItemDurabilitySync, S2cItemSync, S2cNpcTagValueSync,
-    S2cSyncTaskValue, S2cSyncWorld, ServerPacket,
+    ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemDurabilitySync, S2cItemSync,
+    S2cNpcTagValueSync, S2cSyncTaskValue, S2cSyncWorld, ServerPacket,
 };
-use jx2_render::RegionCoord;
+use jx2_render::{IsometricCamera, RegionCoord, ScreenCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 
@@ -343,4 +346,223 @@ fn min_equipped_durability_pct_filters_exempt_items_and_returns_lowest_slot() {
         &ServerPacket::ItemDurabilitySync(S2cItemDurabilitySync::new(305, 100, 100)),
     );
     assert_eq!(session.min_equipped_durability_pct(), None);
+}
+
+const FOLLOW_LOCAL_ID: u32 = 8001;
+const FOLLOW_REMOTE_PLAYER_ID: u32 = 8002;
+const FOLLOW_MONSTER_ID: u32 = 8003;
+const FOLLOW_NPC_ID: u32 = 8004;
+const FOLLOW_BASE_MPS: (i32, i32) = (3 * 512 + 128, 3 * 1024 + 128);
+const WOODEN_DUMMY_SETTING_IDX: u32 = (4u32 << 16) | 1;
+
+fn npc_normal_sync_packet(id: u32, kind: u8, mps: (i32, i32)) -> ServerPacket {
+    ServerPacket::NpcNormalSync(Box::new(S2cNpcNormalSync {
+        id,
+        position: PackedNpcPosition {
+            mps_x: mps.0 as u32,
+            mps_y: mps.1 as u32,
+            life_percent: 100,
+            dir: 0,
+            flag_bit30: false,
+        },
+        npc_setting_idx: WOODEN_DUMMY_SETTING_IDX,
+        kind,
+        series: 0,
+        equipment: NpcNormalEquipRaw::default(),
+        state_flags: 0,
+        state_byte: 0,
+        stats_3d_41: [0; 5],
+        camp: 2,
+        command_params: [0; 5],
+        aux_flags_57_5d: [0; 7],
+        linked_npc_ids: [0; 5],
+        master_id: 0,
+        tong_banner_raw: 0,
+        tong_name_id: 0,
+        tong_name: String::new(),
+        tong_title: String::new(),
+        tong_figure: 0,
+        tong_flag: 0,
+        mount_aura_byte_c3: 0,
+        mount_aura_flag_c4: 0,
+        mount_aura_word_c5: 0,
+        aux_c7: 0,
+        secondary_name: String::new(),
+        stall_name: String::new(),
+        title: String::new(),
+        name: format!("Npc{id}"),
+    }))
+}
+
+fn npc_pos_min_packet(id: u32, mps: (i32, i32)) -> ServerPacket {
+    ServerPacket::NpcPosMinSync(S2cNpcPosMinSync {
+        id,
+        position: PackedNpcPosition {
+            mps_x: mps.0 as u32,
+            mps_y: mps.1 as u32,
+            life_percent: 100,
+            dir: 0,
+            flag_bit30: true,
+        },
+        flags1: 1 << 4,
+        flags2: 0,
+    })
+}
+
+fn setup_follow_session() -> (GameSession, IsometricCamera) {
+    let vfs = item_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let mut session = GameSession::new(sim);
+    feed_s2c(
+        &mut session,
+        &sync_world_packet(100, RegionCoord::new(3, 3)),
+    );
+    feed_s2c(&mut session, &local_player_sync_packet(FOLLOW_LOCAL_ID));
+    let _ = session.drain_outbound_packets();
+    let camera = IsometricCamera::with_focus(FOLLOW_BASE_MPS.0, FOLLOW_BASE_MPS.1, 1280, 720);
+    (session, camera)
+}
+
+#[test]
+fn start_follow_player_rejects_self_missing_and_non_player_targets() {
+    let (mut session, _) = setup_follow_session();
+    feed_s2c(
+        &mut session,
+        &npc_normal_sync_packet(
+            FOLLOW_MONSTER_ID,
+            4,
+            (FOLLOW_BASE_MPS.0 + 100, FOLLOW_BASE_MPS.1),
+        ),
+    );
+    feed_s2c(
+        &mut session,
+        &npc_normal_sync_packet(
+            FOLLOW_NPC_ID,
+            3,
+            (FOLLOW_BASE_MPS.0 + 120, FOLLOW_BASE_MPS.1),
+        ),
+    );
+    feed_s2c(
+        &mut session,
+        &npc_normal_sync_packet(
+            FOLLOW_REMOTE_PLAYER_ID,
+            5,
+            (FOLLOW_BASE_MPS.0 + 140, FOLLOW_BASE_MPS.1),
+        ),
+    );
+
+    assert!(!session.start_follow_player(0));
+    assert_eq!(session.follow_target_dw_id(), None);
+    assert!(!session.start_follow_player(FOLLOW_LOCAL_ID));
+    assert_eq!(session.follow_target_dw_id(), None);
+    assert!(!session.start_follow_player(99_999));
+    assert_eq!(session.follow_target_dw_id(), None);
+    assert!(!session.start_follow_player(FOLLOW_MONSTER_ID));
+    assert_eq!(session.follow_target_dw_id(), None);
+    assert!(!session.start_follow_player(FOLLOW_NPC_ID));
+    assert_eq!(session.follow_target_dw_id(), None);
+
+    assert!(session.start_follow_player(FOLLOW_REMOTE_PLAYER_ID));
+    assert_eq!(session.follow_target_dw_id(), Some(FOLLOW_REMOTE_PLAYER_ID));
+}
+
+#[test]
+fn follow_player_emits_c2s_0x23_beyond_70_mps_and_holds_within_threshold() {
+    let (mut session, camera) = setup_follow_session();
+    let near_mps = (FOLLOW_BASE_MPS.0 + 70, FOLLOW_BASE_MPS.1);
+    feed_s2c(
+        &mut session,
+        &npc_normal_sync_packet(FOLLOW_REMOTE_PLAYER_ID, 5, near_mps),
+    );
+    assert!(session.start_follow_player(FOLLOW_REMOTE_PLAYER_ID));
+    let _ = session.drain_outbound_packets();
+
+    let start = Instant::now();
+    let tick_dt = Duration::from_millis(56);
+    let _ = session.update_simulated(tick_dt, start + tick_dt, &camera);
+    let near_cmds: Vec<_> = session
+        .drain_outbound_packets()
+        .into_iter()
+        .filter(|p| matches!(p, ClientPacket::NpcCommandSync(_)))
+        .collect();
+    assert!(
+        near_cmds.is_empty(),
+        "must not emit C2S 0x23 when remote player is at 70 MPS"
+    );
+
+    let far_mps = (FOLLOW_BASE_MPS.0 + 200, FOLLOW_BASE_MPS.1);
+    feed_s2c(
+        &mut session,
+        &npc_pos_min_packet(FOLLOW_REMOTE_PLAYER_ID, far_mps),
+    );
+    let _ = session.update_simulated(tick_dt, start + tick_dt * 2, &camera);
+    let first_far_cmds: Vec<_> = session
+        .drain_outbound_packets()
+        .into_iter()
+        .filter_map(|p| match p {
+            ClientPacket::NpcCommandSync(cmd) => Some(cmd),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        first_far_cmds.len(),
+        1,
+        "expected exactly one C2S 0x23 toward remote player beyond 70 MPS"
+    );
+    assert_eq!(first_far_cmds[0].param_x, far_mps.0);
+    assert_eq!(first_far_cmds[0].param_y, far_mps.1);
+
+    let _ = session.update_simulated(tick_dt, start + tick_dt * 3, &camera);
+    let second_far_cmds: Vec<_> = session
+        .drain_outbound_packets()
+        .into_iter()
+        .filter(|p| matches!(p, ClientPacket::NpcCommandSync(_)))
+        .collect();
+    assert!(
+        second_far_cmds.is_empty(),
+        "cmd_emitter must debounce consecutive identical follow ticks"
+    );
+}
+
+#[test]
+fn follow_player_clears_on_manual_click_move_target_despawn_and_sync_world() {
+    let (mut session, camera) = setup_follow_session();
+    let remote_mps = (FOLLOW_BASE_MPS.0 + 200, FOLLOW_BASE_MPS.1);
+    feed_s2c(
+        &mut session,
+        &npc_normal_sync_packet(FOLLOW_REMOTE_PLAYER_ID, 5, remote_mps),
+    );
+
+    assert!(session.start_follow_player(FOLLOW_REMOTE_PLAYER_ID));
+    let _ = session.request_click_move(&camera, ScreenCoord::new(640.0, 360.0));
+    assert_eq!(session.follow_target_dw_id(), None);
+
+    assert!(session.start_follow_player(FOLLOW_REMOTE_PLAYER_ID));
+    feed_s2c(
+        &mut session,
+        &ServerPacket::NpcRemoveSync(S2cNpcRemoveSync {
+            id: FOLLOW_REMOTE_PLAYER_ID,
+        }),
+    );
+    assert_eq!(session.follow_target_dw_id(), None);
+
+    feed_s2c(
+        &mut session,
+        &npc_normal_sync_packet(FOLLOW_REMOTE_PLAYER_ID, 5, remote_mps),
+    );
+    assert!(session.start_follow_player(FOLLOW_REMOTE_PLAYER_ID));
+    feed_s2c(
+        &mut session,
+        &sync_world_packet(101, RegionCoord::new(3, 3)),
+    );
+    assert_eq!(session.follow_target_dw_id(), None);
+
+    feed_s2c(&mut session, &local_player_sync_packet(FOLLOW_LOCAL_ID));
+    feed_s2c(
+        &mut session,
+        &npc_normal_sync_packet(FOLLOW_REMOTE_PLAYER_ID, 5, remote_mps),
+    );
+    assert!(session.start_follow_player(FOLLOW_REMOTE_PLAYER_ID));
+    session.clear_follow_player();
+    assert_eq!(session.follow_target_dw_id(), None);
 }

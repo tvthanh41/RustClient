@@ -89,6 +89,8 @@ use crate::trade::{TradeError, TradePanelView, TradeSessionState, TradeStage};
 
 const NPC_FLAG_REJECT_PARTY_INVITES: u32 = 0x20;
 const NPC_FLAG_TEAM_FLAG_0X40: u32 = 0x40;
+/// Client-side player follow distance threshold in MPS (legacy `0x46` at `0x0058fe24`).
+const FOLLOW_PLAYER_DISTANCE_MPS: i64 = 70;
 /// Subscribe order sent after `C2S 0x22` (docs/evidence/live-protocol-and-movement-audit.md P-1).
 const DEFAULT_CHANNEL_SUBSCRIPTIONS: [&str; 38] = [
     "Cận",
@@ -797,6 +799,7 @@ pub struct GameSession {
     pending_talk_npc_id: Option<u32>,
     pending_pickup_obj_id: Option<u32>,
     pending_chase_attack: Option<PendingChaseAttack>,
+    follow_target_dw_id: Option<u32>,
     pending_skill_ui_sync: Option<PendingSkillUiCommand>,
     life_skills: LifeSkillStore,
     npc_dialog: NpcDialogState,
@@ -886,6 +889,7 @@ impl GameSession {
             pending_talk_npc_id: None,
             pending_pickup_obj_id: None,
             pending_chase_attack: None,
+            follow_target_dw_id: None,
             pending_skill_ui_sync: None,
             life_skills: LifeSkillStore::default(),
             npc_dialog: NpcDialogState::default(),
@@ -1583,6 +1587,7 @@ impl GameSession {
         }
         self.pending_talk_npc_id = None;
         self.pending_chase_attack = None;
+        self.follow_target_dw_id = None;
         if self.auto_move.is_active() || self.has_active_cross_map_plan() {
             self.cancel_automove();
         }
@@ -2624,6 +2629,7 @@ impl GameSession {
             self.pending_talk_npc_id = None;
             self.pending_pickup_obj_id = None;
             self.pending_chase_attack = None;
+            self.follow_target_dw_id = None;
             if self.auto_move.is_active() || self.has_active_cross_map_plan() {
                 self.cancel_automove();
             }
@@ -2637,6 +2643,7 @@ impl GameSession {
 
         if local_move_blocked {
             self.pending_chase_attack = None;
+            self.follow_target_dw_id = None;
             return Err("local player movement is currently blocked".to_owned());
         }
 
@@ -2655,6 +2662,7 @@ impl GameSession {
         }
         self.pending_pickup_obj_id = None;
         self.pending_chase_attack = None;
+        self.follow_target_dw_id = None;
         self.pending_talk_npc_id = Some(npc_dw_id);
         Ok(false)
     }
@@ -3073,6 +3081,7 @@ impl GameSession {
         let local_dw_id = local_entity.dw_id;
         if move_blocked {
             self.pending_chase_attack = None;
+            self.follow_target_dw_id = None;
             return Err("local player movement is currently blocked".to_owned());
         }
         let current_map_id = u16::try_from(self.sim.world.subworld.subworld_id)
@@ -3083,6 +3092,7 @@ impl GameSession {
             self.auto_move.clear_cross_map_plan();
             let Some(dest_mps) = dest_mps else {
                 self.pending_chase_attack = None;
+                self.follow_target_dw_id = None;
                 return Ok(());
             };
             let started = if self.sim.world.obstacle_grid.is_some() {
@@ -3090,6 +3100,7 @@ impl GameSession {
                     .map_err(|err| err.to_string())?
             } else {
                 self.pending_chase_attack = None;
+                self.follow_target_dw_id = None;
                 self.issue_move_command(dest_mps, false)
             };
             return if started {
@@ -3114,6 +3125,7 @@ impl GameSession {
 
         self.cancel_automove();
         self.pending_chase_attack = None;
+        self.follow_target_dw_id = None;
         self.cross_map_owner_dw_id = Some(local_dw_id);
         self.auto_move.start_cross_map_plan(hops, dest_mps);
         if let Err(err) = self.begin_active_cross_map_hop() {
@@ -3207,6 +3219,7 @@ impl GameSession {
                 .map_err(|err| err.to_string())
         } else {
             self.pending_chase_attack = None;
+            self.follow_target_dw_id = None;
             if self.auto_move.is_active() || self.has_active_cross_map_plan() {
                 self.cancel_automove();
             }
@@ -4188,6 +4201,7 @@ impl GameSession {
         self.sit_requested = !self.sit_requested;
         self.mount_channel = None;
         self.pending_chase_attack = None;
+        self.follow_target_dw_id = None;
         self.queue_immed_command(if self.sit_requested {
             IMMED_CMD_SIT
         } else {
@@ -4221,6 +4235,7 @@ impl GameSession {
         let in_city_or_peace = (actor.entity_flags & 0x8) != 0;
         let max_ticks = if riding || in_city_or_peace { 1 } else { 90 };
         self.pending_chase_attack = None;
+        self.follow_target_dw_id = None;
         self.queue_immed_command(if riding {
             IMMED_CMD_DISMOUNT
         } else {
@@ -4416,6 +4431,7 @@ impl GameSession {
         self.pending_talk_npc_id = None;
         self.pending_pickup_obj_id = None;
         self.pending_chase_attack = None;
+        self.follow_target_dw_id = None;
         self.cancel_automove();
         self.cmd_emitter.reset();
         self.reconciler.clear_all();
@@ -4429,9 +4445,50 @@ impl GameSession {
         self.right_skill = None;
         self.pending_pickup_obj_id = None;
         self.pending_chase_attack = None;
+        self.follow_target_dw_id = None;
         self.sit_requested = false;
         self.mount_channel = None;
         self.energy_recover_ticks = 0;
+    }
+
+    /// Starts client-side player follow (`OperationRequest 0x10` `0x0040b28f`, requires remote `NpcKind::Player`).
+    pub fn start_follow_player(&mut self, target_dw_id: u32) -> bool {
+        let Some(local_dw_id) = self.local_player_dw_id() else {
+            return false;
+        };
+        if target_dw_id == 0 || target_dw_id == local_dw_id {
+            return false;
+        }
+        let Some(target_key) = self.sim.world.get_by_dw_id(target_dw_id) else {
+            return false;
+        };
+        let Some(target) = self.sim.world.get(target_key) else {
+            return false;
+        };
+        if target.kind != NpcKind::Player
+            || matches!(target.doing, NpcDoing::Death | NpcDoing::Corpse)
+        {
+            return false;
+        }
+        self.pending_chase_attack = None;
+        self.pending_talk_npc_id = None;
+        self.pending_pickup_obj_id = None;
+        if self.auto_move.is_active() || self.has_active_cross_map_plan() {
+            self.cancel_automove();
+        }
+        self.follow_target_dw_id = Some(target_dw_id);
+        true
+    }
+
+    /// Cancels active client-side player follow (`0x0058fed6`).
+    pub fn clear_follow_player(&mut self) {
+        self.follow_target_dw_id = None;
+    }
+
+    /// Returns the currently followed remote player's `dw_id`, if any.
+    #[must_use]
+    pub fn follow_target_dw_id(&self) -> Option<u32> {
+        self.follow_target_dw_id
     }
 
     /// Returns the currently selected Right skill, if any.
@@ -4708,6 +4765,7 @@ impl GameSession {
                     self.cast_targeted_or_chase(skill_id, target_dw_id, continue_attack)
                 } else {
                     self.pending_chase_attack = None;
+                    self.follow_target_dw_id = None;
                     let actor_z = self
                         .sim
                         .world
@@ -5076,6 +5134,9 @@ impl GameSession {
                 {
                     self.pending_chase_attack = None;
                 }
+                if self.follow_target_dw_id == Some(p.id) {
+                    self.follow_target_dw_id = None;
+                }
                 self.sim.apply_decoded_server_packet(&packet)
             }
             ServerPacket::NpcDeathSync(p) => {
@@ -5088,6 +5149,9 @@ impl GameSession {
                 {
                     self.pending_chase_attack = None;
                 }
+                if self.follow_target_dw_id == Some(p.id) {
+                    self.follow_target_dw_id = None;
+                }
                 self.sim.apply_decoded_server_packet(&packet)
             }
             ServerPacket::SyncWorld(p) => {
@@ -5098,6 +5162,7 @@ impl GameSession {
                 self.pending_talk_npc_id = None;
                 self.pending_pickup_obj_id = None;
                 self.pending_chase_attack = None;
+                self.follow_target_dw_id = None;
                 self.pending_wayout_sel_chain = None;
                 self.pending_wayout_npc = None;
                 self.pending_waypoint_sync = None;
@@ -5889,6 +5954,7 @@ impl GameSession {
             self.mount_channel = None;
             self.pending_pickup_obj_id = None;
             self.pending_chase_attack = None;
+            self.follow_target_dw_id = None;
             self.cancel_automove();
             self.npc_dialog.clear_all();
             self.common_input = None;
@@ -6914,6 +6980,7 @@ impl GameSession {
 
         // Ground-click cancels target lock even while Attack/Cast blocks immediate movement (`0x0040c649`).
         self.pending_chase_attack = None;
+        self.follow_target_dw_id = None;
 
         // Blocking gates (VA 0x0049d35b..0x0049d4a6) must precede auto-move cancellation (0x0049d678).
         if doing.blocks_client_move() || immobilize_root || (attr_c2 & 1) != 0 {
@@ -6929,6 +6996,7 @@ impl GameSession {
         self.pending_talk_npc_id = None;
         self.pending_pickup_obj_id = None;
         self.pending_chase_attack = None;
+        self.follow_target_dw_id = None;
         self.npc_dialog.close_local();
         if self.auto_move.is_active() || self.has_active_cross_map_plan() {
             self.cancel_automove();
@@ -6973,6 +7041,7 @@ impl GameSession {
             return Ok(false);
         };
         self.pending_chase_attack = None;
+        self.follow_target_dw_id = None;
         if doing.blocks_client_move() || immobilize_root || (attr_c2 & 1) != 0 {
             return Ok(false);
         }
@@ -6991,6 +7060,7 @@ impl GameSession {
         }
         self.pending_pickup_obj_id = None;
         self.pending_chase_attack = None;
+        self.follow_target_dw_id = None;
         self.npc_dialog.close_local();
         self.pending_waypoint_sync = None;
         self.last_automove_pos = Some((cur_mps.x, cur_mps.y));
@@ -7089,6 +7159,7 @@ impl GameSession {
                 && !self.check_pending_talk_arrival()
                 && !self.check_pending_obj_pickup()
                 && !self.check_pending_chase_attack()
+                && !self.check_follow_player()
             {
                 self.drive_automove_tick();
             }
@@ -7815,6 +7886,7 @@ impl GameSession {
         target_dw_id: u32,
         continue_attack: bool,
     ) -> CombatInputOutcome {
+        self.follow_target_dw_id = None;
         let (decision, range_mps) = if let Some((distance_mps, raw_range_mps)) =
             self.target_type1_hostile_out_of_range(skill_id, target_dw_id)
         {
@@ -7909,6 +7981,50 @@ impl GameSession {
                 CombatInputOutcome::Cast(decision)
             }
         }
+    }
+
+    // See docs/evidence/world-entry-huds-and-status-bar-parity.md (§4.1 + Addendum, 0x0058fcde..0x0058fe8f).
+    fn check_follow_player(&mut self) -> bool {
+        let Some(target_dw_id) = self.follow_target_dw_id else {
+            return false;
+        };
+        let Some(local_key) = self.sim.world.local_player else {
+            self.follow_target_dw_id = None;
+            return false;
+        };
+        let Some(local_entity) = self.sim.world.get(local_key) else {
+            self.follow_target_dw_id = None;
+            return false;
+        };
+        if matches!(local_entity.doing, NpcDoing::Death | NpcDoing::Corpse) {
+            self.follow_target_dw_id = None;
+            return false;
+        }
+        let local_pos = local_entity.mps_pos();
+        let Some(target_key) = self.sim.world.get_by_dw_id(target_dw_id) else {
+            self.follow_target_dw_id = None;
+            return false;
+        };
+        let Some(target_entity) = self.sim.world.get(target_key) else {
+            self.follow_target_dw_id = None;
+            return false;
+        };
+        if target_entity.kind != NpcKind::Player
+            || matches!(target_entity.doing, NpcDoing::Death | NpcDoing::Corpse)
+        {
+            self.follow_target_dw_id = None;
+            return false;
+        }
+        let target_pos = target_entity.mps_pos();
+        let dx = i64::from(local_pos.x) - i64::from(target_pos.x);
+        let dy = i64::from(local_pos.y) - i64::from(target_pos.y);
+        let dist_sq = dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy));
+        let threshold_sq = FOLLOW_PLAYER_DISTANCE_MPS * FOLLOW_PLAYER_DISTANCE_MPS;
+        if dist_sq > threshold_sq {
+            let _ = self.issue_move_command((target_pos.x, target_pos.y), false);
+            return true;
+        }
+        false
     }
 
     // See docs/evidence/right-click-cast-target-clamp-and-fsm-gates.md (§4, 0x0058fd00..0x0058ffdb, 0x00510820)
@@ -8490,6 +8606,7 @@ impl GameSession {
             }
 
             self.mount_channel = None;
+            self.follow_target_dw_id = None;
             if !preserve_pending_chase {
                 self.pending_chase_attack = None;
             }
