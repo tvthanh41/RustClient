@@ -19,7 +19,7 @@ use jx2_render::{
     GraphicsContext, NpcResRegistry, RenderConfig, ANI_EOF_SENTINEL, ANI_MAGIC, MAT4_IDENTITY,
     MESH_MAGIC, MIN_MESH_HEADER_SIZE, MTL_MAGIC, SPR_MAGIC,
 };
-use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::connect_info::LEGACY_CONNECT_INFO_HASH;
 use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost};
 use jx2_screens::login::{LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
@@ -1583,7 +1583,7 @@ fn test_draw_login_layers_splits_bg_and_fg_and_turn_buttons_rotate_preview() {
         vec![RealmEntry {
             id: "r1".into(),
             name: "TestRealm".into(),
-            addr: bishop_addr,
+            addr: ServerEndpoint::from(bishop_addr),
         }],
         None,
         Rc::clone(&source),
@@ -1850,7 +1850,7 @@ fn test_headless_three_layer_composite_bg_3d_fg_order() {
         vec![RealmEntry {
             id: "r1".into(),
             name: "CompositeRealm".into(),
-            addr: bishop_addr,
+            addr: ServerEndpoint::from(bishop_addr),
         }],
         None,
         Rc::clone(&source),
@@ -2008,7 +2008,7 @@ fn test_real_client_role_select_draw_login_layers_and_turn_buttons() {
         vec![RealmEntry {
             id: "r1".into(),
             name: "RealRealm".into(),
-            addr: bishop_addr,
+            addr: ServerEndpoint::from(bishop_addr),
         }],
         None,
         Rc::clone(&source),

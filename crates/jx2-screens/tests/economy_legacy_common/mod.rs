@@ -30,7 +30,7 @@ use jx2_protocol::{
     C2sExtendChat, ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync, S2cSyncWorld,
     ServerPacket,
 };
-use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::host::{
     load_runtime_fonts, open_legacy_sprite_source as open_shared_legacy_sprite_source, ScreenHost,
     WorldBootstrap,
@@ -272,7 +272,7 @@ pub fn enter_legacy_economy_world(data_dir: &Path) -> LegacyEconomyHarness {
     let realms = vec![RealmEntry {
         id: "r1".into(),
         name: "TestRealm 1".into(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
 
     let mut now_ms = 100u32;

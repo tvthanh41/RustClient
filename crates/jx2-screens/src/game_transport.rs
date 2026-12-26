@@ -14,6 +14,8 @@ use tokio::runtime::Runtime;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::task::JoinHandle;
 
+use crate::bishop_session::{apply_writer_security, SessionSecurityMode};
+
 const GAME_FRAME_MAX_SIZE: usize = 65535;
 const GAME_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const SYNC_WORLD_OPCODE: u8 = 0x22;
@@ -47,6 +49,7 @@ pub struct GameServerTransport {
     connected: bool,
     outbound_tx: Option<UnboundedSender<Vec<u8>>>,
     active_task: Option<JoinHandle<()>>,
+    security_mode: SessionSecurityMode,
 }
 
 impl GameServerTransport {
@@ -60,6 +63,7 @@ impl GameServerTransport {
             connected: false,
             outbound_tx: None,
             active_task: None,
+            security_mode: SessionSecurityMode::default(),
         }
     }
 
@@ -86,8 +90,9 @@ impl GameServerTransport {
         self.outbound_tx = Some(out_tx);
 
         let tx = self.tx.clone();
+        let security_mode = self.security_mode;
         self.active_task = Some(runtime.spawn(async move {
-            run_game_connection(addr, login_body, attempt_id, tx, out_rx).await;
+            run_game_connection(addr, login_body, security_mode, attempt_id, tx, out_rx).await;
         }));
 
         Ok(attempt_id)
@@ -156,12 +161,16 @@ impl Drop for GameServerTransport {
 async fn run_game_connection(
     addr: SocketAddr,
     login_body: [u8; jx2_protocol::game_login::GAME_LOGIN_BODY_SIZE],
+    security_mode: SessionSecurityMode,
     attempt_id: u64,
     tx: Sender<GameTransportEvent>,
     mut out_rx: UnboundedReceiver<Vec<u8>>,
 ) {
-    let handshake =
-        tokio::time::timeout(GAME_HANDSHAKE_TIMEOUT, perform_handshake(addr, &login_body)).await;
+    let handshake = tokio::time::timeout(
+        GAME_HANDSHAKE_TIMEOUT,
+        perform_handshake(addr, &login_body, security_mode),
+    )
+    .await;
 
     let (mut reader, mut writer, first) = match handshake {
         Ok(Ok(parts)) => parts,
@@ -234,6 +243,7 @@ async fn run_game_connection(
 async fn perform_handshake(
     addr: SocketAddr,
     login_body: &[u8],
+    security_mode: SessionSecurityMode,
 ) -> Result<
     (
         FramedReader<OwnedReadHalf>,
@@ -253,7 +263,7 @@ async fn perform_handshake(
         .map_err(|err| format!("read handshake failed: {err}"))?;
     reader.set_framer_mode(FramerMode::Standard4);
     let mut writer = FramedWriter::new(write_half, FramerMode::WithIdentify4);
-    writer.enable_identify_only(keys.send_key);
+    apply_writer_security(&mut writer, keys.send_key, security_mode);
     writer
         .write_packet(BytesMut::from(login_body))
         .await

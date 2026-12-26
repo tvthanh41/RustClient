@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use jx2_app::config::AppConfig;
@@ -9,7 +8,9 @@ use jx2_vfs::{
     resolve_package_ini,
 };
 
-use crate::bishop_session::{RealmCatalog, RealmEntry, RealmRegion, TopServerEntry};
+use crate::bishop_session::{
+    RealmCatalog, RealmEntry, RealmRegion, ServerEndpoint, TopServerEntry,
+};
 
 pub const DEFAULT_GAME_SERV_PORT: u16 = 32489;
 
@@ -246,11 +247,7 @@ pub fn parse_connectings_ini(content: &str, default_port: u16) -> Vec<RealmEntry
         else {
             continue;
         };
-        let addr = if let Ok(sock) = raw_addr.parse::<SocketAddr>() {
-            sock
-        } else if let Ok(ip) = raw_addr.parse::<IpAddr>() {
-            SocketAddr::new(ip, default_port)
-        } else {
+        let Some(addr) = ServerEndpoint::parse(&raw_addr, default_port) else {
             continue;
         };
         let cleaned = title.as_deref().map(strip_color_tags).unwrap_or_default();
@@ -272,16 +269,6 @@ fn decode_connectings_bytes(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(text) => text.strip_prefix('\u{feff}').unwrap_or(text).to_string(),
         Err(_) => jx2_text::tcvn3_to_utf8(bytes).into_owned(),
-    }
-}
-
-fn parse_socket_addr(raw_addr: &str, default_port: u16) -> Option<SocketAddr> {
-    if let Ok(sock) = raw_addr.parse::<SocketAddr>() {
-        Some(sock)
-    } else if let Ok(ip) = raw_addr.parse::<IpAddr>() {
-        Some(SocketAddr::new(ip, default_port))
-    } else {
-        None
     }
 }
 
@@ -418,7 +405,7 @@ pub fn parse_connectings_catalog(bytes: &[u8], default_port: u16) -> RealmCatalo
             else {
                 continue;
             };
-            let Some(addr) = parse_socket_addr(&raw_addr, default_port) else {
+            let Some(addr) = ServerEndpoint::parse(&raw_addr, default_port) else {
                 continue;
             };
             let cleaned = raw
@@ -507,7 +494,7 @@ pub fn load_login_catalog(
         .unwrap_or_default();
 
     let env_entry = env_bishop_addr
-        .and_then(|s| s.trim().parse::<SocketAddr>().ok())
+        .and_then(|s| ServerEndpoint::parse(s, default_port))
         .map(|addr| RealmEntry {
             id: "env".to_string(),
             name: "LOCAL REALM".to_string(),
@@ -516,11 +503,11 @@ pub fn load_login_catalog(
 
     let mut seen_addrs = HashSet::new();
     if let Some(ref entry) = env_entry {
-        seen_addrs.insert(entry.addr);
+        seen_addrs.insert(entry.addr.clone());
     }
 
     for region in &mut catalog.regions {
-        region.servers.retain(|s| seen_addrs.insert(s.addr));
+        region.servers.retain(|s| seen_addrs.insert(s.addr.clone()));
     }
     catalog.regions.retain(|region| !region.servers.is_empty());
 
@@ -578,7 +565,7 @@ pub fn load_login_catalog(
         return RealmCatalog::from_flat(vec![RealmEntry {
             id: "local".to_string(),
             name: "LOCAL REALM".to_string(),
-            addr: SocketAddr::from(([127, 0, 0, 1], default_port)),
+            addr: ServerEndpoint::new("127.0.0.1", default_port),
         }]);
     }
 
@@ -594,8 +581,8 @@ pub fn load_login_realms(
     let mut realms = Vec::new();
     let mut seen_addrs = HashSet::new();
 
-    if let Some(addr) = env_bishop_addr.and_then(|s| s.trim().parse::<SocketAddr>().ok()) {
-        seen_addrs.insert(addr);
+    if let Some(addr) = env_bishop_addr.and_then(|s| ServerEndpoint::parse(s, default_port)) {
+        seen_addrs.insert(addr.clone());
         realms.push(RealmEntry {
             id: "env".to_string(),
             name: "LOCAL REALM".to_string(),
@@ -606,7 +593,7 @@ pub fn load_login_realms(
         if let Ok(bytes) = fs::read(path) {
             let text = String::from_utf8_lossy(&bytes);
             for entry in parse_connectings_ini(&text, default_port) {
-                if seen_addrs.insert(entry.addr) {
+                if seen_addrs.insert(entry.addr.clone()) {
                     realms.push(entry);
                 }
             }
@@ -616,7 +603,7 @@ pub fn load_login_realms(
         realms.push(RealmEntry {
             id: "local".to_string(),
             name: "LOCAL REALM".to_string(),
-            addr: SocketAddr::from(([127, 0, 0, 1], default_port)),
+            addr: ServerEndpoint::new("127.0.0.1", default_port),
         });
     }
     realms

@@ -17,7 +17,7 @@ use jx2_protocol::bishop::{
 };
 use jx2_protocol::game_login::{GAME_LOGIN_BODY_SIZE, GAME_LOGIN_OPCODE};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, S2cQuickBarSync, S2cSyncWorld, ServerPacket};
-use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost, WorldBootstrap};
 use jx2_screens::login::{
     LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH, LOGIN_SCREEN_HASH,
@@ -456,7 +456,7 @@ fn only_the_selected_role_enters_when_the_game_peer_is_ready() {
     let realms = vec![RealmEntry {
         id: "r1".to_string(),
         name: "TEST REALM".to_string(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
     let mut host = ScreenHost::with_login((800, 600), realms, None).expect("with_login");
     host.set_world_bootstrap(WorldBootstrap {
@@ -797,7 +797,7 @@ fn exit_to_sel_game_tears_down_world_and_returns_to_login() {
     let realms = vec![RealmEntry {
         id: "r1".to_string(),
         name: "TEST REALM".to_string(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
     let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
         .expect("with_login_and_paks");

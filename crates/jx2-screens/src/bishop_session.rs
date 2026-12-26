@@ -1,11 +1,12 @@
-use std::net::SocketAddr;
+use std::fmt;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::BytesMut;
 use jx2_net::transport::{FramedReader, FramedWriter};
-use jx2_net::FramerMode;
+use jx2_net::{CipherMode, FramerMode, IdentifyMode};
 use jx2_protocol::bishop::{
     BishopCreateRoleRequest, BishopCreateRoleResult, BishopDeleteRoleRequest,
     BishopDeleteRoleResult, BishopEnterGameInfo, BishopEnterGameRequest, BishopLoginRequest,
@@ -23,12 +24,99 @@ use tokio::task::JoinHandle;
 const BISHOP_FRAME_MAX_SIZE: usize = 65535;
 const BISHOP_RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Hostname or IP + port endpoint for Bishop/gateway connections (`connectings.ini` / `BISHOP_ADDR`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ServerEndpoint {
+    pub host: String,
+    pub port: u16,
+}
+
+impl ServerEndpoint {
+    pub fn new(host: impl Into<String>, port: u16) -> Self {
+        Self {
+            host: host.into(),
+            port,
+        }
+    }
+
+    /// Accepts `IPv4:port`, `[IPv6]:port`, bare `IpAddr`, `hostname:port`, or bare `hostname`.
+    pub fn parse(raw: &str, default_port: u16) -> Option<Self> {
+        let raw = raw.trim();
+        if raw.is_empty() || raw.chars().any(char::is_whitespace) {
+            return None;
+        }
+        if let Ok(sock) = raw.parse::<SocketAddr>() {
+            return Some(Self::from(sock));
+        }
+        if let Ok(ip) = raw.parse::<IpAddr>() {
+            return Some(Self {
+                host: ip.to_string(),
+                port: default_port,
+            });
+        }
+        match raw.rsplit_once(':') {
+            Some((host, port)) if !host.is_empty() => Some(Self {
+                host: host.to_string(),
+                port: port.parse::<u16>().ok()?,
+            }),
+            Some(_) => None,
+            None => Some(Self {
+                host: raw.to_string(),
+                port: default_port,
+            }),
+        }
+    }
+}
+
+impl fmt::Display for ServerEndpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.host.contains(':') {
+            write!(f, "[{}]:{}", self.host, self.port)
+        } else {
+            write!(f, "{}:{}", self.host, self.port)
+        }
+    }
+}
+
+impl From<SocketAddr> for ServerEndpoint {
+    fn from(addr: SocketAddr) -> Self {
+        Self {
+            host: addr.ip().to_string(),
+            port: addr.port(),
+        }
+    }
+}
+
+/// Outbound framing security mode for Bishop and GameServer links.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SessionSecurityMode {
+    /// Legacy `rainbow.dll:0x100037ee` hardcodes `IdentifyMode = 1` (`verify = NULL`).
+    #[default]
+    IdentifyOnly,
+    CipherAndIdentify,
+}
+
+/// Applies `security_mode`, restoring 4-byte framing after `enable_security` resets to 2-byte `WithIdentify`.
+pub(crate) fn apply_writer_security(
+    writer: &mut FramedWriter<OwnedWriteHalf>,
+    send_key: u32,
+    security_mode: SessionSecurityMode,
+) {
+    match security_mode {
+        SessionSecurityMode::IdentifyOnly => writer.enable_identify_only(send_key),
+        SessionSecurityMode::CipherAndIdentify => {
+            writer.enable_security(send_key, CipherMode::Mode0, IdentifyMode::Both, send_key);
+            writer.set_framer_mode(FramerMode::WithIdentify4);
+        }
+    }
+}
+
 /// Configured Bishop/gateway realm entry presented by the login screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RealmEntry {
     pub id: String,
     pub name: String,
-    pub addr: SocketAddr,
+    pub addr: ServerEndpoint,
 }
 
 /// A named server region parsed from `settings/connectings.ini` (`[List]` + `[Region_<i>]`).
@@ -169,6 +257,7 @@ pub struct BishopSession {
     active_attempt: u64,
     active_task: Option<JoinHandle<()>>,
     active_link: Option<Arc<Mutex<LinkSlot>>>,
+    security_mode: SessionSecurityMode,
 }
 
 impl BishopSession {
@@ -186,6 +275,7 @@ impl BishopSession {
             active_attempt: 0,
             active_task: None,
             active_link: None,
+            security_mode: SessionSecurityMode::default(),
         })
     }
 
@@ -194,7 +284,12 @@ impl BishopSession {
     }
 
     /// Starts an asynchronous Bishop login attempt, superseding any active attempt or link.
-    pub fn submit_login(&mut self, addr: SocketAddr, account: String, mut password: String) -> u64 {
+    pub fn submit_login(
+        &mut self,
+        addr: ServerEndpoint,
+        account: String,
+        mut password: String,
+    ) -> u64 {
         self.clear_active();
         self.active_attempt = self.active_attempt.wrapping_add(1);
         let attempt_id = self.active_attempt;
@@ -218,9 +313,10 @@ impl BishopSession {
         let link_slot = Arc::new(Mutex::new(LinkSlot::Pending));
         self.active_link = Some(Arc::clone(&link_slot));
         let tx = self.tx.clone();
+        let security_mode = self.security_mode;
 
         let task = self.runtime.spawn(async move {
-            match authenticate(addr, req).await {
+            match authenticate(addr, req, security_mode).await {
                 Ok((mut link, result)) => {
                     let still_pending = {
                         let guard = lock_slot(&link_slot);
@@ -546,17 +642,21 @@ fn close_link_slot(link_slot: &Mutex<LinkSlot>) -> bool {
 }
 
 async fn authenticate(
-    addr: SocketAddr,
+    addr: ServerEndpoint,
     req: BishopLoginRequest,
+    security_mode: SessionSecurityMode,
 ) -> Result<(BishopLink, BishopVerifyResult), AuthFailure> {
     let transport_err = |message: String| AuthFailure {
         message,
         result_code: None,
     };
-    let stream = tokio::time::timeout(BISHOP_RESPONSE_TIMEOUT, TcpStream::connect(addr))
-        .await
-        .map_err(|_| transport_err(format!("timed out connecting to Bishop {addr}")))?
-        .map_err(|err| transport_err(format!("failed to connect to Bishop {addr}: {err}")))?;
+    let stream = tokio::time::timeout(
+        BISHOP_RESPONSE_TIMEOUT,
+        TcpStream::connect((addr.host.as_str(), addr.port)),
+    )
+    .await
+    .map_err(|_| transport_err(format!("timed out connecting to Bishop {addr}")))?
+    .map_err(|err| transport_err(format!("failed to connect to Bishop {addr}: {err}")))?;
     let (read_half, write_half) = stream.into_split();
 
     let mut reader = FramedReader::new(read_half, FramerMode::Standard, BISHOP_FRAME_MAX_SIZE);
@@ -567,7 +667,7 @@ async fn authenticate(
     reader.set_framer_mode(FramerMode::Standard4);
 
     let mut writer = FramedWriter::new(write_half, FramerMode::WithIdentify4);
-    writer.enable_identify_only(keys.send_key);
+    apply_writer_security(&mut writer, keys.send_key, security_mode);
 
     writer
         .write_packet(BytesMut::from(&req.encode()[..]))

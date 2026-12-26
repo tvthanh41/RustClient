@@ -10,7 +10,7 @@ use jx2_protocol::bishop::{
     BishopLoginRequest, BISHOP_LOGIN_BODY_LENGTH, BISHOP_LOGIN_ERR_ACCOUNT_STATE,
     BISHOP_LOGIN_PACKET_SIZE, BISHOP_LOGIN_SUCCESS, BISHOP_OPCODE_LOGIN,
 };
-use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::host::{startup_fonts, ScreenHost};
 use jx2_screens::login::LOGIN_SCREEN_HASH;
 use jx2_ui::layout::RawValue;
@@ -297,12 +297,12 @@ fn sign_in_failure_can_retry_on_the_selected_realm() {
         RealmEntry {
             id: "r1".to_string(),
             name: "REALM ONE".to_string(),
-            addr: unused_addr,
+            addr: ServerEndpoint::from(unused_addr),
         },
         RealmEntry {
             id: "r2".to_string(),
             name: "REALM TWO".to_string(),
-            addr: r2_addr,
+            addr: ServerEndpoint::from(r2_addr),
         },
     ];
 
@@ -424,7 +424,7 @@ fn keyboard_input_seam_types_text_and_ignores_modified_or_control_chars() {
     let realms = vec![RealmEntry {
         id: "r1".to_string(),
         name: "REALM ONE".to_string(),
-        addr: "127.0.0.1:0".parse().expect("addr"),
+        addr: ServerEndpoint::new("127.0.0.1", 0),
     }];
     let mut host = ScreenHost::with_login((800, 600), realms, None).expect("with_login");
     assert_panel_backdrop(&host, 0, &metrics, LOGIN_SCREEN_HASH, "SIGN IN");
@@ -571,12 +571,12 @@ fn login_submit_persists_recent_servers_to_ui_common_ini() {
         RealmEntry {
             id: "r1".into(),
             name: "Shiina Eopi".into(),
-            addr: "127.0.0.1:1".parse().unwrap(),
+            addr: ServerEndpoint::new("127.0.0.1", 1),
         },
         RealmEntry {
             id: "r2".into(),
             name: "Backup Realm".into(),
-            addr: "127.0.0.1:2".parse().unwrap(),
+            addr: ServerEndpoint::new("127.0.0.1", 2),
         },
     ];
     let fonts = startup_fonts().expect("startup_fonts");

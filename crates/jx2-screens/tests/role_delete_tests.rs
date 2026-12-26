@@ -13,7 +13,7 @@ use jx2_protocol::bishop::{
     BISHOP_OPCODE_ROLE_LIST, BISHOP_ROLE_ENTRY_SIZE, BISHOP_ROLE_LIST_HEADER_SIZE,
     BISHOP_ROLE_NAME_SIZE,
 };
-use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::connect_info::{
     InfoStringTable, LEGACY_CONNECT_INFO_HASH, SCRIPT_CONNECT_INFO_CANCEL_DEL_ROLE,
     SCRIPT_CONNECT_INFO_CONFIRM, SCRIPT_CONNECT_INFO_DEL_ROLE,
@@ -490,7 +490,7 @@ fn role_delete_confirm_cancel_errors_and_direct_removal_end_to_end() {
     let realms = vec![RealmEntry {
         id: "r1".to_string(),
         name: "TestRealm 1".to_string(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
 
     let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)

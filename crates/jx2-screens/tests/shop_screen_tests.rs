@@ -27,7 +27,7 @@ use jx2_protocol::{
     S2cBagSilverSync, S2cItemRemove, S2cItemSync, S2cOpenSaleSync, S2cOpenStoreBoxSync,
     S2cPlayerShowChat, S2cSyncWorld, ServerPacket,
 };
-use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::host::{startup_fonts, ScreenHost, WorldBootstrap};
 use jx2_screens::npc_dialog_panel::NPC_MSG_SEL_HASH;
 use jx2_screens::role_select::ROLE_SELECT_HASH;
@@ -464,7 +464,7 @@ impl ConnectedWorldHarness {
         let realms = vec![RealmEntry {
             id: "r1".to_string(),
             name: "TEST REALM".to_string(),
-            addr: bishop_addr,
+            addr: ServerEndpoint::from(bishop_addr),
         }];
         let mut host = ScreenHost::with_login(VIEWPORT, realms, None).expect("with_login");
         host.set_world_bootstrap(WorldBootstrap {

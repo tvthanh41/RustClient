@@ -34,7 +34,7 @@ use jx2_protocol::{
 };
 use jx2_quest::MainEventDef;
 use jx2_render::{GraphicsContext, RenderConfig};
-use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::connect_info::LEGACY_CONNECT_INFO_HASH;
 use jx2_screens::host::{
     load_runtime_fonts, open_legacy_sprite_source as open_shared_legacy_sprite_source,
@@ -797,12 +797,12 @@ fn legacy_scr01_02_10_bindings_interactions_and_screenshot_gate() {
         RealmEntry {
             id: "r1".into(),
             name: "TestRealm 1".into(),
-            addr: bishop_addr_roles,
+            addr: ServerEndpoint::from(bishop_addr_roles),
         },
         RealmEntry {
             id: "r2".into(),
             name: "TestRealm 2".into(),
-            addr: bishop_addr_roles,
+            addr: ServerEndpoint::from(bishop_addr_roles),
         },
     ];
 
@@ -1145,7 +1145,7 @@ fn legacy_scr01_02_10_bindings_interactions_and_screenshot_gate() {
         vec![RealmEntry {
             id: "r1".into(),
             name: "EmptyRealm".into(),
-            addr: bishop_addr_empty,
+            addr: ServerEndpoint::from(bishop_addr_empty),
         }],
         None,
         source.clone(),
@@ -1738,7 +1738,7 @@ fn legacy_scr03_04_05_bindings_interactions_and_screenshot_gate() {
     let realms = vec![RealmEntry {
         id: "r1".into(),
         name: "TestRealm 1".into(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
 
     let mut now_ms = 100u32;
@@ -2930,7 +2930,7 @@ fn legacy_scr06_07_08_bindings_interactions_and_screenshot_gate() {
     let realms = vec![RealmEntry {
         id: "r1".into(),
         name: "TestRealm 1".into(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
 
     let mut now_ms = 100u32;
@@ -3959,7 +3959,7 @@ fn legacy_scr09_12_bindings_interactions_and_screenshot_gate() {
     let realms = vec![RealmEntry {
         id: "r1".into(),
         name: "TestRealm 1".into(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
     let mut now_ms = 100u32;
     let mut host =

@@ -11,7 +11,7 @@ use jx2_protocol::bishop::{
     BISHOP_OPCODE_LOGIN, BISHOP_OPCODE_ROLE_LIST, BISHOP_ROLE_ENTRY_SIZE,
     BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE,
 };
-use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::connect_info::LEGACY_CONNECT_INFO_HASH;
 use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost};
 use jx2_screens::login::{LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
@@ -300,7 +300,7 @@ fn legacy_startup_and_sel_server_login_cancel_navigation_are_mutually_exclusive(
     let realms = vec![RealmEntry {
         id: "r1".to_string(),
         name: "TestRealm 1".to_string(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
 
     let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
@@ -440,7 +440,7 @@ fn legacy_role_select_cancel_returns_to_sel_server() {
     let realms = vec![RealmEntry {
         id: "r1".to_string(),
         name: "TestRealm 1".to_string(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
 
     let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
