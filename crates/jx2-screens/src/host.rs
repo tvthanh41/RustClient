@@ -796,7 +796,9 @@ struct WorldItems {
     sim_clock_base: Instant,
     sim_elapsed_ms: u64,
     world_map: crate::world_map::WorldMapOverlay,
-    world_map_hotspots: Vec<crate::world_map::WorldMapHotspot>,
+    map_links_by_id: std::collections::BTreeMap<u16, Vec<crate::world_map::WorldMapHotspot>>,
+    search_catalog: jx2_nav::WorldSearchCatalog,
+    world_map_search: crate::world_map::WorldMapSearchState,
     pub(crate) player_menu: Option<player_interact::PlayerSocialMenuState>,
     shortcuts: ShortcutRuntime,
     shortcuts_modified: bool,
@@ -3755,11 +3757,12 @@ impl ScreenHost {
         session.configure_items(vfs, &default_profile_rooms(), &item_equipment_slots())?;
         let _ = session.attach_quest_catalog_from_vfs(vfs);
         let _ = session.attach_world_path_from_vfs(vfs);
-        let world_map_hotspots = vfs
+        let map_links_by_id = vfs
             .read_file(r"\settings\map_links.ini")
             .ok()
-            .map(|bytes| crate::world_map::parse_world_map_links_ini(&bytes))
+            .map(|bytes| crate::world_map::parse_all_map_links_ini(&bytes))
             .unwrap_or_default();
+        let search_catalog = jx2_nav::WorldSearchCatalog::from_vfs(vfs).unwrap_or_default();
         let (w, h) = self.shell.viewport();
         let camera = IsometricCamera::new(w.max(1) as u32, h.max(1) as u32);
         let controller = ItemScreenController::new(ROOM_BAG);
@@ -3850,7 +3853,9 @@ impl ScreenHost {
             sim_clock_base: Instant::now(),
             sim_elapsed_ms: 0,
             world_map: crate::world_map::WorldMapOverlay::default(),
-            world_map_hotspots,
+            map_links_by_id,
+            search_catalog,
+            world_map_search: crate::world_map::WorldMapSearchState::default(),
             player_menu: None,
             shortcuts,
             shortcuts_modified: false,
@@ -4154,6 +4159,18 @@ impl ScreenHost {
     #[must_use]
     pub fn world_map_runtime(&self) -> Option<&WorldMapRuntime> {
         self.world.as_ref().map(|world| &world.map_runtime)
+    }
+
+    #[must_use]
+    pub fn world_search_catalog(&self) -> Option<&jx2_nav::WorldSearchCatalog> {
+        self.world.as_ref().map(|world| &world.search_catalog)
+    }
+
+    #[must_use]
+    pub fn map_links_section_count(&self) -> usize {
+        self.world
+            .as_ref()
+            .map_or(0, |world| world.map_links_by_id.len())
     }
 
     #[must_use]
@@ -6280,8 +6297,14 @@ impl ScreenHost {
                     result.redraw = true;
                 }
             }
-            if result.closed == Some(crate::world_map::LEGACY_REGIONAL_MAP_HASH) {
-                self.reconcile_closed_world_screen(crate::world_map::LEGACY_REGIONAL_MAP_HASH);
+            if let Some(hash) = result.closed.filter(|h| {
+                matches!(
+                    *h,
+                    crate::world_map::LEGACY_REGIONAL_MAP_HASH
+                        | crate::world_map::LEGACY_WORLD_MAP_HASH
+                )
+            }) {
+                self.reconcile_closed_world_screen(hash);
             }
         }
         if let Some(world) = self.world.as_mut() {
@@ -8621,7 +8644,55 @@ impl ScreenHost {
                             }
                         }
                     }
-                    if !self.shell.has_modal() && result.actions.is_empty() {
+                    let mut world_map_search_clicked = false;
+                    if !self.shell.has_modal() {
+                        let topmost_world_map_idx = self
+                            .shell
+                            .screens()
+                            .iter()
+                            .enumerate()
+                            .rev()
+                            .take_while(|(_, s)| self.shell.accepts_input(s.id))
+                            .find(|(_, s)| s.tree.hit_test(pointer).is_some())
+                            .filter(|(_, s)| s.hash == crate::world_map::LEGACY_WORLD_MAP_HASH)
+                            .map(|(idx, _)| idx);
+                        if let Some(screen_idx) = topmost_world_map_idx {
+                            let pick = {
+                                let screen = &self.shell.screens()[screen_idx];
+                                crate::world_map::handle_world_map_search_click(
+                                    screen,
+                                    pointer,
+                                    &mut world.world_map_search,
+                                    &world.search_catalog,
+                                )
+                            };
+                            if let Some(pick) = pick {
+                                if let crate::world_map::WorldMapSearchPick::Npc { map_id, mps } =
+                                    pick
+                                {
+                                    let _ = world
+                                        .session
+                                        .start_cross_map_auto_move(map_id, (mps.x, mps.y));
+                                    world
+                                        .world_map
+                                        .set_last_dest(Some((map_id, (mps.x, mps.y))));
+                                }
+                                let screen = &mut self.shell.screens_mut()[screen_idx];
+                                crate::world_map::sync_world_map_search_widgets(
+                                    screen,
+                                    &world.world_map_search,
+                                    &world.search_catalog,
+                                );
+                                world_map_search_clicked = true;
+                                result.consumed = true;
+                                result.redraw = true;
+                            }
+                        }
+                    }
+                    if !world_map_search_clicked
+                        && !self.shell.has_modal()
+                        && result.actions.is_empty()
+                    {
                         let legacy_world_target = self
                             .shell
                             .screens()
@@ -8633,7 +8704,11 @@ impl ScreenHost {
                             .and_then(|s| {
                                 crate::world_map::hit_legacy_world_map_entry(
                                     s,
-                                    &world.world_map_hotspots,
+                                    world
+                                        .map_links_by_id
+                                        .get(&0)
+                                        .map(Vec::as_slice)
+                                        .unwrap_or(&[]),
                                     pointer,
                                 )
                                 .map(|target_map_id| (s.id, target_map_id))
@@ -9065,6 +9140,24 @@ impl ScreenHost {
                 world.hovered_world_target = None;
             }
             guild::sync_legacy_online_checkbox(&mut self.shell, world.guild_ui.online_only);
+            if let Some(screen) = self
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == crate::world_map::LEGACY_WORLD_MAP_HASH)
+            {
+                if crate::world_map::poll_world_map_search_edits(
+                    screen,
+                    &mut world.world_map_search,
+                ) {
+                    crate::world_map::sync_world_map_search_widgets(
+                        screen,
+                        &world.world_map_search,
+                        &world.search_catalog,
+                    );
+                    result.redraw = true;
+                }
+            }
         }
 
         if pending_toggle_stall_manage {
@@ -9296,6 +9389,10 @@ impl ScreenHost {
                 world.world_map.set_open(false);
             }
             sync_legacy_minimap_visibility(&mut self.shell);
+        } else if closed_hash == crate::world_map::LEGACY_WORLD_MAP_HASH {
+            if let Some(world) = self.world.as_mut() {
+                world.world_map_search = crate::world_map::WorldMapSearchState::default();
+            }
         }
     }
 
@@ -9594,6 +9691,10 @@ impl ScreenHost {
                                 &mut self.shell,
                                 crate::world_map::LEGACY_WORLD_MAP_HASH,
                             ) {
+                                if let Some(world) = self.world.as_mut() {
+                                    world.world_map_search =
+                                        crate::world_map::WorldMapSearchState::default();
+                                }
                                 result.closed = Some(crate::world_map::LEGACY_WORLD_MAP_HASH);
                             } else {
                                 open_legacy_world_map(
@@ -10190,6 +10291,10 @@ impl ScreenHost {
                     | crate::minimap::SCRIPT_WORLD_MAP_OPEN
                     | crate::world_map::SCRIPT_MINIMAP_SMALL
                     | crate::world_map::SCRIPT_WORLD_MAP_CLOSE
+                    | crate::world_map::SCRIPT_WORLD_MAP_OPTIONS
+                    | crate::world_map::SCRIPT_WORLD_MAP_OPTION_1
+                    | crate::world_map::SCRIPT_WORLD_MAP_OPTION_2
+                    | crate::world_map::SCRIPT_WORLD_MAP_OPTION_3
                     | quest_log::SCRIPT_QUEST_CLOSE
                     | quest_log::SCRIPT_QUEST_SCROLL_UP
                     | quest_log::SCRIPT_QUEST_SCROLL_DOWN
@@ -10652,7 +10757,41 @@ impl ScreenHost {
                         &mut self.shell,
                         crate::world_map::LEGACY_WORLD_MAP_HASH,
                     ) {
+                        world.world_map_search = crate::world_map::WorldMapSearchState::default();
                         result.closed = Some(crate::world_map::LEGACY_WORLD_MAP_HASH);
+                    }
+                }
+                crate::world_map::SCRIPT_WORLD_MAP_OPTIONS => {
+                    world.world_map_search.toggle_options();
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == crate::world_map::LEGACY_WORLD_MAP_HASH)
+                    {
+                        crate::world_map::sync_world_map_search_widgets(
+                            screen,
+                            &world.world_map_search,
+                            &world.search_catalog,
+                        );
+                    }
+                }
+                crate::world_map::SCRIPT_WORLD_MAP_OPTION_1
+                | crate::world_map::SCRIPT_WORLD_MAP_OPTION_2
+                | crate::world_map::SCRIPT_WORLD_MAP_OPTION_3 => {
+                    // TODO(FEAT-15-45-02): wire locus filter options.
+                    world.world_map_search.options_open = false;
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == crate::world_map::LEGACY_WORLD_MAP_HASH)
+                    {
+                        crate::world_map::sync_world_map_search_widgets(
+                            screen,
+                            &world.world_map_search,
+                            &world.search_catalog,
+                        );
                     }
                 }
                 quest_log::SCRIPT_QUEST_CLOSE => {
@@ -11946,6 +12085,12 @@ impl ScreenHost {
                 } else if screen.hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH {
                     crate::minimap::sync_minimap_widgets(
                         screen, map_name, player_mps, flag_mps, None,
+                    );
+                } else if screen.hash == crate::world_map::LEGACY_WORLD_MAP_HASH {
+                    crate::world_map::sync_world_map_search_widgets(
+                        screen,
+                        &world.world_map_search,
+                        &world.search_catalog,
                     );
                 } else if screen.hash == role_status_hud::LEGACY_ROLE_STATUS_HASH {
                     role_status_hud::sync_role_status_hud(screen, &world.session);
