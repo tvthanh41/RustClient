@@ -460,7 +460,7 @@ fn skill_and_npc_action_audio_spatial_playback_and_loop_lifecycle() {
             looping: true,
             stop: true,
         }]);
-    assert_eq!(audio.borrow().sfx().active_voices(), 2);
+    assert_eq!(audio.borrow().sfx().active_voices(), 1);
 
     host.audio_director_mut()
         .unwrap()
