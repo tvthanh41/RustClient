@@ -42,8 +42,8 @@ use crate::geometry::{PointI, RectI};
 use crate::interaction::ButtonInteraction;
 use crate::layout::{LayoutDoc, WndClass};
 use crate::render::draw_list::{
-    append_edit_overlay, append_matrix_cells, append_scroll_thumb, append_tooltip,
-    build_draw_list_at, DrawList,
+    append_edit_overlay, append_matrix_cells, append_open_popups, append_scroll_thumb,
+    append_tooltip, build_draw_list_at, DrawList,
 };
 use crate::render::SpriteDimensions;
 use crate::tree::{UiTree, WidgetFlags, WidgetId};
@@ -975,6 +975,7 @@ impl DawnUiShell {
                 }
             }
 
+            let viewport = self.viewport_rect();
             let screen = &mut self.screens[index];
             let had_pointer_capture = screen.tree.is_dragging()
                 || screen.scrolls.is_dragging()
@@ -985,7 +986,7 @@ impl DawnUiShell {
             // hovering or clicking an open popup never leaks to an underlying WndButton.
             let popup_consumed = match (event, point) {
                 (UiEvent::MouseMove { .. }, Some(pos)) if !had_pointer_capture => {
-                    handle_open_popups_on_move(screen, pos, &mut result)
+                    handle_open_popups_on_move(screen, viewport, pos, &mut result)
                 }
                 (
                     UiEvent::MouseDown {
@@ -993,7 +994,7 @@ impl DawnUiShell {
                         ..
                     },
                     Some(pos),
-                ) => handle_open_popups_on_click(screen, pos, &mut result),
+                ) => handle_open_popups_on_click(screen, viewport, pos, &mut result),
                 _ => false,
             };
 
@@ -1023,7 +1024,7 @@ impl DawnUiShell {
                 if dispatched.consumed
                     || point.is_some_and(|pos| {
                         hit_test_tree(&screen.tree, pos, self.sprite_dimensions.as_ref()).is_some()
-                            || screen_has_open_popup_at(screen, pos)
+                            || screen_has_open_popup_at(screen, viewport, pos)
                     })
                     || (had_pointer_capture
                         && matches!(
@@ -1266,6 +1267,7 @@ impl DawnUiShell {
         metrics: &dyn TextMetrics,
         mut overlay: impl FnMut(&OpenScreen, &mut DrawList),
     ) -> DrawList {
+        let viewport = self.viewport_rect();
         let mut list = DrawList::default();
         for screen in &self.screens {
             let mut part = build_draw_list_at(&screen.tree, now_ms);
@@ -1315,6 +1317,7 @@ impl DawnUiShell {
                 }
             }
             overlay(screen, &mut part);
+            append_open_popups(&screen.tree, viewport, &mut part);
             list.extend(part);
         }
 
@@ -1339,8 +1342,6 @@ impl DawnUiShell {
                             .map(|value| value.clamp(1, 200) as u16)
                             .unwrap_or(12);
                         let (width, height) = measure_tooltip_size(&tip, font, metrics);
-                        let viewport =
-                            RectI::new(0, 0, self.viewport.0.max(1), self.viewport.1.max(1));
                         let rect = place_tooltip(cursor, (width, height), viewport);
                         append_tooltip(&mut list, widget_id, rect, tip, font, [235, 235, 235]);
                     }
@@ -1444,13 +1445,18 @@ impl DawnUiShell {
             .position(|screen| screen.edits.focused().is_some())
     }
 
+    fn viewport_rect(&self) -> RectI {
+        RectI::new(0, 0, self.viewport.0.max(1), self.viewport.1.max(1))
+    }
+
     /// Màn hình dưới con trỏ (trên → dưới, dừng ở mốc modal).
     fn screen_at(&self, point: PointI) -> Option<usize> {
         let floor = self.input_floor();
+        let viewport = self.viewport_rect();
         (floor..self.screens.len()).rev().find(|index| {
             let screen = &self.screens[*index];
             hit_test_tree(&screen.tree, point, self.sprite_dimensions.as_ref()).is_some()
-                || screen_has_open_popup_at(screen, point)
+                || screen_has_open_popup_at(screen, viewport, point)
         })
     }
 
@@ -1630,18 +1636,29 @@ fn is_widget_model_ready(tree: &UiTree, id: WidgetId) -> bool {
     tree.is_visible(id) && !w.flags.contains(WidgetFlags::DISABLED) && !w.clip.is_empty()
 }
 
-fn screen_has_open_popup_at(screen: &OpenScreen, point: PointI) -> bool {
+fn is_popup_interactive(tree: &UiTree, id: WidgetId) -> bool {
+    tree.widget(id)
+        .is_some_and(|w| tree.is_visible(id) && !w.flags.contains(WidgetFlags::DISABLED))
+}
+
+fn screen_has_open_popup_at(screen: &OpenScreen, viewport: RectI, point: PointI) -> bool {
     screen.tree.arena().iter().any(|w| {
-        if !is_widget_model_ready(&screen.tree, w.id) {
+        if !is_popup_interactive(&screen.tree, w.id) {
             return false;
         }
         if let Some(dd) = screen.tree.drop_down_list(w.id) {
-            if dd.expanded && !dd.items.is_empty() && dd.popup_rect(w.absolute).contains(point) {
+            if dd.expanded
+                && !dd.items.is_empty()
+                && dd.popup_rect_in(w.absolute, viewport).contains(point)
+            {
                 return true;
             }
         }
         if let Some(menu) = screen.tree.popup_button_menu(w.id) {
-            if menu.open && !menu.items.is_empty() && menu.menu_rect(w.absolute).contains(point) {
+            if menu.open
+                && !menu.items.is_empty()
+                && menu.menu_rect_in(w.absolute, viewport).contains(point)
+            {
                 return true;
             }
         }
@@ -1675,6 +1692,7 @@ fn clear_popup_menu_hover(screen: &mut OpenScreen) -> bool {
 
 fn handle_open_popups_on_move(
     screen: &mut OpenScreen,
+    viewport: RectI,
     pos: PointI,
     result: &mut ShellResult,
 ) -> bool {
@@ -1687,13 +1705,13 @@ fn handle_open_popups_on_move(
                 .tree
                 .popup_button_menu(w.id)
                 .filter(|m| m.open)
-                .map(|_| (w.id, is_widget_model_ready(&screen.tree, w.id), w.absolute))
+                .map(|_| (w.id, is_popup_interactive(&screen.tree, w.id), w.absolute))
         })
         .collect();
     for (id, ready, bounds) in menu_ids {
         if let Some(menu) = screen.tree.popup_button_menu_mut(id) {
             let next = if ready {
-                menu.hit_test(bounds, pos)
+                menu.hit_test_in(bounds, viewport, pos)
             } else {
                 None
             };
@@ -1703,11 +1721,12 @@ fn handle_open_popups_on_move(
             }
         }
     }
-    screen_has_open_popup_at(screen, pos)
+    screen_has_open_popup_at(screen, viewport, pos)
 }
 
 fn handle_open_popups_on_click(
     screen: &mut OpenScreen,
+    viewport: RectI,
     pos: PointI,
     result: &mut ShellResult,
 ) -> bool {
@@ -1716,7 +1735,7 @@ fn handle_open_popups_on_click(
         .arena()
         .iter()
         .filter_map(|w| {
-            if !is_widget_model_ready(&screen.tree, w.id) {
+            if !is_popup_interactive(&screen.tree, w.id) {
                 return None;
             }
             let is_open_dd = screen
@@ -1733,7 +1752,7 @@ fn handle_open_popups_on_click(
 
     for (id, bounds) in popup_ids.into_iter().rev() {
         if let Some(dd) = screen.tree.drop_down_list_mut(id) {
-            if dd.expanded && dd.select_at(bounds, pos).is_some() {
+            if dd.expanded && dd.select_at_in(bounds, viewport, pos).is_some() {
                 result.redraw = true;
                 result.consumed = true;
                 return true;
@@ -1741,7 +1760,7 @@ fn handle_open_popups_on_click(
         }
         if let Some(menu) = screen.tree.popup_button_menu_mut(id) {
             if menu.open {
-                if let Some(idx) = menu.hit_test(bounds, pos) {
+                if let Some(idx) = menu.hit_test_in(bounds, viewport, pos) {
                     if let Some(item) = menu.items.get(idx) {
                         if item.enabled {
                             if let Some(action) = &item.action {

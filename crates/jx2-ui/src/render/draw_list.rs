@@ -637,6 +637,127 @@ pub fn append_tooltip(
     true
 }
 
+/// Emits open dropdown and popup-menu overlays clamped to `viewport` above tree/overlays.
+/// See docs/evidence/kwnd-widget-framework-and-layout-parity.md (§3: KWndDropDownList 0x007880f0, KWndPopupButtonMenu 0x0075a4c0).
+pub fn append_open_popups(tree: &UiTree, viewport: RectI, list: &mut DrawList) {
+    for widget in tree.arena().iter() {
+        let id = widget.id;
+        // Intentionally ignore `widget.clip.is_empty()` so clipped/collapsed parents do not suppress open popups.
+        if !tree.is_visible(id) {
+            continue;
+        }
+        match widget.class {
+            WndClass::WndDropDownList => {
+                let Some(model) = tree.drop_down_list(id) else {
+                    continue;
+                };
+                let popup = model.popup_rect_in(widget.absolute, viewport);
+                let scissor = popup.intersect(&viewport);
+                if popup.is_empty() || scissor.is_empty() {
+                    continue;
+                }
+                append_solid_box_into(
+                    &mut list.items,
+                    &mut list.stats,
+                    id,
+                    popup,
+                    model.spec.bg_color,
+                    [130, 140, 160, 255],
+                    scissor,
+                );
+                let row_h = model.spec.row_height.max(1);
+                for (idx, item) in model.items.iter().enumerate() {
+                    let row_rect =
+                        RectI::new(popup.x, popup.y + (idx as i32) * row_h, popup.width, row_h);
+                    let selected = model.selected == Some(idx);
+                    if selected {
+                        if let Some(bg) = model.spec.sel_bg {
+                            list.items.push(DrawItem::Quad(UiQuad {
+                                widget: id,
+                                key: SpriteKey::SOLID,
+                                dst: row_rect,
+                                tint: [bg[0], bg[1], bg[2], 210],
+                                scissor,
+                                stretch: true,
+                                src: None,
+                            }));
+                            list.stats.quads += 1;
+                        }
+                    }
+                    list.items.push(DrawItem::Text(UiTextCmd {
+                        widget: id,
+                        text: Arc::from(item.as_str()),
+                        font: model.spec.font,
+                        color: if selected {
+                            model.spec.sel_color
+                        } else {
+                            model.spec.color
+                        },
+                        border: model.spec.border,
+                        rect: row_rect,
+                        h_align: 0,
+                        v_align: 1,
+                        multiline: false,
+                        row_space: 0,
+                        scissor,
+                    }));
+                    list.stats.texts += 1;
+                }
+            }
+            WndClass::WndPopupButtonMenu | WndClass::WndPopupButtonList => {
+                let Some(model) = tree.popup_button_menu(id) else {
+                    continue;
+                };
+                let menu_rect = model.menu_rect_in(widget.absolute, viewport);
+                let scissor = menu_rect.intersect(&viewport);
+                if menu_rect.is_empty() || scissor.is_empty() {
+                    continue;
+                }
+                append_solid_box_into(
+                    &mut list.items,
+                    &mut list.stats,
+                    id,
+                    menu_rect,
+                    model.spec.bg_color,
+                    model.spec.border_color,
+                    scissor,
+                );
+                let row_h = model.spec.item_height.max(1);
+                for (idx, item) in model.items.iter().enumerate() {
+                    let row_rect = RectI::new(
+                        menu_rect.x,
+                        menu_rect.y + (idx as i32) * row_h,
+                        menu_rect.width,
+                        row_h,
+                    );
+                    let color = if !item.enabled {
+                        model.spec.disabled_color
+                    } else if model.hovered == Some(idx) {
+                        model.spec.hover_color
+                    } else {
+                        model.spec.color
+                    };
+                    list.items.push(DrawItem::Text(UiTextCmd {
+                        widget: id,
+                        text: Arc::from(item.label.as_str()),
+                        font: model.spec.font,
+                        color,
+                        border: model.spec.text_border,
+                        rect: row_rect,
+                        h_align: 0,
+                        v_align: 1,
+                        multiline: false,
+                        row_space: 0,
+                        scissor,
+                    }));
+                    list.stats.texts += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Dựng draw list cho toàn bộ cây tại thời điểm `elapsed_ms` (dùng cho ảnh động).
 pub fn build_draw_list_at(tree: &UiTree, elapsed_ms: u32) -> DrawList {
     let mut list = DrawList::default();
@@ -1076,57 +1197,6 @@ fn emit_widget(
                 }));
                 stats.texts += 1;
             }
-            if model.expanded && !model.items.is_empty() {
-                let popup = model.popup_rect(widget.absolute);
-                let popup_scissor = popup;
-                append_solid_box_into(
-                    items,
-                    stats,
-                    id,
-                    popup,
-                    model.spec.bg_color,
-                    [130, 140, 160, 255],
-                    popup_scissor,
-                );
-                let row_h = model.spec.row_height.max(1);
-                for (idx, item) in model.items.iter().enumerate() {
-                    let row_rect =
-                        RectI::new(popup.x, popup.y + (idx as i32) * row_h, popup.width, row_h);
-                    let selected = model.selected == Some(idx);
-                    if selected {
-                        if let Some(bg) = model.spec.sel_bg {
-                            items.push(DrawItem::Quad(UiQuad {
-                                widget: id,
-                                key: SpriteKey::SOLID,
-                                dst: row_rect,
-                                tint: [bg[0], bg[1], bg[2], 210],
-                                scissor: popup_scissor,
-                                stretch: true,
-                                src: None,
-                            }));
-                            stats.quads += 1;
-                        }
-                    }
-                    items.push(DrawItem::Text(UiTextCmd {
-                        widget: id,
-                        text: Arc::from(item.as_str()),
-                        font: model.spec.font,
-                        color: if selected {
-                            model.spec.sel_color
-                        } else {
-                            model.spec.color
-                        },
-                        border: model.spec.border,
-                        rect: row_rect,
-                        h_align: 0,
-                        v_align: 1,
-                        multiline: false,
-                        row_space: 0,
-                        scissor: popup_scissor,
-                    }));
-                    stats.texts += 1;
-                }
-            }
         }
         return;
     }
@@ -1134,46 +1204,7 @@ fn emit_widget(
     if matches!(
         widget.class,
         WndClass::WndPopupButtonMenu | WndClass::WndPopupButtonList
-    ) && widget.absolute.width > 0
-    {
-        if let Some(model) = tree.popup_button_menu(id) {
-            if model.open && !model.items.is_empty() {
-                let menu_rect = model.menu_rect(widget.absolute);
-                append_solid_box_into(
-                    items,
-                    stats,
-                    id,
-                    menu_rect,
-                    model.spec.bg_color,
-                    model.spec.border_color,
-                    menu_rect,
-                );
-                for (idx, item) in model.items.iter().enumerate() {
-                    let row_rect = model.item_rect(widget.absolute, idx);
-                    let color = if !item.enabled {
-                        model.spec.disabled_color
-                    } else if model.hovered == Some(idx) {
-                        model.spec.hover_color
-                    } else {
-                        model.spec.color
-                    };
-                    items.push(DrawItem::Text(UiTextCmd {
-                        widget: id,
-                        text: Arc::from(item.label.as_str()),
-                        font: model.spec.font,
-                        color,
-                        border: model.spec.text_border,
-                        rect: row_rect,
-                        h_align: 0,
-                        v_align: 1,
-                        multiline: false,
-                        row_space: 0,
-                        scissor: menu_rect,
-                    }));
-                    stats.texts += 1;
-                }
-            }
-        }
+    ) {
         return;
     }
 

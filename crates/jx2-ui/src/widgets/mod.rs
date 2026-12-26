@@ -40,9 +40,9 @@ pub use image::{
 pub use jigsaw::{jigsaw_spec, parse_segment, JigsawSpec};
 pub use list::{grid_cell_rect, list_spec, ListModel, ListRow, ListSource, ListSpec};
 pub use menus::{
-    drop_down_list_spec, popup_button_menu_spec, tree_list_spec, DropDownListModel,
-    DropDownListSpec, PopupButtonMenuModel, PopupButtonMenuSpec, PopupMenuItem, TreeListModel,
-    TreeListSpec, TreeNode,
+    clamp_popup_rect, drop_down_list_spec, popup_button_menu_spec, tree_list_spec,
+    DropDownListModel, DropDownListSpec, PopupButtonMenuModel, PopupButtonMenuSpec, PopupMenuItem,
+    TreeListModel, TreeListSpec, TreeNode,
 };
 pub use model_view::{model_view_spec, ModelViewSpec, ModelViewState};
 pub use object_matrix::{matrix_cells, matrix_spec, MatrixCell, MatrixGeometry, MatrixSpec};
