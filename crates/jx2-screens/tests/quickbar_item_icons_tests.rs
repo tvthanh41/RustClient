@@ -135,8 +135,8 @@ fn sync_bag_potion(host: &mut ScreenHost, item_id: u32, x: u8, y: u8, stack_coun
         },
     );
     sync.cur_durability = stack_count;
-    sync.stack_count = stack_count;
-    sync.max_stack_count = 99;
+    sync.lingqi = stack_count;
+    sync.max_lingqi = 99;
     feed_s2c(host, &ServerPacket::ItemSync(Box::new(sync)));
 }
 
