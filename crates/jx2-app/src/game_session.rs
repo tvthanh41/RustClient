@@ -73,6 +73,7 @@ use crate::npc_dialog::{
     is_within_npc_talk_range, ActiveNpcDialogView, CommonInputView, CountDownDialogView,
     NpcDialogState,
 };
+use crate::progression::{CharmCatalog, CharmView, FairCatalog, FairView};
 use crate::shop::{
     can_repair_item, estimate_sell_price, parse_equip_shop_open_script, CoinShopError,
     EquipShopState, EquipShopView, IbShopState, IbShopView, MerchantShopState, MerchantShopView,
@@ -583,6 +584,7 @@ pub enum ParityS2cEvent {
     IbShopSortListSync(S2cIbShopSortListSync),
     IbShopPageSync(S2cIbShopPageSync),
     OpenIbShop(S2cOpenIbShopSync),
+    MomentumChanged(u32),
 }
 
 /// Extension hooks exposing server clock state, parity S2C queues, and Stage 1 C2S senders.
@@ -703,6 +705,22 @@ pub trait GameSessionParityExt {
     fn send_master_prentice(&mut self, pkt: C2sMasterPrentice) {
         self.queue_client_packet(ClientPacket::MasterPrentice(pkt));
     }
+    fn send_meridian_node_action(&mut self, arg1: u16, arg2: u16) {
+        let param = (u32::from(arg1) << 16) | u32::from(arg2);
+        self.queue_client_packet(ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+            C2sNotify::new(C2sNotify::SUB_MERIDIAN_NODE_ACTION, param),
+        )));
+    }
+    fn send_fair_action(&mut self, p1: u32, p2: u32) {
+        self.queue_client_packet(ClientPacket::Notify(C2sNotifyEnvelope::Big(
+            C2sNotifyBig::new(C2sNotifyBig::SUB_FAIR_ACTION, p1, p2),
+        )));
+    }
+    fn send_charm_action(&mut self, param: u32) {
+        self.queue_client_packet(ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+            C2sNotify::new(C2sNotify::SUB_CHARM_ACTION, param),
+        )));
+    }
 }
 
 impl GameSessionParityExt for GameSession {
@@ -796,6 +814,8 @@ pub struct GameSession {
     equip_shop: EquipShopState,
     ib_shop_catalog: Option<IbShopCatalog>,
     ib_shop: IbShopState,
+    fair_catalog: FairCatalog,
+    charm_catalog: CharmCatalog,
     pending_talk_npc_id: Option<u32>,
     pending_pickup_obj_id: Option<u32>,
     pending_chase_attack: Option<PendingChaseAttack>,
@@ -886,6 +906,8 @@ impl GameSession {
             equip_shop: EquipShopState::default(),
             ib_shop_catalog: None,
             ib_shop: IbShopState::default(),
+            fair_catalog: FairCatalog::default(),
+            charm_catalog: CharmCatalog::default(),
             pending_talk_npc_id: None,
             pending_pickup_obj_id: None,
             pending_chase_attack: None,
@@ -961,8 +983,66 @@ impl GameSession {
         self.ib_shop_catalog = ib_shop_catalog;
         self.string_resources = StringResourceTable::from_vfs_optional(vfs);
         self.configure_pet_templates_from_vfs(vfs);
+        self.configure_progression(vfs);
         self.clear_queued_item_packets();
         Ok(())
+    }
+
+    pub fn configure_progression(&mut self, vfs: &jx2_vfs::Vfs) {
+        self.fair_catalog = FairCatalog::from_vfs_optional(vfs);
+        self.charm_catalog = CharmCatalog::from_vfs_optional(vfs);
+    }
+
+    pub fn configure_progression_catalogs(
+        &mut self,
+        fair_catalog: FairCatalog,
+        charm_catalog: CharmCatalog,
+    ) {
+        self.fair_catalog = fair_catalog;
+        self.charm_catalog = charm_catalog;
+    }
+
+    #[must_use]
+    pub fn momentum(&self) -> u32 {
+        self.sim.world.local_momentum()
+    }
+
+    #[must_use]
+    pub fn meridian_view(&self) -> jx2_world::MeridianState {
+        self.sim.world.local_meridian()
+    }
+
+    #[must_use]
+    pub fn collection_slot(&self, slot: u8) -> Option<&[u8]> {
+        self.sim.world.collection_slot(slot)
+    }
+
+    #[must_use]
+    pub fn fair_view(&self) -> FairView {
+        let state = self.sim.world.local_fair();
+        let (fair_table_rows, fair_star_table_rows) = self.fair_catalog.row_counts();
+        FairView {
+            level_row: self.fair_catalog.level_row(state.level),
+            star_row: self.fair_catalog.star_row(state.star),
+            state,
+            fair_table_rows,
+            fair_star_table_rows,
+        }
+    }
+
+    #[must_use]
+    pub fn charm_view(&self) -> CharmView {
+        let state = self.sim.world.local_charm_state();
+        let (level_table_rows, rank_table_rows) = self.charm_catalog.row_counts();
+        CharmView {
+            // `S2C 0xa4` `+0x19` (`state.rank`) is the single synced charm rank/level key
+            // (`charm_level.txt` col 0 `Level`, `charm_rank.txt` col 0 `Type`).
+            level_row: self.charm_catalog.level_row(state.rank),
+            rank_row: self.charm_catalog.rank_row(state.rank),
+            state,
+            level_table_rows,
+            rank_table_rows,
+        }
     }
 
     /// Installs or replaces the merchant shop catalog (`\settings\buysell.txt` + `\settings\goods.txt`).
@@ -5323,6 +5403,8 @@ impl GameSession {
             }
             ServerPacket::SyncTaskValue(p) => {
                 self.quest.set_task_value(p.task_id, p.value);
+                self.sim.world.apply_meridian_task(p.task_id, p.value);
+                self.sim.world.apply_fair_task(p.task_id, p.value);
                 if p.task_id == 0x602 {
                     self.sim.world.set_local_task_0x602(p.value);
                 }
@@ -5691,6 +5773,7 @@ impl GameSession {
                 true
             }
             ServerPacket::PlayerSaveBlobSync(p) => {
+                self.sim.apply_decoded_server_packet(&packet);
                 self.parity_s2c_events
                     .push_back(ParityS2cEvent::PlayerSaveBlobSync(p.clone()));
                 true
@@ -5809,6 +5892,10 @@ impl GameSession {
 
         if matches!(packet, ServerPacket::PlayerAttrSync(_)) {
             self.try_auto_select_default_skill();
+        }
+        for momentum in self.sim.world.drain_momentum_notifications() {
+            self.parity_s2c_events
+                .push_back(ParityS2cEvent::MomentumChanged(momentum));
         }
         self.sync_left_skill_after_weapon_change(prev_default_normal);
         if let Some(prev_roster) = prev_effective_roster {
