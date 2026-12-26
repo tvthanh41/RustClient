@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 25 | 21 | 0 | 4 |
+| 25 | 24 | 0 | 1 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
