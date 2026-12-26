@@ -5,19 +5,22 @@ use economy_legacy_common::{
     click_widget, enter_legacy_economy_world, legacy_data_dir, press_key, wait_for_c2s,
 };
 use jx2_app::keycodes::KeyCode as AppKeyCode;
+use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    C2sNotify, C2sNotifyEnvelope, ClientPacket, ProtocolDispatcher, S2cOpenIbShopSync,
-    S2cOpenSaleSync, S2cOpenStoreBoxSync, S2cSyncTaskValue, ServerPacket,
+    C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, ClientPacket, IbShopWireComponent,
+    ProtocolDispatcher, S2cIbShopPageEntry, S2cIbShopPageSync, S2cIbShopSortEntry,
+    S2cIbShopSortListSync, S2cNpcTagValueSync, S2cOpenIbShopSync, S2cOpenSaleSync,
+    S2cOpenStoreBoxSync, S2cSyncTaskValue, ServerPacket,
 };
 use jx2_screens::host::{
-    extract_vip_level_thresholds, IbShopTab, ScreenHost, LEGACY_IB_FRAME_HASH,
-    LEGACY_IB_MAIN_BUTTON_HASH, LEGACY_IB_NAV_HASH, LEGACY_IB_OTHER_TYPE_HASH,
-    LEGACY_IB_PREVIEW_HASH, LEGACY_IB_RESULT_HASH, LEGACY_IB_SILVER_HASH, LEGACY_SHOP_PANEL_HASH,
-    LEGACY_STALL_MANAGE_PANEL_HASH, LEGACY_STORAGE_PANEL_HASH, LEGACY_STORAGE_PW_ASK_HASH,
-    LEGACY_STORAGE_PW_SET_HASH,
+    extract_vip_level_thresholds, format_ib_last_pay_ini, parse_ib_last_pay_ini, IbLastPayEntry,
+    IbShopTab, ScreenHost, LEGACY_IB_FRAME_HASH, LEGACY_IB_MAIN_BUTTON_HASH, LEGACY_IB_NAV_HASH,
+    LEGACY_IB_OTHER_TYPE_HASH, LEGACY_IB_PREVIEW_HASH, LEGACY_IB_RESULT_HASH,
+    LEGACY_IB_SILVER_HASH, LEGACY_SHOP_PANEL_HASH, LEGACY_STALL_MANAGE_PANEL_HASH,
+    LEGACY_STORAGE_PANEL_HASH, LEGACY_STORAGE_PW_ASK_HASH, LEGACY_STORAGE_PW_SET_HASH,
 };
 use jx2_ui::render::FontMetrics;
-use jx2_ui::{ScreenLayer, WidgetFlags, LEGACY_F4_INVENTORY_HASH};
+use jx2_ui::{DrawItem, ScreenLayer, WidgetFlags, LEGACY_F4_INVENTORY_HASH};
 use jx2_world::NpcDoing;
 
 fn open_ib_child_pad_hashes(host: &ScreenHost) -> Vec<u32> {
@@ -687,5 +690,456 @@ fn ib_preview_shell_opens_rotates_and_closes_without_closing_frame() {
             .iter()
             .any(|s| s.hash == LEGACY_IB_FRAME_HASH),
         "closing KUiIbPreview must leave KUiIbFrame open"
+    );
+}
+
+fn widget_prop_text(host: &ScreenHost, screen_hash: u32, widget_name: &str, key: &str) -> String {
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == screen_hash)
+        .unwrap_or_else(|| panic!("screen 0x{screen_hash:08x} must be open"));
+    let id = screen
+        .tree
+        .find(widget_name)
+        .unwrap_or_else(|| panic!("widget {widget_name} must exist on 0x{screen_hash:08x}"));
+    screen
+        .tree
+        .widget(id)
+        .expect("widget must exist")
+        .props
+        .get_text(key)
+        .unwrap_or_default()
+        .into_owned()
+}
+
+fn widget_hidden(host: &ScreenHost, screen_hash: u32, widget_name: &str) -> bool {
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == screen_hash)
+        .unwrap_or_else(|| panic!("screen 0x{screen_hash:08x} must be open"));
+    let id = screen
+        .tree
+        .find(widget_name)
+        .unwrap_or_else(|| panic!("widget {widget_name} must exist on 0x{screen_hash:08x}"));
+    screen
+        .tree
+        .widget(id)
+        .expect("widget must exist")
+        .flags
+        .contains(WidgetFlags::HIDDEN)
+}
+
+fn make_ib_item(name: &str, desc: &str, particular: u16, cost: u32) -> S2cIbShopPageEntry {
+    S2cIbShopPageEntry {
+        label_type: 0,
+        flag_b: 0,
+        name: name.into(),
+        desc: desc.into(),
+        wants: vec![IbShopWireComponent::Currency {
+            kind: 10,
+            count: cost,
+        }],
+        gives: vec![IbShopWireComponent::Item {
+            genre: 2,
+            detail: 1,
+            particular,
+            count: 1,
+            param: 0,
+            time_limit: 0,
+            exp_mul: 0,
+            jinjuan_mul: 0,
+        }],
+    }
+}
+
+fn seed_player_and_gold_coin(
+    host: &mut ScreenHost,
+    bag_silver: i32,
+    gold_coin: u32,
+    now_ms: &mut u32,
+) {
+    let player_id = economy_legacy_common::LOCAL_DW_ID;
+    feed_server_packet(
+        host,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level: 45,
+            camp: 1,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 0,
+            life: 100,
+            field_27: 0,
+            mana: 100,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 128,
+            map_y: 128,
+            state_flags: 0x0001,
+            bag_silver,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "IbTester".to_string(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+        now_ms,
+    );
+    feed_server_packet(
+        host,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: player_id,
+            pairs: vec![
+                (0x59, (gold_coin & 0xffff) as u16),
+                (0x5a, (gold_coin >> 16) as u16),
+            ],
+        }),
+        now_ms,
+    );
+}
+
+#[test]
+fn ib_shop_s2c_sync_populates_widgets_vip_balances_and_removes_synthetic_overlay() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    seed_player_and_gold_coin(&mut h.host, 12_345, 777, &mut h.now_ms);
+    feed_server_packet(
+        &mut h.host,
+        &ServerPacket::IbShopSortListSync(S2cIbShopSortListSync {
+            sorts: vec![
+                S2cIbShopSortEntry {
+                    page_count: 1,
+                    name: "Silver".into(),
+                    desc: String::new(),
+                },
+                S2cIbShopSortEntry {
+                    page_count: 1,
+                    name: "General".into(),
+                    desc: String::new(),
+                },
+            ],
+        }),
+        &mut h.now_ms,
+    );
+    feed_server_packet(
+        &mut h.host,
+        &ServerPacket::IbShopPageSync(S2cIbShopPageSync {
+            is_append: false,
+            page: 1,
+            sort: 1,
+            entries: vec![make_ib_item("DragonPill", "Boosts Qi", 50001, 120)],
+        }),
+        &mut h.now_ms,
+    );
+    feed_server_packet(
+        &mut h.host,
+        &ServerPacket::IbShopPageSync(S2cIbShopPageSync {
+            is_append: false,
+            page: 1,
+            sort: 0,
+            entries: vec![make_ib_item("SilverScroll", "Exchange 1k", 50002, 10)],
+        }),
+        &mut h.now_ms,
+    );
+    feed_server_packet(
+        &mut h.host,
+        &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+            task_id: 0xc3f,
+            value: 1,
+        }),
+        &mut h.now_ms,
+    );
+    feed_server_packet(
+        &mut h.host,
+        &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+            task_id: 0xc40,
+            value: 45_000,
+        }),
+        &mut h.now_ms,
+    );
+
+    click_widget(
+        &mut h.host,
+        LEGACY_IB_MAIN_BUTTON_HASH,
+        "BtnOpen",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(h.host.ib_shop_switch_tab(IbShopTab::OtherType(1)));
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+
+    assert_eq!(
+        widget_prop_text(&h.host, LEGACY_IB_FRAME_HASH, "TxtVipLevel", "$Text"),
+        "VIP 1"
+    );
+    let thresholds = h
+        .host
+        .shell()
+        .loader()
+        .by_hash(LEGACY_IB_FRAME_HASH)
+        .map(extract_vip_level_thresholds)
+        .unwrap_or_default();
+    let next_target = thresholds
+        .iter()
+        .find(|&&(lvl, _)| lvl == 2)
+        .map(|&(_, exp)| exp)
+        .expect("VIP_2 threshold must exist in KUiIbFrame [VipLevelToExp]");
+    assert_eq!(
+        widget_prop_text(&h.host, LEGACY_IB_FRAME_HASH, "TxtVipExp", "$Text"),
+        format!("45000/{next_target}")
+    );
+    let frame_balance = widget_prop_text(&h.host, LEGACY_IB_FRAME_HASH, "txtResult", "$Text");
+    assert!(
+        frame_balance.contains("777"),
+        "KUiIbFrame txtResult should contain Account Gold Coin 777: {frame_balance}"
+    );
+
+    assert_eq!(
+        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "ItemName", "$Text"),
+        "DragonPill"
+    );
+    assert_eq!(
+        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "txtPrice", "$Text"),
+        "120 Xu"
+    );
+    assert_eq!(
+        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "editSrcCount", "$Text"),
+        "1"
+    );
+    assert_eq!(
+        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "txtPage", "$Text"),
+        "1/1"
+    );
+    assert!(
+        widget_hidden(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "NoItemMsg"),
+        "NoItemMsg must be hidden when page has items"
+    );
+
+    let draw_list = h.host.draw_list(h.now_ms, &metrics);
+    for item in &draw_list.items {
+        if let DrawItem::Text(cmd) = item {
+            assert!(
+                !cmd.text.contains("Xu: ") && !cmd.text.contains("> [0]"),
+                "synthetic debug overlay text leaked into DrawList: {}",
+                cmd.text
+            );
+        }
+    }
+
+    assert!(h.host.ib_shop_switch_tab(IbShopTab::Silver));
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    let silver_balance = widget_prop_text(&h.host, LEGACY_IB_SILVER_HASH, "txtResult", "$Text");
+    assert!(
+        silver_balance.contains("12345"),
+        "KUiSilverPad txtResult should contain live Bag Silver 12345: {silver_balance}"
+    );
+    assert_eq!(
+        widget_prop_text(&h.host, LEGACY_IB_SILVER_HASH, "txtItem_00", "$Label"),
+        "SilverScroll"
+    );
+}
+
+#[test]
+fn ib_shop_cart_reconciles_on_s2c_0x71_and_checkout_emits_per_unit_packets_and_last_pay_ini() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    seed_player_and_gold_coin(&mut h.host, 50_000, 1_000, &mut h.now_ms);
+    feed_server_packet(
+        &mut h.host,
+        &ServerPacket::IbShopSortListSync(S2cIbShopSortListSync {
+            sorts: vec![
+                S2cIbShopSortEntry {
+                    page_count: 1,
+                    name: "Silver".into(),
+                    desc: String::new(),
+                },
+                S2cIbShopSortEntry {
+                    page_count: 1,
+                    name: "General".into(),
+                    desc: String::new(),
+                },
+            ],
+        }),
+        &mut h.now_ms,
+    );
+    feed_server_packet(
+        &mut h.host,
+        &ServerPacket::IbShopPageSync(S2cIbShopPageSync {
+            is_append: false,
+            page: 1,
+            sort: 1,
+            entries: vec![
+                make_ib_item("ValidItem", "Kept", 50011, 50),
+                make_ib_item("StaleItem", "Removed", 50012, 80),
+            ],
+        }),
+        &mut h.now_ms,
+    );
+
+    click_widget(
+        &mut h.host,
+        LEGACY_IB_MAIN_BUTTON_HASH,
+        "BtnOpen",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(h.host.ib_shop_add_to_cart(1, 1, 0, 2));
+    assert!(h.host.ib_shop_add_to_cart(1, 1, 1, 1));
+
+    // Updated S2C 0x71 removes StaleItem (pos=1) and reprices ValidItem (pos=0) from 50 -> 75.
+    feed_server_packet(
+        &mut h.host,
+        &ServerPacket::IbShopPageSync(S2cIbShopPageSync {
+            is_append: false,
+            page: 1,
+            sort: 1,
+            entries: vec![make_ib_item("ValidItem", "Repriced", 50011, 75)],
+        }),
+        &mut h.now_ms,
+    );
+
+    assert!(h.host.ib_shop_switch_tab(IbShopTab::CurPay));
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert_eq!(
+        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "txtPrice", "$Text"),
+        "75 Xu"
+    );
+    assert_eq!(
+        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "txtPage", "$Text"),
+        "1/1"
+    );
+    let cur_pay_balance = widget_prop_text(&h.host, LEGACY_IB_FRAME_HASH, "txtResult", "$Text");
+    assert!(
+        cur_pay_balance.contains("-150") && !cur_pay_balance.contains("-230"),
+        "KUiIbFrame txtResult must reflect only surviving cart cost (-150, not -230): {cur_pay_balance}"
+    );
+
+    // Drain any prior outbound packets (e.g., sort/page requests) before confirm.
+    while h.c2s_rx.try_recv().is_ok() {}
+    if let Some(session) = h.host.world_session_mut() {
+        let _ = session.drain_outbound_packets();
+    }
+
+    let confirm_owner = [
+        LEGACY_IB_FRAME_HASH,
+        LEGACY_IB_OTHER_TYPE_HASH,
+        LEGACY_IB_SILVER_HASH,
+    ]
+    .into_iter()
+    .find(|&hash| {
+        h.host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == hash && s.tree.find("BtnConfirm").is_some())
+    })
+    .expect("BtnConfirm must exist on an open IBShop screen");
+    click_widget(
+        &mut h.host,
+        confirm_owner,
+        "BtnConfirm",
+        &mut h.now_ms,
+        &metrics,
+    );
+    let expected_pkt = ClientPacket::Notify(C2sNotifyEnvelope::Big(C2sNotifyBig::new(
+        0x00,
+        u32::from_le_bytes([1, 1, 0, 0]),
+        75,
+    )));
+    let mut matched = Vec::new();
+    for _ in 0..2 {
+        let got = wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |pkt| {
+            pkt == &expected_pkt
+        });
+        assert!(
+            got.is_some(),
+            "expected per-unit C2S 0x55/0x00 with price 75"
+        );
+        matched.push(got.unwrap());
+    }
+    assert_eq!(matched.len(), 2);
+
+    assert_eq!(h.host.ib_shop_active_tab(), Some(IbShopTab::Result));
+    assert!(h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_IB_RESULT_HASH));
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    let result_text = widget_prop_text(&h.host, LEGACY_IB_RESULT_HASH, "OutputResult", "$Text");
+    assert!(
+        !result_text.is_empty(),
+        "OutputResult must be non-empty after checkout"
+    );
+    assert!(
+        !result_text.contains("failed"),
+        "OutputResult must not report failed items after stale cart reconciliation: {result_text}"
+    );
+
+    let exported = h.host.export_ib_last_pay_ini().expect("exported ini");
+    let parsed = parse_ib_last_pay_ini(&exported);
+    assert_eq!(
+        parsed,
+        vec![IbLastPayEntry {
+            index: 0,
+            page: 1,
+            class_no: 1,
+            buy_count: 2,
+            want_count: 75,
+        }]
+    );
+    let reformatted = format_ib_last_pay_ini(&parsed);
+    assert_eq!(parse_ib_last_pay_ini(&reformatted), parsed);
+
+    assert!(h.host.ib_shop_switch_tab(IbShopTab::LastPay));
+    assert!(h.host.load_ib_last_pay_ini(&reformatted));
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert_eq!(
+        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "txtPrice", "$Text"),
+        "75 Xu"
+    );
+    assert_eq!(
+        widget_prop_text(&h.host, LEGACY_IB_OTHER_TYPE_HASH, "editSrcCount", "$Text"),
+        "2"
     );
 }

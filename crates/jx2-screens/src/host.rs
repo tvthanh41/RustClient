@@ -153,8 +153,9 @@ pub use crate::world_map::{LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH};
 pub use chat::{ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH, NEWS_MARQUEE_DRAW_TAG};
 pub use guild::LEGACY_GUILD_PANEL_HASH;
 pub use ib_shop::{
-    extract_vip_level_thresholds, IbShopTab, LEGACY_IB_FRAME_HASH, LEGACY_IB_MAIN_BUTTON_HASH,
-    LEGACY_IB_NAV_HASH, LEGACY_IB_OTHER_TYPE_HASH, LEGACY_IB_PREVIEW_HASH, LEGACY_IB_RESULT_HASH,
+    extract_vip_level_thresholds, format_ib_last_pay_ini, parse_ib_last_pay_ini, IbLastPayEntry,
+    IbShopTab, LEGACY_IB_FRAME_HASH, LEGACY_IB_MAIN_BUTTON_HASH, LEGACY_IB_NAV_HASH,
+    LEGACY_IB_OTHER_TYPE_HASH, LEGACY_IB_PREVIEW_HASH, LEGACY_IB_RESULT_HASH,
     LEGACY_IB_SILVER_HASH,
 };
 pub use party::{LEGACY_PARTY_HUD_HASH, LEGACY_PARTY_PANEL_HASH, PARTY_HUD_TOOLTIP_DRAW_TAG};
@@ -3448,6 +3449,30 @@ impl ScreenHost {
             now_ms: 0,
         };
         world.parity.ib_shop.switch_tab(tab, &mut ctx);
+        true
+    }
+
+    pub fn ib_shop_add_to_cart(&mut self, sort: u8, page: u8, pos: u16, buy_count: u32) -> bool {
+        let Some(world) = self.world.as_mut() else {
+            return false;
+        };
+        world
+            .parity
+            .ib_shop
+            .add_to_cart(&world.session, sort, page, pos, buy_count)
+    }
+
+    pub fn export_ib_last_pay_ini(&self) -> Option<String> {
+        self.world
+            .as_ref()
+            .map(|w| w.parity.ib_shop.export_last_pay_ini())
+    }
+
+    pub fn load_ib_last_pay_ini(&mut self, ini: &str) -> bool {
+        let Some(world) = self.world.as_mut() else {
+            return false;
+        };
+        world.parity.ib_shop.load_last_pay_ini(ini);
         true
     }
 
