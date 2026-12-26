@@ -47,6 +47,52 @@ pub enum ReparentFrame {
     ParentCoordinates,
 }
 
+/// Timed clear for `KWndFadeOutText` (`PaintWindow 0x00761f70`: `start + duration < now` -> `SetText("")`).
+/// See docs/evidence/kwnd-widget-framework-and-layout-parity.md (§2.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FadeOutTextState {
+    pub start_ms: u32,
+    pub duration_ms: u32,
+    pub cleared: bool,
+}
+
+impl FadeOutTextState {
+    pub fn new(start_ms: u32, duration_ms: u32) -> Self {
+        Self {
+            start_ms,
+            duration_ms,
+            cleared: false,
+        }
+    }
+
+    pub fn should_clear(&self, now_ms: u32) -> bool {
+        now_ms > self.start_ms.saturating_add(self.duration_ms)
+    }
+}
+
+/// Timed auto-hide for `KWndImageEffect` (`0x0077f3d0..0x0077f450`: `_time64 - start > duration` -> `Hide()`).
+/// See docs/evidence/kwnd-widget-framework-and-layout-parity.md (§2.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageEffectState {
+    pub start_ms: u32,
+    pub duration_ms: u32,
+    pub hidden: bool,
+}
+
+impl ImageEffectState {
+    pub fn new(start_ms: u32, duration_ms: u32) -> Self {
+        Self {
+            start_ms,
+            duration_ms,
+            hidden: false,
+        }
+    }
+
+    pub fn should_hide(&self, now_ms: u32) -> bool {
+        now_ms.saturating_sub(self.start_ms) > self.duration_ms
+    }
+}
+
 /// Toàn bộ cây giao diện của một màn hình (hoặc nhiều cửa sổ độc lập).
 #[derive(Debug)]
 pub struct UiTree {
@@ -74,6 +120,8 @@ pub struct UiTree {
     pub(crate) drop_down_lists: HashMap<WidgetId, DropDownListModel>,
     pub(crate) popup_menus: HashMap<WidgetId, PopupButtonMenuModel>,
     pub(crate) tree_lists: HashMap<WidgetId, TreeListModel>,
+    pub(crate) fade_out_text_states: HashMap<WidgetId, FadeOutTextState>,
+    pub(crate) image_effect_states: HashMap<WidgetId, ImageEffectState>,
 }
 
 impl UiTree {
@@ -163,6 +211,8 @@ impl UiTree {
             drop_down_lists: HashMap::new(),
             popup_menus: HashMap::new(),
             tree_lists: HashMap::new(),
+            fade_out_text_states: HashMap::new(),
+            image_effect_states: HashMap::new(),
         };
         tree.reflow();
         tree.normalize_scroll_parents();
@@ -739,6 +789,69 @@ impl UiTree {
         self.tree_lists.get_mut(&id)
     }
 
+    pub fn set_fade_out_text_state(&mut self, id: WidgetId, state: FadeOutTextState) {
+        self.fade_out_text_states.insert(id, state);
+    }
+
+    pub fn fade_out_text_state(&self, id: WidgetId) -> Option<&FadeOutTextState> {
+        self.fade_out_text_states.get(&id)
+    }
+
+    pub fn fade_out_text_state_mut(&mut self, id: WidgetId) -> Option<&mut FadeOutTextState> {
+        self.fade_out_text_states.get_mut(&id)
+    }
+
+    pub fn set_image_effect_state(&mut self, id: WidgetId, state: ImageEffectState) {
+        self.image_effect_states.insert(id, state);
+    }
+
+    pub fn image_effect_state(&self, id: WidgetId) -> Option<&ImageEffectState> {
+        self.image_effect_states.get(&id)
+    }
+
+    pub fn image_effect_state_mut(&mut self, id: WidgetId) -> Option<&mut ImageEffectState> {
+        self.image_effect_states.get_mut(&id)
+    }
+
+    /// Advances timed `KWndFadeOutText` and `KWndImageEffect` states; returns `true` if any widget changed.
+    /// See docs/evidence/kwnd-widget-framework-and-layout-parity.md (§2.2, §2.3).
+    pub fn tick_timed_states(&mut self, now_ms: u32) -> bool {
+        let mut changed = false;
+        let expired_texts: Vec<WidgetId> = self
+            .fade_out_text_states
+            .iter()
+            .filter(|(_, state)| !state.cleared && state.should_clear(now_ms))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in expired_texts {
+            if let Some(state) = self.fade_out_text_states.get_mut(&id) {
+                state.cleared = true;
+            }
+            if let Some(widget) = self.arena.get_mut(id) {
+                widget
+                    .props
+                    .insert("$Text", crate::layout::RawValue::text(String::new()));
+                changed = true;
+            }
+        }
+        let expired_effects: Vec<WidgetId> = self
+            .image_effect_states
+            .iter()
+            .filter(|(_, state)| !state.hidden && state.should_hide(now_ms))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in expired_effects {
+            if let Some(state) = self.image_effect_states.get_mut(&id) {
+                state.hidden = true;
+            }
+            if let Some(widget) = self.arena.get_mut(id) {
+                widget.flags.insert(WidgetFlags::HIDDEN);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Di chuyển widget (toạ độ tương đối) và tính lại nhánh.
     pub fn set_local_rect(&mut self, id: WidgetId, rect: RectI) {
         if let Some(widget) = self.arena.get_mut(id) {
@@ -1200,6 +1313,8 @@ impl UiTree {
                 self.drop_down_lists.remove(&current);
                 self.popup_menus.remove(&current);
                 self.tree_lists.remove(&current);
+                self.fade_out_text_states.remove(&current);
+                self.image_effect_states.remove(&current);
                 let lowered = removed_widget.name.to_ascii_lowercase();
                 if self.name_index.get(&lowered) == Some(&current) {
                     self.name_index.remove(&lowered);
