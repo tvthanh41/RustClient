@@ -126,6 +126,7 @@ pub(crate) struct BattlefieldUiState {
     last_move_dir64: Option<u8>,
     last_turn_dir64: Option<u8>,
     active_mouse_binding: Option<MouseBindingKind>,
+    // TODO(FEAT-15-38-04): replace local bool with server-acked state once U-1 wire opcodes exist.
     weapon_effect_active: bool,
 }
 
@@ -406,7 +407,7 @@ impl ParityScreenModule for BattlefieldUiState {
             ScriptHostCommand::TurnTo(dir64) => self.execute_turn_to(*dir64, ctx),
             ScriptHostCommand::MouseAction(kind) => self.execute_mouse_action(*kind, ctx),
             ScriptHostCommand::WeaponEffectActive => {
-                // TODO(FEAT-23-STAGE2): forward weapon-effect visibility toggle to render pipeline.
+                // TODO(FEAT-15-38-04): blocked on U-1 (OperationRequest 0x37/0x39/0x3a wire opcodes & S2C ack); 3D glow owned by R-15A.
                 self.weapon_effect_active = !self.weapon_effect_active;
                 true
             }
@@ -1045,5 +1046,38 @@ mod tests {
             dispatcher.encode_c2s(&expected).unwrap().as_ref(),
             [0x2b, 0x06, 0x00, 0x00, 0x00, 0x00, 0x02]
         );
+    }
+
+    #[test]
+    fn weapon_effect_active_stop_deferred_guard_emits_no_unverified_packets() {
+        let Some(mut session) = test_session() else {
+            return;
+        };
+        let mut state = BattlefieldUiState::default();
+        let mut docs = Vec::new();
+        state.default_layouts(&mut docs);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: None,
+            audio: None,
+            last_cursor: PointI::default(),
+            now_ms: 10,
+        };
+
+        assert!(!state.weapon_effect_active());
+        assert!(state.handle_script_command(&ScriptHostCommand::WeaponEffectActive, &mut ctx));
+        assert!(state.weapon_effect_active());
+        assert!(ctx.session.drain_outbound_packets().is_empty());
+
+        assert!(state.handle_script_command(&ScriptHostCommand::WeaponEffectActive, &mut ctx));
+        assert!(!state.weapon_effect_active());
+        assert!(ctx.session.drain_outbound_packets().is_empty());
     }
 }
