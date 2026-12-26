@@ -266,7 +266,15 @@ fn visibility_policy_preserves_concealment_and_team_precedence() {
     let k3004 = world.get_by_dw_id(3004).unwrap();
 
     // 1. `0x25` flags2 sets `attr_c1 & 0x2` -> concealed & hidden from viewer.
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 2001, 0, 0x0001, 10);
+    npc_pos_min(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        2001,
+        1 << 4,
+        0x0001,
+        10,
+    );
     assert!(is_entity_concealed(&world, k2001));
     assert_eq!(
         world.evaluate_visibility(k2001),
@@ -274,7 +282,15 @@ fn visibility_policy_preserves_concealment_and_team_precedence() {
     );
 
     // 2. `0x25` flags2 sets `attr_c1 & 0x4000` + `mode_val = 5` -> concealed & hidden when viewer mode_val = 0.
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 2003, 0, 5 << 1, 11);
+    npc_pos_min(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        2003,
+        1 << 4,
+        5 << 1,
+        11,
+    );
     assert!(is_entity_concealed(&world, k2003));
     assert_eq!(
         world.evaluate_visibility(k2003),
@@ -282,7 +298,15 @@ fn visibility_policy_preserves_concealment_and_team_precedence() {
     );
 
     // 3. Master recursion: concealed master 3001 conceals unconcealed pet 3002; removing 3001 falls through.
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 3001, 0, 0x0001, 12);
+    npc_pos_min(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        3001,
+        1 << 4,
+        0x0001,
+        12,
+    );
     assert!(is_entity_concealed(&world, k3001));
     assert!(is_entity_concealed(&world, k3002));
     assert_eq!(
@@ -345,17 +369,41 @@ fn visibility_policy_preserves_concealment_and_team_precedence() {
     );
     world.get_mut(local_key).unwrap().attr_c1 &= !0x0002;
 
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 2002, 0, 0x0001, 15);
+    npc_pos_min(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        2002,
+        1 << 4,
+        0x0001,
+        15,
+    );
     assert_eq!(
         world.evaluate_visibility_for_viewer(Some(k2002), k2002),
         VisibilityOutcome::Decided(EntityVisibility::BOTH)
     );
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 3003, 0, 0x0001, 16);
+    npc_pos_min(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        3003,
+        1 << 4,
+        0x0001,
+        16,
+    );
     assert_eq!(
         world.evaluate_visibility(k3003),
         VisibilityOutcome::Decided(EntityVisibility::BOTH)
     );
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 3004, 0, 0x0001, 17);
+    npc_pos_min(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        3004,
+        1 << 4,
+        0x0001,
+        17,
+    );
     world.get_mut(k3003).unwrap().master.dw_id = 3004;
     assert_eq!(
         world.evaluate_visibility_for_viewer(Some(k3003), k3004),
@@ -407,7 +455,15 @@ fn visibility_policy_preserves_concealment_and_team_precedence() {
     );
     let k4001 = world.get_by_dw_id(4001).expect("provisional 4001");
     assert_eq!(world.counterpart_for(k4001), CounterpartLookup::Unavailable);
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 4001, 0, 0x0001, 21);
+    npc_pos_min(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        4001,
+        1 << 4,
+        0x0001,
+        21,
+    );
     deliver_wire(
         &mut dispatcher,
         &mut sync,
@@ -421,22 +477,38 @@ fn visibility_policy_preserves_concealment_and_team_precedence() {
     ));
 
     // 8. `0x004ae2b0`-guarded `mode_val` equality (`attr_c1 == 0x4000`, nonzero matching mode_val).
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 1001, 0, 5 << 1, 23);
+    npc_pos_min(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        1001,
+        1 << 4,
+        5 << 1,
+        23,
+    );
     assert!(mode_fallback_allowed(world.get(k2003).unwrap()));
     assert_eq!(
         world.evaluate_visibility(k2003),
         VisibilityOutcome::Decided(EntityVisibility::BOTH)
     );
     // Mismatched viewer mode_val -> HIDDEN.
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 1001, 0, 6 << 1, 24);
+    npc_pos_min(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        1001,
+        1 << 4,
+        6 << 1,
+        24,
+    );
     assert_eq!(
         world.evaluate_visibility(k2003),
         VisibilityOutcome::Decided(EntityVisibility::HIDDEN)
     );
     // Target `mode_val == 0` with `0x4000` still set -> HIDDEN even when viewer mode_val == 0.
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 2003, 0, 0, 25);
+    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 2003, 1 << 4, 0, 25);
     world.get_mut(k2003).unwrap().attr_c1 = 0x4000;
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 1001, 0, 0, 26);
+    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 1001, 1 << 4, 0, 26);
     assert_eq!(
         world.evaluate_visibility(k2003),
         VisibilityOutcome::Decided(EntityVisibility::HIDDEN)
@@ -447,18 +519,34 @@ fn visibility_policy_preserves_concealment_and_team_precedence() {
         &mut sync,
         &mut world,
         2003,
-        0,
+        1 << 4,
         (5 << 1) | 1,
         27,
     );
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 1001, 0, 5 << 1, 28);
+    npc_pos_min(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        1001,
+        1 << 4,
+        5 << 1,
+        28,
+    );
     assert!(!mode_fallback_allowed(world.get(k2003).unwrap()));
     assert_eq!(
         world.evaluate_visibility(k2003),
         VisibilityOutcome::Decided(EntityVisibility::HIDDEN)
     );
     // `attr_c2 & 1 != 0` also blocks mode fallback (`0x004ae2ff..0x004ae309`).
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 2003, 0, 5 << 1, 29);
+    npc_pos_min(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        2003,
+        1 << 4,
+        5 << 1,
+        29,
+    );
     world.get_mut(k2003).unwrap().attr_c2 = 0x0001;
     assert!(!mode_fallback_allowed(world.get(k2003).unwrap()));
     world.get_mut(k2003).unwrap().attr_c2 = 0;
@@ -482,15 +570,39 @@ fn visibility_policy_preserves_concealment_and_team_precedence() {
         world.local_team_membership(2002),
         TeamMembership::Unavailable
     );
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 2002, 0, 0x0001, 34);
+    npc_pos_min(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        2002,
+        1 << 4,
+        0x0001,
+        34,
+    );
     assert_eq!(
         world.evaluate_visibility(k2002_re),
         VisibilityOutcome::ConservativeUnknown {
             reason: "local team roster authority unavailable",
         }
     );
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 2003, 0, 5 << 1, 35);
-    npc_pos_min(&mut dispatcher, &mut sync, &mut world, 1001, 0, 5 << 1, 36);
+    npc_pos_min(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        2003,
+        1 << 4,
+        5 << 1,
+        35,
+    );
+    npc_pos_min(
+        &mut dispatcher,
+        &mut sync,
+        &mut world,
+        1001,
+        1 << 4,
+        5 << 1,
+        36,
+    );
     assert_eq!(
         world.evaluate_visibility(k2003_re),
         VisibilityOutcome::Decided(EntityVisibility::BOTH)

@@ -146,7 +146,7 @@ fn pos_min_flag_packet(
     flag_40000: bool,
     flag_8000000: bool,
 ) -> ServerPacket {
-    let mut flags1 = u16::from(camp & 0x7);
+    let mut flags1 = u16::from(camp & 0x7) | (1 << 4);
     if flag_8000000 {
         flags1 |= 1 << 5;
     }

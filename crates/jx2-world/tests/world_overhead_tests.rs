@@ -695,7 +695,7 @@ fn health_descriptor_clamps_and_styles_boundaries() {
             3250,
             6450,
             raw_life,
-            0,
+            1 << 4,
             0,
             11 + (idx as u64) * 2,
         );
@@ -752,7 +752,7 @@ fn health_descriptor_clamps_and_styles_boundaries() {
         3250,
         6450,
         150,
-        0,
+        1 << 4,
         0,
         31,
     );
