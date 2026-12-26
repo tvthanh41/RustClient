@@ -3,6 +3,7 @@ mod book;
 mod catalog;
 pub mod craft;
 pub mod enhance;
+pub mod equip_feed;
 mod equip_shop;
 mod equipment;
 mod inventory;
@@ -50,6 +51,15 @@ pub use enhance::{
     TWIN_DIAGRAM_TAB_PATH, WEAPON_EFFECT_ACTIVE_INFO_TAB_PATH,
     WEAPON_EFFECT_ATTRIBUTE_MATCH_TAB_PATH, WEAPON_EFFECT_ATTRIBUTE_TAB_PATH,
     WEAPON_EFFECT_DISPLAY_INFO_TAB_PATH, WEAPON_EFFECT_TAB_PATH, WEAPON_ENHANCE_TAB_PATH,
+};
+pub use equip_feed::{
+    CommonEnhanceEfFeedRow, CommonEnhanceEfResetGrowRow, CommonEnhanceEfResetRow,
+    CommonEnhanceEfResetUnlockRow, EquipEvolutionRow, EquipFeedAttrGroupRow, EquipFeedCatalog,
+    EquipFeedCatalogError, EquipFeedExpRow, EquipFeedGrowRow, EquipFeedGrowSlot,
+    EquipFeedItemCount, EquipFeedUnlockRow, EquipFeedUnlockSlot, COMMON_ENHANCE_EF_FEED_TAB_PATH,
+    COMMON_ENHANCE_EF_RESET_GROW_TAB_PATH, COMMON_ENHANCE_EF_RESET_UNLOCK_TAB_PATH,
+    EQUIP_EVOLUTION_TAB_PATH, EQUIP_FEED_ATTR_GROUP_TAB_PATH, EQUIP_FEED_EXP_TAB_PATH,
+    EQUIP_FEED_GROW_TAB_PATH, EQUIP_FEED_UNLOCK_TAB_PATH,
 };
 pub use equip_shop::{
     EquipShopCatalog, EquipShopCatalogError, EquipShopDef, EquipShopExchange, EquipShopGood,

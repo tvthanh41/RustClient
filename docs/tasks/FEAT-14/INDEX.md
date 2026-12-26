@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 32 | 20 | 0 | 12 |
+| 32 | 21 | 0 | 11 |
 
 | Task | Title | Complexity | Status | Depends on |
 | --- | --- | :---: | --- | --- |
@@ -29,7 +29,7 @@
 | [TASK-14-11-02](Task-14-11-02.md) | Wire F4 Ext-Bag (`0x0fd2045a`) Paging (`BtnPrevPage`, `BtnNextPage`, `TxtPageIndex`) (`Origin: R-04`) | Medium | [ ] Planned | [TASK-14-11-01](Task-14-11-01.md) |
 | [TASK-14-12-01](Task-14-12-01.md) | Unify `EnhanceCatalog`/`ItemAttributeTables` VFS Loaders & Add `EquipRecycleTable::from_vfs_optional` in `jx2-item` (`Origin: R-07`) | Medium | [x] Completed | — |
 | [TASK-14-12-02](Task-14-12-02.md) | Wire `EquipRecycleTable`/`EnhanceCatalog` into `GameSession` & Tooltip Metadata (`can_split`, `expire_time`, `bagua_suit_id`) (`Origin: R-07`) | Medium | [ ] Planned | [TASK-14-11-02](Task-14-11-02.md), [TASK-14-12-01](Task-14-12-01.md) |
-| [TASK-14-13-01](Task-14-13-01.md) | Load `EquipFeedCatalog` (8 `equip_feed/*.txt` Tables) in `jx2-item` (`Origin: R-07`) | Medium | [ ] Planned | [TASK-14-12-01](Task-14-12-01.md) |
+| [TASK-14-13-01](Task-14-13-01.md) | Load `EquipFeedCatalog` (8 `equip_feed/*.txt` Tables) in `jx2-item` (`Origin: R-07`) | Medium | [x] Completed | [TASK-14-12-01](Task-14-12-01.md) |
 | [TASK-14-13-02](Task-14-13-02.md) | Load `ItemRuleTables` (12 `\settings\item\*` Display/Rule Tables) in `jx2-item` (`Origin: R-07`) | Medium | [ ] Planned | [TASK-14-13-01](Task-14-13-01.md) |
 | [TASK-14-14](Task-14-14.md) | Wire All 10 Unwired `CraftCatalog` Tables & Crafting/Gather/Bagua Domain Logic in `jx2-item` (`Origin: R-08A`) | Medium | [ ] Planned | [TASK-14-13-02](Task-14-13-02.md) |
 | [TASK-14-15-01](Task-14-15-01.md) | Wire Storage & F4/Ext-Bag Stack Split (`KUiTradeConfirmSeparate`), Storage `BtnHelp` & `BtnSortOut` Gate (`Origin: R-08B`) | High | [ ] Planned | [TASK-14-11-02](Task-14-11-02.md), [TASK-14-12-02](Task-14-12-02.md) |
