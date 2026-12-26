@@ -24,34 +24,19 @@ impl ItemGridCoord {
     }
 }
 
-/// Item sync with opaque trailing bytes. Legacy anchors: 0x0040eb38 and 0x004e6626.
+/// Item sync with trailing custom bytes (`S2C 0x31`, `z_unpacked.exe 0x004e6450`).
+/// See `docs/evidence/s2c-opcode-and-opaque-tail-parity.md` §1 Claim 3.
 ///
-/// Base size: **97 bytes** (`0x61`), plus optional opaque trailing bytes (`custom_tail`).
-/// - `+0x00`: `u8 opcode = 0x31`
-/// - `+0x01..+0x05`: `u32 wLength` (`total_len - 1`, Little-Endian)
-/// - `+0x05..+0x09`: `u32 item_id`
-/// - `+0x09`: `u8 genre`
-/// - `+0x0a`: `u8 detail`
-/// - `+0x0b..+0x0d`: `u16 particular`
-/// - `+0x0d..+0x11`: `u32 level`
-/// - `+0x11`: `u8 series`
-/// - `+0x12..+0x16`: `u32 luck`
-/// - `+0x16..+0x1c`: `[u16; 3] magic_level`
-/// - `+0x1c..+0x22`: `[u16; 3] magic_value`
-/// - `+0x22..+0x26`: `u32 bit_flags`
-/// - `+0x26`: `u8 enhance`
-/// - `+0x27..+0x29`: `u16 max_durability` (`KItem+0x66`)
-/// - `+0x29..+0x2b`: `u16 cur_durability` (`KItem+0x72`)
-/// - `+0x2b..+0x2d`: `u16 stack_count`
-/// - `+0x2d..+0x2f`: `u16 max_stack_count`
-/// - `+0x2f..+0x33`: `u32 expire_time`
-/// - `+0x33..+0x37`: `u32 price`
-/// - `+0x37`: `u8 padding_37`
-/// - `+0x38..+0x54`: `[u8; 28] generator_param`
-/// - `+0x54..+0x58`: `u32 random_seed`
-/// - `+0x58..+0x5e`: `[u8; 6] extra_param`
+/// Base size: **97 bytes** (`0x61`), plus optional trailing bytes (`custom_tail`).
+/// - `+0x29..+0x2b`: `u16 cur_durability` (stack count for `genre != 0`, `KItem+0x72`)
+/// - `+0x2b..+0x2d`: `u16 lingqi` (or suit ID hi/lo half when `bit_flags & 0x10000 != 0`)
+/// - `+0x2d..+0x2f`: `u16 max_lingqi` (or suit ID hi/lo half when `bit_flags & 0x10000 != 0`)
+/// - `+0x37`: `u8 timeout_flag` (nonzero -> `0x0052ee20` -> `0x004b3a00(item, 0x4888a6ff)`, else `0`, at `[item+0xc18]`)
+/// - `+0x38..+0x54`: `[u8; 28] generator_param` (raw array; no field-level consumer in `0x004e6450`)
+/// - `+0x54..+0x58`: `u32 expiration_timeout` (`0x004b3a00(item, DWORD [pkt+0x54])` at `[item+0xc18]`)
+/// - `+0x58..+0x5e`: `[u8; 6] extra_param` (raw array; no field-level consumer in `0x004e6450`)
 /// - `+0x5e..+0x61`: `coord: ItemGridCoord` (room, x, y)
-/// - `+0x61..`: `custom_tail: Vec<u8>` (opaque trailing bytes)
+/// - `+0x61..`: `custom_tail: Vec<u8>` (formatted into `[item+0xbe8]` via `0x004b39b0`)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct S2cItemSync {
     pub item_id: u32,
@@ -67,16 +52,22 @@ pub struct S2cItemSync {
     pub enhance: u8,
     pub max_durability: u16,
     pub cur_durability: u16,
-    pub stack_count: u16,
-    pub max_stack_count: u16,
+    /// Wire `+0x2b..+0x2d`: lingqi (or suit ID hi/lo half when `bit_flags & 0x10000 != 0`).
+    pub lingqi: u16,
+    /// Wire `+0x2d..+0x2f`: max lingqi (or suit ID hi/lo half when `bit_flags & 0x10000 != 0`).
+    pub max_lingqi: u16,
     pub expire_time: u32,
     pub price: u32,
-    pub padding_37: u8,
+    /// Wire `+0x37`: nonzero sets `[item+0xc18]` via `0x0052ee20 -> 0x004b3a00(item, 0x4888a6ff)`, else `0`.
+    pub timeout_flag: u8,
+    /// Wire `+0x38..+0x54`: raw generator parameters (no field-level consumer in `0x004e6450`).
     pub generator_param: [u8; 28],
-    pub random_seed: u32,
+    /// Wire `+0x54..+0x58`: expiration/timeout written via `0x004b3a00` to `[item+0xc18]`.
+    pub expiration_timeout: u32,
+    /// Wire `+0x58..+0x5e`: raw extra parameters (no field-level consumer in `0x004e6450`).
     pub extra_param: [u8; 6],
     pub coord: ItemGridCoord,
-    /// Raw bytes beginning at frame offset 0x61. Legacy anchor: 0x0064bd5f.
+    /// Wire `+0x61..`: trailing bytes formatted into `[item+0xbe8]` via `0x004b39b0`.
     pub custom_tail: Vec<u8>,
 }
 
@@ -110,13 +101,13 @@ impl S2cItemSync {
             enhance: 0,
             max_durability: 100,
             cur_durability: 100,
-            stack_count: 1,
-            max_stack_count: 1,
+            lingqi: 1,
+            max_lingqi: 1,
             expire_time: 0,
             price: 0,
-            padding_37: 0,
+            timeout_flag: 0,
             generator_param: [0; 28],
-            random_seed: 0,
+            expiration_timeout: 0,
             extra_param: [0; 6],
             coord,
             custom_tail: Vec::new(),
@@ -158,13 +149,13 @@ impl EncodePacket for S2cItemSync {
         writer.write_u8(self.enhance);
         writer.write_u16_le(self.max_durability);
         writer.write_u16_le(self.cur_durability);
-        writer.write_u16_le(self.stack_count);
-        writer.write_u16_le(self.max_stack_count);
+        writer.write_u16_le(self.lingqi);
+        writer.write_u16_le(self.max_lingqi);
         writer.write_u32_le(self.expire_time);
         writer.write_u32_le(self.price);
-        writer.write_u8(self.padding_37);
+        writer.write_u8(self.timeout_flag);
         writer.write_fixed_array(self.generator_param);
-        writer.write_u32_le(self.random_seed);
+        writer.write_u32_le(self.expiration_timeout);
         writer.write_fixed_array(self.extra_param);
         writer.write_u8(self.coord.room);
         writer.write_u8(self.coord.x);
@@ -205,13 +196,13 @@ impl DecodePacket for S2cItemSync {
         let enhance = reader.read_u8()?;
         let max_durability = reader.read_u16_le()?;
         let cur_durability = reader.read_u16_le()?;
-        let stack_count = reader.read_u16_le()?;
-        let max_stack_count = reader.read_u16_le()?;
+        let lingqi = reader.read_u16_le()?;
+        let max_lingqi = reader.read_u16_le()?;
         let expire_time = reader.read_u32_le()?;
         let price = reader.read_u32_le()?;
-        let padding_37 = reader.read_u8()?;
+        let timeout_flag = reader.read_u8()?;
         let generator_param: [u8; 28] = reader.read_fixed_array()?;
-        let random_seed = reader.read_u32_le()?;
+        let expiration_timeout = reader.read_u32_le()?;
         let extra_param: [u8; 6] = reader.read_fixed_array()?;
         let room = reader.read_u8()?;
         let x = reader.read_u8()?;
@@ -234,13 +225,13 @@ impl DecodePacket for S2cItemSync {
             enhance,
             max_durability,
             cur_durability,
-            stack_count,
-            max_stack_count,
+            lingqi,
+            max_lingqi,
             expire_time,
             price,
-            padding_37,
+            timeout_flag,
             generator_param,
-            random_seed,
+            expiration_timeout,
             extra_param,
             coord: ItemGridCoord::new(room, x, y),
             custom_tail,

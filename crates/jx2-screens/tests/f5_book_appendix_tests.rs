@@ -251,8 +251,8 @@ fn make_book_sync(
     ];
     pkt.max_durability = slots[0];
     pkt.cur_durability = slots[1];
-    pkt.stack_count = slots[2];
-    pkt.max_stack_count = slots[3];
+    pkt.lingqi = slots[2];
+    pkt.max_lingqi = slots[3];
     pkt
 }
 

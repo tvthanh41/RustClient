@@ -26,12 +26,13 @@ fn test_item_sync_roundtrip_fixed_97_bytes() {
     item.enhance = 7; // +7
     item.cur_durability = 85;
     item.max_durability = 100;
-    item.stack_count = 1;
-    item.max_stack_count = 1;
+    item.lingqi = 12;
+    item.max_lingqi = 24;
     item.expire_time = 1750000000;
     item.price = 50000;
+    item.timeout_flag = 1;
     item.generator_param = [0x5a; 28];
-    item.random_seed = 0x12345678;
+    item.expiration_timeout = 0x1234_5678;
     item.extra_param = [1, 2, 3, 4, 5, 6];
 
     assert_eq!(item.opcode(), 0x31);
@@ -55,6 +56,10 @@ fn test_item_sync_roundtrip_fixed_97_bytes() {
     assert_eq!(bytes[0x26], 7); // Enhance +7
     assert_eq!(&bytes[0x27..0x29], &100u16.to_le_bytes()); // max_durability
     assert_eq!(&bytes[0x29..0x2b], &85u16.to_le_bytes()); // cur_durability
+    assert_eq!(&bytes[0x2b..0x2d], &12u16.to_le_bytes()); // lingqi
+    assert_eq!(&bytes[0x2d..0x2f], &24u16.to_le_bytes()); // max_lingqi
+    assert_eq!(bytes[0x37], 1); // timeout_flag
+    assert_eq!(&bytes[0x54..0x58], &0x1234_5678u32.to_le_bytes()); // expiration_timeout
     assert_eq!(bytes[0x5e], 1); // Room
     assert_eq!(bytes[0x5f], 4); // X
     assert_eq!(bytes[0x60], 2); // Y

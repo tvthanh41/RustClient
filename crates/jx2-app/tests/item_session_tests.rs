@@ -1160,8 +1160,8 @@ fn equipped_book_view_and_s2c_0x43_identify_update() {
     ];
     book_pkt.max_durability = 1;
     book_pkt.cur_durability = 2;
-    book_pkt.stack_count = 3;
-    book_pkt.max_stack_count = 4;
+    book_pkt.lingqi = 3;
+    book_pkt.max_lingqi = 4;
     feed_s2c(&mut session, &ServerPacket::ItemSync(Box::new(book_pkt)));
 
     // Populate the book's skill level in local_skills when miji_skill_id > 0.
@@ -1272,8 +1272,8 @@ fn equipped_book_view_and_s2c_0x43_identify_update() {
     );
     sub_pkt.max_durability = 0;
     sub_pkt.cur_durability = 0;
-    sub_pkt.stack_count = 0;
-    sub_pkt.max_stack_count = 0;
+    sub_pkt.lingqi = 0;
+    sub_pkt.max_lingqi = 0;
     feed_s2c(&mut session, &ServerPacket::ItemSync(Box::new(sub_pkt)));
 
     let sub_view = session
@@ -1335,8 +1335,8 @@ fn equipped_book_view_applies_s2c_0x34_tag_0x70_attr_0x18a_bonus() {
     ];
     book_pkt.max_durability = 1;
     book_pkt.cur_durability = 2;
-    book_pkt.stack_count = 3;
-    book_pkt.max_stack_count = 4;
+    book_pkt.lingqi = 3;
+    book_pkt.max_lingqi = 4;
     feed_s2c(
         &mut session,
         &ServerPacket::ItemSync(Box::new(book_pkt.clone())),
