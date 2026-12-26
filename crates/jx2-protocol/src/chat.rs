@@ -681,6 +681,31 @@ pub enum S2cNewTongHandler {
         timestamp_or_id: u32,
         message: String,
     },
+    /// `0x0a` (`z_unpacked.exe 0x005a4400`, 39 B): approve/reject registration.
+    ApproveRegister {
+        result: u8,
+        name: String,
+    },
+    /// `0x0e` (`z_unpacked.exe 0x005a45d0`, 38 B): guild master demise target.
+    MasterDemise {
+        name: String,
+    },
+    /// `0x18` (`z_unpacked.exe 0x005a48d0`, 6 B): duty agent removed.
+    RemoveDutyAgent,
+    /// `0x30` (`z_unpacked.exe 0x005a5530`, 14 B, CDC `0x66`): active totem state.
+    Totem {
+        totem_id: u32,
+        totem_param: u32,
+    },
+    /// `0x36` (`z_unpacked.exe 0x005a5250`, 26 B): 5 totem material counters.
+    TotemMaterial {
+        materials: [u32; 5],
+    },
+    /// Binary-verified no-ops (`0x04` `0x5a3960`, `0x13` `0x5a46b0`, `0x21` `0x5a4ed0`, `0x22` `0x5a4ef0`, `0x23` `0x5a3980`).
+    BinaryNoOp {
+        sub_cmd: u8,
+        payload: Vec<u8>,
+    },
     UnknownSub {
         sub_cmd: u8,
         payload: Vec<u8>,
@@ -710,6 +735,12 @@ impl S2cNewTongHandler {
     pub const MEMBER_LIVENESS_SUB: u8 = 0x32;
     pub const ALL_EVENTS_SUB: u8 = 0x34;
     pub const NEW_EVENT_SUB: u8 = 0x35;
+    pub const APPROVE_REGISTER_SUB: u8 = 0x0a;
+    pub const MASTER_DEMISE_SUB: u8 = 0x0e;
+    pub const REMOVE_DUTY_AGENT_SUB: u8 = 0x18;
+    pub const TOTEM_SUB: u8 = 0x30;
+    pub const TOTEM_MATERIAL_SUB: u8 = 0x36;
+    pub const BINARY_NOOP_SUBS: [u8; 5] = [0x04, 0x13, 0x21, 0x22, 0x23];
     pub const MIN_SIZE: usize = 6;
     pub const MAX_SIZE: usize = 8192;
 }
@@ -955,6 +986,48 @@ impl EncodePacket for S2cNewTongHandler {
                 writer.write_u32_le(*timestamp_or_id);
                 writer.write_fixed_tcvn3_str(message, TONG_EVENT_MSG_LEN);
             }
+            Self::ApproveRegister { result, name } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 39, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::APPROVE_REGISTER_SUB);
+                writer.write_u8(*result);
+                writer.write_fixed_tcvn3_str(name, CHAR_NAME_LEN);
+            }
+            Self::MasterDemise { name } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 38, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::MASTER_DEMISE_SUB);
+                writer.write_fixed_tcvn3_str(name, CHAR_NAME_LEN);
+            }
+            Self::RemoveDutyAgent => encode_empty_sub(
+                writer,
+                Self::OPCODE,
+                Self::REMOVE_DUTY_AGENT_SUB,
+                Self::MAX_SIZE,
+            )?,
+            Self::Totem {
+                totem_id,
+                totem_param,
+            } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 14, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::TOTEM_SUB);
+                writer.write_u32_le(*totem_id);
+                writer.write_u32_le(*totem_param);
+            }
+            Self::TotemMaterial { materials } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 26, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::TOTEM_MATERIAL_SUB);
+                for &val in materials {
+                    writer.write_u32_le(val);
+                }
+            }
+            Self::BinaryNoOp { sub_cmd, payload } => {
+                writer.write_s2c_variable_u32_header(
+                    Self::OPCODE,
+                    6 + payload.len(),
+                    Some(Self::MAX_SIZE),
+                )?;
+                writer.write_u8(*sub_cmd);
+                writer.write_bytes(payload);
+            }
             Self::UnknownSub { sub_cmd, payload } => {
                 writer.write_s2c_variable_u32_header(
                     Self::OPCODE,
@@ -1181,6 +1254,46 @@ impl DecodePacket for S2cNewTongHandler {
                     message: reader.read_fixed_tcvn3_str(TONG_EVENT_MSG_LEN)?,
                 })
             }
+            Self::APPROVE_REGISTER_SUB => {
+                check_exact_len(Self::OPCODE, 39, total_len)?;
+                Ok(Self::ApproveRegister {
+                    result: reader.read_u8()?,
+                    name: reader.read_fixed_tcvn3_str(CHAR_NAME_LEN)?,
+                })
+            }
+            Self::MASTER_DEMISE_SUB => {
+                check_exact_len(Self::OPCODE, 38, total_len)?;
+                Ok(Self::MasterDemise {
+                    name: reader.read_fixed_tcvn3_str(CHAR_NAME_LEN)?,
+                })
+            }
+            Self::REMOVE_DUTY_AGENT_SUB => {
+                check_exact_len(Self::OPCODE, 6, total_len)?;
+                Ok(Self::RemoveDutyAgent)
+            }
+            Self::TOTEM_SUB => {
+                check_exact_len(Self::OPCODE, 14, total_len)?;
+                Ok(Self::Totem {
+                    totem_id: reader.read_u32_le()?,
+                    totem_param: reader.read_u32_le()?,
+                })
+            }
+            Self::TOTEM_MATERIAL_SUB => {
+                check_exact_len(Self::OPCODE, 26, total_len)?;
+                Ok(Self::TotemMaterial {
+                    materials: [
+                        reader.read_u32_le()?,
+                        reader.read_u32_le()?,
+                        reader.read_u32_le()?,
+                        reader.read_u32_le()?,
+                        reader.read_u32_le()?,
+                    ],
+                })
+            }
+            0x04 | 0x13 | 0x21 | 0x22 | 0x23 => Ok(Self::BinaryNoOp {
+                sub_cmd,
+                payload: reader.read_bytes(total_len - 6)?.to_vec(),
+            }),
             _ => {
                 let payload = reader.read_bytes(total_len - 6)?.to_vec();
                 Ok(Self::UnknownSub { sub_cmd, payload })
