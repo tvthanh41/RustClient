@@ -284,6 +284,7 @@ fn classify_open_and_switch_targets_cover_all_variants_case_insensitively() {
     assert_eq!(classify_open_target("enhance"), OpenTarget::Enhance);
     assert_eq!(classify_open_target("crafting"), OpenTarget::Crafting);
     assert_eq!(classify_open_target("ibshop"), OpenTarget::IbShop);
+    assert_eq!(classify_open_target("equipshop"), OpenTarget::Unsupported);
     assert_eq!(classify_open_target("meridian"), OpenTarget::Meridian);
     assert_eq!(classify_open_target("leftpearl"), OpenTarget::LeftPearl);
     assert_eq!(classify_open_target("paradeitem"), OpenTarget::ParadeItem);
