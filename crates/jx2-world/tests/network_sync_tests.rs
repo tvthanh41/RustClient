@@ -9,8 +9,9 @@ use jx2_protocol::npc::{
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_world::{
-    FiveElementSeries, LocalPlayerEffectState, NpcDoing, NpcKind, NpcTemplate, NpcTemplateTable,
-    RegionCoord, SkillDef, WorldState, WorldSyncHandler, DEATH_PRESERVED_STATUS_ID_RANGE,
+    CharmState, FiveElementSeries, LocalPlayerEffectState, NpcDoing, NpcKind, NpcTemplate,
+    NpcTemplateTable, RegionCoord, SkillDef, WorldState, WorldSyncHandler,
+    DEATH_PRESERVED_STATUS_ID_RANGE,
 };
 
 fn test_templates() -> NpcTemplateTable {
@@ -3673,7 +3674,7 @@ fn parity_23_03a_sync_opcodes_tags_reborn_and_effect_seams() {
         ServerPacket::PlayerSaveBlobSync(Box::new(S2cPlayerSaveBlobSync::new(3, 4, blob))),
         4,
     );
-    assert_eq!(world.local_save_blob(3), Some(b"ABCD".as_slice()));
+    assert_eq!(world.collection_slot(3), Some(b"ABCD".as_slice()));
 
     let mut head = [0u8; 20];
     head[0..4].copy_from_slice(&123i32.to_le_bytes());
@@ -3690,7 +3691,14 @@ fn parity_23_03a_sync_opcodes_tags_reborn_and_effect_seams() {
         4,
     );
     assert_eq!(world.get(local_key).unwrap().charm, 55);
-    assert_eq!(world.local_reborn_attr_tails(), (123, 0, 0x05f5_e0ff, 9999));
+    assert_eq!(
+        world.local_charm_state(),
+        CharmState {
+            categories: [123, 0, 0x05f5_e0ff, 0, 0],
+            total: 55,
+            rank: 9999,
+        }
+    );
 
     // 5. S2C 0x26 KnockBack/Drag ignore MPS target coords and S2C 0x27 newly mapped states (no unhandled bump).
     deliver(
@@ -3799,7 +3807,7 @@ fn parity_23_03a_review_fixes_regression() {
     let mut handler = WorldSyncHandler::default();
 
     // Finding 5: S2C 0x41 arriving before S2C 0x23 mirrors onto bound entity,
-    // and unbind(true) clears local_faction, local_save_blobs, local_reborn_attr_tails, loaded_local_effect_3e.
+    // and unbind(true) clears local_faction, collection_slots, local_charm_state, loaded_local_effect_3e.
     deliver(
         &mut world,
         &mut handler,
@@ -3824,8 +3832,8 @@ fn parity_23_03a_review_fixes_regression() {
 
     world.unbind_local_player_counterpart(true);
     assert_eq!(world.local_faction(), None);
-    assert_eq!(world.local_save_blob(1), None);
-    assert_eq!(world.local_reborn_attr_tails(), (0, 0, 0, 0));
+    assert_eq!(world.collection_slot(1), None);
+    assert_eq!(world.local_charm_state(), CharmState::default());
     assert!(world.active_local_effect_resource_ids().is_empty());
 
     // Re-bind local player for remaining checks.

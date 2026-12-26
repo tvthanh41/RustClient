@@ -374,6 +374,32 @@ pub struct LocalCombatAttributes {
     pub element_defend: [i32; 5],
 }
 
+/// Fixed slot count and per-slot byte cap for `KPlayerCollection` (`KPlayer+0x13658 + (slot << 10)`).
+/// See docs/evidence/character-progression-systems-parity.md (§1.1).
+pub const COLLECTION_SLOT_COUNT: usize = 6;
+pub const COLLECTION_SLOT_MAX_BYTES: usize = 0x400;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MeridianState {
+    pub level: i32,
+    pub zhen_qi: i32,
+    pub node_levels: [i32; 4],
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FairState {
+    pub level: i32,
+    pub star: i32,
+    pub status: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CharmState {
+    pub categories: [u32; 5],
+    pub total: u32,
+    pub rank: u32,
+}
+
 /// Authoritative client-side world simulation state holding all active world entities.
 pub struct WorldState {
     entities: SlotMap<EntityKey, WorldEntity>,
@@ -424,8 +450,12 @@ pub struct WorldState {
     local_task_0x602: Option<i32>,
     local_reborn_hi: Option<(u8, u8)>,
     local_faction: Option<u8>,
-    local_save_blobs: HashMap<u8, Vec<u8>>,
-    local_reborn_attr_tails: (i32, i32, i32, i32),
+    local_momentum: u32,
+    pending_momentum_notifications: Vec<u32>,
+    local_meridian: MeridianState,
+    local_fair: FairState,
+    collection_slots: [Vec<u8>; COLLECTION_SLOT_COUNT],
+    local_charm_state: CharmState,
     entity_attrs: HashMap<EntityKey, HashMap<u32, i32>>,
     state_effects_ac0: HashMap<EntityKey, BTreeSet<i32>>,
     state_effects_ae0: HashMap<EntityKey, BTreeSet<i32>>,
@@ -484,8 +514,12 @@ impl WorldState {
             local_task_0x602: None,
             local_reborn_hi: None,
             local_faction: None,
-            local_save_blobs: HashMap::new(),
-            local_reborn_attr_tails: (0, 0, 0, 0),
+            local_momentum: 0,
+            pending_momentum_notifications: Vec::new(),
+            local_meridian: MeridianState::default(),
+            local_fair: FairState::default(),
+            collection_slots: std::array::from_fn(|_| Vec::new()),
+            local_charm_state: CharmState::default(),
             entity_attrs: HashMap::new(),
             state_effects_ac0: HashMap::new(),
             state_effects_ae0: HashMap::new(),
@@ -1709,8 +1743,14 @@ impl WorldState {
             self.local_task_0x602 = None;
             self.local_reborn_hi = None;
             self.local_faction = None;
-            self.local_save_blobs.clear();
-            self.local_reborn_attr_tails = (0, 0, 0, 0);
+            self.local_momentum = 0;
+            self.pending_momentum_notifications.clear();
+            self.local_meridian = MeridianState::default();
+            self.local_fair = FairState::default();
+            for slot in &mut self.collection_slots {
+                slot.clear();
+            }
+            self.local_charm_state = CharmState::default();
             self.loaded_local_effect_3e = None;
         }
         self.reconcile_local_skills_owner(Some(expected_dw_id));
@@ -1746,8 +1786,14 @@ impl WorldState {
             self.local_task_0x602 = None;
             self.local_reborn_hi = None;
             self.local_faction = None;
-            self.local_save_blobs.clear();
-            self.local_reborn_attr_tails = (0, 0, 0, 0);
+            self.local_momentum = 0;
+            self.pending_momentum_notifications.clear();
+            self.local_meridian = MeridianState::default();
+            self.local_fair = FairState::default();
+            for slot in &mut self.collection_slots {
+                slot.clear();
+            }
+            self.local_charm_state = CharmState::default();
             self.loaded_local_effect_3e = None;
             self.reconcile_local_skills_owner(None);
         }
@@ -2368,26 +2414,98 @@ impl WorldState {
             .map_or(0, |entity| entity.collection_coin)
     }
 
-    /// Stores a variable-length save blob for `category` synced by `S2C 0x92`.
-    pub fn set_local_save_blob(&mut self, category: u8, data: Vec<u8>) {
-        self.local_save_blobs.insert(category, data);
+    /// Updates local Momentum (`S2C 0x32` sub `0x32`); queues `CDC 0x0f` notification on change.
+    pub fn set_local_momentum(&mut self, value: u32) {
+        if self.local_momentum != value {
+            self.local_momentum = value;
+            self.pending_momentum_notifications.push(value);
+        }
     }
 
-    /// Retrieves a save blob stored by `S2C 0x92`.
+    #[must_use]
+    pub const fn local_momentum(&self) -> u32 {
+        self.local_momentum
+    }
+
+    pub fn drain_momentum_notifications(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.pending_momentum_notifications)
+    }
+
+    /// Read-only Momentum cast-context seam (production consumer: `TASK-13-22-02` `game_session.rs` -> `TASK-13-22-01` `validator.rs`).
+    #[must_use]
+    pub fn momentum_cast_context(&self) -> Option<i32> {
+        self.local_player.map(|_| self.local_momentum as i32)
+    }
+
+    /// Applies Meridian `KPlayerTask` (`2933`, `2934`, `2947..=2950`). Returns `true` if matched.
+    pub fn apply_meridian_task(&mut self, task_id: u32, value: i32) -> bool {
+        match task_id {
+            2933 => self.local_meridian.level = value,
+            2934 => self.local_meridian.zhen_qi = value,
+            2947..=2950 => self.local_meridian.node_levels[(task_id - 2947) as usize] = value,
+            _ => return false,
+        }
+        true
+    }
+
+    #[must_use]
+    pub const fn local_meridian(&self) -> MeridianState {
+        self.local_meridian
+    }
+
+    /// Applies Fair `KPlayerTask` (`3510`, `3230`). Returns `true` if matched.
+    pub fn apply_fair_task(&mut self, task_id: u32, value: i32) -> bool {
+        match task_id {
+            3510 => self.local_fair.level = value,
+            3230 => self.local_fair.star = value,
+            _ => return false,
+        }
+        true
+    }
+
+    /// Sets Fair status (deferred `GetGameData 0x89` / `0x004139e7` `[eax+0x36d2dc]` seam;
+    /// no production S2C caller in `TASK-11-10-02`/`03`/`TASK-15-41-01..03` yet).
+    pub fn set_fair_status(&mut self, value: u32) {
+        self.local_fair.status = value;
+    }
+
+    #[must_use]
+    pub const fn local_fair(&self) -> FairState {
+        self.local_fair
+    }
+
+    /// Stores `S2C 0x92` collection payload for `slot` (`0..6`), clamping length to `0x400` bytes.
+    pub fn set_collection_slot(&mut self, slot: u8, mut data: Vec<u8>) {
+        if let Some(dst) = self.collection_slots.get_mut(usize::from(slot)) {
+            data.truncate(COLLECTION_SLOT_MAX_BYTES);
+            *dst = data;
+        }
+    }
+
+    /// Returns stored non-empty `S2C 0x92` collection payload for `slot` (`0..6`).
+    #[must_use]
+    pub fn collection_slot(&self, slot: u8) -> Option<&[u8]> {
+        self.collection_slots
+            .get(usize::from(slot))
+            .filter(|buf| !buf.is_empty())
+            .map(Vec::as_slice)
+    }
+
+    /// Compatibility forwarding alias to [`Self::collection_slot`] for existing `jx2-screens` callers
+    /// (removable in a post-`TASK-15-41-01..03` cleanup once `jx2-screens` migrates; `TASK-15-41-01..03` does not edit `jx2-world`).
     #[must_use]
     pub fn local_save_blob(&self, category: u8) -> Option<&[u8]> {
-        self.local_save_blobs.get(&category).map(Vec::as_slice)
+        self.collection_slot(category)
     }
 
-    /// Stores clamped `S2C 0xa4` attribute counters `(head[0..3], tail)` (`0x0053d2d0`).
-    pub fn set_local_reborn_attr_tails(&mut self, vals: (i32, i32, i32, i32)) {
-        self.local_reborn_attr_tails = vals;
+    /// Stores clamped `S2C 0xa4` `KPlayerCharm` state (`0x0053d2d0`).
+    pub fn set_local_charm_state(&mut self, state: CharmState) {
+        self.local_charm_state = state;
     }
 
-    /// Clamped `S2C 0xa4` attribute counters `(head_0, head_1, head_2, tail)`.
     #[must_use]
-    pub fn local_reborn_attr_tails(&self) -> (i32, i32, i32, i32) {
-        self.local_reborn_attr_tails
+    pub const fn local_charm_state(&self) -> CharmState {
+        self.local_charm_state
     }
 
     /// Read-only view of local slot-1 player sleep-effect state (public library API for `TASK-11-06-08`).
