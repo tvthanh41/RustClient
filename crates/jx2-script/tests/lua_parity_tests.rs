@@ -587,9 +587,17 @@ fn real_pak_client_closure_scripts_load_and_invoke_functions_when_present() {
                 .read_file("\\script\\global\\collection.lua")
                 .expect("read collection.lua from script.pak");
             let mut rt = new_rt();
-            rt.load_autoexec_bytes(&bytes).expect("load collection.lua");
-            rt.exec_script("ShowHelp()").expect("invoke ShowHelp");
-            assert!(!rt.world_state().say_log.is_empty());
+            let err = rt.load_autoexec_bytes(&bytes).expect_err(
+                "shipped collection.lua has unescaped quotes on lines 28/29/38/39/48/70 and must be rejected",
+            );
+            assert!(
+                matches!(
+                    err,
+                    jx2_script::ScriptError::Lua(mlua::Error::SyntaxError { .. })
+                ),
+                "expected Lua syntax error for shipped collection.lua, got: {err}"
+            );
+            assert!(rt.world_state().say_log.is_empty());
         }
 
         {
