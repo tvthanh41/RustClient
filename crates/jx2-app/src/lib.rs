@@ -10,6 +10,7 @@ pub mod input;
 pub mod keycodes;
 pub mod news_and_sysmsg;
 pub mod npc_dialog;
+pub mod progression;
 pub mod shop;
 pub mod stall;
 pub mod storage;
@@ -44,6 +45,10 @@ pub use news_and_sysmsg::{
 pub use npc_dialog::{
     is_within_npc_talk_range, ActiveNpcDialogView, CommonInputView, CountDownDialogView,
     NpcDialogState, SayReplyMode, NPC_TALK_RANGE_MPS,
+};
+pub use progression::{
+    CharmCatalog, CharmView, FairCatalog, FairView, CHARM_LEVEL_TABLE_PATH, CHARM_RANK_TABLE_PATH,
+    FAIR_STAR_TABLE_PATH, FAIR_TABLE_PATH,
 };
 pub use shop::{
     can_repair_item, count_bag_coins, count_default_bag_coins, estimate_item_repair_price,

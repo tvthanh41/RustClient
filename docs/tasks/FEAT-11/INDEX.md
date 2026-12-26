@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 120 | 115 | 0 | 5 |
+| 120 | 116 | 0 | 4 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -168,7 +168,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | :--- | :--- | :--- |
 | [TASK-11-10-01](Task-11-10-01.md) | Add progression protocol helpers (`S2cPlayerAttrSync` Momentum, `S2cPlayerCharmSync`, `C2sCollectionOper`, `C2sNotify`/`Big`) (`Origin: R-11`) | [x] Completed |
 | [TASK-11-10-02](Task-11-10-02.md) | Wire progression domain state & S2C sync in `jx2-world` (`Momentum`, `Meridian`, `Fair`, `Collection`, `Charm`) (`Origin: R-11`) | [x] Completed |
-| [TASK-11-10-03](Task-11-10-03.md) | Wire `GameSession` progression task sync, Fair/Charm catalogs, projections & emitters (`Origin: R-11`) | [ ] Planned |
+| [TASK-11-10-03](Task-11-10-03.md) | Wire `GameSession` progression task sync, Fair/Charm catalogs, projections & emitters (`Origin: R-11`) | [x] Completed |
 
 ## Dependency and ownership navigation
 
