@@ -3,19 +3,21 @@ use std::path::Path;
 use std::sync::Arc;
 
 use jx2_app::{
-    can_repair_item, estimate_sell_price, scale_shop_silver_price, GameSession, SellQuote,
-    ShopError, ShopRepairMode,
+    can_repair_item, estimate_sell_price, scale_shop_silver_price, CoinShopError, GameSession,
+    GameSessionParityExt, ParityS2cEvent, SellQuote, ShopError, ShopRepairMode,
 };
 use jx2_item::{
-    default_profile_rooms, EquipmentSlot, ItemKey, ShopCatalog, EQUIP_SLOT_COUNT, ROOM_BAG,
-    ROOM_EQUIP, ROOM_STORAGE,
+    default_profile_rooms, EquipmentSlot, IbShopCatalog, ItemKey, ShopCatalog, EQUIP_SLOT_COUNT,
+    ROOM_BAG, ROOM_EQUIP, ROOM_STORAGE,
 };
 use jx2_nav::{MapRegionRect, ObstacleGrid};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    C2sNotifyBig, C2sNotifyEnvelope, C2sPlayerBuyCmd, C2sRepairItem, C2sSellItem, ClientPacket,
-    ItemGridCoord, ProtocolDispatcher, S2cBagSilverSync, S2cDoScript, S2cItemDurabilitySync,
-    S2cItemRemove, S2cItemSessionReset, S2cItemSync, S2cPlayerShowChat, S2cSyncWorld, ServerPacket,
+    C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sPlayerBuyCmd, C2sRepairItem, C2sSellItem,
+    ClientPacket, IbShopWireComponent, ItemGridCoord, ProtocolDispatcher, S2cBagSilverSync,
+    S2cDoScript, S2cIbShopPageEntry, S2cIbShopPageSync, S2cIbShopSortEntry, S2cIbShopSortListSync,
+    S2cItemDurabilitySync, S2cItemRemove, S2cItemSessionReset, S2cItemSync, S2cNpcTagValueSync,
+    S2cOpenIbShopSync, S2cPlayerShowChat, S2cSyncWorld, ServerPacket,
 };
 use jx2_render::{IsometricCamera, RegionCoord, WorldMpsCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -1005,4 +1007,232 @@ fn estimate_repair_price_matches_kitem_get_repair_price_formula() {
             repairable: true,
         }
     );
+}
+
+#[test]
+fn ib_shop_s2c_balance_catalog_sync_and_per_unit_checkout() {
+    let mut session = new_configured_session();
+    bind_local_player(&mut session, 701, "IbBuyer", 0);
+
+    // S2C 0x34 0x59/0x5a sets authoritative ib_gold_coin = 300.
+    feed_s2c(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 701,
+            pairs: vec![(0x59, 300), (0x5a, 0)],
+        }),
+    );
+    assert_eq!(session.local_ib_gold_coin(), 300);
+    assert_eq!(session.local_collection_coin(), 0);
+
+    // Opening queues C2S 0x26/0x23 once (deduplicated on second call).
+    session.open_ib_shop(1);
+    session.open_ib_shop(1);
+    let sent = session.drain_outbound_packets();
+    assert_eq!(
+        sent,
+        vec![ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+            C2sNotify::ib_shop_request_sorts()
+        ))]
+    );
+
+    // S2C 0x74 + S2C 0x32/0x24 update state and emit ParityS2cEvent.
+    feed_s2c(
+        &mut session,
+        &ServerPacket::IbShopSortListSync(S2cIbShopSortListSync {
+            sorts: vec![
+                S2cIbShopSortEntry {
+                    page_count: 1,
+                    name: "Hot".into(),
+                    desc: "Featured".into(),
+                },
+                S2cIbShopSortEntry {
+                    page_count: 2,
+                    name: "Gear".into(),
+                    desc: "Equipment".into(),
+                },
+            ],
+        }),
+    );
+    feed_s2c(
+        &mut session,
+        &ServerPacket::OpenIbShopSync(S2cOpenIbShopSync::new(1)),
+    );
+    let events = session.drain_parity_s2c_events();
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, ParityS2cEvent::IbShopSortListSync(p) if p.sorts.len() == 2)));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, ParityS2cEvent::OpenIbShop(p) if p.raw_value == 1)));
+
+    // Page request queues C2S 0x26/0x21 once (deduplicated on second call).
+    session.request_ib_shop_page(1, 1);
+    session.request_ib_shop_page(1, 1);
+    let sent = session.drain_outbound_packets();
+    assert_eq!(
+        sent,
+        vec![ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+            C2sNotify::ib_shop_request_page(1, 1)
+        ))]
+    );
+
+    // S2C 0x71 populates page (1, 1) with an item costing 120 Gold Coin (want_type = 10).
+    feed_s2c(
+        &mut session,
+        &ServerPacket::IbShopPageSync(S2cIbShopPageSync {
+            is_append: false,
+            sort: 1,
+            page: 1,
+            entries: vec![S2cIbShopPageEntry {
+                label_type: 0,
+                flag_b: 0,
+                name: "SyncScroll".into(),
+                desc: "Server item".into(),
+                wants: vec![IbShopWireComponent::Currency {
+                    kind: 10,
+                    count: 120,
+                }],
+                gives: vec![IbShopWireComponent::Item {
+                    genre: 2,
+                    detail: 1,
+                    particular: 50001,
+                    count: 1,
+                    param: 0,
+                    time_limit: 0,
+                    exp_mul: 0,
+                    jinjuan_mul: 0,
+                }],
+            }],
+        }),
+    );
+
+    let view = session.ib_shop_view();
+    assert!(view.is_open);
+    assert_eq!(view.sorts.len(), 2);
+    assert_eq!(view.available_pages, vec![1, 2]);
+    assert_eq!(view.page_items.len(), 1);
+    assert_eq!(view.page_items[0].name, "SyncScroll");
+    assert_eq!(view.page_items[0].want_count, 120);
+
+    // Buying 2 emits 2 individual C2S 0x55/0x00 packets with param2 = 120.
+    let pkts = session
+        .ib_shop_checkout(1, 1, 0, 2, 1_700_000_000)
+        .expect("2 * 120 <= 300");
+    let expected = vec![
+        C2sNotifyBig::ib_shop_buy(1, 1, 0, 120),
+        C2sNotifyBig::ib_shop_buy(1, 1, 0, 120),
+    ];
+    assert_eq!(pkts, expected);
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![
+            ClientPacket::Notify(C2sNotifyEnvelope::Big(expected[0])),
+            ClientPacket::Notify(C2sNotifyEnvelope::Big(expected[1])),
+        ]
+    );
+
+    // Buying 3 (360 > 300) is rejected with 0 packets queued.
+    assert_eq!(
+        session.ib_shop_checkout(1, 1, 0, 3, 1_700_000_000),
+        Err(CoinShopError::InsufficientCoins)
+    );
+    assert!(session.drain_outbound_packets().is_empty());
+}
+
+#[test]
+fn ib_shop_checkout_rejects_expired_day_limit_within_1800s_buffer() {
+    let mut session = new_configured_session();
+    bind_local_player(&mut session, 702, "IbExpiry", 0);
+
+    let ib_tsv = b"Sort\tPage\tX\tY\tDescription\tInformation\tGiveItem1Type\tGiveItem1Genre\tGiveItem1Detail\tGiveItem1Particular\tGiveItem1Count\tWantItem1Type\tWantItem1Genre\tWantItem1Detail\tWantItem1Particular\tWantItem1Count\tTimeLimit\tDayLimit\r\n\
+                   1\t1\t1\t1\tCutoffItem\t50 Coin\t6\t2\t1\t50002\t1\t10\t\t\t\t50\t0\t2026,12,31\r\n";
+    let catalog = IbShopCatalog::from_bytes(ib_tsv, None, None, None).expect("ib cat");
+    session.configure_ib_shop_catalog(catalog);
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 702,
+            pairs: vec![(0x59, 100), (0x5a, 0)],
+        }),
+    );
+
+    // 2026-12-31 00:00:00 UTC.
+    let dl: i64 = 1_798_675_200;
+    assert_eq!(
+        session.ib_shop_checkout(1, 1, 0, 1, dl - 1800),
+        Err(CoinShopError::Expired)
+    );
+    assert!(session.drain_outbound_packets().is_empty());
+
+    let pkts = session
+        .ib_shop_checkout(1, 1, 0, 1, dl - 1801)
+        .expect("dl - 1801 passes > now + 1800 gate");
+    assert_eq!(pkts, vec![C2sNotifyBig::ib_shop_buy(1, 1, 0, 50)]);
+}
+
+#[test]
+fn ib_shop_checkout_validates_want_types_6_7_8_9() {
+    let mut session = new_configured_session();
+    bind_local_player(&mut session, 703, "IbCurrency", 100);
+
+    let ib_tsv = b"Sort\tPage\tX\tY\tDescription\tInformation\tGiveItem1Type\tGiveItem1Genre\tGiveItem1Detail\tGiveItem1Particular\tGiveItem1Count\tWantItem1Type\tWantItem1Genre\tWantItem1Detail\tWantItem1Particular\tWantItem1Count\tTimeLimit\tDayLimit\r\n\
+                   1\t1\t1\t1\tMatItem\tCost 5 Mat\t6\t2\t1\t50010\t1\t6\t2\t1\t198\t5\t0\t0\r\n\
+                   1\t1\t2\t1\tSilverItem\tCost 150 Silver\t6\t2\t1\t50011\t1\t7\t\t\t\t150\t0\t0\r\n\
+                   1\t1\t3\t1\tLittleYP\tCost 1 LYP\t6\t2\t1\t50012\t1\t8\t\t\t\t1\t0\t0\r\n\
+                   1\t1\t4\t1\tBigYP\tCost 1 BYP\t6\t2\t1\t50013\t1\t9\t\t\t\t1\t0\t0\r\n";
+    let catalog = IbShopCatalog::from_bytes(ib_tsv, None, None, None).expect("ib cat");
+    session.configure_ib_shop_catalog(catalog);
+
+    // WantItemType 6 checks InventoryState GDP balance.
+    assert_eq!(
+        session.ib_shop_checkout(1, 1, 0, 1, 0),
+        Err(CoinShopError::InsufficientCoins)
+    );
+    feed_s2c(
+        &mut session,
+        &ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            8801,
+            2,
+            1,
+            198,
+            5,
+            0,
+            ItemGridCoord::new(ROOM_BAG, 0, 0),
+        ))),
+    );
+    let pkts = session
+        .ib_shop_checkout(1, 1, 0, 1, 0)
+        .expect("5 bag coins cover cost 5");
+    assert_eq!(pkts, vec![C2sNotifyBig::ib_shop_buy(1, 1, 0, 5)]);
+    let _ = session.drain_outbound_packets();
+
+    // WantItemType 7 checks bag_silver.
+    assert_eq!(
+        session.ib_shop_checkout(1, 1, 1, 1, 0),
+        Err(CoinShopError::InsufficientSilver)
+    );
+    feed_s2c(
+        &mut session,
+        &ServerPacket::BagSilverSync(S2cBagSilverSync {
+            new_bag_silver: 200,
+        }),
+    );
+    let pkts = session
+        .ib_shop_checkout(1, 1, 1, 1, 0)
+        .expect("200 bag silver covers cost 150");
+    assert_eq!(pkts, vec![C2sNotifyBig::ib_shop_buy(1, 1, 1, 150)]);
+    let _ = session.drain_outbound_packets();
+
+    // WantItemType 8 and 9 return InsufficientYinpiao while Yinpiao balance is 0 (U-IB-1).
+    assert_eq!(
+        session.ib_shop_checkout(1, 1, 2, 1, 0),
+        Err(CoinShopError::InsufficientYinpiao)
+    );
+    assert_eq!(
+        session.ib_shop_checkout(1, 1, 3, 1, 0),
+        Err(CoinShopError::InsufficientYinpiao)
+    );
+    assert!(session.drain_outbound_packets().is_empty());
 }
