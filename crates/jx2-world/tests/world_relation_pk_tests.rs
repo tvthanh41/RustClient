@@ -113,7 +113,7 @@ fn pk_sub4_payload(active: u8, value: u32) -> Vec<u8> {
 }
 
 fn pos_min_flag_packet(id: u32, camp: u8, flag_8000000: bool) -> S2cNpcPosMinSync {
-    let mut flags1 = u16::from(camp & 0x7);
+    let mut flags1 = u16::from(camp & 0x7) | (1 << 4);
     if flag_8000000 {
         flags1 |= 1 << 5;
     }
