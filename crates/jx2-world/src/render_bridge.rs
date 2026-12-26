@@ -387,9 +387,16 @@ pub struct BladeTrailRenderDescriptor {
     pub entity_dw_id: u32,
     pub cast_seq: u32,
     pub blade: String,
+    /// `SkillResourceEntry::blade_ani` (`\image\effect\blade\ani\`).
+    pub blade_ani: String,
+    /// `SkillResourceEntry::blade_mtl` (`\image\effect\blade\mtl\`).
+    pub blade_mtl: String,
+    pub elapsed_ms: f32,
     pub weapon_hand_mode: u8,
     pub socket_hr: Option<[[f32; 4]; 4]>,
     pub socket_hl: Option<[[f32; 4]; 4]>,
+    /// Legacy `blade_screen_blend` (`represent3.dll 0x10148608`).
+    pub screen_blend: bool,
 }
 
 /// Active entity motion-blur afterimage descriptor (`SkillResourceEntry.blur_num`, `U-SFX-6`).
@@ -1547,9 +1554,13 @@ impl WorldRenderBridge {
                                 entity_dw_id: entity.dw_id,
                                 cast_seq: cast.cast_seq,
                                 blade: entry.blade.clone(),
+                                blade_ani: entry.blade_ani.clone(),
+                                blade_mtl: entry.blade_mtl.clone(),
+                                elapsed_ms: entity.cur_frame as f32 * SIMULATION_TICK_MS,
                                 weapon_hand_mode: entity.equipment.ids.weapon_hand_mode,
                                 socket_hr,
                                 socket_hl,
+                                screen_blend: true,
                             });
                         }
                         if entry.blur_num > 0 {

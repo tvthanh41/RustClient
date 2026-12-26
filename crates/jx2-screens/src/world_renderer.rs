@@ -6,21 +6,25 @@
 
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::{FRAC_PI_2, TAU};
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
 use jx2_combat::{MissileKey, MissilePhase};
 use jx2_render::{
     calculate_isometric_sort_key, decode_gbk_text, decode_subset_texture_rgba, decode_tga,
-    hash_gbk_path, map_to_mps, mat4_mul, read_vfs_gbk, resolve_blade_path,
-    sync_region_textures_to_atlas, AfterimageTrail, AnimationSetFile, BladeRibbonVertex,
-    BladeTrail, BladeTrailConfig, BlendMode, CameraUniform, Effect3eFile, EffectKeyTracks,
+    hash_gbk_path, map_to_mps, mat4_mul, read_vfs_gbk, resolve_blade_ani_path,
+    resolve_blade_mtl_path, resolve_blade_path, resolve_subset_texture_paths,
+    subset_texture_cache_key, sync_region_textures_to_atlas, AfterimageTrail, AnimationSetFile,
+    BladeBinaryFile, BladeBinaryFrame, BladeRibbonVertex, BladeTrail, BladeTrailConfig,
+    BladeTrailDraw, BlendMode, CameraUniform, Effect3eFile, EffectKeyTracks,
     EntityPipelineCacheStats, EntityRenderPipeline, EntityTextureCache, GpuPointLight,
-    GraphicsContext, IsometricCamera, MeshFile, MeshId, MeshSubset, MeshVertex, Model3D, SceneItem,
-    SceneLayer, SceneMeshItem, SceneQueue, ShadowConfig, SkeletalPose, SkinnedSceneUniforms,
-    SprFile, SpriteQuad, TerrainBatchBuilder, TerrainDecodeWorker, TerrainRenderer,
-    TerrainTextureAtlas, TimeAmbientTable, WeatherConfig, WeatherTable, WorldMpsCoord,
-    DEFAULT_TICK_MS, MAX_POINT_LIGHTS, WEATHER_INI_PATH, Z_ELEVATION_SCREEN_FACTOR,
+    GraphicsContext, IsometricCamera, MaterialFile, MeshFile, MeshId, MeshSubset, MeshVertex,
+    Model3D, SceneItem, SceneLayer, SceneMeshItem, SceneQueue, ShadowConfig, SkeletalPose,
+    SkinnedSceneUniforms, SprFile, SpriteQuad, TerrainBatchBuilder, TerrainDecodeWorker,
+    TerrainRenderer, TerrainTextureAtlas, TimeAmbientTable, WeatherConfig, WeatherTable,
+    WorldMpsCoord, BLADE_BINARY_MAGIC, DEFAULT_TICK_MS, MAX_POINT_LIGHTS, WEATHER_INI_PATH,
+    Z_ELEVATION_SCREEN_FACTOR,
 };
 use jx2_vfs::VirtualFileSystem;
 use jx2_world::{
@@ -52,6 +56,31 @@ const MISSILE_BLUR_FALLBACK_TEX_KEY: u32 = 0x7E00_0200;
 struct ActiveBladeTrailState {
     cast_seq: u32,
     trail: BladeTrail,
+    texture_key: Option<u32>,
+    screen_blend: bool,
+}
+
+fn sample_blade_binary_frame(bin: &BladeBinaryFile, elapsed_ms: f32) -> Option<&BladeBinaryFrame> {
+    if bin.frames.is_empty() {
+        return None;
+    }
+    if bin.frames.last().map_or(0, |f| f.time_or_flag) > 0 {
+        bin.frames
+            .iter()
+            .rfind(|f| (f.time_or_flag as f32) <= elapsed_ms)
+            .or_else(|| bin.frames.first())
+    } else {
+        let idx = ((elapsed_ms.max(0.0) / DEFAULT_TICK_MS).floor() as usize) % bin.frames.len();
+        Some(&bin.frames[idx])
+    }
+}
+
+fn transform_row_vec3(v: [f32; 3], m: &[[f32; 4]; 4]) -> [f32; 3] {
+    [
+        v[0] * m[0][0] + v[1] * m[1][0] + v[2] * m[2][0] + m[3][0],
+        v[0] * m[0][1] + v[1] * m[1][1] + v[2] * m[2][1] + m[3][1],
+        v[0] * m[0][2] + v[1] * m[1][2] + v[2] * m[2][2] + m[3][2],
+    ]
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -219,8 +248,11 @@ pub struct WorldGpuRenderer {
     shadow_configs: HashMap<u32, ShadowConfig>,
     weather_tex_uploaded: bool,
     blade_config_cache: LruCacheMap<u32, BladeTrailConfig>,
+    blade_binary_cache: LruCacheMap<u32, Option<Arc<BladeBinaryFile>>>,
+    blade_mtl_tex_cache: LruCacheMap<u32, Option<u32>>,
     active_blade_trails: HashMap<(u32, u8), ActiveBladeTrailState>,
     trail_vertices_scratch: Vec<BladeRibbonVertex>,
+    trail_batches_scratch: Vec<(Range<usize>, Option<u32>, bool)>,
     entity_afterimages: HashMap<u32, AfterimageTrail<Vec<SceneMeshItem>>>,
     missile_afterimages: HashMap<MissileKey, AfterimageTrail<MissileBlurDescriptor>>,
 }
@@ -287,8 +319,11 @@ impl WorldGpuRenderer {
             shadow_configs: HashMap::new(),
             weather_tex_uploaded: false,
             blade_config_cache: LruCacheMap::new(VFX_CACHE_CAP),
+            blade_binary_cache: LruCacheMap::new(VFX_CACHE_CAP),
+            blade_mtl_tex_cache: LruCacheMap::new(VFX_CACHE_CAP),
             active_blade_trails: HashMap::new(),
             trail_vertices_scratch: Vec::new(),
+            trail_batches_scratch: Vec::new(),
             entity_afterimages: HashMap::new(),
             missile_afterimages: HashMap::new(),
         }
@@ -395,6 +430,10 @@ impl WorldGpuRenderer {
         self.ani_cache.evict_unused_before(self.frame_counter);
         self.type6_model_cache
             .evict_unused_before(self.frame_counter);
+        self.blade_binary_cache
+            .evict_unused_before(self.frame_counter);
+        self.blade_mtl_tex_cache
+            .evict_unused_before(self.frame_counter);
     }
 
     pub fn clear_map_cache(&mut self) {
@@ -405,6 +444,7 @@ impl WorldGpuRenderer {
         self.missing_textures.clear();
         self.active_blade_trails.clear();
         self.trail_vertices_scratch.clear();
+        self.trail_batches_scratch.clear();
         self.entity_afterimages.clear();
         self.missile_afterimages.clear();
         self.frame_counter = self.frame_counter.wrapping_add(1);
@@ -622,7 +662,7 @@ impl WorldGpuRenderer {
                 diffuse_color,
             };
 
-            self.update_blade_trails(inputs.vfs, &frame.blade_trails, now_ms);
+            self.update_blade_trails(ctx, inputs.vfs, &frame.blade_trails, now_ms);
             let weather_cfg = self.resolve_weather_config(inputs.vfs, frame.weather);
 
             let has_vfx = !frame.missiles.is_empty()
@@ -682,9 +722,18 @@ impl WorldGpuRenderer {
             } else {
                 wgpu::LoadOp::Clear(clear_color)
             };
+            let trail_draws: Vec<BladeTrailDraw<'_>> = self
+                .trail_batches_scratch
+                .iter()
+                .map(|(range, texture_key, screen_blend)| BladeTrailDraw {
+                    vertices: &self.trail_vertices_scratch[range.clone()],
+                    texture_key: *texture_key,
+                    screen_blend: *screen_blend,
+                })
+                .collect();
             if has_vfx && !self.vfx_scene.is_empty() {
                 let scenes = [&frame.scene, &self.vfx_scene];
-                self.entity_pipeline.record_scene_queues(
+                self.entity_pipeline.record_scene_queues_with_trails(
                     ctx.device(),
                     ctx.queue(),
                     encoder,
@@ -695,10 +744,11 @@ impl WorldGpuRenderer {
                     &scene_uniforms,
                     &self.tex_cache,
                     &scenes,
-                    &self.trail_vertices_scratch,
+                    &trail_draws,
                 );
             } else {
-                self.entity_pipeline.record_scene_queue(
+                let scenes = [&frame.scene];
+                self.entity_pipeline.record_scene_queues_with_trails(
                     ctx.device(),
                     ctx.queue(),
                     encoder,
@@ -708,8 +758,8 @@ impl WorldGpuRenderer {
                     self.viewport,
                     &scene_uniforms,
                     &self.tex_cache,
-                    &frame.scene,
-                    &self.trail_vertices_scratch,
+                    &scenes,
+                    &trail_draws,
                 );
             }
             target_cleared = true;
@@ -1632,17 +1682,27 @@ impl WorldGpuRenderer {
 
     fn update_blade_trails(
         &mut self,
+        ctx: &GraphicsContext,
         vfs: Option<&Arc<VirtualFileSystem>>,
         descs: &[BladeTrailRenderDescriptor],
         now_ms: u32,
     ) {
         self.trail_vertices_scratch.clear();
+        self.trail_batches_scratch.clear();
         if descs.is_empty() && self.active_blade_trails.is_empty() {
             return;
         }
         let now_f32 = now_ms as f32;
         for desc in descs {
             let config = self.resolve_blade_config(vfs, &desc.blade);
+            let blade_binary = self.resolve_blade_binary(vfs, &desc.blade_ani, &desc.blade);
+            let texture_key = self.resolve_blade_mtl_texture(
+                ctx,
+                vfs,
+                &desc.blade_mtl,
+                &config.texture_path,
+                desc.elapsed_ms,
+            );
             let slots: [(u8, Option<[[f32; 4]; 4]>); 2] = match desc.weapon_hand_mode {
                 1 => [(1, desc.socket_hl), (0, None)],
                 2 => [(0, desc.socket_hr), (1, desc.socket_hl)],
@@ -1659,18 +1719,35 @@ impl WorldGpuRenderer {
                         .or_insert_with(|| ActiveBladeTrailState {
                             cast_seq: desc.cast_seq,
                             trail: BladeTrail::new(config.clone()),
+                            texture_key,
+                            screen_blend: desc.screen_blend,
                         });
                 if entry.cast_seq != desc.cast_seq {
                     entry.cast_seq = desc.cast_seq;
                     entry.trail.clear();
                     entry.trail.config = config.clone();
                 }
-                let base_pos = [sock[3][0], sock[3][1], sock[3][2]];
-                let tip_pos = [
-                    sock[3][0] + sock[0][0] * 75.0,
-                    sock[3][1] + sock[0][1] * 75.0,
-                    sock[3][2] + sock[0][2] * 75.0,
-                ];
+                entry.texture_key = texture_key;
+                entry.screen_blend = desc.screen_blend;
+
+                let (base_pos, tip_pos) = if let Some(frame) = blade_binary
+                    .as_deref()
+                    .and_then(|b| sample_blade_binary_frame(b, desc.elapsed_ms))
+                {
+                    (
+                        transform_row_vec3(frame.base, &sock),
+                        transform_row_vec3(frame.tip, &sock),
+                    )
+                } else {
+                    (
+                        [sock[3][0], sock[3][1], sock[3][2]],
+                        [
+                            sock[3][0] + sock[0][0] * 75.0,
+                            sock[3][1] + sock[0][1] * 75.0,
+                            sock[3][2] + sock[0][2] * 75.0,
+                        ],
+                    )
+                };
                 entry.trail.push_sample(tip_pos, base_pos, now_f32);
             }
         }
@@ -1681,8 +1758,136 @@ impl WorldGpuRenderer {
         });
         for state in self.active_blade_trails.values() {
             let verts = state.trail.generate_ribbon_mesh(now_f32);
+            if verts.is_empty() {
+                continue;
+            }
+            let start = self.trail_vertices_scratch.len();
             self.trail_vertices_scratch.extend(verts);
+            let end = self.trail_vertices_scratch.len();
+            self.trail_batches_scratch
+                .push((start..end, state.texture_key, state.screen_blend));
         }
+    }
+
+    fn resolve_blade_binary(
+        &mut self,
+        vfs: Option<&Arc<VirtualFileSystem>>,
+        blade_ani: &str,
+        blade_fallback: &str,
+    ) -> Option<Arc<BladeBinaryFile>> {
+        let vfs = vfs?;
+        if let Some(vpath) = resolve_blade_ani_path(blade_ani) {
+            if let Some(bin) = self.load_blade_binary_cached(vfs, &vpath) {
+                if !bin.frames.is_empty() {
+                    return Some(bin);
+                }
+            }
+        }
+        let vpath = resolve_blade_path(blade_fallback)?;
+        let bin = self.load_blade_binary_cached(vfs, &vpath)?;
+        (!bin.frames.is_empty()).then_some(bin)
+    }
+
+    fn load_blade_binary_cached(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        vpath: &str,
+    ) -> Option<Arc<BladeBinaryFile>> {
+        let hash = hash_gbk_path(vpath);
+        if let Some(cached) = self.blade_binary_cache.get(&hash, self.frame_counter) {
+            return cached.clone();
+        }
+        let parsed = read_vfs_gbk(vfs, vpath).ok().and_then(|bytes| {
+            if bytes.len() < 4
+                || u32::from_le_bytes(bytes[..4].try_into().ok()?) != BLADE_BINARY_MAGIC
+            {
+                return None;
+            }
+            BladeBinaryFile::parse(&bytes).ok().map(Arc::new)
+        });
+        self.blade_binary_cache
+            .insert(hash, parsed.clone(), self.frame_counter);
+        parsed
+    }
+
+    fn resolve_blade_mtl_texture(
+        &mut self,
+        ctx: &GraphicsContext,
+        vfs: Option<&Arc<VirtualFileSystem>>,
+        blade_mtl: &str,
+        config_texture_path: &str,
+        elapsed_ms: f32,
+    ) -> Option<u32> {
+        let vfs = vfs?;
+        let raw = if !blade_mtl.trim().is_empty() {
+            blade_mtl
+        } else {
+            config_texture_path
+        };
+        let vpath = resolve_blade_mtl_path(raw)?;
+        let hash = hash_gbk_path(&vpath);
+        if let Some(cached) = self.blade_mtl_tex_cache.get(&hash, self.frame_counter) {
+            match *cached {
+                Some(key) if self.tex_cache.get_view(key).is_some() => return Some(key),
+                None => return None,
+                Some(_) => {}
+            }
+        }
+        let lower = vpath.to_ascii_lowercase();
+        let resolved = if lower.ends_with(".mtl") {
+            let bytes = read_vfs_gbk(vfs, &vpath).ok();
+            let mtl = bytes.as_deref().and_then(|b| MaterialFile::parse(b).ok());
+            mtl.as_ref()
+                .and_then(|m| m.subsets.first())
+                .and_then(|subset| resolve_subset_texture_paths(vfs, &vpath, subset))
+                .and_then(|(diffuse_path, opacity_path)| {
+                    let tex_key = subset_texture_cache_key(&diffuse_path, opacity_path.as_deref());
+                    if self.tex_cache.get_view(tex_key).is_none() {
+                        let img = decode_subset_texture_rgba(
+                            vfs,
+                            &diffuse_path,
+                            opacity_path.as_deref(),
+                        )?;
+                        self.tex_cache.upload_rgba8_with_mips(
+                            ctx.device(),
+                            ctx.queue(),
+                            tex_key,
+                            img.width,
+                            img.height,
+                            &img.rgba,
+                        );
+                    }
+                    Some(tex_key)
+                })
+        } else if lower.ends_with(".tga") {
+            if self.tex_cache.get_view(hash).is_some() {
+                Some(hash)
+            } else {
+                read_vfs_gbk(vfs, &vpath)
+                    .ok()
+                    .and_then(|bytes| decode_tga(&bytes).ok())
+                    .filter(|img| img.width > 0 && img.height > 0 && !img.rgba.is_empty())
+                    .map(|img| {
+                        self.tex_cache.upload_rgba8_with_mips(
+                            ctx.device(),
+                            ctx.queue(),
+                            hash,
+                            img.width,
+                            img.height,
+                            &img.rgba,
+                        );
+                        hash
+                    })
+            }
+        } else if lower.ends_with(".spr") {
+            self.resolve_spr_frame_gbk(ctx, vfs, hash, &vpath, elapsed_ms, 0.0, 0, 0)
+                .map(|frame| frame.tex_key)
+        } else {
+            None
+        };
+        self.blade_mtl_tex_cache
+            .insert(hash, resolved, self.frame_counter);
+        resolved
     }
 
     fn resolve_blade_config(
@@ -3112,22 +3317,30 @@ mod tests {
             entity_dw_id: 7,
             cast_seq: 1,
             blade: String::new(),
+            blade_ani: String::new(),
+            blade_mtl: String::new(),
+            elapsed_ms: 0.0,
             weapon_hand_mode: 2,
             socket_hr: Some(make_sock(500.0)),
             socket_hl: Some(make_sock(490.0)),
+            screen_blend: true,
         }];
-        renderer.update_blade_trails(None, &desc1, 100);
+        renderer.update_blade_trails(&ctx, None, &desc1, 100);
         assert_eq!(renderer.active_blade_trails.len(), 2);
 
         let desc2 = [super::BladeTrailRenderDescriptor {
             entity_dw_id: 7,
             cast_seq: 1,
             blade: String::new(),
+            blade_ani: String::new(),
+            blade_mtl: String::new(),
+            elapsed_ms: 30.0,
             weapon_hand_mode: 2,
             socket_hr: Some(make_sock(520.0)),
             socket_hl: Some(make_sock(510.0)),
+            screen_blend: true,
         }];
-        renderer.update_blade_trails(None, &desc2, 130);
+        renderer.update_blade_trails(&ctx, None, &desc2, 130);
         assert!(
             !renderer.trail_vertices_scratch.is_empty(),
             "two samples must generate ribbon triangles"
@@ -3138,11 +3351,15 @@ mod tests {
             entity_dw_id: 7,
             cast_seq: 2,
             blade: String::new(),
+            blade_ani: String::new(),
+            blade_mtl: String::new(),
+            elapsed_ms: 0.0,
             weapon_hand_mode: 0,
             socket_hr: Some(make_sock(540.0)),
             socket_hl: None,
+            screen_blend: true,
         }];
-        renderer.update_blade_trails(None, &desc_new_cast, 160);
+        renderer.update_blade_trails(&ctx, None, &desc_new_cast, 160);
         assert_eq!(renderer.active_blade_trails[&(7, 0)].cast_seq, 2);
         assert_eq!(
             renderer.active_blade_trails[&(7, 0)].trail.samples().len(),
@@ -3150,9 +3367,127 @@ mod tests {
         );
 
         // Advancing past default 200ms lifetime prunes all expired blade trails.
-        renderer.update_blade_trails(None, &[], 500);
+        renderer.update_blade_trails(&ctx, None, &[], 500);
         assert!(renderer.active_blade_trails.is_empty());
         assert!(renderer.trail_vertices_scratch.is_empty());
+        assert!(renderer.trail_batches_scratch.is_empty());
+    }
+
+    #[test]
+    fn update_blade_trails_uses_blade_binary_frames_and_blade_mtl_texture() {
+        use jx2_render::{RenderConfig, BLADE_BINARY_MAGIC, MTL_MAGIC};
+        use jx2_vfs::{FindFileMode, VirtualFileSystem};
+
+        let Ok(ctx) = GraphicsContext::new_headless(32, 32, RenderConfig::default()) else {
+            return;
+        };
+        let mut renderer = super::WorldGpuRenderer::new(&ctx, (32, 32));
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "jx2_blade_trail_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let ani_dir = temp_dir.join("image/effect/blade/ani");
+        let mtl_dir = temp_dir.join("image/effect/blade/mtl");
+        std::fs::create_dir_all(&ani_dir).expect("create ani dir");
+        std::fs::create_dir_all(&mtl_dir).expect("create mtl dir");
+
+        let mut blade_bin = Vec::new();
+        blade_bin.extend_from_slice(&BLADE_BINARY_MAGIC.to_le_bytes());
+        blade_bin.extend_from_slice(&0u32.to_le_bytes());
+        blade_bin.extend_from_slice(&2u32.to_le_bytes());
+        blade_bin.extend_from_slice(&0x10u32.to_le_bytes());
+        let write_frame = |buf: &mut Vec<u8>, time_or_flag: u32, tip: [f32; 3], base: [f32; 3]| {
+            let mut rec = [0u8; 0x94];
+            rec[0..4].copy_from_slice(&time_or_flag.to_le_bytes());
+            for (i, v) in tip.iter().enumerate() {
+                rec[0x28 + i * 4..0x2c + i * 4].copy_from_slice(&v.to_le_bytes());
+            }
+            for (i, v) in base.iter().enumerate() {
+                rec[0x34 + i * 4..0x38 + i * 4].copy_from_slice(&v.to_le_bytes());
+            }
+            buf.extend_from_slice(&rec);
+        };
+        write_frame(&mut blade_bin, 0, [0.0, 10.0, 0.0], [0.0, 0.0, 0.0]);
+        write_frame(&mut blade_bin, 100, [0.0, 200.0, 0.0], [0.0, 25.0, 0.0]);
+        std::fs::write(ani_dir.join("test.blade"), &blade_bin).expect("write test.blade");
+
+        let mut tga = Vec::new();
+        tga.extend_from_slice(&[0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        tga.extend_from_slice(&2u16.to_le_bytes());
+        tga.extend_from_slice(&2u16.to_le_bytes());
+        tga.extend_from_slice(&[32, 8]);
+        for _ in 0..4 {
+            tga.extend_from_slice(&[255, 255, 255, 255]);
+        }
+        std::fs::write(mtl_dir.join("trail_tex.tga"), &tga).expect("write trail_tex.tga");
+
+        let mut mtl = Vec::new();
+        mtl.extend_from_slice(&MTL_MAGIC.to_le_bytes());
+        mtl.extend_from_slice(&0u32.to_le_bytes());
+        mtl.extend_from_slice(&1u32.to_le_bytes());
+        mtl.extend_from_slice(&[0u8; 68]); // D3dMaterial
+        mtl.extend_from_slice(&0u32.to_le_bytes()); // flags
+        mtl.extend_from_slice(&0u32.to_le_bytes()); // num_ops
+        mtl.extend_from_slice(&1u32.to_le_bytes()); // num_stages
+        mtl.extend_from_slice(&1.0f32.to_le_bytes()); // blend_weight
+        let mut tex_type = [0u8; 20];
+        tex_type[..11].copy_from_slice(b"MAP_DIFFUSE");
+        mtl.extend_from_slice(&tex_type);
+        let mut tex_name = [0u8; 256];
+        tex_name[..13].copy_from_slice(b"trail_tex.tga");
+        mtl.extend_from_slice(&tex_name);
+        mtl.extend_from_slice(&0u32.to_le_bytes()); // num_stage_ops
+        std::fs::write(mtl_dir.join("test.mtl"), &mtl).expect("write test.mtl");
+
+        let vfs = std::sync::Arc::new(VirtualFileSystem::new(&temp_dir, FindFileMode::DiskFirst));
+        let sock = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [500.0, 500.0, 0.0, 1.0],
+        ];
+        let desc_frame1 = [super::BladeTrailRenderDescriptor {
+            entity_dw_id: 9,
+            cast_seq: 1,
+            blade: String::new(),
+            blade_ani: "test.blade".to_string(),
+            blade_mtl: "test.mtl".to_string(),
+            elapsed_ms: 100.0,
+            weapon_hand_mode: 0,
+            socket_hr: Some(sock),
+            socket_hl: None,
+            screen_blend: true,
+        }];
+        renderer.update_blade_trails(&ctx, Some(&vfs), &desc_frame1, 100);
+        let state = &renderer.active_blade_trails[&(9, 0)];
+        let s0 = state.trail.samples()[0];
+        assert_eq!(s0.base, [500.0, 525.0, 0.0]);
+        assert_eq!(s0.tip, [500.0, 700.0, 0.0]);
+        let tex_key = state
+            .texture_key
+            .expect("blade_mtl must resolve a texture key");
+        assert!(renderer.tex_cache.get_view(tex_key).is_some());
+        assert!(state.screen_blend);
+
+        let desc_frame0 = [super::BladeTrailRenderDescriptor {
+            elapsed_ms: 0.0,
+            ..desc_frame1[0].clone()
+        }];
+        renderer.update_blade_trails(&ctx, Some(&vfs), &desc_frame0, 130);
+        let s1 = renderer.active_blade_trails[&(9, 0)].trail.samples()[1];
+        assert_eq!(s1.base, [500.0, 500.0, 0.0]);
+        assert_eq!(s1.tip, [500.0, 510.0, 0.0]);
+        assert_eq!(renderer.trail_batches_scratch.len(), 1);
+        assert_eq!(renderer.trail_batches_scratch[0].1, Some(tex_key));
+        assert!(renderer.trail_batches_scratch[0].2);
+        assert!(!renderer.trail_vertices_scratch.is_empty());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
     #[test]
