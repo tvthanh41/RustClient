@@ -20,8 +20,8 @@ pub use data::{
     CurveKind, CurvePoint, FollowingSkillLink, MagicFactorEntry, SkillChainResolution,
     SkillChainStep, SkillCombatRow, SkillDef, SkillLevelData, SkillResourceEntry,
     SkillReverseLinks, SkillSfxSlot, SkillSoundSlot, SkillStateTitleTable, SkillTable,
-    SkillTooltipPlayerContext, COMBAT_SOUND_PREFIX_GBK, COMMON_MOVEMENT_SKILL_HASH,
-    SKILL_BRANCH_HASHES,
+    SkillTooltipPlayerContext, SpecialStateAttrib, SpecialStateEntry, SpecialStateTable,
+    COMBAT_SOUND_PREFIX_GBK, COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
 };
 pub use error::CombatError;
 pub use feedback::{
