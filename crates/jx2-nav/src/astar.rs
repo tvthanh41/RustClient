@@ -8,7 +8,7 @@ use jx2_render::map_data::ObstacleKind;
 
 use crate::error::NavError;
 use crate::extracted_map::ExtractedMap;
-use crate::obstacle::{ObstacleGrid, RegionObstacleCells};
+use crate::obstacle::{MapRegionRect, ObstacleGrid, RegionObstacleCells};
 
 const ORTHOGONAL_COST: u32 = 10;
 const DIAGONAL_COST: u32 = 14;
@@ -21,6 +21,8 @@ enum LegStop {
 }
 
 struct GridView<'a> {
+    grid: &'a ObstacleGrid,
+    bounds: MapRegionRect,
     region_table: &'a [Option<&'a RegionObstacleCells>],
     reg_w: usize,
     width: i32,
@@ -221,17 +223,26 @@ impl AStarPathfinder {
             }
         }
 
+        let view = GridView {
+            grid,
+            bounds,
+            region_table: &region_table,
+            reg_w,
+            width,
+            height,
+            total_cells,
+            extracted: grid.extracted_map(),
+        };
+
         let radius = self.config.clamp_radius.max(0);
-        let clamped_start = clamp_endpoint(&region_table, reg_w, width, height, start, radius)
-            .ok_or(NavError::StartBlocked {
-                gx: start.gx,
-                gy: start.gy,
-            })?;
-        let clamped_goal = clamp_endpoint(&region_table, reg_w, width, height, goal, radius)
-            .ok_or(NavError::GoalBlocked {
-                gx: goal.gx,
-                gy: goal.gy,
-            })?;
+        let clamped_start = clamp_endpoint(&view, start, radius).ok_or(NavError::StartBlocked {
+            gx: start.gx,
+            gy: start.gy,
+        })?;
+        let clamped_goal = clamp_endpoint(&view, goal, radius).ok_or(NavError::GoalBlocked {
+            gx: goal.gx,
+            gy: goal.gy,
+        })?;
 
         if clamped_start == clamped_goal {
             return Ok(PathResult {
@@ -242,15 +253,6 @@ impl AStarPathfinder {
                 clamped_goal,
             });
         }
-
-        let view = GridView {
-            region_table: &region_table,
-            reg_w,
-            width,
-            height,
-            total_cells,
-            extracted: grid.extracted_map(),
-        };
         if let Some(ext) = view.extracted {
             let src_reg = ext.cell_region_id(clamped_start.gx, clamped_start.gy);
             let goal_reg = ext.cell_region_id(clamped_goal.gx, clamped_goal.gy);
@@ -404,15 +406,13 @@ impl AStarPathfinder {
                     continue;
                 }
                 let nidx = (ny as usize) * width_usize + (nx as usize);
-                if self.closed_gen[nidx] == gen
-                    || !is_walkable_cached(view.region_table, view.reg_w, nx, ny)
-                {
+                if self.closed_gen[nidx] == gen || !is_walkable_cached(view, nx, ny) {
                     continue;
                 }
                 if dx != 0
                     && dy != 0
-                    && (!is_walkable_cached(view.region_table, view.reg_w, cx + dx, cy)
-                        || !is_walkable_cached(view.region_table, view.reg_w, cx, cy + dy))
+                    && (!is_walkable_cached(view, cx + dx, cy)
+                        || !is_walkable_cached(view, cx, cy + dy))
                 {
                     continue;
                 }
@@ -454,34 +454,37 @@ impl AStarPathfinder {
 }
 
 #[inline]
-fn is_walkable_cached(
-    region_table: &[Option<&RegionObstacleCells>],
-    reg_w: usize,
-    gx: i32,
-    gy: i32,
-) -> bool {
-    let rx_off = (gx / REGION_CELL_WIDTH) as usize;
-    let cx = (gx % REGION_CELL_WIDTH) as usize;
-    let ry_off = (gy / REGION_CELL_HEIGHT) as usize;
-    let cy = (gy % REGION_CELL_HEIGHT) as usize;
-    match region_table[ry_off * reg_w + rx_off] {
-        Some(cells) => ObstacleKind::from_raw(cells[cx][cy] as i32) == ObstacleKind::None,
-        None => false,
-    }
+fn is_walkable_cached(view: &GridView<'_>, gx: i32, gy: i32) -> bool {
+    let (rx_off, cx) = (
+        (gx / REGION_CELL_WIDTH) as usize,
+        (gx % REGION_CELL_WIDTH) as usize,
+    );
+    let (ry_off, cy) = (
+        (gy / REGION_CELL_HEIGHT) as usize,
+        (gy % REGION_CELL_HEIGHT) as usize,
+    );
+    let Some(cells) = view.region_table[ry_off * view.reg_w + rx_off] else {
+        return false;
+    };
+    let raw = if view.grid.has_dynamic_obstacles() {
+        let reg = RegionCoord::new(
+            view.bounds.left + rx_off as i32,
+            view.bounds.top + ry_off as i32,
+        );
+        view.grid
+            .dynamic_raw_cell(reg, cx as i32, cy as i32)
+            .unwrap_or(cells[cx][cy])
+    } else {
+        cells[cx][cy]
+    };
+    ObstacleKind::from_raw(raw as i32) == ObstacleKind::None
 }
 
-fn clamp_endpoint(
-    region_table: &[Option<&RegionObstacleCells>],
-    reg_w: usize,
-    width: i32,
-    height: i32,
-    c: CellCoord,
-    radius: i32,
-) -> Option<CellCoord> {
-    if c.gx < 0 || c.gx >= width || c.gy < 0 || c.gy >= height {
+fn clamp_endpoint(view: &GridView<'_>, c: CellCoord, radius: i32) -> Option<CellCoord> {
+    if c.gx < 0 || c.gx >= view.width || c.gy < 0 || c.gy >= view.height {
         return None;
     }
-    if is_walkable_cached(region_table, reg_w, c.gx, c.gy) {
+    if is_walkable_cached(view, c.gx, c.gy) {
         return Some(c);
     }
     if radius <= 0 {
@@ -489,15 +492,15 @@ fn clamp_endpoint(
     }
 
     let x_min = c.gx.saturating_sub(radius).max(0);
-    let x_max = c.gx.saturating_add(radius).min(width - 1);
+    let x_max = c.gx.saturating_add(radius).min(view.width - 1);
     let y_min = c.gy.saturating_sub(radius).max(0);
-    let y_max = c.gy.saturating_add(radius).min(height - 1);
+    let y_max = c.gy.saturating_add(radius).min(view.height - 1);
 
     let mut best: Option<(i64, CellCoord)> = None;
     for ny in y_min..=y_max {
         let dy = (ny - c.gy) as i64;
         for nx in x_min..=x_max {
-            if !is_walkable_cached(region_table, reg_w, nx, ny) {
+            if !is_walkable_cached(view, nx, ny) {
                 continue;
             }
             let dx = (nx - c.gx) as i64;

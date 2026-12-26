@@ -139,6 +139,7 @@ pub(crate) type RegionObstacleCells =
 pub struct ObstacleGrid {
     bounds: Option<MapRegionRect>,
     regions: HashMap<RegionCoord, Box<RegionObstacleCells>>,
+    dynamic_obstacles: HashMap<(RegionCoord, u8, u8), u8>,
     extracted: Option<ExtractedMap>,
 }
 
@@ -153,6 +154,7 @@ impl ObstacleGrid {
         Self {
             bounds: Some(bounds),
             regions: HashMap::new(),
+            dynamic_obstacles: HashMap::new(),
             extracted: None,
         }
     }
@@ -304,6 +306,33 @@ impl ObstacleGrid {
         (0..REGION_CELL_WIDTH).contains(&cx) && (0..REGION_CELL_HEIGHT).contains(&cy)
     }
 
+    #[inline]
+    pub(crate) fn has_dynamic_obstacles(&self) -> bool {
+        !self.dynamic_obstacles.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn dynamic_raw_cell(&self, reg: RegionCoord, cx: i32, cy: i32) -> Option<u8> {
+        if self.dynamic_obstacles.is_empty() || !Self::is_valid_cell(cx, cy) {
+            return None;
+        }
+        self.dynamic_obstacles
+            .get(&(reg, cx as u8, cy as u8))
+            .copied()
+    }
+
+    #[inline]
+    fn effective_raw_cell(
+        &self,
+        reg: RegionCoord,
+        cells: &RegionObstacleCells,
+        cx: i32,
+        cy: i32,
+    ) -> u8 {
+        self.dynamic_raw_cell(reg, cx, cy)
+            .unwrap_or(cells[cx as usize][cy as usize])
+    }
+
     /// Returns the raw compact obstacle byte (`nKind << 4 | nType`) for `(reg, cx, cy)`.
     pub fn get_raw_cell(&self, reg: RegionCoord, cx: i32, cy: i32) -> Option<u8> {
         if !self.is_in_bounds(reg) || !Self::is_valid_cell(cx, cy) {
@@ -311,7 +340,7 @@ impl ObstacleGrid {
         }
         self.regions
             .get(&reg)
-            .map(|cells| cells[cx as usize][cy as usize])
+            .map(|cells| self.effective_raw_cell(reg, cells, cx, cy))
     }
 
     /// Evaluates coarse cell-level barrier (ignoring sub-cell triangle geometry).
@@ -325,7 +354,7 @@ impl ObstacleGrid {
         if !Self::is_valid_cell(cx, cy) {
             return BarrierResult::Blocked(ObstacleKind::Normal);
         }
-        let raw = cells[cx as usize][cy as usize];
+        let raw = self.effective_raw_cell(reg, cells, cx, cy);
         match ObstacleKind::from_raw(raw as i32) {
             ObstacleKind::None => BarrierResult::Clear,
             kind => BarrierResult::Blocked(kind),
@@ -352,7 +381,7 @@ impl ObstacleGrid {
         if !Self::is_valid_cell(cx, cy) {
             return ObstacleKind::Normal;
         }
-        let raw = cells[cx as usize][cy as usize];
+        let raw = self.effective_raw_cell(reg, cells, cx, cy);
         decode_raw_obstacle_at_subcell(raw as i32, off_x, off_y)
     }
 
@@ -375,7 +404,7 @@ impl ObstacleGrid {
         if !Self::is_valid_cell(coord.cell_x, coord.cell_y) {
             return BarrierResult::Blocked(ObstacleKind::Normal);
         }
-        let raw = cells[coord.cell_x as usize][coord.cell_y as usize];
+        let raw = self.effective_raw_cell(coord.region, cells, coord.cell_x, coord.cell_y);
         let static_kind = decode_raw_obstacle_at_subcell(raw as i32, off_x, off_y);
         if static_kind != ObstacleKind::None {
             return BarrierResult::Blocked(static_kind);
@@ -448,7 +477,7 @@ impl ObstacleGrid {
             return BarrierResult::UnloadedRegion;
         };
 
-        let raw = cells[dest_cx as usize][dest_cy as usize];
+        let raw = self.effective_raw_cell(dest_reg, cells, dest_cx, dest_cy);
         let static_kind = decode_raw_obstacle_at_subcell(raw as i32, off_x, off_y);
         if static_kind != ObstacleKind::None {
             return BarrierResult::Blocked(static_kind);
@@ -468,6 +497,7 @@ impl ObstacleGrid {
     }
 
     /// Writes a dynamic full-cell obstacle (`0x10 | kind.to_n_type()`) at `(mps_x, mps_y)` (`VA 0x005e1720`).
+    /// See docs/evidence/map-search-minimap-controls-dynamic-obstacles-contract.md.
     pub fn set_dynamic_obstacle(
         &mut self,
         mps_x: i32,
@@ -475,28 +505,25 @@ impl ObstacleGrid {
         kind: ObstacleKind,
     ) -> Result<(), NavError> {
         let coord = mps_to_map(WorldMpsCoord::new_2d(mps_x, mps_y));
-        if !self.is_in_bounds(coord.region) {
+        if !self.is_in_bounds(coord.region) || !self.regions.contains_key(&coord.region) {
             return Err(NavError::RegionNotLoaded(coord.region));
         }
-        let cells = self
-            .regions
-            .get_mut(&coord.region)
-            .ok_or(NavError::RegionNotLoaded(coord.region))?;
-        cells[coord.cell_x as usize][coord.cell_y as usize] = 0x10 | kind.to_n_type();
+        self.dynamic_obstacles.insert(
+            (coord.region, coord.cell_x as u8, coord.cell_y as u8),
+            0x10 | kind.to_n_type(),
+        );
         Ok(())
     }
 
-    /// Clears a cell's static/dynamic obstacle back to `0x00` at `(mps_x, mps_y)` (`VA 0x005e17b0`).
+    /// Removes any dynamic obstacle override at `(mps_x, mps_y)`, restoring static terrain (`VA 0x005e17b0`).
+    /// See docs/evidence/map-search-minimap-controls-dynamic-obstacles-contract.md.
     pub fn clear_dynamic_obstacle(&mut self, mps_x: i32, mps_y: i32) -> Result<(), NavError> {
         let coord = mps_to_map(WorldMpsCoord::new_2d(mps_x, mps_y));
-        if !self.is_in_bounds(coord.region) {
+        if !self.is_in_bounds(coord.region) || !self.regions.contains_key(&coord.region) {
             return Err(NavError::RegionNotLoaded(coord.region));
         }
-        let cells = self
-            .regions
-            .get_mut(&coord.region)
-            .ok_or(NavError::RegionNotLoaded(coord.region))?;
-        cells[coord.cell_x as usize][coord.cell_y as usize] = 0x00;
+        self.dynamic_obstacles
+            .remove(&(coord.region, coord.cell_x as u8, coord.cell_y as u8));
         Ok(())
     }
 }

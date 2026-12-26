@@ -340,17 +340,15 @@ impl WorldSyncHandler {
                     "S2C 0x76 missile active-count sync"
                 );
             }
-            ServerPacket::ObjAddSync(p) => world.ground_objects.apply_add(&p.0),
+            ServerPacket::ObjAddSync(p) => world.sync_ground_object_add(&p.0),
             ServerPacket::ObjSyncState(p) => {
                 if !world.ground_objects.apply_state(p) {
                     self.pending_obj_state_requests
                         .push(C2sObjStateRequest { obj_id: p.obj_id });
                 }
             }
-            ServerPacket::ObjSyncData(p) => world.ground_objects.apply_refresh(&p.0),
-            ServerPacket::ObjRemove(p) => {
-                world.ground_objects.remove(p.obj_id);
-            }
+            ServerPacket::ObjSyncData(p) => world.sync_ground_object_refresh(&p.0),
+            ServerPacket::ObjRemove(p) => world.sync_ground_object_remove(p.obj_id),
             ServerPacket::CombatStatus(msg) if world.local_player.is_some() => {
                 world.local_statuses.apply_update(msg, current_tick);
             }
