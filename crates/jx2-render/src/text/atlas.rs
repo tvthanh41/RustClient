@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use jx2_text::{tcvn3_byte_to_char, AdvanceMode, AsfMeasurer, FontSet, TextMeasurer};
+use jx2_text::{tcvn3_byte_to_char, AdvanceMode, AsfMeasurer, FallbackFont, FontSet, TextMeasurer};
 
 use crate::error::RenderError;
 
@@ -49,6 +49,9 @@ pub struct GlyphAtlas {
     slots: HashMap<GlyphKey, GlyphSlot>,
     rings: HashMap<GlyphKey, GlyphSlot>,
     white_uv: [f32; 4],
+    allocator: ShelfAllocator,
+    fallback_slots: HashMap<(u16, u32), GlyphSlot>,
+    fallback_dirty: bool,
 }
 
 impl GlyphAtlas {
@@ -114,9 +117,63 @@ impl GlyphAtlas {
         }
         Some(self.pixels[(y * self.width + x) as usize])
     }
+
+    /// Returns a previously cached Unicode fallback glyph slot without mutating the atlas.
+    #[must_use]
+    pub fn fallback_slot(&self, font_height: u16, code: u32) -> Option<GlyphSlot> {
+        self.fallback_slots.get(&(font_height, code)).copied()
+    }
+
+    /// Returns `true` once if new fallback glyphs were packed since the last upload.
+    pub fn take_fallback_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.fallback_dirty)
+    }
+
+    /// Dynamically caches a Unicode fallback glyph into the `R8Unorm` atlas on first use.
+    /// See docs/evidence/rich-text-typography-and-cjk-fallback.md §8.
+    pub fn ensure_fallback_glyph(
+        &mut self,
+        font_height: u16,
+        code: u32,
+        fallback: &dyn FallbackFont,
+    ) -> Option<GlyphSlot> {
+        if let Some(slot) = self.fallback_slots.get(&(font_height, code)).copied() {
+            return Some(slot);
+        }
+        let bitmap = fallback.glyph_at_height(code, font_height)?;
+        if bitmap.width == 0 || bitmap.height == 0 || bitmap.is_empty() {
+            return None;
+        }
+        let w = u32::from(bitmap.width);
+        let h = u32::from(bitmap.height);
+        let (x, y) = self.allocator.allocate(w, h)?;
+        for row in 0..h {
+            for col in 0..w {
+                let alpha = bitmap.alpha[(row * w + col) as usize];
+                if alpha != 0 {
+                    self.pixels[((y + row) * self.width + x + col) as usize] = alpha;
+                }
+            }
+        }
+        let advance = fallback
+            .advance(code)
+            .unwrap_or(f32::from(font_height.max(1)));
+        let slot = GlyphSlot {
+            x,
+            y,
+            width: w,
+            height: h,
+            uv: make_uv(x, y, w, h, self.width),
+            advance,
+        };
+        self.fallback_slots.insert((font_height, code), slot);
+        self.fallback_dirty = true;
+        Some(slot)
+    }
 }
 
 /// Bộ cấp phát shelf nội bộ.
+#[derive(Debug, Clone)]
 struct ShelfAllocator {
     size: u32,
     cursor_x: u32,
@@ -317,5 +374,8 @@ pub fn build_glyph_atlas(fonts: &FontSet) -> Result<GlyphAtlas, RenderError> {
         slots,
         rings,
         white_uv,
+        allocator,
+        fallback_slots: HashMap::new(),
+        fallback_dirty: false,
     })
 }

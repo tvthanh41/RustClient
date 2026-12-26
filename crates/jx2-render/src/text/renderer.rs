@@ -5,7 +5,7 @@
 //! draw call duy nhất.
 
 use bytemuck::{Pod, Zeroable};
-use jx2_text::{FontSet, Rgba8, RichText, TextLayout, TextSpan};
+use jx2_text::{FallbackFont, FontSet, Rgba8, RichText, SystemFallbackFont, TextLayout, TextSpan};
 
 use crate::context::GraphicsContext;
 use crate::error::RenderError;
@@ -203,6 +203,151 @@ pub fn emit_text_vertices<F: FnMut(GpuTextVertex)>(
     missing
 }
 
+/// Streams text vertices for `rich` + `layout` into `emit`, caching missing Unicode glyphs
+/// into `atlas` via `fallback` on first use.
+///
+/// Returns the number of glyphs skipped because neither `atlas` nor `fallback` provided a slot
+/// (whitespace is not counted).
+pub fn emit_text_vertices_with_fallback<F: FnMut(GpuTextVertex)>(
+    atlas: &mut GlyphAtlas,
+    rich: &RichText,
+    layout: &TextLayout,
+    origin: [f32; 2],
+    font_height: u16,
+    fallback: &dyn FallbackFont,
+    mut emit: F,
+) -> u32 {
+    let mut missing = 0u32;
+    let white_uv = atlas.white_uv();
+    let pad = jx2_text::rich_text::KEY_HINT_PADDING;
+
+    let default_span = TextSpan {
+        text: String::new(),
+        style: jx2_text::TextStyle::new(Rgba8::WHITE),
+        kind: jx2_text::SpanKind::Text,
+        clickable: false,
+    };
+
+    for line in &layout.lines {
+        let glyphs = &line.glyphs;
+        let mut index = 0usize;
+
+        while index < glyphs.len() {
+            let span = rich
+                .spans
+                .get(glyphs[index].span_index)
+                .unwrap_or(&default_span);
+
+            if matches!(span.kind, jx2_text::SpanKind::KeyHint { .. }) {
+                let span_index = glyphs[index].span_index;
+                let mut end = index + 1;
+                while end < glyphs.len() && glyphs[end].span_index == span_index {
+                    end += 1;
+                }
+
+                let last = &glyphs[end - 1];
+                if let Some((last_slot, _)) =
+                    resolve_glyph_slot_with_fallback(atlas, font_height, last.code, fallback)
+                {
+                    let x0 = origin[0] + glyphs[index].x - pad;
+                    let x1 = origin[0] + last.x + last_slot.advance + pad;
+                    let y0 = origin[1] + line.y - pad;
+                    let cap_height = f32::from(font_height) + pad * 2.0;
+                    let width = (x1 - x0).max(1.0);
+
+                    if let Some(background) = span.style.background {
+                        push_quad(
+                            &mut emit,
+                            [x0, y0],
+                            width,
+                            cap_height,
+                            white_uv,
+                            rgba(background),
+                        );
+                    }
+                    if let Some(border) = span.style.border {
+                        let color = rgba(border);
+                        push_quad(&mut emit, [x0, y0], width, 1.0, white_uv, color);
+                        push_quad(
+                            &mut emit,
+                            [x0, y0 + cap_height - 1.0],
+                            width,
+                            1.0,
+                            white_uv,
+                            color,
+                        );
+                        push_quad(&mut emit, [x0, y0], 1.0, cap_height, white_uv, color);
+                        push_quad(&mut emit, [x1 - 1.0, y0], 1.0, cap_height, white_uv, color);
+                    }
+                }
+
+                for glyph in &glyphs[index..end] {
+                    emit_glyph_with_fallback(
+                        &mut emit,
+                        atlas,
+                        rich,
+                        &default_span,
+                        glyph,
+                        line,
+                        origin,
+                        font_height,
+                        white_uv,
+                        fallback,
+                        &mut missing,
+                        true,
+                    );
+                }
+                index = end;
+                continue;
+            }
+
+            emit_glyph_with_fallback(
+                &mut emit,
+                atlas,
+                rich,
+                &default_span,
+                &glyphs[index],
+                line,
+                origin,
+                font_height,
+                white_uv,
+                fallback,
+                &mut missing,
+                false,
+            );
+            index += 1;
+        }
+    }
+
+    missing
+}
+
+/// Builds text vertices for `rich` + `layout`, dynamically caching missing Unicode glyphs
+/// into `atlas` via `fallback`.
+#[must_use]
+pub fn build_text_vertices_with_fallback(
+    atlas: &mut GlyphAtlas,
+    rich: &RichText,
+    layout: &TextLayout,
+    origin: [f32; 2],
+    font_height: u16,
+    fallback: &dyn FallbackFont,
+) -> (Vec<GpuTextVertex>, u32) {
+    let mut vertices = Vec::new();
+    let missing = emit_text_vertices_with_fallback(
+        atlas,
+        rich,
+        layout,
+        origin,
+        font_height,
+        fallback,
+        |vertex| {
+            vertices.push(vertex);
+        },
+    );
+    (vertices, missing)
+}
+
 /// Sinh danh sách vertex cho `rich` + `layout`.
 ///
 /// `origin` là góc trên-trái của khối văn bản (pixel). Trả kèm số glyph bị bỏ vì
@@ -233,6 +378,89 @@ fn glyph_slot(atlas: &GlyphAtlas, font_height: u16, code: u32) -> Option<crate::
     }
     let byte = jx2_text::char_to_tcvn3(ch)?;
     atlas.slot(font_height, u16::from(byte))
+}
+
+fn resolve_glyph_slot_with_fallback(
+    atlas: &mut GlyphAtlas,
+    font_height: u16,
+    code: u32,
+    fallback: &dyn FallbackFont,
+) -> Option<(crate::text::GlyphSlot, Option<u16>)> {
+    let ch = char::from_u32(code)?;
+    if ch.is_whitespace() {
+        return None;
+    }
+    if let Some(byte) = jx2_text::char_to_tcvn3(ch) {
+        let key_code = u16::from(byte);
+        let slot = atlas.slot(font_height, key_code)?;
+        return Some((slot, Some(key_code)));
+    }
+    let slot = atlas.ensure_fallback_glyph(font_height, code, fallback)?;
+    Some((slot, None))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_glyph_with_fallback<F: FnMut(GpuTextVertex)>(
+    emit: &mut F,
+    atlas: &mut GlyphAtlas,
+    rich: &RichText,
+    default_span: &TextSpan,
+    glyph: &jx2_text::LaidOutGlyph,
+    line: &jx2_text::LayoutLine,
+    origin: [f32; 2],
+    font_height: u16,
+    white_uv: [f32; 4],
+    fallback: &dyn FallbackFont,
+    missing: &mut u32,
+    ignore_decorations: bool,
+) {
+    let Some(ch) = char::from_u32(glyph.code) else {
+        *missing += 1;
+        return;
+    };
+    if ch.is_whitespace() {
+        return;
+    }
+    let Some((slot, tcvn3_code)) =
+        resolve_glyph_slot_with_fallback(atlas, font_height, glyph.code, fallback)
+    else {
+        *missing += 1;
+        return;
+    };
+    let ring_uv = tcvn3_code
+        .and_then(|code| atlas.ring_slot(font_height, code))
+        .map(|ring| ring.uv);
+    let span = rich.spans.get(glyph.span_index).unwrap_or(default_span);
+    let style = &span.style;
+
+    let base = [origin[0] + glyph.x, origin[1] + line.y];
+    let width = slot.width as f32;
+    let height = slot.height as f32;
+
+    if !ignore_decorations {
+        if let Some(background) = style.background {
+            push_quad(emit, base, width, height, white_uv, rgba(background));
+        }
+
+        if let Some(border) = style.border {
+            if let Some(ring_uv) = ring_uv {
+                push_quad(emit, base, width, height, ring_uv, rgba(border));
+            }
+        }
+    }
+
+    push_quad(emit, base, width, height, slot.uv, rgba(style.color));
+
+    if style.underlined {
+        push_quad(
+            emit,
+            [base[0], base[1] + height - 1.0],
+            slot.advance.max(1.0),
+            1.0,
+            white_uv,
+            rgba(style.color),
+        );
+    }
 }
 
 /// Phát quad cho một glyph (nền `<bclr>`, viền `<border>`, glyph, gạch chân URL).
@@ -306,6 +534,8 @@ fn emit_glyph<F: FnMut(GpuTextVertex)>(
 /// Renderer văn bản: giữ atlas + pipeline + buffer vertex.
 pub struct TextRenderer {
     atlas: GlyphAtlas,
+    atlas_texture: wgpu::Texture,
+    fallback: Box<dyn FallbackFont>,
     pipeline: wgpu::RenderPipeline,
     uniform_buffer: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
@@ -313,6 +543,28 @@ pub struct TextRenderer {
     vertex_buffer: wgpu::Buffer,
     vertex_capacity: usize,
     resolution: [f32; 2],
+}
+
+fn upload_atlas_texture(queue: &wgpu::Queue, texture: &wgpu::Texture, atlas: &GlyphAtlas) {
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        atlas.pixels(),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(atlas.width()),
+            rows_per_image: Some(atlas.height()),
+        },
+        wgpu::Extent3d {
+            width: atlas.width(),
+            height: atlas.height(),
+            depth_or_array_layers: 1,
+        },
+    );
 }
 
 impl TextRenderer {
@@ -417,25 +669,7 @@ impl TextRenderer {
             view_formats: &[],
         });
 
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            atlas.pixels(),
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(atlas.width()),
-                rows_per_image: Some(atlas.height()),
-            },
-            wgpu::Extent3d {
-                width: atlas.width(),
-                height: atlas.height(),
-                depth_or_array_layers: 1,
-            },
-        );
+        upload_atlas_texture(queue, &texture, &atlas);
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -509,6 +743,8 @@ impl TextRenderer {
 
         let renderer = Self {
             atlas,
+            atlas_texture: texture,
+            fallback: SystemFallbackFont::default_or_none(),
             pipeline,
             uniform_buffer,
             uniform_bind_group,
@@ -519,6 +755,18 @@ impl TextRenderer {
         };
         renderer.update_resolution(queue);
         Ok(renderer)
+    }
+
+    /// Replaces the Unicode fallback font (builder form).
+    #[must_use]
+    pub fn with_fallback(mut self, fallback: Box<dyn FallbackFont>) -> Self {
+        self.fallback = fallback;
+        self
+    }
+
+    /// Replaces the Unicode fallback font in place.
+    pub fn set_fallback(&mut self, fallback: Box<dyn FallbackFont>) {
+        self.fallback = fallback;
     }
 
     /// Atlas đang dùng.
@@ -564,7 +812,17 @@ impl TextRenderer {
         origin: [f32; 2],
         font_height: u16,
     ) -> u32 {
-        let (vertices, missing) = self.vertices(rich, layout, origin, font_height);
+        let (vertices, missing) = build_text_vertices_with_fallback(
+            &mut self.atlas,
+            rich,
+            layout,
+            origin,
+            font_height,
+            self.fallback.as_ref(),
+        );
+        if self.atlas.take_fallback_dirty() {
+            upload_atlas_texture(queue, &self.atlas_texture, &self.atlas);
+        }
         if vertices.is_empty() {
             return missing;
         }

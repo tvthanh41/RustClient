@@ -1,12 +1,17 @@
 //! Kiểm thử atlas glyph, sinh vertex và render headless (Task-08-06).
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
-use jx2_render::text::{build_glyph_atlas, build_text_vertices, GlyphAtlas, TextRenderer};
+use jx2_render::text::{
+    build_glyph_atlas, build_text_vertices, build_text_vertices_with_fallback, GlyphAtlas,
+    TextRenderer,
+};
 use jx2_render::{GraphicsContext, RenderConfig};
 use jx2_text::{
-    layout, AdvanceMode, AsfAlphaMode, AsfMeasurer, FontSet, LayoutOptions, Rgba8, RichText,
-    TextContext,
+    layout, AdvanceMode, AsfAlphaMode, AsfMeasurer, FallbackFont, FontSet, GlyphBitmap,
+    LayoutOptions, Rgba8, RichText, TextContext, TextMeasurer,
 };
 
 fn client_data_dir() -> Option<PathBuf> {
@@ -444,4 +449,131 @@ fn ring_atlas_uses_baked_border_disjoint_from_foreground() {
             );
         }
     }
+}
+
+struct FakeFallback {
+    calls: Arc<AtomicUsize>,
+}
+
+impl FakeFallback {
+    fn new() -> (Self, Arc<AtomicUsize>) {
+        let calls = Arc::new(AtomicUsize::new(0));
+        (
+            Self {
+                calls: Arc::clone(&calls),
+            },
+            calls,
+        )
+    }
+}
+
+impl FallbackFont for FakeFallback {
+    fn glyph(&self, code: u32) -> Option<GlyphBitmap> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if code == '经' as u32 {
+            Some(GlyphBitmap {
+                width: 4,
+                height: 4,
+                alpha: vec![255; 16],
+                border: Vec::new(),
+            })
+        } else {
+            None
+        }
+    }
+
+    fn advance(&self, code: u32) -> Option<f32> {
+        (code == '经' as u32).then_some(16.0)
+    }
+
+    fn name(&self) -> &str {
+        "fake-cjk"
+    }
+}
+
+struct FixedMeasurer(f32);
+
+impl TextMeasurer for FixedMeasurer {
+    fn advance(&self, _code: u32) -> f32 {
+        self.0
+    }
+
+    fn line_height(&self) -> f32 {
+        self.0
+    }
+
+    fn glyph_present(&self, _code: u32) -> bool {
+        true
+    }
+}
+
+#[test]
+fn fallback_glyph_caches_dynamically_in_atlas_and_emits_vertices() {
+    let fonts = load_fonts().unwrap_or_default();
+    let mut atlas = build_glyph_atlas(&fonts).expect("build atlas");
+    let (fake, calls) = FakeFallback::new();
+    let code = '经' as u32;
+
+    let first = atlas
+        .ensure_fallback_glyph(16, code, &fake)
+        .expect("fallback slot");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(atlas.take_fallback_dirty());
+
+    let second = atlas
+        .ensure_fallback_glyph(16, code, &fake)
+        .expect("cached fallback slot");
+    assert_eq!(first, second);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(!atlas.take_fallback_dirty());
+
+    let rich = parse_rich("经");
+    let laid_out = layout(&rich, &FixedMeasurer(16.0), &LayoutOptions::default());
+
+    let (no_fb_vertices, no_fb_missing) =
+        build_text_vertices(&atlas, &rich, &laid_out, [0.0, 0.0], 16);
+    assert_eq!(no_fb_missing, 1);
+    assert!(no_fb_vertices.is_empty());
+
+    let (fb_vertices, fb_missing) =
+        build_text_vertices_with_fallback(&mut atlas, &rich, &laid_out, [0.0, 0.0], 16, &fake);
+    assert_eq!(fb_missing, 0);
+    assert_eq!(fb_vertices.len(), 6);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn text_renderer_with_fallback_uploads_dirty_atlas_on_draw() {
+    let width = 64u32;
+    let height = 32u32;
+    let Ok(context) = GraphicsContext::new_headless(width, height, RenderConfig::default()) else {
+        return;
+    };
+    let fonts = load_fonts().unwrap_or_default();
+    let atlas = build_glyph_atlas(&fonts).expect("build atlas");
+    let (fake, _calls) = FakeFallback::new();
+    let mut renderer = TextRenderer::with_atlas(
+        context.device(),
+        context.queue(),
+        context.texture_format,
+        atlas,
+        context.viewport_size,
+    )
+    .expect("renderer")
+    .with_fallback(Box::new(fake));
+
+    let rich = parse_rich("经");
+    let laid_out = layout(&rich, &FixedMeasurer(16.0), &LayoutOptions::default());
+    let view = context.offscreen_view.as_ref().expect("view");
+    let missing = renderer.draw(
+        context.device(),
+        context.queue(),
+        view,
+        &rich,
+        &laid_out,
+        [4.0, 4.0],
+        16,
+    );
+    assert_eq!(missing, 0);
+    assert!(renderer.atlas().fallback_slot(16, '经' as u32).is_some());
 }
