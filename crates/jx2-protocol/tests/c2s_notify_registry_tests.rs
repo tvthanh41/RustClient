@@ -1,7 +1,7 @@
 use jx2_protocol::{
     C2sNotify, C2sNotifyEnvelope, C2sNotifySubKind, C2sNotifySubOpcode, C2sNpcRequest,
-    C2sRepairItem, C2sSellItem, C2sUseItem, ClientPacket, DecodePacket, PacketReader,
-    ProtocolDispatcher, ProtocolError,
+    C2sObjStateRequest, C2sRepairItem, C2sSellItem, C2sUseItem, ClientPacket, DecodePacket,
+    PacketReader, ProtocolDispatcher, ProtocolError,
 };
 
 #[test]
@@ -50,11 +50,14 @@ fn test_c2s_notify_registry_all_111_slots_and_counts() {
     }
 
     assert_eq!(server_noop, vec![0x09, 0x0a, 0x0b, 0x13]);
-    assert_eq!(dedicated, vec![0x00, 0x02, 0x04, 0x0c, 0x10, 0x11, 0x12]);
+    assert_eq!(
+        dedicated,
+        vec![0x00, 0x02, 0x04, 0x08, 0x0c, 0x10, 0x11, 0x12]
+    );
     assert_eq!(mapped.len(), 23);
     assert!(mapped.contains(&C2sNotify::SUB_IB_SHOP_REQUEST_PAGE));
     assert!(mapped.contains(&C2sNotify::SUB_IB_SHOP_REQUEST_SORTS));
-    assert_eq!(active_unwired.len(), 77);
+    assert_eq!(active_unwired.len(), 76);
     assert_eq!(active_total, 107);
 }
 
@@ -97,10 +100,14 @@ fn test_c2s_notify_centralized_and_verified_builders_roundtrip() {
         assert_eq!(&wire[..], &[0x26, expected_sub, p[0], p[1], p[2], p[3]]);
 
         let decoded = dispatcher.decode_c2s(&wire).expect("decode C2sNotify");
-        assert_eq!(
-            decoded,
+        let expected_decoded = if expected_sub == C2sObjStateRequest::SUB_OPCODE {
+            ClientPacket::ObjStateRequest(C2sObjStateRequest {
+                obj_id: expected_param,
+            })
+        } else {
             ClientPacket::Notify(C2sNotifyEnvelope::Standard(pkt))
-        );
+        };
+        assert_eq!(decoded, expected_decoded);
     }
 
     assert_eq!(
@@ -122,7 +129,7 @@ fn test_c2s_notify_all_77_active_unwired_roundtrip_and_dedicated_structs_preserv
     let active_unwired: Vec<C2sNotifySubOpcode> = C2sNotifySubOpcode::all()
         .filter(|sub| sub.kind() == C2sNotifySubKind::ActiveUnwired)
         .collect();
-    assert_eq!(active_unwired.len(), 77);
+    assert_eq!(active_unwired.len(), 76);
 
     let param = 0x1122_3344u32;
     for sub in active_unwired {
@@ -142,6 +149,7 @@ fn test_c2s_notify_all_77_active_unwired_roundtrip_and_dedicated_structs_preserv
 
     let dedicated_cases = [
         (C2sNpcRequest::SUB_OPCODE, "NpcRequest"),
+        (C2sObjStateRequest::SUB_OPCODE, "ObjStateRequest"),
         (C2sUseItem::SUB_OPCODE, "UseItem"),
         (C2sSellItem::SUB_OPCODE, "SellItem"),
         (C2sRepairItem::SUB_NORMAL, "RepairItem"),
@@ -159,6 +167,7 @@ fn test_c2s_notify_all_77_active_unwired_roundtrip_and_dedicated_structs_preserv
             .expect("decode dedicated struct");
         match (expected_variant, decoded) {
             ("NpcRequest", ClientPacket::NpcRequest(_))
+            | ("ObjStateRequest", ClientPacket::ObjStateRequest(_))
             | ("UseItem", ClientPacket::UseItem(_))
             | ("SellItem", ClientPacket::SellItem(_))
             | ("RepairItem", ClientPacket::RepairItem(_)) => {}

@@ -10,9 +10,9 @@ use jx2_protocol::npc::{
 };
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
 use jx2_protocol::{
-    C2sNotifyEnvelope, C2sUseItem, ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync,
-    S2cObjAddSync, S2cObjRemove, S2cObjSyncPayload, S2cObjSyncState, S2cQuickBarSync, S2cSyncWorld,
-    ServerPacket,
+    C2sNotifyEnvelope, C2sObjStateRequest, C2sUseItem, ClientPacket, ItemGridCoord,
+    ProtocolDispatcher, S2cItemSync, S2cObjAddSync, S2cObjRemove, S2cObjSyncPayload,
+    S2cObjSyncState, S2cQuickBarSync, S2cSyncWorld, ServerPacket,
 };
 use jx2_render::{IsometricCamera, RegionCoord, WorldMpsCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -684,6 +684,12 @@ fn request_pick_obj_enforces_selectable_kinds() {
             obj_id: 309,
         }),
     );
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::ObjStateRequest(C2sObjStateRequest {
+            obj_id: 309
+        })]
+    );
 
     for non_selectable_id in [300, 305, 309] {
         assert!(
@@ -735,4 +741,30 @@ fn request_pick_obj_enforces_selectable_kinds() {
             vec![ClientPacket::Notify(C2sNotifyEnvelope::pick_obj(obj_id))]
         );
     }
+}
+
+#[test]
+fn unknown_s2c_0x2d_emits_c2s_0x26_0x08_recovery_frame() {
+    let mut session = setup_session(100, 100);
+    feed_s2c(
+        &mut session,
+        &ServerPacket::ObjSyncState(S2cObjSyncState {
+            state: 1,
+            obj_id: 0x0102_0304,
+        }),
+    );
+
+    let outbound = session.drain_outbound_packets();
+    assert_eq!(
+        outbound,
+        vec![ClientPacket::ObjStateRequest(C2sObjStateRequest {
+            obj_id: 0x0102_0304
+        })]
+    );
+
+    let mut dispatcher = ProtocolDispatcher::new();
+    let encoded = dispatcher
+        .encode_c2s(&outbound[0])
+        .expect("encode C2sObjStateRequest");
+    assert_eq!(encoded.as_ref(), &[0x26, 0x08, 0x04, 0x03, 0x02, 0x01]);
 }

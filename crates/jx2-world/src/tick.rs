@@ -8,7 +8,7 @@ use std::sync::Arc;
 use jx2_combat::SkillLevelData;
 use jx2_nav::VisualPositionReconciler;
 use jx2_protocol::npc::initial_doing_from_state_byte;
-use jx2_protocol::{C2sNpcRequest, ProtocolDispatcher, ServerPacket};
+use jx2_protocol::{C2sNpcRequest, C2sObjStateRequest, ProtocolDispatcher, ServerPacket};
 use jx2_render::IsometricCamera;
 use jx2_vfs::VirtualFileSystem;
 
@@ -246,6 +246,11 @@ impl WorldSimulation {
     /// Returns and clears pending outbound `C2S` recovery requests (single source of truth in `sync`).
     pub fn drain_outbound(&mut self) -> Vec<C2sNpcRequest> {
         self.sync.drain_outbound_requests()
+    }
+
+    /// Returns and clears pending `C2S 0x26/0x08` unknown ground-object state requests.
+    pub fn drain_obj_state_requests(&mut self) -> Vec<C2sObjStateRequest> {
+        self.sync.drain_obj_state_requests()
     }
 
     /// Returns the resolved diffuse TGA VFS path for a `hash_gbk_path` key, if known.

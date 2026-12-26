@@ -853,11 +853,11 @@ impl DecodePacket for C2sPlayerSelectResult {
 pub enum C2sNotifySubKind {
     /// Server default no-op (`0x09, 0x0a, 0x0b, 0x13`).
     ServerNoOp,
-    /// Decoded by a dedicated struct (`0x00, 0x02, 0x04, 0x0c, 0x10..=0x12`).
+    /// Decoded by a dedicated struct (`0x00, 0x02, 0x04, 0x08, 0x0c, 0x10..=0x12`).
     DedicatedStruct,
     /// Named `C2sNotify` constant/builder with live production caller or `TASK-05-14-01` IBShop coverage.
     MappedNotify,
-    /// Active server case (`77` slots) whose domain/UI caller belongs to downstream `R-07..R-18B`.
+    /// Active server case (`76` slots) whose domain/UI caller belongs to downstream `R-07..R-18B`.
     ActiveUnwired,
 }
 
@@ -877,13 +877,13 @@ impl C2sNotifySubOpcode {
     pub fn all() -> impl ExactSizeIterator<Item = Self> {
         (0..=Self::MAX_RAW).map(Self)
     }
-    /// Classifies this sub-opcode (`4` no-ops, `7` dedicated structs, `23` mapped, `77` active unwired).
+    /// Classifies this sub-opcode (`4` no-ops, `8` dedicated structs, `23` mapped, `76` active unwired).
     #[must_use]
     #[inline]
     pub const fn kind(self) -> C2sNotifySubKind {
         match self.0 {
             0x09 | 0x0a | 0x0b | 0x13 => C2sNotifySubKind::ServerNoOp,
-            0x00 | 0x02 | 0x04 | 0x0c | 0x10..=0x12 => C2sNotifySubKind::DedicatedStruct,
+            0x00 | 0x02 | 0x04 | 0x08 | 0x0c | 0x10..=0x12 => C2sNotifySubKind::DedicatedStruct,
             0x03
             | 0x06
             | 0x07

@@ -39,7 +39,9 @@ use crate::npc::{
     S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
     S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync, S2cSyncWorld,
 };
-use crate::obj::{S2cObjAddSync, S2cObjRemove, S2cObjSyncData, S2cObjSyncState};
+use crate::obj::{
+    C2sObjStateRequest, S2cObjAddSync, S2cObjRemove, S2cObjSyncData, S2cObjSyncState,
+};
 use crate::opcode::{
     s2c_protocol_size, validate_c2s_frame, validate_s2c_frame, C2sOpcode, S2cOpcode,
 };
@@ -446,6 +448,7 @@ pub enum ClientPacket {
     NpcCommandSync(C2sNpcCommandSync),
     NpcImmedCommandSync(C2sNpcImmedCommandSync),
     NpcRequest(C2sNpcRequest),
+    ObjStateRequest(C2sObjStateRequest),
     Pk(C2sPkCommand),
     SetQuickBar(C2sSetQuickBar),
     PlayerMoveItem(C2sPlayerMoveItem),
@@ -527,6 +530,7 @@ impl ClientPacket {
             Self::NpcCommandSync(p) => p.opcode(),
             Self::NpcImmedCommandSync(p) => p.opcode(),
             Self::NpcRequest(p) => p.opcode(),
+            Self::ObjStateRequest(p) => p.opcode(),
             Self::Pk(p) => p.opcode(),
             Self::SetQuickBar(p) => p.opcode(),
             Self::PlayerMoveItem(p) => p.opcode(),
@@ -606,6 +610,7 @@ impl EncodePacket for ClientPacket {
             Self::NpcCommandSync(p) => p.encode(writer),
             Self::NpcImmedCommandSync(p) => p.encode(writer),
             Self::NpcRequest(p) => p.encode(writer),
+            Self::ObjStateRequest(p) => p.encode(writer),
             Self::Pk(p) => p.encode(writer),
             Self::SetQuickBar(p) => p.encode(writer),
             Self::PlayerMoveItem(p) => p.encode(writer),
@@ -1137,6 +1142,9 @@ impl ProtocolDispatcher {
             }
             Ok(C2sOpcode::Notify) if raw.get(1) == Some(&C2sNpcRequest::SUB_OPCODE) => {
                 C2sNpcRequest::decode(&mut reader).map(ClientPacket::NpcRequest)
+            }
+            Ok(C2sOpcode::Notify) if raw.get(1) == Some(&C2sObjStateRequest::SUB_OPCODE) => {
+                C2sObjStateRequest::decode(&mut reader).map(ClientPacket::ObjStateRequest)
             }
             Ok(C2sOpcode::Notify) if raw.get(1) == Some(&C2sUseItem::SUB_OPCODE) => {
                 C2sUseItem::decode(&mut reader).map(ClientPacket::UseItem)

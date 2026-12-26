@@ -22,7 +22,7 @@ use jx2_protocol::player::{
     S2cPlayerNormalSync, S2cPlayerRebornSync, S2cPlayerSaveBlobSync,
 };
 use jx2_protocol::social::S2cTeamSync;
-use jx2_protocol::{S2cCombatFeedback, S2cMissileSync, WireAttackTarget};
+use jx2_protocol::{C2sObjStateRequest, S2cCombatFeedback, S2cMissileSync, WireAttackTarget};
 use jx2_render::coords::{mps_to_map, WorldMpsCoord};
 use jx2_render::PlayerEquipmentIds;
 
@@ -260,6 +260,7 @@ pub struct SyncStats {
 /// Applies decoded S2C entity-sync packets to a [`WorldState`].
 pub struct WorldSyncHandler {
     pending_requests: Vec<C2sNpcRequest>,
+    pending_obj_state_requests: Vec<C2sObjStateRequest>,
     request_cooldowns: HashMap<u32, u64>,
     reconcile_events: Vec<ReconcileEvent>,
     pub stats: SyncStats,
@@ -276,6 +277,7 @@ impl WorldSyncHandler {
     pub fn new() -> Self {
         Self {
             pending_requests: Vec::new(),
+            pending_obj_state_requests: Vec::new(),
             request_cooldowns: HashMap::new(),
             reconcile_events: Vec::new(),
             stats: SyncStats::default(),
@@ -339,9 +341,11 @@ impl WorldSyncHandler {
                 );
             }
             ServerPacket::ObjAddSync(p) => world.ground_objects.apply_add(&p.0),
-            // TODO(FEAT-12-06-03): queue C2sObjStateRequest when apply_state returns false.
             ServerPacket::ObjSyncState(p) => {
-                let _ = world.ground_objects.apply_state(p);
+                if !world.ground_objects.apply_state(p) {
+                    self.pending_obj_state_requests
+                        .push(C2sObjStateRequest { obj_id: p.obj_id });
+                }
             }
             ServerPacket::ObjSyncData(p) => world.ground_objects.apply_refresh(&p.0),
             ServerPacket::ObjRemove(p) => {
@@ -480,6 +484,11 @@ impl WorldSyncHandler {
         std::mem::take(&mut self.pending_requests)
     }
 
+    /// Returns and clears queued `C2S 0x26/0x08` unknown ground-object state requests.
+    pub fn drain_obj_state_requests(&mut self) -> Vec<C2sObjStateRequest> {
+        std::mem::take(&mut self.pending_obj_state_requests)
+    }
+
     /// Returns and clears queued visual position reconciliation events (`0x25`, `0x22`, `0x29`, `0x27`).
     pub fn take_reconcile_events(&mut self) -> Vec<ReconcileEvent> {
         std::mem::take(&mut self.reconcile_events)
@@ -489,6 +498,7 @@ impl WorldSyncHandler {
     /// switches map, and stores weather.
     fn on_sync_world(&mut self, world: &mut WorldState, p: &S2cSyncWorld) {
         world.sync_world(p.subworld_id, p.region_id, p.weather);
+        self.pending_obj_state_requests.clear();
         self.reconcile_events.clear();
         self.reconcile_events.push(ReconcileEvent::clear_all());
     }

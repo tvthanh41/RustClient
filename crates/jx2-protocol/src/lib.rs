@@ -97,7 +97,10 @@ pub use npc::{
     S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cNpcTagValueSync,
     S2cNpcTongSync, S2cSyncWorld, WireAttackTarget,
 };
-pub use obj::{S2cObjAddSync, S2cObjRemove, S2cObjSyncData, S2cObjSyncPayload, S2cObjSyncState};
+pub use obj::{
+    C2sObjStateRequest, S2cObjAddSync, S2cObjRemove, S2cObjSyncData, S2cObjSyncPayload,
+    S2cObjSyncState,
+};
 pub use opcode::{
     inspect_c2s_frame_len, inspect_s2c_frame_len, s2c_protocol_size, s2c_spec_for_opcode,
     validate_c2s_frame, validate_s2c_frame, C2sOpcode, PacketLengthSpec, S2cOpcode,

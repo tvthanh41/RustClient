@@ -1,8 +1,8 @@
-# TASK INDEX: FEAT-12 — Movement, A* Pathfinding & Position Sync
+﻿# TASK INDEX: FEAT-12 â€” Movement, A* Pathfinding & Position Sync
 
 Task navigation and current counts only. Read the linked task document for requirements, dependencies, execution steps, and verification gates.
 
-[Master index](../MASTER_TASK_INDEX.md) · [Feature specification](../../features/FEAT-12-MOVEMENT-AND-PATHFINDING.md)
+[Master index](../MASTER_TASK_INDEX.md) Â· [Feature specification](../../features/FEAT-12-MOVEMENT-AND-PATHFINDING.md)
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
@@ -65,7 +65,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | :--- | :--- | :--- | :--- |
 | [TASK-12-06-01](Task-12-06-01.md) | Parse Full 11-Column `object.txt` Schema & Implement `GroundObject` State/Label Core | None | [x] Completed |
 | [TASK-12-06-02](Task-12-06-02.md) | Wire `GroundObject` Render Descriptors & Formatted Overhead Labels | TASK-12-06-01 | [x] Completed |
-| [TASK-12-06-03](Task-12-06-03.md) | Add `C2sObjStateRequest` (`0x26/0x08`) & Wire Unknown `S2C 0x2d` Recovery | TASK-12-06-01 | [ ] Planned |
+| [TASK-12-06-03](Task-12-06-03.md) | Add `C2sObjStateRequest` (`0x26/0x08`) & Wire Unknown `S2C 0x2d` Recovery | TASK-12-06-01 | [x] Completed |
 
 ## Task-12-07 sub-tasks
 
