@@ -10,7 +10,7 @@ use jx2_audio::{
 };
 use jx2_combat::resolve_combat_sound_path;
 use jx2_ui::audio::{SfxName, SfxSink};
-use jx2_vfs::{hash_bytes, VirtualFileSystem};
+use jx2_vfs::VirtualFileSystem;
 use jx2_world::render_bridge::{
     GameAudioEvent, MissileAudioEvent, NpcActionAudioEvent, SkillAudioEvent,
 };
@@ -22,16 +22,9 @@ const UI_CLICK_SFX_INDEX: u32 = 0;
 /// `[Ui] 2 = \Sound\sound_i002.wav` (button hover; legacy `KWndButton` `0x71a0f4`, `NoOverSound`-gated).
 const UI_HOVER_SFX_INDEX: u32 = 2;
 
-fn is_loop_path_referenced(
-    persist_loops: &HashMap<(u32, u16), Vec<u8>>,
-    npc_loops: &HashMap<u32, Vec<u8>>,
-    raw_path: &[u8],
-) -> bool {
-    let target_hash = hash_bytes(raw_path);
-    persist_loops
-        .values()
-        .chain(npc_loops.values())
-        .any(|path| hash_bytes(path) == target_hash)
+struct ActiveLoopVoice {
+    path: Vec<u8>,
+    voice: u32,
 }
 
 /// Coordinates title BGM, per-map BGM, UI/game SFX tables, combat/NPC SFX, and
@@ -42,8 +35,8 @@ pub struct WorldAudioDirector {
     title_music: TitleMusicConfig,
     npc_sounds: NpcActionSoundTable,
     weather_audio: WeatherAudioTable,
-    active_persist_loops: HashMap<(u32, u16), Vec<u8>>,
-    active_npc_loops: HashMap<u32, Vec<u8>>,
+    active_persist_loops: HashMap<(u32, u16), ActiveLoopVoice>,
+    active_npc_loops: HashMap<u32, ActiveLoopVoice>,
     active_map_id: Option<u32>,
     active_weather_id: Option<u8>,
     flare_elapsed_ms: u32,
@@ -207,14 +200,8 @@ impl WorldAudioDirector {
         for event in events {
             let key = (event.owner_dw_id, event.skill_id);
             if event.stop {
-                if let Some(path) = self.active_persist_loops.remove(&key) {
-                    if !is_loop_path_referenced(
-                        &self.active_persist_loops,
-                        &self.active_npc_loops,
-                        &path,
-                    ) {
-                        audio.stop_sfx_raw(&path);
-                    }
+                if let Some(prev) = self.active_persist_loops.remove(&key) {
+                    audio.stop_sfx_voice(prev.voice);
                 }
                 continue;
             }
@@ -226,14 +213,19 @@ impl WorldAudioDirector {
             };
             let looping = event.looping || has_plus;
             if looping {
-                if let Some(prev) = self.active_persist_loops.remove(&key) {
-                    if !is_loop_path_referenced(
-                        &self.active_persist_loops,
-                        &self.active_npc_loops,
-                        &prev,
-                    ) {
-                        audio.stop_sfx_raw(&prev);
+                if let Some(prev) = self.active_persist_loops.get(&key) {
+                    if prev.path == path
+                        && audio.update_voice_position(
+                            prev.voice,
+                            event.world_mps.0 as f32,
+                            event.world_mps.1 as f32,
+                        )
+                    {
+                        continue;
                     }
+                }
+                if let Some(prev) = self.active_persist_loops.remove(&key) {
+                    audio.stop_sfx_voice(prev.voice);
                 }
             }
             match audio.play_sfx_at_raw_with(
@@ -242,9 +234,10 @@ impl WorldAudioDirector {
                 event.world_mps.1 as f32,
                 looping,
             ) {
-                Ok(PlayOutcome::Played { .. }) => {
+                Ok(PlayOutcome::Played { voice }) => {
                     if looping {
-                        self.active_persist_loops.insert(key, path);
+                        self.active_persist_loops
+                            .insert(key, ActiveLoopVoice { path, voice });
                     }
                 }
                 Ok(_) => {}
@@ -270,43 +263,48 @@ impl WorldAudioDirector {
         for event in events {
             if event.stop_loop {
                 if let Some(prev) = self.active_npc_loops.remove(&event.entity_dw_id) {
-                    if !is_loop_path_referenced(
-                        &self.active_persist_loops,
-                        &self.active_npc_loops,
-                        &prev,
-                    ) {
-                        audio.stop_sfx_raw(&prev);
-                    }
+                    audio.stop_sfx_voice(prev.voice);
                 }
                 continue;
             }
 
-            if event.looping {
-                if let Some(prev) = self.active_npc_loops.remove(&event.entity_dw_id) {
-                    if !is_loop_path_referenced(
-                        &self.active_persist_loops,
-                        &self.active_npc_loops,
-                        &prev,
-                    ) {
-                        audio.stop_sfx_raw(&prev);
-                    }
-                }
-            }
             let Some(path) = self
                 .npc_sounds
                 .action_sound_raw(event.sound_table_row, event.action_index)
             else {
+                if event.looping {
+                    if let Some(prev) = self.active_npc_loops.remove(&event.entity_dw_id) {
+                        audio.stop_sfx_voice(prev.voice);
+                    }
+                }
                 continue;
             };
+            if event.looping {
+                if let Some(prev) = self.active_npc_loops.get(&event.entity_dw_id) {
+                    if prev.path == path
+                        && audio.update_voice_position(
+                            prev.voice,
+                            event.world_mps.0 as f32,
+                            event.world_mps.1 as f32,
+                        )
+                    {
+                        continue;
+                    }
+                }
+                if let Some(prev) = self.active_npc_loops.remove(&event.entity_dw_id) {
+                    audio.stop_sfx_voice(prev.voice);
+                }
+            }
             match audio.play_sfx_at_raw_with(
                 &path,
                 event.world_mps.0 as f32,
                 event.world_mps.1 as f32,
                 event.looping,
             ) {
-                Ok(PlayOutcome::Played { .. }) => {
+                Ok(PlayOutcome::Played { voice }) => {
                     if event.looping {
-                        self.active_npc_loops.insert(event.entity_dw_id, path);
+                        self.active_npc_loops
+                            .insert(event.entity_dw_id, ActiveLoopVoice { path, voice });
                     }
                 }
                 Ok(_) => {}
@@ -329,11 +327,11 @@ impl WorldAudioDirector {
             return;
         }
         let mut audio = self.audio.borrow_mut();
-        for (_, path) in self.active_persist_loops.drain() {
-            audio.stop_sfx_raw(&path);
+        for (_, entry) in self.active_persist_loops.drain() {
+            audio.stop_sfx_voice(entry.voice);
         }
-        for (_, path) in self.active_npc_loops.drain() {
-            audio.stop_sfx_raw(&path);
+        for (_, entry) in self.active_npc_loops.drain() {
+            audio.stop_sfx_voice(entry.voice);
         }
     }
 
@@ -820,8 +818,8 @@ mod tests {
         }]);
         assert_eq!(
             audio.borrow().sfx().active_voices(),
-            2,
-            "shared PersistSound path must remain active while another owner still holds it"
+            1,
+            "stopping owner 101 must release only its voice while owner 102 stays active"
         );
 
         director.play_skill_audio_events(&[SkillAudioEvent {
@@ -851,6 +849,22 @@ mod tests {
             director.tick(Duration::from_millis(16), Some((0.0, 0.0)));
         }
         assert_eq!(audio.borrow().sfx().active_voices(), 1);
+        director.play_skill_audio_events(&[SkillAudioEvent {
+            owner_dw_id: 103,
+            skill_id: 8,
+            raw_cell: b"persist_a.wav+".to_vec(),
+            world_mps: (1000, 0),
+            crit: false,
+            variant_seed: 0,
+            looping: false,
+            stop: false,
+        }]);
+        assert_eq!(audio.borrow().sfx().active_voices(), 1);
+        let pan = audio.borrow_mut().backend_mut().active_sfx_voices()[0].pan;
+        assert!(
+            (pan - 0.5).abs() < 1e-3,
+            "expected updated skill loop pan near 0.5, got {pan}"
+        );
         director.stop_world_loops();
         assert_eq!(audio.borrow().sfx().active_voices(), 0);
     }
@@ -873,6 +887,22 @@ mod tests {
             director.tick(Duration::from_millis(16), Some((0.0, 0.0)));
         }
         assert_eq!(audio.borrow().sfx().active_voices(), 1);
+
+        // Repeat Walk event updates pan in place instead of recreating the voice.
+        director.play_npc_action_audio_events(&[NpcActionAudioEvent {
+            entity_dw_id: 1,
+            sound_table_row: 0,
+            action_index: 3,
+            world_mps: (1000, 0),
+            looping: true,
+            stop_loop: false,
+        }]);
+        assert_eq!(audio.borrow().sfx().active_voices(), 1);
+        let pan = audio.borrow_mut().backend_mut().active_sfx_voices()[0].pan;
+        assert!(
+            (pan - 0.5).abs() < 1e-3,
+            "expected updated NPC loop pan near 0.5, got {pan}"
+        );
 
         // Switching to Run (action 4) replaces the Walk loop without leaking voices.
         director.play_npc_action_audio_events(&[NpcActionAudioEvent {
