@@ -228,16 +228,21 @@ impl IbShopUiState {
             .project_view(self.catalog.as_ref(), session.inventory());
         let sort = view.active_sort;
         let page = view.active_page;
-        match self.state.build_checkout(
+        match self.state.checkout(
             self.catalog.as_ref(),
             session.inventory(),
+            session.silver_ledger().bag_silver(),
+            session.local_ib_gold_coin(),
+            0,
             sort,
             page,
             self.selected_pos,
             self.quantity,
         ) {
-            Ok(pkt) => {
-                session.send_notify_envelope(C2sNotifyEnvelope::Big(pkt));
+            Ok(packets) => {
+                for pkt in packets {
+                    session.send_notify_envelope(C2sNotifyEnvelope::Big(pkt));
+                }
                 self.status_banner = Some(format!(
                     "Purchased sort={sort} page={page} pos={} x{} (C2S 0x55 sub 0x00)",
                     self.selected_pos, self.quantity
@@ -626,10 +631,73 @@ impl ParityScreenModule for IbShopUiState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jx2_item::{default_profile_rooms, EquipmentSlot, EQUIP_SLOT_COUNT, ROOM_BAG};
+    use jx2_item::{default_profile_rooms, EquipmentSlot, EQUIP_SLOT_COUNT};
+    use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
     use jx2_protocol::{
-        C2sNotifyBig, ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync, ServerPacket,
+        C2sNotifyBig, ClientPacket, ProtocolDispatcher, S2cNpcTagValueSync, ServerPacket,
     };
+
+    fn seed_ib_gold_coin(session: &mut GameSession, player_id: u32, amount: u32) {
+        let mut d = ProtocolDispatcher::new();
+        let sync_player = ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level: 45,
+            camp: 1,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 0,
+            life: 100,
+            field_27: 0,
+            mana: 100,
+            field_2f: 0,
+            attr_11_raw: 0,
+            field_33: 0,
+            map_x: 3 * 512 + 128,
+            map_y: 3 * 1024 + 128,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "IbTester".to_string(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        }));
+        let bytes = d.encode_s2c(&sync_player).unwrap().to_vec();
+        assert!(session.feed_network_frame(&bytes));
+
+        let coin_sync = ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: player_id,
+            pairs: vec![
+                (0x59, (amount & 0xffff) as u16),
+                (0x5a, (amount >> 16) as u16),
+            ],
+        });
+        let bytes = d.encode_s2c(&coin_sync).unwrap().to_vec();
+        assert!(session.feed_network_frame(&bytes));
+        assert_eq!(session.local_ib_gold_coin(), amount);
+        let _ = session.drain_outbound_packets();
+    }
     use jx2_ui::widgets::MemoryClipboard;
     use jx2_ui::LayoutLoader;
     use jx2_vfs::FindFileMode;
@@ -675,19 +743,7 @@ mod tests {
             .configure_items(&vfs, &default_profile_rooms(), &slots)
             .expect("configure items");
 
-        let coin_sync = ServerPacket::ItemSync(Box::new(S2cItemSync::new(
-            901,
-            DEFAULT_COIN_ITEM_KEY.genre,
-            DEFAULT_COIN_ITEM_KEY.detail,
-            DEFAULT_COIN_ITEM_KEY.particular,
-            120,
-            0,
-            ItemGridCoord::new(ROOM_BAG, 0, 0),
-        )));
-        let mut d = ProtocolDispatcher::new();
-        let bytes = d.encode_s2c(&coin_sync).unwrap().to_vec();
-        assert!(session.feed_network_frame(&bytes));
-        let _ = session.drain_outbound_packets();
+        seed_ib_gold_coin(&mut session, 901, 120);
 
         let mut ctx = ParityModuleCtx {
             shell: &mut shell,
@@ -706,9 +762,18 @@ mod tests {
         let sent = ctx.session.drain_outbound_packets();
         assert_eq!(
             sent,
-            vec![ClientPacket::Notify(C2sNotifyEnvelope::Big(
-                C2sNotifyBig::new(0x00, u32::from_le_bytes([1, 1, 0, 0]), 2)
-            ))]
+            vec![
+                ClientPacket::Notify(C2sNotifyEnvelope::Big(C2sNotifyBig::new(
+                    0x00,
+                    u32::from_le_bytes([1, 1, 0, 0]),
+                    50
+                ))),
+                ClientPacket::Notify(C2sNotifyEnvelope::Big(C2sNotifyBig::new(
+                    0x00,
+                    u32::from_le_bytes([1, 1, 0, 0]),
+                    50
+                ))),
+            ]
         );
 
         // Next checkout (2 * 50 = 100; note client inventory still has 120 until server sync,
@@ -765,19 +830,7 @@ mod tests {
             .configure_items(&vfs, &default_profile_rooms(), &slots)
             .expect("configure items");
 
-        let coin_sync = ServerPacket::ItemSync(Box::new(S2cItemSync::new(
-            902,
-            DEFAULT_COIN_ITEM_KEY.genre,
-            DEFAULT_COIN_ITEM_KEY.detail,
-            DEFAULT_COIN_ITEM_KEY.particular,
-            500,
-            0,
-            ItemGridCoord::new(ROOM_BAG, 0, 0),
-        )));
-        let mut d = ProtocolDispatcher::new();
-        let bytes = d.encode_s2c(&coin_sync).unwrap().to_vec();
-        assert!(session.feed_network_frame(&bytes));
-        let _ = session.drain_outbound_packets();
+        seed_ib_gold_coin(&mut session, 902, 500);
 
         let mut ctx = ParityModuleCtx {
             shell: &mut shell,
@@ -845,12 +898,12 @@ mod tests {
                 ClientPacket::Notify(C2sNotifyEnvelope::Big(C2sNotifyBig::new(
                     0x00,
                     u32::from_le_bytes([1, 3, 1, 0]),
-                    1
+                    50
                 ))),
                 ClientPacket::Notify(C2sNotifyEnvelope::Big(C2sNotifyBig::new(
                     0x00,
                     u32::from_le_bytes([1, 1, 2, 0]),
-                    1
+                    30
                 ))),
             ]
         );

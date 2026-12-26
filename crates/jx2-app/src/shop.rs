@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::num::NonZeroU16;
 
 use jx2_item::{
@@ -6,7 +6,10 @@ use jx2_item::{
     IbShopCatalog, IbShopItem, IbSortCategory, InventoryState, ItemCatalog, ItemInstance, ItemKey,
     ShopCatalog, ShopGoodsEntry, DEFAULT_COIN_ITEM_KEY, ROOM_BAG,
 };
-use jx2_protocol::{C2sNotifyBig, C2sPlayerBuyCmd, C2sRepairItem};
+use jx2_protocol::{
+    C2sNotify, C2sNotifyBig, C2sPlayerBuyCmd, C2sRepairItem, IbShopWireComponent,
+    S2cIbShopPageEntry, S2cIbShopPageSync, S2cIbShopSortListSync,
+};
 
 /// Default merchant price scaling percentage (`100` = `100%`, `KBuySell::OpenSale` `0x64`).
 pub const SHOP_DEFAULT_PRICE_RATE: u16 = 100;
@@ -1027,6 +1030,10 @@ pub enum CoinShopError {
     InsufficientSilver,
     #[error("insufficient bag coins for purchase")]
     InsufficientCoins,
+    #[error("item is past its IBShop purchase cutoff")]
+    Expired,
+    #[error("insufficient yinpiao for purchase")]
+    InsufficientYinpiao,
 }
 
 /// Counts total stack quantity of `coin_key` items in Bag (`ROOM_BAG`), defaulting to `(2, 1, 198)`.
@@ -1076,6 +1083,15 @@ pub struct IbShopState {
     is_open: bool,
     active_sort: u8,
     active_page: u8,
+    server_sorts: Vec<IbSortCategory>,
+    server_sort_page_counts: HashMap<u8, u32>,
+    server_pages: HashMap<(u8, u8), Vec<IbShopItem>>,
+    requested_sorts: bool,
+    requested_pages: HashSet<(u8, u8)>,
+    // TODO(U-IB-1): remains 0 until Little Yinpiao S2C balance sync is captured in R-06A.
+    little_yinpiao: u32,
+    // TODO(U-IB-1): remains 0 until Big Yinpiao S2C balance sync is captured in R-06A.
+    big_yinpiao: u32,
 }
 
 impl Default for IbShopState {
@@ -1084,7 +1100,103 @@ impl Default for IbShopState {
             is_open: false,
             active_sort: 1,
             active_page: 1,
+            server_sorts: Vec::new(),
+            server_sort_page_counts: HashMap::new(),
+            server_pages: HashMap::new(),
+            requested_sorts: false,
+            requested_pages: HashSet::new(),
+            little_yinpiao: 0,
+            big_yinpiao: 0,
         }
+    }
+}
+
+fn wire_entry_to_ib_item(sort: u8, page: u8, pos: u16, entry: &S2cIbShopPageEntry) -> IbShopItem {
+    let (give_type, give_item, give_count, time_limit_days, exp_multiple, jinjuan_multiple) =
+        match entry.gives.first().copied() {
+            Some(IbShopWireComponent::Item {
+                genre,
+                detail,
+                particular,
+                count,
+                time_limit,
+                exp_mul,
+                jinjuan_mul,
+                ..
+            }) => (
+                S2cIbShopPageSync::RECORD_TYPE_ITEM,
+                ItemKey {
+                    genre,
+                    detail,
+                    particular,
+                },
+                count,
+                time_limit,
+                exp_mul,
+                jinjuan_mul,
+            ),
+            Some(IbShopWireComponent::Currency { kind, count }) => (
+                kind,
+                ItemKey {
+                    genre: 0,
+                    detail: 0,
+                    particular: 0,
+                },
+                count,
+                0,
+                0,
+                0,
+            ),
+            None => (
+                0,
+                ItemKey {
+                    genre: 0,
+                    detail: 0,
+                    particular: 0,
+                },
+                0,
+                0,
+                0,
+                0,
+            ),
+        };
+    let (want_type, want_item, want_count) = match entry.wants.first().copied() {
+        Some(IbShopWireComponent::Item {
+            genre,
+            detail,
+            particular,
+            count,
+            ..
+        }) => (
+            S2cIbShopPageSync::RECORD_TYPE_ITEM,
+            Some(ItemKey {
+                genre,
+                detail,
+                particular,
+            }),
+            count,
+        ),
+        Some(IbShopWireComponent::Currency { kind, count }) => (kind, None, count),
+        None => (0, None, 0),
+    };
+    IbShopItem {
+        sort,
+        page,
+        pos,
+        x: 1,
+        y: 1,
+        name: entry.name.clone(),
+        info: entry.desc.clone(),
+        give_type,
+        give_item,
+        give_count,
+        want_type,
+        want_item,
+        want_count,
+        time_limit_days,
+        day_limit_epoch: None,
+        exp_multiple,
+        jinjuan_multiple,
     }
 }
 
@@ -1114,6 +1226,10 @@ impl IbShopState {
         self.is_open = false;
     }
 
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
     pub fn set_sort(&mut self, sort: u8) {
         self.active_sort = sort;
         self.active_page = 1;
@@ -1125,6 +1241,73 @@ impl IbShopState {
         }
     }
 
+    pub fn request_sorts_if_needed(&mut self) -> Option<C2sNotify> {
+        if !self.requested_sorts && self.server_sorts.is_empty() {
+            self.requested_sorts = true;
+            Some(C2sNotify::ib_shop_request_sorts())
+        } else {
+            None
+        }
+    }
+
+    pub fn request_page_if_needed(&mut self, sort: u8, page: u8) -> Option<C2sNotify> {
+        if !self.server_pages.contains_key(&(sort, page))
+            && self.requested_pages.insert((sort, page))
+        {
+            Some(C2sNotify::ib_shop_request_page(sort, page))
+        } else {
+            None
+        }
+    }
+
+    pub fn apply_sort_list(&mut self, pkt: &S2cIbShopSortListSync) {
+        self.server_sorts = pkt
+            .sorts
+            .iter()
+            .enumerate()
+            .map(|(idx, entry)| IbSortCategory {
+                sort_id: idx as u8,
+                name: entry.name.clone(),
+                description: entry.desc.clone(),
+            })
+            .collect();
+        self.server_sort_page_counts = pkt
+            .sorts
+            .iter()
+            .enumerate()
+            .map(|(idx, entry)| (idx as u8, entry.page_count))
+            .collect();
+        self.requested_sorts = false;
+    }
+
+    pub fn apply_page_sync(&mut self, pkt: &S2cIbShopPageSync) {
+        let key = (pkt.sort, pkt.page);
+        let items = self.server_pages.entry(key).or_default();
+        if !pkt.is_append {
+            items.clear();
+        }
+        let start_pos = items.len();
+        for (idx, entry) in pkt.entries.iter().enumerate() {
+            let pos = u16::try_from(start_pos + idx).unwrap_or(u16::MAX);
+            items.push(wire_entry_to_ib_item(pkt.sort, pkt.page, pos, entry));
+        }
+        self.requested_pages.remove(&key);
+    }
+
+    #[must_use]
+    pub fn resolve_item<'a>(
+        &'a self,
+        catalog: Option<&'a IbShopCatalog>,
+        sort: u8,
+        page: u8,
+        pos: u16,
+    ) -> Option<&'a IbShopItem> {
+        self.server_pages
+            .get(&(sort, page))
+            .and_then(|items| items.iter().find(|item| item.pos == pos))
+            .or_else(|| catalog.and_then(|c| c.find_item(sort, page, pos)))
+    }
+
     #[must_use]
     pub fn project_view(
         &self,
@@ -1133,70 +1316,126 @@ impl IbShopState {
     ) -> IbShopView {
         let coin_key = catalog.map_or(DEFAULT_COIN_ITEM_KEY, |c| c.coin_key);
         let coin_balance = count_bag_coins(inventory, coin_key);
-        let Some(cat) = catalog else {
-            return IbShopView {
-                is_open: self.is_open,
-                active_sort: self.active_sort,
-                active_page: self.active_page,
-                coin_balance,
-                ..Default::default()
-            };
+        let sorts = if !self.server_sorts.is_empty() {
+            self.server_sorts.clone()
+        } else {
+            catalog.map(|c| c.sorts.clone()).unwrap_or_default()
         };
-        let available_pages = cat.pages_for_sort(self.active_sort);
+        let available_pages =
+            if let Some(&page_count) = self.server_sort_page_counts.get(&self.active_sort) {
+                let max_page = page_count.min(u32::from(u8::MAX)) as u8;
+                (1..=max_page).collect()
+            } else {
+                let mut pages: Vec<u8> = self
+                    .server_pages
+                    .keys()
+                    .filter_map(|&(sort, page)| (sort == self.active_sort).then_some(page))
+                    .collect();
+                if pages.is_empty() {
+                    catalog
+                        .map(|c| c.pages_for_sort(self.active_sort))
+                        .unwrap_or_default()
+                } else {
+                    pages.sort_unstable();
+                    pages.dedup();
+                    pages
+                }
+            };
         let active_page = if available_pages.contains(&self.active_page) {
             self.active_page
         } else {
             available_pages.first().copied().unwrap_or(self.active_page)
         };
-        let page_items = cat
-            .items_for(self.active_sort, active_page)
-            .into_iter()
-            .cloned()
-            .collect();
+        let page_items =
+            if let Some(items) = self.server_pages.get(&(self.active_sort, active_page)) {
+                items.clone()
+            } else {
+                catalog
+                    .map(|c| {
+                        c.items_for(self.active_sort, active_page)
+                            .into_iter()
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
         IbShopView {
             is_open: self.is_open,
             active_sort: self.active_sort,
             active_page,
             coin_balance,
-            sorts: cat.sorts.clone(),
+            sorts,
             available_pages,
             page_items,
         }
     }
 
-    /// Validates coin/material balance and builds 10-byte `C2S 0x55 sub 0x00` (`z_unpacked.exe 0x005083d0`):
-    /// `param1 = u32::from_le_bytes([sort, page, pos_lo, pos_hi])`, `param2 = count`.
-    pub fn build_checkout(
+    /// Validates `DayLimit` (`+1800`s gate) and `WantItemType 6..=10` balance, then emits
+    /// `count` individual `C2S 0x55 sub 0x00` packets with `expected_price = item.want_count`.
+    /// See `docs/evidence/ibshop-end-to-end-parity.md` §2.2–§2.4 (`0x006703f1`, `0x005083d0`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn checkout(
         &self,
         catalog: Option<&IbShopCatalog>,
         inventory: Option<&InventoryState>,
+        bag_silver: i32,
+        ib_gold_coin: u32,
+        unix_now_secs: i64,
         sort: u8,
         page: u8,
         pos: u16,
         count: u32,
-    ) -> Result<C2sNotifyBig, CoinShopError> {
+    ) -> Result<Vec<C2sNotifyBig>, CoinShopError> {
         if count == 0 {
             return Err(CoinShopError::InvalidCount);
         }
-        let catalog = catalog.ok_or(CoinShopError::CatalogNotConfigured)?;
-        let item = catalog
-            .find_item(sort, page, pos)
+        if catalog.is_none() && self.server_pages.is_empty() {
+            return Err(CoinShopError::CatalogNotConfigured);
+        }
+        let item = self
+            .resolve_item(catalog, sort, page, pos)
             .ok_or(CoinShopError::ItemNotFound)?;
+        if !item.is_purchasable_at(unix_now_secs) {
+            return Err(CoinShopError::Expired);
+        }
         let total_cost = u64::from(item.want_count).saturating_mul(u64::from(count));
         if total_cost > 0 {
-            let currency_key = item.want_item.unwrap_or(catalog.coin_key);
-            let balance = count_bag_coins(inventory, currency_key);
-            if total_cost > u64::from(balance) {
-                return Err(CoinShopError::InsufficientCoins);
+            match item.want_type {
+                6 => {
+                    let key = item
+                        .want_item
+                        .unwrap_or_else(|| catalog.map_or(DEFAULT_COIN_ITEM_KEY, |c| c.coin_key));
+                    if total_cost > u64::from(count_bag_coins(inventory, key)) {
+                        return Err(CoinShopError::InsufficientCoins);
+                    }
+                }
+                7 => {
+                    if total_cost > u64::try_from(bag_silver.max(0)).unwrap_or(0) {
+                        return Err(CoinShopError::InsufficientSilver);
+                    }
+                }
+                8 => {
+                    // TODO(U-IB-1): wire Little Yinpiao S2C balance sync once captured in R-06A.
+                    if total_cost > u64::from(self.little_yinpiao) {
+                        return Err(CoinShopError::InsufficientYinpiao);
+                    }
+                }
+                9 => {
+                    // TODO(U-IB-1): wire Big Yinpiao S2C balance sync once captured in R-06A.
+                    if total_cost > u64::from(self.big_yinpiao) {
+                        return Err(CoinShopError::InsufficientYinpiao);
+                    }
+                }
+                10 => {
+                    if total_cost > u64::from(ib_gold_coin) {
+                        return Err(CoinShopError::InsufficientCoins);
+                    }
+                }
+                _ => return Err(CoinShopError::InsufficientCoins),
             }
         }
-        let [pos_lo, pos_hi] = pos.to_le_bytes();
-        let param1 = u32::from_le_bytes([sort, page, pos_lo, pos_hi]);
-        Ok(C2sNotifyBig::new(
-            IB_SHOP_CHECKOUT_SUB_OPCODE,
-            param1,
-            count,
-        ))
+        let pkt = C2sNotifyBig::ib_shop_buy(item.sort, item.page, item.pos, item.want_count);
+        Ok(vec![pkt; count as usize])
     }
 }
 
@@ -1261,14 +1500,17 @@ mod coin_and_ib_tests {
                        2\t3\t1\t1\tScroll\t120 Xu\t6\t2\t1\t50001\t1\t10\t\t\t\t120\t0\t0\r\n";
         let ib_cat = IbShopCatalog::from_bytes(ib_tsv, None, None, None).expect("ib cat");
         let ib_state = IbShopState::default();
-        let ib_pkt = ib_state
-            .build_checkout(Some(&ib_cat), Some(&inv), 2, 3, 0, 2)
+        let ib_pkts = ib_state
+            .checkout(Some(&ib_cat), Some(&inv), 0, 250, 0, 2, 3, 0, 2)
             .expect("2 * 120 <= 250");
-        assert_eq!(ib_pkt.sub_opcode, 0x00);
-        assert_eq!(ib_pkt.param1, u32::from_le_bytes([2, 3, 0, 0]));
-        assert_eq!(ib_pkt.param2, 2);
+        assert_eq!(ib_pkts.len(), 2);
+        for ib_pkt in &ib_pkts {
+            assert_eq!(ib_pkt.sub_opcode, 0x00);
+            assert_eq!(ib_pkt.param1, u32::from_le_bytes([2, 3, 0, 0]));
+            assert_eq!(ib_pkt.param2, 120);
+        }
         assert_eq!(
-            ib_state.build_checkout(Some(&ib_cat), Some(&inv), 2, 3, 0, 3),
+            ib_state.checkout(Some(&ib_cat), Some(&inv), 0, 250, 0, 2, 3, 0, 3),
             Err(CoinShopError::InsufficientCoins)
         );
     }

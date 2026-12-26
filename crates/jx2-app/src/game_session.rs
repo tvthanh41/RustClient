@@ -16,11 +16,11 @@ use jx2_item::{
     BookAppendixCatalog, BookAppendixCatalogError, BookItemDetails, ConfirmedInventoryChange,
     EquipEligibilityContext, EquipRejectionReason, EquipRequestDecision, EquipRequirements,
     EquipShopCatalog, EquipShopCatalogError, EquipSkillLookup, EquipmentSlot, EquipmentView,
-    InventoryError, InventoryLocation, InventoryState, ItemCatalog, ItemCatalogError, ItemInstance,
-    ItemKey, MijiSkillInfo, PlacementTarget, RawItemDetails, ResolvedBookAppendix, RoomSpec,
-    ShopCatalog, ShopCatalogError, SilverLedger, EQUIP_SLOT_COUNT, MAX_SILVER_COPPER, ROOM_BAG,
-    ROOM_EQUIP, ROOM_HAND, ROOM_STALL_BUY, ROOM_STALL_SELL, ROOM_STORAGE, ROOM_SWAP_SCRATCH,
-    ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
+    IbShopCatalog, InventoryError, InventoryLocation, InventoryState, ItemCatalog,
+    ItemCatalogError, ItemInstance, ItemKey, MijiSkillInfo, PlacementTarget, RawItemDetails,
+    ResolvedBookAppendix, RoomSpec, ShopCatalog, ShopCatalogError, SilverLedger, EQUIP_SLOT_COUNT,
+    MAX_SILVER_COPPER, ROOM_BAG, ROOM_EQUIP, ROOM_HAND, ROOM_STALL_BUY, ROOM_STALL_SELL,
+    ROOM_STORAGE, ROOM_SWAP_SCRATCH, ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
 };
 use jx2_nav::{
     has_direct_los, AStarPathfinder, AutoMoveAction, AutoMoveController, CrossMapAdvance,
@@ -45,9 +45,10 @@ use jx2_protocol::{
     C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem, C2sViewEquip, ClientPacket, ItemGridCoord,
     MasterPrenticeNode, MasterPrenticePendingEntry, NpcCommandKind, PlayerShowChatDialogView,
     S2cAntiAddictionSync, S2cAttributeSetSync, S2cChatChannel, S2cFriendRelationSync,
-    S2cGTaskNotify, S2cIdentifyItemSync, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved,
-    S2cItemRemove, S2cItemSync, S2cLifeSkillSync, S2cMasterPrenticeSync, S2cNewTongHandler,
-    S2cNotifyBig, S2cNpcBattleStateSync, S2cOpenUiSync, S2cPlayerFactionSync,
+    S2cGTaskNotify, S2cIbShopPageSync, S2cIbShopSortListSync, S2cIdentifyItemSync,
+    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync,
+    S2cLifeSkillSync, S2cMasterPrenticeSync, S2cNewTongHandler, S2cNotifyBig,
+    S2cNpcBattleStateSync, S2cOpenIbShopSync, S2cOpenUiSync, S2cPlayerFactionSync,
     S2cPlayerSaveBlobSync, S2cPlayerShowChat, S2cQuickBarSync, S2cServerGateMessageSync,
     S2cSubsystemDataSync, S2cTaskProgressPacked, S2cTaskProgressText, S2cTeamSyncEvent,
     S2cTongBaseRefresh, S2cUiNoticeSync, ServerPacket, WireAttackTarget,
@@ -73,8 +74,9 @@ use crate::npc_dialog::{
     NpcDialogState,
 };
 use crate::shop::{
-    can_repair_item, estimate_sell_price, parse_equip_shop_open_script, EquipShopState,
-    EquipShopView, MerchantShopState, MerchantShopView, SellQuote, ShopError, ShopRepairMode,
+    can_repair_item, estimate_sell_price, parse_equip_shop_open_script, CoinShopError,
+    EquipShopState, EquipShopView, IbShopState, IbShopView, MerchantShopState, MerchantShopView,
+    SellQuote, ShopError, ShopRepairMode,
 };
 use crate::stall::{
     BuyerStallState, BuyerStallView, SellerStallState, SellerStallView, StallError,
@@ -576,6 +578,9 @@ pub enum ParityS2cEvent {
     SubsystemDataSync(S2cSubsystemDataSync),
     UiNoticeSync(S2cUiNoticeSync),
     GTaskNotify(S2cGTaskNotify),
+    IbShopSortListSync(S2cIbShopSortListSync),
+    IbShopPageSync(S2cIbShopPageSync),
+    OpenIbShop(S2cOpenIbShopSync),
 }
 
 /// Extension hooks exposing server clock state, parity S2C queues, and Stage 1 C2S senders.
@@ -787,6 +792,8 @@ pub struct GameSession {
     shop: MerchantShopState,
     equip_shop_catalog: Option<EquipShopCatalog>,
     equip_shop: EquipShopState,
+    ib_shop_catalog: Option<IbShopCatalog>,
+    ib_shop: IbShopState,
     pending_talk_npc_id: Option<u32>,
     pending_pickup_obj_id: Option<u32>,
     pending_chase_attack: Option<PendingChaseAttack>,
@@ -874,6 +881,8 @@ impl GameSession {
             shop: MerchantShopState::default(),
             equip_shop_catalog: None,
             equip_shop: EquipShopState::default(),
+            ib_shop_catalog: None,
+            ib_shop: IbShopState::default(),
             pending_talk_npc_id: None,
             pending_pickup_obj_id: None,
             pending_chase_attack: None,
@@ -919,6 +928,7 @@ impl GameSession {
         let book_appendices = BookAppendixCatalog::from_vfs(vfs)?;
         let shop_catalog = ShopCatalog::from_vfs_optional(vfs)?;
         let equip_shop_catalog = EquipShopCatalog::from_vfs_optional(vfs)?;
+        let ib_shop_catalog = IbShopCatalog::from_vfs_optional(vfs)?;
         let inventory = InventoryState::new(rooms)?;
         let owner_dw_id = self
             .sim
@@ -944,6 +954,7 @@ impl GameSession {
         self.item_session_epoch = self.item_session_epoch.wrapping_add(1);
         self.shop_catalog = shop_catalog;
         self.equip_shop_catalog = equip_shop_catalog;
+        self.ib_shop_catalog = ib_shop_catalog;
         self.string_resources = StringResourceTable::from_vfs_optional(vfs);
         self.configure_pet_templates_from_vfs(vfs);
         self.clear_queued_item_packets();
@@ -970,6 +981,83 @@ impl GameSession {
     #[must_use]
     pub fn equip_shop_catalog(&self) -> Option<&EquipShopCatalog> {
         self.equip_shop_catalog.as_ref()
+    }
+
+    /// Returns the local player's authoritative account IB Gold Coin balance (`S2C 0x34` `0x59`/`0x5a`).
+    #[must_use]
+    pub fn local_ib_gold_coin(&self) -> u32 {
+        self.sim.world.local_ib_gold_coin()
+    }
+
+    /// Returns the local player's authoritative CollectionCoin balance (`S2C 0x34` `0x5b`/`0x5c`).
+    #[must_use]
+    pub fn local_collection_coin(&self) -> u32 {
+        self.sim.world.local_collection_coin()
+    }
+
+    /// Installs or replaces the fallback static IBShop catalog (`\settings\item\ib.txt`).
+    pub fn configure_ib_shop_catalog(&mut self, catalog: IbShopCatalog) {
+        self.ib_shop_catalog = Some(catalog);
+    }
+
+    /// Returns the current server-synced IBShop state.
+    #[must_use]
+    pub const fn ib_shop_state(&self) -> &IbShopState {
+        &self.ib_shop
+    }
+
+    /// Read-only projection of `KUiIbFrame` combining server-synced pages with optional fallback catalog.
+    #[must_use]
+    pub fn ib_shop_view(&self) -> IbShopView {
+        self.ib_shop
+            .project_view(self.ib_shop_catalog.as_ref(), self.inventory())
+    }
+
+    /// Opens the IBShop state on `sort` and queues `C2S 0x26/0x23` once if sorts are not yet synced.
+    pub fn open_ib_shop(&mut self, sort: u8) {
+        self.ib_shop.open(sort);
+        if let Some(pkt) = self.ib_shop.request_sorts_if_needed() {
+            self.outbound_packets
+                .push(ClientPacket::Notify(C2sNotifyEnvelope::Standard(pkt)));
+        }
+    }
+
+    /// Queues `C2S 0x26/0x21` for `(sort, page)` once if that page is not cached or in flight.
+    pub fn request_ib_shop_page(&mut self, sort: u8, page: u8) {
+        if let Some(pkt) = self.ib_shop.request_page_if_needed(sort, page) {
+            self.outbound_packets
+                .push(ClientPacket::Notify(C2sNotifyEnvelope::Standard(pkt)));
+        }
+    }
+
+    /// Validates and queues one `C2S 0x55/0x00` packet per unit with `expected_price = item.want_count`.
+    pub fn ib_shop_checkout(
+        &mut self,
+        sort: u8,
+        page: u8,
+        pos: u16,
+        count: u32,
+        unix_now_secs: i64,
+    ) -> Result<Vec<C2sNotifyBig>, CoinShopError> {
+        if self.local_player_dw_id().is_none() {
+            return Err(CoinShopError::Disconnected);
+        }
+        let packets = self.ib_shop.checkout(
+            self.ib_shop_catalog.as_ref(),
+            self.inventory(),
+            self.silver.bag_silver(),
+            self.local_ib_gold_coin(),
+            unix_now_secs,
+            sort,
+            page,
+            pos,
+            count,
+        )?;
+        for pkt in &packets {
+            self.outbound_packets
+                .push(ClientPacket::Notify(C2sNotifyEnvelope::Big(*pkt)));
+        }
+        Ok(packets)
     }
 
     /// Returns the confirmed inventory state when items have been configured.
@@ -4963,6 +5051,7 @@ impl GameSession {
                 self.storage.close_local();
                 self.shop.close_local();
                 self.equip_shop.close_local();
+                self.ib_shop.reset();
                 self.clear_stall_packets();
                 self.clear_storage_packets();
                 self.clear_shop_packets();
@@ -5018,6 +5107,7 @@ impl GameSession {
                 self.storage.close_local();
                 self.shop.close_local();
                 self.equip_shop.close_local();
+                self.ib_shop.close_local();
                 self.clear_stall_packets();
                 self.clear_storage_packets();
                 self.clear_shop_packets();
@@ -5507,6 +5597,23 @@ impl GameSession {
                     .push_back(ParityS2cEvent::GTaskNotify(*p));
                 true
             }
+            ServerPacket::IbShopSortListSync(p) => {
+                self.ib_shop.apply_sort_list(p);
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::IbShopSortListSync(p.clone()));
+                true
+            }
+            ServerPacket::IbShopPageSync(p) => {
+                self.ib_shop.apply_page_sync(p);
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::IbShopPageSync(p.clone()));
+                true
+            }
+            ServerPacket::OpenIbShopSync(p) => {
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::OpenIbShop(*p));
+                true
+            }
             ServerPacket::SystemMessageFormat2(p) => {
                 self.push_resolved_system_message(p.msg_id, &[&p.arg1, &p.arg2]);
                 true
@@ -5640,12 +5747,14 @@ impl GameSession {
                     self.storage_owner_dw_id = None;
                     self.shop.reset();
                     self.equip_shop.reset();
+                    self.ib_shop.reset();
                 } else {
                     self.seller_stall.on_local_stall_state_changed(0);
                     self.clear_buyer_stall_room();
                     self.storage.close_local();
                     self.shop.close_local();
                     self.equip_shop.close_local();
+                    self.ib_shop.close_local();
                 }
                 self.buyer_stall.reset();
                 self.reset_parity_state();
