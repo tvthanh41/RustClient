@@ -300,6 +300,23 @@ pub(crate) struct ChatUiState {
     #[allow(dead_code)]
     pub fight_mode_pk: bool,
     pub selected_emote: Option<String>,
+    pub script_chat_font_size: Option<i32>,
+    pub script_channel_colors: std::collections::BTreeMap<String, [u8; 3]>,
+}
+
+pub(crate) fn parse_script_rgb(spec: &str) -> Option<[u8; 3]> {
+    let mut parts = spec.split(',').map(str::trim);
+    let r = parts.next()?.parse::<u8>().ok()?;
+    let g = parts.next()?.parse::<u8>().ok()?;
+    let b = parts.next()?.parse::<u8>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some([r, g, b])
+}
+
+fn chat_row_height(ui: &ChatUiState) -> i32 {
+    LINE_HEIGHT.max(ui.script_chat_font_size.unwrap_or(12) + 4)
 }
 
 /// Outcome produced by [`handle_chat_script_action`] or [`handle_chat_overlay_click`].
@@ -725,6 +742,7 @@ fn message_sender(msg: &DeliveredChatMessage) -> Option<&str> {
 
 fn format_message_prefix_and_color(
     view: &ChatPanelView,
+    ui: &ChatUiState,
     msg: &DeliveredChatMessage,
 ) -> (String, [u8; 3]) {
     match &msg.source {
@@ -763,6 +781,13 @@ fn format_message_prefix_and_color(
                 });
             let color = if !*succeeded {
                 [220, 120, 120]
+            } else if let Some(rgb) = ui
+                .script_channel_colors
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(channel_name))
+                .map(|(_, rgb)| *rgb)
+            {
+                rgb
             } else {
                 let kind = channel.map(|c| c.kind).unwrap_or(match *channel_id {
                     TONG_CHANNEL_ID => ChatChannelKind::Tong,
@@ -790,11 +815,12 @@ struct MessageSegment {
 
 fn layout_message_segments(
     view: &ChatPanelView,
+    ui: &ChatUiState,
     msg: &DeliveredChatMessage,
     row_rect: RectI,
     metrics: &dyn TextMetrics,
 ) -> (bool, Vec<MessageSegment>) {
-    let (prefix, base_color) = format_message_prefix_and_color(view, msg);
+    let (prefix, base_color) = format_message_prefix_and_color(view, ui, msg);
     let spans = parse_chat_rich_spans(&msg.text);
     let has_item_link = spans
         .iter()
@@ -1046,18 +1072,19 @@ pub(crate) fn draw_chat_overlay(
         ui.expanded_log,
     );
     let (log_x, log_y, log_w) = chat_log_bounds(is_legacy, root.absolute);
+    let row_height = chat_row_height(ui);
     for (row_idx, msg) in visible_messages.iter().enumerate() {
         let row_rect = RectI::new(
             log_x,
-            log_y + (row_idx as i32) * LINE_HEIGHT,
+            log_y + (row_idx as i32) * row_height,
             log_w,
-            LINE_HEIGHT,
+            row_height,
         );
         let row_clip = row_rect.intersect(&panel_clip);
         if row_clip.is_empty() {
             continue;
         }
-        let (_, segments) = layout_message_segments(view, msg, row_rect, metrics);
+        let (_, segments) = layout_message_segments(view, ui, msg, row_rect, metrics);
         for seg in segments {
             let scissor = seg.rect.intersect(&row_clip);
             if scissor.is_empty() {
@@ -1494,9 +1521,7 @@ pub(crate) fn hit_filter_tab(
 pub(crate) fn hit_chat_message_interaction(
     shell: &DawnUiShell,
     view: &ChatPanelView,
-    active_tab: ChatTabFilter,
-    scroll_offset: usize,
-    has_banner: bool,
+    ui: &ChatUiState,
     cursor: PointI,
     metrics: &dyn TextMetrics,
 ) -> Option<ChatLogHit> {
@@ -1514,19 +1539,26 @@ pub(crate) fn hit_chat_message_interaction(
 
     let is_legacy = screen.hash == LEGACY_CHAT_PANEL_HASH;
     let (log_x, log_y, log_w) = chat_log_bounds(is_legacy, root.absolute);
-    let visible = visible_filtered_messages(view, active_tab, scroll_offset, has_banner, false);
+    let visible = visible_filtered_messages(
+        view,
+        ui.active_tab,
+        ui.scroll_offset,
+        ui.status_banner.is_some(),
+        false,
+    );
+    let row_height = chat_row_height(ui);
     for (row_idx, msg) in visible.iter().enumerate() {
         let row_rect = RectI::new(
             log_x,
-            log_y + (row_idx as i32) * LINE_HEIGHT,
+            log_y + (row_idx as i32) * row_height,
             log_w,
-            LINE_HEIGHT,
+            row_height,
         );
         let row_clip = row_rect.intersect(&panel_clip);
         if !row_clip.contains(cursor) {
             continue;
         }
-        let (_, segments) = layout_message_segments(view, msg, row_rect, metrics);
+        let (_, segments) = layout_message_segments(view, ui, msg, row_rect, metrics);
         for seg in segments {
             if let Some((genre, detail, particular)) = seg.link {
                 if seg.rect.intersect(&row_clip).contains(cursor) {
@@ -1716,7 +1748,8 @@ mod tests {
             },
             text: "rally".to_string(),
         };
-        let (tong_prefix, tong_color) = format_message_prefix_and_color(&view, &tong_msg);
+        let (tong_prefix, tong_color) =
+            format_message_prefix_and_color(&view, &ChatUiState::default(), &tong_msg);
         assert_eq!(tong_prefix, "[Bang hội] Chief: ");
         assert_eq!(tong_color, ChatChannelKind::Tong.rgb_color());
 
@@ -1729,7 +1762,8 @@ mod tests {
             },
             text: "notice".to_string(),
         };
-        let (gm_prefix, gm_color) = format_message_prefix_and_color(&view, &gm_msg);
+        let (gm_prefix, gm_color) =
+            format_message_prefix_and_color(&view, &ChatUiState::default(), &gm_msg);
         assert_eq!(gm_prefix, "[GM] Admin: ");
         assert_eq!(gm_color, ChatChannelKind::Gm.rgb_color());
     }

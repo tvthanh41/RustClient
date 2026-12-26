@@ -3415,6 +3415,23 @@ impl GameSession {
         self.chat.push_system_message(text);
     }
 
+    /// Appends a local-news marquee entry at the current session clock (`AddLocalNews`).
+    /// See docs/evidence/lua-4-runtime-shortcuts-and-script-host-commands.md §3.
+    pub fn push_local_news(&mut self, text: impl Into<String>) {
+        self.news_marquee.push(text.into(), self.session_clock_ms);
+    }
+
+    /// Replaces `ChatStore` banned channel names from `ShortcutRegistry::banned_channels()`.
+    pub fn set_banned_channels(&mut self, channels: &[String]) {
+        self.chat.set_banned_channels(channels);
+    }
+
+    /// Returns currently banned channel names stored on `ChatStore`.
+    #[must_use]
+    pub fn banned_channels(&self) -> &[String] {
+        self.chat.banned_channels()
+    }
+
     /// Returns whether `S2C 0x21` (`SyncEnd`) has been received in this session.
     #[must_use]
     pub fn sync_end_received(&self) -> bool {

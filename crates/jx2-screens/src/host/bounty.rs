@@ -121,6 +121,7 @@ pub(crate) struct BountyUiState {
     // Client state updated by SayEmote & SwitchPrivateMsgMode script commands.
     last_emote: Option<(String, String, i32)>,
     private_msg_mode: bool,
+    pub(crate) emote_templates: std::collections::BTreeMap<String, String>,
 }
 
 impl BountyUiState {
@@ -276,7 +277,11 @@ impl BountyUiState {
         ctx: &mut ParityModuleCtx<'_>,
     ) -> bool {
         self.last_emote = Some((target.to_owned(), channel.to_owned(), emote_id));
-        let text = format!("/emote:{emote_id}");
+        let text = self
+            .emote_templates
+            .get(&emote_id.to_string())
+            .cloned()
+            .unwrap_or_else(|| format!("/emote:{emote_id}"));
         if !target.trim().is_empty() {
             let _ = ctx.session.request_chat_send(
                 &ChatSendRequest::Whisper {

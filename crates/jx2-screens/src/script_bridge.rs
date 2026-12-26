@@ -661,3 +661,20 @@ pub fn init_world_shortcuts(vfs: &Vfs) -> ShortcutRuntime {
     }
     runtime
 }
+
+/// Initializes a world `ShortcutRuntime` with a bound `Arc<Vfs>` so `TabFile_*`, `IniFile_*`,
+/// and `Include` execute against live PAKs. See docs/evidence/lua-4-runtime-shortcuts-and-script-host-commands.md §3.
+pub fn init_world_shortcuts_with_vfs(vfs: &std::sync::Arc<Vfs>) -> ShortcutRuntime {
+    let mut runtime = ShortcutRuntime::new().expect("ShortcutRuntime::new should initialize");
+    runtime.bind_vfs(std::sync::Arc::clone(vfs));
+    if let Err(err) = runtime.load_autoexec_from_vfs(vfs.as_ref()) {
+        tracing::debug!(
+            error = %err,
+            "failed to load \\Ui\\autoexec.lua from VFS; falling back to DEFAULT_AUTOEXEC_LUA"
+        );
+        if let Err(fallback_err) = runtime.load_autoexec_bytes(DEFAULT_AUTOEXEC_LUA.as_bytes()) {
+            tracing::warn!(error = %fallback_err, "embedded DEFAULT_AUTOEXEC_LUA failed");
+        }
+    }
+    runtime
+}

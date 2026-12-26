@@ -5,8 +5,9 @@ use jx2_app::input::Modifiers;
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
 use jx2_screens::script_bridge::{
-    classify_open_target, classify_switch_target, init_world_shortcuts, key_event_to_shortcut,
-    try_handle_slash_or_auto_command, OpenTarget, SlashCommandOutcome, SwitchTarget,
+    classify_open_target, classify_switch_target, init_world_shortcuts,
+    init_world_shortcuts_with_vfs, key_event_to_shortcut, try_handle_slash_or_auto_command,
+    OpenTarget, SlashCommandOutcome, SwitchTarget,
 };
 use jx2_script::{ScriptHostCommand, ShortcutKey, ShortcutRegistry};
 use jx2_vfs::{FindFileMode, PakArchive, Vfs, VirtualFileSystem};
@@ -565,4 +566,38 @@ fn try_handle_slash_or_auto_command_covers_auto_aliases_and_fallthrough() {
         }
     );
     assert!(session.automation_config().auto_pickup_enabled);
+}
+
+#[test]
+fn init_world_shortcuts_with_vfs_binds_arc_vfs_for_tab_and_ini() {
+    let tmp_dir =
+        std::env::temp_dir().join(format!("jx2_task_18_12_01_bridge_{}", std::process::id()));
+    let settings_dir = tmp_dir.join("settings");
+    std::fs::create_dir_all(&settings_dir).expect("create temp settings dir");
+    std::fs::write(
+        settings_dir.join("sample.txt"),
+        "Id\tName\tCost\n1\tSword\t350\n",
+    )
+    .expect("write sample.txt");
+    std::fs::write(
+        settings_dir.join("sample.ini"),
+        "[Arena]\nEnabled=1\nTitle=SongJin\n",
+    )
+    .expect("write sample.ini");
+
+    let vfs = Arc::new(VirtualFileSystem::new(&tmp_dir, FindFileMode::DiskFirst));
+    let mut rt = init_world_shortcuts_with_vfs(&vfs);
+    rt.exec_script(
+        r#"
+        assert(TabFile_Load("\\settings\\sample.txt") == 1)
+        assert(TabFile_GetData("\\settings\\sample.txt", 2, 2) == "Sword")
+        assert(TabFile_GetData("\\settings\\sample.txt", 2, "Cost") == "350")
+        assert(IniFile_Load("\\settings\\sample.ini") == 1)
+        assert(IniFile_GetData("\\settings\\sample.ini", "Arena", "Enabled") == "1")
+        assert(IniFile_GetData("\\settings\\sample.ini", "Arena", "Title") == "SongJin")
+        "#,
+    )
+    .expect("TabFile/IniFile should read live files from bound Arc<Vfs>");
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
 }
