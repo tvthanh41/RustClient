@@ -11,9 +11,10 @@ use jx2_combat::{resolve_skill_ani_name, MissileKey, MissilePhase, SkillTable};
 use jx2_nav::VisualPositionReconciler;
 use jx2_render::coords::map_to_mps;
 use jx2_render::{
-    calculate_isometric_sort_key, BlendMode, CharacterBodyType, IsometricCamera, LogicalAction,
-    Model3D, NpcResRegistry, PaperdollCharacter, PlayerEquipmentIds, PoseEvalScratch, SceneLayer,
-    SceneQueue, SkeletalPose, WorldMpsCoord,
+    calculate_isometric_sort_key, decorate_trans_matrix, mat4_mul, read_vfs_gbk, AnimationSetFile,
+    BlendMode, CharacterBodyType, DecorateModelEntry, IsometricCamera, LogicalAction, MaterialFile,
+    MeshFile, Model3D, NpcResRegistry, PaperdollCharacter, PlayerEquipmentIds, PoseEvalScratch,
+    SceneItem, SceneLayer, SceneMeshItem, SceneQueue, SkeletalPose, TextureWrapMode, WorldMpsCoord,
 };
 use jx2_vfs::VirtualFileSystem;
 
@@ -432,6 +433,15 @@ pub struct EntityShadowDescriptor {
     pub sort_key: f64,
 }
 
+/// Decorate `.3e` effect descriptor attached to an entity socket (`DecorateEffectInfo.ini`).
+/// See docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md §3.3.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecorateEffectRenderDescriptor {
+    pub entity_dw_id: u32,
+    pub effect_path: String,
+    pub socket_world_transform: [[f32; 4]; 4],
+}
+
 /// Render-ready ground object snapshot projected from `WorldState::ground_objects`
 /// (`0x004e5f7b`, `0x004f29a0..0x004f2ad6`, `0x005eaa80`).
 /// See docs/evidence/world-entity-sync-fsm-and-tables-parity.md.
@@ -494,6 +504,8 @@ pub struct RenderFrame {
     pub missile_blurs: Vec<MissileBlurDescriptor>,
     /// Ground shadow descriptors beneath visible entities.
     pub entity_shadows: Vec<EntityShadowDescriptor>,
+    /// Socket-attached `.3e` decorate effect descriptors (`DecorateEffectInfo.ini`).
+    pub decorate_effects: Vec<DecorateEffectRenderDescriptor>,
     /// Render-ready ground object descriptors sorted deterministically by `obj_id`.
     pub ground_objects: Vec<GroundObjectRenderDescriptor>,
 }
@@ -636,6 +648,118 @@ impl WorldRenderBridge {
     #[must_use]
     pub fn registry(&self) -> &NpcResRegistry {
         &self.registry
+    }
+
+    /// Resolves a `DecorateModelInfo.ini` entry and computes its Direct3D row-vector world matrix.
+    /// See docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md §3.3.
+    #[must_use]
+    pub fn resolve_decorate_model_transform(
+        &self,
+        key: &str,
+        socket_world: [[f32; 4]; 4],
+    ) -> Option<(&DecorateModelEntry, [[f32; 4]; 4])> {
+        let entry = self.registry.decorate_model(key)?;
+        let local = decorate_trans_matrix(
+            [entry.trans[0], entry.trans[1], entry.trans[2]],
+            [entry.trans[3], entry.trans[4], entry.trans[5]],
+            [entry.trans[6], entry.trans[7], entry.trans[8]],
+        );
+        // Direct3D row-vector convention: local * socket_world.
+        Some((entry, mat4_mul(&local, &socket_world)))
+    }
+
+    /// Loads a `DecorateModelInfo.ini` mesh attachment (`MeshName`/`MtlName`/`AniName`) and queues
+    /// it into `scene` on `SceneLayer::WorldEntity` at the resolved socket transform.
+    pub fn push_decorate_model(
+        &self,
+        vfs: &VirtualFileSystem,
+        key: &str,
+        entity_dw_id: u32,
+        socket_world: [[f32; 4]; 4],
+        sort_key: f64,
+        scene: &mut SceneQueue,
+    ) -> bool {
+        let Some((entry, world_transform)) =
+            self.resolve_decorate_model_transform(key, socket_world)
+        else {
+            return false;
+        };
+        if entry.mesh_name.trim().is_empty() {
+            return false;
+        }
+        let Ok(mesh_bytes) = read_vfs_gbk(vfs, &entry.mesh_name) else {
+            return false;
+        };
+        let Ok(mesh) = MeshFile::parse(&mesh_bytes) else {
+            return false;
+        };
+        let mesh = Arc::new(mesh);
+        let material = if entry.mtl_name.trim().is_empty() {
+            None
+        } else {
+            read_vfs_gbk(vfs, &entry.mtl_name)
+                .ok()
+                .and_then(|bytes| MaterialFile::parse(&bytes).ok())
+                .map(Arc::new)
+        };
+        let anim_set = if entry.ani_name.trim().is_empty() {
+            None
+        } else {
+            read_vfs_gbk(vfs, &entry.ani_name)
+                .ok()
+                .and_then(|bytes| AnimationSetFile::parse(&bytes).ok())
+                .map(Arc::new)
+        };
+        let mut model = Model3D::new(Arc::clone(&mesh), material.clone(), anim_set);
+        model.world_transform = world_transform;
+        let pose = model.evaluate_pose();
+        scene.push(
+            SceneLayer::WorldEntity,
+            sort_key,
+            u64::from(entity_dw_id),
+            SceneItem::Mesh(SceneMeshItem {
+                mesh,
+                pose,
+                material,
+                texture_hash: None,
+                subset_texture_hashes: model.subset_texture_hashes,
+                world_transform,
+                blend_mode: BlendMode::Opaque,
+                tint: [1.0, 1.0, 1.0, 1.0],
+                depth_test: true,
+                unlit: false,
+                morph_overrides: Vec::new(),
+                wrap_mode: TextureWrapMode::Repeat,
+            }),
+        );
+        true
+    }
+
+    /// Resolves a `DecorateEffectInfo.ini` entry and appends a `.3e` descriptor with its
+    /// Direct3D row-vector socket world transform.
+    pub fn push_decorate_effect(
+        &self,
+        key: &str,
+        entity_dw_id: u32,
+        socket_world: [[f32; 4]; 4],
+        out: &mut Vec<DecorateEffectRenderDescriptor>,
+    ) -> bool {
+        let Some(entry) = self.registry.decorate_effect(key) else {
+            return false;
+        };
+        if entry.effect_name.trim().is_empty() {
+            return false;
+        }
+        let local =
+            decorate_trans_matrix(entry.trans_scale, entry.trans_rot, entry.trans_translate);
+        // Direct3D row-vector convention: local * socket_world.
+        let socket_world_transform = mat4_mul(&local, &socket_world);
+        out.push(DecorateEffectRenderDescriptor {
+            entity_dw_id,
+            effect_path: entry.effect_name.clone(),
+            socket_world_transform,
+        });
+        true
     }
 
     /// Number of currently cached active entity visual instances.
@@ -1357,6 +1481,7 @@ impl WorldRenderBridge {
         out.afterimage_targets.clear();
         out.missile_blurs.clear();
         out.entity_shadows.clear();
+        out.decorate_effects.clear();
         self.entity_sfx_anchors_scratch.clear();
 
         // Extract hand sockets for active pos_slot ∈ {3, 4, 6} effects and Attack blade trails.

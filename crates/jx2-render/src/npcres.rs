@@ -563,6 +563,135 @@ pub fn parse_decorate_model_info_ini(bytes: &[u8]) -> HashMap<String, DecorateMo
     out
 }
 
+/// Virtual path to `\settings\npcres\DecorateEffectInfo.ini` (`0xfddb46aa`).
+/// See docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md §3.3.
+pub const DECORATE_EFFECT_INFO_INI_PATH: &str = r"\settings\npcres\DecorateEffectInfo.ini";
+
+/// Decorate `.3e` effect entry parsed from `\settings\npcres\DecorateEffectInfo.ini`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecorateEffectEntry {
+    pub section_name: String,
+    pub trans_scale: [f32; 3],
+    /// Rotation XYZ in legacy 180-degree units (`angle_rad = rot * PI`).
+    pub trans_rot: [f32; 3],
+    pub trans_translate: [f32; 3],
+    pub slot_name: String,
+    pub effect_name: String,
+}
+
+/// Builds a row-major 4×4 local transform (Direct3D row-vector convention, translation in row 3)
+/// from legacy `Trans` (9 floats: scale, rot in 180° units, translate).
+/// See docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md §3.3.
+#[must_use]
+pub fn decorate_trans_matrix(
+    scale: [f32; 3],
+    rot_180: [f32; 3],
+    translate: [f32; 3],
+) -> [[f32; 4]; 4] {
+    let sx = if scale[0].abs() > 1e-6 { scale[0] } else { 1.0 };
+    let sy = if scale[1].abs() > 1e-6 { scale[1] } else { 1.0 };
+    let sz = if scale[2].abs() > 1e-6 { scale[2] } else { 1.0 };
+    let (rx, ry, rz) = (
+        rot_180[0] * std::f32::consts::PI,
+        rot_180[1] * std::f32::consts::PI,
+        rot_180[2] * std::f32::consts::PI,
+    );
+    let (cx, sxr) = (rx.cos(), rx.sin());
+    let (cy, syr) = (ry.cos(), ry.sin());
+    let (cz, szr) = (rz.cos(), rz.sin());
+    // Direct3D row-vector SRT: Scale * Rx * Ry * Rz + Translate (translation in row 3)
+    [
+        [cy * cz * sx, cy * szr * sx, -syr * sx, 0.0],
+        [
+            (sxr * syr * cz - cx * szr) * sy,
+            (sxr * syr * szr + cx * cz) * sy,
+            sxr * cy * sy,
+            0.0,
+        ],
+        [
+            (cx * syr * cz + sxr * szr) * sz,
+            (cx * syr * szr - sxr * cz) * sz,
+            cx * cy * sz,
+            0.0,
+        ],
+        [translate[0], translate[1], translate[2], 1.0],
+    ]
+}
+
+/// Parses `\settings\npcres\DecorateEffectInfo.ini` (accepts `SoltName` and `SlotName`).
+/// See docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md §3.3.
+#[must_use]
+pub fn parse_decorate_effect_info_ini(bytes: &[u8]) -> HashMap<String, DecorateEffectEntry> {
+    let text = decode_gbk_text(bytes);
+    let mut out = HashMap::new();
+    let mut current: Option<DecorateEffectEntry> = None;
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with(';') || line.starts_with("//") {
+            continue;
+        }
+        if line.starts_with('[') {
+            if let Some(prev) = current.take() {
+                if !prev.section_name.is_empty() {
+                    out.insert(prev.section_name.clone(), prev);
+                }
+            }
+            if let Some(close) = line.find(']') {
+                let sec = line[1..close].trim();
+                if !sec.is_empty() {
+                    current = Some(DecorateEffectEntry {
+                        section_name: sec.to_string(),
+                        trans_scale: [1.0; 3],
+                        trans_rot: [0.0; 3],
+                        trans_translate: [0.0; 3],
+                        slot_name: String::new(),
+                        effect_name: String::new(),
+                    });
+                }
+            }
+            continue;
+        }
+        let Some(entry) = current.as_mut() else {
+            continue;
+        };
+        let Some((raw_k, raw_v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = raw_k.trim();
+        let val = raw_v.trim();
+        if key.eq_ignore_ascii_case("Trans") {
+            for (i, part) in val.split(',').take(9).enumerate() {
+                if let Ok(v) = part.trim().parse::<f32>() {
+                    match i {
+                        0..=2 => entry.trans_scale[i] = v,
+                        3..=5 => entry.trans_rot[i - 3] = v,
+                        6..=8 => entry.trans_translate[i - 6] = v,
+                        _ => {}
+                    }
+                }
+            }
+        } else if key.eq_ignore_ascii_case("SoltName") || key.eq_ignore_ascii_case("SlotName") {
+            entry.slot_name = val.to_string();
+        } else if key.eq_ignore_ascii_case("EffectName") {
+            entry.effect_name = val.to_string();
+        }
+    }
+
+    if let Some(prev) = current.take() {
+        if !prev.section_name.is_empty() {
+            out.insert(prev.section_name.clone(), prev);
+        }
+    }
+    out
+}
+
+/// Encodes a UTF-8 string into GBK (Codepage 936) bytes for legacy PAK/SFX path matching.
+#[must_use]
+pub fn encode_gbk_bytes(text: &str) -> Vec<u8> {
+    encoding_rs::GBK.encode(text).0.into_owned()
+}
+
 /// Central registry managing all character and NPC display resources.
 #[derive(Debug, Clone, Default)]
 pub struct NpcResRegistry {
@@ -598,6 +727,8 @@ pub struct NpcResRegistry {
     pub shadows: HashMap<u32, ShadowConfig>,
     /// Optional `DecorateModelInfo.ini` entries keyed by section name.
     pub decorate_models: HashMap<String, DecorateModelEntry>,
+    /// Optional `DecorateEffectInfo.ini` entries keyed by section name.
+    pub decorate_effects: HashMap<String, DecorateEffectEntry>,
 }
 
 enum SlotRow {
@@ -727,7 +858,7 @@ impl NpcResRegistry {
             }
         }
 
-        // 9. Optional ground shadow configs (shadow_s/m/l/xl/long.ini) and DecorateModelInfo.ini
+        // 9. Optional ground shadow configs (shadow_s/m/l/xl/long.ini), DecorateModelInfo.ini, and DecorateEffectInfo.ini
         for shadow_size in 1..=5u32 {
             if let Some(path) = shadow_ini_path_for_size(shadow_size) {
                 let cfg = read_vfs_gbk(vfs, path)
@@ -742,8 +873,23 @@ impl NpcResRegistry {
         if let Ok(bytes) = read_vfs_gbk(vfs, DECORATE_MODEL_INFO_INI_PATH) {
             registry.decorate_models = parse_decorate_model_info_ini(&bytes);
         }
+        if let Ok(bytes) = read_vfs_gbk(vfs, DECORATE_EFFECT_INFO_INI_PATH) {
+            registry.decorate_effects = parse_decorate_effect_info_ini(&bytes);
+        }
 
         Ok(registry)
+    }
+
+    /// Looks up a `DecorateModelInfo.ini` entry by section name.
+    #[must_use]
+    pub fn decorate_model(&self, key: &str) -> Option<&DecorateModelEntry> {
+        self.decorate_models.get(key)
+    }
+
+    /// Looks up a `DecorateEffectInfo.ini` entry by section name.
+    #[must_use]
+    pub fn decorate_effect(&self, key: &str) -> Option<&DecorateEffectEntry> {
+        self.decorate_effects.get(key)
     }
 
     /// Resolves the `ShadowConfig` for a 1-based `shadow_size` (`1..=5`), falling back to legacy defaults.

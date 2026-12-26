@@ -29,8 +29,8 @@ use jx2_render::{
 use jx2_vfs::VirtualFileSystem;
 use jx2_world::{
     dir64_to_yaw_radians, AfterimageTargetDescriptor, BladeTrailRenderDescriptor,
-    EntityShadowDescriptor, MissileBlurDescriptor, MissileRenderDescriptor, RenderFrame,
-    SkillEffectRenderDescriptor, WorldState,
+    DecorateEffectRenderDescriptor, EntityShadowDescriptor, MissileBlurDescriptor,
+    MissileRenderDescriptor, RenderFrame, SkillEffectRenderDescriptor, WorldState,
 };
 
 use crate::host::WorldRenderInputs;
@@ -49,6 +49,7 @@ const MISSILE_ENTITY_ID_BASE: u64 = 1 << 40;
 const SKILL_EFFECT_ENTITY_ID_BASE: u64 = 2 << 40;
 const SHADOW_ENTITY_ID_BASE: u64 = 3 << 40;
 const WEATHER_ENTITY_ID_BASE: u64 = 4 << 40;
+const DECORATE_EFFECT_ENTITY_ID_BASE: u64 = 5 << 40;
 const SHADOW_TEX_KEY_BASE: u32 = 0x7E00_0000;
 const WEATHER_TEX_KEY: u32 = 0x7E00_0100;
 const MISSILE_BLUR_FALLBACK_TEX_KEY: u32 = 0x7E00_0200;
@@ -667,6 +668,7 @@ impl WorldGpuRenderer {
 
             let has_vfx = !frame.missiles.is_empty()
                 || !frame.skill_effects.is_empty()
+                || !frame.decorate_effects.is_empty()
                 || !frame.afterimage_targets.is_empty()
                 || !self.entity_afterimages.is_empty()
                 || !frame.missile_blurs.is_empty()
@@ -708,6 +710,15 @@ impl WorldGpuRenderer {
                 }
                 if !frame.skill_effects.is_empty() {
                     self.append_skill_effects(ctx, inputs, &frame.skill_effects, &mut vfx_scene);
+                }
+                if !frame.decorate_effects.is_empty() {
+                    self.append_decorate_effects(
+                        ctx,
+                        inputs,
+                        &frame.decorate_effects,
+                        now_ms,
+                        &mut vfx_scene,
+                    );
                 }
                 if let Some(cfg) = weather_cfg {
                     self.append_weather_particles(ctx, inputs.camera, &cfg, now_ms, &mut vfx_scene);
@@ -927,6 +938,44 @@ impl WorldGpuRenderer {
                 effect.looping,
                 effect.crit,
                 entity_id,
+                scene,
+            );
+        }
+    }
+
+    fn append_decorate_effects(
+        &mut self,
+        ctx: &GraphicsContext,
+        inputs: &WorldRenderInputs<'_>,
+        effects: &[DecorateEffectRenderDescriptor],
+        now_ms: u32,
+        scene: &mut SceneQueue,
+    ) {
+        let Some(vfs) = inputs.vfs else {
+            return;
+        };
+        for (idx, desc) in effects.iter().enumerate() {
+            let sfx_raw = jx2_render::encode_gbk_bytes(&desc.effect_path);
+            let world_mps = (
+                desc.socket_world_transform[3][0].round() as i32,
+                desc.socket_world_transform[3][1].round() as i32,
+            );
+            let height = desc.socket_world_transform[3][2].round() as i32;
+            let _ = self.evaluate_3e_emitter_quads(
+                ctx,
+                vfs,
+                inputs.camera,
+                &sfx_raw,
+                world_mps,
+                height,
+                0,
+                false,
+                Some(desc.socket_world_transform),
+                false,
+                now_ms as f32,
+                true,
+                false,
+                DECORATE_EFFECT_ENTITY_ID_BASE | (idx as u64),
                 scene,
             );
         }
