@@ -3,7 +3,8 @@ use crate::codec::{
     PacketWriter,
 };
 use crate::error::ProtocolError;
-use crate::opcode::S2cOpcode;
+use crate::opcode::{C2sOpcode, S2cOpcode};
+use crate::social::C2sNotify;
 
 /// Ground object sync body shared by `S2C 0x2c` (`0x004e5e10`) and `0x2e` (`0x004e6140`).
 /// See `docs/evidence/kobj-mana-pk-runtime-sync.md` §1.2.
@@ -248,5 +249,64 @@ impl DecodePacket for S2cObjRemove {
         let obj_id = reader.read_u32_le()?;
         let pad = reader.read_u8()?;
         Ok(Self { obj_id, pad })
+    }
+}
+
+/// `C2S 0x26/0x08`: 6-byte unknown ground-object request `[0x26, 0x08, obj_id_le32]`
+/// (`z_unpacked.exe 0x004e6118 -> 0x00507d70`; does not reject `obj_id == 0`).
+/// See docs/evidence/world-entity-sync-fsm-and-tables-parity.md.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2sObjStateRequest {
+    pub obj_id: u32,
+}
+
+impl C2sObjStateRequest {
+    pub const OPCODE: u8 = C2sOpcode::Notify as u8;
+    pub const PACKET_SIZE: usize = 6;
+    pub const SUB_OPCODE: u8 = 0x08;
+
+    #[inline]
+    pub const fn to_notify(self) -> C2sNotify {
+        C2sNotify::new(Self::SUB_OPCODE, self.obj_id)
+    }
+}
+
+impl GamePacket for C2sObjStateRequest {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for C2sObjStateRequest {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        self.to_notify().encode(writer)
+    }
+}
+
+impl DecodePacket for C2sObjStateRequest {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
+        let opcode = reader.read_u8()?;
+        if opcode != Self::OPCODE {
+            return Err(ProtocolError::UnknownC2sOpcode(opcode));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        let sub_opcode = reader.read_u8()?;
+        if sub_opcode != Self::SUB_OPCODE {
+            return Err(ProtocolError::InvalidSubOpcode {
+                opcode: Self::OPCODE,
+                sub_opcode,
+            });
+        }
+        Ok(Self {
+            obj_id: reader.read_u32_le()?,
+        })
     }
 }

@@ -6716,6 +6716,12 @@ impl GameSession {
             .into_iter()
             .map(ClientPacket::NpcRequest)
             .collect();
+        out.extend(
+            self.sim
+                .drain_obj_state_requests()
+                .into_iter()
+                .map(ClientPacket::ObjStateRequest),
+        );
         out.append(&mut self.outbound_packets);
         out
     }

@@ -1,7 +1,7 @@
 use jx2_protocol::{
-    C2sNotify, C2sNotifyEnvelope, ClientPacket, DecodePacket, EncodePacket, GamePacket,
-    PacketReader, PacketWriter, ProtocolDispatcher, ProtocolError, S2cObjAddSync, S2cObjRemove,
-    S2cObjSyncData, S2cObjSyncPayload, S2cObjSyncState, S2cOpcode, ServerPacket,
+    C2sNotify, C2sNotifyEnvelope, C2sObjStateRequest, ClientPacket, DecodePacket, EncodePacket,
+    GamePacket, PacketReader, PacketWriter, ProtocolDispatcher, ProtocolError, S2cObjAddSync,
+    S2cObjRemove, S2cObjSyncData, S2cObjSyncPayload, S2cObjSyncState, S2cOpcode, ServerPacket,
 };
 
 fn build_obj_wire(opcode: u8, payload: &S2cObjSyncPayload, tail: &[u8]) -> Vec<u8> {
@@ -283,4 +283,64 @@ fn dispatcher_roundtrips_all_s2c_obj_packets() {
 
     assert_eq!(dispatcher.stats().unknown_s2c_opcodes, 0);
     assert_eq!(dispatcher.stats().error_count, 0);
+}
+
+#[test]
+fn c2s_obj_state_request_round_trips_and_rejects_bad_frames() {
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    let pkt = ClientPacket::ObjStateRequest(C2sObjStateRequest {
+        obj_id: 0x0102_0304,
+    });
+    let encoded = dispatcher.encode_c2s(&pkt).expect("encode 0x26/0x08");
+    assert_eq!(encoded.as_ref(), &[0x26, 0x08, 0x04, 0x03, 0x02, 0x01]);
+    let decoded = dispatcher.decode_c2s(&encoded).expect("decode 0x26/0x08");
+    assert_eq!(decoded, pkt);
+
+    let zero_pkt = ClientPacket::ObjStateRequest(C2sObjStateRequest { obj_id: 0 });
+    let zero_encoded = dispatcher
+        .encode_c2s(&zero_pkt)
+        .expect("encode 0x26/0x08 with obj_id 0");
+    assert_eq!(zero_encoded.as_ref(), &[0x26, 0x08, 0x00, 0x00, 0x00, 0x00]);
+    let zero_decoded = dispatcher
+        .decode_c2s(&zero_encoded)
+        .expect("decode 0x26/0x08 with obj_id 0");
+    assert_eq!(zero_decoded, zero_pkt);
+
+    assert_eq!(
+        dispatcher.decode_c2s(&[0x26, 0x08, 0x04, 0x03, 0x02]),
+        Err(ProtocolError::UnexpectedEof {
+            expected: 6,
+            actual: 5,
+        })
+    );
+    assert_eq!(
+        dispatcher.decode_c2s(&[0x26, 0x08, 0x04, 0x03, 0x02, 0x01, 0x00]),
+        Err(ProtocolError::LengthMismatch {
+            opcode: 0x26,
+            expected: 6,
+            actual: 7,
+        })
+    );
+
+    let wrong_sub = [0x26, 0x09, 0x04, 0x03, 0x02, 0x01];
+    let mut r_sub = PacketReader::new(&wrong_sub);
+    assert_eq!(
+        C2sObjStateRequest::decode(&mut r_sub),
+        Err(ProtocolError::InvalidSubOpcode {
+            opcode: 0x26,
+            sub_opcode: 0x09,
+        })
+    );
+
+    let short = [0x26, 0x08, 0x04, 0x03, 0x02];
+    let mut r_short = PacketReader::new(&short);
+    assert_eq!(
+        C2sObjStateRequest::decode(&mut r_short),
+        Err(ProtocolError::LengthMismatch {
+            opcode: 0x26,
+            expected: 6,
+            actual: 5,
+        })
+    );
 }

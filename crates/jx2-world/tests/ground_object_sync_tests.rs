@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use jx2_data::load_tab_bytes_from_vfs;
 use jx2_protocol::npc::S2cSyncWorld;
 use jx2_protocol::{
-    ProtocolDispatcher, S2cObjAddSync, S2cObjRemove, S2cObjSyncData, S2cObjSyncPayload,
-    S2cObjSyncState, ServerPacket,
+    C2sObjStateRequest, ProtocolDispatcher, S2cObjAddSync, S2cObjRemove, S2cObjSyncData,
+    S2cObjSyncPayload, S2cObjSyncState, ServerPacket,
 };
 use jx2_vfs::{hash_bytes, hash_file_name, FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
@@ -911,4 +911,79 @@ fn ground_object_apply_state_transitions_and_unknown_return_flag() {
         world.ground_objects.visual_metrics_for(stub),
         ObjVisualMetrics::default()
     );
+}
+
+#[test]
+fn unknown_obj_sync_state_queues_request_and_sync_world_clears_it() {
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    world.sync_world(1, RegionCoord::new(0, 0).region_id(), 0);
+    world.ground_objects.register_data_kind(10, 2);
+    let mut sync = WorldSyncHandler::new();
+
+    // Unknown 0x2d queues C2sObjStateRequest.
+    deliver(
+        &mut world,
+        &mut sync,
+        ServerPacket::ObjSyncState(S2cObjSyncState {
+            state: 2,
+            obj_id: 0x0102_0304,
+        }),
+        1,
+    );
+    assert_eq!(
+        sync.drain_obj_state_requests(),
+        vec![C2sObjStateRequest {
+            obj_id: 0x0102_0304
+        }]
+    );
+    assert!(sync.drain_obj_state_requests().is_empty());
+
+    // Known 0x2d does not queue.
+    deliver(
+        &mut world,
+        &mut sync,
+        ServerPacket::ObjAddSync(Box::new(S2cObjAddSync(make_payload(
+            42,
+            10,
+            1000,
+            1000,
+            0,
+            0,
+            b"KnownItem",
+        )))),
+        2,
+    );
+    deliver(
+        &mut world,
+        &mut sync,
+        ServerPacket::ObjSyncState(S2cObjSyncState {
+            state: 1,
+            obj_id: 42,
+        }),
+        3,
+    );
+    assert!(sync.drain_obj_state_requests().is_empty());
+
+    // SyncWorld clears pending requests.
+    deliver(
+        &mut world,
+        &mut sync,
+        ServerPacket::ObjSyncState(S2cObjSyncState {
+            state: 1,
+            obj_id: 777,
+        }),
+        4,
+    );
+    deliver(
+        &mut world,
+        &mut sync,
+        ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 2,
+            region_id: RegionCoord::new(1, 1).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+        5,
+    );
+    assert!(sync.drain_obj_state_requests().is_empty());
 }
