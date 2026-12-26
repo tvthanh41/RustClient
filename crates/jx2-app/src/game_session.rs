@@ -10,7 +10,10 @@ use std::fmt;
 use std::num::NonZeroU16;
 use std::time::{Duration, Instant};
 
-use jx2_combat::{validate_cast, CastDecision, CastRejection, CastSnapshot, CastTarget};
+use jx2_combat::{
+    validate_cast_extended, CastDecision, CastRejection, CastSnapshot, CastTarget,
+    ExtendedCastCosts, ExtendedCastSnapshot,
+};
 use jx2_item::{
     evaluate_equip_requirements_detailed, resolve_book_appendices, slot_accepts_item,
     BookAppendixCatalog, BookAppendixCatalogError, BookItemDetails, ConfirmedInventoryChange,
@@ -8391,11 +8394,7 @@ impl GameSession {
         let vitals = actor.vital_sync;
         let (cast_in_city, valid_object, mana_cost, life_cost, stamina_cost) =
             if let Some(data) = level_data.as_ref() {
-                let mana = resolve_percent_cost(
-                    data.cost_mana(),
-                    data.attr_value("cost_mana_percent").unwrap_or(0),
-                    vitals.max_mana,
-                );
+                let mana = data.cost_mana().max(0);
                 let life = resolve_percent_cost(
                     data.attr_value("cost_life_point").unwrap_or(0),
                     data.attr_value("cost_life_percent").unwrap_or(0),
@@ -8510,12 +8509,66 @@ impl GameSession {
             current_tick: self.sim.loop_rate,
         };
 
-        let decision = validate_cast(
+        let is_pk = matches!(target, CastTarget::Entity(dw_id) if self
+            .sim
+            .world
+            .get_by_dw_id(dw_id)
+            .and_then(|k| self.sim.world.get(k))
+            .is_some_and(|e| e.kind == jx2_world::NpcKind::Player));
+        let costs = level_data
+            .as_ref()
+            .map(|d| ExtendedCastCosts::from_level_data(d, is_pk))
+            .unwrap_or_default();
+        let mut available_reagents: Vec<(u32, i32)> = Vec::new();
+        if let Some(items) = self.items.as_ref() {
+            if let Some(bag) = items.inventory.room_view(ROOM_BAG) {
+                for placed in bag.cells.into_iter().flatten() {
+                    let count = placed.item.quantity().map_or(1, |q| i32::from(q.get()));
+                    let packed_gd = (u32::from(placed.item.key.genre) << 16)
+                        | u32::from(placed.item.key.detail);
+                    available_reagents.push((packed_gd, count));
+                    if packed_gd != u32::from(placed.item.key.particular) {
+                        available_reagents.push((u32::from(placed.item.key.particular), count));
+                    }
+                }
+            }
+        }
+        // Slot 12 holds genre=2 thrown weapon (detail 11) or ammo (detail 15); see equipment.rs::default_slot.
+        let equip_slot_12_detail = self
+            .equipment_view()
+            .and_then(|view| view.equipped(EquipmentSlot::new(12)))
+            .map(|placed| placed.item.key.detail);
+        let has_thrown_weapon = self
+            .items
+            .as_ref()
+            .map(|_| equip_slot_12_detail == Some(11));
+        let has_ammo = self
+            .items
+            .as_ref()
+            .map(|_| equip_slot_12_detail == Some(15));
+
+        // Unsynced pools (gas, spirit, lingli, tianzi, love_degree) stay `None` (skipped by `check_pool_cost`).
+        let extended_snap = ExtendedCastSnapshot {
+            base: snap,
+            costs,
+            actor_max_mana: self.local_mana_values().map(|(_, max)| max),
+            actor_gas: None,
+            actor_max_gas: None,
+            actor_spirit: None,
+            actor_momentum: self.sim.world.momentum_cast_context(),
+            actor_lingli: None,
+            actor_tianzi: None,
+            actor_love_degree: None,
+            available_reagents,
+            has_thrown_weapon,
+            has_ammo,
+        };
+        let decision = validate_cast_extended(
             &self.sim.world.skills,
             &effective_roster,
             &self.sim.world.cooldowns,
             &self.sim.world.skill_mutex,
-            &snap,
+            &extended_snap,
         );
         (decision, max_range_mps)
     }
