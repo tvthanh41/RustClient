@@ -1,9 +1,9 @@
 use std::path::Path;
 
 use jx2_item::{
-    CraftCatalog, EnhanceActionMode, EnhanceCatalog, EquipEnhanceKind, EquipRecycleTable,
-    IbShopCatalog, ItemAttributeTables, ItemCatalog, ItemKey, WeaponEnhancementRow,
-    DEFAULT_COIN_ITEM_KEY,
+    BaGuaComposeArgs, CraftCatalog, CraftParamError, EnhanceActionMode, EnhanceCatalog,
+    EquipEnhanceKind, EquipRecycleTable, IbShopCatalog, ItemAttributeTables, ItemCatalog, ItemKey,
+    WeaponEnhancementRow, DEFAULT_COIN_ITEM_KEY,
 };
 use jx2_vfs::{FindFileMode, Vfs};
 
@@ -413,4 +413,113 @@ fn equip_recycle_table_from_vfs_optional_handles_absent_and_present_tables() {
     let real_tbl = EquipRecycleTable::from_vfs_optional(&real_client_vfs())
         .expect("real client recycle table");
     assert!(real_tbl.is_some());
+}
+
+#[test]
+fn craft_catalog_all_12_tables_expose_typed_lookups() {
+    let craft = CraftCatalog::from_vfs(&real_client_vfs()).expect("load CraftCatalog");
+
+    let compose_skill_id = *craft
+        .compose_skills
+        .keys()
+        .next()
+        .expect("compose_skills non-empty");
+    assert!(craft.compose_skill(compose_skill_id).is_some());
+
+    let compose_type_id = *craft
+        .compose_types
+        .keys()
+        .next()
+        .expect("compose_types non-empty");
+    assert!(craft.compose_type(compose_type_id).is_some());
+
+    let gather_skill_id = *craft
+        .gather_skills
+        .keys()
+        .next()
+        .expect("gather_skills non-empty");
+    assert!(craft.gather_skill(gather_skill_id).is_some());
+
+    let gather_tool = craft.gather_tools.first().expect("gather_tools non-empty");
+    assert!(!craft
+        .gather_tools_for_skill(gather_tool.gather_id)
+        .is_empty());
+    assert!(craft.gather_tool_for_item(gather_tool.item_key).is_some());
+
+    let gather_map = craft.gather_maps.first().expect("gather_maps non-empty");
+    assert!(craft.gather_map_for_map_id(gather_map.map_id).is_some());
+
+    let recipe = craft.recipes.first().expect("recipes non-empty");
+    assert!(craft.recipe(recipe.id).is_some());
+    assert!(!craft.recipes_for_skill(recipe.belong_skill_id).is_empty());
+
+    assert!(craft.compose_price_for_index(0).is_some());
+    assert_eq!(craft.compose_rates.len(), 9);
+    assert!(craft.compose_rate_row(0).is_some());
+
+    let siling_base = craft
+        .siling_base_items
+        .first()
+        .expect("siling_base_items non-empty");
+    assert!(craft.siling_base_item(siling_base.base_key).is_some());
+
+    let siling_chance_key = *craft
+        .siling_chances
+        .keys()
+        .next()
+        .expect("siling_chances non-empty");
+    assert!(craft.siling_chance(siling_chance_key).is_some());
+
+    assert_eq!(craft.siling_materials().len(), 3);
+
+    let thresholds: Vec<u32> = craft
+        .siling_chance_descs
+        .iter()
+        .map(|(high, _)| *high)
+        .collect();
+    assert_eq!(thresholds, vec![10, 30, 60, 99, 100]);
+    for chance in [10, 30, 60, 61, 99, 100] {
+        assert!(
+            craft.siling_chance_desc(chance).is_some(),
+            "expected description for chance {chance}"
+        );
+    }
+    assert_eq!(craft.siling_chance_desc(61), craft.siling_chance_desc(99));
+    assert_ne!(craft.siling_chance_desc(99), craft.siling_chance_desc(100));
+    assert!(craft.siling_chance_desc(101).is_none());
+
+    let invalid_key = ItemKey {
+        genre: 255,
+        detail: 255,
+        particular: u16::MAX,
+    };
+    assert!(craft.compose_skill(u32::MAX).is_none());
+    assert!(craft.compose_type(u32::MAX).is_none());
+    assert!(craft.gather_skill(u32::MAX).is_none());
+    assert!(craft.gather_tools_for_skill(u32::MAX).is_empty());
+    assert!(craft.gather_tool_for_item(invalid_key).is_none());
+    assert!(craft.gather_map_for_map_id(u32::MAX).is_none());
+    assert!(craft.recipe(u32::MAX).is_none());
+    assert!(craft.recipes_for_skill(u32::MAX).is_empty());
+    assert!(craft
+        .compose_price_for_index(craft.compose_prices.len())
+        .is_none());
+    assert!(craft.compose_rate_row(9).is_none());
+    assert!(craft.siling_base_item(invalid_key).is_none());
+    assert!(craft.siling_chance(invalid_key).is_none());
+}
+
+#[test]
+fn bagua_compose_args_validates_four_params_and_ten_item_ids() {
+    let args = BaGuaComposeArgs::new([1, 2, 3, 4], [501, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(args.params, [1, 2, 3, 4]);
+    assert_eq!(args.validate(), Ok(()));
+
+    let mut last_slot_ids = [0u32; 10];
+    last_slot_ids[9] = 999;
+    let last_slot = BaGuaComposeArgs::new([0; 4], last_slot_ids);
+    assert_eq!(last_slot.validate(), Ok(()));
+
+    let empty = BaGuaComposeArgs::new([1, 2, 3, 4], [0; 10]);
+    assert_eq!(empty.validate(), Err(CraftParamError::NoItems));
 }

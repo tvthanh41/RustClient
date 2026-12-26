@@ -27,10 +27,11 @@ pub use book::{
 };
 pub use catalog::{ItemCatalog, ItemCatalogError, ItemKey, ItemTemplate};
 pub use craft::{
-    ComposeSkillDef, CraftCatalog, CraftCatalogError, CraftRecipeDef, GatherMapEntry,
-    GatherSkillDef, GatherToolDef, RecipeIngredient, SilingMountBaseItem, SilingMountMaterial,
-    COMPOSE_PRICE_TAB_PATH, COMPOSE_RATE_TAB_PATH, COMPOSE_RECIPE_TAB_PATH, GATHER_MAP_INI_PATH,
-    GATHER_TOOL_TAB_PATH, SILING_MOUNT_BASEITEM_TAB_PATH, SILING_MOUNT_CHANCE_DESC_TAB_PATH,
+    BaGuaComposeArgs, ComposeSkillDef, CraftCatalog, CraftCatalogError, CraftParamError,
+    CraftRecipeDef, GatherMapEntry, GatherSkillDef, GatherToolDef, RecipeIngredient,
+    SilingMountBaseItem, SilingMountMaterial, COMPOSE_PRICE_TAB_PATH, COMPOSE_RATE_TAB_PATH,
+    COMPOSE_RECIPE_TAB_PATH, GATHER_MAP_INI_PATH, GATHER_TOOL_TAB_PATH,
+    SILING_MOUNT_BASEITEM_TAB_PATH, SILING_MOUNT_CHANCE_DESC_TAB_PATH,
     SILING_MOUNT_CHANCE_TAB_PATH, SILING_MOUNT_MATERIAL_TAB_PATH, SKILLS_COMPOSE_TAB_PATH,
     SKILLS_COMPOSE_TYPE_TAB_PATH, SKILLS_GATHER_TAB_PATH,
 };

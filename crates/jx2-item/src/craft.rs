@@ -218,6 +218,111 @@ impl CraftCatalog {
     pub fn compose_price_for_index(&self, idx: usize) -> Option<u32> {
         self.compose_prices.get(idx).copied()
     }
+
+    /// Look up a compose skill definition by `ID` (`skills_compose.txt`; evidence §2.1).
+    #[must_use]
+    pub fn compose_skill(&self, skill_id: u32) -> Option<&ComposeSkillDef> {
+        self.compose_skills.get(&skill_id)
+    }
+
+    /// Look up a compose sub-type name by `Type` (`skills_compose_type.txt`; evidence §2.1).
+    #[must_use]
+    pub fn compose_type(&self, type_id: u32) -> Option<&str> {
+        self.compose_types.get(&type_id).map(String::as_str)
+    }
+
+    /// Look up a gather skill definition by `ID` (`skills_gather.txt`; evidence §2.1).
+    #[must_use]
+    pub fn gather_skill(&self, skill_id: u32) -> Option<&GatherSkillDef> {
+        self.gather_skills.get(&skill_id)
+    }
+
+    /// Return all gather tools matching `gather_id` (`gather_tool.txt`; evidence §2.1).
+    #[must_use]
+    pub fn gather_tools_for_skill(&self, gather_id: u32) -> Vec<&GatherToolDef> {
+        self.gather_tools
+            .iter()
+            .filter(|t| t.gather_id == gather_id)
+            .collect()
+    }
+
+    /// Look up a gather tool by `(Gene, Sub, Detail)` key (`gather_tool.txt`; evidence §2.1).
+    #[must_use]
+    pub fn gather_tool_for_item(&self, key: ItemKey) -> Option<&GatherToolDef> {
+        self.gather_tools.iter().find(|t| t.item_key == key)
+    }
+
+    /// Look up gather map metadata by `mapid` (`gather_map.ini`; evidence §2.1).
+    #[must_use]
+    pub fn gather_map_for_map_id(&self, map_id: u32) -> Option<&GatherMapEntry> {
+        self.gather_maps.iter().find(|e| e.map_id == map_id)
+    }
+
+    /// Return a row of the 9×10 headerless tier/slot matrix (`composerate.txt`; evidence §2.1).
+    #[must_use]
+    pub fn compose_rate_row(&self, row_idx: usize) -> Option<&[u32]> {
+        self.compose_rates.get(row_idx).map(Vec::as_slice)
+    }
+
+    /// Look up Siling mount base item scripts by `(BaseG, BaseD, BaseP)` (evidence §2.1).
+    #[must_use]
+    pub fn siling_base_item(&self, base_key: ItemKey) -> Option<&SilingMountBaseItem> {
+        self.siling_base_items
+            .iter()
+            .find(|item| item.base_key == base_key)
+    }
+
+    /// Look up base Siling mount compose chance by `(BaseG, BaseD, BaseP)` (evidence §2.1).
+    #[must_use]
+    pub fn siling_chance(&self, base_key: ItemKey) -> Option<u32> {
+        self.siling_chances.get(&base_key).copied()
+    }
+
+    /// Return the description for the lowest upper bound `high >= chance` (`siling_mount_chance_desc.txt`; evidence §2.1).
+    #[must_use]
+    pub fn siling_chance_desc(&self, chance: u32) -> Option<&str> {
+        self.siling_chance_descs
+            .iter()
+            .filter(|(high, _)| chance <= *high)
+            .min_by_key(|(high, _)| *high)
+            .map(|(_, desc)| desc.as_str())
+    }
+
+    /// Return all Siling mount material/silver cost rows (`siling_mount_material.txt`; evidence §2.1).
+    #[must_use]
+    pub fn siling_materials(&self) -> &[SilingMountMaterial] {
+        &self.siling_materials
+    }
+}
+
+/// Validation error for crafting / Bagua C2S parameter blocks (evidence §2.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum CraftParamError {
+    #[error("bagua compose requires at least one non-zero item id")]
+    NoItems,
+}
+
+/// Typed parameter block for `C2sBaGuaSuit::Sub2` (`z_unpacked.exe 0x0050c450`, 66 B:
+/// `+0x06..+0x16` 4×`u32` params, `+0x1a..+0x42` 10×`u32` item IDs; evidence §1 Claim 4, §2.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BaGuaComposeArgs {
+    pub params: [u32; 4],
+    pub item_ids: [u32; 10],
+}
+
+impl BaGuaComposeArgs {
+    #[must_use]
+    pub const fn new(params: [u32; 4], item_ids: [u32; 10]) -> Self {
+        Self { params, item_ids }
+    }
+
+    pub fn validate(&self) -> Result<(), CraftParamError> {
+        if self.item_ids.iter().any(|&id| id != 0) {
+            Ok(())
+        } else {
+            Err(CraftParamError::NoItems)
+        }
+    }
 }
 
 fn load_optional(vfs: &Vfs, path: &'static str) -> Result<Option<Vec<u8>>, CraftCatalogError> {
@@ -606,10 +711,16 @@ fn parse_siling_chance_descs(bytes: &[u8]) -> Vec<(u32, String)> {
     let map = header_index_map(&header);
     let mut out = Vec::new();
     for row in rows {
-        let Some(high) = cell_u32(&row, &map, "ChanceHigh") else {
+        let Some(high) = cell_opt(&row, &map, "ChanceHigh")
+            .filter(|c| !c.is_empty())
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|v| (0.0..=f64::from(u32::MAX)).contains(v))
+        else {
             continue;
         };
-        out.push((high, cell_tcvn3(&row, &map, "Description")));
+        // Floor fractional ChanceHigh (99.9 -> 99) so all 5 real PAK rows load.
+        out.push((high.floor() as u32, cell_tcvn3(&row, &map, "Description")));
     }
     out
 }
