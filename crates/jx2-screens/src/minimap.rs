@@ -1,12 +1,15 @@
 use std::fmt::Write as _;
 
 use jx2_app::GameSession;
+use jx2_nav::{MapTrafficEntry, MapTrafficKind};
 use jx2_render::map_data::WorFile;
 use jx2_ui::{
     DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI, SpriteKey, UiQuad,
     UiTextCmd, WidgetFlags, WidgetId, WndClass,
 };
 use jx2_world::{EntityKey, EntityVisibility, NpcKind, VisibilityOutcome, WorldMpsCoord};
+
+use crate::world_map::{push_traffic_and_hotspots, WorldMapHotspot};
 
 pub const LEGACY_MINIMAP_HASH: u32 = 0xa1b1_d57c;
 pub const LEGACY_TIME_SETTING_INI_HASH: u32 = 0x16b2_be43;
@@ -282,6 +285,51 @@ impl RadarCrop {
             self.dst.y + py as i32 - self.src.y,
         ))
     }
+
+    pub(crate) fn jpg_px_to_panel(&self, px: (i32, i32)) -> PointI {
+        PointI::new(
+            self.dst.x + px.0 - self.src.x,
+            self.dst.y + px.1 - self.src.y,
+        )
+    }
+}
+
+/// Hit-tests regional `map_links.ini` hotspots and `MapTrafficKind::Portal` markers on `0xa1b1d57c` (`0x681dc0..0x681fa4`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn hit_compact_minimap_portal(
+    pointer: PointI,
+    panel: RectI,
+    local_mps: (f32, f32),
+    wor: &WorFile,
+    lt_region: Option<(i32, i32)>,
+    jpg_size: Option<(u32, u32)>,
+    hotspots: &[WorldMapHotspot],
+    traffic: &[MapTrafficEntry],
+) -> Option<u16> {
+    if !panel.contains(pointer) {
+        return None;
+    }
+    let crop = compute_minimap_radar_crop(panel, local_mps, wor, lt_region, jpg_size?)?;
+    if let Some(h) = hotspots.iter().find(|h| {
+        let r = RectI::new(
+            crop.dst.x + h.rect.x - crop.src.x,
+            crop.dst.y + h.rect.y - crop.src.y,
+            h.rect.width,
+            h.rect.height,
+        )
+        .intersect(&panel);
+        !r.is_empty() && r.contains(pointer)
+    }) {
+        return Some(h.target_map_id);
+    }
+    traffic.iter().find_map(|e| match &e.kind {
+        MapTrafficKind::Portal { target_map_id, .. } => {
+            let pt = crop.jpg_px_to_panel(e.point);
+            (panel.contains(pt) && RectI::new(pt.x - 6, pt.y - 6, 12, 12).contains(pointer))
+                .then_some(*target_map_id)
+        }
+        _ => None,
+    })
 }
 
 // See docs/evidence/minimap-origin-mapltregionindex-and-bounds.md
@@ -594,12 +642,15 @@ pub(crate) fn legacy_minimap_map_rect(screen: &OpenScreen, viewport: (i32, i32))
     (!rect.is_empty()).then_some(rect)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_legacy_minimap_overlay(
     screen: &OpenScreen,
     part: &mut DrawList,
     session: &GameSession,
     viewport: (i32, i32),
     radar: RadarMapOverlay<'_>,
+    traffic: &[MapTrafficEntry],
+    hotspots: &[WorldMapHotspot],
 ) {
     if screen
         .tree
@@ -635,6 +686,29 @@ pub(crate) fn draw_legacy_minimap_overlay(
             overlay.stats.quads += 1;
             active_crop = Some((crop, minimap_origin_mps(radar.lt_region, wor)));
         }
+    }
+    if let Some((crop, _)) = active_crop {
+        push_traffic_and_hotspots(
+            &mut overlay,
+            MINIMAP_DRAW_TAG,
+            panel,
+            traffic,
+            hotspots,
+            |p| {
+                let pt = crop.jpg_px_to_panel(p);
+                panel.contains(pt).then_some(pt)
+            },
+            |r| {
+                let m = RectI::new(
+                    crop.dst.x + r.x - crop.src.x,
+                    crop.dst.y + r.y - crop.src.y,
+                    r.width,
+                    r.height,
+                )
+                .intersect(&panel);
+                (!m.is_empty()).then_some(m)
+            },
+        );
     }
     draw_minimap_entities(session, panel, active_crop, &mut overlay);
 
@@ -1104,5 +1178,59 @@ mod tests {
         assert_eq!(state.pan_offset_px, (16, -32));
         assert!(!state.toggle_pan());
         assert_eq!(state.pan_offset_px, (0, 0));
+    }
+
+    #[test]
+    fn hit_compact_minimap_portal_matches_hotspot_inside_panel_only() {
+        let wor = test_wor(94, 99, 131, 119);
+        let panel = RectI::new(600, 20, 180, 140);
+        let jpg_size = (1184, 672);
+        let local_mps = (52_272.0, 108_672.0);
+        let hotspots = [WorldMapHotspot {
+            rect: RectI::new(217, 228, 20, 20),
+            target_map_id: 301,
+        }];
+        let crop =
+            compute_minimap_radar_crop(panel, local_mps, &wor, Some((94, 99)), jpg_size).unwrap();
+        let pt = crop.jpg_px_to_panel((227, 238));
+        assert_eq!(
+            hit_compact_minimap_portal(
+                pt,
+                panel,
+                local_mps,
+                &wor,
+                Some((94, 99)),
+                Some(jpg_size),
+                &hotspots,
+                &[]
+            ),
+            Some(301)
+        );
+        assert_eq!(
+            hit_compact_minimap_portal(
+                PointI::new(panel.x - 1, pt.y),
+                panel,
+                local_mps,
+                &wor,
+                Some((94, 99)),
+                Some(jpg_size),
+                &hotspots,
+                &[]
+            ),
+            None
+        );
+        assert_eq!(
+            hit_compact_minimap_portal(
+                PointI::new(pt.x + 60, pt.y + 50),
+                panel,
+                local_mps,
+                &wor,
+                Some((94, 99)),
+                Some(jpg_size),
+                &hotspots,
+                &[]
+            ),
+            None
+        );
     }
 }
