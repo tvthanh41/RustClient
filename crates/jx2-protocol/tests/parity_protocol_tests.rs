@@ -243,7 +243,7 @@ fn new_s2c_packets_roundtrip_and_validate_lengths() {
         (S2cOpcode::PlayerFactionSync as u8, 2),
         (S2cOpcode::NpcBattleStateSync as u8, 6),
         (S2cOpcode::NotifyBig as u8, 25),
-        (S2cOpcode::Unverified0x70 as u8, 13),
+        (S2cOpcode::AttributeSetSync as u8, 13),
         (S2cOpcode::TongBaseRefresh as u8, 1),
         (S2cOpcode::AntiAddictionSync as u8, 13),
         (S2cOpcode::UiNoticeSync as u8, 41),

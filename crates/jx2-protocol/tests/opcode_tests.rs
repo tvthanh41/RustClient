@@ -484,7 +484,7 @@ fn test_opcode_specs() {
     );
     // TASK-11-04-02: corrected 0x70..=0x74 specs (z_unpacked.exe 0x008F774C..0x008F775C).
     assert_eq!(
-        S2cOpcode::Unverified0x70.length_spec(),
+        S2cOpcode::AttributeSetSync.length_spec(),
         PacketLengthSpec::Fixed(13)
     );
     assert_eq!(
@@ -884,12 +884,12 @@ fn object_missile_frames_are_tracked_not_misdecoded() {
 #[test]
 fn test_s2c_unverified_0x70_0x74_corrections() {
     // TASK-11-04-02: 0x70..=0x74 map to neutral variants (z_unpacked.exe 0x008F774C..0x008F775C).
-    assert_eq!(S2cOpcode::try_from(0x70), Ok(S2cOpcode::Unverified0x70));
+    assert_eq!(S2cOpcode::try_from(0x70), Ok(S2cOpcode::AttributeSetSync));
     assert_eq!(S2cOpcode::try_from(0x71), Ok(S2cOpcode::IbShopPageSync));
     assert_eq!(S2cOpcode::try_from(0x72), Ok(S2cOpcode::Unverified0x72));
     assert_eq!(S2cOpcode::try_from(0x73), Ok(S2cOpcode::Unverified0x73));
     assert_eq!(S2cOpcode::try_from(0x74), Ok(S2cOpcode::IbShopSortListSync));
-    assert_eq!(S2cOpcode::Unverified0x70.name(), "S2C_Unverified0x70");
+    assert_eq!(S2cOpcode::AttributeSetSync.name(), "S2C_AttributeSetSync");
     assert_eq!(S2cOpcode::IbShopPageSync.name(), "S2C_IbShopPageSync");
     assert_eq!(S2cOpcode::Unverified0x72.name(), "S2C_Unverified0x72");
     assert_eq!(S2cOpcode::Unverified0x73.name(), "S2C_Unverified0x73");

@@ -1060,7 +1060,7 @@ pub struct S2cAttributeSetSync {
 }
 
 impl S2cAttributeSetSync {
-    pub const OPCODE: u8 = S2cOpcode::Unverified0x70 as u8;
+    pub const OPCODE: u8 = S2cOpcode::AttributeSetSync as u8;
     pub const PACKET_SIZE: usize = 13;
 
     #[inline]

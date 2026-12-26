@@ -993,7 +993,7 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::NotifyBig) => {
                 S2cNotifyBig::decode(&mut reader).map(ServerPacket::NotifyBig)
             }
-            Ok(S2cOpcode::Unverified0x70) => {
+            Ok(S2cOpcode::AttributeSetSync) => {
                 S2cAttributeSetSync::decode(&mut reader).map(ServerPacket::AttributeSetSync)
             }
             Ok(S2cOpcode::TongBaseRefresh) => {
