@@ -191,7 +191,9 @@ fn pos_min_and_min_sync_enforce_alive_state_and_corpse_dir_guards() {
     assert_eq!(world.get(key).unwrap().life_percent, 92);
 
     deliver(&mut world, &mut handler, pos_min(85, 18, 0), 2);
-    assert_eq!(handler.stats.unhandled_subcommands, before + 1);
+    assert_eq!(handler.stats.unhandled_subcommands, before);
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Death);
+    world.get_mut(key).unwrap().doing = NpcDoing::Stand;
 
     let before = handler.stats.unhandled_subcommands;
     deliver(&mut world, &mut handler, min_sync(80, 20, true), 3);
@@ -217,8 +219,10 @@ fn pos_min_and_min_sync_enforce_alive_state_and_corpse_dir_guards() {
     assert_eq!(world.get(key).unwrap().life_percent, 10);
 
     deliver(&mut world, &mut handler, pos_min(9, 34, 1 << 4), 7);
-    assert_eq!(handler.stats.unhandled_subcommands, before + 1);
+    assert_eq!(handler.stats.unhandled_subcommands, before);
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Corpse);
     assert_eq!(world.get(key).unwrap().dir, dead_dir);
+    world.get_mut(key).unwrap().doing = NpcDoing::Death;
 
     let before = handler.stats.unhandled_subcommands;
     deliver(&mut world, &mut handler, min_sync(8, 38, false), 8);
@@ -246,7 +250,8 @@ fn pos_min_and_min_sync_enforce_alive_state_and_corpse_dir_guards() {
     assert_eq!(world.get(key).unwrap().life_percent, 3);
 
     deliver(&mut world, &mut handler, pos_min(2, 50, 1 << 4), 12);
-    assert_eq!(handler.stats.unhandled_subcommands, before + 1);
+    assert_eq!(handler.stats.unhandled_subcommands, before);
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Corpse);
     assert_eq!(world.get(key).unwrap().dir, dead_dir);
 
     let before = handler.stats.unhandled_subcommands;

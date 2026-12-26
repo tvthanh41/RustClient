@@ -3212,8 +3212,8 @@ impl WorldState {
                 NpcDoing::Walk => (entity.target_mps, entity.walk_speed, true, true),
                 NpcDoing::Run => (entity.target_mps, entity.run_speed, true, true),
                 NpcDoing::Jump => (entity.target_mps, entity.jump_speed, true, false),
-                NpcDoing::MovePos => (entity.target_mps, entity.walk_speed, true, false),
-                NpcDoing::KnockBack => {
+                NpcDoing::MovePos => (None, 0, false, false),
+                NpcDoing::KnockBack if entity.target_mps.is_some() => {
                     let speed = if entity.knockback_speed > 0 {
                         entity.knockback_speed
                     } else {
@@ -3221,7 +3221,7 @@ impl WorldState {
                     };
                     (entity.target_mps, speed, true, false)
                 }
-                NpcDoing::Drag => (entity.target_mps, entity.walk_speed, true, false),
+                NpcDoing::KnockBack | NpcDoing::Drag => (None, 0, false, false),
                 _ => (None, 0, false, false),
             };
             (
@@ -3325,7 +3325,6 @@ impl WorldState {
                     let mut cleared_cast = false;
                     let mut completed_cast: Option<ActiveCastState> = None;
                     if let Some(mut cast) = entity.active_cast {
-                        // TODO(FEAT-13-07-LEAP): skill-driven leap durations (U-4).
                         if !cast.released && entity.cur_frame >= cast.release_frame {
                             cast.released = true;
                             entity.doing = NpcDoing::Cast;
@@ -3453,7 +3452,9 @@ impl WorldState {
                         | NpcDoing::ManyAttack
                         | NpcDoing::JumpAttack
                         | NpcDoing::RunAttackMagic
-                        | NpcDoing::Revive => {
+                        | NpcDoing::Revive
+                        | NpcDoing::MovePos
+                        | NpcDoing::Drag => {
                             entity.cur_frame += 1;
                             let total = entity.total_frames.max(1);
                             if entity.cur_frame >= total {
@@ -3480,6 +3481,7 @@ impl WorldState {
                         NpcDoing::Corpse => {
                             entity.cur_frame = (entity.cur_frame + 1).min(entity.total_frames);
                         }
+                        NpcDoing::KnockBack => {}
                         NpcDoing::Stand
                         | NpcDoing::Stall
                         | NpcDoing::Pet

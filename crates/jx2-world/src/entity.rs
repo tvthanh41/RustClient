@@ -514,7 +514,6 @@ pub struct WorldEntity {
     /// Raw state flags from `0x6d` minimal sync packets.
     ///
     /// Remains opaque to visibility culling (`visibility::evaluate_entity_visibility`).
-    /// `TODO(FEAT-11-05D)`: unapplied camp flags handling.
     /// `TODO(FEAT-13-BUFFS)`: audit remaining raw `min_flags` bits (`docs/evidence/npc-duration-and-cooldown-audit.md`).
     pub min_flags: NpcMinFlags,
     /// Subworld index (negative indicates detached).

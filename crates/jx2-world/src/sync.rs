@@ -38,7 +38,6 @@ use crate::template::NpcTemplateTable;
 use crate::world::WorldState;
 
 /// Cooldown between two unknown-entity recovery requests for the same ID (18 simulation ticks).
-/// `TODO(FEAT-11-05D)`: timestamp cache recovery throttling.
 pub const REQUEST_COOLDOWN_TICKS: u64 = 18;
 
 /// Maximum local entity count at which recovery requests are issued.
@@ -1645,24 +1644,32 @@ impl WorldSyncHandler {
                 (target.x, target.y),
             ));
         } else if !is_local && delta > 50 && doing == NpcDoing::None {
-            // `TODO(FEAT-11-05F)`: direct Run sync.
-            self.send(
-                world,
-                key,
+            // See docs/evidence/world-entity-sync-fsm-and-tables-parity.md §2.3 (SendCommand(2)).
+            let use_run = world.get(key).is_some_and(|e| e.run_mode);
+            let cmd = if use_run {
+                NpcCommand::Run {
+                    target_mps_x: target.x,
+                    target_mps_y: target.y,
+                }
+            } else {
                 NpcCommand::Walk {
                     target_mps_x: target.x,
                     target_mps_y: target.y,
-                },
-            );
+                }
+            };
+            self.send(world, key, cmd);
         }
         // Local <= 400 MPS without snap gates is a no-op (docs/evidence/stationary-camera-shake-reconciliation.md, 0x004e4dfe).
 
         // Alive-state discrepancy check.
-        // `TODO(FEAT-11-05D)`: subcommand resync.
         let is_alive_wire = p.flags1 & (1 << 4) != 0;
         let local_alive = !matches!(doing, NpcDoing::Death | NpcDoing::Corpse);
         if is_alive_wire != local_alive {
-            self.stats.unhandled_subcommands += 1;
+            if is_alive_wire {
+                self.send(world, key, NpcCommand::Corpse { frames: Some(0) });
+            } else {
+                self.send(world, key, NpcCommand::Death { frames: Some(0x36) });
+            }
         }
 
         // Camp is applied from flags1.
@@ -2326,7 +2333,69 @@ impl WorldSyncHandler {
                         (p.param_x > 0).then_some(WireAttackTarget::EntityId(p.param_x as u32));
                 }
             }
-            // 0x16 KnockBack (`0x004a53d0`): `param_x` is skill ID, not MPS target coords.
+            0x0f | 0x1a | 0x1b => {
+                if let Some(doing) = doing_from_command_id(u32::from(command_id)) {
+                    if self.send(
+                        world,
+                        key,
+                        NpcCommand::Action {
+                            doing,
+                            frames: None,
+                        },
+                    ) {
+                        if let Some(entity) = world.get_mut(key) {
+                            entity.initial_command_params = [p.param_x, p.param_y, 0, 0, 0];
+                        }
+                    }
+                }
+            }
+            0x11 | 0x13 => {
+                if let Some(doing) = doing_from_command_id(u32::from(command_id)) {
+                    if self.send(
+                        world,
+                        key,
+                        NpcCommand::Action {
+                            doing,
+                            frames: None,
+                        },
+                    ) {
+                        if let Some(entity) = world.get_mut(key) {
+                            entity.initial_command_params = [p.param_x, p.param_y, p.param_z, 0, 0];
+                        }
+                    }
+                }
+            }
+            0x14 => {
+                if self.send(
+                    world,
+                    key,
+                    NpcCommand::Action {
+                        doing: NpcDoing::Stall,
+                        frames: None,
+                    },
+                ) {
+                    if let Some(entity) = world.get_mut(key) {
+                        entity.initial_command_params = [p.param_x, 0, p.param_z, 0, 0];
+                    }
+                }
+            }
+            0x15 | 0x1e => {
+                if let Some(doing) = doing_from_command_id(u32::from(command_id)) {
+                    if self.send(
+                        world,
+                        key,
+                        NpcCommand::Action {
+                            doing,
+                            frames: None,
+                        },
+                    ) {
+                        if let Some(entity) = world.get_mut(key) {
+                            entity.initial_command_params = [0; 5];
+                        }
+                    }
+                }
+            }
+            // 0x16 KnockBack (`0x004a53d0`): `param_x` is skill ID (`GetSkill` `0x46ce80`), not MPS coords.
             0x16 => {
                 let applied = self.send(
                     world,
@@ -2337,21 +2406,43 @@ impl WorldSyncHandler {
                     },
                 );
                 if applied && p.param_x > 0 {
+                    let skill_id = (p.param_x & 0xffff) as u16;
+                    let _ = world.skills.get(skill_id);
                     if let Some(entity) = world.get_mut(key) {
-                        entity.last_skill_id = (p.param_x & 0xffff) as u16;
+                        entity.last_skill_id = skill_id;
+                        entity.initial_command_params = [p.param_x, 0, 0, 0, 0];
                     }
                 }
             }
-            // 0x17 Drag (`0x004a54b0`): ignores `param_x/y/z`.
+            // 0x17 Drag (`0x004a54b0`): records `[param_x, param4]` without fabricating displacement.
             0x17 => {
-                self.send(
+                if self.send(
                     world,
                     key,
                     NpcCommand::Action {
                         doing: NpcDoing::Drag,
                         frames: None,
                     },
-                );
+                ) {
+                    let p4 = p.skill_params.map_or(0, |(a, _)| a);
+                    if let Some(entity) = world.get_mut(key) {
+                        entity.initial_command_params = [p.param_x, 0, 0, p4, 0];
+                    }
+                }
+            }
+            0x1d => {
+                if self.send(
+                    world,
+                    key,
+                    NpcCommand::Action {
+                        doing: NpcDoing::None2,
+                        frames: None,
+                    },
+                ) {
+                    if let Some(entity) = world.get_mut(key) {
+                        entity.initial_command_params = [p.param_x, 0, 0, 0, 0];
+                    }
+                }
             }
             other => {
                 if let Some(doing) = doing_from_command_id(u32::from(other)) {
