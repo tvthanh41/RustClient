@@ -247,3 +247,145 @@ fn verify_client_install_rejects_corrupt_listed_pak() {
         "expected VFS strict-init error with '{expected_vfs_err}', got: {err}"
     );
 }
+
+fn stage_dummy(label: &str, target: &str, bin_name: &str) -> (TempDir, jx2_xtask::PackageReport) {
+    let tmp = TempDir::new(label);
+    let src_bin = tmp.path().join(bin_name);
+    fs::write(&src_bin, b"ELF-OR-MACHO-DUMMY-BINARY").expect("write dummy binary");
+    let report = package_release(target, &src_bin, &tmp.path().join("dist"))
+        .expect("package_release should succeed");
+    (tmp, report)
+}
+
+#[test]
+fn package_release_stages_macos_app_bundle_with_info_plist() {
+    let (_tmp, report) = stage_dummy("macos_app", "aarch64-apple-darwin", "jx2-client");
+    assert!(report.out_dir.join("jx2-client").is_file());
+    let readme = fs::read_to_string(report.out_dir.join("README.txt")).expect("read README.txt");
+    assert!(!report.out_dir.join("AppDir").exists());
+
+    let contents = report.out_dir.join("JX2Client.app").join("Contents");
+    assert!(contents.join("Resources").is_dir());
+    let macos_bin = contents.join("MacOS").join("jx2-client");
+    assert_eq!(
+        fs::read(&macos_bin).expect("read macos bin"),
+        b"ELF-OR-MACHO-DUMMY-BINARY"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&macos_bin)
+            .expect("metadata")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o755);
+    }
+
+    let plist = fs::read_to_string(contents.join("Info.plist")).expect("read Info.plist");
+    let version = format!("<string>{}</string>", env!("CARGO_PKG_VERSION"));
+    for expected in [
+        "<key>CFBundleIdentifier</key><string>com.jx2.rustclient</string>",
+        "<string>JX2Client</string>",
+        "<string>JX2 Client</string>",
+        "<string>jx2-client</string>",
+        "<string>APPL</string>",
+        version.as_str(),
+        "<true/>",
+        "<string>10.15</string>",
+        "<string>NSApplication</string>",
+    ] {
+        assert!(plist.contains(expected), "Info.plist missing '{expected}'");
+    }
+
+    let checksums = fs::read_to_string(&report.checksums_path).expect("read SHA256SUMS.txt");
+    assert!(!checksums.contains('\\'));
+    let actual: Vec<&str> = checksums.lines().collect();
+    assert_eq!(
+        actual,
+        vec![
+            format!("{}  jx2-client", report.binary_sha256),
+            format!("{}  README.txt", sha256_hex(readme.as_bytes())),
+            format!(
+                "{}  JX2Client.app/Contents/MacOS/jx2-client",
+                report.binary_sha256
+            ),
+            format!(
+                "{}  JX2Client.app/Contents/Info.plist",
+                sha256_hex(plist.as_bytes())
+            ),
+        ]
+    );
+}
+
+#[test]
+fn package_release_stages_linux_appdir_desktop_and_apprun() {
+    let (_tmp, report) = stage_dummy("linux_appdir", "x86_64-unknown-linux-gnu", "jx2-client");
+    assert!(report.out_dir.join("jx2-client").is_file());
+    let readme = fs::read_to_string(report.out_dir.join("README.txt")).expect("read README.txt");
+    assert!(!report.out_dir.join("JX2Client.app").exists());
+
+    let appdir = report.out_dir.join("AppDir");
+    let app_bin = appdir.join("usr").join("bin").join("jx2-client");
+    assert_eq!(
+        fs::read(&app_bin).expect("read AppDir bin"),
+        b"ELF-OR-MACHO-DUMMY-BINARY"
+    );
+    let desktop = fs::read_to_string(appdir.join("jx2-client.desktop")).expect("read desktop");
+    for expected in [
+        "[Desktop Entry]",
+        "Type=Application",
+        "Name=JX2 Client",
+        "Exec=jx2-client",
+        "Icon=jx2-client",
+        "Terminal=false",
+        "Categories=Game;",
+    ] {
+        assert!(
+            desktop.contains(expected),
+            "desktop entry missing '{expected}'"
+        );
+    }
+
+    let apprun_path = appdir.join("AppRun");
+    let apprun = fs::read_to_string(&apprun_path).expect("read AppRun");
+    assert!(apprun.starts_with("#!/bin/sh\n"));
+    assert!(apprun.contains("exec \"$HERE/usr/bin/jx2-client\" \"$@\""));
+    assert!(!apprun.contains('\r'));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for path in [&apprun_path, &app_bin] {
+            let mode = fs::metadata(path).expect("metadata").permissions().mode();
+            assert_eq!(mode & 0o777, 0o755);
+        }
+    }
+
+    let checksums = fs::read_to_string(&report.checksums_path).expect("read SHA256SUMS.txt");
+    assert!(!checksums.contains('\\'));
+    let actual: Vec<&str> = checksums.lines().collect();
+    assert_eq!(
+        actual,
+        vec![
+            format!("{}  jx2-client", report.binary_sha256),
+            format!("{}  README.txt", sha256_hex(readme.as_bytes())),
+            format!("{}  AppDir/usr/bin/jx2-client", report.binary_sha256),
+            format!(
+                "{}  AppDir/jx2-client.desktop",
+                sha256_hex(desktop.as_bytes())
+            ),
+            format!("{}  AppDir/AppRun", sha256_hex(apprun.as_bytes())),
+        ]
+    );
+}
+
+#[test]
+fn package_release_keeps_flat_layout_for_windows_target() {
+    let (_tmp, report) = stage_dummy("windows_flat", "x86_64-pc-windows-msvc", "jx2-client.exe");
+    assert!(report.out_dir.join("jx2-client.exe").is_file());
+    assert!(report.out_dir.join("README.txt").is_file());
+    assert!(report.checksums_path.is_file());
+    assert!(!report.out_dir.join("JX2Client.app").exists());
+    assert!(!report.out_dir.join("AppDir").exists());
+    let checksums = fs::read_to_string(&report.checksums_path).expect("read SHA256SUMS.txt");
+    assert_eq!(checksums.lines().count(), 2);
+}

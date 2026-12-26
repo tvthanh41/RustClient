@@ -27,9 +27,9 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-16** | NPC Dialogs, Merchant Shops & Quests | 25 | 22 | 0 | 3 | [`docs/tasks/FEAT-16/INDEX.md`](FEAT-16/INDEX.md) |
 | **FEAT-17** | Chat Channels, Guilds, Parties & Trading | 24 | 14 | 0 | 10 | [`docs/tasks/FEAT-17/INDEX.md`](FEAT-17/INDEX.md) |
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 24 | 19 | 0 | 5 | [`docs/tasks/FEAT-18/INDEX.md`](FEAT-18/INDEX.md) |
-| **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 10 | 9 | 0 | 1 | [`docs/tasks/FEAT-19/INDEX.md`](FEAT-19/INDEX.md) |
+| **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 10 | 10 | 0 | 0 | [`docs/tasks/FEAT-19/INDEX.md`](FEAT-19/INDEX.md) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 1 | 0 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
 | **FEAT-21** | Live World Runtime Integration (Playable Client Assembly) | 26 | 25 | 0 | 1 | [`docs/tasks/FEAT-21/INDEX.md`](FEAT-21/INDEX.md) |
 | **FEAT-22** | Live Client Playability & Legacy Parity Remediation | 202 | 202 | 0 | 0 | [`docs/tasks/FEAT-22/INDEX.md`](FEAT-22/INDEX.md) |
 | **FEAT-23** | Full Legacy Parity & Missing Subsystems Remediation | 15 | 15 | 0 | 0 | [`docs/tasks/FEAT-23/INDEX.md`](FEAT-23/INDEX.md) |
-| **TOTAL** | **23 Major Subsystems** | **860** | **722** | **0** | **138** |  |
+| **TOTAL** | **23 Major Subsystems** | **860** | **723** | **0** | **137** |  |

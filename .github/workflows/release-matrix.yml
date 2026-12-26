@@ -88,6 +88,20 @@ jobs:
           bin="target/${{ matrix.target }}/release/jx2-client${{ matrix.bin_ext }}"
           cargo run -p jx2-xtask -- package --target "${{ matrix.target }}" --bin-path "$bin" --out-dir dist
 
+      - name: Verify staged bundle artifacts
+        if: runner.os == 'macOS' || runner.os == 'Linux'
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            test -f "dist/${{ matrix.target }}/JX2Client.app/Contents/Info.plist"
+            test -x "dist/${{ matrix.target }}/JX2Client.app/Contents/MacOS/jx2-client"
+            test -d "dist/${{ matrix.target }}/JX2Client.app/Contents/Resources"
+          elif [ "${{ runner.os }}" = "Linux" ]; then
+            test -f "dist/${{ matrix.target }}/AppDir/jx2-client.desktop"
+            test -x "dist/${{ matrix.target }}/AppDir/AppRun"
+            test -x "dist/${{ matrix.target }}/AppDir/usr/bin/jx2-client"
+          fi
+
       - name: Upload staged release artifact
         uses: actions/upload-artifact@v4
         with:
