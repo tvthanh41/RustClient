@@ -1491,7 +1491,9 @@ impl GameSession {
             return false;
         }
         self.outbound_packets
-            .push(ClientPacket::Notify(C2sNotifyEnvelope::standard(0x0e, 0)));
+            .push(ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+                C2sNotify::stat_resync(),
+            )));
         true
     }
 
@@ -1521,7 +1523,9 @@ impl GameSession {
         self.outbound_packets
             .push(ClientPacket::PlayerAddProperty(pkt));
         self.outbound_packets
-            .push(ClientPacket::Notify(C2sNotifyEnvelope::standard(0x0e, 0)));
+            .push(ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+                C2sNotify::stat_resync(),
+            )));
         true
     }
 

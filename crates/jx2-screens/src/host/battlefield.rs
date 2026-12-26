@@ -6,7 +6,7 @@ use std::rc::Rc;
 use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
 use jx2_combat::CastTarget;
 use jx2_protocol::{
-    C2sNotifyEnvelope, C2sNpcCommandSync, ClientPacket, NpcCommandKind, S2cOpenUiSync,
+    C2sNotify, C2sNotifyEnvelope, C2sNpcCommandSync, ClientPacket, NpcCommandKind, S2cOpenUiSync,
 };
 use jx2_script::{MouseBindingKind, ScriptHostCommand};
 use jx2_ui::render::PakSpriteSource;
@@ -433,7 +433,9 @@ impl ParityScreenModule for BattlefieldUiState {
             }
             SCRIPT_BATTLE_REFRESH => {
                 ctx.session
-                    .send_notify_envelope(C2sNotifyEnvelope::standard(0x50, 0));
+                    .send_notify_envelope(C2sNotifyEnvelope::Standard(
+                        C2sNotify::battlefield_score_refresh(),
+                    ));
                 self.status_banner = Some("Requested battlefield score refresh".to_owned());
                 true
             }
@@ -718,6 +720,18 @@ mod tests {
         ));
         let pkts = ctx.session.drain_outbound_packets();
         assert!(pkts.iter().any(|p| matches!(p, ClientPacket::Pk(_))));
+
+        assert!(state.handle_ui_action(
+            &UiAction::RunScript(SCRIPT_BATTLE_REFRESH.to_owned()),
+            &mut ctx
+        ));
+        let refresh_pkts = ctx.session.drain_outbound_packets();
+        assert_eq!(
+            refresh_pkts,
+            vec![ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+                C2sNotify::battlefield_score_refresh()
+            ))]
+        );
 
         assert!(state.on_parity_s2c(
             &ParityS2cEvent::NpcBattleStateSync(S2cNpcBattleStateSync::new(700, 2)),
