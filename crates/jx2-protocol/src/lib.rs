@@ -114,7 +114,7 @@ pub use player::{
 };
 pub use quest::{
     C2sRandomTaskCallBack, S2cGTaskNotify, S2cGTaskStateSync, S2cSubsystemDataSync,
-    S2cSyncTaskValue, S2cTaskProgressPacked, S2cTaskProgressText,
+    S2cSubsystemRecord, S2cSyncTaskValue, S2cTaskProgressPacked, S2cTaskProgressText,
 };
 pub use social::{
     C2sActCdkGetAward, C2sActiveCode, C2sInteractiveApply, C2sInteractiveClean,

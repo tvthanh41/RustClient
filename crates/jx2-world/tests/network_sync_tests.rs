@@ -3676,17 +3676,14 @@ fn parity_23_03a_sync_opcodes_tags_reborn_and_effect_seams() {
     );
     assert_eq!(world.collection_slot(3), Some(b"ABCD".as_slice()));
 
-    let mut head = [0u8; 20];
-    head[0..4].copy_from_slice(&123i32.to_le_bytes());
-    head[4..8].copy_from_slice(&(-5i32).to_le_bytes());
-    head[8..12].copy_from_slice(&200_000_000i32.to_le_bytes());
     deliver(
         &mut world,
         &mut handler,
         ServerPacket::PlayerCharmSync(S2cPlayerCharmSync {
-            head,
+            values: [123, -5, 200_000_000],
+            reserved: [0u8; 8],
             charm: 55,
-            tail: 12_345i32.to_le_bytes(),
+            tail_value: 12_345,
         }),
         4,
     );

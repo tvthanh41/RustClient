@@ -850,7 +850,8 @@ impl DecodePacket for S2cNpcNicknameSync {
 }
 
 /// `S2C_PlayerRebornSync` (`0x87`, fixed 65 bytes): `reborn_hi = pkt[1]`, `cultural_hi = pkt[2]`.
-/// See docs/evidence/f3-attribute-pad-and-hud-zorder.md (Addendum 5 §1).
+/// `z_unpacked.exe 0x004ed440` intentionally ignores the 62-byte `tail`.
+/// See `docs/evidence/f3-attribute-pad-and-hud-zorder.md` (Addendum 5 §1) and `docs/evidence/s2c-opcode-and-opaque-tail-parity.md` §1 Claim 5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct S2cPlayerRebornSync {
     pub reborn_hi: u8,
@@ -891,9 +892,17 @@ impl EncodePacket for S2cPlayerRebornSync {
 
 impl DecodePacket for S2cPlayerRebornSync {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
         let opcode = reader.read_u8()?;
         if opcode != Self::OPCODE {
             return Err(ProtocolError::UnknownS2cOpcode(opcode));
+        }
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
         }
         let reborn_hi = reader.read_u8()?;
         let cultural_hi = reader.read_u8()?;
@@ -906,13 +915,18 @@ impl DecodePacket for S2cPlayerRebornSync {
     }
 }
 
-/// `S2C_PlayerCharmSync` (`0xa4`, fixed 29 bytes): `charm: i32` at `+0x15..+0x19`.
-/// See docs/evidence/f3-attribute-pad-and-hud-zorder.md (Addendum 5 §1).
+/// `S2C_PlayerCharmSync` (`0xa4`, fixed 29 B): `z_unpacked.exe 0x004ee390 -> 0x0053d2d0`.
+/// See `docs/evidence/s2c-opcode-and-opaque-tail-parity.md` §1 Claim 5 and Addendum (2026-12-26).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct S2cPlayerCharmSync {
-    pub head: [u8; 20],
+    /// Three live values (`+0x01`, `+0x05`, `+0x09` -> `0x53cf60`).
+    pub values: [i32; 3],
+    /// Wire padding (`+0x0d..+0x15`) skipped by `0x0053d2d0`.
+    pub reserved: [u8; 8],
+    /// Total charm (`+0x15..+0x19` -> `0x53d060`).
     pub charm: i32,
-    pub tail: [u8; 4],
+    /// Charm rank/level (`+0x19..+0x1d` -> `0x53d120`).
+    pub tail_value: i32,
 }
 
 impl S2cPlayerCharmSync {
@@ -927,25 +941,19 @@ impl S2cPlayerCharmSync {
     #[must_use]
     pub const fn new(charm: i32) -> Self {
         Self {
-            head: [0u8; 20],
+            values: [0; 3],
+            reserved: [0; 8],
             charm,
-            tail: [0u8; 4],
+            tail_value: 0,
         }
     }
 
-    /// Five category scores (`+0x01..+0x14`, signed `i32_le`), each clamped to `0..=99_999_999`.
+    /// Three live 3-value slots clamped to `0..=99_999_999`, padded to 5 elements (`[3..5] == 0`) for `CharmState` compatibility.
     #[must_use]
     pub fn categories(&self) -> [u32; 5] {
         let mut out = [0u32; 5];
-        for (i, dst) in out.iter_mut().enumerate() {
-            let off = i * 4;
-            let raw = i32::from_le_bytes([
-                self.head[off],
-                self.head[off + 1],
-                self.head[off + 2],
-                self.head[off + 3],
-            ]);
-            *dst = raw.clamp(0, Self::MAX_CHARM_SCORE as i32) as u32;
+        for (i, v) in self.values.iter().enumerate() {
+            out[i] = (*v).clamp(0, Self::MAX_CHARM_SCORE as i32) as u32;
         }
         out
     }
@@ -962,10 +970,10 @@ impl S2cPlayerCharmSync {
         }
     }
 
-    /// Charm rank/level (`+0x19`, signed `i32_le`), clamped to `0..=9_999`.
+    /// Charm rank/level (`+0x19` `tail_value`, signed `i32_le`), clamped to `0..=9_999`.
     #[must_use]
     pub fn rank(&self) -> u32 {
-        i32::from_le_bytes(self.tail).clamp(0, Self::MAX_CHARM_RANK as i32) as u32
+        self.tail_value.clamp(0, Self::MAX_CHARM_RANK as i32) as u32
     }
 }
 
@@ -979,23 +987,40 @@ impl GamePacket for S2cPlayerCharmSync {
 impl EncodePacket for S2cPlayerCharmSync {
     fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
         writer.write_u8(Self::OPCODE);
-        writer.write_fixed_array(self.head);
+        for v in self.values {
+            writer.write_i32_le(v);
+        }
+        writer.write_fixed_array(self.reserved);
         writer.write_i32_le(self.charm);
-        writer.write_fixed_array(self.tail);
+        writer.write_i32_le(self.tail_value);
         Ok(())
     }
 }
 
 impl DecodePacket for S2cPlayerCharmSync {
     fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        let actual_len = reader.remaining();
         let opcode = reader.read_u8()?;
         if opcode != Self::OPCODE {
             return Err(ProtocolError::UnknownS2cOpcode(opcode));
         }
-        let head = reader.read_fixed_array::<20>()?;
-        let charm = reader.read_i32_le()?;
-        let tail = reader.read_fixed_array::<4>()?;
-        Ok(Self { head, charm, tail })
+        if actual_len != Self::PACKET_SIZE {
+            return Err(ProtocolError::LengthMismatch {
+                opcode: Self::OPCODE,
+                expected: Self::PACKET_SIZE,
+                actual: actual_len,
+            });
+        }
+        Ok(Self {
+            values: [
+                reader.read_i32_le()?,
+                reader.read_i32_le()?,
+                reader.read_i32_le()?,
+            ],
+            reserved: reader.read_fixed_array::<8>()?,
+            charm: reader.read_i32_le()?,
+            tail_value: reader.read_i32_le()?,
+        })
     }
 }
 
@@ -1176,6 +1201,7 @@ impl DecodePacket for S2cAntiAddictionSync {
 
 /// Player persistent save-blob slice (`S2C 0x92`, Fixed 1028 B).
 /// Legacy anchor: `z_unpacked.exe 0x004ed8e0 -> 0x005cb900` (`player+0x13658 + cat*0x400`).
+/// `0x005cb900` intentionally treats the 1024 B block as opaque; see `docs/evidence/s2c-opcode-and-opaque-tail-parity.md` §1 Claim 5.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct S2cPlayerSaveBlobSync {
     pub category: u8,
