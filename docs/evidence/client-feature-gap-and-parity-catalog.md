@@ -538,7 +538,7 @@ See [`docs/evidence/social-friends-mail-chat-and-emotes-parity.md`](social-frien
    - Blacklist filter symbol is `ChatStore::apply_chat_channel_with_blacklist` (`store.rs:289-301`, NOT `apply_chat_channel_filtered`), and legacy `0x00630620` filters BOTH channel messages (`0x00630730 @ 0x00630875`) AND whispers (`0x006308f0 @ 0x00630963`).
 3. **`ChatChannelKind::City` nuance:** `chat_cost.ini [2]` defines City send cost (`Level=20, ManaPercent=20`) while `0x181bce67` disables City via `SendMsgInterval = 1_000_000_000` (config-gated read-only).
 4. **`U-GAP-5` social messaging slice resolved:** `S2C 0xa6` subs `1,2,3,5,8,10` (`0x004ed9d0`, jt `0x004edb30`; subs `4,6,7,9` are C2S-only no-ops), `C2S 0x69` `sub 0` (`0x00456ee0` `0x78`-byte attachment serializer) + `subs 4,6,7,9`; Mail INI controls in `邮件系统-收件箱.ini` (`0x4e3316fa`), `邮件系统-发件箱.ini` (`0x88156f48`), `邮件系统-单封邮件.ini` (`0x04fe6191`); reachability via Lua `Open("MailBox")` (`0x008fbba0[0x26]`).
-5. **Output tasks:** `TASK-17-12` (`FEAT-17`), `TASK-15-42` (`FEAT-15`).
+5. **Output tasks:** `TASK-17-12` (`FEAT-17`), `TASK-15-42-01..02` (`FEAT-15`).
 
 ---
 
@@ -555,7 +555,7 @@ See [`docs/evidence/guild-tong-city-melee-salary-contract.md`](guild-tong-city-m
    - `KUiTongBox` has `0` RTTI hits in `z_unpacked.exe`; guild storage (`ROOM_GUILD_BOX = 19`) reuses the storage container UI/flow.
    - `DismissTong` (`0x11`) & `TransRes*` (`0x16`/`0x17`) are confirmed 20 B server NO-OP stubs (`SO2GameSvrD` `leave; ret`); rejecting them matches the 2021 server.
    - Party `BtnHelp`/`ScrollUp`/`ScrollDown`/`ScrollNearby_Btn` (`host/party.rs:151-156`) having `script = None` is NOT a defect — they are live-wired via `legacy_widget_hits` (`:1971-1994`); `KUiTeamOverview::WndProc` (`0x0067d460..0x0067d570`) only handles LeftClick whisper (`0x68a160`/`0x675880`) and Ctrl+LeftClick (`0x67d150`), with no legacy right-click context menu.
-3. **Output tasks:** `TASK-17-13-01..02`, `TASK-17-14` (`FEAT-17`), `TASK-15-43` (`FEAT-15`).
+3. **Output tasks:** `TASK-17-13-01..02`, `TASK-17-14` (`FEAT-17`), `TASK-15-43-01..03` (`FEAT-15`).
 
 ---
 
@@ -567,7 +567,7 @@ See [`docs/evidence/quest-triggers-and-bounty-automation-contract.md`](quest-tri
 2. **Path correction — `large_msg_info.txt` (§4.5):** Canonical path is `\settings\datacfg\large_msg_info.txt` (`0x0d9c3283`, 9,242 B, 11 lines, loader `0x00447030`, caller `0x0040456d`); `\settings\large_msg_info.txt` (`0x74f128f2`) is absent from all PAKs. All 4 listed config tables (`task_main.txt` `0xff7b5864`, `activity_interface_condition.txt` `0x605164bc`, `pop_family.txt` `0x204ae9fc` + `pop_data.txt` `0xd942d96c`, `large_msg_info.txt` `0x0d9c3283`) are verified present in `z_unpacked.exe` and `data/*.pak`.
 3. **Already-tasked overlaps:** `TASK-15-31` (`R-03`), `TASK-15-32` (`R-03`), `TASK-15-34` (`R-05A`), `TASK-15-37` (`R-05A`), `TASK-16-07` (`R-03`), `TASK-05-19` (`R-06B`), and `TASK-05-20` (`R-06B`) already own `OpenUiSync`/`YunBiao`, countdown state, `KUiCountDown` `0x9d3133c1`, synthetic overlay removal on 4 present INIs, `S2C 0x28`/`0x7c` dispatch, and raw `C2S 0x6a`/`0x52`/`0x65` codecs.
 4. **Auto-skill rotation & anti-autoplay:** Auto-skill rotation is refuted as a legacy client parity gap (`client-automation-and-pickup-seam.md` §1: 29-binary census found 0 built-in auto-attack/skill-rotation bot; `Open("neigua")` `0x0064bfe7` is a dead stub; `autovl2.exe` is external). Anti-autoplay (`C2S 0x49` / `KUiAntiPlug` / `f反外挂.ini`) is owned by `R-18A`.
-5. **Output tasks:** `TASK-16-09` (`FEAT-16`), `TASK-18-10` (`FEAT-18`), `TASK-15-44` (`FEAT-15`).
+5. **Output tasks:** `TASK-16-09` (`FEAT-16`), `TASK-18-10` (`FEAT-18`), `TASK-15-44-01..04` (`FEAT-15`).
 
 ---
 

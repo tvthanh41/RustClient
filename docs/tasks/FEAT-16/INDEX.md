@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 25 | 22 | 0 | 3 |
+| 27 | 22 | 0 | 5 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -31,5 +31,7 @@
 | [TASK-16-07-01](Task-16-07-01.md) | Wire S2C 0x28 Talk callback (`C2S 0x55/0x01`), `str_ids`/`dw_param` & `Say` `str_id` (`Origin: R-03`) | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | [TASK-05-15-02](../FEAT-05/Task-05-15-02.md) |
 | [TASK-16-07-02](Task-16-07-02.md) | Update `ShowChatSideEffect` (`msg_type 5..=8`) and 70-entry Lua `Open`/`URL`/`Add3EElf`/`SyncClear` parser (`Origin: R-03`) | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | — |
 | [TASK-16-07-03](Task-16-07-03.md) | Wire S2C 0x28 `msg_type 5..=8` audio/DoScript dispatch and switch S2C 0x7a to `BattleReportSync` (`Origin: R-03`) | `[Complexity: Medium]` (`Hydrogen`) | [ ] Planned | [TASK-05-15-01](../FEAT-05/Task-05-15-01.md), [TASK-05-15-02](../FEAT-05/Task-05-15-02.md), [TASK-16-07-01](Task-16-07-01.md), [TASK-16-07-02](Task-16-07-02.md) |
-| [TASK-16-08](Task-16-08.md) | Wire Merchant Coin Purchases (`validate_buy_with_coin`), Live Repair Price Estimation & `JudgeBtn` (`C2S 0x2d` IdentifyItem) (`Origin: R-08B`) | `[Complexity: Medium]` (`Neon`) | [ ] Planned | [TASK-16-07-03](Task-16-07-03.md), [TASK-05-20-03](../FEAT-05/Task-05-20-03.md) |
-| [TASK-16-09](Task-16-09.md) | Wire QuestTriggerTables, 14-Type gtask_condition Evaluator, Checked Task-Value Mutation, Extended Say (C2S 0x65) & Activity/Pop/LargeMsg Tables (`Origin: R-13`) | `[Complexity: High]` (`Neon`) | [ ] Planned | [TASK-05-20-03](../FEAT-05/Task-05-20-03.md), [TASK-16-07-01](Task-16-07-01.md), [TASK-16-07-03](Task-16-07-03.md) |
+| [TASK-16-08-01](Task-16-08-01.md) | Wire Merchant Coin Purchases (`validate_buy_with_coin`) & Buy Modal Xu/Coin Toggle (`Origin: R-08B`) | `[Complexity: Medium]` (`Neon`) | [ ] Planned | [TASK-16-07-03](Task-16-07-03.md), [TASK-05-20-03](../FEAT-05/Task-05-20-03.md) |
+| [TASK-16-08-02](Task-16-08-02.md) | Wire Live Repair Price Estimation, `JudgeBtn` Identify Mode (`C2S 0x2d`) & Shop `BtnHelp` (`Origin: R-08B`) | `[Complexity: Medium]` (`Neon`) | [ ] Planned | [TASK-16-08-01](Task-16-08-01.md), [TASK-05-20-03](../FEAT-05/Task-05-20-03.md) |
+| [TASK-16-09-01](Task-16-09-01.md) | Add 14-Type gtask_condition Evaluator, Dialog Projections & 4 Quest/Activity Config Tables in `jx2-quest` (`Origin: R-13`) | `[Complexity: Medium]` (`Neon`) | [ ] Planned | — |
+| [TASK-16-09-02](Task-16-09-02.md) | Wire QuestTriggerTables, Acceptable Quests, Checked Task Values, Config Tables & Extended Say (`C2S 0x65`) in `GameSession` (`Origin: R-13`) | `[Complexity: Medium]` (`Neon`) | [ ] Planned | [TASK-16-09-01](Task-16-09-01.md), [TASK-05-20-03](../FEAT-05/Task-05-20-03.md), [TASK-16-07-01](Task-16-07-01.md), [TASK-16-07-03](Task-16-07-03.md) |

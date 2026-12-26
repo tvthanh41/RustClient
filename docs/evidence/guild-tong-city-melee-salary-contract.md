@@ -4,7 +4,7 @@
 - **Date:** `2026-12-16`
 - **Confidence:** `observed` (disassembly of `z_unpacked.exe`, RTTI vtable/INI recovery, PAK extraction via UCL NRV2B-8, Rule 8 loose/PAK absence verification, and Rust source inspection).
 - **Reproduce:** `objdump -d -M intel` on `0x00559b80..0x00559cf0` (`C2S 0x48` `0x1c`/`0x0b`), `0x0055a220..0x0055a2c0` (`0x14`), RTTI vtable scan for all 12 screens + `UiTongTotem`/`KUiTongBox`, plus PAK extraction of `\settings\tongsetting\tongtotem.txt` (`0xef4d02bb`) and `\ui\第三版\jbz.ini` (`0xa6b25939`).
-- **Used by:** `R-12B`, `TASK-17-13-01`, `TASK-17-13-02`, `TASK-15-43`.
+- **Used by:** `R-12B`, `TASK-17-13-01`, `TASK-17-13-02`, `TASK-15-43-01`.
 
 ---
 
@@ -55,7 +55,7 @@ Rejecting `DismissTong`/`TransRes*` in `validate_guild_action_packets` (`guild.r
 | Seam | Observed state | Owner / disposition |
 | :--- | :--- | :--- |
 | `S2C 0x62 sub 0x08` `RelayListReady` (`list_kind 10/11`) | `GuildStore::apply_telemetry_or_notice` pushes `(list_kind, list_id)` into `pending_relay_lists` (`guild.rs:697-703`); `GameSession::feed_network_frame` (`game_session.rs:5072-5073`) auto-pulls only `list_kind in 1..=6 | 8 | 9` via `C2sNewTongHandler::FetchRelayList`, leaving `10` (tong info directory) and `11` (city list) un-pulled with **0 production consumers** of `pending_relay_lists()`/`take_pending_relay_lists()` | `R-06A` `TASK-05-17` owns raw `S2C 0x62` sub-commands & auto-pull trigger; `R-12B` `TASK-17-13-01` owns `list_kind 10/11` domain/UI consumption & pull wiring |
-| `S2C 0x78` `TongBaseRefresh` | Decoded as 1-byte `S2cTongBaseRefresh` (`chat.rs:2014`, client `0x004e2940`); `game_session.rs:5295-5299` pushes `ParityS2cEvent::TongBaseRefresh` to `parity_s2c_events`; **0 production consumers** in `jx2-screens` (`host/guild.rs`/`host.rs`) | `TASK-17-13-01` wires refresh (`request_initial_guild_sync()`/base refresh) on `TongBaseRefresh`; `TASK-15-43` consumes refresh epoch |
+| `S2C 0x78` `TongBaseRefresh` | Decoded as 1-byte `S2cTongBaseRefresh` (`chat.rs:2014`, client `0x004e2940`); `game_session.rs:5295-5299` pushes `ParityS2cEvent::TongBaseRefresh` to `parity_s2c_events`; **0 production consumers** in `jx2-screens` (`host/guild.rs`/`host.rs`) | `TASK-17-13-01` wires refresh (`request_initial_guild_sync()`/base refresh) on `TongBaseRefresh`; `TASK-15-43-01` consumes refresh epoch |
 | `C2S 0x48` `0x11` `DismissTong` & `0x16`/`0x17` `TransRes*` | Confirmed 20-byte server NO-OP stubs in `SO2GameSvrD` (`party-guild-screen-contract.md` §3.4B): `0x00832bae` (`leave; ret` `0x00832bc0`), `0x00833574` (`0x00833586`), `0x00833588` (`0x0083359a`) | Rejecting them (`guild.rs:1015,1036,1039`) matches the 2021 server; keep `GuildActionError::Unsupported` and emit zero packets |
 
 ---
@@ -92,4 +92,4 @@ Rejecting `DismissTong`/`TransRes*` in `validate_guild_action_packets` (`guild.r
 
 - `KUiTongBox` has **0 RTTI hits** in `z_unpacked.exe` (no dedicated Guild storage window class exists).
 - Guild storage reuses the storage container UI/flow with inventory room **`ROOM_GUILD_BOX = 19`** (`crates/jx2-item/src/inventory.rs:19,228`, `5×12` grid already present in `default_profile_rooms`).
-- Wiring `ROOM_GUILD_BOX` into `GameSession` item/storage flow is owned by `TASK-17-13-02`; PAK-backed Tong sub-screens & `UiTongTotem` (`0x8ab9408f`) are owned by `TASK-15-43`.
+- Wiring `ROOM_GUILD_BOX` into `GameSession` item/storage flow is owned by `TASK-17-13-02`; PAK-backed Tong sub-screens & `UiTongTotem` (`0x8ab9408f`) are owned by `TASK-15-43-01`.

@@ -10,7 +10,7 @@
   - Offline trade anchors: RTTI `.?AVKUiOfflineTrade@@` at `0x008fd820`, `CDC 0x8c` at `0x00634ed0`, `OpenWindow 0x006b9a10`, `CloseWindow 0x006b8b50`, layout `\ui\第三版\提交物品框_小.ini` at `0x008920bc`, `OperationRequest(0x37, ...)` at `0x006b8bae`/`0x006b91cb`/`0x006b92ac`/`0x006b9a8a`, server `KPlayerOfflineTrade::dwOfflineTradeScriptID` at `0x00432023`, Lua `ListOfflineTradeItem`/`AddOfflineTradeItem`/`GetOfflineTradeItem`/`Want2AddOfflineTradeItem` at `0x01363f01..0x0154d112`
   - Auction Rule 8 double-negation scan: ASCII + UTF-16LE scan of all 28 binaries in `D:\Games\Volam\Client-2021-Offline-Original\*.{exe,dll}`, `z_unpacked.exe`, and `SO2GameSvrD_unpacked.bin` for `auction`, `auctionpad`, `KUiAuction`
   - Workspace audit: `rg` over `crates/**` for `validate_buy_with_coin`, `estimate_repair_price`, `send_identify_item`, `KUiTradeConfirmSeparate`, `KUiItemLockOp`, `pending_repair_cost_copper`, `KUiOfflineTrade`, `auctionpad`
-- **Used by:** `R-08B`, `TASK-14-15-01`, `TASK-14-15-02`, `TASK-15-40`, `TASK-16-08`, `TASK-17-11-01`, `TASK-17-11-02`
+- **Used by:** `R-08B`, `TASK-14-15-01`, `TASK-14-15-02`, `TASK-15-40-01`, `TASK-15-40-02`, `TASK-16-08-01`, `TASK-16-08-02`, `TASK-17-11-01`, `TASK-17-11-02`
 
 ---
 
@@ -24,7 +24,7 @@
   - `validate_buy` rejects `entry.coin > 0` at `crates/jx2-app/src/shop.rs:491-493` with `ShopError::CoinCurrencyUnsupported`.
   - `MerchantShopState::validate_buy_with_coin` (`crates/jx2-app/src/shop.rs:505-537`) and `count_default_bag_coins` (`crates/jx2-app/src/shop.rs:1054`) have **0** production callers.
   - UI guards block coin buys at `crates/jx2-screens/src/host/shop.rs:505, 1527-1556`.
-- **Cross-task boundary:** Routed to `TASK-16-08` (`FEAT-16`).
+- **Cross-task boundary:** Routed to `TASK-16-08-01` (`FEAT-16`).
 
 ### Claim 2 — Repair modal `"0"`, `JudgeBtn`/`BtnHelp`, sell steppers
 
@@ -35,7 +35,7 @@
   - `JudgeBtn` (`z_unpacked.exe 0x006fb51a`) and `BtnHelp` are disabled at `crates/jx2-screens/src/host/shop.rs:246-249`.
   - `C2sIdentifyItem` (`C2S 0x2d`, `SO2GameSvrD 0x00669582`) and `GameSessionParityExt::send_identify_item` (`crates/jx2-app/src/game_session.rs:591`) are orphaned (**0** production callers), even though `S2cIdentifyItemSync` (`S2C 0x43`) is already handled (`game_session.rs:5198, 6113`).
   - Sell modal steppers (`BtnIncrease`/`BtnDecrease`, `crates/jx2-screens/src/host/shop.rs:284-285`) are **intentionally disabled** because `C2S 0x26/0x04` (`[0x26, 0x04, u32 item_id]`) has no count field (`docs/evidence/storage-merchant-screen-contract.md:155`).
-- **Cross-task boundary:** Routed to `TASK-16-08` (`FEAT-16`); sell steppers remain disabled.
+- **Cross-task boundary:** Coin purchase & buy modal UI routed to `TASK-16-08-01` (`FEAT-16`); live repair quote, `JudgeBtn` & `BtnHelp` routed to `TASK-16-08-02` (`FEAT-16`); sell steppers remain disabled.
 
 ### Claim 3 — `EquipShop` painted overlay geometry
 
@@ -43,7 +43,7 @@
 - **Observed source anchors:**
   - `crates/jx2-screens/src/equip_shop_panel.rs:259-366, 533-769` computes hardcoded `PanelGeometry` rects and paints synthetic rows/buttons via `append_solid_box` / `push_text` instead of binding native PAK widgets from `\ui\第三版\黑店.ini` (`0x6d50_8f6f`).
   - `TASK-15-34` (`R-05A`) fixes only the `0x4A58_352B` hash collision in `crates/jx2-screens/src/npc_dialog_panel.rs`, not `equip_shop_panel.rs`.
-- **Cross-task boundary:** Routed to `TASK-15-40` (`FEAT-15`).
+- **Cross-task boundary:** Routed to `TASK-15-40-01` (`FEAT-15`).
 
 ### Claim 4 — Trade Yinpiao, orphaned helpers, `BtnHelp`, carry fields
 
@@ -97,7 +97,7 @@
     - Loads layout **`\ui\第三版\提交物品框_小.ini`** (`0x008920bc`; widgets `ItemBox`, `BtnConfirm`, `BtnLock`, `BtnUnLock`, `BtnPrevPage`, `BtnNextPage`, `BtnClose`, `BtnHelp`, `TxtPageIndex`, `TxtTitle`).
     - Emits `OperationRequest(0x37, item_id_or_0, sub: 0=close/init | 1=add | 2=remove)` (`0x006b8bae`, `0x006b91cb`, `0x006b92ac`, `0x006b9a8a`).
     - Backed on `SO2GameSvrD` by `KPlayerOfflineTrade::dwOfflineTradeScriptID` (`0x00432023`) and Lua `ListOfflineTradeItem` / `AddOfflineTradeItem` / `GetOfflineTradeItem` / `Want2AddOfflineTradeItem` (`0x01363f01..0x0154d112`).
-- **Cross-task boundary:** Routed to `TASK-15-40` (`FEAT-15`).
+- **Cross-task boundary:** Routed to `TASK-15-40-02` (`FEAT-15`).
 
 ---
 
@@ -134,8 +134,35 @@
   - `TASK-16-07` (`R-03`): `0x008fbba0` `Open(...)` parsing / `S2C 0x28/08` DoScript routing.
 - **New tasks created by `R-08B`:**
   - `TASK-14-15` (`FEAT-14`): Wire Storage split (`KUiTradeConfirmSeparate`), F4 `BtnSeparateItem`, `KUiItemLockOp` (`C2S 0x54` ops `0x02..0x0b`), and permission fields (`player_state_ae` / `item_flag_c00`).
-  - `TASK-15-40` (`FEAT-15`): Replace `EquipShop` synthetic overlay with native `\ui\第三版\黑店.ini` matrix & implement `KUiOfflineTrade` (`OpenUiSync 0x0f`, `提交物品框_小.ini`).
-  - `TASK-16-08` (`FEAT-16`): Wire merchant coin purchases (`validate_buy_with_coin`), live repair price estimation & `JudgeBtn` (`C2S 0x2d` IdentifyItem).
+  - `TASK-15-40-01` (`FEAT-15`): Replace `EquipShop` synthetic overlay with native `\ui\第三版\黑店.ini` (`0x6d50_8f6f`) bindings.
+  - `TASK-15-40-02` (`FEAT-15`): Implement `KUiOfflineTrade` (`OpenUiSync 0x0f`, `提交物品框_小.ini` `0xdd76_7221`) & `C2S 0x26` (`0x39`/`0x3a`) wiring.
+  - `TASK-16-08-01` (`FEAT-16`): Wire merchant coin purchases (`validate_buy_with_coin`) & buy modal Xu/Coin toggle.
+  - `TASK-16-08-02` (`FEAT-16`): Wire live repair price estimation, `JudgeBtn` identify mode (`C2S 0x2d`) & shop `BtnHelp`.
   - `TASK-17-11-01` (`FEAT-17`): Wire Trade Yinpiao extra currency & `KUiTrade` `BtnHelp` (carry placeholders remain hidden).
   - `TASK-17-11-02` (`FEAT-17`): Enable Stall message/help controls (`BtnViewMessage`/`BtnLeftMessage`/`BtnHelp`).
 - **Refuted:** Auction House (`auctionpad.ini`) -> no task.
+
+---
+
+## Addendum (2026-12-25) — `TASK-15-40` PAK/INI & `KUiOfflineTrade` Wire Verification
+
+Direct verification against `D:\Games\Volam\Client-2021-Offline-Original\data\ui.pak` (via `pak_hash_audit` and NRV2B extraction) and `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (`objdump -d -M intel`) surfaced four factual corrections for Claim 3, Claim 9, and §2.1:
+
+1. **`KUiOfflineTrade` PAK hash vs string VA:** `0x008920bc` is the `z_unpacked.exe` VA of the relative filename `"提交物品框_小.ini"` (used by `KUiOfflineTrade::LoadScheme` at `0x006b932c` with `"%s\\%s"`), **not** a PAK hash (`pak_hash_audit` reports `0x008920bc missing`). The real `ui.pak` hash for `\ui\第三版\提交物品框_小.ini` is **`0xdd76_7221`** (`ui.pak`, offset `500973`, uncompressed `2879` bytes).
+2. **`OperationRequest(0x37, ...)` wire protocol & `sub` VA mapping:** `0x37` is client-internal `KCoreShell::OperationRequest` (`0x0040ae60` jump table `0x0040c394[(0x37-2)*4] -> 0x0040bf92`), **not** `C2S 0x37` (which is 3-byte `TradeGetItem`). On the wire, `0x0040bf92` calls `0x0050bd80` to send 6-byte **`C2S 0x26` (`Notify`)** `[0x26, sub_cmd: u8, dw_param: u32 LE]`:
+   - `sub = 0` (`uParam = 0`, `0x006b8bae`, `0x006b9a8a`): local-only reset (`player+0x11eac` via `0x4bac10` and `KItemList` room `0x13` via `0x500e00`); sends **no** C2S packet.
+   - `sub = 1` (`0x006b92ac`, not `0x006b91cb`): sends `C2S 0x26` sub-cmd **`0x39`** + `u32 item_id` (`0x0040bfdc`).
+   - `sub = 2` (`0x006b91cb`, not `0x006b92ac`): validates item (not already in offline-trade list, room 2 check) and sends `C2S 0x26` sub-cmd **`0x3a`** + `u32 item_id` (`0x0040c08c`).
+3. **`\ui\第三版\提交物品框_小.ini` (`0xdd76_7221`) full widget set & overlaps:** `LoadScheme` (`0x006b9320..0x006b9540`) loads **12 child widgets** plus `[Msg]` config strings (`Overflow`/`EmptySet`, not a widget): the 10 listed in Claim 9 plus `TxtPageIndexBkImg` (`WndImage`, `29,94,39,15`) and `StoreBoxLock` (`WndText`, `23,47,180,28`, declared after `ItemBox` and overlapping all 5 `ItemBox` cells `(0,0)..(4,0)` — must be hidden when unlocked). `BtnLock` and `BtnUnLock` share identical rect `(102,91,47,19)` (mutually exclusive). All 10 Claim 9 widgets omit `._WndType` in the INI (`WndWindow` default) and require explicit class binding; `BtnConfirm`/`BtnLock`/`BtnUnLock` read `$Label`.
+4. **`\ui\第三版\黑店.ini` (`0x6d50_8f6f`) widget names & controls:** Top-level widgets use camelCase (`txtTitle`, `btnClose`, `btnHelp`, `btnLimitRoute`, `txtLimitRoute`, `txtTips1`, `txtTips2`, `imgBkg`, `listData`). The INI has no `BtnPrevPage`/`BtnNextPage`/`BtnExchange`/`BtnDecrease`/`BtnIncrease`; it uses a scrollable `listData` (`listData_ElemInfo`, `listData_scrollList`, `listData_btnUp`, `listData_btnDown`, `listData_listExchangeMode` dropdown, double-click exchange). `[listData_Color]` and `[StringTable]` are config sections, not widgets.
+
+---
+
+## Addendum (2026-12-25) — `TASK-16-08` Merchant UI INIs, `item_setting.ini` & `JudgeBtn` Verification
+
+Direct verification against `D:\Games\Volam\Client-2021-Offline-Original\data\{ui.pak,settings_c.pak}` (via `pak_hash_audit` and NRV2B `0x20` extraction) and `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe` (`objdump -d -M intel`) surfaced four factual corrections for Claim 1, Claim 2, and §2.1:
+
+1. **`JudgeBtn` VA & toggle-mode interaction (`z_unpacked.exe`):** `0x006fb519` (`push 0x00895ac8` `"JudgeBtn"`) is `KUiShop::LoadScheme` (INI widget init), **not** the click handler. The actual `JudgeBtn` (`esi+0x9e8`) click handler in `KUiShop::WndProc` is **`0x006fadd5..0x006fae47`**: `JudgeBtn` (`CheckBox=1`) is a cursor-mode toggle mutually exclusive with `BuyBtn` (`0x8`), `SellBtn` (`0x4`), and `RepairBtn` (`0x10`). Toggling ON unchecks Buy/Sell/Repair and sets `g_UiBase` status to **`0x200`** (`UIS_S_TRADE_IDENTIFY`, `0x006fae11: push 0x200; call 0x62db20`); toggling OFF resets status to **`0x2`** (`UIS_S_TRADE_NPC`, `0x006fae38`). Clicking `JudgeBtn` itself does **not** send `C2S 0x2d`; it switches into Identify mode so clicking an item in the bag dispatches `C2S 0x2d` (`IdentifyItem`).
+2. **`BtnHelp` INI script (`ui.pak` `0x8bffef9a`):** `[BtnHelp]` (`_WndType=WndButton`, `185,5,17,17`, `CheckBox=1`) in `npc买卖界面.ini` (`0x8bffef9a`, 3418 B) is not dispatched in `KUiShop::WndProc`; it declares **`Script=Open("help", "Giao dịch với NPC")`** (TCVN3) directly in the INI.
+3. **`\settings\item\item_setting.ini` (`settings_c.pak` `0xdec1000d`, offset `10065460`, 402 B, NRV2B `0x20`, non-AES, GBK):** `[Repair]` keys (`NoDecRepair=2,1,148,1`, `IncRepair=2,1,149,1`, `IncRepair_1=2,0,1064,2`, `DestroyRepair=2,1,533,1`, `WaveRate=10`) are **consumable item tuples `(genre, detail, particular, count)` and boost fluctuation % for special repair modes (`C2S 0x26` sub `0x10`/`0x11`/`0x12`)**, **not** silver price multipliers for `KItem::GetRepairPrice` (`estimate_repair_price`).
+4. **Buy modal (`ui.pak` `0xcbdbe826`, 3205 B) coin vs copper widgets & overlaps:** `[TxtCoin]` (`107,44,13,0`, `$Text=99`, next to `[ImgCopper]` `94,45,12,12` `t铜币.spr`) is the **Copper** denomination field, **not** Xu/Coin. Coin/Xu (`entry.coin > 0`) uses `[ImgMoneySY]` (untyped `WndWindow`, `8,40,21,14`, `\UImage\表情符等\碎银.spr`, overlapping `[ImgGold]` `8,44,21,14`) and `[TxtMoneySY]` (`WndText`, `31,44,60,0`, overlapping `[TxtGold]` `30,44,31,0`, `[ImgSliver]` `62,45,19,12`, and `[TxtSilver]` `79,44,13,0`). Silver (`Gold`/`Silver`/`Copper`) and Coin (`MoneySY`) rows are mutually exclusive and must be toggled per `entry.coin > 0`.
