@@ -804,6 +804,7 @@ struct WorldItems {
     map_links_by_id: std::collections::BTreeMap<u16, Vec<crate::world_map::WorldMapHotspot>>,
     search_catalog: jx2_nav::WorldSearchCatalog,
     world_map_search: crate::world_map::WorldMapSearchState,
+    world_map_tooltips: jx2_ui::TooltipManager<u16>,
     pub(crate) player_menu: Option<player_interact::PlayerSocialMenuState>,
     shortcuts: ShortcutRuntime,
     shortcuts_modified: bool,
@@ -3937,6 +3938,7 @@ impl ScreenHost {
             map_links_by_id,
             search_catalog,
             world_map_search: crate::world_map::WorldMapSearchState::default(),
+            world_map_tooltips: jx2_ui::TooltipManager::default(),
             player_menu: None,
             shortcuts,
             shortcuts_modified: false,
@@ -6808,6 +6810,7 @@ impl ScreenHost {
             if matches!(event, InputEvent::WindowFocusChanged(false)) {
                 world.chat_ui.active_item_link_tooltip = None;
                 world.panel_item_tooltips.hide();
+                world.world_map_tooltips.hide();
                 world.left_world_move_held = false;
                 world.hovered_world_target = None;
                 world.skill_ui.hovered_skill = None;
@@ -6820,6 +6823,7 @@ impl ScreenHost {
                     | InputEvent::KeyDown { .. }
             ) {
                 world.panel_item_tooltips.hide();
+                world.world_map_tooltips.hide();
             }
             if matches!(event, InputEvent::WindowFocusChanged(false))
                 || result.closed.is_some_and(skill_screen::is_f5_skills_hash)
@@ -8562,57 +8566,81 @@ impl ScreenHost {
                                     screen.tree.cancel_drag_and_capture();
                                 }
                             }
-                            let mps_bounds = legacy_regional_panel
-                                .and_then(|_| {
-                                    let (jpg_hash, jpg_size) =
-                                        resolve_radar_meta(self.pak_source.as_ref(), world);
-                                    jpg_hash.and(jpg_size).and_then(|size| {
-                                        crate::minimap::minimap_jpg_mps_bounds(
-                                            world.map_runtime.minimap_lt_region(),
-                                            world.map_runtime.active_wor(),
-                                            size,
-                                        )
-                                    })
-                                })
-                                .or_else(|| world.session.active_map_mps_bounds())
-                                .or_else(|| {
-                                    world
-                                        .map_runtime
-                                        .active_wor()
-                                        .and_then(crate::minimap::wor_mps_bounds)
+                            let (jpg_hash, jpg_size) =
+                                resolve_radar_meta(self.pak_source.as_ref(), world);
+                            let hit_portal = legacy_regional_panel
+                                .and(jpg_size)
+                                .zip(
+                                    u16::try_from(world.session.sim.world.subworld.subworld_id)
+                                        .ok(),
+                                )
+                                .and_then(|(size, cur_map_id)| {
+                                    let hotspots = world
+                                        .map_links_by_id
+                                        .get(&cur_map_id)
+                                        .map(Vec::as_slice)
+                                        .unwrap_or(&[]);
+                                    let traffic = world.search_catalog.traffic_for_map(cur_map_id);
+                                    crate::world_map::hit_regional_map_portal(
+                                        panel, size, hotspots, traffic, pointer,
+                                    )
                                 });
-                            if let Some((mps_min, mps_max)) = mps_bounds {
-                                if let Some(proj) = crate::world_map::WorldMapProjection::new(
-                                    panel, mps_min, mps_max,
-                                ) {
-                                    if let Some(dest) = proj.screen_to_mps(pointer) {
-                                        if let Ok(current_map_id) = u16::try_from(
-                                            world.session.sim.world.subworld.subworld_id,
-                                        ) {
-                                            match world
-                                                .session
-                                                .start_cross_map_auto_move(current_map_id, dest)
-                                            {
-                                                Ok(()) => {
-                                                    world.world_map.set_last_dest(Some((
-                                                        current_map_id,
-                                                        dest,
-                                                    )));
+                            if let Some(target) = hit_portal {
+                                if u32::from(target) != world.session.sim.world.subworld.subworld_id
+                                {
+                                    let _ = world.session.start_cross_map_auto_move_to_map(target);
+                                }
+                            } else {
+                                let mps_bounds = legacy_regional_panel
+                                    .and_then(|_| {
+                                        jpg_hash.and(jpg_size).and_then(|size| {
+                                            crate::minimap::minimap_jpg_mps_bounds(
+                                                world.map_runtime.minimap_lt_region(),
+                                                world.map_runtime.active_wor(),
+                                                size,
+                                            )
+                                        })
+                                    })
+                                    .or_else(|| world.session.active_map_mps_bounds())
+                                    .or_else(|| {
+                                        world
+                                            .map_runtime
+                                            .active_wor()
+                                            .and_then(crate::minimap::wor_mps_bounds)
+                                    });
+                                if let Some((mps_min, mps_max)) = mps_bounds {
+                                    if let Some(proj) = crate::world_map::WorldMapProjection::new(
+                                        panel, mps_min, mps_max,
+                                    ) {
+                                        if let Some(dest) = proj.screen_to_mps(pointer) {
+                                            if let Ok(current_map_id) = u16::try_from(
+                                                world.session.sim.world.subworld.subworld_id,
+                                            ) {
+                                                match world
+                                                    .session
+                                                    .start_cross_map_auto_move(current_map_id, dest)
+                                                {
+                                                    Ok(()) => {
+                                                        world.world_map.set_last_dest(Some((
+                                                            current_map_id,
+                                                            dest,
+                                                        )));
+                                                    }
+                                                    Err(err) => {
+                                                        tracing::debug!(
+                                                            map_id = current_map_id,
+                                                            dest = ?dest,
+                                                            error = %err,
+                                                            "regional map click auto-move failed"
+                                                        );
+                                                    }
                                                 }
-                                                Err(err) => {
-                                                    tracing::debug!(
-                                                        map_id = current_map_id,
-                                                        dest = ?dest,
-                                                        error = %err,
-                                                        "regional map click auto-move failed"
-                                                    );
-                                                }
+                                            } else if matches!(
+                                                world.session.request_automove(dest),
+                                                Ok(true)
+                                            ) {
+                                                world.world_map.set_last_dest(None);
                                             }
-                                        } else if matches!(
-                                            world.session.request_automove(dest),
-                                            Ok(true)
-                                        ) {
-                                            world.world_map.set_last_dest(None);
                                         }
                                     }
                                 }
@@ -8670,7 +8698,38 @@ impl ScreenHost {
                                 ) {
                                     let (_, jpg_size) =
                                         resolve_radar_meta(self.pak_source.as_ref(), world);
-                                    if let Some(dest_mps) =
+                                    let hit_portal =
+                                        u16::try_from(world.session.sim.world.subworld.subworld_id)
+                                            .ok()
+                                            .and_then(|cur_map_id| {
+                                                let hotspots = world
+                                                    .map_links_by_id
+                                                    .get(&cur_map_id)
+                                                    .map(Vec::as_slice)
+                                                    .unwrap_or(&[]);
+                                                let traffic = world
+                                                    .search_catalog
+                                                    .traffic_for_map(cur_map_id);
+                                                crate::minimap::hit_compact_minimap_portal(
+                                                    pointer,
+                                                    panel,
+                                                    local_mps,
+                                                    wor,
+                                                    world.map_runtime.minimap_lt_region(),
+                                                    jpg_size,
+                                                    hotspots,
+                                                    traffic,
+                                                )
+                                            });
+                                    if let Some(target) = hit_portal {
+                                        if u32::from(target)
+                                            != world.session.sim.world.subworld.subworld_id
+                                        {
+                                            let _ = world
+                                                .session
+                                                .start_cross_map_auto_move_to_map(target);
+                                        }
+                                    } else if let Some(dest_mps) =
                                         crate::minimap::screen_to_mps_compact_minimap(
                                             pointer,
                                             panel,
@@ -9104,6 +9163,34 @@ impl ScreenHost {
                     {
                         result.redraw = true;
                     }
+                    let next_wm_hover = if self.shell.has_modal() {
+                        None
+                    } else {
+                        self.shell
+                            .screens()
+                            .iter()
+                            .rev()
+                            .take_while(|s| self.shell.accepts_input(s.id))
+                            .find(|s| s.tree.hit_test(pointer).is_some())
+                            .filter(|s| s.hash == crate::world_map::LEGACY_WORLD_MAP_HASH)
+                            .and_then(|s| {
+                                let hotspots = world
+                                    .map_links_by_id
+                                    .get(&0)
+                                    .map(Vec::as_slice)
+                                    .unwrap_or(&[]);
+                                crate::world_map::hit_legacy_world_map_hover_tooltip(
+                                    s,
+                                    hotspots,
+                                    &world.search_catalog,
+                                    pointer,
+                                )
+                                .map(|(id, _)| id)
+                            })
+                    };
+                    if world.world_map_tooltips.update(next_wm_hover, now_ms) {
+                        result.redraw = true;
+                    }
                     let next_skill_hover = skill_screen::resolve_hovered_skill(
                         &self.shell,
                         &world.session,
@@ -9204,6 +9291,7 @@ impl ScreenHost {
                 let _ = clear_pending_skill_drag(&mut self.shell, &mut world.skill_ui);
                 world.storage_ui.pending_drag = None;
                 world.panel_item_tooltips.hide();
+                world.world_map_tooltips.hide();
             }
             if self.shell.has_modal()
                 || is_pointer_blocked_by_synthetic_map(&self.shell, world, self.last_cursor)
@@ -9464,6 +9552,7 @@ impl ScreenHost {
         } else if closed_hash == crate::world_map::LEGACY_WORLD_MAP_HASH {
             if let Some(world) = self.world.as_mut() {
                 world.world_map_search = crate::world_map::WorldMapSearchState::default();
+                world.world_map_tooltips.hide();
             }
         } else if ib_shop::is_ib_frame_hash(closed_hash)
             || ib_shop::is_ib_child_pad_hash(closed_hash)
@@ -9773,6 +9862,7 @@ impl ScreenHost {
                                 if let Some(world) = self.world.as_mut() {
                                     world.world_map_search =
                                         crate::world_map::WorldMapSearchState::default();
+                                    world.world_map_tooltips.hide();
                                 }
                                 result.closed = Some(crate::world_map::LEGACY_WORLD_MAP_HASH);
                             } else {
@@ -10840,6 +10930,7 @@ impl ScreenHost {
                         crate::world_map::LEGACY_WORLD_MAP_HASH,
                     ) {
                         world.world_map_search = crate::world_map::WorldMapSearchState::default();
+                        world.world_map_tooltips.hide();
                         result.closed = Some(crate::world_map::LEGACY_WORLD_MAP_HASH);
                     }
                 }
@@ -12493,14 +12584,34 @@ impl ScreenHost {
                             }
                         }
                     } else if screen.hash == crate::minimap::LEGACY_MINIMAP_HASH {
+                        let cur_map_id =
+                            u16::try_from(world.session.sim.world.subworld.subworld_id)
+                                .unwrap_or(0);
+                        let traffic = world.search_catalog.traffic_for_map(cur_map_id);
+                        let hotspots = world
+                            .map_links_by_id
+                            .get(&cur_map_id)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
                         crate::minimap::draw_legacy_minimap_overlay(
                             screen,
                             part,
                             &world.session,
                             viewport,
                             radar_overlay,
+                            traffic,
+                            hotspots,
                         );
                     } else if screen.hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH {
+                        let cur_map_id =
+                            u16::try_from(world.session.sim.world.subworld.subworld_id)
+                                .unwrap_or(0);
+                        let traffic = world.search_catalog.traffic_for_map(cur_map_id);
+                        let hotspots = world
+                            .map_links_by_id
+                            .get(&cur_map_id)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
                         crate::world_map::draw_legacy_regional_map_overlay(
                             screen,
                             part,
@@ -12508,6 +12619,19 @@ impl ScreenHost {
                             &world.session,
                             viewport,
                             radar_overlay,
+                            traffic,
+                            hotspots,
+                        );
+                    } else if screen.hash == crate::world_map::LEGACY_WORLD_MAP_HASH {
+                        crate::world_map::draw_legacy_world_map_overlay(
+                            screen,
+                            part,
+                            world
+                                .map_links_by_id
+                                .get(&0)
+                                .map(Vec::as_slice)
+                                .unwrap_or(&[]),
+                            world.search_catalog.traffic_for_map(0),
                         );
                     } else if quest_log::is_quest_log_hash(screen.hash) {
                         if let Some(quest_view) = quest_view.as_ref() {
@@ -12773,6 +12897,45 @@ impl ScreenHost {
                     &mut list,
                     metrics,
                 );
+            if !self.shell.has_modal() {
+                if let Some(hovered_id) = world.world_map_tooltips.visible(now_ms) {
+                    if let Some((screen_root, (_, label))) = self
+                        .shell
+                        .screens()
+                        .iter()
+                        .rev()
+                        .take_while(|s| self.shell.accepts_input(s.id))
+                        .find(|s| s.tree.hit_test(self.last_cursor).is_some())
+                        .filter(|s| s.hash == crate::world_map::LEGACY_WORLD_MAP_HASH)
+                        .and_then(|s| {
+                            let hotspots = world
+                                .map_links_by_id
+                                .get(&0)
+                                .map(Vec::as_slice)
+                                .unwrap_or(&[]);
+                            crate::world_map::hit_legacy_world_map_hover_tooltip(
+                                s,
+                                hotspots,
+                                &world.search_catalog,
+                                self.last_cursor,
+                            )
+                            .filter(|(id, _)| *id == hovered_id)
+                            .map(|hit| (s.root, hit))
+                        })
+                    {
+                        let lines = [jx2_ui::TooltipLine::solid(label, [255, 240, 180])];
+                        jx2_ui::draw_item_tooltip_lines(
+                            &mut list,
+                            screen_root,
+                            self.last_cursor,
+                            viewport,
+                            &lines,
+                            [130, 140, 160, 255],
+                            metrics,
+                        );
+                    }
+                }
+            }
             if !self.shell.has_modal()
                 && world.chat_ui.active_item_link_tooltip.is_none()
                 && world.controller.visible_tooltip(now_ms).is_none()

@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, HashMap};
 
 use jx2_app::GameSession;
-use jx2_nav::{MapSearchEntry, NpcSearchEntry, WorldSearchCatalog};
+use jx2_nav::{
+    MapSearchEntry, MapTrafficEntry, MapTrafficKind, NpcSearchEntry, WorldSearchCatalog,
+};
 use jx2_ui::{
     list_spec, DrawItem, DrawList, LayoutDoc, ListModel, OpenScreen, PointI, RawValue, RectI,
-    SpriteKey, UiQuad, WidgetFlags, WidgetId, WndClass,
+    SpriteKey, UiQuad, UiTextCmd, WidgetFlags, WidgetId, WndClass,
 };
 use jx2_world::WorldMpsCoord;
 
@@ -383,7 +385,7 @@ pub(crate) fn parse_world_map_links_ini(bytes: &[u8]) -> Vec<WorldMapHotspot> {
 }
 
 /// Parses clickable hotspots for a specific regional map section (`[<map_id>]`) in `\settings\map_links.ini`.
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire regional map links overlay and clicks in ScreenHost.
+#[cfg(test)]
 pub(crate) fn parse_regional_map_links_ini(bytes: &[u8], map_id: u16) -> Vec<WorldMapHotspot> {
     parse_all_map_links_ini(bytes)
         .remove(&map_id)
@@ -732,7 +734,11 @@ pub(crate) fn hit_legacy_world_map_entry(
         .is_some_and(|w| {
             matches!(
                 w.class,
-                WndClass::WndButton | WndClass::WndLabeledBtn | WndClass::WndLabeledButton
+                WndClass::WndButton
+                    | WndClass::WndLabeledBtn
+                    | WndClass::WndLabeledButton
+                    | WndClass::WndEdit
+                    | WndClass::WndList
             )
         });
     if hit_button {
@@ -746,6 +752,210 @@ pub(crate) fn hit_legacy_world_map_entry(
         .map(|h| h.target_map_id)
 }
 
+const PORTAL_TINT: [u8; 4] = [255, 196, 64, 210];
+const HOTSPOT_TINT: [u8; 4] = [255, 214, 102, 120];
+const SPRITE_FALLBACK_TINT: [u8; 4] = [110, 214, 255, 220];
+const LABEL_COLOR: [u8; 3] = [255, 240, 180];
+
+pub(crate) fn jpg_px_to_panel(
+    panel: RectI,
+    jpg_size: (u32, u32),
+    px: (i32, i32),
+) -> Option<PointI> {
+    if panel.is_empty() || jpg_size.0 == 0 || jpg_size.1 == 0 {
+        return None;
+    }
+    let x = panel.x + ((i64::from(px.0) * i64::from(panel.width)) / i64::from(jpg_size.0)) as i32;
+    let y = panel.y + ((i64::from(px.1) * i64::from(panel.height)) / i64::from(jpg_size.1)) as i32;
+    let pt = PointI::new(x, y);
+    panel.contains(pt).then_some(pt)
+}
+
+pub(crate) fn jpg_rect_to_panel(panel: RectI, jpg_size: (u32, u32), rect: RectI) -> Option<RectI> {
+    if panel.is_empty() || jpg_size.0 == 0 || jpg_size.1 == 0 || rect.is_empty() {
+        return None;
+    }
+    let x = panel.x + ((i64::from(rect.x) * i64::from(panel.width)) / i64::from(jpg_size.0)) as i32;
+    let y =
+        panel.y + ((i64::from(rect.y) * i64::from(panel.height)) / i64::from(jpg_size.1)) as i32;
+    let w =
+        (((i64::from(rect.width) * i64::from(panel.width)) / i64::from(jpg_size.0)) as i32).max(6);
+    let h = (((i64::from(rect.height) * i64::from(panel.height)) / i64::from(jpg_size.1)) as i32)
+        .max(6);
+    let mapped = RectI::new(x, y, w, h).intersect(&panel);
+    (!mapped.is_empty()).then_some(mapped)
+}
+
+fn push_keyed_quad(
+    list: &mut DrawList,
+    widget: WidgetId,
+    dst: RectI,
+    panel: RectI,
+    key: SpriteKey,
+    tint: [u8; 4],
+) {
+    let dst = dst.intersect(&panel);
+    if dst.is_empty() {
+        return;
+    }
+    list.items.push(DrawItem::Quad(UiQuad {
+        widget,
+        key,
+        dst,
+        tint,
+        scissor: panel,
+        stretch: true,
+        src: None,
+    }));
+    list.stats.quads += 1;
+}
+
+/// Renders `MapTrafficEntry` (`0x681dcc`, `0x710aec`) and `map_links.ini` hotspots clipped to `panel`.
+pub(crate) fn push_traffic_and_hotspots(
+    list: &mut DrawList,
+    widget: WidgetId,
+    panel: RectI,
+    traffic: &[MapTrafficEntry],
+    hotspots: &[WorldMapHotspot],
+    map_point: impl Fn((i32, i32)) -> Option<PointI>,
+    map_rect: impl Fn(RectI) -> Option<RectI>,
+) {
+    for h in hotspots {
+        if let Some(dst) = map_rect(h.rect) {
+            push_keyed_quad(list, widget, dst, panel, SpriteKey::SOLID, HOTSPOT_TINT);
+        }
+    }
+    for entry in traffic {
+        let Some(pt) = map_point(entry.point) else {
+            continue;
+        };
+        match &entry.kind {
+            MapTrafficKind::Portal { .. } => push_keyed_quad(
+                list,
+                widget,
+                RectI::new(pt.x - 5, pt.y - 5, 10, 10),
+                panel,
+                SpriteKey::SOLID,
+                PORTAL_TINT,
+            ),
+            MapTrafficKind::Sprite { path } => {
+                let (key, tint) = if path.is_empty() {
+                    (SpriteKey::SOLID, SPRITE_FALLBACK_TINT)
+                } else {
+                    (
+                        SpriteKey::new(jx2_vfs::hash_bytes(path.as_bytes()), 0),
+                        [255, 255, 255, 255],
+                    )
+                };
+                push_keyed_quad(
+                    list,
+                    widget,
+                    RectI::new(pt.x - 5, pt.y - 5, 10, 10),
+                    panel,
+                    key,
+                    tint,
+                );
+            }
+            MapTrafficKind::Label { content } if !content.is_empty() => {
+                list.items.push(DrawItem::Text(UiTextCmd {
+                    widget,
+                    text: content.as_str().into(),
+                    font: 12,
+                    color: LABEL_COLOR,
+                    border: Some([0, 0, 0]),
+                    rect: RectI::new(pt.x - 40, pt.y - 6, 80, 14),
+                    h_align: 1,
+                    v_align: 1,
+                    multiline: false,
+                    row_space: 0,
+                    scissor: panel,
+                }));
+                list.stats.texts += 1;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Hit-tests regional `map_links.ini` `[<map_id>]` hotspots and `MapTrafficKind::Portal` markers on `0x7d4f1e51`.
+pub(crate) fn hit_regional_map_portal(
+    panel: RectI,
+    jpg_size: (u32, u32),
+    hotspots: &[WorldMapHotspot],
+    traffic: &[MapTrafficEntry],
+    pointer: PointI,
+) -> Option<u16> {
+    if !panel.contains(pointer) {
+        return None;
+    }
+    if let Some(h) = hotspots
+        .iter()
+        .find(|h| jpg_rect_to_panel(panel, jpg_size, h.rect).is_some_and(|r| r.contains(pointer)))
+    {
+        return Some(h.target_map_id);
+    }
+    traffic.iter().find_map(|e| match &e.kind {
+        MapTrafficKind::Portal { target_map_id, .. } => {
+            let pt = jpg_px_to_panel(panel, jpg_size, e.point)?;
+            RectI::new(pt.x - 6, pt.y - 6, 12, 12)
+                .contains(pointer)
+                .then_some(*target_map_id)
+        }
+        _ => None,
+    })
+}
+
+/// Resolves `KUiWorldmapButton` (`0x70e1a0`) hover tooltip target and map name on `0xbeade0c7`.
+pub(crate) fn hit_legacy_world_map_hover_tooltip(
+    screen: &OpenScreen,
+    hotspots: &[WorldMapHotspot],
+    catalog: &WorldSearchCatalog,
+    pointer: PointI,
+) -> Option<(u16, String)> {
+    let target_map_id = hit_legacy_world_map_entry(screen, hotspots, pointer)?;
+    let label = catalog
+        .map_by_id(target_map_id)
+        .map(|m| m.name.clone())
+        .unwrap_or_else(|| format!("Map {target_map_id}"));
+    Some((target_map_id, label))
+}
+
+/// Draws `[0]` hotspots and map-`0` `MapTrafficEntry` markers onto `0xbeade0c7` (`0x710aec`).
+pub(crate) fn draw_legacy_world_map_overlay(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    hotspots: &[WorldMapHotspot],
+    traffic: &[MapTrafficEntry],
+) {
+    if screen.hash != LEGACY_WORLD_MAP_HASH {
+        return;
+    }
+    let Some(root) = screen.tree.widget(screen.root) else {
+        return;
+    };
+    if root.flags.contains(WidgetFlags::HIDDEN) || root.absolute.is_empty() {
+        return;
+    }
+    let origin = root.absolute;
+    push_traffic_and_hotspots(
+        part,
+        WORLD_MAP_DRAW_TAG,
+        origin,
+        traffic,
+        hotspots,
+        |p| {
+            let pt = PointI::new(origin.x + p.0, origin.y + p.1);
+            origin.contains(pt).then_some(pt)
+        },
+        |r| {
+            let m =
+                RectI::new(origin.x + r.x, origin.y + r.y, r.width, r.height).intersect(&origin);
+            (!m.is_empty()).then_some(m)
+        },
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_legacy_regional_map_overlay(
     screen: &OpenScreen,
     part: &mut DrawList,
@@ -753,6 +963,8 @@ pub(crate) fn draw_legacy_regional_map_overlay(
     session: &GameSession,
     viewport: (i32, i32),
     radar: RadarMapOverlay<'_>,
+    traffic: &[MapTrafficEntry],
+    hotspots: &[WorldMapHotspot],
 ) {
     let Some(panel) = legacy_regional_map_rect(screen, viewport) else {
         return;
@@ -781,6 +993,17 @@ pub(crate) fn draw_legacy_regional_map_overlay(
         overlay.draw_markers_with_bounds(session, panel, bounds, &mut radar_overlay);
     } else {
         overlay.draw_markers(session, panel, &mut radar_overlay);
+    }
+    if let Some(jpg_size) = radar.jpg_size {
+        push_traffic_and_hotspots(
+            &mut radar_overlay,
+            WORLD_MAP_DRAW_TAG,
+            panel,
+            traffic,
+            hotspots,
+            |p| jpg_px_to_panel(panel, jpg_size, p),
+            |r| jpg_rect_to_panel(panel, jpg_size, r),
+        );
     }
 
     if !radar_overlay.is_empty() {
@@ -980,5 +1203,110 @@ mod tests {
             .unwrap()
             .flags
             .contains(WidgetFlags::HIDDEN));
+    }
+
+    #[test]
+    fn traffic_hotspots_and_hover_tooltip_helpers_work() {
+        let panel = RectI::new(100, 50, 296, 168);
+        let jpg_size = (1184, 672);
+        let hotspots = [WorldMapHotspot {
+            rect: RectI::new(217, 228, 20, 20),
+            target_map_id: 301,
+        }];
+        let traffic = [
+            MapTrafficEntry {
+                map_id: 300,
+                index: 1,
+                point: (400, 300),
+                kind: MapTrafficKind::Portal {
+                    target_point: (10, 20),
+                    target_map_id: 302,
+                },
+            },
+            MapTrafficEntry {
+                map_id: 300,
+                index: 2,
+                point: (500, 300),
+                kind: MapTrafficKind::Label {
+                    content: "Gate".to_string(),
+                },
+            },
+            MapTrafficEntry {
+                map_id: 300,
+                index: 3,
+                point: (600, 300),
+                kind: MapTrafficKind::Sprite {
+                    path: r"\spr\ui\flag.spr".to_string(),
+                },
+            },
+        ];
+        let mut list = DrawList::default();
+        push_traffic_and_hotspots(
+            &mut list,
+            WORLD_MAP_DRAW_TAG,
+            panel,
+            &traffic,
+            &hotspots,
+            |p| jpg_px_to_panel(panel, jpg_size, p),
+            |r| jpg_rect_to_panel(panel, jpg_size, r),
+        );
+        assert_eq!(list.stats.quads, 3);
+        assert_eq!(list.stats.texts, 1);
+
+        let hotspot_pt = jpg_rect_to_panel(panel, jpg_size, hotspots[0].rect)
+            .unwrap()
+            .center();
+        assert_eq!(
+            hit_regional_map_portal(panel, jpg_size, &hotspots, &traffic, hotspot_pt),
+            Some(301)
+        );
+        let portal_pt = jpg_px_to_panel(panel, jpg_size, traffic[0].point).unwrap();
+        assert_eq!(
+            hit_regional_map_portal(panel, jpg_size, &hotspots, &traffic, portal_pt),
+            Some(302)
+        );
+        assert_eq!(
+            hit_regional_map_portal(panel, jpg_size, &hotspots, &traffic, PointI::new(0, 0)),
+            None
+        );
+
+        let wm_doc = jx2_ui::parse_layout(
+            b"[WorldMap]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=800\nHeight=600\n\
+              [MapEdit]\n._WndType=WndEdit\n._Parent=WorldMap\nLeft=170\nTop=66\nWidth=40\nHeight=19\n",
+            LEGACY_WORLD_MAP_HASH,
+        );
+        let mut wm_shell = jx2_ui::DawnUiShell::new(
+            jx2_ui::LayoutLoader::from_docs(vec![wm_doc]),
+            (800, 600),
+            Box::new(jx2_ui::widgets::MemoryClipboard::default()),
+        );
+        assert!(wm_shell.open(LEGACY_WORLD_MAP_HASH));
+        let wm_screen = &wm_shell.screens()[0];
+        let mut catalog = WorldSearchCatalog::default();
+        catalog.parse_map_search_bytes(b"[List]\r\n0id=506\r\n0cn=City506\r\n0py=c506\r\n");
+        let wm_hotspots = [WorldMapHotspot {
+            rect: RectI::new(170, 66, 76, 19),
+            target_map_id: 506,
+        }];
+        // Occluded by MapEdit at (180, 72)
+        assert_eq!(
+            hit_legacy_world_map_hover_tooltip(
+                wm_screen,
+                &wm_hotspots,
+                &catalog,
+                PointI::new(180, 72)
+            ),
+            None
+        );
+        // Unoccluded region of hotspot
+        assert_eq!(
+            hit_legacy_world_map_hover_tooltip(
+                wm_screen,
+                &wm_hotspots,
+                &catalog,
+                PointI::new(220, 72)
+            ),
+            Some((506, "City506".to_string()))
+        );
     }
 }

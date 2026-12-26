@@ -155,3 +155,20 @@ Direct `objdump` verification on canonical `z_unpacked.exe` (`83ba1862e3d9adc065
 
 1. **`KRegion::AddObj` (`0x005ae603..0x005ae741`) & `0x005e1720` dynamic obstacle guard:** `0x005ae603` checks `cmp DWORD PTR [obj+0x218], 0; jle skip` before calling `KSubWorld::SetDynamicObstacle` (`0x004e06c0 -> 0x005e1720`). `0x005e1729..0x005e1735` validates `0 <= kind < 6` and writes `kind + 0x10` (`0x005e1784`). Therefore live `KObj` dynamic obstacles apply strictly for `m_nObstacle` in `1..=5` (`ObstacleKind::from_raw`).
 2. **`KAutoMove` hierarchical routing (`0x005f77a1..0x005f7ae7`):** `0x005f77d3..0x005f77fd` computes `is_long = ((start_x - goal_x)^2 + (start_y - goal_y)^2) > 200` in map-local grid cells; `0x005f7886..0x005f78c6` resolves `centroid(next_reg - 1)` via `0x005f97f0` in map-local grid cells (subtracted directly from `start_x`/`start_y` at `0x005f78c6..0x005f78db`), overrides target to `(goal_x, goal_y)` when `start_reg == next_reg` (`0x005f78a9..0x005f78c6`), and stops the regional hop once a popped node enters `next_reg` (`0x005f7ac2..0x005f7ae7`).
+
+---
+
+## Addendum (2026-12-26)
+
+### TASK-15-45-02 Non-Critical Decision: `map_traffic.ini` Parsed Catalog Counts vs. Raw `_Type=` Line Counts
+
+- **Context:** `TASK-15-45-02` STOP / Step 4 Test 1 / `Done when` originally stated that shipped `update_c.pak` `\settings\map_traffic.ini` (`0x2828564c`) yields `125` `Portal`, `1,227` `Label`, and `1,200` `Sprite` entries in `WorldSearchCatalog::from_vfs`, while `crates/jx2-nav/**` is under `Do NOT touch` (`TASK-12-07-01..03`).
+- **Observed live behavior (confidence: observed):**
+  - Raw `_Type=` lines in `update_c.pak` `\settings\map_traffic.ini` (`len=160777`): `0:125, 1:1227, 2:1200`.
+  - Parsed `WorldSearchCatalog::from_vfs` (`crates/jx2-nav/src/search.rs:216-248,365-372`) on the same VFS: `Portal == 125`, `Label == 1_225`, `Sprite == 1_191`, `Other == 0`.
+  - Source of the 11-entry difference: `IniDocument::parse` (`crates/jx2-data/src/ini.rs:40-42`) skips 4 `;`-commented lines in `[509]` (`;24_Type=1` x2, `;25_Type=2` x2), and `parse_map_traffic_bytes` / `parse_coord_pair` skips 7 `[8900]` `_Type=2` entries whose `_Point=0` is a single value rather than a coordinate pair (`1227 - 2 = 1225`, `1200 - 2 - 7 = 1191`).
+- **Decision (recommended option chosen per batch workflow):** Assert the parsed `WorldSearchCatalog` counts `Portal == 125`, `Label == 1_225`, `Sprite == 1_191` (and `Other == 0`) in `map_traffic_counts_and_regional_overlay_renders_portal_label_sprite` (optionally also asserting raw `_Type=` counts `(125, 1227, 1200)` as documentation of raw vs. parsed), and do NOT modify `crates/jx2-nav/**`.
+- **Alternatives considered:**
+  1. *Modify `crates/jx2-nav/src/search.rs` to include malformed `_Point=0` / commented rows:* rejected — violates `Do NOT touch` (`TASK-12-07-01..03` owns `jx2-nav`), and `Point=0` lacks valid `(x, y)` coordinates.
+  2. *Skip or block `TASK-15-45-02` entirely:* unnecessary — the delta is an intentional parser filter difference, not a missing capability or gameplay design change.
+- **Rationale:** Preserves `Do NOT touch` ownership boundaries, tests the real production `WorldSearchCatalog::from_vfs` seam consumed by rendering, and reconciles the task doc's raw-line histogram numbers with parsed catalog entries.
