@@ -5,7 +5,7 @@
 
 ## Queue summary
 
-**0 task docs need review** — all `[ ] Planned` task documents under `docs/tasks/FEAT-*/` have passed task-doc review (or been split into reviewed slices; see [`PLANNED_TASK_TOPOLOGY_REVIEWED.md`](PLANNED_TASK_TOPOLOGY_REVIEWED.md)).
+**0 task docs need review** — all `129` `[ ] Planned` task documents under `docs/tasks/FEAT-*/` have passed task-doc review (or been split into reviewed slices; see [`PLANNED_TASK_TOPOLOGY_REVIEWED.md`](PLANNED_TASK_TOPOLOGY_REVIEWED.md)).
 
 ```mermaid
 flowchart TD
