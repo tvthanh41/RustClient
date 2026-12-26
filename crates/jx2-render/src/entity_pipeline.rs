@@ -28,6 +28,17 @@ pub const SPRITE_SHADER_WGSL: &str = include_str!("shaders/sprite.wgsl");
 /// WGSL shader source for hardware-skinned 3D character/NPC models.
 pub const SKINNED_MESH_SHADER_WGSL: &str = include_str!("shaders/skinned_mesh.wgsl");
 
+/// WGSL shader source for unlit textured 3D weapon blade trail ribbons.
+pub const BLADE_TRAIL_SHADER_WGSL: &str = include_str!("shaders/blade_trail.wgsl");
+
+/// One textured blade-trail ribbon draw submitted to `EntityRenderPipeline::record_scene_queues_with_trails`.
+#[derive(Debug, Clone, Copy)]
+pub struct BladeTrailDraw<'a> {
+    pub vertices: &'a [BladeRibbonVertex],
+    pub texture_key: Option<u32>,
+    pub screen_blend: bool,
+}
+
 /// Legacy per-palette bone count reference (`192`); GPU bone palettes now grow dynamically in a read-only storage buffer.
 pub const MAX_BONES_PER_PALETTE: usize = 192;
 
@@ -66,6 +77,7 @@ const INITIAL_BONE_STORAGE_MATRICES: usize = 16;
 const INITIAL_SPRITE_VERTEX_QUADS: usize = 64;
 const INITIAL_SPRITE_INDEX_QUADS: usize = 256;
 const INITIAL_MORPH_VERTICES: usize = 256;
+const INITIAL_TRAIL_VERTICES: usize = 64;
 
 #[inline]
 const fn align_up(size: usize, align: usize) -> usize {
@@ -388,6 +400,12 @@ enum PreparedSceneDraw {
         depth_test: bool,
         layer: SceneLayer,
     },
+    Trail {
+        vertex_start: u32,
+        vertex_end: u32,
+        effective_tex_key: Option<u32>,
+        screen_blend: bool,
+    },
 }
 
 impl PreparedSceneDraw {
@@ -395,6 +413,7 @@ impl PreparedSceneDraw {
     fn depth_test(&self) -> bool {
         match self {
             Self::Skinned { depth_test, .. } | Self::SpriteBatch { depth_test, .. } => *depth_test,
+            Self::Trail { .. } => true,
         }
     }
 
@@ -402,6 +421,7 @@ impl PreparedSceneDraw {
     fn layer(&self) -> SceneLayer {
         match self {
             Self::Skinned { layer, .. } | Self::SpriteBatch { layer, .. } => *layer,
+            Self::Trail { .. } => SceneLayer::WorldEntity,
         }
     }
 
@@ -410,6 +430,7 @@ impl PreparedSceneDraw {
         match self {
             Self::Skinned { is_transparent, .. } => *is_transparent,
             Self::SpriteBatch { blend_mode, .. } => is_transparent_blend(*blend_mode),
+            Self::Trail { .. } => true,
         }
     }
 }
@@ -424,6 +445,9 @@ enum BoundPipelineKey {
         blend_mode: BlendMode,
         depth_test: bool,
     },
+    Trail {
+        screen_blend: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -437,6 +461,7 @@ enum BoundGroup0Key {
 enum BoundVertexBuffer {
     Sprite,
     Morph,
+    Trail,
     Static(wgpu::Buffer),
 }
 
@@ -769,6 +794,8 @@ pub struct EntityRenderPipeline {
     pub scene_bind_group_layout: wgpu::BindGroupLayout,
     /// Bind group layout 1 for 3D skinned meshes (Model uniforms, Bone palette, texture, sampler).
     pub model_bind_group_layout: wgpu::BindGroupLayout,
+    /// Bind group layout 1 for unlit blade trails (texture, sampler).
+    pub trail_bind_group_layout: wgpu::BindGroupLayout,
 
     /// 2D Sprite RenderPipelines per blend mode.
     pub sprite_opaque: wgpu::RenderPipeline,
@@ -781,6 +808,10 @@ pub struct EntityRenderPipeline {
     pub skinned_alpha_test: wgpu::RenderPipeline,
     pub skinned_alpha_blend: wgpu::RenderPipeline,
     pub skinned_additive: wgpu::RenderPipeline,
+
+    /// Unlit double-sided `ZWRITE=false` blade-trail pipelines (`SrcAlpha/InvSrcAlpha`, `One/OneMinusSrcColor`).
+    pub trail_alpha_blend: wgpu::RenderPipeline,
+    pub trail_screen_blend: wgpu::RenderPipeline,
 
     /// Depth-disabled (`Always`, `depth_write = false`) 2D Sprite and 3D Skinned Mesh pipelines.
     sprite_no_depth: [wgpu::RenderPipeline; 4],
@@ -821,6 +852,13 @@ pub struct EntityRenderPipeline {
     morph_vertices_staging: Vec<GpuSkinnedVertex>,
     last_morph_vertices_uploaded: usize,
 
+    /// Persistent growable vertex buffer and texture bind groups for weapon blade trails.
+    trail_vertex_buffer: wgpu::Buffer,
+    trail_vertex_capacity: usize,
+    trail_vertex_allocs: u64,
+    trail_vertices_staging: Vec<BladeRibbonVertex>,
+    trail_bind_groups: HashMap<(u64, Option<u32>), wgpu::BindGroup>,
+
     /// Reusable per-frame scratch buffers for `record_scene_queues` / `render_models_inner`.
     sorted_indices_scratch: Vec<(usize, usize)>,
     prepared_draws_scratch: Vec<PreparedSceneDraw>,
@@ -853,6 +891,11 @@ impl EntityRenderPipeline {
         let skinned_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("jx2_skinned_mesh_shader"),
             source: wgpu::ShaderSource::Wgsl(SKINNED_MESH_SHADER_WGSL.into()),
+        });
+
+        let blade_trail_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("jx2_blade_trail_shader"),
+            source: wgpu::ShaderSource::Wgsl(BLADE_TRAIL_SHADER_WGSL.into()),
         });
 
         // 2. Sprite Bind Group Layout (group 0)
@@ -972,6 +1015,30 @@ impl EntityRenderPipeline {
                 ],
             });
 
+        // 4b. Blade Trail Bind Group Layout 1 (Texture, Sampler)
+        let trail_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("jx2_trail_bind_group_layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+
         // 5. Pipeline Layouts
         let sprite_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -986,6 +1053,16 @@ impl EntityRenderPipeline {
                 bind_group_layouts: &[
                     Some(&scene_bind_group_layout),
                     Some(&model_bind_group_layout),
+                ],
+                immediate_size: 0,
+            });
+
+        let trail_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("jx2_trail_pipeline_layout"),
+                bind_group_layouts: &[
+                    Some(&scene_bind_group_layout),
+                    Some(&trail_bind_group_layout),
                 ],
                 immediate_size: 0,
             });
@@ -1161,6 +1238,61 @@ impl EntityRenderPipeline {
             le,
         );
 
+        let build_trail_pipeline =
+            |label: &'static str, blend: wgpu::BlendState| -> wgpu::RenderPipeline {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&trail_pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &blade_trail_shader,
+                        entry_point: Some("vs_main"),
+                        buffers: &[Some(BladeRibbonVertex::desc())],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &blade_trail_shader,
+                        entry_point: Some("fs_main"),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: surface_format,
+                            blend: Some(blend),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        strip_index_format: None,
+                        front_face: wgpu::FrontFace::Ccw,
+                        cull_mode: None,
+                        unclipped_depth: false,
+                        polygon_mode: wgpu::PolygonMode::Fill,
+                        conservative: false,
+                    },
+                    depth_stencil: depth_format.map(|fmt| wgpu::DepthStencilState {
+                        format: fmt,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
+
+        let screen_blend = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::OneMinusSrc,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent::OVER,
+        };
+        let trail_alpha_blend =
+            build_trail_pipeline("jx2_trail_alpha_blend", wgpu::BlendState::ALPHA_BLENDING);
+        let trail_screen_blend = build_trail_pipeline("jx2_trail_screen_blend", screen_blend);
+
         let skinned_no_depth = [
             build_skinned_pipeline(
                 "jx2_skinned_no_depth_opaque",
@@ -1280,11 +1412,18 @@ impl EntityRenderPipeline {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let trail_vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("jx2_trail_persistent_vb"),
+            size: std::mem::size_of::<BladeRibbonVertex>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
 
         Self {
             sprite_bind_group_layout,
             scene_bind_group_layout,
             model_bind_group_layout,
+            trail_bind_group_layout,
             sprite_opaque,
             sprite_alpha_test,
             sprite_alpha_blend,
@@ -1293,6 +1432,8 @@ impl EntityRenderPipeline {
             skinned_alpha_test,
             skinned_alpha_blend,
             skinned_additive,
+            trail_alpha_blend,
+            trail_screen_blend,
             sprite_no_depth,
             skinned_no_depth,
             mesh_cache: MeshGpuCache::new(DEFAULT_MESH_GPU_CACHE_CAPACITY),
@@ -1320,6 +1461,11 @@ impl EntityRenderPipeline {
             morph_slab_generation: 1,
             morph_vertices_staging: Vec::with_capacity(INITIAL_MORPH_VERTICES),
             last_morph_vertices_uploaded: 0,
+            trail_vertex_buffer,
+            trail_vertex_capacity: 0,
+            trail_vertex_allocs: 0,
+            trail_vertices_staging: Vec::new(),
+            trail_bind_groups: HashMap::new(),
             sorted_indices_scratch: Vec::new(),
             prepared_draws_scratch: Vec::new(),
             prepared_subsets_scratch: Vec::new(),
@@ -1389,7 +1535,13 @@ impl EntityRenderPipeline {
         self.mesh_cache.set_capacity(capacity);
     }
 
-    /// Removes cached model and sprite bind groups referencing evicted texture keys.
+    /// Returns the number of times the persistent blade-trail vertex buffer has been allocated.
+    #[inline]
+    pub const fn trail_vertex_alloc_count(&self) -> u64 {
+        self.trail_vertex_allocs
+    }
+
+    /// Removes cached model, sprite, and trail bind groups referencing evicted texture keys.
     pub fn invalidate_texture_bind_groups(&mut self, tex_cache_id: u64, evicted_keys: &[u32]) {
         for &tex_key in evicted_keys {
             self.model_bind_groups
@@ -1400,6 +1552,8 @@ impl EntityRenderPipeline {
                 TextureWrapMode::ClampToEdge,
             ));
             self.sprite_bind_groups
+                .remove(&(tex_cache_id, Some(tex_key)));
+            self.trail_bind_groups
                 .remove(&(tex_cache_id, Some(tex_key)));
         }
     }
@@ -1492,6 +1646,36 @@ impl EntityRenderPipeline {
             ],
         });
         self.sprite_bind_groups.insert(key, bg);
+    }
+
+    fn ensure_trail_bind_group(
+        &mut self,
+        device: &wgpu::Device,
+        tex_cache: &EntityTextureCache,
+        effective_tex_key: Option<u32>,
+    ) {
+        let key = (tex_cache.cache_id, effective_tex_key);
+        if self.trail_bind_groups.contains_key(&key) {
+            return;
+        }
+        let tex_view = effective_tex_key
+            .and_then(|h| tex_cache.get_view(h))
+            .unwrap_or(&tex_cache.fallback_view);
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("jx2_trail_cached_bg"),
+            layout: &self.trail_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(tex_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&tex_cache.clamp_sampler),
+                },
+            ],
+        });
+        self.trail_bind_groups.insert(key, bg);
     }
 
     /// Returns the appropriate sprite pipeline for the given blend mode.
@@ -1629,6 +1813,7 @@ impl EntityRenderPipeline {
         self.model_slab.begin_frame();
         self.bone_storage.begin_frame();
         self.morph_vertices_staging.clear();
+        self.trail_vertices_staging.clear();
         self.prepared_draws_scratch.clear();
         self.prepared_subsets_scratch.clear();
 
@@ -1691,32 +1876,12 @@ impl EntityRenderPipeline {
         }
 
         // Optional 3D BladeTrail ribbon draw
-        if let Some((vertex_buffer, index_buffer, index_count, model_offset)) =
-            self.prepare_trail_draw(device, trail_vertices)
-        {
-            let subset_start = self.prepared_subsets_scratch.len();
-            self.prepared_subsets_scratch.push(SubsetDraw {
-                index_start: 0,
-                index_count,
-                effective_tex_key: None,
-                blend_mode: BlendMode::Additive,
-                model_offset,
-                wrap_mode: TextureWrapMode::Repeat,
-            });
-            let subset_end = self.prepared_subsets_scratch.len();
-            self.prepared_draws_scratch
-                .push(PreparedSceneDraw::Skinned {
-                    vertex_buffer: Some(vertex_buffer),
-                    index_buffer,
-                    base_vertex: 0,
-                    subset_start,
-                    subset_end,
-                    depth_test: true,
-                    unlit: false,
-                    layer: SceneLayer::WorldEntity,
-                    is_transparent: true,
-                });
-        }
+        let single_trail = (!trail_vertices.is_empty()).then_some(BladeTrailDraw {
+            vertices: trail_vertices,
+            texture_key: None,
+            screen_blend: false,
+        });
+        let has_trail = self.stage_trail_draws(tex_cache, single_trail.as_slice()) > 0;
 
         if self.prepared_draws_scratch.is_empty() && clear_color.is_none() {
             self.last_morph_vertices_uploaded = 0;
@@ -1730,11 +1895,22 @@ impl EntityRenderPipeline {
             self.model_slab.flush(device, queue);
             self.bone_storage.flush(device, queue);
             self.flush_morph_vertex_slab(device, queue);
+            if has_trail {
+                self.flush_trail_vertex_buffer(device, queue);
+            }
             self.sync_model_bind_group_cache_generations();
             for i in 0..self.prepared_subsets_scratch.len() {
                 let effective_tex_key = self.prepared_subsets_scratch[i].effective_tex_key;
                 let wrap_mode = self.prepared_subsets_scratch[i].wrap_mode;
                 self.ensure_model_bind_group(device, tex_cache, effective_tex_key, wrap_mode);
+            }
+            for i in 0..self.prepared_draws_scratch.len() {
+                if let PreparedSceneDraw::Trail {
+                    effective_tex_key, ..
+                } = self.prepared_draws_scratch[i]
+                {
+                    self.ensure_trail_bind_group(device, tex_cache, effective_tex_key);
+                }
             }
         } else {
             self.last_morph_vertices_uploaded = 0;
@@ -1787,43 +1963,81 @@ impl EntityRenderPipeline {
                     rpass.set_scissor_rect(x, y, w, h);
                 }
 
-                let mut last_pipeline: Option<BlendMode> = None;
+                let mut last_pipeline: Option<BoundPipelineKey> = None;
                 let mut scene_bg_bound = false;
                 for draw in &self.prepared_draws_scratch {
-                    let PreparedSceneDraw::Skinned {
-                        vertex_buffer,
-                        index_buffer,
-                        base_vertex,
-                        subset_start,
-                        subset_end,
-                        ..
-                    } = draw
-                    else {
-                        continue;
-                    };
-                    let vb = vertex_buffer.as_ref().unwrap_or(&self.morph_vertex_buffer);
-                    rpass.set_vertex_buffer(0, vb.slice(..));
-                    rpass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                    for subset in &self.prepared_subsets_scratch[*subset_start..*subset_end] {
-                        if last_pipeline != Some(subset.blend_mode) {
-                            rpass.set_pipeline(self.get_skinned_pipeline(subset.blend_mode));
-                            last_pipeline = Some(subset.blend_mode);
+                    match draw {
+                        PreparedSceneDraw::Skinned {
+                            vertex_buffer,
+                            index_buffer,
+                            base_vertex,
+                            subset_start,
+                            subset_end,
+                            ..
+                        } => {
+                            let vb = vertex_buffer.as_ref().unwrap_or(&self.morph_vertex_buffer);
+                            rpass.set_vertex_buffer(0, vb.slice(..));
+                            rpass.set_index_buffer(
+                                index_buffer.slice(..),
+                                wgpu::IndexFormat::Uint32,
+                            );
+                            for subset in &self.prepared_subsets_scratch[*subset_start..*subset_end]
+                            {
+                                let pipe_key = BoundPipelineKey::Skinned {
+                                    blend_mode: subset.blend_mode,
+                                    depth_test: true,
+                                };
+                                if last_pipeline != Some(pipe_key) {
+                                    rpass
+                                        .set_pipeline(self.get_skinned_pipeline(subset.blend_mode));
+                                    last_pipeline = Some(pipe_key);
+                                }
+                                if !scene_bg_bound {
+                                    rpass.set_bind_group(0, &self.scene_bind_group, &[]);
+                                    scene_bg_bound = true;
+                                }
+                                let bg = &self.model_bind_groups[&(
+                                    tex_cache.cache_id,
+                                    subset.effective_tex_key,
+                                    subset.wrap_mode,
+                                )];
+                                rpass.set_bind_group(1, bg, &[subset.model_offset]);
+                                rpass.draw_indexed(
+                                    subset.index_start..subset.index_start + subset.index_count,
+                                    *base_vertex,
+                                    0..1,
+                                );
+                            }
                         }
-                        if !scene_bg_bound {
-                            rpass.set_bind_group(0, &self.scene_bind_group, &[]);
-                            scene_bg_bound = true;
+                        PreparedSceneDraw::Trail {
+                            vertex_start,
+                            vertex_end,
+                            effective_tex_key,
+                            screen_blend,
+                        } => {
+                            let pipe_key = BoundPipelineKey::Trail {
+                                screen_blend: *screen_blend,
+                            };
+                            if last_pipeline != Some(pipe_key) {
+                                let pipe = if *screen_blend {
+                                    &self.trail_screen_blend
+                                } else {
+                                    &self.trail_alpha_blend
+                                };
+                                rpass.set_pipeline(pipe);
+                                last_pipeline = Some(pipe_key);
+                            }
+                            if !scene_bg_bound {
+                                rpass.set_bind_group(0, &self.scene_bind_group, &[]);
+                                scene_bg_bound = true;
+                            }
+                            let bg =
+                                &self.trail_bind_groups[&(tex_cache.cache_id, *effective_tex_key)];
+                            rpass.set_bind_group(1, bg, &[]);
+                            rpass.set_vertex_buffer(0, self.trail_vertex_buffer.slice(..));
+                            rpass.draw(*vertex_start..*vertex_end, 0..1);
                         }
-                        let bg = &self.model_bind_groups[&(
-                            tex_cache.cache_id,
-                            subset.effective_tex_key,
-                            subset.wrap_mode,
-                        )];
-                        rpass.set_bind_group(1, bg, &[subset.model_offset]);
-                        rpass.draw_indexed(
-                            subset.index_start..subset.index_start + subset.index_count,
-                            *base_vertex,
-                            0..1,
-                        );
+                        PreparedSceneDraw::SpriteBatch { .. } => {}
                     }
                 }
             }
@@ -1920,7 +2134,44 @@ impl EntityRenderPipeline {
         scenes: &[&SceneQueue],
         trail_vertices: &[BladeRibbonVertex],
     ) {
-        if scenes.iter().all(|s| s.is_empty()) && trail_vertices.is_empty() {
+        let single_trail = (!trail_vertices.is_empty()).then_some(BladeTrailDraw {
+            vertices: trail_vertices,
+            texture_key: None,
+            screen_blend: false,
+        });
+        self.record_scene_queues_with_trails(
+            device,
+            queue,
+            encoder,
+            target_view,
+            depth_view,
+            color_load_op,
+            viewport_size,
+            scene_uniforms,
+            tex_cache,
+            scenes,
+            single_trail.as_slice(),
+        );
+    }
+
+    /// Stages per-frame GPU buffer writes and records one or more `SceneQueue`s together with
+    /// textured, unlit double-sided `BladeTrailDraw` ribbons using persistent growable buffers.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_scene_queues_with_trails(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        depth_view: Option<&wgpu::TextureView>,
+        color_load_op: wgpu::LoadOp<wgpu::Color>,
+        viewport_size: (u32, u32),
+        scene_uniforms: &SkinnedSceneUniforms,
+        tex_cache: &EntityTextureCache,
+        scenes: &[&SceneQueue],
+        trails: &[BladeTrailDraw<'_>],
+    ) {
+        if scenes.iter().all(|s| s.is_empty()) && trails.iter().all(|t| t.vertices.is_empty()) {
             self.last_sprite_batch_count = 0;
             self.last_sprite_quad_count = 0;
             self.bone_storage.last_uploaded_matrices = 0;
@@ -1969,6 +2220,7 @@ impl EntityRenderPipeline {
         self.bone_storage.begin_frame();
         self.sprite_vertices_staging.clear();
         self.morph_vertices_staging.clear();
+        self.trail_vertices_staging.clear();
         self.prepared_draws_scratch.clear();
         self.prepared_subsets_scratch.clear();
 
@@ -2111,38 +2363,13 @@ impl EntityRenderPipeline {
             }
         }
 
-        if let Some((vertex_buffer, index_buffer, index_count, model_offset)) =
-            self.prepare_trail_draw(device, trail_vertices)
-        {
-            has_lit_mesh = true;
-            let subset_start = self.prepared_subsets_scratch.len();
-            self.prepared_subsets_scratch.push(SubsetDraw {
-                index_start: 0,
-                index_count,
-                effective_tex_key: None,
-                blend_mode: BlendMode::Additive,
-                model_offset,
-                wrap_mode: TextureWrapMode::Repeat,
-            });
-            let subset_end = self.prepared_subsets_scratch.len();
-            self.prepared_draws_scratch
-                .push(PreparedSceneDraw::Skinned {
-                    vertex_buffer: Some(vertex_buffer),
-                    index_buffer,
-                    base_vertex: 0,
-                    subset_start,
-                    subset_end,
-                    depth_test: true,
-                    unlit: false,
-                    layer: SceneLayer::WorldEntity,
-                    is_transparent: true,
-                });
-        }
+        let staged_trail_count = self.stage_trail_draws(tex_cache, trails);
+        let has_trail = staged_trail_count > 0;
 
         self.last_sprite_batch_count = sprite_batch_count;
         self.last_sprite_quad_count = sprite_quad_count;
 
-        if self.prepared_draws_scratch.is_empty() {
+        if self.prepared_draws_scratch.is_empty() && staged_trail_count == 0 {
             self.last_morph_vertices_uploaded = 0;
             self.reset_last_frame_dispatch_stats();
             self.prepared_draws_scratch.clear();
@@ -2155,8 +2382,11 @@ impl EntityRenderPipeline {
             return;
         }
 
-        if has_lit_mesh {
+        if has_lit_mesh || has_trail {
             queue.write_buffer(&self.scene_buffer, 0, bytemuck::bytes_of(scene_uniforms));
+        }
+        if has_trail {
+            self.flush_trail_vertex_buffer(device, queue);
         }
         if has_unlit_mesh {
             let unlit_scene_uniforms = SkinnedSceneUniforms {
@@ -2269,11 +2499,18 @@ impl EntityRenderPipeline {
         }
 
         for i in 0..self.prepared_draws_scratch.len() {
-            if let PreparedSceneDraw::SpriteBatch {
-                effective_tex_key, ..
-            } = self.prepared_draws_scratch[i]
-            {
-                self.ensure_sprite_bind_group(device, tex_cache, effective_tex_key);
+            match self.prepared_draws_scratch[i] {
+                PreparedSceneDraw::SpriteBatch {
+                    effective_tex_key, ..
+                } => {
+                    self.ensure_sprite_bind_group(device, tex_cache, effective_tex_key);
+                }
+                PreparedSceneDraw::Trail {
+                    effective_tex_key, ..
+                } => {
+                    self.ensure_trail_bind_group(device, tex_cache, effective_tex_key);
+                }
+                PreparedSceneDraw::Skinned { .. } => {}
             }
         }
 
@@ -2450,6 +2687,42 @@ impl EntityRenderPipeline {
                         }
                         rpass.draw_indexed(0..(*quad_count * 6), (*first_quad * 4) as i32, 0..1);
                     }
+                    PreparedSceneDraw::Trail {
+                        vertex_start,
+                        vertex_end,
+                        effective_tex_key,
+                        screen_blend,
+                    } => {
+                        let pipe_key = BoundPipelineKey::Trail {
+                            screen_blend: *screen_blend,
+                        };
+                        if last_pipeline != Some(pipe_key) {
+                            let pipe = if *screen_blend {
+                                &self.trail_screen_blend
+                            } else {
+                                &self.trail_alpha_blend
+                            };
+                            rpass.set_pipeline(pipe);
+                            last_pipeline = Some(pipe_key);
+                            pipeline_binds += 1;
+                        }
+                        if last_group0 != Some(BoundGroup0Key::SceneLit) {
+                            rpass.set_bind_group(0, &self.scene_bind_group, &[]);
+                            last_group0 = Some(BoundGroup0Key::SceneLit);
+                            group0_binds += 1;
+                        }
+                        // Trail group 1 layout differs from skinned model group 1.
+                        last_group1 = None;
+                        let bg = &self.trail_bind_groups[&(tex_cache.cache_id, *effective_tex_key)];
+                        rpass.set_bind_group(1, bg, &[]);
+                        group1_binds += 1;
+                        if !matches!(&last_vb, Some(BoundVertexBuffer::Trail)) {
+                            rpass.set_vertex_buffer(0, self.trail_vertex_buffer.slice(..));
+                            last_vb = Some(BoundVertexBuffer::Trail);
+                            vb_binds += 1;
+                        }
+                        rpass.draw(*vertex_start..*vertex_end, 0..1);
+                    }
                 }
             }
         }
@@ -2623,55 +2896,55 @@ impl EntityRenderPipeline {
         (start, end)
     }
 
-    fn prepare_trail_draw(
+    fn stage_trail_draws(
         &mut self,
-        device: &wgpu::Device,
-        trail_vertices: &[BladeRibbonVertex],
-    ) -> Option<(wgpu::Buffer, wgpu::Buffer, u32, u32)> {
-        if trail_vertices.is_empty() {
-            return None;
+        tex_cache: &EntityTextureCache,
+        trails: &[BladeTrailDraw<'_>],
+    ) -> usize {
+        let mut count = 0usize;
+        for trail in trails {
+            if trail.vertices.is_empty() {
+                continue;
+            }
+            let vertex_start = self.trail_vertices_staging.len() as u32;
+            self.trail_vertices_staging
+                .extend_from_slice(trail.vertices);
+            let vertex_end = self.trail_vertices_staging.len() as u32;
+            let effective_tex_key = trail
+                .texture_key
+                .filter(|&h| h != 0 && tex_cache.get_view(h).is_some());
+            self.prepared_draws_scratch.push(PreparedSceneDraw::Trail {
+                vertex_start,
+                vertex_end,
+                effective_tex_key,
+                screen_blend: trail.screen_blend,
+            });
+            count += 1;
         }
+        count
+    }
 
-        let gpu_trail_verts: Vec<GpuSkinnedVertex> = trail_vertices
-            .iter()
-            .map(|tv| GpuSkinnedVertex {
-                pos: tv.position,
-                normal: [0.0, 0.0, 1.0],
-                uv: tv.uv,
-                bone_indices: [0; 4],
-                bone_weights: [0.0; 4],
-            })
-            .collect();
-        let trail_indices_u32: Vec<u32> = (0..gpu_trail_verts.len() as u32).collect();
-
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("jx2_trail_vb"),
-            contents: bytemuck::cast_slice(&gpu_trail_verts),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("jx2_trail_ib"),
-            contents: bytemuck::cast_slice(&trail_indices_u32),
-            usage: wgpu::BufferUsages::INDEX,
-        });
-
-        let model_uniform = ModelUniforms {
-            world_transform: MAT4_IDENTITY,
-            tint_color: [0.4, 0.85, 1.0, 0.85],
-            bone_offset: 0,
-            bone_count: 0,
-            _pad: [0; 2],
-        };
-        let model_offset = self
-            .model_slab
-            .push_bytes(bytemuck::bytes_of(&model_uniform));
-
-        Some((
-            vertex_buffer,
-            index_buffer,
-            trail_indices_u32.len() as u32,
-            model_offset,
-        ))
+    fn flush_trail_vertex_buffer(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let needed = self.trail_vertices_staging.len();
+        if needed == 0 {
+            return;
+        }
+        if needed > self.trail_vertex_capacity {
+            let new_capacity = needed.max(INITIAL_TRAIL_VERTICES).next_power_of_two();
+            self.trail_vertex_capacity = new_capacity;
+            self.trail_vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("jx2_trail_persistent_vb"),
+                size: (new_capacity * std::mem::size_of::<BladeRibbonVertex>()) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.trail_vertex_allocs = self.trail_vertex_allocs.wrapping_add(1);
+        }
+        queue.write_buffer(
+            &self.trail_vertex_buffer,
+            0,
+            bytemuck::cast_slice(&self.trail_vertices_staging),
+        );
     }
 }
 
