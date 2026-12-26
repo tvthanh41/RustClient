@@ -407,9 +407,9 @@ impl EnhanceUiState {
                     return true;
                 };
                 let mode = self.selected_mode();
-                let sub = mode.notify_sub_opcode();
-                session
-                    .send_notify_envelope(C2sNotifyEnvelope::Standard(C2sNotify::new(sub, dw_id)));
+                let pkt = enhance_mode_notify(mode, dw_id);
+                let sub = pkt.sub_opcode;
+                session.send_notify_envelope(C2sNotifyEnvelope::Standard(pkt));
                 self.status_banner = Some(format!(
                     "Sent enhance mode={} (0x26 sub 0x{sub:02x}) for item #{dw_id}",
                     mode.mode_code()
@@ -454,8 +454,9 @@ impl EnhanceUiState {
                         return true;
                     }
                 }
-                session
-                    .send_notify_envelope(C2sNotifyEnvelope::Standard(C2sNotify::new(0x4d, dw_id)));
+                session.send_notify_envelope(C2sNotifyEnvelope::Standard(
+                    C2sNotify::equip_recycle(dw_id),
+                ));
                 self.status_banner = Some(format!("Sent C2S 0x26/0x4d EquipRecycle for #{dw_id}"));
                 true
             }
@@ -516,6 +517,18 @@ impl EnhanceUiState {
         }
         self.close_all_enhance_screens(shell);
         true
+    }
+}
+
+fn enhance_mode_notify(mode: EnhanceActionMode, item_id: u32) -> C2sNotify {
+    match mode {
+        EnhanceActionMode::NormalEnhance => C2sNotify::enhance_normal(item_id),
+        EnhanceActionMode::Mode1 => C2sNotify::enhance_mode_1(item_id),
+        EnhanceActionMode::Mode2 => C2sNotify::enhance_mode_2(item_id),
+        EnhanceActionMode::Mode3 => C2sNotify::enhance_mode_3(item_id),
+        EnhanceActionMode::Neg1 => C2sNotify::enhance_neg_1(item_id),
+        EnhanceActionMode::Neg3 => C2sNotify::enhance_neg_3(item_id),
+        EnhanceActionMode::Neg4 => C2sNotify::enhance_neg_4(item_id),
     }
 }
 
@@ -1240,6 +1253,17 @@ mod tests {
                 other => panic!("expected BaGuaSuit::Sub2, got {other:?}"),
             },
             other => panic!("expected BaGuaSuit, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn enhance_mode_notify_matches_jx2_item_sub_opcodes() {
+        for mode_code in [0, 1, 2, 3, -1, -3, -4] {
+            let mode = EnhanceActionMode::from_mode_code(mode_code)
+                .expect("mode_code must map to EnhanceActionMode");
+            let pkt = enhance_mode_notify(mode, 777);
+            assert_eq!(pkt.sub_opcode, mode.notify_sub_opcode());
+            assert_eq!(pkt.param, 777);
         }
     }
 }
