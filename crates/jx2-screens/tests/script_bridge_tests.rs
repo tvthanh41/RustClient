@@ -134,43 +134,50 @@ fn init_world_shortcuts_falls_back_to_default_autoexec_on_empty_vfs() {
     assert_eq!(
         trigger(&mut rt, KeyCode::F3, plain),
         vec![ScriptHostCommand::OpenWindow {
-            target: "status".to_owned()
+            target: "status".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
         trigger(&mut rt, KeyCode::F4, plain),
         vec![ScriptHostCommand::OpenWindow {
-            target: "items".to_owned()
+            target: "items".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
         trigger(&mut rt, KeyCode::F5, plain),
         vec![ScriptHostCommand::OpenWindow {
-            target: "skills".to_owned()
+            target: "skills".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
         trigger(&mut rt, KeyCode::F11, plain),
         vec![ScriptHostCommand::OpenWindow {
-            target: "tasknote".to_owned()
+            target: "tasknote".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
         trigger(&mut rt, KeyCode::KeyP, plain),
         vec![ScriptHostCommand::OpenWindow {
-            target: "team".to_owned()
+            target: "team".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
         trigger(&mut rt, KeyCode::KeyG, plain),
         vec![ScriptHostCommand::OpenWindow {
-            target: "WorldMap".to_owned()
+            target: "WorldMap".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
         trigger(&mut rt, KeyCode::Tab, plain),
         vec![ScriptHostCommand::OpenWindow {
-            target: "map".to_owned()
+            target: "map".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
@@ -196,7 +203,8 @@ fn init_world_shortcuts_falls_back_to_default_autoexec_on_empty_vfs() {
     assert_eq!(
         trigger(&mut rt, KeyCode::Escape, plain),
         vec![ScriptHostCommand::OpenWindow {
-            target: "system".to_owned()
+            target: "system".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
@@ -226,13 +234,15 @@ fn init_world_shortcuts_falls_back_to_default_autoexec_on_empty_vfs() {
     assert_eq!(
         rt.exec_slash_command("Help").unwrap(),
         Some(vec![ScriptHostCommand::OpenWindow {
-            target: "help".to_owned()
+            target: "help".to_owned(),
+            args: Vec::new(),
         }])
     );
     assert_eq!(
         rt.exec_slash_command("dw").unwrap(),
         Some(vec![ScriptHostCommand::OpenWindow {
-            target: "team".to_owned()
+            target: "team".to_owned(),
+            args: Vec::new(),
         }])
     );
     assert_eq!(
@@ -344,6 +354,7 @@ fn try_handle_slash_or_auto_command_covers_auto_aliases_and_fallthrough() {
         SlashCommandOutcome::Handled {
             commands: vec![ScriptHostCommand::OpenWindow {
                 target: "team".to_owned(),
+                args: Vec::new(),
             }],
             banner: None,
         }

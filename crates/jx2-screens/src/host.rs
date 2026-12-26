@@ -9505,7 +9505,8 @@ impl ScreenHost {
     ) {
         for cmd in cmds {
             match cmd {
-                ScriptHostCommand::OpenWindow { target } => match classify_open_target(&target) {
+                ScriptHostCommand::OpenWindow { target, .. } => match classify_open_target(&target)
+                {
                     OpenTarget::System => {
                         self.trigger_system_escape(result, true);
                     }
@@ -10358,6 +10359,7 @@ impl ScreenHost {
                 ) {
                     pending_script_cmds.push(ScriptHostCommand::OpenWindow {
                         target: stripped.to_owned(),
+                        args: Vec::new(),
                     });
                 }
             }

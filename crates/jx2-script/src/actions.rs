@@ -16,6 +16,7 @@ pub enum MouseBindingKind {
 pub enum ScriptHostCommand {
     OpenWindow {
         target: String,
+        args: Vec<String>,
     },
     FocusCommandLine,
     SwitchToggle {
