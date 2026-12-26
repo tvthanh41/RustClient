@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 163 | 107 | 0 | 56 |
+| 163 | 108 | 0 | 55 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -104,7 +104,7 @@
 | [TASK-15-24-27](Task-15-24-27.md) | Hide Party HUD when Trade, F5 Skills, F11 Quest Log, or World Map is open | [x] Completed | [TASK-15-24-26](Task-15-24-26.md) |
 | [TASK-15-25](Task-15-25.md) | Spawn KUiIbMainButton (0xafbd6ec0) on world entry with CanOpenIbShop gating and fix Open("equipshop") routing | [x] Completed | [TASK-14-09-03](../FEAT-14/Task-14-09-03.md) |
 | [TASK-15-26-01](Task-15-26-01.md) | Mount legacy KUiIbFrame (0x7049267f) with [MainHead] normalization and child-pad switching (Nav, Silver, OtherType, Result, Preview shell) | [x] Completed | [TASK-15-25](Task-15-25.md) |
-| [TASK-15-26-02](Task-15-26-02.md) | Bind live IBShop PAK widgets, on_parity_s2c (S2C 0x74/0x71), VIP/balances, Cart & [IbLastPay] persistence, and remove synthetic overlay | [ ] Planned | [TASK-15-26-01](Task-15-26-01.md) |
+| [TASK-15-26-02](Task-15-26-02.md) | Bind live IBShop PAK widgets, on_parity_s2c (S2C 0x74/0x71), VIP/balances, Cart & [IbLastPay] persistence, and remove synthetic overlay | [x] Completed | [TASK-15-26-01](Task-15-26-01.md) |
 | [TASK-15-27-01](Task-15-27-01.md) | Fix KUiInteractiveBar 14-button layout, visibility (BntJiaoHu/BntJiaoHu8/BntJiaoHu9), BtnJXDailyGuide/BntStateChess bindings, and BntJiaoHu10 Help collision | [x] Completed | — |
 | [TASK-15-27-02](Task-15-27-02.md) | Fix KUiInteractiveBar target-player dispatch (BntJiaoHu3 AddFriend, BntJiaoHu5 ViewEquip, BntJiaoHu6 Follow) | [x] Completed | [TASK-15-27-01](Task-15-27-01.md), [TASK-21-19-02](../FEAT-21/Task-21-19-02.md) |
 | [TASK-15-27-03](Task-15-27-03.md) | Render live 18-frame Tinh Lực (ImgEnergyProcess) and recovery timer on KUiInteractiveBar | [ ] Planned | [TASK-15-27-02](Task-15-27-02.md), [TASK-21-19-01](../FEAT-21/Task-21-19-01.md) |

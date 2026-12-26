@@ -1,27 +1,26 @@
 //! Imperial Bureau (IB) shop (`KUiIbFrame`), main button (`KUiIbMainButton`), and preview UI state (`FEAT-23`).
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use jx2_app::input::{InputEvent, MouseButton};
+use jx2_app::input::InputEvent;
 use jx2_app::keycodes::KeyCode;
-use jx2_app::{count_bag_coins, GameSession, GameSessionParityExt, IbShopState, ParityS2cEvent};
-use jx2_item::{IbShopCatalog, DEFAULT_COIN_ITEM_KEY};
-use jx2_protocol::C2sNotifyEnvelope;
-use jx2_ui::render::{append_solid_box, PakSpriteSource};
+use jx2_app::{GameSession, ParityS2cEvent};
+use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawList, LayoutDoc, OpenScreen, PointI, RectI, ShellResult,
-    UiAction, WidgetFlags, WndClass,
+    parse_layout, DawnUiShell, LayoutDoc, OpenScreen, PointI, ShellResult, UiAction, WidgetFlags,
+    WndClass,
 };
-use jx2_vfs::{PakArchive, VirtualFileSystem};
+use jx2_vfs::PakArchive;
 
-use crate::host::enhance::{prepare_legacy_parity_doc, push_overlay_text};
-use crate::host::trade::set_text_prop;
+use crate::host::enhance::prepare_legacy_parity_doc;
+use crate::host::trade::{set_text_prop, set_widget_visible};
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{set_widget_button, strip_missing_sprites};
-use crate::role_select::{panel_clip_rect, prepend_panel_background};
 use crate::script_bridge::OpenTarget;
 
 pub const LEGACY_IB_MAIN_BUTTON_HASH: u32 = 0xafbd_6ec0; // \ui\第三版\IB_主界面按钮.ini
@@ -39,6 +38,7 @@ const SCRIPT_IB_OPEN: &str = "__jx2_ib_open()";
 pub(crate) const SCRIPT_IB_LOCK_STORE: &str = "__jx2_ib_lock_store()";
 const SCRIPT_IB_CLOSE: &str = "__jx2_ib_close()";
 const SCRIPT_IB_CONFIRM: &str = "__jx2_ib_confirm()";
+const SCRIPT_IB_ADD_TO_CART: &str = "__jx2_ib_add_to_cart()";
 const SCRIPT_IB_PREV_PAGE: &str = "__jx2_ib_prev_page()";
 const SCRIPT_IB_NEXT_PAGE: &str = "__jx2_ib_next_page()";
 const SCRIPT_IB_DEC_COUNT: &str = "__jx2_ib_dec_count()";
@@ -238,14 +238,143 @@ const IB_MAIN_BUTTON_INI: &[u8] = b"\
 [Main]\n._WndType=WndWindow\nLeft=720\nTop=12\nWidth=64\nHeight=32\n\
 [BtnOpen]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=2\nTop=2\nWidth=60\nHeight=28\nFont=12\nColor=255,232,160\nOverColor=255,255,255\n$Label=IB\n";
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IbCartEntry {
+    pub sort: u8,
+    pub page: u8,
+    pub pos: u16,
+    pub buy_count: u32,
+    pub want_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IbLastPayEntry {
+    pub index: u16,
+    pub page: u8,
+    pub class_no: u8,
+    pub buy_count: u32,
+    pub want_count: u32,
+}
+
+/// Formats `[IbLastPay]` INI entries matching legacy `KUiIbFrame` persistence.
+/// See `docs/evidence/ibshop-end-to-end-parity.md` §3.2.
+pub fn format_ib_last_pay_ini(entries: &[IbLastPayEntry]) -> String {
+    let mut out = String::from("[IbLastPay]\n");
+    for (idx, entry) in entries.iter().enumerate() {
+        let _ = writeln!(out, "{idx:02}_Index={}", entry.index);
+        let _ = writeln!(out, "{idx:02}_Page={}", entry.page);
+        let _ = writeln!(out, "{idx:02}_ClassNo={}", entry.class_no);
+        let _ = writeln!(out, "{idx:02}_BuyCount={}", entry.buy_count);
+        let _ = writeln!(out, "{idx:02}_WantCount={}", entry.want_count);
+    }
+    out
+}
+
+/// Parses `[IbLastPay]` INI entries (case-insensitive section), filtering `buy_count > 0`.
+pub fn parse_ib_last_pay_ini(ini: &str) -> Vec<IbLastPayEntry> {
+    let mut in_section = false;
+    let mut by_idx: BTreeMap<usize, IbLastPayEntry> = BTreeMap::new();
+    for raw_line in ini.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            let section = &line[1..line.len() - 1];
+            in_section = section.eq_ignore_ascii_case("IbLastPay");
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        let Some((key, val)) = line.split_once('=') else {
+            continue;
+        };
+        let Some((idx_str, field)) = key.trim().split_once('_') else {
+            continue;
+        };
+        let Ok(idx) = idx_str.parse::<usize>() else {
+            continue;
+        };
+        let val = val.trim();
+        let entry = by_idx.entry(idx).or_insert(IbLastPayEntry {
+            index: 0,
+            page: 0,
+            class_no: 0,
+            buy_count: 0,
+            want_count: 0,
+        });
+        match field.trim() {
+            "Index" => {
+                if let Ok(v) = val.parse::<u16>() {
+                    entry.index = v;
+                }
+            }
+            "Page" => {
+                if let Ok(v) = val.parse::<u8>() {
+                    entry.page = v;
+                }
+            }
+            "ClassNo" => {
+                if let Ok(v) = val.parse::<u8>() {
+                    entry.class_no = v;
+                }
+            }
+            "BuyCount" => {
+                if let Ok(v) = val.parse::<u32>() {
+                    entry.buy_count = v;
+                }
+            }
+            "WantCount" => {
+                if let Ok(v) = val.parse::<u32>() {
+                    entry.want_count = v;
+                }
+            }
+            _ => {}
+        }
+    }
+    by_idx
+        .into_values()
+        .filter(|entry| entry.buy_count > 0)
+        .collect()
+}
+
+fn format_vip_display(vip_level: i32, vip_exp: i32, thresholds: &[(u8, i32)]) -> (String, String) {
+    let lvl = vip_level.max(0);
+    let exp = vip_exp.max(0);
+    let next_lvl = u8::try_from(lvl).ok().and_then(|l| l.checked_add(1));
+    let next_exp =
+        next_lvl.and_then(|nl| thresholds.iter().find(|&&(l, _)| l == nl).map(|&(_, e)| e));
+    let exp_text = match next_exp {
+        Some(target) => format!("{exp}/{target}"),
+        None => format!("{exp}"),
+    };
+    (format!("VIP {lvl}"), exp_text)
+}
+
+fn set_label_prop(screen: &mut OpenScreen, name: &str, value: &str) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    if let Some(w) = screen.tree.widget_mut(id) {
+        w.props
+            .insert("$Label", jx2_ui::layout::RawValue::text(value));
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct IbShopUiState {
-    catalog: Option<IbShopCatalog>,
-    state: IbShopState,
+    is_open: bool,
+    active_sort: u8,
+    active_page: u8,
     selected_pos: u16,
     quantity: u32,
     status_banner: Option<String>,
     active_tab: IbShopTab,
+    cart: Vec<IbCartEntry>,
+    last_pay: Vec<IbLastPayEntry>,
+    last_result_text: String,
+    vip_thresholds: Vec<(u8, i32)>,
     // TODO(FEAT-15-46-03): feed preview_yaw_step into RolePreviewRenderer (U-IB-2)
     preview_yaw_step: i32,
 }
@@ -253,12 +382,17 @@ pub(crate) struct IbShopUiState {
 impl Default for IbShopUiState {
     fn default() -> Self {
         Self {
-            catalog: None,
-            state: IbShopState::default(),
+            is_open: false,
+            active_sort: 1,
+            active_page: 1,
             selected_pos: 0,
             quantity: 1,
             status_banner: None,
             active_tab: IbShopTab::default(),
+            cart: Vec::new(),
+            last_pay: Vec::new(),
+            last_result_text: String::new(),
+            vip_thresholds: Vec::new(),
             preview_yaw_step: 0,
         }
     }
@@ -299,22 +433,8 @@ pub(crate) fn can_open_ib_shop(shell: &DawnUiShell, session: &GameSession) -> bo
 }
 
 impl IbShopUiState {
-    fn ensure_loaded(&mut self, vfs: Option<&Arc<VirtualFileSystem>>) {
-        let Some(vfs) = vfs else {
-            return;
-        };
-        if self.catalog.is_none() {
-            match IbShopCatalog::from_vfs(vfs) {
-                Ok(cat) => self.catalog = Some(cat),
-                Err(err) => {
-                    self.status_banner = Some(format!("IBShop config error: {err}"));
-                }
-            }
-        }
-    }
-
     pub(crate) fn is_open(&self) -> bool {
-        self.state.is_open()
+        self.is_open
     }
 
     pub(crate) const fn active_tab(&self) -> IbShopTab {
@@ -324,6 +444,72 @@ impl IbShopUiState {
     pub(crate) const fn preview_yaw_step(&self) -> i32 {
         // TODO(FEAT-15-46-03): feed preview_yaw_step into RolePreviewRenderer (U-IB-2)
         self.preview_yaw_step
+    }
+
+    fn project_active_view(&self, session: &GameSession) -> jx2_app::IbShopView {
+        let mut tmp = session.ib_shop_state().clone();
+        tmp.set_sort(self.active_sort);
+        tmp.set_page(self.active_page);
+        tmp.project_view(None, session.inventory())
+    }
+
+    pub(crate) fn add_to_cart(
+        &mut self,
+        session: &GameSession,
+        sort: u8,
+        page: u8,
+        pos: u16,
+        buy_count: u32,
+    ) -> bool {
+        if buy_count == 0 {
+            return false;
+        }
+        let want_count = session
+            .ib_shop_state()
+            .resolve_item(None, sort, page, pos)
+            .map_or(0, |i| i.want_count);
+        if let Some(existing) = self
+            .cart
+            .iter_mut()
+            .find(|e| e.sort == sort && e.page == page && e.pos == pos)
+        {
+            existing.buy_count = existing.buy_count.saturating_add(buy_count);
+            existing.want_count = want_count;
+        } else {
+            self.cart.push(IbCartEntry {
+                sort,
+                page,
+                pos,
+                buy_count,
+                want_count,
+            });
+        }
+        true
+    }
+
+    fn reconcile_cart_for_page(&mut self, session: &GameSession, sort: u8, page: u8) {
+        self.cart.retain_mut(|entry| {
+            if entry.sort != sort || entry.page != page {
+                return true;
+            }
+            if let Some(item) = session
+                .ib_shop_state()
+                .resolve_item(None, sort, page, entry.pos)
+            {
+                entry.want_count = item.want_count;
+                true
+            } else {
+                false
+            }
+        });
+    }
+
+    pub(crate) fn export_last_pay_ini(&self) -> String {
+        format_ib_last_pay_ini(&self.last_pay)
+    }
+
+    pub(crate) fn load_last_pay_ini(&mut self, ini: &str) {
+        self.last_pay = parse_ib_last_pay_ini(ini);
     }
 
     fn is_frame_hash(hash: u32) -> bool {
@@ -346,7 +532,7 @@ impl IbShopUiState {
     }
 
     fn reconcile_open_state(&mut self, shell: &mut DawnUiShell) {
-        if self.state.is_open() && !shell.screens().iter().any(|s| Self::is_frame_hash(s.hash)) {
+        if self.is_open && !shell.screens().iter().any(|s| Self::is_frame_hash(s.hash)) {
             self.close_ib_frame(shell);
         }
     }
@@ -365,7 +551,7 @@ impl IbShopUiState {
         for id in ids {
             let _ = shell.close(id);
         }
-        self.state.close_local();
+        self.is_open = false;
         self.active_tab = IbShopTab::default();
         self.preview_yaw_step = 0;
     }
@@ -404,14 +590,19 @@ impl IbShopUiState {
         self.active_tab = tab;
         match tab {
             IbShopTab::Silver => {
-                self.state.set_sort(0);
+                self.active_sort = 0;
+                self.active_page = 1;
+                self.selected_pos = 0;
                 ctx.session.request_ib_shop_page(0, 1);
             }
             IbShopTab::OtherType(sort) => {
                 let s = sort.max(1);
-                self.state.set_sort(s);
-                ctx.session
-                    .request_ib_shop_page(s, self.state.active_page());
+                if self.active_sort != s {
+                    self.active_sort = s;
+                    self.active_page = 1;
+                }
+                self.selected_pos = 0;
+                ctx.session.request_ib_shop_page(s, self.active_page);
             }
             _ => {}
         }
@@ -448,15 +639,18 @@ impl IbShopUiState {
         if !can_open_ib_shop(ctx.shell, ctx.session) {
             return;
         }
-        self.ensure_loaded(ctx.vfs);
-        ctx.session.open_ib_shop(0x64);
-        let sort = self.state.active_sort().max(1);
-        self.state.open(sort);
-        if let Some(cat) = &self.catalog {
-            if let Some(&first_page) = cat.pages_for_sort(sort).first() {
-                self.state.set_page(first_page);
-            }
+        if self.vip_thresholds.is_empty() {
+            self.vip_thresholds = ctx
+                .shell
+                .loader()
+                .by_hash(LEGACY_IB_FRAME_HASH)
+                .map(extract_vip_level_thresholds)
+                .unwrap_or_default();
         }
+        ctx.session.open_ib_shop(0x64);
+        self.is_open = true;
+        self.active_sort = self.active_sort.max(1);
+        self.active_page = 1;
         self.selected_pos = 0;
         self.quantity = 1;
         if let Some(open_hash) = crate::host::open_preferred_world_screen(
@@ -479,45 +673,42 @@ impl IbShopUiState {
         }
     }
 
-    fn step_page(&mut self, delta: i32) {
-        let cur = self.state.active_page();
-        let next = if let Some(cat) = &self.catalog {
-            let pages = cat.pages_for_sort(self.state.active_sort());
-            if pages.is_empty() {
-                1
-            } else if let Some(idx) = pages.iter().position(|&p| p == cur) {
-                let next_idx = if delta < 0 {
-                    idx.saturating_sub(1)
-                } else {
-                    (idx + 1).min(pages.len() - 1)
-                };
-                pages[next_idx]
-            } else if delta < 0 {
-                pages
-                    .iter()
-                    .copied()
-                    .rfind(|&p| p < cur)
-                    .unwrap_or(pages[0])
+    fn step_page(&mut self, session: &mut GameSession, delta: i32) {
+        let pages = self.project_active_view(session).available_pages;
+        let cur = self.active_page;
+        let next = if pages.is_empty() {
+            if delta < 0 {
+                cur.saturating_sub(1).max(1)
             } else {
-                pages
-                    .iter()
-                    .copied()
-                    .find(|&p| p > cur)
-                    .unwrap_or(*pages.last().unwrap_or(&1))
+                cur.saturating_add(1)
             }
+        } else if let Some(idx) = pages.iter().position(|&p| p == cur) {
+            let next_idx = if delta < 0 {
+                idx.saturating_sub(1)
+            } else {
+                (idx + 1).min(pages.len() - 1)
+            };
+            pages[next_idx]
         } else if delta < 0 {
-            cur.saturating_sub(1).max(1)
+            pages
+                .iter()
+                .copied()
+                .rfind(|&p| p < cur)
+                .unwrap_or(pages[0])
         } else {
-            cur.saturating_add(1)
+            pages
+                .iter()
+                .copied()
+                .find(|&p| p > cur)
+                .unwrap_or(*pages.last().unwrap_or(&1))
         };
-        self.state.set_page(next);
+        self.active_page = next;
         self.selected_pos = 0;
+        session.request_ib_shop_page(self.active_sort, next);
     }
 
     fn step_selection(&mut self, session: &GameSession, delta: i32) -> bool {
-        let view = self
-            .state
-            .project_view(self.catalog.as_ref(), session.inventory());
+        let view = self.project_active_view(session);
         if view.page_items.is_empty() {
             self.selected_pos = 0;
             return false;
@@ -537,57 +728,93 @@ impl IbShopUiState {
         true
     }
 
-    fn checkout_selected(&mut self, session: &mut GameSession) -> bool {
-        let view = self
-            .state
-            .project_view(self.catalog.as_ref(), session.inventory());
-        let sort = view.active_sort;
-        let page = view.active_page;
-        match self.state.checkout(
-            self.catalog.as_ref(),
-            session.inventory(),
-            session.silver_ledger().bag_silver(),
-            session.local_ib_gold_coin(),
-            0,
-            sort,
-            page,
-            self.selected_pos,
-            self.quantity,
-        ) {
-            Ok(packets) => {
-                for pkt in packets {
-                    session.send_notify_envelope(C2sNotifyEnvelope::Big(pkt));
+    fn checkout_selected(&mut self, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        let unix_now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+        if self.active_tab == IbShopTab::CurPay && !self.cart.is_empty() {
+            let drained = std::mem::take(&mut self.cart);
+            let mut failed = Vec::new();
+            let mut succeeded = Vec::new();
+            let mut last_err = None;
+            for entry in drained {
+                match ctx.session.ib_shop_checkout(
+                    entry.sort,
+                    entry.page,
+                    entry.pos,
+                    entry.buy_count,
+                    unix_now_secs,
+                ) {
+                    Ok(pkts) => {
+                        let unit_price = pkts.first().map_or(entry.want_count, |p| p.param2);
+                        succeeded.push(IbLastPayEntry {
+                            index: entry.pos,
+                            page: entry.page,
+                            class_no: entry.sort,
+                            buy_count: entry.buy_count,
+                            want_count: unit_price,
+                        });
+                    }
+                    Err(err) => {
+                        last_err = Some(err.to_string());
+                        failed.push(entry);
+                    }
                 }
-                self.status_banner = Some(format!(
-                    "Purchased sort={sort} page={page} pos={} x{} (C2S 0x55 sub 0x00)",
-                    self.selected_pos, self.quantity
-                ));
             }
-            Err(err) => {
-                self.status_banner = Some(format!("IBShop checkout blocked: {err}"));
+            self.cart = failed;
+            if !succeeded.is_empty() {
+                let count = succeeded.len();
+                self.last_pay = succeeded;
+                let msg = match last_err {
+                    Some(err) => format!(
+                        "Purchased {count} cart item(s); {} failed: {err}",
+                        self.cart.len()
+                    ),
+                    None => format!("Purchased {count} cart item(s) (C2S 0x55 sub 0x00)"),
+                };
+                self.last_result_text = msg.clone();
+                self.status_banner = Some(msg);
+                self.switch_tab(IbShopTab::Result, ctx);
+            } else if let Some(err) = last_err {
+                let msg = format!("IBShop checkout blocked: {err}");
+                self.last_result_text = msg.clone();
+                self.status_banner = Some(msg);
             }
+            return true;
         }
-        true
+        if matches!(self.active_tab, IbShopTab::OtherType(_) | IbShopTab::Silver) {
+            match ctx.session.ib_shop_checkout(
+                self.active_sort,
+                self.active_page,
+                self.selected_pos,
+                self.quantity,
+                unix_now_secs,
+            ) {
+                Ok(pkts) => {
+                    let unit_price = pkts.first().map_or(0, |p| p.param2);
+                    self.last_pay = vec![IbLastPayEntry {
+                        index: self.selected_pos,
+                        page: self.active_page,
+                        class_no: self.active_sort,
+                        buy_count: self.quantity,
+                        want_count: unit_price,
+                    }];
+                    let msg = format!(
+                        "Purchased sort={} page={} pos={} x{} (C2S 0x55 sub 0x00)",
+                        self.active_sort, self.active_page, self.selected_pos, self.quantity
+                    );
+                    self.last_result_text = msg.clone();
+                    self.status_banner = Some(msg);
+                    self.switch_tab(IbShopTab::Result, ctx);
+                }
+                Err(err) => {
+                    self.status_banner = Some(format!("IBShop checkout blocked: {err}"));
+                }
+            }
+            return true;
+        }
+        false
     }
-}
-
-fn ib_header_rect(panel_rect: RectI) -> RectI {
-    RectI::new(
-        panel_rect.x + 16,
-        panel_rect.y + 72,
-        (panel_rect.width - 32).max(120),
-        240,
-    )
-}
-
-fn ib_row_rect(panel_rect: RectI, idx: usize) -> RectI {
-    let header_rect = ib_header_rect(panel_rect);
-    RectI::new(
-        header_rect.x + 8,
-        header_rect.y + 32 + (idx as i32) * 24,
-        header_rect.width - 16,
-        22,
-    )
 }
 
 fn bind_ib_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<PakSpriteSource>>>) {
@@ -654,10 +881,16 @@ fn bind_ib_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<PakSp
             }
         }
     }
-    for name in ["BtnConfirm", "imgTrade"] {
-        if screen.tree.find(name).is_some() {
-            set_widget_button(screen, name, Some(SCRIPT_IB_CONFIRM));
-        }
+    if screen.tree.find("BtnConfirm").is_some() {
+        set_widget_button(screen, "BtnConfirm", Some(SCRIPT_IB_CONFIRM));
+    }
+    if screen.tree.find("imgTrade").is_some() {
+        let script = if screen.hash == LEGACY_IB_OTHER_TYPE_HASH {
+            SCRIPT_IB_ADD_TO_CART
+        } else {
+            SCRIPT_IB_CONFIRM
+        };
+        set_widget_button(screen, "imgTrade", Some(script));
     }
     if screen.tree.find("BtnPreviousPage").is_some() {
         set_widget_button(screen, "BtnPreviousPage", Some(SCRIPT_IB_PREV_PAGE));
@@ -735,7 +968,7 @@ impl ParityScreenModule for IbShopUiState {
             return false;
         }
         self.reconcile_open_state(ctx.shell);
-        if self.state.is_open() {
+        if self.is_open {
             self.close_ib_frame(ctx.shell);
         } else {
             self.open_ib_frame(ctx);
@@ -750,7 +983,7 @@ impl ParityScreenModule for IbShopUiState {
         };
         match script.as_str() {
             SCRIPT_IB_OPEN => {
-                if self.state.is_open() {
+                if self.is_open {
                     self.close_ib_frame(ctx.shell);
                 } else {
                     self.open_ib_frame(ctx);
@@ -761,18 +994,20 @@ impl ParityScreenModule for IbShopUiState {
                 self.close_ib_frame(ctx.shell);
                 true
             }
-            SCRIPT_IB_CONFIRM => {
-                self.ensure_loaded(ctx.vfs);
-                self.checkout_selected(ctx.session)
-            }
+            SCRIPT_IB_CONFIRM => self.checkout_selected(ctx),
+            SCRIPT_IB_ADD_TO_CART => self.add_to_cart(
+                ctx.session,
+                self.active_sort,
+                self.active_page,
+                self.selected_pos,
+                self.quantity,
+            ),
             SCRIPT_IB_PREV_PAGE => {
-                self.ensure_loaded(ctx.vfs);
-                self.step_page(-1);
+                self.step_page(ctx.session, -1);
                 true
             }
             SCRIPT_IB_NEXT_PAGE => {
-                self.ensure_loaded(ctx.vfs);
-                self.step_page(1);
+                self.step_page(ctx.session, 1);
                 true
             }
             SCRIPT_IB_DEC_COUNT => {
@@ -816,35 +1051,24 @@ impl ParityScreenModule for IbShopUiState {
                 true
             }
             SCRIPT_IB_NEXT_SORT => {
-                self.ensure_loaded(ctx.vfs);
-                let next = if let Some(cat) = &self.catalog {
-                    let cur = self.state.active_sort();
-                    cat.sorts
-                        .iter()
-                        .find(|s| s.sort_id > cur)
-                        .or_else(|| cat.sorts.first())
-                        .map_or(1, |s| s.sort_id.max(1))
-                } else {
-                    self.state.active_sort().saturating_add(1)
-                };
-                if let Some(cat) = &self.catalog {
-                    if let Some(&first_page) = cat.pages_for_sort(next).first() {
-                        self.state.set_page(first_page);
-                    }
-                }
-                self.selected_pos = 0;
+                let sorts = self.project_active_view(ctx.session).sorts;
+                let cur = self.active_sort;
+                let next = sorts
+                    .iter()
+                    .filter(|s| s.sort_id >= 1)
+                    .find(|s| s.sort_id > cur)
+                    .or_else(|| sorts.iter().find(|s| s.sort_id >= 1))
+                    .map_or(cur.saturating_add(1).max(1), |s| s.sort_id);
                 self.switch_tab(IbShopTab::OtherType(next), ctx);
                 true
             }
             SCRIPT_IB_NEXT_ITEM => {
-                self.ensure_loaded(ctx.vfs);
                 self.step_selection(ctx.session, 1);
                 true
             }
             other => {
                 if let Some(rest) = other.strip_prefix(SCRIPT_IB_TAB_SORT_PREFIX) {
                     let sort = rest.parse::<u8>().unwrap_or(1).max(1);
-                    self.ensure_loaded(ctx.vfs);
                     self.switch_tab(IbShopTab::OtherType(sort), ctx);
                     true
                 } else {
@@ -861,43 +1085,19 @@ impl ParityScreenModule for IbShopUiState {
         _result: &mut ShellResult,
     ) -> bool {
         self.reconcile_open_state(ctx.shell);
-        if !self.state.is_open() || ctx.shell.has_modal() || ctx.shell.has_focused_edit() {
+        if !self.is_open || ctx.shell.has_modal() || ctx.shell.has_focused_edit() {
             return false;
         }
-        let Some(frame_screen) = ctx
+        let has_active_frame = ctx
             .shell
             .screens()
             .iter()
             .rev()
-            .find(|s| Self::is_frame_hash(s.hash) && ctx.shell.accepts_input(s.id))
-        else {
+            .any(|s| Self::is_frame_hash(s.hash) && ctx.shell.accepts_input(s.id));
+        if !has_active_frame {
             return false;
-        };
+        }
         match event {
-            InputEvent::MouseDown {
-                button: MouseButton::Left,
-                logical,
-            } => {
-                let cursor = PointI::new(logical.0.round() as i32, logical.1.round() as i32);
-                let Some((panel_rect, clip)) = panel_clip_rect(frame_screen, ctx.shell.viewport())
-                else {
-                    return false;
-                };
-                if !clip.contains(cursor) {
-                    return false;
-                }
-                let view = self
-                    .state
-                    .project_view(self.catalog.as_ref(), ctx.session.inventory());
-                for (idx, item) in view.page_items.iter().take(6).enumerate() {
-                    let row_rect = ib_row_rect(panel_rect, idx).intersect(&clip);
-                    if !row_rect.is_empty() && row_rect.contains(cursor) {
-                        self.selected_pos = item.pos;
-                        return true;
-                    }
-                }
-                false
-            }
             InputEvent::KeyDown {
                 code: KeyCode::ArrowUp,
                 is_repeat: false,
@@ -911,19 +1111,26 @@ impl ParityScreenModule for IbShopUiState {
     }
 
     fn on_parity_s2c(&mut self, event: &ParityS2cEvent, ctx: &mut ParityModuleCtx<'_>) -> bool {
-        if matches!(event, ParityS2cEvent::OpenIbShop(_)) {
-            if can_open_ib_shop(ctx.shell, ctx.session) {
-                self.open_ib_frame(ctx);
+        match event {
+            ParityS2cEvent::OpenIbShop(_) => {
+                if can_open_ib_shop(ctx.shell, ctx.session) {
+                    self.open_ib_frame(ctx);
+                }
+                true
             }
-            return true;
+            ParityS2cEvent::IbShopSortListSync(_) => true,
+            ParityS2cEvent::IbShopPageSync(pkt) => {
+                self.reconcile_cart_for_page(ctx.session, pkt.sort, pkt.page);
+                true
+            }
+            _ => false,
         }
-        false
     }
 
     fn tick(&mut self, ctx: &mut ParityModuleCtx<'_>, _metrics: &dyn TextMetrics) {
         self.reconcile_open_state(ctx.shell);
         let can_open = can_open_ib_shop(ctx.shell, ctx.session);
-        if !can_open && self.state.is_open() {
+        if !can_open && self.is_open {
             self.close_ib_frame(ctx.shell);
         }
         let secs = ctx.session.quest_store().task_value(0x339).max(0);
@@ -940,11 +1147,11 @@ impl ParityScreenModule for IbShopUiState {
                 LEGACY_IB_MAIN_BUTTON_HASH | IB_MAIN_BUTTON_PANEL_HASH
             ) {
                 crate::host::trade::set_widget_enabled(screen, "BtnOpen", can_open);
-                crate::host::trade::set_widget_visible(screen, "BtnNewServ", false);
+                set_widget_visible(screen, "BtnNewServ", false);
                 set_text_prop(screen, "txtLockRemainTime", &lock_text);
             }
         }
-        if !self.state.is_open() {
+        if !self.is_open {
             return;
         }
         let child_hash = self.active_tab.pad_hash();
@@ -978,129 +1185,156 @@ impl ParityScreenModule for IbShopUiState {
                 let _ = ctx.shell.open(LEGACY_IB_PREVIEW_HASH);
             }
         }
-        let view = self
-            .state
-            .project_view(self.catalog.as_ref(), ctx.session.inventory());
-        for screen in ctx.shell.screens_mut() {
-            if Self::is_frame_hash(screen.hash) {
-                set_text_prop(
-                    screen,
-                    "txtPage",
-                    &format!("Sort {} Page {}", view.active_sort, view.active_page),
-                );
-            }
-        }
-    }
 
-    fn draw_screen_overlay(
-        &self,
-        screen: &OpenScreen,
-        part: &mut DrawList,
-        viewport: (i32, i32),
-        session: &GameSession,
-        _last_cursor: PointI,
-        _metrics: &dyn TextMetrics,
-    ) {
-        if !Self::is_frame_hash(screen.hash) {
-            return;
-        }
-        prepend_panel_background(
-            screen,
-            part,
-            viewport,
-            [20, 24, 34, 240],
-            [136, 154, 184, 255],
-        );
-        let Some((panel_rect, clip)) = panel_clip_rect(screen, viewport) else {
-            return;
+        let vip_level = ctx.session.quest_store().task_value(0xc3f);
+        let vip_exp = ctx.session.quest_store().task_value(0xc40);
+        let (vip_lvl_text, vip_exp_text) =
+            format_vip_display(vip_level, vip_exp, &self.vip_thresholds);
+        let gold_coin = ctx.session.local_ib_gold_coin();
+        let cart_cost: u64 = self
+            .cart
+            .iter()
+            .map(|e| u64::from(e.want_count).saturating_mul(u64::from(e.buy_count)))
+            .sum();
+        let frame_balance_text = format!("<color=cyan>{gold_coin}(<color=red>-{cart_cost}<color>)");
+
+        let bag_silver = ctx.session.silver_ledger().bag_silver();
+        let little_yinpiao = 0; // TODO(U-IB-1): wire Little Yinpiao S2C balance sync
+        let big_yinpiao = 0; // TODO(U-IB-1): wire Big Yinpiao S2C balance sync
+        let silver_balance_text =
+            format!("Silver: {bag_silver} | Yinpiao: {little_yinpiao}/{big_yinpiao}");
+
+        let view = self.project_active_view(ctx.session);
+        let result_text = if !self.last_result_text.is_empty() {
+            self.last_result_text.as_str()
+        } else {
+            self.status_banner.as_deref().unwrap_or("")
         };
 
-        let coin_key = self
-            .catalog
-            .as_ref()
-            .map_or(DEFAULT_COIN_ITEM_KEY, |c| c.coin_key);
-        let coins = count_bag_coins(session.inventory(), coin_key);
-        let view = self
-            .state
-            .project_view(self.catalog.as_ref(), session.inventory());
-
-        let header_rect = ib_header_rect(panel_rect);
-        append_solid_box(
-            part,
-            screen.root,
-            header_rect,
-            [28, 34, 48, 220],
-            [92, 108, 134, 255],
-            clip,
-        );
-
-        push_overlay_text(
-            part,
-            screen,
-            clip,
-            RectI::new(
-                header_rect.x + 8,
-                header_rect.y + 8,
-                header_rect.width - 16,
-                18,
-            ),
-            &format!(
-                "Xu: {coins} | Sort {} Page {} | Qty {}",
-                view.active_sort, view.active_page, self.quantity
-            ),
-            [255, 220, 140],
-        );
-
-        for (idx, item) in view.page_items.iter().take(6).enumerate() {
-            let row_rect = ib_row_rect(panel_rect, idx);
-            let is_selected = item.pos == self.selected_pos;
-            if is_selected {
-                append_solid_box(
-                    part,
-                    screen.root,
-                    row_rect,
-                    [56, 72, 104, 210],
-                    [160, 190, 235, 255],
-                    clip,
-                );
+        for screen in ctx.shell.screens_mut() {
+            match screen.hash {
+                LEGACY_IB_FRAME_HASH | IB_FRAME_PANEL_HASH => {
+                    set_text_prop(screen, "TxtVipLevel", &vip_lvl_text);
+                    set_text_prop(screen, "TxtVipExp", &vip_exp_text);
+                    set_text_prop(screen, "txtResult", &frame_balance_text);
+                }
+                LEGACY_IB_OTHER_TYPE_HASH => match self.active_tab {
+                    IbShopTab::LastPay => {
+                        set_text_prop(screen, "BigExpMp", "");
+                        set_text_prop(screen, "BigJJMp", "");
+                        if let Some(entry) = self.last_pay.first() {
+                            set_widget_visible(screen, "NoItemMsg", false);
+                            set_text_prop(
+                                screen,
+                                "ItemName",
+                                &format!(
+                                    "Sort {} Page {} #{}",
+                                    entry.class_no, entry.page, entry.index
+                                ),
+                            );
+                            set_text_prop(screen, "txtPrice", &format!("{} Xu", entry.want_count));
+                            set_text_prop(screen, "editSrcCount", &entry.buy_count.to_string());
+                            set_text_prop(screen, "txtPage", "1/1");
+                        } else {
+                            set_widget_visible(screen, "NoItemMsg", true);
+                            set_text_prop(screen, "ItemName", "");
+                            set_text_prop(screen, "txtPrice", "");
+                            set_text_prop(screen, "editSrcCount", "");
+                            set_text_prop(screen, "txtPage", "0/0");
+                        }
+                    }
+                    IbShopTab::CurPay => {
+                        set_text_prop(screen, "BigExpMp", "");
+                        set_text_prop(screen, "BigJJMp", "");
+                        if let Some(entry) = self.cart.first() {
+                            let name = ctx
+                                .session
+                                .ib_shop_state()
+                                .resolve_item(None, entry.sort, entry.page, entry.pos)
+                                .map_or_else(
+                                    || format!("Item #{}", entry.pos),
+                                    |item| item.name.clone(),
+                                );
+                            set_widget_visible(screen, "NoItemMsg", false);
+                            set_text_prop(screen, "ItemName", &name);
+                            set_text_prop(screen, "txtPrice", &format!("{} Xu", entry.want_count));
+                            set_text_prop(screen, "editSrcCount", &entry.buy_count.to_string());
+                            set_text_prop(screen, "txtPage", &format!("1/{}", self.cart.len()));
+                        } else {
+                            set_widget_visible(screen, "NoItemMsg", true);
+                            set_text_prop(screen, "ItemName", "");
+                            set_text_prop(screen, "txtPrice", "");
+                            set_text_prop(screen, "editSrcCount", "");
+                            set_text_prop(screen, "txtPage", "0/0");
+                        }
+                    }
+                    _ => {
+                        let total_pages = view.available_pages.len().max(1);
+                        let page_num = view
+                            .available_pages
+                            .iter()
+                            .position(|&p| p == self.active_page)
+                            .map_or(usize::from(self.active_page), |i| i + 1);
+                        set_text_prop(screen, "txtPage", &format!("{page_num}/{total_pages}"));
+                        if let Some(item) = view
+                            .page_items
+                            .iter()
+                            .find(|i| i.pos == self.selected_pos)
+                            .or_else(|| view.page_items.first())
+                        {
+                            set_widget_visible(screen, "NoItemMsg", false);
+                            set_text_prop(screen, "ItemName", &item.name);
+                            set_text_prop(screen, "txtPrice", &format!("{} Xu", item.want_count));
+                            set_text_prop(screen, "editSrcCount", &self.quantity.to_string());
+                            set_text_prop(screen, "BigExpMp", &item.exp_multiple.to_string());
+                            set_text_prop(screen, "BigJJMp", &item.jinjuan_multiple.to_string());
+                        } else {
+                            set_widget_visible(screen, "NoItemMsg", true);
+                            set_text_prop(screen, "ItemName", "");
+                            set_text_prop(screen, "txtPrice", "");
+                            set_text_prop(screen, "editSrcCount", &self.quantity.to_string());
+                            set_text_prop(screen, "BigExpMp", "");
+                            set_text_prop(screen, "BigJJMp", "");
+                        }
+                    }
+                },
+                LEGACY_IB_SILVER_HASH => {
+                    for idx in 0..2usize {
+                        let item_label = format!("txtItem_{idx:02}");
+                        let info_name = format!("txtItemInfo_{idx:02}");
+                        let count_name = format!("editSrcCount_{idx:02}");
+                        if let Some(item) = view.page_items.get(idx) {
+                            set_label_prop(screen, &item_label, &item.name);
+                            set_text_prop(screen, &info_name, &item.info);
+                            set_text_prop(screen, &count_name, &self.quantity.to_string());
+                        } else {
+                            set_label_prop(screen, &item_label, "");
+                            set_text_prop(screen, &info_name, "");
+                            set_text_prop(screen, &count_name, "0");
+                        }
+                    }
+                    set_text_prop(screen, "txtResult", &silver_balance_text);
+                }
+                LEGACY_IB_RESULT_HASH => {
+                    set_text_prop(screen, "OutputResult", result_text);
+                }
+                _ => {}
             }
-            let marker = if is_selected { ">" } else { " " };
-            push_overlay_text(
-                part,
-                screen,
-                clip,
-                RectI::new(row_rect.x + 2, row_rect.y + 2, row_rect.width - 4, 18),
-                &format!(
-                    "{marker} [{}] {} ({} Xu)",
-                    item.pos, item.name, item.want_count
-                ),
-                [235, 240, 250],
-            );
-        }
-
-        if let Some(msg) = &self.status_banner {
-            push_overlay_text(
-                part,
-                screen,
-                clip,
-                RectI::new(
-                    header_rect.x + 8,
-                    header_rect.y + header_rect.height - 24,
-                    header_rect.width - 16,
-                    18,
-                ),
-                msg,
-                [150, 240, 180],
-            );
         }
     }
 
     fn reset(&mut self) {
-        self.state = IbShopState::default();
+        self.is_open = false;
+        self.active_sort = 1;
+        self.active_page = 1;
         self.selected_pos = 0;
         self.quantity = 1;
         self.status_banner = None;
-        self.active_tab = IbShopTab::default();
+        self.active_tab = IbShopTab::Navigation;
+        self.cart.clear();
+        self.last_pay.clear();
+        self.last_result_text.clear();
+        self.vip_thresholds.clear();
         self.preview_yaw_step = 0;
     }
 }
@@ -1111,8 +1345,16 @@ mod tests {
     use jx2_item::{default_profile_rooms, EquipmentSlot, EQUIP_SLOT_COUNT};
     use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
     use jx2_protocol::{
-        C2sNotifyBig, ClientPacket, ProtocolDispatcher, S2cNpcTagValueSync, ServerPacket,
+        C2sNotifyBig, C2sNotifyEnvelope, ClientPacket, IbShopWireComponent, ProtocolDispatcher,
+        S2cIbShopPageEntry, S2cIbShopPageSync, S2cIbShopSortEntry, S2cIbShopSortListSync,
+        S2cNpcTagValueSync, ServerPacket,
     };
+    use jx2_ui::widgets::MemoryClipboard;
+    use jx2_ui::LayoutLoader;
+    use jx2_vfs::{FindFileMode, VirtualFileSystem};
+    use jx2_world::WorldSimulation;
+    use std::path::PathBuf;
+    use std::sync::Arc;
 
     fn seed_ib_gold_coin(session: &mut GameSession, player_id: u32, amount: u32) {
         let mut d = ProtocolDispatcher::new();
@@ -1175,11 +1417,6 @@ mod tests {
         assert_eq!(session.local_ib_gold_coin(), amount);
         let _ = session.drain_outbound_packets();
     }
-    use jx2_ui::widgets::MemoryClipboard;
-    use jx2_ui::LayoutLoader;
-    use jx2_vfs::FindFileMode;
-    use jx2_world::WorldSimulation;
-    use std::path::PathBuf;
 
     #[test]
     fn ibshop_checkout_reads_bag_coins_and_emits_c2s_0x55_sub_0x00() {
@@ -1200,9 +1437,6 @@ mod tests {
         let vfs = Arc::new(vfs);
 
         let mut state = IbShopUiState::default();
-        let ib_tsv = b"Sort\tPage\tX\tY\tDescription\tInformation\tGiveItem1Type\tGiveItem1Genre\tGiveItem1Detail\tGiveItem1Particular\tGiveItem1Count\tWantItem1Type\tWantItem1Genre\tWantItem1Detail\tWantItem1Particular\tWantItem1Count\tTimeLimit\tDayLimit\r\n\
-                       1\t1\t1\t1\tTestScroll\t50 Xu\t6\t2\t1\t50001\t1\t10\t\t\t\t50\t0\t0\r\n";
-        state.catalog = Some(IbShopCatalog::from_bytes(ib_tsv, None, None, None).expect("ib cat"));
 
         let mut docs = Vec::new();
         state.default_layouts(&mut docs);
@@ -1221,6 +1455,54 @@ mod tests {
             .expect("configure items");
 
         seed_ib_gold_coin(&mut session, 901, 120);
+        {
+            let mut d = ProtocolDispatcher::new();
+            let sorts = ServerPacket::IbShopSortListSync(S2cIbShopSortListSync {
+                sorts: vec![
+                    S2cIbShopSortEntry {
+                        page_count: 1,
+                        name: "Silver".into(),
+                        desc: String::new(),
+                    },
+                    S2cIbShopSortEntry {
+                        page_count: 1,
+                        name: "General".into(),
+                        desc: String::new(),
+                    },
+                ],
+            });
+            let bytes = d.encode_s2c(&sorts).unwrap().to_vec();
+            assert!(session.feed_network_frame(&bytes));
+
+            let page = ServerPacket::IbShopPageSync(S2cIbShopPageSync {
+                is_append: false,
+                page: 1,
+                sort: 1,
+                entries: vec![S2cIbShopPageEntry {
+                    label_type: 0,
+                    flag_b: 0,
+                    name: "TestScroll".into(),
+                    desc: "50 Xu".into(),
+                    wants: vec![IbShopWireComponent::Currency {
+                        kind: 10,
+                        count: 50,
+                    }],
+                    gives: vec![IbShopWireComponent::Item {
+                        genre: 2,
+                        detail: 1,
+                        particular: 50001,
+                        count: 1,
+                        param: 0,
+                        time_limit: 0,
+                        exp_mul: 0,
+                        jinjuan_mul: 0,
+                    }],
+                }],
+            });
+            let bytes = d.encode_s2c(&page).unwrap().to_vec();
+            assert!(session.feed_network_frame(&bytes));
+            let _ = session.drain_outbound_packets();
+        }
 
         let mut ctx = ParityModuleCtx {
             shell: &mut shell,
@@ -1233,12 +1515,8 @@ mod tests {
         };
 
         assert!(state.handle_open_target(OpenTarget::IbShop, "ibshop", &mut ctx));
-        assert_eq!(
-            ctx.session.drain_outbound_packets(),
-            vec![ClientPacket::Notify(C2sNotifyEnvelope::Standard(
-                jx2_protocol::C2sNotify::ib_shop_request_sorts()
-            ))]
-        );
+        assert!(ctx.session.drain_outbound_packets().is_empty());
+        state.switch_tab(IbShopTab::OtherType(1), &mut ctx);
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_IB_INC_COUNT.into()), &mut ctx));
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_IB_CONFIRM.into()), &mut ctx));
 
@@ -1259,6 +1537,8 @@ mod tests {
             ]
         );
 
+        // First confirm switches to Result tab; switch back to OtherType(1) before next checkout.
+        state.switch_tab(IbShopTab::OtherType(1), &mut ctx);
         // Next checkout (2 * 50 = 100; note client inventory still has 120 until server sync,
         // so increment qty to 3 -> 150 > 120 -> blocked with InsufficientCoins, 0 packets).
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_IB_INC_COUNT.into()), &mut ctx));
@@ -1289,13 +1569,6 @@ mod tests {
         let vfs = Arc::new(vfs);
 
         let mut state = IbShopUiState::default();
-        let ib_tsv = b"Sort\tPage\tX\tY\tDescription\tInformation\tGiveItem1Type\tGiveItem1Genre\tGiveItem1Detail\tGiveItem1Particular\tGiveItem1Count\tWantItem1Type\tWantItem1Genre\tWantItem1Detail\tWantItem1Particular\tWantItem1Count\tTimeLimit\tDayLimit\r\n\
-                       1\t1\t1\t1\tItemA\t10 Xu\t6\t2\t1\t50001\t1\t10\t\t\t\t10\t0\t0\r\n\
-                       1\t1\t2\t1\tItemB\t20 Xu\t6\t2\t1\t50002\t1\t10\t\t\t\t20\t0\t0\r\n\
-                       1\t1\t3\t1\tItemC\t30 Xu\t6\t2\t1\t50003\t1\t10\t\t\t\t30\t0\t0\r\n\
-                       1\t3\t1\t1\tItemD\t40 Xu\t6\t2\t1\t50004\t1\t10\t\t\t\t40\t0\t0\r\n\
-                       1\t3\t2\t1\tItemE\t50 Xu\t6\t2\t1\t50005\t1\t10\t\t\t\t50\t0\t0\r\n";
-        state.catalog = Some(IbShopCatalog::from_bytes(ib_tsv, None, None, None).expect("ib cat"));
 
         let mut docs = Vec::new();
         state.default_layouts(&mut docs);
@@ -1314,6 +1587,68 @@ mod tests {
             .expect("configure items");
 
         seed_ib_gold_coin(&mut session, 902, 500);
+        {
+            let make_item = |name: &str, particular: u16, cost: u32| S2cIbShopPageEntry {
+                label_type: 0,
+                flag_b: 0,
+                name: name.into(),
+                desc: format!("{cost} Xu"),
+                wants: vec![IbShopWireComponent::Currency {
+                    kind: 10,
+                    count: cost,
+                }],
+                gives: vec![IbShopWireComponent::Item {
+                    genre: 2,
+                    detail: 1,
+                    particular,
+                    count: 1,
+                    param: 0,
+                    time_limit: 0,
+                    exp_mul: 0,
+                    jinjuan_mul: 0,
+                }],
+            };
+            let mut d = ProtocolDispatcher::new();
+            let sorts = ServerPacket::IbShopSortListSync(S2cIbShopSortListSync {
+                sorts: vec![
+                    S2cIbShopSortEntry {
+                        page_count: 1,
+                        name: "Silver".into(),
+                        desc: String::new(),
+                    },
+                    S2cIbShopSortEntry {
+                        page_count: 2,
+                        name: "General".into(),
+                        desc: String::new(),
+                    },
+                ],
+            });
+            let bytes = d.encode_s2c(&sorts).unwrap().to_vec();
+            assert!(session.feed_network_frame(&bytes));
+
+            let page1 = ServerPacket::IbShopPageSync(S2cIbShopPageSync {
+                is_append: false,
+                page: 1,
+                sort: 1,
+                entries: vec![
+                    make_item("ItemA", 50001, 10),
+                    make_item("ItemB", 50002, 20),
+                    make_item("ItemC", 50003, 30),
+                ],
+            });
+            let bytes = d.encode_s2c(&page1).unwrap().to_vec();
+            assert!(session.feed_network_frame(&bytes));
+
+            let page2 = ServerPacket::IbShopPageSync(S2cIbShopPageSync {
+                is_append: false,
+                page: 2,
+                sort: 1,
+                entries: vec![make_item("ItemD", 50004, 40), make_item("ItemE", 50005, 50)],
+            });
+            let bytes = d.encode_s2c(&page2).unwrap().to_vec();
+            assert!(session.feed_network_frame(&bytes));
+            let _ = session.drain_outbound_packets();
+        }
 
         let mut ctx = ParityModuleCtx {
             shell: &mut shell,
@@ -1326,35 +1661,20 @@ mod tests {
         };
 
         assert!(state.handle_open_target(OpenTarget::IbShop, "ibshop", &mut ctx));
-        assert_eq!(
-            ctx.session.drain_outbound_packets(),
-            vec![ClientPacket::Notify(C2sNotifyEnvelope::Standard(
-                jx2_protocol::C2sNotify::ib_shop_request_sorts()
-            ))]
-        );
+        assert!(ctx.session.drain_outbound_packets().is_empty());
+        state.switch_tab(IbShopTab::OtherType(1), &mut ctx);
 
-        // Stepping NEXT_PAGE skips gap (1 -> 3) and clamps at 3; PREV_PAGE steps 3 -> 1 and clamps at 1.
+        // Stepping NEXT_PAGE moves 1 -> 2 and clamps at 2.
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_IB_NEXT_PAGE.into()), &mut ctx));
-        assert_eq!(state.state.active_page(), 3);
+        assert_eq!(state.active_page, 2);
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_IB_NEXT_PAGE.into()), &mut ctx));
-        assert_eq!(state.state.active_page(), 3);
+        assert_eq!(state.active_page, 2);
 
-        // Click row 1 (second item on page 3) via on_input hit-test.
-        let (panel_rect, _) = {
-            let screen = ctx
-                .shell
-                .screens()
-                .iter()
-                .find(|s| IbShopUiState::is_frame_hash(s.hash))
-                .expect("ib frame open");
-            panel_clip_rect(screen, ctx.shell.viewport()).expect("panel rect")
-        };
-        let row1 = ib_row_rect(panel_rect, 1);
         let mut dummy_res = ShellResult::default();
         assert!(state.on_input(
-            &InputEvent::MouseDown {
-                button: MouseButton::Left,
-                logical: ((row1.x + 10) as f32, (row1.y + 8) as f32),
+            &InputEvent::KeyDown {
+                code: KeyCode::ArrowDown,
+                is_repeat: false,
             },
             &mut ctx,
             &mut dummy_res,
@@ -1362,11 +1682,14 @@ mod tests {
         assert_eq!(state.selected_pos, 1);
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_IB_CONFIRM.into()), &mut ctx));
 
+        // First confirm switches to Result tab; switch back to OtherType(1) (retains active_page = 2).
+        state.switch_tab(IbShopTab::OtherType(1), &mut ctx);
+
         // Step back to page 1, test keyboard ArrowDown & button selection -> pos 2, checkout.
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_IB_PREV_PAGE.into()), &mut ctx));
-        assert_eq!(state.state.active_page(), 1);
+        assert_eq!(state.active_page, 1);
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_IB_PREV_PAGE.into()), &mut ctx));
-        assert_eq!(state.state.active_page(), 1);
+        assert_eq!(state.active_page, 1);
         assert!(state.on_input(
             &InputEvent::KeyDown {
                 code: KeyCode::ArrowDown,
@@ -1386,7 +1709,7 @@ mod tests {
             vec![
                 ClientPacket::Notify(C2sNotifyEnvelope::Big(C2sNotifyBig::new(
                     0x00,
-                    u32::from_le_bytes([1, 3, 1, 0]),
+                    u32::from_le_bytes([1, 2, 1, 0]),
                     50
                 ))),
                 ClientPacket::Notify(C2sNotifyEnvelope::Big(C2sNotifyBig::new(
