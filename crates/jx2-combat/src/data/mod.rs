@@ -1,4 +1,5 @@
 pub mod missile_def;
+pub mod skill_adjust;
 pub mod skill_def;
 pub mod skill_level;
 pub mod skill_state_title;
@@ -6,6 +7,9 @@ pub mod skill_tooltip;
 pub mod special_state;
 
 pub use missile_def::{MissileDef, MissileResDef, MissileTable};
+pub use skill_adjust::{
+    SkillAdjustAttriType, SkillAdjustEntry, SkillAdjustTable, DAMAGE_ATTRIB_NAMES,
+};
 pub use skill_def::{
     resolve_combat_sound_path, resolve_skill_ani_name, FollowingSkillLink, SkillChainResolution,
     SkillChainStep, SkillCombatRow, SkillDef, SkillResourceEntry, SkillReverseLinks, SkillSfxSlot,

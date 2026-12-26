@@ -17,11 +17,12 @@ pub use data::missile_def::{MissileDef, MissileResDef, MissileTable};
 pub use data::{
     eval_link, format_skill_tooltip, format_skill_tooltip_with_context, resolve_combat_sound_path,
     resolve_level_from_script, resolve_level_from_script_with_vfs, resolve_skill_ani_name,
-    CurveKind, CurvePoint, FollowingSkillLink, MagicFactorEntry, SkillChainResolution,
-    SkillChainStep, SkillCombatRow, SkillDef, SkillLevelData, SkillResourceEntry,
-    SkillReverseLinks, SkillSfxSlot, SkillSoundSlot, SkillStateTitleTable, SkillTable,
-    SkillTooltipPlayerContext, SpecialStateAttrib, SpecialStateEntry, SpecialStateTable,
-    COMBAT_SOUND_PREFIX_GBK, COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
+    CurveKind, CurvePoint, FollowingSkillLink, MagicFactorEntry, SkillAdjustAttriType,
+    SkillAdjustEntry, SkillAdjustTable, SkillChainResolution, SkillChainStep, SkillCombatRow,
+    SkillDef, SkillLevelData, SkillResourceEntry, SkillReverseLinks, SkillSfxSlot, SkillSoundSlot,
+    SkillStateTitleTable, SkillTable, SkillTooltipPlayerContext, SpecialStateAttrib,
+    SpecialStateEntry, SpecialStateTable, COMBAT_SOUND_PREFIX_GBK, COMMON_MOVEMENT_SKILL_HASH,
+    DAMAGE_ATTRIB_NAMES, SKILL_BRANCH_HASHES,
 };
 pub use error::CombatError;
 pub use feedback::{
