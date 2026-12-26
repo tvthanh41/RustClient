@@ -297,3 +297,20 @@ Disassembly of `KProtocolProcess` handler `0x004ed9d0..0x004edb58` (jump table `
 | `8` | `0x4eda76 -> 0x455f20` | `50` | `+0x06` `char[32]` item_or_sender, `+0x26` `u32`, `+0x2a` `u32`, `+0x2e` `u32` | `TakeOutAttachmentResult` (`vtbl+0x48`) |
 | `10` | `0x4edab2 -> 0x4560a0` | `50` | `+0x06` `char[32]` info, `+0x26` `u32`, `+0x2a` `u32`, `+0x2e` `u32` | `DeleteMailResult` (`vtbl+0x34`) |
 | `4, 6, 7, 9` (or `0` / `>10`) | `0x4edb2a` (`ret 8`) | `>= 6` | Ignored | Client no-op (C2S-only ops) |
+
+
+---
+
+## Addendum (2026-12-26) — TASK-05-16-03 Decision: `S2C 0xa4` 3-Value Layout & `CharmState` Compatibility (Option a)
+
+- **Decision (chosen by user delegation on 2026-12-26):** **Option (a)** — type `S2cPlayerCharmSync` (`0xa4`, fixed 29 B) per §1 Claim 5's verified layout (`values: [i32; 3]` at `+0x01/+0x05/+0x09`, `reserved: [u8; 8]` at `+0x0d..+0x14` skipped by `0x0053d2d0`, `charm: i32` at `+0x15`, `tail_value: i32` at `+0x19`), **superseding** `character-progression-systems-parity.md` §1/§1.1's 5-category layout.
+- **Binary confirmation (observed in `C:\Users\Thanh\AppData\Local\Temp\z_unpacked.exe`, SHA-256 `83ba1862…`):**
+  - `0x0053d313` loops `0..3` over the 3 values via `0x53cf60` (`idx >= 3` rejected at `0x0053d5c0`); `0x0053d3e4` exports only 3 slots.
+  - `+0x0d..+0x14` (8 bytes) is skipped by `0x0053d2d0` and is therefore wire padding (`reserved`), never charm categories.
+  - `+0x15` (`charm` field) is clamped by `0x0053d060` to `0..=0x05f5_e0ff` (`99_999_999`) before being stored/read as `KPlayerCharm` total charm (`entity.charm`).
+  - `+0x19` (`tail_value`) is clamped by `0x0053d120` to `0..=9_999` (`rank`).
+- **Compatibility shim & `TASK-11-10-02` reconciliation:**
+  - `categories() -> [u32; 5]` is **retained** so `CharmState { categories: [u32; 5], total, rank }`, `WorldState::local_charm_state()`, `TASK-11-10-03`, and `TASK-15-41-02` remain source-compatible, but returns `[clamped(values[0]), clamped(values[1]), clamped(values[2]), 0, 0]` — indices `3..5` are **always `0`** (never populated from `reserved`).
+  - `WorldState` handler `on_player_charm_sync` **keeps** `world.set_local_charm_state(...)` and `entity.charm = state.total as i32` (clamped `0..=99_999_999`) from `TASK-11-10-02`. It does **NOT** call `set_local_reborn_attr_tails` (superseded by `TASK-11-10-02`), nor write raw `p.charm` to `entity.charm`.
+  - STOP-condition override authorized for `crates/jx2-protocol/tests/character_progression_codecs_tests.rs` and `crates/jx2-world/tests/character_progression_sync_tests.rs` (plus `network_sync_tests.rs`), which are updated to assert `values` and `[0, 0]` tail categories.
+- **Impact / review note if future issues arise:** Downstream UI (`TASK-15-41-02` `DetailView_txtPoint` formatting `c[0]/c[1]/c[2]/c[3]/c[4]`) will display `.../0/0` for the last two slots — accurate to the binary's 3-value `KPlayerCharm` model. If `TASK-15-41-02` or another UI later wants to drop the 2 trailing zero columns and shrink `CharmState`/`categories()` to `[u32; 3]`, that is a separate deliberate UI/API cleanup (`Option (b)` deferred to avoid churning completed `TASK-11-10` code and downstream task docs in this slice).

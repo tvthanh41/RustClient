@@ -151,3 +151,11 @@ Inspection of the 22 progression config tables in `D:\Games\Volam\Client-2021-Of
    - `reputation.txt` (`0x6d556177`): **0 header rows** — every non-empty line at 0-based index `rank` (`0..=15`) is a TCVN3 rank title.
    - `reputationlevellimit.txt` (`0x2f31d345`): 24/99 data rows have empty cap cells — levels `76..=80` leave col `2` (`MaxFactionReputation`) blank, and levels `81..=99` leave both col `1` (`MaxReputation`) and col `2` (`MaxFactionReputation`) blank.
 5. **TCVN3 raw-byte splitting:** Vietnamese string columns in these TSV tables use TCVN3 bytes (`0x80..=0xFF`); split raw `load_tab_bytes_from_vfs` `&[u8]` on `b'\n'` and `b'\t'` before decoding text cells with `tcvn3_to_utf8` (never run `String::from_utf8_lossy` on the whole buffer).
+
+
+---
+
+## Addendum (2026-12-26) — Correction: `S2C 0xa4` Charm Has 3 Value Slots, Not 5 (Superseded Layout)
+
+- **Correction:** Earlier claims in §1 / §1.1 of this file that `S2C 0xa4` (`KPlayerCharm`, `0x0053d2d0`) carries **5** category scores across `+0x01..+0x14` are **disproven** by direct disassembly of `z_unpacked.exe` (`0x0053d313` loops `0..3`, `0x0053d5c0` rejects `idx >= 3`, `0x0053d3e4` exports only 3 slots) and superseded by `s2c-opcode-and-opaque-tail-parity.md` §1 Claim 5 and **Addendum (2026-12-26)**.
+- **Resolved state (Option (a)):** `S2cPlayerCharmSync` fields are `values: [i32; 3]`, `reserved: [u8; 8]` (`+0x0d..+0x14`, skipped by the binary), `charm: i32` (`+0x15` total charm), and `tail_value: i32` (`+0x19` rank). `categories()` / `CharmState::categories` remain `[u32; 5]` only as a temporary compatibility shim with `[3..5] == 0`. See `s2c-opcode-and-opaque-tail-parity.md` Addendum (2026-12-26) for the full decision and future UI review notes.
