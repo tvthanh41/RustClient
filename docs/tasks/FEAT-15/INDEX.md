@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 156 | 102 | 0 | 54 |
+| 156 | 103 | 0 | 53 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -102,7 +102,7 @@
 | [TASK-15-24-25](Task-15-24-25.md) | Return to Login screen and tear down world shell on ExitToSelGame | [x] Completed | [TASK-15-24-02](Task-15-24-02.md), [TASK-15-12-02](Task-15-12-02.md) |
 | [TASK-15-24-26](Task-15-24-26.md) | Wire legacy KUiPlayerBar bottom HUD shortcuts for F3, F4, F5, F11, and System Menu | [x] Completed | [TASK-15-24-25](Task-15-24-25.md) |
 | [TASK-15-24-27](Task-15-24-27.md) | Hide Party HUD when Trade, F5 Skills, F11 Quest Log, or World Map is open | [x] Completed | [TASK-15-24-26](Task-15-24-26.md) |
-| [TASK-15-25](Task-15-25.md) | Spawn KUiIbMainButton (0xafbd6ec0) on world entry with CanOpenIbShop gating and fix Open("equipshop") routing | [ ] Planned | [TASK-14-09-03](../FEAT-14/Task-14-09-03.md) |
+| [TASK-15-25](Task-15-25.md) | Spawn KUiIbMainButton (0xafbd6ec0) on world entry with CanOpenIbShop gating and fix Open("equipshop") routing | [x] Completed | [TASK-14-09-03](../FEAT-14/Task-14-09-03.md) |
 | [TASK-15-26-01](Task-15-26-01.md) | Mount legacy KUiIbFrame (0x7049267f) with [MainHead] normalization and child-pad switching (Nav, Silver, OtherType, Result, Preview shell) | [ ] Planned | [TASK-15-25](Task-15-25.md) |
 | [TASK-15-26-02](Task-15-26-02.md) | Bind live IBShop PAK widgets, on_parity_s2c (S2C 0x74/0x71), VIP/balances, Cart & [IbLastPay] persistence, and remove synthetic overlay | [ ] Planned | [TASK-15-26-01](Task-15-26-01.md) |
 | [TASK-15-27-01](Task-15-27-01.md) | Fix KUiInteractiveBar 14-button layout, visibility (BntJiaoHu/BntJiaoHu8/BntJiaoHu9), BtnJXDailyGuide/BntStateChess bindings, and BntJiaoHu10 Help collision | [x] Completed | — |

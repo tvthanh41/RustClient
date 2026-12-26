@@ -151,6 +151,7 @@ pub use crate::minimap::{
 pub use crate::world_map::{LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH};
 pub use chat::{ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH, NEWS_MARQUEE_DRAW_TAG};
 pub use guild::LEGACY_GUILD_PANEL_HASH;
+pub use ib_shop::LEGACY_IB_MAIN_BUTTON_HASH;
 pub use party::{LEGACY_PARTY_HUD_HASH, LEGACY_PARTY_PANEL_HASH, PARTY_HUD_TOOLTIP_DRAW_TAG};
 pub use player_interact::PLAYER_SOCIAL_MENU_DRAW_TAG;
 pub use quest_log::{
@@ -1267,6 +1268,7 @@ fn is_persistent_world_hud(hash: u32) -> bool {
                 | world_huds::LEGACY_SYSTEM_STATUS_HASH
                 | world_huds::LEGACY_GATHER_PROGRESS_HASH
                 | world_huds::LEGACY_INTERACTIVE_BAR_HASH
+                | ib_shop::LEGACY_IB_MAIN_BUTTON_HASH
         )
 }
 
@@ -1641,6 +1643,30 @@ fn ensure_persistent_hud_open(
     }
 }
 
+fn open_storage_lock_modal(
+    shell: &mut DawnUiShell,
+    world: &mut WorldItems,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    audio: Option<&WorldAudioDirector>,
+) {
+    world.storage_ui.modal_status_banner = None;
+    let storage_view = world.session.storage_panel_view();
+    let legacy_hash = if !storage_view.has_password() {
+        storage::LEGACY_STORAGE_PW_SET_HASH
+    } else {
+        storage::LEGACY_STORAGE_PW_ASK_HASH
+    };
+    let _ = open_preferred_world_screen(
+        shell,
+        pak_source,
+        audio,
+        legacy_hash,
+        storage::STORAGE_PASSWORD_MODAL_HASH,
+        true,
+    );
+    storage::clear_password_modal_inputs(shell);
+}
+
 fn ensure_quickbar_open(
     shell: &mut DawnUiShell,
     pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
@@ -1653,6 +1679,7 @@ fn ensure_quickbar_open(
     ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_SYSTEM_STATUS_HASH);
     ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_GATHER_PROGRESS_HASH);
     ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_INTERACTIVE_BAR_HASH);
+    ensure_persistent_hud_open(shell, pak_source, ib_shop::LEGACY_IB_MAIN_BUTTON_HASH);
     if let Some(hud) = shell
         .screens_mut()
         .iter_mut()
@@ -3364,6 +3391,12 @@ impl ScreenHost {
                 .session
                 .push_system_message(format!("Disconnected: {reason}"));
         }
+    }
+
+    pub fn can_open_ib_shop(&self) -> bool {
+        self.world
+            .as_ref()
+            .is_some_and(|w| ib_shop::can_open_ib_shop(&self.shell, &w.session))
     }
 
     pub fn return_to_login_from_world(&mut self) {
@@ -7494,22 +7527,12 @@ impl ScreenHost {
                                         close_all_storage_silver_modals(&mut self.shell);
                                     }
                                     storage::StorageClickOutcome::OpenLockModal => {
-                                        world.storage_ui.modal_status_banner = None;
-                                        let storage_view = world.session.storage_panel_view();
-                                        let legacy_hash = if !storage_view.has_password() {
-                                            storage::LEGACY_STORAGE_PW_SET_HASH
-                                        } else {
-                                            storage::LEGACY_STORAGE_PW_ASK_HASH
-                                        };
-                                        let _ = open_preferred_world_screen(
+                                        open_storage_lock_modal(
                                             &mut self.shell,
+                                            world,
                                             self.pak_source.as_ref(),
                                             self.audio.as_ref(),
-                                            legacy_hash,
-                                            storage::STORAGE_PASSWORD_MODAL_HASH,
-                                            true,
                                         );
-                                        storage::clear_password_modal_inputs(&mut self.shell);
                                     }
                                     storage::StorageClickOutcome::OpenPasswordModal => {
                                         world.storage_ui.modal_status_banner = None;
@@ -10327,6 +10350,7 @@ impl ScreenHost {
                     | world_huds::SCRIPT_INTERACTIVE_PARTY
                     | world_huds::SCRIPT_INTERACTIVE_STALL
                     | world_huds::SCRIPT_INTERACTIVE_WHISPER
+                    | ib_shop::SCRIPT_IB_LOCK_STORE
             ) || skill_screen::SCRIPT_F5_TABS.contains(&s)
         };
         let mut pending_script_cmds: Vec<ScriptHostCommand> = Vec::new();
@@ -11179,6 +11203,14 @@ impl ScreenHost {
                             &format!("/{name} "),
                         );
                     }
+                }
+                ib_shop::SCRIPT_IB_LOCK_STORE => {
+                    open_storage_lock_modal(
+                        &mut self.shell,
+                        world,
+                        self.pak_source.as_ref(),
+                        self.audio.as_ref(),
+                    );
                 }
                 _ => {}
             }

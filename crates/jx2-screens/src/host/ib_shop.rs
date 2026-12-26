@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::keycodes::KeyCode;
-use jx2_app::{count_bag_coins, GameSession, GameSessionParityExt, IbShopState};
+use jx2_app::{count_bag_coins, GameSession, GameSessionParityExt, IbShopState, ParityS2cEvent};
 use jx2_item::{IbShopCatalog, DEFAULT_COIN_ITEM_KEY};
 use jx2_protocol::C2sNotifyEnvelope;
 use jx2_ui::render::{append_solid_box, PakSpriteSource};
@@ -34,6 +34,7 @@ pub(crate) const IB_FRAME_PANEL_HASH: u32 = 0x4A58_3620;
 pub(crate) const IB_MAIN_BUTTON_PANEL_HASH: u32 = 0x4A58_3621;
 
 const SCRIPT_IB_OPEN: &str = "__jx2_ib_open()";
+pub(crate) const SCRIPT_IB_LOCK_STORE: &str = "__jx2_ib_lock_store()";
 const SCRIPT_IB_CLOSE: &str = "__jx2_ib_close()";
 const SCRIPT_IB_CONFIRM: &str = "__jx2_ib_confirm()";
 const SCRIPT_IB_PREV_PAGE: &str = "__jx2_ib_prev_page()";
@@ -78,6 +79,40 @@ impl Default for IbShopUiState {
             status_banner: None,
         }
     }
+}
+
+/// Legacy `CanOpenIbShop` (`z_unpacked.exe 0x0066c0c0..0x0066c127`).
+/// See `docs/evidence/ibshop-end-to-end-parity.md` §3.1.
+pub(crate) fn can_open_ib_shop(shell: &DawnUiShell, session: &GameSession) -> bool {
+    let blocked_by_screen = shell.screens().iter().any(|s| {
+        jx2_ui::is_f4_screen_hash(s.hash)
+            || crate::host::shop::is_shop_panel_hash(s.hash)
+            || crate::host::storage::is_storage_panel_hash(s.hash)
+            || crate::host::stall::is_stall_manage_hash(s.hash)
+            || crate::host::stall::is_stall_buy_hash(s.hash)
+            || matches!(
+                s.hash,
+                crate::host::bounty::LEGACY_DICE_HASH | crate::host::bounty::LEGACY_DICE_FRAME_HASH
+            )
+        // TODO(FEAT-15-44): add KUiInformation2 (提示2.ini) & Roll/Loot (滚动选择界面.ini) hashes once wired.
+    });
+    if blocked_by_screen {
+        return false;
+    }
+    let blocked_by_player = session
+        .sim
+        .world
+        .local_player
+        .and_then(|key| session.sim.world.get(key))
+        .is_some_and(|ent| {
+            matches!(
+                ent.doing,
+                jx2_world::NpcDoing::Death
+                    | jx2_world::NpcDoing::Corpse
+                    | jx2_world::NpcDoing::Stall
+            )
+        });
+    !blocked_by_player
 }
 
 impl IbShopUiState {
@@ -135,7 +170,11 @@ impl IbShopUiState {
     }
 
     fn open_ib_frame(&mut self, ctx: &mut ParityModuleCtx<'_>) {
+        if !can_open_ib_shop(ctx.shell, ctx.session) {
+            return;
+        }
         self.ensure_loaded(ctx.vfs);
+        ctx.session.open_ib_shop(0x64);
         let sort = self.state.active_sort().max(1);
         self.state.open(sort);
         if let Some(cat) = &self.catalog {
@@ -287,6 +326,10 @@ fn bind_ib_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<PakSp
     if screen.tree.find("BtnOpen").is_some() {
         set_widget_button(screen, "BtnOpen", Some(SCRIPT_IB_OPEN));
     }
+    if screen.tree.find("BtnLockStore").is_some() {
+        set_widget_button(screen, "BtnLockStore", Some(SCRIPT_IB_LOCK_STORE));
+    }
+    crate::host::trade::set_widget_visible(screen, "BtnNewServ", false);
     if screen.tree.find("BtnClose").is_some() {
         set_widget_button(screen, "BtnClose", Some(SCRIPT_IB_CLOSE));
     }
@@ -357,10 +400,10 @@ impl ParityScreenModule for IbShopUiState {
     fn handle_open_target(
         &mut self,
         target: OpenTarget,
-        raw_target: &str,
+        _raw_target: &str,
         ctx: &mut ParityModuleCtx<'_>,
     ) -> bool {
-        if target != OpenTarget::IbShop || raw_target.trim().eq_ignore_ascii_case("equipshop") {
+        if target != OpenTarget::IbShop {
             return false;
         }
         self.reconcile_open_state(ctx.shell);
@@ -498,8 +541,40 @@ impl ParityScreenModule for IbShopUiState {
         }
     }
 
+    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        if matches!(event, ParityS2cEvent::OpenIbShop(_)) {
+            if can_open_ib_shop(ctx.shell, ctx.session) {
+                self.open_ib_frame(ctx);
+            }
+            return true;
+        }
+        false
+    }
+
     fn tick(&mut self, ctx: &mut ParityModuleCtx<'_>, _metrics: &dyn TextMetrics) {
         self.reconcile_open_state(ctx.shell);
+        let can_open = can_open_ib_shop(ctx.shell, ctx.session);
+        if !can_open && self.state.is_open() {
+            self.close_ib_frame(ctx.shell);
+        }
+        let secs = ctx.session.quest_store().task_value(0x339).max(0);
+        let plus = ctx.session.quest_store().task_value(0x33b) != 0;
+        let (h, m, s) = (secs / 3600, (secs % 3600) / 60, secs % 60);
+        let lock_text = if plus {
+            format!("+{h:02}:{m:02}:{s:02}")
+        } else {
+            format!("{h:02}:{m:02}:{s:02}")
+        };
+        for screen in ctx.shell.screens_mut() {
+            if matches!(
+                screen.hash,
+                LEGACY_IB_MAIN_BUTTON_HASH | IB_MAIN_BUTTON_PANEL_HASH
+            ) {
+                crate::host::trade::set_widget_enabled(screen, "BtnOpen", can_open);
+                crate::host::trade::set_widget_visible(screen, "BtnNewServ", false);
+                set_text_prop(screen, "txtLockRemainTime", &lock_text);
+            }
+        }
         if !self.state.is_open() {
             return;
         }
@@ -756,6 +831,12 @@ mod tests {
         };
 
         assert!(state.handle_open_target(OpenTarget::IbShop, "ibshop", &mut ctx));
+        assert_eq!(
+            ctx.session.drain_outbound_packets(),
+            vec![ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+                jx2_protocol::C2sNotify::ib_shop_request_sorts()
+            ))]
+        );
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_IB_INC_COUNT.into()), &mut ctx));
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_IB_CONFIRM.into()), &mut ctx));
 
@@ -843,6 +924,12 @@ mod tests {
         };
 
         assert!(state.handle_open_target(OpenTarget::IbShop, "ibshop", &mut ctx));
+        assert_eq!(
+            ctx.session.drain_outbound_packets(),
+            vec![ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+                jx2_protocol::C2sNotify::ib_shop_request_sorts()
+            ))]
+        );
 
         // Stepping NEXT_PAGE skips gap (1 -> 3) and clamps at 3; PREV_PAGE steps 3 -> 1 and clamps at 1.
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_IB_NEXT_PAGE.into()), &mut ctx));

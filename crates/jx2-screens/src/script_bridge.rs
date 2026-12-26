@@ -236,7 +236,6 @@ const OPEN_TARGET_TABLE: &[(&str, OpenTarget)] = &[
     ("ibshop", OpenTarget::IbShop),
     ("ib", OpenTarget::IbShop),
     ("shop", OpenTarget::IbShop),
-    ("equipshop", OpenTarget::IbShop),
     ("newshop", OpenTarget::IbShop),
     ("treasure", OpenTarget::IbShop),
     ("gacha", OpenTarget::IbShop),
