@@ -212,6 +212,7 @@ fn build_synthetic_vfs(root: &Path) -> Arc<VirtualFileSystem> {
 
     let sound_list_txt = concat!(
         "[Ui]\r\n",
+        "0=\\Sound\\sound_i001.wav\r\n",
         "1=\\Sound\\sound_i014.wav\r\n",
         "2=\\Sound\\sound_i002.wav\r\n",
     )
@@ -284,6 +285,7 @@ fn build_synthetic_vfs(root: &Path) -> Arc<VirtualFileSystem> {
         (hash_bytes(br"\settings\sound_list.txt"), sound_list_txt),
         // `\ui\杂烩.ini` in raw GBK bytes (hash 0x7a1db3e6).
         (hash_bytes(b"\\ui\\\xd4\xd3\xbb\xe2.ini"), title_music_ini),
+        (hash_bytes(br"\Sound\sound_i001.wav"), sfx_wav.clone()),
         (hash_bytes(br"\Sound\sound_i014.wav"), sfx_wav.clone()),
         (hash_bytes(br"\Sound\sound_i002.wav"), sfx_wav),
         (hash_bytes(br"\music\title.wav"), bgm_wav.clone()),
@@ -1033,7 +1035,7 @@ fn full_playable_runtime_loop_e2e_synthetic_vfs_and_mock_audio() {
         "PickNearest must close distance to <= 200 MPS across ticks (ticks={space_approach_ticks}, initial={initial_space_dist}, final={final_space_dist})"
     );
 
-    // Phase 3d: UI click consumption, [Ui] 2 SFX playback, and voice/clip cleanup.
+    // Phase 3d: UI click consumption, [Ui] 0 SFX playback, and voice/clip cleanup.
     let _ = host.world_session_mut().unwrap().drain_outbound_packets();
     let hud_btn_pos = (16.0 + 12.0 + 40.0, 16.0 + 12.0 + 16.0);
     let ui_down = host.handle_input(&left_down(hud_btn_pos), now_ms, &metrics);
@@ -1047,8 +1049,8 @@ fn full_playable_runtime_loop_e2e_synthetic_vfs_and_mock_audio() {
         "clicking UI window must emit zero world move packets"
     );
     assert!(
-        audio.borrow_mut().is_sfx_playing(r"\Sound\sound_i002.wav"),
-        "clicking UI button must play [Ui] 2 SFX"
+        audio.borrow_mut().is_sfx_playing(r"\Sound\sound_i001.wav"),
+        "clicking UI button must play [Ui] 0 SFX"
     );
     assert!(audio.borrow().sfx().active_voices() >= 1);
     assert!(audio.borrow().sfx().bank().pinned_count() >= 1);
