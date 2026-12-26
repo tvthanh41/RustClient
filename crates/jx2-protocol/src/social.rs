@@ -848,6 +848,91 @@ impl DecodePacket for C2sPlayerSelectResult {
     }
 }
 
+/// Classification of a `C2S 0x26` (`C2S_Notify`) sub-opcode in `SO2GameSvrD 0x006648f8` (jump table `0x013ab0c0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum C2sNotifySubKind {
+    /// Server default no-op (`0x09, 0x0a, 0x0b, 0x13`).
+    ServerNoOp,
+    /// Decoded by a dedicated struct (`0x00, 0x02, 0x04, 0x0c, 0x10..=0x12`).
+    DedicatedStruct,
+    /// Named `C2sNotify` constant/builder with live production caller or `TASK-05-14-01` IBShop coverage.
+    MappedNotify,
+    /// Active server case (`77` slots) whose domain/UI caller belongs to downstream `R-07..R-18B`.
+    ActiveUnwired,
+}
+
+/// Validated `C2S 0x26` (`C2S_Notify`) sub-opcode (`0x00..=0x6e`, `111` slots; `SO2GameSvrD 0x006648f8`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct C2sNotifySubOpcode(u8);
+
+impl C2sNotifySubOpcode {
+    pub const COUNT: usize = 111;
+    pub const MAX_RAW: u8 = 0x6e;
+    #[must_use]
+    #[inline]
+    pub const fn raw(self) -> u8 {
+        self.0
+    }
+    /// Iterates all `111` valid sub-opcodes (`0x00..=0x6e`) in ascending order.
+    pub fn all() -> impl ExactSizeIterator<Item = Self> {
+        (0..=Self::MAX_RAW).map(Self)
+    }
+    /// Classifies this sub-opcode (`4` no-ops, `7` dedicated structs, `23` mapped, `77` active unwired).
+    #[must_use]
+    #[inline]
+    pub const fn kind(self) -> C2sNotifySubKind {
+        match self.0 {
+            0x09 | 0x0a | 0x0b | 0x13 => C2sNotifySubKind::ServerNoOp,
+            0x00 | 0x02 | 0x04 | 0x0c | 0x10..=0x12 => C2sNotifySubKind::DedicatedStruct,
+            0x03
+            | 0x06
+            | 0x07
+            | 0x0d
+            | 0x0e
+            | 0x0f
+            | 0x14
+            | 0x21
+            | 0x23
+            | 0x2b..=0x2d
+            | 0x33
+            | 0x3f..=0x42
+            | 0x48
+            | 0x49
+            | 0x4c
+            | 0x4d
+            | 0x50
+            | 0x67 => C2sNotifySubKind::MappedNotify,
+            _ => C2sNotifySubKind::ActiveUnwired,
+        }
+    }
+    #[must_use]
+    #[inline]
+    pub const fn is_active(self) -> bool {
+        !matches!(self.kind(), C2sNotifySubKind::ServerNoOp)
+    }
+    /// Builds a 6-byte `C2sNotify` frame `[0x26, sub_opcode, param_le..]`.
+    #[must_use]
+    #[inline]
+    pub const fn build(self, param: u32) -> C2sNotify {
+        C2sNotify::new(self.0, param)
+    }
+}
+
+impl TryFrom<u8> for C2sNotifySubOpcode {
+    type Error = ProtocolError;
+    #[inline]
+    fn try_from(val: u8) -> Result<Self, Self::Error> {
+        if val <= Self::MAX_RAW {
+            Ok(Self(val))
+        } else {
+            Err(ProtocolError::InvalidSubOpcode {
+                opcode: C2sNotify::OPCODE,
+                sub_opcode: val,
+            })
+        }
+    }
+}
+
 /// Gói tin thông báo nhỏ (`C2S_Notify`, Opcode `0x26`).
 ///
 /// Trích xuất từ nhị phân Server 2021 tại `VA 0x006648f8`:
@@ -993,6 +1078,113 @@ impl C2sNotify {
     #[inline]
     pub const fn ib_shop_request_sorts() -> Self {
         Self::new(Self::SUB_IB_SHOP_REQUEST_SORTS, 0)
+    }
+
+    pub const SUB_LEVEL_UP: u8 = 0x06; // z_unpacked.exe 0x0050aa60
+    pub const SUB_REQUEST_OBJ_SYNC: u8 = 0x08; // z_unpacked.exe 0x00507d70
+    pub const SUB_STAT_RESYNC: u8 = 0x0e; // SO2GameSvrD 0x00664f67
+    pub const SUB_ENHANCE_NORMAL: u8 = 0x0f; // z_unpacked.exe 0x005082d0 (mode 0)
+    pub const SUB_LIFE_SKILL_OP: u8 = 0x26; // OperationRequest(0x2a, 0, 1)
+    pub const SUB_ENHANCE_MODE_1: u8 = 0x2b; // z_unpacked.exe 0x005082d0 (mode 1)
+    pub const SUB_ENHANCE_MODE_2: u8 = 0x2c; // z_unpacked.exe 0x005082d0 (mode 2)
+    pub const SUB_ENHANCE_NEG_1: u8 = 0x2d; // z_unpacked.exe 0x005082d0 (mode -1)
+    pub const SUB_ENHANCE_NEG_3: u8 = 0x48; // z_unpacked.exe 0x005082d0 (mode -3)
+    pub const SUB_ENHANCE_NEG_4: u8 = 0x49; // z_unpacked.exe 0x005082d0 (mode -4)
+    pub const SUB_ENHANCE_MODE_3: u8 = 0x4c; // z_unpacked.exe 0x005082d0 (mode 3)
+    pub const SUB_EQUIP_RECYCLE: u8 = 0x4d; // KUiEquipRecycle confirm
+    pub const SUB_BATTLEFIELD_SCORE_REFRESH: u8 = 0x50; // Song-Jin score refresh
+    pub const SUB_CHARM_QUERY: u8 = 0x65; // z_unpacked.exe 0x00413350 -> 0x0050bd80
+    pub const SUB_FIGHT_TEAM_NOTIFY: u8 = 0x68; // z_unpacked.exe 0x005086c0, SO2GameSvrD 0x0066582b
+    pub const SUB_WANTED_BOSS_NOTIFY: u8 = 0x6a; // z_unpacked.exe 0x0050d120, SO2GameSvrD 0x00667e7b
+
+    #[must_use]
+    #[inline]
+    pub const fn from_sub(sub: C2sNotifySubOpcode, param: u32) -> Self {
+        sub.build(param)
+    }
+    #[inline]
+    pub fn sub_opcode_enum(&self) -> Result<C2sNotifySubOpcode, ProtocolError> {
+        C2sNotifySubOpcode::try_from(self.sub_opcode)
+    }
+    #[must_use]
+    #[inline]
+    pub const fn level_up() -> Self {
+        Self::new(Self::SUB_LEVEL_UP, 0)
+    }
+    #[must_use]
+    #[inline]
+    pub const fn request_obj_sync(obj_id: u32) -> Self {
+        Self::new(Self::SUB_REQUEST_OBJ_SYNC, obj_id)
+    }
+    #[must_use]
+    #[inline]
+    pub const fn stat_resync() -> Self {
+        Self::new(Self::SUB_STAT_RESYNC, 0)
+    }
+    #[must_use]
+    #[inline]
+    pub const fn enhance_normal(item_id: u32) -> Self {
+        Self::new(Self::SUB_ENHANCE_NORMAL, item_id)
+    }
+    #[must_use]
+    #[inline]
+    pub const fn life_skill_op(param: u32) -> Self {
+        Self::new(Self::SUB_LIFE_SKILL_OP, param)
+    }
+    #[must_use]
+    #[inline]
+    pub const fn enhance_mode_1(item_id: u32) -> Self {
+        Self::new(Self::SUB_ENHANCE_MODE_1, item_id)
+    }
+    #[must_use]
+    #[inline]
+    pub const fn enhance_mode_2(item_id: u32) -> Self {
+        Self::new(Self::SUB_ENHANCE_MODE_2, item_id)
+    }
+    #[must_use]
+    #[inline]
+    pub const fn enhance_neg_1(item_id: u32) -> Self {
+        Self::new(Self::SUB_ENHANCE_NEG_1, item_id)
+    }
+    #[must_use]
+    #[inline]
+    pub const fn enhance_neg_3(item_id: u32) -> Self {
+        Self::new(Self::SUB_ENHANCE_NEG_3, item_id)
+    }
+    #[must_use]
+    #[inline]
+    pub const fn enhance_neg_4(item_id: u32) -> Self {
+        Self::new(Self::SUB_ENHANCE_NEG_4, item_id)
+    }
+    #[must_use]
+    #[inline]
+    pub const fn enhance_mode_3(item_id: u32) -> Self {
+        Self::new(Self::SUB_ENHANCE_MODE_3, item_id)
+    }
+    #[must_use]
+    #[inline]
+    pub const fn equip_recycle(item_id: u32) -> Self {
+        Self::new(Self::SUB_EQUIP_RECYCLE, item_id)
+    }
+    #[must_use]
+    #[inline]
+    pub const fn battlefield_score_refresh() -> Self {
+        Self::new(Self::SUB_BATTLEFIELD_SCORE_REFRESH, 0)
+    }
+    #[must_use]
+    #[inline]
+    pub const fn charm_query(arg1: u16, arg2: u16) -> Self {
+        Self::new(Self::SUB_CHARM_QUERY, ((arg1 as u32) << 16) | (arg2 as u32))
+    }
+    #[must_use]
+    #[inline]
+    pub const fn fight_team_notify(param: u32) -> Self {
+        Self::new(Self::SUB_FIGHT_TEAM_NOTIFY, param)
+    }
+    #[must_use]
+    #[inline]
+    pub const fn wanted_boss_notify(param: u32) -> Self {
+        Self::new(Self::SUB_WANTED_BOSS_NOTIFY, param)
     }
 }
 
