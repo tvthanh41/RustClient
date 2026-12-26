@@ -179,3 +179,16 @@ All 4 defects confirmed in `crates/jx2-script/src/compat.rs`:
 - [R-17](../tasks/RESEARCH/R-17.md) — research record.
 - [TASK-18-11](../tasks/FEAT-18/Task-18-11.md) — Lua 4.0 runtime hardening, 20 client-closure/`script.pak` `KLuaScript` bindings, `NAMED_VKS` + `KeyCode` completion.
 - [TASK-18-12](../tasks/FEAT-18/Task-18-12.md) — `ShortcutRuntime` world/UI state wiring, remaining `OpenTarget`/`SwitchTarget` & `ScriptHostCommand` handlers, complete `key_event_to_shortcut` + mouse shortcut dispatch in `ScreenHost`.
+
+
+---
+
+## Addendum (2026-12-26) — TASK-18-11-02 Decision: Shipped `collection.lua` Syntax Defect (Option B)
+
+- **Decision (chosen by user delegation on 2026-12-26):** **Option B** — `real_pak_client_closure_scripts_load_and_invoke_functions_when_present` in `crates/jx2-script/tests/lua_parity_tests.rs` asserts that `load_autoexec_bytes` on the **unmodified** shipped `\script\global\collection.lua` (from `data\script.pak`, entry `0xe6aa9c0a`, 4,226 B) returns `Err` (`is_err()`) and leaves `world_state().say_log` empty, then continues to `system_switch_config.lua`.
+- **Why (observed):** Raw PAK bytes of `collection.lua` contain 12 unescaped ASCII double-quote bytes (`0x22`) inside double-quoted Lua strings across lines 28, 29, 38, 39, 48, and 70 (legacy TCVN3 localization replaced GBK curly quotes `\xa1\xb0`/`\xa1\xb1` with ASCII `"` — e.g. line 28 `..."T\xf1 \xb8o Nh\xe1"...` where `\xf1` is TCVN3). Lua 4.0 rejects this with `SyntaxError` (`syntax error near '<\241>'` at line 28). Legacy `TASK-18-01` DoD likewise treats malformed Lua chunks as `SyntaxError`.
+- **Rejected alternatives & rationale:**
+  - Option C (escaping 12 quotes in test bytes) would no longer test the unmodified shipped script and would mask an asset defect behind test-only preprocessing.
+  - Option A (replacing/dropping `collection.lua` without an assertion on it) would silently lose coverage that Lua 4.0 syntax-error handling rejects this specific broken shipped script.
+  - Editing `compat.rs` or `vm.rs` to accept unescaped inner quotes is forbidden (`Do NOT touch`) and would diverge from legacy Lua 4.0 syntax rules.
+- **Impact / review note if future issues arise:** `ShowHelp()` in `collection.lua` is never executed from the shipped file on 2021 clients either (legacy Lua 4.0 fails to compile the chunk with the same syntax error). `Say` / `say_log` behavior itself remains covered by existing `lua_parity_tests.rs` tests. `docs/tasks/FEAT-18/Task-18-11-02.md` Step 4 was amended to match.

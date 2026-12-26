@@ -43,6 +43,13 @@ pub trait SpriteSource {
 pub trait SpriteDimensions {
     /// Return `(width, height)` for a supported image, if available.
     fn canvas_size(&mut self, hash: u32) -> Option<(u16, u16)>;
+
+    /// Samples pixel alpha (`0..=255`) for `KWndImage::PtInWindow` (`0x00691230..0x0069129d`, `Trans != 0`).
+    /// See docs/evidence/kwnd-widget-framework-and-layout-parity.md (§2.5).
+    fn pixel_alpha(&mut self, key: SpriteKey, x: i32, y: i32) -> Option<u8> {
+        let _ = (key, x, y);
+        None
+    }
 }
 
 #[derive(Clone)]
@@ -239,6 +246,17 @@ impl SpriteDimensions for PakSpriteSource {
         }
         Some(size)
     }
+
+    fn pixel_alpha(&mut self, key: SpriteKey, x: i32, y: i32) -> Option<u8> {
+        let frame = self.frame(key)?;
+        let fx = x - i32::from(frame.offset_x);
+        let fy = y - i32::from(frame.offset_y);
+        if fx < 0 || fy < 0 || fx >= i32::from(frame.width) || fy >= i32::from(frame.height) {
+            return Some(0);
+        }
+        let idx = (fy as usize * usize::from(frame.width) + fx as usize) * 4 + 3;
+        frame.rgba.get(idx).copied()
+    }
 }
 
 /// Chia sẻ **một** nguồn sprite cho cả nạp khung (atlas) và tra kích thước.
@@ -258,6 +276,10 @@ impl<T: SpriteSource> SpriteSource for std::rc::Rc<std::cell::RefCell<T>> {
 impl<T: SpriteDimensions> SpriteDimensions for std::rc::Rc<std::cell::RefCell<T>> {
     fn canvas_size(&mut self, hash: u32) -> Option<(u16, u16)> {
         self.borrow_mut().canvas_size(hash)
+    }
+
+    fn pixel_alpha(&mut self, key: SpriteKey, x: i32, y: i32) -> Option<u8> {
+        self.borrow_mut().pixel_alpha(key, x, y)
     }
 }
 

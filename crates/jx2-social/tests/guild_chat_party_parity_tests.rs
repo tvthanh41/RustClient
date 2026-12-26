@@ -126,16 +126,12 @@ fn guild_store_parses_5_verified_unknown_subs_stores_9_metadata_fields_and_recor
     assert_eq!(store.take_pending_relay_lists(), vec![(10, 42), (11, 99)]);
     assert!(store.pending_relay_lists().is_empty());
 
-    // 5 verified S2C 0x62 UnknownSubs:
-    // 0x0a r2sApproveRegister (u8 result, char[32] name)
-    let mut p_0a = vec![1u8];
-    let mut name_buf = [0u8; 32];
-    name_buf[..8].copy_from_slice(b"NewRecru");
-    p_0a.extend_from_slice(&name_buf);
+    // 5 typed S2C 0x62 variants (formerly raw-parsed UnknownSubs):
+    // 0x0a r2sApproveRegister
     store.apply_telemetry_or_notice(
-        &S2cNewTongHandler::UnknownSub {
-            sub_cmd: 0x0a,
-            payload: p_0a,
+        &S2cNewTongHandler::ApproveRegister {
+            result: 1,
+            name: "NewRecru".to_string(),
         },
         None,
     );
@@ -145,55 +141,49 @@ fn guild_store_parses_5_verified_unknown_subs_stores_9_metadata_fields_and_recor
         Some(GuildNoticeKind::Ack)
     );
 
-    // 0x0e r2sMasterDemise (char[32] name)
-    let mut p_0e = [0u8; 32];
-    p_0e[..9].copy_from_slice(b"Successor");
+    // 0x0e r2sMasterDemise
     store.apply_telemetry_or_notice(
-        &S2cNewTongHandler::UnknownSub {
-            sub_cmd: 0x0e,
-            payload: p_0e.to_vec(),
+        &S2cNewTongHandler::MasterDemise {
+            name: "Successor".to_string(),
         },
         None,
     );
     assert_eq!(store.last_master_demise(), Some("Successor"));
 
-    // 0x18 r2sRemoveDutyAgent (empty)
-    store.apply_telemetry_or_notice(
-        &S2cNewTongHandler::UnknownSub {
-            sub_cmd: 0x18,
-            payload: Vec::new(),
-        },
-        None,
-    );
+    // 0x18 r2sRemoveDutyAgent
+    store.apply_telemetry_or_notice(&S2cNewTongHandler::RemoveDutyAgent, None);
     assert_eq!(store.duty_agent_removed_count(), 1);
 
-    // 0x30 r2sTotem (u32 totem_id, u32 totem_param)
-    let mut p_30 = Vec::new();
-    p_30.extend_from_slice(&4u32.to_le_bytes());
-    p_30.extend_from_slice(&321u32.to_le_bytes());
+    // 0x30 r2sTotem
     store.apply_telemetry_or_notice(
-        &S2cNewTongHandler::UnknownSub {
-            sub_cmd: 0x30,
-            payload: p_30,
+        &S2cNewTongHandler::Totem {
+            totem_id: 4,
+            totem_param: 321,
         },
         None,
     );
     assert_eq!(store.totem_id(), Some(4));
     assert_eq!(store.totem_param(), Some(321));
 
-    // 0x36 r2sTotemMaterial ([u32; 5])
-    let mut p_36 = Vec::new();
-    for val in [10u32, 20, 30, 40, 50] {
-        p_36.extend_from_slice(&val.to_le_bytes());
-    }
+    // 0x36 r2sTotemMaterial
     store.apply_telemetry_or_notice(
-        &S2cNewTongHandler::UnknownSub {
-            sub_cmd: 0x36,
-            payload: p_36,
+        &S2cNewTongHandler::TotemMaterial {
+            materials: [10, 20, 30, 40, 50],
         },
         None,
     );
     assert_eq!(store.totem_materials(), Some([10, 20, 30, 40, 50]));
+
+    // BinaryNoOp does not pollute unknown_sub_counts.
+    store.apply_telemetry_or_notice(
+        &S2cNewTongHandler::BinaryNoOp {
+            sub_cmd: 0x04,
+            payload: vec![],
+        },
+        None,
+    );
+    assert_eq!(store.unknown_sub_counts().get(&0x04), None);
+    assert_eq!(store.last_unknown_sub(), None);
 
     // Unverified sub (e.g. 0x20) is recorded/ignored without fabricating schema.
     store.apply_telemetry_or_notice(

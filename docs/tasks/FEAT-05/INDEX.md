@@ -39,8 +39,8 @@
 - [x] [`Task-05-15-04.md`](./Task-05-15-04.md) — Wire local player `attr 0x18a` into `GameSession::equipped_book_view` (close `U-BK-1`) (`Complexity: Medium`; Depends on: None; `Origin: R-03`).
 - [x] [`Task-05-16-01.md`](./Task-05-16-01.md) — Rename `S2cOpcode::Unverified0x70` to `AttributeSetSync` (`Complexity: Medium`; Depends on: `TASK-05-15-01`; `Origin: R-06A`).
 - [x] [`Task-05-16-02.md`](./Task-05-16-02.md) — Fix `S2cItemSync` (`S2C 0x31`) field labels (`lingqi`/`max_lingqi`, `timeout_flag`, `expiration_timeout`) and update callers (`Complexity: Medium`; Depends on: `TASK-05-15-01`, `TASK-05-15-04`; `Origin: R-06A`).
-- [ ] [`Task-05-16-03.md`](./Task-05-16-03.md) — Type `S2cPlayerCharmSync` (`0xa4`) and `S2cSubsystemRecord` (`0x9b`), tighten `0x87`/`0xa4` length checks, and add opaque-tail parity tests (`Complexity: Medium`; Depends on: `TASK-05-15-02`, `TASK-05-15-03`, `TASK-05-16-01`; `Origin: R-06A`).
-- [ ] [`Task-05-17-01.md`](./Task-05-17-01.md) — Promote `S2C 0x62` `RawParsed-5` (`0x0a, 0x0e, 0x18, 0x30, 0x36`) & `BinaryNoOp-5` (`0x04, 0x13, 0x21, 0x22, 0x23`) to typed variants and migrate `GuildStore` (`Complexity: Medium`; Depends on: `TASK-05-16-01`; `Origin: R-06A`).
+- [x] [`Task-05-16-03.md`](./Task-05-16-03.md) — Type `S2cPlayerCharmSync` (`0xa4`) and `S2cSubsystemRecord` (`0x9b`), tighten `0x87`/`0xa4` length checks, and add opaque-tail parity tests (`Complexity: Medium`; Depends on: `TASK-05-15-02`, `TASK-05-15-03`, `TASK-05-16-01`; `Origin: R-06A`).
+- [x] [`Task-05-17-01.md`](./Task-05-17-01.md) — Promote `S2C 0x62` `RawParsed-5` (`0x0a, 0x0e, 0x18, 0x30, 0x36`) & `BinaryNoOp-5` (`0x04, 0x13, 0x21, 0x22, 0x23`) to typed variants and migrate `GuildStore` (`Complexity: Medium`; Depends on: `TASK-05-16-01`; `Origin: R-06A`).
 - [ ] [`Task-05-17-02.md`](./Task-05-17-02.md) — Add typed `S2C 0x62` codecs for 15 fixed `ActiveUnhandled-23` sub-commands (`0x0d, 0x12, 0x14, 0x17, 0x1a, 0x1d, 0x20, 0x24, 0x26, 0x27, 0x29, 0x2b, 0x2c, 0x2d, 0x33`) (`Complexity: Medium`; Depends on: `TASK-05-17-01`; `Origin: R-06A`).
 - [ ] [`Task-05-17-03.md`](./Task-05-17-03.md) — Add boxed `S2C 0x62` codecs for 8 structured `ActiveUnhandled-23` sub-commands (`0x02, 0x03, 0x09, 0x10, 0x19, 0x1e, 0x1f, 0x25`) & 54-subcommand test suite (`Complexity: Medium`; Depends on: `TASK-05-17-02`; `Origin: R-06A`).
 - [ ] [`Task-05-17-04.md`](./Task-05-17-04.md) — Wire `S2C 0x62 sub 0x08` (`RelayListReady`) `list_kind 10/11` auto-pull & drain `GuildStore::pending_relay_lists` (`Complexity: Medium`; Depends on: `TASK-05-17-03`; `Origin: R-06A`).
@@ -54,6 +54,6 @@
 - [ ] [`Task-05-20-02.md`](./Task-05-20-02.md) — Rename 18 `C2sNewTongHandler::SubXX` placeholder variants to semantic names (`Complexity: Medium`; Depends on: `TASK-05-19-03`; `Origin: R-06B`).
 - [ ] [`Task-05-20-03.md`](./Task-05-20-03.md) — Prune duplicate `GameSession` / `GameSessionParityExt` wrappers & annotate orphaned senders (`Complexity: Medium`; Depends on: `TASK-05-19-03`; `Origin: R-06B`).
 - [x] [`Task-05-21-01.md`](./Task-05-21-01.md) — Add C2S `0x26` 111-subcommand registry (`C2sNotifySubOpcode`) & named builders (`Complexity: Medium`; Depends on: `TASK-05-14-03`, `TASK-05-20-01`; `Origin: R-06B`).
-- [ ] [`Task-05-21-02.md`](./Task-05-21-02.md) — Migrate 11 inline `C2S 0x26` callers in `jx2-app` & `jx2-screens` to named `C2sNotify` builders (`Complexity: Medium`; Depends on: `TASK-05-21-01`; `Origin: R-06B`).
+- [x] [`Task-05-21-02.md`](./Task-05-21-02.md) — Migrate 11 inline `C2S 0x26` callers in `jx2-app` & `jx2-screens` to named `C2sNotify` builders (`Complexity: Medium`; Depends on: `TASK-05-21-01`; `Origin: R-06B`).
 
 

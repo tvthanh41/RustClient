@@ -331,3 +331,99 @@ fn hit_test_respects_generation_after_removal() {
     );
     assert!(tree.hit_test(mouse((15, 15))).is_some(), "còn cửa sổ gốc");
 }
+
+#[test]
+fn trans_image_pixel_alpha_hit_test_rejects_transparent_and_hits_opaque() {
+    use jx2_ui::render::{SpriteDimensions, SpriteKey};
+    use jx2_ui::widgets::MemoryClipboard;
+    use jx2_ui::{parse_layout, DawnUiShell, LayoutLoader};
+
+    let alpha_hash = SpriteKey::from_path("\\spr\\alpha.spr", 0).hash;
+    let dds_hash = SpriteKey::from_path("\\spr\\dds.spr", 0).hash;
+
+    struct AlphaDims {
+        alpha_hash: u32,
+        dds_hash: u32,
+    }
+
+    impl SpriteDimensions for AlphaDims {
+        fn canvas_size(&mut self, _hash: u32) -> Option<(u16, u16)> {
+            Some((20, 20))
+        }
+
+        fn pixel_alpha(&mut self, key: SpriteKey, x: i32, y: i32) -> Option<u8> {
+            if key.hash == self.alpha_hash {
+                if (x, y) == (1, 1) {
+                    Some(0)
+                } else {
+                    Some(255)
+                }
+            } else if key.hash == self.dds_hash {
+                None
+            } else {
+                Some(255)
+            }
+        }
+    }
+
+    let mut dims = AlphaDims {
+        alpha_hash,
+        dds_hash,
+    };
+
+    let tree = tree_from(
+        "[Main]\nLeft=0\nTop=0\nWidth=100\nHeight=100\n\
+         [Under]\n._WndType=WndImage\n._Parent=Main\nLeft=0\nTop=0\nWidth=20\nHeight=20\nImage=\\spr\\under.spr\n\
+         [TransOverlay]\n._WndType=WndImage\n._Parent=Main\nLeft=0\nTop=0\nWidth=20\nHeight=20\nTrans=1\nImage=\\spr\\alpha.spr\n\
+         [OpaqueOverlay]\n._WndType=WndImage\n._Parent=Main\nLeft=30\nTop=0\nWidth=20\nHeight=20\nTrans=0\nImage=\\spr\\alpha.spr\n\
+         [DdsOverlay]\n._WndType=WndImage\n._Parent=Main\nLeft=60\nTop=0\nWidth=20\nHeight=20\nTrans=1\nImage=\\spr\\dds.spr\n",
+    );
+    let under = tree.find("Under").unwrap();
+    let trans_overlay = tree.find("TransOverlay").unwrap();
+    let opaque_overlay = tree.find("OpaqueOverlay").unwrap();
+    let dds_overlay = tree.find("DdsOverlay").unwrap();
+
+    assert_eq!(
+        tree.hit_test_with_alpha(mouse((1, 1)), &mut dims),
+        Some(under),
+        "transparent pixel on Trans=1 overlay must fall through to underlying sibling"
+    );
+    assert_eq!(
+        tree.hit_test_with_alpha(mouse((5, 5)), &mut dims),
+        Some(trans_overlay),
+        "opaque pixel on Trans=1 overlay must hit overlay"
+    );
+    assert_eq!(
+        tree.hit_test_with_alpha(mouse((31, 1)), &mut dims),
+        Some(opaque_overlay),
+        "Trans=0 image must ignore alpha and hit at (1, 1)"
+    );
+    assert_eq!(
+        tree.hit_test_with_alpha(mouse((61, 1)), &mut dims),
+        Some(dds_overlay),
+        "DDS fallback (pixel_alpha == None) must hit opaque rect"
+    );
+
+    let root_doc = parse_layout(
+        b"[Main]\n._WndType=WndImage\nLeft=0\nTop=0\nWidth=20\nHeight=20\nTrans=1\nImage=\\spr\\alpha.spr\n",
+        0x101504,
+    );
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(vec![root_doc]),
+        (800, 600),
+        Box::new(MemoryClipboard::default()),
+    );
+    shell.set_sprite_dimensions(Box::new(AlphaDims {
+        alpha_hash,
+        dds_hash,
+    }));
+    assert!(shell.open(0x101504));
+    assert!(
+        !shell.is_input_consumed_at(mouse((1, 1))),
+        "shell must not consume input on transparent pixel of Trans=1 root image"
+    );
+    assert!(
+        shell.is_input_consumed_at(mouse((5, 5))),
+        "shell must consume input on opaque pixel of Trans=1 root image"
+    );
+}

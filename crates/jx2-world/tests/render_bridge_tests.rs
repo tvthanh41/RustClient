@@ -1230,3 +1230,70 @@ BoxRow\tBox\t1\t45\t2\t32\t120\tbox.mesh\tbox.mtl\tbox.spr\tbox.wav\n";
     assert_eq!(money_desc.image_or_sfx, "money.spr");
     assert_eq!(money_desc.sound, "coin.wav");
 }
+
+#[test]
+fn decorate_model_and_effect_socket_attachment_transforms() {
+    use jx2_render::{DecorateEffectEntry, DecorateModelEntry};
+
+    let mut registry = NpcResRegistry::new_empty();
+    registry.decorate_models.insert(
+        "ModelDeco".to_string(),
+        DecorateModelEntry {
+            section_name: "ModelDeco".to_string(),
+            trans: [1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 10.0, 20.0, 30.0],
+            slot_name: "S_HR".to_string(),
+            mesh_name: r"\image\player\deco.mesh".to_string(),
+            mtl_name: String::new(),
+            ani_name: String::new(),
+        },
+    );
+    registry.decorate_effects.insert(
+        "EffectDeco".to_string(),
+        DecorateEffectEntry {
+            section_name: "EffectDeco".to_string(),
+            trans_scale: [1.0, 1.0, 1.0],
+            trans_rot: [0.0, 0.0, 0.0],
+            trans_translate: [5.0, -3.0, 2.0],
+            slot_name: "S_HR".to_string(),
+            effect_name: r"\image\effect\sfx\deco.3e".to_string(),
+        },
+    );
+    registry.decorate_effects.insert(
+        "EmptyEffect".to_string(),
+        DecorateEffectEntry {
+            section_name: "EmptyEffect".to_string(),
+            trans_scale: [1.0, 1.0, 1.0],
+            trans_rot: [0.0, 0.0, 0.0],
+            trans_translate: [0.0, 0.0, 0.0],
+            slot_name: "S_HR".to_string(),
+            effect_name: "   ".to_string(),
+        },
+    );
+
+    let vfs = Arc::new(VirtualFileSystem::new(".", FindFileMode::PakFirst));
+    let bridge = WorldRenderBridge::with_registry(vfs, registry);
+    let socket_world = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [100.0, 200.0, 300.0, 1.0],
+    ];
+
+    let (entry, model_world) = bridge
+        .resolve_decorate_model_transform("ModelDeco", socket_world)
+        .expect("ModelDeco must resolve");
+    assert_eq!(entry.section_name, "ModelDeco");
+    assert_eq!(model_world[3], [110.0, 220.0, 330.0, 1.0]);
+    assert!(bridge
+        .resolve_decorate_model_transform("MissingModel", socket_world)
+        .is_none());
+
+    let mut out = Vec::new();
+    assert!(bridge.push_decorate_effect("EffectDeco", 42, socket_world, &mut out));
+    assert!(!bridge.push_decorate_effect("MissingEffect", 42, socket_world, &mut out));
+    assert!(!bridge.push_decorate_effect("EmptyEffect", 42, socket_world, &mut out));
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].entity_dw_id, 42);
+    assert_eq!(out[0].effect_path, r"\image\effect\sfx\deco.3e");
+    assert_eq!(out[0].socket_world_transform[3], [105.0, 197.0, 302.0, 1.0]);
+}

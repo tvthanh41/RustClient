@@ -17,7 +17,7 @@ use asf::BASE_LETTER;
 pub use asf::{
     AsfAlphaMode, AsfFont, AsfHeader, GlyphBitmap, ASF_GLYPH_COUNT, ASF_HEADER_SIZE, ASF_MAGIC,
 };
-pub use fallback::{CompositeFont, FallbackFont, FontReport, NoFallbackFont};
+pub use fallback::{CompositeFont, FallbackFont, FontReport, NoFallbackFont, SystemFallbackFont};
 
 /// Hash Kingsoft của 3 font trong `font.pak` (16×16, 12×12, 14×14).
 pub const FONT_HASHES: [u32; 3] = [0x0c4a_456c, 0x310f_02b4, 0x32e8_e588];
@@ -164,6 +164,19 @@ impl FontSet {
     #[must_use]
     pub fn composite(&self, requested_px: u16) -> Option<CompositeFont> {
         self.select(requested_px).cloned().map(CompositeFont::new)
+    }
+
+    /// Builds a [`CompositeFont`] for the nearest ASF size with a caller-supplied fallback.
+    /// See docs/evidence/rich-text-typography-and-cjk-fallback.md §8.
+    #[must_use]
+    pub fn composite_with_fallback(
+        &self,
+        requested_px: u16,
+        fallback: Box<dyn FallbackFont>,
+    ) -> Option<CompositeFont> {
+        self.select(requested_px)
+            .cloned()
+            .map(|primary| CompositeFont::with_fallback(primary, fallback))
     }
 
     /// Chọn font gần nhất với cỡ yêu cầu (tie → cỡ nhỏ hơn).

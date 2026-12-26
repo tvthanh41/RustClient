@@ -41,7 +41,6 @@ const MERIDIAN_CONN_PATH: &str = r"\settings\player\meridian\meridian_connection
 const SCRIPT_MERIDIAN_CLOSE: &str = "__jx2_meridian_close()";
 const SCRIPT_MERIDIAN_TYPE_NEXT: &str = "__jx2_meridian_type_next()";
 const SCRIPT_MERIDIAN_NODE_NEXT: &str = "__jx2_meridian_node_next()";
-const SUB_LEVEL_UP: u8 = 0x06; // z_unpacked.exe 0x00734ed0 -> 0x0040b280 -> 0x0050aa60
 
 const MERIDIAN_PANEL_INI: &[u8] = b"\
 [Main]\n._WndType=WndWindow\nLeft=80\nTop=40\nWidth=520\nHeight=400\n\
@@ -571,10 +570,7 @@ impl ParityScreenModule for MeridianUiState {
                     "Max level reached".to_owned()
                 } else if next_exp > 0 && exp >= next_exp as u64 {
                     ctx.session
-                        .send_notify_envelope(C2sNotifyEnvelope::Standard(C2sNotify::new(
-                            SUB_LEVEL_UP,
-                            0,
-                        )));
+                        .send_notify_envelope(C2sNotifyEnvelope::Standard(C2sNotify::level_up()));
                     format!("Level-up requested at Lv.{level} (C2S 0x26/0x06)")
                 } else {
                     format!("EXP {exp}/{next_exp} needed for level up")

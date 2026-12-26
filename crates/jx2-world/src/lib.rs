@@ -105,12 +105,12 @@ pub use relation::{
 };
 pub use render_bridge::{
     resolve_entity_status_tint, AfterimageTargetDescriptor, BladeTrailRenderDescriptor,
-    CombatFeedbackDescriptor, EntityShadowDescriptor, EntityVisualInstance, EntityVisualModel,
-    FailedVisualEntry, GameAudioEvent, GroundObjectRenderDescriptor, LocalStatusDescriptor,
-    MissileAudioEvent, MissileBlurDescriptor, MissileRenderDescriptor, NpcActionAudioEvent,
-    RenderFrame, SkillAudioEvent, SkillEffectRenderDescriptor, VisualRequestKey, WorldRenderBridge,
-    DEFAULT_NPC_SCALE_PCT, DEFAULT_PLAYER_SCALE_PCT, DEFAULT_VISUAL_LOAD_BUDGET_PER_SNAPSHOT,
-    MAX_VISUAL_LOAD_ATTEMPTS,
+    CombatFeedbackDescriptor, DecorateEffectRenderDescriptor, EntityShadowDescriptor,
+    EntityVisualInstance, EntityVisualModel, FailedVisualEntry, GameAudioEvent,
+    GroundObjectRenderDescriptor, LocalStatusDescriptor, MissileAudioEvent, MissileBlurDescriptor,
+    MissileRenderDescriptor, NpcActionAudioEvent, RenderFrame, SkillAudioEvent,
+    SkillEffectRenderDescriptor, VisualRequestKey, WorldRenderBridge, DEFAULT_NPC_SCALE_PCT,
+    DEFAULT_PLAYER_SCALE_PCT, DEFAULT_VISUAL_LOAD_BUDGET_PER_SNAPSHOT, MAX_VISUAL_LOAD_ATTEMPTS,
 };
 pub use skill::{
     SkillCombatRow, SkillDef, SkillTable, COMMON_MOVEMENT_SKILL_HASH, SKILL_BRANCH_HASHES,
@@ -157,6 +157,7 @@ pub use visual_transform::{
 };
 pub use world::{
     ActiveSkillEffect, CastReleaseEvent, CharmState, FairState, LocalCombatAttributes,
-    LocalEquipContext, LocalStatAllocationState, MeridianState, SkillAudioCommand, WorldState,
-    COLLECTION_SLOT_COUNT, COLLECTION_SLOT_MAX_BYTES, DEFAULT_ONE_SHOT_SKILL_EFFECT_LIFETIME_TICKS,
+    LocalEquipContext, LocalStatAllocationState, MeridianState, OverheadBubbleTrigger,
+    SkillAudioCommand, WorldState, COLLECTION_SLOT_COUNT, COLLECTION_SLOT_MAX_BYTES,
+    DEFAULT_ONE_SHOT_SKILL_EFFECT_LIFETIME_TICKS,
 };

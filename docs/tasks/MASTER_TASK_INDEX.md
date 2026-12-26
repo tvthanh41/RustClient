@@ -13,13 +13,13 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-02** | Window Initialization & Game Loop | 6 | 5 | 0 | 1 | [`docs/tasks/FEAT-02/INDEX.md`](FEAT-02/INDEX.md) |
 | **FEAT-03** | Config Parsers & TSV/INI Tables | 9 | 9 | 0 | 0 | [`docs/tasks/FEAT-03/INDEX.md`](FEAT-03/INDEX.md) |
 | **FEAT-04** | TCP Network Transport & Sessions | 8 | 8 | 0 | 0 | [`docs/tasks/FEAT-04/INDEX.md`](FEAT-04/INDEX.md) |
-| **FEAT-05** | Protocol Codecs & Message Dispatcher | 38 | 24 | 0 | 14 | [`docs/tasks/FEAT-05/INDEX.md`](FEAT-05/INDEX.md) |
+| **FEAT-05** | Protocol Codecs & Message Dispatcher | 38 | 27 | 0 | 11 | [`docs/tasks/FEAT-05/INDEX.md`](FEAT-05/INDEX.md) |
 | **FEAT-06** | 2.5D Isometric Map & WGPU Render | 11 | 7 | 0 | 4 | [`docs/tasks/FEAT-06/INDEX.md`](FEAT-06/INDEX.md) |
-| **FEAT-07** | 2D Sprites & 3D Character Paperdoll | 18 | 11 | 0 | 7 | [`docs/tasks/FEAT-07/INDEX.md`](FEAT-07/INDEX.md) |
-| **FEAT-08** | Typography, TCVN3 & Rich-Text | 14 | 12 | 0 | 2 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
+| **FEAT-07** | 2D Sprites & 3D Character Paperdoll | 18 | 12 | 0 | 6 | [`docs/tasks/FEAT-07/INDEX.md`](FEAT-07/INDEX.md) |
+| **FEAT-08** | Typography, TCVN3 & Rich-Text | 14 | 13 | 0 | 1 | [`docs/tasks/FEAT-08/INDEX.md`](FEAT-08/INDEX.md) |
 | **FEAT-09** | SFX Audio System & BGM Streamer | 5 | 5 | 0 | 0 | [`docs/tasks/FEAT-09/INDEX.md`](FEAT-09/INDEX.md) |
-| **FEAT-10** | DawnUI Widget Framework (57 controls) | 28 | 17 | 0 | 11 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) |
-| **FEAT-11** | World Entity Simulation & State Machine | 120 | 114 | 0 | 6 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) |
+| **FEAT-10** | DawnUI Widget Framework (57 controls) | 28 | 18 | 0 | 10 | [`docs/tasks/FEAT-10/INDEX.md`](FEAT-10/INDEX.md) |
+| **FEAT-11** | World Entity Simulation & State Machine | 120 | 115 | 0 | 5 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 25 | 24 | 0 | 1 | [`docs/tasks/FEAT-12/INDEX.md`](FEAT-12/INDEX.md) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 56 | 48 | 0 | 8 | [`docs/tasks/FEAT-13/INDEX.md`](FEAT-13/INDEX.md) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 32 | 22 | 0 | 10 | [`docs/tasks/FEAT-14/INDEX.md`](FEAT-14/INDEX.md) |
@@ -27,9 +27,9 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-16** | NPC Dialogs, Merchant Shops & Quests | 25 | 22 | 0 | 3 | [`docs/tasks/FEAT-16/INDEX.md`](FEAT-16/INDEX.md) |
 | **FEAT-17** | Chat Channels, Guilds, Parties & Trading | 24 | 14 | 0 | 10 | [`docs/tasks/FEAT-17/INDEX.md`](FEAT-17/INDEX.md) |
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 24 | 19 | 0 | 5 | [`docs/tasks/FEAT-18/INDEX.md`](FEAT-18/INDEX.md) |
-| **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 10 | 9 | 0 | 1 | [`docs/tasks/FEAT-19/INDEX.md`](FEAT-19/INDEX.md) |
+| **FEAT-19** | Cross-Platform Linux/macOS & Packaging | 10 | 10 | 0 | 0 | [`docs/tasks/FEAT-19/INDEX.md`](FEAT-19/INDEX.md) |
 | **FEAT-20** | Integration Bug Fixes & Infrastructure | 1 | 1 | 0 | 0 | [`docs/tasks/FEAT-20/INDEX.md`](FEAT-20/INDEX.md) |
-| **FEAT-21** | Live World Runtime Integration (Playable Client Assembly) | 26 | 25 | 0 | 1 | [`docs/tasks/FEAT-21/INDEX.md`](FEAT-21/INDEX.md) |
+| **FEAT-21** | Live World Runtime Integration (Playable Client Assembly) | 26 | 26 | 0 | 0 | [`docs/tasks/FEAT-21/INDEX.md`](FEAT-21/INDEX.md) |
 | **FEAT-22** | Live Client Playability & Legacy Parity Remediation | 202 | 202 | 0 | 0 | [`docs/tasks/FEAT-22/INDEX.md`](FEAT-22/INDEX.md) |
 | **FEAT-23** | Full Legacy Parity & Missing Subsystems Remediation | 15 | 15 | 0 | 0 | [`docs/tasks/FEAT-23/INDEX.md`](FEAT-23/INDEX.md) |
-| **TOTAL** | **23 Major Subsystems** | **860** | **722** | **0** | **138** |  |
+| **TOTAL** | **23 Major Subsystems** | **860** | **732** | **0** | **128** |  |

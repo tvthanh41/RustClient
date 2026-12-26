@@ -350,6 +350,34 @@ impl DecodePacket for S2cGTaskNotify {
     }
 }
 
+/// Typed 68-byte record inside `S2C 0x9b` (`z_unpacked.exe 0x0051d8d0..0x0051d9a4`).
+/// See `docs/evidence/s2c-opcode-and-opaque-tail-parity.md` §1 Claim 5.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cSubsystemRecord {
+    pub name: [u8; 66],
+    pub kind_or_tag: u16,
+}
+
+impl S2cSubsystemRecord {
+    #[must_use]
+    pub fn from_raw(raw: &[u8; 68]) -> Self {
+        let mut name = [0u8; 66];
+        name.copy_from_slice(&raw[..66]);
+        Self {
+            name,
+            kind_or_tag: u16::from_le_bytes([raw[66], raw[67]]),
+        }
+    }
+
+    #[must_use]
+    pub fn to_raw(&self) -> [u8; 68] {
+        let mut raw = [0u8; 68];
+        raw[..66].copy_from_slice(&self.name);
+        raw[66..68].copy_from_slice(&self.kind_or_tag.to_le_bytes());
+        raw
+    }
+}
+
 /// Client subsystem bulk entry sync (`S2C 0x9b`, VariableU32AtOffset1, min 7 B).
 /// Legacy anchor: `z_unpacked.exe 0x004ee030 -> 0x0051d6a0` (`entry_count` x 68 B records).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -366,6 +394,14 @@ impl S2cSubsystemDataSync {
     pub const HEADER_SIZE: usize = 7;
     pub const ENTRY_SIZE: usize = 68;
     pub const MAX_PACKET_SIZE: usize = 8192;
+
+    #[must_use]
+    pub fn decoded_records(&self) -> Vec<S2cSubsystemRecord> {
+        self.entries
+            .iter()
+            .map(S2cSubsystemRecord::from_raw)
+            .collect()
+    }
 }
 
 impl GamePacket for S2cSubsystemDataSync {

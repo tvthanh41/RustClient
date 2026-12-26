@@ -2,13 +2,15 @@
 
 use jx2_protocol::npc::{
     NpcCommandKind, PackedNpcPosition, S2cNpcCommandSync, S2cNpcNormalSync, S2cNpcPosMinSync,
+    S2cNpcSecondarySync,
 };
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ProtocolDispatcher, ServerPacket, WireAttackTarget};
+use jx2_vfs::{FindFileMode, VirtualFileSystem};
 use jx2_world::world::{decode_feature_flags, FEATURE_FLAG_MASKS};
 use jx2_world::{
-    FiveElementSeries, NpcDoing, NpcKind, NpcTemplate, NpcTemplateTable, RegionCoord, WorldState,
-    WorldSyncHandler,
+    FiveElementSeries, NpcDoing, NpcKind, NpcTemplate, NpcTemplateTable, OverheadBubbleTrigger,
+    RegionCoord, SkillTable, WorldState, WorldSyncHandler,
 };
 
 fn test_templates() -> NpcTemplateTable {
@@ -553,4 +555,372 @@ fn s2c_0x26_doing_22_23_24_without_target_mps_no_fake_displacement() {
         world.get(key).unwrap().initial_command_params,
         [41, 0, 0, 0, 0]
     );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_secondary(
+    world: &mut WorldState,
+    handler: &mut WorldSyncHandler,
+    id: u32,
+    cmd_state: u8,
+    param1: i32,
+    param2: i32,
+    param3: i32,
+    flag: u8,
+    tick: u64,
+) {
+    deliver(
+        world,
+        handler,
+        ServerPacket::NpcSecondarySync(S2cNpcSecondarySync {
+            id,
+            cmd_state,
+            param1,
+            param2,
+            param3,
+            flag,
+        }),
+        tick,
+    );
+}
+
+fn test_skills_with_burst_res(tag: &str) -> SkillTable {
+    let root = std::env::temp_dir().join(format!("jx2_task_11_08_03_{tag}_{}", std::process::id()));
+    let skill_dir = root.join("settings").join("skill");
+    std::fs::create_dir_all(&skill_dir).expect("create temp skill dir");
+    let skills_tsv = concat!(
+        "ID\tName\tType\tStyle1\tMaxLevel\tMaxExpandLevel\n",
+        "42\tBurstSkill42\t1\t2\t10\t10\n",
+        "99\tType25Skill99\t25\t2\t10\t10\n",
+    );
+    let skill_res_tsv = concat!(
+        "ID\tName\tLauncherBurstSFX_1\tLauncherBurstSFXPos_1\tLauncherBurstSFXWaittime_1\n",
+        "42\tBurstSkill42\ttest_burst_42.3e\t1\t0\n",
+        "99\tType25Skill99\ttest_burst_99.3e\t1\t0\n",
+    );
+    std::fs::write(skill_dir.join("skills.txt"), skills_tsv.as_bytes()).expect("write skills.txt");
+    std::fs::write(skill_dir.join("skill_res.txt"), skill_res_tsv.as_bytes())
+        .expect("write skill_res.txt");
+    let vfs = VirtualFileSystem::new(&root, FindFileMode::DiskFirst);
+    let skills = SkillTable::from_vfs(&vfs).expect("SkillTable::from_vfs");
+    let _ = std::fs::remove_dir_all(&root);
+    skills
+}
+
+#[test]
+fn s2c_0x27_cmd2_enforces_14_state_and_attr_gates() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::default();
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcNormalSync(Box::new(base_npc_sync(5001, 3))),
+        1,
+    );
+    let key = world.get_by_dw_id(5001).expect("npc 5001 should exist");
+
+    // Allowed from Stand when param1 > 0.
+    world.get_mut(key).unwrap().doing = NpcDoing::Stand;
+    send_secondary(&mut world, &mut handler, 5001, 2, 7, 0, 0, 1, 2);
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::SpecialSkill);
+
+    // param1 <= 0 does not trigger SpecialSkill even from Stand.
+    world.get_mut(key).unwrap().doing = NpcDoing::Stand;
+    send_secondary(&mut world, &mut handler, 5001, 2, 0, 0, 0, 1, 3);
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Stand);
+
+    // Blocked in all 14 legacy states.
+    let blocked_states = [
+        NpcDoing::Walk,
+        NpcDoing::Death,
+        NpcDoing::Attack,
+        NpcDoing::Cast,
+        NpcDoing::Hurt,
+        NpcDoing::Knockdown,
+        NpcDoing::GetUp,
+        NpcDoing::SpecialSkill,
+        NpcDoing::Special1,
+        NpcDoing::Special2,
+        NpcDoing::Special3,
+        NpcDoing::RunAttack,
+        NpcDoing::Stall,
+        NpcDoing::RunAttackMagic,
+    ];
+    for (idx, state) in blocked_states.into_iter().enumerate() {
+        {
+            let e = world.get_mut(key).unwrap();
+            e.doing = state;
+            e.attr_c2 = 0;
+        }
+        world.set_entity_attr(key, 0xa8, 0);
+        send_secondary(
+            &mut world,
+            &mut handler,
+            5001,
+            2,
+            1,
+            0,
+            0,
+            1,
+            10 + idx as u64,
+        );
+        assert_eq!(
+            world.get(key).unwrap().doing,
+            state,
+            "cmd_state 2 must be blocked in {state:?}"
+        );
+    }
+
+    // Blocked when attr_c2 & 1 != 0.
+    {
+        let e = world.get_mut(key).unwrap();
+        e.doing = NpcDoing::Stand;
+        e.attr_c2 = 1;
+    }
+    send_secondary(&mut world, &mut handler, 5001, 2, 1, 0, 0, 1, 30);
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Stand);
+
+    // Blocked when attr 0xa8 >> 6 == 2 (0x80).
+    {
+        let e = world.get_mut(key).unwrap();
+        e.doing = NpcDoing::Stand;
+        e.attr_c2 = 0;
+    }
+    world.set_entity_attr(key, 0xa8, 0x80);
+    send_secondary(&mut world, &mut handler, 5001, 2, 1, 0, 0, 1, 31);
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Stand);
+}
+
+#[test]
+fn s2c_0x27_cmd7_cmd8_cmd0a_live_handlers_no_attr_sink() {
+    let mut world = test_world();
+    world.skills = test_skills_with_burst_res("cmd7_8_0a");
+    let mut handler = WorldSyncHandler::default();
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::PlayerNormalSync(Box::new(base_player_sync(1001))),
+        1,
+    );
+    let local_key = world.local_player.expect("local player should spawn");
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcNormalSync(Box::new(base_npc_sync(5002, 3))),
+        2,
+    );
+    let npc_key = world.get_by_dw_id(5002).expect("npc 5002 should exist");
+
+    // cmd_state == 7 queues OverheadBubbleTrigger without writing 0x2_0007.
+    send_secondary(&mut world, &mut handler, 5002, 7, 123, 456, 0, 1, 3);
+    assert_eq!(
+        world.drain_overhead_bubble_triggers(),
+        vec![OverheadBubbleTrigger {
+            entity_dw_id: 5002,
+            param1: 123,
+            param2: 456,
+            tick: 3,
+        }]
+    );
+    assert_eq!(world.entity_attr(npc_key, 0x2_0007), None);
+
+    // cmd_state == 8 skips local-player burst when param2 == 1 && flag != 0.
+    {
+        let e = world.get_mut(local_key).unwrap();
+        e.doing = NpcDoing::Attack;
+        e.active_cast = Some(jx2_world::ActiveCastState {
+            skill_id: 42,
+            skill_level: 1,
+            target: WireAttackTarget::GroundMps { x: 64, y: 64 },
+            release_frame: 10,
+            total_frames: 20,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 1,
+            chain_depth: 0,
+        });
+    }
+    send_secondary(&mut world, &mut handler, 1001, 8, 42, 1, 0, 1, 4);
+    assert!(world.skill_effects().is_empty());
+    assert_eq!(world.entity_attr(local_key, 0x2_0008), None);
+
+    // cmd_state == 8 fires when Attack + matching skill_id and param2 != 1.
+    send_secondary(&mut world, &mut handler, 1001, 8, 42, 0, 0, 1, 5);
+    assert_eq!(world.skill_effects().len(), 1);
+    assert_eq!(world.entity_attr(local_key, 0x2_0008), None);
+
+    // Non-matching skill_id does not fire burst on npc_key.
+    {
+        let e = world.get_mut(npc_key).unwrap();
+        e.doing = NpcDoing::Cast;
+        e.active_cast = Some(jx2_world::ActiveCastState {
+            skill_id: 42,
+            skill_level: 1,
+            target: WireAttackTarget::GroundMps { x: 64, y: 64 },
+            release_frame: 10,
+            total_frames: 20,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 2,
+            chain_depth: 0,
+        });
+    }
+    send_secondary(&mut world, &mut handler, 5002, 8, 99, 0, 0, 1, 6);
+    assert_eq!(world.skill_effects().len(), 1);
+    send_secondary(&mut world, &mut handler, 5002, 8, 42, 0, 0, 1, 7);
+    assert_eq!(world.skill_effects().len(), 2);
+
+    // cmd_state == 0x0a enters Hurt2 only from None and writes no 0x2_000a.
+    world.get_mut(npc_key).unwrap().doing = NpcDoing::Stand;
+    send_secondary(&mut world, &mut handler, 5002, 0x0a, 5, 0, 0, 1, 8);
+    assert_eq!(world.get(npc_key).unwrap().doing, NpcDoing::Stand);
+    assert_eq!(world.entity_attr(npc_key, 0x2_000a), None);
+
+    world.get_mut(npc_key).unwrap().doing = NpcDoing::None;
+    send_secondary(&mut world, &mut handler, 5002, 0x0a, 5, 0, 0, 1, 9);
+    assert_eq!(world.get(npc_key).unwrap().doing, NpcDoing::Hurt2);
+    assert_eq!(world.entity_attr(npc_key, 0x2_000a), None);
+}
+
+#[test]
+fn s2c_0x27_cmd10_to_cmd14_handlers_and_param3_cast() {
+    let mut world = test_world();
+    world.skills = test_skills_with_burst_res("cmd10_14");
+    let mut handler = WorldSyncHandler::default();
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::PlayerNormalSync(Box::new(base_player_sync(1001))),
+        1,
+    );
+    let local_key = world.local_player.expect("local player should spawn");
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcNormalSync(Box::new(base_npc_sync(5003, 3))),
+        2,
+    );
+    let target_key = world.get_by_dw_id(5003).expect("npc 5003 should exist");
+    world
+        .set_entity_mps_pos(target_key, jx2_world::WorldMpsCoord::new_2d(200, 300))
+        .expect("set target mps");
+
+    // 0x10 is an explicit no-op: leaves entity_flags unchanged and writes no 0x2_0010 attr.
+    let flags_before = world.get(local_key).unwrap().entity_flags;
+    send_secondary(&mut world, &mut handler, 1001, 0x10, 1, 1, 0, 1, 3);
+    assert_eq!(world.get(local_key).unwrap().entity_flags, flags_before);
+    assert_eq!(world.entity_attr(local_key, 0x2_0010), None);
+
+    // 0x11 gates on param2 > 0, HasSkill (local_skills.base_level), and skill_type == 25.
+    world.get_mut(local_key).unwrap().last_skill_id = 0;
+    // Missing skill in local_skills -> ignored.
+    send_secondary(&mut world, &mut handler, 1001, 0x11, 99, 1, 0, 1, 4);
+    assert_eq!(world.get(local_key).unwrap().last_skill_id, 0);
+    // Present skill but wrong skill_type (42 is type 1) -> ignored.
+    world.local_skills.apply_learned_level(42, 1);
+    send_secondary(&mut world, &mut handler, 1001, 0x11, 42, 1, 0, 1, 5);
+    assert_eq!(world.get(local_key).unwrap().last_skill_id, 0);
+    // Present skill, type 25, but param2 <= 0 -> ignored.
+    world.local_skills.apply_learned_level(99, 1);
+    send_secondary(&mut world, &mut handler, 1001, 0x11, 99, 0, 0, 1, 6);
+    assert_eq!(world.get(local_key).unwrap().last_skill_id, 0);
+    // Valid: param2 > 0, learned, type 25 -> records last_skill_id.
+    send_secondary(&mut world, &mut handler, 1001, 0x11, 99, 1, 0, 1, 7);
+    assert_eq!(world.get(local_key).unwrap().last_skill_id, 99);
+
+    // 0x12 allocates cast seq and emits burst effect for a known skill.
+    let effects_before = world.skill_effects().len();
+    send_secondary(&mut world, &mut handler, 1001, 0x12, 42, 0, 0, 1, 8);
+    assert_eq!(world.skill_effects().len(), effects_before + 1);
+
+    // 0x13 clears active_cast and target_mps and enters RunAttackMagic.
+    {
+        let e = world.get_mut(local_key).unwrap();
+        e.active_cast = Some(jx2_world::ActiveCastState {
+            skill_id: 42,
+            skill_level: 1,
+            target: WireAttackTarget::GroundMps { x: 1, y: 2 },
+            release_frame: 10,
+            total_frames: 20,
+            released: false,
+            cooldown_delay_ticks: 0,
+            cast_seq: 1,
+            chain_depth: 0,
+        });
+        e.target_mps = Some((10, 20));
+    }
+    send_secondary(&mut world, &mut handler, 1001, 0x13, 0, 0, 0, 1, 9);
+    {
+        let e = world.get(local_key).unwrap();
+        assert_eq!(e.doing, NpcDoing::RunAttackMagic);
+        assert_eq!(e.active_cast, None);
+        assert_eq!(e.target_mps, None);
+    }
+
+    // 0x14 entity target (param1 == -1).
+    let packed_param3 = ((5u32 << 16) | 42u32) as i32;
+    send_secondary(
+        &mut world,
+        &mut handler,
+        1001,
+        0x14,
+        -1,
+        5003,
+        packed_param3,
+        1,
+        10,
+    );
+    {
+        let e = world.get(local_key).unwrap();
+        assert_eq!(e.doing, NpcDoing::Attack);
+        assert_eq!(e.last_skill_id, 42);
+        assert_eq!(e.last_skill_level, 5);
+        assert_eq!(e.last_attack_target, Some(WireAttackTarget::EntityId(5003)));
+        let cast = e
+            .active_cast
+            .expect("active_cast set by 0x14 entity target");
+        assert_eq!(cast.skill_id, 42);
+        assert_eq!(cast.skill_level, 5);
+        assert_eq!(cast.target, WireAttackTarget::EntityId(5003));
+    }
+
+    // 0x14 ground target (param1 != -1).
+    world.get_mut(local_key).unwrap().doing = NpcDoing::Stand;
+    let packed_ground = ((3u32 << 16) | 99u32) as i32;
+    send_secondary(
+        &mut world,
+        &mut handler,
+        1001,
+        0x14,
+        150,
+        250,
+        packed_ground,
+        1,
+        11,
+    );
+    {
+        let e = world.get(local_key).unwrap();
+        assert_eq!(e.doing, NpcDoing::Attack);
+        assert_eq!(e.last_skill_id, 99);
+        assert_eq!(e.last_skill_level, 3);
+        assert_eq!(
+            e.last_attack_target,
+            Some(WireAttackTarget::GroundMps { x: 150, y: 250 })
+        );
+        let cast = e
+            .active_cast
+            .expect("active_cast set by 0x14 ground target");
+        assert_eq!(cast.skill_id, 99);
+        assert_eq!(cast.skill_level, 3);
+        assert_eq!(cast.target, WireAttackTarget::GroundMps { x: 150, y: 250 });
+    }
+
+    for attr in 0x2_0010..=0x2_0014 {
+        assert_eq!(world.entity_attr(local_key, attr), None);
+    }
 }
