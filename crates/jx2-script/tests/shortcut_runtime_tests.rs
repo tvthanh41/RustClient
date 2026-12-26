@@ -44,31 +44,36 @@ fn synthetic_autoexec_binds_defaults_and_leaves_f10_f12_unbound() {
     assert_eq!(
         rt.trigger_key(key("Esc")).unwrap(),
         vec![ScriptHostCommand::OpenWindow {
-            target: "system".to_owned()
+            target: "system".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
         rt.trigger_key(key("F3")).unwrap(),
         vec![ScriptHostCommand::OpenWindow {
-            target: "status".to_owned()
+            target: "status".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
         rt.trigger_key(key("F4")).unwrap(),
         vec![ScriptHostCommand::OpenWindow {
-            target: "items".to_owned()
+            target: "items".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
         rt.trigger_key(key("F5")).unwrap(),
         vec![ScriptHostCommand::OpenWindow {
-            target: "skills".to_owned()
+            target: "skills".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
         rt.trigger_key(key("F11")).unwrap(),
         vec![ScriptHostCommand::OpenWindow {
-            target: "tasknote".to_owned()
+            target: "tasknote".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
@@ -117,7 +122,8 @@ fn slash_commands_execute_named_commands_aliases_and_fall_through_on_whispers() 
     assert_eq!(
         rt.exec_slash_command("team").unwrap(),
         Some(vec![ScriptHostCommand::OpenWindow {
-            target: "team".to_owned()
+            target: "team".to_owned(),
+            args: Vec::new(),
         }])
     );
     assert_eq!(
@@ -155,7 +161,8 @@ fn script_auto_ini_applies_rebinds_respects_version_and_round_trips() {
     assert_eq!(
         rt.trigger_key(key("F3")).unwrap(),
         vec![ScriptHostCommand::OpenWindow {
-            target: "status".to_owned()
+            target: "status".to_owned(),
+            args: Vec::new(),
         }]
     );
 
@@ -177,13 +184,15 @@ Version=5
     assert_eq!(
         rt.trigger_key(key("F3")).unwrap(),
         vec![ScriptHostCommand::OpenWindow {
-            target: "options".to_owned()
+            target: "options".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
         rt.trigger_key(key("ESC")).unwrap(),
         vec![ScriptHostCommand::OpenWindow {
-            target: "system".to_owned()
+            target: "system".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(rt.registry().phrase(0), Some("Follow me!"));
@@ -194,13 +203,15 @@ Version=5
     assert_eq!(
         fresh.trigger_key(key("F3")).unwrap(),
         vec![ScriptHostCommand::OpenWindow {
-            target: "options".to_owned()
+            target: "options".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
         fresh.trigger_key(key("ESC")).unwrap(),
         vec![ScriptHostCommand::OpenWindow {
-            target: "system".to_owned()
+            target: "system".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(fresh.registry().phrase(0), Some("Follow me!"));
@@ -243,6 +254,7 @@ fn apply_script_auto_ini_bytes_preserves_tcvn3_byte_length_and_round_trips() {
             .unwrap(),
         Some(vec![ScriptHostCommand::OpenWindow {
             target: "help".to_owned(),
+            args: Vec::new(),
         }])
     );
 }
@@ -268,31 +280,36 @@ fn real_client_autoexec_and_uiconfig_smoke_test_when_present() {
     assert_eq!(
         rt.trigger_key(key("Esc")).unwrap(),
         vec![ScriptHostCommand::OpenWindow {
-            target: "system".to_owned()
+            target: "system".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
         rt.trigger_key(key("F3")).unwrap(),
         vec![ScriptHostCommand::OpenWindow {
-            target: "status".to_owned()
+            target: "status".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
         rt.trigger_key(key("F4")).unwrap(),
         vec![ScriptHostCommand::OpenWindow {
-            target: "items".to_owned()
+            target: "items".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
         rt.trigger_key(key("F5")).unwrap(),
         vec![ScriptHostCommand::OpenWindow {
-            target: "skills".to_owned()
+            target: "skills".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
         rt.trigger_key(key("F11")).unwrap(),
         vec![ScriptHostCommand::OpenWindow {
-            target: "tasknote".to_owned()
+            target: "tasknote".to_owned(),
+            args: Vec::new(),
         }]
     );
     assert_eq!(
@@ -322,7 +339,8 @@ fn real_client_autoexec_and_uiconfig_smoke_test_when_present() {
         assert_eq!(
             rt.trigger_key(key("ESC")).unwrap(),
             vec![ScriptHostCommand::OpenWindow {
-                target: "system".to_owned()
+                target: "system".to_owned(),
+                args: Vec::new(),
             }]
         );
     }

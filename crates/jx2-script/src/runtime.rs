@@ -165,6 +165,18 @@ pub struct LuaScriptWorldState {
     pub talk_log: Vec<Vec<String>>,
     pub local_news: Vec<String>,
     pub played_sfx: Vec<PlayedSfxEvent>,
+    pub subsystem_open: BTreeMap<i32, bool>,
+    pub special_system_open: BTreeMap<i32, bool>,
+    pub task_values: BTreeMap<i32, i32>,
+    pub popur_points: i32,
+    pub client_input_prompts: Vec<String>,
+    pub pending_client_number: i32,
+    pub book_reads: Vec<(String, i32)>,
+    pub exchanged_popur_points: i32,
+    pub chat_log: Vec<(String, String)>,
+    pub window_updates: BTreeMap<String, bool>,
+    pub reload_ui_requests: u32,
+    pub vm_script_queue: Vec<String>,
 }
 
 impl LuaScriptWorldState {
@@ -263,6 +275,11 @@ impl ShortcutRuntime {
 
     pub fn set_player_pos(&mut self, x: i32, y: i32, map_id: i32) {
         self.world_state.borrow_mut().player_pos = (x, y, map_id);
+    }
+
+    /// Update only the map ID component of `world_state.player_pos` `(x, y, map_id)`.
+    pub fn set_player_map_id(&mut self, map_id: i32) {
+        self.world_state.borrow_mut().player_pos.2 = map_id;
     }
 
     pub fn bind_vfs(&mut self, vfs: Arc<VirtualFileSystem>) {
@@ -517,8 +534,15 @@ fn register_host_emitters(
         "Open",
         lua.create_function(move |_, args: MultiValue| {
             if let Some(target) = args.front().and_then(value_to_string) {
-                ob.borrow_mut()
-                    .push(ScriptHostCommand::OpenWindow { target });
+                let trailing = args
+                    .iter()
+                    .skip(1)
+                    .filter_map(value_to_expr_string)
+                    .collect::<Vec<_>>();
+                ob.borrow_mut().push(ScriptHostCommand::OpenWindow {
+                    target,
+                    args: trailing,
+                });
             }
             Ok(())
         })?,
@@ -854,6 +878,7 @@ fn register_script_auto_compat(
             state.top_score_shown_count = state.top_score_shown_count.saturating_add(1);
             ob.borrow_mut().push(ScriptHostCommand::OpenWindow {
                 target: "topscore".to_owned(),
+                args: Vec::new(),
             });
             Ok(())
         })?,
@@ -1157,8 +1182,10 @@ fn register_kluascript_globals(
         "OpenUi",
         lua.create_function(move |_, args: MultiValue| {
             if let Some(target) = args.front().and_then(value_to_string) {
-                ob.borrow_mut()
-                    .push(ScriptHostCommand::OpenWindow { target });
+                ob.borrow_mut().push(ScriptHostCommand::OpenWindow {
+                    target,
+                    args: Vec::new(),
+                });
             }
             Ok(())
         })?,
@@ -1172,6 +1199,237 @@ fn register_kluascript_globals(
                 ws.borrow_mut().local_news.push(news);
             }
             Ok(())
+        })?,
+    )?;
+
+    for name in ["nothing", "no"] {
+        globals.set(name, lua.create_function(|_, _: MultiValue| Ok(0i32))?)?;
+    }
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "CL_GetWorldPos",
+        lua.create_function(move |_, _: MultiValue| {
+            let (x, y, map_id) = ws.borrow().player_pos;
+            Ok((map_id, x, y))
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "GetWorldPos",
+        lua.create_function(move |_, _: MultiValue| Ok(ws.borrow().player_pos))?,
+    )?;
+
+    globals.set(
+        "GetBit",
+        lua.create_function(|_, args: MultiValue| {
+            if args.len() < 2 {
+                return Ok(0i32);
+            }
+            let (Some(value), Some(bit)) = (value_to_i32(&args[0]), value_to_i32(&args[1])) else {
+                return Ok(0i32);
+            };
+            if (1..=32).contains(&bit) {
+                Ok((((value as u32) >> ((bit - 1) as u32)) & 1) as i32)
+            } else {
+                Ok(0i32)
+            }
+        })?,
+    )?;
+
+    globals.set(
+        "GetByte",
+        lua.create_function(|_, args: MultiValue| {
+            if args.len() < 2 {
+                return Ok(0i32);
+            }
+            let (Some(value), Some(idx)) = (value_to_i32(&args[0]), value_to_i32(&args[1])) else {
+                return Ok(0i32);
+            };
+            if (1..=4).contains(&idx) {
+                Ok((((value as u32) >> (((idx - 1) * 8) as u32)) & 0xFF) as i32)
+            } else {
+                Ok(0i32)
+            }
+        })?,
+    )?;
+
+    globals.set(
+        "SetBit",
+        lua.create_function(|_, args: MultiValue| {
+            let value = args.front().and_then(value_to_i32).unwrap_or(0);
+            if args.len() < 3 {
+                return Ok(value);
+            }
+            let (Some(bit), Some(flag)) = (value_to_i32(&args[1]), value_to_i32(&args[2])) else {
+                return Ok(value);
+            };
+            if (1..=32).contains(&bit) {
+                let mask = 1u32 << ((bit - 1) as u32);
+                let v = value as u32;
+                Ok((if flag == 1 { v | mask } else { v & !mask }) as i32)
+            } else {
+                Ok(value)
+            }
+        })?,
+    )?;
+
+    globals.set(
+        "SetByte",
+        lua.create_function(|_, args: MultiValue| {
+            let value = args.front().and_then(value_to_i32).unwrap_or(0);
+            if args.len() < 3 {
+                return Ok(value);
+            }
+            let (Some(idx), Some(byte_val)) = (value_to_i32(&args[1]), value_to_i32(&args[2]))
+            else {
+                return Ok(value);
+            };
+            if (1..=4).contains(&idx) {
+                let shift = ((idx - 1) * 8) as u32;
+                Ok(
+                    (((value as u32) & !(0xFFu32 << shift)) | (((byte_val as u32) & 0xFF) << shift))
+                        as i32,
+                )
+            } else {
+                Ok(value)
+            }
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "IsSubSystemOpen",
+        lua.create_function(move |_, args: MultiValue| {
+            let Some(id) = args.front().and_then(value_to_i32) else {
+                return Ok(0i32);
+            };
+            Ok(i32::from(
+                ws.borrow()
+                    .subsystem_open
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(false),
+            ))
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "IsSpecialSystemOpen",
+        lua.create_function(move |_, args: MultiValue| {
+            let Some(id) = args.front().and_then(value_to_i32) else {
+                return Ok(0i32);
+            };
+            Ok(i32::from(
+                ws.borrow()
+                    .special_system_open
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(false),
+            ))
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "Chat",
+        lua.create_function(move |_, args: MultiValue| {
+            if let (Some(channel), Some(text)) = (
+                args.front().and_then(value_to_expr_string),
+                args.get(1).and_then(value_to_expr_string),
+            ) {
+                ws.borrow_mut().chat_log.push((channel, text));
+            }
+            Ok(())
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "UpdateWindow",
+        lua.create_function(move |_, args: MultiValue| {
+            if let Some(name) = args.front().and_then(value_to_string) {
+                let visible = args.get(1).and_then(value_to_bool).unwrap_or(true);
+                ws.borrow_mut().window_updates.insert(name, visible);
+            }
+            Ok(())
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "ReloadUI",
+        lua.create_function(move |_, _: MultiValue| {
+            let mut state = ws.borrow_mut();
+            state.reload_ui_requests = state.reload_ui_requests.saturating_add(1);
+            Ok(())
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "SendScript2VM",
+        lua.create_function(move |_, args: MultiValue| {
+            if let Some(text) = args.front().and_then(value_to_expr_string) {
+                ws.borrow_mut().vm_script_queue.push(text);
+            }
+            Ok(())
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "GetTask",
+        lua.create_function(move |_, args: MultiValue| {
+            let Some(id) = args.front().and_then(value_to_i32) else {
+                return Ok(0i32);
+            };
+            Ok(ws.borrow().task_values.get(&id).copied().unwrap_or(0))
+        })?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "GetPopur",
+        lua.create_function(move |_, _: MultiValue| Ok(ws.borrow().popur_points))?,
+    )?;
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "AskClientForNumber",
+        lua.create_function(move |_, args: MultiValue| {
+            let mut state = ws.borrow_mut();
+            if let Some(prompt) = args.front().and_then(value_to_expr_string) {
+                state.client_input_prompts.push(prompt);
+            }
+            Ok(state.pending_client_number)
+        })?,
+    )?;
+
+    for name in ["ReadBook", "ReadBookApp"] {
+        let ws = Rc::clone(world_state);
+        globals.set(
+            name,
+            lua.create_function(move |_, args: MultiValue| {
+                if let Some(id) = args.front().and_then(value_to_i32) {
+                    ws.borrow_mut().book_reads.push((name.to_owned(), id));
+                }
+                Ok(0i32)
+            })?,
+        )?;
+    }
+
+    let ws = Rc::clone(world_state);
+    globals.set(
+        "ExchangePopurPoint",
+        lua.create_function(move |_, args: MultiValue| {
+            if let Some(amount) = args.front().and_then(value_to_i32) {
+                let mut state = ws.borrow_mut();
+                state.exchanged_popur_points = state.exchanged_popur_points.saturating_add(amount);
+            }
+            Ok(0i32)
         })?,
     )?;
 
@@ -1338,7 +1596,8 @@ mod tests {
             cmds,
             vec![
                 ScriptHostCommand::OpenWindow {
-                    target: "system".to_owned()
+                    target: "system".to_owned(),
+                    args: Vec::new(),
                 },
                 ScriptHostCommand::FocusCommandLine,
                 ScriptHostCommand::SwitchToggle {
