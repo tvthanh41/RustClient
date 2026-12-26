@@ -1980,9 +1980,29 @@ impl WorldSyncHandler {
                 }
                 self.stats.updated += 1;
             }
-            // 2 (`0x0049d35b`): skill/action trigger -> OnSpecialSkill (`0x004a40f0`) when param1 != 0.
+            // 2 (`0x0049d35b..0x0049d4a6`): 14-state + attr_c2/attr 0xa8 gate before OnSpecialSkill (`0x004a40f0`).
             2 => {
-                if p.param1 > 0 {
+                let blocked_by_doing_or_c2 = world.get(key).is_some_and(|entity| {
+                    matches!(
+                        entity.doing,
+                        NpcDoing::Walk
+                            | NpcDoing::Death
+                            | NpcDoing::Attack
+                            | NpcDoing::Cast
+                            | NpcDoing::Hurt
+                            | NpcDoing::Knockdown
+                            | NpcDoing::GetUp
+                            | NpcDoing::SpecialSkill
+                            | NpcDoing::Special1
+                            | NpcDoing::Special2
+                            | NpcDoing::Special3
+                            | NpcDoing::RunAttack
+                            | NpcDoing::Stall
+                            | NpcDoing::RunAttackMagic
+                    ) || (entity.attr_c2 & 1) != 0
+                });
+                let blocked_by_a8 = world.entity_attr(key, 0xa8).is_some_and(|v| (v >> 6) == 2);
+                if !blocked_by_doing_or_c2 && !blocked_by_a8 && p.param1 > 0 {
                     self.send(
                         world,
                         key,
@@ -2007,17 +2027,35 @@ impl WorldSyncHandler {
                 }
                 self.stats.updated += 1;
             }
-            // 7 (`0x0049d7b9 -> 0x004f9340`): auxiliary talk/script trigger.
+            // 7 (`0x0049d7b9 -> 0x004f9340`): overhead bubble/script trigger.
             7 => {
-                world.set_entity_attr(key, 0x2_0007, p.param1);
+                world.push_overhead_bubble_trigger(crate::world::OverheadBubbleTrigger {
+                    entity_dw_id: p.id,
+                    param1: p.param1,
+                    param2: p.param2,
+                    tick: current_tick,
+                });
                 self.stats.updated += 1;
             }
-            // 8 (`0x0049d7de`): reset overlay/stand (`0x004a25f0` when flag active).
+            // 8 (`0x0049d7de`): burst hit when Attack/Cast active skill matches param1.
             8 => {
-                if p.param1 == 0 {
-                    self.send(world, key, NpcCommand::None);
+                let skip_local = world.local_player == Some(key) && p.param2 == 1 && p.flag != 0;
+                if !skip_local {
+                    let burst = world.get(key).and_then(|e| {
+                        if !matches!(e.doing, NpcDoing::Attack | NpcDoing::Cast) {
+                            return None;
+                        }
+                        let cast = e.active_cast?;
+                        if i32::from(cast.skill_id) == p.param1 {
+                            Some((cast.skill_id, cast.cast_seq))
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some((skill_id, cast_seq)) = burst {
+                        world.spawn_cast_burst_effects(key, skill_id, cast_seq);
+                    }
                 }
-                world.set_entity_attr(key, 0x2_0008, p.param1);
                 self.stats.updated += 1;
             }
             9 => {
@@ -2041,9 +2079,18 @@ impl WorldSyncHandler {
                 }
                 self.stats.updated += 1;
             }
-            // 0x0a (`0x0049da77 -> 0x004a56e0`): timer/action state update.
+            // 0x0a (`0x0049da77 -> 0x004a56e0`): enter Hurt2 (doing 12) only from None.
             0x0a => {
-                world.set_entity_attr(key, 0x2_000a, p.param1);
+                if world.get(key).is_some_and(|e| e.doing == NpcDoing::None) {
+                    self.send(
+                        world,
+                        key,
+                        NpcCommand::Action {
+                            doing: NpcDoing::Hurt2,
+                            frames: None,
+                        },
+                    );
+                }
                 self.stats.updated += 1;
             }
             0x0b => {
@@ -2129,8 +2176,44 @@ impl WorldSyncHandler {
                 }
                 self.stats.updated += 1;
             }
-            // 0x13 (`0x0049d690 -> 0x004acdd0`): transition to RunAttackMagic.
+            // 0x10 (`0x0049e139..0x0049e14c`): HasFlag(0x2) with discarded return value (effective no-op).
+            // See docs/evidence/world-entity-sync-fsm-and-tables-parity.md Addendum (2026-12-17).
+            0x10 => {
+                self.stats.updated += 1;
+            }
+            // 0x11 (`0x0049e151`): Type-25 skill validation (full 0x5958e0 execution deferred).
+            0x11 => {
+                let skill_id = (p.param1 & 0xffff) as u16;
+                let has_skill = world.local_player != Some(key)
+                    || world.local_skills.base_level(skill_id).is_some();
+                let is_type_25 = world
+                    .skills
+                    .get(skill_id)
+                    .is_some_and(|s| s.skill_type == 25);
+                if p.param2 > 0 && has_skill && is_type_25 {
+                    if let Some(entity) = world.get_mut(key) {
+                        entity.last_skill_id = skill_id;
+                    }
+                }
+                self.stats.updated += 1;
+            }
+            // 0x12 (`0x0049dbd3`): one-shot cast burst effect for valid skill_id.
+            0x12 => {
+                let skill_id = (p.param1 & 0xffff) as u16;
+                if world.skills.get(skill_id).is_some() {
+                    let cast_seq = world.get_mut(key).map(WorldEntity::allocate_cast_seq);
+                    if let Some(seq) = cast_seq {
+                        world.spawn_cast_burst_effects(key, skill_id, seq);
+                    }
+                }
+                self.stats.updated += 1;
+            }
+            // 0x13 (`0x0049d690 -> 0x004ad010(0) + 0x004acdd0`): reset cast state and enter RunAttackMagic.
             0x13 => {
+                if let Some(entity) = world.get_mut(key) {
+                    entity.active_cast = None;
+                    entity.target_mps = None;
+                }
                 self.send(
                     world,
                     key,
@@ -2141,8 +2224,59 @@ impl WorldSyncHandler {
                 );
                 self.stats.updated += 1;
             }
-            0x10..=0x12 | 0x14 => {
-                world.set_entity_attr(key, 0x2_0000 + u32::from(p.cmd_state), p.param1);
+            // 0x14 (`0x0049e279`): client skill/missile cast using param3 and target (param1, param2).
+            0x14 => {
+                let skill_id = (p.param3 & 0xffff) as u16;
+                let skill_level = ((p.param3 >> 16) & 0xff) as u8;
+                if skill_id != 0 {
+                    let (target, target_x, target_y) = if p.param1 == -1 {
+                        let target_id = p.param2 as u32;
+                        let target_mps = world
+                            .get_by_dw_id(target_id)
+                            .and_then(|tk| world.get(tk))
+                            .or_else(|| world.get(key))
+                            .map_or_else(|| WorldMpsCoord::new_2d(0, 0), WorldEntity::mps_pos);
+                        (
+                            WireAttackTarget::EntityId(target_id),
+                            target_mps.x,
+                            target_mps.y,
+                        )
+                    } else {
+                        (
+                            WireAttackTarget::GroundMps {
+                                x: p.param1,
+                                y: p.param2,
+                            },
+                            p.param1,
+                            p.param2,
+                        )
+                    };
+                    let decoded = DecodedAttackCommand {
+                        cmd_kind: NpcCommandKind::Attack,
+                        skill_id,
+                        skill_level,
+                        target,
+                        param4: 0,
+                        param5: 0,
+                    };
+                    let applied = self.send(
+                        world,
+                        key,
+                        NpcCommand::Attack {
+                            target_x,
+                            target_y,
+                            frames: None,
+                        },
+                    );
+                    if applied {
+                        if let Some(entity) = world.get_mut(key) {
+                            entity.last_skill_id = skill_id;
+                            entity.last_skill_level = skill_level;
+                            entity.last_attack_target = Some(target);
+                        }
+                        apply_attack_cast_state(world, key, &decoded);
+                    }
+                }
                 self.stats.updated += 1;
             }
             _ => {

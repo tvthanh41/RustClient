@@ -400,6 +400,15 @@ pub struct CharmState {
     pub rank: u32,
 }
 
+/// Overhead bubble/script trigger queued by `S2C 0x27` `cmd_state == 7` (`KNpcRes::0x4f9340`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OverheadBubbleTrigger {
+    pub entity_dw_id: u32,
+    pub param1: i32,
+    pub param2: i32,
+    pub tick: u64,
+}
+
 /// Authoritative client-side world simulation state holding all active world entities.
 pub struct WorldState {
     entities: SlotMap<EntityKey, WorldEntity>,
@@ -432,6 +441,7 @@ pub struct WorldState {
     /// Current 18 TPS simulation tick updated by [`Self::step_single_tick`].
     pub current_tick: u64,
     cast_release_events: Vec<CastReleaseEvent>,
+    overhead_bubble_triggers: Vec<OverheadBubbleTrigger>,
     pending_missile_spawns: Vec<CastReleaseEvent>,
     skill_effects: Vec<ActiveSkillEffect>,
     pending_skill_audio: Vec<SkillAudioCommand>,
@@ -496,6 +506,7 @@ impl WorldState {
             obstacle_grid: None,
             current_tick: 0,
             cast_release_events: Vec::new(),
+            overhead_bubble_triggers: Vec::new(),
             pending_missile_spawns: Vec::new(),
             skill_effects: Vec::new(),
             pending_skill_audio: Vec::new(),
@@ -535,6 +546,15 @@ impl WorldState {
     /// Drains all pending [`CastReleaseEvent`]s emitted during simulation ticks.
     pub fn drain_cast_release_events(&mut self) -> Vec<CastReleaseEvent> {
         std::mem::take(&mut self.cast_release_events)
+    }
+
+    pub fn push_overhead_bubble_trigger(&mut self, trigger: OverheadBubbleTrigger) {
+        self.overhead_bubble_triggers.push(trigger);
+    }
+
+    #[must_use]
+    pub fn drain_overhead_bubble_triggers(&mut self) -> Vec<OverheadBubbleTrigger> {
+        std::mem::take(&mut self.overhead_bubble_triggers)
     }
 
     /// Active skill `.3e`/`.spr` effects currently tracked by `WorldState`.
