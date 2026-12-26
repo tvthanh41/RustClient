@@ -1,19 +1,9 @@
-//! Cổng cắm **fallback font** cho ký tự không có trong font `ASF` (mặc định: CJK).
+//! Fallback font hooks for codepoints missing from bitmap `ASF` fonts (e.g. CJK, emoji).
 //!
-//! # Quyết định D+ (0 dependency)
-//!
-//! Chữ Hán trong dữ liệu 2021 chủ yếu là **đường dẫn tài nguyên**; chỉ **79 ký tự / 6 dòng**
-//! nằm trong khóa hiển thị của `ui.pak` (0 trong `settings.pak`). Thay vì kéo thêm
-//! `ab_glyph`/`fontdb`, ta chọn phương án **ít rủi ro nhất**:
-//!
-//! - Codepoint không có trong TCVN3 (CJK, emoji…) → **không vẽ**, nhưng **advance = `cell`**
-//!   để layout không sụp và không đè chữ kế tiếp.
-//! - Đếm vào [`FontReport::missing_count`], log **một dòng** cho cả khối.
-//! - Định nghĩa sẵn trait [`FallbackFont`] + [`NoFallbackFont`]; khi muốn hiển thị chữ Hán
-//!   thật, chỉ cần thay implementation bằng `ab_glyph` — **không đụng layout/renderer/atlas**.
-//!
-//! Hành vi này **giống hệt** trên Windows/Linux/macOS (không đọc font hệ thống), nên
-//! không có nhánh `#[cfg(target_os)]` nào và test chạy được trên CI không có font CJK.
+//! Provides the [`FallbackFont`] trait, the CI-safe [`NoFallbackFont`] (advances by `cell`
+//! and counts missing glyphs without drawing), and [`SystemFallbackFont`] backed by
+//! `ab_glyph` for runtime TTF/OTF/TTC rasterization.
+//! See docs/evidence/rich-text-typography-and-cjk-fallback.md §8.
 
 use crate::font::{AsfFont, AsfMeasurer};
 use crate::layout::{AdvanceMode, TextMeasurer};
@@ -25,6 +15,11 @@ pub use crate::font::GlyphBitmap;
 pub trait FallbackFont: Send + Sync {
     /// Bitmap của codepoint, `None` nếu nguồn này không có.
     fn glyph(&self, code: u32) -> Option<GlyphBitmap>;
+    /// Rasterized glyph at a requested `font_height` (px); defaults to [`FallbackFont::glyph`].
+    /// See docs/evidence/rich-text-typography-and-cjk-fallback.md §8.
+    fn glyph_at_height(&self, code: u32, _font_height: u16) -> Option<GlyphBitmap> {
+        self.glyph(code)
+    }
     /// Độ rộng riêng cho codepoint; `None` = dùng mặc định (`cell`).
     fn advance(&self, code: u32) -> Option<f32>;
     /// Tên nguồn (để log/chẩn đoán).
@@ -46,6 +41,122 @@ impl FallbackFont for NoFallbackFont {
 
     fn name(&self) -> &str {
         "none"
+    }
+}
+
+/// System TTF/TTC fallback font rasterizer for non-TCVN3 Unicode codepoints (e.g. CJK).
+/// See docs/evidence/rich-text-typography-and-cjk-fallback.md §8.
+pub struct SystemFallbackFont {
+    font: ab_glyph::FontVec,
+    default_height: u16,
+    label: String,
+}
+
+impl SystemFallbackFont {
+    /// Constructs a fallback font from raw TTF/OTF/TTC bytes (face index 0).
+    #[must_use]
+    pub fn from_bytes(bytes: Vec<u8>, label: impl Into<String>) -> Option<Self> {
+        let font = ab_glyph::FontVec::try_from_vec_and_index(bytes, 0).ok()?;
+        Some(Self {
+            font,
+            default_height: 16,
+            label: label.into(),
+        })
+    }
+
+    /// Probes standard OS CJK/Latin system fonts; returns `None` on headless/CI hosts without them.
+    #[must_use]
+    pub fn try_load_system() -> Option<Self> {
+        #[cfg(target_os = "windows")]
+        const CANDIDATES: &[&str] = &[
+            r"C:\Windows\Fonts\msyh.ttc",
+            r"C:\Windows\Fonts\simsun.ttc",
+            r"C:\Windows\Fonts\segoeui.ttf",
+        ];
+        #[cfg(target_os = "linux")]
+        const CANDIDATES: &[&str] = &[
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ];
+        #[cfg(target_os = "macos")]
+        const CANDIDATES: &[&str] = &[
+            "/System/Library/Fonts/PingFang.ttc",
+            "/System/Library/Fonts/Helvetica.ttc",
+        ];
+        #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+        const CANDIDATES: &[&str] = &[];
+
+        for path in CANDIDATES {
+            if let Ok(bytes) = std::fs::read(path) {
+                if let Some(font) = Self::from_bytes(bytes, *path) {
+                    return Some(font);
+                }
+            }
+        }
+        None
+    }
+
+    /// Returns a `SystemFallbackFont` when available, otherwise `NoFallbackFont` (CI-safe).
+    #[must_use]
+    pub fn default_or_none() -> Box<dyn FallbackFont> {
+        match Self::try_load_system() {
+            Some(font) => Box::new(font),
+            None => Box::new(NoFallbackFont),
+        }
+    }
+}
+
+impl FallbackFont for SystemFallbackFont {
+    fn glyph(&self, code: u32) -> Option<GlyphBitmap> {
+        self.glyph_at_height(code, self.default_height)
+    }
+
+    fn glyph_at_height(&self, code: u32, font_height: u16) -> Option<GlyphBitmap> {
+        use ab_glyph::{point, Font, PxScale, ScaleFont};
+
+        let ch = char::from_u32(code)?;
+        let scale = PxScale::from(f32::from(font_height.max(1)));
+        let scaled = self.font.as_scaled(scale);
+        let glyph_id = scaled.glyph_id(ch);
+        if glyph_id.0 == 0 {
+            return None;
+        }
+        let glyph = glyph_id.with_scale_and_position(scale, point(0.0, scaled.ascent()));
+        let outlined = self.font.outline_glyph(glyph)?;
+        let bounds = outlined.px_bounds();
+        let width = bounds.width().ceil().max(1.0).min(f32::from(u16::MAX)) as u16;
+        let height = bounds.height().ceil().max(1.0).min(f32::from(u16::MAX)) as u16;
+        let mut alpha = vec![0u8; usize::from(width) * usize::from(height)];
+        outlined.draw(|x, y, cov| {
+            if x < u32::from(width) && y < u32::from(height) {
+                let idx = (y as usize) * usize::from(width) + (x as usize);
+                alpha[idx] = (cov.clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        });
+        Some(GlyphBitmap {
+            width,
+            height,
+            alpha,
+            border: Vec::new(),
+        })
+    }
+
+    fn advance(&self, code: u32) -> Option<f32> {
+        use ab_glyph::{Font, PxScale, ScaleFont};
+
+        let ch = char::from_u32(code)?;
+        let scale = PxScale::from(f32::from(self.default_height.max(1)));
+        let scaled = self.font.as_scaled(scale);
+        let glyph_id = scaled.glyph_id(ch);
+        if glyph_id.0 == 0 {
+            return None;
+        }
+        Some(scaled.h_advance(glyph_id).ceil().max(1.0))
+    }
+
+    fn name(&self) -> &str {
+        &self.label
     }
 }
 
@@ -139,7 +250,8 @@ impl CompositeFont {
                 .flatten()
                 .filter(|bitmap| !bitmap.is_empty());
         }
-        self.fallback.glyph(code)
+        self.fallback
+            .glyph_at_height(code, self.primary.header().cell_height)
     }
 
     /// Advance (px) cho codepoint.
