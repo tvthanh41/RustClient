@@ -120,6 +120,7 @@ pub fn emit_world_overhead_overlays(
         viewport_rect,
         camera,
         session,
+        frame,
         hovered,
         OverlayPass::UnclippedQuads,
     );
@@ -133,6 +134,7 @@ pub fn emit_world_overhead_overlays(
         viewport_rect,
         camera,
         session,
+        frame,
         hovered,
         OverlayPass::UnclippedTexts,
     );
@@ -156,28 +158,47 @@ fn emit_ground_object_labels(
     viewport_rect: RectI,
     camera: &IsometricCamera,
     session: &GameSession,
+    frame: Option<&RenderFrame>,
     hovered: Option<WorldHoverTarget>,
     pass: OverlayPass,
 ) {
-    if session.sim.world.ground_objects.is_empty() || pass == OverlayPass::ClippedBoxes {
+    if pass == OverlayPass::ClippedBoxes {
         return;
     }
 
-    let mut objects: Vec<_> = session.sim.world.ground_objects.iter().collect();
-    objects.sort_by_key(|obj| obj.obj_id);
+    let fallback: Vec<(u32, u8, i32, i32, String)>;
+    let items: Vec<(u32, u8, i32, i32, &str)> = match frame {
+        Some(render_frame) => render_frame
+            .ground_objects
+            .iter()
+            .map(|d| (d.obj_id, d.kind, d.mps_x, d.mps_y, d.label.as_str()))
+            .collect(),
+        None => {
+            let mut objs: Vec<_> = session.sim.world.ground_objects.iter().collect();
+            objs.sort_by_key(|obj| obj.obj_id);
+            fallback = objs
+                .into_iter()
+                .map(|o| (o.obj_id, o.kind, o.mps_x, o.mps_y, o.formatted_label()))
+                .collect();
+            fallback
+                .iter()
+                .map(|(id, k, x, y, l)| (*id, *k, *x, *y, l.as_str()))
+                .collect()
+        }
+    };
 
-    for obj in objects {
-        let label = if !obj.name.is_empty() {
-            obj.name.as_str()
-        } else if obj.kind == 3 {
+    for (obj_id, kind, mps_x, mps_y, formatted) in items {
+        let label = if !formatted.is_empty() {
+            formatted
+        } else if kind == 3 {
             "Money"
-        } else if obj.kind == 2 {
+        } else if kind == 2 {
             "Item"
         } else {
             continue;
         };
 
-        let screen = camera.world_to_screen(WorldMpsCoord::new(obj.mps_x, obj.mps_y, 0));
+        let screen = camera.world_to_screen(WorldMpsCoord::new(mps_x, mps_y, 0));
         let cx = screen.x.round() as i32;
         let cy = screen.y.round() as i32;
         let width = (label.chars().count().max(4) as i32 * 7) + 12;
@@ -187,7 +208,7 @@ fn emit_ground_object_labels(
             continue;
         }
 
-        let is_hovered = hovered == Some(WorldHoverTarget::GroundObject(obj.obj_id));
+        let is_hovered = hovered == Some(WorldHoverTarget::GroundObject(obj_id));
         match pass {
             OverlayPass::UnclippedQuads => {
                 let (bg_tint, border_tint) = if is_hovered {
@@ -205,7 +226,7 @@ fn emit_ground_object_labels(
                 );
             }
             OverlayPass::UnclippedTexts => {
-                let base_color = match obj.kind {
+                let base_color = match kind {
                     3 => GROUND_MONEY_COLOR,
                     2 => GROUND_ITEM_COLOR,
                     _ => GROUND_OTHER_COLOR,

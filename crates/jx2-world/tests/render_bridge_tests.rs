@@ -1146,3 +1146,87 @@ fn collect_scene_culls_offscreen_entities_with_zoom_scaled_margin() {
         "entity outside 0.5x zoom-scaled margin must stay culled"
     );
 }
+
+#[test]
+fn render_frame_projects_ground_objects_with_state_metrics_and_formatted_label() {
+    use jx2_protocol::{S2cObjSyncPayload, S2cObjSyncState};
+    use jx2_vfs::hash_bytes;
+    use jx2_world::{ObjDataKindTable, ObjVisualMetrics};
+
+    let tsv = b"Name\tKind\tObstacle\tLifeTime\tLayer\tHeight\tScale\tMesh\tMtl\tImage\tSound\n\
+MoneyRow\tMoney\t0\t0\t0\t0\t\tmoney.mesh\tmoney.mtl\tmoney.spr\tcoin.wav\n\
+BoxRow\tBox\t1\t45\t2\t32\t120\tbox.mesh\tbox.mtl\tbox.spr\tbox.wav\n";
+    let table = ObjDataKindTable::parse(tsv);
+    let money_data_id = hash_bytes(b"MoneyRow") as i32;
+    let box_data_id = hash_bytes(b"BoxRow") as i32;
+
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    world.ground_objects.set_kind_table(table);
+
+    world.ground_objects.apply_add(&S2cObjSyncPayload {
+        obj_id: 20,
+        data_id: money_data_id,
+        map_x: ACTIVE_MPS.0 + 16,
+        map_y: ACTIVE_MPS.1 + 16,
+        dir: 70,
+        state: 0,
+        param0: 250,
+        param1: 0,
+        color_or_flag: 1,
+        raw_name: b"Luong".to_vec(),
+        sound_flag: false,
+        have_name: true,
+    });
+    world.ground_objects.apply_add(&S2cObjSyncPayload {
+        obj_id: 10,
+        data_id: box_data_id,
+        map_x: ACTIVE_MPS.0,
+        map_y: ACTIVE_MPS.1,
+        dir: 16,
+        state: 0,
+        param0: 0,
+        param1: 0,
+        color_or_flag: 0,
+        raw_name: b"Chest".to_vec(),
+        sound_flag: false,
+        have_name: true,
+    });
+    assert!(world.ground_objects.apply_state(&S2cObjSyncState {
+        obj_id: 10,
+        state: 1,
+    }));
+
+    let vfs = Arc::new(VirtualFileSystem::new(".", FindFileMode::PakFirst));
+    let mut bridge = WorldRenderBridge::with_registry(vfs, NpcResRegistry::new_empty());
+    let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 800, 600);
+    let palette = NameColorPalette::default();
+    let options = OverheadDisplayOptions::default();
+
+    let frame = bridge.collect_scene(&world, &camera, &palette, &options);
+    assert_eq!(frame.ground_objects.len(), 2);
+    assert_eq!(frame.ground_objects[0].obj_id, 10);
+    assert_eq!(frame.ground_objects[1].obj_id, 20);
+
+    let box_desc = &frame.ground_objects[0];
+    assert_eq!(box_desc.state, 1);
+    assert_eq!(box_desc.lifetime_remaining, 45);
+    assert_eq!(box_desc.dir, 16);
+    assert_eq!(
+        box_desc.visual_metrics,
+        ObjVisualMetrics {
+            obstacle: 1,
+            layer: 2,
+            height: 32,
+            scale: 120,
+        }
+    );
+
+    let money_desc = &frame.ground_objects[1];
+    assert_eq!(money_desc.label, "250Luong");
+    assert_eq!(money_desc.dir, 0);
+    assert_eq!(money_desc.visual_metrics.scale, 100);
+    assert_eq!(money_desc.mesh, "money.mesh");
+    assert_eq!(money_desc.mtl, "money.mtl");
+    assert_eq!(money_desc.image_or_sfx, "money.spr");
+    assert_eq!(money_desc.sound, "coin.wav");
+}
