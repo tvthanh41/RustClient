@@ -64,7 +64,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | Task | Title | Depends on | Status |
 | :--- | :--- | :--- | :--- |
 | [TASK-12-06-01](Task-12-06-01.md) | Parse Full 11-Column `object.txt` Schema & Implement `GroundObject` State/Label Core | None | [x] Completed |
-| [TASK-12-06-02](Task-12-06-02.md) | Wire `GroundObject` Render Descriptors & Formatted Overhead Labels | TASK-12-06-01 | [ ] Planned |
+| [TASK-12-06-02](Task-12-06-02.md) | Wire `GroundObject` Render Descriptors & Formatted Overhead Labels | TASK-12-06-01 | [x] Completed |
 | [TASK-12-06-03](Task-12-06-03.md) | Add `C2sObjStateRequest` (`0x26/0x08`) & Wire Unknown `S2C 0x2d` Recovery | TASK-12-06-01 | [ ] Planned |
 
 ## Task-12-07 sub-tasks

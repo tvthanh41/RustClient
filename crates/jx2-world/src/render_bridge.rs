@@ -25,6 +25,7 @@ use crate::nameplate::{
     build_overhead_with_offset, doing_overhead_extra_z, OverheadDisplayOptions,
     OverheadOverlayDescriptor, OVERHEAD_FONT_SIZE_PX,
 };
+use crate::obj::ObjVisualMetrics;
 use crate::overhead_color::NameColorPalette;
 use crate::player_visual::{
     build_player_visual_cached, clip_name_from_ani_path, player_clip_switch_is_cached,
@@ -431,6 +432,30 @@ pub struct EntityShadowDescriptor {
     pub sort_key: f64,
 }
 
+/// Render-ready ground object snapshot projected from `WorldState::ground_objects`
+/// (`0x004e5f7b`, `0x004f29a0..0x004f2ad6`, `0x005eaa80`).
+/// See docs/evidence/world-entity-sync-fsm-and-tables-parity.md.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroundObjectRenderDescriptor {
+    pub obj_id: u32,
+    pub data_id: i32,
+    pub kind: u8,
+    pub mps_x: i32,
+    pub mps_y: i32,
+    pub dir: u8,
+    pub state: u8,
+    pub lifetime_remaining: i32,
+    pub param0: i32,
+    pub param1: i32,
+    pub label: String,
+    pub name_color_argb: Option<u32>,
+    pub visual_metrics: ObjVisualMetrics,
+    pub mesh: String,
+    pub mtl: String,
+    pub image_or_sfx: String,
+    pub sound: String,
+}
+
 /// Complete CPU-side frame snapshot emitted by [`WorldRenderBridge::collect_scene`].
 ///
 /// Intentionally carries no `alpha` field: FEAT-11 renders authoritative current positions
@@ -469,6 +494,8 @@ pub struct RenderFrame {
     pub missile_blurs: Vec<MissileBlurDescriptor>,
     /// Ground shadow descriptors beneath visible entities.
     pub entity_shadows: Vec<EntityShadowDescriptor>,
+    /// Render-ready ground object descriptors sorted deterministically by `obj_id`.
+    pub ground_objects: Vec<GroundObjectRenderDescriptor>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1315,6 +1342,7 @@ impl WorldRenderBridge {
     ) {
         out.scene.drain_poses_into(&mut self.pose_pool);
         out.overlays.clear();
+        out.ground_objects.clear();
         out.local_sleep_effect_active = world.local_effect_state().sleep_active();
         out.local_statuses.clear();
         out.missiles.clear();
@@ -1632,6 +1660,7 @@ impl WorldRenderBridge {
         );
         self.collect_skill_audio_events(world, &mut out.skill_audio_events);
         self.collect_game_audio_events(world, &mut out.game_audio_events);
+        self.collect_ground_objects(world, &mut out.ground_objects);
         self.collect_skill_effects(
             world,
             &self.entity_sfx_anchors_scratch,
@@ -1696,6 +1725,36 @@ impl WorldRenderBridge {
                 self.prev_local_skills = Some((local.dw_id, initial));
             }
         }
+    }
+
+    fn collect_ground_objects(
+        &self,
+        world: &WorldState,
+        out: &mut Vec<GroundObjectRenderDescriptor>,
+    ) {
+        for obj in world.ground_objects.iter() {
+            let entry = world.ground_objects.entry_for(obj.data_id);
+            out.push(GroundObjectRenderDescriptor {
+                obj_id: obj.obj_id,
+                data_id: obj.data_id,
+                kind: obj.kind,
+                mps_x: obj.mps_x,
+                mps_y: obj.mps_y,
+                dir: obj.normalized_dir(),
+                state: obj.state,
+                lifetime_remaining: obj.lifetime_remaining,
+                param0: obj.param0,
+                param1: obj.param1,
+                label: obj.formatted_label(),
+                name_color_argb: obj.name_color_argb(),
+                visual_metrics: world.ground_objects.visual_metrics_for(obj),
+                mesh: entry.map_or_else(String::new, |e| e.mesh.clone()),
+                mtl: entry.map_or_else(String::new, |e| e.mtl.clone()),
+                image_or_sfx: entry.map_or_else(String::new, |e| e.image_or_sfx.clone()),
+                sound: entry.map_or_else(String::new, |e| e.sound.clone()),
+            });
+        }
+        out.sort_unstable_by_key(|d| d.obj_id);
     }
 
     fn collect_entity_action_audio(
