@@ -156,7 +156,7 @@ pub use visual_transform::{
     entity_world_transform_with_offset, PaperdollEvaluatedPoses,
 };
 pub use world::{
-    ActiveSkillEffect, CastReleaseEvent, LocalCombatAttributes, LocalEquipContext,
-    LocalStatAllocationState, SkillAudioCommand, WorldState,
-    DEFAULT_ONE_SHOT_SKILL_EFFECT_LIFETIME_TICKS,
+    ActiveSkillEffect, CastReleaseEvent, CharmState, FairState, LocalCombatAttributes,
+    LocalEquipContext, LocalStatAllocationState, MeridianState, SkillAudioCommand, WorldState,
+    COLLECTION_SLOT_COUNT, COLLECTION_SLOT_MAX_BYTES, DEFAULT_ONE_SHOT_SKILL_EFFECT_LIFETIME_TICKS,
 };

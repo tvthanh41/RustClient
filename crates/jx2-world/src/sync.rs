@@ -521,6 +521,9 @@ impl WorldSyncHandler {
                 }
             }
         }
+        if let Some(momentum) = p.momentum_value() {
+            world.set_local_momentum(momentum);
+        }
     }
 
     fn on_player_attr2_sync(&mut self, world: &mut WorldState, p: &S2cPlayerAttr2Sync) {
@@ -567,22 +570,17 @@ impl WorldSyncHandler {
     }
 
     fn on_player_charm_sync(&mut self, world: &mut WorldState, p: &S2cPlayerCharmSync) {
-        // `z_unpacked.exe 0x004ee390 -> 0x0053d2d0`: head[0..12] = three 0..=99_999_999 counters,
-        // `+0x15` = charm, `tail[0..4]` = 0..=9999 counter. `head[12..20]` is unread.
-        let clamp_head = |start: usize| {
-            let mut buf = [0u8; 4];
-            buf.copy_from_slice(&p.head[start..start + 4]);
-            i32::from_le_bytes(buf).clamp(0, 0x05f5_e0ff)
+        let state = crate::world::CharmState {
+            categories: p.categories(),
+            total: p.total(),
+            rank: p.rank(),
         };
-        let mut tail_buf = [0u8; 4];
-        tail_buf.copy_from_slice(&p.tail);
-        let tail_val = i32::from_le_bytes(tail_buf).clamp(0, 9999);
-        world.set_local_reborn_attr_tails((clamp_head(0), clamp_head(4), clamp_head(8), tail_val));
+        world.set_local_charm_state(state);
         let Some(local_key) = world.local_player else {
             return;
         };
         if let Some(entity) = world.get_mut(local_key) {
-            entity.charm = p.charm;
+            entity.charm = state.total as i32;
         }
     }
 
@@ -629,7 +627,7 @@ impl WorldSyncHandler {
 
     /// `0x92` `S2C_PlayerSaveBlobSync` (`0x004ed8e0 -> 0x0056fdc0`).
     fn on_player_save_blob_sync(&mut self, world: &mut WorldState, p: &S2cPlayerSaveBlobSync) {
-        world.set_local_save_blob(p.category, p.active_slice().to_vec());
+        world.set_collection_slot(p.category, p.active_slice().to_vec());
     }
 
     /// `0x39` `S2C_TeamSync` (VA `0x004eae30`, jump table `0x004eb098`): applies verified
