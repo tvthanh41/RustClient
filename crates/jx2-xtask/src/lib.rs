@@ -156,7 +156,7 @@ pub fn validate_release_binary(bin_path: &Path) -> Result<u64, String> {
     Ok(len)
 }
 
-/// Stages a release bundle under `out_root/<target>/` with `README.txt` and `SHA256SUMS.txt`.
+/// Stages a release bundle under `out_root/<target>/` with flat drop-in files, platform bundle artifacts (macOS `.app` or Linux `AppDir`), and `SHA256SUMS.txt`.
 pub fn package_release(
     target: &str,
     bin_path: &Path,
@@ -192,11 +192,21 @@ pub fn package_release(
     let binary_sha256 = sha256_hex(&staged_bytes);
     let readme_sha256 = sha256_hex(readme_content.as_bytes());
 
-    let checksums_content =
+    // See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §8
+    let extra_artifacts = if target.contains("apple-darwin") {
+        stage_macos_app(&out_dir, &staged_binary, &binary_sha256)?
+    } else if target.contains("linux") {
+        stage_linux_appdir(&out_dir, &staged_binary, &binary_sha256)?
+    } else {
+        Vec::new()
+    };
+    let mut checksums_content =
         format!("{binary_sha256}  {bin_name}\n{readme_sha256}  {README_FILENAME}\n");
+    for (rel_path, digest) in &extra_artifacts {
+        let _ = writeln!(&mut checksums_content, "{digest}  {rel_path}");
+    }
     let checksums_path = out_dir.join(CHECKSUMS_FILENAME);
-    fs::write(&checksums_path, checksums_content.as_bytes())
-        .map_err(|e| format!("failed to write '{}': {e}", checksums_path.display()))?;
+    write_artifact(&checksums_path, checksums_content.as_bytes())?;
 
     Ok(PackageReport {
         out_dir,
@@ -338,6 +348,99 @@ fn build_readme_text(target: &str, bin_name: &str) -> String {
          \n\
          License: MIT OR Apache-2.0\n"
     )
+}
+
+type Artifacts = Vec<(&'static str, String)>;
+const LINUX_DESKTOP_ENTRY: &str = "\
+[Desktop Entry]\n\
+Type=Application\n\
+Name=JX2 Client\n\
+Comment=Vo Lam Truyen Ky 2 Rust Client\n\
+Exec=jx2-client\n\
+Icon=jx2-client\n\
+Terminal=false\n\
+Categories=Game;\n";
+
+// LF-only script so staging on Windows still produces a valid Unix AppRun.
+const LINUX_APPRUN: &str = "\
+#!/bin/sh\n\
+HERE=\"$(dirname \"$(readlink -f \"$0\")\")\"\n\
+exec \"$HERE/usr/bin/jx2-client\" \"$@\"\n";
+
+fn copy_executable(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::copy(src, dst).map_err(|e| {
+        format!(
+            "failed to copy '{}' to '{}': {e}",
+            src.display(),
+            dst.display()
+        )
+    })?;
+    set_executable_permissions(dst)
+}
+fn write_artifact(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    fs::write(path, bytes).map_err(|e| format!("failed to write '{}': {e}", path.display()))
+}
+
+fn build_macos_info_plist() -> String {
+    let v = env!("CARGO_PKG_VERSION");
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\"><dict>\n\
+         <key>CFBundleIdentifier</key><string>com.jx2.rustclient</string>\n\
+         <key>CFBundleName</key><string>JX2Client</string>\n\
+         <key>CFBundleDisplayName</key><string>JX2 Client</string>\n\
+         <key>CFBundleExecutable</key><string>jx2-client</string>\n\
+         <key>CFBundlePackageType</key><string>APPL</string>\n\
+         <key>CFBundleShortVersionString</key><string>{v}</string>\n\
+         <key>CFBundleVersion</key><string>{v}</string>\n\
+         <key>NSHighResolutionCapable</key><true/>\n\
+         <key>LSMinimumSystemVersion</key><string>10.15</string>\n\
+         <key>NSPrincipalClass</key><string>NSApplication</string>\n\
+         </dict></plist>\n"
+    )
+}
+
+fn stage_macos_app(out_dir: &Path, bin: &Path, sha: &str) -> Result<Artifacts, String> {
+    let contents = out_dir.join("JX2Client.app").join("Contents");
+    let macos_dir = contents.join("MacOS");
+    for dir in [&macos_dir, &contents.join("Resources")] {
+        fs::create_dir_all(dir)
+            .map_err(|e| format!("failed to create '{}': {e}", dir.display()))?;
+    }
+    copy_executable(bin, &macos_dir.join("jx2-client"))?;
+    let plist = build_macos_info_plist();
+    write_artifact(&contents.join("Info.plist"), plist.as_bytes())?;
+    Ok(vec![
+        ("JX2Client.app/Contents/MacOS/jx2-client", sha.to_string()),
+        (
+            "JX2Client.app/Contents/Info.plist",
+            sha256_hex(plist.as_bytes()),
+        ),
+    ])
+}
+
+fn stage_linux_appdir(out_dir: &Path, bin: &Path, sha: &str) -> Result<Artifacts, String> {
+    let appdir = out_dir.join("AppDir");
+    let usr_bin = appdir.join("usr").join("bin");
+    fs::create_dir_all(&usr_bin)
+        .map_err(|e| format!("failed to create '{}': {e}", usr_bin.display()))?;
+    copy_executable(bin, &usr_bin.join("jx2-client"))?;
+    write_artifact(
+        &appdir.join("jx2-client.desktop"),
+        LINUX_DESKTOP_ENTRY.as_bytes(),
+    )?;
+    let apprun = appdir.join("AppRun");
+    write_artifact(&apprun, LINUX_APPRUN.as_bytes())?;
+    set_executable_permissions(&apprun)?;
+    Ok(vec![
+        ("AppDir/usr/bin/jx2-client", sha.to_string()),
+        (
+            "AppDir/jx2-client.desktop",
+            sha256_hex(LINUX_DESKTOP_ENTRY.as_bytes()),
+        ),
+        ("AppDir/AppRun", sha256_hex(LINUX_APPRUN.as_bytes())),
+    ])
 }
 
 #[cfg(unix)]
