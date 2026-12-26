@@ -2,8 +2,8 @@ use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 
 use jx2_nav::{
-    AStarPathfinder, BarrierResult, CellCoord, EntityOccupancyQuery, ExtractedMap, MapRegionRect,
-    NavError, ObstacleGrid,
+    AStarConfig, AStarPathfinder, BarrierResult, CellCoord, EntityOccupancyQuery, ExtractedMap,
+    MapRegionRect, NavError, ObstacleGrid,
 };
 use jx2_render::coords::{
     MapCellCoord, RegionCoord, WorldMpsCoord, CELL_MPS_SIZE, REGION_CELL_HEIGHT, REGION_CELL_WIDTH,
@@ -855,4 +855,68 @@ fn test_real_asset_extracted_map_region_graph_five_maps() {
             }
         }
     }
+}
+
+#[test]
+fn dynamic_obstacles_preserved_across_overlay_region_and_restored_on_clear() {
+    let reg = RegionCoord::new(0, 0);
+    let mut grid = ObstacleGrid::with_bounds(MapRegionRect::new(0, 0, 0, 0));
+
+    let make_wall_cells = || {
+        let mut cells = [[0u8; 32]; 16];
+        for (cy, cell) in cells[3].iter_mut().enumerate() {
+            if cy != 7 {
+                *cell = 0x11;
+            }
+        }
+        cells[4][8] = 0x23;
+        cells
+    };
+
+    grid.insert_raw_region(reg, make_wall_cells());
+
+    let doorway_x = reg.left_mps() + 3 * CELL_MPS_SIZE + 8;
+    let doorway_y = reg.top_mps() + 7 * CELL_MPS_SIZE + 8;
+    let tri_x = reg.left_mps() + 4 * CELL_MPS_SIZE + 8;
+    let tri_y = reg.top_mps() + 8 * CELL_MPS_SIZE + 8;
+
+    grid.set_dynamic_obstacle(doorway_x, doorway_y, ObstacleKind::Normal)
+        .expect("set dynamic obstacle on doorway");
+
+    let mut fresh = RegionData::empty(reg);
+    let wall_cells = make_wall_cells();
+    for (cx, col) in wall_cells.iter().enumerate() {
+        for (cy, &raw) in col.iter().enumerate() {
+            fresh.obstacles[cx][cy] = i32::from(raw);
+        }
+    }
+    grid.overlay_region(&fresh);
+
+    assert_eq!(grid.get_raw_cell(reg, 3, 7), Some(0x11));
+    assert_eq!(
+        grid.get_cell_barrier(reg, 3, 7),
+        BarrierResult::Blocked(ObstacleKind::Normal)
+    );
+    let mut pf = AStarPathfinder::with_config(AStarConfig {
+        max_expansions: 1024,
+        clamp_radius: 0,
+    });
+    assert_eq!(
+        pf.find_path(&grid, CellCoord::new(2, 7), CellCoord::new(5, 7)),
+        Err(NavError::Unreachable)
+    );
+
+    grid.clear_dynamic_obstacle(doorway_x, doorway_y)
+        .expect("clear dynamic obstacle on doorway");
+    assert_eq!(grid.get_cell_barrier(reg, 3, 7), BarrierResult::Clear);
+    assert!(pf
+        .find_path(&grid, CellCoord::new(2, 7), CellCoord::new(5, 7))
+        .is_ok());
+
+    grid.set_dynamic_obstacle(tri_x, tri_y, ObstacleKind::Normal)
+        .expect("set dynamic obstacle over static triangle");
+    assert_eq!(grid.get_raw_cell(reg, 4, 8), Some(0x11));
+    grid.clear_dynamic_obstacle(tri_x, tri_y)
+        .expect("clear dynamic obstacle over static triangle");
+    assert_eq!(grid.get_raw_cell(reg, 4, 8), Some(0x23));
 }

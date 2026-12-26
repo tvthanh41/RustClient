@@ -987,3 +987,141 @@ fn unknown_obj_sync_state_queues_request_and_sync_world_clears_it() {
     );
     assert!(sync.drain_obj_state_requests().is_empty());
 }
+
+#[test]
+fn kobj_add_and_remove_sync_updates_obstacle_grid_dynamic_obstacles() {
+    use jx2_nav::{BarrierResult, ObstacleGrid};
+    use jx2_render::map_data::ObstacleKind;
+
+    let raw = concat!(
+        "Name\tKind\tObstacle\tLifeTime\tLayer\tHeight\tScale\tMesh\tMtl\tImage/SFX\tSound\n",
+        "WallBox\tBox\t1\t0\t0\t0\t100\t\t\t\t\n",
+        "DropCoin\tMoney\t0\t0\t0\t0\t100\t\t\t\t\n",
+    );
+    let table = ObjDataKindTable::parse(raw.as_bytes());
+    let wall_id = hash_bytes(b"WallBox") as i32;
+    let coin_id = hash_bytes(b"DropCoin") as i32;
+
+    let mut world = WorldState::new(NpcTemplateTable::empty());
+    world.ground_objects.set_kind_table(table);
+    let mut grid = ObstacleGrid::new();
+    grid.insert_raw_region(RegionCoord::new(0, 0), [[0u8; 32]; 16]);
+    world.set_obstacle_grid(Some(grid));
+
+    let mut sync = WorldSyncHandler::new();
+    deliver(
+        &mut world,
+        &mut sync,
+        ServerPacket::ObjAddSync(Box::new(S2cObjAddSync(make_payload(
+            1, wall_id, 100, 100, 0, 0, b"WallBox",
+        )))),
+        1,
+    );
+    deliver(
+        &mut world,
+        &mut sync,
+        ServerPacket::ObjAddSync(Box::new(S2cObjAddSync(make_payload(
+            2,
+            coin_id,
+            200,
+            200,
+            0,
+            0,
+            b"DropCoin",
+        )))),
+        2,
+    );
+
+    let g = world
+        .obstacle_grid
+        .as_ref()
+        .expect("obstacle grid installed");
+    assert_eq!(
+        g.get_barrier_at_mps(100, 100, None),
+        BarrierResult::Blocked(ObstacleKind::Normal)
+    );
+    assert_eq!(g.get_barrier_at_mps(200, 200, None), BarrierResult::Clear);
+
+    // S2C 0x2e moves WallBox id=1 to (160, 160).
+    deliver(
+        &mut world,
+        &mut sync,
+        ServerPacket::ObjSyncData(Box::new(S2cObjSyncData(make_payload(
+            1, wall_id, 160, 160, 0, 0, b"WallBox",
+        )))),
+        3,
+    );
+    let g = world
+        .obstacle_grid
+        .as_ref()
+        .expect("obstacle grid installed");
+    assert_eq!(g.get_barrier_at_mps(100, 100, None), BarrierResult::Clear);
+    assert_eq!(
+        g.get_barrier_at_mps(160, 160, None),
+        BarrierResult::Blocked(ObstacleKind::Normal)
+    );
+
+    // Second WallBox on same cell keeps it blocked until both are removed.
+    deliver(
+        &mut world,
+        &mut sync,
+        ServerPacket::ObjAddSync(Box::new(S2cObjAddSync(make_payload(
+            3, wall_id, 160, 160, 0, 0, b"WallBox",
+        )))),
+        4,
+    );
+    deliver(
+        &mut world,
+        &mut sync,
+        ServerPacket::ObjRemove(S2cObjRemove { obj_id: 1, pad: 0 }),
+        5,
+    );
+    assert_eq!(
+        world
+            .obstacle_grid
+            .as_ref()
+            .unwrap()
+            .get_barrier_at_mps(160, 160, None),
+        BarrierResult::Blocked(ObstacleKind::Normal)
+    );
+    deliver(
+        &mut world,
+        &mut sync,
+        ServerPacket::ObjRemove(S2cObjRemove { obj_id: 3, pad: 0 }),
+        6,
+    );
+    assert_eq!(
+        world
+            .obstacle_grid
+            .as_ref()
+            .unwrap()
+            .get_barrier_at_mps(160, 160, None),
+        BarrierResult::Clear
+    );
+
+    // Installing a fresh ObstacleGrid after WallBox is already present re-applies it.
+    let mut world2 = WorldState::new(NpcTemplateTable::empty());
+    world2
+        .ground_objects
+        .set_kind_table(ObjDataKindTable::parse(raw.as_bytes()));
+    let mut sync2 = WorldSyncHandler::new();
+    deliver(
+        &mut world2,
+        &mut sync2,
+        ServerPacket::ObjAddSync(Box::new(S2cObjAddSync(make_payload(
+            10, wall_id, 100, 100, 0, 0, b"WallBox",
+        )))),
+        1,
+    );
+    let mut fresh_grid = ObstacleGrid::new();
+    fresh_grid.insert_raw_region(RegionCoord::new(0, 0), [[0u8; 32]; 16]);
+    world2.set_obstacle_grid(Some(fresh_grid));
+    assert_eq!(
+        world2
+            .obstacle_grid
+            .as_ref()
+            .unwrap()
+            .get_barrier_at_mps(100, 100, None),
+        BarrierResult::Blocked(ObstacleKind::Normal)
+    );
+}
