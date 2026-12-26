@@ -14,11 +14,11 @@ fn delay_threshold_and_immediate_hide() {
 
     manager.update(Some(WidgetId::new(1, 0)), 1_000);
     assert_eq!(manager.visible(1_000), None);
-    assert_eq!(manager.visible(1_499), None);
-    assert_eq!(manager.visible(1_500), Some(WidgetId::new(1, 0)));
+    assert_eq!(manager.visible(1_399), None);
+    assert_eq!(manager.visible(1_400), Some(WidgetId::new(1, 0)));
 
-    assert!(manager.update(None, 1_501), "rời chuột ⇒ ẩn ngay");
-    assert_eq!(manager.visible(1_501), None);
+    assert!(manager.update(None, 1_401), "rời chuột ⇒ ẩn ngay");
+    assert_eq!(manager.visible(1_401), None);
 }
 
 #[test]
@@ -118,9 +118,9 @@ fn hover_over_real_button_with_tip_shows_after_delay() {
         assert_eq!(manager.visible(0), None, "chưa đủ ngưỡng");
         manager.update(interaction.hovered_with_tip(&tree), 600);
         let shown = manager.visible(600);
-        assert_eq!(shown, Some(id), "sau 500 ms phải hiện tooltip");
+        assert_eq!(shown, Some(id), "sau 400 ms phải hiện tooltip");
         println!(
-            "layout 0x{:08X}: tooltip của [{}] sau 500 ms",
+            "layout 0x{:08X}: tooltip của [{}] sau 400 ms",
             doc.hash,
             tree.widget(id).unwrap().name
         );

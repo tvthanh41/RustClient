@@ -463,14 +463,14 @@ fn edit_overlay_and_tooltip_render_in_shell_draw_list() {
     // --- Tooltip ---
     let over_tip = PointI::new(40, 90);
     shell.handle(&move_to(over_tip), 1000);
-    assert_eq!(shell.hovered_tip(1499), None, "chưa đủ 500 ms");
+    assert_eq!(shell.hovered_tip(1399), None, "chưa đủ 400 ms");
     // `tick` phải báo cần vẽ lại đúng lúc tooltip vượt ngưỡng.
-    let ticked = shell.tick(1500);
+    let ticked = shell.tick(1400);
     assert!(ticked.redraw, "tooltip vừa hiện ⇒ redraw");
     let tip = shell
-        .hovered_tip(1500)
-        .expect("tooltip phải hiện sau 500 ms hover");
-    let list = shell.draw_list(1500);
+        .hovered_tip(1400)
+        .expect("tooltip phải hiện sau 400 ms hover");
+    let list = shell.draw_list(1400);
     let has_tip_text = list.texts().any(|cmd| cmd.text.as_ref() == "Gợi ý thật");
     assert!(has_tip_text, "draw list phải có chữ tooltip (bug #5b)");
     let background = list
@@ -1089,10 +1089,9 @@ fn tooltip_box_uses_text_metrics_and_strips_inline_color_tags() {
         .quads()
         .find(|quad| quad.tint == [18, 20, 28, 235])
         .expect("phải có nền tooltip");
-    // "Đóng" = 4 ký tự ⇒ 4*10 + 2*TOOLTIP_PADDING_X(4) = 48. Nếu đo cả thẻ
-    // `<color=gold></color>` thì bề rộng sẽ lớn hơn rất nhiều.
+    // "Đóng" = 4 ký tự (40 px + 2 * TOOLTIP_PADDING_X(6) = 52 px) clamps to TOOLTIP_MIN_WIDTH (156).
     assert_eq!(
-        background.dst.width, 48,
+        background.dst.width, 156,
         "hộp tooltip phải đo bằng metrics SAU khi bóc thẻ: {:?}",
         background.dst
     );
@@ -1405,10 +1404,10 @@ fn multiline_rich_tooltip_renders_all_lines_without_raw_tags() {
     let mut shell = synthetic(vec![doc(0xA1, MULTI_TIP)]);
     assert!(shell.open(0xA1));
     shell.handle(&move_to(PointI::new(40, 90)), 1000);
-    assert!(shell.tick(1500).redraw, "tooltip vừa hiện ⇒ redraw");
+    assert!(shell.tick(1400).redraw, "tooltip vừa hiện ⇒ redraw");
 
     let metrics = FixedMetrics { per_char: 10 };
-    let list = shell.draw_list_with(1500, &metrics);
+    let list = shell.draw_list_with(1400, &metrics);
     let cmd = list
         .texts()
         .find(|cmd| cmd.text.contains("Dòng 1"))
@@ -1419,15 +1418,21 @@ fn multiline_rich_tooltip_renders_all_lines_without_raw_tags() {
         "tooltip đa dòng phải kích hoạt multiline: true"
     );
     assert_eq!(cmd.v_align, 0, "tooltip phải canh top v_align: 0");
-    assert!(
-        !cmd.text.contains("<color"),
-        "text tooltip không được lộ thẻ rich-text thô: {:?}",
-        cmd.text
+    assert_eq!(
+        cmd.row_space,
+        jx2_ui::widgets::tooltip::TOOLTIP_ROW_SPACE,
+        "tooltip phải dùng TOOLTIP_ROW_SPACE"
     );
-    assert!(
-        cmd.text.contains("Dòng 1\nDòng 2"),
-        "thẻ <enter> phải chuyển thành ký tự xuống dòng: {:?}",
-        cmd.text
+    assert_eq!(
+        cmd.text.as_ref(),
+        "<color=yellow>Dòng 1</color><enter>Dòng 2",
+        "append_tooltip phải giữ nguyên thẻ rich-text cho UiRenderer::text_vertices"
+    );
+    let parsed = jx2_text::RichText::parse(&cmd.text, &jx2_text::TextContext::default());
+    let plain: String = parsed.spans.iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(
+        plain, "Dòng 1\nDòng 2",
+        "thẻ <enter> phải chuyển thành ký tự xuống dòng: {plain:?}"
     );
 }
 
