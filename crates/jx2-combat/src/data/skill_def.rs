@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use jx2_vfs::{FindFileMode, VirtualFileSystem};
 
+use crate::data::skill_adjust::SkillAdjustTable;
 use crate::data::skill_level::{
     resolve_level_from_script, resolve_level_from_script_with_vfs, SkillLevelData,
 };
@@ -305,6 +306,7 @@ pub struct SkillTable {
     common_movement_skill: Option<u16>,
     default_normal_skills: [Option<u16>; 16],
     special_states: SpecialStateTable,
+    skill_adjusts: SkillAdjustTable,
 }
 
 struct HeaderColumns {
@@ -520,6 +522,7 @@ impl SkillTable {
             common_movement_skill: None,
             default_normal_skills: [None; 16],
             special_states: SpecialStateTable::default(),
+            skill_adjusts: SkillAdjustTable::default(),
         }
     }
 
@@ -584,6 +587,7 @@ impl SkillTable {
             }
         }
         table.special_states = SpecialStateTable::from_vfs(vfs)?;
+        table.skill_adjusts = SkillAdjustTable::from_vfs(vfs)?;
         Ok(table)
     }
 
@@ -812,6 +816,7 @@ impl SkillTable {
             common_movement_skill: None,
             default_normal_skills,
             special_states: SpecialStateTable::default(),
+            skill_adjusts: SkillAdjustTable::default(),
         }
     }
 
@@ -837,6 +842,12 @@ impl SkillTable {
 
     pub fn set_special_states(&mut self, special_states: SpecialStateTable) {
         self.special_states = special_states;
+    }
+
+    /// Exposed as public API for FEAT-13; runtime `[KNpc+0x39a8]` sync consumer is deferred.
+    #[must_use]
+    pub fn skill_adjusts(&self) -> &SkillAdjustTable {
+        &self.skill_adjusts
     }
 
     #[must_use]
