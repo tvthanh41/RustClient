@@ -22,7 +22,7 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-11** | World Entity Simulation & State Machine | 120 | 117 | 0 | 3 | [`docs/tasks/FEAT-11/INDEX.md`](FEAT-11/INDEX.md) |
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 25 | 25 | 0 | 0 | [`docs/tasks/FEAT-12/INDEX.md`](FEAT-12/INDEX.md) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 56 | 51 | 0 | 5 | [`docs/tasks/FEAT-13/INDEX.md`](FEAT-13/INDEX.md) |
-| **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 32 | 25 | 0 | 7 | [`docs/tasks/FEAT-14/INDEX.md`](FEAT-14/INDEX.md) |
+| **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 32 | 26 | 0 | 6 | [`docs/tasks/FEAT-14/INDEX.md`](FEAT-14/INDEX.md) |
 | **FEAT-15** | KUi UI Screens | 163 | 103 | 0 | 60 | [`docs/tasks/FEAT-15/INDEX.md`](FEAT-15/INDEX.md) |
 | **FEAT-16** | NPC Dialogs, Merchant Shops & Quests | 27 | 22 | 0 | 5 | [`docs/tasks/FEAT-16/INDEX.md`](FEAT-16/INDEX.md) |
 | **FEAT-17** | Chat Channels, Guilds, Parties & Trading | 24 | 14 | 0 | 10 | [`docs/tasks/FEAT-17/INDEX.md`](FEAT-17/INDEX.md) |
@@ -32,4 +32,4 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-21** | Live World Runtime Integration (Playable Client Assembly) | 26 | 26 | 0 | 0 | [`docs/tasks/FEAT-21/INDEX.md`](FEAT-21/INDEX.md) |
 | **FEAT-22** | Live Client Playability & Legacy Parity Remediation | 202 | 202 | 0 | 0 | [`docs/tasks/FEAT-22/INDEX.md`](FEAT-22/INDEX.md) |
 | **FEAT-23** | Full Legacy Parity & Missing Subsystems Remediation | 15 | 15 | 0 | 0 | [`docs/tasks/FEAT-23/INDEX.md`](FEAT-23/INDEX.md) |
-| **TOTAL** | **23 Major Subsystems** | **869** | **746** | **0** | **123** |  |
+| **TOTAL** | **23 Major Subsystems** | **869** | **747** | **0** | **122** |  |
