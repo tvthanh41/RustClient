@@ -29,6 +29,8 @@ pub const LEGACY_IB_NAV_HASH: u32 = 0xe5a4_fab7; // \ui\第三版\IB_导航.ini
 pub const LEGACY_IB_FRAME_HASH: u32 = 0x7049_267f; // \ui\第三版\IB_信息分页.ini
 pub const LEGACY_IB_OTHER_TYPE_HASH: u32 = 0x17d5_67eb; // \ui\第三版\IB_其他类型.ini
 pub const LEGACY_IB_PREVIEW_HASH: u32 = 0xe497_f5d8; // \ui\第三版\IB_试衣间.ini
+pub const LEGACY_IB_SILVER_HASH: u32 = 0x8a8b_42ee; // \ui\第三版\IB_碎银.ini
+pub const LEGACY_IB_RESULT_HASH: u32 = 0x0af7_e814; // \ui\第三版\IB_交易结果.ini
 
 pub(crate) const IB_FRAME_PANEL_HASH: u32 = 0x4A58_3620;
 pub(crate) const IB_MAIN_BUTTON_PANEL_HASH: u32 = 0x4A58_3621;
@@ -43,6 +45,182 @@ const SCRIPT_IB_DEC_COUNT: &str = "__jx2_ib_dec_count()";
 const SCRIPT_IB_INC_COUNT: &str = "__jx2_ib_inc_count()";
 const SCRIPT_IB_NEXT_SORT: &str = "__jx2_ib_next_sort()";
 const SCRIPT_IB_NEXT_ITEM: &str = "__jx2_ib_next_item()";
+const SCRIPT_IB_TAB_NAV: &str = "__jx2_ib_tab_nav()";
+const SCRIPT_IB_TAB_SILVER: &str = "__jx2_ib_tab_silver()";
+const SCRIPT_IB_TAB_CUR_PAY: &str = "__jx2_ib_tab_cur_pay()";
+const SCRIPT_IB_TAB_LAST_PAY: &str = "__jx2_ib_tab_last_pay()";
+const SCRIPT_IB_TAB_SORT_PREFIX: &str = "__jx2_ib_tab_sort:";
+const SCRIPT_IB_PREVIEW_OPEN: &str = "__jx2_ib_preview_open()";
+const SCRIPT_IB_PREVIEW_CLOSE: &str = "__jx2_ib_preview_close()";
+const SCRIPT_IB_PREVIEW_LEFT: &str = "__jx2_ib_preview_left()";
+const SCRIPT_IB_PREVIEW_RIGHT: &str = "__jx2_ib_preview_right()";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IbShopTab {
+    #[default]
+    Navigation,
+    Silver,
+    OtherType(u8),
+    CurPay,
+    LastPay,
+    Result,
+}
+
+impl IbShopTab {
+    pub const fn pad_hash(self) -> u32 {
+        match self {
+            Self::Navigation => LEGACY_IB_NAV_HASH,
+            Self::Silver => LEGACY_IB_SILVER_HASH,
+            Self::OtherType(_) | Self::CurPay | Self::LastPay => LEGACY_IB_OTHER_TYPE_HASH,
+            Self::Result => LEGACY_IB_RESULT_HASH,
+        }
+    }
+}
+
+fn hide_layout_sections(doc: &mut LayoutDoc, names: &[&str]) {
+    for name in names {
+        if let Some(idx) = doc.index_of(name) {
+            doc.sections[idx]
+                .explicit
+                .insert("Hide", jx2_ui::layout::RawValue::text("1"));
+        }
+    }
+}
+
+fn promote_text_sections(doc: &mut LayoutDoc, names: &[&str]) {
+    for name in names {
+        if let Some(idx) = doc.index_of(name) {
+            let sec = &mut doc.sections[idx];
+            sec.class = WndClass::WndText;
+            sec.explicit
+                .insert("._WndType", jx2_ui::layout::RawValue::text("WndText"));
+        }
+    }
+}
+
+pub(crate) fn prepare_ib_frame_doc(archive_doc: &LayoutDoc) -> LayoutDoc {
+    let mut doc = archive_doc.clone();
+    doc.hash = LEGACY_IB_FRAME_HASH;
+    let root_name = if doc.index_of("MainHead").is_some() {
+        "MainHead"
+    } else {
+        "Main"
+    };
+    crate::minimap::reparent_unlinked_to_root(&mut doc, root_name);
+    hide_layout_sections(
+        &mut doc,
+        &[
+            "MainHead_01",
+            "VipLevelToExp",
+            "OutputResult",
+            "OperationTips",
+            "BtnPadInfo",
+        ],
+    );
+    promote_text_sections(&mut doc, &["WndTitle", "TxtVipLevel", "TxtVipExp"]);
+    doc
+}
+
+pub(crate) fn prepare_ib_nav_doc(archive_doc: &LayoutDoc) -> LayoutDoc {
+    let mut doc = prepare_legacy_parity_doc(archive_doc, LEGACY_IB_NAV_HASH);
+    hide_layout_sections(&mut doc, &["ImgInterval", "Conversion"]);
+    doc
+}
+
+pub(crate) fn prepare_ib_other_type_doc(archive_doc: &LayoutDoc) -> LayoutDoc {
+    let mut doc = prepare_legacy_parity_doc(archive_doc, LEGACY_IB_OTHER_TYPE_HASH);
+    hide_layout_sections(&mut doc, &["ImgTradeInterval", "CommonString"]);
+    promote_text_sections(
+        &mut doc,
+        &[
+            "ItemName",
+            "NoItemMsg",
+            "txtPrice",
+            "BigExpMp",
+            "BigJJMp",
+            "txtExpMp",
+            "txtJJMp",
+        ],
+    );
+    doc
+}
+
+pub(crate) fn prepare_ib_silver_doc(archive_doc: &LayoutDoc) -> LayoutDoc {
+    let mut doc = prepare_legacy_parity_doc(archive_doc, LEGACY_IB_SILVER_HASH);
+    promote_text_sections(&mut doc, &["ItemName"]);
+    doc
+}
+
+pub(crate) fn prepare_ib_result_doc(archive_doc: &LayoutDoc) -> LayoutDoc {
+    let mut doc = prepare_legacy_parity_doc(archive_doc, LEGACY_IB_RESULT_HASH);
+    if doc.index_of("OutputResult").is_none() {
+        let extra = parse_layout(
+            b"[OutputResult]\n._WndType=WndText\nLeft=16\nTop=16\nWidth=578\nHeight=318\nFont=12\nColor=255,255,255\nMultiLine=1\n$Text=\n",
+            0,
+        );
+        if let Some(mut sec) = extra.sections.into_iter().next() {
+            sec.parent_index = doc.root;
+            sec.implicit_parent = false;
+            doc.sections.push(sec);
+        }
+    }
+    doc
+}
+
+pub fn extract_vip_level_thresholds(doc: &LayoutDoc) -> Vec<(u8, i32)> {
+    let Some(vip_idx) = doc.index_of("VipLevelToExp") else {
+        return Vec::new();
+    };
+    let sec = &doc.sections[vip_idx];
+    (1u8..=10)
+        .filter_map(|lvl| sec.get_i32(&format!("VIP_{lvl}")).map(|exp| (lvl, exp)))
+        .collect()
+}
+
+pub(crate) fn is_ib_frame_hash(hash: u32) -> bool {
+    matches!(hash, LEGACY_IB_FRAME_HASH | IB_FRAME_PANEL_HASH)
+}
+
+pub(crate) fn is_ib_child_pad_hash(hash: u32) -> bool {
+    matches!(
+        hash,
+        LEGACY_IB_NAV_HASH
+            | LEGACY_IB_OTHER_TYPE_HASH
+            | LEGACY_IB_SILVER_HASH
+            | LEGACY_IB_RESULT_HASH
+    )
+}
+
+fn position_child_pad(shell: &mut DawnUiShell, target_hash: u32) {
+    let Some((frame_x, frame_y)) = shell
+        .screens()
+        .iter()
+        .find(|s| is_ib_frame_hash(s.hash))
+        .and_then(|s| s.tree.widget(s.root).map(|w| (w.absolute.x, w.absolute.y)))
+    else {
+        return;
+    };
+    let (authored_left, authored_top) = shell
+        .loader()
+        .by_hash(target_hash)
+        .and_then(|d| d.root.and_then(|r| d.sections.get(r)))
+        .map_or((0, 0), |s| {
+            (
+                s.get_i32("Left").unwrap_or(0),
+                s.get_i32("Top").unwrap_or(0),
+            )
+        });
+    let target_pos = PointI::new(frame_x + authored_left, frame_y + authored_top);
+    let already_positioned = shell
+        .screens()
+        .iter()
+        .find(|s| s.hash == target_hash)
+        .and_then(|s| s.tree.widget(s.root).map(|w| (w.local.x, w.local.y)))
+        == Some((target_pos.x, target_pos.y));
+    if !already_positioned {
+        shell.set_screen_position(target_hash, target_pos);
+    }
+}
 
 const IB_FRAME_INI: &[u8] = b"\
 [Main]\n._WndType=WndWindow\nLeft=160\nTop=48\nWidth=480\nHeight=380\n\
@@ -67,6 +245,9 @@ pub(crate) struct IbShopUiState {
     selected_pos: u16,
     quantity: u32,
     status_banner: Option<String>,
+    active_tab: IbShopTab,
+    // TODO(FEAT-15-46-03): feed preview_yaw_step into RolePreviewRenderer (U-IB-2)
+    preview_yaw_step: i32,
 }
 
 impl Default for IbShopUiState {
@@ -77,6 +258,8 @@ impl Default for IbShopUiState {
             selected_pos: 0,
             quantity: 1,
             status_banner: None,
+            active_tab: IbShopTab::default(),
+            preview_yaw_step: 0,
         }
     }
 }
@@ -130,11 +313,21 @@ impl IbShopUiState {
         }
     }
 
+    pub(crate) fn is_open(&self) -> bool {
+        self.state.is_open()
+    }
+
+    pub(crate) const fn active_tab(&self) -> IbShopTab {
+        self.active_tab
+    }
+
+    pub(crate) const fn preview_yaw_step(&self) -> i32 {
+        // TODO(FEAT-15-46-03): feed preview_yaw_step into RolePreviewRenderer (U-IB-2)
+        self.preview_yaw_step
+    }
+
     fn is_frame_hash(hash: u32) -> bool {
-        matches!(
-            hash,
-            LEGACY_IB_FRAME_HASH | LEGACY_IB_OTHER_TYPE_HASH | IB_FRAME_PANEL_HASH
-        )
+        is_ib_frame_hash(hash)
     }
 
     fn is_own_screen_hash(hash: u32) -> bool {
@@ -144,29 +337,111 @@ impl IbShopUiState {
                 | LEGACY_IB_NAV_HASH
                 | LEGACY_IB_FRAME_HASH
                 | LEGACY_IB_OTHER_TYPE_HASH
+                | LEGACY_IB_SILVER_HASH
+                | LEGACY_IB_RESULT_HASH
                 | LEGACY_IB_PREVIEW_HASH
                 | IB_FRAME_PANEL_HASH
                 | IB_MAIN_BUTTON_PANEL_HASH
         )
     }
 
-    fn reconcile_open_state(&mut self, shell: &DawnUiShell) {
+    fn reconcile_open_state(&mut self, shell: &mut DawnUiShell) {
         if self.state.is_open() && !shell.screens().iter().any(|s| Self::is_frame_hash(s.hash)) {
-            self.state.close_local();
+            self.close_ib_frame(shell);
         }
     }
 
-    fn close_ib_frame(&mut self, shell: &mut DawnUiShell) {
+    pub(crate) fn close_ib_frame(&mut self, shell: &mut DawnUiShell) {
         let ids: Vec<_> = shell
             .screens()
             .iter()
-            .filter(|s| Self::is_frame_hash(s.hash) || s.hash == LEGACY_IB_NAV_HASH)
+            .filter(|s| {
+                Self::is_frame_hash(s.hash)
+                    || is_ib_child_pad_hash(s.hash)
+                    || s.hash == LEGACY_IB_PREVIEW_HASH
+            })
             .map(|s| s.id)
             .collect();
         for id in ids {
             let _ = shell.close(id);
         }
         self.state.close_local();
+        self.active_tab = IbShopTab::default();
+        self.preview_yaw_step = 0;
+    }
+
+    pub(crate) fn switch_tab(&mut self, tab: IbShopTab, ctx: &mut ParityModuleCtx<'_>) {
+        let target_hash = tab.pad_hash();
+        let stale_ids: Vec<_> = ctx
+            .shell
+            .screens()
+            .iter()
+            .filter(|s| is_ib_child_pad_hash(s.hash) && s.hash != target_hash)
+            .map(|s| s.id)
+            .collect();
+        for id in stale_ids {
+            let _ = ctx.shell.close(id);
+        }
+        if ctx.shell.open(target_hash) {
+            if let Some(screen) = ctx
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == target_hash)
+            {
+                bind_ib_buttons(screen, ctx.pak_source);
+            }
+            position_child_pad(ctx.shell, target_hash);
+        }
+        if ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_IB_PREVIEW_HASH)
+        {
+            let _ = ctx.shell.open(LEGACY_IB_PREVIEW_HASH);
+        }
+        self.active_tab = tab;
+        match tab {
+            IbShopTab::Silver => {
+                self.state.set_sort(0);
+                ctx.session.request_ib_shop_page(0, 1);
+            }
+            IbShopTab::OtherType(sort) => {
+                let s = sort.max(1);
+                self.state.set_sort(s);
+                ctx.session
+                    .request_ib_shop_page(s, self.state.active_page());
+            }
+            _ => {}
+        }
+    }
+
+    fn open_preview_shell(&mut self, ctx: &mut ParityModuleCtx<'_>) {
+        self.preview_yaw_step = 0;
+        if ctx.shell.open(LEGACY_IB_PREVIEW_HASH) {
+            if let Some(screen) = ctx
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == LEGACY_IB_PREVIEW_HASH)
+            {
+                bind_ib_buttons(screen, ctx.pak_source);
+            }
+        }
+    }
+
+    fn close_preview_shell(&mut self, shell: &mut DawnUiShell) {
+        let ids: Vec<_> = shell
+            .screens()
+            .iter()
+            .filter(|s| s.hash == LEGACY_IB_PREVIEW_HASH)
+            .map(|s| s.id)
+            .collect();
+        for id in ids {
+            let _ = shell.close(id);
+        }
+        self.preview_yaw_step = 0;
     }
 
     fn open_ib_frame(&mut self, ctx: &mut ParityModuleCtx<'_>) {
@@ -188,7 +463,7 @@ impl IbShopUiState {
             ctx.shell,
             ctx.pak_source,
             ctx.audio,
-            LEGACY_IB_OTHER_TYPE_HASH,
+            LEGACY_IB_FRAME_HASH,
             IB_FRAME_PANEL_HASH,
             false,
         ) {
@@ -200,6 +475,7 @@ impl IbShopUiState {
             {
                 bind_ib_buttons(screen, ctx.pak_source);
             }
+            self.switch_tab(IbShopTab::Navigation, ctx);
         }
     }
 
@@ -322,6 +598,24 @@ fn bind_ib_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<PakSp
             w.class = WndClass::WndImage;
         }
         w.flags.remove(WidgetFlags::DUMMY);
+        if is_ib_child_pad_hash(screen.hash) {
+            w.flags.insert(WidgetFlags::PENETRABLE);
+        }
+    }
+    if screen.hash == LEGACY_IB_PREVIEW_HASH {
+        if screen.tree.find("BtnClose").is_some() {
+            set_widget_button(screen, "BtnClose", Some(SCRIPT_IB_PREVIEW_CLOSE));
+        }
+        if screen.tree.find("BtnTurnLeft").is_some() {
+            set_widget_button(screen, "BtnTurnLeft", Some(SCRIPT_IB_PREVIEW_LEFT));
+        }
+        if screen.tree.find("BtnTurnRight").is_some() {
+            set_widget_button(screen, "BtnTurnRight", Some(SCRIPT_IB_PREVIEW_RIGHT));
+        }
+        strip_missing_sprites(screen, |hash| {
+            crate::host::sprite_exists_in_pak(pak_source, hash)
+        });
+        return;
     }
     if screen.tree.find("BtnOpen").is_some() {
         set_widget_button(screen, "BtnOpen", Some(SCRIPT_IB_OPEN));
@@ -332,6 +626,33 @@ fn bind_ib_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<PakSp
     crate::host::trade::set_widget_visible(screen, "BtnNewServ", false);
     if screen.tree.find("BtnClose").is_some() {
         set_widget_button(screen, "BtnClose", Some(SCRIPT_IB_CLOSE));
+    }
+    if screen.hash == LEGACY_IB_FRAME_HASH {
+        if screen.tree.find("BtnNavigation").is_some() {
+            set_widget_button(screen, "BtnNavigation", Some(SCRIPT_IB_TAB_NAV));
+        }
+        if screen.tree.find("BtnInfoPad").is_some() {
+            set_widget_button(screen, "BtnInfoPad", Some(SCRIPT_IB_NEXT_SORT));
+        }
+        if screen.tree.find("BtnCurPay").is_some() {
+            set_widget_button(screen, "BtnCurPay", Some(SCRIPT_IB_TAB_CUR_PAY));
+        }
+        if screen.tree.find("BtnLastPay").is_some() {
+            set_widget_button(screen, "BtnLastPay", Some(SCRIPT_IB_TAB_LAST_PAY));
+        }
+    } else if screen.hash == LEGACY_IB_NAV_HASH {
+        if screen.tree.find("BtnShop").is_some() {
+            let script = format!("{SCRIPT_IB_TAB_SORT_PREFIX}1");
+            set_widget_button(screen, "BtnShop", Some(&script));
+        }
+    } else if screen.hash == IB_FRAME_PANEL_HASH && screen.tree.find("BtnNavigation").is_some() {
+        set_widget_button(screen, "BtnNavigation", Some(SCRIPT_IB_NEXT_SORT));
+    } else if screen.hash == LEGACY_IB_OTHER_TYPE_HASH {
+        for name in ["ItemImg", "ImgBig"] {
+            if screen.tree.find(name).is_some() {
+                set_widget_button(screen, name, Some(SCRIPT_IB_PREVIEW_OPEN));
+            }
+        }
     }
     for name in ["BtnConfirm", "imgTrade"] {
         if screen.tree.find(name).is_some() {
@@ -349,9 +670,6 @@ fn bind_ib_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<PakSp
     }
     if screen.tree.find("btnInsCount").is_some() {
         set_widget_button(screen, "btnInsCount", Some(SCRIPT_IB_INC_COUNT));
-    }
-    if screen.tree.find("BtnNavigation").is_some() {
-        set_widget_button(screen, "BtnNavigation", Some(SCRIPT_IB_NEXT_SORT));
     }
     if screen.tree.find("BtnNextItem").is_some() {
         set_widget_button(screen, "BtnNextItem", Some(SCRIPT_IB_NEXT_ITEM));
@@ -373,11 +691,21 @@ impl ParityScreenModule for IbShopUiState {
             LEGACY_IB_NAV_HASH,
             LEGACY_IB_FRAME_HASH,
             LEGACY_IB_OTHER_TYPE_HASH,
+            LEGACY_IB_SILVER_HASH,
+            LEGACY_IB_RESULT_HASH,
             LEGACY_IB_PREVIEW_HASH,
         ] {
             if let Some(archive) = archives.iter().find(|pak| pak.contains_hash(hash)) {
                 if let Ok(doc) = jx2_ui::load_layout_from_pak(archive, hash) {
-                    docs.push(prepare_legacy_parity_doc(&doc, hash));
+                    let prepared = match hash {
+                        LEGACY_IB_FRAME_HASH => prepare_ib_frame_doc(&doc),
+                        LEGACY_IB_NAV_HASH => prepare_ib_nav_doc(&doc),
+                        LEGACY_IB_OTHER_TYPE_HASH => prepare_ib_other_type_doc(&doc),
+                        LEGACY_IB_SILVER_HASH => prepare_ib_silver_doc(&doc),
+                        LEGACY_IB_RESULT_HASH => prepare_ib_result_doc(&doc),
+                        _ => prepare_legacy_parity_doc(&doc, hash),
+                    };
+                    docs.push(prepared);
                 }
             }
         }
@@ -455,6 +783,38 @@ impl ParityScreenModule for IbShopUiState {
                 self.quantity = self.quantity.saturating_add(1).min(999);
                 true
             }
+            SCRIPT_IB_TAB_NAV => {
+                self.switch_tab(IbShopTab::Navigation, ctx);
+                true
+            }
+            SCRIPT_IB_TAB_SILVER => {
+                self.switch_tab(IbShopTab::Silver, ctx);
+                true
+            }
+            SCRIPT_IB_TAB_CUR_PAY => {
+                self.switch_tab(IbShopTab::CurPay, ctx);
+                true
+            }
+            SCRIPT_IB_TAB_LAST_PAY => {
+                self.switch_tab(IbShopTab::LastPay, ctx);
+                true
+            }
+            SCRIPT_IB_PREVIEW_OPEN => {
+                self.open_preview_shell(ctx);
+                true
+            }
+            SCRIPT_IB_PREVIEW_CLOSE => {
+                self.close_preview_shell(ctx.shell);
+                true
+            }
+            SCRIPT_IB_PREVIEW_LEFT => {
+                self.preview_yaw_step = self.preview_yaw_step.wrapping_sub(1);
+                true
+            }
+            SCRIPT_IB_PREVIEW_RIGHT => {
+                self.preview_yaw_step = self.preview_yaw_step.wrapping_add(1);
+                true
+            }
             SCRIPT_IB_NEXT_SORT => {
                 self.ensure_loaded(ctx.vfs);
                 let next = if let Some(cat) = &self.catalog {
@@ -467,13 +827,13 @@ impl ParityScreenModule for IbShopUiState {
                 } else {
                     self.state.active_sort().saturating_add(1)
                 };
-                self.state.set_sort(next);
                 if let Some(cat) = &self.catalog {
                     if let Some(&first_page) = cat.pages_for_sort(next).first() {
                         self.state.set_page(first_page);
                     }
                 }
                 self.selected_pos = 0;
+                self.switch_tab(IbShopTab::OtherType(next), ctx);
                 true
             }
             SCRIPT_IB_NEXT_ITEM => {
@@ -481,7 +841,16 @@ impl ParityScreenModule for IbShopUiState {
                 self.step_selection(ctx.session, 1);
                 true
             }
-            _ => false,
+            other => {
+                if let Some(rest) = other.strip_prefix(SCRIPT_IB_TAB_SORT_PREFIX) {
+                    let sort = rest.parse::<u8>().unwrap_or(1).max(1);
+                    self.ensure_loaded(ctx.vfs);
+                    self.switch_tab(IbShopTab::OtherType(sort), ctx);
+                    true
+                } else {
+                    false
+                }
+            }
         }
     }
 
@@ -577,6 +946,37 @@ impl ParityScreenModule for IbShopUiState {
         }
         if !self.state.is_open() {
             return;
+        }
+        let child_hash = self.active_tab.pad_hash();
+        position_child_pad(ctx.shell, child_hash);
+        if let (Some(f_idx), Some(c_idx)) = (
+            ctx.shell
+                .screens()
+                .iter()
+                .position(|s| is_ib_frame_hash(s.hash)),
+            ctx.shell
+                .screens()
+                .iter()
+                .position(|s| s.hash == child_hash),
+        ) {
+            if f_idx > c_idx {
+                let _ = ctx.shell.open(child_hash);
+            }
+        }
+        if let Some(preview_idx) = ctx
+            .shell
+            .screens()
+            .iter()
+            .position(|s| s.hash == LEGACY_IB_PREVIEW_HASH)
+        {
+            let top_ib_idx = ctx
+                .shell
+                .screens()
+                .iter()
+                .rposition(|s| is_ib_frame_hash(s.hash) || s.hash == child_hash);
+            if top_ib_idx.is_some_and(|top| preview_idx < top) {
+                let _ = ctx.shell.open(LEGACY_IB_PREVIEW_HASH);
+            }
         }
         let view = self
             .state
@@ -700,6 +1100,8 @@ impl ParityScreenModule for IbShopUiState {
         self.selected_pos = 0;
         self.quantity = 1;
         self.status_banner = None;
+        self.active_tab = IbShopTab::default();
+        self.preview_yaw_step = 0;
     }
 }
 
@@ -1009,6 +1411,91 @@ mod tests {
                 .iter()
                 .any(|s| IbShopUiState::is_frame_hash(s.hash)),
             "IBShop must reopen on the first press after SmartEsc"
+        );
+    }
+
+    struct ZeroTextMetrics;
+
+    impl TextMetrics for ZeroTextMetrics {
+        fn advance(&self, _text: &str, _font: u16) -> i32 {
+            0
+        }
+    }
+
+    #[test]
+    fn ib_tick_re_raises_preview_above_reordered_child_pad() {
+        let client_path = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original");
+        if !client_path.is_dir() {
+            return;
+        }
+        let data_dir = jx2_vfs::resolve_or_default_child(&client_path, "data");
+        let mut vfs = VirtualFileSystem::new(&client_path, FindFileMode::PakFirst);
+        for pak_name in ["update_c.pak"]
+            .into_iter()
+            .chain(jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            let pak_path = jx2_vfs::resolve_or_default_child(&data_dir, pak_name);
+            let archive = PakArchive::open(pak_path).expect("open pak");
+            vfs.add_package(archive);
+        }
+        let vfs = Arc::new(vfs);
+
+        let frame_doc = parse_layout(
+            b"[MainHead]\n._WndType=WndWindow\nLeft=5\nTop=55\nWidth=600\nHeight=400\n",
+            LEGACY_IB_FRAME_HASH,
+        );
+        let nav_doc = parse_layout(
+            b"[Main]\n._WndType=WndWindow\nLeft=177\nTop=78\nWidth=400\nHeight=300\n",
+            LEGACY_IB_NAV_HASH,
+        );
+        let preview_doc = parse_layout(
+            b"[Main]\n._WndType=WndWindow\nLeft=100\nTop=100\nWidth=200\nHeight=200\n",
+            LEGACY_IB_PREVIEW_HASH,
+        );
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![frame_doc, nav_doc, preview_doc]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("sim");
+        let mut session = GameSession::new(sim);
+
+        let mut state = IbShopUiState::default();
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: None,
+            audio: None,
+            last_cursor: PointI::new(0, 0),
+            now_ms: 100,
+        };
+        state.open_ib_frame(&mut ctx);
+        assert!(ctx.shell.open(LEGACY_IB_PREVIEW_HASH));
+        // Arrange pre-tick order as [..., child_pad, frame, preview].
+        assert!(ctx.shell.open(LEGACY_IB_FRAME_HASH));
+        assert!(ctx.shell.open(LEGACY_IB_PREVIEW_HASH));
+
+        let pos = |shell: &DawnUiShell, hash: u32| {
+            shell
+                .screens()
+                .iter()
+                .position(|s| s.hash == hash)
+                .expect("screen must be open")
+        };
+        let pre_child = pos(ctx.shell, LEGACY_IB_NAV_HASH);
+        let pre_frame = pos(ctx.shell, LEGACY_IB_FRAME_HASH);
+        let pre_preview = pos(ctx.shell, LEGACY_IB_PREVIEW_HASH);
+        assert!(pre_child < pre_frame && pre_frame < pre_preview);
+
+        state.tick(&mut ctx, &ZeroTextMetrics);
+
+        let post_frame = pos(ctx.shell, LEGACY_IB_FRAME_HASH);
+        let post_child = pos(ctx.shell, LEGACY_IB_NAV_HASH);
+        let post_preview = pos(ctx.shell, LEGACY_IB_PREVIEW_HASH);
+        assert!(
+            post_frame < post_child && post_child < post_preview,
+            "expected frame < child < preview, got frame={post_frame}, child={post_child}, preview={post_preview}"
         );
     }
 }

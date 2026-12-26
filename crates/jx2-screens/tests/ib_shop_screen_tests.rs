@@ -10,14 +10,32 @@ use jx2_protocol::{
     S2cOpenSaleSync, S2cOpenStoreBoxSync, S2cSyncTaskValue, ServerPacket,
 };
 use jx2_screens::host::{
-    ScreenHost, LEGACY_IB_MAIN_BUTTON_HASH, LEGACY_SHOP_PANEL_HASH, LEGACY_STALL_MANAGE_PANEL_HASH,
-    LEGACY_STORAGE_PANEL_HASH, LEGACY_STORAGE_PW_ASK_HASH, LEGACY_STORAGE_PW_SET_HASH,
+    extract_vip_level_thresholds, IbShopTab, ScreenHost, LEGACY_IB_FRAME_HASH,
+    LEGACY_IB_MAIN_BUTTON_HASH, LEGACY_IB_NAV_HASH, LEGACY_IB_OTHER_TYPE_HASH,
+    LEGACY_IB_PREVIEW_HASH, LEGACY_IB_RESULT_HASH, LEGACY_IB_SILVER_HASH, LEGACY_SHOP_PANEL_HASH,
+    LEGACY_STALL_MANAGE_PANEL_HASH, LEGACY_STORAGE_PANEL_HASH, LEGACY_STORAGE_PW_ASK_HASH,
+    LEGACY_STORAGE_PW_SET_HASH,
 };
 use jx2_ui::render::FontMetrics;
 use jx2_ui::{ScreenLayer, WidgetFlags, LEGACY_F4_INVENTORY_HASH};
 use jx2_world::NpcDoing;
 
-const LEGACY_IB_OTHER_TYPE_HASH: u32 = 0x17d5_67eb;
+fn open_ib_child_pad_hashes(host: &ScreenHost) -> Vec<u32> {
+    host.shell()
+        .screens()
+        .iter()
+        .map(|s| s.hash)
+        .filter(|h| {
+            matches!(
+                *h,
+                LEGACY_IB_NAV_HASH
+                    | LEGACY_IB_OTHER_TYPE_HASH
+                    | LEGACY_IB_SILVER_HASH
+                    | LEGACY_IB_RESULT_HASH
+            )
+        })
+        .collect()
+}
 
 fn feed_server_packet(host: &mut ScreenHost, pkt: &ServerPacket, now_ms: &mut u32) {
     let mut d = ProtocolDispatcher::new();
@@ -352,5 +370,322 @@ fn ib_main_button_syncs_lock_remain_time_and_btn_lock_store_opens_lock_modal() {
             LEGACY_STORAGE_PW_SET_HASH | LEGACY_STORAGE_PW_ASK_HASH
         )),
         "BtnLockStore must open the storage lock/password modal"
+    );
+}
+
+#[test]
+fn ib_frame_normalizes_mainhead_and_mounts_navigation_pad_on_open() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    click_widget(
+        &mut h.host,
+        LEGACY_IB_MAIN_BUTTON_HASH,
+        "BtnOpen",
+        &mut h.now_ms,
+        &metrics,
+    );
+
+    let frame_idx = h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .position(|s| s.hash == LEGACY_IB_FRAME_HASH)
+        .expect("KUiIbFrame (0x7049267f) must be mounted");
+    let nav_idx = h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .position(|s| s.hash == LEGACY_IB_NAV_HASH)
+        .expect("KUiNavigationPad (0xe5a4fab7) must be mounted");
+    assert!(
+        nav_idx > frame_idx,
+        "child pad must sit above KUiIbFrame (nav={nav_idx}, frame={frame_idx})"
+    );
+    assert_eq!(h.host.ib_shop_active_tab(), Some(IbShopTab::Navigation));
+
+    let frame = &h.host.shell().screens()[frame_idx];
+    let root_widget = frame.tree.widget(frame.root).expect("frame root widget");
+    assert_eq!(root_widget.name.as_ref(), "MainHead");
+    let frame_x = root_widget.absolute.x;
+    let frame_y = root_widget.absolute.y;
+
+    for hidden_name in ["MainHead_01", "VipLevelToExp"] {
+        let id = frame
+            .tree
+            .find(hidden_name)
+            .unwrap_or_else(|| panic!("{hidden_name} must exist in KUiIbFrame"));
+        assert!(
+            frame
+                .tree
+                .widget(id)
+                .expect("widget")
+                .flags
+                .contains(WidgetFlags::HIDDEN),
+            "{hidden_name} must be hidden"
+        );
+    }
+
+    let doc = h
+        .host
+        .shell()
+        .loader()
+        .by_hash(LEGACY_IB_FRAME_HASH)
+        .expect("LEGACY_IB_FRAME_HASH doc");
+    let thresholds = extract_vip_level_thresholds(doc);
+    assert!(!thresholds.is_empty(), "VipLevelToExp thresholds expected");
+    assert_eq!(thresholds[0], (1, 30000));
+
+    let nav = &h.host.shell().screens()[nav_idx];
+    let nav_root = nav.tree.widget(nav.root).expect("nav root widget");
+    assert_eq!(
+        (nav_root.absolute.x, nav_root.absolute.y),
+        (frame_x + 177, frame_y + 78),
+        "IB_导航 must be positioned frame-relative at (+177, +78)"
+    );
+}
+
+#[test]
+fn ib_frame_switches_child_pads_and_closes_all_children_on_frame_close() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    click_widget(
+        &mut h.host,
+        LEGACY_IB_MAIN_BUTTON_HASH,
+        "BtnOpen",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(h.host.ib_shop_active_tab(), Some(IbShopTab::Navigation));
+    assert_eq!(open_ib_child_pad_hashes(&h.host), vec![LEGACY_IB_NAV_HASH]);
+
+    click_widget(
+        &mut h.host,
+        LEGACY_IB_NAV_HASH,
+        "BtnShop",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(h.host.ib_shop_active_tab(), Some(IbShopTab::OtherType(1)));
+    assert_eq!(
+        open_ib_child_pad_hashes(&h.host),
+        vec![LEGACY_IB_OTHER_TYPE_HASH]
+    );
+    let expected_sort1 = ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+        C2sNotify::ib_shop_request_page(1, 1),
+    ));
+    assert!(
+        wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |pkt| {
+            pkt == &expected_sort1
+        })
+        .is_some(),
+        "expected C2S 0x26/0x21 for sort=1 page=1"
+    );
+
+    assert!(h.host.ib_shop_switch_tab(IbShopTab::Silver));
+    assert_eq!(h.host.ib_shop_active_tab(), Some(IbShopTab::Silver));
+    assert_eq!(
+        open_ib_child_pad_hashes(&h.host),
+        vec![LEGACY_IB_SILVER_HASH]
+    );
+    let expected_sort0 = ClientPacket::Notify(C2sNotifyEnvelope::Standard(
+        C2sNotify::ib_shop_request_page(0, 1),
+    ));
+    assert!(
+        wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |pkt| {
+            pkt == &expected_sort0
+        })
+        .is_some(),
+        "expected C2S 0x26/0x21 for sort=0 page=1"
+    );
+
+    click_widget(
+        &mut h.host,
+        LEGACY_IB_FRAME_HASH,
+        "BtnNavigation",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(h.host.ib_shop_active_tab(), Some(IbShopTab::Navigation));
+    assert_eq!(open_ib_child_pad_hashes(&h.host), vec![LEGACY_IB_NAV_HASH]);
+
+    click_widget(
+        &mut h.host,
+        LEGACY_IB_FRAME_HASH,
+        "BtnCurPay",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(h.host.ib_shop_active_tab(), Some(IbShopTab::CurPay));
+    assert_eq!(
+        open_ib_child_pad_hashes(&h.host),
+        vec![LEGACY_IB_OTHER_TYPE_HASH]
+    );
+
+    click_widget(
+        &mut h.host,
+        LEGACY_IB_FRAME_HASH,
+        "BtnLastPay",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(h.host.ib_shop_active_tab(), Some(IbShopTab::LastPay));
+    assert_eq!(
+        open_ib_child_pad_hashes(&h.host),
+        vec![LEGACY_IB_OTHER_TYPE_HASH]
+    );
+    let frame_idx = h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .position(|s| s.hash == LEGACY_IB_FRAME_HASH)
+        .expect("frame open");
+    let other_idx = h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .position(|s| s.hash == LEGACY_IB_OTHER_TYPE_HASH)
+        .expect("other type open");
+    assert!(
+        other_idx > frame_idx,
+        "LEGACY_IB_OTHER_TYPE_HASH z-order must exceed LEGACY_IB_FRAME_HASH"
+    );
+
+    assert!(h.host.ib_shop_switch_tab(IbShopTab::Result));
+    assert_eq!(h.host.ib_shop_active_tab(), Some(IbShopTab::Result));
+    assert_eq!(
+        open_ib_child_pad_hashes(&h.host),
+        vec![LEGACY_IB_RESULT_HASH]
+    );
+    let result_screen = h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_IB_RESULT_HASH)
+        .expect("result pad open");
+    assert!(
+        result_screen.tree.find("OutputResult").is_some(),
+        "synthesized [OutputResult] must exist on IB_交易结果"
+    );
+
+    press_key(&mut h.host, AppKeyCode::Escape, &mut h.now_ms, &metrics);
+    assert!(!is_ib_frame_open(&h.host));
+    assert!(
+        open_ib_child_pad_hashes(&h.host).is_empty(),
+        "closing KUiIbFrame via SmartEsc must close all child pads"
+    );
+}
+
+#[test]
+fn ib_preview_shell_opens_rotates_and_closes_without_closing_frame() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    click_widget(
+        &mut h.host,
+        LEGACY_IB_MAIN_BUTTON_HASH,
+        "BtnOpen",
+        &mut h.now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut h.host,
+        LEGACY_IB_NAV_HASH,
+        "BtnShop",
+        &mut h.now_ms,
+        &metrics,
+    );
+    let preview_trigger = h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_IB_OTHER_TYPE_HASH)
+        .and_then(|s| {
+            if s.tree.find("ItemImg").is_some() {
+                Some("ItemImg")
+            } else if s.tree.find("ImgBig").is_some() {
+                Some("ImgBig")
+            } else {
+                None
+            }
+        })
+        .expect("ItemImg or ImgBig must exist on IB_其他类型");
+
+    click_widget(
+        &mut h.host,
+        LEGACY_IB_OTHER_TYPE_HASH,
+        preview_trigger,
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_IB_PREVIEW_HASH));
+    assert_eq!(h.host.ib_shop_preview_yaw_step(), Some(0));
+
+    click_widget(
+        &mut h.host,
+        LEGACY_IB_PREVIEW_HASH,
+        "BtnTurnLeft",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(h.host.ib_shop_preview_yaw_step(), Some(-1));
+
+    click_widget(
+        &mut h.host,
+        LEGACY_IB_PREVIEW_HASH,
+        "BtnTurnRight",
+        &mut h.now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut h.host,
+        LEGACY_IB_PREVIEW_HASH,
+        "BtnTurnRight",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert_eq!(h.host.ib_shop_preview_yaw_step(), Some(1));
+
+    click_widget(
+        &mut h.host,
+        LEGACY_IB_PREVIEW_HASH,
+        "BtnClose",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(!h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_IB_PREVIEW_HASH));
+    assert!(
+        h.host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_IB_FRAME_HASH),
+        "closing KUiIbPreview must leave KUiIbFrame open"
     );
 }

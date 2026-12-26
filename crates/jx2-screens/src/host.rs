@@ -151,7 +151,11 @@ pub use crate::minimap::{
 pub use crate::world_map::{LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH};
 pub use chat::{ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH, NEWS_MARQUEE_DRAW_TAG};
 pub use guild::LEGACY_GUILD_PANEL_HASH;
-pub use ib_shop::LEGACY_IB_MAIN_BUTTON_HASH;
+pub use ib_shop::{
+    extract_vip_level_thresholds, IbShopTab, LEGACY_IB_FRAME_HASH, LEGACY_IB_MAIN_BUTTON_HASH,
+    LEGACY_IB_NAV_HASH, LEGACY_IB_OTHER_TYPE_HASH, LEGACY_IB_PREVIEW_HASH, LEGACY_IB_RESULT_HASH,
+    LEGACY_IB_SILVER_HASH,
+};
 pub use party::{LEGACY_PARTY_HUD_HASH, LEGACY_PARTY_PANEL_HASH, PARTY_HUD_TOOLTIP_DRAW_TAG};
 pub use player_interact::PLAYER_SOCIAL_MENU_DRAW_TAG;
 pub use quest_log::{
@@ -3399,6 +3403,50 @@ impl ScreenHost {
             .is_some_and(|w| ib_shop::can_open_ib_shop(&self.shell, &w.session))
     }
 
+    pub fn ib_shop_active_tab(&self) -> Option<IbShopTab> {
+        self.world
+            .as_ref()
+            .filter(|w| w.parity.ib_shop.is_open())
+            .map(|w| w.parity.ib_shop.active_tab())
+    }
+
+    pub fn ib_shop_preview_yaw_step(&self) -> Option<i32> {
+        self.shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_IB_PREVIEW_HASH)
+            .then(|| {
+                self.world
+                    .as_ref()
+                    .map(|w| w.parity.ib_shop.preview_yaw_step())
+            })
+            .flatten()
+    }
+
+    pub fn ib_shop_switch_tab(&mut self, tab: IbShopTab) -> bool {
+        let Some(world) = self.world.as_mut() else {
+            return false;
+        };
+        if !world.parity.ib_shop.is_open() {
+            return false;
+        }
+        let vfs = Self::resolve_world_vfs(
+            self.world_vfs_override.as_ref(),
+            self.world_bootstrap.as_ref(),
+        );
+        let mut ctx = ParityModuleCtx {
+            shell: &mut self.shell,
+            session: &mut world.session,
+            pak_source: self.pak_source.as_ref(),
+            vfs,
+            audio: self.audio.as_ref(),
+            last_cursor: self.last_cursor,
+            now_ms: 0,
+        };
+        world.parity.ib_shop.switch_tab(tab, &mut ctx);
+        true
+    }
+
     pub fn return_to_login_from_world(&mut self) {
         self.disconnect_active_sessions();
         self.world = None;
@@ -6335,7 +6383,8 @@ impl ScreenHost {
                     *h,
                     crate::world_map::LEGACY_REGIONAL_MAP_HASH
                         | crate::world_map::LEGACY_WORLD_MAP_HASH
-                )
+                ) || ib_shop::is_ib_frame_hash(*h)
+                    || ib_shop::is_ib_child_pad_hash(*h)
             }) {
                 self.reconcile_closed_world_screen(hash);
             }
@@ -9415,6 +9464,12 @@ impl ScreenHost {
         } else if closed_hash == crate::world_map::LEGACY_WORLD_MAP_HASH {
             if let Some(world) = self.world.as_mut() {
                 world.world_map_search = crate::world_map::WorldMapSearchState::default();
+            }
+        } else if ib_shop::is_ib_frame_hash(closed_hash)
+            || ib_shop::is_ib_child_pad_hash(closed_hash)
+        {
+            if let Some(world) = self.world.as_mut() {
+                world.parity.ib_shop.close_ib_frame(&mut self.shell);
             }
         }
     }
