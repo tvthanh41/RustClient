@@ -14,7 +14,8 @@ use jx2_render::{
     calculate_isometric_sort_key, decorate_trans_matrix, mat4_mul, read_vfs_gbk, AnimationSetFile,
     BlendMode, CharacterBodyType, DecorateModelEntry, IsometricCamera, LogicalAction, MaterialFile,
     MeshFile, Model3D, NpcResRegistry, PaperdollCharacter, PlayerEquipmentIds, PoseEvalScratch,
-    SceneItem, SceneLayer, SceneMeshItem, SceneQueue, SkeletalPose, TextureWrapMode, WorldMpsCoord,
+    SceneItem, SceneLayer, SceneMeshItem, SceneQueue, ShadowConfig, SkeletalPose, TextureWrapMode,
+    WorldMpsCoord,
 };
 use jx2_vfs::VirtualFileSystem;
 
@@ -424,13 +425,14 @@ pub struct MissileBlurDescriptor {
 }
 
 /// Ground shadow descriptor beneath a visible entity (`CharacterTypeEntry::shadow_size`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct EntityShadowDescriptor {
     pub entity_dw_id: u32,
     pub world_mps: (i32, i32),
     pub map_z: i32,
     pub shadow_size: u32,
     pub sort_key: f64,
+    pub config: ShadowConfig,
 }
 
 /// Decorate `.3e` effect descriptor attached to an entity socket (`DecorateEffectInfo.ini`).
@@ -1582,17 +1584,20 @@ impl WorldRenderBridge {
                         .unwrap_or(entity.npc_res_type.as_str())
                 };
                 if let Some(shadow_size) = self.registry.entity_shadow_size(shadow_display_type) {
-                    let sort_key = calculate_isometric_sort_key(
-                        mps.y as f64 + f64::from(offset.1),
-                        mps.z as f64,
-                    );
-                    out.entity_shadows.push(EntityShadowDescriptor {
-                        entity_dw_id: entity.dw_id,
-                        world_mps: visual_mps,
-                        map_z: mps.z,
-                        shadow_size,
-                        sort_key,
-                    });
+                    if let Some(config) = self.registry.shadow_config_for(shadow_size) {
+                        let sort_key = calculate_isometric_sort_key(
+                            mps.y as f64 + f64::from(offset.1),
+                            mps.z as f64,
+                        );
+                        out.entity_shadows.push(EntityShadowDescriptor {
+                            entity_dw_id: entity.dw_id,
+                            world_mps: visual_mps,
+                            map_z: mps.z,
+                            shadow_size,
+                            sort_key,
+                            config,
+                        });
+                    }
                 }
                 if let Some(instance) = self.visuals.get_mut(&key) {
                     let sort_key = calculate_isometric_sort_key(

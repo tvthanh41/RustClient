@@ -108,4 +108,4 @@ pub use text::{
     build_glyph_atlas, build_text_vertices, emit_text_vertices, GlyphAtlas, GlyphKey, GlyphSlot,
     GpuTextVertex, TextRenderer,
 };
-pub use tga::{decode_tga, DecodedImage, TGA_HEADER_SIZE};
+pub use tga::{decode_png, decode_tga, DecodedImage, TGA_HEADER_SIZE};
