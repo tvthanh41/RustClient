@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 32 | 26 | 0 | 6 |
+| 32 | 27 | 0 | 5 |
 
 | Task | Title | Complexity | Status | Depends on |
 | --- | --- | :---: | --- | --- |
@@ -37,4 +37,4 @@
 | [TASK-14-16-01](Task-14-16-01.md) | Load Pet (7 tables) & Gu (2 tables) config catalogs in `jx2-item` (`Origin: R-11`) | Medium | [x] Completed | — |
 | [TASK-14-16-02](Task-14-16-02.md) | Load LeftPearl 6-table rule catalog (AES/TSV) in `jx2-item` (`Origin: R-11`) | Medium | [x] Completed | [TASK-14-16-01](Task-14-16-01.md) |
 | [TASK-14-16-03](Task-14-16-03.md) | Load Progression/Rank (7 tables) & aggregate `ProgressionCatalog` in `jx2-item` (`Origin: R-11`) | Medium | [x] Completed | [TASK-14-16-02](Task-14-16-02.md) |
-| [TASK-14-16-04](Task-14-16-04.md) | Wire `ProgressionCatalog` into `jx2-world` `WorldState` (`Origin: R-11`) | Medium | [ ] Planned | [TASK-14-16-03](Task-14-16-03.md) |
+| [TASK-14-16-04](Task-14-16-04.md) | Wire `ProgressionCatalog` into `jx2-world` `WorldState` (`Origin: R-11`) | Medium | [x] Completed | [TASK-14-16-03](Task-14-16-03.md) |
