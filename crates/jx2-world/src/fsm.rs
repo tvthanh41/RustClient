@@ -119,19 +119,19 @@ impl NpcDoing {
     /// - Entry 10 (`Knockdown`) maps to `LogicalAction::Knockdown`.
     ///
     /// Maps remaining `KNpc::Paint` switch entries (`0x004a2574`) onto their fallback `LogicalAction`:
-    /// - `SpecialSkill` (`13`), `RunAttack` (`17`), and `RunAttackMagic` (`27`) call `0x463760` (`0x004a1697`/`0x004a16f5`); `Attack1` is the static fallback.
+    /// - `SpecialSkill` (`13`), `RunAttack` (`17`), `RunAttackMagic` (`27`), and `Pet` (`28`) call `0x463760` (`0x4ae9a0(0)`); `Attack1`/`NormalStand` are static fallbacks.
     /// - `Special1..=Special3` (`14..=16`) call `0x463760` (`0x004a1753`/`0x004a17b1`/`0x004a17c9`); `CritAttack` is the fallback when `active_cast` is `None`.
-    /// - `JumpAttack` (`19` at `0x004a20e0 -> 0x004fb690`) and `Special4` (`25` at `0x004a2139`) map to `LogicalAction::CritAttack`.
-    /// - `Stall` (`21` at `0x004a112f`) and `Pet` (`28` at `0x004a2156`) map to `LogicalAction::NormalStand`.
-    /// - `GetUp` (`11` at `0x004a209c`), `Revive` (`20` at `0x004a1567`), and `MovePos` (`22` at `0x004a1567`) map to `LogicalAction::GetUp`.
-    /// - `KnockBack` (`23` at `0x004a15fc`) and `Drag` (`24` at `0x004a15fc`) map to `LogicalAction::Knockback`.
-    /// - `ManyAttack` (`18` at `0x004a21c0`) and `None2` (`26` at `0x004a21c0`) map to `LogicalAction::Attack2`.
+    /// - `JumpAttack` (`19` at `0x004a20e0 -> 0x004fb690`) maps to `LogicalAction::CritAttack`; `Special4` (`25` at `0x004a2139`) loops via `0x4ae9a0(1)`.
+    /// - `Stall` (`21` at `0x004a112f`) loops via `0x4ae9a0(1)`; `Pet` (`28` at `0x004a2156`) uses `0x4ae9a0(0)` with `LogicalAction::NormalStand` fallback.
+    /// - `GetUp` (`11` at `0x004a209c`), `Revive` (`20` at `0x004a1567`), and `MovePos` (`22` at `0x004a1567`) map to `LogicalAction::GetUp`; `20/22` call `0x46ce80 + 0x4ae9a0(1)`.
+    /// - `KnockBack` (`23` at `0x004a15fc`) and `Drag` (`24` at `0x004a15fc`) call `0x46ce80 + 0x4ae9a0(1)` with `LogicalAction::Knockback` fallback.
+    /// - `ManyAttack` (`18` at `0x004a21c0`) and `None2` (`26` at `0x004a21c0`) are flag-only `0x4a21c0` mapping to `LogicalAction::Attack2`.
     /// - `Jump` maps to `LogicalAction::Run` as an approximation.
     ///
     /// This enum value is the metadata key: clip durations convert into FSM ticks
     /// in [`crate::action_duration`].
     #[inline]
-    pub fn to_logical_action(self) -> LogicalAction {
+    pub const fn to_logical_action(self) -> LogicalAction {
         match self {
             Self::None => LogicalAction::NormalStand,
             Self::Stand => LogicalAction::NormalStand,
@@ -165,6 +165,22 @@ impl NpcDoing {
     #[must_use]
     pub const fn starts_at_action_end(self) -> bool {
         matches!(self, Self::Corpse)
+    }
+
+    /// Returns `true` when `KNpc::Paint` (`0x004a2574`) passes `1` (looping) to `KNpcRes::0x4ae9a0`.
+    /// See docs/evidence/world-entity-sync-fsm-and-tables-parity.md (§3, Addendum 2026-12-18).
+    #[must_use]
+    pub const fn is_looping_paint(self) -> bool {
+        match self {
+            Self::Revive
+            | Self::Stall
+            | Self::MovePos
+            | Self::KnockBack
+            | Self::Drag
+            | Self::Special4 => true,
+            Self::Pet => false,
+            _ => self.to_logical_action().is_looping(),
+        }
     }
 
     /// Returns `true` when this state blocks voluntary client `MoveTo` commands
