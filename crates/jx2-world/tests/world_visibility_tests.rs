@@ -687,8 +687,7 @@ fn visibility_policy_applies_attr_c2_and_kind11_output_gates() {
     assert_eq!(
         world.evaluate_visibility(k4001),
         VisibilityOutcome::ConservativeUnknown {
-            reason:
-                "unverified target counterpart provenance for team lookup (TODO(FEAT-11-06-51))",
+            reason: "unverified target counterpart provenance for team lookup",
         }
     );
     // Bypass concealment (`doing == Death`) to hit the unconditional `attr_c2 & 1` output gate.

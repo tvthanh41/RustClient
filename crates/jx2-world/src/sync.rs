@@ -12,9 +12,9 @@ use jx2_protocol::dispatcher::ServerPacket;
 use jx2_protocol::npc::{
     initial_doing_from_state_byte, C2sNpcRequest, DecodedAttackCommand, NpcCommandKind,
     NpcMinFlags, NpcNormalEquipRaw, S2cCustomCampPairSync, S2cNpcCommandSync, S2cNpcCustomCampSync,
-    S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync,
-    S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cNpcTagValueSync,
-    S2cNpcTongSync, S2cSyncWorld,
+    S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPlayerSync,
+    S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos,
+    S2cNpcTagValueSync, S2cNpcTongSync, S2cSyncWorld,
 };
 use jx2_protocol::player::{
     AntiAddictionState, RoleSex, S2cAntiAddictionSync, S2cAttributeSetSync, S2cNpcNicknameSync,
@@ -248,10 +248,10 @@ pub struct SyncStats {
     /// `0x26`/`0x27`/`0x40` sub-values decoded but intentionally not applied.
     pub unhandled_subcommands: u64,
     /// `0x25` packets for player-kind entities whose counterpart provenance is `Unavailable`
-    /// (remote `KPlayer` counterparts / `0x58` observers, `TODO(FEAT-11-06-51)`).
+    /// (unbound remote players without `S2C 0x58` counterpart).
     pub unapplied_player_state_bit3: u64,
     /// `0x6d` packets for player-kind entities whose counterpart provenance is `Unavailable`
-    /// (remote `KPlayer` counterparts / `0x58` observers, `TODO(FEAT-11-06-51)`).
+    /// (unbound remote players without `S2C 0x58` counterpart).
     pub unapplied_player_state_bit28: u64,
     /// `0x23` packets whose sex byte is anomalous.
     pub anomalous_sex: u64,
@@ -297,6 +297,7 @@ impl WorldSyncHandler {
             ServerPacket::SyncWorld(p) => self.on_sync_world(world, p),
             ServerPacket::PlayerNormalSync(p) => self.on_player_normal_sync(world, p),
             ServerPacket::NpcNormalSync(p) => self.on_npc_normal_sync(world, p),
+            ServerPacket::NpcPlayerSync(p) => self.on_npc_player_sync(world, p),
             ServerPacket::NpcPosMinSync(p) => self.on_npc_pos_min_sync(world, p, current_tick),
             ServerPacket::NpcMinSync(p) => self.on_npc_min_sync(world, p, current_tick),
             ServerPacket::NpcMedSync(p) => self.on_npc_med_sync(world, p, current_tick),
@@ -1195,6 +1196,40 @@ impl WorldSyncHandler {
         let mps = WorldMpsCoord::new_2d(p.map_x, p.map_y);
         if let Err(error) = world.set_entity_mps_pos(key, mps) {
             tracing::warn!(player_id = p.player_id, %error, "0x23 login position update failed");
+        }
+    }
+
+    /// `0x58` `S2C_NpcPlayerSync`: binds a remote `KPlayer` counterpart (slot `>= 2`),
+    /// spawning a provisional `NpcKind::Player` entity when absent (`0x004ec8c0..0x004ecb55`).
+    fn on_npc_player_sync(&mut self, world: &mut WorldState, p: &S2cNpcPlayerSync) {
+        let mps = WorldMpsCoord::new_2d(p.mps_x, p.mps_y);
+        let key = if let Some(key) = world.get_by_dw_id(p.dw_id) {
+            self.stats.updated += 1;
+            key
+        } else {
+            let Some(key) = self.spawn_provisional(world, p.dw_id, 0, mps, NpcKind::Player) else {
+                return;
+            };
+            self.stats.spawned += 1;
+            key
+        };
+
+        if world.bind_remote_player_counterpart(key, p.dw_id).is_none() {
+            return;
+        }
+        if let Some(entity) = world.get_mut(key) {
+            entity.entity_flags |= 0x200 | 0x2;
+            if p.has_extra != 0 && !p.name.is_empty() {
+                entity.name = p.name.clone();
+            }
+        }
+        if p.has_extra != 0 && p.extra_id != 0 {
+            tracing::debug!(
+                dw_id = p.dw_id,
+                extra_id = p.extra_id,
+                resolved = world.get_by_dw_id(p.extra_id).is_some(),
+                "0x58 extra_id observed"
+            );
         }
     }
 

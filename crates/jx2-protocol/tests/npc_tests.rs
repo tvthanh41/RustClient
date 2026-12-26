@@ -4,7 +4,8 @@ use jx2_protocol::{
     GamePacket, NpcCommandKind, NpcMinFlags, NpcNormalEquipRaw, PackedNpcPosition,
     PacketLengthSpec, PacketReader, PacketWriter, ProtocolDispatcher, ProtocolError,
     S2cNpcCommandSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync,
-    S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos, ServerPacket,
+    S2cNpcPlayerSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
+    S2cNpcSyncWithoutPos, ServerPacket,
 };
 
 #[test]
@@ -832,5 +833,51 @@ fn c2s_npc_request_encodes_0x26_sub0_six_bytes() {
     assert_eq!(
         C2sOpcode::CleanEnhance2Room.length_spec(),
         PacketLengthSpec::Fixed(4)
+    );
+}
+
+#[test]
+fn s2c_0x58_npc_player_sync_77b_roundtrip() {
+    let pkt = S2cNpcPlayerSync {
+        dw_id: 0x1122_3344,
+        field_05: -12,
+        field_09: 345,
+        mps_x: 1024,
+        mps_y: 2048,
+        reserved_15: [0xA5; 16],
+        has_extra: 1,
+        extra_id: 0x5566_7788,
+        name: "RemoteHero".to_string(),
+    };
+    assert_eq!(pkt.opcode(), 0x58);
+    assert_eq!(S2cNpcPlayerSync::PACKET_SIZE, 77);
+
+    let mut dispatcher = ProtocolDispatcher::new();
+    let wrapped = ServerPacket::NpcPlayerSync(Box::new(pkt.clone()));
+    let bytes = dispatcher.encode_s2c(&wrapped).unwrap();
+    assert_eq!(bytes.len(), 77);
+    assert_eq!(bytes[0], 0x58);
+    assert_eq!(&bytes[0x01..0x05], &0x1122_3344u32.to_le_bytes());
+    assert_eq!(&bytes[0x05..0x09], &(-12i32).to_le_bytes());
+    assert_eq!(&bytes[0x09..0x0d], &345i32.to_le_bytes());
+    assert_eq!(&bytes[0x0d..0x11], &1024i32.to_le_bytes());
+    assert_eq!(&bytes[0x11..0x15], &2048i32.to_le_bytes());
+    assert_eq!(&bytes[0x15..0x25], &[0xA5; 16]);
+    assert_eq!(&bytes[0x25..0x29], &1u32.to_le_bytes());
+    assert_eq!(&bytes[0x29..0x2d], &0x5566_7788u32.to_le_bytes());
+    assert_eq!(&bytes[0x2d..0x37], b"RemoteHero");
+    assert_eq!(bytes[0x4c], 0);
+    assert_eq!(validate_s2c_frame(&bytes), Ok(77));
+
+    assert_eq!(dispatcher.decode_s2c(&bytes).unwrap(), wrapped);
+
+    let mut short_reader = PacketReader::new(&bytes[..76]);
+    assert_eq!(
+        S2cNpcPlayerSync::decode(&mut short_reader),
+        Err(ProtocolError::LengthMismatch {
+            opcode: 0x58,
+            expected: 77,
+            actual: 76,
+        })
     );
 }

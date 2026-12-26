@@ -121,9 +121,7 @@ pub fn can_see_concealed(
             team_unavailable = Some("non-local target counterpart team roster unavailable");
         }
         CounterpartLookup::Unavailable => {
-            team_unavailable = Some(
-                "unverified target counterpart provenance for team lookup (TODO(FEAT-11-06-51))",
-            );
+            team_unavailable = Some("unverified target counterpart provenance for team lookup");
         }
         CounterpartLookup::VerifiedAbsent => match world.counterpart_for(viewer_key) {
             CounterpartLookup::Bound(cp) if cp.slot_index == 1 => {
@@ -140,8 +138,7 @@ pub fn can_see_concealed(
             }
             CounterpartLookup::VerifiedAbsent => {}
             CounterpartLookup::Unavailable => {
-                team_unavailable =
-                    Some("unverified viewer counterpart provenance for team lookup (TODO(FEAT-11-06-51))");
+                team_unavailable = Some("unverified viewer counterpart provenance for team lookup");
             }
         },
     }

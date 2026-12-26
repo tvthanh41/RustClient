@@ -207,6 +207,7 @@ struct WorldMissileOccupancy<'a> {
     custom_camps: &'a CustomCampTable,
     local_pk_view: LocalPkRelationView,
     local_counterpart: Option<PlayerCounterpart>,
+    remote_counterparts: &'a HashMap<EntityKey, PlayerCounterpart>,
     local_team: &'a LocalTeamState,
     verified_absent_counterparts: &'a HashSet<EntityKey>,
 }
@@ -246,6 +247,15 @@ impl WorldMissileOccupancy<'_> {
                         target_membership: self
                             .local_team
                             .query_member(cp.dw_id, resolved_target.dw_id),
+                    }
+                } else if let Some(cp) = self
+                    .remote_counterparts
+                    .get(&resolved_viewer.key)
+                    .filter(|cp| cp.dw_id == resolved_viewer.dw_id)
+                {
+                    crate::relation::ViewerCounterpartView::Bound {
+                        slot_index: cp.slot_index,
+                        target_membership: TeamMembership::Unavailable,
                     }
                 } else if self
                     .verified_absent_counterparts
@@ -419,6 +429,8 @@ pub struct WorldState {
     pub local_player: Option<EntityKey>,
     selected_entity: Option<EntityKey>,
     local_counterpart: Option<PlayerCounterpart>,
+    remote_counterparts: HashMap<EntityKey, PlayerCounterpart>,
+    next_remote_counterpart_slot: u32,
     verified_absent_counterparts: HashSet<EntityKey>,
     local_team: LocalTeamState,
     local_pk: LocalPkState,
@@ -497,6 +509,8 @@ impl WorldState {
             local_player: None,
             selected_entity: None,
             local_counterpart: None,
+            remote_counterparts: HashMap::new(),
+            next_remote_counterpart_slot: 2,
             verified_absent_counterparts: HashSet::new(),
             local_team: LocalTeamState::Unowned,
             local_pk: LocalPkState::Unowned,
@@ -1539,6 +1553,7 @@ impl WorldState {
             .retain(|key, _| Some(*key) == local_key);
         self.mount_auras.retain(|key, _| Some(*key) == local_key);
         self.verified_absent_counterparts.clear();
+        self.remote_counterparts.clear();
         self.local_player = local_key;
         self.selected_entity = None;
         if self
@@ -1818,9 +1833,37 @@ impl WorldState {
         if self.entities.contains_key(key)
             && self.local_player != Some(key)
             && self.local_counterpart.is_none_or(|cp| cp.entity_key != key)
+            && !self.remote_counterparts.contains_key(&key)
         {
             self.verified_absent_counterparts.insert(key);
         }
+    }
+
+    /// Binds a remote `KPlayer` counterpart (slot `>= 2`, `S2C 0x58`, VA `0x004ec8c0..0x004ecb55`).
+    pub fn bind_remote_player_counterpart(
+        &mut self,
+        key: EntityKey,
+        expected_dw_id: u32,
+    ) -> Option<PlayerCounterpart> {
+        let entity = self.entities.get(key)?;
+        if entity.dw_id != expected_dw_id || self.local_player == Some(key) {
+            return None;
+        }
+        let slot_index = if let Some(existing) = self.remote_counterparts.get(&key) {
+            existing.slot_index
+        } else {
+            let slot = self.next_remote_counterpart_slot.max(2);
+            self.next_remote_counterpart_slot = slot.wrapping_add(1).max(2);
+            slot
+        };
+        let cp = PlayerCounterpart {
+            slot_index,
+            entity_key: key,
+            dw_id: expected_dw_id,
+        };
+        self.verified_absent_counterparts.remove(&key);
+        self.remote_counterparts.insert(key, cp);
+        Some(cp)
     }
 
     fn reconcile_local_skills_owner(&mut self, owner_dw_id: Option<u32>) {
@@ -1847,6 +1890,7 @@ impl WorldState {
         }
         self.local_player = Some(key);
         self.verified_absent_counterparts.remove(&key);
+        self.remote_counterparts.remove(&key);
         self.local_counterpart = Some(PlayerCounterpart {
             slot_index: 1,
             entity_key: key,
@@ -2207,6 +2251,11 @@ impl WorldState {
             return CounterpartLookup::Unavailable;
         };
         if let Some(cp) = self.local_counterpart {
+            if cp.entity_key == key && cp.dw_id == entity.dw_id {
+                return CounterpartLookup::Bound(cp);
+            }
+        }
+        if let Some(cp) = self.remote_counterparts.get(&key).copied() {
             if cp.entity_key == key && cp.dw_id == entity.dw_id {
                 return CounterpartLookup::Bound(cp);
             }
@@ -2854,6 +2903,7 @@ impl WorldState {
     /// If the removed entity is currently designated as `local_player`, `self.local_player` is reset to `None`.
     pub fn remove_entity(&mut self, key: EntityKey) -> Option<WorldEntity> {
         self.verified_absent_counterparts.remove(&key);
+        self.remote_counterparts.remove(&key);
         self.presented_burst_casts.remove(&key);
         self.spawned_burst_missiles.remove(&key);
         self.entity_attrs.remove(&key);
@@ -2907,6 +2957,7 @@ impl WorldState {
         self.reconcile_local_skills_owner(Some(dw_id));
         self.local_player = Some(key);
         self.verified_absent_counterparts.remove(&key);
+        self.remote_counterparts.remove(&key);
         if self
             .local_counterpart
             .is_some_and(|cp| cp.entity_key != key)
@@ -3868,6 +3919,7 @@ impl WorldState {
             custom_camps: &self.custom_camps,
             local_pk_view,
             local_counterpart: self.local_counterpart,
+            remote_counterparts: &self.remote_counterparts,
             local_team: &self.local_team,
             verified_absent_counterparts: &self.verified_absent_counterparts,
         };
