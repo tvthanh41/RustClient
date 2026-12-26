@@ -510,6 +510,26 @@ impl AudioEngine {
     /// Sets the listener position (local player / camera focus).
     pub fn set_listener(&mut self, x: f32, y: f32) {
         self.listener = Listener::new(x, y);
+        for (voice, (ex, ey)) in self.sfx.spatial_voices() {
+            let spatial = spatial::compute(self.listener, ex, ey, &self.spatial);
+            self.sfx
+                .update_voice_spatial(self.backend.as_mut(), voice, spatial.gain, spatial.pan);
+        }
+    }
+
+    /// Updates a positional voice's emitter position and recomputes its 2D spatial gain/pan.
+    pub fn update_voice_position(&mut self, voice: u32, x: f32, y: f32) -> bool {
+        if !self.sfx.update_emitter(voice, x, y) {
+            return false;
+        }
+        let spatial = spatial::compute(self.listener, x, y, &self.spatial);
+        self.sfx
+            .update_voice_spatial(self.backend.as_mut(), voice, spatial.gain, spatial.pan)
+    }
+
+    /// Stops a single active SFX voice by backend voice ID.
+    pub fn stop_sfx_voice(&mut self, voice: u32) -> bool {
+        self.sfx.stop_voice(self.backend.as_mut(), voice)
     }
 
     /// Current listener position.
@@ -545,9 +565,10 @@ impl AudioEngine {
         if spatial.culled {
             return Ok(PlayOutcome::SkippedOutOfRange);
         }
-        self.sfx.play(
+        self.sfx.play_spatial(
             self.backend.as_mut(),
             virtual_path,
+            (x, y),
             SfxParams {
                 gain: spatial.gain,
                 pan: spatial.pan,
@@ -583,9 +604,10 @@ impl AudioEngine {
         if spatial.culled {
             return Ok(PlayOutcome::SkippedOutOfRange);
         }
-        self.sfx.play_raw(
+        self.sfx.play_raw_spatial(
             self.backend.as_mut(),
             raw_name,
+            (x, y),
             SfxParams {
                 gain: spatial.gain,
                 pan: spatial.pan,

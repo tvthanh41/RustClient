@@ -48,6 +48,10 @@ struct ActiveVoice {
     name: Arc<str>,
     /// Gain người dùng yêu cầu (chưa nhân bus SFX).
     base_gain: f32,
+    /// Spatial attenuation gain (`1.0` for non-spatial voices).
+    spatial_gain: f32,
+    /// World emitter position for live spatial updates (`None` for non-spatial voices).
+    emitter_pos: Option<(f32, f32)>,
 }
 
 /// Bộ phát hiệu ứng, sở hữu kho `SoundBank` + bộ đếm voice.
@@ -93,7 +97,7 @@ impl SfxPlayer {
         let updates: Vec<(u32, f32)> = self
             .active
             .iter()
-            .map(|(id, active)| (*id, active.base_gain * gain))
+            .map(|(id, active)| (*id, active.base_gain * active.spatial_gain * gain))
             .collect();
         for (id, voice_gain) in updates {
             backend.set_sfx_gain(id, voice_gain);
@@ -134,7 +138,7 @@ impl SfxPlayer {
         name: &str,
         params: SfxParams,
     ) -> Result<PlayOutcome, AudioError> {
-        self.play_hashed(backend, hash_virtual_path(name), name, params)
+        self.play_hashed(backend, hash_virtual_path(name), name, params, None)
     }
 
     /// Phát một hiệu ứng bằng **byte gốc** của đường dẫn (dùng cho tên CJK mã hoá GBK trong
@@ -149,7 +153,97 @@ impl SfxPlayer {
         params: SfxParams,
     ) -> Result<PlayOutcome, AudioError> {
         let label = String::from_utf8_lossy(raw_name).to_string();
-        self.play_hashed(backend, jx2_vfs::hash_bytes(raw_name), &label, params)
+        self.play_hashed(backend, jx2_vfs::hash_bytes(raw_name), &label, params, None)
+    }
+
+    /// Plays a spatialized SFX tracked at `pos` for live listener/emitter updates.
+    pub fn play_spatial(
+        &mut self,
+        backend: &mut dyn AudioBackend,
+        name: &str,
+        pos: (f32, f32),
+        params: SfxParams,
+    ) -> Result<PlayOutcome, AudioError> {
+        self.play_hashed(backend, hash_virtual_path(name), name, params, Some(pos))
+    }
+
+    /// Plays a spatialized SFX using raw GBK path bytes tracked at `pos`.
+    pub fn play_raw_spatial(
+        &mut self,
+        backend: &mut dyn AudioBackend,
+        raw_name: &[u8],
+        pos: (f32, f32),
+        params: SfxParams,
+    ) -> Result<PlayOutcome, AudioError> {
+        let label = String::from_utf8_lossy(raw_name).to_string();
+        self.play_hashed(
+            backend,
+            jx2_vfs::hash_bytes(raw_name),
+            &label,
+            params,
+            Some(pos),
+        )
+    }
+
+    /// Returns `(voice_id, (x, y))` for all active positional voices.
+    #[must_use]
+    pub fn spatial_voices(&self) -> Vec<(u32, (f32, f32))> {
+        self.active
+            .iter()
+            .filter_map(|(id, v)| v.emitter_pos.map(|pos| (*id, pos)))
+            .collect()
+    }
+
+    /// Updates a positional voice's tracked emitter coordinates.
+    pub fn update_emitter(&mut self, id: u32, x: f32, y: f32) -> bool {
+        let Some(active) = self.active.get_mut(&id) else {
+            return false;
+        };
+        if active.emitter_pos.is_none() {
+            return false;
+        }
+        active.emitter_pos = Some((x, y));
+        true
+    }
+
+    /// Updates spatial gain and stereo pan for an active voice.
+    pub fn update_voice_spatial(
+        &mut self,
+        backend: &mut dyn AudioBackend,
+        id: u32,
+        spatial_gain: f32,
+        pan: f32,
+    ) -> bool {
+        let Some(active) = self.active.get_mut(&id) else {
+            return false;
+        };
+        let spatial_gain = if spatial_gain.is_finite() {
+            spatial_gain.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        active.spatial_gain = spatial_gain;
+        backend.set_sfx_gain(id, active.base_gain * spatial_gain * self.bus_gain);
+        backend.set_sfx_pan(
+            id,
+            if pan.is_finite() {
+                pan.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            },
+        );
+        true
+    }
+
+    /// Stops a single active voice by ID and releases its limiter slot and pin.
+    pub fn stop_voice(&mut self, backend: &mut dyn AudioBackend, id: u32) -> bool {
+        let Some(active) = self.active.remove(&id) else {
+            return false;
+        };
+        backend.stop_sfx(id);
+        self.limiter.release(active.hash);
+        self.unpin_if_unused(active.hash);
+        true
     }
 
     fn play_hashed(
@@ -158,11 +252,17 @@ impl SfxPlayer {
         hash: u32,
         label: &str,
         params: SfxParams,
+        emitter_pos: Option<(f32, f32)>,
     ) -> Result<PlayOutcome, AudioError> {
         // 1) Cắt sớm khi im lặng — không nạp, không chạm backend (giống bản gốc).
-        let base_gain = params.gain.clamp(0.0, 1.0);
-        let effective = base_gain * self.bus_gain;
-        if !base_gain.is_finite() || effective <= 0.0 {
+        let requested_gain = params.gain.clamp(0.0, 1.0);
+        let (base_gain, spatial_gain) = if emitter_pos.is_some() {
+            (1.0, requested_gain)
+        } else {
+            (requested_gain, 1.0)
+        };
+        let effective = base_gain * spatial_gain * self.bus_gain;
+        if !requested_gain.is_finite() || effective <= 0.0 {
             return Ok(PlayOutcome::SkippedSilent);
         }
 
@@ -213,6 +313,8 @@ impl SfxPlayer {
                 hash: clip.hash,
                 name: Arc::clone(&clip.name),
                 base_gain,
+                spatial_gain,
+                emitter_pos,
             },
         );
         self.bank.pin(clip.hash);
@@ -270,8 +372,8 @@ impl SfxPlayer {
         for id in ids {
             if let Some(active) = self.active.get_mut(&id) {
                 active.base_gain = base_gain;
+                backend.set_sfx_gain(id, base_gain * active.spatial_gain * self.bus_gain);
             }
-            backend.set_sfx_gain(id, base_gain * self.bus_gain);
         }
     }
 
@@ -393,6 +495,11 @@ mod tests {
                 id: self.next_id,
                 name: Arc::clone(&clip.name),
                 gain: params.gain,
+                pan: if params.pan.is_finite() {
+                    params.pan.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                },
             });
             Ok(self.next_id)
         }
@@ -404,6 +511,16 @@ mod tests {
             self.gains.lock().unwrap().push((id, gain));
             if let Some(voice) = self.voices.iter_mut().find(|v| v.id == id) {
                 voice.gain = gain;
+            }
+        }
+        fn set_sfx_pan(&mut self, id: u32, pan: f32) {
+            let pan = if pan.is_finite() {
+                pan.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
+            if let Some(voice) = self.voices.iter_mut().find(|v| v.id == id) {
+                voice.pan = pan;
             }
         }
         fn stop_all_sfx(&mut self) {
@@ -422,16 +539,19 @@ mod tests {
                 id: 3,
                 name: "a".into(),
                 gain: 0.5,
+                pan: 0.0,
             },
             SfxVoiceState {
                 id: 2,
                 name: "b".into(),
                 gain: 0.2,
+                pan: 0.0,
             },
             SfxVoiceState {
                 id: 1,
                 name: "c".into(),
                 gain: 0.2,
+                pan: 0.0,
             },
         ];
         let victim = pick_victim(&voices).expect("phải chọn được");

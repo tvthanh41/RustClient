@@ -51,15 +51,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     run(&mut audio, 40);
 
-    // Dạo quanh: nguồn âm ở 4 khoảng cách/hướng, max = 800.
+    // Dạo quanh: nguồn âm ở 4 khoảng cách/hướng, max = 5000.
     println!("\n== Thử tiếng quái quanh người nghe (max = {DEFAULT_MAX_DISTANCE}) ==");
     let monster = r"\sound\sound_i005.wav";
     for (label, x, y) in [
         ("bên trái 200", -200.0f32, 0.0f32),
         ("bên phải 200", 200.0, 0.0),
         ("giữa 0", 0.0, 0.0),
-        ("xa 700", 700.0, 0.0),
-        ("ngoài tầm 900", 900.0, 0.0),
+        ("xa 4000", 4000.0, 0.0),
+        ("ngoài tầm 5500", 5500.0, 0.0),
     ] {
         let outcome: PlayOutcome = audio.play_sfx_at(monster, x, y)?;
         let what = match outcome {

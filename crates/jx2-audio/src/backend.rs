@@ -81,6 +81,8 @@ pub struct SfxVoiceState {
     pub name: Arc<str>,
     /// Current linear gain (used to select voice-stealing victims).
     pub gain: f32,
+    /// Current stereo pan (`-1.0..=1.0`).
+    pub pan: f32,
 }
 
 /// Immediate tween (zero duration — `kira` handles this as an instant change).
@@ -140,6 +142,8 @@ pub trait AudioBackend {
     fn stop_sfx(&mut self, id: u32);
     /// Updates linear gain on an active SFX voice.
     fn set_sfx_gain(&mut self, id: u32, gain: f32);
+    /// Updates stereo pan (`-1.0..=1.0`) on an active SFX voice.
+    fn set_sfx_pan(&mut self, id: u32, pan: f32);
     /// Stops all active SFX voices.
     fn stop_all_sfx(&mut self);
     /// Lists active SFX voices (pruning any finished voices).
@@ -177,6 +181,7 @@ struct KiraVoice {
     id: u32,
     name: Arc<str>,
     gain: f32,
+    pan: f32,
     #[allow(dead_code)]
     track: TrackHandle,
     handle: StaticSoundHandle,
@@ -362,8 +367,13 @@ impl<B: Backend> KiraAudio<B> {
         let gain = params.gain.clamp(0.0, 1.0);
         track.set_volume(gain_to_decibels(gain), instant_tween());
 
+        let pan = if params.pan.is_finite() {
+            params.pan.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
         let mut data = clip.audio.sound.clone();
-        data = data.panning(params.pan.clamp(-1.0, 1.0));
+        data = data.panning(pan);
         if params.looping {
             data = data.loop_region(0.0..);
         }
@@ -378,6 +388,7 @@ impl<B: Backend> KiraAudio<B> {
             id,
             name: Arc::clone(&clip.name),
             gain,
+            pan,
             track,
             handle,
         });
@@ -399,6 +410,18 @@ impl<B: Backend> KiraAudio<B> {
         }
     }
 
+    fn set_sfx_pan_impl(&mut self, id: u32, pan: f32) {
+        let pan = if pan.is_finite() {
+            pan.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        if let Some(voice) = self.voices.iter_mut().find(|voice| voice.id == id) {
+            voice.pan = pan;
+            voice.handle.set_panning(pan, instant_tween());
+        }
+    }
+
     fn stop_all_sfx_impl(&mut self) {
         self.voices.clear();
     }
@@ -411,6 +434,7 @@ impl<B: Backend> KiraAudio<B> {
                 id: voice.id,
                 name: Arc::clone(&voice.name),
                 gain: voice.gain,
+                pan: voice.pan,
             })
             .collect()
     }
@@ -495,6 +519,9 @@ impl AudioBackend for KiraAudio<DefaultBackend> {
     fn set_sfx_gain(&mut self, id: u32, gain: f32) {
         self.set_sfx_gain_impl(id, gain);
     }
+    fn set_sfx_pan(&mut self, id: u32, pan: f32) {
+        self.set_sfx_pan_impl(id, pan);
+    }
     fn stop_all_sfx(&mut self) {
         self.stop_all_sfx_impl();
     }
@@ -559,6 +586,9 @@ impl AudioBackend for KiraAudio<MockBackend> {
     }
     fn set_sfx_gain(&mut self, id: u32, gain: f32) {
         self.set_sfx_gain_impl(id, gain);
+    }
+    fn set_sfx_pan(&mut self, id: u32, pan: f32) {
+        self.set_sfx_pan_impl(id, pan);
     }
     fn stop_all_sfx(&mut self) {
         self.stop_all_sfx_impl();
