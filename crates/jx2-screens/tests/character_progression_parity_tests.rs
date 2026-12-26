@@ -957,6 +957,12 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
         .iter()
         .any(|p| matches!(p, ClientPacket::DisassembleLeftPearl(x) if x.item_ids == vec![8001])));
 
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .sim
+        .world
+        .select_entity_by_dw_id(9002));
     host.handle_input(
         &InputEvent::KeyDown {
             code: KeyCode::F11,

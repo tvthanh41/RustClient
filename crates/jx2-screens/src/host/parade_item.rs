@@ -76,11 +76,20 @@ impl ParadeItemUiState {
         ids
     }
 
+    fn selected_remote_player_id(session: &GameSession) -> Option<u32> {
+        let world = &session.sim.world;
+        let selected = world.selected_entity()?;
+        if Some(selected) == world.local_player {
+            return None;
+        }
+        world
+            .get(selected)
+            .filter(|entity| entity.kind == NpcKind::Player && entity.dw_id > 0)
+            .map(|entity| entity.dw_id)
+    }
+
     fn resolve_target_npc_id(&self, session: &GameSession) -> Option<u32> {
-        let candidates = Self::remote_player_ids(session);
-        self.target_npc_id
-            .filter(|id| *id > 0)
-            .or_else(|| candidates.first().copied())
+        Self::selected_remote_player_id(session).or_else(|| self.target_npc_id.filter(|id| *id > 0))
     }
 
     fn bind_parade_widgets(
@@ -193,14 +202,16 @@ impl ParityScreenModule for ParadeItemUiState {
             self.close_screens(ctx.shell);
             return true;
         }
-        if let Some(new_id) = explicit_id {
-            self.target_npc_id = Some(new_id);
-        }
-        if let Some(target_npc_id) = self.resolve_target_npc_id(ctx.session) {
-            self.target_npc_id = Some(target_npc_id);
-            ctx.session.send_view_equip(C2sViewEquip { target_npc_id });
-            self.status_banner = Some(format!("Requested ViewEquip #{target_npc_id} (C2S 0x3a)"));
-        }
+        let Some(target_npc_id) =
+            explicit_id.or_else(|| Self::selected_remote_player_id(ctx.session))
+        else {
+            self.target_npc_id = None;
+            self.status_banner = Some("Select a nearby player first".to_owned());
+            return true;
+        };
+        self.target_npc_id = Some(target_npc_id);
+        ctx.session.send_view_equip(C2sViewEquip { target_npc_id });
+        self.status_banner = Some(format!("Requested ViewEquip #{target_npc_id} (C2S 0x3a)"));
         if let Some(open_hash) = crate::host::open_preferred_world_screen(
             ctx.shell,
             ctx.pak_source,

@@ -1,16 +1,20 @@
 use std::sync::Arc;
 
 use jx2_app::GameSession;
-use jx2_protocol::{ProtocolDispatcher, S2cNpcBattleStateSync, S2cSyncWorld, ServerPacket};
+use jx2_protocol::{
+    C2sViewEquip, ClientPacket, ProtocolDispatcher, S2cNpcBattleStateSync, S2cPlayerNormalSync,
+    S2cSyncWorld, ServerPacket,
+};
 use jx2_screens::host::{
     bind_legacy_interactive_bar_widgets, prepare_legacy_interactive_bar_layout, world_item_layouts,
     ScreenHost, LEGACY_INTERACTIVE_BAR_HASH, SCRIPT_INTERACTIVE_DAILY_GUIDE,
     SCRIPT_INTERACTIVE_HELP, SCRIPT_INTERACTIVE_STATE_CHESS,
 };
+use jx2_social::{build_add_friend_relation_packet, RelationKind};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{parse_layout, DawnUiShell, LayoutLoader, WidgetFlags};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
-use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+use jx2_world::{NpcKind, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 const VIEWPORT: (u32, u32) = (800, 600);
@@ -19,6 +23,12 @@ const BOUNTY_PANEL_HASH: u32 = 0x4A58_3722;
 const LEGACY_DAILY_GUIDE_HASH: u32 = 0xe925_94e2;
 const HELP_PANEL_HASH: u32 = 0x4A58_3731;
 const LEGACY_HELPER2_HASH: u32 = 0x5d92_10a2;
+const PARADE_ITEM_PANEL_HASH: u32 = 0x4A58_3703;
+const LEGACY_PARADE_ITEM_HASH: u32 = 0x6900_0935;
+const FRIENDS_PANEL_HASH: u32 = 0x4A58_3710;
+const LEGACY_CHAT_CENTRE_HASH: u32 = 0x701d_2957;
+const ALERTS_PANEL_HASH: u32 = 0x4A58_3732;
+const LEGACY_FOLLOW_INFO_HASH: u32 = 0x710a_3303;
 
 const INTERACTIVE_BAR_INI: &[u8] = b"\
 [WndMain]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=320\nHeight=48\nDummyWnd=1\n\
@@ -341,5 +351,334 @@ fn interactive_bar_bnt_jiao_hu_10_opens_help_without_options_swallow() {
             .iter()
             .any(|s| s.hash == HELP_PANEL_HASH || s.hash == LEGACY_HELPER2_HASH),
         "clicking BntJiaoHu10 again must toggle HelpUiState closed"
+    );
+}
+
+fn spawn_local_and_remote_players(session: &mut GameSession, remotes: &[(u32, &str, NpcKind)]) {
+    let _ = feed_s2c(
+        session,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: 10,
+            sex: 1,
+            figure: 0,
+            level: 1,
+            camp: 0,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 100,
+            life: 100,
+            field_27: 100,
+            mana: 100,
+            field_2f: 100,
+            attr_11_raw: 100,
+            field_33: 0,
+            map_x: 0,
+            map_y: 0,
+            state_flags: 0,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "LocalHero".into(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            anti_addiction: Default::default(),
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            player_word_ee: 0,
+            stat_f9: 0,
+            stat_fd: 0,
+            tong_name_id: 0,
+        })),
+    );
+    let local_key = session.sim.world.local_player.expect("local player");
+    let template = session
+        .sim
+        .world
+        .get(local_key)
+        .expect("local entity")
+        .clone();
+    for &(dw_id, name, kind) in remotes {
+        let mut ent = template.clone();
+        ent.dw_id = dw_id;
+        ent.name = name.to_owned();
+        ent.kind = kind;
+        session.sim.world.spawn_entity(ent).expect("spawn remote");
+    }
+    let _ = session.drain_outbound_packets();
+}
+
+#[test]
+fn interactive_bar_bnt_jiao_hu_5_view_equip_uses_selected_player_not_lowest_id() {
+    let Some(mut host) = test_host_with_interactive_bar() else {
+        eprintln!("Skipping test: client folder not found");
+        return;
+    };
+    spawn_local_and_remote_players(
+        host.world_session_mut().expect("session"),
+        &[
+            (100, "PlayerLow", NpcKind::Player),
+            (200, "PlayerHigh", NpcKind::Player),
+        ],
+    );
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100u32;
+
+    // No selection: must not queue ViewEquip and must not open panel.
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BntJiaoHu5",
+        &mut now_ms,
+        &metrics,
+    );
+    let pkts = host
+        .world_session_mut()
+        .expect("session")
+        .drain_outbound_packets();
+    assert!(
+        !pkts.iter().any(|p| matches!(p, ClientPacket::ViewEquip(_))),
+        "BntJiaoHu5 with no selection must not send ViewEquip"
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == PARADE_ITEM_PANEL_HASH || s.hash == LEGACY_PARADE_ITEM_HASH),
+        "BntJiaoHu5 with no selection must not open ParadeItem panel"
+    );
+
+    // Select 200 (not lowest id 100): must send ViewEquip for 200.
+    assert!(host
+        .world_session_mut()
+        .expect("session")
+        .sim
+        .world
+        .select_entity_by_dw_id(200));
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BntJiaoHu5",
+        &mut now_ms,
+        &metrics,
+    );
+    let pkts = host
+        .world_session_mut()
+        .expect("session")
+        .drain_outbound_packets();
+    assert!(
+        pkts.iter().any(|p| matches!(
+            p,
+            ClientPacket::ViewEquip(C2sViewEquip { target_npc_id: 200 })
+        )),
+        "BntJiaoHu5 must send ViewEquip for selected player 200, not lowest id 100"
+    );
+    assert!(
+        !pkts.iter().any(|p| matches!(
+            p,
+            ClientPacket::ViewEquip(C2sViewEquip { target_npc_id: 100 })
+        )),
+        "BntJiaoHu5 must never fall back to lowest id 100"
+    );
+
+    // Toggle panel closed, clear selection by removing 200, trigger again.
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BntJiaoHu5",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == PARADE_ITEM_PANEL_HASH || s.hash == LEGACY_PARADE_ITEM_HASH),
+        "clicking BntJiaoHu5 while open must close ParadeItem panel"
+    );
+    {
+        let world = &mut host.world_session_mut().expect("session").sim.world;
+        let key_200 = world.get_by_dw_id(200).expect("entity 200");
+        assert!(world.remove_entity(key_200).is_some());
+        assert!(world.selected_entity().is_none());
+    }
+    let _ = host
+        .world_session_mut()
+        .expect("session")
+        .drain_outbound_packets();
+
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BntJiaoHu5",
+        &mut now_ms,
+        &metrics,
+    );
+    let pkts = host
+        .world_session_mut()
+        .expect("session")
+        .drain_outbound_packets();
+    assert!(
+        !pkts.iter().any(|p| matches!(p, ClientPacket::ViewEquip(_))),
+        "BntJiaoHu5 after clearing selection must not send ViewEquip even when player 100 exists"
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == PARADE_ITEM_PANEL_HASH || s.hash == LEGACY_PARADE_ITEM_HASH),
+        "BntJiaoHu5 after clearing selection must keep ParadeItem panel closed"
+    );
+}
+
+#[test]
+fn interactive_bar_bnt_jiao_hu_3_add_friend_targets_selected_player() {
+    let Some(mut host) = test_host_with_interactive_bar() else {
+        eprintln!("Skipping test: client folder not found");
+        return;
+    };
+    spawn_local_and_remote_players(
+        host.world_session_mut().expect("session"),
+        &[
+            (200, "FriendTarget", NpcKind::Player),
+            (300, "SomeMonster", NpcKind::Monster),
+        ],
+    );
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100u32;
+
+    // No selection: no packet, no panel.
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BntJiaoHu3",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(host
+        .world_session_mut()
+        .expect("session")
+        .drain_outbound_packets()
+        .is_empty());
+
+    // NPC selected: no packet.
+    assert!(host
+        .world_session_mut()
+        .expect("session")
+        .sim
+        .world
+        .select_entity_by_dw_id(300));
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BntJiaoHu3",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(host
+        .world_session_mut()
+        .expect("session")
+        .drain_outbound_packets()
+        .is_empty());
+
+    // Remote player selected: queues RelationKind::Friend add packet without opening Friends panel.
+    assert!(host
+        .world_session_mut()
+        .expect("session")
+        .sim
+        .world
+        .select_entity_by_dw_id(200));
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BntJiaoHu3",
+        &mut now_ms,
+        &metrics,
+    );
+    let expected = build_add_friend_relation_packet(RelationKind::Friend, "FriendTarget")
+        .expect("friend packet");
+    let pkts = host
+        .world_session_mut()
+        .expect("session")
+        .drain_outbound_packets();
+    assert!(
+        pkts.contains(&expected),
+        "BntJiaoHu3 must queue AddRelation(Friend, FriendTarget), got {pkts:?}"
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == FRIENDS_PANEL_HASH || s.hash == LEGACY_CHAT_CENTRE_HASH),
+        "BntJiaoHu3 must not open the Friends window"
+    );
+}
+
+#[test]
+fn interactive_bar_bnt_jiao_hu_6_follow_sets_session_follow_without_alert_modal() {
+    let Some(mut host) = test_host_with_interactive_bar() else {
+        eprintln!("Skipping test: client folder not found");
+        return;
+    };
+    spawn_local_and_remote_players(
+        host.world_session_mut().expect("session"),
+        &[(200, "FollowTarget", NpcKind::Player)],
+    );
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100u32;
+
+    // No selection: follow_target_dw_id remains None.
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BntJiaoHu6",
+        &mut now_ms,
+        &metrics,
+    );
+    assert_eq!(
+        host.world_session().expect("session").follow_target_dw_id(),
+        None
+    );
+
+    // Select remote player 200: sets session follow without opening alerts.rs modal.
+    assert!(host
+        .world_session_mut()
+        .expect("session")
+        .sim
+        .world
+        .select_entity_by_dw_id(200));
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BntJiaoHu6",
+        &mut now_ms,
+        &metrics,
+    );
+    assert_eq!(
+        host.world_session().expect("session").follow_target_dw_id(),
+        Some(200)
+    );
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == ALERTS_PANEL_HASH || s.hash == LEGACY_FOLLOW_INFO_HASH),
+        "BntJiaoHu6 must not open the synthetic alerts.rs FollowInfo modal"
     );
 }

@@ -20,6 +20,7 @@ use jx2_vfs::PakArchive;
 use crate::host::enhance::prepare_legacy_parity_doc;
 use crate::host::meridian::push_overlay_text;
 use crate::host::trade::set_text_prop;
+use crate::host::world_huds::SCRIPT_INTERACTIVE_ADD_FRIEND;
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{set_widget_button, strip_missing_sprites};
 use crate::role_select::{panel_clip_rect, prepend_panel_background};
@@ -444,6 +445,21 @@ impl ParityScreenModule for FriendsUiState {
             SCRIPT_FRIENDS_SYNC => {
                 let _ = self.dispatch_friend_action(FriendActionRequest::RequestSync, ctx.session);
                 self.sync_requested = true;
+                true
+            }
+            SCRIPT_INTERACTIVE_ADD_FRIEND => {
+                self.sync_local_player_name(ctx.session);
+                if let Some(target_name) = Self::selected_world_player_name(ctx.session) {
+                    let _ = self.dispatch_friend_action(
+                        FriendActionRequest::AddRelation {
+                            rel_type: RelationKind::Friend,
+                            name: target_name,
+                        },
+                        ctx.session,
+                    );
+                } else {
+                    self.status_banner = Some("Select a nearby player first".to_owned());
+                }
                 true
             }
             SCRIPT_FRIENDS_ADD_NEAREST => {
