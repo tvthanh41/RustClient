@@ -7,6 +7,7 @@ pub mod equip_feed;
 mod equip_shop;
 mod equipment;
 mod inventory;
+pub mod left_pearl_catalog;
 mod permissions;
 pub mod pet_gu_catalog;
 mod shop_catalog;
@@ -80,6 +81,12 @@ pub use inventory::{
     ROOM_COMPOUND, ROOM_ENHANCE, ROOM_ENHANCE_EX, ROOM_EQUIP, ROOM_GUILD_BOX, ROOM_HAND,
     ROOM_IMMEDIACY, ROOM_PARADE_EQUIP, ROOM_PEARL_BAG, ROOM_STALL_BUY, ROOM_STALL_SELL,
     ROOM_STORAGE, ROOM_SWAP_SCRATCH, ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
+};
+pub use left_pearl_catalog::{
+    LeftPearlAttrLevel, LeftPearlAttrRow, LeftPearlDisassemblyRow, LeftPearlQuenchRow,
+    LeftPearlQuenchTier, LeftPearlRuleCatalog, LeftPearlSuitRow, LeftPearlWhitelistRule,
+    LEFT_PEARL_ATTR_PATH, LEFT_PEARL_DISASSEMBLY_PATH, LEFT_PEARL_DISASSEMBLY_WHITELIST_PATH,
+    LEFT_PEARL_QUENCH_MAX_PATH, LEFT_PEARL_QUENCH_PATH, LEFT_PEARL_SUIT_PATH,
 };
 pub use permissions::{
     evaluate_item_permissions, EquipRecycleTable, EquipRecycleTableError, ItemPermissionContext,
