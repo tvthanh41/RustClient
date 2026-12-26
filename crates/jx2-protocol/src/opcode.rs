@@ -687,6 +687,7 @@ pub enum S2cOpcode {
     SyncTaskValue = 0x50,
     TaskProgressText = 0x51,
     NotifyBig = 0x55,
+    NpcPlayerSync = 0x58,
     StallAdvSync = 0x59,
     StallRestoreSync = 0x5b,
     SystemMessageText = 0x5d,
@@ -837,6 +838,7 @@ impl S2cOpcode {
             // Verified in z_unpacked.exe g_nProtocolSize[0x55] = 25 (VA 0x008F76E0); handler 0x4ec6b0.
             // TODO(FEAT-11-04A): Audit 0x55 S2C semantics and rename from NotifyBig.
             Self::NotifyBig => PacketLengthSpec::Fixed(25),
+            Self::NpcPlayerSync => PacketLengthSpec::Fixed(77),
             Self::StallAdvSync => PacketLengthSpec::Fixed(37),
             Self::StallRestoreSync => PacketLengthSpec::VariableU32AtOffset1 {
                 min_size: 41,
@@ -994,6 +996,7 @@ impl S2cOpcode {
             Self::SyncTaskValue => "S2C_SyncTaskValue",
             Self::TaskProgressText => "S2C_TaskProgressText",
             Self::NotifyBig => "S2C_NotifyBig",
+            Self::NpcPlayerSync => "S2C_NpcPlayerSync",
             Self::StallAdvSync => "S2C_StallAdvSync",
             Self::StallRestoreSync => "S2C_StallRestoreSync",
             Self::SystemMessageText => "S2C_SystemMessageText",
@@ -1091,6 +1094,7 @@ impl TryFrom<u8> for S2cOpcode {
             0x50 => Ok(Self::SyncTaskValue),
             0x51 => Ok(Self::TaskProgressText),
             0x55 => Ok(Self::NotifyBig),
+            0x58 => Ok(Self::NpcPlayerSync),
             0x59 => Ok(Self::StallAdvSync),
             0x5b => Ok(Self::StallRestoreSync),
             0x5d => Ok(Self::SystemMessageText),

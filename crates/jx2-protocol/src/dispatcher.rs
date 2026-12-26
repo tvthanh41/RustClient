@@ -36,8 +36,8 @@ use crate::item::{
 use crate::npc::{
     C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, S2cCustomCampPairSync,
     S2cNpcBattleStateSync, S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync,
-    S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
-    S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync, S2cSyncWorld,
+    S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPlayerSync, S2cNpcPosMinSync, S2cNpcRemoveSync,
+    S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync, S2cSyncWorld,
 };
 use crate::obj::{
     C2sObjStateRequest, S2cObjAddSync, S2cObjRemove, S2cObjSyncData, S2cObjSyncState,
@@ -103,6 +103,7 @@ pub enum ServerPacket {
     PlayerAttr2Sync(S2cPlayerAttr2Sync),
     NpcCommandSync(S2cNpcCommandSync),
     NpcNormalSync(Box<S2cNpcNormalSync>),
+    NpcPlayerSync(Box<S2cNpcPlayerSync>),
     NpcPosMinSync(S2cNpcPosMinSync),
     NpcMinSync(S2cNpcMinSync),
     NpcMedSync(S2cNpcMedSync),
@@ -210,6 +211,7 @@ impl ServerPacket {
             Self::PlayerAttr2Sync(p) => p.opcode(),
             Self::NpcCommandSync(p) => p.opcode(),
             Self::NpcNormalSync(p) => p.opcode(),
+            Self::NpcPlayerSync(p) => p.opcode(),
             Self::NpcPosMinSync(p) => p.opcode(),
             Self::NpcMinSync(p) => p.opcode(),
             Self::NpcMedSync(p) => p.opcode(),
@@ -329,6 +331,7 @@ impl EncodePacket for ServerPacket {
             Self::PlayerAttr2Sync(p) => p.encode(writer),
             Self::NpcCommandSync(p) => p.encode(writer),
             Self::NpcNormalSync(p) => p.encode(writer),
+            Self::NpcPlayerSync(p) => p.encode(writer),
             Self::NpcPosMinSync(p) => p.encode(writer),
             Self::NpcMinSync(p) => p.encode(writer),
             Self::NpcMedSync(p) => p.encode(writer),
@@ -819,6 +822,8 @@ impl ProtocolDispatcher {
             }
             Ok(S2cOpcode::NpcNormalSync) => S2cNpcNormalSync::decode(&mut reader)
                 .map(|p| ServerPacket::NpcNormalSync(Box::new(p))),
+            Ok(S2cOpcode::NpcPlayerSync) => S2cNpcPlayerSync::decode(&mut reader)
+                .map(|p| ServerPacket::NpcPlayerSync(Box::new(p))),
             Ok(S2cOpcode::NpcPosMinSync) => {
                 S2cNpcPosMinSync::decode(&mut reader).map(ServerPacket::NpcPosMinSync)
             }

@@ -1765,3 +1765,63 @@ impl DecodePacket for S2cNpcBattleStateSync {
         })
     }
 }
+
+/// Remote player observer sync (`S2C 0x58`, Fixed 77 B).
+/// See `docs/evidence/world-entity-sync-fsm-and-tables-parity.md` (Addendum 2026-12-17).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct S2cNpcPlayerSync {
+    pub dw_id: u32,
+    pub field_05: i32,
+    pub field_09: i32,
+    pub mps_x: i32,
+    pub mps_y: i32,
+    pub reserved_15: [u8; 16],
+    pub has_extra: u32,
+    pub extra_id: u32,
+    pub name: String,
+}
+
+impl S2cNpcPlayerSync {
+    pub const OPCODE: u8 = S2cOpcode::NpcPlayerSync as u8;
+    pub const PACKET_SIZE: usize = 77;
+}
+
+impl GamePacket for S2cNpcPlayerSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cNpcPlayerSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.dw_id);
+        writer.write_i32_le(self.field_05);
+        writer.write_i32_le(self.field_09);
+        writer.write_i32_le(self.mps_x);
+        writer.write_i32_le(self.mps_y);
+        writer.write_fixed_array(self.reserved_15);
+        writer.write_u32_le(self.has_extra);
+        writer.write_u32_le(self.extra_id);
+        writer.write_fixed_tcvn3_str(&self.name, 32);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cNpcPlayerSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        read_s2c_fixed_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
+        Ok(Self {
+            dw_id: reader.read_u32_le()?,
+            field_05: reader.read_i32_le()?,
+            field_09: reader.read_i32_le()?,
+            mps_x: reader.read_i32_le()?,
+            mps_y: reader.read_i32_le()?,
+            reserved_15: reader.read_fixed_array::<16>()?,
+            has_extra: reader.read_u32_le()?,
+            extra_id: reader.read_u32_le()?,
+            name: reader.read_fixed_tcvn3_str(32)?,
+        })
+    }
+}

@@ -3,8 +3,8 @@
 //! Evidence (`z_unpacked.exe`, `docs/evidence/social-relation-predicates.md`):
 //! - Counterpart lookup `0x0048eee0`: requires `KNpc+0xf0 & 0x200` and `player_registry[KNpc+0xf4]`.
 //! - Ordinary `0x23` (`0x004e2a90 -> 0x00495660`) binds local slot `1`. Ordinary remote `0x24`
-//!   (`0x004e318b`) allocates no player counterpart. Observer `0x58` and general remote
-//!   counterparts remain open (`TODO(FEAT-11-06-51)`).
+//!   (`0x004e318b`) allocates no player counterpart. Observer `0x58` binds remote
+//!   counterparts (slots `>= 2`) without remote team-roster sync.
 //! - Team dispatcher `0x004eae30` (jump table `0x004eb098`) maintains `player_registry[1]+0x5d78`.
 
 use jx2_protocol::{S2cTeamSync, S2cTeamSyncEvent};

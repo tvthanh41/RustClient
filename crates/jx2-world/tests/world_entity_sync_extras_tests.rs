@@ -1,16 +1,17 @@
 //! Integration tests for S2C 0x23/0x24/0x25/0x26 world entity sync and FSM parity.
 
 use jx2_protocol::npc::{
-    NpcCommandKind, PackedNpcPosition, S2cNpcCommandSync, S2cNpcNormalSync, S2cNpcPosMinSync,
-    S2cNpcSecondarySync,
+    NpcCommandKind, PackedNpcPosition, S2cNpcCommandSync, S2cNpcNormalSync, S2cNpcPlayerSync,
+    S2cNpcPosMinSync, S2cNpcSecondarySync,
 };
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ProtocolDispatcher, ServerPacket, WireAttackTarget};
 use jx2_vfs::{FindFileMode, VirtualFileSystem};
 use jx2_world::world::{decode_feature_flags, FEATURE_FLAG_MASKS};
 use jx2_world::{
-    FiveElementSeries, NpcDoing, NpcKind, NpcTemplate, NpcTemplateTable, OverheadBubbleTrigger,
-    RegionCoord, SkillTable, WorldState, WorldSyncHandler,
+    visibility::{can_see_concealed, ConcealmentAccess},
+    CounterpartLookup, FiveElementSeries, NpcDoing, NpcKind, NpcTemplate, NpcTemplateTable,
+    OverheadBubbleTrigger, RegionCoord, SkillTable, WorldState, WorldSyncHandler,
 };
 
 fn test_templates() -> NpcTemplateTable {
@@ -923,4 +924,205 @@ fn s2c_0x27_cmd10_to_cmd14_handlers_and_param3_cast() {
     for attr in 0x2_0010..=0x2_0014 {
         assert_eq!(world.entity_attr(local_key, attr), None);
     }
+}
+
+#[test]
+fn s2c_0x58_binds_remote_counterpart_slot_gt_1_and_cleans_up_on_remove() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::new();
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::PlayerNormalSync(Box::new(base_player_sync(1001))),
+        1,
+    );
+    let local_key = world.get_by_dw_id(1001).expect("local player spawned");
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcPlayerSync(Box::new(S2cNpcPlayerSync {
+            dw_id: 2001,
+            field_05: 0,
+            field_09: 0,
+            mps_x: 64 * 32,
+            mps_y: 64 * 32,
+            reserved_15: [0; 16],
+            has_extra: 1,
+            extra_id: 1001,
+            name: "ObserverOne".to_string(),
+        })),
+        2,
+    );
+    let k2001 = world.get_by_dw_id(2001).expect("remote player spawned");
+    let e2001 = world.get(k2001).unwrap();
+    assert_eq!(e2001.kind, NpcKind::Player);
+    assert_eq!(e2001.name, "ObserverOne");
+    assert_eq!(e2001.entity_flags & 0x202, 0x202);
+    let cp2001 = match world.counterpart_for(k2001) {
+        CounterpartLookup::Bound(cp) => cp,
+        other => panic!("expected Bound remote counterpart, got {other:?}"),
+    };
+    assert!(cp2001.slot_index >= 2);
+    assert_eq!(cp2001.dw_id, 2001);
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcPlayerSync(Box::new(S2cNpcPlayerSync {
+            dw_id: 2002,
+            field_05: 0,
+            field_09: 0,
+            mps_x: 64 * 32,
+            mps_y: 64 * 32,
+            reserved_15: [0; 16],
+            has_extra: 0,
+            extra_id: 1001,
+            name: "IgnoredName".to_string(),
+        })),
+        3,
+    );
+    let k2002 = world.get_by_dw_id(2002).expect("second remote player");
+    assert_eq!(world.get(k2002).unwrap().name, "");
+    let cp2002 = match world.counterpart_for(k2002) {
+        CounterpartLookup::Bound(cp) => cp,
+        other => panic!("expected Bound remote counterpart, got {other:?}"),
+    };
+    assert!(cp2002.slot_index >= 2);
+    assert_ne!(cp2002.slot_index, cp2001.slot_index);
+
+    assert_eq!(
+        can_see_concealed(&world, local_key, k2001),
+        ConcealmentAccess::Unavailable {
+            reason: "non-local target counterpart team roster unavailable",
+        }
+    );
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcNormalSync(Box::new(base_npc_sync(2003, 5))),
+        4,
+    );
+    let k2003 = world.get_by_dw_id(2003).expect("ordinary player npc");
+    assert_eq!(
+        world.counterpart_for(k2003),
+        CounterpartLookup::VerifiedAbsent
+    );
+    assert_eq!(
+        can_see_concealed(&world, local_key, k2003),
+        ConcealmentAccess::Hidden
+    );
+
+    // Existing remote player receiving 0x58 with has_extra == 0 keeps its existing name and slot.
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcPlayerSync(Box::new(S2cNpcPlayerSync {
+            dw_id: 2001,
+            field_05: 0,
+            field_09: 0,
+            mps_x: 64 * 32,
+            mps_y: 64 * 32,
+            reserved_15: [0; 16],
+            has_extra: 0,
+            extra_id: 0,
+            name: "ShouldNotOverwrite".to_string(),
+        })),
+        5,
+    );
+    assert_eq!(world.get(k2001).unwrap().name, "ObserverOne");
+    assert_eq!(
+        world.counterpart_for(k2001),
+        CounterpartLookup::Bound(cp2001)
+    );
+
+    // Mutual exclusion: mark_counterpart_verified_absent does not overwrite a bound remote counterpart.
+    world.mark_counterpart_verified_absent(k2001);
+    assert_eq!(
+        world.counterpart_for(k2001),
+        CounterpartLookup::Bound(cp2001)
+    );
+
+    // Promote k2002 to local player via set_local_player: remote binding removed.
+    assert!(world.set_local_player(k2002));
+    assert_eq!(world.counterpart_for(k2002), CounterpartLookup::Unavailable);
+    assert!(world.bind_local_player_counterpart(local_key, 1001));
+    world.remove_entity(k2001);
+    assert_eq!(world.counterpart_for(k2001), CounterpartLookup::Unavailable);
+
+    // Re-bind a remote player and verify sync_world clears remote_counterparts.
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcPlayerSync(Box::new(S2cNpcPlayerSync {
+            dw_id: 2005,
+            field_05: 0,
+            field_09: 0,
+            mps_x: 64 * 32,
+            mps_y: 64 * 32,
+            reserved_15: [0; 16],
+            has_extra: 1,
+            extra_id: 0,
+            name: "ObserverTwo".to_string(),
+        })),
+        6,
+    );
+    let k2005 = world.get_by_dw_id(2005).expect("k2005 spawned");
+    assert!(matches!(
+        world.counterpart_for(k2005),
+        CounterpartLookup::Bound(_)
+    ));
+    world.sync_world(1, RegionCoord::new(0, 0).region_id(), 0);
+    assert_eq!(world.counterpart_for(k2005), CounterpartLookup::Unavailable);
+
+    // bind_local_player_counterpart removes an active remote binding and subsequent 0x58 cannot downgrade it.
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcPlayerSync(Box::new(S2cNpcPlayerSync {
+            dw_id: 2006,
+            field_05: 0,
+            field_09: 0,
+            mps_x: 64 * 32,
+            mps_y: 64 * 32,
+            reserved_15: [0; 16],
+            has_extra: 0,
+            extra_id: 0,
+            name: String::new(),
+        })),
+        7,
+    );
+    let k2006 = world.get_by_dw_id(2006).expect("k2006 spawned");
+    assert!(matches!(
+        world.counterpart_for(k2006),
+        CounterpartLookup::Bound(cp) if cp.slot_index >= 2
+    ));
+    assert!(world.bind_local_player_counterpart(k2006, 2006));
+    assert!(matches!(
+        world.counterpart_for(k2006),
+        CounterpartLookup::Bound(cp) if cp.slot_index == 1
+    ));
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcPlayerSync(Box::new(S2cNpcPlayerSync {
+            dw_id: 2006,
+            field_05: 0,
+            field_09: 0,
+            mps_x: 64 * 32,
+            mps_y: 64 * 32,
+            reserved_15: [0; 16],
+            has_extra: 1,
+            extra_id: 0,
+            name: "NoDowngrade".to_string(),
+        })),
+        8,
+    );
+    assert!(matches!(
+        world.counterpart_for(k2006),
+        CounterpartLookup::Bound(cp) if cp.slot_index == 1
+    ));
+    assert_eq!(world.get(k2006).unwrap().name, "");
 }

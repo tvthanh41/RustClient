@@ -93,9 +93,9 @@ pub use npc::{
     initial_doing_from_state_byte, C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest,
     DecodedAttackCommand, NpcCommandKind, NpcMinFlags, NpcNormalEquipRaw, PackedNpcPosition,
     S2cCustomCampPairSync, S2cNpcBattleStateSync, S2cNpcCommandSync, S2cNpcCustomCampSync,
-    S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPosMinSync,
-    S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos, S2cNpcTagValueSync,
-    S2cNpcTongSync, S2cSyncWorld, WireAttackTarget,
+    S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync, S2cNpcPlayerSync,
+    S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos,
+    S2cNpcTagValueSync, S2cNpcTongSync, S2cSyncWorld, WireAttackTarget,
 };
 pub use obj::{
     C2sObjStateRequest, S2cObjAddSync, S2cObjRemove, S2cObjSyncData, S2cObjSyncPayload,

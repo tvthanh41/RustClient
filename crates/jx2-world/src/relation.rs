@@ -428,7 +428,7 @@ where
                     );
                 }
                 // VA 0x0049375b requires `0x0048eee0` counterparts on both `master` and `target`
-                // (`TODO(FEAT-11-06-51)`) plus `0x0053c4b0` primary PK mode (`U-50-1`).
+                // plus `0x0053c4b0` primary PK mode (`U-50-1`).
                 if target.kind == NpcKind::Unknown || (target_kind_raw == 5 && target.camp != 0) {
                     return RelationOutcome::ConservativeUnknown {
                         reason: "early kind-13 player PK peace route requires PK/counterpart provenance (U-50-1 / U-36-2)",
