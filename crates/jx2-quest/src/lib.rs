@@ -1,6 +1,7 @@
 //! Quest-state owner (FEAT-16); FEAT-15 screens consume only [`QuestLogView`].
 
 mod catalog;
+mod config_tables;
 mod store;
 mod trigger;
 mod view;
@@ -14,7 +15,15 @@ pub use catalog::{
     RANDOM_TASK_KILL_PATH, RANDOM_TASK_TALK_PATH, SUB_EVENT_DESC_PATH, TASKID_STATUS_PATH,
     TASK_EVENT_PATH, TASK_INFO_PATH,
 };
-pub use store::{QuestStore, TaskClearPeriod, TaskWriteResult};
+pub use config_tables::{
+    ActivityConditionEntry, ActivityConditionTable, LargeMsgEntry, LargeMsgTable, MonthlyGoalEntry,
+    MonthlyGoalTable, PopDataEntry, PopFamilyEntry, PopTable, QuestConfigTables,
+    ACTIVITY_INTERFACE_CONDITION_PATH, LARGE_MSG_INFO_PATH, MONTHLY_GOALS_TASK_MAIN_PATH,
+    POP_DATA_PATH, POP_FAMILY_PATH,
+};
+pub use store::{
+    evaluate_gtask_condition, PlayerConditionContext, QuestStore, TaskClearPeriod, TaskWriteResult,
+};
 pub use trigger::{
     normalize_npc_name, ClientTriggerRule, ClientTriggerTable, CommandTriggerRule, KillTriggerRule,
     LogTriggerRule, NpcQuestMarker, PlayerTriggerContext, QuestTriggerTables, RectTriggerRule,

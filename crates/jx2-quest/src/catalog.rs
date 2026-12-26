@@ -100,6 +100,22 @@ pub struct GTaskConditionEntry {
 }
 
 impl GTaskConditionEntry {
+    /// Returns trimmed `Value_{index + 1}` cell from `gtask_condition.txt` (`0x0f584165`).
+    #[must_use]
+    pub fn value_str(&self, index: usize) -> &str {
+        self.values.get(index).map_or("", |s| s.trim())
+    }
+
+    #[must_use]
+    pub fn value_i32(&self, index: usize) -> i32 {
+        self.value_str(index).parse::<i32>().unwrap_or(0)
+    }
+
+    #[must_use]
+    pub fn value_i64(&self, index: usize) -> i64 {
+        self.value_str(index).parse::<i64>().unwrap_or(0)
+    }
+
     #[must_use]
     pub fn summary(&self) -> String {
         if !self.values[5].is_empty() {
@@ -931,6 +947,23 @@ impl QuestCatalog {
             }
         }
         String::new()
+    }
+
+    // TODO(FEAT-16-09-02): wire GameSession consumer without altering QuestEntryView.
+    /// Returns `finish_talk` pages from `gtask_dialog.txt` (`0x12ce973c`, loader `0x004c3ccb`).
+    #[must_use]
+    pub fn gtask_finish_talk(&self, task_id: u16) -> &[String] {
+        self.gtask_dialog
+            .get(&task_id)
+            .map_or(&[], |d| d.finish_talk.as_slice())
+    }
+
+    /// Returns all `get_talk` pages (including `get_talk[1..]`) from `gtask_dialog.txt` (`0x12ce973c`).
+    #[must_use]
+    pub fn gtask_get_talk_pages(&self, task_id: u16) -> &[String] {
+        self.gtask_dialog
+            .get(&task_id)
+            .map_or(&[], |d| d.get_talk.as_slice())
     }
 
     #[must_use]

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::catalog::{QuestCatalog, RandomTaskKind};
+use crate::catalog::{GTaskConditionEntry, QuestCatalog, RandomTaskKind};
 use crate::view::{
     AcceptableQuestView, QuestEntryView, QuestFamily, QuestLogView, QuestStatus, QuestStepProgress,
     QuestTargetProgress, QuestTaskCanView,
@@ -34,6 +34,92 @@ pub enum TaskClearPeriod {
     Daily = 1,
     Weekly = 2,
     Monthly = 3,
+}
+
+/// Live player snapshot for evaluating all 14 `gtask_condition.txt` (`0x0f584165`) kinds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlayerConditionContext {
+    pub level: i32,
+    pub reborn_count: i32,
+    pub meridian_level: i32,
+    pub sex: i32,
+    pub money: i64,
+    pub exp: i64,
+    pub jun_gong: i32,
+    pub route_id: i32,
+    pub item_counts: BTreeMap<(i32, i32, i32), i32>,
+    pub kill_counts: BTreeMap<String, i32>,
+}
+
+impl PlayerConditionContext {
+    #[must_use]
+    pub fn with_level(level: i32) -> Self {
+        Self {
+            level,
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn item_count(&self, g: i32, d: i32, p: i32) -> i32 {
+        self.item_counts.get(&(g, d, p)).copied().unwrap_or(0)
+    }
+
+    #[must_use]
+    pub fn kill_count(&self, npc_name: &str) -> i32 {
+        self.kill_counts.get(npc_name.trim()).copied().unwrap_or(0)
+    }
+}
+
+fn compare_op(actual: i32, target: i32, op: &str) -> bool {
+    match op.trim() {
+        "1" => actual == target,
+        "2" => actual != target,
+        "" | "3" => actual >= target,
+        "4" => actual > target,
+        "5" => actual <= target,
+        "6" => actual < target,
+        _ => actual == target,
+    }
+}
+
+/// Evaluates one `gtask_condition.txt` (`0x0f584165`, loader `0x004c0fc3`) row against `store` + `ctx`.
+/// `Script` and `ExTask` return `false` (server-authoritative).
+#[must_use]
+pub fn evaluate_gtask_condition(
+    cond: &GTaskConditionEntry,
+    store: &QuestStore,
+    ctx: &PlayerConditionContext,
+) -> bool {
+    match cond.kind.as_str() {
+        "Lv" => {
+            ctx.level >= cond.value_i32(0)
+                && (cond.value_str(1).is_empty() || ctx.reborn_count >= cond.value_i32(1))
+        }
+        "Item" => {
+            ctx.item_count(cond.value_i32(0), cond.value_i32(1), cond.value_i32(2))
+                >= cond.value_i32(3)
+        }
+        "Killer" => {
+            !cond.value_str(0).is_empty() && ctx.kill_count(cond.value_str(0)) >= cond.value_i32(1)
+        }
+        "Tv" => u16::try_from(cond.value_i32(0))
+            .is_ok_and(|id| compare_op(store.task_value(id), cond.value_i32(1), cond.value_str(2))),
+        "TaskID" => u16::try_from(cond.value_i32(0)).is_ok_and(|id| match cond.value_str(1) {
+            "" | "1" => store.is_gtask_finished(id),
+            "0" => !store.is_gtask_finished(id) && !store.is_gtask_active(id),
+            _ => store.is_gtask_active(id),
+        }),
+        "Meridian" => compare_op(ctx.meridian_level, cond.value_i32(0), cond.value_str(1)),
+        "Reborn" => compare_op(ctx.reborn_count, cond.value_i32(0), cond.value_str(1)),
+        "Sex" => ctx.sex == cond.value_i32(0),
+        "Money" => ctx.money >= cond.value_i64(0),
+        "Exp" => ctx.exp >= cond.value_i64(0),
+        "JunGong" => ctx.jun_gong >= cond.value_i32(0),
+        "CheckPlayerRoute" => ctx.route_id == cond.value_i32(0),
+        "Script" | "ExTask" => false,
+        _ => false,
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -258,12 +344,25 @@ impl QuestStore {
         QuestLogView { entries }
     }
 
-    /// Projects the `F11_left` category tree and `KUiTaskCan` acceptable / level-blocked quests.
+    /// Projects the `F11_left` category tree and `KUiTaskCan` acceptable / blocked quests.
     #[must_use]
     pub fn project_acceptable_quests(
         &self,
         catalog: &QuestCatalog,
         player_level: i32,
+    ) -> QuestTaskCanView {
+        self.project_acceptable_quests_with_context(
+            catalog,
+            &PlayerConditionContext::with_level(player_level),
+        )
+    }
+
+    /// Projects `KUiTaskCan` quests by evaluating all `ex_conditions` against `ctx`.
+    #[must_use]
+    pub fn project_acceptable_quests_with_context(
+        &self,
+        catalog: &QuestCatalog,
+        ctx: &PlayerConditionContext,
     ) -> QuestTaskCanView {
         let categories = catalog.f11_left_tree();
         let mut can_receive = Vec::new();
@@ -279,18 +378,21 @@ impl QuestStore {
             let detail = catalog.f11_right(task_id);
             let main = catalog.gtask_main(task_id);
             let mut required_level = detail.map(|d| d.level).unwrap_or(0);
+            let mut all_conditions_met = true;
             if let Some(m) = main {
                 for cond_id in &m.ex_conditions {
                     if let Some(cond) = catalog.gtask_condition(*cond_id) {
                         if cond.kind.eq_ignore_ascii_case("Lv") {
-                            if let Ok(lv) = cond.values[0].trim().parse::<i32>() {
-                                required_level = required_level.max(lv);
-                            }
+                            required_level = required_level.max(cond.value_i32(0));
+                        }
+                        if !evaluate_gtask_condition(cond, self, ctx) {
+                            all_conditions_met = false;
                         }
                     }
                 }
             }
-            let level_blocked = required_level > 0 && player_level < required_level;
+            let level_blocked = required_level > 0 && ctx.level < required_level;
+            let can_accept = !level_blocked && all_conditions_met;
             let name = main
                 .filter(|m| !m.name.is_empty())
                 .map(|m| m.name.clone())
@@ -311,7 +413,7 @@ impl QuestStore {
                 description: catalog.gtask_description(task_id),
                 prize_text: catalog.gtask_prize_summary(task_id),
                 action_point: detail.and_then(|d| d.action_points.first().cloned()),
-                can_accept: !level_blocked,
+                can_accept,
                 level_blocked,
             };
             if entry.can_accept {
