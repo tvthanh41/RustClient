@@ -13,11 +13,11 @@
 
 use std::f32::consts::FRAC_PI_4;
 
-/// Khoảng cách tối đa còn nghe thấy (đơn vị bản đồ) — mặc định `800` (≈ 1 màn hình isometric).
-pub const DEFAULT_MAX_DISTANCE: f32 = 800.0;
+/// Maximum audible distance in MPS (legacy `0x1388` = `5000.0`; see docs/evidence/audio-director-bus-and-positional-sfx.md).
+pub const DEFAULT_MAX_DISTANCE: f32 = 5000.0;
 
-/// Bán kính lệch hẳn một tai (đơn vị bản đồ) — mặc định `320`.
-pub const DEFAULT_PAN_RADIUS: f32 = 320.0;
+/// Hard-left/right pan radius in MPS (`pan = clamp(dx * 5, -10000, 10000)`; see docs/evidence/audio-director-bus-and-positional-sfx.md).
+pub const DEFAULT_PAN_RADIUS: f32 = 2000.0;
 
 /// Kiểu suy giảm theo khoảng cách.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -173,7 +173,7 @@ mod tests {
     #[test]
     fn source_on_left_is_louder_on_left() {
         let g = compute(Listener::new(0.0, 0.0), -DEFAULT_PAN_RADIUS, 0.0, &cfg());
-        // Ở đúng bán kính pan, khoảng cách = 320 ⇒ gain còn `1 - 320/800 = 0.6`.
+        // At pan radius, distance = 2000 => gain = 1 - 2000/5000 = 0.6.
         let expected = 1.0 - DEFAULT_PAN_RADIUS / DEFAULT_MAX_DISTANCE;
         assert!((g.pan + 1.0).abs() < 1e-6, "pan phải là -1");
         assert!(
