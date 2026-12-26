@@ -72,5 +72,5 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | Task | Title | Depends on | Status |
 | :--- | :--- | :--- | :--- |
 | [TASK-12-07-01](Task-12-07-01.md) | Parse ExtractedMap Region Graph & Cell Weights and Add Typed MapTrafficKind::Sprite | None | [x] Completed |
-| [TASK-12-07-02](Task-12-07-02.md) | Store ExtractedMap Routing Data on ObstacleGrid and Wire Hierarchical Cell-Weight A* | TASK-12-07-01 | [ ] Planned |
+| [TASK-12-07-02](Task-12-07-02.md) | Store ExtractedMap Routing Data on ObstacleGrid and Wire Hierarchical Cell-Weight A* | TASK-12-07-01 | [x] Completed |
 | [TASK-12-07-03](Task-12-07-03.md) | Add ObstacleGrid Dynamic Overlay Layer and Wire Live KObj Dynamic Obstacles | TASK-12-06-01, TASK-12-07-02 | [ ] Planned |

@@ -139,6 +139,7 @@ pub(crate) type RegionObstacleCells =
 pub struct ObstacleGrid {
     bounds: Option<MapRegionRect>,
     regions: HashMap<RegionCoord, Box<RegionObstacleCells>>,
+    extracted: Option<ExtractedMap>,
 }
 
 impl ObstacleGrid {
@@ -152,6 +153,7 @@ impl ObstacleGrid {
         Self {
             bounds: Some(bounds),
             regions: HashMap::new(),
+            extracted: None,
         }
     }
 
@@ -204,7 +206,16 @@ impl ObstacleGrid {
                 out.regions.insert(RegionCoord::new(rx, ry), cells);
             }
         }
+        out.extracted = Some(map.clone());
         out
+    }
+
+    /// Returns the backing `ExtractedMap` routing graph and clearance weights, if built via `from_extracted_map`.
+    /// See docs/evidence/map-search-minimap-controls-dynamic-obstacles-contract.md.
+    #[inline]
+    #[must_use]
+    pub fn extracted_map(&self) -> Option<&ExtractedMap> {
+        self.extracted.as_ref()
     }
 
     /// Overlays an active streamed `Region_C.dat` region onto the full-map grid,

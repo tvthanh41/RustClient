@@ -1,6 +1,8 @@
 use std::time::Instant;
 
-use jx2_nav::{AStarConfig, AStarPathfinder, CellCoord, MapRegionRect, NavError, ObstacleGrid};
+use jx2_nav::{
+    AStarConfig, AStarPathfinder, CellCoord, ExtractedMap, MapRegionRect, NavError, ObstacleGrid,
+};
 use jx2_render::coords::{RegionCoord, REGION_CELL_HEIGHT, REGION_CELL_WIDTH};
 
 fn build_open_grid(bounds: MapRegionRect) -> ObstacleGrid {
@@ -427,6 +429,148 @@ fn default_config_clamp_radius_6_nearest_euclidean_and_blocked_rejection() {
         res.clamped_goal,
         CellCoord::new(21, 20),
         "must pick nearest Euclidean cell (dist_sq=25) over earlier scan-order corner (dist_sq=72)"
+    );
+    assert_valid_contiguous_path(&grid, &res.waypoints);
+}
+
+fn make_extracted_map(
+    bounds: MapRegionRect,
+    cells: &[(i32, i32, i16)],
+    region_x: Vec<i16>,
+    region_y: Vec<i16>,
+    next_hop: Vec<i16>,
+) -> ExtractedMap {
+    let (width, height) = bounds.grid_dimensions().expect("valid bounds");
+    let total = (width as usize) * (height as usize);
+    let mut walkable = vec![false; total];
+    let mut region_id = vec![0u16; total];
+    let mut weight = vec![0u8; total];
+    for &(gx, gy, val) in cells {
+        assert!(val >= 0, "expected walkable cell val >= 0");
+        let idx = (gx as usize) * (height as usize) + (gy as usize);
+        walkable[idx] = true;
+        region_id[idx] = (val as u16) >> 4;
+        weight[idx] = ((val as u8) & 0x0f) + 0x20;
+    }
+    ExtractedMap {
+        budget_scale: 1,
+        bounds,
+        width,
+        height,
+        walkable,
+        region_id,
+        weight,
+        region_x,
+        region_y,
+        next_hop,
+    }
+}
+
+#[test]
+fn extracted_map_unreachable_regions_short_circuit_with_zero_expansions() {
+    let bounds = MapRegionRect::new(0, 0, 0, 0);
+    let ext = make_extracted_map(
+        bounds,
+        &[(1, 1, 0x0010), (5, 1, 0x0020)],
+        vec![1, 5],
+        vec![1, 1],
+        vec![0, -1, -1, 1],
+    );
+    let grid = ObstacleGrid::from_extracted_map(&ext);
+    assert_eq!(grid.extracted_map(), Some(&ext));
+
+    let mut pf = AStarPathfinder::with_config(AStarConfig {
+        max_expansions: 0,
+        clamp_radius: 0,
+    });
+    assert_eq!(
+        pf.find_path(&grid, CellCoord::new(1, 1), CellCoord::new(5, 1)),
+        Err(NavError::Unreachable)
+    );
+}
+
+#[test]
+fn extracted_map_clearance_weights_prefer_low_weight_corridor() {
+    let bounds = MapRegionRect::new(0, 0, 0, 0);
+    let mut cells = vec![(1, 1, 0x0010), (7, 1, 0x0010)];
+    for x in 1..=7 {
+        cells.push((x, 0, 0x0010)); // upper corridor: weight = 0x20
+        cells.push((x, 2, 0x001f)); // lower corridor: weight = 0x2f
+    }
+    let ext = make_extracted_map(bounds, &cells, vec![1], vec![1], vec![0]);
+    let grid = ObstacleGrid::from_extracted_map(&ext);
+
+    let mut pf = AStarPathfinder::new();
+    let res = pf
+        .find_path(&grid, CellCoord::new(1, 1), CellCoord::new(7, 1))
+        .expect("weighted corridor path should succeed");
+    assert_eq!(res.waypoints.first().copied(), Some(CellCoord::new(1, 1)));
+    assert_eq!(res.waypoints.last().copied(), Some(CellCoord::new(7, 1)));
+    assert!(
+        res.waypoints.iter().all(|c| c.gy <= 1),
+        "must prefer lower-weight upper corridor, got {:?}",
+        res.waypoints
+    );
+
+    let expected_cost: u32 = res
+        .waypoints
+        .windows(2)
+        .map(|w| {
+            let base = if w[0].gx != w[1].gx && w[0].gy != w[1].gy {
+                14
+            } else {
+                10
+            };
+            ((0x20 + 0x20) * base) / 2
+        })
+        .sum();
+    assert_eq!(res.cost, expected_cost);
+    assert_valid_contiguous_path(&grid, &res.waypoints);
+}
+
+#[test]
+fn extracted_map_hierarchical_centroid_routing_chains_multi_region_path() {
+    let bounds = MapRegionRect::new(0, 0, 1, 0);
+    let mut cells = Vec::new();
+    // Direct open corridor along y = 2, x = 1..=20 (dx = 19, dx^2 = 361 > 200).
+    for x in 1..=10 {
+        cells.push((x, 2, 0x0010)); // region 1
+    }
+    for x in 11..=20 {
+        cells.push((x, 2, 0x0030)); // region 3
+    }
+    // Vertical connectors to off-axis region 2.
+    for y in 3..=8 {
+        cells.push((8, y, 0x0010)); // region 1
+        cells.push((12, y, 0x0030)); // region 3
+    }
+    // Off-axis region 2 (centroid (10, 9)).
+    for x in 8..=12 {
+        for y in 8..=10 {
+            cells.push((x, y, 0x0020)); // region 2
+        }
+    }
+    let ext = make_extracted_map(
+        bounds,
+        &cells,
+        vec![5, 10, 15],
+        vec![2, 9, 2],
+        vec![0, 1, 1, 0, 1, 2, 0, 1, 2],
+    );
+    let grid = ObstacleGrid::from_extracted_map(&ext);
+
+    let mut pf = AStarPathfinder::new();
+    let res = pf
+        .find_path(&grid, CellCoord::new(1, 2), CellCoord::new(20, 2))
+        .expect("hierarchical multi-region path should succeed");
+    assert_eq!(res.waypoints.first().copied(), Some(CellCoord::new(1, 2)));
+    assert_eq!(res.waypoints.last().copied(), Some(CellCoord::new(20, 2)));
+    assert!(
+        res.waypoints
+            .iter()
+            .any(|c| ext.cell_region_id(c.gx, c.gy) == 2),
+        "expected detour through region 2 via hierarchical centroid routing, got {:?}",
+        res.waypoints
     );
     assert_valid_contiguous_path(&grid, &res.waypoints);
 }

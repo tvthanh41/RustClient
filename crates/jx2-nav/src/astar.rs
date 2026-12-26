@@ -7,10 +7,52 @@ use jx2_render::coords::{RegionCoord, REGION_CELL_HEIGHT, REGION_CELL_WIDTH};
 use jx2_render::map_data::ObstacleKind;
 
 use crate::error::NavError;
+use crate::extracted_map::ExtractedMap;
 use crate::obstacle::{ObstacleGrid, RegionObstacleCells};
 
 const ORTHOGONAL_COST: u32 = 10;
 const DIAGONAL_COST: u32 = 14;
+const DEFAULT_CELL_WEIGHT: u32 = 0x20;
+const HIERARCHICAL_DIST_SQ_THRESHOLD: i64 = 200;
+
+enum LegStop {
+    ExactCell(CellCoord),
+    Region(u16),
+}
+
+struct GridView<'a> {
+    region_table: &'a [Option<&'a RegionObstacleCells>],
+    reg_w: usize,
+    width: i32,
+    height: i32,
+    total_cells: usize,
+    extracted: Option<&'a ExtractedMap>,
+}
+
+#[inline]
+fn dist_sq(a: CellCoord, b: CellCoord) -> i64 {
+    let (dx, dy) = (i64::from(a.gx - b.gx), i64::from(a.gy - b.gy));
+    dx * dx + dy * dy
+}
+
+/// Legacy clearance-weight edge cost (`0x005f82ef` diagonal, `0x005f8339` cardinal).
+/// When `extracted` is `None`, preserves plain octile step costs (`10` / `14`).
+#[inline]
+fn step_edge_cost(
+    extracted: Option<&ExtractedMap>,
+    cx: i32,
+    cy: i32,
+    nx: i32,
+    ny: i32,
+    base_cost: u32,
+) -> u32 {
+    let Some(ext) = extracted else {
+        return base_cost;
+    };
+    let w1 = u32::from(ext.cell_weight(cx, cy)).max(DEFAULT_CELL_WEIGHT);
+    let w2 = u32::from(ext.cell_weight(nx, ny)).max(DEFAULT_CELL_WEIGHT);
+    ((w1 + w2) * base_cost) / 2
+}
 
 const NEIGHBORS: [(i32, i32, u32); 8] = [
     (0, -1, ORTHOGONAL_COST),
@@ -201,84 +243,187 @@ impl AStarPathfinder {
             });
         }
 
-        self.prepare_scratch(total_cells);
+        let view = GridView {
+            region_table: &region_table,
+            reg_w,
+            width,
+            height,
+            total_cells,
+            extracted: grid.extracted_map(),
+        };
+        if let Some(ext) = view.extracted {
+            let src_reg = ext.cell_region_id(clamped_start.gx, clamped_start.gy);
+            let goal_reg = ext.cell_region_id(clamped_goal.gx, clamped_goal.gy);
+            if src_reg > 0 && goal_reg > 0 {
+                // O(1) reachability pre-check (0x005f77a1..0x005f77ce).
+                if ext.next_hop_region(src_reg, goal_reg).is_none() {
+                    return Err(NavError::Unreachable);
+                }
+                // Long-distance centroid-guided hierarchical routing (0x005f77d3..0x005f78c6, 0x005f7ac2).
+                if src_reg != goal_reg
+                    && dist_sq(clamped_start, clamped_goal) > HIERARCHICAL_DIST_SQ_THRESHOLD
+                {
+                    let mut cur = clamped_start;
+                    let mut cur_reg = src_reg;
+                    let mut combined: Vec<CellCoord> = Vec::new();
+                    let mut total_cost = 0u32;
+                    let mut total_exp = 0usize;
+                    let mut hop_failed = false;
+                    for _ in 0..ext.region_count().max(1) {
+                        if cur_reg == goal_reg
+                            || dist_sq(cur, clamped_goal) <= HIERARCHICAL_DIST_SQ_THRESHOLD
+                        {
+                            break;
+                        }
+                        let Some(next_reg) = ext.next_hop_region(cur_reg, goal_reg) else {
+                            break;
+                        };
+                        if next_reg == cur_reg {
+                            break;
+                        }
+                        let Some((tx, ty)) = ext.region_centroid(next_reg) else {
+                            break;
+                        };
+                        match self.run_astar_leg(
+                            &view,
+                            cur,
+                            CellCoord::new(i32::from(tx), i32::from(ty)),
+                            LegStop::Region(next_reg),
+                        ) {
+                            Ok((leg, c, e)) => {
+                                cur = *leg.last().unwrap_or(&cur);
+                                combined.extend(
+                                    leg.into_iter().skip(usize::from(!combined.is_empty())),
+                                );
+                                total_cost = total_cost.saturating_add(c);
+                                total_exp += e;
+                                cur_reg = next_reg;
+                            }
+                            Err(NavError::Unreachable) => {
+                                hop_failed = true;
+                                break;
+                            }
+                            Err(err) => return Err(err),
+                        }
+                    }
+                    if !hop_failed {
+                        match self.run_astar_leg(
+                            &view,
+                            cur,
+                            clamped_goal,
+                            LegStop::ExactCell(clamped_goal),
+                        ) {
+                            Ok((leg, c, e)) => {
+                                combined.extend(
+                                    leg.into_iter().skip(usize::from(!combined.is_empty())),
+                                );
+                                return Ok(PathResult {
+                                    waypoints: combined,
+                                    cost: total_cost.saturating_add(c),
+                                    expansions: total_exp + e,
+                                    clamped_start,
+                                    clamped_goal,
+                                });
+                            }
+                            Err(NavError::Unreachable) if cur != clamped_start => {}
+                            Err(err) => return Err(err),
+                        }
+                    }
+                }
+            }
+        }
+        let (waypoints, cost, expansions) = self.run_astar_leg(
+            &view,
+            clamped_start,
+            clamped_goal,
+            LegStop::ExactCell(clamped_goal),
+        )?;
+        Ok(PathResult {
+            waypoints,
+            cost,
+            expansions,
+            clamped_start,
+            clamped_goal,
+        })
+    }
+
+    fn run_astar_leg(
+        &mut self,
+        view: &GridView<'_>,
+        start: CellCoord,
+        heuristic_target: CellCoord,
+        stop_at: LegStop,
+    ) -> Result<(Vec<CellCoord>, u32, usize), NavError> {
+        let width_usize = view.width as usize;
+        self.prepare_scratch(view.total_cells);
         let gen = self.generation;
-
-        let start_idx = (clamped_start.gy as usize) * width_usize + (clamped_start.gx as usize);
-        let goal_idx = (clamped_goal.gy as usize) * width_usize + (clamped_goal.gx as usize);
-
+        let h_scale = if view.extracted.is_some() {
+            DEFAULT_CELL_WEIGHT
+        } else {
+            1
+        };
+        let start_idx = (start.gy as usize) * width_usize + (start.gx as usize);
         self.seen_gen[start_idx] = gen;
         self.g_score[start_idx] = 0;
         self.parent[start_idx] = start_idx as u32;
-
-        let h0 = octile_heuristic(
-            clamped_start.gx,
-            clamped_start.gy,
-            clamped_goal.gx,
-            clamped_goal.gy,
-        );
+        let h0 = octile_heuristic(start.gx, start.gy, heuristic_target.gx, heuristic_target.gy)
+            .saturating_mul(h_scale);
         self.open.push(OpenNode {
             f_score: h0,
             h_score: h0,
             idx: start_idx as u32,
         });
-
         let mut expansions = 0usize;
         while let Some(node) = self.open.pop() {
             let idx = node.idx as usize;
             if self.closed_gen[idx] == gen {
                 continue;
             }
-            if idx == goal_idx {
-                let waypoints = reconstruct_path(&self.parent, start_idx, goal_idx, width_usize);
-                return Ok(PathResult {
-                    waypoints,
-                    cost: self.g_score[goal_idx],
-                    expansions,
-                    clamped_start,
-                    clamped_goal,
-                });
+            let (cx, cy) = ((idx % width_usize) as i32, (idx / width_usize) as i32);
+            let reached = match stop_at {
+                LegStop::ExactCell(g) => cx == g.gx && cy == g.gy,
+                LegStop::Region(target_reg) => view
+                    .extracted
+                    .is_some_and(|ext| ext.cell_region_id(cx, cy) == target_reg),
+            };
+            if reached {
+                let waypoints = reconstruct_path(&self.parent, start_idx, idx, width_usize);
+                return Ok((waypoints, self.g_score[idx], expansions));
             }
             if expansions >= self.config.max_expansions {
                 return Err(NavError::ExpansionLimitExceeded {
                     limit: self.config.max_expansions,
                 });
             }
-
             self.closed_gen[idx] = gen;
             expansions += 1;
-
-            let cx = (idx % width_usize) as i32;
-            let cy = (idx / width_usize) as i32;
             let cur_g = self.g_score[idx];
-
-            for &(dx, dy, step_cost) in &NEIGHBORS {
-                let nx = cx + dx;
-                let ny = cy + dy;
-                if nx < 0 || nx >= width || ny < 0 || ny >= height {
+            for &(dx, dy, base_cost) in &NEIGHBORS {
+                let (nx, ny) = (cx + dx, cy + dy);
+                if nx < 0 || nx >= view.width || ny < 0 || ny >= view.height {
                     continue;
                 }
                 let nidx = (ny as usize) * width_usize + (nx as usize);
-                if self.closed_gen[nidx] == gen {
-                    continue;
-                }
-                if !is_walkable_cached(&region_table, reg_w, nx, ny) {
+                if self.closed_gen[nidx] == gen
+                    || !is_walkable_cached(view.region_table, view.reg_w, nx, ny)
+                {
                     continue;
                 }
                 if dx != 0
                     && dy != 0
-                    && (!is_walkable_cached(&region_table, reg_w, cx + dx, cy)
-                        || !is_walkable_cached(&region_table, reg_w, cx, cy + dy))
+                    && (!is_walkable_cached(view.region_table, view.reg_w, cx + dx, cy)
+                        || !is_walkable_cached(view.region_table, view.reg_w, cx, cy + dy))
                 {
                     continue;
                 }
-
-                let tentative_g = cur_g.saturating_add(step_cost);
+                let tentative_g =
+                    cur_g.saturating_add(step_edge_cost(view.extracted, cx, cy, nx, ny, base_cost));
                 if self.seen_gen[nidx] != gen || tentative_g < self.g_score[nidx] {
                     self.seen_gen[nidx] = gen;
                     self.g_score[nidx] = tentative_g;
                     self.parent[nidx] = idx as u32;
-                    let h = octile_heuristic(nx, ny, clamped_goal.gx, clamped_goal.gy);
+                    let h = octile_heuristic(nx, ny, heuristic_target.gx, heuristic_target.gy)
+                        .saturating_mul(h_scale);
                     self.open.push(OpenNode {
                         f_score: tentative_g.saturating_add(h),
                         h_score: h,
@@ -287,7 +432,6 @@ impl AStarPathfinder {
                 }
             }
         }
-
         Err(NavError::Unreachable)
     }
 
