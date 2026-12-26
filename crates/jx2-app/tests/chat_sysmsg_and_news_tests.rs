@@ -3,14 +3,15 @@ use std::sync::Arc;
 
 use jx2_app::news_and_sysmsg::{NEWS_SCROLL_INTERVAL_MS, NEWS_SHOW_DURATION_MS};
 use jx2_app::{
-    format_sysmsg, ActiveNpcDialogView, GameSession, NewsMarqueeView, StringResourceTable,
+    format_sysmsg, ActiveNpcDialogView, DoScriptAction, GameSession, GameSessionParityExt,
+    NewsMarqueeView, ParityS2cEvent, ShowChatAudioEvent, StringResourceTable,
 };
 use jx2_item::{default_profile_rooms, EquipmentSlot, EQUIP_SLOT_COUNT};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    ProtocolDispatcher, S2cChatChannel, S2cPlayerShowChat, S2cSyncWorld, S2cSystemMessageFormat2,
-    S2cSystemMessageId, S2cSystemMessageParam, S2cSystemMessageText, S2cTaskProgressPacked,
-    S2cTaskProgressText, ServerPacket,
+    ProtocolDispatcher, S2cBattleReportSync, S2cChatChannel, S2cPlayerShowChat, S2cSyncWorld,
+    S2cSystemMessageFormat2, S2cSystemMessageId, S2cSystemMessageParam, S2cSystemMessageText,
+    S2cTaskProgressPacked, S2cTaskProgressText, ServerPacket,
 };
 use jx2_render::RegionCoord;
 use jx2_social::ChatMessageSource;
@@ -416,4 +417,78 @@ fn s2c_system_notices_reach_system_chat() {
         ]
     );
     assert!(msgs.iter().all(|m| m.source == ChatMessageSource::System));
+}
+
+#[test]
+fn s2c_0x28_msg_types_5_to_8_route_audio_and_doscript() {
+    let mut session = GameSession::new(WorldSimulation::new(real_vfs()).expect("sim"));
+    bind_local_player(&mut session, 1001, "Hero");
+
+    let noop = S2cPlayerShowChat::new(5, 0, "ignored");
+    assert!(session.feed_network_frame(&encode_s2c(&ServerPacket::PlayerShowChat(noop))));
+    assert!(session.drain_audio_effects().is_empty());
+    assert!(session.drain_do_script_actions().is_empty());
+
+    let mut music_loop = S2cPlayerShowChat::new(6, 0, "\\music\\battle.mp3");
+    music_loop.flag1 = 1;
+    let music_once = S2cPlayerShowChat::new(6, 0, "\\music\\town.mp3");
+    let sound = S2cPlayerShowChat::new(7, 0, "\\sound\\ding.wav");
+    for pkt in [music_loop, music_once, sound] {
+        assert!(session.feed_network_frame(&encode_s2c(&ServerPacket::PlayerShowChat(pkt))));
+    }
+    assert_eq!(
+        session.drain_audio_effects(),
+        vec![
+            ShowChatAudioEvent::PlayMusic {
+                path: "\\music\\battle.mp3".to_owned(),
+                looped: true,
+            },
+            ShowChatAudioEvent::PlayMusic {
+                path: "\\music\\town.mp3".to_owned(),
+                looped: false,
+            },
+            ShowChatAudioEvent::PlaySound {
+                path: "\\sound\\ding.wav".to_owned(),
+            },
+        ]
+    );
+
+    let open_shop = S2cPlayerShowChat::new(8, 0, "Open([[EquipShop]], 3, [[Badge]]);");
+    let open_yunbiao = S2cPlayerShowChat::new(8, 0, "Open([[YunBiao]])");
+    let open_help = S2cPlayerShowChat::new(8, 0, "Open(\"help\")");
+    for pkt in [open_shop, open_yunbiao, open_help] {
+        assert!(session.feed_network_frame(&encode_s2c(&ServerPacket::PlayerShowChat(pkt))));
+    }
+    let shop_view = session.equip_shop_view();
+    assert!(shop_view.is_open);
+    assert_eq!(shop_view.shop_id, 3);
+    assert_eq!(shop_view.title, "Badge");
+    assert_eq!(
+        session.drain_do_script_actions(),
+        vec![
+            DoScriptAction::OpenWindow {
+                target: "YunBiao".to_owned(),
+            },
+            DoScriptAction::OpenWindow {
+                target: "help".to_owned(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn s2c_0x7a_routes_to_battle_report_sync_not_equip_shop() {
+    let mut session = GameSession::new(WorldSimulation::new(real_vfs()).expect("sim"));
+    bind_local_player(&mut session, 1001, "Hero");
+
+    let payload = b"Open([[EquipShop]], 3, [[Shop]])\0".to_vec();
+    let pkt = ServerPacket::BattleReportSync(S2cBattleReportSync::new(payload.clone()));
+    assert!(session.feed_network_frame(&encode_s2c(&pkt)));
+    assert!(!session.equip_shop_view().is_open);
+    assert_eq!(
+        session.drain_parity_s2c_events(),
+        vec![ParityS2cEvent::BattleReportSync(S2cBattleReportSync::new(
+            payload
+        ))]
+    );
 }

@@ -973,7 +973,11 @@ impl ProtocolDispatcher {
             }
             Ok(S2cOpcode::CommonInputPrompt) => S2cCommonInputPrompt::decode(&mut reader)
                 .map(|p| ServerPacket::CommonInputPrompt(Box::new(p))),
-            Ok(S2cOpcode::DoScript) => S2cDoScript::decode(&mut reader).map(ServerPacket::DoScript),
+            // S2C 0x7a is BattleReportSync (`CDC 0x7c` -> `KUiBattle`), not DoScript;
+            // see docs/evidence/server-driven-ui-and-s2c-multiplexers.md §1.
+            Ok(S2cOpcode::DoScript) => {
+                S2cBattleReportSync::decode(&mut reader).map(ServerPacket::BattleReportSync)
+            }
             Ok(S2cOpcode::CountDownDialog) => {
                 S2cCountDownDialog::decode(&mut reader).map(ServerPacket::CountDownDialog)
             }

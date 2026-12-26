@@ -16,7 +16,7 @@ use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sNotify, C2sNotifyBig, C2sNotifyEnvelope, C2sPlayerBuyCmd, C2sRepairItem, C2sSellItem,
     ClientPacket, IbShopWireComponent, ItemGridCoord, ProtocolDispatcher, S2cBagSilverSync,
-    S2cDoScript, S2cIbShopPageEntry, S2cIbShopPageSync, S2cIbShopSortEntry, S2cIbShopSortListSync,
+    S2cIbShopPageEntry, S2cIbShopPageSync, S2cIbShopSortEntry, S2cIbShopSortListSync,
     S2cItemDurabilitySync, S2cItemRemove, S2cItemSessionReset, S2cItemSync, S2cNpcTagValueSync,
     S2cOpenIbShopSync, S2cPlayerShowChat, S2cSyncTaskValue, S2cSyncWorld, ServerPacket,
 };
@@ -765,7 +765,11 @@ fn sync_world_and_role_switch_purge_queued_equip_shop_exchange_packets() {
 
         feed_s2c(
             session,
-            &ServerPacket::DoScript(S2cDoScript::new("Open([[EquipShop]], 3, [[Shop]]);")),
+            &ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(
+                8,
+                0,
+                "Open([[EquipShop]], 3, [[Shop]]);",
+            )),
         );
         let view = session.equip_shop_view();
         assert!(view.is_open);
