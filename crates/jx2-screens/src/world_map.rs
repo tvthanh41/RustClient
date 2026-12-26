@@ -3,12 +3,12 @@ use std::collections::{BTreeMap, HashMap};
 use jx2_app::GameSession;
 use jx2_nav::{MapSearchEntry, NpcSearchEntry, WorldSearchCatalog};
 use jx2_ui::{
-    DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI, SpriteKey, UiQuad, WidgetFlags,
-    WidgetId, WndClass,
+    list_spec, DrawItem, DrawList, LayoutDoc, ListModel, OpenScreen, PointI, RawValue, RectI,
+    SpriteKey, UiQuad, WidgetFlags, WidgetId, WndClass,
 };
 use jx2_world::WorldMpsCoord;
 
-use crate::host::trade::{set_text_prop, set_widget_visible};
+use crate::host::trade::{set_edit_text, set_widget_visible};
 use crate::minimap::{
     hide_exact_case_widgets, hide_widget, minimap_jpg_mps_bounds, radar_splice_index,
     reparent_unlinked_to_root, set_widget_button, splice_draw_list, strip_missing_sprites,
@@ -30,6 +30,10 @@ pub(crate) const SCRIPT_REGIONAL_PAN_LEFT: &str = "RegionalMapPanLeft()";
 pub(crate) const SCRIPT_REGIONAL_PAN_RIGHT: &str = "RegionalMapPanRight()";
 #[allow(dead_code)] // TODO(FEAT-23-STAGE2): route KUiInputPos open script through ScreenHost.
 pub(crate) const SCRIPT_WORLD_MAP_INPUT_POS: &str = "WorldMapInputPos()";
+pub(crate) const SCRIPT_WORLD_MAP_OPTIONS: &str = "WorldMapToggleOptions()";
+pub(crate) const SCRIPT_WORLD_MAP_OPTION_1: &str = "WorldMapOption1()";
+pub(crate) const SCRIPT_WORLD_MAP_OPTION_2: &str = "WorldMapOption2()";
+pub(crate) const SCRIPT_WORLD_MAP_OPTION_3: &str = "WorldMapOption3()";
 
 const WORLD_MAP_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 2);
 const PANEL_TINT: [u8; 4] = [18, 28, 42, 236];
@@ -131,11 +135,39 @@ pub(crate) fn bind_legacy_regional_map_widgets(
     strip_missing_sprites(screen, sprite_exists);
 }
 
-/// Normalizes the legacy `G` world map layout (`0xbeade0c7`).
+/// Normalizes `KUiWorldmap` (`0xbeade0c7`) and places controls whose INI omits `Left`/`Top` (`U-1`).
 pub(crate) fn prepare_legacy_world_map_layout(layout: &LayoutDoc) -> LayoutDoc {
     let mut doc = layout.clone();
     doc.hash = LEGACY_WORLD_MAP_HASH;
     reparent_unlinked_to_root(&mut doc, "WorldMap");
+    let defaults: &[(&str, i32, i32, i32, i32)] = &[
+        ("BtnInputPos", 176, 5, 19, 19),
+        ("BtnOptions", 198, 5, 19, 19),
+        ("ShadowOptions", 198, 26, 120, 66),
+        ("TxtAlert", 224, 7, 260, 14),
+        ("BtnOption1", 202, 30, 16, 16),
+        ("TxtOption1", 222, 30, 92, 16),
+        ("BtnOption2", 202, 50, 16, 16),
+        ("TxtOption2", 222, 50, 92, 16),
+        ("BtnOption3", 202, 70, 16, 16),
+        ("TxtOption3", 222, 70, 92, 16),
+    ];
+    for sec in &mut doc.sections {
+        let Some(&(_, l, t, w, h)) = defaults.iter().find(|d| sec.name.eq_ignore_ascii_case(d.0))
+        else {
+            continue;
+        };
+        if sec.explicit.contains("Left") || sec.explicit.contains("Top") {
+            continue;
+        }
+        for (k, v) in [("Left", l), ("Top", t), ("Width", w), ("Height", h)] {
+            let raw = RawValue::raw(v.to_string().into_bytes());
+            sec.explicit.insert(k, raw.clone());
+            if let Some(res) = sec.resolved.as_mut() {
+                res.insert(k, raw);
+            }
+        }
+    }
     doc
 }
 
@@ -152,6 +184,10 @@ pub(crate) fn bind_legacy_world_map_widgets(
     }
     set_widget_button(screen, "BtnClose", Some(SCRIPT_WORLD_MAP_CLOSE));
     set_widget_button(screen, "BtnInputPos", Some(SCRIPT_WORLD_MAP_INPUT_POS));
+    set_widget_button(screen, "BtnOptions", Some(SCRIPT_WORLD_MAP_OPTIONS));
+    set_widget_button(screen, "BtnOption1", Some(SCRIPT_WORLD_MAP_OPTION_1));
+    set_widget_button(screen, "BtnOption2", Some(SCRIPT_WORLD_MAP_OPTION_2));
+    set_widget_button(screen, "BtnOption3", Some(SCRIPT_WORLD_MAP_OPTION_3));
     for edit_name in ["MapEdit", "NpcEdit"] {
         if let Some(id) = screen.tree.find(edit_name) {
             if let Some(w) = screen.tree.widget_mut(id) {
@@ -161,20 +197,23 @@ pub(crate) fn bind_legacy_world_map_widgets(
             }
         }
     }
+    for list_name in ["MapList", "NpcList"] {
+        if let Some(id) = screen.tree.find(list_name) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.class = WndClass::WndList;
+                w.flags.insert(WidgetFlags::INTERACTIVE);
+                w.flags.remove(WidgetFlags::DUMMY);
+            }
+        }
+    }
     for hidden in [
         "ShadowOptions",
-        "BtnOption1",
-        "BtnOption2",
-        "BtnOption3",
         "TxtOption1",
         "TxtOption2",
         "TxtOption3",
         "TxtAlert",
-        "BtnOptions",
         "MapShadow",
-        "MapList",
         "NpcShadow",
-        "NpcList",
         "BtnListViewMode_X",
         "BtnListViewMode_List",
         "LocusNameMode_x",
@@ -189,6 +228,15 @@ pub(crate) fn bind_legacy_world_map_widgets(
         "quanzhou",
     ] {
         hide_widget(screen, hidden);
+    }
+    for name in [
+        "BtnOption1",
+        "BtnOption2",
+        "BtnOption3",
+        "MapList",
+        "NpcList",
+    ] {
+        set_widget_visible(screen, name, false);
     }
     strip_missing_sprites(screen, sprite_exists);
 }
@@ -327,6 +375,7 @@ pub(crate) struct WorldMapHotspot {
 }
 
 /// Parses `[0]` world-map clickable hotspots (`<n>_pos`, `<n>_size`, `<n>_target`) from `\settings\map_links.ini`.
+#[cfg(test)]
 pub(crate) fn parse_world_map_links_ini(bytes: &[u8]) -> Vec<WorldMapHotspot> {
     parse_all_map_links_ini(bytes)
         .remove(&0)
@@ -473,15 +522,22 @@ impl InputPosModalState {
     }
 }
 
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire WorldMapSearchState into ScreenHost world map panel.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct WorldMapSearchState {
     pub map_query: String,
     pub npc_query: String,
     pub selected_map_id: Option<u16>,
+    pub options_open: bool,
+    pub show_map_results: bool,
+    pub show_npc_results: bool,
 }
 
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire WorldMapSearchState filtering and navigation into ScreenHost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WorldMapSearchPick {
+    Map,
+    Npc { map_id: u16, mps: WorldMpsCoord },
+}
+
 impl WorldMapSearchState {
     pub(crate) fn filter_maps<'a>(
         &self,
@@ -497,31 +553,163 @@ impl WorldMapSearchState {
         catalog.search_npcs(self.selected_map_id, &self.npc_query)
     }
 
+    /// Converts `npc_search.ini` global grid cell `(x, y)` to MPS `(x * 32, y * 32)` (`0x711f02..0x711f41`).
     pub(crate) fn npc_target_mps(entry: &NpcSearchEntry) -> Option<WorldMpsCoord> {
-        // `npc_search.ini` stores map cell coordinates (`cell * 32` MPS).
         Some(WorldMpsCoord::new_2d(
             entry.cell.0.checked_mul(32)?,
             entry.cell.1.checked_mul(32)?,
         ))
     }
+
+    pub(crate) fn toggle_options(&mut self) {
+        self.options_open = !self.options_open;
+        if self.options_open {
+            self.show_map_results = false;
+            self.show_npc_results = false;
+        }
+    }
 }
 
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): sync MapEdit/NpcEdit and MapList/NpcList visibility in ScreenHost.
+fn populate_search_list(screen: &mut OpenScreen, name: &str, items: Vec<String>) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    let Some((spec, h)) = screen
+        .tree
+        .widget(id)
+        .and_then(|w| list_spec(w).map(|s| (s, w.absolute.height.max(1))))
+    else {
+        return;
+    };
+    if let Some(m) = screen.tree.list_model_mut(id) {
+        if m.items != items {
+            m.items = items;
+            m.refresh_range(h);
+        }
+    } else {
+        screen.set_list_model(id, ListModel::new(spec, items, h));
+    }
+}
+
+/// Syncs `MapEdit`/`NpcEdit`, populates `MapList`/`NpcList`, and enforces mutually exclusive dropdowns (`0x70eb48..0x70ed7d`).
 pub(crate) fn sync_world_map_search_widgets(
     screen: &mut OpenScreen,
     state: &WorldMapSearchState,
-    show_map_results: bool,
-    show_npc_results: bool,
+    catalog: &WorldSearchCatalog,
 ) {
     if screen.hash != LEGACY_WORLD_MAP_HASH {
         return;
     }
-    set_text_prop(screen, "MapEdit", &state.map_query);
-    set_text_prop(screen, "NpcEdit", &state.npc_query);
-    set_widget_visible(screen, "MapList", show_map_results);
-    set_widget_visible(screen, "MapShadow", show_map_results);
-    set_widget_visible(screen, "NpcList", show_npc_results);
-    set_widget_visible(screen, "NpcShadow", show_npc_results);
+    set_edit_text(screen, "MapEdit", &state.map_query);
+    set_edit_text(screen, "NpcEdit", &state.npc_query);
+    populate_search_list(
+        screen,
+        "MapList",
+        state
+            .filter_maps(catalog)
+            .into_iter()
+            .map(|m| m.name.clone())
+            .collect(),
+    );
+    populate_search_list(
+        screen,
+        "NpcList",
+        state
+            .filter_npcs(catalog)
+            .into_iter()
+            .map(|n| n.name.clone())
+            .collect(),
+    );
+    let show_npc = state.show_npc_results && !state.show_map_results;
+    set_widget_visible(screen, "MapList", state.show_map_results);
+    set_widget_visible(screen, "MapShadow", state.show_map_results);
+    set_widget_visible(screen, "NpcList", show_npc);
+    set_widget_visible(screen, "NpcShadow", show_npc);
+    for w in [
+        "ShadowOptions",
+        "BtnOption1",
+        "BtnOption2",
+        "BtnOption3",
+        "TxtOption1",
+        "TxtOption2",
+        "TxtOption3",
+    ] {
+        set_widget_visible(screen, w, state.options_open);
+    }
+}
+
+/// Pulls `MapEdit`/`NpcEdit` text changes into `WorldMapSearchState`.
+pub(crate) fn poll_world_map_search_edits(
+    screen: &OpenScreen,
+    state: &mut WorldMapSearchState,
+) -> bool {
+    if screen.hash != LEGACY_WORLD_MAP_HASH {
+        return false;
+    }
+    let mut changed = false;
+    for (name, is_map) in [("MapEdit", true), ("NpcEdit", false)] {
+        let Some(id) = screen.tree.find(name) else {
+            continue;
+        };
+        let val = screen.edit_value(id);
+        let cur = if is_map {
+            &mut state.map_query
+        } else {
+            &mut state.npc_query
+        };
+        if val != *cur {
+            *cur = val;
+            state.show_map_results = is_map && !state.map_query.trim().is_empty();
+            state.show_npc_results = !is_map && !state.npc_query.trim().is_empty();
+            state.options_open = false;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Hit-tests visible `MapList`/`NpcList` rows on `0xbeade0c7` (`0x711f02..0x711f41`).
+pub(crate) fn handle_world_map_search_click(
+    screen: &OpenScreen,
+    pointer: PointI,
+    state: &mut WorldMapSearchState,
+    catalog: &WorldSearchCatalog,
+) -> Option<WorldMapSearchPick> {
+    if screen.hash != LEGACY_WORLD_MAP_HASH {
+        return None;
+    }
+    let hit_row = |name: &str| -> Option<usize> {
+        let id = screen.tree.find(name)?;
+        let w = screen.tree.widget(id)?;
+        if w.flags.contains(WidgetFlags::HIDDEN) || !w.absolute.contains(pointer) {
+            return None;
+        }
+        screen
+            .tree
+            .list_model(id)?
+            .visible_rows(w.absolute)
+            .into_iter()
+            .find(|r| r.rect.contains(pointer))
+            .map(|r| r.index)
+    };
+    if let Some(idx) = state.show_map_results.then(|| hit_row("MapList")).flatten() {
+        let entry = *state.filter_maps(catalog).get(idx)?;
+        state.selected_map_id = Some(entry.map_id);
+        state.map_query = entry.name.clone();
+        state.show_map_results = false;
+        return Some(WorldMapSearchPick::Map);
+    }
+    if let Some(idx) = state.show_npc_results.then(|| hit_row("NpcList")).flatten() {
+        let entry = *state.filter_npcs(catalog).get(idx)?;
+        let mps = WorldMapSearchState::npc_target_mps(entry)?;
+        state.npc_query = entry.name.clone();
+        state.show_npc_results = false;
+        return Some(WorldMapSearchPick::Npc {
+            map_id: entry.map_id,
+            mps,
+        });
+    }
+    None
 }
 
 /// Hit-tests `\settings\map_links.ini` `[0]` hotspots on an open legacy `0xbeade0c7` World Map screen.
@@ -770,20 +958,22 @@ mod tests {
 
         let mut catalog = WorldSearchCatalog::default();
         catalog.parse_map_search_bytes(b"[List]\r\n0id=200\r\n0cn=Bien Kinh\r\n0py=bk\r\n");
-        catalog.parse_npc_search_bytes(b"[200]\r\n0cn=Elder\r\n0py=eld\r\n0pos=192,193\r\n");
+        catalog.parse_npc_search_bytes(b"[200]\r\n0cn=Elder\r\n0py=eld\r\n0pos=1447,2800\r\n");
         let search = WorldMapSearchState {
             map_query: "bk".to_string(),
             npc_query: "eld".to_string(),
             selected_map_id: Some(200),
+            show_map_results: true,
+            ..Default::default()
         };
         assert_eq!(search.filter_maps(&catalog).len(), 1);
         let npcs = search.filter_npcs(&catalog);
         assert_eq!(npcs.len(), 1);
         assert_eq!(
             WorldMapSearchState::npc_target_mps(npcs[0]),
-            Some(WorldMpsCoord::new_2d(192 * 32, 193 * 32))
+            Some(WorldMpsCoord::new_2d(1447 * 32, 2800 * 32))
         );
-        sync_world_map_search_widgets(wm_screen, &search, true, false);
+        sync_world_map_search_widgets(wm_screen, &search, &catalog);
         assert!(!wm_screen
             .tree
             .widget(wm_screen.tree.find("MapList").unwrap())
