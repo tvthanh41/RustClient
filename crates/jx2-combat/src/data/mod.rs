@@ -3,6 +3,7 @@ pub mod skill_def;
 pub mod skill_level;
 pub mod skill_state_title;
 pub mod skill_tooltip;
+pub mod special_state;
 
 pub use missile_def::{MissileDef, MissileResDef, MissileTable};
 pub use skill_def::{
@@ -19,6 +20,7 @@ pub use skill_state_title::SkillStateTitleTable;
 pub use skill_tooltip::{
     format_skill_tooltip, format_skill_tooltip_with_context, SkillTooltipPlayerContext,
 };
+pub use special_state::{SpecialStateAttrib, SpecialStateEntry, SpecialStateTable};
 
 pub(crate) fn load_tab_bytes_with_fallback(
     vfs: &jx2_vfs::VirtualFileSystem,

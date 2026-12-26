@@ -481,29 +481,64 @@ fn eval_expr(
     let (var_part, arith_op) = split_arith_op(expr);
     let (var_clean, unpack) = strip_unpack_op(var_part);
 
-    if let Some((_base, _ss)) = var_clean.split_once("&ss_") {
-        return EvalResult {
-            text: "0".to_owned(),
-            is_zero_or_missing: true,
+    let raw_val = if let Some((base, ss)) = var_clean.split_once("&ss_") {
+        let Some(packed) = resolve_var(base.trim(), eval_level, target_data, target_row, player)
+        else {
+            return EvalResult {
+                text: if lookup_map.is_some() {
+                    String::new()
+                } else {
+                    "0".to_owned()
+                },
+                is_zero_or_missing: true,
+            };
         };
-    }
-
-    let Some(raw_val) = resolve_var(
-        var_clean.trim(),
-        eval_level,
-        target_data,
-        target_row,
-        player,
-    ) else {
-        let text = if lookup_map.is_some() {
-            String::new()
+        let state_id = (packed & 0xFFFF) as u16;
+        let param_hi16 = (packed >> 16) & 0xFFFF;
+        let resolved = if ss == "t" {
+            skills
+                .special_states()
+                .resolve_duration(state_id, param_hi16)
+        } else if let Some(first) = ss.as_bytes().first().copied().filter(u8::is_ascii_digit) {
+            let idx = usize::from(first - b'0');
+            let is_prob = ss.as_bytes().get(1) == Some(&b'p');
+            skills
+                .special_states()
+                .resolve_attribute(state_id, param_hi16, idx)
+                .map(|(v, p)| if is_prob { p } else { v })
         } else {
-            "0".to_owned()
+            None
         };
-        return EvalResult {
-            text,
-            is_zero_or_missing: true,
+        let Some(val) = resolved else {
+            return EvalResult {
+                text: if lookup_map.is_some() {
+                    String::new()
+                } else {
+                    "0".to_owned()
+                },
+                is_zero_or_missing: true,
+            };
         };
+        val
+    } else {
+        let Some(val) = resolve_var(
+            var_clean.trim(),
+            eval_level,
+            target_data,
+            target_row,
+            player,
+        ) else {
+            let text = if lookup_map.is_some() {
+                String::new()
+            } else {
+                "0".to_owned()
+            };
+            return EvalResult {
+                text,
+                is_zero_or_missing: true,
+            };
+        };
+        val
     };
 
     let unpacked = match unpack {

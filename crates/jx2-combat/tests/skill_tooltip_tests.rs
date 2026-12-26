@@ -2,6 +2,7 @@ use std::path::Path;
 
 use jx2_combat::{
     format_skill_tooltip, format_skill_tooltip_with_context, SkillTable, SkillTooltipPlayerContext,
+    SpecialStateTable,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 
@@ -639,4 +640,83 @@ fn real_pak_skill_tooltips_evaluate_calc_magic_and_sub_skill_proc_rates() {
         tip742_lv6.contains("Tỷ lệ xuất hiện <color=Blue0>5%"),
         "{tip742_lv6}"
     );
+}
+
+#[test]
+fn special_state_ss_tokens_resolve_duration_value_prob_and_enhance_bitmask() {
+    let dir = std::env::temp_dir().join("jx2_combat_tooltip_special_state");
+    let script_dir = dir.join("script").join("skill");
+    std::fs::create_dir_all(&script_dir).unwrap();
+
+    let packed_0: i32 = (150 << 16) | 1;
+    let packed_1: i32 = (200 << 16) | 2;
+    let packed_2: i32 = 150 << 16; // state_id == 0
+
+    std::fs::write(
+        script_dir.join("test_special_state.lua"),
+        format!(
+            r#"SKILL = {{
+    SKILL_LEVEL_BASE_ATTRIB = {{}},
+    SKILL_LEVEL_COST_ATTRIB = {{}},
+    SKILL_LEVEL_MISSLE_ATTRIB = {{}},
+    SKILL_MAGIC_DAMAGE_ATTRIB = {{}},
+    SKILL_MAGIC_STATE_ATTRIB = {{
+        {{magic="state_special_a", damage_factor_z={{{{1,{packed_0}}},{{5,{packed_0}}}}}}},
+        {{magic="state_special_b", damage_factor_z={{{{1,{packed_1}}},{{5,{packed_1}}}}}}},
+        {{magic="state_special_zero", damage_factor_z={{{{1,{packed_2}}},{{5,{packed_2}}}}}}},
+    }},
+    SKILL_MAGIC_IMME_ATTRIB = {{}},
+}}"#
+        ),
+    )
+    .unwrap();
+
+    let ss_tsv = concat!(
+        "AttributeCount\tEventType\tTargetType\tTime\tTimeEnhance\t",
+        "Attribute_0\tValue_0\tProbability_0\tEnhance_0\t",
+        "Attribute_1\tValue_1\tProbability_1\tEnhance_1\t",
+        "Attribute_2\tValue_2\tProbability_2\tEnhance_2\t",
+        "Attribute_3\tValue_3\tProbability_3\tEnhance_3\t",
+        "Attribute_4\tValue_4\tProbability_4\tEnhance_4\r\n",
+        "5\tlife_damage_2_magic\t\t10\t1\t",
+        "attr_a\t200\t40\t3\t",
+        "attr_b\t196708\t\t4\t",
+        "attr_c\t131127\t0\t8\t",
+        "attr_d\t77\t20\t1\t",
+        "attr_e\t120\t25\t2\r\n",
+        "0\ton_hit\t1\t12\t\t",
+        "\t\t\t\t",
+        "\t\t\t\t",
+        "\t\t\t\t",
+        "\t\t\t\t",
+        "\t\t\t\r\n",
+    );
+    let special_states = SpecialStateTable::parse_raw_bytes(ss_tsv.as_bytes());
+    let entry1 = special_states.get(1).expect("state 1");
+    assert_eq!(entry1.event_type, "life_damage_2_magic");
+    assert_eq!(entry1.target_type, 0);
+    assert_eq!(entry1.attribs[0].attribute, "attr_a");
+    assert_eq!(special_states.resolve_attribute(1, 150, 3), Some((77, 30)));
+    assert_eq!(special_states.resolve_attribute(1, 150, 4), Some((180, 25)));
+    assert_eq!(special_states.resolve_attribute(1, 150, 5), None);
+
+    let skills_tsv = b"ID\tName\tType\tMaxLevel\tMaxExpandLevel\tLvlSetScript\n\
+        601\tSpecialStateSkill\t1\t5\t5\t\\script\\skill\\test_special_state.lua\n";
+    let res_tsv = make_synthetic_skill_res_tsv(&["601\tSpecialStateSkill\tActive\t\
+         <color=White>T0:[=state_0&ss_t] V0:[=state_0&ss_0] P0:[=state_0&ss_0p] \
+         V1:[=state_0&ss_1] V2:[=state_0&ss_2] V3:[=state_0&ss_3] \
+         V4:[=state_0&ss_4] P4:[=state_0&ss_4p] \
+         T1:[=state_1&ss_t] Z2:[=state_2&ss_0] OOR:[=state_0&ss_9]\t\t\tWhite\t\t\t\t"]);
+    let mut table = SkillTable::parse(skills_tsv);
+    table.load_skill_res_bytes(&res_tsv);
+    table.set_special_states(special_states);
+
+    let vfs = VirtualFileSystem::new(&dir, FindFileMode::DiskFirst);
+    let tip = format_skill_tooltip(&table, Some(&vfs), 601, 1, 5, false).expect("tooltip");
+    assert!(
+        tip.contains("T0:15 V0:300 P0:60 V1:196758 V2:196663 V3:77 V4:180 P4:25 T1:12 Z2:0 OOR:0"),
+        "tip={tip}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

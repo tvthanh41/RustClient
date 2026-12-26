@@ -5,6 +5,7 @@ use jx2_vfs::{FindFileMode, VirtualFileSystem};
 use crate::data::skill_level::{
     resolve_level_from_script, resolve_level_from_script_with_vfs, SkillLevelData,
 };
+use crate::data::special_state::SpecialStateTable;
 use crate::error::CombatError;
 
 const MAX_DEFAULT_ATTRIBS: usize = 20;
@@ -303,6 +304,7 @@ pub struct SkillTable {
     branch_skills: HashMap<u32, Vec<u16>>,
     common_movement_skill: Option<u16>,
     default_normal_skills: [Option<u16>; 16],
+    special_states: SpecialStateTable,
 }
 
 struct HeaderColumns {
@@ -517,6 +519,7 @@ impl SkillTable {
             branch_skills: HashMap::new(),
             common_movement_skill: None,
             default_normal_skills: [None; 16],
+            special_states: SpecialStateTable::default(),
         }
     }
 
@@ -580,6 +583,7 @@ impl SkillTable {
                     .filter(|&id| id > 0);
             }
         }
+        table.special_states = SpecialStateTable::from_vfs(vfs)?;
         Ok(table)
     }
 
@@ -807,6 +811,7 @@ impl SkillTable {
             branch_skills: HashMap::new(),
             common_movement_skill: None,
             default_normal_skills,
+            special_states: SpecialStateTable::default(),
         }
     }
 
@@ -823,6 +828,15 @@ impl SkillTable {
 
     pub fn insert_combat_row(&mut self, id: u16, row: SkillCombatRow) {
         self.combat_rows.insert(id, row);
+    }
+
+    #[must_use]
+    pub fn special_states(&self) -> &SpecialStateTable {
+        &self.special_states
+    }
+
+    pub fn set_special_states(&mut self, special_states: SpecialStateTable) {
+        self.special_states = special_states;
     }
 
     #[must_use]
