@@ -10405,6 +10405,7 @@ impl ScreenHost {
                     | world_huds::SCRIPT_INTERACTIVE_PARTY
                     | world_huds::SCRIPT_INTERACTIVE_STALL
                     | world_huds::SCRIPT_INTERACTIVE_WHISPER
+                    | world_huds::SCRIPT_INTERACTIVE_FOLLOW
                     | ib_shop::SCRIPT_IB_LOCK_STORE
             ) || skill_screen::SCRIPT_F5_TABS.contains(&s)
         };
@@ -11257,6 +11258,11 @@ impl ScreenHost {
                             now_ms,
                             &format!("/{name} "),
                         );
+                    }
+                }
+                world_huds::SCRIPT_INTERACTIVE_FOLLOW => {
+                    if let Some(dw_id) = selected_other_player(world).map(|ent| ent.dw_id) {
+                        let _ = world.session.start_follow_player(dw_id);
                     }
                 }
                 ib_shop::SCRIPT_IB_LOCK_STORE => {

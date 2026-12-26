@@ -12,7 +12,6 @@ use jx2_ui::{parse_layout, DrawList, OpenScreen, PointI, UiAction};
 
 use crate::host::meridian::push_overlay_text;
 use crate::host::trade::set_text_prop;
-use crate::host::world_huds::SCRIPT_INTERACTIVE_FOLLOW;
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::set_widget_button;
 use crate::role_select::prepend_panel_background;
@@ -276,30 +275,6 @@ impl ParityScreenModule for AlertsUiState {
                     self.last_tick_ms = Some(ctx.now_ms);
                     self.message = "Đang đếm ngược 5 giây...".into();
                 }
-                true
-            }
-            SCRIPT_INTERACTIVE_FOLLOW => {
-                let sim_world = &ctx.session.sim.world;
-                let selected = sim_world
-                    .selected_entity()
-                    .filter(|&key| Some(key) != sim_world.local_player)
-                    .and_then(|key| sim_world.get(key));
-                self.active_kind = AlertKind::FollowInfo;
-                if let Some(ent) = selected {
-                    let target_name = if ent.name.trim().is_empty() {
-                        format!("NPC #{}", ent.dw_id)
-                    } else {
-                        ent.name.clone()
-                    };
-                    self.follow_target_id = Some(ent.dw_id);
-                    self.follow_target_name = target_name.clone();
-                    self.message = format!("Bắt đầu theo sau {target_name}.");
-                } else {
-                    self.follow_target_id = None;
-                    self.follow_target_name.clear();
-                    self.message = "Chưa chọn mục tiêu để theo sau.".into();
-                }
-                self.open_panel(ctx);
                 true
             }
             _ => false,
@@ -666,19 +641,6 @@ mod tests {
         };
 
         let mut state = AlertsUiState::default();
-        assert!(state.handle_ui_action(
-            &UiAction::RunScript(SCRIPT_INTERACTIVE_FOLLOW.into()),
-            &mut ctx
-        ));
-        assert_eq!(state.follow_target_id, Some(4242));
-        assert_eq!(state.follow_target_name, "BachHiep");
-        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ALERTS_CLOSE.into()), &mut ctx));
-        assert!(!ctx
-            .shell
-            .screens()
-            .iter()
-            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
-
         assert!(state.on_parity_s2c(
             &ParityS2cEvent::AntiAddictionSync(S2cAntiAddictionSync::new(0, 175, u32::MAX)),
             &mut ctx
