@@ -109,8 +109,8 @@ struct Builder<'a> {
     warnings_truncated: bool,
     stats: TagStats,
     buffer: String,
-    color: Rgba8,
-    background: Option<Rgba8>,
+    color_stack: Vec<Rgba8>,
+    background_stack: Vec<Option<Rgba8>>,
     border: Option<Rgba8>,
     underlined: bool,
     kind: SpanKind,
@@ -126,8 +126,8 @@ impl<'a> Builder<'a> {
             warnings_truncated: false,
             stats: TagStats::default(),
             buffer: String::new(),
-            color: ctx.default_color,
-            background: ctx.default_background,
+            color_stack: vec![ctx.default_color],
+            background_stack: vec![ctx.default_background],
             border: None,
             underlined: false,
             kind: SpanKind::Text,
@@ -137,8 +137,8 @@ impl<'a> Builder<'a> {
 
     fn style(&self) -> TextStyle {
         TextStyle {
-            color: self.color,
-            background: self.background,
+            color: *self.color_stack.last().unwrap_or(&self.ctx.default_color),
+            background: self.background_stack.last().copied().flatten(),
             border: self.border,
             underlined: self.underlined,
         }
@@ -188,22 +188,38 @@ impl<'a> Builder<'a> {
         }
     }
 
+    // Backwards-compatible stack resolves nested tooltip tags (`U-10-17-1`).
+    // See docs/evidence/rich-text-typography-and-cjk-fallback.md §5.
     fn reset_color(&mut self) {
-        self.color = self.ctx.default_color;
+        if self.color_stack.len() > 1 {
+            self.color_stack.pop();
+        } else {
+            self.color_stack.clear();
+            self.color_stack.push(self.ctx.default_color);
+        }
     }
 
     fn apply_named_color(&mut self, name: &str) {
         match self.ctx.palette.lookup(name) {
-            Some(color) => self.color = color,
+            Some(color) => self.color_stack.push(color),
             None => self.warn(ParseWarning::UnknownColor {
                 name: name.to_string(),
             }),
         }
     }
 
+    fn reset_background(&mut self) {
+        if self.background_stack.len() > 1 {
+            self.background_stack.pop();
+        } else {
+            self.background_stack.clear();
+            self.background_stack.push(self.ctx.default_background);
+        }
+    }
+
     fn apply_background(&mut self, name: &str) {
         match self.ctx.palette.lookup(name) {
-            Some(color) => self.background = Some(color),
+            Some(color) => self.background_stack.push(Some(color)),
             None => self.warn(ParseWarning::UnknownColor {
                 name: name.to_string(),
             }),
@@ -285,7 +301,7 @@ impl<'a> Builder<'a> {
                 self.flush();
                 if tag.closing || tag.value.is_none() {
                     self.stats.background_reset += 1;
-                    self.background = self.ctx.default_background;
+                    self.reset_background();
                 } else {
                     self.stats.background += 1;
                     if let Some(value) = tag.value {

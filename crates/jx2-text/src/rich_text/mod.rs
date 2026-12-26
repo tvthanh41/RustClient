@@ -28,6 +28,7 @@ pub mod encoded;
 pub mod palette;
 pub mod parser;
 
+pub use encoded::CharSetMode;
 pub use palette::{Rgba8, TextPalette, KINGSOFT_PALETTE};
 
 /// Giới tính nhân vật, dùng cho thẻ `<sex>`.
@@ -312,11 +313,29 @@ impl RichText {
         encoded::parse_encoded(bytes, ctx)
     }
 
+    /// Parses binary encoded text using the specified `CharSetMode`.
+    /// See docs/evidence/rich-text-typography-and-cjk-fallback.md §7.
+    #[must_use]
+    pub fn parse_encoded_with_charset(bytes: &[u8], ctx: &TextContext, mode: CharSetMode) -> Self {
+        encoded::parse_encoded_with_charset(bytes, ctx, mode)
+    }
+
     /// Tự chọn dạng encoded hay dạng nguồn.
     #[must_use]
     pub fn parse_auto(bytes: &[u8], ctx: &TextContext) -> Self {
         if Self::is_encoded(bytes) {
             Self::parse_encoded(bytes, ctx)
+        } else {
+            let (text, _) = crate::encoding::decode_auto(bytes);
+            Self::parse(&text, ctx)
+        }
+    }
+
+    /// Auto-detects encoded vs tagged source text using `mode` for encoded streams.
+    #[must_use]
+    pub fn parse_auto_with_charset(bytes: &[u8], ctx: &TextContext, mode: CharSetMode) -> Self {
+        if Self::is_encoded(bytes) {
+            Self::parse_encoded_with_charset(bytes, ctx, mode)
         } else {
             let (text, _) = crate::encoding::decode_auto(bytes);
             Self::parse(&text, ctx)
