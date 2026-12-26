@@ -1145,6 +1145,75 @@ impl UiTree {
         None
     }
 
+    fn widget_passes_alpha(
+        widget: &Widget,
+        point: PointI,
+        dims: &mut dyn crate::render::SpriteDimensions,
+    ) -> bool {
+        let Some(spec) = crate::widgets::image::image_spec(widget) else {
+            return true;
+        };
+        if !spec.trans {
+            return true;
+        }
+        let local_x = point.x - widget.absolute.x;
+        let local_y = point.y - widget.absolute.y;
+        !matches!(dims.pixel_alpha(spec.key, local_x, local_y), Some(0))
+    }
+
+    /// Alpha-aware hit-test honoring `KWndImage::PtInWindow` (`0x00691230..0x0069129d`, `Trans != 0`).
+    /// See docs/evidence/kwnd-widget-framework-and-layout-parity.md (§2.5).
+    pub fn hit_test_with_alpha(
+        &self,
+        point: PointI,
+        dims: &mut dyn crate::render::SpriteDimensions,
+    ) -> Option<WidgetId> {
+        for root in self.roots.iter().rev() {
+            if let Some(hit) = self.hit_subtree_alpha(*root, point, 0, dims) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+
+    fn hit_subtree_alpha(
+        &self,
+        id: WidgetId,
+        point: PointI,
+        depth: usize,
+        dims: &mut dyn crate::render::SpriteDimensions,
+    ) -> Option<WidgetId> {
+        if depth > 128 {
+            return None;
+        }
+        let widget = self.arena.get(id)?;
+        if !widget.clip.contains(point)
+            || widget
+                .flags
+                .intersects(WidgetFlags::HIDDEN | WidgetFlags::DUMMY)
+            || (widget.flags.contains(WidgetFlags::CLIPS_CHILDREN)
+                && !widget.absolute.contains(point))
+        {
+            return None;
+        }
+        let mut child = widget.last_child;
+        while let Some(child_id) = child {
+            if let Some(hit) = self.hit_subtree_alpha(child_id, point, depth + 1, dims) {
+                return Some(hit);
+            }
+            child = self.arena.get(child_id).and_then(|w| w.prev_sibling);
+        }
+        if !widget.absolute.contains(point)
+            || widget
+                .flags
+                .intersects(WidgetFlags::DISABLED | WidgetFlags::PENETRABLE | WidgetFlags::VIRTUAL)
+            || !Self::widget_passes_alpha(widget, point, dims)
+        {
+            return None;
+        }
+        Some(id)
+    }
+
     /// Điều phối một sự kiện: cập nhật hover/press/capture, kéo cửa sổ, trả về
     /// đường đi capture/bubble cho tầng control xử lý tiếp.
     pub fn dispatch(&mut self, event: &UiEvent) -> DispatchResult {

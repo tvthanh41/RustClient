@@ -346,8 +346,8 @@ pub struct DawnUiShell {
     cursor: CursorKind,
     /// Vị trí con trỏ gần nhất; `None` khi chưa có sự kiện chuột hoặc đã `FocusLost`.
     last_cursor: Option<PointI>,
-    /// Nguồn kích thước `.spr` để điền `Width=0`/`Height=0` **trên CPU** (B1).
-    sprite_dimensions: Option<Box<dyn SpriteDimensions>>,
+    /// Nguồn kích thước `.spr` để điền `Width=0`/`Height=0` **trên CPU** (B1) và đọc pixel-alpha hit-test cho `Trans != 0`.
+    sprite_dimensions: Option<std::cell::RefCell<Box<dyn SpriteDimensions>>>,
     last_now_ms: u32,
     frames: u64,
     /// Monotonic revision bumped on screen open/close/reload or layout mutation.
@@ -408,7 +408,7 @@ impl DawnUiShell {
     /// bấm thật (Task-10-12 B1). Gọi sau cũng được: các màn hình đang mở sẽ được
     /// điền kích thước lại.
     pub fn set_sprite_dimensions(&mut self, dimensions: Box<dyn SpriteDimensions>) {
-        self.sprite_dimensions = Some(dimensions);
+        self.sprite_dimensions = Some(std::cell::RefCell::new(dimensions));
         self.refresh_natural_sizes();
     }
 
@@ -419,9 +419,9 @@ impl DawnUiShell {
         }
         let viewport = self.viewport;
         let mut relayout = Vec::new();
-        if let Some(dimensions) = self.sprite_dimensions.as_mut() {
+        if let Some(cell) = self.sprite_dimensions.as_mut() {
             for (index, screen) in self.screens.iter_mut().enumerate() {
-                if screen.tree.resolve_natural_sizes(dimensions.as_mut()) > 0 {
+                if screen.tree.resolve_natural_sizes(cell.get_mut().as_mut()) > 0 {
                     relayout.push(index);
                 }
             }
@@ -458,7 +458,7 @@ impl DawnUiShell {
         let dimensions = self
             .sprite_dimensions
             .as_mut()
-            .map(|dims| dims.as_mut() as &mut dyn SpriteDimensions);
+            .map(|cell| cell.get_mut().as_mut() as &mut dyn SpriteDimensions);
         let Some(screen) = self.screens.iter_mut().find(|s| s.id == screen_id) else {
             return false;
         };
@@ -476,7 +476,7 @@ impl DawnUiShell {
         let dimensions = self
             .sprite_dimensions
             .as_mut()
-            .map(|dims| dims.as_mut() as &mut dyn SpriteDimensions);
+            .map(|cell| cell.get_mut().as_mut() as &mut dyn SpriteDimensions);
         let Some(screen) = self.screens.get_mut(index) else {
             return;
         };
@@ -608,8 +608,8 @@ impl DawnUiShell {
         let layout_viewport = crate::layout::engine::LayoutViewport::new(viewport.0, viewport.1);
         for screen in &mut self.screens {
             screen.tree.select_resolution_variants(layout_viewport);
-            if let Some(dimensions) = self.sprite_dimensions.as_deref_mut() {
-                screen.tree.resolve_natural_sizes(dimensions);
+            if let Some(cell) = self.sprite_dimensions.as_mut() {
+                screen.tree.resolve_natural_sizes(cell.get_mut().as_mut());
             }
             if let Some(root) = screen.tree.root() {
                 if let Some(widget) = screen.tree.widget(root) {
@@ -783,8 +783,8 @@ impl DawnUiShell {
             UiTree::from_layout_with_resolution_overrides(doc, self.loader.exact_width_overrides);
         let viewport = crate::layout::engine::LayoutViewport::new(self.viewport.0, self.viewport.1);
         tree.select_resolution_variants(viewport);
-        if let Some(dimensions) = self.sprite_dimensions.as_mut() {
-            tree.resolve_natural_sizes(dimensions.as_mut());
+        if let Some(cell) = self.sprite_dimensions.as_mut() {
+            tree.resolve_natural_sizes(cell.get_mut().as_mut());
         }
         let root = tree.root()?;
         let natural = tree
@@ -1022,7 +1022,8 @@ impl DawnUiShell {
                 }
                 if dispatched.consumed
                     || point.is_some_and(|pos| {
-                        screen.tree.hit_test(pos).is_some() || screen_has_open_popup_at(screen, pos)
+                        hit_test_tree(&screen.tree, pos, self.sprite_dimensions.as_ref()).is_some()
+                            || screen_has_open_popup_at(screen, pos)
                     })
                     || (had_pointer_capture
                         && matches!(
@@ -1097,7 +1098,14 @@ impl DawnUiShell {
 
                 // 4b. Interactive models: dropdown headers, lists, tree lists, rich-text links.
                 if let Some(pos) = point {
-                    handle_widget_models(screen, event, pos, metrics, &mut result);
+                    handle_widget_models(
+                        screen,
+                        event,
+                        pos,
+                        metrics,
+                        self.sprite_dimensions.as_ref(),
+                        &mut result,
+                    );
                 }
             }
 
@@ -1108,8 +1116,14 @@ impl DawnUiShell {
                 && !screen.tree.is_dragging()
                 && !screen.scrolls.is_dragging()
             {
-                tip_target(screen, point, last_cursor, self.dynamic_tip.as_ref())
-                    .map(|widget| (screen.id, widget))
+                tip_target(
+                    screen,
+                    point,
+                    last_cursor,
+                    self.dynamic_tip.as_ref(),
+                    self.sprite_dimensions.as_ref(),
+                )
+                .map(|widget| (screen.id, widget))
             } else {
                 None
             };
@@ -1435,7 +1449,8 @@ impl DawnUiShell {
         let floor = self.input_floor();
         (floor..self.screens.len()).rev().find(|index| {
             let screen = &self.screens[*index];
-            screen.tree.hit_test(point).is_some() || screen_has_open_popup_at(screen, point)
+            hit_test_tree(&screen.tree, point, self.sprite_dimensions.as_ref()).is_some()
+                || screen_has_open_popup_at(screen, point)
         })
     }
 
@@ -1744,11 +1759,23 @@ fn handle_open_popups_on_click(
     false
 }
 
+fn hit_test_tree(
+    tree: &UiTree,
+    point: PointI,
+    dims: Option<&std::cell::RefCell<Box<dyn SpriteDimensions>>>,
+) -> Option<WidgetId> {
+    match dims {
+        Some(cell) => tree.hit_test_with_alpha(point, cell.borrow_mut().as_mut()),
+        None => tree.hit_test(point),
+    }
+}
+
 fn handle_widget_models(
     screen: &mut OpenScreen,
     event: &UiEvent,
     pos: PointI,
     metrics: &dyn TextMetrics,
+    dims: Option<&std::cell::RefCell<Box<dyn SpriteDimensions>>>,
     result: &mut ShellResult,
 ) {
     if let UiEvent::MouseDown {
@@ -1785,7 +1812,7 @@ fn handle_widget_models(
         }
 
         // 2. Lists & TreeLists & RichText interactive links via hit_test.
-        if let Some(hit) = screen.tree.hit_test(pos) {
+        if let Some(hit) = hit_test_tree(&screen.tree, pos, dims) {
             let Some((class, bounds)) = screen
                 .tree
                 .widget(hit)
@@ -1853,10 +1880,11 @@ fn tip_target(
     point: Option<PointI>,
     last_cursor: Option<PointI>,
     dynamic_tip: Option<&DynamicTooltipFn>,
+    dims: Option<&std::cell::RefCell<Box<dyn SpriteDimensions>>>,
 ) -> Option<WidgetId> {
     let cursor = point.or(last_cursor);
     if let (Some(resolver), Some(pt)) = (dynamic_tip, cursor) {
-        if let Some(hit) = screen.tree.hit_test(pt) {
+        if let Some(hit) = hit_test_tree(&screen.tree, pt, dims) {
             if resolver(screen, hit, pt).is_some_and(|text| !text.trim().is_empty()) {
                 return Some(hit);
             }
@@ -1873,7 +1901,7 @@ fn tip_target(
             .map(|widget| tip_text(widget).is_some())
             .unwrap_or(false)
     };
-    screen.tree.hit_test(point).filter(has_tip)
+    hit_test_tree(&screen.tree, point, dims).filter(has_tip)
 }
 
 /// Sự kiện có phải `Esc` vừa nhấn xuống không.
