@@ -15,15 +15,16 @@ use jx2_combat::{
     ExtendedCastCosts, ExtendedCastSnapshot,
 };
 use jx2_item::{
-    evaluate_equip_requirements_detailed, resolve_book_appendices, slot_accepts_item,
-    BookAppendixCatalog, BookAppendixCatalogError, BookItemDetails, ConfirmedInventoryChange,
-    EquipEligibilityContext, EquipRejectionReason, EquipRequestDecision, EquipRequirements,
-    EquipShopCatalog, EquipShopCatalogError, EquipSkillLookup, EquipmentSlot, EquipmentView,
-    IbShopCatalog, InventoryError, InventoryLocation, InventoryState, ItemCatalog,
+    evaluate_equip_requirements_detailed, is_monthly_vip_card_active, resolve_book_appendices,
+    slot_accepts_item, BookAppendixCatalog, BookAppendixCatalogError, BookItemDetails,
+    ConfirmedInventoryChange, EquipEligibilityContext, EquipRejectionReason, EquipRequestDecision,
+    EquipRequirements, EquipShopCatalog, EquipShopCatalogError, EquipSkillLookup, EquipmentSlot,
+    EquipmentView, IbShopCatalog, InventoryError, InventoryLocation, InventoryState, ItemCatalog,
     ItemCatalogError, ItemInstance, ItemKey, MijiSkillInfo, PlacementTarget, RawItemDetails,
-    ResolvedBookAppendix, RoomSpec, ShopCatalog, ShopCatalogError, SilverLedger, EQUIP_SLOT_COUNT,
-    MAX_SILVER_COPPER, ROOM_BAG, ROOM_EQUIP, ROOM_HAND, ROOM_STALL_BUY, ROOM_STALL_SELL,
-    ROOM_STORAGE, ROOM_SWAP_SCRATCH, ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
+    ResolvedBookAppendix, RoomSpec, ShopCatalog, ShopCatalogError, SilverLedger, VipCardEntry,
+    EQUIP_SLOT_COUNT, MAX_SILVER_COPPER, ROOM_BAG, ROOM_EQUIP, ROOM_HAND, ROOM_STALL_BUY,
+    ROOM_STALL_SELL, ROOM_STORAGE, ROOM_SWAP_SCRATCH, ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
+    VIP_CARD_ACTIVATE_TIME_TASK_ID, VIP_CARD_ID_TASK_ID, VIP_CARD_MONTHLY_YM_TASK_ID,
 };
 use jx2_nav::{
     has_direct_los, AStarPathfinder, AutoMoveAction, AutoMoveController, CrossMapAdvance,
@@ -1098,6 +1099,37 @@ impl GameSession {
     pub fn ib_shop_view(&self) -> IbShopView {
         self.ib_shop
             .project_view(self.ib_shop_catalog.as_ref(), self.inventory())
+    }
+
+    /// Evaluates active `vip_card.txt` card status from `KPlayerTask` `0x0ca4` (card ID)
+    /// and `0x0ca5` (activation timestamp).
+    /// See `docs/evidence/ibshop-end-to-end-parity.md` §4.1 & Addendum (2026-12-18).
+    #[must_use]
+    pub fn active_vip_card(&self, unix_now_secs: i64) -> Option<&VipCardEntry> {
+        let card_id = u32::try_from(self.quest.task_value(VIP_CARD_ID_TASK_ID)).ok()?;
+        let activate_time = i64::from(self.quest.task_value(VIP_CARD_ACTIVATE_TIME_TASK_ID));
+        self.ib_shop_catalog
+            .as_ref()?
+            .active_vip_card(card_id, activate_time, unix_now_secs)
+    }
+
+    /// Returns `true` when the local player has an active `vip_card.txt` card (`0x004441a0`).
+    #[must_use]
+    pub fn has_active_vip_card(&self, unix_now_secs: i64) -> bool {
+        self.active_vip_card(unix_now_secs).is_some()
+    }
+
+    /// Evaluates `KActivityCondition::Check` VIP card branch (`0x00429611..0x00429656`):
+    /// active `vip_card.txt` card (`0x0ca4`/`0x0ca5`) OR monthly VIP task `0x0d28 == YYYYMM`.
+    /// Production seam for `KActivityCondition::Check` / `ActCheckCondition` (`0x0057fe20`; Lua registration out of scope, 0 client PAK callers).
+    /// See `docs/evidence/ibshop-end-to-end-parity.md` §4.1 & Addendum (2026-12-18).
+    #[must_use]
+    pub fn check_vip_card_condition(&self, unix_now_secs: i64) -> bool {
+        self.has_active_vip_card(unix_now_secs)
+            || is_monthly_vip_card_active(
+                self.quest.task_value(VIP_CARD_MONTHLY_YM_TASK_ID),
+                unix_now_secs,
+            )
     }
 
     /// Opens the IBShop state on `sort` and queues `C2S 0x26/0x23` once if sorts are not yet synced.

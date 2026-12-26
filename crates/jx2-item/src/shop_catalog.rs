@@ -21,6 +21,18 @@ pub const IB_SORT_INI_PATH: &str = r"\settings\item\ibsort.ini";
 /// Virtual path to VIP card configuration (`\settings\vip_card.txt`, `KVipCardConfig::Init`).
 pub const VIP_CARD_TAB_PATH: &str = r"\settings\vip_card.txt";
 
+/// `KPlayerTask` slot (`3236`) storing the active VIP card ID (`z_unpacked.exe 0x00444310`).
+/// See `docs/evidence/ibshop-end-to-end-parity.md` Addendum (2026-12-18).
+pub const VIP_CARD_ID_TASK_ID: u16 = 0x0ca4;
+
+/// `KPlayerTask` slot (`3237`) storing the VIP card activation Unix timestamp (`z_unpacked.exe 0x00444340`).
+/// See `docs/evidence/ibshop-end-to-end-parity.md` Addendum (2026-12-18).
+pub const VIP_CARD_ACTIVATE_TIME_TASK_ID: u16 = 0x0ca5;
+
+/// `KPlayerTask` slot (`3368`) storing the monthly VIP `YYYYMM` value (`z_unpacked.exe 0x00444290`).
+/// See `docs/evidence/ibshop-end-to-end-parity.md` Addendum (2026-12-18).
+pub const VIP_CARD_MONTHLY_YM_TASK_ID: u16 = 0x0d28;
+
 /// Virtual path to the coin item key definition (`\settings\item\coin.txt`).
 pub const COIN_TAB_PATH: &str = r"\settings\item\coin.txt";
 
@@ -482,6 +494,32 @@ pub struct VipCardEntry {
     pub duration_days: u32,
 }
 
+/// Converts non-negative UTC Unix epoch seconds to `YYYYMM` (`year * 100 + month`),
+/// matching `z_unpacked.exe 0x004442d7..0x004442ea`.
+#[must_use]
+pub fn unix_secs_to_yyyymm(unix_secs: i64) -> Option<i32> {
+    if unix_secs < 0 {
+        return None;
+    }
+    let z = unix_secs / 86_400 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let year = y + i64::from(m <= 2);
+    i32::try_from(year.checked_mul(100)?.checked_add(m)?).ok()
+}
+
+/// Evaluates the monthly VIP card task `0x0d28` (`YYYYMM == current_yyyymm`, `z_unpacked.exe 0x00444290`).
+/// See `docs/evidence/ibshop-end-to-end-parity.md` Addendum (2026-12-18).
+#[must_use]
+pub fn is_monthly_vip_card_active(monthly_yyyymm: i32, unix_now_secs: i64) -> bool {
+    monthly_yyyymm > 0 && unix_secs_to_yyyymm(unix_now_secs) == Some(monthly_yyyymm)
+}
+
 /// Loaded IBShop (`ib.txt`, `ibsort.ini`), VIP card (`vip_card.txt`), and Coin (`coin.txt`) catalog.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct IbShopCatalog {
@@ -607,6 +645,49 @@ impl IbShopCatalog {
         self.items
             .iter()
             .find(|item| item.sort == sort && item.page == page && item.pos == pos)
+    }
+
+    /// Looks up a VIP card definition by `ID` (`KVipCardConfig::Find`, `z_unpacked.exe 0x00444100`).
+    #[must_use]
+    pub fn vip_card(&self, card_id: u32) -> Option<&VipCardEntry> {
+        if card_id == 0 {
+            return None;
+        }
+        self.vip_cards.iter().find(|card| card.id == card_id)
+    }
+
+    /// Returns the active VIP card when `card_id` resolves to an enabled card with `duration_days > 0`,
+    /// `activate_time_secs > 0`, and `0 <= unix_now_secs - activate_time_secs < duration_days * 86_400`.
+    /// See `docs/evidence/ibshop-end-to-end-parity.md` §4.1 & Addendum (2026-12-18) (`0x004441a0`).
+    #[must_use]
+    pub fn active_vip_card(
+        &self,
+        card_id: u32,
+        activate_time_secs: i64,
+        unix_now_secs: i64,
+    ) -> Option<&VipCardEntry> {
+        if activate_time_secs <= 0 || unix_now_secs < activate_time_secs {
+            return None;
+        }
+        let card = self.vip_card(card_id)?;
+        if !card.enabled || card.duration_days == 0 {
+            return None;
+        }
+        let elapsed = unix_now_secs.checked_sub(activate_time_secs)?;
+        let limit = i64::from(card.duration_days).saturating_mul(86_400);
+        (elapsed < limit).then_some(card)
+    }
+
+    /// Returns `true` when the player has an active `vip_card.txt` card (`z_unpacked.exe 0x004441a0`).
+    #[must_use]
+    pub fn has_active_vip_card(
+        &self,
+        card_id: u32,
+        activate_time_secs: i64,
+        unix_now_secs: i64,
+    ) -> bool {
+        self.active_vip_card(card_id, activate_time_secs, unix_now_secs)
+            .is_some()
     }
 }
 

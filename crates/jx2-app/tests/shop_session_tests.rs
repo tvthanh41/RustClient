@@ -8,7 +8,8 @@ use jx2_app::{
 };
 use jx2_item::{
     default_profile_rooms, EquipmentSlot, IbShopCatalog, ItemKey, ShopCatalog, EQUIP_SLOT_COUNT,
-    ROOM_BAG, ROOM_EQUIP, ROOM_STORAGE,
+    ROOM_BAG, ROOM_EQUIP, ROOM_STORAGE, VIP_CARD_ACTIVATE_TIME_TASK_ID, VIP_CARD_ID_TASK_ID,
+    VIP_CARD_MONTHLY_YM_TASK_ID,
 };
 use jx2_nav::{MapRegionRect, ObstacleGrid};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
@@ -17,7 +18,7 @@ use jx2_protocol::{
     ClientPacket, IbShopWireComponent, ItemGridCoord, ProtocolDispatcher, S2cBagSilverSync,
     S2cDoScript, S2cIbShopPageEntry, S2cIbShopPageSync, S2cIbShopSortEntry, S2cIbShopSortListSync,
     S2cItemDurabilitySync, S2cItemRemove, S2cItemSessionReset, S2cItemSync, S2cNpcTagValueSync,
-    S2cOpenIbShopSync, S2cPlayerShowChat, S2cSyncWorld, ServerPacket,
+    S2cOpenIbShopSync, S2cPlayerShowChat, S2cSyncTaskValue, S2cSyncWorld, ServerPacket,
 };
 use jx2_render::{IsometricCamera, RegionCoord, WorldMpsCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -1235,4 +1236,54 @@ fn ib_shop_checkout_validates_want_types_6_7_8_9() {
         Err(CoinShopError::InsufficientYinpiao)
     );
     assert!(session.drain_outbound_packets().is_empty());
+}
+
+#[test]
+fn vip_card_tasks_0xca4_0xca5_and_0xd28_evaluate_active_card_and_activity_condition() {
+    let mut session = new_configured_session();
+    let catalog = IbShopCatalog::from_vfs(&item_vfs()).expect("load real vip_card.txt");
+    session.configure_ib_shop_catalog(catalog);
+
+    let act: i32 = 1_700_000_000;
+    let act_i64 = i64::from(act);
+    assert!(!session.has_active_vip_card(act_i64));
+    assert!(!session.check_vip_card_condition(act_i64));
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+            task_id: u32::from(VIP_CARD_ID_TASK_ID),
+            value: 1,
+        }),
+    );
+    feed_s2c(
+        &mut session,
+        &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+            task_id: u32::from(VIP_CARD_ACTIVATE_TIME_TASK_ID),
+            value: act,
+        }),
+    );
+
+    assert_eq!(
+        session.active_vip_card(act_i64 + 100).map(|c| c.id),
+        Some(1)
+    );
+    assert!(session.check_vip_card_condition(act_i64 + 30 * 86_400 - 1));
+    assert!(!session.check_vip_card_condition(act_i64 + 30 * 86_400));
+
+    feed_s2c(
+        &mut session,
+        &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+            task_id: u32::from(VIP_CARD_MONTHLY_YM_TASK_ID),
+            value: 202612,
+        }),
+    );
+    // 2026-12-31 00:00:00 UTC vs 2027-01-01 00:00:00 UTC.
+    assert!(!session.has_active_vip_card(1_798_675_200));
+    assert!(session.check_vip_card_condition(1_798_675_200));
+    assert!(!session.check_vip_card_condition(1_798_761_600));
+
+    // IBShop VIP level/exp tasks remain untouched.
+    assert_eq!(session.quest_store().task_value(0x0c3f), 0);
+    assert_eq!(session.quest_store().task_value(0x0c40), 0);
 }

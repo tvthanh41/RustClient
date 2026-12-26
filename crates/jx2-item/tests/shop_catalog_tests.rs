@@ -1,8 +1,9 @@
 use std::path::Path;
 
 use jx2_item::{
-    parse_buysell_cell, parse_ib_day_limit_epoch, IbShopCatalog, ItemKey, ShopCatalog,
-    ShopCatalogError, DEFAULT_COIN_ITEM_KEY, IB_SHOP_DAY_LIMIT_BUFFER_SECS,
+    is_monthly_vip_card_active, parse_buysell_cell, parse_ib_day_limit_epoch, unix_secs_to_yyyymm,
+    IbShopCatalog, ItemKey, ShopCatalog, ShopCatalogError, VipCardEntry, DEFAULT_COIN_ITEM_KEY,
+    IB_SHOP_DAY_LIMIT_BUFFER_SECS,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 
@@ -262,4 +263,59 @@ fn real_ib_shop_catalog_loads_159_rows_with_want_type_10() {
         catalog.items.iter().all(|item| item.want_type == 10),
         "expected every shipped ib.txt row to have want_type == 10"
     );
+}
+
+#[test]
+fn vip_card_active_evaluation_enforces_id_switch_and_duration_boundaries() {
+    let make_card = |id, enabled, duration_days| VipCardEntry {
+        id,
+        enabled,
+        name: format!("Card {id}"),
+        item_key: ItemKey {
+            genre: 2,
+            detail: 1,
+            particular: id as u16,
+        },
+        start_time: String::new(),
+        end_time: String::new(),
+        duration_days,
+    };
+    let catalog = IbShopCatalog {
+        vip_cards: vec![
+            make_card(1, true, 30),
+            make_card(2, false, 30),
+            make_card(3, true, 0),
+        ],
+        ..IbShopCatalog::default()
+    };
+
+    let act: i64 = 1_700_000_000;
+    assert_eq!(catalog.active_vip_card(1, act, act).map(|c| c.id), Some(1));
+    assert!(catalog.has_active_vip_card(1, act, act + 30 * 86_400 - 1));
+    assert!(!catalog.has_active_vip_card(1, act, act + 30 * 86_400));
+    assert!(!catalog.has_active_vip_card(1, act, act - 1));
+    assert!(!catalog.has_active_vip_card(1, 0, act));
+    assert!(!catalog.has_active_vip_card(1, -1, act));
+    assert!(catalog.active_vip_card(0, act, act).is_none());
+    assert!(catalog.active_vip_card(99, act, act).is_none());
+    assert!(catalog.active_vip_card(2, act, act).is_none());
+    assert!(catalog.active_vip_card(3, act, act).is_none());
+
+    assert_eq!(unix_secs_to_yyyymm(0), Some(197001));
+    assert_eq!(unix_secs_to_yyyymm(1_709_164_800), Some(202402));
+    assert_eq!(unix_secs_to_yyyymm(1_798_675_200), Some(202612));
+    assert_eq!(unix_secs_to_yyyymm(-1), None);
+    assert!(is_monthly_vip_card_active(202612, 1_798_675_200));
+    assert!(!is_monthly_vip_card_active(202611, 1_798_675_200));
+}
+
+#[test]
+fn real_vip_card_table_evaluates_all_12_zodiac_cards() {
+    let catalog = IbShopCatalog::from_vfs(&real_client_vfs()).expect("load real vip_card.txt");
+    assert_eq!(catalog.vip_cards.len(), 12);
+    let card = catalog.vip_card(1).expect("card ID 1 exists");
+    assert_eq!(card.duration_days, 30);
+    let act: i64 = 1_700_000_000;
+    assert!(catalog.has_active_vip_card(1, act, act + 100));
+    assert!(!catalog.has_active_vip_card(1, act, act + 30 * 86_400));
 }
