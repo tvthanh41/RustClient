@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 25 | 21 | 0 | 4 |
+| 25 | 22 | 0 | 3 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -28,7 +28,7 @@
 | [TASK-16-05-01](Task-16-05-01.md) | Align `npc_dialog_screen_tests::test_8` occlusion check with `KUiMsgSel` `WL_TOPMOST` layering | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | [TASK-16-05](Task-16-05.md) |
 | [TASK-16-02-03](Task-16-02-03.md) | Hide legacy Party HUD while `KUiEquipShop` is open | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | [TASK-16-02-02](Task-16-02-02.md) |
 | [TASK-16-02-04](Task-16-02-04.md) | Purge queued `C2S 0x55/0x03` `KUiEquipShop` exchange packets in `clear_shop_packets` | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | [TASK-16-02-02](Task-16-02-02.md) |
-| [TASK-16-07-01](Task-16-07-01.md) | Wire S2C 0x28 Talk callback (`C2S 0x55/0x01`), `str_ids`/`dw_param` & `Say` `str_id` (`Origin: R-03`) | `[Complexity: Medium]` (`Hydrogen`) | [ ] Planned | [TASK-05-15-02](../FEAT-05/Task-05-15-02.md) |
+| [TASK-16-07-01](Task-16-07-01.md) | Wire S2C 0x28 Talk callback (`C2S 0x55/0x01`), `str_ids`/`dw_param` & `Say` `str_id` (`Origin: R-03`) | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | [TASK-05-15-02](../FEAT-05/Task-05-15-02.md) |
 | [TASK-16-07-02](Task-16-07-02.md) | Update `ShowChatSideEffect` (`msg_type 5..=8`) and 70-entry Lua `Open`/`URL`/`Add3EElf`/`SyncClear` parser (`Origin: R-03`) | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | — |
 | [TASK-16-07-03](Task-16-07-03.md) | Wire S2C 0x28 `msg_type 5..=8` audio/DoScript dispatch and switch S2C 0x7a to `BattleReportSync` (`Origin: R-03`) | `[Complexity: Medium]` (`Hydrogen`) | [ ] Planned | [TASK-05-15-01](../FEAT-05/Task-05-15-01.md), [TASK-05-15-02](../FEAT-05/Task-05-15-02.md), [TASK-16-07-01](Task-16-07-01.md), [TASK-16-07-02](Task-16-07-02.md) |
 | [TASK-16-08](Task-16-08.md) | Wire Merchant Coin Purchases (`validate_buy_with_coin`), Live Repair Price Estimation & `JudgeBtn` (`C2S 0x2d` IdentifyItem) (`Origin: R-08B`) | `[Complexity: Medium]` (`Neon`) | [ ] Planned | [TASK-16-07-03](Task-16-07-03.md), [TASK-05-20-03](../FEAT-05/Task-05-20-03.md) |
