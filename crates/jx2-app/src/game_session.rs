@@ -8482,6 +8482,15 @@ impl GameSession {
     }
 
     fn check_cast_with_range(&self, skill_id: u16, target: CastTarget) -> (CastDecision, i32) {
+        self.check_cast_with_range_and_combo_root(skill_id, None, target)
+    }
+
+    fn check_cast_with_range_and_combo_root(
+        &self,
+        skill_id: u16,
+        combo_root: Option<u16>,
+        target: CastTarget,
+    ) -> (CastDecision, i32) {
         let Some(local_key) = self.sim.world.local_player else {
             return (CastDecision::Rejected(CastRejection::ActorUnavailable), 0);
         };
@@ -8496,7 +8505,14 @@ impl GameSession {
             .and_then(|view| view.equipped(EquipmentSlot::new(2)));
         let equipped_weapon_detail_type =
             equipped_weapon.map(|placed| u16::from(placed.item.key.detail));
-        let effective_roster = self.effective_skill_roster();
+        let mut effective_roster = self.effective_skill_roster();
+        if let Some(root_id) = combo_root {
+            if root_id != skill_id && effective_roster.base_level(skill_id).is_none() {
+                if let Some(root_level) = effective_roster.base_level(root_id) {
+                    effective_roster.apply_learned_level(skill_id, root_level);
+                }
+            }
+        }
         let (skill_level, skill_supported, level_data, max_range_mps) = self
             .resolve_skill_level_and_range(
                 skill_id,
@@ -8744,7 +8760,12 @@ impl GameSession {
                 );
             }
         }
-        let (decision, max_range_mps) = self.check_cast_with_range(skill_id, target);
+        let effective_skill_id = self.sim.world.local_player.map_or(skill_id, |k| {
+            self.sim.world.resolve_combo_cast_skill(k, skill_id)
+        });
+        let combo_root = (effective_skill_id != skill_id).then_some(skill_id);
+        let (decision, max_range_mps) =
+            self.check_cast_with_range_and_combo_root(effective_skill_id, combo_root, target);
         if let CastDecision::Admitted(admitted) = decision {
             let in_raw_range = |id: u32| {
                 max_range_mps <= 0
@@ -8976,6 +8997,12 @@ impl GameSession {
             );
             self.outbound_packets
                 .push(ClientPacket::NpcCommandSync(pkt));
+            self.sim.world.record_combo_chain_window(
+                local_key,
+                skill_id,
+                admitted.skill_id,
+                admitted.skill_level,
+            );
         }
         (decision, max_range_mps)
     }

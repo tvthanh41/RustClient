@@ -419,6 +419,13 @@ pub struct OverheadBubbleTrigger {
     pub tick: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ComboChainWindow {
+    root_skill_id: u16,
+    next_skill_id: u16,
+    expire_tick: u64,
+}
+
 /// Authoritative client-side world simulation state holding all active world entities.
 pub struct WorldState {
     entities: SlotMap<EntityKey, WorldEntity>,
@@ -464,6 +471,7 @@ pub struct WorldState {
     audio_seed_counter: usize,
     presented_burst_casts: HashMap<EntityKey, (u16, u32)>,
     spawned_burst_missiles: HashMap<EntityKey, (u16, u32)>,
+    combo_windows: HashMap<EntityKey, ComboChainWindow>,
     pub combat_formula: crate::attr_tables::GlobalCombatFormulaConfig,
     pub level_exp: crate::attr_tables::LevelExpTable,
     pub title_table: crate::attr_tables::PlayerTitleTable,
@@ -540,6 +548,7 @@ impl WorldState {
             audio_seed_counter: 0,
             presented_burst_casts: HashMap::new(),
             spawned_burst_missiles: HashMap::new(),
+            combo_windows: HashMap::new(),
             combat_formula: Default::default(),
             level_exp: Default::default(),
             title_table: Default::default(),
@@ -710,6 +719,73 @@ impl WorldState {
     pub(crate) fn clear_ready_audio_events(&mut self) {
         self.ready_skill_audio.clear();
         self.pending_missile_audio.clear();
+    }
+
+    /// Returns `next_skill_id` when `requested_skill_id` matches the active `skill_type == 13`
+    /// combo root within `NextSkillWaitTime` (`0x004a7a62..0x004a7ab6`); otherwise `requested_skill_id`.
+    /// See docs/evidence/combat-modifiers-chaining-pk-and-proc-lua-parity.md (§4).
+    #[must_use]
+    pub fn resolve_combo_cast_skill(&self, key: EntityKey, requested_skill_id: u16) -> u16 {
+        let Some(def) = self.skills.get(requested_skill_id) else {
+            return requested_skill_id;
+        };
+        if def.skill_type != 13 {
+            return requested_skill_id;
+        }
+        match self.combo_windows.get(&key) {
+            Some(win)
+                if win.root_skill_id == requested_skill_id
+                    && win.next_skill_id != 0
+                    && self.current_tick <= win.expire_tick =>
+            {
+                win.next_skill_id
+            }
+            _ => requested_skill_id,
+        }
+    }
+
+    /// Advances or clears the `NextSkillID` combo window after casting `cast_skill_id` (`0x004a7a62`).
+    pub fn record_combo_chain_window(
+        &mut self,
+        key: EntityKey,
+        root_skill_id: u16,
+        cast_skill_id: u16,
+        skill_level: u8,
+    ) {
+        if !self
+            .skills
+            .get(root_skill_id)
+            .is_some_and(|d| d.skill_type == 13)
+        {
+            self.combo_windows.remove(&key);
+            return;
+        }
+        let chain = self.skills.resolve_next_skill_chain(root_skill_id);
+        let next_step = if cast_skill_id == root_skill_id {
+            chain.first().copied()
+        } else {
+            chain
+                .iter()
+                .position(|s| s.skill_id == cast_skill_id)
+                .and_then(|idx| chain.get(idx + 1).copied())
+        };
+        let wait_override = self
+            .resolve_cached_skill_level(cast_skill_id, skill_level)
+            .and_then(|d| d.attr_value("skill_nextskill_wait_time"))
+            .filter(|&v| v > 0);
+        if let Some(step) = next_step {
+            let wait = wait_override.unwrap_or(step.wait_time).max(0) as u64;
+            self.combo_windows.insert(
+                key,
+                ComboChainWindow {
+                    root_skill_id,
+                    next_skill_id: step.skill_id,
+                    expire_tick: self.current_tick.saturating_add(wait),
+                },
+            );
+        } else {
+            self.combo_windows.remove(&key);
+        }
     }
 
     /// Spawns `LauncherBurstSFX_1/2` and schedules `LauncherBurstSound_1/2` once per `(key, skill_id, cast_seq)`.
@@ -1637,6 +1713,7 @@ impl WorldState {
         }
         self.presented_burst_casts.clear();
         self.spawned_burst_missiles.clear();
+        self.combo_windows.clear();
         self.missiles.clear();
         self.ground_objects.clear();
         self.subworld.reset(subworld_id, weather);
@@ -2939,6 +3016,7 @@ impl WorldState {
         self.remote_counterparts.remove(&key);
         self.presented_burst_casts.remove(&key);
         self.spawned_burst_missiles.remove(&key);
+        self.combo_windows.remove(&key);
         self.entity_attrs.remove(&key);
         self.state_effects_ac0.remove(&key);
         self.state_effects_ae0.remove(&key);
@@ -3064,6 +3142,7 @@ impl WorldState {
     fn reset_entity_to_stand(&mut self, key: EntityKey) {
         self.presented_burst_casts.remove(&key);
         self.spawned_burst_missiles.remove(&key);
+        self.combo_windows.remove(&key);
         if let Some(entity) = self.entities.get_mut(key) {
             entity.doing = NpcDoing::Stand;
             entity.target_mps = None;

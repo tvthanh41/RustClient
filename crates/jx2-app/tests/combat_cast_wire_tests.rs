@@ -648,3 +648,114 @@ fn burst_mode_1_request_cast_interrupts_while_on_cooldown_and_emits_attack_packe
         other => panic!("expected ClientPacket::NpcCommandSync, got {other:?}"),
     }
 }
+
+#[test]
+fn combo_type13_request_cast_advances_unlearned_next_skill_and_resets_on_expiry() {
+    use jx2_combat::{SkillCombatRow, SkillDef};
+
+    let mut session = setup_session();
+    let (skill_a, skill_b, skill_c) = (60101u16, 60102u16, 60103u16);
+    for (id, next_skill_id, next_skill_wait_time) in [
+        (skill_a, skill_b, 60),
+        (skill_b, skill_c, 60),
+        (skill_c, 0, 0),
+    ] {
+        session.sim.world.skills.insert(SkillDef {
+            id,
+            skill_type: 13,
+            style1: 0,
+            route: 0,
+            max_level: 10,
+            max_expand_level: 10,
+        });
+        session.sim.world.skills.insert_combat_row(
+            id,
+            SkillCombatRow {
+                use_range: 300,
+                burst_time: 2,
+                ankylose_time: 0,
+                next_skill_id,
+                next_skill_wait_time,
+                weapon_limit: -1,
+                cast_in_city: true,
+                target_type: 2,
+                ..SkillCombatRow::default()
+            },
+        );
+    }
+    session
+        .sim
+        .world
+        .local_skills
+        .apply_learned_level(skill_a, 3);
+
+    let local_key = session.sim.world.local_player.expect("local player");
+    if let Some(entity) = session.sim.world.get_mut(local_key) {
+        entity.vital_sync.mana = Some(10_000);
+        entity.vital_sync.max_mana = Some(10_000);
+    }
+
+    let target = CastTarget::GroundMps {
+        x: ACTIVE_MPS.0 + 32,
+        y: ACTIVE_MPS.1,
+    };
+
+    // 1. Cast root A -> emits A at level 3 and arms combo window for B.
+    match session.request_cast(skill_a, target) {
+        CastDecision::Admitted(admitted) => {
+            assert_eq!(admitted.skill_id, skill_a);
+            assert_eq!(admitted.skill_level, 3);
+        }
+        other => panic!("expected Admitted for root skill A, got {other:?}"),
+    }
+    let pkts_a = session.drain_outbound_packets();
+    assert_eq!(pkts_a.len(), 1);
+    match &pkts_a[0] {
+        ClientPacket::NpcCommandSync(cmd) => {
+            let decoded = cmd.decode_attack().expect("must decode as attack");
+            assert_eq!(decoded.skill_id, skill_a);
+            assert_eq!(decoded.skill_level, 3);
+        }
+        other => panic!("expected ClientPacket::NpcCommandSync, got {other:?}"),
+    }
+
+    // 2. Step enough ticks for cast/cooldown to complete while staying inside wait window (60).
+    session.sim.step_ticks(4);
+    match session.request_cast(skill_a, target) {
+        CastDecision::Admitted(admitted) => {
+            assert_eq!(admitted.skill_id, skill_b);
+            assert_eq!(admitted.skill_level, 3);
+        }
+        other => panic!("expected Admitted for unlearned combo step B, got {other:?}"),
+    }
+    let pkts_b = session.drain_outbound_packets();
+    assert_eq!(pkts_b.len(), 1);
+    match &pkts_b[0] {
+        ClientPacket::NpcCommandSync(cmd) => {
+            let decoded = cmd.decode_attack().expect("must decode as attack");
+            assert_eq!(decoded.skill_id, skill_b);
+            assert_eq!(decoded.skill_level, 3);
+        }
+        other => panic!("expected ClientPacket::NpcCommandSync, got {other:?}"),
+    }
+
+    // 3. Advance past B's expire_tick (> 60 ticks) -> must fall back to A instead of C.
+    session.sim.step_ticks(61);
+    match session.request_cast(skill_a, target) {
+        CastDecision::Admitted(admitted) => {
+            assert_eq!(admitted.skill_id, skill_a);
+            assert_eq!(admitted.skill_level, 3);
+        }
+        other => panic!("expected Admitted fallback to A after expiry, got {other:?}"),
+    }
+    let pkts_reset = session.drain_outbound_packets();
+    assert_eq!(pkts_reset.len(), 1);
+    match &pkts_reset[0] {
+        ClientPacket::NpcCommandSync(cmd) => {
+            let decoded = cmd.decode_attack().expect("must decode as attack");
+            assert_eq!(decoded.skill_id, skill_a);
+            assert_eq!(decoded.skill_level, 3);
+        }
+        other => panic!("expected ClientPacket::NpcCommandSync, got {other:?}"),
+    }
+}
