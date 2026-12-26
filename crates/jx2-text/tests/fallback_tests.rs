@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 
 use jx2_text::{
-    layout, AdvanceMode, AsfAlphaMode, CompositeFont, FallbackFont, FontSet, GlyphBitmap,
-    LayoutOptions, RichText,
+    layout, AdvanceMode, AsfAlphaMode, AsfFont, CompositeFont, FallbackFont, FontSet, GlyphBitmap,
+    LayoutOptions, RichText, SystemFallbackFont,
 };
 
 fn client_data_dir() -> Option<PathBuf> {
@@ -108,17 +108,83 @@ fn ac3_report_and_single_line_log_do_not_panic() {
 }
 
 #[test]
-fn ac4_no_new_dependency() {
-    // Kiểm tra tĩnh: fallback chỉ dùng std + crate hiện có.
-    // (Lệnh `cargo tree -p jx2-text` được chạy thủ công trong báo cáo task.)
+fn ac4_only_ab_glyph_fallback_dependency_allowed() {
     let manifest =
         std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
             .expect("đọc Cargo.toml");
-    for forbidden in ["ab_glyph", "fontdb", "rusttype", "swash"] {
+    assert!(
+        manifest.contains("ab_glyph"),
+        "expected ab_glyph dependency in jx2-text/Cargo.toml"
+    );
+    for forbidden in ["fontdb", "rusttype", "swash"] {
         assert!(
             !manifest.contains(forbidden),
             "không được thêm dependency {forbidden}"
         );
+    }
+}
+
+#[test]
+fn system_fallback_font_rasterizes_glyph_at_requested_height_and_composite_with_fallback_uses_it() {
+    struct HeightEchoFallback;
+
+    impl FallbackFont for HeightEchoFallback {
+        fn glyph(&self, _code: u32) -> Option<GlyphBitmap> {
+            Some(GlyphBitmap {
+                width: 1,
+                height: 1,
+                alpha: vec![255],
+                border: Vec::new(),
+            })
+        }
+
+        fn glyph_at_height(&self, _code: u32, font_height: u16) -> Option<GlyphBitmap> {
+            Some(GlyphBitmap {
+                width: font_height,
+                height: font_height,
+                alpha: vec![255; usize::from(font_height) * usize::from(font_height)],
+                border: Vec::new(),
+            })
+        }
+
+        fn advance(&self, _code: u32) -> Option<f32> {
+            None
+        }
+
+        fn name(&self) -> &str {
+            "height-echo"
+        }
+    }
+
+    assert!(SystemFallbackFont::from_bytes(b"not a font".to_vec(), "bad").is_none());
+
+    let mut asf_bytes = Vec::with_capacity(20);
+    asf_bytes.extend_from_slice(b"ASF\0");
+    asf_bytes.extend_from_slice(&0u32.to_le_bytes());
+    asf_bytes.extend_from_slice(&1u32.to_le_bytes());
+    asf_bytes.extend_from_slice(&16u16.to_le_bytes());
+    asf_bytes.extend_from_slice(&16u16.to_le_bytes());
+    asf_bytes.extend_from_slice(&0u32.to_le_bytes());
+    let primary = AsfFont::parse(&asf_bytes, AsfAlphaMode::Exact).expect("valid minimal ASF");
+    let font_set = FontSet::from_fonts(vec![primary]);
+    let composite = font_set
+        .composite_with_fallback(16, Box::new(HeightEchoFallback))
+        .expect("composite_with_fallback returns CompositeFont");
+    let expected_h = composite.primary().header().cell_height;
+    let glyph = composite
+        .glyph('经' as u32)
+        .expect("height-echo fallback returns glyph");
+    assert_eq!((glyph.width, glyph.height), (expected_h, expected_h));
+
+    let default_fallback = SystemFallbackFont::default_or_none();
+    assert!(!default_fallback.name().is_empty());
+
+    if let Some(sys) = SystemFallbackFont::try_load_system() {
+        let bitmap = sys
+            .glyph_at_height('A' as u32, 16)
+            .expect("system font rasterizes 'A'");
+        assert!(!bitmap.is_empty());
+        assert!(sys.advance('A' as u32).is_some());
     }
 }
 

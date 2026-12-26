@@ -39,7 +39,7 @@ pub use encoding::tcvn3::{
 pub use error::TextError;
 pub use font::{
     AsfAlphaMode, AsfFont, AsfHeader, AsfMeasurer, CompositeFont, FallbackFont, FontReport,
-    FontSet, GlyphBitmap, MissingGlyphPolicy, NoFallbackFont, FONT_HASHES,
+    FontSet, GlyphBitmap, MissingGlyphPolicy, NoFallbackFont, SystemFallbackFont, FONT_HASHES,
 };
 pub use layout::{
     is_forbidden_at_line_head, layout, layout_with_inline_pics, measure, AdvanceMode, HAlign,
