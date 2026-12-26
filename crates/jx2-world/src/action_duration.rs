@@ -193,7 +193,6 @@ pub fn resolve_action_duration(
 ///
 /// Rates `<= 0` or `== 100` leave `base_frames` unchanged; positive rates scale
 /// `base_frames * 100 / ankylose_speed_rate` with a floor of `1` for nonzero bases.
-// TODO(TASK-23-03A): wire scale_ankylose_frames / resolve_action_duration_with_ankylose_rate into WorldEntity::apply_command.
 #[must_use]
 pub fn scale_ankylose_frames(base_frames: u32, ankylose_speed_rate: i32) -> u32 {
     if base_frames == 0 || ankylose_speed_rate <= 0 || ankylose_speed_rate == 100 {

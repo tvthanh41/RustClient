@@ -1362,7 +1362,7 @@ fn remote_0x25_walks_or_snaps_by_threshold() {
     deliver(
         &mut world,
         &mut handler,
-        pos_min(10, 200, 100, 90, 10, 0),
+        pos_min(10, 200, 100, 90, 10, 0x10),
         1,
     );
     let key = world.get_by_dw_id(10).unwrap();
@@ -1382,7 +1382,7 @@ fn remote_0x25_walks_or_snaps_by_threshold() {
     deliver(
         &mut world,
         &mut handler,
-        pos_min(10, 301, 100, 80, 11, 0),
+        pos_min(10, 301, 100, 80, 11, 0x10),
         2,
     );
     assert_eq!(mps_of(&world, 10), (301, 100));
@@ -1396,7 +1396,7 @@ fn remote_0x25_walks_or_snaps_by_threshold() {
     deliver(
         &mut world,
         &mut handler,
-        pos_min(10, 351, 100, 70, 12, 0),
+        pos_min(10, 351, 100, 70, 12, 0x10),
         3,
     );
     assert_eq!(mps_of(&world, 10), (301, 100));
@@ -1410,7 +1410,7 @@ fn remote_0x25_walks_or_snaps_by_threshold() {
     deliver(
         &mut world,
         &mut handler,
-        pos_min(10, 401, 100, 60, 13, 0),
+        pos_min(10, 401, 100, 60, 13, 0x10),
         4,
     );
     assert_eq!(mps_of(&world, 10), (301, 100));
@@ -1444,7 +1444,7 @@ fn remote_0x25_walks_or_snaps_by_threshold() {
     deliver(
         &mut world,
         &mut handler,
-        pos_min(10, 321, 100, 55, 13, 0),
+        pos_min(10, 321, 100, 55, 13, 0x10),
         6,
     );
     assert_eq!(
@@ -1464,7 +1464,7 @@ fn remote_0x25_walks_or_snaps_by_threshold() {
     deliver(
         &mut world,
         &mut handler,
-        pos_min(10, 341, 100, 55, 13, 0),
+        pos_min(10, 341, 100, 55, 13, 0x10),
         7,
     );
     assert_eq!(mps_of(&world, 10), (341, 100), "attr_c1 bit 0x8 must snap");
@@ -1484,7 +1484,7 @@ fn remote_0x25_walks_or_snaps_by_threshold() {
     deliver(
         &mut world,
         &mut handler,
-        pos_min(11, 2620, 5210, 100, 0, 0),
+        pos_min(11, 2620, 5210, 100, 0, 0x10),
         8,
     );
     assert_eq!(mps_of(&world, 11), (2620, 5210));
@@ -1495,7 +1495,12 @@ fn remote_0x25_walks_or_snaps_by_threshold() {
     world
         .set_entity_mps_pos(local, jx2_world::WorldMpsCoord::new_2d(100, 100))
         .unwrap();
-    deliver(&mut world, &mut handler, pos_min(7, 500, 100, 33, 44, 0), 9);
+    deliver(
+        &mut world,
+        &mut handler,
+        pos_min(7, 500, 100, 33, 44, 0x10),
+        9,
+    );
     assert_eq!(
         mps_of(&world, 7),
         (100, 100),
@@ -1508,7 +1513,7 @@ fn remote_0x25_walks_or_snaps_by_threshold() {
     deliver(
         &mut world,
         &mut handler,
-        pos_min(7, 501, 100, 33, 44, 0),
+        pos_min(7, 501, 100, 33, 44, 0x10),
         10,
     );
     assert_eq!(mps_of(&world, 7), (501, 100), "local delta 401 must snap");
@@ -1522,7 +1527,7 @@ fn remote_0x25_walks_or_snaps_by_threshold() {
     deliver(
         &mut world,
         &mut handler,
-        pos_min(10, 341, 100, 55, 13, 0x0005),
+        pos_min(10, 341, 100, 55, 13, 0x0015),
         11,
     );
     assert_eq!(world.get(world.get_by_dw_id(10).unwrap()).unwrap().camp, 5);
@@ -2146,7 +2151,7 @@ fn pos_min_state_flags_and_secondary_gates() {
     deliver(
         &mut world,
         &mut handler,
-        pos_min_full(30, 110, 100, 90, 0, 0, 0, true),
+        pos_min_full(30, 110, 100, 90, 0, 0x10, 0, true),
         5,
     );
     assert_eq!(mps_of(&world, 30), (110, 100));
@@ -2162,7 +2167,7 @@ fn pos_min_state_flags_and_secondary_gates() {
     deliver(
         &mut world,
         &mut handler,
-        pos_min_full(30, 120, 100, 90, 0, 0, 0, false),
+        pos_min_full(30, 120, 100, 90, 0, 0x10, 0, false),
         6,
     );
     assert_eq!(mps_of(&world, 30), (110, 100));

@@ -1,6 +1,8 @@
-//! Seam tests for `S2C 0x23` and `S2C 0x24` unread-field wiring (`TASK-11-08-01`).
+//! Integration tests for S2C 0x23/0x24/0x25/0x26 world entity sync and FSM parity.
 
-use jx2_protocol::npc::{PackedNpcPosition, S2cNpcNormalSync};
+use jx2_protocol::npc::{
+    NpcCommandKind, PackedNpcPosition, S2cNpcCommandSync, S2cNpcNormalSync, S2cNpcPosMinSync,
+};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ProtocolDispatcher, ServerPacket, WireAttackTarget};
 use jx2_world::world::{decode_feature_flags, FEATURE_FLAG_MASKS};
@@ -338,4 +340,217 @@ fn s2c_0x24_initial_attack_forwards_all_five_command_params() {
     let entity2 = world.get(key2).unwrap();
     assert_eq!(entity2.initial_command_id, 2);
     assert_eq!(entity2.initial_command_params, [10, 20, 30, 0, 0]);
+}
+
+#[test]
+fn s2c_0x25_alive_mismatch_dispatches_death_and_corpse_without_unhandled_count() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::default();
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcNormalSync(Box::new(base_npc_sync(4001, 3))),
+        1,
+    );
+    let key = world.get_by_dw_id(4001).expect("npc 4001 should exist");
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Stand);
+
+    let pos_min = |flags1: u16| {
+        ServerPacket::NpcPosMinSync(S2cNpcPosMinSync {
+            id: 4001,
+            position: PackedNpcPosition {
+                mps_x: 64,
+                mps_y: 64,
+                life_percent: 100,
+                dir: 0,
+                flag_bit30: false,
+            },
+            flags1,
+            flags2: 0,
+        })
+    };
+
+    // Alive locally, dead on wire -> Death.
+    deliver(&mut world, &mut handler, pos_min(0), 2);
+    assert_eq!(handler.stats.unhandled_subcommands, 0);
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Death);
+
+    // Dead locally, alive on wire -> Corpse.
+    deliver(&mut world, &mut handler, pos_min(1 << 4), 3);
+    assert_eq!(handler.stats.unhandled_subcommands, 0);
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Corpse);
+}
+
+#[test]
+fn s2c_0x25_non_local_catchup_respects_run_mode() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::default();
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcNormalSync(Box::new(base_npc_sync(4002, 3))),
+        1,
+    );
+    let key = world.get_by_dw_id(4002).expect("npc 4002 should exist");
+
+    let pos_min = |mps_x: u32| {
+        ServerPacket::NpcPosMinSync(S2cNpcPosMinSync {
+            id: 4002,
+            position: PackedNpcPosition {
+                mps_x,
+                mps_y: 64,
+                life_percent: 100,
+                dir: 0,
+                flag_bit30: false,
+            },
+            flags1: 1 << 4,
+            flags2: 0,
+        })
+    };
+
+    {
+        let entity = world.get_mut(key).unwrap();
+        entity.doing = NpcDoing::None;
+        entity.run_mode = false;
+    }
+    deliver(&mut world, &mut handler, pos_min(64 + 100), 2);
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Walk);
+
+    {
+        let entity = world.get_mut(key).unwrap();
+        entity.doing = NpcDoing::None;
+        entity.run_mode = true;
+    }
+    deliver(&mut world, &mut handler, pos_min(64 + 100), 3);
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Run);
+}
+
+#[test]
+fn s2c_0x26_doing_22_23_24_without_target_mps_no_fake_displacement() {
+    let mut world = test_world();
+    let mut handler = WorldSyncHandler::default();
+
+    deliver(
+        &mut world,
+        &mut handler,
+        ServerPacket::NpcNormalSync(Box::new(base_npc_sync(4003, 3))),
+        1,
+    );
+    let key = world.get_by_dw_id(4003).expect("npc 4003 should exist");
+    let start_mps = world.get(key).unwrap().mps_pos();
+
+    let send_cmd = |world: &mut WorldState,
+                    handler: &mut WorldSyncHandler,
+                    cmd_id: u8,
+                    param_x: i32,
+                    param_y: i32,
+                    param_z: i32,
+                    skill_params: Option<(i32, i32)>,
+                    tick: u64| {
+        deliver(
+            world,
+            handler,
+            ServerPacket::NpcCommandSync(S2cNpcCommandSync {
+                npc_id: 4003,
+                cmd_kind: NpcCommandKind::from(cmd_id),
+                param_x,
+                param_y,
+                param_z,
+                extra: 0,
+                skill_params,
+            }),
+            tick,
+        );
+    };
+
+    // MovePos (0x15 -> doing 22): stays active until frame completion then Stand, no displacement.
+    send_cmd(&mut world, &mut handler, 0x15, 999, 888, 777, None, 2);
+    {
+        let e = world.get_mut(key).unwrap();
+        assert_eq!(e.doing, NpcDoing::MovePos);
+        assert_eq!(e.target_mps, None);
+        assert_eq!(e.initial_command_params, [0; 5]);
+        e.cur_frame = 0;
+        e.total_frames = 2;
+    }
+    world.step_entity_fsm(key).unwrap();
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::MovePos);
+    assert_eq!(world.get(key).unwrap().mps_pos(), start_mps);
+    world.step_entity_fsm(key).unwrap();
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Stand);
+    assert_eq!(world.get(key).unwrap().mps_pos(), start_mps);
+
+    // Drag (0x17 -> doing 24): records [param_x, param4], stays active until frame completion then Stand, no displacement.
+    send_cmd(
+        &mut world,
+        &mut handler,
+        0x17,
+        501,
+        502,
+        503,
+        Some((504, 505)),
+        3,
+    );
+    {
+        let e = world.get_mut(key).unwrap();
+        assert_eq!(e.doing, NpcDoing::Drag);
+        assert_eq!(e.target_mps, None);
+        assert_eq!(e.initial_command_params, [501, 0, 0, 504, 0]);
+        e.cur_frame = 0;
+        e.total_frames = 2;
+    }
+    world.step_entity_fsm(key).unwrap();
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Drag);
+    assert_eq!(world.get(key).unwrap().mps_pos(), start_mps);
+    world.step_entity_fsm(key).unwrap();
+    assert_eq!(world.get(key).unwrap().doing, NpcDoing::Stand);
+    assert_eq!(world.get(key).unwrap().mps_pos(), start_mps);
+
+    // KnockBack (0x16 -> doing 23) with target_mps == None: records skill_id + param_x, stays in KnockBack across ticks without moving.
+    send_cmd(&mut world, &mut handler, 0x16, 42, 999, 888, None, 4);
+    {
+        let e = world.get_mut(key).unwrap();
+        assert_eq!(e.doing, NpcDoing::KnockBack);
+        assert_eq!(e.target_mps, None);
+        assert_eq!(e.last_skill_id, 42);
+        assert_eq!(e.initial_command_params, [42, 0, 0, 0, 0]);
+        e.cur_frame = 0;
+        e.total_frames = 1;
+    }
+    for _ in 0..3 {
+        world.step_entity_fsm(key).unwrap();
+        assert_eq!(world.get(key).unwrap().doing, NpcDoing::KnockBack);
+        assert_eq!(world.get(key).unwrap().mps_pos(), start_mps);
+    }
+
+    // Param forwarding for 0x0f, 0x11, 0x14, 0x1d.
+    world.get_mut(key).unwrap().doing = NpcDoing::Stand;
+    send_cmd(&mut world, &mut handler, 0x0f, 11, 12, 13, None, 5);
+    assert_eq!(
+        world.get(key).unwrap().initial_command_params,
+        [11, 12, 0, 0, 0]
+    );
+
+    world.get_mut(key).unwrap().doing = NpcDoing::Stand;
+    send_cmd(&mut world, &mut handler, 0x11, 21, 22, 23, None, 6);
+    assert_eq!(
+        world.get(key).unwrap().initial_command_params,
+        [21, 22, 23, 0, 0]
+    );
+
+    world.get_mut(key).unwrap().doing = NpcDoing::Stand;
+    send_cmd(&mut world, &mut handler, 0x14, 31, 32, 33, None, 7);
+    assert_eq!(
+        world.get(key).unwrap().initial_command_params,
+        [31, 0, 33, 0, 0]
+    );
+
+    world.get_mut(key).unwrap().doing = NpcDoing::Stand;
+    send_cmd(&mut world, &mut handler, 0x1d, 41, 42, 43, None, 8);
+    assert_eq!(
+        world.get(key).unwrap().initial_command_params,
+        [41, 0, 0, 0, 0]
+    );
 }

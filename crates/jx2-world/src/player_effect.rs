@@ -54,7 +54,6 @@ pub enum LocalPlayerEffectState {
         sleep_effect_active: bool,
         sleep_attach_count: u64,
         sleep_detach_count: u64,
-        // TODO(TASK-23-03A): wire last_debounce_tick, apply_sleep_bit_at, and is_command_debounced into sync/SendCommand.
         last_debounce_tick: Option<u64>,
     },
 }
@@ -145,7 +144,6 @@ impl LocalPlayerEffectState {
     }
 
     /// Applies the sleep bit and stamps `last_debounce_tick` on clear (`0x004eed00`).
-    // TODO(TASK-23-03A): replace WorldState::apply_sleep_bit call with apply_sleep_bit_at(now_tick).
     pub fn apply_sleep_bit_at(
         &mut self,
         expected_owner_dw_id: u32,
