@@ -1,4 +1,4 @@
-﻿# TASK INDEX: FEAT-12 â€” Movement, A* Pathfinding & Position Sync
+# TASK INDEX: FEAT-12 â€” Movement, A* Pathfinding & Position Sync
 
 Task navigation and current counts only. Read the linked task document for requirements, dependencies, execution steps, and verification gates.
 

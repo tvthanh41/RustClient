@@ -1,4 +1,4 @@
-﻿# MASTER TASK INDEX
+# MASTER TASK INDEX
 
 Aggregate task counts and feature navigation only. Counts include primary tasks and sub-tasks under their current owning feature.
 
