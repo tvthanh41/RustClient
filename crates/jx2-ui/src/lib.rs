@@ -166,7 +166,10 @@ pub use shell::{
     cursor::CursorKind, loader::LayoutLoader, modal::ScreenId, DawnUiShell, DynamicTooltipFn,
     OpenScreen, PageSetBinding, ScreenLayer, ShellResult, DEFAULT_CHAR_WIDTH,
 };
-pub use tree::{ReparentFrame, UiTree, Widget, WidgetArena, WidgetFlags, WidgetId, WidgetState};
+pub use tree::{
+    FadeOutTextState, ImageEffectState, ReparentFrame, UiTree, Widget, WidgetArena, WidgetFlags,
+    WidgetId, WidgetState,
+};
 pub use widgets::{
     behavior_for, button_spec, drop_down_list_spec, grid_cell_rect, image_spec, list_spec,
     model_view_spec, moving_image_spec, popup_button_menu_spec, progress_spec, rich_text_spec,

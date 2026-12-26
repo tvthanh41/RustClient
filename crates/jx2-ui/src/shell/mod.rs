@@ -173,6 +173,21 @@ impl OpenScreen {
         self.buttons.set_checked(&mut self.tree, id, checked);
     }
 
+    /// Sets the `Value` frame on a `KWndValueImage` (`image_spec` reads `Value`).
+    /// See docs/evidence/kwnd-widget-framework-and-layout-parity.md (§1.1 #35).
+    pub fn set_value_image_frame(&mut self, id: WidgetId, frame: u16) -> bool {
+        let Some(widget) = self.tree.widget_mut(id) else {
+            return false;
+        };
+        if widget.class != crate::layout::WndClass::WndValueImage {
+            return false;
+        }
+        widget
+            .props
+            .insert("Value", crate::layout::RawValue::text(frame.to_string()));
+        true
+    }
+
     /// Sets a scrollbar's position and repositions its `<bar>_Btn` thumb on the CPU.
     pub fn set_scroll_pos(
         &mut self,
@@ -1186,6 +1201,10 @@ impl DawnUiShell {
             let caret = screen.edits.caret_visible(now_ms);
             if caret != screen.caret_visible {
                 screen.caret_visible = caret;
+                result.redraw = true;
+            }
+
+            if screen.tree.tick_timed_states(now_ms) {
                 result.redraw = true;
             }
         }
