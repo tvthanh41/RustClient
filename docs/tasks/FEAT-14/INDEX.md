@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 32 | 24 | 0 | 8 |
+| 32 | 25 | 0 | 7 |
 
 | Task | Title | Complexity | Status | Depends on |
 | --- | --- | :---: | --- | --- |
@@ -36,5 +36,5 @@
 | [TASK-14-15-02](Task-14-15-02.md) | Wire F3/F4 Lock Controls & `KUiItemLockOp` Extended Modal (`C2S 0x54` Ops `0x02/0x03/0x04/0x0b`) (`Origin: R-08B`) | High | [ ] Planned | [TASK-14-15-01](Task-14-15-01.md) |
 | [TASK-14-16-01](Task-14-16-01.md) | Load Pet (7 tables) & Gu (2 tables) config catalogs in `jx2-item` (`Origin: R-11`) | Medium | [x] Completed | — |
 | [TASK-14-16-02](Task-14-16-02.md) | Load LeftPearl 6-table rule catalog (AES/TSV) in `jx2-item` (`Origin: R-11`) | Medium | [x] Completed | [TASK-14-16-01](Task-14-16-01.md) |
-| [TASK-14-16-03](Task-14-16-03.md) | Load Progression/Rank (7 tables) & aggregate `ProgressionCatalog` in `jx2-item` (`Origin: R-11`) | Medium | [ ] Planned | [TASK-14-16-02](Task-14-16-02.md) |
+| [TASK-14-16-03](Task-14-16-03.md) | Load Progression/Rank (7 tables) & aggregate `ProgressionCatalog` in `jx2-item` (`Origin: R-11`) | Medium | [x] Completed | [TASK-14-16-02](Task-14-16-02.md) |
 | [TASK-14-16-04](Task-14-16-04.md) | Wire `ProgressionCatalog` into `jx2-world` `WorldState` (`Origin: R-11`) | Medium | [ ] Planned | [TASK-14-16-03](Task-14-16-03.md) |

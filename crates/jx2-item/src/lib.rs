@@ -11,6 +11,7 @@ pub mod item_rule_tables;
 pub mod left_pearl_catalog;
 mod permissions;
 pub mod pet_gu_catalog;
+pub mod progression_catalog;
 mod shop_catalog;
 
 pub use attributes::{
@@ -107,6 +108,12 @@ pub use pet_gu_catalog::{
     PetLevelUpRow, PetSettings, GU_MATRIX_TITLE_PATH, GU_SETTING_PATH, PET_BOOK_CONSUME_SPEED_PATH,
     PET_COMPOSE_RATE_LEVEL_PATH, PET_COMPOSE_RATE_PATH, PET_FEED_INTERACTIVE_PATH, PET_FEED_PATH,
     PET_LEVEL_UP_PATH, PET_SETTINGS_PATH,
+};
+pub use progression_catalog::{
+    FactionBounceRow, LifeLevelIncRow, MutiExpInfoRow, PlayerRankCatalog, ProgressionCatalog,
+    ReputationLevelLimitRow, ReputationRow, RouteUniformRow, XvxRankRow, FACTION_BOUNCE_PATH,
+    LIFE_LEVEL_INC_PATH, MUTI_EXP_INFO_PATH, REPUTATION_LEVEL_LIMIT_PATH, REPUTATION_PATH,
+    ROUTE_UNIFORM_PATH, XVX_RANK_PATH,
 };
 pub use shop_catalog::{
     is_monthly_vip_card_active, parse_buysell_cell, parse_ib_day_limit_epoch, unix_secs_to_yyyymm,
