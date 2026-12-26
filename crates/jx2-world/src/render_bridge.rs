@@ -165,7 +165,14 @@ impl VisualRequestKey {
                     NpcDoing::Attack
                     | NpcDoing::SpecialSkill
                     | NpcDoing::Special1
-                    | NpcDoing::Special2,
+                    | NpcDoing::Special2
+                    | NpcDoing::RunAttack
+                    | NpcDoing::RunAttackMagic
+                    | NpcDoing::Pet
+                    | NpcDoing::Revive
+                    | NpcDoing::MovePos
+                    | NpcDoing::KnockBack
+                    | NpcDoing::Drag,
                     Some(cast),
                 ) => (cast.skill_id, 0, cast.cast_seq),
                 (NpcDoing::Cast | NpcDoing::Special3, Some(cast)) => {
@@ -222,6 +229,7 @@ pub struct EntityVisualInstance {
     pub request_key: VisualRequestKey,
     pub model: EntityVisualModel,
     pub scale_pct: f32,
+    doing_loop_override: bool,
 }
 
 /// Bounded failure state for one entity's last failed visual identity.
@@ -872,6 +880,7 @@ impl WorldRenderBridge {
                 let mut has_stale_visual = false;
                 if let Some(instance) = self.visuals.get_mut(&key) {
                     if instance.request_key == request_key {
+                        apply_doing_loop_override(instance, entity.doing);
                         if entity.doing.starts_at_action_end() {
                             snap_visual_to_end(&mut instance.model);
                         }
@@ -937,6 +946,7 @@ impl WorldRenderBridge {
                                     *equipment_note =
                                         PlayerEquipmentNote::from_equipment(&entity.equipment);
                                     instance.request_key = request_key;
+                                    apply_doing_loop_override(instance, entity.doing);
                                     self.failures.remove(&key);
                                     continue;
                                 }
@@ -1002,6 +1012,7 @@ impl WorldRenderBridge {
                 } = &instance.request_key
                 {
                     if cached_display_type == display_type && *cached_action == action {
+                        apply_doing_loop_override(instance, entity.doing);
                         if entity.doing.starts_at_action_end() {
                             snap_visual_to_end(&mut instance.model);
                         }
@@ -1053,7 +1064,7 @@ impl WorldRenderBridge {
                             if same_files && clip_valid {
                                 let mut candidate = model.clone();
                                 candidate.speed_percent = resolved.speed_percent as f32;
-                                let looping = action.is_looping();
+                                let looping = entity.doing.is_looping_paint();
                                 let snap_to_end = entity.doing.starts_at_action_end();
                                 let clip_name =
                                     effective_clip.as_deref().unwrap_or(&resolved.clip_name);
@@ -1110,6 +1121,7 @@ impl WorldRenderBridge {
                                     instance.scale_pct =
                                         sanitize_scale_pct(resolved.scale, DEFAULT_NPC_SCALE_PCT);
                                     *cached_action = action;
+                                    instance.doing_loop_override = looping != action.is_looping();
                                     self.failures.remove(&key);
                                     continue;
                                 }
@@ -1195,6 +1207,7 @@ impl WorldRenderBridge {
                                     *equipment_note =
                                         PlayerEquipmentNote::from_equipment(&entity.equipment);
                                     instance.request_key = request_key.clone();
+                                    apply_doing_loop_override(instance, entity.doing);
                                     self.failures.remove(&key);
                                     switched = true;
                                 }
@@ -1258,6 +1271,7 @@ impl WorldRenderBridge {
                                                 .map(|m| m.ani_path.clone()),
                                         },
                                         scale_pct,
+                                        doing_loop_override: false,
                                     },
                                     validated.resolved_textures,
                                 )
@@ -1303,6 +1317,7 @@ impl WorldRenderBridge {
                                 equipment_note: built.equipment_note,
                             },
                             scale_pct,
+                            doing_loop_override: false,
                         },
                         built.resolved_textures,
                     )
@@ -1320,6 +1335,7 @@ impl WorldRenderBridge {
     ) {
         match load_result {
             Ok((mut instance, textures)) => {
+                apply_doing_loop_override(&mut instance, entity.doing);
                 if entity.doing.starts_at_action_end() {
                     snap_visual_to_end(&mut instance.model);
                 }
@@ -2438,6 +2454,13 @@ fn resolve_entity_skill_visual(
                 | NpcDoing::Special1
                 | NpcDoing::Special2
                 | NpcDoing::Special3
+                | NpcDoing::RunAttack
+                | NpcDoing::RunAttackMagic
+                | NpcDoing::Pet
+                | NpcDoing::Revive
+                | NpcDoing::MovePos
+                | NpcDoing::KnockBack
+                | NpcDoing::Drag
         )
     {
         return (0, 0, 0, None, None);
@@ -2753,6 +2776,47 @@ fn snap_visual_to_end(model: &mut EntityVisualModel) {
             }
         }
     }
+}
+
+/// Applies `KNpc::Paint` `0x4ae9a0(1)`/`0x4ae9a0(0)` looping parity only for `NpcDoing` states
+/// whose fallback `LogicalAction` has the opposite default (`Special4`, `Revive`, `MovePos`,
+/// `KnockBack`, `Drag` => looping; `Pet` => non-looping), preserving `PlayerPaperdoll` fallback
+/// looping (`body_used_fallback` / missing-`.ani` preservation on `Hurt`/`Block`).
+/// See docs/evidence/world-entity-sync-fsm-and-tables-parity.md (Addendum 2026-12-18).
+fn apply_doing_loop_override(instance: &mut EntityVisualInstance, doing: NpcDoing) {
+    let paint_looping = doing.is_looping_paint();
+    let default_looping = doing.to_logical_action().is_looping();
+    let needs_override = paint_looping != default_looping;
+    if !needs_override && !instance.doing_loop_override {
+        return;
+    }
+    let target_looping = if needs_override {
+        paint_looping
+    } else {
+        default_looping
+    };
+    match &mut instance.model {
+        EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => {
+            paperdoll.set_looping(target_looping);
+        }
+        EntityVisualModel::NormalNpc {
+            model,
+            weapons,
+            mount,
+            ..
+        } => {
+            model.set_looping(target_looping);
+            for weapon in weapons {
+                if weapon.model.anim_set.is_some() {
+                    weapon.model.set_looping(target_looping);
+                }
+            }
+            if let Some(mount_model) = mount {
+                mount_model.set_looping(target_looping);
+            }
+        }
+    }
+    instance.doing_loop_override = needs_override;
 }
 
 #[cfg(test)]
