@@ -161,28 +161,24 @@ fn collection_s2c_0x92_clamps_slots_and_max_bytes() {
 }
 
 #[test]
-fn charm_s2c_0xa4_populates_all_five_categories_total_and_rank_clamped() {
+fn charm_s2c_0xa4_populates_three_values_total_and_rank_clamped() {
     let mut world = WorldState::new(NpcTemplateTable::empty());
     let mut handler = WorldSyncHandler::default();
     spawn_local_player(&mut world, &mut handler, 1003);
     let local_key = world.local_player.expect("bound local player");
 
-    let mut head = [0u8; 20];
-    head[0..4].copy_from_slice(&100i32.to_le_bytes());
-    head[4..8].copy_from_slice(&(-42i32).to_le_bytes());
-    head[8..12].copy_from_slice(&200_000_000i32.to_le_bytes());
-    head[12..16].copy_from_slice(&777i32.to_le_bytes());
-    head[16..20].copy_from_slice(&(-1i32).to_le_bytes());
-
-    let pkt = ServerPacket::PlayerCharmSync(S2cPlayerCharmSync {
-        head,
+    let charm_pkt = S2cPlayerCharmSync {
+        values: [100, -42, 200_000_000],
+        reserved: [77u8; 8],
         charm: 150_000_000,
-        tail: 50_000i32.to_le_bytes(),
-    });
+        tail_value: 50_000,
+    };
+    assert_eq!(&charm_pkt.categories()[3..5], &[0, 0]);
+    let pkt = ServerPacket::PlayerCharmSync(charm_pkt);
     handler.handle_packet(&mut world, &pkt, 1);
 
     let expected = CharmState {
-        categories: [100, 0, S2cPlayerCharmSync::MAX_CHARM_SCORE, 777, 0],
+        categories: [100, 0, S2cPlayerCharmSync::MAX_CHARM_SCORE, 0, 0],
         total: S2cPlayerCharmSync::MAX_CHARM_SCORE,
         rank: S2cPlayerCharmSync::MAX_CHARM_RANK,
     };

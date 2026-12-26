@@ -2819,6 +2819,7 @@ impl DecodePacket for S2cMasterPrenticeSync {
 
 /// Server-to-client extended notification (`S2C 0x55`, Fixed 25 B).
 /// Legacy anchor: `z_unpacked.exe 0x004ec6b0 -> 0x00558950 -> 0x00602b50`.
+/// Forwards to `PIP_CHILD` anti-cheat IPC (`TODO(FEAT-11-04A)`); see `docs/evidence/s2c-opcode-and-opaque-tail-parity.md` §1 Claim 5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct S2cNotifyBig {
     pub data_16: [u8; 16],

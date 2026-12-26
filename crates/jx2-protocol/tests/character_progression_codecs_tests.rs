@@ -51,21 +51,23 @@ fn momentum_attr_sync_extracts_sub_0x32_and_ignores_others() {
 
 #[test]
 fn charm_sync_clamps_categories_total_and_rank_boundaries() {
-    let mut head = [0u8; 20];
-    let raw_cats = [123i32, -5, 200_000_000, 0, 99_999_999];
-    for (i, val) in raw_cats.into_iter().enumerate() {
-        head[i * 4..(i + 1) * 4].copy_from_slice(&val.to_le_bytes());
-    }
+    let values = [123i32, -5, 200_000_000];
+    let reserved = [0u8; 8];
 
     let cases = [
-        (-10i32, 0u32, (-1i32).to_le_bytes(), 0u32),
-        (200_000_000, 99_999_999, 12_345i32.to_le_bytes(), 9_999),
-        (55, 55, 7i32.to_le_bytes(), 7),
+        (-10i32, 0u32, -1i32, 0u32),
+        (200_000_000, 99_999_999, 12_345i32, 9_999),
+        (55, 55, 7i32, 7),
     ];
 
-    for (charm, expected_total, tail, expected_rank) in cases {
-        let pkt = S2cPlayerCharmSync { head, charm, tail };
-        assert_eq!(pkt.categories(), [123, 0, 99_999_999, 0, 99_999_999]);
+    for (charm, expected_total, tail_value, expected_rank) in cases {
+        let pkt = S2cPlayerCharmSync {
+            values,
+            reserved,
+            charm,
+            tail_value,
+        };
+        assert_eq!(pkt.categories(), [123, 0, 99_999_999, 0, 0]);
         assert_eq!(pkt.total(), expected_total);
         assert_eq!(pkt.rank(), expected_rank);
 
@@ -75,7 +77,7 @@ fn charm_sync_clamps_categories_total_and_rank_boundaries() {
 
         let decoded: S2cPlayerCharmSync = decode_bytes(&raw);
         assert_eq!(decoded, pkt);
-        assert_eq!(decoded.categories(), [123, 0, 99_999_999, 0, 99_999_999]);
+        assert_eq!(decoded.categories(), [123, 0, 99_999_999, 0, 0]);
         assert_eq!(decoded.total(), expected_total);
         assert_eq!(decoded.rank(), expected_rank);
     }
