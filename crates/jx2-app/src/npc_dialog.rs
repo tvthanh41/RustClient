@@ -126,6 +126,9 @@ enum ActiveNpcDialog {
         speaker_npc_id: Option<u32>,
         portrait_spr: Option<String>,
         pages: Vec<String>,
+        dw_param: u32,
+        b_callback: u8,
+        b_callback_sent: bool,
         page_index: usize,
     },
 }
@@ -201,13 +204,25 @@ impl NpcDialogState {
         self.open_talk_with_portrait(None, None, pages);
     }
 
-    /// Opens a sequential `Talk` page dialogue (`KUiInformation`) with optional speaker portrait.
-    #[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire speaker NPC & portrait SPR from GameSession::feed_network_frame
+    /// Opens a sequential `Talk` dialogue (`KUiInformation2`) with speaker portrait and zeroed callback metadata.
     pub fn open_talk_with_portrait(
         &mut self,
         speaker_npc_id: Option<u32>,
         portrait_spr: Option<String>,
         pages: Vec<String>,
+    ) {
+        self.open_talk_extended(speaker_npc_id, portrait_spr, pages, 0, 0);
+    }
+
+    /// Opens a sequential `Talk` dialogue (`S2C 0x28` `msg_type = 0`, `0x004be830`) with callback metadata.
+    /// See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §2.
+    pub fn open_talk_extended(
+        &mut self,
+        speaker_npc_id: Option<u32>,
+        portrait_spr: Option<String>,
+        pages: Vec<String>,
+        dw_param: u32,
+        b_callback: u8,
     ) {
         if pages.is_empty() {
             self.active = None;
@@ -216,6 +231,9 @@ impl NpcDialogState {
                 speaker_npc_id,
                 portrait_spr,
                 pages,
+                dw_param,
+                b_callback,
+                b_callback_sent: false,
                 page_index: 0,
             });
         }
@@ -402,17 +420,29 @@ impl NpcDialogState {
         Some(packet)
     }
 
-    /// Advances an active `Talk` dialogue by one page, or closes silently on the final page.
-    ///
-    /// Returns `true` if another page remains open, `false` if closed or not in `Talk`.
-    pub fn advance_talk(&mut self) -> bool {
+    /// Advances an active `Talk` dialogue by one page, or closes on the final page.
+    /// When `b_callback == 1`, emits one-shot 10-byte `C2S 0x55/0x01` (`param1 = 0`, `param2 = dw_param`,
+    /// `0x00650900 -> OperationRequest(0x14) -> 0x004bf1e0`). Normal closes emit `None`.
+    pub fn advance_talk_packet(&mut self) -> (bool, Option<ClientPacket>) {
+        let mut callback_pkt = None;
         let should_close = match self.active.as_mut() {
             Some(ActiveNpcDialog::Talk {
-                pages, page_index, ..
+                pages,
+                dw_param,
+                b_callback,
+                b_callback_sent,
+                page_index,
+                ..
             }) => {
                 if *page_index + 1 < pages.len() {
                     *page_index += 1;
-                    return true;
+                    return (true, None);
+                }
+                if *b_callback == 1 && !*b_callback_sent {
+                    *b_callback_sent = true;
+                    callback_pkt = Some(ClientPacket::Notify(C2sNotifyEnvelope::Big(
+                        C2sNotifyBig::say_select(0, *dw_param),
+                    )));
                 }
                 true
             }
@@ -421,7 +451,12 @@ impl NpcDialogState {
         if should_close {
             self.active = None;
         }
-        false
+        (false, callback_pkt)
+    }
+
+    /// Advances an active `Talk` dialogue by one page, or closes on the final page.
+    pub fn advance_talk(&mut self) -> bool {
+        self.advance_talk_packet().0
     }
 
     /// Closes active dialogue and countdown views locally with zero C2S packets (`0x0070c290`).

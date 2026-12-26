@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use jx2_app::{
-    is_within_npc_talk_range, ActiveNpcDialogView, CommonInputView, GameSession, NPC_TALK_RANGE_MPS,
+    is_within_npc_talk_range, ActiveNpcDialogView, CommonInputView, GameSession,
+    StringResourceTable, NPC_TALK_RANGE_MPS,
 };
 use jx2_nav::{AutoMoveState, MapRegionRect, ObstacleGrid};
 use jx2_protocol::npc::{
@@ -769,4 +770,80 @@ fn say_scroll_row_clamps_and_resets_on_new_dialog() {
         session.npc_dialog_view(),
         Some(ActiveNpcDialogView::Say { scroll_row: 0, .. })
     ));
+}
+
+#[test]
+fn scenario_11_s2c_0x28_talk_b_callback_emits_c2s_0x55_0x01_once() {
+    let (mut session, _camera) = setup_session();
+    let talk_cb = S2cPlayerShowChat::with_raw_bytes(0, 0x1122_3344, 0, 2, 1, b"P1|P2\0".to_vec());
+    assert!(feed_session_packet(
+        &mut session,
+        &ServerPacket::PlayerShowChat(talk_cb)
+    ));
+
+    // Advancing off page 1 keeps dialog open with zero outbound packets.
+    assert!(session.npc_dialog_advance_talk());
+    assert!(session.drain_outbound_packets().is_empty());
+
+    // Closing final page emits one 10-byte C2S 0x55/0x01 (param1 = 0, param2 = dw_param).
+    assert!(!session.npc_dialog_advance_talk());
+    assert_eq!(session.npc_dialog_view(), None);
+    let pkts = session.drain_outbound_packets();
+    assert_eq!(pkts.len(), 1);
+    let wire = encode_c2s(&pkts[0]);
+    assert_eq!(wire, [0x55, 0x01, 0, 0, 0, 0, 0x44, 0x33, 0x22, 0x11]);
+
+    // Calling advance again emits zero packets.
+    assert!(!session.npc_dialog_advance_talk());
+    assert!(session.drain_outbound_packets().is_empty());
+
+    // Talk with b_callback == 0 emits zero packets on final-page close.
+    let talk_no_cb = S2cPlayerShowChat::with_raw_bytes(0, 0x5566_7788, 0, 1, 0, b"Only\0".to_vec());
+    assert!(feed_session_packet(
+        &mut session,
+        &ServerPacket::PlayerShowChat(talk_no_cb)
+    ));
+    assert!(!session.npc_dialog_advance_talk());
+    assert_eq!(session.npc_dialog_view(), None);
+    assert!(session.drain_outbound_packets().is_empty());
+}
+
+#[test]
+fn scenario_12_s2c_0x28_say_and_talk_b_str_id_resolve_string_resources() {
+    let (mut session, _camera) = setup_session();
+    let table = StringResourceTable::from_tsv_bytes(
+        b"42\t0\tChoose path\n100\t0\tLine one\n200\t0\tLine two\n",
+    );
+    session.set_string_resources(table);
+
+    let talk_pkt = S2cPlayerShowChat::with_raw_bytes(0, 0, 1, 2, 0, b"100|200\0".to_vec());
+    assert!(feed_session_packet(
+        &mut session,
+        &ServerPacket::PlayerShowChat(talk_pkt)
+    ));
+    assert_eq!(
+        session.npc_dialog_view(),
+        Some(ActiveNpcDialogView::Talk {
+            pages: vec!["Line one".to_owned(), "Line two".to_owned()],
+            page_index: 0,
+        })
+    );
+
+    let say_payload = [42u32.to_le_bytes().as_slice(), b"Opt A|Opt B\0"].concat();
+    let say_pkt = S2cPlayerShowChat::with_raw_bytes(1, 0x99, 1, 2, 0, say_payload);
+    assert!(feed_session_packet(
+        &mut session,
+        &ServerPacket::PlayerShowChat(say_pkt)
+    ));
+    assert_eq!(
+        session.npc_dialog_view(),
+        Some(ActiveNpcDialogView::Say {
+            speaker_npc_id: None,
+            portrait_spr: None,
+            question: "Choose path".to_owned(),
+            options: vec!["Opt A".to_owned(), "Opt B".to_owned()],
+            selected_index: 0,
+            scroll_row: 0,
+        })
+    );
 }

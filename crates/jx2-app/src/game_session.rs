@@ -2718,9 +2718,14 @@ impl GameSession {
         Some(pkt)
     }
 
-    /// Advances an active `Talk` dialogue by one page or closes silently on the final page (0 packets).
+    /// Advances an active `Talk` dialogue by one page, or closes on the final page
+    /// (queuing one-shot `C2S 0x55/0x01` when `b_callback == 1`).
     pub fn npc_dialog_advance_talk(&mut self) -> bool {
-        self.npc_dialog.advance_talk()
+        let (still_open, callback_pkt) = self.npc_dialog.advance_talk_packet();
+        if let Some(pkt) = callback_pkt {
+            self.outbound_packets.push(pkt);
+        }
+        still_open
     }
 
     /// Closes active NPC dialogue locally without emitting any C2S packet (`0x0070c290`).
@@ -5142,25 +5147,64 @@ impl GameSession {
                 ok
             }
             ServerPacket::PlayerShowChat(p) => match p.as_dialog_view() {
-                Some(PlayerShowChatDialogView::Talk { pages, .. }) => {
-                    tracing::info!("NPC Talk dialog opened");
-                    self.npc_dialog.open_talk(pages);
+                Some(PlayerShowChatDialogView::Talk {
+                    pages,
+                    str_ids,
+                    dw_param,
+                    b_str_id,
+                    b_callback,
+                }) => {
+                    let resolved_pages = if b_str_id != 0 {
+                        pages
+                            .into_iter()
+                            .enumerate()
+                            .map(|(idx, raw)| {
+                                str_ids
+                                    .get(idx)
+                                    .copied()
+                                    .and_then(|id| u16::try_from(id).ok())
+                                    .and_then(|k| self.string_resources.get(k))
+                                    .map(str::to_owned)
+                                    .unwrap_or(raw)
+                            })
+                            .collect()
+                    } else {
+                        pages
+                    };
+                    let speaker_npc_id = self.npc_dialog.last_talk_npc_id();
+                    tracing::info!(dw_param, b_str_id, b_callback, "NPC Talk dialog opened");
+                    self.npc_dialog.open_talk_extended(
+                        speaker_npc_id,
+                        None,
+                        resolved_pages,
+                        dw_param,
+                        b_callback,
+                    );
                     true
                 }
                 Some(PlayerShowChatDialogView::Say {
                     dialog_param,
+                    str_id,
                     question,
                     options,
-                    ..
                 }) => {
-                    if !self.try_intercept_wayout_say(dialog_param, &question, &options) {
+                    let resolved_question = if str_id != 0 && question.is_empty() {
+                        u16::try_from(str_id)
+                            .ok()
+                            .and_then(|k| self.string_resources.get(k))
+                            .map(str::to_owned)
+                            .unwrap_or(question)
+                    } else {
+                        question
+                    };
+                    if !self.try_intercept_wayout_say(dialog_param, &resolved_question, &options) {
                         let speaker_npc_id = self.npc_dialog.last_talk_npc_id();
-                        tracing::info!(dialog_param, "NPC Say dialog opened");
+                        tracing::info!(dialog_param, str_id, "NPC Say dialog opened");
                         self.npc_dialog.open_say_standard(
                             speaker_npc_id,
                             None,
                             dialog_param,
-                            question,
+                            resolved_question,
                             options,
                         );
                     }
