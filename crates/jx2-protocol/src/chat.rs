@@ -701,6 +701,63 @@ pub enum S2cNewTongHandler {
     TotemMaterial {
         materials: [u32; 5],
     },
+    /// `0x0d` (`z_unpacked.exe 0x005a4110`, 42 B, CDC `0x60`/`0x28`).
+    Sub0dNotice {
+        param: u32,
+        name: String,
+    },
+    /// `0x12` (`z_unpacked.exe 0x005a4690`, 6 B, CDC `0x58`).
+    Sub12Notice,
+    /// `0x14` (`z_unpacked.exe 0x005a4710`, 38 B).
+    Sub14Name {
+        name: String,
+    },
+    /// `0x17` (`z_unpacked.exe 0x005a4880`, 38 B).
+    Sub17Title {
+        title: String,
+    },
+    /// `0x1a` (`z_unpacked.exe 0x005a4990`, 42 B).
+    Sub1aDutyTitle {
+        duty_id: u32,
+        title: String,
+    },
+    /// `0x1d` (`z_unpacked.exe 0x005a4d50`, 6 B).
+    Sub1dClear,
+    /// `0x20` (`z_unpacked.exe 0x005a4e40`, 38 B, CDC `0x60`/`0x28`).
+    Sub20Name {
+        name: String,
+    },
+    /// `0x24` (`z_unpacked.exe 0x005a4090`, 6 B, CDC `0x60`/`0x28`).
+    Sub24Notice,
+    /// `0x26` (`z_unpacked.exe 0x005a4f10`, 46 B, CDC `0x5a`).
+    Sub26Notice {
+        param1: u32,
+        name: String,
+        param2: u32,
+    },
+    /// `0x27` (`z_unpacked.exe 0x005a5a10`, 42 B, CDC `0x28`).
+    Sub27Notice {
+        name: String,
+        param: u32,
+    },
+    /// `0x29` (`z_unpacked.exe 0x005a56e0`, 70 B, CDC `0x28`).
+    Sub29Notice {
+        name_a: String,
+        name_b: String,
+    },
+    /// `0x2b` (`z_unpacked.exe 0x005a4a00`, 6 B, CDC `0x60`/`0x28`).
+    Sub2bNotice,
+    /// `0x2c` (`z_unpacked.exe 0x005a4aa0`, 6 B, CDC `0x60`/`0x28`).
+    Sub2cNotice,
+    /// `0x2d` (`z_unpacked.exe 0x005a4b50`, 41 B, CDC `0x65`).
+    Sub2dNotice {
+        name: String,
+        flags: [u8; 3],
+    },
+    /// `0x33` (`z_unpacked.exe 0x005a53d0`, 10 B, CDC `0x69`).
+    Sub33Notice {
+        param: u32,
+    },
     /// Binary-verified no-ops (`0x04` `0x5a3960`, `0x13` `0x5a46b0`, `0x21` `0x5a4ed0`, `0x22` `0x5a4ef0`, `0x23` `0x5a3980`).
     BinaryNoOp {
         sub_cmd: u8,
@@ -740,6 +797,21 @@ impl S2cNewTongHandler {
     pub const REMOVE_DUTY_AGENT_SUB: u8 = 0x18;
     pub const TOTEM_SUB: u8 = 0x30;
     pub const TOTEM_MATERIAL_SUB: u8 = 0x36;
+    pub const SUB_0D: u8 = 0x0d;
+    pub const SUB_12: u8 = 0x12;
+    pub const SUB_14: u8 = 0x14;
+    pub const SUB_17: u8 = 0x17;
+    pub const SUB_1A: u8 = 0x1a;
+    pub const SUB_1D: u8 = 0x1d;
+    pub const SUB_20: u8 = 0x20;
+    pub const SUB_24: u8 = 0x24;
+    pub const SUB_26: u8 = 0x26;
+    pub const SUB_27: u8 = 0x27;
+    pub const SUB_29: u8 = 0x29;
+    pub const SUB_2B: u8 = 0x2b;
+    pub const SUB_2C: u8 = 0x2c;
+    pub const SUB_2D: u8 = 0x2d;
+    pub const SUB_33: u8 = 0x33;
     pub const BINARY_NOOP_SUBS: [u8; 5] = [0x04, 0x13, 0x21, 0x22, 0x23];
     pub const MIN_SIZE: usize = 6;
     pub const MAX_SIZE: usize = 8192;
@@ -1019,6 +1091,80 @@ impl EncodePacket for S2cNewTongHandler {
                     writer.write_u32_le(val);
                 }
             }
+            Self::Sub12Notice => {
+                encode_empty_sub(writer, Self::OPCODE, Self::SUB_12, Self::MAX_SIZE)?
+            }
+            Self::Sub1dClear => {
+                encode_empty_sub(writer, Self::OPCODE, Self::SUB_1D, Self::MAX_SIZE)?
+            }
+            Self::Sub24Notice => {
+                encode_empty_sub(writer, Self::OPCODE, Self::SUB_24, Self::MAX_SIZE)?
+            }
+            Self::Sub2bNotice => {
+                encode_empty_sub(writer, Self::OPCODE, Self::SUB_2B, Self::MAX_SIZE)?
+            }
+            Self::Sub2cNotice => {
+                encode_empty_sub(writer, Self::OPCODE, Self::SUB_2C, Self::MAX_SIZE)?
+            }
+            Self::Sub33Notice { param } => {
+                encode_u32_sub(writer, Self::OPCODE, Self::SUB_33, *param, Self::MAX_SIZE)?
+            }
+            Self::Sub14Name { name } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 38, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::SUB_14);
+                writer.write_fixed_tcvn3_str(name, CHAR_NAME_LEN);
+            }
+            Self::Sub17Title { title } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 38, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::SUB_17);
+                writer.write_fixed_tcvn3_str(title, CHAR_NAME_LEN);
+            }
+            Self::Sub20Name { name } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 38, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::SUB_20);
+                writer.write_fixed_tcvn3_str(name, CHAR_NAME_LEN);
+            }
+            Self::Sub0dNotice { param, name } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 42, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::SUB_0D);
+                writer.write_u32_le(*param);
+                writer.write_fixed_tcvn3_str(name, CHAR_NAME_LEN);
+            }
+            Self::Sub1aDutyTitle { duty_id, title } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 42, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::SUB_1A);
+                writer.write_u32_le(*duty_id);
+                writer.write_fixed_tcvn3_str(title, CHAR_NAME_LEN);
+            }
+            Self::Sub27Notice { name, param } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 42, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::SUB_27);
+                writer.write_fixed_tcvn3_str(name, CHAR_NAME_LEN);
+                writer.write_u32_le(*param);
+            }
+            Self::Sub26Notice {
+                param1,
+                name,
+                param2,
+            } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 46, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::SUB_26);
+                writer.write_u32_le(*param1);
+                writer.write_fixed_tcvn3_str(name, CHAR_NAME_LEN);
+                writer.write_u32_le(*param2);
+            }
+            Self::Sub29Notice { name_a, name_b } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 70, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::SUB_29);
+                writer.write_fixed_tcvn3_str(name_a, CHAR_NAME_LEN);
+                writer.write_fixed_tcvn3_str(name_b, CHAR_NAME_LEN);
+            }
+            Self::Sub2dNotice { name, flags } => {
+                writer.write_s2c_variable_u32_header(Self::OPCODE, 41, Some(Self::MAX_SIZE))?;
+                writer.write_u8(Self::SUB_2D);
+                writer.write_fixed_tcvn3_str(name, CHAR_NAME_LEN);
+                writer.write_fixed_array(*flags);
+            }
             Self::BinaryNoOp { sub_cmd, payload } => {
                 writer.write_s2c_variable_u32_header(
                     Self::OPCODE,
@@ -1288,6 +1434,93 @@ impl DecodePacket for S2cNewTongHandler {
                         reader.read_u32_le()?,
                         reader.read_u32_le()?,
                     ],
+                })
+            }
+            Self::SUB_0D => {
+                check_exact_len(Self::OPCODE, 42, total_len)?;
+                Ok(Self::Sub0dNotice {
+                    param: reader.read_u32_le()?,
+                    name: reader.read_fixed_tcvn3_str(CHAR_NAME_LEN)?,
+                })
+            }
+            Self::SUB_12 => {
+                check_exact_len(Self::OPCODE, 6, total_len)?;
+                Ok(Self::Sub12Notice)
+            }
+            Self::SUB_14 => {
+                check_exact_len(Self::OPCODE, 38, total_len)?;
+                Ok(Self::Sub14Name {
+                    name: reader.read_fixed_tcvn3_str(CHAR_NAME_LEN)?,
+                })
+            }
+            Self::SUB_17 => {
+                check_exact_len(Self::OPCODE, 38, total_len)?;
+                Ok(Self::Sub17Title {
+                    title: reader.read_fixed_tcvn3_str(CHAR_NAME_LEN)?,
+                })
+            }
+            Self::SUB_1A => {
+                check_exact_len(Self::OPCODE, 42, total_len)?;
+                Ok(Self::Sub1aDutyTitle {
+                    duty_id: reader.read_u32_le()?,
+                    title: reader.read_fixed_tcvn3_str(CHAR_NAME_LEN)?,
+                })
+            }
+            Self::SUB_1D => {
+                check_exact_len(Self::OPCODE, 6, total_len)?;
+                Ok(Self::Sub1dClear)
+            }
+            Self::SUB_20 => {
+                check_exact_len(Self::OPCODE, 38, total_len)?;
+                Ok(Self::Sub20Name {
+                    name: reader.read_fixed_tcvn3_str(CHAR_NAME_LEN)?,
+                })
+            }
+            Self::SUB_24 => {
+                check_exact_len(Self::OPCODE, 6, total_len)?;
+                Ok(Self::Sub24Notice)
+            }
+            Self::SUB_26 => {
+                check_exact_len(Self::OPCODE, 46, total_len)?;
+                Ok(Self::Sub26Notice {
+                    param1: reader.read_u32_le()?,
+                    name: reader.read_fixed_tcvn3_str(CHAR_NAME_LEN)?,
+                    param2: reader.read_u32_le()?,
+                })
+            }
+            Self::SUB_27 => {
+                check_exact_len(Self::OPCODE, 42, total_len)?;
+                Ok(Self::Sub27Notice {
+                    name: reader.read_fixed_tcvn3_str(CHAR_NAME_LEN)?,
+                    param: reader.read_u32_le()?,
+                })
+            }
+            Self::SUB_29 => {
+                check_exact_len(Self::OPCODE, 70, total_len)?;
+                Ok(Self::Sub29Notice {
+                    name_a: reader.read_fixed_tcvn3_str(CHAR_NAME_LEN)?,
+                    name_b: reader.read_fixed_tcvn3_str(CHAR_NAME_LEN)?,
+                })
+            }
+            Self::SUB_2B => {
+                check_exact_len(Self::OPCODE, 6, total_len)?;
+                Ok(Self::Sub2bNotice)
+            }
+            Self::SUB_2C => {
+                check_exact_len(Self::OPCODE, 6, total_len)?;
+                Ok(Self::Sub2cNotice)
+            }
+            Self::SUB_2D => {
+                check_exact_len(Self::OPCODE, 41, total_len)?;
+                Ok(Self::Sub2dNotice {
+                    name: reader.read_fixed_tcvn3_str(CHAR_NAME_LEN)?,
+                    flags: reader.read_fixed_array::<3>()?,
+                })
+            }
+            Self::SUB_33 => {
+                check_exact_len(Self::OPCODE, 10, total_len)?;
+                Ok(Self::Sub33Notice {
+                    param: reader.read_u32_le()?,
                 })
             }
             0x04 | 0x13 | 0x21 | 0x22 | 0x23 => Ok(Self::BinaryNoOp {
