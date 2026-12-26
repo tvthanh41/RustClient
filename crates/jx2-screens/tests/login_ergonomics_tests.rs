@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use jx2_app::config::AppConfig;
-use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::connect_info::LEGACY_CONNECT_INFO_HASH;
 use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost};
 use jx2_screens::login::{
@@ -39,12 +39,12 @@ fn sample_realms() -> Vec<RealmEntry> {
         RealmEntry {
             id: "r1".to_string(),
             name: "REALM ONE".to_string(),
-            addr: "127.0.0.1:0".parse().expect("addr"),
+            addr: ServerEndpoint::new("127.0.0.1", 0),
         },
         RealmEntry {
             id: "r2".to_string(),
             name: "REALM TWO".to_string(),
-            addr: "127.0.0.1:0".parse().expect("addr"),
+            addr: ServerEndpoint::new("127.0.0.1", 0),
         },
     ]
 }

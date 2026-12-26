@@ -1,10 +1,9 @@
 use std::fs;
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use jx2_app::config::AppConfig;
-use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::host::ScreenHost;
 use jx2_screens::install_root::{
     game_serv_port, load_login_catalog, load_login_realms, parse_connectings_catalog,
@@ -249,7 +248,7 @@ Count=99
 3_Address=10.0.0.3
 4_Title=Missing Addr
 5_Title=Invalid Addr
-5_Address=not-an-ip
+5_Address=bad host
 6_Title=Keep <tag> Untouched
 6_Address=10.0.0.6
 "#;
@@ -259,32 +258,32 @@ Count=99
         RealmEntry {
             id: "region_0_0".to_string(),
             name: "Shiina Eopi".to_string(),
-            addr: "192.168.45.130:32489".parse::<SocketAddr>().unwrap(),
+            addr: ServerEndpoint::new("192.168.45.130", 32489),
         },
         RealmEntry {
             id: "region_0_2".to_string(),
             name: "Second Realm".to_string(),
-            addr: "10.0.0.2:32489".parse::<SocketAddr>().unwrap(),
+            addr: ServerEndpoint::new("10.0.0.2", 32489),
         },
         RealmEntry {
             id: "region_0_3".to_string(),
             name: "10.0.0.3".to_string(),
-            addr: "10.0.0.3:32489".parse::<SocketAddr>().unwrap(),
+            addr: ServerEndpoint::new("10.0.0.3", 32489),
         },
         RealmEntry {
             id: "region_0_6".to_string(),
             name: "Keep <tag> Untouched".to_string(),
-            addr: "10.0.0.6:32489".parse::<SocketAddr>().unwrap(),
+            addr: ServerEndpoint::new("10.0.0.6", 32489),
         },
         RealmEntry {
             id: "region_0_10".to_string(),
             name: "Tenth Realm".to_string(),
-            addr: "10.0.0.10:40010".parse::<SocketAddr>().unwrap(),
+            addr: ServerEndpoint::new("10.0.0.10", 40010),
         },
         RealmEntry {
             id: "region_10_0".to_string(),
             name: "Region Ten".to_string(),
-            addr: "10.10.0.1:32489".parse::<SocketAddr>().unwrap(),
+            addr: ServerEndpoint::new("10.10.0.1", 32489),
         },
     ];
     assert_eq!(realms, expected);
@@ -315,12 +314,12 @@ fn load_login_realms_reads_disk_connectings_honors_bishop_addr_and_localhost_fal
             RealmEntry {
                 id: "region_0_0".to_string(),
                 name: "Primary".to_string(),
-                addr: "192.168.45.130:33333".parse().unwrap(),
+                addr: ServerEndpoint::new("192.168.45.130", 33333),
             },
             RealmEntry {
                 id: "region_0_1".to_string(),
                 name: "Secondary".to_string(),
-                addr: "10.0.0.2:33333".parse().unwrap(),
+                addr: ServerEndpoint::new("10.0.0.2", 33333),
             },
         ]
     );
@@ -333,12 +332,12 @@ fn load_login_realms_reads_disk_connectings_honors_bishop_addr_and_localhost_fal
             RealmEntry {
                 id: "env".to_string(),
                 name: "LOCAL REALM".to_string(),
-                addr: "192.168.45.130:33333".parse().unwrap(),
+                addr: ServerEndpoint::new("192.168.45.130", 33333),
             },
             RealmEntry {
                 id: "region_0_1".to_string(),
                 name: "Secondary".to_string(),
-                addr: "10.0.0.2:33333".parse().unwrap(),
+                addr: ServerEndpoint::new("10.0.0.2", 33333),
             },
         ]
     );
@@ -350,13 +349,13 @@ fn load_login_realms_reads_disk_connectings_honors_bishop_addr_and_localhost_fal
         InstallRoot::resolve(Some(empty_root), None, None, temp.path().to_path_buf());
     let default_config = AppConfig::default();
     assert_eq!(game_serv_port(&default_config), DEFAULT_GAME_SERV_PORT);
-    let fallback_realms = load_login_realms(&empty_install, &default_config, Some("invalid"));
+    let fallback_realms = load_login_realms(&empty_install, &default_config, Some("bad host"));
     assert_eq!(
         fallback_realms,
         vec![RealmEntry {
             id: "local".to_string(),
             name: "LOCAL REALM".to_string(),
-            addr: SocketAddr::from(([127, 0, 0, 1], DEFAULT_GAME_SERV_PORT)),
+            addr: ServerEndpoint::new("127.0.0.1", DEFAULT_GAME_SERV_PORT),
         }]
     );
 }
@@ -418,12 +417,12 @@ Count=4
                 RealmEntry {
                     id: "region_0_0".to_string(),
                     name: "Bạch Hổ".to_string(),
-                    addr: "192.168.45.130:32489".parse().unwrap(),
+                    addr: ServerEndpoint::new("192.168.45.130", 32489),
                 },
                 RealmEntry {
                     id: "region_0_2".to_string(),
                     name: "Thanh Long".to_string(),
-                    addr: "10.0.0.2:40002".parse().unwrap(),
+                    addr: ServerEndpoint::new("10.0.0.2", 40002),
                 },
             ],
         }
@@ -436,7 +435,7 @@ Count=4
             servers: vec![RealmEntry {
                 id: "region_1_0".to_string(),
                 name: "Phục Hổ".to_string(),
-                addr: "10.0.1.1:32489".parse().unwrap(),
+                addr: ServerEndpoint::new("10.0.1.1", 32489),
             }],
         }
     );
@@ -451,7 +450,7 @@ Count=4
                 entry: RealmEntry {
                     id: "region_0_2".to_string(),
                     name: "Máy Chủ Nổi Bật".to_string(),
-                    addr: "10.0.0.2:40002".parse().unwrap(),
+                    addr: ServerEndpoint::new("10.0.0.2", 40002),
                 },
             },
             TopServerEntry {
@@ -460,7 +459,7 @@ Count=4
                 entry: RealmEntry {
                     id: "region_1_0".to_string(),
                     name: "Phục Hổ".to_string(),
-                    addr: "10.0.1.1:32489".parse().unwrap(),
+                    addr: ServerEndpoint::new("10.0.1.1", 32489),
                 },
             },
         ]
@@ -478,12 +477,12 @@ fn realm_catalog_from_flat_wraps_single_default_region_and_round_trips() {
         RealmEntry {
             id: "r0".to_string(),
             name: "Alpha".to_string(),
-            addr: "127.0.0.1:32489".parse().unwrap(),
+            addr: ServerEndpoint::new("127.0.0.1", 32489),
         },
         RealmEntry {
             id: "r1".to_string(),
             name: "Beta".to_string(),
-            addr: "127.0.0.1:32490".parse().unwrap(),
+            addr: ServerEndpoint::new("127.0.0.1", 32490),
         },
     ];
     let catalog = RealmCatalog::from_flat(realms.clone());
@@ -532,7 +531,7 @@ Count=1
     assert_eq!(disk_catalog.regions[0].servers[0].name, "Bạch Hổ");
     assert_eq!(
         disk_catalog.regions[0].servers[0].addr,
-        "192.168.45.130:33333".parse::<SocketAddr>().unwrap()
+        ServerEndpoint::new("192.168.45.130", 33333)
     );
     assert_eq!(disk_catalog.top_servers.len(), 1);
     assert_eq!(
@@ -553,12 +552,12 @@ Count=1
             RealmEntry {
                 id: "env".to_string(),
                 name: "LOCAL REALM".to_string(),
-                addr: "192.168.45.130:33333".parse().unwrap(),
+                addr: ServerEndpoint::new("192.168.45.130", 33333),
             },
             RealmEntry {
                 id: "region_0_1".to_string(),
                 name: "Thanh Long".to_string(),
-                addr: "10.0.0.2:33333".parse().unwrap(),
+                addr: ServerEndpoint::new("10.0.0.2", 33333),
             },
         ]
     );
@@ -571,13 +570,61 @@ Count=1
     fs::create_dir_all(&empty_root).unwrap();
     let empty_install =
         InstallRoot::resolve(Some(empty_root), None, None, temp.path().to_path_buf());
-    let fallback = load_login_catalog(&empty_install, &AppConfig::default(), Some("invalid"));
+    let fallback = load_login_catalog(&empty_install, &AppConfig::default(), Some("bad host"));
     assert_eq!(
         fallback,
         RealmCatalog::from_flat(vec![RealmEntry {
             id: "local".to_string(),
             name: "LOCAL REALM".to_string(),
-            addr: SocketAddr::from(([127, 0, 0, 1], DEFAULT_GAME_SERV_PORT)),
+            addr: ServerEndpoint::new("127.0.0.1", DEFAULT_GAME_SERV_PORT),
         }])
+    );
+}
+
+#[test]
+fn parse_connectings_and_bishop_addr_accept_dns_hostnames_and_ipv6() {
+    let ini = "\
+[Region_0]
+0_Title=DNS With Port
+0_Address=game.example.test:32489
+1_Title=Bare DNS
+1_Address=bare.example.test
+2_Title=IPv6 Loopback
+2_Address=[::1]:40001
+3_Title=Bare IPv4
+3_Address=192.168.45.130
+4_Title=Bad Whitespace
+4_Address=bad host
+5_Title=Empty Host
+5_Address=:32489
+";
+    let realms = parse_connectings_ini(ini, 32489);
+    assert_eq!(realms.len(), 4);
+    assert_eq!(
+        realms[0].addr,
+        ServerEndpoint::new("game.example.test", 32489)
+    );
+    assert_eq!(realms[0].addr.to_string(), "game.example.test:32489");
+    assert_eq!(
+        realms[1].addr,
+        ServerEndpoint::new("bare.example.test", 32489)
+    );
+    assert_eq!(realms[2].addr, ServerEndpoint::new("::1", 40001));
+    assert_eq!(realms[2].addr.to_string(), "[::1]:40001");
+    assert_eq!(realms[3].addr, ServerEndpoint::new("192.168.45.130", 32489));
+
+    let temp = TempDirGuard::new("dns_bishop_addr");
+    let empty_root = temp.path().join("empty");
+    fs::create_dir_all(&empty_root).unwrap();
+    let empty_install =
+        InstallRoot::resolve(Some(empty_root), None, None, temp.path().to_path_buf());
+    let catalog = load_login_catalog(
+        &empty_install,
+        &AppConfig::default(),
+        Some("localhost:32489"),
+    );
+    assert_eq!(
+        catalog.regions[0].servers[0].addr,
+        ServerEndpoint::new("localhost", 32489)
     );
 }

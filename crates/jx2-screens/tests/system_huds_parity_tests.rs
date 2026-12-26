@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::net::SocketAddr;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -10,7 +9,7 @@ use jx2_protocol::{
     ProtocolDispatcher, S2cAntiAddictionSync, S2cCountDownDialog, S2cOpenUiSync, S2cSyncWorld,
     S2cUiNoticeSync, ServerPacket,
 };
-use jx2_screens::bishop_session::{RealmCatalog, RealmEntry, RealmRegion};
+use jx2_screens::bishop_session::{RealmCatalog, RealmEntry, RealmRegion, ServerEndpoint};
 use jx2_screens::connect_info::{
     bind_legacy_connect_info_widgets, ConnectInfoStage, LEGACY_CONNECT_INFO_HASH,
     SCRIPT_CONNECT_INFO_ACTIVE, SCRIPT_CONNECT_INFO_CONTINUE, SCRIPT_CONNECT_INFO_UNLOCK,
@@ -403,7 +402,7 @@ fn login_recent_realms_capped_to_seven_and_empty_disconnect_fixed() {
         .map(|i| RealmEntry {
             id: format!("r{i}"),
             name: format!("Realm {i}"),
-            addr: SocketAddr::from(([127, 0, 0, 1], 5000 + i as u16)),
+            addr: ServerEndpoint::new("127.0.0.1", 5000 + i as u16),
         })
         .collect();
     let catalog = RealmCatalog {

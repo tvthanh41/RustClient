@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 156 | 100 | 0 | 56 |
+| 156 | 101 | 0 | 55 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -158,7 +158,7 @@
 | [TASK-15-47-01](Task-15-47-01.md) | Decouple Options Master/SFX Buses, Rewire Legacy Sound Buttons & Add Ambient Controls (`Origin: R-16B`) | [x] Completed | — |
 | [TASK-15-47-02](Task-15-47-02.md) | Wire Weather/Game Audio Events, Thunder Flares, UI Hover/Click Slots & Multi-Track Title BGM (`Origin: R-16B`) | [x] Completed | [TASK-15-47-01](Task-15-47-01.md) |
 | [TASK-15-47-03](Task-15-47-03.md) | Track Live Looping Voice IDs in `WorldAudioDirector` for Per-Voice Position Updates and Stops (`Origin: R-16B`) | [ ] Planned | [TASK-09-05](../FEAT-09/Task-09-05.md), [TASK-15-47-02](Task-15-47-02.md) |
-| [TASK-15-48-01](Task-15-48-01.md) | Wire DNS `ServerEndpoint` & `SessionSecurityMode` in Login Catalog, Bishop & GameServer Transport (`Origin: R-18A`) | [ ] Planned | [TASK-04-07-01](../FEAT-04/Task-04-07-01.md), [TASK-04-07-02](../FEAT-04/Task-04-07-02.md) |
+| [TASK-15-48-01](Task-15-48-01.md) | Wire DNS `ServerEndpoint` & `SessionSecurityMode` in Login Catalog, Bishop & GameServer Transport (`Origin: R-18A`) | [x] Completed | [TASK-04-07-01](../FEAT-04/Task-04-07-01.md), [TASK-04-07-02](../FEAT-04/Task-04-07-02.md) |
 | [TASK-15-48-02](Task-15-48-02.md) | Wire PAK-Backed `KUiLogo` Boot Splash & `KUiLoading` World-Entry Overlay (`Origin: R-18A`) | [ ] Planned | [TASK-15-48-01](Task-15-48-01.md), [TASK-06-08-04](../FEAT-06/Task-06-08-04.md) |
 | [TASK-15-48-03](Task-15-48-03.md) | Wire Bishop 2FA (`KUiInputDynamicPassword`) & AntiPlug (`KUiAntiPlug` -> `C2S 0x49`) (`Origin: R-18A`) | [ ] Planned | [TASK-15-48-02](Task-15-48-02.md) |
 | [TASK-15-48-04](Task-15-48-04.md) | Add GameServer Receive-Idle Timeout & `KUiConnectInfo` World-Disconnect Modal (`Origin: R-18A`) | [ ] Planned | [TASK-15-48-03](Task-15-48-03.md) |

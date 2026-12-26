@@ -14,7 +14,7 @@ use jx2_protocol::bishop::{
     BISHOP_OPCODE_ROLE_LIST, BISHOP_ROLE_ENTRY_SIZE, BISHOP_ROLE_LIST_HEADER_SIZE,
     BISHOP_ROLE_NAME_SIZE,
 };
-use jx2_screens::bishop_session::{auth_error_info_string_id, RealmEntry};
+use jx2_screens::bishop_session::{auth_error_info_string_id, RealmEntry, ServerEndpoint};
 use jx2_screens::connect_info::{
     LEGACY_CONNECT_INFO_HASH, SCRIPT_CONNECT_INFO_CANCEL, SCRIPT_CONNECT_INFO_CONFIRM,
 };
@@ -493,7 +493,7 @@ fn empty_credentials_auth_failed_and_cancel_route_through_connect_info_preservin
     let realms = vec![RealmEntry {
         id: "r1".to_string(),
         name: "TestRealm 1".to_string(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
 
     let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
@@ -686,7 +686,7 @@ fn enter_game_without_world_bootstrap_shows_error_confirm_and_restores_role_sele
     let realms = vec![RealmEntry {
         id: "r1".to_string(),
         name: "TestRealm 1".to_string(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
 
     // Intentionally omit `set_world_bootstrap` so EnterGameInfo hits `world_bootstrap == None`.
@@ -833,7 +833,7 @@ fn enter_submit_blurs_hidden_login_edit_so_input_cannot_bleed_behind_connect_inf
     let realms = vec![RealmEntry {
         id: "r1".to_string(),
         name: "TestRealm 1".to_string(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
 
     let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
@@ -1041,7 +1041,7 @@ fn creating_role_cancel_disconnects_bishop_and_returns_to_login() {
     let realms = vec![RealmEntry {
         id: "r1".to_string(),
         name: "TestRealm 1".to_string(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
 
     let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
@@ -1228,7 +1228,7 @@ fn real_pak_connect_info_centers_box_text_and_solo_cancel_across_resolutions() {
     let realms = vec![RealmEntry {
         id: "r1".to_string(),
         name: "TestRealm 1".to_string(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
 
     let mut host = ScreenHost::with_login_and_paks((1024, 768), realms, None, source)

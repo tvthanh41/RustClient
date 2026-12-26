@@ -28,7 +28,7 @@ use jx2_protocol::social::{C2sNotify, C2sNotifyEnvelope, S2cPlayerShowChat};
 use jx2_protocol::{C2sExtendChat, ClientPacket, ProtocolDispatcher, ServerPacket};
 use jx2_render::coords::RegionCoord;
 use jx2_render::map_data::ObstacleKind;
-use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::host::{startup_fonts, world_item_layouts, ScreenHost, WorldBootstrap};
 use jx2_screens::login::LOGIN_SCREEN_HASH;
 use jx2_screens::role_select::ROLE_SELECT_HASH;
@@ -871,7 +871,7 @@ fn connected_tick_flushes_outbound_packets_after_tick_and_return_to_login_resets
     let realms = vec![RealmEntry {
         id: "r1".to_string(),
         name: "TestRealm".to_string(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
     let mut host = ScreenHost::with_login(VIEWPORT, realms, None).expect("login host");
     host.set_audio_engine(Rc::clone(&audio), Some(&audio_vfs));

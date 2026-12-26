@@ -14,7 +14,7 @@ use jx2_protocol::{
     BISHOP_ROLE_FLAG_FROZEN, BISHOP_ROLE_FLAG_PENDING_DELETE, BISHOP_ROLE_LIST_HEADER_SIZE,
     BISHOP_ROLE_NAME_SIZE, ROUTE_NAMES_VI,
 };
-use jx2_screens::bishop_session::{BishopEvent, BishopSession, RealmEntry};
+use jx2_screens::bishop_session::{BishopEvent, BishopSession, RealmEntry, ServerEndpoint};
 use jx2_screens::connect_info::{InfoStringTable, LEGACY_CONNECT_INFO_HASH};
 use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost};
 use jx2_screens::login::{LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
@@ -620,7 +620,11 @@ fn create_role_wire_packet_carries_selected_body_type() {
     let (addr, create_rx) = spawn_body_type_peer(&rt);
 
     let mut session = BishopSession::new().expect("bishop session");
-    session.submit_login(addr, "tester".into(), "pass123".into());
+    session.submit_login(
+        ServerEndpoint::from(addr),
+        "tester".into(),
+        "pass123".into(),
+    );
 
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut ready = false;
@@ -957,7 +961,7 @@ fn frozen_role_enter_opens_connect_info_41_and_sends_zero_c2s_0x23() {
     let realms = vec![RealmEntry {
         id: "r1".to_string(),
         name: "TestRealm 1".to_string(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
 
     let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
@@ -1105,7 +1109,7 @@ fn level_text_is_two_lines_above_login_time() {
     let realms = vec![RealmEntry {
         id: "r1".to_string(),
         name: "TestRealm 1".to_string(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
 
     let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)

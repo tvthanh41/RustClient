@@ -21,7 +21,7 @@ use jx2_protocol::{
     CombatStatusPayload, ProtocolDispatcher, S2cCombatStatus, S2cNpcTagValueSync, S2cSyncWorld,
     ServerPacket,
 };
-use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::host::{
     bind_legacy_role_status_widgets, format_status_remaining_time, open_legacy_sprite_source,
     prepare_legacy_role_status_layout, world_item_layouts, ScreenHost, WorldBootstrap,
@@ -911,7 +911,7 @@ fn real_client_world_entry_opens_normalizes_and_renders_role_status_hud() {
     let realms = vec![RealmEntry {
         id: "r1".into(),
         name: "TestRealm".into(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
 
     let metrics = FixedMetrics { per_char: 7 };

@@ -11,7 +11,7 @@ use jx2_protocol::bishop::{
     BISHOP_OPCODE_CREATE_ROLE_RESULT, BISHOP_OPCODE_ENTER_GAME, BISHOP_OPCODE_LOGIN,
     BISHOP_OPCODE_ROLE_LIST, BISHOP_ROLE_LIST_HEADER_SIZE,
 };
-use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::host::{startup_fonts, ScreenHost};
 use jx2_screens::login::LOGIN_SCREEN_HASH;
 use jx2_screens::role_select::{CREATE_ROLE_HASH, ROLE_SELECT_HASH};
@@ -307,7 +307,7 @@ fn login_to_role_select(addr: SocketAddr, metrics: &FontMetrics<'_>) -> ScreenHo
     let realms = vec![RealmEntry {
         id: "r1".to_string(),
         name: "TEST REALM".to_string(),
-        addr,
+        addr: ServerEndpoint::from(addr),
     }];
     let mut host = ScreenHost::with_login((800, 600), realms, None).expect("with_login");
     assert!(has_screen(&host, LOGIN_SCREEN_HASH));

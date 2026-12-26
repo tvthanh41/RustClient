@@ -1311,6 +1311,7 @@ impl LoginScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bishop_session::ServerEndpoint;
     use jx2_ui::widgets::MemoryClipboard;
     use jx2_ui::{DawnUiShell, LayoutLoader};
 
@@ -1325,7 +1326,7 @@ mod tests {
             .map(|i| RealmEntry {
                 id: format!("r{i}"),
                 name: format!("Realm {i}"),
-                addr: "127.0.0.1:5000".parse().unwrap(),
+                addr: ServerEndpoint::new("127.0.0.1", 5000),
             })
             .collect();
         let catalog = RealmCatalog {

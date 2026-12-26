@@ -1,7 +1,8 @@
-use std::net::SocketAddr;
 use std::path::Path;
 
-use jx2_screens::bishop_session::{RealmCatalog, RealmEntry, RealmRegion, TopServerEntry};
+use jx2_screens::bishop_session::{
+    RealmCatalog, RealmEntry, RealmRegion, ServerEndpoint, TopServerEntry,
+};
 use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost};
 use jx2_screens::login::{
     grid_cell_rect, LoginScreen, RealmClickOutcome, DOUBLE_CLICK_MS, LEGACY_LOGIN_HASH,
@@ -30,7 +31,7 @@ fn sample_entry(id: &str, name: &str, port: u16) -> RealmEntry {
     RealmEntry {
         id: id.to_string(),
         name: name.to_string(),
-        addr: SocketAddr::from(([127, 0, 0, 1], port)),
+        addr: ServerEndpoint::new("127.0.0.1", port),
     }
 }
 

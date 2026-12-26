@@ -22,7 +22,7 @@ use jx2_protocol::{
     C2sExtendChat, C2sTradeCmd, ClientPacket, ProtocolDispatcher, S2cNpcMinSync,
     S2cPlayerNormalSync, S2cSyncWorld, S2cTeamSync, ServerPacket, TeamSubCmd,
 };
-use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::host::{
     bind_legacy_gather_progress_widgets, bind_legacy_interactive_bar_widgets,
     bind_legacy_system_status_widgets, draw_gather_progress_overlay, open_legacy_sprite_source,
@@ -933,7 +933,7 @@ fn real_pak_world_entry_opens_system_status_and_hides_gather_progress() {
     let realms = vec![RealmEntry {
         id: "r1".into(),
         name: "Kinh Đô".into(),
-        addr: bishop_addr,
+        addr: ServerEndpoint::from(bishop_addr),
     }];
 
     let metrics = FixedMetrics { per_char: 7 };

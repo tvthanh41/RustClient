@@ -36,7 +36,7 @@ use jx2_protocol::{
     ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cBoxOperationSync, S2cExchangeMoney,
     S2cItemMoved, S2cItemSync, S2cOpenStoreBoxSync, S2cPlayerShowChat, S2cSyncWorld, ServerPacket,
 };
-use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::host::{
     startup_fonts, ScreenHost, WorldBootstrap, LEGACY_STORAGE_PANEL_HASH,
     LEGACY_STORAGE_PW_ASK_HASH,
@@ -478,7 +478,7 @@ impl ConnectedWorldHarness {
         let realms = vec![RealmEntry {
             id: "r1".to_string(),
             name: "TEST REALM".to_string(),
-            addr: bishop_addr,
+            addr: ServerEndpoint::from(bishop_addr),
         }];
         let mut host = ScreenHost::with_login(VIEWPORT, realms, None).expect("with_login");
         host.set_world_bootstrap(WorldBootstrap {

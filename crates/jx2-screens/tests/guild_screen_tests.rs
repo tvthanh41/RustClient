@@ -19,7 +19,7 @@ use jx2_protocol::bishop::{
 use jx2_protocol::game_login::{GAME_LOGIN_BODY_SIZE, GAME_LOGIN_OPCODE};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{ProtocolDispatcher, S2cSyncWorld, ServerPacket};
-use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::host::{startup_fonts, world_item_layouts, ScreenHost, WorldBootstrap};
 use jx2_screens::role_select::ROLE_SELECT_HASH;
 use jx2_social::GuildPanelView;
@@ -626,7 +626,7 @@ impl ConnectedWorldHarness {
         let realms = vec![RealmEntry {
             id: "r1".to_string(),
             name: "TEST REALM".to_string(),
-            addr: bishop_addr,
+            addr: ServerEndpoint::from(bishop_addr),
         }];
         let mut host = ScreenHost::with_login(VIEWPORT, realms, None).expect("with_login");
         host.set_world_bootstrap(WorldBootstrap {

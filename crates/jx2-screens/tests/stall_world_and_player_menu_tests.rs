@@ -25,7 +25,7 @@ use jx2_protocol::{
     S2cOpenUiSync, S2cStallAdvSync, S2cSyncWorld, S2cTeamSync, ServerPacket, TeamSubCmd,
 };
 use jx2_render::{IsometricCamera, WorldMpsCoord};
-use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::host::{
     startup_fonts, world_item_layouts, ScreenHost, WorldBootstrap, LEGACY_CHAT_PANEL_HASH,
     PLAYER_SOCIAL_MENU_DRAW_TAG,
@@ -652,7 +652,7 @@ impl ConnectedWorldHarness {
         let realms = vec![RealmEntry {
             id: "r1".to_string(),
             name: "TEST REALM".to_string(),
-            addr: bishop_addr,
+            addr: ServerEndpoint::from(bishop_addr),
         }];
         let mut host = ScreenHost::with_login(VIEWPORT, realms, None).expect("with_login");
         host.set_world_bootstrap(WorldBootstrap {

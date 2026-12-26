@@ -14,7 +14,7 @@ use jx2_protocol::bishop::{
     BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE,
 };
 use jx2_render::{GraphicsContext, RenderConfig};
-use jx2_screens::bishop_session::RealmEntry;
+use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::connect_info::LEGACY_CONNECT_INFO_HASH;
 use jx2_screens::host::{open_legacy_sprite_source, startup_fonts, ScreenHost};
 use jx2_screens::login::{LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
@@ -528,7 +528,7 @@ fn real_pak_ortho_preview_pixel_bbox_across_resolutions() {
         vec![RealmEntry {
             id: "r1".into(),
             name: "RealRealm".into(),
-            addr: bishop_addr,
+            addr: ServerEndpoint::from(bishop_addr),
         }],
         None,
         Rc::clone(&source),
@@ -728,7 +728,7 @@ fn build_synthetic_login_host(
         vec![RealmEntry {
             id: "r1".into(),
             name: "SynthRealm".into(),
-            addr: bishop_addr,
+            addr: ServerEndpoint::from(bishop_addr),
         }],
         None,
         source,
