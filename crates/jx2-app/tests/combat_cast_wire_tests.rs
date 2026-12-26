@@ -572,3 +572,79 @@ fn trap_target_cast_resolves_ground_object_and_emits_cursor_token() {
         other => panic!("expected ClientPacket::NpcCommandSync, got {other:?}"),
     }
 }
+
+#[test]
+fn burst_mode_1_request_cast_interrupts_while_on_cooldown_and_emits_attack_packet() {
+    let mut session = setup_session();
+    let skill_id = 1942u16;
+    session
+        .sim
+        .world
+        .local_skills
+        .apply_learned_level(skill_id, 1);
+
+    let local_key = session.sim.world.local_player.expect("local player");
+    if let Some(entity) = session.sim.world.get_mut(local_key) {
+        entity.vital_sync.mana = Some(10_000);
+        entity.vital_sync.max_mana = Some(10_000);
+    }
+
+    let target = CastTarget::GroundMps {
+        x: ACTIVE_MPS.0 + 32,
+        y: ACTIVE_MPS.1,
+    };
+    let first = session.request_cast(skill_id, target);
+    assert!(
+        matches!(first, CastDecision::Admitted(_)),
+        "expected Admitted on initial cast of 1942, got {first:?}"
+    );
+    let initial_packets = session.drain_outbound_packets();
+    assert_eq!(initial_packets.len(), 1);
+
+    let remaining = session.sim.world.cooldowns.remaining_ticks(
+        skill_id,
+        session.sim.loop_rate,
+        &session.sim.world.skill_mutex,
+    );
+    assert!(
+        remaining > 0,
+        "expected skill 1942 to be on cooldown after initial cast, got remaining={remaining}"
+    );
+
+    let release_frame = {
+        let e = session.sim.world.get(local_key).expect("local entity");
+        assert_eq!(e.doing, NpcDoing::Attack);
+        let cast = e.active_cast.expect("active_cast attached");
+        assert_eq!(cast.skill_id, skill_id);
+        assert!(
+            e.cur_frame < cast.release_frame,
+            "expected cur_frame ({}) < release_frame ({})",
+            e.cur_frame,
+            cast.release_frame
+        );
+        cast.release_frame
+    };
+
+    let second = session.request_cast(skill_id, target);
+    match second {
+        CastDecision::Admitted(admitted) => {
+            assert_eq!(admitted.skill_id, skill_id);
+        }
+        other => panic!("expected Admitted interrupt for 1942 while on cooldown, got {other:?}"),
+    }
+
+    let e = session.sim.world.get(local_key).expect("local entity");
+    assert_eq!(e.cur_frame, release_frame);
+    let cast = e.active_cast.expect("active_cast preserved");
+    assert_eq!(cast.skill_id, skill_id);
+
+    let packets = session.drain_outbound_packets();
+    assert_eq!(packets.len(), 1);
+    match &packets[0] {
+        ClientPacket::NpcCommandSync(cmd) => {
+            let decoded = cmd.decode_attack().expect("must decode as attack");
+            assert_eq!(decoded.skill_id, skill_id);
+        }
+        other => panic!("expected ClientPacket::NpcCommandSync, got {other:?}"),
+    }
+}

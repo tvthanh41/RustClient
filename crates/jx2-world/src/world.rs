@@ -3127,6 +3127,33 @@ impl WorldState {
         }
     }
 
+    /// Legacy `KNpc::SendCommand` (`0x004a029c..0x004a0304 -> 0x004ac150`):
+    /// when re-issuing the active skill with `FollowingSkillID > 0` and
+    /// `FollowingSkillBurstMode == 1`, snaps `cur_frame = release_frame` instead of
+    /// restarting the attack. See docs/evidence/combat-modifiers-chaining-pk-and-proc-lua-parity.md.
+    pub fn try_interrupt_following_burst_mode(
+        &mut self,
+        key: EntityKey,
+        incoming_skill_id: u16,
+    ) -> bool {
+        let should_snap = self.entities.get(key).is_some_and(|e| {
+            e.doing == NpcDoing::Attack
+                && e.active_cast.is_some_and(|cast| {
+                    !cast.released
+                        && cast.skill_id == incoming_skill_id
+                        && self.skills.combat_row(cast.skill_id).is_some_and(|row| {
+                            row.following_skill_id != 0 && row.following_skill_burst_mode == 1
+                        })
+                })
+        });
+        if should_snap {
+            self.end_rush_and_snap_to_release(key);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Legacy `KNpc::OnAttack` (`z_unpacked.exe 0x004a691d..0x004a6a3c`, server `0x5bedb2..0x5beecd`):
     /// chains `FollowingSkillID` locally on cast completion without emitting a C2S packet.
     fn try_chain_following_skill(&mut self, key: EntityKey, cast: ActiveCastState) -> bool {

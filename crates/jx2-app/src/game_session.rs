@@ -8616,6 +8616,46 @@ impl GameSession {
         target: CastTarget,
         preserve_pending_chase: bool,
     ) -> (CastDecision, i32) {
+        // Legacy `0x004a029c..0x004a035b`: burst_mode == 1 re-cast snaps to release and sends
+        // C2S 0x23/0x26 before CanCast/cooldown rejection without overwriting `active_cast`.
+        if let Some(local_key) = self.sim.world.local_player {
+            let active_level = self
+                .sim
+                .world
+                .get(local_key)
+                .and_then(|e| e.active_cast)
+                .map(|c| c.skill_level);
+            if self
+                .sim
+                .world
+                .try_interrupt_following_burst_mode(local_key, skill_id)
+            {
+                let skill_level = active_level.unwrap_or(1);
+                let wire_target = match target {
+                    CastTarget::Entity(id) => WireAttackTarget::EntityId(id),
+                    CastTarget::Trap(id) => WireAttackTarget::CursorToken(id),
+                    CastTarget::GroundMps { x, y } => WireAttackTarget::GroundMps { x, y },
+                };
+                let pkt = jx2_protocol::npc::C2sNpcCommandSync::attack(
+                    skill_id,
+                    skill_level,
+                    wire_target,
+                    0,
+                    0,
+                );
+                self.outbound_packets
+                    .push(ClientPacket::NpcCommandSync(pkt));
+                return (
+                    CastDecision::Admitted(jx2_combat::AdmittedCast {
+                        skill_id,
+                        skill_level,
+                        target,
+                        distance_mps: 0,
+                    }),
+                    0,
+                );
+            }
+        }
         let (decision, max_range_mps) = self.check_cast_with_range(skill_id, target);
         if let CastDecision::Admitted(admitted) = decision {
             let in_raw_range = |id: u32| {

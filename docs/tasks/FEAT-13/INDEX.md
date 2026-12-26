@@ -40,7 +40,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 | [TASK-13-21-02](Task-13-21-02.md) | Wire `SecondarySpeedModifiers` & `ActiveStatusEntry::word_7` (`Origin: R-09`, `[Complexity: Medium]`) | [TASK-13-21-01](Task-13-21-01.md) | [x] Completed |
 | [TASK-13-22-01](Task-13-22-01.md) | Fix `TargetType == 3` Trap-Targeting (`nParamX == -2`) & Remove `TrapLimitReached` Conflation (`Origin: R-09`, `[Complexity: Medium]`) | None | [x] Completed |
 | [TASK-13-22-02](Task-13-22-02.md) | Wire `validate_cast_extended` in `GameSession::check_cast_with_range` (`Origin: R-09`, `[Complexity: Medium]`) | [TASK-13-22-01](Task-13-22-01.md), [TASK-11-10-02](../FEAT-11/Task-11-10-02.md) | [x] Completed |
-| [TASK-13-22-03](Task-13-22-03.md) | Implement `FollowingSkillBurstMode == 1` Early Command-Interrupt Snap (`Origin: R-09`, `[Complexity: Medium]`) | [TASK-13-22-02](Task-13-22-02.md) | [ ] Planned |
+| [TASK-13-22-03](Task-13-22-03.md) | Implement `FollowingSkillBurstMode == 1` Early Command-Interrupt Snap (`Origin: R-09`, `[Complexity: Medium]`) | [TASK-13-22-02](Task-13-22-02.md) | [x] Completed |
 | [TASK-13-22-04](Task-13-22-04.md) | Wire `NextSkillID` Combo Chain (`skill_type == 13`) in `WorldState` & `GameSession` (`Origin: R-09`, `[Complexity: Medium]`) | [TASK-13-22-03](Task-13-22-03.md) | [ ] Planned |
 | [TASK-13-22-05](Task-13-22-05.md) | Wire `SubSkill1ID`/`SubSkill2ID` Cast-Release Resolution in `WorldState` (`Origin: R-09`, `[Complexity: Medium]`) | [TASK-13-22-04](Task-13-22-04.md) | [ ] Planned |
 | [TASK-13-23-01](Task-13-23-01.md) | Unify Procedural `GetSkillLevelData` onto `jx2-script::ScriptVm` & Retire `ProcVm` (`Origin: R-09`, `[Complexity: Medium]`) | None | [x] Completed |
