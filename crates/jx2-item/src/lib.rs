@@ -7,6 +7,7 @@ pub mod equip_feed;
 mod equip_shop;
 mod equipment;
 mod inventory;
+pub mod item_rule_tables;
 pub mod left_pearl_catalog;
 mod permissions;
 pub mod pet_gu_catalog;
@@ -81,6 +82,15 @@ pub use inventory::{
     ROOM_COMPOUND, ROOM_ENHANCE, ROOM_ENHANCE_EX, ROOM_EQUIP, ROOM_GUILD_BOX, ROOM_HAND,
     ROOM_IMMEDIACY, ROOM_PARADE_EQUIP, ROOM_PEARL_BAG, ROOM_STALL_BUY, ROOM_STALL_SELL,
     ROOM_STORAGE, ROOM_SWAP_SCRATCH, ROOM_TRADE_PARTNER, ROOM_TRADE_SELF,
+};
+pub use item_rule_tables::{
+    AbradeRateConfig, AddendaSfxRow, BookAppendixAttrSlot, BookAppendixRow, FuInfoRow,
+    ItemAttrExtRow, ItemAttrMatchRow, ItemEffectRow, ItemExtendDisplayRow, ItemInhesionAttrRow,
+    ItemInhesionAttrSlot, ItemKnifeStoneRow, ItemRuleItemSpec, ItemRuleTables, ItemRuleTablesError,
+    ItemSettingConfig, ItemValueRow, ABRADE_RATE_INI_PATH, ADDENDA_SFX_TAB_PATH,
+    BOOK_APPENDIX_TAB_PATH, FU_INFO_TAB_PATH, ITEMATTR_EXT_TAB_PATH, ITEMVALUE_TAB_PATH,
+    ITEM_ATTR_MATCH_TAB_PATH, ITEM_EFFECT_TAB_PATH, ITEM_EXTEND_DISPLAY_TAB_PATH,
+    ITEM_INHESION_ATTR_TAB_PATH, ITEM_KNIFE_STONE_TAB_PATH, ITEM_SETTING_INI_PATH,
 };
 pub use left_pearl_catalog::{
     LeftPearlAttrLevel, LeftPearlAttrRow, LeftPearlDisassemblyRow, LeftPearlQuenchRow,
