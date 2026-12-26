@@ -185,16 +185,16 @@ fn guild_store_parses_5_verified_unknown_subs_stores_9_metadata_fields_and_recor
     assert_eq!(store.unknown_sub_counts().get(&0x04), None);
     assert_eq!(store.last_unknown_sub(), None);
 
-    // Unverified sub (e.g. 0x20) is recorded/ignored without fabricating schema.
+    // Unverified sub (e.g. 0x37, outside 0x01..=0x36) is recorded/ignored without fabricating schema.
     store.apply_telemetry_or_notice(
         &S2cNewTongHandler::UnknownSub {
-            sub_cmd: 0x20,
+            sub_cmd: 0x37,
             payload: vec![1, 2, 3],
         },
         None,
     );
-    assert_eq!(store.unknown_sub_counts().get(&0x20), Some(&1));
-    assert_eq!(store.last_unknown_sub(), Some((0x20, 3)));
+    assert_eq!(store.unknown_sub_counts().get(&0x37), Some(&1));
+    assert_eq!(store.last_unknown_sub(), Some((0x37, 3)));
 
     // clear_telemetry wipes runtime metadata/totem state while keeping static totem_catalog.
     store.clear_telemetry();

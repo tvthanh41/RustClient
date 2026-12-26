@@ -746,6 +746,22 @@ impl GuildStore {
                 GuildMembershipEffect::None
             }
             S2cNewTongHandler::BinaryNoOp { .. } => GuildMembershipEffect::None,
+            // TODO(R-12B): domain state consumers for typed S2C 0x62 notices.
+            S2cNewTongHandler::Sub0dNotice { .. }
+            | S2cNewTongHandler::Sub12Notice
+            | S2cNewTongHandler::Sub14Name { .. }
+            | S2cNewTongHandler::Sub17Title { .. }
+            | S2cNewTongHandler::Sub1aDutyTitle { .. }
+            | S2cNewTongHandler::Sub1dClear
+            | S2cNewTongHandler::Sub20Name { .. }
+            | S2cNewTongHandler::Sub24Notice
+            | S2cNewTongHandler::Sub26Notice { .. }
+            | S2cNewTongHandler::Sub27Notice { .. }
+            | S2cNewTongHandler::Sub29Notice { .. }
+            | S2cNewTongHandler::Sub2bNotice
+            | S2cNewTongHandler::Sub2cNotice
+            | S2cNewTongHandler::Sub2dNotice { .. }
+            | S2cNewTongHandler::Sub33Notice { .. } => GuildMembershipEffect::None,
             S2cNewTongHandler::UnknownSub { sub_cmd, payload } => {
                 *self.unknown_sub_counts.entry(*sub_cmd).or_default() += 1;
                 self.last_unknown_sub = Some((*sub_cmd, payload.len()));
