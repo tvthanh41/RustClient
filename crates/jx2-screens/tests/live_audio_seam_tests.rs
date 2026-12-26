@@ -150,7 +150,7 @@ fn setup_audio_fixture(tag: &str) -> (TempDir, Arc<VirtualFileSystem>, Rc<RefCel
         vec![
             (
                 hash_bytes(b"\\settings\\sound_list.txt"),
-                b"[Ui]\n1=\\Sound\\sound_i014.wav\n2=\\Sound\\sound_i002.wav\n3=\\Sound\\sound_i012.wav\n\n[Game]\n11=\\Sound\\sound_i023.wav\n12=\\Sound\\sound_i024.wav\n13=\\Sound\\sound_i013.wav\n"
+                b"[Ui]\n0=\\Sound\\sound_i001.wav\n1=\\Sound\\sound_i014.wav\n2=\\Sound\\sound_i002.wav\n3=\\Sound\\sound_i012.wav\n\n[Game]\n11=\\Sound\\sound_i023.wav\n12=\\Sound\\sound_i024.wav\n13=\\Sound\\sound_i013.wav\n"
                     .to_vec(),
             ),
             (
@@ -163,6 +163,7 @@ fn setup_audio_fixture(tag: &str) -> (TempDir, Arc<VirtualFileSystem>, Rc<RefCel
                 b"[JustLaunched]\nTitleMusicCount=1\nTitleMusic_0=\\music\\title.wav\n".to_vec(),
             ),
             (NPC_ACTION_SOUND_TABLE_HASH, make_npc_action_sound_table_tsv()),
+            (hash_bytes(b"\\Sound\\sound_i001.wav"), sfx_wav.clone()),
             (hash_bytes(b"\\Sound\\sound_i014.wav"), sfx_wav.clone()),
             (hash_bytes(b"\\Sound\\sound_i002.wav"), sfx_wav.clone()),
             (hash_bytes(b"\\Sound\\sound_i012.wav"), sfx_wav.clone()),
@@ -303,7 +304,7 @@ fn login_title_bgm_map_bgm_dedup_and_return_to_login_restore() {
     let mut now_ms = 100u32;
     click_widget(&mut host, LOGIN_SCREEN_HASH, "SubmitBtn", &mut now_ms);
     assert!(
-        audio.borrow_mut().is_sfx_playing("\\Sound\\sound_i002.wav"),
+        audio.borrow_mut().is_sfx_playing("\\Sound\\sound_i001.wav"),
         "SfxSink must remain attached after return_to_login_from_world replaces DawnUiShell"
     );
 }
@@ -317,11 +318,15 @@ fn ui_button_click_missile_sfx_and_screen_host_tick_unpins_voices() {
     let mut now_ms = 0u32;
     click_widget(&mut host, LOGIN_SCREEN_HASH, "SubmitBtn", &mut now_ms);
     assert!(
-        audio.borrow_mut().is_sfx_playing("\\Sound\\sound_i002.wav"),
-        "clicking a UI button via DawnUiShell must trigger [Ui] 2 SFX"
+        audio.borrow_mut().is_sfx_playing("\\Sound\\sound_i001.wav"),
+        "clicking a UI button via DawnUiShell must trigger [Ui] 0 SFX"
     );
-    assert_eq!(audio.borrow().sfx().active_voices(), 1);
-    assert_eq!(audio.borrow().sfx().bank().pinned_count(), 1);
+    assert!(
+        audio.borrow_mut().is_sfx_playing("\\Sound\\sound_i002.wav"),
+        "hovering a UI button via DawnUiShell must trigger [Ui] 2 SFX"
+    );
+    assert_eq!(audio.borrow().sfx().active_voices(), 2);
+    assert_eq!(audio.borrow().sfx().bank().pinned_count(), 2);
 
     for _ in 0..64 {
         now_ms += 16;
@@ -741,7 +746,7 @@ fn screen_host_tick_dispatches_spatial_combat_npc_sfx_and_stops_loops_on_map_cha
     const LOCAL_PLAYER_ID: u32 = 0x1001;
     const NEAR_MONSTER_ID: u32 = 0x2002;
     const FAR_MONSTER_ID: u32 = 0x2003;
-    // Far from origin (> 800 MPS) so stale (0, 0) listener would cull first-tick SFX.
+    // Far from origin (> 5000 MPS) so stale (0, 0) listener would cull first-tick SFX.
     const SPAWN_MPS: (i32, i32) = (40_000, 40_000);
     const MAP2_MPS: (i32, i32) = (80_000, 80_000);
 
@@ -910,7 +915,7 @@ fn screen_host_tick_dispatches_spatial_combat_npc_sfx_and_stops_loops_on_map_cha
         &world_npc_sync_packet(
             FAR_MONSTER_ID,
             b"WildWolf",
-            ((SPAWN_MPS.0 + 2_000) as u32, SPAWN_MPS.1 as u32),
+            ((SPAWN_MPS.0 + 6_000) as u32, SPAWN_MPS.1 as u32),
         ),
     );
 
@@ -1123,5 +1128,154 @@ fn screen_host_tick_dispatches_spatial_combat_npc_sfx_and_stops_loops_on_map_cha
         audio.borrow().sfx().active_voices(),
         1,
         "post-map-change local footstep loop at (80_000, 80_000) must play"
+    );
+}
+
+#[test]
+fn screen_host_tick_dispatches_weather_ambient_flare_and_game_audio_events() {
+    const LOCAL_PLAYER_ID: u32 = 0x1001;
+    const SPAWN_MPS: (i32, i32) = (40_000, 40_000);
+
+    let tmp = TempDir::new("world_tick_weather_game_audio");
+    let root = tmp.path();
+
+    write_disk_file(
+        root,
+        "settings/npcs.txt",
+        concat!(
+            "Name\tKind\tSeriesDef\tSeriesAtk\tLife\tWalkSpeed\tC6\tC7\tC8\tC9\tNpcResType\tReplaceRes\n",
+            "STR_G_MAN_STD\t5\t0\t0\t100\t6\t0\t0\t0\t0\tPlayer\t\n",
+        )
+        .as_bytes(),
+    );
+    write_disk_file(
+        root,
+        "settings/player/player_setting.ini",
+        b"[Main]\nWalk=6\nRun=12\n",
+    );
+    write_disk_file(
+        root,
+        "settings/npcres/character_name_color.ini",
+        b"[NPC]\nLEVEL_DIFF_1=-999,0xff00ff00\n",
+    );
+    for npcres_file in [
+        "settings/npcres/人物类型.txt",
+        "settings/npcres/普通npc资源.txt",
+        "settings/npcres/普通npc资源信息.txt",
+        "settings/npcres/基本动作表.txt",
+        "settings/npcres/武器图形类型表.txt",
+        "settings/npcres/无坐骑行为关联表.txt",
+        "settings/npcres/有坐骑行为关联表.txt",
+    ] {
+        write_disk_file(root, npcres_file, b"ID\n");
+    }
+    write_disk_file(
+        root,
+        "settings/skill/skills.txt",
+        b"ID\tType\tMaxLevel\tMaxExpandLevel\tUseRange\tBurstTime\tMissleID\tMissleWaitTime\tMissleNum\tMisslesForm\n",
+    );
+    write_disk_file(
+        root,
+        "settings/skill/skill_res.txt",
+        b"ID\tName\tLauncherBurstSound_1\tLauncherBurstSoundWaittime_1\tLauncherBurstSound_2\tLauncherBurstSoundWaittime_2\tTargetSound\tPersistSound\n",
+    );
+    write_disk_file(
+        root,
+        "settings/skill/missles.txt",
+        b"ID\tType\tMoveKind\tLifeTime\tSpeed\tHeight\tAutoExplode\n",
+    );
+    write_disk_file(
+        root,
+        "settings/skill/missle_res.txt",
+        b"ID\tFlySFX\tFlySound\tCollisionSFX\tCollisionSound\tVanishSFX\tVanishSound\n",
+    );
+
+    let bgm_wav = tiny_wav(44_100, 4_410);
+    let pak_path = root.join("weather_game_audio.pak");
+    write_test_pak(
+        &pak_path,
+        vec![
+            (
+                hash_bytes(b"\\settings\\weather\\weather.ini"),
+                b"[Weather001]\nRainSound=\\Sound\\weather\\rain.wav\nFlareSound1=\\Sound\\weather\\thunder1.wav\nFlareTime=2500\n"
+                    .to_vec(),
+            ),
+            (
+                hash_bytes(b"\\settings\\sound_list.txt"),
+                b"[Game]\n0=\\Sound\\drop0.wav\n9=\\Sound\\levelup.wav\n10=\\Sound\\learnskill.wav\n"
+                    .to_vec(),
+            ),
+            (NPC_ACTION_SOUND_TABLE_HASH, make_npc_action_sound_table_tsv()),
+            (hash_bytes(b"\\Sound\\weather\\rain.wav"), bgm_wav.clone()),
+            (hash_bytes(b"\\Sound\\weather\\thunder1.wav"), bgm_wav.clone()),
+            (hash_bytes(b"\\Sound\\levelup.wav"), bgm_wav),
+        ],
+    );
+
+    let mut vfs = VirtualFileSystem::new(root, FindFileMode::PakFirst);
+    vfs.load_package(&pak_path)
+        .expect("load weather_game_audio.pak");
+    let vfs = Arc::new(vfs);
+
+    let engine = AudioEngine::mock(Arc::clone(&vfs))
+        .expect("mock audio engine")
+        .with_config_root(root)
+        .expect("audio config root");
+    let audio = Rc::new(RefCell::new(engine));
+
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation::new");
+    let session = GameSession::new(sim);
+    let shell = DawnUiShell::new(
+        LayoutLoader::from_docs(world_item_layouts()),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach_world_items");
+    host.set_audio_engine(Rc::clone(&audio), Some(&vfs));
+
+    feed_world_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 100,
+            region_id: RegionCoord::new(SPAWN_MPS.0 / 512, SPAWN_MPS.1 / 1024).region_id(),
+            weather: 1,
+            reserved: [0; 4],
+        }),
+    );
+    feed_world_s2c(
+        &mut host,
+        &world_player_sync_packet(LOCAL_PLAYER_ID, SPAWN_MPS),
+    );
+
+    let mut now_ms = 100u32;
+    host.tick(now_ms);
+    assert!(
+        audio.borrow().is_ambient_playing(),
+        "SyncWorld weather=1 must start ambient rain loop via ScreenHost::tick_with"
+    );
+
+    for _ in 0..10 {
+        now_ms += 250;
+        host.tick(now_ms);
+    }
+    assert!(
+        audio
+            .borrow_mut()
+            .is_sfx_playing("\\Sound\\weather\\thunder1.wav"),
+        "10 ticks of 250 ms must trigger FlareSound1 at FlareTime=2500"
+    );
+
+    {
+        let world = &mut host.world_session_mut().unwrap().sim.world;
+        let local_key = world.local_player.expect("local player");
+        world.get_mut(local_key).unwrap().level += 1;
+    }
+    now_ms += 16;
+    host.tick(now_ms);
+    assert!(
+        audio.borrow_mut().is_sfx_playing("\\Sound\\levelup.wav"),
+        "local player level up must play [Game] 9 via ScreenHost::tick_with"
     );
 }

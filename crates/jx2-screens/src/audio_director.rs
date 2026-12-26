@@ -17,9 +17,10 @@ use jx2_world::render_bridge::{
 
 use crate::options::SharedAudioEngine;
 
-/// `[Ui] 2 = \Sound\sound_i002.wav` (standard button click SFX; see
-/// `docs/evidence/world-viewport-input-and-audio-wiring.md` §2.1).
-const UI_CLICK_SFX_INDEX: u32 = 2;
+/// `[Ui] 0 = \Sound\sound_i001.wav` (primary UI click/action; legacy `UiSoundPlay(0)`).
+const UI_CLICK_SFX_INDEX: u32 = 0;
+/// `[Ui] 2 = \Sound\sound_i002.wav` (button hover; legacy `KWndButton` `0x71a0f4`, `NoOverSound`-gated).
+const UI_HOVER_SFX_INDEX: u32 = 2;
 
 fn is_loop_path_referenced(
     persist_loops: &HashMap<(u32, u16), Vec<u8>>,
@@ -45,6 +46,9 @@ pub struct WorldAudioDirector {
     active_npc_loops: HashMap<u32, Vec<u8>>,
     active_map_id: Option<u32>,
     active_weather_id: Option<u8>,
+    flare_elapsed_ms: u32,
+    flare_sound_cursor: usize,
+    title_rng_state: u64,
     in_title_mode: bool,
 }
 
@@ -75,21 +79,42 @@ impl WorldAudioDirector {
             active_npc_loops: HashMap::new(),
             active_map_id: None,
             active_weather_id: None,
+            flare_elapsed_ms: 0,
+            flare_sound_cursor: 0,
+            title_rng_state: 0x9E37_79B9_7F4A_7C15,
             in_title_mode: false,
         }
+    }
+
+    /// Plays `TitleMusic_*` entry `index % tracks.len()` in a loop (`0x6586d3..0x65875c`).
+    pub fn play_title_track(&mut self, index: usize) -> bool {
+        let tracks = self.title_music.tracks();
+        if tracks.is_empty() {
+            return false;
+        }
+        let track = &tracks[index % tracks.len()];
+        self.audio.borrow_mut().play_music_raw(track, true).is_ok()
     }
 
     /// Enter title/login/role-select BGM mode and reset the active world map and weather ambient.
     pub fn enter_title_screen(&mut self) {
         self.active_map_id = None;
         self.active_weather_id = None;
+        self.flare_elapsed_ms = 0;
+        self.flare_sound_cursor = 0;
         self.audio.borrow_mut().stop_ambient();
         if self.in_title_mode && self.audio.borrow().is_music_playing() {
             return;
         }
         self.in_title_mode = true;
-        if let Some(track) = self.title_music.tracks().first() {
-            let _ = self.audio.borrow_mut().play_music_raw(track, true);
+        let count = self.title_music.tracks().len();
+        if count > 0 {
+            let mut x = self.title_rng_state;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.title_rng_state = x;
+            let _ = self.play_title_track((x as usize) % count);
         }
     }
 
@@ -115,11 +140,12 @@ impl WorldAudioDirector {
     }
 
     /// Update ambient weather loop on `Bus::Ambient` from `\settings\weather\weather.ini`.
-    // TODO(FEAT-23-STAGE2): wire host.rs frame dispatch to invoke on_weather_changed(frame.weather) and play_game_audio_events(&frame.game_audio_events).
     pub fn on_weather_changed(&mut self, weather_id: u8) {
         if self.active_weather_id == Some(weather_id) {
             return;
         }
+        self.flare_elapsed_ms = 0;
+        self.flare_sound_cursor = 0;
         self.active_weather_id = Some(weather_id);
         if weather_id == 0xff {
             self.audio.borrow_mut().stop_ambient();
@@ -311,13 +337,41 @@ impl WorldAudioDirector {
         }
     }
 
-    /// Update the 2D listener position (when in-world) and advance the audio engine.
-    pub fn tick(&self, dt: Duration, listener_mps: Option<(f32, f32)>) {
+    /// Update the 2D listener position, advance the audio engine, and trigger weather thunder flares.
+    pub fn tick(&mut self, dt: Duration, listener_mps: Option<(f32, f32)>) {
         let mut audio = self.audio.borrow_mut();
         if let Some((x, y)) = listener_mps {
             audio.set_listener(x, y);
         }
         audio.update(dt);
+        let Some(entry) = self
+            .active_weather_id
+            .and_then(|id| self.weather_audio.get(id))
+        else {
+            return;
+        };
+        if entry.flare_time_ms == 0 {
+            return;
+        }
+        let flare_count = entry.flare_sounds.iter().filter(|s| !s.is_empty()).count();
+        if flare_count == 0 {
+            return;
+        }
+        let dt_ms = dt.as_millis().min(u128::from(u32::MAX)) as u32;
+        self.flare_elapsed_ms = self.flare_elapsed_ms.saturating_add(dt_ms);
+        if self.flare_elapsed_ms >= entry.flare_time_ms {
+            self.flare_elapsed_ms %= entry.flare_time_ms;
+            let pick = self.flare_sound_cursor % flare_count;
+            self.flare_sound_cursor = self.flare_sound_cursor.wrapping_add(1);
+            if let Some(sound) = entry
+                .flare_sounds
+                .iter()
+                .filter(|s| !s.is_empty())
+                .nth(pick)
+            {
+                let _ = audio.play_sfx_raw(sound);
+            }
+        }
     }
 
     /// Build a [`SfxSink`] for `DawnUiShell` backed by the shared engine and sound list.
@@ -331,6 +385,11 @@ impl WorldAudioDirector {
     #[must_use]
     pub fn active_map_id(&self) -> Option<u32> {
         self.active_map_id
+    }
+
+    #[must_use]
+    pub fn active_weather_id(&self) -> Option<u8> {
+        self.active_weather_id
     }
 
     #[must_use]
@@ -357,7 +416,11 @@ impl SfxSink for DirectorUiSfxSink {
                     let _ = self.audio.borrow_mut().play_sfx_raw(raw);
                 }
             }
-            SfxName::Hover => {}
+            SfxName::Hover => {
+                if let Some(raw) = self.sound_list.ui_raw(UI_HOVER_SFX_INDEX) {
+                    let _ = self.audio.borrow_mut().play_sfx_raw(raw);
+                }
+            }
             SfxName::Custom(path) => {
                 if !path.is_empty() {
                     let _ = self.audio.borrow_mut().play_sfx(path);
@@ -521,7 +584,7 @@ mod tests {
             vec![
                 (
                     hash_bytes(b"\\settings\\sound_list.txt"),
-                    b"[Ui]\n2=\\Sound\\sound_i002.wav\n\n[Game]\n9=\\Sound\\sound_i016.wav\n"
+                    b"[Ui]\n0=\\Sound\\sound_i001.wav\n2=\\Sound\\sound_i002.wav\n\n[Game]\n9=\\Sound\\sound_i016.wav\n"
                         .to_vec(),
                 ),
                 (
@@ -530,10 +593,11 @@ mod tests {
                 ),
                 (
                     hash_bytes(b"\\ui\\\xd4\xd3\xbb\xe2.ini"),
-                    b"[JustLaunched]\nTitleMusicCount=1\nTitleMusic_0=\\music\\title.wav\n"
+                    b"[JustLaunched]\nTitleMusicCount=2\nTitleMusic_0=\\music\\title.wav\nTitleMusic_1=\\music\\title2.wav\n"
                         .to_vec(),
                 ),
                 (NPC_ACTION_SOUND_TABLE_HASH, make_npc_action_table_bytes()),
+                (hash_bytes(b"\\Sound\\sound_i001.wav"), wav.clone()),
                 (hash_bytes(b"\\Sound\\sound_i002.wav"), wav.clone()),
                 (hash_bytes(b"\\Sound\\sound_i016.wav"), wav.clone()),
                 (hash_bytes(MISSILE_FULL_GBK), short_wav.clone()),
@@ -544,7 +608,8 @@ mod tests {
                 (hash_bytes(NPC_RUN_GBK), short_wav.clone()),
                 (hash_bytes(MONSTER_ATK_GBK), short_wav),
                 (hash_bytes(b"\\music\\map100.wav"), wav.clone()),
-                (hash_bytes(b"\\music\\title.wav"), wav),
+                (hash_bytes(b"\\music\\title.wav"), wav.clone()),
+                (hash_bytes(b"\\music\\title2.wav"), wav),
             ],
         );
 
@@ -580,15 +645,19 @@ mod tests {
     fn map_bgm_and_title_transition_update_state() {
         let (_tmp, vfs, audio) = setup_fixture("map_bgm");
         let mut director = WorldAudioDirector::new(Rc::clone(&audio), Some(&vfs));
+        let title_hashes = [
+            hash_bytes(b"\\music\\title.wav"),
+            hash_bytes(b"\\music\\title2.wav"),
+        ];
 
         director.enter_title_screen();
         assert!(director.is_in_title_mode());
         assert_eq!(director.active_map_id(), None);
         assert!(audio.borrow().is_music_playing());
-        assert_eq!(
-            audio.borrow().current_music_hash(),
-            Some(hash_bytes(b"\\music\\title.wav"))
-        );
+        assert!(audio
+            .borrow()
+            .current_music_hash()
+            .is_some_and(|h| title_hashes.contains(&h)));
 
         director.on_map_changed(100);
         assert!(!director.is_in_title_mode());
@@ -602,23 +671,41 @@ mod tests {
         director.enter_title_screen();
         assert!(director.is_in_title_mode());
         assert_eq!(director.active_map_id(), None);
+        assert!(audio
+            .borrow()
+            .current_music_hash()
+            .is_some_and(|h| title_hashes.contains(&h)));
+    }
+
+    #[test]
+    fn title_music_selects_all_configured_tracks() {
+        let (_tmp, vfs, audio) = setup_fixture("title_tracks");
+        let mut director = WorldAudioDirector::new(Rc::clone(&audio), Some(&vfs));
+
+        assert!(director.play_title_track(0));
         assert_eq!(
             audio.borrow().current_music_hash(),
             Some(hash_bytes(b"\\music\\title.wav"))
         );
+
+        assert!(director.play_title_track(1));
+        assert_eq!(
+            audio.borrow().current_music_hash(),
+            Some(hash_bytes(b"\\music\\title2.wav"))
+        );
     }
 
     #[test]
-    fn ui_sfx_sink_maps_click_to_ui_slot_2_and_missile_events_play() {
+    fn ui_sfx_sink_maps_hover_to_ui_slot_2_and_click_to_ui_slot_0() {
         let (_tmp, vfs, audio) = setup_fixture("sfx_routing");
-        let director = WorldAudioDirector::new(Rc::clone(&audio), Some(&vfs));
+        let mut director = WorldAudioDirector::new(Rc::clone(&audio), Some(&vfs));
 
         let mut sink = director.ui_sfx_sink();
         sink.play(&SfxName::Hover);
-        assert!(!audio.borrow_mut().is_sfx_playing("\\Sound\\sound_i002.wav"));
+        assert!(audio.borrow_mut().is_sfx_playing("\\Sound\\sound_i002.wav"));
 
         sink.play(&SfxName::Click);
-        assert!(audio.borrow_mut().is_sfx_playing("\\Sound\\sound_i002.wav"));
+        assert!(audio.borrow_mut().is_sfx_playing("\\Sound\\sound_i001.wav"));
 
         director.play_game_sfx(9);
         assert!(audio.borrow_mut().is_sfx_playing("\\Sound\\sound_i016.wav"));
@@ -842,13 +929,15 @@ mod tests {
     fn weather_ambient_and_game_audio_events_drive_director() {
         let tmp = TempDir::new("weather_and_game_sfx");
         let wav = make_test_wav_bytes();
+        let short_wav = make_short_wav_bytes();
         let pak_path = tmp.path().join("weather_audio.pak");
         write_test_pak(
             &pak_path,
             vec![
                 (
                     hash_bytes(b"\\settings\\weather\\weather.ini"),
-                    b"[Weather001]\nRainSound=\\Sound\\weather\\rain.wav\n".to_vec(),
+                    b"[Weather001]\nRainSound=\\Sound\\weather\\rain.wav\nFlareSound1=\\Sound\\weather\\thunder1.wav\nFlareTime=2500\n"
+                        .to_vec(),
                 ),
                 (
                     hash_bytes(b"\\settings\\sound_list.txt"),
@@ -857,6 +946,7 @@ mod tests {
                 ),
                 (NPC_ACTION_SOUND_TABLE_HASH, make_npc_action_table_bytes()),
                 (hash_bytes(b"\\Sound\\weather\\rain.wav"), wav.clone()),
+                (hash_bytes(b"\\Sound\\weather\\thunder1.wav"), short_wav),
                 (hash_bytes(b"\\Sound\\drop0.wav"), wav.clone()),
                 (hash_bytes(b"\\Sound\\levelup.wav"), wav.clone()),
                 (hash_bytes(b"\\Sound\\learnskill.wav"), wav),
@@ -873,10 +963,19 @@ mod tests {
         director.on_weather_changed(1);
         director.tick(Duration::from_millis(32), None);
         assert!(audio2.borrow().is_ambient_playing());
+        assert_eq!(director.active_weather_id(), Some(1));
+        director.tick(Duration::from_millis(2500), None);
+        assert!(audio2
+            .borrow_mut()
+            .is_sfx_playing("\\Sound\\weather\\thunder1.wav"));
 
         director.on_weather_changed(0xff);
         director.tick(Duration::from_millis(32), None);
         assert!(!audio2.borrow().is_ambient_playing());
+        for _ in 0..32 {
+            director.tick(Duration::from_millis(100), None);
+        }
+        assert_eq!(audio2.borrow().sfx().active_voices(), 0);
 
         director.on_weather_changed(1);
         director.tick(Duration::from_millis(32), None);

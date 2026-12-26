@@ -11859,6 +11859,8 @@ impl ScreenHost {
                 audio.play_missile_events(&frame.missile_audio_events);
                 audio.play_skill_audio_events(&frame.skill_audio_events);
                 audio.play_npc_action_audio_events(&frame.npc_action_audio_events);
+                audio.on_weather_changed(frame.weather);
+                audio.play_game_audio_events(&frame.game_audio_events);
             }
 
             let outcome = world.session.take_automation_outcome();
@@ -12166,7 +12168,7 @@ impl ScreenHost {
                     }
                 }
             }
-        } else if let Some(director) = self.audio.as_ref() {
+        } else if let Some(director) = self.audio.as_mut() {
             director.tick(Duration::from_millis(u64::from(audio_fallback_dt_ms)), None);
         }
     }
