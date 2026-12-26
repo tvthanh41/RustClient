@@ -328,3 +328,85 @@ fn status_visual_reads_same_deadlines_and_clears_on_remove() {
     let frame_after_remove = sim.render_snapshot(&camera, 16.0);
     assert!(frame_after_remove.local_statuses.is_empty());
 }
+
+#[test]
+fn local_status_title_lookup_uses_word_7_for_param_tail_and_none() {
+    let dir = TempVfsDir::new("status_word_7");
+    write_test_world_files(&dir);
+
+    let vfs = VirtualFileSystem::new(&dir.root, FindFileMode::DiskFirst);
+    let mut sim = WorldSimulation::new(Arc::new(vfs)).expect("WorldSimulation::new must succeed");
+    sim.world.status_titles = jx2_combat::SkillStateTitleTable::parse_raw_bytes(
+        concat!(
+            "SkillID\tSkillLevel\tTitle\n",
+            "50\t0\tDefault Title\n",
+            "51\t300\tExact Param Title\n",
+            "52\t7\tMasked Tail Title\n",
+        )
+        .as_bytes(),
+    );
+
+    let center = RegionCoord::new(0, 0);
+    let mps = (100, 100);
+    assert!(feed_packet(&mut sim, &sync_world_packet(1, center)));
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_0x24(LOCAL_PLAYER_ID, mps)
+    ));
+    assert!(feed_packet(
+        &mut sim,
+        &local_player_0x23(LOCAL_PLAYER_ID, mps)
+    ));
+
+    let none_payload = CombatStatusPayload::None;
+    let param_payload = CombatStatusPayload::Param {
+        word_7: 300,
+        word_9: 0x9999,
+    };
+    let tail_payload = CombatStatusPayload::Tail {
+        word_7: 0x0207, // low byte 0x07 hits fallback (52, 7)
+        bytes: [0x11; 32],
+    };
+
+    for (status_id, payload) in [
+        (50u16, none_payload),
+        (51u16, param_payload),
+        (52u16, tail_payload),
+    ] {
+        assert!(feed_packet(
+            &mut sim,
+            &ServerPacket::CombatStatus(S2cCombatStatus {
+                status_id,
+                active: true,
+                duration_ticks: 36,
+                payload,
+            }),
+        ));
+    }
+
+    let camera = IsometricCamera::with_focus(mps.0, mps.1, 1280, 720);
+    let frame = sim.render_snapshot(&camera, 16.0);
+    assert_eq!(
+        frame.local_statuses,
+        vec![
+            LocalStatusDescriptor {
+                status_id: 50,
+                remaining_seconds: 2,
+                payload: none_payload,
+                title: Some("Default Title".to_string()),
+            },
+            LocalStatusDescriptor {
+                status_id: 51,
+                remaining_seconds: 2,
+                payload: param_payload,
+                title: Some("Exact Param Title".to_string()),
+            },
+            LocalStatusDescriptor {
+                status_id: 52,
+                remaining_seconds: 2,
+                payload: tail_payload,
+                title: Some("Masked Tail Title".to_string()),
+            },
+        ]
+    );
+}

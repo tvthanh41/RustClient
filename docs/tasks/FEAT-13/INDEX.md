@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 56 | 46 | 0 | 10 |
+| 56 | 47 | 0 | 9 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -37,7 +37,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 | [TASK-13-20-02](Task-13-20-02.md) | Wire Legacy QuickBar Expand/Lock Controls, `SubBar` Hit-Test & Lock Enforcement (`Origin: R-04`, `[Complexity: Medium]`) | [TASK-13-20-01](Task-13-20-01.md) | [ ] Planned |
 | [TASK-13-20-03](Task-13-20-03.md) | Wire Standalone `KUiBookAppendix` (`0xe462_7a9b`) Layout, Bind, Script Dispatch & Overlay Draw (`Origin: R-04`, `[Complexity: High]`) | [TASK-13-20-02](Task-13-20-02.md) | [ ] Planned |
 | [TASK-13-21-01](Task-13-21-01.md) | Wire `CooldownEquipmentModifiers` & Fix Inverted `timing_adjust` Sign (`Origin: R-09`, `[Complexity: Medium]`) | None | [x] Completed |
-| [TASK-13-21-02](Task-13-21-02.md) | Wire `SecondarySpeedModifiers` & `ActiveStatusEntry::word_7` (`Origin: R-09`, `[Complexity: Medium]`) | [TASK-13-21-01](Task-13-21-01.md) | [ ] Planned |
+| [TASK-13-21-02](Task-13-21-02.md) | Wire `SecondarySpeedModifiers` & `ActiveStatusEntry::word_7` (`Origin: R-09`, `[Complexity: Medium]`) | [TASK-13-21-01](Task-13-21-01.md) | [x] Completed |
 | [TASK-13-22-01](Task-13-22-01.md) | Fix `TargetType == 3` Trap-Targeting (`nParamX == -2`) & Remove `TrapLimitReached` Conflation (`Origin: R-09`, `[Complexity: Medium]`) | None | [x] Completed |
 | [TASK-13-22-02](Task-13-22-02.md) | Wire `validate_cast_extended` in `GameSession::check_cast_with_range` (`Origin: R-09`, `[Complexity: Medium]`) | [TASK-13-22-01](Task-13-22-01.md), [TASK-11-10-02](../FEAT-11/Task-11-10-02.md) | [ ] Planned |
 | [TASK-13-22-03](Task-13-22-03.md) | Implement `FollowingSkillBurstMode == 1` Early Command-Interrupt Snap (`Origin: R-09`, `[Complexity: Medium]`) | [TASK-13-22-02](Task-13-22-02.md) | [ ] Planned |

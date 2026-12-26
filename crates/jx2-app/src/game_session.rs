@@ -8242,7 +8242,20 @@ impl GameSession {
             };
 
             // See docs/evidence/missile-wait-time-attack-speed-scaling.md (§2.2, §2.3).
-            let scaled_burst = jx2_combat::compute_scaled_burst_or_ankylose(
+            let speed_mods = self.sim.world.local_player.map_or_else(
+                || {
+                    jx2_combat::SecondarySpeedModifiers::from_roster(
+                        &self.sim.world.local_skills,
+                        admitted.skill_id,
+                    )
+                },
+                |k| {
+                    self.sim
+                        .world
+                        .secondary_speed_modifiers(k, admitted.skill_id)
+                },
+            );
+            let scaled_burst = jx2_combat::compute_scaled_burst_or_ankylose_with_modifiers(
                 base_burst_time,
                 skill_type.unwrap_or(1),
                 style1,
@@ -8250,9 +8263,10 @@ impl GameSession {
                 burst_speed_pct,
                 attack_speed,
                 cast_speed,
+                &speed_mods,
             )
             .max(1);
-            let scaled_ankylose = jx2_combat::compute_scaled_burst_or_ankylose(
+            let scaled_ankylose = jx2_combat::compute_scaled_burst_or_ankylose_with_modifiers(
                 base_ankylose_time,
                 skill_type.unwrap_or(1),
                 style1,
@@ -8260,6 +8274,7 @@ impl GameSession {
                 ankylose_speed_pct,
                 attack_speed,
                 cast_speed,
+                &speed_mods,
             )
             .max(0);
             let burst_speed_rate =
