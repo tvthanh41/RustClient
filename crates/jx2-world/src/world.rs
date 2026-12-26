@@ -468,6 +468,7 @@ pub struct WorldState {
     pub level_exp: crate::attr_tables::LevelExpTable,
     pub title_table: crate::attr_tables::PlayerTitleTable,
     pub reborn_table: crate::attr_tables::PlayerRebornTable,
+    progression_tables: jx2_item::ProgressionCatalog,
     pub npc_effects: crate::player_effect::NpcEffectTable,
     local_task_0x602: Option<i32>,
     local_reborn_hi: Option<(u8, u8)>,
@@ -543,6 +544,7 @@ impl WorldState {
             level_exp: Default::default(),
             title_table: Default::default(),
             reborn_table: Default::default(),
+            progression_tables: jx2_item::ProgressionCatalog::default(),
             npc_effects: Default::default(),
             local_task_0x602: None,
             local_reborn_hi: None,
@@ -1157,8 +1159,39 @@ impl WorldState {
         world.level_exp = crate::attr_tables::LevelExpTable::from_vfs(vfs);
         world.title_table = crate::attr_tables::PlayerTitleTable::from_vfs(vfs);
         world.reborn_table = crate::attr_tables::PlayerRebornTable::from_vfs(vfs);
+        world.progression_tables = jx2_item::ProgressionCatalog::load_from_vfs(vfs);
         world.npc_effects = crate::player_effect::NpcEffectTable::from_vfs(vfs).unwrap_or_default();
         Ok(world)
+    }
+
+    /// Loads all 22 progression config tables from VFS into `WorldState`.
+    /// See docs/evidence/character-progression-systems-parity.md (§3, §3.1).
+    pub fn load_progression_tables(&mut self, vfs: &VirtualFileSystem) {
+        self.progression_tables = jx2_item::ProgressionCatalog::load_from_vfs(vfs);
+    }
+
+    #[must_use]
+    pub fn progression_tables(&self) -> &jx2_item::ProgressionCatalog {
+        &self.progression_tables
+    }
+
+    #[must_use]
+    pub fn reputation_title(&self, rank: usize) -> Option<&str> {
+        self.progression_tables
+            .reputation(rank)
+            .map(|row| row.title.as_str())
+    }
+
+    #[must_use]
+    pub fn life_level_inc(&self, level: i32) -> Option<&jx2_item::LifeLevelIncRow> {
+        self.progression_tables.life_level_inc(level)
+    }
+
+    #[must_use]
+    pub fn muti_exp_for_level(&self, level: i32) -> Option<i32> {
+        self.progression_tables
+            .muti_exp_info(level)
+            .map(|row| row.exp)
     }
 
     /// Supplies the original VFS context to the skill-level resolver. Legacy anchor: 0x0046c051.

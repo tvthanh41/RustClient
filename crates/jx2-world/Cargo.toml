@@ -16,3 +16,4 @@ jx2-render = { path = "../jx2-render" }
 jx2-nav = { path = "../jx2-nav" }
 jx2-protocol = { path = "../jx2-protocol" }
 jx2-combat = { path = "../jx2-combat" }
+jx2-item = { path = "../jx2-item" }
