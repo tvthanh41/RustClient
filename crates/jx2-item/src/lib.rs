@@ -99,8 +99,10 @@ pub use pet_gu_catalog::{
     PET_LEVEL_UP_PATH, PET_SETTINGS_PATH,
 };
 pub use shop_catalog::{
-    parse_buysell_cell, parse_ib_day_limit_epoch, GoodsEntry, IbShopCatalog, IbShopItem,
-    IbSortCategory, ShopCatalog, ShopCatalogError, ShopGoodsEntry, VipCardEntry, BUYSELL_TAB_PATH,
-    COIN_TAB_PATH, DEFAULT_COIN_ITEM_KEY, GOODS_TAB_PATH, IB_SHOP_DAY_LIMIT_BUFFER_SECS,
-    IB_SORT_INI_PATH, IB_TAB_PATH, VIP_CARD_TAB_PATH,
+    is_monthly_vip_card_active, parse_buysell_cell, parse_ib_day_limit_epoch, unix_secs_to_yyyymm,
+    GoodsEntry, IbShopCatalog, IbShopItem, IbSortCategory, ShopCatalog, ShopCatalogError,
+    ShopGoodsEntry, VipCardEntry, BUYSELL_TAB_PATH, COIN_TAB_PATH, DEFAULT_COIN_ITEM_KEY,
+    GOODS_TAB_PATH, IB_SHOP_DAY_LIMIT_BUFFER_SECS, IB_SORT_INI_PATH, IB_TAB_PATH,
+    VIP_CARD_ACTIVATE_TIME_TASK_ID, VIP_CARD_ID_TASK_ID, VIP_CARD_MONTHLY_YM_TASK_ID,
+    VIP_CARD_TAB_PATH,
 };
