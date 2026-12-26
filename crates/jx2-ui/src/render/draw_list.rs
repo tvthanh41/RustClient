@@ -617,7 +617,7 @@ pub fn append_tooltip(
     );
     list.items.push(DrawItem::Text(UiTextCmd {
         widget,
-        text: Arc::from(plain),
+        text,
         font,
         color,
         border: None,
@@ -630,7 +630,7 @@ pub fn append_tooltip(
         h_align: 0,
         v_align: 0,
         multiline: true,
-        row_space: 0,
+        row_space: crate::widgets::tooltip::TOOLTIP_ROW_SPACE,
         scissor: rect,
     }));
     list.stats.texts += 1;

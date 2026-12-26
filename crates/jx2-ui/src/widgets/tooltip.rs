@@ -1,16 +1,30 @@
 //! Tooltip: hiện sau khi chuột đứng yên trên widget có `$Tip`.
 //!
-//! Thời gian chờ mặc định **500 ms** (U13 — chưa đo được từ client gốc), vị trí
-//! dưới–phải con trỏ, tự lật khi sát biên phải/dưới để **không tràn màn hình**.
+//! Thời gian chờ mặc định **400 ms** matching Win32 `WM_MOUSEHOVER` / `HOVER_DEFAULT`,
+//! vị trí dưới–phải con trỏ, tự lật khi sát biên phải/dưới để **không tràn màn hình**.
 
 use std::sync::Arc;
+
+use jx2_text::layout::{layout, LayoutOptions, TextMeasurer, WrapMode};
+use jx2_text::{RichText, TextContext};
 
 use crate::geometry::{PointI, RectI};
 use crate::tree::{Widget, WidgetId};
 use crate::widgets::edit::TextMetrics;
 
-/// Thời gian chờ mặc định trước khi hiện tooltip (ms).
-pub const DEFAULT_TOOLTIP_DELAY_MS: u32 = 500;
+/// Legacy `KMouseOver` (`0x007156f0`, `0x00638e77`) triggers on Win32 `WM_MOUSEHOVER` (`0x02a1`),
+/// whose default hover timeout is `HOVER_DEFAULT = 400 ms`.
+pub const DEFAULT_TOOLTIP_DELAY_MS: u32 = 400;
+
+/// Legacy `KMouseOver` (`0x00715800..0x007162b8`) wrap bounds and spacing.
+pub const TOOLTIP_MIN_WIDTH: i32 = 156;
+pub const TOOLTIP_MAX_WIDTH: i32 = 300;
+pub const TOOLTIP_ROW_SPACE: i32 = 1;
+
+/// Horizontal padding inside tooltip box (px), matching legacy `Indent = 6` (`0x00715800..0x007162b8`).
+pub const TOOLTIP_PADDING_X: i32 = 6;
+/// Vertical padding inside tooltip box (px).
+pub const TOOLTIP_PADDING_Y: i32 = 3;
 
 /// Khoảng lệch giữa con trỏ và tooltip (px).
 pub const TOOLTIP_CURSOR_GAP: i32 = 18;
@@ -120,30 +134,56 @@ pub fn tip_text(widget: &Widget) -> Option<Arc<str>> {
     Some(Arc::from(trimmed))
 }
 
-/// Đo hộp tooltip bằng `metrics` sau khi bóc thẻ rich-text.
-///
-/// Đây là hàm **thay thế** ước lượng tĩnh: `draw_list_with` cam kết đo bằng
-/// `TextMetrics` nên phải gọi hàm này (Task-10-12 B6 — DoD câu 5: comment khớp thân hàm).
-pub fn measure_tooltip_size(text: &str, font: u16, metrics: &dyn TextMetrics) -> (i32, i32) {
-    let plain = plain_tip_text(text);
-    let line_height = i32::from(font.max(1));
-    let mut width = 0;
-    let mut lines = 0;
-    for line in plain.split('\n') {
-        width = width.max(metrics.advance(line, font));
-        lines += 1;
-    }
-    let lines = lines.max(1);
-    (
-        (width + TOOLTIP_PADDING_X * 2).max(8),
-        lines * line_height + TOOLTIP_PADDING_Y * 2,
-    )
+struct MetricsTextMeasurer<'a> {
+    metrics: &'a dyn TextMetrics,
+    font: u16,
 }
 
-/// Đệm ngang trong hộp tooltip (px).
-pub const TOOLTIP_PADDING_X: i32 = 4;
-/// Đệm dọc trong hộp tooltip (px).
-pub const TOOLTIP_PADDING_Y: i32 = 3;
+impl TextMeasurer for MetricsTextMeasurer<'_> {
+    fn advance(&self, code: u32) -> f32 {
+        let Some(ch) = char::from_u32(code) else {
+            return 0.0;
+        };
+        let mut buf = [0u8; 4];
+        self.metrics.advance(ch.encode_utf8(&mut buf), self.font) as f32
+    }
+
+    fn line_height(&self) -> f32 {
+        f32::from(self.font.max(1))
+    }
+
+    fn glyph_present(&self, _code: u32) -> bool {
+        true
+    }
+}
+
+/// Measures tooltip box size with `metrics`, stripping rich-text tags and wrapping inside
+/// `[TOOLTIP_MIN_WIDTH, TOOLTIP_MAX_WIDTH]` using `jx2_text::layout`.
+pub fn measure_tooltip_size(text: &str, font: u16, metrics: &dyn TextMetrics) -> (i32, i32) {
+    let plain = plain_tip_text(text);
+    let mut raw_width = 0;
+    for line in plain.split('\n') {
+        raw_width = raw_width.max(metrics.advance(line, font));
+    }
+    let width = (raw_width + TOOLTIP_PADDING_X * 2).clamp(TOOLTIP_MIN_WIDTH, TOOLTIP_MAX_WIDTH);
+    let max_text_width = (width - TOOLTIP_PADDING_X * 2).max(1) as f32;
+    let rich = RichText::parse(text, &TextContext::default());
+    let measurer = MetricsTextMeasurer { metrics, font };
+    let laid_out = layout(
+        &rich,
+        &measurer,
+        &LayoutOptions {
+            max_width: Some(max_text_width),
+            word_wrap: true,
+            wrap_mode: WrapMode::Pixels,
+            row_space: TOOLTIP_ROW_SPACE as f32,
+            ..LayoutOptions::default()
+        },
+    );
+    let lines = laid_out.lines.len().max(1) as i32;
+    let line_height = i32::from(font.max(1)) + TOOLTIP_ROW_SPACE;
+    (width, lines * line_height + TOOLTIP_PADDING_Y * 2)
+}
 
 /// Tính vị trí tooltip: dưới–phải con trỏ, lật khi tràn biên.
 pub fn place_tooltip(cursor: PointI, size: (i32, i32), viewport: RectI) -> RectI {
@@ -285,13 +325,18 @@ mod tests {
             "thẻ màu không được cộng vào bề rộng hộp tooltip"
         );
         assert_eq!(
-            plain.0,
-            4 * 10 + TOOLTIP_PADDING_X * 2,
-            "bề rộng = metrics.advance(chuỗi thuần) + đệm"
+            plain.0, TOOLTIP_MIN_WIDTH,
+            "short tooltip width clamps to TOOLTIP_MIN_WIDTH"
         );
         // `<color=gold>Kim` là dữ liệu thật (0x0A535919) — thẻ **không đóng**.
         let open_tag = measure_tooltip_size("<color=gold>Kim", 12, &metrics);
-        assert_eq!(open_tag.0, 3 * 10 + TOOLTIP_PADDING_X * 2);
+        assert_eq!(open_tag.0, TOOLTIP_MIN_WIDTH);
+
+        let wide_plain = measure_tooltip_size("01234567890123456789", 12, &metrics);
+        let wide_tagged =
+            measure_tooltip_size("<color=gold>01234567890123456789</color>", 12, &metrics);
+        assert_eq!(wide_plain.0, 20 * 10 + TOOLTIP_PADDING_X * 2);
+        assert_eq!(wide_tagged.0, wide_plain.0);
     }
 
     #[test]
@@ -300,9 +345,14 @@ mod tests {
         let metrics = FixedMetrics { per_char: 10 };
         let single = measure_tooltip_size("ab", 12, &metrics);
         let multi = measure_tooltip_size("ab\ncd", 12, &metrics);
-        assert_eq!(multi.1, single.1 + 12, "mỗi dòng thêm đúng chiều cao font");
+        assert_eq!(
+            multi.1,
+            single.1 + 12 + TOOLTIP_ROW_SPACE,
+            "each line adds font height plus TOOLTIP_ROW_SPACE"
+        );
         let empty = measure_tooltip_size("", 12, &metrics);
-        assert!(empty.0 >= 8 && empty.1 >= 12, "hộp rỗng vẫn có kích thước");
+        assert_eq!(empty.0, TOOLTIP_MIN_WIDTH);
+        assert!(empty.1 >= 12, "empty box still has height");
     }
 
     #[test]
