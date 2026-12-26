@@ -63,6 +63,35 @@ pub fn drop_down_list_spec(widget: &Widget) -> Option<DropDownListSpec> {
     })
 }
 
+/// Computes the visible popup rect flipped/clamped inside `viewport`.
+/// See docs/evidence/kwnd-widget-framework-and-layout-parity.md (§3: KWndDropDownList 0x007880f0, KWndPopupButtonMenu 0x0075a4c0).
+pub fn clamp_popup_rect(anchor: RectI, width: i32, height: i32, viewport: RectI) -> RectI {
+    let (w, h) = (width.max(0), height.max(0));
+    let (mut x, mut y) = (anchor.x, anchor.bottom());
+    if viewport == RectI::UNBOUNDED {
+        return RectI::new(x, y, w, h);
+    }
+    if viewport.width > 0 && x.saturating_add(w) > viewport.right() {
+        x = anchor.right().saturating_sub(w);
+    }
+    if viewport.height > 0 && y.saturating_add(h) > viewport.bottom() {
+        y = anchor.y.saturating_sub(h);
+    }
+    if viewport.width > 0 {
+        x = x.clamp(
+            viewport.x,
+            viewport.right().saturating_sub(w).max(viewport.x),
+        );
+    }
+    if viewport.height > 0 {
+        y = y.clamp(
+            viewport.y,
+            viewport.bottom().saturating_sub(h).max(viewport.y),
+        );
+    }
+    RectI::new(x, y, w, h)
+}
+
 /// Runtime state for `WndDropDownList`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DropDownListModel {
@@ -106,36 +135,40 @@ impl DropDownListModel {
         true
     }
 
-    /// Bounding box of the expanded popup list directly below `header`.
-    pub fn popup_rect(&self, header: RectI) -> RectI {
+    /// Bounding box of the expanded popup list flipped/clamped inside `viewport`.
+    pub fn popup_rect_in(&self, header: RectI, viewport: RectI) -> RectI {
         if !self.expanded || self.items.is_empty() || header.width <= 0 {
             return RectI::new(header.x, header.bottom(), 0, 0);
         }
-        let row_h = self.spec.row_height.max(1);
-        RectI::new(
-            header.x,
-            header.bottom(),
+        clamp_popup_rect(
+            header,
             header.width,
-            (self.items.len() as i32) * row_h,
+            (self.items.len() as i32) * self.spec.row_height.max(1),
+            viewport,
         )
+    }
+
+    /// Bounding box of the expanded popup list directly below `header`.
+    pub fn popup_rect(&self, header: RectI) -> RectI {
+        self.popup_rect_in(header, RectI::UNBOUNDED)
+    }
+
+    /// Hit-tests the expanded popup list clamped to `viewport` and selects the clicked row if inside.
+    pub fn select_at_in(&mut self, header: RectI, viewport: RectI, pos: PointI) -> Option<usize> {
+        if !self.expanded || self.items.is_empty() {
+            return None;
+        }
+        let popup = self.popup_rect_in(header, viewport);
+        if !popup.contains(pos) {
+            return None;
+        }
+        let idx = ((pos.y - popup.y) / self.spec.row_height.max(1)) as usize;
+        self.select(idx).then_some(idx)
     }
 
     /// Hit-tests the expanded popup list and selects the clicked row if inside.
     pub fn select_at(&mut self, header: RectI, pos: PointI) -> Option<usize> {
-        if !self.expanded || self.items.is_empty() {
-            return None;
-        }
-        let popup = self.popup_rect(header);
-        if !popup.contains(pos) {
-            return None;
-        }
-        let row_h = self.spec.row_height.max(1);
-        let idx = ((pos.y - popup.y) / row_h) as usize;
-        if self.select(idx) {
-            Some(idx)
-        } else {
-            None
-        }
+        self.select_at_in(header, RectI::UNBOUNDED, pos)
     }
 }
 
@@ -254,29 +287,38 @@ impl PopupButtonMenuModel {
         RectI::new(bounds.x, bounds.y + (index as i32) * h, bounds.width, h)
     }
 
-    /// Bounding rectangle covering all menu items.
-    pub fn menu_rect(&self, bounds: RectI) -> RectI {
+    /// Bounding rectangle covering all menu items flipped/clamped inside `viewport`.
+    pub fn menu_rect_in(&self, bounds: RectI, viewport: RectI) -> RectI {
         if !self.open || self.items.is_empty() || bounds.width <= 0 {
             return RectI::new(bounds.x, bounds.y, 0, 0);
         }
-        let h = self.spec.item_height.max(1);
-        RectI::new(
-            bounds.x,
-            bounds.y,
+        let anchor = RectI::new(bounds.x, bounds.y, bounds.width, 0);
+        clamp_popup_rect(
+            anchor,
             bounds.width,
-            (self.items.len() as i32) * h,
+            (self.items.len() as i32) * self.spec.item_height.max(1),
+            viewport,
         )
+    }
+
+    /// Bounding rectangle covering all menu items.
+    pub fn menu_rect(&self, bounds: RectI) -> RectI {
+        self.menu_rect_in(bounds, RectI::UNBOUNDED)
+    }
+
+    /// Hit-tests item index at `pos` inside the menu rect clamped to `viewport`.
+    pub fn hit_test_in(&self, bounds: RectI, viewport: RectI, pos: PointI) -> Option<usize> {
+        let rect = self.menu_rect_in(bounds, viewport);
+        if !rect.contains(pos) {
+            return None;
+        }
+        let idx = ((pos.y - rect.y) / self.spec.item_height.max(1)) as usize;
+        (idx < self.items.len()).then_some(idx)
     }
 
     /// Hit-tests item index at `pos` inside `bounds`.
     pub fn hit_test(&self, bounds: RectI, pos: PointI) -> Option<usize> {
-        let rect = self.menu_rect(bounds);
-        if !rect.contains(pos) {
-            return None;
-        }
-        let h = self.spec.item_height.max(1);
-        let idx = ((pos.y - rect.y) / h) as usize;
-        (idx < self.items.len()).then_some(idx)
+        self.hit_test_in(bounds, RectI::UNBOUNDED, pos)
     }
 }
 
@@ -500,4 +542,46 @@ fn count_visible(nodes: &[TreeNode]) -> usize {
         }
     }
     count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamp_popup_rect_handles_normal_flip_clamp_and_unbounded() {
+        let viewport = RectI::new(0, 0, 300, 200);
+
+        let normal = clamp_popup_rect(RectI::new(10, 10, 100, 20), 100, 40, viewport);
+        assert_eq!(normal, RectI::new(10, 30, 100, 40));
+
+        let flipped = clamp_popup_rect(RectI::new(10, 175, 100, 20), 100, 40, viewport);
+        assert_eq!(flipped, RectI::new(10, 135, 100, 40));
+
+        let right_clamped = clamp_popup_rect(RectI::new(220, 10, 100, 20), 100, 40, viewport);
+        assert_eq!(right_clamped, RectI::new(200, 30, 100, 40));
+
+        let unbounded = clamp_popup_rect(RectI::new(220, 175, 100, 20), 100, 40, RectI::UNBOUNDED);
+        assert_eq!(unbounded, RectI::new(220, 195, 100, 40));
+    }
+
+    #[test]
+    fn popup_button_menu_rect_in_keeps_top_when_fitting_and_flips_on_overflow() {
+        let viewport = RectI::new(0, 0, 300, 200);
+        let spec = PopupButtonMenuSpec {
+            item_height: 18,
+            ..Default::default()
+        };
+        let model =
+            PopupButtonMenuModel::new(spec, vec![PopupMenuItem::new("A"), PopupMenuItem::new("B")]);
+
+        assert_eq!(
+            model.menu_rect_in(RectI::new(20, 50, 100, 20), viewport),
+            RectI::new(20, 50, 100, 36)
+        );
+        assert_eq!(
+            model.menu_rect_in(RectI::new(220, 185, 100, 20), viewport),
+            RectI::new(200, 149, 100, 36)
+        );
+    }
 }

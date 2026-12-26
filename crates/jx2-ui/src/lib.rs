@@ -156,10 +156,11 @@ pub use layout::{
     Orientation, PropEntry, PropertyBag, RawValue, VAlign, WidgetDef, WndClass,
 };
 pub use render::{
-    build_draw_list, build_draw_list_at, collect_sprite_keys, cooldown_sweep_fan_points, Batch,
-    BatchSource, DrawItem, DrawList, DrawStats, ExternalTextureId, PakSpriteSource, PreparedDraw,
-    RenderStats, SpriteError, SpriteKey, SpriteSource, UiCooldownSweep, UiQuad, UiRenderer,
-    UiSpriteAtlas, UiTextCmd, UiVertex, F3_PAPERDOLL_TEXTURE_ID,
+    append_open_popups, build_draw_list, build_draw_list_at, collect_sprite_keys,
+    cooldown_sweep_fan_points, Batch, BatchSource, DrawItem, DrawList, DrawStats,
+    ExternalTextureId, PakSpriteSource, PreparedDraw, RenderStats, SpriteError, SpriteKey,
+    SpriteSource, UiCooldownSweep, UiQuad, UiRenderer, UiSpriteAtlas, UiTextCmd, UiVertex,
+    F3_PAPERDOLL_TEXTURE_ID,
 };
 pub use script_action::{parse_script, ScriptAction};
 pub use shell::{
@@ -171,10 +172,10 @@ pub use tree::{
     WidgetId, WidgetState,
 };
 pub use widgets::{
-    behavior_for, button_spec, drop_down_list_spec, grid_cell_rect, image_spec, list_spec,
-    model_view_spec, moving_image_spec, popup_button_menu_spec, progress_spec, rich_text_spec,
-    text_spec, tree_list_spec, Behavior, ButtonSpec, ButtonVisual, DropDownListModel,
-    DropDownListSpec, ListModel, ListRow, ListSpec, ModelViewSpec, ModelViewState,
-    PopupButtonMenuModel, PopupButtonMenuSpec, PopupMenuItem, ProgressSpec, ProgressState,
-    QuickBarHudModel, TooltipManager, TreeListModel, TreeListSpec, TreeNode,
+    behavior_for, button_spec, clamp_popup_rect, drop_down_list_spec, grid_cell_rect, image_spec,
+    list_spec, model_view_spec, moving_image_spec, popup_button_menu_spec, progress_spec,
+    rich_text_spec, text_spec, tree_list_spec, Behavior, ButtonSpec, ButtonVisual,
+    DropDownListModel, DropDownListSpec, ListModel, ListRow, ListSpec, ModelViewSpec,
+    ModelViewState, PopupButtonMenuModel, PopupButtonMenuSpec, PopupMenuItem, ProgressSpec,
+    ProgressState, QuickBarHudModel, TooltipManager, TreeListModel, TreeListSpec, TreeNode,
 };
