@@ -102,6 +102,19 @@ pub(crate) struct HelpUiState {
 }
 
 impl HelpUiState {
+    pub(crate) fn apply_open_arg(&mut self, arg: &str) {
+        let trimmed = arg.trim();
+        if let Ok(idx) = trimmed.parse::<usize>() {
+            if (1..=HELP_TOPICS.len()).contains(&idx) {
+                self.topic_index = idx - 1;
+                return;
+            }
+        }
+        if !trimmed.is_empty() {
+            self.status_line = trimmed.to_owned();
+        }
+    }
+
     fn is_own_screen_hash(hash: u32) -> bool {
         matches!(
             hash,

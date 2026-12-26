@@ -1070,3 +1070,156 @@ fn offline_alt_digit_say_phrase_sets_disconnected_banner_and_emits_zero_packets(
         "offline SayPhrase must emit 0 packets: {outbound:?}"
     );
 }
+
+#[test]
+fn shortcut_runtime_syncs_world_context_drains_outputs_and_resolves_say_emote() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping shortcut sync seam test: data dir not found");
+        return;
+    };
+    let tmp_dir =
+        std::env::temp_dir().join(format!("jx2_task_18_12_01_host_{}", std::process::id()));
+    let settings_dir = tmp_dir.join("settings");
+    std::fs::create_dir_all(&settings_dir).expect("create temp settings dir");
+    std::fs::write(settings_dir.join("host_tab.txt"), "Id\tLabel\n1\tLiveTab\n")
+        .expect("write host_tab.txt");
+    let custom_vfs = Arc::new(VirtualFileSystem::new(&tmp_dir, FindFileMode::DiskFirst));
+
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    h.host.set_world_vfs(Arc::clone(&custom_vfs));
+
+    // Subscribe "World" channel and deliver a message to inspect DrawList color and row height.
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::ChatChannel(S2cChatChannel::NotifyChannelId {
+            channel_name: "World".to_owned(),
+            channel_id: 2,
+            cost: 0,
+            flag: 0,
+        }),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    while h.c2s_rx.try_recv().is_ok() {}
+
+    // Apply [ScriptAuto] that tests VFS TabFile_Load, Say, Talk, AddLocalNews, BanChannel,
+    // SetChatFontSize, SetChannelTextColor, SetEmote, and binds Alt+1 -> SayEmote, Alt+2 -> GetPos/GetWorldPos.
+    let ini = concat!(
+        "[ScriptAuto]\n",
+        "Version=5\n",
+        "0=TabFile_Load(\"\\\\settings\\\\host_tab.txt\")\n",
+        "1=Say(TabFile_GetData(\"\\\\settings\\\\host_tab.txt\", 2, \"Label\"))\n",
+        "2=Say(\"hello\")\n",
+        "3=Talk(1, \"page1\")\n",
+        "4=AddLocalNews(\"banner\")\n",
+        "5=BanChannel(\"City\")\n",
+        "6=SetChatFontSize(14)\n",
+        "7=SetChannelTextColor(\"World\", \"10,20,30\", \"0,0,0\")\n",
+        "8=SetEmote(\"1\", \"1\", \"waves\", \"\", 0)\n",
+        "9=AddCommand(\"Alt + 1\", \"\", \"SayEmote(\\\"\\\", \\\"World\\\", 1)\")\n",
+        "10=AddCommand(\"Alt + 2\", \"\", \"local x,y,m = GetWorldPos(); Say(\\\"POS:\\\" .. tostring(x) .. \\\",\\\" .. tostring(y) .. \\\",\\\" .. tostring(m))\")\n",
+    );
+    assert!(
+        h.host
+            .apply_shortcut_ini(ini)
+            .expect("apply [ScriptAuto] sync test"),
+        "[ScriptAuto] must apply cleanly"
+    );
+
+    let (expected_x, expected_y, expected_map) = {
+        let session = h.host.world_session().expect("world session");
+        let map_id = session.sim.world.subworld.subworld_id as i32;
+        let key = session.sim.world.local_player.expect("local player key");
+        let local = session.sim.world.get(key).expect("local player");
+        let pos = local.mps_pos();
+        (pos.x, pos.y, map_id)
+    };
+
+    // Tick so sync_shortcut_runtime_context pushes (x, y, map_id) into ShortcutRuntime.
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+
+    let _pos_res = press_alt_digit(&mut h.host, WinitKeyCode::Digit2, &mut h.now_ms, &metrics);
+
+    // Verify drained outputs on GameSession.
+    {
+        let session = h.host.world_session().expect("world session");
+        let chat = session.chat_view();
+        let sys_texts: Vec<&str> = chat
+            .messages
+            .iter()
+            .filter(|m| matches!(m.source, jx2_social::ChatMessageSource::System))
+            .map(|m| m.text.as_str())
+            .collect();
+        assert!(
+            sys_texts.contains(&"LiveTab"),
+            "TabFile_Load from set_world_vfs must drain LiveTab; got {sys_texts:?}"
+        );
+        assert!(
+            sys_texts.contains(&"hello"),
+            "Say(\"hello\") must drain as System message; got {sys_texts:?}"
+        );
+        assert!(
+            sys_texts.contains(&"page1"),
+            "Talk(..., \"page1\") must drain as System message; got {sys_texts:?}"
+        );
+        let expected_pos = format!("POS:{expected_x},{expected_y},{expected_map}");
+        assert!(
+            sys_texts.contains(&expected_pos.as_str()),
+            "GetWorldPos() must reflect synced {expected_pos}; got {sys_texts:?}"
+        );
+        let news = session.news_marquee_view().expect("news marquee active");
+        assert_eq!(news.text, "banner");
+        assert!(
+            session.banned_channels().contains(&"City".to_owned()),
+            "expected City in banned_channels, got {:?}",
+            session.banned_channels()
+        );
+    }
+
+    // Deliver a World message and verify DrawList uses RGB [10, 20, 30] and row height 18.
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::ChatChannel(S2cChatChannel::ChannelMessage {
+            sender: "Hero".to_owned(),
+            channel_id: 2,
+            message: "styled_world_msg".to_owned(),
+        }),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    let dl = h.host.draw_list(h.now_ms, &metrics);
+    let world_row = dl
+        .texts()
+        .find(|t| t.text.contains("styled_world_msg"))
+        .expect("World chat message must be rendered in DrawList");
+    assert_eq!(
+        world_row.color,
+        [10, 20, 30],
+        "SetChannelTextColor must override World row RGB"
+    );
+    assert_eq!(
+        world_row.rect.height, 18,
+        "SetChatFontSize(14) must set chat row height to 18"
+    );
+
+    // Trigger SayEmote("", "World", 1) and verify outbound chat packet resolves to "waves".
+    let emote_res = press_alt_digit(&mut h.host, WinitKeyCode::Digit1, &mut h.now_ms, &metrics);
+    assert!(emote_res.consumed, "Alt + 1 must execute SayEmote binding");
+    assert!(
+        wait_for_c2s(&mut h.host, &h.c2s_rx, &mut h.now_ms, |pkt| matches!(
+            pkt,
+            ClientPacket::ExtendChat(C2sExtendChat::ChannelSay {
+                channel_id: 2,
+                message,
+                ..
+            }) if message == "waves"
+        ))
+        .is_some(),
+        "SayEmote(\"\", \"World\", 1) must emit outbound chat containing \"waves\" instead of /emote:1"
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
