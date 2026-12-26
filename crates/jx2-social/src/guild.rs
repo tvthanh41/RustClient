@@ -701,73 +701,57 @@ impl GuildStore {
                 }
                 GuildMembershipEffect::None
             }
-            S2cNewTongHandler::UnknownSub { sub_cmd, payload } => {
-                self.apply_verified_unknown_sub(*sub_cmd, payload);
-                GuildMembershipEffect::None
-            }
-            S2cNewTongHandler::ChatArrival { .. } => GuildMembershipEffect::None,
-        }
-    }
-
-    fn apply_verified_unknown_sub(&mut self, sub_cmd: u8, payload: &[u8]) {
-        match (sub_cmd, payload.len()) {
-            // 0x0a: r2sApproveRegister (39 B total: u8 result, char[32] name).
-            (0x0a, 33) => {
-                let result = payload[0];
-                let name = decode_fixed_tcvn3(&payload[1..33]);
-                self.last_approve_register = Some((result, name.clone()));
+            S2cNewTongHandler::ApproveRegister { result, name } => {
+                self.last_approve_register = Some((*result, name.clone()));
                 self.last_notice = Some(GuildNotice {
-                    kind: if result != 0 {
+                    kind: if *result != 0 {
                         GuildNoticeKind::Ack
                     } else {
                         GuildNoticeKind::Error
                     },
-                    text: if result != 0 {
+                    text: if *result != 0 {
                         format!("Approved guild registration: {name}")
                     } else {
                         format!("Guild registration rejected: {name}")
                     },
                 });
+                GuildMembershipEffect::None
             }
-            // 0x0e: r2sMasterDemise (38 B total: char[32] name).
-            (0x0e, 32) => {
-                let name = decode_fixed_tcvn3(&payload[..32]);
+            S2cNewTongHandler::MasterDemise { name } => {
                 self.last_master_demise = Some(name.clone());
                 self.last_notice = Some(GuildNotice {
                     kind: GuildNoticeKind::Ack,
                     text: format!("Guild master demised to: {name}"),
                 });
+                GuildMembershipEffect::None
             }
-            // 0x18: r2sRemoveDutyAgent (6 B total: empty body).
-            (0x18, 0) => {
+            S2cNewTongHandler::RemoveDutyAgent => {
                 self.duty_agent_removed_count = self.duty_agent_removed_count.saturating_add(1);
                 self.last_notice = Some(GuildNotice {
                     kind: GuildNoticeKind::Ack,
                     text: "Guild duty agent removed".to_string(),
                 });
+                GuildMembershipEffect::None
             }
-            // 0x30: r2sTotem (14 B total: u32 totem_id, u32 totem_param).
-            (0x30, 8) => {
-                self.totem_id = Some(u32::from_le_bytes([
-                    payload[0], payload[1], payload[2], payload[3],
-                ]));
-                self.totem_param = Some(u32::from_le_bytes([
-                    payload[4], payload[5], payload[6], payload[7],
-                ]));
+            S2cNewTongHandler::Totem {
+                totem_id,
+                totem_param,
+            } => {
+                self.totem_id = Some(*totem_id);
+                self.totem_param = Some(*totem_param);
+                GuildMembershipEffect::None
             }
-            // 0x36: r2sTotemMaterial (26 B total: [u32; 5]).
-            (0x36, 20) => {
-                let mut mats = [0u32; 5];
-                for (i, &chunk) in payload.as_chunks::<4>().0.iter().enumerate() {
-                    mats[i] = u32::from_le_bytes(chunk);
-                }
-                self.totem_materials = Some(mats);
+            S2cNewTongHandler::TotemMaterial { materials } => {
+                self.totem_materials = Some(*materials);
+                GuildMembershipEffect::None
             }
-            // Remaining ~28 unverified S2C 0x62 subs (U-23-PROTO-1): record count without fabricating schemas.
-            _ => {
-                *self.unknown_sub_counts.entry(sub_cmd).or_default() += 1;
-                self.last_unknown_sub = Some((sub_cmd, payload.len()));
+            S2cNewTongHandler::BinaryNoOp { .. } => GuildMembershipEffect::None,
+            S2cNewTongHandler::UnknownSub { sub_cmd, payload } => {
+                *self.unknown_sub_counts.entry(*sub_cmd).or_default() += 1;
+                self.last_unknown_sub = Some((*sub_cmd, payload.len()));
+                GuildMembershipEffect::None
             }
+            S2cNewTongHandler::ChatArrival { .. } => GuildMembershipEffect::None,
         }
     }
 
@@ -1164,9 +1148,4 @@ fn validate_treasury_entries(entries: &[(u8, u32)]) -> Result<(), GuildActionErr
         }
     }
     Ok(())
-}
-
-fn decode_fixed_tcvn3(raw: &[u8]) -> String {
-    let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
-    jx2_data::tcvn3_to_utf8(&raw[..end]).trim().to_owned()
 }
