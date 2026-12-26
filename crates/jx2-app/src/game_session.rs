@@ -48,10 +48,10 @@ use jx2_protocol::{
     C2sTradeApplyStart, C2sTradeCmd, C2sTradeGetItem, C2sTradeMoneySync, C2sTradePutItem,
     C2sTradeReplyStart, C2sTradeStateChange, C2sUseItem, C2sViewEquip, ClientPacket, ItemGridCoord,
     MasterPrenticeNode, MasterPrenticePendingEntry, NpcCommandKind, PlayerShowChatDialogView,
-    S2cAntiAddictionSync, S2cAttributeSetSync, S2cChatChannel, S2cFriendRelationSync,
-    S2cGTaskNotify, S2cIbShopPageSync, S2cIbShopSortListSync, S2cIdentifyItemSync,
-    S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove, S2cItemSync,
-    S2cLifeSkillSync, S2cMasterPrenticeSync, S2cNewTongHandler, S2cNotifyBig,
+    S2cAntiAddictionSync, S2cAttributeSetSync, S2cBattleReportSync, S2cChatChannel,
+    S2cFriendRelationSync, S2cGTaskNotify, S2cIbShopPageSync, S2cIbShopSortListSync,
+    S2cIdentifyItemSync, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoved, S2cItemRemove,
+    S2cItemSync, S2cLifeSkillSync, S2cMasterPrenticeSync, S2cNewTongHandler, S2cNotifyBig,
     S2cNpcBattleStateSync, S2cOpenIbShopSync, S2cOpenUiSync, S2cPlayerFactionSync,
     S2cPlayerSaveBlobSync, S2cPlayerShowChat, S2cQuickBarSync, S2cServerGateMessageSync,
     S2cSubsystemDataSync, S2cTaskProgressPacked, S2cTaskProgressText, S2cTeamSyncEvent,
@@ -71,7 +71,8 @@ use crate::automation::{
 };
 use crate::game_loop::{GameLoop, StepInfo};
 use crate::news_and_sysmsg::{
-    format_sysmsg, strip_color_tags, NewsMarqueeState, NewsMarqueeView, StringResourceTable,
+    classify_show_chat_side_effect, format_sysmsg, parse_do_script_command, strip_color_tags,
+    DoScriptAction, NewsMarqueeState, NewsMarqueeView, ShowChatSideEffect, StringResourceTable,
 };
 use crate::npc_dialog::{
     is_within_npc_talk_range, ActiveNpcDialogView, CommonInputView, CountDownDialogView,
@@ -79,9 +80,9 @@ use crate::npc_dialog::{
 };
 use crate::progression::{CharmCatalog, CharmView, FairCatalog, FairView};
 use crate::shop::{
-    can_repair_item, estimate_sell_price, parse_equip_shop_open_script, CoinShopError,
-    EquipShopState, EquipShopView, IbShopState, IbShopView, MerchantShopState, MerchantShopView,
-    SellQuote, ShopError, ShopRepairMode,
+    can_repair_item, estimate_sell_price, CoinShopError, EquipShopState, EquipShopView,
+    IbShopState, IbShopView, MerchantShopState, MerchantShopView, SellQuote, ShopError,
+    ShopRepairMode,
 };
 use crate::stall::{
     BuyerStallState, BuyerStallView, SellerStallState, SellerStallView, StallError,
@@ -571,9 +572,17 @@ pub struct SystemMessageEvent {
     pub text: String,
 }
 
+/// Audio event queued from `S2C 0x28` `msg_type 6/7` or `DoScript` `PlaySound`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShowChatAudioEvent {
+    PlayMusic { path: String, looped: bool },
+    PlaySound { path: String },
+}
+
 /// Decoded Stage 1 S2C packets routed from [`GameSession`] to UI/parity modules.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ParityS2cEvent {
+    BattleReportSync(S2cBattleReportSync),
     PlayerFactionSync(S2cPlayerFactionSync),
     NpcBattleStateSync(S2cNpcBattleStateSync),
     NotifyBig(S2cNotifyBig),
@@ -758,6 +767,8 @@ impl GameSessionParityExt for GameSession {
         self.system_message_events.clear();
         self.pending_open_ui.clear();
         self.parity_s2c_events.clear();
+        self.pending_audio_effects.clear();
+        self.pending_do_script_actions.clear();
     }
 }
 
@@ -846,6 +857,8 @@ pub struct GameSession {
     system_message_events: VecDeque<SystemMessageEvent>,
     pending_open_ui: VecDeque<S2cOpenUiSync>,
     parity_s2c_events: VecDeque<ParityS2cEvent>,
+    pending_audio_effects: VecDeque<ShowChatAudioEvent>,
+    pending_do_script_actions: VecDeque<DoScriptAction>,
     sit_requested: bool,
     mount_channel: Option<MountChannel>,
     energy_recover_ticks: u32,
@@ -938,6 +951,8 @@ impl GameSession {
             system_message_events: VecDeque::new(),
             pending_open_ui: VecDeque::new(),
             parity_s2c_events: VecDeque::new(),
+            pending_audio_effects: VecDeque::new(),
+            pending_do_script_actions: VecDeque::new(),
             sit_requested: false,
             mount_channel: None,
             energy_recover_ticks: 0,
@@ -2501,6 +2516,43 @@ impl GameSession {
     /// Closes `KUiEquipShop` locally with no C2S close packet.
     pub fn close_equip_shop_local(&mut self) {
         self.equip_shop.close_local();
+    }
+
+    /// Drains queued `S2C 0x28` `msg_type 6/7` and `DoScript` audio events (public API for `FEAT-15` / `jx2-screens` audio wiring).
+    pub fn drain_audio_effects(&mut self) -> Vec<ShowChatAudioEvent> {
+        self.pending_audio_effects.drain(..).collect()
+    }
+
+    /// Drains queued non-`EquipShop` `S2C 0x28/08` `DoScriptAction`s (consumed by `TASK-15-31-01` in `host.rs`).
+    pub fn drain_do_script_actions(&mut self) -> Vec<DoScriptAction> {
+        self.pending_do_script_actions.drain(..).collect()
+    }
+
+    fn apply_do_script(&mut self, script: &str) {
+        let Some(action) = parse_do_script_command(script) else {
+            return;
+        };
+        match action {
+            DoScriptAction::OpenEquipShop { shop_id, title } => {
+                self.npc_dialog.clear_all();
+                self.shop.close_local();
+                self.storage.close_local();
+                self.equip_shop.open(shop_id, title);
+            }
+            DoScriptAction::PlaySound { sound_id } => {
+                self.pending_audio_effects
+                    .push_back(ShowChatAudioEvent::PlaySound { path: sound_id });
+            }
+            DoScriptAction::SystemMessage { text } => {
+                let clean = strip_color_tags(&text);
+                if !clean.trim().is_empty() {
+                    self.chat.push_system_message(clean);
+                }
+            }
+            other => {
+                self.pending_do_script_actions.push_back(other);
+            }
+        }
     }
 
     /// Switches active `KUiEquipShop` page (`0 <= page < page_count`).
@@ -5407,26 +5459,45 @@ impl GameSession {
                         }
                         true
                     }
-                    8 => {
-                        tracing::debug!(
-                            msg = %p.msg,
-                            "S2C 0x28 type 8 (U-22-35-3): consumed without a dialog"
-                        );
+                    5..=8 => {
+                        if let Some(effect) =
+                            classify_show_chat_side_effect(p.msg_type, p.flag1, &p.msg)
+                        {
+                            match effect {
+                                ShowChatSideEffect::Noop => {}
+                                ShowChatSideEffect::PlayMusic { path, looped } => {
+                                    self.pending_audio_effects
+                                        .push_back(ShowChatAudioEvent::PlayMusic { path, looped });
+                                }
+                                ShowChatSideEffect::PlaySound { path } => {
+                                    self.pending_audio_effects
+                                        .push_back(ShowChatAudioEvent::PlaySound { path });
+                                }
+                                ShowChatSideEffect::DoScript(script) => {
+                                    self.apply_do_script(&script);
+                                }
+                            }
+                        }
                         true
                     }
                     _ => self.sim.apply_decoded_server_packet(&packet),
                 },
             },
+            // S2C 0x7a is BattleReportSync (`CDC 0x7c` -> `KUiBattle`), never EquipShop;
+            // see docs/evidence/server-driven-ui-and-s2c-multiplexers.md §1.
+            ServerPacket::BattleReportSync(p) => {
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::BattleReportSync(p.clone()));
+                true
+            }
             ServerPacket::DoScript(p) => {
-                if let Some((shop_id, title)) = parse_equip_shop_open_script(&p.script) {
-                    self.npc_dialog.clear_all();
-                    self.shop.close_local();
-                    self.storage.close_local();
-                    self.equip_shop.open(shop_id, title);
-                    true
-                } else {
-                    false
-                }
+                let mut payload = jx2_data::utf8_to_tcvn3(&p.script);
+                payload.push(0);
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::BattleReportSync(S2cBattleReportSync::new(
+                        payload,
+                    )));
+                true
             }
             ServerPacket::CountDownDialog(p) => {
                 self.npc_dialog.on_countdown_dialog(p);

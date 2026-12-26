@@ -17,8 +17,8 @@ use jx2_item::{
 };
 use jx2_protocol::item::S2cItemRemove;
 use jx2_protocol::{
-    NpcMinFlags, S2cChatChannel, S2cDoScript, S2cNpcMinSync, S2cOpenSaleSync, S2cOpenStoreBoxSync,
-    S2cOpenUiSync, S2cTradeStartSync, ServerPacket,
+    NpcMinFlags, S2cChatChannel, S2cNpcMinSync, S2cOpenSaleSync, S2cOpenStoreBoxSync,
+    S2cOpenUiSync, S2cPlayerShowChat, S2cTradeStartSync, ServerPacket,
 };
 use jx2_screens::equip_shop_panel::{EQUIP_SHOP_PANEL_HASH, LEGACY_EQUIP_SHOP_HASH};
 use jx2_screens::host::{
@@ -345,7 +345,11 @@ fn item_hover_across_panels() {
         .configure_equip_shop_catalog(equip_catalog);
     feed_world_s2c(
         &mut h.host,
-        &ServerPacket::DoScript(S2cDoScript::new("Open([[EquipShop]], 3, [[Hover Shop]]);")),
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(
+            8,
+            0,
+            "Open([[EquipShop]], 3, [[Hover Shop]]);",
+        )),
     );
     h.now_ms += 16;
     h.host.tick(h.now_ms);

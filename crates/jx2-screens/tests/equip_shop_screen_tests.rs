@@ -12,7 +12,8 @@ use jx2_item::EquipShopCatalog;
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sNotifyBig, C2sNotifyEnvelope, ClientPacket, EncodePacket, PacketWriter, ProtocolDispatcher,
-    S2cDoScript, S2cOpcode, S2cPlayerShowChat, S2cSyncWorld, S2cTeamSync, ServerPacket,
+    S2cBattleReportSync, S2cDoScript, S2cOpcode, S2cPlayerShowChat, S2cSyncWorld, S2cTeamSync,
+    ServerPacket,
 };
 use jx2_screens::equip_shop_panel::{self, EQUIP_SHOP_PANEL_HASH, LEGACY_EQUIP_SHOP_HASH};
 use jx2_screens::host::{
@@ -237,7 +238,12 @@ fn protocol_s2c_doscript_and_c2s_equip_shop_exchange_roundtrip() {
     let w_len = u32::from_le_bytes([encoded[1], encoded[2], encoded[3], encoded[4]]) as usize;
     assert_eq!(w_len + 1, encoded.len());
     let decoded = dispatcher.decode_s2c(&encoded).expect("decode 0x7a");
-    assert_eq!(decoded, pkt);
+    let mut expected_payload = jx2_data::utf8_to_tcvn3("Open([[EquipShop]], 3, [[Shop]]);");
+    expected_payload.push(0);
+    assert_eq!(
+        decoded,
+        ServerPacket::BattleReportSync(S2cBattleReportSync::new(expected_payload))
+    );
 
     let exchange = C2sNotifyBig::equip_shop_exchange(3, 1, 30028, 2).expect("valid exchange");
     let raw = encode_c2s_raw(&exchange);
@@ -337,9 +343,9 @@ fn s2c_doscript_opens_legacy_0x6d508f6f_renders_real_goods_and_emits_c2s_0x55_0x
         .iter()
         .any(|s| is_npc_msg_sel_hash(s.hash)));
 
-    // Unrecognized S2C 0x7a script stays completely inert.
-    let inert = ServerPacket::DoScript(S2cDoScript::new("UnrelatedLuaCall(123)"));
-    assert!(!host
+    // Unrecognized S2C 0x28/08 script is consumed and queued as DoScriptAction::RunScript while KUiEquipShop stays closed.
+    let inert = ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(8, 0, "UnrelatedLuaCall(123)"));
+    assert!(host
         .world_session_mut()
         .unwrap()
         .feed_network_frame(&encode_s2c(&inert)));
@@ -350,8 +356,12 @@ fn s2c_doscript_opens_legacy_0x6d508f6f_renders_real_goods_and_emits_c2s_0x55_0x
         .iter()
         .any(|s| equip_shop_panel::is_equip_shop_hash(s.hash)));
 
-    // S2C 0x7a Open([[EquipShop]], 3, [[Shop]]) closes npc_dialog and mounts 0x6d508f6f.
-    let open_shop = ServerPacket::DoScript(S2cDoScript::new("Open([[EquipShop]], 3, [[Shop]]);"));
+    // S2C 0x28/08 Open([[EquipShop]], 3, [[Shop]]) closes npc_dialog and mounts 0x6d508f6f.
+    let open_shop = ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(
+        8,
+        0,
+        "Open([[EquipShop]], 3, [[Shop]]);",
+    ));
     assert!(host
         .world_session_mut()
         .unwrap()
@@ -446,8 +456,11 @@ fn synthetic_equip_shop_pagination_and_close_button() {
         let session = host.world_session_mut().unwrap();
         session.configure_equip_shop_catalog(catalog);
         assert!(session.set_equip_shop_page_size(2));
-        let pkt =
-            ServerPacket::DoScript(S2cDoScript::new("Open([[EquipShop]], 3, [[Token Shop]])"));
+        let pkt = ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(
+            8,
+            0,
+            "Open([[EquipShop]], 3, [[Token Shop]])",
+        ));
         assert!(session.feed_network_frame(&encode_s2c(&pkt)));
     }
     host.tick(100);
@@ -645,7 +658,11 @@ fn equip_shop_hides_and_restores_legacy_party_hud() {
         "Party HUD 0x0fd376e4 must be visible with active party members before KUiEquipShop opens"
     );
 
-    let open_shop = ServerPacket::DoScript(S2cDoScript::new("Open([[EquipShop]], 3, [[Shop]])"));
+    let open_shop = ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(
+        8,
+        0,
+        "Open([[EquipShop]], 3, [[Shop]])",
+    ));
     assert!(host
         .world_session_mut()
         .unwrap()

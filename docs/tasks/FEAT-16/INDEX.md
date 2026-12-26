@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 27 | 22 | 0 | 5 |
+| 27 | 23 | 0 | 4 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -30,7 +30,7 @@
 | [TASK-16-02-04](Task-16-02-04.md) | Purge queued `C2S 0x55/0x03` `KUiEquipShop` exchange packets in `clear_shop_packets` | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | [TASK-16-02-02](Task-16-02-02.md) |
 | [TASK-16-07-01](Task-16-07-01.md) | Wire S2C 0x28 Talk callback (`C2S 0x55/0x01`), `str_ids`/`dw_param` & `Say` `str_id` (`Origin: R-03`) | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | [TASK-05-15-02](../FEAT-05/Task-05-15-02.md) |
 | [TASK-16-07-02](Task-16-07-02.md) | Update `ShowChatSideEffect` (`msg_type 5..=8`) and 70-entry Lua `Open`/`URL`/`Add3EElf`/`SyncClear` parser (`Origin: R-03`) | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | — |
-| [TASK-16-07-03](Task-16-07-03.md) | Wire S2C 0x28 `msg_type 5..=8` audio/DoScript dispatch and switch S2C 0x7a to `BattleReportSync` (`Origin: R-03`) | `[Complexity: Medium]` (`Hydrogen`) | [ ] Planned | [TASK-05-15-01](../FEAT-05/Task-05-15-01.md), [TASK-05-15-02](../FEAT-05/Task-05-15-02.md), [TASK-16-07-01](Task-16-07-01.md), [TASK-16-07-02](Task-16-07-02.md) |
+| [TASK-16-07-03](Task-16-07-03.md) | Wire S2C 0x28 `msg_type 5..=8` audio/DoScript dispatch and switch S2C 0x7a to `BattleReportSync` (`Origin: R-03`) | `[Complexity: Medium]` (`Hydrogen`) | [x] Completed | [TASK-05-15-01](../FEAT-05/Task-05-15-01.md), [TASK-05-15-02](../FEAT-05/Task-05-15-02.md), [TASK-16-07-01](Task-16-07-01.md), [TASK-16-07-02](Task-16-07-02.md) |
 | [TASK-16-08-01](Task-16-08-01.md) | Wire Merchant Coin Purchases (`validate_buy_with_coin`) & Buy Modal Xu/Coin Toggle (`Origin: R-08B`) | `[Complexity: Medium]` (`Neon`) | [ ] Planned | [TASK-16-07-03](Task-16-07-03.md), [TASK-05-20-03](../FEAT-05/Task-05-20-03.md) |
 | [TASK-16-08-02](Task-16-08-02.md) | Wire Live Repair Price Estimation, `JudgeBtn` Identify Mode (`C2S 0x2d`) & Shop `BtnHelp` (`Origin: R-08B`) | `[Complexity: Medium]` (`Neon`) | [ ] Planned | [TASK-16-08-01](Task-16-08-01.md), [TASK-05-20-03](../FEAT-05/Task-05-20-03.md) |
 | [TASK-16-09-01](Task-16-09-01.md) | Add 14-Type gtask_condition Evaluator, Dialog Projections & 4 Quest/Activity Config Tables in `jx2-quest` (`Origin: R-13`) | `[Complexity: Medium]` (`Neon`) | [ ] Planned | — |
