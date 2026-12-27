@@ -1116,7 +1116,7 @@ fn emit_widget(
         }
     }
 
-    // 3. Behavior::ModelView (`WndNpcView`)
+    // 3. Behavior::ModelView (WndNpcView, WndModel, WndModelDice)
     if behavior == Behavior::ModelView && !widget.absolute.is_empty() {
         if let Some(state) = tree.model_view_state(id) {
             if let Some(tex) = state.texture {
@@ -1139,6 +1139,24 @@ fn emit_widget(
                     stretch: true,
                     src: None,
                 }));
+                stats.quads += 1;
+            }
+        }
+        return;
+    }
+
+    // 3b. Behavior::EffectView (`WndEffect`). See docs/evidence/cosmetics-dds-spr-and-3d-ui-preview-contract.md (§6).
+    if behavior == Behavior::EffectView && !widget.absolute.is_empty() {
+        if let Some(state) = tree.effect_view_state(id) {
+            if let Some(tex) = state.texture {
+                items.push(DrawItem::ExternalQuad {
+                    widget: id,
+                    texture: tex,
+                    dst: widget.absolute,
+                    uv: [0.0, 0.0, 1.0, 1.0],
+                    tint: [255, 255, 255, 255],
+                    scissor,
+                });
                 stats.quads += 1;
             }
         }
