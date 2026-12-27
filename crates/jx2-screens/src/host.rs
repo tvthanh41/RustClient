@@ -204,7 +204,8 @@ pub use world_huds::{
     interactive_bar_show_counter, prepare_legacy_gather_progress_layout,
     prepare_legacy_interactive_bar_layout, prepare_legacy_system_status_layout,
     sync_interactive_bar_battlefield_button, sync_interactive_bar_life_energy,
-    sync_system_status_hud, LEGACY_GATHER_PROGRESS_HASH, LEGACY_INTERACTIVE_BAR_HASH,
+    sync_system_status_hud, LEGACY_ANTI_ENTHRALLMENT_HASH, LEGACY_CARRY_ALERT_HASH,
+    LEGACY_EQUIP_REPAIR_ALERT_HASH, LEGACY_GATHER_PROGRESS_HASH, LEGACY_INTERACTIVE_BAR_HASH,
     LEGACY_SYSTEM_STATUS_HASH, SCRIPT_INTERACTIVE_ADD_FRIEND, SCRIPT_INTERACTIVE_BATTLEFIELD,
     SCRIPT_INTERACTIVE_DAILY_GUIDE, SCRIPT_INTERACTIVE_EXPAND, SCRIPT_INTERACTIVE_FOLLOW,
     SCRIPT_INTERACTIVE_HELP, SCRIPT_INTERACTIVE_PARTY, SCRIPT_INTERACTIVE_STALL,
@@ -1296,6 +1297,9 @@ fn is_persistent_world_hud(hash: u32) -> bool {
                 | world_huds::LEGACY_SYSTEM_STATUS_HASH
                 | world_huds::LEGACY_GATHER_PROGRESS_HASH
                 | world_huds::LEGACY_INTERACTIVE_BAR_HASH
+                | world_huds::LEGACY_ANTI_ENTHRALLMENT_HASH
+                | world_huds::LEGACY_EQUIP_REPAIR_ALERT_HASH
+                | world_huds::LEGACY_CARRY_ALERT_HASH
                 | ib_shop::LEGACY_IB_MAIN_BUTTON_HASH
         )
 }
@@ -1537,6 +1541,24 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
         world_huds::prepare_legacy_interactive_bar_layout(&mut interactive_bar);
         docs.push(interactive_bar);
     }
+    if let Some(mut anti_enthrallment) =
+        load_optional_layout(archives, world_huds::LEGACY_ANTI_ENTHRALLMENT_HASH)
+    {
+        world_huds::prepare_legacy_anti_enthrallment_layout(&mut anti_enthrallment);
+        docs.push(anti_enthrallment);
+    }
+    if let Some(mut equip_repair_alert) =
+        load_optional_layout(archives, world_huds::LEGACY_EQUIP_REPAIR_ALERT_HASH)
+    {
+        world_huds::prepare_legacy_equip_repair_alert_layout(&mut equip_repair_alert);
+        docs.push(equip_repair_alert);
+    }
+    if let Some(mut carry_alert) =
+        load_optional_layout(archives, world_huds::LEGACY_CARRY_ALERT_HASH)
+    {
+        world_huds::prepare_legacy_carry_alert_layout(&mut carry_alert);
+        docs.push(carry_alert);
+    }
     if let (Some(gframe), Some(gt0), Some(gt1), Some(gt2), Some(gt3)) = (
         load_optional_layout(archives, guild::LEGACY_GUILD_PANEL_HASH),
         load_optional_layout(archives, guild::LEGACY_GUILD_TAB_HASHES[0]),
@@ -1618,6 +1640,9 @@ fn bind_legacy_world_screen(
     world_huds::bind_legacy_system_status_widgets(screen);
     world_huds::bind_legacy_gather_progress_widgets(screen);
     world_huds::bind_legacy_interactive_bar_widgets(screen, true);
+    world_huds::bind_legacy_anti_enthrallment_widgets(screen);
+    world_huds::bind_legacy_equip_repair_alert_widgets(screen);
+    world_huds::bind_legacy_carry_alert_widgets(screen);
     guild::bind_legacy_guild_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     trade::bind_legacy_trade_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     stall::bind_legacy_stall_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
@@ -1716,6 +1741,13 @@ fn ensure_quickbar_open(
     ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_SYSTEM_STATUS_HASH);
     ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_GATHER_PROGRESS_HASH);
     ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_INTERACTIVE_BAR_HASH);
+    ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_ANTI_ENTHRALLMENT_HASH);
+    ensure_persistent_hud_open(
+        shell,
+        pak_source,
+        world_huds::LEGACY_EQUIP_REPAIR_ALERT_HASH,
+    );
+    ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_CARRY_ALERT_HASH);
     ensure_persistent_hud_open(shell, pak_source, ib_shop::LEGACY_IB_MAIN_BUTTON_HASH);
     if let Some(hud) = shell
         .screens_mut()
@@ -10956,6 +10988,7 @@ impl ScreenHost {
                     | world_huds::SCRIPT_INTERACTIVE_STALL
                     | world_huds::SCRIPT_INTERACTIVE_WHISPER
                     | world_huds::SCRIPT_INTERACTIVE_FOLLOW
+                    | world_huds::SCRIPT_ANTI_ENTHRALLMENT_CLICK
                     | role_status_hud::SCRIPT_ROLE_STATUS_TOGGLE_TEXT
                     | ib_shop::SCRIPT_IB_LOCK_STORE
             ) || skill_screen::SCRIPT_F5_TABS.contains(&s)
@@ -11936,6 +11969,12 @@ impl ScreenHost {
                         );
                     }
                 }
+                world_huds::SCRIPT_ANTI_ENTHRALLMENT_CLICK => {
+                    let secs = world_huds::local_anti_addiction(&world.session).value_lo;
+                    world
+                        .session
+                        .push_system_message(world_huds::anti_enthrallment_stage_message(secs));
+                }
                 world_huds::SCRIPT_INTERACTIVE_FOLLOW => {
                     if let Some(dw_id) = selected_other_player(world).map(|ent| ent.dw_id) {
                         let _ = world.session.start_follow_player(dw_id);
@@ -12902,6 +12941,12 @@ impl ScreenHost {
                         root.flags
                             .set(WidgetFlags::HIDDEN, gather_progress.is_none());
                     }
+                } else if screen.hash == world_huds::LEGACY_ANTI_ENTHRALLMENT_HASH {
+                    world_huds::sync_anti_enthrallment_hud(screen, &world.session);
+                } else if screen.hash == world_huds::LEGACY_EQUIP_REPAIR_ALERT_HASH {
+                    world_huds::sync_equip_repair_alert_hud(screen, &world.session);
+                } else if screen.hash == world_huds::LEGACY_CARRY_ALERT_HASH {
+                    world_huds::sync_carry_alert_hud(screen, &world.session);
                 } else if screen.hash == world_huds::LEGACY_INTERACTIVE_BAR_HASH {
                     world_huds::sync_interactive_bar_battlefield_button(
                         screen,

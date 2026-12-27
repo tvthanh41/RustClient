@@ -1,13 +1,23 @@
+#[allow(dead_code)]
+mod economy_legacy_common;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use economy_legacy_common::{
+    click_widget, enter_legacy_economy_world, feed_world_s2c, legacy_data_dir, make_item_sync,
+    press_key, LOCAL_DW_ID,
+};
+use jx2_app::keycodes::KeyCode as AppKeyCode;
 use jx2_app::GameSession;
 use jx2_audio::{AudioEngine, Bus};
+use jx2_item::{ItemKey, ROOM_BAG, ROOM_EQUIP};
 use jx2_protocol::bishop::{route_to_faction, BishopRoleEntry, BISHOP_ROLE_ENTRY_SIZE};
 use jx2_protocol::{
-    ProtocolDispatcher, S2cAntiAddictionSync, S2cCountDownDialog, S2cGTaskNotify, S2cOpenUiSync,
-    S2cPlayerShowChat, S2cSyncWorld, S2cUiNoticeSync, ServerPacket,
+    ItemGridCoord, ProtocolDispatcher, S2cAntiAddictionSync, S2cCountDownDialog, S2cGTaskNotify,
+    S2cItemSync, S2cNpcTagValueSync, S2cOpenUiSync, S2cPlayerShowChat, S2cSyncWorld,
+    S2cUiNoticeSync, ServerPacket,
 };
 use jx2_screens::bishop_session::{RealmCatalog, RealmEntry, RealmRegion, ServerEndpoint};
 use jx2_screens::connect_info::{
@@ -17,20 +27,25 @@ use jx2_screens::connect_info::{
 };
 use jx2_screens::host::{
     bind_legacy_interactive_bar_widgets, prepare_legacy_interactive_bar_layout, ScreenHost,
+    LEGACY_ANTI_ENTHRALLMENT_HASH, LEGACY_CARRY_ALERT_HASH, LEGACY_EQUIP_REPAIR_ALERT_HASH,
     LEGACY_INTERACTIVE_BAR_HASH,
 };
 use jx2_screens::login::{LoginScreen, LEGACY_LOGIN_HASH, MAX_RECENT_REALMS};
 use jx2_screens::options::{
-    LiveSettingsSink, OptionsScreen, SettingsSink, SCRIPT_OPT_HELP, SCRIPT_OPT_TOGGLE_GAME_HELP,
-    SCRIPT_OPT_TOGGLE_HIDE_NEAR, SCRIPT_SYS_TRUSTEESHIP,
+    LiveSettingsSink, OptionsScreen, SettingsSink, LEGACY_SYSTEM_MENU_HASH, SCRIPT_OPT_HELP,
+    SCRIPT_OPT_TOGGLE_GAME_HELP, SCRIPT_OPT_TOGGLE_HIDE_NEAR, SCRIPT_SYS_TRUSTEESHIP,
 };
 use jx2_screens::role_select::{faction_bg_path, RoleSelectScreen, LEGACY_ROLE_SELECT_HASH};
 use jx2_screens::script_bridge::{classify_open_target, OpenTarget};
 use jx2_ui::layout::RawValue;
+use jx2_ui::render::FontMetrics;
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
-use jx2_ui::{parse_layout, DawnUiShell, LayoutLoader, PointI, WidgetFlags};
+use jx2_ui::{
+    parse_layout, DawnUiShell, LayoutLoader, OpenScreen, PointI, RectI, ScreenLayer, WidgetFlags,
+};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+use winit::{dpi::PhysicalSize, event::WindowEvent};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
 
@@ -585,4 +600,458 @@ fn connect_info_binds_account_action_links_and_role_select_low_22_02() {
         role_sel.update_hover(rs_screen, PointI::new(20, 20)),
         Some(0)
     );
+}
+
+fn hud_screen(h: &economy_legacy_common::LegacyEconomyHarness, hash: u32) -> &OpenScreen {
+    h.host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == hash)
+        .unwrap_or_else(|| panic!("HUD 0x{hash:08x} must be open"))
+}
+
+fn root_hidden(screen: &OpenScreen) -> bool {
+    screen
+        .tree
+        .widget(screen.root)
+        .expect("HUD root widget")
+        .flags
+        .contains(WidgetFlags::HIDDEN)
+}
+
+fn root_rect(screen: &OpenScreen) -> RectI {
+    screen
+        .tree
+        .widget(screen.root)
+        .expect("HUD root widget")
+        .absolute
+}
+
+fn root_text(screen: &OpenScreen, key: &str) -> Option<String> {
+    screen
+        .tree
+        .widget(screen.root)
+        .and_then(|w| w.props.get_text(key).map(|text| text.into_owned()))
+}
+
+fn widget_flags(screen: &OpenScreen, name: &str) -> WidgetFlags {
+    let id = screen
+        .tree
+        .find(name)
+        .unwrap_or_else(|| panic!("widget {name} missing"));
+    screen.tree.widget(id).expect("widget").flags
+}
+
+fn widget_text(screen: &OpenScreen, name: &str, key: &str) -> Option<String> {
+    let id = screen.tree.find(name)?;
+    screen
+        .tree
+        .widget(id)?
+        .props
+        .get_text(key)
+        .map(|text| text.into_owned())
+}
+
+fn assert_anti_button_state(screen: &OpenScreen, active: Option<&str>) {
+    for btn in ["BtnStatusNormal", "BtnStatusTired", "BtnStatusForbid"] {
+        let flags = widget_flags(screen, btn);
+        let is_active = active == Some(btn);
+        assert_eq!(
+            !flags.contains(WidgetFlags::HIDDEN),
+            is_active,
+            "{btn} hidden flag mismatch for active={active:?}"
+        );
+        assert_eq!(
+            flags.contains(WidgetFlags::INTERACTIVE),
+            is_active,
+            "{btn} interactive flag mismatch for active={active:?}"
+        );
+    }
+}
+
+fn item_sync_with_durability(
+    item_id: u32,
+    key: ItemKey,
+    coord: ItemGridCoord,
+    max_durability: u16,
+    cur_durability: u16,
+) -> ServerPacket {
+    let mut pkt = S2cItemSync::new(item_id, key.genre, key.detail, key.particular, 1, 0, coord);
+    pkt.max_durability = max_durability;
+    pkt.cur_durability = cur_durability;
+    ServerPacket::ItemSync(Box::new(pkt))
+}
+
+#[test]
+fn world_entry_spawns_alert_huds_hidden_and_clears_on_return_to_login() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+    let alert_huds = [
+        LEGACY_ANTI_ENTHRALLMENT_HASH,
+        LEGACY_EQUIP_REPAIR_ALERT_HASH,
+        LEGACY_CARRY_ALERT_HASH,
+    ];
+    for hash in alert_huds {
+        let screen = hud_screen(&h, hash);
+        assert_eq!(screen.layer, ScreenLayer::Hud, "0x{hash:08x} layer");
+        assert!(!screen.modal, "0x{hash:08x} must not be modal");
+        assert!(!screen.closable, "0x{hash:08x} must not be closable");
+        assert!(root_hidden(screen), "0x{hash:08x} must start hidden");
+    }
+    {
+        let anti = hud_screen(&h, LEGACY_ANTI_ENTHRALLMENT_HASH);
+        assert_anti_button_state(anti, None);
+        for btn in ["BtnStatusNormal", "BtnStatusTired", "BtnStatusForbid"] {
+            assert!(
+                !widget_flags(anti, btn).contains(WidgetFlags::DUMMY),
+                "{btn} must not remain DUMMY"
+            );
+            assert_eq!(
+                widget_text(anti, btn, "Script").as_deref(),
+                Some("AntiEnthrallmentClick()"),
+                "{btn} Script binding"
+            );
+        }
+        let carry = hud_screen(&h, LEGACY_CARRY_ALERT_HASH);
+        let tip = root_text(carry, "$Tip").expect("carry alert $Tip must be decoded");
+        assert!(tip.contains("Hành trang"), "decoded carry $Tip: {tip}");
+    }
+
+    press_key(&mut h.host, AppKeyCode::Escape, &mut h.now_ms, &metrics);
+    assert!(
+        h.host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_SYSTEM_MENU_HASH),
+        "Escape must still open System Menu with persistent alert HUDs"
+    );
+
+    h.host.return_to_login_from_world();
+    for hash in alert_huds {
+        assert!(
+            !h.host.shell().screens().iter().any(|s| s.hash == hash),
+            "return_to_login_from_world must close HUD 0x{hash:08x}"
+        );
+    }
+}
+
+#[test]
+fn anti_enthrallment_switches_stage_buttons_tip_and_click_message() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    // kind=0 hides the HUD even when values are present.
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::AntiAddictionSync(S2cAntiAddictionSync::new(0, 3600, 1800)),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    {
+        let screen = hud_screen(&h, LEGACY_ANTI_ENTHRALLMENT_HASH);
+        assert!(
+            root_hidden(screen),
+            "kind=0 must hide anti-enthrallment HUD"
+        );
+        assert_anti_button_state(screen, None);
+    }
+
+    for (value_lo, value_hi, active, expected_msg) in [
+        (
+            3600u32,
+            1800u32,
+            "BtnStatusNormal",
+            "Bạn đang ở giai đoạn lành mạnh.",
+        ),
+        (
+            10_800,
+            0,
+            "BtnStatusTired",
+            "Bạn đang ở giai đoạn mệt mỏi, hãy chú ý nghỉ ngơi",
+        ),
+        (
+            18_000,
+            0,
+            "BtnStatusForbid",
+            "Bạn đang ở giai đoạn không lành mạnh, hãy nhanh chóng rời mạng nghỉ ngơi",
+        ),
+    ] {
+        feed_world_s2c(
+            &mut h.host,
+            &ServerPacket::AntiAddictionSync(S2cAntiAddictionSync::new(1, value_lo, value_hi)),
+        );
+        h.now_ms += 16;
+        h.host.tick(h.now_ms);
+        let expected_tip = format!(
+            "Đã Online: {} giờ {} phút\n Rời mạng: {} giờ {} phút",
+            value_lo / 3600,
+            (value_lo % 3600) / 60,
+            value_hi / 3600,
+            (value_hi % 3600) / 60,
+        );
+        {
+            let screen = hud_screen(&h, LEGACY_ANTI_ENTHRALLMENT_HASH);
+            assert!(
+                !root_hidden(screen),
+                "kind=1 must show anti-enthrallment HUD for {value_lo}s"
+            );
+            assert_eq!(
+                root_text(screen, "$Tip").as_deref(),
+                Some(expected_tip.as_str()),
+                "root $Tip for {value_lo}s"
+            );
+            assert_anti_button_state(screen, Some(active));
+            for btn in ["BtnStatusNormal", "BtnStatusTired", "BtnStatusForbid"] {
+                assert_eq!(
+                    widget_text(screen, btn, "$Tip").as_deref(),
+                    Some(expected_tip.as_str()),
+                    "{btn} $Tip for {value_lo}s"
+                );
+            }
+        }
+        let messages_before = h
+            .host
+            .world_session()
+            .expect("world session")
+            .chat_view()
+            .messages
+            .len();
+        click_widget(
+            &mut h.host,
+            LEGACY_ANTI_ENTHRALLMENT_HASH,
+            active,
+            &mut h.now_ms,
+            &metrics,
+        );
+        let messages = h
+            .host
+            .world_session()
+            .expect("world session")
+            .chat_view()
+            .messages;
+        assert!(
+            messages.len() > messages_before,
+            "clicking {active} must append a system message"
+        );
+        assert_eq!(
+            messages.last().map(|m| m.text.as_str()),
+            Some(expected_msg),
+            "click message for {value_lo}s"
+        );
+        assert!(
+            !h.host
+                .shell()
+                .screens()
+                .iter()
+                .any(|s| s.hash == 0x4A58_3732),
+            "anti-addiction click must not open AlertsUiState panel"
+        );
+    }
+}
+
+#[test]
+fn equip_repair_alert_thresholds_frame_and_localized_tip() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let key = ItemKey {
+        genre: 0,
+        detail: 100,
+        particular: 1,
+    };
+    let item_name = h
+        .host
+        .world_session()
+        .expect("world session")
+        .item_catalog()
+        .expect("item catalog")
+        .get(key)
+        .map(|tpl| tpl.name().to_owned())
+        .expect("cloth item template");
+    assert!(!item_name.is_empty(), "cloth item name must be non-empty");
+    let coord = ItemGridCoord::new(ROOM_EQUIP, 0, 1);
+
+    // 20% is above Yellow=15 -> hidden.
+    feed_world_s2c(
+        &mut h.host,
+        &item_sync_with_durability(901, key, coord, 100, 20),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(
+        root_hidden(hud_screen(&h, LEGACY_EQUIP_REPAIR_ALERT_HASH)),
+        "20% durability must hide repair alert"
+    );
+
+    // 10% is within Red=5..=Yellow=15 -> yellow frame 0.
+    feed_world_s2c(
+        &mut h.host,
+        &item_sync_with_durability(901, key, coord, 100, 10),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    {
+        let screen = hud_screen(&h, LEGACY_EQUIP_REPAIR_ALERT_HASH);
+        assert!(
+            !root_hidden(screen),
+            "10% durability must show repair alert"
+        );
+        assert_eq!(root_text(screen, "Frame").as_deref(), Some("0"));
+        assert_eq!(
+            root_text(screen, "$Tip"),
+            Some(format!(
+                "Bạn cảm thấy {item_name} của bạn có một số vết nứt."
+            ))
+        );
+    }
+
+    // 5% is within 0..=Red=5 -> red frame 1.
+    feed_world_s2c(
+        &mut h.host,
+        &item_sync_with_durability(901, key, coord, 100, 5),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    {
+        let screen = hud_screen(&h, LEGACY_EQUIP_REPAIR_ALERT_HASH);
+        assert!(!root_hidden(screen), "5% durability must show repair alert");
+        assert_eq!(root_text(screen, "Frame").as_deref(), Some("1"));
+        assert_eq!(
+            root_text(screen, "$Tip"),
+            Some(format!("{item_name} của bạn sắp hỏng rồi!"))
+        );
+    }
+}
+
+#[test]
+fn carry_alert_threshold_and_decoded_utf8_tip() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let key = ItemKey {
+        genre: 0,
+        detail: 0,
+        particular: 1,
+    };
+    let unit_weight = h
+        .host
+        .world_session()
+        .expect("world session")
+        .item_catalog()
+        .expect("item catalog")
+        .get(key)
+        .and_then(|tpl| tpl.weight())
+        .expect("weapon weight");
+    assert!(unit_weight > 0, "weapon (0,0,1) must have positive weight");
+    let unit_weight = u16::try_from(unit_weight).expect("weapon weight fits u16");
+    let below_threshold_max = unit_weight
+        .checked_mul(2)
+        .expect("doubled weapon weight fits u16");
+
+    feed_world_s2c(&mut h.host, &make_item_sync(1001, key, ROOM_BAG, 0, 0, 0));
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_DW_ID,
+            pairs: vec![(0x40, below_threshold_max)],
+        }),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert_eq!(
+        h.host
+            .world_session()
+            .expect("world session")
+            .carry_weight_pct(),
+        Some(50),
+        "1x weight against 2x max must be 50%"
+    );
+    assert!(
+        root_hidden(hud_screen(&h, LEGACY_CARRY_ALERT_HASH)),
+        "50% carry weight must hide carry alert"
+    );
+
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: LOCAL_DW_ID,
+            pairs: vec![(0x40, unit_weight)],
+        }),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert_eq!(
+        h.host
+            .world_session()
+            .expect("world session")
+            .carry_weight_pct(),
+        Some(100),
+        "1x weight against 1x max must be 100%"
+    );
+    {
+        let screen = hud_screen(&h, LEGACY_CARRY_ALERT_HASH);
+        assert!(
+            !root_hidden(screen),
+            "100% carry weight must show carry alert"
+        );
+        let tip = root_text(screen, "$Tip").expect("carry alert $Tip");
+        assert!(
+            tip.contains("Hành trang"),
+            "carry $Tip must be UTF-8: {tip}"
+        );
+        assert!(
+            !tip.contains('\u{fffd}'),
+            "carry $Tip must not contain replacement chars: {tip}"
+        );
+    }
+}
+
+#[test]
+fn alert_huds_auto_align_reposition_at_1280x720() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+    let alert_huds = [
+        LEGACY_ANTI_ENTHRALLMENT_HASH,
+        LEGACY_EQUIP_REPAIR_ALERT_HASH,
+        LEGACY_CARRY_ALERT_HASH,
+    ];
+    let before: Vec<(i32, i32)> = alert_huds
+        .iter()
+        .map(|&hash| {
+            let rect = root_rect(hud_screen(&h, hash));
+            (rect.x, rect.y)
+        })
+        .collect();
+
+    h.host.handle_window_event(
+        &WindowEvent::Resized(PhysicalSize::new(1280, 720)),
+        h.now_ms,
+        &metrics,
+    );
+
+    for (hash, (x0, y0)) in alert_huds.iter().zip(before) {
+        let rect = root_rect(hud_screen(&h, *hash));
+        assert_eq!(
+            rect.x,
+            x0 + 480,
+            "0x{hash:08x} X must shift by +480 at 1280x720"
+        );
+        assert_eq!(
+            rect.y, y0,
+            "0x{hash:08x} Y must stay top-anchored at 1280x720"
+        );
+    }
 }
