@@ -721,6 +721,16 @@ impl ParityHostStates {
     }
 
     fn on_open_ui(&mut self, event: S2cOpenUiSync, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        // Enforce legacy OpenUiSync jump table bounds (`0x00..=0x15`) and NO-OP slots (`0x0d`, `0x11`).
+        // See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §3.
+        if !S2cOpenUiSync::is_authoritative_ui_id(event.ui_id)
+            || matches!(
+                event.ui_id,
+                S2cOpenUiSync::UI_ID_NOOP_0D | S2cOpenUiSync::UI_ID_NOOP_11
+            )
+        {
+            return false;
+        }
         Self::fan_out_all(self.modules_mut(), |module| module.on_open_ui(event, ctx))
     }
 

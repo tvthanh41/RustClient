@@ -21,8 +21,9 @@ use jx2_protocol::{
     C2sStoneEpurate, C2sStuffEpurate, C2sSwordCollectorClean, C2sSwordCollectorUpgrade,
     C2sViewEquip, ClientPacket, ProtocolDispatcher, S2cAntiAddictionSync, S2cAttributeSetSync,
     S2cGTaskNotify, S2cItemSync, S2cNotifyBig, S2cNpcBattleStateSync, S2cOpenUiSync,
-    S2cPlayerFactionSync, S2cPlayerSaveBlobSync, S2cServerGateMessageSync, S2cSubsystemDataSync,
-    S2cSyncWorld, S2cSystemMessageParam, S2cTongBaseRefresh, S2cUiNoticeSync, ServerPacket,
+    S2cPlayerFactionSync, S2cPlayerSaveBlobSync, S2cPlayerShowChat, S2cServerGateMessageSync,
+    S2cSubsystemDataSync, S2cSyncWorld, S2cSystemMessageParam, S2cTongBaseRefresh, S2cUiNoticeSync,
+    ServerPacket,
 };
 use jx2_render::RegionCoord;
 use jx2_screens::host::{ScreenHost, LEGACY_MINIMAP_HASH};
@@ -806,7 +807,7 @@ fn screen_host_arena_0x68_wire_lengths_and_escape_close_via_shell() {
     let mut session = setup_session(100, 100);
     assert!(feed_s2c(
         &mut session,
-        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(0x0019, 0)),
+        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_ARENA, 0)),
     ));
 
     let shell = DawnUiShell::new(
@@ -884,4 +885,97 @@ fn screen_host_arena_0x68_wire_lengths_and_escape_close_via_shell() {
     );
     assert!(esc_res.consumed && esc_res.redraw);
     assert_eq!(host.shell().screens().len(), initial_screens - 1);
+}
+
+#[test]
+fn open_ui_sync_authoritative_bounds_battlefield_arena_and_doscript_routing() {
+    use jx2_ui::widgets::MemoryClipboard;
+    use jx2_ui::{DawnUiShell, LayoutLoader};
+
+    let vfs = real_vfs();
+    let mut session = setup_session(100, 100);
+    for ui_id in [
+        0x0018,
+        0x0019,
+        0x001a,
+        0x0016,
+        S2cOpenUiSync::UI_ID_NOOP_0D,
+        S2cOpenUiSync::UI_ID_NOOP_11,
+    ] {
+        assert!(feed_s2c(
+            &mut session,
+            &ServerPacket::OpenUiSync(S2cOpenUiSync::new(ui_id, 0)),
+        ));
+    }
+
+    let shell = DawnUiShell::new(
+        LayoutLoader::from_docs(jx2_screens::host::world_item_layouts()),
+        (800, 600),
+        Box::new(MemoryClipboard::default()),
+    );
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.set_world_vfs(Arc::clone(&vfs));
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach world items");
+
+    host.tick(16);
+    assert!(!host.shell().screens().iter().any(|s| s.hash == 0x4A58_3720));
+    assert!(!host.shell().screens().iter().any(|s| s.hash == 0x4A58_3721));
+
+    assert!(feed_s2c(
+        host.world_session_mut().expect("session"),
+        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_BATTLEFIELD, 0)),
+    ));
+    host.tick(24);
+    assert!(host.shell().screens().iter().any(|s| s.hash == 0x4A58_3720));
+
+    assert!(feed_s2c(
+        host.world_session_mut().expect("session"),
+        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_ARENA, 0)),
+    ));
+    host.tick(32);
+    assert!(host.shell().screens().iter().any(|s| s.hash == 0x4A58_3721));
+
+    let session2 = setup_session(100, 100);
+    let shell2 = DawnUiShell::new(
+        LayoutLoader::from_docs(jx2_screens::host::world_item_layouts()),
+        (800, 600),
+        Box::new(MemoryClipboard::default()),
+    );
+    let mut host2 = ScreenHost::new(VIEWPORT, shell2);
+    host2.set_world_vfs(Arc::clone(&vfs));
+    host2
+        .attach_world_items(session2, &vfs, None)
+        .expect("attach world items");
+
+    assert!(!host2
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == 0x4A58_3720));
+    assert!(!host2
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == 0x4A58_3721));
+
+    assert!(feed_s2c(
+        host2.world_session_mut().expect("session"),
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(8, 0, "Open(\"topscore\")")),
+    ));
+    assert!(feed_s2c(
+        host2.world_session_mut().expect("session"),
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(8, 0, "Open(\"3v3\")")),
+    ));
+    host2.tick(16);
+    assert!(host2
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == 0x4A58_3720));
+    assert!(host2
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == 0x4A58_3721));
 }

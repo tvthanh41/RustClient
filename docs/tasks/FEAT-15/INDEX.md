@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 163 | 113 | 0 | 50 |
+| 163 | 114 | 0 | 49 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -116,7 +116,7 @@
 | [TASK-15-30-02](Task-15-30-02.md) | Wire KUiRoleButton (0x9080_eb56) dynamic portrait swap on KUiPlayerBar[BtnRoleInfo] | [ ] Planned | [TASK-15-30-01](Task-15-30-01.md) |
 | [TASK-15-30-03](Task-15-30-03.md) | Spawn KUiSysMsgCentre (0x10a1_c4b0) floating system-notification icon queue | [ ] Planned | [TASK-15-30-02](Task-15-30-02.md) |
 | [TASK-15-31-01](Task-15-31-01.md) | Wire `DoScriptAction::OpenWindow` drain & migrate `bounty`/`help`/`alerts` off fabricated `OpenUiSync` IDs (`0x001a`, `1001..=1003`) (`Origin: R-03`) | [x] Completed | [TASK-16-07-02](../FEAT-16/Task-16-07-02.md), [TASK-16-07-03](../FEAT-16/Task-16-07-03.md) |
-| [TASK-15-31-02](Task-15-31-02.md) | Enforce authoritative `OpenUiSync` (`0x00..=0x15`) bounds & migrate `battlefield`/`arena` off fabricated `0x0018..=0x0019` (`Origin: R-03`) | [ ] Planned | [TASK-05-15-01](../FEAT-05/Task-05-15-01.md), [TASK-15-31-01](Task-15-31-01.md) |
+| [TASK-15-31-02](Task-15-31-02.md) | Enforce authoritative `OpenUiSync` (`0x00..=0x15`) bounds & migrate `battlefield`/`arena` off fabricated `0x0018..=0x0019` (`Origin: R-03`) | [x] Completed | [TASK-05-15-01](../FEAT-05/Task-05-15-01.md), [TASK-15-31-01](Task-15-31-01.md) |
 | [TASK-15-32](Task-15-32.md) | Unify S2C 0x7c KUiCountDown on NpcDialogState (seconds unit, FirstBtn=1/BtnClose=0, silent timeout) (`Origin: R-03`) | [ ] Planned | [TASK-15-31-02](Task-15-31-02.md) |
 | [TASK-15-33-01](Task-15-33-01.md) | Close `KUiOptions` Stage-2 Integration Debt (`OptionsRuntimeToggles`, `BtnHelp`, Resolution Dropdown) (`Origin: R-04`) | [ ] Planned | [TASK-15-31-02](Task-15-31-02.md) |
 | [TASK-15-33-02](Task-15-33-02.md) | Wire `KUiSelServer` Realm Paging, `KUiLogin` Mini-Keyboard Clicks & `KUiSelPlayer`/`KUiNewPlayer` Stage-2 Debt (`Origin: R-04`) | [ ] Planned | [TASK-15-33-01](Task-15-33-01.md) |
