@@ -902,6 +902,109 @@ pub fn encode_gbk_bytes(text: &str) -> Vec<u8> {
     encoding_rs::GBK.encode(text).0.into_owned()
 }
 
+pub const WEAPON_EFFECT_ACTIVE_INFO_PATH: &str =
+    r"\settings\weaponeffect\weapon_effect_active_info.txt";
+/// Virtual path to optional `\\settings\\portrait.ini` (`0x650416`, caller `0x622f46`).
+/// See docs/evidence/cosmetics-dds-spr-and-3d-ui-preview-contract.md §7.2.
+pub const PORTRAIT_INI_PATH: &str = r"\settings\portrait.ini";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WeaponEffectActiveEntry {
+    pub weapon_detail_type: i32,
+    pub active_ani_on_horse: String,
+    pub active_ani_not_on_horse: String,
+    pub active_sound_delay: u32,
+    pub active_effect_delay: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PortraitConfig {
+    pub count: usize,
+    pub width: u32,
+    pub height: u32,
+    pub images: Vec<String>,
+}
+
+/// Parses `weapon_effect_active_info.txt` (`0x5c150e`); duplicate `WeaponDetailType` rows keep first entry.
+/// See docs/evidence/cosmetics-dds-spr-and-3d-ui-preview-contract.md §4.1.
+#[must_use]
+pub fn parse_weapon_effect_active_info(bytes: &[u8]) -> HashMap<i32, WeaponEffectActiveEntry> {
+    let Ok(tab) = TabDocument::parse(&decode_gbk_text(bytes)) else {
+        return HashMap::new();
+    };
+    let mut out = HashMap::new();
+    for row in 0..tab.row_count() {
+        let Some(detail_type) = tab
+            .get_str_by_name(row, "WeaponDetailType")
+            .and_then(|s| s.trim().parse::<i32>().ok())
+        else {
+            continue;
+        };
+        let col_str = |name| {
+            tab.get_str_by_name(row, name)
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default()
+        };
+        let col_u32 = |name| {
+            tab.get_str_by_name(row, name)
+                .and_then(|s| s.trim().parse::<u32>().ok())
+                .unwrap_or(0)
+        };
+        out.entry(detail_type)
+            .or_insert_with(|| WeaponEffectActiveEntry {
+                weapon_detail_type: detail_type,
+                active_ani_on_horse: col_str("ActiveAniOnHorse"),
+                active_ani_not_on_horse: col_str("ActiveAniNotOnHorse"),
+                active_sound_delay: col_u32("ActiveSoundDelay"),
+                active_effect_delay: col_u32("ActiveEffectDelay"),
+            });
+    }
+    out
+}
+
+/// Parses `\\settings\\portrait.ini` (`0x650416`): `[Main]` `Count`/`Width`/`Height` and `[1]..[Count]` `Image=`.
+/// See docs/evidence/cosmetics-dds-spr-and-3d-ui-preview-contract.md §7.2.
+#[must_use]
+pub fn parse_portrait_ini(bytes: &[u8]) -> PortraitConfig {
+    let mut cfg = PortraitConfig::default();
+    let mut section_images: HashMap<usize, String> = HashMap::new();
+    let mut current_section = String::new();
+    for line in decode_gbk_text(bytes).lines().map(str::trim) {
+        if line.is_empty() || line.starts_with(';') || line.starts_with("//") {
+            continue;
+        }
+        if line.starts_with('[') {
+            if let Some(close) = line.find(']') {
+                current_section = line[1..close].trim().to_string();
+            }
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let (key, val) = (k.trim(), v.trim());
+        if current_section.eq_ignore_ascii_case("Main") {
+            if key.eq_ignore_ascii_case("Count") {
+                cfg.count = val.parse().unwrap_or(0);
+            } else if key.eq_ignore_ascii_case("Width") {
+                cfg.width = val.parse().unwrap_or(0);
+            } else if key.eq_ignore_ascii_case("Height") {
+                cfg.height = val.parse().unwrap_or(0);
+            }
+        } else if key.eq_ignore_ascii_case("Image") {
+            if let Ok(idx) = current_section.parse::<usize>() {
+                if idx >= 1 {
+                    section_images.insert(idx, val.to_string());
+                }
+            }
+        }
+    }
+    cfg.images = (1..=cfg.count)
+        .map(|idx| section_images.remove(&idx).unwrap_or_default())
+        .collect();
+    cfg
+}
+
 /// Central registry managing all character and NPC display resources.
 #[derive(Debug, Clone, Default)]
 pub struct NpcResRegistry {
@@ -947,6 +1050,8 @@ pub struct NpcResRegistry {
     pub common_anim_ids: HashMap<String, usize>,
     pub stall_models: HashMap<u8, [StallModelEntry; 4]>,
     pub npc_wuxing: HashMap<String, NpcWuxingEntry>,
+    pub weapon_effect_active: HashMap<i32, WeaponEffectActiveEntry>,
+    pub portrait_config: PortraitConfig,
 }
 
 enum SlotRow {
@@ -1124,6 +1229,12 @@ impl NpcResRegistry {
         if let Ok(bytes) = read_vfs_gbk(vfs, NPC_WUXING_TABLE_PATH) {
             registry.parse_npc_wuxing_bytes(&bytes);
         }
+        if let Ok(bytes) = read_vfs_gbk(vfs, WEAPON_EFFECT_ACTIVE_INFO_PATH) {
+            registry.weapon_effect_active = parse_weapon_effect_active_info(&bytes);
+        }
+        if let Ok(bytes) = read_vfs_gbk(vfs, PORTRAIT_INI_PATH) {
+            registry.portrait_config = parse_portrait_ini(&bytes);
+        }
 
         Ok(registry)
     }
@@ -1138,6 +1249,35 @@ impl NpcResRegistry {
     #[must_use]
     pub fn decorate_effect(&self, key: &str) -> Option<&DecorateEffectEntry> {
         self.decorate_effects.get(key)
+    }
+
+    #[must_use]
+    pub fn weapon_effect_active(
+        &self,
+        weapon_detail_type: i32,
+    ) -> Option<&WeaponEffectActiveEntry> {
+        self.weapon_effect_active.get(&weapon_detail_type)
+    }
+
+    /// Resolves the non-empty active weapon effect animation/path for `(weapon_detail_type, is_riding)` (`0x49ab70`).
+    #[must_use]
+    pub fn weapon_effect_active_ani(
+        &self,
+        weapon_detail_type: i32,
+        is_riding: bool,
+    ) -> Option<&str> {
+        let entry = self.weapon_effect_active.get(&weapon_detail_type)?;
+        let raw = if is_riding {
+            &entry.active_ani_on_horse
+        } else {
+            &entry.active_ani_not_on_horse
+        };
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        }
     }
 
     pub fn parse_action_id_table(&mut self, tab: &TabDocument) {
