@@ -149,7 +149,9 @@ pub use crate::world_overlays::{CHAT_BUBBLE_DRAW_TAG, QUEST_MARKER_DRAW_TAG};
 pub use crate::minimap::{
     parse_shichen_names, sync_minimap_widgets, LEGACY_MINIMAP_HASH, LEGACY_TIME_SETTING_INI_HASH,
 };
-pub use crate::world_map::{LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH};
+pub use crate::world_map::{
+    LEGACY_INPUT_POS_HASH, LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH,
+};
 pub use chat::{ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH, NEWS_MARQUEE_DRAW_TAG};
 pub use guild::LEGACY_GUILD_PANEL_HASH;
 pub use ib_shop::{
@@ -806,6 +808,8 @@ struct WorldItems {
     world_map: crate::world_map::WorldMapOverlay,
     map_links_by_id: std::collections::BTreeMap<u16, Vec<crate::world_map::WorldMapHotspot>>,
     search_catalog: jx2_nav::WorldSearchCatalog,
+    pub(crate) minimap_ctrl: crate::minimap::MinimapControlState,
+    input_pos_modal: crate::world_map::InputPosModalState,
     world_map_search: crate::world_map::WorldMapSearchState,
     world_map_tooltips: jx2_ui::TooltipManager<u16>,
     pub(crate) player_menu: Option<player_interact::PlayerSocialMenuState>,
@@ -1466,6 +1470,12 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
             &world_map,
         ));
     }
+    if let Some(input_pos) = load_optional_layout(archives, crate::world_map::LEGACY_INPUT_POS_HASH)
+    {
+        docs.push(crate::world_map::prepare_legacy_input_pos_layout(
+            &input_pos,
+        ));
+    }
     if let (Some(qframe), Some(qpage)) = (
         load_optional_layout(archives, quest_log::LEGACY_F11_QUEST_FRAME_HASH),
         load_optional_layout(archives, quest_log::LEGACY_F11_QUEST_PAGE_HASH),
@@ -1577,6 +1587,9 @@ fn bind_legacy_world_screen(
         sprite_exists_in_pak(pak_source, hash)
     });
     crate::world_map::bind_legacy_world_map_widgets(screen, |hash| {
+        sprite_exists_in_pak(pak_source, hash)
+    });
+    crate::world_map::bind_legacy_input_pos_widgets(screen, |hash| {
         sprite_exists_in_pak(pak_source, hash)
     });
     quest_log::bind_legacy_quest_log_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
@@ -1769,6 +1782,7 @@ fn close_legacy_regional_map(
     world: &mut WorldItems,
     result: &mut ShellResult,
 ) -> bool {
+    world.minimap_ctrl.reset_pan();
     if close_screen_by_hash(shell, crate::world_map::LEGACY_REGIONAL_MAP_HASH) {
         world.world_map.set_open(false);
         sync_legacy_minimap_visibility(shell);
@@ -1776,6 +1790,40 @@ fn close_legacy_regional_map(
         true
     } else {
         false
+    }
+}
+
+fn open_legacy_input_pos(
+    shell: &mut DawnUiShell,
+    world: &mut WorldItems,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    map_id: u16,
+    result: &mut ShellResult,
+) {
+    if shell.open_full(LEGACY_INPUT_POS_HASH, true, true) {
+        world.input_pos_modal.open_for_map(map_id);
+        world.minimap_ctrl.des_pos_input_open = true;
+        if let Some(screen) = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_INPUT_POS_HASH)
+        {
+            bind_legacy_world_screen(screen, pak_source);
+            crate::world_map::sync_input_pos_widgets(screen, &world.input_pos_modal);
+        }
+        result.opened = Some(LEGACY_INPUT_POS_HASH);
+    }
+}
+
+fn close_legacy_input_pos(
+    shell: &mut DawnUiShell,
+    world: &mut WorldItems,
+    result: &mut ShellResult,
+) {
+    if close_screen_by_hash(shell, LEGACY_INPUT_POS_HASH) {
+        world.input_pos_modal.close();
+        world.minimap_ctrl.des_pos_input_open = false;
+        result.closed = Some(LEGACY_INPUT_POS_HASH);
     }
 }
 
@@ -3970,6 +4018,8 @@ impl ScreenHost {
             map_links_by_id,
             search_catalog,
             world_map_search: crate::world_map::WorldMapSearchState::default(),
+            minimap_ctrl: crate::minimap::MinimapControlState::default(),
+            input_pos_modal: crate::world_map::InputPosModalState::default(),
             world_map_tooltips: jx2_ui::TooltipManager::default(),
             player_menu: None,
             shortcuts,
@@ -6421,6 +6471,7 @@ impl ScreenHost {
                     *h,
                     crate::world_map::LEGACY_REGIONAL_MAP_HASH
                         | crate::world_map::LEGACY_WORLD_MAP_HASH
+                        | crate::world_map::LEGACY_INPUT_POS_HASH
                 ) || ib_shop::is_ib_frame_hash(*h)
                     || ib_shop::is_ib_child_pad_hash(*h)
             }) {
@@ -9583,8 +9634,14 @@ impl ScreenHost {
         } else if closed_hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH {
             if let Some(world) = self.world.as_mut() {
                 world.world_map.set_open(false);
+                world.minimap_ctrl.reset_pan();
             }
             sync_legacy_minimap_visibility(&mut self.shell);
+        } else if closed_hash == crate::world_map::LEGACY_INPUT_POS_HASH {
+            if let Some(world) = self.world.as_mut() {
+                world.input_pos_modal.close();
+                world.minimap_ctrl.des_pos_input_open = false;
+            }
         } else if closed_hash == crate::world_map::LEGACY_WORLD_MAP_HASH {
             if let Some(world) = self.world.as_mut() {
                 world.world_map_search = crate::world_map::WorldMapSearchState::default();
@@ -10602,6 +10659,15 @@ impl ScreenHost {
                     | crate::world_map::SCRIPT_WORLD_MAP_OPTION_1
                     | crate::world_map::SCRIPT_WORLD_MAP_OPTION_2
                     | crate::world_map::SCRIPT_WORLD_MAP_OPTION_3
+                    | crate::minimap::SCRIPT_MINIMAP_FLAG
+                    | crate::minimap::SCRIPT_MINIMAP_DES_POS
+                    | crate::minimap::SCRIPT_MINIMAP_PAN
+                    | crate::world_map::SCRIPT_REGIONAL_PAN_UP
+                    | crate::world_map::SCRIPT_REGIONAL_PAN_DOWN
+                    | crate::world_map::SCRIPT_REGIONAL_PAN_LEFT
+                    | crate::world_map::SCRIPT_REGIONAL_PAN_RIGHT
+                    | crate::world_map::SCRIPT_WORLD_MAP_INPUT_POS
+                    | crate::world_map::SCRIPT_INPUT_POS_OK
                     | quest_log::SCRIPT_QUEST_CLOSE
                     | quest_log::SCRIPT_QUEST_SCROLL_UP
                     | quest_log::SCRIPT_QUEST_SCROLL_DOWN
@@ -11103,6 +11169,107 @@ impl ScreenHost {
                             &world.world_map_search,
                             &world.search_catalog,
                         );
+                    }
+                }
+                crate::minimap::SCRIPT_MINIMAP_FLAG => {
+                    world.minimap_ctrl.toggle_flag_mode();
+                    let has_flag = world
+                        .minimap_ctrl
+                        .flag_mps
+                        .or_else(|| {
+                            world
+                                .world_map
+                                .last_dest_mps(world.session.sim.world.subworld.subworld_id)
+                                .map(|m| (m.x, m.y))
+                        })
+                        .is_some();
+                    for screen in self.shell.screens_mut().iter_mut().filter(|s| {
+                        s.hash == crate::minimap::LEGACY_MINIMAP_HASH
+                            || s.hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH
+                    }) {
+                        crate::minimap::sync_minimap_control_chrome(
+                            screen,
+                            &world.minimap_ctrl,
+                            has_flag,
+                        );
+                    }
+                }
+                crate::minimap::SCRIPT_MINIMAP_PAN => {
+                    world.minimap_ctrl.toggle_pan();
+                    let has_flag = world.minimap_ctrl.flag_mps.is_some();
+                    for screen in self.shell.screens_mut().iter_mut().filter(|s| {
+                        s.hash == crate::minimap::LEGACY_MINIMAP_HASH
+                            || s.hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH
+                    }) {
+                        crate::minimap::sync_minimap_control_chrome(
+                            screen,
+                            &world.minimap_ctrl,
+                            has_flag,
+                        );
+                    }
+                }
+                crate::world_map::SCRIPT_REGIONAL_PAN_UP
+                | crate::world_map::SCRIPT_REGIONAL_PAN_DOWN
+                | crate::world_map::SCRIPT_REGIONAL_PAN_LEFT
+                | crate::world_map::SCRIPT_REGIONAL_PAN_RIGHT => {
+                    let step = crate::minimap::MINIMAP_PAN_STEP_PX;
+                    let (dx, dy) = match token.as_str() {
+                        crate::world_map::SCRIPT_REGIONAL_PAN_UP => (0, -step),
+                        crate::world_map::SCRIPT_REGIONAL_PAN_DOWN => (0, step),
+                        crate::world_map::SCRIPT_REGIONAL_PAN_LEFT => (-step, 0),
+                        _ => (step, 0),
+                    };
+                    world.minimap_ctrl.step_pan(dx, dy);
+                }
+                crate::minimap::SCRIPT_MINIMAP_DES_POS => {
+                    if world.minimap_ctrl.toggle_des_pos() {
+                        let cur_map_id =
+                            u16::try_from(world.session.sim.world.subworld.subworld_id)
+                                .unwrap_or(0);
+                        open_legacy_input_pos(
+                            &mut self.shell,
+                            world,
+                            self.pak_source.as_ref(),
+                            cur_map_id,
+                            result,
+                        );
+                    } else {
+                        close_legacy_input_pos(&mut self.shell, world, result);
+                    }
+                }
+                crate::world_map::SCRIPT_WORLD_MAP_INPUT_POS => {
+                    if world.input_pos_modal.open {
+                        close_legacy_input_pos(&mut self.shell, world, result);
+                    } else {
+                        let cur_map_id =
+                            u16::try_from(world.session.sim.world.subworld.subworld_id)
+                                .unwrap_or(0);
+                        let target_map_id =
+                            world.world_map_search.selected_map_id.unwrap_or(cur_map_id);
+                        open_legacy_input_pos(
+                            &mut self.shell,
+                            world,
+                            self.pak_source.as_ref(),
+                            target_map_id,
+                            result,
+                        );
+                    }
+                }
+                crate::world_map::SCRIPT_INPUT_POS_OK => {
+                    if let Some(screen) = self
+                        .shell
+                        .screens()
+                        .iter()
+                        .find(|s| s.hash == LEGACY_INPUT_POS_HASH)
+                    {
+                        crate::world_map::poll_input_pos_edits(screen, &mut world.input_pos_modal);
+                    }
+                    if let Some((target_map_id, mps)) = world.input_pos_modal.parse_target_mps() {
+                        let dest = (mps.x, mps.y);
+                        let _ = world.session.start_cross_map_auto_move(target_map_id, dest);
+                        world.world_map.set_last_dest(Some((target_map_id, dest)));
+                        world.minimap_ctrl.set_flag_mps(Some(dest));
+                        close_legacy_input_pos(&mut self.shell, world, result);
                     }
                 }
                 quest_log::SCRIPT_QUEST_CLOSE => {
@@ -12395,7 +12562,13 @@ impl ScreenHost {
             let player_mps = local_player_mps(&world.session);
             let flag_mps = world
                 .world_map
-                .last_dest_mps(world.session.sim.world.subworld.subworld_id);
+                .last_dest_mps(world.session.sim.world.subworld.subworld_id)
+                .or_else(|| {
+                    world
+                        .minimap_ctrl
+                        .flag_mps
+                        .map(|(x, y)| WorldMpsCoord::new_2d(x, y))
+                });
             let shichen_idx = match world.session.server_frame() {
                 Some(frame) => ((frame / 12_000) % 12) as usize,
                 None => ((world.sim_elapsed_ms / 120_000) % 12) as usize,
@@ -12416,9 +12589,19 @@ impl ScreenHost {
                         flag_mps,
                         Some(shichen),
                     );
+                    crate::minimap::sync_minimap_control_chrome(
+                        screen,
+                        &world.minimap_ctrl,
+                        flag_mps.is_some(),
+                    );
                 } else if screen.hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH {
                     crate::minimap::sync_minimap_widgets(
                         screen, map_name, player_mps, flag_mps, None,
+                    );
+                    crate::minimap::sync_minimap_control_chrome(
+                        screen,
+                        &world.minimap_ctrl,
+                        flag_mps.is_some(),
                     );
                 } else if screen.hash == crate::world_map::LEGACY_WORLD_MAP_HASH {
                     crate::world_map::sync_world_map_search_widgets(
@@ -12650,6 +12833,7 @@ impl ScreenHost {
                     jpg_size,
                     active_wor: world.map_runtime.active_wor(),
                     lt_region: world.map_runtime.minimap_lt_region(),
+                    pan_offset_px: world.minimap_ctrl.pan_offset_px,
                 }
             };
             let npc_dialog_view = world.session.npc_dialog_view();
