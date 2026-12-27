@@ -23,7 +23,7 @@ Aggregate task counts and feature navigation only. Counts include primary tasks 
 | **FEAT-12** | Movement, A* Pathfinding & Latency Compensation | 25 | 25 | 0 | 0 | [`docs/tasks/FEAT-12/INDEX.md`](FEAT-12/INDEX.md) |
 | **FEAT-13** | Combat, Martial Arts Skills & Missiles | 56 | 52 | 0 | 4 | [`docs/tasks/FEAT-13/INDEX.md`](FEAT-13/INDEX.md) |
 | **FEAT-14** | Item System, Inventory F4 & Equipment F3 | 32 | 27 | 0 | 5 | [`docs/tasks/FEAT-14/INDEX.md`](FEAT-14/INDEX.md) |
-| **FEAT-15** | KUi UI Screens | 163 | 108 | 0 | 55 | [`docs/tasks/FEAT-15/INDEX.md`](FEAT-15/INDEX.md) |
+| **FEAT-15** | KUi UI Screens | 163 | 109 | 0 | 54 | [`docs/tasks/FEAT-15/INDEX.md`](FEAT-15/INDEX.md) |
 | **FEAT-16** | NPC Dialogs, Merchant Shops & Quests | 27 | 24 | 0 | 3 | [`docs/tasks/FEAT-16/INDEX.md`](FEAT-16/INDEX.md) |
 | **FEAT-17** | Chat Channels, Guilds, Parties & Trading | 24 | 14 | 0 | 10 | [`docs/tasks/FEAT-17/INDEX.md`](FEAT-17/INDEX.md) |
 | **FEAT-18** | Lua Scripting VM & SmartEsc Hotkeys | 24 | 21 | 0 | 3 | [`docs/tasks/FEAT-18/INDEX.md`](FEAT-18/INDEX.md) |

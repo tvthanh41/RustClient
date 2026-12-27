@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::minimap::{hide_widget, set_widget_button, splice_draw_list};
-use jx2_app::GameSession;
 use jx2_ui::{
     DrawItem, DrawList, LayoutDoc, OpenScreen, RawValue, RectI, SpriteKey, UiQuad, UiTextCmd,
     WidgetFlags, WndClass,
@@ -139,6 +138,16 @@ fn relink_layout_parents(doc: &mut LayoutDoc, root_name: &str) {
 // See docs/evidence/minimap-radar-and-world-hud-assembly.md Addendum §4.
 pub fn prepare_legacy_interactive_bar_layout(doc: &mut LayoutDoc) {
     doc.hash = LEGACY_INTERACTIVE_BAR_HASH;
+    let show_counter = find_section_ci(doc, "UiConfig")
+        .and_then(|i| {
+            let s = &doc.sections[i];
+            s.resolved
+                .as_ref()
+                .and_then(|b| b.get_i32("IsShowCounter"))
+                .or_else(|| s.explicit.get_i32("IsShowCounter"))
+        })
+        .unwrap_or(0)
+        != 0;
     doc.sections.retain(|sec| {
         !INTERACTIVE_BAR_STRIPPED_SECTIONS
             .iter()
@@ -149,6 +158,10 @@ pub fn prepare_legacy_interactive_bar_layout(doc: &mut LayoutDoc) {
         let root = &mut doc.sections[root_idx];
         for bag in std::iter::once(&mut root.explicit).chain(root.resolved.iter_mut()) {
             bag.insert("XAglinType", RawValue::text("1"));
+            bag.insert(
+                "_IsShowCounter",
+                RawValue::text(if show_counter { "1" } else { "0" }),
+            );
         }
         let main_name = Arc::clone(&doc.sections[root_idx].name);
         for (idx, sec) in doc.sections.iter_mut().enumerate() {
@@ -250,7 +263,7 @@ pub fn bind_legacy_interactive_bar_widgets(screen: &mut OpenScreen, expanded: bo
             w.flags.remove(WidgetFlags::DUMMY);
         }
     }
-    sync_interactive_bar_energy(screen, 100);
+    sync_interactive_bar_life_energy(screen, None, expanded, false);
 }
 
 pub fn sync_interactive_bar_battlefield_button(
@@ -272,60 +285,97 @@ pub fn sync_interactive_bar_battlefield_button(
     }
 }
 
-/// Computes the player stamina/energy percentage (`0..=100`) from [`GameSession`] vitals.
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): call sync_interactive_bar_energy_from_session from host.rs on vitals sync.
-#[must_use]
-pub fn energy_pct_from_session(session: &GameSession) -> u8 {
-    let Some(vitals) = session.local_vitals() else {
-        return 100;
-    };
-    let Some(max_stamina) = vitals.max_stamina else {
-        return 100;
-    };
-    if max_stamina <= 0 {
-        return 0;
-    }
-    let stamina = i32::from(vitals.stamina.unwrap_or(0)).max(0);
-    ((stamina * 100) / i32::from(max_stamina)).clamp(0, 100) as u8
+pub fn interactive_bar_show_counter(screen: &OpenScreen) -> bool {
+    screen
+        .tree
+        .widget(screen.root)
+        .and_then(|w| w.props.get_i32("_IsShowCounter"))
+        .unwrap_or(0)
+        != 0
 }
 
-/// Syncs `ImgEnergyProcess` width, clip, and tooltip on `KUiInteractiveBar` from live player stamina.
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): call sync_interactive_bar_energy_from_session from host.rs on vitals sync.
-pub fn sync_interactive_bar_energy_from_session(screen: &mut OpenScreen, session: &GameSession) {
-    sync_interactive_bar_energy(screen, energy_pct_from_session(session));
-}
-
-/// Syncs `ImgEnergyProcess` width/clip and progress metadata (`0..=100`%) on `KUiInteractiveBar`.
-pub fn sync_interactive_bar_energy(screen: &mut OpenScreen, energy_pct: u8) {
+pub fn sync_interactive_bar_life_energy(
+    screen: &mut OpenScreen,
+    energy: Option<(i32, i32, u32)>,
+    expanded: bool,
+    show_counter: bool,
+) {
     if screen.hash != LEGACY_INTERACTIVE_BAR_HASH {
         return;
     }
-    let clamped = energy_pct.min(100);
-    let mut updated = false;
-    if let Some(id) = screen.tree.find("ImgEnergyProcess") {
-        if let Some(w) = screen.tree.widget_mut(id) {
-            let base_width = w
-                .props
-                .get_i32("_BaseWidth")
-                .unwrap_or(w.local.width)
-                .max(0);
+    let valid = energy.filter(|&(cur, max, _)| expanded && max > 0 && cur >= 0);
+    let visible = valid.is_some();
+    if let Some(w) = screen
+        .tree
+        .find("BtnEnergy")
+        .and_then(|id| screen.tree.widget_mut(id))
+    {
+        w.flags.set(WidgetFlags::HIDDEN, !visible);
+    }
+    if let Some(w) = screen
+        .tree
+        .find("ImgEnergyProcess")
+        .and_then(|id| screen.tree.widget_mut(id))
+    {
+        w.class = WndClass::WndImage;
+        w.flags.remove(WidgetFlags::DUMMY);
+        w.flags.set(WidgetFlags::HIDDEN, !visible);
+        if let Some((cur, max, ticks)) = valid {
+            let mut frame =
+                ((f64::from(cur.min(max)) / f64::from(max)) * 18.0 - 1.0).floor() as i32;
+            if cur > 0 && frame < 1 {
+                frame = 1;
+            }
             w.props
-                .insert("_BaseWidth", RawValue::text(base_width.to_string()));
-            let fill_w = ((base_width * i32::from(clamped)) + 50) / 100;
-            w.local.width = fill_w.clamp(0, base_width);
+                .insert("Frame", RawValue::text(frame.clamp(0, 17).to_string()));
             w.props
-                .insert("ProcessValue", RawValue::text(clamped.to_string()));
-            w.props
-                .insert("$Tip", RawValue::text(format!("Hoạt lực: {clamped}%")));
-            updated = true;
+                .insert("_EnergyLabel", RawValue::text(format!("{cur}/{max}")));
+            let timer = if show_counter && cur < max {
+                let total_secs = ticks / 18;
+                format!("{:02}:{:02}", total_secs / 60, total_secs % 60)
+            } else {
+                String::new()
+            };
+            w.props.insert("_EnergyTimer", RawValue::text(timer));
+        } else {
+            w.props.insert("_EnergyLabel", RawValue::text(""));
+            w.props.insert("_EnergyTimer", RawValue::text(""));
         }
     }
-    if updated {
-        screen.tree.reflow();
-        if let Some(id) = screen.tree.find("ImgEnergyProcess") {
-            if let Some(w) = screen.tree.widget_mut(id) {
-                w.clip = w.clip.intersect(&w.absolute);
-            }
+}
+
+pub fn draw_interactive_bar_overlay(screen: &OpenScreen, part: &mut DrawList) {
+    if screen.hash != LEGACY_INTERACTIVE_BAR_HASH {
+        return;
+    }
+    let Some(img_id) = screen.tree.find("ImgEnergyProcess") else {
+        return;
+    };
+    let Some(widget) = screen.tree.widget(img_id) else {
+        return;
+    };
+    if widget.flags.contains(WidgetFlags::HIDDEN)
+        || widget.absolute.is_empty()
+        || widget.clip.is_empty()
+    {
+        return;
+    }
+    for (prop, h_align) in [("_EnergyLabel", 2u8), ("_EnergyTimer", 0u8)] {
+        if let Some(text) = widget.props.get_text(prop).filter(|s| !s.is_empty()) {
+            part.items.push(DrawItem::Text(UiTextCmd {
+                widget: img_id,
+                text: Arc::from(text.as_ref()),
+                font: 12,
+                color: [255, 255, 255],
+                border: Some([0, 0, 0]),
+                rect: widget.absolute,
+                h_align,
+                v_align: 1,
+                multiline: false,
+                row_space: 0,
+                scissor: widget.clip,
+            }));
+            part.stats.texts += 1;
         }
     }
 }
@@ -475,20 +525,18 @@ pub fn draw_gather_progress_overlay(
 mod tests {
     use super::*;
     use crate::script_bridge::{classify_open_target, OpenTarget};
-    use jx2_protocol::{ProtocolDispatcher, S2cPlayerNormalSync, S2cSyncWorld, ServerPacket};
     use jx2_ui::widgets::MemoryClipboard;
     use jx2_ui::{parse_layout, DawnUiShell, LayoutLoader};
-    use jx2_vfs::{FindFileMode, VirtualFileSystem};
-    use jx2_world::WorldSimulation;
 
     #[test]
-    fn interactive_bar_gather_targets_crafting_and_energy_updates_width_and_clip() {
+    fn interactive_bar_gather_targets_crafting_and_life_energy_sets_frames() {
         assert_eq!(classify_open_target("crafting"), OpenTarget::Crafting);
         assert_eq!(classify_open_target("trusteeship"), OpenTarget::Help);
 
         let mut doc = parse_layout(
-            b"[WndMain]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=240\nHeight=40\n\
-              [ImgEnergyProcess]\n._WndType=WndImage\n._Parent=WndMain\nLeft=4\nTop=30\nWidth=200\nHeight=6\n",
+            b"[UiConfig]\nIsShowCounter=1\n[WndMain]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=240\nHeight=40\n\
+              [BtnEnergy]\n._WndType=WndButton\n._Parent=WndMain\nLeft=4\nTop=30\nWidth=135\nHeight=16\n\
+              [ImgEnergyProcess]\n._WndType=WndImage\n._Parent=WndMain\nLeft=4\nTop=30\nWidth=135\nHeight=16\n",
             LEGACY_INTERACTIVE_BAR_HASH,
         );
         prepare_legacy_interactive_bar_layout(&mut doc);
@@ -501,88 +549,26 @@ mod tests {
         let screen = &mut shell.screens_mut()[0];
         bind_legacy_interactive_bar_widgets(screen, true);
 
-        sync_interactive_bar_energy(screen, 50);
+        assert!(interactive_bar_show_counter(screen));
         let energy_id = screen.tree.find("ImgEnergyProcess").expect("energy");
-        let w = screen.tree.widget(energy_id).expect("widget");
-        assert_eq!(w.local.width, 100);
-        assert_eq!(w.clip.width, 100);
-        assert_eq!(w.props.get_text("ProcessValue").as_deref(), Some("50"));
+        let btn_id = screen.tree.find("BtnEnergy").expect("BtnEnergy");
+        assert!(screen
+            .tree
+            .widget(energy_id)
+            .expect("widget")
+            .flags
+            .contains(WidgetFlags::HIDDEN));
 
-        let client_path = std::path::Path::new(r"D:\Games\Volam\Client-2021-Offline-Original");
-        let vfs = Arc::new(VirtualFileSystem::new(
-            if client_path.exists() {
-                client_path
-            } else {
-                std::path::Path::new(".")
-            },
-            FindFileMode::DiskFirst,
-        ));
-        if let Ok(sim) = WorldSimulation::new(vfs) {
-            let mut session = GameSession::new(sim);
-            let mut dispatcher = ProtocolDispatcher::new();
-            let sync = dispatcher
-                .encode_s2c(&ServerPacket::SyncWorld(S2cSyncWorld {
-                    subworld_id: 1,
-                    region_id: 0,
-                    weather: 0,
-                    reserved: [0; 4],
-                }))
-                .unwrap();
-            let _ = session.feed_network_frame(&sync);
-            let player = dispatcher
-                .encode_s2c(&ServerPacket::PlayerNormalSync(Box::new(
-                    S2cPlayerNormalSync {
-                        player_id: 1,
-                        sex: 1,
-                        figure: 0,
-                        level: 10,
-                        camp: 0,
-                        raw_0b: 0,
-                        aux_0c: 0,
-                        exp_low: 0,
-                        exp_high: 0,
-                        stat_15: 0,
-                        stat_17: 0,
-                        stat_19: 0,
-                        stat_1b: 0,
-                        stat_1d: 0,
-                        field_1f: 100,
-                        life: 100,
-                        field_27: 100,
-                        mana: 100,
-                        field_2f: 200,
-                        attr_11_raw: 50,
-                        field_33: 0,
-                        map_x: 0,
-                        map_y: 0,
-                        state_flags: 0,
-                        bag_silver: 0,
-                        storage_silver: 0,
-                        tong_name: String::new(),
-                        tong_title: String::new(),
-                        tong_field: 0,
-                        tong_flag: 0,
-                        stall_name: String::new(),
-                        name: "Tester".into(),
-                        secondary_name: String::new(),
-                        feature_flags: 0,
-                        anti_addiction: Default::default(),
-                        stat_101: 0,
-                        stat_105: 0,
-                        stat_109: 0,
-                        player_word_ee: 0,
-                        stat_f9: 0,
-                        stat_fd: 0,
-                        tong_name_id: 0,
-                    },
-                )))
-                .unwrap();
-            let _ = session.feed_network_frame(&player);
-            sync_interactive_bar_energy_from_session(screen, &session);
-            let w = screen.tree.widget(energy_id).expect("widget");
-            assert_eq!(w.props.get_text("ProcessValue").as_deref(), Some("25"));
-            assert_eq!(w.local.width, 50);
-            assert_eq!(w.clip.width, 50);
-        }
+        sync_interactive_bar_life_energy(screen, Some((50, 100, 0)), true, true);
+        let w = screen.tree.widget(energy_id).expect("widget");
+        assert!(!w.flags.contains(WidgetFlags::HIDDEN));
+        assert!(!screen
+            .tree
+            .widget(btn_id)
+            .expect("widget")
+            .flags
+            .contains(WidgetFlags::HIDDEN));
+        assert_eq!(w.props.get_i32("Frame"), Some(8));
+        assert_eq!(w.props.get_text("_EnergyLabel").as_deref(), Some("50/100"));
     }
 }
