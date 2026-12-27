@@ -34,12 +34,27 @@ fn ui_pak_entry_count_is_491() {
 fn layout_inventory_matches_measured_counts() {
     let Some(pak) = open_ui_pak() else { return };
     let layouts = load_all_layouts_from_pak(&pak);
-    let stats = summarize(&layouts);
+    assert!(layouts.len() >= 221, "phải nạp ít nhất 221 layout");
+    assert_eq!(summarize(&layouts).severe_warnings, 0);
+    for doc in &layouts {
+        assert!(
+            doc.root.is_some(),
+            "layout 0x{:08X} không có section gốc",
+            doc.hash
+        );
+    }
 
-    println!("thống kê corpus: {stats:?}");
+    let typed_layouts: Vec<_> = layouts
+        .iter()
+        .filter(|d| d.stats().typed > 0)
+        .cloned()
+        .collect();
+    let stats = summarize(&typed_layouts);
+
+    println!("thống kê corpus typed: {stats:?}");
 
     // Số đo **chốt lại từ parser** (xem đính chính trong Task-10-01 §6).
-    assert_eq!(stats.layouts, 221, "số entry là layout");
+    assert_eq!(stats.layouts, 221, "số entry là layout typed");
     assert_eq!(stats.sections, 5657, "tổng số section của 221 layout");
     assert_eq!(stats.typed, 3705, "số section khai báo ._WndType");
     assert_eq!(stats.prototypes, 24, "số section dùng ._prototype");
@@ -55,7 +70,7 @@ fn layout_inventory_matches_measured_counts() {
     let mut duplicates = 0;
     let mut empty_types = 0;
     let mut parent_not_found = 0;
-    for doc in &layouts {
+    for doc in &typed_layouts {
         for warning in &doc.warnings {
             match warning {
                 jx2_ui::LayoutWarning::DuplicateSection { .. } => duplicates += 1,
@@ -73,21 +88,12 @@ fn layout_inventory_matches_measured_counts() {
     );
 
     // Không có chu trình cha trong dữ liệu thật.
-    let parent_cycles: usize = layouts
+    let parent_cycles: usize = typed_layouts
         .iter()
         .flat_map(|doc| doc.warnings.iter())
         .filter(|warning| matches!(warning, jx2_ui::LayoutWarning::ParentCycle { .. }))
         .count();
     assert_eq!(parent_cycles, 0, "dữ liệu thật không có chu trình ._Parent");
-
-    // Mọi layout đều xác định được section gốc.
-    for doc in &layouts {
-        assert!(
-            doc.root.is_some(),
-            "layout 0x{:08X} không có section gốc",
-            doc.hash
-        );
-    }
 }
 
 #[test]

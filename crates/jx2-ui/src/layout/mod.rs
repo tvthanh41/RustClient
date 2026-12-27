@@ -18,7 +18,8 @@ pub use engine::{
 };
 pub use ini::parse_layout;
 pub use loader::{
-    load_all_layouts_from_pak, load_layout, load_layout_from_pak, summarize, LayoutSetStats,
+    is_untyped_layout, load_all_layouts_from_pak, load_layout, load_layout_from_pak, summarize,
+    LayoutSetStats,
 };
 pub use model::{LayoutDoc, LayoutStats, PropEntry, PropertyBag, RawValue, WidgetDef, WndClass};
 pub use warning::LayoutWarning;

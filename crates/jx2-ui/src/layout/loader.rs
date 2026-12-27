@@ -21,10 +21,36 @@ pub fn load_layout(vfs: &VirtualFileSystem, hash: u32) -> Result<LayoutDoc, UiEr
     Ok(parse_layout(&bytes, hash))
 }
 
-/// Parse **toàn bộ** entry của một gói PAK và chỉ giữ các entry là layout
-/// (có ít nhất một section khai báo `._WndType`).
-///
-/// `ui.pak` thật: 491 entry → **221 layout** (RE-FINDINGS §6.1).
+/// Returns `true` when `doc` has no `._WndType` sections but is a layout (`[Main]`
+/// plus layout geometry/text keys), excluding config-only INI files.
+/// See docs/evidence/kwnd-widget-framework-and-layout-parity.md (§5.2, U-10-18-1).
+pub fn is_untyped_layout(doc: &LayoutDoc) -> bool {
+    if doc.sections.is_empty() || doc.stats().typed > 0 {
+        return false;
+    }
+    let has_main = doc.index_of("Main").is_some();
+    let has_layout_keys = doc.sections.iter().any(|section| {
+        let props = section.props();
+        [
+            "Left",
+            "Top",
+            "Width",
+            "Height",
+            "Heigh",
+            "Pos",
+            "Size",
+            "LayOut_Type",
+            "$Text",
+            "$PrefixText",
+        ]
+        .iter()
+        .any(|key| props.contains(key))
+    });
+    has_main && has_layout_keys
+}
+
+/// Parses all entries in `archive` and keeps typed layouts (`typed > 0`) plus
+/// untyped `[Main]` layouts accepted by [`is_untyped_layout`].
 pub fn load_all_layouts_from_pak(archive: &PakArchive) -> Vec<LayoutDoc> {
     let mut layouts = Vec::new();
     for entry in archive.entries() {
@@ -36,7 +62,7 @@ pub fn load_all_layouts_from_pak(archive: &PakArchive) -> Vec<LayoutDoc> {
             continue;
         };
         let doc = parse_layout(&bytes, entry.hash);
-        if doc.stats().typed > 0 {
+        if doc.stats().typed > 0 || is_untyped_layout(&doc) {
             layouts.push(doc);
         }
     }

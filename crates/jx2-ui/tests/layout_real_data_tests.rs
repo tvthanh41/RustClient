@@ -17,25 +17,35 @@ const VIEWPORTS: [LayoutViewport; 3] = [
 fn all_real_layouts_apply_without_panic_and_count_containers() {
     let Some(pak) = open_ui_pak() else { return };
     let layouts = load_all_layouts_from_pak(&pak);
-    assert_eq!(layouts.len(), 221);
+    assert!(layouts.len() >= 221);
 
-    let mut total_nodes = 0usize;
-    let mut containers = 0usize;
+    let mut typed_count = 0usize;
+    let mut typed_nodes = 0usize;
+    let mut typed_containers = 0usize;
     for doc in &layouts {
+        let is_typed = doc.stats().typed > 0;
+        if is_typed {
+            typed_count += 1;
+        }
         let mut tree = UiTree::from_layout(doc);
-        total_nodes += tree.len();
+        if is_typed {
+            typed_nodes += tree.len();
+        }
         for viewport in VIEWPORTS {
             let report = tree.apply_layout(viewport);
-            containers += report.containers;
+            if is_typed {
+                typed_containers += report.containers;
+            }
             assert_eq!(report.nodes, tree.len());
         }
     }
 
     // 3 viewport ⇒ cộng dồn container 3 lần.
-    println!("nodes={total_nodes}, containers/tổng 3 viewport={containers}");
-    assert_eq!(total_nodes, 5657);
+    println!("typed_nodes={typed_nodes}, typed_containers={typed_containers}");
+    assert_eq!(typed_count, 221);
+    assert_eq!(typed_nodes, 5657);
     assert_eq!(
-        containers,
+        typed_containers,
         63 * VIEWPORTS.len(),
         "dữ liệu thật có đúng 62 section mang LayOut_Type"
     );

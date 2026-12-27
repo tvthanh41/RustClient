@@ -150,10 +150,11 @@ pub use item_screen::{
     SCRIPT_F4_SORT, SCRIPT_F4_SORT_CANCEL, SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
 };
 pub use layout::{
-    apply_layout, apply_resolution_overrides, ini::parse_layout, load_all_layouts_from_pak,
-    load_layout, load_layout_from_pak, summarize, DockSide, Edges, HAlign, LayoutConfig, LayoutDoc,
-    LayoutMode, LayoutReport, LayoutSetStats, LayoutStats, LayoutViewport, LayoutWarning,
-    Orientation, PropEntry, PropertyBag, RawValue, VAlign, WidgetDef, WndClass,
+    apply_layout, apply_resolution_overrides, ini::parse_layout, is_untyped_layout,
+    load_all_layouts_from_pak, load_layout, load_layout_from_pak, summarize, DockSide, Edges,
+    HAlign, LayoutConfig, LayoutDoc, LayoutMode, LayoutReport, LayoutSetStats, LayoutStats,
+    LayoutViewport, LayoutWarning, Orientation, PropEntry, PropertyBag, RawValue, VAlign,
+    WidgetDef, WndClass,
 };
 pub use render::{
     append_open_popups, build_draw_list, build_draw_list_at, collect_sprite_keys,
