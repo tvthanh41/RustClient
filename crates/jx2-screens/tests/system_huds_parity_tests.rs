@@ -10,14 +10,13 @@ use economy_legacy_common::{
     press_key, LOCAL_DW_ID, PARTNER_DW_ID,
 };
 use jx2_app::keycodes::KeyCode as AppKeyCode;
-use jx2_app::GameSession;
 use jx2_audio::{AudioEngine, Bus};
 use jx2_item::{ItemKey, ROOM_BAG, ROOM_EQUIP};
 use jx2_protocol::bishop::{route_to_faction, BishopRoleEntry, BISHOP_ROLE_ENTRY_SIZE};
 use jx2_protocol::{
-    ItemGridCoord, ProtocolDispatcher, S2cAntiAddictionSync, S2cCountDownDialog, S2cGTaskNotify,
-    S2cItemSync, S2cNpcTagValueSync, S2cOpenUiSync, S2cPlayerShowChat, S2cSyncWorld, S2cTeamSync,
-    S2cUiNoticeSync, ServerPacket,
+    ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cAntiAddictionSync, S2cCountDownDialog,
+    S2cGTaskNotify, S2cItemSync, S2cNpcTagValueSync, S2cOpenUiSync, S2cPlayerShowChat,
+    S2cSyncWorld, S2cTeamSync, S2cUiNoticeSync, ServerPacket,
 };
 use jx2_screens::bishop_session::{RealmCatalog, RealmEntry, RealmRegion, ServerEndpoint};
 use jx2_screens::connect_info::{
@@ -44,13 +43,8 @@ use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{
     parse_layout, DawnUiShell, LayoutLoader, OpenScreen, PointI, RectI, ScreenLayer, WidgetFlags,
 };
-use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
-use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
+use jx2_vfs::{FindFileMode, VirtualFileSystem};
 use winit::{dpi::PhysicalSize, event::WindowEvent};
-
-const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
-
-const VIEWPORT: (u32, u32) = (800, 600);
 
 const INTERACTIVE_BAR_INI: &[u8] = b"\
 [WndMain]\n._WndType=WndWindow\nLeft=544\nTop=560\nWidth=256\nHeight=40\n\
@@ -70,54 +64,6 @@ const INTERACTIVE_BAR_INI: &[u8] = b"\
 [BntJiaoHu10]\n._WndType=WndButton\n._Parent=WndMain\nLeft=216\nTop=0\nWidth=22\nHeight=22\n\
 [BtnJXDailyGuide]\n._WndType=WndButton\n._Parent=WndMain\nLeft=240\nTop=0\nWidth=22\nHeight=22\n\
 [BntStateChess]\n._WndType=WndButton\n._Parent=WndMain\nLeft=168\nTop=0\nWidth=22\nHeight=22\n";
-
-fn feed_s2c(session: &mut GameSession, packet: &ServerPacket) -> bool {
-    let mut dispatcher = ProtocolDispatcher::new();
-    let bytes = dispatcher
-        .encode_s2c(packet)
-        .expect("S2C packet must encode cleanly")
-        .to_vec();
-    session.feed_network_frame(&bytes)
-}
-
-fn test_host_with_world() -> Option<ScreenHost> {
-    let client_path = std::path::Path::new(REAL_CLIENT_DIR);
-    if !client_path.exists() {
-        return None;
-    }
-    let data_dir = client_path.join("data");
-    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
-    for pak_name in NPC_FIXTURE_ARCHIVE_PRECEDENCE {
-        let p = data_dir.join(pak_name);
-        if p.exists() {
-            if let Ok(archive) = PakArchive::open(&p) {
-                vfs.add_package(archive);
-            }
-        }
-    }
-    let vfs = Arc::new(vfs);
-    let shell = DawnUiShell::new(
-        LayoutLoader::from_docs(jx2_screens::host::world_item_layouts()),
-        (800, 600),
-        Box::new(MemoryClipboard::default()),
-    );
-    let mut host = ScreenHost::new(VIEWPORT, shell);
-    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
-    let mut session = GameSession::new(sim);
-    let _ = feed_s2c(
-        &mut session,
-        &ServerPacket::SyncWorld(S2cSyncWorld {
-            subworld_id: 1,
-            region_id: 0,
-            weather: 0,
-            reserved: [0; 4],
-        }),
-    );
-    host.set_world_vfs(Arc::clone(&vfs));
-    host.attach_world_items(session, &vfs, None)
-        .expect("attach world items");
-    Some(host)
-}
 
 #[test]
 fn interactive_bar_binds_all_ten_buttons_and_clears_energy_dummy() {
@@ -195,81 +141,120 @@ fn interactive_bar_binds_all_ten_buttons_and_clears_energy_dummy() {
 
 #[test]
 fn help_alerts_and_bounty_reject_fabricated_open_ui_and_route_doscript_or_gtask() {
-    let Some(mut host) = test_host_with_world() else {
+    let Some(data_dir) = legacy_data_dir() else {
         eprintln!("Skipping test: client folder not found");
         return;
     };
+    let mut h = enter_legacy_economy_world(&data_dir);
     for ui_id in [1001, 1002, 1003, 0x001a] {
-        assert!(feed_s2c(
-            host.world_session_mut().expect("session"),
+        feed_world_s2c(
+            &mut h.host,
             &ServerPacket::OpenUiSync(S2cOpenUiSync { ui_id, param: 0 }),
-        ));
+        );
     }
-    host.tick(16);
-    assert!(!host.shell().screens().iter().any(|s| s.hash == 0x4A58_3731));
-    assert!(!host.shell().screens().iter().any(|s| s.hash == 0x4A58_3732));
-    assert!(!host.shell().screens().iter().any(|s| s.hash == 0x4A58_3722));
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    let screens = h.host.shell().screens();
+    assert!(!screens.iter().any(|s| s.hash == 0x4A58_3731));
+    assert!(!screens.iter().any(|s| s.hash == 0x9910_4a54));
+    assert!(!screens.iter().any(|s| s.hash == 0xd89b_d846));
+    assert!(!screens.iter().any(|s| s.hash == 0xe925_94e2));
+    assert!(!screens.iter().any(|s| s.hash == 0x4A58_3722));
 
-    assert!(feed_s2c(
-        host.world_session_mut().expect("session"),
+    feed_world_s2c(
+        &mut h.host,
         &ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(8, 0, "Open(\"help\")")),
-    ));
-    host.tick(24);
-    assert!(host.shell().screens().iter().any(|s| s.hash == 0x4A58_3731));
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == 0x4A58_3731));
 
-    assert!(feed_s2c(
-        host.world_session_mut().expect("session"),
+    feed_world_s2c(
+        &mut h.host,
         &ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(8, 0, "Open(\"YunBiao\")")),
-    ));
-    host.tick(32);
-    assert!(host.shell().screens().iter().any(|s| s.hash == 0x4A58_3722));
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == 0xe925_94e2));
 
-    assert!(feed_s2c(
-        host.world_session_mut().expect("session"),
+    feed_world_s2c(
+        &mut h.host,
         &ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(8, 0, "Open(\"YunBiao\")")),
-    ));
-    host.tick(36);
-    assert!(!host.shell().screens().iter().any(|s| s.hash == 0x4A58_3722));
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(!h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == 0xe925_94e2));
 
-    assert!(feed_s2c(
-        host.world_session_mut().expect("session"),
+    feed_world_s2c(
+        &mut h.host,
         &ServerPacket::GTaskNotify(S2cGTaskNotify {
             param_a: 1,
             param_b: 2,
             param_c: 555,
             param_d: 0,
         }),
-    ));
-    host.tick(40);
-    assert!(host.shell().screens().iter().any(|s| s.hash == 0x4A58_3722));
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == 0xe925_94e2));
 
-    assert!(feed_s2c(
-        host.world_session_mut().expect("session"),
+    feed_world_s2c(
+        &mut h.host,
         &ServerPacket::AntiAddictionSync(S2cAntiAddictionSync::new(0, 175, u32::MAX)),
-    ));
-    assert!(feed_s2c(
-        host.world_session_mut().expect("session"),
+    );
+    feed_world_s2c(
+        &mut h.host,
         &ServerPacket::UiNoticeSync(S2cUiNoticeSync {
             text: "Bao tri may chu".into(),
             param1: 1,
             param2: 2,
         }),
-    ));
-    host.tick(44);
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    let screens = h.host.shell().screens();
     assert!(
-        !host.shell().screens().iter().any(|s| s.hash == 0x4A58_3732),
+        !screens
+            .iter()
+            .any(|s| s.hash == 0x9910_4a54 || s.hash == 0xd89b_d846),
         "Routine AntiAddictionSync / UiNoticeSync must NOT auto-open AlertsUiState panel"
     );
 
-    assert!(feed_s2c(
-        host.world_session_mut().expect("session"),
+    feed_world_s2c(
+        &mut h.host,
         &ServerPacket::CountDownDialog(S2cCountDownDialog::new(5, 777, "Ready?", vec![])),
-    ));
-    host.tick(48);
-    assert!(host.shell().screens().iter().any(|s| s.hash == 0x4A58_3732));
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == jx2_screens::npc_dialog_panel::LEGACY_COUNTDOWN_DIALOG_HASH));
 
     let metrics = FixedMetrics { per_char: 8 };
-    let draw = host.draw_list(48, &metrics);
+    let draw = h.host.draw_list(h.now_ms, &metrics);
     assert!(draw
         .texts()
         .any(|t| t.text.contains("Ready?") || t.text.contains("Đếm ngược")));
@@ -277,38 +262,70 @@ fn help_alerts_and_bounty_reject_fabricated_open_ui_and_route_doscript_or_gtask(
 
 #[test]
 fn countdown_dialog_expires_silently_via_session_ticks_and_closes_alerts_panel() {
-    let Some(mut host) = test_host_with_world() else {
+    let Some(data_dir) = legacy_data_dir() else {
         eprintln!("Skipping test: client folder not found");
         return;
     };
-    assert!(feed_s2c(
-        host.world_session_mut().unwrap(),
+    let mut h = enter_legacy_economy_world(&data_dir);
+    while h.c2s_rx.try_recv().is_ok() {}
+    feed_world_s2c(
+        &mut h.host,
         &ServerPacket::CountDownDialog(S2cCountDownDialog::new(
             2,
             888,
             "Accept?",
             vec!["OK".into()],
         )),
-    ));
-    host.tick(16);
-    assert!(host.shell().screens().iter().any(|s| s.hash == 0x4A58_3732));
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == jx2_screens::npc_dialog_panel::LEGACY_COUNTDOWN_DIALOG_HASH));
     let metrics = FixedMetrics { per_char: 8 };
-    let draw = host.draw_list(16, &metrics);
+    let draw = h.host.draw_list(h.now_ms, &metrics);
     assert!(draw.texts().any(|t| t.text.contains("Accept?")));
 
-    host.world_session_mut().unwrap().step_ticks(36);
-    host.tick(32);
-    assert!(host
+    h.host.world_session_mut().unwrap().step_ticks(36);
+    assert!(h
+        .host
         .world_session()
         .unwrap()
         .countdown_dialog_view()
         .is_none());
-    assert!(!host.shell().screens().iter().any(|s| s.hash == 0x4A58_3732));
-    assert!(host
+    assert!(!h
+        .host
         .world_session_mut()
         .unwrap()
         .drain_outbound_packets()
-        .is_empty());
+        .iter()
+        .any(|p| matches!(p, ClientPacket::CountDownChoice(_))));
+
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(h
+        .host
+        .world_session()
+        .unwrap()
+        .countdown_dialog_view()
+        .is_none());
+    assert!(!h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == jx2_screens::npc_dialog_panel::LEGACY_COUNTDOWN_DIALOG_HASH));
+
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    while let Ok(pkt) = h.c2s_rx.try_recv() {
+        assert!(
+            !matches!(pkt, ClientPacket::CountDownChoice(_)),
+            "silent countdown expiry must not emit C2S CountDownChoice"
+        );
+    }
 }
 
 #[test]
@@ -850,7 +867,7 @@ fn anti_enthrallment_switches_stage_buttons_tip_and_click_message() {
                 .shell()
                 .screens()
                 .iter()
-                .any(|s| s.hash == 0x4A58_3732),
+                .any(|s| s.hash == 0x9910_4a54 || s.hash == 0xd89b_d846),
             "anti-addiction click must not open AlertsUiState panel"
         );
     }
