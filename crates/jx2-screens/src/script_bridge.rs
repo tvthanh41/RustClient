@@ -248,6 +248,7 @@ const OPEN_TARGET_TABLE: &[(&str, OpenTarget)] = &[
     ("fair", OpenTarget::Meridian),
     ("leftpearl", OpenTarget::LeftPearl),
     ("leftpearlbag", OpenTarget::LeftPearl),
+    ("leftpearlfilter", OpenTarget::LeftPearl),
     ("pearl", OpenTarget::LeftPearl),
     ("paradeitem", OpenTarget::ParadeItem),
     ("parade", OpenTarget::ParadeItem),

@@ -9,16 +9,16 @@ use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
 use jx2_item::{ROOM_BAG, ROOM_PEARL_BAG};
 use jx2_protocol::{C2sDisassembleLeftPearl, C2sIdentifyLeftPearl, C2sQuenchLeftPearl};
 use jx2_ui::item_screen::SCRIPT_F3_OPEN_LEFT_PEARL;
-use jx2_ui::render::{append_solid_box, PakSpriteSource};
+use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
-use jx2_ui::{parse_layout, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiAction};
+use jx2_ui::{parse_layout, DawnUiShell, LayoutDoc, OpenScreen, RawValue, UiAction};
 use jx2_vfs::{PakArchive, VirtualFileSystem};
 
 use crate::host::enhance::prepare_legacy_parity_doc;
-use crate::host::meridian::{load_tab_rows, push_overlay_text};
+use crate::host::meridian::load_tab_rows;
+use crate::host::trade::set_text_prop;
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{set_widget_button, strip_missing_sprites};
-use crate::role_select::{panel_clip_rect, prepend_panel_background};
 use crate::script_bridge::OpenTarget;
 
 pub const LEGACY_LEFT_PEARL_MAIN_HASH: u32 = 0xe1bf_0ad9; // \ui\第三版\c沧海遗珠.ini
@@ -40,6 +40,10 @@ const SCRIPT_LP_IDENTIFY: &str = "__jx2_lp_identify()";
 const SCRIPT_LP_QUENCH: &str = "__jx2_lp_quench()";
 const SCRIPT_LP_DISASSEMBLE: &str = "__jx2_lp_disassemble()";
 const SCRIPT_LP_NEXT_ITEM: &str = "__jx2_lp_next_item()";
+const SCRIPT_LP_TOGGLE_FILTER: &str = "__jx2_lp_toggle_filter()";
+const SCRIPT_LP_FILTER_RESET: &str = "__jx2_lp_filter_reset()";
+const SCRIPT_LP_FILTER_LEVEL_PREFIX: &str = "__jx2_lp_filter_level:";
+const SCRIPT_LP_FILTER_SUIT_PREFIX: &str = "__jx2_lp_filter_suit:";
 
 const LEFT_PEARL_PANEL_INI: &[u8] = b"\
 [Main]\n._WndType=WndWindow\nLeft=140\nTop=60\nWidth=440\nHeight=340\n\
@@ -137,6 +141,8 @@ pub(crate) struct LeftPearlUiState {
     selected_item_id: Option<u32>,
     save_blob_len: usize,
     subsystem_entries: usize,
+    filter_level: Option<u8>,
+    filter_suit: Option<u8>,
     status_banner: Option<String>,
 }
 
@@ -226,6 +232,123 @@ impl LeftPearlUiState {
         strip_missing_sprites(screen, |hash| {
             crate::host::sprite_exists_in_pak(pak_source, hash)
         });
+        match screen.hash {
+            LEGACY_LEFT_PEARL_MAIN_HASH => {
+                if let Some(id) = screen.tree.find("peral_describe") {
+                    if let Some(w) = screen.tree.widget_mut(id) {
+                        w.props.insert("ScrollOffsetX", RawValue::text("0"));
+                        w.props.insert("MultiLine", RawValue::text("1"));
+                    }
+                }
+            }
+            LEGACY_LEFT_PEARL_BAG_HASH => {
+                if screen.tree.find("btnFilterWnd").is_some() {
+                    set_widget_button(screen, "btnFilterWnd", Some(SCRIPT_LP_TOGGLE_FILTER));
+                }
+            }
+            LEGACY_LEFT_PEARL_FILTER_HASH => {
+                if screen.tree.find("btnReset").is_some() {
+                    set_widget_button(screen, "btnReset", Some(SCRIPT_LP_FILTER_RESET));
+                }
+                for i in 1..=8 {
+                    let name = format!("btnLevel{i}");
+                    if screen.tree.find(&name).is_some() {
+                        let script = format!("{SCRIPT_LP_FILTER_LEVEL_PREFIX}{i}");
+                        set_widget_button(screen, &name, Some(&script));
+                    }
+                }
+                for i in 1..=20 {
+                    let name = format!("btnSuit{i}");
+                    if screen.tree.find(&name).is_some() {
+                        let script = format!("{SCRIPT_LP_FILTER_SUIT_PREFIX}{i}");
+                        set_widget_button(screen, &name, Some(&script));
+                    }
+                }
+            }
+            _ => {}
+        }
+        self.sync_left_pearl_widgets_for_screen(screen);
+    }
+
+    fn sync_left_pearl_widgets(&self, shell: &mut DawnUiShell) {
+        for screen in shell
+            .screens_mut()
+            .iter_mut()
+            .filter(|s| Self::is_own_screen_hash(s.hash))
+        {
+            self.sync_left_pearl_widgets_for_screen(screen);
+        }
+    }
+
+    fn sync_left_pearl_widgets_for_screen(&self, screen: &mut OpenScreen) {
+        let cat = self.catalog.as_ref();
+        let max_q = cat
+            .and_then(|c| c.max_quench_by_level.get(&1).copied())
+            .unwrap_or(0);
+        let table_line = format!(
+            "Tables: pearls={} suits={} attrs={} quench={} (cap {}) disasm={} whitelist={} | blob={}B sub={}",
+            cat.map_or(0, |c| c.pearl_names.len()),
+            cat.map_or(0, |c| c.suit_count),
+            cat.map_or(0, |c| c.attr_count),
+            cat.map_or(0, |c| c.quench_steps),
+            max_q,
+            cat.map_or(0, |c| c.disassembly_rows),
+            cat.map_or(0, |c| c.whitelist.len()),
+            self.save_blob_len,
+            self.subsystem_entries
+        );
+        let filter_line = format!(
+            "Filter: level={} suit={}",
+            self.filter_level
+                .map_or_else(|| "all".to_owned(), |v| v.to_string()),
+            self.filter_suit
+                .map_or_else(|| "all".to_owned(), |v| v.to_string())
+        );
+        let status = self
+            .status_banner
+            .as_deref()
+            .unwrap_or("Identify / Quench / Disassemble via C2S 0x6b..0x6d");
+
+        match screen.hash {
+            LEGACY_LEFT_PEARL_MAIN_HASH | LEFT_PEARL_PANEL_HASH => {
+                set_text_prop(screen, "WndTitle", &format!("Left Pearl — {status}"));
+                set_text_prop(
+                    screen,
+                    "peral_describe",
+                    &format!("{table_line} | {filter_line} | {status}"),
+                );
+                let active_item = self.selected_item_id.unwrap_or(0);
+                for idx in 1..=7usize {
+                    if let Some(id) = screen.tree.find(&format!("item_{idx}")) {
+                        screen.set_object_box_slot(id, if active_item == 0 { 0 } else { idx });
+                    }
+                }
+                if let Some(id) = screen.tree.find("equip_item") {
+                    screen.set_object_box_slot(id, active_item as usize);
+                }
+            }
+            LEGACY_LEFT_PEARL_BAG_HASH => {
+                set_text_prop(screen, "txtTitle", "Left Pearl Bag");
+                set_text_prop(
+                    screen,
+                    "txtRoomCount",
+                    &format!("{table_line} | {filter_line} | {status}"),
+                );
+            }
+            LEGACY_LEFT_PEARL_FILTER_HASH => {
+                for i in 1..=8u8 {
+                    if let Some(id) = screen.tree.find(&format!("btnLevel{i}")) {
+                        screen.set_button_checked(id, self.filter_level == Some(i));
+                    }
+                }
+                for i in 1..=20u8 {
+                    if let Some(id) = screen.tree.find(&format!("btnSuit{i}")) {
+                        screen.set_button_checked(id, self.filter_suit == Some(i));
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     fn resolve_active_item(&self, session: &GameSession) -> Option<u32> {
@@ -279,21 +402,40 @@ impl ParityScreenModule for LeftPearlUiState {
             return false;
         }
         self.ensure_loaded(ctx.vfs);
-        if ctx
-            .shell
-            .screens()
-            .iter()
-            .any(|s| Self::is_own_screen_hash(s.hash))
-        {
-            self.close_screens(ctx.shell);
-            return true;
-        }
-        let legacy_hash = if raw_target.trim().eq_ignore_ascii_case("leftpearlbag") {
+        self.selected_item_id = self.candidate_item_ids(ctx.session).first().copied();
+        let target_name = raw_target.trim();
+        let legacy_hash = if target_name.eq_ignore_ascii_case("leftpearlbag") {
             LEGACY_LEFT_PEARL_BAG_HASH
+        } else if target_name.eq_ignore_ascii_case("leftpearlfilter") {
+            LEGACY_LEFT_PEARL_FILTER_HASH
         } else {
             LEGACY_LEFT_PEARL_MAIN_HASH
         };
-        self.selected_item_id = self.candidate_item_ids(ctx.session).first().copied();
+        let is_open = |hash: u32| ctx.shell.screens().iter().any(|s| s.hash == hash);
+        let target_is_open = if is_open(legacy_hash) {
+            true
+        } else {
+            ctx.shell.loader().by_hash(legacy_hash).is_none() && is_open(LEFT_PEARL_PANEL_HASH)
+        };
+        if target_is_open {
+            let close_hash = if is_open(legacy_hash) {
+                legacy_hash
+            } else {
+                LEFT_PEARL_PANEL_HASH
+            };
+            let ids: Vec<_> = ctx
+                .shell
+                .screens()
+                .iter()
+                .filter(|s| s.hash == close_hash)
+                .map(|s| s.id)
+                .collect();
+            for id in ids {
+                let _ = ctx.shell.close(id);
+            }
+            self.sync_left_pearl_widgets(ctx.shell);
+            return true;
+        }
         if let Some(open_hash) = crate::host::open_preferred_world_screen(
             ctx.shell,
             ctx.pak_source,
@@ -311,6 +453,7 @@ impl ParityScreenModule for LeftPearlUiState {
                 self.bind_pearl_widgets(screen, ctx.pak_source);
             }
         }
+        self.sync_left_pearl_widgets(ctx.shell);
         true
     }
 
@@ -318,9 +461,81 @@ impl ParityScreenModule for LeftPearlUiState {
         let UiAction::RunScript(script) = action else {
             return false;
         };
-        match script.as_str() {
+        if let Some(idx_str) = script.strip_prefix(SCRIPT_LP_FILTER_LEVEL_PREFIX) {
+            if let Ok(idx) = idx_str.parse::<u8>() {
+                self.filter_level = if self.filter_level == Some(idx) {
+                    None
+                } else {
+                    Some(idx)
+                };
+                self.status_banner = Some(match self.filter_level {
+                    Some(lv) => format!("Filter level set to {lv}"),
+                    None => "Filter level cleared".to_owned(),
+                });
+                self.sync_left_pearl_widgets(ctx.shell);
+                return true;
+            }
+        }
+        if let Some(idx_str) = script.strip_prefix(SCRIPT_LP_FILTER_SUIT_PREFIX) {
+            if let Ok(idx) = idx_str.parse::<u8>() {
+                self.filter_suit = if self.filter_suit == Some(idx) {
+                    None
+                } else {
+                    Some(idx)
+                };
+                self.status_banner = Some(match self.filter_suit {
+                    Some(s) => format!("Filter suit set to {s}"),
+                    None => "Filter suit cleared".to_owned(),
+                });
+                self.sync_left_pearl_widgets(ctx.shell);
+                return true;
+            }
+        }
+        let handled = match script.as_str() {
             SCRIPT_F3_OPEN_LEFT_PEARL => {
-                self.handle_open_target(OpenTarget::LeftPearl, "LeftPearl", ctx)
+                return self.handle_open_target(OpenTarget::LeftPearl, "LeftPearl", ctx)
+            }
+            SCRIPT_LP_TOGGLE_FILTER => {
+                let is_open = ctx
+                    .shell
+                    .screens()
+                    .iter()
+                    .any(|s| s.hash == LEGACY_LEFT_PEARL_FILTER_HASH);
+                if is_open {
+                    let ids: Vec<_> = ctx
+                        .shell
+                        .screens()
+                        .iter()
+                        .filter(|s| s.hash == LEGACY_LEFT_PEARL_FILTER_HASH)
+                        .map(|s| s.id)
+                        .collect();
+                    for id in ids {
+                        let _ = ctx.shell.close(id);
+                    }
+                } else if let Some(open_hash) = crate::host::open_preferred_world_screen(
+                    ctx.shell,
+                    ctx.pak_source,
+                    ctx.audio,
+                    LEGACY_LEFT_PEARL_FILTER_HASH,
+                    LEFT_PEARL_PANEL_HASH,
+                    false,
+                ) {
+                    if let Some(screen) = ctx
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == open_hash)
+                    {
+                        self.bind_pearl_widgets(screen, ctx.pak_source);
+                    }
+                }
+                true
+            }
+            SCRIPT_LP_FILTER_RESET => {
+                self.filter_level = None;
+                self.filter_suit = None;
+                self.status_banner = Some("Left Pearl filter reset".to_owned());
+                true
             }
             SCRIPT_LP_CLOSE => {
                 self.close_screens(ctx.shell);
@@ -372,11 +587,15 @@ impl ParityScreenModule for LeftPearlUiState {
                 true
             }
             _ => false,
+        };
+        if handled {
+            self.sync_left_pearl_widgets(ctx.shell);
         }
+        handled
     }
 
-    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, _ctx: &mut ParityModuleCtx<'_>) -> bool {
-        match event {
+    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        let handled = match event {
             ParityS2cEvent::PlayerSaveBlobSync(pkt) if pkt.category == 2 => {
                 self.save_blob_len = pkt.active_slice().len();
                 true
@@ -386,128 +605,26 @@ impl ParityScreenModule for LeftPearlUiState {
                 true
             }
             _ => false,
+        };
+        if handled {
+            self.sync_left_pearl_widgets(ctx.shell);
         }
+        handled
     }
 
     fn tick(&mut self, ctx: &mut ParityModuleCtx<'_>, _metrics: &dyn TextMetrics) {
         if let Some(blob) = ctx.session.sim.world.local_save_blob(2) {
             self.save_blob_len = blob.len();
         }
-    }
-
-    fn draw_screen_overlay(
-        &self,
-        screen: &OpenScreen,
-        part: &mut DrawList,
-        viewport: (i32, i32),
-        session: &GameSession,
-        _last_cursor: PointI,
-        _metrics: &dyn TextMetrics,
-    ) {
-        if !Self::is_own_screen_hash(screen.hash) {
-            return;
-        }
-        prepend_panel_background(
-            screen,
-            part,
-            viewport,
-            [20, 24, 34, 240],
-            [136, 154, 184, 255],
-        );
-        let Some((panel_rect, clip)) = panel_clip_rect(screen, viewport) else {
-            return;
-        };
-        let info_rect = RectI::new(
-            panel_rect.x + 16,
-            panel_rect.y + 42,
-            (panel_rect.width - 32).max(160),
-            120,
-        );
-        append_solid_box(
-            part,
-            screen.root,
-            info_rect,
-            [28, 34, 48, 220],
-            [92, 108, 134, 255],
-            clip,
-        );
-
-        let item_line = match self
-            .resolve_active_item(session)
-            .and_then(|id| session.inventory().and_then(|inv| inv.item(id)))
-        {
-            Some(placed) => {
-                let tpl_name = session
-                    .item_catalog()
-                    .and_then(|c| c.get(placed.item.key))
-                    .map(|t| t.name().to_owned())
-                    .or_else(|| {
-                        self.catalog.as_ref().and_then(|c| {
-                            c.pearl_names
-                                .get(&(
-                                    placed.item.key.genre,
-                                    placed.item.key.detail,
-                                    placed.item.key.particular,
-                                ))
-                                .cloned()
-                        })
-                    })
-                    .unwrap_or_else(|| "Left Pearl".to_owned());
-                format!(
-                    "Pearl #{}: {tpl_name} ({},{},{})",
-                    placed.item.id,
-                    placed.item.key.genre,
-                    placed.item.key.detail,
-                    placed.item.key.particular
-                )
-            }
-            None => "Pearl: (none in bag/pearl room)".to_owned(),
-        };
-        let cat = self.catalog.as_ref();
-        let max_q = cat
-            .and_then(|c| c.max_quench_by_level.get(&1).copied())
-            .unwrap_or(0);
-        let table_line = format!(
-            "Tables: pearls={} suits={} attrs={} quench={} (cap {}) disasm={} whitelist={} | blob={}B sub={}",
-            cat.map_or(0, |c| c.pearl_names.len()),
-            cat.map_or(0, |c| c.suit_count),
-            cat.map_or(0, |c| c.attr_count),
-            cat.map_or(0, |c| c.quench_steps),
-            max_q,
-            cat.map_or(0, |c| c.disassembly_rows),
-            cat.map_or(0, |c| c.whitelist.len()),
-            self.save_blob_len,
-            self.subsystem_entries
-        );
-        let status_line = self
-            .status_banner
-            .clone()
-            .unwrap_or_else(|| "Identify / Quench / Disassemble via C2S 0x6b..0x6d".to_owned());
-        for (idx, line) in [item_line, table_line, status_line].iter().enumerate() {
-            push_overlay_text(
-                part,
-                screen,
-                clip,
-                RectI::new(
-                    info_rect.x + 8,
-                    info_rect.y + 8 + (idx as i32) * 24,
-                    info_rect.width - 16,
-                    18,
-                ),
-                line,
-                if idx == 0 {
-                    [255, 226, 156]
-                } else {
-                    [232, 238, 245]
-                },
-            );
-        }
+        self.sync_left_pearl_widgets(ctx.shell);
     }
 
     fn reset(&mut self) {
         self.selected_item_id = None;
         self.save_blob_len = 0;
         self.subsystem_entries = 0;
+        self.filter_level = None;
+        self.filter_suit = None;
         self.status_banner = None;
     }
 }
