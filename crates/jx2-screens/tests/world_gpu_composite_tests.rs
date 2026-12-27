@@ -87,6 +87,61 @@ fn create_offscreen_target(
     (texture, view)
 }
 
+#[test]
+fn dynamic_light_and_light_switch_gate_missile_point_lights() {
+    use jx2_combat::{MissileSpawnParams, MissileTable};
+
+    let vfs = base_client_vfs();
+    let mut sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let defs_bytes = b"ID\tName\tType\tLifeTime\r\n1\tTestLightMissile\t0\t100\r\n";
+    let res_bytes = b"ID\tLightRadius\tLightColor\r\n1\t128\t255,128,64\r\n";
+    let table = MissileTable::parse(defs_bytes, res_bytes).expect("synthetic MissileTable");
+    let def = table.get_def(1).expect("missile def 1").clone();
+    sim.world.missile_table = table;
+    sim.world
+        .missiles
+        .spawn(&def, MissileSpawnParams::default());
+
+    let camera = IsometricCamera::new(64, 64);
+    let frame = RenderFrame::default();
+    let inputs = WorldRenderInputs {
+        map_generation: 0,
+        camera: &camera,
+        region_grid: None,
+        render_frame: Some(&frame),
+        vfs: None,
+        sim: &sim,
+        local_pos_mps: None,
+        local_attacking: false,
+    };
+
+    for (dynamic_light, light_switch, expected_count) in [
+        (true, true, 1usize),
+        (true, false, 0usize),
+        (false, true, 0usize),
+        (false, false, 0usize),
+    ] {
+        let ctx = GraphicsContext::new_headless(
+            64,
+            64,
+            RenderConfig {
+                dynamic_light,
+                ..RenderConfig::default()
+            },
+        )
+        .expect("headless GraphicsContext initialization failed");
+        let (_target_tex, target_view) = create_offscreen_target(&ctx, 64, 64);
+        let mut renderer = WorldGpuRenderer::new(&ctx, (64, 64));
+        renderer.set_light_switch(light_switch);
+        renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &inputs, 0);
+        assert_eq!(
+            renderer.last_point_light_count(),
+            expected_count,
+            "dynamic_light={dynamic_light}, light_switch={light_switch}"
+        );
+    }
+}
+
 fn readback_rgba8(
     ctx: &GraphicsContext,
     texture: &wgpu::Texture,

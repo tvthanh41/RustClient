@@ -784,6 +784,9 @@ impl ApplicationHandler for ScreenApp {
                                             let t_world = Instant::now();
                                             world_renderer
                                                 .set_server_frame(active.host.world_server_frame());
+                                            world_renderer.set_light_switch(
+                                                active.host.options_runtime_toggles().light_switch,
+                                            );
                                             world_renderer.record_world(
                                                 &active.context,
                                                 &mut encoder,
