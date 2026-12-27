@@ -237,3 +237,82 @@ fn life_skill_recipe_opcodes_match_evidence_sizes() {
         "S2C_LifeSkillRecipeRemove"
     );
 }
+
+#[test]
+fn all_141_s2c_slots_have_typed_opcode_variants() {
+    for op in 0x20u8..=0xac {
+        let v = S2cOpcode::try_from(op).unwrap_or_else(|e| panic!("opcode {op:#04x}: {e}"));
+        assert_eq!(u8::from(v), op);
+        assert!(!v.name().is_empty(), "opcode {op:#04x} has empty name");
+    }
+
+    assert_eq!(
+        S2cOpcode::try_from(0x1f),
+        Err(ProtocolError::UnknownS2cOpcode(0x1f))
+    );
+    assert_eq!(
+        S2cOpcode::try_from(0xad),
+        Err(ProtocolError::UnknownS2cOpcode(0xad))
+    );
+
+    let var_default = PacketLengthSpec::VariableU32AtOffset1 {
+        min_size: 5,
+        max_size: 65536,
+    };
+
+    for (op, expected) in [
+        (0x3f, S2cOpcode::UnusedNullSlot0x3f),
+        (0x5a, S2cOpcode::UnusedNullSlot0x5a),
+        (0x6f, S2cOpcode::UnusedNullSlot0x6f),
+    ] {
+        assert_eq!(S2cOpcode::try_from(op), Ok(expected));
+        assert_eq!(expected.length_spec(), var_default);
+    }
+
+    assert_eq!(S2cOpcode::try_from(0x6b), Ok(S2cOpcode::BinaryNoOp0x6b));
+    assert_eq!(
+        S2cOpcode::BinaryNoOp0x6b.length_spec(),
+        PacketLengthSpec::Fixed(11)
+    );
+
+    assert_eq!(S2cOpcode::try_from(0x3c), Ok(S2cOpcode::SpecialCase0x3c));
+    assert_eq!(
+        S2cOpcode::SpecialCase0x3c.length_spec(),
+        PacketLengthSpec::Fixed(23)
+    );
+    assert_eq!(S2cOpcode::try_from(0x8a), Ok(S2cOpcode::SpecialCase0x8a));
+    assert_eq!(
+        S2cOpcode::SpecialCase0x8a.length_spec(),
+        PacketLengthSpec::Fixed(10)
+    );
+
+    assert_eq!(S2cOpcode::try_from(0x7b), Ok(S2cOpcode::TimerStateSync0x7b));
+    assert_eq!(
+        S2cOpcode::TimerStateSync0x7b.length_spec(),
+        PacketLengthSpec::Fixed(1)
+    );
+    assert_eq!(S2cOpcode::try_from(0x97), Ok(S2cOpcode::TimerStateSync0x97));
+    assert_eq!(
+        S2cOpcode::TimerStateSync0x97.length_spec(),
+        PacketLengthSpec::Fixed(1)
+    );
+
+    for (op, expected, size) in [
+        (0x52, S2cOpcode::InteractiveRequest, 6),
+        (0x53, S2cOpcode::InteractiveResponse, 11),
+        (0x54, S2cOpcode::InteractiveCleanSync, 9),
+        (0x7d, S2cOpcode::InteractiveFlagSync, 9),
+    ] {
+        assert_eq!(S2cOpcode::try_from(op), Ok(expected));
+        assert_eq!(expected.length_spec(), PacketLengthSpec::Fixed(size));
+    }
+
+    assert_eq!(S2cOpcode::try_from(0xa6), Ok(S2cOpcode::MailOperation));
+    assert_eq!(
+        S2cOpcode::MailOperation.length_spec(),
+        PacketLengthSpec::VariableU32AtOffset1 {
+            min_size: 6,
+            max_size: 4096,
+        }
+    );
+}
