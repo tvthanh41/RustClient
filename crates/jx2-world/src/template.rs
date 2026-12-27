@@ -72,9 +72,18 @@ impl NpcTableParser {
         let mut col_walk_speed = 5usize;
         let mut col_npc_res_type = 10usize;
         let mut col_replace_res = 11usize;
-        let mut col_ai_type = 23usize;
-        let mut col_ai_interval = 24usize;
-        let mut col_drop_count = 38usize;
+        let (col_revive_time, mut col_attack_rating, col_crit, col_defense) = (9usize, 12, 13, 14);
+        let (col_phys_atk, col_magic_atk, col_agility) = (15usize, 16, 17);
+        let (col_phys_def, col_phys_res, col_magic_def, col_magic_res, col_attack_radius) =
+            (18usize, 19, 20, 21, 22);
+        let (
+            mut col_level,
+            mut col_attack_interval,
+            mut col_boss,
+            mut col_turn_when_talk,
+            mut col_recover_life,
+            mut col_boss_cfg,
+        ) = (39usize, 42, 43, 44, 45, 46);
 
         for (idx, cell) in header_cells.iter().enumerate() {
             let tcvn3_lower = tcvn3_to_utf8(cell).trim().to_lowercase();
@@ -112,13 +121,22 @@ impl NpcTableParser {
                 || tcvn3_lower == "walkspeed"
             {
                 col_walk_speed = idx;
-            } else if tcvn3_lower == "loại ai" || tcvn3_lower == "aitype" {
-                col_ai_type = idx;
-            } else if tcvn3_lower.contains("xử lý ai") || tcvn3_lower == "aiinterval" {
-                col_ai_interval = idx;
-            } else if tcvn3_lower.contains("số lượng vật rơi") || tcvn3_lower == "dropcount"
+            } else if gbk_lower == "命中值" || tcvn3_lower == "attackrating" {
+                col_attack_rating = idx;
+            } else if tcvn3_lower == "cấp" || tcvn3_lower == "level" {
+                col_level = idx;
+            } else if tcvn3_lower.contains("mỗi công kích") || tcvn3_lower == "attackinterval" {
+                col_attack_interval = idx;
+            } else if tcvn3_lower.starts_with("boss?") || tcvn3_lower == "boss" {
+                col_boss = idx;
+            } else if tcvn3_lower.starts_with("chuyển động khi đối thoại")
+                || tcvn3_lower == "turnwhentalk"
             {
-                col_drop_count = idx;
+                col_turn_when_talk = idx;
+            } else if tcvn3_lower.contains("hồi máu") || tcvn3_lower == "recoverlife" {
+                col_recover_life = idx;
+            } else if tcvn3_lower == "bosscfg" {
+                col_boss_cfg = idx;
             } else if tcvn3_lower == "name" || tcvn3_lower == "tên npc" || idx == 0 {
                 col_name = idx;
             }
@@ -126,7 +144,7 @@ impl NpcTableParser {
 
         let mut templates = HashMap::new();
         let mut templates_by_hash: HashMap<u32, u16> = HashMap::new();
-        let mut ai_drop_configs: HashMap<u16, NpcTemplateCombatConfig> = HashMap::new();
+        let mut client_stats: HashMap<u16, NpcClientStats> = HashMap::new();
         let mut player_reaction_budgets: [Option<(i8, i8, i8)>; 4] = [None; 4];
         let mut in_data = false;
         let mut ktab_row = 0usize;
@@ -302,11 +320,6 @@ impl NpcTableParser {
                 }
             }
 
-            // AI type (col 23), AI interval (col 24), and drop count (col 38) from KNpcTemplate::Init (`0x005b34eb..0x005b36bb`).
-            let ai_type = parse_i32_cell(&cells, col_ai_type);
-            let ai_interval = parse_i32_cell(&cells, col_ai_interval);
-            let drop_count = parse_i32_cell(&cells, col_drop_count);
-
             let npc_res_type = if col_npc_res_type < cells.len() {
                 gbk_to_utf8(cells[col_npc_res_type])
                     .map(|s| s.trim().to_string())
@@ -343,16 +356,35 @@ impl NpcTableParser {
             if name_hash != 0 {
                 templates_by_hash.entry(name_hash).or_insert(template_id);
             }
-            if ai_type != 0 || ai_interval != 0 || drop_count != 0 {
-                ai_drop_configs.insert(
-                    template_id,
-                    NpcTemplateCombatConfig {
-                        ai_type,
-                        ai_interval,
-                        drop_count,
-                    },
-                );
-            }
+            let boss_cfg = cells.get(col_boss_cfg).map_or_else(String::new, |c| {
+                gbk_to_utf8(c)
+                    .unwrap_or_else(|| decode_gbk_lossy(c))
+                    .trim()
+                    .to_string()
+            });
+            client_stats.insert(
+                template_id,
+                NpcClientStats {
+                    revive_time: parse_i32_cell(&cells, col_revive_time),
+                    attack_rating: parse_i32_cell(&cells, col_attack_rating),
+                    crit_unused: parse_i32_cell(&cells, col_crit),
+                    defense: parse_i32_cell(&cells, col_defense),
+                    phys_attack_range: parse_semicolon_range_cell(&cells, col_phys_atk),
+                    magic_attack_range: parse_semicolon_range_cell(&cells, col_magic_atk),
+                    agility_unused: parse_i32_cell(&cells, col_agility),
+                    physical_defense: parse_i32_cell(&cells, col_phys_def),
+                    physical_resist_pct: parse_i32_cell(&cells, col_phys_res),
+                    magic_defense: parse_i32_cell(&cells, col_magic_def),
+                    magic_resist_pct: parse_i32_cell(&cells, col_magic_res),
+                    attack_radius: parse_i32_cell(&cells, col_attack_radius),
+                    level: parse_u16_cell(&cells, col_level),
+                    attack_interval: parse_u16_cell(&cells, col_attack_interval),
+                    boss_flag: parse_u8_cell(&cells, col_boss),
+                    turn_when_talk: parse_default_true_bool_cell(&cells, col_turn_when_talk),
+                    recover_life: parse_default_true_bool_cell(&cells, col_recover_life),
+                    boss_cfg,
+                },
+            );
             templates.insert(template_id, template);
         }
 
@@ -365,7 +397,7 @@ impl NpcTableParser {
         Ok(NpcTemplateTable {
             templates,
             templates_by_hash,
-            ai_drop_configs,
+            client_stats,
             replace_names: HashMap::new(),
             string_table: HashMap::new(),
             player_reaction_budgets,
@@ -375,12 +407,53 @@ impl NpcTableParser {
     }
 }
 
-/// AI and drop metadata parsed from `\settings\npcs.txt` cols 23/24/38.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct NpcTemplateCombatConfig {
-    pub ai_type: i32,
-    pub ai_interval: i32,
-    pub drop_count: i32,
+/// Client-relevant template columns parsed from `\settings\npcs.txt` (`9, 12..=22, 39, 42..=46`).
+/// See docs/evidence/world-entity-sync-fsm-and-tables-parity.md (§4, Addendum 2026-12-18).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NpcClientStats {
+    pub revive_time: i32,               // col 9
+    pub attack_rating: i32,             // col 12 (`命中值`)
+    pub crit_unused: i32,               // col 13
+    pub defense: i32,                   // col 14 (`Né tránh`)
+    pub phys_attack_range: (i32, i32),  // col 15 (`"min;max"`, `0x005b332f`)
+    pub magic_attack_range: (i32, i32), // col 16 (`"min;max"`, `0x005b337e`)
+    pub agility_unused: i32,            // col 17
+    pub physical_defense: i32,          // col 18
+    pub physical_resist_pct: i32,       // col 19
+    pub magic_defense: i32,             // col 20
+    pub magic_resist_pct: i32,          // col 21
+    pub attack_radius: i32,             // col 22 (`Phạm vi`)
+    pub level: u16,                     // col 39 (`Cấp`)
+    pub attack_interval: u16,           // col 42
+    pub boss_flag: u8,                  // col 43 (`Boss?`)
+    pub turn_when_talk: bool,           // col 44 (empty => `true`, `"0"` => `false`)
+    pub recover_life: bool,             // col 45 (empty => `true`, `"0"` => `false`)
+    pub boss_cfg: String,               // col 46 (`BossCfg`, GBK)
+}
+
+impl Default for NpcClientStats {
+    fn default() -> Self {
+        Self {
+            revive_time: 0,
+            attack_rating: 0,
+            crit_unused: 0,
+            defense: 0,
+            phys_attack_range: (0, 0),
+            magic_attack_range: (0, 0),
+            agility_unused: 0,
+            physical_defense: 0,
+            physical_resist_pct: 0,
+            magic_defense: 0,
+            magic_resist_pct: 0,
+            attack_radius: 0,
+            level: 0,
+            attack_interval: 0,
+            boss_flag: 0,
+            turn_when_talk: true,
+            recover_life: true,
+            boss_cfg: String::new(),
+        }
+    }
 }
 
 /// Table of NPC templates loaded from `\settings\npcs.txt` and speeds from `\settings\player\player_setting.ini`.
@@ -388,7 +461,7 @@ pub struct NpcTemplateCombatConfig {
 pub struct NpcTemplateTable {
     templates: HashMap<u16, NpcTemplate>,
     templates_by_hash: HashMap<u32, u16>,
-    ai_drop_configs: HashMap<u16, NpcTemplateCombatConfig>,
+    client_stats: HashMap<u16, NpcClientStats>,
     replace_names: HashMap<String, (String, String)>,
     string_table: HashMap<String, String>,
     player_reaction_budgets: [Option<(i8, i8, i8)>; 4],
@@ -402,7 +475,7 @@ impl NpcTemplateTable {
         Self {
             templates: HashMap::new(),
             templates_by_hash: HashMap::new(),
-            ai_drop_configs: HashMap::new(),
+            client_stats: HashMap::new(),
             replace_names: HashMap::new(),
             string_table: HashMap::new(),
             player_reaction_budgets: [None; 4],
@@ -544,10 +617,10 @@ impl NpcTemplateTable {
         map
     }
 
-    /// Returns parsed AI type/interval and drop count for `template_id` (cols 23, 24, 38).
+    /// Returns parsed client-relevant stats for `template_id` (`npcs.txt` cols `9, 12..=22, 39, 42..=46`).
     #[must_use]
-    pub fn combat_config(&self, template_id: u16) -> Option<NpcTemplateCombatConfig> {
-        self.ai_drop_configs.get(&template_id).copied()
+    pub fn client_stats(&self, template_id: u16) -> Option<&NpcClientStats> {
+        self.client_stats.get(&template_id)
     }
 
     /// Resolves a replacement `(new_name, new_temp)` pair from `npc_replace_name_{old,new}.txt`.
@@ -734,6 +807,50 @@ fn parse_i8_cell(cells: &[&[u8]], col: usize) -> i8 {
         .and_then(|s| s.trim().parse::<i32>().ok())
         .map(|v| v.clamp(i32::from(i8::MIN), i32::from(i8::MAX)) as i8)
         .unwrap_or(0)
+}
+
+#[inline]
+fn parse_u16_cell(cells: &[&[u8]], col: usize) -> u16 {
+    parse_i32_cell(cells, col).clamp(0, i32::from(u16::MAX)) as u16
+}
+
+#[inline]
+fn parse_u8_cell(cells: &[&[u8]], col: usize) -> u8 {
+    parse_i32_cell(cells, col).clamp(0, i32::from(u8::MAX)) as u8
+}
+
+#[inline]
+fn parse_semicolon_range_cell(cells: &[&[u8]], col: usize) -> (i32, i32) {
+    let Some(raw) = cells.get(col) else {
+        return (0, 0);
+    };
+    let text = tcvn3_to_utf8(raw);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return (0, 0);
+    }
+    if let Some((lo, hi)) = trimmed.split_once(';') {
+        (
+            lo.trim().parse::<i32>().unwrap_or(0),
+            hi.trim().parse::<i32>().unwrap_or(0),
+        )
+    } else {
+        let v = trimmed.parse::<i32>().unwrap_or(0);
+        (v, v)
+    }
+}
+
+#[inline]
+fn parse_default_true_bool_cell(cells: &[&[u8]], col: usize) -> bool {
+    let Some(raw) = cells.get(col) else {
+        return true;
+    };
+    let text = tcvn3_to_utf8(raw);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    trimmed.parse::<i32>().unwrap_or(1) != 0
 }
 
 #[inline]

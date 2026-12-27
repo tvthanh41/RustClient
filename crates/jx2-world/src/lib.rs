@@ -127,9 +127,7 @@ pub use team::{
     NPC_FLAG_TEAM_CREATE_BLOCKED, NPC_FLAG_TEAM_LEADER_BIT, NPC_FLAG_TEAM_SNAPSHOT_BIT,
     TEAM_MEMBER_EVENT_PAYLOAD_LEN, TEAM_SNAPSHOT_FIXED_PAYLOAD_LEN, TEAM_SNAPSHOT_NAME_STRIDE,
 };
-pub use template::{
-    hash_npc_template_name, NpcTableParser, NpcTemplateCombatConfig, NpcTemplateTable,
-};
+pub use template::{hash_npc_template_name, NpcClientStats, NpcTableParser, NpcTemplateTable};
 pub use tick::WorldSimulation;
 pub use visibility::{
     can_see_concealed, evaluate_entity_visibility, is_entity_concealed, mode_fallback_allowed,
