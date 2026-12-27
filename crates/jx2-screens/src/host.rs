@@ -168,8 +168,10 @@ pub use quest_log::{
 };
 pub use role_status_hud::{
     bind_legacy_role_status_widgets, compute_banked_exp_progress, draw_legacy_role_status_overlay,
-    format_status_remaining_time, prepare_legacy_role_status_layout, sync_role_status_hud,
-    LEGACY_ROLE_STATUS_HASH, SCRIPT_ROLE_STATUS_RANK,
+    format_status_remaining_time, format_status_tooltip_duration,
+    prepare_legacy_role_status_layout, sync_role_status_bar_text_visibility, sync_role_status_hud,
+    LEGACY_ROLE_STATUS_HASH, ROLE_STATUS_TOOLTIP_DRAW_TAG, SCRIPT_ROLE_STATUS_RANK,
+    SCRIPT_ROLE_STATUS_TOGGLE_TEXT,
 };
 pub use shop::{
     LEGACY_SHOP_BUY_MODAL_HASH, LEGACY_SHOP_PANEL_HASH, LEGACY_SHOP_REPAIR_MODAL_HASH,
@@ -834,6 +836,7 @@ struct WorldItems {
     hovered_world_target: Option<WorldHoverTarget>,
     panel_item_tooltips: jx2_ui::TooltipManager<PanelItemHoverKey>,
     interactive_bar_expanded: bool,
+    role_status_show_bar_text: bool,
     f3_preview: RolePreviewState,
     show_coat: bool,
     switch_assist: bool,
@@ -4067,6 +4070,7 @@ impl ScreenHost {
             hovered_world_target: None,
             panel_item_tooltips: jx2_ui::TooltipManager::default(),
             interactive_bar_expanded: true,
+            role_status_show_bar_text: true,
             f3_preview: RolePreviewState::new(),
             show_coat: true,
             switch_assist: false,
@@ -10897,6 +10901,7 @@ impl ScreenHost {
                     | world_huds::SCRIPT_INTERACTIVE_STALL
                     | world_huds::SCRIPT_INTERACTIVE_WHISPER
                     | world_huds::SCRIPT_INTERACTIVE_FOLLOW
+                    | role_status_hud::SCRIPT_ROLE_STATUS_TOGGLE_TEXT
                     | ib_shop::SCRIPT_IB_LOCK_STORE
             ) || skill_screen::SCRIPT_F5_TABS.contains(&s)
         };
@@ -11036,6 +11041,20 @@ impl ScreenHost {
                 }
                 SCRIPT_F3_TOGGLE_COAT => {
                     world.show_coat = !world.show_coat;
+                }
+                role_status_hud::SCRIPT_ROLE_STATUS_TOGGLE_TEXT => {
+                    world.role_status_show_bar_text = !world.role_status_show_bar_text;
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == role_status_hud::LEGACY_ROLE_STATUS_HASH)
+                    {
+                        role_status_hud::sync_role_status_bar_text_visibility(
+                            screen,
+                            world.role_status_show_bar_text,
+                        );
+                    }
                 }
                 SCRIPT_F4_CLOSE => {
                     let _ = close_screen_by_hash(&mut self.shell, LEGACY_F4_EXT_BAG_HASH);
@@ -12811,6 +12830,10 @@ impl ScreenHost {
                 } else if screen.hash == role_status_hud::LEGACY_ROLE_STATUS_HASH {
                     let role_blink_on = ((world.sim_elapsed_ms / 250) % 2) == 1;
                     role_status_hud::sync_role_status_hud(screen, &world.session, role_blink_on);
+                    role_status_hud::sync_role_status_bar_text_visibility(
+                        screen,
+                        world.role_status_show_bar_text,
+                    );
                 } else if screen.hash == world_huds::LEGACY_SYSTEM_STATUS_HASH {
                     world_huds::sync_system_status_hud(screen, realm_name);
                 } else if screen.hash == world_huds::LEGACY_GATHER_PROGRESS_HASH {
@@ -13420,6 +13443,20 @@ impl ScreenHost {
                     );
                 }
             }
+            let role_statuses = world
+                .last_render_frame
+                .as_ref()
+                .map(|f| f.local_statuses.as_slice())
+                .unwrap_or(&[]);
+            role_status_hud::draw_role_status_tooltip_overlay(
+                &self.shell,
+                &world.session,
+                role_statuses,
+                world.role_status_show_bar_text,
+                self.last_cursor,
+                metrics,
+                &mut list,
+            );
             if let Some(news) = world.session.news_marquee_view() {
                 chat::draw_news_marquee(&mut list, viewport, &news);
             }

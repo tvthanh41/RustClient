@@ -672,7 +672,6 @@ fn assert_role_status_normalized_and_bound(host: &ScreenHost) {
         "CustomStatePic",
         "CustomStateDesc",
         "StatusPicOffset",
-        "VirtualWnd",
     ] {
         if let Some(id) = screen.tree.find(hidden_name) {
             let w = screen.tree.widget(id).unwrap();
@@ -681,6 +680,18 @@ fn assert_role_status_normalized_and_bound(host: &ScreenHost) {
                 "{hidden_name} must be hidden"
             );
         }
+    }
+
+    if let Some(id) = screen.tree.find("VirtualWnd") {
+        let w = screen.tree.widget(id).unwrap();
+        assert!(
+            !w.flags.contains(WidgetFlags::HIDDEN),
+            "VirtualWnd must not be hidden"
+        );
+        assert!(
+            w.flags.contains(WidgetFlags::INTERACTIVE),
+            "VirtualWnd must be interactive"
+        );
     }
 
     for txt_name in ["LifeTxt", "ManaTxt", "StaminaTxt", "ExpTxt"] {

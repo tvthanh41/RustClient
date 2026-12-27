@@ -14,18 +14,21 @@ use jx2_protocol::bishop::{
     BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE,
 };
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
-use jx2_protocol::{ProtocolDispatcher, S2cNpcTagValueSync, S2cSyncWorld, ServerPacket};
+use jx2_protocol::{
+    CombatStatusPayload, ProtocolDispatcher, S2cCombatStatus, S2cNpcTagValueSync, S2cSyncWorld,
+    ServerPacket,
+};
 use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::host::{
     bind_legacy_role_status_widgets, compute_banked_exp_progress, open_legacy_sprite_source,
     prepare_legacy_role_status_layout, world_item_layouts, ScreenHost, WorldBootstrap,
-    LEGACY_ROLE_STATUS_HASH,
+    LEGACY_ROLE_STATUS_HASH, ROLE_STATUS_TOOLTIP_DRAW_TAG, SCRIPT_ROLE_STATUS_TOGGLE_TEXT,
 };
 use jx2_screens::login::{LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH};
 use jx2_screens::role_select::LEGACY_ROLE_SELECT_HASH;
 use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
-use jx2_ui::{parse_layout, DawnUiShell, LayoutLoader, WndClass};
+use jx2_ui::{parse_layout, DawnUiShell, DrawItem, LayoutLoader, PointI, WndClass};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 use std::cell::RefCell;
@@ -187,7 +190,53 @@ Left=310\r\n\
 Top=4\r\n\
 Width=32\r\n\
 Height=32\r\n\
-Image=\\UImage\\18_32.png\r\n";
+Image=\\UImage\\18_32.png\r\n\
+\r\n\
+[StatusPic0]\r\n\
+._WndType=WndImage\r\n\
+._Parent=Main\r\n\
+Left=10\r\n\
+Top=50\r\n\
+Width=24\r\n\
+Height=24\r\n\
+Image=\\spr\\ui\\buff0.spr\r\n\
+\r\n\
+[StatusPic1]\r\n\
+._WndType=WndImage\r\n\
+._Parent=Main\r\n\
+Left=36\r\n\
+Top=50\r\n\
+Width=20\r\n\
+Height=20\r\n\
+Image=\\spr\\ui\\buff1.spr\r\n\
+\r\n\
+[StatusPic2]\r\n\
+._WndType=WndImage\r\n\
+._Parent=Main\r\n\
+Left=62\r\n\
+Top=50\r\n\
+Width=20\r\n\
+Height=20\r\n\
+\r\n\
+[CustomStatePic]\r\n\
+._Parent=Main\r\n\
+Image_0=\\spr\\ui\\custom0.spr\r\n\
+\r\n\
+[CustomStateDesc]\r\n\
+._Parent=Main\r\n\
+Desc_0=custom-desc-zero\r\n\
+\r\n\
+[StatusPicOffset]\r\n\
+._Parent=Main\r\n\
+X=290\r\n\
+Y=-48\r\n\
+\r\n\
+[VirtualWnd]\r\n\
+._Parent=Main\r\n\
+Left=0\r\n\
+Top=40\r\n\
+Width=20\r\n\
+Height=8\r\n";
 
 fn legacy_data_dir() -> Option<PathBuf> {
     let path = std::env::var_os("JX2_TEST_DATA_DIR")
@@ -893,4 +942,347 @@ fn vital_markers_slide_with_fill_edge_and_blink_at_low_ratio() {
     );
     assert_eq!(frames[0], frames[2]);
     assert_eq!(frames[1], frames[3]);
+}
+
+fn hover_point(host: &mut ScreenHost, x: i32, y: i32, now_ms: &mut u32) {
+    let metrics = FixedMetrics { per_char: 7 };
+    *now_ms += 10;
+    host.handle_input(
+        &InputEvent::MouseMove {
+            physical: (f64::from(x), f64::from(y)),
+            logical: (x as f32, y as f32),
+        },
+        *now_ms,
+        &metrics,
+    );
+    host.tick_with(*now_ms, &metrics);
+}
+
+fn tooltip_texts(draw: &jx2_ui::DrawList) -> Vec<String> {
+    draw.items
+        .iter()
+        .filter_map(|item| match item {
+            DrawItem::Text(t) if t.widget == ROLE_STATUS_TOOLTIP_DRAW_TAG => {
+                Some(t.text.to_string())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn bar_text_hidden(host: &ScreenHost, name: &str) -> bool {
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_ROLE_STATUS_HASH)
+        .unwrap();
+    let id = screen.tree.find(name).unwrap();
+    screen
+        .tree
+        .widget(id)
+        .unwrap()
+        .flags
+        .contains(jx2_ui::WidgetFlags::HIDDEN)
+}
+
+#[test]
+fn virtual_wnd_click_toggles_bar_text_and_hover_draws_bar_tooltips() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping world simulation test: data dir not found");
+        return;
+    };
+    let mut doc = parse_layout(SYNTHETIC_ROLE_STATUS_INI, LEGACY_ROLE_STATUS_HASH);
+    prepare_legacy_role_status_layout(&mut doc);
+
+    let mut docs = world_item_layouts();
+    docs.push(doc);
+
+    let vfs = world_vfs_from_data_dir(&data_dir);
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+    let session = GameSession::new(sim);
+
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open_full(LEGACY_ROLE_STATUS_HASH, false, false));
+    for screen in shell.screens_mut() {
+        if screen.hash == LEGACY_ROLE_STATUS_HASH {
+            bind_legacy_role_status_widgets(screen);
+        }
+    }
+
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach world items");
+
+    let mut now_ms = 100u32;
+    feed_vitals(
+        &mut host,
+        TestVitals {
+            level: 50,
+            exp: 12_345,
+            rank: 0,
+            hp: (500, 1000),
+            mp: (200, 400),
+            sta: (50, 100),
+        },
+    );
+    host.tick_with(now_ms, &FixedMetrics { per_char: 7 });
+
+    let vw_pt = {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_ROLE_STATUS_HASH)
+            .unwrap();
+        let id = screen.tree.find("VirtualWnd").expect("VirtualWnd");
+        let w = screen.tree.widget(id).unwrap();
+        assert_eq!(
+            w.props.get_text("Script").as_deref(),
+            Some(SCRIPT_ROLE_STATUS_TOGGLE_TEXT)
+        );
+        assert!(w.flags.contains(jx2_ui::WidgetFlags::INTERACTIVE));
+        (
+            w.absolute.x + w.absolute.width / 2,
+            w.absolute.y + w.absolute.height / 2,
+        )
+    };
+
+    for name in ["LifeTxt", "ManaTxt", "StaminaTxt", "ExpTxt"] {
+        assert!(!bar_text_hidden(&host, name), "{name} initially visible");
+    }
+
+    click_point(&mut host, vw_pt.0, vw_pt.1, &mut now_ms);
+    host.tick_with(now_ms, &FixedMetrics { per_char: 7 });
+    for name in ["LifeTxt", "ManaTxt", "StaminaTxt", "ExpTxt"] {
+        assert!(
+            bar_text_hidden(&host, name),
+            "{name} hidden after toggle click"
+        );
+    }
+
+    let (life_center, exp_center, away) = {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_ROLE_STATUS_HASH)
+            .unwrap();
+        let life = screen
+            .tree
+            .widget(screen.tree.find("Life").unwrap())
+            .unwrap()
+            .absolute;
+        let exp = screen
+            .tree
+            .widget(screen.tree.find("Exp").unwrap())
+            .unwrap()
+            .absolute;
+        (
+            (life.x + life.width / 2, life.y + life.height / 2),
+            (exp.x + exp.width / 2, exp.y + exp.height / 2),
+            PointI::new(700, 550),
+        )
+    };
+
+    hover_point(&mut host, life_center.0, life_center.1, &mut now_ms);
+    let draw = host.draw_list(now_ms, &FixedMetrics { per_char: 7 });
+    let lines = tooltip_texts(&draw);
+    assert!(
+        lines.iter().any(|l| l.contains("500/1000")),
+        "hidden bar text should surface 500/1000 in tooltip, got {lines:?}"
+    );
+
+    click_point(&mut host, vw_pt.0, vw_pt.1, &mut now_ms);
+    host.tick_with(now_ms, &FixedMetrics { per_char: 7 });
+    for name in ["LifeTxt", "ManaTxt", "StaminaTxt", "ExpTxt"] {
+        assert!(
+            !bar_text_hidden(&host, name),
+            "{name} restored after second click"
+        );
+    }
+
+    hover_point(&mut host, life_center.0, life_center.1, &mut now_ms);
+    let draw = host.draw_list(now_ms, &FixedMetrics { per_char: 7 });
+    let lines = tooltip_texts(&draw);
+    assert!(
+        !lines.is_empty() && lines.iter().all(|l| !l.contains("500/1000")),
+        "visible bar text tooltip should omit 500/1000, got {lines:?}"
+    );
+
+    let exp_expected = {
+        let session = host.world_session().unwrap();
+        let (_, exp) = session.local_experience().unwrap_or((0, 0));
+        let (_, pct, _, next) = compute_banked_exp_progress(session);
+        assert!(next > 0);
+        format!("{exp}({pct:.2}%)/{next}")
+    };
+    hover_point(&mut host, exp_center.0, exp_center.1, &mut now_ms);
+    let draw = host.draw_list(now_ms, &FixedMetrics { per_char: 7 });
+    let lines = tooltip_texts(&draw);
+    assert!(
+        lines.iter().any(|l| l.contains(&exp_expected)),
+        "exp tooltip should contain {exp_expected}, got {lines:?}"
+    );
+
+    hover_point(&mut host, away.x, away.y, &mut now_ms);
+    let draw = host.draw_list(now_ms, &FixedMetrics { per_char: 7 });
+    assert!(
+        tooltip_texts(&draw).is_empty(),
+        "moving cursor away must clear role status tooltips"
+    );
+}
+
+#[test]
+fn buff_status_hover_renders_title_and_duration_and_clears_on_leave() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping world simulation test: data dir not found");
+        return;
+    };
+    let mut doc = parse_layout(SYNTHETIC_ROLE_STATUS_INI, LEGACY_ROLE_STATUS_HASH);
+    prepare_legacy_role_status_layout(&mut doc);
+
+    let mut docs = world_item_layouts();
+    docs.push(doc);
+
+    let vfs = world_vfs_from_data_dir(&data_dir);
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+    let session = GameSession::new(sim);
+
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(docs),
+        (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open_full(LEGACY_ROLE_STATUS_HASH, false, false));
+    {
+        let screen = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_ROLE_STATUS_HASH)
+            .expect("role status open");
+        bind_legacy_role_status_widgets(screen);
+        if let Some(w) = screen
+            .tree
+            .find("StatusPic0")
+            .and_then(|id| screen.tree.widget_mut(id))
+        {
+            w.props.insert("$", jx2_ui::RawValue::text("Từ StatusPic0"));
+        }
+    }
+
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach world items");
+
+    let mut tail_bytes = [0u8; 32];
+    let tail_name = b"TailBuffName";
+    tail_bytes[..tail_name.len()].copy_from_slice(tail_name);
+
+    feed_vitals(
+        &mut host,
+        TestVitals {
+            level: 50,
+            exp: 12_345,
+            rank: 0,
+            hp: (500, 1000),
+            mp: (200, 400),
+            sta: (50, 100),
+        },
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::CombatStatus(S2cCombatStatus {
+            status_id: 0,
+            active: true,
+            duration_ticks: 3723 * 18,
+            payload: CombatStatusPayload::None,
+        }),
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::CombatStatus(S2cCombatStatus {
+            status_id: 154,
+            active: true,
+            duration_ticks: -1,
+            payload: CombatStatusPayload::None,
+        }),
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::CombatStatus(S2cCombatStatus {
+            status_id: 1,
+            active: true,
+            duration_ticks: 65 * 18,
+            payload: CombatStatusPayload::Tail {
+                word_7: 0,
+                bytes: tail_bytes,
+            },
+        }),
+    );
+
+    let mut now_ms = 100u32;
+    host.tick_with(now_ms, &FixedMetrics { per_char: 7 });
+    assert!(
+        host.last_render_frame()
+            .is_some_and(|f| f.local_statuses.len() >= 3),
+        "render frame must carry fed local statuses: {:?}",
+        host.last_render_frame().map(|f| &f.local_statuses)
+    );
+
+    let slot_centers: Vec<(i32, i32)> = {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_ROLE_STATUS_HASH)
+            .unwrap();
+        let root = screen.tree.widget(screen.root).unwrap().absolute;
+        (0..3)
+            .map(|idx| {
+                let w = screen
+                    .tree
+                    .widget(screen.tree.find(&format!("StatusPic{idx}")).unwrap())
+                    .unwrap();
+                let cx = root.x + w.local.x + 290 + w.local.width / 2;
+                let cy = root.y + w.local.y - 48 + w.local.height / 2;
+                (cx, cy)
+            })
+            .collect()
+    };
+
+    hover_point(&mut host, slot_centers[0].0, slot_centers[0].1, &mut now_ms);
+    let draw = host.draw_list(now_ms, &FixedMetrics { per_char: 7 });
+    let lines = tooltip_texts(&draw);
+    let joined0 = lines.join("\n");
+    assert!(
+        joined0.contains("Từ StatusPic0") && joined0.contains("Còn lại: 1 giờ 2 phút 3 giây"),
+        "slot 0 tooltip expected StatusPic0 name + hms duration, got {lines:?}"
+    );
+
+    hover_point(&mut host, slot_centers[1].0, slot_centers[1].1, &mut now_ms);
+    let draw = host.draw_list(now_ms, &FixedMetrics { per_char: 7 });
+    let lines = tooltip_texts(&draw);
+    let joined1 = lines.join("\n");
+    assert!(
+        joined1.contains("TailBuffName") && joined1.contains("Còn lại: 1 phút 5 giây"),
+        "slot 1 tooltip expected Tail payload name + min/sec duration, got {lines:?}"
+    );
+
+    hover_point(&mut host, slot_centers[2].0, slot_centers[2].1, &mut now_ms);
+    let draw = host.draw_list(now_ms, &FixedMetrics { per_char: 7 });
+    let lines = tooltip_texts(&draw);
+    let joined2 = lines.join("\n");
+    assert!(
+        joined2.contains("custom-desc-zero") && joined2.contains(" còn: N/A giây"),
+        "slot 2 tooltip expected CustomStateDesc Desc_0 + N/A duration, got {lines:?}"
+    );
+
+    hover_point(&mut host, 700, 550, &mut now_ms);
+    let draw = host.draw_list(now_ms, &FixedMetrics { per_char: 7 });
+    assert!(tooltip_texts(&draw).is_empty(), "tooltip clears on leave");
 }
