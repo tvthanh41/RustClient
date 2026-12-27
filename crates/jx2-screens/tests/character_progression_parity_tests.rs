@@ -21,8 +21,9 @@ use jx2_protocol::{
     ProtocolDispatcher, S2cItemSync, S2cMasterPrenticeSync, S2cSyncTaskValue, ServerPacket,
 };
 use jx2_screens::host::{
-    bind_legacy_role_status_widgets, open_legacy_sprite_source, prepare_legacy_role_status_layout,
-    world_item_layouts, ScreenHost, LEGACY_ROLE_STATUS_HASH,
+    bind_legacy_role_status_widgets, compose_legacy_collection_layout, open_legacy_sprite_source,
+    prepare_legacy_role_status_layout, world_item_layouts, ScreenHost,
+    LEGACY_COLLECTION_COLLECT_HASH, LEGACY_COLLECTION_EXHIBIT_HASH, LEGACY_ROLE_STATUS_HASH,
 };
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{
@@ -109,10 +110,17 @@ fn build_real_host(include_legacy_progression_layouts: bool) -> ScreenHost {
             LEGACY_MERIDIAN_HASH,
             LEGACY_LEFT_PEARL_MAIN_HASH,
             LEGACY_PARADE_ITEM_HASH,
-            LEGACY_COLLECTION_FRAME_HASH,
         ] {
             docs.push(load_pak_layout(&paks, hash));
         }
+        let collection_frame = load_pak_layout(&paks, LEGACY_COLLECTION_FRAME_HASH);
+        let collection_exhibit = load_pak_layout(&paks, LEGACY_COLLECTION_EXHIBIT_HASH);
+        let collection_collect = load_pak_layout(&paks, LEGACY_COLLECTION_COLLECT_HASH);
+        docs.push(compose_legacy_collection_layout(
+            &collection_frame,
+            Some(&collection_exhibit),
+            Some(&collection_collect),
+        ));
     }
 
     let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation init");
@@ -573,6 +581,24 @@ fn f3_tab0_tab2_pet_actions_and_tab3_master_prentice_route_packets_and_screens()
             .texts()
             .any(|t| t.text.contains("Category: Thú nuôi") && !t.text.contains("Entries 0")),
         "KUiPetBook must open on Follower category with real PAK entries"
+    );
+    assert!(
+        draw_pet_book
+            .texts()
+            .any(|t| t.text.contains("Tables: total=") && t.text.contains("owned=")),
+        "KUiPetBook must render Exhibit_txtTips synced table summary"
+    );
+    assert!(
+        draw_pet_book.texts().any(|t| t.text.starts_with("Item #")),
+        "KUiPetBook must render Exhibit_listContents_List rows"
+    );
+    assert!(
+        !draw_pet_book.texts().any(|t| {
+            t.text.contains("< Prev")
+                || t.text.contains("Next >")
+                || t.text.contains("Collect (0x64)")
+        }),
+        "KUiPetBook must not render synthetic draw_screen_overlay output"
     );
     click_widget(
         &mut host,
@@ -1042,6 +1068,45 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
         .screens()
         .iter()
         .any(|s| s.hash == LEGACY_COLLECTION_FRAME_HASH));
+    // Verify real-PAK widgets/classes and synced state on composed 0xb223_21f7.
+    {
+        let frame = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_COLLECTION_FRAME_HASH)
+            .expect("composed collection frame open");
+        let list = frame
+            .tree
+            .widget(
+                frame
+                    .tree
+                    .find("Exhibit_listContents_List")
+                    .expect("Exhibit_listContents_List widget"),
+            )
+            .unwrap();
+        assert_eq!(list.class, jx2_ui::WndClass::WndList);
+        let matrix = frame
+            .tree
+            .widget(
+                frame
+                    .tree
+                    .find("Exhibit_objItemRooms")
+                    .expect("Exhibit_objItemRooms widget"),
+            )
+            .unwrap();
+        assert_eq!(matrix.class, jx2_ui::WndClass::WndObjectMatrix);
+        let object_box = frame
+            .tree
+            .widget(
+                frame
+                    .tree
+                    .find("Collect_objItem")
+                    .expect("Collect_objItem widget"),
+            )
+            .unwrap();
+        assert_eq!(object_box.class, jx2_ui::WndClass::WndObjectBox);
+    }
     // Verify real-PAK coat.txt GroupName & coat_enchants_convert.txt counts.
     click_widget(
         &mut host,
@@ -1050,6 +1115,16 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
         &mut now_ms,
     );
     let draw_coat = host.draw_list(now_ms, &metrics);
+    let coat_title = draw_coat
+        .texts()
+        .find(|t| t.text.contains("Category: "))
+        .expect("Collection txtTitle rendered")
+        .text
+        .clone();
+    assert!(
+        coat_title.contains("Category: Ngoại trang") && coat_title.contains("Page 0"),
+        "txtTitle must render active category and page, got: {coat_title}"
+    );
     let coat_tables = draw_coat
         .texts()
         .find(|t| t.text.contains("Tables: total="))
@@ -1065,6 +1140,18 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
     assert!(
         draw_coat.texts().any(|t| t.text.contains("Thiên Âm Trang")),
         "coat.txt must parse GroupName 'Thiên Âm Trang', not BodyType '1'"
+    );
+    assert!(
+        draw_coat.texts().any(|t| t.text.starts_with("Item #")),
+        "Exhibit_listContents_List must render real PAK entry rows"
+    );
+    assert!(
+        !draw_coat.texts().any(|t| {
+            t.text.contains("< Prev")
+                || t.text.contains("Next >")
+                || t.text.contains("Collect (0x64)")
+        }),
+        "Collection screen must not render synthetic draw_screen_overlay output"
     );
     // Explicit btnType_3 ("Trang sức") selects Ornament (ornament.txt -> "Tinh Hải Linh"), not +1 cycling.
     click_widget(
@@ -1083,8 +1170,7 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
                 .any(|t| t.text.contains("Tinh Hải Linh")),
         "btnType_3 must select Ornament ('Tinh Hải Linh') explicitly"
     );
-    // Explicit btnPage_1 (click uncovered left edge before overlapping btnPage_2 at x=231) selects Page 1,
-    // and scrolling + Enter on real 0xb22321f7 emits C2S 0x64.
+    // Explicit btnPage_1 (click uncovered left edge before overlapping btnPage_2 at x=231) selects Page 1.
     let page1_pt = {
         let s = host
             .shell()
@@ -1105,28 +1191,32 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
         draw_page1.texts().any(|t| t.text.contains("Page 1")),
         "btnPage_1 must select Page 1 explicitly"
     );
-    now_ms += 10;
-    host.handle_input(
-        &InputEvent::KeyDown {
-            code: KeyCode::ArrowDown,
-            is_repeat: false,
-        },
-        now_ms,
-        &metrics,
+    // Real PAK btnScrollDown advances selected entry from Item #1 to Item #2.
+    click_widget(
+        &mut host,
+        LEGACY_COLLECTION_FRAME_HASH,
+        "btnScrollDown",
+        &mut now_ms,
     );
     let draw_scrolled = host.draw_list(now_ms, &metrics);
     assert!(
         draw_scrolled.texts().any(|t| t.text.contains("Item #2:")),
-        "Scrolling on real 0xb22321f7 must advance from Item #1 to Item #2"
+        "btnScrollDown on real 0xb22321f7 must render Item #2"
     );
-    now_ms += 10;
-    host.handle_input(
-        &InputEvent::KeyDown {
-            code: KeyCode::Enter,
-            is_repeat: false,
-        },
-        now_ms,
-        &metrics,
+    assert!(
+        !draw_scrolled.texts().any(|t| {
+            t.text.contains("< Prev")
+                || t.text.contains("Next >")
+                || t.text.contains("Collect (0x64)")
+        }),
+        "btnScrollDown redraw must have zero synthetic draw_screen_overlay output"
+    );
+    // Real PAK Exhibit_btnConfirm emits C2S 0x64 for scrolled Ornament #2 on Page 1.
+    click_widget(
+        &mut host,
+        LEGACY_COLLECTION_FRAME_HASH,
+        "Exhibit_btnConfirm",
+        &mut now_ms,
     );
     let collect_pkts = host.world_session_mut().unwrap().drain_outbound_packets();
     assert!(
@@ -1135,7 +1225,79 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
             ClientPacket::CollectionOper(op)
                 if op.mode == 3 && op.target_id == 2 && op.extra_flag == 1
         )),
-        "Real-PAK Collection 0xb22321f7 must emit C2S 0x64 for scrolled Ornament #2 on Page 1, got {collect_pkts:?}"
+        "Exhibit_btnConfirm on 0xb22321f7 must emit C2S 0x64 for scrolled Ornament #2 on Page 1, got {collect_pkts:?}"
+    );
+    let draw_confirmed = host.draw_list(now_ms, &metrics);
+    assert!(
+        draw_confirmed.texts().any(|t| {
+            t.text.contains("Tables: total=") && t.text.contains("Sent CollectionOper target=#2")
+        }),
+        "Exhibit_txtTips must render table summary plus confirm status_banner"
+    );
+    // Click btnPage_3: CollectPanel becomes visible and ExhibitPanel hides.
+    click_widget(
+        &mut host,
+        LEGACY_COLLECTION_FRAME_HASH,
+        "btnPage_3",
+        &mut now_ms,
+    );
+    {
+        let s = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_COLLECTION_FRAME_HASH)
+            .unwrap();
+        let item_name_id = s
+            .tree
+            .find("Collect_txtItemNameValue")
+            .expect("Collect_txtItemNameValue widget");
+        let rect = s.tree.widget(item_name_id).unwrap().absolute;
+        assert!(
+            rect.width > 0 && rect.height > 0,
+            "Collect_txtItemNameValue must have non-zero bounds, got {rect:?}"
+        );
+        let obj_box_id = s
+            .tree
+            .find("Collect_objItem")
+            .expect("Collect_objItem widget");
+        assert_eq!(
+            s.tree.object_box_slot(obj_box_id),
+            Some(1),
+            "Collect_objItem must carry selected_entry_idx slot"
+        );
+    }
+    let draw_collect = host.draw_list(now_ms, &metrics);
+    assert!(
+        draw_collect
+            .texts()
+            .any(|t| t.text.contains("Tinh Hải Linh") && t.text.contains("[Owned]")),
+        "Collect_txtItemNameValue must render selected entry name and ownership"
+    );
+    assert!(
+        draw_collect.texts().any(|t| t.text.contains("ID #2")),
+        "Collect_txtEffectValue must render selected entry ID/category detail"
+    );
+    assert!(
+        draw_collect
+            .texts()
+            .any(|t| t.text.contains("Sent CollectionOper target=#2")),
+        "Collect_txtTip must render status_banner synced text"
+    );
+    click_widget(
+        &mut host,
+        LEGACY_COLLECTION_FRAME_HASH,
+        "Collect_btnConfirm",
+        &mut now_ms,
+    );
+    let collect_page3_pkts = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert!(
+        collect_page3_pkts.iter().any(|p| matches!(
+            p,
+            ClientPacket::CollectionOper(op)
+                if op.mode == 3 && op.target_id == 2 && op.extra_flag == 3
+        )),
+        "Collect_btnConfirm must emit C2S 0x64 with page 3 extra_flag, got {collect_page3_pkts:?}"
     );
     click_widget(
         &mut host,
@@ -1207,6 +1369,33 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
         .screens()
         .iter()
         .any(|s| s.hash == COLLECTION_PANEL_HASH));
+    let draw_syn = syn_host.draw_list(now_ms, &metrics);
+    assert!(
+        draw_syn
+            .texts()
+            .any(|t| t.text.contains("Category: Ngoại trang") && t.text.contains("Page 0")),
+        "Fallback COLLECTION_PANEL_INI txtTitle must render synced category/page"
+    );
+    assert!(
+        !draw_syn.texts().any(|t| {
+            t.text.contains("< Prev")
+                || t.text.contains("Next >")
+                || t.text.contains("Collect (0x64)")
+        }),
+        "Fallback COLLECTION_PANEL_INI must not render synthetic draw_screen_overlay output"
+    );
+    {
+        let s = syn_host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == COLLECTION_PANEL_HASH)
+            .unwrap();
+        assert!(s.tree.find("txtTitle").is_some());
+        assert!(s.tree.find("btnConfirm").is_some());
+        assert!(s.tree.find("Exhibit_listContents_List").is_none());
+        assert!(s.tree.find("Collect_txtItemNameValue").is_none());
+    }
     click_widget(
         &mut syn_host,
         COLLECTION_PANEL_HASH,

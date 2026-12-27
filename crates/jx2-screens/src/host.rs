@@ -153,6 +153,10 @@ pub use crate::world_map::{
     LEGACY_INPUT_POS_HASH, LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH,
 };
 pub use chat::{ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH, NEWS_MARQUEE_DRAW_TAG};
+pub use collection::{
+    compose_legacy_collection_layout, LEGACY_COLLECTION_COLLECT_HASH,
+    LEGACY_COLLECTION_EXHIBIT_HASH,
+};
 pub use guild::LEGACY_GUILD_PANEL_HASH;
 pub use ib_shop::{
     extract_vip_level_thresholds, format_ib_last_pay_ini, parse_ib_last_pay_ini, IbLastPayEntry,

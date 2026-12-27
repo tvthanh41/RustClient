@@ -5,25 +5,25 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use jx2_app::input::{InputEvent, MouseButton};
+use jx2_app::input::InputEvent;
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
 use jx2_protocol::C2sCollectionOper;
 use jx2_ui::item_screen::SCRIPT_F3_PET_ACTION_PREFIX;
 use jx2_ui::layout::RawValue;
-use jx2_ui::render::{append_solid_box, PakSpriteSource};
-use jx2_ui::widgets::TextMetrics;
+use jx2_ui::render::PakSpriteSource;
+use jx2_ui::widgets::{list_spec, ListModel, TextMetrics};
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawList, LayoutDoc, OpenScreen, PointI, RectI, ShellResult,
-    UiAction, WidgetFlags,
+    parse_layout, DawnUiShell, LayoutDoc, OpenScreen, ShellResult, UiAction, WidgetFlags, WndClass,
 };
 use jx2_vfs::{PakArchive, VirtualFileSystem};
 
 use crate::host::enhance::prepare_legacy_parity_doc;
-use crate::host::meridian::{load_tab_rows, push_overlay_text};
+use crate::host::meridian::load_tab_rows;
+use crate::host::trade::set_text_prop;
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{set_widget_button, strip_missing_sprites};
-use crate::role_select::{panel_clip_rect, prepend_panel_background};
+use crate::role_select::panel_clip_rect;
 use crate::script_bridge::OpenTarget;
 
 pub const LEGACY_COLLECTION_FRAME_HASH: u32 = 0xb223_21f7; // \ui\第三版\收藏系统-公用底图.ini
@@ -328,7 +328,7 @@ fn append_collection_subpanel(
     }
 }
 
-pub(crate) fn compose_legacy_collection_layout(
+pub fn compose_legacy_collection_layout(
     frame: &LayoutDoc,
     exhibit: Option<&LayoutDoc>,
     collect: Option<&LayoutDoc>,
@@ -364,7 +364,60 @@ pub(crate) fn compose_legacy_collection_layout(
             true,
         );
     }
+    promote_collection_widgets(&mut doc);
     doc
+}
+
+fn promote_collection_widgets(doc: &mut LayoutDoc) {
+    let promotions: &[(&str, WndClass)] = &[
+        ("Exhibit_listContents_List", WndClass::WndList),
+        ("Exhibit_listContents_Scroll", WndClass::WndScrollBar),
+        ("Exhibit_objItemRooms", WndClass::WndObjectMatrix),
+        ("Collect_objItem", WndClass::WndObjectBox),
+    ];
+    for (name, class) in promotions {
+        if let Some(sec) = doc
+            .sections
+            .iter_mut()
+            .find(|s| s.name.eq_ignore_ascii_case(name))
+        {
+            sec.class = class.clone();
+        }
+    }
+    if let (Some(c_idx), Some(p_idx)) = (
+        doc.sections
+            .iter()
+            .position(|s| s.name.eq_ignore_ascii_case("Exhibit_listContents_List")),
+        doc.sections
+            .iter()
+            .position(|s| s.name.eq_ignore_ascii_case("Exhibit_listContents")),
+    ) {
+        let p_name = doc.sections[p_idx].name.clone();
+        let sec = &mut doc.sections[c_idx];
+        sec.parent = Some(p_name.clone());
+        sec.parent_index = Some(p_idx);
+        sec.implicit_parent = false;
+        sec.explicit
+            .insert("._Parent", RawValue::text(p_name.as_ref()));
+    }
+    if let Some(sec) = doc
+        .sections
+        .iter_mut()
+        .find(|s| s.name.eq_ignore_ascii_case("Collect_txtItemNameValue"))
+    {
+        if sec.explicit.get_i32("Width").unwrap_or(0) <= 0 {
+            sec.explicit.insert("Width", RawValue::text("200"));
+            if let Some(resolved) = sec.resolved.as_mut() {
+                resolved.insert("Width", RawValue::text("200"));
+            }
+        }
+        if sec.explicit.get_i32("Height").unwrap_or(0) <= 0 {
+            sec.explicit.insert("Height", RawValue::text("16"));
+            if let Some(resolved) = sec.resolved.as_mut() {
+                resolved.insert("Height", RawValue::text("16"));
+            }
+        }
+    }
 }
 
 impl CollectionUiState {
@@ -491,6 +544,87 @@ impl CollectionUiState {
                 w.flags.set(WidgetFlags::HIDDEN, !show_collect);
             }
         }
+
+        let entries = self.entries_for_active_type();
+        let active_type = CollectionType::from_index(self.active_type_idx);
+        let title = format!(
+            "Category: {} | Page {} | Entries {}",
+            active_type.label(),
+            self.active_page_idx,
+            entries.len()
+        );
+        set_text_prop(screen, "txtTitle", &title);
+
+        let rows: Vec<String> = entries
+            .iter()
+            .map(|e| {
+                let owned = if self.owned_ids.contains(&e.id) {
+                    "Owned"
+                } else {
+                    "Unowned"
+                };
+                format!("Item #{}: {} [{owned}]", e.id, e.name)
+            })
+            .collect();
+        if let Some(id) = screen.tree.find("Exhibit_listContents_List") {
+            let model = screen.tree.widget(id).map(|w| {
+                ListModel::new(
+                    list_spec(w).unwrap_or_default(),
+                    rows.clone(),
+                    w.absolute.height,
+                )
+            });
+            if let Some(model) = model {
+                screen.set_list_model(id, model);
+            }
+        }
+
+        let cat = self.catalog.as_ref();
+        let tables_line = format!(
+            "Tables: total={} enchants={} converts={} owned={} blob={}B sub={}",
+            cat.map_or(0, |c| c.entries.len()),
+            cat.map_or(0, |c| c.coat_enchants_count),
+            cat.map_or(0, |c| c.enchant_converts_count),
+            self.owned_ids.len(),
+            self.save_blob_len,
+            self.subsystem_entries
+        );
+        let tips = match self.status_banner.as_deref().filter(|s| !s.is_empty()) {
+            Some(banner) => format!("{tables_line} | {banner}"),
+            None => tables_line,
+        };
+        set_text_prop(screen, "Exhibit_txtTips", &tips);
+
+        let selected = entries.get(self.selected_entry_idx);
+        let item_name = match selected {
+            Some(e) => {
+                let owned = if self.owned_ids.contains(&e.id) {
+                    "Owned"
+                } else {
+                    "Unowned"
+                };
+                format!("{} [{owned}]", e.name)
+            }
+            None => "None".to_owned(),
+        };
+        set_text_prop(screen, "Collect_txtItemNameValue", &item_name);
+
+        let effect_detail = match selected {
+            Some(e) => format!("ID #{} | {}", e.id, e.category.label()),
+            None => "ID #0 | None".to_owned(),
+        };
+        set_text_prop(screen, "Collect_txtEffectValue", &effect_detail);
+
+        let tip = self
+            .status_banner
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Select an entry and click Confirm");
+        set_text_prop(screen, "Collect_txtTip", tip);
+
+        if let Some(id) = screen.tree.find("Collect_objItem") {
+            screen.set_object_box_slot(id, self.selected_entry_idx);
+        }
     }
 
     fn sync_open_screens(&self, shell: &mut DawnUiShell) {
@@ -530,24 +664,6 @@ impl CollectionUiState {
             "Sent CollectionOper target=#{target_id} mode={} (C2S 0x64)",
             self.active_type_idx
         ));
-    }
-
-    fn overlay_action_rects(
-        screen: &OpenScreen,
-        viewport: (i32, i32),
-    ) -> Option<(RectI, RectI, RectI)> {
-        if screen.tree.find("btnConfirm").is_some()
-            || screen.tree.find("Exhibit_btnConfirm").is_some()
-            || screen.tree.find("Collect_btnConfirm").is_some()
-        {
-            return None;
-        }
-        let (panel_rect, _clip) = panel_clip_rect(screen, viewport)?;
-        let y = panel_rect.y + 286;
-        let prev = RectI::new(panel_rect.x + 16, y, 96, 26);
-        let next = RectI::new(panel_rect.x + 120, y, 96, 26);
-        let confirm = RectI::new(panel_rect.x + 224, y, 128, 26);
-        Some((prev, next, confirm))
     }
 }
 
@@ -692,16 +808,19 @@ impl ParityScreenModule for CollectionUiState {
             SCRIPT_COLLECT_ENTRY_PREV => {
                 self.ensure_loaded(ctx.vfs);
                 self.scroll_entry(-1);
+                self.sync_open_screens(ctx.shell);
                 true
             }
             SCRIPT_COLLECT_ENTRY_NEXT => {
                 self.ensure_loaded(ctx.vfs);
                 self.scroll_entry(1);
+                self.sync_open_screens(ctx.shell);
                 true
             }
             SCRIPT_COLLECT_CONFIRM => {
                 self.ensure_loaded(ctx.vfs);
                 self.submit_confirm(ctx.session);
+                self.sync_open_screens(ctx.shell);
                 true
             }
             _ => false,
@@ -724,7 +843,6 @@ impl ParityScreenModule for CollectionUiState {
         let Some(screen) = active_screen else {
             return false;
         };
-        let overlay_rects = Self::overlay_action_rects(screen, viewport);
         let screen_rect = panel_clip_rect(screen, viewport).map(|(r, _)| r);
 
         match event {
@@ -734,6 +852,7 @@ impl ParityScreenModule for CollectionUiState {
             } if !ctx.shell.has_focused_edit() => {
                 self.ensure_loaded(ctx.vfs);
                 self.scroll_entry(-1);
+                self.sync_open_screens(ctx.shell);
                 result.consumed = true;
                 result.redraw = true;
                 true
@@ -744,6 +863,7 @@ impl ParityScreenModule for CollectionUiState {
             } if !ctx.shell.has_focused_edit() => {
                 self.ensure_loaded(ctx.vfs);
                 self.scroll_entry(1);
+                self.sync_open_screens(ctx.shell);
                 result.consumed = true;
                 result.redraw = true;
                 true
@@ -754,6 +874,7 @@ impl ParityScreenModule for CollectionUiState {
             } if !ctx.shell.has_focused_edit() => {
                 self.ensure_loaded(ctx.vfs);
                 self.submit_confirm(ctx.session);
+                self.sync_open_screens(ctx.shell);
                 result.consumed = true;
                 result.redraw = true;
                 true
@@ -763,50 +884,7 @@ impl ParityScreenModule for CollectionUiState {
                     if rect.contains(ctx.last_cursor) && *delta_y != 0.0 {
                         self.ensure_loaded(ctx.vfs);
                         self.scroll_entry(if *delta_y > 0.0 { -1 } else { 1 });
-                        result.consumed = true;
-                        result.redraw = true;
-                        return true;
-                    }
-                }
-                false
-            }
-            InputEvent::MouseDown {
-                button: MouseButton::Left,
-                logical,
-            } => {
-                let pt = PointI::new(logical.0.round() as i32, logical.1.round() as i32);
-                if let Some((prev, next, confirm)) = overlay_rects {
-                    if prev.contains(pt) || next.contains(pt) || confirm.contains(pt) {
-                        result.consumed = true;
-                        result.redraw = true;
-                        return true;
-                    }
-                }
-                false
-            }
-            InputEvent::MouseUp {
-                button: MouseButton::Left,
-                logical,
-            } => {
-                let pt = PointI::new(logical.0.round() as i32, logical.1.round() as i32);
-                if let Some((prev, next, confirm)) = overlay_rects {
-                    if prev.contains(pt) {
-                        self.ensure_loaded(ctx.vfs);
-                        self.scroll_entry(-1);
-                        result.consumed = true;
-                        result.redraw = true;
-                        return true;
-                    }
-                    if next.contains(pt) {
-                        self.ensure_loaded(ctx.vfs);
-                        self.scroll_entry(1);
-                        result.consumed = true;
-                        result.redraw = true;
-                        return true;
-                    }
-                    if confirm.contains(pt) {
-                        self.ensure_loaded(ctx.vfs);
-                        self.submit_confirm(ctx.session);
+                        self.sync_open_screens(ctx.shell);
                         result.consumed = true;
                         result.redraw = true;
                         return true;
@@ -818,7 +896,7 @@ impl ParityScreenModule for CollectionUiState {
         }
     }
 
-    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, _ctx: &mut ParityModuleCtx<'_>) -> bool {
+    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, ctx: &mut ParityModuleCtx<'_>) -> bool {
         match event {
             ParityS2cEvent::PlayerSaveBlobSync(pkt) if pkt.category == 4 || pkt.category == 5 => {
                 let slice = pkt.active_slice();
@@ -830,6 +908,7 @@ impl ParityScreenModule for CollectionUiState {
                         }
                     }
                 }
+                self.sync_open_screens(ctx.shell);
                 true
             }
             ParityS2cEvent::SubsystemDataSync(pkt) if pkt.subsystem_id == 1 => {
@@ -840,6 +919,7 @@ impl ParityScreenModule for CollectionUiState {
                         self.owned_ids.insert(id);
                     }
                 }
+                self.sync_open_screens(ctx.shell);
                 true
             }
             _ => false,
@@ -860,117 +940,7 @@ impl ParityScreenModule for CollectionUiState {
         if quest_mask > 0 {
             self.owned_ids.insert(quest_mask as u32);
         }
-    }
-
-    fn draw_screen_overlay(
-        &self,
-        screen: &OpenScreen,
-        part: &mut DrawList,
-        viewport: (i32, i32),
-        _session: &GameSession,
-        _last_cursor: PointI,
-        _metrics: &dyn TextMetrics,
-    ) {
-        if !Self::is_own_screen_hash(screen.hash) {
-            return;
-        }
-        prepend_panel_background(
-            screen,
-            part,
-            viewport,
-            [20, 24, 34, 240],
-            [136, 154, 184, 255],
-        );
-        let Some((panel_rect, clip)) = panel_clip_rect(screen, viewport) else {
-            return;
-        };
-        let info_rect = RectI::new(
-            panel_rect.x + 16,
-            panel_rect.y + 112,
-            (panel_rect.width - 32).max(160),
-            164,
-        );
-        append_solid_box(
-            part,
-            screen.root,
-            info_rect,
-            [28, 34, 48, 220],
-            [92, 108, 134, 255],
-            clip,
-        );
-
-        let entries = self.entries_for_active_type();
-        let active_type = CollectionType::from_index(self.active_type_idx);
-        let entry_line = match entries.get(self.selected_entry_idx) {
-            Some(e) => {
-                let owned = if self.owned_ids.contains(&e.id) {
-                    "Owned"
-                } else {
-                    "Unowned"
-                };
-                format!("Item #{}: {} [{owned}]", e.id, e.name)
-            }
-            None => "Item: (no entries loaded)".to_owned(),
-        };
-        let cat = self.catalog.as_ref();
-        let header_line = format!(
-            "Category: {} | Page {} | Entries {}",
-            active_type.label(),
-            self.active_page_idx,
-            entries.len()
-        );
-        let tables_line = format!(
-            "Tables: total={} enchants={} converts={} owned={} blob={}B sub={}",
-            cat.map_or(0, |c| c.entries.len()),
-            cat.map_or(0, |c| c.coat_enchants_count),
-            cat.map_or(0, |c| c.enchant_converts_count),
-            self.owned_ids.len(),
-            self.save_blob_len,
-            self.subsystem_entries
-        );
-        let status_line = self
-            .status_banner
-            .clone()
-            .unwrap_or_else(|| "Select entry and Collect/Exhibit via C2S 0x64".to_owned());
-        for (idx, line) in [header_line, entry_line, tables_line, status_line]
-            .iter()
-            .enumerate()
-        {
-            push_overlay_text(
-                part,
-                screen,
-                clip,
-                RectI::new(
-                    info_rect.x + 8,
-                    info_rect.y + 8 + (idx as i32) * 24,
-                    info_rect.width - 16,
-                    18,
-                ),
-                line,
-                if idx == 0 {
-                    [255, 226, 156]
-                } else {
-                    [232, 238, 245]
-                },
-            );
-        }
-        if let Some((prev, next, confirm)) = Self::overlay_action_rects(screen, viewport) {
-            for (rect, label, border) in [
-                (prev, "< Prev", [112, 132, 168, 255]),
-                (next, "Next >", [112, 132, 168, 255]),
-                (confirm, "Collect (0x64)", [196, 168, 96, 255]),
-            ] {
-                append_solid_box(part, screen.root, rect, [36, 44, 62, 235], border, clip);
-                push_overlay_text(
-                    part,
-                    screen,
-                    clip,
-                    RectI::new(rect.x + 8, rect.y + 4, rect.width - 16, 18),
-                    label,
-                    [248, 240, 210],
-                );
-            }
-        }
+        self.sync_open_screens(ctx.shell);
     }
 
     fn reset(&mut self) {
@@ -990,6 +960,7 @@ mod tests {
     use jx2_protocol::ClientPacket;
     use jx2_ui::widgets::MemoryClipboard;
     use jx2_ui::LayoutLoader;
+    use jx2_ui::PointI;
     use jx2_vfs::FindFileMode;
     use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
     use std::path::PathBuf;
