@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use bytes::Bytes;
 use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
-use jx2_protocol::{C2sRandomTaskCallBack, ClientPacket, S2cOpenUiSync};
+use jx2_protocol::{C2sRandomTaskCallBack, ClientPacket};
 use jx2_script::ScriptHostCommand;
 use jx2_social::ChatSendRequest;
 use jx2_ui::render::PakSpriteSource;
@@ -78,7 +78,7 @@ impl BountyTab {
 
     fn from_raw_target(raw: &str) -> Self {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "dailyguide" => Self::DailyGuide,
+            "dailyguide" | "yunbiao" => Self::DailyGuide,
             "monthlygoals" => Self::MonthlyGoals,
             "dice" => Self::Dice,
             "newtaskinfo" | "taskface" => Self::KillerOwn,
@@ -474,16 +474,7 @@ impl ParityScreenModule for BountyUiState {
         }
     }
 
-    fn on_open_ui(&mut self, event: S2cOpenUiSync, ctx: &mut ParityModuleCtx<'_>) -> bool {
-        if event.ui_id == 0x001a {
-            self.active_tab = BountyTab::DailyGuide;
-            self.open_active_tab(ctx);
-            return true;
-        }
-        false
-    }
-
-    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, _ctx: &mut ParityModuleCtx<'_>) -> bool {
+    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, ctx: &mut ParityModuleCtx<'_>) -> bool {
         if let ParityS2cEvent::GTaskNotify(pkt) = event {
             self.gtask_notify_count = self.gtask_notify_count.saturating_add(1);
             self.active_bounty_id = u32::from(pkt.param_c);
@@ -491,6 +482,9 @@ impl ParityScreenModule for BountyUiState {
                 "GTask notify: task={} state={}",
                 pkt.param_c, pkt.param_b
             ));
+            // S2C 0x33/0x17 (`CDC 0x8f`) opens Bounty/YunBiao; see docs/evidence/server-driven-ui-and-s2c-multiplexers.md §3–§4.
+            self.active_tab = BountyTab::DailyGuide;
+            self.open_active_tab(ctx);
             return true;
         }
         false

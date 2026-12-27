@@ -95,10 +95,10 @@ use jx2_app::keycodes::KeyCode;
 use jx2_app::user_settings::RoleUiConfig;
 use jx2_app::{
     ActiveNpcDialogView, AutomationOutcome, BuyerStallStage, CombatAction, CombatInputOutcome,
-    CombatInputRouter, CommonInputView, GameSession, GameSessionParityExt, ItemSessionSetupError,
-    ParityS2cEvent, SellerStallStage, ShopError, ShopRepairMode, ShortcutProfile, StallError,
-    StorageBoxRequest, StorageError, SystemMessageEvent, TradeError, TradeStage,
-    SHOP_MIN_BUY_COUNT, STORAGE_GRID_HEIGHT, TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
+    CombatInputRouter, CommonInputView, DoScriptAction, GameSession, GameSessionParityExt,
+    ItemSessionSetupError, ParityS2cEvent, SellerStallStage, ShopError, ShopRepairMode,
+    ShortcutProfile, StallError, StorageBoxRequest, StorageError, SystemMessageEvent, TradeError,
+    TradeStage, SHOP_MIN_BUY_COUNT, STORAGE_GRID_HEIGHT, TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
 };
 use jx2_item::{
     default_profile_rooms, EquipRequirements, EquipmentSlot, InventoryLocation,
@@ -4642,6 +4642,8 @@ impl ScreenHost {
                 world.parity.tick(&mut parity_ctx, metrics);
             }
         }
+
+        self.drain_and_apply_do_script_actions(now_ms);
 
         let modifiers = self.input.state().modifiers();
         let fresh_escape = matches!(
@@ -9760,6 +9762,30 @@ impl ScreenHost {
         }
     }
 
+    /// Drains queued `S2C 0x28/08` `DoScriptAction::OpenWindow` commands through `apply_script_commands`.
+    /// See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §1 (`0x008fbba0`).
+    fn drain_and_apply_do_script_actions(&mut self, now_ms: u32) {
+        let Some(world) = self.world.as_mut() else {
+            return;
+        };
+        let cmds: Vec<ScriptHostCommand> = world
+            .session
+            .drain_do_script_actions()
+            .into_iter()
+            .filter_map(|action| match action {
+                DoScriptAction::OpenWindow { target } => Some(ScriptHostCommand::OpenWindow {
+                    target,
+                    args: Vec::new(),
+                }),
+                _ => None,
+            })
+            .collect();
+        if !cmds.is_empty() {
+            let mut result = ShellResult::default();
+            self.apply_script_commands(cmds, &mut result, now_ms);
+        }
+    }
+
     pub(crate) fn apply_script_commands(
         &mut self,
         cmds: Vec<ScriptHostCommand>,
@@ -12428,6 +12454,7 @@ impl ScreenHost {
                 world.f3_preview.advance((dt_ms as f32) / 1000.0);
             }
             let _ = world.chat_view_arc();
+            self.drain_and_apply_do_script_actions(now_ms);
             self.sync_legacy_party_hud_visibility();
             self.sync_f3_preview_state();
 
