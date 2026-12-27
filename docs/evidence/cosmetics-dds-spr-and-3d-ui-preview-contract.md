@@ -146,3 +146,15 @@ All decoded fields (`WorldEntity::decoded_mantle`, `equipment.extra_slots`, `Wor
 | [`TASK-15-46-01`](../tasks/FEAT-15/Task-15-46-01.md) | `FEAT-15` | Upgrade `RolePreviewRenderer` (weapons, mount, cosmetics, `[3DEffect]`, `ActionSelected`) and live F3 Tab 0 equipment sync. |
 | [`TASK-15-46-02`](../tasks/FEAT-15/Task-15-46-02.md) | `FEAT-15` | Migrate F3 Tab 0 to `KWndNpcView` (`set_model_view`) and wire F3 Tab 2 `TabPage_2_PetView` 3D preview. |
 | [`TASK-15-46-03`](../tasks/FEAT-15/Task-15-46-03.md) | `FEAT-15` | Wire `KUiIbPreview` (`0xe497f5d8`) 3D try-on and generic `KWndModel`/`KWndModel_Dice`/`KWndEffect` preview bindings. |
+
+
+---
+
+## Decision — 2026-12-27 — `TASK-07-11-04`: Stale `tick_tests.rs` unknown-opcode fixture
+
+- **Decision:** Update `crates/jx2-world/tests/tick_tests.rs:605-609` in `TASK-07-11-04` to feed the sole remaining `ServerPacket::RawUnknown` wire frame `&[0xa6, 5, 0, 0, 0, 0]` (`S2cOpcode::MailOperation`, 6-byte variable frame) instead of `&[0x78]`, because `0x78` (`S2cOpcode::TongBaseRefresh`, Fixed 1 B) was registered by `TASK-05-18-01`.
+- **Alternatives:**
+  1. Leave `tick_tests.rs` untouched and waive the `Done when` requirement (`cargo test -p jx2-world --test tick_tests`) — rejected because `tick_tests` is an explicit `Done when` check and the test's premise (`0x78` unknown) was invalidated by an upstream completed task.
+  2. Use an out-of-table opcode such as `0xFE` — rejected because `validate_s2c_frame` rejects opcodes outside `0x20..=0xac` as `error_count` rather than `unknown_s2c_opcodes` (`ServerPacket::RawUnknown`).
+  3. Call `apply_decoded_server_packet(&ServerPacket::RawUnknown { .. })` directly — rejected because it bypasses `ProtocolDispatcher::decode_s2c` and therefore does not increment `unknown_s2c_opcodes`.
+- **Rationale:** `0xa6` (`MailOperation`) is the only remaining `0x20..=0xac` slot hitting `ServerPacket::RawUnknown` until `TASK-05-18-03`; updating the test fixture keeps the exact `feed_network_frame -> decode_s2c -> unknown_s2c_opcodes + 1 -> returns false` contract intact and unblocks `TASK-07-11-04` without touching production code.

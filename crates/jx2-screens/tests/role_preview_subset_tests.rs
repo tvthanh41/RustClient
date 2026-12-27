@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use jx2_render::{
     hash_gbk_path, GraphicsContext, NpcResRegistry, RenderConfig, MAT4_IDENTITY, MESH_MAGIC,
@@ -573,4 +574,32 @@ fn preview_opacity_only_subset_uses_opacity_tga_as_color() {
         model.subset_texture_hashes[0],
         Some(hash_gbk_path(r"\image\player\texture\only_op.tga"))
     );
+}
+
+#[test]
+fn role_preview_renderer_shares_arc_npc_res_registry() {
+    let Ok(ctx) = GraphicsContext::new_headless(64, 64, RenderConfig::default()) else {
+        eprintln!(
+            "skipping role_preview_renderer_shares_arc_npc_res_registry: no headless WGPU adapter"
+        );
+        return;
+    };
+    let shared = Arc::new(NpcResRegistry::new_empty());
+    let r1 = RolePreviewRenderer::with_shared_resources(
+        ctx.device(),
+        ctx.queue(),
+        ctx.texture_format,
+        (64, 64),
+        RoleResourceConfig::default(),
+        Arc::clone(&shared),
+    );
+    let r2 = RolePreviewRenderer::with_shared_resources(
+        ctx.device(),
+        ctx.queue(),
+        ctx.texture_format,
+        (64, 64),
+        RoleResourceConfig::default(),
+        Arc::clone(&shared),
+    );
+    assert!(Arc::ptr_eq(&r1.shared_npc_res(), &r2.shared_npc_res()));
 }
