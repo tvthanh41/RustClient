@@ -3415,6 +3415,15 @@ impl GameSession {
         self.chat.push_system_message(text);
     }
 
+    #[must_use]
+    pub fn private_msg_mode(&self) -> bool {
+        self.chat.private_msg_mode()
+    }
+
+    pub fn toggle_private_msg_mode(&mut self) -> bool {
+        self.chat.toggle_private_msg_mode()
+    }
+
     /// Appends a local-news marquee entry at the current session clock (`AddLocalNews`).
     /// See docs/evidence/lua-4-runtime-shortcuts-and-script-host-commands.md §3.
     pub fn push_local_news(&mut self, text: impl Into<String>) {
@@ -4707,6 +4716,10 @@ impl GameSession {
     #[must_use]
     pub fn follow_target_dw_id(&self) -> Option<u32> {
         self.follow_target_dw_id
+    }
+
+    pub fn selected_left_skill(&self) -> Option<(u16, u8)> {
+        self.left_skill
     }
 
     /// Returns the currently selected Right skill, if any.

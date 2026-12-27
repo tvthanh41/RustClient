@@ -13,7 +13,9 @@ use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{parse_layout, DrawList, LayoutDoc, OpenScreen, PointI, UiAction};
 use jx2_vfs::PakArchive;
-use jx2_world::{dir64_cos_q10, dir64_sin_q10, NpcCommand};
+use jx2_world::{
+    dir64_cos_q10, dir64_sin_q10, NpcCommand, RelationContext, RelationOutcome, RelationRaw,
+};
 
 use crate::host::enhance::prepare_legacy_parity_doc;
 use crate::host::meridian::push_overlay_text;
@@ -126,8 +128,25 @@ pub(crate) struct BattlefieldUiState {
     last_move_dir64: Option<u8>,
     last_turn_dir64: Option<u8>,
     active_mouse_binding: Option<MouseBindingKind>,
+    pub(crate) last_mouse_action_outcome: Option<&'static str>,
     // TODO(FEAT-15-38-04): replace local bool with server-acked state once U-1 wire opcodes exist.
     weapon_effect_active: bool,
+}
+
+fn is_entity_hostile(session: &GameSession, target_key: jx2_world::EntityKey) -> bool {
+    let relation_ctx = RelationContext {
+        viewer_peace: Some(false),
+        target_peace: Some(false),
+        team_shortcut: None,
+    };
+    matches!(
+        session.sim.world.evaluate_relation(
+            session.sim.world.local_player,
+            Some(target_key),
+            &relation_ctx
+        ),
+        RelationOutcome::Raw(RelationRaw(0x8))
+    )
 }
 
 impl BattlefieldUiState {
@@ -291,24 +310,93 @@ impl BattlefieldUiState {
         ctx: &mut ParityModuleCtx<'_>,
     ) -> bool {
         self.active_mouse_binding = Some(kind);
-        match kind {
-            MouseBindingKind::Action | MouseBindingKind::Force0 | MouseBindingKind::Force1 => {
-                if let Some(sel_key) = ctx.session.sim.world.selected_entity() {
-                    if let Some(target_dw_id) = ctx.session.sim.world.get(sel_key).map(|e| e.dw_id)
-                    {
-                        if let Some((skill_id, _)) = ctx.session.selected_right_skill() {
-                            let _ = ctx
-                                .session
-                                .request_cast(skill_id, CastTarget::Entity(target_dw_id));
-                        }
+        let selected = ctx
+            .session
+            .sim
+            .world
+            .selected_entity()
+            .and_then(|key| ctx.session.sim.world.get(key));
+        let left_skill = || {
+            ctx.session
+                .selected_left_skill()
+                .map(|(id, _)| id)
+                .unwrap_or_else(|| ctx.session.default_normal_attack_skill())
+        };
+        let outcome = match kind {
+            MouseBindingKind::Action => {
+                if let Some(e) = selected {
+                    let hostile = is_entity_hostile(ctx.session, e.key);
+                    if hostile {
+                        let skill_id = left_skill();
+                        let _ = ctx
+                            .session
+                            .request_cast(skill_id, CastTarget::Entity(e.dw_id));
+                        "action_attack"
+                    } else {
+                        let _ = ctx.session.request_talk_to_npc(e.dw_id);
+                        "action_interact"
                     }
+                } else {
+                    "action_empty"
                 }
             }
-            MouseBindingKind::MoveTo
-            | MouseBindingKind::Menu
-            | MouseBindingKind::EmoteMenu
-            | MouseBindingKind::Say => {}
-        }
+            MouseBindingKind::Force0 => {
+                if let Some(e) = selected {
+                    let skill_id = left_skill();
+                    let _ = ctx
+                        .session
+                        .request_cast(skill_id, CastTarget::Entity(e.dw_id));
+                    "force0"
+                } else {
+                    "force0_empty"
+                }
+            }
+            MouseBindingKind::Force1 => {
+                if let Some(e) = selected {
+                    if let Some((skill_id, _)) = ctx.session.selected_right_skill() {
+                        let _ = ctx
+                            .session
+                            .request_cast(skill_id, CastTarget::Entity(e.dw_id));
+                    }
+                    "force1"
+                } else {
+                    "force1_empty"
+                }
+            }
+            MouseBindingKind::MoveTo => {
+                let dir = ctx
+                    .session
+                    .sim
+                    .world
+                    .local_player
+                    .and_then(|key| ctx.session.sim.world.get(key))
+                    .map_or(0, |ent| ent.dir);
+                self.execute_move_to(dir, 0, ctx);
+                "move_to"
+            }
+            MouseBindingKind::Menu => {
+                if selected.is_some() {
+                    "menu_target"
+                } else {
+                    "menu_empty"
+                }
+            }
+            MouseBindingKind::EmoteMenu => "emote_menu",
+            MouseBindingKind::Say => {
+                if let Some(name) = selected.map(|e| e.name.as_str()).filter(|n| !n.is_empty()) {
+                    crate::host::prefill_chat_input(
+                        ctx.shell,
+                        ctx.pak_source,
+                        ctx.now_ms,
+                        &format!("/{name} "),
+                    );
+                    "say_whisper"
+                } else {
+                    "say_empty"
+                }
+            }
+        };
+        self.last_mouse_action_outcome = Some(outcome);
         true
     }
 
@@ -593,10 +681,24 @@ impl ParityScreenModule for BattlefieldUiState {
             screen,
             clip,
             jx2_ui::RectI::new(x, panel_rect.y + 98, w, 20),
-            &format!(
-                "Camp Score: {} vs {} | Player Score: {} | Kills: {}",
-                self.our_camp_score, self.enemy_camp_score, self.player_score, self.player_kills
-            ),
+            &if let Some(outcome) = self.last_mouse_action_outcome {
+                format!(
+                    "Camp Score: {} vs {} | Player Score: {} | Kills: {} | Mouse: {}",
+                    self.our_camp_score,
+                    self.enemy_camp_score,
+                    self.player_score,
+                    self.player_kills,
+                    outcome
+                )
+            } else {
+                format!(
+                    "Camp Score: {} vs {} | Player Score: {} | Kills: {}",
+                    self.our_camp_score,
+                    self.enemy_camp_score,
+                    self.player_score,
+                    self.player_kills
+                )
+            },
             [215, 228, 245],
         );
         for (i, row) in self.ranks.iter().take(8).enumerate() {
@@ -1061,6 +1163,314 @@ mod tests {
             dispatcher.encode_c2s(&expected).unwrap().as_ref(),
             [0x2b, 0x06, 0x00, 0x00, 0x00, 0x00, 0x02]
         );
+    }
+
+    #[test]
+    fn execute_mouse_action_distinguishes_all_seven_variants() {
+        let Some(mut session) = test_session() else {
+            return;
+        };
+        let mut dispatcher = ProtocolDispatcher::new();
+        let region = jx2_render::RegionCoord::new(3, 3);
+        let mps = (3 * 512 + 128, 3 * 1024 + 128);
+        let sync_world = dispatcher
+            .encode_s2c(&ServerPacket::SyncWorld(S2cSyncWorld {
+                subworld_id: 100,
+                region_id: region.region_id(),
+                weather: 0,
+                reserved: [0; 4],
+            }))
+            .unwrap()
+            .to_vec();
+        assert!(session.feed_network_frame(&sync_world));
+        let player_sync = dispatcher
+            .encode_s2c(&ServerPacket::PlayerNormalSync(Box::new(
+                jx2_protocol::player::S2cPlayerNormalSync {
+                    player_id: 42,
+                    sex: 1,
+                    figure: 0,
+                    level: 30,
+                    camp: 1,
+                    raw_0b: 0,
+                    aux_0c: 0,
+                    exp_low: 0,
+                    exp_high: 0,
+                    stat_15: 0,
+                    stat_17: 0,
+                    stat_19: 0,
+                    stat_1b: 0,
+                    stat_1d: 0,
+                    field_1f: 0,
+                    life: 100,
+                    field_27: 0,
+                    mana: 100,
+                    field_2f: 0,
+                    attr_11_raw: 0,
+                    field_33: 0,
+                    map_x: mps.0,
+                    map_y: mps.1,
+                    state_flags: 0x0001,
+                    bag_silver: 0,
+                    storage_silver: 0,
+                    tong_name: String::new(),
+                    tong_title: String::new(),
+                    tong_field: 0,
+                    tong_flag: 0,
+                    stall_name: String::new(),
+                    name: "LocalHero".to_owned(),
+                    secondary_name: String::new(),
+                    feature_flags: 0,
+                    anti_addiction: jx2_protocol::player::AntiAddictionState::default(),
+                    stat_101: 0,
+                    stat_105: 0,
+                    stat_109: 0,
+                    player_word_ee: 0,
+                    stat_f9: 0,
+                    stat_fd: 0,
+                    tong_name_id: 0,
+                },
+            )))
+            .unwrap()
+            .to_vec();
+        assert!(session.feed_network_frame(&player_sync));
+
+        let mut spawn_npc =
+            |session: &mut GameSession, id: u32, kind: u8, camp: u8, aux_c7: u32, name: &str| {
+                let pkt =
+                    ServerPacket::NpcNormalSync(Box::new(jx2_protocol::npc::S2cNpcNormalSync {
+                        id,
+                        position: jx2_protocol::npc::PackedNpcPosition {
+                            mps_x: (mps.0 + 32) as u32,
+                            mps_y: mps.1 as u32,
+                            life_percent: 100,
+                            dir: 0,
+                            flag_bit30: false,
+                        },
+                        npc_setting_idx: 1,
+                        kind,
+                        series: 0,
+                        equipment: jx2_protocol::npc::NpcNormalEquipRaw::default(),
+                        state_flags: 0,
+                        state_byte: 0,
+                        stats_3d_41: [0; 5],
+                        camp,
+                        command_params: [0; 5],
+                        aux_flags_57_5d: [0; 7],
+                        linked_npc_ids: [0; 5],
+                        master_id: 0,
+                        tong_banner_raw: 0,
+                        tong_name_id: 0,
+                        tong_name: String::new(),
+                        tong_title: String::new(),
+                        tong_figure: 0,
+                        tong_flag: 0,
+                        mount_aura_byte_c3: 0,
+                        mount_aura_flag_c4: 0,
+                        mount_aura_word_c5: 0,
+                        aux_c7,
+                        secondary_name: String::new(),
+                        stall_name: String::new(),
+                        title: String::new(),
+                        name: name.to_owned(),
+                    }));
+                let bytes = dispatcher.encode_s2c(&pkt).unwrap().to_vec();
+                assert!(session.feed_network_frame(&bytes));
+            };
+        spawn_npc(&mut session, 2001, 0, 2, 0, "HostileNpc");
+        spawn_npc(&mut session, 2002, 6, 0, 0, "FriendlyNpc");
+
+        {
+            let world = &mut session.sim.world;
+            let _ = world.set_custom_camp_by_dw_id(42, 111);
+            let hostile_key = world.get_by_dw_id(2001).unwrap();
+            let friendly_key = world.get_by_dw_id(2002).unwrap();
+            world.get_mut(friendly_key).unwrap().custom_camp = Some(0);
+            world.mark_counterpart_verified_absent(hostile_key);
+            world.mark_counterpart_verified_absent(friendly_key);
+            world.update_custom_camp_entry(111, 222, 8);
+            world.get_mut(hostile_key).unwrap().custom_camp = Some(222);
+        }
+        session.sim.world.local_skills.apply_learned_level(1, 1);
+        assert!(session.select_left_skill(1, Some(1)));
+        assert!(session.select_right_skill(1, Some(1)));
+        let _ = session.drain_outbound_packets();
+
+        let mut state = BattlefieldUiState::default();
+        let mut docs = Vec::new();
+        state.default_layouts(&mut docs);
+        docs.push(crate::host::chat::chat_panel_layout());
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+
+        let run_action = |state: &mut BattlefieldUiState,
+                          session: &mut GameSession,
+                          shell: &mut DawnUiShell,
+                          kind: MouseBindingKind| {
+            session.sim.world.cooldowns.clear();
+            if let Some(local_key) = session.sim.world.local_player {
+                if let Some(ent) = session.sim.world.get_mut(local_key) {
+                    ent.doing = jx2_world::NpcDoing::Stand;
+                }
+            }
+            let mut ctx = ParityModuleCtx {
+                shell,
+                session,
+                pak_source: None,
+                vfs: None,
+                audio: None,
+                last_cursor: PointI::default(),
+                now_ms: 50,
+            };
+            assert!(state.handle_script_command(&ScriptHostCommand::MouseAction(kind), &mut ctx));
+            state.last_mouse_action_outcome.unwrap()
+        };
+
+        assert!(session.sim.world.select_entity_by_dw_id(2001));
+        assert_eq!(
+            run_action(
+                &mut state,
+                &mut session,
+                &mut shell,
+                MouseBindingKind::Action
+            ),
+            "action_attack"
+        );
+        let pkts = session.drain_outbound_packets();
+        assert!(pkts.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::Attack
+        )));
+
+        assert!(session.sim.world.select_entity_by_dw_id(2002));
+        assert_eq!(
+            run_action(
+                &mut state,
+                &mut session,
+                &mut shell,
+                MouseBindingKind::Action
+            ),
+            "action_interact"
+        );
+
+        assert!(session.sim.world.select_entity_by_dw_id(2001));
+        assert_eq!(
+            run_action(
+                &mut state,
+                &mut session,
+                &mut shell,
+                MouseBindingKind::Force0
+            ),
+            "force0"
+        );
+        let pkts = session.drain_outbound_packets();
+        assert!(pkts.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::Attack
+        )));
+
+        assert_eq!(
+            run_action(
+                &mut state,
+                &mut session,
+                &mut shell,
+                MouseBindingKind::Force1
+            ),
+            "force1"
+        );
+        let pkts = session.drain_outbound_packets();
+        assert!(pkts.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::Attack
+        )));
+
+        assert_eq!(
+            run_action(
+                &mut state,
+                &mut session,
+                &mut shell,
+                MouseBindingKind::MoveTo
+            ),
+            "move_to"
+        );
+        let pkts = session.drain_outbound_packets();
+        assert!(pkts.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::MoveTo
+        )));
+
+        assert_eq!(
+            run_action(&mut state, &mut session, &mut shell, MouseBindingKind::Menu),
+            "menu_target"
+        );
+        assert_eq!(
+            run_action(
+                &mut state,
+                &mut session,
+                &mut shell,
+                MouseBindingKind::EmoteMenu
+            ),
+            "emote_menu"
+        );
+        assert_eq!(
+            run_action(&mut state, &mut session, &mut shell, MouseBindingKind::Say),
+            "say_whisper"
+        );
+        assert!(shell.screens().iter().any(|s| {
+            s.tree
+                .find("InputEdit")
+                .or_else(|| s.tree.find("ChatInputEdit"))
+                .is_some_and(|id| s.edit_value(id) == "/HostileNpc ")
+        }));
+
+        session.sim.world.cooldowns.clear();
+        assert!(state.handle_script_command(
+            &ScriptHostCommand::WeaponEffectActive,
+            &mut ParityModuleCtx {
+                shell: &mut shell,
+                session: &mut session,
+                pak_source: None,
+                vfs: None,
+                audio: None,
+                last_cursor: PointI::default(),
+                now_ms: 60,
+            },
+        ));
+        assert!(state.weapon_effect_active());
+
+        assert!(state.handle_open_target(
+            OpenTarget::Battlefield,
+            "battlefield",
+            &mut ParityModuleCtx {
+                shell: &mut shell,
+                session: &mut session,
+                pak_source: None,
+                vfs: None,
+                audio: None,
+                last_cursor: PointI::default(),
+                now_ms: 60,
+            },
+        ));
+        let metrics = FixedMetrics { per_char: 7 };
+        let screen = shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == BATTLEFIELD_PANEL_HASH)
+            .expect("battlefield screen open");
+        let mut draw_list = DrawList::default();
+        state.draw_screen_overlay(
+            screen,
+            &mut draw_list,
+            (800, 600),
+            &session,
+            PointI::default(),
+            &metrics,
+        );
+        assert!(draw_list
+            .texts()
+            .any(|t| t.text.contains("Mouse: say_whisper")));
     }
 
     #[test]

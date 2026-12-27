@@ -131,6 +131,7 @@ pub struct ChatStore {
     sent_filter: ChatSentFilter,
     cost_table: ChatCostTable,
     banned_channels: Vec<String>,
+    private_msg_mode: bool,
 }
 
 impl ChatStore {
@@ -242,6 +243,17 @@ impl ChatStore {
     #[must_use]
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    #[must_use]
+    pub fn private_msg_mode(&self) -> bool {
+        self.private_msg_mode
+    }
+
+    pub fn toggle_private_msg_mode(&mut self) -> bool {
+        self.private_msg_mode = !self.private_msg_mode;
+        self.revision = self.revision.saturating_add(1);
+        self.private_msg_mode
     }
 
     pub fn clear(&mut self) {
