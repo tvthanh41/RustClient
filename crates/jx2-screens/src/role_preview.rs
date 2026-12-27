@@ -332,7 +332,7 @@ pub struct RolePreviewRenderer {
     depth_texture: wgpu::Texture,
     depth_view: wgpu::TextureView,
     config: RoleResourceConfig,
-    npc_res: NpcResRegistry,
+    npc_res: Arc<NpcResRegistry>,
     cached_models: HashMap<RolePreviewTarget, Vec<Model3D>>,
     missing_textures: HashSet<u32>,
 }
@@ -360,6 +360,39 @@ impl RolePreviewRenderer {
         config: RoleResourceConfig,
         npc_res: NpcResRegistry,
     ) -> Self {
+        Self::with_shared_resources(
+            device,
+            queue,
+            surface_format,
+            initial_size,
+            config,
+            Arc::new(npc_res),
+        )
+    }
+
+    /// Creates a `RolePreviewRenderer` loading `role_resource.ini` from `vfs` while sharing `npc_res`.
+    /// See docs/evidence/cosmetics-dds-spr-and-3d-ui-preview-contract.md §5.1.
+    pub fn with_shared_registry(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        surface_format: wgpu::TextureFormat,
+        initial_size: (u32, u32),
+        vfs: &VirtualFileSystem,
+        npc_res: Arc<NpcResRegistry>,
+    ) -> Self {
+        let config = RoleResourceConfig::from_vfs(vfs).unwrap_or_default();
+        Self::with_shared_resources(device, queue, surface_format, initial_size, config, npc_res)
+    }
+
+    /// Creates a `RolePreviewRenderer` with prebuilt configuration and a shared `Arc<NpcResRegistry>`.
+    pub fn with_shared_resources(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        surface_format: wgpu::TextureFormat,
+        initial_size: (u32, u32),
+        config: RoleResourceConfig,
+        npc_res: Arc<NpcResRegistry>,
+    ) -> Self {
         let entity_pipeline = EntityRenderPipeline::new(device, surface_format, Some(DEPTH_FORMAT));
         let tex_cache = EntityTextureCache::new(device, queue);
         let (depth_texture, depth_view) =
@@ -375,6 +408,12 @@ impl RolePreviewRenderer {
             cached_models: HashMap::new(),
             missing_textures: HashSet::new(),
         }
+    }
+
+    /// Returns a cloned handle to the shared `NpcResRegistry`.
+    #[must_use]
+    pub fn shared_npc_res(&self) -> Arc<NpcResRegistry> {
+        Arc::clone(&self.npc_res)
     }
 
     #[must_use]

@@ -9,7 +9,7 @@ use jx2_combat::SkillLevelData;
 use jx2_nav::VisualPositionReconciler;
 use jx2_protocol::npc::initial_doing_from_state_byte;
 use jx2_protocol::{C2sNpcRequest, C2sObjStateRequest, ProtocolDispatcher, ServerPacket};
-use jx2_render::IsometricCamera;
+use jx2_render::{IsometricCamera, NpcResRegistry};
 use jx2_vfs::VirtualFileSystem;
 
 use crate::error::WorldError;
@@ -52,9 +52,32 @@ impl WorldSimulation {
     /// and `NameColorPalette::from_vfs(&vfs)?` (failing loudly with `WorldError`, never
     /// silently falling back to `NameColorPalette::default()`).
     pub fn new(vfs: Arc<VirtualFileSystem>) -> Result<Self, WorldError> {
+        let render_bridge = WorldRenderBridge::new(Arc::clone(&vfs))?;
+        Self::with_render_bridge(vfs, render_bridge)
+    }
+
+    /// Creates a `WorldSimulation` using a pre-loaded shared `Arc<NpcResRegistry>`.
+    /// See docs/evidence/cosmetics-dds-spr-and-3d-ui-preview-contract.md §5.1.
+    pub fn with_shared_registry(
+        vfs: Arc<VirtualFileSystem>,
+        registry: Arc<NpcResRegistry>,
+    ) -> Result<Self, WorldError> {
+        let render_bridge = WorldRenderBridge::with_shared_registry(Arc::clone(&vfs), registry);
+        Self::with_render_bridge(vfs, render_bridge)
+    }
+
+    /// Returns the shared `Arc<NpcResRegistry>` held by this simulation's render bridge.
+    #[must_use]
+    pub fn shared_npc_res(&self) -> Arc<NpcResRegistry> {
+        self.render_bridge.shared_registry()
+    }
+
+    fn with_render_bridge(
+        vfs: Arc<VirtualFileSystem>,
+        render_bridge: WorldRenderBridge,
+    ) -> Result<Self, WorldError> {
         let mut world = WorldState::from_vfs(&vfs)?;
         world.set_vfs(Arc::clone(&vfs));
-        let render_bridge = WorldRenderBridge::new(Arc::clone(&vfs))?;
         let palette = NameColorPalette::from_vfs(&vfs)?;
         Ok(Self {
             world,

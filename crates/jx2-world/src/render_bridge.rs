@@ -592,7 +592,7 @@ fn build_pending_visual_load(
 #[derive(Debug)]
 pub struct WorldRenderBridge {
     vfs: Arc<VirtualFileSystem>,
-    registry: NpcResRegistry,
+    registry: Arc<NpcResRegistry>,
     npc_cache: NpcVisualCache,
     duration_cache: HashMap<DurationIdentity, Vec<VisualClipMetadata>>,
     visuals: HashMap<EntityKey, EntityVisualInstance>,
@@ -627,6 +627,16 @@ impl WorldRenderBridge {
     /// Creates a bridge using a pre-loaded `NpcResRegistry`.
     #[must_use]
     pub fn with_registry(vfs: Arc<VirtualFileSystem>, registry: NpcResRegistry) -> Self {
+        Self::with_shared_registry(vfs, Arc::new(registry))
+    }
+
+    /// Creates a bridge sharing a pre-loaded `Arc<NpcResRegistry>`.
+    /// See docs/evidence/cosmetics-dds-spr-and-3d-ui-preview-contract.md §5.1.
+    #[must_use]
+    pub fn with_shared_registry(
+        vfs: Arc<VirtualFileSystem>,
+        registry: Arc<NpcResRegistry>,
+    ) -> Self {
         Self {
             vfs,
             registry,
@@ -653,6 +663,12 @@ impl WorldRenderBridge {
             prev_local_level: None,
             prev_local_skills: None,
         }
+    }
+
+    /// Returns a cloned handle to the shared `NpcResRegistry`.
+    #[must_use]
+    pub fn shared_registry(&self) -> Arc<NpcResRegistry> {
+        Arc::clone(&self.registry)
     }
 
     /// Borrow of the loaded `NpcResRegistry`.

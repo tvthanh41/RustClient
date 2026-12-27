@@ -463,12 +463,13 @@ impl ActiveWindow {
                 .as_ref()
                 .expect("f3 paperdoll target initialized");
             let preview_renderer = self.f3_paperdoll_renderer.get_or_insert_with(|| {
-                RolePreviewRenderer::new(
+                RolePreviewRenderer::with_shared_registry(
                     self.context.device(),
                     self.context.queue(),
                     wgpu::TextureFormat::Rgba8Unorm,
                     size,
                     vfs,
+                    self.host.shared_npc_res(vfs),
                 )
             });
             preview_renderer.render_to_view(
@@ -723,12 +724,13 @@ impl ApplicationHandler for ScreenApp {
                                     {
                                         let preview_renderer =
                                             active.role_preview_renderer.get_or_insert_with(|| {
-                                                RolePreviewRenderer::new(
+                                                RolePreviewRenderer::with_shared_registry(
                                                     active.context.device(),
                                                     active.context.queue(),
                                                     active.context.texture_format,
                                                     active.surface_size,
                                                     vfs,
+                                                    active.host.shared_npc_res(vfs),
                                                 )
                                             });
                                         preview_renderer.render_to_view(

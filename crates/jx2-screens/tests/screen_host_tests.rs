@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use jx2_screens::host::{
@@ -8,6 +9,7 @@ use jx2_screens::host::{
 use jx2_text::{AsfAlphaMode, FontSet, TextError};
 use jx2_ui::render::FontMetrics;
 use jx2_ui::widgets::TextMetrics;
+use jx2_vfs::{FindFileMode, VirtualFileSystem};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
 
@@ -179,4 +181,13 @@ fn startup_layout_receives_input_and_draws() {
     );
     assert_eq!(resized.shell().viewport(), (1200, 900));
     run_startup_case(&mut resized, &metrics);
+}
+
+#[test]
+fn screen_host_shared_npc_res_reuses_single_arc() {
+    let host = ScreenHost::new((800, 600), startup_shell((800, 600)));
+    let vfs = VirtualFileSystem::new(std::env::temp_dir(), FindFileMode::DiskFirst);
+    let first = host.shared_npc_res(&vfs);
+    let second = host.shared_npc_res(&vfs);
+    assert!(Arc::ptr_eq(&first, &second));
 }

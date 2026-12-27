@@ -106,7 +106,7 @@ use jx2_item::{
 };
 use jx2_protocol::bishop::BishopEnterGameInfo;
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, S2cOpenUiSync};
-use jx2_render::{ActiveRegionGrid, IsometricCamera, ScreenCoord, WorldMpsCoord};
+use jx2_render::{ActiveRegionGrid, IsometricCamera, NpcResRegistry, ScreenCoord, WorldMpsCoord};
 use jx2_script::{ScriptError, ScriptHostCommand, ShortcutRuntime};
 use jx2_social::{ChatSendError, ChatSendRequest, ChatTabFilter};
 use jx2_text::{
@@ -3211,6 +3211,7 @@ pub struct ScreenHost {
     legacy_f5_assets: Option<LegacyF5Assets>,
     shortcut_ini_path: Option<PathBuf>,
     role_ui_config_path: Option<PathBuf>,
+    shared_npc_res: std::sync::OnceLock<Arc<NpcResRegistry>>,
     exit_requested: bool,
 }
 
@@ -3238,8 +3239,19 @@ impl ScreenHost {
             legacy_f5_assets: None,
             shortcut_ini_path: None,
             role_ui_config_path: None,
+            shared_npc_res: std::sync::OnceLock::new(),
             exit_requested: false,
         }
+    }
+
+    /// Returns the session-wide shared `NpcResRegistry`, loading it from `vfs` at most once.
+    /// See docs/evidence/cosmetics-dds-spr-and-3d-ui-preview-contract.md §5.1.
+    #[must_use]
+    pub fn shared_npc_res(&self, vfs: &VirtualFileSystem) -> Arc<NpcResRegistry> {
+        Arc::clone(
+            self.shared_npc_res
+                .get_or_init(|| Arc::new(NpcResRegistry::load_from_vfs(vfs).unwrap_or_default())),
+        )
     }
 
     pub fn with_login(
@@ -12434,8 +12446,17 @@ impl ScreenHost {
                     };
 
                     let init_result: Result<(), String> = (|| {
-                        let sim =
-                            WorldSimulation::new(Arc::clone(&vfs)).map_err(|e| e.to_string())?;
+                        let registry = if let Some(existing) = self.shared_npc_res.get() {
+                            Arc::clone(existing)
+                        } else {
+                            let loaded = Arc::new(
+                                NpcResRegistry::load_from_vfs(&vfs).map_err(|e| e.to_string())?,
+                            );
+                            let _ = self.shared_npc_res.set(Arc::clone(&loaded));
+                            loaded
+                        };
+                        let sim = WorldSimulation::with_shared_registry(Arc::clone(&vfs), registry)
+                            .map_err(|e| e.to_string())?;
                         let session = GameSession::new(sim);
                         self.attach_world_items(session, &vfs, tables)
                             .map_err(|e| e.to_string())

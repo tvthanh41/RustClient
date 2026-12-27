@@ -17,7 +17,7 @@ use jx2_world::{
     entity_world_mps, entity_world_transform, load_npc_registry, mps_to_map,
     resolve_available_clip, EntityKey, EntityVisualModel, NameColorPalette, NpcDoing, NpcKind,
     NpcTemplateTable, OverheadDisplayOptions, RenderFrame, WorldMpsCoord, WorldRenderBridge,
-    WorldState, MAX_VISUAL_LOAD_ATTEMPTS,
+    WorldSimulation, WorldState, MAX_VISUAL_LOAD_ATTEMPTS,
 };
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
@@ -1407,4 +1407,20 @@ fn cosmetic_extra_slots_mount_aura_and_packed_23_emit_decorate_effects() {
     }
     let frame_empty = bridge.collect_scene(&world, &camera, &palette, &options);
     assert!(frame_empty.decorate_effects.is_empty());
+}
+
+#[test]
+fn shared_npc_res_registry_arc_is_reused_by_bridge_and_simulation() {
+    let vfs = Arc::new(VirtualFileSystem::new(".", FindFileMode::PakFirst));
+    let shared = Arc::new(NpcResRegistry::new_empty());
+    let bridge = WorldRenderBridge::with_shared_registry(Arc::clone(&vfs), Arc::clone(&shared));
+    assert!(Arc::ptr_eq(&shared, &bridge.shared_registry()));
+
+    if Path::new(REAL_CLIENT_DIR).exists() {
+        let vfs = real_vfs();
+        let real_shared = Arc::new(real_registry(&vfs));
+        let sim = WorldSimulation::with_shared_registry(Arc::clone(&vfs), Arc::clone(&real_shared))
+            .expect("WorldSimulation::with_shared_registry");
+        assert!(Arc::ptr_eq(&real_shared, &sim.shared_npc_res()));
+    }
 }
