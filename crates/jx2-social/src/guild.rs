@@ -695,7 +695,7 @@ impl GuildStore {
                 GuildMembershipEffect::None
             }
             S2cNewTongHandler::RelayListReady { list_kind, list_id } => {
-                // TODO(FEAT-23-STAGE2): wire list_kind 10/11 directory pull in game_session.rs.
+                // Drained by `GameSession::feed_network_frame` to emit `C2sNewTongHandler::FetchRelayList`.
                 if !self.pending_relay_lists.contains(&(*list_kind, *list_id)) {
                     self.pending_relay_lists.push((*list_kind, *list_id));
                 }
