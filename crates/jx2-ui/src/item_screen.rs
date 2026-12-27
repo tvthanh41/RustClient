@@ -93,6 +93,8 @@ pub const SCRIPT_F4_LOCK_OP_CLOSE: &str = "ItemF4LockOpClose()";
 pub const SCRIPT_F4_LOCK_OP_UNLOCK: &str = "ItemF4LockOpUnlock()";
 pub const SCRIPT_F4_PASSWORD: &str = "ItemF4Password()";
 pub const SCRIPT_F4_EXT_CLOSE: &str = "ItemF4ExtClose()";
+pub const SCRIPT_F4_EXT_PREV_PAGE: &str = "ExBagPrevPage()";
+pub const SCRIPT_F4_EXT_NEXT_PAGE: &str = "ExBagNextPage()";
 
 /// Returns `true` when `hash` identifies a synthetic or legacy F3 equipment window.
 pub const fn is_f3_screen_hash(hash: u32) -> bool {
@@ -117,6 +119,7 @@ pub const fn is_f4_primary_hash(hash: u32) -> bool {
 
 pub(crate) const INVENTORY_GRID_COLS: u16 = 5;
 pub(crate) const INVENTORY_GRID_ROWS: u16 = 12;
+pub(crate) const EXT_BAG_BASE_ROW: u16 = 6;
 
 const EQUIP_COLUMNS: usize = 4;
 
@@ -1096,8 +1099,29 @@ pub fn bind_legacy_f4_widgets(screen: &mut OpenScreen) {
             WndClass::WndButton,
             Some(SCRIPT_F4_STALL),
         );
-        for name in ["BtnPrevPage", "BtnNextPage", "BtnSeparateItem"] {
-            set_widget_class_and_script(screen, name, WndClass::WndButton, None);
+        set_widget_class_and_script(
+            screen,
+            "BtnPrevPage",
+            WndClass::WndButton,
+            Some(SCRIPT_F4_EXT_PREV_PAGE),
+        );
+        enable_widget_flags(screen, "BtnPrevPage");
+        set_widget_class_and_script(
+            screen,
+            "BtnNextPage",
+            WndClass::WndButton,
+            Some(SCRIPT_F4_EXT_NEXT_PAGE),
+        );
+        enable_widget_flags(screen, "BtnNextPage");
+        set_widget_class_and_script(screen, "BtnSeparateItem", WndClass::WndButton, None);
+        set_widget_class_and_script(screen, "TxtPageIndex", WndClass::WndText, None);
+        if let Some(w) = screen
+            .tree
+            .find("TxtPageIndex")
+            .and_then(|id| screen.tree.widget_mut(id))
+        {
+            w.flags.remove(WidgetFlags::HIDDEN);
+            w.props.insert("$Text", RawValue::text(""));
         }
         set_widget_class_and_script(
             screen,
@@ -1389,6 +1413,7 @@ const FALLBACK_ITEM_MARKER_TINT: [u8; 4] = [208, 176, 96, 255];
 #[derive(Debug)]
 pub struct ItemScreenController {
     primary_room: u8,
+    ext_bag_page: usize,
     active_f3_tab: u8,
     f3_master_prentice_enabled: bool,
     f3_marriage_enabled: bool,
@@ -1407,6 +1432,7 @@ impl ItemScreenController {
     pub fn new(primary_room: u8) -> Self {
         Self {
             primary_room,
+            ext_bag_page: 0,
             active_f3_tab: 0,
             f3_master_prentice_enabled: false,
             f3_marriage_enabled: false,
@@ -1698,10 +1724,40 @@ impl ItemScreenController {
         }
         if self.primary_room != room {
             self.primary_room = room;
+            self.ext_bag_page = 0;
             self.tooltips.hide();
             self.active_press = None;
         }
         true
+    }
+
+    /// Total ext-bag pages (`KUiExBag` `0x006ff005..0x006ff058`; `core-ui-stage2-integration-closure.md` §6).
+    #[must_use]
+    pub fn ext_bag_pages(&self, session: &GameSession, visible_rows: usize) -> usize {
+        let rows = visible_rows.max(1);
+        session
+            .inventory()
+            .and_then(|inv| inv.room_view(self.primary_room))
+            .map(|v| {
+                usize::from(v.height)
+                    .saturating_sub(usize::from(EXT_BAG_BASE_ROW))
+                    .div_ceil(rows)
+                    .max(1)
+            })
+            .unwrap_or(1)
+    }
+
+    pub fn step_ext_bag_page(&mut self, delta: isize, pages: usize) -> bool {
+        let next = (self.ext_bag_page as isize + delta).clamp(0, pages.saturating_sub(1) as isize)
+            as usize;
+        let changed = next != self.ext_bag_page;
+        self.ext_bag_page = next;
+        changed
+    }
+
+    #[must_use]
+    pub fn ext_bag_page(&self) -> usize {
+        self.ext_bag_page
     }
 
     fn handle_shift_bulk_input(
@@ -2032,8 +2088,22 @@ impl ItemScreenController {
 
     fn draw_f4_overlay(&self, screen: &OpenScreen, part: &mut DrawList, session: &GameSession) {
         prepend_item_panel_background(screen, part);
+        let Some((_, _, base_rows)) = inventory_grid_info_for_page(&screen.tree, screen.hash, 0)
+        else {
+            return;
+        };
+        let pages = if screen.hash == LEGACY_F4_EXT_BAG_HASH {
+            self.ext_bag_pages(session, usize::from(base_rows))
+        } else {
+            1
+        };
+        let page = if screen.hash == LEGACY_F4_EXT_BAG_HASH {
+            self.ext_bag_page.min(pages.saturating_sub(1))
+        } else {
+            0
+        };
         let Some((grid_id, y_offset, visible_rows)) =
-            inventory_grid_info(&screen.tree, screen.hash)
+            inventory_grid_info_for_page(&screen.tree, screen.hash, page)
         else {
             return;
         };
@@ -2051,14 +2121,17 @@ impl ItemScreenController {
         };
         let catalog = session.item_catalog();
 
-        let y_end = (y_offset + visible_rows).min(u16::from(view.height));
+        let y_end = y_offset
+            .saturating_add(visible_rows)
+            .min(u16::from(view.height));
         for y in y_offset..y_end {
             for x in 0..u16::from(view.width) {
                 let idx = usize::from(y) * usize::from(view.width) + usize::from(x);
                 let Some(placed) = view.cells.get(idx).copied().flatten() else {
                     continue;
                 };
-                let Some(dst) = inventory_cell_rect_for(&screen.tree, screen.hash, x, y) else {
+                let Some(dst) = inventory_cell_rect_for_page(&screen.tree, screen.hash, x, y, page)
+                else {
                     continue;
                 };
                 let template = catalog.and_then(|c| c.get(placed.item.key));
@@ -2167,6 +2240,31 @@ impl ItemScreenController {
                         multiline: false,
                         row_space: 0,
                         scissor: label_rect,
+                    }));
+                    part.stats.texts += 1;
+                }
+            }
+        } else if screen.hash == LEGACY_F4_EXT_BAG_HASH {
+            let label = format!("{}/{}", page + 1, pages);
+            if let Some((wid, w)) = screen
+                .tree
+                .find("TxtPageIndex")
+                .and_then(|wid| screen.tree.widget(wid).map(|w| (wid, w)))
+            {
+                let scissor = w.absolute.intersect(&w.clip);
+                if !scissor.is_empty() {
+                    part.items.push(DrawItem::Text(UiTextCmd {
+                        widget: wid,
+                        text: Arc::from(label),
+                        font: 12,
+                        color: [255, 255, 255],
+                        border: Some([0, 0, 0]),
+                        rect: w.absolute,
+                        h_align: 1,
+                        v_align: 1,
+                        multiline: false,
+                        row_space: 0,
+                        scissor,
                     }));
                     part.stats.texts += 1;
                 }
@@ -2893,14 +2991,17 @@ impl ItemScreenController {
 
         let (tooltip_widget, cell_rect) =
             if is_f4_screen_hash(screen.hash) && loc.room == self.primary_room {
-                let Some((widget_id, _, _)) = inventory_grid_info(&screen.tree, screen.hash) else {
+                let Some((widget_id, _, _)) =
+                    inventory_grid_info_for_page(&screen.tree, screen.hash, self.ext_bag_page)
+                else {
                     return;
                 };
-                let Some(rect) = inventory_cell_rect_for(
+                let Some(rect) = inventory_cell_rect_for_page(
                     &screen.tree,
                     screen.hash,
                     u16::from(loc.x),
                     u16::from(loc.y),
+                    self.ext_bag_page,
                 ) else {
                     return;
                 };
@@ -2954,7 +3055,8 @@ impl ItemScreenController {
     ) -> Option<(ScreenId, InventoryLocation)> {
         let screen = topmost_item_screen(shell, cursor)?;
         let loc = if is_f4_screen_hash(screen.hash) {
-            let (x, y) = inventory_cell_at_for(&screen.tree, screen.hash, cursor)?;
+            let (x, y) =
+                inventory_cell_at_for_page(&screen.tree, screen.hash, cursor, self.ext_bag_page)?;
             InventoryLocation {
                 room: self.primary_room,
                 x: x as u8,
@@ -3881,47 +3983,71 @@ fn equipment_slot_at(tree: &UiTree, cursor: PointI) -> Option<EquipmentSlot> {
         .then_some(slot)
 }
 
-fn inventory_grid_info(tree: &UiTree, screen_hash: u32) -> Option<(WidgetId, u16, u16)> {
+fn inventory_grid_info_for_page(
+    tree: &UiTree,
+    screen_hash: u32,
+    ext_bag_page: usize,
+) -> Option<(WidgetId, u16, u16)> {
     let id = tree.find("ItemGrid").or_else(|| tree.find("ItemBox"))?;
     let grid = tree.widget(id)?;
     if grid.flags.contains(WidgetFlags::HIDDEN) {
         return None;
     }
     let spec = matrix_spec(grid)?;
-    let y_offset = if screen_hash == LEGACY_F4_EXT_BAG_HASH {
-        6
+    if screen_hash == LEGACY_F4_EXT_BAG_HASH {
+        let visible_rows = spec.v_units;
+        let page_rows = u16::try_from(ext_bag_page)
+            .unwrap_or(u16::MAX)
+            .saturating_mul(visible_rows);
+        Some((id, EXT_BAG_BASE_ROW.saturating_add(page_rows), visible_rows))
     } else {
-        0
-    };
-    let visible_rows = spec
-        .v_units
-        .min(INVENTORY_GRID_ROWS.saturating_sub(y_offset));
-    Some((id, y_offset, visible_rows))
+        Some((id, 0, spec.v_units.min(INVENTORY_GRID_ROWS)))
+    }
 }
 
-fn inventory_cell_rect_for(tree: &UiTree, screen_hash: u32, x: u16, y: u16) -> Option<RectI> {
+#[must_use]
+pub fn ext_bag_visible_rows(tree: &UiTree) -> Option<usize> {
+    inventory_grid_info_for_page(tree, LEGACY_F4_EXT_BAG_HASH, 0)
+        .map(|(_, _, rows)| usize::from(rows))
+}
+
+fn inventory_cell_rect_for_page(
+    tree: &UiTree,
+    screen_hash: u32,
+    x: u16,
+    y: u16,
+    ext_bag_page: usize,
+) -> Option<RectI> {
     if x >= INVENTORY_GRID_COLS {
         return None;
     }
-    let (id, y_offset, visible_rows) = inventory_grid_info(tree, screen_hash)?;
-    if y < y_offset || y >= y_offset + visible_rows {
+    let (id, y_offset, visible_rows) =
+        inventory_grid_info_for_page(tree, screen_hash, ext_bag_page)?;
+    if y < y_offset || y >= y_offset.saturating_add(visible_rows) {
         return None;
     }
     let grid = tree.widget(id)?;
     let spec = matrix_spec(grid)?;
-    let geometry = MatrixGeometry::new(grid.absolute, &spec)?;
-    let rect = geometry.slot_rect(x, y - y_offset)?.intersect(&grid.clip);
+    let rect = MatrixGeometry::new(grid.absolute, &spec)?
+        .slot_rect(x, y - y_offset)?
+        .intersect(&grid.clip);
     (rect.width > 0 && rect.height > 0).then_some(rect)
 }
 
-fn inventory_cell_at_for(tree: &UiTree, screen_hash: u32, cursor: PointI) -> Option<(u16, u16)> {
-    let (_, y_offset, visible_rows) = inventory_grid_info(tree, screen_hash)?;
-    for y in y_offset..(y_offset + visible_rows) {
+fn inventory_cell_at_for_page(
+    tree: &UiTree,
+    screen_hash: u32,
+    cursor: PointI,
+    ext_bag_page: usize,
+) -> Option<(u16, u16)> {
+    let (_, y_offset, visible_rows) =
+        inventory_grid_info_for_page(tree, screen_hash, ext_bag_page)?;
+    for y in y_offset..y_offset.saturating_add(visible_rows) {
         for x in 0..INVENTORY_GRID_COLS {
-            if let Some(rect) = inventory_cell_rect_for(tree, screen_hash, x, y) {
-                if rect.contains(cursor) {
-                    return Some((x, y));
-                }
+            if inventory_cell_rect_for_page(tree, screen_hash, x, y, ext_bag_page)
+                .is_some_and(|r| r.contains(cursor))
+            {
+                return Some((x, y));
             }
         }
     }
@@ -3936,7 +4062,7 @@ pub(crate) fn inventory_cell_rect(tree: &UiTree, x: u16, y: u16) -> Option<RectI
     } else {
         F4_INVENTORY_HASH
     };
-    inventory_cell_rect_for(tree, hash, x, y)
+    inventory_cell_rect_for_page(tree, hash, x, y, 0)
 }
 
 /// Returns the F4 inventory cell `(x, y)` containing `cursor`, excluding border gaps.
@@ -3947,7 +4073,7 @@ pub(crate) fn inventory_cell_at(tree: &UiTree, cursor: PointI) -> Option<(u16, u
     } else {
         F4_INVENTORY_HASH
     };
-    inventory_cell_at_for(tree, hash, cursor)
+    inventory_cell_at_for_page(tree, hash, cursor, 0)
 }
 
 /// Returns the clipped screen-space rect for an F3 `EquipSlot{index}` or `Obj_{index}` widget.
@@ -4171,13 +4297,22 @@ pub(crate) fn topmost_item_screen(shell: &DawnUiShell, cursor: PointI) -> Option
 }
 
 /// Returns the bag cell `(x, y)` under `cursor` on the topmost visible F4 inventory or extension bag screen.
-pub fn f4_bag_cell_at(shell: &DawnUiShell, cursor: PointI) -> Option<(u8, u8)> {
+pub fn f4_bag_cell_at_for_page(
+    shell: &DawnUiShell,
+    cursor: PointI,
+    ext_bag_page: usize,
+) -> Option<(u8, u8)> {
     let screen = topmost_item_screen(shell, cursor)?;
     if !is_f4_screen_hash(screen.hash) {
         return None;
     }
-    let (x, y) = inventory_cell_at_for(&screen.tree, screen.hash, cursor)?;
+    let (x, y) = inventory_cell_at_for_page(&screen.tree, screen.hash, cursor, ext_bag_page)?;
     Some((x as u8, y as u8))
+}
+
+/// Returns the bag cell `(x, y)` under `cursor` on page `0` of the topmost visible F4 screen.
+pub fn f4_bag_cell_at(shell: &DawnUiShell, cursor: PointI) -> Option<(u8, u8)> {
+    f4_bag_cell_at_for_page(shell, cursor, 0)
 }
 
 /// Returns the equipment slot under `cursor` on the topmost visible F3 equipment screen.
