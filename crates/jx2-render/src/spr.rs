@@ -647,6 +647,45 @@ impl SprFile {
             rgba,
         })
     }
+
+    /// Decodes `frame_idx` from a classic or DDS-atlas `.spr`, fetching external `.dds` bytes via `read_dds`.
+    /// See docs/evidence/cosmetics-dds-spr-and-3d-ui-preview-contract.md §3.
+    pub fn decode_frame_with_reader<F>(
+        &self,
+        frame_idx: usize,
+        fallback_path: Option<&str>,
+        read_dds: F,
+    ) -> Result<DecodedSprFrame, RenderError>
+    where
+        F: FnOnce(&str) -> Option<Vec<u8>>,
+    {
+        if self.is_dds_spr() {
+            let base_path = fallback_path.ok_or_else(|| {
+                RenderError::UnsupportedSprFormat(
+                    "DDS .spr requires a base path to resolve external .dds".to_string(),
+                )
+            })?;
+            let dds_path = self.external_dds_path(base_path, frame_idx)?;
+            let dds_bytes = read_dds(&dds_path).ok_or_else(|| {
+                RenderError::UnsupportedTextureFormat(format!("Missing external DDS: {dds_path}"))
+            })?;
+            return self.decode_external_dds_frame(frame_idx, &dds_bytes);
+        }
+        self.decode_frame(frame_idx)
+    }
+
+    /// Decodes `frame_idx` from a classic or DDS-atlas `.spr` using `vfs` for external `.dds` lookup.
+    /// See docs/evidence/cosmetics-dds-spr-and-3d-ui-preview-contract.md §3.
+    pub fn decode_frame_with_vfs(
+        &self,
+        vfs: &jx2_vfs::VirtualFileSystem,
+        frame_idx: usize,
+        fallback_path: Option<&str>,
+    ) -> Result<DecodedSprFrame, RenderError> {
+        self.decode_frame_with_reader(frame_idx, fallback_path, |dds_path| {
+            crate::npcres::read_vfs_gbk(vfs, dds_path).ok()
+        })
+    }
 }
 
 /// 4-byte DDS file signature (`"DDS "`).

@@ -202,17 +202,14 @@ impl SpriteSource for PakSpriteSource {
                 ImageAsset::Jpeg(frame) => return Some((*frame).clone()),
                 ImageAsset::Sprite(sprite) => sprite,
             };
-            if sprite.is_dds_spr() {
-                // Sprite DDS cần texture ngoài — chưa hỗ trợ (ghi nhận ở Task-10-04).
-                return None;
-            }
             let count = sprite.frame_count();
             if count == 0 {
                 return None;
             }
-            // `Frame` vượt số khung ⇒ kẹp về khung cuối (dữ liệu thật có `Frame=255`).
+            // Clamp out-of-range frame index to last frame (real UI data uses `Frame=255`).
             let index = (key.frame as usize).min(count - 1);
-            sprite.decode_frame(index).ok()
+            // Hash-only PAK lookup has no base path for external `.dds` resolution.
+            sprite.decode_frame_with_reader(index, None, |_| None).ok()
         });
         match &decoded {
             Some(_) => self.hits += 1,
