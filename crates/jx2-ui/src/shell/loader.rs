@@ -46,7 +46,8 @@ impl LayoutLoader {
         })
     }
 
-    /// Nạp toàn bộ layout có section `._WndType` từ `ui.pak`.
+    /// Loads typed layouts (`typed > 0`) and untyped `[Main]` layouts matching
+    /// [`crate::layout::is_untyped_layout`] from `ui.pak`.
     pub fn from_pak(pak: &PakArchive) -> Self {
         Self::from_pak_filtered(pak, false)
     }
@@ -65,11 +66,12 @@ impl LayoutLoader {
                 continue;
             };
             let doc = parse_layout(&bytes, entry.hash);
-            let keep = if include_untyped {
-                !doc.sections.is_empty()
-            } else {
-                doc.stats().typed > 0
-            };
+            let keep = doc.stats().typed > 0
+                || if include_untyped {
+                    !doc.sections.is_empty()
+                } else {
+                    crate::layout::is_untyped_layout(&doc)
+                };
             if !keep {
                 loader.skipped += 1;
                 continue;

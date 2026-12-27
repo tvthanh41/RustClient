@@ -282,21 +282,30 @@ fn set_local_rect_moves_whole_subtree() {
 fn real_layouts_build_without_panic_and_geometry_is_consistent() {
     let Some(pak) = open_ui_pak() else { return };
     let layouts = load_all_layouts_from_pak(&pak);
-    assert_eq!(layouts.len(), 221);
+    assert!(layouts.len() >= 221);
 
-    let mut total_widgets = 0usize;
-    let mut max_depth = 0usize;
+    let mut typed_count = 0usize;
+    let mut typed_widgets = 0usize;
+    let mut typed_max_depth = 0usize;
     let mut checked_docs = 0usize;
     let mut roots_ok = 0usize;
 
     for doc in &layouts {
+        let is_typed = doc.stats().typed > 0;
+        if is_typed {
+            typed_count += 1;
+        }
         let tree = UiTree::from_layout(doc);
-        total_widgets += tree.len();
+        if is_typed {
+            typed_widgets += tree.len();
+        }
         assert_eq!(tree.len(), doc.sections.len());
         assert!(!tree.roots().is_empty(), "layout phải có ít nhất 1 gốc");
 
         let depth = tree_depth(&tree);
-        max_depth = max_depth.max(depth);
+        if is_typed {
+            typed_max_depth = typed_max_depth.max(depth);
+        }
 
         for root in tree.roots() {
             let widget = tree.widget(*root).unwrap();
@@ -319,13 +328,14 @@ fn real_layouts_build_without_panic_and_geometry_is_consistent() {
     }
 
     println!(
-        "dựng {total_widgets} widget từ 221 layout, max_depth={max_depth}, roots_ok={roots_ok}"
+        "dựng {typed_widgets} widget typed từ {typed_count} layout typed, typed_max_depth={typed_max_depth}, roots_ok={roots_ok}"
     );
+    assert_eq!(typed_count, 221);
     assert_eq!(
-        total_widgets, 5657,
+        typed_widgets, 5657,
         "tổng số widget = tổng số section của 221 layout"
     );
-    assert_eq!(max_depth, 7, "độ sâu cây lớn nhất đo được");
+    assert_eq!(typed_max_depth, 7, "độ sâu cây lớn nhất đo được");
     assert_eq!(checked_docs, 50);
 }
 

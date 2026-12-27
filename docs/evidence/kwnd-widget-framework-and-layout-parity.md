@@ -176,3 +176,11 @@ Method columns (`vt`, `Init`, `WndProc`, `PaintWindow`, `Breathe`) list verified
 | `WndRichText` | `crates/jx2-ui/src/widgets/rich_text.rs`, `render/draw_list.rs:1274-1293` | Already resolved | `rich_text_spec` wired in draw list |
 | `PageChanged` | `crates/jx2-ui/src/shell/mod.rs:203-260, 1509-1532` | Already resolved | `route_actions` handles `UiAction::PageChanged` |
 | `KWndImage::PtInWindow` (`0x00691230..0x0069129d`) | `crates/jx2-ui/src/widgets/image.rs:28, 163` (`ImageSpec::trans`) | **Unwired** | `ImageSpec::trans` has 0 prod readers → assigned to `TASK-10-15` |
+
+## Addendum (2026-12-27)
+
+### U-10-18-1 — `is_untyped_layout` Tightened to Exclude Item-Tooltip Skin Config (`0x22BFD3F7`)
+- **Finding (observed during `TASK-10-18-02` execution):** With the draft key list in §5.2's implementation plan (including `"Image"`), 20 untyped entries in `ui.pak` matched `is_untyped_layout`.
+  One of them — entry `0x22BFD3F7` — is a non-layout item-tooltip skin configuration file (`[Main] Image=\Spr\Ui\物品装备说明菜单\物品装备说明菜单边条3.spr`, `ImgWidth=12`, `ImgHeight=9`, `Indent=6`, `Font=12`, `*BgColor`, plus `[Menu]`/`[PicFrame]` color/border-slice sections), with **no `Width`/`Height`/`Left`/`Top` on `[Main]`** (`L=None T=None W=None H=None`).
+- **Impact:** Including `0x22BFD3F7` caused `parity_invariants_tests.rs` (`no_image_widget_keeps_a_zero_axis_after_resolving`) to fail because its `[Main]` `Image` strip is a 9-slice border texture, not a widget canvas whose natural size fills the root.
+- **Resolution:** Removed `"Image"` from `is_untyped_layout`'s accepted layout-key list (keeping `"Left"`, `"Top"`, `"Width"`, `"Height"`, `"Heigh"`, `"Pos"`, `"Size"`, `"LayOut_Type"`, `"$Text"`, `"$PrefixText"`). All remaining 19 matched untyped entries are genuine geometry HUD/window layouts (e.g., `0x0AF7E814`, `0x0FD376E4`, `0x10A1C4B0`, `0x7676FAC8`), and both default loaders load `221 + 19 = 240` layouts (`load_all_layouts_from_pak` and `LayoutLoader::from_pak` remain identical, `typed` subset remains exactly `221`, and `from_pak_with_untyped` remains a superset).

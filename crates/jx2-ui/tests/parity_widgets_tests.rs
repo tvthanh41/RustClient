@@ -587,10 +587,20 @@ fn pak_order_and_untyped_loader_match_spec() {
     let _ = std::fs::remove_dir_all(&tmp);
 
     let Some(pak) = open_ui_pak() else { return };
-    let typed_only = LayoutLoader::from_pak(&pak);
+    let default_loader = LayoutLoader::from_pak(&pak);
     let with_untyped = LayoutLoader::from_pak_with_untyped(&pak);
-    assert_eq!(typed_only.len(), 221);
-    assert!(with_untyped.len() >= typed_only.len());
+    let typed_count = default_loader
+        .layouts()
+        .iter()
+        .filter(|d| d.stats().typed > 0)
+        .count();
+    assert_eq!(typed_count, 221);
+    assert!(default_loader.len() >= 221);
+    assert_eq!(
+        default_loader.len(),
+        jx2_ui::load_all_layouts_from_pak(&pak).len()
+    );
+    assert!(with_untyped.len() >= default_loader.len());
 }
 
 #[test]
