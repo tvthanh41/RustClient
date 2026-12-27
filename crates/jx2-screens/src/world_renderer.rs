@@ -255,6 +255,8 @@ pub struct WorldGpuRenderer {
     trail_batches_scratch: Vec<(Range<usize>, Option<u32>, bool)>,
     entity_afterimages: HashMap<u32, AfterimageTrail<Vec<SceneMeshItem>>>,
     missile_afterimages: HashMap<MissileKey, AfterimageTrail<MissileBlurDescriptor>>,
+    server_frame: Option<u32>,
+    last_ambient_rgba: Option<[f32; 4]>,
 }
 
 impl WorldGpuRenderer {
@@ -325,6 +327,8 @@ impl WorldGpuRenderer {
             trail_batches_scratch: Vec::new(),
             entity_afterimages: HashMap::new(),
             missile_afterimages: HashMap::new(),
+            server_frame: None,
+            last_ambient_rgba: None,
         }
     }
 
@@ -446,9 +450,22 @@ impl WorldGpuRenderer {
         self.trail_batches_scratch.clear();
         self.entity_afterimages.clear();
         self.missile_afterimages.clear();
+        self.last_ambient_rgba = None;
         self.frame_counter = self.frame_counter.wrapping_add(1);
         self.tex_cache.touch_frame(self.frame_counter);
         self.prune_map_caches();
+    }
+
+    /// Updates the authoritative `S2C 0x60` server frame used for day/night ambient lighting.
+    /// See `docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md` §3.6.
+    pub fn set_server_frame(&mut self, server_frame: Option<u32>) {
+        self.server_frame = server_frame;
+    }
+
+    /// Returns the last sampled world ambient color `[R, G, B, A]` from `record_world`.
+    #[must_use]
+    pub const fn last_ambient_rgba(&self) -> Option<[f32; 4]> {
+        self.last_ambient_rgba
     }
 
     /// Records terrain and entity render passes onto `encoder` without submitting.
@@ -468,11 +485,15 @@ impl WorldGpuRenderer {
         self.tex_cache.touch_frame(self.frame_counter);
         let mut target_cleared = false;
 
-        let hour_of_day = resolve_world_hour_of_day(inputs.sim.world.current_tick);
+        let hour_of_day = match self.server_frame {
+            Some(frame) => TimeAmbientTable::hour_of_day_from_server_frame(frame),
+            None => resolve_world_hour_of_day(inputs.sim.world.current_tick),
+        };
         let time_ambient = self.get_or_load_time_ambient(inputs.vfs);
         let ambient = inputs
             .region_grid
             .map(|grid| time_ambient.sample_ambient_color(hour_of_day, grid.wor()));
+        self.last_ambient_rgba = ambient;
 
         if let (Some(grid), Some(vfs)) = (inputs.region_grid, inputs.vfs) {
             let map_changed = self.uploaded_map_id != Some(grid.map_id());

@@ -638,14 +638,13 @@ impl WorldMapScene {
         sync_region_textures_to_atlas_opt(&self.grid, vfs, &mut self.atlas, queue)
     }
 
-    /// Updates `hour_of_day` from the authoritative simulation tick (`0` retains `DEFAULT_HOUR_OF_DAY`).
+    /// Updates `hour_of_day` from the simulation tick with half-day noon phase offset.
+    /// See `docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md` §3.6.
     #[inline]
     pub fn set_hour_from_tick(&mut self, current_tick: u64) {
-        self.hour_of_day = if current_tick == 0 {
-            TimeAmbientTable::DEFAULT_HOUR_OF_DAY
-        } else {
-            TimeAmbientTable::hour_of_day_from_tick(current_tick)
-        };
+        self.hour_of_day = TimeAmbientTable::hour_of_day_from_tick(
+            current_tick.wrapping_add(TimeAmbientTable::TICKS_PER_GAME_DAY / 2),
+        );
     }
 
     /// Picks a screen coordinate and queries terrain walkable state.

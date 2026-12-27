@@ -164,6 +164,16 @@ fn test_end_to_end_quanzhou_world_map_scene_lifecycle() {
         "Visible quad count must be positive (got {quad_count})"
     );
 
+    // Verify set_hour_from_tick(0 -> 1) advances continuously past noon without a noon-to-midnight jump.
+    scene.set_hour_from_tick(0);
+    assert!((scene.hour_of_day - 12.0).abs() < 1e-6);
+    scene.set_hour_from_tick(1);
+    assert!(
+        scene.hour_of_day > 12.0 && scene.hour_of_day < 12.01,
+        "tick 1 must advance continuously past noon, got {}",
+        scene.hour_of_day
+    );
+
     // 6. Test Full GPU Render Pass
     let target_view = ctx.offscreen_view.as_ref().unwrap();
     ctx.clear_frame(wgpu::Color::BLACK).expect("Clear frame");

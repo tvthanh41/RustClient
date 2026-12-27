@@ -1733,3 +1733,97 @@ fn headless_type3_and_type4_3e_meshes_cache_with_stable_ids_without_eviction() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn record_world_uses_server_frame_ambient_and_honors_indoor_wor() {
+    let ctx = GraphicsContext::new_headless(64, 64, RenderConfig::default())
+        .expect("headless GraphicsContext initialization failed");
+    let (_target_tex, target_view) = create_offscreen_target(&ctx, 64, 64);
+
+    let vfs = base_client_vfs();
+    let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation must initialize");
+    let camera = IsometricCamera::new(64, 64);
+    let mut renderer = WorldGpuRenderer::new(&ctx, (64, 64));
+
+    let assert_rgba_near = |actual: Option<[f32; 4]>, expected: [f32; 4]| {
+        let got = actual.expect("last_ambient_rgba must be populated");
+        for i in 0..4 {
+            assert!(
+                (got[i] - expected[i]).abs() < 1e-5,
+                "channel {i}: expected {}, got {} (full={got:?})",
+                expected[i],
+                got[i]
+            );
+        }
+    };
+
+    let outdoor_grid = ActiveRegionGrid::with_wor(
+        100,
+        b"test_outdoor".to_vec(),
+        WorFile {
+            rect_left: 0,
+            rect_top: 0,
+            rect_right: 0,
+            rect_bottom: 0,
+            is_indoor: false,
+            ambient_color: [255, 255, 255, 255],
+            wind_speed: [0.0, 0.0, 0.0],
+        },
+    );
+    let outdoor_inputs = WorldRenderInputs {
+        map_generation: 0,
+        camera: &camera,
+        region_grid: Some(&outdoor_grid),
+        render_frame: None,
+        vfs: None,
+        sim: &sim,
+        local_pos_mps: None,
+        local_attacking: false,
+    };
+
+    let expected_midnight = [120.0 / 255.0, 150.0 / 255.0, 180.0 / 255.0, 1.0];
+    let expected_noon = [1.0, 1.0, 1.0, 1.0];
+
+    renderer.set_server_frame(Some(0));
+    renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &outdoor_inputs, 0);
+    assert_rgba_near(renderer.last_ambient_rgba(), expected_midnight);
+
+    renderer.set_server_frame(Some(72_000));
+    renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &outdoor_inputs, 0);
+    assert_rgba_near(renderer.last_ambient_rgba(), expected_noon);
+
+    renderer.set_server_frame(None);
+    renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &outdoor_inputs, 0);
+    assert_rgba_near(renderer.last_ambient_rgba(), expected_noon);
+
+    let indoor_grid = ActiveRegionGrid::with_wor(
+        101,
+        b"test_indoor".to_vec(),
+        WorFile {
+            rect_left: 0,
+            rect_top: 0,
+            rect_right: 0,
+            rect_bottom: 0,
+            is_indoor: true,
+            ambient_color: [64, 128, 192, 255],
+            wind_speed: [0.0, 0.0, 0.0],
+        },
+    );
+    let indoor_inputs = WorldRenderInputs {
+        map_generation: 1,
+        camera: &camera,
+        region_grid: Some(&indoor_grid),
+        render_frame: None,
+        vfs: None,
+        sim: &sim,
+        local_pos_mps: None,
+        local_attacking: false,
+    };
+
+    renderer.set_server_frame(Some(72_000));
+    renderer.render_world(&ctx, &target_view, CLEAR_COLOR, &indoor_inputs, 0);
+    assert_rgba_near(
+        renderer.last_ambient_rgba(),
+        [64.0 / 255.0, 128.0 / 255.0, 192.0 / 255.0, 1.0],
+    );
+}

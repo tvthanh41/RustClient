@@ -72,6 +72,23 @@ impl TimeAmbientTable {
         ((current_tick % Self::TICKS_PER_GAME_DAY) as f32) / Self::TICKS_PER_GAME_HOUR
     }
 
+    /// Legacy `z_unpacked.exe 0x4e0890` (`KScenePlaceC::SetCurrentTime`):
+    /// `game_minute = (dwCurrentTime / 100) % 1440`.
+    /// See `docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md` §3.6.
+    #[inline]
+    #[must_use]
+    pub const fn game_minute_from_server_frame(server_frame: u32) -> u16 {
+        ((server_frame / 100) % 1440) as u16
+    }
+
+    /// Converts an `S2C 0x60` `SyncFrame` counter into hour of day `[0.0 .. 24.0)`.
+    /// See `docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md` §3.6.
+    #[inline]
+    #[must_use]
+    pub fn hour_of_day_from_server_frame(server_frame: u32) -> f32 {
+        f32::from(Self::game_minute_from_server_frame(server_frame)) / 60.0
+    }
+
     /// Parses the `[TIMEAMBIENT]` section from raw INI bytes (such as `config.ini`).
     pub fn from_ini_bytes(bytes: &[u8]) -> Self {
         let mut table = Self::default();

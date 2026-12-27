@@ -123,6 +123,20 @@ fn test_real_quanzhou_9_regions_terrain_batch_and_culling() {
     });
 }
 
+#[test]
+fn game_minute_and_hour_from_server_frame_wrap_at_144000() {
+    assert_eq!(TimeAmbientTable::game_minute_from_server_frame(0), 0);
+    assert_eq!(TimeAmbientTable::game_minute_from_server_frame(99), 0);
+    assert_eq!(TimeAmbientTable::game_minute_from_server_frame(100), 1);
+    assert_eq!(TimeAmbientTable::game_minute_from_server_frame(72_000), 720);
+    assert_eq!(TimeAmbientTable::game_minute_from_server_frame(144_000), 0);
+    assert_eq!(TimeAmbientTable::game_minute_from_server_frame(144_100), 1);
+
+    assert!((TimeAmbientTable::hour_of_day_from_server_frame(0) - 0.0).abs() < 1e-6);
+    assert!((TimeAmbientTable::hour_of_day_from_server_frame(72_000) - 12.0).abs() < 1e-6);
+    assert!((TimeAmbientTable::hour_of_day_from_server_frame(144_000) - 0.0).abs() < 1e-6);
+}
+
 fn readback_offscreen_rgba8(ctx: &GraphicsContext) -> Vec<u8> {
     let (width, height) = ctx.viewport_size;
     let target = ctx
