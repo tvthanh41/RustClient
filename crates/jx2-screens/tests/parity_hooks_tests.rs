@@ -1221,3 +1221,45 @@ fn script_host_window_cursor_screenshot_private_msg_and_mouse_actions_work() {
         "Mouse_Say must prefill /TargetMob  in chat input"
     );
 }
+
+#[test]
+fn screenshot_path_and_filename_follow_cap_path_contract() {
+    use jx2_screens::screenshot::{format_screenshot_stamp, screenshot_dir, write_screenshot_png};
+    use std::io::ErrorKind;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    assert_eq!(format_screenshot_stamp(0), "1970-01-01_00-00-00.png");
+    assert_eq!(
+        format_screenshot_stamp(1_709_251_199),
+        "2024-02-29_23-59-59.png"
+    );
+
+    assert_eq!(
+        screenshot_dir(Path::new("C:/jx2"), "screenshot\\"),
+        Path::new("C:/jx2").join("screenshot")
+    );
+    assert_eq!(
+        screenshot_dir(Path::new("C:/jx2"), ""),
+        Path::new("C:/jx2").join("screenshot")
+    );
+
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let temp_dir: PathBuf =
+        std::env::temp_dir().join(format!("jx2_screenshot_test_{}_{id}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+
+    let rgba = [
+        255u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+    ];
+    let path = write_screenshot_png(&temp_dir, 0, 2, 2, &rgba).expect("write screenshot png");
+    let bytes = std::fs::read(&path).expect("read written png");
+    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let err =
+        write_screenshot_png(&temp_dir, 0, 2, 2, &rgba[..15]).expect_err("short buffer must fail");
+    assert_eq!(err.kind(), ErrorKind::InvalidInput);
+
+    std::fs::remove_dir_all(&temp_dir).expect("clean up temp dir");
+}

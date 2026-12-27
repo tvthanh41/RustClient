@@ -124,6 +124,10 @@ pub enum RenderError {
     /// Lỗi khởi tạo pipeline văn bản (thiết bị/bind group/shader).
     #[error("Text pipeline error: {0}")]
     TextPipeline(String),
+
+    /// Framebuffer screenshot readback failed.
+    #[error("Screenshot capture error: {0}")]
+    Screenshot(String),
 }
 
 impl From<jx2_text::TextError> for RenderError {

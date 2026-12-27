@@ -181,7 +181,12 @@ impl GraphicsContext {
         let present_mode = select_present_mode(&surface_caps.present_modes, config.vsync);
 
         let surface_config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | if surface_caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
+                    wgpu::TextureUsages::COPY_SRC
+                } else {
+                    wgpu::TextureUsages::empty()
+                },
             format: texture_format,
             width,
             height,
@@ -428,6 +433,94 @@ impl GraphicsContext {
     pub fn queue(&self) -> &wgpu::Queue {
         &self.queue
     }
+
+    /// Copies a `COPY_SRC` 8-bit RGBA/BGRA texture to tightly packed RGBA bytes.
+    /// See docs/evidence/vfs-precedence-config-persistence-ime-and-packaging.md §5.
+    pub fn capture_texture_rgba(
+        &self,
+        texture: &wgpu::Texture,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, RenderError> {
+        if width == 0 || height == 0 {
+            return Err(RenderError::Screenshot("cannot capture 0x0 texture".into()));
+        }
+        if !texture.usage().contains(wgpu::TextureUsages::COPY_SRC) {
+            return Err(RenderError::Screenshot(
+                "texture lacks COPY_SRC usage".into(),
+            ));
+        }
+        let unpadded_bpr = width * 4;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded_bpr = unpadded_bpr.div_ceil(align) * align;
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("jx2_screenshot_readback"),
+            size: u64::from(padded_bpr) * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("jx2_screenshot_copy"),
+            });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bpr),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(std::iter::once(encoder.finish()));
+
+        let slice = buffer.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| RenderError::Screenshot(format!("device poll failed: {e}")))?;
+        rx.recv()
+            .map_err(|e| RenderError::Screenshot(format!("map channel closed: {e}")))?
+            .map_err(|e| RenderError::Screenshot(format!("buffer map failed: {e}")))?;
+
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|e| RenderError::Screenshot(format!("mapped range failed: {e}")))?;
+        let mut out = vec![0u8; (unpadded_bpr * height) as usize];
+        for y in 0..height as usize {
+            let src = y * padded_bpr as usize;
+            let dst = y * unpadded_bpr as usize;
+            out[dst..dst + unpadded_bpr as usize]
+                .copy_from_slice(&mapped[src..src + unpadded_bpr as usize]);
+        }
+        drop(mapped);
+        buffer.unmap();
+        if matches!(
+            texture.format(),
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+        ) {
+            for px in out.as_chunks_mut::<4>().0 {
+                px.swap(0, 2);
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// Selects Mailbox/AutoVsync when VSync is enabled, or Immediate/AutoNoVsync when disabled.
@@ -551,6 +644,29 @@ mod tests {
         // Test clear again after resize
         ctx.clear_frame(wgpu::Color::BLACK)
             .expect("Clear frame after resize thất bại");
+    }
+
+    #[test]
+    fn capture_texture_rgba_reads_headless_clear_color_and_rejects_zero_size() {
+        let ctx = GraphicsContext::new_headless(4, 4, RenderConfig::default())
+            .expect("init headless context");
+        ctx.clear_frame(wgpu::Color {
+            r: 1.0,
+            g: 0.0,
+            b: 0.0,
+            a: 1.0,
+        })
+        .expect("clear frame");
+        let target = ctx.offscreen_target.as_ref().expect("offscreen target");
+        let rgba = ctx
+            .capture_texture_rgba(target, 4, 4)
+            .expect("capture texture rgba");
+        assert_eq!(rgba.len(), 64);
+        assert_eq!(&rgba[0..4], &[255, 0, 0, 255]);
+        assert!(matches!(
+            ctx.capture_texture_rgba(target, 0, 4),
+            Err(RenderError::Screenshot(_))
+        ));
     }
 
     #[test]
