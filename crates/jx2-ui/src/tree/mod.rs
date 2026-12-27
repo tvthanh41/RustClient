@@ -26,8 +26,8 @@ use crate::geometry::{PointI, RectI};
 use crate::layout::{LayoutDoc, LayoutWarning, WidgetDef, WndClass};
 use crate::widgets::object_matrix::{matrix_spec, MatrixGeometry};
 use crate::widgets::{
-    DropDownListModel, ListModel, ModelViewState, PopupButtonMenuModel, ProgressState,
-    TreeListModel,
+    DropDownListModel, EffectViewState, ListModel, ModelViewState, PopupButtonMenuModel,
+    ProgressState, TreeListModel,
 };
 
 pub use arena::{Widget, WidgetArena, WidgetFlags, WidgetId, WidgetState};
@@ -117,6 +117,7 @@ pub struct UiTree {
     pub(crate) sprite_sizes: HashMap<u32, (u16, u16)>,
     pub(crate) progress_states: HashMap<WidgetId, ProgressState>,
     pub(crate) model_view_states: HashMap<WidgetId, ModelViewState>,
+    pub(crate) effect_view_states: HashMap<WidgetId, EffectViewState>,
     pub(crate) list_models: HashMap<WidgetId, ListModel>,
     pub(crate) drop_down_lists: HashMap<WidgetId, DropDownListModel>,
     pub(crate) popup_menus: HashMap<WidgetId, PopupButtonMenuModel>,
@@ -209,6 +210,7 @@ impl UiTree {
             sprite_sizes: HashMap::new(),
             progress_states: HashMap::new(),
             model_view_states: HashMap::new(),
+            effect_view_states: HashMap::new(),
             list_models: HashMap::new(),
             drop_down_lists: HashMap::new(),
             popup_menus: HashMap::new(),
@@ -762,6 +764,18 @@ impl UiTree {
 
     pub fn model_view_state_mut(&mut self, id: WidgetId) -> Option<&mut ModelViewState> {
         self.model_view_states.get_mut(&id)
+    }
+
+    pub fn set_effect_view_state(&mut self, id: WidgetId, state: EffectViewState) {
+        self.effect_view_states.insert(id, state);
+    }
+
+    pub fn effect_view_state(&self, id: WidgetId) -> Option<&EffectViewState> {
+        self.effect_view_states.get(&id)
+    }
+
+    pub fn effect_view_state_mut(&mut self, id: WidgetId) -> Option<&mut EffectViewState> {
+        self.effect_view_states.get_mut(&id)
     }
 
     pub fn set_list_model(&mut self, id: WidgetId, model: ListModel) {
@@ -1401,6 +1415,7 @@ impl UiTree {
                 self.scroll_offsets.remove(&current);
                 self.progress_states.remove(&current);
                 self.model_view_states.remove(&current);
+                self.effect_view_states.remove(&current);
                 self.list_models.remove(&current);
                 self.drop_down_lists.remove(&current);
                 self.popup_menus.remove(&current);

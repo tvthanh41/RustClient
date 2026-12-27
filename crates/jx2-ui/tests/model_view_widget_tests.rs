@@ -136,3 +136,144 @@ fn wndmodel_dice_roll_ani_pattern_parses() {
     let spec = model_view_spec(widget).expect("WndModel_Dice yields ModelViewSpec");
     assert_eq!(spec.roll_ani, vec!["a.ani", "b.ani"]);
 }
+
+#[test]
+fn model_view_and_effect_view_emit_external_quad() {
+    use jx2_ui::shell::loader::LayoutLoader;
+    use jx2_ui::widgets::MemoryClipboard;
+    use jx2_ui::{DawnUiShell, DrawItem, ModelViewState, RectI};
+
+    let ini = "[Main]\n\
+               ._WndType=WndWindow\n\
+               Left=0\n\
+               Top=0\n\
+               Width=400\n\
+               Height=300\n\
+               [Model]\n\
+               ._WndType=WndModel\n\
+               ._Parent=Main\n\
+               Left=10\n\
+               Top=20\n\
+               Width=100\n\
+               Height=120\n\
+               [Dice]\n\
+               ._WndType=WndModel_Dice\n\
+               ._Parent=Main\n\
+               Left=120\n\
+               Top=20\n\
+               Width=80\n\
+               Height=80\n\
+               [Fx]\n\
+               ._WndType=WndEffect\n\
+               ._Parent=Main\n\
+               Left=220\n\
+               Top=20\n\
+               Width=90\n\
+               Height=90\n";
+    let doc = parse_layout(ini.as_bytes(), 0x1019);
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(vec![doc]),
+        (400, 300),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open(0x1019));
+
+    let model_id = shell.screens()[0].tree.find("Model").expect("Model");
+    let dice_id = shell.screens()[0].tree.find("Dice").expect("Dice");
+    let fx_id = shell.screens()[0].tree.find("Fx").expect("Fx");
+
+    let external_quads = |shell: &DawnUiShell| -> Vec<DrawItem> {
+        shell
+            .draw_list(0)
+            .items
+            .into_iter()
+            .filter(|item| matches!(item, DrawItem::ExternalQuad { .. }))
+            .collect()
+    };
+
+    assert_eq!(external_quads(&shell).len(), 0);
+
+    {
+        let screen = &mut shell.screens_mut()[0];
+        screen.set_model_view(model_id, ModelViewState::new());
+        screen.set_effect_view(fx_id, EffectViewState::new());
+    }
+    assert_eq!(external_quads(&shell).len(), 0);
+
+    {
+        let screen = &mut shell.screens_mut()[0];
+        screen.set_model_view(
+            model_id,
+            ModelViewState::new().with_texture(ExternalTextureId(10)),
+        );
+        screen.set_model_view(
+            dice_id,
+            ModelViewState::new().with_texture(ExternalTextureId(11)),
+        );
+        screen.set_effect_view(
+            fx_id,
+            EffectViewState::new().with_texture(ExternalTextureId(12)),
+        );
+    }
+
+    let quads = external_quads(&shell);
+    assert_eq!(quads.len(), 3);
+    let expected = [
+        (
+            model_id,
+            ExternalTextureId(10),
+            RectI::new(10, 20, 100, 120),
+        ),
+        (dice_id, ExternalTextureId(11), RectI::new(120, 20, 80, 80)),
+        (fx_id, ExternalTextureId(12), RectI::new(220, 20, 90, 90)),
+    ];
+    for (item, (widget, texture, dst)) in quads.iter().zip(expected) {
+        match item {
+            DrawItem::ExternalQuad {
+                widget: got_widget,
+                texture: got_texture,
+                dst: got_dst,
+                uv,
+                tint,
+                scissor,
+            } => {
+                assert_eq!(*got_widget, widget);
+                assert_eq!(*got_texture, texture);
+                assert_eq!(*got_dst, dst);
+                assert_eq!(*uv, [0.0, 0.0, 1.0, 1.0]);
+                assert_eq!(*tint, [255, 255, 255, 255]);
+                assert_eq!(*scissor, RectI::UNBOUNDED);
+            }
+            other => panic!("expected ExternalQuad, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn remove_subtree_clears_effect_view_state() {
+    let doc = parse_layout(
+        b"[Main]\n\
+          ._WndType=WndWindow\n\
+          Width=400\n\
+          Height=300\n\
+          [Fx]\n\
+          ._WndType=WndEffect\n\
+          ._Parent=Main\n\
+          Left=220\n\
+          Top=20\n\
+          Width=90\n\
+          Height=90\n",
+        0x101A,
+    );
+    let mut tree = UiTree::from_layout(&doc);
+    let fx_id = tree.find("Fx").expect("Fx");
+    tree.set_effect_view_state(
+        fx_id,
+        EffectViewState::new().with_texture(ExternalTextureId(99)),
+    );
+    assert!(tree.effect_view_state(fx_id).is_some());
+    assert!(tree.effect_view_state_mut(fx_id).is_some());
+
+    tree.remove_subtree(fx_id);
+    assert!(tree.effect_view_state(fx_id).is_none());
+}

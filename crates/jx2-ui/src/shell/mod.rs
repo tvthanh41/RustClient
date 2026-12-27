@@ -56,8 +56,8 @@ use crate::widgets::scroll::{thumb_button, ScrollInteraction};
 use crate::widgets::text::text_spec;
 use crate::widgets::tooltip::{measure_tooltip_size, place_tooltip, tip_text, TooltipManager};
 use crate::widgets::{
-    DropDownListModel, ListModel, ModelViewState, PopupButtonMenuModel, ProgressState,
-    TreeListModel,
+    DropDownListModel, EffectViewState, ListModel, ModelViewState, PopupButtonMenuModel,
+    ProgressState, TreeListModel,
 };
 use cursor::CursorKind;
 use loader::LayoutLoader;
@@ -297,6 +297,10 @@ impl OpenScreen {
 
     pub fn set_model_view(&mut self, id: WidgetId, state: ModelViewState) {
         self.tree.set_model_view_state(id, state);
+    }
+
+    pub fn set_effect_view(&mut self, id: WidgetId, state: EffectViewState) {
+        self.tree.set_effect_view_state(id, state);
     }
 
     pub fn set_list_model(&mut self, id: WidgetId, model: ListModel) {
