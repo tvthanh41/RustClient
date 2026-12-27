@@ -52,6 +52,10 @@ pub struct OverheadDisplayOptions {
     /// Explicit presentation toggle: append `({life}%)` on alive non-boss names (boss `0x4000`
     /// always appends `"  {life}%"` per `0x00875790`).
     pub show_non_boss_life_percent: bool,
+    /// `Switch("showplayermana")`: draw player MP bars (`z_unpacked.exe:0x008fbcb8`).
+    pub show_player_mana: bool,
+    /// `Switch("showplayernumber")`: draw floating damage/heal numbers (`z_unpacked.exe:0x008fbcb8`).
+    pub show_player_number: bool,
 }
 
 impl Default for OverheadDisplayOptions {
@@ -63,6 +67,8 @@ impl Default for OverheadDisplayOptions {
             show_all_name: true,
             selected_target: None,
             show_non_boss_life_percent: false,
+            show_player_mana: true,
+            show_player_number: true,
         }
     }
 }

@@ -825,6 +825,8 @@ struct WorldItems {
     interactive_bar_expanded: bool,
     f3_preview: RolePreviewState,
     show_coat: bool,
+    switch_assist: bool,
+    combat_stance: bool,
     last_friend_relation_epoch: u64,
     last_master_prentice_epoch: u64,
     cached_chat_view: RefCell<Option<(u64, Arc<jx2_social::ChatPanelView>)>>,
@@ -4034,6 +4036,8 @@ impl ScreenHost {
             interactive_bar_expanded: true,
             f3_preview: RolePreviewState::new(),
             show_coat: true,
+            switch_assist: false,
+            combat_stance: false,
             last_friend_relation_epoch: 0,
             last_master_prentice_epoch: 0,
             cached_chat_view: RefCell::new(None),
@@ -4060,6 +4064,16 @@ impl ScreenHost {
         self.world
             .as_ref()
             .map(|world| &world.session.sim.overhead_options)
+    }
+
+    #[must_use]
+    pub fn switch_assist_enabled(&self) -> bool {
+        self.world.as_ref().is_some_and(|w| w.switch_assist)
+    }
+
+    #[must_use]
+    pub fn combat_stance_enabled(&self) -> bool {
+        self.world.as_ref().is_some_and(|w| w.combat_stance)
     }
 
     pub fn set_shortcut_ini_path(&mut self, path: PathBuf) {
@@ -10090,6 +10104,109 @@ impl ScreenHost {
                         OpenTarget::NoopStub | OpenTarget::Unsupported => {
                             tracing::debug!(target = %target, "ignored Open() target");
                         }
+                        OpenTarget::Chat => {
+                            if focus_chat_edit(&mut self.shell, self.pak_source.as_ref(), now_ms) {
+                                result.consumed = true;
+                                result.redraw = true;
+                            }
+                        }
+                        OpenTarget::Stall => {
+                            if self.open_stall_manage() {
+                                result.consumed = true;
+                                result.redraw = true;
+                            }
+                        }
+                        OpenTarget::Trade => {
+                            if self
+                                .shell
+                                .screens()
+                                .iter()
+                                .any(|s| trade::is_trade_panel_hash(s.hash))
+                            {
+                                let _ = close_screen_by_hash(
+                                    &mut self.shell,
+                                    trade::LEGACY_TRADE_PANEL_HASH,
+                                );
+                                let _ =
+                                    close_screen_by_hash(&mut self.shell, trade::TRADE_PANEL_HASH);
+                                result.consumed = true;
+                                result.redraw = true;
+                            } else {
+                                let target_dw_id = self
+                                    .world
+                                    .as_ref()
+                                    .and_then(|world| world.session.sim.world.selected_entity())
+                                    .and_then(|k| self.world.as_ref()?.session.sim.world.get(k))
+                                    .map(|e| e.dw_id);
+                                match target_dw_id {
+                                    Some(dw_id) => {
+                                        let _ = self.request_trade_with_target(dw_id);
+                                        result.consumed = true;
+                                        result.redraw = true;
+                                    }
+                                    None => {
+                                        if let Some(world) = self.world.as_mut() {
+                                            world.session.push_system_message(
+                                                "Select a player to trade with.",
+                                            );
+                                            result.consumed = true;
+                                            result.redraw = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        OpenTarget::Storage => {
+                            if self
+                                .shell
+                                .screens()
+                                .iter()
+                                .any(|s| storage::is_storage_panel_hash(s.hash))
+                            {
+                                let _ = close_screen_by_hash(
+                                    &mut self.shell,
+                                    storage::LEGACY_STORAGE_PANEL_HASH,
+                                );
+                                let _ = close_screen_by_hash(
+                                    &mut self.shell,
+                                    storage::STORAGE_PANEL_HASH,
+                                );
+                                result.consumed = true;
+                                result.redraw = true;
+                            } else {
+                                let storage_open = self.world.as_ref().is_some_and(|world| {
+                                    world.session.storage_panel_view().is_open
+                                });
+                                if storage_open {
+                                    let _ = open_preferred_world_screen(
+                                        &mut self.shell,
+                                        self.pak_source.as_ref(),
+                                        self.audio.as_ref(),
+                                        storage::LEGACY_STORAGE_PANEL_HASH,
+                                        storage::STORAGE_PANEL_HASH,
+                                        false,
+                                    );
+                                    result.consumed = true;
+                                    result.redraw = true;
+                                } else if let Some(world) = self.world.as_mut() {
+                                    world.session.push_system_message(
+                                        "Storage is only available at a storage NPC.",
+                                    );
+                                    result.consumed = true;
+                                    result.redraw = true;
+                                }
+                            }
+                        }
+                        OpenTarget::GmConsole => {
+                            let _ = prefill_chat_input(
+                                &mut self.shell,
+                                self.pak_source.as_ref(),
+                                now_ms,
+                                "?gm ",
+                            );
+                            result.consumed = true;
+                            result.redraw = true;
+                        }
                         other => {
                             if let Some(world) = self.world.as_mut() {
                                 let vfs = Self::resolve_world_vfs(
@@ -10128,6 +10245,11 @@ impl ScreenHost {
                 }
                 ScriptHostCommand::SwitchToggle { target, mode } => {
                     if let Some(world) = self.world.as_mut() {
+                        let next_bool = |cur: bool| match mode {
+                            Some(0) => false,
+                            Some(1) => true,
+                            _ => !cur,
+                        };
                         match classify_switch_target(&target) {
                             SwitchTarget::Pk => {
                                 // Legacy 0x006416f8: 1-arg (None or -1) toggles local pk_mode 0 <-> 1 (!cur);
@@ -10151,36 +10273,83 @@ impl ScreenHost {
                                 result.redraw = true;
                             }
                             SwitchTarget::Run => {
-                                let _ = world.session.toggle_run_mode();
+                                let session = &mut world.session;
+                                match mode {
+                                    Some(0) => {
+                                        let _ = session.set_run_mode_synced(false);
+                                    }
+                                    Some(1) => {
+                                        let _ = session.set_run_mode_synced(true);
+                                    }
+                                    _ => {
+                                        let _ = session.toggle_run_mode();
+                                    }
+                                }
                                 result.redraw = true;
                             }
                             SwitchTarget::Sit => {
-                                let _ = world.session.toggle_sit();
+                                match mode {
+                                    Some(0) => {
+                                        let _ = world.session.set_sit_mode(false);
+                                    }
+                                    Some(1) => {
+                                        let _ = world.session.set_sit_mode(true);
+                                    }
+                                    _ => {
+                                        let _ = world.session.toggle_sit();
+                                    }
+                                }
                                 result.redraw = true;
                             }
                             SwitchTarget::Horse => {
-                                let _ = world.session.toggle_mount();
+                                match mode {
+                                    Some(0) => {
+                                        let _ = world.session.set_mount_mode(false);
+                                    }
+                                    Some(1) => {
+                                        let _ = world.session.set_mount_mode(true);
+                                    }
+                                    _ => {
+                                        let _ = world.session.toggle_mount();
+                                    }
+                                }
                                 result.redraw = true;
                             }
                             SwitchTarget::TradeAutoReject => {
-                                let next = !world.session.trade_auto_reject();
+                                let next = next_bool(world.session.trade_auto_reject());
                                 world.session.set_trade_auto_reject(next);
                                 result.redraw = true;
                             }
                             SwitchTarget::ShowPlayerName => {
-                                world.session.sim.overhead_options.show_player_name =
-                                    !world.session.sim.overhead_options.show_player_name;
+                                let o = &mut world.session.sim.overhead_options;
+                                o.show_player_name = next_bool(o.show_player_name);
                                 result.redraw = true;
                             }
                             SwitchTarget::ShowPlayerLife => {
-                                world.session.sim.overhead_options.show_player_life =
-                                    !world.session.sim.overhead_options.show_player_life;
+                                let o = &mut world.session.sim.overhead_options;
+                                o.show_player_life = next_bool(o.show_player_life);
                                 result.redraw = true;
                             }
-                            SwitchTarget::Unsupported => {
-                                tracing::debug!(target = %target, "unsupported Switch() target");
+                            SwitchTarget::ShowPlayerMana => {
+                                let o = &mut world.session.sim.overhead_options;
+                                o.show_player_mana = next_bool(o.show_player_mana);
+                                result.redraw = true;
                             }
-                            other => {
+                            SwitchTarget::ShowPlayerNumber => {
+                                let o = &mut world.session.sim.overhead_options;
+                                o.show_player_number = next_bool(o.show_player_number);
+                                result.redraw = true;
+                            }
+                            SwitchTarget::SwitchAssist => {
+                                world.switch_assist = next_bool(world.switch_assist);
+                                result.redraw = true;
+                            }
+                            SwitchTarget::Combat => {
+                                world.combat_stance = next_bool(world.combat_stance);
+                                result.redraw = true;
+                            }
+                            other @ SwitchTarget::Unsupported => {
+                                tracing::debug!(target = %target, "unsupported Switch() target");
                                 let vfs = Self::resolve_world_vfs(
                                     self.world_vfs_override.as_ref(),
                                     self.world_bootstrap.as_ref(),
@@ -10194,14 +10363,9 @@ impl ScreenHost {
                                     last_cursor: self.last_cursor,
                                     now_ms,
                                 };
-                                if world
+                                let _ = world
                                     .parity
-                                    .dispatch_switch_target(other, &target, &mut ctx)
-                                {
-                                    result.redraw = true;
-                                } else {
-                                    tracing::debug!(target = %target, "unhandled Switch() target");
-                                }
+                                    .dispatch_switch_target(other, &target, &mut ctx);
                             }
                         }
                     }
