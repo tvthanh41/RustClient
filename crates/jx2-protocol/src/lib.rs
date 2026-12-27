@@ -127,8 +127,8 @@ pub use social::{
     C2sNotifyEnvelope, C2sNotifySubKind, C2sNotifySubOpcode, C2sOnNotifyString,
     C2sPlayerSelectResult, C2sTeamCmd, MasterPrenticeChild, MasterPrenticeMapEntry,
     MasterPrenticeNode, MasterPrenticePendingEntry, S2cFriendRelationGroup,
-    S2cFriendRelationMember, S2cFriendRelationSync, S2cMasterPrenticeSync, S2cNotifyBig,
-    S2cPlayerShowChat, S2cServerGateMessageSync, S2cSystemMessageFormat2, S2cSystemMessageParam,
-    S2cSystemMessageText, S2cTeamMemberPos, S2cTeamSnapshotMember, S2cTeamSync, S2cTeamSyncEvent,
-    TeamSubCmd,
+    S2cFriendRelationMember, S2cFriendRelationSync, S2cMailOperation, S2cMasterPrenticeSync,
+    S2cNotifyBig, S2cPlayerShowChat, S2cServerGateMessageSync, S2cSystemMessageFormat2,
+    S2cSystemMessageParam, S2cSystemMessageText, S2cTeamMemberPos, S2cTeamSnapshotMember,
+    S2cTeamSync, S2cTeamSyncEvent, TeamSubCmd,
 };

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use jx2_data::utf8_to_tcvn3;
-use jx2_protocol::{C2sMailOperation, ClientPacket};
+use jx2_protocol::{C2sMailOperation, ClientPacket, S2cMailOperation};
 
 use crate::view::{
     MailActionError, MailActionRequest, MailAttachmentItemView, MailBodyView, MailBoxKind,
@@ -26,7 +26,7 @@ pub const MAX_MAIL_TITLE_TCVN3_BYTES: usize = 64;
 pub const MAX_MAIL_CONTENT_TCVN3_BYTES: usize = 1024;
 
 /// `S2C 0xa6 sub 1` — result of sending a mail (`z_unpacked.exe 0x004edaee`).
-// TODO(FEAT-23-STAGE2): promote to typed `S2cMailOperation` in `jx2-protocol` and feed via `GameSession`.
+// TODO(FEAT-17-12): feed S2cMailEvent::from_wire into MailStore via GameSession.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct S2cMailSendResult {
     pub recipient: String,
@@ -105,6 +105,57 @@ pub enum S2cMailEvent {
     NewMailAnnounce(S2cNewMailAnnounce),
     TakeOutAttachmentResult(S2cTakeOutAttachmentResult),
     DeleteMailResult(S2cDeleteMailResult),
+}
+
+impl S2cMailEvent {
+    /// Converts a decoded `S2C 0xa6` wire packet into a `MailStore` event where layout is verified.
+    // TODO(FEAT-17-12): wire into `GameSession` and decode inner `0x455900`/`0x455b40` body/list records.
+    #[must_use]
+    pub fn from_wire(op: &S2cMailOperation) -> Option<Self> {
+        match op {
+            S2cMailOperation::SendResult {
+                recipient,
+                result,
+                mail_guid_lo,
+                mail_guid_hi,
+            } => Some(Self::SendMailResult(S2cMailSendResult {
+                recipient: recipient.clone(),
+                result: *result,
+                mail_guid_lo: *mail_guid_lo,
+                mail_guid_hi: *mail_guid_hi,
+            })),
+            S2cMailOperation::NewMailAnnounce { sender } => {
+                Some(Self::NewMailAnnounce(S2cNewMailAnnounce {
+                    sender: sender.clone(),
+                }))
+            }
+            S2cMailOperation::TakeOutAttachmentResult {
+                item_or_sender,
+                result,
+                mail_guid_lo,
+                mail_guid_hi,
+            } => Some(Self::TakeOutAttachmentResult(S2cTakeOutAttachmentResult {
+                item_or_sender: item_or_sender.clone(),
+                result: *result,
+                mail_guid_lo: *mail_guid_lo,
+                mail_guid_hi: *mail_guid_hi,
+            })),
+            S2cMailOperation::DeleteMailResult {
+                info,
+                result,
+                mail_guid_lo,
+                mail_guid_hi,
+            } => Some(Self::DeleteMailResult(S2cDeleteMailResult {
+                info: info.clone(),
+                result: *result,
+                mail_guid_lo: *mail_guid_lo,
+                mail_guid_hi: *mail_guid_hi,
+            })),
+            S2cMailOperation::MailBodyRaw { .. }
+            | S2cMailOperation::MailListRaw { .. }
+            | S2cMailOperation::NoOp { .. } => None,
+        }
+    }
 }
 
 /// Authoritative client store for inbox/outbox summaries, open mail bodies, attachments, and `C2S 0x69` intents.

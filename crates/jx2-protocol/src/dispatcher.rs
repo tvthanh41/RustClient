@@ -61,9 +61,9 @@ use crate::s2c_remaining::{
 use crate::social::{
     C2sActCdkGetAward, C2sActiveCode, C2sInteractiveApply, C2sInteractiveClean,
     C2sInteractiveReply, C2sMailOperation, C2sMasterPrentice, C2sNotifyEnvelope, C2sOnNotifyString,
-    C2sPlayerSelectResult, C2sTeamCmd, S2cFriendRelationSync, S2cMasterPrenticeSync, S2cNotifyBig,
-    S2cPlayerShowChat, S2cServerGateMessageSync, S2cSystemMessageFormat2, S2cSystemMessageParam,
-    S2cSystemMessageText, S2cTeamSync,
+    C2sPlayerSelectResult, C2sTeamCmd, S2cFriendRelationSync, S2cMailOperation,
+    S2cMasterPrenticeSync, S2cNotifyBig, S2cPlayerShowChat, S2cServerGateMessageSync,
+    S2cSystemMessageFormat2, S2cSystemMessageParam, S2cSystemMessageText, S2cTeamSync,
 };
 
 /// Thống kê lưu lượng điều phối gói tin mạng
@@ -154,6 +154,7 @@ pub enum ServerPacket {
     TeamSync(S2cTeamSync),
     FriendRelationSync(Box<S2cFriendRelationSync>),
     MasterPrenticeSync(Box<S2cMasterPrenticeSync>),
+    MailOperation(Box<S2cMailOperation>),
     PlayerPkSync(S2cPlayerPkSync),
     NpcTagValueSync(S2cNpcTagValueSync),
     NpcTongSync(S2cNpcTongSync),
@@ -267,6 +268,7 @@ impl ServerPacket {
             Self::TeamSync(p) => p.opcode(),
             Self::FriendRelationSync(p) => p.opcode(),
             Self::MasterPrenticeSync(p) => p.opcode(),
+            Self::MailOperation(p) => p.opcode(),
             Self::PlayerPkSync(p) => p.opcode(),
             Self::NpcTagValueSync(p) => p.opcode(),
             Self::NpcTongSync(p) => p.opcode(),
@@ -404,6 +406,7 @@ impl EncodePacket for ServerPacket {
             Self::TeamSync(p) => p.encode(writer),
             Self::FriendRelationSync(p) => p.encode(writer),
             Self::MasterPrenticeSync(p) => p.encode(writer),
+            Self::MailOperation(p) => p.encode(writer),
             Self::PlayerPkSync(p) => p.encode(writer),
             Self::NpcTagValueSync(p) => p.encode(writer),
             Self::NpcTongSync(p) => p.encode(writer),
@@ -971,6 +974,8 @@ impl ProtocolDispatcher {
                 .map(|p| ServerPacket::FriendRelationSync(Box::new(p))),
             Ok(S2cOpcode::MasterPrenticeSync) => S2cMasterPrenticeSync::decode(&mut reader)
                 .map(|p| ServerPacket::MasterPrenticeSync(Box::new(p))),
+            Ok(S2cOpcode::MailOperation) => S2cMailOperation::decode(&mut reader)
+                .map(|p| ServerPacket::MailOperation(Box::new(p))),
             Ok(S2cOpcode::PlayerPkSync) => {
                 S2cPlayerPkSync::decode(&mut reader).map(ServerPacket::PlayerPkSync)
             }
@@ -1113,14 +1118,6 @@ impl ProtocolDispatcher {
                 | S2cOpcode::ActiveS2c0xab
                 | S2cOpcode::ActiveS2c0xac,
             ) => S2cActiveOpaquePacket::decode(&mut reader).map(ServerPacket::ActiveOpaque),
-            Ok(_) => {
-                // Opcode đã đăng ký trong bảng S2cOpcode nhưng chưa có parser cụ thể
-                self.stats.unknown_s2c_opcodes += 1;
-                Ok(ServerPacket::RawUnknown {
-                    opcode: opcode_byte,
-                    payload: Bytes::copy_from_slice(&raw[1..total_frame_len]),
-                })
-            }
             Err(_) => {
                 // Opcode hoàn toàn chưa có trong bảng
                 self.stats.unknown_s2c_opcodes += 1;
