@@ -6,7 +6,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use jx2_app::config::{AppConfig, WindowMode};
 use jx2_app::window::AppWindow;
@@ -25,6 +25,7 @@ use jx2_screens::host::{
 use jx2_screens::install_root::{load_login_catalog, InstallRoot};
 use jx2_screens::options::LiveSettingsSink;
 use jx2_screens::role_preview::RolePreviewRenderer;
+use jx2_screens::screenshot::{screenshot_dir, write_screenshot_png};
 use jx2_screens::{TerrainStreamingMode, WorldGpuRenderer};
 use jx2_text::font::FontSet;
 use jx2_ui::render::{
@@ -74,6 +75,8 @@ struct ActiveWindow {
     surface_size: (u32, u32),
     modifiers: ModifiersState,
     last_ime_state: Option<(RectI, bool)>,
+    cap_path: String,
+    install_root_dir: PathBuf,
 }
 
 enum FrameDrawLists {
@@ -194,6 +197,7 @@ impl ScreenApp {
             config.title = "Archive Layout Preview".into();
         }
         let paint_fps = config.paint_fps;
+        let cap_path = config.cap_path.clone();
         let render_config = RenderConfig {
             prerender_ground: config.prerender_ground,
             max_batched_quad_count: RenderConfig::default().max_batched_quad_count,
@@ -287,6 +291,8 @@ impl ScreenApp {
             surface_size,
             modifiers: ModifiersState::empty(),
             last_ime_state: None,
+            cap_path,
+            install_root_dir: install_root.root_dir().to_path_buf(),
         })
     }
 
@@ -829,11 +835,31 @@ impl ApplicationHandler for ScreenApp {
                                 }
                             };
                         let t_present = Instant::now();
-                        // TODO(FEAT-02-04-03): replace with capture_texture_rgba + write_screenshot_png in TASK-02-04-03
                         if active.host.take_screenshot_request() {
-                            tracing::info!(
-                                "PrintScreen hook triggered (PNG capture wired in TASK-02-04-03)"
-                            );
+                            let size = frame.texture.size();
+                            let dir = screenshot_dir(&active.install_root_dir, &active.cap_path);
+                            let unix_secs = SystemTime::now()
+                                .duration_since(UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_secs();
+                            match active
+                                .context
+                                .capture_texture_rgba(&frame.texture, size.width, size.height)
+                                .and_then(|rgba| {
+                                    write_screenshot_png(
+                                        &dir,
+                                        unix_secs,
+                                        size.width,
+                                        size.height,
+                                        &rgba,
+                                    )
+                                    .map_err(|e| jx2_render::RenderError::Screenshot(e.to_string()))
+                                }) {
+                                Ok(path) => {
+                                    tracing::info!(path = %path.display(), "saved screenshot")
+                                }
+                                Err(err) => tracing::warn!(%err, "screenshot capture failed"),
+                            }
                         }
                         active.context.queue().present(frame);
                         let present = t_present.elapsed();

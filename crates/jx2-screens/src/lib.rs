@@ -14,6 +14,7 @@ pub mod npc_dialog_panel;
 pub mod options;
 pub mod role_preview;
 pub mod role_select;
+pub mod screenshot;
 pub mod script_bridge;
 mod world_map;
 pub mod world_map_runtime;
