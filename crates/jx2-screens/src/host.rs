@@ -45,6 +45,7 @@ use crate::connect_info::{
 };
 use crate::equip_shop_panel;
 use crate::game_transport::{GameServerTransport, GameTransportEvent};
+use crate::loading::{KUiLoadingState, LEGACY_LOADING_HASH};
 use crate::login::{
     bind_legacy_login_bg_widgets, bind_legacy_login_widgets, bind_legacy_realm_select_widgets,
     is_login_hash, is_realm_select_hash, login_layout, select_legacy_login_bg,
@@ -3257,6 +3258,7 @@ pub struct ScreenHost {
     role_ui_config_path: Option<PathBuf>,
     shared_npc_res: std::sync::OnceLock<Arc<NpcResRegistry>>,
     exit_requested: bool,
+    loading: KUiLoadingState,
 }
 
 impl ScreenHost {
@@ -3285,7 +3287,20 @@ impl ScreenHost {
             role_ui_config_path: None,
             shared_npc_res: std::sync::OnceLock::new(),
             exit_requested: false,
+            loading: KUiLoadingState::default(),
         }
+    }
+
+    /// Returns the `KUiLoading` map-transition overlay state.
+    #[must_use]
+    pub fn loading_state(&self) -> &KUiLoadingState {
+        &self.loading
+    }
+
+    /// Returns `true` while the `KUiLoading` overlay is active.
+    #[must_use]
+    pub fn is_loading_screen_visible(&self) -> bool {
+        self.loading.active
     }
 
     /// Returns the session-wide shared `NpcResRegistry`, loading it from `vfs` at most once.
@@ -12882,6 +12897,25 @@ impl ScreenHost {
                                 })
                             })
                             .unwrap_or_else(|| WorldMpsCoord::new_2d(0, 0));
+                    if world.map_runtime.active_map_id() != Some(subworld_id) {
+                        self.loading.begin_map_transition(subworld_id, "");
+                        if !self
+                            .shell
+                            .screens()
+                            .iter()
+                            .any(|s| s.hash == LEGACY_LOADING_HASH)
+                            && self.shell.open_full(LEGACY_LOADING_HASH, false, false)
+                        {
+                            if let Some(screen) = self
+                                .shell
+                                .screens()
+                                .iter()
+                                .find(|s| s.hash == LEGACY_LOADING_HASH)
+                            {
+                                self.loading.load_tips_from_screen(screen);
+                            }
+                        }
+                    }
                     let _ = world.map_runtime.load_map_if_changed(
                         vfs_ref,
                         subworld_id,
@@ -12926,6 +12960,32 @@ impl ScreenHost {
             }
 
             world.last_render_frame = Some(frame);
+
+            if self.loading.active {
+                self.loading.tick(dt_ms);
+                if let Some(screen) = self
+                    .shell
+                    .screens_mut()
+                    .iter_mut()
+                    .find(|s| s.hash == LEGACY_LOADING_HASH)
+                {
+                    self.loading.sync_widgets(screen);
+                }
+                if world.map_runtime.active_map_id() == Some(subworld_id)
+                    && world.map_runtime.region_grid().is_some()
+                {
+                    self.loading.complete();
+                    if let Some(id) = self
+                        .shell
+                        .screens()
+                        .iter()
+                        .find(|s| s.hash == LEGACY_LOADING_HASH)
+                        .map(|s| s.id)
+                    {
+                        let _ = self.shell.close(id);
+                    }
+                }
+            }
 
             if let Some(local_mps) = local_player_mps(&world.session) {
                 let _ = world.map_runtime.update_focus_regions(
