@@ -37,9 +37,6 @@ fn wndjigsaw_alias_and_2d_variants_parse() {
     }
 
     for excluded in [
-        "WndModel",
-        "WndModel_Dice",
-        "WndEffect",
         "KWndTypeManager",
         "KWndHelpCenterData",
         "KWndDefaultHelpResponder",

@@ -44,7 +44,10 @@ pub use menus::{
     DropDownListModel, DropDownListSpec, PopupButtonMenuModel, PopupButtonMenuSpec, PopupMenuItem,
     TreeListModel, TreeListSpec, TreeNode,
 };
-pub use model_view::{model_view_spec, ModelViewSpec, ModelViewState};
+pub use model_view::{
+    effect_view_spec, model_view_spec, EffectViewSpec, EffectViewState, ModelViewSpec,
+    ModelViewState,
+};
 pub use object_matrix::{matrix_cells, matrix_spec, MatrixCell, MatrixGeometry, MatrixSpec};
 pub use page_set::{page_spec, PageSetModel, PageSpec};
 pub use progress::{progress_spec, progress_state_from_props, ProgressSpec, ProgressState};

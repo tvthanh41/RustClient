@@ -360,6 +360,10 @@ pub enum WndClass {
     WndChessBoard,
     /// Pure-2D chess info container (`KWndChessInfo`).
     WndChessInfo,
+    /// 3D UI preview widgets (`KWndModel`, `KWndModel_Dice`, `KWndEffect`). See docs/evidence/cosmetics-dds-spr-and-3d-ui-preview-contract.md (§6).
+    WndModel,
+    WndModelDice,
+    WndEffect,
     /// Lớp không nhận diện được — giữ nguyên tên gốc để không mất dữ liệu.
     Unknown(Arc<str>),
 }
@@ -422,6 +426,9 @@ impl WndClass {
             "wndinvisibleboundaryimage" => Self::WndInvisibleBoundaryImage,
             "wndchessboard" => Self::WndChessBoard,
             "wndchessinfo" => Self::WndChessInfo,
+            "wndmodel" => Self::WndModel,
+            "wndmodel_dice" => Self::WndModelDice,
+            "wndeffect" => Self::WndEffect,
             _ => Self::Unknown(Arc::from(trimmed)),
         }
     }
@@ -482,6 +489,9 @@ impl WndClass {
             Self::WndInvisibleBoundaryImage => "WndInvisibleBoundaryImage",
             Self::WndChessBoard => "WndChessBoard",
             Self::WndChessInfo => "WndChessInfo",
+            Self::WndModel => "WndModel",
+            Self::WndModelDice => "WndModel_Dice",
+            Self::WndEffect => "WndEffect",
             Self::Unknown(name) => name,
         }
     }
