@@ -203,12 +203,12 @@ fn relay_list_ready_auto_emits_fetch_relay_list_for_roster_and_boards() {
         &mut session,
         S2cNewTongHandler::RelayListReady {
             list_kind: 5,
-            list_id: 0x1234,
+            list_id: 0xdead_beef,
         },
     );
     assert!(session.drain_outbound_packets().is_empty());
 
-    // Guild member emits 11-byte C2S 0x48 sub 0x06 for list_kind 1..=6 | 8 | 9 only.
+    // Guild member emits 11-byte C2S 0x48 sub 0x06 for list_kind 1..=6 | 8..=11.
     bind_player(&mut session, 1001, "MemberA", 0x5555, "Alpha");
     let _ = session.drain_outbound_packets();
 
@@ -228,7 +228,7 @@ fn relay_list_ready_auto_emits_fetch_relay_list_for_roster_and_boards() {
         vec![0x48, 0x0a, 0x00, 0x00, 0x00, 0x06, 0x05, 0x34, 0x12, 0x00, 0x00]
     );
 
-    for kind in [1u8, 6, 8, 9] {
+    for kind in [1u8, 6, 8, 9, 10, 11] {
         feed_new_tong(
             &mut session,
             S2cNewTongHandler::RelayListReady {
@@ -247,7 +247,7 @@ fn relay_list_ready_auto_emits_fetch_relay_list_for_roster_and_boards() {
         );
     }
 
-    for ignored_kind in [0u8, 7, 10, 11] {
+    for ignored_kind in [0u8, 7, 12] {
         feed_new_tong(
             &mut session,
             S2cNewTongHandler::RelayListReady {

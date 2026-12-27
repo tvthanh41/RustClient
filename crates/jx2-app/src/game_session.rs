@@ -5683,14 +5683,14 @@ impl GameSession {
                         }
                         jx2_social::GuildMembershipEffect::None => {}
                     }
+                    // Drain queued RelayListReady entries (`0x62` sub `0x08`, `0x005a46c0`) unconditionally
+                    // so non-guild entries cannot linger; emit `C2S 0x48` sub `0x06` only when `in_guild`.
+                    let pending = self.guild.take_pending_relay_lists();
                     if in_guild {
-                        if let S2cNewTongHandler::RelayListReady { list_kind, list_id } = p {
-                            if matches!(*list_kind, 1..=6 | 8 | 9) {
+                        for (list_kind, list_id) in pending {
+                            if matches!(list_kind, 1..=6 | 8..=11) {
                                 self.outbound_packets.push(ClientPacket::NewTongHandler(
-                                    C2sNewTongHandler::FetchRelayList {
-                                        list_kind: *list_kind,
-                                        list_id: *list_id,
-                                    },
+                                    C2sNewTongHandler::FetchRelayList { list_kind, list_id },
                                 ));
                             }
                         }
