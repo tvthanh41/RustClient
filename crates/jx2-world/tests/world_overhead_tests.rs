@@ -843,6 +843,7 @@ fn health_descriptor_clamps_and_styles_boundaries() {
         show_all_name: false,
         selected_target: None,
         show_non_boss_life_percent: false,
+        ..OverheadDisplayOptions::default()
     };
     assert!(build_overhead(&world, dead_player_key, &cam, &palette, &no_player_toggles).is_none());
 

@@ -4437,6 +4437,36 @@ impl GameSession {
         Some(target_riding)
     }
 
+    /// Sets run/walk mode with wire sync (`Switch("run", 0|1)`).
+    /// See docs/evidence/lua-4-runtime-shortcuts-and-script-host-commands.md §5.
+    pub fn set_run_mode_synced(&mut self, running: bool) -> Option<bool> {
+        let key = self.sim.world.local_player?;
+        let cur = self.sim.world.get(key)?.run_mode;
+        if cur == running {
+            return Some(cur);
+        }
+        self.toggle_run_mode()
+    }
+
+    /// Sets sit/stand mode with wire sync (`Switch("sit", 0|1)`).
+    pub fn set_sit_mode(&mut self, sitting: bool) -> bool {
+        if self.sit_requested == sitting {
+            return self.sit_requested;
+        }
+        self.toggle_sit()
+    }
+
+    /// Sets mounted/dismounted state with wire sync (`Switch("horse", 0|1)`).
+    pub fn set_mount_mode(&mut self, mounted: bool) -> Option<bool> {
+        let key = self.sim.world.local_player?;
+        let actor = self.sim.world.get(key)?;
+        let riding = actor.equipment.is_riding || (actor.entity_flags & 0x2 != 0);
+        if riding == mounted {
+            return Some(riding);
+        }
+        self.toggle_mount()
+    }
+
     /// Returns `(progress_0_to_1, label)` for `KUiGatherProgress` (`0x004ab9fd..0x004aba5b`).
     pub fn gather_progress(&self) -> Option<(f32, String)> {
         let ch = self.mount_channel?;

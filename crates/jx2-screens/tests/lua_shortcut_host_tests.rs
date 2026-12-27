@@ -1316,3 +1316,158 @@ fn role_ui_config_script_auto_saves_and_falls_back_to_shortcuts_ini() {
         .windows(b"F10".len())
         .any(|w| w == b"F10"));
 }
+
+#[test]
+fn open_targets_and_switch_toggle_mode_semantics_work_in_screen_host() {
+    const LEGACY_CHAT_HASH: u32 = 0x181b_ce67;
+    const CHAT_HASH: u32 = 0x4A58_350C;
+    const STALL_MANAGE_HASH: u32 = 0x4A58_3511;
+
+    fn run_script(host: &mut ScreenHost, script: &str, now_ms: u32) -> ShellResult {
+        let ini = format!("[ScriptAuto]\nVersion=5\n0=AddCommand(\"F12\", \"\", \"{script}\")\n");
+        assert!(host.apply_shortcut_ini(&ini).unwrap());
+        press_key(host, KeyCode::F12, now_ms, &FixedMetrics { per_char: 8 })
+    }
+
+    fn chat_edit_state(host: &ScreenHost) -> (String, bool) {
+        for screen in host.shell().screens() {
+            if matches!(screen.hash, LEGACY_CHAT_HASH | CHAT_HASH) {
+                if let Some(id) = screen
+                    .tree
+                    .find("InputEdit")
+                    .or_else(|| screen.tree.find("ChatInputEdit"))
+                {
+                    return (screen.edit_value(id), screen.edits().focused() == Some(id));
+                }
+            }
+        }
+        (String::new(), false)
+    }
+
+    let vfs = item_vfs();
+
+    // Open("chat") focuses chat edit.
+    let mut chat_host = world_host(&vfs);
+    assert!(!chat_host.shell().has_focused_edit());
+    assert!(run_script(&mut chat_host, "Open([[chat]])", 10).consumed);
+    let (_, focused) = chat_edit_state(&chat_host);
+    assert!(focused, "Open(chat) must focus chat edit");
+
+    // Open("gmconsole") prefills "?gm " in chat edit.
+    let mut gm_host = world_host(&vfs);
+    assert!(run_script(&mut gm_host, "Open([[gmconsole]])", 10).consumed);
+    let (text, focused) = chat_edit_state(&gm_host);
+    assert_eq!(text, "?gm ");
+    assert!(focused, "Open(gmconsole) must focus chat edit");
+
+    // Open("stall") toggles stall manage panel.
+    let mut stall_host = world_host(&vfs);
+    assert!(!screen_hashes(&stall_host).contains(&STALL_MANAGE_HASH));
+    assert!(run_script(&mut stall_host, "Open([[stall]])", 10).consumed);
+    assert!(screen_hashes(&stall_host).contains(&STALL_MANAGE_HASH));
+    assert!(run_script(&mut stall_host, "Open([[stall]])", 20).consumed);
+    assert!(!screen_hashes(&stall_host).contains(&STALL_MANAGE_HASH));
+
+    // Open("trade") and Open("storage") emit gated system notices when unavailable.
+    let mut gate_host = world_host(&vfs);
+    assert!(run_script(&mut gate_host, "Open([[trade]])", 10).consumed);
+    assert!(run_script(&mut gate_host, "Open([[storage]])", 20).consumed);
+    let messages: Vec<String> = gate_host
+        .world_session()
+        .unwrap()
+        .chat_view()
+        .messages
+        .into_iter()
+        .map(|m| m.text)
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|t| t.contains("Select a player to trade with.")),
+        "expected trade gate system notice, got {messages:?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|t| t.contains("Storage is only available at a storage NPC.")),
+        "expected storage gate system notice, got {messages:?}"
+    );
+
+    // SwitchToggle mode semantics for overhead, host flags, and trade_auto_reject.
+    let mut sw_host = world_host(&vfs);
+    for (target, initial, read) in [
+        ("showplayermana", true, 0usize),
+        ("showplayernumber", true, 1),
+        ("switch", false, 2),
+        ("combat", false, 3),
+        ("showplayername", true, 4),
+        ("showplayerlife", true, 5),
+        ("trade", false, 6),
+    ] {
+        let read_val = |host: &ScreenHost| -> bool {
+            match read {
+                0 => host.overhead_display_options().unwrap().show_player_mana,
+                1 => host.overhead_display_options().unwrap().show_player_number,
+                2 => host.switch_assist_enabled(),
+                3 => host.combat_stance_enabled(),
+                4 => host.overhead_display_options().unwrap().show_player_name,
+                5 => host.overhead_display_options().unwrap().show_player_life,
+                6 => host.world_session().unwrap().trade_auto_reject(),
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!(read_val(&sw_host), initial, "{target} initial");
+
+        let off_script = format!("Switch([[{target}]], 0)");
+        assert!(run_script(&mut sw_host, &off_script, 100).consumed);
+        assert!(!read_val(&sw_host), "{target} after mode 0");
+
+        assert!(run_script(&mut sw_host, &off_script, 110).consumed);
+        assert!(
+            !read_val(&sw_host),
+            "{target} stays false after repeated mode 0"
+        );
+
+        let on_script = format!("Switch([[{target}]], 1)");
+        assert!(run_script(&mut sw_host, &on_script, 120).consumed);
+        assert!(read_val(&sw_host), "{target} after mode 1");
+
+        let toggle_script = format!("Switch([[{target}]])");
+        assert!(run_script(&mut sw_host, &toggle_script, 130).consumed);
+        assert!(
+            !read_val(&sw_host),
+            "{target} toggled to false after None mode"
+        );
+
+        assert!(run_script(&mut sw_host, &toggle_script, 140).consumed);
+        assert!(
+            read_val(&sw_host),
+            "{target} toggled to true after None mode"
+        );
+    }
+
+    // Switch("pk") stays owned by TASK-18-09 (explicit mode 2 must not be collapsed by next_bool).
+    let mut pk_host = world_host(&vfs);
+    feed_s2c(
+        &mut pk_host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 100,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    let _ = pk_host
+        .world_session_mut()
+        .unwrap()
+        .drain_outbound_packets();
+    assert!(run_script(&mut pk_host, "Switch([[pk]], 2)", 200).consumed);
+    let outbound = pk_host
+        .world_session_mut()
+        .unwrap()
+        .drain_outbound_packets();
+    assert_eq!(
+        outbound,
+        vec![ClientPacket::Pk(C2sPkCommand::switch_mode(2, 0))]
+    );
+}
