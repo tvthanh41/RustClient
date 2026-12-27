@@ -1,8 +1,7 @@
-use bytes::Bytes;
 use jx2_protocol::opcode::{s2c_protocol_size, s2c_spec_for_opcode, G_N_S2C_PROTOCOL_SIZE};
 use jx2_protocol::{
     inspect_s2c_frame_len, validate_s2c_frame, PacketLengthSpec, ProtocolDispatcher, ProtocolError,
-    S2cOpcode, ServerPacket,
+    S2cActiveOpaquePacket, S2cOpcode, S2cSpecialCaseFrame, S2cUnusedNullSlot, ServerPacket,
 };
 
 #[test]
@@ -183,12 +182,23 @@ fn table_only_s2c_opcodes_validate_and_dispatch_as_raw_unknown() {
         raw[0] = op;
         assert_eq!(validate_s2c_frame(&raw), Ok(len));
         assert_eq!(inspect_s2c_frame_len(&raw), Ok(len));
-        match dispatcher.decode_s2c(&raw).unwrap() {
-            ServerPacket::RawUnknown { opcode, payload } => {
-                assert_eq!(opcode, op);
-                assert_eq!(payload, Bytes::copy_from_slice(&raw[1..]));
-            }
-            other => panic!("opcode {op:#04x}: expected RawUnknown, got {other:?}"),
+        if op == 0x3c {
+            assert_eq!(
+                dispatcher.decode_s2c(&raw).unwrap(),
+                ServerPacket::SpecialCaseFrame(S2cSpecialCaseFrame {
+                    opcode: op,
+                    payload: raw[1..].to_vec(),
+                })
+            );
+        } else {
+            assert_eq!(
+                dispatcher.decode_s2c(&raw).unwrap(),
+                ServerPacket::ActiveOpaque(S2cActiveOpaquePacket {
+                    opcode: op,
+                    is_variable: false,
+                    payload: raw[1..].to_vec(),
+                })
+            );
         }
     }
 
@@ -199,17 +209,24 @@ fn table_only_s2c_opcodes_validate_and_dispatch_as_raw_unknown() {
         raw[1..5].copy_from_slice(&8u32.to_le_bytes());
         assert_eq!(validate_s2c_frame(&raw), Ok(9));
         assert_eq!(inspect_s2c_frame_len(&raw), Ok(9));
-        match dispatcher.decode_s2c(&raw).unwrap() {
-            ServerPacket::RawUnknown { opcode, payload } => {
-                assert_eq!(opcode, op);
-                assert_eq!(payload.len(), 8);
-            }
-            other => panic!("opcode {op:#04x}: expected RawUnknown, got {other:?}"),
-        }
+        assert_eq!(
+            dispatcher.decode_s2c(&raw).unwrap(),
+            ServerPacket::UnusedNullSlot(S2cUnusedNullSlot {
+                opcode: op,
+                payload: raw[5..].to_vec(),
+            })
+        );
     }
 
-    assert_eq!(dispatcher.stats().unknown_s2c_opcodes, 10);
+    assert_eq!(dispatcher.stats().unknown_s2c_opcodes, 0);
     assert_eq!(dispatcher.stats().error_count, 0);
+
+    assert_eq!(dispatcher.decode_s2c(&[]), Err(ProtocolError::EmptyPacket));
+    assert_eq!(
+        dispatcher.decode_s2c(&[0xe6; 5]),
+        Err(ProtocolError::UnknownS2cOpcode(0xe6))
+    );
+    assert_eq!(dispatcher.stats().error_count, 2);
 }
 
 #[test]

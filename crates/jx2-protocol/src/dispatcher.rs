@@ -55,6 +55,9 @@ use crate::quest::{
     C2sRandomTaskCallBack, S2cGTaskNotify, S2cGTaskStateSync, S2cSubsystemDataSync,
     S2cSyncTaskValue, S2cTaskProgressPacked, S2cTaskProgressText,
 };
+use crate::s2c_remaining::{
+    S2cActiveOpaquePacket, S2cBinaryNoOp, S2cSpecialCaseFrame, S2cTimerStateSync, S2cUnusedNullSlot,
+};
 use crate::social::{
     C2sActCdkGetAward, C2sActiveCode, C2sInteractiveApply, C2sInteractiveClean,
     C2sInteractiveReply, C2sMailOperation, C2sMasterPrentice, C2sNotifyEnvelope, C2sOnNotifyString,
@@ -191,6 +194,11 @@ pub enum ServerPacket {
     IbShopSortListSync(S2cIbShopSortListSync),
     OpenIbShopSync(S2cOpenIbShopSync),
     IbShopPageSync(S2cIbShopPageSync),
+    UnusedNullSlot(S2cUnusedNullSlot),
+    BinaryNoOp(S2cBinaryNoOp),
+    SpecialCaseFrame(S2cSpecialCaseFrame),
+    TimerStateSync(S2cTimerStateSync),
+    ActiveOpaque(S2cActiveOpaquePacket),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -299,6 +307,11 @@ impl ServerPacket {
             Self::IbShopSortListSync(p) => p.opcode(),
             Self::OpenIbShopSync(p) => p.opcode(),
             Self::IbShopPageSync(p) => p.opcode(),
+            Self::UnusedNullSlot(p) => p.opcode(),
+            Self::BinaryNoOp(p) => p.opcode(),
+            Self::SpecialCaseFrame(p) => p.opcode(),
+            Self::TimerStateSync(p) => p.opcode(),
+            Self::ActiveOpaque(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -431,6 +444,11 @@ impl EncodePacket for ServerPacket {
             Self::IbShopSortListSync(p) => p.encode(writer),
             Self::OpenIbShopSync(p) => p.encode(writer),
             Self::IbShopPageSync(p) => p.encode(writer),
+            Self::UnusedNullSlot(p) => p.encode(writer),
+            Self::BinaryNoOp(p) => p.encode(writer),
+            Self::SpecialCaseFrame(p) => p.encode(writer),
+            Self::TimerStateSync(p) => p.encode(writer),
+            Self::ActiveOpaque(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -1031,6 +1049,70 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::IbShopPageSync) => {
                 S2cIbShopPageSync::decode(&mut reader).map(ServerPacket::IbShopPageSync)
             }
+            Ok(
+                S2cOpcode::UnusedNullSlot0x3f
+                | S2cOpcode::UnusedNullSlot0x5a
+                | S2cOpcode::UnusedNullSlot0x6f,
+            ) => S2cUnusedNullSlot::decode(&mut reader).map(ServerPacket::UnusedNullSlot),
+            Ok(S2cOpcode::BinaryNoOp0x6b) => {
+                S2cBinaryNoOp::decode(&mut reader).map(ServerPacket::BinaryNoOp)
+            }
+            Ok(S2cOpcode::SpecialCase0x3c | S2cOpcode::SpecialCase0x8a) => {
+                S2cSpecialCaseFrame::decode(&mut reader).map(ServerPacket::SpecialCaseFrame)
+            }
+            Ok(S2cOpcode::TimerStateSync0x7b | S2cOpcode::TimerStateSync0x97) => {
+                S2cTimerStateSync::decode(&mut reader).map(ServerPacket::TimerStateSync)
+            }
+            Ok(
+                S2cOpcode::ActiveS2c0x30
+                | S2cOpcode::ActiveS2c0x49
+                | S2cOpcode::ActiveS2c0x4e
+                | S2cOpcode::InteractiveRequest
+                | S2cOpcode::InteractiveResponse
+                | S2cOpcode::InteractiveCleanSync
+                | S2cOpcode::ActiveS2c0x56
+                | S2cOpcode::ActiveS2c0x57
+                | S2cOpcode::ActiveS2c0x5c
+                | S2cOpcode::ActiveS2c0x5f
+                | S2cOpcode::Unverified0x61
+                | S2cOpcode::Unverified0x63
+                | S2cOpcode::Unverified0x68
+                | S2cOpcode::Unverified0x72
+                | S2cOpcode::Unverified0x73
+                | S2cOpcode::ActiveS2c0x77
+                | S2cOpcode::ActiveS2c0x79
+                | S2cOpcode::InteractiveFlagSync
+                | S2cOpcode::ActiveS2c0x83
+                | S2cOpcode::ActiveS2c0x84
+                | S2cOpcode::ActiveS2c0x85
+                | S2cOpcode::ActiveS2c0x86
+                | S2cOpcode::ActiveS2c0x8b
+                | S2cOpcode::ActiveS2c0x8c
+                | S2cOpcode::ActiveS2c0x8e
+                | S2cOpcode::ActiveS2c0x8f
+                | S2cOpcode::ActiveS2c0x90
+                | S2cOpcode::ActiveS2c0x91
+                | S2cOpcode::ActiveS2c0x93
+                | S2cOpcode::ActiveS2c0x94
+                | S2cOpcode::ActiveS2c0x95
+                | S2cOpcode::ActiveS2c0x96
+                | S2cOpcode::ActiveS2c0x99
+                | S2cOpcode::ActiveS2c0x9a
+                | S2cOpcode::ActiveS2c0x9c
+                | S2cOpcode::ActiveS2c0x9e
+                | S2cOpcode::ActiveS2c0x9f
+                | S2cOpcode::ActiveS2c0xa0
+                | S2cOpcode::ActiveS2c0xa1
+                | S2cOpcode::ActiveS2c0xa2
+                | S2cOpcode::ActiveS2c0xa3
+                | S2cOpcode::ActiveS2c0xa5
+                | S2cOpcode::ActiveS2c0xa7
+                | S2cOpcode::ActiveS2c0xa8
+                | S2cOpcode::ActiveS2c0xa9
+                | S2cOpcode::ActiveS2c0xaa
+                | S2cOpcode::ActiveS2c0xab
+                | S2cOpcode::ActiveS2c0xac,
+            ) => S2cActiveOpaquePacket::decode(&mut reader).map(ServerPacket::ActiveOpaque),
             Ok(_) => {
                 // Opcode đã đăng ký trong bảng S2cOpcode nhưng chưa có parser cụ thể
                 self.stats.unknown_s2c_opcodes += 1;
