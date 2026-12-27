@@ -981,25 +981,52 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
         .iter()
         .any(|p| matches!(p, ClientPacket::ViewEquip(v) if v.target_npc_id == 9002)));
     click_widget(&mut host, LEGACY_PARADE_ITEM_HASH, "eft", &mut now_ms);
-    let draw_parade_left = host.draw_list(now_ms, &metrics);
-    assert!(
-        draw_parade_left
-            .texts()
-            .any(|t| t.text.contains("Target #9002:") && t.text.contains("(yaw 7)")),
-        "ParadeItem [eft] (z左转_a.spr) must turn left to yaw 7"
-    );
+    {
+        let parade = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_PARADE_ITEM_HASH)
+            .expect("ParadeItem screen open");
+        let role_img = parade
+            .tree
+            .widget(parade.tree.find("RoleImg").expect("RoleImg widget"))
+            .unwrap();
+        assert_eq!(
+            role_img.props.get_text("_PreviewYaw").as_deref(),
+            Some("7"),
+            "ParadeItem [eft] must turn left to _PreviewYaw 7"
+        );
+    }
     click_widget(&mut host, LEGACY_PARADE_ITEM_HASH, "left", &mut now_ms);
+    {
+        let parade = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_PARADE_ITEM_HASH)
+            .expect("ParadeItem screen open");
+        let role_img = parade
+            .tree
+            .widget(parade.tree.find("RoleImg").expect("RoleImg widget"))
+            .unwrap();
+        assert_eq!(role_img.props.get_text("_PreviewYaw").as_deref(), Some("0"));
+        let head = parade
+            .tree
+            .widget(parade.tree.find("head").expect("head widget"))
+            .unwrap();
+        assert_eq!(head.class, jx2_ui::WndClass::WndObjectBox);
+        let name = parade
+            .tree
+            .widget(parade.tree.find("Name").expect("Name widget"))
+            .unwrap();
+        assert_eq!(name.class, jx2_ui::WndClass::WndText);
+    }
     let draw_parade_right = host.draw_list(now_ms, &metrics);
-    assert!(
-        draw_parade_right
-            .texts()
-            .any(|t| t.text.contains("Target #9002:") && t.text.contains("(yaw 0)")),
-        "ParadeItem [left] (y右转_a.spr) must turn right back to yaw 0"
-    );
-    assert!(
-        draw_parade_right.texts().any(|t| t.text.contains("blob=")),
-        "ParadeItem overlay must render save_blob_len"
-    );
+    assert!(!draw_parade_right.texts().any(|t| t.text.contains("blob=")));
+    assert!(!draw_parade_right
+        .texts()
+        .any(|t| t.text.contains("Target #9002:")));
     click_widget(&mut host, LEGACY_PARADE_ITEM_HASH, "Close", &mut now_ms);
 
     host.handle_input(

@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 163 | 117 | 0 | 46 |
+| 163 | 118 | 0 | 45 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -124,7 +124,7 @@
 | [TASK-15-34-01](Task-15-34-01.md) | Fix `COUNTDOWN_DIALOG_HASH` Collision & Wire `KUiCountDown` (`0x9d31_33c1`) in `npc_dialog_panel.rs` and `host.rs` (`Origin: R-05A`) | [ ] Planned | [TASK-10-15-02](../FEAT-10/Task-10-15-02.md), [TASK-10-15-03](../FEAT-10/Task-10-15-03.md), [TASK-15-32](Task-15-32.md) |
 | [TASK-15-34-02](Task-15-34-02.md) | Replace Synthetic `alerts.rs` (`KUiFollowInfo*`) with Real Shipped PAK Layouts (`0x9910_4a54`, `0xd89b_d846`, `0xc772_07d1`) (`Origin: R-05A`) | [ ] Planned | [TASK-15-29-01](Task-15-29-01.md), [TASK-15-34-01](Task-15-34-01.md) |
 | [TASK-15-34-03](Task-15-34-03.md) | Replace Synthetic `help.rs` (`KUiHelper/2/Trusteeship/Cdkey`) with Real Shipped PAK Layouts (`0xba19_49a7`, `0xf8f5_17a8`, `0x97e4_70c1`, `0x7cb7_808d`) (`Origin: R-05A`) | [ ] Planned | [TASK-15-33-01](Task-15-33-01.md), [TASK-15-34-02](Task-15-34-02.md) |
-| [TASK-15-35-01](Task-15-35-01.md) | Replace synthetic overlay on `parade_item.rs` with real `0x6900_0935` `WndObjectBox` equip slots, icons & tooltips (`Origin: R-05A`) | [ ] Planned | [TASK-10-17-02](../FEAT-10/Task-10-17-02.md), [TASK-15-27-02](Task-15-27-02.md) |
+| [TASK-15-35-01](Task-15-35-01.md) | Replace synthetic overlay on `parade_item.rs` with real `0x6900_0935` `WndObjectBox` equip slots, icons & tooltips (`Origin: R-05A`) | [x] Completed | [TASK-10-17-02](../FEAT-10/Task-10-17-02.md), [TASK-15-27-02](Task-15-27-02.md) |
 | [TASK-15-35-02](Task-15-35-02.md) | Replace synthetic overlay on `friends.rs` with native `0x701d_2957` `MemberList` `WndList` & `FriendScroll` `WndScrollBar` (`Origin: R-05A`) | [x] Completed | [TASK-15-27-02](Task-15-27-02.md) |
 | [TASK-15-35-03](Task-15-35-03.md) | Replace synthetic overlay on `mail.rs`, compose `InBox`/`OutBox`/`MailList`/`Mail` sub-layouts & bind `WndEdit` compose fields (`Origin: R-05A`) | [ ] Planned | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-10-17-02](../FEAT-10/Task-10-17-02.md) |
 | [TASK-15-36-01](Task-15-36-01.md) | Replace synthetic overlays on `crafting.rs` with real PAK widgets & fix `BaguaCompose` (`0x14f2_0c20`) (`Origin: R-05A`) | [ ] Planned | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-10-17-02](../FEAT-10/Task-10-17-02.md) |

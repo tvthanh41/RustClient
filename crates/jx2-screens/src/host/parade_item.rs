@@ -3,21 +3,19 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
+use jx2_app::{GameSession, GameSessionParityExt};
 use jx2_item::ROOM_PARADE_EQUIP;
 use jx2_protocol::C2sViewEquip;
-use jx2_ui::render::{append_solid_box, PakSpriteSource};
+use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
-use jx2_ui::{parse_layout, DrawList, LayoutDoc, OpenScreen, PointI, RectI, UiAction};
+use jx2_ui::{parse_layout, LayoutDoc, OpenScreen, RawValue, UiAction, WidgetFlags, WndClass};
 use jx2_vfs::PakArchive;
 use jx2_world::NpcKind;
 
 use crate::host::enhance::prepare_legacy_parity_doc;
-use crate::host::meridian::push_overlay_text;
 use crate::host::trade::set_text_prop;
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{set_widget_button, strip_missing_sprites};
-use crate::role_select::{panel_clip_rect, prepend_panel_background};
 use crate::script_bridge::OpenTarget;
 
 pub const LEGACY_PARADE_ITEM_HASH: u32 = 0x6900_0935; // \ui\第三版\看对方玩家装备.ini
@@ -36,11 +34,51 @@ const PARADE_ITEM_PANEL_INI: &[u8] = b"\
 [BtnNextTarget]\n._WndType=WndLabeledBtn\n._Parent=MainHead\nLeft=16\nTop=412\nWidth=140\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Next Player\n\
 [BtnInspect]\n._WndType=WndLabeledBtn\n._Parent=MainHead\nLeft=170\nTop=412\nWidth=140\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=View Equip\n";
 
+// Real `0x6900_0935` maps 19 main slots (`WndWindow` in INI) + 5 underwear slots (`obj_24..obj_28`).
+const PARADE_EQUIP_SLOTS: &[(usize, &str)] = &[
+    (0, "head"),
+    (1, "body"),
+    (2, "weapon"),
+    (3, "foot"),
+    (4, "ring1"),
+    (5, "ring2"),
+    (6, "headgear"),
+    (7, "cloth"),
+    (8, "pants"),
+    (9, "book"),
+    (10, "horse"),
+    (11, "great_book"),
+    (17, "cape"),
+    (18, "badge"),
+    (19, "shoe"),
+    (20, "tokens"),
+    (21, "ornament_cap"),
+    (22, "ornament_cloth"),
+    (23, "ornament_foot"),
+    (24, "obj_24"),
+    (25, "obj_25"),
+    (26, "obj_26"),
+    (27, "obj_27"),
+    (28, "obj_28"),
+];
+
+// `0x6900_0935` omits `._WndType` on these label sections, so DawnUI defaults them to `WndWindow`.
+const PARADE_TEXT_FIELDS: &[&str] = &[
+    "Name",
+    "Level",
+    "Reputation",
+    "Faction",
+    "MateName",
+    "WinRate",
+    "PKValue",
+    "WorldRank",
+    "Title",
+];
+
 #[derive(Debug, Default)]
 pub(crate) struct ParadeItemUiState {
     target_npc_id: Option<u32>,
     preview_yaw_step: u8,
-    save_blob_len: usize,
     status_banner: Option<String>,
 }
 
@@ -114,6 +152,22 @@ impl ParadeItemUiState {
         if screen.tree.find("left").is_some() {
             set_widget_button(screen, "left", Some(SCRIPT_PARADE_TURN_RIGHT));
         }
+        for &(_, slot_name) in PARADE_EQUIP_SLOTS {
+            if let Some(id) = screen.tree.find(slot_name) {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.class = WndClass::WndObjectBox;
+                    w.flags.insert(WidgetFlags::INTERACTIVE);
+                    w.flags.remove(WidgetFlags::DUMMY);
+                }
+            }
+        }
+        for &field in PARADE_TEXT_FIELDS {
+            if let Some(id) = screen.tree.find(field) {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.class = WndClass::WndText;
+                }
+            }
+        }
         strip_missing_sprites(screen, |hash| {
             crate::host::sprite_exists_in_pak(pak_source, hash)
         });
@@ -134,6 +188,66 @@ impl ParadeItemUiState {
         set_text_prop(screen, "Name", name);
         set_text_prop(screen, "Level", &level);
         set_text_prop(screen, "Reputation", &rep);
+        if let Some(id) = screen.tree.find("RoleImg") {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.props.insert(
+                    "_PreviewYaw",
+                    RawValue::text(self.preview_yaw_step.to_string()),
+                );
+            }
+        }
+        if let Some(id) = screen.tree.find("Title") {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.props.insert(
+                    "$Tip",
+                    RawValue::text(self.status_banner.as_deref().unwrap_or("")),
+                );
+            }
+        }
+    }
+
+    /// Populates real `0x6900_0935` `WndObjectBox` slots with `.spr` icons and `$Tip` names from `ROOM_PARADE_EQUIP`.
+    fn sync_equip_slots(
+        &self,
+        screen: &mut OpenScreen,
+        session: &GameSession,
+        pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    ) {
+        let view = session
+            .inventory()
+            .and_then(|inv| inv.room_view(ROOM_PARADE_EQUIP));
+        for &(slot_idx, slot_name) in PARADE_EQUIP_SLOTS {
+            let Some(slot_id) = screen.tree.find(slot_name) else {
+                continue;
+            };
+            let placed = view
+                .as_ref()
+                .and_then(|v| v.cells.get(slot_idx).copied().flatten());
+            let Some(w) = screen.tree.widget_mut(slot_id) else {
+                continue;
+            };
+            let Some(placed) = placed else {
+                w.props.insert("Image", RawValue::text(""));
+                w.props.insert("$Tip", RawValue::text(""));
+                continue;
+            };
+            let template = session.item_catalog().and_then(|c| c.get(placed.item.key));
+            let name = template
+                .map(|t| t.name().to_owned())
+                .unwrap_or_else(|| format!("Item #{}", placed.item.id));
+            w.props.insert("$Tip", RawValue::text(name));
+            // `WndObjectBox` renders `Image` via `is_sprite_class`; skip missing PAK sprites to avoid magenta quads.
+            if let Some(path) = template
+                .and_then(|t| t.resource_path())
+                .filter(|p| !p.is_empty())
+                .filter(|p| crate::host::sprite_exists_in_pak(pak_source, jx2_vfs::hash_bytes(p)))
+            {
+                w.props.insert("Image", RawValue::raw(path.to_vec()));
+                w.props.insert("Strentch", RawValue::text("1"));
+            } else {
+                w.props.insert("Image", RawValue::text(""));
+            }
+        }
     }
 }
 
@@ -196,6 +310,7 @@ impl ParityScreenModule for ParadeItemUiState {
                     .find(|s| Self::is_own_screen_hash(s.hash))
                 {
                     self.sync_target_labels(screen, ctx.session);
+                    self.sync_equip_slots(screen, ctx.session, ctx.pak_source);
                 }
                 return true;
             }
@@ -228,6 +343,7 @@ impl ParityScreenModule for ParadeItemUiState {
             {
                 self.bind_parade_widgets(screen, ctx.pak_source);
                 self.sync_target_labels(screen, ctx.session);
+                self.sync_equip_slots(screen, ctx.session, ctx.pak_source);
             }
         }
         true
@@ -244,10 +360,40 @@ impl ParityScreenModule for ParadeItemUiState {
             }
             SCRIPT_PARADE_TURN_LEFT => {
                 self.preview_yaw_step = self.preview_yaw_step.wrapping_sub(1) % 8;
+                for screen in ctx
+                    .shell
+                    .screens_mut()
+                    .iter_mut()
+                    .filter(|s| Self::is_own_screen_hash(s.hash))
+                {
+                    if let Some(id) = screen.tree.find("RoleImg") {
+                        if let Some(w) = screen.tree.widget_mut(id) {
+                            w.props.insert(
+                                "_PreviewYaw",
+                                RawValue::text(self.preview_yaw_step.to_string()),
+                            );
+                        }
+                    }
+                }
                 true
             }
             SCRIPT_PARADE_TURN_RIGHT => {
                 self.preview_yaw_step = self.preview_yaw_step.wrapping_add(1) % 8;
+                for screen in ctx
+                    .shell
+                    .screens_mut()
+                    .iter_mut()
+                    .filter(|s| Self::is_own_screen_hash(s.hash))
+                {
+                    if let Some(id) = screen.tree.find("RoleImg") {
+                        if let Some(w) = screen.tree.widget_mut(id) {
+                            w.props.insert(
+                                "_PreviewYaw",
+                                RawValue::text(self.preview_yaw_step.to_string()),
+                            );
+                        }
+                    }
+                }
                 true
             }
             SCRIPT_PARADE_NEXT_TARGET => {
@@ -276,16 +422,6 @@ impl ParityScreenModule for ParadeItemUiState {
         }
     }
 
-    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, _ctx: &mut ParityModuleCtx<'_>) -> bool {
-        match event {
-            ParityS2cEvent::PlayerSaveBlobSync(pkt) if pkt.category == 3 => {
-                self.save_blob_len = pkt.active_slice().len();
-                true
-            }
-            _ => false,
-        }
-    }
-
     fn tick(&mut self, ctx: &mut ParityModuleCtx<'_>, _metrics: &dyn TextMetrics) {
         if let Some(screen) = ctx
             .shell
@@ -294,96 +430,13 @@ impl ParityScreenModule for ParadeItemUiState {
             .find(|s| Self::is_own_screen_hash(s.hash))
         {
             self.sync_target_labels(screen, ctx.session);
-        }
-    }
-
-    fn draw_screen_overlay(
-        &self,
-        screen: &OpenScreen,
-        part: &mut DrawList,
-        viewport: (i32, i32),
-        session: &GameSession,
-        _last_cursor: PointI,
-        _metrics: &dyn TextMetrics,
-    ) {
-        if !Self::is_own_screen_hash(screen.hash) {
-            return;
-        }
-        prepend_panel_background(
-            screen,
-            part,
-            viewport,
-            [20, 24, 34, 240],
-            [136, 154, 184, 255],
-        );
-        let Some((panel_rect, clip)) = panel_clip_rect(screen, viewport) else {
-            return;
-        };
-        let info_rect = RectI::new(
-            panel_rect.x + 16,
-            panel_rect.y + 248,
-            (panel_rect.width - 32).max(160),
-            148,
-        );
-        append_solid_box(
-            part,
-            screen.root,
-            info_rect,
-            [28, 34, 48, 220],
-            [92, 108, 134, 255],
-            clip,
-        );
-
-        let target_line = match self.resolve_target_npc_id(session) {
-            Some(id) => {
-                let name = session
-                    .sim
-                    .world
-                    .get_by_dw_id(id)
-                    .and_then(|key| session.sim.world.get(key))
-                    .map(|e| e.name.as_str())
-                    .unwrap_or("Player");
-                format!("Target #{id}: {name} (yaw {})", self.preview_yaw_step)
-            }
-            None => "Target: (no remote player nearby)".to_owned(),
-        };
-        let equip_count = session
-            .inventory()
-            .and_then(|inv| inv.room_view(ROOM_PARADE_EQUIP))
-            .map_or(0, |view| view.cells.iter().flatten().count());
-        let equip_line = format!(
-            "Inspected equip slots occupied: {equip_count} | blob={}B",
-            self.save_blob_len
-        );
-        let status_line = self
-            .status_banner
-            .clone()
-            .unwrap_or_else(|| "Inspect player equipment via C2S 0x3a".to_owned());
-        for (idx, line) in [target_line, equip_line, status_line].iter().enumerate() {
-            push_overlay_text(
-                part,
-                screen,
-                clip,
-                RectI::new(
-                    info_rect.x + 8,
-                    info_rect.y + 8 + (idx as i32) * 24,
-                    info_rect.width - 16,
-                    18,
-                ),
-                line,
-                if idx == 0 {
-                    [255, 226, 156]
-                } else {
-                    [232, 238, 245]
-                },
-            );
+            self.sync_equip_slots(screen, ctx.session, ctx.pak_source);
         }
     }
 
     fn reset(&mut self) {
         self.target_npc_id = None;
         self.preview_yaw_step = 0;
-        self.save_blob_len = 0;
         self.status_banner = None;
     }
 }
@@ -391,9 +444,11 @@ impl ParityScreenModule for ParadeItemUiState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jx2_protocol::ClientPacket;
-    use jx2_ui::widgets::MemoryClipboard;
-    use jx2_ui::{DawnUiShell, LayoutLoader};
+    use jx2_protocol::{
+        ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync, ServerPacket,
+    };
+    use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
+    use jx2_ui::{DawnUiShell, DrawList, LayoutLoader, PointI};
     use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
     use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
     use std::path::PathBuf;
@@ -465,5 +520,143 @@ mod tests {
             .screens()
             .iter()
             .any(|s| s.hash == PARADE_ITEM_PANEL_HASH));
+    }
+
+    #[test]
+    fn real_pak_parade_item_binds_equip_slots_and_emits_zero_overlay() {
+        let data_dir = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original\data");
+        if !data_dir.is_dir() {
+            return;
+        }
+        let pak_source =
+            crate::host::open_legacy_sprite_source(&data_dir).expect("open_legacy_sprite_source");
+        let client_path = data_dir
+            .parent()
+            .expect("client root directory")
+            .to_path_buf();
+        let mut vfs = VirtualFileSystem::new(&client_path, FindFileMode::PakFirst);
+        for pak_name in ["update_c.pak"]
+            .into_iter()
+            .chain(NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            let archive = PakArchive::open(data_dir.join(pak_name)).expect("open pak");
+            vfs.add_package(archive);
+        }
+        let vfs = Arc::new(vfs);
+        let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+        let mut session = GameSession::new(sim);
+        session
+            .configure_items(&vfs, &jx2_item::default_profile_rooms(), &[])
+            .expect("configure_items");
+
+        let mut key = None;
+        for particular in 1..=200u16 {
+            let candidate = jx2_item::ItemKey {
+                genre: 0,
+                detail: 103,
+                particular,
+            };
+            if session
+                .item_catalog()
+                .and_then(|c| c.get(candidate))
+                .is_some()
+            {
+                key = Some(candidate);
+                break;
+            }
+        }
+        let key = key.expect("head template in catalog");
+        let bytes = ProtocolDispatcher::new()
+            .encode_s2c(&ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+                9101,
+                key.genre,
+                key.detail,
+                key.particular,
+                1,
+                0,
+                ItemGridCoord::new(ROOM_PARADE_EQUIP, 0, 0),
+            ))))
+            .expect("encode ItemSync");
+        assert!(session.feed_network_frame(&bytes));
+
+        let mut state = ParadeItemUiState::default();
+        let mut docs = Vec::new();
+        state.default_layouts(&mut docs);
+        if let Some(source) = &pak_source {
+            state.load_layouts(source.borrow().archives(), &mut docs);
+        }
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        if let Some(source) = &pak_source {
+            shell.set_sprite_dimensions(Box::new(Rc::clone(source)));
+        }
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: pak_source.as_ref(),
+            vfs: Some(&vfs),
+            audio: None,
+            last_cursor: PointI::default(),
+            now_ms: 10,
+        };
+
+        assert!(state.handle_open_target(OpenTarget::ParadeItem, "9002", &mut ctx));
+        let metrics = FixedMetrics { per_char: 7 };
+        state.tick(&mut ctx, &metrics);
+
+        let screen = ctx
+            .shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_PARADE_ITEM_HASH)
+            .expect("0x6900_0935 screen open");
+        let head = screen
+            .tree
+            .widget(screen.tree.find("head").expect("head widget"))
+            .expect("head widget data");
+        assert_eq!(head.class, WndClass::WndObjectBox);
+        let head_tip = head.props.get_text("$Tip").unwrap_or_default();
+        assert!(!head_tip.is_empty(), "head $Tip must be populated");
+        let expected_image_in_pak = ctx
+            .session
+            .item_catalog()
+            .and_then(|c| c.get(key))
+            .and_then(|t| t.resource_path())
+            .filter(|p| !p.is_empty())
+            .is_some_and(|p| {
+                crate::host::sprite_exists_in_pak(pak_source.as_ref(), jx2_vfs::hash_bytes(p))
+            });
+        if expected_image_in_pak {
+            assert!(
+                !head.props.get_bytes("Image").unwrap_or_default().is_empty(),
+                "head Image must be populated when sprite exists in PAK"
+            );
+        }
+        let body = screen
+            .tree
+            .widget(screen.tree.find("body").expect("body widget"))
+            .expect("body widget data");
+        assert_eq!(body.props.get_text("$Tip").as_deref(), Some(""));
+        let name = screen
+            .tree
+            .widget(screen.tree.find("Name").expect("Name widget"))
+            .expect("Name widget data");
+        assert_eq!(name.class, WndClass::WndText);
+        assert!(screen.tree.find("RoleImg").is_some());
+
+        let mut overlay = DrawList::default();
+        state.draw_screen_overlay(
+            screen,
+            &mut overlay,
+            (800, 600),
+            ctx.session,
+            PointI::default(),
+            &metrics,
+        );
+        assert_eq!(overlay.quads().count(), 0);
+        assert_eq!(overlay.texts().count(), 0);
     }
 }
