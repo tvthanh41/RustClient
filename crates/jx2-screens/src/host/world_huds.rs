@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::minimap::{hide_widget, set_widget_button, splice_draw_list};
+use jx2_app::GameSession;
 use jx2_ui::{
     DrawItem, DrawList, LayoutDoc, OpenScreen, RawValue, RectI, SpriteKey, UiQuad, UiTextCmd,
     WidgetFlags, WndClass,
@@ -10,6 +11,10 @@ use jx2_ui::{
 pub const LEGACY_SYSTEM_STATUS_HASH: u32 = 0x3c92_c2b5;
 pub const LEGACY_GATHER_PROGRESS_HASH: u32 = 0xcef6_b2cb;
 pub const LEGACY_INTERACTIVE_BAR_HASH: u32 = 0xf9a4_d907;
+pub const LEGACY_ANTI_ENTHRALLMENT_HASH: u32 = 0x36ef_9c50; // \ui\第三版\防沉迷系统界面.ini
+pub const LEGACY_EQUIP_REPAIR_ALERT_HASH: u32 = 0xc406_d7c3; // \ui\第三版\修理警报.ini
+pub const LEGACY_CARRY_ALERT_HASH: u32 = 0x2be1_a9ab; // \ui\第三版\负重警报.ini
+pub const SCRIPT_ANTI_ENTHRALLMENT_CLICK: &str = "AntiEnthrallmentClick()";
 
 pub const SCRIPT_INTERACTIVE_EXPAND: &str = "InteractiveBarExpand()";
 pub const SCRIPT_INTERACTIVE_UNEXPAND: &str = "InteractiveBarUnexpand()";
@@ -33,6 +38,9 @@ const INTERACTIVE_BAR_REPARENT_SECTIONS: [&str; 2] = ["BntJiaoHu", "ImgEnergyPro
 const INTERACTIVE_BAR_STRIPPED_SECTIONS: [&str; 2] = ["UiConfig", "test"];
 // See docs/evidence/world-entry-huds-and-status-bar-parity.md §4.1.
 const INTERACTIVE_BAR_HIDDEN_WIDGETS: [&str; 2] = ["BntJiaoHu", "BntJiaoHu8"];
+const ANTI_ENTHRALLMENT_BUTTONS: [&str; 3] =
+    ["BtnStatusNormal", "BtnStatusTired", "BtnStatusForbid"];
+const DEFAULT_CARRY_ALERT_TIP: &str = "Hành trang đã đầy, không thể thi triển võ công!";
 const INTERACTIVE_BAR_BOUND_BUTTONS: [(&str, &str); 10] = [
     ("BntJiaoHu1", SCRIPT_INTERACTIVE_TRADE),
     ("BntJiaoHu2", SCRIPT_INTERACTIVE_PARTY),
@@ -184,6 +192,22 @@ pub fn prepare_legacy_interactive_bar_layout(doc: &mut LayoutDoc) {
     relink_layout_parents(doc, "WndMain");
 }
 
+// See docs/evidence/world-entry-huds-and-status-bar-parity.md §3.2-§3.4.
+pub fn prepare_legacy_anti_enthrallment_layout(doc: &mut LayoutDoc) {
+    doc.hash = LEGACY_ANTI_ENTHRALLMENT_HASH;
+    reparent_known_children(doc, "Main", &ANTI_ENTHRALLMENT_BUTTONS);
+}
+
+// See docs/evidence/world-entry-huds-and-status-bar-parity.md §3.3.
+pub fn prepare_legacy_equip_repair_alert_layout(doc: &mut LayoutDoc) {
+    doc.hash = LEGACY_EQUIP_REPAIR_ALERT_HASH;
+}
+
+// See docs/evidence/world-entry-huds-and-status-bar-parity.md §3.4.
+pub fn prepare_legacy_carry_alert_layout(doc: &mut LayoutDoc) {
+    doc.hash = LEGACY_CARRY_ALERT_HASH;
+}
+
 pub fn bind_legacy_system_status_widgets(screen: &mut OpenScreen) {
     if screen.hash != LEGACY_SYSTEM_STATUS_HASH {
         return;
@@ -207,6 +231,55 @@ pub fn bind_legacy_gather_progress_widgets(screen: &mut OpenScreen) {
         }
     }
     if let Some(root) = screen.tree.widget_mut(screen.root) {
+        root.flags.insert(WidgetFlags::HIDDEN);
+    }
+}
+
+// See docs/evidence/world-entry-huds-and-status-bar-parity.md §3.2.
+pub fn bind_legacy_anti_enthrallment_widgets(screen: &mut OpenScreen) {
+    if screen.hash != LEGACY_ANTI_ENTHRALLMENT_HASH {
+        return;
+    }
+    for btn in ANTI_ENTHRALLMENT_BUTTONS {
+        set_widget_button(screen, btn, Some(SCRIPT_ANTI_ENTHRALLMENT_CLICK));
+        if let Some(id) = screen.tree.find(btn) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.remove(WidgetFlags::DISABLED | WidgetFlags::DUMMY);
+                w.flags.insert(WidgetFlags::HIDDEN);
+                w.flags.remove(WidgetFlags::INTERACTIVE);
+            }
+        }
+    }
+    if let Some(root) = screen.tree.widget_mut(screen.root) {
+        root.flags.insert(WidgetFlags::HIDDEN);
+    }
+}
+
+// See docs/evidence/world-entry-huds-and-status-bar-parity.md §3.3.
+pub fn bind_legacy_equip_repair_alert_widgets(screen: &mut OpenScreen) {
+    if screen.hash != LEGACY_EQUIP_REPAIR_ALERT_HASH {
+        return;
+    }
+    if let Some(root) = screen.tree.widget_mut(screen.root) {
+        root.flags.remove(WidgetFlags::DUMMY);
+        root.flags.insert(WidgetFlags::HIDDEN);
+    }
+}
+
+// See docs/evidence/world-entry-huds-and-status-bar-parity.md §3.4.
+pub fn bind_legacy_carry_alert_widgets(screen: &mut OpenScreen) {
+    if screen.hash != LEGACY_CARRY_ALERT_HASH {
+        return;
+    }
+    if let Some(root) = screen.tree.widget_mut(screen.root) {
+        let tip = root
+            .props
+            .get_bytes("Tip")
+            .map(|raw| jx2_text::tcvn3_to_utf8(raw).into_owned())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_CARRY_ALERT_TIP.to_owned());
+        root.props.insert("$Tip", RawValue::text(tip));
+        root.flags.remove(WidgetFlags::DUMMY);
         root.flags.insert(WidgetFlags::HIDDEN);
     }
 }
@@ -393,6 +466,106 @@ pub fn sync_system_status_hud(screen: &mut OpenScreen, realm_name: Option<&str>)
             w.props.insert("$Text", RawValue::text(title));
         }
     }
+}
+
+// See docs/evidence/world-entry-huds-and-status-bar-parity.md §3.2-§3.4.
+#[must_use]
+pub fn local_anti_addiction(session: &GameSession) -> jx2_protocol::AntiAddictionState {
+    session
+        .sim
+        .world
+        .local_player
+        .and_then(|key| session.sim.world.get(key))
+        .map(|ent| ent.player_normal_sync_mirror.anti_addiction)
+        .unwrap_or_default()
+}
+
+#[must_use]
+pub fn anti_enthrallment_stage_message(online_secs: u32) -> &'static str {
+    if online_secs < 10_800 {
+        "Bạn đang ở giai đoạn lành mạnh."
+    } else if online_secs < 18_000 {
+        "Bạn đang ở giai đoạn mệt mỏi, hãy chú ý nghỉ ngơi"
+    } else {
+        "Bạn đang ở giai đoạn không lành mạnh, hãy nhanh chóng rời mạng nghỉ ngơi"
+    }
+}
+
+pub fn sync_anti_enthrallment_hud(screen: &mut OpenScreen, session: &GameSession) {
+    if screen.hash != LEGACY_ANTI_ENTHRALLMENT_HASH {
+        return;
+    }
+    let aa = local_anti_addiction(session);
+    let visible = aa.kind != 0;
+    let active_btn = if aa.value_lo < 10_800 {
+        "BtnStatusNormal"
+    } else if aa.value_lo < 18_000 {
+        "BtnStatusTired"
+    } else {
+        "BtnStatusForbid"
+    };
+    let tip = format!(
+        "Đã Online: {} giờ {} phút\n Rời mạng: {} giờ {} phút",
+        aa.value_lo / 3600,
+        (aa.value_lo % 3600) / 60,
+        aa.value_hi / 3600,
+        (aa.value_hi % 3600) / 60,
+    );
+    if let Some(root) = screen.tree.widget_mut(screen.root) {
+        root.flags.set(WidgetFlags::HIDDEN, !visible);
+        root.props.insert("$Tip", RawValue::text(tip.clone()));
+    }
+    for btn in ANTI_ENTHRALLMENT_BUTTONS {
+        let is_active = visible && btn == active_btn;
+        if let Some(id) = screen.tree.find(btn) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.set(WidgetFlags::HIDDEN, !is_active);
+                w.flags.set(WidgetFlags::INTERACTIVE, is_active);
+                w.props.insert("$Tip", RawValue::text(tip.clone()));
+            }
+        }
+    }
+}
+
+pub fn sync_equip_repair_alert_hud(screen: &mut OpenScreen, session: &GameSession) {
+    if screen.hash != LEGACY_EQUIP_REPAIR_ALERT_HASH {
+        return;
+    }
+    let Some(root) = screen.tree.widget_mut(screen.root) else {
+        return;
+    };
+    let yellow = root.props.get_i32("Yellow").unwrap_or(15);
+    let red = root.props.get_i32("Red").unwrap_or(5);
+    match session.min_equipped_durability_pct() {
+        Some((pct, name)) if pct <= yellow => {
+            let (frame, tip) = if pct <= red {
+                ("1", format!("{name} của bạn sắp hỏng rồi!"))
+            } else {
+                (
+                    "0",
+                    format!("Bạn cảm thấy {name} của bạn có một số vết nứt."),
+                )
+            };
+            root.props.insert("Frame", RawValue::text(frame));
+            root.props.insert("$Tip", RawValue::text(tip));
+            root.flags.remove(WidgetFlags::HIDDEN);
+        }
+        _ => root.flags.insert(WidgetFlags::HIDDEN),
+    }
+}
+
+pub fn sync_carry_alert_hud(screen: &mut OpenScreen, session: &GameSession) {
+    if screen.hash != LEGACY_CARRY_ALERT_HASH {
+        return;
+    }
+    let Some(root) = screen.tree.widget_mut(screen.root) else {
+        return;
+    };
+    let threshold = root.props.get_i32("Percent").unwrap_or(95).max(0) as u32;
+    let visible = session
+        .carry_weight_pct()
+        .is_some_and(|pct| pct >= threshold);
+    root.flags.set(WidgetFlags::HIDDEN, !visible);
 }
 
 fn gather_mask_splice_index(screen: &OpenScreen, part: &DrawList) -> usize {

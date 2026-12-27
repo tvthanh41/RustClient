@@ -17,9 +17,7 @@ use crate::minimap::set_widget_button;
 use crate::role_select::prepend_panel_background;
 use crate::script_bridge::OpenTarget;
 
-// TODO(FEAT-23-STAGE2): replace synthetic placeholder hashes with verified PAK INI hashes.
-pub const LEGACY_CARRY_ALERT_HASH: u32 = 0x710a_3301;
-pub const LEGACY_EQUIP_REPAIR_ALERT_HASH: u32 = 0x710a_3302;
+// TODO(FEAT-23-STAGE2): replace synthetic placeholder hashes with verified PAK INI hashes for LEGACY_FOLLOW_INFO_HASH / LEGACY_COUNTDOWN_HASH.
 pub const LEGACY_FOLLOW_INFO_HASH: u32 = 0x710a_3303;
 pub const LEGACY_COUNTDOWN_HASH: u32 = 0x710a_3304;
 pub(crate) const ALERTS_PANEL_HASH: u32 = 0x4A58_3732;
@@ -101,11 +99,7 @@ impl AlertsUiState {
     fn is_own_screen_hash(hash: u32) -> bool {
         matches!(
             hash,
-            ALERTS_PANEL_HASH
-                | LEGACY_CARRY_ALERT_HASH
-                | LEGACY_EQUIP_REPAIR_ALERT_HASH
-                | LEGACY_FOLLOW_INFO_HASH
-                | LEGACY_COUNTDOWN_HASH
+            ALERTS_PANEL_HASH | LEGACY_FOLLOW_INFO_HASH | LEGACY_COUNTDOWN_HASH
         )
     }
 

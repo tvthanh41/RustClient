@@ -5977,6 +5977,7 @@ impl GameSession {
                 true
             }
             ServerPacket::AntiAddictionSync(p) => {
+                self.sim.apply_decoded_server_packet(&packet);
                 self.parity_s2c_events
                     .push_back(ParityS2cEvent::AntiAddictionSync(*p));
                 true
