@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 163 | 112 | 0 | 51 |
+| 163 | 113 | 0 | 50 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -108,7 +108,7 @@
 | [TASK-15-27-01](Task-15-27-01.md) | Fix KUiInteractiveBar 14-button layout, visibility (BntJiaoHu/BntJiaoHu8/BntJiaoHu9), BtnJXDailyGuide/BntStateChess bindings, and BntJiaoHu10 Help collision | [x] Completed | — |
 | [TASK-15-27-02](Task-15-27-02.md) | Fix KUiInteractiveBar target-player dispatch (BntJiaoHu3 AddFriend, BntJiaoHu5 ViewEquip, BntJiaoHu6 Follow) | [x] Completed | [TASK-15-27-01](Task-15-27-01.md), [TASK-21-19-02](../FEAT-21/Task-21-19-02.md) |
 | [TASK-15-27-03](Task-15-27-03.md) | Render live 18-frame Tinh Lực (ImgEnergyProcess) and recovery timer on KUiInteractiveBar | [x] Completed | [TASK-15-27-02](Task-15-27-02.md), [TASK-21-19-01](../FEAT-21/Task-21-19-01.md) |
-| [TASK-15-28-01](Task-15-28-01.md) | Fix KUiRoleStatus Ico-Exp banked levels, ExpTxt percentage, BtnRank, and Ico-* bar markers | [ ] Planned | [TASK-15-27-03](Task-15-27-03.md) |
+| [TASK-15-28-01](Task-15-28-01.md) | Fix KUiRoleStatus Ico-Exp banked levels, ExpTxt percentage, BtnRank, and Ico-* bar markers | [x] Completed | [TASK-15-27-03](Task-15-27-03.md) |
 | [TASK-15-28-02](Task-15-28-02.md) | Wire KUiRoleStatus VirtualWnd bar-text toggle and bar/buff hover tooltips | [ ] Planned | [TASK-15-28-01](Task-15-28-01.md) |
 | [TASK-15-29-01](Task-15-29-01.md) | Load and spawn PAK-backed KUiAntiEnthrallment, KUiEquipmentRepairAlert, and KUiCarryAlert HUDs on world entry | [ ] Planned | [TASK-15-25](Task-15-25.md), [TASK-15-28-02](Task-15-28-02.md), [TASK-21-19-01](../FEAT-21/Task-21-19-01.md) |
 | [TASK-15-29-02](Task-15-29-02.md) | Load and spawn PAK-backed KUiComposeProgress and KUiNoticeFuncZone HUDs on world entry | [ ] Planned | [TASK-15-29-01](Task-15-29-01.md) |

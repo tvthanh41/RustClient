@@ -11,6 +11,8 @@ use jx2_ui::{
 use jx2_world::LocalStatusDescriptor;
 
 pub const LEGACY_ROLE_STATUS_HASH: u32 = 0x9621_1aae;
+pub const SCRIPT_ROLE_STATUS_RANK: &str = "Open([[rank]])";
+const LOW_VITAL_BLINK_RATIO: f32 = 0.20;
 
 const STRIPPED_SECTIONS: [&str; 3] = ["BtnRank_01", "BtnRank_02", "BtnRank_03"];
 
@@ -74,6 +76,19 @@ pub fn prepare_legacy_role_status_layout(doc: &mut LayoutDoc) {
             if let Some(resolved) = sec.resolved.as_mut() {
                 resolved.insert("._Parent", RawValue::text(normalized));
             }
+        }
+    }
+
+    if let Some(sec) = doc
+        .sections
+        .iter_mut()
+        .find(|s| s.name.eq_ignore_ascii_case("BtnRank"))
+    {
+        // Legacy LoadScheme shifts BtnRank X by (screen_w - 800). See docs/evidence/world-entry-huds-and-status-bar-parity.md.
+        for bag in std::iter::once(&mut sec.explicit).chain(sec.resolved.iter_mut()) {
+            bag.insert("AutoAglin", RawValue::text("1"));
+            bag.insert("XAglinType", RawValue::text("1"));
+            bag.insert("YAglinType", RawValue::text("0"));
         }
     }
 
@@ -192,10 +207,24 @@ pub fn bind_legacy_role_status_widgets(screen: &mut OpenScreen) {
         }
     }
 
-    set_widget_label(screen, "BtnRank", "0");
+    if let Some(root) = screen.tree.widget_mut(screen.root) {
+        if root.flags.contains(WidgetFlags::DUMMY) {
+            root.flags.remove(WidgetFlags::DUMMY);
+            root.flags.insert(WidgetFlags::PENETRABLE);
+        }
+    }
+    if let Some(id) = screen.tree.find("BtnRank") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.flags.insert(WidgetFlags::INTERACTIVE);
+            w.flags.remove(WidgetFlags::DUMMY | WidgetFlags::DISABLED);
+            w.props
+                .insert("Script", RawValue::text(SCRIPT_ROLE_STATUS_RANK));
+        }
+    }
+    set_widget_label(screen, "BtnRank", "?");
 }
 
-pub fn sync_role_status_hud(screen: &mut OpenScreen, session: &GameSession) {
+pub fn sync_role_status_hud(screen: &mut OpenScreen, session: &GameSession, blink_on: bool) {
     if screen.hash != LEGACY_ROLE_STATUS_HASH {
         return;
     }
@@ -226,7 +255,7 @@ pub fn sync_role_status_hud(screen: &mut OpenScreen, session: &GameSession) {
         let _ = write!(buf, "{rank}");
         set_widget_label(screen, "BtnRank", buf.as_str());
     } else {
-        set_widget_label(screen, "BtnRank", "0");
+        set_widget_label(screen, "BtnRank", "?");
     }
 
     let (level, exp) = session.local_experience().unwrap_or((0, 0));
@@ -234,13 +263,49 @@ pub fn sync_role_status_hud(screen: &mut OpenScreen, session: &GameSession) {
     let _ = write!(buf, "{level}");
     set_widget_label(screen, "BtnLevel", buf.as_str());
 
-    let (exp_pct, _) = exp_progress(session);
+    let (banked_levels, exp_pct, _, _) = compute_banked_exp_progress(session);
     buf.clear();
-    let _ = write!(buf, "{exp}");
+    let _ = write!(buf, "{exp}({exp_pct:.2}%)");
     set_widget_text(screen, "ExpTxt", buf.as_str());
     buf.clear();
-    let _ = write!(buf, "{exp_pct}%");
+    let _ = write!(buf, "{banked_levels}");
     set_widget_label(screen, "Ico-Exp", buf.as_str());
+
+    let mut layout_dirty = false;
+    for (bar_name, ico_name, ratio) in [
+        ("Life", "Ico-Life", fill_ratio(hp, max_hp)),
+        ("Mana", "Ico-Mana", fill_ratio(mp, max_mp)),
+        ("Sta", "Ico-Sta", fill_ratio(sta, max_sta)),
+    ] {
+        let Some(bar_id) = screen.tree.find(bar_name) else {
+            continue;
+        };
+        let Some(ico_id) = screen.tree.find(ico_name) else {
+            continue;
+        };
+        let Some(bar) = screen.tree.widget(bar_id) else {
+            continue;
+        };
+        let (bar_x, bar_w) = (bar.local.x, bar.local.width);
+        let fill_edge = (f64::from(bar_w) * f64::from(ratio)).floor() as i32;
+        if let Some(ico) = screen.tree.widget_mut(ico_id) {
+            let base_x = if ico.parent == Some(bar_id) { 0 } else { bar_x };
+            let new_x = base_x + fill_edge - ico.local.width / 2;
+            if ico.local.x != new_x {
+                ico.local.x = new_x;
+                layout_dirty = true;
+            }
+        }
+        let frame = if ratio <= LOW_VITAL_BLINK_RATIO && blink_on {
+            "1"
+        } else {
+            "0"
+        };
+        set_widget_prop_text_if_changed(screen, ico_name, "Frame", frame);
+    }
+    if layout_dirty {
+        screen.tree.reflow();
+    }
 }
 
 fn local_player_rank(session: &GameSession) -> i32 {
@@ -254,15 +319,45 @@ fn local_player_rank(session: &GameSession) -> i32 {
         })
 }
 
-fn exp_progress(session: &GameSession) -> (u8, f32) {
-    let (_, exp) = session.local_experience().unwrap_or((0, 0));
-    let Some(next_exp) = session.local_next_level_exp().filter(|&n| n > 0) else {
-        return (0, 0.0);
+// Iterative banked level-up count and remainder ratio. See docs/evidence/world-entry-huds-and-status-bar-parity.md.
+#[must_use]
+pub fn compute_banked_exp_progress(session: &GameSession) -> (u32, f64, f32, i64) {
+    let Some(entity) = session
+        .sim
+        .world
+        .local_player
+        .and_then(|key| session.sim.world.get(key))
+    else {
+        return (0, 0.0, 0.0, 0);
     };
-    let next_u128 = next_exp as u128;
-    let pct = ((u128::from(exp) * 100) / next_u128).min(100) as u8;
-    let ratio = (exp as f64 / next_exp as f64).clamp(0.0, 1.0) as f32;
-    (pct, ratio)
+    let mut rem_exp = entity.player_normal_sync_mirror.experience;
+    let mut cur_level = entity.level;
+    let reborn_hi = entity.reborn_hi;
+    let mut banked_levels: u32 = 0;
+    let mut cur_next = session
+        .sim
+        .world
+        .level_exp
+        .next_level_exp(cur_level, reborn_hi)
+        .filter(|&n| n > 0)
+        .unwrap_or(0);
+    while cur_next > 0 && rem_exp >= cur_next as u64 {
+        rem_exp -= cur_next as u64;
+        banked_levels = banked_levels.saturating_add(1);
+        cur_level = cur_level.saturating_add(1);
+        cur_next = session
+            .sim
+            .world
+            .level_exp
+            .next_level_exp(cur_level, reborn_hi)
+            .filter(|&n| n > 0)
+            .unwrap_or(0);
+    }
+    if cur_next <= 0 {
+        return (banked_levels, 0.0, 0.0, 0);
+    }
+    let ratio = (rem_exp as f64 / cur_next as f64).clamp(0.0, 1.0);
+    (banked_levels, ratio * 100.0, ratio as f32, cur_next)
 }
 
 fn fill_ratio(cur: i32, max: i32) -> f32 {
@@ -394,7 +489,7 @@ pub fn draw_legacy_role_status_overlay(
                 i32::from(vitals.max_stamina.unwrap_or(0)),
             ),
         ),
-        ("Exp", exp_progress(session).1),
+        ("Exp", compute_banked_exp_progress(session).2),
     ];
 
     let mut overlay = DrawList::default();

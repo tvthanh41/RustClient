@@ -705,7 +705,7 @@ fn assert_role_status_normalized_and_bound(host: &ScreenHost) {
             .props
             .get_text("$Label")
             .as_deref(),
-        Some("0")
+        Some("?")
     );
 }
 
@@ -791,7 +791,20 @@ fn role_status_vitals_binding_and_half_hp_mask_quad() {
             .screens()
             .iter()
             .find(|s| s.hash == LEGACY_ROLE_STATUS_HASH)
-            .unwrap();
+            .expect("role status screen open");
+        let next_exp = host
+            .world_session()
+            .and_then(|s| s.local_next_level_exp())
+            .filter(|&n| n > 0);
+        let expected_exp_txt = next_exp.map_or_else(
+            || "123456(0.00%)".to_owned(),
+            |n| {
+                format!(
+                    "123456({:.2}%)",
+                    (123_456_f64 / n as f64).clamp(0.0, 1.0) * 100.0
+                )
+            },
+        );
         let prop_text = |name: &str, key: &str| {
             let id = screen.tree.find(name).unwrap();
             screen
@@ -806,8 +819,11 @@ fn role_status_vitals_binding_and_half_hp_mask_quad() {
         assert_eq!(prop_text("ManaTxt", "$Text").as_deref(), Some("120/400"));
         assert_eq!(prop_text("StaminaTxt", "$Text").as_deref(), Some("60/100"));
         assert_eq!(prop_text("BtnLevel", "$Label").as_deref(), Some("55"));
-        assert_eq!(prop_text("ExpTxt", "$Text").as_deref(), Some("123456"));
-        assert_eq!(prop_text("Ico-Exp", "$Label").as_deref(), Some("9%"));
+        assert_eq!(
+            prop_text("ExpTxt", "$Text").as_deref(),
+            Some(expected_exp_txt.as_str())
+        );
+        assert_eq!(prop_text("Ico-Exp", "$Label").as_deref(), Some("0"));
 
         let life_id = screen.tree.find("Life").unwrap();
         let life_rect = screen.tree.widget(life_id).unwrap().absolute;
@@ -1346,8 +1362,21 @@ Left=600\r\nTop=0\r\nWidth=150\r\nHeight=170\r\n\
     assert_eq!(mana_1.as_ref(), "120/400");
     assert_eq!(sta_1.as_ref(), "60/100");
     assert_eq!(lvl_1.as_ref(), "42");
-    assert_eq!(exp_1.as_ref(), "98765");
-    assert_eq!(ico_1.as_ref(), "60%");
+    let expected_exp_txt = host
+        .world_session()
+        .and_then(|s| s.local_next_level_exp())
+        .filter(|&n| n > 0)
+        .map_or_else(
+            || "98765(0.00%)".to_owned(),
+            |n| {
+                format!(
+                    "98765({:.2}%)",
+                    (98_765_f64 / n as f64).clamp(0.0, 1.0) * 100.0
+                )
+            },
+        );
+    assert_eq!(exp_1.as_ref(), expected_exp_txt.as_str());
+    assert_eq!(ico_1.as_ref(), "0");
 
     let mm_pos_1 = get_prop_arc(&host, LEGACY_MINIMAP_HASH, "txtScenePos", "$Text");
     let mm_flag_1 = get_prop_arc(&host, LEGACY_MINIMAP_HASH, "txtFlagPos", "$Text");
@@ -1453,7 +1482,7 @@ Left=600\r\nTop=0\r\nWidth=150\r\nHeight=170\r\n\
     );
     assert_eq!(
         get_prop_arc(&reopened, LEGACY_ROLE_STATUS_HASH, "Ico-Exp", "$Label").as_ref(),
-        "60%"
+        "0"
     );
     assert!(
         regional_time_hidden(&reopened),
