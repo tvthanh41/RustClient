@@ -6,8 +6,8 @@ use jx2_app::GameSession;
 use jx2_audio::{AudioEngine, Bus};
 use jx2_protocol::bishop::{route_to_faction, BishopRoleEntry, BISHOP_ROLE_ENTRY_SIZE};
 use jx2_protocol::{
-    ProtocolDispatcher, S2cAntiAddictionSync, S2cCountDownDialog, S2cOpenUiSync, S2cSyncWorld,
-    S2cUiNoticeSync, ServerPacket,
+    ProtocolDispatcher, S2cAntiAddictionSync, S2cCountDownDialog, S2cGTaskNotify, S2cOpenUiSync,
+    S2cPlayerShowChat, S2cSyncWorld, S2cUiNoticeSync, ServerPacket,
 };
 use jx2_screens::bishop_session::{RealmCatalog, RealmEntry, RealmRegion, ServerEndpoint};
 use jx2_screens::connect_info::{
@@ -81,7 +81,7 @@ fn test_host_with_world() -> Option<ScreenHost> {
     }
     let vfs = Arc::new(vfs);
     let shell = DawnUiShell::new(
-        LayoutLoader::from_docs(Vec::new()),
+        LayoutLoader::from_docs(jx2_screens::host::world_item_layouts()),
         (800, 600),
         Box::new(MemoryClipboard::default()),
     );
@@ -178,23 +178,54 @@ fn interactive_bar_binds_all_ten_buttons_and_clears_energy_dummy() {
 }
 
 #[test]
-fn help_and_alerts_modules_open_and_close_via_s2c_open_ui() {
+fn help_alerts_and_bounty_reject_fabricated_open_ui_and_route_doscript_or_gtask() {
     let Some(mut host) = test_host_with_world() else {
         eprintln!("Skipping test: client folder not found");
         return;
     };
+    for ui_id in [1001, 1002, 1003, 0x001a] {
+        assert!(feed_s2c(
+            host.world_session_mut().expect("session"),
+            &ServerPacket::OpenUiSync(S2cOpenUiSync { ui_id, param: 0 }),
+        ));
+    }
+    host.tick(16);
+    assert!(!host.shell().screens().iter().any(|s| s.hash == 0x4A58_3731));
+    assert!(!host.shell().screens().iter().any(|s| s.hash == 0x4A58_3732));
+    assert!(!host.shell().screens().iter().any(|s| s.hash == 0x4A58_3722));
+
     assert!(feed_s2c(
         host.world_session_mut().expect("session"),
-        &ServerPacket::OpenUiSync(S2cOpenUiSync {
-            ui_id: 1001,
-            param: 0,
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(8, 0, "Open(\"help\")")),
+    ));
+    host.tick(24);
+    assert!(host.shell().screens().iter().any(|s| s.hash == 0x4A58_3731));
+
+    assert!(feed_s2c(
+        host.world_session_mut().expect("session"),
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(8, 0, "Open(\"YunBiao\")")),
+    ));
+    host.tick(32);
+    assert!(host.shell().screens().iter().any(|s| s.hash == 0x4A58_3722));
+
+    assert!(feed_s2c(
+        host.world_session_mut().expect("session"),
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(8, 0, "Open(\"YunBiao\")")),
+    ));
+    host.tick(36);
+    assert!(!host.shell().screens().iter().any(|s| s.hash == 0x4A58_3722));
+
+    assert!(feed_s2c(
+        host.world_session_mut().expect("session"),
+        &ServerPacket::GTaskNotify(S2cGTaskNotify {
+            param_a: 1,
+            param_b: 2,
+            param_c: 555,
+            param_d: 0,
         }),
     ));
-    host.tick(16);
-    assert!(
-        host.shell().screens().iter().any(|s| s.hash == 0x4A58_3731),
-        "HelpUiState panel must open on OpenUiSync 1001"
-    );
+    host.tick(40);
+    assert!(host.shell().screens().iter().any(|s| s.hash == 0x4A58_3722));
 
     assert!(feed_s2c(
         host.world_session_mut().expect("session"),
@@ -208,23 +239,10 @@ fn help_and_alerts_modules_open_and_close_via_s2c_open_ui() {
             param2: 2,
         }),
     ));
-    host.tick(24);
+    host.tick(44);
     assert!(
         !host.shell().screens().iter().any(|s| s.hash == 0x4A58_3732),
         "Routine AntiAddictionSync / UiNoticeSync must NOT auto-open AlertsUiState panel"
-    );
-
-    assert!(feed_s2c(
-        host.world_session_mut().expect("session"),
-        &ServerPacket::OpenUiSync(S2cOpenUiSync {
-            ui_id: 1002,
-            param: 0,
-        }),
-    ));
-    host.tick(32);
-    assert!(
-        host.shell().screens().iter().any(|s| s.hash == 0x4A58_3732),
-        "AlertsUiState panel must open on OpenUiSync 1002"
     );
 
     assert!(feed_s2c(

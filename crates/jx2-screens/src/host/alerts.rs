@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
-use jx2_protocol::{C2sCountDownChoice, S2cOpenUiSync, S2cServerGateMessageSync};
+use jx2_protocol::{C2sCountDownChoice, S2cServerGateMessageSync};
 use jx2_text::tcvn3_to_utf8;
 use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
@@ -275,25 +275,6 @@ impl ParityScreenModule for AlertsUiState {
                     self.last_tick_ms = Some(ctx.now_ms);
                     self.message = "Đang đếm ngược 5 giây...".into();
                 }
-                true
-            }
-            _ => false,
-        }
-    }
-
-    fn on_open_ui(&mut self, event: S2cOpenUiSync, ctx: &mut ParityModuleCtx<'_>) -> bool {
-        // TODO(FEAT-23-STAGE2): verify authoritative server S2cOpenUiSync ui_ids for CarryAlert/RepairAlert (1002/1003 are provisional).
-        match event.ui_id {
-            1002 => {
-                self.active_kind = AlertKind::CarryAlert;
-                self.carry_alert_active = true;
-                self.open_panel(ctx);
-                true
-            }
-            1003 => {
-                self.active_kind = AlertKind::EquipmentRepairAlert;
-                self.repair_alert_active = true;
-                self.open_panel(ctx);
                 true
             }
             _ => false,

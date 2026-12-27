@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
-use jx2_protocol::{C2sActCdkGetAward, C2sActiveCode, S2cOpenUiSync};
+use jx2_protocol::{C2sActCdkGetAward, C2sActiveCode};
 use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{parse_layout, DrawList, OpenScreen, PointI, UiAction, WidgetFlags};
@@ -364,16 +364,6 @@ impl ParityScreenModule for HelpUiState {
             }
             _ => false,
         }
-    }
-
-    fn on_open_ui(&mut self, event: S2cOpenUiSync, ctx: &mut ParityModuleCtx<'_>) -> bool {
-        // TODO(FEAT-23-STAGE2): verify authoritative server S2cOpenUiSync ui_id for Helper/Trusteeship/CdKey (1001 is provisional).
-        if event.ui_id == 1001 {
-            self.active_tab = HelpTab::Helper;
-            self.open_panel(ctx);
-            return true;
-        }
-        false
     }
 
     fn on_parity_s2c(&mut self, _event: &ParityS2cEvent, _ctx: &mut ParityModuleCtx<'_>) -> bool {
