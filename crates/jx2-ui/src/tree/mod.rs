@@ -1719,6 +1719,10 @@ fn class_clips(class: &WndClass) -> bool {
             | WndClass::WndScrollTreeList
             | WndClass::WndPage
             | WndClass::WndPageSet
+            | WndClass::WndButtonList
+            | WndClass::WndStackList
+            | WndClass::WndListTong
+            | WndClass::WndMessageListBox
     )
 }
 

@@ -51,11 +51,15 @@ pub fn behavior_for(class: &WndClass) -> Behavior {
         | WndClass::WndImageBg
         | WndClass::WndImageEffect
         | WndClass::WndValueImage
-        | WndClass::WndShadow => Behavior::Image,
-        WndClass::WndMovingImage => Behavior::MovingImage,
+        | WndClass::WndShadow
+        | WndClass::WndShadowMaskValueImage
+        | WndClass::WndPicFrameShadow
+        | WndClass::WndImagePiece
+        | WndClass::WndInvisibleBoundaryImage => Behavior::Image,
+        WndClass::WndMovingImage | WndClass::WndShowAnimate => Behavior::MovingImage,
         WndClass::WndText | WndClass::WndFadeOutText => Behavior::Text,
         WndClass::WndRichText | WndClass::RichTextBox => Behavior::RichText,
-        WndClass::WndPrefixText => Behavior::PrefixText,
+        WndClass::WndPrefixText | WndClass::WndPrefixText32 => Behavior::PrefixText,
         WndClass::WndButton
         | WndClass::WndLabeledBtn
         | WndClass::WndLabeledButton
@@ -73,16 +77,23 @@ pub fn behavior_for(class: &WndClass) -> Behavior {
         | WndClass::WndPopupButtonMenu
         | WndClass::WndTreeList
         | WndClass::WndTreeItem
-        | WndClass::WndScrollTreeList => Behavior::List,
+        | WndClass::WndScrollTreeList
+        | WndClass::WndButtonList
+        | WndClass::WndStackList
+        | WndClass::WndListTong
+        | WndClass::WndMessageListBox => Behavior::List,
         WndClass::WndObjectBox | WndClass::WndObjectMatrix | WndClass::WndRoomMatrix => {
             Behavior::ObjectGrid
         }
         WndClass::WndPageSet => Behavior::PageSet,
         WndClass::WndPage => Behavior::Page,
-        WndClass::Jigsaw | WndClass::Jigsaw2 => Behavior::Jigsaw,
+        WndClass::Jigsaw | WndClass::Jigsaw2 | WndClass::WndJigsawSingle => Behavior::Jigsaw,
         WndClass::WndProcess | WndClass::WndProcessShadowMask => Behavior::Progress,
         WndClass::WndNpcView => Behavior::ModelView,
-        WndClass::WndWindow | WndClass::Unknown(_) => Behavior::Window,
+        WndClass::WndWindow
+        | WndClass::WndChessBoard
+        | WndClass::WndChessInfo
+        | WndClass::Unknown(_) => Behavior::Window,
     }
 }
 

@@ -334,6 +334,32 @@ pub enum WndClass {
     Jigsaw2,
     /// Hộp chữ giàu định dạng (biến thể dữ liệu).
     RichTextBox,
+    /// Single-piece jigsaw widget (`KWndJigsawSingle`). See docs/evidence/kwnd-widget-framework-and-layout-parity.md (§1.1).
+    WndJigsawSingle,
+    /// Pure-2D button list (`KWndButtonList`).
+    WndButtonList,
+    /// Pure-2D stacked list (`KWndStackList`).
+    WndStackList,
+    /// Pure-2D tong/guild list (`KWndListTong`).
+    WndListTong,
+    /// Pure-2D message list box (`KWndMessageListBox`).
+    WndMessageListBox,
+    /// Pure-2D shadow-masked value image (`KWndShadowMaskValueImage`).
+    WndShadowMaskValueImage,
+    /// Pure-2D picture frame shadow (`KWndPicFrameShadow`).
+    WndPicFrameShadow,
+    /// Pure-2D animated sprite showcase (`KWndShowAnimate`).
+    WndShowAnimate,
+    /// Pure-2D 32-char prefix text (`KWndPrefixText32`).
+    WndPrefixText32,
+    /// Pure-2D sliced image piece (`KWndImage_Piece`).
+    WndImagePiece,
+    /// Pure-2D invisible boundary image (`KWndInvisibleBoundaryImage`).
+    WndInvisibleBoundaryImage,
+    /// Pure-2D chess board container (`KWndChessBoard`).
+    WndChessBoard,
+    /// Pure-2D chess info container (`KWndChessInfo`).
+    WndChessInfo,
     /// Lớp không nhận diện được — giữ nguyên tên gốc để không mất dữ liệu.
     Unknown(Arc<str>),
 }
@@ -380,9 +406,22 @@ impl WndClass {
             "wndvalueimage" => Self::WndValueImage,
             "wndshadow" => Self::WndShadow,
             "wndfadeouttext" => Self::WndFadeOutText,
-            "jigsaw" => Self::Jigsaw,
+            "jigsaw" | "wndjigsaw" => Self::Jigsaw,
             "jigsaw2" => Self::Jigsaw2,
             "richtextbox" => Self::RichTextBox,
+            "wndjigsawsingle" | "jigsawsingle" => Self::WndJigsawSingle,
+            "wndbuttonlist" => Self::WndButtonList,
+            "wndstacklist" => Self::WndStackList,
+            "wndlisttong" => Self::WndListTong,
+            "wndmessagelistbox" => Self::WndMessageListBox,
+            "wndshadowmaskvalueimage" => Self::WndShadowMaskValueImage,
+            "wndpicframeshadow" => Self::WndPicFrameShadow,
+            "wndshowanimate" => Self::WndShowAnimate,
+            "wndprefixtext32" => Self::WndPrefixText32,
+            "wndimage_piece" => Self::WndImagePiece,
+            "wndinvisibleboundaryimage" => Self::WndInvisibleBoundaryImage,
+            "wndchessboard" => Self::WndChessBoard,
+            "wndchessinfo" => Self::WndChessInfo,
             _ => Self::Unknown(Arc::from(trimmed)),
         }
     }
@@ -430,6 +469,19 @@ impl WndClass {
             Self::Jigsaw => "Jigsaw",
             Self::Jigsaw2 => "Jigsaw2",
             Self::RichTextBox => "RichTextBox",
+            Self::WndJigsawSingle => "WndJigsawSingle",
+            Self::WndButtonList => "WndButtonList",
+            Self::WndStackList => "WndStackList",
+            Self::WndListTong => "WndListTong",
+            Self::WndMessageListBox => "WndMessageListBox",
+            Self::WndShadowMaskValueImage => "WndShadowMaskValueImage",
+            Self::WndPicFrameShadow => "WndPicFrameShadow",
+            Self::WndShowAnimate => "WndShowAnimate",
+            Self::WndPrefixText32 => "WndPrefixText32",
+            Self::WndImagePiece => "WndImage_Piece",
+            Self::WndInvisibleBoundaryImage => "WndInvisibleBoundaryImage",
+            Self::WndChessBoard => "WndChessBoard",
+            Self::WndChessInfo => "WndChessInfo",
             Self::Unknown(name) => name,
         }
     }

@@ -410,7 +410,9 @@ pub fn measure_node(tree: &mut UiTree, id: WidgetId, available: (i32, i32)) -> (
         }
         if matches!(
             widget.class,
-            crate::layout::WndClass::Jigsaw | crate::layout::WndClass::Jigsaw2
+            crate::layout::WndClass::Jigsaw
+                | crate::layout::WndClass::Jigsaw2
+                | crate::layout::WndClass::WndJigsawSingle
         ) && (desired.0 == 0 || desired.1 == 0)
         {
             let seg = widget
