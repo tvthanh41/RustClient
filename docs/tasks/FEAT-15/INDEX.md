@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 163 | 119 | 0 | 44 |
+| 163 | 120 | 0 | 43 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -127,7 +127,7 @@
 | [TASK-15-35-01](Task-15-35-01.md) | Replace synthetic overlay on `parade_item.rs` with real `0x6900_0935` `WndObjectBox` equip slots, icons & tooltips (`Origin: R-05A`) | [x] Completed | [TASK-10-17-02](../FEAT-10/Task-10-17-02.md), [TASK-15-27-02](Task-15-27-02.md) |
 | [TASK-15-35-02](Task-15-35-02.md) | Replace synthetic overlay on `friends.rs` with native `0x701d_2957` `MemberList` `WndList` & `FriendScroll` `WndScrollBar` (`Origin: R-05A`) | [x] Completed | [TASK-15-27-02](Task-15-27-02.md) |
 | [TASK-15-35-03](Task-15-35-03.md) | Replace synthetic overlay on `mail.rs`, compose `InBox`/`OutBox`/`MailList`/`Mail` sub-layouts & bind `WndEdit` compose fields (`Origin: R-05A`) | [x] Completed | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-10-17-02](../FEAT-10/Task-10-17-02.md) |
-| [TASK-15-36-01](Task-15-36-01.md) | Replace synthetic overlays on `crafting.rs` with real PAK widgets & fix `BaguaCompose` (`0x14f2_0c20`) (`Origin: R-05A`) | [ ] Planned | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-10-17-02](../FEAT-10/Task-10-17-02.md) |
+| [TASK-15-36-01](Task-15-36-01.md) | Replace synthetic overlays on `crafting.rs` with real PAK widgets & fix `BaguaCompose` (`0x14f2_0c20`) (`Origin: R-05A`) | [x] Completed | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-10-17-02](../FEAT-10/Task-10-17-02.md) |
 | [TASK-15-36-02](Task-15-36-02.md) | Replace synthetic overlays on `enhance.rs` with real PAK widgets (`Origin: R-05A`) | [ ] Planned | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-10-17-02](../FEAT-10/Task-10-17-02.md) |
 | [TASK-15-36-03](Task-15-36-03.md) | Replace synthetic overlays & fake action boxes on `collection.rs` with real PAK widgets (`Origin: R-05A`) | [ ] Planned | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-10-17-02](../FEAT-10/Task-10-17-02.md), [TASK-15-35-01](Task-15-35-01.md) |
 | [TASK-15-36-04](Task-15-36-04.md) | Replace synthetic overlays on `left_pearl.rs` & wire `KUiLeftPearlBagFilter` (`0x17b7_46ac`) (`Origin: R-05A`) | [ ] Planned | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-10-17-02](../FEAT-10/Task-10-17-02.md), [TASK-15-36-03](Task-15-36-03.md) |
