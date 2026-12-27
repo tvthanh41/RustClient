@@ -59,7 +59,7 @@ fn decode_terrain_tile(
     if let Ok(data) = vfs.read_file_by_hash(key.path_hash) {
         if let Ok(spr) = SprFile::parse(&data) {
             let frame_idx = (key.frame_index as usize).min(spr.frame_count().saturating_sub(1));
-            if let Ok(decoded) = spr.decode_frame(frame_idx) {
+            if let Ok(decoded) = spr.decode_frame_with_vfs(vfs, frame_idx, None) {
                 if decoded.width > 0 && decoded.height > 0 && !decoded.rgba.is_empty() {
                     return (
                         key,

@@ -235,7 +235,7 @@ pub struct WorldGpuRenderer {
     pending_entity_tex_map: HashMap<u32, (f64, u64, usize)>,
     pending_entity_tex_sorted: Vec<(f64, u64, usize, u32)>,
     effect_3e_cache: LruCacheMap<u32, Arc<Effect3eFile>>,
-    spr_cache: LruCacheMap<u32, SprFile>,
+    spr_cache: LruCacheMap<u32, (SprFile, Option<String>)>,
     spr_frame_cache: LruCacheMap<(u32, usize), CachedSprFrame>,
     mesh_cache: LruCacheMap<u32, Option<Arc<MeshFile>>>,
     ani_cache: LruCacheMap<u32, Option<Arc<AnimationSetFile>>>,
@@ -1431,14 +1431,21 @@ impl WorldGpuRenderer {
             }
             let spr = read_raw_vfs_bytes(vfs, raw_path, spr_hash)
                 .and_then(|bytes| SprFile::parse(&bytes).ok())
-                .filter(|s| s.frame_count() > 0 && !s.is_dds_spr());
+                .filter(|s| s.frame_count() > 0);
             let Some(spr) = spr else {
                 self.note_missing_texture(spr_hash, ".spr load or parse failed");
                 return None;
             };
-            self.spr_cache.insert(spr_hash, spr, self.frame_counter);
+            self.spr_cache.insert(
+                spr_hash,
+                (
+                    spr,
+                    (!raw_path.is_empty()).then(|| decode_gbk_text(raw_path)),
+                ),
+                self.frame_counter,
+            );
         }
-        self.decode_cached_spr_frame(ctx, spr_hash, elapsed_ms, None, 0, 0)
+        self.decode_cached_spr_frame(ctx, vfs, spr_hash, elapsed_ms, None, 0, 0)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1460,15 +1467,20 @@ impl WorldGpuRenderer {
             let spr = read_vfs_gbk(vfs, spr_path)
                 .ok()
                 .and_then(|bytes| SprFile::parse(&bytes).ok())
-                .filter(|s| s.frame_count() > 0 && !s.is_dds_spr());
+                .filter(|s| s.frame_count() > 0);
             let Some(spr) = spr else {
                 self.note_missing_texture(spr_hash, ".3e spr load or parse failed");
                 return None;
             };
-            self.spr_cache.insert(spr_hash, spr, self.frame_counter);
+            self.spr_cache.insert(
+                spr_hash,
+                (spr, Some(spr_path.to_owned())),
+                self.frame_counter,
+            );
         }
         self.decode_cached_spr_frame(
             ctx,
+            vfs,
             spr_hash,
             elapsed_ms,
             Some(tex_fps),
@@ -1477,16 +1489,18 @@ impl WorldGpuRenderer {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn decode_cached_spr_frame(
         &mut self,
         ctx: &GraphicsContext,
+        vfs: &VirtualFileSystem,
         spr_hash: u32,
         elapsed_ms: f32,
         tex_fps: Option<f32>,
         tex_loop: u32,
         effect_duration_ms: u32,
     ) -> Option<CachedSprFrame> {
-        let spr = self.spr_cache.get(&spr_hash, self.frame_counter)?;
+        let (spr, fallback_path) = self.spr_cache.get(&spr_hash, self.frame_counter)?;
         let frame_count = spr.frame_count().max(1);
         // `represent3.dll 0x1001e9ca`: when `tex_fps > 0`, frame step is `spr.interval * tex_fps` ms;
         // when `tex_fps <= 0` (`0x1001e9a8`), use `effect_duration_ms / frame_count`, adding `tex_loop` as start offset.
@@ -1525,7 +1539,8 @@ impl WorldGpuRenderer {
             }
         }
 
-        let Ok(decoded) = spr.decode_frame(frame_idx) else {
+        let Ok(decoded) = spr.decode_frame_with_vfs(vfs, frame_idx, fallback_path.as_deref())
+        else {
             self.note_missing_texture(spr_hash, ".spr frame decode failed");
             return None;
         };
