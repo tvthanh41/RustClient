@@ -1665,7 +1665,8 @@ impl WorldRenderBridge {
                         entity_world_transform_with_offset(entity, instance.scale_pct, offset);
                     let entity_id = u64::from(entity.dw_id);
                     let needs_hand_sockets =
-                        self.hand_socket_targets_scratch.contains(&entity.dw_id);
+                        self.hand_socket_targets_scratch.contains(&entity.dw_id)
+                            || entity.decoded_mantle().is_some();
 
                     match &mut instance.model {
                         EntityVisualModel::PlayerPaperdoll { paperdoll, .. } => {
@@ -1683,6 +1684,17 @@ impl WorldRenderBridge {
                                         read_hand_sockets_from_pose(body, body_pose);
                                 }
                             }
+                            collect_entity_cosmetic_effects(
+                                &self.registry,
+                                world,
+                                key,
+                                entity,
+                                world_transform,
+                                paperdoll.body.as_ref().zip(poses.body.as_ref()),
+                                paperdoll.mount.as_ref().zip(poses.mount.as_ref()),
+                                (socket_hl, socket_hr),
+                                &mut out.decorate_effects,
+                            );
                             out.scene.push_paperdoll_with_poses_pooled(
                                 (SceneLayer::WorldEntity, sort_key, entity_id),
                                 paperdoll,
@@ -1709,6 +1721,17 @@ impl WorldRenderBridge {
                                 (socket_hl, socket_hr) =
                                     read_hand_sockets_from_pose(model, &body_pose);
                             }
+                            collect_entity_cosmetic_effects(
+                                &self.registry,
+                                world,
+                                key,
+                                entity,
+                                world_transform,
+                                Some((model, &body_pose)),
+                                None,
+                                (socket_hl, socket_hr),
+                                &mut out.decorate_effects,
+                            );
                             if let Some(mount_model) = mount {
                                 out.scene.push_model_pooled(
                                     SceneLayer::WorldEntity,
@@ -1739,6 +1762,25 @@ impl WorldRenderBridge {
                             }
                         }
                     }
+                } else {
+                    let default_scale_pct = if entity.kind == NpcKind::Player {
+                        DEFAULT_PLAYER_SCALE_PCT
+                    } else {
+                        DEFAULT_NPC_SCALE_PCT
+                    };
+                    let world_transform =
+                        entity_world_transform_with_offset(entity, default_scale_pct, offset);
+                    collect_entity_cosmetic_effects(
+                        &self.registry,
+                        world,
+                        key,
+                        entity,
+                        world_transform,
+                        None,
+                        None,
+                        (None, None),
+                        &mut out.decorate_effects,
+                    );
                 }
             }
 
@@ -2625,6 +2667,35 @@ fn apply_mps_offset(mps: (i32, i32), offset: (f32, f32)) -> (i32, i32) {
     (mps.0.saturating_add(dx), mps.1.saturating_add(dy))
 }
 
+/// Formats a `DecorateEffectInfo.ini` key for `extra_slots[0..6]` (`0`=`Cap_%d`, `1`=`Cloth_%d`, `2`=`Foot_%d`; `0`/out-of-range -> `None`).
+/// See docs/evidence/cosmetics-dds-spr-and-3d-ui-preview-contract.md §4.1.
+#[must_use]
+pub fn decorate_effect_slot_key(kind: usize, value: u16) -> Option<String> {
+    if value == 0 {
+        return None;
+    }
+    match kind {
+        0 => Some(format!("Cap_{value}")),
+        1 => Some(format!("Cloth_{value}")),
+        2 => Some(format!("Foot_{value}")),
+        _ => None,
+    }
+}
+
+/// Formats a `DecorateEffectInfo.ini` key for `mount_aura` (`Horse_%d` / `Horse_%d_%d`; `aura_id == 0` or `sub_index >= 10` -> `None`).
+/// See docs/evidence/cosmetics-dds-spr-and-3d-ui-preview-contract.md §4.1.
+#[must_use]
+pub fn mount_aura_decorate_key(aura_id: u16, sub_index: usize) -> Option<String> {
+    if aura_id == 0 || sub_index >= 10 {
+        return None;
+    }
+    if sub_index == 0 {
+        Some(format!("Horse_{aura_id}"))
+    } else {
+        Some(format!("Horse_{aura_id}_{sub_index}"))
+    }
+}
+
 type SocketMatrix = [[f32; 4]; 4];
 
 #[inline]
@@ -2745,6 +2816,112 @@ fn collect_overhead_if_visible(
         build_overhead_with_offset(ctx.world, key, ctx.camera, ctx.palette, ctx.options, offset)
     {
         out.push(overlay);
+    }
+}
+
+fn resolve_socket_or_world(
+    model_and_pose: Option<(&Model3D, &SkeletalPose)>,
+    slot_name: &str,
+    fallback_world: [[f32; 4]; 4],
+) -> [[f32; 4]; 4] {
+    let slot = slot_name.trim();
+    if slot.is_empty() {
+        return fallback_world;
+    }
+    model_and_pose
+        .and_then(|(m, pose)| m.socket_world_matrix_from_pose(pose, slot))
+        .unwrap_or(fallback_world)
+}
+
+fn push_decorate_effect_from_registry(
+    registry: &NpcResRegistry,
+    key: &str,
+    entity_dw_id: u32,
+    socket_world: [[f32; 4]; 4],
+    out: &mut Vec<DecorateEffectRenderDescriptor>,
+) -> bool {
+    let Some(entry) = registry.decorate_effect(key) else {
+        return false;
+    };
+    let effect_path = entry.effect_name.trim();
+    if effect_path.is_empty() {
+        return false;
+    }
+    let local = decorate_trans_matrix(entry.trans_scale, entry.trans_rot, entry.trans_translate);
+    out.push(DecorateEffectRenderDescriptor {
+        entity_dw_id,
+        effect_path: effect_path.to_owned(),
+        socket_world_transform: mat4_mul(&local, &socket_world),
+    });
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_entity_cosmetic_effects(
+    registry: &NpcResRegistry,
+    world: &WorldState,
+    key: EntityKey,
+    entity: &WorldEntity,
+    world_transform: [[f32; 4]; 4],
+    body_pose: Option<(&Model3D, &SkeletalPose)>,
+    mount_pose: Option<(&Model3D, &SkeletalPose)>,
+    hand_sockets: (Option<SocketMatrix>, Option<SocketMatrix>),
+    out: &mut Vec<DecorateEffectRenderDescriptor>,
+) {
+    for (idx, &val) in entity.equipment.extra_slots.iter().enumerate() {
+        let Some(section_key) = decorate_effect_slot_key(idx / 2, val) else {
+            continue;
+        };
+        if let Some(entry) = registry.decorate_effect(&section_key) {
+            let socket_world =
+                resolve_socket_or_world(body_pose, &entry.slot_name, world_transform);
+            push_decorate_effect_from_registry(
+                registry,
+                &section_key,
+                entity.dw_id,
+                socket_world,
+                out,
+            );
+        }
+    }
+    if entity.equipment.is_riding {
+        if let Some((_byte_c3, true, aura_id)) = world.mount_aura(key) {
+            for sub_idx in 0..10usize {
+                let Some(section_key) = mount_aura_decorate_key(aura_id, sub_idx) else {
+                    continue;
+                };
+                if let Some(entry) = registry.decorate_effect(&section_key) {
+                    let socket_world = resolve_socket_or_world(
+                        mount_pose.or(body_pose),
+                        &entry.slot_name,
+                        world_transform,
+                    );
+                    push_decorate_effect_from_registry(
+                        registry,
+                        &section_key,
+                        entity.dw_id,
+                        socket_world,
+                        out,
+                    );
+                }
+            }
+        }
+    }
+    if let Some((_res_id, detail_type)) = entity.decoded_mantle() {
+        if let Some(ani) =
+            registry.weapon_effect_active_ani(i32::from(detail_type), entity.equipment.is_riding)
+        {
+            let weapon_socket = hand_sockets.1.or(hand_sockets.0).unwrap_or(world_transform);
+            if !push_decorate_effect_from_registry(registry, ani, entity.dw_id, weapon_socket, out)
+                && ani.to_ascii_lowercase().ends_with(".3e")
+            {
+                out.push(DecorateEffectRenderDescriptor {
+                    entity_dw_id: entity.dw_id,
+                    effect_path: ani.to_owned(),
+                    socket_world_transform: weapon_socket,
+                });
+            }
+        }
     }
 }
 
