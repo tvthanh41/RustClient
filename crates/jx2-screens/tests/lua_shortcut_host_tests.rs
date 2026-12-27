@@ -1471,3 +1471,221 @@ fn open_targets_and_switch_toggle_mode_semantics_work_in_screen_host() {
         vec![ClientPacket::Pk(C2sPkCommand::switch_mode(2, 0))]
     );
 }
+
+#[test]
+fn world_mouse_shortcut_dispatches_on_viewport_and_respects_hud_capture() {
+    let vfs = item_vfs();
+    let metrics = FixedMetrics { per_char: 8 };
+
+    // Custom HUD window at (0,0,220,150) with a Lua `AddCommand` button (`exec_script` path)
+    // and a plain `Open([[items]])` button to verify F4 visibility toggles.
+    let hud_doc = parse_layout(
+        b"[Main]\n\
+          ._WndType=WndWindow\n\
+          Left=0\n\
+          Top=0\n\
+          Width=220\n\
+          Height=150\n\
+          \n\
+          [BtnBindM]\n\
+          ._WndType=WndButton\n\
+          ._Parent=Main\n\
+          Left=10\n\
+          Top=10\n\
+          Width=180\n\
+          Height=28\n\
+          Script=AddCommand(\"MButton\", \"\", \"Open([[items]])\")\n",
+        CUSTOM_SCRIPT_PANEL_HASH,
+    );
+    let mut host = world_host_with_extra(&vfs, Some(hud_doc));
+    feed_s2c(
+        &mut host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 100,
+            region_id: RegionCoord::new(3, 3).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    feed_s2c(
+        &mut host,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id: 1001,
+            sex: u8::from(RoleSex::Male),
+            figure: 0,
+            level: 30,
+            camp: 1,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 100,
+            life: 100,
+            field_27: 100,
+            mana: 100,
+            field_2f: 0,
+            attr_11_raw: 100,
+            field_33: 0,
+            map_x: 3 * 512 + 128,
+            map_y: 3 * 1024 + 128,
+            state_flags: 0x0001,
+            bag_silver: 0,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: "LocalHero".to_owned(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+    );
+    {
+        let session = host.world_session_mut().unwrap();
+        session.sim.world.local_skills.apply_learned_level(1, 1);
+        assert!(session.select_skill(1));
+        let _ = session.drain_outbound_packets();
+    }
+    host.tick(10);
+
+    // Bind `MButton` via widget `exec_script` (`ScriptAction::Run`) on the HUD button.
+    let bind_click = click_at(&mut host, 60.0, 24.0, 20, &metrics);
+    assert!(bind_click.consumed);
+    assert!(host.drain_scripts().is_empty());
+
+    // Also exercise `apply_shortcut_ini` for `MButton`, `Shift + MButton`, `F4`, and default
+    // `LButton`/`RButton` (`apply_shortcut_ini` replaces the active command table).
+    assert!(host
+        .apply_shortcut_ini(
+            "[ScriptAuto]\nVersion=5\n0=AddCommand(\"MButton\", \"\", \"Open([[items]])\")\n1=AddCommand(\"Shift + MButton\", \"\", \"Open([[items]])\")\n2=AddCommand(\"F4\", \"\", \"Open([[items]])\")\n3=AddCommand(\"LButton\", \"\", \"Mouse_Action()\")\n4=AddCommand(\"RButton\", \"\", \"Mouse_Force1()\")\n"
+        )
+        .expect("apply_shortcut_ini"));
+
+    let viewport_pt = (720.0f32, 520.0f32);
+    assert!(
+        !host
+            .shell()
+            .is_input_consumed_at(jx2_ui::PointI::from(viewport_pt)),
+        "chosen viewport point must not be covered by HUD"
+    );
+
+    // 1. World-viewport middle-click triggers bound `Open([[items]])` and opens F4.
+    let m_down_vp = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Middle,
+            logical: viewport_pt,
+        },
+        50,
+        &metrics,
+    );
+    assert!(m_down_vp.consumed);
+    assert_eq!(m_down_vp.opened, Some(F4_INVENTORY_HASH));
+    assert!(screen_hashes(&host).contains(&F4_INVENTORY_HASH));
+
+    // 2. Clicking on an open HUD/panel widget does NOT trigger the mouse shortcut.
+    let f4_root_rect = {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == F4_INVENTORY_HASH)
+            .expect("F4 open");
+        let w = screen.tree.widget(screen.root).expect("F4 root widget");
+        w.absolute
+    };
+    let hud_click_pt = (
+        (f4_root_rect.x + f4_root_rect.width / 2) as f32,
+        (f4_root_rect.y + f4_root_rect.height / 2) as f32,
+    );
+    // Close F4 via F4 hotkey, then middle-click on the persistent custom HUD window -> stays closed.
+    let close_f4 = press_key(&mut host, KeyCode::F4, 60, &metrics);
+    assert_eq!(close_f4.closed, Some(F4_INVENTORY_HASH));
+    assert!(!screen_hashes(&host).contains(&F4_INVENTORY_HASH));
+
+    let m_down_hud = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Middle,
+            logical: (60.0, 24.0),
+        },
+        70,
+        &metrics,
+    );
+    assert!(!screen_hashes(&host).contains(&F4_INVENTORY_HASH));
+    assert_eq!(m_down_hud.opened, None);
+
+    // With F4 open, middle-clicking inside F4's panel must not toggle F4 closed via shortcut.
+    let reopen_f4 = press_key(&mut host, KeyCode::F4, 80, &metrics);
+    assert_eq!(reopen_f4.opened, Some(F4_INVENTORY_HASH));
+    let m_down_f4_panel = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Middle,
+            logical: hud_click_pt,
+        },
+        90,
+        &metrics,
+    );
+    assert_eq!(m_down_f4_panel.closed, None);
+    assert!(screen_hashes(&host).contains(&F4_INVENTORY_HASH));
+    let close_f4_again = press_key(&mut host, KeyCode::F4, 100, &metrics);
+    assert_eq!(close_f4_again.closed, Some(F4_INVENTORY_HASH));
+
+    // 3. Default `LButton` viewport click executes direct viewport action without double-firing
+    // and without running `Open` from mouse shortcuts.
+    let _ = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Left,
+            logical: viewport_pt,
+        },
+        110,
+        &metrics,
+    );
+    let _ = host.handle_input(
+        &InputEvent::MouseUp {
+            button: MouseButton::Left,
+            logical: viewport_pt,
+        },
+        111,
+        &metrics,
+    );
+    assert!(!screen_hashes(&host).contains(&F4_INVENTORY_HASH));
+    let left_packets = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert_eq!(
+        left_packets.len(),
+        1,
+        "default LButton viewport click must emit exactly one action, got {left_packets:?}"
+    );
+    assert!(matches!(left_packets[0], ClientPacket::NpcCommandSync(_)));
+
+    // 4. Default `RButton` viewport click casts right-skill once (no `Mouse_Force1` double-fire).
+    let r_down_vp = host.handle_input(
+        &InputEvent::MouseDown {
+            button: MouseButton::Right,
+            logical: viewport_pt,
+        },
+        120,
+        &metrics,
+    );
+    assert!(r_down_vp.consumed);
+    assert!(!screen_hashes(&host).contains(&F4_INVENTORY_HASH));
+    let right_packets = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert_eq!(
+        right_packets.len(),
+        1,
+        "default RButton viewport click must cast exactly once, got {right_packets:?}"
+    );
+    assert!(matches!(right_packets[0], ClientPacket::NpcCommandSync(_)));
+}

@@ -1,13 +1,13 @@
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use jx2_app::input::Modifiers;
+use jx2_app::input::{Modifiers, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::GameSession;
 use jx2_screens::script_bridge::{
     classify_open_target, classify_switch_target, init_world_shortcuts,
-    init_world_shortcuts_with_vfs, key_event_to_shortcut, try_handle_slash_or_auto_command,
-    OpenTarget, SlashCommandOutcome, SwitchTarget,
+    init_world_shortcuts_with_vfs, key_event_to_shortcut, mouse_event_to_shortcut,
+    try_handle_slash_or_auto_command, OpenTarget, SlashCommandOutcome, SwitchTarget,
 };
 use jx2_script::{ScriptHostCommand, ShortcutKey, ShortcutRegistry};
 use jx2_vfs::{FindFileMode, PakArchive, Vfs, VirtualFileSystem};
@@ -120,8 +120,121 @@ fn key_event_to_shortcut_matches_registry_parse_key_and_rejects_modifiers_and_su
         key_event_to_shortcut(KeyCode::KeyP, mods(false, false, false, true)),
         None
     );
-    assert_eq!(key_event_to_shortcut(KeyCode::BracketLeft, plain), None);
     assert_eq!(key_event_to_shortcut(KeyCode::Other(0), plain), None);
+}
+
+#[test]
+fn key_and_mouse_event_to_shortcut_maps_legacy_vks_and_buttons() {
+    let plain = Modifiers::default();
+
+    let key_cases: &[(KeyCode, u8)] = &[
+        (KeyCode::PrintScreen, 0x2C),
+        (KeyCode::NumpadDecimal, 0x6E),
+        (KeyCode::BracketLeft, 0xDB),
+        (KeyCode::Backslash, 0xDC),
+        (KeyCode::BracketRight, 0xDD),
+        (KeyCode::Quote, 0xDE),
+        (KeyCode::F13, 0x7C),
+        (KeyCode::F14, 0x7D),
+        (KeyCode::F15, 0x7E),
+        (KeyCode::F16, 0x7F),
+        (KeyCode::F17, 0x80),
+        (KeyCode::F18, 0x81),
+        (KeyCode::F19, 0x82),
+        (KeyCode::F20, 0x83),
+        (KeyCode::F21, 0x84),
+        (KeyCode::F22, 0x85),
+        (KeyCode::F23, 0x86),
+        (KeyCode::F24, 0x87),
+    ];
+    for &(code, vk) in key_cases {
+        assert_eq!(
+            key_event_to_shortcut(code, plain),
+            Some(ShortcutKey(u32::from(vk))),
+            "plain VK mismatch for {code:?}"
+        );
+        assert_eq!(
+            key_event_to_shortcut(code, mods(true, true, true, false)),
+            Some(ShortcutKey(
+                ((u32::from(
+                    ShortcutKey::MOD_SHIFT | ShortcutKey::MOD_CTRL | ShortcutKey::MOD_ALT,
+                )) << 16)
+                    | u32::from(vk)
+            )),
+            "modified VK mismatch for {code:?}"
+        );
+        assert_eq!(
+            key_event_to_shortcut(code, mods(false, false, false, true)),
+            None,
+            "super_key must reject {code:?}"
+        );
+    }
+
+    assert_eq!(
+        key_event_to_shortcut(KeyCode::BracketLeft, plain),
+        ShortcutRegistry::parse_key("[").map(Some).unwrap_or(None)
+    );
+    assert_eq!(
+        key_event_to_shortcut(KeyCode::NumpadDecimal, plain),
+        ShortcutRegistry::parse_key("Num.")
+            .map(Some)
+            .unwrap_or(None)
+    );
+
+    let mouse_cases = [
+        (MouseButton::Left, 0x01u32),
+        (MouseButton::Right, 0x02u32),
+        (MouseButton::Middle, 0x04u32),
+    ];
+    let mod_cases = [
+        (mods(false, false, false, false), 0u32),
+        (
+            mods(true, false, false, false),
+            u32::from(ShortcutKey::MOD_SHIFT),
+        ),
+        (
+            mods(false, true, false, false),
+            u32::from(ShortcutKey::MOD_CTRL),
+        ),
+        (
+            mods(false, false, true, false),
+            u32::from(ShortcutKey::MOD_ALT),
+        ),
+        (
+            mods(true, true, true, false),
+            u32::from(ShortcutKey::MOD_SHIFT | ShortcutKey::MOD_CTRL | ShortcutKey::MOD_ALT),
+        ),
+    ];
+    for (button, vk) in mouse_cases {
+        for (m, mod_bits) in mod_cases {
+            assert_eq!(
+                mouse_event_to_shortcut(button, m),
+                Some(ShortcutKey((mod_bits << 16) | vk)),
+                "mouse shortcut mismatch for {button:?} + {m:?}"
+            );
+        }
+        assert_eq!(
+            mouse_event_to_shortcut(button, mods(false, false, false, true)),
+            None
+        );
+    }
+
+    assert_eq!(
+        mouse_event_to_shortcut(MouseButton::Left, plain),
+        ShortcutRegistry::parse_key("LButton")
+    );
+    assert_eq!(
+        mouse_event_to_shortcut(MouseButton::Middle, plain),
+        ShortcutRegistry::parse_key("MButton")
+    );
+    assert_eq!(
+        mouse_event_to_shortcut(MouseButton::Back, mods(false, false, false, false)),
+        None
+    );
+    assert_eq!(
+        mouse_event_to_shortcut(MouseButton::Forward, mods(false, false, false, false)),
+        None
+    );
 }
 
 #[test]

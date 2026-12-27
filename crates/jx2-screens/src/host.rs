@@ -83,8 +83,8 @@ use crate::role_select::{
 };
 use crate::script_bridge::{
     classify_open_target, classify_switch_target, init_world_shortcuts,
-    init_world_shortcuts_with_vfs, key_event_to_shortcut, try_handle_slash_or_auto_command,
-    OpenTarget, SlashCommandOutcome, SwitchTarget,
+    init_world_shortcuts_with_vfs, key_event_to_shortcut, mouse_event_to_shortcut,
+    try_handle_slash_or_auto_command, OpenTarget, SlashCommandOutcome, SwitchTarget,
 };
 use crate::world_map_runtime::WorldMapRuntime;
 use crate::world_overlays;
@@ -107,7 +107,7 @@ use jx2_item::{
 use jx2_protocol::bishop::BishopEnterGameInfo;
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, S2cOpenUiSync};
 use jx2_render::{ActiveRegionGrid, IsometricCamera, NpcResRegistry, ScreenCoord, WorldMpsCoord};
-use jx2_script::{ScriptError, ScriptHostCommand, ShortcutRuntime};
+use jx2_script::{MouseBindingKind, ScriptError, ScriptHostCommand, ShortcutRuntime};
 use jx2_social::{ChatSendError, ChatSendRequest, ChatTabFilter};
 use jx2_text::{
     font::{AsfAlphaMode, AsfFont, FontSet},
@@ -6764,6 +6764,7 @@ impl ScreenHost {
         }
         self.drain_shortcut_runtime_outputs();
 
+        let mut pending_mouse_shortcut_cmds: Vec<ScriptHostCommand> = Vec::new();
         if let Some(world) = self.world.as_mut() {
             let vfs = Self::resolve_world_vfs(
                 self.world_vfs_override.as_ref(),
@@ -9274,6 +9275,34 @@ impl ScreenHost {
                         && !is_pointer_blocked_by_synthetic_map(&self.shell, world, pointer)
                         && !self.shell.is_input_consumed_at(pointer)
                     {
+                        if let Some(sk) = mouse_event_to_shortcut(MouseButton::Left, modifiers) {
+                            let cmds = match world.shortcuts.trigger_key(sk) {
+                                Ok(cmds) => cmds,
+                                Err(err) => {
+                                    tracing::warn!(
+                                        error = %err,
+                                        button = ?MouseButton::Left,
+                                        "mouse shortcut Lua execution failed"
+                                    );
+                                    Vec::new()
+                                }
+                            };
+                            if !cmds.is_empty()
+                                && !Self::is_direct_viewport_mouse_action(MouseButton::Left, &cmds)
+                            {
+                                pending_mouse_shortcut_cmds = cmds;
+                                result.consumed = true;
+                                result.redraw = true;
+                            }
+                        }
+                    }
+                    if !result.consumed
+                        && !had_modal
+                        && !over_map_button
+                        && !self.shell.has_modal()
+                        && !is_pointer_blocked_by_synthetic_map(&self.shell, world, pointer)
+                        && !self.shell.is_input_consumed_at(pointer)
+                    {
                         sync_world_camera_to_local_player(world);
                         let stalling_body = player_interact::pick_world_other_player(
                             &world.session,
@@ -9364,6 +9393,33 @@ impl ScreenHost {
                         && !is_pointer_blocked_by_synthetic_map(&self.shell, world, pointer)
                         && !self.shell.is_input_consumed_at(pointer)
                     {
+                        if let Some(sk) = mouse_event_to_shortcut(MouseButton::Right, modifiers) {
+                            let cmds = match world.shortcuts.trigger_key(sk) {
+                                Ok(cmds) => cmds,
+                                Err(err) => {
+                                    tracing::warn!(
+                                        error = %err,
+                                        button = ?MouseButton::Right,
+                                        "mouse shortcut Lua execution failed"
+                                    );
+                                    Vec::new()
+                                }
+                            };
+                            if !cmds.is_empty()
+                                && !Self::is_direct_viewport_mouse_action(MouseButton::Right, &cmds)
+                            {
+                                pending_mouse_shortcut_cmds = cmds;
+                                result.consumed = true;
+                                result.redraw = true;
+                            }
+                        }
+                    }
+                    if !result.consumed
+                        && !had_modal
+                        && !self.shell.has_modal()
+                        && !is_pointer_blocked_by_synthetic_map(&self.shell, world, pointer)
+                        && !self.shell.is_input_consumed_at(pointer)
+                    {
                         sync_world_camera_to_local_player(world);
                         if modifiers.control {
                             if let Some((target_dw_id, target_name, can_inspect_stall)) =
@@ -9415,6 +9471,42 @@ impl ScreenHost {
                             push_cast_rejection_notice(world, outcome, now_ms);
                             result.consumed = true;
                             result.redraw = true;
+                        }
+                    }
+                }
+                InputEvent::MouseDown {
+                    button: MouseButton::Middle,
+                    logical,
+                } => {
+                    let pointer = PointI::from(*logical);
+                    if !result.consumed
+                        && !had_modal
+                        && !self.shell.has_modal()
+                        && !is_pointer_blocked_by_synthetic_map(&self.shell, world, pointer)
+                        && !self.shell.is_input_consumed_at(pointer)
+                    {
+                        if let Some(sk) = mouse_event_to_shortcut(MouseButton::Middle, modifiers) {
+                            let cmds = match world.shortcuts.trigger_key(sk) {
+                                Ok(cmds) => cmds,
+                                Err(err) => {
+                                    tracing::warn!(
+                                        error = %err,
+                                        button = ?MouseButton::Middle,
+                                        "mouse shortcut Lua execution failed"
+                                    );
+                                    Vec::new()
+                                }
+                            };
+                            if !cmds.is_empty()
+                                && !Self::is_direct_viewport_mouse_action(
+                                    MouseButton::Middle,
+                                    &cmds,
+                                )
+                            {
+                                pending_mouse_shortcut_cmds = cmds;
+                                result.consumed = true;
+                                result.redraw = true;
+                            }
                         }
                     }
                 }
@@ -9647,6 +9739,11 @@ impl ScreenHost {
                     result.redraw = true;
                 }
             }
+        }
+
+        if !pending_mouse_shortcut_cmds.is_empty() {
+            self.apply_script_commands(pending_mouse_shortcut_cmds, &mut result, now_ms);
+            self.drain_shortcut_runtime_outputs();
         }
 
         if pending_toggle_stall_manage {
@@ -9997,6 +10094,24 @@ impl ScreenHost {
             result.consumed = true;
             result.redraw = true;
         }
+    }
+
+    /// Default `autoexec.lua` Left/Right viewport actions already handled richly by `host.rs`
+    /// (stalling inspect, ground pick, hold-move, right-skill cast, player context menu).
+    fn is_direct_viewport_mouse_action(button: MouseButton, cmds: &[ScriptHostCommand]) -> bool {
+        matches!(button, MouseButton::Left | MouseButton::Right)
+            && !cmds.is_empty()
+            && cmds.iter().all(|c| {
+                matches!(
+                    c,
+                    ScriptHostCommand::MouseAction(
+                        MouseBindingKind::Action
+                            | MouseBindingKind::Force0
+                            | MouseBindingKind::Force1
+                            | MouseBindingKind::Menu
+                    )
+                )
+            })
     }
 
     fn drain_shortcut_runtime_outputs(&mut self) {
