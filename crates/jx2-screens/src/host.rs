@@ -123,20 +123,22 @@ use jx2_ui::tree::WidgetState;
 use jx2_ui::widgets::{MemoryClipboard, TextMetrics};
 use jx2_ui::{
     bind_legacy_f3_widgets, bind_legacy_f4_lock_op_widgets, bind_legacy_f4_sort_prompt,
-    bind_legacy_f4_widgets, compose_legacy_f3_layout, f3_equip_slot_at, f3_paperdoll_rect,
-    f4_bag_cell_at, is_f3_screen_hash, is_f4_primary_hash, is_f4_screen_hash, item_screen_layouts,
-    load_layout_from_pak, parse_layout, prepare_legacy_f4_layout, DawnUiShell, DrawItem, DrawList,
-    ItemScreenController, ItemScreenInput, LayoutDoc, LayoutLoader, OpenScreen, PointI, RectI,
-    ScreenLayer, ShellResult, StatAllocationAction, UiAction, UiError, UiEvent, UiTextCmd,
-    WidgetFlags, WidgetId, DRAG_THRESHOLD, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH,
-    LEGACY_F3_EQUIP_HASH, LEGACY_F3_FRAME_HASH, LEGACY_F3_TAB1_BASE_INFO_HASH,
-    LEGACY_F3_TAB2_PET_HASH, LEGACY_F3_TAB3_MASTER_PRENTICE_HASH, LEGACY_F3_TAB4_MARRIAGE_HASH,
-    LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH,
-    SCRIPT_F3_CLOSE, SCRIPT_F3_TAB_0, SCRIPT_F3_TAB_1, SCRIPT_F3_TAB_2, SCRIPT_F3_TAB_3,
-    SCRIPT_F3_TAB_4, SCRIPT_F3_TITLE_DROPDOWN, SCRIPT_F3_TOGGLE_COAT, SCRIPT_F3_TURN_LEFT,
-    SCRIPT_F3_TURN_RIGHT, SCRIPT_F4_CLOSE, SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EX_BAG, SCRIPT_F4_LOCK,
-    SCRIPT_F4_LOCK_OP_CLOSE, SCRIPT_F4_LOCK_OP_UNLOCK, SCRIPT_F4_OPEN_F3, SCRIPT_F4_PASSWORD,
-    SCRIPT_F4_SORT, SCRIPT_F4_SORT_CANCEL, SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
+    bind_legacy_f4_widgets, compose_legacy_f3_layout, ext_bag_visible_rows, f3_equip_slot_at,
+    f3_paperdoll_rect, f4_bag_cell_at_for_page, is_f3_screen_hash, is_f4_primary_hash,
+    is_f4_screen_hash, item_screen_layouts, load_layout_from_pak, parse_layout,
+    prepare_legacy_f4_layout, DawnUiShell, DrawItem, DrawList, ItemScreenController,
+    ItemScreenInput, LayoutDoc, LayoutLoader, OpenScreen, PointI, RectI, ScreenLayer, ShellResult,
+    StatAllocationAction, UiAction, UiError, UiEvent, UiTextCmd, WidgetFlags, WidgetId,
+    DRAG_THRESHOLD, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH, LEGACY_F3_EQUIP_HASH,
+    LEGACY_F3_FRAME_HASH, LEGACY_F3_TAB1_BASE_INFO_HASH, LEGACY_F3_TAB2_PET_HASH,
+    LEGACY_F3_TAB3_MASTER_PRENTICE_HASH, LEGACY_F3_TAB4_MARRIAGE_HASH, LEGACY_F4_EXT_BAG_HASH,
+    LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH, SCRIPT_F3_CLOSE,
+    SCRIPT_F3_TAB_0, SCRIPT_F3_TAB_1, SCRIPT_F3_TAB_2, SCRIPT_F3_TAB_3, SCRIPT_F3_TAB_4,
+    SCRIPT_F3_TITLE_DROPDOWN, SCRIPT_F3_TOGGLE_COAT, SCRIPT_F3_TURN_LEFT, SCRIPT_F3_TURN_RIGHT,
+    SCRIPT_F4_CLOSE, SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EXT_NEXT_PAGE, SCRIPT_F4_EXT_PREV_PAGE,
+    SCRIPT_F4_EX_BAG, SCRIPT_F4_LOCK, SCRIPT_F4_LOCK_OP_CLOSE, SCRIPT_F4_LOCK_OP_UNLOCK,
+    SCRIPT_F4_OPEN_F3, SCRIPT_F4_PASSWORD, SCRIPT_F4_SORT, SCRIPT_F4_SORT_CANCEL,
+    SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
 };
 use jx2_vfs::{PakArchive, Vfs, VirtualFileSystem};
 use jx2_world::{
@@ -5273,24 +5275,27 @@ impl ScreenHost {
                     };
                 }
                 if modifiers.control {
-                    let linked_placed =
-                        if let Some((bx, by)) = f4_bag_cell_at(&self.shell, self.last_cursor) {
-                            let room_id = world.controller.primary_room();
-                            world.session.inventory().and_then(|inv| {
-                                inv.room_view(room_id).and_then(|room| {
-                                    let idx =
-                                        usize::from(by) * usize::from(room.width) + usize::from(bx);
-                                    room.cells.get(idx).and_then(|cell| (*cell).cloned())
-                                })
+                    let linked_placed = if let Some((bx, by)) = f4_bag_cell_at_for_page(
+                        &self.shell,
+                        self.last_cursor,
+                        world.controller.ext_bag_page(),
+                    ) {
+                        let room_id = world.controller.primary_room();
+                        world.session.inventory().and_then(|inv| {
+                            inv.room_view(room_id).and_then(|room| {
+                                let idx =
+                                    usize::from(by) * usize::from(room.width) + usize::from(bx);
+                                room.cells.get(idx).and_then(|cell| (*cell).cloned())
                             })
-                        } else if let Some(slot) = f3_equip_slot_at(&self.shell, self.last_cursor) {
-                            world
-                                .session
-                                .equipment_view()
-                                .and_then(|eq| eq.equipped(slot).cloned())
-                        } else {
-                            None
-                        };
+                        })
+                    } else if let Some(slot) = f3_equip_slot_at(&self.shell, self.last_cursor) {
+                        world
+                            .session
+                            .equipment_view()
+                            .and_then(|eq| eq.equipped(slot).cloned())
+                    } else {
+                        None
+                    };
                     if let Some(placed) = linked_placed {
                         let key = placed.item.key;
                         let name = world
@@ -5323,7 +5328,11 @@ impl ScreenHost {
                 if world.session.merchant_shop_view().is_open
                     && world.shop_ui.mode != shop::ShopMode::Buy
                 {
-                    if let Some((bx, by)) = f4_bag_cell_at(&self.shell, self.last_cursor) {
+                    if let Some((bx, by)) = f4_bag_cell_at_for_page(
+                        &self.shell,
+                        self.last_cursor,
+                        world.controller.ext_bag_page(),
+                    ) {
                         world.hovered_world_target = None;
                         let placed = world.session.inventory().and_then(|inv| {
                             inv.room_view(ROOM_BAG).and_then(|room| {
@@ -5432,7 +5441,11 @@ impl ScreenHost {
                     if matches!(trade_view.stage, TradeStage::Active { .. })
                         && !trade_view.self_locked
                     {
-                        if let Some((bx, by)) = f4_bag_cell_at(&self.shell, self.last_cursor) {
+                        if let Some((bx, by)) = f4_bag_cell_at_for_page(
+                            &self.shell,
+                            self.last_cursor,
+                            world.controller.ext_bag_page(),
+                        ) {
                             world.hovered_world_target = None;
                             let res = if !self.game_transport.is_connected() {
                                 Err(TradeError::Disconnected)
@@ -5467,7 +5480,12 @@ impl ScreenHost {
             if let Some(world) = self.world.as_ref() {
                 if world.session.merchant_shop_view().is_open
                     && world.shop_ui.mode != shop::ShopMode::Buy
-                    && f4_bag_cell_at(&self.shell, self.last_cursor).is_some()
+                    && f4_bag_cell_at_for_page(
+                        &self.shell,
+                        self.last_cursor,
+                        world.controller.ext_bag_page(),
+                    )
+                    .is_some()
                 {
                     return ShellResult {
                         consumed: true,
@@ -8802,7 +8820,11 @@ impl ScreenHost {
                         }
                     }
                     if !self.shell.has_modal() && world.session.storage_panel_view().is_open {
-                        if let Some((bx, by)) = f4_bag_cell_at(&self.shell, self.last_cursor) {
+                        if let Some((bx, by)) = f4_bag_cell_at_for_page(
+                            &self.shell,
+                            self.last_cursor,
+                            world.controller.ext_bag_page(),
+                        ) {
                             let clicked_item_id = world.session.inventory().and_then(|inv| {
                                 inv.room_view(ROOM_BAG).and_then(|room| {
                                     let idx =
@@ -9561,9 +9583,11 @@ impl ScreenHost {
                                     result.redraw = true;
                                 }
                             } else if drag.source.room == ROOM_STORAGE {
-                                if let Some((bx, by)) =
-                                    f4_bag_cell_at(&self.shell, self.last_cursor)
-                                {
+                                if let Some((bx, by)) = f4_bag_cell_at_for_page(
+                                    &self.shell,
+                                    self.last_cursor,
+                                    world.controller.ext_bag_page(),
+                                ) {
                                     let target = InventoryLocation {
                                         room: ROOM_BAG,
                                         x: bx,
@@ -11159,6 +11183,8 @@ impl ScreenHost {
                     | SCRIPT_F4_EXT_CLOSE
                     | SCRIPT_F4_OPEN_F3
                     | SCRIPT_F4_EX_BAG
+                    | SCRIPT_F4_EXT_PREV_PAGE
+                    | SCRIPT_F4_EXT_NEXT_PAGE
                     | SCRIPT_F4_SORT
                     | SCRIPT_F4_SORT_CONFIRM
                     | SCRIPT_F4_SORT_CANCEL
@@ -11439,6 +11465,22 @@ impl ScreenHost {
                             }
                         }
                     }
+                }
+                SCRIPT_F4_EXT_PREV_PAGE | SCRIPT_F4_EXT_NEXT_PAGE => {
+                    let delta = if token == SCRIPT_F4_EXT_PREV_PAGE {
+                        -1
+                    } else {
+                        1
+                    };
+                    let visible_rows = self
+                        .shell
+                        .screens()
+                        .iter()
+                        .find(|s| s.hash == LEGACY_F4_EXT_BAG_HASH)
+                        .and_then(|s| ext_bag_visible_rows(&s.tree))
+                        .unwrap_or(6);
+                    let pages = world.controller.ext_bag_pages(&world.session, visible_rows);
+                    world.controller.step_ext_bag_page(delta, pages);
                 }
                 SCRIPT_F4_SORT => {
                     if !self.shell.has_modal() {

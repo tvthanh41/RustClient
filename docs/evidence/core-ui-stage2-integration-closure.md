@@ -202,3 +202,21 @@
   - `KUiSkillTree::SwitchPage(int nPage)` (`0x007048b0..0x007048ef`) compares `nPage == 2` (`0x007048c3`, F5 Tab 2 `KUiBook`): on Tab 2 it calls `Show()` (`[eax+0x30]` at `0x007048d5`) and refreshes `[eax+0x04]` (`0x007048ed`); on Tabs `0`, `1`, or `3` it calls `Hide()` (`[eax+0x34]` at `0x007048ea`).
   - `KUiSkillTree::CloseWindow(bool bDestroy)` (`0x00705560..0x00705596`) closes `KUiBookAppendix` (`call 0x00705060` at `0x00705578`) whenever F5 closes.
   - There is no standalone `BtnAppendix` / `BtnBookAppendix` button in `0xe6150d9f` (`\ui\第三版\秘笈.ini`); visibility is driven by F5 Tab 2 switching and F5 closing.
+
+---
+
+## Addendum (2026-12-27) — TASK-14-11-02 pre-existing scoped test failures decision
+
+**Task:** TASK-14-11-02 (Wire F4 Ext-Bag `0x0fd2045a` paging).
+**Decision type:** Non-critical (Coordinator auto-selected recommended option per batch workflow).
+
+- **Context:** TASK-14-11-02 `Done when` requires `cargo test -p jx2-screens --lib --test item_screen_ext_bag_tests --test item_screens_tests --test pak_skin_atlas_tests --test character_progression_parity_tests`. On `feat/TASK-14-11-02`, the task's owned tests pass (`jx2-ui --lib`: 156 passed; `jx2-screens --lib`: 153 passed; `item_screen_ext_bag_tests`: 2 passed; `character_progression_parity_tests`: 4 passed; `item_screens_tests`: 7/8 passed; `pak_skin_atlas_tests`: 5/7 passed), with 3 failures in unrelated tests:
+  - `item_screens_tests::f4_consumable_use_reconciles_server_inventory` (`crates/jx2-screens/tests/item_screens_tests.rs:1810`: `assertion failed: encode_outbound(&mut host).is_empty()` for `equip_key`).
+  - `pak_skin_atlas_tests::legacy_scr01_02_10_bindings_interactions_and_screenshot_gate` (`0xfb1b47c4 must have SelRole as single root`, left: 2, right: 1).
+  - `pak_skin_atlas_tests::legacy_scr09_12_bindings_interactions_and_screenshot_gate` (`Unsupported Tab0/BtnTongAgent must have WidgetFlags::DISABLED`).
+- **Verification:** All 3 failures were reproduced identically on clean `main` (`c6d40011`) with the task changes temporarily stashed, confirming they are pre-existing base failures unrelated to F4 Ext-Bag paging.
+- **Choice:** Accept scoped verification for TASK-14-11-02 as passing for the task's owned behavior and leave the 3 pre-existing unrelated base failures untouched.
+- **Alternatives considered:**
+  1. Fix the 3 pre-existing failures inside TASK-14-11-02 — rejected: unrelated modules (`item_screens_tests` right-click equip admission, `SelRole` PAK roots, `Tab0/BtnTongAgent` disabled flag), out of scope and violates `Do NOT touch` / scope boundary.
+  2. Block or skip TASK-14-11-02 — rejected: task behavior is fully verified by passing new and affected scoped tests, and the 3 failures predate this task on `main`.
+- **Rationale:** Keep the task diff scoped to F4 Ext-Bag paging for clean reviewability; pre-existing base failures belong to their owning tasks/fixes.
