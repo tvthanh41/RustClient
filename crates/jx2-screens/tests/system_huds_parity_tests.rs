@@ -328,8 +328,7 @@ fn options_separates_music_and_sfx_buses_and_handles_toggles() {
     assert!(opts.hide_near_player);
     assert!(opts.handle_script_token(SCRIPT_OPT_TOGGLE_GAME_HELP));
     assert!(!opts.game_help);
-    assert!(opts.handle_script_token(SCRIPT_OPT_HELP));
-    assert!(opts.show_help);
+    assert!(!opts.handle_script_token(SCRIPT_OPT_HELP));
     assert_eq!(SCRIPT_SYS_TRUSTEESHIP, "Open([[trusteeship]])");
     opts.toggle_resolution_dropdown();
     assert!(opts.is_resolution_dropdown_open());

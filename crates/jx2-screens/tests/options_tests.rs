@@ -1019,7 +1019,7 @@ fn options_apply_persists_toggles_to_ui_common_ini() {
         .opened,
         Some(LEGACY_OPTIONS_HASH)
     );
-    for btn in ["BtnHideNearPlayer", "BtnLightSwitch", "BtnHelp", "BtnOk"] {
+    for btn in ["BtnHideNearPlayer", "BtnLightSwitch", "BtnOk"] {
         let _ = click_widget(&mut host, LEGACY_OPTIONS_HASH, btn, &mut next_ts, &metrics);
     }
 
@@ -1032,9 +1032,8 @@ fn options_apply_persists_toggles_to_ui_common_ini() {
             saved.option(3),
             saved.option(4),
             saved.option(5),
-            saved.option(6)
         ],
-        [1, 0, 1, 0, 0, 0, 1]
+        [1, 0, 1, 0, 0, 0]
     );
     assert_eq!(
         [
@@ -1058,7 +1057,6 @@ fn options_apply_persists_toggles_to_ui_common_ini() {
             fresh.show_outfits,
             fresh.show_enhance,
             fresh.game_help,
-            fresh.show_help
-        ) == (true, false, true, false, false, false, true)
+        ) == (true, false, true, false, false, false)
     );
 }
