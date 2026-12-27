@@ -165,7 +165,7 @@ pub use render::{
 pub use script_action::{parse_script, ScriptAction};
 pub use shell::{
     cursor::CursorKind, loader::LayoutLoader, modal::ScreenId, DawnUiShell, DynamicTooltipFn,
-    OpenScreen, PageSetBinding, ScreenLayer, ShellResult, DEFAULT_CHAR_WIDTH,
+    OpenScreen, PageSetBinding, ScreenLayer, ShellResult, TooltipContext, DEFAULT_CHAR_WIDTH,
 };
 pub use tree::{
     FadeOutTextState, ImageEffectState, ReparentFrame, UiTree, Widget, WidgetArena, WidgetFlags,

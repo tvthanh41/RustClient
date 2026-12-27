@@ -84,8 +84,16 @@ pub enum ScreenLayer {
     Modal,
 }
 
-/// Optional dynamic tooltip resolver queried per hovered widget and cursor position.
-pub type DynamicTooltipFn = Box<dyn Fn(&OpenScreen, WidgetId, PointI) -> Option<String>>;
+/// Hover context passed to [`DynamicTooltipFn`] for cell/slot-aware widgets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TooltipContext {
+    pub cursor: PointI,
+    pub matrix_cell: Option<(usize, usize)>,
+    pub object_box_slot: Option<usize>,
+}
+
+/// Optional dynamic tooltip resolver queried per hovered widget and [`TooltipContext`].
+pub type DynamicTooltipFn = Box<dyn Fn(&OpenScreen, WidgetId, TooltipContext) -> Option<String>>;
 
 /// Binds a [`PageSetModel`] to its ordered page [`WidgetId`]s inside an [`OpenScreen`].
 #[derive(Debug, Clone)]
@@ -186,6 +194,11 @@ impl OpenScreen {
             .props
             .insert("Value", crate::layout::RawValue::text(frame.to_string()));
         true
+    }
+
+    /// Stores the logical slot index associated with a `WndObjectBox` widget in this screen.
+    pub fn set_object_box_slot(&mut self, id: WidgetId, slot: usize) {
+        self.tree.set_object_box_slot(id, slot);
     }
 
     /// Sets a scrollbar's position and repositions its `<bar>_Btn` thumb on the CPU.
@@ -1326,10 +1339,11 @@ impl DawnUiShell {
             if let Some(screen) = self.screens.iter().find(|screen| screen.id == screen_id) {
                 if let Some(widget) = screen.tree.widget(widget_id) {
                     let cursor = self.last_cursor.unwrap_or_default();
+                    let ctx = tooltip_context(screen, widget_id, cursor);
                     let tip = self
                         .dynamic_tip
                         .as_ref()
-                        .and_then(|resolver| resolver(screen, widget_id, cursor))
+                        .and_then(|resolver| resolver(screen, widget_id, ctx))
                         .filter(|text| !text.trim().is_empty())
                         .map(std::sync::Arc::<str>::from)
                         .or_else(|| tip_text(widget));
@@ -1893,6 +1907,14 @@ fn event_point(event: &UiEvent) -> Option<PointI> {
     }
 }
 
+fn tooltip_context(screen: &OpenScreen, widget_id: WidgetId, cursor: PointI) -> TooltipContext {
+    TooltipContext {
+        cursor,
+        matrix_cell: screen.tree.matrix_cell_at(widget_id, cursor),
+        object_box_slot: screen.tree.object_box_slot(widget_id),
+    }
+}
+
 /// Widget under cursor with either a dynamic tooltip or non-empty `$Tip` property.
 fn tip_target(
     screen: &OpenScreen,
@@ -1904,7 +1926,8 @@ fn tip_target(
     let cursor = point.or(last_cursor);
     if let (Some(resolver), Some(pt)) = (dynamic_tip, cursor) {
         if let Some(hit) = hit_test_tree(&screen.tree, pt, dims) {
-            if resolver(screen, hit, pt).is_some_and(|text| !text.trim().is_empty()) {
+            let ctx = tooltip_context(screen, hit, pt);
+            if resolver(screen, hit, ctx).is_some_and(|text| !text.trim().is_empty()) {
                 return Some(hit);
             }
         }
