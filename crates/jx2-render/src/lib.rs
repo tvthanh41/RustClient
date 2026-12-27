@@ -75,13 +75,16 @@ pub use model::{
 };
 pub use npcres::{
     decode_gbk_text, decorate_trans_matrix, encode_gbk_bytes, hash_gbk_path,
-    parse_decorate_effect_info_ini, parse_decorate_model_info_ini, read_vfs_gbk,
-    shadow_ini_path_for_size, CharacterBodyType, CharacterTypeEntry, ColorAdjustmentTable,
-    DecorateEffectEntry, DecorateModelEntry, LogicalAction, NormalNpcEntry, NormalNpcMountEntry,
-    NormalNpcMountRef, NormalNpcResolvedRes, NormalNpcWeaponRef, NpcResRegistry, PartMeshRef,
-    PlayerActionResolvedRes, PlayerEquipmentIds, PlayerEquipmentQuery, PlayerPaperdollResolvedRes,
-    PlayerPartKind, PlayerWeaponRes, ShadowConfig, StatusTintKind, WeaponEntry,
-    COLOR_ADJUSTMENT_INI_PATH, DECORATE_EFFECT_INFO_INI_PATH, DECORATE_MODEL_INFO_INI_PATH,
+    parse_blood_pop_configs, parse_decorate_effect_info_ini, parse_decorate_model_info_ini,
+    read_vfs_gbk, shadow_ini_path_for_size, BloodPopConfig, CharacterBodyType, CharacterTypeEntry,
+    ColorAdjustmentTable, DecorateEffectEntry, DecorateModelEntry, LogicalAction, NormalNpcEntry,
+    NormalNpcMountEntry, NormalNpcMountRef, NormalNpcResolvedRes, NormalNpcWeaponRef,
+    NpcResRegistry, NpcWuxingEntry, PartMeshRef, PlayerActionResolvedRes, PlayerEquipmentIds,
+    PlayerEquipmentQuery, PlayerPaperdollResolvedRes, PlayerPartKind, PlayerWeaponRes,
+    ShadowConfig, StallModelEntry, StatusTintKind, WeaponEntry, COLOR_ADJUSTMENT_INI_PATH,
+    DECORATE_EFFECT_INFO_INI_PATH, DECORATE_MODEL_INFO_INI_PATH, NPC_ACTION_ID_TABLE_PATH,
+    NPC_BLOOD_TABLE_PATH, NPC_COMMON_ANIM_TABLE_PATH, NPC_STALL_MODEL_LEVEL_TABLE_PATH,
+    NPC_TRANSFORM_ACTION_TABLE_PATH, NPC_WUXING_TABLE_PATH,
 };
 pub use region_grid::{ActiveRegionGrid, RegionUpdateDiff, DEFAULT_GRID_CACHE_CAPACITY};
 pub use scene::{

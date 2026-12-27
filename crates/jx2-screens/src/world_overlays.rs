@@ -535,14 +535,26 @@ fn emit_combat_feedback(
         feedback.world_mps.1,
         0,
     ));
-    let lifetime = feedback_lifetime_ticks(feedback.kind);
+    let lifetime = feedback
+        .blood_config
+        .map(|c| c.time)
+        .filter(|&t| t > 0)
+        .unwrap_or_else(|| feedback_lifetime_ticks(feedback.kind));
     let elapsed = lifetime.saturating_sub(feedback.remaining_ticks).max(0);
-    let rise_px = 48 + (elapsed.min(lifetime) * 32) / lifetime.max(1);
+    let rise_px = match feedback.blood_config {
+        Some(cfg) => {
+            let dir_sign = if cfg.dir < 0 { -1 } else { 1 };
+            (-cfg.h_offset).saturating_add(dir_sign * elapsed.min(lifetime) * cfg.speed.max(1))
+        }
+        None => 48 + (elapsed.min(lifetime) * 32) / lifetime.max(1),
+    };
 
     let (text, color, font) = format_combat_feedback(feedback.kind, feedback.amount);
     let width = ((text.chars().count().max(3) as i32) * i32::from(font)).max(40);
     let height = i32::from(font) + 4;
-    let cx = (base_screen.x.round() as i32).saturating_add(feedback.horizontal_offset);
+    let cx = (base_screen.x.round() as i32)
+        .saturating_add(feedback.horizontal_offset)
+        .saturating_add(feedback.blood_config.map_or(0, |c| c.x_offset));
     let cy = (base_screen.y.round() as i32).saturating_sub(rise_px);
     let rect = RectI::new(cx - width / 2, cy - height / 2, width, height);
     if rect.intersect(&viewport_rect).is_empty() {
@@ -733,6 +745,7 @@ mod tests {
             kind: 6,
             remaining_ticks: 8,
             aliases: vec!["(redmiss)".into()],
+            blood_config: None,
         };
         emit_combat_feedback(&mut draw_list, viewport, &camera, &red_dodge);
         assert_eq!(draw_list.stats.texts, 1);
@@ -745,6 +758,7 @@ mod tests {
             kind: 7,
             remaining_ticks: 8,
             aliases: vec!["(whitemiss)".into()],
+            blood_config: None,
         };
         emit_combat_feedback(&mut draw_list, viewport, &camera, &white_dodge);
         assert_eq!(draw_list.stats.texts, 2);
@@ -768,6 +782,43 @@ mod tests {
         assert_eq!(texts[1].text.as_ref(), "Né");
         assert_eq!(texts[1].color, [248, 248, 248]);
         assert_eq!(texts[1].font, 14);
+    }
+
+    #[test]
+    fn emit_combat_feedback_applies_blood_config_offsets() {
+        let viewport = RectI::new(0, 0, 800, 600);
+        let camera = IsometricCamera::with_focus(0, 0, 800, 600);
+        let mut draw_list = DrawList::default();
+
+        let feedback = CombatFeedbackDescriptor {
+            entity_dw_id: 1,
+            world_mps: (0, 0),
+            horizontal_offset: 0,
+            amount: 100,
+            kind: 5,
+            remaining_ticks: 22,
+            aliases: Vec::new(),
+            blood_config: Some(jx2_render::BloodPopConfig {
+                time: 27,
+                speed: 1,
+                dir: 1,
+                h_offset: -50,
+                x_offset: 12,
+                ..Default::default()
+            }),
+        };
+        emit_combat_feedback(&mut draw_list, viewport, &camera, &feedback);
+
+        let cmd = draw_list
+            .items
+            .iter()
+            .find_map(|item| match item {
+                DrawItem::Text(cmd) => Some(cmd),
+                _ => None,
+            })
+            .expect("expected one combat feedback text cmd");
+        assert_eq!(cmd.rect.x + cmd.rect.width / 2, 412);
+        assert_eq!(cmd.rect.y + cmd.rect.height / 2, 289);
     }
 
     fn make_hp_bar(
