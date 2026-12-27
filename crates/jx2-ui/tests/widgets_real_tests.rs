@@ -272,5 +272,6 @@ fn behavior_name(behavior: Behavior) -> &'static str {
         Behavior::Window => "Window",
         Behavior::Progress => "Progress",
         Behavior::ModelView => "ModelView",
+        Behavior::EffectView => "EffectView",
     }
 }

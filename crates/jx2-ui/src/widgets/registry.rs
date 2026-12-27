@@ -42,6 +42,7 @@ pub enum Behavior {
     Progress,
     /// Khung xoay mô hình NPC.
     ModelView,
+    EffectView,
 }
 
 /// Hành vi của một lớp widget.
@@ -89,7 +90,8 @@ pub fn behavior_for(class: &WndClass) -> Behavior {
         WndClass::WndPage => Behavior::Page,
         WndClass::Jigsaw | WndClass::Jigsaw2 | WndClass::WndJigsawSingle => Behavior::Jigsaw,
         WndClass::WndProcess | WndClass::WndProcessShadowMask => Behavior::Progress,
-        WndClass::WndNpcView => Behavior::ModelView,
+        WndClass::WndNpcView | WndClass::WndModel | WndClass::WndModelDice => Behavior::ModelView,
+        WndClass::WndEffect => Behavior::EffectView,
         WndClass::WndWindow
         | WndClass::WndChessBoard
         | WndClass::WndChessInfo
@@ -111,6 +113,7 @@ pub fn is_sprite_class(class: &WndClass) -> bool {
             | Behavior::Jigsaw
             | Behavior::Progress
             | Behavior::ModelView
+            | Behavior::EffectView
     ) || matches!(class, WndClass::WndDropDownList)
 }
 

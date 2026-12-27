@@ -173,10 +173,11 @@ pub use tree::{
     WidgetId, WidgetState,
 };
 pub use widgets::{
-    behavior_for, button_spec, clamp_popup_rect, drop_down_list_spec, grid_cell_rect, image_spec,
-    list_spec, model_view_spec, moving_image_spec, popup_button_menu_spec, progress_spec,
-    rich_text_spec, text_spec, tree_list_spec, Behavior, ButtonSpec, ButtonVisual,
-    DropDownListModel, DropDownListSpec, ListModel, ListRow, ListSpec, ModelViewSpec,
-    ModelViewState, PopupButtonMenuModel, PopupButtonMenuSpec, PopupMenuItem, ProgressSpec,
-    ProgressState, QuickBarHudModel, TooltipManager, TreeListModel, TreeListSpec, TreeNode,
+    behavior_for, button_spec, clamp_popup_rect, drop_down_list_spec, effect_view_spec,
+    grid_cell_rect, image_spec, list_spec, model_view_spec, moving_image_spec,
+    popup_button_menu_spec, progress_spec, rich_text_spec, text_spec, tree_list_spec, Behavior,
+    ButtonSpec, ButtonVisual, DropDownListModel, DropDownListSpec, EffectViewSpec, EffectViewState,
+    ListModel, ListRow, ListSpec, ModelViewSpec, ModelViewState, PopupButtonMenuModel,
+    PopupButtonMenuSpec, PopupMenuItem, ProgressSpec, ProgressState, QuickBarHudModel,
+    TooltipManager, TreeListModel, TreeListSpec, TreeNode,
 };
