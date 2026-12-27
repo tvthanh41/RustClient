@@ -671,3 +671,44 @@ fn map_change_preserves_f3_and_visual_gear_gates_detached_mps_and_clears_trade()
     assert!(rows[3][0].text.contains("Nội công"));
     assert_eq!(rows[3][1].text.as_ref(), "220-340");
 }
+#[test]
+fn kui_loading_state_advances_progress_cycles_tips_and_tracks_map_transition() {
+    use jx2_screens::KUiLoadingState;
+
+    // 1. Unit-check KUiLoadingState progress, clamping, and tip cycling.
+    let mut state = KUiLoadingState {
+        tips: vec!["Tip A".to_string(), "Tip B".to_string()],
+        tip_interval_ms: 1000,
+        processing_increase: 0.5,
+        ..KUiLoadingState::default()
+    };
+    state.begin_map_transition(310, "Map310");
+    assert!(state.active);
+    assert_eq!(state.map_frame, 310);
+    assert_eq!(state.processing_progress, 0.0);
+    assert_eq!(state.loading_text, "Loading Map310...");
+    assert_eq!(state.current_tip(), Some("Tip A"));
+
+    state.tick(1000);
+    assert!((state.processing_progress - 0.5).abs() < 1e-6);
+    assert_eq!(state.current_tip(), Some("Tip B"));
+
+    state.tick(2000);
+    assert!((state.processing_progress - 1.0).abs() < 1e-6);
+    assert_eq!(state.current_tip(), Some("Tip B"));
+
+    state.complete();
+    assert!(!state.active);
+
+    // 2. Seam-check ScreenHost map transition (209 -> 310 via synthetic_map_transition_pak()).
+    let mut host = build_host();
+    feed_s2c(&mut host, &sync_world_packet(209, 10, 10));
+    host.tick(16);
+
+    feed_s2c(&mut host, &sync_world_packet(310, 20, 20));
+    host.tick(16);
+
+    assert_eq!(host.loading_state().map_frame, 310);
+    assert!((host.loading_state().processing_progress - 1.0).abs() < 1e-6);
+    assert!(!host.is_loading_screen_visible());
+}
