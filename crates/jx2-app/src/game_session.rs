@@ -838,6 +838,7 @@ pub struct GameSession {
     pending_skill_ui_sync: Option<PendingSkillUiCommand>,
     life_skills: LifeSkillStore,
     npc_dialog: NpcDialogState,
+    countdown_tick_ms_rem: u8,
     common_input: Option<CommonInputView>,
     session_clock_ms: u64,
     session_clock_sub_ms_ns: u32,
@@ -932,6 +933,7 @@ impl GameSession {
             pending_skill_ui_sync: None,
             life_skills: LifeSkillStore::default(),
             npc_dialog: NpcDialogState::default(),
+            countdown_tick_ms_rem: 0,
             common_input: None,
             session_clock_ms: 0,
             session_clock_sub_ms_ns: 0,
@@ -2856,6 +2858,33 @@ impl GameSession {
         self.npc_dialog.countdown_view()
     }
 
+    /// Returns remaining milliseconds for an active `S2C 0x7c` countdown dialog.
+    #[must_use]
+    pub fn countdown_dialog_remaining_ms(&self) -> Option<u64> {
+        self.npc_dialog.remaining_ms()
+    }
+
+    /// Advances the active `S2C 0x7c` `KUiCountDown` timer by `dt_ms`; closes locally on expiry with 0 C2S bytes.
+    pub fn tick_countdown_dialog(&mut self, dt_ms: u64) -> bool {
+        self.npc_dialog.tick_countdown(dt_ms)
+    }
+
+    /// Confirms an active `S2C 0x7c` countdown choice (`1 = FirstBtn`, `0 = BtnClose`), queuing `C2S 0x53` once.
+    pub fn confirm_countdown_choice(&mut self, choice: u8) -> bool {
+        let Some(pkt) = self.npc_dialog.confirm_countdown_choice(choice) else {
+            return false;
+        };
+        self.countdown_tick_ms_rem = 0;
+        self.queue_client_packet(pkt);
+        true
+    }
+
+    /// Cancels an active `S2C 0x7c` countdown dialog locally with 0 C2S bytes (public API for `TASK-15-34-01`).
+    pub fn cancel_countdown_dialog(&mut self) {
+        self.countdown_tick_ms_rem = 0;
+        self.npc_dialog.cancel_countdown_local();
+    }
+
     /// Opens a client-side extended `Say` dialogue (`is_ext = 1`, emits `C2S 0x65` on confirm).
     #[allow(clippy::too_many_arguments)]
     pub fn open_extended_say_dialog(
@@ -4579,6 +4608,7 @@ impl GameSession {
     pub fn step_tick(&mut self) {
         self.sim.step_ticks(1);
         self.advance_mount_channel_tick();
+        self.advance_countdown_tick();
         // See docs/evidence/world-entry-huds-and-status-bar-parity.md (§4.2, 0x005a6b90).
         self.energy_recover_ticks = self.energy_recover_ticks.saturating_sub(1);
     }
@@ -4597,6 +4627,18 @@ impl GameSession {
                 self.mount_channel = None;
             }
         }
+    }
+
+    fn advance_countdown_tick(&mut self) {
+        if self.npc_dialog.countdown_view().is_none() {
+            self.countdown_tick_ms_rem = 0;
+            return;
+        }
+        // Accumulate 1000/18 ms per 18 TPS tick so 18 ticks == 1000 ms exactly.
+        let total = u32::from(self.countdown_tick_ms_rem) + 1_000;
+        let dt_ms = u64::from(total / 18);
+        self.countdown_tick_ms_rem = (total % 18) as u8;
+        let _ = self.tick_countdown_dialog(dt_ms);
     }
 
     fn local_player_riding(&self) -> Option<bool> {
@@ -5561,6 +5603,7 @@ impl GameSession {
             }
             ServerPacket::CountDownDialog(p) => {
                 self.npc_dialog.on_countdown_dialog(p);
+                self.countdown_tick_ms_rem = 0;
                 true
             }
             ServerPacket::CommonInputPrompt(p) => {

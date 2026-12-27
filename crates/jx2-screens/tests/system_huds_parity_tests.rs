@@ -260,6 +260,42 @@ fn help_alerts_and_bounty_reject_fabricated_open_ui_and_route_doscript_or_gtask(
 }
 
 #[test]
+fn countdown_dialog_expires_silently_via_session_ticks_and_closes_alerts_panel() {
+    let Some(mut host) = test_host_with_world() else {
+        eprintln!("Skipping test: client folder not found");
+        return;
+    };
+    assert!(feed_s2c(
+        host.world_session_mut().unwrap(),
+        &ServerPacket::CountDownDialog(S2cCountDownDialog::new(
+            2,
+            888,
+            "Accept?",
+            vec!["OK".into()],
+        )),
+    ));
+    host.tick(16);
+    assert!(host.shell().screens().iter().any(|s| s.hash == 0x4A58_3732));
+    let metrics = FixedMetrics { per_char: 8 };
+    let draw = host.draw_list(16, &metrics);
+    assert!(draw.texts().any(|t| t.text.contains("Accept?")));
+
+    host.world_session_mut().unwrap().step_ticks(36);
+    host.tick(32);
+    assert!(host
+        .world_session()
+        .unwrap()
+        .countdown_dialog_view()
+        .is_none());
+    assert!(!host.shell().screens().iter().any(|s| s.hash == 0x4A58_3732));
+    assert!(host
+        .world_session_mut()
+        .unwrap()
+        .drain_outbound_packets()
+        .is_empty());
+}
+
+#[test]
 fn options_separates_music_and_sfx_buses_and_handles_toggles() {
     let mut opts = OptionsScreen::default();
     let vfs = Arc::new(VirtualFileSystem::new(
