@@ -24,6 +24,7 @@ use std::sync::Arc;
 use crate::event::{DispatchResult, UiEvent, WindowDrag};
 use crate::geometry::{PointI, RectI};
 use crate::layout::{LayoutDoc, LayoutWarning, WidgetDef, WndClass};
+use crate::widgets::object_matrix::{matrix_spec, MatrixGeometry};
 use crate::widgets::{
     DropDownListModel, ListModel, ModelViewState, PopupButtonMenuModel, ProgressState,
     TreeListModel,
@@ -122,6 +123,7 @@ pub struct UiTree {
     pub(crate) tree_lists: HashMap<WidgetId, TreeListModel>,
     pub(crate) fade_out_text_states: HashMap<WidgetId, FadeOutTextState>,
     pub(crate) image_effect_states: HashMap<WidgetId, ImageEffectState>,
+    pub(crate) object_box_slots: HashMap<WidgetId, usize>,
 }
 
 impl UiTree {
@@ -213,6 +215,7 @@ impl UiTree {
             tree_lists: HashMap::new(),
             fade_out_text_states: HashMap::new(),
             image_effect_states: HashMap::new(),
+            object_box_slots: HashMap::new(),
         };
         tree.reflow();
         tree.normalize_scroll_parents();
@@ -541,6 +544,26 @@ impl UiTree {
     /// Widget theo định danh.
     pub fn widget(&self, id: WidgetId) -> Option<&Widget> {
         self.arena.get(id)
+    }
+
+    /// Stores the logical slot index associated with a `WndObjectBox` widget.
+    pub fn set_object_box_slot(&mut self, widget_id: WidgetId, slot: usize) {
+        self.object_box_slots.insert(widget_id, slot);
+    }
+
+    /// Returns the logical slot index associated with a `WndObjectBox` widget, if set.
+    pub fn object_box_slot(&self, widget_id: WidgetId) -> Option<usize> {
+        self.object_box_slots.get(&widget_id).copied()
+    }
+
+    /// Returns the `(col, row)` cell inside a `WndObjectMatrix` or `WndRoomMatrix` at `point`.
+    pub fn matrix_cell_at(&self, widget_id: WidgetId, point: PointI) -> Option<(usize, usize)> {
+        let widget = self.widget(widget_id)?;
+        let spec = matrix_spec(widget)?;
+        let geometry = MatrixGeometry::new(widget.absolute, &spec)?;
+        geometry
+            .slot_at(point)
+            .map(|(col, row)| (usize::from(col), usize::from(row)))
     }
 
     /// Widget theo định danh (có thể sửa — tầng control dùng để đổi trạng thái).
@@ -1384,6 +1407,7 @@ impl UiTree {
                 self.tree_lists.remove(&current);
                 self.fade_out_text_states.remove(&current);
                 self.image_effect_states.remove(&current);
+                self.object_box_slots.remove(&current);
                 let lowered = removed_widget.name.to_ascii_lowercase();
                 if self.name_index.get(&lowered) == Some(&current) {
                     self.name_index.remove(&lowered);

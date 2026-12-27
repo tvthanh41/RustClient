@@ -8,7 +8,8 @@ use jx2_ui::widgets::tooltip::{
     measure_tooltip_size, TooltipManager, DEFAULT_TOOLTIP_DELAY_MS, TOOLTIP_MAX_WIDTH,
     TOOLTIP_MIN_WIDTH, TOOLTIP_PADDING_X, TOOLTIP_PADDING_Y, TOOLTIP_ROW_SPACE,
 };
-use jx2_ui::{RectI, WidgetId};
+use jx2_ui::widgets::MemoryClipboard;
+use jx2_ui::{parse_layout, DawnUiShell, LayoutLoader, PointI, RectI, UiEvent, WidgetId};
 
 #[test]
 fn tooltip_default_delay_matches_mousehover_400ms() {
@@ -85,4 +86,60 @@ fn tooltip_preserves_rich_text_color_tags() {
     );
     assert!(!added_empty);
     assert!(empty_list.is_empty());
+}
+
+#[test]
+fn dynamic_tooltip_receives_matrix_cell_and_object_box_slot() {
+    let doc = parse_layout(
+        b"[Main]\nWidth=200\nHeight=100\n\
+          [Grid]\n._Parent=Main\n._WndType=WndObjectMatrix\nLeft=10\nTop=10\nWidth=64\nHeight=64\nHUnits=2\nVUnits=2\nUnitBorder=0\n\
+          [Slot]\n._Parent=Main\n._WndType=WndObjectBox\nLeft=90\nTop=10\nWidth=32\nHeight=32\n",
+        0xDEAD_1702,
+    );
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(vec![doc]),
+        (1024, 768),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open(0xDEAD_1702));
+
+    let slot_id = shell.screens()[0].tree.find("Slot").unwrap();
+    shell.screens_mut()[0].set_object_box_slot(slot_id, 7);
+
+    shell.set_dynamic_tooltip_resolver(Some(Box::new(|_, _, ctx| {
+        Some(format!(
+            "cell={:?},slot={:?}",
+            ctx.matrix_cell, ctx.object_box_slot
+        ))
+    })));
+
+    shell.handle(
+        &UiEvent::MouseMove {
+            pos: PointI::new(58, 26),
+        },
+        0,
+    );
+    shell.tick(400);
+    let draw = shell.draw_list(400);
+    assert!(
+        draw.texts()
+            .any(|t| t.text.as_ref() == "cell=Some((1, 0)),slot=None"),
+        "expected matrix cell tooltip in draw list, got: {:?}",
+        draw.texts().map(|t| t.text.as_ref()).collect::<Vec<_>>()
+    );
+
+    shell.handle(
+        &UiEvent::MouseMove {
+            pos: PointI::new(106, 26),
+        },
+        400,
+    );
+    shell.tick(800);
+    let draw = shell.draw_list(800);
+    assert!(
+        draw.texts()
+            .any(|t| t.text.as_ref() == "cell=None,slot=Some(7)"),
+        "expected object box slot tooltip in draw list, got: {:?}",
+        draw.texts().map(|t| t.text.as_ref()).collect::<Vec<_>>()
+    );
 }

@@ -499,10 +499,10 @@ fn page_changed_action_toggles_registered_page_visibility_and_dynamic_tip_render
         0xDEAD_1003,
     );
     let mut shell = shell_from_docs(vec![doc]);
-    shell.set_dynamic_tooltip_resolver(Some(Box::new(|screen, widget_id, cursor| {
+    shell.set_dynamic_tooltip_resolver(Some(Box::new(|screen, widget_id, ctx| {
         let grid = screen.tree.find("Grid")?;
         if widget_id == grid {
-            Some(format!("DynamicItem@{},{}", cursor.x, cursor.y))
+            Some(format!("DynamicItem@{},{}", ctx.cursor.x, ctx.cursor.y))
         } else {
             None
         }
