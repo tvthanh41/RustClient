@@ -6,23 +6,23 @@ use std::rc::Rc;
 use jx2_app::input::InputEvent;
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{GameSession, GameSessionParityExt};
-use jx2_social::{
-    visible_window_range, MailActionRequest, MailBoxKind, MailStore, MailSummaryView,
-};
-use jx2_ui::render::{append_solid_box, PakSpriteSource};
+use jx2_social::{MailActionRequest, MailBoxKind, MailStore, MailSummaryView};
+use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawList, LayoutDoc, OpenScreen, PointI, RectI, ShellResult,
-    UiAction,
+    parse_layout, DawnUiShell, LayoutDoc, OpenScreen, RawValue, ShellResult, UiAction, WidgetFlags,
+    WndClass,
 };
+#[cfg(test)]
+use jx2_ui::{DrawList, PointI};
 use jx2_vfs::PakArchive;
 
 use crate::host::enhance::prepare_legacy_parity_doc;
-use crate::host::meridian::push_overlay_text;
 use crate::host::trade::set_text_prop;
 use crate::host::{ParityModuleCtx, ParityScreenModule};
-use crate::minimap::{set_widget_button, strip_missing_sprites};
-use crate::role_select::{panel_clip_rect, prepend_panel_background};
+use crate::minimap::{
+    hide_widget, reparent_unlinked_to_root, set_widget_button, strip_missing_sprites,
+};
 use crate::script_bridge::OpenTarget;
 
 pub const LEGACY_POST_OFFICE_FRAME_HASH: u32 = 0xde6a_8fb0; // KUiPostOfficeFrame
@@ -88,6 +88,100 @@ impl Default for MailUiState {
     }
 }
 
+fn find_section_ci(doc: &LayoutDoc, name: &str) -> Option<usize> {
+    doc.sections
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case(name))
+}
+
+fn offset_section_origin(sec: &mut jx2_ui::WidgetDef, dx: i32, dy: i32) {
+    let left = sec.get_i32("Left").unwrap_or(0) + dx;
+    let top = sec.get_i32("Top").unwrap_or(0) + dy;
+    for bag in std::iter::once(&mut sec.explicit).chain(sec.resolved.as_mut()) {
+        bag.insert("Left", RawValue::text(left.to_string()));
+        bag.insert("Top", RawValue::text(top.to_string()));
+    }
+}
+
+/// Composes `0xde6a_8fb0` (`KUiPostOfficeFrame`) with `InBox`, `OutBox`, `MailList`, and `Mail` sub-layouts.
+pub(crate) fn compose_legacy_post_office_layout(
+    frame: &LayoutDoc,
+    children: [(&str, Option<&LayoutDoc>); 4],
+) -> LayoutDoc {
+    let mut doc = prepare_legacy_parity_doc(frame, LEGACY_POST_OFFICE_FRAME_HASH);
+    reparent_unlinked_to_root(&mut doc, "Main");
+    let Some(frame_main) = find_section_ci(&doc, "Main").or(doc.root) else {
+        return doc;
+    };
+    for (prefix, sub_opt) in children {
+        let Some(sub_doc) = sub_opt else {
+            continue;
+        };
+        let offset = doc.sections.len();
+        let sub_main = find_section_ci(sub_doc, "Main").or(sub_doc.root);
+        let inbox_main = find_section_ci(&doc, "InBox/Main");
+        let pane_origin = inbox_main
+            .or_else(|| find_section_ci(&doc, "imgBkg"))
+            .map(|idx| {
+                let s = &doc.sections[idx];
+                (
+                    s.get_i32("Left").unwrap_or(0),
+                    s.get_i32("Top").unwrap_or(0),
+                )
+            })
+            .unwrap_or((0, 0));
+        let mail_img_att = (prefix == "Mail")
+            .then(|| find_section_ci(sub_doc, "imgAttachment").map(|p| offset + p))
+            .flatten();
+        for (i, sec) in sub_doc.sections.iter().enumerate() {
+            let mut cloned = sec.clone();
+            cloned.name = format!("{prefix}/{}", cloned.name).into();
+            cloned.parent_index = if Some(i) == sub_main {
+                if prefix == "MailList" {
+                    inbox_main.or(Some(frame_main))
+                } else {
+                    if prefix == "Mail" {
+                        offset_section_origin(&mut cloned, pane_origin.0, pane_origin.1);
+                    }
+                    Some(frame_main)
+                }
+            } else if prefix == "Mail" && sec.name.eq_ignore_ascii_case("objAttachment") {
+                mail_img_att
+                    .or_else(|| sub_main.map(|p| offset + p))
+                    .or(Some(frame_main))
+            } else {
+                cloned
+                    .parent_index
+                    .or(sub_main)
+                    .map(|p| offset + p)
+                    .or(Some(frame_main))
+            };
+            cloned.implicit_parent = false;
+            doc.sections.push(cloned);
+        }
+    }
+    doc.root = Some(frame_main);
+    doc
+}
+
+fn set_widget_edit(screen: &mut OpenScreen, name: &str, max_len: &str, numeric: bool) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    if let Some(w) = screen.tree.widget_mut(id) {
+        w.class = WndClass::WndEdit;
+        w.flags.insert(WidgetFlags::INTERACTIVE);
+        w.flags.remove(WidgetFlags::DUMMY);
+        w.props.insert("Font", RawValue::text("12"));
+        w.props.insert("Color", RawValue::text("255,255,255"));
+        w.props.insert("MaxLen", RawValue::text(max_len));
+        if numeric {
+            w.props.insert("Type", RawValue::text("1"));
+        }
+    }
+    screen.clear_edit(id);
+}
+
 impl MailUiState {
     #[cfg(test)]
     pub(crate) fn store(&self) -> &MailStore {
@@ -99,7 +193,6 @@ impl MailUiState {
         &mut self.store
     }
 
-    #[cfg(test)]
     pub(crate) fn set_compose_draft(
         &mut self,
         recipient: impl Into<String>,
@@ -186,12 +279,19 @@ impl MailUiState {
         screen: &mut OpenScreen,
         pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
     ) {
-        for close_name in ["CloseBtn", "BtnClose", "btnClose", "Close"] {
+        for close_name in [
+            "InBox/btnClose",
+            "OutBox/btnClose",
+            "CloseBtn",
+            "BtnClose",
+            "btnClose",
+            "Close",
+        ] {
             if screen.tree.find(close_name).is_some() {
                 set_widget_button(screen, close_name, Some(SCRIPT_MAIL_CLOSE));
             }
         }
-        for inbox_name in ["InBox", "BtnInBox", "btnInBox"] {
+        for inbox_name in ["btnPage_0", "InBox", "BtnInBox", "btnInBox"] {
             if screen.tree.find(inbox_name).is_some() {
                 set_widget_button(
                     screen,
@@ -200,7 +300,7 @@ impl MailUiState {
                 );
             }
         }
-        for outbox_name in ["OutBox", "BtnOutBox", "btnOutBox"] {
+        for outbox_name in ["btnPage_1", "OutBox", "BtnOutBox", "btnOutBox"] {
             if screen.tree.find(outbox_name).is_some() {
                 set_widget_button(
                     screen,
@@ -209,45 +309,144 @@ impl MailUiState {
                 );
             }
         }
-        if screen.tree.find("btnClearMail").is_some() {
-            set_widget_button(screen, "btnClearMail", Some(SCRIPT_MAIL_REFRESH));
+        for (names, script) in [
+            (
+                &["InBox/btnClearMail", "btnClearMail"][..],
+                SCRIPT_MAIL_REFRESH,
+            ),
+            (&["InBox/btnReplay", "btnReplay"][..], SCRIPT_MAIL_READ),
+            (
+                &["Mail/btnTakeOutAttachment", "btnTakeOutAttachment"][..],
+                SCRIPT_MAIL_TAKE_ATTACHMENT,
+            ),
+            (&["InBox/btnDelete", "btnDelete"][..], SCRIPT_MAIL_DELETE),
+            (&["OutBox/btnSend", "btnSend"][..], SCRIPT_MAIL_SEND),
+            (&["InBox/btnBounce", "btnBounce"][..], SCRIPT_MAIL_REPLY),
+            (&["MailList/btnUp", "btnUp"][..], SCRIPT_MAIL_PREV),
+            (&["MailList/btnDown", "btnDown"][..], SCRIPT_MAIL_NEXT),
+        ] {
+            for name in names {
+                if screen.tree.find(name).is_some() {
+                    set_widget_button(screen, name, Some(script));
+                }
+            }
         }
-        if screen.tree.find("btnReplay").is_some() {
-            set_widget_button(screen, "btnReplay", Some(SCRIPT_MAIL_READ));
+        for (name, max_len, numeric) in [
+            ("Mail/editName", "32", false),
+            ("Mail/editTitle", "64", false),
+            ("Mail/editContent", "500", false),
+            ("Mail/editGold", "4", true),
+            ("Mail/editSilver", "2", true),
+            ("Mail/editCopper", "2", true),
+        ] {
+            set_widget_edit(screen, name, max_len, numeric);
         }
-        if screen.tree.find("btnTakeOutAttachment").is_some() {
-            set_widget_button(
-                screen,
-                "btnTakeOutAttachment",
-                Some(SCRIPT_MAIL_TAKE_ATTACHMENT),
-            );
+        for (name, class) in [
+            ("Mail/objAttachment", WndClass::WndObjectBox),
+            ("OutBox/PlayerList", WndClass::WndList),
+        ] {
+            if let Some(id) = screen.tree.find(name) {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.class = class;
+                    w.flags.insert(WidgetFlags::INTERACTIVE);
+                    w.flags.remove(WidgetFlags::DUMMY);
+                }
+            }
         }
-        if screen.tree.find("btnDelete").is_some() {
-            set_widget_button(screen, "btnDelete", Some(SCRIPT_MAIL_DELETE));
+        for prefix in ["InBox/ListBK", "OutBox/ListBK", "Mail/BK"] {
+            for suffix in [
+                "Content",
+                "LineTop",
+                "LineBottom",
+                "LineLeft",
+                "LineRight",
+                "CornerLeftTop",
+                "CornerLeftBottom",
+                "CornerRightTop",
+                "CornerRightBottom",
+            ] {
+                hide_widget(screen, &format!("{prefix}_{suffix}"));
+            }
         }
-        if screen.tree.find("btnSend").is_some() {
-            set_widget_button(screen, "btnSend", Some(SCRIPT_MAIL_SEND));
+        for prefix in ["InBox/FilterList", "OutBox/FilterList"] {
+            for suffix in ["Edit", "List", "Scroll", "Scroll_Btn"] {
+                hide_widget(screen, &format!("{prefix}_{suffix}"));
+            }
         }
-        if screen.tree.find("btnBounce").is_some() {
-            set_widget_button(screen, "btnBounce", Some(SCRIPT_MAIL_REPLY));
+        for (name, width, height) in [
+            ("txtTitle", 160, 18),
+            ("InBox/txtMailCount", 160, 16),
+            ("Mail/txtCost", 48, 16),
+        ] {
+            if let Some(id) = screen.tree.find(name) {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    if w.local.width == 0 || w.local.height == 0 {
+                        w.local.width = width;
+                        w.local.height = height;
+                    }
+                }
+            }
         }
-        if screen.tree.find("btnUp").is_some() {
-            set_widget_button(screen, "btnUp", Some(SCRIPT_MAIL_PREV));
-        }
-        if screen.tree.find("btnDown").is_some() {
-            set_widget_button(screen, "btnDown", Some(SCRIPT_MAIL_NEXT));
-        }
+        screen.tree.reflow();
         strip_missing_sprites(screen, |hash| {
             crate::host::sprite_exists_in_pak(pak_source, hash)
         });
     }
 
     fn sync_widget_labels(&self, screen: &mut OpenScreen) {
+        for name in ["InBox/Main", "MailList/Main"] {
+            if let Some(id) = screen.tree.find(name) {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.flags
+                        .set(WidgetFlags::HIDDEN, self.active_box != MailBoxKind::Inbox);
+                }
+            }
+        }
+        if let Some(id) = screen.tree.find("OutBox/Main") {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags
+                    .set(WidgetFlags::HIDDEN, self.active_box != MailBoxKind::Outbox);
+            }
+        }
+        if let Some(id) = screen.tree.find("Mail/Main") {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.remove(WidgetFlags::HIDDEN);
+            }
+        }
         let count_text = format!("{} unread", self.store.unread_count());
-        set_text_prop(screen, "txtMailCount", &count_text);
+        for name in ["InBox/txtMailCount", "txtMailCount"] {
+            set_text_prop(screen, name, &count_text);
+        }
         if let Some(body) = self.store.view().open_body {
-            set_text_prop(screen, "txtFrom", &body.sender);
-            set_text_prop(screen, "txtCost", &body.cost_copper.to_string());
+            for name in ["MailList/txtFrom", "txtFrom"] {
+                set_text_prop(screen, name, &body.sender);
+            }
+            for name in ["Mail/txtCost", "txtCost"] {
+                set_text_prop(screen, name, &body.cost_copper.to_string());
+            }
+            set_text_prop(screen, "MailList/txtTitle", &body.title);
+            let attach_tip = if body.attachments.is_empty() {
+                String::new()
+            } else {
+                body.attachments
+                    .iter()
+                    .map(|item| format!("{} x{}", item.item_name, item.count))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            if let Some(id) = screen.tree.find("Mail/objAttachment") {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.props.insert("$Tip", RawValue::text(attach_tip));
+                }
+            }
+        }
+        let tip = self.status_banner.as_deref().unwrap_or("");
+        for name in ["InBox/txtMailCount", "txtMailCount", "txtTitle"] {
+            if let Some(id) = screen.tree.find(name) {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.props.insert("$Tip", RawValue::text(tip));
+                }
+            }
         }
     }
 }
@@ -258,18 +457,27 @@ impl ParityScreenModule for MailUiState {
     }
 
     fn load_layouts(&self, archives: &[PakArchive], docs: &mut Vec<LayoutDoc>) {
-        for hash in [
-            LEGACY_POST_OFFICE_FRAME_HASH,
-            LEGACY_POST_OFFICE_INBOX_HASH,
-            LEGACY_POST_OFFICE_OUTBOX_HASH,
-            LEGACY_POST_OFFICE_MAIL_LIST_HASH,
-            LEGACY_POST_OFFICE_MAIL_HASH,
-        ] {
-            if let Some(archive) = archives.iter().find(|pak| pak.contains_hash(hash)) {
-                if let Ok(doc) = jx2_ui::load_layout_from_pak(archive, hash) {
-                    docs.push(prepare_legacy_parity_doc(&doc, hash));
-                }
-            }
+        let load = |hash: u32| {
+            archives
+                .iter()
+                .find(|pak| pak.contains_hash(hash))
+                .and_then(|pak| jx2_ui::load_layout_from_pak(pak, hash).ok())
+        };
+        let frame = load(LEGACY_POST_OFFICE_FRAME_HASH);
+        let inbox = load(LEGACY_POST_OFFICE_INBOX_HASH);
+        let outbox = load(LEGACY_POST_OFFICE_OUTBOX_HASH);
+        let mail_list = load(LEGACY_POST_OFFICE_MAIL_LIST_HASH);
+        let mail = load(LEGACY_POST_OFFICE_MAIL_HASH);
+        if let Some(frame) = frame {
+            docs.push(compose_legacy_post_office_layout(
+                &frame,
+                [
+                    ("InBox", inbox.as_ref()),
+                    ("OutBox", outbox.as_ref()),
+                    ("MailList", mail_list.as_ref()),
+                    ("Mail", mail.as_ref()),
+                ],
+            ));
         }
     }
 
@@ -338,6 +546,48 @@ impl ParityScreenModule for MailUiState {
     }
 
     fn handle_ui_action(&mut self, action: &UiAction, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        if let UiAction::TextCommitted { widget, text } = action {
+            if let Some(screen) = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| Self::is_own_screen_hash(s.hash))
+            {
+                let find = |n| screen.tree.find(n) == Some(*widget);
+                if find("Mail/editName") {
+                    self.compose_recipient = text.trim().to_owned();
+                    return true;
+                } else if find("Mail/editTitle") {
+                    self.compose_title = text.trim().to_owned();
+                    return true;
+                } else if find("Mail/editContent") {
+                    self.compose_content = text.clone();
+                    return true;
+                } else if find("Mail/editGold")
+                    || find("Mail/editSilver")
+                    || find("Mail/editCopper")
+                {
+                    let parse = |n| {
+                        let raw = if find(n) {
+                            text.clone()
+                        } else {
+                            screen
+                                .tree
+                                .find(n)
+                                .map(|id| screen.edit_value(id))
+                                .unwrap_or_default()
+                        };
+                        raw.trim().parse::<u64>().unwrap_or(0)
+                    };
+                    self.compose_copper = parse("Mail/editGold")
+                        .saturating_mul(10_000)
+                        .saturating_add(parse("Mail/editSilver").saturating_mul(100))
+                        .saturating_add(parse("Mail/editCopper"));
+                    return true;
+                }
+            }
+            return false;
+        }
         let UiAction::RunScript(script) = action else {
             return false;
         };
@@ -349,6 +599,14 @@ impl ParityScreenModule for MailUiState {
                     MailBoxKind::Inbox
                 };
                 self.selected_index = 0;
+                if let Some(screen) = ctx
+                    .shell
+                    .screens_mut()
+                    .iter_mut()
+                    .find(|s| Self::is_own_screen_hash(s.hash))
+                {
+                    self.sync_widget_labels(screen);
+                }
                 return true;
             }
         }
@@ -400,9 +658,21 @@ impl ParityScreenModule for MailUiState {
             }
             SCRIPT_MAIL_REPLY => {
                 if let Some(entry) = self.selected_entry() {
-                    self.compose_recipient = entry.sender;
-                    self.compose_title = format!("Re: {}", entry.title);
+                    self.set_compose_draft(entry.sender, format!("Re: {}", entry.title), "", 0);
                     self.status_banner = Some(format!("Replying to {}", self.compose_recipient));
+                    if let Some(screen) = ctx
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| Self::is_own_screen_hash(s.hash))
+                    {
+                        if let Some(id) = screen.tree.find("Mail/editName") {
+                            screen.set_edit_text(id, &self.compose_recipient);
+                        }
+                        if let Some(id) = screen.tree.find("Mail/editTitle") {
+                            screen.set_edit_text(id, &self.compose_title);
+                        }
+                    }
                 }
                 true
             }
@@ -474,167 +744,6 @@ impl ParityScreenModule for MailUiState {
             .find(|s| Self::is_own_screen_hash(s.hash))
         {
             self.sync_widget_labels(screen);
-        }
-    }
-
-    fn draw_screen_overlay(
-        &self,
-        screen: &OpenScreen,
-        part: &mut DrawList,
-        viewport: (i32, i32),
-        _session: &GameSession,
-        _last_cursor: PointI,
-        _metrics: &dyn TextMetrics,
-    ) {
-        if !Self::is_own_screen_hash(screen.hash) {
-            return;
-        }
-        prepend_panel_background(
-            screen,
-            part,
-            viewport,
-            [22, 24, 34, 240],
-            [156, 140, 102, 255],
-        );
-        let Some((panel_rect, clip)) = panel_clip_rect(screen, viewport) else {
-            return;
-        };
-        let x = (panel_rect.x + 14).min(panel_rect.x + panel_rect.width);
-        let max_w = (panel_rect.x + panel_rect.width - x).max(0);
-        let w = (panel_rect.width - 28).max(0).min(max_w);
-        let list_y = (panel_rect.y + 72).min(panel_rect.y + panel_rect.height);
-        let avail_total_h = (panel_rect.y + panel_rect.height - list_y).max(0);
-        let list_h = 164.min(avail_total_h);
-        let list_rect = RectI::new(x, list_y, w, list_h);
-        let list_clip = list_rect.intersect(&clip);
-        if !list_clip.is_empty() {
-            append_solid_box(
-                part,
-                screen.root,
-                list_rect,
-                [28, 32, 44, 220],
-                [92, 106, 130, 255],
-                list_clip,
-            );
-        }
-
-        let body_y = (list_rect.y + list_rect.height + 10).min(panel_rect.y + panel_rect.height);
-        let max_body_h = (panel_rect.y + panel_rect.height - body_y).max(0);
-        let body_h = 106.min(max_body_h);
-        let body_rect = RectI::new(x, body_y, w, body_h);
-        let body_clip = body_rect.intersect(&clip);
-        if !body_clip.is_empty() {
-            append_solid_box(
-                part,
-                screen.root,
-                body_rect,
-                [24, 28, 38, 220],
-                [82, 96, 120, 255],
-                body_clip,
-            );
-        }
-
-        let entries = self.active_entries();
-        let box_name = match self.active_box {
-            MailBoxKind::Inbox => "InBox",
-            MailBoxKind::Outbox => "OutBox",
-        };
-        if !list_clip.is_empty() {
-            let text_pad_x = 8.min(list_rect.width / 4);
-            let text_w = (list_rect.width - text_pad_x * 2).max(1);
-            let header = format!(
-                "[{box_name}] {} mails ({} unread)",
-                entries.len(),
-                self.store.unread_count()
-            );
-            push_overlay_text(
-                part,
-                screen,
-                list_clip,
-                RectI::new(list_rect.x + text_pad_x, list_rect.y + 6, text_w, 18),
-                &header,
-                [255, 226, 156],
-            );
-
-            let rows_top = list_rect.y + 28;
-            let avail_rows_h = (list_rect.y + list_rect.height - 4 - rows_top).max(0);
-            let max_visible = (avail_rows_h / 20) as usize;
-            let selected_idx = self.selected_index.min(entries.len().saturating_sub(1));
-            let window = visible_window_range(entries.len(), selected_idx, max_visible);
-            for (vis_idx, entry_idx) in window.enumerate() {
-                let mail = &entries[entry_idx];
-                let selected = entry_idx == selected_idx;
-                let prefix = if selected { ">" } else { " " };
-                let read_tag = if mail.read { "Read" } else { "NEW" };
-                let attach_tag = if mail.has_attachment && !mail.attachment_taken {
-                    " [Attach]"
-                } else {
-                    ""
-                };
-                let peer = match self.active_box {
-                    MailBoxKind::Inbox => &mail.sender,
-                    MailBoxKind::Outbox => &mail.recipient,
-                };
-                let line = format!("{prefix} [{read_tag}] {peer}: {}{attach_tag}", mail.title);
-                push_overlay_text(
-                    part,
-                    screen,
-                    list_clip,
-                    RectI::new(
-                        list_rect.x + text_pad_x,
-                        rows_top + (vis_idx as i32) * 20,
-                        text_w,
-                        18,
-                    ),
-                    &line,
-                    if selected {
-                        [255, 232, 160]
-                    } else {
-                        [220, 228, 240]
-                    },
-                );
-            }
-        }
-
-        if !body_clip.is_empty() {
-            let text_pad_x = 8.min(body_rect.width / 4);
-            let text_w = (body_rect.width - text_pad_x * 2).max(1);
-            let body_view = self.store.view().open_body;
-            let body_lines = match body_view {
-                Some(body) => vec![
-                    format!("From: {} | Title: {}", body.sender, body.title),
-                    format!("Body: {}", body.content),
-                    format!(
-                        "Attachments: {} | Silver: {} | Taken: {}",
-                        body.attachments.len(),
-                        body.silver_copper,
-                        body.attachment_taken
-                    ),
-                ],
-                None => vec![
-                    format!(
-                        "Draft To: {} | Title: {}",
-                        self.compose_recipient, self.compose_title
-                    ),
-                    self.status_banner
-                        .clone()
-                        .unwrap_or_else(|| "Select a mail and click Read".to_owned()),
-                ],
-            };
-            for (idx, line) in body_lines.iter().enumerate() {
-                let line_y = body_rect.y + 8 + (idx as i32) * 22;
-                if line_y + 18 > body_rect.y + body_rect.height {
-                    break;
-                }
-                push_overlay_text(
-                    part,
-                    screen,
-                    body_clip,
-                    RectI::new(body_rect.x + text_pad_x, line_y, text_w, 18),
-                    line,
-                    [214, 226, 242],
-                );
-            }
         }
     }
 
@@ -857,60 +966,138 @@ mod tests {
         };
 
         assert!(state.handle_open_target(OpenTarget::Mail, "mail", &mut ctx));
-        let screen = ctx
-            .shell
-            .screens()
-            .iter()
-            .find(|s| s.hash == LEGACY_POST_OFFICE_FRAME_HASH)
-            .expect("0xde6a_8fb0 must open as preferred layout");
-        let (panel_rect, _) = panel_clip_rect(screen, (800, 600)).expect("panel rect");
+        {
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_POST_OFFICE_FRAME_HASH)
+                .expect("0xde6a_8fb0 must open as preferred layout");
+            let abs_of = |name: &str| {
+                let id = screen
+                    .tree
+                    .find(name)
+                    .unwrap_or_else(|| panic!("missing {name}"));
+                screen.tree.widget(id).unwrap().absolute
+            };
+            let find_id = |name: &str| screen.tree.find(name).expect(name);
+            let is_visible = |name: &str| screen.tree.is_visible(find_id(name));
 
-        for _ in 0..10 {
-            assert!(state
-                .handle_ui_action(&UiAction::RunScript(SCRIPT_MAIL_NEXT.to_owned()), &mut ctx,));
-        }
+            assert!(screen.tree.find("InBox/Main").is_some());
+            assert!(screen.tree.find("OutBox/Main").is_some());
+            assert!(screen.tree.find("MailList/Main").is_some());
+            assert!(screen.tree.find("Mail/Main").is_some());
+            assert!(is_visible("InBox/Main"));
+            assert!(!is_visible("OutBox/Main"));
 
-        let screen = ctx
-            .shell
-            .screens()
-            .iter()
-            .find(|s| s.hash == LEGACY_POST_OFFICE_FRAME_HASH)
-            .unwrap();
-        let mut dl = DrawList::default();
-        let metrics = jx2_ui::widgets::FixedMetrics { per_char: 7 };
-        state.draw_screen_overlay(
-            screen,
-            &mut dl,
-            (800, 600),
-            ctx.session,
-            ctx.last_cursor,
-            &metrics,
-        );
-
-        for quad in dl.quads() {
+            let frame_main = abs_of("Main");
+            let mail_list = abs_of("MailList/Main");
+            let list_bk = abs_of("InBox/ListBK");
             assert_eq!(
-                quad.dst.intersect(&panel_rect),
-                quad.dst,
-                "quad {:?} overflowed 0xde6a_8fb0 panel {:?}",
-                quad.dst,
-                panel_rect
+                (mail_list.x - frame_main.x, mail_list.y - frame_main.y),
+                (19, 108)
             );
-        }
-        for cmd in dl.texts() {
+            assert_eq!((mail_list.x, mail_list.y), (list_bk.x, list_bk.y));
+
+            let mail_main = abs_of("Mail/Main");
+            let img_bkg = abs_of("imgBkg");
+            assert_eq!(mail_main.y, img_bkg.y);
+            assert_eq!(mail_main.y - frame_main.y, 68);
+
+            let obj_att = abs_of("Mail/objAttachment");
+            let img_att = abs_of("Mail/imgAttachment");
+            assert_eq!((obj_att.x - img_att.x, obj_att.y - img_att.y), (3, 3));
+
+            for name in [
+                "Mail/editName",
+                "Mail/editTitle",
+                "Mail/editContent",
+                "Mail/editGold",
+                "Mail/editSilver",
+                "Mail/editCopper",
+            ] {
+                let w = screen.tree.widget(find_id(name)).unwrap();
+                assert_eq!(w.class, WndClass::WndEdit, "{name} must be WndEdit");
+            }
             assert_eq!(
-                cmd.rect.intersect(&panel_rect),
-                cmd.rect,
-                "text {:?} ({}) overflowed 0xde6a_8fb0 panel {:?}",
-                cmd.rect,
-                cmd.text,
-                panel_rect
+                screen
+                    .tree
+                    .widget(find_id("Mail/objAttachment"))
+                    .unwrap()
+                    .class,
+                WndClass::WndObjectBox
             );
-            assert_eq!(cmd.scissor.intersect(&panel_rect), cmd.scissor);
+
+            let mut dl = DrawList::default();
+            let metrics = jx2_ui::widgets::FixedMetrics { per_char: 7 };
+            state.draw_screen_overlay(
+                screen,
+                &mut dl,
+                (800, 600),
+                ctx.session,
+                ctx.last_cursor,
+                &metrics,
+            );
+            assert_eq!(dl.quads().count(), 0);
+            assert_eq!(dl.texts().count(), 0);
         }
-        assert!(
-            dl.texts()
-                .any(|t| t.text.contains("> [") && t.text.contains("Title10")),
-            "scroll window must track selected mail Title10"
-        );
+
+        assert!(state.handle_ui_action(
+            &UiAction::RunScript(format!("{SCRIPT_MAIL_TAB_PREFIX}1")),
+            &mut ctx,
+        ));
+        {
+            let metrics = jx2_ui::widgets::FixedMetrics { per_char: 7 };
+            state.tick(&mut ctx, &metrics);
+        }
+        {
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_POST_OFFICE_FRAME_HASH)
+                .unwrap();
+            assert!(screen
+                .tree
+                .is_visible(screen.tree.find("OutBox/Main").unwrap()));
+            assert!(!screen
+                .tree
+                .is_visible(screen.tree.find("InBox/Main").unwrap()));
+        }
+
+        let edits: Vec<_> = [
+            ("Mail/editName", "Ally"),
+            ("Mail/editTitle", "Hi"),
+            ("Mail/editContent", "Body"),
+        ]
+        .into_iter()
+        .map(|(name, value)| {
+            let widget = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_POST_OFFICE_FRAME_HASH)
+                .unwrap()
+                .tree
+                .find(name)
+                .unwrap();
+            (widget, value)
+        })
+        .collect();
+        ctx.session.drain_outbound_packets();
+        for (widget, value) in edits {
+            assert!(state.handle_ui_action(
+                &UiAction::TextCommitted {
+                    widget,
+                    text: value.to_owned(),
+                },
+                &mut ctx,
+            ));
+        }
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_MAIL_SEND.into()), &mut ctx));
+        assert!(ctx.session.drain_outbound_packets().iter().any(|p| matches!(
+            p,
+            ClientPacket::MailOperation(op) if matches!(op.as_ref(), C2sMailOperation::SendRaw { data } if !data.is_empty())
+        )));
     }
 }
