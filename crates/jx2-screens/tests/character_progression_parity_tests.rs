@@ -40,6 +40,8 @@ const VIEWPORT: (u32, u32) = (800, 600);
 
 const LEGACY_MERIDIAN_HASH: u32 = 0xe044_acb4;
 const LEGACY_LEFT_PEARL_MAIN_HASH: u32 = 0xe1bf_0ad9;
+const LEGACY_LEFT_PEARL_BAG_HASH: u32 = 0x2b54_2c79;
+const LEGACY_LEFT_PEARL_FILTER_HASH: u32 = 0x17b7_46ac;
 const LEGACY_PARADE_ITEM_HASH: u32 = 0x6900_0935;
 const LEGACY_COLLECTION_FRAME_HASH: u32 = 0xb223_21f7;
 const MERIDIAN_PANEL_HASH: u32 = 0x4A58_3701;
@@ -109,6 +111,8 @@ fn build_real_host(include_legacy_progression_layouts: bool) -> ScreenHost {
         for hash in [
             LEGACY_MERIDIAN_HASH,
             LEGACY_LEFT_PEARL_MAIN_HASH,
+            LEGACY_LEFT_PEARL_BAG_HASH,
+            LEGACY_LEFT_PEARL_FILTER_HASH,
             LEGACY_PARADE_ITEM_HASH,
         ] {
             docs.push(load_pak_layout(&paks, hash));
@@ -845,7 +849,7 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
     let metrics = FixedMetrics { per_char: 7 };
     let mut now_ms = 100;
     host.apply_shortcut_ini(
-        "[ScriptAuto]\nVersion=5\n0=AddCommand(\"F11\", \"\", \"Open([[paradeitem]])\")\n1=AddCommand(\"F12\", \"\", \"Open([[collection]])\")\n2=AddCommand(\"F9\", \"\", \"Open([[leftpearl]])\")\n3=AddCommand(\"J\", \"\", \"Open([[meridian]])\")\n",
+        "[ScriptAuto]\nVersion=5\n0=AddCommand(\"F11\", \"\", \"Open([[paradeitem]])\")\n1=AddCommand(\"F12\", \"\", \"Open([[collection]])\")\n2=AddCommand(\"F9\", \"\", \"Open([[leftpearl]])\")\n3=AddCommand(\"J\", \"\", \"Open([[meridian]])\")\n4=AddCommand(\"F8\", \"\", \"Open([[leftpearlfilter]])\")\n5=AddCommand(\"F7\", \"\", \"Open([[leftpearlbag]])\")\n",
     )
     .expect("shortcut ini");
 
@@ -940,13 +944,42 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
         .screens()
         .iter()
         .any(|s| s.hash == LEGACY_LEFT_PEARL_MAIN_HASH));
+    let (title_id, main_root) = {
+        let s = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_LEFT_PEARL_MAIN_HASH)
+            .unwrap();
+        let title_id = s.tree.find("WndTitle").expect("WndTitle on LeftPearlMain");
+        let desc_id = s
+            .tree
+            .find("peral_describe")
+            .expect("peral_describe on LeftPearlMain");
+        let desc_w = s.tree.widget(desc_id).unwrap();
+        assert_eq!(
+            desc_w.props.get_i32("ScrollOffsetX"),
+            Some(0),
+            "peral_describe ScrollOffsetX must reset to 0"
+        );
+        assert_eq!(
+            desc_w.props.get_bool("MultiLine"),
+            Some(true),
+            "peral_describe MultiLine must be enabled"
+        );
+        (title_id, s.root)
+    };
     let draw_lp = host.draw_list(now_ms, &metrics);
-    let lp_tables = draw_lp
+    assert!(
+        draw_lp.texts().any(|t| t.widget == title_id
+            && (t.text.contains("Left Pearl") || t.text.contains("C2S 0x6b"))),
+        "WndTitle must render synced title + status"
+    );
+    let lp_tables_cmd = draw_lp
         .texts()
         .find(|t| t.text.contains("Tables: pearls="))
-        .expect("LeftPearl table summary rendered")
-        .text
-        .clone();
+        .expect("LeftPearl table summary rendered via PAK widgets");
+    let lp_tables = lp_tables_cmd.text.to_string();
     for zero_frag in [
         "pearls=0",
         "suits=0",
@@ -961,8 +994,38 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
         );
     }
     assert!(
-        lp_tables.contains("blob="),
-        "LeftPearl overlay must render save_blob_len, got: {lp_tables}"
+        lp_tables.contains("blob=") && lp_tables.contains("C2S 0x6b"),
+        "peral_describe must render save_blob_len and status_banner, got: {lp_tables}"
+    );
+    let desc_cmd = draw_lp
+        .texts()
+        .find(|cmd| {
+            host.shell()
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_LEFT_PEARL_MAIN_HASH)
+                .and_then(|s| s.tree.find("peral_describe"))
+                == Some(cmd.widget)
+        })
+        .expect("peral_describe emits UiTextCmd");
+    assert!(
+        !desc_cmd.rect.intersect(&desc_cmd.scissor).is_empty(),
+        "peral_describe UiTextCmd must intersect its scissor: rect={:?} scissor={:?}",
+        desc_cmd.rect,
+        desc_cmd.scissor
+    );
+    assert!(
+        !draw_lp.texts().any(|t| {
+            t.widget == main_root
+                && (t.text.contains("Tables: pearls=") || t.text.starts_with("Pearl #"))
+        }) && !draw_lp.items.iter().any(|item| matches!(
+            item,
+            DrawItem::Quad(q)
+                if q.widget == main_root
+                    && q.key == SpriteKey::SOLID
+                    && (q.tint == [20, 24, 34, 240] || q.tint == [28, 34, 48, 220])
+        )),
+        "LeftPearlMain must emit zero synthetic draw_screen_overlay quads or root texts"
     );
     for btn in [
         "pearl_identify",
@@ -982,6 +1045,169 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
     assert!(lp_pkts
         .iter()
         .any(|p| matches!(p, ClientPacket::DisassembleLeftPearl(x) if x.item_ids == vec![8001])));
+    assert!(
+        !host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_LEFT_PEARL_MAIN_HASH),
+        "close on LeftPearlMain closes only LeftPearlMain"
+    );
+
+    // Open LeftPearlBag via Open([[leftpearlbag]]) and verify txtTitle / txtRoomCount sync.
+    host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::F7,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_LEFT_PEARL_BAG_HASH));
+    let draw_bag = host.draw_list(now_ms, &metrics);
+    assert!(draw_bag
+        .texts()
+        .any(|t| t.text.as_ref() == "Left Pearl Bag"));
+    assert!(draw_bag
+        .texts()
+        .any(|t| t.text.contains("Tables: pearls=") && t.text.contains("blob=")));
+
+    // Clicking btnFilterWnd on LeftPearlBag opens 0x17b7_46ac alongside LeftPearlBag.
+    click_widget(
+        &mut host,
+        LEGACY_LEFT_PEARL_BAG_HASH,
+        "btnFilterWnd",
+        &mut now_ms,
+    );
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_LEFT_PEARL_FILTER_HASH),
+        "btnFilterWnd must open KUiLeftPearlBagFilter (0x17b7_46ac)"
+    );
+    assert!(
+        host.shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_LEFT_PEARL_BAG_HASH),
+        "opening LeftPearlFilter must NOT close LeftPearlBag"
+    );
+
+    // Filter level/suit selection updates checked state and bag summary; btnReset clears it.
+    click_widget(
+        &mut host,
+        LEGACY_LEFT_PEARL_FILTER_HASH,
+        "btnLevel1",
+        &mut now_ms,
+    );
+    click_widget(
+        &mut host,
+        LEGACY_LEFT_PEARL_FILTER_HASH,
+        "btnSuit1",
+        &mut now_ms,
+    );
+    {
+        let f = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_LEFT_PEARL_FILTER_HASH)
+            .unwrap();
+        let lvl1 = f.tree.widget(f.tree.find("btnLevel1").unwrap()).unwrap();
+        let suit1 = f.tree.widget(f.tree.find("btnSuit1").unwrap()).unwrap();
+        assert!(lvl1.flags.contains(WidgetFlags::CHECKED));
+        assert!(suit1.flags.contains(WidgetFlags::CHECKED));
+    }
+    let draw_bag_filtered = host.draw_list(now_ms, &metrics);
+    assert!(draw_bag_filtered
+        .texts()
+        .any(|t| t.text.contains("level=1") && t.text.contains("suit=1")));
+
+    click_widget(
+        &mut host,
+        LEGACY_LEFT_PEARL_FILTER_HASH,
+        "btnReset",
+        &mut now_ms,
+    );
+    {
+        let f = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_LEFT_PEARL_FILTER_HASH)
+            .unwrap();
+        let lvl1 = f.tree.widget(f.tree.find("btnLevel1").unwrap()).unwrap();
+        let suit1 = f.tree.widget(f.tree.find("btnSuit1").unwrap()).unwrap();
+        assert!(!lvl1.flags.contains(WidgetFlags::CHECKED));
+        assert!(!suit1.flags.contains(WidgetFlags::CHECKED));
+    }
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_LEFT_PEARL_BAG_HASH));
+
+    // Opening "leftpearlfilter" toggles only Filter without closing Bag.
+    host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::F8,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(!host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_LEFT_PEARL_FILTER_HASH));
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_LEFT_PEARL_BAG_HASH));
+    host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::F8,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_LEFT_PEARL_FILTER_HASH));
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_LEFT_PEARL_BAG_HASH));
+    // Toggle LeftPearlBag closed while leaving Filter unaffected.
+    host.handle_input(
+        &InputEvent::KeyDown {
+            code: KeyCode::F7,
+            is_repeat: false,
+        },
+        now_ms,
+        &metrics,
+    );
+    assert!(!host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_LEFT_PEARL_BAG_HASH));
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_LEFT_PEARL_FILTER_HASH));
 
     assert!(host
         .world_session_mut()
