@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 32 | 27 | 0 | 5 |
+| 32 | 28 | 0 | 4 |
 
 | Task | Title | Complexity | Status | Depends on |
 | --- | --- | :---: | --- | --- |
@@ -25,7 +25,7 @@
 | [TASK-14-09-02](Task-14-09-02.md) | Parse IBShop `TimeLimit`, `DayLimit`, & multipliers and add purchase-gate helpers in `jx2-item` | Medium | [x] Completed | — |
 | [TASK-14-09-03](Task-14-09-03.md) | Sync dynamic IBShop catalog (`S2C 0x74`/`0x71`/`0x32/0x24`), currencies, & per-unit checkout in `jx2-app` | Medium | [x] Completed | [TASK-05-14-03](../FEAT-05/Task-05-14-03.md), [TASK-14-09-01](Task-14-09-01.md), [TASK-14-09-02](Task-14-09-02.md) |
 | [TASK-14-10](Task-14-10.md) | Wire vip_card.txt (KVipCardConfig) active-card evaluation (KPlayerTask 0xca4/0xca5/0xd28) and ActCheckCondition consumer | Medium | [x] Completed | [TASK-14-09-03](Task-14-09-03.md) |
-| [TASK-14-11-01](Task-14-11-01.md) | Enable F3/F4 `BtnHelp` and Wire F4 `TxtWeight` Max Carry Cap (`attr[0x17]`) (`Origin: R-04`) | Medium | [ ] Planned | [TASK-15-33-01](../FEAT-15/Task-15-33-01.md), [TASK-21-19-01](../FEAT-21/Task-21-19-01.md) |
+| [TASK-14-11-01](Task-14-11-01.md) | Enable F3/F4 `BtnHelp` and Wire F4 `TxtWeight` Max Carry Cap (`attr[0x17]`) (`Origin: R-04`) | Medium | [x] Completed | [TASK-15-33-01](../FEAT-15/Task-15-33-01.md), [TASK-21-19-01](../FEAT-21/Task-21-19-01.md) |
 | [TASK-14-11-02](Task-14-11-02.md) | Wire F4 Ext-Bag (`0x0fd2045a`) Paging (`BtnPrevPage`, `BtnNextPage`, `TxtPageIndex`) (`Origin: R-04`) | Medium | [ ] Planned | [TASK-14-11-01](Task-14-11-01.md) |
 | [TASK-14-12-01](Task-14-12-01.md) | Unify `EnhanceCatalog`/`ItemAttributeTables` VFS Loaders & Add `EquipRecycleTable::from_vfs_optional` in `jx2-item` (`Origin: R-07`) | Medium | [x] Completed | — |
 | [TASK-14-12-02](Task-14-12-02.md) | Wire `EquipRecycleTable`/`EnhanceCatalog` into `GameSession` & Tooltip Metadata (`can_split`, `expire_time`, `bagua_suit_id`) (`Origin: R-07`) | Medium | [ ] Planned | [TASK-14-11-02](Task-14-11-02.md), [TASK-14-12-01](Task-14-12-01.md) |

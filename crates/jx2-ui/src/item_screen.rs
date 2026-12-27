@@ -670,8 +670,14 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
         WndClass::WndButton,
         Some(SCRIPT_F3_CLOSE),
     );
-    set_widget_class_and_script(screen, "BtnHelp", WndClass::WndButton, None);
-    disable_widget_by_name(screen, "BtnHelp");
+    // See docs/evidence/core-ui-stage2-integration-closure.md (§6).
+    set_widget_class_and_script(
+        screen,
+        "BtnHelp",
+        WndClass::WndButton,
+        Some("Open([[help]])"),
+    );
+    enable_widget_flags(screen, "BtnHelp");
 
     for (i, script) in SCRIPT_F3_TABS.iter().enumerate() {
         let name = format!("BtnInfoPad_{i}");
@@ -918,13 +924,13 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
         set_widget_class_and_script(screen, btn_name, WndClass::WndLabeledBtn, Some(script));
         enable_widget_flags(screen, btn_name);
     }
-    set_widget_class_and_script(screen, "TabPage_3_BtnHelp", WndClass::WndLabeledBtn, None);
-    if let Some(id) = screen.tree.find("TabPage_3_BtnHelp") {
-        if let Some(w) = screen.tree.widget_mut(id) {
-            w.props.insert("Script", RawValue::text(""));
-        }
-    }
-    disable_widget_by_name(screen, "TabPage_3_BtnHelp");
+    set_widget_class_and_script(
+        screen,
+        "TabPage_3_BtnHelp",
+        WndClass::WndLabeledBtn,
+        Some("Open([[help]])"),
+    );
+    enable_widget_flags(screen, "TabPage_3_BtnHelp");
 
     for (tab4_widget, clean_text) in [
         ("TabPage_4_FemaleName", ""),
@@ -1039,10 +1045,15 @@ pub fn bind_legacy_f4_widgets(screen: &mut OpenScreen) {
             WndClass::WndButton,
             Some(SCRIPT_F4_PASSWORD),
         );
-        for name in ["BtnSeparateItem", "BtnHelp"] {
-            set_widget_class_and_script(screen, name, WndClass::WndButton, None);
-            disable_widget_by_name(screen, name);
-        }
+        set_widget_class_and_script(screen, "BtnSeparateItem", WndClass::WndButton, None);
+        disable_widget_by_name(screen, "BtnSeparateItem");
+        set_widget_class_and_script(
+            screen,
+            "BtnHelp",
+            WndClass::WndButton,
+            Some("Open([[help]])"),
+        );
+        enable_widget_flags(screen, "BtnHelp");
         for name in [
             "TxtPageIndex",
             "TxtExBagID",
@@ -1085,9 +1096,16 @@ pub fn bind_legacy_f4_widgets(screen: &mut OpenScreen) {
             WndClass::WndButton,
             Some(SCRIPT_F4_STALL),
         );
-        for name in ["BtnPrevPage", "BtnNextPage", "BtnSeparateItem", "BtnHelp"] {
+        for name in ["BtnPrevPage", "BtnNextPage", "BtnSeparateItem"] {
             set_widget_class_and_script(screen, name, WndClass::WndButton, None);
         }
+        set_widget_class_and_script(
+            screen,
+            "BtnHelp",
+            WndClass::WndButton,
+            Some("Open([[help]])"),
+        );
+        enable_widget_flags(screen, "BtnHelp");
         for name in [
             "otherinfo",
             "TxtExBagID",
@@ -2082,14 +2100,15 @@ impl ItemScreenController {
                 carry_weight += i64::from(unit_weight) * qty;
             }
             let low_yin_piao = session.quest_store().task_value(14);
+            // See docs/evidence/core-ui-stage2-integration-closure.md (§6, attr[0x17]).
+            let max_carry_weight = session.max_carry_weight().unwrap_or(0).max(0);
+            let weight_text = if max_carry_weight > 0 {
+                format!("{carry_weight}/{max_carry_weight}")
+            } else {
+                carry_weight.to_string()
+            };
             let fields = [
-                (
-                    "TxtWeight",
-                    // TODO(FEAT-23-STAGE2): append max carry cap once S2C 0x33/0x04 cap sync lands.
-                    format!("{carry_weight}/?"),
-                    [190, 190, 190],
-                    0u8,
-                ),
+                ("TxtWeight", weight_text, [190, 190, 190], 0u8),
                 (
                     "txtLowYinPiao",
                     low_yin_piao.to_string(),

@@ -752,7 +752,7 @@ fn f4_carry_weight_and_low_yinpiao_draw_only_on_primary_bag() {
             total += unit * qty;
         }
         assert!(total > 0);
-        format!("{total}/?")
+        total.to_string()
     };
 
     let draw = host.draw_list(now_ms, &metrics);
