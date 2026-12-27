@@ -167,8 +167,9 @@ pub use quest_log::{
     LEGACY_F11_QUEST_FRAME_HASH, LEGACY_F11_QUEST_PAGE_HASH, LEGACY_TASK_CANCEL_HASH,
 };
 pub use role_status_hud::{
-    bind_legacy_role_status_widgets, draw_legacy_role_status_overlay, format_status_remaining_time,
-    prepare_legacy_role_status_layout, sync_role_status_hud, LEGACY_ROLE_STATUS_HASH,
+    bind_legacy_role_status_widgets, compute_banked_exp_progress, draw_legacy_role_status_overlay,
+    format_status_remaining_time, prepare_legacy_role_status_layout, sync_role_status_hud,
+    LEGACY_ROLE_STATUS_HASH, SCRIPT_ROLE_STATUS_RANK,
 };
 pub use shop::{
     LEGACY_SHOP_BUY_MODAL_HASH, LEGACY_SHOP_PANEL_HASH, LEGACY_SHOP_REPAIR_MODAL_HASH,
@@ -10881,6 +10882,7 @@ impl ScreenHost {
                     | OpenTarget::Bounty
                     | OpenTarget::Battlefield
                     | OpenTarget::ParadeItem
+                    | OpenTarget::Arena
             ),
             _ => false,
         };
@@ -10894,6 +10896,7 @@ impl ScreenHost {
                         | OpenTarget::Bounty
                         | OpenTarget::Battlefield
                         | OpenTarget::ParadeItem
+                        | OpenTarget::Arena
                 ) {
                     pending_script_cmds.push(ScriptHostCommand::OpenWindow {
                         target: stripped.to_owned(),
@@ -12774,7 +12777,8 @@ impl ScreenHost {
                         &world.search_catalog,
                     );
                 } else if screen.hash == role_status_hud::LEGACY_ROLE_STATUS_HASH {
-                    role_status_hud::sync_role_status_hud(screen, &world.session);
+                    let role_blink_on = ((world.sim_elapsed_ms / 250) % 2) == 1;
+                    role_status_hud::sync_role_status_hud(screen, &world.session, role_blink_on);
                 } else if screen.hash == world_huds::LEGACY_SYSTEM_STATUS_HASH {
                     world_huds::sync_system_status_hud(screen, realm_name);
                 } else if screen.hash == world_huds::LEGACY_GATHER_PROGRESS_HASH {

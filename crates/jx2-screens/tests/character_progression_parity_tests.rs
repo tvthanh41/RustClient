@@ -797,7 +797,7 @@ fn role_status_hud_wires_rank_and_level_exp_table() {
         .props
         .get_text("$Label");
     assert_eq!(rank_label.as_deref(), Some("7"));
-    assert_eq!(exp_label.as_deref(), Some("60%"));
+    assert_eq!(exp_label.as_deref(), Some("0"));
 
     let exp_id = hud.tree.find("Exp").unwrap();
     let draw = host.draw_list(100, &metrics);
