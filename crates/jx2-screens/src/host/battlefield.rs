@@ -11,18 +11,19 @@ use jx2_protocol::{
 use jx2_script::{MouseBindingKind, ScriptHostCommand};
 use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
-use jx2_ui::{parse_layout, DrawList, LayoutDoc, OpenScreen, PointI, UiAction};
+use jx2_ui::{
+    list_spec, parse_layout, DrawList, LayoutDoc, ListModel, OpenScreen, PointI, RawValue,
+    UiAction, WidgetDef, WidgetFlags, WndClass,
+};
 use jx2_vfs::PakArchive;
 use jx2_world::{
     dir64_cos_q10, dir64_sin_q10, NpcCommand, RelationContext, RelationOutcome, RelationRaw,
 };
 
 use crate::host::enhance::prepare_legacy_parity_doc;
-use crate::host::meridian::push_overlay_text;
 use crate::host::trade::set_text_prop;
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{set_widget_button, strip_missing_sprites};
-use crate::role_select::{panel_clip_rect, prepend_panel_background};
 use crate::script_bridge::OpenTarget;
 
 pub const LEGACY_BATTLE_INFO_FRAME_HASH: u32 = 0x9e10_4c32; // \ui\第三版\主界面-战场-公用底图.ini
@@ -40,15 +41,7 @@ const SCRIPT_BATTLE_TOGGLE_PK: &str = "__jx2_battle_toggle_pk()";
 
 const BATTLEFIELD_PANEL_INI: &[u8] = b"\
 [Main]\n._WndType=WndWindow\nLeft=140\nTop=48\nWidth=520\nHeight=420\n\
-[WndTitle]\n._WndType=WndText\n._Parent=Main\nLeft=16\nTop=10\nWidth=260\nHeight=22\nFont=14\nColor=255,232,160\n$Text=BATTLEFIELD & TOP SCORE\n\
-[BtnClose]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=452\nTop=8\nWidth=56\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Close\n\
-[BtnInfo]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=16\nTop=40\nWidth=84\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Battle\n\
-[BtnRank]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=108\nTop=40\nWidth=84\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Rankings\n\
-[BtnPlayer]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=200\nTop=40\nWidth=92\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Personal\n\
-[BtnTopScore]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=300\nTop=40\nWidth=92\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=TopScore\n\
-[BtnPvp]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=400\nTop=40\nWidth=84\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=PvP\n\
-[BtnRefresh]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=16\nTop=382\nWidth=112\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Refresh\n\
-[BtnTogglePk]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=140\nTop=382\nWidth=112\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Cycle PK\n";
+[WndTitle]\n._WndType=WndText\n._Parent=Main\nLeft=16\nTop=10\nWidth=260\nHeight=22\nFont=14\nColor=255,232,160\n$Text=BATTLEFIELD & TOP SCORE\n";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum BattlefieldTab {
@@ -205,17 +198,15 @@ impl BattlefieldUiState {
         screen: &mut OpenScreen,
         pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
     ) {
-        for close_name in ["BtnClose", "btnClose", "Close", "CloseBtn"] {
+        for close_name in ["BtnClose", "CloseBtn"] {
             if screen.tree.find(close_name).is_some() {
                 set_widget_button(screen, close_name, Some(SCRIPT_BATTLE_CLOSE));
             }
         }
         for (name, tab_idx) in [
-            ("BtnInfo", 0),
-            ("BtnRank", 1),
-            ("BtnPlayer", 2),
-            ("BtnTopScore", 3),
-            ("BtnPvp", 4),
+            ("BtnInfoPad_0", 0),
+            ("BtnInfoPad_1", 1),
+            ("BtnInfoPad_2", 2),
         ] {
             if screen.tree.find(name).is_some() {
                 set_widget_button(
@@ -225,11 +216,22 @@ impl BattlefieldUiState {
                 );
             }
         }
-        if screen.tree.find("BtnRefresh").is_some() {
-            set_widget_button(screen, "BtnRefresh", Some(SCRIPT_BATTLE_REFRESH));
+        if screen.tree.find("BtnInfoCamp").is_some() {
+            set_widget_button(screen, "BtnInfoCamp", Some(SCRIPT_BATTLE_REFRESH));
         }
-        if screen.tree.find("BtnTogglePk").is_some() {
-            set_widget_button(screen, "BtnTogglePk", Some(SCRIPT_BATTLE_TOGGLE_PK));
+        if screen.tree.find("BtnFyjh").is_some() {
+            set_widget_button(screen, "BtnFyjh", Some(SCRIPT_BATTLE_TOGGLE_PK));
+        }
+        for list_name in ["Pad/RankList", "TopScore_MsgListBox"] {
+            if let Some(w) = screen
+                .tree
+                .find(list_name)
+                .and_then(|id| screen.tree.widget_mut(id))
+            {
+                w.class = WndClass::WndList;
+                w.flags.insert(WidgetFlags::INTERACTIVE);
+                w.flags.remove(WidgetFlags::DUMMY);
+            }
         }
         strip_missing_sprites(screen, |hash| {
             crate::host::sprite_exists_in_pak(pak_source, hash)
@@ -238,6 +240,82 @@ impl BattlefieldUiState {
 
     fn sync_widget_labels(&self, screen: &mut OpenScreen) {
         set_text_prop(screen, "WndTitle", self.active_tab.label());
+        set_text_prop(
+            screen,
+            "WndSubTitle",
+            &format!(
+                "Faction: {} | State: {} (NPC: {}) | Camp: {}-{}",
+                self.faction_id,
+                self.battle_state,
+                self.battle_npc_id,
+                self.our_camp_score,
+                self.enemy_camp_score
+            ),
+        );
+        let active_pad = match self.active_tab {
+            BattlefieldTab::Info => Some(0),
+            BattlefieldTab::Rank => Some(1),
+            BattlefieldTab::Player => Some(2),
+            _ => None,
+        };
+        for (idx, name) in ["BtnInfoPad_0", "BtnInfoPad_1", "BtnInfoPad_2"]
+            .iter()
+            .enumerate()
+        {
+            if let Some(id) = screen.tree.find(name) {
+                screen.set_button_checked(id, active_pad == Some(idx));
+            }
+        }
+        let rows: Vec<String> = self
+            .ranks
+            .iter()
+            .map(|r| {
+                format!(
+                    "#{} {} [{}] K:{} S:{}",
+                    r.rank, r.name, r.faction, r.kills, r.score
+                )
+            })
+            .collect();
+        for list_name in ["Pad/RankList", "TopScore_MsgListBox"] {
+            if let Some(id) = screen.tree.find(list_name) {
+                if let Some((spec, h)) = screen
+                    .tree
+                    .widget(id)
+                    .and_then(|w| list_spec(w).map(|s| (s, w.local.height.max(1))))
+                {
+                    screen.set_list_model(id, ListModel::new(spec, rows.clone(), h));
+                }
+            }
+        }
+        set_text_prop(
+            screen,
+            "Title_MsgListBox",
+            &format!(
+                "Camp {} vs {} | Score {} | Kills {}",
+                self.our_camp_score, self.enemy_camp_score, self.player_score, self.player_kills
+            ),
+        );
+        set_text_prop(
+            screen,
+            "Msg_MsgListBox",
+            self.status_banner.as_deref().unwrap_or(""),
+        );
+        set_text_prop(screen, "Pad/TaskValue_1", &self.player_score.to_string());
+        set_text_prop(screen, "Pad/TaskValue_2", &self.player_kills.to_string());
+        set_text_prop(screen, "Pad/TaskValue_3", &self.our_camp_score.to_string());
+        set_text_prop(
+            screen,
+            "Pad/TaskValue_4",
+            &self.enemy_camp_score.to_string(),
+        );
+        set_text_prop(
+            screen,
+            "txtGuide",
+            &format!(
+                "PK: {} | Faction: {} | Score: {}",
+                self.pk_mode, self.faction_id, self.player_score
+            ),
+        );
     }
 
     fn execute_move_to(&mut self, dir64: u8, mode: i32, ctx: &mut ParityModuleCtx<'_>) -> bool {
@@ -426,23 +504,110 @@ impl BattlefieldUiState {
     }
 }
 
+fn load_pak_doc(archives: &[PakArchive], hash: u32) -> Option<LayoutDoc> {
+    let archive = archives.iter().find(|pak| pak.contains_hash(hash))?;
+    jx2_ui::load_layout_from_pak(archive, hash).ok()
+}
+
+fn set_sec_class(sec: &mut WidgetDef, class: WndClass, tag: &str) {
+    sec.class = class;
+    sec.explicit.insert("._WndType", RawValue::text(tag));
+}
+
+fn normalize_battlefield_doc(doc: &mut LayoutDoc, hash: u32) {
+    for sec in &mut doc.sections {
+        let name = sec.name.to_ascii_lowercase();
+        match hash {
+            LEGACY_BATTLE_RANK_INFO_HASH => match name.as_str() {
+                "ranklist" => set_sec_class(sec, WndClass::WndList, "WndList"),
+                "rankscroll" | "indexscroll" => {
+                    set_sec_class(sec, WndClass::WndScrollBar, "WndScrollBar")
+                }
+                "btnscrollup" | "btnscrolldown" => {
+                    set_sec_class(sec, WndClass::WndButton, "WndButton")
+                }
+                _ if !sec.type_declared
+                    && sec.class == WndClass::WndWindow
+                    && sec.props().get_text("$Text").is_some() =>
+                {
+                    set_sec_class(sec, WndClass::WndText, "WndText")
+                }
+                _ => {}
+            },
+            LEGACY_TOP_SCORE_HASH => match name.as_str() {
+                "mainhead" => set_sec_class(sec, WndClass::WndImage, "WndImage"),
+                "closebtn" | "btnhelp" => set_sec_class(sec, WndClass::WndButton, "WndButton"),
+                "topscore_msglistbox" => set_sec_class(sec, WndClass::WndList, "WndList"),
+                "wndtitle" | "title_msglistbox" | "msg_msglistbox" => {
+                    set_sec_class(sec, WndClass::WndText, "WndText")
+                }
+                _ => {}
+            },
+            LEGACY_PVP_HASH if !sec.type_declared && sec.class == WndClass::WndWindow => {
+                if name == "imggb" {
+                    set_sec_class(sec, WndClass::WndImage, "WndImage");
+                } else if sec.props().get_text("$Label").is_some() {
+                    set_sec_class(sec, WndClass::WndLabeledBtn, "WndLabeledBtn");
+                } else if sec.props().get_text("$Text").is_some() {
+                    set_sec_class(sec, WndClass::WndText, "WndText");
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn mount_battlefield_pad(frame: &LayoutDoc, pad: &LayoutDoc, hash: u32) -> LayoutDoc {
+    let mut doc = prepare_legacy_parity_doc(frame, hash);
+    let frame_root = doc.index_of("MainHead").or(doc.root).unwrap_or(0);
+    let (offset, pad_main) = (doc.sections.len(), pad.index_of("Main").or(pad.root));
+    for (i, sec) in pad.sections.iter().enumerate() {
+        let mut cloned = sec.clone();
+        cloned.name = format!("Pad/{}", sec.name).into();
+        cloned.parent_index = if Some(i) == pad_main {
+            Some(frame_root)
+        } else {
+            cloned
+                .parent_index
+                .or(pad_main)
+                .map(|p| offset + p)
+                .or(Some(frame_root))
+        };
+        cloned.implicit_parent = false;
+        doc.sections.push(cloned);
+    }
+    doc.root = Some(frame_root);
+    doc
+}
+
 impl ParityScreenModule for BattlefieldUiState {
     fn default_layouts(&self, docs: &mut Vec<LayoutDoc>) {
         docs.push(parse_layout(BATTLEFIELD_PANEL_INI, BATTLEFIELD_PANEL_HASH));
     }
 
     fn load_layouts(&self, archives: &[PakArchive], docs: &mut Vec<LayoutDoc>) {
-        for hash in [
-            LEGACY_BATTLE_INFO_FRAME_HASH,
-            LEGACY_BATTLE_RANK_INFO_HASH,
-            LEGACY_BATTLE_PLAYER_INFO_HASH,
-            LEGACY_TOP_SCORE_HASH,
-            LEGACY_PVP_HASH,
-        ] {
-            if let Some(archive) = archives.iter().find(|pak| pak.contains_hash(hash)) {
-                if let Ok(doc) = jx2_ui::load_layout_from_pak(archive, hash) {
-                    docs.push(prepare_legacy_parity_doc(&doc, hash));
-                }
+        let frame_doc = load_pak_doc(archives, LEGACY_BATTLE_INFO_FRAME_HASH);
+        if let Some(ref frame) = frame_doc {
+            docs.push(prepare_legacy_parity_doc(
+                frame,
+                LEGACY_BATTLE_INFO_FRAME_HASH,
+            ));
+        }
+        for pad_hash in [LEGACY_BATTLE_RANK_INFO_HASH, LEGACY_BATTLE_PLAYER_INFO_HASH] {
+            if let Some(mut pad) = load_pak_doc(archives, pad_hash) {
+                normalize_battlefield_doc(&mut pad, pad_hash);
+                let mounted = frame_doc.as_ref().map_or_else(
+                    || prepare_legacy_parity_doc(&pad, pad_hash),
+                    |f| mount_battlefield_pad(f, &pad, pad_hash),
+                );
+                docs.push(mounted);
+            }
+        }
+        for hash in [LEGACY_TOP_SCORE_HASH, LEGACY_PVP_HASH] {
+            if let Some(raw) = load_pak_doc(archives, hash) {
+                let mut doc = prepare_legacy_parity_doc(&raw, hash);
+                normalize_battlefield_doc(&mut doc, hash);
+                docs.push(doc);
             }
         }
     }
@@ -634,97 +799,14 @@ impl ParityScreenModule for BattlefieldUiState {
 
     fn draw_screen_overlay(
         &self,
-        screen: &OpenScreen,
-        part: &mut DrawList,
-        viewport: (i32, i32),
-        session: &GameSession,
-        _last_cursor: PointI,
-        _metrics: &dyn TextMetrics,
+        _s: &OpenScreen,
+        _p: &mut DrawList,
+        _v: (i32, i32),
+        _g: &GameSession,
+        _c: PointI,
+        _m: &dyn TextMetrics,
     ) {
-        if !Self::is_own_screen_hash(screen.hash) {
-            return;
-        }
-        prepend_panel_background(
-            screen,
-            part,
-            viewport,
-            [24, 20, 26, 240],
-            [184, 146, 120, 255],
-        );
-        let Some((panel_rect, clip)) = panel_clip_rect(screen, viewport) else {
-            return;
-        };
-        let x = panel_rect.x + 18;
-        let w = (panel_rect.width - 36).max(120);
-        push_overlay_text(
-            part,
-            screen,
-            clip,
-            jx2_ui::RectI::new(x, panel_rect.y + 74, w, 20),
-            &format!(
-                "Tab: {} | Faction: {} | BattleState: {} (NPC: {}) | PK: {}",
-                self.active_tab.label(),
-                self.faction_id,
-                self.battle_state,
-                self.battle_npc_id,
-                session
-                    .sim
-                    .world
-                    .local_pk_state()
-                    .normal_pk_mode()
-                    .unwrap_or(self.pk_mode)
-            ),
-            [255, 226, 150],
-        );
-        push_overlay_text(
-            part,
-            screen,
-            clip,
-            jx2_ui::RectI::new(x, panel_rect.y + 98, w, 20),
-            &if let Some(outcome) = self.last_mouse_action_outcome {
-                format!(
-                    "Camp Score: {} vs {} | Player Score: {} | Kills: {} | Mouse: {}",
-                    self.our_camp_score,
-                    self.enemy_camp_score,
-                    self.player_score,
-                    self.player_kills,
-                    outcome
-                )
-            } else {
-                format!(
-                    "Camp Score: {} vs {} | Player Score: {} | Kills: {}",
-                    self.our_camp_score,
-                    self.enemy_camp_score,
-                    self.player_score,
-                    self.player_kills
-                )
-            },
-            [215, 228, 245],
-        );
-        for (i, row) in self.ranks.iter().take(8).enumerate() {
-            let line = format!(
-                "#{} {} [{}] - Kills: {} Score: {}",
-                row.rank, row.name, row.faction, row.kills, row.score
-            );
-            push_overlay_text(
-                part,
-                screen,
-                clip,
-                jx2_ui::RectI::new(x, panel_rect.y + 128 + (i as i32) * 22, w, 20),
-                &line,
-                [230, 235, 240],
-            );
-        }
-        if let Some(banner) = self.status_banner.as_deref() {
-            push_overlay_text(
-                part,
-                screen,
-                clip,
-                jx2_ui::RectI::new(x, panel_rect.y + panel_rect.height - 62, w, 18),
-                banner,
-                [180, 240, 190],
-            );
-        }
+        // Rendered purely via native DawnUI PAK widgets; no synthetic overlay painting.
     }
 
     fn reset(&mut self) {
@@ -784,6 +866,21 @@ mod tests {
         BattlefieldUiState::default().default_layouts(&mut docs);
         assert_eq!(docs.len(), 1);
         assert_eq!(docs[0].hash, BATTLEFIELD_PANEL_HASH);
+        for btn in [
+            "BtnClose",
+            "BtnInfo",
+            "BtnRank",
+            "BtnPlayer",
+            "BtnTopScore",
+            "BtnPvp",
+            "BtnRefresh",
+            "BtnTogglePk",
+        ] {
+            assert!(
+                !docs[0].sections.iter().any(|s| s.name.as_ref() == btn),
+                "synthetic button {btn} must not exist in fallback layout"
+            );
+        }
     }
 
     #[test]
@@ -897,7 +994,7 @@ mod tests {
                 &metrics,
             );
         }
-        assert!(draw_list.stats.texts > 0);
+        assert!(draw_list.items.is_empty());
     }
 
     #[test]
@@ -1146,7 +1243,7 @@ mod tests {
             PointI::default(),
             &metrics,
         );
-        assert!(draw_list.texts().any(|t| t.text.contains("PK: 1")));
+        assert!(draw_list.items.is_empty());
 
         assert!(state.handle_ui_action(
             &UiAction::RunScript(SCRIPT_BATTLE_TOGGLE_PK.to_owned()),
@@ -1453,6 +1550,7 @@ mod tests {
                 now_ms: 60,
             },
         ));
+        assert_eq!(state.last_mouse_action_outcome, Some("say_whisper"));
         let metrics = FixedMetrics { per_char: 7 };
         let screen = shell
             .screens()
@@ -1468,9 +1566,256 @@ mod tests {
             PointI::default(),
             &metrics,
         );
-        assert!(draw_list
-            .texts()
-            .any(|t| t.text.contains("Mouse: say_whisper")));
+        assert!(draw_list.items.is_empty());
+    }
+
+    #[test]
+    fn battlefield_all_five_pak_layouts_mount_bind_and_emit_zero_overlay_items() {
+        let pak_path = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original\data\ui.pak");
+        if !pak_path.exists() {
+            return;
+        }
+        let ui_pak = PakArchive::open(&pak_path).expect("open ui.pak");
+        for hash in [
+            0x9e10_4c32,
+            0xb549_79da,
+            0xfa9f_9d33,
+            0x7866_f90c,
+            0x4740_1c31,
+        ] {
+            assert!(
+                ui_pak.contains_hash(hash),
+                "ui.pak must contain 0x{hash:08x}"
+            );
+        }
+
+        let mut state = BattlefieldUiState::default();
+        let mut docs = Vec::new();
+        state.load_layouts(&[ui_pak], &mut docs);
+        for hash in [
+            0x9e10_4c32,
+            0xb549_79da,
+            0xfa9f_9d33,
+            0x7866_f90c,
+            0x4740_1c31,
+        ] {
+            assert!(
+                docs.iter().any(|d| d.hash == hash),
+                "loaded docs must contain 0x{hash:08x}"
+            );
+        }
+
+        let Some(mut session) = test_session() else {
+            return;
+        };
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let metrics = FixedMetrics { per_char: 7 };
+
+        {
+            let mut ctx = ParityModuleCtx {
+                shell: &mut shell,
+                session: &mut session,
+                pak_source: None,
+                vfs: None,
+                audio: None,
+                last_cursor: PointI::default(),
+                now_ms: 10,
+            };
+            assert!(state.on_parity_s2c(
+                &ParityS2cEvent::NpcBattleStateSync(S2cNpcBattleStateSync::new(700, 2)),
+                &mut ctx
+            ));
+            assert!(state.on_parity_s2c(
+                &ParityS2cEvent::PlayerFactionSync(S2cPlayerFactionSync::new(3)),
+                &mut ctx
+            ));
+            assert!(state.on_parity_s2c(
+                &ParityS2cEvent::AttributeSetSync(S2cAttributeSetSync::new(1, 0x62, 1500)),
+                &mut ctx
+            ));
+            let mut rank_entry = [0u8; 68];
+            rank_entry[0..5].copy_from_slice(b"HeroA");
+            rank_entry[32..36].copy_from_slice(b"Song");
+            rank_entry[48..52].copy_from_slice(&12u32.to_le_bytes());
+            rank_entry[52..56].copy_from_slice(&2400u32.to_le_bytes());
+            let mut tail = Vec::new();
+            tail.extend_from_slice(&500u32.to_le_bytes());
+            tail.extend_from_slice(&350u32.to_le_bytes());
+            tail.extend_from_slice(&12u32.to_le_bytes());
+            assert!(state.on_parity_s2c(
+                &ParityS2cEvent::SubsystemDataSync(jx2_protocol::S2cSubsystemDataSync {
+                    subsystem_id: 0x05,
+                    entry_count: 1,
+                    entries: vec![rank_entry],
+                    tail,
+                }),
+                &mut ctx
+            ));
+        }
+
+        let widget_class = |s: &OpenScreen, name: &str| -> Option<WndClass> {
+            s.tree
+                .find(name)
+                .and_then(|id| s.tree.widget(id))
+                .map(|w| w.class.clone())
+        };
+        let widget_text = |s: &OpenScreen, name: &str| -> Option<String> {
+            s.tree
+                .find(name)
+                .and_then(|id| s.tree.widget(id))
+                .and_then(|w| w.props.get_text("$Text"))
+                .map(|t| t.into_owned())
+        };
+        let widget_script = |s: &OpenScreen, name: &str| -> Option<String> {
+            s.tree
+                .find(name)
+                .and_then(|id| s.tree.widget(id))
+                .and_then(|w| w.props.get_text("Script"))
+                .map(|t| t.into_owned())
+        };
+
+        for tab in [
+            BattlefieldTab::Info,
+            BattlefieldTab::Rank,
+            BattlefieldTab::Player,
+            BattlefieldTab::TopScore,
+            BattlefieldTab::Pvp,
+        ] {
+            state.active_tab = tab;
+            let mut ctx = ParityModuleCtx {
+                shell: &mut shell,
+                session: &mut session,
+                pak_source: None,
+                vfs: None,
+                audio: None,
+                last_cursor: PointI::default(),
+                now_ms: 20,
+            };
+            state.open_active_tab(&mut ctx);
+            state.tick(&mut ctx, &metrics);
+
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == tab.legacy_hash())
+                .unwrap_or_else(|| panic!("tab {tab:?} must open screen {}", tab.legacy_hash()));
+            assert_eq!(screen.hash, tab.legacy_hash());
+
+            let mut draw_list = DrawList::default();
+            state.draw_screen_overlay(
+                screen,
+                &mut draw_list,
+                (800, 600),
+                ctx.session,
+                PointI::default(),
+                &metrics,
+            );
+            assert!(
+                draw_list.items.is_empty(),
+                "tab {tab:?} must emit zero overlay draw items"
+            );
+
+            match tab {
+                BattlefieldTab::Info => {
+                    assert!(screen.tree.find("BtnClose").is_some());
+                    assert_eq!(
+                        widget_script(screen, "BtnClose").as_deref(),
+                        Some(SCRIPT_BATTLE_CLOSE)
+                    );
+                    for pad in ["BtnInfoPad_0", "BtnInfoPad_1", "BtnInfoPad_2"] {
+                        assert!(screen.tree.find(pad).is_some(), "missing {pad}");
+                    }
+                    let sub = widget_text(screen, "WndSubTitle").expect("WndSubTitle");
+                    assert!(sub.contains("Camp: 500-350"), "{sub}");
+                }
+                BattlefieldTab::Rank => {
+                    assert!(screen.tree.find("BtnClose").is_some());
+                    for pad in ["BtnInfoPad_0", "BtnInfoPad_1", "BtnInfoPad_2"] {
+                        assert!(screen.tree.find(pad).is_some(), "missing {pad}");
+                    }
+                    let list_id = screen
+                        .tree
+                        .find("Pad/RankList")
+                        .expect("Pad/RankList mounted");
+                    assert_eq!(
+                        widget_class(screen, "Pad/RankList"),
+                        Some(WndClass::WndList)
+                    );
+                    let model = screen.tree.list_model(list_id).expect("Pad/RankList model");
+                    assert_eq!(model.items.len(), 1);
+                    assert!(model.items[0].contains("HeroA"), "{}", model.items[0]);
+                    assert_eq!(
+                        widget_class(screen, "Pad/OrderTxt"),
+                        Some(WndClass::WndText)
+                    );
+                }
+                BattlefieldTab::Player => {
+                    assert!(screen.tree.find("BtnClose").is_some());
+                    for pad in ["BtnInfoPad_0", "BtnInfoPad_1", "BtnInfoPad_2"] {
+                        assert!(screen.tree.find(pad).is_some(), "missing {pad}");
+                    }
+                    assert_eq!(
+                        widget_text(screen, "Pad/TaskValue_1").as_deref(),
+                        Some("1500")
+                    );
+                    assert_eq!(
+                        widget_text(screen, "Pad/TaskValue_2").as_deref(),
+                        Some("12")
+                    );
+                    assert_eq!(
+                        widget_text(screen, "Pad/TaskValue_3").as_deref(),
+                        Some("500")
+                    );
+                    assert_eq!(
+                        widget_text(screen, "Pad/TaskValue_4").as_deref(),
+                        Some("350")
+                    );
+                }
+                BattlefieldTab::TopScore => {
+                    assert_eq!(widget_class(screen, "MainHead"), Some(WndClass::WndImage));
+                    assert!(screen.tree.find("CloseBtn").is_some());
+                    assert_eq!(
+                        widget_script(screen, "CloseBtn").as_deref(),
+                        Some(SCRIPT_BATTLE_CLOSE)
+                    );
+                    let list_id = screen
+                        .tree
+                        .find("TopScore_MsgListBox")
+                        .expect("TopScore_MsgListBox");
+                    assert_eq!(
+                        widget_class(screen, "TopScore_MsgListBox"),
+                        Some(WndClass::WndList)
+                    );
+                    let model = screen
+                        .tree
+                        .list_model(list_id)
+                        .expect("TopScore_MsgListBox model");
+                    assert_eq!(model.items.len(), 1);
+                    assert!(model.items[0].contains("HeroA"), "{}", model.items[0]);
+                    let msg = widget_text(screen, "Msg_MsgListBox").expect("Msg_MsgListBox");
+                    assert!(msg.contains("Battle state=2"), "{msg}");
+                }
+                BattlefieldTab::Pvp => {
+                    assert!(screen.tree.find("BtnClose").is_some());
+                    assert_eq!(
+                        widget_script(screen, "BtnInfoCamp").as_deref(),
+                        Some(SCRIPT_BATTLE_REFRESH)
+                    );
+                    assert_eq!(
+                        widget_script(screen, "BtnFyjh").as_deref(),
+                        Some(SCRIPT_BATTLE_TOGGLE_PK)
+                    );
+                    assert_eq!(widget_class(screen, "txtGuide"), Some(WndClass::WndText));
+                    let guide = widget_text(screen, "txtGuide").expect("txtGuide");
+                    assert!(guide.contains("Faction: 3"), "{guide}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 163 | 126 | 0 | 37 |
+| 163 | 127 | 0 | 36 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -133,7 +133,7 @@
 | [TASK-15-36-04](Task-15-36-04.md) | Replace synthetic overlays on `left_pearl.rs` & wire `KUiLeftPearlBagFilter` (`0x17b7_46ac`) (`Origin: R-05A`) | [ ] Planned | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-10-17-02](../FEAT-10/Task-10-17-02.md), [TASK-15-36-03](Task-15-36-03.md) |
 | [TASK-15-36-05](Task-15-36-05.md) | Replace synthetic overlays on `meridian.rs` (`0xe044_acb4` & F3 overlay bar) with real PAK widgets (`Origin: R-05A`) | [ ] Planned | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-10-17-02](../FEAT-10/Task-10-17-02.md), [TASK-15-36-04](Task-15-36-04.md) |
 | [TASK-15-37-01](Task-15-37-01.md) | Replace Synthetic Overlays & Fallback Buttons on `arena.rs` (14 Present PAK Layouts & 4 Absent NVN Fallbacks) (`Origin: R-05A`) | [x] Completed | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-15-31-02](Task-15-31-02.md) |
-| [TASK-15-37-02](Task-15-37-02.md) | Replace Synthetic Overlays & Fallback Buttons on `battlefield.rs` (5 Present PAK Layouts) (`Origin: R-05A`) | [ ] Planned | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-15-31-02](Task-15-31-02.md) |
+| [TASK-15-37-02](Task-15-37-02.md) | Replace Synthetic Overlays & Fallback Buttons on `battlefield.rs` (5 Present PAK Layouts) (`Origin: R-05A`) | [x] Completed | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-15-31-02](Task-15-31-02.md) |
 | [TASK-15-37-03](Task-15-37-03.md) | Replace Synthetic Overlays & Fallback Buttons on `bounty.rs` (4 Present PAK Layouts & 4 Absent Killer/Dice Fallbacks) (`Origin: R-05A`) | [ ] Planned | [TASK-10-16](../FEAT-10/Task-10-16.md), [TASK-15-31-02](Task-15-31-02.md) |
 | [TASK-15-38-01](Task-15-38-01.md) | Wire EnhanceUiState on_open_ui (13 IDs), Shipped PAK Layouts (0x09/0x0b/0x14) & Lua DoScript Routing (`Origin: R-07`) | [ ] Planned | [TASK-05-15-01](../FEAT-05/Task-05-15-01.md), [TASK-15-31-01](Task-15-31-01.md), [TASK-15-31-02](Task-15-31-02.md), [TASK-15-36-02](Task-15-36-02.md), [TASK-16-07-02](../FEAT-16/Task-16-07-02.md), [TASK-16-07-03](../FEAT-16/Task-16-07-03.md) |
 | [TASK-15-38-02](Task-15-38-02.md) | Typed EnhanceItem2, StuffEpurate & CommonEnhance/EquipEvolution (C2S 0x55/0x07) Packet Submission (`Origin: R-07`) | [ ] Planned | [TASK-05-20-01](../FEAT-05/Task-05-20-01.md), [TASK-15-38-01](Task-15-38-01.md) |
