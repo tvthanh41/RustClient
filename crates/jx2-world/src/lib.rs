@@ -159,6 +159,7 @@ pub use visual_transform::{
 pub use world::{
     ActiveSkillEffect, CastReleaseEvent, CharmState, FairState, LocalCombatAttributes,
     LocalEquipContext, LocalStatAllocationState, MeridianState, OverheadBubbleTrigger,
-    SkillAudioCommand, WorldState, COLLECTION_SLOT_COUNT, COLLECTION_SLOT_MAX_BYTES,
-    DEFAULT_ONE_SHOT_SKILL_EFFECT_LIFETIME_TICKS,
+    ResolvedSubSkillCast, SkillAudioCommand, WorldState, COLLECTION_SLOT_COUNT,
+    COLLECTION_SLOT_MAX_BYTES, DEFAULT_ONE_SHOT_SKILL_EFFECT_LIFETIME_TICKS,
+    MAX_SUB_SKILL_CAST_EVENTS,
 };
