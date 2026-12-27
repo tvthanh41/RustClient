@@ -1,7 +1,7 @@
 use jx2_protocol::{
     validate_c2s_frame, C2sMailOperation, C2sNewTongHandler, C2sPkCommand, C2sViewEquip,
     ClientPacket, ProtocolDispatcher, S2cChatChannel, S2cFriendRelationGroup,
-    S2cFriendRelationMember, S2cFriendRelationSync,
+    S2cFriendRelationMember, S2cFriendRelationSync, S2cMailOperation, ServerPacket,
 };
 use jx2_social::{
     build_add_friend_relation_packet, build_extended_player_social_packet,
@@ -368,6 +368,106 @@ fn mail_store_handles_all_s2c_0xa6_subcommands_and_roundtrips_c2s_0x69() {
     let summary = chat.social_summary(&friends, &store);
     assert_eq!(summary.outbox_count, 1);
     assert_eq!(summary.unread_mails, 0);
+}
+
+#[test]
+fn s2c_0xa6_wire_converts_into_mail_store_events() {
+    let mut dispatcher = ProtocolDispatcher::new();
+    let mut store = MailStore::new();
+    let guid_lo = 0x1122_3344;
+    let guid_hi = 0x5566_7788;
+    let guid = MailStore::parts_to_guid(guid_lo, guid_hi);
+
+    let seed_list = S2cMailList {
+        replace_mailbox: Some(MailBoxKind::Inbox),
+        entries: vec![S2cMailListEntry {
+            guid,
+            mailbox: MailBoxKind::Inbox,
+            sender: "BangChu".to_owned(),
+            recipient: "Hero".to_owned(),
+            title: "Reward".to_owned(),
+            read: false,
+            has_attachment: true,
+            attachment_taken: false,
+            silver_copper: 1000,
+            left_seconds: 3600,
+            mail_type: 1,
+        }],
+    };
+    store.apply_mail_event(&S2cMailEvent::MailList(seed_list));
+    assert_eq!(store.unread_count(), 1);
+
+    let mut decode_wire = |op: S2cMailOperation| -> S2cMailOperation {
+        let encoded = dispatcher
+            .encode_s2c(&ServerPacket::MailOperation(Box::new(op)))
+            .expect("encode S2C 0xa6");
+        match dispatcher.decode_s2c(&encoded).expect("decode S2C 0xa6") {
+            ServerPacket::MailOperation(decoded) => *decoded,
+            other => panic!("expected MailOperation, got {other:?}"),
+        }
+    };
+
+    let announce = decode_wire(S2cMailOperation::NewMailAnnounce {
+        sender: "BangChu".to_owned(),
+    });
+    let announce_event = S2cMailEvent::from_wire(&announce).expect("sub 5 converts");
+    store.apply_mail_event(&announce_event);
+    assert!(store.view().new_mail_announced);
+
+    let take = decode_wire(S2cMailOperation::TakeOutAttachmentResult {
+        item_or_sender: "LinhThach".to_owned(),
+        result: 0,
+        mail_guid_lo: guid_lo,
+        mail_guid_hi: guid_hi,
+    });
+    let take_event = S2cMailEvent::from_wire(&take).expect("sub 8 converts");
+    store.apply_mail_event(&take_event);
+    let inbox_entry = &store.view().inbox[0];
+    assert!(inbox_entry.attachment_taken);
+    assert_eq!(inbox_entry.silver_copper, 0);
+
+    let send = decode_wire(S2cMailOperation::SendResult {
+        recipient: "VoHien".to_owned(),
+        result: 0,
+        mail_guid_lo: 77,
+        mail_guid_hi: 1,
+    });
+    let send_event = S2cMailEvent::from_wire(&send).expect("sub 1 converts");
+    store.apply_mail_event(&send_event);
+    assert_eq!(store.view().outbox.len(), 1);
+    assert_eq!(store.view().outbox[0].recipient, "VoHien");
+
+    assert_eq!(
+        S2cMailEvent::from_wire(&S2cMailOperation::NoOp {
+            sub_cmd: 4,
+            payload: vec![1, 2, 3],
+        }),
+        None
+    );
+    assert_eq!(
+        S2cMailEvent::from_wire(&S2cMailOperation::MailBodyRaw {
+            payload: vec![1, 0, 0, 0],
+        }),
+        None
+    );
+    assert_eq!(
+        S2cMailEvent::from_wire(&S2cMailOperation::MailListRaw {
+            payload: vec![1, 0, 0, 0, 0],
+        }),
+        None
+    );
+
+    let delete = decode_wire(S2cMailOperation::DeleteMailResult {
+        info: "ok".to_owned(),
+        result: 0,
+        mail_guid_lo: guid_lo,
+        mail_guid_hi: guid_hi,
+    });
+    let delete_event = S2cMailEvent::from_wire(&delete).expect("sub 10 converts");
+    store.apply_mail_event(&delete_event);
+    assert!(store.view().inbox.is_empty());
+    assert_eq!(store.unread_count(), 0);
+    assert!(!store.view().new_mail_announced);
 }
 
 #[test]
