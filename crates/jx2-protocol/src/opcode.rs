@@ -735,6 +735,72 @@ pub enum S2cOpcode {
     SubsystemDataSync = 0x9b,
     UiNoticeSync = 0x9d,
     PlayerCharmSync = 0xa4,
+    // `0x30`..=`0xac` remaining active handlers (`z_unpacked.exe` §2 VAs); neutral names until domain typing.
+    ActiveS2c0x30 = 0x30,
+    /// `0x3c` (23 B): NULL-slot special-case handler (`z_unpacked.exe 0x00622c10`).
+    SpecialCase0x3c = 0x3c,
+    /// `0x3f` (-1): genuinely unused NULL slot (`KProtocolProcess` NULL).
+    UnusedNullSlot0x3f = 0x3f,
+    ActiveS2c0x49 = 0x49,
+    ActiveS2c0x4e = 0x4e,
+    /// `0x52` (6 B): interactive request (`z_unpacked.exe 0x004ec240`; typed in `TASK-17-14-01`).
+    InteractiveRequest = 0x52,
+    /// `0x53` (11 B): interactive response (`z_unpacked.exe 0x004ec2a0`; typed in `TASK-17-14-01`).
+    InteractiveResponse = 0x53,
+    /// `0x54` (9 B): interactive clean (`z_unpacked.exe 0x004ec540`; typed in `TASK-17-14-01`).
+    InteractiveCleanSync = 0x54,
+    ActiveS2c0x56 = 0x56,
+    ActiveS2c0x57 = 0x57,
+    /// `0x5a` (-1): genuinely unused NULL slot (`KProtocolProcess` NULL).
+    UnusedNullSlot0x5a = 0x5a,
+    ActiveS2c0x5c = 0x5c,
+    ActiveS2c0x5f = 0x5f,
+    /// `0x6b` (11 B): binary no-op (`z_unpacked.exe 0x004ed140`, `ret 8`).
+    BinaryNoOp0x6b = 0x6b,
+    /// `0x6f` (-1): genuinely unused NULL slot (`KProtocolProcess` NULL).
+    UnusedNullSlot0x6f = 0x6f,
+    ActiveS2c0x77 = 0x77,
+    ActiveS2c0x79 = 0x79,
+    /// `0x7b` (1 B): timer-state sync (`z_unpacked.exe 0x004e3fd0`: `[player+0x662c]=0x1518`, `[+0x6650]=2`).
+    TimerStateSync0x7b = 0x7b,
+    /// `0x7d` (9 B): interactive NPC flag sync (`z_unpacked.exe 0x004ec470`; typed in `TASK-17-14-01`).
+    InteractiveFlagSync = 0x7d,
+    ActiveS2c0x83 = 0x83,
+    ActiveS2c0x84 = 0x84,
+    ActiveS2c0x85 = 0x85,
+    ActiveS2c0x86 = 0x86,
+    /// `0x8a` (10 B): NULL-slot special-case handler (`z_unpacked.exe 0x00639ca0`).
+    SpecialCase0x8a = 0x8a,
+    ActiveS2c0x8b = 0x8b,
+    ActiveS2c0x8c = 0x8c,
+    ActiveS2c0x8e = 0x8e,
+    ActiveS2c0x8f = 0x8f,
+    ActiveS2c0x90 = 0x90,
+    ActiveS2c0x91 = 0x91,
+    ActiveS2c0x93 = 0x93,
+    ActiveS2c0x94 = 0x94,
+    ActiveS2c0x95 = 0x95,
+    ActiveS2c0x96 = 0x96,
+    /// `0x97` (1 B): timer-state sync (`z_unpacked.exe 0x004e4030`: `[player+0x662c]=0x1518`, `[+0x6650]=2`).
+    TimerStateSync0x97 = 0x97,
+    ActiveS2c0x99 = 0x99,
+    ActiveS2c0x9a = 0x9a,
+    ActiveS2c0x9c = 0x9c,
+    ActiveS2c0x9e = 0x9e,
+    ActiveS2c0x9f = 0x9f,
+    ActiveS2c0xa0 = 0xa0,
+    ActiveS2c0xa1 = 0xa1,
+    ActiveS2c0xa2 = 0xa2,
+    ActiveS2c0xa3 = 0xa3,
+    ActiveS2c0xa5 = 0xa5,
+    /// `0xa6` (-1): Mail subsystem S2C (`z_unpacked.exe 0x004ed9d0`, subs `1,2,3,5,8,10`).
+    MailOperation = 0xa6,
+    ActiveS2c0xa7 = 0xa7,
+    ActiveS2c0xa8 = 0xa8,
+    ActiveS2c0xa9 = 0xa9,
+    ActiveS2c0xaa = 0xaa,
+    ActiveS2c0xab = 0xab,
+    ActiveS2c0xac = 0xac,
 }
 
 impl S2cOpcode {
@@ -944,6 +1010,62 @@ impl S2cOpcode {
             // z_unpacked.exe 0x008f7800 / 0x004ee0c0
             Self::UiNoticeSync => PacketLengthSpec::Fixed(41),
             Self::PlayerCharmSync => PacketLengthSpec::Fixed(29),
+            Self::ActiveS2c0x30
+            | Self::ActiveS2c0x5f
+            | Self::ActiveS2c0x85
+            | Self::ActiveS2c0x86 => PacketLengthSpec::Fixed(7),
+            Self::SpecialCase0x3c => PacketLengthSpec::Fixed(23),
+            Self::ActiveS2c0x49 => PacketLengthSpec::Fixed(3591),
+            Self::ActiveS2c0x4e | Self::InteractiveRequest | Self::ActiveS2c0x90 => {
+                PacketLengthSpec::Fixed(6)
+            }
+            Self::InteractiveResponse | Self::BinaryNoOp0x6b | Self::ActiveS2c0x8e => {
+                PacketLengthSpec::Fixed(11)
+            }
+            Self::InteractiveCleanSync | Self::InteractiveFlagSync | Self::ActiveS2c0xab => {
+                PacketLengthSpec::Fixed(9)
+            }
+            Self::ActiveS2c0x56 | Self::TimerStateSync0x7b | Self::TimerStateSync0x97 => {
+                PacketLengthSpec::Fixed(1)
+            }
+            Self::ActiveS2c0x57 => PacketLengthSpec::Fixed(21),
+            Self::ActiveS2c0x5c | Self::ActiveS2c0x8b | Self::ActiveS2c0x9f => {
+                PacketLengthSpec::Fixed(45)
+            }
+            Self::ActiveS2c0x79 => PacketLengthSpec::Fixed(96),
+            Self::SpecialCase0x8a => PacketLengthSpec::Fixed(10),
+            Self::ActiveS2c0x8f => PacketLengthSpec::Fixed(262),
+            Self::ActiveS2c0x91
+            | Self::ActiveS2c0xa8
+            | Self::ActiveS2c0xa9
+            | Self::ActiveS2c0xaa => PacketLengthSpec::Fixed(5),
+            Self::ActiveS2c0x93 => PacketLengthSpec::Fixed(61),
+            Self::ActiveS2c0x94 | Self::ActiveS2c0x9e => PacketLengthSpec::Fixed(721),
+            Self::ActiveS2c0x95 => PacketLengthSpec::Fixed(134),
+            Self::ActiveS2c0x96 => PacketLengthSpec::Fixed(58),
+            Self::ActiveS2c0xa0 | Self::ActiveS2c0xa1 => PacketLengthSpec::Fixed(449),
+            Self::ActiveS2c0xa2 => PacketLengthSpec::Fixed(41),
+            Self::ActiveS2c0xac => PacketLengthSpec::Fixed(101),
+            Self::MailOperation => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 6,
+                max_size: 4096,
+            },
+            Self::UnusedNullSlot0x3f
+            | Self::UnusedNullSlot0x5a
+            | Self::UnusedNullSlot0x6f
+            | Self::ActiveS2c0x77
+            | Self::ActiveS2c0x83
+            | Self::ActiveS2c0x84
+            | Self::ActiveS2c0x8c
+            | Self::ActiveS2c0x99
+            | Self::ActiveS2c0x9a
+            | Self::ActiveS2c0x9c
+            | Self::ActiveS2c0xa3
+            | Self::ActiveS2c0xa5
+            | Self::ActiveS2c0xa7 => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 5,
+                max_size: 65536,
+            },
         }
     }
 
@@ -1039,6 +1161,58 @@ impl S2cOpcode {
             Self::SubsystemDataSync => "S2C_SubsystemDataSync",
             Self::UiNoticeSync => "S2C_UiNoticeSync",
             Self::PlayerCharmSync => "S2C_PlayerCharmSync",
+            Self::ActiveS2c0x30 => "S2C_ActiveS2c0x30",
+            Self::SpecialCase0x3c => "S2C_SpecialCase0x3c",
+            Self::UnusedNullSlot0x3f => "S2C_UnusedNullSlot0x3f",
+            Self::ActiveS2c0x49 => "S2C_ActiveS2c0x49",
+            Self::ActiveS2c0x4e => "S2C_ActiveS2c0x4e",
+            Self::InteractiveRequest => "S2C_InteractiveRequest",
+            Self::InteractiveResponse => "S2C_InteractiveResponse",
+            Self::InteractiveCleanSync => "S2C_InteractiveCleanSync",
+            Self::ActiveS2c0x56 => "S2C_ActiveS2c0x56",
+            Self::ActiveS2c0x57 => "S2C_ActiveS2c0x57",
+            Self::UnusedNullSlot0x5a => "S2C_UnusedNullSlot0x5a",
+            Self::ActiveS2c0x5c => "S2C_ActiveS2c0x5c",
+            Self::ActiveS2c0x5f => "S2C_ActiveS2c0x5f",
+            Self::BinaryNoOp0x6b => "S2C_BinaryNoOp0x6b",
+            Self::UnusedNullSlot0x6f => "S2C_UnusedNullSlot0x6f",
+            Self::ActiveS2c0x77 => "S2C_ActiveS2c0x77",
+            Self::ActiveS2c0x79 => "S2C_ActiveS2c0x79",
+            Self::TimerStateSync0x7b => "S2C_TimerStateSync0x7b",
+            Self::InteractiveFlagSync => "S2C_InteractiveFlagSync",
+            Self::ActiveS2c0x83 => "S2C_ActiveS2c0x83",
+            Self::ActiveS2c0x84 => "S2C_ActiveS2c0x84",
+            Self::ActiveS2c0x85 => "S2C_ActiveS2c0x85",
+            Self::ActiveS2c0x86 => "S2C_ActiveS2c0x86",
+            Self::SpecialCase0x8a => "S2C_SpecialCase0x8a",
+            Self::ActiveS2c0x8b => "S2C_ActiveS2c0x8b",
+            Self::ActiveS2c0x8c => "S2C_ActiveS2c0x8c",
+            Self::ActiveS2c0x8e => "S2C_ActiveS2c0x8e",
+            Self::ActiveS2c0x8f => "S2C_ActiveS2c0x8f",
+            Self::ActiveS2c0x90 => "S2C_ActiveS2c0x90",
+            Self::ActiveS2c0x91 => "S2C_ActiveS2c0x91",
+            Self::ActiveS2c0x93 => "S2C_ActiveS2c0x93",
+            Self::ActiveS2c0x94 => "S2C_ActiveS2c0x94",
+            Self::ActiveS2c0x95 => "S2C_ActiveS2c0x95",
+            Self::ActiveS2c0x96 => "S2C_ActiveS2c0x96",
+            Self::TimerStateSync0x97 => "S2C_TimerStateSync0x97",
+            Self::ActiveS2c0x99 => "S2C_ActiveS2c0x99",
+            Self::ActiveS2c0x9a => "S2C_ActiveS2c0x9a",
+            Self::ActiveS2c0x9c => "S2C_ActiveS2c0x9c",
+            Self::ActiveS2c0x9e => "S2C_ActiveS2c0x9e",
+            Self::ActiveS2c0x9f => "S2C_ActiveS2c0x9f",
+            Self::ActiveS2c0xa0 => "S2C_ActiveS2c0xa0",
+            Self::ActiveS2c0xa1 => "S2C_ActiveS2c0xa1",
+            Self::ActiveS2c0xa2 => "S2C_ActiveS2c0xa2",
+            Self::ActiveS2c0xa3 => "S2C_ActiveS2c0xa3",
+            Self::ActiveS2c0xa5 => "S2C_ActiveS2c0xa5",
+            Self::MailOperation => "S2C_MailOperation",
+            Self::ActiveS2c0xa7 => "S2C_ActiveS2c0xa7",
+            Self::ActiveS2c0xa8 => "S2C_ActiveS2c0xa8",
+            Self::ActiveS2c0xa9 => "S2C_ActiveS2c0xa9",
+            Self::ActiveS2c0xaa => "S2C_ActiveS2c0xaa",
+            Self::ActiveS2c0xab => "S2C_ActiveS2c0xab",
+            Self::ActiveS2c0xac => "S2C_ActiveS2c0xac",
         }
     }
 }
@@ -1064,6 +1238,7 @@ impl TryFrom<u8> for S2cOpcode {
             0x2d => Ok(Self::ObjSyncState),
             0x2e => Ok(Self::ObjSyncData),
             0x2f => Ok(Self::ObjRemove),
+            0x30 => Ok(Self::ActiveS2c0x30),
             0x31 => Ok(Self::ItemSync),
             0x32 => Ok(Self::PlayerAttrSyncShort),
             0x33 => Ok(Self::PlayerAttrSyncLong),
@@ -1075,8 +1250,10 @@ impl TryFrom<u8> for S2cOpcode {
             0x39 => Ok(Self::TeamSync),
             0x3a => Ok(Self::PlayerPkSync),
             0x3b => Ok(Self::ItemCountSync),
+            0x3c => Ok(Self::SpecialCase0x3c),
             0x3d => Ok(Self::ChatChannel),
             0x3e => Ok(Self::FriendRelationSync),
+            0x3f => Ok(Self::UnusedNullSlot0x3f),
             0x40 => Ok(Self::NpcSyncWithoutPos),
             0x41 => Ok(Self::PlayerFactionSync),
             0x42 => Ok(Self::SystemMessageId),
@@ -1086,19 +1263,29 @@ impl TryFrom<u8> for S2cOpcode {
             0x46 => Ok(Self::TradeApplySync),
             0x47 => Ok(Self::TradeStateSync),
             0x48 => Ok(Self::TradeMoneySync),
+            0x49 => Ok(Self::ActiveS2c0x49),
             0x4a => Ok(Self::ExchangeMoneySync),
             0x4b => Ok(Self::BoxOperationSync),
             0x4c => Ok(Self::NpcBattleStateSync),
             0x4d => Ok(Self::CombatStatusShort),
+            0x4e => Ok(Self::ActiveS2c0x4e),
             0x4f => Ok(Self::LifeSkillSync),
             0x50 => Ok(Self::SyncTaskValue),
             0x51 => Ok(Self::TaskProgressText),
+            0x52 => Ok(Self::InteractiveRequest),
+            0x53 => Ok(Self::InteractiveResponse),
+            0x54 => Ok(Self::InteractiveCleanSync),
             0x55 => Ok(Self::NotifyBig),
+            0x56 => Ok(Self::ActiveS2c0x56),
+            0x57 => Ok(Self::ActiveS2c0x57),
             0x58 => Ok(Self::NpcPlayerSync),
             0x59 => Ok(Self::StallAdvSync),
+            0x5a => Ok(Self::UnusedNullSlot0x5a),
             0x5b => Ok(Self::StallRestoreSync),
+            0x5c => Ok(Self::ActiveS2c0x5c),
             0x5d => Ok(Self::SystemMessageText),
             0x5e => Ok(Self::NpcNicknameSync),
+            0x5f => Ok(Self::ActiveS2c0x5f),
             0x60 => Ok(Self::SyncFrame),
             0x61 => Ok(Self::Unverified0x61),
             0x62 => Ok(Self::NewTongHandler),
@@ -1110,9 +1297,11 @@ impl TryFrom<u8> for S2cOpcode {
             0x68 => Ok(Self::Unverified0x68),
             0x69 => Ok(Self::LifeSkillRecipeAdd),
             0x6a => Ok(Self::LifeSkillRecipeRemove),
+            0x6b => Ok(Self::BinaryNoOp0x6b),
             0x6c => Ok(Self::CommonInputPrompt),
             0x6d => Ok(Self::NpcMinSync),
             0x6e => Ok(Self::SkillModifierSync),
+            0x6f => Ok(Self::UnusedNullSlot0x6f),
             0x70 => Ok(Self::AttributeSetSync),
             0x71 => Ok(Self::IbShopPageSync),
             0x72 => Ok(Self::Unverified0x72),
@@ -1120,23 +1309,60 @@ impl TryFrom<u8> for S2cOpcode {
             0x74 => Ok(Self::IbShopSortListSync),
             0x75 => Ok(Self::MissileRemove),
             0x76 => Ok(Self::MissileStateSync),
+            0x77 => Ok(Self::ActiveS2c0x77),
             0x78 => Ok(Self::TongBaseRefresh),
+            0x79 => Ok(Self::ActiveS2c0x79),
             0x7a => Ok(Self::DoScript),
+            0x7b => Ok(Self::TimerStateSync0x7b),
             0x7c => Ok(Self::CountDownDialog),
+            0x7d => Ok(Self::InteractiveFlagSync),
             0x7e => Ok(Self::NpcMedSync),
             0x7f => Ok(Self::MasterPrenticeSync),
             0x80 => Ok(Self::ServerGateMessageSync),
             0x81 => Ok(Self::CombatStatusWithParam),
             0x82 => Ok(Self::CombatStatusWithTail),
+            0x83 => Ok(Self::ActiveS2c0x83),
+            0x84 => Ok(Self::ActiveS2c0x84),
+            0x85 => Ok(Self::ActiveS2c0x85),
+            0x86 => Ok(Self::ActiveS2c0x86),
             0x87 => Ok(Self::PlayerRebornSync),
             0x88 => Ok(Self::CustomCampPairSync),
             0x89 => Ok(Self::NpcCustomCampSync),
+            0x8a => Ok(Self::SpecialCase0x8a),
+            0x8b => Ok(Self::ActiveS2c0x8b),
+            0x8c => Ok(Self::ActiveS2c0x8c),
             0x8d => Ok(Self::AntiAddictionSync),
+            0x8e => Ok(Self::ActiveS2c0x8e),
+            0x8f => Ok(Self::ActiveS2c0x8f),
+            0x90 => Ok(Self::ActiveS2c0x90),
+            0x91 => Ok(Self::ActiveS2c0x91),
             0x92 => Ok(Self::PlayerSaveBlobSync),
+            0x93 => Ok(Self::ActiveS2c0x93),
+            0x94 => Ok(Self::ActiveS2c0x94),
+            0x95 => Ok(Self::ActiveS2c0x95),
+            0x96 => Ok(Self::ActiveS2c0x96),
+            0x97 => Ok(Self::TimerStateSync0x97),
             0x98 => Ok(Self::TaskProgressPacked),
+            0x99 => Ok(Self::ActiveS2c0x99),
+            0x9a => Ok(Self::ActiveS2c0x9a),
             0x9b => Ok(Self::SubsystemDataSync),
+            0x9c => Ok(Self::ActiveS2c0x9c),
             0x9d => Ok(Self::UiNoticeSync),
+            0x9e => Ok(Self::ActiveS2c0x9e),
+            0x9f => Ok(Self::ActiveS2c0x9f),
+            0xa0 => Ok(Self::ActiveS2c0xa0),
+            0xa1 => Ok(Self::ActiveS2c0xa1),
+            0xa2 => Ok(Self::ActiveS2c0xa2),
+            0xa3 => Ok(Self::ActiveS2c0xa3),
             0xa4 => Ok(Self::PlayerCharmSync),
+            0xa5 => Ok(Self::ActiveS2c0xa5),
+            0xa6 => Ok(Self::MailOperation),
+            0xa7 => Ok(Self::ActiveS2c0xa7),
+            0xa8 => Ok(Self::ActiveS2c0xa8),
+            0xa9 => Ok(Self::ActiveS2c0xa9),
+            0xaa => Ok(Self::ActiveS2c0xaa),
+            0xab => Ok(Self::ActiveS2c0xab),
+            0xac => Ok(Self::ActiveS2c0xac),
             other => Err(ProtocolError::UnknownS2cOpcode(other)),
         }
     }
