@@ -172,11 +172,7 @@ fn interactive_bar_binds_all_ten_buttons_and_clears_energy_dummy() {
         .expect("ImgEnergyProcess");
     let energy_widget = screen.tree.widget(energy_id).expect("energy widget");
     assert!(!energy_widget.flags.contains(WidgetFlags::DUMMY));
-    assert_eq!(
-        energy_widget.props.get_text("ProcessValue").as_deref(),
-        Some("100")
-    );
-    assert_eq!(energy_widget.local.width, 200);
+    assert!(energy_widget.flags.contains(WidgetFlags::HIDDEN));
     assert_eq!(classify_open_target("crafting"), OpenTarget::Crafting);
     assert_eq!(classify_open_target("trusteeship"), OpenTarget::Help);
 }

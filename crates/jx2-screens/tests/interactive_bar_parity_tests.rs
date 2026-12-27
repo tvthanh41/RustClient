@@ -2,17 +2,18 @@ use std::sync::Arc;
 
 use jx2_app::GameSession;
 use jx2_protocol::{
-    C2sViewEquip, ClientPacket, ProtocolDispatcher, S2cNpcBattleStateSync, S2cPlayerNormalSync,
-    S2cSyncWorld, ServerPacket,
+    C2sViewEquip, ClientPacket, ProtocolDispatcher, S2cNpcBattleStateSync, S2cPlayerAttrSync,
+    S2cPlayerNormalSync, S2cSyncTaskValue, S2cSyncWorld, ServerPacket,
 };
 use jx2_screens::host::{
-    bind_legacy_interactive_bar_widgets, prepare_legacy_interactive_bar_layout, world_item_layouts,
+    bind_legacy_interactive_bar_widgets, draw_interactive_bar_overlay,
+    prepare_legacy_interactive_bar_layout, sync_interactive_bar_life_energy, world_item_layouts,
     ScreenHost, LEGACY_INTERACTIVE_BAR_HASH, SCRIPT_INTERACTIVE_DAILY_GUIDE,
     SCRIPT_INTERACTIVE_HELP, SCRIPT_INTERACTIVE_STATE_CHESS,
 };
 use jx2_social::{build_add_friend_relation_packet, RelationKind};
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
-use jx2_ui::{parse_layout, DawnUiShell, LayoutLoader, WidgetFlags};
+use jx2_ui::{parse_layout, DawnUiShell, DrawItem, LayoutLoader, WidgetFlags};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{NpcKind, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 
@@ -60,6 +61,10 @@ fn feed_s2c(session: &mut GameSession, packet: &ServerPacket) -> bool {
 }
 
 fn test_host_with_interactive_bar() -> Option<ScreenHost> {
+    test_host_with_interactive_bar_config(false)
+}
+
+fn test_host_with_interactive_bar_config(show_counter: bool) -> Option<ScreenHost> {
     let client_path = std::path::Path::new(REAL_CLIENT_DIR);
     if !client_path.exists() {
         return None;
@@ -75,7 +80,14 @@ fn test_host_with_interactive_bar() -> Option<ScreenHost> {
         }
     }
     let vfs = Arc::new(vfs);
-    let mut bar_doc = parse_layout(INTERACTIVE_BAR_INI, LEGACY_INTERACTIVE_BAR_HASH);
+    let ini = if show_counter {
+        let mut bytes = b"[UiConfig]\nIsShowCounter=1\n".to_vec();
+        bytes.extend_from_slice(INTERACTIVE_BAR_INI);
+        bytes
+    } else {
+        INTERACTIVE_BAR_INI.to_vec()
+    };
+    let mut bar_doc = parse_layout(&ini, LEGACY_INTERACTIVE_BAR_HASH);
     prepare_legacy_interactive_bar_layout(&mut bar_doc);
     let mut docs = world_item_layouts();
     docs.push(bar_doc);
@@ -681,4 +693,240 @@ fn interactive_bar_bnt_jiao_hu_6_follow_sets_session_follow_without_alert_modal(
             .any(|s| s.hash == ALERTS_PANEL_HASH || s.hash == LEGACY_FOLLOW_INFO_HASH),
         "BntJiaoHu6 must not open the synthetic alerts.rs FollowInfo modal"
     );
+}
+
+fn energy_texts(
+    host: &ScreenHost,
+    now_ms: u32,
+    metrics: &dyn jx2_ui::widgets::TextMetrics,
+) -> Vec<String> {
+    let bar = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_INTERACTIVE_BAR_HASH)
+        .expect("interactive bar");
+    let img_id = bar.tree.find("ImgEnergyProcess").expect("ImgEnergyProcess");
+    host.draw_list(now_ms, metrics)
+        .items
+        .into_iter()
+        .filter_map(|item| match item {
+            DrawItem::Text(t) if t.widget == img_id => Some(t.text.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn build_interactive_bar_shell(show_counter: bool) -> DawnUiShell {
+    let ini = if show_counter {
+        let mut bytes = b"[UiConfig]\nIsShowCounter=1\n".to_vec();
+        bytes.extend_from_slice(INTERACTIVE_BAR_INI);
+        bytes
+    } else {
+        INTERACTIVE_BAR_INI.to_vec()
+    };
+    let mut doc = parse_layout(&ini, LEGACY_INTERACTIVE_BAR_HASH);
+    prepare_legacy_interactive_bar_layout(&mut doc);
+    let mut shell = DawnUiShell::new(
+        LayoutLoader::from_docs(vec![doc]),
+        (800, 600),
+        Box::new(MemoryClipboard::default()),
+    );
+    assert!(shell.open(LEGACY_INTERACTIVE_BAR_HASH));
+    shell
+}
+
+#[test]
+fn interactive_bar_life_energy_hides_when_missing_invalid_or_collapsed() {
+    let mut standalone_shell = build_interactive_bar_shell(true);
+    for (energy, expanded) in [
+        (None, true),
+        (Some((0, 0, 0)), true),
+        (Some((-1, 100, 0)), true),
+        (Some((30, 100, 0)), false),
+    ] {
+        let standalone = &mut standalone_shell.screens_mut()[0];
+        sync_interactive_bar_life_energy(standalone, energy, expanded, true);
+        for name in ["BtnEnergy", "ImgEnergyProcess"] {
+            let id = standalone.tree.find(name).expect(name);
+            assert!(
+                standalone
+                    .tree
+                    .widget(id)
+                    .expect("widget")
+                    .flags
+                    .contains(WidgetFlags::HIDDEN),
+                "{name} must be HIDDEN for {energy:?}, expanded={expanded}"
+            );
+        }
+    }
+
+    let Some(mut host) = test_host_with_interactive_bar() else {
+        eprintln!("Skipping test: client folder not found");
+        return;
+    };
+    host.tick(100);
+    for name in ["BtnEnergy", "ImgEnergyProcess"] {
+        assert!(
+            widget_flags(&host, name).contains(WidgetFlags::HIDDEN),
+            "{name} must stay HIDDEN on tick when session life_energy() is None"
+        );
+    }
+}
+
+#[test]
+fn interactive_bar_life_energy_selects_exact_18_frames() {
+    let Some(mut host) = test_host_with_interactive_bar() else {
+        eprintln!("Skipping test: client folder not found");
+        return;
+    };
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100u32;
+
+    for (cur, expected_frame) in [(0, 0), (1, 1), (50, 8), (100, 17), (150, 17)] {
+        let raw = ((cur as u32) << 16 | 100u32) as i32;
+        assert!(feed_s2c(
+            host.world_session_mut().expect("session"),
+            &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+                task_id: 0x0c44,
+                value: raw,
+            }),
+        ));
+        now_ms += 16;
+        host.tick(now_ms);
+
+        let bar = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_INTERACTIVE_BAR_HASH)
+            .expect("interactive bar");
+        for name in ["BtnEnergy", "ImgEnergyProcess"] {
+            let id = bar.tree.find(name).expect(name);
+            assert!(!bar
+                .tree
+                .widget(id)
+                .expect("widget")
+                .flags
+                .contains(WidgetFlags::HIDDEN));
+        }
+        let img_id = bar.tree.find("ImgEnergyProcess").expect("ImgEnergyProcess");
+        assert_eq!(
+            bar.tree
+                .widget(img_id)
+                .expect("widget")
+                .props
+                .get_i32("Frame"),
+            Some(expected_frame),
+            "Frame mismatch for {cur}/100"
+        );
+    }
+
+    // Collapse and re-expand via handle_world_ui_scripts: sync runs immediately before next tick().
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BtnUnexpand",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(widget_flags(&host, "ImgEnergyProcess").contains(WidgetFlags::HIDDEN));
+    assert!(widget_flags(&host, "BtnEnergy").contains(WidgetFlags::HIDDEN));
+
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BtnExpand",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(!widget_flags(&host, "ImgEnergyProcess").contains(WidgetFlags::HIDDEN));
+    assert!(!widget_flags(&host, "BtnEnergy").contains(WidgetFlags::HIDDEN));
+}
+
+#[test]
+fn interactive_bar_life_energy_draws_label_and_countdown_only_when_counter_enabled() {
+    let Some(mut host) = test_host_with_interactive_bar_config(true) else {
+        eprintln!("Skipping test: client folder not found");
+        return;
+    };
+    let metrics = FixedMetrics { per_char: 7 };
+    let mut now_ms = 100u32;
+
+    let raw = ((30u32) << 16 | 100u32) as i32;
+    assert!(feed_s2c(
+        host.world_session_mut().expect("session"),
+        &ServerPacket::SyncTaskValue(S2cSyncTaskValue {
+            task_id: 0x0c44,
+            value: raw,
+        }),
+    ));
+    assert!(feed_s2c(
+        host.world_session_mut().expect("session"),
+        &ServerPacket::PlayerAttrSync(S2cPlayerAttrSync {
+            attr_id: 0x44,
+            value: 18 * 125,
+        }),
+    ));
+    now_ms += 16;
+    host.tick(now_ms);
+
+    let texts = energy_texts(&host, now_ms, &metrics);
+    assert!(texts.iter().any(|t| t == "30/100"), "texts: {texts:?}");
+    assert!(texts.iter().any(|t| t == "02:05"), "texts: {texts:?}");
+
+    // Counter disabled on sync: label present, timer omitted.
+    let mut sync_shell = build_interactive_bar_shell(true);
+    let screen = &mut sync_shell.screens_mut()[0];
+    sync_interactive_bar_life_energy(screen, Some((30, 100, 18 * 125)), true, false);
+    let mut direct_part = jx2_ui::DrawList::default();
+    draw_interactive_bar_overlay(screen, &mut direct_part);
+    let direct: Vec<String> = direct_part
+        .items
+        .into_iter()
+        .filter_map(|item| match item {
+            DrawItem::Text(t) => Some(t.text.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert!(direct.iter().any(|t| t == "30/100"), "direct: {direct:?}");
+    assert!(!direct.iter().any(|t| t == "02:05"), "direct: {direct:?}");
+
+    // cur == max with show_counter=true: label present, timer omitted.
+    sync_interactive_bar_life_energy(screen, Some((100, 100, 18 * 125)), true, true);
+    let mut full_part = jx2_ui::DrawList::default();
+    draw_interactive_bar_overlay(screen, &mut full_part);
+    let full_texts: Vec<String> = full_part
+        .items
+        .into_iter()
+        .filter_map(|item| match item {
+            DrawItem::Text(t) => Some(t.text.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        full_texts.iter().any(|t| t == "100/100"),
+        "full: {full_texts:?}"
+    );
+    assert!(
+        !full_texts.iter().any(|t| t.contains(':')),
+        "full: {full_texts:?}"
+    );
+
+    // Hidden: 0 texts emitted.
+    sync_interactive_bar_life_energy(screen, Some((30, 100, 18 * 125)), false, true);
+    let mut hidden_part = jx2_ui::DrawList::default();
+    draw_interactive_bar_overlay(screen, &mut hidden_part);
+    assert_eq!(hidden_part.stats.texts, 0);
+    assert!(hidden_part.items.is_empty());
+
+    // Collapse via UI script: draw_list emits 0 overlay texts for ImgEnergyProcess.
+    click_widget(
+        &mut host,
+        LEGACY_INTERACTIVE_BAR_HASH,
+        "BtnUnexpand",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(energy_texts(&host, now_ms, &metrics).is_empty());
 }

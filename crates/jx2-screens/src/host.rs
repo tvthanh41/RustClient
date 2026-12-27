@@ -195,9 +195,10 @@ use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::PhysicalKey;
 pub use world_huds::{
     bind_legacy_gather_progress_widgets, bind_legacy_interactive_bar_widgets,
-    bind_legacy_system_status_widgets, draw_gather_progress_overlay,
-    prepare_legacy_gather_progress_layout, prepare_legacy_interactive_bar_layout,
-    prepare_legacy_system_status_layout, sync_interactive_bar_battlefield_button,
+    bind_legacy_system_status_widgets, draw_gather_progress_overlay, draw_interactive_bar_overlay,
+    interactive_bar_show_counter, prepare_legacy_gather_progress_layout,
+    prepare_legacy_interactive_bar_layout, prepare_legacy_system_status_layout,
+    sync_interactive_bar_battlefield_button, sync_interactive_bar_life_energy,
     sync_system_status_hud, LEGACY_GATHER_PROGRESS_HASH, LEGACY_INTERACTIVE_BAR_HASH,
     LEGACY_SYSTEM_STATUS_HASH, SCRIPT_INTERACTIVE_ADD_FRIEND, SCRIPT_INTERACTIVE_BATTLEFIELD,
     SCRIPT_INTERACTIVE_DAILY_GUIDE, SCRIPT_INTERACTIVE_EXPAND, SCRIPT_INTERACTIVE_FOLLOW,
@@ -11415,6 +11416,13 @@ impl ScreenHost {
                             world.parity.battlefield.is_battlefield_active(),
                             world.interactive_bar_expanded,
                         );
+                        let show_counter = world_huds::interactive_bar_show_counter(screen);
+                        world_huds::sync_interactive_bar_life_energy(
+                            screen,
+                            world.session.life_energy(),
+                            world.interactive_bar_expanded,
+                            show_counter,
+                        );
                     }
                 }
                 world_huds::SCRIPT_INTERACTIVE_TRADE => {
@@ -12407,6 +12415,13 @@ impl ScreenHost {
                         world.parity.battlefield.is_battlefield_active(),
                         world.interactive_bar_expanded,
                     );
+                    let show_counter = world_huds::interactive_bar_show_counter(screen);
+                    world_huds::sync_interactive_bar_life_energy(
+                        screen,
+                        world.session.life_energy(),
+                        world.interactive_bar_expanded,
+                        show_counter,
+                    );
                 }
             }
             if world.f3_preview.target.is_some() {
@@ -12682,6 +12697,8 @@ impl ScreenHost {
                         if let Some((pct, label)) = world.session.gather_progress() {
                             world_huds::draw_gather_progress_overlay(screen, pct, &label, part);
                         }
+                    } else if screen.hash == world_huds::LEGACY_INTERACTIVE_BAR_HASH {
+                        world_huds::draw_interactive_bar_overlay(screen, part);
                     } else if screen.hash == skill_screen::F5_INFO_HASH {
                         if let Some((owner_dw_id, skill_id)) = world.skill_ui.info_target {
                             if skill_screen::local_player_dw_id(&world.session) == Some(owner_dw_id)
