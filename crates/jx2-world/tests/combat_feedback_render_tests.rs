@@ -404,3 +404,96 @@ fn s2c_0x27_cmd_0x0c_respects_local_flag_and_ignores_out_of_range_param1() {
     assert_eq!(frame.combat_feedback[0].remaining_ticks, 8);
     assert_eq!(frame.combat_feedback[0].horizontal_offset, 15);
 }
+
+#[test]
+fn render_bridge_attaches_blood_config_and_resolves_stall_and_wuxing() {
+    let client_path = std::path::Path::new(r"D:\Games\Volam\Client-2021-Offline-Original");
+    assert!(
+        client_path.exists(),
+        "real client folder missing: {}",
+        client_path.display()
+    );
+    let data_dir = client_path.join("data");
+    let mut vfs = VirtualFileSystem::new(client_path, FindFileMode::PakFirst);
+    for pak_name in ["settings_c.pak", "settings.pak"] {
+        let pak_path = data_dir.join(pak_name);
+        assert!(
+            pak_path.exists(),
+            "required pak missing: {}",
+            pak_path.display()
+        );
+        let archive = jx2_vfs::PakArchive::open(&pak_path).expect("open PAK archive");
+        vfs.add_package(archive);
+    }
+    let vfs = Arc::new(vfs);
+
+    let templates = jx2_world::NpcTemplateTable::from_vfs(&vfs).expect("npcs.txt must load");
+    let mut world = jx2_world::WorldState::new(templates);
+    let center = RegionCoord::new(0, 0);
+    world.recenter_region_window(center);
+
+    let dummy_key = world
+        .spawn_from_setting_idx(TARGET_ID, 4u32 << 16 | 1, Some((100, 100)))
+        .expect("spawn template 4 (Cọc gỗ)");
+    assert_eq!(
+        world.get(dummy_key).map(|e| e.template_id),
+        Some(4),
+        "template 4 must be Cọc gỗ"
+    );
+    let now = world.current_tick;
+    {
+        let entity = world.get_mut(dummy_key).expect("entity exists");
+        entity.figure = 0;
+        entity.sex = 1;
+        entity.overhead_feedback.push(100, 5, now);
+    }
+
+    let mut bridge = jx2_world::WorldRenderBridge::new(Arc::clone(&vfs)).expect("bridge init");
+    let camera = IsometricCamera::with_focus(100, 100, 1280, 720);
+    let palette = jx2_world::NameColorPalette::default();
+    let options = jx2_world::OverheadDisplayOptions::default();
+    let frame = bridge.collect_scene(&world, &camera, &palette, &options);
+
+    let exp_desc = frame
+        .combat_feedback
+        .iter()
+        .find(|d| d.kind == 5)
+        .expect("kind 5 EXP feedback present in frame");
+    let blood_cfg = exp_desc
+        .blood_config
+        .expect("kind 5 must attach EXP_ADD blood_config");
+    assert_eq!(blood_cfg.time, 27);
+    assert_eq!(blood_cfg.h_offset, -50);
+    assert_eq!(blood_cfg.alpha, 240);
+
+    let entity = world.get(dummy_key).expect("entity exists");
+    assert!(
+        bridge.resolve_entity_stall_model(entity).is_none(),
+        "non-stalling entity with stall_state == 0 must return None"
+    );
+
+    {
+        let entity_mut = world.get_mut(dummy_key).expect("entity exists");
+        entity_mut.stall_state = 2;
+    }
+    let entity = world.get(dummy_key).expect("entity exists");
+    let stall = bridge
+        .resolve_entity_stall_model(entity)
+        .expect("stall_state == 2 resolves stall model");
+    assert_eq!(stall.mesh, r"\image\player\tanwei002.mesh");
+    assert_eq!(stall.ani_dir, r"\image\player\MA_STD\");
+
+    let wuxing = bridge
+        .resolve_entity_wuxing(&world, entity)
+        .expect("template 4 Cọc gỗ resolves wuxing entry");
+    assert_eq!(
+        wuxing,
+        jx2_render::NpcWuxingEntry {
+            attack_pct: [0; 5],
+            defense_pct: [0; 5],
+        }
+    );
+
+    assert!(bridge.is_common_npc_anim("空手普通站立"));
+    assert!(!bridge.is_common_npc_anim("不存在的动作XYZ"));
+}

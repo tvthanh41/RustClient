@@ -379,6 +379,7 @@ pub struct CombatFeedbackDescriptor {
     pub kind: u8,
     pub remaining_ticks: i32,
     pub aliases: Vec<String>,
+    pub blood_config: Option<jx2_render::BloodPopConfig>,
 }
 
 /// Projected game-level one-shot audio event (`[Game]` indices in `\settings\sound_list.txt`).
@@ -658,6 +659,40 @@ impl WorldRenderBridge {
     #[must_use]
     pub fn registry(&self) -> &NpcResRegistry {
         &self.registry
+    }
+
+    /// Public library API for `FEAT-11`/`FEAT-18` stall mesh rendering.
+    #[must_use]
+    pub fn resolve_entity_stall_model(
+        &self,
+        entity: &WorldEntity,
+    ) -> Option<&jx2_render::StallModelEntry> {
+        if entity.doing != NpcDoing::Stall && entity.stall_state == 0 {
+            return None;
+        }
+        self.registry.resolve_stall_model(
+            entity.stall_state,
+            select_player_body(entity.figure, entity.sex).body_type,
+        )
+    }
+
+    /// Public library API for `FEAT-13` five-element combat/tooltip queries.
+    #[must_use]
+    pub fn resolve_entity_wuxing(
+        &self,
+        world: &WorldState,
+        entity: &WorldEntity,
+    ) -> Option<jx2_render::NpcWuxingEntry> {
+        let tpl = world.templates.get(entity.template_id)?;
+        self.registry.npc_wuxing_for(&tpl.name)
+    }
+
+    /// Public library API for `FEAT-11`/`FEAT-15` common-animation preloading/queries.
+    #[must_use]
+    pub fn is_common_npc_anim(&self, action: &str) -> bool {
+        self.registry
+            .common_anim_id(self.registry.canonical_action_name(action))
+            .is_some()
     }
 
     /// Resolves a `DecorateModelInfo.ini` entry and computes its Direct3D row-vector world matrix.
@@ -1574,6 +1609,7 @@ impl WorldRenderBridge {
                     kind: view.kind,
                     remaining_ticks: view.remaining_ticks,
                     aliases: view.aliases,
+                    blood_config: self.registry.blood_pop_config_for_feedback_kind(view.kind),
                 });
             }
 

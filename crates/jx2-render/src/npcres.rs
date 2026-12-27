@@ -365,6 +365,116 @@ pub struct WeaponEntry {
 /// Virtual path to `\settings\npcres\DecorateModelInfo.ini` (`z_unpacked.exe 0x004732d0`).
 pub const DECORATE_MODEL_INFO_INI_PATH: &str = r"\settings\npcres\DecorateModelInfo.ini";
 
+pub const NPC_BLOOD_TABLE_PATH: &str = r"\settings\npcres\冒血相关.txt";
+pub const NPC_ACTION_ID_TABLE_PATH: &str = r"\settings\npcres\动作编号表.txt";
+pub const NPC_TRANSFORM_ACTION_TABLE_PATH: &str = r"\settings\npcres\变身后动作表.txt";
+pub const NPC_COMMON_ANIM_TABLE_PATH: &str = r"\settings\npcres\图形常用动画名称.txt";
+pub const NPC_STALL_MODEL_LEVEL_TABLE_PATH: &str = r"\settings\npcres\摆摊模型级别表.txt";
+pub const NPC_WUXING_TABLE_PATH: &str = r"\settings\npc_wuxing.txt";
+
+/// Floating blood/damage/exp popup motion parameters (`\settings\npcres\冒血相关.txt`).
+/// See docs/evidence/world-entity-sync-fsm-and-tables-parity.md (§6, Addendum 2026-12-18).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BloodPopConfig {
+    pub time: i32,
+    pub speed: i32,
+    pub acc_start_time: i32,
+    pub acc_time: i32,
+    pub acc: i32,
+    pub dir: i32,
+    pub h_offset: i32,
+    pub x_offset: i32,
+    pub alpha_start_time: i32,
+    pub alpha_time: i32,
+    pub alpha: i32,
+}
+
+/// One body-type stall model triple (`\settings\npcres\摆摊模型级别表.txt`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StallModelEntry {
+    pub mesh: String,
+    pub mtl: String,
+    pub ani_dir: String,
+}
+
+/// Five-element attack/defense % modifiers (`[Kim, Mộc, Thủy, Hỏa, Thổ]`, `\settings\npc_wuxing.txt`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NpcWuxingEntry {
+    pub attack_pct: [i16; 5],
+    pub defense_pct: [i16; 5],
+}
+
+/// Parses `\settings\npcres\冒血相关.txt` INI sections (first-section-wins, case-insensitive keys, `;`/`//` comments stripped, missing/invalid ints default to `0`).
+#[must_use]
+pub fn parse_blood_pop_configs(bytes: &[u8]) -> HashMap<String, BloodPopConfig> {
+    let text = decode_gbk_text(bytes);
+    let mut out = HashMap::new();
+    let mut current: Option<(String, BloodPopConfig)> = None;
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with(';') || line.starts_with("//") {
+            continue;
+        }
+        if line.starts_with('[') {
+            if let Some((sec, cfg)) = current.take() {
+                out.entry(sec).or_insert(cfg);
+            }
+            if let Some(close) = line.find(']') {
+                let sec = line[1..close].trim();
+                if !sec.is_empty() {
+                    current = Some((sec.to_string(), BloodPopConfig::default()));
+                }
+            }
+            continue;
+        }
+        let Some((_, cfg)) = current.as_mut() else {
+            continue;
+        };
+        let Some((raw_k, raw_v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = raw_k.trim();
+        let val = raw_v
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .split("//")
+            .next()
+            .unwrap_or("")
+            .trim();
+        let Ok(v) = val.parse::<i32>() else {
+            continue;
+        };
+        if key.eq_ignore_ascii_case("Time") {
+            cfg.time = v;
+        } else if key.eq_ignore_ascii_case("Speed") {
+            cfg.speed = v;
+        } else if key.eq_ignore_ascii_case("AccStartTime") {
+            cfg.acc_start_time = v;
+        } else if key.eq_ignore_ascii_case("AccTime") {
+            cfg.acc_time = v;
+        } else if key.eq_ignore_ascii_case("Acc") {
+            cfg.acc = v;
+        } else if key.eq_ignore_ascii_case("Dir") {
+            cfg.dir = v;
+        } else if key.eq_ignore_ascii_case("HOffset") {
+            cfg.h_offset = v;
+        } else if key.eq_ignore_ascii_case("XOffset") {
+            cfg.x_offset = v;
+        } else if key.eq_ignore_ascii_case("AlphaStartTime") {
+            cfg.alpha_start_time = v;
+        } else if key.eq_ignore_ascii_case("AlphaTime") {
+            cfg.alpha_time = v;
+        } else if key.eq_ignore_ascii_case("Alpha") {
+            cfg.alpha = v;
+        }
+    }
+    if let Some((sec, cfg)) = current.take() {
+        out.entry(sec).or_insert(cfg);
+    }
+    out
+}
+
 /// Maps 1-based `CharacterTypeEntry::shadow_size` (`1..=5`) to its `shadow_*.ini` VFS path.
 #[must_use]
 pub const fn shadow_ini_path_for_size(shadow_size: u32) -> Option<&'static str> {
@@ -831,6 +941,12 @@ pub struct NpcResRegistry {
     pub decorate_effects: HashMap<String, DecorateEffectEntry>,
     /// Status-effect RGB tint table parsed from `\settings\color_adjustment.ini`.
     pub color_adjustment: ColorAdjustmentTable,
+    pub blood_pop_configs: HashMap<String, BloodPopConfig>,
+    pub action_id_table: HashMap<String, String>,
+    pub transform_actions: HashMap<String, String>,
+    pub common_anim_ids: HashMap<String, usize>,
+    pub stall_models: HashMap<u8, [StallModelEntry; 4]>,
+    pub npc_wuxing: HashMap<String, NpcWuxingEntry>,
 }
 
 enum SlotRow {
@@ -982,6 +1098,33 @@ impl NpcResRegistry {
             .map(|bytes| ColorAdjustmentTable::parse_ini(&bytes))
             .unwrap_or_default();
 
+        if let Ok(bytes) = read_vfs_gbk(vfs, NPC_BLOOD_TABLE_PATH) {
+            registry.blood_pop_configs = parse_blood_pop_configs(&bytes);
+        }
+        if let Ok(bytes) = read_vfs_gbk(vfs, NPC_ACTION_ID_TABLE_PATH) {
+            if let Ok(tab) = TabDocument::parse(&decode_gbk_text(&bytes)) {
+                registry.parse_action_id_table(&tab);
+            }
+        }
+        if let Ok(bytes) = read_vfs_gbk(vfs, NPC_TRANSFORM_ACTION_TABLE_PATH) {
+            if let Ok(tab) = TabDocument::parse(&decode_gbk_text(&bytes)) {
+                registry.parse_transform_actions(&tab);
+            }
+        }
+        if let Ok(bytes) = read_vfs_gbk(vfs, NPC_COMMON_ANIM_TABLE_PATH) {
+            if let Ok(tab) = TabDocument::parse(&decode_gbk_text(&bytes)) {
+                registry.parse_common_anim_ids(&tab);
+            }
+        }
+        if let Ok(bytes) = read_vfs_gbk(vfs, NPC_STALL_MODEL_LEVEL_TABLE_PATH) {
+            if let Ok(tab) = TabDocument::parse(&decode_gbk_text(&bytes)) {
+                registry.parse_stall_models(&tab);
+            }
+        }
+        if let Ok(bytes) = read_vfs_gbk(vfs, NPC_WUXING_TABLE_PATH) {
+            registry.parse_npc_wuxing_bytes(&bytes);
+        }
+
         Ok(registry)
     }
 
@@ -995,6 +1138,164 @@ impl NpcResRegistry {
     #[must_use]
     pub fn decorate_effect(&self, key: &str) -> Option<&DecorateEffectEntry> {
         self.decorate_effects.get(key)
+    }
+
+    pub fn parse_action_id_table(&mut self, tab: &TabDocument) {
+        for row in 0..tab.row_count() {
+            let k = tab.get_str(row, 0).map(str::trim).unwrap_or("");
+            let v = tab.get_str(row, 1).map(str::trim).unwrap_or("");
+            if !k.is_empty() && !v.is_empty() {
+                self.action_id_table
+                    .entry(k.to_string())
+                    .or_insert_with(|| v.to_string());
+            }
+        }
+    }
+
+    pub fn parse_transform_actions(&mut self, tab: &TabDocument) {
+        for row in 0..tab.row_count() {
+            let k = tab.get_str(row, 0).map(str::trim).unwrap_or("");
+            let v = tab.get_str(row, 1).map(str::trim).unwrap_or("");
+            if !k.is_empty() && !v.is_empty() {
+                self.transform_actions
+                    .entry(k.to_string())
+                    .or_insert_with(|| v.to_string());
+            }
+        }
+    }
+
+    /// Parses `图形常用动画名称.txt` (`KNameList::Init` `0x0051f100`): 1-based data row index (`row + 1`), first-row-wins.
+    pub fn parse_common_anim_ids(&mut self, tab: &TabDocument) {
+        for row in 0..tab.row_count() {
+            let k = tab.get_str(row, 0).map(str::trim).unwrap_or("");
+            if !k.is_empty() {
+                self.common_anim_ids.entry(k.to_string()).or_insert(row + 1);
+            }
+        }
+    }
+
+    pub fn parse_stall_models(&mut self, tab: &TabDocument) {
+        for row in 0..tab.row_count() {
+            let Some(level) = tab
+                .get_str(row, 0)
+                .and_then(|s| s.trim().parse::<u8>().ok())
+            else {
+                continue;
+            };
+            let entry_at = |base: usize| StallModelEntry {
+                mesh: tab.get_str(row, base).unwrap_or("").trim().to_string(),
+                mtl: tab.get_str(row, base + 1).unwrap_or("").trim().to_string(),
+                ani_dir: tab.get_str(row, base + 2).unwrap_or("").trim().to_string(),
+            };
+            self.stall_models
+                .entry(level)
+                .or_insert_with(|| [entry_at(1), entry_at(4), entry_at(7), entry_at(10)]);
+        }
+    }
+
+    /// Parses `\settings\npc_wuxing.txt` from raw TCVN3 bytes (skips header row, empty cells => `0`, first-row-wins).
+    pub fn parse_npc_wuxing_bytes(&mut self, bytes: &[u8]) {
+        for raw_line in bytes.split(|&b| b == b'\n').skip(1) {
+            let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+            if line.is_empty() {
+                continue;
+            }
+            let cells: Vec<&[u8]> = line.split(|&b| b == b'\t').collect();
+            let name = cells
+                .first()
+                .map(|c| jx2_text::tcvn3_to_utf8(c).trim().to_string())
+                .unwrap_or_default();
+            if name.is_empty() {
+                continue;
+            }
+            let parse_i16 = |idx: usize| -> i16 {
+                cells
+                    .get(idx)
+                    .and_then(|c| jx2_text::tcvn3_to_utf8(c).trim().parse::<i16>().ok())
+                    .unwrap_or(0)
+            };
+            let entry = NpcWuxingEntry {
+                attack_pct: [
+                    parse_i16(1),
+                    parse_i16(2),
+                    parse_i16(3),
+                    parse_i16(4),
+                    parse_i16(5),
+                ],
+                defense_pct: [
+                    parse_i16(6),
+                    parse_i16(7),
+                    parse_i16(8),
+                    parse_i16(9),
+                    parse_i16(10),
+                ],
+            };
+            self.npc_wuxing.entry(name).or_insert(entry);
+        }
+    }
+
+    #[must_use]
+    pub fn blood_pop_config(&self, section: &str) -> Option<BloodPopConfig> {
+        self.blood_pop_configs.get(section).copied()
+    }
+
+    #[must_use]
+    pub fn blood_pop_config_for_feedback_kind(&self, kind: u8) -> Option<BloodPopConfig> {
+        let section = match kind {
+            0 => "DAMAGE_PVN",
+            1 => "RESTORE_LIFE",
+            2 => "DAMAGE_NVP",
+            3 => "DAMAGE_PVN_S",
+            4 => "RESTORE_MANA",
+            5 => "EXP_ADD",
+            6 => "DODGE_PVN",
+            7 => "DODGE_NVP",
+            8 => "RESIST_PVN",
+            9 => "RESIST_NVP",
+            _ => "SKILL_WORD",
+        };
+        self.blood_pop_config(section)
+    }
+
+    #[must_use]
+    pub fn canonical_action_name<'a>(&'a self, action: &'a str) -> &'a str {
+        self.action_id_table
+            .get(action)
+            .map(String::as_str)
+            .unwrap_or(action)
+    }
+
+    #[must_use]
+    pub fn transform_action_for(&self, player_action: &str) -> Option<&str> {
+        self.transform_actions
+            .get(player_action)
+            .map(String::as_str)
+    }
+
+    #[must_use]
+    pub fn common_anim_id(&self, action: &str) -> Option<usize> {
+        self.common_anim_ids.get(action).copied()
+    }
+
+    /// Exact lookup by `level` (returns `None` if absent; no silent clamping).
+    #[must_use]
+    pub fn resolve_stall_model(
+        &self,
+        level: u8,
+        body: CharacterBodyType,
+    ) -> Option<&StallModelEntry> {
+        let idx = match body {
+            CharacterBodyType::StandardMale => 0,
+            CharacterBodyType::MuscularMale => 1,
+            CharacterBodyType::SexyFemale => 2,
+            CharacterBodyType::PetiteFemale => 3,
+        };
+        self.stall_models.get(&level).map(|row| &row[idx])
+    }
+
+    #[must_use]
+    pub fn npc_wuxing_for(&self, template_name: &str) -> Option<NpcWuxingEntry> {
+        self.npc_wuxing.get(template_name).copied()
     }
 
     /// Resolves the `ShadowConfig` for a 1-based `shadow_size` (`1..=5`), falling back to legacy defaults.
@@ -1044,8 +1345,10 @@ impl NpcResRegistry {
         let mut clip_name = self
             .basic_actions
             .get(action_name)
-            .cloned()
-            .unwrap_or_else(|| "站立01".to_string());
+            .map(String::as_str)
+            .or_else(|| self.transform_action_for(action_name))
+            .unwrap_or("站立01")
+            .to_string();
 
         let speed_percent = self
             .normal_npc_speeds
@@ -1669,7 +1972,8 @@ impl NpcResRegistry {
         let (default_body_ani, default_mount_ani) =
             self.resolve_player_action_paths(char_entry, weapon_name, is_mounted, action);
 
-        if let Some(clip) = clip_override.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(raw_clip) = clip_override.map(str::trim).filter(|s| !s.is_empty()) {
+            let clip = self.canonical_action_name(raw_clip);
             let base_dir = char_entry.base_dir.trim_end_matches(['\\', '/']);
             let candidate_body =
                 format!(r"{}{}\{}.ani", base_dir, char_entry.body_action_dir, clip);
