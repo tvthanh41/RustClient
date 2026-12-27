@@ -1297,3 +1297,114 @@ fn decorate_model_and_effect_socket_attachment_transforms() {
     assert_eq!(out[0].effect_path, r"\image\effect\sfx\deco.3e");
     assert_eq!(out[0].socket_world_transform[3], [105.0, 197.0, 302.0, 1.0]);
 }
+
+#[test]
+fn cosmetic_extra_slots_mount_aura_and_packed_23_emit_decorate_effects() {
+    use jx2_render::{DecorateEffectEntry, WeaponEffectActiveEntry};
+    use jx2_world::{decorate_effect_slot_key, mount_aura_decorate_key};
+
+    assert_eq!(decorate_effect_slot_key(0, 5).as_deref(), Some("Cap_5"));
+    assert_eq!(decorate_effect_slot_key(1, 7).as_deref(), Some("Cloth_7"));
+    assert_eq!(decorate_effect_slot_key(2, 9).as_deref(), Some("Foot_9"));
+    assert_eq!(decorate_effect_slot_key(0, 0), None);
+    assert_eq!(decorate_effect_slot_key(3, 5), None);
+
+    assert_eq!(mount_aura_decorate_key(3, 0).as_deref(), Some("Horse_3"));
+    assert_eq!(mount_aura_decorate_key(3, 1).as_deref(), Some("Horse_3_1"));
+    assert_eq!(mount_aura_decorate_key(3, 9).as_deref(), Some("Horse_3_9"));
+    assert_eq!(mount_aura_decorate_key(0, 0), None);
+    assert_eq!(mount_aura_decorate_key(3, 10), None);
+
+    let vfs = real_vfs();
+    let mut registry = real_registry(&vfs);
+    for (key, path) in [
+        ("Cap_5", r"\image\effect\sfx\cap_5.3e"),
+        ("Cloth_7", r"\image\effect\sfx\cloth_7.3e"),
+        ("Foot_9", r"\image\effect\sfx\foot_9.3e"),
+        ("Horse_3", r"\image\effect\sfx\horse_3.3e"),
+        ("Horse_3_1", r"\image\effect\sfx\horse_3_1.3e"),
+    ] {
+        registry.decorate_effects.insert(
+            key.to_string(),
+            DecorateEffectEntry {
+                section_name: key.to_string(),
+                trans_scale: [1.0, 1.0, 1.0],
+                trans_rot: [0.0, 0.0, 0.0],
+                trans_translate: [0.0, 0.0, 0.0],
+                slot_name: String::new(),
+                effect_name: path.to_string(),
+            },
+        );
+    }
+    registry.weapon_effect_active.insert(
+        2,
+        WeaponEffectActiveEntry {
+            weapon_detail_type: 2,
+            active_ani_on_horse: r"\image\effect\sfx\wea_horse.3e".to_string(),
+            active_ani_not_on_horse: r"\image\effect\sfx\wea_foot.3e".to_string(),
+            active_sound_delay: 0,
+            active_effect_delay: 0,
+        },
+    );
+
+    let mut bridge = WorldRenderBridge::with_registry(vfs.clone(), registry);
+    let camera = IsometricCamera::with_focus(ACTIVE_MPS.0, ACTIVE_MPS.1, 1280, 720);
+    let palette = NameColorPalette::default();
+    let options = OverheadDisplayOptions::default();
+
+    let (mut world, player_key) = setup_world_with_local_player(&vfs, 0x1001, ACTIVE_MPS);
+    world.set_mount_aura(player_key, 0, true, 3);
+    {
+        let player = world.get_mut(player_key).expect("player");
+        player.equipment.extra_slots = [5, 0, 7, 0, 9, 0];
+        player.set_riding(true);
+        player.equipment.packed_23 = (2 << 11) | 1;
+    }
+
+    let frame_riding = bridge.collect_scene(&world, &camera, &palette, &options);
+    let paths_riding: Vec<&str> = frame_riding
+        .decorate_effects
+        .iter()
+        .map(|d| d.effect_path.as_str())
+        .collect();
+    assert_eq!(
+        paths_riding,
+        vec![
+            r"\image\effect\sfx\cap_5.3e",
+            r"\image\effect\sfx\cloth_7.3e",
+            r"\image\effect\sfx\foot_9.3e",
+            r"\image\effect\sfx\horse_3.3e",
+            r"\image\effect\sfx\horse_3_1.3e",
+            r"\image\effect\sfx\wea_horse.3e",
+        ]
+    );
+
+    world.set_mount_aura(player_key, 0, false, 3);
+    {
+        let player = world.get_mut(player_key).expect("player");
+        player.set_riding(false);
+    }
+    let frame_foot = bridge.collect_scene(&world, &camera, &palette, &options);
+    let paths_foot: Vec<&str> = frame_foot
+        .decorate_effects
+        .iter()
+        .map(|d| d.effect_path.as_str())
+        .collect();
+    assert_eq!(
+        paths_foot,
+        vec![
+            r"\image\effect\sfx\cap_5.3e",
+            r"\image\effect\sfx\cloth_7.3e",
+            r"\image\effect\sfx\foot_9.3e",
+            r"\image\effect\sfx\wea_foot.3e",
+        ]
+    );
+
+    {
+        let player = world.get_mut(player_key).expect("player");
+        player.equipment.extra_slots = [0; 6];
+        player.equipment.packed_23 = 0;
+    }
+    let frame_empty = bridge.collect_scene(&world, &camera, &palette, &options);
+    assert!(frame_empty.decorate_effects.is_empty());
+}
