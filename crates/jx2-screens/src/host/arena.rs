@@ -470,7 +470,8 @@ impl ParityScreenModule for ArenaUiState {
     }
 
     fn on_open_ui(&mut self, event: S2cOpenUiSync, ctx: &mut ParityModuleCtx<'_>) -> bool {
-        if event.ui_id == 0x0019 {
+        // Authoritative OpenUiSync 0x0a (`CDC 0x83`, `比武大会-公用底图.ini`); see docs/evidence/server-driven-ui-and-s2c-multiplexers.md §3.
+        if event.ui_id == S2cOpenUiSync::UI_ID_ARENA {
             self.active_tab = ArenaTab::GestConvention;
             self.open_active_tab(ctx);
             return true;

@@ -460,7 +460,8 @@ impl ParityScreenModule for BattlefieldUiState {
     }
 
     fn on_open_ui(&mut self, event: S2cOpenUiSync, ctx: &mut ParityModuleCtx<'_>) -> bool {
-        if event.ui_id == 0x0018 {
+        // Authoritative OpenUiSync 0x06 (`CDC 0x7a`, `主界面-战场-公用底图.ini`); see docs/evidence/server-driven-ui-and-s2c-multiplexers.md §3.
+        if event.ui_id == S2cOpenUiSync::UI_ID_BATTLEFIELD {
             self.active_tab = BattlefieldTab::Info;
             self.open_active_tab(ctx);
             return true;
