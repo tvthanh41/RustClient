@@ -11,22 +11,20 @@ use jx2_protocol::{
     C2sBaGuaSuit, C2sCatchLifeSkill, C2sComposeSilingMountBegin, C2sComposeSilingMountCancel,
     C2sItemCompose, C2sSwordCollectorClean, C2sSwordCollectorUpgrade,
 };
-use jx2_ui::render::{append_solid_box, PakSpriteSource};
+use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawList, LayoutDoc, OpenScreen, PointI, RectI, ShellResult,
+    list_spec, parse_layout, DawnUiShell, LayoutDoc, ListModel, OpenScreen, RawValue, ShellResult,
     UiAction, WidgetFlags, WndClass,
 };
 use jx2_vfs::{PakArchive, VirtualFileSystem};
 
 use crate::host::enhance::{
-    collect_bagua_compose_item_ids, collect_enhance_and_bag_items, prepare_legacy_parity_doc,
-    push_overlay_text,
+    collect_bagua_compose_item_ids, collect_enhance_and_bag_items, LEGACY_BAGUA_COMPOSE_ENH_HASH,
 };
-use crate::host::trade::set_text_prop;
+use crate::host::trade::{set_text_prop, set_widget_enabled, set_widget_visible};
 use crate::host::{ParityModuleCtx, ParityScreenModule};
-use crate::minimap::{set_widget_button, strip_missing_sprites};
-use crate::role_select::{panel_clip_rect, prepend_panel_background};
+use crate::minimap::{reparent_unlinked_to_root, set_widget_button, strip_missing_sprites};
 use crate::script_bridge::OpenTarget;
 
 pub const LEGACY_COMPOSE_ITEM_HASH: u32 = 0x082c_4d08; // \ui\第三版\物品合成.ini
@@ -162,6 +160,7 @@ impl CraftingUiState {
                 | LEGACY_LIFE_SKILL_ICON_HASH
                 | LEGACY_SWORD_COLLECTOR_HASH
                 | LEGACY_COMPOSE_MOUNT_HASH
+                | LEGACY_BAGUA_COMPOSE_ENH_HASH
                 | COMPOSE_ITEM_PANEL_HASH
                 | NEW_GATHER_PANEL_HASH
                 | COMPOSE_PROGRESS_PANEL_HASH
@@ -203,7 +202,9 @@ impl CraftingUiState {
         match screen {
             ActiveCraftScreen::ComposeItem => (LEGACY_COMPOSE_ITEM_HASH, COMPOSE_ITEM_PANEL_HASH),
             ActiveCraftScreen::NewGather => (LEGACY_NEW_GATHER_HASH, NEW_GATHER_PANEL_HASH),
-            ActiveCraftScreen::BaguaCompose => (BAGUA_COMPOSE_PANEL_HASH, BAGUA_COMPOSE_PANEL_HASH),
+            ActiveCraftScreen::BaguaCompose => {
+                (LEGACY_BAGUA_COMPOSE_ENH_HASH, BAGUA_COMPOSE_PANEL_HASH)
+            }
             ActiveCraftScreen::SwordCollector => {
                 (LEGACY_SWORD_COLLECTOR_HASH, SWORD_COLLECTOR_PANEL_HASH)
             }
@@ -293,6 +294,206 @@ impl CraftingUiState {
         self.close_all_craft_screens(ctx.shell);
         true
     }
+
+    fn sync_craft_widgets(&self, shell: &mut DawnUiShell, session: &GameSession) {
+        let selected_item_label = || -> String {
+            let items = collect_enhance_and_bag_items(session);
+            let found = self
+                .selected_item_id
+                .and_then(|id| items.iter().find(|(item_id, _)| *item_id == id))
+                .or_else(|| items.first());
+            match found {
+                Some(&(id, key)) => session
+                    .item_catalog()
+                    .and_then(|catalog| catalog.get(key))
+                    .map(|template| template.name().to_owned())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| format!("#{id}")),
+                None => "None".to_owned(),
+            }
+        };
+
+        for screen in shell
+            .screens_mut()
+            .iter_mut()
+            .filter(|s| Self::is_own_screen_hash(s.hash))
+        {
+            if matches!(
+                screen.hash,
+                LEGACY_COMPOSE_PROGRESS_HASH | COMPOSE_PROGRESS_PANEL_HASH
+            ) {
+                set_text_prop(
+                    screen,
+                    "txtLabel",
+                    &format!("{}/{}", self.progress_ticks, self.progress_total_ticks),
+                );
+                continue;
+            }
+            let active_matches = match (self.active_screen, screen.hash) {
+                (Some(ActiveCraftScreen::ComposeItem), h)
+                    if h == LEGACY_COMPOSE_ITEM_HASH || h == COMPOSE_ITEM_PANEL_HASH =>
+                {
+                    true
+                }
+                (Some(ActiveCraftScreen::NewGather), h)
+                    if h == LEGACY_NEW_GATHER_HASH || h == NEW_GATHER_PANEL_HASH =>
+                {
+                    true
+                }
+                (Some(ActiveCraftScreen::SwordCollector), h)
+                    if h == LEGACY_SWORD_COLLECTOR_HASH || h == SWORD_COLLECTOR_PANEL_HASH =>
+                {
+                    true
+                }
+                (Some(ActiveCraftScreen::ComposeMount), h)
+                    if h == LEGACY_COMPOSE_MOUNT_HASH || h == COMPOSE_MOUNT_PANEL_HASH =>
+                {
+                    true
+                }
+                (Some(ActiveCraftScreen::BaguaCompose), h)
+                    if h == LEGACY_BAGUA_COMPOSE_ENH_HASH || h == BAGUA_COMPOSE_PANEL_HASH =>
+                {
+                    true
+                }
+                _ => false,
+            };
+            if !active_matches {
+                continue;
+            }
+            let banner = self.status_banner.as_deref().unwrap_or("Ready");
+            match self.active_screen.unwrap() {
+                ActiveCraftScreen::ComposeItem => {
+                    let recipe_name = self
+                        .catalog
+                        .as_ref()
+                        .and_then(|c| c.recipe(self.selected_recipe_id))
+                        .map(|r| r.name.as_str())
+                        .unwrap_or("Recipe");
+                    let recipe_labels: Vec<String> = self
+                        .catalog
+                        .as_ref()
+                        .map(|c| c.recipes.iter().map(|r| r.name.clone()).collect())
+                        .unwrap_or_default();
+                    set_text_prop(screen, "txtProductName", recipe_name);
+                    set_text_prop(screen, "TxtPrepairNum", &self.craft_count.to_string());
+                    set_text_prop(screen, "txtLabel_1", banner);
+                    if let Some(id) = screen.tree.find("objProduct") {
+                        screen.set_object_box_slot(id, 0);
+                    }
+                    set_widget_visible(screen, "CancelCompose", self.progress_total_ticks > 0);
+                    if let Some(id) = screen.tree.find("ListRecipe_List") {
+                        let model = screen.tree.widget(id).map(|w| {
+                            ListModel::new(
+                                list_spec(w).unwrap_or_default(),
+                                recipe_labels.clone(),
+                                w.absolute.height,
+                            )
+                        });
+                        if let Some(model) = model {
+                            screen.set_list_model(id, model);
+                        }
+                    }
+                }
+                ActiveCraftScreen::NewGather => {
+                    let skill_name = self
+                        .catalog
+                        .as_ref()
+                        .and_then(|c| c.gather_skills.get(&self.selected_gather_skill_id))
+                        .map(|g| g.name.as_str())
+                        .unwrap_or("Gather");
+                    let gather_status = if self.gathering_active {
+                        "Gathering"
+                    } else {
+                        "Idle"
+                    };
+                    let recipe_labels: Vec<String> = self
+                        .catalog
+                        .as_ref()
+                        .map(|c| {
+                            let matching: Vec<String> = c
+                                .recipes
+                                .iter()
+                                .filter(|r| r.belong_skill_id == self.selected_gather_skill_id)
+                                .map(|r| r.name.clone())
+                                .collect();
+                            if matching.is_empty() {
+                                c.recipes.iter().map(|r| r.name.clone()).collect()
+                            } else {
+                                matching
+                            }
+                        })
+                        .unwrap_or_default();
+                    set_text_prop(screen, "txtSkillName", skill_name);
+                    set_text_prop(screen, "txtProductName", gather_status);
+                    set_text_prop(screen, "info_0", banner);
+                    if let Some(id) = screen.tree.find("ListRecipe_List") {
+                        let model = screen.tree.widget(id).map(|w| {
+                            ListModel::new(
+                                list_spec(w).unwrap_or_default(),
+                                recipe_labels,
+                                w.absolute.height,
+                            )
+                        });
+                        if let Some(model) = model {
+                            screen.set_list_model(id, model);
+                        }
+                    }
+                    set_widget_visible(screen, "BtnStartGather", !self.gathering_active);
+                    set_widget_visible(screen, "BtnStopGather", self.gathering_active);
+                }
+                ActiveCraftScreen::SwordCollector => {
+                    let label = selected_item_label();
+                    set_text_prop(screen, "txtEquipmentTitle", &label);
+                    set_text_prop(screen, "txtCostContent", banner);
+                    if let Some(id) = screen.tree.find("BaguaItemBox") {
+                        screen.set_object_box_slot(id, 0);
+                    }
+                }
+                ActiveCraftScreen::ComposeMount => {
+                    let label = selected_item_label();
+                    set_text_prop(screen, "txtBaseItemTitle", &label);
+                    set_text_prop(screen, "txtChanceContent", banner);
+                    if let Some(id) = screen.tree.find("BaseItemBox") {
+                        screen.set_object_box_slot(id, 0);
+                    }
+                }
+                ActiveCraftScreen::BaguaCompose => {
+                    let label = selected_item_label();
+                    set_text_prop(screen, "txtItemName", &label);
+                    set_text_prop(screen, "txtDescription", banner);
+                    if let Some(id) = screen.tree.find("ObjStuff") {
+                        screen.set_object_box_slot(id, 0);
+                    }
+                    set_widget_visible(screen, "BtnCancelCompose", false);
+                    if let Some(id) = screen.tree.find("DescriptionList") {
+                        let items = vec![banner.to_owned()];
+                        let model = screen.tree.widget(id).map(|w| {
+                            ListModel::new(
+                                list_spec(w).unwrap_or_default(),
+                                items,
+                                w.absolute.height,
+                            )
+                        });
+                        if let Some(model) = model {
+                            screen.set_list_model(id, model);
+                        }
+                    }
+                }
+            }
+            if matches!(
+                screen.hash,
+                COMPOSE_ITEM_PANEL_HASH
+                    | NEW_GATHER_PANEL_HASH
+                    | COMPOSE_PROGRESS_PANEL_HASH
+                    | SWORD_COLLECTOR_PANEL_HASH
+                    | COMPOSE_MOUNT_PANEL_HASH
+                    | BAGUA_COMPOSE_PANEL_HASH
+            ) {
+                set_text_prop(screen, "txtTitle", banner);
+                set_text_prop(screen, "txtCaption", banner);
+            }
+        }
+    }
 }
 
 fn bind_craft_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<PakSpriteSource>>>) {
@@ -336,9 +537,279 @@ fn bind_craft_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<Pa
     if screen.tree.find("BtnScrollDown").is_some() {
         set_widget_button(screen, "BtnScrollDown", Some(SCRIPT_CRAFT_NEXT));
     }
+    for name in ["BtnIncrease", "BtnReduce", "BtnBuildAll"] {
+        if let Some(id) = screen.tree.find(name) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.remove(WidgetFlags::DISABLED);
+                if w.state == jx2_ui::WidgetState::Disabled {
+                    w.state = jx2_ui::WidgetState::Normal;
+                }
+            }
+            set_widget_enabled(screen, name, true);
+        }
+    }
     strip_missing_sprites(screen, |hash| {
         crate::host::sprite_exists_in_pak(pak_source, hash)
     });
+}
+
+fn promote_section_class(doc: &mut LayoutDoc, name: &str, class: WndClass) {
+    if let Some(sec) = doc
+        .sections
+        .iter_mut()
+        .find(|s| s.name.eq_ignore_ascii_case(name))
+    {
+        sec.class = class;
+    }
+}
+
+fn hide_section(doc: &mut LayoutDoc, name: &str) {
+    if let Some(sec) = doc
+        .sections
+        .iter_mut()
+        .find(|s| s.name.eq_ignore_ascii_case(name))
+    {
+        sec.explicit.insert("Hide", RawValue::text("1"));
+        if let Some(resolved) = sec.resolved.as_mut() {
+            resolved.insert("Hide", RawValue::text("1"));
+        }
+    }
+}
+
+fn reparent_section(doc: &mut LayoutDoc, child: &str, parent: &str) {
+    if let (Some(c_idx), Some(p_idx)) = (
+        doc.sections
+            .iter()
+            .position(|s| s.name.eq_ignore_ascii_case(child)),
+        doc.sections
+            .iter()
+            .position(|s| s.name.eq_ignore_ascii_case(parent)),
+    ) {
+        let p_name = doc.sections[p_idx].name.clone();
+        let sec = &mut doc.sections[c_idx];
+        sec.parent = Some(p_name.clone());
+        sec.parent_index = Some(p_idx);
+        sec.implicit_parent = false;
+        sec.explicit
+            .insert("._Parent", RawValue::text(p_name.as_ref()));
+    }
+}
+
+type CraftWidgetGroups<'a> = (
+    &'a [&'a str],
+    &'a [&'a str],
+    &'a [&'a str],
+    &'a [&'a str],
+    &'a [&'a str],
+);
+
+fn prepare_crafting_pak_doc(archive_doc: &LayoutDoc, hash: u32) -> LayoutDoc {
+    let mut doc = archive_doc.clone();
+    doc.hash = hash;
+    let root_idx = doc.root.filter(|&i| i < doc.sections.len()).unwrap_or(0);
+    if let Some(root_sec) = doc.sections.get_mut(root_idx) {
+        root_sec.parent_index = None;
+    }
+    let root_name = doc
+        .sections
+        .get(root_idx)
+        .map(|s| s.name.to_string())
+        .unwrap_or_else(|| "Main".to_owned());
+    reparent_unlinked_to_root(&mut doc, &root_name);
+    if matches!(hash, LEGACY_COMPOSE_ITEM_HASH | LEGACY_NEW_GATHER_HASH) {
+        reparent_section(&mut doc, "ListRecipe_List", "ListRecipe");
+    }
+    let (texts, boxes, lists, scrolls, buttons): CraftWidgetGroups<'_> = match hash {
+        LEGACY_COMPOSE_ITEM_HASH => (
+            &[
+                "txtTitle",
+                "txtProductName",
+                "TxtPrepairNum",
+                "txtLabel_1",
+                "prefixProductExp",
+                "prefixConsumeStamina",
+                "prefixTools",
+                "buildalltip",
+            ],
+            &[
+                "objProduct",
+                "objStuff_0",
+                "objStuff_1",
+                "objStuff_2",
+                "objStuff_3",
+                "objAddon_0",
+                "objAddon_1",
+                "objAddon_2",
+                "objAddon_3",
+                "objAddon_4",
+                "objAddon_5",
+                "objAddon_6",
+                "objAddon_7",
+                "objAddon_8",
+                "objAddon_9",
+            ],
+            &["ListRecipe_List"],
+            &["ListRecipe_Scroll"],
+            &[
+                "Confirm",
+                "CancelCompose",
+                "BtnBuildAll",
+                "BtnReduce",
+                "BtnIncrease",
+                "Exit",
+                "BtnScrollUp",
+                "BtnScrollDown",
+            ],
+        ),
+        LEGACY_COMPOSE_PROGRESS_HASH => (&["txtLabel"], &[], &[], &[], &[]),
+        LEGACY_NEW_GATHER_HASH => (
+            &[
+                "txtTitle",
+                "txtProductName",
+                "txtSkillName",
+                "txtExp",
+                "info_0",
+                "info_1",
+                "info_2",
+                "info_3",
+            ],
+            &[
+                "objProduct",
+                "objStuff_0",
+                "objStuff_1",
+                "objStuff_2",
+                "objStuff_3",
+            ],
+            &["ListRecipe_List"],
+            &["ListRecipe_Scroll"],
+            &[
+                "BtnStartGather",
+                "BtnStopGather",
+                "Exit",
+                "BtnScrollUp",
+                "BtnScrollDown",
+            ],
+        ),
+        LEGACY_SWORD_COLLECTOR_HASH => (
+            &[
+                "txtCaption",
+                "txtEquipmentTitle",
+                "txtCurrentEquipmentContent",
+                "txtUpgradeEquipmentContent",
+                "txtCostContent",
+            ],
+            &[
+                "BaguaItemBox",
+                "ObjAddon_0",
+                "ObjAddon_1",
+                "ObjAddon_2",
+                "ObjAddon_3",
+                "ObjAddon_4",
+                "ObjAddon_5",
+                "ObjAddon_6",
+                "ObjAddon_7",
+                "ObjAddon_8",
+                "ObjAddon_9",
+            ],
+            &[],
+            &[],
+            &["btnClose", "BtnStart", "BtnExit"],
+        ),
+        LEGACY_COMPOSE_MOUNT_HASH => (
+            &[
+                "txtCaption",
+                "txtBaseItemTitle",
+                "txtRuleDesc",
+                "txtChanceContent",
+                "txtCostContent",
+            ],
+            &[
+                "BaseItemBox",
+                "ObjAddon_0",
+                "ObjAddon_1",
+                "ObjAddon_2",
+                "ObjAddon_3",
+                "ObjAddon_4",
+                "ObjAddon_5",
+                "ObjAddon_6",
+                "ObjAddon_7",
+                "ObjAddon_8",
+                "ObjAddon_9",
+            ],
+            &[],
+            &[],
+            &["btnClose", "BtnStart", "BtnExit"],
+        ),
+        LEGACY_BAGUA_COMPOSE_ENH_HASH => (
+            &[
+                "txtCaption",
+                "txtItemName",
+                "txtDescription",
+                "txtLinqi",
+                "txtNeedMoney",
+            ],
+            &[
+                "ObjStuff",
+                "ObjAddon_0",
+                "ObjAddon_1",
+                "ObjAddon_2",
+                "ObjAddon_3",
+                "ObjAddon_4",
+                "ObjAddon_5",
+                "ObjAddon_6",
+                "ObjAddon_7",
+            ],
+            &["DescriptionList"],
+            &[],
+            &[
+                "btnClose",
+                "BtnStartCompose",
+                "BtnCancelCompose",
+                "BtnExit",
+                "BtnScrollUp",
+                "BtnScrollDown",
+            ],
+        ),
+        _ => (&[], &[], &[], &[], &[]),
+    };
+    for &n in texts {
+        promote_section_class(&mut doc, n, WndClass::WndText);
+    }
+    for &n in boxes {
+        promote_section_class(&mut doc, n, WndClass::WndObjectBox);
+    }
+    for &n in lists {
+        promote_section_class(&mut doc, n, WndClass::WndList);
+    }
+    for &n in scrolls {
+        promote_section_class(&mut doc, n, WndClass::WndScrollBar);
+    }
+    for &n in buttons {
+        if let Some(sec) = doc
+            .sections
+            .iter_mut()
+            .find(|s| s.name.eq_ignore_ascii_case(n))
+        {
+            if sec.class == WndClass::WndWindow {
+                sec.class = WndClass::WndButton;
+            }
+        }
+    }
+    for cfg in [
+        "CommonString",
+        "ClewInfoPos",
+        "Sound",
+        "SizeText",
+        "InfoText",
+        "InfoMsg",
+        "ImgStuffPath",
+    ] {
+        hide_section(&mut doc, cfg);
+    }
+    if hash == LEGACY_COMPOSE_PROGRESS_HASH {
+        promote_section_class(&mut doc, "Main", WndClass::WndImage);
+    }
+    doc
 }
 
 impl ParityScreenModule for CraftingUiState {
@@ -365,10 +836,11 @@ impl ParityScreenModule for CraftingUiState {
             LEGACY_LIFE_SKILL_ICON_HASH,
             LEGACY_SWORD_COLLECTOR_HASH,
             LEGACY_COMPOSE_MOUNT_HASH,
+            LEGACY_BAGUA_COMPOSE_ENH_HASH,
         ] {
             if let Some(archive) = archives.iter().find(|pak| pak.contains_hash(hash)) {
                 if let Ok(doc) = jx2_ui::load_layout_from_pak(archive, hash) {
-                    docs.push(prepare_legacy_parity_doc(&doc, hash));
+                    docs.push(prepare_crafting_pak_doc(&doc, hash));
                 }
             }
         }
@@ -408,6 +880,7 @@ impl ParityScreenModule for CraftingUiState {
         };
         if self.active_screen == Some(screen_kind) {
             self.close_all_craft_screens(ctx.shell);
+            self.sync_craft_widgets(ctx.shell, ctx.session);
             return true;
         }
         self.close_all_craft_screens(ctx.shell);
@@ -434,6 +907,7 @@ impl ParityScreenModule for CraftingUiState {
                 bind_craft_buttons(screen, ctx.pak_source);
             }
         }
+        self.sync_craft_widgets(ctx.shell, ctx.session);
         true
     }
 
@@ -442,7 +916,7 @@ impl ParityScreenModule for CraftingUiState {
         let UiAction::RunScript(script) = action else {
             return false;
         };
-        match script.as_str() {
+        let handled = match script.as_str() {
             SCRIPT_CRAFT_CONFIRM => self.submit_confirm(ctx),
             SCRIPT_CRAFT_CANCEL => self.submit_cancel(ctx),
             SCRIPT_CRAFT_GATHER_START => {
@@ -482,7 +956,11 @@ impl ParityScreenModule for CraftingUiState {
                 true
             }
             _ => false,
+        };
+        if handled {
+            self.sync_craft_widgets(ctx.shell, ctx.session);
         }
+        handled
     }
 
     fn on_input(
@@ -527,100 +1005,7 @@ impl ParityScreenModule for CraftingUiState {
                 set_text_prop(screen, "txtLabel", &format!("CRAFTING... {pct}%"));
             }
         }
-    }
-
-    fn draw_screen_overlay(
-        &self,
-        screen: &OpenScreen,
-        part: &mut DrawList,
-        viewport: (i32, i32),
-        session: &GameSession,
-        _last_cursor: PointI,
-        _metrics: &dyn TextMetrics,
-    ) {
-        if !Self::is_own_screen_hash(screen.hash) {
-            return;
-        }
-        prepend_panel_background(
-            screen,
-            part,
-            viewport,
-            [20, 24, 34, 240],
-            [136, 154, 184, 255],
-        );
-        if matches!(
-            screen.hash,
-            LEGACY_COMPOSE_PROGRESS_HASH | COMPOSE_PROGRESS_PANEL_HASH
-        ) {
-            return;
-        }
-        let Some((panel_rect, clip)) = panel_clip_rect(screen, viewport) else {
-            return;
-        };
-
-        let info_rect = RectI::new(
-            panel_rect.x + 16,
-            panel_rect.y + 44,
-            (panel_rect.width - 32).max(120),
-            170,
-        );
-        append_solid_box(
-            part,
-            screen.root,
-            info_rect,
-            [28, 34, 48, 220],
-            [92, 108, 134, 255],
-            clip,
-        );
-
-        let header_line = match self.active_screen {
-            Some(ActiveCraftScreen::NewGather) => {
-                let skill_name = self
-                    .catalog
-                    .as_ref()
-                    .and_then(|c| c.gather_skills.get(&self.selected_gather_skill_id))
-                    .map(|g| g.name.as_str())
-                    .unwrap_or("Gather");
-                format!(
-                    "Gather #{}: {} (active={})",
-                    self.selected_gather_skill_id, skill_name, self.gathering_active
-                )
-            }
-            _ => {
-                let recipe_name = self
-                    .catalog
-                    .as_ref()
-                    .and_then(|c| c.recipe(self.selected_recipe_id))
-                    .map(|r| r.name.as_str())
-                    .unwrap_or("Recipe");
-                format!(
-                    "Recipe #{}: {} x{} | Learned skills: {}",
-                    self.selected_recipe_id,
-                    recipe_name,
-                    self.craft_count,
-                    session.life_skills().len()
-                )
-            }
-        };
-        push_overlay_text(
-            part,
-            screen,
-            clip,
-            RectI::new(info_rect.x + 8, info_rect.y + 8, info_rect.width - 16, 18),
-            &header_line,
-            [235, 240, 250],
-        );
-
-        if let Some(msg) = &self.status_banner {
-            push_overlay_text(
-                part,
-                screen,
-                clip,
-                RectI::new(info_rect.x + 8, info_rect.y + 34, info_rect.width - 16, 18),
-                msg,
-                [150, 240, 180],
-            );
-        }
+        self.sync_craft_widgets(ctx.shell, ctx.session);
     }
 
     fn reset(&mut self) {
@@ -636,7 +1021,6 @@ impl ParityScreenModule for CraftingUiState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::enhance::LEGACY_BAGUA_COMPOSE_ENH_HASH;
     use jx2_item::{
         default_profile_rooms, EquipmentSlot, EQUIP_SLOT_COUNT, ROOM_BAG, ROOM_ENHANCE,
     };
@@ -644,7 +1028,7 @@ mod tests {
         ClientPacket, ItemGridCoord, ProtocolDispatcher, S2cItemSync, ServerPacket,
     };
     use jx2_ui::widgets::MemoryClipboard;
-    use jx2_ui::LayoutLoader;
+    use jx2_ui::{LayoutLoader, PointI};
     use jx2_vfs::FindFileMode;
     use jx2_world::WorldSimulation;
     use std::path::PathBuf;
@@ -748,7 +1132,7 @@ mod tests {
         }
         let vfs = Arc::new(vfs);
 
-        assert!(!CraftingUiState::is_own_screen_hash(
+        assert!(CraftingUiState::is_own_screen_hash(
             LEGACY_BAGUA_COMPOSE_ENH_HASH
         ));
 
@@ -820,6 +1204,350 @@ mod tests {
                 other => panic!("expected BaGuaSuit::Sub2, got {other:?}"),
             },
             other => panic!("expected BaGuaSuit, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn crafting_real_pak_widgets_bind_live_state_without_synthetic_overlays() {
+        let client_path = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original");
+        let data_dir = client_path.join("data");
+        if !data_dir.is_dir() {
+            return;
+        }
+        let paks: Vec<PakArchive> = ["update_c.pak", "ui.pak", "shiina.pak"]
+            .iter()
+            .filter_map(|name| PakArchive::open(data_dir.join(name)).ok())
+            .collect();
+        for hash in [
+            LEGACY_COMPOSE_ITEM_HASH,
+            LEGACY_COMPOSE_PROGRESS_HASH,
+            LEGACY_NEW_GATHER_HASH,
+            LEGACY_SWORD_COLLECTOR_HASH,
+            LEGACY_COMPOSE_MOUNT_HASH,
+            LEGACY_BAGUA_COMPOSE_ENH_HASH,
+        ] {
+            assert!(
+                paks.iter().any(|pak| pak.contains_hash(hash)),
+                "shipped PAK must contain crafting hash {hash:#010x}"
+            );
+        }
+
+        let mut vfs = VirtualFileSystem::new(&client_path, FindFileMode::PakFirst);
+        for pak_name in ["update_c.pak"]
+            .into_iter()
+            .chain(jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            let pak_path = jx2_vfs::resolve_or_default_child(&data_dir, pak_name);
+            let archive = PakArchive::open(pak_path).expect("open pak");
+            vfs.add_package(archive);
+        }
+        let vfs = Arc::new(vfs);
+        let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("sim");
+        let mut session = GameSession::new(sim);
+        session
+            .configure_items(&vfs, &default_profile_rooms(), &[])
+            .expect("configure items");
+
+        let mut state = CraftingUiState::default();
+        let mut docs = Vec::new();
+        state.load_layouts(&paks, &mut docs);
+        state.default_layouts(&mut docs);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let metrics = jx2_ui::widgets::FixedMetrics { per_char: 7 };
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: Some(&vfs),
+            audio: None,
+            last_cursor: PointI::new(0, 0),
+            now_ms: 100,
+        };
+
+        // BaguaCompose must open LEGACY_BAGUA_COMPOSE_ENH_HASH, never the synthetic fallback.
+        assert!(state.handle_open_target(OpenTarget::Crafting, "bagua", &mut ctx));
+        assert!(ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_BAGUA_COMPOSE_ENH_HASH));
+        assert!(!ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == BAGUA_COMPOSE_PANEL_HASH));
+
+        let all_six = [
+            LEGACY_COMPOSE_ITEM_HASH,
+            LEGACY_COMPOSE_PROGRESS_HASH,
+            LEGACY_NEW_GATHER_HASH,
+            LEGACY_SWORD_COLLECTOR_HASH,
+            LEGACY_COMPOSE_MOUNT_HASH,
+            LEGACY_BAGUA_COMPOSE_ENH_HASH,
+        ];
+        for hash in all_six {
+            let doc = ctx
+                .shell
+                .loader()
+                .by_hash(hash)
+                .unwrap_or_else(|| panic!("PAK layout {hash:#010x} loaded into shell"));
+            let root_idx = doc.root.expect("doc.root resolved");
+            assert!(doc.sections.len() > 1, "{hash:#010x} has non-root widgets");
+            assert_eq!(doc.sections[root_idx].parent_index, None);
+        }
+
+        // Open ComposeItem (and craft once to open ComposeProgress 0x0d8e_fa20), then other screens.
+        assert!(state.handle_open_target(OpenTarget::Crafting, "crafting", &mut ctx));
+        assert!(ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_COMPOSE_ITEM_HASH));
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_CRAFT_CONFIRM.into()), &mut ctx));
+        assert!(ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_COMPOSE_PROGRESS_HASH));
+        // Return idle to ComposeItem with progress finished so CancelCompose is idle-hidden.
+        state.progress_ticks = 0;
+        state.progress_total_ticks = 0;
+        state.sync_craft_widgets(ctx.shell, ctx.session);
+        state.tick(&mut ctx, &metrics);
+
+        // Verify ComposeItem before opening other screens closes it.
+        {
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_COMPOSE_ITEM_HASH)
+                .expect("ComposeItem open");
+            assert!(screen.tree.root().is_some());
+            assert!(screen.tree.find("BtnReduce").is_some());
+            for name in ["BtnReduce", "BtnIncrease", "BtnBuildAll"] {
+                let id = screen.tree.find(name).unwrap();
+                assert!(!screen
+                    .tree
+                    .widget(id)
+                    .unwrap()
+                    .flags
+                    .contains(WidgetFlags::DISABLED));
+            }
+            let cancel_id = screen.tree.find("CancelCompose").unwrap();
+            assert!(screen
+                .tree
+                .widget(cancel_id)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN));
+            let list_id = screen
+                .tree
+                .find("ListRecipe_List")
+                .expect("ListRecipe_List");
+            let container_id = screen.tree.find("ListRecipe").expect("ListRecipe");
+            let list_w = screen.tree.widget(list_id).unwrap();
+            assert_eq!(list_w.class, WndClass::WndList);
+            assert_eq!(list_w.parent, Some(container_id));
+            assert!(screen.tree.list_model(list_id).is_some());
+            let product_box = screen
+                .tree
+                .widget(screen.tree.find("objProduct").unwrap())
+                .unwrap();
+            assert_eq!(product_box.class, WndClass::WndObjectBox);
+            let real = jx2_ui::render::build_draw_list_at(&screen.tree, 0);
+            assert!(
+                real.texts().count() > 0,
+                "WndText/WndList emit real text items"
+            );
+        }
+
+        // ComposeProgress 0x0d8e_fa20 binds txtLabel.
+        if let Some(progress) = ctx
+            .shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_COMPOSE_PROGRESS_HASH)
+        {
+            assert!(progress.tree.root().is_some());
+            let lbl = progress
+                .tree
+                .widget(progress.tree.find("txtLabel").unwrap())
+                .unwrap();
+            assert_eq!(lbl.class, WndClass::WndText);
+        }
+
+        for (target, hash) in [
+            ("gather", LEGACY_NEW_GATHER_HASH),
+            ("swordcollector", LEGACY_SWORD_COLLECTOR_HASH),
+            ("siling", LEGACY_COMPOSE_MOUNT_HASH),
+            ("bagua", LEGACY_BAGUA_COMPOSE_ENH_HASH),
+        ] {
+            assert!(state.handle_open_target(OpenTarget::Crafting, target, &mut ctx));
+            state.tick(&mut ctx, &metrics);
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == hash)
+                .unwrap_or_else(|| panic!("screen {hash:#010x} must open via {target}"));
+            let root_id = screen.tree.root().expect("valid root");
+            let root_w = screen.tree.widget(root_id).unwrap();
+            assert!(root_w.absolute.width > 0 && root_w.absolute.height > 0);
+
+            for cfg in [
+                "CommonString",
+                "ClewInfoPos",
+                "Sound",
+                "SizeText",
+                "InfoText",
+                "InfoMsg",
+                "ImgStuffPath",
+            ] {
+                if let Some(id) = screen.tree.find(cfg) {
+                    assert!(
+                        screen
+                            .tree
+                            .widget(id)
+                            .unwrap()
+                            .flags
+                            .contains(WidgetFlags::HIDDEN),
+                        "config section {cfg} must be hidden on {hash:#010x}"
+                    );
+                }
+            }
+
+            match hash {
+                LEGACY_NEW_GATHER_HASH => {
+                    let list_id = screen.tree.find("ListRecipe_List").unwrap();
+                    let container_id = screen.tree.find("ListRecipe").unwrap();
+                    assert_eq!(
+                        screen.tree.widget(list_id).unwrap().parent,
+                        Some(container_id)
+                    );
+                    assert_eq!(
+                        screen.tree.widget(list_id).unwrap().class,
+                        WndClass::WndList
+                    );
+                    assert!(screen.tree.list_model(list_id).is_some());
+                    let start_id = screen.tree.find("BtnStartGather").unwrap();
+                    let stop_id = screen.tree.find("BtnStopGather").unwrap();
+                    assert!(!screen
+                        .tree
+                        .widget(start_id)
+                        .unwrap()
+                        .flags
+                        .contains(WidgetFlags::HIDDEN));
+                    assert!(screen
+                        .tree
+                        .widget(stop_id)
+                        .unwrap()
+                        .flags
+                        .contains(WidgetFlags::HIDDEN));
+                }
+                LEGACY_SWORD_COLLECTOR_HASH => {
+                    let lbl = screen.tree.find("txtEquipmentTitle").unwrap();
+                    assert_eq!(screen.tree.widget(lbl).unwrap().class, WndClass::WndText);
+                    assert_ne!(
+                        screen
+                            .tree
+                            .widget(lbl)
+                            .unwrap()
+                            .props
+                            .get_text("$Text")
+                            .as_deref(),
+                        Some("")
+                    );
+                    assert_eq!(
+                        screen
+                            .tree
+                            .widget(screen.tree.find("BaguaItemBox").unwrap())
+                            .unwrap()
+                            .class,
+                        WndClass::WndObjectBox
+                    );
+                }
+                LEGACY_COMPOSE_MOUNT_HASH => {
+                    let lbl = screen.tree.find("txtBaseItemTitle").unwrap();
+                    assert_eq!(screen.tree.widget(lbl).unwrap().class, WndClass::WndText);
+                    assert_eq!(
+                        screen
+                            .tree
+                            .widget(screen.tree.find("BaseItemBox").unwrap())
+                            .unwrap()
+                            .class,
+                        WndClass::WndObjectBox
+                    );
+                }
+                LEGACY_BAGUA_COMPOSE_ENH_HASH => {
+                    let item_lbl = screen.tree.find("txtItemName").unwrap();
+                    assert_eq!(
+                        screen.tree.widget(item_lbl).unwrap().class,
+                        WndClass::WndText
+                    );
+                    assert_eq!(
+                        screen
+                            .tree
+                            .widget(screen.tree.find("ObjStuff").unwrap())
+                            .unwrap()
+                            .class,
+                        WndClass::WndObjectBox
+                    );
+                    let cancel_id = screen.tree.find("BtnCancelCompose").unwrap();
+                    assert!(screen
+                        .tree
+                        .widget(cancel_id)
+                        .unwrap()
+                        .flags
+                        .contains(WidgetFlags::HIDDEN));
+                    let desc_list = screen.tree.find("DescriptionList").unwrap();
+                    assert_eq!(
+                        screen.tree.widget(desc_list).unwrap().class,
+                        WndClass::WndList
+                    );
+                    assert!(screen.tree.list_model(desc_list).is_some());
+                }
+                _ => unreachable!(),
+            }
+
+            let shell_draw = ctx.shell.draw_list(0);
+            assert!(shell_draw.texts().count() > 0);
+            let real = jx2_ui::render::build_draw_list_at(&screen.tree, 0);
+            assert!(
+                real.texts().count() > 0,
+                "{hash:#010x} emits real WndText/WndList items"
+            );
+
+            if hash == LEGACY_NEW_GATHER_HASH {
+                assert!(state.handle_ui_action(
+                    &UiAction::RunScript(SCRIPT_CRAFT_GATHER_START.into()),
+                    &mut ctx,
+                ));
+                let screen = ctx
+                    .shell
+                    .screens()
+                    .iter()
+                    .find(|s| s.hash == LEGACY_NEW_GATHER_HASH)
+                    .unwrap();
+                let start_id = screen.tree.find("BtnStartGather").unwrap();
+                let stop_id = screen.tree.find("BtnStopGather").unwrap();
+                assert!(screen
+                    .tree
+                    .widget(start_id)
+                    .unwrap()
+                    .flags
+                    .contains(WidgetFlags::HIDDEN));
+                assert!(!screen
+                    .tree
+                    .widget(stop_id)
+                    .unwrap()
+                    .flags
+                    .contains(WidgetFlags::HIDDEN));
+            }
         }
     }
 }
