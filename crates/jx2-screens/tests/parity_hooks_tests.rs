@@ -810,8 +810,38 @@ fn screen_host_arena_0x68_wire_lengths_and_escape_close_via_shell() {
         &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_ARENA, 0)),
     ));
 
+    let mut layouts = jx2_screens::host::world_item_layouts();
+    layouts.push(jx2_ui::parse_layout(
+        b"\
+[Main]\n._WndType=WndWindow\nLeft=200\nTop=60\nWidth=382\nHeight=441\nLayOut_Type=Absolute\n\
+[btnPageTab_0]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=8\nTop=30\nWidth=72\nHeight=25\n$Label=Create\n\
+[btnPageTab_1]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=82\nTop=30\nWidth=72\nHeight=25\n$Label=Overview\n\
+[btnPageTab_2]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=156\nTop=30\nWidth=72\nHeight=25\n$Label=CreateTab\n\
+[btnPageTab_3]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=230\nTop=30\nWidth=72\nHeight=25\n$Label=Join\n\
+[btnPageTab_4]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=304\nTop=30\nWidth=72\nHeight=25\n$Label=Search\n\
+[btnClose]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=352\nTop=4\nWidth=24\nHeight=24\n$Label=X\n",
+        0xff13_258c,
+    ));
+    layouts.push(jx2_ui::parse_layout(
+        b"\
+[Main]\n._WndType=WndWindow\nLeft=208\nTop=120\nWidth=366\nHeight=376\n",
+        0xb782_b26f,
+    ));
+    layouts.push(jx2_ui::parse_layout(
+        b"\
+[Main]\n._WndType=WndWindow\nLeft=208\nTop=120\nWidth=366\nHeight=376\n\
+[CreateTeam_btnCreate]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=12\nTop=12\nWidth=140\nHeight=28\n$Label=Create\n",
+        0xce3e_f0fd,
+    ));
+    layouts.push(jx2_ui::parse_layout(
+        b"\
+[Main]\n._WndType=WndWindow\nLeft=208\nTop=120\nWidth=366\nHeight=376\n\
+[Applicant_btnConfirm]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=12\nTop=12\nWidth=120\nHeight=26\n$Label=Confirm\n",
+        0xaf27_57a2,
+    ));
+
     let shell = DawnUiShell::new(
-        LayoutLoader::from_docs(jx2_screens::host::world_item_layouts()),
+        LayoutLoader::from_docs(layouts),
         (800, 600),
         Box::new(MemoryClipboard::default()),
     );
@@ -825,10 +855,22 @@ fn screen_host_arena_0x68_wire_lengths_and_escape_close_via_shell() {
     let initial_screens = host.shell().screens().len();
     assert!(initial_screens >= 1, "expected Arena screen opened on top");
 
+    assert!(feed_s2c(
+        host.world_session_mut().expect("world session"),
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(8, 0, "Open(\"fightteam\")")),
+    ));
+    host.tick(24);
+
     let click_widget = |host: &mut ScreenHost, name: &str, ts: u32| {
-        let top = host.shell().screens().last().expect("top screen");
-        let id = top.tree.find(name).expect("widget exists");
-        let rect = top.tree.widget(id).expect("widget").absolute;
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .rev()
+            .find(|s| s.tree.find(name).is_some())
+            .unwrap_or_else(|| panic!("screen with widget {name} open"));
+        let id = screen.tree.find(name).expect("widget exists");
+        let rect = screen.tree.widget(id).expect("widget").absolute;
         let pt = (
             (rect.x + rect.width / 2) as f32,
             (rect.y + rect.height / 2) as f32,
@@ -851,8 +893,10 @@ fn screen_host_arena_0x68_wire_lengths_and_escape_close_via_shell() {
         );
     };
 
-    click_widget(&mut host, "BtnCreateTeam", 32);
-    click_widget(&mut host, "BtnJoinTeam", 48);
+    click_widget(&mut host, "btnPageTab_1", 32);
+    click_widget(&mut host, "CreateTeam_btnCreate", 48);
+    click_widget(&mut host, "btnPageTab_2", 64);
+    click_widget(&mut host, "Applicant_btnConfirm", 80);
 
     let pkts = host
         .world_session_mut()
@@ -875,16 +919,17 @@ fn screen_host_arena_0x68_wire_lengths_and_escape_close_via_shell() {
     assert_eq!(join_wire.len(), 1 + 0x31);
     assert_eq!(&join_wire[1..5], &0x31u32.to_le_bytes());
 
+    let screens_before_esc = host.shell().screens().len();
     let esc_res = host.handle_keyboard_input(
         PhysicalKey::Code(WinitKeyCode::Escape),
         ElementState::Pressed,
         false,
         None,
-        64,
+        96,
         &metrics,
     );
     assert!(esc_res.consumed && esc_res.redraw);
-    assert_eq!(host.shell().screens().len(), initial_screens - 1);
+    assert_eq!(host.shell().screens().len(), screens_before_esc - 1);
 }
 
 #[test]
