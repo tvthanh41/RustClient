@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 120 | 117 | 0 | 3 |
+| 120 | 118 | 0 | 2 |
 
 Counts include primary tasks and sub-tasks owned by this feature.
 
@@ -159,7 +159,7 @@ Counts include primary tasks and sub-tasks owned by this feature.
 | Task | Title | Status |
 | :--- | :--- | :--- |
 | [TASK-11-09-01](Task-11-09-01.md) | `NpcDoing 13..=28` `KNpc::Paint` looping-mode & render-bridge parity (`Origin: R-10`) | [x] Completed |
-| [TASK-11-09-02](Task-11-09-02.md) | `npcs.txt` client-loaded columns (`NpcClientStats`) & `WorldState` template wiring (`Origin: R-10`) | [ ] Planned |
+| [TASK-11-09-02](Task-11-09-02.md) | `npcs.txt` client-loaded columns (`NpcClientStats`) & `WorldState` template wiring (`Origin: R-10`) | [x] Completed |
 | [TASK-11-09-03](Task-11-09-03.md) | 6 client-active NPC config tables (`NpcResRegistry`, `WorldRenderBridge` & `world_overlays`) (`Origin: R-10`) | [ ] Planned |
 
 ## Task-11-10 sub-tasks

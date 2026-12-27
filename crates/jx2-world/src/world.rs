@@ -1399,7 +1399,8 @@ impl WorldState {
     /// Spawns an entity from a Kingsoft `m_NpcSettingIdx` integer (`+0x3414`).
     ///
     /// Resolves `setting_idx` by full 32-bit `g_FileName2Id` template name hash first
-    /// (`level = 1`), falling back to `(setting_idx >> 16)` as `template_id` and
+    /// (using `client_stats.level` from `npcs.txt`, falling back to `1` when absent or `0`),
+    /// falling back to `(setting_idx >> 16)` as `template_id` and
     /// `(setting_idx & 0xFFFF)` as `level` when no hash matches.
     ///
     /// `at = None` intentionally falls back to region `(0, 0)`, cell `(0, 0)`
@@ -1426,9 +1427,13 @@ impl WorldState {
             .resolve_by_setting_idx(setting_idx)
             .ok_or(WorldError::TemplateNotFound((setting_idx >> 16) as u16))?;
         let template_id = template.template_id;
-        // `S2cNpcNormalSync` carries no level byte; a hash match has no level in `setting_idx`.
+        // `S2cNpcNormalSync` carries no level byte; on a hash match read `client_stats.level` (fallback 1).
         let level = if matched_by_hash {
-            1
+            self.templates
+                .client_stats(template_id)
+                .map(|stats| stats.level)
+                .filter(|&lvl| lvl > 0)
+                .unwrap_or(1)
         } else {
             (setting_idx & 0xFFFF) as u16
         };
@@ -2965,6 +2970,13 @@ impl WorldState {
     pub fn entity_stall_state(&self, npc_dw_id: u32) -> Option<u8> {
         let key = self.by_dw_id.get(&npc_dw_id).copied()?;
         self.entities.get(key).map(|entity| entity.stall_state)
+    }
+
+    /// Returns parsed `npcs.txt` client stats for the entity's `template_id`, if present.
+    #[must_use]
+    pub fn npc_client_stats(&self, key: EntityKey) -> Option<&crate::template::NpcClientStats> {
+        let entity = self.entities.get(key)?;
+        self.templates.client_stats(entity.template_id)
     }
 
     /// Returns the entity's current overhead stall banner (`WorldEntity.secondary_name`), or `None` if not in world.

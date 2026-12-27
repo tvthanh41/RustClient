@@ -503,9 +503,9 @@ fn npc_table_parser_indexes_tcvn3_names_by_hash_first_wins() {
 
 #[test]
 fn template_table_parses_ai_drop_replace_names_and_propagates_to_entity() {
-    // 40+ column npcs.txt row verifying col 23 (AI type), col 24 (AI interval),
-    // col 38 (drop count), col 3 (series_atk), col 4 (life_max), and col 11 (replace_res).
-    let mut cols = vec![String::new(); 40];
+    // 47-column npcs.txt row verifying client stats (cols 9, 12, 15, 16, 39, 42..=46),
+    // col 3 (series_atk), col 4 (life_max), and col 11 (replace_res).
+    let mut cols = vec![String::new(); 47];
     cols[0] = "Name".to_string();
     cols[1] = "Kind".to_string();
     cols[2] = "SeriesDef".to_string();
@@ -516,12 +516,12 @@ fn template_table_parses_ai_drop_replace_names_and_propagates_to_entity() {
     cols[11] = "ReplaceRes".to_string();
     let header = cols.join("\t");
 
-    let mut row1 = vec![String::new(); 40];
+    let mut row1 = vec![String::new(); 47];
     row1[0] = "STR_G_MAN_STD".to_string();
     row1[1] = "5".to_string();
     row1[10] = "std_man".to_string();
 
-    let mut row2 = vec![String::new(); 40];
+    let mut row2 = vec![String::new(); 47];
     row2[0] = "ReplaceTestNpc".to_string();
     row2[1] = "3".to_string();
     row2[2] = "1".to_string();
@@ -530,18 +530,32 @@ fn template_table_parses_ai_drop_replace_names_and_propagates_to_entity() {
     row2[5] = "7".to_string();
     row2[10] = String::new();
     row2[11] = "fallback_npc_res".to_string();
-    row2[23] = "12".to_string();
-    row2[24] = "45".to_string();
-    row2[38] = "4".to_string();
+    row2[9] = "720".to_string();
+    row2[12] = "70".to_string();
+    row2[15] = "90;106".to_string();
+    row2[16] = "40".to_string();
+    row2[39] = "60".to_string();
+    row2[42] = "21".to_string();
+    row2[43] = "2".to_string();
+    row2[44] = "0".to_string();
+    row2[45] = String::new();
+    row2[46] = r"\settings\npc\boss_setting\test.ini".to_string();
 
     let tsv = format!("{header}\r\n{}\r\n{}\r\n", row1.join("\t"), row2.join("\t"));
     let table = NpcTableParser::parse(tsv.as_bytes()).expect("extended npcs table");
-    let cfg = table
-        .combat_config(1)
-        .expect("template 1 combat config parsed");
-    assert_eq!(cfg.ai_type, 12);
-    assert_eq!(cfg.ai_interval, 45);
-    assert_eq!(cfg.drop_count, 4);
+    let stats = table
+        .client_stats(1)
+        .expect("template 1 client stats parsed");
+    assert_eq!(stats.revive_time, 720);
+    assert_eq!(stats.attack_rating, 70);
+    assert_eq!(stats.phys_attack_range, (90, 106));
+    assert_eq!(stats.magic_attack_range, (40, 40));
+    assert_eq!(stats.level, 60);
+    assert_eq!(stats.attack_interval, 21);
+    assert_eq!(stats.boss_flag, 2);
+    assert!(!stats.turn_when_talk);
+    assert!(stats.recover_life);
+    assert_eq!(stats.boss_cfg, r"\settings\npc\boss_setting\test.ini");
     assert_eq!(table.effective_res_type(1), Some("fallback_npc_res"));
 
     let mut world = WorldState::new(table);
@@ -589,6 +603,58 @@ fn template_table_parses_ai_drop_replace_names_and_propagates_to_entity() {
         .spawn_from_setting_idx(99, 1 << 16, Some((100, 200)))
         .expect("spawn succeeds");
     assert_eq!(named_world.get(named_key).unwrap().name, "Localized Boss");
+}
+
+#[test]
+fn real_npcs_txt_parses_client_columns_and_wires_hash_spawn_level() {
+    let Some(client_dir) = get_client_dir() else {
+        eprintln!("Skipping real assets test: client directory not found");
+        return;
+    };
+    let data_dir = client_dir.join("data");
+    assert!(data_dir.join("settings_c.pak").exists());
+
+    let vfs = load_real_vfs(&client_dir);
+    let raw_npcs = jx2_data::load_tab_bytes_from_vfs(&vfs, r"\settings\npcs.txt")
+        .expect("settings_c.pak npcs.txt");
+    let table = NpcTableParser::parse(&raw_npcs).expect("parse settings_c.pak npcs.txt");
+
+    let t4 = table.client_stats(4).expect("template 4 client stats");
+    assert_eq!(t4.revive_time, 720);
+    assert_eq!(t4.attack_rating, 70);
+    assert_eq!(t4.level, 1);
+    assert_eq!(t4.attack_interval, 36);
+    assert_eq!(t4.boss_flag, 0);
+    assert!(t4.turn_when_talk);
+    assert!(t4.recover_life);
+    assert!(t4.boss_cfg.is_empty());
+
+    let t71 = table.client_stats(71).expect("template 71 client stats");
+    assert_eq!(t71.level, 60);
+    assert_eq!(t71.attack_interval, 21);
+    assert_eq!(t71.boss_flag, 2);
+    assert_eq!(t71.boss_cfg, r"\settings\npc\boss_setting\武松.ini");
+
+    let t1404 = table
+        .client_stats(1404)
+        .expect("template 1404 client stats");
+    assert_eq!(t1404.level, 95);
+    assert_eq!(t1404.attack_interval, 27);
+    assert_eq!(t1404.boss_flag, 1);
+    assert!(!t1404.turn_when_talk);
+    assert!(t1404.recover_life);
+    assert_eq!(
+        t1404.boss_cfg,
+        r"\settings\npc\boss_setting\lanhua_viet.ini"
+    );
+
+    let hash = hash_npc_template_name(&jx2_data::utf8_to_tcvn3("Võ Tòng"));
+    let mut world = WorldState::new(table);
+    let key = world
+        .spawn_from_setting_idx(7100, hash, Some((100, 200)))
+        .expect("hash spawn");
+    assert_eq!(world.get(key).unwrap().level, 60);
+    assert_eq!(world.npc_client_stats(key).unwrap().boss_flag, 2);
 }
 
 #[test]
