@@ -12,20 +12,18 @@ use jx2_protocol::{
     C2sBaGuaSuit, C2sCleanEnhance2Room, C2sItemBeset, C2sItemEnhance2, C2sLingShiCompose,
     C2sNotify, C2sNotifyEnvelope, C2sStoneEpurate, C2sStuffEpurate,
 };
-use jx2_ui::render::append_solid_box;
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI,
-    ShellResult, UiAction, UiTextCmd, WidgetFlags, WndClass,
+    list_spec, parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, ListModel, OpenScreen,
+    PointI, RawValue, RectI, ShellResult, UiAction, UiTextCmd, WidgetFlags, WndClass,
 };
 use jx2_vfs::{PakArchive, VirtualFileSystem};
 
-use crate::host::trade::set_text_prop;
+use crate::host::trade::{set_text_prop, set_widget_visible};
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{reparent_unlinked_to_root, set_widget_button, strip_missing_sprites};
-use crate::role_select::{panel_clip_rect, prepend_panel_background};
 use crate::script_bridge::OpenTarget;
-use jx2_app::input::InputEvent;
+use jx2_app::input::{InputEvent, MouseButton};
 use jx2_app::{GameSession, GameSessionParityExt};
 
 pub const LEGACY_ENHANCE_ITEM_HASH: u32 = 0x7148_31e1; // \ui\第三版\物品强化.ini
@@ -518,6 +516,245 @@ impl EnhanceUiState {
         self.close_all_enhance_screens(shell);
         true
     }
+
+    fn sync_enhance_widgets(&self, shell: &mut DawnUiShell, session: &GameSession) {
+        let Some(active) = self.active_screen else {
+            return;
+        };
+        let items = collect_enhance_and_bag_items(session);
+        let selected_entry = self
+            .selected_item_id
+            .and_then(|id| items.iter().find(|(item_id, _)| *item_id == id).copied())
+            .or_else(|| items.first().copied());
+        let selected_placed = self
+            .selected_item_id
+            .and_then(|id| session.inventory().and_then(|inv| inv.item(id)))
+            .or_else(|| {
+                selected_entry.and_then(|(id, _)| session.inventory().and_then(|inv| inv.item(id)))
+            });
+        let item_line = match selected_placed {
+            Some(placed) => {
+                let tpl_name = session
+                    .item_catalog()
+                    .and_then(|cat| cat.get(placed.item.key))
+                    .map(|t| t.name())
+                    .unwrap_or("Unknown");
+                format!(
+                    "Item #{}: {tpl_name} ({},{},{})",
+                    placed.item.id,
+                    placed.item.key.genre,
+                    placed.item.key.detail,
+                    placed.item.key.particular
+                )
+            }
+            None => "Item: (none selected)".to_owned(),
+        };
+        let selected_key = selected_placed
+            .map(|p| p.item.key)
+            .or_else(|| selected_entry.map(|(_, key)| key));
+        let selected_kind = selected_key.and_then(EquipEnhanceKind::for_item_key);
+        let (step_line, cost_text) = if let (Some(cat), Some(placed), Some(_kind)) =
+            (self.catalog.as_ref(), selected_placed, selected_kind)
+        {
+            let next_lv = placed
+                .item
+                .details
+                .as_ref()
+                .map_or(1, |d| d.fields[0x19].saturating_add(1));
+            if let Some(step) = cat.enhance_step(placed.item.key, next_lv) {
+                (
+                    format!(
+                        "+{} -> +{} | Rate {}% | Fee {} copper",
+                        next_lv.saturating_sub(1),
+                        step.level,
+                        step.success_odd_1,
+                        step.need_fee_copper
+                    ),
+                    format!("{} copper", step.need_fee_copper),
+                )
+            } else {
+                ("Enhancement step unavailable".to_owned(), "0".to_owned())
+            }
+        } else {
+            ("Enhancement step unavailable".to_owned(), "0".to_owned())
+        };
+        let mode_line = match self.active_screen {
+            Some(ActiveEnhanceScreen::BesetItem) => format!(
+                "Stone #{} | Socket #{}",
+                selected_placed
+                    .map(|p| self.resolve_beset_stone_id(session, p.item.id))
+                    .unwrap_or(self.beset_stone_id),
+                self.beset_socket.clamp(1, 4)
+            ),
+            Some(ActiveEnhanceScreen::EpurateStone) => {
+                let [p2, p3] = selected_placed
+                    .map(|p| self.resolve_epurate_secondary_ids(session, p.item.id))
+                    .unwrap_or(self.secondary_item_ids);
+                format!("Epurate materials: #{p2}, #{p3}")
+            }
+            Some(ActiveEnhanceScreen::BaguaCompose) => {
+                let ids = collect_bagua_compose_item_ids(session, self.selected_item_id);
+                let count = ids.iter().filter(|&&id| id != 0).count();
+                format!("Bagua slots filled: {count}/10")
+            }
+            _ => {
+                let mode = self.selected_mode();
+                format!(
+                    "Mode: {} (sub 0x{:02x})",
+                    mode.mode_code(),
+                    mode.notify_sub_opcode()
+                )
+            }
+        };
+        let banner = self.status_banner.as_deref().unwrap_or("Ready");
+        let summary = format!("{item_line} | {mode_line} | {banner}");
+
+        for screen in shell
+            .screens_mut()
+            .iter_mut()
+            .filter(|s| Self::is_own_screen_hash(s.hash))
+        {
+            let active_matches = match (active, screen.hash) {
+                (ActiveEnhanceScreen::EnhanceItem, h) => {
+                    h == LEGACY_ENHANCE_ITEM_HASH || h == ENHANCE_ITEM_PANEL_HASH
+                }
+                (ActiveEnhanceScreen::EnhanceItem2, h) => {
+                    h == LEGACY_ENHANCE_ITEM2_HASH || h == ENHANCE_ITEM2_PANEL_HASH
+                }
+                (ActiveEnhanceScreen::BesetItem, h) => {
+                    h == LEGACY_BESET_ITEM_HASH || h == BESET_ITEM_PANEL_HASH
+                }
+                (ActiveEnhanceScreen::EquipRecycle, h) => {
+                    h == LEGACY_EQUIP_RECYCLE_HASH || h == EQUIP_RECYCLE_PANEL_HASH
+                }
+                (ActiveEnhanceScreen::EpurateStone | ActiveEnhanceScreen::EpurateStuff, h) => {
+                    h == LEGACY_EPURATE_STONE_HASH || h == EPURATE_PANEL_HASH
+                }
+                (ActiveEnhanceScreen::ComposeLingShi, h) => {
+                    h == LEGACY_COMPOSE_LINGSHI_HASH || h == COMPOSE_LINGSHI_PANEL_HASH
+                }
+                (ActiveEnhanceScreen::BaguaCompose, h) => {
+                    h == LEGACY_BAGUA_COMPOSE_ENH_HASH || h == ENHANCE_ITEM_PANEL_HASH
+                }
+                (ActiveEnhanceScreen::CommonEnhance, h) => {
+                    h == LEGACY_COMMON_ENHANCE_HASH || h == ENHANCE_ITEM_PANEL_HASH
+                }
+                (ActiveEnhanceScreen::EquipEvolution, h) => {
+                    h == LEGACY_EQUIP_EVOLUTION_HASH || h == ENHANCE_ITEM_PANEL_HASH
+                }
+            };
+            if !active_matches {
+                continue;
+            }
+            match screen.hash {
+                LEGACY_ENHANCE_ITEM_HASH | LEGACY_BESET_ITEM_HASH | LEGACY_EPURATE_STONE_HASH => {
+                    set_text_prop(screen, "EnhanceItemName", &item_line);
+                    set_text_prop(screen, "ClewTxt", &format!("{step_line} | {banner}"));
+                    set_text_prop(screen, "EnhanceNum", &mode_line);
+                    set_text_prop(screen, "txtCostNum", &cost_text);
+                    if let Some(id) = screen.tree.find("Item") {
+                        screen.set_object_box_slot(id, 0);
+                    }
+                }
+                LEGACY_ENHANCE_ITEM2_HASH | LEGACY_COMMON_ENHANCE_HASH => {
+                    set_text_prop(screen, "txtItem", &item_line);
+                    set_text_prop(screen, "txtInfo1", &step_line);
+                    set_text_prop(screen, "txtTip", &format!("{mode_line} | {banner}"));
+                    set_widget_visible(screen, "btnCancel", false);
+                    if let Some(id) = screen.tree.find("Item") {
+                        screen.set_object_box_slot(id, 0);
+                    }
+                }
+                LEGACY_EQUIP_RECYCLE_HASH => {
+                    set_text_prop(screen, "ItemName", &item_line);
+                    set_text_prop(screen, "CostCoin", &cost_text);
+                    set_text_prop(
+                        screen,
+                        "txtMsgInfo",
+                        &format!("{step_line} | {mode_line} | {banner}"),
+                    );
+                    if let Some(id) = screen.tree.find("Item") {
+                        screen.set_object_box_slot(id, 0);
+                    }
+                }
+                LEGACY_COMPOSE_LINGSHI_HASH => {
+                    set_text_prop(screen, "txtProductName", &item_line);
+                    set_text_prop(screen, "ComposeTxt", &format!("{mode_line} | {banner}"));
+                    if let Some(id) = screen.tree.find("ListRecipe_List") {
+                        let list_items: Vec<String> = if items.is_empty() {
+                            vec![item_line.clone()]
+                        } else {
+                            items
+                                .iter()
+                                .map(|&(id, key)| {
+                                    let name = session
+                                        .item_catalog()
+                                        .and_then(|cat| cat.get(key))
+                                        .map(|t| t.name().to_owned())
+                                        .filter(|n| !n.is_empty())
+                                        .unwrap_or_else(|| format!("Item #{id}"));
+                                    format!("{name} (#{id})")
+                                })
+                                .collect()
+                        };
+                        let model = screen.tree.widget(id).map(|w| {
+                            ListModel::new(
+                                list_spec(w).unwrap_or_default(),
+                                list_items,
+                                w.absolute.height,
+                            )
+                        });
+                        if let Some(model) = model {
+                            screen.set_list_model(id, model);
+                        }
+                    }
+                    if let Some(id) = screen.tree.find("objProduct") {
+                        screen.set_object_box_slot(id, 0);
+                    }
+                }
+                LEGACY_EQUIP_EVOLUTION_HASH => {
+                    set_text_prop(screen, "MainItemName", &item_line);
+                    set_text_prop(
+                        screen,
+                        "TipText",
+                        &format!("{step_line} | {mode_line} | {banner}"),
+                    );
+                    if let Some(id) = screen.tree.find("MainItem") {
+                        screen.set_object_box_slot(id, 0);
+                    }
+                }
+                LEGACY_BAGUA_COMPOSE_ENH_HASH => {
+                    set_text_prop(screen, "txtItemName", &item_line);
+                    set_text_prop(
+                        screen,
+                        "txtDescription",
+                        &format!("{step_line} | {mode_line} | {banner}"),
+                    );
+                    set_widget_visible(screen, "BtnCancelCompose", false);
+                    if let Some(id) = screen.tree.find("ObjStuff") {
+                        screen.set_object_box_slot(id, 0);
+                    }
+                    if let Some(id) = screen.tree.find("DescriptionList") {
+                        let list_items = vec![format!("{mode_line} | {banner}")];
+                        let model = screen.tree.widget(id).map(|w| {
+                            ListModel::new(
+                                list_spec(w).unwrap_or_default(),
+                                list_items,
+                                w.absolute.height,
+                            )
+                        });
+                        if let Some(model) = model {
+                            screen.set_list_model(id, model);
+                        }
+                    }
+                }
+                _ => {
+                    set_text_prop(screen, "WndTitle", &summary);
+                    set_text_prop(screen, "txtTitle", &summary);
+                }
+            }
+        }
+    }
 }
 
 fn enhance_mode_notify(mode: EnhanceActionMode, item_id: u32) -> C2sNotify {
@@ -585,6 +822,8 @@ pub(crate) fn prepare_legacy_parity_doc(archive_doc: &LayoutDoc, hash: u32) -> L
     doc
 }
 
+// Retained intact for legacy overlay callers (docs/evidence/legacy-pak-ui-replacement-and-hash-recovery.md).
+#[allow(dead_code)]
 pub(crate) fn push_overlay_text(
     part: &mut DrawList,
     screen: &OpenScreen,
@@ -611,6 +850,278 @@ pub(crate) fn push_overlay_text(
         scissor,
     }));
     part.stats.texts += 1;
+}
+
+fn bind_widget_script(screen: &mut OpenScreen, name: &str, script: &str) {
+    let Some(id) = screen.tree.find(name) else {
+        return;
+    };
+    let Some(w) = screen.tree.widget_mut(id) else {
+        return;
+    };
+    w.props.insert("Script", RawValue::text(script));
+    w.flags.insert(WidgetFlags::INTERACTIVE);
+    w.flags.remove(WidgetFlags::DUMMY);
+}
+
+fn set_section_class(doc: &mut LayoutDoc, name: &str, class: WndClass) {
+    if let Some(sec) = doc
+        .sections
+        .iter_mut()
+        .find(|s| s.name.eq_ignore_ascii_case(name))
+    {
+        sec.class = class;
+    }
+}
+
+fn hide_section(doc: &mut LayoutDoc, name: &str) {
+    if let Some(sec) = doc
+        .sections
+        .iter_mut()
+        .find(|s| s.name.eq_ignore_ascii_case(name))
+    {
+        sec.explicit.insert("Hide", RawValue::text("1"));
+        if let Some(resolved) = sec.resolved.as_mut() {
+            resolved.insert("Hide", RawValue::text("1"));
+        }
+    }
+}
+
+fn reparent_section(doc: &mut LayoutDoc, child: &str, parent: &str) {
+    if let (Some(c_idx), Some(p_idx)) = (
+        doc.sections
+            .iter()
+            .position(|s| s.name.eq_ignore_ascii_case(child)),
+        doc.sections
+            .iter()
+            .position(|s| s.name.eq_ignore_ascii_case(parent)),
+    ) {
+        let p_name = doc.sections[p_idx].name.clone();
+        let sec = &mut doc.sections[c_idx];
+        sec.parent = Some(p_name.clone());
+        sec.parent_index = Some(p_idx);
+        sec.implicit_parent = false;
+        sec.explicit
+            .insert("._Parent", RawValue::text(p_name.as_ref()));
+    }
+}
+
+type EnhanceWidgetGroups<'a> = (
+    &'a [&'a str],
+    &'a [&'a str],
+    &'a [&'a str],
+    &'a [&'a str],
+    &'a [&'a str],
+    &'a [&'a str],
+    &'a [&'a str],
+);
+
+fn prepare_enhance_pak_doc(archive_doc: &LayoutDoc, hash: u32) -> LayoutDoc {
+    let mut doc = prepare_legacy_parity_doc(archive_doc, hash);
+    if hash == LEGACY_COMPOSE_LINGSHI_HASH {
+        reparent_section(&mut doc, "ListRecipe_List", "ListRecipe");
+    }
+    let (images, texts, boxes, matrices, lists, buttons, hidden): EnhanceWidgetGroups<'_> =
+        match hash {
+            LEGACY_ENHANCE_ITEM_HASH => (
+                &["Main", "ImgBack", "Stuff2Background"],
+                &[
+                    "WndTitle",
+                    "ClewTxt",
+                    "EnhanceItemName",
+                    "StuffName",
+                    "SafeStuffName",
+                    "EnhanceNum",
+                    "SucessEffect",
+                    "FailEffect",
+                    "txtCostNum",
+                    "Enhance_txt",
+                    "Stuff_txt",
+                    "Success_txt",
+                    "Fail_txt",
+                    "Cost",
+                ],
+                &["Item", "Stuff", "Stuff_Safe"],
+                &[],
+                &[],
+                &["Confirm", "Cancel", "BtnHelp", "BtnClose"],
+                &["CaptionString", "EnhanceClewInfo", "EnhanceEffect", "Sound"],
+            ),
+            LEGACY_ENHANCE_ITEM2_HASH | LEGACY_COMMON_ENHANCE_HASH => (
+                &["Main"],
+                &[
+                    "txtTitle", "txtItem", "txtInfo1", "txtInfo2", "txtInfo3", "txtInfo4", "txtTip",
+                ],
+                &["Item", "Stuff_1", "Stuff_2", "Stuff_3", "Stuff_4", "Stuffs"],
+                &["objAwardRoom"],
+                &[],
+                &["btnStart", "btnCancel", "btnQuit", "btnClose"],
+                &[],
+            ),
+            LEGACY_BESET_ITEM_HASH => (
+                &["Main"],
+                &[
+                    "WndTitle",
+                    "ClewTxt",
+                    "EnhanceItemName",
+                    "StuffName",
+                    "EnhanceNum",
+                    "Enhance_txt",
+                    "SucessEffect",
+                    "FailEffect",
+                    "txtCostNum",
+                ],
+                &["Item", "Stuff"],
+                &[],
+                &[],
+                &["Confirm", "Cancel", "BtnClose"],
+                &["EnhanceClewInfo", "EnhanceEffect", "Sound"],
+            ),
+            LEGACY_EQUIP_RECYCLE_HASH => (
+                &["Main"],
+                &[
+                    "WndTitle",
+                    "ItemName",
+                    "CostCoin",
+                    "txtEnhance",
+                    "txtMsgInfo",
+                ],
+                &["Item", "Stuff", "FbItemObj"],
+                &[],
+                &[],
+                &["Confirm", "Cancel", "BtnClose"],
+                &["EffectPath", "Sound", "CoinCost", "MsgInfo"],
+            ),
+            LEGACY_EPURATE_STONE_HASH => (
+                &["Main"],
+                &[
+                    "WndTitle",
+                    "ClewTxt",
+                    "EnhanceItemName",
+                    "StuffName",
+                    "EnhanceNum",
+                    "Enhance_txt",
+                    "txtCostNum",
+                ],
+                &["Item", "Stuff1", "Stuff2", "Stuff3"],
+                &["AddOnBox"],
+                &[],
+                &["Confirm", "Cancel", "BtnClose"],
+                &["EnhanceClewInfo", "EnhanceEffect", "Sound"],
+            ),
+            LEGACY_COMPOSE_LINGSHI_HASH => (
+                &[],
+                &[
+                    "txtTitle",
+                    "txtProductName",
+                    "ComposeTxt",
+                    "TxtPrepairNum",
+                    "Gold",
+                    "Silver",
+                    "Coin",
+                ],
+                &[
+                    "objProduct",
+                    "objStuff_0",
+                    "objStuff_1",
+                    "objStuff_2",
+                    "objStuff_3",
+                    "objAddon_0",
+                    "objAddon_1",
+                    "objAddon_2",
+                    "objAddon_3",
+                    "objAddon_4",
+                    "objAddon_5",
+                    "objAddon_6",
+                    "objAddon_7",
+                    "objAddon_8",
+                    "objAddon_9",
+                ],
+                &[],
+                &["ListRecipe_List"],
+                &["Confirm", "CancelCompose", "Exit"],
+                &["Sound", "ClewInfoPos"],
+            ),
+            LEGACY_EQUIP_EVOLUTION_HASH => (
+                &["Main"],
+                &[
+                    "WndTitle",
+                    "MainItemName",
+                    "GainItemName",
+                    "TipText",
+                    "TxtWays",
+                    "txtMoneyNum",
+                ],
+                &["MainItem", "GainItem"],
+                &[],
+                &["msgInfoList"],
+                &["BtnStart", "BtnCancel", "BtnClose", "BtnSysClose"],
+                &["ConfirmInfoTxt", "ErrorInfoTxt", "TitleTxt"],
+            ),
+            LEGACY_BAGUA_COMPOSE_ENH_HASH => (
+                &[],
+                &[
+                    "txtCaption",
+                    "txtItemName",
+                    "txtDescription",
+                    "txtLinqi",
+                    "txtNeedMoney",
+                ],
+                &[
+                    "ObjStuff",
+                    "ObjAddon_0",
+                    "ObjAddon_1",
+                    "ObjAddon_2",
+                    "ObjAddon_3",
+                    "ObjAddon_4",
+                    "ObjAddon_5",
+                    "ObjAddon_6",
+                    "ObjAddon_7",
+                ],
+                &[],
+                &["DescriptionList"],
+                &[
+                    "btnClose",
+                    "BtnStartCompose",
+                    "BtnCancelCompose",
+                    "BtnExit",
+                    "BtnScrollUp",
+                    "BtnScrollDown",
+                ],
+                &["InfoMsg", "ImgStuffPath"],
+            ),
+            _ => (&[], &[], &[], &[], &[], &[], &[]),
+        };
+    for &n in images {
+        set_section_class(&mut doc, n, WndClass::WndImage);
+    }
+    for &n in texts {
+        set_section_class(&mut doc, n, WndClass::WndText);
+    }
+    for &n in boxes {
+        set_section_class(&mut doc, n, WndClass::WndObjectBox);
+    }
+    for &n in matrices {
+        set_section_class(&mut doc, n, WndClass::WndObjectMatrix);
+    }
+    for &n in lists {
+        set_section_class(&mut doc, n, WndClass::WndList);
+    }
+    for &n in buttons {
+        if let Some(sec) = doc
+            .sections
+            .iter_mut()
+            .find(|s| s.name.eq_ignore_ascii_case(n))
+        {
+            if sec.class == WndClass::WndWindow {
+                sec.class = WndClass::WndButton;
+            }
+        }
+    }
+    for &n in hidden {
+        hide_section(&mut doc, n);
+    }
+    doc
 }
 
 fn bind_common_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<PakSpriteSource>>>) {
@@ -643,9 +1154,7 @@ fn bind_common_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<P
         }
     }
     for name in ["Stuff", "Stuff_Safe", "Item", "Stuff_1"] {
-        if screen.tree.find(name).is_some() {
-            set_widget_button(screen, name, Some(SCRIPT_ENH_ITEM_NEXT));
-        }
+        bind_widget_script(screen, name, SCRIPT_ENH_ITEM_NEXT);
     }
     for name in ["BtnStone", "Stone", "LingShi"] {
         if screen.tree.find(name).is_some() {
@@ -657,9 +1166,7 @@ fn bind_common_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<P
             set_widget_button(screen, name, Some(SCRIPT_ENH_SOCKET_NEXT));
         }
     }
-    if screen.tree.find("EnhanceNum").is_some() {
-        set_widget_button(screen, "EnhanceNum", Some(SCRIPT_ENH_MODE_NEXT));
-    }
+    bind_widget_script(screen, "EnhanceNum", SCRIPT_ENH_MODE_NEXT);
     strip_missing_sprites(screen, |hash| {
         crate::host::sprite_exists_in_pak(pak_source, hash)
     });
@@ -694,7 +1201,7 @@ impl ParityScreenModule for EnhanceUiState {
         ] {
             if let Some(archive) = archives.iter().find(|pak| pak.contains_hash(hash)) {
                 if let Ok(doc) = jx2_ui::load_layout_from_pak(archive, hash) {
-                    docs.push(prepare_legacy_parity_doc(&doc, hash));
+                    docs.push(prepare_enhance_pak_doc(&doc, hash));
                 }
             }
         }
@@ -778,6 +1285,7 @@ impl ParityScreenModule for EnhanceUiState {
                 set_text_prop(screen, "txtTitle", title);
             }
         }
+        self.sync_enhance_widgets(ctx.shell, ctx.session);
         true
     }
 
@@ -786,7 +1294,7 @@ impl ParityScreenModule for EnhanceUiState {
         let UiAction::RunScript(script) = action else {
             return false;
         };
-        match script.as_str() {
+        let handled = match script.as_str() {
             SCRIPT_ENH_CONFIRM => self.submit_primary_action(ctx.session),
             SCRIPT_ENH_CANCEL => self.submit_cancel_action(ctx.session, ctx.shell),
             SCRIPT_ENH_MODE_NEXT => {
@@ -806,164 +1314,63 @@ impl ParityScreenModule for EnhanceUiState {
                 true
             }
             _ => false,
+        };
+        if handled {
+            self.sync_enhance_widgets(ctx.shell, ctx.session);
         }
+        handled
     }
 
     fn on_input(
         &mut self,
-        _event: &InputEvent,
+        event: &InputEvent,
         ctx: &mut ParityModuleCtx<'_>,
         _result: &mut ShellResult,
     ) -> bool {
         self.reconcile_open_state(ctx.shell);
+        let InputEvent::MouseUp {
+            button: MouseButton::Left,
+            logical,
+        } = event
+        else {
+            return false;
+        };
+        let Some(active) = self.active_screen else {
+            return false;
+        };
+        let (legacy_hash, fallback_hash) = Self::preferred_hashes_for(active);
+        let pos = PointI::new(logical.0.round() as i32, logical.1.round() as i32);
+        let script = {
+            let Some(screen) = ctx
+                .shell
+                .screens()
+                .iter()
+                .rev()
+                .find(|s| s.hash == legacy_hash || s.hash == fallback_hash)
+            else {
+                return false;
+            };
+            let Some(hit) = screen.tree.hit_test_interactive(pos) else {
+                return false;
+            };
+            let Some(script) = screen
+                .tree
+                .widget(hit)
+                .and_then(|w| w.props.get_text("Script").map(|s| s.into_owned()))
+            else {
+                return false;
+            };
+            script
+        };
+        if matches!(script.as_str(), SCRIPT_ENH_ITEM_NEXT | SCRIPT_ENH_MODE_NEXT) {
+            return self.handle_ui_action(&UiAction::RunScript(script), ctx);
+        }
         false
     }
 
     fn tick(&mut self, ctx: &mut ParityModuleCtx<'_>, _metrics: &dyn TextMetrics) {
         self.reconcile_open_state(ctx.shell);
-    }
-
-    fn draw_screen_overlay(
-        &self,
-        screen: &OpenScreen,
-        part: &mut DrawList,
-        viewport: (i32, i32),
-        session: &GameSession,
-        _last_cursor: PointI,
-        _metrics: &dyn TextMetrics,
-    ) {
-        if !Self::is_own_screen_hash(screen.hash) {
-            return;
-        }
-        prepend_panel_background(
-            screen,
-            part,
-            viewport,
-            [20, 24, 34, 240],
-            [136, 154, 184, 255],
-        );
-        let Some((panel_rect, clip)) = panel_clip_rect(screen, viewport) else {
-            return;
-        };
-
-        let info_rect = RectI::new(
-            panel_rect.x + 16,
-            panel_rect.y + 44,
-            (panel_rect.width - 32).max(120),
-            120,
-        );
-        append_solid_box(
-            part,
-            screen.root,
-            info_rect,
-            [28, 34, 48, 220],
-            [92, 108, 134, 255],
-            clip,
-        );
-
-        let selected = self
-            .selected_item_id
-            .and_then(|id| session.inventory().and_then(|inv| inv.item(id)));
-        let item_line = match selected {
-            Some(placed) => {
-                let tpl_name = session
-                    .item_catalog()
-                    .and_then(|cat| cat.get(placed.item.key))
-                    .map(|t| t.name())
-                    .unwrap_or("Unknown");
-                format!(
-                    "Item #{}: {tpl_name} ({},{},{})",
-                    placed.item.id,
-                    placed.item.key.genre,
-                    placed.item.key.detail,
-                    placed.item.key.particular
-                )
-            }
-            None => "Item: (none selected)".to_owned(),
-        };
-        push_overlay_text(
-            part,
-            screen,
-            clip,
-            RectI::new(info_rect.x + 8, info_rect.y + 8, info_rect.width - 16, 18),
-            &item_line,
-            [235, 240, 250],
-        );
-
-        if let (Some(cat), Some(placed)) = (self.catalog.as_ref(), selected) {
-            let next_lv = placed
-                .item
-                .details
-                .as_ref()
-                .map_or(1, |d| d.fields[0x19].saturating_add(1));
-            if let Some(step) = cat.enhance_step(placed.item.key, next_lv) {
-                let line = format!(
-                    "+{} -> +{} | Rate {}% | Fee {} copper",
-                    next_lv.saturating_sub(1),
-                    step.level,
-                    step.success_odd_1,
-                    step.need_fee_copper
-                );
-                push_overlay_text(
-                    part,
-                    screen,
-                    clip,
-                    RectI::new(info_rect.x + 8, info_rect.y + 30, info_rect.width - 16, 18),
-                    &line,
-                    [255, 220, 140],
-                );
-            } else {
-                let _ = EquipEnhanceKind::for_item_key(placed.item.key);
-            }
-        }
-
-        let mode_line = match self.active_screen {
-            Some(ActiveEnhanceScreen::BesetItem) => format!(
-                "Stone #{} | Socket #{}",
-                selected
-                    .map(|p| self.resolve_beset_stone_id(session, p.item.id))
-                    .unwrap_or(self.beset_stone_id),
-                self.beset_socket.clamp(1, 4)
-            ),
-            Some(ActiveEnhanceScreen::EpurateStone) => {
-                let [p2, p3] = selected
-                    .map(|p| self.resolve_epurate_secondary_ids(session, p.item.id))
-                    .unwrap_or(self.secondary_item_ids);
-                format!("Epurate materials: #{p2}, #{p3}")
-            }
-            Some(ActiveEnhanceScreen::BaguaCompose) => {
-                let ids = collect_bagua_compose_item_ids(session, self.selected_item_id);
-                let count = ids.iter().filter(|&&id| id != 0).count();
-                format!("Bagua slots filled: {count}/10")
-            }
-            _ => {
-                let mode = self.selected_mode();
-                format!(
-                    "Mode: {} (sub 0x{:02x})",
-                    mode.mode_code(),
-                    mode.notify_sub_opcode()
-                )
-            }
-        };
-        push_overlay_text(
-            part,
-            screen,
-            clip,
-            RectI::new(info_rect.x + 8, info_rect.y + 54, info_rect.width - 16, 18),
-            &mode_line,
-            [180, 210, 255],
-        );
-
-        if let Some(msg) = &self.status_banner {
-            push_overlay_text(
-                part,
-                screen,
-                clip,
-                RectI::new(info_rect.x + 8, info_rect.y + 82, info_rect.width - 16, 18),
-                msg,
-                [150, 240, 180],
-            );
-        }
+        self.sync_enhance_widgets(ctx.shell, ctx.session);
     }
 
     fn reset(&mut self) {
@@ -1066,6 +1473,7 @@ mod tests {
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ENH_CONFIRM.into()), &mut ctx));
 
         let screen = ctx.shell.screens().last().expect("enhance screen");
+        assert_eq!(screen.hash, ENHANCE_ITEM_PANEL_HASH);
         let mut dl = DrawList::default();
         state.draw_screen_overlay(
             screen,
@@ -1075,7 +1483,20 @@ mod tests {
             PointI::new(0, 0),
             &metrics,
         );
-        assert!(dl.stats.texts >= 2);
+        assert_eq!(dl.stats.quads, 0);
+        assert_eq!(dl.stats.texts, 0);
+        let title_id = screen.tree.find("WndTitle").expect("fallback WndTitle");
+        let title_text = screen
+            .tree
+            .widget(title_id)
+            .unwrap()
+            .props
+            .get_text("$Text")
+            .unwrap_or_default();
+        assert!(
+            title_text.contains("Item #777") && title_text.contains("Sent enhance mode=1"),
+            "fallback WndTitle must carry synced status/item text, got: {title_text:?}"
+        );
 
         // 2. KUiEnhanceItem2: C2S 0x30 + C2S 0x31 on cancel.
         assert!(state.handle_open_target(OpenTarget::Enhance, "enhance2", &mut ctx));
@@ -1254,6 +1675,394 @@ mod tests {
             },
             other => panic!("expected BaGuaSuit, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn real_pak_enhance_screens_promote_widgets_sync_state_and_emit_zero_overlay() {
+        let data_dir = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original\data");
+        if !data_dir.is_dir() {
+            return;
+        }
+        let mut pak_paths: Vec<PathBuf> = std::fs::read_dir(&data_dir)
+            .expect("read data dir")
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("pak"))
+            })
+            .collect();
+        pak_paths.sort();
+        let paks: Vec<PakArchive> = pak_paths
+            .iter()
+            .filter_map(|p| PakArchive::open(p).ok())
+            .collect();
+
+        let all_hashes = [
+            LEGACY_ENHANCE_ITEM_HASH,
+            LEGACY_ENHANCE_ITEM2_HASH,
+            LEGACY_BESET_ITEM_HASH,
+            LEGACY_BAGUA_COMPOSE_ENH_HASH,
+            LEGACY_EQUIP_RECYCLE_HASH,
+            LEGACY_EPURATE_STONE_HASH,
+            LEGACY_COMPOSE_LINGSHI_HASH,
+            LEGACY_COMMON_ENHANCE_HASH,
+            LEGACY_EQUIP_EVOLUTION_HASH,
+        ];
+        for hash in all_hashes {
+            assert!(
+                paks.iter().any(|pak| pak.contains_hash(hash)),
+                "shipped PAK must contain enhance hash {hash:#010x}"
+            );
+        }
+
+        let client_path = data_dir.parent().expect("client root").to_path_buf();
+        let mut vfs = VirtualFileSystem::new(&client_path, FindFileMode::PakFirst);
+        for pak_name in ["update_c.pak"]
+            .into_iter()
+            .chain(jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            let pak_path = jx2_vfs::resolve_or_default_child(&data_dir, pak_name);
+            if let Ok(archive) = PakArchive::open(pak_path) {
+                vfs.add_package(archive);
+            }
+        }
+        let vfs = Arc::new(vfs);
+        let mut session = test_session_with_weapon(&vfs);
+        let mut d = ProtocolDispatcher::new();
+        let second_item = ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            778,
+            0,
+            0,
+            2,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_BAG, 1, 0),
+        )));
+        let bytes = d.encode_s2c(&second_item).unwrap().to_vec();
+        assert!(session.feed_network_frame(&bytes));
+        let _ = session.drain_outbound_packets();
+
+        let mut state = EnhanceUiState::default();
+        let mut docs = Vec::new();
+        state.load_layouts(&paks, &mut docs);
+        state.default_layouts(&mut docs);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let metrics = FixedMetrics { per_char: 7 };
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: Some(&vfs),
+            audio: None,
+            last_cursor: PointI::new(0, 0),
+            now_ms: 100,
+        };
+
+        for hash in all_hashes {
+            let doc = ctx
+                .shell
+                .loader()
+                .by_hash(hash)
+                .unwrap_or_else(|| panic!("PAK layout {hash:#010x} loaded into shell"));
+            let root_idx = doc.root.expect("doc.root resolved");
+            assert!(doc.sections.len() > 1, "{hash:#010x} has non-root widgets");
+            assert_eq!(doc.sections[root_idx].parent_index, None);
+        }
+
+        let open_cases = [
+            ("enhance", LEGACY_ENHANCE_ITEM_HASH),
+            ("enhance2", LEGACY_ENHANCE_ITEM2_HASH),
+            ("beset", LEGACY_BESET_ITEM_HASH),
+            ("equiprecycle", LEGACY_EQUIP_RECYCLE_HASH),
+            ("stoneepurate", LEGACY_EPURATE_STONE_HASH),
+            ("lingshi", LEGACY_COMPOSE_LINGSHI_HASH),
+            ("compose", LEGACY_BAGUA_COMPOSE_ENH_HASH),
+            ("commonenhanceitem", LEGACY_COMMON_ENHANCE_HASH),
+            ("equipevolution", LEGACY_EQUIP_EVOLUTION_HASH),
+        ];
+
+        for (target, hash) in open_cases {
+            assert!(state.handle_open_target(OpenTarget::Enhance, target, &mut ctx));
+            state.tick(&mut ctx, &metrics);
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == hash)
+                .unwrap_or_else(|| panic!("screen {hash:#010x} must open via {target}"));
+            let root_id = screen.tree.root().expect("valid root");
+            let root_w = screen.tree.widget(root_id).unwrap();
+            assert!(root_w.absolute.width > 0 && root_w.absolute.height > 0);
+
+            let class_of = |name: &str| {
+                screen
+                    .tree
+                    .widget(
+                        screen
+                            .tree
+                            .find(name)
+                            .unwrap_or_else(|| panic!("missing {name} on {hash:#010x}")),
+                    )
+                    .unwrap()
+                    .class
+                    .clone()
+            };
+            let hidden_of = |name: &str| {
+                screen
+                    .tree
+                    .widget(
+                        screen
+                            .tree
+                            .find(name)
+                            .unwrap_or_else(|| panic!("missing {name} on {hash:#010x}")),
+                    )
+                    .unwrap()
+                    .flags
+                    .contains(WidgetFlags::HIDDEN)
+            };
+
+            match hash {
+                LEGACY_ENHANCE_ITEM_HASH => {
+                    for n in ["Item", "Stuff", "Stuff_Safe"] {
+                        assert_eq!(class_of(n), WndClass::WndObjectBox, "{n} class");
+                    }
+                    assert_eq!(class_of("EnhanceNum"), WndClass::WndText);
+                    assert_eq!(class_of("ClewTxt"), WndClass::WndText);
+                    assert_eq!(class_of("EnhanceItemName"), WndClass::WndText);
+                    assert_eq!(class_of("txtCostNum"), WndClass::WndText);
+                    for cfg in ["CaptionString", "EnhanceClewInfo", "EnhanceEffect", "Sound"] {
+                        assert!(
+                            hidden_of(cfg),
+                            "config section {cfg} must be hidden on {hash:#010x}"
+                        );
+                    }
+                    let item_id = screen.tree.find("Item").unwrap();
+                    assert_eq!(screen.tree.object_box_slot(item_id), Some(0));
+                }
+                LEGACY_ENHANCE_ITEM2_HASH | LEGACY_COMMON_ENHANCE_HASH => {
+                    assert_eq!(class_of("Item"), WndClass::WndObjectBox);
+                    let stuff_name = if hash == LEGACY_ENHANCE_ITEM2_HASH {
+                        "Stuff_1"
+                    } else {
+                        "Stuffs"
+                    };
+                    assert_eq!(class_of(stuff_name), WndClass::WndObjectBox);
+                    assert_eq!(class_of("objAwardRoom"), WndClass::WndObjectMatrix);
+                    for n in ["txtItem", "txtInfo1", "txtTip"] {
+                        assert_eq!(class_of(n), WndClass::WndText);
+                    }
+                    assert!(
+                        hidden_of("btnCancel"),
+                        "idle btnCancel must be hidden on {hash:#010x}"
+                    );
+                }
+                LEGACY_BESET_ITEM_HASH => {
+                    for n in ["Item", "Stuff"] {
+                        assert_eq!(class_of(n), WndClass::WndObjectBox);
+                    }
+                    assert_eq!(class_of("EnhanceNum"), WndClass::WndText);
+                    for cfg in ["EnhanceClewInfo", "EnhanceEffect", "Sound"] {
+                        assert!(
+                            hidden_of(cfg),
+                            "config section {cfg} must be hidden on {hash:#010x}"
+                        );
+                    }
+                }
+                LEGACY_EQUIP_RECYCLE_HASH => {
+                    for n in ["Item", "Stuff", "FbItemObj"] {
+                        assert_eq!(class_of(n), WndClass::WndObjectBox);
+                    }
+                    for cfg in ["EffectPath", "Sound", "CoinCost", "MsgInfo"] {
+                        assert!(
+                            hidden_of(cfg),
+                            "config section {cfg} must be hidden on {hash:#010x}"
+                        );
+                    }
+                }
+                LEGACY_EPURATE_STONE_HASH => {
+                    for n in ["Item", "Stuff1", "Stuff2", "Stuff3"] {
+                        assert_eq!(class_of(n), WndClass::WndObjectBox);
+                    }
+                    assert_eq!(class_of("AddOnBox"), WndClass::WndObjectMatrix);
+                    assert_eq!(class_of("EnhanceNum"), WndClass::WndText);
+                    for cfg in ["EnhanceClewInfo", "EnhanceEffect", "Sound"] {
+                        assert!(
+                            hidden_of(cfg),
+                            "config section {cfg} must be hidden on {hash:#010x}"
+                        );
+                    }
+                }
+                LEGACY_COMPOSE_LINGSHI_HASH => {
+                    let list_id = screen
+                        .tree
+                        .find("ListRecipe_List")
+                        .expect("ListRecipe_List");
+                    let container_id = screen.tree.find("ListRecipe").expect("ListRecipe");
+                    let list_w = screen.tree.widget(list_id).unwrap();
+                    assert_eq!(list_w.class, WndClass::WndList);
+                    assert_eq!(list_w.parent, Some(container_id));
+                    assert!(screen.tree.list_model(list_id).is_some());
+                    assert_eq!(class_of("objProduct"), WndClass::WndObjectBox);
+                    for cfg in ["Sound", "ClewInfoPos"] {
+                        assert!(
+                            hidden_of(cfg),
+                            "config section {cfg} must be hidden on {hash:#010x}"
+                        );
+                    }
+                    let product_id = screen.tree.find("objProduct").unwrap();
+                    assert_eq!(screen.tree.object_box_slot(product_id), Some(0));
+                }
+                LEGACY_EQUIP_EVOLUTION_HASH => {
+                    for n in ["MainItem", "GainItem"] {
+                        assert_eq!(class_of(n), WndClass::WndObjectBox);
+                    }
+                    assert_eq!(class_of("msgInfoList"), WndClass::WndList);
+                    for cfg in ["ConfirmInfoTxt", "ErrorInfoTxt", "TitleTxt"] {
+                        assert!(
+                            hidden_of(cfg),
+                            "config section {cfg} must be hidden on {hash:#010x}"
+                        );
+                    }
+                    let main_item_id = screen.tree.find("MainItem").unwrap();
+                    assert_eq!(screen.tree.object_box_slot(main_item_id), Some(0));
+                }
+                LEGACY_BAGUA_COMPOSE_ENH_HASH => {
+                    assert_eq!(class_of("ObjStuff"), WndClass::WndObjectBox);
+                    assert_eq!(class_of("ObjAddon_0"), WndClass::WndObjectBox);
+                    assert_eq!(class_of("DescriptionList"), WndClass::WndList);
+                    assert!(
+                        hidden_of("BtnCancelCompose"),
+                        "idle BtnCancelCompose must be hidden on {hash:#010x}"
+                    );
+                    for cfg in ["InfoMsg", "ImgStuffPath"] {
+                        assert!(
+                            hidden_of(cfg),
+                            "config section {cfg} must be hidden on {hash:#010x}"
+                        );
+                    }
+                    let stuff_id = screen.tree.find("ObjStuff").unwrap();
+                    assert_eq!(screen.tree.object_box_slot(stuff_id), Some(0));
+                }
+                _ => unreachable!(),
+            }
+
+            let real = jx2_ui::render::build_draw_list_at(&screen.tree, 0);
+            assert!(
+                real.texts().count() > 0,
+                "real PAK screen {hash:#010x} must emit real WndText/WndList items"
+            );
+            let mut overlay = DrawList::default();
+            state.draw_screen_overlay(
+                screen,
+                &mut overlay,
+                (800, 600),
+                ctx.session,
+                PointI::default(),
+                &metrics,
+            );
+            assert_eq!(
+                overlay.quads().count(),
+                0,
+                "overlay quads must be 0 on {hash:#010x}"
+            );
+            assert_eq!(
+                overlay.texts().count(),
+                0,
+                "overlay texts must be 0 on {hash:#010x}"
+            );
+        }
+
+        // Clicking Item and EnhanceNum on 0x7148_31e1 cycles selection/mode without changing widget classes.
+        assert!(state.handle_open_target(OpenTarget::Enhance, "enhance", &mut ctx));
+        state.tick(&mut ctx, &metrics);
+        let (item_center, num_center) = {
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_ENHANCE_ITEM_HASH)
+                .expect("EnhanceItem open");
+            let item_w = screen
+                .tree
+                .widget(screen.tree.find("Item").expect("Item"))
+                .unwrap();
+            let num_w = screen
+                .tree
+                .widget(screen.tree.find("EnhanceNum").expect("EnhanceNum"))
+                .unwrap();
+            assert!(
+                item_w.absolute.width > 0 && item_w.absolute.height > 0,
+                "Item rect: {:?}",
+                item_w.absolute
+            );
+            assert!(
+                num_w.absolute.width > 0 && num_w.absolute.height > 0,
+                "EnhanceNum rect: {:?}",
+                num_w.absolute
+            );
+            (
+                (
+                    item_w.absolute.x as f32 + item_w.absolute.width as f32 / 2.0,
+                    item_w.absolute.y as f32 + item_w.absolute.height as f32 / 2.0,
+                ),
+                (
+                    num_w.absolute.x as f32 + num_w.absolute.width as f32 / 2.0,
+                    num_w.absolute.y as f32 + num_w.absolute.height as f32 / 2.0,
+                ),
+            )
+        };
+
+        let before_item = state.selected_item_id;
+        let before_mode = state.enhance_mode_idx;
+        assert!(state.on_input(
+            &InputEvent::MouseUp {
+                button: MouseButton::Left,
+                logical: item_center,
+            },
+            &mut ctx,
+            &mut ShellResult::default(),
+        ));
+        assert_ne!(
+            state.selected_item_id, before_item,
+            "clicking Item must cycle selected item"
+        );
+        assert!(state.on_input(
+            &InputEvent::MouseUp {
+                button: MouseButton::Left,
+                logical: num_center,
+            },
+            &mut ctx,
+            &mut ShellResult::default(),
+        ));
+        assert_eq!(
+            state.enhance_mode_idx,
+            (before_mode + 1) % ENHANCE_MODES.len(),
+            "clicking EnhanceNum must cycle enhance mode"
+        );
+
+        let screen = ctx
+            .shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_ENHANCE_ITEM_HASH)
+            .expect("EnhanceItem still open");
+        let item_class = &screen
+            .tree
+            .widget(screen.tree.find("Item").unwrap())
+            .unwrap()
+            .class;
+        let num_class = &screen
+            .tree
+            .widget(screen.tree.find("EnhanceNum").unwrap())
+            .unwrap()
+            .class;
+        assert_eq!(item_class, &WndClass::WndObjectBox);
+        assert_eq!(num_class, &WndClass::WndText);
     }
 
     #[test]
