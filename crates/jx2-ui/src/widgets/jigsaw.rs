@@ -40,7 +40,10 @@ pub fn parse_segment(text: &str) -> Option<RectI> {
 /// Đọc thông số jigsaw; `None` nếu không phải `Jigsaw`/`Jigsaw2`.
 pub fn jigsaw_spec(widget: &Widget) -> Option<JigsawSpec> {
     use crate::layout::WndClass;
-    if !matches!(widget.class, WndClass::Jigsaw | WndClass::Jigsaw2) {
+    if !matches!(
+        widget.class,
+        WndClass::Jigsaw | WndClass::Jigsaw2 | WndClass::WndJigsawSingle
+    ) {
         return None;
     }
     let raw = widget.image_path()?;
