@@ -155,6 +155,8 @@ pub use crate::minimap::{
 pub use crate::world_map::{
     LEGACY_INPUT_POS_HASH, LEGACY_REGIONAL_MAP_HASH, LEGACY_WORLD_MAP_HASH,
 };
+pub use arena::LEGACY_XVX_3V3_HASH;
+pub use battlefield::LEGACY_TOP_SCORE_HASH;
 pub use chat::{ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH, NEWS_MARQUEE_DRAW_TAG};
 pub use collection::{
     compose_legacy_collection_layout, LEGACY_COLLECTION_COLLECT_HASH,
@@ -212,12 +214,13 @@ pub use world_huds::{
     prepare_legacy_interactive_bar_layout, prepare_legacy_system_status_layout,
     sync_interactive_bar_battlefield_button, sync_interactive_bar_life_energy,
     sync_system_status_hud, LEGACY_ANTI_ENTHRALLMENT_HASH, LEGACY_CARRY_ALERT_HASH,
-    LEGACY_EQUIP_REPAIR_ALERT_HASH, LEGACY_GATHER_PROGRESS_HASH, LEGACY_INTERACTIVE_BAR_HASH,
-    LEGACY_SYSTEM_STATUS_HASH, SCRIPT_INTERACTIVE_ADD_FRIEND, SCRIPT_INTERACTIVE_BATTLEFIELD,
-    SCRIPT_INTERACTIVE_DAILY_GUIDE, SCRIPT_INTERACTIVE_EXPAND, SCRIPT_INTERACTIVE_FOLLOW,
-    SCRIPT_INTERACTIVE_HELP, SCRIPT_INTERACTIVE_PARTY, SCRIPT_INTERACTIVE_STALL,
-    SCRIPT_INTERACTIVE_STATE_CHESS, SCRIPT_INTERACTIVE_TRADE, SCRIPT_INTERACTIVE_UNEXPAND,
-    SCRIPT_INTERACTIVE_VIEW_EQUIP, SCRIPT_INTERACTIVE_WHISPER,
+    LEGACY_COMPOSE_PROGRESS_HASH, LEGACY_EQUIP_REPAIR_ALERT_HASH, LEGACY_GATHER_PROGRESS_HASH,
+    LEGACY_INTERACTIVE_BAR_HASH, LEGACY_NOTICE_FUNC_ZONE_HASH, LEGACY_SYSTEM_STATUS_HASH,
+    SCRIPT_INTERACTIVE_ADD_FRIEND, SCRIPT_INTERACTIVE_BATTLEFIELD, SCRIPT_INTERACTIVE_DAILY_GUIDE,
+    SCRIPT_INTERACTIVE_EXPAND, SCRIPT_INTERACTIVE_FOLLOW, SCRIPT_INTERACTIVE_HELP,
+    SCRIPT_INTERACTIVE_PARTY, SCRIPT_INTERACTIVE_STALL, SCRIPT_INTERACTIVE_STATE_CHESS,
+    SCRIPT_INTERACTIVE_TRADE, SCRIPT_INTERACTIVE_UNEXPAND, SCRIPT_INTERACTIVE_VIEW_EQUIP,
+    SCRIPT_INTERACTIVE_WHISPER,
 };
 
 pub const STARTUP_HASH: u32 = 0x4A58_3501;
@@ -846,6 +849,7 @@ struct WorldItems {
     panel_item_tooltips: jx2_ui::TooltipManager<PanelItemHoverKey>,
     interactive_bar_expanded: bool,
     role_status_show_bar_text: bool,
+    compose_progress: Option<(i32, i32, String)>,
     f3_preview: RolePreviewState,
     show_coat: bool,
     switch_assist: bool,
@@ -1308,6 +1312,8 @@ fn is_persistent_world_hud(hash: u32) -> bool {
                 | world_huds::LEGACY_ANTI_ENTHRALLMENT_HASH
                 | world_huds::LEGACY_EQUIP_REPAIR_ALERT_HASH
                 | world_huds::LEGACY_CARRY_ALERT_HASH
+                | world_huds::LEGACY_COMPOSE_PROGRESS_HASH
+                | world_huds::LEGACY_NOTICE_FUNC_ZONE_HASH
                 | ib_shop::LEGACY_IB_MAIN_BUTTON_HASH
         )
 }
@@ -1574,6 +1580,18 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
         world_huds::prepare_legacy_carry_alert_layout(&mut carry_alert);
         docs.push(carry_alert);
     }
+    if let Some(mut compose_progress) =
+        load_optional_layout(archives, world_huds::LEGACY_COMPOSE_PROGRESS_HASH)
+    {
+        world_huds::prepare_legacy_compose_progress_layout(&mut compose_progress);
+        docs.push(compose_progress);
+    }
+    if let Some(mut notice_func_zone) =
+        load_optional_layout(archives, world_huds::LEGACY_NOTICE_FUNC_ZONE_HASH)
+    {
+        world_huds::prepare_legacy_notice_func_zone_layout(&mut notice_func_zone);
+        docs.push(notice_func_zone);
+    }
     if let (Some(gframe), Some(gt0), Some(gt1), Some(gt2), Some(gt3)) = (
         load_optional_layout(archives, guild::LEGACY_GUILD_PANEL_HASH),
         load_optional_layout(archives, guild::LEGACY_GUILD_TAB_HASHES[0]),
@@ -1658,6 +1676,8 @@ fn bind_legacy_world_screen(
     world_huds::bind_legacy_anti_enthrallment_widgets(screen);
     world_huds::bind_legacy_equip_repair_alert_widgets(screen);
     world_huds::bind_legacy_carry_alert_widgets(screen);
+    world_huds::bind_legacy_compose_progress_widgets(screen);
+    world_huds::bind_legacy_notice_func_zone_widgets(screen);
     guild::bind_legacy_guild_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     trade::bind_legacy_trade_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     stall::bind_legacy_stall_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
@@ -1764,6 +1784,8 @@ fn ensure_quickbar_open(
     );
     ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_CARRY_ALERT_HASH);
     ensure_persistent_hud_open(shell, pak_source, ib_shop::LEGACY_IB_MAIN_BUTTON_HASH);
+    ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_COMPOSE_PROGRESS_HASH);
+    ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_NOTICE_FUNC_ZONE_HASH);
     if let Some(hud) = shell
         .screens_mut()
         .iter_mut()
@@ -4144,6 +4166,7 @@ impl ScreenHost {
             panel_item_tooltips: jx2_ui::TooltipManager::default(),
             interactive_bar_expanded: true,
             role_status_show_bar_text: true,
+            compose_progress: None,
             f3_preview: RolePreviewState::new(),
             show_coat: true,
             switch_assist: false,
@@ -4427,6 +4450,26 @@ impl ScreenHost {
 
     pub fn world_session_mut(&mut self) -> Option<&mut GameSession> {
         self.world.as_mut().map(|world| &mut world.session)
+    }
+
+    pub fn set_compose_progress(&mut self, cur: i32, max: i32, label: &str) {
+        let next = (max > 0 && cur > 0 && cur <= max).then(|| (cur, max, label.to_owned()));
+        if let Some(world) = self.world.as_mut() {
+            world.compose_progress = next;
+        }
+        let view = self.world.as_ref().and_then(|w| {
+            w.compose_progress
+                .as_ref()
+                .map(|(c, m, l)| (*c, *m, l.as_str()))
+        });
+        if let Some(screen) = self
+            .shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_COMPOSE_PROGRESS_HASH)
+        {
+            world_huds::sync_compose_progress_hud(screen, view);
+        }
     }
 
     /// Returns the revision-cached `Arc<ChatPanelView>` snapshot used by `draw_list`.
@@ -13289,6 +13332,15 @@ impl ScreenHost {
                     world_huds::sync_equip_repair_alert_hud(screen, &world.session);
                 } else if screen.hash == world_huds::LEGACY_CARRY_ALERT_HASH {
                     world_huds::sync_carry_alert_hud(screen, &world.session);
+                } else if screen.hash == world_huds::LEGACY_COMPOSE_PROGRESS_HASH {
+                    let view = world
+                        .compose_progress
+                        .as_ref()
+                        .map(|(c, m, l)| (*c, *m, l.as_str()));
+                    world_huds::sync_compose_progress_hud(screen, view);
+                } else if screen.hash == world_huds::LEGACY_NOTICE_FUNC_ZONE_HASH {
+                    let map_id = world.session.sim.world.subworld.subworld_id;
+                    world_huds::sync_notice_func_zone_hud(screen, map_id);
                 } else if screen.hash == world_huds::LEGACY_INTERACTIVE_BAR_HASH {
                     world_huds::sync_interactive_bar_battlefield_button(
                         screen,
@@ -13578,6 +13630,12 @@ impl ScreenHost {
                     } else if screen.hash == world_huds::LEGACY_GATHER_PROGRESS_HASH {
                         if let Some((pct, label)) = world.session.gather_progress() {
                             world_huds::draw_gather_progress_overlay(screen, pct, &label, part);
+                        }
+                    } else if screen.hash == world_huds::LEGACY_COMPOSE_PROGRESS_HASH {
+                        if let Some((cur, max, label)) = world.compose_progress.as_ref() {
+                            world_huds::draw_compose_progress_overlay(
+                                screen, *cur, *max, label, part,
+                            );
                         }
                     } else if screen.hash == world_huds::LEGACY_INTERACTIVE_BAR_HASH {
                         world_huds::draw_interactive_bar_overlay(screen, part);

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use economy_legacy_common::{
     click_widget, enter_legacy_economy_world, feed_world_s2c, legacy_data_dir, make_item_sync,
-    press_key, LOCAL_DW_ID,
+    press_key, LOCAL_DW_ID, PARTNER_DW_ID,
 };
 use jx2_app::keycodes::KeyCode as AppKeyCode;
 use jx2_app::GameSession;
@@ -16,7 +16,7 @@ use jx2_item::{ItemKey, ROOM_BAG, ROOM_EQUIP};
 use jx2_protocol::bishop::{route_to_faction, BishopRoleEntry, BISHOP_ROLE_ENTRY_SIZE};
 use jx2_protocol::{
     ItemGridCoord, ProtocolDispatcher, S2cAntiAddictionSync, S2cCountDownDialog, S2cGTaskNotify,
-    S2cItemSync, S2cNpcTagValueSync, S2cOpenUiSync, S2cPlayerShowChat, S2cSyncWorld,
+    S2cItemSync, S2cNpcTagValueSync, S2cOpenUiSync, S2cPlayerShowChat, S2cSyncWorld, S2cTeamSync,
     S2cUiNoticeSync, ServerPacket,
 };
 use jx2_screens::bishop_session::{RealmCatalog, RealmEntry, RealmRegion, ServerEndpoint};
@@ -27,8 +27,9 @@ use jx2_screens::connect_info::{
 };
 use jx2_screens::host::{
     bind_legacy_interactive_bar_widgets, prepare_legacy_interactive_bar_layout, ScreenHost,
-    LEGACY_ANTI_ENTHRALLMENT_HASH, LEGACY_CARRY_ALERT_HASH, LEGACY_EQUIP_REPAIR_ALERT_HASH,
-    LEGACY_INTERACTIVE_BAR_HASH,
+    LEGACY_ANTI_ENTHRALLMENT_HASH, LEGACY_CARRY_ALERT_HASH, LEGACY_COMPOSE_PROGRESS_HASH,
+    LEGACY_EQUIP_REPAIR_ALERT_HASH, LEGACY_INTERACTIVE_BAR_HASH, LEGACY_NOTICE_FUNC_ZONE_HASH,
+    LEGACY_PARTY_HUD_HASH, LEGACY_TOP_SCORE_HASH, LEGACY_XVX_3V3_HASH,
 };
 use jx2_screens::login::{LoginScreen, LEGACY_LOGIN_HASH, MAX_RECENT_REALMS};
 use jx2_screens::options::{
@@ -1052,4 +1053,325 @@ fn alert_huds_auto_align_reposition_at_1280x720() {
             "0x{hash:08x} Y must stay top-anchored at 1280x720"
         );
     }
+}
+
+fn fixed_party_cstr(buf: &mut Vec<u8>, text: &str, len: usize) {
+    let mut slot = vec![0u8; len];
+    let bytes = text.as_bytes();
+    let copy_len = bytes.len().min(len.saturating_sub(1));
+    slot[..copy_len].copy_from_slice(&bytes[..copy_len]);
+    buf.extend_from_slice(&slot);
+}
+
+fn two_member_party_snapshot() -> Vec<u8> {
+    let members = [
+        (LOCAL_DW_ID, 2u8, "ThanhLong"),
+        (PARTNER_DW_ID, 3u8, "KiemKhach"),
+    ];
+    let mut body = Vec::new();
+    body.extend_from_slice(&PARTNER_DW_ID.to_le_bytes());
+    body.extend_from_slice(&(members.len() as u32).to_le_bytes());
+    body.push(0);
+    for idx in 0..8 {
+        body.extend_from_slice(&members.get(idx).map_or(0, |m| m.0).to_le_bytes());
+    }
+    for _ in 0..3 {
+        for idx in 0..8 {
+            body.push(u8::from(idx < members.len()));
+        }
+    }
+    for idx in 0..8 {
+        body.push(members.get(idx).map_or(0, |m| m.1));
+    }
+    for (_, _, name) in members {
+        fixed_party_cstr(&mut body, name, 21);
+    }
+    let mut dispatcher = ProtocolDispatcher::new();
+    dispatcher
+        .encode_s2c(&ServerPacket::TeamSync(S2cTeamSync::new(5, body)))
+        .expect("encode S2cTeamSync")
+        .to_vec()
+}
+
+fn switch_notice_map(host: &mut ScreenHost, now_ms: &mut u32, map_id: u32) {
+    feed_world_s2c(
+        host,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: map_id,
+            region_id: 0,
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    for _ in 0..4 {
+        *now_ms += 16;
+        host.tick(*now_ms);
+        if host
+            .world_session()
+            .is_some_and(|s| s.sim.world.subworld.subworld_id == map_id)
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        host.world_session()
+            .expect("world session")
+            .sim
+            .world
+            .subworld
+            .subworld_id,
+        map_id,
+        "S2cSyncWorld must update local subworld_id to {map_id}"
+    );
+}
+
+#[test]
+fn world_entry_spawns_compose_and_notice_huds_without_hiding_party_hud() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    {
+        let session = h.host.world_session_mut().expect("world session");
+        assert!(session.feed_network_frame(&two_member_party_snapshot()));
+        let _ = session.drain_outbound_packets();
+    }
+    for _ in 0..2 {
+        h.now_ms += 16;
+        h.host.tick(h.now_ms);
+    }
+
+    let local_id = h
+        .host
+        .world_session()
+        .and_then(|s| s.sim.world.local_player.and_then(|k| s.sim.world.get(k)))
+        .map(|e| e.dw_id);
+    assert_eq!(local_id, Some(LOCAL_DW_ID));
+    assert!(h
+        .host
+        .world_session()
+        .expect("world session")
+        .has_party_hud_members(Some(LOCAL_DW_ID)));
+
+    for hash in [LEGACY_COMPOSE_PROGRESS_HASH, LEGACY_NOTICE_FUNC_ZONE_HASH] {
+        let screen = hud_screen(&h, hash);
+        assert_eq!(screen.layer, ScreenLayer::Hud, "0x{hash:08x} layer");
+        assert!(!screen.modal, "0x{hash:08x} must not be modal");
+        assert!(!screen.closable, "0x{hash:08x} must not be closable");
+        assert!(root_hidden(screen), "0x{hash:08x} must start hidden");
+    }
+    let party_hud = hud_screen(&h, LEGACY_PARTY_HUD_HASH);
+    assert!(
+        !root_hidden(party_hud),
+        "Party HUD root must stay visible with a 2-member party and persistent compose HUD"
+    );
+
+    press_key(&mut h.host, AppKeyCode::Escape, &mut h.now_ms, &metrics);
+    assert!(h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_SYSTEM_MENU_HASH));
+
+    h.host.return_to_login_from_world();
+    for hash in [LEGACY_COMPOSE_PROGRESS_HASH, LEGACY_NOTICE_FUNC_ZONE_HASH] {
+        assert!(!h.host.shell().screens().iter().any(|s| s.hash == hash));
+    }
+}
+
+#[test]
+fn compose_progress_shows_draws_mask_and_hides_out_of_range() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    h.host.set_compose_progress(3, 10, "");
+    {
+        let screen = hud_screen(&h, LEGACY_COMPOSE_PROGRESS_HASH);
+        assert!(!root_hidden(screen));
+        assert_eq!(
+            widget_text(screen, "txtLabel", "$Text").as_deref(),
+            Some("Hợp thành(30%)")
+        );
+    }
+
+    h.host.set_compose_progress(5, 10, "Chế tạo");
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    let bar_rect = {
+        let screen = hud_screen(&h, LEGACY_COMPOSE_PROGRESS_HASH);
+        assert!(!root_hidden(screen));
+        assert_eq!(
+            widget_text(screen, "txtLabel", "$Text").as_deref(),
+            Some("Chế tạo(50%)")
+        );
+        let bar_id = screen.tree.find("ProgressBar").expect("ProgressBar");
+        screen.tree.widget(bar_id).expect("bar widget").absolute
+    };
+
+    let draw = h.host.draw_list(h.now_ms, &metrics);
+    assert!(draw.texts().any(|t| t.text.as_ref() == "Chế tạo(50%)"));
+    let bar_id = hud_screen(&h, LEGACY_COMPOSE_PROGRESS_HASH)
+        .tree
+        .find("ProgressBar")
+        .expect("ProgressBar");
+    let mask_quad = draw
+        .quads()
+        .find(|q| {
+            q.widget == bar_id
+                && q.dst.x == bar_rect.x + bar_rect.width / 2
+                && q.dst.width == bar_rect.width - bar_rect.width / 2
+        })
+        .expect("compose progress mask quad emitted for unfilled half");
+    assert_eq!(
+        [mask_quad.tint[0], mask_quad.tint[1], mask_quad.tint[2]],
+        [128, 128, 0],
+        "lerped RGB at ratio=0.5 between (0,255,0) and (255,0,0)"
+    );
+
+    for (cur, max) in [(0, 10), (11, 10)] {
+        h.host.set_compose_progress(cur, max, "");
+        assert!(
+            root_hidden(hud_screen(&h, LEGACY_COMPOSE_PROGRESS_HASH)),
+            "({cur}, {max}) must hide compose progress root immediately"
+        );
+        h.now_ms += 16;
+        h.host.tick(h.now_ms);
+        assert!(
+            root_hidden(hud_screen(&h, LEGACY_COMPOSE_PROGRESS_HASH)),
+            "({cur}, {max}) must stay hidden after tick"
+        );
+    }
+}
+
+#[test]
+fn notice_func_zone_gates_buttons_by_map_id_and_dispatches_open() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    switch_notice_map(&mut h.host, &mut h.now_ms, 100);
+    assert_notice_state(&h, 100, None);
+    for (map_id, btn) in [
+        (8000, "Btn3V3"),
+        (6068, "Btn3V3"),
+        (6074, "BtnTongMelee"),
+        (6006, "BtnTianMenZhen"),
+        (8907, "BtnOneRoadBattle"),
+    ] {
+        switch_notice_map(&mut h.host, &mut h.now_ms, map_id);
+        assert_notice_state(&h, map_id, Some(btn));
+    }
+    switch_notice_map(&mut h.host, &mut h.now_ms, 100);
+    assert_notice_state(&h, 100, None);
+
+    switch_notice_map(&mut h.host, &mut h.now_ms, 8000);
+    assert_notice_state(&h, 8000, Some("Btn3V3"));
+    click_widget(
+        &mut h.host,
+        LEGACY_NOTICE_FUNC_ZONE_HASH,
+        "Btn3V3",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(
+        h.host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_XVX_3V3_HASH),
+        "Btn3V3 click must open LEGACY_XVX_3V3_HASH"
+    );
+
+    press_key(&mut h.host, AppKeyCode::Escape, &mut h.now_ms, &metrics);
+    assert!(
+        !h.host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_XVX_3V3_HASH),
+        "Escape must close Arena before clicking BtnOneRoadBattle"
+    );
+
+    switch_notice_map(&mut h.host, &mut h.now_ms, 8907);
+    assert_notice_state(&h, 8907, Some("BtnOneRoadBattle"));
+    click_widget(
+        &mut h.host,
+        LEGACY_NOTICE_FUNC_ZONE_HASH,
+        "BtnOneRoadBattle",
+        &mut h.now_ms,
+        &metrics,
+    );
+    assert!(
+        h.host
+            .shell()
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_TOP_SCORE_HASH),
+        "BtnOneRoadBattle click must open LEGACY_TOP_SCORE_HASH"
+    );
+}
+
+fn assert_notice_state(
+    h: &economy_legacy_common::LegacyEconomyHarness,
+    map_id: u32,
+    active: Option<&str>,
+) {
+    let screen = hud_screen(h, LEGACY_NOTICE_FUNC_ZONE_HASH);
+    assert_eq!(
+        !root_hidden(screen),
+        active.is_some(),
+        "map {map_id} notice zone root visibility"
+    );
+    for btn in [
+        "Btn3V3",
+        "BtnTongMelee",
+        "BtnTianMenZhen",
+        "BtnOneRoadBattle",
+    ] {
+        let show = active == Some(btn);
+        let flags = widget_flags(screen, btn);
+        assert_eq!(
+            !flags.contains(WidgetFlags::HIDDEN),
+            show,
+            "map {map_id} {btn} hidden mismatch"
+        );
+        assert_eq!(
+            flags.contains(WidgetFlags::INTERACTIVE),
+            show,
+            "map {map_id} {btn} interactive mismatch"
+        );
+    }
+}
+
+#[test]
+fn compose_and_notice_huds_auto_align_at_1280x720() {
+    let Some(data_dir) = legacy_data_dir() else {
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    let compose_before = root_rect(hud_screen(&h, LEGACY_COMPOSE_PROGRESS_HASH));
+    assert_eq!((compose_before.x, compose_before.y), (340, 500));
+    let notice_before = root_rect(hud_screen(&h, LEGACY_NOTICE_FUNC_ZONE_HASH));
+    assert_eq!((notice_before.x, notice_before.y), (575, 65));
+
+    h.host.handle_window_event(
+        &WindowEvent::Resized(PhysicalSize::new(1280, 720)),
+        h.now_ms,
+        &metrics,
+    );
+
+    let compose_rect = root_rect(hud_screen(&h, LEGACY_COMPOSE_PROGRESS_HASH));
+    assert_eq!((compose_rect.x, compose_rect.y), (580, 620));
+    let notice_rect = root_rect(hud_screen(&h, LEGACY_NOTICE_FUNC_ZONE_HASH));
+    assert_eq!((notice_rect.x, notice_rect.y), (1055, 65));
 }
