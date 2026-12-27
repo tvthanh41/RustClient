@@ -398,6 +398,7 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
         npc_dialog_panel::npc_msg_sel_layout(),
         npc_dialog_panel::npc_talk_info_layout(),
         npc_dialog_panel::get_string_layout(),
+        npc_dialog_panel::countdown_dialog_layout(),
         equip_shop_panel::equip_shop_panel_layout(),
     ];
     ParityHostStates::default_layouts(&mut docs);
@@ -1399,6 +1400,13 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
     if let Some(get_str) = load_optional_layout(archives, npc_dialog_panel::LEGACY_GET_STRING_HASH)
     {
         docs.push(npc_dialog_panel::prepare_legacy_get_string_layout(&get_str));
+    }
+    if let Some(countdown) =
+        load_optional_layout(archives, npc_dialog_panel::LEGACY_COUNTDOWN_DIALOG_HASH)
+    {
+        docs.push(npc_dialog_panel::prepare_legacy_countdown_layout(
+            &countdown,
+        ));
     }
     if let Some(trade_doc) = load_optional_layout(archives, trade::LEGACY_TRADE_PANEL_HASH) {
         docs.push(trade::prepare_legacy_trade_layout(&trade_doc));
@@ -9208,6 +9216,28 @@ impl ScreenHost {
                             }
                             _ => {}
                         }
+                        if !result.consumed && world.session.countdown_dialog_view().is_some() {
+                            let hit_choice = self
+                                .shell
+                                .screens()
+                                .iter()
+                                .rev()
+                                .find(|s| npc_dialog_panel::is_countdown_dialog_hash(s.hash))
+                                .and_then(|s| npc_dialog_panel::hit_countdown_button(s, pointer));
+                            if let Some(choice) = hit_choice {
+                                let _ = world.session.confirm_countdown_choice(choice);
+                                let _ = close_screen_by_hash(
+                                    &mut self.shell,
+                                    npc_dialog_panel::LEGACY_COUNTDOWN_DIALOG_HASH,
+                                );
+                                let _ = close_screen_by_hash(
+                                    &mut self.shell,
+                                    npc_dialog_panel::COUNTDOWN_DIALOG_HASH,
+                                );
+                                result.consumed = true;
+                                result.redraw = true;
+                            }
+                        }
                     }
                     if !result.consumed && !had_modal && !self.shell.has_modal() {
                         let party_hud_members = world.session.party_hud_members();
@@ -11057,6 +11087,8 @@ impl ScreenHost {
                     | guild::SCRIPT_GUILD_TAB_3
                     | npc_dialog_panel::SCRIPT_GET_STRING_OK
                     | npc_dialog_panel::SCRIPT_GET_STRING_CANCEL
+                    | npc_dialog_panel::SCRIPT_COUNTDOWN_FIRST
+                    | npc_dialog_panel::SCRIPT_COUNTDOWN_CLOSE
                     | world_huds::SCRIPT_INTERACTIVE_EXPAND
                     | world_huds::SCRIPT_INTERACTIVE_UNEXPAND
                     | world_huds::SCRIPT_INTERACTIVE_TRADE
@@ -11973,6 +12005,19 @@ impl ScreenHost {
                     );
                     let _ =
                         close_screen_by_hash(&mut self.shell, npc_dialog_panel::GET_STRING_HASH);
+                }
+                npc_dialog_panel::SCRIPT_COUNTDOWN_FIRST
+                | npc_dialog_panel::SCRIPT_COUNTDOWN_CLOSE => {
+                    let choice = u8::from(token == npc_dialog_panel::SCRIPT_COUNTDOWN_FIRST);
+                    let _ = world.session.confirm_countdown_choice(choice);
+                    let _ = close_screen_by_hash(
+                        &mut self.shell,
+                        npc_dialog_panel::LEGACY_COUNTDOWN_DIALOG_HASH,
+                    );
+                    let _ = close_screen_by_hash(
+                        &mut self.shell,
+                        npc_dialog_panel::COUNTDOWN_DIALOG_HASH,
+                    );
                 }
                 world_huds::SCRIPT_INTERACTIVE_EXPAND | world_huds::SCRIPT_INTERACTIVE_UNEXPAND => {
                     world.interactive_bar_expanded = token == world_huds::SCRIPT_INTERACTIVE_EXPAND;
@@ -13583,6 +13628,8 @@ impl ScreenHost {
                         npc_dialog_panel::draw_talk_info_overlay(screen, part, viewport);
                     } else if npc_dialog_panel::is_get_string_hash(screen.hash) {
                         npc_dialog_panel::draw_get_string_overlay(screen, part, viewport);
+                    } else if npc_dialog_panel::is_countdown_dialog_hash(screen.hash) {
+                        npc_dialog_panel::draw_countdown_dialog_overlay(screen, part, viewport);
                     } else {
                         self.draw_common_screen_overlay(screen, part, viewport);
                         world.parity.draw_screen_overlay(
@@ -15167,6 +15214,31 @@ fn sync_npc_dialog_panels_inner(
         world.last_common_input_prompt = None;
     }
 
+    let countdown_view = world.session.countdown_dialog_view().cloned();
+    if countdown_view.is_some() {
+        if !shell
+            .screens()
+            .iter()
+            .any(|s| npc_dialog_panel::is_countdown_dialog_hash(s.hash))
+        {
+            let _ = open_preferred_world_screen(
+                shell,
+                pak_source,
+                audio,
+                npc_dialog_panel::LEGACY_COUNTDOWN_DIALOG_HASH,
+                npc_dialog_panel::COUNTDOWN_DIALOG_HASH,
+                false,
+            );
+        }
+    } else {
+        let _ = close_screen_by_hash(shell, npc_dialog_panel::LEGACY_COUNTDOWN_DIALOG_HASH);
+        let _ = close_screen_by_hash(shell, npc_dialog_panel::COUNTDOWN_DIALOG_HASH);
+    }
+    npc_dialog_panel::sync_countdown_dialog_widgets(
+        shell,
+        countdown_view.as_ref(),
+        world.session.countdown_dialog_remaining_ms(),
+    );
     npc_dialog_panel::sync_npc_dialog_widgets(
         shell,
         dialog_view.as_ref(),

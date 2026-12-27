@@ -18,21 +18,20 @@ use crate::role_select::{prepend_panel_and_edit_backgrounds, prepend_panel_backg
 pub const NPC_MSG_SEL_HASH: u32 = 0x4A58_3528;
 pub const NPC_TALK_INFO_HASH: u32 = 0x4A58_3529;
 pub const GET_STRING_HASH: u32 = 0x4A58_352A;
-pub const COUNTDOWN_DIALOG_HASH: u32 = 0x4A58_352B;
+/// Headless fallback layout hash when `ui.pak` is not loaded (unique from `equip_shop_panel::EQUIP_SHOP_PANEL_HASH`).
+pub const COUNTDOWN_DIALOG_HASH: u32 = 0x4A58_352C;
 
 pub const LEGACY_NPC_MSG_SEL_HASH: u32 = 0xd7a9_5ff2;
 /// Cloned from `0x6c93_2e86` (`\ui\第三版\提示.ini`) so `LEGACY_PROMPT_HASH` stays
 /// exclusively owned by F4 inventory sort confirmation.
 pub const LEGACY_NPC_TALK_INFO_HASH: u32 = 0x6c93_2e88;
 pub const LEGACY_GET_STRING_HASH: u32 = 0x951c_85d8;
-/// Legacy `KUiCountDown` (`\ui\第三版\倒计时.ini`, `ui.pak`).
+/// Legacy `KUiCountDown` (`\ui\第三版\倒计时.ini`, `update_c.pak` shadowing `ui.pak`, `vt=0x0088c7a4`).
 pub const LEGACY_COUNTDOWN_DIALOG_HASH: u32 = 0x9d31_33c1;
 
 pub(crate) const SCRIPT_GET_STRING_OK: &str = "NpcGetStringOk()";
 pub(crate) const SCRIPT_GET_STRING_CANCEL: &str = "NpcGetStringCancel()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): route CountDownFirst()/CountDownClose() through ScreenHost script dispatch.
 pub(crate) const SCRIPT_COUNTDOWN_FIRST: &str = "CountDownFirst()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): route CountDownFirst()/CountDownClose() through ScreenHost script dispatch.
 pub(crate) const SCRIPT_COUNTDOWN_CLOSE: &str = "CountDownClose()";
 
 pub const fn is_npc_msg_sel_hash(hash: u32) -> bool {
@@ -47,7 +46,6 @@ pub const fn is_get_string_hash(hash: u32) -> bool {
     matches!(hash, GET_STRING_HASH | LEGACY_GET_STRING_HASH)
 }
 
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): route KUiCountDown screen lifecycle in ScreenHost.
 pub const fn is_countdown_dialog_hash(hash: u32) -> bool {
     matches!(hash, COUNTDOWN_DIALOG_HASH | LEGACY_COUNTDOWN_DIALOG_HASH)
 }
@@ -257,7 +255,6 @@ pub fn get_string_layout() -> LayoutDoc {
     parse_layout(GET_STRING_INI, GET_STRING_HASH)
 }
 
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): register countdown layout in ScreenHost.
 pub fn countdown_dialog_layout() -> LayoutDoc {
     parse_layout(COUNTDOWN_DIALOG_INI, COUNTDOWN_DIALOG_HASH)
 }
@@ -309,7 +306,6 @@ pub fn prepare_legacy_get_string_layout(layout: &LayoutDoc) -> LayoutDoc {
     doc
 }
 
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): load legacy \ui\第三版\倒计时.ini through ScreenHost.
 pub fn prepare_legacy_countdown_layout(layout: &LayoutDoc) -> LayoutDoc {
     let mut doc = layout.clone();
     doc.hash = LEGACY_COUNTDOWN_DIALOG_HASH;
@@ -318,6 +314,13 @@ pub fn prepare_legacy_countdown_layout(layout: &LayoutDoc) -> LayoutDoc {
         if sec.name.eq_ignore_ascii_case("Info") {
             sec.class = WndClass::WndText;
             sec.explicit.insert("._WndType", RawValue::text("WndText"));
+        } else if sec.name.eq_ignore_ascii_case("FirstBtn") {
+            // Shipped `\ui\第三版\倒计时.ini` omits `Script=`; inject so `DawnUiShell` dispatches on click.
+            sec.explicit
+                .insert("Script", RawValue::text(SCRIPT_COUNTDOWN_FIRST));
+        } else if sec.name.eq_ignore_ascii_case("BtnClose") {
+            sec.explicit
+                .insert("Script", RawValue::text(SCRIPT_COUNTDOWN_CLOSE));
         }
     }
     doc
@@ -976,7 +979,6 @@ pub fn sync_talk_portrait_widget(
     }
 }
 
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): sync countdown dialog widgets from NpcDialogState in ScreenHost.
 pub fn sync_countdown_dialog_widgets(
     shell: &mut DawnUiShell,
     countdown_view: Option<&CountDownDialogView>,
@@ -1031,7 +1033,6 @@ pub fn sync_countdown_dialog_widgets(
     }
 }
 
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): draw KUiCountDown background overlay in ScreenHost.
 pub fn draw_countdown_dialog_overlay(
     screen: &OpenScreen,
     part: &mut DrawList,
@@ -1046,7 +1047,6 @@ pub fn draw_countdown_dialog_overlay(
     );
 }
 
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): hit-test FirstBtn/BtnClose in ScreenHost KUiCountDown routing.
 pub fn hit_countdown_button(screen: &OpenScreen, cursor: PointI) -> Option<u8> {
     if !is_countdown_dialog_hash(screen.hash) {
         return None;
