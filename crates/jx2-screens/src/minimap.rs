@@ -9,20 +9,18 @@ use jx2_ui::{
 };
 use jx2_world::{EntityKey, EntityVisibility, NpcKind, VisibilityOutcome, WorldMpsCoord};
 
+use crate::host::trade::set_widget_visible;
 use crate::world_map::{push_traffic_and_hotspots, WorldMapHotspot};
 
 pub const LEGACY_MINIMAP_HASH: u32 = 0xa1b1_d57c;
 pub const LEGACY_TIME_SETTING_INI_HASH: u32 = 0x16b2_be43;
 pub(crate) const SCRIPT_MINIMAP_LARGE: &str = "MinimapLarge()";
 pub(crate) const SCRIPT_WORLD_MAP_OPEN: &str = "WorldMapOpen()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire minimap flag/despos/pan script handlers in ScreenHost.
 pub(crate) const SCRIPT_MINIMAP_FLAG: &str = "MinimapToggleFlag()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire minimap flag/despos/pan script handlers in ScreenHost.
 pub(crate) const SCRIPT_MINIMAP_DES_POS: &str = "MinimapToggleDesPos()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire minimap flag/despos/pan script handlers in ScreenHost.
 pub(crate) const SCRIPT_MINIMAP_PAN: &str = "MinimapTogglePan()";
+pub(crate) const MINIMAP_PAN_STEP_PX: i32 = 8;
 
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): store MinimapControlState on ScreenHost and apply pan/flag offsets.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct MinimapControlState {
     pub pan_offset_px: (i32, i32),
@@ -32,7 +30,6 @@ pub(crate) struct MinimapControlState {
     pub flag_mps: Option<(i32, i32)>,
 }
 
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire MinimapControlState transitions into ScreenHost.
 impl MinimapControlState {
     pub(crate) fn toggle_flag_mode(&mut self) -> bool {
         self.flag_mode = !self.flag_mode;
@@ -233,6 +230,7 @@ pub(crate) struct RadarMapOverlay<'a> {
     pub jpg_size: Option<(u32, u32)>,
     pub active_wor: Option<&'a WorFile>,
     pub lt_region: Option<(i32, i32)>,
+    pub pan_offset_px: (i32, i32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -340,6 +338,18 @@ pub(crate) fn compute_minimap_radar_crop(
     lt_region: Option<(i32, i32)>,
     jpg_size: (u32, u32),
 ) -> Option<RadarCrop> {
+    compute_minimap_radar_crop_with_pan(panel, local_mps, wor, lt_region, jpg_size, (0, 0))
+}
+
+/// Computes the minimap JPG crop shifted by `pan_offset_px` (`0x680080`/`0x67ff10`).
+pub(crate) fn compute_minimap_radar_crop_with_pan(
+    panel: RectI,
+    local_mps: (f32, f32),
+    wor: &WorFile,
+    lt_region: Option<(i32, i32)>,
+    jpg_size: (u32, u32),
+    pan_offset_px: (i32, i32),
+) -> Option<RadarCrop> {
     if panel.is_empty()
         || jpg_size.0 == 0
         || jpg_size.1 == 0
@@ -348,26 +358,21 @@ pub(crate) fn compute_minimap_radar_crop(
     {
         return None;
     }
-    let jpg_w = i32::try_from(jpg_size.0).ok()?;
-    let jpg_h = i32::try_from(jpg_size.1).ok()?;
+    let (jpg_w, jpg_h) = (
+        i32::try_from(jpg_size.0).ok()?,
+        i32::try_from(jpg_size.1).ok()?,
+    );
     let (origin_x, origin_y) = minimap_origin_mps(lt_region, wor);
-    let player_px_x =
-        ((f64::from(local_mps.0) - origin_x) * f64::from(MINIMAP_PX_PER_MPS_X)).round();
-    let player_px_y =
-        ((f64::from(local_mps.1) - origin_y) * f64::from(MINIMAP_PX_PER_MPS_Y)).round();
-    if !player_px_x.is_finite()
-        || !player_px_y.is_finite()
-        || player_px_x < f64::from(i32::MIN / 2)
-        || player_px_x > f64::from(i32::MAX / 2)
-        || player_px_y < f64::from(i32::MIN / 2)
-        || player_px_y > f64::from(i32::MAX / 2)
-    {
+    let px = ((f64::from(local_mps.0) - origin_x) * f64::from(MINIMAP_PX_PER_MPS_X)).round();
+    let py = ((f64::from(local_mps.1) - origin_y) * f64::from(MINIMAP_PX_PER_MPS_Y)).round();
+    let (lo, hi) = (f64::from(i32::MIN / 2), f64::from(i32::MAX / 2));
+    if !px.is_finite() || !py.is_finite() || !(lo..=hi).contains(&px) || !(lo..=hi).contains(&py) {
         return None;
     }
-
     let (src_x, src_w, dst_x) = if jpg_w >= panel.width {
         (
-            (player_px_x as i32)
+            (px as i32)
+                .saturating_add(pan_offset_px.0)
                 .saturating_sub(panel.width / 2)
                 .clamp(0, jpg_w - panel.width),
             panel.width,
@@ -378,7 +383,8 @@ pub(crate) fn compute_minimap_radar_crop(
     };
     let (src_y, src_h, dst_y) = if jpg_h >= panel.height {
         (
-            (player_px_y as i32)
+            (py as i32)
+                .saturating_add(pan_offset_px.1)
                 .saturating_sub(panel.height / 2)
                 .clamp(0, jpg_h - panel.height),
             panel.height,
@@ -387,12 +393,31 @@ pub(crate) fn compute_minimap_radar_crop(
     } else {
         (0, jpg_h, panel.y + (panel.height - jpg_h) / 2)
     };
-    let src = RectI::new(src_x, src_y, src_w, src_h);
-    let dst = RectI::new(dst_x, dst_y, src_w, src_h).intersect(&panel);
-    if src.is_empty() || dst.is_empty() {
-        return None;
+    let (src, dst) = (
+        RectI::new(src_x, src_y, src_w, src_h),
+        RectI::new(dst_x, dst_y, src_w, src_h).intersect(&panel),
+    );
+    (!src.is_empty() && !dst.is_empty()).then_some(RadarCrop { src, dst })
+}
+
+/// Syncs `txtFlagPos` (`0x6826a9..0x6826e7`) and compact-vs-expanded chrome (`0x67fdd0`) on `0xa1b1d57c`/`0x7d4f1e51`.
+pub(crate) fn sync_minimap_control_chrome(
+    screen: &mut OpenScreen,
+    ctrl: &MinimapControlState,
+    has_flag_pos: bool,
+) {
+    set_widget_visible(screen, "txtFlagPos", ctrl.flag_mode || has_flag_pos);
+    set_widget_visible(screen, "btnPandMap", !ctrl.pan_enabled);
+    set_widget_visible(screen, "btnExpandMap", ctrl.pan_enabled);
+    for btn in ["btnFlag", "btnDesPos", "btnWorldMap"] {
+        set_widget_visible(screen, btn, !ctrl.pan_enabled);
     }
-    Some(RadarCrop { src, dst })
+    if screen.hash == LEGACY_MINIMAP_HASH {
+        set_widget_visible(screen, "btnLargeMap", !ctrl.pan_enabled);
+    }
+    if screen.hash == crate::world_map::LEGACY_REGIONAL_MAP_HASH {
+        set_widget_visible(screen, "btnSmallMap", !ctrl.pan_enabled);
+    }
 }
 
 pub(crate) fn wor_mps_bounds(wor: &WorFile) -> Option<((i32, i32), (i32, i32))> {
@@ -610,13 +635,15 @@ pub(crate) fn bind_legacy_minimap_widgets(
         ("btnFlag", SCRIPT_MINIMAP_FLAG),
         ("btnDesPos", SCRIPT_MINIMAP_DES_POS),
         ("btnPandMap", SCRIPT_MINIMAP_PAN),
+        ("btnExpandMap", SCRIPT_MINIMAP_PAN),
     ] {
         set_widget_button(screen, btn, Some(script));
     }
     hide_exact_case_widgets(screen, "BtnFlag");
-    for hidden in ["ImgPosBar", "ImgHideBtnBar", "btnExpandMap", "Arrow"] {
+    for hidden in ["ImgPosBar", "ImgHideBtnBar", "Arrow"] {
         hide_widget(screen, hidden);
     }
+    set_widget_visible(screen, "btnExpandMap", false);
     strip_missing_sprites(screen, sprite_exists);
 }
 
@@ -671,9 +698,14 @@ pub(crate) fn draw_legacy_minimap_overlay(
         radar.active_wor,
         minimap_player_position(session),
     ) {
-        if let Some(crop) =
-            compute_minimap_radar_crop(panel, local_mps, wor, radar.lt_region, jpg_size)
-        {
+        if let Some(crop) = compute_minimap_radar_crop_with_pan(
+            panel,
+            local_mps,
+            wor,
+            radar.lt_region,
+            jpg_size,
+            radar.pan_offset_px,
+        ) {
             overlay.items.push(DrawItem::Quad(UiQuad {
                 widget: MINIMAP_DRAW_TAG,
                 key: SpriteKey::new(jpg_hash, 0),
@@ -1232,5 +1264,101 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn pan_crop_and_minimap_control_chrome_toggle_expected_widgets() {
+        let panel = RectI::new(653, 41, 127, 127);
+        let wor = test_wor(10, 20, 200, 200);
+        let jpg_size = (1184, 672);
+        let origin = minimap_origin_mps(None, &wor);
+        let local = (
+            origin.0 as f32 + 500.0 * 16.0,
+            origin.1 as f32 + 500.0 * 32.0,
+        );
+
+        let base = compute_minimap_radar_crop_with_pan(panel, local, &wor, None, jpg_size, (0, 0))
+            .expect("base crop");
+        let shifted =
+            compute_minimap_radar_crop_with_pan(panel, local, &wor, None, jpg_size, (8, -8))
+                .expect("panned crop");
+        assert_eq!(shifted.src.x - base.src.x, 8);
+        assert_eq!(shifted.src.y - base.src.y, -8);
+
+        let near_tl = (origin.0 as f32 + 10.0 * 16.0, origin.1 as f32 + 10.0 * 32.0);
+        let clamped_lo = compute_minimap_radar_crop_with_pan(
+            panel,
+            near_tl,
+            &wor,
+            None,
+            jpg_size,
+            (-1000, -1000),
+        )
+        .expect("clamped top-left");
+        assert_eq!((clamped_lo.src.x, clamped_lo.src.y), (0, 0));
+
+        let near_br = (
+            origin.0 as f32 + 1100.0 * 16.0,
+            origin.1 as f32 + 650.0 * 32.0,
+        );
+        let clamped_hi =
+            compute_minimap_radar_crop_with_pan(panel, near_br, &wor, None, jpg_size, (1000, 1000))
+                .expect("clamped bottom-right");
+        assert_eq!(
+            (clamped_hi.src.x, clamped_hi.src.y),
+            (
+                jpg_size.0 as i32 - panel.width,
+                jpg_size.1 as i32 - panel.height
+            )
+        );
+
+        let doc = jx2_ui::parse_layout(
+            b"[wndMain]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=200\nHeight=200\n\
+              [txtFlagPos]\n._WndType=WndText\n._Parent=wndMain\n\
+              [btnFlag]\n._WndType=WndButton\n._Parent=wndMain\n\
+              [btnDesPos]\n._WndType=WndButton\n._Parent=wndMain\n\
+              [btnWorldMap]\n._WndType=WndButton\n._Parent=wndMain\n\
+              [btnLargeMap]\n._WndType=WndButton\n._Parent=wndMain\n\
+              [btnPandMap]\n._WndType=WndButton\n._Parent=wndMain\n\
+              [btnExpandMap]\n._WndType=WndButton\n._Parent=wndMain\n",
+            LEGACY_MINIMAP_HASH,
+        );
+        let mut shell = jx2_ui::DawnUiShell::new(
+            jx2_ui::LayoutLoader::from_docs(vec![doc]),
+            (800, 600),
+            Box::new(jx2_ui::widgets::MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_MINIMAP_HASH));
+        let screen = &mut shell.screens_mut()[0];
+        bind_legacy_minimap_widgets(screen, |_| true);
+
+        let visible = |s: &OpenScreen, name: &str| {
+            let id = s.tree.find(name).unwrap();
+            !s.tree
+                .widget(id)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN)
+        };
+        let mut ctrl = MinimapControlState::default();
+        sync_minimap_control_chrome(screen, &ctrl, false);
+        assert!(!visible(screen, "txtFlagPos"));
+        assert!(!visible(screen, "btnExpandMap"));
+        assert!(visible(screen, "btnPandMap"));
+
+        ctrl.toggle_flag_mode();
+        sync_minimap_control_chrome(screen, &ctrl, false);
+        assert!(visible(screen, "txtFlagPos"));
+
+        ctrl.toggle_flag_mode();
+        sync_minimap_control_chrome(screen, &ctrl, true);
+        assert!(visible(screen, "txtFlagPos"));
+
+        ctrl.toggle_pan();
+        sync_minimap_control_chrome(screen, &ctrl, false);
+        assert!(!visible(screen, "txtFlagPos"));
+        assert!(!visible(screen, "btnPandMap"));
+        assert!(!visible(screen, "btnFlag"));
+        assert!(visible(screen, "btnExpandMap"));
     }
 }

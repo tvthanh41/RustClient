@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 163 | 111 | 0 | 52 |
+| 163 | 112 | 0 | 51 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -158,7 +158,7 @@
 | [TASK-15-44-04](Task-15-44-04.md) | Implement PAK-Backed KUiPopFrame (`0x3c63d8e0`) & KUiLargeMsg (`0x75dd6f86`) Table Consumers (`Origin: R-13`) | [ ] Planned | [TASK-15-41-02](Task-15-41-02.md), [TASK-15-44-02](Task-15-44-02.md), [TASK-16-09-02](../FEAT-16/Task-16-09-02.md) |
 | [TASK-15-45-01](Task-15-45-01.md) | Wire WorldSearchCatalog, All-118 map_links.ini Sections & WorldMapSearchState on KUiWorldmap (`Origin: R-14`) | [x] Completed | [TASK-12-07-01](../FEAT-12/Task-12-07-01.md) |
 | [TASK-15-45-02](Task-15-45-02.md) | Render & Hit-Test MapTrafficEntry, Regional map_links Hotspots & KUiWorldmapButton Tooltips (`Origin: R-14`) | [x] Completed | [TASK-15-45-01](Task-15-45-01.md) |
-| [TASK-15-45-03](Task-15-45-03.md) | Wire MinimapControlState, 8 Orphaned Map Scripts & PAK-Backed KUiInputPos (0xbbf575a6) (`Origin: R-14`) | [ ] Planned | [TASK-15-45-02](Task-15-45-02.md) |
+| [TASK-15-45-03](Task-15-45-03.md) | Wire MinimapControlState, 8 Orphaned Map Scripts & PAK-Backed KUiInputPos (0xbbf575a6) (`Origin: R-14`) | [x] Completed | [TASK-15-45-02](Task-15-45-02.md) |
 | [TASK-15-46-01](Task-15-46-01.md) | Upgrade `RolePreviewRenderer` (Weapons, Mount, Cosmetics, `[3DEffect]`, `ActionSelected`) & Live F3 Tab 0 Equipment Sync (`Origin: R-15B`) | [ ] Planned | [TASK-07-11-02](../FEAT-07/Task-07-11-02.md), [TASK-07-11-03](../FEAT-07/Task-07-11-03.md), [TASK-07-11-04](../FEAT-07/Task-07-11-04.md) |
 | [TASK-15-46-02](Task-15-46-02.md) | Migrate F3 Tab 0 to `KWndNpcView` (`set_model_view`) & Wire F3 Tab 2 `TabPage_2_PetView` 3D Preview (`Origin: R-15B`) | [ ] Planned | [TASK-10-19-02](../FEAT-10/Task-10-19-02.md), [TASK-15-41-02](Task-15-41-02.md), [TASK-15-46-01](Task-15-46-01.md) |
 | [TASK-15-46-03](Task-15-46-03.md) | Wire `KUiIbPreview` (`0xe497f5d8`) 3D Try-On & Generic `KWndModel` / `KWndModel_Dice` / `KWndEffect` Preview Bindings (`Origin: R-15B`) | [ ] Planned | [TASK-15-26-02](Task-15-26-02.md), [TASK-15-46-02](Task-15-46-02.md) |

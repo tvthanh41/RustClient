@@ -20,17 +20,14 @@ use crate::minimap::{
 
 pub const LEGACY_REGIONAL_MAP_HASH: u32 = 0x7d4f_1e51;
 pub const LEGACY_WORLD_MAP_HASH: u32 = 0xbeade0c7;
+pub const LEGACY_INPUT_POS_HASH: u32 = 0xbbf5_75a6;
+pub(crate) const SCRIPT_INPUT_POS_OK: &str = "InputPosConfirm()";
 pub(crate) const SCRIPT_MINIMAP_SMALL: &str = "MinimapSmall()";
 pub(crate) const SCRIPT_WORLD_MAP_CLOSE: &str = "WorldMapClose()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): route regional arrow pan scripts through ScreenHost.
 pub(crate) const SCRIPT_REGIONAL_PAN_UP: &str = "RegionalMapPanUp()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): route regional arrow pan scripts through ScreenHost.
 pub(crate) const SCRIPT_REGIONAL_PAN_DOWN: &str = "RegionalMapPanDown()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): route regional arrow pan scripts through ScreenHost.
 pub(crate) const SCRIPT_REGIONAL_PAN_LEFT: &str = "RegionalMapPanLeft()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): route regional arrow pan scripts through ScreenHost.
 pub(crate) const SCRIPT_REGIONAL_PAN_RIGHT: &str = "RegionalMapPanRight()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): route KUiInputPos open script through ScreenHost.
 pub(crate) const SCRIPT_WORLD_MAP_INPUT_POS: &str = "WorldMapInputPos()";
 pub(crate) const SCRIPT_WORLD_MAP_OPTIONS: &str = "WorldMapToggleOptions()";
 pub(crate) const SCRIPT_WORLD_MAP_OPTION_1: &str = "WorldMapOption1()";
@@ -119,6 +116,7 @@ pub(crate) fn bind_legacy_regional_map_widgets(
         ("btnFlag", SCRIPT_MINIMAP_FLAG),
         ("btnDesPos", SCRIPT_MINIMAP_DES_POS),
         ("btnPandMap", SCRIPT_MINIMAP_PAN),
+        ("btnExpandMap", SCRIPT_MINIMAP_PAN),
     ] {
         set_widget_button(screen, btn, Some(script));
     }
@@ -126,7 +124,6 @@ pub(crate) fn bind_legacy_regional_map_widgets(
     for hidden in [
         "ImgPosBar",
         "ImgHideBtnBar",
-        "btnExpandMap",
         "btnLargeMap",
         "Arrow",
         "ArrowSpeed",
@@ -134,6 +131,7 @@ pub(crate) fn bind_legacy_regional_map_widgets(
     ] {
         hide_widget(screen, hidden);
     }
+    set_widget_visible(screen, "btnExpandMap", false);
     strip_missing_sprites(screen, sprite_exists);
 }
 
@@ -486,7 +484,6 @@ pub(crate) fn parse_all_map_links_ini(bytes: &[u8]) -> BTreeMap<u16, Vec<WorldMa
         .collect()
 }
 
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire KUiInputPos coordinate prompt state into ScreenHost.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct InputPosModalState {
     pub open: bool,
@@ -495,7 +492,6 @@ pub(crate) struct InputPosModalState {
     pub y_text: String,
 }
 
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire KUiInputPos coordinate prompt actions into ScreenHost.
 impl InputPosModalState {
     pub(crate) fn open_for_map(&mut self, map_id: u16) {
         self.open = true;
@@ -976,6 +972,19 @@ pub(crate) fn draw_legacy_regional_map_overlay(
         (radar.jpg_hash, radar.jpg_size, radar.active_wor)
     {
         if jpg_w > 0 && jpg_h > 0 && wor.region_width() > 0 && wor.region_height() > 0 {
+            let src = if radar.pan_offset_px != (0, 0) {
+                let sw = panel.width.min(jpg_w as i32).max(1);
+                let sh = panel.height.min(jpg_h as i32).max(1);
+                let sx = ((jpg_w as i32 - sw) / 2)
+                    .saturating_add(radar.pan_offset_px.0)
+                    .clamp(0, jpg_w as i32 - sw);
+                let sy = ((jpg_h as i32 - sh) / 2)
+                    .saturating_add(radar.pan_offset_px.1)
+                    .clamp(0, jpg_h as i32 - sh);
+                Some(RectI::new(sx, sy, sw, sh))
+            } else {
+                None
+            };
             radar_overlay.items.push(DrawItem::Quad(UiQuad {
                 widget: WORLD_MAP_DRAW_TAG,
                 key: SpriteKey::new(jpg_hash, 0),
@@ -983,7 +992,7 @@ pub(crate) fn draw_legacy_regional_map_overlay(
                 tint: [255, 255, 255, 255],
                 scissor: panel,
                 stretch: true,
-                src: None,
+                src,
             }));
             radar_overlay.stats.quads += 1;
             jpg_bounds = minimap_jpg_mps_bounds(radar.lt_region, Some(wor), (jpg_w, jpg_h));
@@ -1027,6 +1036,67 @@ fn push_quad(list: &mut DrawList, dst: RectI, panel: RectI, tint: [u8; 4]) {
         src: None,
     }));
     list.stats.quads += 1;
+}
+
+/// Normalizes `KUiInputPos` (`\ui\第三版\坐标输入框.ini`, `0xbbf575a6`, `WndProc 0x75b280`):
+/// reparents unlinked children to `Main` and gives zero-height `editX`/`editY` a `14`px height.
+pub(crate) fn prepare_legacy_input_pos_layout(layout: &LayoutDoc) -> LayoutDoc {
+    let mut doc = layout.clone();
+    doc.hash = LEGACY_INPUT_POS_HASH;
+    reparent_unlinked_to_root(&mut doc, "Main");
+    for sec in &mut doc.sections {
+        if sec.name.eq_ignore_ascii_case("editX") || sec.name.eq_ignore_ascii_case("editY") {
+            let h = RawValue::raw(b"14".to_vec());
+            sec.explicit.insert("Height", h.clone());
+            if let Some(res) = sec.resolved.as_mut() {
+                res.insert("Height", h);
+            }
+        }
+    }
+    doc
+}
+
+/// Promotes `editX`/`editY` on `0xbbf575a6` from `WndText` to interactive `WndEdit` and binds `btnOk`.
+pub(crate) fn bind_legacy_input_pos_widgets(
+    screen: &mut OpenScreen,
+    sprite_exists: impl FnMut(u32) -> bool,
+) {
+    if screen.hash != LEGACY_INPUT_POS_HASH {
+        return;
+    }
+    for name in ["editX", "editY"] {
+        if let Some(w) = screen
+            .tree
+            .find(name)
+            .and_then(|id| screen.tree.widget_mut(id))
+        {
+            w.class = WndClass::WndEdit;
+            w.flags.insert(WidgetFlags::INTERACTIVE);
+            w.flags.remove(WidgetFlags::HIDDEN | WidgetFlags::DUMMY);
+        }
+    }
+    set_widget_button(screen, "btnOk", Some(SCRIPT_INPUT_POS_OK));
+    strip_missing_sprites(screen, sprite_exists);
+}
+
+pub(crate) fn sync_input_pos_widgets(screen: &mut OpenScreen, state: &InputPosModalState) {
+    if screen.hash != LEGACY_INPUT_POS_HASH {
+        return;
+    }
+    set_edit_text(screen, "editX", &state.x_text);
+    set_edit_text(screen, "editY", &state.y_text);
+}
+
+pub(crate) fn poll_input_pos_edits(screen: &OpenScreen, state: &mut InputPosModalState) {
+    if screen.hash != LEGACY_INPUT_POS_HASH {
+        return;
+    }
+    if let Some(id) = screen.tree.find("editX") {
+        state.x_text = screen.edit_value(id);
+    }
+    if let Some(id) = screen.tree.find("editY") {
+        state.y_text = screen.edit_value(id);
+    }
 }
 
 #[cfg(test)]
@@ -1307,6 +1377,44 @@ mod tests {
                 PointI::new(220, 72)
             ),
             Some((506, "City506".to_string()))
+        );
+    }
+
+    #[test]
+    fn input_pos_layout_prep_and_binding_promote_edits_to_wndedit() {
+        let raw = jx2_ui::parse_layout(
+            b"[Main]\n._WndType=WndImage\nLeft=676\nTop=170\nWidth=124\nHeight=18\n\
+              [editX]\n._WndType=WndText\nLeft=15\nTop=2\nWidth=30\nHeight=0\n\
+              [editY]\n._WndType=WndText\nLeft=76\nTop=2\nWidth=30\nHeight=0\n\
+              [btnOk]\n._WndType=WndButton\nLeft=103\nTop=1\nWidth=22\nHeight=15\n",
+            0x1234_5678,
+        );
+        let prepared = prepare_legacy_input_pos_layout(&raw);
+        assert_eq!(prepared.hash, LEGACY_INPUT_POS_HASH);
+        let mut shell = jx2_ui::DawnUiShell::new(
+            jx2_ui::LayoutLoader::from_docs(vec![prepared]),
+            (800, 600),
+            Box::new(jx2_ui::widgets::MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_INPUT_POS_HASH));
+        let screen = &mut shell.screens_mut()[0];
+        bind_legacy_input_pos_widgets(screen, |_| true);
+
+        for name in ["editX", "editY"] {
+            let id = screen.tree.find(name).unwrap();
+            let w = screen.tree.widget(id).unwrap();
+            assert_eq!(w.class, WndClass::WndEdit);
+            assert_eq!(w.absolute.height, 14);
+            assert!(w.flags.contains(WidgetFlags::INTERACTIVE));
+        }
+        let ok_id = screen.tree.find("btnOk").unwrap();
+        assert_eq!(
+            screen
+                .tree
+                .widget(ok_id)
+                .and_then(|w| w.props.get_text("Script"))
+                .as_deref(),
+            Some(SCRIPT_INPUT_POS_OK)
         );
     }
 }
