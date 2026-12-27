@@ -271,31 +271,34 @@ impl NpcDialogState {
         self.countdown.as_ref()
     }
 
-    /// Returns remaining milliseconds for an active `S2C 0x7c` countdown dialog.
+    /// Returns remaining milliseconds for an active `S2C 0x7c` countdown dialog (`duration_or_flag` in seconds, `0x006558c0`).
+    /// See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §6.
     #[must_use]
-    #[allow(dead_code)] // TODO(FEAT-23-STAGE2): surface remaining_ms in GameSession / ScreenHost
     pub fn remaining_ms(&self) -> Option<u64> {
         let view = self.countdown.as_ref()?;
         let total_ms = u64::from(view.duration_or_flag).saturating_mul(1000);
         Some(total_ms.saturating_sub(self.countdown_elapsed_ms))
     }
 
-    /// Advances the active countdown timer and auto-submits choice `0` (`BtnClose`/timeout) on expiry.
-    #[allow(dead_code)] // TODO(FEAT-23-STAGE2): drive from GameSession::tick
-    pub fn tick_countdown(&mut self, dt_ms: u64) -> Option<ClientPacket> {
-        let total_ms = u64::from(self.countdown.as_ref()?.duration_or_flag).saturating_mul(1000);
+    /// Advances the active countdown timer; on expiry closes locally with 0 C2S bytes (`0x006555c0(0)`).
+    pub fn tick_countdown(&mut self, dt_ms: u64) -> bool {
+        let Some(view) = self.countdown.as_ref() else {
+            return false;
+        };
+        let total_ms = u64::from(view.duration_or_flag).saturating_mul(1000);
         if total_ms == 0 {
-            return None;
+            return false;
         }
         self.countdown_elapsed_ms = self.countdown_elapsed_ms.saturating_add(dt_ms);
         if self.countdown_elapsed_ms >= total_ms {
-            return self.confirm_countdown_choice(0);
+            self.countdown = None;
+            self.countdown_elapsed_ms = 0;
+            return true;
         }
-        None
+        false
     }
 
-    /// Confirms an option (`1` = `FirstBtn`, `0` = `BtnClose`/timeout) on `S2C 0x7c`, emitting `C2S 0x53`.
-    #[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire into GameSession::select_countdown_choice
+    /// Confirms `FirstBtn` (`choice = 1`) or `BtnClose` (`choice = 0`) once, emitting 6-byte `C2S 0x53` (`0x0041b164`).
     pub fn confirm_countdown_choice(&mut self, choice: u8) -> Option<ClientPacket> {
         let view = self.countdown.take()?;
         self.countdown_elapsed_ms = 0;
@@ -306,7 +309,6 @@ impl NpcDialogState {
     }
 
     /// Cancels an active countdown dialog locally with zero C2S bytes.
-    #[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire into GameSession::cancel_dialog_local
     pub fn cancel_countdown_local(&mut self) {
         self.countdown = None;
         self.countdown_elapsed_ms = 0;
@@ -462,8 +464,7 @@ impl NpcDialogState {
     /// Closes active dialogue and countdown views locally with zero C2S packets (`0x0070c290`).
     pub fn close_local(&mut self) {
         self.active = None;
-        self.countdown = None;
-        self.countdown_elapsed_ms = 0;
+        self.cancel_countdown_local();
     }
 
     /// Clears all dialogue state including `last_talk_npc_id` (on map change, death, or role reset).
@@ -491,22 +492,16 @@ mod tests {
         state.on_countdown_dialog(&pkt);
         assert_eq!(state.remaining_ms(), Some(5_000));
 
-        assert_eq!(state.tick_countdown(2_000), None);
+        assert!(!state.tick_countdown(2_000));
         assert_eq!(state.remaining_ms(), Some(3_000));
 
-        // Expiry emits choice = 0 (timeout/BtnClose).
-        let timeout_pkt = state.tick_countdown(3_000).expect("timeout emits C2S 0x53");
-        assert_eq!(
-            timeout_pkt,
-            ClientPacket::CountDownChoice(C2sCountDownChoice {
-                choice: 0,
-                param: 0x1234_5678,
-            })
-        );
+        // Expiry closes locally with 0 C2S bytes.
+        assert!(state.tick_countdown(3_000));
         assert!(state.countdown_view().is_none());
         assert_eq!(state.remaining_ms(), None);
+        assert_eq!(state.confirm_countdown_choice(1), None);
 
-        // Explicit choice = 1 (FirstBtn).
+        // Explicit choice = 1 (FirstBtn) once.
         state.on_countdown_dialog(&pkt);
         let choice_pkt = state
             .confirm_countdown_choice(1)
@@ -519,11 +514,38 @@ mod tests {
             })
         );
         assert!(state.countdown_view().is_none());
+        assert_eq!(state.confirm_countdown_choice(0), None);
+
+        // Explicit choice = 0 (BtnClose) once.
+        state.on_countdown_dialog(&pkt);
+        let close_pkt = state
+            .confirm_countdown_choice(0)
+            .expect("close emits C2S 0x53");
+        assert_eq!(
+            close_pkt,
+            ClientPacket::CountDownChoice(C2sCountDownChoice {
+                choice: 0,
+                param: 0x1234_5678,
+            })
+        );
+        assert_eq!(state.confirm_countdown_choice(0), None);
+
+        // duration_or_flag == 0 never auto-expires.
+        let zero_pkt = S2cCountDownDialog::new(
+            0,
+            0x1234_5678,
+            "Infinite?",
+            vec!["Yes".to_string(), "No".to_string()],
+        );
+        state.on_countdown_dialog(&zero_pkt);
+        assert!(!state.tick_countdown(10_000));
+        assert!(state.countdown_view().is_some());
 
         // Local cancel clears with 0 packets.
         state.on_countdown_dialog(&pkt);
         state.cancel_countdown_local();
         assert!(state.countdown_view().is_none());
+        assert_eq!(state.remaining_ms(), None);
     }
 
     #[test]

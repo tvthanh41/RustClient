@@ -3,8 +3,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
-use jx2_protocol::{C2sCountDownChoice, S2cServerGateMessageSync};
+use jx2_app::{GameSession, ParityS2cEvent};
+use jx2_protocol::S2cServerGateMessageSync;
 use jx2_text::tcvn3_to_utf8;
 use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
@@ -91,15 +91,9 @@ pub(crate) struct AlertsUiState {
     pub(crate) repair_alert_active: bool,
     pub(crate) follow_target_id: Option<u32>,
     pub(crate) follow_target_name: String,
-    pub(crate) countdown_remaining_ms: u32,
-    pub(crate) active_countdown_callback: Option<u32>,
-    pub(crate) handled_countdown_callback: Option<u32>,
-    pub(crate) countdown_question: String,
-    pub(crate) countdown_options: Vec<String>,
     pub(crate) anti_addiction_kind: u32,
     pub(crate) anti_addiction_value_lo: u32,
     pub(crate) anti_addiction_value_hi: u32,
-    pub(crate) last_tick_ms: Option<u32>,
     pub(crate) message: String,
 }
 
@@ -124,15 +118,6 @@ impl AlertsUiState {
             .collect();
         for id in ids {
             let _ = shell.close(id);
-        }
-    }
-
-    fn unhandled_countdown_callback(&self, session: &GameSession) -> Option<u32> {
-        if let Some(view) = session.countdown_dialog_view() {
-            (self.handled_countdown_callback != Some(view.callback_id)).then_some(view.callback_id)
-        } else {
-            self.active_countdown_callback
-                .filter(|cb_id| self.handled_countdown_callback != Some(*cb_id))
         }
     }
 
@@ -203,17 +188,7 @@ impl ParityScreenModule for AlertsUiState {
         match token.as_str() {
             SCRIPT_ALERTS_CLOSE => {
                 if self.active_kind == AlertKind::CountDown {
-                    if let Some(cb_id) = self.unhandled_countdown_callback(ctx.session) {
-                        ctx.session.send_count_down_choice(C2sCountDownChoice {
-                            choice: 0,
-                            param: cb_id,
-                        });
-                        self.handled_countdown_callback = Some(cb_id);
-                    }
-                    self.active_countdown_callback = None;
-                    self.countdown_remaining_ms = 0;
-                    self.countdown_question.clear();
-                    self.countdown_options.clear();
+                    let _ = ctx.session.confirm_countdown_choice(0);
                 }
                 self.close_screens(ctx.shell);
                 true
@@ -240,16 +215,7 @@ impl ParityScreenModule for AlertsUiState {
                 } else {
                     1
                 };
-                if let Some(cb_id) = self.unhandled_countdown_callback(ctx.session) {
-                    ctx.session.send_count_down_choice(C2sCountDownChoice {
-                        choice,
-                        param: cb_id,
-                    });
-                    self.handled_countdown_callback = Some(cb_id);
-                    self.active_countdown_callback = None;
-                    self.countdown_remaining_ms = 0;
-                    self.countdown_question.clear();
-                    self.countdown_options.clear();
+                if ctx.session.confirm_countdown_choice(choice) {
                     self.message = format!("Đã gửi lựa chọn đếm ngược #{choice}.");
                     self.close_screens(ctx.shell);
                 } else {
@@ -258,22 +224,11 @@ impl ParityScreenModule for AlertsUiState {
                 true
             }
             SCRIPT_ALERTS_COUNTDOWN_START => {
-                if let Some(cb_id) = self.unhandled_countdown_callback(ctx.session) {
-                    ctx.session.send_count_down_choice(C2sCountDownChoice {
-                        choice: 1,
-                        param: cb_id,
-                    });
-                    self.handled_countdown_callback = Some(cb_id);
-                    self.active_countdown_callback = None;
-                    self.countdown_remaining_ms = 0;
-                    self.countdown_question.clear();
-                    self.countdown_options.clear();
+                if ctx.session.confirm_countdown_choice(1) {
                     self.message = "Đã xác nhận lựa chọn đếm ngược.".into();
+                    self.close_screens(ctx.shell);
                 } else {
-                    self.active_kind = AlertKind::CountDown;
-                    self.countdown_remaining_ms = 5_000;
-                    self.last_tick_ms = Some(ctx.now_ms);
-                    self.message = "Đang đếm ngược 5 giây...".into();
+                    self.message = "Không có hộp thoại đếm ngược đang hoạt động.".into();
                 }
                 true
             }
@@ -281,7 +236,7 @@ impl ParityScreenModule for AlertsUiState {
         }
     }
 
-    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, _ctx: &mut ParityModuleCtx<'_>) -> bool {
+    fn on_parity_s2c(&mut self, event: &ParityS2cEvent, ctx: &mut ParityModuleCtx<'_>) -> bool {
         match event {
             // `z_unpacked.exe`: S2C 0x8d (`0x004ed6d0 -> 0x005a6d50`) only stores `(kind, lo, hi)` on the
             // local player; `KUiAntiEnthrallment::Breathe` (`0x00678b00`) never opens a modal dialog.
@@ -299,7 +254,7 @@ impl ParityScreenModule for AlertsUiState {
                     .unwrap_or(p.data_16.len());
                 let raw_text = tcvn3_to_utf8(&p.data_16[..nul_pos]);
                 let trimmed = raw_text.trim();
-                if self.active_countdown_callback.is_none() {
+                if ctx.session.countdown_dialog_view().is_none() {
                     self.active_kind = AlertKind::Notice;
                     self.message = if trimmed.is_empty() {
                         format!("Thông báo lớn (p1={}, p2={})", p.param1, p.param2)
@@ -310,7 +265,7 @@ impl ParityScreenModule for AlertsUiState {
                 true
             }
             ParityS2cEvent::ServerGateMessageSync(p) => {
-                if self.active_countdown_callback.is_none() {
+                if ctx.session.countdown_dialog_view().is_none() {
                     self.active_kind = AlertKind::Notice;
                     self.message = match p {
                         S2cServerGateMessageSync::Sub0 { b1, b2, w3, .. } => {
@@ -333,7 +288,7 @@ impl ParityScreenModule for AlertsUiState {
                 true
             }
             ParityS2cEvent::UiNoticeSync(p) => {
-                if self.active_countdown_callback.is_none() {
+                if ctx.session.countdown_dialog_view().is_none() {
                     let trimmed = p.text.trim();
                     self.active_kind = AlertKind::Notice;
                     self.message = if trimmed.is_empty() {
@@ -349,49 +304,21 @@ impl ParityScreenModule for AlertsUiState {
     }
 
     fn tick(&mut self, ctx: &mut ParityModuleCtx<'_>, _metrics: &dyn TextMetrics) {
+        let is_open = ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| Self::is_own_screen_hash(s.hash));
         if let Some(view) = ctx.session.countdown_dialog_view().cloned() {
-            if self.handled_countdown_callback != Some(view.callback_id) {
-                self.handled_countdown_callback = None;
-                if self.active_countdown_callback != Some(view.callback_id) {
-                    self.active_kind = AlertKind::CountDown;
-                    self.active_countdown_callback = Some(view.callback_id);
-                    self.countdown_remaining_ms =
-                        u32::from(view.duration_or_flag).saturating_mul(1000);
-                    self.countdown_question = view.question.clone();
-                    self.countdown_options = view.options.clone();
-                    self.last_tick_ms = Some(ctx.now_ms);
-                    self.message = view.question;
-                    self.open_panel(ctx);
-                }
+            self.message = view.question;
+            if self.active_kind != AlertKind::CountDown || !is_open {
+                self.active_kind = AlertKind::CountDown;
+                self.open_panel(ctx);
             }
-        } else {
-            self.active_countdown_callback = None;
-            self.handled_countdown_callback = None;
-        }
-
-        if self.countdown_remaining_ms == 0 {
-            self.last_tick_ms = Some(ctx.now_ms);
-            return;
-        }
-        let elapsed = self
-            .last_tick_ms
-            .map(|prev| ctx.now_ms.saturating_sub(prev))
-            .unwrap_or(0);
-        self.last_tick_ms = Some(ctx.now_ms);
-        self.countdown_remaining_ms = self.countdown_remaining_ms.saturating_sub(elapsed);
-        if self.countdown_remaining_ms == 0 {
-            if let Some(cb_id) = self.active_countdown_callback.take() {
-                ctx.session.send_count_down_choice(C2sCountDownChoice {
-                    choice: 0,
-                    param: cb_id,
-                });
-                self.handled_countdown_callback = Some(cb_id);
-                self.countdown_question.clear();
-                self.countdown_options.clear();
-                self.message = "Hết thời gian đếm ngược (đã gửi lựa chọn mặc định).".into();
-            } else {
-                self.message = "Đếm ngược hoàn tất.".into();
-            }
+        } else if self.active_kind == AlertKind::CountDown && is_open {
+            // Silent local expiry (`0x006555c0(0)`): close panel with 0 C2S 0x53 packets.
+            self.close_screens(ctx.shell);
+            self.message = "Đếm ngược kết thúc.".into();
         }
     }
 
@@ -416,9 +343,8 @@ impl ParityScreenModule for AlertsUiState {
         ) else {
             return;
         };
-        let live_countdown = session
-            .countdown_dialog_view()
-            .filter(|view| self.handled_countdown_callback != Some(view.callback_id));
+        let live_countdown = session.countdown_dialog_view();
+        let remaining_ms = session.countdown_dialog_remaining_ms().unwrap_or(0);
         let detail = match self.active_kind {
             AlertKind::CarryAlert => format!(
                 "Cảnh báo mang vác: {}",
@@ -445,12 +371,9 @@ impl ParityScreenModule for AlertsUiState {
             }
             AlertKind::CountDown => {
                 if let Some(view) = live_countdown {
-                    format!(
-                        "Đếm ngược ({} ms): {}",
-                        self.countdown_remaining_ms, view.question
-                    )
+                    format!("Đếm ngược ({} ms): {}", remaining_ms, view.question)
                 } else {
-                    format!("Thời gian còn lại: {} ms", self.countdown_remaining_ms)
+                    format!("Thời gian còn lại: {remaining_ms} ms")
                 }
             }
             AlertKind::AntiAddiction => format!(
@@ -470,9 +393,7 @@ impl ParityScreenModule for AlertsUiState {
             [240, 232, 210],
         );
         if self.active_kind == AlertKind::CountDown {
-            let options = live_countdown
-                .map(|v| v.options.as_slice())
-                .unwrap_or(self.countdown_options.as_slice());
+            let options = live_countdown.map(|v| v.options.as_slice()).unwrap_or(&[]);
             for (idx, opt) in options.iter().take(3).enumerate() {
                 push_overlay_text(
                     part,
@@ -509,6 +430,7 @@ impl ParityScreenModule for AlertsUiState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jx2_protocol::C2sCountDownChoice;
     use jx2_protocol::{
         ClientPacket, ProtocolDispatcher, S2cAntiAddictionSync, S2cCountDownDialog, S2cNotifyBig,
         S2cPlayerNormalSync, S2cServerGateMessageSync, S2cSyncWorld, S2cUiNoticeSync, ServerPacket,
@@ -706,13 +628,19 @@ mod tests {
         let metrics = FixedMetrics { per_char: 8 };
         state.tick(&mut ctx, &metrics);
         assert_eq!(state.active_kind, AlertKind::CountDown);
-        assert_eq!(state.active_countdown_callback, Some(9001));
+        assert_eq!(
+            ctx.session.countdown_dialog_view().map(|v| v.callback_id),
+            Some(9001)
+        );
 
         assert!(state.handle_ui_action(
             &UiAction::RunScript(SCRIPT_ALERTS_COUNTDOWN_CHOICE_1.into()),
             &mut ctx
         ));
-        assert_eq!(state.handled_countdown_callback, Some(9001));
+        assert_eq!(
+            ctx.session.countdown_dialog_view().map(|v| v.callback_id),
+            None
+        );
         assert_eq!(
             ctx.session.drain_outbound_packets(),
             vec![ClientPacket::CountDownChoice(C2sCountDownChoice {
@@ -735,14 +663,14 @@ mod tests {
             .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
         assert!(ctx.session.drain_outbound_packets().is_empty());
 
-        // Duplicate clicks while the handled callback remains in session must emit nothing.
+        // Duplicate clicks after countdown is consumed must emit nothing.
         assert!(state.handle_ui_action(
             &UiAction::RunScript(SCRIPT_ALERTS_COUNTDOWN_CHOICE_0.into()),
             &mut ctx
         ));
         assert!(ctx.session.drain_outbound_packets().is_empty());
 
-        // Closing a non-countdown alert while countdown_dialog_view() is still present must emit 0 countdown packets.
+        // Closing a non-countdown notice emits 0 countdown packets.
         assert!(state.on_parity_s2c(
             &ParityS2cEvent::UiNoticeSync(S2cUiNoticeSync {
                 text: "After countdown".into(),
@@ -766,7 +694,7 @@ mod tests {
             .iter()
             .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
 
-        // A new callback_id opens normally and supersedes the handled callback.
+        // A new callback_id opens normally and SCRIPT_ALERTS_CLOSE confirms BtnClose (0) once.
         let pkt2 = dispatcher
             .encode_s2c(&ServerPacket::CountDownDialog(S2cCountDownDialog::new(
                 5,
@@ -778,7 +706,63 @@ mod tests {
         assert!(ctx.session.feed_network_frame(&pkt2));
         state.tick(&mut ctx, &metrics);
         assert_eq!(state.active_kind, AlertKind::CountDown);
-        assert_eq!(state.active_countdown_callback, Some(9002));
-        assert_eq!(state.handled_countdown_callback, None);
+        assert_eq!(
+            ctx.session.countdown_dialog_view().map(|v| v.callback_id),
+            Some(9002)
+        );
+        assert!(ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == ALERTS_PANEL_HASH));
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ALERTS_CLOSE.into()), &mut ctx));
+        assert_eq!(
+            ctx.session.countdown_dialog_view().map(|v| v.callback_id),
+            None
+        );
+        assert_eq!(
+            ctx.session.drain_outbound_packets(),
+            vec![ClientPacket::CountDownChoice(C2sCountDownChoice {
+                choice: 0,
+                param: 9002,
+            })]
+        );
+        assert!(!ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ALERTS_CLOSE.into()), &mut ctx));
+        assert!(ctx.session.drain_outbound_packets().is_empty());
+
+        // Silent expiry after 36 session ticks (2s at 18 TPS) closes the panel with 0 C2S 0x53.
+        let pkt3 = dispatcher
+            .encode_s2c(&ServerPacket::CountDownDialog(S2cCountDownDialog::new(
+                2,
+                9003,
+                "Expiring?",
+                vec!["OK".into()],
+            )))
+            .unwrap();
+        assert!(ctx.session.feed_network_frame(&pkt3));
+        state.tick(&mut ctx, &metrics);
+        assert!(ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == ALERTS_PANEL_HASH));
+        ctx.session.step_ticks(36);
+        state.tick(&mut ctx, &metrics);
+        assert_eq!(
+            ctx.session.countdown_dialog_view().map(|v| v.callback_id),
+            None
+        );
+        assert!(!ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
+        assert_eq!(state.message, "Đếm ngược kết thúc.");
+        assert!(ctx.session.drain_outbound_packets().is_empty());
     }
 }

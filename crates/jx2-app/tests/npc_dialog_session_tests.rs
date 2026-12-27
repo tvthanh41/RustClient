@@ -17,9 +17,9 @@ use jx2_protocol::npc::{
 };
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
 use jx2_protocol::{
-    C2sCommonInputNumber, C2sCommonInputString, C2sNotifyBig, C2sNotifyEnvelope,
-    C2sPlayerSelectResult, ClientPacket, ProtocolDispatcher, S2cCommonInputPrompt,
-    S2cCountDownDialog, S2cPlayerShowChat, S2cSyncWorld, ServerPacket,
+    C2sCommonInputNumber, C2sCommonInputString, C2sCountDownChoice, C2sNotifyBig,
+    C2sNotifyEnvelope, C2sPlayerSelectResult, ClientPacket, ProtocolDispatcher,
+    S2cCommonInputPrompt, S2cCountDownDialog, S2cPlayerShowChat, S2cSyncWorld, ServerPacket,
 };
 use jx2_render::{IsometricCamera, RegionCoord, WorldMpsCoord};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
@@ -846,4 +846,81 @@ fn scenario_12_s2c_0x28_say_and_talk_b_str_id_resolve_string_resources() {
             scroll_row: 0,
         })
     );
+}
+
+#[test]
+fn countdown_step_ticks_silent_expiry_and_one_shot_choices() {
+    let (mut session, _camera) = setup_session();
+
+    // Silent local expiry after 5s (90 ticks at 18 TPS) emits 0 C2S packets.
+    assert!(feed_session_packet(
+        &mut session,
+        &ServerPacket::CountDownDialog(S2cCountDownDialog::new(
+            5,
+            0x55AA_0001,
+            "Duel?",
+            vec!["Yes".into(), "No".into()],
+        ))
+    ));
+    assert_eq!(session.countdown_dialog_remaining_ms(), Some(5_000));
+    session.step_ticks(18);
+    assert_eq!(session.countdown_dialog_remaining_ms(), Some(4_000));
+    session.step_ticks(72);
+    assert!(session.countdown_dialog_view().is_none());
+    assert_eq!(session.countdown_dialog_remaining_ms(), None);
+    assert!(session.drain_outbound_packets().is_empty());
+
+    // FirstBtn (choice = 1) emits C2S 0x53 once.
+    assert!(feed_session_packet(
+        &mut session,
+        &ServerPacket::CountDownDialog(S2cCountDownDialog::new(
+            5,
+            0x55AA_0002,
+            "Duel?",
+            vec!["Yes".into(), "No".into()],
+        ))
+    ));
+    assert!(session.confirm_countdown_choice(1));
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::CountDownChoice(C2sCountDownChoice {
+            choice: 1,
+            param: 0x55AA_0002,
+        })]
+    );
+    assert!(!session.confirm_countdown_choice(0));
+    assert!(session.drain_outbound_packets().is_empty());
+
+    // BtnClose (choice = 0) emits C2S 0x53 once.
+    assert!(feed_session_packet(
+        &mut session,
+        &ServerPacket::CountDownDialog(S2cCountDownDialog::new(
+            5,
+            0x55AA_0003,
+            "Duel?",
+            vec!["Yes".into(), "No".into()],
+        ))
+    ));
+    assert!(session.confirm_countdown_choice(0));
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::CountDownChoice(C2sCountDownChoice {
+            choice: 0,
+            param: 0x55AA_0003,
+        })]
+    );
+
+    // Local cancel emits 0 C2S bytes.
+    assert!(feed_session_packet(
+        &mut session,
+        &ServerPacket::CountDownDialog(S2cCountDownDialog::new(
+            5,
+            0x55AA_0004,
+            "Duel?",
+            vec!["Yes".into(), "No".into()],
+        ))
+    ));
+    session.cancel_countdown_dialog();
+    assert!(session.countdown_dialog_view().is_none());
+    assert!(session.drain_outbound_packets().is_empty());
 }
