@@ -6,24 +6,20 @@ use std::rc::Rc;
 use jx2_app::input::InputEvent;
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{GameSession, GameSessionParityExt};
-use jx2_social::{
-    visible_window_range, FriendActionRequest, FriendListStore, RelationKind, SPOUSE_GROUP_NAME,
-};
-use jx2_ui::render::{append_solid_box, PakSpriteSource};
-use jx2_ui::widgets::TextMetrics;
+use jx2_social::{FriendActionRequest, FriendListStore, RelationKind, SPOUSE_GROUP_NAME};
+use jx2_ui::render::PakSpriteSource;
+use jx2_ui::widgets::{list_spec, ListModel, TextMetrics};
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawList, LayoutDoc, OpenScreen, PointI, RectI, ShellResult,
-    UiAction,
+    parse_layout, DawnUiShell, LayoutDoc, OpenScreen, RawValue, ShellResult, UiAction, WidgetFlags,
+    WndClass,
 };
 use jx2_vfs::PakArchive;
 
 use crate::host::enhance::prepare_legacy_parity_doc;
-use crate::host::meridian::push_overlay_text;
 use crate::host::trade::set_text_prop;
 use crate::host::world_huds::SCRIPT_INTERACTIVE_ADD_FRIEND;
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{set_widget_button, strip_missing_sprites};
-use crate::role_select::{panel_clip_rect, prepend_panel_background};
 use crate::script_bridge::OpenTarget;
 
 pub const LEGACY_CHAT_CENTRE_HASH: u32 = 0x701d_2957; // \ui\第三版\好友界面.ini (KUiChatCentre)
@@ -54,7 +50,9 @@ const FRIENDS_PANEL_INI: &[u8] = b"\
 [BtnCheckInvisible]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=268\nTop=348\nWidth=80\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Invisible\n\
 [BtnRemove]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=12\nTop=380\nWidth=104\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Remove\n\
 [BtnBlacklist]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=124\nTop=380\nWidth=104\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Block\n\
-[TxtInvisible]\n._WndType=WndText\n._Parent=Main\nLeft=236\nTop=384\nWidth=112\nHeight=18\nFont=12\nColor=200,210,225\n$Text=Visible\n";
+[TxtInvisible]\n._WndType=WndText\n._Parent=Main\nLeft=236\nTop=384\nWidth=112\nHeight=18\nFont=12\nColor=200,210,225\n$Text=Visible\n\
+[MemberList]\n._WndType=WndList\n._Parent=Main\nLeft=12\nTop=70\nWidth=320\nHeight=270\nFont=12\nRowSpace=2\nColor=220,228,240\nSelColor=255,232,160\n\
+[FriendScroll]\n._WndType=WndScrollBar\n._Parent=Main\nLeft=334\nTop=70\nWidth=16\nHeight=270\n";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum FriendTab {
@@ -74,22 +72,12 @@ impl FriendTab {
             _ => Self::Friends,
         }
     }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Friends => "Friends",
-            Self::FamilyAndSpouse => "Family/Spouse",
-            Self::Enemies => "Enemies",
-            Self::Blacklist => "Blacklist",
-        }
-    }
 }
 
 struct VisibleFriendRow {
     name: String,
     online: bool,
     friendliness: u32,
-    display_group: String,
     raw_group: String,
 }
 
@@ -100,6 +88,8 @@ pub(crate) struct FriendsUiState {
     selected_index: usize,
     sync_requested: bool,
     status_banner: Option<String>,
+    last_synced_selected: Option<usize>,
+    last_synced_scroll: i32,
 }
 
 impl FriendsUiState {
@@ -143,20 +133,12 @@ impl FriendsUiState {
                 g.unit == unit
             }
         };
-        let push_group = |rows: &mut Vec<VisibleFriendRow>,
-                          g: &jx2_social::FriendGroupView,
-                          base_label: &str| {
-            let display_group = if g.subgroup.is_empty() {
-                base_label.to_owned()
-            } else {
-                format!("{base_label}/{}", g.subgroup)
-            };
+        let push_group = |rows: &mut Vec<VisibleFriendRow>, g: &jx2_social::FriendGroupView| {
             for m in &g.members {
                 rows.push(VisibleFriendRow {
                     name: m.name.clone(),
                     online: m.online,
                     friendliness: m.friendliness,
-                    display_group: display_group.clone(),
                     raw_group: g.group.clone(),
                 });
             }
@@ -168,20 +150,20 @@ impl FriendsUiState {
                 let friend_unit = RelationKind::Friend.default_group_name();
                 for g in &view.groups {
                     if unit_matches(g, friend_unit) {
-                        push_group(&mut rows, g, "Friend");
+                        push_group(&mut rows, g);
                     }
                 }
             }
             FriendTab::FamilyAndSpouse => {
                 for g in &view.groups {
                     if unit_matches(g, SPOUSE_GROUP_NAME) {
-                        push_group(&mut rows, g, SPOUSE_GROUP_NAME);
+                        push_group(&mut rows, g);
                     }
                 }
                 let family_unit = RelationKind::Family.default_group_name();
                 for g in &view.groups {
                     if unit_matches(g, family_unit) {
-                        push_group(&mut rows, g, family_unit);
+                        push_group(&mut rows, g);
                     }
                 }
             }
@@ -189,7 +171,7 @@ impl FriendsUiState {
                 let enemy_unit = RelationKind::Enemy.default_group_name();
                 for g in &view.groups {
                     if unit_matches(g, enemy_unit) {
-                        push_group(&mut rows, g, "Enemy");
+                        push_group(&mut rows, g);
                     }
                 }
             }
@@ -199,7 +181,6 @@ impl FriendsUiState {
                         name: name.clone(),
                         online: false,
                         friendliness: 0,
-                        display_group: "Blocked".to_owned(),
                         raw_group: String::new(),
                     });
                 }
@@ -337,6 +318,40 @@ impl FriendsUiState {
         if screen.tree.find("ScrollDown").is_some() {
             set_widget_button(screen, "ScrollDown", Some(SCRIPT_FRIENDS_NEXT));
         }
+        if let Some(id) = screen.tree.find("Main") {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                if w.props.get_bytes("Image").is_some_and(|b| !b.is_empty()) {
+                    w.class = WndClass::WndImage;
+                }
+            }
+        }
+        if let Some(id) = screen.tree.find("MemberList") {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.class = WndClass::WndList;
+                w.flags.insert(WidgetFlags::INTERACTIVE);
+                w.flags.remove(WidgetFlags::DUMMY);
+                if w.props.get_text("Color").is_none() {
+                    w.props.insert("Color", RawValue::text("220,228,240"));
+                }
+                if w.props.get_text("SelColor").is_none() {
+                    w.props.insert("SelColor", RawValue::text("255,232,160"));
+                }
+            }
+        }
+        if let Some(id) = screen.tree.find("FriendScroll") {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.class = WndClass::WndScrollBar;
+                w.flags.insert(WidgetFlags::INTERACTIVE);
+                w.flags.remove(WidgetFlags::DUMMY);
+            }
+        }
+        if let Some(id) = screen.tree.find("FriendScroll_Btn") {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.class = WndClass::WndButton;
+                w.flags.insert(WidgetFlags::INTERACTIVE);
+                w.flags.remove(WidgetFlags::DUMMY);
+            }
+        }
         strip_missing_sprites(screen, |hash| {
             crate::host::sprite_exists_in_pak(pak_source, hash)
         });
@@ -349,6 +364,90 @@ impl FriendsUiState {
             "Invisible: OFF"
         };
         set_text_prop(screen, "TxtInvisible", invis_label);
+        let tip = self.status_banner.as_deref().unwrap_or("");
+        for name in ["Title", "WndTitle"] {
+            if let Some(id) = screen.tree.find(name) {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.props.insert("$Tip", RawValue::text(tip));
+                }
+            }
+        }
+    }
+
+    /// Synchronizes `MemberList` (`WndList`) and `FriendScroll` (`WndScrollBar`) with `visible_rows()`.
+    fn sync_member_list(&mut self, screen: &mut OpenScreen) {
+        let Some(list_id) = screen.tree.find("MemberList") else {
+            return;
+        };
+        let bar_id = screen.tree.find("FriendScroll");
+        let bar_pos = bar_id
+            .and_then(|id| screen.scrolls().model(id))
+            .map(|m| m.pos);
+        let mut existing_pos = 0;
+        if let Some(existing) = screen.tree.list_model(list_id) {
+            existing_pos = existing.scroll.pos;
+            if existing.selected != self.last_synced_selected {
+                if let Some(sel) = existing.selected {
+                    self.selected_index = sel;
+                }
+            }
+        }
+        let rows = self.visible_rows();
+        let items: Vec<String> = rows
+            .iter()
+            .map(|r| {
+                let tag = if self.active_tab == FriendTab::Blacklist {
+                    "Blocked"
+                } else if r.online {
+                    "Online"
+                } else {
+                    "Offline"
+                };
+                if r.friendliness > 0 {
+                    format!("{} [{tag}] (+{})", r.name, r.friendliness)
+                } else {
+                    format!("{} [{tag}]", r.name)
+                }
+            })
+            .collect();
+        let (spec, height) = screen
+            .tree
+            .widget(list_id)
+            .map(|w| (list_spec(w).unwrap_or_default(), w.absolute.height.max(1)))
+            .unwrap_or_default();
+        let mut model = ListModel::new(spec, items, height);
+        let selected = (!model.is_empty()).then(|| self.selected_index.min(model.len() - 1));
+        model.selected = selected;
+        if let Some(sel) = selected {
+            self.selected_index = sel;
+        }
+        if let Some(bp) = bar_pos.filter(|&p| p != self.last_synced_scroll) {
+            model.scroll.set_pos(bp);
+        } else {
+            model.scroll.set_pos(existing_pos);
+            if selected != self.last_synced_selected {
+                if let Some(sel) = selected {
+                    model.scroll_to(sel);
+                }
+            }
+        }
+        let (max_scroll, page, pos) = (model.scroll.max, model.scroll.page, model.scroll.pos);
+        screen.set_list_model(list_id, model);
+        self.last_synced_selected = selected;
+        self.last_synced_scroll = pos;
+        if let Some(bar_id) = bar_id {
+            screen.set_scroll_range(bar_id, 0, max_scroll, page, pos, None);
+        }
+    }
+
+    fn sync_open_member_lists(&mut self, shell: &mut DawnUiShell) {
+        for screen in shell
+            .screens_mut()
+            .iter_mut()
+            .filter(|s| Self::is_own_screen_hash(s.hash))
+        {
+            self.sync_member_list(screen);
+        }
     }
 }
 
@@ -421,6 +520,7 @@ impl ParityScreenModule for FriendsUiState {
             {
                 self.bind_friend_widgets(screen, ctx.pak_source);
                 self.sync_widget_labels(screen);
+                self.sync_member_list(screen);
             }
         }
         true
@@ -434,6 +534,7 @@ impl ParityScreenModule for FriendsUiState {
             if let Ok(idx) = idx_str.trim().parse::<usize>() {
                 self.active_tab = FriendTab::from_index(idx);
                 self.selected_index = 0;
+                self.sync_open_member_lists(ctx.shell);
                 return true;
             }
         }
@@ -554,6 +655,7 @@ impl ParityScreenModule for FriendsUiState {
             }
             SCRIPT_FRIENDS_PREV => {
                 self.selected_index = self.selected_index.saturating_sub(1);
+                self.sync_open_member_lists(ctx.shell);
                 true
             }
             SCRIPT_FRIENDS_NEXT => {
@@ -561,6 +663,7 @@ impl ParityScreenModule for FriendsUiState {
                 if len > 0 {
                     self.selected_index = (self.selected_index + 1).min(len - 1);
                 }
+                self.sync_open_member_lists(ctx.shell);
                 true
             }
             _ => false,
@@ -585,6 +688,7 @@ impl ParityScreenModule for FriendsUiState {
         match code {
             KeyCode::ArrowUp => {
                 self.selected_index = self.selected_index.saturating_sub(1);
+                self.sync_open_member_lists(ctx.shell);
                 result.consumed = true;
                 result.redraw = true;
                 true
@@ -594,6 +698,7 @@ impl ParityScreenModule for FriendsUiState {
                 if len > 0 {
                     self.selected_index = (self.selected_index + 1).min(len - 1);
                 }
+                self.sync_open_member_lists(ctx.shell);
                 result.consumed = true;
                 result.redraw = true;
                 true
@@ -610,148 +715,7 @@ impl ParityScreenModule for FriendsUiState {
             .find(|s| Self::is_own_screen_hash(s.hash))
         {
             self.sync_widget_labels(screen);
-        }
-    }
-
-    fn draw_screen_overlay(
-        &self,
-        screen: &OpenScreen,
-        part: &mut DrawList,
-        viewport: (i32, i32),
-        _session: &GameSession,
-        _last_cursor: PointI,
-        _metrics: &dyn TextMetrics,
-    ) {
-        if !Self::is_own_screen_hash(screen.hash) {
-            return;
-        }
-        prepend_panel_background(
-            screen,
-            part,
-            viewport,
-            [20, 24, 34, 240],
-            [136, 154, 184, 255],
-        );
-        let Some((panel_rect, clip)) = panel_clip_rect(screen, viewport) else {
-            return;
-        };
-        let list_rect = screen
-            .tree
-            .find("MemberList")
-            .and_then(|id| screen.tree.widget(id))
-            .map(|w| w.absolute.intersect(&panel_rect))
-            .filter(|r| !r.is_empty())
-            .unwrap_or_else(|| {
-                let x = (panel_rect.x + 12).min(panel_rect.x + panel_rect.width);
-                let y = (panel_rect.y + 72).min(panel_rect.y + panel_rect.height);
-                let max_w = (panel_rect.x + panel_rect.width - x).max(0);
-                let max_h = (panel_rect.y + panel_rect.height - y).max(0);
-                let w = (panel_rect.width - 24).max(0).min(max_w);
-                let h = (panel_rect.height - 150).max(0).min(max_h);
-                RectI::new(x, y, w, h)
-            });
-        let list_clip = list_rect.intersect(&clip);
-        if list_clip.is_empty() {
-            return;
-        }
-        append_solid_box(
-            part,
-            screen.root,
-            list_rect,
-            [26, 32, 44, 220],
-            [86, 102, 128, 255],
-            list_clip,
-        );
-
-        let text_pad_x = 6.min(list_rect.width / 4);
-        let text_w = (list_rect.width - text_pad_x * 2).max(1);
-        let rows = self.visible_rows();
-        let header = format!(
-            "[{}] {} entries | online {}",
-            self.active_tab.label(),
-            rows.len(),
-            self.store.online_count()
-        );
-        push_overlay_text(
-            part,
-            screen,
-            list_clip,
-            RectI::new(list_rect.x + text_pad_x, list_rect.y + 6, text_w, 18),
-            &header,
-            [255, 226, 156],
-        );
-
-        let rows_top = list_rect.y + 30;
-        let bottom_limit = if self.status_banner.is_some() {
-            list_rect.y + list_rect.height - 24
-        } else {
-            list_rect.y + list_rect.height - 4
-        };
-        let avail_h = (bottom_limit - rows_top).max(0);
-        let max_visible = if avail_h >= 20 {
-            (avail_h / 20) as usize
-        } else if avail_h >= 18 {
-            1
-        } else {
-            0
-        };
-        let selected_idx = self.selected_index.min(rows.len().saturating_sub(1));
-        let window = visible_window_range(rows.len(), selected_idx, max_visible);
-        for (vis_idx, row_idx) in window.enumerate() {
-            let row = &rows[row_idx];
-            let selected = row_idx == selected_idx;
-            let prefix = if selected { ">" } else { " " };
-            let status = if self.active_tab == FriendTab::Blacklist {
-                "Blocked"
-            } else if row.online {
-                "Online"
-            } else {
-                "Offline"
-            };
-            let line = if row.friendliness > 0 {
-                format!(
-                    "{prefix} {} [{status}] ({}, +{})",
-                    row.name, row.display_group, row.friendliness
-                )
-            } else {
-                format!("{prefix} {} [{status}] ({})", row.name, row.display_group)
-            };
-            let color = if selected {
-                [255, 232, 160]
-            } else if row.online {
-                [148, 236, 168]
-            } else {
-                [192, 200, 214]
-            };
-            push_overlay_text(
-                part,
-                screen,
-                list_clip,
-                RectI::new(
-                    list_rect.x + text_pad_x,
-                    rows_top + (vis_idx as i32) * 20,
-                    text_w,
-                    18,
-                ),
-                &line,
-                color,
-            );
-        }
-
-        if let Some(banner) = &self.status_banner {
-            push_overlay_text(
-                part,
-                screen,
-                list_clip,
-                RectI::new(
-                    list_rect.x + text_pad_x,
-                    list_rect.y + list_rect.height - 22,
-                    text_w,
-                    18,
-                ),
-                banner,
-                [188, 214, 248],
-            );
+            self.sync_member_list(screen);
         }
     }
 
@@ -761,15 +725,18 @@ impl ParityScreenModule for FriendsUiState {
         self.selected_index = 0;
         self.sync_requested = false;
         self.status_banner = None;
+        self.last_synced_selected = None;
+        self.last_synced_scroll = 0;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::role_select::panel_clip_rect;
     use jx2_protocol::{ClientPacket, S2cFriendRelationGroup, S2cFriendRelationMember};
     use jx2_ui::widgets::MemoryClipboard;
-    use jx2_ui::LayoutLoader;
+    use jx2_ui::{DrawList, LayoutLoader, PointI};
     use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
     use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
     use std::path::PathBuf;
@@ -1004,7 +971,7 @@ mod tests {
         );
 
         let mut state = FriendsUiState::default();
-        let members: Vec<S2cFriendRelationMember> = (0..15)
+        let members: Vec<S2cFriendRelationMember> = (0..25)
             .map(|i| S2cFriendRelationMember {
                 online: i % 2 == 0,
                 name: format!("Friend{i:02}"),
@@ -1046,54 +1013,93 @@ mod tests {
         let (panel_rect, _) = panel_clip_rect(screen, (800, 600)).expect("panel rect");
         assert_eq!((panel_rect.width, panel_rect.height), (145, 361));
 
-        // Navigate past the first page so Friend14 is selected.
-        for _ in 0..14 {
+        // Navigate past the first page so Friend24 is selected.
+        for _ in 0..24 {
             assert!(state.handle_ui_action(
                 &UiAction::RunScript(SCRIPT_FRIENDS_NEXT.to_owned()),
                 &mut ctx,
             ));
         }
 
-        let screen = ctx
-            .shell
-            .screens()
-            .iter()
-            .find(|s| s.hash == LEGACY_CHAT_CENTRE_HASH)
-            .unwrap();
-        let mut dl = DrawList::default();
         let metrics = jx2_ui::widgets::FixedMetrics { per_char: 7 };
-        state.draw_screen_overlay(
-            screen,
-            &mut dl,
-            (800, 600),
-            ctx.session,
-            ctx.last_cursor,
-            &metrics,
-        );
+        {
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_CHAT_CENTRE_HASH)
+                .unwrap();
+            let mut dl = DrawList::default();
+            state.draw_screen_overlay(
+                screen,
+                &mut dl,
+                (800, 600),
+                ctx.session,
+                ctx.last_cursor,
+                &metrics,
+            );
+            assert_eq!(dl.quads().count(), 0);
+            assert_eq!(dl.texts().count(), 0);
 
-        for quad in dl.quads() {
+            let list_id = screen.tree.find("MemberList").expect("MemberList widget");
+            let bar_id = screen
+                .tree
+                .find("FriendScroll")
+                .expect("FriendScroll widget");
             assert_eq!(
-                quad.dst.intersect(&panel_rect),
-                quad.dst,
-                "quad {:?} overflowed 0x701d_2957 panel {:?}",
-                quad.dst,
-                panel_rect
+                screen.tree.widget(list_id).unwrap().class,
+                WndClass::WndList
+            );
+            assert_eq!(
+                screen.tree.widget(bar_id).unwrap().class,
+                WndClass::WndScrollBar
+            );
+
+            let model = screen.tree.list_model(list_id).expect("MemberList model");
+            assert_eq!(model.items.len(), 25);
+            assert_eq!(model.selected, Some(24));
+            assert!(model.items[24].contains("Friend24"));
+            assert!(model.scroll.pos > 0);
+            assert_eq!(model.scroll.pos, 6);
+            assert_eq!(
+                screen.scrolls().model(bar_id).unwrap().pos,
+                model.scroll.pos
             );
         }
-        for cmd in dl.texts() {
-            assert_eq!(
-                cmd.rect.intersect(&panel_rect),
-                cmd.rect,
-                "text {:?} ({}) overflowed 0x701d_2957 panel {:?}",
-                cmd.rect,
-                cmd.text,
-                panel_rect
-            );
-            assert_eq!(cmd.scissor.intersect(&panel_rect), cmd.scissor);
+
+        {
+            let screen = ctx
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == LEGACY_CHAT_CENTRE_HASH)
+                .unwrap();
+            let bar_id = screen.tree.find("FriendScroll").unwrap();
+            screen.set_scroll_pos(bar_id, 3, None);
         }
-        assert!(
-            dl.texts().any(|t| t.text.contains("> Friend14")),
-            "scroll window must track selected Friend14"
-        );
+        state.tick(&mut ctx, &metrics);
+        {
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_CHAT_CENTRE_HASH)
+                .unwrap();
+            let list_id = screen.tree.find("MemberList").unwrap();
+            assert_eq!(screen.tree.list_model(list_id).unwrap().scroll.pos, 3);
+        }
+
+        {
+            let screen = ctx
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == LEGACY_CHAT_CENTRE_HASH)
+                .unwrap();
+            let list_id = screen.tree.find("MemberList").unwrap();
+            screen.tree.list_model_mut(list_id).unwrap().selected = Some(2);
+        }
+        state.tick(&mut ctx, &metrics);
+        assert_eq!(state.selected_member_name().as_deref(), Some("Friend02"));
     }
 }
