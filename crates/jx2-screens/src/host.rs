@@ -40,8 +40,9 @@ use crate::bishop_session::{
 use crate::connect_info::{
     bind_legacy_connect_info_widgets, prepare_legacy_connect_info_layout, ConnectInfoModal,
     ConnectInfoStage, ConnectReturnTarget, InfoStringTable, LEGACY_CONNECT_INFO_HASH,
-    SCRIPT_CONNECT_INFO_CANCEL, SCRIPT_CONNECT_INFO_CANCEL_DEL_ROLE, SCRIPT_CONNECT_INFO_CONFIRM,
-    SCRIPT_CONNECT_INFO_DEL_ROLE,
+    SCRIPT_CONNECT_INFO_ACTIVE, SCRIPT_CONNECT_INFO_CANCEL, SCRIPT_CONNECT_INFO_CANCEL_DEL_ROLE,
+    SCRIPT_CONNECT_INFO_CONFIRM, SCRIPT_CONNECT_INFO_CONTINUE, SCRIPT_CONNECT_INFO_DEL_ROLE,
+    SCRIPT_CONNECT_INFO_UNLOCK, SCRIPT_CONNECT_INFO_WEB,
 };
 use crate::equip_shop_panel;
 use crate::game_transport::{GameServerTransport, GameTransportEvent};
@@ -2528,6 +2529,63 @@ fn open_connect_info_error(
     }
     login.connect_info.show_error(message, return_to);
     open_connect_info(shell, login)
+}
+
+fn open_connect_info_account_action(
+    shell: &mut DawnUiShell,
+    login: &mut LoginState,
+    message: impl Into<String>,
+    url: impl Into<String>,
+) -> Option<u32> {
+    if !has_legacy_connect_info(shell) {
+        return None;
+    }
+    login.connect_info.show_account_action(message, url);
+    open_connect_info(shell, login)
+}
+
+fn handle_bishop_auth_failed(
+    shell: &mut DawnUiShell,
+    login: &mut LoginState,
+    message: &str,
+    result_code: Option<u32>,
+) {
+    login.authenticated_account = None;
+    login.screen.on_auth_failed(message);
+    let info_id = auth_error_info_string_id(result_code);
+    let modal_msg = login.connect_info.strings().get(info_id).to_string();
+    if matches!(
+        result_code.map(|code| code & 0xFF00_FFFF),
+        Some(0x0a | 0x0b)
+    ) {
+        let _ = open_connect_info_account_action(shell, login, modal_msg, String::new());
+    } else {
+        let _ = open_connect_info_error(shell, login, modal_msg, ConnectReturnTarget::Login);
+    }
+}
+
+/// Opens `http://`/`https://` URL via OS shell (`ShellExecute` `0x0065b0bb`); no-op in `#[cfg(test)]`.
+fn open_external_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return false;
+    }
+    #[cfg(test)]
+    {
+        true
+    }
+    #[cfg(not(test))]
+    {
+        #[cfg(target_os = "windows")] // rundll32 avoids cmd.exe interpreting `&`/`|` query chars
+        let status = std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", trimmed])
+            .spawn();
+        #[cfg(target_os = "macos")]
+        let status = std::process::Command::new("open").arg(trimmed).spawn();
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let status = std::process::Command::new("xdg-open").arg(trimmed).spawn();
+        status.is_ok()
+    }
 }
 
 fn close_connect_info(shell: &mut DawnUiShell, login: &mut LoginState) -> Option<u32> {
@@ -5856,6 +5914,8 @@ impl ScreenHost {
                 let mut connect_info_cancel = false;
                 let mut connect_info_del_role = false;
                 let mut connect_info_cancel_del_role = false;
+                let mut connect_info_continue = false;
+                let mut connect_info_account_url = false;
                 for action in &result.actions {
                     match action {
                         UiAction::RunScript(s) if s == SCRIPT_REALM_PREV => realm_delta -= 1,
@@ -5923,6 +5983,19 @@ impl ScreenHost {
                         UiAction::RunScript(s) if s == SCRIPT_CONNECT_INFO_CANCEL_DEL_ROLE => {
                             connect_info_cancel_del_role = true;
                         }
+                        UiAction::RunScript(s) if s == SCRIPT_CONNECT_INFO_CONTINUE => {
+                            connect_info_continue = true;
+                        }
+                        UiAction::RunScript(s)
+                            if matches!(
+                                s.as_str(),
+                                SCRIPT_CONNECT_INFO_UNLOCK
+                                    | SCRIPT_CONNECT_INFO_ACTIVE
+                                    | SCRIPT_CONNECT_INFO_WEB
+                            ) =>
+                        {
+                            connect_info_account_url = true;
+                        }
                         UiAction::TextCommitted { widget, .. }
                             if is_enter && Some(*widget) == password_id =>
                         {
@@ -5972,6 +6045,10 @@ impl ScreenHost {
                             | SCRIPT_CONNECT_INFO_CANCEL
                             | SCRIPT_CONNECT_INFO_DEL_ROLE
                             | SCRIPT_CONNECT_INFO_CANCEL_DEL_ROLE
+                            | SCRIPT_CONNECT_INFO_UNLOCK
+                            | SCRIPT_CONNECT_INFO_ACTIVE
+                            | SCRIPT_CONNECT_INFO_CONTINUE
+                            | SCRIPT_CONNECT_INFO_WEB
                     )
                 };
                 result.actions.retain(|action| match action {
@@ -6161,6 +6238,32 @@ impl ScreenHost {
                     if opened.is_some() {
                         result.opened = opened;
                     }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                let mut return_to_login = connect_info_continue;
+                if connect_info_account_url {
+                    let url = match login.connect_info.stage() {
+                        ConnectInfoStage::AccountAction { url, .. } => url.clone(),
+                        _ => String::new(),
+                    };
+                    return_to_login |= !open_external_url(&url);
+                }
+                if return_to_login {
+                    if let Some(closed) = close_connect_info(&mut self.shell, login) {
+                        result.closed = Some(closed);
+                    }
+                    if let Some(opened) = restore_connect_return_target(
+                        &mut self.shell,
+                        login,
+                        ConnectReturnTarget::Login,
+                        now_ms,
+                    ) {
+                        result.opened = Some(opened);
+                    }
+                }
+                if connect_info_continue || connect_info_account_url {
                     result.consumed = true;
                     result.redraw = true;
                 }
@@ -12541,15 +12644,11 @@ impl ScreenHost {
                             ..
                         } => {
                             tracing::warn!(?result_code, %message, "Bishop auth failed");
-                            login.authenticated_account = None;
-                            login.screen.on_auth_failed(&message);
-                            let info_id = auth_error_info_string_id(result_code);
-                            let modal_msg = login.connect_info.strings().get(info_id).to_string();
-                            let _ = open_connect_info_error(
+                            handle_bishop_auth_failed(
                                 &mut self.shell,
                                 login,
-                                modal_msg,
-                                ConnectReturnTarget::Login,
+                                &message,
+                                result_code,
                             );
                         }
                         BishopEvent::AuthVerified { result, .. } => {
@@ -16871,5 +16970,104 @@ Height=16
             host.login.as_ref().unwrap().role_select.status(),
             "ROLE TRANSFER NOT AVAILABLE"
         );
+    }
+
+    #[test]
+    fn connect_info_account_action() {
+        use jx2_ui::widgets::FixedMetrics;
+        let mut modal = ConnectInfoModal::default();
+        modal.show_account_action("locked", "https://example.invalid/unlock");
+        assert_eq!(modal.active_message(), "locked");
+        assert!(
+            matches!(modal.stage(), ConnectInfoStage::AccountAction { url, .. } if url == "https://example.invalid/unlock")
+        );
+
+        let mut host = ScreenHost::with_login_catalog((800, 600), RealmCatalog::default(), None)
+            .expect("host");
+        let ci_doc = parse_layout(
+            b"[Main]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=400\nHeight=200\n\
+              [ContinueBtn]\n._WndType=WndButton\n._Parent=Main\nLeft=10\nTop=10\nWidth=80\nHeight=24\n\
+              [BtnActive]\n._WndType=WndButton\n._Parent=Main\nLeft=100\nTop=10\nWidth=80\nHeight=24\n\
+              [BtnUnlock]\n._WndType=WndButton\n._Parent=Main\nLeft=190\nTop=10\nWidth=80\nHeight=24\n\
+              [WebBtn]\n._WndType=WndButton\n._Parent=Main\nLeft=280\nTop=10\nWidth=80\nHeight=24\n",
+            LEGACY_CONNECT_INFO_HASH,
+        );
+        let login_doc = parse_layout(
+            b"[Main]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=800\nHeight=600\n",
+            LEGACY_LOGIN_HASH,
+        );
+        host.shell.loader_mut().upsert(ci_doc);
+        host.shell.loader_mut().upsert(login_doc);
+        let metrics = FixedMetrics { per_char: 8 };
+        let click = |h: &mut ScreenHost, x: f32, t: u32| -> ShellResult {
+            let _ = h.handle_input(
+                &InputEvent::MouseDown {
+                    button: MouseButton::Left,
+                    logical: (x, 22.0),
+                },
+                t,
+                &metrics,
+            );
+            h.handle_input(
+                &InputEvent::MouseUp {
+                    button: MouseButton::Left,
+                    logical: (x, 22.0),
+                },
+                t + 1,
+                &metrics,
+            )
+        };
+        for code in [Some(0x0a), Some(0x0b)] {
+            handle_bishop_auth_failed(&mut host.shell, host.login.as_mut().unwrap(), "lock", code);
+            assert!(matches!(
+                host.login.as_ref().unwrap().connect_info.stage(),
+                ConnectInfoStage::AccountAction { .. }
+            ));
+        }
+        handle_bishop_auth_failed(
+            &mut host.shell,
+            host.login.as_mut().unwrap(),
+            "err",
+            Some(0x03),
+        );
+        assert!(matches!(
+            host.login.as_ref().unwrap().connect_info.stage(),
+            ConnectInfoStage::Error { .. }
+        ));
+
+        assert!(open_connect_info_account_action(
+            &mut host.shell,
+            host.login.as_mut().unwrap(),
+            "act",
+            ""
+        )
+        .is_some());
+        let r_cont = click(&mut host, 50.0, 10);
+        assert!(r_cont.consumed && r_cont.closed == Some(LEGACY_CONNECT_INFO_HASH));
+        assert!(open_connect_info_account_action(
+            &mut host.shell,
+            host.login.as_mut().unwrap(),
+            "act",
+            ""
+        )
+        .is_some());
+        let r_empty = click(&mut host, 140.0, 20);
+        assert!(r_empty.consumed && r_empty.closed == Some(LEGACY_CONNECT_INFO_HASH));
+        assert!(open_connect_info_account_action(
+            &mut host.shell,
+            host.login.as_mut().unwrap(),
+            "act",
+            "https://example.invalid/unlock"
+        )
+        .is_some());
+        for (x, t) in [(230.0, 30), (320.0, 40)] {
+            let r = click(&mut host, x, t);
+            assert!(r.consumed && r.closed.is_none());
+            assert!(host
+                .shell
+                .screens()
+                .iter()
+                .any(|s| s.hash == LEGACY_CONNECT_INFO_HASH));
+        }
     }
 }

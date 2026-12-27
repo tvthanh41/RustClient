@@ -160,7 +160,6 @@ pub enum ConnectInfoStage {
         message: String,
         return_to: ConnectReturnTarget,
     },
-    // TODO(FEAT-23-STAGE2): construct AccountAction on Bishop account-lock/activation errors and handle SCRIPT_CONNECT_INFO_* in host.rs.
     AccountAction {
         message: String,
         url: String,
@@ -199,6 +198,14 @@ impl ConnectInfoModal {
         self.stage = ConnectInfoStage::Error {
             message: message.into(),
             return_to,
+        };
+    }
+
+    /// Legacy `KUiConnectInfo` account-lock / activation state (`0x00659a40..0x0065b2b0`).
+    pub fn show_account_action(&mut self, message: impl Into<String>, url: impl Into<String>) {
+        self.stage = ConnectInfoStage::AccountAction {
+            message: message.into(),
+            url: url.into(),
         };
     }
 
