@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use slotmap::SlotMap;
@@ -83,6 +83,21 @@ pub struct CastReleaseEvent {
     pub skill_id: u16,
     pub skill_level: u8,
     pub target: jx2_protocol::WireAttackTarget,
+    pub tick: u64,
+}
+
+/// Upper bound on unconsumed [`ResolvedSubSkillCast`] events to prevent unbounded growth in live sessions.
+pub const MAX_SUB_SKILL_CAST_EVENTS: usize = 256;
+
+/// Resolved `SubSkill1ID`/`SubSkill2ID` trigger emitted on cast release (`0x004a7468..0x004a75fa`).
+/// See docs/evidence/combat-modifiers-chaining-pk-and-proc-lua-parity.md (§4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolvedSubSkillCast {
+    pub caster_dw_id: u32,
+    pub parent_skill_id: u16,
+    pub sub_skill_id: u16,
+    pub sub_skill_level: u8,
+    pub probability: i32,
     pub tick: u64,
 }
 
@@ -460,6 +475,7 @@ pub struct WorldState {
     /// Current 18 TPS simulation tick updated by [`Self::step_single_tick`].
     pub current_tick: u64,
     cast_release_events: Vec<CastReleaseEvent>,
+    sub_skill_cast_events: VecDeque<ResolvedSubSkillCast>,
     overhead_bubble_triggers: Vec<OverheadBubbleTrigger>,
     pending_missile_spawns: Vec<CastReleaseEvent>,
     skill_effects: Vec<ActiveSkillEffect>,
@@ -537,6 +553,7 @@ impl WorldState {
             obstacle_grid: None,
             current_tick: 0,
             cast_release_events: Vec::new(),
+            sub_skill_cast_events: VecDeque::new(),
             overhead_bubble_triggers: Vec::new(),
             pending_missile_spawns: Vec::new(),
             skill_effects: Vec::new(),
@@ -579,6 +596,14 @@ impl WorldState {
     /// Drains all pending [`CastReleaseEvent`]s emitted during simulation ticks.
     pub fn drain_cast_release_events(&mut self) -> Vec<CastReleaseEvent> {
         std::mem::take(&mut self.cast_release_events)
+    }
+
+    /// Drains resolved `SubSkill1ID`/`SubSkill2ID` cast-release events.
+    ///
+    /// Bounded deferred public API seam (`MAX_SUB_SKILL_CAST_EVENTS = 256`).
+    // TODO(FEAT-13-23): consume in sub-skill proc/VFX dispatch once unsynced attrs are wired.
+    pub fn drain_sub_skill_cast_events(&mut self) -> Vec<ResolvedSubSkillCast> {
+        self.sub_skill_cast_events.drain(..).collect()
     }
 
     pub fn push_overhead_bubble_trigger(&mut self, trigger: OverheadBubbleTrigger) {
@@ -786,6 +811,50 @@ impl WorldState {
         } else {
             self.combo_windows.remove(&key);
         }
+    }
+
+    /// Resolves `SubSkill1ID`/`SubSkill2ID` entries on cast release (`0x004a7468..0x004a75fa`).
+    /// See docs/evidence/combat-modifiers-chaining-pk-and-proc-lua-parity.md (§4).
+    #[must_use]
+    pub fn resolve_cast_sub_skills(
+        &mut self,
+        caster_dw_id: u32,
+        parent_skill_id: u16,
+        parent_level: u8,
+    ) -> Vec<ResolvedSubSkillCast> {
+        let sub_ids = self.skills.resolve_sub_skills(parent_skill_id);
+        if sub_ids.is_empty() {
+            return Vec::new();
+        }
+        let sub1_id = self
+            .skills
+            .combat_row(parent_skill_id)
+            .map_or(0, |r| r.sub_skill1_id);
+        let level_data = self.resolve_cached_skill_level(parent_skill_id, parent_level);
+        // TODO(FEAT-13-23): wire `skill_sub_skill{1,2}_factor`, `attr[0x9f]`, `attr[0x105]`, `attr[0xe3]`, `attr[0x106]`, `[npc+0x344c]`.
+        sub_ids
+            .into_iter()
+            .map(|sub_skill_id| {
+                let prob_key = if sub_skill_id == sub1_id {
+                    "skill_sub_skill1_probability"
+                } else {
+                    "skill_sub_skill2_probability"
+                };
+                let prob = level_data
+                    .as_ref()
+                    .and_then(|d| d.attr_value(prob_key))
+                    .unwrap_or(100)
+                    .clamp(0, 100);
+                ResolvedSubSkillCast {
+                    caster_dw_id,
+                    parent_skill_id,
+                    sub_skill_id,
+                    sub_skill_level: parent_level,
+                    probability: prob,
+                    tick: self.current_tick,
+                }
+            })
+            .collect()
     }
 
     /// Spawns `LauncherBurstSFX_1/2` and schedules `LauncherBurstSound_1/2` once per `(key, skill_id, cast_seq)`.
@@ -1689,6 +1758,7 @@ impl WorldState {
 
         self.obstacle_grid = None;
         self.cast_release_events.clear();
+        self.sub_skill_cast_events.clear();
         self.pending_missile_spawns.clear();
         self.skill_effects.retain(|fx| {
             local_dw_id
@@ -3791,6 +3861,7 @@ impl WorldState {
                         .get_mut(key)
                         .ok_or(WorldError::InvalidEntityId)?;
                     let mut released_end_sfx: Option<(u32, u16, (i32, i32))> = None;
+                    let mut released_sub_skill: Option<(u32, u16, u8)> = None;
                     let mut cleared_cast = false;
                     let mut completed_cast: Option<ActiveCastState> = None;
                     if let Some(mut cast) = entity.active_cast {
@@ -3807,6 +3878,8 @@ impl WorldState {
                             };
                             let mps = entity.mps_pos();
                             released_end_sfx = Some((entity.dw_id, cast.skill_id, (mps.x, mps.y)));
+                            released_sub_skill =
+                                Some((entity.dw_id, cast.skill_id, cast.skill_level));
                             self.cast_release_events.push(release_ev);
                             if is_zero_missile {
                                 self.pending_missile_spawns.push(release_ev);
@@ -3841,6 +3914,15 @@ impl WorldState {
                     }
                     if let Some((caster_dw_id, skill_id, caster_mps)) = released_end_sfx {
                         self.spawn_cast_end_effect(caster_dw_id, skill_id, caster_mps);
+                    }
+                    if let Some((caster_dw_id, skill_id, skill_level)) = released_sub_skill {
+                        for ev in self.resolve_cast_sub_skills(caster_dw_id, skill_id, skill_level)
+                        {
+                            if self.sub_skill_cast_events.len() >= MAX_SUB_SKILL_CAST_EVENTS {
+                                self.sub_skill_cast_events.pop_front();
+                            }
+                            self.sub_skill_cast_events.push_back(ev);
+                        }
                     }
                     if let Some(completed) = completed_cast {
                         let _ = self.try_chain_following_skill(key, completed);
