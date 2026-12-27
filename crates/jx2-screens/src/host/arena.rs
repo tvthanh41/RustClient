@@ -138,6 +138,9 @@ pub(crate) struct ArenaUiState {
     screen_mode_toggles: u32,
     hold_cursor: bool,
     print_screen_requests: u32,
+    pending_fullscreen: Option<bool>,
+    pending_cursor_grab: Option<bool>,
+    screenshot_requested: bool,
 }
 
 impl ArenaUiState {
@@ -298,6 +301,18 @@ impl ArenaUiState {
         self.active_tab
     }
 
+    pub(crate) fn take_pending_fullscreen(&mut self) -> Option<bool> {
+        self.pending_fullscreen.take()
+    }
+
+    pub(crate) fn take_pending_cursor_grab(&mut self) -> Option<bool> {
+        self.pending_cursor_grab.take()
+    }
+
+    pub(crate) fn take_screenshot_request(&mut self) -> bool {
+        std::mem::take(&mut self.screenshot_requested)
+    }
+
     #[cfg(test)]
     pub(crate) fn client_prefs(&self) -> (bool, bool, u32, bool, u32) {
         (
@@ -389,29 +404,29 @@ impl ParityScreenModule for ArenaUiState {
     ) -> bool {
         match cmd {
             ScriptHostCommand::SetFullWindow(enabled) => {
-                // TODO(FEAT-23-STAGE2): forward fullscreen preference to winit Window.
                 self.full_window = *enabled;
+                self.pending_fullscreen = Some(*enabled);
                 true
             }
             ScriptHostCommand::Set3D(enabled) => {
-                // TODO(FEAT-23-STAGE2): forward 3D viewport mode to WorldRenderer.
-                self.mode_3d = *enabled;
+                // Set3D has 0 hits in z_unpacked.exe:0x008fbce8 (non-legacy JX1 leftover).
+                tracing::debug!(enabled, "ignoring non-legacy Set3D command");
                 true
             }
             ScriptHostCommand::SwitchScreen => {
-                // TODO(FEAT-23-STAGE2): forward Alt+Enter display toggle to window host.
                 self.full_window = !self.full_window;
                 self.screen_mode_toggles = self.screen_mode_toggles.saturating_add(1);
+                self.pending_fullscreen = Some(self.full_window);
                 true
             }
             ScriptHostCommand::HoldCursor => {
-                // TODO(FEAT-23-STAGE2): forward cursor lock toggle to window host.
                 self.hold_cursor = !self.hold_cursor;
+                self.pending_cursor_grab = Some(self.hold_cursor);
                 true
             }
             ScriptHostCommand::PrintScreen => {
-                // TODO(FEAT-23-STAGE2): forward screenshot capture request to renderer.
                 self.print_screen_requests = self.print_screen_requests.saturating_add(1);
+                self.screenshot_requested = true;
                 true
             }
             _ => false,
@@ -553,13 +568,14 @@ impl ParityScreenModule for ArenaUiState {
         let gest_op = self
             .last_gest_op
             .map_or_else(|| "-".to_owned(), |op| op.to_string());
+        let mode_3d = self.mode_3d;
         push_overlay_text(
             part,
             screen,
             clip,
             jx2_ui::RectI::new(x, panel_rect.y + 74, w, 20),
             &format!(
-                "Arena View: {} | Team ID: {} | Rank Page: {} | Gest Op: {gest_op}",
+                "Arena View: {} | Team ID: {} | Rank Page: {} | Gest Op: {gest_op} | 3D: {mode_3d}",
                 self.active_tab.label(),
                 self.active_team_id,
                 self.rank_page
@@ -744,7 +760,7 @@ mod tests {
         assert!(state.handle_script_command(&ScriptHostCommand::SwitchScreen, &mut ctx));
         assert!(state.handle_script_command(&ScriptHostCommand::HoldCursor, &mut ctx));
         assert!(state.handle_script_command(&ScriptHostCommand::PrintScreen, &mut ctx));
-        assert_eq!(state.client_prefs(), (false, true, 1, true, 1));
+        assert_eq!(state.client_prefs(), (false, false, 1, true, 1));
 
         let metrics = FixedMetrics { per_char: 7 };
         let mut draw_list = DrawList::default();

@@ -825,6 +825,12 @@ impl ApplicationHandler for ScreenApp {
                                 }
                             };
                         let t_present = Instant::now();
+                        // TODO(FEAT-02-04-03): replace with capture_texture_rgba + write_screenshot_png in TASK-02-04-03
+                        if active.host.take_screenshot_request() {
+                            tracing::info!(
+                                "PrintScreen hook triggered (PNG capture wired in TASK-02-04-03)"
+                            );
+                        }
                         active.context.queue().present(frame);
                         let present = t_present.elapsed();
                         let now = Instant::now();
@@ -872,6 +878,29 @@ impl ApplicationHandler for ScreenApp {
                 let now_ms = elapsed_ms(active.started_at);
                 let metrics = FontMetrics::new(&active.fonts);
                 let result = active.host.handle_window_event(&event, now_ms, &metrics);
+                if let Some(fullscreen) = active.host.take_pending_fullscreen() {
+                    active.window.borrow_mut().set_fullscreen(if fullscreen {
+                        WindowMode::Borderless
+                    } else {
+                        WindowMode::Windowed
+                    });
+                }
+                if let Some(grab) = active.host.take_pending_cursor_grab() {
+                    let mode = if grab {
+                        winit::window::CursorGrabMode::Confined
+                    } else {
+                        winit::window::CursorGrabMode::None
+                    };
+                    let raw = active.window.borrow();
+                    let _ = raw.raw_window().set_cursor_grab(mode).or_else(|_| {
+                        if grab {
+                            raw.raw_window()
+                                .set_cursor_grab(winit::window::CursorGrabMode::Locked)
+                        } else {
+                            Ok(())
+                        }
+                    });
+                }
                 active.sync_ime();
                 if active.host.exit_requested() {
                     event_loop.exit();

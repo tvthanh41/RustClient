@@ -408,8 +408,7 @@ impl ParityScreenModule for BountyUiState {
                 emote_id,
             } => self.execute_say_emote(target, channel, *emote_id, ctx),
             ScriptHostCommand::SwitchPrivateMsgMode => {
-                // TODO(FEAT-23-STAGE2): forward private-message isolation mode to ChatStore filter.
-                self.private_msg_mode = !self.private_msg_mode;
+                self.private_msg_mode = ctx.session.toggle_private_msg_mode();
                 true
             }
             _ => false,

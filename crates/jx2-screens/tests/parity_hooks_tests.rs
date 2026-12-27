@@ -979,3 +979,200 @@ fn open_ui_sync_authoritative_bounds_battlefield_arena_and_doscript_routing() {
         .iter()
         .any(|s| s.hash == 0x4A58_3721));
 }
+
+#[test]
+fn script_host_window_cursor_screenshot_private_msg_and_mouse_actions_work() {
+    use jx2_protocol::npc::{
+        NpcCommandKind, NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync,
+    };
+    use jx2_ui::widgets::MemoryClipboard;
+    use jx2_ui::{DawnUiShell, LayoutLoader};
+
+    let vfs = real_vfs();
+    let session = setup_session(100, 100);
+    let shell = DawnUiShell::new(
+        LayoutLoader::from_docs(jx2_screens::host::world_item_layouts()),
+        (800, 600),
+        Box::new(MemoryClipboard::default()),
+    );
+    let mut host = ScreenHost::new(VIEWPORT, shell);
+    host.set_world_vfs(Arc::clone(&vfs));
+    host.attach_world_items(session, &vfs, None)
+        .expect("attach world items");
+
+    let metrics = FixedMetrics { per_char: 7 };
+    let press_f12 = |host: &mut ScreenHost, ts: u32| {
+        let res = host.handle_keyboard_input(
+            PhysicalKey::Code(WinitKeyCode::F12),
+            ElementState::Pressed,
+            false,
+            None,
+            ts,
+            &metrics,
+        );
+        let _ = host.handle_keyboard_input(
+            PhysicalKey::Code(WinitKeyCode::F12),
+            ElementState::Released,
+            false,
+            None,
+            ts + 2,
+            &metrics,
+        );
+        res
+    };
+    let bind_and_press = |host: &mut ScreenHost, lua: &str, ts: u32| {
+        let ini = format!("[ScriptAuto]\nVersion=5\n0=AddCommand(\"F12\", \"\", \"{lua}\")\n");
+        host.apply_shortcut_ini(&ini).expect("bind F12");
+        let res = press_f12(host, ts);
+        assert!(res.consumed, "expected F12 ({lua}) to be consumed");
+    };
+
+    bind_and_press(&mut host, "SetFullWindow(1)", 100);
+    assert_eq!(host.take_pending_fullscreen(), Some(true));
+    assert_eq!(host.take_pending_fullscreen(), None);
+
+    bind_and_press(&mut host, "SwitchScreen()", 120);
+    assert_eq!(host.take_pending_fullscreen(), Some(false));
+    assert_eq!(host.take_pending_fullscreen(), None);
+
+    bind_and_press(&mut host, "SwitchScreen()", 140);
+    assert_eq!(host.take_pending_fullscreen(), Some(true));
+
+    bind_and_press(&mut host, "HoldCursor()", 160);
+    assert_eq!(host.take_pending_cursor_grab(), Some(true));
+    assert_eq!(host.take_pending_cursor_grab(), None);
+
+    bind_and_press(&mut host, "HoldCursor()", 180);
+    assert_eq!(host.take_pending_cursor_grab(), Some(false));
+
+    bind_and_press(&mut host, "PrintScreen()", 200);
+    assert!(host.take_screenshot_request());
+    assert!(!host.take_screenshot_request());
+
+    assert!(!host.world_session().unwrap().private_msg_mode());
+    bind_and_press(&mut host, "SwitchPrivateMsgMode()", 220);
+    assert!(host.world_session().unwrap().private_msg_mode());
+    bind_and_press(&mut host, "SwitchPrivateMsgMode()", 240);
+    assert!(!host.world_session().unwrap().private_msg_mode());
+
+    // Seed left/right skills, a hostile NPC, and a dialog NPC for MouseAction.
+    {
+        let sess = host.world_session_mut().unwrap();
+        let local_pos = sess
+            .sim
+            .world
+            .local_player
+            .and_then(|key| sess.sim.world.get(key))
+            .map(|e| e.mps_pos())
+            .expect("local player exists");
+        assert!(feed_s2c(
+            sess,
+            &ServerPacket::NpcNormalSync(Box::new(S2cNpcNormalSync {
+                id: 2101,
+                position: PackedNpcPosition {
+                    mps_x: (local_pos.x + 32) as u32,
+                    mps_y: local_pos.y as u32,
+                    life_percent: 100,
+                    dir: 0,
+                    flag_bit30: false,
+                },
+                npc_setting_idx: 1,
+                kind: 0,
+                series: 0,
+                equipment: NpcNormalEquipRaw::default(),
+                state_flags: 0,
+                state_byte: 0,
+                stats_3d_41: [0; 5],
+                camp: 2,
+                command_params: [0; 5],
+                aux_flags_57_5d: [0; 7],
+                linked_npc_ids: [0; 5],
+                master_id: 0,
+                tong_banner_raw: 0,
+                tong_name_id: 0,
+                tong_name: String::new(),
+                tong_title: String::new(),
+                tong_figure: 0,
+                tong_flag: 0,
+                mount_aura_byte_c3: 0,
+                mount_aura_flag_c4: 0,
+                mount_aura_word_c5: 0,
+                aux_c7: 0,
+                secondary_name: String::new(),
+                stall_name: String::new(),
+                title: String::new(),
+                name: "TargetMob".to_owned(),
+            })),
+        ));
+        sess.sim.world.local_skills.apply_learned_level(1, 1);
+        assert!(sess.select_left_skill(1, Some(1)));
+        assert!(sess.select_right_skill(1, Some(1)));
+        let world = &mut sess.sim.world;
+        let _ = world.set_custom_camp_by_dw_id(LOCAL_PLAYER_ID, 111);
+        let target_key = world.get_by_dw_id(2101).unwrap();
+        world.get_mut(target_key).unwrap().custom_camp = Some(222);
+        world.mark_counterpart_verified_absent(target_key);
+        world.update_custom_camp_entry(111, 222, 8);
+        assert!(world.select_entity_by_dw_id(2101));
+        let _ = sess.drain_outbound_packets();
+    }
+
+    bind_and_press(&mut host, "Mouse_Force0()", 260);
+    let pkts = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert!(
+        pkts.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::Attack
+        )),
+        "Force0 must emit an attack NpcCommandSync, got {pkts:?}"
+    );
+
+    {
+        let sess = host.world_session_mut().unwrap();
+        sess.sim.world.cooldowns.clear();
+        if let Some(local_key) = sess.sim.world.local_player {
+            if let Some(ent) = sess.sim.world.get_mut(local_key) {
+                ent.doing = jx2_world::NpcDoing::Stand;
+            }
+        }
+    }
+    bind_and_press(&mut host, "Mouse_Force1()", 280);
+    let pkts = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert!(
+        pkts.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::Attack
+        )),
+        "Force1 must emit an attack NpcCommandSync, got {pkts:?}"
+    );
+
+    {
+        let sess = host.world_session_mut().unwrap();
+        if let Some(local_key) = sess.sim.world.local_player {
+            if let Some(ent) = sess.sim.world.get_mut(local_key) {
+                ent.doing = jx2_world::NpcDoing::Stand;
+            }
+        }
+    }
+    bind_and_press(&mut host, "Mouse_MoveTo()", 300);
+    let pkts = host.world_session_mut().unwrap().drain_outbound_packets();
+    assert!(
+        pkts.iter().any(|p| matches!(
+            p,
+            ClientPacket::NpcCommandSync(cmd) if cmd.cmd_kind == NpcCommandKind::MoveTo
+        )),
+        "MoveTo command must emit a MoveTo NpcCommandSync, got {pkts:?}"
+    );
+
+    bind_and_press(&mut host, "Mouse_Say()", 320);
+    let prefilled = host.shell().screens().iter().any(|s| {
+        s.tree
+            .find("InputEdit")
+            .or_else(|| s.tree.find("ChatInputEdit"))
+            .is_some_and(|id| s.edit_value(id) == "/TargetMob ")
+    });
+    assert!(
+        prefilled,
+        "Mouse_Say must prefill /TargetMob  in chat input"
+    );
+}

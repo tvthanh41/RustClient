@@ -3415,6 +3415,28 @@ impl ScreenHost {
         self.exit_requested
     }
 
+    pub fn take_pending_fullscreen(&mut self) -> Option<bool> {
+        let pending = self.world.as_mut()?.parity.arena.take_pending_fullscreen();
+        if let Some(fs) = pending {
+            self.options.set_mode(if fs {
+                WindowMode::Borderless
+            } else {
+                WindowMode::Windowed
+            });
+        }
+        pending
+    }
+
+    pub fn take_pending_cursor_grab(&mut self) -> Option<bool> {
+        self.world.as_mut()?.parity.arena.take_pending_cursor_grab()
+    }
+
+    pub fn take_screenshot_request(&mut self) -> bool {
+        self.world
+            .as_mut()
+            .is_some_and(|world| world.parity.arena.take_screenshot_request())
+    }
+
     pub fn disconnect_active_sessions(&mut self) {
         let active_path = self
             .role_ui_config_path
