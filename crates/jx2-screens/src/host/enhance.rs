@@ -10,7 +10,7 @@ use jx2_item::{
 };
 use jx2_protocol::{
     C2sBaGuaSuit, C2sCleanEnhance2Room, C2sItemBeset, C2sItemEnhance2, C2sLingShiCompose,
-    C2sNotify, C2sNotifyEnvelope, C2sStoneEpurate, C2sStuffEpurate,
+    C2sNotify, C2sNotifyEnvelope, C2sStoneEpurate, C2sStuffEpurate, S2cOpenUiSync,
 };
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
@@ -35,6 +35,12 @@ pub const LEGACY_EPURATE_STONE_HASH: u32 = 0x8505_556f; // \ui\第三版\玄秘�
 pub const LEGACY_COMPOSE_LINGSHI_HASH: u32 = 0x5306_c99a; // \ui\第三版\灵石合成.ini
 pub const LEGACY_COMMON_ENHANCE_HASH: u32 = 0xaee1_f46d; // \ui\第三版\通用强化界面.ini
 pub const LEGACY_EQUIP_EVOLUTION_HASH: u32 = 0xb9cd_b1a2; // \ui\第三版\装备进化界面.ini
+/// Shipped `ui.pak` layout `\ui\第三版\八卦-打散.ini` (`S2cOpenUiSync::UI_ID_BAGUA_DISPERSE` `0x09`).
+pub const LEGACY_BAGUA_DISPERSE_HASH: u32 = 0x5509_f337;
+/// Shipped `ui.pak` layout `\ui\第三版\LuckyEnhanceEquipment.ini` (`S2cOpenUiSync::UI_ID_LUCKY_ENHANCE` `0x0b`).
+pub const LEGACY_LUCKY_ENHANCE_HASH: u32 = 0x002f_184f;
+/// Shipped `ui.pak` layout `\ui\第三版\磨刀石.ini` (`S2cOpenUiSync::UI_ID_KNIFE_STONE` `0x14`).
+pub const LEGACY_KNIFE_STONE_HASH: u32 = 0x6f9e_6999;
 
 pub(crate) const ENHANCE_ITEM_PANEL_HASH: u32 = 0x4A58_3601;
 pub(crate) const ENHANCE_ITEM2_PANEL_HASH: u32 = 0x4A58_3602;
@@ -117,6 +123,9 @@ pub(crate) enum ActiveEnhanceScreen {
     BaguaCompose,
     CommonEnhance,
     EquipEvolution,
+    BaguaDisperse,
+    LuckyEnhance,
+    KnifeStone,
 }
 
 #[derive(Debug)]
@@ -197,6 +206,13 @@ impl EnhanceUiState {
             ActiveEnhanceScreen::EquipEvolution => {
                 (LEGACY_EQUIP_EVOLUTION_HASH, ENHANCE_ITEM_PANEL_HASH)
             }
+            ActiveEnhanceScreen::BaguaDisperse => {
+                (LEGACY_BAGUA_DISPERSE_HASH, ENHANCE_ITEM_PANEL_HASH)
+            }
+            ActiveEnhanceScreen::LuckyEnhance => {
+                (LEGACY_LUCKY_ENHANCE_HASH, ENHANCE_ITEM2_PANEL_HASH)
+            }
+            ActiveEnhanceScreen::KnifeStone => (LEGACY_KNIFE_STONE_HASH, EPURATE_PANEL_HASH),
         }
     }
 
@@ -212,6 +228,9 @@ impl EnhanceUiState {
                 | LEGACY_COMPOSE_LINGSHI_HASH
                 | LEGACY_COMMON_ENHANCE_HASH
                 | LEGACY_EQUIP_EVOLUTION_HASH
+                | LEGACY_BAGUA_DISPERSE_HASH
+                | LEGACY_LUCKY_ENHANCE_HASH
+                | LEGACY_KNIFE_STONE_HASH
                 | ENHANCE_ITEM_PANEL_HASH
                 | ENHANCE_ITEM2_PANEL_HASH
                 | BESET_ITEM_PANEL_HASH
@@ -414,7 +433,7 @@ impl EnhanceUiState {
                 ));
                 true
             }
-            ActiveEnhanceScreen::EnhanceItem2 => {
+            ActiveEnhanceScreen::EnhanceItem2 | ActiveEnhanceScreen::LuckyEnhance => {
                 session.send_item_enhance2(C2sItemEnhance2 { param: 1 });
                 self.status_banner = Some("Sent C2S 0x30 EnhanceItem2".to_owned());
                 true
@@ -458,7 +477,7 @@ impl EnhanceUiState {
                 self.status_banner = Some(format!("Sent C2S 0x26/0x4d EquipRecycle for #{dw_id}"));
                 true
             }
-            ActiveEnhanceScreen::EpurateStone => {
+            ActiveEnhanceScreen::EpurateStone | ActiveEnhanceScreen::KnifeStone => {
                 let dw_id = item_id.unwrap_or(0);
                 let [p2, p3] = if dw_id == 0 {
                     [0, 0]
@@ -491,7 +510,7 @@ impl EnhanceUiState {
                 self.status_banner = Some("Sent C2S 0x50 LingShiCompose".to_owned());
                 true
             }
-            ActiveEnhanceScreen::BaguaCompose => {
+            ActiveEnhanceScreen::BaguaCompose | ActiveEnhanceScreen::BaguaDisperse => {
                 let ids = collect_bagua_compose_item_ids(session, item_id);
                 session.send_ba_gua_suit(C2sBaGuaSuit::Sub2 {
                     reserved_02: 0,
@@ -515,6 +534,55 @@ impl EnhanceUiState {
         }
         self.close_all_enhance_screens(shell);
         true
+    }
+
+    fn open_enhance_screen(
+        &mut self,
+        screen_kind: ActiveEnhanceScreen,
+        ctx: &mut ParityModuleCtx<'_>,
+    ) {
+        self.close_all_enhance_screens(ctx.shell);
+        self.active_screen = Some(screen_kind);
+        self.selected_item_id = self.first_candidate_item_id(ctx.session);
+        self.sync_slot_selections(ctx.session);
+        let (legacy_hash, fallback_hash) = Self::preferred_hashes_for(screen_kind);
+        let opened = crate::host::open_preferred_world_screen(
+            ctx.shell,
+            ctx.pak_source,
+            ctx.audio,
+            legacy_hash,
+            fallback_hash,
+            false,
+        );
+        if let Some(open_hash) = opened {
+            if let Some(screen) = ctx
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == open_hash)
+            {
+                bind_common_buttons(screen, ctx.pak_source);
+                let title = match screen_kind {
+                    ActiveEnhanceScreen::EnhanceItem => "ENHANCE ITEM",
+                    ActiveEnhanceScreen::EnhanceItem2 => "ENHANCE ITEM 2",
+                    ActiveEnhanceScreen::BesetItem => "BESET GEM / LINGSHI",
+                    ActiveEnhanceScreen::EquipRecycle => "EQUIP RECYCLE",
+                    ActiveEnhanceScreen::EpurateStone => "EPURATE STONE",
+                    ActiveEnhanceScreen::EpurateStuff => "EPURATE STUFF",
+                    ActiveEnhanceScreen::ComposeLingShi => "LINGSHI COMPOSE",
+                    ActiveEnhanceScreen::BaguaCompose => "BAGUA COMPOSE",
+                    ActiveEnhanceScreen::CommonEnhance => "COMMON ENHANCE",
+                    ActiveEnhanceScreen::EquipEvolution => "EQUIP EVOLUTION",
+                    ActiveEnhanceScreen::BaguaDisperse => "BAGUA DISPERSE",
+                    ActiveEnhanceScreen::LuckyEnhance => "LUCKY ENHANCE",
+                    ActiveEnhanceScreen::KnifeStone => "KNIFE STONE",
+                };
+                set_text_prop(screen, "WndTitle", title);
+                set_text_prop(screen, "txtTitle", title);
+                set_text_prop(screen, "txtCaption", title);
+            }
+        }
+        self.sync_enhance_widgets(ctx.shell, ctx.session);
     }
 
     fn sync_enhance_widgets(&self, shell: &mut DawnUiShell, session: &GameSession) {
@@ -609,43 +677,12 @@ impl EnhanceUiState {
         let banner = self.status_banner.as_deref().unwrap_or("Ready");
         let summary = format!("{item_line} | {mode_line} | {banner}");
 
+        let (active_legacy_hash, active_fallback_hash) = Self::preferred_hashes_for(active);
         for screen in shell
             .screens_mut()
             .iter_mut()
-            .filter(|s| Self::is_own_screen_hash(s.hash))
+            .filter(|s| s.hash == active_legacy_hash || s.hash == active_fallback_hash)
         {
-            let active_matches = match (active, screen.hash) {
-                (ActiveEnhanceScreen::EnhanceItem, h) => {
-                    h == LEGACY_ENHANCE_ITEM_HASH || h == ENHANCE_ITEM_PANEL_HASH
-                }
-                (ActiveEnhanceScreen::EnhanceItem2, h) => {
-                    h == LEGACY_ENHANCE_ITEM2_HASH || h == ENHANCE_ITEM2_PANEL_HASH
-                }
-                (ActiveEnhanceScreen::BesetItem, h) => {
-                    h == LEGACY_BESET_ITEM_HASH || h == BESET_ITEM_PANEL_HASH
-                }
-                (ActiveEnhanceScreen::EquipRecycle, h) => {
-                    h == LEGACY_EQUIP_RECYCLE_HASH || h == EQUIP_RECYCLE_PANEL_HASH
-                }
-                (ActiveEnhanceScreen::EpurateStone | ActiveEnhanceScreen::EpurateStuff, h) => {
-                    h == LEGACY_EPURATE_STONE_HASH || h == EPURATE_PANEL_HASH
-                }
-                (ActiveEnhanceScreen::ComposeLingShi, h) => {
-                    h == LEGACY_COMPOSE_LINGSHI_HASH || h == COMPOSE_LINGSHI_PANEL_HASH
-                }
-                (ActiveEnhanceScreen::BaguaCompose, h) => {
-                    h == LEGACY_BAGUA_COMPOSE_ENH_HASH || h == ENHANCE_ITEM_PANEL_HASH
-                }
-                (ActiveEnhanceScreen::CommonEnhance, h) => {
-                    h == LEGACY_COMMON_ENHANCE_HASH || h == ENHANCE_ITEM_PANEL_HASH
-                }
-                (ActiveEnhanceScreen::EquipEvolution, h) => {
-                    h == LEGACY_EQUIP_EVOLUTION_HASH || h == ENHANCE_ITEM_PANEL_HASH
-                }
-            };
-            if !active_matches {
-                continue;
-            }
             match screen.hash {
                 LEGACY_ENHANCE_ITEM_HASH | LEGACY_BESET_ITEM_HASH | LEGACY_EPURATE_STONE_HASH => {
                     set_text_prop(screen, "EnhanceItemName", &item_line);
@@ -720,6 +757,35 @@ impl EnhanceUiState {
                         &format!("{step_line} | {mode_line} | {banner}"),
                     );
                     if let Some(id) = screen.tree.find("MainItem") {
+                        screen.set_object_box_slot(id, 0);
+                    }
+                }
+                LEGACY_BAGUA_DISPERSE_HASH => {
+                    set_text_prop(screen, "txtCaption", &item_line);
+                    set_text_prop(screen, "txtDescription", &summary);
+                    if let Some(id) = screen.tree.find("BaguaItemBox") {
+                        screen.set_object_box_slot(id, 0);
+                    }
+                }
+                LEGACY_LUCKY_ENHANCE_HASH => {
+                    set_text_prop(screen, "EnhanceItemName", &item_line);
+                    set_text_prop(screen, "ClewTxt", &format!("{step_line} | {banner}"));
+                    set_text_prop(screen, "EnhanceNum", &mode_line);
+                    set_text_prop(screen, "CostContent1", &cost_text);
+                    if let Some(id) = screen.tree.find("Item") {
+                        screen.set_object_box_slot(id, 0);
+                    }
+                }
+                LEGACY_KNIFE_STONE_HASH => {
+                    set_text_prop(screen, "KnifeItemName", &item_line);
+                    set_text_prop(
+                        screen,
+                        "FinishResultTxt",
+                        &format!("{step_line} | {banner}"),
+                    );
+                    set_text_prop(screen, "txtCostNum", &cost_text);
+                    set_text_prop(screen, "ClewTxt", &mode_line);
+                    if let Some(id) = screen.tree.find("Item") {
                         screen.set_object_box_slot(id, 0);
                     }
                 }
@@ -916,6 +982,33 @@ type EnhanceWidgetGroups<'a> = (
     &'a [&'a str],
 );
 
+fn move_section_to_end(doc: &mut LayoutDoc, name: &str) {
+    let Some(pos) = doc
+        .sections
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case(name))
+    else {
+        return;
+    };
+    let last = doc.sections.len() - 1;
+    if pos == last {
+        return;
+    }
+    let sec = doc.sections.remove(pos);
+    doc.sections.push(sec);
+    let old_to_new: Vec<usize> = (0..=last)
+        .map(|i| match i.cmp(&pos) {
+            std::cmp::Ordering::Less => i,
+            std::cmp::Ordering::Equal => last,
+            std::cmp::Ordering::Greater => i - 1,
+        })
+        .collect();
+    for s in &mut doc.sections {
+        s.parent_index = s.parent_index.map(|p| old_to_new[p]);
+    }
+    doc.root = doc.root.map(|r| old_to_new[r]);
+}
+
 fn prepare_enhance_pak_doc(archive_doc: &LayoutDoc, hash: u32) -> LayoutDoc {
     let mut doc = prepare_legacy_parity_doc(archive_doc, hash);
     if hash == LEGACY_COMPOSE_LINGSHI_HASH {
@@ -1090,6 +1183,65 @@ fn prepare_enhance_pak_doc(archive_doc: &LayoutDoc, hash: u32) -> LayoutDoc {
                 ],
                 &["InfoMsg", "ImgStuffPath"],
             ),
+            LEGACY_BAGUA_DISPERSE_HASH => (
+                &[],
+                &["txtCaption", "txtDescription"],
+                &[
+                    "BaguaItemBox",
+                    "ObjAddon_0",
+                    "ObjAddon_1",
+                    "ObjAddon_2",
+                    "ObjAddon_3",
+                    "ObjAddon_4",
+                    "ObjAddon_5",
+                    "ObjAddon_6",
+                    "ObjAddon_7",
+                    "ObjAddon_8",
+                    "ObjAddon_9",
+                ],
+                &[],
+                &[],
+                &["btnClose", "BtnStartDepose", "BtnExit"],
+                &[],
+            ),
+            LEGACY_LUCKY_ENHANCE_HASH => (
+                &["Main"],
+                &[
+                    "WndTitle",
+                    "ClewTxt",
+                    "EnhanceItemName",
+                    "EnhanceNum",
+                    "CostContent1",
+                    "CostContent2",
+                ],
+                &["Item", "Stuff1", "Stuff2"],
+                &[],
+                &[],
+                &["Confirm", "Cancel", "BtnClose"],
+                &[
+                    "CaptionString",
+                    "FailureTexts",
+                    "EnhanceClewInfo",
+                    "EnhanceEffect",
+                    "Sound",
+                ],
+            ),
+            LEGACY_KNIFE_STONE_HASH => (
+                &["Main"],
+                &[
+                    "WndTitle",
+                    "ClewTxt",
+                    "KnifeItemName",
+                    "FinishResultTxt",
+                    "txtCostNum",
+                    "StuffName",
+                ],
+                &["Item", "Stuff"],
+                &[],
+                &[],
+                &["Confirm", "Cancel", "BtnClose"],
+                &["CaptionString", "EnhanceClewInfo", "EnhanceEffect", "Sound"],
+            ),
             _ => (&[], &[], &[], &[], &[], &[], &[]),
         };
     for &n in images {
@@ -1121,6 +1273,13 @@ fn prepare_enhance_pak_doc(archive_doc: &LayoutDoc, hash: u32) -> LayoutDoc {
     for &n in hidden {
         hide_section(&mut doc, n);
     }
+    // Keep Confirm/Cancel above ClewTxt on 0xd062_61fd and EnhanceNum above AddOnBox on 0x8505_556f.
+    if hash == LEGACY_BESET_ITEM_HASH {
+        move_section_to_end(&mut doc, "Confirm");
+        move_section_to_end(&mut doc, "Cancel");
+    } else if hash == LEGACY_EPURATE_STONE_HASH {
+        move_section_to_end(&mut doc, "EnhanceNum");
+    }
     doc
 }
 
@@ -1133,7 +1292,13 @@ fn bind_common_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<P
         }
         w.flags.remove(WidgetFlags::DUMMY);
     }
-    for name in ["Confirm", "btnStart", "BtnStartCompose", "BtnStart"] {
+    for name in [
+        "Confirm",
+        "btnStart",
+        "BtnStartCompose",
+        "BtnStart",
+        "BtnStartDepose",
+    ] {
         if screen.tree.find(name).is_some() {
             set_widget_button(screen, name, Some(SCRIPT_ENH_CONFIRM));
         }
@@ -1165,6 +1330,15 @@ fn bind_common_buttons(screen: &mut OpenScreen, pak_source: Option<&Rc<RefCell<P
         if screen.tree.find(name).is_some() {
             set_widget_button(screen, name, Some(SCRIPT_ENH_SOCKET_NEXT));
         }
+    }
+    if matches!(
+        screen.hash,
+        LEGACY_ENHANCE_ITEM2_HASH | LEGACY_COMMON_ENHANCE_HASH
+    ) {
+        set_widget_visible(screen, "btnCancel", false);
+    }
+    if screen.hash == LEGACY_BAGUA_COMPOSE_ENH_HASH {
+        set_widget_visible(screen, "BtnCancelCompose", false);
     }
     bind_widget_script(screen, "EnhanceNum", SCRIPT_ENH_MODE_NEXT);
     strip_missing_sprites(screen, |hash| {
@@ -1198,6 +1372,9 @@ impl ParityScreenModule for EnhanceUiState {
             LEGACY_COMPOSE_LINGSHI_HASH,
             LEGACY_COMMON_ENHANCE_HASH,
             LEGACY_EQUIP_EVOLUTION_HASH,
+            LEGACY_BAGUA_DISPERSE_HASH,
+            LEGACY_LUCKY_ENHANCE_HASH,
+            LEGACY_KNIFE_STONE_HASH,
         ] {
             if let Some(archive) = archives.iter().find(|pak| pak.contains_hash(hash)) {
                 if let Ok(doc) = jx2_ui::load_layout_from_pak(archive, hash) {
@@ -1248,44 +1425,59 @@ impl ParityScreenModule for EnhanceUiState {
             self.close_all_enhance_screens(ctx.shell);
             return true;
         }
-        self.close_all_enhance_screens(ctx.shell);
-        self.active_screen = Some(screen_kind);
-        self.selected_item_id = self.first_candidate_item_id(ctx.session);
-        self.sync_slot_selections(ctx.session);
-        let (legacy_hash, fallback_hash) = Self::preferred_hashes_for(screen_kind);
-        let opened = crate::host::open_preferred_world_screen(
-            ctx.shell,
-            ctx.pak_source,
-            ctx.audio,
-            legacy_hash,
-            fallback_hash,
-            false,
-        );
-        if let Some(open_hash) = opened {
-            if let Some(screen) = ctx
-                .shell
-                .screens_mut()
-                .iter_mut()
-                .find(|s| s.hash == open_hash)
+        self.open_enhance_screen(screen_kind, ctx);
+        true
+    }
+
+    /// Routes authoritative `S2cOpenUiSync` IDs (`z_unpacked.exe 0x004bf7a0`, `0x00..=0x15`) owned by `EnhanceUiState`.
+    /// `UI_ID_YAOSHI_COMPOSE` (`0x02`) and `UI_ID_MATERIAL_EPURATE` (`0x03`) use shipped fallbacks (`0x14f2_0c20` / `0x8505_556f`).
+    fn on_open_ui(&mut self, event: S2cOpenUiSync, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        let (screen_kind, preset_mode) = match event.ui_id {
+            S2cOpenUiSync::UI_ID_INLAY => (ActiveEnhanceScreen::BesetItem, None),
+            S2cOpenUiSync::UI_ID_YAOSHI_COMPOSE => (ActiveEnhanceScreen::BaguaCompose, None),
+            S2cOpenUiSync::UI_ID_MATERIAL_EPURATE | S2cOpenUiSync::UI_ID_MYSTIC_EXTRACT => {
+                (ActiveEnhanceScreen::EpurateStone, None)
+            }
+            S2cOpenUiSync::UI_ID_ITEM_ENHANCE_0 => (
+                ActiveEnhanceScreen::EnhanceItem,
+                Some(EnhanceActionMode::NormalEnhance),
+            ),
+            S2cOpenUiSync::UI_ID_ITEM_ENHANCE_1 => (
+                ActiveEnhanceScreen::EnhanceItem,
+                Some(EnhanceActionMode::Mode1),
+            ),
+            S2cOpenUiSync::UI_ID_ITEM_ENHANCE_2 => (
+                ActiveEnhanceScreen::EnhanceItem,
+                Some(EnhanceActionMode::Neg1),
+            ),
+            S2cOpenUiSync::UI_ID_BAGUA_DISPERSE => (ActiveEnhanceScreen::BaguaDisperse, None),
+            S2cOpenUiSync::UI_ID_LUCKY_ENHANCE => (ActiveEnhanceScreen::LuckyEnhance, None),
+            S2cOpenUiSync::UI_ID_ITEM_ENHANCE_3 => (
+                ActiveEnhanceScreen::EnhanceItem,
+                Some(EnhanceActionMode::Neg3),
+            ),
+            S2cOpenUiSync::UI_ID_ITEM_ENHANCE_4 => (
+                ActiveEnhanceScreen::EnhanceItem,
+                Some(EnhanceActionMode::Mode3),
+            ),
+            S2cOpenUiSync::UI_ID_KNIFE_STONE => (ActiveEnhanceScreen::KnifeStone, None),
+            S2cOpenUiSync::UI_ID_ITEM_ENHANCE_5 => (
+                ActiveEnhanceScreen::EnhanceItem,
+                Some(EnhanceActionMode::Neg4),
+            ),
+            _ => return false, // `0x0c` SwordCollector owned by TASK-15-39-01.
+        };
+        self.reconcile_open_state(ctx.shell);
+        self.ensure_tables_loaded(ctx.vfs);
+        if let Some(mode) = preset_mode {
+            if let Some(idx) = ENHANCE_MODES
+                .iter()
+                .position(|m| m.mode_code() == mode.mode_code())
             {
-                bind_common_buttons(screen, ctx.pak_source);
-                let title = match screen_kind {
-                    ActiveEnhanceScreen::EnhanceItem => "ENHANCE ITEM",
-                    ActiveEnhanceScreen::EnhanceItem2 => "ENHANCE ITEM 2",
-                    ActiveEnhanceScreen::BesetItem => "BESET GEM / LINGSHI",
-                    ActiveEnhanceScreen::EquipRecycle => "EQUIP RECYCLE",
-                    ActiveEnhanceScreen::EpurateStone => "EPURATE STONE",
-                    ActiveEnhanceScreen::EpurateStuff => "EPURATE STUFF",
-                    ActiveEnhanceScreen::ComposeLingShi => "LINGSHI COMPOSE",
-                    ActiveEnhanceScreen::BaguaCompose => "BAGUA COMPOSE",
-                    ActiveEnhanceScreen::CommonEnhance => "COMMON ENHANCE",
-                    ActiveEnhanceScreen::EquipEvolution => "EQUIP EVOLUTION",
-                };
-                set_text_prop(screen, "WndTitle", title);
-                set_text_prop(screen, "txtTitle", title);
+                self.enhance_mode_idx = idx;
             }
         }
-        self.sync_enhance_widgets(ctx.shell, ctx.session);
+        self.open_enhance_screen(screen_kind, ctx);
         true
     }
 
@@ -2063,6 +2255,364 @@ mod tests {
             .class;
         assert_eq!(item_class, &WndClass::WndObjectBox);
         assert_eq!(num_class, &WndClass::WndText);
+    }
+
+    #[test]
+    fn on_open_ui_routes_all_13_ids_and_ignores_0x0c() {
+        let Some(vfs) = real_test_vfs() else {
+            return;
+        };
+        let mut state = EnhanceUiState::default();
+        let mut docs = Vec::new();
+        state.default_layouts(&mut docs);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut session = test_session_with_weapon(&vfs);
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: Some(&vfs),
+            audio: None,
+            last_cursor: PointI::new(0, 0),
+            now_ms: 100,
+        };
+
+        let cases: [(u16, ActiveEnhanceScreen, Option<i8>); 13] = [
+            (
+                S2cOpenUiSync::UI_ID_INLAY,
+                ActiveEnhanceScreen::BesetItem,
+                None,
+            ),
+            (
+                S2cOpenUiSync::UI_ID_YAOSHI_COMPOSE,
+                ActiveEnhanceScreen::BaguaCompose,
+                None,
+            ),
+            (
+                S2cOpenUiSync::UI_ID_MATERIAL_EPURATE,
+                ActiveEnhanceScreen::EpurateStone,
+                None,
+            ),
+            (
+                S2cOpenUiSync::UI_ID_ITEM_ENHANCE_0,
+                ActiveEnhanceScreen::EnhanceItem,
+                Some(0),
+            ),
+            (
+                S2cOpenUiSync::UI_ID_MYSTIC_EXTRACT,
+                ActiveEnhanceScreen::EpurateStone,
+                None,
+            ),
+            (
+                S2cOpenUiSync::UI_ID_ITEM_ENHANCE_1,
+                ActiveEnhanceScreen::EnhanceItem,
+                Some(1),
+            ),
+            (
+                S2cOpenUiSync::UI_ID_ITEM_ENHANCE_2,
+                ActiveEnhanceScreen::EnhanceItem,
+                Some(-1),
+            ),
+            (
+                S2cOpenUiSync::UI_ID_BAGUA_DISPERSE,
+                ActiveEnhanceScreen::BaguaDisperse,
+                None,
+            ),
+            (
+                S2cOpenUiSync::UI_ID_LUCKY_ENHANCE,
+                ActiveEnhanceScreen::LuckyEnhance,
+                None,
+            ),
+            (
+                S2cOpenUiSync::UI_ID_ITEM_ENHANCE_3,
+                ActiveEnhanceScreen::EnhanceItem,
+                Some(-3),
+            ),
+            (
+                S2cOpenUiSync::UI_ID_ITEM_ENHANCE_4,
+                ActiveEnhanceScreen::EnhanceItem,
+                Some(3),
+            ),
+            (
+                S2cOpenUiSync::UI_ID_KNIFE_STONE,
+                ActiveEnhanceScreen::KnifeStone,
+                None,
+            ),
+            (
+                S2cOpenUiSync::UI_ID_ITEM_ENHANCE_5,
+                ActiveEnhanceScreen::EnhanceItem,
+                Some(-4),
+            ),
+        ];
+        for (ui_id, expected_screen, expected_mode) in cases {
+            assert!(state.on_open_ui(S2cOpenUiSync::new(ui_id, 0), &mut ctx));
+            assert_eq!(state.active_screen, Some(expected_screen));
+            if let Some(mode) = expected_mode {
+                assert_eq!(state.selected_mode().mode_code(), mode);
+            }
+            let top_hash = ctx
+                .shell
+                .screens()
+                .iter()
+                .rev()
+                .find(|s| EnhanceUiState::is_own_screen_hash(s.hash))
+                .map(|s| s.hash);
+            assert_eq!(
+                top_hash,
+                Some(EnhanceUiState::preferred_hashes_for(expected_screen).1)
+            );
+        }
+
+        for (ui_id, title_name) in [
+            (S2cOpenUiSync::UI_ID_BAGUA_DISPERSE, "WndTitle"),
+            (S2cOpenUiSync::UI_ID_LUCKY_ENHANCE, "txtTitle"),
+            (S2cOpenUiSync::UI_ID_KNIFE_STONE, "WndTitle"),
+        ] {
+            assert!(state.on_open_ui(S2cOpenUiSync::new(ui_id, 0), &mut ctx));
+            let (_, fallback_hash) =
+                EnhanceUiState::preferred_hashes_for(state.active_screen.unwrap());
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == fallback_hash)
+                .expect("fallback screen open");
+            let title_id = screen.tree.find(title_name).expect(title_name);
+            let title_text = screen
+                .tree
+                .widget(title_id)
+                .unwrap()
+                .props
+                .get_text("$Text")
+                .unwrap_or_default();
+            assert!(
+                title_text.contains("Item #777"),
+                "fallback {title_name} on {fallback_hash:#010x} must carry synced Item #777 text, got: {title_text:?}"
+            );
+        }
+
+        let active_before = state.active_screen;
+        for ui_id in [
+            S2cOpenUiSync::UI_ID_SWORD_COLLECTOR,
+            S2cOpenUiSync::UI_ID_SKILL,
+            S2cOpenUiSync::UI_ID_NOOP_0D,
+            S2cOpenUiSync::UI_ID_NOOP_11,
+        ] {
+            assert!(!state.on_open_ui(S2cOpenUiSync::new(ui_id, 0), &mut ctx));
+            assert_eq!(state.active_screen, active_before);
+        }
+    }
+
+    #[test]
+    fn handle_open_target_routes_all_14_lua_targets() {
+        let Some(vfs) = real_test_vfs() else {
+            return;
+        };
+        let mut state = EnhanceUiState::default();
+        let mut docs = Vec::new();
+        state.default_layouts(&mut docs);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut session = test_session_with_weapon(&vfs);
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: Some(&vfs),
+            audio: None,
+            last_cursor: PointI::new(0, 0),
+            now_ms: 100,
+        };
+
+        let targets = [
+            ("enhance", ActiveEnhanceScreen::EnhanceItem),
+            ("itemenhance", ActiveEnhanceScreen::EnhanceItem),
+            ("enhance2", ActiveEnhanceScreen::EnhanceItem2),
+            ("EnhanceItem2", ActiveEnhanceScreen::EnhanceItem2),
+            ("CommonEnhanceItem", ActiveEnhanceScreen::CommonEnhance),
+            ("EquipEvolution", ActiveEnhanceScreen::EquipEvolution),
+            ("EquipRecycle", ActiveEnhanceScreen::EquipRecycle),
+            ("equrate", ActiveEnhanceScreen::EpurateStone),
+            ("stoneepurate", ActiveEnhanceScreen::EpurateStone),
+            ("stuffepurate", ActiveEnhanceScreen::EpurateStuff),
+            ("lingshi", ActiveEnhanceScreen::ComposeLingShi),
+            ("ling_shi", ActiveEnhanceScreen::ComposeLingShi),
+            ("beset", ActiveEnhanceScreen::BesetItem),
+            ("compose", ActiveEnhanceScreen::BaguaCompose),
+        ];
+        for (raw_target, expected_screen) in targets {
+            state.close_all_enhance_screens(ctx.shell);
+            assert!(state.handle_open_target(OpenTarget::Enhance, raw_target, &mut ctx));
+            assert_eq!(state.active_screen, Some(expected_screen));
+        }
+    }
+
+    #[test]
+    fn pak_z_order_keeps_primary_buttons_clickable() {
+        let data_dir = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original\data");
+        if !data_dir.is_dir() {
+            return;
+        }
+        let Some(vfs) = real_test_vfs() else {
+            return;
+        };
+        let mut paks = Vec::new();
+        for name in ["update_c.pak", "ui.pak"] {
+            let pak_path = jx2_vfs::resolve_or_default_child(&data_dir, name);
+            if let Ok(pak) = PakArchive::open(pak_path) {
+                paks.push(pak);
+            }
+        }
+        if paks.len() < 2 {
+            return;
+        }
+
+        let mut state = EnhanceUiState::default();
+        let mut docs = Vec::new();
+        state.load_layouts(&paks, &mut docs);
+        state.default_layouts(&mut docs);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut session = test_session_with_weapon(&vfs);
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: Some(&vfs),
+            audio: None,
+            last_cursor: PointI::new(0, 0),
+            now_ms: 100,
+        };
+
+        let open_cases: [(u16, u32, &[&str]); 3] = [
+            (
+                S2cOpenUiSync::UI_ID_BAGUA_DISPERSE,
+                LEGACY_BAGUA_DISPERSE_HASH,
+                &["BtnStartDepose", "BaguaItemBox"],
+            ),
+            (
+                S2cOpenUiSync::UI_ID_LUCKY_ENHANCE,
+                LEGACY_LUCKY_ENHANCE_HASH,
+                &["Confirm", "Stuff1", "Stuff2"],
+            ),
+            (
+                S2cOpenUiSync::UI_ID_KNIFE_STONE,
+                LEGACY_KNIFE_STONE_HASH,
+                &["Confirm", "KnifeItemName", "FinishResultTxt"],
+            ),
+        ];
+        for (ui_id, expected_hash, expected_widgets) in open_cases {
+            assert!(state.on_open_ui(S2cOpenUiSync::new(ui_id, 0), &mut ctx));
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == expected_hash)
+                .unwrap_or_else(|| panic!("expected screen {expected_hash:#010x} open"));
+            assert_eq!(screen.hash, expected_hash);
+            for name in expected_widgets {
+                assert!(
+                    screen.tree.find(name).is_some(),
+                    "expected widget {name} on {expected_hash:#010x}"
+                );
+            }
+        }
+
+        assert!(state.on_open_ui(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_INLAY, 0), &mut ctx));
+        {
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_BESET_ITEM_HASH)
+                .expect("beset screen open");
+            for name in ["Confirm", "Cancel"] {
+                let id = screen.tree.find(name).expect(name);
+                let r = screen.tree.widget(id).unwrap().absolute;
+                let center = PointI::new(r.x + r.width / 2, r.y + r.height / 2);
+                assert_eq!(
+                    screen.tree.hit_test_interactive(center),
+                    Some(id),
+                    "{name} hit"
+                );
+            }
+        }
+
+        assert!(state.on_open_ui(
+            S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_MYSTIC_EXTRACT, 0),
+            &mut ctx
+        ));
+        {
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_EPURATE_STONE_HASH)
+                .expect("epurate stone screen open");
+            let id = screen.tree.find("EnhanceNum").expect("EnhanceNum");
+            let r = screen.tree.widget(id).unwrap().absolute;
+            let center = PointI::new(r.x + r.width / 2, r.y + r.height / 2);
+            assert_eq!(
+                screen.tree.hit_test_interactive(center),
+                Some(id),
+                "EnhanceNum hit"
+            );
+        }
+
+        for (raw_target, hash) in [
+            ("enhance2", LEGACY_ENHANCE_ITEM2_HASH),
+            ("commonenhanceitem", LEGACY_COMMON_ENHANCE_HASH),
+        ] {
+            state.close_all_enhance_screens(ctx.shell);
+            assert!(state.handle_open_target(OpenTarget::Enhance, raw_target, &mut ctx));
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == hash)
+                .unwrap_or_else(|| panic!("expected {hash:#010x} open"));
+            let btn_id = screen.tree.find("btnStart").expect("btnStart");
+            let root = screen.tree.widget(screen.root).unwrap().absolute;
+            let btn = screen.tree.widget(btn_id).unwrap().absolute;
+            let point = PointI::new(root.x + 60, btn.y + btn.height / 2);
+            assert_eq!(
+                screen.tree.hit_test_interactive(point),
+                Some(btn_id),
+                "btnStart overlap hit on {hash:#010x}"
+            );
+        }
+
+        state.close_all_enhance_screens(ctx.shell);
+        assert!(state.handle_open_target(OpenTarget::Enhance, "compose", &mut ctx));
+        {
+            let screen = ctx
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_BAGUA_COMPOSE_ENH_HASH)
+                .expect("bagua compose screen open");
+            let id = screen
+                .tree
+                .find("BtnStartCompose")
+                .expect("BtnStartCompose");
+            let r = screen.tree.widget(id).unwrap().absolute;
+            let center = PointI::new(r.x + r.width / 2, r.y + r.height / 2);
+            assert_eq!(
+                screen.tree.hit_test_interactive(center),
+                Some(id),
+                "BtnStartCompose hit"
+            );
+        }
     }
 
     #[test]
