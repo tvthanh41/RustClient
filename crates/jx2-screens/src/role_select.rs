@@ -289,11 +289,8 @@ pub struct RoleSelectScreen {
     roles: Vec<BishopRoleEntry>,
     selected_name: Option<String>,
     scroll_offset: usize,
-    hovered_slot: Option<usize>,
     last_virtual_click_ms: Option<u32>,
     body_type: usize,
-    selected_city: u8,
-    selected_appearance: u8,
     pending_enter: bool,
     pending_delete: bool,
     status: String,
@@ -400,22 +397,10 @@ impl RoleSelectScreen {
         self.body_type = body_type.min(3);
     }
 
-    // TODO(FEAT-23-STAGE2): wire city/appearance buttons in host.rs to RoleSelectScreen::set_create_city/set_create_appearance.
-    pub fn set_create_city(&mut self, city: u8) {
-        self.selected_city = city;
-    }
-
-    // TODO(FEAT-23-STAGE2): wire appearance selector in host.rs.
-    pub fn set_create_appearance(&mut self, appearance: u8) {
-        self.selected_appearance = appearance;
-    }
-
+    /// Legacy `KUiNewPlayer` (`0x0065bfb0..0x0065cd00`) sends `[body_type, 0, 0]`.
+    /// See `docs/evidence/core-ui-stage2-integration-closure.md`.
     pub fn create_params(&self) -> [u8; 3] {
-        [
-            self.body_type(),
-            self.selected_city,
-            self.selected_appearance,
-        ]
+        [self.body_type(), 0, 0]
     }
 
     /// Records a click on `VirtualBtn`; returns `true` on double-click within `DOUBLE_CLICK_MS`.
@@ -430,7 +415,6 @@ impl RoleSelectScreen {
         false
     }
 
-    // TODO(FEAT-23-STAGE2): invoke update_hover from host.rs MouseMove handling on role select.
     /// Updates `ImgHover` position over `Player0..2` for `pos`.
     pub fn update_hover(&mut self, screen: &mut OpenScreen, pos: PointI) -> Option<usize> {
         let mut hovered = None;
@@ -447,7 +431,6 @@ impl RoleSelectScreen {
                 }
             }
         }
-        self.hovered_slot = hovered;
         if let Some(hover_id) = screen.tree.find("ImgHover") {
             let player_rect = hovered
                 .and_then(|slot| screen.tree.find(&format!("Player{slot}")))
@@ -471,7 +454,6 @@ impl RoleSelectScreen {
         hovered
     }
 
-    // TODO(FEAT-23-STAGE2): wire SCRIPT_ROLE_TRANSFER in host.rs to RoleSelectScreen::request_transfer.
     pub fn request_transfer(&mut self) -> bool {
         if self.selected_role().is_none() || self.pending_enter || self.pending_delete {
             return false;
