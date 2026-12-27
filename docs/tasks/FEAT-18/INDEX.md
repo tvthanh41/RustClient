@@ -4,7 +4,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 24 | 23 | 0 | 1 |
+| 24 | 24 | 0 | 0 |
 
 | Task | Title | Complexity / Target Model | Status | Depends on |
 | --- | --- | --- | --- | --- |
@@ -31,4 +31,4 @@
 | [TASK-18-12-01](Task-18-12-01.md) | Wire `ShortcutRuntime` VFS binding, world/UI state sync, `SayEmote` & `Open("help", arg)` in `ScreenHost` (`Origin: R-17`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-18-11-02](Task-18-11-02.md) |
 | [TASK-18-12-02](Task-18-12-02.md) | Handle remaining unowned `OpenTarget` (5) & `SwitchTarget` (4) variants and `SwitchToggle` `mode` in `ScreenHost` (`Origin: R-17`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-18-12-01](Task-18-12-01.md) |
 | [TASK-18-12-03](Task-18-12-03.md) | Wire unowned `ScriptHostCommand` handlers (`SetFullWindow`, `SwitchScreen`, `HoldCursor`, `PrintScreen`, `Set3D`, `SwitchPrivateMsgMode`, `MouseAction`) in `ScreenHost` & `main.rs` (`Origin: R-17`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-18-12-02](Task-18-12-02.md) |
-| [TASK-18-12-04](Task-18-12-04.md) | Complete `key_event_to_shortcut`, add `mouse_event_to_shortcut` & world-viewport mouse shortcut dispatch in `ScreenHost` (`Origin: R-17`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[ ]` Planned | [TASK-18-11-03](Task-18-11-03.md), [TASK-18-12-03](Task-18-12-03.md) |
+| [TASK-18-12-04](Task-18-12-04.md) | Complete `key_event_to_shortcut`, add `mouse_event_to_shortcut` & world-viewport mouse shortcut dispatch in `ScreenHost` (`Origin: R-17`) | `[Complexity: Medium]` (`Hydrogen - Medium`) | `[x]` Completed | [TASK-18-11-03](Task-18-11-03.md), [TASK-18-12-03](Task-18-12-03.md) |

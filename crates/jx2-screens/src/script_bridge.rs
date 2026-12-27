@@ -1,4 +1,4 @@
-use jx2_app::input::Modifiers;
+use jx2_app::input::{Modifiers, MouseButton};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::{AutomationConfig, GameSession};
 use jx2_script::{ScriptHostCommand, ShortcutKey, ShortcutRuntime};
@@ -443,6 +443,25 @@ pub fn key_event_to_shortcut(code: KeyCode, mods: Modifiers) -> Option<ShortcutK
         KeyCode::Slash => 0xBF,
         KeyCode::Backquote => 0xC0,
 
+        KeyCode::PrintScreen => 0x2C,
+        KeyCode::NumpadDecimal => 0x6E,
+        KeyCode::F13 => 0x7C,
+        KeyCode::F14 => 0x7D,
+        KeyCode::F15 => 0x7E,
+        KeyCode::F16 => 0x7F,
+        KeyCode::F17 => 0x80,
+        KeyCode::F18 => 0x81,
+        KeyCode::F19 => 0x82,
+        KeyCode::F20 => 0x83,
+        KeyCode::F21 => 0x84,
+        KeyCode::F22 => 0x85,
+        KeyCode::F23 => 0x86,
+        KeyCode::F24 => 0x87,
+        KeyCode::BracketLeft => 0xDB,
+        KeyCode::Backslash => 0xDC,
+        KeyCode::BracketRight => 0xDD,
+        KeyCode::Quote => 0xDE,
+
         KeyCode::ShiftLeft
         | KeyCode::ShiftRight
         | KeyCode::ControlLeft
@@ -451,25 +470,6 @@ pub fn key_event_to_shortcut(code: KeyCode, mods: Modifiers) -> Option<ShortcutK
         | KeyCode::AltRight
         | KeyCode::SuperLeft
         | KeyCode::SuperRight
-        | KeyCode::BracketLeft
-        | KeyCode::BracketRight
-        | KeyCode::Backslash
-        | KeyCode::Quote
-        // TODO(FEAT-18-12-04): map PrintScreen, NumpadDecimal, and F13..=F24 in TASK-18-12-04
-        | KeyCode::PrintScreen
-        | KeyCode::NumpadDecimal
-        | KeyCode::F13
-        | KeyCode::F14
-        | KeyCode::F15
-        | KeyCode::F16
-        | KeyCode::F17
-        | KeyCode::F18
-        | KeyCode::F19
-        | KeyCode::F20
-        | KeyCode::F21
-        | KeyCode::F22
-        | KeyCode::F23
-        | KeyCode::F24
         | KeyCode::Other(_) => return None,
     };
 
@@ -484,6 +484,31 @@ pub fn key_event_to_shortcut(code: KeyCode, mods: Modifiers) -> Option<ShortcutK
         mod_bits |= ShortcutKey::MOD_ALT as u32;
     }
 
+    Some(ShortcutKey((mod_bits << 16) | (vk as u32)))
+}
+
+/// Translates `(MouseButton, Modifiers)` to `KShortcutKeyCentre`'s packed `ShortcutKey` (`0x008fc080`).
+/// See docs/evidence/lua-4-runtime-shortcuts-and-script-host-commands.md §6.
+pub fn mouse_event_to_shortcut(button: MouseButton, mods: Modifiers) -> Option<ShortcutKey> {
+    if mods.super_key {
+        return None;
+    }
+    let vk: u8 = match button {
+        MouseButton::Left => 0x01,
+        MouseButton::Right => 0x02,
+        MouseButton::Middle => 0x04,
+        _ => return None,
+    };
+    let mut mod_bits = 0u32;
+    if mods.shift {
+        mod_bits |= ShortcutKey::MOD_SHIFT as u32;
+    }
+    if mods.control {
+        mod_bits |= ShortcutKey::MOD_CTRL as u32;
+    }
+    if mods.alt {
+        mod_bits |= ShortcutKey::MOD_ALT as u32;
+    }
     Some(ShortcutKey((mod_bits << 16) | (vk as u32)))
 }
 
