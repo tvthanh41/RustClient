@@ -2296,7 +2296,7 @@ fn legacy_scr03_04_05_bindings_interactions_and_screenshot_gate() {
                 let qty = i64::from(placed.item.quantity().map_or(1, |q| q.get()));
                 total += unit * qty;
             }
-            format!("{total}/?")
+            total.to_string()
         };
         let draw_ext = host.draw_list(now_ms, &metrics);
         let weight_count = draw_ext

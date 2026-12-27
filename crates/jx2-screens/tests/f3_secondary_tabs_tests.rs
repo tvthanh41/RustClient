@@ -9,7 +9,7 @@ use jx2_protocol::npc::S2cNpcTagValueSync;
 use jx2_protocol::player::{AntiAddictionState, S2cPlayerNormalSync};
 use jx2_protocol::{ProtocolDispatcher, ServerPacket};
 use jx2_screens::host::{open_legacy_sprite_source, world_item_layouts, ScreenHost};
-use jx2_ui::widgets::{button_spec, frame_for_state, FixedMetrics, MemoryClipboard};
+use jx2_ui::widgets::{button_spec, FixedMetrics, MemoryClipboard};
 use jx2_ui::{
     compose_legacy_f3_layout, load_layout_from_pak, DawnUiShell, LayoutLoader, WidgetFlags,
     LEGACY_F3_EQUIP_HASH, LEGACY_F3_FRAME_HASH, LEGACY_F3_TAB1_BASE_INFO_HASH,
@@ -1070,15 +1070,12 @@ fn f3_tabs_0_to_4_sanitized_with_real_pak_and_synced_player() {
             .tree
             .widget(f3.tree.find("TabPage_3_BtnHelp").unwrap())
             .unwrap();
-        assert!(help_btn.flags.contains(WidgetFlags::DISABLED));
+        assert!(!help_btn.flags.contains(WidgetFlags::DISABLED));
+        assert!(help_btn.flags.contains(WidgetFlags::INTERACTIVE));
         assert_eq!(
-            frame_for_state(help_btn),
-            0,
-            "TabPage_3_BtnHelp disabled frame must resolve to 0 rather than Frame=255"
-        );
-        assert!(
-            button_spec(help_btn).and_then(|s| s.script).is_none(),
-            "TabPage_3_BtnHelp corrupted Ope? script must be stripped"
+            button_spec(help_btn).and_then(|s| s.script_raw).as_deref(),
+            Some("Open([[help]])"),
+            "TabPage_3_BtnHelp must bind Open([[help]])"
         );
     }
 
