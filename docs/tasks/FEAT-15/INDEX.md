@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 163 | 129 | 0 | 34 |
+| 163 | 130 | 0 | 33 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -111,7 +111,7 @@
 | [TASK-15-28-01](Task-15-28-01.md) | Fix KUiRoleStatus Ico-Exp banked levels, ExpTxt percentage, BtnRank, and Ico-* bar markers | [x] Completed | [TASK-15-27-03](Task-15-27-03.md) |
 | [TASK-15-28-02](Task-15-28-02.md) | Wire KUiRoleStatus VirtualWnd bar-text toggle and bar/buff hover tooltips | [x] Completed | [TASK-15-28-01](Task-15-28-01.md) |
 | [TASK-15-29-01](Task-15-29-01.md) | Load and spawn PAK-backed KUiAntiEnthrallment, KUiEquipmentRepairAlert, and KUiCarryAlert HUDs on world entry | [x] Completed | [TASK-15-25](Task-15-25.md), [TASK-15-28-02](Task-15-28-02.md), [TASK-21-19-01](../FEAT-21/Task-21-19-01.md) |
-| [TASK-15-29-02](Task-15-29-02.md) | Load and spawn PAK-backed KUiComposeProgress and KUiNoticeFuncZone HUDs on world entry | [ ] Planned | [TASK-15-29-01](Task-15-29-01.md) |
+| [TASK-15-29-02](Task-15-29-02.md) | Load and spawn PAK-backed KUiComposeProgress and KUiNoticeFuncZone HUDs on world entry | [x] Completed | [TASK-15-29-01](Task-15-29-01.md) |
 | [TASK-15-30-01](Task-15-30-01.md) | Spawn PAK-backed KUiNewsMessage (0xffda_ff4f) and replace synthetic chat::draw_news_marquee | [ ] Planned | [TASK-15-29-02](Task-15-29-02.md) |
 | [TASK-15-30-02](Task-15-30-02.md) | Wire KUiRoleButton (0x9080_eb56) dynamic portrait swap on KUiPlayerBar[BtnRoleInfo] | [ ] Planned | [TASK-15-30-01](Task-15-30-01.md) |
 | [TASK-15-30-03](Task-15-30-03.md) | Spawn KUiSysMsgCentre (0x10a1_c4b0) floating system-notification icon queue | [ ] Planned | [TASK-15-30-02](Task-15-30-02.md) |

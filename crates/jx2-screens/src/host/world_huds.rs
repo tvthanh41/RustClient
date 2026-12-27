@@ -15,6 +15,23 @@ pub const LEGACY_ANTI_ENTHRALLMENT_HASH: u32 = 0x36ef_9c50; // \ui\第三版\防
 pub const LEGACY_EQUIP_REPAIR_ALERT_HASH: u32 = 0xc406_d7c3; // \ui\第三版\修理警报.ini
 pub const LEGACY_CARRY_ALERT_HASH: u32 = 0x2be1_a9ab; // \ui\第三版\负重警报.ini
 pub const SCRIPT_ANTI_ENTHRALLMENT_CLICK: &str = "AntiEnthrallmentClick()";
+pub const LEGACY_COMPOSE_PROGRESS_HASH: u32 = 0x0d8e_fa20; // \ui\第三版\主界面-合成进度条.ini
+pub const LEGACY_NOTICE_FUNC_ZONE_HASH: u32 = 0xd0b4_7632; // \ui\第三版\窗口信息提示区.ini
+
+pub const SCRIPT_NOTICE_3V3: &str = "Open([[3v3]])";
+pub const SCRIPT_NOTICE_TONG_MELEE: &str = "Open([[battlefield]])";
+pub const SCRIPT_NOTICE_TIAN_MEN_ZHEN: &str = "Open([[topscore]])";
+pub const SCRIPT_NOTICE_ONE_ROAD_BATTLE: &str = "Open([[topscore]])";
+
+const DEFAULT_COMPOSE_LABEL: &str = "Hợp thành";
+
+const COMPOSE_PROGRESS_CHILD_SECTIONS: [&str; 2] = ["ProgressBar", "txtLabel"];
+const NOTICE_FUNC_ZONE_BUTTONS: [(&str, &str); 4] = [
+    ("Btn3V3", SCRIPT_NOTICE_3V3),
+    ("BtnTongMelee", SCRIPT_NOTICE_TONG_MELEE),
+    ("BtnTianMenZhen", SCRIPT_NOTICE_TIAN_MEN_ZHEN),
+    ("BtnOneRoadBattle", SCRIPT_NOTICE_ONE_ROAD_BATTLE),
+];
 
 pub const SCRIPT_INTERACTIVE_EXPAND: &str = "InteractiveBarExpand()";
 pub const SCRIPT_INTERACTIVE_UNEXPAND: &str = "InteractiveBarUnexpand()";
@@ -568,8 +585,8 @@ pub fn sync_carry_alert_hud(screen: &mut OpenScreen, session: &GameSession) {
     root.flags.set(WidgetFlags::HIDDEN, !visible);
 }
 
-fn gather_mask_splice_index(screen: &OpenScreen, part: &DrawList) -> usize {
-    let Some(txt_id) = screen.tree.find("TxtDiscrib") else {
+fn mask_splice_index(screen: &OpenScreen, label_widget: &str, part: &DrawList) -> usize {
+    let Some(txt_id) = screen.tree.find(label_widget) else {
         return part.items.len();
     };
     part.items
@@ -588,18 +605,41 @@ pub fn draw_gather_progress_overlay(
     if screen.hash != LEGACY_GATHER_PROGRESS_HASH {
         return;
     }
+    let ratio = if progress_0_to_1.is_finite() {
+        progress_0_to_1.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    draw_progress_overlay_for(
+        screen,
+        LEGACY_GATHER_PROGRESS_HASH,
+        "TxtDiscrib",
+        ratio,
+        label,
+        None,
+        part,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_progress_overlay_for(
+    screen: &OpenScreen,
+    expected_hash: u32,
+    label_widget: &str,
+    ratio: f32,
+    label: &str,
+    tint_override: Option<[u8; 4]>,
+    part: &mut DrawList,
+) {
+    if screen.hash != expected_hash {
+        return;
+    }
     let Some(root) = screen.tree.widget(screen.root) else {
         return;
     };
     if root.flags.contains(WidgetFlags::HIDDEN) {
         return;
     }
-
-    let ratio = if progress_0_to_1.is_finite() {
-        progress_0_to_1.clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
 
     if let Some(bar_id) = screen.tree.find("ProgressBar") {
         if let Some(widget) = screen.tree.widget(bar_id) {
@@ -614,31 +654,34 @@ pub fn draw_gather_progress_overlay(
                 if mask_w > 0 {
                     let dst =
                         RectI::new(rect.x.saturating_add(fill_w), rect.y, mask_w, rect.height);
-                    let rgb = widget.props.get_color("ShadowColor").unwrap_or([0, 0, 0]);
-                    let alpha = widget
-                        .props
-                        .get_i32("ShadowColorAlpha")
-                        .map(|a| a.clamp(0, 255) as u8)
-                        .unwrap_or(128);
+                    let tint = tint_override.unwrap_or_else(|| {
+                        let rgb = widget.props.get_color("ShadowColor").unwrap_or([0, 0, 0]);
+                        let alpha = widget
+                            .props
+                            .get_i32("ShadowColorAlpha")
+                            .map(|a| a.clamp(0, 255) as u8)
+                            .unwrap_or(128);
+                        [rgb[0], rgb[1], rgb[2], alpha]
+                    });
                     let mut overlay = DrawList::default();
                     overlay.items.push(DrawItem::Quad(UiQuad {
                         widget: bar_id,
                         key: SpriteKey::SOLID,
                         dst,
-                        tint: [rgb[0], rgb[1], rgb[2], alpha],
+                        tint,
                         scissor: widget.clip,
                         stretch: true,
                         src: None,
                     }));
                     overlay.stats.quads += 1;
-                    let splice_idx = gather_mask_splice_index(screen, part);
+                    let splice_idx = mask_splice_index(screen, label_widget, part);
                     splice_draw_list(part, splice_idx, overlay);
                 }
             }
         }
     }
 
-    if let Some(txt_id) = screen.tree.find("TxtDiscrib") {
+    if let Some(txt_id) = screen.tree.find(label_widget) {
         let mut removed_texts = 0usize;
         part.items.retain(|item| match item {
             DrawItem::Text(t) if t.widget == txt_id => {
@@ -689,6 +732,156 @@ pub fn draw_gather_progress_overlay(
                     }));
                     part.stats.texts += 1;
                 }
+            }
+        }
+    }
+}
+
+pub fn prepare_legacy_compose_progress_layout(doc: &mut LayoutDoc) {
+    doc.hash = LEGACY_COMPOSE_PROGRESS_HASH;
+    reparent_known_children(doc, "Main", &COMPOSE_PROGRESS_CHILD_SECTIONS);
+}
+
+pub fn prepare_legacy_notice_func_zone_layout(doc: &mut LayoutDoc) {
+    doc.hash = LEGACY_NOTICE_FUNC_ZONE_HASH;
+    let names: [&str; 4] = NOTICE_FUNC_ZONE_BUTTONS.map(|(n, _)| n);
+    reparent_known_children(doc, "Main", &names);
+}
+
+pub fn bind_legacy_compose_progress_widgets(screen: &mut OpenScreen) {
+    if screen.hash != LEGACY_COMPOSE_PROGRESS_HASH {
+        return;
+    }
+    if let Some(id) = screen.tree.find("txtLabel") {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.class = WndClass::WndText;
+            w.flags.remove(WidgetFlags::DUMMY);
+        }
+    }
+    if let Some(root) = screen.tree.widget_mut(screen.root) {
+        root.flags.insert(WidgetFlags::HIDDEN);
+    }
+}
+
+pub fn bind_legacy_notice_func_zone_widgets(screen: &mut OpenScreen) {
+    if screen.hash != LEGACY_NOTICE_FUNC_ZONE_HASH {
+        return;
+    }
+    for (btn, script) in NOTICE_FUNC_ZONE_BUTTONS {
+        set_widget_button(screen, btn, Some(script));
+        if let Some(id) = screen.tree.find(btn) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.remove(WidgetFlags::DISABLED | WidgetFlags::DUMMY);
+                w.flags.insert(WidgetFlags::HIDDEN);
+                w.flags.remove(WidgetFlags::INTERACTIVE);
+            }
+        }
+    }
+    if let Some(root) = screen.tree.widget_mut(screen.root) {
+        root.flags.insert(WidgetFlags::HIDDEN);
+    }
+}
+
+fn format_compose_progress_label(cur: i32, max: i32, label: &str) -> String {
+    let base = if label.trim().is_empty() {
+        DEFAULT_COMPOSE_LABEL
+    } else {
+        label.trim()
+    };
+    let pct_int = (i64::from(cur) * 100 / i64::from(max.max(1))).clamp(0, 100);
+    format!("{base}({pct_int}%)")
+}
+
+pub fn sync_compose_progress_hud(screen: &mut OpenScreen, progress: Option<(i32, i32, &str)>) {
+    if screen.hash != LEGACY_COMPOSE_PROGRESS_HASH {
+        return;
+    }
+    let active = progress.filter(|(cur, max, _)| *max > 0 && *cur > 0 && *cur <= *max);
+    if let Some((cur, max, label)) = active {
+        let formatted = format_compose_progress_label(cur, max, label);
+        if let Some(id) = screen.tree.find("txtLabel") {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.props.insert("$Text", RawValue::text(formatted));
+            }
+        }
+    }
+    if let Some(root) = screen.tree.widget_mut(screen.root) {
+        root.flags.set(WidgetFlags::HIDDEN, active.is_none());
+    }
+}
+
+pub fn draw_compose_progress_overlay(
+    screen: &OpenScreen,
+    cur: i32,
+    max: i32,
+    label: &str,
+    part: &mut DrawList,
+) {
+    let ratio = (cur as f32 / max.max(1) as f32).clamp(0.0, 1.0);
+    let formatted = format_compose_progress_label(cur, max, label);
+    let tint = screen
+        .tree
+        .find("ProgressBar")
+        .and_then(|id| screen.tree.widget(id))
+        .map(|w| {
+            let b = w.props.get_color("ShadowBeginColor").unwrap_or([0, 255, 0]);
+            let e = w.props.get_color("ShadowEndColor").unwrap_or([255, 0, 0]);
+            let a0 = w
+                .props
+                .get_i32("ShadowBeginColorAlpha")
+                .or_else(|| w.props.get_i32("ShadowColorAlpha"))
+                .map(|a| a.clamp(0, 255) as u8)
+                .unwrap_or(128);
+            let a1 = w
+                .props
+                .get_i32("ShadowEndColorAlpha")
+                .or_else(|| w.props.get_i32("ShadowColorAlpha"))
+                .map(|a| a.clamp(0, 255) as u8)
+                .unwrap_or(128);
+            let lerp = |u: u8, v: u8| {
+                (f32::from(u) + (f32::from(v) - f32::from(u)) * ratio)
+                    .round()
+                    .clamp(0.0, 255.0) as u8
+            };
+            [
+                lerp(b[0], e[0]),
+                lerp(b[1], e[1]),
+                lerp(b[2], e[2]),
+                lerp(a0, a1),
+            ]
+        });
+    draw_progress_overlay_for(
+        screen,
+        LEGACY_COMPOSE_PROGRESS_HASH,
+        "txtLabel",
+        ratio,
+        &formatted,
+        tint,
+        part,
+    );
+}
+
+pub fn sync_notice_func_zone_hud(screen: &mut OpenScreen, map_id: u32) {
+    if screen.hash != LEGACY_NOTICE_FUNC_ZONE_HASH {
+        return;
+    }
+    // TODO(FEAT-15-29-02): render Btn3V3 mm:ss countdown from OperationRequest(0xc6) once R-06A resolves U-HUD-1.
+    let active_btn: Option<&str> = match map_id {
+        8000 | 6068 => Some("Btn3V3"),
+        6074 => Some("BtnTongMelee"),
+        6006 => Some("BtnTianMenZhen"),
+        8907 => Some("BtnOneRoadBattle"),
+        _ => None,
+    };
+    if let Some(root) = screen.tree.widget_mut(screen.root) {
+        root.flags.set(WidgetFlags::HIDDEN, active_btn.is_none());
+    }
+    for (btn, _) in NOTICE_FUNC_ZONE_BUTTONS {
+        let show = active_btn == Some(btn);
+        if let Some(id) = screen.tree.find(btn) {
+            if let Some(w) = screen.tree.widget_mut(id) {
+                w.flags.set(WidgetFlags::HIDDEN, !show);
+                w.flags.set(WidgetFlags::INTERACTIVE, show);
             }
         }
     }

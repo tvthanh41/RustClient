@@ -28,7 +28,6 @@ use crate::minimap::{reparent_unlinked_to_root, set_widget_button, strip_missing
 use crate::script_bridge::OpenTarget;
 
 pub const LEGACY_COMPOSE_ITEM_HASH: u32 = 0x082c_4d08; // \ui\第三版\物品合成.ini
-pub const LEGACY_COMPOSE_PROGRESS_HASH: u32 = 0x0d8e_fa20; // \ui\第三版\主界面-合成进度条.ini
 pub const LEGACY_NEW_GATHER_HASH: u32 = 0xd034_c259; // \ui\第三版\快捷采集.ini
 pub const LEGACY_LIFE_SKILL_ICON_HASH: u32 = 0x2af9_7e06; // \ui\第三版\生活技能.ini
 pub const LEGACY_SWORD_COLLECTOR_HASH: u32 = 0xc992_b1b5; // \ui\第三版\UpgradeSwordCollectorEquipment.ini
@@ -155,7 +154,6 @@ impl CraftingUiState {
         matches!(
             hash,
             LEGACY_COMPOSE_ITEM_HASH
-                | LEGACY_COMPOSE_PROGRESS_HASH
                 | LEGACY_NEW_GATHER_HASH
                 | LEGACY_LIFE_SKILL_ICON_HASH
                 | LEGACY_SWORD_COLLECTOR_HASH
@@ -234,7 +232,7 @@ impl CraftingUiState {
                     ctx.shell,
                     ctx.pak_source,
                     ctx.audio,
-                    LEGACY_COMPOSE_PROGRESS_HASH,
+                    COMPOSE_PROGRESS_PANEL_HASH,
                     COMPOSE_PROGRESS_PANEL_HASH,
                     false,
                 );
@@ -318,10 +316,7 @@ impl CraftingUiState {
             .iter_mut()
             .filter(|s| Self::is_own_screen_hash(s.hash))
         {
-            if matches!(
-                screen.hash,
-                LEGACY_COMPOSE_PROGRESS_HASH | COMPOSE_PROGRESS_PANEL_HASH
-            ) {
+            if screen.hash == COMPOSE_PROGRESS_PANEL_HASH {
                 set_text_prop(
                     screen,
                     "txtLabel",
@@ -661,7 +656,6 @@ fn prepare_crafting_pak_doc(archive_doc: &LayoutDoc, hash: u32) -> LayoutDoc {
                 "BtnScrollDown",
             ],
         ),
-        LEGACY_COMPOSE_PROGRESS_HASH => (&["txtLabel"], &[], &[], &[], &[]),
         LEGACY_NEW_GATHER_HASH => (
             &[
                 "txtTitle",
@@ -806,9 +800,6 @@ fn prepare_crafting_pak_doc(archive_doc: &LayoutDoc, hash: u32) -> LayoutDoc {
     ] {
         hide_section(&mut doc, cfg);
     }
-    if hash == LEGACY_COMPOSE_PROGRESS_HASH {
-        promote_section_class(&mut doc, "Main", WndClass::WndImage);
-    }
     doc
 }
 
@@ -831,7 +822,6 @@ impl ParityScreenModule for CraftingUiState {
     fn load_layouts(&self, archives: &[PakArchive], docs: &mut Vec<LayoutDoc>) {
         for hash in [
             LEGACY_COMPOSE_ITEM_HASH,
-            LEGACY_COMPOSE_PROGRESS_HASH,
             LEGACY_NEW_GATHER_HASH,
             LEGACY_LIFE_SKILL_ICON_HASH,
             LEGACY_SWORD_COLLECTOR_HASH,
@@ -984,23 +974,18 @@ impl ParityScreenModule for CraftingUiState {
                     .shell
                     .screens()
                     .iter()
-                    .filter(|s| {
-                        matches!(
-                            s.hash,
-                            LEGACY_COMPOSE_PROGRESS_HASH | COMPOSE_PROGRESS_PANEL_HASH
-                        )
-                    })
+                    .filter(|s| s.hash == COMPOSE_PROGRESS_PANEL_HASH)
                     .map(|s| s.id)
                     .collect();
                 for id in progress_ids {
                     let _ = ctx.shell.close(id);
                 }
-            } else if let Some(screen) = ctx.shell.screens_mut().iter_mut().find(|s| {
-                matches!(
-                    s.hash,
-                    LEGACY_COMPOSE_PROGRESS_HASH | COMPOSE_PROGRESS_PANEL_HASH
-                )
-            }) {
+            } else if let Some(screen) = ctx
+                .shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == COMPOSE_PROGRESS_PANEL_HASH)
+            {
                 let pct = (self.progress_ticks * 100) / self.progress_total_ticks.max(1);
                 set_text_prop(screen, "txtLabel", &format!("CRAFTING... {pct}%"));
             }
@@ -1220,7 +1205,6 @@ mod tests {
             .collect();
         for hash in [
             LEGACY_COMPOSE_ITEM_HASH,
-            LEGACY_COMPOSE_PROGRESS_HASH,
             LEGACY_NEW_GATHER_HASH,
             LEGACY_SWORD_COLLECTOR_HASH,
             LEGACY_COMPOSE_MOUNT_HASH,
@@ -1283,7 +1267,6 @@ mod tests {
 
         let all_six = [
             LEGACY_COMPOSE_ITEM_HASH,
-            LEGACY_COMPOSE_PROGRESS_HASH,
             LEGACY_NEW_GATHER_HASH,
             LEGACY_SWORD_COLLECTOR_HASH,
             LEGACY_COMPOSE_MOUNT_HASH,
@@ -1300,7 +1283,7 @@ mod tests {
             assert_eq!(doc.sections[root_idx].parent_index, None);
         }
 
-        // Open ComposeItem (and craft once to open ComposeProgress 0x0d8e_fa20), then other screens.
+        // Open ComposeItem (and craft once to open ComposeProgress) then other screens.
         assert!(state.handle_open_target(OpenTarget::Crafting, "crafting", &mut ctx));
         assert!(ctx
             .shell
@@ -1312,7 +1295,7 @@ mod tests {
             .shell
             .screens()
             .iter()
-            .any(|s| s.hash == LEGACY_COMPOSE_PROGRESS_HASH));
+            .any(|s| s.hash == COMPOSE_PROGRESS_PANEL_HASH));
         // Return idle to ComposeItem with progress finished so CancelCompose is idle-hidden.
         state.progress_ticks = 0;
         state.progress_total_ticks = 0;
@@ -1366,12 +1349,12 @@ mod tests {
             );
         }
 
-        // ComposeProgress 0x0d8e_fa20 binds txtLabel.
+        // ComposeProgress COMPOSE_PROGRESS_PANEL_HASH binds txtLabel.
         if let Some(progress) = ctx
             .shell
             .screens()
             .iter()
-            .find(|s| s.hash == LEGACY_COMPOSE_PROGRESS_HASH)
+            .find(|s| s.hash == COMPOSE_PROGRESS_PANEL_HASH)
         {
             assert!(progress.tree.root().is_some());
             let lbl = progress
