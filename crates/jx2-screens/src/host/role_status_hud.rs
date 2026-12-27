@@ -4,19 +4,23 @@ use std::sync::Arc;
 
 use crate::minimap::{hide_widget, set_widget_prop_text_if_changed, splice_draw_list, StackStr};
 use jx2_app::GameSession;
+use jx2_protocol::CombatStatusPayload;
+use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
-    DrawItem, DrawList, LayoutDoc, OpenScreen, RawValue, RectI, SpriteKey, UiQuad, UiTextCmd,
-    WidgetFlags, WidgetId, WndClass,
+    draw_item_tooltip_lines, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI,
+    RawValue, RectI, SpriteKey, TooltipLine, UiQuad, UiTextCmd, WidgetFlags, WidgetId, WndClass,
 };
 use jx2_world::LocalStatusDescriptor;
 
 pub const LEGACY_ROLE_STATUS_HASH: u32 = 0x9621_1aae;
 pub const SCRIPT_ROLE_STATUS_RANK: &str = "Open([[rank]])";
+pub const SCRIPT_ROLE_STATUS_TOGGLE_TEXT: &str = "RoleStatusToggleBarText()";
+pub const ROLE_STATUS_TOOLTIP_DRAW_TAG: WidgetId = WidgetId::new(u32::MAX, 17);
 const LOW_VITAL_BLINK_RATIO: f32 = 0.20;
 
 const STRIPPED_SECTIONS: [&str; 3] = ["BtnRank_01", "BtnRank_02", "BtnRank_03"];
 
-const HIDDEN_SECTIONS: [&str; 9] = [
+const HIDDEN_SECTIONS: [&str; 8] = [
     "LifeOuterWoundTxt",
     "LifeInnerWoundTxt",
     "txtStatusLeftTime",
@@ -25,7 +29,6 @@ const HIDDEN_SECTIONS: [&str; 9] = [
     "CustomStatePic",
     "CustomStateDesc",
     "StatusPicOffset",
-    "VirtualWnd",
 ];
 
 const VITAL_TEXT_WIDGETS: [&str; 4] = ["LifeTxt", "ManaTxt", "StaminaTxt", "ExpTxt"];
@@ -221,6 +224,18 @@ pub fn bind_legacy_role_status_widgets(screen: &mut OpenScreen) {
                 .insert("Script", RawValue::text(SCRIPT_ROLE_STATUS_RANK));
         }
     }
+    if let Some(w) = screen
+        .tree
+        .find("VirtualWnd")
+        .and_then(|id| screen.tree.widget_mut(id))
+    {
+        w.class = WndClass::WndButton;
+        w.flags
+            .remove(WidgetFlags::HIDDEN | WidgetFlags::DUMMY | WidgetFlags::DISABLED);
+        w.flags.insert(WidgetFlags::INTERACTIVE);
+        w.props
+            .insert("Script", RawValue::text(SCRIPT_ROLE_STATUS_TOGGLE_TEXT));
+    }
     set_widget_label(screen, "BtnRank", "?");
 }
 
@@ -305,6 +320,228 @@ pub fn sync_role_status_hud(screen: &mut OpenScreen, session: &GameSession, blin
     }
     if layout_dirty {
         screen.tree.reflow();
+    }
+}
+
+pub fn sync_role_status_bar_text_visibility(screen: &mut OpenScreen, show_bar_text: bool) {
+    if screen.hash != LEGACY_ROLE_STATUS_HASH {
+        return;
+    }
+    for name in VITAL_TEXT_WIDGETS {
+        if let Some(w) = screen
+            .tree
+            .find(name)
+            .and_then(|id| screen.tree.widget_mut(id))
+        {
+            w.flags.set(WidgetFlags::HIDDEN, !show_bar_text);
+        }
+    }
+}
+
+#[must_use]
+pub fn format_status_tooltip_duration(sec: i32) -> String {
+    if sec < 0 {
+        return " còn: N/A giây".to_owned();
+    }
+    let (hours, mins, secs) = (sec / 3600, (sec % 3600) / 60, sec % 60);
+    if hours > 0 {
+        format!("Còn lại: {hours} giờ {mins} phút {secs} giây")
+    } else if mins > 0 {
+        format!("Còn lại: {mins} phút {secs} giây")
+    } else {
+        format!(" còn: {secs} giây")
+    }
+}
+
+fn resolve_status_tooltip_name(screen: &OpenScreen, status: &LocalStatusDescriptor) -> String {
+    if let Some(t) = status
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return t.to_owned();
+    }
+    if status.status_id <= MAX_DIRECT_STATUS_ID {
+        let name = format!("StatusPic{}", status.status_id);
+        if let Some(s) = screen
+            .tree
+            .find(&name)
+            .and_then(|id| screen.tree.widget(id))
+            .and_then(|w| w.props.get_text("$").or_else(|| w.props.get_text("$Tip")))
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+        {
+            return s;
+        }
+    } else if (CUSTOM_STATUS_ID_MIN..=CUSTOM_STATUS_ID_MAX).contains(&status.status_id) {
+        let key = format!("Desc_{}", status.status_id - CUSTOM_STATUS_ID_MIN);
+        if let Some(s) = screen
+            .tree
+            .find("CustomStateDesc")
+            .and_then(|id| screen.tree.widget(id))
+            .and_then(|w| w.props.get_text(&key))
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+        {
+            return s;
+        }
+    }
+    if let CombatStatusPayload::Tail { bytes, .. } = status.payload {
+        let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+        let text = String::from_utf8_lossy(&bytes[..end]).trim().to_owned();
+        if !text.is_empty() {
+            return text;
+        }
+    }
+    format!("Status {}", status.status_id)
+}
+
+fn bar_tooltip_label(
+    screen: &OpenScreen,
+    bar_name: &str,
+    txt_name: &str,
+    fallback: &str,
+) -> String {
+    let get = |n: &str| {
+        screen
+            .tree
+            .find(n)
+            .and_then(|id| screen.tree.widget(id))
+            .and_then(|w| {
+                w.props
+                    .get_text("$Tip")
+                    .or_else(|| w.props.get_text("$Label"))
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+            })
+    };
+    get(bar_name)
+        .or_else(|| get(txt_name))
+        .or_else(|| (bar_name == "Exp").then(|| get("HealthExp")).flatten())
+        .unwrap_or_else(|| fallback.to_owned())
+}
+
+#[must_use]
+pub fn resolve_role_status_hover_tooltip(
+    screen: &OpenScreen,
+    session: &GameSession,
+    local_statuses: &[LocalStatusDescriptor],
+    cursor: PointI,
+    show_bar_text: bool,
+) -> Option<Vec<TooltipLine>> {
+    let root = screen.tree.widget(screen.root)?;
+    if root.flags.contains(WidgetFlags::HIDDEN) {
+        return None;
+    }
+    let ((rx, ry), (ox, oy)) = (
+        (root.absolute.x, root.absolute.y),
+        status_pic_offset(screen),
+    );
+    for (slot_idx, status) in local_statuses.iter().take(MAX_STATUS_SLOTS).enumerate() {
+        if resolve_status_sprite_key(screen, status.status_id).is_none() {
+            continue;
+        }
+        let Some((_, slot)) = status_slot_rect(screen, slot_idx) else {
+            continue;
+        };
+        let rect = RectI::new(
+            rx.saturating_add(slot.x).saturating_add(ox),
+            ry.saturating_add(slot.y).saturating_add(oy),
+            slot.width,
+            slot.height,
+        );
+        if rect.contains(cursor) {
+            return Some(vec![
+                TooltipLine::solid(resolve_status_tooltip_name(screen, status), [255, 255, 255]),
+                TooltipLine::solid(
+                    format_status_tooltip_duration(status.remaining_seconds),
+                    [255, 224, 96],
+                ),
+            ]);
+        }
+    }
+    let v = session.local_vitals().unwrap_or_default();
+    let bars = [
+        (
+            "Life",
+            "LifeTxt",
+            "Sinh lực",
+            Some((v.life.unwrap_or(0).max(0), v.max_life.unwrap_or(0).max(0))),
+        ),
+        (
+            "Mana",
+            "ManaTxt",
+            "Nội lực",
+            Some((v.mana.unwrap_or(0).max(0), v.max_mana.unwrap_or(0).max(0))),
+        ),
+        (
+            "Sta",
+            "StaminaTxt",
+            "Thể lực",
+            Some((
+                i32::from(v.stamina.unwrap_or(0)).max(0),
+                i32::from(v.max_stamina.unwrap_or(0)).max(0),
+            )),
+        ),
+        ("Exp", "ExpTxt", "Kinh nghiệm", None),
+    ];
+    for (bar, txt, fallback, vals) in bars {
+        let Some(w) = screen.tree.find(bar).and_then(|id| screen.tree.widget(id)) else {
+            continue;
+        };
+        if w.flags.contains(WidgetFlags::HIDDEN) || !w.absolute.contains(cursor) {
+            continue;
+        }
+        let label = bar_tooltip_label(screen, bar, txt, fallback);
+        let line = match vals {
+            Some((cur, max)) if !show_bar_text => format!("{label} {cur}/{max}"),
+            Some(_) => label,
+            None => {
+                let (_, exp) = session.local_experience().unwrap_or((0, 0));
+                let (_, pct, _, next) = compute_banked_exp_progress(session);
+                format!("{label} {exp}({pct:.2}%)/{next}")
+            }
+        };
+        return Some(vec![TooltipLine::solid(line, [255, 255, 255])]);
+    }
+    None
+}
+
+pub fn draw_role_status_tooltip_overlay(
+    shell: &DawnUiShell,
+    session: &GameSession,
+    local_statuses: &[LocalStatusDescriptor],
+    show_bar_text: bool,
+    cursor: PointI,
+    metrics: &dyn TextMetrics,
+    list: &mut DrawList,
+) {
+    if shell.has_modal() {
+        return;
+    }
+    let Some(screen) = shell
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_ROLE_STATUS_HASH)
+    else {
+        return;
+    };
+    if !shell.accepts_input(screen.id) {
+        return;
+    }
+    if let Some(lines) =
+        resolve_role_status_hover_tooltip(screen, session, local_statuses, cursor, show_bar_text)
+    {
+        let _ = draw_item_tooltip_lines(
+            list,
+            ROLE_STATUS_TOOLTIP_DRAW_TAG,
+            cursor,
+            shell.viewport(),
+            &lines,
+            [180, 156, 72, 255],
+            metrics,
+        );
     }
 }
 
