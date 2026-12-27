@@ -56,14 +56,14 @@ use crate::login::{
 use crate::npc_dialog_panel;
 use crate::options::{
     bind_legacy_options_widgets, bind_legacy_system_menu_widgets, is_options_hash,
-    is_system_menu_hash, options_layout, OptionsScreen, SettingsSink, SharedAudioEngine,
-    LEGACY_OPTIONS_HASH, LEGACY_SYSTEM_MENU_HASH, OPTIONS_SCREEN_HASH, SCRIPT_OPT_AMBIENT_DEC,
-    SCRIPT_OPT_AMBIENT_INC, SCRIPT_OPT_APPLY, SCRIPT_OPT_CANCEL, SCRIPT_OPT_DEFAULT,
-    SCRIPT_OPT_HELP, SCRIPT_OPT_MODE_BORDERLESS, SCRIPT_OPT_MODE_WINDOWED, SCRIPT_OPT_MUSIC_DEC,
-    SCRIPT_OPT_MUSIC_INC, SCRIPT_OPT_RES_NEXT, SCRIPT_OPT_SFX_DEC, SCRIPT_OPT_SFX_INC,
-    SCRIPT_OPT_TOGGLE_ENHANCE, SCRIPT_OPT_TOGGLE_EXCHANGE, SCRIPT_OPT_TOGGLE_GAME_HELP,
-    SCRIPT_OPT_TOGGLE_HIDE_NEAR, SCRIPT_OPT_TOGGLE_LIGHT, SCRIPT_OPT_TOGGLE_OUTFITS,
-    SCRIPT_OPT_VOL_DEC, SCRIPT_OPT_VOL_INC,
+    is_system_menu_hash, options_layout, OptionsRuntimeToggles, OptionsScreen, SettingsSink,
+    SharedAudioEngine, LEGACY_OPTIONS_HASH, LEGACY_SYSTEM_MENU_HASH, OPTIONS_SCREEN_HASH,
+    SCRIPT_OPT_AMBIENT_DEC, SCRIPT_OPT_AMBIENT_INC, SCRIPT_OPT_APPLY, SCRIPT_OPT_CANCEL,
+    SCRIPT_OPT_DEFAULT, SCRIPT_OPT_MODE_BORDERLESS, SCRIPT_OPT_MODE_WINDOWED, SCRIPT_OPT_MUSIC_DEC,
+    SCRIPT_OPT_MUSIC_INC, SCRIPT_OPT_POP_MENU, SCRIPT_OPT_RES_NEXT, SCRIPT_OPT_SFX_DEC,
+    SCRIPT_OPT_SFX_INC, SCRIPT_OPT_TOGGLE_ENHANCE, SCRIPT_OPT_TOGGLE_EXCHANGE,
+    SCRIPT_OPT_TOGGLE_GAME_HELP, SCRIPT_OPT_TOGGLE_HIDE_NEAR, SCRIPT_OPT_TOGGLE_LIGHT,
+    SCRIPT_OPT_TOGGLE_OUTFITS, SCRIPT_OPT_VOL_DEC, SCRIPT_OPT_VOL_INC,
 };
 use crate::role_preview::{
     RolePreviewState, RolePreviewTarget, DEFAULT_PREVIEW_TURN_STEP_RAD, DEFAULT_PREVIEW_YAW_RAD,
@@ -4694,6 +4694,34 @@ impl ScreenHost {
         | InputEvent::MouseUp { logical, .. } = event
         {
             self.last_cursor = PointI::from(*logical);
+        }
+
+        if self.options.is_resolution_dropdown_open()
+            && matches!(
+                event,
+                InputEvent::MouseDown {
+                    button: MouseButton::Left,
+                    ..
+                }
+            )
+        {
+            let handled = self
+                .shell
+                .screens()
+                .iter()
+                .find(|s| is_options_hash(s.hash))
+                .is_some_and(|screen| {
+                    self.options
+                        .handle_resolution_dropdown_click(screen, self.last_cursor)
+                });
+            if handled {
+                self.sync_options_widgets();
+                return ShellResult {
+                    consumed: true,
+                    redraw: true,
+                    ..ShellResult::default()
+                };
+            }
         }
 
         if let Some(world) = self.world.as_mut() {
@@ -10782,6 +10810,12 @@ impl ScreenHost {
         result.redraw = true;
     }
 
+    /// Live runtime `KUiOptions` checkbox toggles (see `docs/evidence/core-ui-stage2-integration-closure.md`).
+    #[must_use]
+    pub fn options_runtime_toggles(&self) -> OptionsRuntimeToggles {
+        self.options.runtime_toggles()
+    }
+
     fn sync_options_widgets(&mut self) {
         if let Some(screen) = self
             .shell
@@ -11907,15 +11941,6 @@ impl ScreenHost {
             self.options.discard();
         }
 
-        let options_open = self.shell.screens().iter().any(|s| is_options_hash(s.hash));
-        let is_options_help_open = |action: &UiAction| match action {
-            UiAction::OpenScreen(name) if options_open => name
-                .strip_prefix("[[")
-                .and_then(|s| s.strip_suffix("]]"))
-                .unwrap_or(name)
-                .eq_ignore_ascii_case("help"),
-            _ => false,
-        };
         let mut tokens = Vec::new();
         for action in &result.actions {
             if let UiAction::RunScript(s) = action {
@@ -11938,7 +11963,7 @@ impl ScreenHost {
                         | SCRIPT_OPT_TOGGLE_OUTFITS
                         | SCRIPT_OPT_TOGGLE_ENHANCE
                         | SCRIPT_OPT_TOGGLE_GAME_HELP
-                        | SCRIPT_OPT_HELP
+                        | SCRIPT_OPT_POP_MENU
                         | SCRIPT_OPT_RES_NEXT
                         | SCRIPT_OPT_DEFAULT
                         | SCRIPT_OPT_APPLY
@@ -11949,9 +11974,6 @@ impl ScreenHost {
                 ) {
                     tokens.push(s.clone());
                 }
-            } else if is_options_help_open(action) {
-                // `jx2-ui` parses `Open([[help]])` into `UiAction::OpenScreen("[[help]]")`.
-                tokens.push(SCRIPT_OPT_HELP.to_string());
             }
         }
 
@@ -11979,7 +12001,7 @@ impl ScreenHost {
                     | SCRIPT_OPT_TOGGLE_OUTFITS
                     | SCRIPT_OPT_TOGGLE_ENHANCE
                     | SCRIPT_OPT_TOGGLE_GAME_HELP
-                    | SCRIPT_OPT_HELP
+                    | SCRIPT_OPT_POP_MENU
                     | SCRIPT_OPT_RES_NEXT
                     | SCRIPT_OPT_DEFAULT
                     | SCRIPT_OPT_APPLY
@@ -11991,7 +12013,7 @@ impl ScreenHost {
         };
         result.actions.retain(|action| match action {
             UiAction::RunScript(s) => !is_handled(s),
-            other => !is_options_help_open(other),
+            _ => true,
         });
         result.scripts.retain(|s| !is_handled(s));
         result.consumed = true;
@@ -12042,6 +12064,10 @@ impl ScreenHost {
                     self.options.cycle_resolution();
                     self.sync_options_widgets();
                 }
+                SCRIPT_OPT_POP_MENU => {
+                    self.options.toggle_resolution_dropdown();
+                    self.sync_options_widgets();
+                }
                 SCRIPT_OPT_DEFAULT => {
                     self.options.reset_defaults();
                     self.sync_options_widgets();
@@ -12079,6 +12105,11 @@ impl ScreenHost {
                 }
                 other => {
                     if self.options.handle_script_token(other) {
+                        if other == SCRIPT_OPT_TOGGLE_OUTFITS {
+                            if let Some(world) = self.world.as_mut() {
+                                world.show_coat = self.options.runtime_toggles().show_outfits;
+                            }
+                        }
                         self.sync_options_widgets();
                     }
                 }
@@ -15110,6 +15141,144 @@ mod tests {
     use super::*;
     use jx2_ui::widgets::MemoryClipboard;
     use jx2_ui::{parse_layout, LayoutLoader};
+
+    #[test]
+    fn options_stage2_wiring() {
+        use jx2_ui::widgets::FixedMetrics;
+        use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
+
+        let client_path = std::env::var_os("JX2_CLIENT_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original"));
+        if !client_path.is_dir() {
+            return;
+        }
+        let data_dir = jx2_vfs::resolve_or_default_child(&client_path, "data");
+        let mut vfs = VirtualFileSystem::new(&client_path, FindFileMode::PakFirst);
+        for pak in ["update_c.pak"]
+            .into_iter()
+            .chain(jx2_world::NPC_FIXTURE_ARCHIVE_PRECEDENCE.iter().copied())
+        {
+            vfs.add_package(
+                PakArchive::open(jx2_vfs::resolve_or_default_child(&data_dir, pak)).expect("pak"),
+            );
+        }
+        let vfs = Arc::new(vfs);
+        let opt_doc = parse_layout(
+            b"[Main]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=600\nHeight=400\n\
+              [BtnHideNearPlayer]\n._WndType=WndButton\n._Parent=Main\nLeft=10\nTop=10\nWidth=60\nHeight=20\n\
+              [BtnAllowExchange]\n._WndType=WndButton\n._Parent=Main\nLeft=80\nTop=10\nWidth=60\nHeight=20\n\
+              [BtnLightSwitch]\n._WndType=WndButton\n._Parent=Main\nLeft=150\nTop=10\nWidth=60\nHeight=20\n\
+              [BtnShowOutfits]\n._WndType=WndButton\n._Parent=Main\nLeft=220\nTop=10\nWidth=60\nHeight=20\n\
+              [BtnShowEnhance]\n._WndType=WndButton\n._Parent=Main\nLeft=290\nTop=10\nWidth=60\nHeight=20\n\
+              [BtnGameHelp]\n._WndType=WndButton\n._Parent=Main\nLeft=360\nTop=10\nWidth=60\nHeight=20\n\
+              [BtnHelp]\n._WndType=WndButton\n._Parent=Main\nLeft=430\nTop=10\nWidth=60\nHeight=20\n\
+              [BtnResolution]\n._WndType=WndPureTextBtn\n._Parent=Main\nLeft=10\nTop=50\nWidth=140\nHeight=24\n\
+              [BtnPopMenu]\n._WndType=WndButton\n._Parent=Main\nLeft=160\nTop=50\nWidth=24\nHeight=24\n",
+            LEGACY_OPTIONS_HASH,
+        );
+        let mut docs = world_item_layouts();
+        docs.push(opt_doc);
+        let shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut host = ScreenHost::new((800, 600), shell);
+        let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("WorldSimulation");
+        host.attach_world_items(GameSession::new(sim), &vfs, None)
+            .expect("attach");
+        host.open_options_modal(&mut ShellResult::default());
+        let metrics = FixedMetrics { per_char: 8 };
+        let click = |h: &mut ScreenHost, name: &str, t: u32| -> ShellResult {
+            let r = h
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_OPTIONS_HASH)
+                .and_then(|s| s.tree.find(name).and_then(|id| s.tree.widget(id)))
+                .unwrap()
+                .absolute;
+            let pt = ((r.x + r.width / 2) as f32, (r.y + r.height / 2) as f32);
+            let _ = h.handle_input(
+                &InputEvent::MouseDown {
+                    button: MouseButton::Left,
+                    logical: pt,
+                },
+                t,
+                &metrics,
+            );
+            h.handle_input(
+                &InputEvent::MouseUp {
+                    button: MouseButton::Left,
+                    logical: pt,
+                },
+                t + 1,
+                &metrics,
+            )
+        };
+        for (i, btn) in [
+            "BtnHideNearPlayer",
+            "BtnAllowExchange",
+            "BtnLightSwitch",
+            "BtnShowOutfits",
+            "BtnShowEnhance",
+            "BtnGameHelp",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let _ = click(&mut host, btn, 10 + (i as u32) * 10);
+        }
+        assert_eq!(
+            host.options_runtime_toggles(),
+            OptionsRuntimeToggles {
+                hide_near_player: true,
+                allow_exchange: false,
+                light_switch: false,
+                show_outfits: false,
+                show_enhance: false,
+                game_help: false,
+            }
+        );
+        assert!(!host.world.as_ref().unwrap().show_coat);
+        host.world.as_mut().unwrap().show_coat = true;
+        let _ = click(&mut host, "BtnHideNearPlayer", 80); // unrelated toggle must not overwrite F3 show_coat
+        assert!(host.world.as_ref().unwrap().show_coat);
+        let _ = click(&mut host, "BtnHelp", 90);
+        assert!(host
+            .shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == help::HELP_PANEL_HASH));
+        let _ = click(&mut host, "BtnPopMenu", 100);
+        assert!(host.options.is_resolution_dropdown_open());
+        let drop_res = host.handle_input(
+            &InputEvent::MouseDown {
+                button: MouseButton::Left,
+                logical: (20.0, 84.0),
+            },
+            110,
+            &metrics,
+        );
+        assert!(drop_res.consumed && !host.options.is_resolution_dropdown_open());
+        let btn_res = host
+            .shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_OPTIONS_HASH)
+            .and_then(|s| {
+                s.tree
+                    .find("BtnResolution")
+                    .and_then(|id| s.tree.widget(id))
+            })
+            .unwrap();
+        assert!(btn_res
+            .props
+            .get_text("$Text")
+            .unwrap_or_default()
+            .contains("800x600"));
+    }
 
     #[test]
     fn chat_input_helpers_blur_edits_on_other_screens() {

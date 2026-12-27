@@ -30,6 +30,7 @@ pub const SCRIPT_OPT_VOL_INC: &str = "OptVolInc()";
 pub const SCRIPT_OPT_APPLY: &str = "OptApply()";
 pub const SCRIPT_OPT_CANCEL: &str = "OptCancel()";
 pub const SCRIPT_OPT_RES_NEXT: &str = "OptResNext()";
+pub const SCRIPT_OPT_POP_MENU: &str = "OptPopMenu()";
 pub const SCRIPT_OPT_DEFAULT: &str = "OptDefault()";
 pub const SCRIPT_OPT_MUSIC_DEC: &str = "OptMusicDec()";
 pub const SCRIPT_OPT_MUSIC_INC: &str = "OptMusicInc()";
@@ -406,7 +407,6 @@ pub struct OptionsScreen {
     pub show_outfits: bool,
     pub show_enhance: bool,
     pub game_help: bool,
-    pub show_help: bool,
     ui_common_ini_path: Option<PathBuf>,
     status: String,
 }
@@ -428,14 +428,37 @@ impl Default for OptionsScreen {
             show_outfits: true,
             show_enhance: true,
             game_help: true,
-            show_help: false,
             ui_common_ini_path: None,
             status: String::new(),
         }
     }
 }
 
+/// Live runtime checkbox state for `KUiOptions` (`0x006ffb90..0x00701600`).
+/// See `docs/evidence/core-ui-stage2-integration-closure.md`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OptionsRuntimeToggles {
+    pub hide_near_player: bool,
+    pub allow_exchange: bool,
+    pub light_switch: bool,
+    pub show_outfits: bool,
+    pub show_enhance: bool,
+    pub game_help: bool,
+}
+
 impl OptionsScreen {
+    /// Returns live runtime options (disk persistence is owned by `R-18B`).
+    #[must_use]
+    pub fn runtime_toggles(&self) -> OptionsRuntimeToggles {
+        OptionsRuntimeToggles {
+            hide_near_player: self.hide_near_player,
+            allow_exchange: self.allow_exchange,
+            light_switch: self.light_switch,
+            show_outfits: self.show_outfits,
+            show_enhance: self.show_enhance,
+            game_help: self.game_help,
+        }
+    }
     pub fn open_from(&mut self, sink: Option<&dyn SettingsSink>) {
         match sink {
             Some(s) => {
@@ -474,7 +497,6 @@ impl OptionsScreen {
             self.show_outfits = cfg.option(3) != 0;
             self.show_enhance = cfg.option(4) != 0;
             self.game_help = cfg.option(5) != 0;
-            self.show_help = cfg.option(6) != 0;
         }
     }
 
@@ -595,7 +617,6 @@ impl OptionsScreen {
             SCRIPT_OPT_TOGGLE_OUTFITS => self.show_outfits = !self.show_outfits,
             SCRIPT_OPT_TOGGLE_ENHANCE => self.show_enhance = !self.show_enhance,
             SCRIPT_OPT_TOGGLE_GAME_HELP => self.game_help = !self.game_help,
-            SCRIPT_OPT_HELP => self.show_help = !self.show_help,
             _ => return false,
         }
         true
@@ -656,7 +677,6 @@ impl OptionsScreen {
                         self.show_outfits,
                         self.show_enhance,
                         self.game_help,
-                        self.show_help,
                     ]
                     .into_iter()
                     .enumerate()
@@ -740,7 +760,6 @@ impl OptionsScreen {
             ("BtnShowOutfits", self.show_outfits),
             ("BtnShowEnhance", self.show_enhance),
             ("BtnGameHelp", self.game_help),
-            ("BtnHelp", self.show_help),
         ] {
             if let Some(id) = screen.tree.find(name) {
                 screen.set_button_checked(id, checked);
@@ -778,7 +797,6 @@ impl OptionsScreen {
             .collect()
     }
 
-    // TODO(FEAT-23-STAGE2): route Options pointer clicks in host.rs through handle_resolution_dropdown_click.
     pub fn handle_resolution_dropdown_click(&mut self, screen: &OpenScreen, pos: PointI) -> bool {
         if !self.resolution_dropdown_open {
             return false;
@@ -965,13 +983,13 @@ pub(crate) fn bind_legacy_options_widgets(screen: &mut OpenScreen) {
         screen,
         "BtnResolution",
         WndClass::WndPureTextBtn,
-        Some(SCRIPT_OPT_RES_NEXT),
+        Some(SCRIPT_OPT_POP_MENU),
     );
     bind_legacy_widget(
         screen,
         "BtnPopMenu",
         WndClass::WndButton,
-        Some(SCRIPT_OPT_RES_NEXT),
+        Some(SCRIPT_OPT_POP_MENU),
     );
     bind_legacy_widget(
         screen,

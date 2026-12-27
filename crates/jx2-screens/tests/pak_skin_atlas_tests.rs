@@ -1391,8 +1391,8 @@ fn legacy_scr01_02_10_bindings_interactions_and_screenshot_gate() {
             );
         }
         for (name, expected_script) in [
-            ("BtnResolution", "OptResNext()"),
-            ("BtnPopMenu", "OptResNext()"),
+            ("BtnResolution", "OptPopMenu()"),
+            ("BtnPopMenu", "OptPopMenu()"),
             ("BtnDefaultMode", "OptDefault()"),
         ] {
             let id = opt_screen.tree.find(name).expect(name);
