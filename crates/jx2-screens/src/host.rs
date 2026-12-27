@@ -47,11 +47,11 @@ use crate::equip_shop_panel;
 use crate::game_transport::{GameServerTransport, GameTransportEvent};
 use crate::login::{
     bind_legacy_login_bg_widgets, bind_legacy_login_widgets, bind_legacy_realm_select_widgets,
-    is_login_hash, is_realm_select_hash, login_layout, select_legacy_login_bg, LoginScreen,
-    RealmClickOutcome, SubmitAttempt, LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH,
-    LEGACY_REALM_SELECT_HASH, LOGIN_SCREEN_HASH, SCRIPT_LOGIN_CANCEL, SCRIPT_LOGIN_SUBMIT,
-    SCRIPT_OPEN_REALM_SELECT, SCRIPT_REALM_CANCEL, SCRIPT_REALM_CONFIRM, SCRIPT_REALM_NEXT,
-    SCRIPT_REALM_PREV, SCRIPT_TOGGLE_MINI_KEYBOARD, SCRIPT_TOGGLE_REMEMBER,
+    is_login_hash, is_realm_select_hash, login_layout, select_legacy_login_bg,
+    server_list_page_size, LoginScreen, RealmClickOutcome, SubmitAttempt, LEGACY_LOGIN_BG_HASH,
+    LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH, LOGIN_SCREEN_HASH, SCRIPT_LOGIN_CANCEL,
+    SCRIPT_LOGIN_SUBMIT, SCRIPT_OPEN_REALM_SELECT, SCRIPT_REALM_CANCEL, SCRIPT_REALM_CONFIRM,
+    SCRIPT_REALM_NEXT, SCRIPT_REALM_PREV, SCRIPT_TOGGLE_MINI_KEYBOARD, SCRIPT_TOGGLE_REMEMBER,
 };
 use crate::npc_dialog_panel;
 use crate::options::{
@@ -79,7 +79,7 @@ use crate::role_select::{
     SCRIPT_ROLE_CREATE_BACK, SCRIPT_ROLE_CREATE_OPEN, SCRIPT_ROLE_CREATE_SUBMIT,
     SCRIPT_ROLE_DELETE, SCRIPT_ROLE_ENTER, SCRIPT_ROLE_SCROLL_DOWN, SCRIPT_ROLE_SCROLL_UP,
     SCRIPT_ROLE_SELECT_CANCEL, SCRIPT_ROLE_SLOT_0, SCRIPT_ROLE_SLOT_1, SCRIPT_ROLE_SLOT_2,
-    SCRIPT_ROLE_TURN_LEFT, SCRIPT_ROLE_TURN_RIGHT, SCRIPT_ROLE_VIRTUAL_CLICK,
+    SCRIPT_ROLE_TRANSFER, SCRIPT_ROLE_TURN_LEFT, SCRIPT_ROLE_TURN_RIGHT, SCRIPT_ROLE_VIRTUAL_CLICK,
 };
 use crate::script_bridge::{
     classify_open_target, classify_switch_target, init_world_shortcuts,
@@ -5644,6 +5644,54 @@ impl ScreenHost {
             else {
                 return ShellResult::default();
             };
+            if !self.shell.has_modal()
+                && matches!(
+                    event,
+                    InputEvent::MouseDown {
+                        button: MouseButton::Left,
+                        ..
+                    }
+                )
+            {
+                if let Some(login) = self.login.as_mut() {
+                    if login.screen.is_mini_keyboard_open() {
+                        let viewport = self.shell.viewport();
+                        let handled = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .rev()
+                            .find(|s| is_login_hash(s.hash))
+                            .is_some_and(|screen| {
+                                login.screen.handle_mini_keyboard_click(
+                                    screen,
+                                    viewport,
+                                    self.last_cursor,
+                                )
+                            });
+                        if handled {
+                            return ShellResult {
+                                consumed: true,
+                                redraw: true,
+                                ..ShellResult::default()
+                            };
+                        }
+                    }
+                }
+            }
+            if !self.shell.has_modal() && matches!(event, InputEvent::MouseMove { .. }) {
+                if let Some(login) = self.login.as_mut() {
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .rev()
+                        .find(|s| is_role_select_hash(s.hash))
+                    {
+                        login.role_select.update_hover(screen, self.last_cursor);
+                    }
+                }
+            }
             let mut result = self.shell.handle_with(&ui_event, now_ms, metrics);
 
             let _ = self.shell.drain_scripts();
@@ -5710,6 +5758,7 @@ impl ScreenHost {
                 let mut role_create_back = false;
                 let mut role_create_submit = false;
                 let mut role_delete = false;
+                let mut role_transfer = false;
                 let mut role_slot: Option<usize> = None;
                 let mut role_scroll: isize = 0;
                 let mut role_body: Option<usize> = None;
@@ -5755,6 +5804,7 @@ impl ScreenHost {
                             role_create_submit = true;
                         }
                         UiAction::RunScript(s) if s == SCRIPT_ROLE_DELETE => role_delete = true,
+                        UiAction::RunScript(s) if s == SCRIPT_ROLE_TRANSFER => role_transfer = true,
                         UiAction::RunScript(s) if s == SCRIPT_ROLE_SLOT_0 => role_slot = Some(0),
                         UiAction::RunScript(s) if s == SCRIPT_ROLE_SLOT_1 => role_slot = Some(1),
                         UiAction::RunScript(s) if s == SCRIPT_ROLE_SLOT_2 => role_slot = Some(2),
@@ -5817,6 +5867,7 @@ impl ScreenHost {
                             | SCRIPT_ROLE_CREATE_BACK
                             | SCRIPT_ROLE_CREATE_SUBMIT
                             | SCRIPT_ROLE_DELETE
+                            | SCRIPT_ROLE_TRANSFER
                             | SCRIPT_ROLE_SLOT_0
                             | SCRIPT_ROLE_SLOT_1
                             | SCRIPT_ROLE_SLOT_2
@@ -5923,7 +5974,16 @@ impl ScreenHost {
                 }
 
                 if realm_delta != 0 {
-                    login.screen.step_realm(realm_delta);
+                    let page_size = self
+                        .shell
+                        .screens()
+                        .iter()
+                        .find(|s| s.hash == LEGACY_REALM_SELECT_HASH)
+                        .map(server_list_page_size);
+                    match page_size {
+                        Some(size) => login.screen.page_realms(realm_delta, size),
+                        None => login.screen.step_realm(realm_delta),
+                    }
                     for screen in self.shell.screens_mut() {
                         if is_login_hash(screen.hash) {
                             login.screen.sync_widgets(screen);
@@ -6078,6 +6138,22 @@ impl ScreenHost {
                         .find(|s| is_role_select_hash(s.hash))
                     {
                         login.role_select.sync_widgets(screen);
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+
+                if role_transfer {
+                    if login.role_select.request_transfer() {
+                        if let Some(screen) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .rev()
+                            .find(|s| is_role_select_hash(s.hash))
+                        {
+                            login.role_select.sync_widgets(screen);
+                        }
                     }
                     result.consumed = true;
                     result.redraw = true;
@@ -16248,6 +16324,201 @@ Height=16
         assert_eq!(
             fg_hidden.quads().filter(|q| q.widget == img_bg_id).count(),
             0
+        );
+    }
+
+    #[test]
+    fn login_realm_paging_and_mini_keyboard() {
+        use jx2_ui::widgets::FixedMetrics;
+        let addr: std::net::SocketAddr = "127.0.0.1:5622".parse().unwrap();
+        let realms: Vec<RealmEntry> = (0..6)
+            .map(|i| RealmEntry {
+                id: format!("r{i}"),
+                name: format!("Realm {i}"),
+                addr: addr.into(),
+            })
+            .collect();
+        let mut host =
+            ScreenHost::with_login_catalog((800, 600), RealmCatalog::from_flat(realms), None)
+                .expect("host");
+        let sel_doc = parse_layout(
+            b"[Main]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=800\nHeight=600\n\
+              [ServerList]\n._WndType=WndList\n._Parent=Main\nLeft=10\nTop=10\nWidth=200\nHeight=60\nFont=12\n\
+              [BtnNextPage]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=10\nTop=80\nWidth=80\nHeight=24\n",
+            LEGACY_REALM_SELECT_HASH,
+        );
+        let login_doc = parse_layout(
+            b"[Main]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=800\nHeight=600\n\
+              [Password]\n._WndType=WndEdit\n._Parent=Main\nLeft=10\nTop=10\nWidth=160\nHeight=24\nMaxLen=32\n",
+            LEGACY_LOGIN_HASH,
+        );
+        host.shell.loader_mut().upsert(sel_doc);
+        host.shell.loader_mut().upsert(login_doc);
+        assert!(host.shell.open(LEGACY_REALM_SELECT_HASH));
+        let screen = host
+            .shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_REALM_SELECT_HASH)
+            .unwrap();
+        bind_legacy_screen_widgets(screen);
+        let page_size = server_list_page_size(screen);
+        assert!(page_size > 1);
+        let metrics = FixedMetrics { per_char: 8 };
+        let _ = host.handle_input(
+            &InputEvent::MouseDown {
+                button: MouseButton::Left,
+                logical: (50.0, 92.0),
+            },
+            10,
+            &metrics,
+        );
+        let _ = host.handle_input(
+            &InputEvent::MouseUp {
+                button: MouseButton::Left,
+                logical: (50.0, 92.0),
+            },
+            11,
+            &metrics,
+        );
+        assert_eq!(
+            host.login
+                .as_ref()
+                .unwrap()
+                .screen
+                .selected_realm()
+                .unwrap()
+                .id,
+            format!("r{page_size}")
+        );
+        let _ = host.handle_input(
+            &InputEvent::KeyDown {
+                code: KeyCode::ArrowDown,
+                is_repeat: false,
+            },
+            20,
+            &metrics,
+        );
+        assert_eq!(
+            host.login
+                .as_ref()
+                .unwrap()
+                .screen
+                .selected_realm()
+                .unwrap()
+                .id,
+            format!("r{}", (page_size + 1) % 6)
+        );
+
+        assert!(host.shell.open(LEGACY_LOGIN_HASH));
+        let login_s = host
+            .shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_LOGIN_HASH)
+            .unwrap();
+        bind_legacy_screen_widgets(login_s);
+        host.login.as_mut().unwrap().screen.toggle_mini_keyboard();
+        let k1 = host.handle_input(
+            &InputEvent::MouseDown {
+                button: MouseButton::Left,
+                logical: (270.0, 440.0),
+            },
+            30,
+            &metrics,
+        );
+        assert!(k1.consumed);
+        let pw = host
+            .shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_LOGIN_HASH)
+            .and_then(|s| s.tree.find("Password").map(|id| s.edit_value(id)))
+            .unwrap();
+        assert_eq!(pw, "1");
+        let kx = host.handle_input(
+            &InputEvent::MouseDown {
+                button: MouseButton::Left,
+                logical: (531.0, 527.0),
+            },
+            40,
+            &metrics,
+        );
+        assert!(kx.consumed && !host.login.as_ref().unwrap().screen.is_mini_keyboard_open());
+    }
+
+    #[test]
+    fn role_select_transfer_hover_and_create_params() {
+        use jx2_protocol::bishop::{BishopRoleEntry, BISHOP_ROLE_ENTRY_SIZE};
+        use jx2_ui::widgets::FixedMetrics;
+        let mut host = ScreenHost::with_login_catalog((800, 600), RealmCatalog::default(), None)
+            .expect("host");
+        let rs_doc = parse_layout(
+            b"[SelRole]\n._WndType=WndWindow\nLeft=0\nTop=0\nWidth=800\nHeight=600\n\
+              [Player0]\n._WndType=WndButton\n._Parent=SelRole\nLeft=20\nTop=20\nWidth=100\nHeight=40\n\
+              [ImgHover]\n._WndType=WndImage\n._Parent=SelRole\nLeft=0\nTop=0\nWidth=10\nHeight=10\n\
+              [Transfer]\n._WndType=WndButton\n._Parent=SelRole\nLeft=20\nTop=80\nWidth=80\nHeight=24\n",
+            LEGACY_ROLE_SELECT_HASH,
+        );
+        host.shell.loader_mut().upsert(rs_doc);
+        assert!(host.shell.open(LEGACY_ROLE_SELECT_HASH));
+        let mut raw = [0u8; BISHOP_ROLE_ENTRY_SIZE];
+        raw[..4].copy_from_slice(b"Hero");
+        let login = host.login.as_mut().unwrap();
+        login.role_select.set_roles(vec![BishopRoleEntry {
+            name: *b"Hero\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
+            raw,
+        }]);
+        let screen = host
+            .shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_ROLE_SELECT_HASH)
+            .unwrap();
+        bind_legacy_screen_widgets(screen);
+        login.role_select.sync_widgets(screen);
+        let metrics = FixedMetrics { per_char: 8 };
+        let _ = host.handle_input(
+            &InputEvent::MouseMove {
+                physical: (60.0, 40.0),
+                logical: (60.0, 40.0),
+            },
+            10,
+            &metrics,
+        );
+        let rs = host
+            .shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_ROLE_SELECT_HASH)
+            .unwrap();
+        let p0 = rs
+            .tree
+            .widget(rs.tree.find("Player0").unwrap())
+            .unwrap()
+            .local;
+        let hov = rs.tree.widget(rs.tree.find("ImgHover").unwrap()).unwrap();
+        assert!(!hov.flags.contains(WidgetFlags::HIDDEN) && hov.local == p0);
+        let _ = host.handle_input(
+            &InputEvent::MouseDown {
+                button: MouseButton::Left,
+                logical: (60.0, 92.0),
+            },
+            20,
+            &metrics,
+        );
+        let res = host.handle_input(
+            &InputEvent::MouseUp {
+                button: MouseButton::Left,
+                logical: (60.0, 92.0),
+            },
+            21,
+            &metrics,
+        );
+        assert!(res.consumed && res.scripts.is_empty());
+        assert_eq!(
+            host.login.as_ref().unwrap().role_select.status(),
+            "ROLE TRANSFER NOT AVAILABLE"
         );
     }
 }

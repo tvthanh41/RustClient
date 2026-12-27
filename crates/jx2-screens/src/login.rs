@@ -648,7 +648,6 @@ impl LoginScreen {
         }
     }
 
-    // TODO(FEAT-23-STAGE2): bind BtnNextPage/BtnPreviousPage in host.rs to page_realms.
     pub fn page_realms(&mut self, page_delta: isize, page_size: usize) {
         let page = page_size.max(1);
         let step = (page as isize) * page_delta;
@@ -786,7 +785,7 @@ impl LoginScreen {
     }
 }
 
-fn server_list_page_size(screen: &OpenScreen) -> usize {
+pub(crate) fn server_list_page_size(screen: &OpenScreen) -> usize {
     let Some(list_id) = screen.tree.find("ServerList") else {
         return 1;
     };
@@ -1238,7 +1237,6 @@ fn draw_mini_keyboard_overlay(part: &mut DrawList, viewport: (i32, i32)) {
 }
 
 impl LoginScreen {
-    // TODO(FEAT-23-STAGE2): forward Left MouseDown in host.rs to handle_mini_keyboard_click when mini_keyboard is open.
     /// Handles a mouse click on the `KUiKeyboard` virtual keyboard overlay.
     /// Returns `true` if the click fell inside the keyboard panel.
     pub fn handle_mini_keyboard_click(

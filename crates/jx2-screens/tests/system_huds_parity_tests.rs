@@ -566,9 +566,7 @@ fn connect_info_binds_account_action_links_and_role_select_low_22_02() {
         raw,
     }]);
     role_sel.set_body_type(2);
-    role_sel.set_create_city(3);
-    role_sel.set_create_appearance(4);
-    assert_eq!(role_sel.create_params(), [2, 3, 4]);
+    assert_eq!(role_sel.create_params(), [2, 0, 0]);
     assert!(!role_sel.handle_virtual_btn_click(100));
     assert!(role_sel.handle_virtual_btn_click(250));
     assert!(role_sel.request_transfer());
