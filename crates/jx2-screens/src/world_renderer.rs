@@ -257,6 +257,8 @@ pub struct WorldGpuRenderer {
     missile_afterimages: HashMap<MissileKey, AfterimageTrail<MissileBlurDescriptor>>,
     server_frame: Option<u32>,
     last_ambient_rgba: Option<[f32; 4]>,
+    light_switch: bool,
+    last_point_light_count: usize,
 }
 
 impl WorldGpuRenderer {
@@ -329,6 +331,8 @@ impl WorldGpuRenderer {
             missile_afterimages: HashMap::new(),
             server_frame: None,
             last_ambient_rgba: None,
+            light_switch: true,
+            last_point_light_count: 0,
         }
     }
 
@@ -451,6 +455,7 @@ impl WorldGpuRenderer {
         self.entity_afterimages.clear();
         self.missile_afterimages.clear();
         self.last_ambient_rgba = None;
+        self.last_point_light_count = 0;
         self.frame_counter = self.frame_counter.wrapping_add(1);
         self.tex_cache.touch_frame(self.frame_counter);
         self.prune_map_caches();
@@ -466,6 +471,18 @@ impl WorldGpuRenderer {
     #[must_use]
     pub const fn last_ambient_rgba(&self) -> Option<[f32; 4]> {
         self.last_ambient_rgba
+    }
+
+    /// Sets the runtime `KUiOptions` `BtnLightSwitch` toggle gating 3D mesh point lights.
+    /// See `docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md` §3.7.
+    pub fn set_light_switch(&mut self, enabled: bool) {
+        self.light_switch = enabled;
+    }
+
+    /// Returns the number of 3D mesh point lights uploaded during the last `record_world` pass.
+    #[must_use]
+    pub const fn last_point_light_count(&self) -> usize {
+        self.last_point_light_count
     }
 
     /// Records terrain and entity render passes onto `encoder` without submitting.
@@ -668,7 +685,14 @@ impl WorldGpuRenderer {
                 }
             }
 
-            let point_lights = gather_missile_point_lights(&inputs.sim.world);
+            // Gate existing 3D mesh PointLights on config + runtime toggle (U-VFX-2).
+            // See docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md §3.7.
+            let point_lights = if ctx.config.dynamic_light && self.light_switch {
+                gather_missile_point_lights(&inputs.sim.world)
+            } else {
+                Vec::new()
+            };
+            self.last_point_light_count = point_lights.len();
             self.entity_pipeline
                 .set_point_lights(ctx.queue(), &point_lights);
 
