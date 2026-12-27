@@ -3,24 +3,29 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use jx2_app::{GameSession, ParityS2cEvent};
+use jx2_app::ParityS2cEvent;
 use jx2_protocol::S2cServerGateMessageSync;
 use jx2_text::tcvn3_to_utf8;
 use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
-use jx2_ui::{parse_layout, DrawList, OpenScreen, PointI, UiAction};
+use jx2_ui::{
+    load_layout_from_pak, parse_layout, LayoutDoc, OpenScreen, RawValue, UiAction, WndClass,
+};
+use jx2_vfs::PakArchive;
 
-use crate::host::meridian::push_overlay_text;
+use crate::host::enhance::prepare_legacy_parity_doc;
 use crate::host::trade::set_text_prop;
-use crate::host::{ParityModuleCtx, ParityScreenModule};
+use crate::host::{open_preferred_world_screen, ParityModuleCtx, ParityScreenModule};
 use crate::minimap::set_widget_button;
-use crate::role_select::prepend_panel_background;
+use crate::npc_dialog_panel;
 use crate::script_bridge::OpenTarget;
 
-// TODO(FEAT-23-STAGE2): replace synthetic placeholder hashes with verified PAK INI hashes for LEGACY_FOLLOW_INFO_HASH / LEGACY_COUNTDOWN_HASH.
-pub const LEGACY_FOLLOW_INFO_HASH: u32 = 0x710a_3303;
-pub const LEGACY_COUNTDOWN_HASH: u32 = 0x710a_3304;
-pub(crate) const ALERTS_PANEL_HASH: u32 = 0x4A58_3732;
+/// Legacy `KUiFollowInfo` (`\ui\第三版\提示3.ini`, `update_c.pak` shadowing `ui.pak`, `vt=0x0088c434`).
+pub const LEGACY_FOLLOW_INFO_HASH: u32 = 0x9910_4a54;
+/// Legacy `KUiFollowInfo2` (`\ui\第三版\提示2小.ini`, `update_c.pak` / `ui.pak`).
+pub const LEGACY_FOLLOW_INFO2_HASH: u32 = 0xd89b_d846;
+/// Legacy `KUiFollowInfoRepair` (`\ui\第三版\修理提示.ini`, `ui.pak`; `[common]` string table, not a UI screen).
+pub const LEGACY_FOLLOW_INFO_REPAIR_HASH: u32 = 0xc772_07d1;
 
 const SCRIPT_ALERTS_CLOSE: &str = "__jx2_alerts_close()";
 const SCRIPT_ALERTS_CARRY_ACK: &str = "__jx2_alerts_carry_ack()";
@@ -30,16 +35,103 @@ const SCRIPT_ALERTS_COUNTDOWN_START: &str = "__jx2_alerts_countdown_start()";
 const SCRIPT_ALERTS_COUNTDOWN_CHOICE_0: &str = "__jx2_alerts_countdown_choice_0()";
 const SCRIPT_ALERTS_COUNTDOWN_CHOICE_1: &str = "__jx2_alerts_countdown_choice_1()";
 
-const ALERTS_PANEL_INI: &[u8] = b"\
-[Main]\n._WndType=WndWindow\nLeft=180\nTop=88\nWidth=440\nHeight=320\n\
-[WndTitle]\n._WndType=WndText\n._Parent=Main\nLeft=16\nTop=10\nWidth=280\nHeight=22\nFont=14\nColor=255,232,160\n$Text=ALERTS / FOLLOW / COUNTDOWN\n\
-[BtnClose]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=372\nTop=8\nWidth=56\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Close\n\
-[BtnChoice0]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=16\nTop=242\nWidth=196\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Choice 1\n\
-[BtnChoice1]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=228\nTop=242\nWidth=196\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Choice 2\n\
-[BtnCarryAck]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=16\nTop=276\nWidth=96\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Carry OK\n\
-[BtnRepairAck]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=118\nTop=276\nWidth=96\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Repair OK\n\
-[BtnCancelFollow]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=220\nTop=276\nWidth=104\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Stop Follow\n\
-[BtnCountdown]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=330\nTop=276\nWidth=94\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Countdown\n";
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RepairPromptStrings {
+    pub(crate) notify_1: String,
+    pub(crate) confirm: String,
+    pub(crate) cancel: String,
+}
+
+fn parse_repair_prompt_strings(raw: &[u8]) -> Option<RepairPromptStrings> {
+    let doc = parse_layout(raw, LEGACY_FOLLOW_INFO_REPAIR_HASH);
+    let sec = &doc.sections[doc.index_of("common")?];
+    // Shipped `\ui\第三版\修理提示.ini` spells the confirm key `Comfirm` (sic).
+    let notify_1 = sec
+        .get_text("Notify_1")
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_default();
+    let confirm = sec
+        .get_text("Comfirm")
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_default();
+    let cancel = sec
+        .get_text("Cancel")
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_default();
+    if notify_1.is_empty() && confirm.is_empty() && cancel.is_empty() {
+        return None;
+    }
+    Some(RepairPromptStrings {
+        notify_1,
+        confirm,
+        cancel,
+    })
+}
+
+fn prepare_follow_info_layout(doc: &LayoutDoc) -> LayoutDoc {
+    let mut out = prepare_legacy_parity_doc(doc, LEGACY_FOLLOW_INFO_HASH);
+    for sec in &mut out.sections {
+        if sec.name.eq_ignore_ascii_case("Info") {
+            sec.explicit.insert("Height", RawValue::text("120"));
+        } else if let Some((left, label, script)) = if sec.name.eq_ignore_ascii_case("FirstBtn") {
+            Some(("156", "OK", SCRIPT_ALERTS_CANCEL_FOLLOW))
+        } else if sec.name.eq_ignore_ascii_case("SecondBtn") {
+            Some(("252", "Cancel", SCRIPT_ALERTS_CLOSE))
+        } else if sec.name.eq_ignore_ascii_case("BtnClose") {
+            Some(("420", "Close", SCRIPT_ALERTS_CLOSE))
+        } else {
+            None
+        } {
+            // Shipped `提示3.ini` leaves buttons untyped at `(0,0,56,13)` under `ImgHead`; separate into a bottom row.
+            sec.class = WndClass::WndLabeledBtn;
+            sec.explicit
+                .insert("._WndType", RawValue::text("WndLabeledBtn"));
+            sec.explicit.insert("Left", RawValue::text(left));
+            sec.explicit.insert("Top", RawValue::text("140"));
+            sec.explicit.insert(
+                "Width",
+                RawValue::text(if left == "420" { "76" } else { "84" }),
+            );
+            sec.explicit.insert("Height", RawValue::text("20"));
+            sec.explicit.insert("Font", RawValue::text("12"));
+            sec.explicit.insert("Color", RawValue::text("255,255,255"));
+            sec.explicit
+                .insert("OverColor", RawValue::text("255,216,128"));
+            sec.explicit.insert("$Label", RawValue::text(label));
+            sec.explicit.insert("Script", RawValue::text(script));
+        }
+    }
+    out
+}
+
+fn prepare_follow_info2_layout(doc: &LayoutDoc) -> LayoutDoc {
+    let mut out = prepare_legacy_parity_doc(doc, LEGACY_FOLLOW_INFO2_HASH);
+    for sec in &mut out.sections {
+        if sec.name.eq_ignore_ascii_case("Info") {
+            sec.explicit.insert("Width", RawValue::text("142"));
+        } else if sec.name.eq_ignore_ascii_case("OK") {
+            // Shipped `提示2小.ini` places `OK` as `WndImage` at `(539,89)` outside `Main` (`167x27`).
+            sec.class = WndClass::WndButton;
+            sec.explicit
+                .insert("._WndType", RawValue::text("WndButton"));
+            sec.explicit.insert("Left", RawValue::text("147"));
+            sec.explicit.insert("Top", RawValue::text("4"));
+            sec.explicit.insert("Width", RawValue::text("16"));
+            sec.explicit.insert("Height", RawValue::text("19"));
+            sec.explicit
+                .insert("Script", RawValue::text(SCRIPT_ALERTS_CLOSE));
+        }
+    }
+    out
+}
+
+fn set_label_prop(screen: &mut OpenScreen, name: &str, value: &str) {
+    if let Some(id) = screen.tree.find(name) {
+        if let Some(w) = screen.tree.widget_mut(id) {
+            w.props.insert("$Label", RawValue::text(value));
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum AlertKind {
@@ -97,10 +189,12 @@ pub(crate) struct AlertsUiState {
 
 impl AlertsUiState {
     fn is_own_screen_hash(hash: u32) -> bool {
-        matches!(
-            hash,
-            ALERTS_PANEL_HASH | LEGACY_FOLLOW_INFO_HASH | LEGACY_COUNTDOWN_HASH
-        )
+        matches!(hash, LEGACY_FOLLOW_INFO_HASH | LEGACY_FOLLOW_INFO2_HASH)
+    }
+
+    fn close_countdown_screens(shell: &mut jx2_ui::DawnUiShell) {
+        crate::host::close_screen_by_hash(shell, npc_dialog_panel::LEGACY_COUNTDOWN_DIALOG_HASH);
+        crate::host::close_screen_by_hash(shell, npc_dialog_panel::COUNTDOWN_DIALOG_HASH);
     }
 
     fn close_screens(&self, shell: &mut jx2_ui::DawnUiShell) {
@@ -115,40 +209,157 @@ impl AlertsUiState {
         }
     }
 
+    fn info_text(&self) -> String {
+        let mut detail = match self.active_kind {
+            AlertKind::CarryAlert => format!(
+                "Cảnh báo mang vác: {}",
+                if self.carry_alert_active {
+                    "Quá tải"
+                } else {
+                    "Bình thường"
+                }
+            ),
+            AlertKind::EquipmentRepairAlert => format!(
+                "Cảnh báo sửa đồ: {}",
+                if self.repair_alert_active {
+                    "Cần sửa chữa"
+                } else {
+                    "Độ bền ổn định"
+                }
+            ),
+            AlertKind::FollowInfo | AlertKind::FollowInfoDeath | AlertKind::FollowInfoRepair => {
+                if let Some(id) = self.follow_target_id {
+                    format!("Đang theo sau: {} (#{id})", self.follow_target_name)
+                } else {
+                    "Không theo sau ai.".into()
+                }
+            }
+            AlertKind::AntiAddiction => format!(
+                "Sức khỏe trò chơi (kind={}, lo={}, hi={})",
+                self.anti_addiction_kind,
+                self.anti_addiction_value_lo,
+                self.anti_addiction_value_hi
+            ),
+            AlertKind::CountDown | AlertKind::Notice => self.active_kind.label().to_owned(),
+        };
+        if !self.message.is_empty() {
+            if !detail.is_empty() {
+                detail.push('\n');
+            }
+            detail.push_str(&self.message);
+        }
+        detail
+    }
+
     fn open_panel(&self, ctx: &mut ParityModuleCtx<'_>) {
         self.close_screens(ctx.shell);
-        let doc = parse_layout(ALERTS_PANEL_INI, ALERTS_PANEL_HASH);
-        ctx.shell.loader_mut().upsert(doc);
-        if ctx.shell.open(ALERTS_PANEL_HASH) {
+        if self.active_kind == AlertKind::CountDown {
+            open_preferred_world_screen(
+                ctx.shell,
+                ctx.pak_source,
+                ctx.audio,
+                npc_dialog_panel::LEGACY_COUNTDOWN_DIALOG_HASH,
+                npc_dialog_panel::COUNTDOWN_DIALOG_HASH,
+                false,
+            );
+            return;
+        }
+        let (primary, fallback) = match self.active_kind {
+            AlertKind::Notice | AlertKind::AntiAddiction => {
+                (LEGACY_FOLLOW_INFO2_HASH, LEGACY_FOLLOW_INFO_HASH)
+            }
+            _ => (LEGACY_FOLLOW_INFO_HASH, LEGACY_FOLLOW_INFO2_HASH),
+        };
+        if let Some(open_hash) = open_preferred_world_screen(
+            ctx.shell,
+            ctx.pak_source,
+            ctx.audio,
+            primary,
+            fallback,
+            false,
+        ) {
             if let Some(screen) = ctx
                 .shell
                 .screens_mut()
                 .iter_mut()
-                .find(|s| s.hash == ALERTS_PANEL_HASH)
+                .find(|s| s.hash == open_hash)
             {
-                set_text_prop(screen, "WndTitle", self.active_kind.label());
+                set_text_prop(screen, "Info", &self.info_text());
+                if matches!(
+                    self.active_kind,
+                    AlertKind::FollowInfoRepair | AlertKind::EquipmentRepairAlert
+                ) {
+                    if let Some(strings) = ctx
+                        .vfs
+                        .and_then(|v| v.read_file_by_hash(LEGACY_FOLLOW_INFO_REPAIR_HASH).ok())
+                        .and_then(|b| parse_repair_prompt_strings(&b))
+                    {
+                        if !strings.notify_1.is_empty() {
+                            set_text_prop(screen, "Info", &strings.notify_1);
+                        }
+                        if !strings.confirm.is_empty() {
+                            set_label_prop(screen, "FirstBtn", &strings.confirm);
+                        }
+                        if !strings.cancel.is_empty() {
+                            set_label_prop(screen, "SecondBtn", &strings.cancel);
+                        }
+                    }
+                }
+                let first_script = match self.active_kind {
+                    AlertKind::CarryAlert => SCRIPT_ALERTS_CARRY_ACK,
+                    AlertKind::EquipmentRepairAlert | AlertKind::FollowInfoRepair => {
+                        SCRIPT_ALERTS_REPAIR_ACK
+                    }
+                    AlertKind::FollowInfo | AlertKind::FollowInfoDeath => {
+                        SCRIPT_ALERTS_CANCEL_FOLLOW
+                    }
+                    _ => SCRIPT_ALERTS_CLOSE,
+                };
+                set_widget_button(screen, "FirstBtn", Some(first_script));
+                set_widget_button(screen, "SecondBtn", Some(SCRIPT_ALERTS_CLOSE));
                 set_widget_button(screen, "BtnClose", Some(SCRIPT_ALERTS_CLOSE));
-                set_widget_button(screen, "BtnChoice0", Some(SCRIPT_ALERTS_COUNTDOWN_CHOICE_0));
-                set_widget_button(screen, "BtnChoice1", Some(SCRIPT_ALERTS_COUNTDOWN_CHOICE_1));
-                set_widget_button(screen, "BtnCarryAck", Some(SCRIPT_ALERTS_CARRY_ACK));
-                set_widget_button(screen, "BtnRepairAck", Some(SCRIPT_ALERTS_REPAIR_ACK));
-                set_widget_button(screen, "BtnCancelFollow", Some(SCRIPT_ALERTS_CANCEL_FOLLOW));
-                set_widget_button(screen, "BtnCountdown", Some(SCRIPT_ALERTS_COUNTDOWN_START));
+                set_widget_button(screen, "OK", Some(SCRIPT_ALERTS_CLOSE));
             }
         }
     }
 }
 
 impl ParityScreenModule for AlertsUiState {
+    fn load_layouts(&self, archives: &[PakArchive], docs: &mut Vec<LayoutDoc>) {
+        if let Some(pak) = archives
+            .iter()
+            .find(|pak| pak.contains_hash(LEGACY_FOLLOW_INFO_HASH))
+        {
+            if let Ok(doc) = load_layout_from_pak(pak, LEGACY_FOLLOW_INFO_HASH) {
+                docs.push(prepare_follow_info_layout(&doc));
+            }
+        }
+        if let Some(pak) = archives
+            .iter()
+            .find(|pak| pak.contains_hash(LEGACY_FOLLOW_INFO2_HASH))
+        {
+            if let Ok(doc) = load_layout_from_pak(pak, LEGACY_FOLLOW_INFO2_HASH) {
+                docs.push(prepare_follow_info2_layout(&doc));
+            }
+        }
+    }
+
     fn bind_widgets(
         &self,
         screen: &mut OpenScreen,
         _pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
     ) {
-        if !Self::is_own_screen_hash(screen.hash) {
-            return;
+        match screen.hash {
+            LEGACY_FOLLOW_INFO_HASH => {
+                set_widget_button(screen, "FirstBtn", Some(SCRIPT_ALERTS_CLOSE));
+                set_widget_button(screen, "SecondBtn", Some(SCRIPT_ALERTS_CLOSE));
+                set_widget_button(screen, "BtnClose", Some(SCRIPT_ALERTS_CLOSE));
+            }
+            LEGACY_FOLLOW_INFO2_HASH => {
+                set_widget_button(screen, "OK", Some(SCRIPT_ALERTS_CLOSE));
+            }
+            _ => {}
         }
-        set_widget_button(screen, "BtnClose", Some(SCRIPT_ALERTS_CLOSE));
     }
 
     fn handle_open_target(
@@ -183,6 +394,7 @@ impl ParityScreenModule for AlertsUiState {
             SCRIPT_ALERTS_CLOSE => {
                 if self.active_kind == AlertKind::CountDown {
                     let _ = ctx.session.confirm_countdown_choice(0);
+                    Self::close_countdown_screens(ctx.shell);
                 }
                 self.close_screens(ctx.shell);
                 true
@@ -211,6 +423,7 @@ impl ParityScreenModule for AlertsUiState {
                 };
                 if ctx.session.confirm_countdown_choice(choice) {
                     self.message = format!("Đã gửi lựa chọn đếm ngược #{choice}.");
+                    Self::close_countdown_screens(ctx.shell);
                     self.close_screens(ctx.shell);
                 } else {
                     self.message = "Không có hộp thoại đếm ngược đang hoạt động.".into();
@@ -220,6 +433,7 @@ impl ParityScreenModule for AlertsUiState {
             SCRIPT_ALERTS_COUNTDOWN_START => {
                 if ctx.session.confirm_countdown_choice(1) {
                     self.message = "Đã xác nhận lựa chọn đếm ngược.".into();
+                    Self::close_countdown_screens(ctx.shell);
                     self.close_screens(ctx.shell);
                 } else {
                     self.message = "Không có hộp thoại đếm ngược đang hoạt động.".into();
@@ -302,7 +516,7 @@ impl ParityScreenModule for AlertsUiState {
             .shell
             .screens()
             .iter()
-            .any(|s| Self::is_own_screen_hash(s.hash));
+            .any(|s| crate::npc_dialog_panel::is_countdown_dialog_hash(s.hash));
         if let Some(view) = ctx.session.countdown_dialog_view().cloned() {
             self.message = view.question;
             if self.active_kind != AlertKind::CountDown || !is_open {
@@ -311,108 +525,9 @@ impl ParityScreenModule for AlertsUiState {
             }
         } else if self.active_kind == AlertKind::CountDown && is_open {
             // Silent local expiry (`0x006555c0(0)`): close panel with 0 C2S 0x53 packets.
+            Self::close_countdown_screens(ctx.shell);
             self.close_screens(ctx.shell);
             self.message = "Đếm ngược kết thúc.".into();
-        }
-    }
-
-    fn draw_screen_overlay(
-        &self,
-        screen: &OpenScreen,
-        part: &mut DrawList,
-        viewport: (i32, i32),
-        session: &GameSession,
-        _last_cursor: PointI,
-        _metrics: &dyn TextMetrics,
-    ) {
-        if !Self::is_own_screen_hash(screen.hash) {
-            return;
-        }
-        let Some((root_rect, clip)) = prepend_panel_background(
-            screen,
-            part,
-            viewport,
-            [24, 20, 32, 232],
-            [138, 120, 148, 255],
-        ) else {
-            return;
-        };
-        let live_countdown = session.countdown_dialog_view();
-        let remaining_ms = session.countdown_dialog_remaining_ms().unwrap_or(0);
-        let detail = match self.active_kind {
-            AlertKind::CarryAlert => format!(
-                "Cảnh báo mang vác: {}",
-                if self.carry_alert_active {
-                    "Quá tải"
-                } else {
-                    "Bình thường"
-                }
-            ),
-            AlertKind::EquipmentRepairAlert => format!(
-                "Cảnh báo sửa đồ: {}",
-                if self.repair_alert_active {
-                    "Cần sửa chữa"
-                } else {
-                    "Độ bền ổn định"
-                }
-            ),
-            AlertKind::FollowInfo | AlertKind::FollowInfoDeath | AlertKind::FollowInfoRepair => {
-                if let Some(id) = self.follow_target_id {
-                    format!("Đang theo sau: {} (#{id})", self.follow_target_name)
-                } else {
-                    "Không theo sau ai.".into()
-                }
-            }
-            AlertKind::CountDown => {
-                if let Some(view) = live_countdown {
-                    format!("Đếm ngược ({} ms): {}", remaining_ms, view.question)
-                } else {
-                    format!("Thời gian còn lại: {remaining_ms} ms")
-                }
-            }
-            AlertKind::AntiAddiction => format!(
-                "Sức khỏe trò chơi (kind={}, lo={}, hi={})",
-                self.anti_addiction_kind,
-                self.anti_addiction_value_lo,
-                self.anti_addiction_value_hi
-            ),
-            AlertKind::Notice => "Thông báo hệ thống:".into(),
-        };
-        push_overlay_text(
-            part,
-            screen,
-            clip,
-            jx2_ui::RectI::new(root_rect.x + 18, root_rect.y + 72, 404, 28),
-            &detail,
-            [240, 232, 210],
-        );
-        if self.active_kind == AlertKind::CountDown {
-            let options = live_countdown.map(|v| v.options.as_slice()).unwrap_or(&[]);
-            for (idx, opt) in options.iter().take(3).enumerate() {
-                push_overlay_text(
-                    part,
-                    screen,
-                    clip,
-                    jx2_ui::RectI::new(
-                        root_rect.x + 18,
-                        root_rect.y + 150 + (idx as i32) * 24,
-                        404,
-                        22,
-                    ),
-                    &format!("{}: {opt}", idx + 1),
-                    [196, 224, 255],
-                );
-            }
-        }
-        if !self.message.is_empty() {
-            push_overlay_text(
-                part,
-                screen,
-                clip,
-                jx2_ui::RectI::new(root_rect.x + 18, root_rect.y + 116, 404, 24),
-                &self.message,
-                [255, 204, 128],
-            );
         }
     }
 
@@ -424,26 +539,40 @@ impl ParityScreenModule for AlertsUiState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jx2_app::GameSession;
     use jx2_protocol::C2sCountDownChoice;
     use jx2_protocol::{
         ClientPacket, ProtocolDispatcher, S2cAntiAddictionSync, S2cCountDownDialog, S2cNotifyBig,
         S2cPlayerNormalSync, S2cServerGateMessageSync, S2cSyncWorld, S2cUiNoticeSync, ServerPacket,
     };
     use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
-    use jx2_ui::{DawnUiShell, LayoutLoader};
+    use jx2_ui::{DawnUiShell, DrawList, LayoutLoader, PointI};
     use jx2_vfs::{FindFileMode, VirtualFileSystem};
     use jx2_world::{NpcKind, WorldSimulation};
 
     fn test_session() -> Option<GameSession> {
         let client_path = std::path::Path::new(r"D:\Games\Volam\Client-2021-Offline-Original");
-        let vfs = std::sync::Arc::new(VirtualFileSystem::new(
+        let mut vfs = VirtualFileSystem::new(
             if client_path.exists() {
                 client_path
             } else {
                 std::path::Path::new(".")
             },
-            FindFileMode::DiskFirst,
-        ));
+            FindFileMode::PakFirst,
+        );
+        let data_dir = client_path.join("data");
+        for pak_name in [
+            "update_c.pak",
+            "ui.pak",
+            "settings_c.pak",
+            "settings.pak",
+            "image.pak",
+        ] {
+            if let Ok(archive) = PakArchive::open(data_dir.join(pak_name)) {
+                vfs.add_package(archive);
+            }
+        }
+        let vfs = std::sync::Arc::new(vfs);
         let sim = WorldSimulation::new(vfs).ok()?;
         let mut session = GameSession::new(sim);
         let mut dispatcher = ProtocolDispatcher::new();
@@ -509,6 +638,13 @@ mod tests {
         Some(session)
     }
 
+    fn open_alert_archives(data_dir: &std::path::Path) -> Vec<PakArchive> {
+        ["update_c.pak", "ui.pak"]
+            .iter()
+            .filter_map(|name| PakArchive::open(data_dir.join(name)).ok())
+            .collect()
+    }
+
     #[test]
     fn alerts_handles_parity_s2c_countdown_and_selected_follow_target() {
         let Some(mut session) = test_session() else {
@@ -522,8 +658,14 @@ mod tests {
         session.sim.world.spawn_entity(target).expect("spawn");
         assert!(session.sim.world.select_entity_by_dw_id(4242));
 
+        let mut docs = vec![crate::npc_dialog_panel::countdown_dialog_layout()];
+        let data_dir = std::path::Path::new(r"D:\Games\Volam\Client-2021-Offline-Original\data");
+        if data_dir.exists() {
+            let archives = open_alert_archives(data_dir);
+            AlertsUiState::default().load_layouts(&archives, &mut docs);
+        }
         let mut shell = DawnUiShell::new(
-            LayoutLoader::from_docs(Vec::new()),
+            LayoutLoader::from_docs(docs),
             (800, 600),
             Box::new(MemoryClipboard::default()),
         );
@@ -545,11 +687,10 @@ mod tests {
         assert_eq!(state.anti_addiction_kind, 0);
         assert_eq!(state.anti_addiction_value_lo, 175);
         assert_eq!(state.anti_addiction_value_hi, u32::MAX);
-        assert!(!ctx
-            .shell
-            .screens()
-            .iter()
-            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
+        assert!(!ctx.shell.screens().iter().any(|s| {
+            AlertsUiState::is_own_screen_hash(s.hash)
+                || crate::npc_dialog_panel::is_countdown_dialog_hash(s.hash)
+        }));
 
         assert!(state.on_parity_s2c(
             &ParityS2cEvent::AntiAddictionSync(S2cAntiAddictionSync::new(2, 180, 0)),
@@ -557,11 +698,10 @@ mod tests {
         ));
         assert_eq!(state.anti_addiction_kind, 2);
         assert_eq!(state.anti_addiction_value_lo, 180);
-        assert!(!ctx
-            .shell
-            .screens()
-            .iter()
-            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
+        assert!(!ctx.shell.screens().iter().any(|s| {
+            AlertsUiState::is_own_screen_hash(s.hash)
+                || crate::npc_dialog_panel::is_countdown_dialog_hash(s.hash)
+        }));
 
         assert!(state.on_parity_s2c(
             &ParityS2cEvent::NotifyBig(S2cNotifyBig {
@@ -574,11 +714,10 @@ mod tests {
         ));
         assert_eq!(state.active_kind, AlertKind::Notice);
         assert!(state.message.contains("BigNotice"));
-        assert!(!ctx
-            .shell
-            .screens()
-            .iter()
-            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
+        assert!(!ctx.shell.screens().iter().any(|s| {
+            AlertsUiState::is_own_screen_hash(s.hash)
+                || crate::npc_dialog_panel::is_countdown_dialog_hash(s.hash)
+        }));
 
         assert!(state.on_parity_s2c(
             &ParityS2cEvent::ServerGateMessageSync(S2cServerGateMessageSync::Sub1 {
@@ -588,11 +727,10 @@ mod tests {
             &mut ctx
         ));
         assert!(state.message.contains("value=9"));
-        assert!(!ctx
-            .shell
-            .screens()
-            .iter()
-            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
+        assert!(!ctx.shell.screens().iter().any(|s| {
+            AlertsUiState::is_own_screen_hash(s.hash)
+                || crate::npc_dialog_panel::is_countdown_dialog_hash(s.hash)
+        }));
 
         assert!(state.on_parity_s2c(
             &ParityS2cEvent::UiNoticeSync(S2cUiNoticeSync {
@@ -603,11 +741,10 @@ mod tests {
             &mut ctx
         ));
         assert_eq!(state.message, "Maintenance");
-        assert!(!ctx
-            .shell
-            .screens()
-            .iter()
-            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
+        assert!(!ctx.shell.screens().iter().any(|s| {
+            AlertsUiState::is_own_screen_hash(s.hash)
+                || crate::npc_dialog_panel::is_countdown_dialog_hash(s.hash)
+        }));
 
         let mut dispatcher = ProtocolDispatcher::new();
         let pkt = dispatcher
@@ -646,7 +783,7 @@ mod tests {
             .shell
             .screens()
             .iter()
-            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
+            .any(|s| crate::npc_dialog_panel::is_countdown_dialog_hash(s.hash)));
 
         ctx.now_ms += 200;
         state.tick(&mut ctx, &metrics);
@@ -654,7 +791,7 @@ mod tests {
             .shell
             .screens()
             .iter()
-            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
+            .any(|s| crate::npc_dialog_panel::is_countdown_dialog_hash(s.hash)));
         assert!(ctx.session.drain_outbound_packets().is_empty());
 
         // Duplicate clicks after countdown is consumed must emit nothing.
@@ -682,11 +819,10 @@ mod tests {
             &ParityS2cEvent::AntiAddictionSync(S2cAntiAddictionSync::new(0, 175, u32::MAX)),
             &mut ctx
         ));
-        assert!(!ctx
-            .shell
-            .screens()
-            .iter()
-            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
+        assert!(!ctx.shell.screens().iter().any(|s| {
+            AlertsUiState::is_own_screen_hash(s.hash)
+                || crate::npc_dialog_panel::is_countdown_dialog_hash(s.hash)
+        }));
 
         // A new callback_id opens normally and SCRIPT_ALERTS_CLOSE confirms BtnClose (0) once.
         let pkt2 = dispatcher
@@ -708,7 +844,7 @@ mod tests {
             .shell
             .screens()
             .iter()
-            .any(|s| s.hash == ALERTS_PANEL_HASH));
+            .any(|s| crate::npc_dialog_panel::is_countdown_dialog_hash(s.hash)));
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ALERTS_CLOSE.into()), &mut ctx));
         assert_eq!(
             ctx.session.countdown_dialog_view().map(|v| v.callback_id),
@@ -725,7 +861,7 @@ mod tests {
             .shell
             .screens()
             .iter()
-            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
+            .any(|s| crate::npc_dialog_panel::is_countdown_dialog_hash(s.hash)));
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_ALERTS_CLOSE.into()), &mut ctx));
         assert!(ctx.session.drain_outbound_packets().is_empty());
 
@@ -744,7 +880,7 @@ mod tests {
             .shell
             .screens()
             .iter()
-            .any(|s| s.hash == ALERTS_PANEL_HASH));
+            .any(|s| crate::npc_dialog_panel::is_countdown_dialog_hash(s.hash)));
         ctx.session.step_ticks(36);
         state.tick(&mut ctx, &metrics);
         assert_eq!(
@@ -755,8 +891,118 @@ mod tests {
             .shell
             .screens()
             .iter()
-            .any(|s| AlertsUiState::is_own_screen_hash(s.hash)));
+            .any(|s| crate::npc_dialog_panel::is_countdown_dialog_hash(s.hash)));
         assert_eq!(state.message, "Đếm ngược kết thúc.");
         assert!(ctx.session.drain_outbound_packets().is_empty());
+    }
+
+    #[test]
+    fn alerts_load_layouts_registers_follow_info_pak_hashes_and_omits_synthetic_overlay() {
+        let data_dir = std::path::Path::new(r"D:\Games\Volam\Client-2021-Offline-Original\data");
+        if !data_dir.exists() {
+            return;
+        }
+        let archives = open_alert_archives(data_dir);
+        let ui_pak = PakArchive::open(data_dir.join("ui.pak")).expect("open ui.pak");
+        let state = AlertsUiState::default();
+        let mut docs = Vec::new();
+        state.load_layouts(&archives, &mut docs);
+
+        assert!(docs.iter().any(|d| d.hash == LEGACY_FOLLOW_INFO_HASH));
+        assert!(docs.iter().any(|d| d.hash == LEGACY_FOLLOW_INFO2_HASH));
+        assert!(!docs
+            .iter()
+            .any(|d| d.hash == LEGACY_FOLLOW_INFO_REPAIR_HASH));
+
+        let repair_raw = ui_pak
+            .read_file_by_hash(LEGACY_FOLLOW_INFO_REPAIR_HASH)
+            .expect("read 修理提示.ini from ui.pak");
+        let strings = parse_repair_prompt_strings(&repair_raw).expect("parse repair strings");
+        assert!(!strings.notify_1.is_empty());
+        assert!(!strings.confirm.is_empty());
+        assert!(!strings.cancel.is_empty());
+
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_FOLLOW_INFO_HASH));
+        {
+            let screen = shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == LEGACY_FOLLOW_INFO_HASH)
+                .expect("follow info screen");
+            state.bind_widgets(screen, None);
+            let main_rect = screen
+                .tree
+                .widget(screen.root)
+                .expect("Main widget")
+                .absolute;
+            let rects: Vec<_> = ["FirstBtn", "SecondBtn", "BtnClose"]
+                .iter()
+                .map(|name| {
+                    let id = screen.tree.find(name).expect(name);
+                    let w = screen.tree.widget(id).expect("button widget");
+                    assert!(w.props.get_text("Script").is_some(), "{name} Script prop");
+                    assert!(
+                        main_rect.contains_rect(&w.absolute),
+                        "{name} {:?} inside Main {:?}",
+                        w.absolute,
+                        main_rect
+                    );
+                    w.absolute
+                })
+                .collect();
+            for i in 0..rects.len() {
+                for j in (i + 1)..rects.len() {
+                    assert!(
+                        rects[i].intersect(&rects[j]).is_empty(),
+                        "button rects must not overlap: {:?} vs {:?}",
+                        rects[i],
+                        rects[j]
+                    );
+                }
+            }
+
+            let session = test_session().expect("test session");
+            let metrics = FixedMetrics { per_char: 8 };
+            let mut part = DrawList::default();
+            state.draw_screen_overlay(
+                screen,
+                &mut part,
+                (800, 600),
+                &session,
+                PointI::new(0, 0),
+                &metrics,
+            );
+            assert!(part.is_empty(), "synthetic overlay must stay empty");
+        }
+
+        assert!(shell.open(LEGACY_FOLLOW_INFO2_HASH));
+        let screen2 = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_FOLLOW_INFO2_HASH)
+            .expect("follow info2 screen");
+        state.bind_widgets(screen2, None);
+        let main2_rect = screen2
+            .tree
+            .widget(screen2.root)
+            .expect("Main widget")
+            .absolute;
+        let ok_id = screen2.tree.find("OK").expect("OK widget");
+        let ok_w = screen2.tree.widget(ok_id).expect("OK widget ref");
+        assert_eq!(
+            ok_w.props.get_text("Script").as_deref(),
+            Some(SCRIPT_ALERTS_CLOSE)
+        );
+        assert!(
+            main2_rect.contains_rect(&ok_w.absolute),
+            "OK {:?} inside Main {:?}",
+            ok_w.absolute,
+            main2_rect
+        );
     }
 }
