@@ -20,6 +20,7 @@ pub mod obj;
 pub mod opcode;
 pub mod player;
 pub mod quest;
+pub mod s2c_remaining;
 pub mod social;
 
 pub use bishop::{
@@ -116,6 +117,9 @@ pub use player::{
 pub use quest::{
     C2sRandomTaskCallBack, S2cGTaskNotify, S2cGTaskStateSync, S2cSubsystemDataSync,
     S2cSubsystemRecord, S2cSyncTaskValue, S2cTaskProgressPacked, S2cTaskProgressText,
+};
+pub use s2c_remaining::{
+    S2cActiveOpaquePacket, S2cBinaryNoOp, S2cSpecialCaseFrame, S2cTimerStateSync, S2cUnusedNullSlot,
 };
 pub use social::{
     C2sActCdkGetAward, C2sActiveCode, C2sInteractiveApply, C2sInteractiveClean,

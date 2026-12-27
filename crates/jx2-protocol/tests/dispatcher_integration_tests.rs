@@ -1,18 +1,17 @@
-use bytes::Bytes;
 use jx2_protocol::{
     inspect_s2c_frame_len, AntiAddictionState, C2sBoxOperation, C2sNotifyEnvelope,
     C2sNpcCommandSync, C2sNpcImmedCommandSync, C2sNpcRequest, C2sPkCommand, C2sPlayerAddProperty,
     C2sPlayerBuyCmd, C2sPlayerMoveItem, C2sPlayerSelectResult, C2sRepairItem, C2sSellItem,
     C2sSeparateItem, C2sSetQuickBar, C2sTeamCmd, C2sTradeApplyStart, C2sTradeCmd, C2sUseItem,
     ClientPacket, ItemGridCoord, NpcCommandKind, NpcMinFlags, PackedNpcPosition,
-    ProtocolDispatcher, ProtocolError, RoleSex, S2cBoxOperationSync, S2cCustomCampPairSync,
-    S2cIdentifyItemSync, S2cItemCountSync, S2cItemDurabilitySync, S2cItemMoveRejected,
-    S2cItemMoved, S2cItemRemove, S2cItemSessionReset, S2cItemSync, S2cNpcCommandSync,
-    S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync, S2cNpcNormalSync,
-    S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync, S2cNpcSyncWithoutPos,
-    S2cNpcTagValueSync, S2cNpcTongSync, S2cOpenSaleSync, S2cOpenStoreBoxSync, S2cPlayerAttr2Sync,
-    S2cPlayerAttrSync, S2cPlayerNormalSync, S2cPlayerPkSync, S2cPlayerShowChat, S2cQuickBarSync,
-    S2cSyncWorld, S2cTeamSync, ServerPacket,
+    ProtocolDispatcher, ProtocolError, RoleSex, S2cActiveOpaquePacket, S2cBoxOperationSync,
+    S2cCustomCampPairSync, S2cIdentifyItemSync, S2cItemCountSync, S2cItemDurabilitySync,
+    S2cItemMoveRejected, S2cItemMoved, S2cItemRemove, S2cItemSessionReset, S2cItemSync,
+    S2cNpcCommandSync, S2cNpcCustomCampSync, S2cNpcDeathSync, S2cNpcMedSync, S2cNpcMinSync,
+    S2cNpcNormalSync, S2cNpcPosMinSync, S2cNpcRemoveSync, S2cNpcSecondarySync,
+    S2cNpcSyncWithoutPos, S2cNpcTagValueSync, S2cNpcTongSync, S2cOpenSaleSync, S2cOpenStoreBoxSync,
+    S2cPlayerAttr2Sync, S2cPlayerAttrSync, S2cPlayerNormalSync, S2cPlayerPkSync, S2cPlayerShowChat,
+    S2cQuickBarSync, S2cSyncWorld, S2cTeamSync, ServerPacket,
 };
 
 #[test]
@@ -452,22 +451,29 @@ fn test_dispatcher_dispatch_all_c2s_types() {
 fn test_dispatcher_unknown_opcodes_handling() {
     let mut dispatcher = ProtocolDispatcher::new();
 
-    // In-range unparsed S2C opcode 0x30 (fixed 7 bytes in G_N_S2C_PROTOCOL_SIZE)
-    let raw_unparsed = [0x30u8, 1, 2, 3, 4, 5, 6];
-    let decoded = dispatcher.decode_s2c(&raw_unparsed).unwrap();
-    match decoded {
-        ServerPacket::RawUnknown { opcode, payload } => {
-            assert_eq!(opcode, 0x30);
-            assert_eq!(payload, Bytes::from_static(&[1, 2, 3, 4, 5, 6]));
-        }
-        _ => panic!("Expected RawUnknown packet"),
-    }
-    assert_eq!(dispatcher.stats().unknown_s2c_opcodes, 1);
+    // In-range S2C opcode 0x30 (fixed 7 bytes in G_N_S2C_PROTOCOL_SIZE) decodes as typed ActiveOpaque.
+    let raw_typed = [0x30u8, 1, 2, 3, 4, 5, 6];
+    assert_eq!(
+        dispatcher.decode_s2c(&raw_typed).unwrap(),
+        ServerPacket::ActiveOpaque(S2cActiveOpaquePacket {
+            opcode: 0x30,
+            is_variable: false,
+            payload: vec![1, 2, 3, 4, 5, 6],
+        })
+    );
+    assert_eq!(dispatcher.stats().unknown_s2c_opcodes, 0);
     assert_eq!(dispatcher.stats().error_count, 0);
 
     // Empty packet should return error and increment error_count
     assert_eq!(dispatcher.decode_s2c(&[]), Err(ProtocolError::EmptyPacket));
     assert_eq!(dispatcher.stats().error_count, 1);
+
+    // Out-of-table S2C opcode 0xe6 is rejected as UnknownS2cOpcode and increments error_count.
+    assert_eq!(
+        dispatcher.decode_s2c(&[0xe6; 5]),
+        Err(ProtocolError::UnknownS2cOpcode(0xe6))
+    );
+    assert_eq!(dispatcher.stats().error_count, 2);
 }
 
 #[test]
