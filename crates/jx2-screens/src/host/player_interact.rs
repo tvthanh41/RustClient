@@ -559,7 +559,7 @@ mod tests {
                 .unwrap();
         assert_eq!(
             guild_pkt,
-            ClientPacket::NewTongHandler(C2sNewTongHandler::Sub07 { param: 777 })
+            ClientPacket::NewTongHandler(C2sNewTongHandler::ApplyAddTong { param: 777 })
         );
 
         let duel_pkt = build_extended_player_social_packet(&ExtendedPlayerSocialAction::Duel(777))

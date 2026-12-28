@@ -2085,57 +2085,57 @@ pub enum C2sNewTongHandler {
     RefreshBaseInfo,
     QueryAllEvents,
     CreateTong(Box<C2sTongCreatePayload>),
-    Sub02 {
+    QueryTongInfoList {
         param1: u16,
         param2: u16,
     },
-    Sub07 {
+    ApplyAddTong {
         param: u32,
     },
-    Sub08 {
+    AgreeAddTong {
         param1: u32,
         param2: u32,
     },
-    Sub0b(Box<C2sTongSub0bPayload>),
-    Sub0c {
+    AppointMember(Box<C2sTongSub0bPayload>),
+    MasterDemise {
         target_name: String,
         param: u32,
     },
-    Sub0f {
+    SetDutyAgent {
         target_name: String,
         param: u32,
     },
-    Sub10,
-    Sub11,
+    RemoveDutyAgent,
+    DismissTong,
     QueryBaseByHash {
         tong_hash: u32,
     },
-    Sub14 {
+    PutResToTong {
         entries: Vec<(u8, u32)>,
     },
-    Sub15 {
+    GetResFromTong {
         entries: Vec<(u8, u32)>,
     },
-    Sub16 {
+    TransResTongToCity {
         entries: Vec<(u8, u32)>,
     },
-    Sub17 {
+    TransResCityToTong {
         entries: Vec<(u8, u32)>,
     },
-    Sub18 {
+    QueryCompList {
         flag: u8,
         param: u32,
     },
-    Sub19 {
+    QueryCityList {
         param1: u16,
         param2: u16,
     },
-    Sub1a {
+    ViewTongInfo {
         param: u32,
     },
-    Sub1c(Box<C2sTongSub1cPayload>),
-    Sub1e,
-    Sub1f {
+    ModifyMemberTitle(Box<C2sTongSub1cPayload>),
+    QueryTotemMaterial,
+    TotemButtonClick {
         param: u32,
     },
 }
@@ -2143,35 +2143,35 @@ pub enum C2sNewTongHandler {
 impl C2sNewTongHandler {
     pub const OPCODE: u8 = C2sOpcode::NewTongHandler as u8;
     pub const CREATE_TONG_SUB: u8 = 0x01;
-    pub const SUB_02: u8 = 0x02;
+    pub const QUERY_TONG_INFO_LIST_SUB: u8 = 0x02;
     pub const QUERY_MEMBER_LIST_SUB: u8 = 0x03;
     pub const QUERY_RULE_SUB: u8 = 0x04;
     pub const QUERY_NOTICE_SUB: u8 = 0x05;
     pub const FETCH_RELAY_LIST_SUB: u8 = 0x06;
-    pub const SUB_07: u8 = 0x07;
-    pub const SUB_08: u8 = 0x08;
+    pub const APPLY_ADD_TONG_SUB: u8 = 0x07;
+    pub const AGREE_ADD_TONG_SUB: u8 = 0x08;
     pub const KICK_MEMBER_SUB: u8 = 0x09;
     pub const LEAVE_GUILD_SUB: u8 = 0x0a;
-    pub const SUB_0B: u8 = 0x0b;
-    pub const SUB_0C: u8 = 0x0c;
+    pub const APPOINT_MEMBER_SUB: u8 = 0x0b;
+    pub const MASTER_DEMISE_SUB: u8 = 0x0c;
     pub const UPDATE_RULE_SUB: u8 = 0x0d;
     pub const POST_NOTICE_SUB: u8 = 0x0e;
-    pub const SUB_0F: u8 = 0x0f;
-    pub const SUB_10: u8 = 0x10;
-    pub const SUB_11: u8 = 0x11;
+    pub const SET_DUTY_AGENT_SUB: u8 = 0x0f;
+    pub const REMOVE_DUTY_AGENT_SUB: u8 = 0x10;
+    pub const DISMISS_TONG_SUB: u8 = 0x11;
     pub const QUERY_BASE_BY_HASH_SUB: u8 = 0x13;
-    pub const SUB_14: u8 = 0x14;
-    pub const SUB_15: u8 = 0x15;
-    pub const SUB_16: u8 = 0x16;
-    pub const SUB_17: u8 = 0x17;
-    pub const SUB_18: u8 = 0x18;
-    pub const SUB_19: u8 = 0x19;
-    pub const SUB_1A: u8 = 0x1a;
+    pub const PUT_RES_TO_TONG_SUB: u8 = 0x14;
+    pub const GET_RES_FROM_TONG_SUB: u8 = 0x15;
+    pub const TRANS_RES_TONG_TO_CITY_SUB: u8 = 0x16;
+    pub const TRANS_RES_CITY_TO_TONG_SUB: u8 = 0x17;
+    pub const QUERY_COMP_LIST_SUB: u8 = 0x18;
+    pub const QUERY_CITY_LIST_SUB: u8 = 0x19;
+    pub const VIEW_TONG_INFO_SUB: u8 = 0x1a;
     pub const REFRESH_BASE_INFO_SUB: u8 = 0x1b;
-    pub const SUB_1C: u8 = 0x1c;
+    pub const MODIFY_MEMBER_TITLE_SUB: u8 = 0x1c;
     pub const QUERY_ALL_EVENTS_SUB: u8 = 0x1d;
-    pub const SUB_1E: u8 = 0x1e;
-    pub const SUB_1F: u8 = 0x1f;
+    pub const QUERY_TOTEM_MATERIAL_SUB: u8 = 0x1e;
+    pub const TOTEM_BUTTON_CLICK_SUB: u8 = 0x1f;
     pub const MIN_SIZE: usize = 6;
     pub const MAX_SIZE: usize = 65536;
 }
@@ -2254,25 +2254,25 @@ impl EncodePacket for C2sNewTongHandler {
                 writer.write_fixed_tcvn3_str(&payload.declaration, 129);
                 Ok(())
             }
-            Self::Sub02 { param1, param2 } => {
-                write_tong_c2s_header(writer, Self::SUB_02, 10)?;
+            Self::QueryTongInfoList { param1, param2 } => {
+                write_tong_c2s_header(writer, Self::QUERY_TONG_INFO_LIST_SUB, 10)?;
                 writer.write_u16_le(*param1);
                 writer.write_u16_le(*param2);
                 Ok(())
             }
-            Self::Sub07 { param } => {
-                write_tong_c2s_header(writer, Self::SUB_07, 10)?;
+            Self::ApplyAddTong { param } => {
+                write_tong_c2s_header(writer, Self::APPLY_ADD_TONG_SUB, 10)?;
                 writer.write_u32_le(*param);
                 Ok(())
             }
-            Self::Sub08 { param1, param2 } => {
-                write_tong_c2s_header(writer, Self::SUB_08, 14)?;
+            Self::AgreeAddTong { param1, param2 } => {
+                write_tong_c2s_header(writer, Self::AGREE_ADD_TONG_SUB, 14)?;
                 writer.write_u32_le(*param1);
                 writer.write_u32_le(*param2);
                 Ok(())
             }
-            Self::Sub0b(payload) => {
-                write_tong_c2s_header(writer, Self::SUB_0B, 150)?;
+            Self::AppointMember(payload) => {
+                write_tong_c2s_header(writer, Self::APPOINT_MEMBER_SUB, 150)?;
                 writer.write_fixed_tcvn3_str(&payload.name_a, 32);
                 writer.write_fixed_tcvn3_str(&payload.name_b, 32);
                 writer.write_fixed_tcvn3_str(&payload.str_a, 32);
@@ -2283,57 +2283,77 @@ impl EncodePacket for C2sNewTongHandler {
                 writer.write_u32_le(payload.param4);
                 Ok(())
             }
-            Self::Sub0c { target_name, param } => {
-                write_tong_c2s_header(writer, Self::SUB_0C, 42)?;
+            Self::MasterDemise { target_name, param } => {
+                write_tong_c2s_header(writer, Self::MASTER_DEMISE_SUB, 42)?;
                 writer.write_fixed_tcvn3_str(target_name, 32);
                 writer.write_u32_le(*param);
                 Ok(())
             }
-            Self::Sub0f { target_name, param } => {
-                write_tong_c2s_header(writer, Self::SUB_0F, 42)?;
+            Self::SetDutyAgent { target_name, param } => {
+                write_tong_c2s_header(writer, Self::SET_DUTY_AGENT_SUB, 42)?;
                 writer.write_fixed_tcvn3_str(target_name, 32);
                 writer.write_u32_le(*param);
                 Ok(())
             }
-            Self::Sub10 => encode_empty_sub(writer, Self::OPCODE, Self::SUB_10, Self::MAX_SIZE),
-            Self::Sub11 => encode_empty_sub(writer, Self::OPCODE, Self::SUB_11, Self::MAX_SIZE),
+            Self::RemoveDutyAgent => encode_empty_sub(
+                writer,
+                Self::OPCODE,
+                Self::REMOVE_DUTY_AGENT_SUB,
+                Self::MAX_SIZE,
+            ),
+            Self::DismissTong => {
+                encode_empty_sub(writer, Self::OPCODE, Self::DISMISS_TONG_SUB, Self::MAX_SIZE)
+            }
             Self::QueryBaseByHash { tong_hash } => {
                 write_tong_c2s_header(writer, Self::QUERY_BASE_BY_HASH_SUB, 10)?;
                 writer.write_u32_le(*tong_hash);
                 Ok(())
             }
-            Self::Sub14 { entries } => encode_tong_entries(writer, Self::SUB_14, entries),
-            Self::Sub15 { entries } => encode_tong_entries(writer, Self::SUB_15, entries),
-            Self::Sub16 { entries } => encode_tong_entries(writer, Self::SUB_16, entries),
-            Self::Sub17 { entries } => encode_tong_entries(writer, Self::SUB_17, entries),
-            Self::Sub18 { flag, param } => {
-                write_tong_c2s_header(writer, Self::SUB_18, 11)?;
+            Self::PutResToTong { entries } => {
+                encode_tong_entries(writer, Self::PUT_RES_TO_TONG_SUB, entries)
+            }
+            Self::GetResFromTong { entries } => {
+                encode_tong_entries(writer, Self::GET_RES_FROM_TONG_SUB, entries)
+            }
+            Self::TransResTongToCity { entries } => {
+                encode_tong_entries(writer, Self::TRANS_RES_TONG_TO_CITY_SUB, entries)
+            }
+            Self::TransResCityToTong { entries } => {
+                encode_tong_entries(writer, Self::TRANS_RES_CITY_TO_TONG_SUB, entries)
+            }
+            Self::QueryCompList { flag, param } => {
+                write_tong_c2s_header(writer, Self::QUERY_COMP_LIST_SUB, 11)?;
                 writer.write_u8(*flag);
                 writer.write_u32_le(*param);
                 Ok(())
             }
-            Self::Sub19 { param1, param2 } => {
-                write_tong_c2s_header(writer, Self::SUB_19, 10)?;
+            Self::QueryCityList { param1, param2 } => {
+                write_tong_c2s_header(writer, Self::QUERY_CITY_LIST_SUB, 10)?;
                 writer.write_u16_le(*param1);
                 writer.write_u16_le(*param2);
                 Ok(())
             }
-            Self::Sub1a { param } => {
-                write_tong_c2s_header(writer, Self::SUB_1A, 10)?;
+            Self::ViewTongInfo { param } => {
+                write_tong_c2s_header(writer, Self::VIEW_TONG_INFO_SUB, 10)?;
                 writer.write_u32_le(*param);
                 Ok(())
             }
-            Self::Sub1c(payload) => {
-                write_tong_c2s_header(writer, Self::SUB_1C, 78)?;
+            Self::ModifyMemberTitle(payload) => {
+                write_tong_c2s_header(writer, Self::MODIFY_MEMBER_TITLE_SUB, 78)?;
                 writer.write_fixed_tcvn3_str(&payload.str_a, 32);
                 writer.write_fixed_tcvn3_str(&payload.str_b, 32);
                 writer.write_u32_le(payload.param1);
                 writer.write_u32_le(payload.param2);
                 Ok(())
             }
-            Self::Sub1e => encode_empty_sub(writer, Self::OPCODE, Self::SUB_1E, Self::MAX_SIZE),
-            Self::Sub1f { param } => {
-                write_tong_c2s_header(writer, Self::SUB_1F, 10)?;
+            Self::QueryTotemMaterial => encode_empty_sub(
+                writer,
+                Self::OPCODE,
+                Self::QUERY_TOTEM_MATERIAL_SUB,
+                Self::MAX_SIZE,
+            ),
+            Self::TotemButtonClick { param } => {
+                write_tong_c2s_header(writer, Self::TOTEM_BUTTON_CLICK_SUB, 10)?;
                 writer.write_u32_le(*param);
                 Ok(())
             }
@@ -2412,29 +2432,29 @@ impl DecodePacket for C2sNewTongHandler {
                     declaration: reader.read_fixed_tcvn3_str(129)?,
                 })))
             }
-            Self::SUB_02 => {
+            Self::QUERY_TONG_INFO_LIST_SUB => {
                 check_exact_len(Self::OPCODE, 10, total_len)?;
-                Ok(Self::Sub02 {
+                Ok(Self::QueryTongInfoList {
                     param1: reader.read_u16_le()?,
                     param2: reader.read_u16_le()?,
                 })
             }
-            Self::SUB_07 => {
+            Self::APPLY_ADD_TONG_SUB => {
                 check_exact_len(Self::OPCODE, 10, total_len)?;
-                Ok(Self::Sub07 {
+                Ok(Self::ApplyAddTong {
                     param: reader.read_u32_le()?,
                 })
             }
-            Self::SUB_08 => {
+            Self::AGREE_ADD_TONG_SUB => {
                 check_exact_len(Self::OPCODE, 14, total_len)?;
-                Ok(Self::Sub08 {
+                Ok(Self::AgreeAddTong {
                     param1: reader.read_u32_le()?,
                     param2: reader.read_u32_le()?,
                 })
             }
-            Self::SUB_0B => {
+            Self::APPOINT_MEMBER_SUB => {
                 check_exact_len(Self::OPCODE, 150, total_len)?;
-                Ok(Self::Sub0b(Box::new(C2sTongSub0bPayload {
+                Ok(Self::AppointMember(Box::new(C2sTongSub0bPayload {
                     name_a: reader.read_fixed_tcvn3_str(32)?,
                     name_b: reader.read_fixed_tcvn3_str(32)?,
                     str_a: reader.read_fixed_tcvn3_str(32)?,
@@ -2445,27 +2465,27 @@ impl DecodePacket for C2sNewTongHandler {
                     param4: reader.read_u32_le()?,
                 })))
             }
-            Self::SUB_0C => {
+            Self::MASTER_DEMISE_SUB => {
                 check_exact_len(Self::OPCODE, 42, total_len)?;
-                Ok(Self::Sub0c {
+                Ok(Self::MasterDemise {
                     target_name: reader.read_fixed_tcvn3_str(32)?,
                     param: reader.read_u32_le()?,
                 })
             }
-            Self::SUB_0F => {
+            Self::SET_DUTY_AGENT_SUB => {
                 check_exact_len(Self::OPCODE, 42, total_len)?;
-                Ok(Self::Sub0f {
+                Ok(Self::SetDutyAgent {
                     target_name: reader.read_fixed_tcvn3_str(32)?,
                     param: reader.read_u32_le()?,
                 })
             }
-            Self::SUB_10 => {
+            Self::REMOVE_DUTY_AGENT_SUB => {
                 check_exact_len(Self::OPCODE, 6, total_len)?;
-                Ok(Self::Sub10)
+                Ok(Self::RemoveDutyAgent)
             }
-            Self::SUB_11 => {
+            Self::DISMISS_TONG_SUB => {
                 check_exact_len(Self::OPCODE, 6, total_len)?;
-                Ok(Self::Sub11)
+                Ok(Self::DismissTong)
             }
             Self::QUERY_BASE_BY_HASH_SUB => {
                 check_exact_len(Self::OPCODE, 10, total_len)?;
@@ -2473,54 +2493,54 @@ impl DecodePacket for C2sNewTongHandler {
                     tong_hash: reader.read_u32_le()?,
                 })
             }
-            Self::SUB_14 => Ok(Self::Sub14 {
+            Self::PUT_RES_TO_TONG_SUB => Ok(Self::PutResToTong {
                 entries: decode_tong_entries(reader, total_len)?,
             }),
-            Self::SUB_15 => Ok(Self::Sub15 {
+            Self::GET_RES_FROM_TONG_SUB => Ok(Self::GetResFromTong {
                 entries: decode_tong_entries(reader, total_len)?,
             }),
-            Self::SUB_16 => Ok(Self::Sub16 {
+            Self::TRANS_RES_TONG_TO_CITY_SUB => Ok(Self::TransResTongToCity {
                 entries: decode_tong_entries(reader, total_len)?,
             }),
-            Self::SUB_17 => Ok(Self::Sub17 {
+            Self::TRANS_RES_CITY_TO_TONG_SUB => Ok(Self::TransResCityToTong {
                 entries: decode_tong_entries(reader, total_len)?,
             }),
-            Self::SUB_18 => {
+            Self::QUERY_COMP_LIST_SUB => {
                 check_exact_len(Self::OPCODE, 11, total_len)?;
-                Ok(Self::Sub18 {
+                Ok(Self::QueryCompList {
                     flag: reader.read_u8()?,
                     param: reader.read_u32_le()?,
                 })
             }
-            Self::SUB_19 => {
+            Self::QUERY_CITY_LIST_SUB => {
                 check_exact_len(Self::OPCODE, 10, total_len)?;
-                Ok(Self::Sub19 {
+                Ok(Self::QueryCityList {
                     param1: reader.read_u16_le()?,
                     param2: reader.read_u16_le()?,
                 })
             }
-            Self::SUB_1A => {
+            Self::VIEW_TONG_INFO_SUB => {
                 check_exact_len(Self::OPCODE, 10, total_len)?;
-                Ok(Self::Sub1a {
+                Ok(Self::ViewTongInfo {
                     param: reader.read_u32_le()?,
                 })
             }
-            Self::SUB_1C => {
+            Self::MODIFY_MEMBER_TITLE_SUB => {
                 check_exact_len(Self::OPCODE, 78, total_len)?;
-                Ok(Self::Sub1c(Box::new(C2sTongSub1cPayload {
+                Ok(Self::ModifyMemberTitle(Box::new(C2sTongSub1cPayload {
                     str_a: reader.read_fixed_tcvn3_str(32)?,
                     str_b: reader.read_fixed_tcvn3_str(32)?,
                     param1: reader.read_u32_le()?,
                     param2: reader.read_u32_le()?,
                 })))
             }
-            Self::SUB_1E => {
+            Self::QUERY_TOTEM_MATERIAL_SUB => {
                 check_exact_len(Self::OPCODE, 6, total_len)?;
-                Ok(Self::Sub1e)
+                Ok(Self::QueryTotemMaterial)
             }
-            Self::SUB_1F => {
+            Self::TOTEM_BUTTON_CLICK_SUB => {
                 check_exact_len(Self::OPCODE, 10, total_len)?;
-                Ok(Self::Sub1f {
+                Ok(Self::TotemButtonClick {
                     param: reader.read_u32_le()?,
                 })
             }

@@ -579,9 +579,9 @@ fn extended_player_context_menu_covers_all_11_actions_and_respects_party_role() 
             ExtendedPlayerSocialAction::GuildInvite(id) => {
                 assert_eq!(
                     pkt,
-                    Some(ClientPacket::NewTongHandler(C2sNewTongHandler::Sub07 {
-                        param: *id,
-                    }))
+                    Some(ClientPacket::NewTongHandler(
+                        C2sNewTongHandler::ApplyAddTong { param: *id }
+                    ))
                 );
             }
             ExtendedPlayerSocialAction::Duel(id) => {

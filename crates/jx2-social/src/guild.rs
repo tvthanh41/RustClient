@@ -922,7 +922,7 @@ pub fn validate_guild_action_packets(
             ))])
         }
         GuildActionRequest::QueryTongInfoList { start_index, count } => {
-            Ok(vec![C2sNewTongHandler::Sub02 {
+            Ok(vec![C2sNewTongHandler::QueryTongInfoList {
                 param1: start_index,
                 param2: count,
             }])
@@ -940,7 +940,7 @@ pub fn validate_guild_action_packets(
             if target_player_id == 0 {
                 return Err(GuildActionError::InvalidTarget);
             }
-            Ok(vec![C2sNewTongHandler::Sub07 {
+            Ok(vec![C2sNewTongHandler::ApplyAddTong {
                 param: target_player_id,
             }])
         }
@@ -954,7 +954,7 @@ pub fn validate_guild_action_packets(
             if applicant_id == 0 {
                 return Err(GuildActionError::InvalidTarget);
             }
-            Ok(vec![C2sNewTongHandler::Sub08 {
+            Ok(vec![C2sNewTongHandler::AgreeAddTong {
                 param1: applicant_id,
                 param2: u32::from(accept),
             }])
@@ -979,7 +979,7 @@ pub fn validate_guild_action_packets(
             let name_b = validate_optional_tcvn3(&name_b, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES)?;
             let old_title = validate_optional_tcvn3(&old_title, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES)?;
             let new_title = validate_optional_tcvn3(&new_title, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES)?;
-            Ok(vec![C2sNewTongHandler::Sub0b(Box::new(
+            Ok(vec![C2sNewTongHandler::AppointMember(Box::new(
                 C2sTongSub0bPayload {
                     name_a,
                     name_b,
@@ -998,7 +998,7 @@ pub fn validate_guild_action_packets(
             }
             let target_name =
                 trim_and_validate_tcvn3(&target_name, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES)?;
-            Ok(vec![C2sNewTongHandler::Sub0c { target_name, param }])
+            Ok(vec![C2sNewTongHandler::MasterDemise { target_name, param }])
         }
         GuildActionRequest::SetDutyAgent { target_name, duty } => {
             if !in_guild {
@@ -1009,7 +1009,7 @@ pub fn validate_guild_action_packets(
             }
             let target_name =
                 trim_and_validate_tcvn3(&target_name, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES)?;
-            Ok(vec![C2sNewTongHandler::Sub0f {
+            Ok(vec![C2sNewTongHandler::SetDutyAgent {
                 target_name,
                 param: duty,
             }])
@@ -1018,8 +1018,9 @@ pub fn validate_guild_action_packets(
             if !in_guild {
                 return Err(GuildActionError::NotInGuild);
             }
-            Ok(vec![C2sNewTongHandler::Sub10])
+            Ok(vec![C2sNewTongHandler::RemoveDutyAgent])
         }
+        // TODO(FEAT-17-13): R-12B server NO-OP stub (SO2GameSvrD 0x0082f906).
         GuildActionRequest::DismissTong => Err(GuildActionError::Unsupported("DismissTong")),
         GuildActionRequest::QueryBaseByHash { tong_hash } => {
             if tong_hash == 0 {
@@ -1032,26 +1033,28 @@ pub fn validate_guild_action_packets(
                 return Err(GuildActionError::NotInGuild);
             }
             validate_treasury_entries(&entries)?;
-            Ok(vec![C2sNewTongHandler::Sub14 { entries }])
+            Ok(vec![C2sNewTongHandler::PutResToTong { entries }])
         }
         GuildActionRequest::GetResFromTong { entries } => {
             if !in_guild {
                 return Err(GuildActionError::NotInGuild);
             }
             validate_treasury_entries(&entries)?;
-            Ok(vec![C2sNewTongHandler::Sub15 { entries }])
+            Ok(vec![C2sNewTongHandler::GetResFromTong { entries }])
         }
+        // TODO(FEAT-17-13): R-12B server NO-OP stub (SO2GameSvrD 0x0082f906).
         GuildActionRequest::TransResTongToCity { .. } => {
             Err(GuildActionError::Unsupported("TransResTongToCity"))
         }
+        // TODO(FEAT-17-13): R-12B server NO-OP stub (SO2GameSvrD 0x0082f906).
         GuildActionRequest::TransResCityToTong { .. } => {
             Err(GuildActionError::Unsupported("TransResCityToTong"))
         }
         GuildActionRequest::QueryCompList { flag, param } => {
-            Ok(vec![C2sNewTongHandler::Sub18 { flag, param }])
+            Ok(vec![C2sNewTongHandler::QueryCompList { flag, param }])
         }
         GuildActionRequest::QueryCityList { start_index, count } => {
-            Ok(vec![C2sNewTongHandler::Sub19 {
+            Ok(vec![C2sNewTongHandler::QueryCityList {
                 param1: start_index,
                 param2: count,
             }])
@@ -1060,7 +1063,7 @@ pub fn validate_guild_action_packets(
             if tong_id == 0 {
                 return Err(GuildActionError::InvalidTarget);
             }
-            Ok(vec![C2sNewTongHandler::Sub1a { param: tong_id }])
+            Ok(vec![C2sNewTongHandler::ViewTongInfo { param: tong_id }])
         }
         GuildActionRequest::ModifyMemberTitle {
             member_name,
@@ -1074,7 +1077,7 @@ pub fn validate_guild_action_packets(
             let member_name =
                 trim_and_validate_tcvn3(&member_name, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES)?;
             let new_title = trim_and_validate_tcvn3(&new_title, MAX_GUILD_MEMBER_NAME_TCVN3_BYTES)?;
-            Ok(vec![C2sNewTongHandler::Sub1c(Box::new(
+            Ok(vec![C2sNewTongHandler::ModifyMemberTitle(Box::new(
                 C2sTongSub1cPayload {
                     str_a: member_name,
                     str_b: new_title,
@@ -1087,7 +1090,7 @@ pub fn validate_guild_action_packets(
             if !in_guild {
                 return Err(GuildActionError::NotInGuild);
             }
-            Ok(vec![C2sNewTongHandler::Sub1e])
+            Ok(vec![C2sNewTongHandler::QueryTotemMaterial])
         }
         GuildActionRequest::TotemButtonClick { btn_id } => {
             if !in_guild {
@@ -1096,7 +1099,7 @@ pub fn validate_guild_action_packets(
             if btn_id > 7 {
                 return Err(GuildActionError::InvalidTarget);
             }
-            Ok(vec![C2sNewTongHandler::Sub1f { param: btn_id }])
+            Ok(vec![C2sNewTongHandler::TotemButtonClick { param: btn_id }])
         }
     }
 }
