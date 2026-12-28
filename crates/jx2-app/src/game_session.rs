@@ -17,7 +17,8 @@ use jx2_combat::{
 use jx2_item::{
     evaluate_equip_requirements_detailed, is_monthly_vip_card_active, resolve_book_appendices,
     slot_accepts_item, BookAppendixCatalog, BookAppendixCatalogError, BookItemDetails,
-    ConfirmedInventoryChange, EquipEligibilityContext, EquipRejectionReason, EquipRequestDecision,
+    ConfirmedInventoryChange, EnhanceCatalog, EnhanceCatalogError, EquipEligibilityContext,
+    EquipRecycleTable, EquipRecycleTableError, EquipRejectionReason, EquipRequestDecision,
     EquipRequirements, EquipShopCatalog, EquipShopCatalogError, EquipSkillLookup, EquipmentSlot,
     EquipmentView, IbShopCatalog, InventoryError, InventoryLocation, InventoryState, ItemCatalog,
     ItemCatalogError, ItemInstance, ItemKey, MijiSkillInfo, PlacementTarget, RawItemDetails,
@@ -281,6 +282,10 @@ pub enum ItemSessionSetupError {
     ShopCatalog(#[from] ShopCatalogError),
     #[error(transparent)]
     EquipShopCatalog(#[from] EquipShopCatalogError),
+    #[error(transparent)]
+    EquipRecycleTable(#[from] EquipRecycleTableError),
+    #[error(transparent)]
+    EnhanceCatalog(#[from] EnhanceCatalogError),
     #[error(transparent)]
     Inventory(#[from] InventoryError),
 }
@@ -823,6 +828,8 @@ pub struct GameSession {
     shop_catalog: Option<ShopCatalog>,
     shop: MerchantShopState,
     equip_shop_catalog: Option<EquipShopCatalog>,
+    equip_recycle_table: Option<EquipRecycleTable>,
+    enhance_catalog: Option<EnhanceCatalog>,
     equip_shop: EquipShopState,
     ib_shop_catalog: Option<IbShopCatalog>,
     ib_shop: IbShopState,
@@ -918,6 +925,8 @@ impl GameSession {
             shop_catalog: None,
             shop: MerchantShopState::default(),
             equip_shop_catalog: None,
+            equip_recycle_table: None,
+            enhance_catalog: None,
             equip_shop: EquipShopState::default(),
             ib_shop_catalog: None,
             ib_shop: IbShopState::default(),
@@ -972,6 +981,8 @@ impl GameSession {
         let book_appendices = BookAppendixCatalog::from_vfs(vfs)?;
         let shop_catalog = ShopCatalog::from_vfs_optional(vfs)?;
         let equip_shop_catalog = EquipShopCatalog::from_vfs_optional(vfs)?;
+        let equip_recycle_table = EquipRecycleTable::from_vfs_optional(vfs)?;
+        let enhance_catalog = EnhanceCatalog::from_vfs(vfs)?;
         let ib_shop_catalog = IbShopCatalog::from_vfs_optional(vfs)?;
         let inventory = InventoryState::new(rooms)?;
         let owner_dw_id = self
@@ -998,6 +1009,8 @@ impl GameSession {
         self.item_session_epoch = self.item_session_epoch.wrapping_add(1);
         self.shop_catalog = shop_catalog;
         self.equip_shop_catalog = equip_shop_catalog;
+        self.equip_recycle_table = equip_recycle_table;
+        self.enhance_catalog = Some(enhance_catalog);
         self.ib_shop_catalog = ib_shop_catalog;
         self.string_resources = StringResourceTable::from_vfs_optional(vfs);
         self.configure_pet_templates_from_vfs(vfs);
@@ -1083,6 +1096,28 @@ impl GameSession {
     #[must_use]
     pub fn equip_shop_catalog(&self) -> Option<&EquipShopCatalog> {
         self.equip_shop_catalog.as_ref()
+    }
+
+    /// Installs or replaces the equipment recycle/split table (`equip_recycle*.txt`).
+    pub fn configure_equip_recycle_table(&mut self, table: EquipRecycleTable) {
+        self.equip_recycle_table = Some(table);
+    }
+
+    /// Returns the loaded equipment recycle/split table when configured (`docs/evidence/enhance-bagua-gem-equipfeed-parity.md` §1 Claim 4).
+    #[must_use]
+    pub fn equip_recycle_table(&self) -> Option<&EquipRecycleTable> {
+        self.equip_recycle_table.as_ref()
+    }
+
+    /// Installs or replaces the enhancement and Bagua suit catalog (`docs/evidence/enhance-bagua-gem-equipfeed-parity.md` §2.1).
+    pub fn configure_enhance_catalog(&mut self, catalog: EnhanceCatalog) {
+        self.enhance_catalog = Some(catalog);
+    }
+
+    /// Returns the loaded enhancement and Bagua suit catalog when configured.
+    #[must_use]
+    pub fn enhance_catalog(&self) -> Option<&EnhanceCatalog> {
+        self.enhance_catalog.as_ref()
     }
 
     /// Returns the local player's authoritative account IB Gold Coin balance (`S2C 0x34` `0x59`/`0x5a`).

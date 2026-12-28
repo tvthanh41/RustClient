@@ -1,6 +1,8 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use jx2_item::{
-    BookAppendixCatalog, EquipEligibilityContext, ItemAttributeTables, ItemCatalog, ItemInstance,
-    ItemKey, ItemPermissionContext, RawItemDetails,
+    BookAppendixCatalog, EnhanceCatalog, EquipEligibilityContext, ItemAttributeTables, ItemCatalog,
+    ItemInstance, ItemKey, ItemPermissionContext, RawItemDetails,
 };
 use jx2_ui::item_screen::{
     build_item_tooltip_lines, draw_item_tooltip_lines, format_vietnamese_price,
@@ -59,8 +61,12 @@ fn split_affix_rich_text_plain_uses_fallback() {
 }
 
 fn load_empty_attribute_tables() -> ItemAttributeTables {
-    let root =
-        std::env::temp_dir().join(format!("jx2_ui_empty_attr_tables_{}", std::process::id()));
+    static SEQ: AtomicUsize = AtomicUsize::new(0);
+    let root = std::env::temp_dir().join(format!(
+        "jx2_ui_empty_attr_tables_{}_{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed),
+    ));
     let item_dir = root.join("settings").join("item");
     let enhance_dir = item_dir.join("enhance");
     let _ = std::fs::remove_dir_all(&root);
@@ -171,6 +177,7 @@ fn template_preview_without_tables() {
         skill_name: None,
         panel_price: Some(12_345),
         book_affinity_bonus: None,
+        enhance_catalog: None,
     });
     let texts: Vec<String> = lines.iter().map(TooltipLine::plain_text).collect();
     assert_eq!(texts[0], "Thanh Long Kiem");
@@ -209,6 +216,7 @@ fn template_preview_without_tables() {
         skill_name: None,
         panel_price: Some(12_345),
         book_affinity_bonus: None,
+        enhance_catalog: None,
     });
     assert_eq!(
         lines_with_empty_tables
@@ -236,6 +244,7 @@ fn template_preview_without_tables() {
             skill_name: None,
             panel_price: Some(12_345),
             book_affinity_bonus: None,
+            enhance_catalog: None,
         });
         let no_det_texts: Vec<String> = no_det_lines.iter().map(TooltipLine::plain_text).collect();
         assert_eq!(no_det_texts[0], "Thanh Long Kiem");
@@ -272,6 +281,7 @@ fn template_preview_without_tables() {
         skill_name: None,
         panel_price: None,
         book_affinity_bonus: None,
+        enhance_catalog: None,
     });
     let pill_texts: Vec<String> = pill_lines.iter().map(TooltipLine::plain_text).collect();
     assert!(pill_texts.iter().any(|t| t == "Thời gian duy trì: 30 giây"));
@@ -298,6 +308,7 @@ fn template_preview_without_tables() {
         skill_name: None,
         panel_price: None,
         book_affinity_bonus: None,
+        enhance_catalog: None,
     });
     let jue_texts: Vec<String> = jue_lines.iter().map(TooltipLine::plain_text).collect();
     assert_eq!(jue_texts[0], "Yeu Quyet Doc Lap");
@@ -364,6 +375,7 @@ fn item_permissions_and_requirements() {
         skill_name: None,
         panel_price: None,
         book_affinity_bonus: None,
+        enhance_catalog: None,
     });
     let lv_line = lines
         .iter()
@@ -467,6 +479,7 @@ fn item_permissions_and_requirements() {
         skill_name: None,
         panel_price: None,
         book_affinity_bonus: None,
+        enhance_catalog: None,
     });
     assert_eq!(
         met_lines
@@ -513,6 +526,7 @@ fn item_permissions_and_requirements() {
         skill_name: None,
         panel_price: None,
         book_affinity_bonus: None,
+        enhance_catalog: None,
     });
     assert_eq!(
         just_below_lines
@@ -547,6 +561,7 @@ fn item_permissions_and_requirements() {
             skill_name: None,
             panel_price: None,
             book_affinity_bonus: None,
+            enhance_catalog: None,
         });
         assert_eq!(
             clamped_lines
@@ -591,6 +606,7 @@ fn item_permissions_and_requirements() {
             skill_name: None,
             panel_price: None,
             book_affinity_bonus: None,
+            enhance_catalog: None,
         });
         out.iter()
             .find(|l| l.plain_text().contains("Bán tiệm"))
@@ -749,6 +765,7 @@ fn book_tooltip_uses_instance_and_socket_names() {
         skill_name: Some(&skill_lookup),
         panel_price: None,
         book_affinity_bonus: Some(5),
+        enhance_catalog: None,
     });
     let texts: Vec<String> = lines.iter().map(TooltipLine::plain_text).collect();
     assert!(texts.iter().any(|t| t == "Cấp: 9"));
@@ -802,6 +819,7 @@ fn book_tooltip_uses_instance_and_socket_names() {
         skill_name: Some(&skill_lookup),
         panel_price: None,
         book_affinity_bonus: Some(5),
+        enhance_catalog: None,
     });
     let unequipped_texts: Vec<String> = unequipped_lines
         .iter()
@@ -830,6 +848,7 @@ fn book_tooltip_uses_instance_and_socket_names() {
         skill_name: Some(&skill_lookup),
         panel_price: None,
         book_affinity_bonus: None,
+        enhance_catalog: None,
     });
     let gapped_texts: Vec<String> = gapped_lines.iter().map(TooltipLine::plain_text).collect();
     assert!(gapped_texts.iter().any(|t| t == "Cấp: 99"));
@@ -850,6 +869,7 @@ fn book_tooltip_uses_instance_and_socket_names() {
         skill_name: Some(&skill_lookup),
         panel_price: None,
         book_affinity_bonus: Some(-3),
+        enhance_catalog: None,
     });
     let neg_texts: Vec<String> = neg_bonus_lines
         .iter()
@@ -875,6 +895,7 @@ fn book_tooltip_uses_instance_and_socket_names() {
         skill_name: Some(&skill_lookup),
         panel_price: None,
         book_affinity_bonus: None,
+        enhance_catalog: None,
     });
     let none_bonus_texts: Vec<String> = none_bonus_lines
         .iter()
@@ -903,6 +924,7 @@ fn book_tooltip_uses_instance_and_socket_names() {
         skill_name: Some(&skill_lookup),
         panel_price: None,
         book_affinity_bonus: Some(5),
+        enhance_catalog: None,
     })
     .iter()
     .map(TooltipLine::plain_text)
@@ -935,6 +957,7 @@ fn book_tooltip_uses_instance_and_socket_names() {
             },
             panel_price: None,
             book_affinity_bonus: None,
+            enhance_catalog: None,
         })
         .iter()
         .map(TooltipLine::plain_text)
@@ -974,6 +997,7 @@ fn book_tooltip_uses_instance_and_socket_names() {
         skill_name: Some(&skill_lookup),
         panel_price: None,
         book_affinity_bonus: Some(5),
+        enhance_catalog: None,
     });
     let sub_texts: Vec<String> = sub_lines.iter().map(TooltipLine::plain_text).collect();
     assert_eq!(sub_texts[0], "Chiem Y Phu Ban");
@@ -1002,4 +1026,105 @@ fn book_tooltip_uses_instance_and_socket_names() {
         [220, 220, 220],
         "book col[25] = 0;60 must be zeroed so Giao dịch is Allowed"
     );
+}
+
+#[test]
+fn tooltip_renders_expire_time_from_resolved_attributes() {
+    let tables = load_empty_attribute_tables();
+    let key = ItemKey {
+        genre: 0,
+        detail: 3,
+        particular: 30207,
+    };
+    let tooltip = |expire_time: u32| {
+        let mut fields = [0; 0x51];
+        fields[0x15..0x19].copy_from_slice(&1u32.to_le_bytes());
+        fields[0x22..0x26].copy_from_slice(&expire_time.to_le_bytes());
+        let instance = ItemInstance::new(
+            1,
+            key,
+            None,
+            None,
+            Some(RawItemDetails {
+                fields,
+                custom_tail: Vec::new(),
+            }),
+        )
+        .expect("equipment instance");
+        build_item_tooltip_lines(&ItemTooltipInput {
+            key,
+            template: None,
+            instance: Some(&instance),
+            equipped: false,
+            tables: Some(&tables),
+            item_catalog: None,
+            book_appendices: None,
+            player: None,
+            permission_ctx: None,
+            skill_name: None,
+            panel_price: None,
+            book_affinity_bonus: None,
+            enhance_catalog: None,
+        })
+    };
+
+    assert!(tooltip(1_700_000_000).iter().any(|line| {
+        line.plain_text() == "Hết hạn: 1700000000" && line.first_color() == Some([235, 90, 90])
+    }));
+    assert!(!tooltip(0)
+        .iter()
+        .any(|line| line.plain_text().starts_with("Hết hạn:")));
+}
+
+#[test]
+fn tooltip_renders_bagua_suit_name_from_enhance_catalog() {
+    let tables = load_empty_attribute_tables();
+    let key = ItemKey {
+        genre: 0,
+        detail: 3,
+        particular: 30207,
+    };
+    let mut fields = [0; 0x51];
+    fields[0x15..0x19].copy_from_slice(&1u32.to_le_bytes());
+    fields[0x1e..0x22].copy_from_slice(&42u32.to_le_bytes());
+    let sub_item = ItemInstance::new(2, key, None, None, None).expect("attached item");
+    let instance = ItemInstance::new(
+        1,
+        key,
+        None,
+        None,
+        Some(RawItemDetails {
+            fields,
+            custom_tail: Vec::new(),
+        }),
+    )
+    .expect("equipment instance")
+    .with_attached_sub_items(vec![sub_item]);
+    let suit_name = "Thiên Địa Bát Quái";
+    let mut catalog = EnhanceCatalog::default();
+    catalog.suit_names.insert(42, suit_name.to_string());
+
+    let mut input = ItemTooltipInput {
+        key,
+        template: None,
+        instance: Some(&instance),
+        equipped: false,
+        tables: Some(&tables),
+        item_catalog: None,
+        book_appendices: None,
+        player: None,
+        permission_ctx: None,
+        skill_name: None,
+        panel_price: None,
+        book_affinity_bonus: None,
+        enhance_catalog: Some(&catalog),
+    };
+    assert!(build_item_tooltip_lines(&input).iter().any(|line| {
+        line.plain_text() == suit_name && line.first_color() == Some([249, 193, 21])
+    }));
+
+    input.enhance_catalog = None;
+    assert!(!build_item_tooltip_lines(&input)
+        .iter()
+        .any(|line| line.plain_text() == suit_name));
 }

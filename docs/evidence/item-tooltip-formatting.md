@@ -144,3 +144,11 @@ Corrections to the 2026-12-11 addendum for [TASK-22-73A](../tasks/FEAT-22/Task-2
   - The book initializer at `0x004cffbf..0x004d0011` (`0x004d000a`) explicitly executes `mov DWORD PTR [eax+0xba8], 0x0`, so main books and sub-books (`genre == 0 && (detail == 0x6b || detail == 0x70)`) always have `[item+0xba8] = 0` and are not trade-denied by `col[25]`.
 
 
+
+## Addendum 2026-12-28 — TASK-14-12-02
+
+The existing `inventory_hover_and_drop_use_the_rendered_cell` integration test failed at its 599 ms assertion on baseline `df2fa6bb`. Reproduce with `cargo test -p jx2-app --test item_ui_integration_tests inventory_hover_and_drop_use_the_rendered_cell -- --exact`. The test starts hovering at 100 ms and still assumed a 500 ms delay after `4711bccd` changed `DEFAULT_TOOLTIP_DELAY_MS` to 400 ms. See the [tooltip delay evidence](kwnd-widget-framework-and-layout-parity.md).
+
+The test now derives the visibility boundary from `DEFAULT_TOOLTIP_DELAY_MS` and checks the frame immediately before it and the frame at it. Using literal timestamps of 499 and 500 ms would duplicate the configured delay. Restoring the former runtime delay would conflict with the documented hover timing.
+
+The same test exercises the installed recycle table through the inventory draw path. The unmatched item now displays a gray `Tách` token beneath its unidentified title. The test checks both rows against the background and clipping rectangle. The 96 px width includes the current 6 px padding on each side of the 84 px title, and the two 12 px rows plus vertical padding give a 30 px height.

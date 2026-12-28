@@ -11,7 +11,7 @@ use jx2_item::{
 };
 use jx2_protocol::{ItemGridCoord, ProtocolDispatcher, S2cItemRemove, S2cItemSync, ServerPacket};
 use jx2_render::IsometricCamera;
-use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
+use jx2_ui::widgets::{FixedMetrics, MemoryClipboard, DEFAULT_TOOLTIP_DELAY_MS};
 use jx2_ui::{
     item_screen_layouts, DawnUiShell, DrawItem, ItemScreenController, ItemScreenInput,
     LayoutLoader, PointI, RectI, SpriteKey, WidgetFlags, F3_EQUIPMENT_HASH, F4_INVENTORY_HASH,
@@ -522,42 +522,55 @@ fn inventory_hover_and_drop_use_the_rendered_cell() {
         "F4 must show 59 free cells"
     );
 
+    let hover_start_ms = 100;
+    let tooltip_visible_at_ms = hover_start_ms + DEFAULT_TOOLTIP_DELAY_MS;
     h.dispatch(
         &InputEvent::MouseMove {
             physical: (133.0, 343.0),
             logical: (133.0, 343.0),
         },
         PointI::new(133, 343),
-        100,
+        hover_start_ms,
     );
 
-    let before_delay = h
-        .controller
-        .draw_list(&h.shell, &h.session, None, 599, &h.metrics);
+    let before_delay = h.controller.draw_list(
+        &h.shell,
+        &h.session,
+        None,
+        tooltip_visible_at_ms - 1,
+        &h.metrics,
+    );
     assert!(
         !before_delay
             .texts()
             .any(|t| t.text.contains("Unknown item")),
-        "tooltip must remain hidden at 599 ms"
+        "tooltip must remain hidden before the hover delay"
     );
 
-    let after_delay = h
-        .controller
-        .draw_list(&h.shell, &h.session, None, 600, &h.metrics);
-    let expected_box = RectI::new(151, 361, 92, 18);
-    assert!(
-        after_delay
-            .quads()
-            .any(|q| q.key == SpriteKey::SOLID && q.dst == expected_box),
-        "tooltip background box must be drawn at (151, 361, 92, 18)"
+    let after_delay = h.controller.draw_list(
+        &h.shell,
+        &h.session,
+        None,
+        tooltip_visible_at_ms,
+        &h.metrics,
     );
     let title_cmd = after_delay
         .texts()
         .find(|t| t.text.as_ref() == "Unknown item")
-        .expect("tooltip title text must be drawn at 600 ms");
+        .expect("tooltip title text must be drawn once the hover delay elapses");
     // Unidentified item (bit_flags == 0) uses BAttr title colour; see docs/evidence/item-tooltip-formatting.md.
     assert_eq!(title_cmd.color, [72, 141, 255]);
+    let expected_box = RectI::new(151, 361, 96, 30);
     assert_eq!(title_cmd.scissor, expected_box);
+    assert!(after_delay.quads().any(|q| {
+        q.key == SpriteKey::SOLID && q.dst == expected_box && q.scissor == expected_box
+    }));
+    let split_cmd = after_delay
+        .texts()
+        .find(|t| t.text.as_ref() == "Tách")
+        .expect("tooltip must show that the unmatched item cannot be split");
+    assert_eq!(split_cmd.color, [156, 161, 170]);
+    assert_eq!(split_cmd.scissor, expected_box);
 
     h.dispatch(
         &InputEvent::MouseDown {
@@ -910,4 +923,57 @@ fn draw_list_clamps_tooltip_within_tiny_viewport() {
             .any(|q| q.key == SpriteKey::SOLID && q.tint == [18, 20, 28, 235]),
         "hidden ItemGrid must suppress item tooltip"
     );
+}
+
+#[test]
+fn tooltip_renders_can_split_allowed_and_denied_via_session_recycle_table() {
+    use jx2_item::{EquipRecycleTable, ItemInstance, RawItemDetails};
+
+    let mut session = GameSession::new(
+        WorldSimulation::new(item_vfs()).expect("WorldSimulation must initialize"),
+    );
+    let key = ItemKey {
+        genre: 0,
+        detail: 3,
+        particular: 30207,
+    };
+    let split_color = |session: &GameSession, enhancement_level: u8| {
+        let mut fields = [0; 0x51];
+        fields[0x15..0x19].copy_from_slice(&1u32.to_le_bytes());
+        fields[0x19] = enhancement_level;
+        let instance = ItemInstance::new(
+            1,
+            key,
+            None,
+            None,
+            Some(RawItemDetails {
+                fields,
+                custom_tail: Vec::new(),
+            }),
+        )
+        .expect("equipment instance");
+        jx2_ui::build_item_tooltip_lines_for_session(
+            session,
+            key,
+            Some(&instance),
+            false,
+            None,
+            None,
+        )
+        .into_iter()
+        .flat_map(|line| line.spans)
+        .find(|span| span.text == "Tách")
+        .map(|span| span.color)
+    };
+
+    assert_eq!(split_color(&session, 7), None);
+
+    let recycle_tsv = b"ID\tTips\tnG\tnD\tnP\tEnhanceType\nGroup\tTip\tG\tD\tP\tEnh\n#1\tWeapon\t0\t3\t30207\t1\n";
+    let enhance_tsv = b"EnhanceType\tEnhance\tgG1\n\tLv\tG\n1\t7\t2\n";
+    let table = EquipRecycleTable::from_bytes(recycle_tsv, Some(enhance_tsv))
+        .expect("parse recycle and enhancement rules");
+    session.configure_equip_recycle_table(table);
+
+    assert_eq!(split_color(&session, 7), Some([220, 220, 220]));
+    assert_eq!(split_color(&session, 15), Some([156, 161, 170]));
 }
