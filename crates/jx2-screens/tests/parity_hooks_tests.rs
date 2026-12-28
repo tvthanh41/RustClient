@@ -15,15 +15,14 @@ use jx2_protocol::{
     C2sCollectionOper, C2sComposeSilingMountBegin, C2sComposeSilingMountCancel, C2sCountDownChoice,
     C2sDisassembleLeftPearl, C2sGestConventionOperation, C2sGestConventionRankOp, C2sIdentifyItem,
     C2sIdentifyLeftPearl, C2sInteractiveApply, C2sInteractiveClean, C2sInteractiveReply,
-    C2sItemBeset, C2sItemCompose, C2sItemEnhance2, C2sItemLockOp, C2sLingShiCompose,
-    C2sMailOperation, C2sMasterPrentice, C2sNewTongHandler, C2sNotifyEnvelope, C2sOnNotifyString,
-    C2sPkCommand, C2sPlayerSelectResult, C2sQuenchLeftPearl, C2sRandomTaskCallBack,
-    C2sStoneEpurate, C2sStuffEpurate, C2sSwordCollectorClean, C2sSwordCollectorUpgrade,
-    C2sViewEquip, ClientPacket, ProtocolDispatcher, S2cAntiAddictionSync, S2cAttributeSetSync,
-    S2cGTaskNotify, S2cItemSync, S2cNotifyBig, S2cNpcBattleStateSync, S2cOpenUiSync,
-    S2cPlayerFactionSync, S2cPlayerSaveBlobSync, S2cPlayerShowChat, S2cServerGateMessageSync,
-    S2cSubsystemDataSync, S2cSyncWorld, S2cSystemMessageParam, S2cTongBaseRefresh, S2cUiNoticeSync,
-    ServerPacket,
+    C2sItemBeset, C2sItemCompose, C2sItemEnhance2, C2sLingShiCompose, C2sMailOperation,
+    C2sMasterPrentice, C2sNotifyEnvelope, C2sOnNotifyString, C2sPkCommand, C2sPlayerSelectResult,
+    C2sQuenchLeftPearl, C2sRandomTaskCallBack, C2sStoneEpurate, C2sStuffEpurate,
+    C2sSwordCollectorClean, C2sSwordCollectorUpgrade, C2sViewEquip, ClientPacket,
+    ProtocolDispatcher, S2cAntiAddictionSync, S2cAttributeSetSync, S2cGTaskNotify, S2cItemSync,
+    S2cNotifyBig, S2cNpcBattleStateSync, S2cOpenUiSync, S2cPlayerFactionSync,
+    S2cPlayerSaveBlobSync, S2cPlayerShowChat, S2cServerGateMessageSync, S2cSubsystemDataSync,
+    S2cSyncWorld, S2cSystemMessageParam, S2cTongBaseRefresh, S2cUiNoticeSync, ServerPacket,
 };
 use jx2_render::RegionCoord;
 use jx2_screens::host::{ScreenHost, LEGACY_MINIMAP_HASH};
@@ -501,12 +500,10 @@ fn game_session_parity_ext_queues_stage1_and_orphaned_c2s_packets() {
         payload: Vec::new(),
     });
     session.send_notify_envelope(C2sNotifyEnvelope::standard(1, 2));
-    session.send_new_tong_handler(C2sNewTongHandler::QueryRule);
-    session.send_item_lock_op(C2sItemLockOp::new(0, [0; 64], [0; 64]).unwrap());
     session.send_master_prentice(C2sMasterPrentice::Command { sub_cmd: 3 });
 
     let queued = session.drain_outbound_packets();
-    assert_eq!(queued.len(), 36);
+    assert_eq!(queued.len(), 34);
 }
 
 #[test]

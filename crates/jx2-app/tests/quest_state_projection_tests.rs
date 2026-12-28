@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use std::time::{Duration, Instant};
 
-use jx2_app::{GameSession, PetAssistSkillView};
+use jx2_app::{GameSession, GameSessionParityExt, PetAssistSkillView};
 use jx2_protocol::npc::{NpcNormalEquipRaw, PackedNpcPosition, S2cNpcNormalSync};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
@@ -471,9 +471,8 @@ fn request_cancel_quest_and_random_task_callback_wire_contracts() {
         ))]
     );
 
-    // RandomTaskCallBack emits 9-byte C2S 0x4a separately.
-    let cb = session.request_random_task_callback(42, 7);
-    assert_eq!(cb, C2sRandomTaskCallBack::new(42, 7));
+    // RandomTaskCallBack emits 9-byte C2S 0x4a via GameSessionParityExt.
+    session.send_random_task_callback(C2sRandomTaskCallBack::new(42, 7));
     assert_eq!(
         session.drain_outbound_packets(),
         vec![ClientPacket::RandomTaskCallBack(
