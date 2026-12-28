@@ -838,6 +838,7 @@ pub struct GameSession {
     equip_recycle_table: Option<EquipRecycleTable>,
     enhance_catalog: Option<EnhanceCatalog>,
     equip_shop: EquipShopState,
+    offline_trade: OfflineTradeState,
     ib_shop_catalog: Option<IbShopCatalog>,
     ib_shop: IbShopState,
     fair_catalog: FairCatalog,
@@ -882,6 +883,21 @@ struct MountChannel {
     cur_ticks: u32,
     max_ticks: u32,
     target_riding: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OfflineTradeView {
+    pub is_open: bool,
+    pub items: Vec<u32>,
+    // TODO(FEAT-15-40-02): clear on verified S2C offline-trade item-list sync from SO2GameSvrD.
+    pub pending_s2c_sync: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+struct OfflineTradeState {
+    is_open: bool,
+    items: Vec<u32>,
+    pending_s2c_sync: bool,
 }
 
 impl GameSession {
@@ -941,6 +957,7 @@ impl GameSession {
             equip_recycle_table: None,
             enhance_catalog: None,
             equip_shop: EquipShopState::default(),
+            offline_trade: OfflineTradeState::default(),
             ib_shop_catalog: None,
             ib_shop: IbShopState::default(),
             fair_catalog: FairCatalog::default(),
@@ -2660,6 +2677,61 @@ impl GameSession {
     /// Closes `KUiEquipShop` locally with no C2S close packet.
     pub fn close_equip_shop_local(&mut self) {
         self.equip_shop.close_local();
+    }
+
+    pub fn offline_trade_view(&self) -> OfflineTradeView {
+        OfflineTradeView {
+            is_open: self.offline_trade.is_open,
+            items: self.offline_trade.items.clone(),
+            pending_s2c_sync: self.offline_trade.pending_s2c_sync,
+        }
+    }
+
+    /// Legacy `OpenWindow` (`0x006b9a8a`): local-only init, 0 C2S packets.
+    pub fn open_offline_trade_local(&mut self) {
+        self.offline_trade = OfflineTradeState {
+            is_open: true,
+            items: Vec::new(),
+            pending_s2c_sync: false,
+        };
+    }
+
+    /// Legacy `CloseWindow` (`0x006b8bae`, `sub=0`): local-only reset, 0 C2S packets.
+    pub fn offline_trade_reset_local(&mut self) {
+        self.offline_trade = OfflineTradeState::default();
+    }
+
+    /// Legacy `sub=1` (`0x006b92ac`): emits 6-byte `C2S 0x26` (`Notify`) sub-cmd `0x39`.
+    pub fn offline_trade_add_item(&mut self, item_id: u32) -> bool {
+        if !self.offline_trade.is_open
+            || item_id == 0
+            || self.offline_trade.items.contains(&item_id)
+        {
+            return false;
+        }
+        self.offline_trade.items.push(item_id);
+        self.offline_trade.pending_s2c_sync = true;
+        self.send_notify_envelope(C2sNotifyEnvelope::standard(0x39, item_id));
+        true
+    }
+
+    /// Legacy `sub=2` (`0x006b91cb`): validates presence and emits `C2S 0x26` sub-cmd `0x3a`.
+    pub fn offline_trade_remove_item(&mut self, item_id: u32) -> bool {
+        if !self.offline_trade.is_open || item_id == 0 {
+            return false;
+        }
+        let Some(pos) = self
+            .offline_trade
+            .items
+            .iter()
+            .position(|&id| id == item_id)
+        else {
+            return false;
+        };
+        self.offline_trade.items.remove(pos);
+        self.offline_trade.pending_s2c_sync = true;
+        self.send_notify_envelope(C2sNotifyEnvelope::standard(0x3a, item_id));
+        true
     }
 
     /// Drains queued `S2C 0x28` `msg_type 6/7` and `DoScript` audio events (public API for `FEAT-15` / `jx2-screens` audio wiring).
