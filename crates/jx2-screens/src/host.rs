@@ -158,7 +158,7 @@ pub use crate::world_map::{
 };
 pub use arena::LEGACY_XVX_3V3_HASH;
 pub use battlefield::LEGACY_TOP_SCORE_HASH;
-pub use chat::{ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH, NEWS_MARQUEE_DRAW_TAG};
+pub use chat::{ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH};
 pub use collection::{
     compose_legacy_collection_layout, LEGACY_COLLECTION_COLLECT_HASH,
     LEGACY_COLLECTION_EXHIBIT_HASH,
@@ -211,13 +211,15 @@ use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::PhysicalKey;
 pub use world_huds::{
     bind_legacy_gather_progress_widgets, bind_legacy_interactive_bar_widgets,
-    bind_legacy_system_status_widgets, draw_gather_progress_overlay, draw_interactive_bar_overlay,
-    interactive_bar_show_counter, prepare_legacy_gather_progress_layout,
-    prepare_legacy_interactive_bar_layout, prepare_legacy_system_status_layout,
+    bind_legacy_news_message_widgets, bind_legacy_system_status_widgets,
+    draw_gather_progress_overlay, draw_interactive_bar_overlay, interactive_bar_show_counter,
+    prepare_legacy_gather_progress_layout, prepare_legacy_interactive_bar_layout,
+    prepare_legacy_news_message_layout, prepare_legacy_system_status_layout,
     sync_interactive_bar_battlefield_button, sync_interactive_bar_life_energy,
-    sync_system_status_hud, LEGACY_ANTI_ENTHRALLMENT_HASH, LEGACY_CARRY_ALERT_HASH,
-    LEGACY_COMPOSE_PROGRESS_HASH, LEGACY_EQUIP_REPAIR_ALERT_HASH, LEGACY_GATHER_PROGRESS_HASH,
-    LEGACY_INTERACTIVE_BAR_HASH, LEGACY_NOTICE_FUNC_ZONE_HASH, LEGACY_SYSTEM_STATUS_HASH,
+    sync_news_message_hud, sync_system_status_hud, LEGACY_ANTI_ENTHRALLMENT_HASH,
+    LEGACY_CARRY_ALERT_HASH, LEGACY_COMPOSE_PROGRESS_HASH, LEGACY_DEFAULT_MESSAGE_HASH,
+    LEGACY_EQUIP_REPAIR_ALERT_HASH, LEGACY_GATHER_PROGRESS_HASH, LEGACY_INTERACTIVE_BAR_HASH,
+    LEGACY_NEWS_MESSAGE_HASH, LEGACY_NOTICE_FUNC_ZONE_HASH, LEGACY_SYSTEM_STATUS_HASH,
     SCRIPT_INTERACTIVE_ADD_FRIEND, SCRIPT_INTERACTIVE_BATTLEFIELD, SCRIPT_INTERACTIVE_DAILY_GUIDE,
     SCRIPT_INTERACTIVE_EXPAND, SCRIPT_INTERACTIVE_FOLLOW, SCRIPT_INTERACTIVE_HELP,
     SCRIPT_INTERACTIVE_PARTY, SCRIPT_INTERACTIVE_STALL, SCRIPT_INTERACTIVE_STATE_CHESS,
@@ -1321,6 +1323,7 @@ fn is_persistent_world_hud(hash: u32) -> bool {
                 | world_huds::LEGACY_CARRY_ALERT_HASH
                 | world_huds::LEGACY_COMPOSE_PROGRESS_HASH
                 | world_huds::LEGACY_NOTICE_FUNC_ZONE_HASH
+                | world_huds::LEGACY_NEWS_MESSAGE_HASH
                 | ib_shop::LEGACY_IB_MAIN_BUTTON_HASH
         )
 }
@@ -1599,6 +1602,12 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
         world_huds::prepare_legacy_notice_func_zone_layout(&mut notice_func_zone);
         docs.push(notice_func_zone);
     }
+    if let Some(mut news_message) =
+        load_optional_layout(archives, world_huds::LEGACY_NEWS_MESSAGE_HASH)
+    {
+        world_huds::prepare_legacy_news_message_layout(&mut news_message);
+        docs.push(news_message);
+    }
     if let (Some(gframe), Some(gt0), Some(gt1), Some(gt2), Some(gt3)) = (
         load_optional_layout(archives, guild::LEGACY_GUILD_PANEL_HASH),
         load_optional_layout(archives, guild::LEGACY_GUILD_TAB_HASHES[0]),
@@ -1685,6 +1694,7 @@ fn bind_legacy_world_screen(
     world_huds::bind_legacy_carry_alert_widgets(screen);
     world_huds::bind_legacy_compose_progress_widgets(screen);
     world_huds::bind_legacy_notice_func_zone_widgets(screen);
+    world_huds::bind_legacy_news_message_widgets(screen);
     guild::bind_legacy_guild_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     trade::bind_legacy_trade_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     stall::bind_legacy_stall_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
@@ -1793,6 +1803,7 @@ fn ensure_quickbar_open(
     ensure_persistent_hud_open(shell, pak_source, ib_shop::LEGACY_IB_MAIN_BUTTON_HASH);
     ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_COMPOSE_PROGRESS_HASH);
     ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_NOTICE_FUNC_ZONE_HASH);
+    ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_NEWS_MESSAGE_HASH);
     if let Some(hud) = shell
         .screens_mut()
         .iter_mut()
@@ -13570,6 +13581,11 @@ impl ScreenHost {
                 } else if screen.hash == world_huds::LEGACY_NOTICE_FUNC_ZONE_HASH {
                     let map_id = world.session.sim.world.subworld.subworld_id;
                     world_huds::sync_notice_func_zone_hud(screen, map_id);
+                } else if screen.hash == world_huds::LEGACY_NEWS_MESSAGE_HASH {
+                    world_huds::sync_news_message_hud(
+                        screen,
+                        world.session.news_marquee_view().as_ref(),
+                    );
                 } else if screen.hash == world_huds::LEGACY_INTERACTIVE_BAR_HASH {
                     world_huds::sync_interactive_bar_battlefield_button(
                         screen,
@@ -14194,9 +14210,6 @@ impl ScreenHost {
                 metrics,
                 &mut list,
             );
-            if let Some(news) = world.session.news_marquee_view() {
-                chat::draw_news_marquee(&mut list, viewport, &news);
-            }
             if let Some((anchor, lines)) = world.chat_ui.active_item_link_tooltip.as_ref() {
                 chat::draw_item_link_tooltip(&mut list, viewport, *anchor, lines, metrics);
             }

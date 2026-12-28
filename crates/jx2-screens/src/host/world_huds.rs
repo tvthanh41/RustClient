@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::minimap::{hide_widget, set_widget_button, splice_draw_list};
-use jx2_app::GameSession;
+use jx2_app::{GameSession, NewsMarqueeView};
 use jx2_ui::{
     DrawItem, DrawList, LayoutDoc, OpenScreen, RawValue, RectI, SpriteKey, UiQuad, UiTextCmd,
     WidgetFlags, WndClass,
@@ -17,6 +17,13 @@ pub const LEGACY_CARRY_ALERT_HASH: u32 = 0x2be1_a9ab; // \ui\第三版\负重警
 pub const SCRIPT_ANTI_ENTHRALLMENT_CLICK: &str = "AntiEnthrallmentClick()";
 pub const LEGACY_COMPOSE_PROGRESS_HASH: u32 = 0x0d8e_fa20; // \ui\第三版\主界面-合成进度条.ini
 pub const LEGACY_NOTICE_FUNC_ZONE_HASH: u32 = 0xd0b4_7632; // \ui\第三版\窗口信息提示区.ini
+
+pub const LEGACY_NEWS_MESSAGE_HASH: u32 = 0xffda_ff4f;
+pub const LEGACY_DEFAULT_MESSAGE_HASH: u32 = 0x50fd_b2f3;
+
+const NEWS_MESSAGE_DEFAULT_COLOR: &str = "166,255,202";
+const NEWS_MESSAGE_DEFAULT_SHADOW: &str = "0,0,0";
+const NEWS_MESSAGE_SCROLL_CHARS: usize = 50;
 
 pub const SCRIPT_NOTICE_3V3: &str = "Open([[3v3]])";
 pub const SCRIPT_NOTICE_TONG_MELEE: &str = "Open([[battlefield]])";
@@ -113,6 +120,67 @@ pub fn prepare_legacy_system_status_layout(doc: &mut LayoutDoc) {
 pub fn prepare_legacy_gather_progress_layout(doc: &mut LayoutDoc) {
     doc.hash = LEGACY_GATHER_PROGRESS_HASH;
     reparent_known_children(doc, "Main", &GATHER_PROGRESS_CHILD_SECTIONS);
+}
+
+// Preserve the shipped AutoAglin and axis settings. See docs/evidence/world-entry-huds-and-status-bar-parity.md §3.6.
+pub fn prepare_legacy_news_message_layout(doc: &mut LayoutDoc) {
+    doc.hash = LEGACY_NEWS_MESSAGE_HASH;
+}
+
+pub fn bind_legacy_news_message_widgets(screen: &mut OpenScreen) {
+    if screen.hash != LEGACY_NEWS_MESSAGE_HASH {
+        return;
+    }
+    if let Some(widget) = screen.tree.widget_mut(screen.root) {
+        // The shipped untyped root needs WndText to emit news through the widget renderer.
+        widget.class = WndClass::WndText;
+        widget.flags.remove(WidgetFlags::DUMMY);
+        widget.flags.insert(WidgetFlags::HIDDEN);
+        // WndText uses different color keys from KUiNewsMessage.
+        if widget.props.get_color("Color").is_none() {
+            let color = widget
+                .props
+                .get_text("TextColor")
+                .map(|value| value.into_owned())
+                .unwrap_or_else(|| NEWS_MESSAGE_DEFAULT_COLOR.to_string());
+            widget.props.insert("Color", RawValue::text(color));
+        }
+        if widget.props.get_color("BorderColor").is_none() {
+            let shadow = widget
+                .props
+                .get_text("ShadowColor")
+                .map(|value| value.into_owned())
+                .unwrap_or_else(|| NEWS_MESSAGE_DEFAULT_SHADOW.to_string());
+            widget.props.insert("BorderColor", RawValue::text(shadow));
+        }
+        widget.props.insert("VAlign", RawValue::text("1"));
+        widget.props.insert("HAlign", RawValue::text("1"));
+    }
+}
+
+pub fn sync_news_message_hud(screen: &mut OpenScreen, news: Option<&NewsMarqueeView>) {
+    if screen.hash != LEGACY_NEWS_MESSAGE_HASH {
+        return;
+    }
+    let Some(widget) = screen.tree.widget_mut(screen.root) else {
+        return;
+    };
+    let Some(news) = news.filter(|news| !news.text.trim().is_empty()) else {
+        widget.props.insert("$Text", RawValue::text(""));
+        widget.flags.insert(WidgetFlags::HIDDEN);
+        return;
+    };
+    let is_long = news.text.chars().count() > NEWS_MESSAGE_SCROLL_CHARS;
+    let visible: String = if is_long {
+        news.text.chars().skip(news.scroll_char_offset).collect()
+    } else {
+        news.text.clone()
+    };
+    widget.props.insert("$Text", RawValue::text(visible));
+    widget
+        .props
+        .insert("HAlign", RawValue::text(if is_long { "0" } else { "1" }));
+    widget.flags.remove(WidgetFlags::HIDDEN);
 }
 
 fn relink_layout_parents(doc: &mut LayoutDoc, root_name: &str) {

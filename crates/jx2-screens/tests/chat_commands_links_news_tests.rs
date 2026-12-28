@@ -7,16 +7,20 @@ use economy_legacy_common::{
 };
 use jx2_app::input::{InputEvent, MouseButton as AppMouseButton};
 use jx2_app::keycodes::KeyCode as AppKeyCode;
+use jx2_app::news_and_sysmsg::NEWS_SHOW_DURATION_MS;
 use jx2_item::{ItemKey, ROOM_BAG, ROOM_EQUIP};
 use jx2_protocol::{
     C2sExtendChat, ClientPacket, S2cChatChannel, S2cNewTongHandler, S2cPlayerShowChat, ServerPacket,
 };
 use jx2_screens::host::{
-    ScreenHost, ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH, NEWS_MARQUEE_DRAW_TAG,
+    ScreenHost, ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH, LEGACY_NEWS_MESSAGE_HASH,
 };
 use jx2_social::TONG_CHANNEL_ID;
-use jx2_ui::render::FontMetrics;
-use jx2_ui::{LEGACY_F3_FRAME_HASH, LEGACY_F4_INVENTORY_HASH};
+use jx2_ui::render::{build_draw_list_at, FontMetrics};
+use jx2_ui::{
+    OpenScreen, RectI, ScreenLayer, WidgetFlags, WidgetId, LEGACY_F3_FRAME_HASH,
+    LEGACY_F4_INVENTORY_HASH,
+};
 use winit::event::ElementState;
 use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 
@@ -633,19 +637,116 @@ fn s2c_show_chat_mode_2_renders_top_news_marquee() {
     h.now_ms += 16;
     h.host.tick(h.now_ms);
 
-    let dl = h.host.draw_list(h.now_ms, &metrics);
+    let news_screen = news_message_screen(&h.host);
+    let dl = build_draw_list_at(&news_screen.tree, h.now_ms);
     let marquee_text = dl
         .texts()
-        .find(|t| t.widget == NEWS_MARQUEE_DRAW_TAG)
-        .expect("S2C 0x28(msg_type=2) must render NEWS_MARQUEE_DRAW_TAG");
+        .find(|text| text.widget == news_screen.root)
+        .expect("S2C 0x28 (mode 2) must render the news HUD root");
     assert_eq!(
         marquee_text.text.as_ref(),
         "Server maintenance in 5 minutes"
     );
     assert_eq!(marquee_text.color, [166, 255, 202]);
-    assert_eq!(marquee_text.scissor.y, 38);
-    assert_eq!(marquee_text.scissor.width, 400);
-    assert_eq!(marquee_text.scissor.height, 16);
+    assert_eq!(marquee_text.font, 14);
+    assert_eq!(marquee_text.rect, RectI::new(200, 38, 400, 16));
+    assert!(h
+        .host
+        .draw_list(h.now_ms, &metrics)
+        .texts()
+        .any(|text| text == marquee_text));
+}
+
+fn news_message_screen(host: &ScreenHost) -> &OpenScreen {
+    host.shell()
+        .screens()
+        .iter()
+        .find(|screen| screen.hash == LEGACY_NEWS_MESSAGE_HASH)
+        .expect("legacy news HUD mounted")
+}
+
+#[test]
+fn kui_news_message_spawns_hidden_when_empty() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping empty news HUD test: data dir not found");
+        return;
+    };
+    let h = enter_legacy_economy_world(&data_dir);
+    let news_screen = news_message_screen(&h.host);
+    assert_eq!(news_screen.layer, ScreenLayer::Hud);
+    let root = news_screen
+        .tree
+        .widget(news_screen.root)
+        .expect("news HUD root");
+    assert!(root.flags.contains(WidgetFlags::HIDDEN));
+    assert!(!build_draw_list_at(&news_screen.tree, h.now_ms)
+        .texts()
+        .any(|text| text.widget == news_screen.root));
+}
+
+#[test]
+fn kui_news_message_renders_s2c_news_without_synthetic_marquee() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping news HUD rendering test: data dir not found");
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(2, 0x00A6_FFCA, "Test news")),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+
+    let news_screen = news_message_screen(&h.host);
+    let root = news_screen
+        .tree
+        .widget(news_screen.root)
+        .expect("news HUD root");
+    assert!(!root.flags.contains(WidgetFlags::HIDDEN));
+    let screen_dl = build_draw_list_at(&news_screen.tree, h.now_ms);
+    let mut news_texts = screen_dl
+        .texts()
+        .filter(|text| text.widget == news_screen.root);
+    let text = news_texts.next().expect("news HUD text");
+    assert_eq!(text.text.as_ref(), "Test news");
+    assert_eq!(text.h_align, 1);
+    assert!(news_texts.next().is_none());
+    let dl = h.host.draw_list(h.now_ms, &metrics);
+    assert_eq!(dl.texts().filter(|candidate| *candidate == text).count(), 1);
+    assert!(!dl
+        .items
+        .iter()
+        .any(|item| item.widget() == WidgetId::new(u32::MAX, 6)));
+
+    h.now_ms += NEWS_SHOW_DURATION_MS as u32;
+    h.host.tick(h.now_ms);
+    let news_screen = news_message_screen(&h.host);
+    let root = news_screen
+        .tree
+        .widget(news_screen.root)
+        .expect("news HUD root");
+    assert!(root.flags.contains(WidgetFlags::HIDDEN));
+
+    let long_news =
+        "Server maintenance will begin in five minutes. Please find a safe place to log out.";
+    feed_world_s2c(
+        &mut h.host,
+        &ServerPacket::PlayerShowChat(S2cPlayerShowChat::new(2, 0x00A6_FFCA, long_news)),
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+
+    let news_screen = news_message_screen(&h.host);
+    let dl = build_draw_list_at(&news_screen.tree, h.now_ms);
+    let text = dl
+        .texts()
+        .find(|text| text.widget == news_screen.root)
+        .expect("long news HUD text");
+    assert_eq!(text.text.as_ref(), long_news);
+    assert_eq!(text.h_align, 0);
 }
 
 #[test]
