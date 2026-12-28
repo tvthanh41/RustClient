@@ -49,6 +49,7 @@ use crate::connect_info::{
 use crate::equip_shop_panel;
 use crate::game_transport::{GameServerTransport, GameTransportEvent};
 use crate::loading::{KUiLoadingState, LEGACY_LOADING_HASH};
+use crate::login::bind_legacy_widget;
 use crate::login::{
     bind_legacy_login_bg_widgets, bind_legacy_login_widgets, bind_legacy_realm_select_widgets,
     is_login_hash, is_realm_select_hash, login_layout, prepare_legacy_logo_layout,
@@ -110,6 +111,7 @@ use jx2_item::{
     default_profile_rooms, EquipRequirements, EquipmentSlot, InventoryLocation,
     ItemAttributeTables, EQUIP_SLOT_COUNT, ROOM_BAG, ROOM_STORAGE, ROOM_TRADE_SELF,
 };
+use jx2_protocol::bishop::BishopDynamicPasswordChallenge;
 use jx2_protocol::bishop::BishopEnterGameInfo;
 use jx2_protocol::{ClientPacket, ProtocolDispatcher, S2cOpenUiSync};
 use jx2_render::{ActiveRegionGrid, IsometricCamera, NpcResRegistry, ScreenCoord, WorldMpsCoord};
@@ -119,7 +121,7 @@ use jx2_text::{
     font::{AsfAlphaMode, AsfFont, FontSet},
     TextError,
 };
-use jx2_ui::layout::RawValue;
+use jx2_ui::layout::{RawValue, WndClass};
 use jx2_ui::render::{
     append_solid_box, collect_sprite_keys, PakSpriteSource, SpriteDimensions, SpriteError,
     SpriteKey,
@@ -829,7 +831,28 @@ impl ParityHostStates {
     }
 }
 
+pub const LEGACY_ANTI_PLUG_HASH: u32 = 0x5a8f_1093;
+const SCRIPT_ANTI_PLUG_SELECT: [&str; 8] = [
+    "host:anti_plug_sel_1",
+    "host:anti_plug_sel_2",
+    "host:anti_plug_sel_3",
+    "host:anti_plug_sel_4",
+    "host:anti_plug_sel_5",
+    "host:anti_plug_sel_6",
+    "host:anti_plug_sel_7",
+    "host:anti_plug_sel_8",
+];
+const SCRIPT_ANTI_PLUG_CONFIRM: &str = "host:anti_plug_confirm";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AntiPlugState {
+    param0: u16,
+    param2: u16,
+    selected_index: Option<u8>,
+}
+
 struct WorldItems {
+    anti_plug: Option<AntiPlugState>,
     session: GameSession,
     controller: ItemScreenController,
     router: CombatInputRouter,
@@ -1412,6 +1435,9 @@ fn load_legacy_f5_assets(
 
 fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option<LegacyF5Assets>) {
     let mut docs = Vec::new();
+    if let Some(doc) = load_optional_layout(archives, LEGACY_ANTI_PLUG_HASH) {
+        docs.push(doc);
+    }
     if let (Some(frame), Some(equip)) = (
         load_optional_layout(archives, LEGACY_F3_FRAME_HASH),
         load_optional_layout(archives, LEGACY_F3_EQUIP_HASH),
@@ -3323,6 +3349,72 @@ fn return_to_realm_select_on_role_cancel(
     (closed, opened)
 }
 
+pub const LEGACY_DYNAMIC_PASSWORD_HASH: u32 = 0xedfa_442b;
+const SCRIPT_DYN_PW_CONFIRM: &str = "host:dyn_pw_confirm";
+const SCRIPT_DYN_PW_RESEND: &str = "host:dyn_pw_resend";
+const SCRIPT_DYN_PW_CANCEL: &str = "host:dyn_pw_cancel";
+
+fn bind_and_sync_dynamic_password_screen<'a>(
+    shell: &'a mut DawnUiShell,
+    challenge: &BishopDynamicPasswordChallenge,
+) -> Option<&'a mut OpenScreen> {
+    let layout = shell.loader().by_hash(LEGACY_DYNAMIC_PASSWORD_HASH);
+    let tries = challenge.try_times_left.to_string();
+    let labels = [
+        ("Series", "%s", challenge.series.as_str()),
+        ("TryTimes", "%d", tries.as_str()),
+    ]
+    .map(|(name, placeholder, value)| {
+        let template = layout
+            .and_then(|doc| doc.section(name))
+            .and_then(|section| section.get_text("$Text"))
+            .map(|text| text.into_owned());
+        (name, placeholder, value, template)
+    });
+    let screen = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == LEGACY_DYNAMIC_PASSWORD_HASH)?;
+    for (name, script) in [
+        ("Confirm", SCRIPT_DYN_PW_CONFIRM),
+        ("ReSend", SCRIPT_DYN_PW_RESEND),
+        ("Cancel", SCRIPT_DYN_PW_CANCEL),
+    ] {
+        bind_legacy_widget(screen, name, WndClass::WndButton, Some(script));
+    }
+    bind_legacy_widget(screen, "Input", WndClass::WndEdit, None);
+    if let Some(id) = screen.tree.find("Input") {
+        screen.clear_edit(id);
+        if let Some(widget) = screen.tree.widget_mut(id) {
+            widget.props.insert("$Text", RawValue::text(""));
+        }
+    }
+    for (name, placeholder, value, template) in labels {
+        if let Some(widget) = screen
+            .tree
+            .find(name)
+            .and_then(|id| screen.tree.widget_mut(id))
+        {
+            let text = template
+                .or_else(|| widget.props.get_text("$Text").map(|t| t.into_owned()))
+                .filter(|t| t.contains(placeholder))
+                .map_or_else(|| value.to_owned(), |t| t.replace(placeholder, value));
+            widget.props.insert("$Text", RawValue::text(text));
+        }
+    }
+    if let Some(widget) = screen
+        .tree
+        .find("LastError")
+        .and_then(|id| screen.tree.widget_mut(id))
+    {
+        widget.flags.set(
+            jx2_ui::tree::WidgetFlags::HIDDEN,
+            !challenge.show_last_error,
+        );
+    }
+    Some(screen)
+}
+
 const LEGACY_LOGIN_SHELL_HASHES: [u32; 8] = [
     LEGACY_LOGIN_BG_HASH,
     LEGACY_LOGIN_HASH,
@@ -3347,6 +3439,11 @@ fn build_login_shell(
             source.borrow().archives(),
         ) {
             Ok(mut loader) => {
+                if let Some(doc) =
+                    load_optional_layout(source.borrow().archives(), LEGACY_DYNAMIC_PASSWORD_HASH)
+                {
+                    loader.upsert(doc);
+                }
                 if let Some(doc) = loader.by_hash(LEGACY_CONNECT_INFO_HASH).cloned() {
                     loader.upsert(prepare_legacy_connect_info_layout(&doc));
                 }
@@ -3448,6 +3545,92 @@ pub struct ScreenHost {
 }
 
 impl ScreenHost {
+    pub fn open_anti_plug(&mut self, param0: u16, param2: u16) {
+        let Some(world) = self.world.as_mut() else {
+            return;
+        };
+        world.anti_plug = Some(AntiPlugState {
+            param0,
+            param2,
+            selected_index: None,
+        });
+        if self.shell.loader().by_hash(LEGACY_ANTI_PLUG_HASH).is_none() {
+            return;
+        }
+        if !self
+            .shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_ANTI_PLUG_HASH)
+        {
+            let _ = self.shell.open_full(LEGACY_ANTI_PLUG_HASH, true, false);
+        }
+        if let Some(screen) = self
+            .shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_ANTI_PLUG_HASH)
+        {
+            for (idx, script) in SCRIPT_ANTI_PLUG_SELECT.iter().enumerate() {
+                let name = format!("Select{}", idx + 1);
+                bind_legacy_widget(screen, &name, WndClass::WndButton, Some(script));
+                if let Some(id) = screen.tree.find(&name) {
+                    screen.set_button_checked(id, false);
+                }
+            }
+            bind_legacy_widget(
+                screen,
+                "Qure",
+                WndClass::WndButton,
+                Some(SCRIPT_ANTI_PLUG_CONFIRM),
+            );
+        }
+    }
+
+    fn select_anti_plug_choice(&mut self, choice: u8) {
+        if !(1..=8).contains(&choice) {
+            return;
+        }
+        if let Some(world) = self.world.as_mut() {
+            if let Some(state) = world.anti_plug.as_mut() {
+                state.selected_index = Some(choice);
+            }
+        }
+        if let Some(screen) = self
+            .shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_ANTI_PLUG_HASH)
+        {
+            for idx in 1u8..=8 {
+                if let Some(id) = screen.tree.find(&format!("Select{idx}")) {
+                    screen.set_button_checked(id, idx == choice);
+                }
+            }
+        }
+    }
+
+    pub fn confirm_anti_plug(&mut self) {
+        let Some(state) = self.world.as_ref().and_then(|w| w.anti_plug) else {
+            return;
+        };
+        let Some(answer_index) = state.selected_index.filter(|&i| (1..=8).contains(&i)) else {
+            return;
+        };
+        let packet = ClientPacket::C2sGamePlugAnti {
+            param0: state.param0,
+            answer_index,
+            param2: state.param2,
+        };
+        if let Ok(bytes) = self.protocol_dispatcher.encode_c2s(&packet) {
+            let _ = self.game_transport.send_frame(bytes.to_vec());
+        }
+        if let Some(world) = self.world.as_mut() {
+            world.anti_plug = None;
+        }
+        let _ = close_screen_by_hash(&mut self.shell, LEGACY_ANTI_PLUG_HASH);
+    }
+
     pub fn new(viewport: (u32, u32), mut shell: DawnUiShell) -> Self {
         let (w, h) = (viewport.0.max(1), viewport.1.max(1));
         shell.resize((w as i32, h as i32));
@@ -4403,6 +4586,7 @@ impl ScreenHost {
             ..Default::default()
         };
         self.world = Some(WorldItems {
+            anti_plug: None,
             session,
             controller,
             router,
@@ -6200,6 +6384,13 @@ impl ScreenHost {
                     .iter()
                     .find(|s| is_create_role_hash(s.hash))
                     .and_then(|s| s.tree.find("RoleNameEdit").or_else(|| s.tree.find("Name")));
+                let dyn_pw_input_id = self
+                    .shell
+                    .screens()
+                    .iter()
+                    .find(|s| s.hash == LEGACY_DYNAMIC_PASSWORD_HASH)
+                    .and_then(|s| s.tree.find("Input"));
+                let mut dyn_pw_action = None;
                 let connect_info_password_id = self
                     .shell
                     .screens()
@@ -6289,6 +6480,19 @@ impl ScreenHost {
                         UiAction::RunScript(s) if s == SCRIPT_CONNECT_INFO_CONFIRM => {
                             connect_info_confirm = true;
                         }
+                        UiAction::RunScript(s)
+                            if matches!(
+                                s.as_str(),
+                                SCRIPT_DYN_PW_CONFIRM | SCRIPT_DYN_PW_RESEND | SCRIPT_DYN_PW_CANCEL
+                            ) =>
+                        {
+                            dyn_pw_action = Some(s.clone())
+                        }
+                        UiAction::TextCommitted { widget, .. }
+                            if is_enter && Some(*widget) == dyn_pw_input_id =>
+                        {
+                            dyn_pw_action = Some(SCRIPT_DYN_PW_CONFIRM.to_owned())
+                        }
                         UiAction::RunScript(s) if s == SCRIPT_CONNECT_INFO_CANCEL => {
                             connect_info_cancel = true;
                         }
@@ -6357,6 +6561,9 @@ impl ScreenHost {
                             | SCRIPT_ROLE_TURN_LEFT
                             | SCRIPT_ROLE_TURN_RIGHT
                             | SCRIPT_CONNECT_INFO_CONFIRM
+                            | SCRIPT_DYN_PW_CONFIRM
+                            | SCRIPT_DYN_PW_RESEND
+                            | SCRIPT_DYN_PW_CANCEL
                             | SCRIPT_CONNECT_INFO_CANCEL
                             | SCRIPT_CONNECT_INFO_DEL_ROLE
                             | SCRIPT_CONNECT_INFO_CANCEL_DEL_ROLE
@@ -6371,11 +6578,53 @@ impl ScreenHost {
                     UiAction::TextCommitted { widget, .. } => {
                         Some(*widget) != password_id
                             && Some(*widget) != role_name_id
+                            && Some(*widget) != dyn_pw_input_id
                             && Some(*widget) != connect_info_password_id
                     }
                     _ => true,
                 });
                 result.scripts.retain(|s| !is_login_or_role_script(s));
+                if let Some(action) = dyn_pw_action.as_deref() {
+                    result.consumed = true;
+                    result.redraw = true;
+                    match action {
+                        SCRIPT_DYN_PW_CANCEL => {
+                            close_screen_by_hash(&mut self.shell, LEGACY_DYNAMIC_PASSWORD_HASH);
+                            result.closed = Some(LEGACY_DYNAMIC_PASSWORD_HASH);
+                            result.opened =
+                                handle_connect_info_cancel(&mut self.shell, login, now_ms).1;
+                        }
+                        SCRIPT_DYN_PW_RESEND => {
+                            login.bishop.resend_dynamic_password();
+                        }
+                        SCRIPT_DYN_PW_CONFIRM => {
+                            if let (Some(screen), Some(id)) = (
+                                self.shell
+                                    .screens_mut()
+                                    .iter_mut()
+                                    .find(|s| s.hash == LEGACY_DYNAMIC_PASSWORD_HASH),
+                                dyn_pw_input_id,
+                            ) {
+                                let code = screen.edit_value(id);
+                                screen.clear_edit(id);
+                                let _ = screen.blur_edit();
+                                if login.bishop.submit_dynamic_password(code) {
+                                    close_screen_by_hash(
+                                        &mut self.shell,
+                                        LEGACY_DYNAMIC_PASSWORD_HASH,
+                                    );
+                                    result.closed = Some(LEGACY_DYNAMIC_PASSWORD_HASH);
+                                    result.opened = open_connect_info_progress(
+                                        &mut self.shell,
+                                        login,
+                                        ConnectInfoStage::ConnectingAccount,
+                                    );
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 if result.closed.is_some_and(is_create_role_hash) {
                     sync_login_background(&mut self.shell, Some(&mut login.active_login_bg));
                 }
@@ -11992,7 +12241,9 @@ impl ScreenHost {
                     | world_huds::SCRIPT_ANTI_ENTHRALLMENT_CLICK
                     | role_status_hud::SCRIPT_ROLE_STATUS_TOGGLE_TEXT
                     | ib_shop::SCRIPT_IB_LOCK_STORE
-            ) || skill_screen::SCRIPT_F5_TABS.contains(&s)
+            ) || SCRIPT_ANTI_PLUG_SELECT.contains(&s)
+                || s == SCRIPT_ANTI_PLUG_CONFIRM
+                || skill_screen::SCRIPT_F5_TABS.contains(&s)
                 || s.starts_with(skill_screen::SCRIPT_BOOK_APPENDIX_SPEED_PREFIX)
                 || s.starts_with(skill_screen::SCRIPT_BOOK_APPENDIX_SELECT_PREFIX)
                 || skill_screen::SCRIPT_F5_LIVE_CRAFT_SLOTS.contains(&s)
@@ -12060,8 +12311,17 @@ impl ScreenHost {
         result.scripts.retain(|s| !is_handled(s));
         result.consumed = true;
         result.redraw = true;
+        let mut pending_anti_plug_select = None;
+        let mut pending_anti_plug_confirm = false;
         for token in tokens {
             match token.as_str() {
+                SCRIPT_ANTI_PLUG_CONFIRM => pending_anti_plug_confirm = true,
+                s if SCRIPT_ANTI_PLUG_SELECT.contains(&s) => {
+                    pending_anti_plug_select = SCRIPT_ANTI_PLUG_SELECT
+                        .iter()
+                        .position(|&t| t == s)
+                        .map(|i| (i + 1) as u8);
+                }
                 SCRIPT_F3_CLOSE => {
                     if close_screen_by_hash(&mut self.shell, LEGACY_F3_FRAME_HASH) {
                         result.closed = Some(LEGACY_F3_FRAME_HASH);
@@ -13231,6 +13491,12 @@ impl ScreenHost {
                 _ => {}
             }
         }
+        if let Some(choice) = pending_anti_plug_select {
+            self.select_anti_plug_choice(choice);
+        }
+        if pending_anti_plug_confirm {
+            self.confirm_anti_plug();
+        }
         if !pending_script_cmds.is_empty() {
             self.apply_script_commands(pending_script_cmds, result, now_ms);
         }
@@ -13444,11 +13710,38 @@ impl ScreenHost {
             if !events.is_empty() {
                 for event in events {
                     match event {
+                        BishopEvent::DynamicPasswordChallenge { challenge, .. } => {
+                            close_connect_info(&mut self.shell, login);
+                            if self
+                                .shell
+                                .loader()
+                                .by_hash(LEGACY_DYNAMIC_PASSWORD_HASH)
+                                .is_some()
+                                && !self
+                                    .shell
+                                    .screens()
+                                    .iter()
+                                    .any(|s| s.hash == LEGACY_DYNAMIC_PASSWORD_HASH)
+                            {
+                                self.shell
+                                    .open_full(LEGACY_DYNAMIC_PASSWORD_HASH, true, false);
+                            }
+                            if let Some(screen) =
+                                bind_and_sync_dynamic_password_screen(&mut self.shell, &challenge)
+                            {
+                                if let Some(id) = screen.tree.find("Input") {
+                                    let _ = screen.focus_edit(id, now_ms);
+                                }
+                            } else {
+                                handle_connect_info_cancel(&mut self.shell, login, now_ms);
+                            }
+                        }
                         BishopEvent::AuthFailed {
                             message,
                             result_code,
                             ..
                         } => {
+                            close_screen_by_hash(&mut self.shell, LEGACY_DYNAMIC_PASSWORD_HASH);
                             tracing::warn!(?result_code, %message, "Bishop auth failed");
                             handle_bishop_auth_failed(
                                 &mut self.shell,
@@ -13458,6 +13751,7 @@ impl ScreenHost {
                             );
                         }
                         BishopEvent::AuthVerified { result, .. } => {
+                            close_screen_by_hash(&mut self.shell, LEGACY_DYNAMIC_PASSWORD_HASH);
                             tracing::info!("Bishop auth verified");
                             if let Some(acct) = result.account_str().filter(|s| !s.is_empty()) {
                                 login.authenticated_account = Some(acct.to_string());

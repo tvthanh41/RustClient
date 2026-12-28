@@ -28,12 +28,16 @@ fn build_verify_result(result_code: u32, account: &str) -> [u8; BISHOP_LOGIN_PAC
 }
 
 async fn read_login_request(stream: &mut TcpStream) -> BishopLoginRequest {
+    BishopLoginRequest::decode(&read_request(stream).await).expect("valid login request")
+}
+
+async fn read_request(stream: &mut TcpStream) -> Vec<u8> {
     let mut framer = PacketFramer::new(FramerMode::WithIdentify4);
     let mut buf = [0u8; 1024];
     loop {
         if let Some(frame) = framer.poll_next().expect("valid frame") {
             assert!(frame.identify_code.is_some());
-            return BishopLoginRequest::decode(&frame.payload).expect("valid login request");
+            return frame.payload.to_vec();
         }
         let n = stream.read(&mut buf).await.expect("read login");
         assert!(n > 0, "unexpected EOF before login request");
@@ -111,6 +115,65 @@ fn poll_until_event(session: &mut BishopSession, timeout: Duration) -> BishopEve
         );
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn bishop_session_dynamic_password_challenge_resend_and_submit() {
+    let rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let addr = spawn_peer(&rt, |mut stream| async move {
+        send_handshake(&mut stream).await.unwrap();
+        read_login_request(&mut stream).await;
+        let first = [0x8a, 0, 3, 0, 0, 0, 0, b'1', b'2', 0];
+        let second = [0x8a, 1, 2, 0, 0, 0, 0, b'3', b'4', 0];
+        for challenge in [first, second] {
+            stream
+                .write_all(&encode_frame(FramerMode::Standard4, None, &challenge).unwrap())
+                .await
+                .unwrap();
+            let frame = read_request(&mut stream).await;
+            if challenge == first {
+                assert_eq!(frame, [0x5d]);
+            } else {
+                assert_eq!(frame.len(), 33);
+                assert_eq!(&frame[..7], b"\x5e345678");
+                assert!(frame[7..].iter().all(|&b| b == 0));
+            }
+        }
+        let verify = build_verify_result(BISHOP_LOGIN_SUCCESS, "tester");
+        stream
+            .write_all(&encode_frame(FramerMode::Standard4, None, &verify).unwrap())
+            .await
+            .unwrap();
+        wait_for_eof(&mut stream).await;
+    });
+    let mut session = BishopSession::new().unwrap();
+    let attempt = session.submit_login(addr.into(), "tester".into(), "secret".into());
+    let timeout = Duration::from_secs(3);
+    for (series, tries, error) in [("12", 3, false), ("34", 2, true)] {
+        let BishopEvent::DynamicPasswordChallenge {
+            attempt_id,
+            challenge,
+        } = poll_until_event(&mut session, timeout)
+        else {
+            panic!("expected challenge")
+        };
+        assert_eq!(attempt_id, attempt);
+        assert_eq!(challenge.series, series);
+        assert_eq!(challenge.try_times_left, tries);
+        assert_eq!(challenge.show_last_error, error);
+        if !error {
+            assert!(session.resend_dynamic_password());
+        }
+    }
+    assert!(session.submit_dynamic_password("5678".into()));
+    assert!(
+        matches!(poll_until_event(&mut session, timeout), BishopEvent::AuthVerified{attempt_id, ..} if attempt_id == attempt)
+    );
+    assert!(!session.resend_dynamic_password());
 }
 
 #[test]

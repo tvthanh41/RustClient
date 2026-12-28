@@ -19,6 +19,7 @@ use jx2_protocol::game_login::{GAME_LOGIN_BODY_SIZE, GAME_LOGIN_OPCODE};
 use jx2_protocol::{ProtocolDispatcher, S2cSyncWorld, ServerPacket};
 use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::connect_info::LEGACY_CONNECT_INFO_HASH;
+use jx2_screens::host::LEGACY_DYNAMIC_PASSWORD_HASH;
 use jx2_screens::host::{
     open_legacy_sprite_source, startup_fonts, ScreenHost, WorldBootstrap, LEGACY_CHAT_PANEL_HASH,
 };
@@ -1223,4 +1224,196 @@ fn legacy_login_srd_widgets_remain_hidden() {
         }
     }
     assert!(present_count > 0, "expected SRD widgets present in layout");
+}
+
+#[test]
+fn dynamic_password_screen_opens_clears_default_input_and_cancel_returns_to_login() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("skipping: legacy client data dir not found at {REAL_CLIENT_DIR}");
+        return;
+    };
+    let source = open_legacy_sprite_source(&data_dir)
+        .expect("open_legacy_sprite_source")
+        .expect("legacy PAKs present");
+    let fonts = startup_fonts().expect("startup_fonts");
+    let metrics = FontMetrics::new(&fonts);
+
+    let rt = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let bishop_addr = rt.block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            send_bishop_handshake(&mut stream).await.unwrap();
+            read_login_request(&mut stream).await;
+            let challenge = [0x8a, 1, 2, 0, 0, 0, 0, b'1', b'2', 0];
+            stream
+                .write_all(&encode_frame(FramerMode::Standard4, None, &challenge).unwrap())
+                .await
+                .unwrap();
+            let (reader, mut writer) = stream.into_split();
+            let mut reader = FramedReader::new(reader, FramerMode::WithIdentify4, 65535);
+            let resend = reader.read_packet().await.unwrap();
+            assert_eq!(&resend[..], &[0x5d]);
+            let refreshed = [0x8a, 0, 1, 0, 0, 0, 0, b'3', b'4', 0];
+            writer
+                .write_all(&encode_frame(FramerMode::Standard4, None, &refreshed).unwrap())
+                .await
+                .unwrap();
+            let submit = reader.read_packet().await.unwrap();
+            assert_eq!(&submit[..7], b"\x5e345678");
+            writer
+                .write_all(&encode_frame(FramerMode::Standard4, None, &challenge).unwrap())
+                .await
+                .unwrap();
+            let _ = reader.read_packet().await;
+        });
+        addr
+    });
+    let realms = vec![RealmEntry {
+        id: "r1".to_string(),
+        name: "TestRealm 1".to_string(),
+        addr: ServerEndpoint::from(bishop_addr),
+    }];
+
+    let mut host = ScreenHost::with_login_and_paks((800, 600), realms, None, source)
+        .expect("with_login_and_paks");
+    let mut now_ms = 100u32;
+
+    click_widget(
+        &mut host,
+        LEGACY_REALM_SELECT_HASH,
+        "Login",
+        &mut now_ms,
+        &metrics,
+    );
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Account",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "tester", &mut now_ms, &metrics);
+    click_widget(
+        &mut host,
+        LEGACY_LOGIN_HASH,
+        "Password",
+        &mut now_ms,
+        &metrics,
+    );
+    type_ascii(&mut host, "secret123", &mut now_ms, &metrics);
+    click_widget(&mut host, LEGACY_LOGIN_HASH, "Login", &mut now_ms, &metrics);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !has_screen(&host, LEGACY_DYNAMIC_PASSWORD_HASH) {
+        now_ms = now_ms.saturating_add(16);
+        host.tick(now_ms);
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for LEGACY_DYNAMIC_PASSWORD_HASH"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_DYNAMIC_PASSWORD_HASH)
+        .unwrap();
+    let widget = |name: &str| screen.tree.widget(screen.tree.find(name).unwrap()).unwrap();
+    assert!(!has_screen(&host, LEGACY_CONNECT_INFO_HASH));
+    assert_eq!(screen.edit_value(screen.tree.find("Input").unwrap()), "");
+    assert_eq!(widget("Input").props.get_text("$Text").as_deref(), Some(""));
+    let layout = host
+        .shell()
+        .loader()
+        .by_hash(LEGACY_DYNAMIC_PASSWORD_HASH)
+        .unwrap();
+    let template = |name: &str| {
+        layout
+            .section(name)
+            .unwrap()
+            .get_text("$Text")
+            .unwrap()
+            .into_owned()
+    };
+    let series_template = template("Series");
+    let tries_template = template("TryTimes");
+    assert!(series_template.contains("%s") && series_template != "%s");
+    assert!(tries_template.contains("%d") && tries_template != "%d");
+    let assert_prompts = |screen: &jx2_ui::shell::OpenScreen, series: &str, tries: &str| {
+        for (name, expected) in [
+            ("Series", series_template.replace("%s", series)),
+            ("TryTimes", tries_template.replace("%d", tries)),
+        ] {
+            let label = screen.tree.widget(screen.tree.find(name).unwrap()).unwrap();
+            assert_eq!(label.props.get_text("$Text").unwrap(), expected, "{name}");
+        }
+    };
+    assert_prompts(screen, "12", "2");
+    for name in ["LastError", "Description", "Confirm", "ReSend", "Cancel"] {
+        assert!(!widget(name).flags.contains(WidgetFlags::HIDDEN));
+    }
+    for (action, series, tries, hidden) in
+        [("ReSend", "34", "1", true), ("Confirm", "12", "2", false)]
+    {
+        if action == "Confirm" {
+            type_ascii(&mut host, "5678", &mut now_ms, &metrics);
+        }
+        click_widget(
+            &mut host,
+            LEGACY_DYNAMIC_PASSWORD_HASH,
+            action,
+            &mut now_ms,
+            &metrics,
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            now_ms += 16;
+            host.tick(now_ms);
+            if let Some(screen) = host
+                .shell()
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_DYNAMIC_PASSWORD_HASH)
+            {
+                let widget =
+                    |name: &str| screen.tree.widget(screen.tree.find(name).unwrap()).unwrap();
+                if widget("Series")
+                    .props
+                    .get_text("$Text")
+                    .unwrap()
+                    .contains(series)
+                {
+                    assert_prompts(screen, series, tries);
+                    assert_eq!(
+                        widget("LastError").flags.contains(WidgetFlags::HIDDEN),
+                        hidden
+                    );
+                    assert_eq!(screen.edit_value(screen.tree.find("Input").unwrap()), "");
+                    break;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "challenge missing after {action}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    click_widget(
+        &mut host,
+        LEGACY_DYNAMIC_PASSWORD_HASH,
+        "Cancel",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(!has_screen(&host, LEGACY_DYNAMIC_PASSWORD_HASH));
+    assert!(has_screen(&host, LEGACY_LOGIN_HASH));
 }
