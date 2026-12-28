@@ -25,6 +25,9 @@ pub const DYN_CHANNEL_MAX_BYTES: usize = C2sExtendChat::MAX_SIZE - 11;
 pub const DEFAULT_MAX_HISTORY: usize = 200;
 pub const DEFAULT_SEND_INTERVAL_MS: u32 = 1000;
 pub const CHAT_COST_INI_PATH: &str = r"\settings\player\chat_cost.ini";
+pub const CHAT_PANEL_LEFT_INI_PATH: &str = r"\ui\第三版\消息集合面板_左.ini";
+pub const CHAT_PANEL_LEFT_INI_HASH: u32 = 0x181b_ce67;
+pub const CHAT_READONLY_INTERVAL_MS: u32 = 1_000_000_000;
 
 const TARGET_MAX_BYTES: usize = 31;
 const MAX_RECENT_WHISPERS: usize = 10;
@@ -132,6 +135,7 @@ pub struct ChatStore {
     cost_table: ChatCostTable,
     banned_channels: Vec<String>,
     private_msg_mode: bool,
+    channel_intervals: HashMap<ChatChannelKind, Option<u32>>,
 }
 
 impl ChatStore {
@@ -173,6 +177,57 @@ impl ChatStore {
 
     pub fn load_cost_table(&mut self, bytes: &[u8]) {
         self.cost_table = ChatCostTable::parse(bytes);
+    }
+
+    /// Parses `SendMsgInterval=<ms>` per channel section from `\ui\第三版\消息集合面板_左.ini`.
+    /// Values `>= CHAT_READONLY_INTERVAL_MS` (`1_000_000_000`, e.g. `[Thành]`) mark the channel read-only (`None`).
+    pub fn load_channel_intervals(&mut self, bytes: &[u8]) {
+        self.channel_intervals.clear();
+        let mut current: Option<ChatChannelKind> = None;
+        for raw_line in bytes.split(|&b| b == b'\n') {
+            let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+            let decoded = jx2_data::tcvn3_to_utf8(line);
+            let text = decoded.split("//").next().unwrap_or("").trim();
+            if text.is_empty() || text.starts_with(';') {
+                continue;
+            }
+            if let Some(sec) = text.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                current = match sec.trim() {
+                    "Gần" => Some(ChatChannelKind::Nearby),
+                    "Tổ" => Some(ChatChannelKind::Team),
+                    "Thế giới" => Some(ChatChannelKind::World),
+                    "Môn" => Some(ChatChannelKind::Faction),
+                    "Hệ thống" => Some(ChatChannelKind::Gm),
+                    "Thành" => Some(ChatChannelKind::City),
+                    "Bang" => Some(ChatChannelKind::Tong),
+                    "Liên minh bang hội" => Some(ChatChannelKind::TongUnion),
+                    "Mặc định" => Some(ChatChannelKind::Dynamic),
+                    _ => None,
+                };
+                continue;
+            }
+            let (Some(kind), Some((k, v))) = (current, text.split_once('=')) else {
+                continue;
+            };
+            if k.trim().eq_ignore_ascii_case("SendMsgInterval") {
+                if let Ok(ms) = v.trim().parse::<u32>() {
+                    let effective = if ms >= CHAT_READONLY_INTERVAL_MS {
+                        None
+                    } else {
+                        Some(ms)
+                    };
+                    self.channel_intervals.insert(kind, effective);
+                }
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn effective_send_interval_ms(&self, kind: ChatChannelKind) -> Option<u32> {
+        self.channel_intervals
+            .get(&kind)
+            .copied()
+            .unwrap_or_else(|| kind.send_interval_ms())
     }
 
     #[must_use]
@@ -586,9 +641,8 @@ impl ChatStore {
                 if encoded.len() > max_bytes {
                     return Err(ChatSendError::MessageTooLong { max_bytes });
                 }
-                let interval_ms = entry
-                    .kind
-                    .send_interval_ms()
+                let interval_ms = self
+                    .effective_send_interval_ms(entry.kind)
                     .ok_or(ChatSendError::ChannelReadOnly)?;
                 self.check_rate_limit(*channel_id, now_ms, interval_ms)?;
                 self.last_sent_ms.insert(*channel_id, now_ms);
@@ -686,7 +740,6 @@ impl ChatStore {
 fn validate_channel_policy(kind: ChatChannelKind, text: &str) -> Result<(), ChatSendError> {
     let trimmed = text.trim_start();
     match kind {
-        ChatChannelKind::City => Err(ChatSendError::ChannelReadOnly),
         ChatChannelKind::Gm => {
             let has_prefix = trimmed.starts_with('?')
                 || trimmed
