@@ -224,20 +224,23 @@ use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::PhysicalKey;
 pub use world_huds::{
     bind_legacy_gather_progress_widgets, bind_legacy_interactive_bar_widgets,
-    bind_legacy_news_message_widgets, bind_legacy_system_status_widgets,
-    draw_gather_progress_overlay, draw_interactive_bar_overlay, interactive_bar_show_counter,
-    prepare_legacy_gather_progress_layout, prepare_legacy_interactive_bar_layout,
-    prepare_legacy_news_message_layout, prepare_legacy_system_status_layout,
+    bind_legacy_news_message_widgets, bind_legacy_sys_msg_centre_widgets,
+    bind_legacy_system_status_widgets, draw_gather_progress_overlay, draw_interactive_bar_overlay,
+    interactive_bar_show_counter, prepare_legacy_gather_progress_layout,
+    prepare_legacy_interactive_bar_layout, prepare_legacy_news_message_layout,
+    prepare_legacy_sys_msg_centre_layout, prepare_legacy_system_status_layout,
     sync_interactive_bar_battlefield_button, sync_interactive_bar_life_energy,
-    sync_news_message_hud, sync_system_status_hud, LEGACY_ANTI_ENTHRALLMENT_HASH,
+    sync_news_message_hud, sync_sys_msg_centre_hud, sync_system_status_hud, sys_msg_slot_at_point,
+    SysMsgCategory, SysMsgCentreState, SysMsgEntry, LEGACY_ANTI_ENTHRALLMENT_HASH,
     LEGACY_CARRY_ALERT_HASH, LEGACY_COMPOSE_PROGRESS_HASH, LEGACY_DEFAULT_MESSAGE_HASH,
     LEGACY_EQUIP_REPAIR_ALERT_HASH, LEGACY_GATHER_PROGRESS_HASH, LEGACY_INTERACTIVE_BAR_HASH,
     LEGACY_NEWS_MESSAGE_HASH, LEGACY_NOTICE_FUNC_ZONE_HASH, LEGACY_SYSTEM_STATUS_HASH,
-    SCRIPT_INTERACTIVE_ADD_FRIEND, SCRIPT_INTERACTIVE_BATTLEFIELD, SCRIPT_INTERACTIVE_DAILY_GUIDE,
-    SCRIPT_INTERACTIVE_EXPAND, SCRIPT_INTERACTIVE_FOLLOW, SCRIPT_INTERACTIVE_HELP,
-    SCRIPT_INTERACTIVE_PARTY, SCRIPT_INTERACTIVE_STALL, SCRIPT_INTERACTIVE_STATE_CHESS,
-    SCRIPT_INTERACTIVE_TRADE, SCRIPT_INTERACTIVE_UNEXPAND, SCRIPT_INTERACTIVE_VIEW_EQUIP,
-    SCRIPT_INTERACTIVE_WHISPER,
+    LEGACY_SYS_MSG_CENTRE_HASH, SCRIPT_INTERACTIVE_ADD_FRIEND, SCRIPT_INTERACTIVE_BATTLEFIELD,
+    SCRIPT_INTERACTIVE_DAILY_GUIDE, SCRIPT_INTERACTIVE_EXPAND, SCRIPT_INTERACTIVE_FOLLOW,
+    SCRIPT_INTERACTIVE_HELP, SCRIPT_INTERACTIVE_PARTY, SCRIPT_INTERACTIVE_STALL,
+    SCRIPT_INTERACTIVE_STATE_CHESS, SCRIPT_INTERACTIVE_TRADE, SCRIPT_INTERACTIVE_UNEXPAND,
+    SCRIPT_INTERACTIVE_VIEW_EQUIP, SCRIPT_INTERACTIVE_WHISPER, SYS_MSG_EXPIRY_MS,
+    SYS_MSG_SLOT_COUNT,
 };
 
 pub const STARTUP_HASH: u32 = 0x4A58_3501;
@@ -852,6 +855,7 @@ struct AntiPlugState {
 }
 
 struct WorldItems {
+    sys_msg_centre: SysMsgCentreState,
     anti_plug: Option<AntiPlugState>,
     session: GameSession,
     controller: ItemScreenController,
@@ -1353,6 +1357,23 @@ fn try_reissue_left_hold_move(
     }
 }
 
+fn visible_sys_msg_slot(shell: &DawnUiShell, point: PointI) -> Option<usize> {
+    let screen = shell
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_SYS_MSG_CENTRE_HASH)?;
+    let slot = sys_msg_slot_at_point(screen, point)?;
+    if shell.has_modal()
+        || shell
+            .screens()
+            .iter()
+            .any(|s| s.layer != ScreenLayer::Hud && s.tree.hit_test(point).is_some())
+    {
+        return None;
+    }
+    Some(slot)
+}
+
 fn is_persistent_world_hud(hash: u32) -> bool {
     chat::is_chat_panel_hash(hash)
         || matches!(
@@ -1371,6 +1392,7 @@ fn is_persistent_world_hud(hash: u32) -> bool {
                 | world_huds::LEGACY_COMPOSE_PROGRESS_HASH
                 | world_huds::LEGACY_NOTICE_FUNC_ZONE_HASH
                 | world_huds::LEGACY_NEWS_MESSAGE_HASH
+                | world_huds::LEGACY_SYS_MSG_CENTRE_HASH
                 | ib_shop::LEGACY_IB_MAIN_BUTTON_HASH
                 | LEGACY_LOADING_HASH
         )
@@ -1657,6 +1679,10 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
         world_huds::prepare_legacy_notice_func_zone_layout(&mut notice_func_zone);
         docs.push(notice_func_zone);
     }
+    if let Some(mut centre) = load_optional_layout(archives, LEGACY_SYS_MSG_CENTRE_HASH) {
+        prepare_legacy_sys_msg_centre_layout(&mut centre);
+        docs.push(centre);
+    }
     if let Some(mut news_message) =
         load_optional_layout(archives, world_huds::LEGACY_NEWS_MESSAGE_HASH)
     {
@@ -1756,6 +1782,7 @@ fn bind_legacy_world_screen(
     world_huds::bind_legacy_compose_progress_widgets(screen);
     world_huds::bind_legacy_notice_func_zone_widgets(screen);
     world_huds::bind_legacy_news_message_widgets(screen);
+    bind_legacy_sys_msg_centre_widgets(screen);
     guild::bind_legacy_guild_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     trade::bind_legacy_trade_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     stall::bind_legacy_stall_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
@@ -1865,6 +1892,7 @@ fn ensure_quickbar_open(
     ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_COMPOSE_PROGRESS_HASH);
     ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_NOTICE_FUNC_ZONE_HASH);
     ensure_persistent_hud_open(shell, pak_source, world_huds::LEGACY_NEWS_MESSAGE_HASH);
+    ensure_persistent_hud_open(shell, pak_source, LEGACY_SYS_MSG_CENTRE_HASH);
     if let Some(hud) = shell
         .screens_mut()
         .iter_mut()
@@ -4586,6 +4614,7 @@ impl ScreenHost {
             ..Default::default()
         };
         self.world = Some(WorldItems {
+            sys_msg_centre: SysMsgCentreState::default(),
             anti_plug: None,
             session,
             controller,
@@ -5140,6 +5169,90 @@ impl ScreenHost {
                 Some((cur, max, label)) => self.set_compose_progress(cur, max, &label),
                 None => self.set_compose_progress(0, 0, ""),
             }
+        }
+    }
+
+    pub fn push_sys_msg(
+        &mut self,
+        category: SysMsgCategory,
+        dedup_key: u64,
+        preview_text: impl Into<String>,
+        now_ms: u32,
+    ) -> bool {
+        let Some(world) = self.world.as_mut() else {
+            return false;
+        };
+        let pushed = world
+            .sys_msg_centre
+            .push(category, dedup_key, preview_text, now_ms);
+        if !pushed {
+            return false;
+        }
+        if let Some(s) = self
+            .shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_SYS_MSG_CENTRE_HASH)
+        {
+            sync_sys_msg_centre_hud(s, &world.sys_msg_centre);
+        }
+        true
+    }
+
+    fn sync_sys_msg_centre(&mut self, now_ms: u32) {
+        let (party_inv, trade_inv) = {
+            let Some(world) = self.world.as_mut() else {
+                return;
+            };
+            world.sys_msg_centre.expire(now_ms);
+            let p = world
+                .session
+                .party_view()
+                .pending_invites
+                .first()
+                .map(|i| (i.dw_id, i.name.clone()));
+            let t = match world.session.trade_view().stage {
+                TradeStage::InvitePrompt {
+                    requester_dw_id,
+                    requester_name,
+                } => Some((requester_dw_id, requester_name)),
+                _ => None,
+            };
+            world.sys_msg_centre.retain_live_source(
+                SysMsgCategory::PartyInvite,
+                p.as_ref().map(|(id, _)| u64::from(*id)),
+            );
+            world.sys_msg_centre.retain_live_source(
+                SysMsgCategory::TradeInvite,
+                t.as_ref().map(|(id, _)| u64::from(*id)),
+            );
+            (p, t)
+        };
+        if let Some((id, name)) = party_inv {
+            self.push_sys_msg(
+                SysMsgCategory::PartyInvite,
+                u64::from(id),
+                format!("Party invite: {name}"),
+                now_ms,
+            );
+        }
+        if let Some((id, name)) = trade_inv {
+            self.push_sys_msg(
+                SysMsgCategory::TradeInvite,
+                u64::from(id),
+                format!("Trade invite: {name}"),
+                now_ms,
+            );
+        }
+        // TODO(FEAT-15-30-03): wire FriendRequest (FriendListStore incoming queue) and LevelUp (TASK-15-28-01 banked level-up).
+        if let (Some(w), Some(s)) = (
+            self.world.as_ref(),
+            self.shell
+                .screens_mut()
+                .iter_mut()
+                .find(|s| s.hash == LEGACY_SYS_MSG_CENTRE_HASH),
+        ) {
+            sync_sys_msg_centre_hud(s, &w.sys_msg_centre);
         }
     }
 
@@ -6057,6 +6170,61 @@ impl ScreenHost {
                                 ..ShellResult::default()
                             };
                         }
+                    }
+                }
+            }
+        }
+        if let InputEvent::MouseDown {
+            button: button @ (MouseButton::Left | MouseButton::Right),
+            logical,
+        } = event
+        {
+            if !self.shell.has_modal() {
+                let pointer = PointI::from(*logical);
+                let hit_slot = visible_sys_msg_slot(&self.shell, pointer);
+                if let (Some(slot), Some(world)) = (hit_slot, self.world.as_mut()) {
+                    if let Some(entry) = world.sys_msg_centre.dismiss_slot(slot) {
+                        if let Some(s) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == world_huds::LEGACY_SYS_MSG_CENTRE_HASH)
+                        {
+                            world_huds::sync_sys_msg_centre_hud(s, &world.sys_msg_centre);
+                        }
+                        if *button == MouseButton::Left {
+                            match entry.category {
+                                world_huds::SysMsgCategory::PartyInvite => {
+                                    let _ = open_preferred_world_screen(
+                                        &mut self.shell,
+                                        self.pak_source.as_ref(),
+                                        self.audio.as_ref(),
+                                        party::LEGACY_PARTY_PANEL_HASH,
+                                        party::PARTY_PANEL_HASH,
+                                        false,
+                                    );
+                                    let party_view = world.session.party_view();
+                                    party::sync_legacy_party_widgets(&mut self.shell, &party_view);
+                                }
+                                world_huds::SysMsgCategory::TradeInvite => {
+                                    world.trade_ui.dismissed_screen_hash = None;
+                                    sync_trade_panels_inner(
+                                        &mut self.shell,
+                                        self.pak_source.as_ref(),
+                                        self.audio.as_ref(),
+                                        world,
+                                        self.game_transport.is_connected(),
+                                    );
+                                }
+                                // TODO(FEAT-15-30-03): FriendRequest / LevelUp / QuestNotice / GuildNotice / Other confirm hooks.
+                                _ => {}
+                            }
+                        }
+                        return ShellResult {
+                            consumed: true,
+                            redraw: true,
+                            ..ShellResult::default()
+                        };
                     }
                 }
             }
@@ -10513,6 +10681,19 @@ impl ScreenHost {
                         result.redraw = true;
                     }
                     let pointer = PointI::from(*logical);
+                    let sys_msg_hit = visible_sys_msg_slot(&self.shell, pointer);
+                    if world.sys_msg_centre.set_hovered_slot(sys_msg_hit) {
+                        if let Some(s) = self
+                            .shell
+                            .screens_mut()
+                            .iter_mut()
+                            .find(|s| s.hash == world_huds::LEGACY_SYS_MSG_CENTRE_HASH)
+                        {
+                            world_huds::sync_sys_msg_centre_hud(s, &world.sys_msg_centre);
+                        }
+                        result.redraw = true;
+                    }
+
                     let next_panel_item_hover =
                         resolve_hovered_panel_item(&self.shell, world, pointer).map(|(k, _)| k);
                     if world
@@ -14631,6 +14812,7 @@ impl ScreenHost {
             self.drain_and_apply_do_script_actions(now_ms);
             self.sync_legacy_party_hud_visibility();
             self.sync_f3_preview_state();
+            self.sync_sys_msg_centre(now_ms);
             self.apply_compose_progress_update(compose_progress_update);
 
             if self.game_transport.is_connected() {
