@@ -604,6 +604,7 @@ pub enum ParityS2cEvent {
     OpenIbShop(S2cOpenIbShopSync),
     MomentumChanged(u32),
     FriendRelationSync(Box<S2cFriendRelationSync>),
+    MailOperation(Box<jx2_protocol::S2cMailOperation>),
 }
 
 /// Extension hooks exposing server clock state, parity S2C queues, and Stage 1 C2S senders.
@@ -814,6 +815,7 @@ pub struct GameSession {
     string_resources: StringResourceTable,
     news_marquee: NewsMarqueeState,
     friends: jx2_social::FriendListStore,
+    mail: jx2_social::MailStore,
     master_prentice: Option<MasterPrenticeState>,
     master_prentice_sync_requested: bool,
     master_prentice_epoch: u64,
@@ -914,6 +916,7 @@ impl GameSession {
             string_resources: StringResourceTable::default(),
             news_marquee: NewsMarqueeState::default(),
             friends: jx2_social::FriendListStore::new(),
+            mail: jx2_social::MailStore::new(),
             master_prentice: None,
             master_prentice_sync_requested: false,
             master_prentice_epoch: 0,
@@ -1019,6 +1022,7 @@ impl GameSession {
         self.ib_shop_catalog = ib_shop_catalog;
         self.string_resources = StringResourceTable::from_vfs_optional(vfs);
         self.configure_pet_templates_from_vfs(vfs);
+        self.configure_social_tables_from_vfs(vfs);
         self.configure_guild_totem_catalog_from_vfs(vfs);
         self.configure_progression(vfs);
         self.clear_queued_item_packets();
@@ -3695,6 +3699,50 @@ impl GameSession {
         self.chat.set_banned_channels(channels);
     }
 
+    pub fn ban_chat_channel(&mut self, channel: &str) {
+        self.chat.ban_channel(channel);
+    }
+
+    pub fn set_banned_chat_channels(&mut self, channels: &[String]) {
+        self.chat.set_banned_channels(channels);
+    }
+
+    pub fn load_chat_sent_filter(&mut self, bytes: &[u8]) {
+        self.chat.load_sent_filter(bytes);
+    }
+
+    pub fn load_chat_cost_table(&mut self, bytes: &[u8]) {
+        self.chat.load_cost_table(bytes);
+    }
+
+    pub fn load_chat_channel_intervals(&mut self, bytes: &[u8]) {
+        self.chat.load_channel_intervals(bytes);
+    }
+
+    #[must_use]
+    pub fn social_summary(&self) -> jx2_social::SocialSummaryView {
+        self.chat.social_summary(&self.friends, &self.mail)
+    }
+
+    #[must_use]
+    pub fn mail_view(&self) -> jx2_social::MailPanelView {
+        self.mail.view()
+    }
+
+    pub fn select_mail(&mut self, guid: Option<u64>) {
+        self.mail.select_mail(guid);
+    }
+
+    pub fn prepare_mail_action(
+        &mut self,
+        req: &jx2_social::MailActionRequest,
+    ) -> Result<(), jx2_social::MailActionError> {
+        let actor_name = self.local_player_name().unwrap_or("").to_owned();
+        let pkt = self.mail.prepare_client_packet(req, &actor_name)?;
+        self.outbound_packets.push(pkt);
+        Ok(())
+    }
+
     /// Returns currently banned channel names stored on `ChatStore`.
     #[must_use]
     pub fn banned_channels(&self) -> &[String] {
@@ -3730,9 +3778,33 @@ impl GameSession {
         req: &jx2_social::ChatSendRequest,
         now_ms: u32,
     ) -> Result<(), jx2_social::ChatSendError> {
-        let pkt = self.chat.prepare_send(req, now_ms)?;
+        let vitals = self.local_chat_vitals();
+        let pkt = self.chat.prepare_send_with_cost(req, now_ms, vitals)?;
         self.outbound_packets.push(pkt);
         Ok(())
+    }
+
+    fn local_chat_vitals(&self) -> Option<jx2_social::ChatPlayerVitals> {
+        let entity = self
+            .sim
+            .world
+            .local_player
+            .and_then(|key| self.sim.world.get(key))?;
+        let pct = |cur: Option<i32>, max: Option<i32>| -> u8 {
+            match (cur, max) {
+                (Some(c), Some(m)) if m > 0 => {
+                    ((c.max(0) as u64).saturating_mul(100) / (m as u64)).min(100) as u8
+                }
+                _ => 100,
+            }
+        };
+        let vs = &entity.vital_sync;
+        Some(jx2_social::ChatPlayerVitals {
+            level: u32::from(entity.level),
+            money: u32::try_from(self.silver.bag_silver().max(0)).unwrap_or(u32::MAX),
+            mana_percent: pct(vs.mana, vs.max_mana),
+            stamina_percent: pct(vs.stamina.map(i32::from), vs.max_stamina.map(i32::from)),
+        })
     }
 
     /// Read-only party panel projection combining `WorldState.local_team`, AOI players, and prompts.
@@ -4320,6 +4392,19 @@ impl GameSession {
     /// Loads optional pet template names from `\settings\player\pet\pets.txt`.
     pub fn configure_pet_templates_from_vfs(&mut self, vfs: &jx2_vfs::Vfs) {
         self.pet_templates = PetTemplateTable::from_vfs_optional(vfs);
+    }
+
+    /// Loads optional chat filter, chat cost, and channel interval tables from VFS.
+    pub fn configure_social_tables_from_vfs(&mut self, vfs: &jx2_vfs::Vfs) {
+        if let Ok(bytes) = vfs.read_file(jx2_social::CHAT_SENT_FILTER_PATH) {
+            self.chat.load_sent_filter(&bytes);
+        }
+        if let Ok(bytes) = vfs.read_file(jx2_social::CHAT_COST_INI_PATH) {
+            self.chat.load_cost_table(&bytes);
+        }
+        if let Ok(bytes) = vfs.read_file_by_hash(jx2_social::CHAT_PANEL_LEFT_INI_HASH) {
+            self.chat.load_channel_intervals(&bytes);
+        }
     }
 
     /// Returns `true` once any `S2C 0x3e` relation packet has been processed in this session.
@@ -5910,6 +5995,14 @@ impl GameSession {
                     .push_back(ParityS2cEvent::FriendRelationSync(p.clone()));
                 true
             }
+            ServerPacket::MailOperation(p) => {
+                if let Some(ev) = jx2_social::S2cMailEvent::from_wire(p) {
+                    self.mail.apply_mail_event(&ev);
+                }
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::MailOperation(p.clone()));
+                true
+            }
             ServerPacket::MasterPrenticeSync(p) => {
                 let local_name = self.local_player_name().map(str::to_owned);
                 let state = self
@@ -6451,6 +6544,7 @@ impl GameSession {
                 self.chat.clear();
                 self.news_marquee.reset();
                 self.friends.clear();
+                self.mail.clear();
                 self.clear_master_prentice();
                 self.party.reset();
                 self.guild.reset();

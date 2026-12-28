@@ -126,3 +126,15 @@ Live PAK extraction (`cargo run -q -p jx2-vfs --bin pak_hash_audit -- "D:\Games\
    - `pak_hash_audit` against shipped `package.ini` returns `0x84453009 missing`. Linear scan of all `data/*.pak` shows `0x84453009` exists only in unmounted `settings.pak` (2,180 B, 60 data rows) and `shiina.pak` (2,178 B, 60 data rows). `EmoteCatalog` consumers must tolerate `emotion_actions` being empty when only `package.ini` archives are mounted.
    - All other §4.1 emote tables (`0x02a39b43` `update_c.pak` 10,810 B shadowing `ui.pak` 10,639 B; `0x5f81df5e` `ui.pak` 1,093 B; `0xca5da844` `ui.pak` 26,504 B) and `KUiFaceSelector` (`0xd210026c`, `ui.pak`, 831 B: `[wndMain]` `290,432,277,106`, `ColumnCount=11, Row=4, BtnWidth=20, BtnHeight=20, IndentH=9, IndentV=7, Interval=4, ShowPicCount=84`, `[Obj]` `6,4,20,20`, paging buttons `[btnJianTouShang]` `223,76,26,26` and `[btnJianTouXia]` `245,76,26,26` overlapping by 4 px and over row 3 cols 9–10) are present and readable via `package.ini`.
 
+---
+
+## Addendum 2026-12-28 — TASK-17-12-02 Implementation Notes
+
+Non-critical implementation decisions recorded during `TASK-17-12-02`:
+
+1. **`CHAT_PANEL_LEFT_INI_HASH` (`0x181bce67`) vs historical filename label:** GBK byte hashing (`hash_bytes` over CP936) confirms `0x181bce67` is the PAK hash of `\ui\第三版\消息集合面板_左.ini` (whereas `\ui\第三版\消息集合面板_右.ini` hashes to `0xd0d93fcd`); earlier evidence docs (`chat-commands-itemlinks-and-news.md` §1.2, §3.2 above) labeled `0x181bce67` as `_右.ini`, but the left-panel INI hash `0x181bce67` does carry the verified `[Gần]..[Mặc định]` sections and `SendMsgInterval` values in §1.2.
+2. **`load_channel_intervals` comment handling:** In addition to `//` inline comments, lines starting with `;` are skipped as INI comments.
+3. **Live vitals mana recovery in `request_chat_send` tests:** Local mana (`entity.vital_sync.mana`) is updated via `S2C 0x34` (`NpcTagValueSync`) tag `0x17` rather than `S2C 0x32` (`PlayerAttrSync`), which drives cooldown/skill attributes; the `InsufficientMana` allowed-path test feeds `NpcTagValueSync { npc_id, pairs: [(0x17, 800)] }`.
+4. **`cargo fmt --all -- --check` environment limit (Windows `os error 206`):** On this Windows workspace, `cargo fmt --all -- --check` fails to invoke `rustfmt` with `The filename or extension is too long. (os error 206)` due to workspace-wide crate argument length. Scoped `cargo fmt -p jx2-social -p jx2-app -- --check` passes cleanly with exit code 0.
+
+

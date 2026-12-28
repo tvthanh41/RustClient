@@ -6,13 +6,14 @@ use jx2_protocol::{
 use jx2_social::{
     build_add_friend_relation_packet, build_extended_player_social_packet,
     build_friend_group_batch_packet, build_friend_sync_request_packet,
-    extended_player_social_actions, party_action_for_target, ChatStore, ExtendedPlayerSocialAction,
-    FriendActionError, FriendActionRequest, FriendListStore, MailActionError, MailActionRequest,
-    MailAttachmentItemView, MailBoxKind, MailStore, PartyActionRequest, PartyRoleState,
-    RelationKind, S2cDeleteMailResult, S2cMailBody, S2cMailEvent, S2cMailList, S2cMailListEntry,
-    S2cMailSendResult, S2cNewMailAnnounce, S2cTakeOutAttachmentResult, LABEL_ADD_FRIEND,
-    LABEL_BLACKLIST, LABEL_CANCEL, LABEL_COPY_NAME, LABEL_DUEL, LABEL_FOLLOW, LABEL_GUILD_INVITE,
-    LABEL_INSPECT_STALL, LABEL_PARTY, LABEL_TRADE, LABEL_VIEW_EQUIP, LABEL_WHISPER,
+    extended_player_social_actions, party_action_for_target, ChatChannelKind, ChatSendError,
+    ChatSendRequest, ChatStore, ExtendedPlayerSocialAction, FriendActionError, FriendActionRequest,
+    FriendListStore, MailActionError, MailActionRequest, MailAttachmentItemView, MailBoxKind,
+    MailStore, PartyActionRequest, PartyRoleState, RelationKind, S2cDeleteMailResult, S2cMailBody,
+    S2cMailEvent, S2cMailList, S2cMailListEntry, S2cMailSendResult, S2cNewMailAnnounce,
+    S2cTakeOutAttachmentResult, LABEL_ADD_FRIEND, LABEL_BLACKLIST, LABEL_CANCEL, LABEL_COPY_NAME,
+    LABEL_DUEL, LABEL_FOLLOW, LABEL_GUILD_INVITE, LABEL_INSPECT_STALL, LABEL_PARTY, LABEL_TRADE,
+    LABEL_VIEW_EQUIP, LABEL_WHISPER,
 };
 
 #[test]
@@ -687,4 +688,62 @@ fn extended_player_context_menu_covers_all_11_actions_and_respects_party_role() 
             None
         );
     }
+}
+
+#[test]
+fn chat_panel_ini_overrides_send_intervals_and_readonly_threshold() {
+    let mut store = ChatStore::new();
+    store.apply_chat_channel(&S2cChatChannel::NotifyChannelId {
+        channel_name: "Cận".to_owned(),
+        channel_id: 1,
+        cost: 0,
+        flag: 0,
+    });
+    store.apply_chat_channel(&S2cChatChannel::NotifyChannelId {
+        channel_name: "Thành".to_owned(),
+        channel_id: 5,
+        cost: 0,
+        flag: 0,
+    });
+
+    let ini = jx2_data::utf8_to_tcvn3(
+        "[Gần]\r\nSendMsgInterval=4500\r\n[Thành]\r\nSendMsgInterval=5000\r\n",
+    );
+    store.load_channel_intervals(&ini);
+    assert_eq!(
+        store.effective_send_interval_ms(ChatChannelKind::Nearby),
+        Some(4_500)
+    );
+    assert_eq!(
+        store.effective_send_interval_ms(ChatChannelKind::City),
+        Some(5_000)
+    );
+
+    let city_req = ChatSendRequest::Channel {
+        channel_id: 5,
+        text: "Chao thanh".to_owned(),
+    };
+    assert!(store.prepare_send(&city_req, 10_000).is_ok());
+
+    let nearby_req = ChatSendRequest::Channel {
+        channel_id: 1,
+        text: "Chao gan".to_owned(),
+    };
+    assert!(store.prepare_send(&nearby_req, 10_000).is_ok());
+    assert_eq!(
+        store.prepare_send(&nearby_req, 14_499),
+        Err(ChatSendError::RateLimited { retry_after_ms: 1 })
+    );
+    assert!(store.prepare_send(&nearby_req, 14_500).is_ok());
+
+    let readonly_ini = jx2_data::utf8_to_tcvn3("[Thành]\r\nSendMsgInterval=1000000000\r\n");
+    store.load_channel_intervals(&readonly_ini);
+    assert_eq!(
+        store.effective_send_interval_ms(ChatChannelKind::City),
+        None
+    );
+    assert_eq!(
+        store.prepare_send(&city_req, 20_000),
+        Err(ChatSendError::ChannelReadOnly)
+    );
 }

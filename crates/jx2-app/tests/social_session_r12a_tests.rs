@@ -3,12 +3,13 @@ use std::sync::Arc;
 
 use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
 use jx2_protocol::npc::{PackedNpcPosition, S2cNpcNormalSync};
+use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
     C2sFriendRelation, ClientPacket, ProtocolDispatcher, S2cChatChannel, S2cFriendRelationSync,
-    S2cSyncWorld, ServerPacket,
+    S2cMailOperation, S2cNpcTagValueSync, S2cSyncWorld, ServerPacket,
 };
 use jx2_render::RegionCoord;
-use jx2_social::FriendActionRequest;
+use jx2_social::{ChatSendError, ChatSendRequest, FriendActionRequest, MailActionRequest};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{EntityKey, NpcKind, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 
@@ -187,4 +188,306 @@ fn blacklist_ini_session_roundtrip() {
     let view = restored.chat_view();
     assert_eq!(view.messages.len(), 1);
     assert_eq!(view.messages[0].text, "allowed after reload");
+}
+
+#[test]
+fn mail_operation_s2c_updates_mail_view_and_prepare_mail_action_queues_c2s() {
+    let mut session = session();
+    assert!(!session.mail_view().new_mail_announced);
+
+    let announce = Box::new(S2cMailOperation::NewMailAnnounce {
+        sender: "Lan".to_owned(),
+    });
+    feed(&mut session, &ServerPacket::MailOperation(announce.clone()));
+
+    assert!(session.mail_view().new_mail_announced);
+    assert!(session
+        .drain_parity_s2c_events()
+        .contains(&ParityS2cEvent::MailOperation(announce)));
+
+    session
+        .prepare_mail_action(&MailActionRequest::RequestList { last_guid: 0 })
+        .expect("prepare RequestList");
+    let packets = session.drain_outbound_packets();
+    assert!(matches!(
+        packets.as_slice(),
+        [ClientPacket::MailOperation(op)]
+            if matches!(op.as_ref(), jx2_protocol::C2sMailOperation::Action { sub_cmd: 4, .. })
+    ));
+
+    assert_eq!(session.social_summary().unread_mails, 0);
+}
+
+fn bind_player_with_vitals(
+    session: &mut GameSession,
+    player_id: u32,
+    name: &str,
+    vitals: (u8, u32, u32, u16, i32),
+) {
+    let (level, mana, max_mana, stamina, bag_silver) = vitals;
+    feed(
+        session,
+        &ServerPacket::SyncWorld(S2cSyncWorld {
+            subworld_id: 1,
+            region_id: RegionCoord::new(0, 0).region_id(),
+            weather: 0,
+            reserved: [0; 4],
+        }),
+    );
+    feed(
+        session,
+        &ServerPacket::PlayerNormalSync(Box::new(S2cPlayerNormalSync {
+            player_id,
+            sex: u8::from(RoleSex::Male),
+            figure: 1,
+            level,
+            camp: 2,
+            raw_0b: 0,
+            aux_0c: 0,
+            exp_low: 0,
+            exp_high: 0,
+            stat_15: 0,
+            stat_17: 0,
+            stat_19: 0,
+            stat_1b: 0,
+            stat_1d: 0,
+            field_1f: 1000,
+            life: 1000,
+            field_27: max_mana,
+            mana,
+            field_2f: 0,
+            attr_11_raw: stamina,
+            field_33: 0,
+            map_x: 0,
+            map_y: 0,
+            state_flags: 0x0001,
+            bag_silver,
+            storage_silver: 0,
+            tong_name: String::new(),
+            tong_title: String::new(),
+            tong_field: 0,
+            tong_flag: 0,
+            stall_name: String::new(),
+            name: name.to_owned(),
+            secondary_name: String::new(),
+            feature_flags: 0,
+            player_word_ee: 0,
+            anti_addiction: AntiAddictionState::default(),
+            stat_f9: 0,
+            stat_fd: 0,
+            stat_101: 0,
+            stat_105: 0,
+            stat_109: 0,
+            tong_name_id: 0,
+        })),
+    );
+    let _ = session.drain_outbound_packets();
+}
+
+#[test]
+fn chat_sent_filter_cost_and_ban_gate_request_chat_send() {
+    let mut main_session = session();
+    bind_player_with_vitals(
+        &mut main_session,
+        1001,
+        "Hero",
+        (50, 1000, 1000, 1000, 100_000),
+    );
+
+    feed(
+        &mut main_session,
+        &ServerPacket::ChatChannel(S2cChatChannel::NotifyChannelId {
+            channel_name: "Cận".to_owned(),
+            channel_id: NEARBY_CHANNEL_ID,
+            cost: 0,
+            flag: 0,
+        }),
+    );
+    feed(
+        &mut main_session,
+        &ServerPacket::ChatChannel(S2cChatChannel::NotifyChannelId {
+            channel_name: "WorldCost".to_owned(),
+            channel_id: 9,
+            cost: 2,
+            flag: 0,
+        }),
+    );
+
+    let channel_req = |channel_id: u32, text: &str| ChatSendRequest::Channel {
+        channel_id,
+        text: text.to_owned(),
+    };
+
+    // 1. Sent filter: blocked path + allowed clean path
+    main_session.load_chat_sent_filter(b"badword\r\n");
+    assert_eq!(
+        main_session.request_chat_send(
+            &channel_req(NEARBY_CHANNEL_ID, "has badword inside"),
+            10_000
+        ),
+        Err(ChatSendError::FilteredText)
+    );
+    assert!(main_session.drain_outbound_packets().is_empty());
+    assert_eq!(
+        main_session.request_chat_send(&channel_req(NEARBY_CHANNEL_ID, "clean talk"), 10_000),
+        Ok(())
+    );
+    assert!(matches!(
+        main_session.drain_outbound_packets().as_slice(),
+        [ClientPacket::ExtendChat(_)]
+    ));
+    main_session.load_chat_sent_filter(b"");
+
+    // 2. Cost table tiers on channel 9 (cost = 2)
+    main_session.load_chat_cost_table(
+        b"[2]\r\nLevel=60\r\nMoney=500\r\nManaPercent=50\r\nStaminaPercent=20\r\n",
+    );
+
+    // InsufficientLevel: level 50 < 60 (bind new level via fresh main_session to avoid cooldown)
+    let mut low_level = session();
+    bind_player_with_vitals(
+        &mut low_level,
+        1002,
+        "LowLv",
+        (50, 1000, 1000, 1000, 100_000),
+    );
+    feed(
+        &mut low_level,
+        &ServerPacket::ChatChannel(S2cChatChannel::NotifyChannelId {
+            channel_name: "WorldCost".to_owned(),
+            channel_id: 9,
+            cost: 2,
+            flag: 0,
+        }),
+    );
+    low_level.load_chat_cost_table(
+        b"[2]\r\nLevel=60\r\nMoney=500\r\nManaPercent=50\r\nStaminaPercent=20\r\n",
+    );
+    assert_eq!(
+        low_level.request_chat_send(&channel_req(9, "hi world"), 10_000),
+        Err(ChatSendError::InsufficientLevel { required: 60 })
+    );
+    assert!(low_level.drain_outbound_packets().is_empty());
+    low_level.load_chat_cost_table(b"[2]\r\nLevel=10\r\nMoney=500\r\n");
+    assert_eq!(
+        low_level.request_chat_send(&channel_req(9, "hi world"), 10_000),
+        Ok(())
+    );
+    assert_eq!(low_level.drain_outbound_packets().len(), 1);
+
+    // InsufficientMoney: money 100 < 500
+    let mut poor = session();
+    bind_player_with_vitals(&mut poor, 1003, "Poor", (60, 1000, 1000, 1000, 100));
+    feed(
+        &mut poor,
+        &ServerPacket::ChatChannel(S2cChatChannel::NotifyChannelId {
+            channel_name: "WorldCost".to_owned(),
+            channel_id: 9,
+            cost: 2,
+            flag: 0,
+        }),
+    );
+    poor.load_chat_cost_table(b"[2]\r\nLevel=10\r\nMoney=500\r\n");
+    assert_eq!(
+        poor.request_chat_send(&channel_req(9, "hi world"), 10_000),
+        Err(ChatSendError::InsufficientMoney { required: 500 })
+    );
+    assert!(poor.drain_outbound_packets().is_empty());
+    feed(
+        &mut poor,
+        &ServerPacket::BagSilverSync(jx2_protocol::S2cBagSilverSync {
+            new_bag_silver: 5_000,
+        }),
+    );
+    assert_eq!(
+        poor.request_chat_send(&channel_req(9, "hi world"), 10_000),
+        Ok(())
+    );
+    assert_eq!(poor.drain_outbound_packets().len(), 1);
+
+    // InsufficientMana: mana 200/1000 = 20% < 50%
+    let mut low_mana = session();
+    bind_player_with_vitals(&mut low_mana, 1004, "LowMp", (60, 200, 1000, 1000, 100_000));
+    feed(
+        &mut low_mana,
+        &ServerPacket::ChatChannel(S2cChatChannel::NotifyChannelId {
+            channel_name: "WorldCost".to_owned(),
+            channel_id: 9,
+            cost: 2,
+            flag: 0,
+        }),
+    );
+    low_mana.load_chat_cost_table(
+        b"[2]\r\nLevel=10\r\nMoney=0\r\nManaPercent=50\r\nStaminaPercent=20\r\n",
+    );
+    assert_eq!(
+        low_mana.request_chat_send(&channel_req(9, "hi world"), 10_000),
+        Err(ChatSendError::InsufficientMana {
+            required_percent: 50
+        })
+    );
+    assert!(low_mana.drain_outbound_packets().is_empty());
+    feed(
+        &mut low_mana,
+        &ServerPacket::NpcTagValueSync(S2cNpcTagValueSync {
+            npc_id: 1004,
+            pairs: vec![(0x17, 800)],
+        }),
+    );
+    assert_eq!(
+        low_mana.request_chat_send(&channel_req(9, "hi world"), 10_000),
+        Ok(())
+    );
+    assert_eq!(low_mana.drain_outbound_packets().len(), 1);
+
+    // ChannelBanned: blocked via ban_chat_channel + set_banned_chat_channels, then unbanned
+    main_session.ban_chat_channel("Cận");
+    assert_eq!(
+        main_session.request_chat_send(&channel_req(NEARBY_CHANNEL_ID, "banned check"), 20_000),
+        Err(ChatSendError::ChannelBanned)
+    );
+    assert!(main_session.drain_outbound_packets().is_empty());
+
+    main_session.set_banned_chat_channels(&[]);
+    assert_eq!(
+        main_session.request_chat_send(
+            &channel_req(NEARBY_CHANNEL_ID, "allowed after unban"),
+            20_000
+        ),
+        Ok(())
+    );
+    let unbanned_packets = main_session.drain_outbound_packets();
+    assert!(matches!(
+        unbanned_packets.as_slice(),
+        [ClientPacket::ExtendChat(
+            jx2_protocol::C2sExtendChat::ChannelSay {
+                channel_id: NEARBY_CHANNEL_ID,
+                ..
+            }
+        )]
+    ));
+
+    main_session.set_banned_chat_channels(&["Cận".to_owned()]);
+    assert_eq!(
+        main_session.request_chat_send(&channel_req(NEARBY_CHANNEL_ID, "banned again"), 30_000),
+        Err(ChatSendError::ChannelBanned)
+    );
+    main_session.set_banned_chat_channels(&[]);
+
+    // Channel interval override via load_chat_channel_intervals
+    main_session
+        .load_chat_channel_intervals(&jx2_data::utf8_to_tcvn3("[Gần]\r\nSendMsgInterval=500\r\n"));
+    assert_eq!(
+        main_session.request_chat_send(&channel_req(NEARBY_CHANNEL_ID, "interval msg"), 40_000),
+        Ok(())
+    );
+    assert_eq!(main_session.drain_outbound_packets().len(), 1);
+    assert_eq!(
+        main_session.request_chat_send(&channel_req(NEARBY_CHANNEL_ID, "too fast"), 40_499),
+        Err(ChatSendError::RateLimited { retry_after_ms: 1 })
+    );
+    assert_eq!(
+        main_session.request_chat_send(&channel_req(NEARBY_CHANNEL_ID, "interval ok"), 40_500),
+        Ok(())
+    );
 }
