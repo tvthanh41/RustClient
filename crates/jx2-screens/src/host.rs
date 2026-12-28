@@ -49,11 +49,12 @@ use crate::game_transport::{GameServerTransport, GameTransportEvent};
 use crate::loading::{KUiLoadingState, LEGACY_LOADING_HASH};
 use crate::login::{
     bind_legacy_login_bg_widgets, bind_legacy_login_widgets, bind_legacy_realm_select_widgets,
-    is_login_hash, is_realm_select_hash, login_layout, select_legacy_login_bg,
-    server_list_page_size, LoginScreen, RealmClickOutcome, SubmitAttempt, LEGACY_LOGIN_BG_HASH,
-    LEGACY_LOGIN_HASH, LEGACY_REALM_SELECT_HASH, LOGIN_SCREEN_HASH, SCRIPT_LOGIN_CANCEL,
-    SCRIPT_LOGIN_SUBMIT, SCRIPT_OPEN_REALM_SELECT, SCRIPT_REALM_CANCEL, SCRIPT_REALM_CONFIRM,
-    SCRIPT_REALM_NEXT, SCRIPT_REALM_PREV, SCRIPT_TOGGLE_MINI_KEYBOARD, SCRIPT_TOGGLE_REMEMBER,
+    is_login_hash, is_realm_select_hash, login_layout, prepare_legacy_logo_layout,
+    select_legacy_login_bg, server_list_page_size, LoginScreen, RealmClickOutcome, SubmitAttempt,
+    LEGACY_LOGIN_BG_HASH, LEGACY_LOGIN_HASH, LEGACY_LOGO_HASH, LEGACY_REALM_SELECT_HASH,
+    LOGIN_SCREEN_HASH, SCRIPT_LOGIN_CANCEL, SCRIPT_LOGIN_SUBMIT, SCRIPT_OPEN_REALM_SELECT,
+    SCRIPT_REALM_CANCEL, SCRIPT_REALM_CONFIRM, SCRIPT_REALM_NEXT, SCRIPT_REALM_PREV,
+    SCRIPT_TOGGLE_MINI_KEYBOARD, SCRIPT_TOGGLE_REMEMBER,
 };
 use crate::npc_dialog_panel;
 use crate::options::{
@@ -1248,6 +1249,7 @@ fn selected_other_player(world: &WorldItems) -> Option<&jx2_world::WorldEntity> 
 const LEFT_HOLD_MOVE_DEBOUNCE_MS: u32 = 100;
 const CAST_REJECTION_NOTICE_COOLDOWN_MS: u32 = 1_000;
 const KEEPALIVE_INTERVAL_MS: u32 = 3_000;
+const LOGO_SPLASH_TIMEOUT_MS: u32 = 1_500;
 
 fn push_cast_rejection_notice(
     world: &mut WorldItems,
@@ -1327,6 +1329,7 @@ fn is_persistent_world_hud(hash: u32) -> bool {
                 | world_huds::LEGACY_NOTICE_FUNC_ZONE_HASH
                 | world_huds::LEGACY_NEWS_MESSAGE_HASH
                 | ib_shop::LEGACY_IB_MAIN_BUTTON_HASH
+                | LEGACY_LOADING_HASH
         )
 }
 
@@ -2101,6 +2104,8 @@ struct LoginState {
     connect_info: ConnectInfoModal,
     active_login_bg: String,
     pending_enter_info: Option<BishopEnterGameInfo>,
+    logo_splash_active: bool,
+    logo_splash_start_ms: Option<u32>,
 }
 
 fn ensure_chat_panel_open(
@@ -3292,6 +3297,16 @@ fn build_login_shell(
                 if let Some(doc) = loader.by_hash(LEGACY_CONNECT_INFO_HASH).cloned() {
                     loader.upsert(prepare_legacy_connect_info_layout(&doc));
                 }
+                if let Some(doc) =
+                    load_optional_layout(source.borrow().archives(), LEGACY_LOGO_HASH)
+                {
+                    loader.upsert(prepare_legacy_logo_layout(&doc, viewport));
+                }
+                if let Some(doc) =
+                    load_optional_layout(source.borrow().archives(), LEGACY_LOADING_HASH)
+                {
+                    loader.upsert(doc);
+                }
                 let mut shell =
                     DawnUiShell::new(loader, viewport, Box::new(MemoryClipboard::default()));
                 shell.set_sprite_dimensions(Box::new(source.clone()));
@@ -3376,6 +3391,7 @@ pub struct ScreenHost {
     shared_npc_res: std::sync::OnceLock<Arc<NpcResRegistry>>,
     exit_requested: bool,
     loading: KUiLoadingState,
+    world_entry_loading: bool,
 }
 
 impl ScreenHost {
@@ -3405,6 +3421,7 @@ impl ScreenHost {
             shared_npc_res: std::sync::OnceLock::new(),
             exit_requested: false,
             loading: KUiLoadingState::default(),
+            world_entry_loading: false,
         }
     }
 
@@ -3418,6 +3435,113 @@ impl ScreenHost {
     #[must_use]
     pub fn is_loading_screen_visible(&self) -> bool {
         self.loading.active
+    }
+
+    /// Opens PAK-backed `KUiLogo` (`0x1085_8ae1`) before `KUiSelServer`; returns `false` if absent (no video probe).
+    pub fn open_logo_splash(&mut self) -> bool {
+        if self.login.is_none() || self.shell.loader().by_hash(LEGACY_LOGO_HASH).is_none() {
+            return false;
+        }
+        for hash in [LEGACY_REALM_SELECT_HASH, LEGACY_LOGIN_BG_HASH] {
+            if let Some(id) = self
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == hash)
+                .map(|s| s.id)
+            {
+                let _ = self.shell.close(id);
+            }
+        }
+        if !self.shell.open_full(LEGACY_LOGO_HASH, false, false) {
+            return false;
+        }
+        if let Some(login) = self.login.as_mut() {
+            login.logo_splash_active = true;
+            login.logo_splash_start_ms = None;
+        }
+        true
+    }
+
+    /// Returns `true` while the `KUiLogo` boot splash is active.
+    #[must_use]
+    pub fn is_logo_splash_visible(&self) -> bool {
+        self.login.as_ref().is_some_and(|l| l.logo_splash_active)
+    }
+
+    fn dismiss_logo_splash(&mut self) -> ShellResult {
+        let Some(login) = self.login.as_mut() else {
+            return ShellResult::default();
+        };
+        if !login.logo_splash_active {
+            return ShellResult::default();
+        }
+        login.logo_splash_active = false;
+        login.logo_splash_start_ms = None;
+        let closed = self
+            .shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_LOGO_HASH)
+            .map(|s| s.id)
+            .and_then(|id| self.shell.close(id));
+        let _ = self.shell.open_full(LEGACY_LOGIN_BG_HASH, false, false);
+        let _ = self.shell.open_full(LEGACY_REALM_SELECT_HASH, false, false);
+        for screen in self.shell.screens_mut() {
+            bind_legacy_screen_widgets(screen);
+            if screen.hash == LEGACY_REALM_SELECT_HASH {
+                login.screen.sync_realm_select_widgets(screen);
+            }
+        }
+        sync_login_background(&mut self.shell, Some(&mut login.active_login_bg));
+        ShellResult {
+            consumed: true,
+            redraw: true,
+            closed,
+            opened: Some(LEGACY_REALM_SELECT_HASH),
+            ..ShellResult::default()
+        }
+    }
+
+    fn open_loading_overlay(&mut self) {
+        if !self
+            .shell
+            .screens()
+            .iter()
+            .any(|s| s.hash == LEGACY_LOADING_HASH)
+            && self.shell.open_full(LEGACY_LOADING_HASH, false, false)
+        {
+            if let Some(screen) = self
+                .shell
+                .screens()
+                .iter()
+                .find(|s| s.hash == LEGACY_LOADING_HASH)
+            {
+                self.loading.load_tips_from_screen(screen);
+            }
+        }
+        if let Some(screen) = self
+            .shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| s.hash == LEGACY_LOADING_HASH)
+        {
+            self.loading.sync_widgets(screen);
+        }
+    }
+
+    fn close_loading_overlay(&mut self) {
+        self.world_entry_loading = false;
+        self.loading.complete();
+        if let Some(id) = self
+            .shell
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_LOADING_HASH)
+            .map(|s| s.id)
+        {
+            let _ = self.shell.close(id);
+        }
     }
 
     /// Returns the session-wide shared `NpcResRegistry`, loading it from `vfs` at most once.
@@ -3458,6 +3582,8 @@ impl ScreenHost {
             connect_info: ConnectInfoModal::default(),
             active_login_bg: "Login5".to_string(),
             pending_enter_info: None,
+            logo_splash_active: false,
+            logo_splash_start_ms: None,
         });
         Ok(host)
     }
@@ -3498,6 +3624,8 @@ impl ScreenHost {
             connect_info: ConnectInfoModal::new(info_strings),
             active_login_bg: "Login5".to_string(),
             pending_enter_info: None,
+            logo_splash_active: false,
+            logo_splash_start_ms: None,
         });
         sync_login_background(
             &mut host.shell,
@@ -3649,6 +3777,9 @@ impl ScreenHost {
             }
         }
         self.game_transport.disconnect();
+        if self.world_entry_loading || self.loading.active {
+            self.close_loading_overlay();
+        }
         if let Some(world) = self.world.as_mut() {
             let f3_screen = self
                 .shell
@@ -4970,6 +5101,18 @@ impl ScreenHost {
         | InputEvent::MouseUp { logical, .. } = event
         {
             self.last_cursor = PointI::from(*logical);
+        }
+
+        if self.is_logo_splash_visible()
+            && matches!(
+                event,
+                InputEvent::KeyDown {
+                    is_repeat: false,
+                    ..
+                } | InputEvent::MouseDown { .. }
+            )
+        {
+            return self.dismiss_logo_splash();
         }
 
         if self.options.is_resolution_dropdown_open()
@@ -12900,6 +13043,15 @@ impl ScreenHost {
             Some(prev) => now_ms.saturating_sub(prev),
             None => 0,
         };
+        let logo_timed_out = self.login.as_mut().is_some_and(|l| {
+            l.logo_splash_active
+                && now_ms.saturating_sub(*l.logo_splash_start_ms.get_or_insert(now_ms))
+                    >= LOGO_SPLASH_TIMEOUT_MS
+        });
+        if logo_timed_out {
+            let _ = self.dismiss_logo_splash();
+        }
+        let mut begin_world_entry_loading = false;
         if let Some(login) = self.login.as_mut() {
             let events = login.bishop.poll();
             if !events.is_empty() {
@@ -13084,6 +13236,8 @@ impl ScreenHost {
                                     modal_msg,
                                     ConnectReturnTarget::RoleSelect,
                                 );
+                            } else {
+                                begin_world_entry_loading = true;
                             }
                         }
                         BishopEvent::EnterGameFailed { message, .. } => {
@@ -13136,10 +13290,19 @@ impl ScreenHost {
             }
         }
 
+        if begin_world_entry_loading {
+            self.world_entry_loading = true;
+            self.loading.begin_map_transition(0, "");
+            self.open_loading_overlay();
+        }
+
         for event in self.game_transport.poll() {
             match event {
                 GameTransportEvent::Failed { message, .. } => {
                     tracing::warn!(%message, "GameServer connection failed");
+                    if self.world_entry_loading {
+                        self.close_loading_overlay();
+                    }
                     if let Some(login) = self.login.as_mut() {
                         login.role_select.on_enter_failed(&message);
                         let modal_msg = login.connect_info.strings().get(2).to_string();
@@ -13167,6 +13330,9 @@ impl ScreenHost {
                         .map(|b| (Arc::clone(&b.vfs), b.tables.clone()))
                     else {
                         self.game_transport.disconnect();
+                        if self.world_entry_loading {
+                            self.close_loading_overlay();
+                        }
                         if let Some(login) = self.login.as_mut() {
                             login
                                 .role_select
@@ -13211,6 +13377,9 @@ impl ScreenHost {
                         tracing::warn!(%err, "world init failed");
                         self.game_transport.disconnect();
                         self.world = None;
+                        if self.world_entry_loading {
+                            self.close_loading_overlay();
+                        }
                         if let Some(login) = self.login.as_mut() {
                             login
                                 .role_select
@@ -13247,6 +13416,9 @@ impl ScreenHost {
                         ) {
                             docs.extend(legacy_loader.layouts().iter().cloned());
                         }
+                        if let Some(doc) = load_optional_layout(archives, LEGACY_LOADING_HASH) {
+                            docs.push(doc);
+                        }
                         let (world_legacy_docs, f5_assets) = load_legacy_world_layouts(archives);
                         docs.extend(world_legacy_docs);
                         legacy_f5_assets = f5_assets;
@@ -13268,6 +13440,14 @@ impl ScreenHost {
                     self.legacy_f5_assets = legacy_f5_assets;
                     ensure_chat_panel_open(&mut self.shell, self.pak_source.as_ref());
                     ensure_quickbar_open(&mut self.shell, self.pak_source.as_ref());
+                    if self.world_entry_loading
+                        && self
+                            .world
+                            .as_ref()
+                            .is_some_and(|w| !w.session.sync_end_received())
+                    {
+                        self.open_loading_overlay();
+                    }
                     let prev_active = self
                         .world
                         .as_ref()
@@ -13300,6 +13480,9 @@ impl ScreenHost {
                     }
                 }
                 GameTransportEvent::Disconnected { reason, .. } => {
+                    if self.world_entry_loading {
+                        self.close_loading_overlay();
+                    }
                     self.on_game_transport_disconnected(&reason);
                 }
             }
@@ -13348,7 +13531,9 @@ impl ScreenHost {
                                 })
                             })
                             .unwrap_or_else(|| WorldMpsCoord::new_2d(0, 0));
-                    if world.map_runtime.active_map_id() != Some(subworld_id) {
+                    if !self.world_entry_loading
+                        && world.map_runtime.active_map_id() != Some(subworld_id)
+                    {
                         self.loading.begin_map_transition(subworld_id, "");
                         if !self
                             .shell
@@ -13412,7 +13597,7 @@ impl ScreenHost {
 
             world.last_render_frame = Some(frame);
 
-            if self.loading.active {
+            if !self.world_entry_loading && self.loading.active {
                 self.loading.tick(dt_ms);
                 if let Some(screen) = self
                     .shell
@@ -13787,6 +13972,26 @@ impl ScreenHost {
             }
         } else if let Some(director) = self.audio.as_mut() {
             director.tick(Duration::from_millis(u64::from(audio_fallback_dt_ms)), None);
+        }
+
+        if self.world_entry_loading {
+            if self
+                .world
+                .as_ref()
+                .is_some_and(|w| w.session.sync_end_received())
+            {
+                self.close_loading_overlay();
+            } else {
+                self.loading.tick(audio_fallback_dt_ms);
+                if let Some(screen) = self
+                    .shell
+                    .screens_mut()
+                    .iter_mut()
+                    .find(|s| s.hash == LEGACY_LOADING_HASH)
+                {
+                    self.loading.sync_widgets(screen);
+                }
+            }
         }
     }
 

@@ -79,29 +79,42 @@ impl KUiLoadingState {
         self.tips.get(self.tip_index).map(String::as_str)
     }
 
-    /// Reads `_TipTxtCount` and `_TipTxt%d` tip strings from a `KUiLoading` screen layout.
+    /// Reads `_TipTxtCount` and `_TipTxt0..` or 1-based `_TipTxt1..` from `TxtLoadingTip` or `[TxtLoadingTip_03]`.
     pub fn load_tips_from_screen(&mut self, screen: &OpenScreen) {
-        let Some(tip_id) = screen.tree.find("TxtLoadingTip") else {
+        let Some(w) = screen
+            .tree
+            .find("TxtLoadingTip")
+            .and_then(|id| screen.tree.widget(id))
+        else {
             return;
         };
-        let Some(w) = screen.tree.widget(tip_id) else {
+        let Some(bag) = [&w.props]
+            .into_iter()
+            .chain(
+                (0..3)
+                    .rev()
+                    .filter_map(|slot| w.resolution_variant_props(slot)),
+            )
+            .find(|b| {
+                b.get_text("_TipTxtCount")
+                    .and_then(|s| s.trim().parse::<usize>().ok())
+                    .is_some_and(|n| n > 0)
+            })
+        else {
             return;
         };
-        let count = w
-            .props
+        let count = bag
             .get_text("_TipTxtCount")
             .and_then(|s| s.trim().parse::<usize>().ok())
             .unwrap_or(0);
-        if count == 0 {
-            return;
-        }
+        let start = usize::from(bag.get_text("_TipTxt0").is_none());
         self.tips.clear();
-        for i in 0..count {
-            let key = format!("_TipTxt{i}");
-            if let Some(text) = w.props.get_text(&key) {
-                if !text.is_empty() {
-                    self.tips.push(text.to_string());
-                }
+        for i in start..start + count {
+            if let Some(text) = bag
+                .get_text(&format!("_TipTxt{i}"))
+                .filter(|t| !t.is_empty())
+            {
+                self.tips.push(text.into_owned());
             }
         }
         self.tip_index = 0;
