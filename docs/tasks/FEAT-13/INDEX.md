@@ -6,7 +6,7 @@ Task navigation and current counts only. Read the linked task document for requi
 
 | Total tasks | Completed | In progress | Planned |
 | :---: | :---: | :---: | :---: |
-| 56 | 54 | 0 | 2 |
+| 56 | 55 | 0 | 1 |
 
 Counts include primary tasks and sub-tasks owned by this feature. Start with `TASK-13-01` and follow `Depends on` order. Each task requires review before the next starts.
 
@@ -34,7 +34,7 @@ Counts include primary tasks and sub-tasks owned by this feature. Start with `TA
 | [TASK-13-18](Task-13-18.md) | Load selected combat assets in the original archive profile (parent plan) | TASK-13-15 | [x] Completed |
 | [TASK-13-19](Task-13-19.md) | Verify the combat loop through the session entry points | TASK-13-17, TASK-13-18 | [x] Completed |
 | [TASK-13-20-01](Task-13-20-01.md) | Wire F5 `BGBtn_10`/`BGBtn_11` Info Lookup & Tab 1 `LiveSkillRecipeOpen` Script Split (`Origin: R-04`, `[Complexity: Medium]`) | [TASK-15-33-03](../FEAT-15/Task-15-33-03.md) | [x] Completed |
-| [TASK-13-20-02](Task-13-20-02.md) | Wire Legacy QuickBar Expand/Lock Controls, `SubBar` Hit-Test & Lock Enforcement (`Origin: R-04`, `[Complexity: Medium]`) | [TASK-13-20-01](Task-13-20-01.md) | [ ] Planned |
+| [TASK-13-20-02](Task-13-20-02.md) | Wire Legacy QuickBar Expand/Lock Controls, `SubBar` Hit-Test & Lock Enforcement (`Origin: R-04`, `[Complexity: Medium]`) | [TASK-13-20-01](Task-13-20-01.md) | [x] Completed |
 | [TASK-13-20-03](Task-13-20-03.md) | Wire Standalone `KUiBookAppendix` (`0xe462_7a9b`) Layout, Bind, Script Dispatch & Overlay Draw (`Origin: R-04`, `[Complexity: High]`) | [TASK-13-20-02](Task-13-20-02.md) | [ ] Planned |
 | [TASK-13-21-01](Task-13-21-01.md) | Wire `CooldownEquipmentModifiers` & Fix Inverted `timing_adjust` Sign (`Origin: R-09`, `[Complexity: Medium]`) | None | [x] Completed |
 | [TASK-13-21-02](Task-13-21-02.md) | Wire `SecondarySpeedModifiers` & `ActiveStatusEntry::word_7` (`Origin: R-09`, `[Complexity: Medium]`) | [TASK-13-21-01](Task-13-21-01.md) | [x] Completed |
