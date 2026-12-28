@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 32 | 29 | 0 | 3 |
+| 32 | 30 | 0 | 2 |
 
 | Task | Title | Complexity | Status | Depends on |
 | --- | --- | :---: | --- | --- |
@@ -28,7 +28,7 @@
 | [TASK-14-11-01](Task-14-11-01.md) | Enable F3/F4 `BtnHelp` and Wire F4 `TxtWeight` Max Carry Cap (`attr[0x17]`) (`Origin: R-04`) | Medium | [x] Completed | [TASK-15-33-01](../FEAT-15/Task-15-33-01.md), [TASK-21-19-01](../FEAT-21/Task-21-19-01.md) |
 | [TASK-14-11-02](Task-14-11-02.md) | Wire F4 Ext-Bag (`0x0fd2045a`) Paging (`BtnPrevPage`, `BtnNextPage`, `TxtPageIndex`) (`Origin: R-04`) | Medium | [x] Completed | [TASK-14-11-01](Task-14-11-01.md) |
 | [TASK-14-12-01](Task-14-12-01.md) | Unify `EnhanceCatalog`/`ItemAttributeTables` VFS Loaders & Add `EquipRecycleTable::from_vfs_optional` in `jx2-item` (`Origin: R-07`) | Medium | [x] Completed | — |
-| [TASK-14-12-02](Task-14-12-02.md) | Wire `EquipRecycleTable`/`EnhanceCatalog` into `GameSession` & Tooltip Metadata (`can_split`, `expire_time`, `bagua_suit_id`) (`Origin: R-07`) | Medium | [ ] Planned | [TASK-14-11-02](Task-14-11-02.md), [TASK-14-12-01](Task-14-12-01.md) |
+| [TASK-14-12-02](Task-14-12-02.md) | Wire `EquipRecycleTable`/`EnhanceCatalog` into `GameSession` & Tooltip Metadata (`can_split`, `expire_time`, `bagua_suit_id`) (`Origin: R-07`) | Medium | [x] Completed | [TASK-14-11-02](Task-14-11-02.md), [TASK-14-12-01](Task-14-12-01.md) |
 | [TASK-14-13-01](Task-14-13-01.md) | Load `EquipFeedCatalog` (8 `equip_feed/*.txt` Tables) in `jx2-item` (`Origin: R-07`) | Medium | [x] Completed | [TASK-14-12-01](Task-14-12-01.md) |
 | [TASK-14-13-02](Task-14-13-02.md) | Load `ItemRuleTables` (12 `\settings\item\*` Display/Rule Tables) in `jx2-item` (`Origin: R-07`) | Medium | [x] Completed | [TASK-14-13-01](Task-14-13-01.md) |
 | [TASK-14-14](Task-14-14.md) | Wire All 10 Unwired `CraftCatalog` Tables & Crafting/Gather/Bagua Domain Logic in `jx2-item` (`Origin: R-08A`) | Medium | [x] Completed | [TASK-14-13-02](Task-14-13-02.md) |

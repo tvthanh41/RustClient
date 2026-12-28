@@ -7730,6 +7730,9 @@ impl ScreenHost {
                                                             skill_name: None,
                                                             panel_price: None,
                                                             book_affinity_bonus: None,
+                                                            enhance_catalog: world
+                                                                .session
+                                                                .enhance_catalog(),
                                                         },
                                                     );
                                                     world.chat_ui.active_item_link_tooltip =

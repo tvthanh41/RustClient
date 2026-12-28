@@ -8,7 +8,7 @@ use jx2_app::{
 };
 use jx2_item::{
     evaluate_item_permissions, resolve_item_attributes, BookAppendixCatalog, BookItemDetails,
-    DurabilityCondition, EquipEligibilityContext, EquipRequirements, EquipmentSlot,
+    DurabilityCondition, EnhanceCatalog, EquipEligibilityContext, EquipRequirements, EquipmentSlot,
     InventoryLocation, ItemAffixState, ItemAttributeContext, ItemAttributeTables, ItemCatalog,
     ItemDurability, ItemInstance, ItemKey, ItemPermissionContext, ItemPermissionState,
     ItemTemplate, PlacedItem, ROOM_BAG, ROOM_EQUIP,
@@ -3146,6 +3146,7 @@ pub struct ItemTooltipInput<'a> {
     /// Equipped-only book affinity bonus from `S2C 0x34` tag `0x70` (`0x0050a1be`) -> `attr 0x18a`.
     /// See `docs/evidence/server-driven-ui-and-s2c-multiplexers.md` §5.
     pub book_affinity_bonus: Option<i32>,
+    pub enhance_catalog: Option<&'a EnhanceCatalog>,
 }
 
 /// Measures the bounding box `(width, height)` of `lines` including tooltip padding.
@@ -3538,6 +3539,9 @@ pub fn build_item_tooltip_lines_for_session(
     let book_appendices = session.book_appendix_catalog();
     let player = session.local_equip_context();
     let skill_lookup = |skill_id: u16| session.skill_display_name(skill_id);
+    let permission_ctx = instance.map(|inst| {
+        ItemPermissionContext::from_item_with_recycle_table(inst, session.equip_recycle_table())
+    });
     build_item_tooltip_lines(&ItemTooltipInput {
         key,
         template,
@@ -3547,10 +3551,11 @@ pub fn build_item_tooltip_lines_for_session(
         item_catalog,
         book_appendices,
         player: player.as_ref(),
-        permission_ctx: None,
+        permission_ctx,
         skill_name: Some(&skill_lookup),
         panel_price,
         book_affinity_bonus: None,
+        enhance_catalog: session.enhance_catalog(),
     })
 }
 
@@ -3879,6 +3884,25 @@ pub fn build_item_tooltip_lines(input: &ItemTooltipInput<'_>) -> Vec<TooltipLine
                 ItemAffixState::Inactive | ItemAffixState::Unknown => TOOLTIP_COLOR_GRAY,
             };
             lines.extend(split_affix_rich_text_spans(&affix.text, fallback));
+        }
+        if let Some(suit_id) = resolved.bagua_suit_id {
+            if let Some(suit_name) = input
+                .enhance_catalog
+                .and_then(|cat| cat.suit_name(suit_id))
+                .filter(|name| !name.is_empty())
+            {
+                lines.push(TooltipLine::solid(suit_name, TOOLTIP_COLOR_GOLD));
+            }
+        }
+        if resolved.has_expire_flag {
+            // Legacy expiry date format string is not yet anchored in docs/evidence/item-tooltip-formatting.md.
+            // TODO(FEAT-14-15): verify exact legacy expiry formatting at 0x004b6f60.
+            if let Some(ts) = resolved.expire_time {
+                lines.push(TooltipLine::solid(
+                    format!("Hết hạn: {ts}"),
+                    TOOLTIP_COLOR_UNMET,
+                ));
+            }
         }
     }
 
@@ -5944,6 +5968,7 @@ mod tests {
                 book_appendices: None,
                 player: None,
                 permission_ctx: None,
+                enhance_catalog: None,
                 skill_name: None,
                 panel_price: None,
                 book_affinity_bonus: None,
@@ -6111,6 +6136,7 @@ mod tests {
                 book_appendices: None,
                 player: None,
                 permission_ctx: None,
+                enhance_catalog: None,
                 skill_name: None,
                 panel_price: None,
                 book_affinity_bonus: None,
