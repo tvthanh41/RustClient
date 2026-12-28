@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 164 | 145 | 0 | 19 |
+| 164 | 146 | 0 | 18 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -144,7 +144,7 @@
 | [TASK-15-39-03](Task-15-39-03.md) | Typed `C2sBaGuaSuit::Sub2` (`BaGuaComposeArgs`) & Legacy `NewGather` Lifecycle (`OperationRequest` `0x2a`/`0x18`/`0x07`) (`Origin: R-08A`) | [ ] Planned | [TASK-14-14](../FEAT-14/Task-14-14.md), [TASK-15-27-01](Task-15-27-01.md), [TASK-15-36-01](Task-15-36-01.md), [TASK-15-39-02](Task-15-39-02.md) |
 | [TASK-15-40-01](Task-15-40-01.md) | Replace `EquipShop` Synthetic Overlay with Native `\ui\第三版\黑店.ini` (`0x6d50_8f6f`) Bindings (`Origin: R-08B`) | [x] Completed | [TASK-15-34-01](Task-15-34-01.md) |
 | [TASK-15-40-02](Task-15-40-02.md) | Implement `KUiOfflineTrade` (`OpenUiSync 0x0f`, `提交物品框_小.ini` `0xdd76_7221`) & `C2S 0x26` (`0x39`/`0x3a`) Wiring (`Origin: R-08B`) | [ ] Planned | [TASK-05-15-01](../FEAT-05/Task-05-15-01.md), [TASK-15-31-02](Task-15-31-02.md), [TASK-15-39-03](Task-15-39-03.md), [TASK-15-40-01](Task-15-40-01.md) |
-| [TASK-15-41-01](Task-15-41-01.md) | Wire Chat/Progression Routing & Implement `KUiMomentum` + `KUiFair`/`KUiFairHelp` (`Origin: R-11`) | [ ] Planned | [TASK-11-10-03](../FEAT-11/Task-11-10-03.md), [TASK-15-36-05](Task-15-36-05.md) |
+| [TASK-15-41-01](Task-15-41-01.md) | Wire Chat/Progression Routing & Implement `KUiMomentum` + `KUiFair`/`KUiFairHelp` (`Origin: R-11`) | [x] Completed | [TASK-11-10-03](../FEAT-11/Task-11-10-03.md), [TASK-15-36-05](Task-15-36-05.md) |
 | [TASK-15-41-02](Task-15-41-02.md) | Implement PAK-Backed `KUiCharmFrame`/`Main`/`Rank` & `KUiPetBook`/`KUiPetCompose` (`Origin: R-11`) | [ ] Planned | [TASK-14-16-04](../FEAT-14/Task-14-16-04.md), [TASK-15-41-01](Task-15-41-01.md) |
 | [TASK-15-41-03](Task-15-41-03.md) | Bind `KUiMeridian`, `KUiLeftPearl*` & `KUiCollection*` to R-11 State/Actions and Remove Speculative `S2C 0x92`/`0x9b` Reads (`Origin: R-11`) | [ ] Planned | [TASK-14-16-04](../FEAT-14/Task-14-16-04.md), [TASK-15-36-03](Task-15-36-03.md), [TASK-15-36-04](Task-15-36-04.md), [TASK-15-36-05](Task-15-36-05.md), [TASK-15-41-02](Task-15-41-02.md) |
 | [TASK-15-42-01](Task-15-42-01.md) | Wire `FriendsUiState` (`S2C 0x3e`) & `MailUiState` (`S2C 0xa6`, `Open("MailBox")`, `KUiSysMsgCentre` Badge) onto `GameSession` (`Origin: R-12A`) | [ ] Planned | [TASK-15-30-03](Task-15-30-03.md), [TASK-15-31-02](Task-15-31-02.md), [TASK-15-35-02](Task-15-35-02.md), [TASK-15-35-03](Task-15-35-03.md), [TASK-15-41-01](Task-15-41-01.md), [TASK-17-12-01](../FEAT-17/Task-17-12-01.md), [TASK-17-12-02](../FEAT-17/Task-17-12-02.md) |

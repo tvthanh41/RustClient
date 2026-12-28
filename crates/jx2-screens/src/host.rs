@@ -6,6 +6,7 @@ mod chat;
 mod collection;
 mod crafting;
 mod enhance;
+mod fair;
 mod friends;
 mod guild;
 mod help;
@@ -14,6 +15,7 @@ mod item_protection;
 mod left_pearl;
 mod mail;
 mod meridian;
+mod momentum;
 mod parade_item;
 mod party;
 mod player_interact;
@@ -166,6 +168,9 @@ pub use collection::{
     compose_legacy_collection_layout, LEGACY_COLLECTION_COLLECT_HASH,
     LEGACY_COLLECTION_EXHIBIT_HASH,
 };
+pub use fair::{
+    prepare_fair_help_pak_doc, prepare_fair_pak_doc, LEGACY_FAIR_HASH, LEGACY_FAIR_HELP_HASH,
+};
 pub use guild::LEGACY_GUILD_PANEL_HASH;
 pub use ib_shop::{
     extract_vip_level_thresholds, format_ib_last_pay_ini, parse_ib_last_pay_ini, IbLastPayEntry,
@@ -174,6 +179,7 @@ pub use ib_shop::{
     LEGACY_IB_SILVER_HASH,
 };
 pub use meridian::prepare_meridian_pak_doc;
+pub use momentum::{prepare_momentum_pak_doc, LEGACY_MOMENTUM_HASH};
 pub use party::{LEGACY_PARTY_HUD_HASH, LEGACY_PARTY_PANEL_HASH, PARTY_HUD_TOOLTIP_DRAW_TAG};
 pub use player_interact::PLAYER_SOCIAL_MENU_DRAW_TAG;
 pub use quest_log::{
@@ -609,6 +615,8 @@ pub(crate) struct ParityHostStates {
     pub(crate) crafting: crafting::CraftingUiState,
     pub(crate) ib_shop: ib_shop::IbShopUiState,
     pub(crate) meridian: meridian::MeridianUiState,
+    pub(crate) momentum: momentum::MomentumUiState,
+    pub(crate) fair: fair::FairUiState,
     pub(crate) left_pearl: left_pearl::LeftPearlUiState,
     pub(crate) parade_item: parade_item::ParadeItemUiState,
     pub(crate) collection: collection::CollectionUiState,
@@ -622,12 +630,14 @@ pub(crate) struct ParityHostStates {
 }
 
 impl ParityHostStates {
-    fn modules(&self) -> [&dyn ParityScreenModule; 14] {
+    fn modules(&self) -> [&dyn ParityScreenModule; 16] {
         [
             &self.enhance,
             &self.crafting,
             &self.ib_shop,
             &self.meridian,
+            &self.momentum,
+            &self.fair,
             &self.left_pearl,
             &self.parade_item,
             &self.collection,
@@ -641,12 +651,14 @@ impl ParityHostStates {
         ]
     }
 
-    fn modules_mut(&mut self) -> [&mut dyn ParityScreenModule; 14] {
+    fn modules_mut(&mut self) -> [&mut dyn ParityScreenModule; 16] {
         [
             &mut self.enhance,
             &mut self.crafting,
             &mut self.ib_shop,
             &mut self.meridian,
+            &mut self.momentum,
+            &mut self.fair,
             &mut self.left_pearl,
             &mut self.parade_item,
             &mut self.collection,
@@ -734,8 +746,8 @@ impl ParityHostStates {
             .any(|m| m.on_input(event, ctx, result))
     }
 
-    fn fan_out_all(
-        modules: [&mut dyn ParityScreenModule; 14],
+    fn fan_out_all<const N: usize>(
+        modules: [&mut dyn ParityScreenModule; N],
         mut f: impl FnMut(&mut dyn ParityScreenModule) -> bool,
     ) -> bool {
         let mut handled = false;
@@ -11958,6 +11970,8 @@ impl ScreenHost {
                     | chat::SCRIPT_CHAT_TOGGLE_F5
                     | chat::SCRIPT_CHAT_TOGGLE_F11
                     | chat::SCRIPT_CHAT_OPEN_SYSTEM_MENU
+                    | chat::SCRIPT_CHAT_TOGGLE_FRIENDS
+                    | chat::SCRIPT_CHAT_TOGGLE_MERIDIAN
                     | party::SCRIPT_PARTY_CLOSE
                     | guild::SCRIPT_GUILD_CLOSE
                     | guild::SCRIPT_GUILD_TAB_0
@@ -13081,6 +13095,21 @@ impl ScreenHost {
                         }
                         result.opened = Some(system_menu_hash);
                         world.skill_ui.hovered_skill = None;
+                    }
+                }
+                chat::SCRIPT_CHAT_TOGGLE_FRIENDS | chat::SCRIPT_CHAT_TOGGLE_MERIDIAN => {
+                    let chat_view = world.session.chat_view();
+                    if let Some(chat::ChatButtonAction::OpenTarget(target)) =
+                        chat::handle_chat_script_action(
+                            token.as_str(),
+                            &mut world.chat_ui,
+                            &chat_view,
+                        )
+                    {
+                        pending_script_cmds.push(ScriptHostCommand::OpenWindow {
+                            target: target.to_owned(),
+                            args: Vec::new(),
+                        });
                     }
                 }
                 npc_dialog_panel::SCRIPT_GET_STRING_OK => {

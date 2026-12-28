@@ -635,9 +635,11 @@ fn open_target_table_covers_3v3_xvxrank_and_stage1_targets() {
         ("TaskCancel", OpenTarget::Bounty),
         ("tongcreate", OpenTarget::Friends),
         ("SeriesPlate", OpenTarget::Collection),
-        ("PetBook", OpenTarget::Collection),
-        ("Charm", OpenTarget::ParadeItem),
-        ("Fair", OpenTarget::Meridian),
+        ("PetBook", OpenTarget::PetBook),
+        ("Charm", OpenTarget::Charm),
+        ("Fair", OpenTarget::Fair),
+        ("Momentum", OpenTarget::Momentum),
+        ("PetCompose", OpenTarget::PetCompose),
     ];
 
     for (raw, expected) in parity_targets {
