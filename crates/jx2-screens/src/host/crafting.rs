@@ -6,10 +6,11 @@ use std::sync::Arc;
 
 use jx2_app::input::InputEvent;
 use jx2_app::{GameSession, GameSessionParityExt};
-use jx2_item::CraftCatalog;
+use jx2_item::{BaGuaComposeArgs, CraftCatalog};
 use jx2_protocol::{
     C2sBaGuaSuit, C2sCatchLifeSkill, C2sComposeSilingMountBegin, C2sComposeSilingMountCancel,
-    C2sItemCompose, C2sSwordCollectorClean, C2sSwordCollectorUpgrade, S2cOpenUiSync,
+    C2sItemCompose, C2sNotifyEnvelope, C2sSwordCollectorClean, C2sSwordCollectorUpgrade,
+    S2cOpenUiSync,
 };
 use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
@@ -104,6 +105,7 @@ pub(crate) struct CraftingUiState {
     selected_gather_skill_id: u32,
     selected_item_id: Option<u32>,
     craft_count: u16,
+    bagua_compose_args: [u32; 4],
     progress_ticks: u32,
     progress_total_ticks: u32,
     compose_hud_active: bool,
@@ -120,6 +122,7 @@ impl Default for CraftingUiState {
             selected_gather_skill_id: 1,
             selected_item_id: None,
             craft_count: 1,
+            bagua_compose_args: [0; 4],
             progress_ticks: 0,
             progress_total_ticks: 0,
             compose_hud_active: false,
@@ -311,6 +314,11 @@ impl CraftingUiState {
                 .iter()
                 .any(|s| s.hash == legacy_hash || s.hash == fallback_hash);
             if !still_open {
+                if active == ActiveCraftScreen::NewGather {
+                    self.gathering_active = false;
+                    self.progress_ticks = 0;
+                    self.progress_total_ticks = 0;
+                }
                 self.active_screen = None;
             }
         }
@@ -327,6 +335,7 @@ impl CraftingUiState {
             let _ = shell.close(id);
         }
         self.active_screen = None;
+        self.gathering_active = false;
         self.progress_total_ticks = 0;
         self.progress_ticks = 0;
     }
@@ -347,6 +356,20 @@ impl CraftingUiState {
         }
     }
 
+    /// Binds the 4×`u32` `C2sBaGuaSuit::Sub2` parameter block from UI selection or tests.
+    pub(crate) fn set_bagua_compose_args(&mut self, params: [u32; 4]) {
+        self.bagua_compose_args = params;
+    }
+
+    fn sync_bagua_args_from_selection(&mut self) {
+        self.set_bagua_compose_args([
+            self.selected_recipe_id,
+            u32::from(self.craft_count),
+            self.selected_item_id.unwrap_or(0),
+            0,
+        ]);
+    }
+
     fn open_craft_screen(&mut self, screen_kind: ActiveCraftScreen, ctx: &mut ParityModuleCtx<'_>) {
         self.reconcile_open_state(ctx.shell);
         self.ensure_loaded(ctx.vfs);
@@ -356,6 +379,9 @@ impl CraftingUiState {
             .into_iter()
             .next()
             .map(|(id, _)| id);
+        if screen_kind == ActiveCraftScreen::BaguaCompose {
+            self.sync_bagua_args_from_selection();
+        }
         let (legacy_hash, fallback_hash) = Self::preferred_hashes_for(screen_kind);
         if let Some(open_hash) = crate::host::open_preferred_world_screen(
             ctx.shell,
@@ -428,23 +454,23 @@ impl CraftingUiState {
                 ));
                 true
             }
-            ActiveCraftScreen::NewGather => {
-                let skill_id = self.selected_gather_skill_id;
-                ctx.session
-                    .send_catch_life_skill(C2sCatchLifeSkill::catch(skill_id));
-                self.gathering_active = true;
-                self.status_banner = Some(format!("Started gather skill #{skill_id} (C2S 0x51)"));
-                true
-            }
+            ActiveCraftScreen::NewGather => self.start_gather(ctx),
             ActiveCraftScreen::BaguaCompose => {
                 let item_ids = collect_bagua_compose_item_ids(ctx.session, self.selected_item_id);
+                let args = BaGuaComposeArgs::new(self.bagua_compose_args, item_ids);
+                if args.validate().is_err() {
+                    self.status_banner = Some("Select Bagua compose items first".to_owned());
+                    self.sync_craft_widgets(ctx.shell, ctx.session);
+                    return true;
+                }
                 ctx.session.send_ba_gua_suit(C2sBaGuaSuit::Sub2 {
                     reserved_02: 0,
-                    params: [0; 4],
+                    params: args.params,
                     reserved_16: 0,
-                    item_ids,
+                    item_ids: args.item_ids,
                 });
                 self.status_banner = Some("Sent C2S 0x58 BaguaCompose".to_owned());
+                self.sync_craft_widgets(ctx.shell, ctx.session);
                 true
             }
             ActiveCraftScreen::SwordCollector => {
@@ -471,6 +497,11 @@ impl CraftingUiState {
             Some(ActiveCraftScreen::ComposeMount) => {
                 ctx.session
                     .send_compose_siling_mount_cancel(C2sComposeSilingMountCancel);
+            }
+            Some(ActiveCraftScreen::NewGather) => {
+                self.gathering_active = false;
+                self.progress_ticks = 0;
+                self.progress_total_ticks = 0;
             }
             _ => {}
         }
@@ -604,8 +635,6 @@ impl CraftingUiState {
                             screen.set_list_model(id, model);
                         }
                     }
-                    set_widget_visible(screen, "BtnStartGather", !self.gathering_active);
-                    set_widget_visible(screen, "BtnStopGather", self.gathering_active);
                 }
                 ActiveCraftScreen::SwordCollector => {
                     let label = selected_item_label();
@@ -693,6 +722,48 @@ impl CraftingUiState {
                 set_text_prop(screen, "txtCaption", banner);
             }
         }
+        if active == ActiveCraftScreen::NewGather {
+            self.sync_gather_buttons(shell);
+        }
+    }
+
+    /// Mirrors `KUiNewGather` (`0x006cb4a0`): swaps `BtnStartGather`/`BtnStopGather` at shared rect `(143,370,68,19)`.
+    fn sync_gather_buttons(&self, shell: &mut DawnUiShell) {
+        if let Some(screen) = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| matches!(s.hash, LEGACY_NEW_GATHER_HASH | NEW_GATHER_PANEL_HASH))
+        {
+            set_widget_visible(screen, "BtnStartGather", !self.gathering_active);
+            set_widget_visible(screen, "BtnStopGather", self.gathering_active);
+        }
+    }
+
+    fn start_gather(&mut self, ctx: &mut ParityModuleCtx<'_>) -> bool {
+        let skill_id = self.selected_gather_skill_id;
+        // Legacy KUiNewGather::OnStart (0x006c9574): OperationRequest(0x2a, 0, 1) -> C2S 0x26/0x26 param 1, then C2S 0x51.
+        ctx.session
+            .send_notify_envelope(C2sNotifyEnvelope::standard(0x26, 1));
+        ctx.session
+            .send_catch_life_skill(C2sCatchLifeSkill::catch(skill_id));
+        let total_ticks = self
+            .catalog
+            .as_ref()
+            .and_then(|c| c.gather_skill(skill_id).map(|g| g.time_ticks))
+            .filter(|&t| t > 0)
+            .or_else(|| {
+                self.selected_recipe()
+                    .map(|r| r.make_time_ticks)
+                    .filter(|&t| t > 0)
+            })
+            .unwrap_or(54);
+        self.gathering_active = true;
+        self.progress_ticks = 0;
+        self.progress_total_ticks = total_ticks;
+        self.status_banner = Some(format!("Started gather skill #{skill_id} (C2S 0x51)"));
+        self.sync_gather_buttons(ctx.shell);
+        self.sync_craft_widgets(ctx.shell, ctx.session);
+        true
     }
 }
 
@@ -1100,25 +1171,28 @@ impl ParityScreenModule for CraftingUiState {
         let handled = match script.as_str() {
             SCRIPT_CRAFT_CONFIRM => self.submit_confirm(ctx),
             SCRIPT_CRAFT_CANCEL => self.submit_cancel(ctx),
-            SCRIPT_CRAFT_GATHER_START => {
-                let skill_id = self.selected_gather_skill_id;
-                ctx.session
-                    .send_catch_life_skill(C2sCatchLifeSkill::catch(skill_id));
-                self.gathering_active = true;
-                self.status_banner = Some(format!("Started gather skill #{skill_id} (C2S 0x51)"));
-                true
-            }
+            SCRIPT_CRAFT_GATHER_START => self.start_gather(ctx),
             SCRIPT_CRAFT_GATHER_STOP => {
                 self.gathering_active = false;
+                self.progress_ticks = 0;
+                self.progress_total_ticks = 0;
                 self.status_banner = Some("Stopped gather".to_owned());
+                self.sync_gather_buttons(ctx.shell);
+                self.sync_craft_widgets(ctx.shell, ctx.session);
                 true
             }
             SCRIPT_CRAFT_INC => {
                 self.craft_count = self.craft_count.saturating_add(1).min(999);
+                if self.active_screen == Some(ActiveCraftScreen::BaguaCompose) {
+                    self.sync_bagua_args_from_selection();
+                }
                 true
             }
             SCRIPT_CRAFT_DEC => {
                 self.craft_count = self.craft_count.saturating_sub(1).max(1);
+                if self.active_screen == Some(ActiveCraftScreen::BaguaCompose) {
+                    self.sync_bagua_args_from_selection();
+                }
                 true
             }
             SCRIPT_CRAFT_NEXT => {
@@ -1133,6 +1207,9 @@ impl ParityScreenModule for CraftingUiState {
                             self.selected_recipe_id = next.id;
                         }
                     }
+                }
+                if self.active_screen == Some(ActiveCraftScreen::BaguaCompose) {
+                    self.sync_bagua_args_from_selection();
                 }
                 true
             }
@@ -1161,6 +1238,12 @@ impl ParityScreenModule for CraftingUiState {
             if self.progress_ticks >= self.progress_total_ticks {
                 self.progress_total_ticks = 0;
                 self.progress_ticks = 0;
+                if self.gathering_active {
+                    self.gathering_active = false;
+                    self.status_banner = Some("Gather complete".to_owned());
+                    self.sync_gather_buttons(ctx.shell);
+                }
+                self.sync_craft_widgets(ctx.shell, ctx.session);
             }
         }
         self.sync_craft_widgets(ctx.shell, ctx.session);
@@ -1170,6 +1253,7 @@ impl ParityScreenModule for CraftingUiState {
         self.compose_hud_active = false;
         self.active_screen = None;
         self.selected_item_id = None;
+        self.bagua_compose_args = [0; 4];
         self.progress_ticks = 0;
         self.progress_total_ticks = 0;
         self.gathering_active = false;
@@ -1550,6 +1634,25 @@ mod tests {
         );
         let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("sim");
         let mut session = GameSession::new(sim);
+        let slots: Vec<_> = (0..EQUIP_SLOT_COUNT as u8)
+            .map(EquipmentSlot::new)
+            .collect();
+        session
+            .configure_items(&vfs, &default_profile_rooms(), &slots)
+            .expect("configure items");
+        let mut d = ProtocolDispatcher::new();
+        let pkt = ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            501,
+            0,
+            0,
+            1,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_ENHANCE, 0, 0),
+        )));
+        assert!(session.feed_network_frame(&d.encode_s2c(&pkt).unwrap()));
+        let _ = session.drain_outbound_packets();
+
         let mut ctx = ParityModuleCtx {
             shell: &mut shell,
             session: &mut session,
@@ -1571,6 +1674,7 @@ mod tests {
         ));
 
         assert!(state.handle_open_target(OpenTarget::Crafting, "bagua", &mut ctx));
+        state.set_bagua_compose_args([11, 22, 33, 44]);
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_CRAFT_CONFIRM.into()), &mut ctx));
 
         assert!(state.handle_open_target(OpenTarget::Crafting, "swordcollector", &mut ctx));
@@ -1580,7 +1684,7 @@ mod tests {
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_CRAFT_CONFIRM.into()), &mut ctx));
 
         let sent = ctx.session.drain_outbound_packets();
-        assert_eq!(sent.len(), 5);
+        assert_eq!(sent.len(), 6);
         assert_eq!(
             sent[0],
             ClientPacket::ItemCompose(C2sItemCompose {
@@ -1590,17 +1694,227 @@ mod tests {
         );
         assert_eq!(
             sent[1],
+            ClientPacket::Notify(C2sNotifyEnvelope::standard(0x26, 1))
+        );
+        assert_eq!(
+            sent[2],
             ClientPacket::CatchLifeSkill(C2sCatchLifeSkill::catch(1))
         );
-        assert!(matches!(sent[2], ClientPacket::BaGuaSuit(_)));
+        match &sent[3] {
+            ClientPacket::BaGuaSuit(pkt) => match pkt.as_ref() {
+                C2sBaGuaSuit::Sub2 {
+                    reserved_02,
+                    params,
+                    reserved_16,
+                    item_ids,
+                } => {
+                    assert_eq!(*reserved_02, 0);
+                    assert_eq!(*params, [11, 22, 33, 44]);
+                    assert_eq!(*reserved_16, 0);
+                    assert_eq!(item_ids[0], 501);
+                }
+                other => panic!("expected BaGuaSuit::Sub2, got {other:?}"),
+            },
+            other => panic!("expected BaGuaSuit, got {other:?}"),
+        }
         assert_eq!(
-            sent[3],
+            sent[4],
             ClientPacket::SwordCollectorUpgrade(C2sSwordCollectorUpgrade)
         );
         assert_eq!(
-            sent[4],
+            sent[5],
             ClientPacket::ComposeSilingMountBegin(C2sComposeSilingMountBegin)
         );
+    }
+
+    #[test]
+    fn bagua_compose_rejects_empty_items_and_forwards_typed_params() {
+        let vfs = craft_fixture_vfs();
+        let mut state = CraftingUiState::default();
+        let mut docs = Vec::new();
+        state.default_layouts(&mut docs);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let sim = WorldSimulation::new(Arc::clone(&vfs)).expect("sim");
+        let mut session = GameSession::new(sim);
+        let slots: Vec<_> = (0..EQUIP_SLOT_COUNT as u8)
+            .map(EquipmentSlot::new)
+            .collect();
+        session
+            .configure_items(&vfs, &default_profile_rooms(), &slots)
+            .expect("configure items");
+        let _ = session.drain_outbound_packets();
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: Some(&vfs),
+            audio: None,
+            last_cursor: PointI::new(0, 0),
+            now_ms: 100,
+        };
+
+        assert!(state.handle_open_target(OpenTarget::Crafting, "bagua", &mut ctx));
+        state.set_bagua_compose_args([7, 8, 9, 10]);
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_CRAFT_CONFIRM.into()), &mut ctx));
+        assert!(ctx.session.drain_outbound_packets().is_empty());
+        assert_eq!(
+            state.status_banner.as_deref(),
+            Some("Select Bagua compose items first")
+        );
+
+        let mut d = ProtocolDispatcher::new();
+        let pkt = ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+            501,
+            0,
+            0,
+            1,
+            1,
+            0,
+            ItemGridCoord::new(ROOM_ENHANCE, 0, 0),
+        )));
+        assert!(ctx.session.feed_network_frame(&d.encode_s2c(&pkt).unwrap()));
+        let _ = ctx.session.drain_outbound_packets();
+
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_CRAFT_CONFIRM.into()), &mut ctx));
+        let sent = ctx.session.drain_outbound_packets();
+        assert_eq!(sent.len(), 1);
+        match &sent[0] {
+            ClientPacket::BaGuaSuit(pkt) => match pkt.as_ref() {
+                C2sBaGuaSuit::Sub2 {
+                    params, item_ids, ..
+                } => {
+                    assert_eq!(*params, [7, 8, 9, 10]);
+                    assert_eq!(item_ids[0], 501);
+                }
+                other => panic!("expected BaGuaSuit::Sub2, got {other:?}"),
+            },
+            other => panic!("expected BaGuaSuit, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn new_gather_lifecycle_ticks_progress_and_resets_on_stop_or_close() {
+        fn gather_button_hidden(shell: &DawnUiShell, name: &str) -> bool {
+            let screen = shell
+                .screens()
+                .iter()
+                .find(|s| matches!(s.hash, LEGACY_NEW_GATHER_HASH | NEW_GATHER_PANEL_HASH))
+                .expect("NewGather screen open");
+            let id = screen.tree.find(name).expect("gather button");
+            screen
+                .tree
+                .widget(id)
+                .unwrap()
+                .flags
+                .contains(WidgetFlags::HIDDEN)
+        }
+
+        let mut catalog = CraftCatalog::default();
+        catalog.gather_skills.insert(
+            3,
+            GatherSkillDef {
+                id: 3,
+                name: String::new(),
+                action: String::new(),
+                item_exp: 0,
+                height_change: 0,
+                time_ticks: 2,
+                belong: 0,
+                left_stuff: String::new(),
+                icon: String::new(),
+                gather_list_file: String::new(),
+                drop_rate_file: String::new(),
+                exp_setting_file: String::new(),
+                desc: String::new(),
+            },
+        );
+        let mut state = CraftingUiState {
+            catalog: Some(catalog),
+            selected_gather_skill_id: 3,
+            ..CraftingUiState::default()
+        };
+        let mut session = GameSession::new(WorldSimulation::new(craft_fixture_vfs()).expect("sim"));
+        let mut docs = Vec::new();
+        state.default_layouts(&mut docs);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: None,
+            audio: None,
+            last_cursor: PointI::new(0, 0),
+            now_ms: 100,
+        };
+        let metrics = jx2_ui::widgets::FixedMetrics { per_char: 7 };
+
+        assert!(state.handle_open_target(OpenTarget::Crafting, "gather", &mut ctx));
+        assert!(!gather_button_hidden(ctx.shell, "BtnStartGather"));
+        assert!(gather_button_hidden(ctx.shell, "BtnStopGather"));
+
+        assert!(state.handle_ui_action(
+            &UiAction::RunScript(SCRIPT_CRAFT_GATHER_START.into()),
+            &mut ctx
+        ));
+        assert!(state.gathering_active);
+        assert_eq!(state.progress_total_ticks, 2);
+        assert!(gather_button_hidden(ctx.shell, "BtnStartGather"));
+        assert!(!gather_button_hidden(ctx.shell, "BtnStopGather"));
+        assert_eq!(
+            ctx.session.drain_outbound_packets(),
+            vec![
+                ClientPacket::Notify(C2sNotifyEnvelope::standard(0x26, 1)),
+                ClientPacket::CatchLifeSkill(C2sCatchLifeSkill::catch(3)),
+            ]
+        );
+
+        state.tick(&mut ctx, &metrics);
+        assert_eq!(state.progress_ticks, 1);
+        assert!(state.gathering_active);
+
+        assert!(state.handle_ui_action(
+            &UiAction::RunScript(SCRIPT_CRAFT_GATHER_STOP.into()),
+            &mut ctx
+        ));
+        assert!(!state.gathering_active);
+        assert_eq!(state.progress_ticks, 0);
+        assert_eq!(state.progress_total_ticks, 0);
+        assert!(!gather_button_hidden(ctx.shell, "BtnStartGather"));
+        assert!(gather_button_hidden(ctx.shell, "BtnStopGather"));
+        assert!(ctx.session.drain_outbound_packets().is_empty());
+
+        assert!(state.handle_ui_action(
+            &UiAction::RunScript(SCRIPT_CRAFT_GATHER_START.into()),
+            &mut ctx
+        ));
+        let _ = ctx.session.drain_outbound_packets();
+        state.tick(&mut ctx, &metrics);
+        state.tick(&mut ctx, &metrics);
+        assert!(!state.gathering_active);
+        assert!(!gather_button_hidden(ctx.shell, "BtnStartGather"));
+
+        assert!(state.handle_ui_action(
+            &UiAction::RunScript(SCRIPT_CRAFT_GATHER_START.into()),
+            &mut ctx
+        ));
+        let _ = ctx.session.drain_outbound_packets();
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_CRAFT_CANCEL.into()), &mut ctx));
+        assert!(!state.gathering_active);
+        assert_eq!(state.progress_total_ticks, 0);
+        assert!(!ctx
+            .shell
+            .screens()
+            .iter()
+            .any(|s| matches!(s.hash, LEGACY_NEW_GATHER_HASH | NEW_GATHER_PANEL_HASH)));
+        assert!(ctx.session.drain_outbound_packets().is_empty());
     }
 
     #[test]
