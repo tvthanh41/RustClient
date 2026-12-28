@@ -12543,6 +12543,8 @@ impl ScreenHost {
                     | world_huds::SCRIPT_INTERACTIVE_PARTY
                     | world_huds::SCRIPT_INTERACTIVE_STALL
                     | world_huds::SCRIPT_INTERACTIVE_WHISPER
+                    | stall::SCRIPT_STALL_VIEW_MESSAGE
+                    | stall::SCRIPT_STALL_LEFT_MESSAGE
                     | world_huds::SCRIPT_INTERACTIVE_FOLLOW
                     | world_huds::SCRIPT_ANTI_ENTHRALLMENT_CLICK
                     | role_status_hud::SCRIPT_ROLE_STATUS_TOGGLE_TEXT
@@ -13814,6 +13816,30 @@ impl ScreenHost {
                             now_ms,
                             &format!("/{name} "),
                         );
+                    }
+                }
+                stall::SCRIPT_STALL_VIEW_MESSAGE => {
+                    world.stall_ui.status_banner = Some("Stall messages: see chat log".to_owned());
+                    let _ = focus_chat_edit(&mut self.shell, self.pak_source.as_ref(), now_ms);
+                }
+                stall::SCRIPT_STALL_LEFT_MESSAGE => {
+                    let seller_name = world
+                        .session
+                        .buyer_stall_view()
+                        .seller_dw_id
+                        .and_then(|dw_id| world.session.sim.world.get_by_dw_id(dw_id))
+                        .and_then(|key| world.session.sim.world.get(key))
+                        .map(|ent| ent.name.trim().to_owned())
+                        .filter(|name| !name.is_empty());
+                    if let Some(name) = seller_name {
+                        let _ = prefill_chat_input(
+                            &mut self.shell,
+                            self.pak_source.as_ref(),
+                            now_ms,
+                            &format!("/{name} "),
+                        );
+                    } else {
+                        let _ = focus_chat_edit(&mut self.shell, self.pak_source.as_ref(), now_ms);
                     }
                 }
                 world_huds::SCRIPT_ANTI_ENTHRALLMENT_CLICK => {
