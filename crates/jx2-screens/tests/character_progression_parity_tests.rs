@@ -22,15 +22,16 @@ use jx2_protocol::{
 };
 use jx2_screens::host::{
     bind_legacy_role_status_widgets, compose_legacy_collection_layout, open_legacy_sprite_source,
-    prepare_legacy_role_status_layout, world_item_layouts, ScreenHost,
+    prepare_legacy_role_status_layout, prepare_meridian_pak_doc, world_item_layouts, ScreenHost,
     LEGACY_COLLECTION_COLLECT_HASH, LEGACY_COLLECTION_EXHIBIT_HASH, LEGACY_ROLE_STATUS_HASH,
 };
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{
     compose_legacy_f3_layout, load_layout_from_pak, prepare_legacy_f4_layout, DawnUiShell,
-    DrawItem, LayoutLoader, SpriteKey, WidgetFlags, LEGACY_F3_EQUIP_HASH, LEGACY_F3_FRAME_HASH,
-    LEGACY_F3_TAB1_BASE_INFO_HASH, LEGACY_F3_TAB2_PET_HASH, LEGACY_F3_TAB3_MASTER_PRENTICE_HASH,
-    LEGACY_F3_TAB4_MARRIAGE_HASH, LEGACY_F4_EXT_BAG_HASH, LEGACY_F4_INVENTORY_HASH,
+    DrawItem, LayoutLoader, SpriteKey, WidgetFlags, WndClass, LEGACY_F3_EQUIP_HASH,
+    LEGACY_F3_FRAME_HASH, LEGACY_F3_TAB1_BASE_INFO_HASH, LEGACY_F3_TAB2_PET_HASH,
+    LEGACY_F3_TAB3_MASTER_PRENTICE_HASH, LEGACY_F3_TAB4_MARRIAGE_HASH, LEGACY_F4_EXT_BAG_HASH,
+    LEGACY_F4_INVENTORY_HASH,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
@@ -108,8 +109,11 @@ fn build_real_host(include_legacy_progression_layouts: bool) -> ScreenHost {
     prepare_legacy_role_status_layout(&mut role_doc);
     docs.push(role_doc);
     if include_legacy_progression_layouts {
-        for hash in [
+        docs.push(prepare_meridian_pak_doc(&load_pak_layout(
+            &paks,
             LEGACY_MERIDIAN_HASH,
+        )));
+        for hash in [
             LEGACY_LEFT_PEARL_MAIN_HASH,
             LEGACY_LEFT_PEARL_BAG_HASH,
             LEGACY_LEFT_PEARL_FILTER_HASH,
@@ -489,7 +493,7 @@ fn f3_tab0_tab2_pet_actions_and_tab3_master_prentice_route_packets_and_screens()
         )),
         "LevelUpBtn below next_exp must not emit C2S 0x26/0x06"
     );
-    // Above next_exp and level < 99: LevelUpBtn must emit C2S 0x26/0x06 and render feedback.
+    // Above next_exp and level < 99, LevelUpBtn must emit C2S 0x26/0x06.
     let enough_exp = host
         .world_session()
         .unwrap()
@@ -507,12 +511,21 @@ fn f3_tab0_tab2_pet_actions_and_tab3_master_prentice_route_packets_and_screens()
         )),
         "LevelUpBtn with exp >= next_exp && level < 99 must emit C2S 0x26/0x06, got {lvl_pkts:?}"
     );
+    let f3_root = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_F3_FRAME_HASH)
+        .expect("F3 is open")
+        .root;
     let draw_lvl = host.draw_list(now_ms, &metrics);
     assert!(
-        draw_lvl
-            .texts()
-            .any(|t| t.text.contains("Level-up requested at Lv.55")),
-        "F3 must render LevelUpBtn feedback banner"
+        !draw_lvl.items.iter().any(|item| matches!(
+            item,
+            DrawItem::Quad(q) if q.widget == f3_root && q.key == SpriteKey::SOLID
+                && matches!(q.tint, [20, 24, 34, 232] | [136, 172, 152, 255])
+        )),
+        "F3 must emit no synthetic level-up banner boxes"
     );
 
     click_widget(&mut host, LEGACY_F3_FRAME_HASH, "BtnInfoPad_2", &mut now_ms);
@@ -908,27 +921,108 @@ fn meridian_left_pearl_parade_item_and_collection_work_across_real_and_synthetic
         now_ms,
         &metrics,
     );
-    assert!(host
+    let meridian = host
         .shell()
         .screens()
         .iter()
-        .any(|s| s.hash == LEGACY_MERIDIAN_HASH));
-    let draw_meridian = host.draw_list(now_ms, &metrics);
-    assert!(draw_meridian
-        .texts()
-        .any(|t| t.text.contains("Meridian Lv.5")));
-    let meridian_tables = draw_meridian
-        .texts()
-        .find(|t| t.text.contains("Tables: levels="))
-        .expect("Meridian table summary rendered")
-        .text
-        .clone();
-    for zero_frag in ["levels=0", "types=0", "nodes=0", "conns=0"] {
-        assert!(
-            !meridian_tables.contains(zero_frag),
-            "Meridian real-PAK tables must be non-zero, got: {meridian_tables}"
+        .find(|s| s.hash == LEGACY_MERIDIAN_HASH)
+        .expect("Meridian PAK screen is open");
+    let widget_id = |name: &str| {
+        meridian
+            .tree
+            .find(name)
+            .unwrap_or_else(|| panic!("missing Meridian widget {name}"))
+    };
+    for (name, class) in [
+        ("WndTitle", WndClass::WndText),
+        ("m_txtQiHaiTitle", WndClass::WndText),
+        ("m_txtQiHai", WndClass::WndText),
+        ("m_txtZhenQiTitle", WndClass::WndText),
+        ("m_txtZhenQi", WndClass::WndText),
+        ("m_txtOpreatingDesc", WndClass::WndText),
+        ("m_btnNodes", WndClass::WndButton),
+        ("Main", WndClass::WndImage),
+        ("m_imgQiHaiBg", WndClass::WndImage),
+        ("m_imgZhenQiBg", WndClass::WndImage),
+        ("m_imgJingJieBg", WndClass::WndImage),
+        ("m_imgBgNodes", WndClass::WndImage),
+        ("m_imgBgLevels", WndClass::WndImage),
+        ("m_imgMeridianLevels", WndClass::WndImage),
+    ] {
+        assert_eq!(
+            meridian.tree.widget(widget_id(name)).unwrap().class,
+            class,
+            "{name}"
         );
     }
+    assert!(meridian
+        .tree
+        .widget(widget_id("_Connections"))
+        .unwrap()
+        .flags
+        .contains(WidgetFlags::HIDDEN));
+
+    let draw_meridian = host.draw_list(now_ms, &metrics);
+    for (background, title, value) in [
+        ("m_imgQiHaiBg", "m_txtQiHaiTitle", "m_txtQiHai"),
+        ("m_imgZhenQiBg", "m_txtZhenQiTitle", "m_txtZhenQi"),
+    ] {
+        let background_id = widget_id(background);
+        let image_position = draw_meridian.items.iter().position(|item| matches!(
+            item, DrawItem::Quad(q) if q.widget == background_id && q.key != SpriteKey::SOLID
+        )).unwrap_or_else(|| panic!("{background} did not render a sprite"));
+        for name in [title, value] {
+            let id = widget_id(name);
+            let text_position = draw_meridian
+                .items
+                .iter()
+                .position(|item| {
+                    matches!(
+                        item, DrawItem::Text(t) if t.widget == id
+                    )
+                })
+                .unwrap_or_else(|| panic!("{name} did not render text"));
+            assert!(
+                image_position < text_position,
+                "{background} must render before {name}"
+            );
+        }
+    }
+    assert!(draw_meridian
+        .texts()
+        .any(|t| { t.widget == widget_id("WndTitle") && t.text.starts_with("Meridian Lv.5:") }));
+    let summary = draw_meridian
+        .texts()
+        .find(|t| t.widget == widget_id("m_txtOpreatingDesc") && t.text.contains("Tables: levels="))
+        .expect("Meridian PAK description renders the table summary");
+    for fragment in [
+        "Node #",
+        "blob=4B sub=1",
+        "Select channel/node to inspect meridian progress",
+    ] {
+        assert!(
+            summary.text.contains(fragment),
+            "missing {fragment} in {}",
+            summary.text
+        );
+    }
+    for zero_fragment in ["levels=0", "types=0", "nodes=0", "conns=0"] {
+        assert!(
+            !summary.text.contains(zero_fragment),
+            "Meridian real-PAK tables must be non-zero, got: {}",
+            summary.text
+        );
+    }
+    assert!(
+        !draw_meridian.texts().any(|t| {
+            t.widget == meridian.root && (t.text.starts_with("Meridian Lv.") || t.text.starts_with("Tables: levels="))
+        }) && !draw_meridian.items.iter().any(|item| matches!(
+            item,
+            DrawItem::Quad(q) if q.widget == meridian.root && q.key == SpriteKey::SOLID
+                && matches!(q.tint, [18, 22, 32, 236] | [116, 168, 142, 255] | [24, 30, 42, 220] | [90, 128, 112, 255])
+        )),
+        "Meridian must emit no synthetic overlay text or boxes"
+    );
     click_widget(&mut host, LEGACY_MERIDIAN_HASH, "BtnClose", &mut now_ms);
 
     host.handle_input(

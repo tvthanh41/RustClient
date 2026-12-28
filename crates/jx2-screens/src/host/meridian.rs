@@ -14,11 +14,11 @@ use jx2_ui::item_screen::{
     LEGACY_F3_FRAME_HASH, SCRIPT_F3_LEVEL_UP, SCRIPT_F3_LEVEL_UP_FAIR, SCRIPT_F3_MP_CHANGE_WORDS,
     SCRIPT_F3_MP_CREATE_TASK, SCRIPT_F3_PET_ACTION_PREFIX,
 };
-use jx2_ui::render::{append_solid_box, PakSpriteSource};
+use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
 use jx2_ui::{
-    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RectI,
-    ShellResult, UiAction, UiTextCmd, WidgetFlags,
+    parse_layout, DawnUiShell, DrawItem, DrawList, LayoutDoc, OpenScreen, RawValue, RectI,
+    ShellResult, UiAction, UiTextCmd, WidgetFlags, WndClass,
 };
 use jx2_vfs::{PakArchive, VirtualFileSystem};
 
@@ -26,7 +26,6 @@ use crate::host::enhance::prepare_legacy_parity_doc;
 use crate::host::trade::set_text_prop;
 use crate::host::{ParityModuleCtx, ParityScreenModule};
 use crate::minimap::{set_widget_button, strip_missing_sprites};
-use crate::role_select::{panel_clip_rect, prepend_panel_background};
 use crate::script_bridge::OpenTarget;
 
 pub const LEGACY_MERIDIAN_HASH: u32 = 0xe044_acb4; // \ui\第三版\经脉界面.ini
@@ -48,6 +47,87 @@ const MERIDIAN_PANEL_INI: &[u8] = b"\
 [BtnClose]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=448\nTop=8\nWidth=56\nHeight=24\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Close\n\
 [BtnTypeNext]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=16\nTop=360\nWidth=140\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Next Meridian\n\
 [BtnNodeNext]\n._WndType=WndLabeledBtn\n._Parent=Main\nLeft=170\nTop=360\nWidth=140\nHeight=26\nFont=12\nColor=255,255,255\nOverColor=255,216,128\n$Label=Next Node\n";
+
+fn move_section_before(doc: &mut LayoutDoc, target: &str, before: &str) {
+    let Some(src) = doc
+        .sections
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case(target))
+    else {
+        return;
+    };
+    let Some(dst) = doc
+        .sections
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case(before))
+    else {
+        return;
+    };
+    if src > dst {
+        let section = doc.sections.remove(src);
+        doc.sections.insert(dst, section);
+        let names: Vec<_> = doc.sections.iter().map(|s| s.name.clone()).collect();
+        for section in &mut doc.sections {
+            section.parent_index = section.parent.as_deref().and_then(|parent| {
+                names
+                    .iter()
+                    .position(|name| name.eq_ignore_ascii_case(parent))
+            });
+        }
+        doc.root = names
+            .iter()
+            .position(|name| name.eq_ignore_ascii_case("Main"))
+            .or(Some(0));
+    }
+}
+
+pub fn prepare_meridian_pak_doc(archive_doc: &LayoutDoc) -> LayoutDoc {
+    let mut doc = archive_doc.clone();
+    doc.hash = LEGACY_MERIDIAN_HASH;
+    move_section_before(&mut doc, "m_imgQiHaiBg", "m_txtQiHaiTitle");
+    move_section_before(&mut doc, "m_imgQiHaiBg", "m_txtQiHai");
+    move_section_before(&mut doc, "m_imgZhenQiBg", "m_txtZhenQiTitle");
+    move_section_before(&mut doc, "m_imgZhenQiBg", "m_txtZhenQi");
+    let mut doc = prepare_legacy_parity_doc(&doc, LEGACY_MERIDIAN_HASH);
+    let images = [
+        "Main",
+        "m_imgQiHaiBg",
+        "m_imgZhenQiBg",
+        "m_imgJingJieBg",
+        "m_imgBgNodes",
+        "m_imgBgLevels",
+        "m_imgMeridianLevels",
+    ];
+    let texts = [
+        "WndTitle",
+        "m_txtQiHaiTitle",
+        "m_txtQiHai",
+        "m_txtZhenQiTitle",
+        "m_txtZhenQi",
+        "m_txtOpreatingDesc",
+    ];
+    for section in &mut doc.sections {
+        if images
+            .iter()
+            .any(|name| section.name.eq_ignore_ascii_case(name))
+        {
+            section.class = WndClass::WndImage;
+        } else if texts
+            .iter()
+            .any(|name| section.name.eq_ignore_ascii_case(name))
+        {
+            section.class = WndClass::WndText;
+        } else if section.name.eq_ignore_ascii_case("m_btnNodes") {
+            section.class = WndClass::WndButton;
+        } else if section.name.eq_ignore_ascii_case("_Connections") {
+            section.explicit.insert("Hide", RawValue::text("1"));
+            if let Some(resolved) = section.resolved.as_mut() {
+                resolved.insert("Hide", RawValue::text("1"));
+            }
+        }
+    }
+    doc
+}
 
 /// Shared helper to load an AES-encrypted or plain tab-delimited `.txt` table from `vfs`,
 /// treating missing files (`DataError::FileNotFound`) as an empty table for synthetic tests.
@@ -73,6 +153,7 @@ pub(crate) fn load_tab_rows(vfs: &VirtualFileSystem, path: &str) -> Vec<Vec<Stri
 }
 
 /// Shared overlay text draw command helper for FEAT-23 progression panels.
+#[allow(dead_code)]
 pub(crate) fn push_overlay_text(
     part: &mut DrawList,
     screen: &OpenScreen,
@@ -290,7 +371,6 @@ pub(crate) struct MeridianUiState {
     pet_rename_buffer: String,
     last_mp_epoch: u64,
     status_banner: Option<String>,
-    f3_status_banner: Option<String>,
 }
 
 impl MeridianUiState {
@@ -364,6 +444,80 @@ impl MeridianUiState {
         });
     }
 
+    fn sync_meridian_widgets(&self, shell: &mut DawnUiShell) {
+        let Some(screen) = shell
+            .screens_mut()
+            .iter_mut()
+            .find(|s| Self::is_own_screen_hash(s.hash))
+        else {
+            return;
+        };
+        let cat = self.catalog.as_ref();
+        let active_level =
+            cat.and_then(|c| c.levels.iter().find(|l| l.level == self.meridian_level));
+        let level_name = active_level.map_or("Chưa khai thông", |l| l.name.as_str());
+        let attr_limit = active_level.map_or(0, |l| l.add_attr_max_limit);
+        let type_entry = cat.and_then(|c| c.types.get(self.selected_type_idx));
+        let type_id = type_entry.map_or(1, |t| t.id);
+        let type_name = type_entry.map_or("-", |t| t.name.as_str());
+        let first_node = type_entry.map_or(0, |t| t.first_node_id);
+        let active_node = cat.and_then(|c| {
+            c.nodes
+                .iter()
+                .filter(|node| node.type_id == type_id)
+                .nth(self.selected_node_idx)
+        });
+        let node_line = match active_node {
+            Some(n) => {
+                let lv = self.node_levels.get(&n.id).copied().unwrap_or(0);
+                let attr_desc = cat
+                    .and_then(|c| c.attribs.get(&n.attr_id1))
+                    .map(|a| format!("#{} {} ({})", a.attr_id, a.attr_name, a.desc))
+                    .unwrap_or_else(|| "-".to_owned());
+                let linked_conns = cat.map_or(0, |c| {
+                    c.connections
+                        .iter()
+                        .filter(|conn| conn.from_node_id == n.id || conn.to_node_id == n.id)
+                        .count()
+                });
+                format!(
+                    "Node #{}: {} Lv.{}/{} ({},{}) links={} | {}",
+                    n.id, n.name, lv, n.max_level, n.pos.0, n.pos.1, linked_conns, attr_desc
+                )
+            }
+            None => "Node: (none loaded)".to_owned(),
+        };
+        let table_line = format!(
+            "Tables: levels={} types={} nodes={} conns={} | blob={}B sub={}",
+            cat.map_or(0, |c| c.levels.len()),
+            cat.map_or(0, |c| c.types.len()),
+            cat.map_or(0, |c| c.nodes.len()),
+            cat.map_or(0, |c| c.connections.len()),
+            self.save_blob_len,
+            self.subsystem_entries
+        );
+        let max_zq = active_level.map_or(0, |level| level.max_zhen_qi);
+        let status = self
+            .status_banner
+            .as_deref()
+            .unwrap_or("Select channel/node to inspect meridian progress");
+        set_text_prop(screen, "m_txtQiHai", &self.qi_hai.to_string());
+        set_text_prop(screen, "m_txtZhenQi", &format!("{}/{max_zq}", self.zhen_qi));
+        set_text_prop(
+            screen,
+            "WndTitle",
+            &format!(
+                "Meridian Lv.{}: {level_name} (+attr {attr_limit}) | [{type_id}] {type_name} (#{first_node})",
+                self.meridian_level
+            ),
+        );
+        set_text_prop(
+            screen,
+            "m_txtOpreatingDesc",
+            &format!("{node_line}\n{table_line}\n{status}"),
+        );
+    }
+
     fn handle_f3_pet_action(&mut self, payload: &str, ctx: &mut ParityModuleCtx<'_>) -> bool {
         let Some((idx_str, slot_str)) = payload.split_once(':') else {
             return false;
@@ -374,8 +528,7 @@ impl MeridianUiState {
         let slot = slot_str.parse::<usize>().ok();
         if btn_idx != 1 && slot.is_none() {
             let msg = "No companion selected".to_owned();
-            self.status_banner = Some(msg.clone());
-            self.f3_status_banner = Some(msg);
+            self.status_banner = Some(msg);
             return true;
         }
         match btn_idx {
@@ -389,8 +542,7 @@ impl MeridianUiState {
             }
             1 => {
                 let msg = "Opening Pet Book (KUiPetBook)".to_owned();
-                self.status_banner = Some(msg.clone());
-                self.f3_status_banner = Some(msg);
+                self.status_banner = Some(msg);
                 // Delegated to CollectionUiState so CollectionCatalog & Follower tab open together.
                 return false;
             }
@@ -455,7 +607,6 @@ impl MeridianUiState {
             }
             _ => return false,
         }
-        self.f3_status_banner = self.status_banner.clone();
         true
     }
 }
@@ -471,7 +622,7 @@ impl ParityScreenModule for MeridianUiState {
             .find(|pak| pak.contains_hash(LEGACY_MERIDIAN_HASH))
         {
             if let Ok(doc) = jx2_ui::load_layout_from_pak(archive, LEGACY_MERIDIAN_HASH) {
-                docs.push(prepare_legacy_parity_doc(&doc, LEGACY_MERIDIAN_HASH));
+                docs.push(prepare_meridian_pak_doc(&doc));
             }
         }
     }
@@ -527,6 +678,7 @@ impl ParityScreenModule for MeridianUiState {
                 self.bind_meridian_widgets(screen, ctx.pak_source);
             }
         }
+        self.sync_meridian_widgets(ctx.shell);
         true
     }
 
@@ -535,9 +687,11 @@ impl ParityScreenModule for MeridianUiState {
             return false;
         };
         if let Some(payload) = script.strip_prefix(SCRIPT_F3_PET_ACTION_PREFIX) {
-            return self.handle_f3_pet_action(payload, ctx);
+            let handled = self.handle_f3_pet_action(payload, ctx);
+            self.sync_meridian_widgets(ctx.shell);
+            return handled;
         }
-        match script.as_str() {
+        let handled = match script.as_str() {
             SCRIPT_MERIDIAN_CLOSE => {
                 self.close_meridian_screens(ctx.shell);
                 true
@@ -575,8 +729,7 @@ impl ParityScreenModule for MeridianUiState {
                 } else {
                     format!("EXP {exp}/{next_exp} needed for level up")
                 };
-                self.status_banner = Some(msg.clone());
-                self.f3_status_banner = Some(msg);
+                self.status_banner = Some(msg);
                 true
             }
             SCRIPT_F3_LEVEL_UP_FAIR => self.handle_open_target(OpenTarget::Meridian, "Fair", ctx),
@@ -617,7 +770,11 @@ impl ParityScreenModule for MeridianUiState {
                 true
             }
             _ => false,
+        };
+        if handled {
+            self.sync_meridian_widgets(ctx.shell);
         }
+        handled
     }
 
     fn on_input(
@@ -693,7 +850,7 @@ impl ParityScreenModule for MeridianUiState {
     }
 
     fn on_parity_s2c(&mut self, event: &ParityS2cEvent, ctx: &mut ParityModuleCtx<'_>) -> bool {
-        match event {
+        let handled = match event {
             ParityS2cEvent::PlayerSaveBlobSync(pkt) if pkt.category == 1 => {
                 let slice = pkt.active_slice();
                 self.save_blob_len = slice.len();
@@ -716,41 +873,19 @@ impl ParityScreenModule for MeridianUiState {
                         self.node_levels.insert(node_id, node_lv);
                     }
                 }
-                let _ = ctx;
                 true
             }
             _ => false,
+        };
+        if handled {
+            self.sync_meridian_widgets(ctx.shell);
         }
+        handled
     }
 
     fn tick(&mut self, ctx: &mut ParityModuleCtx<'_>, _metrics: &dyn TextMetrics) {
         self.sync_from_session_state(ctx.session);
-        if let Some(screen) = ctx
-            .shell
-            .screens_mut()
-            .iter_mut()
-            .find(|s| Self::is_own_screen_hash(s.hash))
-        {
-            set_text_prop(screen, "m_txtQiHai", &self.qi_hai.to_string());
-            let max_zq = self
-                .catalog
-                .as_ref()
-                .and_then(|c| c.levels.iter().find(|l| l.level == self.meridian_level))
-                .map_or(0, |l| l.max_zhen_qi);
-            set_text_prop(
-                screen,
-                "m_txtZhenQi",
-                &format!("{}/{}", self.zhen_qi, max_zq),
-            );
-        }
-        if !ctx
-            .shell
-            .screens()
-            .iter()
-            .any(|s| s.hash == LEGACY_F3_FRAME_HASH)
-        {
-            self.f3_status_banner = None;
-        }
+        self.sync_meridian_widgets(ctx.shell);
         let mp_epoch = ctx.session.master_prentice_epoch();
         if mp_epoch != self.last_mp_epoch {
             self.last_mp_epoch = mp_epoch;
@@ -763,170 +898,11 @@ impl ParityScreenModule for MeridianUiState {
                 if let Some(words_id) = f3.tree.find("TabPage_3_EditMasterWords") {
                     if f3.edits().focused() != Some(words_id) {
                         if let Some(w) = f3.tree.widget_mut(words_id) {
-                            w.props.insert("$Text", jx2_ui::RawValue::text(""));
+                            w.props.insert("$Text", RawValue::text(""));
                         }
                     }
                 }
             }
-        }
-    }
-
-    fn draw_screen_overlay(
-        &self,
-        screen: &OpenScreen,
-        part: &mut DrawList,
-        viewport: (i32, i32),
-        _session: &GameSession,
-        _last_cursor: PointI,
-        _metrics: &dyn TextMetrics,
-    ) {
-        if screen.hash == LEGACY_F3_FRAME_HASH {
-            if let Some(slot) = self.pet_rename_slot {
-                if let Some((panel_rect, clip)) = panel_clip_rect(screen, viewport) {
-                    let bar = RectI::new(panel_rect.x + 18, panel_rect.bottom() - 40, 260, 24);
-                    append_solid_box(
-                        part,
-                        screen.root,
-                        bar,
-                        [20, 24, 34, 240],
-                        [212, 184, 112, 255],
-                        clip,
-                    );
-                    push_overlay_text(
-                        part,
-                        screen,
-                        clip,
-                        RectI::new(bar.x + 6, bar.y + 3, bar.width - 12, 18),
-                        &format!("Rename pet #{slot}: {}_", self.pet_rename_buffer),
-                        [255, 224, 140],
-                    );
-                }
-            } else if let Some(msg) = &self.f3_status_banner {
-                if let Some((panel_rect, clip)) = panel_clip_rect(screen, viewport) {
-                    let bar_w = (panel_rect.width - 36).clamp(160, 340);
-                    let bar = RectI::new(panel_rect.x + 18, panel_rect.bottom() - 36, bar_w, 22);
-                    append_solid_box(
-                        part,
-                        screen.root,
-                        bar,
-                        [20, 24, 34, 232],
-                        [136, 172, 152, 255],
-                        clip,
-                    );
-                    push_overlay_text(
-                        part,
-                        screen,
-                        clip,
-                        RectI::new(bar.x + 6, bar.y + 2, bar.width - 12, 18),
-                        msg,
-                        [232, 240, 224],
-                    );
-                }
-            }
-            return;
-        }
-        if !Self::is_own_screen_hash(screen.hash) {
-            return;
-        }
-        prepend_panel_background(
-            screen,
-            part,
-            viewport,
-            [18, 22, 32, 236],
-            [116, 168, 142, 255],
-        );
-        let Some((panel_rect, clip)) = panel_clip_rect(screen, viewport) else {
-            return;
-        };
-        let info_rect = RectI::new(
-            panel_rect.x + 16,
-            panel_rect.y + 42,
-            (panel_rect.width - 32).max(160),
-            124,
-        );
-        append_solid_box(
-            part,
-            screen.root,
-            info_rect,
-            [24, 30, 42, 220],
-            [90, 128, 112, 255],
-            clip,
-        );
-        let cat = self.catalog.as_ref();
-        let active_level =
-            cat.and_then(|c| c.levels.iter().find(|l| l.level == self.meridian_level));
-        let level_name = active_level.map_or("Chưa khai thông", |l| l.name.as_str());
-        let attr_limit = active_level.map_or(0, |l| l.add_attr_max_limit);
-        let type_entry = cat.and_then(|c| c.types.get(self.selected_type_idx));
-        let type_id = type_entry.map_or(1, |t| t.id);
-        let type_name = type_entry.map_or("-", |t| t.name.as_str());
-        let first_node = type_entry.map_or(0, |t| t.first_node_id);
-        let type_nodes: Vec<_> = cat
-            .map(|c| c.nodes.iter().filter(|n| n.type_id == type_id).collect())
-            .unwrap_or_default();
-        let active_node = type_nodes.get(self.selected_node_idx).copied();
-        let node_line = match active_node {
-            Some(n) => {
-                let lv = self.node_levels.get(&n.id).copied().unwrap_or(0);
-                let attr_desc = cat
-                    .and_then(|c| c.attribs.get(&n.attr_id1))
-                    .map(|a| format!("#{} {} ({})", a.attr_id, a.attr_name, a.desc))
-                    .unwrap_or_else(|| "-".to_owned());
-                let linked_conns = cat.map_or(0, |c| {
-                    c.connections
-                        .iter()
-                        .filter(|conn| conn.from_node_id == n.id || conn.to_node_id == n.id)
-                        .count()
-                });
-                format!(
-                    "Node #{}: {} Lv.{}/{} ({},{}) links={} | {}",
-                    n.id, n.name, lv, n.max_level, n.pos.0, n.pos.1, linked_conns, attr_desc
-                )
-            }
-            None => "Node: (none loaded)".to_owned(),
-        };
-        let table_line = format!(
-            "Tables: levels={} types={} nodes={} conns={} | blob={}B sub={}",
-            cat.map_or(0, |c| c.levels.len()),
-            cat.map_or(0, |c| c.types.len()),
-            cat.map_or(0, |c| c.nodes.len()),
-            cat.map_or(0, |c| c.connections.len()),
-            self.save_blob_len,
-            self.subsystem_entries
-        );
-        let lines = [
-            format!(
-                "Meridian Lv.{}: {level_name} (+attr {}) | QiHai={} ZhenQi={}",
-                self.meridian_level, attr_limit, self.qi_hai, self.zhen_qi
-            ),
-            format!(
-                "Channel: [{type_id}] {type_name} (first #{first_node}, {} nodes)",
-                type_nodes.len()
-            ),
-            node_line,
-            table_line,
-            self.status_banner
-                .clone()
-                .unwrap_or_else(|| "Select channel/node to inspect meridian progress".to_owned()),
-        ];
-        for (idx, line) in lines.iter().enumerate() {
-            push_overlay_text(
-                part,
-                screen,
-                clip,
-                RectI::new(
-                    info_rect.x + 8,
-                    info_rect.y + 8 + (idx as i32) * 22,
-                    info_rect.width - 16,
-                    18,
-                ),
-                line,
-                if idx == 0 {
-                    [166, 255, 202]
-                } else {
-                    [232, 238, 245]
-                },
-            );
         }
     }
 
@@ -943,6 +919,5 @@ impl ParityScreenModule for MeridianUiState {
         self.pet_rename_buffer.clear();
         self.last_mp_epoch = 0;
         self.status_banner = None;
-        self.f3_status_banner = None;
     }
 }
