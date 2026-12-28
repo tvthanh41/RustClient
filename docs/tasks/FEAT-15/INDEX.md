@@ -2,7 +2,7 @@
 
 | Total | Completed | In Progress | Planned |
 | ---: | ---: | ---: | ---: |
-| 163 | 134 | 0 | 29 |
+| 163 | 135 | 0 | 28 |
 
 | Task | Title | Status | Depends on |
 | --- | --- | --- | --- |
@@ -142,7 +142,7 @@
 | [TASK-15-39-01](Task-15-39-01.md) | Wire Crafting/Gather Reachability (`OpenUiSync 0x0c/0x0f/0x10`, `OPEN_TARGET_TABLE`, F5 `LiveSkillRecipeOpen`) & Prune Dead `LifeSkillIcon` (`Origin: R-08A`) | [ ] Planned | [TASK-05-15-01](../FEAT-05/Task-05-15-01.md), [TASK-13-20-01](../FEAT-13/Task-13-20-01.md), [TASK-14-14](../FEAT-14/Task-14-14.md), [TASK-15-31-02](Task-15-31-02.md), [TASK-15-36-01](Task-15-36-01.md), [TASK-15-38-03](Task-15-38-03.md), [TASK-16-07-02](../FEAT-16/Task-16-07-02.md), [TASK-16-07-03](../FEAT-16/Task-16-07-03.md) |
 | [TASK-15-39-02](Task-15-39-02.md) | Live `CraftCatalog` Consumers, PAK Widget Text/Occlusion Sync & `ScreenHost::set_compose_progress` (`Origin: R-08A`) | [ ] Planned | [TASK-14-14](../FEAT-14/Task-14-14.md), [TASK-15-29-02](Task-15-29-02.md), [TASK-15-36-01](Task-15-36-01.md), [TASK-15-39-01](Task-15-39-01.md) |
 | [TASK-15-39-03](Task-15-39-03.md) | Typed `C2sBaGuaSuit::Sub2` (`BaGuaComposeArgs`) & Legacy `NewGather` Lifecycle (`OperationRequest` `0x2a`/`0x18`/`0x07`) (`Origin: R-08A`) | [ ] Planned | [TASK-14-14](../FEAT-14/Task-14-14.md), [TASK-15-27-01](Task-15-27-01.md), [TASK-15-36-01](Task-15-36-01.md), [TASK-15-39-02](Task-15-39-02.md) |
-| [TASK-15-40-01](Task-15-40-01.md) | Replace `EquipShop` Synthetic Overlay with Native `\ui\第三版\黑店.ini` (`0x6d50_8f6f`) Bindings (`Origin: R-08B`) | [ ] Planned | [TASK-15-34-01](Task-15-34-01.md) |
+| [TASK-15-40-01](Task-15-40-01.md) | Replace `EquipShop` Synthetic Overlay with Native `\ui\第三版\黑店.ini` (`0x6d50_8f6f`) Bindings (`Origin: R-08B`) | [x] Completed | [TASK-15-34-01](Task-15-34-01.md) |
 | [TASK-15-40-02](Task-15-40-02.md) | Implement `KUiOfflineTrade` (`OpenUiSync 0x0f`, `提交物品框_小.ini` `0xdd76_7221`) & `C2S 0x26` (`0x39`/`0x3a`) Wiring (`Origin: R-08B`) | [ ] Planned | [TASK-05-15-01](../FEAT-05/Task-05-15-01.md), [TASK-15-31-02](Task-15-31-02.md), [TASK-15-39-03](Task-15-39-03.md), [TASK-15-40-01](Task-15-40-01.md) |
 | [TASK-15-41-01](Task-15-41-01.md) | Wire Chat/Progression Routing & Implement `KUiMomentum` + `KUiFair`/`KUiFairHelp` (`Origin: R-11`) | [ ] Planned | [TASK-11-10-03](../FEAT-11/Task-11-10-03.md), [TASK-15-36-05](Task-15-36-05.md) |
 | [TASK-15-41-02](Task-15-41-02.md) | Implement PAK-Backed `KUiCharmFrame`/`Main`/`Rank` & `KUiPetBook`/`KUiPetCompose` (`Origin: R-11`) | [ ] Planned | [TASK-14-16-04](../FEAT-14/Task-14-16-04.md), [TASK-15-41-01](Task-15-41-01.md) |

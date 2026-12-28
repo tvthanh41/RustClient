@@ -392,19 +392,45 @@ fn s2c_doscript_opens_legacy_0x6d508f6f_renders_real_goods_and_emits_c2s_0x55_0x
     let first_good = &view.page_goods[0];
     let first_ex = &first_good.exchanges[0];
 
-    let texts: Vec<String> = host
-        .draw_list(160, &metrics)
-        .texts()
-        .map(|t| t.text.to_string())
-        .collect();
-    assert!(
-        texts.iter().any(|t| t == &first_good.title),
-        "expected first catalog good {:?} in rendered draw list",
-        first_good.title
+    let screen = host
+        .shell()
+        .screens()
+        .iter()
+        .find(|s| s.hash == LEGACY_EQUIP_SHOP_HASH)
+        .unwrap();
+    for name in [
+        "txtTitle",
+        "btnClose",
+        "btnHelp",
+        "btnLimitRoute",
+        "txtLimitRoute",
+        "txtTips1",
+        "txtTips2",
+        "imgBkg",
+        "listData",
+        "listData_btnUp",
+        "listData_btnDown",
+        "listData_scrollList",
+    ] {
+        assert!(screen.tree.find(name).is_some(), "missing {name}");
+    }
+    let row0_id = screen.tree.find("listData_Row0").unwrap();
+    assert_ne!(row0_id, screen.root);
+    let mut overlay = jx2_ui::DrawList::default();
+    equip_shop_panel::draw_equip_shop_overlay(
+        screen,
+        &mut overlay,
+        (800, 600),
+        &view,
+        &Default::default(),
     );
+    assert!(overlay.items.is_empty());
+    let dl = host.draw_list(160, &metrics);
+    assert!(dl
+        .texts()
+        .any(|cmd| cmd.widget == row0_id && cmd.text.as_ref() == first_good.title));
 
-    // Click Exchange button and verify exact 10-byte C2S 0x55/0x03.
-    let (ex_x, ex_y) = find_text_center(&host, "Exchange", 160, &metrics);
+    let (ex_x, ex_y) = find_text_center(&host, &first_good.title, 160, &metrics);
     click_point(&mut host, ex_x, ex_y, 180, &metrics);
 
     let outbound = host.world_session_mut().unwrap().drain_outbound_packets();
