@@ -30,8 +30,7 @@ pub const LEGACY_SKILL_BAR_HASH: u32 = 0xbf32_c1af;
 pub const LEGACY_SKILL_TREE_POPUP_HASH: u32 = 0x49ed_0636;
 pub const LEGACY_SELECT_SKILL_LEVEL_HASH: u32 = 0xbf24_03f6;
 /// Hash of `\ui\第三版\m秘笈附页.ini` (`KUiBookAppendix`).
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
-pub(crate) const LEGACY_BOOK_APPENDIX_HASH: u32 = 0xe462_7a9b;
+pub const LEGACY_BOOK_APPENDIX_HASH: u32 = 0xe462_7a9b;
 
 const SKILL_BAR_CHILD_SECTIONS: [&str; 5] = [
     "ImediaRightSkill",
@@ -70,19 +69,12 @@ pub(crate) const SCRIPT_QB_LOCK: &str = "QuickBarLock()";
 pub(crate) const SCRIPT_QB_UNLOCK: &str = "QuickBarUnlock()";
 pub(crate) const SCRIPT_SKILLBAR_LEFT: &str = "Open([[leftskill]])";
 pub(crate) const SCRIPT_SKILLBAR_RIGHT: &str = "Open([[rightskill]])";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
 pub(crate) const SCRIPT_BOOK_APPENDIX_CLOSE: &str = "BookAppendixClose()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
 pub(crate) const SCRIPT_BOOK_APPENDIX_ADD_POINT: &str = "BookAppendixAddPoint()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
 pub(crate) const SCRIPT_BOOK_APPENDIX_EXCHANGE_POINT: &str = "BookAppendixExchangePoint()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
 pub(crate) const SCRIPT_BOOK_APPENDIX_AUTO_READ: &str = "BookAppendixAutoRead()";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
 pub(crate) const SCRIPT_BOOK_APPENDIX_SPEED_PREFIX: &str = "BookAppendixSpeed";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
 pub(crate) const SCRIPT_BOOK_APPENDIX_SELECT_PREFIX: &str = "BookAppendixSelectSlot";
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
 pub(crate) const SCRIPT_BOOK_APPENDIX_SELECT_NEW: &str = "BookAppendixSelectNew()";
 
 const SKILL_TREE_COLS_PER_ROW: usize = 6;
@@ -3885,8 +3877,7 @@ pub(crate) fn draw_legacy_quickbar_overlay(
 }
 
 /// Normalizes standalone `KUiBookAppendix` (`\ui\第三版\m秘笈附页.ini`, `0xe462_7a9b`) layout.
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
-pub(crate) fn prepare_legacy_book_appendix_layout(layout: &LayoutDoc) -> LayoutDoc {
+pub fn prepare_legacy_book_appendix_layout(layout: &LayoutDoc) -> LayoutDoc {
     let mut doc = layout.clone();
     doc.hash = LEGACY_BOOK_APPENDIX_HASH;
     for meta in ["Settings", "Data"] {
@@ -3906,7 +3897,6 @@ pub(crate) fn prepare_legacy_book_appendix_layout(layout: &LayoutDoc) -> LayoutD
 }
 
 /// Interactive UI state for standalone `KUiBookAppendix` (`0xe462_7a9b`).
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct BookAppendixUiState {
     pub selected_slot: Option<usize>,
@@ -3918,7 +3908,6 @@ pub(crate) struct BookAppendixUiState {
     pub max_jingli: u32,
 }
 
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
 fn enable_widget_button(screen: &mut OpenScreen, name: &str, script: &str) {
     let target_class = screen
         .tree
@@ -3939,7 +3928,6 @@ fn enable_widget_button(screen: &mut OpenScreen, name: &str, script: &str) {
 }
 
 /// Binds standalone `KUiBookAppendix` (`0xe462_7a9b`) buttons, slots, and placeholder texts.
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
 pub(crate) fn bind_legacy_book_appendix_widgets(
     screen: &mut OpenScreen,
     sprite_exists: impl FnMut(u32) -> bool,
@@ -4010,8 +3998,26 @@ pub(crate) fn bind_legacy_book_appendix_widgets(
     }
 }
 
+/// Synchronizes `BtnAutoRead` and `BtnSpeed_0..3` check states from `BookAppendixUiState`.
+pub(crate) fn sync_book_appendix_button_states(
+    state: &BookAppendixUiState,
+    screen: &mut OpenScreen,
+) {
+    if screen.hash != LEGACY_BOOK_APPENDIX_HASH {
+        return;
+    }
+    if let Some(id) = screen.tree.find("BtnAutoRead") {
+        screen.set_button_checked(id, state.auto_read_enabled);
+    }
+    let speed = state.selected_speed.min(3);
+    for i in 0..4u8 {
+        if let Some(id) = screen.tree.find(&format!("BtnSpeed_{i}")) {
+            screen.set_button_checked(id, i == speed);
+        }
+    }
+}
+
 /// Applies a `KUiBookAppendix` button/slot script action to `state` and `screen` check states.
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
 pub(crate) fn handle_book_appendix_script(
     state: &mut BookAppendixUiState,
     screen: &mut OpenScreen,
@@ -4073,7 +4079,6 @@ pub(crate) fn handle_book_appendix_script(
 }
 
 /// Renders standalone `KUiBookAppendix` (`0xe462_7a9b`) progress, practice counts, and appendix slots.
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire standalone KUiBookAppendix into host.rs
 pub(crate) fn draw_legacy_book_appendix_overlay(
     screen: &OpenScreen,
     part: &mut DrawList,
