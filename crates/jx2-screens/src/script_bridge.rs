@@ -529,6 +529,82 @@ pub fn classify_switch_target(target: &str) -> SwitchTarget {
         .map_or(SwitchTarget::Unsupported, |&(_, variant)| variant)
 }
 
+/// Rich-text link payload emitted by `jx2_ui::widgets::rich_text::link_target_script`.
+/// See docs/evidence/rich-text-typography-and-cjk-fallback.md §4.1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RichTextLinkCommand {
+    OpenTarget(String),
+    ActionPoint {
+        npc_name: String,
+        action: String,
+    },
+    InspectItem {
+        genre: u8,
+        detail: u8,
+        particular: u16,
+    },
+}
+
+/// Parses a rich-text link payload before Lua evaluation.
+#[must_use]
+pub fn parse_rich_text_link_script(script: &str) -> Option<RichTextLinkCommand> {
+    let trimmed = script.trim();
+    if let Some(inner) = trimmed
+        .strip_prefix("Open([[")
+        .and_then(|s| s.strip_suffix("]])"))
+    {
+        if inner.contains("]]") || inner.ends_with(']') {
+            return None;
+        }
+        let target = inner.trim();
+        return (!target.is_empty()).then(|| RichTextLinkCommand::OpenTarget(target.to_owned()));
+    }
+    if let Some(inner) = trimmed
+        .strip_prefix("ActionPoint('")
+        .and_then(|s| s.strip_suffix("')"))
+    {
+        let mut escaped = false;
+        for ch in inner.chars() {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '\'' {
+                return None;
+            }
+        }
+        if escaped {
+            return None;
+        }
+        let (npc, action) = match inner.split_once(',') {
+            Some((name, kind)) => (name.trim(), kind.trim()),
+            None => (inner.trim(), ""),
+        };
+        return (!npc.is_empty()).then(|| RichTextLinkCommand::ActionPoint {
+            npc_name: npc.to_owned(),
+            action: action.to_owned(),
+        });
+    }
+    if let Some(inner) = trimmed
+        .strip_prefix("InspectItem(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let mut parts = inner.split(',').map(str::trim);
+        let genre = parts.next()?.parse::<u8>().ok()?;
+        let detail = parts.next()?.parse::<u8>().ok()?;
+        let particular = parts.next()?.parse::<u16>().ok()?;
+        if parts.next().is_some() {
+            return None;
+        }
+        return Some(RichTextLinkCommand::InspectItem {
+            genre,
+            detail,
+            particular,
+        });
+    }
+    None
+}
+
 /// Result of evaluating a submitted chat line against local `/auto` and `KShortcutKeyCentre` commands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlashCommandOutcome {

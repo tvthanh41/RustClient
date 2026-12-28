@@ -147,3 +147,15 @@ Direct disassembly of `KInlinePicSink::Init` (`z_unpacked.exe 0x00627220..0x0062
 
 - Share the layout options and vertical alignment calculation between the draw-list builder and renderer. Independent copies would allow their wrap, alignment, and clipping inputs to drift.
 - Keep the specified `push_dynamic` return type and check index capacity before mutating the atlas. This gives the same failure behavior in debug and release on exhaustion. Unchecked arithmetic could wrap to a static index, and a fallible return type would change the planned public API.
+
+## Addendum (2026-12-28) — TASK-10-20-03: Branch selection
+
+- **Decision:** Implement `TASK-10-20-03` on the clean `main`-derived `feat/TASK-10-20-03` branch (current working tree), not the historical `feat/FEAT-23-full-legacy-parity` branch named in the task header/STOP conditions.
+- **Alternatives considered:** (1) switching to `feat/FEAT-23-full-legacy-parity` to match the literal branch name; (2) proceeding on `feat/TASK-10-20-03`.
+- **Rationale:** The user's batch instruction explicitly mandates branching from `main` as `feat/TASK-XX-YY-ZZ` and local merges into `main`. `main` is 392 commits ahead of the historical branch and already contains `TASK-10-20-02` plus the prerequisites that the task's pre-flight checks require. The old branch field is leftover planning metadata; only the code-level STOP conditions and acceptance criteria are binding. The task document links directly to this heading.
+
+## Addendum (2026-12-28) — TASK-10-20-03: Standalone parser boundary
+
+- **Decision:** Guard `parse_rich_text_link_script` so standalone `Open([[target]])` rejects an earlier `]]` and `ActionPoint('...')` rejects an earlier unescaped `'` (or trailing escape), with regression coverage for compound and multi-arg Lua scripts. Preserve the public API.
+- **Alternatives considered:** (1) preserve the literal prefix/suffix snippet and record the limitation; (2) add the boundary guards and tests.
+- **Rationale:** The task's Goal and `Done when` require unrelated Lua to reach `world.shortcuts.exec_script`; the literal suffix match swallows valid compound scripts such as `Open([[options]]); Open([[map]])` and multi-arg calls such as `Open([[help]], [[Title]])`. Guards match legacy Lua argument termination (`z_unpacked.exe 0x74519e`, `0x7450cf`; `extract_first_call_arg` in `crates/jx2-app/src/news_and_sysmsg.rs:321-348`) and reject no valid standalone rich-text payload.

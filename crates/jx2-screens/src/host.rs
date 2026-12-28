@@ -87,7 +87,8 @@ use crate::role_select::{
 use crate::script_bridge::{
     classify_open_target, classify_switch_target, init_world_shortcuts,
     init_world_shortcuts_with_vfs, key_event_to_shortcut, mouse_event_to_shortcut,
-    try_handle_slash_or_auto_command, OpenTarget, SlashCommandOutcome, SwitchTarget,
+    parse_rich_text_link_script, try_handle_slash_or_auto_command, OpenTarget, RichTextLinkCommand,
+    SlashCommandOutcome, SwitchTarget,
 };
 use crate::world_map_runtime::WorldMapRuntime;
 use crate::world_overlays;
@@ -10292,6 +10293,9 @@ impl ScreenHost {
             let pending_scripts = std::mem::take(&mut result.scripts);
             let _ = self.shell.drain_scripts();
             for script in pending_scripts {
+                if self.dispatch_rich_text_link_script(&script, &mut result, now_ms) {
+                    continue;
+                }
                 let cmds = match self.world.as_mut().map(|world| {
                     sync_shortcut_runtime_context(world);
                     world.shortcuts.exec_script(&script)
@@ -10699,6 +10703,77 @@ impl ScreenHost {
             let mut result = ShellResult::default();
             self.apply_script_commands(cmds, &mut result, now_ms);
         }
+    }
+
+    fn dispatch_rich_text_link_script(
+        &mut self,
+        script: &str,
+        result: &mut ShellResult,
+        now_ms: u32,
+    ) -> bool {
+        let Some(cmd) = parse_rich_text_link_script(script) else {
+            return false;
+        };
+        match cmd {
+            RichTextLinkCommand::OpenTarget(target) => {
+                self.apply_script_commands(
+                    vec![ScriptHostCommand::OpenWindow {
+                        target,
+                        args: Vec::new(),
+                    }],
+                    result,
+                    now_ms,
+                );
+            }
+            RichTextLinkCommand::ActionPoint { npc_name, action } => {
+                if let Some(world) = self.world.as_mut() {
+                    let point = jx2_quest::QuestActionPoint {
+                        npc_name,
+                        action,
+                        display_text: String::new(),
+                    };
+                    let _ = world.session.navigate_to_quest_action_point(&point);
+                }
+            }
+            RichTextLinkCommand::InspectItem {
+                genre,
+                detail,
+                particular,
+            } => {
+                if let Some(world) = self.world.as_mut() {
+                    let key = jx2_item::ItemKey {
+                        genre,
+                        detail,
+                        particular,
+                    };
+                    if let Some(catalog) = world.session.item_catalog() {
+                        if let Some(template) = catalog.get(key) {
+                            let lines =
+                                jx2_ui::build_item_tooltip_lines(&jx2_ui::ItemTooltipInput {
+                                    key,
+                                    template: Some(template),
+                                    instance: None,
+                                    equipped: false,
+                                    tables: None,
+                                    item_catalog: Some(catalog),
+                                    book_appendices: world.session.book_appendix_catalog(),
+                                    player: None,
+                                    permission_ctx: None,
+                                    skill_name: None,
+                                    panel_price: None,
+                                    book_affinity_bonus: None,
+                                    enhance_catalog: world.session.enhance_catalog(),
+                                });
+                            world.chat_ui.active_item_link_tooltip =
+                                Some((self.last_cursor, lines));
+                        }
+                    }
+                }
+            }
+        }
+        result.consumed = true;
+        result.redraw = true;
+        true
     }
 
     pub(crate) fn apply_script_commands(
