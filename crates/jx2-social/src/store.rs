@@ -297,16 +297,20 @@ impl ChatStore {
         }
     }
 
-    /// Applies an inbound `S2C 0x3d` chat packet while dropping whispers from locally blacklisted senders.
+    /// Drops inbound whispers and channel messages from locally blacklisted senders.
     pub fn apply_chat_channel_with_blacklist(
         &mut self,
         pkt: &S2cChatChannel,
         friends: &FriendListStore,
     ) -> bool {
-        if let S2cChatChannel::Whisper { sender, .. } = pkt {
-            if friends.is_blacklisted(sender) {
+        match pkt {
+            S2cChatChannel::Whisper { sender, .. }
+            | S2cChatChannel::ChannelMessage { sender, .. }
+                if friends.is_blacklisted(sender) =>
+            {
                 return false;
             }
+            _ => {}
         }
         self.apply_chat_channel(pkt);
         true
