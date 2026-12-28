@@ -1,3 +1,6 @@
+#[allow(dead_code)]
+mod economy_legacy_common;
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{mpsc, Arc, OnceLock};
@@ -25,11 +28,17 @@ use jx2_protocol::{
     S2cStallAdvSync, S2cSyncWorld, ServerPacket,
 };
 use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
-use jx2_screens::host::{startup_fonts, world_item_layouts, ScreenHost, WorldBootstrap};
+use jx2_screens::host::{
+    startup_fonts, world_item_layouts, ScreenHost, WorldBootstrap, LEGACY_CHAT_PANEL_HASH,
+    LEGACY_STALL_BUY_CONFIRM_HASH, LEGACY_STALL_BUY_PANEL_HASH, LEGACY_STALL_MANAGE_PANEL_HASH,
+    LEGACY_STALL_PRICE_MODAL_HASH,
+};
 use jx2_screens::role_select::ROLE_SELECT_HASH;
 use jx2_ui::render::FontMetrics;
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
-use jx2_ui::{DawnUiShell, DrawItem, LayoutLoader, RectI, SpriteKey, F4_INVENTORY_HASH};
+use jx2_ui::{
+    DawnUiShell, DrawItem, LayoutLoader, RectI, SpriteKey, WidgetFlags, F4_INVENTORY_HASH,
+};
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{NpcKind, WorldSimulation, NPC_FIXTURE_ARCHIVE_PRECEDENCE};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -41,6 +50,7 @@ use winit::event::{DeviceId, ElementState, MouseButton as WinitMouseButton, Wind
 use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+const LEGACY_HELPER_HASH: u32 = 0xba19_49a7;
 const PARTY_PANEL_HASH: u32 = 0x4A58_350D;
 const STALL_MANAGE_PANEL_HASH: u32 = 0x4A58_3511;
 const STALL_BUY_PANEL_HASH: u32 = 0x4A58_3512;
@@ -940,4 +950,245 @@ fn disconnected_stall_actions_show_feedback_with_zero_packets() {
         .unwrap()
         .drain_outbound_packets()
         .is_empty());
+}
+
+#[test]
+fn legacy_stall_message_help_controls_and_hidden_steppers() {
+    let Some(data_dir) = economy_legacy_common::legacy_data_dir() else {
+        return;
+    };
+    let economy_legacy_common::LegacyEconomyHarness {
+        _rt: rt,
+        mut host,
+        source,
+        fonts,
+        mut now_ms,
+        ..
+    } = economy_legacy_common::enter_legacy_economy_world(&data_dir);
+    let _ = &rt;
+    let metrics = jx2_ui::render::FontMetrics::new(&fonts);
+    let (real_item_key, _) = economy_legacy_common::find_real_spr_item_key(&mut host, &source);
+
+    const STEPPER_WIDGETS: [&str; 7] = [
+        "TxtTotalPrice",
+        "EditCount",
+        "BtnIncrease",
+        "BtnDecrease",
+        "TxtCountLabel",
+        "TxtTotalWeight",
+        "ImgWeight",
+    ];
+    let assert_steppers_hidden = |host: &ScreenHost, hash: u32| {
+        let screen = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == hash)
+            .unwrap_or_else(|| panic!("screen 0x{hash:08x} must be open"));
+        for name in STEPPER_WIDGETS {
+            let id = screen
+                .tree
+                .find(name)
+                .unwrap_or_else(|| panic!("widget {name} missing on 0x{hash:08x}"));
+            let widget = screen.tree.widget(id).expect("stepper widget");
+            assert!(
+                widget.flags.contains(WidgetFlags::HIDDEN),
+                "{name} on 0x{hash:08x} must have WidgetFlags::HIDDEN"
+            );
+        }
+    };
+
+    // Seller (`KUiStallManage`, `0x6b461df4`).
+    economy_legacy_common::feed_world_s2c(
+        &mut host,
+        &economy_legacy_common::make_item_sync(
+            6001,
+            real_item_key,
+            jx2_item::ROOM_STALL_SELL,
+            0,
+            0,
+            0,
+        ),
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+    assert!(host.open_stall_manage());
+    now_ms += 16;
+    host.tick(now_ms);
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_STALL_MANAGE_PANEL_HASH));
+
+    economy_legacy_common::click_widget(
+        &mut host,
+        LEGACY_STALL_MANAGE_PANEL_HASH,
+        "BtnViewMessage",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(host
+        .draw_list(now_ms, &metrics)
+        .texts()
+        .any(|t| t.text.as_ref().contains("Stall messages: see chat log")));
+    {
+        let chat = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_CHAT_PANEL_HASH)
+            .expect("legacy chat panel must be open");
+        let input_id = chat.tree.find("InputEdit").expect("chat InputEdit");
+        assert_eq!(chat.edits().focused(), Some(input_id));
+    }
+
+    economy_legacy_common::click_widget(
+        &mut host,
+        LEGACY_STALL_MANAGE_PANEL_HASH,
+        "BtnHelp",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_HELPER_HASH));
+    economy_legacy_common::press_key(&mut host, KeyCode::Escape, &mut now_ms, &metrics);
+    assert!(!host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_HELPER_HASH));
+
+    economy_legacy_common::click_widget(
+        &mut host,
+        LEGACY_STALL_MANAGE_PANEL_HASH,
+        "BtnMarkPrice",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_STALL_PRICE_MODAL_HASH));
+    assert_steppers_hidden(&host, LEGACY_STALL_PRICE_MODAL_HASH);
+
+    economy_legacy_common::click_widget(
+        &mut host,
+        LEGACY_STALL_PRICE_MODAL_HASH,
+        "BtnCancel",
+        &mut now_ms,
+        &metrics,
+    );
+    economy_legacy_common::click_widget(
+        &mut host,
+        LEGACY_STALL_MANAGE_PANEL_HASH,
+        "BtnClose",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(!host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_STALL_MANAGE_PANEL_HASH));
+
+    // Buyer (`KUiStall`, `0x7bc72b99`).
+    economy_legacy_common::feed_world_s2c(
+        &mut host,
+        &min_sync_stall(economy_legacy_common::PARTNER_DW_ID, 1),
+    );
+    economy_legacy_common::feed_world_s2c(
+        &mut host,
+        &ServerPacket::StallAdvSync(S2cStallAdvSync::new(
+            economy_legacy_common::PARTNER_DW_ID,
+            "Best Gear",
+        )),
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+    host.inspect_stalling_entity(economy_legacy_common::PARTNER_DW_ID)
+        .expect("inspect stall");
+    economy_legacy_common::feed_world_s2c(
+        &mut host,
+        &ServerPacket::OpenUiSync(S2cOpenUiSync::new(S2cOpenUiSync::UI_ID_STALL, 1)),
+    );
+    economy_legacy_common::feed_world_s2c(
+        &mut host,
+        &economy_legacy_common::make_item_sync(
+            6101,
+            real_item_key,
+            jx2_item::ROOM_STALL_BUY,
+            0,
+            0,
+            15_000,
+        ),
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_STALL_BUY_PANEL_HASH));
+
+    economy_legacy_common::click_widget(
+        &mut host,
+        LEGACY_STALL_BUY_PANEL_HASH,
+        "BtnLeftMessage",
+        &mut now_ms,
+        &metrics,
+    );
+    {
+        let chat = host
+            .shell()
+            .screens()
+            .iter()
+            .find(|s| s.hash == LEGACY_CHAT_PANEL_HASH)
+            .expect("legacy chat panel must be open");
+        let input_id = chat.tree.find("InputEdit").unwrap();
+        assert_eq!(chat.edits().focused(), Some(input_id));
+        assert_eq!(chat.edit_value(input_id), "/PartnerHero ");
+    }
+
+    economy_legacy_common::click_widget(
+        &mut host,
+        LEGACY_STALL_BUY_PANEL_HASH,
+        "BtnHelp",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_HELPER_HASH));
+    economy_legacy_common::press_key(
+        &mut host,
+        jx2_app::keycodes::KeyCode::Escape,
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(!host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_HELPER_HASH));
+
+    economy_legacy_common::click_widget(
+        &mut host,
+        LEGACY_STALL_BUY_PANEL_HASH,
+        "BtnBuyIn",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|s| s.hash == LEGACY_STALL_BUY_CONFIRM_HASH));
+    assert_steppers_hidden(&host, LEGACY_STALL_BUY_CONFIRM_HASH);
 }

@@ -28,6 +28,8 @@ pub const LEGACY_STALL_MANAGE_PANEL_HASH: u32 = 0x6b46_1df4;
 pub const LEGACY_STALL_BUY_PANEL_HASH: u32 = 0x7bc7_2b99;
 pub const LEGACY_STALL_PRICE_MODAL_HASH: u32 = 0xd05e_a8b1;
 pub const LEGACY_STALL_BUY_CONFIRM_HASH: u32 = 0xa64f_06af;
+pub(crate) const SCRIPT_STALL_VIEW_MESSAGE: &str = "StallViewMessage()";
+pub(crate) const SCRIPT_STALL_LEFT_MESSAGE: &str = "StallLeftMessage()";
 
 pub(crate) const fn is_stall_manage_hash(hash: u32) -> bool {
     matches!(
@@ -275,10 +277,11 @@ pub(crate) fn bind_legacy_stall_widgets(
             ] {
                 set_widget_button(screen, btn, None);
             }
-            for btn in ["BtnViewMessage", "BtnHelp"] {
-                set_widget_button(screen, btn, None);
-                set_widget_enabled(screen, btn, false);
-            }
+            // Legacy KUiStallManage (0x006e2a31): wire message log & help buttons.
+            set_widget_button(screen, "BtnViewMessage", Some(SCRIPT_STALL_VIEW_MESSAGE));
+            set_widget_enabled(screen, "BtnViewMessage", true);
+            set_widget_button(screen, "BtnHelp", Some("Open([[help]])"));
+            set_widget_enabled(screen, "BtnHelp", true);
             set_widget_visible(screen, "BtnCancelStall", false);
             set_widget_enabled(screen, "BtnCancelStall", false);
             strip_missing_sprites(screen, sprite_exists);
@@ -293,10 +296,11 @@ pub(crate) fn bind_legacy_stall_widgets(
             for btn in ["BtnBuyIn", "BtnCancel", "BtnClose"] {
                 set_widget_button(screen, btn, None);
             }
-            for btn in ["BtnLeftMessage", "BtnHelp"] {
-                set_widget_button(screen, btn, None);
-                set_widget_enabled(screen, btn, false);
-            }
+            // Legacy KUiStall (0x006e3407): wire seller whisper & help buttons.
+            set_widget_button(screen, "BtnLeftMessage", Some(SCRIPT_STALL_LEFT_MESSAGE));
+            set_widget_enabled(screen, "BtnLeftMessage", true);
+            set_widget_button(screen, "BtnHelp", Some("Open([[help]])"));
+            set_widget_enabled(screen, "BtnHelp", true);
             strip_missing_sprites(screen, sprite_exists);
         }
         LEGACY_STALL_PRICE_MODAL_HASH => {
@@ -1593,6 +1597,10 @@ pub(crate) fn handle_stall_click(
             if !stalling && widget_hit(screen, LEGACY_STALL_BANNER_INPUT, cursor) {
                 return None;
             }
+            if widget_hit(screen, "BtnViewMessage", cursor) || widget_hit(screen, "BtnHelp", cursor)
+            {
+                return None;
+            }
             if widget_hit(screen, "BtnClose", cursor) {
                 return Some(StallClickOutcome::CloseManagePanel);
             }
@@ -1649,6 +1657,10 @@ pub(crate) fn handle_stall_click(
             Some(StallClickOutcome::Consumed)
         }
         LEGACY_STALL_BUY_PANEL_HASH => {
+            if widget_hit(screen, "BtnLeftMessage", cursor) || widget_hit(screen, "BtnHelp", cursor)
+            {
+                return None;
+            }
             if widget_hit(screen, "BtnClose", cursor) || widget_hit(screen, "BtnCancel", cursor) {
                 return Some(StallClickOutcome::CloseBuyPanel);
             }
