@@ -2,6 +2,7 @@ mod alerts;
 mod arena;
 mod battlefield;
 mod bounty;
+mod charm;
 mod chat;
 mod collection;
 mod crafting;
@@ -18,6 +19,8 @@ mod meridian;
 mod momentum;
 mod parade_item;
 mod party;
+mod pet_book;
+mod pet_compose;
 mod player_interact;
 mod quest_log;
 mod role_status_hud;
@@ -165,6 +168,10 @@ pub use crate::world_map::{
 };
 pub use arena::LEGACY_XVX_3V3_HASH;
 pub use battlefield::LEGACY_TOP_SCORE_HASH;
+pub use charm::{
+    prepare_charm_frame_pak_doc, prepare_charm_main_pak_doc, prepare_charm_rank_pak_doc,
+    LEGACY_CHARM_FRAME_HASH, LEGACY_CHARM_MAIN_HASH, LEGACY_CHARM_RANK_HASH,
+};
 pub use chat::{apply_role_button_sprite, ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH};
 pub use collection::{
     compose_legacy_collection_layout, LEGACY_COLLECTION_COLLECT_HASH,
@@ -183,6 +190,8 @@ pub use ib_shop::{
 pub use meridian::prepare_meridian_pak_doc;
 pub use momentum::{prepare_momentum_pak_doc, LEGACY_MOMENTUM_HASH};
 pub use party::{LEGACY_PARTY_HUD_HASH, LEGACY_PARTY_PANEL_HASH, PARTY_HUD_TOOLTIP_DRAW_TAG};
+pub use pet_book::{prepare_pet_book_pak_doc, LEGACY_PET_BOOK_HASH};
+pub use pet_compose::{prepare_pet_compose_pak_doc, LEGACY_PET_COMPOSE_HASH};
 pub use player_interact::PLAYER_SOCIAL_MENU_DRAW_TAG;
 pub use quest_log::{
     compose_legacy_quest_log_layout, prepare_legacy_task_cancel_layout,
@@ -622,6 +631,9 @@ pub(crate) struct ParityHostStates {
     pub(crate) meridian: meridian::MeridianUiState,
     pub(crate) momentum: momentum::MomentumUiState,
     pub(crate) fair: fair::FairUiState,
+    pub(crate) charm: charm::CharmUiState,
+    pub(crate) pet_book: pet_book::PetBookUiState,
+    pub(crate) pet_compose: pet_compose::PetComposeUiState,
     pub(crate) left_pearl: left_pearl::LeftPearlUiState,
     pub(crate) parade_item: parade_item::ParadeItemUiState,
     pub(crate) collection: collection::CollectionUiState,
@@ -635,7 +647,7 @@ pub(crate) struct ParityHostStates {
 }
 
 impl ParityHostStates {
-    fn modules(&self) -> [&dyn ParityScreenModule; 16] {
+    fn modules(&self) -> [&dyn ParityScreenModule; 19] {
         [
             &self.enhance,
             &self.crafting,
@@ -643,6 +655,9 @@ impl ParityHostStates {
             &self.meridian,
             &self.momentum,
             &self.fair,
+            &self.charm,
+            &self.pet_book,
+            &self.pet_compose,
             &self.left_pearl,
             &self.parade_item,
             &self.collection,
@@ -656,7 +671,7 @@ impl ParityHostStates {
         ]
     }
 
-    fn modules_mut(&mut self) -> [&mut dyn ParityScreenModule; 16] {
+    fn modules_mut(&mut self) -> [&mut dyn ParityScreenModule; 19] {
         [
             &mut self.enhance,
             &mut self.crafting,
@@ -664,6 +679,9 @@ impl ParityHostStates {
             &mut self.meridian,
             &mut self.momentum,
             &mut self.fair,
+            &mut self.charm,
+            &mut self.pet_book,
+            &mut self.pet_compose,
             &mut self.left_pearl,
             &mut self.parade_item,
             &mut self.collection,
