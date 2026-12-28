@@ -63,6 +63,7 @@ use crate::login::{
     SCRIPT_TOGGLE_MINI_KEYBOARD, SCRIPT_TOGGLE_REMEMBER,
 };
 use crate::npc_dialog_panel;
+use crate::offline_trade_panel;
 use crate::options::{
     bind_legacy_options_widgets, bind_legacy_system_menu_widgets, is_options_hash,
     is_system_menu_hash, options_layout, OptionsRuntimeToggles, OptionsScreen, SettingsSink,
@@ -442,6 +443,7 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
         npc_dialog_panel::get_string_layout(),
         npc_dialog_panel::countdown_dialog_layout(),
         equip_shop_panel::equip_shop_panel_layout(),
+        offline_trade_panel::offline_trade_panel_layout(),
     ];
     ParityHostStates::default_layouts(&mut docs);
     docs
@@ -892,6 +894,7 @@ struct WorldItems {
     storage_ui: storage::StorageUiState,
     shop_ui: shop::ShopUiState,
     equip_shop_ui: equip_shop_panel::EquipShopUiState,
+    offline_trade_ui: offline_trade_panel::OfflineTradeUiState,
     protect_ui: item_protection::F4ProtectionUiState,
     lock_op_ext_ui: item_protection::ItemLockOpModalState,
     last_common_input_prompt: Option<CommonInputView>,
@@ -1580,6 +1583,13 @@ fn load_legacy_world_layouts(archives: &[PakArchive]) -> (Vec<LayoutDoc>, Option
             &equip_shop_doc,
         ));
     }
+    if let Some(offline_trade_doc) =
+        load_optional_layout(archives, offline_trade_panel::LEGACY_OFFLINE_TRADE_HASH)
+    {
+        docs.push(offline_trade_panel::prepare_legacy_offline_trade_layout(
+            &offline_trade_doc,
+        ));
+    }
     if let Some(shop_buy) = load_optional_layout(archives, shop::LEGACY_SHOP_BUY_MODAL_HASH) {
         docs.push(shop::prepare_legacy_shop_buy_modal_layout(&shop_buy));
     }
@@ -1808,6 +1818,9 @@ fn bind_legacy_world_screen(
     storage::bind_legacy_storage_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     shop::bind_legacy_shop_widgets(screen, |hash| sprite_exists_in_pak(pak_source, hash));
     equip_shop_panel::bind_legacy_equip_shop_widgets(screen, |hash| {
+        sprite_exists_in_pak(pak_source, hash)
+    });
+    offline_trade_panel::bind_legacy_offline_trade_widgets(screen, |hash| {
         sprite_exists_in_pak(pak_source, hash)
     });
     npc_dialog_panel::bind_legacy_npc_dialog_widgets(screen, |hash| {
@@ -4655,6 +4668,7 @@ impl ScreenHost {
             storage_ui: storage::StorageUiState::default(),
             shop_ui: shop::ShopUiState::default(),
             equip_shop_ui: equip_shop_panel::EquipShopUiState::default(),
+            offline_trade_ui: offline_trade_panel::OfflineTradeUiState::default(),
             protect_ui,
             lock_op_ext_ui: item_protection::ItemLockOpModalState::default(),
             last_common_input_prompt: None,
@@ -5593,6 +5607,14 @@ impl ScreenHost {
                 };
                 for event in open_ui_events {
                     let _ = world.parity.on_open_ui(event, &mut parity_ctx);
+                    handle_offline_trade_open_ui_event(
+                        event,
+                        &mut world.offline_trade_ui,
+                        parity_ctx.shell,
+                        parity_ctx.session,
+                        parity_ctx.pak_source,
+                        parity_ctx.audio,
+                    );
                 }
                 for event in &parity_s2c_events {
                     let _ = world.parity.on_parity_s2c(event, &mut parity_ctx);
@@ -8056,6 +8078,13 @@ impl ScreenHost {
                 world.equip_shop_ui.prev_is_open = false;
                 world.equip_shop_ui.prev_shop_id = None;
             }
+            if result
+                .closed
+                .is_some_and(offline_trade_panel::is_offline_trade_hash)
+            {
+                world.session.offline_trade_reset_local();
+                world.offline_trade_ui.reset();
+            }
             if let InputEvent::MouseWheel { delta_y, .. } = event {
                 let f5_scrolled = skill_screen::handle_f5_scroll(
                     &self.shell,
@@ -9242,6 +9271,51 @@ impl ScreenHost {
                                         }
                                     }
                                 }
+                                result.consumed = true;
+                                result.redraw = true;
+                            } else if let Some(outcome) = {
+                                let ot_view = world.session.offline_trade_view();
+                                offline_trade_panel::handle_offline_trade_click(
+                                    &self.shell,
+                                    &ot_view,
+                                    self.last_cursor,
+                                    world.storage_ui.selected_bag_item,
+                                    &mut world.offline_trade_ui,
+                                )
+                            } {
+                                match outcome {
+                                    offline_trade_panel::OfflineTradeClickOutcome::Consumed
+                                    | offline_trade_panel::OfflineTradeClickOutcome::SelectSlot(
+                                        _,
+                                    ) => {}
+                                    offline_trade_panel::OfflineTradeClickOutcome::AddItem(id) => {
+                                        world.session.offline_trade_add_item(id);
+                                        world.storage_ui.selected_bag_item = None;
+                                    }
+                                    offline_trade_panel::OfflineTradeClickOutcome::RemoveItem(
+                                        id,
+                                    ) => {
+                                        world.session.offline_trade_remove_item(id);
+                                    }
+                                    offline_trade_panel::OfflineTradeClickOutcome::ClosePanel => {
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            offline_trade_panel::LEGACY_OFFLINE_TRADE_HASH,
+                                        );
+                                        let _ = close_screen_by_hash(
+                                            &mut self.shell,
+                                            offline_trade_panel::OFFLINE_TRADE_PANEL_HASH,
+                                        );
+                                        world.session.offline_trade_reset_local();
+                                        world.offline_trade_ui.reset();
+                                    }
+                                }
+                                let ot_view = world.session.offline_trade_view();
+                                offline_trade_panel::sync_offline_trade_widgets(
+                                    &mut self.shell,
+                                    &ot_view,
+                                    &mut world.offline_trade_ui,
+                                );
                                 result.consumed = true;
                                 result.redraw = true;
                             } else if let Some(outcome) = {
@@ -14755,6 +14829,7 @@ impl ScreenHost {
                 self.audio.as_ref(),
                 world,
             );
+            sync_offline_trade_panel_inner(&mut self.shell, world);
             sync_npc_dialog_panels_inner(
                 &mut self.shell,
                 self.pak_source.as_ref(),
@@ -14787,6 +14862,14 @@ impl ScreenHost {
                 };
                 for event in open_ui_events {
                     let _ = world.parity.on_open_ui(event, &mut parity_ctx);
+                    handle_offline_trade_open_ui_event(
+                        event,
+                        &mut world.offline_trade_ui,
+                        parity_ctx.shell,
+                        parity_ctx.session,
+                        parity_ctx.pak_source,
+                        parity_ctx.audio,
+                    );
                 }
                 for event in &parity_s2c_events {
                     let _ = world.parity.on_parity_s2c(event, &mut parity_ctx);
@@ -16959,6 +17042,50 @@ fn sync_equip_shop_panel_inner(
     world.equip_shop_ui.prev_is_open = view.is_open;
     world.equip_shop_ui.prev_shop_id = shop_key;
     equip_shop_panel::sync_equip_shop_widgets(shell, &view, &mut world.equip_shop_ui);
+}
+
+fn handle_offline_trade_open_ui_event(
+    event: S2cOpenUiSync,
+    ui: &mut offline_trade_panel::OfflineTradeUiState,
+    shell: &mut DawnUiShell,
+    session: &mut GameSession,
+    pak_source: Option<&Rc<RefCell<PakSpriteSource>>>,
+    audio: Option<&WorldAudioDirector>,
+) {
+    if event.ui_id != S2cOpenUiSync::UI_ID_OFFLINE_TRADE {
+        return;
+    }
+    if event.param == 1 {
+        session.open_offline_trade_local();
+        ui.reset();
+        let _ = open_preferred_world_screen(
+            shell,
+            pak_source,
+            audio,
+            offline_trade_panel::LEGACY_OFFLINE_TRADE_HASH,
+            offline_trade_panel::OFFLINE_TRADE_PANEL_HASH,
+            false,
+        );
+        let view = session.offline_trade_view();
+        offline_trade_panel::sync_offline_trade_widgets(shell, &view, ui);
+    } else {
+        session.offline_trade_reset_local();
+        let _ = close_screen_by_hash(shell, offline_trade_panel::LEGACY_OFFLINE_TRADE_HASH);
+        let _ = close_screen_by_hash(shell, offline_trade_panel::OFFLINE_TRADE_PANEL_HASH);
+        ui.reset();
+    }
+}
+
+fn sync_offline_trade_panel_inner(shell: &mut DawnUiShell, world: &mut WorldItems) {
+    let any_offline_trade_screen_open = shell
+        .screens()
+        .iter()
+        .any(|s| offline_trade_panel::is_offline_trade_hash(s.hash));
+    if !any_offline_trade_screen_open {
+        return;
+    }
+    let view = world.session.offline_trade_view();
+    offline_trade_panel::sync_offline_trade_widgets(shell, &view, &mut world.offline_trade_ui);
 }
 
 fn submit_get_string_input(shell: &mut DawnUiShell, world: &mut WorldItems) -> bool {

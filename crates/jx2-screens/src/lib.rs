@@ -12,6 +12,7 @@ pub mod loading;
 pub mod login;
 mod minimap;
 pub mod npc_dialog_panel;
+pub mod offline_trade_panel;
 pub mod options;
 pub mod role_preview;
 pub mod role_select;

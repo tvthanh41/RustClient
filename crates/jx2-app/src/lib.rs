@@ -32,9 +32,9 @@ pub use game_session::{
     ItemProtectionOp, ItemProtectionOutcome, ItemProtectionRequest, ItemSessionSetupError,
     LifeSkillEntry, LifeSkillStore, LocalCharacterDamage, LocalPlayerBaseInfo, LocalPlayerIdentity,
     LocalStatAllocationState, MarriageInfoView, MasterPrenticeAction, MasterPrenticeMemberView,
-    MasterPrenticeState, MasterPrenticeView, ParityS2cEvent, PendingSkillUiCommand,
-    PetAssistSkillView, PetEntryView, PetRosterView, ShowChatAudioEvent, SystemMessageEvent,
-    TcpFrameSummary, MAX_VISUAL_FRAME_DELTA_MS,
+    MasterPrenticeState, MasterPrenticeView, OfflineTradeView, ParityS2cEvent,
+    PendingSkillUiCommand, PetAssistSkillView, PetEntryView, PetRosterView, ShowChatAudioEvent,
+    SystemMessageEvent, TcpFrameSummary, MAX_VISUAL_FRAME_DELTA_MS,
 };
 pub use jx2_protocol::{route_name, ROUTE_NAMES_VI};
 pub use jx2_quest::{
