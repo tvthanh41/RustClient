@@ -1,4 +1,4 @@
-use jx2_data::utf8_to_tcvn3;
+use jx2_data::{tcvn3_to_utf8, utf8_to_tcvn3};
 use jx2_protocol::{C2sFriendRelation, C2sOpcode, ClientPacket, S2cFriendRelationSync};
 
 use crate::view::{
@@ -14,6 +14,7 @@ pub const FRIEND_C2S_SUB_SYNC_REQUEST: u8 = 0x03;
 pub const FRIEND_C2S_SUB_ADD_RELATION: u8 = 0x08;
 pub const MAX_FRIEND_NAME_TCVN3_BYTES: usize = 31;
 pub const SPOUSE_GROUP_NAME: &str = "Phối ngẫu";
+pub const BLACKLIST_INI_PATH: &str = r"\settings\blacklist.ini";
 
 #[derive(Debug, Clone, Default)]
 struct FriendGroupState {
@@ -233,6 +234,56 @@ impl FriendListStore {
     #[must_use]
     pub fn blacklist(&self) -> &[String] {
         &self.blacklist
+    }
+
+    /// Replaces the blacklist from TCVN3 `[BlackList]` entries in numeric index order.
+    pub fn load_blacklist_ini(&mut self, bytes: &[u8]) {
+        self.blacklist.clear();
+        let mut in_section = false;
+        let mut indexed = Vec::new();
+        for raw_line in bytes.split(|&byte| byte == b'\n') {
+            let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+            let decoded = tcvn3_to_utf8(line);
+            let text = decoded.trim();
+            if text.is_empty() || text.starts_with(';') || text.starts_with("//") {
+                continue;
+            }
+            if let Some(section) = text.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                in_section = section.trim().eq_ignore_ascii_case("BlackList");
+                continue;
+            }
+            if !in_section {
+                continue;
+            }
+            let Some((key, value)) = text.split_once('=') else {
+                continue;
+            };
+            let Ok(index) = key.trim().parse::<usize>() else {
+                continue;
+            };
+            let name = value.trim();
+            if !name.is_empty() {
+                indexed.push((index, name.to_owned()));
+            }
+        }
+        indexed.sort_by_key(|(index, _)| *index);
+        for (_, name) in indexed {
+            if !self.is_blacklisted(&name) {
+                self.blacklist.push(name);
+            }
+        }
+        self.epoch = self.epoch.wrapping_add(1);
+    }
+
+    #[must_use]
+    pub fn serialize_blacklist_ini(&self) -> Vec<u8> {
+        let mut out = format!("[BlackList]\r\nCount={}\r\n", self.blacklist.len()).into_bytes();
+        for (index, name) in self.blacklist.iter().enumerate() {
+            out.extend_from_slice(format!("{index}=").as_bytes());
+            out.extend_from_slice(&utf8_to_tcvn3(name));
+            out.extend_from_slice(b"\r\n");
+        }
+        out
     }
 
     #[must_use]

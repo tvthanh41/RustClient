@@ -603,6 +603,7 @@ pub enum ParityS2cEvent {
     IbShopPageSync(S2cIbShopPageSync),
     OpenIbShop(S2cOpenIbShopSync),
     MomentumChanged(u32),
+    FriendRelationSync(Box<S2cFriendRelationSync>),
 }
 
 /// Extension hooks exposing server clock state, parity S2C queues, and Stage 1 C2S senders.
@@ -813,7 +814,7 @@ pub struct GameSession {
     chat: jx2_social::ChatStore,
     string_resources: StringResourceTable,
     news_marquee: NewsMarqueeState,
-    relations: FriendRelationStore,
+    friends: jx2_social::FriendListStore,
     master_prentice: Option<MasterPrenticeState>,
     master_prentice_sync_requested: bool,
     master_prentice_epoch: u64,
@@ -912,7 +913,7 @@ impl GameSession {
             chat: jx2_social::ChatStore::default(),
             string_resources: StringResourceTable::default(),
             news_marquee: NewsMarqueeState::default(),
-            relations: FriendRelationStore::default(),
+            friends: jx2_social::FriendListStore::new(),
             master_prentice: None,
             master_prentice_sync_requested: false,
             master_prentice_epoch: 0,
@@ -4296,18 +4297,46 @@ impl GameSession {
     /// Returns `true` once any `S2C 0x3e` relation packet has been processed in this session.
     #[must_use]
     pub fn has_friend_relation_sync(&self) -> bool {
-        self.relations.has_sync
+        self.friends.has_sync()
     }
 
-    /// Monotonic counter incremented whenever `S2C 0x3e` updates or clears friend relations.
+    /// Revision of the friend list and its local settings.
     #[must_use]
     pub fn friend_relation_epoch(&self) -> u64 {
-        self.relations.epoch
+        self.friends.epoch()
     }
 
-    /// Clears all cached `S2C 0x3e` friend/spouse relations (e.g. on disconnect).
+    /// Clears the session's friend list and local blacklist on disconnect.
     pub fn clear_friend_relations(&mut self) {
-        self.relations.clear();
+        self.friends.clear();
+    }
+
+    #[must_use]
+    pub fn friend_view(&self) -> jx2_social::FriendPanelView {
+        self.friends.view()
+    }
+
+    pub fn prepare_friend_action(
+        &mut self,
+        req: &jx2_social::FriendActionRequest,
+    ) -> Result<bool, jx2_social::FriendActionError> {
+        let local_name = self.local_player_name().map(str::to_owned);
+        self.friends.set_local_player_name(local_name);
+        if let Some(packet) = self.friends.prepare_action(req)? {
+            self.outbound_packets.push(packet);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    pub fn load_blacklist_ini(&mut self, bytes: &[u8]) {
+        self.friends.load_blacklist_ini(bytes);
+    }
+
+    #[must_use]
+    pub fn serialize_blacklist_ini(&self) -> Vec<u8> {
+        self.friends.serialize_blacklist_ini()
     }
 
     /// Returns whether `S2C 0x7f` Master/Prentice lineage is active (`flags & 4 != 0`, `0x004174bf`).
@@ -4365,7 +4394,7 @@ impl GameSession {
     /// Read-only F3 Tab 4 (`KUiMarriageInfo`) snapshot when a `"Phối ngẫu"` spouse exists.
     #[must_use]
     pub fn marriage_info(&self) -> Option<MarriageInfoView> {
-        let spouse = self.relations.spouse_entry()?;
+        let spouse = self.friends.spouse()?;
         let identity = self.local_player_identity();
         let player_name = identity
             .as_ref()
@@ -5848,7 +5877,9 @@ impl GameSession {
                 true
             }
             ServerPacket::FriendRelationSync(p) => {
-                self.relations.apply_packet(p);
+                self.friends.apply_friend_relation_sync(p);
+                self.parity_s2c_events
+                    .push_back(ParityS2cEvent::FriendRelationSync(p.clone()));
                 true
             }
             ServerPacket::MasterPrenticeSync(p) => {
@@ -5888,7 +5919,9 @@ impl GameSession {
             }
             ServerPacket::ChatChannel(p) => {
                 let local_name = self.local_player_name().map(str::to_owned);
-                self.chat.apply_chat_channel(p);
+                let delivered = self
+                    .chat
+                    .apply_chat_channel_with_blacklist(p, &self.friends);
                 if let S2cChatChannel::NotifyChannelId { channel_id, .. } = p {
                     if self.sync_end_received && *channel_id != jx2_social::WHISPER_CHANNEL_SENTINEL
                     {
@@ -5908,7 +5941,7 @@ impl GameSession {
                     } if self.chat.channel_kind(*channel_id)
                         == Some(jx2_social::ChatChannelKind::Nearby) =>
                     {
-                        Some((sender.as_str(), message.clone()))
+                        Some((sender.as_str(), message))
                     }
                     S2cChatChannel::ChannelReceipt {
                         status,
@@ -5918,15 +5951,15 @@ impl GameSession {
                         && self.chat.channel_kind(*channel_id)
                             == Some(jx2_social::ChatChannelKind::Nearby) =>
                     {
-                        local_name.as_deref().map(|name| (name, message.clone()))
+                        local_name.as_deref().map(|name| (name, message))
                     }
                     _ => None,
                 };
-                if let Some((sender_name, message)) = bubble_target {
+                if let Some((sender_name, message)) = bubble_target.filter(|_| delivered) {
                     let current_tick = self.sim.world.current_tick;
                     let _ = self.sim.world.set_player_chat_bubble_by_name(
                         sender_name,
-                        message,
+                        message.clone(),
                         current_tick,
                     );
                 }
@@ -6388,7 +6421,7 @@ impl GameSession {
                 self.quest.clear();
                 self.chat.clear();
                 self.news_marquee.reset();
-                self.relations.clear();
+                self.friends.clear();
                 self.clear_master_prentice();
                 self.party.reset();
                 self.guild.reset();
@@ -9557,199 +9590,6 @@ fn resolve_percent_cost(point: i32, percent: i32, max_vital: Option<i32>) -> i32
         total = 1;
     }
     total.max(0)
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct FriendRelationEntry {
-    name: String,
-    online: bool,
-    friendliness: u32,
-}
-
-#[derive(Debug, Clone, Default)]
-struct FriendRelationGroup {
-    group: String,
-    members: Vec<FriendRelationEntry>,
-}
-
-#[derive(Debug, Clone, Default)]
-struct FriendRelationStore {
-    has_sync: bool,
-    epoch: u64,
-    groups: Vec<FriendRelationGroup>,
-}
-
-impl FriendRelationStore {
-    const SPOUSE_GROUP: &'static str = "Phối ngẫu";
-
-    fn clear(&mut self) {
-        self.has_sync = false;
-        self.epoch = self.epoch.wrapping_add(1);
-        self.groups.clear();
-    }
-
-    fn group_name_for_rel_type(rel_type: u8) -> &'static str {
-        match rel_type {
-            S2cFriendRelationSync::REL_FRIEND => "Hảo hữu",
-            S2cFriendRelationSync::REL_FAMILY => "Thân nhân",
-            S2cFriendRelationSync::REL_SPOUSE => Self::SPOUSE_GROUP,
-            S2cFriendRelationSync::REL_ENEMY => "Thù",
-            _ => "",
-        }
-    }
-
-    fn split_unit_group(s: &str) -> (&str, &str) {
-        match s.split_once('\n') {
-            Some((unit, subgroup)) => (unit, subgroup),
-            None => ("", s),
-        }
-    }
-
-    fn matches_group_name(raw: &str, query: &str) -> bool {
-        if raw == query {
-            return true;
-        }
-        if raw.is_empty() || query.is_empty() {
-            return false;
-        }
-        let (raw_unit, raw_sub) = Self::split_unit_group(raw);
-        let (q_unit, q_sub) = Self::split_unit_group(query);
-        match (raw.contains('\n'), query.contains('\n')) {
-            (false, false) => false,
-            (true, false) => raw_unit == query || raw_sub == query,
-            (false, true) => q_unit == raw || q_sub == raw,
-            (true, true) => {
-                (raw_sub.is_empty() || q_sub.is_empty())
-                    && !raw_unit.is_empty()
-                    && raw_unit == q_unit
-            }
-        }
-    }
-
-    fn apply_packet(&mut self, pkt: &S2cFriendRelationSync) {
-        self.has_sync = true;
-        self.epoch = self.epoch.wrapping_add(1);
-        match pkt {
-            S2cFriendRelationSync::Snapshot { groups, .. } => {
-                self.groups = groups
-                    .iter()
-                    .map(|g| FriendRelationGroup {
-                        group: g.group.clone(),
-                        members: g
-                            .members
-                            .iter()
-                            .map(|m| FriendRelationEntry {
-                                name: m.name.clone(),
-                                online: m.online,
-                                friendliness: m.friendliness,
-                            })
-                            .collect(),
-                    })
-                    .collect();
-            }
-            S2cFriendRelationSync::SingleRelation {
-                rel_type,
-                state,
-                name,
-                ..
-            } => {
-                if *rel_type == 0 {
-                    // Divorce / relation removal (0x005e60a9..0x005e618e).
-                    if *state >= 0 && !name.is_empty() {
-                        for group in &mut self.groups {
-                            group.members.retain(|m| m.name != *name);
-                        }
-                        self.groups.retain(|g| !g.members.is_empty());
-                    }
-                    return;
-                }
-                let target_group = Self::group_name_for_rel_type(*rel_type);
-                if target_group.is_empty() || name.is_empty() {
-                    return;
-                }
-                let is_spouse = *rel_type == S2cFriendRelationSync::REL_SPOUSE;
-                let (online, friendliness) = if is_spouse {
-                    (true, *state as u32)
-                } else {
-                    (*state != 0, 0)
-                };
-                if let Some(group) = self
-                    .groups
-                    .iter_mut()
-                    .find(|g| Self::matches_group_name(&g.group, target_group))
-                {
-                    if let Some(member) = group.members.iter_mut().find(|m| m.name == *name) {
-                        member.online = online;
-                        if is_spouse {
-                            member.friendliness = friendliness;
-                        }
-                    } else {
-                        group.members.push(FriendRelationEntry {
-                            online,
-                            name: name.clone(),
-                            friendliness,
-                        });
-                    }
-                } else {
-                    self.groups.push(FriendRelationGroup {
-                        group: target_group.to_string(),
-                        members: vec![FriendRelationEntry {
-                            online,
-                            name: name.clone(),
-                            friendliness,
-                        }],
-                    });
-                }
-            }
-            S2cFriendRelationSync::Offline { name, .. } => {
-                for group in &mut self.groups {
-                    for member in &mut group.members {
-                        if member.name == *name {
-                            member.online = false;
-                        }
-                    }
-                }
-            }
-            S2cFriendRelationSync::Online { state, name, .. } => {
-                let online = *state != 0;
-                for group in &mut self.groups {
-                    for member in &mut group.members {
-                        if member.name == *name {
-                            member.online = online;
-                        }
-                    }
-                }
-            }
-            S2cFriendRelationSync::BatchOnline { state, names } => {
-                let online = *state != 0;
-                for group in &mut self.groups {
-                    for member in &mut group.members {
-                        if names.iter().any(|n| n == &member.name) {
-                            member.online = online;
-                        }
-                    }
-                }
-            }
-            S2cFriendRelationSync::Delete { group_name, names } => {
-                for group in &mut self.groups {
-                    if Self::matches_group_name(&group.group, group_name) {
-                        group
-                            .members
-                            .retain(|m| !names.iter().any(|n| n == &m.name));
-                    }
-                }
-                self.groups.retain(|g| !g.members.is_empty());
-            }
-            S2cFriendRelationSync::UnknownSub { .. } => {}
-        }
-    }
-
-    fn spouse_entry(&self) -> Option<&FriendRelationEntry> {
-        self.groups
-            .iter()
-            .filter(|g| Self::matches_group_name(&g.group, Self::SPOUSE_GROUP))
-            .find_map(|g| g.members.first())
-    }
 }
 
 /// Read-only F3 Tab 4 (`KUiMarriageInfo`) snapshot.

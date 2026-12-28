@@ -16,6 +16,62 @@ use jx2_social::{
 };
 
 #[test]
+fn blacklist_filters_both_whisper_and_channel_message() {
+    let mut friends = FriendListStore::new();
+    assert_eq!(friends.add_blacklist("Spammer"), Ok(true));
+    let mut chat = ChatStore::new();
+    assert!(chat.apply_chat_channel_with_blacklist(
+        &S2cChatChannel::NotifyChannelId {
+            channel_name: "Cận".to_owned(),
+            channel_id: 1,
+            cost: 0,
+            flag: 0,
+        },
+        &friends,
+    ));
+
+    for (sender, delivered) in [("Spammer", false), ("Ally", true)] {
+        let whisper = S2cChatChannel::Whisper {
+            sender: sender.to_owned(),
+            message: "whisper".to_owned(),
+        };
+        let channel = S2cChatChannel::ChannelMessage {
+            sender: sender.to_owned(),
+            channel_id: 1,
+            message: "channel".to_owned(),
+        };
+        assert_eq!(
+            chat.apply_chat_channel_with_blacklist(&whisper, &friends),
+            delivered
+        );
+        assert_eq!(
+            chat.apply_chat_channel_with_blacklist(&channel, &friends),
+            delivered
+        );
+        assert_eq!(chat.view().messages.len(), if delivered { 2 } else { 0 });
+    }
+}
+
+#[test]
+fn blacklist_ini_roundtrip_preserves_vietnamese_and_deduplicates() {
+    let mut friends = FriendListStore::new();
+    assert_eq!(friends.add_blacklist("Trần Hạo"), Ok(true));
+    assert_eq!(friends.add_blacklist("Spammer"), Ok(true));
+    let bytes = friends.serialize_blacklist_ini();
+
+    let mut restored = FriendListStore::new();
+    restored.load_blacklist_ini(&bytes);
+    assert_eq!(restored.blacklist(), ["Trần Hạo", "Spammer"]);
+    assert_eq!(restored.serialize_blacklist_ini(), bytes);
+
+    let mut duplicate_entries = bytes;
+    duplicate_entries.extend_from_slice(b"1=sPaMmEr\r\n3=SPAMMER\r\n[Other]\r\n4=Ally\r\n");
+    assert_eq!(restored.add_blacklist("Stale"), Ok(true));
+    restored.load_blacklist_ini(&duplicate_entries);
+    assert_eq!(restored.blacklist(), ["Trần Hạo", "Spammer"]);
+}
+
+#[test]
 fn friend_store_consumes_all_s2c_0x3e_subcommands_and_blacklists_whispers() {
     let mut store = FriendListStore::new();
     store.set_local_player_name(Some("ThanhLong".to_owned()));
