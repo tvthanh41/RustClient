@@ -13873,6 +13873,8 @@ impl ScreenHost {
                             .unwrap_or_else(|| WorldMpsCoord::new_2d(0, 0));
                     if !self.world_entry_loading
                         && world.map_runtime.active_map_id() != Some(subworld_id)
+                        && vfs_ref.is_some()
+                        && !world.map_runtime.has_failed_vfs_load(subworld_id)
                     {
                         self.loading.begin_map_transition(subworld_id, "");
                         if !self
@@ -13947,9 +13949,12 @@ impl ScreenHost {
                 {
                     self.loading.sync_widgets(screen);
                 }
-                if world.map_runtime.active_map_id() == Some(subworld_id)
-                    && world.map_runtime.region_grid().is_some()
-                {
+                let map_ready = world.map_runtime.active_map_id() == Some(subworld_id)
+                    && world.map_runtime.region_grid().is_some();
+                let map_load_blocked = subworld_id == 0
+                    || vfs_ref.is_none()
+                    || world.map_runtime.has_failed_vfs_load(subworld_id);
+                if map_ready || map_load_blocked {
                     self.loading.complete();
                     if let Some(id) = self
                         .shell
