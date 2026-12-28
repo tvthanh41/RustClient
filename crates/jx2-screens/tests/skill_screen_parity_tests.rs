@@ -181,9 +181,9 @@ fn real_pak_f5_binds_help_bgbtn_and_live_skill_recipe_buttons() {
     for (name, expected_script) in [
         ("BtnHelp", "Open(\"help\")"),
         ("BGBtn_10", "SkillF5BgBtn10()"),
-        ("TabPage_1_btnBaseSkill1", "Open(\"crafting\")"),
-        ("TabPage_1_btnSkill1", "Open(\"crafting\")"),
-        ("TabPage_1_btnSkill4", "Open(\"crafting\")"),
+        ("TabPage_1_btnBaseSkill1", "SkillF5LiveCraftBase()"),
+        ("TabPage_1_btnSkill1", "SkillF5LiveCraft1()"),
+        ("TabPage_1_btnSkill4", "SkillF5LiveCraft4()"),
     ] {
         let wid = f5
             .tree
@@ -285,13 +285,11 @@ fn real_pak_f5_binds_help_bgbtn_and_live_skill_recipe_buttons() {
         "TabPage_1_btnBaseSkill1 MouseUp must be consumed"
     );
     assert!(
-        recipe_up
-            .actions
-            .iter()
-            .any(|a| matches!(a, UiAction::OpenScreen(s) if s == "crafting")),
-        "TabPage_1_btnBaseSkill1 click must emit OpenScreen(\"crafting\"), got {:?}",
+        recipe_up.actions.is_empty(),
+        "the host must consume the recipe script, got {:?}",
         recipe_up.actions
     );
+    assert!(recipe_up.redraw);
 }
 
 #[test]

@@ -19,7 +19,7 @@ use jx2_ui::{
 use jx2_vfs::VirtualFileSystem;
 
 pub(crate) const F5_SKILLS_HASH: u32 = 0x4A58_3505;
-pub(crate) const F5_INFO_HASH: u32 = 0x4A58_3524;
+pub const F5_INFO_HASH: u32 = 0x4A58_3524;
 
 pub const LEGACY_F5_FRAME_HASH: u32 = 0xc6f2_4499;
 pub const LEGACY_F5_LIVE_SKILL_HASH: u32 = 0x2af9_7e06;
@@ -45,7 +45,13 @@ pub(crate) const SCRIPT_F5_CLOSE: &str = "SkillF5Close()";
 pub(crate) const SCRIPT_F5_HELP: &str = "Open(\"help\")";
 pub(crate) const SCRIPT_F5_BGBTN_10: &str = "SkillF5BgBtn10()";
 pub(crate) const SCRIPT_F5_BGBTN_11: &str = "SkillF5BgBtn11()";
-pub(crate) const SCRIPT_F5_LIVE_CRAFT: &str = "Open(\"crafting\")";
+pub const SCRIPT_F5_LIVE_CRAFT_BASE: &str = "SkillF5LiveCraftBase()";
+pub const SCRIPT_F5_LIVE_CRAFT_SLOTS: [&str; 4] = [
+    "SkillF5LiveCraft1()",
+    "SkillF5LiveCraft2()",
+    "SkillF5LiveCraft3()",
+    "SkillF5LiveCraft4()",
+];
 pub const SCRIPT_F5_TABS: [&str; 4] = ["SkillF5Tab0", "SkillF5Tab1", "SkillF5Tab2", "SkillF5Tab3"];
 pub const SCRIPT_F5_LIVE_FORWARD: &str = "SkillF5LiveForward()";
 pub const SCRIPT_F5_LIVE_BACK: &str = "SkillF5LiveBack()";
@@ -671,11 +677,11 @@ pub(crate) fn bind_legacy_f5_widgets(
         ("BtnHelp", SCRIPT_F5_HELP),
         ("BGBtn_10", SCRIPT_F5_BGBTN_10),
         ("BGBtn_11", SCRIPT_F5_BGBTN_11),
-        ("TabPage_1_btnBaseSkill1", SCRIPT_F5_LIVE_CRAFT),
-        ("TabPage_1_btnSkill1", SCRIPT_F5_LIVE_CRAFT),
-        ("TabPage_1_btnSkill2", SCRIPT_F5_LIVE_CRAFT),
-        ("TabPage_1_btnSkill3", SCRIPT_F5_LIVE_CRAFT),
-        ("TabPage_1_btnSkill4", SCRIPT_F5_LIVE_CRAFT),
+        ("TabPage_1_btnBaseSkill1", SCRIPT_F5_LIVE_CRAFT_BASE),
+        ("TabPage_1_btnSkill1", SCRIPT_F5_LIVE_CRAFT_SLOTS[0]),
+        ("TabPage_1_btnSkill2", SCRIPT_F5_LIVE_CRAFT_SLOTS[1]),
+        ("TabPage_1_btnSkill3", SCRIPT_F5_LIVE_CRAFT_SLOTS[2]),
+        ("TabPage_1_btnSkill4", SCRIPT_F5_LIVE_CRAFT_SLOTS[3]),
         ("TabPage_1_btnForward", SCRIPT_F5_LIVE_FORWARD),
         ("TabPage_1_btnBack", SCRIPT_F5_LIVE_BACK),
         ("TabPage_2_BtnAddPoint", SCRIPT_F5_BOOK_ADD_POINT),
@@ -1150,9 +1156,8 @@ pub(crate) struct SkillUiState {
 }
 
 /// Resolved owning skill and `0x4A58_3524` (`F5_INFO_HASH`) learning details for `BGBtn_10` / `BGBtn_11`.
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire F5 BGBtn click handler into host.rs
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct F5BgBtnInfo {
+pub struct F5BgBtnInfo {
     pub btn_name: String,
     pub skill_id: u16,
     pub owner_skill_ids: Vec<u16>,
@@ -1162,7 +1167,6 @@ pub(crate) struct F5BgBtnInfo {
 
 /// Resolves an F5 `BGBtn_*` button (e.g. `"BGBtn_10"`, `"BGBtn_11"`) to its owning `SkillBox_*`
 /// `SkillId`s and `SkillTable::learning_details(skill_id)` for the `F5_INFO_HASH` panel.
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire F5 BGBtn click handler into host.rs
 pub(crate) fn resolve_f5_bg_btn_info(
     screen: &OpenScreen,
     skills: &SkillTable,
@@ -1226,9 +1230,8 @@ pub(crate) fn resolve_f5_bg_btn_info(
 }
 
 /// Resolved crafting screen target and live-skill entry for F5 Tab 1 recipe buttons.
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire Tab 1 crafting opener into host.rs
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LiveSkillRecipeOpen {
+pub struct LiveSkillRecipeOpen {
     pub widget_name: String,
     pub target_screen: &'static str,
     pub skill_type: Option<u8>,
@@ -1238,8 +1241,7 @@ pub(crate) struct LiveSkillRecipeOpen {
 
 /// Resolves F5 Tab 1 `TabPage_1_btnBaseSkill1` or `TabPage_1_btnSkill1..4` to the `"crafting"`
 /// recipe screen and optional active `LifeSkillEntry` on `live_skill_page`.
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire Tab 1 crafting opener into host.rs
-pub(crate) fn resolve_live_skill_recipe_open(
+pub fn resolve_live_skill_recipe_open(
     session: &GameSession,
     live_skill_page: usize,
     widget_name: &str,

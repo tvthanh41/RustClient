@@ -192,10 +192,11 @@ pub use skill_screen::{
     compose_legacy_f5_layout_with_tabs, draw_legacy_skill_bar_overlay,
     draw_skill_tree_popup_overlay, prepare_legacy_quickbar_layout,
     prepare_legacy_select_skill_level_layout, prepare_legacy_skill_bar_layout,
-    skill_tree_popup_skill_at, SkillBarSelectorMode, SkillBarSelectorState, LEGACY_F5_BOOK_HASH,
+    resolve_live_skill_recipe_open, skill_tree_popup_skill_at, F5BgBtnInfo, LiveSkillRecipeOpen,
+    SkillBarSelectorMode, SkillBarSelectorState, F5_INFO_HASH, LEGACY_F5_BOOK_HASH,
     LEGACY_F5_FRAME_HASH, LEGACY_F5_LIVE_SKILL_HASH, LEGACY_QUICKBAR_HASH,
     LEGACY_SELECT_SKILL_LEVEL_HASH, LEGACY_SKILL_BAR_HASH, LEGACY_SKILL_TREE_POPUP_HASH,
-    SCRIPT_F5_TABS,
+    SCRIPT_F5_LIVE_CRAFT_BASE, SCRIPT_F5_LIVE_CRAFT_SLOTS, SCRIPT_F5_TABS,
 };
 pub use stall::{
     LEGACY_STALL_BUY_CONFIRM_HASH, LEGACY_STALL_BUY_PANEL_HASH, LEGACY_STALL_MANAGE_PANEL_HASH,
@@ -11410,6 +11411,9 @@ impl ScreenHost {
                     | SCRIPT_F4_LOCK_OP_UNLOCK
                     | SCRIPT_F4_PASSWORD
                     | skill_screen::SCRIPT_F5_CLOSE
+                    | skill_screen::SCRIPT_F5_BGBTN_10
+                    | skill_screen::SCRIPT_F5_BGBTN_11
+                    | skill_screen::SCRIPT_F5_LIVE_CRAFT_BASE
                     | skill_screen::SCRIPT_F5_LIVE_FORWARD
                     | skill_screen::SCRIPT_F5_LIVE_BACK
                     | skill_screen::SCRIPT_F5_BOOK_ADD_POINT
@@ -11476,6 +11480,7 @@ impl ScreenHost {
                     | role_status_hud::SCRIPT_ROLE_STATUS_TOGGLE_TEXT
                     | ib_shop::SCRIPT_IB_LOCK_STORE
             ) || skill_screen::SCRIPT_F5_TABS.contains(&s)
+                || skill_screen::SCRIPT_F5_LIVE_CRAFT_SLOTS.contains(&s)
         };
         let mut pending_script_cmds: Vec<ScriptHostCommand> = Vec::new();
         fn strip_open_target(name: &str) -> &str {
@@ -11827,6 +11832,58 @@ impl ScreenHost {
                         let _ = close_screen_by_hash(&mut self.shell, skill_screen::F5_INFO_HASH);
                         world.skill_ui.info_target = None;
                         let _ = close_skill_level_picker(&mut self.shell, &mut world.skill_ui);
+                    }
+                }
+                skill_screen::SCRIPT_F5_BGBTN_10 | skill_screen::SCRIPT_F5_BGBTN_11 => {
+                    let btn_name = if token == skill_screen::SCRIPT_F5_BGBTN_10 {
+                        "BGBtn_10"
+                    } else {
+                        "BGBtn_11"
+                    };
+                    let resolved = self
+                        .shell
+                        .screens()
+                        .iter()
+                        .find(|s| s.hash == skill_screen::LEGACY_F5_FRAME_HASH)
+                        .and_then(|s| {
+                            skill_screen::resolve_f5_bg_btn_info(
+                                s,
+                                &world.session.sim.world.skills,
+                                btn_name,
+                            )
+                        });
+                    if let (Some(info), Some(local_dw_id)) =
+                        (resolved, skill_screen::local_player_dw_id(&world.session))
+                    {
+                        if self.shell.open_full(skill_screen::F5_INFO_HASH, true, true) {
+                            world.skill_ui.hovered_skill = None;
+                            world.skill_ui.info_target = Some((local_dw_id, info.skill_id));
+                            result.opened = Some(skill_screen::F5_INFO_HASH);
+                            result.redraw = true;
+                        }
+                    }
+                }
+                t if t == skill_screen::SCRIPT_F5_LIVE_CRAFT_BASE
+                    || skill_screen::SCRIPT_F5_LIVE_CRAFT_SLOTS.contains(&t) =>
+                {
+                    let widget_name = if t == skill_screen::SCRIPT_F5_LIVE_CRAFT_BASE {
+                        "TabPage_1_btnBaseSkill1"
+                    } else if t == skill_screen::SCRIPT_F5_LIVE_CRAFT_SLOTS[0] {
+                        "TabPage_1_btnSkill1"
+                    } else if t == skill_screen::SCRIPT_F5_LIVE_CRAFT_SLOTS[1] {
+                        "TabPage_1_btnSkill2"
+                    } else if t == skill_screen::SCRIPT_F5_LIVE_CRAFT_SLOTS[2] {
+                        "TabPage_1_btnSkill3"
+                    } else {
+                        "TabPage_1_btnSkill4"
+                    };
+                    if let Some(_open) = skill_screen::resolve_live_skill_recipe_open(
+                        &world.session,
+                        world.skill_ui.live_skill_page,
+                        widget_name,
+                    ) {
+                        // TODO(FEAT-15-39-01): pass `_open` to `CraftingUiState::open_live_skill_recipe`.
+                        result.redraw = true;
                     }
                 }
                 skill_screen::SCRIPT_F5_LIVE_FORWARD => {
