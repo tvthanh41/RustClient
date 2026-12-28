@@ -11,8 +11,8 @@ use jx2_app::{GameSession, GameSessionParityExt, ParityS2cEvent};
 use jx2_data::{load_tab_bytes_from_vfs, tcvn3_to_utf8, DataError};
 use jx2_protocol::{C2sMasterPrentice, C2sNotify, C2sNotifyEnvelope, C2sOnNotifyString};
 use jx2_ui::item_screen::{
-    LEGACY_F3_FRAME_HASH, SCRIPT_F3_LEVEL_UP, SCRIPT_F3_LEVEL_UP_FAIR, SCRIPT_F3_MP_CHANGE_WORDS,
-    SCRIPT_F3_MP_CREATE_TASK, SCRIPT_F3_PET_ACTION_PREFIX,
+    LEGACY_F3_FRAME_HASH, SCRIPT_F3_LEVEL_UP, SCRIPT_F3_MP_CHANGE_WORDS, SCRIPT_F3_MP_CREATE_TASK,
+    SCRIPT_F3_PET_ACTION_PREFIX,
 };
 use jx2_ui::render::PakSpriteSource;
 use jx2_ui::widgets::TextMetrics;
@@ -732,7 +732,6 @@ impl ParityScreenModule for MeridianUiState {
                 self.status_banner = Some(msg);
                 true
             }
-            SCRIPT_F3_LEVEL_UP_FAIR => self.handle_open_target(OpenTarget::Meridian, "Fair", ctx),
             SCRIPT_F3_MP_CREATE_TASK => {
                 ctx.session
                     .send_notify_envelope(C2sNotifyEnvelope::Standard(

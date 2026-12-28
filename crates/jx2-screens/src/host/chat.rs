@@ -299,7 +299,7 @@ pub(crate) struct ChatUiState {
     pub active_item_link_tooltip: Option<(PointI, Vec<TooltipLine>)>,
     pub(crate) cycle_whisper_index: Option<usize>,
     pub(crate) last_cycled_whisper_prefix: Option<String>,
-    // TODO(FEAT-23-STAGE2): hook SizeBtn/KUiFaceSelector/BtnHaoYou/BtnMeridian into host.rs & game_session.rs.
+    // TODO(FEAT-15-42-02): hook remaining 6 PlayerBar buttons into host.rs.
     pub expanded_log: bool,
     pub face_selector_open: bool,
     pub action_menu_open: bool,
@@ -330,12 +330,14 @@ fn chat_row_height(ui: &ChatUiState) -> i32 {
 }
 
 /// Outcome produced by [`handle_chat_script_action`] or [`handle_chat_overlay_click`].
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): consumed by host.rs script/click dispatch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ChatButtonAction {
     OpenTarget(&'static str),
+    #[allow(dead_code)] // TODO(FEAT-15-42-02)
     InsertText(String),
+    #[allow(dead_code)] // TODO(FEAT-15-42-02)
     ToggleMotionRun(bool),
+    #[allow(dead_code)] // TODO(FEAT-15-42-02)
     ToggleFightMode(bool),
     Consumed,
 }
@@ -494,7 +496,6 @@ impl ChatUiState {
 }
 
 /// Dispatches script tokens from the 8 PlayerBar / Chat toolbar buttons.
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): hook into host.rs script dispatch.
 pub(crate) fn handle_chat_script_action(
     token: &str,
     ui: &mut ChatUiState,

@@ -159,3 +159,14 @@ Inspection of the 22 progression config tables in `D:\Games\Volam\Client-2021-Of
 
 - **Correction:** Earlier claims in §1 / §1.1 of this file that `S2C 0xa4` (`KPlayerCharm`, `0x0053d2d0`) carries **5** category scores across `+0x01..+0x14` are **disproven** by direct disassembly of `z_unpacked.exe` (`0x0053d313` loops `0..3`, `0x0053d5c0` rejects `idx >= 3`, `0x0053d3e4` exports only 3 slots) and superseded by `s2c-opcode-and-opaque-tail-parity.md` §1 Claim 5 and **Addendum (2026-12-26)**.
 - **Resolved state (Option (a)):** `S2cPlayerCharmSync` fields are `values: [i32; 3]`, `reserved: [u8; 8]` (`+0x0d..+0x14`, skipped by the binary), `charm: i32` (`+0x15` total charm), and `tail_value: i32` (`+0x19` rank). `categories()` / `CharmState::categories` remain `[u32; 5]` only as a temporary compatibility shim with `[3..5] == 0`. See `s2c-opcode-and-opaque-tail-parity.md` Addendum (2026-12-26) for the full decision and future UI review notes.
+## 2026-12-28 Addendum — TASK-15-41-01: `ScriptHostCommand::OpenWindow` `args` field in toolbar chat dispatch
+
+- **Decision:** In `crates/jx2-screens/src/host.rs` (`SCRIPT_CHAT_TOGGLE_FRIENDS | SCRIPT_CHAT_TOGGLE_MERIDIAN` arm), construct `ScriptHostCommand::OpenWindow { target: target.to_owned(), args: Vec::new() }` to match the live struct definition (`host.rs:10857`, `10882`, `12018`).
+- **Alternatives considered:** (1) pass non-empty Lua args (none exist for `BtnHaoYou`/`BtnMeridian` toolbar script tokens); (2) omit `args` (fails `cargo check` with `E0063`).
+- **Rationale:** `ScriptHostCommand::OpenWindow` was extended with `args: Vec<String>` by earlier `TASK-15-31-01` work; every target-only dispatch in `host.rs` passes `args: Vec::new()`.
+
+## 2026-12-28 Addendum — TASK-15-41-01: `KUiFair` attribute column mapping (`txtAttrValue_0..14`)
+
+- **Decision:** `FairUiState::sync_fair_widgets` populates `txtAttrValue_0..14` by combining `view.level_row.get(idx + 2)` and `view.star_row.get(idx + 1)` (`"{base} + {extra}"` when both are present, or the single present value).
+- **Alternatives considered:** (1) align both rows at index 0 (`levels.get(idx)` / `stars.get(idx)`); (2) use only `level_row` columns 2..16; (3) leave `txtAttrValue_*` empty.
+- **Rationale:** `view.level_row` columns 0..1 carry the level header/count and `view.star_row` column 0 carries the star header/count (already surfaced in `txtLv`), so shifting to `idx + 2` / `idx + 1` maps the 15 attribute rows (`txtAttrValue_0..14`) to their numeric entries without repeating headers; `txtAttrValue_15` stays clear.

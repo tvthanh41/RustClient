@@ -22,8 +22,10 @@ use jx2_protocol::{
 };
 use jx2_screens::host::{
     bind_legacy_role_status_widgets, compose_legacy_collection_layout, open_legacy_sprite_source,
-    prepare_legacy_role_status_layout, prepare_meridian_pak_doc, world_item_layouts, ScreenHost,
-    LEGACY_COLLECTION_COLLECT_HASH, LEGACY_COLLECTION_EXHIBIT_HASH, LEGACY_ROLE_STATUS_HASH,
+    prepare_fair_help_pak_doc, prepare_fair_pak_doc, prepare_legacy_role_status_layout,
+    prepare_meridian_pak_doc, world_item_layouts, ScreenHost, LEGACY_COLLECTION_COLLECT_HASH,
+    LEGACY_COLLECTION_EXHIBIT_HASH, LEGACY_FAIR_HASH, LEGACY_FAIR_HELP_HASH,
+    LEGACY_ROLE_STATUS_HASH,
 };
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
 use jx2_ui::{
@@ -109,6 +111,14 @@ fn build_real_host(include_legacy_progression_layouts: bool) -> ScreenHost {
     prepare_legacy_role_status_layout(&mut role_doc);
     docs.push(role_doc);
     if include_legacy_progression_layouts {
+        docs.push(prepare_fair_pak_doc(&load_pak_layout(
+            &paks,
+            LEGACY_FAIR_HASH,
+        )));
+        docs.push(prepare_fair_help_pak_doc(&load_pak_layout(
+            &paks,
+            LEGACY_FAIR_HELP_HASH,
+        )));
         docs.push(prepare_meridian_pak_doc(&load_pak_layout(
             &paks,
             LEGACY_MERIDIAN_HASH,
@@ -478,10 +488,10 @@ fn f3_tab0_tab2_pet_actions_and_tab3_master_prentice_route_packets_and_screens()
         host.shell()
             .screens()
             .iter()
-            .any(|s| s.hash == LEGACY_MERIDIAN_HASH),
-        "LevelUpFairBtn must open KUiMeridian"
+            .any(|s| s.hash == LEGACY_FAIR_HASH),
+        "LevelUpFairBtn must open KUiFair"
     );
-    click_widget(&mut host, LEGACY_MERIDIAN_HASH, "BtnClose", &mut now_ms);
+    click_widget(&mut host, LEGACY_FAIR_HASH, "btnClose", &mut now_ms);
 
     // Below next_exp: LevelUpBtn must NOT emit C2S 0x26/0x06.
     click_widget(&mut host, LEGACY_F3_FRAME_HASH, "LevelUpBtn", &mut now_ms);
