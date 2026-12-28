@@ -93,6 +93,7 @@ pub const SCRIPT_F4_LOCK_OP_CLOSE: &str = "ItemF4LockOpClose()";
 pub const SCRIPT_F4_LOCK_OP_UNLOCK: &str = "ItemF4LockOpUnlock()";
 pub const SCRIPT_F4_PASSWORD: &str = "ItemF4Password()";
 pub const SCRIPT_F4_EXT_CLOSE: &str = "ItemF4ExtClose()";
+pub const SCRIPT_F4_SEPARATE_ITEM: &str = "SeparateItem()";
 pub const SCRIPT_F4_EXT_PREV_PAGE: &str = "ExBagPrevPage()";
 pub const SCRIPT_F4_EXT_NEXT_PAGE: &str = "ExBagNextPage()";
 
@@ -1048,8 +1049,13 @@ pub fn bind_legacy_f4_widgets(screen: &mut OpenScreen) {
             WndClass::WndButton,
             Some(SCRIPT_F4_PASSWORD),
         );
-        set_widget_class_and_script(screen, "BtnSeparateItem", WndClass::WndButton, None);
-        disable_widget_by_name(screen, "BtnSeparateItem");
+        set_widget_class_and_script(
+            screen,
+            "BtnSeparateItem",
+            WndClass::WndButton,
+            Some(SCRIPT_F4_SEPARATE_ITEM),
+        );
+        enable_widget_flags(screen, "BtnSeparateItem");
         set_widget_class_and_script(
             screen,
             "BtnHelp",
@@ -1113,7 +1119,13 @@ pub fn bind_legacy_f4_widgets(screen: &mut OpenScreen) {
             Some(SCRIPT_F4_EXT_NEXT_PAGE),
         );
         enable_widget_flags(screen, "BtnNextPage");
-        set_widget_class_and_script(screen, "BtnSeparateItem", WndClass::WndButton, None);
+        set_widget_class_and_script(
+            screen,
+            "BtnSeparateItem",
+            WndClass::WndButton,
+            Some(SCRIPT_F4_SEPARATE_ITEM),
+        );
+        enable_widget_flags(screen, "BtnSeparateItem");
         set_widget_class_and_script(screen, "TxtPageIndex", WndClass::WndText, None);
         if let Some(w) = screen
             .tree
