@@ -136,12 +136,13 @@ use jx2_ui::{
     LEGACY_F3_FRAME_HASH, LEGACY_F3_TAB1_BASE_INFO_HASH, LEGACY_F3_TAB2_PET_HASH,
     LEGACY_F3_TAB3_MASTER_PRENTICE_HASH, LEGACY_F3_TAB4_MARRIAGE_HASH, LEGACY_F4_EXT_BAG_HASH,
     LEGACY_F4_INVENTORY_HASH, LEGACY_F4_LOCK_OP_HASH, LEGACY_PROMPT_HASH, SCRIPT_F3_CLOSE,
-    SCRIPT_F3_TAB_0, SCRIPT_F3_TAB_1, SCRIPT_F3_TAB_2, SCRIPT_F3_TAB_3, SCRIPT_F3_TAB_4,
-    SCRIPT_F3_TITLE_DROPDOWN, SCRIPT_F3_TOGGLE_COAT, SCRIPT_F3_TURN_LEFT, SCRIPT_F3_TURN_RIGHT,
-    SCRIPT_F4_CLOSE, SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EXT_NEXT_PAGE, SCRIPT_F4_EXT_PREV_PAGE,
-    SCRIPT_F4_EX_BAG, SCRIPT_F4_LOCK, SCRIPT_F4_LOCK_OP_CLOSE, SCRIPT_F4_LOCK_OP_UNLOCK,
-    SCRIPT_F4_OPEN_F3, SCRIPT_F4_PASSWORD, SCRIPT_F4_SEPARATE_ITEM, SCRIPT_F4_SORT,
-    SCRIPT_F4_SORT_CANCEL, SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
+    SCRIPT_F3_FORCE_UNLOCK, SCRIPT_F3_ITEM_UNLOCKING, SCRIPT_F3_TAB_0, SCRIPT_F3_TAB_1,
+    SCRIPT_F3_TAB_2, SCRIPT_F3_TAB_3, SCRIPT_F3_TAB_4, SCRIPT_F3_TITLE_DROPDOWN,
+    SCRIPT_F3_TOGGLE_COAT, SCRIPT_F3_TURN_LEFT, SCRIPT_F3_TURN_RIGHT, SCRIPT_F4_CLOSE,
+    SCRIPT_F4_EXT_CLOSE, SCRIPT_F4_EXT_NEXT_PAGE, SCRIPT_F4_EXT_PREV_PAGE, SCRIPT_F4_EX_BAG,
+    SCRIPT_F4_LOCK, SCRIPT_F4_LOCK_OP_CLOSE, SCRIPT_F4_LOCK_OP_CONFIRM_UNLOCK,
+    SCRIPT_F4_LOCK_OP_UNLOCK, SCRIPT_F4_OPEN_F3, SCRIPT_F4_PASSWORD, SCRIPT_F4_SEPARATE_ITEM,
+    SCRIPT_F4_SORT, SCRIPT_F4_SORT_CANCEL, SCRIPT_F4_SORT_CONFIRM, SCRIPT_F4_STALL,
 };
 use jx2_vfs::{PakArchive, Vfs, VirtualFileSystem};
 use jx2_world::{
@@ -393,6 +394,7 @@ pub fn world_item_layouts() -> Vec<LayoutDoc> {
         f4,
         f4_sort_confirm_modal_layout(),
         item_protection::f4_protection_modal_layout(),
+        item_protection::f4_lock_op_ext_modal_layout(),
         skill_screen::skill_layout(),
         skill_screen::skill_info_layout(),
         quest_log::quest_log_layout(),
@@ -833,6 +835,7 @@ struct WorldItems {
     shop_ui: shop::ShopUiState,
     equip_shop_ui: equip_shop_panel::EquipShopUiState,
     protect_ui: item_protection::F4ProtectionUiState,
+    lock_op_ext_ui: item_protection::ItemLockOpModalState,
     last_common_input_prompt: Option<CommonInputView>,
     last_tick_ms: Option<u32>,
     last_ping_sent_ms: Option<u32>,
@@ -4401,6 +4404,7 @@ impl ScreenHost {
             shop_ui: shop::ShopUiState::default(),
             equip_shop_ui: equip_shop_panel::EquipShopUiState::default(),
             protect_ui,
+            lock_op_ext_ui: item_protection::ItemLockOpModalState::default(),
             last_common_input_prompt: None,
             last_tick_ms: None,
             last_ping_sent_ms: None,
@@ -5873,6 +5877,13 @@ impl ScreenHost {
         let had_focused_edit = self.shell.has_focused_edit();
         let chat_edit_was_focused = self.world.is_some() && is_chat_edit_focused(&self.shell);
         let chat_edit_was_composing = self.world.is_some() && is_chat_edit_composing(&self.shell);
+        let lock_op_ext_was_open_with_preedit =
+            self.world.is_some() && item_protection::has_active_lock_op_ext_preedit(&self.shell);
+        let lock_op_ext_edit_ids = if self.world.is_some() {
+            item_protection::lock_op_ext_modal_edit_ids(&self.shell)
+        } else {
+            [None; 3]
+        };
         let protect_modal_was_open_with_preedit =
             self.world.is_some() && item_protection::has_active_modal_preedit(&self.shell);
         let protect_edit_ids = if self.world.is_some() {
@@ -6023,6 +6034,7 @@ impl ScreenHost {
                     action,
                     UiAction::TextCommitted { widget, .. }
                         if protect_edit_ids.contains(&Some(*widget))
+                            || lock_op_ext_edit_ids.contains(&Some(*widget))
                             || get_string_edit_id == Some(*widget)
                 )
             });
@@ -7044,6 +7056,41 @@ impl ScreenHost {
             }
         }
         if self.world.is_some() {
+            if (fresh_escape || is_fresh_enter)
+                && !lock_op_ext_was_open_with_preedit
+                && result.closed.is_none()
+                && self
+                    .shell
+                    .screens()
+                    .last()
+                    .is_some_and(|s| s.hash == item_protection::F4_LOCK_OP_EXT_MODAL_HASH)
+            {
+                if let Some(world) = self.world.as_mut() {
+                    let should_close = if fresh_escape {
+                        true
+                    } else if let Some(pkt) = item_protection::submit_item_lock_op_modal(
+                        &self.shell,
+                        &mut world.lock_op_ext_ui,
+                    ) {
+                        world
+                            .session
+                            .queue_client_packet(ClientPacket::ItemLockOp(Box::new(pkt)));
+                        true
+                    } else {
+                        false
+                    };
+                    if should_close
+                        && item_protection::close_item_lock_op_modal(
+                            &mut self.shell,
+                            &mut world.lock_op_ext_ui,
+                        )
+                    {
+                        result.closed = Some(item_protection::F4_LOCK_OP_EXT_MODAL_HASH);
+                    }
+                    result.consumed = true;
+                    result.redraw = true;
+                }
+            }
             if fresh_escape
                 && !protect_modal_was_open_with_preedit
                 && result.closed != Some(item_protection::F4_PROTECTION_MODAL_HASH)
@@ -7448,6 +7495,14 @@ impl ScreenHost {
             if result.closed.is_some_and(shop::is_shop_repair_modal_hash) {
                 world.shop_ui.pending_repair = None;
                 world.shop_ui.modal_status_banner = None;
+            }
+            if result.closed == Some(item_protection::F4_LOCK_OP_EXT_MODAL_HASH)
+                || result.closed.is_some_and(is_f4_primary_hash)
+            {
+                item_protection::close_item_lock_op_modal(
+                    &mut self.shell,
+                    &mut world.lock_op_ext_ui,
+                );
             }
             if result.closed == Some(item_protection::F4_PROTECTION_MODAL_HASH) {
                 let _ = item_protection::close_f4_protection_modal(
@@ -9014,6 +9069,46 @@ impl ScreenHost {
                                 }
                                 result.consumed = true;
                                 result.redraw = true;
+                            } else if let Some(outcome) =
+                                item_protection::handle_item_lock_op_modal_click(
+                                    &self.shell,
+                                    self.last_cursor,
+                                )
+                            {
+                                match outcome {
+                                    item_protection::F4ProtectionModalOutcome::Consumed => {}
+                                    item_protection::F4ProtectionModalOutcome::Confirm => {
+                                        if let Some(pkt) =
+                                            item_protection::submit_item_lock_op_modal(
+                                                &self.shell,
+                                                &mut world.lock_op_ext_ui,
+                                            )
+                                        {
+                                            world.session.queue_client_packet(
+                                                ClientPacket::ItemLockOp(Box::new(pkt)),
+                                            );
+                                            if item_protection::close_item_lock_op_modal(
+                                                &mut self.shell,
+                                                &mut world.lock_op_ext_ui,
+                                            ) {
+                                                result.closed = Some(
+                                                    item_protection::F4_LOCK_OP_EXT_MODAL_HASH,
+                                                );
+                                            }
+                                        }
+                                    }
+                                    item_protection::F4ProtectionModalOutcome::Cancel => {
+                                        if item_protection::close_item_lock_op_modal(
+                                            &mut self.shell,
+                                            &mut world.lock_op_ext_ui,
+                                        ) {
+                                            result.closed =
+                                                Some(item_protection::F4_LOCK_OP_EXT_MODAL_HASH);
+                                        }
+                                    }
+                                }
+                                result.consumed = true;
+                                result.redraw = true;
                             } else if !self.shell.has_modal() {
                                 if stall::hit_f4_stall_button(&self.shell, self.last_cursor) {
                                     pending_toggle_stall_manage = true;
@@ -10479,6 +10574,16 @@ impl ScreenHost {
         if self.world.is_none() {
             return;
         }
+        if closed_hash == item_protection::F4_LOCK_OP_EXT_MODAL_HASH
+            || is_f4_primary_hash(closed_hash)
+        {
+            if let Some(world) = self.world.as_mut() {
+                item_protection::close_item_lock_op_modal(
+                    &mut self.shell,
+                    &mut world.lock_op_ext_ui,
+                );
+            }
+        }
         if closed_hash == item_protection::F4_PROTECTION_MODAL_HASH {
             if let Some(world) = self.world.as_mut() {
                 let _ = item_protection::close_f4_protection_modal(
@@ -11774,6 +11879,9 @@ impl ScreenHost {
                     | SCRIPT_F4_LOCK
                     | SCRIPT_F4_LOCK_OP_CLOSE
                     | SCRIPT_F4_LOCK_OP_UNLOCK
+                    | SCRIPT_F3_FORCE_UNLOCK
+                    | SCRIPT_F3_ITEM_UNLOCKING
+                    | SCRIPT_F4_LOCK_OP_CONFIRM_UNLOCK
                     | SCRIPT_F4_PASSWORD
                     | skill_screen::SCRIPT_F5_CLOSE
                     | skill_screen::SCRIPT_F5_BGBTN_10
@@ -12193,6 +12301,38 @@ impl ScreenHost {
                         now_ms,
                     ) {
                         result.opened = Some(item_protection::F4_PROTECTION_MODAL_HASH);
+                        world.skill_ui.hovered_skill = None;
+                    }
+                }
+                SCRIPT_F3_FORCE_UNLOCK
+                | SCRIPT_F3_ITEM_UNLOCKING
+                | SCRIPT_F4_LOCK_OP_CONFIRM_UNLOCK
+                | SCRIPT_F4_PASSWORD
+                    if token != SCRIPT_F4_PASSWORD
+                        || world.session.item_protection_enabled() == Some(true) =>
+                {
+                    let action = match token.as_str() {
+                        SCRIPT_F3_FORCE_UNLOCK => {
+                            item_protection::ItemLockOpAction::StartForceUnlock
+                        }
+                        SCRIPT_F3_ITEM_UNLOCKING => {
+                            item_protection::ItemLockOpAction::CancelForceUnlock
+                        }
+                        SCRIPT_F4_LOCK_OP_CONFIRM_UNLOCK => {
+                            close_screen_by_hash(&mut self.shell, LEGACY_F4_LOCK_OP_HASH);
+                            item_protection::ItemLockOpAction::ConfirmPerItemUnlock
+                        }
+                        _ => item_protection::ItemLockOpAction::ChangePassword,
+                    };
+                    if !self.shell.has_modal()
+                        && item_protection::open_item_lock_op_modal(
+                            &mut self.shell,
+                            &mut world.lock_op_ext_ui,
+                            action,
+                            now_ms,
+                        )
+                    {
+                        result.opened = Some(item_protection::F4_LOCK_OP_EXT_MODAL_HASH);
                         world.skill_ui.hovered_skill = None;
                     }
                 }
@@ -14355,6 +14495,13 @@ impl ScreenHost {
                             &world.session,
                             &world.protect_ui,
                         );
+                    } else if screen.hash == item_protection::F4_LOCK_OP_EXT_MODAL_HASH {
+                        item_protection::draw_item_lock_op_modal(
+                            screen,
+                            part,
+                            viewport,
+                            &world.lock_op_ext_ui,
+                        );
                     } else if skill_screen::is_f5_skills_hash(screen.hash) {
                         skill_screen::draw_f5_overlay(
                             screen,
@@ -15938,6 +16085,7 @@ fn close_shop_with_f4(shell: &mut DawnUiShell, world: &mut WorldItems) {
         let _ = close_screen_by_hash(shell, F4_SORT_CONFIRM_MODAL_HASH);
         let _ = close_screen_by_hash(shell, LEGACY_PROMPT_HASH);
         let _ = item_protection::close_f4_protection_ui(shell, &mut world.protect_ui);
+        item_protection::close_item_lock_op_modal(shell, &mut world.lock_op_ext_ui);
         let _ = close_screen_by_hash(shell, LEGACY_F4_INVENTORY_HASH);
         let _ = close_screen_by_hash(shell, F4_INVENTORY_HASH);
     }

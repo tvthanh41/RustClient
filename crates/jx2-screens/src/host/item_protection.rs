@@ -509,14 +509,10 @@ fn format_protection_outcome(outcome: ItemProtectionOutcome) -> (String, [u8; 3]
     }
 }
 
-// TODO(FEAT-23-STAGE2): wire ChangePassword (0x02), StartForceUnlock (0x03), CancelForceUnlock (0x04),
-// and ConfirmPerItemUnlock (0x0b) into game_session.rs, item_screen.rs, and host.rs; defer BtnLock cursor-click & BtnViewLockItem.
-#[allow(dead_code)]
+// TODO(FEAT-14-15-02): defer BtnLock cursor-click (0x0 rect), BtnViewLockItem, and C2S 0x54 ops 0x0d/0x0e (U-2).
 pub(crate) const F4_LOCK_OP_EXT_MODAL_HASH: u32 = 0x4A58_3527;
-#[allow(dead_code)]
 pub(crate) const F4_LOCK_OP_OLD_PW_INPUT: &str = "InputOldProtectPassword";
 
-#[allow(dead_code)]
 const F4_LOCK_OP_EXT_MODAL_INI: &[u8] = b"\
 [Main]\n\
 ._WndType=WndWindow\n\
@@ -573,9 +569,175 @@ Font=12\n\
 Color=255,255,255\n\
 Password=1\n\
 MaxLen=8\n\
-$Text=\n";
+$Text=\n\
+\n\
+[BtnOK]\n\
+._WndType=WndButton\n\
+._Parent=Main\n\
+Left=14\n\
+Top=176\n\
+Width=158\n\
+Height=26\n\
+\n\
+[BtnCancel]\n\
+._WndType=WndButton\n\
+._Parent=Main\n\
+Left=188\n\
+Top=176\n\
+Width=158\n\
+Height=26\n";
 
-#[allow(dead_code)]
+const F4_LOCK_OP_OK_BTN_GEOM: (i32, i32, i32, i32) = (14, 176, 158, 26);
+const F4_LOCK_OP_CANCEL_BTN_GEOM: (i32, i32, i32, i32) = (188, 176, 158, 26);
+pub(crate) fn lock_op_ext_modal_edit_ids(shell: &DawnUiShell) -> [Option<WidgetId>; 3] {
+    let Some(m) = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| s.hash == F4_LOCK_OP_EXT_MODAL_HASH)
+    else {
+        return [None; 3];
+    };
+    [
+        m.tree.find(F4_LOCK_OP_OLD_PW_INPUT),
+        m.tree.find(F4_PROTECT_PW_INPUT),
+        m.tree.find(F4_PROTECT_CONFIRM_INPUT),
+    ]
+}
+
+pub(crate) fn has_active_lock_op_ext_preedit(shell: &DawnUiShell) -> bool {
+    shell
+        .screens()
+        .last()
+        .filter(|s| s.hash == F4_LOCK_OP_EXT_MODAL_HASH)
+        .is_some_and(|m| m.edits().focused().is_some() && m.edits().has_active_preedit())
+}
+
+pub(crate) fn close_item_lock_op_modal(
+    shell: &mut DawnUiShell,
+    ui: &mut ItemLockOpModalState,
+) -> bool {
+    if let Some(m) = shell
+        .screens_mut()
+        .iter_mut()
+        .rev()
+        .find(|s| s.hash == F4_LOCK_OP_EXT_MODAL_HASH)
+    {
+        for name in [
+            F4_LOCK_OP_OLD_PW_INPUT,
+            F4_PROTECT_PW_INPUT,
+            F4_PROTECT_CONFIRM_INPUT,
+        ] {
+            if let Some(id) = m.tree.find(name) {
+                m.clear_edit(id);
+            }
+        }
+    }
+    ui.action = None;
+    ui.local_error = None;
+    shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| s.hash == F4_LOCK_OP_EXT_MODAL_HASH)
+        .map(|s| s.id)
+        .is_some_and(|id| shell.close(id).is_some())
+}
+
+pub(crate) fn handle_item_lock_op_modal_click(
+    shell: &DawnUiShell,
+    cursor: PointI,
+) -> Option<F4ProtectionModalOutcome> {
+    let m = shell
+        .screens()
+        .iter()
+        .rev()
+        .find(|s| s.hash == F4_LOCK_OP_EXT_MODAL_HASH)?;
+    if !shell.accepts_input(m.id) {
+        return None;
+    }
+    let (root, clip) = panel_clip_rect(m, shell.viewport())?;
+    if !clip.contains(cursor) {
+        return None;
+    }
+    let (_, ok) = clipped_rect(root, clip, F4_LOCK_OP_OK_BTN_GEOM);
+    if !ok.is_empty() && ok.contains(cursor) {
+        return Some(F4ProtectionModalOutcome::Confirm);
+    }
+    let (_, cancel) = clipped_rect(root, clip, F4_LOCK_OP_CANCEL_BTN_GEOM);
+    if !cancel.is_empty() && cancel.contains(cursor) {
+        return Some(F4ProtectionModalOutcome::Cancel);
+    }
+    Some(F4ProtectionModalOutcome::Consumed)
+}
+
+pub(crate) fn draw_item_lock_op_modal(
+    screen: &OpenScreen,
+    part: &mut DrawList,
+    viewport: (i32, i32),
+    ui: &ItemLockOpModalState,
+) {
+    let Some((root, panel_clip)) = prepend_panel_and_edit_backgrounds(
+        screen,
+        part,
+        viewport,
+        [20, 24, 36, 255],
+        [136, 154, 184, 255],
+        &[
+            F4_LOCK_OP_OLD_PW_INPUT,
+            F4_PROTECT_PW_INPUT,
+            F4_PROTECT_CONFIRM_INPUT,
+        ],
+    ) else {
+        return;
+    };
+    let Some(action) = ui.action else {
+        return;
+    };
+    let subtitle = match action {
+        ItemLockOpAction::ChangePassword => "Change protection password",
+        ItemLockOpAction::StartForceUnlock => "Start force unlock?",
+        ItemLockOpAction::CancelForceUnlock => "Cancel force unlock?",
+        ItemLockOpAction::ConfirmPerItemUnlock => "Confirm item unlock",
+    };
+    let mut label = |text: &str, geom, color| {
+        let (rect, clip) = clipped_rect(root, panel_clip, geom);
+        if !clip.is_empty() {
+            push_text(part, screen.root, text, color, rect, clip, 0);
+        }
+    };
+    label(subtitle, (14, 26, 332, 16), [212, 224, 242]);
+    let normal = [220, 228, 240];
+    if action == ItemLockOpAction::ChangePassword {
+        for (text, y) in [("Old:", 42), ("New:", 70), ("Confirm:", 98)] {
+            label(text, (14, y, 92, 20), normal);
+        }
+    } else if action == ItemLockOpAction::ConfirmPerItemUnlock {
+        label("Password:", (14, 70, 92, 20), normal);
+    }
+    if let Some(err) = ui.local_error.as_deref() {
+        label(err, (14, 134, 332, 22), [255, 148, 148]);
+    }
+    for (label, geom) in [
+        ("OK", F4_LOCK_OP_OK_BTN_GEOM),
+        ("Cancel", F4_LOCK_OP_CANCEL_BTN_GEOM),
+    ] {
+        let (rect, scissor) = clipped_rect(root, panel_clip, geom);
+        if scissor.is_empty() {
+            continue;
+        }
+        append_solid_box(
+            part,
+            screen.root,
+            rect,
+            [44, 52, 68, 240],
+            [160, 174, 198, 255],
+            scissor,
+        );
+        push_text(part, screen.root, label, [242, 242, 246], rect, scissor, 1);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ItemLockOpAction {
     ChangePassword,
@@ -584,7 +746,6 @@ pub(crate) enum ItemLockOpAction {
     ConfirmPerItemUnlock,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ItemLockOpRequest<'a> {
     ChangePassword {
@@ -599,12 +760,10 @@ pub(crate) enum ItemLockOpRequest<'a> {
     },
 }
 
-#[allow(dead_code)]
 pub(crate) fn f4_lock_op_ext_modal_layout() -> LayoutDoc {
     parse_layout(F4_LOCK_OP_EXT_MODAL_INI, F4_LOCK_OP_EXT_MODAL_HASH)
 }
 
-#[allow(dead_code)]
 pub(crate) fn build_item_lock_op_packet(
     req: ItemLockOpRequest<'_>,
 ) -> Result<C2sItemLockOp, ItemProtectionError> {
@@ -649,14 +808,12 @@ pub(crate) fn build_item_lock_op_packet(
     }
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Default)]
 pub(crate) struct ItemLockOpModalState {
     pub action: Option<ItemLockOpAction>,
     pub local_error: Option<String>,
 }
 
-#[allow(dead_code)]
 pub(crate) fn open_item_lock_op_modal(
     shell: &mut DawnUiShell,
     ui: &mut ItemLockOpModalState,
@@ -715,7 +872,6 @@ pub(crate) fn open_item_lock_op_modal(
     true
 }
 
-#[allow(dead_code)]
 pub(crate) fn submit_item_lock_op_modal(
     shell: &DawnUiShell,
     ui: &mut ItemLockOpModalState,
