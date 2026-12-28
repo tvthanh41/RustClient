@@ -1141,9 +1141,7 @@ pub(crate) struct SkillUiState {
     pub level_picker: Option<SkillLevelPickerState>,
     pub info_target: Option<(u32, u16)>,
     pub quickbar_page: u8,
-    #[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire QuickBar expand toggle into host.rs
     pub quickbar_expanded: bool,
-    #[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire QuickBar lock toggle into host.rs
     pub quickbar_locked: bool,
     pub active_f5_route: Option<u8>,
     pub active_tab: u8,
@@ -1272,7 +1270,6 @@ pub fn resolve_live_skill_recipe_open(
 }
 
 /// Synchronizes QuickBar (`0xf6ac8088`) expand/collapse and `BarLock`/`BarUnlock` widget states.
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire QuickBar expand/lock dispatch into host.rs
 pub(crate) fn sync_legacy_quickbar_state(screen: &mut OpenScreen, expanded: bool, locked: bool) {
     if screen.hash != LEGACY_QUICKBAR_HASH {
         return;
@@ -1313,7 +1310,6 @@ pub(crate) fn sync_legacy_quickbar_state(screen: &mut OpenScreen, expanded: bool
 }
 
 /// Toggles QuickBar sub-bar expansion and updates widget visibility/check state.
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire QuickBar expand toggle into host.rs
 pub(crate) fn toggle_legacy_quickbar_expand(
     state: &mut SkillUiState,
     screen: &mut OpenScreen,
@@ -1324,7 +1320,6 @@ pub(crate) fn toggle_legacy_quickbar_expand(
 }
 
 /// Updates QuickBar lock state and swaps `BarLock` / `BarUnlock` visibility when expanded.
-#[allow(dead_code)] // TODO(FEAT-23-STAGE2): wire QuickBar lock toggle into host.rs
 pub(crate) fn set_legacy_quickbar_locked(
     state: &mut SkillUiState,
     screen: &mut OpenScreen,
@@ -1593,7 +1588,8 @@ pub(crate) fn legacy_quickbar_slot_rects(
     }))
 }
 
-pub(crate) fn legacy_quickbar_slot_at(shell: &DawnUiShell, pos: PointI) -> Option<u8> {
+/// Returns `(is_subbar, col)` for a main-bar or visible `SubBar` QuickBar slot at `pos`.
+pub fn legacy_quickbar_slot_target_at(shell: &DawnUiShell, pos: PointI) -> Option<(bool, u8)> {
     let viewport = shell.viewport();
     let viewport_rect = RectI::new(0, 0, viewport.0.max(1), viewport.1.max(1));
     let screen = shell
@@ -1601,14 +1597,23 @@ pub(crate) fn legacy_quickbar_slot_at(shell: &DawnUiShell, pos: PointI) -> Optio
         .iter()
         .rev()
         .find(|s| s.hash == LEGACY_QUICKBAR_HASH && shell.accepts_input(s.id))?;
-    let rects = legacy_quickbar_slot_rects(screen, viewport)?;
-    rects
+    if let Some(col) = legacy_quickbar_slot_rects(screen, viewport)?
         .into_iter()
         .position(|rect| {
             let clipped = rect.intersect(&viewport_rect);
             !clipped.is_empty() && clipped.contains(pos)
         })
-        .map(|col| col as u8)
+    {
+        return Some((false, col as u8));
+    }
+    let sub_rects = legacy_quickbar_subbar_slot_rects(screen, viewport)?;
+    sub_rects
+        .into_iter()
+        .position(|rect| {
+            let clipped = rect.intersect(&viewport_rect);
+            !clipped.is_empty() && clipped.contains(pos)
+        })
+        .map(|col| (true, col as u8))
 }
 
 pub(crate) fn local_player_dw_id(session: &GameSession) -> Option<u32> {
