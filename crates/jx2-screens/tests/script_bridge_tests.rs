@@ -408,6 +408,7 @@ fn classify_open_and_switch_targets_cover_all_variants_case_insensitively() {
     assert_eq!(classify_open_target("battlefield"), OpenTarget::Battlefield);
     assert_eq!(classify_open_target("arena"), OpenTarget::Arena);
     assert_eq!(classify_open_target("bounty"), OpenTarget::Bounty);
+    assert_eq!(classify_open_target("DiceWeave"), OpenTarget::Bounty);
     assert_eq!(classify_open_target("help"), OpenTarget::Help);
     assert_eq!(classify_open_target("alerts"), OpenTarget::Alerts);
     assert_eq!(

@@ -306,6 +306,7 @@ const OPEN_TARGET_TABLE: &[(&str, OpenTarget)] = &[
     ("newtaskinfo", OpenTarget::Bounty),
     ("taskface", OpenTarget::Bounty),
     ("taskcancel", OpenTarget::Bounty),
+    ("diceweave", OpenTarget::Bounty), // 0x008fbba0[0x15] ("DiceWeave")
     ("help", OpenTarget::Help),
     ("helper", OpenTarget::Help),
     ("faq", OpenTarget::Help),
