@@ -13,6 +13,7 @@ use jx2_protocol::{S2cChatChannel, ServerPacket};
 use jx2_screens::host::{
     world_item_layouts, ScreenHost, LEGACY_CHAT_PANEL_HASH, LEGACY_GUILD_PANEL_HASH,
 };
+use jx2_screens::role_preview::{RoleResourceConfig, ROLE_BUTTON_SPRITE_HASHES};
 use jx2_social::ChatTabFilter;
 use jx2_ui::render::FontMetrics;
 use jx2_ui::widgets::{FixedMetrics, MemoryClipboard};
@@ -366,5 +367,77 @@ fn legacy_status_banner_sits_inside_chat_room_list_without_overlapping_filter_ta
             "legacy status_banner ({banner_rect:?}) must not overlap visible log row ({:?})",
             msg_text.rect
         );
+    }
+}
+
+#[test]
+fn role_resource_ini_parses_all_four_role_button_sprites() {
+    let custom = RoleResourceConfig::parse_str(
+        "[RoleButton]\nButtonName2=CustomBtn\nCustomBtn=\\UImage\\custom.spr\n",
+    );
+    assert_eq!(custom.role_button_sprite_path(2), r"\UImage\custom.spr");
+    assert_eq!(custom.role_button_sprite_hash(0), 0xa4cb_5670);
+
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping PAK role portrait assertions because Ui.pak is unavailable");
+        return;
+    };
+    let mut vfs = VirtualFileSystem::new(
+        data_dir.parent().unwrap_or(&data_dir),
+        FindFileMode::PakFirst,
+    );
+    vfs.add_package(PakArchive::open(data_dir.join("Ui.pak")).expect("open Ui.pak"));
+    let config = RoleResourceConfig::from_vfs(&vfs).expect("read role_resource.ini from Ui.pak");
+    for (body_type, expected_hash) in (0..=3).zip(ROLE_BUTTON_SPRITE_HASHES) {
+        assert_eq!(config.role_button_sprite_hash(body_type), expected_hash);
+    }
+    assert_eq!(config.role_button_sprite_hash(4), 0xa4cb_5670);
+    assert_eq!(config.role_button_sprite_hash(255), 0xa4cb_5670);
+}
+
+#[test]
+fn player_bar_btn_role_info_swaps_sprite_by_body_type_and_fallback() {
+    let Some(data_dir) = legacy_data_dir() else {
+        eprintln!("Skipping player-bar portrait test because Ui.pak is unavailable");
+        return;
+    };
+    let mut h = enter_legacy_economy_world(&data_dir);
+    let metrics = FontMetrics::new(&h.fonts);
+    let btn_id = h
+        .host
+        .shell()
+        .screens()
+        .iter()
+        .find(|screen| screen.hash == LEGACY_CHAT_PANEL_HASH)
+        .expect("legacy chat panel open")
+        .tree
+        .find("BtnRoleInfo")
+        .expect("BtnRoleInfo in composed layout");
+
+    for (figure, sex, expected_hash) in [
+        (0, 1, 0xa4cb_5670),
+        (1, 1, 0x139b_4ef9),
+        (2, 2, 0xd3bc_baf5),
+        (3, 2, 0x06b9_a199),
+        (99, 1, 0xa4cb_5670),
+    ] {
+        let world = &mut h.host.world_session_mut().expect("world session").sim.world;
+        let key = world.local_player.expect("local player key");
+        let player = world.get_mut(key).expect("local player entity");
+        player.figure = figure;
+        player.sex = sex;
+        h.now_ms += 16;
+        h.host.tick(h.now_ms);
+
+        let draw_list = h.host.draw_list(h.now_ms, &metrics);
+        let portrait = draw_list
+            .quads()
+            .find(|quad| quad.widget == btn_id)
+            .expect("BtnRoleInfo portrait quad");
+        assert_eq!(
+            portrait.key.hash, expected_hash,
+            "portrait for figure {figure}"
+        );
+        assert_eq!((portrait.dst.width, portrait.dst.height), (23, 26));
     }
 }

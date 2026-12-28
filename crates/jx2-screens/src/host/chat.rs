@@ -270,6 +270,23 @@ pub(crate) fn bind_legacy_chat_widgets(
     strip_missing_sprites(screen, sprite_exists);
 }
 
+pub fn apply_role_button_sprite(screen: &mut OpenScreen, sprite_path: &str) -> bool {
+    if screen.hash != LEGACY_CHAT_PANEL_HASH || sprite_path.is_empty() {
+        return false;
+    }
+    let Some(id) = screen.tree.find("BtnRoleInfo") else {
+        return false;
+    };
+    let Some(widget) = screen.tree.widget_mut(id) else {
+        return false;
+    };
+    // SpriteKey::from_path_bytes needs GBK bytes to match the PAK hash.
+    let gbk_bytes =
+        jx2_text::utf8_to_gbk(sprite_path).unwrap_or_else(|| sprite_path.as_bytes().to_vec());
+    widget.props.insert("Image", RawValue::raw(gbk_bytes));
+    true
+}
+
 /// UI-local state for the chat panel (active channel, filter tab, scrollback, recall ring, error banner, item-link tooltip).
 #[derive(Debug, Default)]
 pub(crate) struct ChatUiState {

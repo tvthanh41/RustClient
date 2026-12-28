@@ -161,7 +161,7 @@ pub use crate::world_map::{
 };
 pub use arena::LEGACY_XVX_3V3_HASH;
 pub use battlefield::LEGACY_TOP_SCORE_HASH;
-pub use chat::{ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH};
+pub use chat::{apply_role_button_sprite, ITEM_LINK_TOOLTIP_DRAW_TAG, LEGACY_CHAT_PANEL_HASH};
 pub use collection::{
     compose_legacy_collection_layout, LEGACY_COLLECTION_COLLECT_HASH,
     LEGACY_COLLECTION_EXHIBIT_HASH,
@@ -864,6 +864,8 @@ struct WorldItems {
     role_status_show_bar_text: bool,
     compose_progress: Option<(i32, i32, String)>,
     f3_preview: RolePreviewState,
+    role_resource: crate::role_preview::RoleResourceConfig,
+    last_role_button_body_type: Option<u8>,
     show_coat: bool,
     switch_assist: bool,
     combat_stance: bool,
@@ -4318,6 +4320,8 @@ impl ScreenHost {
             .map(|bytes| crate::world_map::parse_all_map_links_ini(&bytes))
             .unwrap_or_default();
         let search_catalog = jx2_nav::WorldSearchCatalog::from_vfs(vfs).unwrap_or_default();
+        let role_resource =
+            crate::role_preview::RoleResourceConfig::from_vfs(vfs).unwrap_or_default();
         let (w, h) = self.shell.viewport();
         let camera = IsometricCamera::new(w.max(1) as u32, h.max(1) as u32);
         let controller = ItemScreenController::new(ROOM_BAG);
@@ -4433,6 +4437,8 @@ impl ScreenHost {
             role_status_show_bar_text: true,
             compose_progress: None,
             f3_preview: RolePreviewState::new(),
+            role_resource,
+            last_role_button_body_type: None,
             show_coat: true,
             switch_assist: false,
             combat_stance: false,
@@ -13802,6 +13808,7 @@ impl ScreenHost {
                             self.legacy_f5_assets.as_ref(),
                             self.pak_source.as_ref(),
                         );
+                        sync_role_button_sprite(&mut self.shell, world);
                     }
                     if let Some(login) = self.login.as_mut() {
                         login.connect_info.hide();
@@ -14257,6 +14264,7 @@ impl ScreenHost {
                     );
                 }
             }
+            sync_role_button_sprite(&mut self.shell, world);
             if world.f3_preview.target.is_some() {
                 world.f3_preview.advance((dt_ms as f32) / 1000.0);
             }
@@ -16271,6 +16279,39 @@ fn local_player_mps(session: &GameSession) -> Option<WorldMpsCoord> {
     let entity = session.sim.world.get(key)?;
     entity.region_slot?;
     Some(entity.mps_pos())
+}
+
+fn local_player_role_button_body_type(session: &GameSession) -> Option<u8> {
+    let key = session.sim.world.local_player?;
+    let entity = session.sim.world.get(key)?;
+    // GameSession::local_player_identity omits the player's figure.
+    Some(
+        match jx2_world::select_player_body(entity.figure, entity.sex).body_type {
+            jx2_render::CharacterBodyType::StandardMale => 0,
+            jx2_render::CharacterBodyType::MuscularMale => 1,
+            jx2_render::CharacterBodyType::SexyFemale => 2,
+            jx2_render::CharacterBodyType::PetiteFemale => 3,
+        },
+    )
+}
+
+fn sync_role_button_sprite(shell: &mut DawnUiShell, world: &mut WorldItems) {
+    let Some(body_type) = local_player_role_button_body_type(&world.session) else {
+        return;
+    };
+    if world.last_role_button_body_type == Some(body_type) {
+        return;
+    }
+    let sprite_path = world.role_resource.role_button_sprite_path(body_type);
+    if let Some(screen) = shell
+        .screens_mut()
+        .iter_mut()
+        .find(|s| s.hash == chat::LEGACY_CHAT_PANEL_HASH)
+    {
+        if chat::apply_role_button_sprite(screen, sprite_path) {
+            world.last_role_button_body_type = Some(body_type);
+        }
+    }
 }
 
 fn local_player_visual_mps(session: &GameSession) -> Option<(f32, f32)> {

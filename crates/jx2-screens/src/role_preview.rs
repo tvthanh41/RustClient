@@ -24,6 +24,9 @@ use jx2_world::{decorate_effect_slot_key, mount_aura_decorate_key};
 pub const ROLE_RESOURCE_INI_PATH: &str = r"\ui\common\role_resource.ini";
 /// Precomputed Kingsoft VFS hash of `\ui\common\role_resource.ini`.
 pub const ROLE_RESOURCE_INI_HASH: u32 = 0x9080_eb56;
+/// Legacy `[RoleButton]` portrait SPR hashes in body-type order.
+pub const ROLE_BUTTON_SPRITE_HASHES: [u32; 4] =
+    [0xa4cb_5670, 0x139b_4ef9, 0xd3bc_baf5, 0x06b9_a199];
 /// Initial preview yaw: models face the camera at 0 rad (docs/evidence/role-select-wire-and-3d-preview.md).
 pub const DEFAULT_PREVIEW_YAW_RAD: f32 = 0.0;
 /// Default single-step turn angle used by legacy `btnTurnLeft` / `btnTurnRight`.
@@ -59,7 +62,7 @@ pub struct BodyTypeResource {
     pub action_normal: String,
 }
 
-/// Parsed subset of `\ui\common\role_resource.ini` (`0x9080eb56`) needed for 3D character previews.
+/// Parsed `\ui\common\role_resource.ini` settings for character previews and portraits.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RoleResourceConfig {
     pub camera_position: [f32; 3],
@@ -73,6 +76,7 @@ pub struct RoleResourceConfig {
     pub ground_effect_scale: f32,
     pub new_role_action_normal: String,
     pub body_types: [BodyTypeResource; 4],
+    pub role_button_sprites: [String; 4],
 }
 
 impl Default for RoleResourceConfig {
@@ -88,6 +92,12 @@ impl Default for RoleResourceConfig {
             ground_effect_height: -150.0,
             ground_effect_scale: 1.0,
             new_role_action_normal: "新建站立00".to_string(),
+            role_button_sprites: [
+                r"\UImage\第三版\t通用\a按钮\b标准男_a.spr".to_string(),
+                r"\UImage\第三版\t通用\a按钮\k槐梧男_a.spr".to_string(),
+                r"\UImage\第三版\t通用\a按钮\b标准女_a.spr".to_string(),
+                r"\UImage\第三版\t通用\a按钮\j娇小女头像_a.spr".to_string(),
+            ],
             body_types: [
                 BodyTypeResource {
                     mesh_body: r"\Image\player\标准男.mesh".to_string(),
@@ -138,6 +148,8 @@ impl RoleResourceConfig {
         let mut cfg = Self::default();
         let mut current_section = String::new();
         let mut explicit_body_action = [false; 4];
+        let mut role_button_names = BODY_TYPE_SECTIONS.map(str::to_string);
+        let mut role_button_map = HashMap::new();
 
         for raw_line in text.lines() {
             let line = raw_line.trim_start_matches('\u{feff}').trim();
@@ -204,6 +216,17 @@ impl RoleResourceConfig {
                 {
                     cfg.new_role_action_normal = val.to_string();
                 }
+            } else if current_section.eq_ignore_ascii_case("RoleButton") {
+                if key.is_ascii() && key.len() == 11 && key[..10].eq_ignore_ascii_case("ButtonName")
+                {
+                    if let Ok(slot) = key[10..].parse::<usize>() {
+                        if slot < 4 && !val.is_empty() {
+                            role_button_names[slot] = val.to_string();
+                        }
+                    }
+                } else if !val.is_empty() {
+                    role_button_map.insert(key.to_ascii_lowercase(), val.to_string());
+                }
             } else if let Some(idx) = BODY_TYPE_SECTIONS
                 .iter()
                 .position(|name| current_section.eq_ignore_ascii_case(name))
@@ -228,6 +251,12 @@ impl RoleResourceConfig {
         for (idx, body) in cfg.body_types.iter_mut().enumerate() {
             if !explicit_body_action[idx] {
                 body.action_normal = cfg.role_action_normal.clone();
+            }
+        }
+
+        for (idx, name) in role_button_names.iter().enumerate() {
+            if let Some(path) = role_button_map.get(&name.to_ascii_lowercase()) {
+                cfg.role_button_sprites[idx] = path.clone();
             }
         }
 
@@ -265,6 +294,17 @@ impl RoleResourceConfig {
         self.body_types
             .get(usize::from(body_type))
             .unwrap_or(&self.body_types[0])
+    }
+
+    pub fn role_button_sprite_path(&self, body_type: u8) -> &str {
+        self.role_button_sprites
+            .get(usize::from(body_type))
+            .map(String::as_str)
+            .unwrap_or(self.role_button_sprites[0].as_str())
+    }
+
+    pub fn role_button_sprite_hash(&self, body_type: u8) -> u32 {
+        hash_gbk_path(self.role_button_sprite_path(body_type))
     }
 }
 
