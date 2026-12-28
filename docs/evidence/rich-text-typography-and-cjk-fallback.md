@@ -142,3 +142,8 @@ Direct disassembly of `KInlinePicSink::Init` (`z_unpacked.exe 0x00627220..0x0062
 - Loop counter `i` starts at `0` (`0x62728d: xor eax, eax`), formats `"Face%d"` with `i + 1` (`0x6272a0: lea edi, [eax+0x1]`), breaks early if `Spr=` is absent (`0x6272df`), reads `Frame=` with default `-1` (`0x6272f1: push 0xffffffff`), and appends to the static vector at `this+0x8` (`0x62737a..0x62737d`).
 - Therefore `[Face1]` occupies static index `0`, `[Face61]` occupies index `60`, `[Face62]` occupies index `61`, etc., matching `KInlinePicSink::DrawPic` (`0x6260f3..0x626148`: `index < 0x1000` indexes `this+0x8[index]`; `index >= 0x1000` indexes `this+0x38[index - 0x1000]`).
 - Task mapping note: §10's three `TASK-10-20` rows split 1-to-1 into `TASK-10-20-01` (inline-pic atlas & `UiQuad`/renderer layout), `TASK-10-20-02` (`RichSpec::link_hit_at`, hover feedback & legacy `link_target_script`), and `TASK-10-20-03` (`jx2-screens` link dispatch).
+
+## Addendum (2026-12-28) — TASK-10-20-01
+
+- Share the layout options and vertical alignment calculation between the draw-list builder and renderer. Independent copies would allow their wrap, alignment, and clipping inputs to drift.
+- Keep the specified `push_dynamic` return type and check index capacity before mutating the atlas. This gives the same failure behavior in debug and release on exhaustion. Unchecked arithmetic could wrap to a static index, and a fallible return type would change the planned public API.
