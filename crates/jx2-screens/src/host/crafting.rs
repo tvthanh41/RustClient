@@ -106,6 +106,7 @@ pub(crate) struct CraftingUiState {
     craft_count: u16,
     progress_ticks: u32,
     progress_total_ticks: u32,
+    compose_hud_active: bool,
     gathering_active: bool,
     status_banner: Option<String>,
 }
@@ -121,13 +122,148 @@ impl Default for CraftingUiState {
             craft_count: 1,
             progress_ticks: 0,
             progress_total_ticks: 0,
+            compose_hud_active: false,
             gathering_active: false,
             status_banner: None,
         }
     }
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CraftDisplaySnapshot {
+    compose_skill_name: String,
+    compose_type_name: Option<String>,
+    recipe_name: String,
+    recipe_exp: u32,
+    recipe_stamina: u32,
+    skill_recipe_names: Vec<String>,
+    compose_price: Option<u32>,
+    compose_rate_first: Option<u32>,
+    gather_skill_name: String,
+    gather_exp: i32,
+    gather_desc: String,
+    gather_tool_names: Vec<String>,
+    matched_bag_tool: Option<String>,
+    gather_map_summary: Option<String>,
+    siling_has_base: bool,
+    siling_chance: Option<u32>,
+    siling_chance_desc: Option<String>,
+    siling_silver_cost: u32,
+    siling_required_materials: usize,
+}
+
 impl CraftingUiState {
+    fn selected_recipe(&self) -> Option<&jx2_item::CraftRecipeDef> {
+        let cat = self.catalog.as_ref()?;
+        // Fall back to linear scan when unit tests construct CraftCatalog::default() without recipes_by_id.
+        cat.recipe(self.selected_recipe_id)
+            .or_else(|| cat.recipes.iter().find(|r| r.id == self.selected_recipe_id))
+    }
+
+    fn build_display_snapshot(&self, session: &GameSession) -> CraftDisplaySnapshot {
+        let mut snap = CraftDisplaySnapshot::default();
+        let Some(cat) = self.catalog.as_ref() else {
+            return snap;
+        };
+        let bag_items = collect_enhance_and_bag_items(session);
+        let selected_key = self
+            .selected_item_id
+            .and_then(|id| bag_items.iter().find(|(i, _)| *i == id).map(|(_, k)| *k))
+            .or_else(|| bag_items.first().map(|(_, k)| *k));
+        if let Some(r) = self.selected_recipe() {
+            snap.recipe_name = r.name.clone();
+            snap.recipe_exp = r.exp_gain;
+            snap.recipe_stamina = r.stamina_cost;
+            if let Some(skill) = cat.compose_skill(r.belong_skill_id) {
+                snap.compose_skill_name = skill.name.clone();
+                snap.compose_type_name = cat.compose_type(skill.belong).map(str::to_owned);
+            }
+            snap.skill_recipe_names = cat
+                .recipes_for_skill(r.belong_skill_id)
+                .into_iter()
+                .map(|d| d.name.clone())
+                .collect();
+            let tier = usize::from(r.level);
+            snap.compose_price = cat.compose_price_for_index(tier);
+            snap.compose_rate_first = cat
+                .compose_rate_row(tier)
+                .and_then(|row| row.first().copied());
+        } else {
+            snap.compose_price = cat.compose_price_for_index(0);
+            snap.compose_rate_first = cat.compose_rate_row(0).and_then(|row| row.first().copied());
+        }
+        if let Some(g) = cat.gather_skill(self.selected_gather_skill_id) {
+            snap.gather_skill_name = g.name.clone();
+            snap.gather_exp = g.item_exp;
+            snap.gather_desc = g.desc.clone();
+        }
+        snap.gather_tool_names = cat
+            .gather_tools_for_skill(self.selected_gather_skill_id)
+            .into_iter()
+            .map(|t| t.name.clone())
+            .collect();
+        snap.matched_bag_tool = bag_items.iter().find_map(|(_, key)| {
+            cat.gather_tool_for_item(*key)
+                .filter(|t| t.gather_id == self.selected_gather_skill_id)
+                .map(|t| t.name.clone())
+        });
+        snap.gather_map_summary = cat
+            .gather_map_for_map_id(session.sim.world.subworld.subworld_id)
+            .map(|m| format!("Map #{} ({} tiers)", m.map_id, m.level_costs.len()));
+        if let Some(key) = selected_key {
+            snap.siling_has_base = cat.siling_base_item(key).is_some();
+            snap.siling_chance = cat.siling_chance(key);
+            snap.siling_chance_desc = snap
+                .siling_chance
+                .and_then(|c| cat.siling_chance_desc(c))
+                .map(str::to_owned);
+        }
+        let mats = cat.siling_materials();
+        snap.siling_silver_cost = mats
+            .iter()
+            .filter(|m| m.is_silver_cost())
+            .map(|m| m.cost)
+            .sum();
+        snap.siling_required_materials = mats
+            .iter()
+            .filter(|m| m.need && !m.is_silver_cost())
+            .count();
+        snap
+    }
+}
+
+impl CraftingUiState {
+    pub(crate) fn compose_progress(&self) -> Option<(i32, i32, &str)> {
+        if self.progress_total_ticks == 0 {
+            return None;
+        }
+        let cur = i32::try_from(self.progress_ticks).unwrap_or(i32::MAX);
+        let max = i32::try_from(self.progress_total_ticks).unwrap_or(i32::MAX);
+        Some((
+            cur,
+            max,
+            self.selected_recipe()
+                .map(|r| r.name.as_str())
+                .unwrap_or(""),
+        ))
+    }
+
+    /// Edge-triggered progress sync so idle crafting never clobbers direct `set_compose_progress` callers.
+    pub(crate) fn sync_compose_progress_snapshot(&mut self) -> Option<Option<(i32, i32, String)>> {
+        let owned = self
+            .compose_progress()
+            .map(|(cur, max, label)| (cur, max, label.to_owned()));
+        if let Some(progress) = owned {
+            self.compose_hud_active = true;
+            Some(Some(progress))
+        } else if self.compose_hud_active {
+            self.compose_hud_active = false;
+            Some(None)
+        } else {
+            None
+        }
+    }
+
     fn ensure_loaded(&mut self, vfs: Option<&Arc<VirtualFileSystem>>) {
         let Some(vfs) = vfs else {
             return;
@@ -282,20 +418,10 @@ impl CraftingUiState {
                     param_hi: self.craft_count,
                 });
                 let total_ticks = self
-                    .catalog
-                    .as_ref()
-                    .and_then(|c| c.recipe(recipe_id))
+                    .selected_recipe()
                     .map_or(54, |r| r.make_time_ticks.max(1));
                 self.progress_ticks = 0;
                 self.progress_total_ticks = total_ticks;
-                let _ = crate::host::open_preferred_world_screen(
-                    ctx.shell,
-                    ctx.pak_source,
-                    ctx.audio,
-                    COMPOSE_PROGRESS_PANEL_HASH,
-                    COMPOSE_PROGRESS_PANEL_HASH,
-                    false,
-                );
                 self.status_banner = Some(format!(
                     "Crafting recipe #{recipe_id} x{}",
                     self.craft_count
@@ -354,6 +480,11 @@ impl CraftingUiState {
     }
 
     fn sync_craft_widgets(&self, shell: &mut DawnUiShell, session: &GameSession) {
+        let Some(active) = self.active_screen else {
+            return;
+        };
+        let (legacy, fallback) = Self::preferred_hashes_for(active);
+        let snap = self.build_display_snapshot(session);
         let selected_item_label = || -> String {
             let items = collect_enhance_and_bag_items(session);
             let found = self
@@ -374,62 +505,39 @@ impl CraftingUiState {
         for screen in shell
             .screens_mut()
             .iter_mut()
-            .filter(|s| Self::is_own_screen_hash(s.hash))
+            .filter(|s| s.hash == legacy || s.hash == fallback)
         {
-            if screen.hash == COMPOSE_PROGRESS_PANEL_HASH {
-                set_text_prop(
-                    screen,
-                    "txtLabel",
-                    &format!("{}/{}", self.progress_ticks, self.progress_total_ticks),
-                );
-                continue;
-            }
-            let active_matches = match (self.active_screen, screen.hash) {
-                (Some(ActiveCraftScreen::ComposeItem), h)
-                    if h == LEGACY_COMPOSE_ITEM_HASH || h == COMPOSE_ITEM_PANEL_HASH =>
-                {
-                    true
-                }
-                (Some(ActiveCraftScreen::NewGather), h)
-                    if h == LEGACY_NEW_GATHER_HASH || h == NEW_GATHER_PANEL_HASH =>
-                {
-                    true
-                }
-                (Some(ActiveCraftScreen::SwordCollector), h)
-                    if h == LEGACY_SWORD_COLLECTOR_HASH || h == SWORD_COLLECTOR_PANEL_HASH =>
-                {
-                    true
-                }
-                (Some(ActiveCraftScreen::ComposeMount), h)
-                    if h == LEGACY_COMPOSE_MOUNT_HASH || h == COMPOSE_MOUNT_PANEL_HASH =>
-                {
-                    true
-                }
-                (Some(ActiveCraftScreen::BaguaCompose), h)
-                    if h == LEGACY_BAGUA_COMPOSE_ENH_HASH || h == BAGUA_COMPOSE_PANEL_HASH =>
-                {
-                    true
-                }
-                _ => false,
-            };
-            if !active_matches {
-                continue;
-            }
             let banner = self.status_banner.as_deref().unwrap_or("Ready");
-            match self.active_screen.unwrap() {
+            match active {
                 ActiveCraftScreen::ComposeItem => {
-                    let recipe_name = self
-                        .catalog
-                        .as_ref()
-                        .and_then(|c| c.recipe(self.selected_recipe_id))
-                        .map(|r| r.name.as_str())
-                        .unwrap_or("Recipe");
-                    let recipe_labels: Vec<String> = self
-                        .catalog
-                        .as_ref()
-                        .map(|c| c.recipes.iter().map(|r| r.name.clone()).collect())
-                        .unwrap_or_default();
-                    set_text_prop(screen, "txtProductName", recipe_name);
+                    if !snap.compose_skill_name.is_empty() {
+                        let title =
+                            match snap.compose_type_name.as_deref().filter(|t| !t.is_empty()) {
+                                Some(kind) => format!("{} ({kind})", snap.compose_skill_name),
+                                None => snap.compose_skill_name.clone(),
+                            };
+                        set_text_prop(screen, "txtTitle", &title);
+                    }
+                    set_text_prop(screen, "txtProductName", &snap.recipe_name);
+                    set_text_prop(
+                        screen,
+                        "prefixProductExp",
+                        &format!("Exp: {}", snap.recipe_exp),
+                    );
+                    set_text_prop(
+                        screen,
+                        "prefixConsumeStamina",
+                        &format!(
+                            "Stamina: {} | Cost: {}",
+                            snap.recipe_stamina,
+                            snap.compose_price.unwrap_or(0)
+                        ),
+                    );
+                    set_text_prop(
+                        screen,
+                        "prefixTools",
+                        &format!("Rate: {}%", snap.compose_rate_first.unwrap_or(0)),
+                    );
                     set_text_prop(screen, "TxtPrepairNum", &self.craft_count.to_string());
                     set_text_prop(screen, "txtLabel_1", banner);
                     if let Some(id) = screen.tree.find("objProduct") {
@@ -440,7 +548,7 @@ impl CraftingUiState {
                         let model = screen.tree.widget(id).map(|w| {
                             ListModel::new(
                                 list_spec(w).unwrap_or_default(),
-                                recipe_labels.clone(),
+                                snap.skill_recipe_names.clone(),
                                 w.absolute.height,
                             )
                         });
@@ -450,17 +558,11 @@ impl CraftingUiState {
                     }
                 }
                 ActiveCraftScreen::NewGather => {
-                    let skill_name = self
-                        .catalog
+                    let tool = snap
+                        .matched_bag_tool
                         .as_ref()
-                        .and_then(|c| c.gather_skills.get(&self.selected_gather_skill_id))
-                        .map(|g| g.name.as_str())
-                        .unwrap_or("Gather");
-                    let gather_status = if self.gathering_active {
-                        "Gathering"
-                    } else {
-                        "Idle"
-                    };
+                        .or_else(|| snap.gather_tool_names.first())
+                        .map_or("No tool", String::as_str);
                     let recipe_labels: Vec<String> = self
                         .catalog
                         .as_ref()
@@ -478,9 +580,18 @@ impl CraftingUiState {
                             }
                         })
                         .unwrap_or_default();
-                    set_text_prop(screen, "txtSkillName", skill_name);
-                    set_text_prop(screen, "txtProductName", gather_status);
-                    set_text_prop(screen, "info_0", banner);
+                    set_text_prop(screen, "txtSkillName", &snap.gather_skill_name);
+                    set_text_prop(screen, "txtProductName", tool);
+                    set_text_prop(screen, "txtExp", &format!("Exp: {}", snap.gather_exp));
+                    set_text_prop(
+                        screen,
+                        "info_0",
+                        self.status_banner
+                            .as_deref()
+                            .or(snap.gather_map_summary.as_deref())
+                            .unwrap_or("Ready"),
+                    );
+                    set_text_prop(screen, "info_1", &snap.gather_desc);
                     if let Some(id) = screen.tree.find("ListRecipe_List") {
                         let model = screen.tree.widget(id).map(|w| {
                             ListModel::new(
@@ -499,15 +610,42 @@ impl CraftingUiState {
                 ActiveCraftScreen::SwordCollector => {
                     let label = selected_item_label();
                     set_text_prop(screen, "txtEquipmentTitle", &label);
-                    set_text_prop(screen, "txtCostContent", banner);
+                    let cost = format!("Cost: {}", snap.compose_price.unwrap_or(0));
+                    set_text_prop(
+                        screen,
+                        "txtCostContent",
+                        self.status_banner.as_deref().unwrap_or(&cost),
+                    );
                     if let Some(id) = screen.tree.find("BaguaItemBox") {
                         screen.set_object_box_slot(id, 0);
                     }
                 }
                 ActiveCraftScreen::ComposeMount => {
                     let label = selected_item_label();
-                    set_text_prop(screen, "txtBaseItemTitle", &label);
-                    set_text_prop(screen, "txtChanceContent", banner);
+                    set_widget_visible(screen, "ImgEffect", false);
+                    set_text_prop(
+                        screen,
+                        "txtBaseItemTitle",
+                        if snap.siling_has_base { &label } else { "None" },
+                    );
+                    set_text_prop(
+                        screen,
+                        "txtChanceContent",
+                        &format!(
+                            "{}% ({})",
+                            snap.siling_chance.unwrap_or(0),
+                            snap.siling_chance_desc.as_deref().unwrap_or("N/A")
+                        ),
+                    );
+                    set_text_prop(
+                        screen,
+                        "txtCostContent",
+                        &format!(
+                            "Silver: {} | Mats: {}",
+                            snap.siling_silver_cost, snap.siling_required_materials
+                        ),
+                    );
+                    set_text_prop(screen, "txtRuleDesc", banner);
                     if let Some(id) = screen.tree.find("BaseItemBox") {
                         screen.set_object_box_slot(id, 0);
                     }
@@ -519,7 +657,14 @@ impl CraftingUiState {
                     if let Some(id) = screen.tree.find("ObjStuff") {
                         screen.set_object_box_slot(id, 0);
                     }
-                    set_widget_visible(screen, "BtnCancelCompose", false);
+                    set_widget_visible(screen, "ImgEffect", false);
+                    set_widget_visible(screen, "BtnCancelCompose", self.progress_total_ticks > 0);
+                    set_text_prop(screen, "txtLinqi", "Linqi: N/A");
+                    set_text_prop(
+                        screen,
+                        "txtNeedMoney",
+                        &format!("Need: {}", snap.compose_price.unwrap_or(0)),
+                    );
                     if let Some(id) = screen.tree.find("DescriptionList") {
                         let items = vec![banner.to_owned()];
                         let model = screen.tree.widget(id).map(|w| {
@@ -1016,30 +1161,13 @@ impl ParityScreenModule for CraftingUiState {
             if self.progress_ticks >= self.progress_total_ticks {
                 self.progress_total_ticks = 0;
                 self.progress_ticks = 0;
-                let progress_ids: Vec<_> = ctx
-                    .shell
-                    .screens()
-                    .iter()
-                    .filter(|s| s.hash == COMPOSE_PROGRESS_PANEL_HASH)
-                    .map(|s| s.id)
-                    .collect();
-                for id in progress_ids {
-                    let _ = ctx.shell.close(id);
-                }
-            } else if let Some(screen) = ctx
-                .shell
-                .screens_mut()
-                .iter_mut()
-                .find(|s| s.hash == COMPOSE_PROGRESS_PANEL_HASH)
-            {
-                let pct = (self.progress_ticks * 100) / self.progress_total_ticks.max(1);
-                set_text_prop(screen, "txtLabel", &format!("CRAFTING... {pct}%"));
             }
         }
         self.sync_craft_widgets(ctx.shell, ctx.session);
     }
 
     fn reset(&mut self) {
+        self.compose_hud_active = false;
         self.active_screen = None;
         self.selected_item_id = None;
         self.progress_ticks = 0;
@@ -1065,10 +1193,7 @@ mod tests {
     use jx2_world::WorldSimulation;
     use std::path::PathBuf;
 
-    #[test]
-    fn open_live_skill_recipe_branches_gather_vs_compose_and_prunes_life_skill_icon() {
-        assert!(!CraftingUiState::is_own_screen_hash(0x2af9_7e06));
-
+    fn craft_fixture_vfs() -> Arc<VirtualFileSystem> {
         let client_path = PathBuf::from(r"D:\Games\Volam\Client-2021-Offline-Original");
         let data_dir = jx2_vfs::resolve_or_default_child(&client_path, "data");
         let mut vfs = VirtualFileSystem::new(&client_path, FindFileMode::PakFirst);
@@ -1079,7 +1204,217 @@ mod tests {
             let pak_path = jx2_vfs::resolve_or_default_child(&data_dir, pak_name);
             vfs.add_package(PakArchive::open(pak_path).expect("open pak"));
         }
-        let mut session = GameSession::new(WorldSimulation::new(Arc::new(vfs)).expect("sim"));
+        Arc::new(vfs)
+    }
+    fn smithing_state() -> CraftingUiState {
+        let mut catalog = CraftCatalog::default();
+        catalog.gather_skills.insert(
+            3,
+            GatherSkillDef {
+                id: 3,
+                name: "Mining".into(),
+                action: String::new(),
+                item_exp: 12,
+                height_change: 0,
+                time_ticks: 0,
+                belong: 0,
+                left_stuff: String::new(),
+                icon: String::new(),
+                gather_list_file: String::new(),
+                drop_rate_file: String::new(),
+                exp_setting_file: String::new(),
+                desc: "Ore".into(),
+            },
+        );
+        catalog.compose_skills.insert(
+            10,
+            ComposeSkillDef {
+                id: 10,
+                name: "Smithing".into(),
+                belong: 2,
+                icon: String::new(),
+                desc: String::new(),
+                level_exp_file: String::new(),
+                bgm_file: String::new(),
+            },
+        );
+        catalog.recipes.push(CraftRecipeDef {
+            id: 7,
+            name: "Iron Blade".into(),
+            belong_skill_id: 10,
+            produce: ItemKey {
+                genre: 0,
+                detail: 0,
+                particular: 0,
+            },
+            secondary_produce: None,
+            stuffs: Vec::new(),
+            tool: None,
+            need_more: 0,
+            level: 1,
+            stamina_cost: 15,
+            exp_gain: 25,
+            recipe_detail: 0,
+            make_time_ticks: 3,
+            equip_type: 0,
+            identify: false,
+        });
+
+        catalog.compose_types.insert(2, "Weapon".into());
+        catalog.compose_prices = vec![100, 250];
+        catalog.compose_rates = vec![vec![50], vec![75]];
+        CraftingUiState {
+            catalog: Some(catalog),
+            selected_recipe_id: 7,
+            selected_gather_skill_id: 3,
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn craft_catalog_snapshot_consumes_all_thirteen_accessors() {
+        use jx2_item::{GatherMapEntry, GatherToolDef, SilingMountBaseItem, SilingMountMaterial};
+        let vfs = craft_fixture_vfs();
+        let mut session = GameSession::new(WorldSimulation::new(vfs.clone()).unwrap());
+        session.sim.world.subworld.subworld_id = 100;
+        let slots: Vec<_> = (0..EQUIP_SLOT_COUNT as u8)
+            .map(EquipmentSlot::new)
+            .collect();
+        session
+            .configure_items(&vfs, &default_profile_rooms(), &slots)
+            .unwrap();
+        let tool_key = ItemKey {
+            genre: 0,
+            detail: 0,
+            particular: 1,
+        };
+        let base_key = ItemKey {
+            particular: 2,
+            ..tool_key
+        };
+        let mut dispatcher = ProtocolDispatcher::new();
+        for (id, key, x) in [(101, tool_key, 0), (102, base_key, 4)] {
+            let packet = ServerPacket::ItemSync(Box::new(S2cItemSync::new(
+                id,
+                key.genre,
+                key.detail,
+                key.particular,
+                1,
+                0,
+                ItemGridCoord::new(ROOM_BAG, x, 0),
+            )));
+            assert!(session.feed_network_frame(&dispatcher.encode_s2c(&packet).unwrap()));
+        }
+        let mut state = smithing_state();
+        state.selected_item_id = Some(102);
+        let cat = state.catalog.as_mut().unwrap();
+        cat.gather_tools.push(GatherToolDef {
+            item_key: tool_key,
+            gather_id: 3,
+            name: "Iron Pick".into(),
+        });
+        cat.gather_maps.push(GatherMapEntry {
+            index: 1,
+            map_id: 100,
+            origin_x: 0,
+            origin_y: 0,
+            level_costs: vec![(1, 50)],
+        });
+        cat.siling_base_items.push(SilingMountBaseItem {
+            base_key,
+            check_script: String::new(),
+            product_script: String::new(),
+        });
+        cat.siling_chances.insert(base_key, 65);
+        cat.siling_chance_descs = vec![(50, "Low".into()), (80, "Medium".into())];
+        let silver = SilingMountMaterial {
+            material_g: -1,
+            material_d: 0,
+            material_p: 0,
+            material_key: None,
+            cost: 500,
+            max_cost: 500,
+            failure_lost_chance: 0,
+            add_chance_per_unit: 0,
+            add_chance_limit: 0,
+            need: true,
+        };
+        cat.siling_materials = vec![
+            silver,
+            SilingMountMaterial {
+                material_g: 0,
+                material_p: 1,
+                material_key: Some(tool_key),
+                cost: 1,
+                ..silver
+            },
+        ];
+        assert_eq!(
+            state.build_display_snapshot(&session),
+            CraftDisplaySnapshot {
+                compose_skill_name: "Smithing".into(),
+                compose_type_name: Some("Weapon".into()),
+                recipe_name: "Iron Blade".into(),
+                recipe_exp: 25,
+                recipe_stamina: 15,
+                skill_recipe_names: vec!["Iron Blade".into()],
+                compose_price: Some(250),
+                compose_rate_first: Some(75),
+                gather_skill_name: "Mining".into(),
+                gather_exp: 12,
+                gather_desc: "Ore".into(),
+                gather_tool_names: vec!["Iron Pick".into()],
+                matched_bag_tool: Some("Iron Pick".into()),
+                gather_map_summary: Some("Map #100 (1 tiers)".into()),
+                siling_has_base: true,
+                siling_chance: Some(65),
+                siling_chance_desc: Some("Medium".into()),
+                siling_silver_cost: 500,
+                siling_required_materials: 1
+            }
+        );
+    }
+    #[test]
+    fn compose_progress_tracks_active_ticks_and_clears_on_complete() {
+        let mut state = smithing_state();
+        let mut session = GameSession::new(WorldSimulation::new(craft_fixture_vfs()).unwrap());
+        let mut docs = Vec::new();
+        state.default_layouts(&mut docs);
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(docs),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        let mut ctx = ParityModuleCtx {
+            shell: &mut shell,
+            session: &mut session,
+            pak_source: None,
+            vfs: None,
+            audio: None,
+            last_cursor: PointI::new(0, 0),
+            now_ms: 0,
+        };
+        let metrics = jx2_ui::widgets::FixedMetrics { per_char: 7 };
+        state.open_craft_screen(ActiveCraftScreen::ComposeItem, &mut ctx);
+        assert_eq!(state.compose_progress(), None);
+        assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_CRAFT_CONFIRM.into()), &mut ctx));
+        assert_eq!(state.compose_progress(), Some((0, 3, "Iron Blade")));
+        assert_eq!(
+            state.sync_compose_progress_snapshot(),
+            Some(Some((0, 3, "Iron Blade".into())))
+        );
+        state.tick(&mut ctx, &metrics);
+        assert_eq!(state.compose_progress(), Some((1, 3, "Iron Blade")));
+        state.tick(&mut ctx, &metrics);
+        state.tick(&mut ctx, &metrics);
+        assert_eq!(state.compose_progress(), None);
+        assert_eq!(state.sync_compose_progress_snapshot(), Some(None));
+        assert_eq!(state.sync_compose_progress_snapshot(), None);
+    }
+    #[test]
+    fn open_live_skill_recipe_branches_gather_vs_compose_and_prunes_life_skill_icon() {
+        assert!(!CraftingUiState::is_own_screen_hash(0x2af9_7e06));
+
+        let mut session = GameSession::new(WorldSimulation::new(craft_fixture_vfs()).expect("sim"));
         let mut catalog = CraftCatalog::default();
         catalog.gather_skills.insert(
             1,
@@ -1452,7 +1787,6 @@ mod tests {
             assert_eq!(doc.sections[root_idx].parent_index, None);
         }
 
-        // Open ComposeItem (and craft once to open ComposeProgress) then other screens.
         assert!(state.handle_open_target(OpenTarget::Crafting, "crafting", &mut ctx));
         assert!(ctx
             .shell
@@ -1460,7 +1794,8 @@ mod tests {
             .iter()
             .any(|s| s.hash == LEGACY_COMPOSE_ITEM_HASH));
         assert!(state.handle_ui_action(&UiAction::RunScript(SCRIPT_CRAFT_CONFIRM.into()), &mut ctx));
-        assert!(ctx
+        assert!(state.compose_progress().is_some());
+        assert!(!ctx
             .shell
             .screens()
             .iter()
@@ -1468,6 +1803,7 @@ mod tests {
         // Return idle to ComposeItem with progress finished so CancelCompose is idle-hidden.
         state.progress_ticks = 0;
         state.progress_total_ticks = 0;
+        assert!(state.compose_progress().is_none());
         state.sync_craft_widgets(ctx.shell, ctx.session);
         state.tick(&mut ctx, &metrics);
 
@@ -1516,21 +1852,6 @@ mod tests {
                 real.texts().count() > 0,
                 "WndText/WndList emit real text items"
             );
-        }
-
-        // ComposeProgress COMPOSE_PROGRESS_PANEL_HASH binds txtLabel.
-        if let Some(progress) = ctx
-            .shell
-            .screens()
-            .iter()
-            .find(|s| s.hash == COMPOSE_PROGRESS_PANEL_HASH)
-        {
-            assert!(progress.tree.root().is_some());
-            let lbl = progress
-                .tree
-                .widget(progress.tree.find("txtLabel").unwrap())
-                .unwrap();
-            assert_eq!(lbl.class, WndClass::WndText);
         }
 
         for (target, hash) in [
