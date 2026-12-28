@@ -191,7 +191,7 @@ pub use shop::{
 pub use skill_screen::{
     bind_legacy_quickbar_widgets, bind_legacy_skill_bar_widgets, compose_legacy_f5_layout,
     compose_legacy_f5_layout_with_tabs, draw_legacy_skill_bar_overlay,
-    draw_skill_tree_popup_overlay, prepare_legacy_quickbar_layout,
+    draw_skill_tree_popup_overlay, legacy_quickbar_slot_target_at, prepare_legacy_quickbar_layout,
     prepare_legacy_select_skill_level_layout, prepare_legacy_skill_bar_layout,
     resolve_live_skill_recipe_open, skill_tree_popup_skill_at, F5BgBtnInfo, LiveSkillRecipeOpen,
     SkillBarSelectorMode, SkillBarSelectorState, F5_INFO_HASH, LEGACY_F5_BOOK_HASH,
@@ -1667,6 +1667,9 @@ fn bind_legacy_world_screen(
     skill_screen::bind_legacy_quickbar_widgets(screen, |hash| {
         sprite_exists_in_pak(pak_source, hash)
     });
+    if screen.hash == skill_screen::LEGACY_QUICKBAR_HASH {
+        skill_screen::sync_legacy_quickbar_state(screen, false, false);
+    }
     skill_screen::bind_legacy_skill_bar_widgets(screen);
     crate::minimap::bind_legacy_minimap_widgets(screen, |hash| {
         sprite_exists_in_pak(pak_source, hash)
@@ -1975,7 +1978,7 @@ fn close_skill_level_picker(
     close_screen_by_hash(shell, skill_screen::LEGACY_SELECT_SKILL_LEVEL_HASH)
 }
 
-fn quickbar_drop_col(shell: &DawnUiShell, cursor: PointI) -> Option<u8> {
+fn quickbar_drop_col(shell: &DawnUiShell, cursor: PointI) -> Option<(bool, u8)> {
     if shell
         .screens()
         .iter()
@@ -1988,12 +1991,12 @@ fn quickbar_drop_col(shell: &DawnUiShell, cursor: PointI) -> Option<u8> {
             .find(|s| !shell.accepts_input(s.id) || s.tree.hit_test(cursor).is_some())
             .is_none_or(|s| s.hash == skill_screen::LEGACY_QUICKBAR_HASH);
         if top_is_quickbar_or_none {
-            skill_screen::legacy_quickbar_slot_at(shell, cursor)
+            skill_screen::legacy_quickbar_slot_target_at(shell, cursor)
         } else {
             None
         }
     } else if !shell.is_input_consumed_at(cursor) {
-        skill_screen::quickbar_slot_at(shell.viewport(), cursor)
+        skill_screen::quickbar_slot_at(shell.viewport(), cursor).map(|col| (false, col))
     } else {
         None
     }
@@ -2005,7 +2008,8 @@ fn try_drop_pending_skill_drag(
     pending: skill_screen::PendingSkillDrag,
     cursor: PointI,
 ) -> bool {
-    if !shell.accepts_input(pending.screen_id)
+    if world.skill_ui.quickbar_locked
+        || !shell.accepts_input(pending.screen_id)
         || shell.has_modal()
         || skill_screen::local_player_dw_id(&world.session) != Some(pending.local_dw_id)
         || world
@@ -2015,11 +2019,16 @@ fn try_drop_pending_skill_drag(
     {
         return false;
     }
-    let Some(col) = quickbar_drop_col(shell, cursor) else {
+    let Some((is_subbar, col)) = quickbar_drop_col(shell, cursor) else {
         return false;
     };
+    let target_page = if is_subbar {
+        (world.skill_ui.quickbar_page + 1) % 3
+    } else {
+        world.skill_ui.quickbar_page
+    };
     let _ = world.session.assign_quickbar(
-        world.skill_ui.quickbar_page,
+        target_page,
         col,
         4,
         pending.chosen_level,
@@ -11022,6 +11031,7 @@ impl ScreenHost {
                                     .effective_skill_level(pending.skill_id)
                                     .is_some()
                                 && slot < 8
+                                && !world.skill_ui.quickbar_locked
                             {
                                 let _ = world.session.assign_quickbar(
                                     world.skill_ui.quickbar_page,
@@ -11030,14 +11040,14 @@ impl ScreenHost {
                                     pending.chosen_level,
                                     i32::from(pending.skill_id),
                                 );
-                                if let Some(screen) = self
-                                    .shell
-                                    .screens_mut()
-                                    .iter_mut()
-                                    .find(|s| s.id == pending.screen_id)
-                                {
-                                    screen.tree.cancel_drag_and_capture();
-                                }
+                            }
+                            if let Some(screen) = self
+                                .shell
+                                .screens_mut()
+                                .iter_mut()
+                                .find(|s| s.id == pending.screen_id)
+                            {
+                                screen.tree.cancel_drag_and_capture();
                             }
                             result.redraw = true;
                         } else {
@@ -11440,6 +11450,9 @@ impl ScreenHost {
                     | skill_screen::SCRIPT_LEVEL_PICKER_CLOSE
                     | skill_screen::SCRIPT_QB_PREV_PAGE
                     | skill_screen::SCRIPT_QB_NEXT_PAGE
+                    | skill_screen::SCRIPT_QB_EXPAND
+                    | skill_screen::SCRIPT_QB_LOCK
+                    | skill_screen::SCRIPT_QB_UNLOCK
                     | crate::minimap::SCRIPT_MINIMAP_LARGE
                     | crate::minimap::SCRIPT_WORLD_MAP_OPEN
                     | crate::world_map::SCRIPT_MINIMAP_SMALL
@@ -11991,6 +12004,34 @@ impl ScreenHost {
                         (cur + pages - 1) % pages
                     };
                     world.skill_ui.hovered_skill = None;
+                }
+                skill_screen::SCRIPT_QB_EXPAND => {
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == skill_screen::LEGACY_QUICKBAR_HASH)
+                    {
+                        skill_screen::toggle_legacy_quickbar_expand(&mut world.skill_ui, screen);
+                        world.skill_ui.hovered_skill = None;
+                        result.redraw = true;
+                    }
+                }
+                skill_screen::SCRIPT_QB_LOCK | skill_screen::SCRIPT_QB_UNLOCK => {
+                    let locked = token == skill_screen::SCRIPT_QB_LOCK;
+                    if let Some(screen) = self
+                        .shell
+                        .screens_mut()
+                        .iter_mut()
+                        .find(|s| s.hash == skill_screen::LEGACY_QUICKBAR_HASH)
+                    {
+                        skill_screen::set_legacy_quickbar_locked(
+                            &mut world.skill_ui,
+                            screen,
+                            locked,
+                        );
+                        result.redraw = true;
+                    }
                 }
                 crate::minimap::SCRIPT_MINIMAP_LARGE => {
                     open_legacy_regional_map(
