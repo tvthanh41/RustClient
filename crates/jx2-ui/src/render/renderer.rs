@@ -25,15 +25,17 @@ use std::sync::Arc;
 
 use jx2_render::text::{build_glyph_atlas, emit_text_vertices, GlyphAtlas};
 use jx2_text::{
-    layout, AdvanceMode, AsfMeasurer, FontSet, HAlign, LayoutOptions, Rgba8, RichText, TextContext,
-    TextLayout, VAlign, WrapMode,
+    layout_with_inline_pics, AdvanceMode, AsfMeasurer, FontSet, Rgba8, RichText, TextContext,
+    TextLayout,
 };
 
 use crate::geometry::RectI;
 use crate::render::atlas::{AtlasDirtyRect, AtlasEntry, UiSpriteAtlas};
 use crate::render::draw_list::{
-    cooldown_sweep_fan_points, DrawItem, DrawList, ExternalTextureId, SpriteKey, UiTextCmd,
+    cooldown_sweep_fan_points, rich_text_layout_options, rich_text_vertical_offset, DrawItem,
+    DrawList, ExternalTextureId, SpriteKey, UiTextCmd,
 };
+use crate::render::inline_pics::InlinePicSizeTable;
 
 /// Maximum number of cached text layouts retained in [`UiRenderer`].
 pub const MAX_TEXT_CACHE_ENTRIES: usize = 2048;
@@ -157,6 +159,7 @@ pub struct UiRenderer {
     vertex_capacity: usize,
     resolution: [f32; 2],
     text_context: TextContext,
+    inline_pic_sizes: InlinePicSizeTable,
     text_cache: HashMap<u64, Arc<(RichText, TextLayout)>>,
     layout_cache_hits: usize,
     layout_cache_misses: usize,
@@ -341,6 +344,7 @@ impl UiRenderer {
             vertex_capacity,
             resolution: [resolution.0.max(1) as f32, resolution.1.max(1) as f32],
             text_context: TextContext::default(),
+            inline_pic_sizes: InlinePicSizeTable::default(),
             text_cache: HashMap::new(),
             layout_cache_hits: 0,
             layout_cache_misses: 0,
@@ -349,6 +353,12 @@ impl UiRenderer {
         };
         renderer.update_resolution(queue);
         Ok(renderer)
+    }
+
+    /// Uses the same inline picture sizes as draw-list generation.
+    pub fn set_inline_pic_sizes(&mut self, sizes: InlinePicSizeTable) {
+        self.inline_pic_sizes = sizes;
+        self.text_cache.clear();
     }
 
     /// Atlas glyph (dùng cho test/đối soát).
@@ -457,27 +467,10 @@ impl UiRenderer {
             self.layout_cache_misses += 1;
             let rich = styled_rich_text(cmd, &self.text_context);
             let measurer = AsfMeasurer::new(font, AdvanceMode::InkFit);
-            let options = LayoutOptions {
-                max_width: if cmd.multiline || cmd.rect.width > 0 {
-                    Some(cmd.rect.width.max(1) as f32)
-                } else {
-                    None
-                },
-                word_wrap: cmd.multiline,
-                h_align: match cmd.h_align {
-                    1 => HAlign::Center,
-                    2 => HAlign::Right,
-                    _ => HAlign::Left,
-                },
-                // `VAlign` của `jx2-text` chỉ có Top/Middle ⇒ tự canh dọc theo khung.
-                v_align: VAlign::Top,
-                box_height: Some(cmd.rect.height.max(0) as f32),
-                row_space: cmd.row_space as f32,
-                ellipsis: true,
-                wrap_mode: WrapMode::Pixels,
-                ..LayoutOptions::default()
-            };
-            let laid_out = layout(&rich, &measurer, &options);
+            let options =
+                rich_text_layout_options(cmd.rect, cmd.h_align, cmd.multiline, cmd.row_space);
+            let laid_out =
+                layout_with_inline_pics(&rich, &measurer, &options, &self.inline_pic_sizes);
             let value = Arc::new((rich, laid_out));
             if self.text_cache.len() >= MAX_TEXT_CACHE_ENTRIES {
                 self.text_cache.clear();
@@ -487,12 +480,7 @@ impl UiRenderer {
         };
         let (rich, laid_out) = cached.as_ref();
 
-        // Canh dọc: 0 = trên, 1 = giữa, 2 = dưới (theo chiều cao khung).
-        let dy = match cmd.v_align {
-            1 => ((cmd.rect.height as f32 - laid_out.height) / 2.0).max(0.0),
-            2 => (cmd.rect.height as f32 - laid_out.height).max(0.0),
-            _ => 0.0,
-        };
+        let dy = rich_text_vertical_offset(cmd.rect, cmd.v_align, laid_out.height);
 
         emit_text_vertices(
             &self.glyph_atlas,

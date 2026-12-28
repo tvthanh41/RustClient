@@ -159,11 +159,12 @@ pub use layout::{
     WidgetDef, WndClass,
 };
 pub use render::{
-    append_open_popups, build_draw_list, build_draw_list_at, collect_sprite_keys,
-    cooldown_sweep_fan_points, Batch, BatchSource, DrawItem, DrawList, DrawStats,
-    ExternalTextureId, PakSpriteSource, PreparedDraw, RenderStats, SpriteError, SpriteKey,
-    SpriteSource, UiCooldownSweep, UiQuad, UiRenderer, UiSpriteAtlas, UiTextCmd, UiVertex,
-    F3_PAPERDOLL_TEXTURE_ID,
+    append_open_popups, build_draw_list, build_draw_list_at, build_draw_list_with_inline_pics,
+    collect_sprite_keys, cooldown_sweep_fan_points, Batch, BatchSource, DrawItem, DrawList,
+    DrawStats, ExternalTextureId, InlinePicAtlas, InlinePicEntry, InlinePicSizeTable,
+    PakSpriteSource, PreparedDraw, RenderStats, SpriteError, SpriteKey, SpriteSource,
+    UiCooldownSweep, UiQuad, UiRenderer, UiSpriteAtlas, UiTextCmd, UiVertex,
+    DYNAMIC_PIC_BASE_INDEX, F3_PAPERDOLL_TEXTURE_ID, INLINE_PIC_INI_HASH,
 };
 pub use script_action::{parse_script, ScriptAction};
 pub use shell::{

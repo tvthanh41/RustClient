@@ -23,14 +23,18 @@
 
 use std::sync::Arc;
 
-use jx2_text::ELLIPSIS_TEXT;
+use jx2_text::{
+    layout_with_inline_pics, HAlign, InlinePicMetrics, LayoutOptions, SpanKind, TextMeasurer,
+    VAlign, WrapMode, ELLIPSIS_TEXT,
+};
 use jx2_vfs::hash_bytes;
 
 use crate::geometry::RectI;
 use crate::layout::WndClass;
+use crate::render::inline_pics::InlinePicAtlas;
 use crate::tree::{UiTree, WidgetFlags, WidgetId, WidgetState};
 use crate::widgets::button::button_spec;
-use crate::widgets::edit::EditOverlay;
+use crate::widgets::edit::{EditOverlay, TextMetrics};
 use crate::widgets::image::{self, image_spec, moving_frame_at, moving_image_spec, tint_of};
 use crate::widgets::jigsaw::jigsaw_spec;
 use crate::widgets::menus::tree_list_spec;
@@ -758,11 +762,102 @@ pub fn append_open_popups(tree: &UiTree, viewport: RectI, list: &mut DrawList) {
     }
 }
 
+pub(crate) struct TextMetricsMeasurer<'a> {
+    metrics: &'a dyn TextMetrics,
+    font: u16,
+}
+
+impl<'a> TextMetricsMeasurer<'a> {
+    pub(crate) fn new(metrics: &'a dyn TextMetrics, font: u16) -> Self {
+        Self { metrics, font }
+    }
+}
+
+impl TextMeasurer for TextMetricsMeasurer<'_> {
+    fn advance(&self, code: u32) -> f32 {
+        let Some(ch) = char::from_u32(code) else {
+            return 0.0;
+        };
+        let mut buffer = [0; 4];
+        self.metrics
+            .advance(ch.encode_utf8(&mut buffer), self.font)
+            .max(0) as f32
+    }
+
+    fn line_height(&self) -> f32 {
+        f32::from(self.font.max(1))
+    }
+
+    fn glyph_present(&self, _code: u32) -> bool {
+        true
+    }
+}
+
+pub(crate) fn rich_text_layout_options(
+    bounds: RectI,
+    h_align: u8,
+    multiline: bool,
+    row_space: i32,
+) -> LayoutOptions {
+    LayoutOptions {
+        max_width: (multiline || bounds.width > 0).then(|| bounds.width.max(1) as f32),
+        word_wrap: multiline,
+        h_align: match h_align {
+            1 => HAlign::Center,
+            2 => HAlign::Right,
+            _ => HAlign::Left,
+        },
+        v_align: VAlign::Top,
+        box_height: Some(bounds.height.max(0) as f32),
+        row_space: row_space as f32,
+        ellipsis: true,
+        wrap_mode: WrapMode::Pixels,
+        ..LayoutOptions::default()
+    }
+}
+
+pub(crate) fn rich_text_vertical_offset(bounds: RectI, v_align: u8, layout_height: f32) -> f32 {
+    let spare_height = (bounds.height as f32 - layout_height).max(0.0);
+    match v_align {
+        1 => spare_height / 2.0,
+        2 => spare_height,
+        _ => 0.0,
+    }
+}
+
+type InlinePicDrawCtx<'a> = (
+    &'a InlinePicAtlas,
+    &'a dyn InlinePicMetrics,
+    &'a dyn TextMetrics,
+);
+
 /// Dựng draw list cho toàn bộ cây tại thời điểm `elapsed_ms` (dùng cho ảnh động).
 pub fn build_draw_list_at(tree: &UiTree, elapsed_ms: u32) -> DrawList {
+    build_draw_list_inner(tree, elapsed_ms, None)
+}
+
+/// Uses the supplied atlas and picture metrics for rich-text sprite quads.
+pub fn build_draw_list_with_inline_pics(
+    tree: &UiTree,
+    elapsed_ms: u32,
+    metrics: &dyn TextMetrics,
+    inline_pics: Option<(&InlinePicAtlas, &dyn InlinePicMetrics)>,
+) -> DrawList {
+    build_draw_list_inner(
+        tree,
+        elapsed_ms,
+        inline_pics.map(|(atlas, sizes)| (atlas, sizes, metrics)),
+    )
+}
+
+fn build_draw_list_inner(
+    tree: &UiTree,
+    elapsed_ms: u32,
+    inline_pics: Option<InlinePicDrawCtx<'_>>,
+) -> DrawList {
     let mut list = DrawList::default();
     for root in tree.roots() {
-        visit(tree, *root, &mut list, 0, elapsed_ms);
+        visit(tree, *root, &mut list, 0, elapsed_ms, inline_pics);
     }
     list
 }
@@ -834,7 +929,14 @@ pub fn collect_sprite_keys(tree: &UiTree) -> Vec<SpriteKey> {
     keys
 }
 
-fn visit(tree: &UiTree, id: WidgetId, list: &mut DrawList, depth: usize, elapsed_ms: u32) {
+fn visit(
+    tree: &UiTree,
+    id: WidgetId,
+    list: &mut DrawList,
+    depth: usize,
+    elapsed_ms: u32,
+    inline_pics: Option<InlinePicDrawCtx<'_>>,
+) {
     if depth > 128 {
         return;
     }
@@ -856,7 +958,14 @@ fn visit(tree: &UiTree, id: WidgetId, list: &mut DrawList, depth: usize, elapsed
     // renderer dùng `entry.width/height` cho sprite không co giãn.
 
     let before = list.items.len();
-    emit_widget(tree, id, &mut list.items, &mut list.stats, elapsed_ms);
+    emit_widget(
+        tree,
+        id,
+        &mut list.items,
+        &mut list.stats,
+        elapsed_ms,
+        inline_pics,
+    );
     let emitted = list.items.len() > before;
 
     if !emitted {
@@ -865,7 +974,7 @@ fn visit(tree: &UiTree, id: WidgetId, list: &mut DrawList, depth: usize, elapsed
 
     let mut child = widget.first_child;
     while let Some(child_id) = child {
-        visit(tree, child_id, list, depth + 1, elapsed_ms);
+        visit(tree, child_id, list, depth + 1, elapsed_ms, inline_pics);
         child = tree.widget(child_id).and_then(|w| w.next_sibling);
     }
 }
@@ -895,6 +1004,7 @@ fn emit_widget(
     items: &mut Vec<DrawItem>,
     stats: &mut DrawStats,
     elapsed_ms: u32,
+    inline_pics: Option<InlinePicDrawCtx<'_>>,
 ) {
     if is_dummy_skipped(tree, id) {
         stats.skipped_hidden += 1;
@@ -1324,6 +1434,7 @@ fn emit_widget(
         if let (Some(rich), Some(style)) = (rich_text_spec(widget), text_spec(widget)) {
             if !widget.absolute.is_empty() {
                 let rect = widget.absolute.translate(-rich.scroll.0, -rich.scroll.1);
+                let scissor = scissor.intersect(&widget.absolute);
                 items.push(DrawItem::Text(UiTextCmd {
                     widget: id,
                     text: Arc::clone(&rich.raw),
@@ -1335,9 +1446,48 @@ fn emit_widget(
                     v_align: style.v_align,
                     multiline: style.multiline,
                     row_space: style.row_space,
-                    scissor: scissor.intersect(&widget.absolute),
+                    scissor,
                 }));
                 stats.texts += 1;
+
+                if let Some((atlas, sizes, metrics)) = inline_pics {
+                    if rich
+                        .parsed
+                        .spans
+                        .iter()
+                        .any(|span| matches!(span.kind, SpanKind::EmbeddedPic { .. }))
+                    {
+                        let measurer = TextMetricsMeasurer::new(metrics, style.font);
+                        let options = rich_text_layout_options(
+                            rect,
+                            style.h_align,
+                            style.multiline,
+                            style.row_space,
+                        );
+                        let layout =
+                            layout_with_inline_pics(&rich.parsed, &measurer, &options, sizes);
+                        let dy = rich_text_vertical_offset(rect, style.v_align, layout.height);
+                        for pic in layout.lines.iter().flat_map(|line| &line.inline_pics) {
+                            if let Some((entry, _)) = atlas.resolve(pic.index) {
+                                items.push(DrawItem::Quad(UiQuad {
+                                    widget: id,
+                                    key: entry.sprite_key(),
+                                    dst: RectI::new(
+                                        rect.x + pic.x.round() as i32,
+                                        rect.y + (dy + pic.y).round() as i32,
+                                        pic.width.round() as i32,
+                                        pic.height.round() as i32,
+                                    ),
+                                    tint: [255; 4],
+                                    scissor,
+                                    stretch: false,
+                                    src: None,
+                                }));
+                                stats.quads += 1;
+                            }
+                        }
+                    }
+                }
             }
         }
     } else if let Some(spec) = text_spec(widget) {
