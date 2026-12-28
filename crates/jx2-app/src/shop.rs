@@ -272,6 +272,8 @@ pub enum ShopError {
     CoinCurrencyUnsupported,
     #[error("insufficient bag silver for purchase")]
     InsufficientSilver,
+    #[error("insufficient bag coins for purchase")]
+    InsufficientCoins,
 }
 
 /// One resolved shop entry projected with `price_rate`-scaled unit price and `U-3` coin guard.

@@ -412,7 +412,7 @@ fn open_shop_buy_sell_repair_and_price_rate_coin_guard_flow() {
     assert!(session.inventory().unwrap().item(7001).is_none());
     assert_eq!(session.silver_ledger().bag_silver(), 256);
 
-    // 6. Per-item coin > 0 guard (`U-3`) on shop 52 (`Bạch Câu Hoàn`, coin = 1).
+    // 6. Shop 52 charges one bag coin per item.
     feed_raw_s2c(&mut session, &raw_open_sale_sync(52, 100));
     let coin_view = session.merchant_shop_view();
     assert!(coin_view.is_open);
@@ -420,11 +420,32 @@ fn open_shop_buy_sell_repair_and_price_rate_coin_guard_flow() {
     assert!(coin_view.all_items[0].coin_guarded);
     assert_eq!(coin_view.all_items[0].coin, 1);
     assert_eq!(coin_view.all_items[0].unit_price_copper, 0);
-    assert_eq!(
-        session.shop_buy(0, 1),
-        Err(ShopError::CoinCurrencyUnsupported)
-    );
+    assert_eq!(session.shop_buy(0, 1), Err(ShopError::InsufficientCoins));
     assert!(session.drain_outbound_packets().is_empty());
+
+    feed_s2c(
+        &mut session,
+        &item_sync(
+            7101,
+            ItemKey {
+                genre: 2,
+                detail: 1,
+                particular: 198,
+            },
+            ROOM_BAG,
+            0,
+            1,
+            3,
+            999,
+        ),
+    );
+    assert_eq!(session.shop_buy(0, 4), Err(ShopError::InsufficientCoins));
+    let expected = C2sPlayerBuyCmd::for_bag(0, 2).unwrap();
+    assert_eq!(session.shop_buy(0, 2), Ok(expected));
+    assert_eq!(
+        session.drain_outbound_packets(),
+        vec![ClientPacket::PlayerBuyCmd(expected)]
+    );
 }
 
 #[test]

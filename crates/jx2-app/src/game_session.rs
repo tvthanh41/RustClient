@@ -81,9 +81,9 @@ use crate::npc_dialog::{
 };
 use crate::progression::{CharmCatalog, CharmView, FairCatalog, FairView};
 use crate::shop::{
-    can_repair_item, estimate_sell_price, CoinShopError, EquipShopState, EquipShopView,
-    IbShopState, IbShopView, MerchantShopState, MerchantShopView, SellQuote, ShopError,
-    ShopRepairMode,
+    can_repair_item, count_default_bag_coins, estimate_sell_price, CoinShopError, EquipShopState,
+    EquipShopView, IbShopState, IbShopView, MerchantShopState, MerchantShopView, SellQuote,
+    ShopError, ShopRepairMode,
 };
 use crate::stall::{
     BuyerStallState, BuyerStallView, SellerStallState, SellerStallView, StallError,
@@ -2694,17 +2694,36 @@ impl GameSession {
         Some(quote)
     }
 
-    /// Buys `count` (`1..=1000`) of shop slot `buy_idx` (`C2S 0x27`), enforcing `is_open`, `U-3` `coin == 0`, and scaled silver pre-check.
+    /// Buys `count` (`1..=1000`) of slot `buy_idx` (`C2S 0x27`) from the open shop after checking
+    /// bag coins (`(2,1,198)`) or the scaled silver price, depending on the item's currency.
+    /// See `docs/evidence/economy-shop-trade-stall-storage-offline-parity.md` §1 Claim 1.
     pub fn shop_buy(&mut self, buy_idx: u8, count: u16) -> Result<C2sPlayerBuyCmd, ShopError> {
         if self.local_player_dw_id().is_none() {
             return Err(ShopError::Disconnected);
         }
-        let pkt = self.shop.validate_buy(
-            self.shop_catalog.as_ref(),
-            self.silver.bag_silver(),
-            buy_idx,
-            count,
-        )?;
+        let coin_balance = count_default_bag_coins(self.items.as_ref().map(|s| &s.inventory));
+        let pkt = self
+            .shop
+            .validate_buy_with_coin(
+                self.shop_catalog.as_ref(),
+                self.silver.bag_silver(),
+                coin_balance,
+                buy_idx,
+                count,
+            )
+            .map_err(|err| match err {
+                CoinShopError::Disconnected => ShopError::Disconnected,
+                CoinShopError::ItemsNotConfigured => ShopError::ItemsNotConfigured,
+                CoinShopError::CatalogNotConfigured => ShopError::CatalogNotConfigured,
+                CoinShopError::NotOpen => ShopError::NotOpen,
+                CoinShopError::InvalidCount => ShopError::InvalidCount,
+                CoinShopError::ItemNotFound => ShopError::ItemNotFound,
+                CoinShopError::InsufficientSilver => ShopError::InsufficientSilver,
+                CoinShopError::InsufficientCoins => ShopError::InsufficientCoins,
+                CoinShopError::Expired | CoinShopError::InsufficientYinpiao => unreachable!(
+                    "IBShop-only CoinShopError variant cannot be returned by MerchantShopState::validate_buy_with_coin"
+                ),
+            })?;
         self.outbound_packets.push(ClientPacket::PlayerBuyCmd(pkt));
         Ok(pkt)
     }
