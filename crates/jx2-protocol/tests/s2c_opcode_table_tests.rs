@@ -1,7 +1,8 @@
 use jx2_protocol::opcode::{s2c_protocol_size, s2c_spec_for_opcode, G_N_S2C_PROTOCOL_SIZE};
 use jx2_protocol::{
     inspect_s2c_frame_len, validate_s2c_frame, PacketLengthSpec, ProtocolDispatcher, ProtocolError,
-    S2cActiveOpaquePacket, S2cOpcode, S2cSpecialCaseFrame, S2cUnusedNullSlot, ServerPacket,
+    S2cActiveOpaquePacket, S2cInteractiveCleanSync, S2cInteractiveRequest, S2cOpcode,
+    S2cSpecialCaseFrame, S2cUnusedNullSlot, ServerPacket,
 };
 
 #[test]
@@ -166,7 +167,7 @@ fn eight_remediated_s2c_opcodes_match_z_unpacked_evidence() {
 fn table_only_s2c_opcodes_validate_and_dispatch_as_raw_unknown() {
     let mut dispatcher = ProtocolDispatcher::new();
 
-    // Fixed table-only opcodes observed in live capture / z_unpacked.exe
+    // Fixed-length opcodes observed in live capture / z_unpacked.exe
     for &(op, len) in &[
         (0x30u8, 7usize),
         (0x3c, 23),
@@ -182,24 +183,26 @@ fn table_only_s2c_opcodes_validate_and_dispatch_as_raw_unknown() {
         raw[0] = op;
         assert_eq!(validate_s2c_frame(&raw), Ok(len));
         assert_eq!(inspect_s2c_frame_len(&raw), Ok(len));
-        if op == 0x3c {
-            assert_eq!(
-                dispatcher.decode_s2c(&raw).unwrap(),
-                ServerPacket::SpecialCaseFrame(S2cSpecialCaseFrame {
-                    opcode: op,
-                    payload: raw[1..].to_vec(),
-                })
-            );
-        } else {
-            assert_eq!(
-                dispatcher.decode_s2c(&raw).unwrap(),
-                ServerPacket::ActiveOpaque(S2cActiveOpaquePacket {
-                    opcode: op,
-                    is_variable: false,
-                    payload: raw[1..].to_vec(),
-                })
-            );
-        }
+        let expected = match op {
+            0x3c => ServerPacket::SpecialCaseFrame(S2cSpecialCaseFrame {
+                opcode: op,
+                payload: raw[1..].to_vec(),
+            }),
+            0x52 => ServerPacket::InteractiveRequest(S2cInteractiveRequest {
+                action_id: 0xab,
+                requester_id: 0xabab_abab,
+            }),
+            0x54 => ServerPacket::InteractiveCleanSync(S2cInteractiveCleanSync {
+                id1: 0xabab_abab,
+                id2: 0xabab_abab,
+            }),
+            _ => ServerPacket::ActiveOpaque(S2cActiveOpaquePacket {
+                opcode: op,
+                is_variable: false,
+                payload: raw[1..].to_vec(),
+            }),
+        };
+        assert_eq!(dispatcher.decode_s2c(&raw).unwrap(), expected);
     }
 
     // Variable table-only opcodes (e.g. 0x3f, 0x6f) use u32 wLength at +0x01 (+1)

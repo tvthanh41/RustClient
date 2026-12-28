@@ -3159,6 +3159,184 @@ impl DecodePacket for C2sInteractiveClean {
     }
 }
 
+fn check_fixed_s2c_header(
+    reader: &mut PacketReader<'_>,
+    opcode: u8,
+    expected: usize,
+) -> Result<(), ProtocolError> {
+    let actual = reader.remaining();
+    let got = reader.read_u8()?;
+    if got != opcode {
+        return Err(ProtocolError::UnknownS2cOpcode(got));
+    }
+    if actual != expected {
+        return Err(ProtocolError::LengthMismatch {
+            opcode,
+            expected,
+            actual,
+        });
+    }
+    Ok(())
+}
+
+/// Incoming interactive action request (`S2C 0x52`, Fixed 6 B).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cInteractiveRequest {
+    pub action_id: u8,
+    pub requester_id: u32,
+}
+
+impl S2cInteractiveRequest {
+    pub const OPCODE: u8 = S2cOpcode::InteractiveRequest as u8;
+    pub const PACKET_SIZE: usize = 6;
+}
+
+impl GamePacket for S2cInteractiveRequest {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cInteractiveRequest {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.action_id);
+        writer.write_u32_le(self.requester_id);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cInteractiveRequest {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        check_fixed_s2c_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
+        Ok(Self {
+            action_id: reader.read_u8()?,
+            requester_id: reader.read_u32_le()?,
+        })
+    }
+}
+
+/// Interactive action response (`S2C 0x53`, Fixed 11 B).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cInteractiveResponse {
+    pub action_id: u8,
+    pub requester_id: u32,
+    pub target_id: u32,
+    pub reply: u8,
+}
+
+impl S2cInteractiveResponse {
+    pub const OPCODE: u8 = S2cOpcode::InteractiveResponse as u8;
+    pub const PACKET_SIZE: usize = 11;
+}
+
+impl GamePacket for S2cInteractiveResponse {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cInteractiveResponse {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u8(self.action_id);
+        writer.write_u32_le(self.requester_id);
+        writer.write_u32_le(self.target_id);
+        writer.write_u8(self.reply);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cInteractiveResponse {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        check_fixed_s2c_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
+        Ok(Self {
+            action_id: reader.read_u8()?,
+            requester_id: reader.read_u32_le()?,
+            target_id: reader.read_u32_le()?,
+            reply: reader.read_u8()?,
+        })
+    }
+}
+
+/// Interactive action cancel or end (`S2C 0x54`, Fixed 9 B).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cInteractiveCleanSync {
+    pub id1: u32,
+    pub id2: u32,
+}
+
+impl S2cInteractiveCleanSync {
+    pub const OPCODE: u8 = S2cOpcode::InteractiveCleanSync as u8;
+    pub const PACKET_SIZE: usize = 9;
+}
+
+impl GamePacket for S2cInteractiveCleanSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cInteractiveCleanSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.id1);
+        writer.write_u32_le(self.id2);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cInteractiveCleanSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        check_fixed_s2c_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
+        Ok(Self {
+            id1: reader.read_u32_le()?,
+            id2: reader.read_u32_le()?,
+        })
+    }
+}
+
+/// Interactive NPC flag sync (`S2C 0x7d`, Fixed 9 B).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct S2cInteractiveFlagSync {
+    pub entity_id: u32,
+    pub flag_val: u32,
+}
+
+impl S2cInteractiveFlagSync {
+    pub const OPCODE: u8 = S2cOpcode::InteractiveFlagSync as u8;
+    pub const PACKET_SIZE: usize = 9;
+}
+
+impl GamePacket for S2cInteractiveFlagSync {
+    #[inline]
+    fn opcode(&self) -> u8 {
+        Self::OPCODE
+    }
+}
+
+impl EncodePacket for S2cInteractiveFlagSync {
+    fn encode(&self, writer: &mut PacketWriter) -> Result<(), ProtocolError> {
+        writer.write_u8(Self::OPCODE);
+        writer.write_u32_le(self.entity_id);
+        writer.write_u32_le(self.flag_val);
+        Ok(())
+    }
+}
+
+impl DecodePacket for S2cInteractiveFlagSync {
+    fn decode(reader: &mut PacketReader<'_>) -> Result<Self, ProtocolError> {
+        check_fixed_s2c_header(reader, Self::OPCODE, Self::PACKET_SIZE)?;
+        Ok(Self {
+            entity_id: reader.read_u32_le()?,
+            flag_val: reader.read_u32_le()?,
+        })
+    }
+}
+
 /// Mail subsystem operation (`C2S 0x69`, VariableU16/u32 at `+0x01`, `total_len = wLength + 1`).
 /// Legacy anchor: `z_unpacked.exe 0x0050c6a0..0x0050cc15`.
 #[derive(Debug, Clone, PartialEq, Eq)]

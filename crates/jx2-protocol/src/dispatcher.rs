@@ -61,7 +61,8 @@ use crate::s2c_remaining::{
 use crate::social::{
     C2sActCdkGetAward, C2sActiveCode, C2sInteractiveApply, C2sInteractiveClean,
     C2sInteractiveReply, C2sMailOperation, C2sMasterPrentice, C2sNotifyEnvelope, C2sOnNotifyString,
-    C2sPlayerSelectResult, C2sTeamCmd, S2cFriendRelationSync, S2cMailOperation,
+    C2sPlayerSelectResult, C2sTeamCmd, S2cFriendRelationSync, S2cInteractiveCleanSync,
+    S2cInteractiveFlagSync, S2cInteractiveRequest, S2cInteractiveResponse, S2cMailOperation,
     S2cMasterPrenticeSync, S2cNotifyBig, S2cPlayerShowChat, S2cServerGateMessageSync,
     S2cSystemMessageFormat2, S2cSystemMessageParam, S2cSystemMessageText, S2cTeamSync,
 };
@@ -200,6 +201,10 @@ pub enum ServerPacket {
     SpecialCaseFrame(S2cSpecialCaseFrame),
     TimerStateSync(S2cTimerStateSync),
     ActiveOpaque(S2cActiveOpaquePacket),
+    InteractiveRequest(S2cInteractiveRequest),
+    InteractiveResponse(S2cInteractiveResponse),
+    InteractiveCleanSync(S2cInteractiveCleanSync),
+    InteractiveFlagSync(S2cInteractiveFlagSync),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -314,6 +319,10 @@ impl ServerPacket {
             Self::SpecialCaseFrame(p) => p.opcode(),
             Self::TimerStateSync(p) => p.opcode(),
             Self::ActiveOpaque(p) => p.opcode(),
+            Self::InteractiveRequest(p) => p.opcode(),
+            Self::InteractiveResponse(p) => p.opcode(),
+            Self::InteractiveCleanSync(p) => p.opcode(),
+            Self::InteractiveFlagSync(p) => p.opcode(),
             Self::RawUnknown { opcode, .. } => *opcode,
         }
     }
@@ -452,6 +461,10 @@ impl EncodePacket for ServerPacket {
             Self::SpecialCaseFrame(p) => p.encode(writer),
             Self::TimerStateSync(p) => p.encode(writer),
             Self::ActiveOpaque(p) => p.encode(writer),
+            Self::InteractiveRequest(p) => p.encode(writer),
+            Self::InteractiveResponse(p) => p.encode(writer),
+            Self::InteractiveCleanSync(p) => p.encode(writer),
+            Self::InteractiveFlagSync(p) => p.encode(writer),
             Self::RawUnknown { opcode, payload } => {
                 writer.write_u8(*opcode);
                 writer.write_bytes(payload);
@@ -1068,13 +1081,22 @@ impl ProtocolDispatcher {
             Ok(S2cOpcode::TimerStateSync0x7b | S2cOpcode::TimerStateSync0x97) => {
                 S2cTimerStateSync::decode(&mut reader).map(ServerPacket::TimerStateSync)
             }
+            Ok(S2cOpcode::InteractiveRequest) => {
+                S2cInteractiveRequest::decode(&mut reader).map(ServerPacket::InteractiveRequest)
+            }
+            Ok(S2cOpcode::InteractiveResponse) => {
+                S2cInteractiveResponse::decode(&mut reader).map(ServerPacket::InteractiveResponse)
+            }
+            Ok(S2cOpcode::InteractiveCleanSync) => {
+                S2cInteractiveCleanSync::decode(&mut reader).map(ServerPacket::InteractiveCleanSync)
+            }
+            Ok(S2cOpcode::InteractiveFlagSync) => {
+                S2cInteractiveFlagSync::decode(&mut reader).map(ServerPacket::InteractiveFlagSync)
+            }
             Ok(
                 S2cOpcode::ActiveS2c0x30
                 | S2cOpcode::ActiveS2c0x49
                 | S2cOpcode::ActiveS2c0x4e
-                | S2cOpcode::InteractiveRequest
-                | S2cOpcode::InteractiveResponse
-                | S2cOpcode::InteractiveCleanSync
                 | S2cOpcode::ActiveS2c0x56
                 | S2cOpcode::ActiveS2c0x57
                 | S2cOpcode::ActiveS2c0x5c
@@ -1086,7 +1108,6 @@ impl ProtocolDispatcher {
                 | S2cOpcode::Unverified0x73
                 | S2cOpcode::ActiveS2c0x77
                 | S2cOpcode::ActiveS2c0x79
-                | S2cOpcode::InteractiveFlagSync
                 | S2cOpcode::ActiveS2c0x83
                 | S2cOpcode::ActiveS2c0x84
                 | S2cOpcode::ActiveS2c0x85

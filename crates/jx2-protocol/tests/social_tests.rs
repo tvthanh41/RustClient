@@ -3,8 +3,9 @@ use jx2_protocol::{
     C2sPlayerSelectResult, C2sTeamCmd, ClientPacket, DecodePacket, EncodePacket, GamePacket,
     MasterPrenticeChild, MasterPrenticeMapEntry, MasterPrenticeNode, MasterPrenticePendingEntry,
     PacketReader, PacketWriter, ProtocolDispatcher, ProtocolError, S2cFriendRelationGroup,
-    S2cFriendRelationMember, S2cFriendRelationSync, S2cMasterPrenticeSync, S2cPlayerShowChat,
-    S2cTeamSync, ServerPacket, TeamSubCmd,
+    S2cFriendRelationMember, S2cFriendRelationSync, S2cInteractiveCleanSync,
+    S2cInteractiveFlagSync, S2cInteractiveRequest, S2cInteractiveResponse, S2cMasterPrenticeSync,
+    S2cPlayerShowChat, S2cTeamSync, ServerPacket, TeamSubCmd,
 };
 
 #[test]
@@ -890,4 +891,99 @@ fn test_ib_shop_c2s_builders_wire_bytes() {
         C2sNotifyBig::decode(&mut PacketReader::new(w.as_slice())).unwrap(),
         buy
     );
+}
+
+#[test]
+fn test_s2c_interactive_packets_roundtrip_and_dispatcher() {
+    let cases: [(ServerPacket, &[u8]); 4] = [
+        (
+            ServerPacket::InteractiveRequest(S2cInteractiveRequest {
+                action_id: 4,
+                requester_id: 0x1122_3344,
+            }),
+            &[0x52, 0x04, 0x44, 0x33, 0x22, 0x11],
+        ),
+        (
+            ServerPacket::InteractiveResponse(S2cInteractiveResponse {
+                action_id: 4,
+                requester_id: 0x1122_3344,
+                target_id: 0x5566_7788,
+                reply: 1,
+            }),
+            &[
+                0x53, 0x04, 0x44, 0x33, 0x22, 0x11, 0x88, 0x77, 0x66, 0x55, 0x01,
+            ],
+        ),
+        (
+            ServerPacket::InteractiveCleanSync(S2cInteractiveCleanSync {
+                id1: 0x0102_0304,
+                id2: 0x0506_0708,
+            }),
+            &[0x54, 0x04, 0x03, 0x02, 0x01, 0x08, 0x07, 0x06, 0x05],
+        ),
+        (
+            ServerPacket::InteractiveFlagSync(S2cInteractiveFlagSync {
+                entity_id: 0x0a0b_0c0d,
+                flag_val: 0x2000_0000,
+            }),
+            &[0x7d, 0x0d, 0x0c, 0x0b, 0x0a, 0x00, 0x00, 0x00, 0x20],
+        ),
+    ];
+    let mut dispatcher = ProtocolDispatcher::new();
+
+    for (packet, wire) in cases {
+        assert_eq!(packet.opcode(), wire[0]);
+        let encoded = dispatcher.encode_s2c(&packet).unwrap();
+        assert_eq!(encoded.as_ref(), wire);
+        assert_eq!(dispatcher.decode_s2c(&encoded), Ok(packet));
+    }
+
+    assert_eq!(dispatcher.stats().unknown_s2c_opcodes, 0);
+    assert!(std::mem::size_of::<ServerPacket>() <= 64);
+}
+
+#[test]
+fn test_s2c_interactive_packets_reject_wrong_opcode_and_length() {
+    fn check_malformed<T: DecodePacket>(
+        dispatcher: &mut ProtocolDispatcher,
+        opcode: u8,
+        expected: usize,
+    ) {
+        let mut frame = vec![0xff; expected];
+        assert_eq!(
+            T::decode(&mut PacketReader::new(&frame)).err(),
+            Some(ProtocolError::UnknownS2cOpcode(0xff)),
+            "wrong opcode for {opcode:#04x}"
+        );
+        frame[0] = opcode;
+        frame.push(0);
+
+        for actual in [expected - 1, expected + 1] {
+            let malformed = &frame[..actual];
+            assert_eq!(
+                T::decode(&mut PacketReader::new(malformed)).err(),
+                Some(ProtocolError::LengthMismatch {
+                    opcode,
+                    expected,
+                    actual,
+                })
+            );
+            let error = if actual < expected {
+                ProtocolError::UnexpectedEof { expected, actual }
+            } else {
+                ProtocolError::LengthMismatch {
+                    opcode,
+                    expected,
+                    actual,
+                }
+            };
+            assert_eq!(dispatcher.decode_s2c(malformed), Err(error));
+        }
+    }
+
+    let mut dispatcher = ProtocolDispatcher::new();
+    check_malformed::<S2cInteractiveRequest>(&mut dispatcher, 0x52, 6);
+    check_malformed::<S2cInteractiveResponse>(&mut dispatcher, 0x53, 11);
+    check_malformed::<S2cInteractiveCleanSync>(&mut dispatcher, 0x54, 9);
+    check_malformed::<S2cInteractiveFlagSync>(&mut dispatcher, 0x7d, 9);
 }
