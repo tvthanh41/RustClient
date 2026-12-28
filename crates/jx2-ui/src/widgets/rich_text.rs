@@ -6,11 +6,17 @@
 
 use std::sync::Arc;
 
-use jx2_text::{LinkTarget, ParseWarning, RichText, SpanKind, TextContext};
+use jx2_text::{
+    InlinePicMetrics, LinkTarget, ParseWarning, RichText, SpanKind, TextContext, TextMeasurer,
+};
 
 use crate::geometry::{PointI, RectI};
+use crate::render::draw_list::{
+    rich_text_layout_options, rich_text_vertical_offset, TextMetricsMeasurer,
+};
 use crate::tree::Widget;
 use crate::widgets::edit::TextMetrics;
+use crate::widgets::text::TextSpec;
 
 /// Mô hình chữ giàu định dạng của một widget.
 #[derive(Debug, Clone)]
@@ -40,7 +46,66 @@ impl RichSpec {
             .collect()
     }
 
-    /// Hit-tests interactive link spans (`<URL>`, `<item>`, `<ActionPoint>`) at `pos` inside `bounds`.
+    /// Returns the hit link and its rectangle on the line under the pointer.
+    pub fn link_hit_at(
+        &self,
+        bounds: RectI,
+        style: &TextSpec,
+        metrics: &dyn TextMetrics,
+        inline_pics: Option<&dyn InlinePicMetrics>,
+        pos: PointI,
+    ) -> Option<(RectI, &LinkTarget)> {
+        if bounds.is_empty() || !bounds.contains(pos) {
+            return None;
+        }
+        let measurer = TextMetricsMeasurer::new(metrics, style.font);
+        let options =
+            rich_text_layout_options(bounds, style.h_align, style.multiline, style.row_space);
+        let layout = match inline_pics {
+            Some(pics) => {
+                jx2_text::layout_with_inline_pics(&self.parsed, &measurer, &options, pics)
+            }
+            None => jx2_text::layout(&self.parsed, &measurer, &options),
+        };
+        let x = bounds.x as f32 - self.scroll.0 as f32;
+        let y = bounds.y as f32 - self.scroll.1 as f32
+            + rich_text_vertical_offset(bounds, style.v_align, layout.height);
+        for line in &layout.lines {
+            let line_y = (y + line.y).floor() as i32;
+            let height = line.height.ceil().max(1.0) as i32;
+            let glyph_rect = |glyph: &jx2_text::LaidOutGlyph| {
+                RectI::new(
+                    (x + glyph.x).floor() as i32,
+                    line_y,
+                    measurer.advance(glyph.code).ceil().max(1.0) as i32,
+                    height,
+                )
+            };
+            let hit = line.glyphs.iter().find_map(|glyph| {
+                let SpanKind::Link { target } = &self.parsed.spans.get(glyph.span_index)?.kind
+                else {
+                    return None;
+                };
+                let rect = glyph_rect(glyph);
+                rect.contains(pos)
+                    .then_some((glyph.span_index, rect, target))
+            });
+            if let Some((span_index, hit_rect, target)) = hit {
+                let (left, right) = line
+                    .glyphs
+                    .iter()
+                    .filter(|glyph| glyph.span_index == span_index)
+                    .map(glyph_rect)
+                    .fold((hit_rect.x, hit_rect.right()), |(left, right), rect| {
+                        (left.min(rect.x), right.max(rect.right()))
+                    });
+                return Some((RectI::new(left, line_y, right - left, height), target));
+            }
+        }
+        None
+    }
+
+    /// Hit-tests link spans using left-aligned, top-aligned multiline layout.
     pub fn link_at(
         &self,
         bounds: RectI,
@@ -49,44 +114,44 @@ impl RichSpec {
         metrics: &dyn TextMetrics,
         pos: PointI,
     ) -> Option<&LinkTarget> {
-        if !bounds.contains(pos) {
-            return None;
-        }
-        let line_h = (i32::from(font.max(1)) + row_space.max(0)).max(1);
-        let mut cursor_x = bounds.x - self.scroll.0;
-        let mut cursor_y = bounds.y - self.scroll.1;
-
-        for span in &self.parsed.spans {
-            let link = match &span.kind {
-                SpanKind::Link { target } => Some(target),
-                _ => None,
-            };
-            let segments: Vec<&str> = span.text.split('\n').collect();
-            for (seg_idx, seg) in segments.iter().enumerate() {
-                if seg_idx > 0 {
-                    cursor_x = bounds.x - self.scroll.0;
-                    cursor_y += line_h;
-                }
-                let advance = metrics.advance(seg, font).max(0);
-                if let Some(target) = link {
-                    let span_rect = RectI::new(cursor_x, cursor_y, advance, line_h);
-                    if span_rect.contains(pos) {
-                        return Some(target);
-                    }
-                }
-                cursor_x += advance;
-            }
-        }
-        None
+        let style = TextSpec {
+            text: Arc::clone(&self.raw),
+            font,
+            color: [255, 255, 255],
+            border: None,
+            h_align: 0,
+            v_align: 0,
+            multiline: true,
+            row_space,
+            password: false,
+            max_len: None,
+            scroll: self.scroll,
+            edit_type: None,
+        };
+        self.link_hit_at(bounds, &style, metrics, None, pos)
+            .map(|(_, target)| target)
     }
 }
 
-/// Converts a clicked [`LinkTarget`] into a script command string for `UiAction::RunScript`.
+/// See docs/evidence/rich-text-typography-and-cjk-fallback.md §4.1 (`0x7450cf`, `0x74519e`, `0x89ac18`).
 pub fn link_target_script(target: &LinkTarget) -> String {
     match target {
-        LinkTarget::Url { url } => format!("OpenUrl(\"{url}\")"),
-        LinkTarget::Item { id } => format!("OpenItem(\"{id}\")"),
-        LinkTarget::ActionPoint { name, kind } => format!("ActionPoint(\"{name}\",\"{kind}\")"),
+        LinkTarget::Url { url } => format!("Open([[{url}]])"),
+        LinkTarget::Item { id } => format!("InspectItem({id})"),
+        LinkTarget::ActionPoint { name, kind } if kind.is_empty() => {
+            format!("ActionPoint('{name}')")
+        }
+        LinkTarget::ActionPoint { name, kind } => format!("ActionPoint('{name},{kind}')"),
+    }
+}
+
+#[must_use]
+pub fn link_tooltip_text(target: &LinkTarget) -> String {
+    match target {
+        LinkTarget::Url { url } => url.clone(),
+        LinkTarget::Item { id } => format!("Item {id}"),
+        LinkTarget::ActionPoint { name, kind } if kind.is_empty() => name.clone(),
+        LinkTarget::ActionPoint { name, kind } => format!("{name} ({kind})"),
     }
 }
 
