@@ -10,6 +10,7 @@ use jx2_protocol::{
 use jx2_render::RegionCoord;
 use jx2_social::{
     NearbyPlayerView, PartyActionError, PartyActionRequest, PartyNoticeKind, PartyRoleState,
+    DEFAULT_PARTY_PROMPT_TTL_MS,
 };
 use jx2_vfs::{FindFileMode, PakArchive, VirtualFileSystem};
 use jx2_world::{
@@ -933,4 +934,61 @@ fn party_view_projects_sub6_sub11_and_sub13() {
     assert_eq!(leader.camp, 3);
     assert_eq!(leader.attr, 4);
     assert_eq!(leader.route, 7);
+}
+
+#[test]
+fn party_member_attr_sync_overrides_online_and_name_in_views() {
+    let mut session = new_session();
+    bind_local_player(&mut session, 1001, "Hero");
+
+    feed_team_sync(
+        &mut session,
+        5,
+        payload_full_snapshot(2002, 0, &[(2002, "LeaderTwo"), (1001, "Hero")]),
+    );
+    assert_eq!(session.party_view().members.len(), 2);
+
+    feed_team_sync(
+        &mut session,
+        13,
+        payload_member_attr(2002, false, 4, 5, 8, "LeaderRenamed"),
+    );
+
+    let view = session.party_view();
+    let hud = session.party_hud_members();
+    for members in [&view.members, &hud] {
+        let leader = members
+            .iter()
+            .find(|m| m.dw_id == 2002)
+            .expect("member 2002 slot");
+        assert!(!leader.online);
+        assert_eq!(leader.camp, 4);
+        assert_eq!(leader.attr, 5);
+        assert_eq!(leader.route, 8);
+        assert_eq!(leader.name, "LeaderRenamed");
+    }
+}
+
+#[test]
+fn party_pending_prompts_expire_after_ttl_on_advance_clock_ms() {
+    let mut session = new_session();
+    bind_local_player(&mut session, 1001, "Hero");
+    session.advance_clock_ms(1_000);
+
+    feed_team_sync(
+        &mut session,
+        4,
+        payload_member_event(2002, true, 0, 0, 0, "InviterOne"),
+    );
+    session.advance_clock_ms(DEFAULT_PARTY_PROMPT_TTL_MS - 1);
+    assert_eq!(session.party_view().pending_invites.len(), 1);
+    session.advance_clock_ms(1);
+    assert_eq!(session.party_view().pending_invites.len(), 0);
+
+    feed_team_sync(&mut session, 2, Vec::new());
+    feed_team_sync(&mut session, 7, payload_id_name(3003, "AppThree"));
+    session.advance_clock_ms(DEFAULT_PARTY_PROMPT_TTL_MS - 1);
+    assert_eq!(session.party_view().pending_applies.len(), 1);
+    session.advance_clock_ms(1);
+    assert_eq!(session.party_view().pending_applies.len(), 0);
 }
