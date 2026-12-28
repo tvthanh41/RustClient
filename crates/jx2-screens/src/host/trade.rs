@@ -26,6 +26,7 @@ pub(crate) const fn is_trade_invite_hash(hash: u32) -> bool {
 
 pub(crate) const LEGACY_TRADE_MONEY_EDITS: [&str; 3] =
     ["SelfMoneyGold", "SelfMoneySilver", "SelfMoneyCoin"];
+pub(crate) const LEGACY_TRADE_YINPIAO_EDITS: [&str; 2] = ["SelfHighYinpiao", "SelfLowYinpiao"];
 
 const LEGACY_TRADE_HIDDEN_YINPIAO: [&str; 6] = [
     "SelfLowYinpiao",
@@ -336,7 +337,8 @@ pub(crate) fn prepare_legacy_trade_layout(layout: &LayoutDoc) -> LayoutDoc {
     for sec in &mut doc.sections {
         if let Some(max_len) = match &*sec.name {
             "SelfMoneyGold" => Some("6"),
-            "SelfMoneySilver" | "SelfMoneyCoin" => Some("2"),
+            "SelfMoneySilver" | "SelfMoneyCoin" | "SelfHighYinpiao" => Some("2"),
+            "SelfLowYinpiao" => Some("5"),
             _ => None,
         } {
             sec.class = WndClass::WndEdit;
@@ -351,6 +353,10 @@ pub(crate) fn prepare_legacy_trade_layout(layout: &LayoutDoc) -> LayoutDoc {
                 | "OtherMoneyGold"
                 | "OtherMoneySilver"
                 | "OtherMoneyCoin"
+                | "OtherLowYinpiao"
+                | "OtherHighYinpiao"
+                | "TextSelfLowYinPiao"
+                | "TextSelfHighYinPiao"
                 | "InfoText"
         ) {
             sec.class = WndClass::WndText;
@@ -392,6 +398,8 @@ pub(crate) fn bind_legacy_trade_widgets(
         set_widget_edit(screen, "SelfMoneyGold", "6", false, None);
         set_widget_edit(screen, "SelfMoneySilver", "2", false, None);
         set_widget_edit(screen, "SelfMoneyCoin", "2", false, None);
+        set_widget_edit(screen, "SelfHighYinpiao", "2", false, None);
+        set_widget_edit(screen, "SelfLowYinpiao", "5", false, None);
         for hidden in LEGACY_TRADE_HIDDEN_YINPIAO {
             hide_widget(screen, hidden);
         }
@@ -406,7 +414,8 @@ pub(crate) fn bind_legacy_trade_widgets(
         for btn in ["OkBtn", "TradeBtn", "CancelBtn", "BtnClose"] {
             set_widget_button(screen, btn, None);
         }
-        set_widget_enabled(screen, "BtnHelp", false);
+        set_widget_button(screen, "BtnHelp", Some("Open([[help]])"));
+        set_widget_enabled(screen, "BtnHelp", true);
         strip_missing_sprites(screen, sprite_exists);
     } else if screen.hash == LEGACY_TRADE_INVITE_HASH {
         if let Some(w) = screen.tree.widget_mut(screen.root) {
@@ -484,8 +493,6 @@ pub(crate) fn sync_legacy_trade_widgets(
         set_widget_enabled(screen, name, unlocked);
     }
 
-    // Yinpiao currency rows stay hidden/disabled when balances are None (U-1).
-    // TODO(FEAT-23-STAGE2): wire S2C Yinpiao balance sync (U-1).
     sync_yinpiao_row(
         screen,
         ["SelfHighYinpiao", "OtherHighYinpiao", "TextSelfHighYinPiao"],
@@ -553,8 +560,7 @@ pub(crate) fn sync_legacy_trade_widgets(
     set_text_prop(screen, "InfoText", &info_text);
 }
 
-/// Returns `Some(TradeAction::SetSilver(draft))` when Enter is pressed while a legacy trade
-/// currency edit is focused and the offer is unlocked.
+/// Commits the focused legacy trade currency edit on Enter while the offer is unlocked.
 pub(crate) fn handle_trade_enter_key(
     shell: &DawnUiShell,
     view: &TradePanelView,
@@ -572,13 +578,34 @@ pub(crate) fn handle_trade_enter_key(
     let is_money_edit = LEGACY_TRADE_MONEY_EDITS
         .iter()
         .any(|name| screen.tree.find(name) == Some(focused));
-    if !is_money_edit {
-        return None;
+    if is_money_edit {
+        let draft = parse_gold_silver_coin_edits(
+            screen,
+            "SelfMoneyGold",
+            "SelfMoneySilver",
+            "SelfMoneyCoin",
+        );
+        ui.offer_copper_draft = draft;
+        return Some(TradeAction::SetSilver(draft));
     }
-    let draft =
-        parse_gold_silver_coin_edits(screen, "SelfMoneyGold", "SelfMoneySilver", "SelfMoneyCoin");
-    ui.offer_copper_draft = draft;
-    Some(TradeAction::SetSilver(draft))
+    let action = if view.self_high_yinpiao_balance.is_some()
+        && screen.tree.find("SelfHighYinpiao") == Some(focused)
+    {
+        TradeAction::SetHighYinpiao
+    } else if view.self_low_yinpiao_balance.is_some()
+        && screen.tree.find("SelfLowYinpiao") == Some(focused)
+    {
+        TradeAction::SetLowYinpiao
+    } else {
+        return None;
+    };
+    let amount = screen
+        .edit_value(focused)
+        .trim()
+        .parse::<i32>()
+        .unwrap_or(0)
+        .max(0);
+    Some(action(amount))
 }
 
 fn sync_yinpiao_row(
@@ -659,6 +686,8 @@ pub(crate) enum TradeAction {
     OfferBagItem,
     GetItem(u8, u8),
     SetSilver(i32),
+    SetHighYinpiao(i32),
+    SetLowYinpiao(i32),
     SetSilverThenLock(i32),
     Lock,
     Confirm,
@@ -1364,8 +1393,8 @@ pub(crate) fn draw_trade_overlay(
                 [210, 230, 248],
             )
         } else {
-            // TODO(FEAT-23-STAGE2): wire S2C Yinpiao / special-currency balance sync (U-1).
-            ("SPECIAL CURRENCY: DISABLED".to_owned(), [110, 118, 132])
+            // TODO(FEAT-17-11-01): wire S2C Yinpiao / special-currency balance sync (U-1).
+            ("EXTRA CURRENCY: WAIT BALANCE".to_owned(), [110, 118, 132])
         };
         push_text(
             part,
@@ -1592,9 +1621,13 @@ pub(crate) fn handle_trade_click(
     ui.sync_from_view(view);
 
     if screen.hash == LEGACY_TRADE_PANEL_HASH {
+        if widget_hit(screen, "BtnHelp", cursor) {
+            return None;
+        }
         if !view.self_locked
             && LEGACY_TRADE_MONEY_EDITS
                 .iter()
+                .chain(LEGACY_TRADE_YINPIAO_EDITS.iter())
                 .any(|name| widget_hit(screen, name, cursor))
         {
             return None;

@@ -1,3 +1,6 @@
+#[allow(dead_code)]
+mod economy_legacy_common;
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{mpsc, Arc, OnceLock};
@@ -25,6 +28,7 @@ use jx2_protocol::{
     S2cTradeStartSync, S2cTradeStateSync, ServerPacket,
 };
 use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
+use jx2_screens::host::LEGACY_TRADE_PANEL_HASH;
 use jx2_screens::host::{startup_fonts, world_item_layouts, ScreenHost, WorldBootstrap};
 use jx2_screens::role_select::ROLE_SELECT_HASH;
 use jx2_ui::render::FontMetrics;
@@ -41,6 +45,7 @@ use winit::event::{DeviceId, ElementState, MouseButton as WinitMouseButton, Wind
 use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 
 const REAL_CLIENT_DIR: &str = r"D:\Games\Volam\Client-2021-Offline-Original";
+const LEGACY_HELPER_HASH: u32 = 0xba19_49a7;
 const TRADE_PANEL_HASH: u32 = 0x4A58_350F;
 const TRADE_INVITE_HASH: u32 = 0x4A58_3510;
 const VIEWPORT: (u32, u32) = (800, 600);
@@ -1085,4 +1090,161 @@ fn party_invite_trade_button_emits_c2s_0x34_and_shows_error_when_disconnected() 
         .expect("world session")
         .drain_outbound_packets()
         .is_empty());
+}
+
+#[test]
+fn legacy_trade_yinpiao_edit_sync_and_btn_help_opens_helper() {
+    let Some(data_dir) = economy_legacy_common::legacy_data_dir() else {
+        return;
+    };
+    let economy_legacy_common::LegacyEconomyHarness {
+        _rt: rt,
+        mut host,
+        fonts,
+        c2s_rx,
+        mut now_ms,
+        ..
+    } = economy_legacy_common::enter_legacy_economy_world(&data_dir);
+    let _ = &rt;
+    let metrics = jx2_ui::render::FontMetrics::new(&fonts);
+    economy_legacy_common::feed_world_s2c(
+        &mut host,
+        &ServerPacket::TradeStartSync(S2cTradeStartSync::new(
+            60,
+            economy_legacy_common::PARTNER_DW_ID,
+        )),
+    );
+    now_ms += 16;
+    host.tick(now_ms);
+
+    let carry_widgets = [
+        "TxtOtherCarryLabel",
+        "TxtOtherCarry",
+        "TxtSelfCarryLabel",
+        "TxtSelfCarry",
+    ];
+    let trade_screen = |host: &ScreenHost| {
+        host.shell()
+            .screens()
+            .iter()
+            .position(|screen| screen.hash == LEGACY_TRADE_PANEL_HASH)
+            .expect("legacy trade open")
+    };
+    let screen = &host.shell().screens()[trade_screen(&host)];
+    for name in [
+        "SelfHighYinpiao",
+        "SelfLowYinpiao",
+        "OtherHighYinpiao",
+        "OtherLowYinpiao",
+        "TextSelfHighYinPiao",
+        "TextSelfLowYinPiao",
+    ]
+    .into_iter()
+    .chain(carry_widgets)
+    {
+        let widget = screen
+            .tree
+            .widget(screen.tree.find(name).expect(name))
+            .expect(name);
+        assert!(
+            widget.flags.contains(jx2_ui::WidgetFlags::HIDDEN),
+            "{name} should start hidden"
+        );
+    }
+
+    host.world_session_mut()
+        .unwrap()
+        .trade_set_extra_currency_balances(Some(15), Some(25), Some(5));
+    now_ms += 16;
+    host.tick(now_ms);
+    let screen = &host.shell().screens()[trade_screen(&host)];
+    for name in ["SelfHighYinpiao", "SelfLowYinpiao"] {
+        let widget = screen
+            .tree
+            .widget(screen.tree.find(name).expect(name))
+            .expect(name);
+        assert!(
+            !widget
+                .flags
+                .intersects(jx2_ui::WidgetFlags::HIDDEN | jx2_ui::WidgetFlags::DISABLED),
+            "{name} should be visible and enabled"
+        );
+    }
+    for (name, expected) in [("TextSelfHighYinPiao", "15"), ("TextSelfLowYinPiao", "25")] {
+        let widget = screen
+            .tree
+            .widget(screen.tree.find(name).expect(name))
+            .expect(name);
+        assert_eq!(
+            widget.props.get("$Text"),
+            Some(&jx2_ui::RawValue::text(expected)),
+            "{name}"
+        );
+    }
+    for name in carry_widgets {
+        let widget = screen
+            .tree
+            .widget(screen.tree.find(name).expect(name))
+            .expect(name);
+        assert!(
+            widget.flags.contains(jx2_ui::WidgetFlags::HIDDEN),
+            "{name} should stay hidden"
+        );
+    }
+
+    for (name, text, sub_opcode, amount) in [
+        ("SelfHighYinpiao", "6", 0x18, 6),
+        ("SelfLowYinpiao", "14", 0x19, 14),
+    ] {
+        economy_legacy_common::click_widget(
+            &mut host,
+            LEGACY_TRADE_PANEL_HASH,
+            name,
+            &mut now_ms,
+            &metrics,
+        );
+        economy_legacy_common::press_key(&mut host, KeyCode::End, &mut now_ms, &metrics);
+        for _ in 0..4 {
+            economy_legacy_common::press_key(&mut host, KeyCode::Backspace, &mut now_ms, &metrics);
+        }
+        economy_legacy_common::type_ascii(&mut host, text, &mut now_ms, &metrics);
+        economy_legacy_common::press_key(&mut host, KeyCode::Enter, &mut now_ms, &metrics);
+        assert!(economy_legacy_common::wait_for_c2s(&mut host, &c2s_rx, &mut now_ms, |packet| {
+            matches!(packet, ClientPacket::Notify(jx2_protocol::C2sNotifyEnvelope::Standard(notify)) if notify.sub_opcode == sub_opcode && notify.param == amount)
+        }).is_some(), "{name} should send offer {amount}");
+    }
+
+    for (attr_id, value) in [(0x1e, 4), (0x1f, 9)] {
+        economy_legacy_common::feed_world_s2c(
+            &mut host,
+            &ServerPacket::PlayerAttrSync(jx2_protocol::S2cPlayerAttrSync { attr_id, value }),
+        );
+    }
+    now_ms += 16;
+    host.tick(now_ms);
+    let screen = &host.shell().screens()[trade_screen(&host)];
+    for (name, expected) in [("OtherHighYinpiao", "4"), ("OtherLowYinpiao", "9")] {
+        let widget = screen
+            .tree
+            .widget(screen.tree.find(name).expect(name))
+            .expect(name);
+        assert_eq!(
+            widget.props.get("$Text"),
+            Some(&jx2_ui::RawValue::text(expected)),
+            "{name}"
+        );
+    }
+
+    economy_legacy_common::click_widget(
+        &mut host,
+        LEGACY_TRADE_PANEL_HASH,
+        "BtnHelp",
+        &mut now_ms,
+        &metrics,
+    );
+    assert!(host
+        .shell()
+        .screens()
+        .iter()
+        .any(|screen| screen.hash == LEGACY_HELPER_HASH));
 }

@@ -6205,14 +6205,26 @@ impl ScreenHost {
         if is_fresh_enter {
             if let Some(world) = self.world.as_mut() {
                 let trade_view = world.session.trade_view();
-                if let Some(trade::TradeAction::SetSilver(amount)) =
+                if let Some(action) =
                     trade::handle_trade_enter_key(&self.shell, &trade_view, &mut world.trade_ui)
                 {
                     if !self.game_transport.is_connected() {
                         world.trade_ui.status_banner =
                             Some(trade::format_trade_error(TradeError::Disconnected));
                     } else {
-                        match world.session.trade_set_silver(amount) {
+                        let action_res = match action {
+                            trade::TradeAction::SetSilver(amount) => {
+                                world.session.trade_set_silver(amount).map(|_| ())
+                            }
+                            trade::TradeAction::SetHighYinpiao(amount) => {
+                                world.session.trade_set_high_yinpiao(amount).map(|_| ())
+                            }
+                            trade::TradeAction::SetLowYinpiao(amount) => {
+                                world.session.trade_set_low_yinpiao(amount).map(|_| ())
+                            }
+                            _ => Ok(()),
+                        };
+                        match action_res {
                             Ok(_) => world.trade_ui.status_banner = None,
                             Err(err) => {
                                 world.trade_ui.status_banner = Some(trade::format_trade_error(err));
@@ -9510,6 +9522,18 @@ impl ScreenHost {
                                                         .session
                                                         .trade_set_silver(amount)
                                                         .map(|_| ()),
+                                                    trade::TradeAction::SetHighYinpiao(amount) => {
+                                                        world
+                                                            .session
+                                                            .trade_set_high_yinpiao(amount)
+                                                            .map(|_| ())
+                                                    }
+                                                    trade::TradeAction::SetLowYinpiao(amount) => {
+                                                        world
+                                                            .session
+                                                            .trade_set_low_yinpiao(amount)
+                                                            .map(|_| ())
+                                                    }
                                                     trade::TradeAction::SetSilverThenLock(
                                                         amount,
                                                     ) => world
