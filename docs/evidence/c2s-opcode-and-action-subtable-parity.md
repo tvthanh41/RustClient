@@ -290,3 +290,9 @@ Direct `objdump -d -M intel` verification on canonical `z_unpacked.exe` (`SHA-25
 The `0x72/0x02` decoder follows the error conventions of `S2cFriendRelationSync::Snapshot` and `read_nul_tcvn3_str` in `crates/jx2-protocol/src/social.rs`. A frame under nine bytes yields `LengthMismatch`. Invalid start or member tags yield `InvalidField`. A missing string NUL or batch terminator yields `UnexpectedEof`. Bytes following the batch terminator yield `LengthMismatch` with the consumed length as `expected`.
 
 The task's initial alternative classified an invalid start tag or a nonzero last byte as `LengthMismatch` before parsing the body. Parsing the markers in order distinguishes malformed fields, missing input, and trailing input consistently with the existing social codec. This decision changes local error classification only. The wire layout is unchanged.
+
+## TASK-05-20-02 Sweep Scope Decision (2026-12-28)
+
+The rename sweep checks for C2S-qualified placeholder references across `crates/` and checks the `chat.rs` section beginning at `C2sTongSub0bPayload` for numeric variant and constant names. Only the two existing C2S payload type names may match in that section. The diff verifies the existing S2C definitions separately.
+
+A file-wide zero-hit rule would flag S2C definitions from `TASK-05-17-02` and `TASK-05-17-03`. Renaming those definitions would expand the public API changes beyond this task. Using only the qualified search would miss unqualified declarations and `Self::` references. The two checks together cover C2S declarations and uses while preserving the existing S2C API.

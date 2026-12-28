@@ -137,7 +137,7 @@ pub fn build_extended_player_social_packet(
             })))
         }
         ExtendedPlayerSocialAction::GuildInvite(target_dw_id) => Ok(Some(
-            ClientPacket::NewTongHandler(C2sNewTongHandler::Sub07 {
+            ClientPacket::NewTongHandler(C2sNewTongHandler::ApplyAddTong {
                 param: *target_dw_id,
             }),
         )),

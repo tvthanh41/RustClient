@@ -6,13 +6,13 @@ use jx2_protocol::{
     C2sInteractiveApply, C2sInteractiveClean, C2sInteractiveReply, C2sItemBeset, C2sItemCompose,
     C2sItemEnhance2, C2sLingShiCompose, C2sMailOperation, C2sNewTongHandler, C2sOpcode,
     C2sQuenchLeftPearl, C2sStoneEpurate, C2sStuffEpurate, C2sSwordCollectorClean,
-    C2sSwordCollectorUpgrade, C2sTongCreatePayload, C2sTongSub0bPayload, C2sTongSub1cPayload,
-    C2sViewEquip, ClientPacket, DecodePacket, EncodePacket, PacketLengthSpec, PacketReader,
-    PacketWriter, ProtocolDispatcher, ProtocolError, S2cAntiAddictionSync, S2cAttributeSetSync,
-    S2cGTaskNotify, S2cNotifyBig, S2cNpcBattleStateSync, S2cOpcode, S2cPlayerAttr2Sync,
-    S2cPlayerFactionSync, S2cPlayerPkSubCmd, S2cPlayerPkSync, S2cPlayerSaveBlobSync,
-    S2cServerGateMessageSync, S2cSubsystemDataSync, S2cTongBaseRefresh, S2cUiNoticeSync,
-    ServerPacket,
+    C2sSwordCollectorUpgrade, C2sTongChatSend, C2sTongCreatePayload, C2sTongSub0bPayload,
+    C2sTongSub1cPayload, C2sViewEquip, ClientPacket, DecodePacket, EncodePacket, PacketLengthSpec,
+    PacketReader, PacketWriter, ProtocolDispatcher, ProtocolError, S2cAntiAddictionSync,
+    S2cAttributeSetSync, S2cGTaskNotify, S2cNotifyBig, S2cNpcBattleStateSync, S2cOpcode,
+    S2cPlayerAttr2Sync, S2cPlayerFactionSync, S2cPlayerPkSubCmd, S2cPlayerPkSync,
+    S2cPlayerSaveBlobSync, S2cServerGateMessageSync, S2cSubsystemDataSync, S2cTongBaseRefresh,
+    S2cUiNoticeSync, ServerPacket,
 };
 
 const ENTER_WORLD_FRAME1: &[u8] = include_bytes!("fixtures/enter_world_frame1.bin");
@@ -505,16 +505,16 @@ fn c2s_new_tong_handler_all_20_new_sub_commands_roundtrip() {
             faction_or_title: "ThieuLam".to_string(),
             declaration: "Unity".to_string(),
         })),
-        C2sNewTongHandler::Sub02 {
+        C2sNewTongHandler::QueryTongInfoList {
             param1: 1,
             param2: 2,
         },
-        C2sNewTongHandler::Sub07 { param: 0x1122_3344 },
-        C2sNewTongHandler::Sub08 {
+        C2sNewTongHandler::ApplyAddTong { param: 0x1122_3344 },
+        C2sNewTongHandler::AgreeAddTong {
             param1: 10,
             param2: 20,
         },
-        C2sNewTongHandler::Sub0b(Box::new(C2sTongSub0bPayload {
+        C2sNewTongHandler::AppointMember(Box::new(C2sTongSub0bPayload {
             name_a: "Alice".to_string(),
             name_b: "Bob".to_string(),
             str_a: "RoleA".to_string(),
@@ -524,48 +524,48 @@ fn c2s_new_tong_handler_all_20_new_sub_commands_roundtrip() {
             param3: 3,
             param4: 4,
         })),
-        C2sNewTongHandler::Sub0c {
+        C2sNewTongHandler::MasterDemise {
             target_name: "CharC".to_string(),
             param: 55,
         },
-        C2sNewTongHandler::Sub0f {
+        C2sNewTongHandler::SetDutyAgent {
             target_name: "CharF".to_string(),
             param: 66,
         },
-        C2sNewTongHandler::Sub10,
-        C2sNewTongHandler::Sub11,
+        C2sNewTongHandler::RemoveDutyAgent,
+        C2sNewTongHandler::DismissTong,
         C2sNewTongHandler::QueryBaseByHash {
             tong_hash: 0xabcd_1234,
         },
-        C2sNewTongHandler::Sub14 {
+        C2sNewTongHandler::PutResToTong {
             entries: vec![(1, 100), (2, 200)],
         },
-        C2sNewTongHandler::Sub15 {
+        C2sNewTongHandler::GetResFromTong {
             entries: vec![(3, 300)],
         },
-        C2sNewTongHandler::Sub16 {
+        C2sNewTongHandler::TransResTongToCity {
             entries: vec![(4, 400), (5, 500)],
         },
-        C2sNewTongHandler::Sub17 {
+        C2sNewTongHandler::TransResCityToTong {
             entries: vec![(6, 600)],
         },
-        C2sNewTongHandler::Sub18 {
+        C2sNewTongHandler::QueryCompList {
             flag: 1,
             param: 777,
         },
-        C2sNewTongHandler::Sub19 {
+        C2sNewTongHandler::QueryCityList {
             param1: 12,
             param2: 34,
         },
-        C2sNewTongHandler::Sub1a { param: 888 },
-        C2sNewTongHandler::Sub1c(Box::new(C2sTongSub1cPayload {
+        C2sNewTongHandler::ViewTongInfo { param: 888 },
+        C2sNewTongHandler::ModifyMemberTitle(Box::new(C2sTongSub1cPayload {
             str_a: "Left".to_string(),
             str_b: "Right".to_string(),
             param1: 11,
             param2: 22,
         })),
-        C2sNewTongHandler::Sub1e,
-        C2sNewTongHandler::Sub1f { param: 999 },
+        C2sNewTongHandler::QueryTotemMaterial,
+        C2sNewTongHandler::TotemButtonClick { param: 999 },
     ];
 
     for v in variants {
@@ -573,14 +573,53 @@ fn c2s_new_tong_handler_all_20_new_sub_commands_roundtrip() {
         assert_eq!(roundtrip_c2s(&pkt), pkt);
     }
 
-    // Sub14 with 0 entries or >2 entries must fail encode.
+    // PutResToTong with 0 entries or >2 entries must fail encode.
     let mut w = PacketWriter::new();
-    assert!(C2sNewTongHandler::Sub14 { entries: vec![] }
+    assert!(C2sNewTongHandler::PutResToTong { entries: vec![] }
         .encode(&mut w)
         .is_err());
-    assert!(C2sNewTongHandler::Sub14 {
+    assert!(C2sNewTongHandler::PutResToTong {
         entries: vec![(1, 1), (2, 2), (3, 3)],
     }
     .encode(&mut w)
     .is_err());
+}
+
+#[test]
+fn c2s_0x48_all_31_sub_commands_covered() {
+    let mut sub_opcodes = [
+        C2sNewTongHandler::CREATE_TONG_SUB,
+        C2sNewTongHandler::QUERY_TONG_INFO_LIST_SUB,
+        C2sNewTongHandler::QUERY_MEMBER_LIST_SUB,
+        C2sNewTongHandler::QUERY_RULE_SUB,
+        C2sNewTongHandler::QUERY_NOTICE_SUB,
+        C2sNewTongHandler::FETCH_RELAY_LIST_SUB,
+        C2sNewTongHandler::APPLY_ADD_TONG_SUB,
+        C2sNewTongHandler::AGREE_ADD_TONG_SUB,
+        C2sNewTongHandler::KICK_MEMBER_SUB,
+        C2sNewTongHandler::LEAVE_GUILD_SUB,
+        C2sNewTongHandler::APPOINT_MEMBER_SUB,
+        C2sNewTongHandler::MASTER_DEMISE_SUB,
+        C2sNewTongHandler::UPDATE_RULE_SUB,
+        C2sNewTongHandler::POST_NOTICE_SUB,
+        C2sNewTongHandler::SET_DUTY_AGENT_SUB,
+        C2sNewTongHandler::REMOVE_DUTY_AGENT_SUB,
+        C2sNewTongHandler::DISMISS_TONG_SUB,
+        C2sTongChatSend::SUB_OPCODE,
+        C2sNewTongHandler::QUERY_BASE_BY_HASH_SUB,
+        C2sNewTongHandler::PUT_RES_TO_TONG_SUB,
+        C2sNewTongHandler::GET_RES_FROM_TONG_SUB,
+        C2sNewTongHandler::TRANS_RES_TONG_TO_CITY_SUB,
+        C2sNewTongHandler::TRANS_RES_CITY_TO_TONG_SUB,
+        C2sNewTongHandler::QUERY_COMP_LIST_SUB,
+        C2sNewTongHandler::QUERY_CITY_LIST_SUB,
+        C2sNewTongHandler::VIEW_TONG_INFO_SUB,
+        C2sNewTongHandler::REFRESH_BASE_INFO_SUB,
+        C2sNewTongHandler::MODIFY_MEMBER_TITLE_SUB,
+        C2sNewTongHandler::QUERY_ALL_EVENTS_SUB,
+        C2sNewTongHandler::QUERY_TOTEM_MATERIAL_SUB,
+        C2sNewTongHandler::TOTEM_BUTTON_CLICK_SUB,
+    ];
+    sub_opcodes.sort_unstable();
+    assert_eq!(sub_opcodes.as_slice(), (0x01..=0x1f).collect::<Vec<_>>());
 }
