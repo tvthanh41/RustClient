@@ -51,9 +51,9 @@ pub use fx::{
     catmull_rom_midpoint, resolve_blade_ani_path, resolve_blade_mtl_path, resolve_blade_path,
     AfterimageSnapshot, AfterimageTrail, BladeBinaryFile, BladeBinaryFrame, BladeRibbonVertex,
     BladeSample, BladeTrail, BladeTrailConfig, Effect3eFile, EffectEmitterDef, EffectKeyTracks,
-    WeatherConfig, WeatherTable, BLADE_ANI_DIR_PREFIX, BLADE_BINARY_MAGIC, BLADE_DIR_PREFIX,
-    BLADE_MTL_DIR_PREFIX, EFFECT_3E_MAGIC_3DE, EFFECT_3E_MAGIC_A3DE, EXTENDED_3E_HEADER_SIZE,
-    MIN_3E_HEADER_SIZE, WEATHER_INI_PATH,
+    WeatherConfig, WeatherKind, WeatherTable, BLADE_ANI_DIR_PREFIX, BLADE_BINARY_MAGIC,
+    BLADE_DIR_PREFIX, BLADE_MTL_DIR_PREFIX, EFFECT_3E_MAGIC_3DE, EFFECT_3E_MAGIC_A3DE,
+    EXTENDED_3E_HEADER_SIZE, MIN_3E_HEADER_SIZE, WEATHER_INI_PATH,
 };
 pub use map_data::{
     decode_raw_obstacle_at_subcell, BuildinObjectRef, GroundObjectRef, GroundTileRef, MapList,

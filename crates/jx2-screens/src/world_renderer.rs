@@ -22,9 +22,9 @@ use jx2_render::{
     GraphicsContext, IsometricCamera, MaterialFile, MeshFile, MeshId, MeshSubset, MeshVertex,
     Model3D, SceneItem, SceneLayer, SceneMeshItem, SceneQueue, ShadowConfig, SkeletalPose,
     SkinnedSceneUniforms, SprFile, SpriteQuad, TerrainBatchBuilder, TerrainDecodeWorker,
-    TerrainRenderer, TerrainTextureAtlas, TimeAmbientTable, WeatherConfig, WeatherTable,
-    WorldMpsCoord, BLADE_BINARY_MAGIC, DEFAULT_TICK_MS, MAX_POINT_LIGHTS, WEATHER_INI_PATH,
-    Z_ELEVATION_SCREEN_FACTOR,
+    TerrainRenderer, TerrainTextureAtlas, TimeAmbientTable, WeatherConfig, WeatherKind,
+    WeatherTable, WorldMpsCoord, BLADE_BINARY_MAGIC, DEFAULT_TICK_MS, MAX_POINT_LIGHTS,
+    WEATHER_INI_PATH, Z_ELEVATION_SCREEN_FACTOR,
 };
 use jx2_vfs::VirtualFileSystem;
 use jx2_world::{
@@ -52,6 +52,7 @@ const WEATHER_ENTITY_ID_BASE: u64 = 4 << 40;
 const DECORATE_EFFECT_ENTITY_ID_BASE: u64 = 5 << 40;
 const SHADOW_TEX_KEY_BASE: u32 = 0x7E00_0000;
 const WEATHER_TEX_KEY: u32 = 0x7E00_0100;
+const WEATHER_SNOW_TEX_KEY: u32 = 0x7E00_0101;
 const MISSILE_BLUR_FALLBACK_TEX_KEY: u32 = 0x7E00_0200;
 
 struct ActiveBladeTrailState {
@@ -247,6 +248,7 @@ pub struct WorldGpuRenderer {
     time_ambient: Option<TimeAmbientTable>,
     weather_table: Option<WeatherTable>,
     weather_tex_uploaded: bool,
+    weather_snow_tex_uploaded: bool,
     blade_config_cache: LruCacheMap<u32, BladeTrailConfig>,
     blade_binary_cache: LruCacheMap<u32, Option<Arc<BladeBinaryFile>>>,
     blade_mtl_tex_cache: LruCacheMap<u32, Option<u32>>,
@@ -321,6 +323,7 @@ impl WorldGpuRenderer {
             time_ambient: None,
             weather_table: None,
             weather_tex_uploaded: false,
+            weather_snow_tex_uploaded: false,
             blade_config_cache: LruCacheMap::new(VFX_CACHE_CAP),
             blade_binary_cache: LruCacheMap::new(VFX_CACHE_CAP),
             blade_mtl_tex_cache: LruCacheMap::new(VFX_CACHE_CAP),
@@ -502,14 +505,27 @@ impl WorldGpuRenderer {
         self.tex_cache.touch_frame(self.frame_counter);
         let mut target_cleared = false;
 
+        let weather_cfg = inputs
+            .render_frame
+            .and_then(|frame| self.resolve_weather_config(inputs.vfs, frame.weather));
         let hour_of_day = match self.server_frame {
             Some(frame) => TimeAmbientTable::hour_of_day_from_server_frame(frame),
             None => resolve_world_hour_of_day(inputs.sim.world.current_tick),
         };
         let time_ambient = self.get_or_load_time_ambient(inputs.vfs);
-        let ambient = inputs
+        let mut ambient = inputs
             .region_grid
             .map(|grid| time_ambient.sample_ambient_color(hour_of_day, grid.wor()));
+        if let Some(ref cfg) = weather_cfg {
+            let flash = weather_lightning_flash_boost(cfg, now_ms);
+            if flash > 0.0 {
+                if let Some(rgba) = ambient.as_mut() {
+                    rgba[0] = (rgba[0] + flash).min(1.0);
+                    rgba[1] = (rgba[1] + flash).min(1.0);
+                    rgba[2] = (rgba[2] + flash).min(1.0);
+                }
+            }
+        }
         self.last_ambient_rgba = ambient;
 
         if let (Some(grid), Some(vfs)) = (inputs.region_grid, inputs.vfs) {
@@ -707,7 +723,6 @@ impl WorldGpuRenderer {
             };
 
             self.update_blade_trails(ctx, inputs.vfs, &frame.blade_trails, now_ms);
-            let weather_cfg = self.resolve_weather_config(inputs.vfs, frame.weather);
 
             let has_vfx = !frame.missiles.is_empty()
                 || !frame.skill_effects.is_empty()
@@ -2379,43 +2394,136 @@ impl WorldGpuRenderer {
         now_ms: u32,
         vfx_scene: &mut SceneQueue,
     ) {
-        if !self.weather_tex_uploaded || self.tex_cache.get_view(WEATHER_TEX_KEY).is_none() {
-            let rgba = [255u8; 2 * 8 * 4];
-            self.tex_cache
-                .upload_rgba8(ctx.device(), ctx.queue(), WEATHER_TEX_KEY, 2, 8, &rgba);
-            self.weather_tex_uploaded = true;
-        }
         let vp_w = camera.viewport_width.max(1) as f32;
         let vp_h = camera.viewport_height.max(1) as f32;
         let count = cfg.particle_num.min(256);
         let t_sec = now_ms as f32 * 0.001;
-        let down_speed = cfg.down_speed.abs().max(40.0);
-        let wind_speed = cfg.wind_speed;
-        let streak_h = (6.0 * cfg.len_rate.clamp(0.5, 4.0)).max(3.0);
-        let streak_w = 2.0;
 
-        for i in 0..count {
-            let seed = i.wrapping_mul(2654435761);
-            let x0 = (seed & 0xffff) as f32 / 65535.0 * vp_w;
-            let y0 = ((seed >> 16) & 0xffff) as f32 / 65535.0 * vp_h;
-            let sx = (x0 + wind_speed * t_sec).rem_euclid(vp_w);
-            let sy = (y0 + down_speed * t_sec).rem_euclid(vp_h);
-            push_centered_sprite_quad(
-                vfx_scene,
-                SceneLayer::SkyOverlay,
-                f64::from(i),
-                WEATHER_ENTITY_ID_BASE | u64::from(i),
-                sx,
-                sy,
-                streak_w,
-                streak_h,
-                [0.82, 0.90, 1.0, 0.55],
-                WEATHER_TEX_KEY,
-                BlendMode::AlphaBlend,
-                false,
-                0.0,
-            );
+        match cfg.kind {
+            WeatherKind::None => {}
+            WeatherKind::Rain => {
+                if !self.weather_tex_uploaded || self.tex_cache.get_view(WEATHER_TEX_KEY).is_none()
+                {
+                    let rgba = [255u8; 2 * 8 * 4];
+                    self.tex_cache.upload_rgba8(
+                        ctx.device(),
+                        ctx.queue(),
+                        WEATHER_TEX_KEY,
+                        2,
+                        8,
+                        &rgba,
+                    );
+                    self.weather_tex_uploaded = true;
+                }
+                let down_speed = cfg.down_speed.abs().max(40.0);
+                let wind_speed = cfg.wind_speed;
+                let streak_h = (6.0 * cfg.len_rate.clamp(0.5, 4.0)).max(3.0);
+                let streak_w = 2.0;
+                let life_min = cfg.life_time_min.max(100.0) * 0.001;
+                let life_max = cfg.life_time_max.max(cfg.life_time_min.max(100.0)) * 0.001;
+
+                for i in 0..count {
+                    let seed = i.wrapping_mul(2654435761);
+                    let seed2 = seed.rotate_left(13).wrapping_mul(2246822519);
+                    let x0 = (seed & 0xffff) as f32 / 65535.0 * vp_w;
+                    let y0 = ((seed >> 16) & 0xffff) as f32 / 65535.0 * vp_h;
+                    let u_life = (seed2 & 0xffff) as f32 / 65535.0;
+                    let u_phase = ((seed2 >> 16) & 0xffff) as f32 / 65535.0;
+                    let life_sec = (life_min + (life_max - life_min) * u_life).max(0.1);
+                    let phase = u_phase * life_sec;
+                    let age = (t_sec + phase).rem_euclid(life_sec);
+                    let sx = (x0 + wind_speed * age).rem_euclid(vp_w);
+                    let sy = (y0 + down_speed * age).rem_euclid(vp_h);
+                    push_centered_sprite_quad(
+                        vfx_scene,
+                        SceneLayer::SkyOverlay,
+                        f64::from(i),
+                        WEATHER_ENTITY_ID_BASE | u64::from(i),
+                        sx,
+                        sy,
+                        streak_w,
+                        streak_h,
+                        [0.82, 0.90, 1.0, 0.55],
+                        WEATHER_TEX_KEY,
+                        BlendMode::AlphaBlend,
+                        false,
+                        0.0,
+                    );
+                }
+            }
+            WeatherKind::Snow => {
+                if !self.weather_snow_tex_uploaded
+                    || self.tex_cache.get_view(WEATHER_SNOW_TEX_KEY).is_none()
+                {
+                    let mut rgba = [0u8; 4 * 4 * 4];
+                    for y in 0..4usize {
+                        for x in 0..4usize {
+                            let corner = (x == 0 || x == 3) && (y == 0 || y == 3);
+                            let alpha = if corner { 96 } else { 255 };
+                            let idx = (y * 4 + x) * 4;
+                            rgba[idx..idx + 4].copy_from_slice(&[255, 255, 255, alpha]);
+                        }
+                    }
+                    self.tex_cache.upload_rgba8(
+                        ctx.device(),
+                        ctx.queue(),
+                        WEATHER_SNOW_TEX_KEY,
+                        4,
+                        4,
+                        &rgba,
+                    );
+                    self.weather_snow_tex_uploaded = true;
+                }
+                let down_speed = cfg.down_speed.abs().clamp(15.0, 180.0);
+                let wind_speed = cfg.wind_speed;
+                let life_sec = (cfg.life_time_min.max(200.0) * 0.001).max(0.2);
+
+                for i in 0..count {
+                    let seed = i.wrapping_mul(2654435761);
+                    let seed2 = seed.rotate_left(13).wrapping_mul(2246822519);
+                    let x0 = (seed & 0xffff) as f32 / 65535.0 * vp_w;
+                    let y0 = ((seed >> 16) & 0xffff) as f32 / 65535.0 * vp_h;
+                    let u_phase = ((seed2 >> 16) & 0xffff) as f32 / 65535.0;
+                    let phase = u_phase * life_sec;
+                    let age = (t_sec + phase).rem_euclid(life_sec);
+                    let sx = (x0 + wind_speed * age + (age * 2.0 + i as f32).sin() * 8.0)
+                        .rem_euclid(vp_w);
+                    let sy = (y0 + down_speed * age).rem_euclid(vp_h);
+                    push_centered_sprite_quad(
+                        vfx_scene,
+                        SceneLayer::SkyOverlay,
+                        f64::from(i),
+                        WEATHER_ENTITY_ID_BASE | u64::from(i),
+                        sx,
+                        sy,
+                        4.0,
+                        4.0,
+                        [0.96, 0.98, 1.0, 0.85],
+                        WEATHER_SNOW_TEX_KEY,
+                        BlendMode::AlphaBlend,
+                        false,
+                        0.0,
+                    );
+                }
+            }
         }
+    }
+}
+
+/// Returns an additive ambient brightness boost `[0.0..=0.45]` during a `KWeatherRain` lightning flash.
+/// See `docs/evidence/vfx-trails-lighting-shadows-weather-environment-contract.md` §3.5.
+#[must_use]
+pub fn weather_lightning_flash_boost(cfg: &WeatherConfig, now_ms: u32) -> f32 {
+    if cfg.kind != WeatherKind::Rain || cfg.flare_time <= 0.0 || !cfg.flare_time.is_finite() {
+        return 0.0;
+    }
+    let period_ms = (cfg.flare_time.max(0.5) * 1000.0).round() as u32;
+    let phase_ms = now_ms % period_ms.max(1);
+    const FLASH_DURATION_MS: u32 = 180;
+    if phase_ms < FLASH_DURATION_MS {
+        0.45 * (1.0 - (phase_ms as f32 / FLASH_DURATION_MS as f32))
+    } else {
+        0.0
     }
 }
 
@@ -3899,6 +4007,82 @@ mod tests {
             _ => panic!("expected weather sprite"),
         };
         assert_ne!(first_t0, first_t1, "weather streaks must move over time");
+    }
+
+    #[test]
+    fn append_weather_particles_supports_snow_none_and_rain_lightning_flash() {
+        use jx2_render::{RenderConfig, WeatherKind};
+
+        let Ok(ctx) = GraphicsContext::new_headless(128, 128, RenderConfig::default()) else {
+            return;
+        };
+        let mut renderer = super::WorldGpuRenderer::new(&ctx, (128, 128));
+        let camera = super::IsometricCamera::new(128, 128);
+
+        let none_cfg = super::WeatherConfig {
+            kind: WeatherKind::None,
+            particle_num: 16,
+            ..Default::default()
+        };
+        let mut none_scene = super::SceneQueue::new();
+        renderer.append_weather_particles(&ctx, &camera, &none_cfg, 0, &mut none_scene);
+        assert!(none_scene.items().is_empty());
+
+        let snow_cfg = super::WeatherConfig {
+            kind: WeatherKind::Snow,
+            particle_num: 8,
+            life_time_min: 3000.0,
+            life_time_max: 3000.0,
+            down_speed: 45.0,
+            wind_speed: 12.0,
+            ..Default::default()
+        };
+        let mut snow_t0 = super::SceneQueue::new();
+        renderer.append_weather_particles(&ctx, &camera, &snow_cfg, 0, &mut snow_t0);
+        assert!(renderer.weather_snow_tex_uploaded);
+        assert!(renderer
+            .tex_cache
+            .get_view(super::WEATHER_SNOW_TEX_KEY)
+            .is_some());
+        assert_eq!(snow_t0.items().len(), 8);
+
+        let first_t0 = match &snow_t0.items()[0].item {
+            super::SceneItem::Sprite(s) => {
+                assert_eq!(s.texture_id, u64::from(super::WEATHER_SNOW_TEX_KEY));
+                assert!((s.quad.x1 - s.quad.x0 - 4.0).abs() < 1e-4);
+                assert!((s.quad.y1 - s.quad.y0 - 4.0).abs() < 1e-4);
+                (s.quad.x0, s.quad.y0)
+            }
+            _ => panic!("expected snow sprite"),
+        };
+
+        let mut snow_t1 = super::SceneQueue::new();
+        renderer.append_weather_particles(&ctx, &camera, &snow_cfg, 500, &mut snow_t1);
+        let first_t1 = match &snow_t1.items()[0].item {
+            super::SceneItem::Sprite(s) => (s.quad.x0, s.quad.y0),
+            _ => panic!("expected snow sprite"),
+        };
+        assert_ne!(first_t0, first_t1, "snowflakes must drift over time");
+
+        let rain_flash_cfg = super::WeatherConfig {
+            kind: WeatherKind::Rain,
+            flare_time: 2.5,
+            ..Default::default()
+        };
+        assert!(super::weather_lightning_flash_boost(&rain_flash_cfg, 0) > 0.0);
+        assert!(super::weather_lightning_flash_boost(&rain_flash_cfg, 2500) > 0.0);
+        assert_eq!(
+            super::weather_lightning_flash_boost(&rain_flash_cfg, 500),
+            0.0
+        );
+
+        let rain_no_flash = super::WeatherConfig {
+            kind: WeatherKind::Rain,
+            flare_time: 0.0,
+            ..Default::default()
+        };
+        assert_eq!(super::weather_lightning_flash_boost(&rain_no_flash, 0), 0.0);
+        assert_eq!(super::weather_lightning_flash_boost(&snow_cfg, 0), 0.0);
     }
 
     #[test]
