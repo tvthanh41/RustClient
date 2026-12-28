@@ -5,7 +5,9 @@ use jx2_net::transport::{FramedReader, FramedWriter, TransportError};
 use jx2_net::{build_account_begin, FramerMode};
 use jx2_protocol::bishop::BishopEnterGameInfo;
 use jx2_protocol::game_login::{GAME_LOGIN_BODY_SIZE, GAME_LOGIN_OPCODE};
-use jx2_screens::game_transport::{GameServerTransport, GameTransportEvent};
+use jx2_screens::game_transport::{
+    GameServerTransport, GameTransportEvent, DEFAULT_GAME_RECV_IDLE_TIMEOUT,
+};
 use tokio::net::TcpListener;
 use tokio::runtime::{Builder, Runtime};
 
@@ -322,4 +324,172 @@ fn valid_handshake_pumps_bidirectional_fifo_and_disconnect_closes_peer() {
     transport.disconnect();
     assert!(!transport.is_connected());
     assert!(transport.poll().is_empty());
+}
+
+#[test]
+fn silent_server_triggers_recv_idle_timeout_despite_outbound_traffic() {
+    assert_eq!(DEFAULT_GAME_RECV_IDLE_TIMEOUT, Duration::from_secs(15));
+
+    let runtime = build_runtime();
+    let listener = runtime
+        .block_on(TcpListener::bind("127.0.0.1:0"))
+        .expect("bind silent peer");
+    let port = listener.local_addr().expect("peer addr").port();
+    let info = test_enter_info(port);
+    let expected_info = info.clone();
+
+    let peer = runtime.spawn(async move {
+        let (stream, _) = listener.accept().await.expect("accept client");
+        let (read_half, write_half) = stream.into_split();
+        let mut peer_reader = FramedReader::new(read_half, FramerMode::WithIdentify4, 65535);
+        let mut peer_writer = FramedWriter::new(write_half, FramerMode::Standard);
+
+        let handshake = build_account_begin(TEST_SEND_KEY, TEST_RECV_KEY);
+        peer_writer
+            .write_packet(BytesMut::from(&handshake[..]))
+            .await
+            .expect("send handshake");
+        peer_writer.set_framer_mode(FramerMode::Standard4);
+
+        let login_pkt = peer_reader.read_packet().await.expect("read game login");
+        assert_login_body(&login_pkt, &expected_info);
+
+        peer_writer
+            .write_packet(BytesMut::from(&[0x22u8, 0x01, 0x02, 0x03][..]))
+            .await
+            .expect("send SyncWorld 0x22");
+
+        let mut received = 0usize;
+        while let Ok(Ok(_)) =
+            tokio::time::timeout(Duration::from_millis(500), peer_reader.read_packet()).await
+        {
+            received += 1;
+        }
+        received
+    });
+
+    let mut transport = GameServerTransport::new();
+    transport.set_recv_idle_timeout(Duration::from_millis(200));
+    assert_eq!(transport.recv_idle_timeout(), Duration::from_millis(200));
+    let attempt_id = transport
+        .connect(&runtime, &info)
+        .expect("connect should validate and spawn");
+
+    let connected_events = poll_until(&mut transport, Duration::from_secs(5), |evts| {
+        evts.iter()
+            .any(|e| matches!(e, GameTransportEvent::Connected { .. }))
+    });
+    assert!(connected_events.iter().any(|e| matches!(
+        e,
+        GameTransportEvent::Connected { attempt_id: id, .. } if *id == attempt_id
+    )));
+    assert!(transport.is_connected());
+
+    std::thread::sleep(Duration::from_millis(80));
+    assert!(transport.send_frame(vec![0x20, 0x01, 0x00, 0x00, 0x00]));
+    std::thread::sleep(Duration::from_millis(80));
+    assert!(transport.send_frame(vec![0x20, 0x02, 0x00, 0x00, 0x00]));
+
+    let events = poll_until(&mut transport, Duration::from_secs(5), |evts| {
+        evts.iter()
+            .any(|e| matches!(e, GameTransportEvent::Disconnected { .. }))
+    });
+    assert!(events.iter().any(|e| matches!(
+        e,
+        GameTransportEvent::Disconnected { attempt_id: id, reason }
+            if *id == attempt_id && reason == "connection timed out"
+    )));
+    assert!(!transport.is_connected());
+
+    let peer_received = runtime.block_on(peer).expect("peer task panicked");
+    assert!(
+        peer_received >= 2,
+        "peer should have received both outbound frames before timeout, got {peer_received}"
+    );
+}
+
+#[test]
+fn active_server_traffic_resets_recv_idle_timeout() {
+    let runtime = build_runtime();
+    let listener = runtime
+        .block_on(TcpListener::bind("127.0.0.1:0"))
+        .expect("bind active peer");
+    let port = listener.local_addr().expect("peer addr").port();
+    let info = test_enter_info(port);
+    let expected_info = info.clone();
+
+    let peer = runtime.spawn(async move {
+        let (stream, _) = listener.accept().await.expect("accept client");
+        let (read_half, write_half) = stream.into_split();
+        let mut peer_reader = FramedReader::new(read_half, FramerMode::WithIdentify4, 65535);
+        let mut peer_writer = FramedWriter::new(write_half, FramerMode::Standard);
+
+        let handshake = build_account_begin(TEST_SEND_KEY, TEST_RECV_KEY);
+        peer_writer
+            .write_packet(BytesMut::from(&handshake[..]))
+            .await
+            .expect("send handshake");
+        peer_writer.set_framer_mode(FramerMode::Standard4);
+
+        let login_pkt = peer_reader.read_packet().await.expect("read game login");
+        assert_login_body(&login_pkt, &expected_info);
+
+        peer_writer
+            .write_packet(BytesMut::from(&[0x22u8, 0x01, 0x02, 0x03][..]))
+            .await
+            .expect("send SyncWorld 0x22");
+
+        for i in 0..4u8 {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            peer_writer
+                .write_packet(BytesMut::from(&[0x24u8, i][..]))
+                .await
+                .expect("send active inbound frame");
+        }
+
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    });
+
+    let mut transport = GameServerTransport::new();
+    transport.set_recv_idle_timeout(Duration::from_millis(200));
+    let attempt_id = transport
+        .connect(&runtime, &info)
+        .expect("connect should validate and spawn");
+
+    let frame_events = poll_until(&mut transport, Duration::from_secs(5), |evts| {
+        evts.iter()
+            .filter(|e| matches!(e, GameTransportEvent::Frame { .. }))
+            .count()
+            >= 4
+    });
+    assert!(transport.is_connected());
+    let frame_payloads: Vec<Vec<u8>> = frame_events
+        .iter()
+        .filter_map(|e| match e {
+            GameTransportEvent::Frame {
+                attempt_id: id,
+                payload,
+            } => {
+                assert_eq!(*id, attempt_id);
+                Some(payload.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        frame_payloads,
+        vec![vec![0x24, 0], vec![0x24, 1], vec![0x24, 2], vec![0x24, 3],]
+    );
+
+    let disconnect_events = poll_until(&mut transport, Duration::from_secs(5), |evts| {
+        evts.iter()
+            .any(|e| matches!(e, GameTransportEvent::Disconnected { .. }))
+    });
+    assert!(disconnect_events.iter().any(|e| matches!(
+        e,
+        GameTransportEvent::Disconnected { attempt_id: id, reason }
+            if *id == attempt_id && reason == "connection timed out"
+    )));
+    assert!(!transport.is_connected());
+    runtime.block_on(peer).expect("peer task panicked");
 }
