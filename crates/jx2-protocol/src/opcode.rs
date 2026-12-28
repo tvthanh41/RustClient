@@ -165,6 +165,7 @@ pub enum C2sOpcode {
     ItemBeset = 0x2c,
     IdentifyItem = 0x2d,
     ItemCompose = 0x2e,
+    /// UnusedNullSlot (SO2GameSvrD KProtocolProcess 0x00663124..0x00663a70 NULL; 0 client builders).
     Unverified0x2f = 0x2f,
     ItemEnhance2 = 0x30,
     CleanEnhance2Room = 0x31,
@@ -196,14 +197,17 @@ pub enum C2sOpcode {
     DynChannelMsg = 0x4b,
     CommonInputString = 0x4c,
     CommonInputNumber = 0x4d,
+    /// UnusedNullSlot (SO2GameSvrD KProtocolProcess 0x00663124..0x00663a70 NULL; 0 client builders).
     Unverified0x4e = 0x4e,
-    Unverified0x4f = 0x4f,
+    /// Active ping-echo of S2C 0x73 (z_unpacked.exe 0x004e41f0..0x004e4265, 9 B).
+    PingEcho = 0x4f,
     LingShiCompose = 0x50,
     CatchLifeSkill = 0x51,
     RollAItem = 0x52,
     CountDownChoice = 0x53,
     ItemLockOp = 0x54,
     NotifyBig = 0x55,
+    /// UnusedNullSlot (SO2GameSvrD KProtocolProcess 0x00663124..0x00663a70 NULL; 0 client builders).
     Unverified0x56 = 0x56,
     MasterPrentice = 0x57,
     BaGuaSuit = 0x58,
@@ -211,7 +215,9 @@ pub enum C2sOpcode {
     SwordCollectorClean = 0x5a,
     GestConventionOperation = 0x5b,
     GestConventionRankOp = 0x5c,
+    /// UnusedNullSlot (SO2GameSvrD KProtocolProcess 0x00663124..0x00663a70 NULL; 0 client builders).
     Unverified0x5d = 0x5d,
+    /// UnusedNullSlot (SO2GameSvrD KProtocolProcess 0x00663124..0x00663a70 NULL; 0 client builders).
     Unverified0x5e = 0x5e,
     QueryPlayerPos = 0x5f,
     GetNewbieGift = 0x60,
@@ -230,9 +236,12 @@ pub enum C2sOpcode {
     DisassembleLeftPearl = 0x6d,
     ActCdkGetAward = 0x6e,
     ActiveCode = 0x6f,
+    /// UnusedNullSlot (SO2GameSvrD KProtocolProcess 0x00663124..0x00663a70 NULL; 0 client builders).
     Unverified0x70 = 0x70,
     ExtendChat = 0x71,
-    Unverified0x72 = 0x72,
+    /// Active Friend/Relation Relay protocol (z_unpacked.exe 0x00418e7c, 0x00418fa8, 0x0041983c, VarU32).
+    FriendRelation = 0x72,
+    /// UnusedNullSlot (SO2GameSvrD KProtocolProcess 0x00663124..0x00663a70 NULL; 0 client builders).
     Unverified0x73 = 0x73,
 }
 
@@ -322,7 +331,7 @@ impl C2sOpcode {
                 min_size: 3,
                 max_size: 65535,
             },
-            Self::Unverified0x4f => PacketLengthSpec::Fixed(9),
+            Self::PingEcho => PacketLengthSpec::Fixed(9),
             Self::LingShiCompose => PacketLengthSpec::Fixed(41),
             Self::CatchLifeSkill => PacketLengthSpec::Fixed(9),
             Self::RollAItem => PacketLengthSpec::Fixed(10),
@@ -355,25 +364,26 @@ impl C2sOpcode {
                 min_size: 18,
                 max_size: 4096,
             },
-            Self::SyncRequire => PacketLengthSpec::VariableU16AtOffset1 {
-                min_size: 3,
-                max_size: 65535,
+            // See docs/evidence/c2s-opcode-and-action-subtable-parity.md for the u32 length field.
+            Self::SyncRequire => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 6,
+                max_size: 65536,
             },
-            Self::AgentRequire => PacketLengthSpec::VariableU16AtOffset1 {
-                min_size: 3,
-                max_size: 65535,
+            Self::AgentRequire => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 6,
+                max_size: 65536,
             },
-            Self::FightTeamNotify => PacketLengthSpec::VariableU16AtOffset1 {
-                min_size: 3,
-                max_size: 65535,
+            Self::FightTeamNotify => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 6,
+                max_size: 65536,
             },
             Self::MailOperation => PacketLengthSpec::VariableU32AtOffset1 {
                 min_size: 6,
                 max_size: 4096,
             },
-            Self::WantedBossHandler => PacketLengthSpec::VariableU16AtOffset1 {
-                min_size: 3,
-                max_size: 65535,
+            Self::WantedBossHandler => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 6,
+                max_size: 65536,
             },
             Self::IdentifyLeftPearl => PacketLengthSpec::Fixed(5),
             Self::QuenchLeftPearl => PacketLengthSpec::Fixed(5),
@@ -391,9 +401,9 @@ impl C2sOpcode {
                 min_size: 7,
                 max_size: 4096,
             },
-            Self::Unverified0x72 => PacketLengthSpec::VariableU16AtOffset1 {
-                min_size: 3,
-                max_size: 65535,
+            Self::FriendRelation => PacketLengthSpec::VariableU32AtOffset1 {
+                min_size: 6,
+                max_size: 65536,
             },
             Self::Unverified0x73 => PacketLengthSpec::VariableU16AtOffset1 {
                 min_size: 3,
@@ -451,7 +461,7 @@ impl C2sOpcode {
             Self::CommonInputString => "C2S_CommonInputString",
             Self::CommonInputNumber => "C2S_CommonInputNumber",
             Self::Unverified0x4e => "C2S_Unverified0x4e",
-            Self::Unverified0x4f => "C2S_Unverified0x4f",
+            Self::PingEcho => "C2S_PingEcho",
             Self::LingShiCompose => "C2S_LingShiCompose",
             Self::CatchLifeSkill => "C2S_CatchLifeSkill",
             Self::RollAItem => "C2S_RollAItem",
@@ -486,7 +496,7 @@ impl C2sOpcode {
             Self::ActiveCode => "C2S_ActiveCode",
             Self::Unverified0x70 => "C2S_Unverified0x70",
             Self::ExtendChat => "C2S_ExtendChat",
-            Self::Unverified0x72 => "C2S_Unverified0x72",
+            Self::FriendRelation => "C2S_FriendRelation",
             Self::Unverified0x73 => "C2S_Unverified0x73",
         }
     }
@@ -543,7 +553,7 @@ impl TryFrom<u8> for C2sOpcode {
             0x4c => Ok(Self::CommonInputString),
             0x4d => Ok(Self::CommonInputNumber),
             0x4e => Ok(Self::Unverified0x4e),
-            0x4f => Ok(Self::Unverified0x4f),
+            0x4f => Ok(Self::PingEcho),
             0x50 => Ok(Self::LingShiCompose),
             0x51 => Ok(Self::CatchLifeSkill),
             0x52 => Ok(Self::RollAItem),
@@ -578,7 +588,7 @@ impl TryFrom<u8> for C2sOpcode {
             0x6f => Ok(Self::ActiveCode),
             0x70 => Ok(Self::Unverified0x70),
             0x71 => Ok(Self::ExtendChat),
-            0x72 => Ok(Self::Unverified0x72),
+            0x72 => Ok(Self::FriendRelation),
             0x73 => Ok(Self::Unverified0x73),
             other => Err(ProtocolError::UnknownC2sOpcode(other)),
         }
