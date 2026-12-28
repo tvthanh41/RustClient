@@ -166,3 +166,20 @@ Direct verification against `D:\Games\Volam\Client-2021-Offline-Original\data\{u
 2. **`BtnHelp` INI script (`ui.pak` `0x8bffef9a`):** `[BtnHelp]` (`_WndType=WndButton`, `185,5,17,17`, `CheckBox=1`) in `npc买卖界面.ini` (`0x8bffef9a`, 3418 B) is not dispatched in `KUiShop::WndProc`; it declares **`Script=Open("help", "Giao dịch với NPC")`** (TCVN3) directly in the INI.
 3. **`\settings\item\item_setting.ini` (`settings_c.pak` `0xdec1000d`, offset `10065460`, 402 B, NRV2B `0x20`, non-AES, GBK):** `[Repair]` keys (`NoDecRepair=2,1,148,1`, `IncRepair=2,1,149,1`, `IncRepair_1=2,0,1064,2`, `DestroyRepair=2,1,533,1`, `WaveRate=10`) are **consumable item tuples `(genre, detail, particular, count)` and boost fluctuation % for special repair modes (`C2S 0x26` sub `0x10`/`0x11`/`0x12`)**, **not** silver price multipliers for `KItem::GetRepairPrice` (`estimate_repair_price`).
 4. **Buy modal (`ui.pak` `0xcbdbe826`, 3205 B) coin vs copper widgets & overlaps:** `[TxtCoin]` (`107,44,13,0`, `$Text=99`, next to `[ImgCopper]` `94,45,12,12` `t铜币.spr`) is the **Copper** denomination field, **not** Xu/Coin. Coin/Xu (`entry.coin > 0`) uses `[ImgMoneySY]` (untyped `WndWindow`, `8,40,21,14`, `\UImage\表情符等\碎银.spr`, overlapping `[ImgGold]` `8,44,21,14`) and `[TxtMoneySY]` (`WndText`, `31,44,60,0`, overlapping `[TxtGold]` `30,44,31,0`, `[ImgSliver]` `62,45,19,12`, and `[TxtSilver]` `79,44,13,0`). Silver (`Gold`/`Silver`/`Copper`) and Coin (`MoneySY`) rows are mutually exclusive and must be toggled per `entry.coin > 0`.
+
+## Addendum (2026-12-28) — TASK-14-15-02: ItemLockOp sender API substitution
+
+- **Decision:** Use `GameSessionParityExt::queue_client_packet(ClientPacket::ItemLockOp(Box::new(pkt)))` in the `KUiItemLockOp` modal handlers instead of the deleted `GameSessionParityExt::send_item_lock_op` anchor.
+- **Alternatives considered:** (1) reintroduce a `send_item_lock_op` helper in `jx2-app`; (2) call the existing `queue_client_packet` API directly.
+- **Rationale:** `TASK-05-20-03` (`4474995a`) deleted `send_item_lock_op` when pruning duplicate `GameSession` wrappers; its body was exactly `self.queue_client_packet(ClientPacket::ItemLockOp(Box::new(pkt)))`, so calling it directly is behavior-identical and respects `Do NOT touch: crates/jx2-app/**`. `GameSessionParityExt` and `ClientPacket` are already imported in `crates/jx2-screens/src/host.rs`, and the call matches existing `jx2-screens` callers (e.g. `host/arena.rs:556`).
+
+## Addendum (2026-12-28) — TASK-14-15-02: Baseline sibling-test exceptions
+
+- **Decision:** Accept 5 pre-existing sibling-gate failures as documented baseline exceptions (reproduced identically on clean `main` `9e225683`), with direct `BtnUnlock`/`BtnClose` regression checks in `crates/jx2-screens/tests/item_lock_op_modal_tests.rs` compensating for the skipped `pak_skin_atlas_tests` F4 block.
+- **Alternatives considered:** (1) fix the unrelated baseline regressions inside `TASK-14-15-02`; (2) accept as documented exceptions with compensating coverage.
+- **Rationale:** `item_screens_tests` equipment right-click (`:1810`), `pak_skin_atlas_tests` `SelRole` roots (`:1051`), F3 `BtnClose` (`:2189`), Minimap `btnWorldMap` (`:3173`), and Chat `ChatRoom_Up` (`:4155`) are pre-existing `main` failures outside this task's diff (the first two were already accepted in `TASK-14-11-02`); `legacy_scr03_04_05` aborts at `:2189` before reaching the F4 lock-selector block. Fixing them here violates single-task scope. The 3 newer `main` click regressions (`:2189`, `:3173`, `:4155`) need separate tracking before Feature Review / full workspace gate.
+
+## Addendum (2026-12-28) — TASK-14-15-02 execution targets
+
+- The approved per-task branch is `feat/TASK-14-15-02`, created from `main`. This supersedes the historical feature branch in the task preflight.
+- `cargo metadata --format-version 1 --no-deps` and `crates/jx2-screens/Cargo.toml` identify `jx2-client` as a binary of package `jx2-screens`. Cargo rejected the package selector `-p jx2-client`. Use `cargo check -p jx2-screens --bin jx2-client` for this gate.

@@ -74,6 +74,8 @@ pub const SCRIPT_F3_CLOSE_ATTR2: &str = "__jx2_f3_close_attr2";
 pub const SCRIPT_F3_PET_ACTION_PREFIX: &str = "__jx2_f3_pet_action:";
 pub const SCRIPT_F3_MP_CREATE_TASK: &str = "__jx2_f3_mp_create_task";
 pub const SCRIPT_F3_MP_CHANGE_WORDS: &str = "__jx2_f3_mp_change_words";
+pub const SCRIPT_F3_FORCE_UNLOCK: &str = "OpenForceUnlock()";
+pub const SCRIPT_F3_ITEM_UNLOCKING: &str = "ItemUnlocking()";
 const SCRIPT_F3_TABS: [&str; 5] = [
     SCRIPT_F3_TAB_0,
     SCRIPT_F3_TAB_1,
@@ -91,6 +93,7 @@ pub const SCRIPT_F4_STALL: &str = "ItemF4Stall()";
 pub const SCRIPT_F4_LOCK: &str = "ItemF4Lock()";
 pub const SCRIPT_F4_LOCK_OP_CLOSE: &str = "ItemF4LockOpClose()";
 pub const SCRIPT_F4_LOCK_OP_UNLOCK: &str = "ItemF4LockOpUnlock()";
+pub const SCRIPT_F4_LOCK_OP_CONFIRM_UNLOCK: &str = "ConfirmUnlock()";
 pub const SCRIPT_F4_PASSWORD: &str = "ItemF4Password()";
 pub const SCRIPT_F4_EXT_CLOSE: &str = "ItemF4ExtClose()";
 pub const SCRIPT_F4_SEPARATE_ITEM: &str = "SeparateItem()";
@@ -845,12 +848,19 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
     if let Some(id) = screen.tree.find("CheckButton") {
         screen.set_button_checked(id, true);
     }
-    for name in [
+    set_widget_class_and_script(
+        screen,
         "BtnForceUnlock",
+        WndClass::WndButton,
+        Some(SCRIPT_F3_FORCE_UNLOCK),
+    );
+    set_widget_class_and_script(
+        screen,
         "BtnItemUnlocking",
-        "BtnAttribPointModifyOK",
-        "BtnAttribPointModifyCancel",
-    ] {
+        WndClass::WndButton,
+        Some(SCRIPT_F3_ITEM_UNLOCKING),
+    );
+    for name in ["BtnAttribPointModifyOK", "BtnAttribPointModifyCancel"] {
         set_widget_class_and_script(screen, name, WndClass::WndButton, None);
     }
     for name in ["AddAttrBtns", "DecAttrBtns"] {
@@ -879,8 +889,6 @@ pub fn bind_legacy_f3_widgets(screen: &mut OpenScreen, mut sprite_exists: impl F
         "TextAttrs2",
         "TxtCurLevelExp",
         "TxtNextLevelExp",
-        "BtnForceUnlock",
-        "BtnItemUnlocking",
     ] {
         hide_widget_by_name(screen, hidden);
     }
@@ -1217,7 +1225,15 @@ pub fn bind_legacy_f4_lock_op_widgets(screen: &mut OpenScreen, protection_enable
         WndClass::WndLabeledBtn,
         Some(SCRIPT_F4_LOCK_OP_UNLOCK),
     );
-    for name in ["BtnLock", "BtnViewLockItem", "BtnConfirmUnlock"] {
+    set_widget_class_and_script(
+        screen,
+        "BtnConfirmUnlock",
+        WndClass::WndLabeledBtn,
+        Some(SCRIPT_F4_LOCK_OP_CONFIRM_UNLOCK),
+    );
+    enable_widget_flags(screen, "BtnConfirmUnlock");
+    // TODO(FEAT-14-15-02): defer BtnLock (0x0 shipped rect) & BtnViewLockItem until cursor-click/U-2 verified.
+    for name in ["BtnLock", "BtnViewLockItem"] {
         set_widget_class_and_script(screen, name, WndClass::WndLabeledBtn, None);
         disable_widget_by_name(screen, name);
     }
