@@ -170,6 +170,7 @@ pub use ib_shop::{
     LEGACY_IB_OTHER_TYPE_HASH, LEGACY_IB_PREVIEW_HASH, LEGACY_IB_RESULT_HASH,
     LEGACY_IB_SILVER_HASH,
 };
+pub use meridian::prepare_meridian_pak_doc;
 pub use party::{LEGACY_PARTY_HUD_HASH, LEGACY_PARTY_PANEL_HASH, PARTY_HUD_TOOLTIP_DRAW_TAG};
 pub use player_interact::PLAYER_SOCIAL_MENU_DRAW_TAG;
 pub use quest_log::{
