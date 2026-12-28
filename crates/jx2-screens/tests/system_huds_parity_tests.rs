@@ -155,7 +155,7 @@ fn help_alerts_and_bounty_reject_fabricated_open_ui_and_route_doscript_or_gtask(
     h.now_ms += 16;
     h.host.tick(h.now_ms);
     let screens = h.host.shell().screens();
-    assert!(!screens.iter().any(|s| s.hash == 0x4A58_3731));
+    assert!(!screens.iter().any(|s| s.hash == 0xba19_49a7));
     assert!(!screens.iter().any(|s| s.hash == 0x9910_4a54));
     assert!(!screens.iter().any(|s| s.hash == 0xd89b_d846));
     assert!(!screens.iter().any(|s| s.hash == 0xe925_94e2));
@@ -172,7 +172,7 @@ fn help_alerts_and_bounty_reject_fabricated_open_ui_and_route_doscript_or_gtask(
         .shell()
         .screens()
         .iter()
-        .any(|s| s.hash == 0x4A58_3731));
+        .any(|s| s.hash == 0xba19_49a7));
 
     feed_world_s2c(
         &mut h.host,

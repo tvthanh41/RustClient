@@ -22,8 +22,7 @@ const VIEWPORT: (u32, u32) = (800, 600);
 
 const BOUNTY_PANEL_HASH: u32 = 0x4A58_3722;
 const LEGACY_DAILY_GUIDE_HASH: u32 = 0xe925_94e2;
-const HELP_PANEL_HASH: u32 = 0x4A58_3731;
-const LEGACY_HELPER2_HASH: u32 = 0x5d92_10a2;
+const LEGACY_HELPER2_HASH: u32 = 0xf8f5_17a8;
 const PARADE_ITEM_PANEL_HASH: u32 = 0x4A58_3703;
 const LEGACY_PARADE_ITEM_HASH: u32 = 0x6900_0935;
 const FRIENDS_PANEL_HASH: u32 = 0x4A58_3710;
@@ -91,6 +90,8 @@ fn test_host_with_interactive_bar_config(show_counter: bool) -> Option<ScreenHos
     prepare_legacy_interactive_bar_layout(&mut bar_doc);
     let mut docs = world_item_layouts();
     docs.push(bar_doc);
+    let ui = PakArchive::open(data_dir.join("ui.pak")).expect("ui.pak");
+    docs.push(jx2_ui::load_layout_from_pak(&ui, LEGACY_HELPER2_HASH).expect("detailed help"));
     let mut shell = DawnUiShell::new(
         LayoutLoader::from_docs(docs),
         (VIEWPORT.0 as i32, VIEWPORT.1 as i32),
@@ -345,7 +346,7 @@ fn interactive_bar_bnt_jiao_hu_10_opens_help_without_options_swallow() {
         host.shell()
             .screens()
             .iter()
-            .any(|s| s.hash == HELP_PANEL_HASH || s.hash == LEGACY_HELPER2_HASH),
+            .any(|s| s.hash == LEGACY_HELPER2_HASH),
         "clicking BntJiaoHu10 must open HelpUiState"
     );
 
@@ -361,7 +362,7 @@ fn interactive_bar_bnt_jiao_hu_10_opens_help_without_options_swallow() {
             .shell()
             .screens()
             .iter()
-            .any(|s| s.hash == HELP_PANEL_HASH || s.hash == LEGACY_HELPER2_HASH),
+            .any(|s| s.hash == LEGACY_HELPER2_HASH),
         "clicking BntJiaoHu10 again must toggle HelpUiState closed"
     );
 }
