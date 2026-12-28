@@ -982,8 +982,13 @@ fn resolve_hovered_panel_item(
     }
     if equip_shop_panel::is_equip_shop_hash(top_screen.hash) {
         let view = world.session.equip_shop_view();
-        let (good_id, key) =
-            equip_shop_panel::hovered_equip_shop_good(top_screen, &view, viewport, cursor)?;
+        let (good_id, key) = equip_shop_panel::hovered_equip_shop_good(
+            top_screen,
+            &view,
+            viewport,
+            cursor,
+            world.equip_shop_ui.scroll_offset,
+        )?;
         return Some((
             PanelItemHoverKey::EquipShop {
                 screen: top_screen.id,
@@ -13986,7 +13991,7 @@ impl ScreenHost {
                         shop::draw_sell_modal_overlay(screen, part, viewport, &world.shop_ui);
                     } else if shop::is_shop_repair_modal_hash(screen.hash) {
                         shop::draw_repair_modal_overlay(screen, part, viewport, &world.shop_ui);
-                    } else if equip_shop_panel::is_equip_shop_hash(screen.hash) {
+                    } else if screen.hash == equip_shop_panel::EQUIP_SHOP_PANEL_HASH {
                         if let Some(view) = equip_shop_view.as_ref() {
                             equip_shop_panel::draw_equip_shop_overlay(
                                 screen,

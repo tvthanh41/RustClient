@@ -7,7 +7,7 @@ use jx2_ui::{
     UiTextCmd, WidgetFlags, WidgetId, WndClass,
 };
 
-use crate::host::trade::{ensure_button_idle_frame, set_text_prop, widget_hit};
+use crate::host::trade::{ensure_button_idle_frame, set_text_prop, set_widget_visible, widget_hit};
 use crate::minimap::{reparent_unlinked_to_root, set_widget_button, strip_missing_sprites};
 use crate::role_select::{panel_clip_rect, prepend_panel_background};
 
@@ -90,6 +90,8 @@ $Label=Exchange\n";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EquipShopUiState {
+    pub scroll_offset: usize,
+    pub limit_route_only: bool,
     pub prev_is_open: bool,
     pub prev_shop_id: Option<u32>,
     pub selected_good_id: Option<u32>,
@@ -101,6 +103,8 @@ pub struct EquipShopUiState {
 impl Default for EquipShopUiState {
     fn default() -> Self {
         Self {
+            scroll_offset: 0,
+            limit_route_only: false,
             prev_is_open: false,
             prev_shop_id: None,
             selected_good_id: None,
@@ -113,13 +117,30 @@ impl Default for EquipShopUiState {
 
 impl EquipShopUiState {
     pub fn reset_selection(&mut self) {
+        self.scroll_offset = 0;
+        self.limit_route_only = false;
         self.selected_good_id = None;
         self.selected_exchange_id = None;
         self.count = 1;
         self.status_banner = None;
     }
 
+    fn exchange_selection(&mut self, view: &EquipShopView) -> EquipShopClickOutcome {
+        self.ensure_selection(view);
+        match (self.selected_good_id, self.selected_exchange_id) {
+            (Some(good_id), Some(exchange_id)) => EquipShopClickOutcome::Exchange {
+                good_id,
+                exchange_id,
+                count: self.count.clamp(1, SHOP_MAX_BUY_COUNT),
+            },
+            _ => EquipShopClickOutcome::Consumed,
+        }
+    }
+
     pub fn ensure_selection(&mut self, view: &EquipShopView) {
+        self.scroll_offset = self
+            .scroll_offset
+            .min(view.page_goods.len().saturating_sub(LEGACY_VISIBLE_ROWS));
         let prev_good = self.selected_good_id;
         let selected_good = self
             .selected_good_id
@@ -163,6 +184,33 @@ pub fn equip_shop_panel_layout() -> LayoutDoc {
     parse_layout(EQUIP_SHOP_PANEL_INI, EQUIP_SHOP_PANEL_HASH)
 }
 
+/// Visible row slots inside `listData` (`17,52,530,355`) using `listData_ElemInfo` (`4,2,513,50`).
+pub const LEGACY_VISIBLE_ROWS: usize = 7;
+const LEGACY_TEXT_WIDGETS: &[&str] = &["txtTitle", "txtLimitRoute", "txtTips1", "txtTips2"];
+const LEGACY_BUTTON_WIDGETS: &[&str] = &[
+    "btnClose",
+    "btnHelp",
+    "btnLimitRoute",
+    "listData_btnUp",
+    "listData_btnDown",
+];
+const LEGACY_HIDDEN_PREFIXES: &[&str] = &[
+    "listData_ElemInfo",
+    "listData_AwardItem_",
+    "listData_CostItem_",
+    "listData_CostMoney_",
+    "listData_txtLimitDesc",
+    "listData_txtTimesDesc",
+    "listData_ExchangeFlag_",
+    "listData_listExchangeMode",
+    "listData_Color",
+    "StringTable",
+];
+
+fn legacy_row_name(idx: usize) -> String {
+    format!("listData_Row{idx}")
+}
+
 pub fn prepare_legacy_equip_shop_layout(layout: &LayoutDoc) -> LayoutDoc {
     let mut doc = layout.clone();
     doc.hash = LEGACY_EQUIP_SHOP_HASH;
@@ -171,11 +219,75 @@ pub fn prepare_legacy_equip_shop_layout(layout: &LayoutDoc) -> LayoutDoc {
         .first()
         .map(|s| s.name.to_string())
         .unwrap_or_else(|| "Main".to_owned());
+    let list_idx = doc
+        .sections
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case("listData"));
+    let scroll_idx = doc
+        .sections
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case("listData_scrollList"));
+    if let Some(lidx) = list_idx {
+        for sec in &mut doc.sections {
+            if !(sec.parent_index.is_none() || sec.implicit_parent) {
+                continue;
+            }
+            if sec.name.eq_ignore_ascii_case("listData_scrollList_Btn") {
+                sec.parent_index = scroll_idx.or(list_idx);
+                sec.implicit_parent = false;
+            } else if sec.name.starts_with("listData_")
+                && !sec.name.eq_ignore_ascii_case("listData_Color")
+            {
+                sec.parent_index = Some(lidx);
+                sec.implicit_parent = false;
+            }
+        }
+    }
     reparent_unlinked_to_root(&mut doc, &root_name);
+    let (elem_x, elem_y, elem_h) = doc
+        .sections
+        .iter()
+        .find(|s| s.name.eq_ignore_ascii_case("listData_ElemInfo"))
+        .map(|s| {
+            (
+                s.get_i32("Left").unwrap_or(4),
+                s.get_i32("Top").unwrap_or(2),
+                s.get_i32("Height").unwrap_or(50).max(20),
+            )
+        })
+        .unwrap_or((4, 2, 50));
     for sec in &mut doc.sections {
-        if sec.name.eq_ignore_ascii_case("TxtTitle") || sec.name.eq_ignore_ascii_case("WndTitle") {
+        if sec.name.eq_ignore_ascii_case("txtTitle") {
             sec.class = WndClass::WndText;
             sec.explicit.insert("._WndType", RawValue::text("WndText"));
+            // Shipped `黑店.ini` sets `Width=0, Height=0` on `txtTitle` `(200,12)`; size left of `btnHelp` `(510,5)`.
+            if sec.get_i32("Width").unwrap_or(0) <= 0 {
+                sec.explicit.insert("Width", RawValue::text("280"));
+                if let Some(res) = &mut sec.resolved {
+                    res.insert("Width", RawValue::text("280"));
+                }
+            }
+            if sec.get_i32("Height").unwrap_or(0) <= 0 {
+                sec.explicit.insert("Height", RawValue::text("22"));
+                if let Some(res) = &mut sec.resolved {
+                    res.insert("Height", RawValue::text("22"));
+                }
+            }
+        }
+    }
+    if let Some(lidx) = list_idx {
+        for row_idx in 0..LEGACY_VISIBLE_ROWS {
+            let top = elem_y + (row_idx as i32) * elem_h;
+            let ini = format!(
+                "[{}]\n._WndType=WndText\nLeft={elem_x}\nTop={top}\nWidth=504\nHeight={}\nFont=12\nColor=235,240,248\n$Text=\n",
+                legacy_row_name(row_idx),
+                (elem_h - 2).max(16)
+            );
+            if let Some(mut sec) = parse_layout(ini.as_bytes(), 0).sections.into_iter().next() {
+                sec.parent_index = Some(lidx);
+                sec.implicit_parent = false;
+                doc.sections.push(sec);
+            }
         }
     }
     doc
@@ -208,17 +320,22 @@ pub fn bind_legacy_equip_shop_widgets(
         }
         w.flags.remove(WidgetFlags::DUMMY);
     }
-    for name in TITLE_WIDGET_NAMES {
+    for name in LEGACY_TEXT_WIDGETS.iter().chain(TITLE_WIDGET_NAMES) {
         if let Some(id) = screen.tree.find(name) {
             if let Some(w) = screen.tree.widget_mut(id) {
                 w.class = WndClass::WndText;
-                w.flags
-                    .remove(WidgetFlags::HIDDEN | WidgetFlags::DUMMY | WidgetFlags::INTERACTIVE);
+                w.flags.remove(
+                    WidgetFlags::HIDDEN
+                        | WidgetFlags::DUMMY
+                        | WidgetFlags::INTERACTIVE
+                        | WidgetFlags::DISABLED,
+                );
             }
         }
     }
-    for name in CLOSE_BTN_NAMES
+    for name in LEGACY_BUTTON_WIDGETS
         .iter()
+        .chain(CLOSE_BTN_NAMES)
         .chain(PREV_BTN_NAMES)
         .chain(NEXT_BTN_NAMES)
         .chain(EXCHANGE_BTN_NAMES)
@@ -228,6 +345,28 @@ pub fn bind_legacy_equip_shop_widgets(
         if screen.tree.find(name).is_some() {
             set_widget_button(screen, name, None);
             ensure_button_idle_frame(screen, name);
+        }
+    }
+    if screen.hash == LEGACY_EQUIP_SHOP_HASH {
+        for parent in [Some(screen.root), screen.tree.find("listData")]
+            .into_iter()
+            .flatten()
+        {
+            let templates: Vec<_> = screen
+                .tree
+                .children(parent)
+                .filter(|w| {
+                    LEGACY_HIDDEN_PREFIXES
+                        .iter()
+                        .any(|prefix| w.name.starts_with(prefix))
+                })
+                .map(|w| w.id)
+                .collect();
+            for id in templates {
+                if let Some(w) = screen.tree.widget_mut(id) {
+                    w.flags.insert(WidgetFlags::HIDDEN);
+                }
+            }
         }
     }
     strip_missing_sprites(screen, sprite_exists);
@@ -249,8 +388,40 @@ pub fn sync_equip_shop_widgets(
             continue;
         }
         for name in TITLE_WIDGET_NAMES {
-            if screen.tree.find(name).is_some() {
-                set_text_prop(screen, name, &title);
+            set_text_prop(screen, name, &title);
+        }
+        if screen.hash == LEGACY_EQUIP_SHOP_HASH {
+            if let Some(button) = screen
+                .tree
+                .find("btnLimitRoute")
+                .and_then(|id| screen.tree.widget_mut(id))
+            {
+                button.props.insert(
+                    "Check",
+                    RawValue::text(if ui.limit_route_only { "1" } else { "0" }),
+                );
+            }
+            for row_idx in 0..LEGACY_VISIBLE_ROWS {
+                let row_name = legacy_row_name(row_idx);
+                if let Some(good) = view.page_goods.get(ui.scroll_offset + row_idx) {
+                    set_widget_visible(screen, &row_name, true);
+                    set_text_prop(screen, &row_name, &good.title);
+                    if let Some(row) = screen
+                        .tree
+                        .find(&row_name)
+                        .and_then(|id| screen.tree.widget_mut(id))
+                    {
+                        let color = if ui.selected_good_id == Some(good.good_id) {
+                            "255,232,128"
+                        } else {
+                            "235,240,248"
+                        };
+                        row.props.insert("Color", RawValue::text(color));
+                    }
+                } else {
+                    set_widget_visible(screen, &row_name, false);
+                    set_text_prop(screen, &row_name, "");
+                }
             }
         }
     }
@@ -390,6 +561,53 @@ pub fn handle_equip_shop_click(
         return None;
     }
     let screen = topmost_equip_shop(shell, cursor)?;
+    if screen.hash == LEGACY_EQUIP_SHOP_HASH {
+        let root = screen.tree.widget(screen.root)?;
+        if !root.absolute.contains(cursor) {
+            return None;
+        }
+        if widget_hit(screen, "btnClose", cursor) {
+            return Some(EquipShopClickOutcome::ClosePanel);
+        }
+        if widget_hit(screen, "btnHelp", cursor) {
+            return Some(EquipShopClickOutcome::Consumed);
+        }
+        if widget_hit(screen, "btnLimitRoute", cursor) {
+            ui.limit_route_only = !ui.limit_route_only;
+            return Some(EquipShopClickOutcome::Consumed);
+        }
+        if widget_hit(screen, "listData_btnUp", cursor) {
+            if ui.scroll_offset == 0 {
+                return Some(EquipShopClickOutcome::PrevPage);
+            }
+            ui.scroll_offset -= 1;
+            return Some(EquipShopClickOutcome::Consumed);
+        }
+        if widget_hit(screen, "listData_btnDown", cursor) {
+            if ui.scroll_offset >= view.page_goods.len().saturating_sub(LEGACY_VISIBLE_ROWS) {
+                return Some(EquipShopClickOutcome::NextPage);
+            }
+            ui.scroll_offset += 1;
+            return Some(EquipShopClickOutcome::Consumed);
+        }
+        for row_idx in 0..LEGACY_VISIBLE_ROWS {
+            if !widget_hit(screen, &legacy_row_name(row_idx), cursor) {
+                continue;
+            }
+            let Some(good) = view.page_goods.get(ui.scroll_offset + row_idx) else {
+                return Some(EquipShopClickOutcome::Consumed);
+            };
+            if ui.selected_good_id == Some(good.good_id) {
+                return Some(ui.exchange_selection(view));
+            }
+            ui.selected_good_id = Some(good.good_id);
+            ui.selected_exchange_id = good.exchanges.first().map(|e| e.exchange_id);
+            ui.count = 1;
+            ui.status_banner = None;
+            return Some(EquipShopClickOutcome::SelectGood(good.good_id));
+        }
+        return Some(EquipShopClickOutcome::Consumed);
+    }
     let geom = panel_geometry(screen)?;
     if !geom.panel_rect.contains(cursor) {
         return None;
@@ -439,15 +657,7 @@ pub fn handle_equip_shop_click(
         .any(|name| widget_hit(screen, name, cursor))
         || geom.exchange_rect.contains(cursor)
     {
-        ui.ensure_selection(view);
-        if let (Some(good_id), Some(exchange_id)) = (ui.selected_good_id, ui.selected_exchange_id) {
-            return Some(EquipShopClickOutcome::Exchange {
-                good_id,
-                exchange_id,
-                count: ui.count.clamp(1, SHOP_MAX_BUY_COUNT),
-            });
-        }
-        return Some(EquipShopClickOutcome::Consumed);
+        return Some(ui.exchange_selection(view));
     }
 
     if geom.list_rect.contains(cursor) {
@@ -493,6 +703,7 @@ pub(crate) fn hovered_equip_shop_good(
     view: &EquipShopView,
     viewport: (i32, i32),
     cursor: PointI,
+    scroll_offset: usize,
 ) -> Option<(u32, jx2_item::ItemKey)> {
     let root = screen.tree.widget(screen.root)?;
     if root.flags.contains(WidgetFlags::HIDDEN) {
@@ -504,6 +715,15 @@ pub(crate) fn hovered_equip_shop_good(
         .intersect(&root.clip)
         .intersect(&viewport_rect);
     if clip.is_empty() || !clip.contains(cursor) {
+        return None;
+    }
+    if screen.hash == LEGACY_EQUIP_SHOP_HASH {
+        for row_idx in 0..LEGACY_VISIBLE_ROWS {
+            if widget_hit(screen, &legacy_row_name(row_idx), cursor) {
+                let good = view.page_goods.get(scroll_offset + row_idx)?;
+                return good.award_item.map(|s| (good.good_id, s.item_key()));
+            }
+        }
         return None;
     }
     let geom = panel_geometry(screen)?;
@@ -537,6 +757,9 @@ pub fn draw_equip_shop_overlay(
     view: &EquipShopView,
     ui: &EquipShopUiState,
 ) {
+    if screen.hash == LEGACY_EQUIP_SHOP_HASH {
+        return;
+    }
     prepend_panel_background(
         screen,
         part,
@@ -802,6 +1025,107 @@ mod tests {
             page_goods: vec![mk_good(101, "Sword"), mk_good(102, "Helm")],
             all_goods: Vec::new(),
         }
+    }
+
+    #[test]
+    fn legacy_equip_shop_emits_zero_synthetic_overlay_commands_and_handles_scroll_and_route_filter()
+    {
+        use EquipShopClickOutcome::*;
+        let mut ini = String::new();
+        for (name, left, top, width, height) in [
+            ("Main", 100, 70, 560, 435),
+            ("txtTitle", 200, 12, 0, 0),
+            ("btnClose", 535, 5, 24, 24),
+            ("btnLimitRoute", 330, 411, 15, 15),
+            ("listData", 17, 52, 530, 355),
+            ("listData_ElemInfo", 4, 2, 513, 50),
+            ("listData_btnUp", 513, 0, 15, 15),
+            ("listData_btnDown", 513, 341, 15, 15),
+        ] {
+            ini.push_str(&format!("[{name}]\n._WndType=WndWindow\nLeft={left}\nTop={top}\nWidth={width}\nHeight={height}\n"));
+        }
+        let layout =
+            prepare_legacy_equip_shop_layout(&parse_layout(ini.as_bytes(), LEGACY_EQUIP_SHOP_HASH));
+        let mut shell = DawnUiShell::new(
+            LayoutLoader::from_docs(vec![layout]),
+            (800, 600),
+            Box::new(MemoryClipboard::default()),
+        );
+        assert!(shell.open(LEGACY_EQUIP_SHOP_HASH));
+        bind_legacy_equip_shop_widgets(shell.screens_mut().last_mut().unwrap(), |_| true);
+        let mut view = sample_view();
+        view.page_size = 9;
+        for good_id in 103..=109 {
+            view.page_goods.push(EquipShopGoodView {
+                good_id,
+                title: format!("Good {good_id}"),
+                ..view.page_goods[0].clone()
+            });
+        }
+        let award = jx2_item::EquipShopItemSpec {
+            genre: 1,
+            detail: 2,
+            particular: 3,
+            count: 1,
+        };
+        view.page_goods[1].award_item = Some(award);
+        let mut ui = EquipShopUiState::default();
+        sync_equip_shop_widgets(&mut shell, &view, &mut ui);
+        let screen = shell.screens().last().unwrap();
+        let mut dl = DrawList::default();
+        draw_equip_shop_overlay(screen, &mut dl, (800, 600), &view, &ui);
+        assert!(dl.items.is_empty());
+        let up = PointI::new(637, 129);
+        let down = PointI::new(637, 470);
+        assert_eq!(
+            handle_equip_shop_click(&shell, &view, PointI::new(437, 488), &mut ui),
+            Some(Consumed)
+        );
+        assert!(ui.limit_route_only);
+        assert_eq!(
+            handle_equip_shop_click(&shell, &view, down, &mut ui),
+            Some(Consumed)
+        );
+        assert_eq!(ui.scroll_offset, 1);
+        sync_equip_shop_widgets(&mut shell, &view, &mut ui);
+        let screen = shell.screens().last().unwrap();
+        let widget = |name: &str| screen.tree.widget(screen.tree.find(name).unwrap()).unwrap();
+        assert_eq!(widget("btnLimitRoute").props.get_i32("Check"), Some(1));
+        assert_eq!(
+            widget("listData_Row0").props.get_bytes("$Text"),
+            Some(&b"Helm"[..])
+        );
+        let row = PointI::new(130, 140);
+        assert_eq!(
+            hovered_equip_shop_good(screen, &view, (800, 600), row, ui.scroll_offset),
+            Some((102, award.item_key()))
+        );
+        assert_eq!(
+            handle_equip_shop_click(&shell, &view, row, &mut ui),
+            Some(SelectGood(102))
+        );
+        assert_eq!(
+            handle_equip_shop_click(&shell, &view, up, &mut ui),
+            Some(Consumed)
+        );
+        assert_eq!(ui.scroll_offset, 0);
+        assert_eq!(
+            handle_equip_shop_click(&shell, &view, up, &mut ui),
+            Some(PrevPage)
+        );
+        ui.scroll_offset = 2;
+        assert_eq!(
+            handle_equip_shop_click(&shell, &view, down, &mut ui),
+            Some(NextPage)
+        );
+        view.page_goods.clear();
+        sync_equip_shop_widgets(&mut shell, &view, &mut ui);
+        assert_eq!(ui.scroll_offset, 0);
+        assert!(!widget_hit(
+            shell.screens().last().unwrap(),
+            "listData_Row0",
+            row
+        ));
     }
 
     #[test]
