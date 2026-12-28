@@ -1,6 +1,6 @@
 ---
 name: auto-task-runner-v4
-description: Autonomously executes a module's tasks and sub-tasks using isolated Swarm workers pinned to exact models, with GPT/DeepSeek executors instead of Hydrogen. Each task's declared `Complexity` field selects the worker model (Low -> DeepSeek V4.1 Flash - High, Medium -> GPT-6.2-Sol - Medium, High -> GPT-6.3-Astra - Medium, "do not assign to Hydrogen" -> Neon - High); Neon - High also performs requirement clarification and code review, with immediate tier escalation of bug fixes on medium/high/critical review findings. Guarantees exact model routing and minimizes token consumption. Trigger when the user asks to complete or run tasks for a specific item or module using v4 / GPT executors / `auto-task-runner-v4` (e.g., "run item 11-07 with v4").
+description: Autonomously executes a module's tasks and sub-tasks using isolated Swarm workers pinned to exact models, with GPT/DeepSeek executors instead of Hydrogen. Each task's declared `Complexity` field selects the worker model (Low -> DeepSeek V4.1 Flash - High, Medium -> GPT-6.2-Sol - Medium, High -> GPT-6.3-Astra - Medium, "do not assign to Hydrogen" -> gemini-pro-orchestrator-neon); gemini-pro-orchestrator-neon also performs requirement clarification and code review, with immediate tier escalation of bug fixes on medium/high/critical review findings. Guarantees exact model routing and minimizes token consumption. Trigger when the user asks to complete or run tasks for a specific item or module using v4 / GPT executors / `auto-task-runner-v4` (e.g., "run item 11-07 with v4").
 ---
 
 # Autonomous Task Runner v4 (Swarm Exact-Model Protocol — GPT/DeepSeek Executors)
@@ -19,7 +19,7 @@ Before spawning any worker, run the following startup sequence:
 
 | Logical Role | Target Model | Tier | Responsibilities |
 | :--- | :--- | :--- | :--- |
-| **Neon - High** | Exact match for Neon (High) | — | Step 1 (Implementation of tasks marked "do not assign to Hydrogen"), Step 2 (Clarification), Step 3 (Code Review), Step 4 (Fixes for Neon-assigned tasks) |
+| **gemini-pro-orchestrator-neon** | Exact match for `gemini-pro-orchestrator-neon` | — | Step 1 (Implementation of tasks marked "do not assign to Hydrogen"), Step 2 (Clarification), Step 3 (Code Review), Step 4 (Fixes for Neon-assigned tasks) |
 | **Astra - Medium** | Exact match for GPT-6.3-Astra (Medium) | 3 | Step 1 (High-complexity Implementation), Step 4 (High-complexity Fixes, plus escalation target for lower tiers) |
 | **Sol - High** | Exact match for GPT-6.2-Sol (Medium) | 2 | Step 1 (Medium-complexity Implementation), Step 4 (Medium-complexity Fixes until escalated, plus escalation target for Tier 1) |
 | **DeepSeek Flash - High** | Exact match for DeepSeek V4.1 Flash (High) | 1 | Step 1 (Low-complexity Implementation), Step 4 (`LOW`-severity Fixes only, until escalated) |
@@ -59,7 +59,7 @@ Every task document declares its complexity in its header (`- **Complexity:** ..
 
 | Declared `Complexity` field | Assigned worker model |
 | :--- | :--- |
-| Contains `do not assign to Hydrogen` (e.g., `[RE — Neon High] *(Evidence / binary RE only; do not assign to Hydrogen)*`) | `<Neon - High>` |
+| Contains `do not assign to Hydrogen` (e.g., `[RE — Neon High] *(Evidence / binary RE only; do not assign to Hydrogen)*`) | `<gemini-pro-orchestrator-neon>` |
 | Level `Low` (e.g., `[Complexity: Low]`, `` `[Complexity: Low]` (`Neon - Low`) ``) | `<DeepSeek Flash - High>` (Tier 1) |
 | Level `Medium` (e.g., `[Complexity: Medium]`, `Medium`, `` `[Complexity: Medium]` (`Hydrogen - Medium`) ``) | `<Sol - Medium>` (Tier 2) |
 | Level `High` (e.g., `[Complexity: High]`, `High`, `` `High` (`Neon`) ``) | `<Astra - Medium>` (Tier 3) |
@@ -80,24 +80,24 @@ For each pending sub-task `<n>`, execute the following state machine:
 - **Instruction to Executor:** Implement the sub-task cleanly and run **scoped** verification checks only (per `docs/ENGINEERING_QUALITY_GATE.md` §8): unit tests (`cargo test -p <crate> --lib`), affected integration test targets (`cargo test -p <crate> --test <target>`) for every modified module/subject (including sibling targets covering touched modules and affected downstream crates if a public API changed), scoped `cargo clippy -p <crate> --lib --test <target>... -- -D warnings`, and `cargo fmt -p <crate> -- --check`. Do **not** run `cargo test --workspace` or `cargo clippy --workspace --all-targets` (even if an older task doc lists them, unless the ticket explicitly touches workspace-wide infrastructure). If any requirement is ambiguous or missing, stop immediately without guessing and reply to `@coordinator` with a structured list of questions tagged `STATUS: NEEDS_CLARIFICATION`. Otherwise, complete the changes and reply to `@coordinator` with `STATUS: COMPLETED`, modified file paths, and verification results.
 - **Cleanup:** Once the worker replies, call `swarm(action="kill", name="exec-<n>")`.
 
-### Step 2: Requirement Clarification (`Neon - High`) — *Conditional*
+### Step 2: Requirement Clarification (`gemini-pro-orchestrator-neon`) — *Conditional*
 - **Trigger:** Executor returns `STATUS: NEEDS_CLARIFICATION`.
-- **Action:** Spawn `swarm(action="add", name="clarify-<n>", model=<Neon - High>, workspace="inherit", brief=...)`.
+- **Action:** Spawn `swarm(action="add", name="clarify-<n>", model=<gemini-pro-orchestrator-neon>, workspace="inherit", brief=...)`.
 - **Brief Payload:** The executor's specific questions + file paths to the relevant feature spec, evidence files, or architecture docs.
 - **Instruction to Clarifier:** Read-only (do **not** edit files). Answer the questions concisely based strictly on the project specifications and reply to `@coordinator`. If the specifications cannot answer a question, say so explicitly instead of guessing.
-- **Cleanup & Resume:** Call `swarm(action="kill", name="clarify-<n>")`. If any question remains unanswerable from the specifications, **STOP** and ask the user. Otherwise spawn a **fresh** executor `swarm(action="add", name="exec-<n>-r", model=<assigned model>, workspace="inherit", brief=...)` with the original sub-task payload plus Neon's answers to complete Step 1, and `kill` it upon completion.
+- **Cleanup & Resume:** Call `swarm(action="kill", name="clarify-<n>")`. If any question remains unanswerable from the specifications, **STOP** and ask the user. Otherwise spawn a **fresh** executor `swarm(action="add", name="exec-<n>-r", model=<assigned model>, workspace="inherit", brief=...)` with the original sub-task payload plus `gemini-pro-orchestrator-neon`'s answers to complete Step 1, and `kill` it upon completion.
 
-### Step 3: Code Review (`Neon - High`)
+### Step 3: Code Review (`gemini-pro-orchestrator-neon`)
 - **Trigger:** Executor (or fix worker) returns `STATUS: COMPLETED`. Track review iteration `<i>` starting at `1`.
-- **Action:** Spawn `swarm(action="add", name="review-<n>-<i>", model=<Neon - High>, workspace="inherit", brief=...)`. The reviewer is always a fresh worker, even when the executor was also `Neon - High`.
+- **Action:** Spawn `swarm(action="add", name="review-<n>-<i>", model=<gemini-pro-orchestrator-neon>, workspace="inherit", brief=...)`. The reviewer is always a fresh worker, even when the executor was also `gemini-pro-orchestrator-neon`.
 - **Brief Payload:** Sub-task acceptance criteria, list of modified files, executor's verification output, and pointer to `docs/03_REVIEW_PROCESS.md` & `docs/ENGINEERING_QUALITY_GATE.md` (if present in the repo).
 - **Instruction to Reviewer:** Read-only (do **not** modify source files). Inspect `git diff` and the modified files for bugs, edge cases, missing callers/wiring, adherence to acceptance criteria, and **verification scope completeness** (confirm every modified module, sibling test target, and downstream public-API consumer was tested; do **not** run `cargo test --workspace`). Reply to `@coordinator` with strictly `STATUS: APPROVED` or `STATUS: CHANGES_REQUESTED`. When returning `STATUS: CHANGES_REQUESTED`, include `MAX_SEVERITY: CRITICAL | HIGH | MEDIUM | LOW` and an itemized list of issues/bugs with each item tagged by severity (`[CRITICAL]`, `[HIGH]`, `[MEDIUM]`, or `[LOW]`).
 - **Cleanup:** Once the verdict is received, call `swarm(action="kill", name="review-<n>-<i>")`.
 
-### Step 4: Bug Fix Loop (assigned worker model <-> `Neon - High` reviewer)
+### Step 4: Bug Fix Loop (assigned worker model <-> `gemini-pro-orchestrator-neon` reviewer)
 - **Trigger:** Reviewer returns `STATUS: CHANGES_REQUESTED`.
 - **Fix Model:** By default, fixes use the sub-task's assigned worker model:
-  - `Neon - High` tasks: always fixed by `<Neon - High>` (never reassigned to a GPT/DeepSeek model; no escalation applies).
+  - `gemini-pro-orchestrator-neon` tasks: always fixed by `<gemini-pro-orchestrator-neon>` (never reassigned to a GPT/DeepSeek model; no escalation applies).
   - `Astra - Medium` (Tier 3) tasks: always fixed by `<Astra - Medium>` (top executor tier; no further escalation).
   - `Sol - Medium` (Tier 2) tasks: fixed by `<Sol - Medium>` unless escalated per the rules below.
   - `DeepSeek Flash - High` (Tier 1) tasks: fixed by `<DeepSeek Flash - High>` unless escalated per the rules below.
