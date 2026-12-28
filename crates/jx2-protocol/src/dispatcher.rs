@@ -1,5 +1,9 @@
 use bytes::Bytes;
 
+use crate::c2s_remaining::{
+    C2sAgentRequire, C2sDynChannelMsg, C2sFightTeamNotify, C2sFriendRelation, C2sGetNewbieGift,
+    C2sQueryPlayerPos, C2sRollAItem, C2sSyncCompList, C2sSyncRequire, C2sWantedBossHandler,
+};
 use crate::chat::{
     C2sExtendChat, C2sNewTongHandler, C2sTongChatSend, S2cChatChannel, S2cDynChannelSync,
     S2cNewTongHandler, S2cTongBaseRefresh,
@@ -550,6 +554,16 @@ pub enum ClientPacket {
         answer_index: u8,
         param2: u16,
     },
+    SyncCompList(C2sSyncCompList),
+    DynChannelMsg(C2sDynChannelMsg),
+    RollAItem(C2sRollAItem),
+    QueryPlayerPos(C2sQueryPlayerPos),
+    GetNewbieGift(C2sGetNewbieGift),
+    SyncRequire(C2sSyncRequire),
+    AgentRequire(C2sAgentRequire),
+    FightTeamNotify(C2sFightTeamNotify),
+    WantedBossHandler(C2sWantedBossHandler),
+    FriendRelation(Box<C2sFriendRelation>),
     /// Gói tin dự phòng cho các opcode chưa có parser chuyên biệt
     RawUnknown {
         opcode: u8,
@@ -625,6 +639,16 @@ impl ClientPacket {
             Self::DisassembleLeftPearl(p) => p.opcode(),
             Self::ActCdkGetAward(p) => p.opcode(),
             Self::ActiveCode(p) => p.opcode(),
+            Self::SyncCompList(pkt) => pkt.opcode(),
+            Self::DynChannelMsg(pkt) => pkt.opcode(),
+            Self::RollAItem(pkt) => pkt.opcode(),
+            Self::QueryPlayerPos(pkt) => pkt.opcode(),
+            Self::GetNewbieGift(pkt) => pkt.opcode(),
+            Self::SyncRequire(pkt) => pkt.opcode(),
+            Self::AgentRequire(pkt) => pkt.opcode(),
+            Self::FightTeamNotify(pkt) => pkt.opcode(),
+            Self::WantedBossHandler(pkt) => pkt.opcode(),
+            Self::FriendRelation(pkt) => pkt.opcode(),
             Self::C2sGamePlugAnti { .. } => C2sOpcode::GamePlugAnti as u8,
             Self::RawUnknown { opcode, .. } => *opcode,
         }
@@ -705,6 +729,16 @@ impl EncodePacket for ClientPacket {
             Self::DisassembleLeftPearl(p) => p.encode(writer),
             Self::ActCdkGetAward(p) => p.encode(writer),
             Self::ActiveCode(p) => p.encode(writer),
+            Self::SyncCompList(pkt) => pkt.encode(writer),
+            Self::DynChannelMsg(pkt) => pkt.encode(writer),
+            Self::RollAItem(pkt) => pkt.encode(writer),
+            Self::QueryPlayerPos(pkt) => pkt.encode(writer),
+            Self::GetNewbieGift(pkt) => pkt.encode(writer),
+            Self::SyncRequire(pkt) => pkt.encode(writer),
+            Self::AgentRequire(pkt) => pkt.encode(writer),
+            Self::FightTeamNotify(pkt) => pkt.encode(writer),
+            Self::WantedBossHandler(pkt) => pkt.encode(writer),
+            Self::FriendRelation(pkt) => pkt.encode(writer),
             Self::C2sGamePlugAnti {
                 param0,
                 answer_index,
@@ -1300,6 +1334,36 @@ impl ProtocolDispatcher {
             Ok(C2sOpcode::RandomTaskCallBack) => {
                 C2sRandomTaskCallBack::decode(&mut reader).map(ClientPacket::RandomTaskCallBack)
             }
+            Ok(C2sOpcode::SyncCompList) => {
+                C2sSyncCompList::decode(&mut reader).map(ClientPacket::SyncCompList)
+            }
+            Ok(C2sOpcode::DynChannelMsg) => {
+                C2sDynChannelMsg::decode(&mut reader).map(ClientPacket::DynChannelMsg)
+            }
+            Ok(C2sOpcode::RollAItem) => {
+                C2sRollAItem::decode(&mut reader).map(ClientPacket::RollAItem)
+            }
+            Ok(C2sOpcode::QueryPlayerPos) => {
+                C2sQueryPlayerPos::decode(&mut reader).map(ClientPacket::QueryPlayerPos)
+            }
+            Ok(C2sOpcode::GetNewbieGift) => {
+                C2sGetNewbieGift::decode(&mut reader).map(ClientPacket::GetNewbieGift)
+            }
+            Ok(C2sOpcode::SyncRequire) => {
+                C2sSyncRequire::decode(&mut reader).map(ClientPacket::SyncRequire)
+            }
+            Ok(C2sOpcode::AgentRequire) => {
+                C2sAgentRequire::decode(&mut reader).map(ClientPacket::AgentRequire)
+            }
+            Ok(C2sOpcode::FightTeamNotify) => {
+                C2sFightTeamNotify::decode(&mut reader).map(ClientPacket::FightTeamNotify)
+            }
+            Ok(C2sOpcode::WantedBossHandler) => {
+                C2sWantedBossHandler::decode(&mut reader).map(ClientPacket::WantedBossHandler)
+            }
+            Ok(C2sOpcode::FriendRelation) => C2sFriendRelation::decode(&mut reader)
+                .map(Box::new)
+                .map(ClientPacket::FriendRelation),
             Ok(C2sOpcode::GamePlugAnti) => {
                 let _opcode = reader.read_u8()?;
                 let w_len = reader.read_u16_le()?;

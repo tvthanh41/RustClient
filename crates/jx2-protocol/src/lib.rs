@@ -6,6 +6,7 @@
 //! và các cấu trúc dữ liệu gói tin `#pragma pack(1)`.
 
 pub mod bishop;
+pub mod c2s_remaining;
 pub mod chat;
 pub mod codec;
 pub mod combat;
@@ -42,6 +43,10 @@ pub use bishop::{
     BISHOP_ROLE_ENTRY_SIZE, BISHOP_ROLE_FLAG_FROZEN, BISHOP_ROLE_FLAG_PENDING_DELETE,
     BISHOP_ROLE_LIST_HEADER_SIZE, BISHOP_ROLE_NAME_SIZE, BISHOP_S2C_DYNAMIC_PASSWORD,
     ROUTE_NAMES_VI,
+};
+pub use c2s_remaining::{
+    C2sAgentRequire, C2sDynChannelMsg, C2sFightTeamNotify, C2sFriendRelation, C2sGetNewbieGift,
+    C2sQueryPlayerPos, C2sRollAItem, C2sSyncCompList, C2sSyncRequire, C2sWantedBossHandler,
 };
 pub use chat::{
     C2sExtendChat, C2sNewTongHandler, C2sTongChatSend, C2sTongCreatePayload, C2sTongSub0bPayload,

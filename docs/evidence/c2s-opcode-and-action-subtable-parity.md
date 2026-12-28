@@ -284,3 +284,9 @@ Direct `objdump -d -M intel` verification on canonical `z_unpacked.exe` (`SHA-25
   - `sub 0x00` (`0x00418e7c..0x00418efd`): `[0x72, wLen:u32_le(11 + name_len), 0x00, param:u32_le(0), name_len:u8, name[name_len], 0x00]` (total `12 + name_len` B; `+0x05 = 0x00`, `+0x06..+0x0a = 0u32`, `+0x0a = strlen(name)`, `+0x0b.. = memcpy(name, len + 1)`).
   - `sub 0x01` (`0x00418fa8..0x0041902f`): `[0x72, wLen:u32_le(11 + name_len), 0x01, reply_flag:u32_le, name_len:u8, name[name_len], 0x00]` (total `12 + name_len` B; `+0x06..+0x0a = (arg != 0 ? 1 : 2)` via `neg eax; sbb eax, eax; add eax, 2`).
   - `sub 0x0d` (`0x0041983c..0x0041988f`): `[0x72, wLen:u32_le(6), 0x0d, flag:u8(0|1)]` (total `7` B; `419859: mov dword ptr [ebp-0x1394], 0x7`, `+0x05 = 0x0d`, `+0x06 = setne dl`).
+
+## TASK-05-19-02 Decision (2026-12-28)
+
+The `0x72/0x02` decoder follows the error conventions of `S2cFriendRelationSync::Snapshot` and `read_nul_tcvn3_str` in `crates/jx2-protocol/src/social.rs`. A frame under nine bytes yields `LengthMismatch`. Invalid start or member tags yield `InvalidField`. A missing string NUL or batch terminator yields `UnexpectedEof`. Bytes following the batch terminator yield `LengthMismatch` with the consumed length as `expected`.
+
+The task's initial alternative classified an invalid start tag or a nonzero last byte as `LengthMismatch` before parsing the body. Parsing the markers in order distinguishes malformed fields, missing input, and trailing input consistently with the existing social codec. This decision changes local error classification only. The wire layout is unchanged.
