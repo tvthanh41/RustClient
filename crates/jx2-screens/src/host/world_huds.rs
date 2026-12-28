@@ -1,12 +1,253 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::minimap::{hide_widget, set_widget_button, splice_draw_list};
 use jx2_app::{GameSession, NewsMarqueeView};
 use jx2_ui::{
-    DrawItem, DrawList, LayoutDoc, OpenScreen, RawValue, RectI, SpriteKey, UiQuad, UiTextCmd,
-    WidgetFlags, WndClass,
+    DrawItem, DrawList, LayoutDoc, OpenScreen, PointI, RawValue, RectI, SpriteKey, UiQuad,
+    UiTextCmd, WidgetFlags, WndClass,
 };
+
+pub const LEGACY_SYS_MSG_CENTRE_HASH: u32 = 0x10a1_c4b0;
+pub const SYS_MSG_SLOT_COUNT: usize = 7;
+pub const SYS_MSG_EXPIRY_MS: u32 = 30_000;
+const SYS_MSG_ICON_NAMES: [&str; SYS_MSG_SLOT_COUNT] = [
+    "MsgIcon_1",
+    "MsgIcon_2",
+    "MsgIcon_3",
+    "MsgIcon_4",
+    "MsgIcon_5",
+    "MsgIcon_6",
+    "MsgIcon_7",
+];
+const SYS_MSG_CENTRE_CHILDREN: [&str; 8] = [
+    "MsgText",
+    "MsgIcon_1",
+    "MsgIcon_2",
+    "MsgIcon_3",
+    "MsgIcon_4",
+    "MsgIcon_5",
+    "MsgIcon_6",
+    "MsgIcon_7",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SysMsgCategory {
+    PartyInvite,
+    LevelUp,
+    TradeInvite,
+    FriendRequest,
+    QuestNotice,
+    GuildNotice,
+    Other,
+}
+
+impl SysMsgCategory {
+    pub const fn slot_index(self) -> usize {
+        self as usize
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SysMsgEntry {
+    pub category: SysMsgCategory,
+    pub dedup_key: u64,
+    pub preview_text: String,
+    pub created_ms: u32,
+    pub expires_after_ms: Option<u32>,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct SysMsgCentreState {
+    slots: [Option<SysMsgEntry>; SYS_MSG_SLOT_COUNT],
+    hovered_slot: Option<usize>,
+    dismissed_keys: HashSet<(SysMsgCategory, u64)>,
+}
+
+impl SysMsgCentreState {
+    pub fn push(
+        &mut self,
+        category: SysMsgCategory,
+        dedup_key: u64,
+        preview_text: impl Into<String>,
+        now_ms: u32,
+    ) -> bool {
+        let idx = category.slot_index();
+        if self.dismissed_keys.contains(&(category, dedup_key))
+            || self.slots[idx]
+                .as_ref()
+                .is_some_and(|e| e.dedup_key == dedup_key)
+        {
+            return false;
+        }
+        self.slots[idx] = Some(SysMsgEntry {
+            category,
+            dedup_key,
+            preview_text: preview_text.into(),
+            created_ms: now_ms,
+            expires_after_ms: Some(SYS_MSG_EXPIRY_MS),
+        });
+        true
+    }
+
+    pub fn expire(&mut self, now_ms: u32) -> bool {
+        let mut changed = false;
+        for (idx, slot) in self.slots.iter_mut().enumerate() {
+            if slot.as_ref().is_some_and(|e| {
+                e.expires_after_ms
+                    .is_some_and(|ttl| now_ms.saturating_sub(e.created_ms) >= ttl)
+            }) {
+                // A live invite remains in the session after its notification expires.
+                if let Some(entry) = slot.take() {
+                    if matches!(
+                        entry.category,
+                        SysMsgCategory::PartyInvite | SysMsgCategory::TradeInvite
+                    ) {
+                        self.dismissed_keys
+                            .insert((entry.category, entry.dedup_key));
+                    }
+                }
+                if self.hovered_slot == Some(idx) {
+                    self.hovered_slot = None;
+                }
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    pub fn dismiss_slot(&mut self, idx: usize) -> Option<SysMsgEntry> {
+        let entry = self.slots.get_mut(idx)?.take()?;
+        self.dismissed_keys
+            .insert((entry.category, entry.dedup_key));
+        if self.hovered_slot == Some(idx) {
+            self.hovered_slot = None;
+        }
+        Some(entry)
+    }
+
+    pub fn retain_live_source(&mut self, category: SysMsgCategory, live_key: Option<u64>) -> bool {
+        self.dismissed_keys
+            .retain(|&(cat, key)| cat != category || live_key == Some(key));
+        let idx = category.slot_index();
+        if self.slots[idx]
+            .as_ref()
+            .is_some_and(|e| live_key != Some(e.dedup_key))
+        {
+            self.slots[idx] = None;
+            if self.hovered_slot == Some(idx) {
+                self.hovered_slot = None;
+            }
+            return true;
+        }
+        false
+    }
+
+    pub fn set_hovered_slot(&mut self, idx: Option<usize>) -> bool {
+        let valid = idx.filter(|&i| self.slots.get(i).and_then(Option::as_ref).is_some());
+        if self.hovered_slot == valid {
+            return false;
+        }
+        self.hovered_slot = valid;
+        true
+    }
+
+    pub fn hovered_preview(&self) -> Option<&str> {
+        self.hovered_slot
+            .and_then(|i| self.slots.get(i)?.as_ref())
+            .map(|e| e.preview_text.as_str())
+    }
+
+    pub fn slot(&self, idx: usize) -> Option<&SysMsgEntry> {
+        self.slots.get(idx).and_then(Option::as_ref)
+    }
+}
+
+pub fn prepare_legacy_sys_msg_centre_layout(doc: &mut LayoutDoc) {
+    doc.hash = LEGACY_SYS_MSG_CENTRE_HASH;
+    reparent_known_children(doc, "Main", &SYS_MSG_CENTRE_CHILDREN);
+}
+
+// Shipped [MsgText] and [MsgIcon_1..7] are untyped WndWindow; promote and hide until queued.
+pub fn bind_legacy_sys_msg_centre_widgets(screen: &mut OpenScreen) {
+    if screen.hash != LEGACY_SYS_MSG_CENTRE_HASH {
+        return;
+    }
+    if let Some(root) = screen.tree.widget_mut(screen.root) {
+        root.flags.remove(WidgetFlags::DUMMY);
+        root.flags.insert(WidgetFlags::PENETRABLE);
+    }
+    if let Some(w) = screen
+        .tree
+        .find("MsgText")
+        .and_then(|id| screen.tree.widget_mut(id))
+    {
+        w.class = WndClass::WndText;
+        w.flags.remove(WidgetFlags::DUMMY);
+        w.flags.insert(WidgetFlags::HIDDEN);
+        w.props.insert("$Text", RawValue::text(""));
+    }
+    for name in SYS_MSG_ICON_NAMES {
+        set_widget_button(screen, name, None);
+        hide_widget(screen, name);
+    }
+}
+
+// Offset active icons by -24px horizontally so stacked INI slots (44,24,23,26) never occlude each other.
+pub fn sync_sys_msg_centre_hud(screen: &mut OpenScreen, state: &SysMsgCentreState) {
+    if screen.hash != LEGACY_SYS_MSG_CENTRE_HASH {
+        return;
+    }
+    let mut active_idx = 0i32;
+    for (slot_idx, name) in SYS_MSG_ICON_NAMES.iter().enumerate() {
+        let Some(w) = screen
+            .tree
+            .find(name)
+            .and_then(|id| screen.tree.widget_mut(id))
+        else {
+            continue;
+        };
+        if state.slot(slot_idx).is_some() {
+            w.local = RectI::new(44 - active_idx * 24, 24, 23, 26);
+            w.flags.remove(WidgetFlags::HIDDEN | WidgetFlags::DUMMY);
+            w.flags.insert(WidgetFlags::INTERACTIVE);
+            active_idx += 1;
+        } else {
+            w.flags.insert(WidgetFlags::HIDDEN);
+            w.flags.remove(WidgetFlags::INTERACTIVE);
+        }
+    }
+    if let Some(w) = screen
+        .tree
+        .find("MsgText")
+        .and_then(|id| screen.tree.widget_mut(id))
+    {
+        match state.hovered_preview().filter(|t| !t.trim().is_empty()) {
+            Some(text) => {
+                w.props.insert("$Text", RawValue::text(text));
+                w.flags.remove(WidgetFlags::HIDDEN);
+            }
+            None => {
+                w.props.insert("$Text", RawValue::text(""));
+                w.flags.insert(WidgetFlags::HIDDEN);
+            }
+        }
+    }
+    screen.tree.reflow();
+}
+
+pub fn sys_msg_slot_at_point(screen: &OpenScreen, point: PointI) -> Option<usize> {
+    if screen.hash != LEGACY_SYS_MSG_CENTRE_HASH {
+        return None;
+    }
+    SYS_MSG_ICON_NAMES
+        .iter()
+        .enumerate()
+        .find_map(|(idx, name)| {
+            let w = screen.tree.widget(screen.tree.find(name)?)?;
+            (!w.flags.contains(WidgetFlags::HIDDEN) && w.absolute.contains(point)).then_some(idx)
+        })
+}
 
 pub const LEGACY_SYSTEM_STATUS_HASH: u32 = 0x3c92_c2b5;
 pub const LEGACY_GATHER_PROGRESS_HASH: u32 = 0xcef6_b2cb;
