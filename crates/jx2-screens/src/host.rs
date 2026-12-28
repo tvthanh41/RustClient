@@ -104,11 +104,12 @@ use jx2_app::input::{InputEvent, InputPipeline, MouseButton, VirtualCanvas};
 use jx2_app::keycodes::KeyCode;
 use jx2_app::user_settings::RoleUiConfig;
 use jx2_app::{
-    ActiveNpcDialogView, AutomationOutcome, BuyerStallStage, CombatAction, CombatInputOutcome,
-    CombatInputRouter, CommonInputView, DoScriptAction, GameSession, GameSessionParityExt,
-    ItemSessionSetupError, ParityS2cEvent, SellerStallStage, ShopError, ShopRepairMode,
-    ShortcutProfile, StallError, StorageBoxRequest, StorageError, SystemMessageEvent, TradeError,
-    TradeStage, SHOP_MIN_BUY_COUNT, STORAGE_GRID_HEIGHT, TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
+    estimate_item_repair_price, ActiveNpcDialogView, AutomationOutcome, BuyerStallStage,
+    CombatAction, CombatInputOutcome, CombatInputRouter, CommonInputView, DoScriptAction,
+    GameSession, GameSessionParityExt, ItemSessionSetupError, ParityS2cEvent, SellerStallStage,
+    ShopError, ShopRepairMode, ShortcutProfile, StallError, StorageBoxRequest, StorageError,
+    SystemMessageEvent, TradeError, TradeStage, SHOP_MIN_BUY_COUNT, STORAGE_GRID_HEIGHT,
+    TRADE_GRID_HEIGHT, TRADE_GRID_WIDTH,
 };
 use jx2_item::{
     default_profile_rooms, EquipRequirements, EquipmentSlot, InventoryLocation,
@@ -116,7 +117,7 @@ use jx2_item::{
 };
 use jx2_protocol::bishop::BishopDynamicPasswordChallenge;
 use jx2_protocol::bishop::BishopEnterGameInfo;
-use jx2_protocol::{ClientPacket, ProtocolDispatcher, S2cOpenUiSync};
+use jx2_protocol::{C2sIdentifyItem, ClientPacket, ProtocolDispatcher, S2cOpenUiSync};
 use jx2_render::{ActiveRegionGrid, IsometricCamera, NpcResRegistry, ScreenCoord, WorldMpsCoord};
 use jx2_script::{MouseBindingKind, ScriptError, ScriptHostCommand, ShortcutRuntime};
 use jx2_social::{ChatSendError, ChatSendRequest, ChatTabFilter};
@@ -6148,6 +6149,10 @@ impl ScreenHost {
                                     );
                                 }
                                 shop::ShopMode::Repair => {
+                                    let quote = estimate_item_repair_price(
+                                        &placed.item,
+                                        world.session.item_catalog(),
+                                    );
                                     world.shop_ui.pending_repair = Some(shop::PendingShopRepair {
                                         item_id: placed.item.id,
                                         name,
@@ -6156,6 +6161,8 @@ impl ScreenHost {
                                         y: by,
                                         mode: ShopRepairMode::Normal,
                                     });
+                                    world.shop_ui.pending_repair_cost_copper =
+                                        quote.repairable.then_some(quote.cost_copper);
                                     world.shop_ui.modal_status_banner = None;
                                     let _ = open_preferred_world_screen(
                                         &mut self.shell,
@@ -6171,6 +6178,17 @@ impl ScreenHost {
                                         &shop_view,
                                         &mut world.shop_ui,
                                     );
+                                }
+                                shop::ShopMode::Identify => {
+                                    if !self.game_transport.is_connected() {
+                                        world.shop_ui.status_banner =
+                                            Some(shop::format_shop_error(ShopError::Disconnected));
+                                    } else {
+                                        world.shop_ui.status_banner = None;
+                                        world.session.send_identify_item(C2sIdentifyItem {
+                                            item_id: placed.item.id,
+                                        });
+                                    }
                                 }
                                 shop::ShopMode::Buy => {}
                             }
@@ -7999,6 +8017,7 @@ impl ScreenHost {
             }
             if result.closed.is_some_and(shop::is_shop_repair_modal_hash) {
                 world.shop_ui.pending_repair = None;
+                world.shop_ui.pending_repair_cost_copper = None;
                 world.shop_ui.modal_status_banner = None;
             }
             if result.closed == Some(item_protection::F4_LOCK_OP_EXT_MODAL_HASH)
@@ -9498,6 +9517,7 @@ impl ScreenHost {
                                             match res {
                                                 Ok(()) => {
                                                     world.shop_ui.pending_repair = None;
+                                                    world.shop_ui.pending_repair_cost_copper = None;
                                                     world.shop_ui.modal_status_banner = None;
                                                     world.shop_ui.status_banner = None;
                                                     let _ = close_screen_by_hash(
@@ -9518,6 +9538,7 @@ impl ScreenHost {
                                     }
                                     shop::ShopClickOutcome::CancelRepairModal => {
                                         world.shop_ui.pending_repair = None;
+                                        world.shop_ui.pending_repair_cost_copper = None;
                                         world.shop_ui.modal_status_banner = None;
                                         let _ = close_screen_by_hash(
                                             &mut self.shell,
@@ -9526,6 +9547,25 @@ impl ScreenHost {
                                         let _ = close_screen_by_hash(
                                             &mut self.shell,
                                             shop::SHOP_REPAIR_MODAL_HASH,
+                                        );
+                                    }
+                                    shop::ShopClickOutcome::OpenHelp => {
+                                        let vfs = Self::resolve_world_vfs(
+                                            self.world_vfs_override.as_ref(),
+                                            self.world_bootstrap.as_ref(),
+                                        );
+                                        let mut ctx = ParityModuleCtx {
+                                            shell: &mut self.shell,
+                                            session: &mut world.session,
+                                            pak_source: self.pak_source.as_ref(),
+                                            vfs,
+                                            audio: self.audio.as_ref(),
+                                            last_cursor: self.last_cursor,
+                                            now_ms,
+                                        };
+                                        let _ = world.parity.dispatch_ui_action(
+                                            &UiAction::RunScript("Open([[help]])".into()),
+                                            &mut ctx,
                                         );
                                     }
                                 }

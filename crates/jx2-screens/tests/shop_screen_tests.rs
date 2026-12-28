@@ -23,9 +23,9 @@ use jx2_protocol::bishop::{
 use jx2_protocol::game_login::{GAME_LOGIN_BODY_SIZE, GAME_LOGIN_OPCODE};
 use jx2_protocol::player::{AntiAddictionState, RoleSex, S2cPlayerNormalSync};
 use jx2_protocol::{
-    C2sPlayerBuyCmd, C2sRepairItem, C2sSellItem, ClientPacket, ItemGridCoord, ProtocolDispatcher,
-    S2cBagSilverSync, S2cItemRemove, S2cItemSync, S2cOpenSaleSync, S2cOpenStoreBoxSync,
-    S2cPlayerShowChat, S2cSyncWorld, ServerPacket,
+    C2sIdentifyItem, C2sPlayerBuyCmd, C2sRepairItem, C2sSellItem, ClientPacket, ItemGridCoord,
+    ProtocolDispatcher, S2cBagSilverSync, S2cItemRemove, S2cItemSync, S2cOpenSaleSync,
+    S2cOpenStoreBoxSync, S2cPlayerShowChat, S2cSyncWorld, ServerPacket,
 };
 use jx2_screens::bishop_session::{RealmEntry, ServerEndpoint};
 use jx2_screens::host::{startup_fonts, ScreenHost, WorldBootstrap};
@@ -1066,4 +1066,164 @@ fn shop_screen_npc_say_handoff_sell_quote_and_undamaged_repair_guard() {
     assert!(draw_texts(&h.host, h.now_ms, &metrics)
         .iter()
         .any(|t| t.contains("Item does not need repair")));
+}
+
+#[test]
+fn shop_repair_price_estimate_identify_mode_and_help_button_over_loopback_tcp() {
+    let mut h = ConnectedWorldHarness::spawn();
+    let metrics = FixedMetrics { per_char: 8 };
+
+    h.send_s2c_and_wait(&player_normal_sync_packet(101, 50_000, 20_000), |s| {
+        s.sim.world.local_player.is_some()
+    });
+    std::thread::sleep(Duration::from_millis(30));
+    while h.c2s_rx.try_recv().is_ok() {}
+
+    h.send_s2c_and_wait(
+        &ServerPacket::OpenSaleSync(S2cOpenSaleSync {
+            shop_id: 0,
+            price_rate: 100,
+        }),
+        |s| s.merchant_shop_view().is_open && s.merchant_shop_view().price_rate == 100,
+    );
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    assert!(screen_hashes(&h.host).contains(&SHOP_PANEL_HASH));
+
+    let (equip_key, equip_base) = {
+        let session = h.host.world_session_mut().expect("world session");
+        session
+            .shop_catalog()
+            .into_iter()
+            .flat_map(|cat| cat.shop_items(0).into_iter().flatten())
+            .find_map(|entry| {
+                let key = entry.item_key();
+                if key.genre != 0 || matches!(key.detail, 0x6b | 0x70 | 0x71..=0x75 | 0x77..=0x79) {
+                    return None;
+                }
+                let price = session.item_catalog()?.get(key)?.price()?;
+                let price_u32 = u32::try_from(price).ok()?;
+                (price_u32 >= 1000).then_some((key, price_u32))
+            })
+            .expect("catalog must contain a repairable genre=0 item with price >= 1000")
+    };
+
+    let equip_id = 0x5555_0010;
+    let mut equip_sync = S2cItemSync::new(
+        equip_id,
+        equip_key.genre,
+        equip_key.detail,
+        equip_key.particular,
+        1,
+        0,
+        ItemGridCoord::new(ROOM_BAG, 0, 0),
+    );
+    equip_sync.cur_durability = 50;
+    equip_sync.max_durability = 100;
+    equip_sync.max_lingqi = 0;
+    h.send_s2c_and_wait(&ServerPacket::ItemSync(Box::new(equip_sync)), |s| {
+        s.inventory().and_then(|inv| inv.item(equip_id)).is_some()
+    });
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+
+    click_text_button(&mut h.host, "REPAIR", h.now_ms, &metrics);
+    h.now_ms += 16;
+    click_panel(&mut h.host, 47, 89, h.now_ms, &metrics);
+    h.now_ms += 16;
+    assert!(screen_hashes(&h.host).contains(&SHOP_REPAIR_MODAL_HASH));
+    let quote = jx2_app::estimate_repair_price(
+        equip_key.genre,
+        equip_key.detail,
+        50,
+        100,
+        equip_base,
+        0,
+        0,
+    );
+    assert!(quote.repairable);
+    let expected_cost = {
+        let session = h.host.world_session().expect("world session");
+        let item = session
+            .inventory()
+            .and_then(|inv| inv.item(equip_id))
+            .expect("damaged equip in bag");
+        jx2_app::estimate_item_repair_price(&item.item, session.item_catalog())
+    };
+    assert_eq!(expected_cost.cost_copper, quote.cost_copper);
+    let d = split_copper(i32::try_from(expected_cost.cost_copper).unwrap_or(i32::MAX));
+    let expected_text = format!(
+        "Mode: Normal  Cost: {}g {}s {}c",
+        d.gold, d.silver, d.copper
+    );
+    let texts = draw_texts(&h.host, h.now_ms, &metrics);
+    assert!(
+        texts.iter().any(|t| t == &expected_text),
+        "repair modal must display exact cost '{expected_text}', got {texts:?}"
+    );
+    press_escape(&mut h.host, h.now_ms, &metrics);
+    h.now_ms += 16;
+    assert!(!screen_hashes(&h.host).contains(&SHOP_REPAIR_MODAL_HASH));
+
+    h.send_s2c_and_wait(
+        &ServerPacket::ItemRemove(S2cItemRemove { item_id: equip_id }),
+        |s| s.inventory().and_then(|inv| inv.item(equip_id)).is_none(),
+    );
+    let consumable_id = 0x5555_0011;
+    let consumable_sync = S2cItemSync::new(
+        consumable_id,
+        1,
+        0,
+        1,
+        1,
+        0,
+        ItemGridCoord::new(ROOM_BAG, 0, 0),
+    );
+    h.send_s2c_and_wait(&ServerPacket::ItemSync(Box::new(consumable_sync)), |s| {
+        s.inventory()
+            .and_then(|inv| inv.item(consumable_id))
+            .is_some()
+    });
+    h.now_ms += 16;
+    h.host.tick(h.now_ms);
+    click_panel(&mut h.host, 47, 89, h.now_ms, &metrics);
+    h.now_ms += 16;
+    assert!(screen_hashes(&h.host).contains(&SHOP_REPAIR_MODAL_HASH));
+    assert!(draw_texts(&h.host, h.now_ms, &metrics)
+        .iter()
+        .any(|t| t == "Mode: Normal  Cost: --"));
+    press_escape(&mut h.host, h.now_ms, &metrics);
+    h.now_ms += 16;
+    assert!(!screen_hashes(&h.host).contains(&SHOP_REPAIR_MODAL_HASH));
+
+    click_text_button(&mut h.host, "IDENTIFY", h.now_ms, &metrics);
+    h.now_ms += 16;
+    assert!(draw_texts(&h.host, h.now_ms, &metrics)
+        .iter()
+        .any(|t| t.contains("Mode: IDENTIFY (click Bag)")));
+    click_panel(&mut h.host, 47, 89, h.now_ms, &metrics);
+    assert_eq!(
+        h.recv_c2s_packet(),
+        ClientPacket::IdentifyItem(C2sIdentifyItem {
+            item_id: consumable_id,
+        })
+    );
+    click_text_button(&mut h.host, "IDENTIFY", h.now_ms, &metrics);
+    h.now_ms += 16;
+    assert!(draw_texts(&h.host, h.now_ms, &metrics)
+        .iter()
+        .any(|t| t.contains("Mode: BUY")));
+
+    click_text_button(&mut h.host, "IDENTIFY", h.now_ms, &metrics);
+    h.now_ms += 16;
+    press_escape(&mut h.host, h.now_ms, &metrics);
+    h.now_ms += 16;
+    assert!(screen_hashes(&h.host).contains(&SHOP_PANEL_HASH));
+    assert!(draw_texts(&h.host, h.now_ms, &metrics)
+        .iter()
+        .any(|t| t.contains("Mode: BUY")));
+
+    click_text_button(&mut h.host, "HELP", h.now_ms, &metrics);
+    h.now_ms += 16;
+    assert!(screen_hashes(&h.host).contains(&SHOP_PANEL_HASH));
 }
